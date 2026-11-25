@@ -1,17 +1,18 @@
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { Client } from '@modelcontextprotocol/client';
+import { InMemoryTransport, McpServer } from '@modelcontextprotocol/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { McpUserRole } from '../../../src/types/mcp-endpoint';
 
 const mocks = vi.hoisted(() => ({
 	accessRole: 'owner' as 'owner' | 'editor' | 'viewer',
+	savedChanges: {} as Record<string, unknown>,
 	assertProjectCloudBillingAccess: vi.fn(),
 	assertUserGroupFeature: vi.fn(),
 	createAutomation: vi.fn(),
 	deleteAutomation: vi.fn(),
 	getAutomationById: vi.fn(),
+	setAutomationEventTriggers: vi.fn(),
 	updateAutomation: vi.fn(),
 	upsertRecurringJob: vi.fn(),
 }));
@@ -29,12 +30,16 @@ vi.mock('../../../src/queries/automation.queries', () => ({
 	getAutomation: vi.fn(async (_projectId: string, _userId: string, _id: string, minimumRole: string) => {
 		const roles = ['viewer', 'editor', 'owner'];
 		return roles.indexOf(mocks.accessRole) >= roles.indexOf(minimumRole)
-			? { ...SAVED_AUTOMATION, accessRole: mocks.accessRole }
+			? { ...SAVED_AUTOMATION, ...mocks.savedChanges, accessRole: mocks.accessRole }
 			: null;
 	}),
 	getAutomationById: mocks.getAutomationById,
 	linkAutomationJob: vi.fn(),
+	setAutomationEventTriggers: mocks.setAutomationEventTriggers,
 	updateAutomation: mocks.updateAutomation,
+}));
+vi.mock('../../../src/queries/project.queries', () => ({
+	getUserRoleInProject: vi.fn(async () => 'user'),
 }));
 vi.mock('../../../src/queries/scheduled-job.queries', () => ({
 	deleteJob: vi.fn(),
@@ -74,6 +79,7 @@ const connections: Array<{ client: Client; server: McpServer }> = [];
 
 beforeEach(() => {
 	mocks.accessRole = 'owner';
+	mocks.savedChanges = {};
 	mocks.createAutomation.mockResolvedValue({ id: 'automation-1' });
 	mocks.updateAutomation.mockResolvedValue({ id: 'automation-1' });
 	mocks.upsertRecurringJob.mockResolvedValue({ id: 'job-1' });
@@ -188,6 +194,29 @@ describe('MCP update_automation', () => {
 		);
 	});
 
+	it.each([
+		{
+			case: 'starts a schedule added to a webhook-only automation',
+			saved: { cron: '', enabled: false },
+			status: 'pending',
+		},
+		{ case: 'keeps a paused schedule paused', saved: { enabled: false }, status: 'paused' },
+	])('$case', async ({ saved, status }) => {
+		mocks.savedChanges = { ...saved, webhookEnabled: true };
+
+		await (
+			await connect('user')
+		).callTool({
+			name: 'update_automation',
+			arguments: {
+				automation_id: 'automation-1',
+				schedule: { cron: '0 9 * * *', description: 'Every day at 9am' },
+			},
+		});
+
+		expect(mocks.upsertRecurringJob).toHaveBeenCalledWith(expect.objectContaining({ cron: '0 9 * * *', status }));
+	});
+
 	it('refuses users the automation is only shared with as viewers', async () => {
 		mocks.accessRole = 'viewer';
 
@@ -198,6 +227,35 @@ describe('MCP update_automation', () => {
 		expect(result.isError).toBe(true);
 		expect(JSON.stringify(result.content)).toContain('that you can edit');
 		expect(mocks.updateAutomation).not.toHaveBeenCalled();
+	});
+});
+
+describe('MCP set_automation_enabled', () => {
+	it('pauses and resumes an automation without a schedule through its triggers', async () => {
+		mocks.savedChanges = { cron: '', enabled: false, scheduledJobId: null, webhookEnabled: true };
+		const client = await connect('user');
+
+		const paused = await client.callTool({
+			name: 'set_automation_enabled',
+			arguments: { automation_id: 'automation-1', enabled: false },
+		});
+		expect(mocks.setAutomationEventTriggers).toHaveBeenCalledWith('automation-1', {
+			webhookEnabled: false,
+			eventTriggers: {},
+		});
+		expect(paused.structuredContent).toMatchObject({ paused: true });
+
+		mocks.savedChanges = { ...mocks.savedChanges, webhookEnabled: false };
+		const resumed = await client.callTool({
+			name: 'set_automation_enabled',
+			arguments: { automation_id: 'automation-1', enabled: true },
+		});
+		expect(mocks.setAutomationEventTriggers).toHaveBeenLastCalledWith('automation-1', {
+			webhookEnabled: true,
+			eventTriggers: {},
+		});
+		expect(resumed.structuredContent).toMatchObject({ paused: false });
+		expect(mocks.upsertRecurringJob).not.toHaveBeenCalled();
 	});
 });
 
