@@ -798,7 +798,7 @@ async function provisionWarehouse(jobId: string, input: StartWarehouseProvisioni
 		}
 		registeredProjectPath = registeredProject.path;
 
-		await saveProjectWarehouseEnvVars(project.projectId, input.provider, provisionConfig.env_vars);
+		await saveProjectWarehouseEnvVars(project.projectId, input.provider, input.provider, provisionConfig.env_vars);
 
 		await updateJob(jobId, {
 			status: 'awaiting_context',

@@ -749,6 +749,9 @@ describe('warehouse provisioning', () => {
 			projectName: 'analytics',
 			projectDir: registeredProjectDirectory,
 		});
+		expect(saveProjectWarehouseEnvVars).toHaveBeenCalledWith('project-2', 'postgres', 'postgres', {
+			POSTGRES_PASSWORD: 'secret',
+		});
 		expect(reconcileProjectReadiness).toHaveBeenCalledWith('project-2');
 		fs.rmSync(registeredProjectDirectory, { recursive: true, force: true });
 	});

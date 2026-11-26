@@ -16,7 +16,7 @@ export interface ContextHubTableFile {
 
 export type ContextHubDocSection = 'rules' | 'docs' | 'metrics' | 'skills';
 
-export type ContextHubSection = 'tables' | ContextHubDocSection;
+export type ContextHubSection = 'credentials' | 'tables' | ContextHubDocSection;
 
 export interface ContextHubDoc {
 	path: string;
@@ -29,6 +29,12 @@ export interface ContextHubTableFolder {
 	/** The location parts that tell this folder apart from the others, or null when all tables share one place. */
 	label: string | null;
 	tables: ContextHubTable[];
+}
+
+export interface ContextHubWarehouseConnection {
+	key: string;
+	provider: string | null;
+	database: string | null;
 }
 
 export interface ContextHubContent {
@@ -86,6 +92,17 @@ export function buildContextHubContent(entries: readonly FileTreeEntry[]): Conte
 			return doc ? [doc] : [];
 		}),
 	};
+}
+
+export function getContextHubWarehouseConnections(tables: readonly ContextHubTable[]): ContextHubWarehouseConnection[] {
+	const connections = new Map<string, ContextHubWarehouseConnection>();
+	for (const table of tables) {
+		const key = JSON.stringify([table.connection, table.database]);
+		connections.set(key, { key, provider: table.connection, database: table.database });
+	}
+	return [...connections.values()].sort((left, right) =>
+		`${left.provider}/${left.database}`.localeCompare(`${right.provider}/${right.database}`),
+	);
 }
 
 /** Whether the doc view lists the file, as a doc or as the page of a table. */

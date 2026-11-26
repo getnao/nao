@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -10,6 +11,7 @@ import {
 } from '@nao/shared/sql-query-tag';
 import { isLlmProvider, type LlmSelectedModel, type RepoProvider } from '@nao/shared/types';
 import yaml from 'js-yaml';
+import { parseDocument } from 'yaml';
 import { z } from 'zod/v4';
 
 import { getModelReasoningEfforts } from '../agents/provider-meta';
@@ -50,6 +52,22 @@ const TEST_MODEL_FORMAT = "'provider:model_id'";
 const TEST_MODEL_OBJECT_FORMAT =
 	"{ model: 'provider:model_id', llm_config_id: 'credential-id', reasoning_efforts: [low, high] or all }";
 const DATABASE_IDENTIFYING_FIELDS = ['database', 'project_id', 'dataset_id', 'catalog'] as const;
+const NON_EDITABLE_DATABASE_FIELDS = new Set([
+	'type',
+	'name',
+	'include',
+	'exclude',
+	'allow_listed_only',
+	'exclude_columns',
+	'preview_max_value_length',
+	'templates',
+	'accessors',
+	'query_history_days',
+	'query_history_sql',
+	'query_history_exclude_patterns',
+]);
+const ENV_REFERENCE_PATTERN = /\$?\{\{\s*env\(\s*['"][^'"]+['"]\s*\)\s*\}\}/;
+const EXACT_ENV_REFERENCE_PATTERN = /^\$?\{\{\s*env\(\s*['"][^'"]+['"]\s*\)\s*\}\}$/;
 const RULES_FILE_CACHE_MAX_ENTRIES = 100;
 const rulesFileCache = new Map<
 	string,
@@ -64,6 +82,20 @@ export type ConfiguredDatabase = {
 	id: string;
 	type?: string;
 } & Partial<Record<DatabaseIdentifyingField, string>>;
+
+export interface WarehouseConfigSummary {
+	configHash: string;
+	connections: {
+		name: string;
+		provider: string | null;
+		database: string | null;
+		fields: {
+			name: string;
+			label: string;
+			source: 'env' | 'literal' | 'mixed';
+		}[];
+	}[];
+}
 
 export type ConfiguredSemanticLayer = {
 	type: string;
@@ -362,6 +394,32 @@ function getDatabaseTemplates(database: Record<string, unknown>): string[] {
 	return templates.length === 0 || stringTemplates.length > 0 ? stringTemplates : [...DEFAULT_DATABASE_TEMPLATES];
 }
 
+export function extractWarehouseConfigSummary(projectFolder: string): WarehouseConfigSummary | null {
+	const configPath = path.join(projectFolder, 'nao_config.yaml');
+	if (!fs.existsSync(configPath)) {
+		return null;
+	}
+
+	try {
+		const content = fs.readFileSync(configPath, 'utf-8');
+		const document = parseDocument(content);
+		if (document.errors.length > 0) {
+			throw document.errors[0];
+		}
+		const config = document.toJS();
+		const databases = isRecord(config) && Array.isArray(config.databases) ? config.databases : [];
+		return {
+			configHash: createHash('sha256').update(content).digest('hex'),
+			connections: databases.flatMap(toWarehouseConfigConnectionSummary),
+		};
+	} catch (error) {
+		logger.warn(`Failed to summarize ${configPath}: ${error instanceof Error ? error.message : String(error)}`, {
+			source: 'system',
+		});
+		return null;
+	}
+}
+
 export function extractConfiguredDatabases(projectFolder: string): ConfiguredDatabase[] {
 	const configPath = path.join(projectFolder, 'nao_config.yaml');
 	if (!fs.existsSync(configPath)) {
@@ -401,6 +459,85 @@ export function extractConfiguredDatabases(projectFolder: string): ConfiguredDat
 
 		return [configuredDatabase];
 	});
+}
+
+// export function updateWarehouseEnvVars(projectFolder: string, envVars: Record<string, string>): void {}
+
+export function toWarehouseEnvVarName(connectionName: string, fieldName: string): string {
+	const connection = normalizeWarehouseEnvSegment(connectionName);
+	const field = normalizeWarehouseEnvSegment(fieldName);
+
+	if (!connection || !field) {
+		throw new Error('Warehouse connection and field names must contain letters or numbers.');
+	}
+
+	return `NAO_WAREHOUSE_${connection}_${field}`;
+}
+
+function toWarehouseConfigConnectionSummary(database: unknown): WarehouseConfigSummary['connections'] {
+	if (!isRecord(database)) {
+		return [];
+	}
+	const name = normalizeString(database.name);
+	if (!name) {
+		return [];
+	}
+
+	return [
+		{
+			name,
+			provider: normalizeString(database.type),
+			database: normalizeIdentifyingValue(database.database),
+			fields: Object.entries(database).flatMap(([fieldName, value]) =>
+				NON_EDITABLE_DATABASE_FIELDS.has(fieldName)
+					? []
+					: [{ name: fieldName, label: toConfigFieldLabel(fieldName), source: getConfigFieldSource(value) }],
+			),
+		},
+	];
+}
+
+function getConfigFieldSource(value: unknown): 'env' | 'literal' | 'mixed' {
+	if (typeof value === 'string') {
+		if (EXACT_ENV_REFERENCE_PATTERN.test(value)) {
+			return 'env';
+		}
+		return ENV_REFERENCE_PATTERN.test(value) ? 'mixed' : 'literal';
+	}
+	const children = Array.isArray(value) ? value : isRecord(value) ? Object.values(value) : [];
+	if (children.length === 0) {
+		return 'literal';
+	}
+	const sources = children.map(getConfigFieldSource);
+	if (sources.every((source) => source === 'env')) {
+		return 'env';
+	}
+	return sources.every((source) => source === 'literal') ? 'literal' : 'mixed';
+}
+
+function toConfigFieldLabel(name: string): string {
+	const words = name.toLowerCase().replace(/[_-]+/g, ' ');
+	return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+function normalizeWarehouseEnvSegment(value: string): string {
+	return value
+		.trim()
+		.toUpperCase()
+		.replace(/[^A-Z0-9]+/g, '_')
+		.replace(/^_+|_+$/g, '');
+}
+
+export function assertUniqueWarehouseEnvPrefixes(connectionNames: string[]): void {
+	const prefixes = new Set<string>();
+
+	for (const name of connectionNames) {
+		const prefix = normalizeWarehouseEnvSegment(name);
+		if (prefixes.has(prefix)) {
+			throw new Error(`Warehouse connection name "${name}" conflicts with another connection.`);
+		}
+		prefixes.add(prefix);
+	}
 }
 
 /** Whether every database of nao_config.yaml sets `allow_listed_only`, so SQL can read only its synced tables. */

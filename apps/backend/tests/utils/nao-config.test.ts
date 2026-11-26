@@ -4,11 +4,14 @@ import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
+	assertUniqueWarehouseEnvPrefixes,
 	extractConfiguredRepos,
 	extractContextPresence,
 	extractRequiredEnvVars,
 	extractRulesFile,
+	extractWarehouseConfigSummary,
 	resolveEnvReferences,
+	toWarehouseEnvVarName,
 } from '../../src/utils/nao-config';
 import { restoreProcessEnvAfterEach } from '../helpers/process-env-snapshot';
 import { useTemporaryFolders } from '../helpers/temporary-folders';
@@ -18,6 +21,87 @@ vi.mock('../../src/utils/logger', () => import('../helpers/logger-mock'));
 const createTemporaryFolder = useTemporaryFolders();
 
 restoreProcessEnvAfterEach();
+
+describe('warehouse environment variable names', () => {
+	it.each([
+		['analytics', 'private_key', 'NAO_WAREHOUSE_ANALYTICS_PRIVATE_KEY'],
+		[' Analytics-East ', 'private key', 'NAO_WAREHOUSE_ANALYTICS_EAST_PRIVATE_KEY'],
+	])('normalizes connection %s and field %s', (connectionName, fieldName, expected) => {
+		expect(toWarehouseEnvVarName(connectionName, fieldName)).toBe(expected);
+	});
+
+	it.each([
+		['---', 'private_key'],
+		['analytics', '---'],
+	])('rejects an empty normalized segment', (connectionName, fieldName) => {
+		expect(() => toWarehouseEnvVarName(connectionName, fieldName)).toThrow(
+			'Warehouse connection and field names must contain letters or numbers.',
+		);
+	});
+
+	it('rejects connection names that normalize to the same prefix', () => {
+		expect(() => assertUniqueWarehouseEnvPrefixes(['analytics-east', 'analytics_east'])).toThrow(
+			'Warehouse connection name "analytics_east" conflicts with another connection.',
+		);
+	});
+});
+
+describe('extractWarehouseConfigSummary', () => {
+	it('summarizes connections and credential sources without returning their values', () => {
+		const dir = createProject({
+			naoConfig: [
+				'project_name: demo',
+				'databases:',
+				'  - name: analytics',
+				'    type: snowflake',
+				'    database: ANALYTICS',
+				'    account_id: xy12345',
+				`    token: "\${{ env('SNOWFLAKE_TOKEN') }}"`,
+				'    templates: [columns, preview]',
+				'  - name: reporting',
+				'    type: bigquery',
+				'    project_id: reporting-project',
+				'    credentials_json:',
+				`      client_email: "\${{ env('BIGQUERY_CLIENT_EMAIL') }}"`,
+				'      private_key: literal-private-key',
+				'  - type: postgres',
+				'    password: ignored-without-a-name',
+			],
+		});
+
+		const summary = extractWarehouseConfigSummary(dir);
+
+		expect(summary?.configHash).toMatch(/^[a-f0-9]{64}$/);
+		expect(summary?.connections).toEqual([
+			{
+				name: 'analytics',
+				provider: 'snowflake',
+				database: 'ANALYTICS',
+				fields: [
+					{ name: 'database', label: 'Database', source: 'literal' },
+					{ name: 'account_id', label: 'Account id', source: 'literal' },
+					{ name: 'token', label: 'Token', source: 'env' },
+				],
+			},
+			{
+				name: 'reporting',
+				provider: 'bigquery',
+				database: null,
+				fields: [
+					{ name: 'project_id', label: 'Project id', source: 'literal' },
+					{ name: 'credentials_json', label: 'Credentials json', source: 'mixed' },
+				],
+			},
+		]);
+		expect(JSON.stringify(summary)).not.toContain('xy12345');
+		expect(JSON.stringify(summary)).not.toContain('literal-private-key');
+		expect(JSON.stringify(summary)).not.toContain('ignored-without-a-name');
+	});
+
+	it('returns null when nao_config.yaml is absent', () => {
+		expect(extractWarehouseConfigSummary(createProject({}))).toBeNull();
+	});
+});
 
 describe('extractRequiredEnvVars', () => {
 	it('returns env vars declared in nao_config.yaml', () => {

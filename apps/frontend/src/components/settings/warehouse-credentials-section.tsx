@@ -2,7 +2,9 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, Loader2, LockKeyhole } from 'lucide-react';
 import { requestWarehouseCredentials } from '@nao/shared/tools';
+import type { inferRouterOutputs } from '@trpc/server';
 
+import type { TrpcRouter } from '@nao/backend/trpc';
 import { Button } from '@/components/ui/button';
 import { DatabaseIcon } from '@/components/ui/database-icon';
 import { ErrorMessage } from '@/components/ui/error-message';
@@ -12,9 +14,27 @@ import { trpc } from '@/main';
 
 const STORED_VALUE_MASK = '••••••••';
 
-export function WarehouseCredentialsSection({ isAdmin }: { isAdmin: boolean }) {
-	const queryClient = useQueryClient();
+type WarehouseCredentials = inferRouterOutputs<TrpcRouter>['project']['getEnvVars']['warehouseCredentials'][number];
+
+export function WarehouseCredentialsSection({
+	isAdmin,
+	connectionName,
+}: {
+	isAdmin: boolean;
+	connectionName?: string;
+}) {
 	const envVarsQuery = useQuery(trpc.project.getEnvVars.queryOptions());
+	const credentials = envVarsQuery.data?.warehouseCredentials.filter(
+		(candidate) => connectionName === undefined || candidate.connectionName === connectionName,
+	);
+
+	return credentials?.map((candidate) => (
+		<WarehouseCredentialsCard key={candidate.connectionName} credentials={candidate} isAdmin={isAdmin} />
+	));
+}
+
+function WarehouseCredentialsCard({ credentials, isAdmin }: { credentials: WarehouseCredentials; isAdmin: boolean }) {
+	const queryClient = useQueryClient();
 	const [replacements, setReplacements] = useState<Record<string, string>>({});
 
 	const updateMutation = useMutation({
@@ -25,11 +45,6 @@ export function WarehouseCredentialsSection({ isAdmin }: { isAdmin: boolean }) {
 		},
 	});
 
-	const credentials = envVarsQuery.data?.warehouseCredentials;
-	if (!credentials) {
-		return null;
-	}
-
 	const providerLabel = requestWarehouseCredentials.WAREHOUSE_PROVIDER_LABELS[credentials.provider];
 	const changedValues = Object.fromEntries(Object.entries(replacements).filter(([, value]) => value.length > 0));
 	const hasChanges = Object.keys(changedValues).length > 0;
@@ -37,12 +52,18 @@ export function WarehouseCredentialsSection({ isAdmin }: { isAdmin: boolean }) {
 	return (
 		<SettingsCard
 			title='Warehouse credentials'
-			description={`Your ${providerLabel} connection details are stored encrypted in nao. Enter a new value to replace one.`}
+			description={
+				isAdmin
+					? `Your ${providerLabel} connection details are stored encrypted in nao. Enter a new value to replace one.`
+					: `Your ${providerLabel} connection details are stored encrypted in nao.`
+			}
 			action={
 				isAdmin && hasChanges ? (
 					<Button
 						size='sm'
-						onClick={() => updateMutation.mutate({ values: changedValues })}
+						onClick={() =>
+							updateMutation.mutate({ connectionName: credentials.connectionName, values: changedValues })
+						}
 						disabled={updateMutation.isPending}
 					>
 						{updateMutation.isPending ? (

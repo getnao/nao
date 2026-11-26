@@ -1,6 +1,7 @@
 import { TESTS_FOLDER, toExplorerTestPath } from '@nao/shared/test-paths';
+import { requestWarehouseCredentials } from '@nao/shared/tools';
 import { useQuery } from '@tanstack/react-query';
-import { ChevronRight, Folder, Hammer, Inbox, Plus, Search, User, X } from 'lucide-react';
+import { ChevronRight, Folder, Hammer, Inbox, Plus, Search, User, X, Cog } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 
@@ -8,7 +9,12 @@ import type { ContextHubSectionStyle } from '@/components/context-hub/context-hu
 import type { SkillPage } from '@/components/context-hub/context-hub-skill-page';
 import type { PersonalSkill, ShareRequest } from '@/components/personal-skills';
 import type { TestDefinition } from '@/components/settings/test-run-types';
-import type { ContextHubDoc, ContextHubTable, ContextHubTableFolder } from '@/lib/context-hub';
+import type {
+	ContextHubDoc,
+	ContextHubTable,
+	ContextHubTableFolder,
+	ContextHubWarehouseConnection,
+} from '@/lib/context-hub';
 import { CONTEXT_HUB_SECTION_STYLES, TESTS_SECTION_STYLE } from '@/components/context-hub/context-hub-section-icon';
 import { isSameSkillPage } from '@/components/context-hub/context-hub-skill-page';
 import { PERSONAL_ICON_CLASS_NAME } from '@/components/personal-skills';
@@ -41,6 +47,9 @@ interface ContextHubNavigatorProps {
 	onNewSkill: () => void;
 	skillPage: SkillPage | null;
 	onOpenSkillPage: (page: SkillPage) => void;
+	warehouseConnections: ContextHubWarehouseConnection[];
+	selectedWarehouseConnectionKey: string | null;
+	onOpenWarehouseConnection: (key: string) => void;
 }
 
 const ALL_TESTS_PATH = `/${TESTS_FOLDER}`;
@@ -67,10 +76,17 @@ export function ContextHubNavigator({
 	onNewSkill,
 	skillPage,
 	onOpenSkillPage,
+	warehouseConnections,
+	selectedWarehouseConnectionKey,
+	onOpenWarehouseConnection,
 }: ContextHubNavigatorProps) {
 	const isSearching = search.trim().length > 0;
 	const virtualSkills = useVirtualSkills(search, true);
 	const tableCount = tableFolders.reduce((count, folder) => count + folder.tables.length, 0);
+	const matchingWarehouseConnections = warehouseConnections.filter((connection) =>
+		matchesWarehouseConnection(connection, search),
+	);
+	const hasMatchingWarehouse = matchingWarehouseConnections.length > 0;
 
 	return (
 		<div className='flex h-full flex-col'>
@@ -78,6 +94,46 @@ export function ContextHubNavigator({
 				<NavigatorSearch search={search} onSearchChange={onSearchChange} />
 			</div>
 			<nav aria-label='Context' className='flex-1 overflow-auto p-2'>
+				{hasMatchingWarehouse && (
+					<NavigatorSection
+						label='Warehouse connection'
+						sectionStyle={CONTEXT_HUB_SECTION_STYLES.credentials}
+						count={matchingWarehouseConnections.length}
+						hasSelectedItem={matchingWarehouseConnections.some(
+							(connection) => connection.key === selectedWarehouseConnectionKey,
+						)}
+						isSearching={isSearching}
+						emptyMessage={null}
+					>
+						{matchingWarehouseConnections.map((connection) => {
+							const isSelected = connection.key === selectedWarehouseConnectionKey;
+							const providerLabel = formatWarehouseProvider(connection.provider);
+							return (
+								<button
+									key={connection.key}
+									type='button'
+									aria-current={isSelected ? 'page' : undefined}
+									onClick={() => onOpenWarehouseConnection(connection.key)}
+									className={cn(
+										'flex h-7 w-full cursor-pointer items-center gap-2 rounded-md pr-2 text-left text-[13px] transition-colors',
+										isSelected
+											? 'bg-muted font-medium text-foreground'
+											: 'text-foreground/75 hover:bg-muted/60 hover:text-foreground',
+									)}
+									style={{ paddingLeft: ITEM_PADDING_LEFT }}
+								>
+									<Cog className='size-3.5 shrink-0 text-pink-600 dark:text-pink-400' />
+									<span className='truncate'>{connection.database ?? providerLabel}</span>
+									{connection.database && (
+										<span className='min-w-0 truncate text-xs font-normal text-muted-foreground'>
+											{providerLabel}
+										</span>
+									)}
+								</button>
+							);
+						})}
+					</NavigatorSection>
+				)}
 				<NavigatorSection
 					label='Tables'
 					sectionStyle={CONTEXT_HUB_SECTION_STYLES.tables}
@@ -164,7 +220,7 @@ export function ContextHubNavigator({
 						onOpenTest={onOpenTest}
 					/>
 				)}
-				{isSearching && tableCount === 0 && docs.length === 0 && !tests?.length && (
+				{isSearching && !hasMatchingWarehouse && tableCount === 0 && docs.length === 0 && !tests?.length && (
 					<p className='px-3 py-4 text-center text-xs text-muted-foreground'>
 						No matching tables, docs or tests.
 					</p>
@@ -538,6 +594,24 @@ function useVirtualSkills(search: string, canReviewShares: boolean): VirtualSkil
 		personal: (personal.data ?? []).filter((skill) => matches(skill.name)),
 		requests: (requests.data ?? []).filter((request) => matches(request.name)),
 	};
+}
+
+function matchesWarehouseConnection(connection: ContextHubWarehouseConnection, search: string): boolean {
+	const query = search.trim().toLowerCase();
+	return (
+		query.length === 0 ||
+		[connection.database, formatWarehouseProvider(connection.provider), 'warehouse connection'].some((value) =>
+			value?.toLowerCase().includes(query),
+		)
+	);
+}
+
+function formatWarehouseProvider(provider: string | null): string {
+	if (!provider) {
+		return 'Database';
+	}
+	const labels: Record<string, string> = requestWarehouseCredentials.WAREHOUSE_PROVIDER_LABELS;
+	return labels[provider] ?? provider;
 }
 
 function SectionIcon({ sectionStyle }: { sectionStyle: ContextHubSectionStyle }) {

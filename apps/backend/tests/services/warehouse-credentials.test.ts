@@ -1,7 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const storage = vi.hoisted(() => ({
-	credentials: null as { provider: string; encryptedCredentials: string; updatedAt: Date } | null,
+	credentials: new Map<
+		string,
+		{ connectionName: string; provider: string; encryptedCredentials: string; updatedAt: Date }
+	>(),
 }));
 
 vi.mock('../../src/utils/encryption', () => ({
@@ -10,24 +13,32 @@ vi.mock('../../src/utils/encryption', () => ({
 }));
 
 vi.mock('../../src/queries/project-warehouse-credentials.queries', () => ({
-	getProjectWarehouseCredentials: vi.fn(async () => storage.credentials),
+	getProjectWarehouseCredentials: vi.fn(async (_projectId: string, connectionName: string) => {
+		return storage.credentials.get(connectionName) ?? null;
+	}),
+	listProjectWarehouseCredentials: vi.fn(async () => [...storage.credentials.values()]),
 	upsertProjectWarehouseCredentials: vi.fn(
-		async (_projectId: string, provider: string, encryptedCredentials: string) => {
-			storage.credentials = { provider, encryptedCredentials, updatedAt: new Date() };
+		async (_projectId: string, connectionName: string, provider: string, encryptedCredentials: string) => {
+			storage.credentials.set(connectionName, {
+				connectionName,
+				provider,
+				encryptedCredentials,
+				updatedAt: new Date(),
+			});
 		},
 	),
 }));
 
 import {
-	getProjectWarehouseCredentialsSummary,
+	getProjectWarehouseCredentialsSummaries,
 	getProjectWarehouseEnvVars,
 	saveProjectWarehouseEnvVars,
 	updateProjectWarehouseCredentials,
 } from '../../src/services/warehouse-credentials';
 
 beforeEach(async () => {
-	storage.credentials = null;
-	await saveProjectWarehouseEnvVars('project-1', 'postgres', {
+	storage.credentials.clear();
+	await saveProjectWarehouseEnvVars('project-1', 'primary', 'postgres', {
 		NAO_ONBOARDING_POSTGRES_PASSWORD: '"secret"',
 		NAO_ONBOARDING_POSTGRES_PORT: '5432',
 	});
@@ -35,20 +46,23 @@ beforeEach(async () => {
 
 describe('warehouse credentials', () => {
 	it('summarizes stored credentials without their values', async () => {
-		const summary = await getProjectWarehouseCredentialsSummary('project-1');
+		const summaries = await getProjectWarehouseCredentialsSummaries('project-1');
 
-		expect(summary).toMatchObject({
-			provider: 'postgres',
-			fields: [
-				{ name: 'NAO_ONBOARDING_POSTGRES_PASSWORD', label: 'Password' },
-				{ name: 'NAO_ONBOARDING_POSTGRES_PORT', label: 'Port' },
-			],
-		});
-		expect(JSON.stringify(summary)).not.toContain('secret');
+		expect(summaries).toMatchObject([
+			{
+				connectionName: 'primary',
+				provider: 'postgres',
+				fields: [
+					{ name: 'NAO_ONBOARDING_POSTGRES_PASSWORD', label: 'Password' },
+					{ name: 'NAO_ONBOARDING_POSTGRES_PORT', label: 'Port' },
+				],
+			},
+		]);
+		expect(JSON.stringify(summaries)).not.toContain('secret');
 	});
 
 	it('replaces values while keeping the type they were stored with', async () => {
-		await updateProjectWarehouseCredentials('project-1', {
+		await updateProjectWarehouseCredentials('project-1', 'primary', {
 			NAO_ONBOARDING_POSTGRES_PASSWORD: 'new-secret',
 			NAO_ONBOARDING_POSTGRES_PORT: '5433',
 		});
@@ -61,10 +75,40 @@ describe('warehouse credentials', () => {
 
 	it('rejects unknown credentials and values of the wrong type', async () => {
 		await expect(
-			updateProjectWarehouseCredentials('project-1', { NAO_ONBOARDING_POSTGRES_HOST: 'db.example.com' }),
+			updateProjectWarehouseCredentials('project-1', 'primary', {
+				NAO_ONBOARDING_POSTGRES_HOST: 'db.example.com',
+			}),
 		).rejects.toThrow('Unknown warehouse credential');
 		await expect(
-			updateProjectWarehouseCredentials('project-1', { NAO_ONBOARDING_POSTGRES_PORT: 'not-a-port' }),
+			updateProjectWarehouseCredentials('project-1', 'primary', {
+				NAO_ONBOARDING_POSTGRES_PORT: 'not-a-port',
+			}),
 		).rejects.toThrow('must be a number');
+	});
+
+	it('merges environment variables from every stored connection', async () => {
+		await saveProjectWarehouseEnvVars('project-1', 'analytics', 'snowflake', {
+			NAO_WAREHOUSE_ANALYTICS_TOKEN: '"snowflake-token"',
+		});
+
+		expect(await getProjectWarehouseEnvVars('project-1')).toEqual({
+			NAO_ONBOARDING_POSTGRES_PASSWORD: '"secret"',
+			NAO_ONBOARDING_POSTGRES_PORT: '5432',
+			NAO_WAREHOUSE_ANALYTICS_TOKEN: '"snowflake-token"',
+		});
+		expect(await getProjectWarehouseCredentialsSummaries('project-1')).toMatchObject([
+			{ connectionName: 'analytics', fields: [{ label: 'Token' }] },
+			{ connectionName: 'primary' },
+		]);
+	});
+
+	it('rejects duplicate environment variable names across connections', async () => {
+		await saveProjectWarehouseEnvVars('project-1', 'secondary', 'postgres', {
+			NAO_ONBOARDING_POSTGRES_PASSWORD: '"other-secret"',
+		});
+
+		await expect(getProjectWarehouseEnvVars('project-1')).rejects.toThrow(
+			'Duplicate warehouse environment variable: NAO_ONBOARDING_POSTGRES_PASSWORD',
+		);
 	});
 });

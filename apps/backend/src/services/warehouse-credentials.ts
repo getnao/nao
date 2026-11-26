@@ -11,6 +11,7 @@ const storedWarehouseEnvSchema = z.object({
 });
 
 export type ProjectWarehouseCredentialsSummary = {
+	connectionName: string;
 	provider: WarehouseProvider;
 	updatedAt: Date;
 	fields: { name: string; label: string }[];
@@ -18,6 +19,7 @@ export type ProjectWarehouseCredentialsSummary = {
 
 export async function saveProjectWarehouseEnvVars(
 	projectId: string,
+	connectionName: string,
 	provider: WarehouseProvider,
 	envVars: Record<string, string>,
 ): Promise<void> {
@@ -25,39 +27,60 @@ export async function saveProjectWarehouseEnvVars(
 	const payload = storedWarehouseEnvSchema.parse({ version: 1, envVars });
 	const encryptedPayload = encryptSecret(JSON.stringify(payload));
 
-	await credentialsQueries.upsertProjectWarehouseCredentials(projectId, validatedProvider, encryptedPayload);
+	await credentialsQueries.upsertProjectWarehouseCredentials(
+		projectId,
+		connectionName,
+		validatedProvider,
+		encryptedPayload,
+	);
 }
 
 export async function getProjectWarehouseEnvVars(projectId: string): Promise<Record<string, string>> {
-	const storedCredentials = await credentialsQueries.getProjectWarehouseCredentials(projectId);
-	return storedCredentials ? decryptStoredEnvVars(storedCredentials.encryptedCredentials) : {};
+	const storedConnections = await credentialsQueries.listProjectWarehouseCredentials(projectId);
+	const envVars: Record<string, string> = {};
+	for (const connection of storedConnections) {
+		for (const [name, value] of Object.entries(decryptStoredEnvVars(connection.encryptedCredentials))) {
+			if (Object.hasOwn(envVars, name)) {
+				throw new Error(`Duplicate warehouse environment variable: ${name}`);
+			}
+			envVars[name] = value;
+		}
+	}
+	return envVars;
 }
 
 /** Describes the stored warehouse credentials of a project without revealing their values. */
-export async function getProjectWarehouseCredentialsSummary(
+export async function getProjectWarehouseCredentialsSummaries(
 	projectId: string,
-): Promise<ProjectWarehouseCredentialsSummary | null> {
-	const storedCredentials = await credentialsQueries.getProjectWarehouseCredentials(projectId);
-	if (!storedCredentials) {
-		return null;
-	}
+): Promise<ProjectWarehouseCredentialsSummary[]> {
+	const storedConnections = await credentialsQueries.listProjectWarehouseCredentials(projectId);
 
-	const envVars = decryptStoredEnvVars(storedCredentials.encryptedCredentials);
-	return {
-		provider: storedCredentials.provider,
-		updatedAt: storedCredentials.updatedAt,
-		fields: Object.keys(envVars)
-			.sort()
-			.map((name) => ({ name, label: toFieldLabel(name, storedCredentials.provider) })),
-	};
+	return storedConnections
+		.map((storedCredentials) => {
+			const envVars = decryptStoredEnvVars(storedCredentials.encryptedCredentials);
+
+			return {
+				connectionName: storedCredentials.connectionName,
+				provider: storedCredentials.provider,
+				updatedAt: storedCredentials.updatedAt,
+				fields: Object.keys(envVars)
+					.sort()
+					.map((name) => ({
+						name,
+						label: toFieldLabel(name, storedCredentials.provider, storedCredentials.connectionName),
+					})),
+			};
+		})
+		.sort((left, right) => left.connectionName.localeCompare(right.connectionName));
 }
 
 /** Replaces some of the stored warehouse credentials, keeping the type each value was stored with. */
 export async function updateProjectWarehouseCredentials(
 	projectId: string,
+	connectionName: string,
 	values: Record<string, string>,
 ): Promise<void> {
-	const storedCredentials = await credentialsQueries.getProjectWarehouseCredentials(projectId);
+	const storedCredentials = await credentialsQueries.getProjectWarehouseCredentials(projectId, connectionName);
 	if (!storedCredentials) {
 		throw new HandlerError('NOT_FOUND', 'This project has no stored warehouse credentials.');
 	}
@@ -71,7 +94,7 @@ export async function updateProjectWarehouseCredentials(
 		updatedEnvVars[name] = encodeLikeStoredValue(envVars[name], value, name);
 	}
 
-	await saveProjectWarehouseEnvVars(projectId, storedCredentials.provider, updatedEnvVars);
+	await saveProjectWarehouseEnvVars(projectId, connectionName, storedCredentials.provider, updatedEnvVars);
 }
 
 function decryptStoredEnvVars(encryptedCredentials: string): Record<string, string> {
@@ -109,8 +132,10 @@ function parseStoredValue(storedValue: string): unknown {
 	}
 }
 
-function toFieldLabel(name: string, provider: WarehouseProvider): string {
-	const prefix = `NAO_ONBOARDING_${provider.toUpperCase().replace(/-/g, '_')}_`;
-	const words = (name.startsWith(prefix) ? name.slice(prefix.length) : name).toLowerCase().replace(/_/g, ' ');
+function toFieldLabel(name: string, provider: WarehouseProvider, connectionName: string): string {
+	const connectionPrefix = `NAO_WAREHOUSE_${connectionName.toUpperCase().replace(/[^A-Z0-9]+/g, '_')}_`;
+	const onboardingPrefix = `NAO_ONBOARDING_${provider.toUpperCase().replace(/-/g, '_')}_`;
+	const prefix = [connectionPrefix, onboardingPrefix].find((candidate) => name.startsWith(candidate));
+	const words = (prefix ? name.slice(prefix.length) : name).toLowerCase().replace(/_/g, ' ');
 	return words.charAt(0).toUpperCase() + words.slice(1);
 }

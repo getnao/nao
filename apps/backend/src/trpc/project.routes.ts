@@ -71,7 +71,7 @@ import {
 	seedAllUsersLlmAccess,
 } from '../services/user-group-llm-access.service';
 import {
-	getProjectWarehouseCredentialsSummary,
+	getProjectWarehouseCredentialsSummaries,
 	updateProjectWarehouseCredentials,
 } from '../services/warehouse-credentials';
 import { AgentSettings } from '../types/agent-settings';
@@ -1596,9 +1596,11 @@ export const projectRoutes = {
 	getEnvVars: adminProtectedProcedure.query(async ({ ctx }) => {
 		const [storedVars, warehouseCredentials] = await Promise.all([
 			projectQueries.getEnvVars(ctx.project.id),
-			getProjectWarehouseCredentialsSummary(ctx.project.id),
+			getProjectWarehouseCredentialsSummaries(ctx.project.id),
 		]);
-		const warehouseCredentialNames = new Set(warehouseCredentials?.fields.map((field) => field.name));
+		const warehouseCredentialNames = new Set(
+			warehouseCredentials.flatMap((credentials) => credentials.fields.map((field) => field.name)),
+		);
 		const requiredVars = (ctx.project.path ? extractRequiredEnvVars(ctx.project.path) : []).filter(
 			(name) => !warehouseCredentialNames.has(name),
 		);
@@ -1611,9 +1613,14 @@ export const projectRoutes = {
 	}),
 
 	updateWarehouseCredentials: adminProtectedProcedure
-		.input(z.object({ values: z.record(z.string(), z.string().min(1)) }))
+		.input(
+			z.object({
+				connectionName: z.string().trim().min(1).max(200),
+				values: z.record(z.string(), z.string().min(1)),
+			}),
+		)
 		.mutation(async ({ ctx, input }) => {
-			await updateProjectWarehouseCredentials(ctx.project.id, input.values);
+			await updateProjectWarehouseCredentials(ctx.project.id, input.connectionName, input.values);
 			await reconcileProjectReadiness(ctx.project.id);
 			void mcpService.refreshProjectConfig(ctx.project.id);
 		}),

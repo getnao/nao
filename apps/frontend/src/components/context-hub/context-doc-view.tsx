@@ -1,6 +1,8 @@
 import { TESTS_FOLDER } from '@nao/shared/test-paths';
+import { requestWarehouseCredentials } from '@nao/shared/tools';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useBlocker, useNavigate } from '@tanstack/react-router';
+import { Cog } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useDefaultLayout } from 'react-resizable-panels';
 
@@ -8,7 +10,7 @@ import type { ShownContextHubPage } from '@nao/backend/chat';
 import type { SkillPage } from '@/components/context-hub/context-hub-skill-page';
 import type { ContextHubView } from '@/hooks/use-context-hub-view';
 import type { ContextExplorerSearch, DocViewTestsPage } from '@/lib/context-explorer-search';
-import type { ContextHubContent } from '@/lib/context-hub';
+import type { ContextHubContent, ContextHubWarehouseConnection } from '@/lib/context-hub';
 import { ContextHubChatPanel, useContextHubChatPanelOpen } from '@/components/context-hub/context-hub-chat-panel';
 import { ContextHubNavigator } from '@/components/context-hub/context-hub-navigator';
 import { ContextHubOverview } from '@/components/context-hub/context-hub-overview';
@@ -21,18 +23,22 @@ import { OpenEditorChatButton } from '@/components/editor-chat-panel';
 import { NewSkillButton, NewSkillDialog, useNewSkillScope } from '@/components/personal-skills';
 import { ContextGitPanel } from '@/components/settings/context-git-panel';
 import { ContextSidebar } from '@/components/settings/context-sidebar';
+import { EditorTab, TabBar } from '@/components/settings/sortable-tabs';
+import { WarehouseCredentialsSection } from '@/components/settings/warehouse-credentials-section';
 import { Button } from '@/components/ui/button';
 import { ResizablePanel, ResizablePanelGroup, ResizableSeparator } from '@/components/ui/resizable';
 import { Spinner } from '@/components/ui/spinner';
 import { FileExplorerWorktreeProvider } from '@/contexts/file-explorer-worktree';
 import { useRegisterOpenContextFileCallback } from '@/contexts/open-context-file-callback';
 import { useContextChanges } from '@/hooks/use-context-changes';
+import { usePermissions } from '@/hooks/use-permissions';
 import { useTestSuite } from '@/hooks/use-upstream-context';
 import { invalidateExplorerQueries } from '@/lib/context-explorer-queries';
 import { getDocViewTestsPage } from '@/lib/context-explorer-search';
 import {
 	buildContextHubContent,
 	findTableOfPath,
+	getContextHubWarehouseConnections,
 	groupTablesByLocation,
 	matchesContextHubDoc,
 	matchesContextHubTable,
@@ -46,7 +52,8 @@ type ViewerTarget =
 	| { type: 'file'; path: string | null }
 	| { type: 'diff'; path: string }
 	| { type: 'tests'; runId?: string }
-	| { type: 'test'; path: string; runId?: string };
+	| { type: 'test'; path: string; runId?: string }
+	| { type: 'credentials'; connectionKey: string };
 
 /** A diff stays shown only while the URL points at the file it was opened over, so Back and Forward replace it. */
 interface ShownDiff {
@@ -66,6 +73,7 @@ export function ContextDocView({
 	/** Absent for people who only get the doc view. */
 	onSwitchView?: (view: ContextHubView, openPath: string | null) => void;
 }) {
+	const { isAdmin } = usePermissions();
 	const testsPage = getDocViewTestsPage(contextSearch);
 	const requestedPath = testsPage ? null : (contextSearch.path ?? null);
 	const navigate = useNavigate();
@@ -75,6 +83,7 @@ export function ContextDocView({
 	const [shownDiff, setShownDiff] = useState<ShownDiff | null>(null);
 	const diffPath = shownDiff?.requestedPath === requestedPath ? shownDiff.path : null;
 	const [pendingTarget, setPendingTarget] = useState<ViewerTarget | null>(null);
+	const [selectedWarehouseConnectionKey, setSelectedWarehouseConnectionKey] = useState<string | null>(null);
 	const [isNewSkillOpen, setIsNewSkillOpen] = useState(false);
 	const [newSkillScope, setNewSkillScope] = useNewSkillScope();
 	const isSkillsLinkOpen = contextSearch.skills === 'open';
@@ -85,7 +94,19 @@ export function ContextDocView({
 	const [isChatOpen, setIsChatOpen] = useContextHubChatPanelOpen();
 	const changedFileCount = useContextChanges().changedFiles.data?.length ?? 0;
 	const fileTree = useQuery(trpc.contextExplorer.getFileTree.queryOptions());
+	const warehouseCredentials = useQuery({ ...trpc.project.getEnvVars.queryOptions(), enabled: isAdmin }).data
+		?.warehouseCredentials;
 	const content = useMemo(() => buildContextHubContent(fileTree.data?.entries ?? []), [fileTree.data]);
+	const warehouseConnections = useMemo(() => getContextHubWarehouseConnections(content.tables), [content.tables]);
+	const selectedWarehouseConnection =
+		warehouseConnections.find((connection) => connection.key === selectedWarehouseConnectionKey) ?? null;
+	const providerCredentials =
+		warehouseCredentials?.filter((credentials) => credentials.provider === selectedWarehouseConnection?.provider) ??
+		[];
+	const selectedManagedCredentials =
+		providerCredentials.find(
+			(credentials) => credentials.connectionName === selectedWarehouseConnection?.provider,
+		) ?? (providerCredentials.length === 1 ? providerCredentials[0] : null);
 	const tables = useMemo(
 		() => content.tables.filter((table) => matchesContextHubTable(table, search)),
 		[content.tables, search],
@@ -108,6 +129,16 @@ export function ContextDocView({
 
 	const showTarget = (target: ViewerTarget) => {
 		setIsDirty(false);
+		setSelectedWarehouseConnectionKey(target.type === 'credentials' ? target.connectionKey : null);
+		if (target.type === 'credentials') {
+			setSkillPage(null);
+			setShownDiff(null);
+			isShowingTargetRef.current = true;
+			void navigate({ to: '.', search: {} }).finally(() => {
+				isShowingTargetRef.current = false;
+			});
+			return;
+		}
 		if (target.type === 'skill') {
 			setSkillPage(target.page);
 			return;
@@ -136,6 +167,7 @@ export function ContextDocView({
 	const openSkillPage = (page: SkillPage) => requestTarget({ type: 'skill', page });
 	const openTests = (runId?: string) => requestTarget({ type: 'tests', runId });
 	const openTest = (path: string, runId?: string) => requestTarget({ type: 'test', path, runId });
+	const openWarehouseConnection = (connectionKey: string) => requestTarget({ type: 'credentials', connectionKey });
 
 	useRegisterOpenContextFileCallback(openFile, [openFile]);
 
@@ -164,6 +196,12 @@ export function ContextDocView({
 			onSwitchView('files', unlistedRequestedPath);
 		}
 	}, [unlistedRequestedPath, onSwitchView]);
+
+	useEffect(() => {
+		if (requestedPath || contextSearch.test || contextSearch.testRun || contextSearch.tests) {
+			setSelectedWarehouseConnectionKey(null);
+		}
+	}, [requestedPath, contextSearch.test, contextSearch.testRun, contextSearch.tests]);
 
 	const refreshChanges = async () => {
 		setShownDiff(null);
@@ -230,6 +268,9 @@ export function ContextDocView({
 										onNewSkill={() => setIsNewSkillOpen(true)}
 										skillPage={skillPage}
 										onOpenSkillPage={openSkillPage}
+										warehouseConnections={warehouseConnections}
+										selectedWarehouseConnectionKey={selectedWarehouseConnectionKey}
+										onOpenWarehouseConnection={openWarehouseConnection}
 									/>
 								)
 							}
@@ -253,7 +294,13 @@ export function ContextDocView({
 
 					<ResizablePanel id='viewer' minSize={300}>
 						<div className='h-full bg-background'>
-							{skillPage ? (
+							{selectedWarehouseConnection ? (
+								<WarehouseConnectionPage
+									connection={selectedWarehouseConnection}
+									managedConnectionName={selectedManagedCredentials?.connectionName ?? null}
+									isAdmin={isAdmin}
+								/>
+							) : skillPage ? (
 								<ContextHubSkillPage
 									page={skillPage}
 									onOpenPage={openSkillPage}
@@ -347,7 +394,57 @@ export function ContextDocView({
 	);
 }
 
-function toTargetSearch(target: Exclude<ViewerTarget, { type: 'diff' | 'skill' }>): ContextExplorerSearch {
+function WarehouseConnectionPage({
+	connection,
+	managedConnectionName,
+	isAdmin,
+}: {
+	connection: ContextHubWarehouseConnection;
+	managedConnectionName: string | null;
+	isAdmin: boolean;
+}) {
+	const labels: Record<string, string> = requestWarehouseCredentials.WAREHOUSE_PROVIDER_LABELS;
+	const providerLabel = connection.provider ? (labels[connection.provider] ?? connection.provider) : 'Database';
+
+	return (
+		<div className='flex h-full flex-col'>
+			<TabBar
+				label='Warehouse connection'
+				leading={
+					<div
+						className='flex min-w-0 shrink items-center gap-1.5 border-r pr-2.5 pl-1.5 text-[13px]'
+						title={`${connection.database ?? providerLabel} · ${providerLabel}`}
+					>
+						<Cog className='size-4 shrink-0' />
+						<span className='truncate font-medium'>{connection.database ?? providerLabel}</span>
+					</div>
+				}
+			>
+				<EditorTab label='Credentials' isActive isUnsaved={false} onSelect={() => undefined} />
+			</TabBar>
+			<div className='min-h-0 flex-1 overflow-y-auto'>
+				<div className='mx-auto w-full max-w-5xl px-8 py-8'>
+					{managedConnectionName ? (
+						<WarehouseCredentialsSection isAdmin={isAdmin} connectionName={managedConnectionName} />
+					) : (
+						<section className='flex flex-col gap-2'>
+							<h2 className='text-base font-semibold'>Warehouse credentials</h2>
+							<div className='rounded-xl border p-4 text-sm text-muted-foreground'>
+								{isAdmin
+									? 'This connection is configured in nao_config.yaml. Editing its credentials here requires backend support.'
+									: 'Only project admins can manage warehouse credentials.'}
+							</div>
+						</section>
+					)}
+				</div>
+			</div>
+		</div>
+	);
+}
+
+function toTargetSearch(
+	target: Exclude<ViewerTarget, { type: 'credentials' | 'diff' | 'skill' }>,
+): ContextExplorerSearch {
 	switch (target.type) {
 		case 'file':
 			return { path: target.path ?? undefined };

@@ -6,6 +6,7 @@ import {
 	findContextHubItem,
 	findTableOfPath,
 	formatTableLocation,
+	getContextHubWarehouseConnections,
 	groupTablesByLocation,
 	isListedInContextHub,
 	matchesContextHubDoc,
@@ -43,6 +44,21 @@ describe('buildContextHubContent', () => {
 					{ path: `${TABLE_FOLDER}/custom_notes.md`, label: 'custom_notes' },
 				],
 			},
+		]);
+	});
+
+	it('lists distinct warehouse connections across their synced tables', () => {
+		const { tables } = buildContextHubContent(
+			tree([
+				'/databases/type=snowflake/database=analytics/schema=public/table=orders/columns.md',
+				'/databases/type=snowflake/database=analytics/schema=finance/table=invoices/columns.md',
+				'/databases/type=postgres/database=operations/schema=public/table=users/columns.md',
+			]),
+		);
+
+		expect(getContextHubWarehouseConnections(tables)).toEqual([
+			{ key: '["postgres","operations"]', provider: 'postgres', database: 'operations' },
+			{ key: '["snowflake","analytics"]', provider: 'snowflake', database: 'analytics' },
 		]);
 	});
 
