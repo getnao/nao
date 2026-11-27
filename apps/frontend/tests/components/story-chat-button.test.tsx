@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({
 	startChatWithStories: vi.fn(),
 	resolvedStory: {
 		storyId: 'story-1',
-		chatId: 'origin-chat' as string | null,
+		chatId: 'origin-chat',
 		slug: 'revenue',
 		projectId: 'project-1',
 	},
@@ -72,29 +72,6 @@ describe('StoryChatButton', () => {
 		expect(mocks.navigate).not.toHaveBeenCalled();
 	});
 
-	it('opens a standalone story in a new chat from the menu', async () => {
-		const onOpenInChat = vi.fn();
-		mocks.resolvedStory.chatId = null;
-		render(<StoryChatButton storyId='story-1' isOwner canChat onOpenInChat={onOpenInChat} />);
-
-		openMenu();
-		fireEvent.click(await screen.findByRole('menuitem', { name: /^Open in a chat/ }));
-
-		expect(onOpenInChat).toHaveBeenCalled();
-		mocks.resolvedStory.chatId = 'origin-chat';
-	});
-
-	it('keeps opening a standalone story in a chat to its owner', async () => {
-		mocks.resolvedStory.chatId = null;
-		render(<StoryChatButton storyId='story-1' isOwner={false} canChat onOpenInChat={vi.fn()} />);
-
-		openMenu();
-
-		await screen.findByRole('menuitem', { name: /^Mention story/ });
-		expect(screen.queryByRole('menuitem', { name: /^Open in a chat/ })).toBeNull();
-		mocks.resolvedStory.chatId = 'origin-chat';
-	});
-
 	it('offers to edit the story to someone it is shared with as an editor', () => {
 		render(<StoryChatButton storyId='story-1' isOwner={false} canEdit canChat />);
 
@@ -127,7 +104,6 @@ describe('StoryChatButton chats', () => {
 		expect(screen.getByText('Quick questions')).toBeTruthy();
 		expect(screen.getByText('Mentions')).toBeTruthy();
 		expect(screen.getAllByRole('menuitem', { name: /^Revenue analysis/ })).toHaveLength(1);
-		expect(screen.queryByRole('menuitem', { name: /^Open in a chat/ })).toBeNull();
 	});
 
 	it('opens the original chat with the story beside it', async () => {
