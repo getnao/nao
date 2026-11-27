@@ -48,10 +48,8 @@ const QUERY_RESULTS: Record<string, unknown> = {
 	},
 	mentioning: {
 		data: {
-			chats: [
-				{ chatId: 'origin-chat', title: 'Revenue analysis', updatedAt: NOW, isOrigin: true },
-				{ chatId: 'other-chat', title: 'Churn deep dive', updatedAt: NOW, isOrigin: false },
-			],
+			originalChat: { status: 'available', chatId: 'origin-chat', title: 'Revenue analysis', updatedAt: NOW },
+			chats: [{ chatId: 'other-chat', title: 'Churn deep dive', updatedAt: NOW }],
 		},
 		isPending: false,
 		isError: false,
@@ -145,6 +143,23 @@ describe('StoryChatButton chats', () => {
 				state: { openStorySlug: 'revenue' },
 			}),
 		);
+	});
+
+	it.each([
+		[{ status: 'deleted' }, 'This chat was deleted'],
+		[{ status: 'not_owned', ownerName: 'Alice' }, "Alice's chat"],
+	])('says why the original chat cannot be opened when it is %o', async (originalChat, reason) => {
+		const mentioning = QUERY_RESULTS.mentioning as { data: { originalChat: unknown } };
+		const availableChat = mentioning.data.originalChat;
+		mentioning.data.originalChat = originalChat;
+		render(<StoryChatButton storyId='story-1' isOwner canChat />);
+
+		openMenu();
+
+		const item = await screen.findByRole('menuitem', { name: reason });
+		expect(item.getAttribute('aria-disabled')).toBe('true');
+		expect(screen.getByText('Original chat')).toBeTruthy();
+		mentioning.data.originalChat = availableChat;
 	});
 
 	it('opens a quick question in the ask bar and a mention on its page', async () => {

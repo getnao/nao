@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { AtSign, ChevronDown, Loader2, MessageCircle, MessagesCircle } from 'lucide-react';
+import type { StoryOriginalChat } from '@nao/shared/types';
 import type { LucideIcon } from 'lucide-react';
 
 import { ChatListSection } from '@/components/chat-list-menu-section';
@@ -138,22 +139,41 @@ function StoryChatLists({
 	onOpenChat: (chatId: string) => void;
 }) {
 	const { quickQuestions, mentioningChats } = lists;
-	const chats = mentioningChats.data?.chats ?? [];
-	const originalChats = chats.filter((chat) => chat.isOrigin);
-	const mentions = chats.filter((chat) => !chat.isOrigin);
+	const originalChat = mentioningChats.data?.originalChat ?? null;
 
 	return (
 		<>
-			<ChatListSection title='Original chat' chats={originalChats} hasCount={false} onOpen={onOpenChat} />
+			<ChatListSection
+				title='Original chat'
+				chats={originalChat?.status === 'available' ? [originalChat] : []}
+				hasCount={false}
+				unavailableReason={describeUnavailableOriginalChat(originalChat)}
+				onOpen={onOpenChat}
+			/>
 			<ChatListSection
 				title='Quick questions'
 				query={quickQuestions}
 				chats={quickQuestions.data ?? []}
 				onOpen={onOpenQuickQuestion}
 			/>
-			<ChatListSection title='Mentions' query={mentioningChats} chats={mentions} onOpen={onOpenChat} />
+			<ChatListSection
+				title='Mentions'
+				query={mentioningChats}
+				chats={mentioningChats.data?.chats ?? []}
+				onOpen={onOpenChat}
+			/>
 		</>
 	);
+}
+
+function describeUnavailableOriginalChat(originalChat: StoryOriginalChat | null): string | undefined {
+	if (originalChat?.status === 'deleted') {
+		return 'This chat was deleted';
+	}
+	if (originalChat?.status === 'not_owned') {
+		return `${originalChat.ownerName}'s chat`;
+	}
+	return undefined;
 }
 
 function useStoryChatLists(storyId: string | null, canChat: boolean) {

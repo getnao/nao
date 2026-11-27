@@ -12,6 +12,7 @@ export function ChatListSection({
 	chats,
 	hasSeparator = true,
 	hasCount = true,
+	unavailableReason,
 	onOpen,
 }: {
 	title: string;
@@ -19,11 +20,12 @@ export function ChatListSection({
 	chats: { chatId: string; title: string; updatedAt: string | Date }[];
 	hasSeparator?: boolean;
 	hasCount?: boolean;
+	unavailableReason?: string;
 	onOpen: (chatId: string) => void;
 }) {
 	const [isExpanded, setIsExpanded] = useState(false);
 
-	if (!query?.isError && chats.length === 0) {
+	if (!query?.isError && !unavailableReason && chats.length === 0) {
 		return null;
 	}
 
@@ -46,6 +48,11 @@ export function ChatListSection({
 				>
 					<RotateCw strokeWidth={2.25} />
 					<span>Couldn't load, retry</span>
+				</DropdownMenuItem>
+			)}
+			{unavailableReason && (
+				<DropdownMenuItem disabled className='font-normal text-muted-foreground'>
+					{unavailableReason}
 				</DropdownMenuItem>
 			)}
 			{listedChats.map((chat) => (
