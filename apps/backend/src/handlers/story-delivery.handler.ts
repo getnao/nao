@@ -7,6 +7,8 @@ import {
 } from '@nao/shared/types';
 
 import type { DBScheduledJob, DBStory, DBStoryDelivery } from '../db/abstractSchema';
+import * as activityQueries from '../queries/activity.queries';
+import * as notificationQueries from '../queries/notification.queries';
 import * as projectQueries from '../queries/project.queries';
 import * as scheduledJobQueries from '../queries/scheduled-job.queries';
 import * as sharedStoryQueries from '../queries/shared-story.queries';
@@ -16,13 +18,18 @@ import * as storyFolderQueries from '../queries/story-folder.queries';
 import * as userQueries from '../queries/user.queries';
 import { renderCustomStoryPdf } from '../services/custom-story-export';
 import { omitAccessDeniedQueries, refreshStoryById, refreshStoryForViewer } from '../services/live-story';
-import { NotificationChannelDeliveryError, notifyUsers } from '../services/notification.service';
+import {
+	NotificationChannelDeliveryError,
+	notifyStoryDeliveryFailed,
+	notifyUsers,
+} from '../services/notification.service';
 import { resolveDeliveryRecipientUserIds } from '../services/story-recipients';
 import { hasEffectiveWarehouseRestrictions } from '../services/user-group-context-access.service';
 import type { EmailAttachment } from '../types/email';
 import type { ChannelDeliveryAttempt } from '../types/notification';
+import type { StoryDeliveryActivityPayload } from '../types/story-monitoring';
 import { withKeyedLock } from '../utils/keyed-lock';
-import { logger } from '../utils/logger';
+import { describeError, logger } from '../utils/logger';
 import { buildStoryEmailHtml, buildStoryPdfAttachment } from '../utils/story-email';
 import { storyPath } from '../utils/story-links';
 
@@ -109,10 +116,12 @@ export async function runScheduledStoryDelivery(
 		if (!context) {
 			return;
 		}
-		const { queryData } = await refreshStoryById(storyId, {
-			billingAccessVerifiedProjectId: context.projectId,
+		await recordDelivery(context, async () => {
+			const { queryData } = await refreshStoryById(storyId, {
+				billingAccessVerifiedProjectId: context.projectId,
+			});
+			return deliverToRecipients(context, queryData, skipDeliveries);
 		});
-		await deliverToRecipients(context, queryData, skipDeliveries);
 	});
 }
 
@@ -121,19 +130,108 @@ export async function deliverStoryOnRefresh(
 	refreshCron: string | null,
 	queryData: StoryQueryData,
 ): Promise<void> {
+	const context = await loadRefreshDeliveryContext(storyId, refreshCron);
+	if (context) {
+		await recordDelivery(context, () => deliverToRecipients(context, queryData));
+	}
+}
+
+/** A delivery that waits for a refresh shows as failed when the refresh does, so its editor sees nothing went out. */
+export async function recordDeliverySkippedByRefresh(
+	storyId: string,
+	refreshCron: string | null,
+	refreshError: string,
+): Promise<void> {
+	const context = await loadRefreshDeliveryContext(storyId, refreshCron);
+	if (!context) {
+		return;
+	}
+	const activity = await startDeliveryActivity(context);
+	await activityQueries.failActivity(activity.id, `Not sent, the refresh failed: ${refreshError}`, {
+		...summarizeDelivery(context, NOTHING_DELIVERED),
+		refreshFailed: true,
+	});
+}
+
+async function loadRefreshDeliveryContext(storyId: string, refreshCron: string | null) {
 	const delivery = await storyDeliveryQueries.getByStoryId(storyId);
 	if (!delivery || !delivery.enabled) {
-		return;
+		return null;
 	}
 	const deliversOnRefresh = delivery.cron === null || delivery.cron === refreshCron;
-	if (!deliversOnRefresh) {
+	return deliversOnRefresh ? loadDeliveryContext(storyId) : null;
+}
+
+/** Keeps each send as a `story.delivered` activity with what every channel reached, and alerts the owner on failure. */
+async function recordDelivery(context: DeliveryContext, send: () => Promise<DeliveryOutcome>): Promise<void> {
+	const activity = await startDeliveryActivity(context);
+	try {
+		await activityQueries.completeActivity(activity.id, summarizeDelivery(context, await send()));
+	} catch (error) {
+		const outcome = error instanceof NotificationChannelDeliveryError ? error : NOTHING_DELIVERED;
+		const message = describeDeliveryFailure(error);
+		await activityQueries.failActivity(activity.id, message, summarizeDelivery(context, outcome));
+		await alertOwnerOfFailedDelivery(context, message);
+		throw error;
+	}
+}
+
+function startDeliveryActivity({ story, projectId }: DeliveryContext) {
+	return activityQueries.createActivity({
+		projectId,
+		userId: story.userId,
+		type: 'story.delivered',
+		status: 'running',
+		trigger: 'schedule',
+		storyId: story.id,
+		chatId: story.chatId,
+	});
+}
+
+function summarizeDelivery(
+	{ delivery, recipientUserIds }: DeliveryContext,
+	outcome: DeliveryOutcome,
+): StoryDeliveryActivityPayload {
+	return {
+		recipients: recipientUserIds.length,
+		channels: delivery.channels.map((channel) => {
+			const failed = outcome.failed.filter((attempt) => attempt.channel === channel);
+			return {
+				channel,
+				sent: outcome.succeeded.filter((attempt) => attempt.channel === channel).length,
+				failed: failed.length,
+				error: failed.find((attempt) => attempt.error)?.error,
+			};
+		}),
+	};
+}
+
+function describeDeliveryFailure(error: unknown): string {
+	if (!(error instanceof NotificationChannelDeliveryError)) {
+		return describeError(error);
+	}
+	const reasons = new Set(error.failed.map((attempt) => `${attempt.channel}: ${attempt.error ?? 'failed'}`));
+	return [...reasons].join('\n');
+}
+
+async function alertOwnerOfFailedDelivery({ story, projectId }: DeliveryContext, errorMessage: string): Promise<void> {
+	const ownerId = story.userId ?? (await storyQueries.getStoryOwnerId(story.id));
+	if (!ownerId || (await notificationQueries.hasStoryHealthAlertToday(ownerId, story.id, 'delivery'))) {
 		return;
 	}
-
-	const context = await loadDeliveryContext(storyId);
-	if (context) {
-		await deliverToRecipients(context, queryData);
-	}
+	await notifyStoryDeliveryFailed({
+		projectId,
+		ownerId,
+		storyId: story.id,
+		storyTitle: story.title,
+		errorMessage,
+	}).catch((notifyError) => {
+		logger.error(`Failed to alert the owner of a failed delivery: ${describeError(notifyError)}`, {
+			source: 'system',
+			projectId,
+			context: { storyId: story.id },
+		});
+	});
 }
 
 async function loadDeliveryContext(storyId: string): Promise<DeliveryContext | null> {
@@ -171,11 +269,10 @@ async function deliverToRecipients(
 	context: DeliveryContext,
 	queryData: StoryQueryData,
 	skipDeliveries: ChannelDeliveryAttempt[] = [],
-): Promise<void> {
+): Promise<DeliveryOutcome> {
 	const restrictedUserIds = await listRestrictedRecipientIds(context);
 	if (restrictedUserIds.length === 0) {
-		await deliver(context, { queryData }, skipDeliveries);
-		return;
+		return deliver(context, { queryData }, skipDeliveries);
 	}
 
 	const unrestrictedUserIds = context.recipientUserIds.filter((userId) => !restrictedUserIds.includes(userId));
@@ -188,13 +285,12 @@ async function deliverToRecipients(
 		);
 	}
 
+	const succeeded = outcomes.flatMap((outcome) => outcome.succeeded);
 	const failed = outcomes.flatMap((outcome) => outcome.failed);
 	if (failed.length > 0) {
-		throw new NotificationChannelDeliveryError(
-			outcomes.flatMap((outcome) => outcome.succeeded),
-			failed,
-		);
+		throw new NotificationChannelDeliveryError(succeeded, failed);
 	}
+	return { succeeded, failed };
 }
 
 async function listRestrictedRecipientIds(context: DeliveryContext): Promise<string[]> {
@@ -221,6 +317,8 @@ async function buildRestrictedRecipientContent(context: DeliveryContext, userId:
 
 type DeliveryOutcome = Pick<NotificationChannelDeliveryError, 'succeeded' | 'failed'>;
 
+const NOTHING_DELIVERED: DeliveryOutcome = { succeeded: [], failed: [] };
+
 async function attemptDelivery(
 	context: DeliveryContext,
 	recipientUserIds: string[],
@@ -232,18 +330,20 @@ async function attemptDelivery(
 		.flatMap((userId) => context.delivery.channels.map((channel) => ({ userId, channel })))
 		.filter((attempt) => !skipped.has(deliveryAttemptKey(attempt)));
 	if (pending.length === 0) {
-		return { succeeded: [], failed: [] };
+		return NOTHING_DELIVERED;
 	}
 	try {
-		await deliver({ ...context, recipientUserIds }, await buildContent(), skipDeliveries);
-		return { succeeded: pending, failed: [] };
+		return await deliver({ ...context, recipientUserIds }, await buildContent(), skipDeliveries);
 	} catch (error) {
 		logger.error(`Failed to deliver story to ${recipientUserIds.length} recipient(s): ${String(error)}`, {
 			source: 'system',
 			projectId: context.projectId,
 			context: { storyId: context.story.id, recipientUserIds },
 		});
-		return error instanceof NotificationChannelDeliveryError ? error : { succeeded: [], failed: pending };
+		const reason = describeError(error);
+		return error instanceof NotificationChannelDeliveryError
+			? error
+			: { succeeded: [], failed: pending.map((attempt) => ({ ...attempt, error: reason })) };
 	}
 }
 
@@ -251,7 +351,7 @@ async function deliver(
 	context: DeliveryContext,
 	content: DeliveryContent,
 	skipDeliveries: ChannelDeliveryAttempt[] = [],
-): Promise<void> {
+): Promise<DeliveryOutcome> {
 	const { delivery, story, projectId, recipientUserIds } = context;
 	const { queryData, narratives } = content;
 
@@ -264,7 +364,7 @@ async function deliver(
 	const ownerName = ownerId ? await userQueries.getUserName(ownerId) : null;
 	const openingRecipientUserIds = await ensureRecipientsCanOpenStory(story.id, projectId, ownerId, recipientUserIds);
 	if (openingRecipientUserIds.length === 0) {
-		return;
+		return NOTHING_DELIVERED;
 	}
 	const linkUrl = storyPath(story.id);
 	const isCustom = story.format === 'custom';
@@ -286,9 +386,9 @@ async function deliver(
 
 	const currentRecipientUserIds = await filterCurrentProjectMembers(projectId, openingRecipientUserIds);
 	if (currentRecipientUserIds.length === 0) {
-		return;
+		return NOTHING_DELIVERED;
 	}
-	await notifyUsers(
+	const report = await notifyUsers(
 		currentRecipientUserIds,
 		{
 			category: 'story_refresh',
@@ -312,6 +412,7 @@ async function deliver(
 		projectId,
 		context: { storyId: story.id },
 	});
+	return report;
 }
 
 async function filterCurrentProjectMembers(projectId: string, userIds: string[]): Promise<string[]> {

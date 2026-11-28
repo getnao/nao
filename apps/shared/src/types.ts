@@ -121,6 +121,12 @@ export type StorySubscriptionNotificationPayload = {
 	ownerName: string;
 };
 
+export type StoryHealthNotificationPayload = {
+	kind: 'story_health';
+	storyId: string;
+	reason: 'cost' | 'delivery';
+};
+
 /** `storyId` and `storyTitle` are set when a single story was handed over. */
 export type StoryTransferNotificationPayload = {
 	kind: 'story_transfer';

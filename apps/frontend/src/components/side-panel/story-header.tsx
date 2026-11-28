@@ -5,7 +5,6 @@ import {
 	Ellipsis,
 	Eye,
 	Info,
-	Gauge,
 	Loader2,
 	Maximize2,
 	Pencil,
@@ -35,6 +34,7 @@ import { useMentionedStoriesContext } from '@/contexts/mentioned-stories';
 import { useEffectiveUserGroupFeatures } from '@/hooks/use-effective-user-group-features';
 import { useIsMobile } from '@/hooks/use-is-mobile';
 import { useMovableStory } from '@/hooks/use-movable-story';
+import { StoryMonitoringMenuItem } from '@/components/story-monitoring-dialog';
 import { StoryFolderPickerDialog, StoryMoveToFolderMenuItem } from '@/components/story-move-to-folder';
 import { StoryDownloadMenu, canDownloadStory } from '@/components/story-download';
 import {
@@ -361,11 +361,7 @@ export const StoryHeader = memo(function StoryHeader({
 				{movableStory && <StoryMoveToFolderMenuItem onSelect={() => setIsFolderPickerOpen(true)} />}
 				{!isReadonlyMode && (
 					<>
-						<DropdownMenuItem onSelect={onOpenAnalytics}>
-							<Gauge strokeWidth={2.25} />
-							<span>Monitoring</span>
-							<span aria-label='New failures' className='ml-auto size-1.5 rounded-full bg-destructive' />
-						</DropdownMenuItem>
+						<StoryMonitoringMenuItem storyId={storyId} onSelect={onOpenAnalytics} />
 						<DropdownMenuItem onSelect={onEnlarge} disabled={!storyId}>
 							<Maximize2 strokeWidth={2.25} />
 							<span>Expand</span>

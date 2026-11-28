@@ -1,4 +1,5 @@
-import { and, count, desc, eq, isNull } from 'drizzle-orm';
+import type { StoryHealthNotificationPayload } from '@nao/shared/types';
+import { and, count, desc, eq, gte, isNull } from 'drizzle-orm';
 
 import s, { DBNotification, NewNotification } from '../db/abstractSchema';
 import { db } from '../db/db';
@@ -57,4 +58,29 @@ export const markAllRead = async (userId: string, projectId: string): Promise<vo
 			),
 		)
 		.execute();
+};
+
+/** Story health alerts go out once a day at most per story and reason. */
+export const hasStoryHealthAlertToday = async (
+	userId: string,
+	storyId: string,
+	reason: StoryHealthNotificationPayload['reason'],
+): Promise<boolean> => {
+	const now = new Date();
+	const startOfDay = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+	const rows = await db
+		.select({ payload: s.notification.payload })
+		.from(s.notification)
+		.where(
+			and(
+				eq(s.notification.userId, userId),
+				eq(s.notification.category, 'story_health'),
+				gte(s.notification.createdAt, startOfDay),
+			),
+		)
+		.execute();
+	return rows.some(({ payload }) => {
+		const health = payload as Partial<StoryHealthNotificationPayload> | null;
+		return health?.storyId === storyId && health.reason === reason;
+	});
 };

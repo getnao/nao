@@ -2,6 +2,7 @@ import type {
 	SharedItemLabel,
 	SharedNotificationPayload,
 	ShareRole,
+	StoryHealthNotificationPayload,
 	StoryRefreshNotificationPayload,
 	StorySubscriptionNotificationPayload,
 	StoryTransferNotificationPayload,
@@ -16,7 +17,7 @@ import * as sharedStoryQueries from '../queries/shared-story.queries';
 import * as userQueries from '../queries/user.queries';
 import type { ChannelDeliveryAttempt, NotificationRecipient, NotifyInput } from '../types/notification';
 import { buildSharedItemEmail } from '../utils/email-builders';
-import { logger } from '../utils/logger';
+import { describeError, logger } from '../utils/logger';
 import { storyPath } from '../utils/story-links';
 import { notificationChannels } from './notification-channels';
 import { resolveDeliverySubscriberIds } from './story-recipients';
@@ -186,6 +187,57 @@ export async function notifyStoryRefreshFailed(params: {
 	});
 }
 
+/** Tells the story owner, once a day at most, that the story's model calls went over its daily cost limit. */
+export async function notifyStoryCostOverLimit(params: {
+	projectId: string;
+	ownerId: string;
+	storyId: string;
+	storyTitle: string;
+	costUsd: number;
+	limitUsd: number;
+	refreshes: number;
+}): Promise<void> {
+	const payload: StoryHealthNotificationPayload = { kind: 'story_health', storyId: params.storyId, reason: 'cost' };
+	await notify({
+		userId: params.ownerId,
+		projectId: params.projectId,
+		category: 'story_health',
+		title: `${params.storyTitle} cost ${formatUsd(params.costUsd)} today`,
+		body: `Above its ${formatUsd(params.limitUsd)} daily limit after ${params.refreshes} refresh${params.refreshes === 1 ? '' : 'es'}. Rewriting the live text on every refresh costs the most: a sparser schedule or static text lowers it.`,
+		linkUrl: storyPath(params.storyId),
+		ctaLabel: 'Open story',
+		payload,
+	});
+}
+
+export async function notifyStoryDeliveryFailed(params: {
+	projectId: string;
+	ownerId: string;
+	storyId: string;
+	storyTitle: string;
+	errorMessage: string;
+}): Promise<void> {
+	const payload: StoryHealthNotificationPayload = {
+		kind: 'story_health',
+		storyId: params.storyId,
+		reason: 'delivery',
+	};
+	await notify({
+		userId: params.ownerId,
+		projectId: params.projectId,
+		category: 'story_health',
+		title: `Delivery failed: ${params.storyTitle}`,
+		body: params.errorMessage,
+		linkUrl: storyPath(params.storyId),
+		ctaLabel: 'Open story',
+		payload,
+	});
+}
+
+function formatUsd(value: number): string {
+	return `$${value.toFixed(2)}`;
+}
+
 type ScheduledTestRun = Pick<
 	DBTestRun,
 	'id' | 'projectId' | 'triggeredByUserId' | 'status' | 'errorMessage' | 'passedAttempts' | 'totalAttempts'
@@ -344,9 +396,9 @@ export async function notifyUsers(
 	userIds: string[],
 	input: Omit<NotifyInput, 'userId'>,
 	options: DeliveryOptions = {},
-): Promise<void> {
+): Promise<RecipientDeliveryReport> {
 	if (userIds.length === 0) {
-		return;
+		return { succeeded: [], failed: [] };
 	}
 	const recipients = await userQueries.getUsersByIds(userIds);
 	const succeeded: ChannelDeliveryAttempt[] = [];
@@ -363,6 +415,7 @@ export async function notifyUsers(
 	if (options.throwOnChannelError && failed.length > 0) {
 		throw new NotificationChannelDeliveryError(succeeded, failed);
 	}
+	return { succeeded, failed };
 }
 
 export async function notifySharedItem(params: {
@@ -535,7 +588,7 @@ async function deliverToRecipient(
 			succeeded.push(attempt);
 			return;
 		}
-		failed.push(attempt);
+		failed.push({ ...attempt, error: describeError(result.reason) });
 		logger.error(
 			`Failed to deliver ${input.category} notification via ${targets[index].id}: ${String(result.reason)}`,
 			{

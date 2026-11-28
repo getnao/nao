@@ -1,21 +1,14 @@
 import { useMemo, useState } from 'react';
+import type { StoryMonitoring, StoryRefreshRun, StoryRefreshStep } from '@nao/backend/story-monitoring';
 
-import { formatDuration } from '@/lib/monitoring-format';
-import { formatUsd } from '@/lib/story-monitoring-mock';
+import { formatDuration, formatTokens, formatUsd } from '@/lib/monitoring-format';
 import { cn } from '@/lib/utils';
 
-export type RefreshSchedule = 'every_5_min' | 'hourly' | 'every_6_hours' | 'weekdays' | 'daily';
-type GridSchedule = 'every_5_min' | 'hourly';
-
+type Refresh = StoryMonitoring['refresh'];
 type RunStatus = 'ok' | 'failed' | 'missed' | 'running';
 
-interface Run {
-	at: Date;
+interface Run extends Omit<StoryRefreshRun, 'status'> {
 	status: RunStatus;
-	trigger: 'schedule' | 'manual';
-	durationMs: number;
-	costUsd: number;
-	error?: string;
 }
 
 interface Cell {
@@ -27,120 +20,158 @@ interface Cell {
 	isNext?: boolean;
 }
 
-const NOW = new Date('2026-11-27T10:12:00Z');
-const NEXT_RUN: Record<RefreshSchedule, Date> = {
-	every_5_min: new Date('2026-11-27T10:15:00Z'),
-	hourly: new Date('2026-11-27T11:00:00Z'),
-	every_6_hours: new Date('2026-11-27T12:00:00Z'),
-	weekdays: new Date('2026-11-27T12:00:00Z'),
-	daily: new Date('2026-11-28T07:00:00Z'),
-};
-const HOUR = 3_600_000;
+interface GridLayout {
+	columnLabels: string[];
+	rowLabel: (start: Date, rowIndex: number) => string;
+	buildRows: (runs: Run[], now: Date) => Cell[][];
+}
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
-const WAREHOUSE_ERROR = 'Snowflake warehouse COMPUTE_WH is suspended (code 000606).';
-const SCHEDULE_LABELS: Record<RefreshSchedule, string> = {
-	every_5_min: 'every 5 min',
-	hourly: 'every hour',
-	every_6_hours: '4 times a day',
-	weekdays: 'weekdays at 9:00, 12:00 and 17:00',
-	daily: 'every day at 7:00',
+const FIVE_MINUTES = 5 * MINUTE;
+const LATEST_RUNS = 72;
+
+const STATUS_BY_ACTIVITY: Record<StoryRefreshRun['status'], RunStatus> = {
+	completed: 'ok',
+	failed: 'failed',
+	cancelled: 'failed',
+	running: 'running',
+	missed: 'missed',
 };
 
-/** Sparse schedules fit every run of their window in the bar strip, so they get no grid. */
-const STRIP_ONLY_WINDOWS: Partial<Record<RefreshSchedule, string>> = {
-	every_6_hours: 'last 14 days',
-	weekdays: 'last 4 weeks',
-	daily: 'last 8 weeks',
+/** One square is one run; the window shrinks as the schedule gets denser, so the grid stays around 300 squares. */
+const LAYOUTS: Record<'dense' | 'hourly', GridLayout> = {
+	dense: {
+		columnLabels: Array.from({ length: 12 }, (_, slot) =>
+			slot % 3 === 0 ? `:${String(slot * 5).padStart(2, '0')}` : '',
+		),
+		rowLabel: (start, rowIndex) =>
+			rowIndex === 0 || start.getHours() === 0 ? `${dayLabel(start)} ${hourLabel(start)}` : hourLabel(start),
+		buildRows: (runs, now) => {
+			const firstHour = new Date(now);
+			firstHour.setMinutes(0, 0, 0);
+			firstHour.setHours(firstHour.getHours() - 23);
+			return Array.from({ length: 24 }, (_hour, hourIndex) =>
+				Array.from({ length: 12 }, (_slot, slot) =>
+					makeCell(
+						new Date(firstHour.getTime() + hourIndex * HOUR + slot * FIVE_MINUTES),
+						FIVE_MINUTES,
+						runs,
+						now,
+					),
+				),
+			);
+		},
+	},
+	hourly: {
+		columnLabels: Array.from({ length: 24 }, (_, hour) => (hour % 6 === 0 ? String(hour) : '')),
+		rowLabel: (start) => dayLabel(start),
+		buildRows: (runs, now) => {
+			const firstDay = startOfDay(new Date(now.getTime() - 13 * DAY));
+			return Array.from({ length: 14 }, (_day, dayIndex) =>
+				Array.from({ length: 24 }, (_hour, hour) => {
+					const start = new Date(firstDay);
+					start.setDate(start.getDate() + dayIndex);
+					start.setHours(hour);
+					return makeCell(start, HOUR, runs, now);
+				}),
+			);
+		},
+	},
 };
 
-export function StoryRefreshGrid({ schedule }: { schedule: RefreshSchedule }) {
-	const stripWindow = STRIP_ONLY_WINDOWS[schedule];
-	if (stripWindow) {
-		return <StoryRefreshStrip schedule={schedule} window={stripWindow} />;
+/** Run history of a story: a grid of squares for dense schedules, one bar per run for sparse ones. */
+export function StoryRefreshGrid({ refresh }: { refresh: Refresh }) {
+	const runs = useMemo(() => refresh.runs.map(toRun), [refresh.runs]);
+	const subtitle = [
+		refresh.scheduleDescription ?? (refresh.cron ? refresh.cron : 'manual refreshes only'),
+		`${runs.filter((run) => run.status !== 'missed').length} runs`,
+		describeWindow(refresh.windowStart),
+	].join(' · ');
+
+	if (runs.length === 0) {
+		return (
+			<section className='flex flex-col gap-3 rounded-xl border p-4'>
+				<RunHistoryHeader subtitle={subtitle} />
+				<p className='py-6 text-center text-xs text-muted-foreground'>No refresh in this window yet.</p>
+			</section>
+		);
 	}
-	return <StoryRefreshSquares schedule={schedule as GridSchedule} />;
+	if (refresh.runsPerDay > 4) {
+		return (
+			<StoryRefreshSquares
+				runs={runs}
+				nextAt={refresh.nextAt}
+				subtitle={subtitle}
+				layout={LAYOUTS[refresh.runsPerDay > 24 ? 'dense' : 'hourly']}
+			/>
+		);
+	}
+	return (
+		<StoryRefreshStrip
+			runs={runs}
+			nextAt={refresh.nextAt}
+			subtitle={subtitle}
+			labelsMondays={refresh.runsPerDay <= 1.5}
+		/>
+	);
 }
 
-const STEPS = [
-	{ id: 'orders_by_month', label: 'orders_by_month', kind: 'query' },
-	{ id: 'fulfillment_rate', label: 'fulfillment_rate', kind: 'query' },
-	{ id: 'order_value', label: 'order_value', kind: 'query' },
-	{ id: 'status_mix', label: 'status_mix', kind: 'query' },
-	{ id: 'narrative', label: 'Narrative rewrite', kind: 'llm' },
-] as const;
-
-type StepStatus = 'ok' | 'failed' | 'skipped' | 'missed';
-
-interface RunStep {
-	status: StepStatus;
-	detail: string;
-	error?: string;
-}
-
-const STEP_CLASSES: Record<StepStatus, string> = {
-	ok: 'bg-emerald-500 dark:bg-emerald-500/80',
-	failed: 'bg-destructive',
-	skipped: 'bg-muted-foreground/20',
-	missed: 'border border-dashed border-muted-foreground/60',
-};
-
-/** Sparse or uneven schedules: one duration bar per run; the steps of a run show in its detail. */
-function StoryRefreshStrip({ schedule, window }: { schedule: RefreshSchedule; window: string }) {
-	const runs = useMemo(() => buildMockRuns(schedule), [schedule]);
-	const latestFailure = runs.map((run) => run.status).lastIndexOf('failed');
-	const [selectedIndex, setSelectedIndex] = useState(latestFailure >= 0 ? latestFailure : runs.length - 1);
-	const maxDuration = Math.max(...runs.map((run) => run.durationMs));
-	const selected = runs[selectedIndex];
+/** Sparse schedules: one duration bar per run; the steps of a run show in its detail. */
+function StoryRefreshStrip({
+	runs,
+	nextAt,
+	subtitle,
+	labelsMondays,
+}: {
+	runs: Run[];
+	nextAt: Date | null;
+	subtitle: string;
+	labelsMondays: boolean;
+}) {
+	const [selectedIndex, setSelectedIndex] = useState(latestFailureIndex(runs));
+	const maxDuration = Math.max(...runs.map((run) => run.durationMs ?? 0), 1);
+	const selected = runs[Math.min(selectedIndex, runs.length - 1)];
 
 	return (
 		<section className='flex flex-col gap-3 rounded-xl border p-3'>
-			<RunHistoryHeader subtitle={`${SCHEDULE_LABELS[schedule]} · ${runs.length} runs · ${window}`} />
+			<RunHistoryHeader subtitle={subtitle} />
 			<div className='grid grid-cols-1 gap-y-px'>
 				<TreeColumns>
 					{runs.map((run, index) => (
 						<button
-							key={run.at.getTime()}
+							key={run.id}
 							type='button'
 							onClick={() => setSelectedIndex(index)}
-							title={`${formatShort(run.at)} · ${run.status}${run.trigger === 'manual' ? ' · manual' : ''}`}
+							title={`${formatShort(run.startedAt)} · ${run.status}${run.trigger === 'manual' ? ' · manual' : ''}`}
 							className={cn(
 								'flex h-12 items-end rounded-[2px]',
 								index === selectedIndex && 'outline outline-2 outline-offset-1 outline-foreground',
 							)}
 						>
-							<span
-								className={cn(
-									'w-full rounded-[2px]',
-									BAR_CLASSES[run.status],
-									run.status === 'missed' && 'h-full',
-								)}
-								style={
-									run.status === 'missed'
-										? undefined
-										: { height: `${Math.max(10, (run.durationMs / maxDuration) * 100)}%` }
-								}
-							/>
+							<RunBar run={run} maxDuration={maxDuration} minPercent={10} />
 						</button>
 					))}
-					<span className='flex h-12 items-end'>
-						<span className='h-1/2 w-full rounded-[2px] border border-dashed border-primary' />
-					</span>
+					{nextAt && <NextBar className='h-12' />}
 				</TreeColumns>
-
 				<TreeColumns>
-					{runs.map((run, index) => (
-						<span key={run.at.getTime()} className='relative h-5'>
-							{run.trigger === 'manual' && (
-								<ManualMark className='absolute top-0 left-1/2 -translate-x-1/2' />
-							)}
-							{stripTick(runs, index, schedule) && (
-								<span className='absolute top-1.5 left-0 whitespace-nowrap text-[9px] text-muted-foreground tabular-nums'>
-									{stripTick(runs, index, schedule)}
-								</span>
-							)}
-						</span>
-					))}
-					<span />
+					{runs.map((run, index) => {
+						const tick = stripTick(runs, index, labelsMondays);
+						return (
+							<span key={run.id} className='relative h-5'>
+								{run.trigger === 'manual' && (
+									<ManualMark className='absolute top-0 left-1/2 -translate-x-1/2' />
+								)}
+								{tick && (
+									<span className='absolute top-1.5 left-0 whitespace-nowrap text-[9px] text-muted-foreground tabular-nums'>
+										{tick}
+									</span>
+								)}
+							</span>
+						);
+					})}
+					{nextAt && <span />}
 				</TreeColumns>
 			</div>
 			<RunStepsDetail run={selected} />
@@ -148,95 +179,18 @@ function StoryRefreshStrip({ schedule, window }: { schedule: RefreshSchedule; wi
 	);
 }
 
-/** A small caret under a run's column marks a refresh someone triggered by hand. */
-function ManualMark({ className }: { className?: string }) {
-	return (
-		<span
-			aria-label='Manual refresh'
-			className={cn(
-				'block size-0 border-x-[3px] border-b-[4px] border-x-transparent border-b-foreground',
-				className,
-			)}
-		/>
-	);
-}
-
-function TreeColumns({ children }: { children: React.ReactNode }) {
-	return <div className='grid grid-flow-col auto-cols-fr gap-px'>{children}</div>;
-}
-
-/** One line per step; only a failed step adds its error under it. */
-function RunStepsDetail({ run }: { run: Run }) {
-	const steps = stepsOf(run);
-	return (
-		<div className='flex flex-col gap-1.5 rounded-lg bg-muted/40 px-3 py-2 text-xs'>
-			<span>
-				<span className='font-medium'>{formatShort(run.at)}</span> <RunFacts run={run} />
-			</span>
-			<ul className='flex flex-wrap gap-x-4 gap-y-1'>
-				{STEPS.map((step) => {
-					const runStep = steps[step.id];
-					return (
-						<li key={step.id} className='flex items-center gap-1.5'>
-							<span className={cn('size-2 shrink-0 rounded-[1px]', STEP_CLASSES[runStep.status])} />
-							<span className={cn(step.kind === 'query' && 'font-mono text-[11px]')}>{step.label}</span>
-							<span className='text-muted-foreground'>{runStep.detail}</span>
-						</li>
-					);
-				})}
-			</ul>
-			{STEPS.map((step) => steps[step.id].error)
-				.filter(Boolean)
-				.slice(0, 1)
-				.map((error) => (
-					<code
-						key={error}
-						className='rounded-md bg-destructive/10 px-2 py-1 whitespace-pre-wrap text-destructive'
-					>
-						{error}
-					</code>
-				))}
-		</div>
-	);
-}
-
-/** Which step broke follows from the run's error: a warehouse error stops at the first query, a timeout at the rewrite. */
-function stepsOf(run: Run): Record<(typeof STEPS)[number]['id'], RunStep> {
-	const seconds = (base: number) => `${(base + (run.at.getTime() % 7) * 0.3).toFixed(1)}s`;
-	const ok = (base: number): RunStep => ({ status: 'ok', detail: seconds(base) });
-	const steps = {
-		orders_by_month: ok(2.1),
-		fulfillment_rate: ok(1.4),
-		order_value: ok(1.8),
-		status_mix: ok(0.9),
-		narrative: { status: 'ok', detail: `${seconds(9)} · ${Math.round(run.costUsd * 900)}k tokens` } as RunStep,
-	};
-	if (run.status === 'missed') {
-		return Object.fromEntries(
-			Object.keys(steps).map((key) => [key, { status: 'missed', detail: 'did not start' }]),
-		) as typeof steps;
-	}
-	if (run.error?.includes('Snowflake')) {
-		const skipped: RunStep = { status: 'skipped', detail: 'not run' };
-		return {
-			orders_by_month: { status: 'failed', detail: 'failed after 31s', error: run.error },
-			fulfillment_rate: skipped,
-			order_value: skipped,
-			status_mix: skipped,
-			narrative: skipped,
-		};
-	}
-	if (run.error) {
-		return { ...steps, narrative: { status: 'failed', detail: 'timed out after 60s', error: run.error } };
-	}
-	return steps;
-}
-
-function StoryRefreshSquares({ schedule }: { schedule: GridSchedule }) {
-	const runs = useMemo(() => buildMockRuns(schedule), [schedule]);
-	const layout = LAYOUTS[schedule];
-	const nextRun = NEXT_RUN[schedule];
-	const rows = useMemo(() => markNextRun(layout.buildRows(runs), nextRun), [runs, layout, nextRun]);
+function StoryRefreshSquares({
+	runs,
+	nextAt,
+	subtitle,
+	layout,
+}: {
+	runs: Run[];
+	nextAt: Date | null;
+	subtitle: string;
+	layout: GridLayout;
+}) {
+	const rows = useMemo(() => markNextRun(layout.buildRows(runs, new Date()), nextAt), [runs, layout, nextAt]);
 	const defaultCell = rows
 		.flat()
 		.filter((cell) => cell.runs.some((run) => run.status === 'failed'))
@@ -246,12 +200,8 @@ function StoryRefreshSquares({ schedule }: { schedule: GridSchedule }) {
 
 	return (
 		<section className='flex flex-col gap-4 rounded-xl border p-4'>
-			<RunHistoryHeader
-				subtitle={`refreshes ${SCHEDULE_LABELS[schedule]} · one square per run · ${layout.window}`}
-			/>
-
-			<LatestRunsStrip runs={runs.slice(-72)} nextRun={nextRun} />
-
+			<RunHistoryHeader subtitle={subtitle} />
+			<LatestRunsStrip runs={runs.slice(-LATEST_RUNS)} nextAt={nextAt} />
 			<div className='flex flex-wrap gap-6'>
 				<div className='flex flex-col gap-[3px]'>
 					<div className='flex items-center gap-[3px]'>
@@ -285,7 +235,7 @@ function StoryRefreshSquares({ schedule }: { schedule: GridSchedule }) {
 					{selected?.runs.length === 1 ? (
 						<RunStepsDetail run={selected.runs[0]} />
 					) : (
-						<CellDetail cell={selected} isDaily={false} />
+						<CellDetail cell={selected} />
 					)}
 				</div>
 			</div>
@@ -300,197 +250,148 @@ function RunHistoryHeader({ subtitle }: { subtitle: string }) {
 				Run history
 				<span className='ml-2 text-xs font-normal text-muted-foreground'>{subtitle}</span>
 			</h3>
-			<div className='flex items-center gap-4'>
-				<Legend aggregated={false} />
-				<span className='flex items-center gap-1 text-xs text-muted-foreground'>
-					<span className='rounded border px-1.5'>‹ older</span>
-					<span className='rounded border px-1.5 opacity-40'>newer ›</span>
-				</span>
-			</div>
+			<Legend />
 		</header>
 	);
 }
 
-/** Date under the first run of every other day (4×/day) or of every Monday (daily). */
-function stripTick(runs: Run[], index: number, schedule: RefreshSchedule): string | null {
-	const run = runs[index];
-	const previous = runs[index - 1];
-	const isNewDay = !previous || previous.at.getUTCDate() !== run.at.getUTCDate();
-	if (!isNewDay || run.trigger === 'manual') {
-		return null;
-	}
-	const shouldLabel =
-		schedule === 'daily' || schedule === 'weekdays' ? run.at.getUTCDay() === 1 : run.at.getUTCDate() % 2 === 0;
-	return shouldLabel ? formatDay(run.at) : null;
-}
-
-interface GridLayout {
-	window: string;
-	columnLabels: string[];
-	rowLabel: (start: Date, rowIndex: number) => string;
-	buildRows: (runs: Run[]) => Cell[][];
-}
-
-const FIVE_MINUTES = 5 * 60_000;
-
-/** One square is always one run; the window shrinks as the schedule gets denser, so the grid stays around 300 squares. */
-const LAYOUTS: Record<GridSchedule, GridLayout> = {
-	every_5_min: {
-		window: 'last 24 hours',
-		columnLabels: Array.from({ length: 12 }, (_, slot) =>
-			slot % 3 === 0 ? `:${String(slot * 5).padStart(2, '0')}` : '',
-		),
-		rowLabel: (start, rowIndex) =>
-			rowIndex === 0 || start.getUTCHours() === 0 ? `${dayLabel(start)} ${hourLabel(start)}` : hourLabel(start),
-		buildRows: (runs) => {
-			const firstHour = Math.floor(NOW.getTime() / HOUR) * HOUR - 23 * HOUR;
-			return Array.from({ length: 24 }, (_hour, hourIndex) =>
-				Array.from({ length: 12 }, (_slot, slot) =>
-					makeCell(new Date(firstHour + hourIndex * HOUR + slot * FIVE_MINUTES), FIVE_MINUTES, runs),
-				),
-			);
-		},
-	},
-	hourly: {
-		window: 'last 14 days',
-		columnLabels: Array.from({ length: 24 }, (_, hour) => (hour % 6 === 0 ? String(hour) : '')),
-		rowLabel: (start) => dayLabel(start),
-		buildRows: (runs) => buildDayRows(runs),
-	},
-};
-
-function hourLabel(date: Date) {
-	return `${String(date.getUTCHours()).padStart(2, '0')}:00`;
-}
-
-interface LatestRunsStripProps {
-	runs: Run[];
-	nextRun: Date;
-	selectedIndex?: number;
-	onSelect?: (index: number) => void;
-	tickLabel?: (index: number) => string | null;
-	tall?: boolean;
-}
-
-function LatestRunsStrip({ runs, nextRun, selectedIndex, onSelect, tickLabel, tall = false }: LatestRunsStripProps) {
-	const maxDuration = Math.max(...runs.map((run) => run.durationMs));
+function LatestRunsStrip({ runs, nextAt }: { runs: Run[]; nextAt: Date | null }) {
+	const maxDuration = Math.max(...runs.map((run) => run.durationMs ?? 0), 1);
 	return (
 		<div className='flex flex-col gap-1'>
-			<span className='text-[11px] text-muted-foreground'>
-				{tall ? `${runs.length} runs` : `Last ${runs.length} runs`} · bar height is duration
-			</span>
-			<div className={cn('flex items-end gap-[2px]', tall ? 'h-24' : 'h-12')}>
-				{runs.map((run, index) => (
-					<button
-						key={run.at.getTime()}
-						type='button'
-						disabled={!onSelect}
-						onClick={() => onSelect?.(index)}
-						title={`${formatShort(run.at)} · ${run.status}`}
+			<span className='text-[11px] text-muted-foreground'>Last {runs.length} runs · bar height is duration</span>
+			<div className='flex h-12 items-end gap-[2px]'>
+				{runs.map((run) => (
+					<span
+						key={run.id}
+						title={`${formatShort(run.startedAt)} · ${run.status}`}
 						className='relative flex h-full flex-1 flex-col justify-end gap-[2px]'
 					>
-						<span
-							className={cn(
-								'w-full rounded-[2px]',
-								BAR_CLASSES[run.status],
-								run.status === 'missed' && 'h-full',
-								index === selectedIndex &&
-									'ring-2 ring-foreground ring-offset-1 ring-offset-background',
-							)}
-							style={
-								run.status === 'missed'
-									? undefined
-									: { height: `${Math.max(8, (run.durationMs / maxDuration) * 100)}%` }
-							}
-						/>
+						<RunBar run={run} maxDuration={maxDuration} minPercent={8} />
 						<span className='mx-auto flex h-1.5 items-start'>
 							{run.trigger === 'manual' && <ManualMark />}
 						</span>
-						{tickLabel?.(index) && (
-							<span className='absolute top-full left-0 mt-0.5 whitespace-nowrap text-[10px] text-muted-foreground tabular-nums'>
-								{tickLabel(index)}
-							</span>
-						)}
-					</button>
+					</span>
 				))}
-				<div className='flex h-full flex-1 flex-col justify-end gap-[2px]'>
-					<span className='h-1/2 w-full rounded-[2px] border border-dashed border-primary' />
-					<span className='mx-auto size-1' />
-				</div>
-			</div>
-			<div
-				className={cn(
-					'flex justify-between text-[10px] text-muted-foreground tabular-nums',
-					tickLabel && 'mt-4',
+				{nextAt && (
+					<div className='flex h-full flex-1 flex-col justify-end gap-[2px]'>
+						<NextBar className='h-full' />
+						<span className='mx-auto size-1' />
+					</div>
 				)}
-			>
-				<span>{formatShort(runs[0].at)}</span>
+			</div>
+			<div className='flex justify-between text-[10px] text-muted-foreground tabular-nums'>
+				<span>{formatShort(runs[0].startedAt)}</span>
 				<span>
-					last {formatShort(runs[runs.length - 1].at)} ·{' '}
-					<span className='text-primary'>next {formatShort(nextRun)}</span>
+					last {formatShort(runs[runs.length - 1].startedAt)}
+					{nextAt && <span className='text-primary'> · next {formatShort(nextAt)}</span>}
 				</span>
 			</div>
 		</div>
 	);
 }
 
-function GridCell({ cell, isSelected, onSelect }: { cell: Cell; isSelected: boolean; onSelect: () => void }) {
-	const status = summarize(cell);
+function RunBar({ run, maxDuration, minPercent }: { run: Run; maxDuration: number; minPercent: number }) {
+	const height =
+		run.status === 'missed' || run.status === 'running'
+			? '100%'
+			: `${Math.max(minPercent, ((run.durationMs ?? 0) / maxDuration) * 100)}%`;
+	return <span className={cn('w-full rounded-[2px]', BAR_CLASSES[run.status])} style={{ height }} />;
+}
+
+function NextBar({ className }: { className: string }) {
 	return (
-		<button
-			type='button'
-			onClick={onSelect}
-			title={describeCell(cell)}
+		<span className={cn('flex items-end', className)}>
+			<span className='h-1/2 w-full rounded-[2px] border border-dashed border-primary' />
+		</span>
+	);
+}
+
+/** A small caret under a run's column marks a refresh someone triggered by hand. */
+function ManualMark({ className }: { className?: string }) {
+	return (
+		<span
+			aria-label='Manual refresh'
 			className={cn(
-				'size-3.5 shrink-0 rounded-[3px] transition-transform hover:scale-125',
-				CELL_CLASSES[status],
-				isSelected && 'ring-2 ring-foreground ring-offset-1 ring-offset-background',
+				'block size-0 border-x-[3px] border-b-[4px] border-x-transparent border-b-foreground',
+				className,
 			)}
 		/>
 	);
 }
 
-function CellDetail({ cell, isDaily }: { cell?: Cell; isDaily: boolean }) {
-	if (!cell) {
+function TreeColumns({ children }: { children: React.ReactNode }) {
+	return <div className='grid grid-flow-col auto-cols-fr gap-px'>{children}</div>;
+}
+
+/** One line per step; only the first failed step adds its error under it. */
+function RunStepsDetail({ run }: { run: Run }) {
+	const failedStep = run.steps.find((step) => step.status === 'failed');
+	const error = failedStep?.error ?? (run.status === 'failed' ? run.error : null);
+	return (
+		<div className='flex flex-col gap-1.5 rounded-lg bg-muted/40 px-3 py-2 text-xs'>
+			<span>
+				<span className='font-medium'>{formatShort(run.startedAt)}</span> <RunFacts run={run} />
+			</span>
+			{run.steps.length > 0 && (
+				<ul className='flex flex-wrap gap-x-4 gap-y-1'>
+					{run.steps.map((step) => (
+						<li key={step.id} className='flex items-center gap-1.5'>
+							<span
+								className={cn(
+									'size-2 shrink-0 rounded-[1px]',
+									step.status === 'failed' ? 'bg-destructive' : BAR_CLASSES.ok,
+								)}
+							/>
+							<span className={cn(step.kind === 'query' && 'font-mono text-[11px]')}>
+								{step.kind === 'narrative' ? 'Narrative rewrite' : step.id}
+							</span>
+							<span className='text-muted-foreground'>{describeStep(step)}</span>
+						</li>
+					))}
+				</ul>
+			)}
+			{error && (
+				<code className='rounded-md bg-destructive/10 px-2 py-1 whitespace-pre-wrap text-destructive'>
+					{error}
+				</code>
+			)}
+		</div>
+	);
+}
+
+function CellDetail({ cell }: { cell?: Cell }) {
+	if (!cell || cell.runs.length === 0) {
 		return null;
 	}
 	const failed = cell.runs.filter((run) => run.status === 'failed');
 	const missed = cell.runs.filter((run) => run.status === 'missed');
-	const done = cell.runs.filter((run) => run.status === 'ok' || run.status === 'failed');
-	const cost = cell.runs.reduce((sum, run) => sum + run.costUsd, 0);
-	const median = done.map((run) => run.durationMs).sort((a, b) => a - b)[Math.floor(done.length / 2)];
+	const durations = cell.runs
+		.flatMap((run) => (run.durationMs === null ? [] : [run.durationMs]))
+		.sort((a, b) => a - b);
+	const median = durations[Math.floor(durations.length / 2)];
+	const cost = cell.runs.reduce((total, run) => total + run.costUsd, 0);
 
 	return (
 		<div className='flex min-w-56 flex-1 flex-col gap-3 rounded-lg bg-muted/40 p-3 text-xs'>
 			<div className='flex flex-col gap-0.5'>
-				<span className='text-sm font-medium'>
-					{isDaily ? formatDay(cell.start) : formatShort(cell.runs[0]?.at ?? cell.start)}
+				<span className='text-sm font-medium'>{formatShort(cell.start)}</span>
+				<span className='text-muted-foreground'>
+					{cell.runs.length} runs
+					{failed.length > 0 && <span className='text-destructive'> · {failed.length} failed</span>}
+					{missed.length > 0 && <span> · {missed.length} missed</span>}
+					{median !== undefined && <> · median {formatDuration(median)}</>} · {formatUsd(cost)}
 				</span>
-				{cell.runs.length === 1 ? (
-					<RunFacts run={cell.runs[0]} />
-				) : (
-					<span className='text-muted-foreground'>
-						{cell.runs.length} run{cell.runs.length === 1 ? '' : 's'}
-						{failed.length > 0 && <span className='text-destructive'> · {failed.length} failed</span>}
-						{missed.length > 0 && <span> · {missed.length} missed</span>}
-						{median !== undefined && <> · median {formatDuration(median)}</>} · {formatUsd(cost)}
-					</span>
-				)}
 			</div>
-			{cell.runs.length > 1 && (
-				<div className='flex flex-wrap gap-[3px]'>
-					{cell.runs.map((run) => (
-						<span
-							key={run.at.getTime()}
-							title={`${formatShort(run.at)} · ${run.status}`}
-							className={cn(
-								'size-2.5 rounded-full',
-								CELL_CLASSES[run.status === 'ok' ? 'ok' : run.status],
-							)}
-						/>
-					))}
-				</div>
-			)}
+			<div className='flex flex-wrap gap-[3px]'>
+				{cell.runs.map((run) => (
+					<span
+						key={run.id}
+						title={`${formatShort(run.startedAt)} · ${run.status}`}
+						className={cn('size-2.5 rounded-full', CELL_CLASSES[run.status])}
+					/>
+				))}
+			</div>
 			{failed[0]?.error && (
 				<code className='rounded-md bg-destructive/10 px-2 py-1.5 whitespace-pre-wrap text-destructive'>
 					{failed[0].error}
@@ -501,13 +402,17 @@ function CellDetail({ cell, isDaily }: { cell?: Cell; isDaily: boolean }) {
 }
 
 function RunFacts({ run }: { run: Run }) {
-	const tokens = Math.round(run.costUsd * 900_000);
+	const queries = run.steps.filter((step) => step.kind === 'query').length;
 	const facts = [
-		run.trigger === 'manual' ? 'manual · Léa Martin' : 'scheduled',
-		run.status === 'missed' ? 'did not start' : formatDuration(run.durationMs),
-		'4 queries',
-		tokens > 0 ? `${Math.round(tokens / 1000)}k tokens` : null,
-		formatUsd(run.costUsd),
+		run.trigger === 'manual' ? ['manual', run.actorName].filter(Boolean).join(' · ') : 'scheduled',
+		run.status === 'missed'
+			? 'did not start'
+			: run.status === 'running'
+				? 'running'
+				: formatDuration(run.durationMs),
+		queries > 0 ? `${queries} ${queries === 1 ? 'query' : 'queries'}` : null,
+		run.tokens > 0 ? `${formatTokens(run.tokens)} tokens` : null,
+		run.costUsd > 0 ? formatUsd(run.costUsd) : null,
 	].filter(Boolean);
 	return (
 		<span className='text-muted-foreground'>
@@ -517,22 +422,16 @@ function RunFacts({ run }: { run: Run }) {
 	);
 }
 
-function Legend({ aggregated }: { aggregated: boolean }) {
-	const items: [CellStatus, string][] = aggregated
-		? [
-				['ok', 'all OK'],
-				['partial', 'some failed'],
-				['failed', 'all failed'],
-				['missed', 'missed'],
-			]
-		: [
-				['ok', 'OK'],
-				['failed', 'failed'],
-				['missed', 'missed'],
-				['next', 'next'],
-			];
+function Legend() {
+	const items: [CellStatus, string][] = [
+		['ok', 'OK'],
+		['partial', 'some failed'],
+		['failed', 'failed'],
+		['missed', 'missed'],
+		['next', 'next'],
+	];
 	return (
-		<div className='flex items-center gap-3 text-[11px] text-muted-foreground'>
+		<div className='flex flex-wrap items-center gap-3 text-[11px] text-muted-foreground'>
 			{items.map(([status, label]) => (
 				<span key={status} className='flex items-center gap-1'>
 					<span className={cn('size-2.5 rounded-[2px]', CELL_CLASSES[status])} />
@@ -544,6 +443,22 @@ function Legend({ aggregated }: { aggregated: boolean }) {
 				manual refresh
 			</span>
 		</div>
+	);
+}
+
+function GridCell({ cell, isSelected, onSelect }: { cell: Cell; isSelected: boolean; onSelect: () => void }) {
+	const failed = cell.runs.filter((run) => run.status === 'failed').length;
+	return (
+		<button
+			type='button'
+			onClick={onSelect}
+			title={`${formatShort(cell.start)} · ${cell.runs.length} runs${failed ? ` · ${failed} failed` : ''}`}
+			className={cn(
+				'size-3.5 shrink-0 rounded-[3px] transition-transform hover:scale-125',
+				CELL_CLASSES[summarize(cell)],
+				isSelected && 'ring-2 ring-foreground ring-offset-1 ring-offset-background',
+			)}
+		/>
 	);
 }
 
@@ -591,180 +506,83 @@ function summarize(cell: Cell): CellStatus {
 	return failed === cell.runs.length ? 'failed' : 'partial';
 }
 
-function describeCell(cell: Cell): string {
-	const failed = cell.runs.filter((run) => run.status === 'failed').length;
-	return `${formatShort(cell.start)} · ${cell.runs.length} runs${failed ? ` · ${failed} failed` : ''}`;
+function toRun(run: StoryRefreshRun): Run {
+	return { ...run, status: STATUS_BY_ACTIVITY[run.status] };
 }
 
-function buildDayRows(runs: Run[]): Cell[][] {
-	const firstDay = startOfUtcDay(new Date(NOW.getTime() - 13 * DAY));
-	return Array.from({ length: 14 }, (_day, dayIndex) =>
-		Array.from({ length: 24 }, (_hour, hour) => {
-			const start = new Date(firstDay.getTime() + dayIndex * DAY + hour * HOUR);
-			return makeCell(start, HOUR, runs);
-		}),
-	);
+function describeStep(step: StoryRefreshStep): string {
+	const duration = formatDuration(step.durationMs);
+	if (step.status === 'failed') {
+		return `failed after ${duration}`;
+	}
+	return step.rows === undefined ? duration : `${duration} · ${step.rows} rows`;
 }
 
-function markNextRun(rows: Cell[][], nextRun: Date): Cell[][] {
-	const time = nextRun.getTime();
+function latestFailureIndex(runs: Run[]): number {
+	const index = runs.map((run) => run.status).lastIndexOf('failed');
+	return index >= 0 ? index : runs.length - 1;
+}
+
+/** Date under the first run of every Monday (daily schedules) or of every other day. */
+function stripTick(runs: Run[], index: number, labelsMondays: boolean): string | null {
+	const run = runs[index];
+	const previous = runs[index - 1];
+	const isNewDay = !previous || previous.startedAt.getDate() !== run.startedAt.getDate();
+	if (!isNewDay || run.trigger === 'manual') {
+		return null;
+	}
+	const shouldLabel = labelsMondays ? run.startedAt.getDay() === 1 : run.startedAt.getDate() % 2 === 0;
+	return shouldLabel ? formatDay(run.startedAt) : null;
+}
+
+function describeWindow(windowStart: Date): string {
+	const days = Math.round((Date.now() - windowStart.getTime()) / DAY);
+	if (days <= 1) {
+		return 'last 24 hours';
+	}
+	return days % 7 === 0 && days > 14 ? `last ${days / 7} weeks` : `last ${days} days`;
+}
+
+function markNextRun(rows: Cell[][], nextAt: Date | null): Cell[][] {
+	if (!nextAt) {
+		return rows;
+	}
+	const time = nextAt.getTime();
 	return rows.map((row) =>
 		row.map((cell) => (time >= cell.start.getTime() && time < cell.end ? { ...cell, isNext: true } : cell)),
 	);
 }
 
-function makeCell(start: Date, length: number, runs: Run[]): Cell {
+function makeCell(start: Date, length: number, runs: Run[], now: Date): Cell {
 	const end = start.getTime() + length;
 	return {
 		key: start.toISOString(),
 		start,
 		end,
-		runs: runs.filter((run) => run.at.getTime() >= start.getTime() && run.at.getTime() < end),
-		isFuture: start.getTime() > NOW.getTime(),
+		runs: runs.filter((run) => run.startedAt.getTime() >= start.getTime() && run.startedAt.getTime() < end),
+		isFuture: start.getTime() > now.getTime(),
 	};
 }
 
-/** Deterministic fake history: a warehouse outage, a scheduler gap, a few flaky runs and some manual refreshes. */
-function buildMockRuns(schedule: RefreshSchedule): Run[] {
-	if (schedule === 'weekdays') {
-		return buildWeekdayRuns();
-	}
-	const step =
-		schedule === 'every_5_min'
-			? 5 * 60_000
-			: schedule === 'hourly'
-				? HOUR
-				: schedule === 'every_6_hours'
-					? 6 * HOUR
-					: DAY;
-	const span = schedule === 'daily' ? 60 * DAY : 14 * DAY;
-	const first =
-		schedule === 'daily'
-			? startOfUtcDay(new Date(NOW.getTime() - span)).getTime() + 7 * HOUR
-			: startOfUtcDay(new Date(NOW.getTime() - 13 * DAY)).getTime();
-	const isDense = schedule === 'every_5_min';
-	const outageStart = Date.parse(
-		isDense
-			? '2026-11-26T22:10:00Z'
-			: schedule === 'every_6_hours'
-				? '2026-11-25T12:00:00Z'
-				: '2026-11-25T14:00:00Z',
-	);
-	const outageEnd = schedule === 'daily' ? outageStart + DAY : outageStart + (isDense ? 40 * 60_000 : 1.25 * HOUR);
-	const gapStart = Date.parse(
-		isDense
-			? '2026-11-27T03:00:00Z'
-			: schedule === 'every_6_hours'
-				? '2026-11-21T00:00:00Z'
-				: '2026-11-21T02:00:00Z',
-	);
-	const gapEnd = gapStart + (isDense ? 20 * 60_000 : 2 * HOUR);
-	const runs: Run[] = [];
-	let seed = 7;
-	const random = () => {
-		seed = (seed * 16807) % 2147483647;
-		return seed / 2147483647;
-	};
-
-	for (let time = first; time <= NOW.getTime(); time += step) {
-		const at = new Date(time);
-		const isOutage =
-			schedule === 'daily' ? at.toISOString().startsWith('2026-11-25') : time >= outageStart && time < outageEnd;
-		const isGap = schedule !== 'daily' && time >= gapStart && time < gapEnd;
-		const isFlaky =
-			random() <
-			(schedule === 'daily' || schedule === 'every_6_hours' ? 0.03 : schedule === 'hourly' ? 0.008 : 0.006);
-		const status: RunStatus = isGap ? 'missed' : isOutage || isFlaky ? 'failed' : 'ok';
-		const durationMs =
-			status === 'missed' ? 0 : (isOutage ? 31_000 : 14_000 + random() * 9_000) * (random() < 0.03 ? 2.4 : 1);
-		runs.push({
-			at,
-			status,
-			trigger: 'schedule',
-			durationMs,
-			costUsd: status === 'ok' ? 0.04 + random() * 0.01 : 0,
-			error: isOutage
-				? WAREHOUSE_ERROR
-				: isFlaky
-					? 'Live text rewrite timed out after 60s (model claude-sonnet-5-5).'
-					: undefined,
-		});
-		if (!isDense && random() < 0.04) {
-			runs.push({
-				at: new Date(time + step / 2),
-				status: 'ok',
-				trigger: 'manual',
-				durationMs: 19_000,
-				costUsd: 0.047,
-			});
-		}
-	}
-	return runs;
+function startOfDay(date: Date): Date {
+	const day = new Date(date);
+	day.setHours(0, 0, 0, 0);
+	return day;
 }
 
-function buildWeekdayRuns(): Run[] {
-	const runs: Run[] = [];
-	const firstDay = startOfUtcDay(new Date(NOW.getTime() - 27 * DAY)).getTime();
-	let seed = 11;
-	const random = () => {
-		seed = (seed * 16807) % 2147483647;
-		return seed / 2147483647;
-	};
-	for (let day = firstDay; day <= NOW.getTime(); day += DAY) {
-		const weekday = new Date(day).getUTCDay();
-		if (weekday === 0 || weekday === 6) {
-			continue;
-		}
-		for (const hour of [9, 12, 17]) {
-			const time = day + hour * HOUR;
-			if (time > NOW.getTime()) {
-				continue;
-			}
-			const at = new Date(time);
-			const isOutage = at.toISOString().startsWith('2026-11-25T12');
-			const isMissed = at.toISOString().startsWith('2026-11-16T09');
-			const isFlaky = hour === 17 && random() < 0.25;
-			const status: RunStatus = isMissed ? 'missed' : isOutage || isFlaky ? 'failed' : 'ok';
-			runs.push({
-				at,
-				status,
-				trigger: 'schedule',
-				durationMs: status === 'missed' ? 0 : isOutage ? 31_000 : 14_000 + random() * 9_000,
-				costUsd: status === 'ok' ? 0.04 + random() * 0.01 : 0,
-				error: isOutage
-					? WAREHOUSE_ERROR
-					: isFlaky
-						? 'Live text rewrite timed out after 60s (model claude-sonnet-5-5).'
-						: undefined,
-			});
-			if (random() < 0.05) {
-				runs.push({
-					at: new Date(time + HOUR),
-					status: 'ok',
-					trigger: 'manual',
-					durationMs: 19_000,
-					costUsd: 0.047,
-				});
-			}
-		}
-	}
-	return runs;
-}
-
-function startOfUtcDay(date: Date): Date {
-	return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
-}
-
-const dayFormatter = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
-const weekdayFormatter = new Intl.DateTimeFormat('en-US', { weekday: 'short', day: 'numeric', timeZone: 'UTC' });
+const dayFormatter = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
+const weekdayFormatter = new Intl.DateTimeFormat('en-US', { weekday: 'short', day: 'numeric' });
 const shortFormatter = new Intl.DateTimeFormat('en-US', {
 	month: 'short',
 	day: 'numeric',
 	hour: '2-digit',
 	minute: '2-digit',
 	hourCycle: 'h23',
-	timeZone: 'UTC',
 });
+
+function hourLabel(date: Date) {
+	return `${String(date.getHours()).padStart(2, '0')}:00`;
+}
 
 function dayLabel(date: Date) {
 	return weekdayFormatter.format(date);

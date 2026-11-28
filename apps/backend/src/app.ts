@@ -44,6 +44,7 @@ import {
 } from './handlers/managed-credit-lifecycle.handler';
 import { MCP_QUERY_DATA_CLEANUP_JOB_NAME, mcpQueryDataCleanupHandler } from './handlers/mcp-query-data-cleanup.handler';
 import { STORY_BLOB_CLEANUP_JOB_NAME, storyBlobCleanupHandler } from './handlers/story-blob-cleanup.handler';
+import { STORY_COST_CHECK_JOB_NAME, storyCostCheckHandler } from './handlers/story-cost-check.handler';
 import {
 	resolveStoryDeliveryProjectId,
 	STORY_DELIVERY_JOB_NAME,
@@ -625,6 +626,13 @@ export const startServer = async (opts: { port: number; host: string }) => {
 		name: STORY_BLOB_CLEANUP_JOB_NAME,
 		cron: '30 4 * * *',
 		uniqueKey: STORY_BLOB_CLEANUP_JOB_NAME,
+	});
+
+	registerJob(STORY_COST_CHECK_JOB_NAME, storyCostCheckHandler);
+	await ensureRecurring({
+		name: STORY_COST_CHECK_JOB_NAME,
+		cron: '5 * * * *',
+		uniqueKey: STORY_COST_CHECK_JOB_NAME,
 	});
 
 	registerJob(CONTEXT_BRANCH_CLEANUP_JOB_NAME, contextBranchCleanupHandler);

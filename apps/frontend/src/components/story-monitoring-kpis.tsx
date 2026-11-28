@@ -1,41 +1,121 @@
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ArrowDownRight, ArrowUpRight, Pencil } from 'lucide-react';
+import { useState } from 'react';
+import type { StoryMonitoring, StoryMonitoringDay } from '@nao/backend/story-monitoring';
 import type { ReactNode } from 'react';
 
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { formatChange, formatDuration, formatInteger, formatTokens, formatUsd } from '@/lib/monitoring-format';
 import { cn } from '@/lib/utils';
-
-const DAILY_COST = [0.62, 0.71, 0.58, 0.66, 0.74, 0.69, 0.63, 0.71, 0.66, 0.68, 1.92, 2.41, 3.08, 4.12];
-const DAILY_MEDIAN_SECONDS = [17, 18, 17, 19, 18, 17, 18, 18, 17, 18, 19, 20, 18, 18];
-const DAILY_RUNS = [24, 24, 23, 24, 24, 24, 24, 24, 22, 24, 61, 96, 96, 41];
-const DAILY_FAILED = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 1];
-const LIMIT = 2;
+import { trpc } from '@/main';
 
 /** Each tile carries its own 14-day trend, so a jump in cost or refreshes shows without a chart. */
-export function StoryMonitoringKpis() {
+export function StoryMonitoringKpis({ storyId, monitoring }: { storyId: string; monitoring: StoryMonitoring }) {
+	const { days, previousDays, dailyCostLimitUsd } = monitoring;
+	const cost = sumOf(days, 'costUsd');
+	const runs = sumOf(days, 'refreshes');
+	const failed = sumOf(days, 'failedRefreshes');
+	const durations = days.map((day) => day.durationP50Ms);
+	const duration = medianOf(durations);
+	const previousDuration = medianOf(previousDays.map((day) => day.durationP50Ms));
+	const costChange = formatChange(cost, sumOf(previousDays, 'costUsd'));
 	return (
 		<div className='grid grid-cols-3 gap-2'>
 			<SparkTile
 				label='LLM cost · 14d'
-				value='$18.81'
-				detail='4.2M tokens'
-				delta='+212%'
-				deltaBad
-				footer={
-					<button type='button' className='flex items-center gap-1 hover:text-foreground'>
-						<span className='w-3 border-t border-dashed border-destructive/60' />
-						alert at $2/day
-						<Pencil className='size-2.5' />
-					</button>
+				value={formatUsd(cost)}
+				detail={`${formatTokens(sumOf(days, 'tokens'))} tokens`}
+				delta={costChange}
+				deltaBad={!!costChange && !costChange.startsWith('-')}
+				footer={<CostLimitEditor storyId={storyId} limitUsd={dailyCostLimitUsd} />}
+			>
+				<Bars values={days.map((day) => day.costUsd)} threshold={dailyCostLimitUsd} />
+			</SparkTile>
+			<SparkTile
+				label='Median duration'
+				value={formatDuration(duration)}
+				detail='per run'
+				delta={
+					duration !== null && previousDuration !== null
+						? formatSecondsChange(duration - previousDuration)
+						: null
 				}
 			>
-				<Bars values={DAILY_COST} threshold={LIMIT} />
+				<Line values={durations.map((value) => (value ?? 0) / 1000)} />
 			</SparkTile>
-			<SparkTile label='Median duration' value='18s' detail='mean 21s' delta='+1s'>
-				<Line values={DAILY_MEDIAN_SECONDS} />
-			</SparkTile>
-			<SparkTile label='Refreshes · 14d' value='587' detail='4 failed' delta='+190%'>
-				<Bars values={DAILY_RUNS} failed={DAILY_FAILED} />
+			<SparkTile
+				label='Refreshes · 14d'
+				value={formatInteger(runs)}
+				detail={failed > 0 ? `${formatInteger(failed)} failed` : 'none failed'}
+				delta={formatChange(runs, sumOf(previousDays, 'refreshes'))}
+			>
+				<Bars values={days.map((day) => day.refreshes)} failed={days.map((day) => day.failedRefreshes)} />
 			</SparkTile>
 		</div>
+	);
+}
+
+/** The daily cost that sends the owner an alert; empty goes back to the default. */
+function CostLimitEditor({ storyId, limitUsd }: { storyId: string; limitUsd: number }) {
+	const queryClient = useQueryClient();
+	const [isOpen, setIsOpen] = useState(false);
+	const [draft, setDraft] = useState(String(limitUsd));
+	const setLimit = useMutation(
+		trpc.monitoring.setStoryCostLimit.mutationOptions({
+			onSuccess: async () => {
+				setIsOpen(false);
+				await queryClient.invalidateQueries({ queryKey: trpc.monitoring.getStory.queryKey({ storyId }) });
+			},
+		}),
+	);
+	const parsed = draft.trim() === '' ? null : Number(draft);
+	const isValid = parsed === null || (Number.isFinite(parsed) && parsed > 0);
+	return (
+		<Popover
+			open={isOpen}
+			onOpenChange={(open) => {
+				setIsOpen(open);
+				setDraft(String(limitUsd));
+			}}
+		>
+			<PopoverTrigger asChild>
+				<button type='button' className='flex items-center gap-1 hover:text-foreground'>
+					<span className='w-3 border-t border-dashed border-destructive/60' />
+					alert at {formatUsd(limitUsd)}/day
+					<Pencil className='size-2.5' />
+				</button>
+			</PopoverTrigger>
+			<PopoverContent align='start' className='flex w-60 flex-col gap-2 text-xs'>
+				<span className='font-medium'>Alert me when this story costs more than</span>
+				<form
+					className='flex items-center gap-2'
+					onSubmit={(event) => {
+						event.preventDefault();
+						if (isValid) {
+							setLimit.mutate({ storyId, limitUsd: parsed });
+						}
+					}}
+				>
+					<span className='text-muted-foreground'>$</span>
+					<Input
+						type='number'
+						min='0.01'
+						step='0.01'
+						value={draft}
+						onChange={(event) => setDraft(event.target.value)}
+						className='h-8'
+						autoFocus
+					/>
+					<span className='shrink-0 text-muted-foreground'>/ day</span>
+					<Button type='submit' size='sm' disabled={!isValid || setLimit.isPending}>
+						Save
+					</Button>
+				</form>
+				<span className='text-muted-foreground'>Leave empty for the default limit.</span>
+			</PopoverContent>
+		</Popover>
 	);
 }
 
@@ -51,20 +131,22 @@ export function SparkTile({
 	label: string;
 	value: string;
 	detail: string;
-	delta: string;
+	delta: string | null;
 	deltaBad?: boolean;
 	footer?: ReactNode;
 	children: ReactNode;
 }) {
-	const DeltaIcon = delta.startsWith('-') ? ArrowDownRight : ArrowUpRight;
+	const DeltaIcon = delta?.startsWith('-') ? ArrowDownRight : ArrowUpRight;
 	return (
 		<div className='flex min-w-0 flex-col gap-2 rounded-xl border p-3'>
 			<div className='flex items-center justify-between gap-2 text-xs text-muted-foreground'>
 				<span className='truncate'>{label}</span>
-				<span className={cn('flex items-center gap-0.5 tabular-nums', deltaBad && 'text-destructive')}>
-					<DeltaIcon className='size-3' />
-					{delta}
-				</span>
+				{delta && (
+					<span className={cn('flex items-center gap-0.5 tabular-nums', deltaBad && 'text-destructive')}>
+						<DeltaIcon className='size-3' />
+						{delta}
+					</span>
+				)}
 			</div>
 			<div className='flex items-baseline gap-2'>
 				<span className='text-xl font-semibold tabular-nums'>{value}</span>
@@ -77,7 +159,7 @@ export function SparkTile({
 }
 
 export function Bars({ values, failed, threshold }: { values: number[]; failed?: number[]; threshold?: number }) {
-	const max = Math.max(...values, threshold ?? 0);
+	const max = Math.max(...values, threshold ?? 0, Number.EPSILON);
 	return (
 		<div className='relative flex h-full items-end gap-[2px]'>
 			{threshold !== undefined && (
@@ -88,7 +170,7 @@ export function Bars({ values, failed, threshold }: { values: number[]; failed?:
 			)}
 			{values.map((value, index) => {
 				const isOver = threshold !== undefined && value > threshold;
-				const failedShare = failed ? failed[index] / value : 0;
+				const failedShare = failed && value > 0 ? failed[index] / value : 0;
 				return (
 					<span key={index} className='flex h-full flex-1 flex-col justify-end'>
 						{failedShare > 0 && (
@@ -125,4 +207,18 @@ export function Line({ values }: { values: number[] }) {
 			/>
 		</svg>
 	);
+}
+
+function sumOf(days: StoryMonitoringDay[], key: 'costUsd' | 'tokens' | 'refreshes' | 'failedRefreshes'): number {
+	return days.reduce((total, day) => total + day[key], 0);
+}
+
+function medianOf(values: (number | null)[]): number | null {
+	const known = values.filter((value): value is number => value !== null).sort((a, b) => a - b);
+	return known.length > 0 ? known[Math.floor(known.length / 2)] : null;
+}
+
+function formatSecondsChange(milliseconds: number): string {
+	const seconds = Math.round(milliseconds / 1000);
+	return `${seconds >= 0 ? '+' : ''}${seconds}s`;
 }

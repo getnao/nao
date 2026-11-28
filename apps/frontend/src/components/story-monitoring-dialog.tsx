@@ -1,35 +1,55 @@
 import * as SheetPrimitive from '@radix-ui/react-dialog';
-import { RefreshCw, Send, X } from 'lucide-react';
-import { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Gauge, Loader2, RefreshCw, Send, X } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import type { StoryMonitoring, StoryMonitoringTab as SeenTab } from '@nao/backend/story-monitoring';
 
-import type { RefreshSchedule } from '@/components/story-refresh-grid';
+import { AssetAnalyticsPanel } from '@/components/asset-analytics-dialog';
 import { StoryDeliveryGrid } from '@/components/story-delivery-grid';
-import { StoryRefreshGrid } from '@/components/story-refresh-grid';
 import { StoryMonitoringKpis } from '@/components/story-monitoring-kpis';
+import { StoryRefreshGrid } from '@/components/story-refresh-grid';
 import { Button } from '@/components/ui/button';
+import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { TabBar } from '@/components/ui/tab-bar';
-import { cn } from '@/lib/utils';
+import { formatDateTime } from '@/lib/monitoring-format';
+import { getTimeAgo } from '@/lib/time-ago';
+import { trpc } from '@/main';
 
-type StoryMonitoringTab = 'refreshes' | 'deliveries' | 'audience';
+type StoryMonitoringTab = SeenTab | 'audience';
+
+interface StoryMonitoringDialogProps {
+	open: boolean;
+	onOpenChange: (open: boolean) => void;
+	storyId: string | null | undefined;
+	chatId?: string | null;
+	storySlug?: string;
+	initialTab?: StoryMonitoringTab;
+	/** Shown when the panel opens away from the story, e.g. from Settings › Monitoring. */
+	storyTitle?: string;
+}
 
 export function StoryMonitoringDialog({
 	open,
 	onOpenChange,
+	storyId,
+	chatId,
+	storySlug,
 	initialTab = 'refreshes',
 	storyTitle,
-}: {
-	open: boolean;
-	onOpenChange: (open: boolean) => void;
-	initialTab?: StoryMonitoringTab;
-	/** Shown when the panel opens away from the story, e.g. from Settings › Monitoring. */
-	storyTitle?: string;
-}) {
+}: StoryMonitoringDialogProps) {
 	const [tab, setTab] = useState<StoryMonitoringTab>(initialTab);
-	const [seenTabs, setSeenTabs] = useState<Set<StoryMonitoringTab>>(() => new Set([initialTab]));
-	const openTab = (nextTab: StoryMonitoringTab) => {
-		setSeenTabs((previous) => new Set(previous).add(nextTab));
-		setTab(nextTab);
-	};
+	const monitoring = useQuery({
+		...trpc.monitoring.getStory.queryOptions({ storyId: storyId ?? '' }),
+		enabled: open && !!storyId,
+	});
+	const unseen = useStoryMonitoringUnseen(open ? storyId : null);
+	const markSeen = useMarkStoryMonitoringSeen(storyId);
+
+	useEffect(() => {
+		if (open && tab !== 'audience' && unseen?.[tab]) {
+			markSeen(tab);
+		}
+	}, [open, tab, unseen, markSeen]);
 
 	return (
 		<SheetPrimitive.Root open={open} onOpenChange={onOpenChange}>
@@ -43,14 +63,7 @@ export function StoryMonitoringDialog({
 								{storyTitle ?? 'Monitoring'}
 							</SheetPrimitive.Title>
 							<SheetPrimitive.Description className='flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground'>
-								<span className='flex items-center gap-1'>
-									<RefreshCw className='size-3' />
-									refreshed 2 min ago · next at 10:15
-								</span>
-								<span className='flex items-center gap-1'>
-									<Send className='size-3' />
-									delivered this morning · next Fri, Dec 4, 8:00
-								</span>
+								{monitoring.data && <ScheduleSummary monitoring={monitoring.data} />}
 							</SheetPrimitive.Description>
 						</div>
 						<SheetPrimitive.Close asChild>
@@ -62,28 +75,109 @@ export function StoryMonitoringDialog({
 					<TabBar
 						idBase='story-monitoring'
 						activeTab={tab}
-						onTabChange={openTab}
+						onTabChange={setTab}
 						className='mt-3 px-6 shadow-[inset_0_-1px_0_var(--color-border)]'
 						tabs={[
-							{
-								id: 'refreshes',
-								label: <TabLabel label='Refreshes' hasNews={!seenTabs.has('refreshes')} />,
-							},
-							{
-								id: 'deliveries',
-								label: <TabLabel label='Deliveries' hasNews={!seenTabs.has('deliveries')} />,
-							},
+							{ id: 'refreshes', label: <TabLabel label='Refreshes' hasNews={!!unseen?.refreshes} /> },
+							{ id: 'deliveries', label: <TabLabel label='Deliveries' hasNews={!!unseen?.deliveries} /> },
 							{ id: 'audience', label: 'Audience' },
 						]}
 					/>
 					<div className='min-h-0 flex-1 overflow-y-auto px-6 py-4'>
-						{tab === 'refreshes' && <RefreshesTab />}
-						{tab === 'deliveries' && <DeliveriesTab />}
-						{tab === 'audience' && <AudienceTab />}
+						{tab === 'audience' ? (
+							<div className='flex flex-col gap-2'>
+								<AssetAnalyticsPanel
+									assetType='story'
+									storyId={storyId ?? undefined}
+									chatId={chatId ?? undefined}
+									storySlug={storySlug}
+									enabled={open}
+								/>
+							</div>
+						) : !monitoring.data ? (
+							<PanelPlaceholder isLoading={monitoring.isPending && !!storyId} />
+						) : tab === 'refreshes' ? (
+							<div className='flex flex-col gap-3'>
+								<StoryMonitoringKpis storyId={storyId!} monitoring={monitoring.data} />
+								<StoryRefreshGrid refresh={monitoring.data.refresh} />
+							</div>
+						) : (
+							<StoryDeliveryGrid delivery={monitoring.data.delivery} />
+						)}
 					</div>
 				</SheetPrimitive.Content>
 			</SheetPrimitive.Portal>
 		</SheetPrimitive.Root>
+	);
+}
+
+/** The Monitoring entry of a story's menu, with a dot while a failure waits to be seen. */
+export function StoryMonitoringMenuItem({ storyId, onSelect }: { storyId?: string | null; onSelect: () => void }) {
+	const unseen = useStoryMonitoringUnseen(storyId);
+	return (
+		<DropdownMenuItem onSelect={onSelect}>
+			<Gauge strokeWidth={2.25} />
+			<span>Monitoring</span>
+			{(unseen?.refreshes || unseen?.deliveries) && (
+				<span aria-label='New failures' className='ml-auto size-1.5 rounded-full bg-destructive' />
+			)}
+		</DropdownMenuItem>
+	);
+}
+
+function useStoryMonitoringUnseen(storyId: string | null | undefined) {
+	const query = useQuery({
+		...trpc.monitoring.getStoryUnseen.queryOptions({ storyId: storyId ?? '' }),
+		enabled: !!storyId,
+		retry: false,
+	});
+	return query.data;
+}
+
+function useMarkStoryMonitoringSeen(storyId: string | null | undefined) {
+	const queryClient = useQueryClient();
+	const { mutate } = useMutation(trpc.monitoring.markStorySeen.mutationOptions());
+	return useCallback(
+		(tab: SeenTab) => {
+			if (!storyId) {
+				return;
+			}
+			queryClient.setQueryData(trpc.monitoring.getStoryUnseen.queryKey({ storyId }), (current) =>
+				current ? { ...current, [tab]: false } : current,
+			);
+			mutate({ storyId, tab });
+		},
+		[storyId, queryClient, mutate],
+	);
+}
+
+function ScheduleSummary({ monitoring }: { monitoring: StoryMonitoring }) {
+	const { refresh, delivery } = monitoring;
+	return (
+		<>
+			<span className='flex items-center gap-1'>
+				<RefreshCw className='size-3' />
+				{[
+					refresh.lastAt ? `refreshed ${formatAgo(refresh.lastAt)}` : 'never refreshed',
+					refresh.nextAt
+						? `next ${formatDateTime(refresh.nextAt)}`
+						: monitoring.isLive
+							? 'manual only'
+							: 'not live',
+				].join(' · ')}
+			</span>
+			{delivery?.enabled && (
+				<span className='flex items-center gap-1'>
+					<Send className='size-3' />
+					{[
+						delivery.lastAt ? `delivered ${formatAgo(delivery.lastAt)}` : 'never delivered',
+						delivery.nextAt && `next ${formatDateTime(delivery.nextAt)}`,
+					]
+						.filter(Boolean)
+						.join(' · ')}
+				</span>
+			)}
+		</>
 	);
 }
 
@@ -102,53 +196,15 @@ function TabLabel({ label, hasNews }: { label: string; hasNews: boolean }) {
 	);
 }
 
-function RefreshesTab() {
-	const [schedule, setSchedule] = useState<RefreshSchedule>('every_5_min');
+function PanelPlaceholder({ isLoading }: { isLoading: boolean }) {
 	return (
-		<div className='flex flex-col gap-3'>
-			<StoryMonitoringKpis />
-			<div className='flex items-center gap-2 text-xs text-muted-foreground'>
-				<span>Mock: preview with a story refreshing</span>
-				{(
-					[
-						['every_5_min', 'Every 5 min'],
-						['hourly', 'Hourly'],
-						['every_6_hours', '4× a day'],
-						['weekdays', 'Weekdays 9/12/17'],
-						['daily', 'Daily'],
-					] as const
-				).map(([id, label]) => (
-					<button
-						key={id}
-						type='button'
-						onClick={() => setSchedule(id)}
-						className={cn(
-							'rounded-full border border-dashed px-2.5 py-1',
-							schedule === id && 'border-solid bg-accent font-medium text-foreground',
-						)}
-					>
-						{label}
-					</button>
-				))}
-			</div>
-			<StoryRefreshGrid key={schedule} schedule={schedule} />
+		<div className='flex h-60 items-center justify-center rounded-xl border border-dashed text-sm text-muted-foreground'>
+			{isLoading ? <Loader2 className='size-5 animate-spin' /> : 'Save the story to monitor its refreshes.'}
 		</div>
 	);
 }
 
-function DeliveriesTab() {
-	return (
-		<div className='flex flex-col gap-3'>
-			<StoryDeliveryGrid />
-		</div>
-	);
-}
-
-function AudienceTab() {
-	return (
-		<div className='flex h-60 flex-col items-center justify-center gap-1 rounded-xl border border-dashed text-sm text-muted-foreground'>
-			<span className='font-medium text-foreground'>Today's “Analytics” dialog, moved here as is</span>
-			<span>Views, downloads, forks, favorites, feedback per person.</span>
-		</div>
-	);
+function formatAgo(date: Date): string {
+	const { humanReadable } = getTimeAgo(date.getTime());
+	return humanReadable === 'Just now' ? 'just now' : humanReadable;
 }

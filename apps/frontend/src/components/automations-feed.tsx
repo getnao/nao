@@ -37,6 +37,7 @@ import type {
 	NotificationCategory,
 	SharedNotificationPayload,
 	ShareRole,
+	StoryHealthNotificationPayload,
 	StoryRefreshNotificationPayload,
 	StorySubscriptionNotificationPayload,
 	StoryTransferNotificationPayload,
@@ -938,7 +939,7 @@ function getNotificationPresentation(
 	const Icon = NOTIFICATION_CATEGORY_ICONS[notification.category] ?? Bell;
 
 	if (notification.category === 'story_health') {
-		const isCost = (notification.payload as { kind?: string } | null)?.kind === 'cost';
+		const isCost = (notification.payload as StoryHealthNotificationPayload | null)?.reason === 'cost';
 		return {
 			Icon: isCost ? CircleDollarSign : Send,
 			tone: isCost ? undefined : 'destructive',

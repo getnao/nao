@@ -659,7 +659,13 @@ function ClassicStoryViewer({ chatId, storySlug, isReadonlyMode: readonlyProp, i
 				onStoryTransferred={closeSidePanel}
 			/>
 
-			<StoryMonitoringDialog open={isAnalyticsOpen} onOpenChange={setIsAnalyticsOpen} />
+			<StoryMonitoringDialog
+				open={isAnalyticsOpen}
+				onOpenChange={setIsAnalyticsOpen}
+				storyId={storyId}
+				chatId={chatId}
+				storySlug={resolvedStorySlug}
+			/>
 
 			<LiveStorySettingsDialog
 				open={isLiveSettingsOpen}

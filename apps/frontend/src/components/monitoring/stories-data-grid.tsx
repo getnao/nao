@@ -21,7 +21,7 @@ import type {
 	SortingState,
 } from '@tanstack/react-table';
 
-import type { GridStory, GridStoryStatus } from '@/lib/story-monitoring-mock';
+import type { StoryMonitoringRow, StoryMonitoringStatus } from '@nao/backend/story-monitoring';
 import type { StorySummary } from '@nao/shared/types';
 import type { QueryDataMap } from '@/components/story-embeds';
 import { CustomStoryThumbnail } from '@/components/custom-story-thumbnail';
@@ -39,18 +39,24 @@ import {
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { TablePagination } from '@/components/ui/table-pagination';
-import { formatInteger, formatPercent } from '@/lib/monitoring-format';
-import { buildGridStories, formatUsd } from '@/lib/story-monitoring-mock';
+import { formatInteger, formatPercent, formatUsd } from '@/lib/monitoring-format';
 import { cn } from '@/lib/utils';
 import { trpc } from '@/main';
 
 export type QuickFilter = 'over_limit' | 'unread' | 'failing';
 type GroupableColumn = 'owner' | 'status' | 'schedule';
 
-const STORIES = buildGridStories();
-const MOCK_PARAMS = new URLSearchParams(window.location.search);
+export interface GridStory extends StoryMonitoringRow {
+	lastReadDays: number | null;
+}
 
-const STATUS_LABELS: Record<GridStoryStatus, string> = { live: 'Live', not_live: 'Not live', archived: 'Archived' };
+const DAY_MS = 86_400_000;
+
+const STATUS_LABELS: Record<StoryMonitoringStatus, string> = {
+	live: 'Live',
+	not_live: 'Not live',
+	archived: 'Archived',
+};
 
 const QUICK_FILTERS: { id: QuickFilter; label: string; match: (story: GridStory) => boolean }[] = [
 	{ id: 'over_limit', label: 'Over limit', match: (story) => story.costPerDay > story.limit },
@@ -67,36 +73,33 @@ const GROUP_OPTIONS: { value: GroupableColumn | 'none'; label: string }[] = [
 
 /** Spreadsheet-like list of every story: sort and filter any column, group by owner to get a leaderboard. */
 export function StoriesDataGrid({
+	stories: rows,
 	quickFilters,
 	onQuickFiltersChange: setQuickFilters,
 	onOpenStory,
 }: {
+	stories: StoryMonitoringRow[];
 	quickFilters: QuickFilter[];
 	onQuickFiltersChange: (filters: QuickFilter[]) => void;
 	onOpenStory: (story: GridStory) => void;
 }) {
 	const [search, setSearch] = useState('');
 	const [sorting, setSorting] = useState<SortingState>([{ id: 'costPerDay', desc: true }]);
-	const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>(
-		MOCK_PARAMS.get('status') ? [{ id: 'status', value: [MOCK_PARAMS.get('status')] }] : [],
-	);
-	const [grouping, setGrouping] = useState<GroupingState>(
-		MOCK_PARAMS.get('group') ? [MOCK_PARAMS.get('group')!] : [],
-	);
-	const [expanded, setExpanded] = useState<ExpandedState>(
-		MOCK_PARAMS.get('group') ? { 'owner:Lucas Moreau': true } : {},
-	);
-	const thumbnails = useRealThumbnails();
+	const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([]);
+	const [grouping, setGrouping] = useState<GroupingState>([]);
+	const [expanded, setExpanded] = useState<ExpandedState>({});
+	const thumbnails = useStoryThumbnails();
 	const columns = useMemo(() => buildColumns(thumbnails), [thumbnails]);
+	const stories = useMemo(() => rows.map(toGridStory), [rows]);
 
 	const data = useMemo(() => {
 		const query = search.trim().toLowerCase();
-		return STORIES.filter(
+		return stories.filter(
 			(story) =>
 				(!query || story.title.toLowerCase().includes(query) || story.owner.toLowerCase().includes(query)) &&
 				quickFilters.every((id) => QUICK_FILTERS.find((filter) => filter.id === id)!.match(story)),
 		);
-	}, [search, quickFilters]);
+	}, [stories, search, quickFilters]);
 
 	const table = useReactTable({
 		data,
@@ -151,13 +154,13 @@ export function StoriesDataGrid({
 							)}
 						>
 							{filter.label}
-							<span className='ml-1.5 text-muted-foreground'>{STORIES.filter(filter.match).length}</span>
+							<span className='ml-1.5 text-muted-foreground'>{stories.filter(filter.match).length}</span>
 						</button>
 					);
 				})}
 				<div className='ml-auto flex items-center gap-2'>
 					<span className='text-xs text-muted-foreground'>
-						{formatInteger(filteredCount)} of {formatInteger(STORIES.length)} stories
+						{formatInteger(filteredCount)} of {formatInteger(stories.length)} stories
 					</span>
 					<Select
 						value={groupValue}
@@ -195,7 +198,7 @@ export function StoriesDataGrid({
 							<span className='text-muted-foreground'>{COLUMN_LABELS[filter.id]}:</span>
 							{(filter.value as string[])
 								.map((value) =>
-									filter.id === 'status' ? STATUS_LABELS[value as GridStoryStatus] : value,
+									filter.id === 'status' ? STATUS_LABELS[value as StoryMonitoringStatus] : value,
 								)
 								.join(', ')}
 							<button
@@ -223,10 +226,7 @@ export function StoriesDataGrid({
 											header.column.columnDef.meta?.align === 'right' && 'text-right',
 										)}
 									>
-										<ColumnMenu
-											column={header.column}
-											isOpen={MOCK_PARAMS.get('menu') === header.column.id}
-										/>
+										<ColumnMenu column={header.column} stories={stories} />
 									</TableHead>
 								))}
 							</TableRow>
@@ -275,7 +275,7 @@ function GridRow({ row, onOpenStory }: { row: Row<GridStory>; onOpenStory: (stor
 								<ChevronRight className='size-3.5' />
 							)}
 							{cell.column.id === 'status'
-								? STATUS_LABELS[cell.getValue() as GridStoryStatus]
+								? STATUS_LABELS[cell.getValue() as StoryMonitoringStatus]
 								: String(cell.getValue())}
 						</span>
 					) : cell.getIsAggregated() ? (
@@ -293,15 +293,15 @@ function GridRow({ row, onOpenStory }: { row: Row<GridStory>; onOpenStory: (stor
 }
 
 /** Header as a menu, like a spreadsheet: sort, filter on the column's values, group by it. */
-function ColumnMenu({ column, isOpen }: { column: Column<GridStory>; isOpen: boolean }) {
+function ColumnMenu({ column, stories }: { column: Column<GridStory>; stories: GridStory[] }) {
 	const sorted = column.getIsSorted();
 	const filterValues = (column.getFilterValue() as string[] | undefined) ?? [];
 	const canFilter = column.getCanFilter() && column.columnDef.meta?.filterable;
-	const facets = canFilter ? countValues(column.id as keyof GridStory) : [];
+	const facets = canFilter ? countValues(stories, column.id as keyof GridStory) : [];
 	const label = COLUMN_LABELS[column.id];
 
 	return (
-		<DropdownMenu defaultOpen={isOpen}>
+		<DropdownMenu>
 			<DropdownMenuTrigger
 				className={cn(
 					'inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground',
@@ -343,7 +343,7 @@ function ColumnMenu({ column, isOpen }: { column: Column<GridStory>; isOpen: boo
 								}}
 							>
 								<span className='flex-1 truncate'>
-									{column.id === 'status' ? STATUS_LABELS[value as GridStoryStatus] : value}
+									{column.id === 'status' ? STATUS_LABELS[value as StoryMonitoringStatus] : value}
 								</span>
 								<span className='text-xs text-muted-foreground tabular-nums'>{count}</span>
 							</DropdownMenuCheckboxItem>
@@ -355,9 +355,9 @@ function ColumnMenu({ column, isOpen }: { column: Column<GridStory>; isOpen: boo
 	);
 }
 
-function countValues(key: keyof GridStory): [string, number][] {
+function countValues(stories: GridStory[], key: keyof GridStory): [string, number][] {
 	const counts = new Map<string, number>();
-	for (const story of STORIES) {
+	for (const story of stories) {
 		const value = String(story[key]);
 		counts.set(value, (counts.get(value) ?? 0) + 1);
 	}
@@ -378,14 +378,14 @@ const COLUMN_LABELS: Record<string, string> = {
 const valuesIn = (row: Row<GridStory>, id: string, filterValue: string[]) =>
 	filterValue.includes(String(row.getValue(id)));
 
-function buildColumns(thumbnails: ThumbnailSource[]): ColumnDef<GridStory>[] {
+function buildColumns(thumbnails: Map<string, ThumbnailSource>): ColumnDef<GridStory>[] {
 	return [
 		{
 			accessorKey: 'title',
 			enableGrouping: false,
 			cell: ({ row }) => (
 				<span className='flex items-center gap-2.5'>
-					<GridThumbnail source={pickThumbnail(thumbnails, row.original.id)} />
+					<GridThumbnail source={thumbnails.get(row.original.id)} />
 					<span className='block max-w-44 truncate font-medium'>{row.original.title}</span>
 				</span>
 			),
@@ -492,8 +492,8 @@ interface ThumbnailSource {
 	kpiPreviewData: QueryDataMap | null;
 }
 
-/** Mock only: the grid's fake rows borrow the thumbnails of the project's real stories. */
-function useRealThumbnails(): ThumbnailSource[] {
+/** Thumbnails of the stories the admin can open; the others keep an empty frame. */
+function useStoryThumbnails(): Map<string, ThumbnailSource> {
 	const project = useQuery(trpc.project.getCurrent.queryOptions());
 	const stories = useQuery({
 		...trpc.story.listAll.queryOptions({ projectId: project.data?.id }),
@@ -501,21 +501,27 @@ function useRealThumbnails(): ThumbnailSource[] {
 	});
 	return useMemo(
 		() =>
-			(stories.data ?? [])
-				.filter((story) => story.summary.segments.length > 0)
-				.map((story) => ({
-					storyId: story.id,
-					version: story.version,
-					format: story.format,
-					summary: story.summary,
-					kpiPreviewData: story.kpiPreviewData as QueryDataMap | null,
-				})),
+			new Map(
+				(stories.data ?? []).map((story) => [
+					story.id,
+					{
+						storyId: story.id,
+						version: story.version,
+						format: story.format,
+						summary: story.summary,
+						kpiPreviewData: story.kpiPreviewData as QueryDataMap | null,
+					},
+				]),
+			),
 		[stories.data],
 	);
 }
 
-function pickThumbnail(thumbnails: ThumbnailSource[], rowId: string): ThumbnailSource | undefined {
-	return thumbnails.length ? thumbnails[Number(rowId.slice(1)) % thumbnails.length] : undefined;
+function toGridStory(story: StoryMonitoringRow): GridStory {
+	return {
+		...story,
+		lastReadDays: story.lastReadAt ? Math.floor((Date.now() - story.lastReadAt.getTime()) / DAY_MS) : null,
+	};
 }
 
 function GridThumbnail({ source }: { source?: ThumbnailSource }) {
@@ -551,7 +557,7 @@ function ViewsCell({ views, readers }: { views: number; readers: number }) {
 	);
 }
 
-function StatusPill({ status }: { status: GridStoryStatus }) {
+function StatusPill({ status }: { status: StoryMonitoringStatus }) {
 	return (
 		<span
 			className={cn(

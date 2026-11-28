@@ -1,124 +1,133 @@
-import { EyeOff } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
+import { EyeOff, Loader2 } from 'lucide-react';
 import { useState } from 'react';
+import type { StoriesMonitoring as StoriesMonitoringData, StoryMonitoringRow } from '@nao/backend/story-monitoring';
 
 import type { QuickFilter } from '@/components/monitoring/stories-data-grid';
 import { StoriesDataGrid } from '@/components/monitoring/stories-data-grid';
 import { Bars, Line, SparkTile } from '@/components/story-monitoring-kpis';
 import { StoryMonitoringDialog } from '@/components/story-monitoring-dialog';
 import { Button } from '@/components/ui/button';
-import { formatInteger, formatPercent } from '@/lib/monitoring-format';
-import { buildGridStories, formatUsd } from '@/lib/story-monitoring-mock';
+import {
+	formatChange,
+	formatInteger,
+	formatPercent,
+	formatPointChange,
+	formatUsd,
+	shareOf,
+} from '@/lib/monitoring-format';
+import { trpc } from '@/main';
 
-const VIEWS_PER_DAY = [310, 342, 120, 98, 388, 402, 371, 344, 362, 131, 104, 412, 398, 401];
-const READERS_PER_DAY = [61, 66, 22, 18, 71, 74, 69, 63, 68, 24, 20, 76, 73, 75];
-const COST_PER_DAY = [2.1, 2.3, 2.0, 2.2, 2.4, 2.2, 2.1, 2.3, 2.2, 2.3, 4.1, 4.7, 5.6, 6.8];
-const SUCCESS_PER_DAY = [99.1, 99.4, 99.0, 99.2, 98.9, 99.3, 99.2, 99.1, 98.8, 99.0, 97.2, 96.4, 97.9, 98.1];
-const GRID_STORIES = buildGridStories();
-const UNREAD = GRID_STORIES.filter((story) => story.status === 'live' && story.views === 0);
-const WEEK_COST = GRID_STORIES.reduce((sum, story) => sum + story.costPerDay * 7, 0);
-const OVER_LIMIT = GRID_STORIES.filter((story) => story.costPerDay > story.limit).length;
-const RUNS_PER_DAY: Record<string, number> = {
-	'Every 15 min': 96,
-	'Every 30 min': 48,
-	'Every hour': 24,
-	'Every 6 hours': 4,
-	'Every day 7:00': 1,
-	'Weekdays 9:00': 0.7,
-};
-
-/** Admin tab: how stories are used, which ones cost money for nobody, and the runs that cost the most. */
+/** Admin tab: how stories are read, which ones fail, and which cost money for nobody. */
 export function StoriesMonitoring() {
+	const monitoring = useQuery(trpc.monitoring.getStories.queryOptions());
 	const [quickFilters, setQuickFilters] = useState<QuickFilter[]>(
 		new URLSearchParams(window.location.search).get('quick') === 'unread' ? ['unread'] : [],
 	);
-	const [openStoryTitle, setOpenStoryTitle] = useState<string | null>(null);
+	const [openStory, setOpenStory] = useState<StoryMonitoringRow | null>(null);
 
+	if (!monitoring.data) {
+		return (
+			<div className='flex h-60 items-center justify-center rounded-xl border text-sm text-muted-foreground'>
+				{monitoring.isError ? 'Could not load the stories.' : <Loader2 className='size-5 animate-spin' />}
+			</div>
+		);
+	}
 	return (
 		<>
-			<StoriesKpis />
-			<UnreadStoriesCallout onShow={() => setQuickFilters(['unread'])} />
-			<StoriesCard
-				quickFilters={quickFilters}
-				onQuickFiltersChange={setQuickFilters}
-				onOpenStory={setOpenStoryTitle}
-			/>
+			<StoriesKpis monitoring={monitoring.data} />
+			<UnreadStoriesCallout monitoring={monitoring.data} onShow={() => setQuickFilters(['unread'])} />
+			<section className='flex min-w-0 flex-col gap-3 rounded-xl border bg-background p-4'>
+				<StoriesDataGrid
+					stories={monitoring.data.stories}
+					quickFilters={quickFilters}
+					onQuickFiltersChange={setQuickFilters}
+					onOpenStory={setOpenStory}
+				/>
+			</section>
 			<StoryMonitoringDialog
-				open={openStoryTitle !== null}
-				onOpenChange={(open) => !open && setOpenStoryTitle(null)}
-				storyTitle={openStoryTitle ?? undefined}
+				key={openStory?.id}
+				open={openStory !== null}
+				onOpenChange={(open) => !open && setOpenStory(null)}
+				storyId={openStory?.id}
+				chatId={openStory?.chatId}
+				storyTitle={openStory?.title}
 			/>
 		</>
 	);
 }
 
-function StoriesKpis() {
+function StoriesKpis({ monitoring }: { monitoring: StoriesMonitoringData }) {
+	const { kpis, daily, stories } = monitoring;
+	const successRate = (refreshes: number, failed: number) => (refreshes > 0 ? 1 - failed / refreshes : 1);
+	const currentSuccess = successRate(kpis.refreshes.current, kpis.failedRefreshes.current);
+	const previousSuccess = successRate(kpis.refreshes.previous, kpis.failedRefreshes.previous);
+	const costChange = formatChange(kpis.costUsd.current, kpis.costUsd.previous);
 	return (
 		<div className='grid grid-cols-2 gap-2 md:grid-cols-4'>
 			<SparkTile
-				label='Story views'
-				value='4,483'
-				detail={`${GRID_STORIES.filter((story) => story.views > 0).length} stories read of ${GRID_STORIES.length}`}
-				delta='+12%'
+				label='Story views · 14d'
+				value={formatInteger(kpis.views.current)}
+				detail={`${stories.filter((story) => story.views > 0).length} stories read of ${stories.length}`}
+				delta={formatChange(kpis.views.current, kpis.views.previous)}
 			>
-				<Bars values={VIEWS_PER_DAY} />
-			</SparkTile>
-			<SparkTile label='Readers' value='164' detail='41% of members' delta='+6%'>
-				<Line values={READERS_PER_DAY} />
-			</SparkTile>
-			<SparkTile label='Refresh success' value='98.6%' detail='61 failed of 4,412' delta='-0.7 pt' deltaBad>
-				<Line values={SUCCESS_PER_DAY} />
+				<Bars values={daily.map((day) => day.views)} />
 			</SparkTile>
 			<SparkTile
-				label='Story LLM cost'
-				value={formatUsd(WEEK_COST)}
-				detail={`${OVER_LIMIT} stories over their limit`}
-				delta='+38%'
-				deltaBad
+				label='Readers · 14d'
+				value={formatInteger(kpis.readers.current)}
+				detail='distinct people'
+				delta={formatChange(kpis.readers.current, kpis.readers.previous)}
 			>
-				<Bars values={COST_PER_DAY} />
+				<Line values={daily.map((day) => day.readers)} />
+			</SparkTile>
+			<SparkTile
+				label='Refresh success'
+				value={formatPercent(currentSuccess)}
+				detail={`${formatInteger(kpis.failedRefreshes.current)} failed of ${formatInteger(kpis.refreshes.current)}`}
+				delta={kpis.refreshes.previous > 0 ? formatPointChange(currentSuccess, previousSuccess) : null}
+				deltaBad={currentSuccess < previousSuccess}
+			>
+				<Line values={daily.map((day) => successRate(day.refreshes, day.failedRefreshes) * 100)} />
+			</SparkTile>
+			<SparkTile
+				label='Story LLM cost · 14d'
+				value={formatUsd(kpis.costUsd.current)}
+				detail={`${stories.filter((story) => story.costPerDay > story.limit).length} stories over their limit`}
+				delta={costChange}
+				deltaBad={!!costChange && !costChange.startsWith('-')}
+			>
+				<Bars values={daily.map((day) => day.costUsd)} />
 			</SparkTile>
 		</div>
 	);
 }
 
-function UnreadStoriesCallout({ onShow }: { onShow: () => void }) {
-	const cost = UNREAD.reduce((sum, story) => sum + story.costPerDay * 7, 0);
-	const refreshes = UNREAD.reduce((sum, story) => sum + (RUNS_PER_DAY[story.schedule] ?? 0) * 7, 0);
+/** Live stories nobody opened in 14 days still refresh, and still cost. */
+function UnreadStoriesCallout({ monitoring, onShow }: { monitoring: StoriesMonitoringData; onShow: () => void }) {
+	const unread = monitoring.stories.filter((story) => story.status === 'live' && story.views === 0);
+	if (unread.length === 0) {
+		return null;
+	}
+	const cost = unread.reduce((total, story) => total + story.dailyCost.reduce((sum, value) => sum + value, 0), 0);
+	const refreshes = unread.reduce((total, story) => total + story.refreshes, 0);
 	return (
 		<div className='flex items-center gap-3 rounded-xl border border-amber-500/30 bg-amber-500/5 px-4 py-3 text-sm'>
 			<EyeOff className='size-4 shrink-0 text-amber-600 dark:text-amber-500' />
 			<span className='min-w-0 flex-1'>
 				<span className='font-medium'>
-					{UNREAD.length} live stories refreshed {formatInteger(refreshes)} times with no reader
+					{unread.length} live {unread.length === 1 ? 'story' : 'stories'} refreshed{' '}
+					{formatInteger(refreshes)} times with no reader
 				</span>
 				<span className='text-muted-foreground'>
 					{' '}
-					· {formatUsd(cost)} this period, {formatPercent(cost / WEEK_COST)} of story LLM cost
+					· {formatUsd(cost)} in 14 days, {formatPercent(shareOf(cost, monitoring.kpis.costUsd.current))} of
+					story LLM cost
 				</span>
 			</span>
 			<Button variant='outline' size='sm' onClick={onShow}>
 				Show them
 			</Button>
 		</div>
-	);
-}
-
-function StoriesCard({
-	quickFilters,
-	onQuickFiltersChange,
-	onOpenStory,
-}: {
-	quickFilters: QuickFilter[];
-	onQuickFiltersChange: (filters: QuickFilter[]) => void;
-	onOpenStory: (storyTitle: string) => void;
-}) {
-	return (
-		<section className='flex min-w-0 flex-col gap-3 rounded-xl border bg-background p-4'>
-			<StoriesDataGrid
-				quickFilters={quickFilters}
-				onQuickFiltersChange={onQuickFiltersChange}
-				onOpenStory={(story) => onOpenStory(story.title)}
-			/>
-		</section>
 	);
 }

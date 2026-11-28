@@ -110,6 +110,11 @@ vi.mock('@/main', () => ({
 				queryOptions: () => ({ queryKey: ['currentProject'] }),
 			},
 		},
+		monitoring: {
+			getStoryUnseen: {
+				queryOptions: () => ({ queryKey: ['storyMonitoringUnseen'] }),
+			},
+		},
 		feedback: {
 			getStoryFeedback: {
 				queryOptions: () => ({ queryKey: ['storyFeedback'] }),
