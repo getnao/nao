@@ -1,5 +1,6 @@
 import '../../src/env';
 
+import type { story } from '@nao/shared/tools';
 import type { Tool } from 'ai';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -397,7 +398,7 @@ function questionMetadata(): ForkMetadata {
 }
 
 async function runStoryTool(
-	input: { action: 'replace' | 'create'; id: string; code: string },
+	input: story.Input,
 	context: {
 		chatId: string;
 		userId: string;
@@ -405,7 +406,7 @@ async function runStoryTool(
 		queryResults?: ToolContext['queryResults'];
 	},
 ) {
-	const tool = storyTool as Tool<typeof input, { success: boolean }>;
+	const tool = storyTool as Tool<story.Input, { success: boolean }>;
 	return executeTool(
 		tool,
 		input,

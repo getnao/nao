@@ -32,7 +32,7 @@ export function getStoryToolPartSlug(part: UIToolPart<'story'>, viewedStory?: Vi
 		return part.output.id;
 	}
 	if (part.input?.action === 'create') {
-		return part.input.id ?? (part.input.title ? storyTool.toStorySlug(part.input.title) || undefined : undefined);
+		return part.input.id ?? (part.input.title ? storyTool.toStorySlug(part.input.title) : undefined);
 	}
 	return viewedStory && part.input?.id === viewedStory.id ? viewedStory.slug : undefined;
 }

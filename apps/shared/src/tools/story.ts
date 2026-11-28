@@ -76,10 +76,20 @@ export const OutputSchema = z.object({
 
 /** "create" names a story after its title, so the UI can open it while the call still streams. */
 export function toStorySlug(title: string): string {
-	return title
+	const slug = title
 		.toLowerCase()
 		.replace(/[^a-z0-9]+/g, '-')
 		.replace(/^-|-$/g, '');
+	return slug || `untitled-${hashTitle(title)}`;
+}
+
+/** FNV-1a, so a title without latin letters or digits gets the same slug on the server and in the UI. */
+function hashTitle(title: string): string {
+	let hash = 0x811c9dc5;
+	for (const character of title) {
+		hash = Math.imul(hash ^ character.codePointAt(0)!, 0x01000193) >>> 0;
+	}
+	return hash.toString(36);
 }
 
 export type Input = z.infer<typeof InputSchema>;

@@ -1,5 +1,3 @@
-import { randomUUID } from 'node:crypto';
-
 import { story } from '@nao/shared/tools';
 
 /**
@@ -46,9 +44,7 @@ export const isValidStorySlug = (slug: string): boolean => {
 	return STORY_SLUG.test(slug);
 };
 
-export const generateStorySlug = (title: string): string => {
-	return story.toStorySlug(title) || `untitled-${randomUUID().slice(0, 8)}`;
-};
+export const generateStorySlug = story.toStorySlug;
 
 /** Virtual path of a story folder, or of a file inside it. */
 export const toStoriesVirtualPath = (storyId?: string, filePath?: string): string => {

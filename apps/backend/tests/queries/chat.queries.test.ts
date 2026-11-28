@@ -15,6 +15,7 @@ import {
 	softDeleteChat,
 	upsertMessage,
 } from '../../src/queries/chat.queries';
+import type { UIMessagePart } from '../../src/types/chat';
 import { QUERY_RESULT_PREVIEW_ROWS } from '../../src/utils/query-result-preview';
 
 vi.mock('../../src/db/db', async () => {
@@ -101,6 +102,37 @@ describe('large query results', () => {
 	});
 });
 
+describe('story calls saved without a story id', () => {
+	const chatId = 'pinned-story-chat';
+
+	beforeAll(async () => {
+		await db.insert(s.user).values({ id: 'pinned-story-user', name: 'User', email: 'pinned-story@example.com' });
+		await db.insert(s.project).values({ id: 'pinned-story-project', name: 'Sales', type: 'local', path: '/tmp' });
+		await db
+			.insert(s.chat)
+			.values({ id: chatId, userId: 'pinned-story-user', projectId: 'pinned-story-project', title: 'Sales' });
+		await db.insert(s.story).values({ id: 'pinned-story-id', chatId, slug: 'sales', title: 'Sales' });
+		await upsertMessage({
+			chatId,
+			role: 'assistant',
+			parts: [
+				storyPart('this-chat-call', { id: 'sales' }),
+				storyPart('other-chat-call', { id: 'sales', story_chat_id: 'another-chat' }),
+			],
+		});
+	});
+
+	it('gets the id of the story of its chat when it is loaded', async () => {
+		const [chat] = await getChat(chatId);
+		const messages = await getChatMessages(chatId);
+
+		for (const parts of [chat?.messages[0].parts, messages[0].parts]) {
+			expect(parts?.[0]).toMatchObject({ output: { story_id: 'pinned-story-id' } });
+			expect(parts?.[1]).not.toHaveProperty('output.story_id');
+		}
+	});
+});
+
 describe('a chat its owner deletes', () => {
 	const chatId = 'deleted-chat';
 	const projectId = 'deleted-chat-project';
@@ -162,6 +194,16 @@ describe('a chat its owner deletes', () => {
 		});
 	});
 });
+
+function storyPart(toolCallId: string, output: { id: string; story_chat_id?: string }): UIMessagePart {
+	return {
+		type: 'tool-story',
+		toolCallId,
+		state: 'output-available',
+		input: { action: 'create', title: 'Sales', code: '# Sales' },
+		output: { _version: '1', success: true, version: 1, code: '# Sales', title: 'Sales', ...output },
+	};
+}
 
 function queryRows(part: unknown): unknown[] | undefined {
 	return (part as { output?: { data?: unknown[] } } | undefined)?.output?.data;
