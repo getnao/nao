@@ -165,15 +165,30 @@ async function loadRefreshDeliveryContext(storyId: string, refreshCron: string |
 /** Keeps each send as a `story.delivered` activity with what every channel reached, and alerts the owner on failure. */
 async function recordDelivery(context: DeliveryContext, send: () => Promise<DeliveryOutcome>): Promise<void> {
 	const activity = await startDeliveryActivity(context);
+	let outcome: DeliveryOutcome;
 	try {
-		await activityQueries.completeActivity(activity.id, summarizeDelivery(context, await send()));
+		outcome = await send();
 	} catch (error) {
-		const outcome = error instanceof NotificationChannelDeliveryError ? error : NOTHING_DELIVERED;
 		const message = describeDeliveryFailure(error);
-		await activityQueries.failActivity(activity.id, message, summarizeDelivery(context, outcome));
+		const partial = error instanceof NotificationChannelDeliveryError ? error : NOTHING_DELIVERED;
+		await activityQueries
+			.failActivity(activity.id, message, summarizeDelivery(context, partial))
+			.catch((recordError) => logRecordError(context, recordError));
 		await alertOwnerOfFailedDelivery(context, message);
 		throw error;
 	}
+	await activityQueries
+		.completeActivity(activity.id, summarizeDelivery(context, outcome))
+		.catch((recordError) => logRecordError(context, recordError));
+}
+
+/** Losing the history of a send must not fail it, or the retry would send it again. */
+function logRecordError({ story, projectId }: DeliveryContext, error: unknown): void {
+	logger.error(`Failed to record a story delivery: ${describeError(error)}`, {
+		source: 'system',
+		projectId,
+		context: { storyId: story.id },
+	});
 }
 
 function startDeliveryActivity({ story, projectId }: DeliveryContext) {
@@ -216,7 +231,7 @@ function describeDeliveryFailure(error: unknown): string {
 
 async function alertOwnerOfFailedDelivery({ story, projectId }: DeliveryContext, errorMessage: string): Promise<void> {
 	const ownerId = story.userId ?? (await storyQueries.getStoryOwnerId(story.id));
-	if (!ownerId || (await notificationQueries.hasStoryHealthAlertToday(ownerId, story.id, 'delivery'))) {
+	if (!ownerId || (await notificationQueries.hasStoryHealthAlert(ownerId, story.id, 'delivery'))) {
 		return;
 	}
 	await notifyStoryDeliveryFailed({

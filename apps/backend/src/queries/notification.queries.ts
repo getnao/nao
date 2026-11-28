@@ -61,15 +61,16 @@ export const markAllRead = async (userId: string, projectId: string): Promise<vo
 };
 
 /** Story health alerts go out once a day at most per story and reason. */
-export const hasStoryHealthAlertToday = async (
+/** Whether the user was already alerted about the story for the given UTC day (`YYYY-MM-DD`, today by default). */
+export const hasStoryHealthAlert = async (
 	userId: string,
 	storyId: string,
 	reason: StoryHealthNotificationPayload['reason'],
+	day = new Date().toISOString().slice(0, 10),
 ): Promise<boolean> => {
-	const now = new Date();
-	const startOfDay = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+	const startOfDay = new Date(`${day}T00:00:00.000Z`);
 	const rows = await db
-		.select({ payload: s.notification.payload })
+		.select({ payload: s.notification.payload, createdAt: s.notification.createdAt })
 		.from(s.notification)
 		.where(
 			and(
@@ -79,8 +80,9 @@ export const hasStoryHealthAlertToday = async (
 			),
 		)
 		.execute();
-	return rows.some(({ payload }) => {
+	return rows.some(({ payload, createdAt }) => {
 		const health = payload as Partial<StoryHealthNotificationPayload> | null;
-		return health?.storyId === storyId && health.reason === reason;
+		const alertDay = health?.day ?? createdAt.toISOString().slice(0, 10);
+		return health?.storyId === storyId && health.reason === reason && alertDay === day;
 	});
 };

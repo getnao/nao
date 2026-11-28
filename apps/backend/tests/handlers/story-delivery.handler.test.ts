@@ -27,7 +27,7 @@ const mocks = vi.hoisted(() => ({
 	createActivity: vi.fn(),
 	completeActivity: vi.fn(),
 	failActivity: vi.fn(),
-	hasStoryHealthAlertToday: vi.fn(),
+	hasStoryHealthAlert: vi.fn(),
 	notifyStoryDeliveryFailed: vi.fn(),
 }));
 
@@ -37,7 +37,7 @@ vi.mock('../../src/queries/activity.queries', () => ({
 	failActivity: mocks.failActivity,
 }));
 vi.mock('../../src/queries/notification.queries', () => ({
-	hasStoryHealthAlertToday: mocks.hasStoryHealthAlertToday,
+	hasStoryHealthAlert: mocks.hasStoryHealthAlert,
 }));
 vi.mock('../../src/queries/scheduled-job.queries', () => ({ updateJobPayload: mocks.updateJobPayload }));
 vi.mock('../../src/queries/project.queries', () => ({ getUserRoleInProject: mocks.getUserRoleInProject }));
@@ -125,8 +125,10 @@ beforeEach(() => {
 	vi.clearAllMocks();
 	mocks.getStoryById.mockResolvedValue(STORY);
 	mocks.createActivity.mockResolvedValue({ id: 'activity-id' });
-	mocks.hasStoryHealthAlertToday.mockResolvedValue(false);
+	mocks.hasStoryHealthAlert.mockResolvedValue(false);
 	mocks.notifyStoryDeliveryFailed.mockResolvedValue(undefined);
+	mocks.completeActivity.mockResolvedValue(undefined);
+	mocks.failActivity.mockResolvedValue(undefined);
 	mocks.notifyUsers.mockImplementation(async (userIds: string[], notification: { channels: string[] }) => ({
 		succeeded: userIds.flatMap((userId) => notification.channels.map((channel) => ({ userId, channel }))),
 		failed: [],
@@ -401,6 +403,13 @@ it('records each send with what every channel reached', async () => {
 	});
 });
 
+it('keeps a send successful when its history cannot be saved, so a retry does not send it again', async () => {
+	mocks.completeActivity.mockRejectedValueOnce(new Error('database is locked'));
+
+	await expect(runScheduledStoryDelivery('story-id')).resolves.toBeUndefined();
+	expect(mocks.notifyUsers).toHaveBeenCalledOnce();
+});
+
 it('fails the recorded send with the channel error and alerts the owner once a day', async () => {
 	mocks.notifyUsers.mockRejectedValueOnce(
 		new NotificationChannelDeliveryError(
@@ -408,7 +417,7 @@ it('fails the recorded send with the channel error and alerts the owner once a d
 			[{ userId: 'recipient-user-id', channel: 'email', error: 'mailbox does not exist' } as never],
 		),
 	);
-	mocks.hasStoryHealthAlertToday.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+	mocks.hasStoryHealthAlert.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
 
 	await runScheduledStoryDelivery('story-id').catch(() => undefined);
 	await runScheduledStoryDelivery('story-id').catch(() => undefined);

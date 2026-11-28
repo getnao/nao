@@ -196,13 +196,20 @@ export async function notifyStoryCostOverLimit(params: {
 	costUsd: number;
 	limitUsd: number;
 	refreshes: number;
+	day: string;
 }): Promise<void> {
-	const payload: StoryHealthNotificationPayload = { kind: 'story_health', storyId: params.storyId, reason: 'cost' };
+	const payload: StoryHealthNotificationPayload = {
+		kind: 'story_health',
+		storyId: params.storyId,
+		reason: 'cost',
+		day: params.day,
+	};
+	const when = params.day === new Date().toISOString().slice(0, 10) ? 'today' : `on ${params.day}`;
 	await notify({
 		userId: params.ownerId,
 		projectId: params.projectId,
 		category: 'story_health',
-		title: `${params.storyTitle} cost ${formatUsd(params.costUsd)} today`,
+		title: `${params.storyTitle} cost ${formatUsd(params.costUsd)} ${when}`,
 		body: `Above its ${formatUsd(params.limitUsd)} daily limit after ${params.refreshes} refresh${params.refreshes === 1 ? '' : 'es'}. Rewriting the live text on every refresh costs the most: a sparser schedule or static text lowers it.`,
 		linkUrl: storyPath(params.storyId),
 		ctaLabel: 'Open story',

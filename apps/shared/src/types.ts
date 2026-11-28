@@ -125,6 +125,8 @@ export type StoryHealthNotificationPayload = {
 	kind: 'story_health';
 	storyId: string;
 	reason: 'cost' | 'delivery';
+	/** The UTC day (`YYYY-MM-DD`) whose spend went over the limit, for cost alerts. */
+	day?: string;
 };
 
 /** `storyId` and `storyTitle` are set when a single story was handed over. */

@@ -5,7 +5,7 @@ const mocks = vi.hoisted(() => ({
 	getStoryById: vi.fn(),
 	getByStoryId: vi.fn(),
 	getUserPreferences: vi.fn(),
-	hasStoryHealthAlertToday: vi.fn(),
+	hasStoryHealthAlert: vi.fn(),
 	notifyStoryCostOverLimit: vi.fn(),
 	listStoryActivities: vi.fn(),
 	listStoryRefreshTimes: vi.fn(),
@@ -24,7 +24,7 @@ vi.mock('../../src/queries/story.queries', () => ({ getStoryById: mocks.getStory
 vi.mock('../../src/queries/story-delivery.queries', () => ({ getByStoryId: mocks.getByStoryId }));
 vi.mock('../../src/queries/user-preference.queries', () => ({ getUserPreferences: mocks.getUserPreferences }));
 vi.mock('../../src/queries/notification.queries', () => ({
-	hasStoryHealthAlertToday: mocks.hasStoryHealthAlertToday,
+	hasStoryHealthAlert: mocks.hasStoryHealthAlert,
 }));
 vi.mock('../../src/services/notification.service', () => ({
 	notifyStoryCostOverLimit: mocks.notifyStoryCostOverLimit,
@@ -109,7 +109,7 @@ beforeEach(() => {
 	mocks.listStoryCostByDay.mockResolvedValue([]);
 	mocks.getActivityCosts.mockResolvedValue(new Map());
 	mocks.listStoryRefreshTimes.mockResolvedValue([]);
-	mocks.hasStoryHealthAlertToday.mockResolvedValue(false);
+	mocks.hasStoryHealthAlert.mockResolvedValue(false);
 });
 
 afterEach(() => {
@@ -177,12 +177,13 @@ describe('getUnseenTabs', () => {
 });
 
 describe('alertStoriesOverCostLimit', () => {
-	it('alerts the owner of a story over its limit once a day', async () => {
+	it('alerts the owner of a story over its limit once per day, yesterday included', async () => {
 		mocks.listProjectsWithStoryInferences.mockResolvedValue(['project-id']);
 		mocks.listStoryCostByDay.mockResolvedValue([
 			{ storyId: 'over', day: '2026-11-27', costUsd: 2.5, tokens: 1 },
 			{ storyId: 'custom-limit', day: '2026-11-27', costUsd: 2.5, tokens: 1 },
 			{ storyId: 'already-alerted', day: '2026-11-27', costUsd: 9, tokens: 1 },
+			{ storyId: 'over', day: '2026-11-26', costUsd: 3, tokens: 1 },
 		]);
 		mocks.listProjectStories.mockResolvedValue([
 			projectStory('over'),
@@ -191,17 +192,20 @@ describe('alertStoriesOverCostLimit', () => {
 		]);
 		mocks.countProjectRefreshes.mockResolvedValue([
 			{ storyId: 'over', day: '2026-11-27', status: 'completed', runs: 7 },
+			{ storyId: 'over', day: '2026-11-26', status: 'completed', runs: 4 },
 		]);
-		mocks.hasStoryHealthAlertToday.mockImplementation(
-			async (_ownerId: string, storyId: string) => storyId === 'already-alerted',
+		mocks.hasStoryHealthAlert.mockImplementation(
+			async (_ownerId: string, storyId: string, _reason: string, day: string) =>
+				storyId === 'already-alerted' || day === '2026-11-25',
 		);
 
 		await alertStoriesOverCostLimit();
 
-		expect(mocks.notifyStoryCostOverLimit).toHaveBeenCalledOnce();
-		expect(mocks.notifyStoryCostOverLimit).toHaveBeenCalledWith(
-			expect.objectContaining({ storyId: 'over', ownerId: 'owner-id', costUsd: 2.5, limitUsd: 2, refreshes: 7 }),
-		);
+		expect(mocks.notifyStoryCostOverLimit.mock.calls.map(([alert]) => alert)).toEqual([
+			expect.objectContaining({ storyId: 'over', day: '2026-11-27', costUsd: 2.5, limitUsd: 2, refreshes: 7 }),
+			expect.objectContaining({ storyId: 'over', day: '2026-11-26', costUsd: 3, refreshes: 4 }),
+		]);
+		expect(mocks.listStoryCostByDay).toHaveBeenCalledWith('project-id', new Date('2026-11-26T00:00:00Z'));
 	});
 });
 

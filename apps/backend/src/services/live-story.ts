@@ -611,7 +611,7 @@ export async function refreshStoryForViewer(
 			: {};
 	const queryData = Object.fromEntries([...queryIds].map((id) => [id, freshData[id] ?? ACCESS_DENIED_RESULT]));
 	const readableData = omitAccessDeniedQueries(queryData);
-	const target = { projectId: scope.projectId, userId: viewerUserId, chatId: story.chatId };
+	const target = { projectId: scope.projectId, userId: viewerUserId, chatId: story.chatId, storyId: story.id };
 	const [code, narratives] = await Promise.all([
 		buildViewerStoryCode(target, version, queryIds, readableData),
 		buildViewerNarratives(target, version, readableData),
@@ -836,7 +836,7 @@ export async function executeStoryQueries(
 		return executeLocalSql(sql, executionContext.toolContext);
 	};
 
-	const entries = await Promise.all(
+	const settled = await Promise.allSettled(
 		Object.keys(sqlQueries)
 			.filter((queryId) => runnableIds.has(queryId))
 			.map(async (queryId) => {
@@ -847,7 +847,15 @@ export async function executeStoryQueries(
 				] as const;
 			}),
 	);
-	return Object.fromEntries(entries);
+	return Object.fromEntries(settled.map(unwrapSettled));
+}
+
+/** Every query settles before a failure surfaces, so each one reports its step. */
+function unwrapSettled<T>(result: PromiseSettledResult<T>): T {
+	if (result.status === 'rejected') {
+		throw result.reason;
+	}
+	return result.value;
 }
 
 async function timeQueryStep(

@@ -83,7 +83,7 @@ export async function getStoryMonitoring(storyId: string, userId: string, now = 
 			channels: delivery.channels,
 			lastAt: deliveries.at(-1)?.startedAt ?? null,
 			nextAt: delivery.enabled && deliveryCron ? nextCronTick(deliveryCron, now) : null,
-			runs: deliveries.map(toDeliveryRun).reverse(),
+			runs: deliveries.map(toDeliveryRun),
 		},
 		days: days.slice(PERIOD_DAYS),
 		previousDays: days.slice(0, PERIOD_DAYS),
@@ -126,22 +126,25 @@ export async function setStoryDailyCostLimit(storyId: string, limitUsd: number |
 	await monitoringQueries.updateStoryDailyCostLimit(storyId, limitUsd);
 }
 
-/** Tells each story's owner, once a day, when its model cost today went over its daily limit. */
+/**
+ * Tells each story's owner, once per UTC day, when the story's model cost that day went over its daily limit.
+ * Yesterday is checked too, so spend after the last hourly check of a day still raises its alert.
+ */
 export async function alertStoriesOverCostLimit(now = new Date()): Promise<void> {
-	const today = startOfUtcDay(now.getTime());
-	for (const projectId of await monitoringQueries.listProjectsWithStoryInferences(today)) {
-		const costs = await monitoringQueries.listStoryCostByDay(projectId, today);
+	const yesterday = startOfUtcDay(now.getTime() - DAY_MS);
+	for (const projectId of await monitoringQueries.listProjectsWithStoryInferences(yesterday)) {
+		const costs = await monitoringQueries.listStoryCostByDay(projectId, yesterday);
 		const stories = new Map(
 			(await monitoringQueries.listProjectStories(projectId)).map((story) => [story.id, story]),
 		);
-		const refreshes = await monitoringQueries.countProjectRefreshes(projectId, today);
-		for (const { storyId, costUsd } of costs) {
+		const refreshes = await monitoringQueries.countProjectRefreshes(projectId, yesterday);
+		for (const { storyId, day, costUsd } of costs) {
 			const story = stories.get(storyId);
 			const limitUsd = story?.dailyCostLimitUsd ?? DEFAULT_STORY_DAILY_COST_LIMIT_USD;
 			if (!story?.ownerId || costUsd <= limitUsd) {
 				continue;
 			}
-			if (await notificationQueries.hasStoryHealthAlertToday(story.ownerId, storyId, 'cost')) {
+			if (await notificationQueries.hasStoryHealthAlert(story.ownerId, storyId, 'cost', day)) {
 				continue;
 			}
 			await notifyStoryCostOverLimit({
@@ -151,8 +154,9 @@ export async function alertStoriesOverCostLimit(now = new Date()): Promise<void>
 				storyTitle: story.title,
 				costUsd,
 				limitUsd,
+				day,
 				refreshes: refreshes
-					.filter((row) => row.storyId === storyId)
+					.filter((row) => row.storyId === storyId && row.day === day)
 					.reduce((total, row) => total + Number(row.runs), 0),
 			});
 		}
