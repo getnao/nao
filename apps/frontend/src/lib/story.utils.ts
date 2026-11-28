@@ -32,9 +32,18 @@ export function getStoryToolPartSlug(part: UIToolPart<'story'>, viewedStory?: Vi
 		return part.output.id;
 	}
 	if (part.input?.action === 'create') {
-		return part.input.id ?? (part.input.title ? storyTool.toStorySlug(part.input.title) : undefined);
+		return part.input.id ?? (hasCompleteTitle(part) ? storyTool.toStorySlug(part.input.title!) : undefined);
 	}
 	return viewedStory && part.input?.id === viewedStory.id ? viewedStory.slug : undefined;
+}
+
+/** A streaming title is only final once the call has moved on to the story content. */
+function hasCompleteTitle(part: UIToolPart<'story'>): boolean {
+	const input = part.input;
+	if (!input?.title) {
+		return false;
+	}
+	return part.state !== 'input-streaming' || input.code !== undefined || input.files !== undefined;
 }
 
 const isStoryIdMatch = (expectedId: string, candidateId: string) => {
