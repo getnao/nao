@@ -361,20 +361,24 @@ class TestTemplateEngine:
         assert rendered == "Bedrock output"
         mock_generate.assert_called_once_with(BEDROCK_MODEL, "summarize this")
 
-    def test_generate_bedrock_uses_explicit_aws_credentials(self, tmp_path: Path, monkeypatch):
+    @pytest.mark.parametrize("aws_profile", [None, "analytics"])
+    def test_generate_bedrock_uses_explicit_aws_credentials(self, tmp_path: Path, monkeypatch, aws_profile):
         """Bedrock client should use configured credentials and region when provided."""
-        engine = TemplateEngine(project_path=tmp_path, llm_config=_bedrock_llm(aws_region="us-west-2"))
+        llm_config = _bedrock_llm(aws_region="us-west-2")
+        llm_config.providers[0].aws_profile = aws_profile
+        engine = TemplateEngine(project_path=tmp_path, llm_config=llm_config)
 
         fake_client = MagicMock()
         fake_client.converse.return_value = {"output": {"message": {"content": [{"text": "Bedrock summary"}]}}}
         fake_boto3 = MagicMock()
-        fake_boto3.client.return_value = fake_client
+        fake_boto3.Session.return_value.client.return_value = fake_client
         monkeypatch.setitem(sys.modules, "boto3", fake_boto3)
 
         rendered = engine._generate_bedrock(BEDROCK_MODEL, "summarize this")
 
         assert rendered == "Bedrock summary"
-        fake_boto3.client.assert_called_once_with(
+        fake_boto3.Session.assert_called_once_with(profile_name=aws_profile)
+        fake_boto3.Session.return_value.client.assert_called_once_with(
             "bedrock-runtime",
             region_name="us-west-2",
             aws_access_key_id="AKIA_TEST",
@@ -661,10 +665,12 @@ class TestGetTemplateEngine:
 
         assert engine1 is engine2
 
-    def test_creates_new_engine_when_bedrock_region_changes(self):
-        """get_template_engine should invalidate cache when bedrock region changes."""
+    @pytest.mark.parametrize("field,value", [("aws_region", "eu-west-1"), ("aws_profile", "analytics")])
+    def test_creates_new_engine_when_bedrock_connection_changes(self, field, value):
+        """get_template_engine should invalidate cache when Bedrock connection settings change."""
         llm1 = _bedrock_llm(aws_region="us-east-1")
-        llm2 = _bedrock_llm(aws_region="eu-west-1")
+        llm2 = _bedrock_llm(aws_region="us-east-1")
+        setattr(llm2.providers[0], field, value)
 
         engine1 = get_template_engine(llm_config=llm1)
         engine2 = get_template_engine(llm_config=llm2)

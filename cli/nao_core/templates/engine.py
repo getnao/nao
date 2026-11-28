@@ -326,7 +326,8 @@ class TemplateEngine:
             client_kwargs["aws_access_key_id"] = self.llm_config.access_key
             client_kwargs["aws_secret_access_key"] = self.llm_config.secret_key
 
-        client = boto3.client("bedrock-runtime", **client_kwargs)
+        session = boto3.Session(profile_name=self.llm_config.aws_profile)
+        client = session.client("bedrock-runtime", **client_kwargs)
         response = client.converse(
             modelId=model,
             messages=[{"role": "user", "content": [{"text": prompt_text}]}],
@@ -519,7 +520,7 @@ def _llm_signature(
     """Return a tuple of LLM config values used as a cache key for the template engine."""
     provider_config, model = _resolve_annotation(llm_config, annotation_model)
     if not provider_config:
-        return (None,) * 11
+        return (None,) * 12
     return (
         provider_config.provider.value,
         model,
@@ -528,6 +529,7 @@ def _llm_signature(
         provider_config.access_key,
         provider_config.secret_key,
         provider_config.aws_region,
+        provider_config.aws_profile,
         provider_config.gcp_project,
         provider_config.gcp_location,
         provider_config.service_account_json,
