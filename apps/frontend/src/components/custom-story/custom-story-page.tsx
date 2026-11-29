@@ -21,7 +21,6 @@ import { CustomStoryFiles } from '@/components/custom-story/custom-story-files';
 import { CustomStoryViewLayers } from '@/components/custom-story/custom-story-view-mode';
 import { useCustomStory, useStandaloneCustomStoryVersions } from '@/components/custom-story/use-custom-story';
 import { useCustomStoryDownload } from '@/components/custom-story/use-custom-story-download';
-import { AssetAnalyticsDialog } from '@/components/asset-analytics-dialog';
 import { ShareDialog } from '@/components/share-dialog';
 import { SharedStoryHeader } from '@/components/shared-story-header';
 import { useStoryViewerLiveSettings } from '@/components/side-panel/hooks/use-story-viewer-live-settings';
@@ -30,6 +29,7 @@ import { LiveStorySettingsDialog } from '@/components/side-panel/live-story-sett
 import { ArchivedBanner } from '@/components/side-panel/story-archived-banner';
 import { StoryEditPresenceBanner } from '@/components/story-edit-presence-banner';
 import { StoryPageHeader } from '@/components/story-page-header';
+import { StoryMonitoringDialog } from '@/components/story-monitoring-dialog';
 import { useCitedElementFollower } from '@/hooks/use-cited-element-follower';
 import { useCodeRevealFollower } from '@/hooks/use-code-reveal';
 import { useCloseWhenUneditable, useStoryEditSession } from '@/hooks/use-story-edit-session';
@@ -216,10 +216,9 @@ export function CustomStoryPreviewPage({ chatId, storySlug, authorName, isOwner 
 						onOpenChange={sharing.setIsShareDialogOpen}
 						target={{ kind: 'story', chatId: chatId, storySlug: storySlug }}
 					/>
-					<AssetAnalyticsDialog
+					<StoryMonitoringDialog
 						open={isAnalyticsOpen}
 						onOpenChange={setIsAnalyticsOpen}
-						assetType='story'
 						storyId={storyId ?? undefined}
 						chatId={chatId}
 					/>
@@ -367,12 +366,7 @@ export function StandaloneCustomStoryPage({ storyId }: { storyId: string }) {
 				onOpenChange={sharing.setIsShareDialogOpen}
 				target={{ kind: 'standalone-story', storyId }}
 			/>
-			<AssetAnalyticsDialog
-				open={isAnalyticsOpen}
-				onOpenChange={setIsAnalyticsOpen}
-				assetType='story'
-				storyId={storyId}
-			/>
+			<StoryMonitoringDialog open={isAnalyticsOpen} onOpenChange={setIsAnalyticsOpen} storyId={storyId} />
 			<LiveStorySettingsDialog
 				open={isLiveSettingsOpen}
 				onOpenChange={setIsLiveSettingsOpen}

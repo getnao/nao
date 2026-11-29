@@ -6,7 +6,6 @@ import type { TrpcRouter } from '@nao/backend/trpc';
 import type { inferRouterOutputs } from '@trpc/server';
 
 import type { LiveQueryConfig, QueryDataMap } from '@/components/story-embeds';
-import { AssetAnalyticsDialog } from '@/components/asset-analytics-dialog';
 import { HighlightBubble } from '@/components/highlight-bubble';
 import { ShareDialog } from '@/components/share-dialog';
 import { useStoryViewerLiveSettings } from '@/components/side-panel/hooks/use-story-viewer-live-settings';
@@ -22,6 +21,7 @@ import { useStoryThemeForCurrentMode } from '@/components/story-theme-provider';
 import { STORY_ASK_BAR_INSET_STYLE, StoryAskBar } from '@/components/story-ask-bar';
 import { StoryPageHeader } from '@/components/story-page-header';
 import { Spinner } from '@/components/ui/spinner';
+import { StoryMonitoringDialog } from '@/components/story-monitoring-dialog';
 import { SelectionProvider } from '@/contexts/text-selection';
 import { requestAskAboutCode, requestAskAboutElement, requestAskAboutSelection } from '@/stores/ask-bar';
 import { useCitedElementFollower } from '@/hooks/use-cited-element-follower';
@@ -238,12 +238,7 @@ function StandaloneStoryView({ storyId, story }: { storyId: string; story: Stand
 				target={{ kind: 'standalone-story', storyId }}
 			/>
 
-			<AssetAnalyticsDialog
-				open={isAnalyticsOpen}
-				onOpenChange={setIsAnalyticsOpen}
-				assetType='story'
-				storyId={storyId}
-			/>
+			<StoryMonitoringDialog open={isAnalyticsOpen} onOpenChange={setIsAnalyticsOpen} storyId={storyId} />
 
 			<LiveStorySettingsDialog
 				open={isLiveSettingsOpen}

@@ -24,8 +24,21 @@ const mocks = vi.hoisted(() => ({
 	getStoryShareRole: vi.fn(),
 	getStoryFolderItem: vi.fn(),
 	findTeamFolderOf: vi.fn(),
+	createActivity: vi.fn(),
+	completeActivity: vi.fn(),
+	failActivity: vi.fn(),
+	hasStoryHealthAlert: vi.fn(),
+	notifyStoryDeliveryFailed: vi.fn(),
 }));
 
+vi.mock('../../src/queries/activity.queries', () => ({
+	createActivity: mocks.createActivity,
+	completeActivity: mocks.completeActivity,
+	failActivity: mocks.failActivity,
+}));
+vi.mock('../../src/queries/notification.queries', () => ({
+	hasStoryHealthAlert: mocks.hasStoryHealthAlert,
+}));
 vi.mock('../../src/queries/scheduled-job.queries', () => ({ updateJobPayload: mocks.updateJobPayload }));
 vi.mock('../../src/queries/project.queries', () => ({ getUserRoleInProject: mocks.getUserRoleInProject }));
 vi.mock('../../src/queries/shared-story.queries', () => ({
@@ -69,6 +82,7 @@ vi.mock('../../src/services/notification.service', () => ({
 		}
 	},
 	notifyUsers: mocks.notifyUsers,
+	notifyStoryDeliveryFailed: mocks.notifyStoryDeliveryFailed,
 }));
 vi.mock('../../src/services/story-recipients', () => ({
 	resolveDeliveryRecipientUserIds: mocks.resolveDeliveryRecipientUserIds,
@@ -79,7 +93,10 @@ vi.mock('../../src/services/user-group-context-access.service', () => ({
 vi.mock('../../src/utils/keyed-lock', () => ({
 	withKeyedLock: vi.fn(async (_key: string, callback: () => Promise<void>) => callback()),
 }));
-vi.mock('../../src/utils/logger', () => ({ logger: { error: mocks.logError, info: vi.fn() } }));
+vi.mock('../../src/utils/logger', () => ({
+	logger: { error: mocks.logError, info: vi.fn() },
+	describeError: (error: unknown) => (error instanceof Error ? error.message : String(error)),
+}));
 vi.mock('../../src/utils/story-email', () => ({
 	buildStoryEmailHtml: mocks.buildStoryEmailHtml,
 	buildStoryPdfAttachment: mocks.buildStoryPdfAttachment,
@@ -107,6 +124,15 @@ const STORY = {
 beforeEach(() => {
 	vi.clearAllMocks();
 	mocks.getStoryById.mockResolvedValue(STORY);
+	mocks.createActivity.mockResolvedValue({ id: 'activity-id' });
+	mocks.hasStoryHealthAlert.mockResolvedValue(false);
+	mocks.notifyStoryDeliveryFailed.mockResolvedValue(undefined);
+	mocks.completeActivity.mockResolvedValue(undefined);
+	mocks.failActivity.mockResolvedValue(undefined);
+	mocks.notifyUsers.mockImplementation(async (userIds: string[], notification: { channels: string[] }) => ({
+		succeeded: userIds.flatMap((userId) => notification.channels.map((channel) => ({ userId, channel }))),
+		failed: [],
+	}));
 	mocks.getStoryShareAccess.mockResolvedValue({ shareId: 'share-id', visibility: 'organization' });
 	mocks.getStoryFolderItem.mockResolvedValue(null);
 	mocks.hasRowSecurity.mockResolvedValue(false);
@@ -363,6 +389,44 @@ it('preserves successful channels when the scheduler retries delivery', async ()
 		storyId: 'story-id',
 		skipDeliveries: [...previousSkips, ...newlySucceeded],
 	});
+});
+
+it('records each send with what every channel reached', async () => {
+	await runScheduledStoryDelivery('story-id');
+
+	expect(mocks.createActivity).toHaveBeenCalledWith(
+		expect.objectContaining({ type: 'story.delivered', status: 'running', storyId: 'story-id' }),
+	);
+	expect(mocks.completeActivity).toHaveBeenCalledWith('activity-id', {
+		recipients: 1,
+		channels: [{ channel: 'email', sent: 1, failed: 0, error: undefined }],
+	});
+});
+
+it('keeps a send successful when its history cannot be saved, so a retry does not send it again', async () => {
+	mocks.completeActivity.mockRejectedValueOnce(new Error('database is locked'));
+
+	await expect(runScheduledStoryDelivery('story-id')).resolves.toBeUndefined();
+	expect(mocks.notifyUsers).toHaveBeenCalledOnce();
+});
+
+it('fails the recorded send with the channel error and alerts the owner once a day', async () => {
+	mocks.notifyUsers.mockRejectedValueOnce(
+		new NotificationChannelDeliveryError(
+			[],
+			[{ userId: 'recipient-user-id', channel: 'email', error: 'mailbox does not exist' } as never],
+		),
+	);
+	mocks.hasStoryHealthAlert.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+
+	await runScheduledStoryDelivery('story-id').catch(() => undefined);
+	await runScheduledStoryDelivery('story-id').catch(() => undefined);
+
+	expect(mocks.failActivity).toHaveBeenCalledWith('activity-id', 'email: mailbox does not exist', {
+		recipients: 1,
+		channels: [{ channel: 'email', sent: 0, failed: 1, error: 'mailbox does not exist' }],
+	});
+	expect(mocks.notifyStoryDeliveryFailed).toHaveBeenCalledOnce();
 });
 
 function mockRestrictedRecipients(restrictedUserIds: string[]): void {
