@@ -64,7 +64,7 @@ export function buildInputObjectSchema(customSets?: CustomBoundarySet[]) {
 			.string()
 			.optional()
 			.describe(
-				'Numeric column that sets the width of each line in a "lines" map, proportional to the value (e.g. a trip count or a volume). The heaviest lines are drawn on top.',
+				'Numeric column that sets the width of each line in a "lines" map (e.g. a trip count or a volume): the lightest line is the thinnest, the heaviest the thickest, on a square-root scale in between. The heaviest lines are drawn on top.',
 			),
 		curved: z
 			.boolean()

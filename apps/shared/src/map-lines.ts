@@ -4,6 +4,7 @@ import {
 	isPlottableCoordinate,
 	type MapBounds,
 	type MapGeometry,
+	type NumericDomain,
 	numericDomain,
 	parseGeoJson,
 	parseNumericValue,
@@ -83,19 +84,19 @@ type PathsReader = (row: Record<string, unknown>) => LngLat[][] | LineDropReason
 /** Builds one line per usable row, lightest first so that renderers draw the heaviest lines on top. */
 export function buildMapLines(rows: Record<string, unknown>[], config: LineSourceConfig): MapLine[] {
 	const readPaths = linePathsReader(config);
-	const drafts = rows.flatMap((row) => {
-		const paths = readPaths(row);
-		return typeof paths === 'string' ? [] : [{ paths, weight: readWeight(row, config.width_key), row }];
-	});
-	const maxWeight = numericDomain(drafts.map((draft) => draft.weight))?.max ?? null;
-	const withArrows = showsLineArrows(config);
-	return drafts
-		.map((draft) => {
-			const width = config.width_key ? scaleLineWidth(draft.weight, maxWeight) : DEFAULT_LINE_WIDTH;
-			const arrows = withArrows ? draft.paths.flatMap((path) => pathArrow(path, width)) : [];
-			return { ...draft, width, arrows };
+	const drafts = rows
+		.flatMap((row) => {
+			const paths = readPaths(row);
+			return typeof paths === 'string' ? [] : [{ paths, weight: readWeight(row, config.width_key), row }];
 		})
 		.sort(compareWeights);
+	const domain = lineWeightDomain(visibleMapLines(drafts));
+	const withArrows = showsLineArrows(config);
+	return drafts.map((draft) => {
+		const width = config.width_key ? scaleLineWidth(draft.weight, domain) : DEFAULT_LINE_WIDTH;
+		const arrows = withArrows ? draft.paths.flatMap((path) => pathArrow(path, width)) : [];
+		return { ...draft, width, arrows };
+	});
 }
 
 /** Counts the rows {@link buildMapLines} drops, by reason, leaving out the reasons that dropped nothing. */
@@ -117,7 +118,7 @@ export function showsLineArrows(config: Pick<displayMap.Input, 'arrows' | 'curve
 }
 
 /** Keeps the {@link MAX_MAP_LINES} heaviest lines, still in drawing order. */
-export function visibleMapLines(lines: MapLine[]): MapLine[] {
+export function visibleMapLines<Line>(lines: Line[]): Line[] {
 	return lines.length > MAX_MAP_LINES ? lines.slice(-MAX_MAP_LINES) : lines;
 }
 
@@ -128,12 +129,20 @@ export function countReversedLinePairs(lines: MapLine[]): number {
 	return reversed.length / 2;
 }
 
-/** Width proportional to the value, so that a line twice as heavy looks about twice as wide. */
-export function scaleLineWidth(value: number | null, maxValue: number | null): number {
-	if (value === null || maxValue === null || value <= 0 || maxValue <= 0) {
+/**
+ * The lightest drawn line is always the thinnest and the heaviest the thickest, whatever the spread of the values, and the square
+ * root keeps mid-range lines readable when a few lines dwarf the others. The trade-off: widths are no longer proportional to the
+ * values from zero, so the legend (lightest and heaviest values) carries the scale, as is usual on flow maps.
+ */
+export function scaleLineWidth(value: number | null, domain: NumericDomain | null): number {
+	if (value === null || domain === null || !Number.isFinite(value) || value <= 0) {
 		return LINE_MIN_WIDTH;
 	}
-	return LINE_MIN_WIDTH + (LINE_MAX_WIDTH - LINE_MIN_WIDTH) * Math.min(1, value / maxValue);
+	if (domain.min === domain.max) {
+		return (LINE_MIN_WIDTH + LINE_MAX_WIDTH) / 2;
+	}
+	const ratio = Math.min(1, Math.max(0, (value - domain.min) / (domain.max - domain.min)));
+	return LINE_MIN_WIDTH + (LINE_MAX_WIDTH - LINE_MIN_WIDTH) * Math.sqrt(ratio);
 }
 
 /** Grows with the line width, with a floor that keeps the arrow readable on the thinnest lines. */
@@ -156,13 +165,13 @@ export function lineArrowImage(): ArrowImage {
 }
 
 export function lineWidthLegend(lines: MapLine[]): LineWidthLegendItem[] {
-	const domain = numericDomain(lines.map((line) => line.weight));
-	if (!domain || domain.max <= 0) {
+	const domain = lineWeightDomain(lines);
+	if (!domain) {
 		return [];
 	}
 	return bubbleLegendValues(domain).map((value) => ({
 		label: formatCompactNumber(value),
-		width: scaleLineWidth(value, domain.max),
+		width: scaleLineWidth(value, domain),
 	}));
 }
 
@@ -338,6 +347,11 @@ function readWeight(row: Record<string, unknown>, widthKey: string | undefined):
 	return widthKey ? parseNumericValue(row[widthKey]) : null;
 }
 
+/** Domain of the positive weights only, so that a zero or a missing value does not pull the thinnest width down to it. */
+function lineWeightDomain(lines: Pick<MapLine, 'weight'>[]): NumericDomain | null {
+	return numericDomain(lines.map((line) => line.weight).filter((weight) => weight !== null && weight > 0));
+}
+
 function isSameCoordinate([firstLng, firstLat]: LngLat, [secondLng, secondLat]: LngLat): boolean {
 	return firstLng === secondLng && firstLat === secondLat;
 }
@@ -359,7 +373,7 @@ function roundedPosition(position: LngLat): string {
 	return position.map((coordinate) => coordinate.toFixed(POSITION_DECIMALS)).join(',');
 }
 
-function compareWeights(first: MapLine, second: MapLine): number {
+function compareWeights(first: Pick<MapLine, 'weight'>, second: Pick<MapLine, 'weight'>): number {
 	const firstRank = first.weight ?? Number.NEGATIVE_INFINITY;
 	const secondRank = second.weight ?? Number.NEGATIVE_INFINITY;
 	if (firstRank === secondRank) {

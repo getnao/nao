@@ -1,4 +1,4 @@
-import { DEFAULT_COLORS, LINE_MAX_WIDTH, scaleLineWidth } from '@nao/shared';
+import { DEFAULT_COLORS, LINE_MAX_WIDTH, LINE_MIN_WIDTH } from '@nao/shared';
 import { DEFAULT_DARK_STORY_THEME, DEFAULT_STORY_THEME, type StoryThemePair } from '@nao/shared/story-theme';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -68,7 +68,7 @@ describe('generateStoryHtml lines maps', () => {
 		const payload = JSON.parse(decodeAttribute(html.match(/data-map="([^"]*)"/)![1]));
 		expect(payload.type).toBe('lines');
 		expect(payload.lines.map((line: { width: number; label: string }) => [line.label, line.width])).toEqual([
-			['Lyon → Annecy', scaleLineWidth(4, 8)],
+			['Lyon → Annecy', LINE_MIN_WIDTH],
 			['Lyon → Grenoble', LINE_MAX_WIDTH],
 		]);
 	});
@@ -79,7 +79,7 @@ describe('generateStoryHtml lines maps', () => {
 		});
 
 		const strokeWidths = [...html.matchAll(/<path d="[^"]+" fill="none" stroke="[^"]+" stroke-width="([\d.]+)"/g)];
-		expect(strokeWidths.map((match) => Number(match[1]))).toEqual([scaleLineWidth(4, 8), LINE_MAX_WIDTH]);
+		expect(strokeWidths.map((match) => Number(match[1]))).toEqual([LINE_MIN_WIDTH, LINE_MAX_WIDTH]);
 		expect(html).toContain('data-leaflet=');
 	});
 

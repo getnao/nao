@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { LINE_MAX_WIDTH, scaleLineWidth } from '@nao/shared';
+import { LINE_MAX_WIDTH, LINE_MIN_WIDTH } from '@nao/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -204,7 +204,7 @@ describe('MapView lines', () => {
 		expect(sourceId).toBe('query-lines');
 		expect(
 			source.data.features.map((feature: { properties: { width: number } }) => feature.properties.width),
-		).toEqual([scaleLineWidth(4, 8), LINE_MAX_WIDTH]);
+		).toEqual([LINE_MIN_WIDTH, LINE_MAX_WIDTH]);
 		expect(lastMap().addLayer.mock.calls.map(([layer]) => [layer.id, layer.paint['line-width']])).toEqual([
 			['query-lines-line', ['get', 'width']],
 			['query-lines-hit', ['+', ['get', 'width'], 8]],
