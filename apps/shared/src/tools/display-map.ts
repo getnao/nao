@@ -30,7 +30,7 @@ export function buildInputObjectSchema(customSets?: CustomBoundarySet[]) {
 	return z.object({
 		query_id: z.string().describe("The id of a previous `execute_sql` tool call's output to get data from."),
 		map_type: MapTypeEnum.describe(
-			'Type of map: "points" (markers), "scatter_bubble" (markers sized by a numeric column), "choropleth" (regions shaded by a numeric column), or "lines" (one line per row between two places, e.g. flows or links, optionally sized by a numeric column).',
+			'Type of map: "points" (markers), "scatter_bubble" (markers sized by a numeric column), "choropleth" (regions shaded by a numeric column), or "lines" (one line per row between two places, e.g. flows or links, optionally sized by a numeric column; more than about 100 lines rarely reads well on one map, so keep the heaviest flows).',
 		),
 		latitude_key: z
 			.string()
