@@ -131,21 +131,70 @@ describe('buildMapLines from a geometry column', () => {
 });
 
 describe('line widths and drawing order', () => {
+	const narrowSpread = { min: 34_100, max: 103_100 };
+	const wideSpread = { min: 1, max: 1_291 };
+	const domain = { min: 10, max: 110 };
+
 	it.each([
-		{ value: 10, max: 10, width: LINE_MAX_WIDTH },
-		{ value: 5, max: 10, width: LINE_MIN_WIDTH + (LINE_MAX_WIDTH - LINE_MIN_WIDTH) / 2 },
-		{ value: 0, max: 10, width: LINE_MIN_WIDTH },
-		{ value: -3, max: 10, width: LINE_MIN_WIDTH },
-		{ value: null, max: 10, width: LINE_MIN_WIDTH },
-		{ value: 4, max: null, width: LINE_MIN_WIDTH },
-	])('scales $value out of a $max maximum to $width px', ({ value, max, width }) => {
-		expect(scaleLineWidth(value, max)).toBe(width);
+		{
+			variant: 'the lightest value of a narrow spread',
+			value: 34_100,
+			domain: narrowSpread,
+			width: LINE_MIN_WIDTH,
+		},
+		{
+			variant: 'the heaviest value of a narrow spread',
+			value: 103_100,
+			domain: narrowSpread,
+			width: LINE_MAX_WIDTH,
+		},
+		{ variant: 'the lightest value of a wide spread', value: 1, domain: wideSpread, width: LINE_MIN_WIDTH },
+		{ variant: 'the heaviest value of a wide spread', value: 1_291, domain: wideSpread, width: LINE_MAX_WIDTH },
+		{
+			variant: 'a value a quarter of the way up',
+			value: 35,
+			domain,
+			width: LINE_MIN_WIDTH + (LINE_MAX_WIDTH - LINE_MIN_WIDTH) * 0.5,
+		},
+		{ variant: 'a value above the heaviest', value: 200, domain, width: LINE_MAX_WIDTH },
+		{ variant: 'equal values', value: 5, domain: { min: 5, max: 5 }, width: (LINE_MIN_WIDTH + LINE_MAX_WIDTH) / 2 },
+		{ variant: 'zero', value: 0, domain, width: LINE_MIN_WIDTH },
+		{ variant: 'a negative value', value: -3, domain, width: LINE_MIN_WIDTH },
+		{ variant: 'a missing value', value: null, domain, width: LINE_MIN_WIDTH },
+		{ variant: 'an infinite value', value: Infinity, domain, width: LINE_MIN_WIDTH },
+		{ variant: 'a value without a domain', value: 4, domain: null, width: LINE_MIN_WIDTH },
+	])('draws $variant at $width px', ({ value, domain, width }) => {
+		expect(scaleLineWidth(value, domain)).toBe(width);
 	});
 
-	it('sizes each line from width_key relative to the heaviest line', () => {
+	it('sizes the lines from the lightest to the heaviest', () => {
 		const lines = buildMapLines([flow({ trips: 2 }), flow({ trips: 8 })], { ...segmentKeys, width_key: 'trips' });
 
-		expect(lines.map((line) => line.width)).toEqual([scaleLineWidth(2, 8), LINE_MAX_WIDTH]);
+		expect(lines.map((line) => line.width)).toEqual([LINE_MIN_WIDTH, LINE_MAX_WIDTH]);
+	});
+
+	it('leaves missing, zero and negative weights out of the lightest weight', () => {
+		const rows = [10, 20, 30, null, 0, -3].map((trips) => flow({ trips }));
+
+		const lines = buildMapLines(rows, { ...segmentKeys, width_key: 'trips' });
+
+		expect(lines.map((line) => [line.weight, line.width])).toEqual([
+			[null, LINE_MIN_WIDTH],
+			[-3, LINE_MIN_WIDTH],
+			[0, LINE_MIN_WIDTH],
+			[10, LINE_MIN_WIDTH],
+			[20, scaleLineWidth(20, { min: 10, max: 30 })],
+			[30, LINE_MAX_WIDTH],
+		]);
+	});
+
+	it('scales the widths over the drawn lines only, beyond the cap', () => {
+		const rows = Array.from({ length: MAX_MAP_LINES + 5 }, (_, index) => flow({ trips: index + 1 }));
+
+		const visible = visibleMapLines(buildMapLines(rows, { ...segmentKeys, width_key: 'trips' }));
+
+		expect([visible[0].weight, visible[0].width]).toEqual([6, LINE_MIN_WIDTH]);
+		expect(lineWidthLegend(visible)[0]).toEqual({ label: '6', width: LINE_MIN_WIDTH });
 	});
 
 	it('gives every line the default width without width_key', () => {
@@ -322,9 +371,18 @@ describe('lineWidthLegend', () => {
 		const lines = buildMapLines([flow({ trips: 2 }), flow({ trips: 10 })], { ...segmentKeys, width_key: 'trips' });
 
 		expect(lineWidthLegend(lines)).toEqual([
-			{ label: '2', width: scaleLineWidth(2, 10) },
+			{ label: '2', width: LINE_MIN_WIDTH },
 			{ label: '10', width: LINE_MAX_WIDTH },
 		]);
+		expect(lineWidthLegend(lines).map((item) => item.width)).toEqual(lines.map((line) => line.width));
+	});
+
+	it('shows a single value at the middle width when every weight is equal', () => {
+		const lines = buildMapLines([flow({ trips: 7 }), flow({ trips: 7 })], { ...segmentKeys, width_key: 'trips' });
+		const middleWidth = (LINE_MIN_WIDTH + LINE_MAX_WIDTH) / 2;
+
+		expect(lineWidthLegend(lines)).toEqual([{ label: '7', width: middleWidth }]);
+		expect(lines.map((line) => line.width)).toEqual([middleWidth, middleWidth]);
 	});
 
 	it('is empty when the lines have no weight', () => {
