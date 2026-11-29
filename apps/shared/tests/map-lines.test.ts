@@ -98,6 +98,11 @@ describe('buildMapLines from a geometry column', () => {
 			geometry: { type: 'Feature', geometry: lineString },
 			paths: [lineString.coordinates],
 		},
+		{
+			variant: 'the valid paths of a MultiLineString with a malformed path',
+			geometry: { type: 'MultiLineString', coordinates: [null, 'Paris', lineString.coordinates] },
+			paths: [lineString.coordinates],
+		},
 	])('reads $variant', ({ geometry, paths }) => {
 		const [line] = buildMapLines([{ route: geometry }], { geometry_key: 'route' });
 
@@ -118,6 +123,13 @@ describe('buildMapLines from a geometry column', () => {
 			},
 		},
 		{ variant: 'text that is not GeoJSON', geometry: 'Paris to Lille' },
+		{ variant: 'a LineString with null coordinates', geometry: { type: 'LineString', coordinates: null } },
+		{ variant: 'a LineString with text coordinates', geometry: { type: 'LineString', coordinates: 'Paris' } },
+		{ variant: 'a MultiLineString of numbers', geometry: { type: 'MultiLineString', coordinates: [1, 2] } },
+		{
+			variant: 'a MultiLineString with null coordinates',
+			geometry: { type: 'MultiLineString', coordinates: null },
+		},
 	])('drops $variant', ({ geometry }) => {
 		expect(buildMapLines([{ route: geometry }], { geometry_key: 'route' })).toEqual([]);
 		expect(countDroppedLineRows([{ route: geometry }], { geometry_key: 'route' })).toEqual({ invalid_geometry: 1 });
@@ -424,6 +436,16 @@ describe('mapLinesBounds', () => {
 		);
 
 		expect(mapLinesBounds(lines)).toEqual({ west: 2.35, south: 43.3, east: 5.72, north: 48.85 });
+	});
+
+	it('covers routes with more positions than a function accepts as arguments', () => {
+		const route = Array.from({ length: 200_000 }, (_, index): [number, number] => [
+			index / 2_000,
+			40 + index / 20_000,
+		]);
+		const lines = buildMapLines([{ route: { type: 'LineString', coordinates: route } }], { geometry_key: 'route' });
+
+		expect(mapLinesBounds(lines)).toEqual({ west: 0, south: 40, east: 99.9995, north: 49.99995 });
 	});
 });
 

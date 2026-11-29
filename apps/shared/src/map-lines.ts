@@ -202,14 +202,14 @@ export function mapLinesBounds(lines: MapLine[]): MapBounds | null {
 	if (positions.length === 0) {
 		return null;
 	}
-	const longitudes = positions.map(([longitude]) => longitude);
-	const latitudes = positions.map(([, latitude]) => latitude);
-	return {
-		west: Math.min(...longitudes),
-		south: Math.min(...latitudes),
-		east: Math.max(...longitudes),
-		north: Math.max(...latitudes),
-	};
+	const bounds = { west: Infinity, south: Infinity, east: -Infinity, north: -Infinity };
+	for (const [longitude, latitude] of positions) {
+		bounds.west = Math.min(bounds.west, longitude);
+		bounds.south = Math.min(bounds.south, latitude);
+		bounds.east = Math.max(bounds.east, longitude);
+		bounds.north = Math.max(bounds.north, latitude);
+	}
+	return bounds;
 }
 
 /** Tooltip columns for a lines map: the configured tooltip columns minus the label column, plus the width column. */
@@ -251,7 +251,13 @@ function geometryPathsReader(geometryKey: string): PathsReader {
 	};
 }
 
+/** Keeps only the paths that are arrays, since parseGeoJson checks that the coordinates exist but not their shape. */
 function linePaths(geometry: MapGeometry): unknown[][] {
+	const paths = rawLinePaths(geometry);
+	return Array.isArray(paths) ? paths.filter((path) => Array.isArray(path)) : [];
+}
+
+function rawLinePaths(geometry: MapGeometry): unknown {
 	if (geometry.type === 'LineString') {
 		return [geometry.coordinates];
 	}
