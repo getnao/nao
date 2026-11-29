@@ -283,6 +283,13 @@ describe('display_map execute — lines', () => {
 	};
 	const flowColumns = ['from_lat', 'from_lng', 'to_lat', 'to_lng', 'trips'];
 	const flow = { from_lat: 45.76, from_lng: 4.84, to_lat: 45.19, to_lng: 5.72, trips: 12 };
+	const reverseFlow = {
+		...flow,
+		from_lat: flow.to_lat,
+		from_lng: flow.to_lng,
+		to_lat: flow.from_lat,
+		to_lng: flow.from_lng,
+	};
 	const linesInput = { query_id: 'q1', map_type: 'lines' as const, title: 'Flows' };
 
 	function executeLines(overrides: Record<string, unknown>, data: Record<string, unknown>[], columns = flowColumns) {
@@ -377,6 +384,36 @@ describe('display_map execute — lines', () => {
 		expect(output.warning).toContain(`only draws the ${MAX_MAP_LINES} heaviest`);
 	});
 
+	it('warns that straight lines in both directions overlap', async () => {
+		const output = await executeLines(segmentKeys, [flow, reverseFlow]);
+
+		expect(output).toMatchObject({ success: true, line_count: 2 });
+		expect(output.warning).toContain('1 pair(s) of lines run in both directions');
+	});
+
+	it.each([
+		{
+			variant: 'curved lines',
+			overrides: { ...segmentKeys, curved: true },
+			rows: [flow, reverseFlow],
+			columns: flowColumns,
+		},
+		{
+			variant: 'geometry_key paths',
+			overrides: { geometry_key: 'route' },
+			rows: [
+				{ route: lineStringBetween([2.35, 48.85], [3.06, 50.63]) },
+				{ route: lineStringBetween([3.06, 50.63], [2.35, 48.85]) },
+			],
+			columns: ['route'],
+		},
+	])('does not warn about reversed lines for $variant', async ({ overrides, rows, columns }) => {
+		const output = await executeLines(overrides, rows, columns);
+
+		expect(output).toMatchObject({ success: true, line_count: 2 });
+		expect(output.warning).toBeUndefined();
+	});
+
 	it('warns that curved does not apply to a geometry column', async () => {
 		const route = {
 			type: 'LineString',
@@ -401,4 +438,8 @@ async function executeDisplayMap(mapInput: object, queryResults: Map<string, Que
 
 function queryResultsOf(columns: string[], data: Record<string, unknown>[]): Map<string, QueryResult> {
 	return new Map([['q1', { columns, data }]]);
+}
+
+function lineStringBetween(start: [number, number], end: [number, number]) {
+	return { type: 'LineString', coordinates: [start, end] };
 }

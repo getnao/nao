@@ -63,6 +63,8 @@ const ARROW_IMAGE_TRIANGLE: LngLat[] = [
 ];
 const SDF_RADIUS = 4;
 const SDF_EDGE = 0.75;
+const POSITION_DECIMALS = 5;
+const DIRECTION_SEPARATOR = '>';
 
 type LineSourceConfig = Pick<
 	displayMap.Input,
@@ -117,6 +119,13 @@ export function showsLineArrows(config: Pick<displayMap.Input, 'arrows' | 'curve
 /** Keeps the {@link MAX_MAP_LINES} heaviest lines, still in drawing order. */
 export function visibleMapLines(lines: MapLine[]): MapLine[] {
 	return lines.length > MAX_MAP_LINES ? lines.slice(-MAX_MAP_LINES) : lines;
+}
+
+/** Counts the pairs of places joined by lines in both directions, once per pair however many lines join them. */
+export function countReversedLinePairs(lines: MapLine[]): number {
+	const directions = new Set(lines.flatMap(lineDirectionKey));
+	const reversed = [...directions].filter((direction) => directions.has(reverseDirectionKey(direction)));
+	return reversed.length / 2;
 }
 
 /** Width proportional to the value, so that a line twice as heavy looks about twice as wide. */
@@ -331,6 +340,23 @@ function readWeight(row: Record<string, unknown>, widthKey: string | undefined):
 
 function isSameCoordinate([firstLng, firstLat]: LngLat, [secondLng, secondLat]: LngLat): boolean {
 	return firstLng === secondLng && firstLat === secondLat;
+}
+
+/** Compares the first and last positions rounded to 5 decimals (about a metre), so that tiny float differences still match. */
+function lineDirectionKey(line: MapLine): string[] {
+	const lastPath = line.paths[line.paths.length - 1];
+	const origin = roundedPosition(line.paths[0][0]);
+	const destination = roundedPosition(lastPath[lastPath.length - 1]);
+	return origin === destination ? [] : [`${origin}${DIRECTION_SEPARATOR}${destination}`];
+}
+
+function reverseDirectionKey(direction: string): string {
+	const [origin, destination] = direction.split(DIRECTION_SEPARATOR);
+	return `${destination}${DIRECTION_SEPARATOR}${origin}`;
+}
+
+function roundedPosition(position: LngLat): string {
+	return position.map((coordinate) => coordinate.toFixed(POSITION_DECIMALS)).join(',');
 }
 
 function compareWeights(first: MapLine, second: MapLine): number {
