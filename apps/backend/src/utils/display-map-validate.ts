@@ -3,8 +3,10 @@ import {
 	buildMapLines,
 	buildMapPoints,
 	countDroppedLineRows,
+	countReversedLinePairs,
 	indexBoundaries,
 	type LineDropCounts,
+	type MapLine,
 	MAX_MAP_LINES,
 	MAX_MAP_POINTS,
 	normalizeRegionId,
@@ -147,7 +149,7 @@ function buildLinesResult(input: displayMap.Input, queryResult: QueryResult): di
 		return { _version: '1', success: false, error: noLinesError(config, droppedReasons) };
 	}
 
-	const warnings = linesWarnings(input, queryResult.columns, lines.length, droppedReasons);
+	const warnings = linesWarnings(input, queryResult.columns, lines, droppedReasons);
 	return {
 		_version: '1',
 		success: true,
@@ -198,7 +200,7 @@ function noLinesError(config: displayMap.Input, droppedReasons: LineDropCounts):
 function linesWarnings(
 	input: displayMap.Input,
 	columns: string[],
-	lineCount: number,
+	lines: MapLine[],
 	droppedReasons: LineDropCounts,
 ): string[] {
 	const warnings: string[] = [];
@@ -215,9 +217,15 @@ function linesWarnings(
 			`${droppedReasons.same_origin_destination} row(s) have the same origin and destination and are not drawn — mention it to the user, or exclude them in SQL.`,
 		);
 	}
-	if (lineCount > MAX_MAP_LINES) {
+	const reversedPairCount = input.curved || input.geometry_key ? 0 : countReversedLinePairs(lines);
+	if (reversedPairCount > 0) {
 		warnings.push(
-			`The map only draws the ${MAX_MAP_LINES} heaviest of ${lineCount} lines — mention this to the user, or aggregate in SQL and keep the top flows (ORDER BY the width column DESC LIMIT ${MAX_MAP_LINES}).`,
+			`${reversedPairCount} pair(s) of lines run in both directions and are drawn on top of each other — set curved: true to separate them, or sum both directions into one line per pair without arrows.`,
+		);
+	}
+	if (lines.length > MAX_MAP_LINES) {
+		warnings.push(
+			`The map only draws the ${MAX_MAP_LINES} heaviest of ${lines.length} lines — mention this to the user, or aggregate in SQL and keep the top flows (ORDER BY the width column DESC LIMIT ${MAX_MAP_LINES}).`,
 		);
 	}
 	if (input.curved && input.geometry_key) {

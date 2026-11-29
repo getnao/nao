@@ -4,6 +4,7 @@ import {
 	arcPath,
 	buildMapLines,
 	countDroppedLineRows,
+	countReversedLinePairs,
 	DEFAULT_LINE_WIDTH,
 	LINE_ARROW_MIN_SIZE,
 	LINE_MAX_WIDTH,
@@ -328,6 +329,32 @@ describe('lineWidthLegend', () => {
 
 	it('is empty when the lines have no weight', () => {
 		expect(lineWidthLegend(buildMapLines([flow()], segmentKeys))).toEqual([]);
+	});
+});
+
+describe('countReversedLinePairs', () => {
+	const outbound = flow();
+	const inbound = flow({ from_lat: 45.19, from_lng: 5.72, to_lat: 45.76, to_lng: 4.84 });
+	const toThirdPlace = flow({ to_lat: 43.3, to_lng: 5.37 });
+	const fromThirdPlace = flow({ from_lat: 43.3, from_lng: 5.37, to_lat: 45.76, to_lng: 4.84 });
+
+	it.each([
+		{ variant: 'a line and its reverse', rows: [outbound, inbound], pairs: 1 },
+		{ variant: 'a line without its reverse', rows: [outbound, toThirdPlace], pairs: 0 },
+		{ variant: 'duplicate lines in the same direction', rows: [outbound, outbound], pairs: 0 },
+		{ variant: 'duplicates in one direction and a reverse', rows: [outbound, outbound, inbound], pairs: 1 },
+		{
+			variant: 'two places each joined both ways',
+			rows: [outbound, inbound, toThirdPlace, fromThirdPlace],
+			pairs: 2,
+		},
+		{
+			variant: 'a reverse that differs below the fifth decimal',
+			rows: [outbound, { ...inbound, to_lat: 45.760000001 }],
+			pairs: 1,
+		},
+	])('counts $pairs pair(s) for $variant', ({ rows, pairs }) => {
+		expect(countReversedLinePairs(buildMapLines(rows, segmentKeys))).toBe(pairs);
 	});
 });
 
