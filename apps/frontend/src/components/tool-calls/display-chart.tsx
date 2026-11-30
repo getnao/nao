@@ -6,7 +6,14 @@ import {
 	seriesColorAt,
 	useSeriesVisibility,
 } from '@nao/shared/chart-series';
-import { isBuiltinChartType, isComboChart, isPercentStackedChartType, isPieChart } from '@nao/shared/chart-types';
+import {
+	isBuiltinChartType,
+	isComboChart,
+	isHorizontalBarChart,
+	isPercentStackedChartType,
+	isPieChart,
+	resolveHorizontalBarHeightLayout,
+} from '@nao/shared/chart-types';
 import { partAttributes } from '@nao/shared/story-parts';
 import { appendBlockToStoryCode } from '@nao/shared/story-tabs';
 import { displayChart } from '@nao/shared/tools';
@@ -89,6 +96,8 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 	const storyIds = useStoryIds();
 	const normalSize = useMemo(() => (document.querySelector('[data-selection-container]') ? true : false), []);
 	const chartHeight = chartConfig?.chart_type === 'kpi_card' ? undefined : chartConfig?.height;
+	const automaticallySized =
+		chartConfig !== undefined && chartHeight === undefined && isHorizontalBarChart(chartConfig.chart_type);
 	const { mutate: logDownload } = useMutation(trpc.analyticsEvent.logChatDownload.mutationOptions());
 
 	const { mutate: addToStory } = useMutation(
@@ -299,7 +308,8 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 				viewMode === 'chart' &&
 					chartConfig.chart_type !== 'kpi_card' &&
 					!normalSize &&
-					chartHeight === undefined
+					chartHeight === undefined &&
+					!automaticallySized
 					? 'aspect-3/2'
 					: '',
 			)}
@@ -550,11 +560,6 @@ export const ChartDisplay = memo(function ChartDisplay({
 	disableTooltip = false,
 }: ChartDisplayProps) {
 	const dateFormat = useDateFormat();
-	const height =
-		chartType === 'kpi_card' || requestedHeight === undefined
-			? undefined
-			: Math.max(displayChart.MIN_CHART_HEIGHT, requestedHeight);
-	const fillsAvailableHeight = normalSize || height !== undefined;
 	const containerRef = useRef<HTMLDivElement>(null);
 	const [width, setWidth] = useState(0);
 	const [plotWidth, setPlotWidth] = useState(0);
@@ -579,6 +584,19 @@ export const ChartDisplay = memo(function ChartDisplay({
 		[dataProp, chartType, xAxisKeyProp, seriesProp, breakdownKey, breakdownLimit],
 	);
 	const data = brokenDown.rows;
+	const horizontalBarHeight = resolveHorizontalBarHeightLayout(
+		chartType,
+		data.length,
+		requestedHeight,
+		displayChart.MIN_CHART_HEIGHT,
+	);
+	const height =
+		chartType === 'kpi_card' || requestedHeight === undefined || horizontalBarHeight !== undefined
+			? undefined
+			: Math.max(displayChart.MIN_CHART_HEIGHT, requestedHeight);
+	const fillsAvailableHeight = normalSize || height !== undefined || horizontalBarHeight !== undefined;
+	const scrollsVertically =
+		horizontalBarHeight !== undefined && horizontalBarHeight.contentHeight > horizontalBarHeight.viewportHeight;
 	const xAxisKey = useMemo(() => resolveDataKey(data, xAxisKeyProp), [data, xAxisKeyProp]);
 	const series = useMemo(
 		() => brokenDown.series.map((s) => ({ ...s, data_key: resolveDataKey(data, s.data_key) })),
@@ -864,38 +882,55 @@ export const ChartDisplay = memo(function ChartDisplay({
 		</div>
 	) : undefined;
 
+	const chartBody =
+		chartType === 'kpi_card' ? (
+			<>
+				{inlineHeader}
+				{chartElement}
+			</>
+		) : (
+			<ChartContainer
+				config={chartConfig}
+				className={cn(
+					fillsAvailableHeight ? 'h-full w-full' : 'w-full',
+					pieCenteringClass,
+					chartContainerClassName,
+				)}
+				contentClassName={cn(
+					chartContentClassName,
+					fillsAvailableHeight ? 'aspect-auto flex-1 min-h-0' : undefined,
+				)}
+				header={inlineHeader}
+			>
+				{chartElement}
+			</ChartContainer>
+		);
+	const chartClassName = cn(
+		'flex flex-col items-stretch gap-2 w-full',
+		chartType !== 'kpi_card' && fillsAvailableHeight ? 'h-full' : '',
+		className,
+	);
+
+	if (horizontalBarHeight !== undefined) {
+		return (
+			<div
+				ref={containerRef}
+				className={scrollsVertically ? 'w-full overflow-y-auto' : 'w-full'}
+				style={scrollsVertically ? { height: horizontalBarHeight.viewportHeight } : undefined}
+				role={scrollsVertically ? 'region' : undefined}
+				aria-label={scrollsVertically ? 'Scrollable chart' : undefined}
+				tabIndex={scrollsVertically ? 0 : undefined}
+			>
+				<div className={chartClassName} style={{ height: horizontalBarHeight.contentHeight }}>
+					{chartBody}
+				</div>
+			</div>
+		);
+	}
+
 	return (
-		<div
-			ref={containerRef}
-			className={cn(
-				'flex flex-col items-stretch gap-2 w-full',
-				chartType !== 'kpi_card' && fillsAvailableHeight ? 'h-full' : '',
-				className,
-			)}
-			style={height === undefined ? undefined : { height }}
-		>
-			{chartType === 'kpi_card' ? (
-				<>
-					{inlineHeader}
-					{chartElement}
-				</>
-			) : (
-				<ChartContainer
-					config={chartConfig}
-					className={cn(
-						fillsAvailableHeight ? 'h-full w-full' : 'w-full',
-						pieCenteringClass,
-						chartContainerClassName,
-					)}
-					contentClassName={cn(
-						chartContentClassName,
-						fillsAvailableHeight ? 'aspect-auto flex-1 min-h-0' : undefined,
-					)}
-					header={inlineHeader}
-				>
-					{chartElement}
-				</ChartContainer>
-			)}
+		<div ref={containerRef} className={chartClassName} style={height === undefined ? undefined : { height }}>
+			{chartBody}
 		</div>
 	);
 });

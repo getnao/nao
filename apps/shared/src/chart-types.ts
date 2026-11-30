@@ -27,6 +27,11 @@ const STACKED_CHART_TYPES = new Set<ChartType>([
 	'stacked_area_100',
 ]);
 const PERCENT_STACKED_CHART_TYPES = new Set<ChartType>(['stacked_bar_100', 'horizontal_bar_100', 'stacked_area_100']);
+const HORIZONTAL_BAR_CHART_TYPES = new Set<ChartType>(['horizontal_bar', 'horizontal_bar_100']);
+const AUTOMATIC_HORIZONTAL_BAR_MIN_HEIGHT = 400;
+const HORIZONTAL_BAR_ROW_HEIGHT = 14;
+const HORIZONTAL_BAR_CHROME_HEIGHT = 80;
+const MAX_AUTOMATIC_HORIZONTAL_BAR_VISIBLE_HEIGHT = 800;
 const X_AXIS_REQUIRED_CHART_TYPES = new Set<ChartType>([
 	'bar',
 	'horizontal_bar',
@@ -60,6 +65,39 @@ export function isStackedChartType(type: string): boolean {
 
 export function isPercentStackedChartType(type: string): boolean {
 	return isBuiltinChartType(type) && PERCENT_STACKED_CHART_TYPES.has(type);
+}
+
+export function isHorizontalBarChart(type: string): type is ChartType {
+	return isBuiltinChartType(type) && HORIZONTAL_BAR_CHART_TYPES.has(type);
+}
+
+export interface HorizontalBarHeightLayout {
+	contentHeight: number;
+	viewportHeight: number;
+}
+
+export function resolveHorizontalBarHeightLayout(
+	chartType: string,
+	rowCount: number,
+	requestedHeight: number | undefined,
+	minimumHeight: number,
+): HorizontalBarHeightLayout | undefined {
+	if (!isHorizontalBarChart(chartType)) {
+		return undefined;
+	}
+	const minimumReadableHeight = rowCount * HORIZONTAL_BAR_ROW_HEIGHT + HORIZONTAL_BAR_CHROME_HEIGHT;
+	const viewportHeight =
+		requestedHeight === undefined
+			? Math.min(
+					Math.max(AUTOMATIC_HORIZONTAL_BAR_MIN_HEIGHT, minimumReadableHeight),
+					MAX_AUTOMATIC_HORIZONTAL_BAR_VISIBLE_HEIGHT,
+				)
+			: Math.max(minimumHeight, requestedHeight);
+	const contentHeight = Math.max(
+		requestedHeight === undefined ? AUTOMATIC_HORIZONTAL_BAR_MIN_HEIGHT : viewportHeight,
+		minimumReadableHeight,
+	);
+	return { contentHeight, viewportHeight };
 }
 
 export function chartTypeRequiresXAxisKey(type: string): boolean {

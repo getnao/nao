@@ -1,4 +1,5 @@
 import { resolveDataKey } from '@nao/shared';
+import { isHorizontalBarChart } from '@nao/shared/chart-types';
 import { extractParameterIds } from '@nao/shared/story-parameter-template';
 import { partAttributes } from '@nao/shared/story-parts';
 import { Code, Pencil } from 'lucide-react';
@@ -259,7 +260,11 @@ export function StoryChartEmbedShell({
 			<div
 				className={cn(
 					'relative',
-					!isKpi && !showQuery && chart.height === undefined && STORY_CHART_HEIGHT_CLASS,
+					!isKpi &&
+						!showQuery &&
+						chart.height === undefined &&
+						!isHorizontalBarChart(chart.chartType) &&
+						STORY_CHART_HEIGHT_CLASS,
 					isKpi && showQuery && 'pt-8',
 				)}
 			>

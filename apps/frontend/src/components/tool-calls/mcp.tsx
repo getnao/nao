@@ -1,4 +1,5 @@
 import { parseChartBlock } from '@nao/shared/story-segments';
+import { isHorizontalBarChart } from '@nao/shared/chart-types';
 import { Streamdown } from 'streamdown';
 import { ChartDisplay } from './display-chart';
 import { TableDisplay } from './display-table';
@@ -81,7 +82,13 @@ const McpChartOutput = ({ chartBlock }: { chartBlock: string }) => {
 				<span className='text-sm font-medium text-foreground'>{chart.title}</span>
 			)}
 			<div
-				className={`w-full ${chart.chartType !== 'kpi_card' && chart.height === undefined ? 'aspect-3/2' : ''}`}
+				className={`w-full ${
+					chart.chartType !== 'kpi_card' &&
+					chart.height === undefined &&
+					!isHorizontalBarChart(chart.chartType)
+						? 'aspect-3/2'
+						: ''
+				}`}
 			>
 				<ChartDisplay
 					data={data}
