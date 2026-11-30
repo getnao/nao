@@ -466,7 +466,7 @@ describe('focused density', () => {
 		const grouped = groupToolCalls([textPart('Checking orders.'), readPart, readPart, answer], 'focused');
 
 		expect(grouped).toEqual([
-			{ type: 'work-fold', parts: [asNote('Checking orders.'), readPart, readPart] },
+			{ type: 'work-fold', parts: [asNote('Checking orders.'), readPart, readPart], endsWithWork: false },
 			answer,
 		]);
 	});
@@ -479,7 +479,27 @@ describe('focused density', () => {
 		const grouped = groupToolCalls([readPart, caption, chartPart, readPart, answer], 'focused');
 		const captionText = textPart((caption as { text: string }).text);
 
-		expect(grouped).toEqual([{ type: 'work-fold', parts: [readPart, readPart] }, captionText, chartPart, answer]);
+		expect(grouped).toEqual([
+			{ type: 'work-fold', parts: [readPart, readPart], endsWithWork: false },
+			captionText,
+			chartPart,
+			answer,
+		]);
+	});
+
+	it('marks the fold as still working when work follows the last visible chart', () => {
+		const runningQuery = createToolPart({
+			type: 'tool-execute_sql',
+			toolName: 'execute_sql',
+			toolCallId: 'query-2',
+			state: 'input-available',
+		}) as UIMessagePart;
+		const grouped = groupToolCalls([readPart, chartPart, runningQuery], 'focused');
+
+		expect(grouped).toEqual([
+			{ type: 'work-fold', parts: [readPart, runningQuery], endsWithWork: true },
+			chartPart,
+		]);
 	});
 
 	it('starts a new fold after a steer', () => {

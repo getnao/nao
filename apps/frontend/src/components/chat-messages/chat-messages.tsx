@@ -23,6 +23,7 @@ import { useDebounceValue } from '@/hooks/use-debounce-value';
 import { useVisibleMessages } from '@/hooks/use-visible-messages';
 import { useScrollToBottomOnNewUserMessage } from '@/hooks/use-scroll-to-bottom-on-new-user-message';
 import { useChatId } from '@/hooks/use-chat-id';
+import { getOriginalTimestamp } from '@/hooks/use-answer-duration';
 import { useChatQuery } from '@/queries/use-chat-query';
 import { trpc } from '@/main';
 
@@ -151,7 +152,7 @@ const MessageGroup = memo(
 					<MessageBlock
 						key={message.id}
 						message={message}
-						answerStartedAt={messages[index - 1]?.createdAt}
+						answerStartedAt={messages[index - 1] && getOriginalTimestamp(messages[index - 1])}
 						isLastMessage={message.id === lastMessageId}
 						isRunning={isRunning && message.id === lastMessageId}
 						storyIntroMessageId={storyIntroMessageId}

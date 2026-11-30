@@ -276,7 +276,8 @@ const showCaptionAsText = (part: UIMessagePart, next: UIMessagePart | undefined)
  * Answers, visuals and the sentence introducing each visual stay visible; a steer starts a new fold.
  */
 const foldWork = (parts: GroupedMessagePart[]): GroupedMessagePart[] => {
-	return splitAtSteers(parts).flatMap(foldSegment);
+	const segments = splitAtSteers(parts);
+	return segments.flatMap((segment, index) => foldSegment(segment, index === segments.length - 1));
 };
 
 const splitAtSteers = (parts: GroupedMessagePart[]): GroupedMessagePart[][] => {
@@ -290,7 +291,7 @@ const splitAtSteers = (parts: GroupedMessagePart[]): GroupedMessagePart[][] => {
 	return segments;
 };
 
-const foldSegment = (segment: GroupedMessagePart[]): GroupedMessagePart[] => {
+const foldSegment = (segment: GroupedMessagePart[], isLatestSegment: boolean): GroupedMessagePart[] => {
 	const workParts = segment.filter((part, index) => isWorkPart(part, segment.slice(index + 1)));
 	if (workParts.length === 0) {
 		return segment;
@@ -298,7 +299,11 @@ const foldSegment = (segment: GroupedMessagePart[]): GroupedMessagePart[] => {
 
 	const foldIndex = segment.indexOf(workParts[0]);
 	const visibleParts = segment.filter((part) => !workParts.includes(part));
-	const fold: WorkFoldPart = { type: 'work-fold', parts: workParts.flatMap(toFoldedParts) };
+	const fold: WorkFoldPart = {
+		type: 'work-fold',
+		parts: workParts.flatMap(toFoldedParts),
+		endsWithWork: isLatestSegment && workParts.at(-1) === segment.at(-1),
+	};
 	return [...visibleParts.slice(0, foldIndex), fold, ...visibleParts.slice(foldIndex)];
 };
 

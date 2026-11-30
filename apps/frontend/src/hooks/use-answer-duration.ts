@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import type { UIMessage } from '@nao/backend/chat';
 
 /** Stored answers carry their timestamps; an answer streamed in this tab is timed from when it appeared to when it settled. */
 export function useAnswerDurationMs(
@@ -22,4 +23,9 @@ export function getAnswerDurationMs(startedAt: number | undefined, finishedAt: n
 	return startedAt !== undefined && finishedAt !== undefined && finishedAt >= startedAt
 		? finishedAt - startedAt
 		: undefined;
+}
+
+/** Forked messages are copies stamped at fork time, so their timestamps say nothing about how long the answer took. */
+export function getOriginalTimestamp(message: UIMessage): number | undefined {
+	return message.isForked ? undefined : message.createdAt;
 }

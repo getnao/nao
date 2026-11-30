@@ -29,7 +29,7 @@ import { cn, isLast } from '@/lib/utils';
 import { useChatId } from '@/hooks/use-chat-id';
 import { useIsCancellingMessage } from '@/hooks/use-is-cancelling-message-store';
 import { useToolCallDensity } from '@/hooks/use-tool-call-density';
-import { useAnswerDurationMs } from '@/hooks/use-answer-duration';
+import { getOriginalTimestamp, useAnswerDurationMs } from '@/hooks/use-answer-duration';
 import { formatDuration } from '@/components/subagent/use-subagent-duration';
 import { AssistantMessageProvider, useAssistantMessage } from '@/contexts/assistant-message';
 import { useAgentContext } from '@/contexts/agent.provider';
@@ -62,7 +62,7 @@ export const AssistantMessage = memo(
 		const isCompacting = message.parts.at(-1)?.type === 'data-compactionSummaryStarted';
 		const showActions = message.id !== storyIntroMessageId;
 		const hasFeedback = message.feedback != null;
-		const durationMs = useAnswerDurationMs(answerStartedAt, message.createdAt, isSettled);
+		const durationMs = useAnswerDurationMs(answerStartedAt, getOriginalTimestamp(message), isSettled);
 
 		if (!message.parts.length && isSettled) {
 			return null;
@@ -105,7 +105,7 @@ export const MessageParts = memo(
 		const { isSettled } = useAssistantMessage();
 		const keys = getGroupedPartKeys(parts);
 		return parts.map((part, i) => {
-			return <MessagePart key={keys[i]} part={part} isPartSettled={isSettled || !isLast(part, parts)} />;
+			return <MessagePart key={keys[i]} part={part} isPartSettled={isSettled || !isPartActive(part, parts)} />;
 		});
 	},
 	(previous, next) => areGroupedMessagePartArraysEqual(previous.parts, next.parts),
@@ -155,6 +155,11 @@ export const MessagePart = memo(
 	(previous, next) =>
 		previous.isPartSettled === next.isPartSettled && areGroupedMessagePartsEqual(previous.part, next.part),
 );
+
+/** A fold holds the running work even when a visual it moved ahead of is the last part on screen. */
+function isPartActive(part: GroupedMessagePart, parts: GroupedMessagePart[]): boolean {
+	return isWorkFoldPart(part) ? part.endsWithWork : isLast(part, parts);
+}
 
 function WorkFold({ parts, isSettled }: { parts: GroupablePart[]; isSettled: boolean }) {
 	const { durationMs } = useAssistantMessage();
