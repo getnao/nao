@@ -18,6 +18,7 @@ import { displayChart } from '@nao/shared/tools';
 import { useId } from 'react';
 import { Legend, ResponsiveContainer, Tooltip } from 'recharts';
 
+import { isPrintMode } from '../story-host';
 import { Block, BlockState } from './block';
 import { chartBlockConfig, resolveChart, resolveShowLegend, toSeriesConfigs } from './block-config';
 import { withNumericValues } from './columns';
@@ -145,7 +146,9 @@ function ChartBody({ chartType, xAxisKey, height, showLegend, showGrid, options,
 	const resolvedHeight =
 		horizontalBarHeight?.contentHeight ?? Math.max(displayChart.MIN_CHART_HEIGHT, height ?? DEFAULT_CHART_HEIGHT);
 	const scrollsVertically =
-		horizontalBarHeight !== undefined && horizontalBarHeight.contentHeight > horizontalBarHeight.viewportHeight;
+		!isPrintMode() &&
+		horizontalBarHeight !== undefined &&
+		horizontalBarHeight.contentHeight > horizontalBarHeight.viewportHeight;
 
 	if (isPieChart(chartType) && !pie) {
 		return <div className='nao-block__state'>No numeric column to chart.</div>;
