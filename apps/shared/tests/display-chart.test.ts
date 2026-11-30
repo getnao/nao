@@ -44,7 +44,7 @@ describe('display chart height', () => {
 		expect(displayChart.InputSchema.parse({ ...chartInput, height: 500 })).toMatchObject({ height: 500 });
 	});
 
-	it.each([199, 200.5])('rejects an invalid chart height of %s', (height) => {
+	it.each([199, 200.5, 2001])('rejects an invalid chart height of %s', (height) => {
 		expect(displayChart.InputSchema.safeParse({ ...chartInput, height }).success).toBe(false);
 	});
 });

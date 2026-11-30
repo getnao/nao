@@ -15,6 +15,7 @@ const ChartTypeSchema = z.union([ChartTypeEnum, CustomChartTypeSchema]);
 export const XAxisTypeEnum = z.enum(['date', 'number', 'category']);
 
 export const MIN_CHART_HEIGHT = 200;
+export const MAX_CHART_HEIGHT = 2000;
 
 export const ValueFormatSchema = z.object({
 	d3_format: z
@@ -198,8 +199,9 @@ export const ChartInputObjectSchema = z.object({
 		.number()
 		.int()
 		.min(MIN_CHART_HEIGHT)
+		.max(MAX_CHART_HEIGHT)
 		.describe(
-			`Chart height in CSS pixels. Set only when the user explicitly asks for a custom height; must be at least ${MIN_CHART_HEIGHT}px.`,
+			`Chart height in CSS pixels. Set only when the user explicitly asks for a custom height; must be between ${MIN_CHART_HEIGHT}px and ${MAX_CHART_HEIGHT}px.`,
 		)
 		.optional(),
 	title: z
