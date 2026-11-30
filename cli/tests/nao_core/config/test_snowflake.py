@@ -60,6 +60,22 @@ def test_limit_query_time_only_tightens_the_session_timeout(session_timeout: str
     assert statements == expected_statements
 
 
+@pytest.mark.parametrize(
+    ("errno", "msg", "expected"),
+    [
+        (630, "Statement reached its statement or warehouse timeout of 299 second(s) and was canceled.", True),
+        (604, "SQL execution canceled", False),
+    ],
+    ids=["statement timeout", "manual cancellation"],
+)
+def test_is_query_timeout_recognizes_only_statement_timeouts(errno: int, msg: str, expected: bool):
+    from snowflake.connector.errors import ProgrammingError
+
+    error = ProgrammingError(msg=msg, errno=errno, sqlstate="57014")
+
+    assert _snowflake_config().is_query_timeout(error) is expected
+
+
 def _mock_snowflake_connect(monkeypatch: pytest.MonkeyPatch, result: pd.DataFrame) -> MagicMock:
     import ibis
 

@@ -3,7 +3,6 @@ import math
 import os
 import secrets
 import sys
-import time
 from contextlib import asynccontextmanager
 from datetime import date, datetime
 from decimal import Decimal
@@ -52,6 +51,7 @@ from nao_core.config.databases.allow_listed_only_guard import (  # noqa: E402
     enforce_allow_listed_only,
     query_references_base_tables,
 )
+from nao_core.config.databases.base import QueryDeadlineExceeded  # noqa: E402
 from nao_core.config.databases.bigquery import (  # noqa: E402
     BigQueryConfig,
     BigQueryServiceAccountRequired,
@@ -724,6 +724,28 @@ def execute_sql(request: ExecuteSQLRequest):
             RowSecurityGuardError,
         ) as error:
             raise HTTPException(status_code=403, detail=str(error)) from error
+        except HTTPException:
+            raise
+        except QueryDeadlineExceeded as error:
+            raise HTTPException(
+                status_code=504,
+                detail=(
+                    "The query was not run: its time limit ran out before it could start, "
+                    "while connecting to and validating against the warehouse. Try again."
+                ),
+            ) from error
+        except Exception as error:
+            if db_config.is_query_timeout(error):
+                raise HTTPException(
+                    status_code=504,
+                    detail=(
+                        "The query ran past its time limit and the warehouse cancelled it. "
+                        "Do not retry it unchanged: rewrite it to scan or join less data, "
+                        "for example by avoiding OR conditions in JOIN clauses. "
+                        f"Warehouse error: {error}"
+                    ),
+                ) from error
+            raise
         return _query_result_response(df, db_config.type)
     except HTTPException:
         raise
@@ -732,16 +754,6 @@ def execute_sql(request: ExecuteSQLRequest):
     except BigQueryServiceAccountRequired as e:
         raise HTTPException(status_code=403, detail=str(e))
     except Exception as e:
-        if deadline is not None and time.time() >= deadline:
-            raise HTTPException(
-                status_code=504,
-                detail=(
-                    "The query ran past its time limit and the warehouse cancelled it. "
-                    "Do not retry it unchanged: rewrite it to scan or join less data, "
-                    "for example by avoiding OR conditions in JOIN clauses. "
-                    f"Warehouse error: {e}"
-                ),
-            ) from e
         raise HTTPException(status_code=500, detail=str(e))
 
 

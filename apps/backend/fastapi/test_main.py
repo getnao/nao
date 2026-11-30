@@ -12,6 +12,8 @@ import yaml
 from api_models import EnforcedTableAccess
 from fastapi.testclient import TestClient as FastApiTestClient
 from main import app
+from nao_core.config.databases.base import QueryDeadlineExceeded
+from nao_core.config.databases.bigquery import BigQueryConfig
 from pydantic import ValidationError
 
 INTERNAL_SECRET = "test-internal-secret-at-least-20-characters"
@@ -1125,35 +1127,30 @@ def test_execute_sql_tags_the_validated_query_on_every_execution_path(
 
 
 @pytest.mark.parametrize(
-    ("seconds_until_deadline", "status_code"),
-    [(-1, 504), (60, 500)],
-    ids=["failed after its deadline", "failed before its deadline"],
+    ("error", "status_code", "expected_detail"),
+    [
+        (QueryDeadlineExceeded("no time left"), 504, "The query was not run"),
+        (RuntimeError("Job execution was cancelled: Job timed out after 299 sec"), 504, "Do not retry it unchanged"),
+        (RuntimeError("Syntax error: Unexpected keyword"), 500, "Syntax error"),
+    ],
+    ids=["never started", "cancelled by the warehouse", "other warehouse error"],
 )
-def test_execute_sql_tells_the_agent_when_a_query_outlived_its_deadline(
+def test_execute_sql_tells_the_agent_why_a_query_hit_its_deadline(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    seconds_until_deadline: int,
+    error: Exception,
     status_code: int,
+    expected_detail: str,
 ):
-    deadline_ms = int((time.time() + seconds_until_deadline) * 1000)
+    deadline_ms = int((time.time() + 300) * 1000)
     received_deadlines: list[float | None] = []
 
-    class DatabaseConfig:
-        name = "warehouse"
-        type = "bigquery"
-        allow_listed_only = False
-
-        def get_database_name(self) -> str:
-            return "warehouse"
-
-        def requires_user_access_token(self) -> bool:
-            return False
-
-        def execute_sql(self, sql: str, deadline=None):
+    class DatabaseConfig(BigQueryConfig):
+        def execute_sql(self, sql: str, conn=None, deadline=None):
             received_deadlines.append(deadline)
-            raise RuntimeError("Job execution was cancelled")
+            raise error
 
-    config = SimpleNamespace(databases=[DatabaseConfig()])
+    config = SimpleNamespace(databases=[DatabaseConfig(name="warehouse", project_id="project")])
     monkeypatch.setattr(main.NaoConfig, "try_load", staticmethod(lambda *args, **kwargs: config))
 
     response = TestClient(app, headers=INTERNAL_HEADERS).post(
@@ -1168,7 +1165,7 @@ def test_execute_sql_tells_the_agent_when_a_query_outlived_its_deadline(
 
     assert response.status_code == status_code, response.text
     assert received_deadlines == [deadline_ms / 1000]
-    assert ("Do not retry it unchanged" in response.json()["detail"]) is (status_code == 504)
+    assert expected_detail in response.json()["detail"]
 
 
 def test_execute_sql_serializes_every_column_type(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):

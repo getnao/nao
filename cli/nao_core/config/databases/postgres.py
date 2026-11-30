@@ -129,6 +129,9 @@ class PostgresConfig(DatabaseConfig):
             "FROM pg_settings WHERE name = 'statement_timeout'"
         ).close()
 
+    def is_query_timeout(self, error: Exception) -> bool:
+        return getattr(error, "sqlstate", None) == "57014" and "statement timeout" in str(error)
+
     def get_database_name(self) -> str:
         """Get the database name for Postgres."""
         return self.database

@@ -281,6 +281,10 @@ class DatabaseConfig(BaseModel, ABC):
         Never loosens a stricter limit the warehouse already enforces. Warehouses without support ignore it.
         """
 
+    def is_query_timeout(self, error: Exception) -> bool:
+        """Whether the warehouse cancelled the query because it ran past a time limit, nao's or its own."""
+        return False
+
     def requires_user_access_token(self) -> bool:
         """Whether runtime queries must run as the signed-in user, with the access token of their identity provider.
 
@@ -457,8 +461,12 @@ class DatabaseConfig(BaseModel, ABC):
             return False, error_msg
 
 
+class QueryDeadlineExceeded(TimeoutError):
+    """The deadline passed before the query started, so the warehouse never ran it."""
+
+
 def seconds_until(deadline: float) -> float:
     remaining = deadline - time.time()
     if remaining <= 0:
-        raise TimeoutError("The query deadline passed before the query could start.")
+        raise QueryDeadlineExceeded("The query deadline passed before the query could start.")
     return remaining

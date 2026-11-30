@@ -20,6 +20,8 @@ from .context import DatabaseContext
 
 logger = logging.getLogger(__name__)
 
+STATEMENT_TIMEOUT_ERRNO = 630
+
 
 class SnowflakeAuthMode(str, Enum):
     CREDENTIALS = "credentials"
@@ -301,6 +303,9 @@ class SnowflakeConfig(DatabaseConfig):
         cursor.close()
         if current == 0 or current > timeout:
             conn.raw_sql(f"ALTER SESSION SET STATEMENT_TIMEOUT_IN_SECONDS = {timeout}").close()  # type: ignore[union-attr]
+
+    def is_query_timeout(self, error: Exception) -> bool:
+        return getattr(error, "errno", None) == STATEMENT_TIMEOUT_ERRNO
 
     def _connect_with_token(self, access_token: str) -> BaseBackend:
         from nao_core.deps import require_database_backend

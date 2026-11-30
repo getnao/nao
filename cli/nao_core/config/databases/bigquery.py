@@ -568,6 +568,9 @@ class BigQueryConfig(DatabaseConfig):
             if owns_connection:
                 conn.disconnect()
 
+    def is_query_timeout(self, error: Exception) -> bool:
+        return "Job timed out" in str(error)
+
     def _check_max_query_size(self, sql: str, conn: BaseBackend) -> None:
         assert self.max_query_size is not None
         bytes_limit = int(self.max_query_size * 1024**3)

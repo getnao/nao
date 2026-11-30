@@ -152,10 +152,11 @@ def test_execute_sql_cancels_the_query_at_the_earliest_limit(existing_timeout, s
             conn.raw_sql(f"SET statement_timeout = '{existing_timeout}'").close()  # type: ignore[union-attr]
         started = time.monotonic()
 
-        with pytest.raises(Exception, match="statement timeout"):
+        with pytest.raises(Exception, match="statement timeout") as raised:
             config.execute_sql("SELECT pg_sleep(10)", conn=conn, deadline=time.time() + seconds_until_deadline)
 
         assert time.monotonic() - started < 5
+        assert config.is_query_timeout(raised.value)
     finally:
         conn.disconnect()
 
