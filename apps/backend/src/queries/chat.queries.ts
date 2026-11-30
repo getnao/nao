@@ -18,6 +18,7 @@ import {
 	isNotNull,
 	isNull,
 	like,
+	lte,
 	ne,
 	notInArray,
 	or,
@@ -45,10 +46,11 @@ import {
 } from '../types/chat';
 import { applyChatFilters, buildChatGroups, type EnrichedChat, type SourcePlatform } from '../utils/chat-list';
 import { convertDBPartToUIPart, mapUIPartsToDBParts } from '../utils/chat-message-part-mappings';
+import { toContainsLikePattern } from '../utils/like-pattern';
 import { getErrorMessage } from '../utils/utils';
 import * as executeSqlQueries from './execute-sql.queries';
 import { listLockedUserGroupIdsOfMember } from './locked-user-groups';
-import { sharedChatGrantsUser } from './shared-chat.queries';
+import { canEnterSharedChatProject, sharedChatGrantsUser } from './shared-chat.queries';
 
 const chatCreatedAtMs =
 	dbConfig.dialect === Dialect.Postgres
@@ -1086,6 +1088,141 @@ export const searchUserChats = async (userId: string, query: string, limit = 10)
 
 	return results.slice(0, limit);
 };
+
+export interface PastChatScope {
+	userId: string;
+	projectId: string;
+}
+
+export interface PastChatFilters {
+	keywords: string[];
+	author?: string;
+	updatedAfter?: Date;
+	updatedBefore?: Date;
+	excludeChatId: string | null;
+	/** Whether a keyword may match answers written for someone else, not only questions and the user's own answers. */
+	matchOthersAnswers: boolean;
+	limit: number;
+}
+
+export interface PastChatSummary {
+	id: string;
+	title: string;
+	authorId: string;
+	authorName: string;
+	shareId: string | null;
+	updatedAt: Date;
+	firstQuestion: string | null;
+}
+
+/** The chats of the project the user may open (their own and the ones shared with them), newest first. */
+export const searchPastChats = async (scope: PastChatScope, filters: PastChatFilters): Promise<PastChatSummary[]> => {
+	const lockedGroupIds = await listLockedUserGroupIdsOfMember(scope.userId);
+	return selectPastChats()
+		.where(
+			and(
+				isReadablePastChat(scope, lockedGroupIds),
+				...filters.keywords.map((keyword) =>
+					pastChatMentions(keyword, scope.userId, filters.matchOthersAnswers),
+				),
+				filters.author ? pastChatAuthorMatches(filters.author) : undefined,
+				filters.updatedAfter ? gte(s.chat.updatedAt, filters.updatedAfter) : undefined,
+				filters.updatedBefore ? lte(s.chat.updatedAt, filters.updatedBefore) : undefined,
+				filters.excludeChatId ? ne(s.chat.id, filters.excludeChatId) : undefined,
+			),
+		)
+		.orderBy(desc(s.chat.updatedAt))
+		.limit(filters.limit)
+		.execute();
+};
+
+/** The chat when the user may open it, null when it does not exist or is not theirs to read. */
+export const getPastChatSummary = async (chatId: string, scope: PastChatScope): Promise<PastChatSummary | null> => {
+	const lockedGroupIds = await listLockedUserGroupIdsOfMember(scope.userId);
+	const [chat] = await selectPastChats()
+		.where(and(eq(s.chat.id, chatId), isReadablePastChat(scope, lockedGroupIds)))
+		.limit(1)
+		.execute();
+	return chat ?? null;
+};
+
+const firstQuestionExpr = sql<string | null>`(
+	select ${s.messagePart.text}
+	from ${s.chatMessage}
+	inner join ${s.messagePart} on ${s.messagePart.messageId} = ${s.chatMessage.id}
+	where ${s.chatMessage.chatId} = ${s.chat.id}
+		and ${s.chatMessage.role} = 'user'
+		and ${s.chatMessage.supersededAt} is null
+		and ${s.messagePart.type} = 'text'
+	order by ${s.chatMessage.createdAt} asc, ${s.messagePart.order} asc
+	limit 1
+)`;
+
+function selectPastChats() {
+	return db
+		.select({
+			id: s.chat.id,
+			title: s.chat.title,
+			authorId: s.chat.userId,
+			authorName: s.user.name,
+			shareId: s.sharedChat.id,
+			updatedAt: s.chat.updatedAt,
+			firstQuestion: firstQuestionExpr,
+		})
+		.from(s.chat)
+		.innerJoin(s.user, eq(s.user.id, s.chat.userId))
+		.leftJoin(s.sharedChat, eq(s.sharedChat.chatId, s.chat.id));
+}
+
+/** Mirrors the chat history: the user's own chats plus the ones shared with them, in this project only. */
+function isReadablePastChat(scope: PastChatScope, lockedGroupIds: readonly string[]) {
+	return and(
+		eq(s.chat.projectId, scope.projectId),
+		isNull(s.chat.deletedAt),
+		isNotAutomationRunChat(),
+		isNotOnboardingChat(),
+		isNotPageScopedChat(),
+		isNotTestChat(),
+		or(
+			eq(s.chat.userId, scope.userId),
+			and(eq(s.sharedChat.visibility, 'project'), canEnterSharedChatProject(scope.userId)),
+			and(eq(s.sharedChat.visibility, 'specific'), sharedChatGrantsUser(scope.userId, lockedGroupIds)),
+		),
+	);
+}
+
+/**
+ * Without `matchOthersAnswers`, a keyword only matches titles, questions and the answers given to the user: not the
+ * answers of someone else's chat, nor the ones a fork copied from it into the user's chat.
+ */
+function pastChatMentions(keyword: string, userId: string, matchOthersAnswers: boolean) {
+	const pattern = toContainsLikePattern(keyword);
+	const messageMatches = and(
+		eq(s.chatMessage.chatId, s.chat.id),
+		isNull(s.chatMessage.supersededAt),
+		eq(s.messagePart.type, 'text'),
+		matchOthersAnswers ? undefined : or(eq(s.chatMessage.role, 'user'), isAnswerGivenTo(userId)),
+		sql`lower(${s.messagePart.text}) like ${pattern} escape '\\'`,
+	);
+	return sql`(
+		lower(${s.chat.title}) like ${pattern} escape '\\'
+		or exists (
+			select 1
+			from ${s.chatMessage}
+			inner join ${s.messagePart} on ${s.messagePart.messageId} = ${s.chatMessage.id}
+			where ${messageMatches}
+		)
+	)`;
+}
+
+function isAnswerGivenTo(userId: string) {
+	return and(eq(s.chat.userId, userId), or(isNull(s.chatMessage.isForked), eq(s.chatMessage.isForked, false)));
+}
+
+function pastChatAuthorMatches(author: string) {
+	const pattern = toContainsLikePattern(author);
+	return sql`(lower(${s.user.name}) like ${pattern} escape '\\' or lower(${s.user.email}) like ${pattern} escape '\\')`;
+}
 
 const caseInsensitiveLike = (column: Parameters<typeof like>[0], pattern: string) => {
 	if (dbConfig.dialect === Dialect.Postgres) {

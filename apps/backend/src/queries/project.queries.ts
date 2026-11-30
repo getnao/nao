@@ -42,7 +42,9 @@ import dbConfig, { Dialect } from '../db/dbConfig';
 import { env, isCloud } from '../env';
 import { getActiveProjectPaths, isSelfHostedMultiProjectEnabled } from '../services/multi-project.service';
 import type { ListProjectChatsResponse, ProjectChatsFacetKey, UserWithRole } from '../types/project';
+import { toUtcDayEnd, toUtcDayStart } from '../utils/date';
 import { HandlerError } from '../utils/error';
+import { toContainsLikePattern } from '../utils/like-pattern';
 import { isOpenProject } from '../utils/open-projects';
 import { getDefaultProjectPath } from '../utils/project-paths';
 import { createCostLookup, TOTAL_COST_EXPR } from './usage.queries';
@@ -713,16 +715,6 @@ export const retrieveProjectById = async (projectId: string): Promise<DBProject>
 	return project;
 };
 
-const toUtcDayStart = (isoDate: string): Date => {
-	const [y, m, d] = isoDate.split('-').map(Number);
-	return new Date(Date.UTC(y, m - 1, d));
-};
-
-const toUtcDayEnd = (isoDate: string): Date => {
-	const [y, m, d] = isoDate.split('-').map(Number);
-	return new Date(Date.UTC(y, m - 1, d, 23, 59, 59, 999));
-};
-
 const buildMemberJoin = (projectId: string) =>
 	and(eq(s.projectMember.userId, s.user.id), eq(s.projectMember.projectId, projectId));
 
@@ -1037,11 +1029,6 @@ export const listProjectChats = async (
 		facets,
 	};
 };
-
-function toContainsLikePattern(term: string): string {
-	const escaped = term.toLowerCase().replace(/[%_\\]/g, '\\$&');
-	return `%${escaped}%`;
-}
 
 function buildTieredSort(
 	dir: typeof asc | typeof desc,
