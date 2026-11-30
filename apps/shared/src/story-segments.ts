@@ -13,7 +13,7 @@ import {
 	substituteStoryParameters,
 	substituteStoryParametersInAttributes,
 } from './story-parameter-template';
-import { MIN_CHART_HEIGHT, type SeriesConfig } from './tools/display-chart';
+import { MAX_CHART_HEIGHT, MIN_CHART_HEIGHT, type SeriesConfig } from './tools/display-chart';
 import type * as displayMap from './tools/display-map';
 import type { ColorScale, MapType, RegionBoundaries } from './tools/display-map';
 import { ColorScaleEnum, MapTypeEnum } from './tools/display-map';
@@ -217,7 +217,10 @@ export function parseChartBlock(attrString: string): ParsedChartBlock | null {
 		hideTotal: attrs.hide_total === 'true',
 		breakdownKey: attrs.breakdown_key || undefined,
 		breakdownLimit: parseOptionalNumberAttr(attrs.breakdown_limit),
-		height: requestedHeight === undefined ? undefined : Math.max(MIN_CHART_HEIGHT, requestedHeight),
+		height:
+			requestedHeight === undefined
+				? undefined
+				: Math.min(MAX_CHART_HEIGHT, Math.max(MIN_CHART_HEIGHT, requestedHeight)),
 	};
 }
 

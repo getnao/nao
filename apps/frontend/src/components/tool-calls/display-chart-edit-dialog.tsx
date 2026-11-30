@@ -828,6 +828,7 @@ function ChartConfigEditForm({
 							id='chart-height'
 							type='number'
 							min={displayChart.MIN_CHART_HEIGHT}
+							max={displayChart.MAX_CHART_HEIGHT}
 							step={1}
 							className='h-8 bg-panel'
 							placeholder='Default'
@@ -840,7 +841,8 @@ function ChartConfigEditForm({
 							}
 						/>
 						<span className='text-xs text-muted-foreground'>
-							Minimum {displayChart.MIN_CHART_HEIGHT}px. Leave blank to use the default size.
+							Between {displayChart.MIN_CHART_HEIGHT}px and {displayChart.MAX_CHART_HEIGHT}px. Leave blank
+							to use the default size.
 						</span>
 					</div>
 				)}

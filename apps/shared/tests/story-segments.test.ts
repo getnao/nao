@@ -616,7 +616,7 @@ describe('splitCodeIntoSegments chart breakdown', () => {
 });
 
 describe('splitCodeIntoSegments chart height', () => {
-	it('round-trips an explicit height and enforces the minimum for handwritten blocks', () => {
+	it('round-trips an explicit height and enforces the bounds for handwritten blocks', () => {
 		const code = buildStoryChartBlock({
 			query_id: 'q1',
 			chart_type: 'bar',
@@ -629,6 +629,7 @@ describe('splitCodeIntoSegments chart height', () => {
 
 		expect(chartOf(code)?.height).toBe(500);
 		expect(chartOf(code.replace('height="500"', 'height="120"'))?.height).toBe(200);
+		expect(chartOf(code.replace('height="500"', 'height="999999"'))?.height).toBe(2000);
 	});
 });
 
