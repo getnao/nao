@@ -18,6 +18,7 @@ import type {
 	StoryQueryGroupPart,
 	GroupedMessagePart,
 	MessageGroup,
+	WorkFoldPart,
 } from '@/types/ai';
 import type { DynamicToolName } from '@/components/tool-calls';
 import { ONBOARDING_CARD_TOOLS } from '@/components/tool-calls/onboarding/card-tools';
@@ -59,8 +60,18 @@ export const checkIsAgentRunning = (agent: Pick<UseChatHelpers<UIMessage>, 'stat
 };
 
 /** Tools that should NOT be collapsed (important UI elements), per density setting. */
+const COMPACT_NON_COLLAPSIBLE_TOOLS: (StaticToolName | DynamicToolName)[] = [
+	'story',
+	'display_chart',
+	'display_map',
+	'suggest_follow_ups',
+	'clarification',
+	...ONBOARDING_CARD_TOOLS,
+];
+
 const NON_COLLAPSIBLE_TOOLS_BY_DENSITY: Record<ToolCallDensity, (StaticToolName | DynamicToolName)[]> = {
-	compact: ['story', 'display_chart', 'display_map', 'suggest_follow_ups', 'clarification', ...ONBOARDING_CARD_TOOLS],
+	focused: COMPACT_NON_COLLAPSIBLE_TOOLS,
+	compact: COMPACT_NON_COLLAPSIBLE_TOOLS,
 	detailed: [
 		'story',
 		'task',
@@ -84,6 +95,9 @@ export const isReasoningPart = (part: GroupedMessagePart): part is ReasoningUIPa
 };
 
 const QUERY_TOOL_NAMES: string[] = ['execute_sql', 'execute_semantic_query'];
+
+/** Visuals that keep the sentence introducing them in the focused density. */
+const CAPTIONED_TOOL_NAMES: string[] = ['display_chart', 'display_map'];
 
 export const isQueryToolPart = (part: GroupedMessagePart): part is UIToolPart => {
 	return isMessagePart(part) && isToolUIPart(part) && QUERY_TOOL_NAMES.includes(getToolName(part));
@@ -114,8 +128,14 @@ export const isStoryQueryGroupPart = (part: GroupedMessagePart): part is StoryQu
 	return part.type === 'story-query-group';
 };
 
-const isGroupPart = (part: GroupedMessagePart): part is ToolGroupPart | QueryGroupPart | StoryQueryGroupPart => {
-	return isToolGroupPart(part) || isQueryGroupPart(part) || isStoryQueryGroupPart(part);
+export const isWorkFoldPart = (part: GroupedMessagePart): part is WorkFoldPart => {
+	return part.type === 'work-fold';
+};
+
+const isGroupPart = (
+	part: GroupedMessagePart,
+): part is ToolGroupPart | QueryGroupPart | StoryQueryGroupPart | WorkFoldPart => {
+	return isToolGroupPart(part) || isQueryGroupPart(part) || isStoryQueryGroupPart(part) || isWorkFoldPart(part);
 };
 
 /** A part the message carries as-is, rather than one derived while grouping. */
@@ -219,10 +239,11 @@ export const groupToolCalls = (parts: UIMessagePart[], density: ToolCallDensity 
 		}
 	};
 
-	for (const [index, part] of parts.entries()) {
-		if (isSettledEmptyReasoning(part) || isProgressUpdateShownAsText(part, parts[index + 1])) {
+	for (const [index, rawPart] of parts.entries()) {
+		if (isSettledEmptyReasoning(rawPart) || isProgressUpdateShownAsText(rawPart, parts[index + 1])) {
 			continue;
 		}
+		const part = density === 'focused' ? showCaptionAsText(rawPart, parts[index + 1]) : rawPart;
 		if (isPartGroupable(part, density)) {
 			currentGroup.push(part);
 		} else if (
@@ -238,7 +259,79 @@ export const groupToolCalls = (parts: UIMessagePart[], density: ToolCallDensity 
 	}
 
 	flushGroup();
-	return groupAdjacentStoryQueries(collapseSupersededStoryActions(groupConsecutiveQueries(result)));
+	const grouped = groupAdjacentStoryQueries(collapseSupersededStoryActions(groupConsecutiveQueries(result)));
+	return density === 'focused' ? foldWork(grouped) : grouped;
+};
+
+/** Claude writes the sentence introducing a chart as a progress update, which would otherwise fold away with the work. */
+const showCaptionAsText = (part: UIMessagePart, next: UIMessagePart | undefined): UIMessagePart => {
+	if (!isProgressUpdatePart(part) || !next || !isCaptionedPart(next)) {
+		return part;
+	}
+	return { type: 'text', text: part.text, state: 'done' };
+};
+
+/**
+ * Folds each stretch of work (tools, reasoning, notes) into one part placed where the work started.
+ * Answers, visuals and the sentence introducing each visual stay visible; a steer starts a new fold.
+ */
+const foldWork = (parts: GroupedMessagePart[]): GroupedMessagePart[] => {
+	return splitAtSteers(parts).flatMap(foldSegment);
+};
+
+const splitAtSteers = (parts: GroupedMessagePart[]): GroupedMessagePart[][] => {
+	const segments: GroupedMessagePart[][] = [[]];
+	for (const part of parts) {
+		if (part.type === 'data-steer') {
+			segments.push([]);
+		}
+		segments[segments.length - 1].push(part);
+	}
+	return segments;
+};
+
+const foldSegment = (segment: GroupedMessagePart[]): GroupedMessagePart[] => {
+	const workParts = segment.filter((part, index) => isWorkPart(part, segment.slice(index + 1)));
+	if (workParts.length === 0) {
+		return segment;
+	}
+
+	const foldIndex = segment.indexOf(workParts[0]);
+	const visibleParts = segment.filter((part) => !workParts.includes(part));
+	const fold: WorkFoldPart = { type: 'work-fold', parts: workParts.flatMap(toFoldedParts) };
+	return [...visibleParts.slice(0, foldIndex), fold, ...visibleParts.slice(foldIndex)];
+};
+
+/** Text is a note when more work follows it, unless it introduces the visual right after it. */
+const isWorkPart = (part: GroupedMessagePart, following: GroupedMessagePart[]): boolean => {
+	if (part.type === 'text') {
+		return following.some(isFoldablePart) && !(following[0] && isCaptionedPart(following[0]));
+	}
+	return isFoldablePart(part);
+};
+
+const isFoldablePart = (part: GroupedMessagePart): boolean => {
+	return (
+		isToolGroupPart(part) ||
+		isQueryGroupPart(part) ||
+		isReasoningPart(part) ||
+		(isMessagePart(part) && isToolUIPart(part) && isPartGroupable(part, 'focused'))
+	);
+};
+
+const isCaptionedPart = (part: GroupedMessagePart): boolean => {
+	return isMessagePart(part) && isToolUIPart(part) && CAPTIONED_TOOL_NAMES.includes(getToolName(part));
+};
+
+/** Notes written between tool calls read as reasoning inside the fold. */
+const toFoldedParts = (part: GroupedMessagePart): GroupablePart[] => {
+	if (isToolGroupPart(part) || isQueryGroupPart(part)) {
+		return part.parts;
+	}
+	if (part.type === 'text') {
+		return [{ type: 'reasoning', text: part.text, state: 'done' }];
+	}
+	return isReasoningPart(part) || (isMessagePart(part) && isToolUIPart(part)) ? [part] : [];
 };
 
 /** Several queries in a row read as one step rather than a stack of cards. */

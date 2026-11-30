@@ -44,7 +44,7 @@ export function ChatArtifactsMenu({ chatId, chatColumnRef, panelClassName, label
 	const [density] = useToolCallDensity();
 	const { open: openSidePanel } = useSidePanelActions();
 	const artifacts = useAgentMessagesSelector(collectChatArtifacts, areChatArtifactsEqual);
-	const showQueries = density !== 'compact';
+	const showQueries = density === 'detailed';
 	const mentionedStories = useMentionedStories(chatId, artifacts.mentionedStories);
 	const openMentionedStory = useOpenMentionedStory(useOpenStoryInSidePanel());
 	const count = countChatArtifacts(artifacts, showQueries) + mentionedStories.length;

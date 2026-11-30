@@ -75,7 +75,17 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 		section: 'General Settings',
 		title: 'Tool Call Density',
 		description: 'Adjust how much detail is shown for tool calls.',
-		keywords: ['compact', 'detailed', 'collapse', 'expand', 'tool calls', 'density', 'verbosity'],
+		keywords: [
+			'focused',
+			'compact',
+			'detailed',
+			'worked for',
+			'collapse',
+			'expand',
+			'tool calls',
+			'density',
+			'verbosity',
+		],
 	},
 	{
 		page: '/settings/account',

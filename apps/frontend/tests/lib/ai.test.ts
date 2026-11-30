@@ -455,6 +455,41 @@ describe('progress updates', () => {
 	});
 });
 
+describe('focused density', () => {
+	const readPart = createToolPart({ type: 'tool-read', toolName: 'read' }) as UIMessagePart;
+	const chartPart = createToolPart({ toolCallId: 'chart-1' }) as UIMessagePart;
+	const textPart = (text: string) => ({ type: 'text', text, state: 'done' }) as UIMessagePart;
+	const asNote = (text: string) => ({ type: 'reasoning', text, state: 'done' });
+
+	it('folds tools and notes written between them, and keeps the answer visible', () => {
+		const answer = textPart('Revenue grew 12%.');
+		const grouped = groupToolCalls([textPart('Checking orders.'), readPart, readPart, answer], 'focused');
+
+		expect(grouped).toEqual([
+			{ type: 'work-fold', parts: [asNote('Checking orders.'), readPart, readPart] },
+			answer,
+		]);
+	});
+
+	it.each([
+		['text', textPart('Here is revenue by month:')],
+		['progress update', PROGRESS_UPDATE],
+	])('keeps a chart with the %s introducing it', (_kind, caption) => {
+		const answer = textPart('Most of it came from EMEA.');
+		const grouped = groupToolCalls([readPart, caption, chartPart, readPart, answer], 'focused');
+		const captionText = textPart((caption as { text: string }).text);
+
+		expect(grouped).toEqual([{ type: 'work-fold', parts: [readPart, readPart] }, captionText, chartPart, answer]);
+	});
+
+	it('starts a new fold after a steer', () => {
+		const steer = { type: 'data-steer', data: { text: 'Only 2025' } } as UIMessagePart;
+		const grouped = groupToolCalls([readPart, steer, readPart, textPart('Done.')], 'focused');
+
+		expect(grouped.map((part) => part.type)).toEqual(['work-fold', 'data-steer', 'work-fold', 'text']);
+	});
+});
+
 describe('isOnboardingContextRequestMessage', () => {
 	it('recognizes only internal onboarding context requests', () => {
 		const message = {

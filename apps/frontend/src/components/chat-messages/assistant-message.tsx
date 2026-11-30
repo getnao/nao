@@ -1,7 +1,7 @@
 import { memo, useMemo } from 'react';
 import { Navigation } from 'lucide-react';
 import type { UIMessage } from '@nao/backend/chat';
-import type { GroupedMessagePart } from '@/types/ai';
+import type { GroupablePart, GroupedMessagePart } from '@/types/ai';
 import {
 	areGroupedMessagePartArraysEqual,
 	areGroupedMessagePartsEqual,
@@ -13,6 +13,7 @@ import {
 	isStoryStatusPart,
 	isToolGroupPart,
 	isToolUIPart,
+	isWorkFoldPart,
 } from '@/lib/ai';
 import { ToolCallsGroup } from '@/components/tool-calls/tool-calls-group';
 import { QueryGroup } from '@/components/tool-calls/query-group';
@@ -28,6 +29,8 @@ import { cn, isLast } from '@/lib/utils';
 import { useChatId } from '@/hooks/use-chat-id';
 import { useIsCancellingMessage } from '@/hooks/use-is-cancelling-message-store';
 import { useToolCallDensity } from '@/hooks/use-tool-call-density';
+import { useAnswerDurationMs } from '@/hooks/use-answer-duration';
+import { formatDuration } from '@/components/subagent/use-subagent-duration';
 import { AssistantMessageProvider, useAssistantMessage } from '@/contexts/assistant-message';
 import { useAgentContext } from '@/contexts/agent.provider';
 
@@ -38,12 +41,14 @@ export const AssistantMessage = memo(
 		isRunning,
 		isLastMessage,
 		storyIntroMessageId,
+		answerStartedAt,
 	}: {
 		message: UIMessage;
 		isSettled: boolean;
 		isRunning: boolean;
 		isLastMessage: boolean;
 		storyIntroMessageId: string | undefined;
+		answerStartedAt: number | undefined;
 	}) => {
 		const chatId = useChatId();
 		const { error } = useAgentContext();
@@ -57,6 +62,7 @@ export const AssistantMessage = memo(
 		const isCompacting = message.parts.at(-1)?.type === 'data-compactionSummaryStarted';
 		const showActions = message.id !== storyIntroMessageId;
 		const hasFeedback = message.feedback != null;
+		const durationMs = useAnswerDurationMs(answerStartedAt, message.createdAt, isSettled);
 
 		if (!message.parts.length && isSettled) {
 			return null;
@@ -67,7 +73,7 @@ export const AssistantMessage = memo(
 		}
 
 		return (
-			<AssistantMessageProvider isSettled={isSettled}>
+			<AssistantMessageProvider isSettled={isSettled} durationMs={durationMs}>
 				<div className={cn('group px-3 flex flex-col gap-2 bg-transparent')}>
 					<MessageParts parts={messageParts} />
 
@@ -111,6 +117,10 @@ export const MessagePart = memo(
 			return <ToolCallsGroup parts={part.parts} isSettled={isPartSettled} />;
 		}
 
+		if (isWorkFoldPart(part)) {
+			return <WorkFold parts={part.parts} isSettled={isPartSettled} />;
+		}
+
 		if (isQueryGroupPart(part)) {
 			return <QueryGroup parts={part.parts} isSettled={isPartSettled} />;
 		}
@@ -145,6 +155,12 @@ export const MessagePart = memo(
 	(previous, next) =>
 		previous.isPartSettled === next.isPartSettled && areGroupedMessagePartsEqual(previous.part, next.part),
 );
+
+function WorkFold({ parts, isSettled }: { parts: GroupablePart[]; isSettled: boolean }) {
+	const { durationMs } = useAssistantMessage();
+	const title = durationMs === undefined ? 'Worked' : `Worked for ${formatDuration(durationMs)}`;
+	return <ToolCallsGroup parts={parts} isSettled={isSettled} settledTitle={title} />;
+}
 
 function SteeredMessage({ text }: { text: string }) {
 	return (

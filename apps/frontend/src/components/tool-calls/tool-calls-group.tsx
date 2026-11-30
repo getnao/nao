@@ -14,9 +14,10 @@ import { getToolCallIds, useExpandOnToolCallReveal } from '@/hooks/use-tool-call
 interface Props {
 	parts: GroupablePart[];
 	isSettled: boolean;
+	settledTitle?: string;
 }
 
-export const ToolCallsGroup = memo(({ parts, isSettled }: Props) => {
+export const ToolCallsGroup = memo(({ parts, isSettled, settledTitle }: Props) => {
 	const isLoading = !isSettled;
 	const hasError = parts.some((p) => !isReasoningPart(p) && p.state === 'output-error');
 	const { expandOnError } = useChatView();
@@ -30,7 +31,7 @@ export const ToolCallsGroup = memo(({ parts, isSettled }: Props) => {
 
 	useExpandOnToolCallReveal(getToolCallIds(parts), setIsExpanded);
 
-	const title = useToolGroupSummaryTitle({ parts, isLoading, isExpanded });
+	const title = useToolGroupSummaryTitle({ parts, isLoading, isExpanded, settledTitle });
 	const groupedParts = useMemo(() => groupMcpToolCalls(parts), [parts]);
 
 	return (

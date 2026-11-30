@@ -1,11 +1,9 @@
 import { Slider } from 'radix-ui';
+import { TOOL_CALL_DENSITIES, TOOL_CALL_DENSITY_LABELS } from '@nao/shared/types';
 import type { ToolCallDensity } from '@nao/shared/types';
 import { cn } from '@/lib/utils';
 
-const densityOptions: { value: ToolCallDensity; label: string }[] = [
-	{ value: 'compact', label: 'Compact' },
-	{ value: 'detailed', label: 'Detailed' },
-];
+const densityOptions = TOOL_CALL_DENSITIES.map((value) => ({ value, label: TOOL_CALL_DENSITY_LABELS[value] }));
 
 export const ToolCallDensitySlider = ({
 	value,
@@ -38,7 +36,7 @@ export const ToolCallDensitySlider = ({
 							key={option.value}
 							className={cn(
 								'absolute top-1/2 size-1 -translate-y-1/2 rounded-full bg-muted-foreground/60',
-								index === 0 ? 'left-1.5' : 'right-1.5',
+								getStepDotPosition(index),
 								index === selectedIndex && 'opacity-0',
 							)}
 						/>
@@ -73,3 +71,10 @@ export const ToolCallDensitySlider = ({
 		</div>
 	);
 };
+
+function getStepDotPosition(index: number): string {
+	if (index === 0) {
+		return 'left-1.5';
+	}
+	return index === densityOptions.length - 1 ? 'right-1.5' : 'left-1/2 -translate-x-1/2';
+}

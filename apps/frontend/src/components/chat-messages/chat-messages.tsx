@@ -147,10 +147,11 @@ const MessageGroup = memo(
 		const messages = userMessage ? [userMessage, ...assistantMessages] : assistantMessages;
 		return (
 			<div className='flex flex-col gap-4 group/message'>
-				{messages.map((message) => (
+				{messages.map((message, index) => (
 					<MessageBlock
 						key={message.id}
 						message={message}
+						answerStartedAt={messages[index - 1]?.createdAt}
 						isLastMessage={message.id === lastMessageId}
 						isRunning={isRunning && message.id === lastMessageId}
 						storyIntroMessageId={storyIntroMessageId}
@@ -171,11 +172,13 @@ const MessageBlock = memo(
 		isLastMessage,
 		isRunning,
 		storyIntroMessageId,
+		answerStartedAt,
 	}: {
 		message: UIMessage;
 		isLastMessage: boolean;
 		isRunning: boolean;
 		storyIntroMessageId: string | undefined;
+		answerStartedAt: number | undefined;
 	}) => {
 		const isUser = message.role === 'user';
 
@@ -203,6 +206,7 @@ const MessageBlock = memo(
 				isRunning={isRunning}
 				isLastMessage={isLastMessage}
 				storyIntroMessageId={storyIntroMessageId}
+				answerStartedAt={answerStartedAt}
 			/>
 		);
 	},

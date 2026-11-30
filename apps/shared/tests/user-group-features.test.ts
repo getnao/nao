@@ -145,6 +145,19 @@ describe('user group configuration', () => {
 		});
 	});
 
+	it.each([
+		['focused', 'focused'],
+		['compact', 'compact'],
+		['verbose', 'detailed'],
+	])('reads a stored %s default density as %s', (stored, expected) => {
+		const config = parseStoredUserGroupConfig({
+			version: 2,
+			features: [],
+			toolCallDensity: { defaultDensity: stored, canChange: true },
+		});
+
+		expect(config.toolCallDensity.defaultDensity).toBe(expected);
+	});
 	it.each(['showAllSettings', 'advancedContextExplorer'] as const)(
 		'grants %s to All Users and not to custom groups until configured',
 		(setting) => {
