@@ -536,6 +536,11 @@ export interface StoryVersionChange {
 	chat: { id: string; title: string } | null;
 }
 
+export type StoryOriginalChat =
+	| { status: 'available'; chatId: string; title: string; updatedAt: Date }
+	| { status: 'deleted' }
+	| { status: 'not_owned'; ownerName: string };
+
 export const STORY_FORMATS = ['classic', 'custom'] as const;
 export type StoryFormat = (typeof STORY_FORMATS)[number];
 

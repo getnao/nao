@@ -35,7 +35,6 @@ import { useCodeRevealFollower } from '@/hooks/use-code-reveal';
 import { useCloseWhenUneditable, useStoryEditSession } from '@/hooks/use-story-edit-session';
 import { useEffectiveUserGroupFeatures } from '@/hooks/use-effective-user-group-features';
 import { useOnAskRequest } from '@/hooks/use-on-ask-request';
-import { useOpenStandaloneStoryInChat } from '@/hooks/use-open-standalone-story-in-chat';
 import { useRetryStaleStoryRefresh } from '@/hooks/use-retry-stale-story-refresh';
 import { useTrackViewDuration } from '@/hooks/use-track-view-duration';
 import { useElementSelectionMode } from '@/hooks/use-element-selection-mode';
@@ -256,7 +255,6 @@ export function StandaloneCustomStoryPage({ storyId }: { storyId: string }) {
 		() => ({ kind: 'standalone', storyId, storySlug, versionNumber }),
 		[storyId, storySlug, versionNumber],
 	);
-	const openInChat = useOpenStandaloneStoryInChat(storyId, story?.slug);
 	const sharing = useStoryViewerSharing({ storyId });
 	const live = useStoryViewerLiveSettings({ storyId });
 	useRetryStaleStoryRefresh({
@@ -299,8 +297,6 @@ export function StandaloneCustomStoryPage({ storyId }: { storyId: string }) {
 					storyId,
 					isOwner: true,
 					canChat: !isArchived,
-					onOpenInChat: openInChat.open,
-					isOpeningInChat: openInChat.isOpening,
 				}}
 				canDuplicate={!isArchived && customStoryCreationEnabled}
 				viewedVersionNumber={versionNumber}

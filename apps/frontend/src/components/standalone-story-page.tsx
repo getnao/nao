@@ -27,7 +27,6 @@ import { requestAskAboutCode, requestAskAboutElement, requestAskAboutSelection }
 import { useCitedElementFollower } from '@/hooks/use-cited-element-follower';
 import { useCodeRevealFollower } from '@/hooks/use-code-reveal';
 import { useOnAskRequest } from '@/hooks/use-on-ask-request';
-import { useOpenStandaloneStoryInChat } from '@/hooks/use-open-standalone-story-in-chat';
 import { useRetryStaleStoryRefresh } from '@/hooks/use-retry-stale-story-refresh';
 import { useCloseWhenUneditable, useStoryEditSession } from '@/hooks/use-story-edit-session';
 import { useStoryPageEditor } from '@/hooks/use-story-page-editor';
@@ -70,7 +69,6 @@ function StandaloneStoryView({ storyId, story }: { storyId: string; story: Stand
 		refresh: live.handleRefreshData,
 	});
 	const storyTheme = useStoryThemeForCurrentMode(story.theme);
-	const openInChat = useOpenStandaloneStoryInChat(storyId, story.slug);
 
 	useTrackViewDuration({ assetType: 'story', storyId, versionNumber: story.version });
 
@@ -127,8 +125,6 @@ function StandaloneStoryView({ storyId, story }: { storyId: string; story: Stand
 					storyId,
 					isOwner: true,
 					canChat: !isArchived,
-					onOpenInChat: story.chatId ? undefined : openInChat.open,
-					isOpeningInChat: openInChat.isOpening,
 				}}
 				canDuplicate={!isArchived}
 				viewedVersionNumber={editor.versionNav.storedVersionNumber || undefined}

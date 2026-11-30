@@ -787,6 +787,19 @@ export type StoryVersionChangeRow = Pick<DBStoryVersion, 'version' | 'origin' | 
 	} | null;
 };
 
+export async function getFirstVersionProvenance(
+	storyId: string,
+): Promise<Pick<DBStoryVersion, 'origin' | 'sourceChatId'> | null> {
+	const [row] = await db
+		.select({ origin: s.storyVersion.origin, sourceChatId: s.storyVersion.sourceChatId })
+		.from(s.storyVersion)
+		.where(eq(s.storyVersion.storyId, storyId))
+		.orderBy(asc(s.storyVersion.version))
+		.limit(1)
+		.execute();
+	return row ?? null;
+}
+
 /** Each version with its author and the chat it was made from, oldest first. */
 export async function listStoryVersionChanges(storyId: string): Promise<StoryVersionChangeRow[]> {
 	const rows = await db
