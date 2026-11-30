@@ -3,7 +3,7 @@
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { ChartDisplay } from '@/components/tool-calls/display-chart';
+import { ChartDisplay, DisplayChartToolCall } from '@/components/tool-calls/display-chart';
 
 vi.mock('@/hooks/use-date-format', () => ({
 	useDateFormat: () => ({ preset: 'european' }),
@@ -13,8 +13,43 @@ vi.mock('@/hooks/use-resize-observer', () => ({
 	useResizeObserver: () => undefined,
 }));
 
-vi.mock('@/main', () => ({
-	trpc: {},
+vi.mock('@/main', () => {
+	const procedure = { mutationOptions: () => ({}), queryOptions: () => ({}), queryKey: () => [] };
+	return {
+		trpc: {
+			analyticsEvent: { logChatDownload: procedure },
+			story: { createVersion: procedure, listVersions: procedure, listAll: procedure, getLatest: procedure },
+			chart: { download: procedure },
+		},
+	};
+});
+
+vi.mock('@tanstack/react-query', () => ({
+	useMutation: () => ({ mutate: vi.fn() }),
+	useQueryClient: () => ({}),
+}));
+
+vi.mock('@/contexts/agent.provider', () => ({ useOptionalAgentContext: () => undefined }));
+vi.mock('@/contexts/side-panel', () => ({ useSidePanelActions: () => ({ open: vi.fn(), getState: vi.fn() }) }));
+vi.mock('@/contexts/tool-call', () => ({ useToolCallContext: () => ({ isSettled: true }) }));
+vi.mock('@/hooks/use-chat-id', () => ({ useChatId: () => 'chat-1' }));
+vi.mock('@/hooks/use-story-ids', () => ({ useStoryIds: () => [] }));
+vi.mock('@/hooks/use-append-custom-story-block', () => ({
+	useAppendCustomStoryBlock: () => ({ mutate: vi.fn(), error: null }),
+}));
+vi.mock('@/hooks/use-source-query', () => ({
+	useSourceQuery: () => ({ sourceQuery: undefined, sourceData: undefined, isLoadingRows: false }),
+}));
+vi.mock('@/components/tool-calls/tool-call-wrapper', () => ({
+	ToolCallWrapper: ({ title, children }: { title: string; children: React.ReactNode }) => (
+		<div>
+			<span>{title}</span>
+			{children}
+		</div>
+	),
+}));
+vi.mock('@/components/tool-calls/display-chart-table', () => ({
+	DisplayChartTable: () => <div>table-variant</div>,
 }));
 
 describe('ChartDisplay', () => {
@@ -71,5 +106,38 @@ describe('ChartDisplay', () => {
 		);
 
 		expect(screen.getByText('Revenue by month').getAttribute('data-nao-part')).toBe('title');
+	});
+
+	describe('DisplayChartToolCall with invalid persisted parts', () => {
+		const renderToolCall = (toolPart: Record<string, unknown>) =>
+			render(<DisplayChartToolCall toolPart={toolPart as never} />);
+
+		it.each([
+			['an empty chart_type', { chart_type: '', query_id: 'q1', x_axis_key: 'x' }],
+			['markup in chart_type', { chart_type: '>table</table', query_id: 'q1', title: 'T' }],
+			['a chart without series', { chart_type: 'bar', query_id: 'q1', title: 'T' }],
+		])('renders a placeholder for %s', (_label, input) => {
+			renderToolCall({ state: 'output-error', toolCallId: 'c1', input, errorText: 'Invalid input' });
+
+			expect(screen.getByText('Chart unavailable')).toBeDefined();
+			expect(screen.getByText('Invalid input')).toBeDefined();
+		});
+
+		it('renders a placeholder when the input is missing', () => {
+			renderToolCall({ state: 'output-error', toolCallId: 'c1', input: undefined, errorText: 'Boom' });
+
+			expect(screen.getByText('Chart unavailable')).toBeDefined();
+		});
+
+		it('still renders a table without series', () => {
+			renderToolCall({
+				state: 'output-available',
+				toolCallId: 'c1',
+				input: { chart_type: 'table', query_id: 'q1' },
+				output: { success: true },
+			});
+
+			expect(screen.getByText('table-variant')).toBeDefined();
+		});
 	});
 });

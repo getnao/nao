@@ -83,6 +83,9 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 	const chartConfig = config && displayChart.isChartInput(config) ? config : undefined;
 	const tableConfig = config && displayChart.isTableInput(config) ? config : undefined;
 	const isTableVariant = input?.chart_type === 'table';
+	const hasInvalidInput = Boolean(
+		config && (!displayChart.isValidDisplayType(config.chart_type) || (chartConfig && !chartConfig.series)),
+	);
 	const isBuiltinChart = chartConfig ? isBuiltinChartType(chartConfig.chart_type) : false;
 	const [dataRange, setDataRange] = useState<DateRange>('all');
 	const [viewMode, setViewMode] = useState<ViewMode>('chart');
@@ -175,6 +178,16 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 		[chartConfig],
 	);
 
+	if (state === 'output-error' || hasInvalidInput) {
+		return (
+			<ToolCallWrapper defaultExpanded title='Chart unavailable'>
+				<div className='p-4 text-red-400 text-sm'>
+					{toolPart.errorText ?? 'The chart configuration is invalid.'}
+				</div>
+			</ToolCallWrapper>
+		);
+	}
+
 	if (isTableVariant) {
 		return <DisplayChartTable config={tableConfig} outputError={output?.error} toolCallId={toolCallId} />;
 	}
@@ -197,7 +210,7 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 		return <VisualizationSkeleton label='Loading chart' />;
 	}
 
-	if (chartConfig.series.length === 0) {
+	if (!chartConfig.series?.length) {
 		return (
 			<div className='my-2 text-foreground/50 text-sm'>
 				Could not display the chart because no series are configured.
