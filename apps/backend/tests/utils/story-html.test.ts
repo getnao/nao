@@ -94,6 +94,20 @@ describe('generateStoryHtml theme', () => {
 	});
 });
 
+describe('generateStoryHtml chart height', () => {
+	it('uses the height from the chart block', async () => {
+		const html = await generateStoryHtml(
+			{
+				title: 'Story',
+				code: `<chart query_id="q2" chart_type="bar" x_axis_key="month" series='[{"data_key":"orders"}]' title="Orders" show_legend="false" height="700" />`,
+			},
+			QUERY_DATA,
+		);
+
+		expect(html).toContain('viewBox="0 0 852 700"');
+	});
+});
+
 describe('generateStoryHtml tabs', () => {
 	it('renders each tab as a titled section with its content', async () => {
 		const html = await generateStoryHtml(

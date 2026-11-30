@@ -13,7 +13,7 @@ import {
 	substituteStoryParameters,
 	substituteStoryParametersInAttributes,
 } from './story-parameter-template';
-import type { SeriesConfig } from './tools/display-chart';
+import { MAX_CHART_HEIGHT, MIN_CHART_HEIGHT, type SeriesConfig } from './tools/display-chart';
 import type * as displayMap from './tools/display-map';
 import type { ColorScale, MapType, RegionBoundaries } from './tools/display-map';
 import { ColorScaleEnum, MapTypeEnum } from './tools/display-map';
@@ -43,6 +43,7 @@ export interface ParsedChartBlock {
 	hideTotal?: boolean;
 	breakdownKey?: string;
 	breakdownLimit?: number;
+	height?: number;
 	/** The original `<chart ... />` tag this block was parsed from, when available. */
 	rawTag?: string;
 }
@@ -194,6 +195,7 @@ export function parseChartBlock(attrString: string): ParsedChartBlock | null {
 	const yAxisMax = parseOptionalNumberAttr(attrs.y_axis_max);
 	const yAxisRightMin = parseOptionalNumberAttr(attrs.y_axis_right_min);
 	const yAxisRightMax = parseOptionalNumberAttr(attrs.y_axis_right_max);
+	const requestedHeight = parseOptionalNumberAttr(attrs.height);
 
 	return {
 		queryId: attrs.query_id,
@@ -215,6 +217,10 @@ export function parseChartBlock(attrString: string): ParsedChartBlock | null {
 		hideTotal: attrs.hide_total === 'true',
 		breakdownKey: attrs.breakdown_key || undefined,
 		breakdownLimit: parseOptionalNumberAttr(attrs.breakdown_limit),
+		height:
+			requestedHeight === undefined
+				? undefined
+				: Math.min(MAX_CHART_HEIGHT, Math.max(MIN_CHART_HEIGHT, requestedHeight)),
 	};
 }
 
@@ -313,6 +319,7 @@ export function chartBlockToInput(chart: ParsedChartBlock): StoryChartBlockInput
 		hide_total: chart.hideTotal,
 		breakdown_key: chart.breakdownKey,
 		breakdown_limit: chart.breakdownLimit,
+		height: chart.height,
 	};
 }
 

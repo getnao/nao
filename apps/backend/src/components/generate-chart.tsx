@@ -35,6 +35,7 @@ export interface RenderChartInput {
 		| 'comparison_mode'
 		| 'breakdown_key'
 		| 'breakdown_limit'
+		| 'height'
 	>;
 	data: Record<string, unknown>[];
 	width?: number;
@@ -67,7 +68,7 @@ export function renderChartToSvg(input: RenderChartInput): string {
 	}
 	const chartType = config.chart_type;
 	const width = input.width ?? 800;
-	const height = input.height ?? 500;
+	const height = input.height ?? config.height ?? 500;
 	const margin = input.margin ?? { top: 10, right: 20, bottom: 5, left: 0 };
 	const includeLegend = input.includeLegend !== false && config.show_legend !== false;
 	// Query data may come from a re-execution whose column-name casing differs

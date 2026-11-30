@@ -1,4 +1,5 @@
 import { storyThemeMode } from '@nao/shared/story-theme';
+import { displayChart } from '@nao/shared/tools';
 import * as React from 'react';
 import * as ReactDOM from 'react-dom/client';
 import * as Recharts from 'recharts';
@@ -143,7 +144,12 @@ function PluginChartBody({ chartType, height, rows, config }: PluginChartBodyPro
 	return (
 		<>
 			{renderError && <PluginChartError error={renderError} />}
-			<div ref={containerRef} className='nao-chart' style={{ height }} hidden={renderError !== null} />
+			<div
+				ref={containerRef}
+				className='nao-chart'
+				style={{ height: Math.max(displayChart.MIN_CHART_HEIGHT, height) }}
+				hidden={renderError !== null}
+			/>
 		</>
 	);
 }
