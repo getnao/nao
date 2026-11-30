@@ -71,6 +71,17 @@ describe('getLatestToolActivityLabel', () => {
 		expect(getLatestToolActivityLabel(parts)).toBe('Exploring slow.sql');
 	});
 
+	it.each([
+		{
+			part: toolPart('search_past_chats', { query: 'revenue region' }),
+			label: 'Searching past chats for revenue region',
+		},
+		{ part: toolPart('search_past_chats', {}), label: 'Searching past chats' },
+		{ part: toolPart('read_past_chat', { chat_id: 'chat-1' }), label: 'Reading a past chat' },
+	])('says a past chat is being used: $label', ({ part, label }) => {
+		expect(getLatestToolActivityLabel([part])).toBe(label);
+	});
+
 	it('falls back to the tool name for tools without a dedicated label', () => {
 		expect(getLatestToolActivityLabel([toolPart('execute_sandboxed_code', { code: 'print(1)' })])).toBe(
 			'Running execute sandboxed code',
