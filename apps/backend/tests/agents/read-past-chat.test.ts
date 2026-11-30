@@ -143,10 +143,28 @@ describe('read_past_chat', () => {
 		expect(output.omitted_message_count + output.messages.length).toBe(15);
 		expect(JSON.stringify(output.messages).length).toBeLessThanOrEqual(40_000);
 	});
+
+	it('shares the SQL budget between the queries of one answer, keeping every query', async () => {
+		const output = await executeTool(readPastChatTool, { chat_id: 'read-past-many-queries' }, context);
+
+		const answer = output.messages.at(-1);
+		expect(answer?.queries.map((query) => query.query_id)).toEqual(range(1, 6).map((number) => `query_${number}`));
+		for (const [index, query] of (answer?.queries ?? []).entries()) {
+			expect(query.sql).toMatch(
+				new RegExp(`^SELECT ${index + 1} AS first_.* \\[truncated\\] .*AS last_${index + 1}$`),
+			);
+			expect(query.sql!.length).toBeLessThanOrEqual(Math.floor(20_000 / 6));
+		}
+		expect(JSON.stringify(output.messages).length).toBeLessThanOrEqual(40_000);
+	});
 });
 
 function range(first: number, last: number): number[] {
 	return Array.from({ length: last - first + 1 }, (_, index) => first + index);
+}
+
+function longSql(number: number): string {
+	return `SELECT ${number} AS first_${number}, ${'1 + '.repeat(2_250)}1 AS last_${number}`;
 }
 
 async function seed() {
@@ -168,6 +186,7 @@ async function seed() {
 		{ id: 'read-past-fork', userId: ME, projectId: PROJECT_ID, title: 'Revenue', forkMetadata: forkOfShared },
 		{ id: 'read-past-long', userId: ME, projectId: PROJECT_ID, title: 'Long' },
 		{ id: 'read-past-wordy', userId: ME, projectId: PROJECT_ID, title: 'Wordy' },
+		{ id: 'read-past-many-queries', userId: ME, projectId: PROJECT_ID, title: 'Many queries' },
 	]);
 	await db.insert(s.sharedChat).values({ id: 'read-past-share', chatId: 'read-past-shared', visibility: 'project' });
 
@@ -204,6 +223,17 @@ async function seed() {
 			parts: [{ type: 'text', text: WORDY_TEXT }],
 		});
 	}
+	await insertMessageAt(1, {
+		chatId: 'read-past-many-queries',
+		role: 'assistant',
+		parts: range(1, 6).map((number) => ({
+			type: 'tool-execute_sql' as const,
+			toolCallId: `many-queries-${number}`,
+			state: 'output-available' as const,
+			input: { sql_query: longSql(number), database_id: 'warehouse' },
+			output: { _version: '1' as const, id: `query_${number}`, columns: [], data: [], row_count: 0 },
+		})),
+	});
 }
 
 /** `upsertMessage` stamps the current time, which can tie between quick inserts: each message gets its own minute. */

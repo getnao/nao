@@ -14,6 +14,7 @@ const MAX_MESSAGES = 20;
 const MAX_OUTPUT_CHARS = 40_000;
 const MAX_TEXT_CHARS = 4_000;
 const MAX_SQL_CHARS = 10_000;
+const MAX_MESSAGE_SQL_CHARS = 20_000;
 const TRUNCATION_MARK = ' … [truncated] … ';
 
 type UnnumberedMessage = Omit<readPastChat.Message, 'number'>;
@@ -79,10 +80,22 @@ function toPastChatMessage(message: UIMessage, hidesText: boolean): UnnumberedMe
 	const pastMessage: UnnumberedMessage = {
 		role: message.role,
 		text: text ? truncateMiddle(text, MAX_TEXT_CHARS, TRUNCATION_MARK) : null,
-		queries: message.parts.flatMap(toPastQuery),
+		queries: shareSqlBudget(message.parts.flatMap(toPastQuery)),
 		charts: message.parts.flatMap(toPastChart),
 	};
 	return hasContent(pastMessage) ? [pastMessage] : [];
+}
+
+/**
+ * The queries of one answer share a SQL budget, so an answer that ran many long queries still fits the output budget,
+ * which always keeps the latest message. Every query stays listed: only long SQL is shortened in the middle.
+ */
+function shareSqlBudget(queries: readPastChat.Query[]): readPastChat.Query[] {
+	const sqlQueryCount = queries.filter((query) => query.sql !== null).length;
+	const maxSqlChars = Math.min(MAX_SQL_CHARS, Math.floor(MAX_MESSAGE_SQL_CHARS / Math.max(sqlQueryCount, 1)));
+	return queries.map((query) =>
+		query.sql === null ? query : { ...query, sql: truncateMiddle(query.sql, maxSqlChars, TRUNCATION_MARK) },
+	);
 }
 
 /** The latest messages numbered below `before` that fit the output budget, and always at least one. */
@@ -107,7 +120,7 @@ function toPastQuery(part: UIMessagePart): readPastChat.Query[] {
 				query_id: part.output.id,
 				name: part.input.name ?? null,
 				database_id: part.input.database_id ?? null,
-				sql: truncateMiddle(part.input.sql_query, MAX_SQL_CHARS, TRUNCATION_MARK),
+				sql: part.input.sql_query,
 				semantic_query: null,
 			},
 		];
