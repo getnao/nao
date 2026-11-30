@@ -1,4 +1,5 @@
 import { resolveDataKey } from '@nao/shared';
+import { isHorizontalBarChart } from '@nao/shared/chart-types';
 import { ChartNoAxesColumn, Rows2, TableIcon, TriangleAlert } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
@@ -126,9 +127,9 @@ function LiveChart({ draft, data, hasSeries }: LiveChartProps) {
 	}
 
 	const isKpi = draft.chart_type === 'kpi_card';
-	const hasFixedHeight = !isKpi && draft.height !== undefined;
+	const hasContentHeight = !isKpi && (draft.height !== undefined || isHorizontalBarChart(draft.chart_type));
 	return (
-		<div className={cn('min-h-0 px-4 pb-4', isKpi || hasFixedHeight ? 'shrink-0' : 'h-full flex-1')}>
+		<div className={cn('min-h-0 px-4 pb-4', isKpi || hasContentHeight ? 'shrink-0' : 'h-full flex-1')}>
 			<ChartDisplay
 				data={chartData}
 				chartType={draft.chart_type}

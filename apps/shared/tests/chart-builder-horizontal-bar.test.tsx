@@ -2,6 +2,7 @@ import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
 import { buildChart, type BuildChartProps } from '../src/chart-builder';
+import { resolveHorizontalBarHeightLayout } from '../src/chart-types';
 import { findChartElement, findChartElements, renderChart } from './helpers/chart-elements';
 
 const DENSE_CUSTOMERS = Array.from({ length: 60 }, (_, index) => ({
@@ -331,6 +332,24 @@ describe('buildChart horizontal bars', () => {
 			Array.from({ length: rowCount }, (_, index) => `User ${index + 1}`),
 		);
 		expect(readHorizontalBarValueLabels(html)).toHaveLength(rowCount);
+	});
+
+	it('allocates enough automatic height to label every row', () => {
+		const height =
+			resolveHorizontalBarHeightLayout('horizontal_bar', DENSE_CUSTOMERS.length, undefined, 200)?.contentHeight ??
+			0;
+		const chart = buildHorizontalBarChart({ data: DENSE_CUSTOMERS });
+		const html = renderChart(chart, 760, height);
+
+		expect(height).toBeGreaterThan(400);
+		expect(readHorizontalBarCategoryTicks(html)).toHaveLength(DENSE_CUSTOMERS.length);
+		expect(readHorizontalBarValueLabels(html)).toHaveLength(DENSE_CUSTOMERS.length);
+	});
+
+	it('uses a requested short height as the viewport without compressing rows', () => {
+		const height = resolveHorizontalBarHeightLayout('horizontal_bar', DENSE_CUSTOMERS.length, 200, 200);
+
+		expect(height).toEqual({ contentHeight: 920, viewportHeight: 200 });
 	});
 
 	it('keeps value labels inside a dense horizontal bar chart', () => {

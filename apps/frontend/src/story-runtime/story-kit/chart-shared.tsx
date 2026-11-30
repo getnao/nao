@@ -7,7 +7,12 @@ import {
 	useSeriesVisibility,
 } from '@nao/shared/chart-series';
 import { ChartConfigProvider, ChartLegendContent, ChartTooltipContent } from '@nao/shared/chart-tooltip';
-import { isComboChart, isPercentStackedChartType, isPieChart } from '@nao/shared/chart-types';
+import {
+	isComboChart,
+	isPercentStackedChartType,
+	isPieChart,
+	resolveHorizontalBarHeightLayout,
+} from '@nao/shared/chart-types';
 import { toFiniteNumber } from '@nao/shared/chart-values';
 import { displayChart } from '@nao/shared/tools';
 import { useId } from 'react';
@@ -59,7 +64,6 @@ export function ChartBlock({
 	style,
 	...options
 }: ChartBlockProps) {
-	const height = requestedHeight ?? DEFAULT_CHART_HEIGHT;
 	const source = useBlockData({ queryId, data, sql, databaseId, filters, params });
 	const resolved = source.status === 'ready' ? resolveChart(source.rows, source.columns, options, chartType) : null;
 	const showLegend = resolved ? resolveShowLegend(chartType, resolved, options) : false;
@@ -95,7 +99,7 @@ export function ChartBlock({
 							chartType={chartType}
 							xAxisKey={resolved.xAxisKey}
 							series={toSeriesConfigs(resolved.series, options)}
-							height={height}
+							height={requestedHeight}
 							showLegend={showLegend}
 							showGrid={showGrid}
 							options={options}
@@ -112,7 +116,7 @@ interface ChartBodyProps {
 	chartType: ChartType;
 	xAxisKey: string;
 	series: displayChart.SeriesConfig[];
-	height: number;
+	height?: number;
 	showLegend: boolean;
 	showGrid: boolean;
 	options: ChartOptions;
@@ -132,6 +136,16 @@ function ChartBody({ chartType, xAxisKey, height, showLegend, showGrid, options,
 		useSeriesVisibility(series);
 	const isDualAxis = isComboChart(chartType) && visibleSeries.some((item) => item.y_axis === 'right');
 	const pie = isPieChart(chartType) && series[0] ? piePresentation(rows, xAxisKey, series[0]) : null;
+	const horizontalBarHeight = resolveHorizontalBarHeightLayout(
+		chartType,
+		rows.length,
+		height,
+		displayChart.MIN_CHART_HEIGHT,
+	);
+	const resolvedHeight =
+		horizontalBarHeight?.contentHeight ?? Math.max(displayChart.MIN_CHART_HEIGHT, height ?? DEFAULT_CHART_HEIGHT);
+	const scrollsVertically =
+		horizontalBarHeight !== undefined && horizontalBarHeight.contentHeight > horizontalBarHeight.viewportHeight;
 
 	if (isPieChart(chartType) && !pie) {
 		return <div className='nao-block__state'>No numeric column to chart.</div>;
@@ -192,13 +206,28 @@ function ChartBody({ chartType, xAxisKey, height, showLegend, showGrid, options,
 		].filter(Boolean),
 	});
 
+	const chartElement = (
+		<div className='nao-chart' style={{ height: resolvedHeight }}>
+			<ResponsiveContainer width='100%' height='100%'>
+				{chart}
+			</ResponsiveContainer>
+		</div>
+	);
+
 	return (
 		<ChartConfigProvider config={pie?.config ?? buildSeriesChartConfig(series, labelize)}>
-			<div className='nao-chart' style={{ height: Math.max(displayChart.MIN_CHART_HEIGHT, height) }}>
-				<ResponsiveContainer width='100%' height='100%'>
-					{chart}
-				</ResponsiveContainer>
-			</div>
+			{scrollsVertically && horizontalBarHeight ? (
+				<div
+					style={{ height: horizontalBarHeight.viewportHeight, overflowY: 'auto' }}
+					role='region'
+					aria-label='Scrollable chart'
+					tabIndex={0}
+				>
+					{chartElement}
+				</div>
+			) : (
+				chartElement
+			)}
 		</ChartConfigProvider>
 	);
 }

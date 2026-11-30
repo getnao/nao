@@ -1,4 +1,4 @@
-import { isBuiltinChartType } from '@nao/shared/chart-types';
+import { isBuiltinChartType, isHorizontalBarChart } from '@nao/shared/chart-types';
 import { memo, useMemo } from 'react';
 
 import { McpAppHeader } from './mcp-app-header';
@@ -63,7 +63,11 @@ export const ChartAppView = memo(function ChartAppView({ config, data, theme, na
 		body = (
 			<div
 				className={`min-h-[14rem] w-full ${
-					config.chartType !== 'kpi_card' && config.height === undefined ? 'aspect-3/2' : ''
+					config.chartType !== 'kpi_card' &&
+					config.height === undefined &&
+					!isHorizontalBarChart(config.chartType)
+						? 'aspect-3/2'
+						: ''
 				}`}
 			>
 				<ChartDisplay
