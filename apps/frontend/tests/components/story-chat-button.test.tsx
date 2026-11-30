@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({
 	startChatWithStories: vi.fn(),
 	resolvedStory: {
 		storyId: 'story-1',
-		chatId: 'origin-chat',
+		chatId: 'other-chat',
 		slug: 'revenue',
 		projectId: 'project-1',
 	},
@@ -28,7 +28,6 @@ vi.mock('@/main', () => ({
 			resolve: { queryOptions: () => ({ queryKey: 'resolve' }) },
 			listQuickQuestions: { queryOptions: () => ({ queryKey: 'quick' }) },
 			listMentioningChats: { queryOptions: () => ({ queryKey: 'mentioning' }) },
-			getOrigin: { queryOptions: () => ({ queryKey: 'origin' }) },
 		},
 	},
 }));
@@ -47,7 +46,6 @@ const QUERY_RESULTS: Record<string, unknown> = {
 		isPending: false,
 		isError: false,
 	},
-	origin: { data: { via: 'chat', chatId: 'origin-chat', title: 'Revenue analysis', updatedAt: NOW } },
 	mentioning: {
 		data: { chats: [{ chatId: 'other-chat', title: 'Churn deep dive', updatedAt: NOW }] },
 		isPending: false,
@@ -94,50 +92,17 @@ describe('StoryChatButton chats', () => {
 
 	afterEach(cleanup);
 
-	it('lists the original chat apart from the quick questions and the mentions', async () => {
+	it('lists the quick questions and the mentions, without the original chat', async () => {
 		render(<StoryChatButton storyId='story-1' isOwner canChat />);
 
 		openMenu();
 
-		expect(await screen.findByText('Original chat')).toBeTruthy();
-		expect(screen.getByText('Quick questions')).toBeTruthy();
+		expect(await screen.findByText('Quick questions')).toBeTruthy();
 		expect(screen.getByText('Mentions')).toBeTruthy();
-		expect(screen.getAllByRole('menuitem', { name: /^Revenue analysis/ })).toHaveLength(1);
+		expect(screen.queryByText('Original chat')).toBeNull();
 	});
 
-	it('opens the original chat with the story beside it', async () => {
-		render(<StoryChatButton storyId='story-1' isOwner canChat />);
-
-		openMenu();
-		fireEvent.click(await screen.findByRole('menuitem', { name: /^Revenue analysis/ }));
-
-		await vi.waitFor(() =>
-			expect(mocks.navigate).toHaveBeenCalledWith({
-				to: '/$chatId',
-				params: { chatId: 'origin-chat' },
-				state: { openStorySlug: 'revenue' },
-			}),
-		);
-	});
-
-	it.each([
-		[{ via: 'deleted_chat' }, 'This chat was deleted'],
-		[{ via: 'member_chat', ownerName: 'Alice' }, "Alice's chat"],
-	])('says why the original chat cannot be opened when it is %o', async (origin, reason) => {
-		const originResult = QUERY_RESULTS.origin as { data: unknown };
-		const availableChat = originResult.data;
-		originResult.data = origin;
-		render(<StoryChatButton storyId='story-1' isOwner canChat />);
-
-		openMenu();
-
-		const item = await screen.findByRole('menuitem', { name: reason });
-		expect(item.getAttribute('aria-disabled')).toBe('true');
-		expect(screen.getByText('Original chat')).toBeTruthy();
-		originResult.data = availableChat;
-	});
-
-	it('opens a quick question in the ask bar and a mention on its page', async () => {
+	it('opens a quick question in the ask bar and the chat holding the story with the story beside it', async () => {
 		render(<StoryChatButton storyId='story-1' isOwner canChat />);
 
 		openMenu();
@@ -147,7 +112,11 @@ describe('StoryChatButton chats', () => {
 		openMenu();
 		fireEvent.click(await screen.findByRole('menuitem', { name: /^Churn deep dive/ }));
 		await vi.waitFor(() =>
-			expect(mocks.navigate).toHaveBeenCalledWith({ to: '/$chatId', params: { chatId: 'other-chat' } }),
+			expect(mocks.navigate).toHaveBeenCalledWith({
+				to: '/$chatId',
+				params: { chatId: 'other-chat' },
+				state: { openStorySlug: 'revenue' },
+			}),
 		);
 	});
 });
