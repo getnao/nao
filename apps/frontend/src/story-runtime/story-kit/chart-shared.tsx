@@ -9,6 +9,7 @@ import {
 import { ChartConfigProvider, ChartLegendContent, ChartTooltipContent } from '@nao/shared/chart-tooltip';
 import { isComboChart, isPercentStackedChartType, isPieChart } from '@nao/shared/chart-types';
 import { toFiniteNumber } from '@nao/shared/chart-values';
+import { displayChart } from '@nao/shared/tools';
 import { useId } from 'react';
 import { Legend, ResponsiveContainer, Tooltip } from 'recharts';
 
@@ -21,14 +22,12 @@ import { useBlockData } from './use-block-data';
 import type { BlockDataSource, Row } from './use-block-data';
 import type { ChartOptions } from './block-config';
 import type { BlockProps } from './block';
-import type { displayChart } from '@nao/shared/tools';
 import type { ChartType } from '@nao/shared/chart-types';
 import type { StoryBlockEditRequest } from '@nao/shared/story-app';
 
 export { seriesColor };
 
 export interface ChartProps extends BlockProps, BlockDataSource, ChartOptions {
-	height?: number;
 	showGrid?: boolean;
 }
 
@@ -52,7 +51,7 @@ export function ChartBlock({
 	databaseId,
 	filters,
 	params,
-	height = DEFAULT_CHART_HEIGHT,
+	height: requestedHeight,
 	showGrid = true,
 	title,
 	description,
@@ -60,6 +59,7 @@ export function ChartBlock({
 	style,
 	...options
 }: ChartBlockProps) {
+	const height = requestedHeight ?? DEFAULT_CHART_HEIGHT;
 	const source = useBlockData({ queryId, data, sql, databaseId, filters, params });
 	const resolved = source.status === 'ready' ? resolveChart(source.rows, source.columns, options, chartType) : null;
 	const showLegend = resolved ? resolveShowLegend(chartType, resolved, options) : false;
@@ -67,7 +67,11 @@ export function ChartBlock({
 		resolved && source.status === 'ready'
 			? {
 					block: blockRef,
-					config: chartBlockConfig(chartType, queryId, title, resolved, { ...options, showLegend }),
+					config: chartBlockConfig(chartType, queryId, title, resolved, {
+						...options,
+						height: requestedHeight,
+						showLegend,
+					}),
 					columns: source.columns,
 					rows: source.rows,
 				}
@@ -190,7 +194,7 @@ function ChartBody({ chartType, xAxisKey, height, showLegend, showGrid, options,
 
 	return (
 		<ChartConfigProvider config={pie?.config ?? buildSeriesChartConfig(series, labelize)}>
-			<div className='nao-chart' style={{ height }}>
+			<div className='nao-chart' style={{ height: Math.max(displayChart.MIN_CHART_HEIGHT, height) }}>
 				<ResponsiveContainer width='100%' height='100%'>
 					{chart}
 				</ResponsiveContainer>

@@ -14,6 +14,8 @@ const ChartTypeSchema = z.union([ChartTypeEnum, CustomChartTypeSchema]);
 
 export const XAxisTypeEnum = z.enum(['date', 'number', 'category']);
 
+export const MIN_CHART_HEIGHT = 200;
+
 export const ValueFormatSchema = z.object({
 	d3_format: z
 		.string()
@@ -192,6 +194,14 @@ export const ChartInputObjectSchema = z.object({
 			'With breakdown_key: keep this many values and sum the rest into "Other" (the largest in the latest period on a date axis, the largest totals otherwise). Set it when the column can hold more than ~8 values.',
 		)
 		.optional(),
+	height: z
+		.number()
+		.int()
+		.min(MIN_CHART_HEIGHT)
+		.describe(
+			`Chart height in CSS pixels. Set only when the user explicitly asks for a custom height; must be at least ${MIN_CHART_HEIGHT}px.`,
+		)
+		.optional(),
 	title: z
 		.string()
 		.describe(
@@ -278,6 +288,7 @@ const BaseInputSchema = z.object({
 		.optional(),
 	breakdown_key: ChartInputObjectSchema.shape.breakdown_key,
 	breakdown_limit: ChartInputObjectSchema.shape.breakdown_limit,
+	height: ChartInputObjectSchema.shape.height,
 	title: z.string().describe('A concise, descriptive title for the visualization. Required for charts.').optional(),
 	conditional_formats: ColumnConditionalFormatsSchema.describe(
 		'Conditional formatting rules for table columns. Only used when chart_type is "table".',

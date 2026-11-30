@@ -38,3 +38,13 @@ describe('display chart custom types', () => {
 		expect(resolveShowDataLabels('bar', true)).toBe(true);
 	});
 });
+
+describe('display chart height', () => {
+	it('preserves an explicitly requested chart height', () => {
+		expect(displayChart.InputSchema.parse({ ...chartInput, height: 500 })).toMatchObject({ height: 500 });
+	});
+
+	it.each([199, 200.5])('rejects an invalid chart height of %s', (height) => {
+		expect(displayChart.InputSchema.safeParse({ ...chartInput, height }).success).toBe(false);
+	});
+});

@@ -849,6 +849,31 @@ function ChartConfigEditForm({
 
 			<div className='grid gap-2'>
 				<span className='text-sm font-semibold text-foreground'>Options</span>
+				{draft.chart_type !== 'kpi_card' && (
+					<div className='grid gap-1'>
+						<label htmlFor='chart-height' className='text-sm text-foreground'>
+							Height (px)
+						</label>
+						<Input
+							id='chart-height'
+							type='number'
+							min={displayChart.MIN_CHART_HEIGHT}
+							step={1}
+							className='h-8 bg-panel'
+							placeholder='Default'
+							value={draft.height ?? ''}
+							onChange={(event) =>
+								setDraft((previous) => ({
+									...previous,
+									height: event.target.value === '' ? undefined : Number(event.target.value),
+								}))
+							}
+						/>
+						<span className='text-xs text-muted-foreground'>
+							Minimum {displayChart.MIN_CHART_HEIGHT}px. Leave blank to use the default size.
+						</span>
+					</div>
+				)}
 				{canShowComparisonPill && (
 					<div className='grid gap-2'>
 						<span className='text-sm font-semibold text-foreground'>Comparison pill</span>

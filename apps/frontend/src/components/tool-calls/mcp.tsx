@@ -80,7 +80,9 @@ const McpChartOutput = ({ chartBlock }: { chartBlock: string }) => {
 			{chart.chartType !== 'kpi_card' && chart.title && (
 				<span className='text-sm font-medium text-foreground'>{chart.title}</span>
 			)}
-			<div className={`w-full ${chart.chartType !== 'kpi_card' ? 'aspect-3/2' : ''}`}>
+			<div
+				className={`w-full ${chart.chartType !== 'kpi_card' && chart.height === undefined ? 'aspect-3/2' : ''}`}
+			>
 				<ChartDisplay
 					data={data}
 					chartType={chart.chartType as ChartType}
@@ -98,6 +100,7 @@ const McpChartOutput = ({ chartBlock }: { chartBlock: string }) => {
 					showLegend={chart.showLegend}
 					breakdownKey={chart.breakdownKey}
 					breakdownLimit={chart.breakdownLimit}
+					height={chart.height}
 				/>
 			</div>
 		</div>

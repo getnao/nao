@@ -148,6 +148,7 @@ function LiveChart({ draft, data, hasSeries }: LiveChartProps) {
 				hideTotal={draft.hide_total}
 				breakdownKey={draft.breakdown_key}
 				breakdownLimit={draft.breakdown_limit}
+				height={draft.height}
 				normalSize
 			/>
 		</div>
