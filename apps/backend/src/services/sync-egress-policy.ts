@@ -49,7 +49,6 @@ const DATABASE_HOST_FIELDS: Record<string, string> = {
 	fabric: 'host',
 	mssql: 'host',
 	mysql: 'host',
-	oracle: 'host',
 	postgres: 'host',
 	redshift: 'host',
 	starrocks: 'host',
@@ -208,6 +207,9 @@ function addSpecialDatabaseHosts(
 		case 'motherduck':
 			addMotherDuckHosts(hosts);
 			return;
+		case 'oracle':
+			addOracleHosts(hosts, privateWarehouseHosts, database, envVars);
+			return;
 		case 'snowflake':
 			addSnowflakeHosts(hosts, privateWarehouseHosts, database.account_id, envVars);
 			return;
@@ -265,6 +267,45 @@ function addSnowflakeHosts(
 	const suffix = account.endsWith('.cn') ? 'snowflakecomputing.cn' : 'snowflakecomputing.com';
 	addWarehouseHost(hosts, privateWarehouseHosts, `${account}.${suffix}`);
 	hosts.add(`ocsp.${suffix}`);
+}
+
+function addOracleHosts(
+	hosts: Set<string>,
+	privateWarehouseHosts: Set<string>,
+	database: ConfigRecord,
+	envVars: Record<string, string>,
+): void {
+	const dsn = resolvedString(database.dsn, envVars, 'oracle.dsn');
+	if (!dsn) {
+		addConfiguredWarehouseHost(hosts, privateWarehouseHosts, database.host, envVars, 'oracle.host');
+		return;
+	}
+	for (const host of oracleDsnHosts(dsn)) {
+		addWarehouseHost(hosts, privateWarehouseHosts, host);
+	}
+}
+
+/** A TNS alias names no host here: its addresses live in tnsnames.ora, so it is refused. */
+function oracleDsnHosts(dsn: string): string[] {
+	const dsnHosts = dsn.startsWith('(') ? connectDescriptorHosts(dsn) : easyConnectHosts(dsn);
+	if (dsnHosts.length === 0) {
+		throw new Error(
+			'Cannot determine sync network access from oracle.dsn. Use host and service_name, an Easy Connect string or a connect descriptor instead of a TNS alias.',
+		);
+	}
+	return dsnHosts;
+}
+
+function connectDescriptorHosts(descriptor: string): string[] {
+	return [...descriptor.matchAll(/\(\s*HOST\s*=\s*([^()\s]+)\s*\)/gi)].map((match) => match[1]);
+}
+
+function easyConnectHosts(easyConnect: string): string[] {
+	const hostList = easyConnect.match(/^(?:[a-z]+:\/\/|\/\/)?([^/?]+)\//i)?.[1];
+	if (!hostList) {
+		return [];
+	}
+	return hostList.split(',').map((address) => address.trim().replace(/:\d+$/, ''));
 }
 
 function addRepositoryHosts(hosts: Set<string>, repos: unknown, envVars: Record<string, string>): void {

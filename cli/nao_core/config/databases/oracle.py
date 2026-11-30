@@ -31,7 +31,7 @@ class OracleDatabaseContext(DatabaseContext):
         return rows
 
     def _quote(self, name: str) -> str:
-        return '"' + name.replace('"', '""') + '"'
+        return _quote_identifier(name)
 
     def _cast_float(self, expr: str) -> str:
         return f"CAST({expr} AS BINARY_DOUBLE)"
@@ -153,26 +153,23 @@ class OracleConfig(DatabaseConfig):
         )
 
     def connect(self) -> BaseBackend:
-        from nao_core.deps import require_database_backend
-
-        require_database_backend("oracle")
-        import ibis
-
-        if self.dsn:
-            return ibis.oracle.connect(user=self.user, password=self.password, dsn=self.dsn)
-        return ibis.oracle.connect(
-            user=self.user, password=self.password, host=self.host, port=self.port, service_name=self.service_name
-        )
+        conn = self._open_connection()
+        if self.schema_name:
+            self._use_schema(conn, self.schema_name)
+        return conn
 
     def get_database_name(self) -> str:
         return self.name
+
+    def get_default_schema(self) -> str:
+        return self.schema_name or self.user.upper()
 
     def get_schemas(self, conn: BaseBackend) -> list[str]:
         if self.all_schemas:
             sql = "SELECT owner FROM all_tables UNION SELECT owner FROM all_views ORDER BY owner"
             with closing(conn.raw_sql(sql)) as cursor:  # type: ignore[union-attr]
                 return [row[0] for row in cursor.fetchall()]
-        return [self.schema_name or self.user.upper()]
+        return [self.get_default_schema()]
 
     def create_context(self, conn: BaseBackend, schema: str, table_name: str) -> OracleDatabaseContext:
         if self.all_schemas:
@@ -192,3 +189,26 @@ class OracleConfig(DatabaseConfig):
             return True, f"Connected successfully ({len(tables)} tables found)"
         except Exception:
             return False, "Oracle connection or schema check failed."
+
+    def _open_connection(self) -> BaseBackend:
+        from nao_core.deps import require_database_backend
+
+        require_database_backend("oracle")
+        import ibis
+
+        if self.dsn:
+            return ibis.oracle.connect(user=self.user, password=self.password, dsn=self.dsn)
+        return ibis.oracle.connect(
+            user=self.user, password=self.password, host=self.host, port=self.port, service_name=self.service_name
+        )
+
+    def _use_schema(self, conn: BaseBackend, schema: str) -> None:
+        try:
+            conn.raw_sql(f"ALTER SESSION SET CURRENT_SCHEMA = {_quote_identifier(schema)}").close()  # type: ignore[union-attr]
+        except Exception:
+            conn.disconnect()
+            raise
+
+
+def _quote_identifier(name: str) -> str:
+    return '"' + name.replace('"', '""') + '"'

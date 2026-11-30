@@ -34,11 +34,13 @@ class FakeDatabaseConfig:
         schemas: dict[str, list[str]] | None = None,
         database_name: str = "local",
         database_type: str = "duckdb",
+        default_schema: str | None = None,
     ):
         self.type = database_type
         self.allow_listed_only = allow_listed_only
         self.schemas = schemas or {"main": ["orders", "users"]}
         self.database_name = database_name
+        self.default_schema = default_schema
         self.connection = FakeConnection(self.schemas)
         self.connect_count = 0
 
@@ -51,6 +53,9 @@ class FakeDatabaseConfig:
 
     def get_catalog_names(self) -> list[str]:
         return [self.get_database_name()]
+
+    def get_default_schema(self) -> str | None:
+        return self.default_schema
 
     def get_schemas(self, conn: FakeConnection) -> list[str]:
         return list(conn.schemas)
@@ -600,3 +605,13 @@ def test_oracle_resolves_unquoted_names_to_upper_case(tmp_path: Path):
     assert_allowed("SELECT id FROM app.orders FETCH FIRST 5 ROWS ONLY", config, tmp_path, allowed)
     assert_blocked('SELECT id FROM app."Orders"', config, tmp_path, allowed)
     assert_blocked("SELECT id FROM app.orders@remote", config, tmp_path, allowed)
+
+
+def test_unqualified_table_resolves_only_in_the_session_default_schema(tmp_path: Path):
+    config = FakeDatabaseConfig(
+        False, {"APP": ["CUSTOMERS"], "OTHER": ["ORDERS"]}, database_type="oracle", default_schema="APP"
+    )
+    allowed = {("OTHER", "ORDERS")}
+
+    assert_allowed("SELECT id FROM other.orders", config, tmp_path, allowed)
+    assert_blocked("SELECT id FROM orders", config, tmp_path, allowed, match="not found")

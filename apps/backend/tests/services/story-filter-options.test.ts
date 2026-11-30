@@ -342,6 +342,39 @@ describe('getStoryFilterOptions', () => {
 		}
 	});
 
+	it('uses Oracle syntax on every page of a query-backed search', async () => {
+		const code = '<filter id="customer" type="select" options_query_id="query_customer_options" />';
+		mocks.getLatestVersionByChatAndSlug.mockResolvedValue({ code });
+		mocks.getSqlQueriesFromCode.mockResolvedValue({
+			query_customer_options: {
+				sqlQuery: 'SELECT customer AS value FROM customers',
+				dialect: 'oracle',
+				adminMode: false,
+			},
+		});
+		mocks.executeStoryQueries
+			.mockResolvedValueOnce({
+				query_customer_options: {
+					columns: ['VALUE'],
+					data: Array.from({ length: 101 }, (_, index) => ({ VALUE: `broad-match-${index}` })),
+				},
+			})
+			.mockResolvedValueOnce({ query_customer_options: { columns: ['VALUE'], data: [{ VALUE: 'Alice' }] } });
+
+		await expect(getStoryFilterOptions('chat-1', 'story', 'customer', { search: 'ali' })).resolves.toEqual({
+			options: ['Alice'],
+			isComplete: true,
+		});
+
+		const from =
+			"FROM (SELECT customer AS value FROM customers) nao_filter_options WHERE value IS NOT NULL AND LOWER(CAST(value AS VARCHAR2(4000))) LIKE '%ali%' ORDER BY value";
+		const sqlQueries = mocks.executeStoryQueries.mock.calls.map((call) => call[1].query_customer_options.sqlQuery);
+		expect(sqlQueries).toEqual([
+			`SELECT DISTINCT value ${from} FETCH NEXT 101 ROWS ONLY`,
+			`SELECT DISTINCT value ${from} OFFSET 101 ROWS FETCH NEXT 101 ROWS ONLY`,
+		]);
+	});
+
 	it('stops paging a query-backed search whose pattern keeps matching rows the text does not', async () => {
 		const code = '<filter id="customer" type="select" options_query_id="query_customer_options" />';
 		mocks.getLatestVersionByChatAndSlug.mockResolvedValue({ code });

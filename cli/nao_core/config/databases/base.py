@@ -331,6 +331,10 @@ class DatabaseConfig(BaseModel, ABC):
     def get_catalog_names(self) -> list[str]:
         return [self.get_database_name()]
 
+    def get_default_schema(self) -> str | None:
+        """Schema the session resolves unqualified table names in, when the connector controls it."""
+        return None
+
     def get_schemas(self, conn: BaseBackend) -> list[str]:
         """Return the list of schemas to sync. Override in subclasses for custom behavior."""
         # Prefer schemas (dataset-like) when available.

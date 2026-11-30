@@ -114,6 +114,49 @@ def test_connect_forwards_only_selected_connection_mode(monkeypatch: pytest.Monk
     assert calls == [expected]
 
 
+class SessionConnection:
+    def __init__(self, fail: bool = False):
+        self.fail = fail
+        self.executed: list[str] = []
+        self.disconnected = False
+
+    def raw_sql(self, sql: str) -> Any:
+        self.executed.append(sql)
+        if self.fail:
+            raise RuntimeError("ORA-01435: user does not exist")
+        return SimpleNamespace(close=lambda: None)
+
+    def disconnect(self) -> None:
+        self.disconnected = True
+
+
+@pytest.mark.parametrize(
+    ("fields", "default_schema", "session_sql"),
+    [
+        ({}, "APP", []),
+        ({"schema_name": "OTHER"}, "OTHER", ['ALTER SESSION SET CURRENT_SCHEMA = "OTHER"']),
+        ({"all_schemas": True}, "APP", []),
+    ],
+)
+def test_session_resolves_unqualified_names_in_the_default_schema(
+    monkeypatch: pytest.MonkeyPatch, fields: dict[str, Any], default_schema: str, session_sql: list[str]
+):
+    conn = SessionConnection()
+    monkeypatch.setattr(OracleConfig, "_open_connection", lambda _: conn)
+    db = config(**fields)
+    db.connect()
+    assert conn.executed == session_sql
+    assert db.get_default_schema() == default_schema
+
+
+def test_connect_closes_the_connection_when_the_schema_cannot_be_used(monkeypatch: pytest.MonkeyPatch):
+    conn = SessionConnection(fail=True)
+    monkeypatch.setattr(OracleConfig, "_open_connection", lambda _: conn)
+    with pytest.raises(RuntimeError, match="ORA-01435"):
+        config(schema_name="MISSING").connect()
+    assert conn.disconnected
+
+
 def test_context_uses_schema_and_filters_columns_and_preview():
     db = config(schema_name="APP", exclude_columns=["APP.ORDERS.SECRET"])
     conn = FakeConnection()

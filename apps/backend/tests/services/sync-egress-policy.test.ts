@@ -250,6 +250,42 @@ databases:
 		);
 	});
 
+	it.each([
+		['oracle.example.com/reporting', ['oracle.example.com']],
+		['tcps://oracle.example.com:2484/reporting?ssl_server_dn_match=true', ['oracle.example.com']],
+		['//db1.example.com,db2.example.com:1521/reporting', ['db1.example.com', 'db2.example.com']],
+		[
+			'(DESCRIPTION=(ADDRESS_LIST=(ADDRESS=(PROTOCOL=TCP)(HOST=db1.example.com)(PORT=1521))(ADDRESS=(PROTOCOL=TCP)(HOST=db2.example.com)(PORT=1521)))(CONNECT_DATA=(SERVICE_NAME=reporting)))',
+			['db1.example.com', 'db2.example.com'],
+		],
+	])('allows the hosts of the Oracle DSN %s', async (dsn, expectedHosts) => {
+		writeConfig(`
+project_name: sales
+databases:
+  - name: warehouse
+    type: oracle
+    dsn: "${dsn}"
+`);
+
+		const policy = await resolveSyncOutboundPolicy(project, {}, { resolveAddresses: publicDns });
+
+		expect(policy.hostMappings.map(({ hostname }) => hostname).sort()).toEqual(expectedHosts);
+	});
+
+	it('fails closed for an Oracle TNS alias', async () => {
+		writeConfig(`
+project_name: sales
+databases:
+  - name: warehouse
+    type: oracle
+    dsn: reporting_alias
+`);
+
+		await expect(resolveSyncOutboundPolicy(project, {}, { resolveAddresses: publicDns })).rejects.toThrow(
+			'instead of a TNS alias',
+		);
+	});
+
 	it('fails closed for database types without an egress policy', async () => {
 		writeConfig(`
 project_name: sales
