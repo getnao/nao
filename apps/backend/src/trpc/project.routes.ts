@@ -15,6 +15,7 @@ import {
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod/v4';
 
+import { listDatabricksChatEndpoints } from '../agents/databricks';
 import { getProviderAuth, isManagedProvider, KNOWN_MODELS } from '../agents/providers';
 import { getDatabaseObjects } from '../agents/user-rules';
 import { env, isCloud } from '../env';
@@ -84,6 +85,7 @@ import {
 	llmProviderSchema,
 	llmSelectedModelSchema,
 	modelSettingsMapSchema,
+	type ProviderSettings,
 } from '../types/llm';
 import { getChatContextUsage } from '../utils/chat-context-usage';
 import { isValidIsoDateString } from '../utils/date';
@@ -96,6 +98,8 @@ import {
 	getProjectConfigLlm,
 	getProjectModelNameResolver,
 	hasEnvApiKey,
+	projectEndpointSettings,
+	resolveProviderSettings,
 } from '../utils/llm';
 import {
 	extractConfiguredSemanticLayer,
@@ -115,6 +119,7 @@ import {
 	projectProtectedProcedure,
 	protectedProcedure,
 	publicProcedure,
+	rateLimitedBy,
 } from './trpc';
 
 const isoDateString = z.string().refine(isValidIsoDateString, {
@@ -197,6 +202,35 @@ async function assertPublicBaseUrl(baseUrl: string): Promise<void> {
 	}
 }
 
+async function resolveDatabricksListingSettings(
+	projectId: string,
+	input: { configId?: string; baseUrl?: string; apiKey?: string; credentials?: Record<string, string> },
+): Promise<ProviderSettings> {
+	const saved = await resolveProviderSettings(projectId, 'databricks', input.configId);
+	const baseUrl = input.baseUrl || saved?.baseURL;
+	if (!baseUrl) {
+		throw new TRPCError({ code: 'BAD_REQUEST', message: 'Enter the workspace URL first.' });
+	}
+	if (isCloud && input.baseUrl) {
+		await assertPublicBaseUrl(input.baseUrl);
+	}
+	const isSavedWorkspace = saved?.baseURL === baseUrl;
+	if (input.apiKey || input.credentials?.clientSecret) {
+		return {
+			apiKey: input.apiKey ?? '',
+			credentials: { ...(isSavedWorkspace && saved.credentials), ...input.credentials },
+			...projectEndpointSettings(baseUrl),
+		};
+	}
+	if (!isSavedWorkspace) {
+		throw new TRPCError({
+			code: 'BAD_REQUEST',
+			message: 'Enter a personal access token or service principal credentials for this workspace.',
+		});
+	}
+	return saved;
+}
+
 async function resolveDiscordFallbackUser(projectId: string, email: string) {
 	const user = await userQueries.getUser({ email });
 	if (!user) {
@@ -239,6 +273,12 @@ async function getRoleInProjectOrThrow(projectId: string, userId: string) {
 
 const boundaryUploadSchema = z.object({ fileName: z.string().trim().min(1).max(255), geojson: z.unknown() });
 
+const limitOutboundFetchesByUser = rateLimitedBy('outbound-fetch', (ctx: { user: { id: string } }) => ctx.user.id);
+const limitLlmConfigWritesByProject = rateLimitedBy(
+	'llm-config-write',
+	(ctx: { project: { id: string } }) => ctx.project.id,
+);
+
 const BOUNDARY_SOURCE_MESSAGE = 'Provide either a GeoJSON URL or an uploaded GeoJSON file.';
 
 type BoundarySource = Pick<CustomBoundarySet, 'url' | 'file' | 'featureCount'>;
@@ -269,6 +309,7 @@ async function validateBoundarySource(url: string): Promise<number> {
 		throw new TRPCError({
 			code: 'BAD_REQUEST',
 			message: `Could not load boundaries from URL: ${error instanceof Error ? error.message : String(error)}`,
+			cause: error,
 		});
 	}
 }
@@ -471,6 +512,7 @@ export const projectRoutes = {
 		}),
 
 	upsertLlmConfig: adminProtectedProcedure
+		.use(limitLlmConfigWritesByProject)
 		.input(
 			z.object({
 				configId: z.string().optional(),
@@ -591,7 +633,28 @@ export const projectRoutes = {
 			};
 		}),
 
+	listDatabricksServingEndpoints: adminProtectedProcedure
+		.use(limitOutboundFetchesByUser)
+		.input(
+			z.object({
+				configId: z.string().optional(),
+				baseUrl: z.string().optional(),
+				apiKey: z.string().optional(),
+				credentials: z.record(z.string(), z.string()).optional(),
+			}),
+		)
+		.output(z.array(z.string()))
+		.mutation(async ({ ctx, input }) => {
+			const settings = await resolveDatabricksListingSettings(ctx.project.id, input);
+			try {
+				return await listDatabricksChatEndpoints(settings);
+			} catch (error) {
+				throw new TRPCError({ code: 'BAD_REQUEST', message: (error as Error).message });
+			}
+		}),
+
 	deleteLlmConfig: adminProtectedProcedure
+		.use(limitLlmConfigWritesByProject)
 		.input(z.union([z.object({ configId: z.string().min(1) }), z.object({ provider: llmProviderSchema })]))
 		.output(z.object({ success: z.boolean() }))
 		.mutation(async ({ ctx, input }) => {
@@ -1342,6 +1405,7 @@ export const projectRoutes = {
 					})
 					.optional(),
 				mapEnabled: z.boolean().optional(),
+				requireConversationFeedback: z.boolean().optional(),
 				transcribe: z
 					.object({
 						enabled: z.boolean().optional(),
@@ -1389,6 +1453,7 @@ export const projectRoutes = {
 			const merged: AgentSettings = {
 				memoryEnabled: input.memoryEnabled ?? existing.memoryEnabled,
 				mapEnabled: input.mapEnabled ?? existing.mapEnabled,
+				requireConversationFeedback: input.requireConversationFeedback ?? existing.requireConversationFeedback,
 				experimental: { ...existing.experimental, ...input.experimental },
 				transcribe: { ...existing.transcribe, ...input.transcribe },
 				sql: { ...existing.sql, ...input.sql },
@@ -1407,6 +1472,7 @@ export const projectRoutes = {
 				codemode_enabled: merged.experimental?.codemode,
 				map_enabled: merged.mapEnabled,
 				memory_enabled: merged.memoryEnabled,
+				require_conversation_feedback: merged.requireConversationFeedback,
 				web_search_enabled: merged.webSearch?.enabled,
 				web_search_mode: merged.webSearch?.mode,
 				semantic_layer_mode: merged.semanticLayer?.mode,
@@ -1690,6 +1756,7 @@ export const projectRoutes = {
 	}),
 
 	validateMapBoundaryUrl: adminProtectedProcedure
+		.use(limitOutboundFetchesByUser)
 		.input(z.object({ url: z.url() }))
 		.mutation(async ({ ctx: _ctx, input }) => {
 			const text = await safeFetch(input.url);
@@ -1698,6 +1765,7 @@ export const projectRoutes = {
 		}),
 
 	addMapBoundary: adminProtectedProcedure
+		.use(limitOutboundFetchesByUser)
 		.input(
 			z
 				.object({
@@ -1733,6 +1801,7 @@ export const projectRoutes = {
 		}),
 
 	updateMapBoundary: adminProtectedProcedure
+		.use(limitOutboundFetchesByUser)
 		.input(
 			z.object({
 				key: z.string().trim().min(1),

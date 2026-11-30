@@ -53,6 +53,7 @@ export interface WarehouseProviderDefinition {
 	defaultPort: number;
 	defaultHttpScheme?: 'http' | 'https';
 	schemaHint?: string;
+	identifierField?: string;
 	fields: readonly WarehouseCredentialFieldDefinition[];
 }
 
@@ -60,6 +61,7 @@ export const WAREHOUSE_PROVIDER_CATALOG = {
 	athena: {
 		label: 'Amazon Athena',
 		defaultPort: 443,
+		identifierField: 'schema_name',
 		fields: [
 			{
 				yamlKey: 'schema_name',
@@ -128,6 +130,7 @@ export const WAREHOUSE_PROVIDER_CATALOG = {
 	bigquery: {
 		label: 'BigQuery',
 		defaultPort: 443,
+		identifierField: 'project_id',
 		fields: [
 			{
 				yamlKey: 'project_id',
@@ -200,6 +203,7 @@ export const WAREHOUSE_PROVIDER_CATALOG = {
 	databricks: {
 		label: 'Databricks',
 		defaultPort: 443,
+		identifierField: 'catalog',
 		fields: [
 			requiredTextField('server_hostname', 'serverHostname', 'Server Hostname'),
 			requiredTextField('http_path', 'httpPath', 'HTTP Path'),
@@ -348,6 +352,7 @@ export const WAREHOUSE_PROVIDER_CATALOG = {
 		label: 'Trino',
 		defaultPort: 8080,
 		defaultHttpScheme: 'http',
+		identifierField: 'catalog',
 		fields: [
 			requiredTextField('catalog', 'catalog', 'Catalog'),
 			requiredTextField('host', 'host', 'Host'),
@@ -375,6 +380,11 @@ export const WAREHOUSE_PROVIDERS = Object.keys(WAREHOUSE_PROVIDER_CATALOG) as [
 	WarehouseProvider,
 	...WarehouseProvider[],
 ];
+
+export function getWarehouseIdentifierField(provider: WarehouseProvider): string {
+	const definition: WarehouseProviderDefinition = WAREHOUSE_PROVIDER_CATALOG[provider];
+	return definition.identifierField ?? 'database';
+}
 
 export const WAREHOUSE_PROVIDER_LABELS = Object.fromEntries(
 	WAREHOUSE_PROVIDERS.map((provider) => [provider, WAREHOUSE_PROVIDER_CATALOG[provider].label]),

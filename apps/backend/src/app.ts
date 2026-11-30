@@ -44,6 +44,7 @@ import {
 } from './handlers/managed-credit-lifecycle.handler';
 import { MCP_QUERY_DATA_CLEANUP_JOB_NAME, mcpQueryDataCleanupHandler } from './handlers/mcp-query-data-cleanup.handler';
 import { STORY_BLOB_CLEANUP_JOB_NAME, storyBlobCleanupHandler } from './handlers/story-blob-cleanup.handler';
+import { STORY_COST_CHECK_JOB_NAME, storyCostCheckHandler } from './handlers/story-cost-check.handler';
 import {
 	resolveStoryDeliveryProjectId,
 	STORY_DELIVERY_JOB_NAME,
@@ -58,6 +59,7 @@ import { STRIPE_WEBHOOK_PROCESS_JOB_NAME, stripeWebhookProcessHandler } from './
 import { flushTelemetry, requestTracingEnabled } from './instrumentation';
 import { mcpServerRoutes } from './mcp/routes';
 import { registerRequestTracing } from './middleware/request-tracing';
+import { failInterruptedProjectSyncActivities } from './queries/activity.queries';
 import { checkDatabaseConnection } from './queries/health.queries';
 import { ensureOrganizationSetup } from './queries/organization.queries';
 import { agentRoutes } from './routes/agent';
@@ -122,7 +124,9 @@ import {
 } from './utils/error';
 import { closeBrowser } from './utils/headless-browser';
 import { describeError, logger } from './utils/logger';
+import { RateLimitExceededError } from './utils/rate-limiter';
 import { drainInFlightRequests, isDraining, trackInFlightRequests } from './utils/request-drain';
+import { reportSecuritySignalOfError } from './utils/security-signal';
 import { FRONTEND_DEV_ORIGIN, staticRoot } from './utils/static-root';
 
 const isDev = env.MODE !== 'prod';
@@ -170,6 +174,7 @@ app.setErrorHandler((error, request, reply) => {
 		userId: request.actorUserId,
 		context: { method: request.method, url: request.url, statusCode },
 	});
+	reportSecuritySignalOfError(error, { userId: request.actorUserId });
 	if (error instanceof BudgetExceededError) {
 		return reply.status(error.code).send({ error: error.message, code: 'BUDGET_EXCEEDED' });
 	}
@@ -185,6 +190,9 @@ app.setErrorHandler((error, request, reply) => {
 	}
 	if (error instanceof OnboardingChatAllowanceExhaustedError) {
 		return reply.status(error.code).send({ error: error.message, code: 'ONBOARDING_CHAT_ALLOWANCE_EXHAUSTED' });
+	}
+	if (error instanceof RateLimitExceededError) {
+		reply.header('Retry-After', String(error.retryAfterSeconds));
 	}
 	if (error instanceof HandlerError) {
 		return reply.status(error.code).send({ error: error.message });
@@ -243,6 +251,7 @@ app.register(fastifyTRPCPlugin, {
 				userId: req.actorUserId,
 				context: { path, code: error.code },
 			});
+			reportSecuritySignalOfError(error, { userId: req.actorUserId, path });
 		},
 	} satisfies FastifyTRPCPluginOptions<TrpcRouter>['trpcOptions'],
 });
@@ -619,6 +628,13 @@ export const startServer = async (opts: { port: number; host: string }) => {
 		uniqueKey: STORY_BLOB_CLEANUP_JOB_NAME,
 	});
 
+	registerJob(STORY_COST_CHECK_JOB_NAME, storyCostCheckHandler);
+	await ensureRecurring({
+		name: STORY_COST_CHECK_JOB_NAME,
+		cron: '5 * * * *',
+		uniqueKey: STORY_COST_CHECK_JOB_NAME,
+	});
+
 	registerJob(CONTEXT_BRANCH_CLEANUP_JOB_NAME, contextBranchCleanupHandler);
 	await ensureRecurring({
 		name: CONTEXT_BRANCH_CLEANUP_JOB_NAME,
@@ -642,6 +658,9 @@ export const startServer = async (opts: { port: number; host: string }) => {
 
 	startScheduler();
 	await startLicenseHeartbeat();
+	await failInterruptedProjectSyncActivities().catch((error) => {
+		logger.error(`Failed to close interrupted project syncs: ${describeError(error)}`, { source: 'system' });
+	});
 
 	const address = await app.listen({ host: opts.host, port: opts.port });
 	app.log.info(`Server is running on ${address}`);

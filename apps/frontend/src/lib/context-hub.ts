@@ -36,6 +36,12 @@ export interface ContextHubContent {
 	docs: ContextHubDoc[];
 }
 
+interface WarehouseConnectionLabelSource {
+	name: string;
+	provider: string | null;
+	database: string | null;
+}
+
 /** A file as the hub lists it: a doc, or the page of a table. */
 export interface ContextHubItem {
 	path: string;
@@ -86,6 +92,37 @@ export function buildContextHubContent(entries: readonly FileTreeEntry[]): Conte
 			return doc ? [doc] : [];
 		}),
 	};
+}
+
+export function getWarehouseConnectionLabels(
+	connections: readonly WarehouseConnectionLabelSource[],
+	tables: readonly ContextHubTable[],
+): ReadonlyMap<string, string> {
+	const connectionCounts = new Map<string, number>();
+	const databases = new Map<string, Set<string>>();
+	for (const connection of connections) {
+		if (connection.provider) {
+			connectionCounts.set(connection.provider, (connectionCounts.get(connection.provider) ?? 0) + 1);
+		}
+	}
+	for (const table of tables) {
+		if (table.connection && table.database) {
+			const providerDatabases = databases.get(table.connection) ?? new Set<string>();
+			providerDatabases.add(table.database);
+			databases.set(table.connection, providerDatabases);
+		}
+	}
+
+	return new Map(
+		connections.map((connection) => {
+			const syncedDatabases = connection.provider ? databases.get(connection.provider) : undefined;
+			const syncedDatabase =
+				connection.provider && connectionCounts.get(connection.provider) === 1 && syncedDatabases?.size === 1
+					? syncedDatabases.values().next().value
+					: undefined;
+			return [connection.name, connection.database ?? syncedDatabase ?? connection.name];
+		}),
+	);
 }
 
 /** Whether the doc view lists the file, as a doc or as the page of a table. */

@@ -94,7 +94,7 @@ import {
 	transferAllStoriesOfUser,
 	transferStory,
 } from '../services/story-transfer.service';
-import { listStoryVersionChanges } from '../services/story-version-history';
+import { getStoryOriginalChat, listStoryVersionChanges } from '../services/story-version-history';
 import { logAnalyticsEvent } from '../utils/analytics-event';
 import {
 	mapBoundaryKey,
@@ -364,8 +364,10 @@ export const storyRoutes = {
 			await storyQueries.getStoryProjectId(story.id),
 			ctx.user.id,
 		);
-		const chats = await storyReferenceQueries.listMentioningChats(ctx.user.id, projectId, story.id, story.chatId);
-		return { storySlug: story.slug, chats };
+		const originalChat = await getStoryOriginalChat(story, ctx.user.id);
+		const originalChatId = originalChat?.status === 'available' ? originalChat.chatId : null;
+		const chats = await storyReferenceQueries.listMentioningChats(ctx.user.id, projectId, story.id, originalChatId);
+		return { storySlug: story.slug, originalChat, chats };
 	}),
 
 	getIdByChatAndSlug: protectedProcedure
@@ -1292,7 +1294,7 @@ export const storyRoutes = {
 		}),
 
 	listSharedArchived: projectProtectedProcedure.query(async ({ ctx }) => {
-		const stories = await sharedStoryQueries.listProjectArchivedSharedStories(ctx.project.id);
+		const stories = await sharedStoryQueries.listUserSharedStories(ctx.project.id, ctx.user.id, { archived: true });
 		return listSharedStoriesForViewer(stories, ctx.project.id, ctx.user.id);
 	}),
 

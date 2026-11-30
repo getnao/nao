@@ -4,7 +4,6 @@ import {
 	Code,
 	Ellipsis,
 	Eye,
-	Info,
 	Loader2,
 	Mail,
 	Pencil,
@@ -39,6 +38,7 @@ import {
 	StoryFavoritedButton,
 	StoryFeedbackButtons,
 } from '@/components/story-header-actions';
+import { StoryMonitoringMenuItem } from '@/components/story-monitoring-dialog';
 import { StoryFolderPickerDialog, StoryMoveToFolderMenuItem } from '@/components/story-move-to-folder';
 import { describeViewedVersion, StoryVersionNav } from '@/components/story-version-nav';
 import { Button } from '@/components/ui/button';
@@ -203,10 +203,7 @@ export function StoryPageHeader({
 									<StoryMoveToFolderMenuItem onSelect={() => setIsFolderPickerOpen(true)} />
 								)}
 								{onOpenAnalytics && (
-									<DropdownMenuItem onSelect={onOpenAnalytics}>
-										<Info strokeWidth={2.25} />
-										<span>Analytics</span>
-									</DropdownMenuItem>
+									<StoryMonitoringMenuItem storyId={storyId} onSelect={onOpenAnalytics} />
 								)}
 								{liveMenu && <LiveStoryMenuItems live={liveMenu} />}
 								{canDuplicate && storyId && (

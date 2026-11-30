@@ -22,6 +22,7 @@ import { ContextHubViewer } from '@/components/context-hub/context-hub-viewer';
 import { WarehouseConnectionCredentials } from '@/components/context-hub/warehouse-connection-credentials';
 import { OpenEditorChatButton } from '@/components/editor-chat-panel';
 import { NewSkillButton, NewSkillDialog, useNewSkillScope } from '@/components/personal-skills';
+import { CloudSyncPanel } from '@/components/settings/cloud-sync';
 import { ContextGitPanel } from '@/components/settings/context-git-panel';
 import { ContextSidebar } from '@/components/settings/context-sidebar';
 import { EditorTab, TabBar } from '@/components/settings/sortable-tabs';
@@ -39,6 +40,7 @@ import { getDocViewTestsPage } from '@/lib/context-explorer-search';
 import {
 	buildContextHubContent,
 	findTableOfPath,
+	getWarehouseConnectionLabels,
 	groupTablesByLocation,
 	matchesContextHubDoc,
 	matchesContextHubTable,
@@ -98,9 +100,15 @@ export function ContextDocView({
 	const warehouseSummaries = useQuery({
 		...trpc.project.getWarehouseConfigSummaries.queryOptions(),
 		enabled: isCloud && isAdmin,
+		refetchOnMount: 'always',
+		refetchOnWindowFocus: 'always',
 	});
 	const content = useMemo(() => buildContextHubContent(fileTree.data?.entries ?? []), [fileTree.data]);
-	const warehouseConnections = warehouseSummaries.data ?? [];
+	const warehouseConnections = useMemo(() => warehouseSummaries.data ?? [], [warehouseSummaries.data]);
+	const warehouseConnectionLabels = useMemo(
+		() => getWarehouseConnectionLabels(warehouseConnections, content.tables),
+		[warehouseConnections, content.tables],
+	);
 	const selectedWarehouseConnection =
 		warehouseConnections.find((connection) => connection.name === selectedWarehouseConnectionName) ?? null;
 	const tables = useMemo(
@@ -222,6 +230,7 @@ export function ContextDocView({
 							filesLabel='Context'
 							onSelectFiles={() => requestTarget({ type: 'file', path: null })}
 							changeCount={changedFileCount}
+							sync={isCloud ? <CloudSyncPanel isAdmin={isAdmin} /> : undefined}
 							viewMenu={
 								<div className='flex shrink-0 items-center gap-0.5'>
 									<OpenEditorChatButton
@@ -273,17 +282,19 @@ export function ContextDocView({
 								)
 							}
 							changes={
-								<ContextGitPanel
-									selectedDiffPath={diffPath}
-									selectedUpstreamDiffPath={null}
-									hasUnsavedFileChanges={isDirty}
-									onViewDiff={(path) => requestTarget({ type: 'diff', path })}
-									onCommitted={refreshChanges}
-									onDiscarded={refreshChanges}
-									onDiscardAll={refreshChanges}
-									onRepositoryChanged={handleRepositoryChanged}
-									onOpenTests={() => openTests()}
-								/>
+								!fileTree.data?.isManagedRepository ? (
+									<ContextGitPanel
+										selectedDiffPath={diffPath}
+										selectedUpstreamDiffPath={null}
+										hasUnsavedFileChanges={isDirty}
+										onViewDiff={(path) => requestTarget({ type: 'diff', path })}
+										onCommitted={refreshChanges}
+										onDiscarded={refreshChanges}
+										onDiscardAll={refreshChanges}
+										onRepositoryChanged={handleRepositoryChanged}
+										onOpenTests={() => openTests()}
+									/>
+								) : undefined
 							}
 						/>
 					</ResizablePanel>
@@ -295,6 +306,7 @@ export function ContextDocView({
 							{selectedWarehouseConnection ? (
 								<WarehouseConnectionPage
 									connections={warehouseConnections}
+									connectionLabels={warehouseConnectionLabels}
 									selectedConnection={selectedWarehouseConnection}
 									onSelectConnection={openWarehouseConnection}
 								/>
@@ -336,6 +348,7 @@ export function ContextDocView({
 									path={openPath}
 									diffPath={diffPath}
 									isDirty={isDirty}
+									isManagedRepository={fileTree.data?.isManagedRepository === true}
 									onOpenFile={openFile}
 									onDirtyChange={setIsDirty}
 								/>
@@ -394,10 +407,12 @@ export function ContextDocView({
 
 function WarehouseConnectionPage({
 	connections,
+	connectionLabels,
 	selectedConnection,
 	onSelectConnection,
 }: {
 	connections: WarehouseConfigSummary[];
+	connectionLabels: ReadonlyMap<string, string>;
 	selectedConnection: WarehouseConfigSummary;
 	onSelectConnection: (connectionName: string) => void;
 }) {
@@ -407,7 +422,7 @@ function WarehouseConnectionPage({
 				{connections.map((connection) => (
 					<EditorTab
 						key={connection.name}
-						label={connection.name}
+						label={connectionLabels.get(connection.name) ?? connection.name}
 						description={getWarehouseProviderLabel(connection.provider)}
 						isActive={connection.name === selectedConnection.name}
 						onSelect={() => onSelectConnection(connection.name)}

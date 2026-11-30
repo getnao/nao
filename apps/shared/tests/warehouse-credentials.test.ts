@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
 	getWarehouseCredentialField,
 	getWarehouseCredentialLabel,
+	getWarehouseIdentifierField,
 	isWarehouseProvider,
 	WAREHOUSE_PROVIDER_CATALOG,
 	WAREHOUSE_PROVIDERS,
@@ -29,6 +30,9 @@ describe('warehouse provider catalogue', () => {
 		});
 		expect(getWarehouseCredentialLabel('postgres', 'credentials.password')).toBe('Password');
 		expect(getWarehouseCredentialLabel('postgres', 'credentials.unknown_field')).toBe('unknown field');
+		expect(getWarehouseIdentifierField('bigquery')).toBe('project_id');
+		expect(getWarehouseIdentifierField('databricks')).toBe('catalog');
+		expect(getWarehouseIdentifierField('postgres')).toBe('database');
 		expect(isWarehouseProvider('postgres')).toBe(true);
 		expect(isWarehouseProvider('unknown')).toBe(false);
 	});
