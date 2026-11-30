@@ -157,20 +157,18 @@ describe('rewriteWarehouseConfig', () => {
 			port: '5433',
 		});
 
-		expect(result.envVarNames).toEqual({
-			password: 'NAO_WAREHOUSE_ANALYTICS_PASSWORD',
-			port: 'NAO_WAREHOUSE_ANALYTICS_PORT',
-		});
+		expectFreshEnvVarName(result.envVarNames.password, 'NAO_WAREHOUSE_ANALYTICS_PASSWORD');
+		expectFreshEnvVarName(result.envVarNames.port, 'NAO_WAREHOUSE_ANALYTICS_PORT');
 		expect(result.yaml).toContain('# project comment');
-		expect(result.yaml).toContain("password: ${{ env('NAO_WAREHOUSE_ANALYTICS_PASSWORD') }}");
-		expect(result.yaml).toContain("port: ${{ env('NAO_WAREHOUSE_ANALYTICS_PORT') }}");
+		expect(result.yaml).toContain(`password: \${{ env('${result.envVarNames.password}') }}`);
+		expect(result.yaml).toContain(`port: \${{ env('${result.envVarNames.port}') }}`);
 		expect(result.yaml).toContain('templates: [ columns, preview ]');
 		expect(result.yaml).not.toContain('new-secret');
 
 		expect(
 			extractWarehouseConnectionFromYaml(result.yaml, 'analytics', {
-				NAO_WAREHOUSE_ANALYTICS_PASSWORD: '"new-secret"',
-				NAO_WAREHOUSE_ANALYTICS_PORT: '5433',
+				[result.envVarNames.password]: '"new-secret"',
+				[result.envVarNames.port]: '5433',
 			}),
 		).toEqual({
 			provider: 'postgres',
@@ -193,12 +191,10 @@ describe('rewriteWarehouseConfig', () => {
 			custom_option: 'new-value',
 		});
 
-		expect(result.envVarNames).toEqual({
-			schema_name: 'NAO_WAREHOUSE_ANALYTICS_SCHEMA_NAME',
-			custom_option: 'NAO_WAREHOUSE_ANALYTICS_CUSTOM_OPTION',
-		});
-		expect(result.yaml).toContain("schema_name: ${{ env('NAO_WAREHOUSE_ANALYTICS_SCHEMA_NAME') }}");
-		expect(result.yaml).toContain("custom_option: ${{ env('NAO_WAREHOUSE_ANALYTICS_CUSTOM_OPTION') }}");
+		expectFreshEnvVarName(result.envVarNames.schema_name, 'NAO_WAREHOUSE_ANALYTICS_SCHEMA_NAME');
+		expectFreshEnvVarName(result.envVarNames.custom_option, 'NAO_WAREHOUSE_ANALYTICS_CUSTOM_OPTION');
+		expect(result.yaml).toContain(`schema_name: \${{ env('${result.envVarNames.schema_name}') }}`);
+		expect(result.yaml).toContain(`custom_option: \${{ env('${result.envVarNames.custom_option}') }}`);
 		expect(result.yaml).not.toContain('private');
 		expect(result.yaml).not.toContain('new-value');
 	});
@@ -210,7 +206,7 @@ describe('rewriteWarehouseConfig', () => {
 		const configHash = extractWarehouseConfigSummary(dir)!.configHash;
 
 		const result = rewriteWarehouseConfig(dir, 'analytics', configHash, { password: 'new-secret' });
-		expect(result.yaml).toContain("password: ${{ env('NAO_WAREHOUSE_ANALYTICS_PASSWORD') }}");
+		expect(result.yaml).toContain(`password: \${{ env('${result.envVarNames.password}') }}`);
 
 		for (const fieldName of ['private_key', 'passphrase', 'token']) {
 			expect(() => rewriteWarehouseConfig(dir, 'analytics', configHash, { [fieldName]: 'value' })).toThrow(
@@ -238,7 +234,7 @@ describe('rewriteWarehouseConfig', () => {
 		}
 	});
 
-	it('versions an environment variable name that the current config already references', () => {
+	it('uses a fresh environment variable name instead of one the current config references', () => {
 		const dir = createProject({
 			naoConfig: [
 				'databases:',
@@ -251,9 +247,8 @@ describe('rewriteWarehouseConfig', () => {
 
 		const result = rewriteWarehouseConfig(dir, 'analytics', configHash, { password: 'new-secret' });
 
-		expect(result.envVarNames.password).toBe(
-			`NAO_WAREHOUSE_ANALYTICS_PASSWORD_${configHash.slice(0, 12).toUpperCase()}`,
-		);
+		expectFreshEnvVarName(result.envVarNames.password, 'NAO_WAREHOUSE_ANALYTICS_PASSWORD');
+		expect(result.envVarNames.password).not.toBe('NAO_WAREHOUSE_ANALYTICS_PASSWORD');
 		expect(result.yaml).toContain(`env('${result.envVarNames.password}')`);
 	});
 
@@ -677,6 +672,10 @@ describe('extractRulesFile', () => {
 		expect(extractRulesFile(dir)).toBe(syncedRulesFile);
 	});
 });
+
+function expectFreshEnvVarName(name: string, baseName: string): void {
+	expect(name).toMatch(new RegExp(`^${baseName}_[A-F0-9]{16}$`));
+}
 
 function writeProjectFile(dir: string, file: string) {
 	fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });

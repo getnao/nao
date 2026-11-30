@@ -54,6 +54,7 @@ vi.mock('@/main', () => ({
 			getRecentChanges: { queryKey: () => ['recent-changes'] },
 		},
 		project: {
+			getWarehouseConfigSummaries: { queryKey: () => ['warehouse-config-summaries'] },
 			listAvailableTranscribeModels: { queryOptions: () => ({ queryKey: ['models'], queryFn: () => [] }) },
 		},
 		testRun: {

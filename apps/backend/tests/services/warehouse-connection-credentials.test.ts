@@ -78,15 +78,18 @@ describe('saveWarehouseConnectionCredentials', () => {
 				user: 'analytics',
 			},
 		});
+		const mergedEnvVars = getMergedEnvVars(0);
+		const passwordEnvVar = findEnvVar(mergedEnvVars, 'NAO_WAREHOUSE_ANALYTICS_PASSWORD');
+		const portEnvVar = findEnvVar(mergedEnvVars, 'NAO_WAREHOUSE_ANALYTICS_PORT');
 		expect(mocks.mergeWarehouseEnvVars).toHaveBeenCalledWith('project-1', 'analytics', 'postgres', {
-			NAO_WAREHOUSE_ANALYTICS_PASSWORD: '"new-secret"',
-			NAO_WAREHOUSE_ANALYTICS_PORT: '5433',
+			[passwordEnvVar]: '"new-secret"',
+			[portEnvVar]: '5433',
 		});
 
 		const updatedYaml = fs.readFileSync(configPath, 'utf8');
 		expect(updatedYaml).toContain('# retained project comment');
-		expect(updatedYaml).toContain("env('NAO_WAREHOUSE_ANALYTICS_PASSWORD')");
-		expect(updatedYaml).toContain("env('NAO_WAREHOUSE_ANALYTICS_PORT')");
+		expect(updatedYaml).toContain(`env('${passwordEnvVar}')`);
+		expect(updatedYaml).toContain(`env('${portEnvVar}')`);
 		expect(updatedYaml).not.toContain('new-secret');
 	});
 
@@ -116,7 +119,7 @@ describe('saveWarehouseConnectionCredentials', () => {
 
 		expect(mocks.writeFileContent).toHaveBeenCalledWith(
 			'/nao_config.yaml',
-			expect.stringContaining("env('NAO_WAREHOUSE_ANALYTICS_PASSWORD')"),
+			expect.stringContaining("env('NAO_WAREHOUSE_ANALYTICS_PASSWORD_"),
 			hash(originalYaml),
 			access,
 		);
@@ -197,8 +200,9 @@ describe('saveWarehouseConnectionCredentials', () => {
 				credentials_json: { type: 'service_account' },
 			},
 		});
+		const credentialsEnvVar = findEnvVar(getMergedEnvVars(0), 'NAO_WAREHOUSE_ANALYTICS_CREDENTIALS_JSON');
 		expect(mocks.mergeWarehouseEnvVars).toHaveBeenCalledWith('project-1', 'analytics', 'bigquery', {
-			NAO_WAREHOUSE_ANALYTICS_CREDENTIALS_JSON: '{"type":"service_account"}',
+			[credentialsEnvVar]: '{"type":"service_account"}',
 		});
 	});
 
@@ -311,11 +315,38 @@ describe('saveWarehouseConnectionCredentials', () => {
 			values: { password: 'new-secret' },
 		});
 
-		const versionedEnvVar = `${currentEnvVar}_${configHash.slice(0, 12).toUpperCase()}`;
+		const versionedEnvVar = findEnvVar(getMergedEnvVars(0), currentEnvVar);
 		expect(mocks.mergeWarehouseEnvVars).toHaveBeenCalledWith('project-1', 'analytics', 'postgres', {
 			[versionedEnvVar]: '"new-secret"',
 		});
 		expect(fs.readFileSync(configPath, 'utf8')).toContain(`env('${versionedEnvVar}')`);
+	});
+
+	it('assigns distinct environment variables to saves from the same stale worktree', async () => {
+		const projectFolder = createProject();
+		const originalYaml = fs.readFileSync(path.join(projectFolder, 'nao_config.yaml'), 'utf8');
+		const access = userConnectedAccess(projectFolder);
+		mocks.readFileContent.mockResolvedValue({
+			content: originalYaml,
+			hash: hash(originalYaml),
+			isEditable: true,
+			reason: null,
+		});
+
+		for (const password of ['first-secret', 'second-secret']) {
+			await saveWarehouseConnectionCredentials({
+				projectId: 'project-1',
+				access,
+				userId: 'user-1',
+				connectionName: 'analytics',
+				configHash: hash(originalYaml),
+				values: { password },
+			});
+		}
+
+		const firstEnvVar = findEnvVar(getMergedEnvVars(0), 'NAO_WAREHOUSE_ANALYTICS_PASSWORD');
+		const secondEnvVar = findEnvVar(getMergedEnvVars(1), 'NAO_WAREHOUSE_ANALYTICS_PASSWORD');
+		expect(firstEnvVar).not.toBe(secondEnvVar);
 	});
 });
 
@@ -329,6 +360,18 @@ function createProject(password = 'old-secret'): string {
 		`    password: ${password}`,
 		'    templates: [columns, preview]',
 	]);
+}
+
+function getMergedEnvVars(callIndex: number): Record<string, string> {
+	const envVars = mocks.mergeWarehouseEnvVars.mock.calls[callIndex]?.[3];
+	expect(envVars).toBeDefined();
+	return envVars as Record<string, string>;
+}
+
+function findEnvVar(envVars: Record<string, string>, baseName: string): string {
+	const name = Object.keys(envVars).find((candidate) => candidate.startsWith(`${baseName}_`));
+	expect(name).toMatch(new RegExp(`^${baseName}_[A-F0-9]{16}$`));
+	return name!;
 }
 
 function localAccess(projectFolder: string): ContextExplorerFileAccess {

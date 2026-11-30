@@ -77,7 +77,10 @@ async function saveWarehouseConnectionCredentialsLocked({
 			),
 		]),
 	);
-	const rewrite = rewriteWarehouseConfigYaml(currentYaml, connectionName, configHash, values);
+	const rewrite = rewriteWarehouseConfigYaml(currentYaml, connectionName, configHash, values, [
+		...Object.keys(projectEnvVars),
+		...Object.keys(warehouseEnvVars),
+	]);
 	const generatedEnvVars = Object.fromEntries(
 		Object.entries(rewrite.envVarNames).map(([fieldName, envVarName]) => [
 			envVarName,

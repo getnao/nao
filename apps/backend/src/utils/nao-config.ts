@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -766,7 +766,7 @@ export function rewriteWarehouseConfig(
 	}
 
 	const content = fs.readFileSync(configPath, 'utf-8');
-	return rewriteWarehouseConfigYaml(content, connectionName, configHash, replacements, configPath);
+	return rewriteWarehouseConfigYaml(content, connectionName, configHash, replacements, [], configPath);
 }
 
 export function rewriteWarehouseConfigYaml(
@@ -774,6 +774,7 @@ export function rewriteWarehouseConfigYaml(
 	connectionName: string,
 	configHash: string,
 	replacements: Record<string, string>,
+	reservedEnvVarNames: Iterable<string> = [],
 	displayPath = 'nao_config.yaml',
 ): WarehouseConfigRewrite {
 	const hash = createHash('sha256').update(content).digest('hex');
@@ -813,15 +814,16 @@ export function rewriteWarehouseConfigYaml(
 	}
 
 	const envVarNames: Record<string, string> = {};
-	const referencedEnvVarNames = new Set(
-		[...content.matchAll(NAO_CONFIG_ENV_PATTERN)].map((reference) => reference[1]),
-	);
+	const usedEnvVarNames = new Set(reservedEnvVarNames);
+	for (const reference of content.matchAll(NAO_CONFIG_ENV_PATTERN)) {
+		usedEnvVarNames.add(reference[1]);
+	}
 
 	for (const fieldName of Object.keys(replacements)) {
 		const baseName = toWarehouseEnvVarName(connectionName, fieldName);
-		const envVarName = toUnusedWarehouseEnvVarName(baseName, configHash, referencedEnvVarNames);
+		const envVarName = toFreshWarehouseEnvVarName(baseName, usedEnvVarNames);
 		envVarNames[fieldName] = envVarName;
-		referencedEnvVarNames.add(envVarName);
+		usedEnvVarNames.add(envVarName);
 		document.setIn(['databases', index, fieldName], `\${{ env('${envVarName}') }}`);
 	}
 
@@ -841,15 +843,11 @@ function getWarehouseConnectionNames(config: unknown): string[] {
 	});
 }
 
-function toUnusedWarehouseEnvVarName(baseName: string, configHash: string, usedNames: Set<string>): string {
-	if (!usedNames.has(baseName)) {
-		return baseName;
-	}
-	const versionedBase = `${baseName}_${configHash.slice(0, 12).toUpperCase()}`;
-	let candidate = versionedBase;
-	for (let suffix = 2; usedNames.has(candidate); suffix += 1) {
-		candidate = `${versionedBase}_${suffix}`;
-	}
+function toFreshWarehouseEnvVarName(baseName: string, usedNames: Set<string>): string {
+	let candidate: string;
+	do {
+		candidate = `${baseName}_${randomBytes(8).toString('hex').toUpperCase()}`;
+	} while (usedNames.has(candidate));
 	return candidate;
 }
 

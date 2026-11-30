@@ -10,6 +10,7 @@ import { WarehouseConnectionCredentials } from '@/components/context-hub/warehou
 
 const mocks = vi.hoisted(() => ({
 	updateCredentials: vi.fn(),
+	invalidateExplorerQueries: vi.fn(),
 }));
 
 vi.mock('@/main', () => ({
@@ -23,6 +24,9 @@ vi.mock('@/main', () => ({
 			},
 		},
 	},
+}));
+vi.mock('@/lib/context-explorer-queries', () => ({
+	invalidateExplorerQueries: mocks.invalidateExplorerQueries,
 }));
 
 const SUMMARY: WarehouseConfigSummary = {
@@ -39,6 +43,7 @@ const SUMMARY: WarehouseConfigSummary = {
 
 beforeEach(() => {
 	mocks.updateCredentials.mockReset().mockResolvedValue(undefined);
+	mocks.invalidateExplorerQueries.mockReset().mockResolvedValue(undefined);
 });
 
 afterEach(cleanup);
@@ -80,6 +85,7 @@ describe('WarehouseConnectionCredentials', () => {
 		expect((schema as HTMLInputElement).value).toBe('');
 		expect((schema as HTMLInputElement).placeholder).toBe('••••••••');
 		expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ['warehouse-config-summaries'] });
+		expect(mocks.invalidateExplorerQueries).toHaveBeenCalledWith(queryClient);
 		expect(onDirtyChange).toHaveBeenLastCalledWith(false);
 	});
 

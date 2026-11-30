@@ -12,6 +12,7 @@ import { ErrorMessage } from '@/components/ui/error-message';
 import { Input } from '@/components/ui/input';
 import { SettingsCard } from '@/components/ui/settings-card';
 import { Textarea } from '@/components/ui/textarea';
+import { invalidateExplorerQueries } from '@/lib/context-explorer-queries';
 import { trpc } from '@/main';
 
 const STORED_VALUE_MASK = '••••••••';
@@ -46,9 +47,12 @@ function WarehouseConnectionCredentialsForm({
 			setReplacements({});
 			setSavedFields((current) => new Set([...current, ...Object.keys(variables.values)]));
 			setSaved(true);
-			await queryClient.invalidateQueries({
-				queryKey: trpc.project.getWarehouseConfigSummaries.queryKey(),
-			});
+			await Promise.all([
+				queryClient.invalidateQueries({
+					queryKey: trpc.project.getWarehouseConfigSummaries.queryKey(),
+				}),
+				invalidateExplorerQueries(queryClient),
+			]);
 		},
 	});
 	const changedValues = Object.fromEntries(Object.entries(replacements).filter(([, value]) => value.length > 0));
