@@ -39,6 +39,10 @@ vi.mock('@/components/editable-story-title', () => ({
 	EditableStoryTitle: ({ title }: { title: string }) => <span>{title}</span>,
 }));
 
+vi.mock('@/components/story-origin-label', () => ({
+	StoryOriginLabel: ({ storyId }: { storyId: string }) => <span>origin of {storyId}</span>,
+}));
+
 vi.mock('@/components/story-download', () => ({
 	StoryDownloadMenu: () => null,
 	canDownloadStory: () => true,
@@ -236,6 +240,23 @@ describe('StoryPageHeader actions', () => {
 		);
 
 		expect(screen.queryByRole('button', { name: 'Good story' })).toBeNull();
+	});
+});
+
+describe('StoryPageHeader story origin', () => {
+	it.each([
+		['shows', true],
+		['hides', false],
+	])('%s where the story came from depending on whether its versions are shown', (_label, hasVersions) => {
+		renderPageHeader({
+			title: 'Revenue',
+			storyId: 'story-1',
+			versionControls: hasVersions
+				? { currentVersion: 1, versions: [], isViewingLatest: true, onSelectVersion: vi.fn() }
+				: undefined,
+		});
+
+		expect(Boolean(screen.queryByText('origin of story-1'))).toBe(hasVersions);
 	});
 });
 
