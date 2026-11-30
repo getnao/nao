@@ -3,6 +3,7 @@ import math
 import os
 import secrets
 import sys
+import time
 from contextlib import asynccontextmanager
 from datetime import date, datetime
 from decimal import Decimal
@@ -248,6 +249,7 @@ def _execute_sql_with_guards(
     row_security_policies: dict[tuple[str, str], RowSecurityPolicy] | None,
     database_folder: str,
     query_tag: QueryTag | None,
+    deadline: float | None,
 ) -> pd.DataFrame:
     conn = db_config.connect()
     try:
@@ -262,7 +264,7 @@ def _execute_sql_with_guards(
             row_security_policies=row_security_policies,
             database_folder=database_folder,
         )
-        return db_config.execute_sql(_tag_sql(validated_sql, query_tag), conn=conn)
+        return db_config.execute_sql(_tag_sql(validated_sql, query_tag), conn=conn, deadline=deadline)
     finally:
         conn.disconnect()
 
@@ -657,6 +659,7 @@ async def health_check():
 
 @app.post("/execute_sql", response_model=ExecuteSQLResponse, dependencies=internal_only)
 def execute_sql(request: ExecuteSQLRequest):
+    deadline = request.deadline_ms / 1000 if request.deadline_ms is not None else None
     try:
         project_path, db_config, database_folder = _load_database(request)
         group_allowed_tables = _active_group_allowed_tables(
@@ -682,6 +685,7 @@ def execute_sql(request: ExecuteSQLRequest):
                 df = db_config.execute_sql_with_token(
                     _tag_sql(validated_sql, request.query_tag),
                     request.user_access_token,
+                    deadline=deadline,
                 )
             elif (
                 db_config.allow_listed_only
@@ -699,6 +703,7 @@ def execute_sql(request: ExecuteSQLRequest):
                     row_security_policies,
                     database_folder,
                     request.query_tag,
+                    deadline,
                 )
             else:
                 validated_sql = _validate_request(
@@ -710,7 +715,9 @@ def execute_sql(request: ExecuteSQLRequest):
                     row_security_policies,
                     database_folder,
                 )
-                df = db_config.execute_sql(_tag_sql(validated_sql, request.query_tag))
+                df = db_config.execute_sql(
+                    _tag_sql(validated_sql, request.query_tag), deadline=deadline
+                )
         except (
             AllowListedOnlyGuardError,
             ColumnAccessError,
@@ -725,6 +732,16 @@ def execute_sql(request: ExecuteSQLRequest):
     except BigQueryServiceAccountRequired as e:
         raise HTTPException(status_code=403, detail=str(e))
     except Exception as e:
+        if deadline is not None and time.time() >= deadline:
+            raise HTTPException(
+                status_code=504,
+                detail=(
+                    "The query ran past its time limit and the warehouse cancelled it. "
+                    "Do not retry it unchanged: rewrite it to scan or join less data, "
+                    "for example by avoiding OR conditions in JOIN clauses. "
+                    f"Warehouse error: {e}"
+                ),
+            ) from e
         raise HTTPException(status_code=500, detail=str(e))
 
 

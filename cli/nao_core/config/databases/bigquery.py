@@ -17,7 +17,7 @@ if TYPE_CHECKING:
     import pandas as pd
     from ibis import BaseBackend
 
-from .base import DatabaseConfig
+from .base import DatabaseConfig, seconds_until
 from .context import DatabaseContext
 
 logger = logging.getLogger(__name__)
@@ -548,14 +548,21 @@ class BigQueryConfig(DatabaseConfig):
             max_query_size=max_query_size,
         )
 
-    def execute_sql(self, sql: str, conn: BaseBackend | None = None) -> pd.DataFrame:
+    def execute_sql(self, sql: str, conn: BaseBackend | None = None, deadline: float | None = None) -> pd.DataFrame:
+        from google.cloud import bigquery as bq
+
         owns_connection = conn is None
         if conn is None:
             conn = self.connect()
         try:
             if self.max_query_size and self.max_query_size > 0:
                 self._check_max_query_size(sql, conn)
-            cursor = conn.raw_sql(sql)  # type: ignore[union-attr]
+            job_config = bq.QueryJobConfig()
+            # A job timeout overrides the project default, which BigQuery keeps at 5 minutes or more,
+            # so a deadline up to 300s away can only tighten it.
+            if deadline is not None:
+                job_config.job_timeout_ms = max(1, int(seconds_until(deadline) * 1000))
+            cursor = conn.raw_sql(sql, query_job_config=job_config)  # type: ignore[union-attr]
             return cursor.to_dataframe(create_bqstorage_client=False)
         finally:
             if owns_connection:

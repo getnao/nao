@@ -121,6 +121,14 @@ class PostgresConfig(DatabaseConfig):
             **kwargs,
         )
 
+    def limit_query_time(self, conn: BaseBackend, timeout_seconds: float) -> None:
+        timeout_ms = max(1, int(timeout_seconds * 1000))
+        conn.raw_sql(  # type: ignore[union-attr]
+            "SELECT set_config('statement_timeout', "
+            f"LEAST(NULLIF(setting::bigint, 0), {timeout_ms})::text, false) "
+            "FROM pg_settings WHERE name = 'statement_timeout'"
+        ).close()
+
     def get_database_name(self) -> str:
         """Get the database name for Postgres."""
         return self.database

@@ -1,3 +1,4 @@
+import time
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -46,3 +47,14 @@ def test_outside_cloud_sso_keeps_application_default_credentials_flow(monkeypatc
     kwargs = ibis_connect.call_args.kwargs
     assert "credentials" not in kwargs
     assert kwargs["auth_local_webserver"] is True
+
+
+def test_execute_sql_has_bigquery_cancel_the_job_at_the_deadline():
+    pytest.importorskip("google.cloud.bigquery")
+    conn = MagicMock()
+    config = BigQueryConfig(name="bq", project_id="my-project")
+
+    config.execute_sql("SELECT 1", conn=conn, deadline=time.time() + 60)
+
+    job_timeout_ms = int(conn.raw_sql.call_args.kwargs["query_job_config"].job_timeout_ms)
+    assert 59_000 <= job_timeout_ms <= 60_000

@@ -1,5 +1,6 @@
 import json
 import tempfile
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -970,7 +971,7 @@ def test_motherduck_excluded_columns_apply_to_execute_and_validate(
         def requires_user_access_token(self) -> bool:
             return False
 
-        def execute_sql(self, sql: str):
+        def execute_sql(self, sql: str, deadline=None):
             assert sql == "SELECT 1 AS value"
             return main.pd.DataFrame([{"value": 1}])
 
@@ -1052,7 +1053,7 @@ def test_execute_sql_tags_the_query_sent_to_the_warehouse(
         def requires_user_access_token(self) -> bool:
             return False
 
-        def execute_sql(self, sql: str):
+        def execute_sql(self, sql: str, deadline=None):
             executed.append(sql)
             return main.pd.DataFrame({"value": [1]})
 
@@ -1096,11 +1097,11 @@ def test_execute_sql_tags_the_validated_query_on_every_execution_path(
         def connect(self):
             return SimpleNamespace(disconnect=lambda: None)
 
-        def execute_sql(self, sql: str, conn=None):
+        def execute_sql(self, sql: str, conn=None, deadline=None):
             executed.append(sql)
             return result
 
-        def execute_sql_with_token(self, sql: str, access_token: str):
+        def execute_sql_with_token(self, sql: str, access_token: str, deadline=None):
             executed.append(sql)
             return result
 
@@ -1121,6 +1122,53 @@ def test_execute_sql_tags_the_validated_query_on_every_execution_path(
 
     assert response.status_code == 200, response.text
     assert executed == ["/* nao */\nSELECT 1 AS validated"]
+
+
+@pytest.mark.parametrize(
+    ("seconds_until_deadline", "status_code"),
+    [(-1, 504), (60, 500)],
+    ids=["failed after its deadline", "failed before its deadline"],
+)
+def test_execute_sql_tells_the_agent_when_a_query_outlived_its_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    seconds_until_deadline: int,
+    status_code: int,
+):
+    deadline_ms = int((time.time() + seconds_until_deadline) * 1000)
+    received_deadlines: list[float | None] = []
+
+    class DatabaseConfig:
+        name = "warehouse"
+        type = "bigquery"
+        allow_listed_only = False
+
+        def get_database_name(self) -> str:
+            return "warehouse"
+
+        def requires_user_access_token(self) -> bool:
+            return False
+
+        def execute_sql(self, sql: str, deadline=None):
+            received_deadlines.append(deadline)
+            raise RuntimeError("Job execution was cancelled")
+
+    config = SimpleNamespace(databases=[DatabaseConfig()])
+    monkeypatch.setattr(main.NaoConfig, "try_load", staticmethod(lambda *args, **kwargs: config))
+
+    response = TestClient(app, headers=INTERNAL_HEADERS).post(
+        "/execute_sql",
+        json={
+            "sql": "SELECT 1",
+            "nao_project_folder": str(tmp_path),
+            "table_access": UNENFORCED_TABLE_ACCESS,
+            "deadline_ms": deadline_ms,
+        },
+    )
+
+    assert response.status_code == status_code, response.text
+    assert received_deadlines == [deadline_ms / 1000]
+    assert ("Do not retry it unchanged" in response.json()["detail"]) is (status_code == 504)
 
 
 def test_execute_sql_serializes_every_column_type(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
@@ -1150,7 +1198,7 @@ def test_execute_sql_serializes_every_column_type(monkeypatch: pytest.MonkeyPatc
         def requires_user_access_token(self) -> bool:
             return False
 
-        def execute_sql(self, sql: str):
+        def execute_sql(self, sql: str, deadline=None):
             return result
 
     config = SimpleNamespace(databases=[DatabaseConfig()])
@@ -1340,10 +1388,10 @@ class UserTokenDatabaseConfig:
     def has_sync_credentials(self) -> bool:
         return False
 
-    def execute_sql(self, sql: str):
+    def execute_sql(self, sql: str, deadline=None):
         raise AssertionError("queries must run with the user access token")
 
-    def execute_sql_with_token(self, sql: str, access_token: str):
+    def execute_sql_with_token(self, sql: str, access_token: str, deadline=None):
         assert sql == "SELECT 1 AS value"
         assert access_token == "token"
         return main.pd.DataFrame([{"value": 1}])

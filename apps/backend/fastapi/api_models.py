@@ -182,6 +182,7 @@ class ExecuteSQLRequest(StrictRequestModel):
     user_access_token: str | None = None
     enforce_excluded_columns: bool = False
     query_tag: QueryTag | None = None
+    deadline_ms: int | None = None
 
     @field_validator("table_access", mode="before")
     @classmethod

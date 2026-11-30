@@ -277,22 +277,30 @@ class SnowflakeConfig(DatabaseConfig):
     def requires_user_access_token(self) -> bool:
         return self.auth_mode == SnowflakeAuthMode.EXTERNAL_OAUTH
 
-    def execute_sql(self, sql: str, conn: BaseBackend | None = None) -> pd.DataFrame:
+    def execute_sql(self, sql: str, conn: BaseBackend | None = None, deadline: float | None = None) -> pd.DataFrame:
         """Execute SQL with the configured account, which external_oauth reserves for sync and validation."""
         if self.requires_user_access_token():
             raise RuntimeError(
                 "execute_sql is not allowed when auth_mode='external_oauth'. "
                 "Use execute_sql_with_token() with the end user's access token instead."
             )
-        return super().execute_sql(sql, conn=conn)
+        return super().execute_sql(sql, conn=conn, deadline=deadline)
 
-    def execute_sql_with_token(self, sql: str, access_token: str) -> pd.DataFrame:
+    def execute_sql_with_token(self, sql: str, access_token: str, deadline: float | None = None) -> pd.DataFrame:
         """Execute SQL as the Snowflake user mapped from an External OAuth access token."""
         conn = self._connect_with_token(access_token)
         try:
-            return super().execute_sql(sql, conn=conn)
+            return super().execute_sql(sql, conn=conn, deadline=deadline)
         finally:
             conn.disconnect()
+
+    def limit_query_time(self, conn: BaseBackend, timeout_seconds: float) -> None:
+        timeout = max(1, int(timeout_seconds))
+        cursor = conn.raw_sql("SHOW PARAMETERS LIKE 'STATEMENT_TIMEOUT_IN_SECONDS' IN SESSION")  # type: ignore[union-attr]
+        current = int(cursor.fetchone()[1])
+        cursor.close()
+        if current == 0 or current > timeout:
+            conn.raw_sql(f"ALTER SESSION SET STATEMENT_TIMEOUT_IN_SECONDS = {timeout}").close()  # type: ignore[union-attr]
 
     def _connect_with_token(self, access_token: str) -> BaseBackend:
         from nao_core.deps import require_database_backend

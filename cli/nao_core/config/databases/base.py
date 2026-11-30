@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import fnmatch
 import re
+import time
 import warnings
 from abc import ABC, abstractmethod
 from enum import Enum
@@ -235,14 +236,19 @@ class DatabaseConfig(BaseModel, ABC):
         """Create an Ibis connection for this database."""
         ...
 
-    def execute_sql(self, sql: str, conn: BaseBackend | None = None) -> pd.DataFrame:
-        """Execute arbitrary SQL and return results as a DataFrame."""
+    def execute_sql(self, sql: str, conn: BaseBackend | None = None, deadline: float | None = None) -> pd.DataFrame:
+        """Execute arbitrary SQL and return results as a DataFrame.
+
+        When a deadline (Unix timestamp) is given, the warehouse cancels the query once it passes.
+        """
         import pandas as pd  # noqa: F811
 
         owns_connection = conn is None
         if conn is None:
             conn = self.connect()
         try:
+            if deadline is not None:
+                self.limit_query_time(conn, seconds_until(deadline))
             cursor = conn.raw_sql(sql)  # type: ignore[union-attr]
 
             if hasattr(cursor, "fetchdf"):
@@ -269,6 +275,12 @@ class DatabaseConfig(BaseModel, ABC):
             if owns_connection:
                 conn.disconnect()
 
+    def limit_query_time(self, conn: BaseBackend, timeout_seconds: float) -> None:
+        """Make the warehouse cancel the next queries on this connection after timeout_seconds.
+
+        Never loosens a stricter limit the warehouse already enforces. Warehouses without support ignore it.
+        """
+
     def requires_user_access_token(self) -> bool:
         """Whether runtime queries must run as the signed-in user, with the access token of their identity provider.
 
@@ -280,7 +292,7 @@ class DatabaseConfig(BaseModel, ABC):
         """Whether connect() has credentials to validate a query against the live schema."""
         return True
 
-    def execute_sql_with_token(self, sql: str, access_token: str) -> pd.DataFrame:
+    def execute_sql_with_token(self, sql: str, access_token: str, deadline: float | None = None) -> pd.DataFrame:
         """Execute SQL as the end user identified by an identity provider access token."""
         raise NotImplementedError(f"{self.type} does not support running queries with a user access token")
 
@@ -443,3 +455,10 @@ class DatabaseConfig(BaseModel, ABC):
                 creds_list = ", ".join(f"'{c}'" for c in empty_creds)
                 return False, f"{error_msg} (check if environment variables for {creds_list} are set and non-empty)"
             return False, error_msg
+
+
+def seconds_until(deadline: float) -> float:
+    remaining = deadline - time.time()
+    if remaining <= 0:
+        raise TimeoutError("The query deadline passed before the query could start.")
+    return remaining
