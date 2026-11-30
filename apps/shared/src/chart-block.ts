@@ -31,6 +31,7 @@ export type StoryChartBlockInput = Pick<
 	| 'hide_total'
 	| 'breakdown_key'
 	| 'breakdown_limit'
+	| 'height'
 > & {
 	title?: displayChart.KpiCardInput['title'];
 	x_axis_key?: displayChart.KpiCardInput['x_axis_key'];
@@ -63,7 +64,8 @@ export function buildStoryChartBlock(input: StoryChartBlockInput): string {
 		? ` breakdown_key="${escapeDoubleQuotedStoryAttr(input.breakdown_key)}"`
 		: '';
 	const breakdownLimitAttr = input.breakdown_limit !== undefined ? ` breakdown_limit="${input.breakdown_limit}"` : '';
-	return `<chart query_id="${escapeDoubleQuotedStoryAttr(input.query_id)}" chart_type="${escapeDoubleQuotedStoryAttr(input.chart_type)}"${xAxisKeyAttr}${xAxisTypeAttr}${xLabelAttr}${yMinAttr}${yMaxAttr}${yLabelAttr}${yRightMinAttr}${yRightMaxAttr}${yRightLabelAttr} series='${seriesJson}'${titleAttr}${dataLabelsAttr}${showLegendAttr}${comparisonModeAttr}${hideTotalAttr}${breakdownKeyAttr}${breakdownLimitAttr} />`;
+	const heightAttr = input.height !== undefined ? ` height="${input.height}"` : '';
+	return `<chart query_id="${escapeDoubleQuotedStoryAttr(input.query_id)}" chart_type="${escapeDoubleQuotedStoryAttr(input.chart_type)}"${xAxisKeyAttr}${xAxisTypeAttr}${xLabelAttr}${yMinAttr}${yMaxAttr}${yLabelAttr}${yRightMinAttr}${yRightMaxAttr}${yRightLabelAttr} series='${seriesJson}'${titleAttr}${dataLabelsAttr}${showLegendAttr}${comparisonModeAttr}${hideTotalAttr}${breakdownKeyAttr}${breakdownLimitAttr}${heightAttr} />`;
 }
 
 export type StoryTableBlockInput = Pick<displayChart.TableInput, 'query_id' | 'title' | 'conditional_formats'>;

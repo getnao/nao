@@ -109,6 +109,7 @@ export const StoryChartEmbed = memo(function StoryChartEmbed({
 				hideTotal={chart.hideTotal}
 				breakdownKey={chart.breakdownKey}
 				breakdownLimit={chart.breakdownLimit}
+				height={chart.height}
 				kpiLeadingSlot={kpiLeadingHandle}
 				disableTooltip={isSelected || storyBlockDrag?.isDragging === true}
 				className={cn(isKpi && storyBlockDrag != null && 'select-none')}
@@ -189,6 +190,7 @@ export function StoryChartEmbedShell({
 			hide_total: chart.hideTotal,
 			breakdown_key: chart.breakdownKey,
 			breakdown_limit: chart.breakdownLimit,
+			height: chart.height,
 		}),
 		[chart],
 	);
@@ -257,7 +259,7 @@ export function StoryChartEmbedShell({
 			<div
 				className={cn(
 					'relative',
-					!isKpi && !showQuery && STORY_CHART_HEIGHT_CLASS,
+					!isKpi && !showQuery && chart.height === undefined && STORY_CHART_HEIGHT_CLASS,
 					isKpi && showQuery && 'pt-8',
 				)}
 			>
