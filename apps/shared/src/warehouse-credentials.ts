@@ -364,7 +364,6 @@ export const WAREHOUSE_PROVIDER_CATALOG = {
 				input: 'select',
 				required: true,
 				secret: false,
-				onboarding: 'custom',
 				options: ['http', 'https'],
 			},
 			requiredTextField('user', 'user', 'Username'),

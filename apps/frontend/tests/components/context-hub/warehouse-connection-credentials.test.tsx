@@ -47,9 +47,10 @@ describe('WarehouseConnectionCredentials', () => {
 	it('sends only entered replacements and updates the saved field state', async () => {
 		const queryClient = createTestQueryClient();
 		const invalidateQueries = vi.spyOn(queryClient, 'invalidateQueries');
+		const onDirtyChange = vi.fn();
 		render(
 			<QueryClientProvider client={queryClient}>
-				<WarehouseConnectionCredentials summary={SUMMARY} />
+				<WarehouseConnectionCredentials summary={SUMMARY} onDirtyChange={onDirtyChange} />
 			</QueryClientProvider>,
 		);
 
@@ -60,6 +61,7 @@ describe('WarehouseConnectionCredentials', () => {
 		expect((schema as HTMLInputElement).placeholder).toBe('Not configured');
 		fireEvent.change(password, { target: { value: 'new-secret' } });
 		fireEvent.change(schema, { target: { value: 'private' } });
+		await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(true));
 		expect((user as HTMLInputElement).value).toBe('');
 		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
@@ -78,6 +80,7 @@ describe('WarehouseConnectionCredentials', () => {
 		expect((schema as HTMLInputElement).value).toBe('');
 		expect((schema as HTMLInputElement).placeholder).toBe('••••••••');
 		expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ['warehouse-config-summaries'] });
+		expect(onDirtyChange).toHaveBeenLastCalledWith(false);
 	});
 
 	it('hides unconfigured Snowflake authentication methods while showing optional fields', async () => {
@@ -97,7 +100,7 @@ describe('WarehouseConnectionCredentials', () => {
 
 		render(
 			<QueryClientProvider client={createTestQueryClient()}>
-				<WarehouseConnectionCredentials summary={summary} />
+				<WarehouseConnectionCredentials summary={summary} onDirtyChange={vi.fn()} />
 			</QueryClientProvider>,
 		);
 
@@ -106,5 +109,35 @@ describe('WarehouseConnectionCredentials', () => {
 		expect(screen.queryByLabelText('Private Key')).toBeNull();
 		expect(screen.queryByLabelText('Private Key Passphrase')).toBeNull();
 		expect(screen.queryByLabelText('Programmatic Access Token')).toBeNull();
+	});
+
+	it('preserves newlines in Snowflake private key replacements', async () => {
+		const summary: WarehouseConfigSummary = {
+			name: 'analytics',
+			provider: 'snowflake',
+			database: 'ANALYTICS',
+			configHash: 'a'.repeat(64),
+			fields: [{ name: 'private_key', label: 'Private Key', configured: true, source: 'env' }],
+		};
+		const privateKey = '-----BEGIN PRIVATE KEY-----\nkey material\n-----END PRIVATE KEY-----';
+
+		render(
+			<QueryClientProvider client={createTestQueryClient()}>
+				<WarehouseConnectionCredentials summary={summary} onDirtyChange={vi.fn()} />
+			</QueryClientProvider>,
+		);
+
+		const input = await screen.findByLabelText('Private Key');
+		expect(input.tagName).toBe('TEXTAREA');
+		fireEvent.change(input, { target: { value: privateKey } });
+		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+		await waitFor(() =>
+			expect(mocks.updateCredentials.mock.calls[0]?.[0]).toEqual({
+				connectionName: 'analytics',
+				configHash: 'a'.repeat(64),
+				values: { private_key: privateKey },
+			}),
+		);
 	});
 });

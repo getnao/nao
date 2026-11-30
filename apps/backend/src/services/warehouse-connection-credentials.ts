@@ -8,19 +8,31 @@ import * as projectQueries from '../queries/project.queries';
 import { warehouseProviderSchema } from '../types/warehouse';
 import { HandlerError } from '../utils/error';
 import { withKeyedLock } from '../utils/keyed-lock';
-import { extractWarehouseConnectionFromYaml, rewriteWarehouseConfig } from '../utils/nao-config';
+import {
+	extractWarehouseConfigSummaryFromYaml,
+	extractWarehouseConnectionFromYaml,
+	rewriteWarehouseConfigYaml,
+} from '../utils/nao-config';
 import { canonicalizeWriteRoot, writeFileAtomically } from '../utils/safe-file-write';
+import { type ContextExplorerFileAccess, readFileContent, writeFileContent } from './context-explorer.service';
 import { validateWarehouseCredentials } from './onboarding/warehouse-provisioning';
 import { getProjectWarehouseEnvVars, mergeProjectWarehouseEnvVars } from './warehouse-credentials';
 
 type SaveWarehouseConnectionCredentialsInput = {
 	projectId: string;
-	projectFolder: string;
+	access: ContextExplorerFileAccess;
 	userId: string;
 	connectionName: string;
 	configHash: string;
 	values: Record<string, string>;
 };
+
+const CONFIG_PATH = '/nao_config.yaml';
+
+export async function getWarehouseConfigSummary(access: ContextExplorerFileAccess) {
+	const content = await readWarehouseConfig(access);
+	return content ? extractWarehouseConfigSummaryFromYaml(content) : null;
+}
 
 export async function saveWarehouseConnectionCredentials({
 	projectId,
@@ -33,15 +45,16 @@ export async function saveWarehouseConnectionCredentials({
 
 async function saveWarehouseConnectionCredentialsLocked({
 	projectId,
-	projectFolder,
+	access,
 	userId,
 	connectionName,
 	configHash,
 	values,
 }: SaveWarehouseConnectionCredentialsInput): Promise<void> {
-	const root = canonicalizeWriteRoot(projectFolder);
-	const target = path.join(root, 'nao_config.yaml');
-	const currentYaml = fs.readFileSync(target, 'utf8');
+	const currentYaml = await readWarehouseConfig(access);
+	if (!currentYaml) {
+		throw new HandlerError('BAD_REQUEST', 'Project has no nao_config.yaml file.');
+	}
 	assertConfigHash(currentYaml, configHash);
 
 	const [projectEnvVars, warehouseEnvVars] = await Promise.all([
@@ -64,7 +77,7 @@ async function saveWarehouseConnectionCredentialsLocked({
 			),
 		]),
 	);
-	const rewrite = rewriteWarehouseConfig(projectFolder, connectionName, configHash, values);
+	const rewrite = rewriteWarehouseConfigYaml(currentYaml, connectionName, configHash, values);
 	const generatedEnvVars = Object.fromEntries(
 		Object.entries(rewrite.envVarNames).map(([fieldName, envVarName]) => [
 			envVarName,
@@ -78,18 +91,47 @@ async function saveWarehouseConnectionCredentialsLocked({
 	});
 
 	await validateWarehouseCredentials(userId, { provider, credentials: connection.credentials });
-	assertConfigHash(fs.readFileSync(target, 'utf8'), configHash);
+	const latestYaml = await readWarehouseConfig(access);
+	if (!latestYaml) {
+		throw new HandlerError('CONFLICT', 'nao_config.yaml changed while credentials were being saved.');
+	}
+	assertConfigHash(latestYaml, configHash);
 	await mergeProjectWarehouseEnvVars(projectId, connectionName, provider, generatedEnvVars);
+	await writeWarehouseConfig(access, rewrite.yaml, configHash);
+}
 
+async function readWarehouseConfig(access: ContextExplorerFileAccess): Promise<string | null> {
+	if (usesLocalProjectFile(access)) {
+		const configPath = path.join(canonicalizeWriteRoot(access.projectFolder), 'nao_config.yaml');
+		return fs.existsSync(configPath) ? fs.readFileSync(configPath, 'utf8') : null;
+	}
+	return (await readFileContent(CONFIG_PATH, access)).content;
+}
+
+async function writeWarehouseConfig(
+	access: ContextExplorerFileAccess,
+	content: string,
+	expectedHash: string,
+): Promise<void> {
+	if (!usesLocalProjectFile(access)) {
+		await writeFileContent(CONFIG_PATH, content, expectedHash, access);
+		return;
+	}
+	const root = canonicalizeWriteRoot(access.projectFolder);
+	const target = path.join(root, 'nao_config.yaml');
 	writeFileAtomically({
-		content: rewrite.yaml,
+		content,
 		displayPath: 'nao_config.yaml',
 		root,
 		target,
 		beforeRename: () => {
-			assertConfigHash(fs.readFileSync(target, 'utf8'), configHash);
+			assertConfigHash(fs.readFileSync(target, 'utf8'), expectedHash);
 		},
 	});
+}
+
+function usesLocalProjectFile(access: ContextExplorerFileAccess): boolean {
+	return !access.managedRepository && access.git.status === 'unavailable' && access.git.reason === 'no-repo';
 }
 
 function parseReplacementValue(

@@ -17,6 +17,7 @@ vi.mock('../../src/queries/project-warehouse-credentials.queries', () => ({
 		return storage.credentials.get(connectionName) ?? null;
 	}),
 	listProjectWarehouseCredentials: vi.fn(async () => [...storage.credentials.values()]),
+	listProjectWarehouseCredentialsByIdentity: vi.fn(async () => [...storage.credentials.values()]),
 	upsertProjectWarehouseCredentials: vi.fn(
 		async (_projectId: string, connectionName: string, provider: string, encryptedCredentials: string) => {
 			storage.credentials.set(connectionName, {
@@ -32,6 +33,7 @@ vi.mock('../../src/queries/project-warehouse-credentials.queries', () => ({
 import {
 	getProjectWarehouseCredentialsSummaries,
 	getProjectWarehouseEnvVars,
+	getProjectWarehouseEnvVarsByIdentity,
 	mergeProjectWarehouseEnvVars,
 	saveProjectWarehouseEnvVars,
 	updateProjectWarehouseCredentials,
@@ -93,6 +95,11 @@ describe('warehouse credentials', () => {
 		});
 
 		expect(await getProjectWarehouseEnvVars('project-1')).toEqual({
+			NAO_ONBOARDING_POSTGRES_PASSWORD: '"secret"',
+			NAO_ONBOARDING_POSTGRES_PORT: '5432',
+			NAO_WAREHOUSE_ANALYTICS_TOKEN: '"snowflake-token"',
+		});
+		await expect(getProjectWarehouseEnvVarsByIdentity('project-1', 'org-1')).resolves.toEqual({
 			NAO_ONBOARDING_POSTGRES_PASSWORD: '"secret"',
 			NAO_ONBOARDING_POSTGRES_PORT: '5432',
 			NAO_WAREHOUSE_ANALYTICS_TOKEN: '"snowflake-token"',

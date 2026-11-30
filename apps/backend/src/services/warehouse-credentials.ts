@@ -37,24 +37,15 @@ export async function saveProjectWarehouseEnvVars(
 
 export async function getProjectWarehouseEnvVars(projectId: string): Promise<Record<string, string>> {
 	const storedConnections = await credentialsQueries.listProjectWarehouseCredentials(projectId);
-	const envVars: Record<string, string> = {};
-	for (const connection of storedConnections) {
-		for (const [name, value] of Object.entries(decryptStoredEnvVars(connection.encryptedCredentials))) {
-			if (Object.hasOwn(envVars, name)) {
-				throw new Error(`Duplicate warehouse environment variable: ${name}`);
-			}
-			envVars[name] = value;
-		}
-	}
-	return envVars;
+	return mergeStoredConnectionEnvVars(storedConnections);
 }
 
 export async function getProjectWarehouseEnvVarsByIdentity(
 	projectId: string,
 	orgId: string | null,
 ): Promise<Record<string, string> | null> {
-	const storedCredentials = await credentialsQueries.getProjectWarehouseCredentialsByIdentity(projectId, orgId);
-	return storedCredentials ? decryptStoredEnvVars(storedCredentials.encryptedCredentials) : null;
+	const storedConnections = await credentialsQueries.listProjectWarehouseCredentialsByIdentity(projectId, orgId);
+	return storedConnections.length > 0 ? mergeStoredConnectionEnvVars(storedConnections) : null;
 }
 
 /** Describes the stored warehouse credentials of a project without revealing their values. */
@@ -129,6 +120,21 @@ function decryptStoredEnvVars(encryptedCredentials: string): Record<string, stri
 	} catch {
 		throw new Error('Invalid warehouse environment');
 	}
+}
+
+function mergeStoredConnectionEnvVars(
+	storedConnections: readonly { encryptedCredentials: string }[],
+): Record<string, string> {
+	const envVars: Record<string, string> = {};
+	for (const connection of storedConnections) {
+		for (const [name, value] of Object.entries(decryptStoredEnvVars(connection.encryptedCredentials))) {
+			if (Object.hasOwn(envVars, name)) {
+				throw new Error(`Duplicate warehouse environment variable: ${name}`);
+			}
+			envVars[name] = value;
+		}
+	}
+	return envVars;
 }
 
 function encodeLikeStoredValue(storedValue: string, value: string, name: string): string {

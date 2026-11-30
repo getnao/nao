@@ -309,6 +309,7 @@ export function ContextDocView({
 									connectionLabels={warehouseConnectionLabels}
 									selectedConnection={selectedWarehouseConnection}
 									onSelectConnection={openWarehouseConnection}
+									onDirtyChange={setIsDirty}
 								/>
 							) : skillPage ? (
 								<ContextHubSkillPage
@@ -410,11 +411,13 @@ function WarehouseConnectionPage({
 	connectionLabels,
 	selectedConnection,
 	onSelectConnection,
+	onDirtyChange,
 }: {
 	connections: WarehouseConfigSummary[];
 	connectionLabels: ReadonlyMap<string, string>;
 	selectedConnection: WarehouseConfigSummary;
 	onSelectConnection: (connectionName: string) => void;
+	onDirtyChange: (isDirty: boolean) => void;
 }) {
 	return (
 		<div className='flex h-full flex-col'>
@@ -431,7 +434,7 @@ function WarehouseConnectionPage({
 			</TabBar>
 			<div className='min-h-0 flex-1 overflow-y-auto'>
 				<div className='mx-auto w-full max-w-5xl px-8 py-8'>
-					<WarehouseConnectionCredentials summary={selectedConnection} />
+					<WarehouseConnectionCredentials summary={selectedConnection} onDirtyChange={onDirtyChange} />
 				</div>
 			</div>
 		</div>

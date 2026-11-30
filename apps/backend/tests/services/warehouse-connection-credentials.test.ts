@@ -4,6 +4,7 @@ import path from 'node:path';
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type { ContextExplorerFileAccess } from '../../src/services/context-explorer.service';
 import { useTemporaryFolders } from '../helpers/temporary-folders';
 
 const mocks = vi.hoisted(() => ({
@@ -11,6 +12,8 @@ const mocks = vi.hoisted(() => ({
 	getWarehouseEnvVars: vi.fn(),
 	mergeWarehouseEnvVars: vi.fn(),
 	validateWarehouseCredentials: vi.fn(),
+	readFileContent: vi.fn(),
+	writeFileContent: vi.fn(),
 }));
 
 vi.mock('../../src/queries/project.queries', () => ({
@@ -26,8 +29,16 @@ vi.mock('../../src/services/warehouse-credentials', () => ({
 	getProjectWarehouseEnvVars: mocks.getWarehouseEnvVars,
 	mergeProjectWarehouseEnvVars: mocks.mergeWarehouseEnvVars,
 }));
+vi.mock('../../src/services/context-explorer.service', async (importOriginal) => ({
+	...(await importOriginal<typeof import('../../src/services/context-explorer.service')>()),
+	readFileContent: mocks.readFileContent,
+	writeFileContent: mocks.writeFileContent,
+}));
 
-import { saveWarehouseConnectionCredentials } from '../../src/services/warehouse-connection-credentials';
+import {
+	getWarehouseConfigSummary,
+	saveWarehouseConnectionCredentials,
+} from '../../src/services/warehouse-connection-credentials';
 
 const createTemporaryFolder = useTemporaryFolders();
 
@@ -37,6 +48,7 @@ beforeEach(() => {
 	mocks.getWarehouseEnvVars.mockResolvedValue({});
 	mocks.validateWarehouseCredentials.mockResolvedValue({ valid: true });
 	mocks.mergeWarehouseEnvVars.mockResolvedValue(undefined);
+	mocks.writeFileContent.mockResolvedValue({ hash: 'updated-hash' });
 });
 
 describe('saveWarehouseConnectionCredentials', () => {
@@ -50,7 +62,7 @@ describe('saveWarehouseConnectionCredentials', () => {
 
 		await saveWarehouseConnectionCredentials({
 			projectId: 'project-1',
-			projectFolder,
+			access: localAccess(projectFolder),
 			userId: 'user-1',
 			connectionName: 'analytics',
 			configHash: hash(originalYaml),
@@ -78,6 +90,58 @@ describe('saveWarehouseConnectionCredentials', () => {
 		expect(updatedYaml).not.toContain('new-secret');
 	});
 
+	it.each([
+		['a user-connected repository', userConnectedAccess],
+		['a nao-managed repository', managedAccess],
+	])('delegates the YAML update for %s', async (_label, createAccess) => {
+		const projectFolder = createProject();
+		const configPath = path.join(projectFolder, 'nao_config.yaml');
+		const originalYaml = fs.readFileSync(configPath, 'utf8');
+		const access = createAccess(projectFolder);
+		mocks.readFileContent.mockResolvedValue({
+			content: originalYaml,
+			hash: hash(originalYaml),
+			isEditable: true,
+			reason: null,
+		});
+
+		await saveWarehouseConnectionCredentials({
+			projectId: 'project-1',
+			access,
+			userId: 'user-1',
+			connectionName: 'analytics',
+			configHash: hash(originalYaml),
+			values: { password: 'new-secret' },
+		});
+
+		expect(mocks.writeFileContent).toHaveBeenCalledWith(
+			'/nao_config.yaml',
+			expect.stringContaining("env('NAO_WAREHOUSE_ANALYTICS_PASSWORD')"),
+			hash(originalYaml),
+			access,
+		);
+		expect(fs.readFileSync(configPath, 'utf8')).toBe(originalYaml);
+	});
+
+	it('summarizes the effective repository config', async () => {
+		const projectFolder = createProject();
+		const access = userConnectedAccess(projectFolder);
+		const content = fs
+			.readFileSync(path.join(projectFolder, 'nao_config.yaml'), 'utf8')
+			.replace('name: analytics', 'name: worktree-analytics');
+		mocks.readFileContent.mockResolvedValue({
+			content,
+			hash: hash(content),
+			isEditable: true,
+			reason: null,
+		});
+
+		const summary = await getWarehouseConfigSummary(access);
+
+		expect(summary?.connections[0]?.name).toBe('worktree-analytics');
+		expect(mocks.readFileContent).toHaveBeenCalledWith('/nao_config.yaml', access);
+	});
+
 	it('uses catalogue types for missing number and boolean fields', async () => {
 		const projectFolder = createProjectWithDatabase([
 			'  - name: analytics',
@@ -90,7 +154,7 @@ describe('saveWarehouseConnectionCredentials', () => {
 
 		await saveWarehouseConnectionCredentials({
 			projectId: 'project-1',
-			projectFolder,
+			access: localAccess(projectFolder),
 			userId: 'user-1',
 			connectionName: 'analytics',
 			configHash: hash(originalYaml),
@@ -119,7 +183,7 @@ describe('saveWarehouseConnectionCredentials', () => {
 
 		await saveWarehouseConnectionCredentials({
 			projectId: 'project-1',
-			projectFolder,
+			access: localAccess(projectFolder),
 			userId: 'user-1',
 			connectionName: 'analytics',
 			configHash: hash(originalYaml),
@@ -136,6 +200,40 @@ describe('saveWarehouseConnectionCredentials', () => {
 		expect(mocks.mergeWarehouseEnvVars).toHaveBeenCalledWith('project-1', 'analytics', 'bigquery', {
 			NAO_WAREHOUSE_ANALYTICS_CREDENTIALS_JSON: '{"type":"service_account"}',
 		});
+	});
+
+	it('validates Snowflake PAT connections without forwarding the derived authenticator', async () => {
+		const projectFolder = createProjectWithDatabase([
+			'  - name: snowflake-prod',
+			'    type: snowflake',
+			'    account_id: org-account',
+			'    username: nao',
+			'    token: old-token',
+			'    authenticator: programmatic_access_token',
+			'    database: analytics',
+		]);
+		const configPath = path.join(projectFolder, 'nao_config.yaml');
+		const originalYaml = fs.readFileSync(configPath, 'utf8');
+
+		await saveWarehouseConnectionCredentials({
+			projectId: 'project-1',
+			access: localAccess(projectFolder),
+			userId: 'user-1',
+			connectionName: 'snowflake-prod',
+			configHash: hash(originalYaml),
+			values: { token: 'new-token' },
+		});
+
+		expect(mocks.validateWarehouseCredentials).toHaveBeenCalledWith('user-1', {
+			provider: 'snowflake',
+			credentials: {
+				account_id: 'org-account',
+				username: 'nao',
+				token: 'new-token',
+				database: 'analytics',
+			},
+		});
+		expect(fs.readFileSync(configPath, 'utf8')).toContain('authenticator: programmatic_access_token');
 	});
 
 	it.each([
@@ -161,7 +259,7 @@ describe('saveWarehouseConnectionCredentials', () => {
 		await expect(
 			saveWarehouseConnectionCredentials({
 				projectId: 'project-1',
-				projectFolder,
+				access: localAccess(projectFolder),
 				userId: 'user-1',
 				connectionName: 'analytics',
 				configHash: hash(originalYaml),
@@ -184,7 +282,7 @@ describe('saveWarehouseConnectionCredentials', () => {
 		await expect(
 			saveWarehouseConnectionCredentials({
 				projectId: 'project-1',
-				projectFolder,
+				access: localAccess(projectFolder),
 				userId: 'user-1',
 				connectionName: 'analytics',
 				configHash: hash(originalYaml),
@@ -206,7 +304,7 @@ describe('saveWarehouseConnectionCredentials', () => {
 
 		await saveWarehouseConnectionCredentials({
 			projectId: 'project-1',
-			projectFolder,
+			access: localAccess(projectFolder),
 			userId: 'user-1',
 			connectionName: 'analytics',
 			configHash,
@@ -231,6 +329,54 @@ function createProject(password = 'old-secret'): string {
 		`    password: ${password}`,
 		'    templates: [columns, preview]',
 	]);
+}
+
+function localAccess(projectFolder: string): ContextExplorerFileAccess {
+	return {
+		projectFolder,
+		git: {
+			status: 'unavailable',
+			reason: 'no-repo',
+			message: 'No context repository is connected.',
+			repo: null,
+		},
+		draftOwner: { projectId: 'project-1', userId: 'user-1' },
+	};
+}
+
+function userConnectedAccess(projectFolder: string): ContextExplorerFileAccess {
+	return {
+		projectFolder,
+		git: {
+			status: 'available',
+			repo: {
+				provider: 'github',
+				repoFullName: 'nao/example',
+				branch: 'nao/context-edits',
+				source: 'settings',
+				worktreeRoot: projectFolder,
+				projectPrefix: '',
+			},
+			context: {
+				projectId: 'project-1',
+				projectFolder,
+				userId: 'user-1',
+				user: { name: 'User', email: 'user@example.com' },
+				token: 'token',
+			},
+		},
+		draftOwner: { projectId: 'project-1', userId: 'user-1' },
+	};
+}
+
+function managedAccess(projectFolder: string): ContextExplorerFileAccess {
+	return {
+		...localAccess(projectFolder),
+		managedRepository: {
+			repoFullName: 'nao-projects/example',
+			author: { name: 'User', email: 'user@example.com' },
+		},
+	};
 }
 
 function createProjectWithDatabase(databaseLines: string[]): string {

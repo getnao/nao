@@ -2,7 +2,7 @@ import { requestWarehouseCredentials } from '@nao/shared/tools';
 import { getWarehouseCredentialField, isWarehouseProvider } from '@nao/shared/warehouse-credentials';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Check, Loader2 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { TrpcRouter } from '@nao/backend/trpc';
 import type { inferRouterOutputs } from '@trpc/server';
 
@@ -11,6 +11,7 @@ import { DatabaseIcon } from '@/components/ui/database-icon';
 import { ErrorMessage } from '@/components/ui/error-message';
 import { Input } from '@/components/ui/input';
 import { SettingsCard } from '@/components/ui/settings-card';
+import { Textarea } from '@/components/ui/textarea';
 import { trpc } from '@/main';
 
 const STORED_VALUE_MASK = '••••••••';
@@ -18,11 +19,23 @@ const STORED_VALUE_MASK = '••••••••';
 export type WarehouseConfigSummary = inferRouterOutputs<TrpcRouter>['project']['getWarehouseConfigSummaries'][number];
 type WarehouseConfigField = WarehouseConfigSummary['fields'][number];
 
-export function WarehouseConnectionCredentials({ summary }: { summary: WarehouseConfigSummary }) {
-	return <WarehouseConnectionCredentialsForm key={summary.name} summary={summary} />;
+export function WarehouseConnectionCredentials({
+	summary,
+	onDirtyChange,
+}: {
+	summary: WarehouseConfigSummary;
+	onDirtyChange: (isDirty: boolean) => void;
+}) {
+	return <WarehouseConnectionCredentialsForm key={summary.name} summary={summary} onDirtyChange={onDirtyChange} />;
 }
 
-function WarehouseConnectionCredentialsForm({ summary }: { summary: WarehouseConfigSummary }) {
+function WarehouseConnectionCredentialsForm({
+	summary,
+	onDirtyChange,
+}: {
+	summary: WarehouseConfigSummary;
+	onDirtyChange: (isDirty: boolean) => void;
+}) {
 	const queryClient = useQueryClient();
 	const [replacements, setReplacements] = useState<Record<string, string>>({});
 	const [savedFields, setSavedFields] = useState<Set<string>>(new Set());
@@ -40,6 +53,9 @@ function WarehouseConnectionCredentialsForm({ summary }: { summary: WarehouseCon
 	});
 	const changedValues = Object.fromEntries(Object.entries(replacements).filter(([, value]) => value.length > 0));
 	const hasChanges = Object.keys(changedValues).length > 0;
+	useEffect(() => {
+		onDirtyChange(hasChanges);
+	}, [hasChanges, onDirtyChange]);
 	const providerLabel =
 		summary.provider && summary.provider in requestWarehouseCredentials.WAREHOUSE_PROVIDER_LABELS
 			? requestWarehouseCredentials.WAREHOUSE_PROVIDER_LABELS[
@@ -85,6 +101,7 @@ function WarehouseConnectionCredentialsForm({ summary }: { summary: WarehouseCon
 						<CredentialField
 							key={field.name}
 							field={field}
+							provider={summary.provider}
 							isConfigured={field.configured || savedFields.has(field.name)}
 							value={replacements[field.name] ?? ''}
 							onChange={(value) => {
@@ -109,16 +126,22 @@ function WarehouseConnectionCredentialsForm({ summary }: { summary: WarehouseCon
 
 function CredentialField({
 	field,
+	provider,
 	isConfigured,
 	value,
 	onChange,
 }: {
 	field: WarehouseConfigField;
+	provider: string | null;
 	isConfigured: boolean;
 	value: string;
 	onChange: (value: string) => void;
 }) {
 	const inputId = `warehouse-config-${field.name}`;
+	const inputType =
+		provider && isWarehouseProvider(provider)
+			? getWarehouseCredentialField(provider, field.name)?.input
+			: undefined;
 	return (
 		<div className='grid gap-1.5'>
 			<div className='flex items-center justify-between gap-2'>
@@ -126,15 +149,27 @@ function CredentialField({
 					{field.label}
 				</label>
 			</div>
-			<Input
-				id={inputId}
-				type='password'
-				autoComplete='new-password'
-				value={value}
-				onChange={(event) => onChange(event.target.value)}
-				placeholder={isConfigured ? STORED_VALUE_MASK : 'Not configured'}
-				className='font-mono'
-			/>
+			{inputType === 'textarea' ? (
+				<Textarea
+					id={inputId}
+					autoComplete='new-password'
+					value={value}
+					onChange={(event) => onChange(event.target.value)}
+					placeholder={isConfigured ? STORED_VALUE_MASK : 'Not configured'}
+					className='min-h-32 font-mono'
+					spellCheck={false}
+				/>
+			) : (
+				<Input
+					id={inputId}
+					type='password'
+					autoComplete='new-password'
+					value={value}
+					onChange={(event) => onChange(event.target.value)}
+					placeholder={isConfigured ? STORED_VALUE_MASK : 'Not configured'}
+					className='font-mono'
+				/>
+			)}
 		</div>
 	);
 }

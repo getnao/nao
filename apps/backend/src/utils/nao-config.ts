@@ -92,6 +92,7 @@ const DATABASE_IDENTIFYING_FIELDS = ['database', 'project_id', 'dataset_id', 'ca
 const NON_EDITABLE_DATABASE_FIELDS = new Set([
 	'type',
 	'name',
+	'authenticator',
 	'include',
 	'exclude',
 	'allow_listed_only',
@@ -658,8 +659,14 @@ export function extractWarehouseConfigSummary(projectFolder: string): WarehouseC
 		return null;
 	}
 
+	return extractWarehouseConfigSummaryFromYaml(fs.readFileSync(configPath, 'utf-8'), configPath);
+}
+
+export function extractWarehouseConfigSummaryFromYaml(
+	content: string,
+	displayPath = 'nao_config.yaml',
+): WarehouseConfigSummary | null {
 	try {
-		const content = fs.readFileSync(configPath, 'utf-8');
 		const document = parseDocument(content);
 		if (document.errors.length > 0) {
 			throw document.errors[0];
@@ -671,7 +678,7 @@ export function extractWarehouseConfigSummary(projectFolder: string): WarehouseC
 			connections: databases.flatMap(toWarehouseConfigConnectionSummary),
 		};
 	} catch (error) {
-		logger.warn(`Failed to summarize ${configPath}: ${error instanceof Error ? error.message : String(error)}`, {
+		logger.warn(`Failed to summarize ${displayPath}: ${error instanceof Error ? error.message : String(error)}`, {
 			source: 'system',
 		});
 		return null;
@@ -759,14 +766,24 @@ export function rewriteWarehouseConfig(
 	}
 
 	const content = fs.readFileSync(configPath, 'utf-8');
+	return rewriteWarehouseConfigYaml(content, connectionName, configHash, replacements, configPath);
+}
+
+export function rewriteWarehouseConfigYaml(
+	content: string,
+	connectionName: string,
+	configHash: string,
+	replacements: Record<string, string>,
+	displayPath = 'nao_config.yaml',
+): WarehouseConfigRewrite {
 	const hash = createHash('sha256').update(content).digest('hex');
 	if (hash !== configHash) {
-		throw new Error(`Config file ${configPath} has been modified since it was read.`);
+		throw new Error(`Config file ${displayPath} has been modified since it was read.`);
 	}
 
 	const document = parseDocument(content);
 	if (document.errors.length > 0) {
-		throw new Error(`Failed to parse config file ${configPath}: ${document.errors[0].message}`);
+		throw new Error(`Failed to parse config file ${displayPath}: ${document.errors[0].message}`);
 	}
 	const config = document.toJS();
 	assertUniqueWarehouseEnvPrefixes(getWarehouseConnectionNames(config));

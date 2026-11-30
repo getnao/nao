@@ -42,11 +42,11 @@ export async function getProjectWarehouseCredentials(
 	return credentials ?? null;
 }
 
-export async function getProjectWarehouseCredentialsByIdentity(
+export async function listProjectWarehouseCredentialsByIdentity(
 	projectId: string,
 	orgId: string | null,
-): Promise<DBProjectWarehouseCredentials | null> {
-	const [credentials] = await db
+): Promise<DBProjectWarehouseCredentials[]> {
+	const rows = await db
 		.select({ credentials: s.projectWarehouseCredentials })
 		.from(s.projectWarehouseCredentials)
 		.innerJoin(s.project, eq(s.project.id, s.projectWarehouseCredentials.projectId))
@@ -56,8 +56,9 @@ export async function getProjectWarehouseCredentialsByIdentity(
 				orgId === null ? isNull(s.project.orgId) : eq(s.project.orgId, orgId),
 			),
 		)
+		.orderBy(s.projectWarehouseCredentials.connectionName)
 		.execute();
-	return credentials?.credentials ?? null;
+	return rows.map(({ credentials }) => credentials);
 }
 
 export function listProjectWarehouseCredentials(projectId: string) {

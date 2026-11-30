@@ -20,6 +20,8 @@ const mocks = vi.hoisted(() => ({
 	renameProject: vi.fn(),
 	canUserAccessStory: vi.fn(),
 	listShareableMembers: vi.fn(),
+	createFileAccess: vi.fn(),
+	assertNoProjectSyncWritingFiles: vi.fn(),
 }));
 
 vi.mock('../../src/env', async (importOriginal) => ({
@@ -52,6 +54,13 @@ vi.mock('../../src/queries/story.queries', () => ({
 	canUserAccessStory: mocks.canUserAccessStory,
 }));
 vi.mock('../../src/services/project-sharing.service', () => ({ listShareableMembers: mocks.listShareableMembers }));
+vi.mock('../../src/services/context-explorer-access.service', () => ({
+	createSafeFileAccess: mocks.createFileAccess,
+	createStrictFileAccess: mocks.createFileAccess,
+}));
+vi.mock('../../src/services/project-sync.service', () => ({
+	assertNoProjectSyncWritingFiles: mocks.assertNoProjectSyncWritingFiles,
+}));
 vi.mock('../../src/queries/project-saved-prompt.queries', () => ({}));
 vi.mock('../../src/queries/project-slack-config.queries', () => ({}));
 vi.mock('../../src/queries/project-teams-config.queries', () => ({}));
@@ -77,6 +86,18 @@ const createTemporaryFolder = useTemporaryFolders();
 
 beforeEach(() => {
 	mocks.getUserRoleInProject.mockResolvedValue('admin');
+	mocks.createFileAccess.mockImplementation(
+		async (projectId: string, projectFolder: string, user: { id: string }) => ({
+			projectFolder,
+			git: {
+				status: 'unavailable',
+				reason: 'no-repo',
+				message: 'No context repository is connected.',
+				repo: null,
+			},
+			draftOwner: { projectId, userId: user.id },
+		}),
+	);
 });
 
 describe('project.regenerateMessagingProviderCode', () => {

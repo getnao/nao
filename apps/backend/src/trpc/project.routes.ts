@@ -35,6 +35,7 @@ import * as whatsappConfigQueries from '../queries/project-whatsapp-config.queri
 import * as projectWhatsappLinkQueries from '../queries/project-whatsapp-link.queries';
 import * as storyQueries from '../queries/story.queries';
 import * as userQueries from '../queries/user.queries';
+import { createSafeFileAccess, createStrictFileAccess } from '../services/context-explorer-access.service';
 import { getDecisionKeysByLlmProvider } from '../services/decision.service';
 import {
 	type DefaultModelsOverview,
@@ -56,6 +57,7 @@ import { posthog, PostHogEvent } from '../services/posthog';
 import { getMissingProjectEnvVars, reconcileProjectReadiness, updateProjectEnvVars } from '../services/project.service';
 import { isProjectSetupComplete } from '../services/project-readiness.service';
 import { listShareableMembers } from '../services/project-sharing.service';
+import { assertNoProjectSyncWritingFiles } from '../services/project-sync.service';
 import { slackService } from '../services/slack';
 import { resolveDefaultDatabaseId } from '../services/sql-query-tag.service';
 import { listAvailableTranscribeModels as getAvailableTranscribeModels } from '../services/transcribe.service';
@@ -71,7 +73,10 @@ import {
 	getLlmAccessReadiness,
 	seedAllUsersLlmAccess,
 } from '../services/user-group-llm-access.service';
-import { saveWarehouseConnectionCredentials } from '../services/warehouse-connection-credentials';
+import {
+	getWarehouseConfigSummary,
+	saveWarehouseConnectionCredentials,
+} from '../services/warehouse-connection-credentials';
 import {
 	getProjectWarehouseCredentialsSummaries,
 	updateProjectWarehouseCredentials,
@@ -105,7 +110,6 @@ import {
 	extractConfiguredSemanticLayer,
 	extractConfiguredSqlQueryTag,
 	extractRequiredEnvVars,
-	extractWarehouseConfigSummary,
 } from '../utils/nao-config';
 import { findConfigLlmProvider } from '../utils/nao-config-llm';
 import { withQueryResultPreviewsInChat } from '../utils/query-result-preview';
@@ -1689,13 +1693,14 @@ export const projectRoutes = {
 		};
 	}),
 
-	getWarehouseConfigSummaries: adminProtectedProcedure.query(({ ctx }) => {
+	getWarehouseConfigSummaries: adminProtectedProcedure.query(async ({ ctx }) => {
 		assertCloudWarehouseCredentialEditing();
 		if (!ctx.project.path) {
 			return [];
 		}
 
-		const summary = extractWarehouseConfigSummary(ctx.project.path);
+		const access = await createSafeFileAccess(ctx.project.id, ctx.project.path, ctx.user);
+		const summary = await getWarehouseConfigSummary(access);
 		if (!summary) {
 			return [];
 		}
@@ -1733,15 +1738,19 @@ export const projectRoutes = {
 				throw new TRPCError({ code: 'BAD_REQUEST', message: 'Project has no configured folder.' });
 			}
 
+			const access = await createStrictFileAccess(ctx.project.id, ctx.project.path, ctx.user);
+			await assertNoProjectSyncWritingFiles(ctx.project.id, ctx.user.id, Boolean(access.managedRepository));
 			await saveWarehouseConnectionCredentials({
 				projectId: ctx.project.id,
-				projectFolder: ctx.project.path,
+				access,
 				userId: ctx.user.id,
 				...input,
 			});
 
-			await reconcileProjectReadiness(ctx.project.id);
-			void mcpService.refreshProjectConfig(ctx.project.id);
+			if (access.git.status === 'unavailable') {
+				await reconcileProjectReadiness(ctx.project.id);
+				void mcpService.refreshProjectConfig(ctx.project.id);
+			}
 		}),
 
 	updateEnvVars: adminProtectedProcedure
