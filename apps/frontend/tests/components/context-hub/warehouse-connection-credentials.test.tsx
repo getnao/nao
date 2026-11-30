@@ -4,6 +4,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { deferred } from '../../helpers/deferred';
 import { createTestQueryClient } from '../../helpers/query-client';
 import type { WarehouseConfigSummary } from '@/components/context-hub/warehouse-connection-credentials';
 import { WarehouseConnectionCredentials } from '@/components/context-hub/warehouse-connection-credentials';
@@ -87,6 +88,31 @@ describe('WarehouseConnectionCredentials', () => {
 		expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ['warehouse-config-summaries'] });
 		expect(mocks.invalidateExplorerQueries).toHaveBeenCalledWith(queryClient);
 		expect(onDirtyChange).toHaveBeenLastCalledWith(false);
+	});
+
+	it('disables credential fields until a pending save completes', async () => {
+		const save = deferred<void>();
+		mocks.updateCredentials.mockReturnValue(save.promise);
+		render(
+			<QueryClientProvider client={createTestQueryClient()}>
+				<WarehouseConnectionCredentials summary={SUMMARY} onDirtyChange={vi.fn()} />
+			</QueryClientProvider>,
+		);
+
+		const password = await screen.findByLabelText('Password');
+		const user = screen.getByLabelText('User');
+		const schema = screen.getByLabelText('Default Schema');
+		fireEvent.change(password, { target: { value: 'new-secret' } });
+		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+		await waitFor(() => expect(password.hasAttribute('disabled')).toBe(true));
+		expect(user.hasAttribute('disabled')).toBe(true);
+		expect(schema.hasAttribute('disabled')).toBe(true);
+
+		save.resolve();
+		await waitFor(() => expect(password.hasAttribute('disabled')).toBe(false));
+		expect(user.hasAttribute('disabled')).toBe(false);
+		expect(schema.hasAttribute('disabled')).toBe(false);
 	});
 
 	it('hides unconfigured Snowflake authentication methods while showing optional fields', async () => {

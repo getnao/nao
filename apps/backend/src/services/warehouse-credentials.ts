@@ -4,6 +4,7 @@ import * as credentialsQueries from '../queries/project-warehouse-credentials.qu
 import { type WarehouseProvider, warehouseProviderSchema } from '../types/warehouse';
 import { decryptSecret, encryptSecret } from '../utils/encryption';
 import { HandlerError } from '../utils/error';
+import { withKeyedLock } from '../utils/keyed-lock';
 
 const storedWarehouseEnvSchema = z.object({
 	version: z.literal(1),
@@ -16,6 +17,10 @@ export type ProjectWarehouseCredentialsSummary = {
 	updatedAt: Date;
 	fields: { name: string; label: string }[];
 };
+
+export function withProjectWarehouseCredentialsLock<T>(projectId: string, task: () => Promise<T>): Promise<T> {
+	return withKeyedLock(`warehouse-connection-credentials:${projectId}`, task);
+}
 
 export async function saveProjectWarehouseEnvVars(
 	projectId: string,
@@ -75,6 +80,16 @@ export async function getProjectWarehouseCredentialsSummaries(
 
 /** Replaces some of the stored warehouse credentials, keeping the type each value was stored with. */
 export async function updateProjectWarehouseCredentials(
+	projectId: string,
+	connectionName: string,
+	values: Record<string, string>,
+): Promise<void> {
+	return withProjectWarehouseCredentialsLock(projectId, () =>
+		updateProjectWarehouseCredentialsLocked(projectId, connectionName, values),
+	);
+}
+
+async function updateProjectWarehouseCredentialsLocked(
 	projectId: string,
 	connectionName: string,
 	values: Record<string, string>,

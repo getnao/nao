@@ -7,7 +7,6 @@ import { getWarehouseCredentialField, type WarehouseCredentialInputType } from '
 import * as projectQueries from '../queries/project.queries';
 import { warehouseProviderSchema } from '../types/warehouse';
 import { HandlerError } from '../utils/error';
-import { withKeyedLock } from '../utils/keyed-lock';
 import {
 	extractWarehouseConfigSummaryFromYaml,
 	extractWarehouseConnectionFromYaml,
@@ -16,7 +15,11 @@ import {
 import { canonicalizeWriteRoot, writeFileAtomically } from '../utils/safe-file-write';
 import { type ContextExplorerFileAccess, readFileContent, writeFileContent } from './context-explorer.service';
 import { validateWarehouseCredentials } from './onboarding/warehouse-provisioning';
-import { getProjectWarehouseEnvVars, mergeProjectWarehouseEnvVars } from './warehouse-credentials';
+import {
+	getProjectWarehouseEnvVars,
+	mergeProjectWarehouseEnvVars,
+	withProjectWarehouseCredentialsLock,
+} from './warehouse-credentials';
 
 type SaveWarehouseConnectionCredentialsInput = {
 	projectId: string;
@@ -38,7 +41,7 @@ export async function saveWarehouseConnectionCredentials({
 	projectId,
 	...input
 }: SaveWarehouseConnectionCredentialsInput): Promise<void> {
-	return withKeyedLock(`warehouse-connection-credentials:${projectId}`, () =>
+	return withProjectWarehouseCredentialsLock(projectId, () =>
 		saveWarehouseConnectionCredentialsLocked({ projectId, ...input }),
 	);
 }

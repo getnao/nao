@@ -19,15 +19,13 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../../src/queries/project.queries', () => ({
 	getEnvVars: mocks.getProjectEnvVars,
 }));
-vi.mock('../../src/utils/keyed-lock', () => ({
-	withKeyedLock: async (_key: string, run: () => Promise<unknown>) => run(),
-}));
 vi.mock('../../src/services/onboarding/warehouse-provisioning', () => ({
 	validateWarehouseCredentials: mocks.validateWarehouseCredentials,
 }));
 vi.mock('../../src/services/warehouse-credentials', () => ({
 	getProjectWarehouseEnvVars: mocks.getWarehouseEnvVars,
 	mergeProjectWarehouseEnvVars: mocks.mergeWarehouseEnvVars,
+	withProjectWarehouseCredentialsLock: async (_projectId: string, task: () => Promise<unknown>) => task(),
 }));
 vi.mock('../../src/services/context-explorer.service', async (importOriginal) => ({
 	...(await importOriginal<typeof import('../../src/services/context-explorer.service')>()),
@@ -238,6 +236,44 @@ describe('saveWarehouseConnectionCredentials', () => {
 			},
 		});
 		expect(fs.readFileSync(configPath, 'utf8')).toContain('authenticator: programmatic_access_token');
+	});
+
+	it('preserves profiling settings without forwarding them to credential validation', async () => {
+		const projectFolder = createProjectWithDatabase([
+			'  - name: analytics',
+			'    type: postgres',
+			'    host: db.example.com',
+			'    user: analytics',
+			'    password: old-secret',
+			'    profiling:',
+			'      refresh_policy: once',
+			'    ai_summary:',
+			'      refresh_policy: interval',
+			'      interval_days: 7',
+		]);
+		const configPath = path.join(projectFolder, 'nao_config.yaml');
+		const originalYaml = fs.readFileSync(configPath, 'utf8');
+
+		await saveWarehouseConnectionCredentials({
+			projectId: 'project-1',
+			access: localAccess(projectFolder),
+			userId: 'user-1',
+			connectionName: 'analytics',
+			configHash: hash(originalYaml),
+			values: { password: 'new-secret' },
+		});
+
+		expect(mocks.validateWarehouseCredentials).toHaveBeenCalledWith('user-1', {
+			provider: 'postgres',
+			credentials: {
+				host: 'db.example.com',
+				user: 'analytics',
+				password: 'new-secret',
+			},
+		});
+		const updatedYaml = fs.readFileSync(configPath, 'utf8');
+		expect(updatedYaml).toContain('profiling:\n      refresh_policy: once');
+		expect(updatedYaml).toContain('ai_summary:\n      refresh_policy: interval\n      interval_days: 7');
 	});
 
 	it.each([

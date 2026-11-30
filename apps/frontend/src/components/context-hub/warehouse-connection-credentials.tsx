@@ -108,6 +108,7 @@ function WarehouseConnectionCredentialsForm({
 							provider={summary.provider}
 							isConfigured={field.configured || savedFields.has(field.name)}
 							value={replacements[field.name] ?? ''}
+							disabled={updateMutation.isPending}
 							onChange={(value) => {
 								setSaved(false);
 								setReplacements((current) => ({ ...current, [field.name]: value }));
@@ -133,12 +134,14 @@ function CredentialField({
 	provider,
 	isConfigured,
 	value,
+	disabled,
 	onChange,
 }: {
 	field: WarehouseConfigField;
 	provider: string | null;
 	isConfigured: boolean;
 	value: string;
+	disabled: boolean;
 	onChange: (value: string) => void;
 }) {
 	const inputId = `warehouse-config-${field.name}`;
@@ -162,6 +165,7 @@ function CredentialField({
 					placeholder={isConfigured ? STORED_VALUE_MASK : 'Not configured'}
 					className='min-h-32 font-mono'
 					spellCheck={false}
+					disabled={disabled}
 				/>
 			) : (
 				<Input
@@ -172,6 +176,7 @@ function CredentialField({
 					onChange={(event) => onChange(event.target.value)}
 					placeholder={isConfigured ? STORED_VALUE_MASK : 'Not configured'}
 					className='font-mono'
+					disabled={disabled}
 				/>
 			)}
 		</div>

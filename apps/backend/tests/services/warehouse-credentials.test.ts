@@ -5,6 +5,8 @@ const storage = vi.hoisted(() => ({
 		string,
 		{ connectionName: string; provider: string; encryptedCredentials: string; updatedAt: Date }
 	>(),
+	nextReadGate: null as Promise<void> | null,
+	onReadStarted: null as (() => void) | null,
 }));
 
 vi.mock('../../src/utils/encryption', () => ({
@@ -14,7 +16,15 @@ vi.mock('../../src/utils/encryption', () => ({
 
 vi.mock('../../src/queries/project-warehouse-credentials.queries', () => ({
 	getProjectWarehouseCredentials: vi.fn(async (_projectId: string, connectionName: string) => {
-		return storage.credentials.get(connectionName) ?? null;
+		const credentials = storage.credentials.get(connectionName) ?? null;
+		const gate = storage.nextReadGate;
+		storage.nextReadGate = null;
+		storage.onReadStarted?.();
+		storage.onReadStarted = null;
+		if (gate) {
+			await gate;
+		}
+		return credentials;
 	}),
 	listProjectWarehouseCredentials: vi.fn(async () => [...storage.credentials.values()]),
 	listProjectWarehouseCredentialsByIdentity: vi.fn(async () => [...storage.credentials.values()]),
@@ -37,10 +47,13 @@ import {
 	mergeProjectWarehouseEnvVars,
 	saveProjectWarehouseEnvVars,
 	updateProjectWarehouseCredentials,
+	withProjectWarehouseCredentialsLock,
 } from '../../src/services/warehouse-credentials';
 
 beforeEach(async () => {
 	storage.credentials.clear();
+	storage.nextReadGate = null;
+	storage.onReadStarted = null;
 	await saveProjectWarehouseEnvVars('project-1', 'primary', 'postgres', {
 		NAO_ONBOARDING_POSTGRES_PASSWORD: '"secret"',
 		NAO_ONBOARDING_POSTGRES_PORT: '5432',
@@ -117,6 +130,37 @@ describe('warehouse credentials', () => {
 
 		expect(await getProjectWarehouseEnvVars('project-1')).toEqual({
 			NAO_ONBOARDING_POSTGRES_PASSWORD: '"secret"',
+			NAO_ONBOARDING_POSTGRES_PORT: '5432',
+			NAO_WAREHOUSE_PRIMARY_HOST: '"db.example.com"',
+		});
+	});
+
+	it('serializes Settings updates with Context Hub credential merges', async () => {
+		let releaseRead: () => void = () => undefined;
+		let markReadStarted: () => void = () => undefined;
+		const readStarted = new Promise<void>((resolve) => {
+			markReadStarted = resolve;
+		});
+		storage.nextReadGate = new Promise<void>((resolve) => {
+			releaseRead = resolve;
+		});
+		storage.onReadStarted = markReadStarted;
+
+		const settingsSave = updateProjectWarehouseCredentials('project-1', 'primary', {
+			NAO_ONBOARDING_POSTGRES_PASSWORD: 'new-secret',
+		});
+		await readStarted;
+		const contextHubSave = withProjectWarehouseCredentialsLock('project-1', () =>
+			mergeProjectWarehouseEnvVars('project-1', 'primary', 'postgres', {
+				NAO_WAREHOUSE_PRIMARY_HOST: '"db.example.com"',
+			}),
+		);
+
+		releaseRead();
+		await Promise.all([settingsSave, contextHubSave]);
+
+		expect(await getProjectWarehouseEnvVars('project-1')).toEqual({
+			NAO_ONBOARDING_POSTGRES_PASSWORD: '"new-secret"',
 			NAO_ONBOARDING_POSTGRES_PORT: '5432',
 			NAO_WAREHOUSE_PRIMARY_HOST: '"db.example.com"',
 		});

@@ -103,6 +103,8 @@ const NON_EDITABLE_DATABASE_FIELDS = new Set([
 	'query_history_days',
 	'query_history_sql',
 	'query_history_exclude_patterns',
+	'profiling',
+	'ai_summary',
 ]);
 const ENV_REFERENCE_PATTERN = /\$?\{\{\s*env\(\s*['"][^'"]+['"]\s*\)\s*\}\}/;
 const EXACT_ENV_REFERENCE_PATTERN = /^\$?\{\{\s*env\(\s*['"]([^'"]+)['"]\s*\)\s*\}\}$/;

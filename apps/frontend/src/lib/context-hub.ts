@@ -98,11 +98,14 @@ export function getWarehouseConnectionLabels(
 	connections: readonly WarehouseConnectionLabelSource[],
 	tables: readonly ContextHubTable[],
 ): ReadonlyMap<string, string> {
-	const connectionCounts = new Map<string, number>();
+	const providerConnectionCounts = new Map<string, number>();
 	const databases = new Map<string, Set<string>>();
 	for (const connection of connections) {
 		if (connection.provider) {
-			connectionCounts.set(connection.provider, (connectionCounts.get(connection.provider) ?? 0) + 1);
+			providerConnectionCounts.set(
+				connection.provider,
+				(providerConnectionCounts.get(connection.provider) ?? 0) + 1,
+			);
 		}
 	}
 	for (const table of tables) {
@@ -113,15 +116,26 @@ export function getWarehouseConnectionLabels(
 		}
 	}
 
+	const preferredLabels = connections.map((connection) => {
+		const syncedDatabases = connection.provider ? databases.get(connection.provider) : undefined;
+		const syncedDatabase =
+			connection.provider &&
+			providerConnectionCounts.get(connection.provider) === 1 &&
+			syncedDatabases?.size === 1
+				? syncedDatabases.values().next().value
+				: undefined;
+		return { connectionName: connection.name, label: connection.database ?? syncedDatabase ?? connection.name };
+	});
+	const labelCounts = new Map<string, number>();
+	for (const { label } of preferredLabels) {
+		labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1);
+	}
+
 	return new Map(
-		connections.map((connection) => {
-			const syncedDatabases = connection.provider ? databases.get(connection.provider) : undefined;
-			const syncedDatabase =
-				connection.provider && connectionCounts.get(connection.provider) === 1 && syncedDatabases?.size === 1
-					? syncedDatabases.values().next().value
-					: undefined;
-			return [connection.name, connection.database ?? syncedDatabase ?? connection.name];
-		}),
+		preferredLabels.map(({ connectionName, label }) => [
+			connectionName,
+			labelCounts.get(label) === 1 ? label : connectionName,
+		]),
 	);
 }
 

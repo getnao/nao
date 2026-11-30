@@ -100,6 +100,18 @@ describe('getWarehouseConnectionLabels', () => {
 
 		expect(Object.fromEntries(labels)).toEqual({ primary: 'primary', secondary: 'secondary' });
 	});
+
+	it('uses connection names when configured database labels collide', () => {
+		const labels = getWarehouseConnectionLabels(
+			[
+				{ name: 'primary', provider: 'postgres', database: 'analytics' },
+				{ name: 'replica', provider: 'postgres', database: 'analytics' },
+			],
+			[],
+		);
+
+		expect(Object.fromEntries(labels)).toEqual({ primary: 'primary', replica: 'replica' });
+	});
 });
 
 describe('Context Hub search', () => {
