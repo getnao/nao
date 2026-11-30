@@ -10,6 +10,11 @@ import {
 	type SqlQueryTagConfig,
 } from '@nao/shared/sql-query-tag';
 import { isLlmProvider, type LlmSelectedModel, type RepoProvider } from '@nao/shared/types';
+import {
+	isWarehouseProvider,
+	WAREHOUSE_PROVIDER_CATALOG,
+	type WarehouseCredentialFieldDefinition,
+} from '@nao/shared/warehouse-credentials';
 import yaml from 'js-yaml';
 import { parseDocument } from 'yaml';
 import { z } from 'zod/v4';
@@ -67,7 +72,7 @@ const NON_EDITABLE_DATABASE_FIELDS = new Set([
 	'query_history_exclude_patterns',
 ]);
 const ENV_REFERENCE_PATTERN = /\$?\{\{\s*env\(\s*['"][^'"]+['"]\s*\)\s*\}\}/;
-const EXACT_ENV_REFERENCE_PATTERN = /^\$?\{\{\s*env\(\s*['"][^'"]+['"]\s*\)\s*\}\}$/;
+const EXACT_ENV_REFERENCE_PATTERN = /^\$?\{\{\s*env\(\s*['"]([^'"]+)['"]\s*\)\s*\}\}$/;
 const RULES_FILE_CACHE_MAX_ENTRIES = 100;
 const rulesFileCache = new Map<
 	string,
@@ -92,7 +97,8 @@ export interface WarehouseConfigSummary {
 		fields: {
 			name: string;
 			label: string;
-			source: 'env' | 'literal' | 'mixed';
+			configured: boolean;
+			source: 'env' | 'literal' | 'mixed' | null;
 		}[];
 	}[];
 }
@@ -101,6 +107,16 @@ export type ConfiguredSemanticLayer = {
 	type: string;
 	manifestPath: string;
 	database: string | null;
+};
+
+export type WarehouseConfigRewrite = {
+	yaml: string;
+	envVarNames: Record<string, string>;
+};
+
+export type WarehouseConnectionConfig = {
+	provider: string;
+	credentials: Record<string, unknown>;
 };
 
 export function extractRequiredEnvVars(projectFolder: string): string[] {
@@ -420,6 +436,34 @@ export function extractWarehouseConfigSummary(projectFolder: string): WarehouseC
 	}
 }
 
+export function extractWarehouseConnectionFromYaml(
+	content: string,
+	connectionName: string,
+	envVars: Record<string, string>,
+): WarehouseConnectionConfig {
+	const document = parseDocument(content);
+	if (document.errors.length > 0) {
+		throw document.errors[0];
+	}
+
+	const { database } = findWarehouseDatabase(document.toJS(), connectionName);
+	const provider = normalizeString(database.type);
+	if (!provider) {
+		throw new Error(`Warehouse connection "${connectionName}" has no provider.`);
+	}
+
+	return {
+		provider,
+		credentials: Object.fromEntries(
+			Object.entries(database).flatMap(([fieldName, value]) =>
+				NON_EDITABLE_DATABASE_FIELDS.has(fieldName)
+					? []
+					: [[fieldName, resolveWarehouseConfigValue(value, envVars)]],
+			),
+		),
+	};
+}
+
 export function extractConfiguredDatabases(projectFolder: string): ConfiguredDatabase[] {
 	const configPath = path.join(projectFolder, 'nao_config.yaml');
 	if (!fs.existsSync(configPath)) {
@@ -461,7 +505,142 @@ export function extractConfiguredDatabases(projectFolder: string): ConfiguredDat
 	});
 }
 
-// export function updateWarehouseEnvVars(projectFolder: string, envVars: Record<string, string>): void {}
+export function rewriteWarehouseConfig(
+	projectFolder: string,
+	connectionName: string,
+	configHash: string,
+	replacements: Record<string, string>,
+): WarehouseConfigRewrite {
+	const configPath = path.join(projectFolder, 'nao_config.yaml');
+	if (!fs.existsSync(configPath)) {
+		throw new Error(`Config file ${configPath} does not exist.`);
+	}
+
+	const content = fs.readFileSync(configPath, 'utf-8');
+	const hash = createHash('sha256').update(content).digest('hex');
+	if (hash !== configHash) {
+		throw new Error(`Config file ${configPath} has been modified since it was read.`);
+	}
+
+	const document = parseDocument(content);
+	if (document.errors.length > 0) {
+		throw new Error(`Failed to parse config file ${configPath}: ${document.errors[0].message}`);
+	}
+	const config = document.toJS();
+	assertUniqueWarehouseEnvPrefixes(getWarehouseConnectionNames(config));
+	const { database, index } = findWarehouseDatabase(config, connectionName);
+
+	const provider = normalizeString(database.type);
+
+	for (const fieldName of Object.keys(replacements)) {
+		if (NON_EDITABLE_DATABASE_FIELDS.has(fieldName)) {
+			throw new Error(`Warehouse field cannot be edited: ${fieldName}`);
+		}
+
+		if (Object.hasOwn(database, fieldName)) {
+			continue;
+		}
+
+		const definition: WarehouseCredentialFieldDefinition | undefined =
+			provider && isWarehouseProvider(provider)
+				? WAREHOUSE_PROVIDER_CATALOG[provider].fields.find((field) => field.yamlKey === fieldName)
+				: undefined;
+		if (!definition) {
+			throw new Error(`Warehouse field is not supported by ${provider ?? 'this provider'}: ${fieldName}`);
+		}
+		if (definition.authenticationMethod) {
+			throw new Error(`Warehouse authentication field cannot be added: ${fieldName}`);
+		}
+	}
+
+	const envVarNames: Record<string, string> = {};
+	const referencedEnvVarNames = new Set(
+		[...content.matchAll(NAO_CONFIG_ENV_PATTERN)].map((reference) => reference[1]),
+	);
+
+	for (const fieldName of Object.keys(replacements)) {
+		const baseName = toWarehouseEnvVarName(connectionName, fieldName);
+		const envVarName = toUnusedWarehouseEnvVarName(baseName, configHash, referencedEnvVarNames);
+		envVarNames[fieldName] = envVarName;
+		referencedEnvVarNames.add(envVarName);
+		document.setIn(['databases', index, fieldName], `\${{ env('${envVarName}') }}`);
+	}
+
+	return {
+		yaml: document.toString(),
+		envVarNames,
+	};
+}
+
+function getWarehouseConnectionNames(config: unknown): string[] {
+	if (!isRecord(config) || !Array.isArray(config.databases)) {
+		return [];
+	}
+	return config.databases.flatMap((database) => {
+		const name = isRecord(database) ? normalizeString(database.name) : null;
+		return name ? [name] : [];
+	});
+}
+
+function toUnusedWarehouseEnvVarName(baseName: string, configHash: string, usedNames: Set<string>): string {
+	if (!usedNames.has(baseName)) {
+		return baseName;
+	}
+	const versionedBase = `${baseName}_${configHash.slice(0, 12).toUpperCase()}`;
+	let candidate = versionedBase;
+	for (let suffix = 2; usedNames.has(candidate); suffix += 1) {
+		candidate = `${versionedBase}_${suffix}`;
+	}
+	return candidate;
+}
+
+function findWarehouseDatabase(
+	config: unknown,
+	connectionName: string,
+): { database: Record<string, unknown>; index: number } {
+	if (!isRecord(config) || !Array.isArray(config.databases)) {
+		throw new Error('Config file is not a valid nao_config.yaml file.');
+	}
+
+	const normalizedName = normalizeString(connectionName);
+	const matches = config.databases.flatMap((database, index) =>
+		isRecord(database) && normalizeString(database.name) === normalizedName ? [{ database, index }] : [],
+	);
+	if (matches.length !== 1) {
+		throw new Error(`Expected exactly one warehouse connection named "${connectionName}".`);
+	}
+	return matches[0];
+}
+
+function resolveWarehouseConfigValue(value: unknown, envVars: Record<string, string>): unknown {
+	if (typeof value === 'string') {
+		const exactReference = value.match(EXACT_ENV_REFERENCE_PATTERN);
+		if (exactReference) {
+			return parseWarehouseEnvValue(envVars[exactReference[1]] || getDeploymentEnvVar(exactReference[1]) || '');
+		}
+		return value.replace(NAO_CONFIG_ENV_PATTERN, (_reference, name: string) => {
+			const resolved = parseWarehouseEnvValue(envVars[name] || getDeploymentEnvVar(name) || '');
+			return typeof resolved === 'string' ? resolved : JSON.stringify(resolved);
+		});
+	}
+	if (Array.isArray(value)) {
+		return value.map((item) => resolveWarehouseConfigValue(item, envVars));
+	}
+	if (isRecord(value)) {
+		return Object.fromEntries(
+			Object.entries(value).map(([key, item]) => [key, resolveWarehouseConfigValue(item, envVars)]),
+		);
+	}
+	return value;
+}
+
+function parseWarehouseEnvValue(value: string): unknown {
+	try {
+		return JSON.parse(value);
+	} catch {
+		return value;
+	}
+}
 
 export function toWarehouseEnvVarName(connectionName: string, fieldName: string): string {
 	const connection = normalizeWarehouseEnvSegment(connectionName);
@@ -482,19 +661,58 @@ function toWarehouseConfigConnectionSummary(database: unknown): WarehouseConfigS
 	if (!name) {
 		return [];
 	}
+	const provider = normalizeString(database.type);
 
 	return [
 		{
 			name,
-			provider: normalizeString(database.type),
+			provider,
 			database: normalizeIdentifyingValue(database.database),
-			fields: Object.entries(database).flatMap(([fieldName, value]) =>
-				NON_EDITABLE_DATABASE_FIELDS.has(fieldName)
-					? []
-					: [{ name: fieldName, label: toConfigFieldLabel(fieldName), source: getConfigFieldSource(value) }],
-			),
+			fields: summarizeWarehouseConfigFields(database, provider),
 		},
 	];
+}
+
+function summarizeWarehouseConfigFields(
+	database: Record<string, unknown>,
+	provider: string | null,
+): WarehouseConfigSummary['connections'][number]['fields'] {
+	const existingFields = new Map(
+		Object.entries(database).filter(([fieldName]) => !NON_EDITABLE_DATABASE_FIELDS.has(fieldName)),
+	);
+	const fields: WarehouseConfigSummary['connections'][number]['fields'] = [];
+
+	if (provider && isWarehouseProvider(provider)) {
+		for (const definition of WAREHOUSE_PROVIDER_CATALOG[provider].fields) {
+			if (existingFields.has(definition.yamlKey)) {
+				fields.push({
+					name: definition.yamlKey,
+					label: definition.label,
+					configured: true,
+					source: getConfigFieldSource(existingFields.get(definition.yamlKey)),
+				});
+				existingFields.delete(definition.yamlKey);
+			} else {
+				fields.push({
+					name: definition.yamlKey,
+					label: definition.label,
+					configured: false,
+					source: null,
+				});
+			}
+		}
+	}
+
+	for (const [fieldName, value] of existingFields) {
+		fields.push({
+			name: fieldName,
+			label: toConfigFieldLabel(fieldName),
+			configured: true,
+			source: getConfigFieldSource(value),
+		});
+	}
+
+	return fields;
 }
 
 function getConfigFieldSource(value: unknown): 'env' | 'literal' | 'mixed' {

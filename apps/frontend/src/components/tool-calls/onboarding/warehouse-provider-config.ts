@@ -1,133 +1,29 @@
-import { requestWarehouseCredentials } from '@nao/shared/tools';
+import {
+	isWarehouseProvider,
+	WAREHOUSE_PROVIDER_CATALOG,
+	WAREHOUSE_PROVIDER_LABELS,
+} from '@nao/shared/warehouse-credentials';
+import type {
+	WarehouseCredentialFormKey,
+	WarehouseProvider,
+	WarehouseProviderDefinition,
+} from '@nao/shared/warehouse-credentials';
 
-export type SqlProvider = requestWarehouseCredentials.Provider;
+export type SqlProvider = WarehouseProvider;
+export type WarehouseCredentialField = WarehouseCredentialFormKey;
 
-export type WarehouseCredentialField =
-	| 'accessToken'
-	| 'accountId'
-	| 'authMode'
-	| 'awsAccessKeyId'
-	| 'awsRegion'
-	| 'awsSecretAccessKey'
-	| 'awsSessionToken'
-	| 'catalog'
-	| 'clientId'
-	| 'clientSecret'
-	| 'database'
-	| 'datasetId'
-	| 'driver'
-	| 'gcpProjectId'
-	| 'host'
-	| 'httpPath'
-	| 'httpScheme'
-	| 'location'
-	| 'password'
-	| 'port'
-	| 'protocol'
-	| 's3StagingDirectory'
-	| 'schemaName'
-	| 'secure'
-	| 'serverHostname'
-	| 'serviceAccountJson'
-	| 'tenantId'
-	| 'user'
-	| 'warehouse'
-	| 'workgroupName';
+export { WAREHOUSE_PROVIDER_LABELS };
 
-interface SqlProviderSettings {
-	label: string;
-	defaultPort: number;
-	schemaHint?: string;
-	defaultHttpScheme?: 'http' | 'https';
-	fields: readonly WarehouseCredentialField[];
-}
+export const SQL_PROVIDER_SETTINGS: Record<SqlProvider, WarehouseProviderDefinition> = WAREHOUSE_PROVIDER_CATALOG;
 
-export const WAREHOUSE_PROVIDER_LABELS = requestWarehouseCredentials.WAREHOUSE_PROVIDER_LABELS;
-
-export const SQL_PROVIDER_SETTINGS: Record<SqlProvider, SqlProviderSettings> = {
-	athena: {
-		label: 'Amazon Athena',
-		defaultPort: 443,
-		fields: [
-			'database',
-			'awsRegion',
-			's3StagingDirectory',
-			'workgroupName',
-			'awsAccessKeyId',
-			'awsSecretAccessKey',
-			'awsSessionToken',
-		],
-	},
-	bigquery: {
-		label: 'BigQuery',
-		defaultPort: 443,
-		fields: ['gcpProjectId', 'datasetId', 'serviceAccountJson', 'location'],
-	},
-	clickhouse: {
-		label: 'ClickHouse',
-		defaultPort: 8123,
-		fields: ['host', 'port', 'database', 'user', 'password', 'protocol', 'secure'],
-	},
-	databricks: {
-		label: 'Databricks',
-		defaultPort: 443,
-		fields: ['serverHostname', 'httpPath', 'accessToken', 'catalog', 'schemaName'],
-	},
-	fabric: {
-		label: 'Fabric',
-		defaultPort: 1433,
-		fields: ['host', 'port', 'database', 'clientId', 'clientSecret', 'tenantId'],
-	},
-	motherduck: {
-		label: 'MotherDuck',
-		defaultPort: 443,
-		fields: ['accessToken', 'database'],
-	},
-	mssql: {
-		label: 'Microsoft SQL Server',
-		defaultPort: 1433,
-		fields: ['host', 'port', 'database', 'user', 'password', 'schemaName', 'driver'],
-	},
-	mysql: {
-		label: 'MySQL',
-		defaultPort: 3306,
-		schemaHint: '(optional)',
-		fields: ['host', 'port', 'database', 'user', 'password', 'schemaName'],
-	},
-	postgres: {
-		label: 'Postgres',
-		defaultPort: 5432,
-		schemaHint: '(optional, uses public by default)',
-		fields: ['host', 'port', 'database', 'user', 'password', 'schemaName'],
-	},
-	redshift: {
-		label: 'Amazon Redshift',
-		defaultPort: 5439,
-		schemaHint: '(optional, uses public by default)',
-		fields: ['host', 'port', 'database', 'user', 'password', 'schemaName'],
-	},
-	snowflake: {
-		label: 'Snowflake',
-		defaultPort: 443,
-		fields: ['database', 'user', 'schemaName', 'warehouse', 'accountId'],
-	},
-	starrocks: {
-		label: 'StarRocks',
-		defaultPort: 9030,
-		fields: ['catalog', 'host', 'port', 'database', 'user', 'password', 'schemaName'],
-	},
-	trino: {
-		label: 'Trino',
-		defaultPort: 8080,
-		defaultHttpScheme: 'http',
-		fields: ['catalog', 'host', 'port', 'httpScheme', 'user', 'password', 'schemaName'],
-	},
-};
-
-export function isSqlProvider(provider: requestWarehouseCredentials.Provider): provider is SqlProvider {
-	return Object.prototype.hasOwnProperty.call(SQL_PROVIDER_SETTINGS, provider);
+export function isSqlProvider(provider: WarehouseProvider): provider is SqlProvider {
+	return isWarehouseProvider(provider);
 }
 
 export function providerHasField(provider: SqlProvider, field: WarehouseCredentialField): boolean {
-	return SQL_PROVIDER_SETTINGS[provider].fields.includes(field);
+	const definition: WarehouseProviderDefinition = WAREHOUSE_PROVIDER_CATALOG[provider];
+	return definition.fields.some(
+		(candidate) =>
+			candidate.formKey === field && candidate.onboarding !== 'custom' && candidate.onboarding !== 'hidden',
+	);
 }

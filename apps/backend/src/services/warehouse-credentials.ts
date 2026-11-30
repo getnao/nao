@@ -97,6 +97,23 @@ export async function updateProjectWarehouseCredentials(
 	await saveProjectWarehouseEnvVars(projectId, connectionName, storedCredentials.provider, updatedEnvVars);
 }
 
+export async function mergeProjectWarehouseEnvVars(
+	projectId: string,
+	connectionName: string,
+	provider: WarehouseProvider,
+	envVars: Record<string, string>,
+): Promise<void> {
+	const storedCredentials = await credentialsQueries.getProjectWarehouseCredentials(projectId, connectionName);
+	if (storedCredentials && storedCredentials.provider !== provider) {
+		throw new HandlerError('CONFLICT', 'The stored warehouse provider does not match nao_config.yaml.');
+	}
+	const existingEnvVars = storedCredentials ? decryptStoredEnvVars(storedCredentials.encryptedCredentials) : {};
+	await saveProjectWarehouseEnvVars(projectId, connectionName, provider, {
+		...existingEnvVars,
+		...envVars,
+	});
+}
+
 function decryptStoredEnvVars(encryptedCredentials: string): Record<string, string> {
 	try {
 		const payload = storedWarehouseEnvSchema.parse(JSON.parse(decryptSecret(encryptedCredentials)));

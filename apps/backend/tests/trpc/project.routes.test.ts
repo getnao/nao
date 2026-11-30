@@ -334,6 +334,62 @@ describe('project.getProjectMembersByStoryId', () => {
 	});
 });
 
+describe('project.getWarehouseConfigSummaries', () => {
+	beforeEach(() => {
+		mocks.isCloud = true;
+	});
+
+	it('returns editable field sources and the config hash without credential values', async () => {
+		writeConfig([
+			'project_name: demo',
+			'databases:',
+			'  - name: analytics',
+			'    type: snowflake',
+			'    database: ANALYTICS',
+			'    token: literal-private-token',
+			`    password: "\${{ env('SNOWFLAKE_PASSWORD') }}"`,
+			'    templates: [columns, preview]',
+		]);
+
+		const summaries = await caller.getWarehouseConfigSummaries();
+
+		expect(summaries).toEqual([
+			{
+				name: 'analytics',
+				provider: 'snowflake',
+				database: 'ANALYTICS',
+				configHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+				fields: [
+					{ name: 'database', label: 'Database Name', configured: true, source: 'literal' },
+					{ name: 'username', label: 'Username', configured: false, source: null },
+					{ name: 'schema_name', label: 'Default Schema', configured: false, source: null },
+					{ name: 'warehouse', label: 'Warehouse', configured: false, source: null },
+					{ name: 'account_id', label: 'Account Identifier', configured: false, source: null },
+					{ name: 'password', label: 'Password', configured: true, source: 'env' },
+					{ name: 'private_key', label: 'Private Key', configured: false, source: null },
+					{ name: 'passphrase', label: 'Private Key Passphrase', configured: false, source: null },
+					{ name: 'token', label: 'Programmatic Access Token', configured: true, source: 'literal' },
+				],
+			},
+		]);
+		expect(JSON.stringify(summaries)).not.toContain('literal-private-token');
+		expect(JSON.stringify(summaries)).not.toContain('SNOWFLAKE_PASSWORD');
+	});
+
+	it('rejects warehouse credential access on self-hosted deployments', async () => {
+		mocks.isCloud = false;
+
+		await expect(caller.getWarehouseConfigSummaries()).rejects.toMatchObject({ code: 'FORBIDDEN' });
+		await expect(
+			caller.updateWarehouseConnectionCredentials({
+				connectionName: 'analytics',
+				configHash: 'a'.repeat(64),
+				values: { password: 'secret' },
+			}),
+		).rejects.toMatchObject({ code: 'FORBIDDEN' });
+	});
+});
+
 function project() {
 	return {
 		id: 'project-id',

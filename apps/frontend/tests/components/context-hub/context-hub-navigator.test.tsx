@@ -22,12 +22,7 @@ vi.mock('@/main', () => ({
 
 afterEach(cleanup);
 
-const WAREHOUSE_CONNECTIONS = [
-	{ key: 'snowflake-analytics', provider: 'snowflake', database: 'ANALYTICS' },
-	{ key: 'postgres-operations', provider: 'postgres', database: 'operations' },
-];
-
-function renderNavigator(warehouseConnections = WAREHOUSE_CONNECTIONS, onOpenWarehouseConnection = vi.fn()) {
+function renderNavigator(onOpenWarehouseCredentials?: () => void) {
 	render(
 		<QueryClientProvider client={createTestQueryClient()}>
 			<ContextHubNavigator
@@ -43,29 +38,26 @@ function renderNavigator(warehouseConnections = WAREHOUSE_CONNECTIONS, onOpenWar
 				onNewSkill={vi.fn()}
 				skillPage={null}
 				onOpenSkillPage={vi.fn()}
-				warehouseConnections={warehouseConnections}
-				selectedWarehouseConnectionKey={warehouseConnections[0]?.key ?? null}
-				onOpenWarehouseConnection={onOpenWarehouseConnection}
+				onOpenWarehouseCredentials={onOpenWarehouseCredentials}
 			/>
 		</QueryClientProvider>,
 	);
 }
 
 describe('ContextHubNavigator', () => {
-	it('hides warehouse connections when the project has none', () => {
-		renderNavigator([]);
+	it('does not show a separate warehouse connection section', () => {
+		renderNavigator();
 
 		expect(screen.queryByText('Warehouse connection')).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Manage warehouse credentials' })).toBeNull();
 	});
 
-	it('shows, counts, and opens every connected warehouse', () => {
-		const onOpenWarehouseConnection = vi.fn();
-		renderNavigator(WAREHOUSE_CONNECTIONS, onOpenWarehouseConnection);
+	it('opens warehouse credentials from the Tables section action', () => {
+		const onOpenWarehouseCredentials = vi.fn();
+		renderNavigator(onOpenWarehouseCredentials);
 
-		expect(screen.getByText('Warehouse connection').closest('div')?.textContent).toContain('2');
-		expect(screen.getByText('operations')).toBeDefined();
-		fireEvent.click(screen.getByText('ANALYTICS'));
+		fireEvent.click(screen.getByRole('button', { name: 'Manage warehouse credentials' }));
 
-		expect(onOpenWarehouseConnection).toHaveBeenCalledWith('snowflake-analytics');
+		expect(onOpenWarehouseCredentials).toHaveBeenCalledOnce();
 	});
 });

@@ -10,7 +10,9 @@ import {
 	extractRequiredEnvVars,
 	extractRulesFile,
 	extractWarehouseConfigSummary,
+	extractWarehouseConnectionFromYaml,
 	resolveEnvReferences,
+	rewriteWarehouseConfig,
 	toWarehouseEnvVarName,
 } from '../../src/utils/nao-config';
 import { restoreProcessEnvAfterEach } from '../helpers/process-env-snapshot';
@@ -57,6 +59,7 @@ describe('extractWarehouseConfigSummary', () => {
 				'    database: ANALYTICS',
 				'    account_id: xy12345',
 				`    token: "\${{ env('SNOWFLAKE_TOKEN') }}"`,
+				'    custom_option: retained',
 				'    templates: [columns, preview]',
 				'  - name: reporting',
 				'    type: bigquery',
@@ -78,9 +81,16 @@ describe('extractWarehouseConfigSummary', () => {
 				provider: 'snowflake',
 				database: 'ANALYTICS',
 				fields: [
-					{ name: 'database', label: 'Database', source: 'literal' },
-					{ name: 'account_id', label: 'Account id', source: 'literal' },
-					{ name: 'token', label: 'Token', source: 'env' },
+					{ name: 'database', label: 'Database Name', configured: true, source: 'literal' },
+					{ name: 'username', label: 'Username', configured: false, source: null },
+					{ name: 'schema_name', label: 'Default Schema', configured: false, source: null },
+					{ name: 'warehouse', label: 'Warehouse', configured: false, source: null },
+					{ name: 'account_id', label: 'Account Identifier', configured: true, source: 'literal' },
+					{ name: 'password', label: 'Password', configured: false, source: null },
+					{ name: 'private_key', label: 'Private Key', configured: false, source: null },
+					{ name: 'passphrase', label: 'Private Key Passphrase', configured: false, source: null },
+					{ name: 'token', label: 'Programmatic Access Token', configured: true, source: 'env' },
+					{ name: 'custom_option', label: 'Custom option', configured: true, source: 'literal' },
 				],
 			},
 			{
@@ -88,18 +98,181 @@ describe('extractWarehouseConfigSummary', () => {
 				provider: 'bigquery',
 				database: null,
 				fields: [
-					{ name: 'project_id', label: 'Project id', source: 'literal' },
-					{ name: 'credentials_json', label: 'Credentials json', source: 'mixed' },
+					{ name: 'project_id', label: 'GCP Project ID', configured: true, source: 'literal' },
+					{ name: 'dataset_id', label: 'Dataset ID', configured: false, source: null },
+					{ name: 'credentials_json', label: 'Service Account JSON', configured: true, source: 'mixed' },
+					{ name: 'location', label: 'Location', configured: false, source: null },
 				],
 			},
 		]);
 		expect(JSON.stringify(summary)).not.toContain('xy12345');
 		expect(JSON.stringify(summary)).not.toContain('literal-private-key');
+		expect(JSON.stringify(summary)).not.toContain('retained');
 		expect(JSON.stringify(summary)).not.toContain('ignored-without-a-name');
+		expect(JSON.stringify(summary)).not.toContain('SNOWFLAKE_TOKEN');
+		expect(JSON.stringify(summary)).not.toContain('BIGQUERY_CLIENT_EMAIL');
 	});
 
 	it('returns null when nao_config.yaml is absent', () => {
 		expect(extractWarehouseConfigSummary(createProject({}))).toBeNull();
+	});
+
+	it('keeps connections with the same provider and database distinct by name', () => {
+		const dir = createProject({
+			naoConfig: [
+				'databases:',
+				'  - name: primary',
+				'    type: postgres',
+				'    database: analytics',
+				'  - name: replica',
+				'    type: postgres',
+				'    database: analytics',
+			],
+		});
+
+		expect(extractWarehouseConfigSummary(dir)?.connections.map(({ name }) => name)).toEqual(['primary', 'replica']);
+	});
+});
+
+describe('rewriteWarehouseConfig', () => {
+	it('replaces editable fields with environment references without exposing submitted values', () => {
+		const dir = createProject({
+			naoConfig: [
+				'# project comment',
+				'project_name: demo',
+				'databases:',
+				'  - name: analytics',
+				'    type: postgres',
+				'    host: db.example.com',
+				'    port: 5432',
+				'    password: old-secret',
+				'    templates: [columns, preview]',
+			],
+		});
+		const configHash = extractWarehouseConfigSummary(dir)!.configHash;
+
+		const result = rewriteWarehouseConfig(dir, 'analytics', configHash, {
+			password: 'new-secret',
+			port: '5433',
+		});
+
+		expect(result.envVarNames).toEqual({
+			password: 'NAO_WAREHOUSE_ANALYTICS_PASSWORD',
+			port: 'NAO_WAREHOUSE_ANALYTICS_PORT',
+		});
+		expect(result.yaml).toContain('# project comment');
+		expect(result.yaml).toContain("password: ${{ env('NAO_WAREHOUSE_ANALYTICS_PASSWORD') }}");
+		expect(result.yaml).toContain("port: ${{ env('NAO_WAREHOUSE_ANALYTICS_PORT') }}");
+		expect(result.yaml).toContain('templates: [ columns, preview ]');
+		expect(result.yaml).not.toContain('new-secret');
+
+		expect(
+			extractWarehouseConnectionFromYaml(result.yaml, 'analytics', {
+				NAO_WAREHOUSE_ANALYTICS_PASSWORD: '"new-secret"',
+				NAO_WAREHOUSE_ANALYTICS_PORT: '5433',
+			}),
+		).toEqual({
+			provider: 'postgres',
+			credentials: {
+				host: 'db.example.com',
+				port: 5433,
+				password: 'new-secret',
+			},
+		});
+	});
+
+	it('adds allowlisted fields and still edits existing custom fields without exposing values', () => {
+		const dir = createProject({
+			naoConfig: ['databases:', '  - name: analytics', '    type: postgres', '    custom_option: old-value'],
+		});
+		const configHash = extractWarehouseConfigSummary(dir)!.configHash;
+
+		const result = rewriteWarehouseConfig(dir, 'analytics', configHash, {
+			schema_name: 'private',
+			custom_option: 'new-value',
+		});
+
+		expect(result.envVarNames).toEqual({
+			schema_name: 'NAO_WAREHOUSE_ANALYTICS_SCHEMA_NAME',
+			custom_option: 'NAO_WAREHOUSE_ANALYTICS_CUSTOM_OPTION',
+		});
+		expect(result.yaml).toContain("schema_name: ${{ env('NAO_WAREHOUSE_ANALYTICS_SCHEMA_NAME') }}");
+		expect(result.yaml).toContain("custom_option: ${{ env('NAO_WAREHOUSE_ANALYTICS_CUSTOM_OPTION') }}");
+		expect(result.yaml).not.toContain('private');
+		expect(result.yaml).not.toContain('new-value');
+	});
+
+	it('edits configured Snowflake authentication fields but rejects adding another method', () => {
+		const dir = createProject({
+			naoConfig: ['databases:', '  - name: analytics', '    type: snowflake', '    password: old-secret'],
+		});
+		const configHash = extractWarehouseConfigSummary(dir)!.configHash;
+
+		const result = rewriteWarehouseConfig(dir, 'analytics', configHash, { password: 'new-secret' });
+		expect(result.yaml).toContain("password: ${{ env('NAO_WAREHOUSE_ANALYTICS_PASSWORD') }}");
+
+		for (const fieldName of ['private_key', 'passphrase', 'token']) {
+			expect(() => rewriteWarehouseConfig(dir, 'analytics', configHash, { [fieldName]: 'value' })).toThrow(
+				`Warehouse authentication field cannot be added: ${fieldName}`,
+			);
+		}
+	});
+
+	it('rejects stale hashes, unknown fields, and non-editable fields', () => {
+		const dir = createProject({
+			naoConfig: ['databases:', '  - name: analytics', '    type: postgres', '    password: old-secret'],
+		});
+		const configHash = extractWarehouseConfigSummary(dir)!.configHash;
+
+		expect(() => rewriteWarehouseConfig(dir, 'analytics', '0'.repeat(64), { password: 'secret' })).toThrow(
+			'modified since it was read',
+		);
+		expect(() => rewriteWarehouseConfig(dir, 'analytics', configHash, { missing: 'secret' })).toThrow(
+			'Warehouse field is not supported by postgres: missing',
+		);
+		for (const fieldName of ['name', 'type', 'templates']) {
+			expect(() => rewriteWarehouseConfig(dir, 'analytics', configHash, { [fieldName]: 'value' })).toThrow(
+				`Warehouse field cannot be edited: ${fieldName}`,
+			);
+		}
+	});
+
+	it('versions an environment variable name that the current config already references', () => {
+		const dir = createProject({
+			naoConfig: [
+				'databases:',
+				'  - name: analytics',
+				'    type: postgres',
+				`    password: "\${{ env('NAO_WAREHOUSE_ANALYTICS_PASSWORD') }}"`,
+			],
+		});
+		const configHash = extractWarehouseConfigSummary(dir)!.configHash;
+
+		const result = rewriteWarehouseConfig(dir, 'analytics', configHash, { password: 'new-secret' });
+
+		expect(result.envVarNames.password).toBe(
+			`NAO_WAREHOUSE_ANALYTICS_PASSWORD_${configHash.slice(0, 12).toUpperCase()}`,
+		);
+		expect(result.yaml).toContain(`env('${result.envVarNames.password}')`);
+	});
+
+	it('rejects connection names with colliding environment-variable prefixes', () => {
+		const dir = createProject({
+			naoConfig: [
+				'databases:',
+				'  - name: analytics-east',
+				'    type: postgres',
+				'    password: first',
+				'  - name: analytics_east',
+				'    type: postgres',
+				'    password: second',
+			],
+		});
+		const configHash = extractWarehouseConfigSummary(dir)!.configHash;
+
+		expect(() => rewriteWarehouseConfig(dir, 'analytics-east', configHash, { password: 'secret' })).toThrow(
+			'Warehouse connection name "analytics_east" conflicts with another connection.',
+		);
 	});
 });
 

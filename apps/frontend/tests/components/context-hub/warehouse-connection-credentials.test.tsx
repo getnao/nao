@@ -1,0 +1,110 @@
+// @vitest-environment jsdom
+
+import { QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { createTestQueryClient } from '../../helpers/query-client';
+import type { WarehouseConfigSummary } from '@/components/context-hub/warehouse-connection-credentials';
+import { WarehouseConnectionCredentials } from '@/components/context-hub/warehouse-connection-credentials';
+
+const mocks = vi.hoisted(() => ({
+	updateCredentials: vi.fn(),
+}));
+
+vi.mock('@/main', () => ({
+	trpc: {
+		project: {
+			getWarehouseConfigSummaries: {
+				queryKey: () => ['warehouse-config-summaries'],
+			},
+			updateWarehouseConnectionCredentials: {
+				mutationOptions: () => ({ mutationFn: mocks.updateCredentials }),
+			},
+		},
+	},
+}));
+
+const SUMMARY: WarehouseConfigSummary = {
+	name: 'analytics',
+	provider: 'postgres',
+	database: 'operations',
+	configHash: 'a'.repeat(64),
+	fields: [
+		{ name: 'password', label: 'Password', configured: true, source: 'literal' as const },
+		{ name: 'user', label: 'User', configured: true, source: 'env' as const },
+		{ name: 'schema_name', label: 'Default Schema', configured: false, source: null },
+	],
+};
+
+beforeEach(() => {
+	mocks.updateCredentials.mockReset().mockResolvedValue(undefined);
+});
+
+afterEach(cleanup);
+
+describe('WarehouseConnectionCredentials', () => {
+	it('sends only entered replacements and updates the saved field state', async () => {
+		const queryClient = createTestQueryClient();
+		const invalidateQueries = vi.spyOn(queryClient, 'invalidateQueries');
+		render(
+			<QueryClientProvider client={queryClient}>
+				<WarehouseConnectionCredentials summary={SUMMARY} />
+			</QueryClientProvider>,
+		);
+
+		const password = await screen.findByLabelText('Password');
+		const user = screen.getByLabelText('User');
+		const schema = screen.getByLabelText('Default Schema');
+		expect((password as HTMLInputElement).placeholder).toBe('••••••••');
+		expect((schema as HTMLInputElement).placeholder).toBe('Not configured');
+		fireEvent.change(password, { target: { value: 'new-secret' } });
+		fireEvent.change(schema, { target: { value: 'private' } });
+		expect((user as HTMLInputElement).value).toBe('');
+		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+		await waitFor(() =>
+			expect(mocks.updateCredentials.mock.calls[0]?.[0]).toEqual({
+				connectionName: 'analytics',
+				configHash: 'a'.repeat(64),
+				values: { password: 'new-secret', schema_name: 'private' },
+			}),
+		);
+		await screen.findByText('Warehouse credentials saved.');
+
+		expect((password as HTMLInputElement).value).toBe('');
+		expect((password as HTMLInputElement).placeholder).toBe('••••••••');
+		expect((user as HTMLInputElement).placeholder).toBe('••••••••');
+		expect((schema as HTMLInputElement).value).toBe('');
+		expect((schema as HTMLInputElement).placeholder).toBe('••••••••');
+		expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ['warehouse-config-summaries'] });
+	});
+
+	it('hides unconfigured Snowflake authentication methods while showing optional fields', async () => {
+		const summary: WarehouseConfigSummary = {
+			name: 'analytics',
+			provider: 'snowflake',
+			database: 'ANALYTICS',
+			configHash: 'a'.repeat(64),
+			fields: [
+				{ name: 'warehouse', label: 'Warehouse', configured: false, source: null },
+				{ name: 'password', label: 'Password', configured: true, source: 'env' },
+				{ name: 'private_key', label: 'Private Key', configured: false, source: null },
+				{ name: 'passphrase', label: 'Private Key Passphrase', configured: false, source: null },
+				{ name: 'token', label: 'Programmatic Access Token', configured: false, source: null },
+			],
+		};
+
+		render(
+			<QueryClientProvider client={createTestQueryClient()}>
+				<WarehouseConnectionCredentials summary={summary} />
+			</QueryClientProvider>,
+		);
+
+		expect(await screen.findByLabelText('Password')).toBeDefined();
+		expect(screen.getByLabelText('Warehouse')).toBeDefined();
+		expect(screen.queryByLabelText('Private Key')).toBeNull();
+		expect(screen.queryByLabelText('Private Key Passphrase')).toBeNull();
+		expect(screen.queryByLabelText('Programmatic Access Token')).toBeNull();
+	});
+});

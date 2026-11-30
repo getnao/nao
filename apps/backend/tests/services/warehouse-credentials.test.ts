@@ -32,6 +32,7 @@ vi.mock('../../src/queries/project-warehouse-credentials.queries', () => ({
 import {
 	getProjectWarehouseCredentialsSummaries,
 	getProjectWarehouseEnvVars,
+	mergeProjectWarehouseEnvVars,
 	saveProjectWarehouseEnvVars,
 	updateProjectWarehouseCredentials,
 } from '../../src/services/warehouse-credentials';
@@ -100,6 +101,18 @@ describe('warehouse credentials', () => {
 			{ connectionName: 'analytics', fields: [{ label: 'Token' }] },
 			{ connectionName: 'primary' },
 		]);
+	});
+
+	it('adds generated variables without dropping existing credentials for the connection', async () => {
+		await mergeProjectWarehouseEnvVars('project-1', 'primary', 'postgres', {
+			NAO_WAREHOUSE_PRIMARY_HOST: '"db.example.com"',
+		});
+
+		expect(await getProjectWarehouseEnvVars('project-1')).toEqual({
+			NAO_ONBOARDING_POSTGRES_PASSWORD: '"secret"',
+			NAO_ONBOARDING_POSTGRES_PORT: '5432',
+			NAO_WAREHOUSE_PRIMARY_HOST: '"db.example.com"',
+		});
 	});
 
 	it('rejects duplicate environment variable names across connections', async () => {

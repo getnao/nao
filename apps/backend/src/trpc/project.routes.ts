@@ -70,6 +70,7 @@ import {
 	getLlmAccessReadiness,
 	seedAllUsersLlmAccess,
 } from '../services/user-group-llm-access.service';
+import { saveWarehouseConnectionCredentials } from '../services/warehouse-connection-credentials';
 import {
 	getProjectWarehouseCredentialsSummaries,
 	updateProjectWarehouseCredentials,
@@ -100,6 +101,7 @@ import {
 	extractConfiguredSemanticLayer,
 	extractConfiguredSqlQueryTag,
 	extractRequiredEnvVars,
+	extractWarehouseConfigSummary,
 } from '../utils/nao-config';
 import { findConfigLlmProvider } from '../utils/nao-config-llm';
 import { withQueryResultPreviewsInChat } from '../utils/query-result-preview';
@@ -267,6 +269,15 @@ async function validateBoundarySource(url: string): Promise<number> {
 		throw new TRPCError({
 			code: 'BAD_REQUEST',
 			message: `Could not load boundaries from URL: ${error instanceof Error ? error.message : String(error)}`,
+		});
+	}
+}
+
+function assertCloudWarehouseCredentialEditing(): void {
+	if (!isCloud) {
+		throw new TRPCError({
+			code: 'FORBIDDEN',
+			message: 'Warehouse credential editing is only available on nao Cloud.',
 		});
 	}
 }
@@ -1612,6 +1623,23 @@ export const projectRoutes = {
 		};
 	}),
 
+	getWarehouseConfigSummaries: adminProtectedProcedure.query(({ ctx }) => {
+		assertCloudWarehouseCredentialEditing();
+		if (!ctx.project.path) {
+			return [];
+		}
+
+		const summary = extractWarehouseConfigSummary(ctx.project.path);
+		if (!summary) {
+			return [];
+		}
+
+		return summary.connections.map((connection) => ({
+			...connection,
+			configHash: summary.configHash,
+		}));
+	}),
+
 	updateWarehouseCredentials: adminProtectedProcedure
 		.input(
 			z.object({
@@ -1621,6 +1649,31 @@ export const projectRoutes = {
 		)
 		.mutation(async ({ ctx, input }) => {
 			await updateProjectWarehouseCredentials(ctx.project.id, input.connectionName, input.values);
+			await reconcileProjectReadiness(ctx.project.id);
+			void mcpService.refreshProjectConfig(ctx.project.id);
+		}),
+
+	updateWarehouseConnectionCredentials: adminProtectedProcedure
+		.input(
+			z.object({
+				connectionName: z.string().trim().min(1).max(200),
+				configHash: z.string().regex(/^[a-f0-9]{64}$/),
+				values: z.record(z.string(), z.string().min(1)),
+			}),
+		)
+		.mutation(async ({ ctx, input }) => {
+			assertCloudWarehouseCredentialEditing();
+			if (!ctx.project.path) {
+				throw new TRPCError({ code: 'BAD_REQUEST', message: 'Project has no configured folder.' });
+			}
+
+			await saveWarehouseConnectionCredentials({
+				projectId: ctx.project.id,
+				projectFolder: ctx.project.path,
+				userId: ctx.user.id,
+				...input,
+			});
+
 			await reconcileProjectReadiness(ctx.project.id);
 			void mcpService.refreshProjectConfig(ctx.project.id);
 		}),
