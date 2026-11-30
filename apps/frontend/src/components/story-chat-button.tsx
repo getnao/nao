@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { AtSign, ChevronDown, MessageCircle } from 'lucide-react';
+import type { StoryOrigin } from '@nao/shared/types';
 import type { LucideIcon } from 'lucide-react';
 
 import { ChatListSection } from '@/components/chat-list-menu-section';
@@ -10,6 +11,7 @@ import {
 	DropdownMenuItem,
 	DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { useIsMobile } from '@/hooks/use-is-mobile';
 import { useKeyboardShortcuts } from '@/hooks/use-keyboard-shortcuts';
 import { useOpenStoryChat } from '@/hooks/use-open-story-chat';
 import { useStartChatWithStories } from '@/hooks/use-start-chat-with-stories';
@@ -109,10 +111,20 @@ function StoryChatLists({
 	onOpenQuickQuestion: (chatId: string) => void;
 	onOpenChat: (chatId: string) => void;
 }) {
-	const { quickQuestions, mentioningChats } = lists;
+	const { origin, quickQuestions, mentioningChats } = lists;
+	const originData = origin.data ?? null;
 
 	return (
 		<>
+			{lists.isOriginInMenu && (
+				<ChatListSection
+					title='Original chat'
+					chats={originData?.via === 'chat' ? [originData] : []}
+					hasCount={false}
+					unavailableReason={describeUnavailableOriginalChat(originData)}
+					onOpen={onOpenChat}
+				/>
+			)}
 			<ChatListSection
 				title='Quick questions'
 				query={quickQuestions}
@@ -129,8 +141,24 @@ function StoryChatLists({
 	);
 }
 
+function describeUnavailableOriginalChat(origin: StoryOrigin | null): string | undefined {
+	if (origin?.via === 'deleted_chat') {
+		return 'This chat was deleted';
+	}
+	if (origin?.via === 'member_chat') {
+		return `${origin.ownerName}'s chat`;
+	}
+	return undefined;
+}
+
+/** The header hides the story origin on mobile, so the menu lists the original chat there instead. */
 function useStoryChatLists(storyId: string | null, canChat: boolean) {
 	const enabled = canChat && Boolean(storyId);
+	const isOriginInMenu = useIsMobile();
+	const origin = useQuery({
+		...trpc.story.getOrigin.queryOptions({ storyId: storyId ?? '' }),
+		enabled: enabled && isOriginInMenu,
+	});
 	const quickQuestions = useQuery({
 		...trpc.story.listQuickQuestions.queryOptions({ storyId: storyId ?? '' }),
 		enabled,
@@ -139,7 +167,7 @@ function useStoryChatLists(storyId: string | null, canChat: boolean) {
 		...trpc.story.listMentioningChats.queryOptions({ storyId: storyId ?? '' }),
 		enabled,
 	});
-	return { quickQuestions, mentioningChats };
+	return { isOriginInMenu, origin, quickQuestions, mentioningChats };
 }
 
 function useStoryChatActions(storyId: string | null) {
