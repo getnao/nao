@@ -176,6 +176,15 @@ export function buildWarehouseCredentials(
 				password: values.password,
 				schemaName,
 			};
+		case 'oracle':
+			return {
+				host: values.host,
+				port,
+				user: values.user,
+				serviceName: database,
+				password: values.password,
+				schemaName,
+			};
 		case 'redshift':
 			return {
 				host: values.host,

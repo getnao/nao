@@ -38,6 +38,8 @@ interface SqlProviderSettings {
 	label: string;
 	defaultPort: number;
 	schemaHint?: string;
+	databaseLabel?: string;
+	databasePlaceholder?: string;
 	defaultHttpScheme?: 'http' | 'https';
 	fields: readonly WarehouseCredentialField[];
 }
@@ -48,6 +50,7 @@ export const SQL_PROVIDER_SETTINGS: Record<SqlProvider, SqlProviderSettings> = {
 	athena: {
 		label: 'Amazon Athena',
 		defaultPort: 443,
+		databaseLabel: 'Athena Database / Glue Schema',
 		fields: [
 			'database',
 			'awsRegion',
@@ -92,6 +95,14 @@ export const SQL_PROVIDER_SETTINGS: Record<SqlProvider, SqlProviderSettings> = {
 		label: 'MySQL',
 		defaultPort: 3306,
 		schemaHint: '(optional)',
+		fields: ['host', 'port', 'database', 'user', 'password', 'schemaName'],
+	},
+	oracle: {
+		label: 'Oracle',
+		defaultPort: 1521,
+		schemaHint: '(optional, defaults to username)',
+		databaseLabel: 'Service Name',
+		databasePlaceholder: 'Enter your service name',
 		fields: ['host', 'port', 'database', 'user', 'password', 'schemaName'],
 	},
 	postgres: {

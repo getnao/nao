@@ -180,12 +180,23 @@ describe('getStoryFilterOptions', () => {
 		expect(mocks.executeRawSql.mock.calls[0][0]).toContain("LIKE '%kid_s _toys%'");
 	});
 
-	it('does not resolve the database type when listing options without a search', async () => {
+	it('resolves the database type when listing options without a search', async () => {
 		mocks.getFilterOptionsCache.mockResolvedValue(null);
 
 		await getStoryFilterOptions('chat-1', 'story', 'category');
 
-		expect(mocks.resolveRawSqlDatabaseType).not.toHaveBeenCalled();
+		expect(mocks.resolveRawSqlDatabaseType).toHaveBeenCalled();
+	});
+
+	it.each([undefined, 'sport'])('uses Oracle syntax for option lists (search: %s)', async (search) => {
+		mocks.resolveRawSqlDatabaseType.mockResolvedValue('oracle');
+		mocks.getFilterOptionsCache.mockResolvedValue(null);
+		await getStoryFilterOptions('chat-1', 'story', 'category', { search });
+		const sql = mocks.executeRawSql.mock.calls[0][0];
+		expect(sql).toContain('FETCH FIRST 101 ROWS ONLY');
+		if (search) {
+			expect(sql).toContain('CAST(category AS VARCHAR2(4000))');
+		}
 	});
 
 	it('marks the list incomplete when the warehouse returns more than the limit', async () => {

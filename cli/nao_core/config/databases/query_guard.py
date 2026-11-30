@@ -33,6 +33,7 @@ SQLGLOT_DIALECTS = {
     "mssql": "tsql",
     "motherduck": "duckdb",
     "mysql": "mysql",
+    "oracle": "oracle",
     "postgres": "postgres",
     "redshift": "redshift",
     "starrocks": "mysql",

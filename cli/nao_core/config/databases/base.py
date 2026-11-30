@@ -33,6 +33,7 @@ class DatabaseType(str, Enum):
     SNOWFLAKE = "snowflake"
     MSSQL = "mssql"
     MYSQL = "mysql"
+    ORACLE = "oracle"
     POSTGRES = "postgres"
     REDSHIFT = "redshift"
     STARROCKS = "starrocks"

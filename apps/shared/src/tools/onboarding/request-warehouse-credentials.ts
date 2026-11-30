@@ -9,6 +9,7 @@ export const WAREHOUSE_PROVIDER_LABELS = {
 	motherduck: 'MotherDuck',
 	mssql: 'Microsoft SQL Server / Azure SQL',
 	mysql: 'MySQL',
+	oracle: 'Oracle',
 	postgres: 'Postgres',
 	redshift: 'Amazon Redshift',
 	snowflake: 'Snowflake',

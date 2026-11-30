@@ -49,6 +49,7 @@ const DATABASE_HOST_FIELDS: Record<string, string> = {
 	fabric: 'host',
 	mssql: 'host',
 	mysql: 'host',
+	oracle: 'host',
 	postgres: 'host',
 	redshift: 'host',
 	starrocks: 'host',

@@ -52,6 +52,7 @@ const STRING_CAST_TYPE_BY_DATABASE_TYPE: Record<string, string> = {
 	databricks: 'STRING',
 	mysql: 'CHAR',
 	mssql: 'NVARCHAR(MAX)',
+	oracle: 'VARCHAR2(4000)',
 	fabric: 'VARCHAR(8000)',
 };
 
@@ -397,7 +398,7 @@ async function fetchWarehouseOptionValues(
 	executionOptions: FilterOptionsExecutionOptions,
 	search?: string,
 ): Promise<Array<string | null>> {
-	const databaseType = search ? await resolveRawSqlDatabaseType(executionContext, source.databaseId) : undefined;
+	const databaseType = await resolveRawSqlDatabaseType(executionContext, source.databaseId);
 	const result = await executeRawSql(buildOptionsSql(source, databaseType, search), {
 		executionContext,
 		databaseId: source.databaseId,
@@ -511,7 +512,11 @@ function buildOptionsSql(source: WarehouseOptionsSource, databaseType: string | 
 		conditions.push(`LOWER(CAST(${source.column} AS ${castType})) LIKE ${quoteSqlString(`%${search}%`)}`);
 	}
 
-	return `SELECT DISTINCT ${source.column} AS value FROM ${source.table} WHERE ${conditions.join(' AND ')} ORDER BY ${source.column} LIMIT ${FILTER_OPTIONS_LIMIT + 1}`;
+	const limit =
+		databaseType === 'oracle'
+			? `FETCH FIRST ${FILTER_OPTIONS_LIMIT + 1} ROWS ONLY`
+			: `LIMIT ${FILTER_OPTIONS_LIMIT + 1}`;
+	return `SELECT DISTINCT ${source.column} AS value FROM ${source.table} WHERE ${conditions.join(' AND ')} ORDER BY ${source.column} ${limit}`;
 }
 
 function buildOptionsSource(

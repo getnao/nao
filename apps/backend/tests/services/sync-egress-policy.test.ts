@@ -153,6 +153,10 @@ databases:
   - name: databricks
     type: databricks
     server_hostname: adb-123.azuredatabricks.net
+  - name: oracle
+    type: oracle
+    host: oracle.example.com
+    service_name: reporting
   - name: snowflake
     type: snowflake
     account_id: xy12345.us-east-1
@@ -209,6 +213,7 @@ llm:
 			expect.arrayContaining([
 				'postgres.internal',
 				'adb-123.azuredatabricks.net',
+				'oracle.example.com',
 				'xy12345.us-east-1.snowflakecomputing.com',
 				'bigquery.googleapis.com',
 				'athena.eu-west-1.amazonaws.com',

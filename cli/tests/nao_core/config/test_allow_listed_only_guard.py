@@ -591,3 +591,12 @@ def test_functions_reading_data_named_by_a_string_are_blocked(tmp_path: Path, da
 
     with pytest.raises(AllowListedOnlyGuardError, match="reads data that cannot be validated"):
         enforce_allow_listed_only(sql, config, tmp_path, group_allowed_tables={("main", "orders")})
+
+
+def test_oracle_resolves_unquoted_names_to_upper_case(tmp_path: Path):
+    config = FakeDatabaseConfig(False, {"APP": ["ORDERS", "Orders"]}, database_type="oracle")
+    allowed = {("APP", "ORDERS")}
+
+    assert_allowed("SELECT id FROM app.orders FETCH FIRST 5 ROWS ONLY", config, tmp_path, allowed)
+    assert_blocked('SELECT id FROM app."Orders"', config, tmp_path, allowed)
+    assert_blocked("SELECT id FROM app.orders@remote", config, tmp_path, allowed)

@@ -336,3 +336,15 @@ def test_backend_column_listing_is_preferred_over_ibis_table_schema():
 
     with pytest.raises(ExcludeColumnsGuardError, match=STAR_INCLUDES_EMAIL):
         enforce_exclude_columns("SELECT * FROM users", config)
+
+
+@pytest.mark.parametrize("sql", ["SELECT secret FROM app.orders", "SELECT * FROM app.orders"])
+def test_oracle_resolves_unquoted_columns_to_upper_case(sql: str):
+    config = FakeDatabaseConfig(
+        ["APP.ORDERS.SECRET"], schemas={"APP": {"ORDERS": ["ID", "SECRET"]}}, database_type="oracle"
+    )
+    allowed_sql = "SELECT id FROM app.orders FETCH FIRST 5 ROWS ONLY"
+
+    assert enforce_exclude_columns(allowed_sql, config) == allowed_sql
+    with pytest.raises(ExcludeColumnsGuardError):
+        enforce_exclude_columns(sql, config)
