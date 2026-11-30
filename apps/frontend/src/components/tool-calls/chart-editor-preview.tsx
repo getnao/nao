@@ -54,7 +54,7 @@ export function ChartEditorPreview({ draft, data, columns, summary, palette, cla
 					className='ml-auto shrink-0'
 				/>
 			</div>
-			{mode === 'chart' && chart}
+			{mode === 'chart' && <div className='min-h-0 flex-1 overflow-auto'>{chart}</div>}
 			{mode === 'table' && table}
 			{mode === 'split' && (
 				<ResizablePanelGroup orientation='vertical' className='min-h-0 flex-1'>
@@ -62,9 +62,9 @@ export function ChartEditorPreview({ draft, data, columns, summary, palette, cla
 						id='chart'
 						defaultSize='55%'
 						minSize={SPLIT_PANE_MIN_HEIGHT}
-						className='flex flex-col'
+						className='flex min-h-0 flex-col'
 					>
-						{chart}
+						<div className='min-h-0 flex-1 overflow-auto'>{chart}</div>
 					</ResizablePanel>
 					<ResizableSeparator withHandle />
 					<ResizablePanel id='table' minSize={SPLIT_PANE_MIN_HEIGHT} className='flex flex-col'>
@@ -126,8 +126,9 @@ function LiveChart({ draft, data, hasSeries }: LiveChartProps) {
 	}
 
 	const isKpi = draft.chart_type === 'kpi_card';
+	const hasFixedHeight = !isKpi && draft.height !== undefined;
 	return (
-		<div className={cn('min-h-0 px-4 pb-4', isKpi ? 'shrink-0' : 'h-full flex-1')}>
+		<div className={cn('min-h-0 px-4 pb-4', isKpi || hasFixedHeight ? 'shrink-0' : 'h-full flex-1')}>
 			<ChartDisplay
 				data={chartData}
 				chartType={draft.chart_type}

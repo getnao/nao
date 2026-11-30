@@ -226,7 +226,7 @@ export async function renderStoryVisualImage(
 		config: toChartConfig(chart),
 		data: rows,
 		width: CHART_WIDTH,
-		height: CHART_HEIGHT,
+		height: chart.height ?? CHART_HEIGHT,
 		margin: { top: 0, right: 0, bottom: 0, left: 0 },
 		includeLegend: true,
 		dateFormat: dateFormat ?? { ...DEFAULT_DATE_FORMAT_SETTINGS },
@@ -621,7 +621,7 @@ function ChartBlock({ chart: rawChart, queryData }: { chart: ParsedChartBlock; q
 			config: toChartConfig(chart),
 			data: rows,
 			width: CHART_WIDTH,
-			height: CHART_HEIGHT,
+			height: chart.height ?? CHART_HEIGHT,
 			margin: { top: 0, right: 0, bottom: 0, left: 0 },
 			includeLegend: isPie,
 			dateFormat,
@@ -693,7 +693,7 @@ function EmailChart({
 			config: toChartConfig(chart),
 			data: rows,
 			width: CHART_WIDTH,
-			height: CHART_HEIGHT,
+			height: chart.height ?? CHART_HEIGHT,
 			margin: { top: 0, right: 0, bottom: 0, left: 0 },
 			includeLegend: isPie,
 			dateFormat,
@@ -1619,6 +1619,7 @@ function toChartConfig(chart: ParsedChartBlock) {
 		title: chart.title,
 		show_data_labels: chart.showDataLabels,
 		show_legend: chart.showLegend,
+		height: chart.height,
 	};
 }
 
