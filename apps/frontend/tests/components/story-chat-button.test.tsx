@@ -28,6 +28,7 @@ vi.mock('@/main', () => ({
 			resolve: { queryOptions: () => ({ queryKey: 'resolve' }) },
 			listQuickQuestions: { queryOptions: () => ({ queryKey: 'quick' }) },
 			listMentioningChats: { queryOptions: () => ({ queryKey: 'mentioning' }) },
+			getOrigin: { queryOptions: () => ({ queryKey: 'origin' }) },
 		},
 	},
 }));
@@ -46,11 +47,9 @@ const QUERY_RESULTS: Record<string, unknown> = {
 		isPending: false,
 		isError: false,
 	},
+	origin: { data: { via: 'chat', chatId: 'origin-chat', title: 'Revenue analysis', updatedAt: NOW } },
 	mentioning: {
-		data: {
-			originalChat: { status: 'available', chatId: 'origin-chat', title: 'Revenue analysis', updatedAt: NOW },
-			chats: [{ chatId: 'other-chat', title: 'Churn deep dive', updatedAt: NOW }],
-		},
+		data: { chats: [{ chatId: 'other-chat', title: 'Churn deep dive', updatedAt: NOW }] },
 		isPending: false,
 		isError: false,
 	},
@@ -122,12 +121,12 @@ describe('StoryChatButton chats', () => {
 	});
 
 	it.each([
-		[{ status: 'deleted' }, 'This chat was deleted'],
-		[{ status: 'not_owned', ownerName: 'Alice' }, "Alice's chat"],
-	])('says why the original chat cannot be opened when it is %o', async (originalChat, reason) => {
-		const mentioning = QUERY_RESULTS.mentioning as { data: { originalChat: unknown } };
-		const availableChat = mentioning.data.originalChat;
-		mentioning.data.originalChat = originalChat;
+		[{ via: 'deleted_chat' }, 'This chat was deleted'],
+		[{ via: 'member_chat', ownerName: 'Alice' }, "Alice's chat"],
+	])('says why the original chat cannot be opened when it is %o', async (origin, reason) => {
+		const originResult = QUERY_RESULTS.origin as { data: unknown };
+		const availableChat = originResult.data;
+		originResult.data = origin;
 		render(<StoryChatButton storyId='story-1' isOwner canChat />);
 
 		openMenu();
@@ -135,7 +134,7 @@ describe('StoryChatButton chats', () => {
 		const item = await screen.findByRole('menuitem', { name: reason });
 		expect(item.getAttribute('aria-disabled')).toBe('true');
 		expect(screen.getByText('Original chat')).toBeTruthy();
-		mentioning.data.originalChat = availableChat;
+		originResult.data = availableChat;
 	});
 
 	it('opens a quick question in the ask bar and a mention on its page', async () => {

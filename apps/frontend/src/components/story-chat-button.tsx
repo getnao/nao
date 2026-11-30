@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { AtSign, ChevronDown, MessageCircle } from 'lucide-react';
-import type { StoryOriginalChat } from '@nao/shared/types';
+import type { StoryOrigin } from '@nao/shared/types';
 import type { LucideIcon } from 'lucide-react';
 
 import { ChatListSection } from '@/components/chat-list-menu-section';
@@ -110,16 +110,16 @@ function StoryChatLists({
 	onOpenQuickQuestion: (chatId: string) => void;
 	onOpenChat: (chatId: string) => void;
 }) {
-	const { quickQuestions, mentioningChats } = lists;
-	const originalChat = mentioningChats.data?.originalChat ?? null;
+	const { origin, quickQuestions, mentioningChats } = lists;
+	const originData = origin.data ?? null;
 
 	return (
 		<>
 			<ChatListSection
 				title='Original chat'
-				chats={originalChat?.status === 'available' ? [originalChat] : []}
+				chats={originData?.via === 'chat' ? [originData] : []}
 				hasCount={false}
-				unavailableReason={describeUnavailableOriginalChat(originalChat)}
+				unavailableReason={describeUnavailableOriginalChat(originData)}
 				onOpen={onOpenChat}
 			/>
 			<ChatListSection
@@ -138,18 +138,19 @@ function StoryChatLists({
 	);
 }
 
-function describeUnavailableOriginalChat(originalChat: StoryOriginalChat | null): string | undefined {
-	if (originalChat?.status === 'deleted') {
+function describeUnavailableOriginalChat(origin: StoryOrigin | null): string | undefined {
+	if (origin?.via === 'deleted_chat') {
 		return 'This chat was deleted';
 	}
-	if (originalChat?.status === 'not_owned') {
-		return `${originalChat.ownerName}'s chat`;
+	if (origin?.via === 'member_chat') {
+		return `${origin.ownerName}'s chat`;
 	}
 	return undefined;
 }
 
 function useStoryChatLists(storyId: string | null, canChat: boolean) {
 	const enabled = canChat && Boolean(storyId);
+	const origin = useQuery({ ...trpc.story.getOrigin.queryOptions({ storyId: storyId ?? '' }), enabled });
 	const quickQuestions = useQuery({
 		...trpc.story.listQuickQuestions.queryOptions({ storyId: storyId ?? '' }),
 		enabled,
@@ -158,7 +159,7 @@ function useStoryChatLists(storyId: string | null, canChat: boolean) {
 		...trpc.story.listMentioningChats.queryOptions({ storyId: storyId ?? '' }),
 		enabled,
 	});
-	return { quickQuestions, mentioningChats };
+	return { origin, quickQuestions, mentioningChats };
 }
 
 function useStoryChatActions(storyId: string | null) {
