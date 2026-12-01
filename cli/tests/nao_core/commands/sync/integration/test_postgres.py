@@ -9,6 +9,7 @@ The test suite is skipped entirely when POSTGRES_HOST is not set.
 """
 
 import os
+import time
 import uuid
 
 import ibis
@@ -129,6 +130,35 @@ def spec():
         another_schema="another",
         another_table="whatever",
     )
+
+
+@pytest.mark.parametrize(
+    ("existing_timeout", "seconds_until_deadline"),
+    [(None, 1), ("1s", 30)],
+    ids=["deadline", "stricter existing limit is kept"],
+)
+def test_execute_sql_cancels_the_query_at_the_earliest_limit(existing_timeout, seconds_until_deadline):
+    config = PostgresConfig(
+        name="test-postgres",
+        host=os.environ["POSTGRES_HOST"],
+        port=int(os.environ.get("POSTGRES_PORT", "5432")),
+        database=os.environ.get("POSTGRES_DATABASE", "postgres"),
+        user=os.environ["POSTGRES_USER"],
+        password=os.environ["POSTGRES_PASSWORD"],
+    )
+    conn = config.connect()
+    try:
+        if existing_timeout:
+            conn.raw_sql(f"SET statement_timeout = '{existing_timeout}'").close()  # type: ignore[union-attr]
+        started = time.monotonic()
+
+        with pytest.raises(Exception, match="statement timeout") as raised:
+            config.execute_sql("SELECT pg_sleep(10)", conn=conn, deadline=time.time() + seconds_until_deadline)
+
+        assert time.monotonic() - started < 5
+        assert config.is_query_timeout(raised.value)
+    finally:
+        conn.disconnect()
 
 
 class TestPostgresSyncIntegration(BaseSyncIntegrationTests):

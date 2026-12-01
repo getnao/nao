@@ -1,5 +1,6 @@
 import json
 import tempfile
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -11,6 +12,8 @@ import yaml
 from api_models import EnforcedTableAccess
 from fastapi.testclient import TestClient as FastApiTestClient
 from main import app
+from nao_core.config.databases.base import QueryDeadlineExceeded
+from nao_core.config.databases.bigquery import BigQueryConfig
 from pydantic import ValidationError
 
 INTERNAL_SECRET = "test-internal-secret-at-least-20-characters"
@@ -970,7 +973,7 @@ def test_motherduck_excluded_columns_apply_to_execute_and_validate(
         def requires_user_access_token(self) -> bool:
             return False
 
-        def execute_sql(self, sql: str):
+        def execute_sql(self, sql: str, deadline=None):
             assert sql == "SELECT 1 AS value"
             return main.pd.DataFrame([{"value": 1}])
 
@@ -1052,7 +1055,7 @@ def test_execute_sql_tags_the_query_sent_to_the_warehouse(
         def requires_user_access_token(self) -> bool:
             return False
 
-        def execute_sql(self, sql: str):
+        def execute_sql(self, sql: str, deadline=None):
             executed.append(sql)
             return main.pd.DataFrame({"value": [1]})
 
@@ -1096,11 +1099,11 @@ def test_execute_sql_tags_the_validated_query_on_every_execution_path(
         def connect(self):
             return SimpleNamespace(disconnect=lambda: None)
 
-        def execute_sql(self, sql: str, conn=None):
+        def execute_sql(self, sql: str, conn=None, deadline=None):
             executed.append(sql)
             return result
 
-        def execute_sql_with_token(self, sql: str, access_token: str):
+        def execute_sql_with_token(self, sql: str, access_token: str, deadline=None):
             executed.append(sql)
             return result
 
@@ -1121,6 +1124,48 @@ def test_execute_sql_tags_the_validated_query_on_every_execution_path(
 
     assert response.status_code == 200, response.text
     assert executed == ["/* nao */\nSELECT 1 AS validated"]
+
+
+@pytest.mark.parametrize(
+    ("error", "status_code", "expected_detail"),
+    [
+        (QueryDeadlineExceeded("no time left"), 504, "The query was not run"),
+        (RuntimeError("Job execution was cancelled: Job timed out after 299 sec"), 504, "Do not retry it unchanged"),
+        (RuntimeError("Syntax error: Unexpected keyword"), 500, "Syntax error"),
+    ],
+    ids=["never started", "cancelled by the warehouse", "other warehouse error"],
+)
+def test_execute_sql_tells_the_agent_why_a_query_hit_its_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    error: Exception,
+    status_code: int,
+    expected_detail: str,
+):
+    deadline_ms = int((time.time() + 300) * 1000)
+    received_deadlines: list[float | None] = []
+
+    class DatabaseConfig(BigQueryConfig):
+        def execute_sql(self, sql: str, conn=None, deadline=None):
+            received_deadlines.append(deadline)
+            raise error
+
+    config = SimpleNamespace(databases=[DatabaseConfig(name="warehouse", project_id="project")])
+    monkeypatch.setattr(main.NaoConfig, "try_load", staticmethod(lambda *args, **kwargs: config))
+
+    response = TestClient(app, headers=INTERNAL_HEADERS).post(
+        "/execute_sql",
+        json={
+            "sql": "SELECT 1",
+            "nao_project_folder": str(tmp_path),
+            "table_access": UNENFORCED_TABLE_ACCESS,
+            "deadline_ms": deadline_ms,
+        },
+    )
+
+    assert response.status_code == status_code, response.text
+    assert received_deadlines == [deadline_ms / 1000]
+    assert expected_detail in response.json()["detail"]
 
 
 def test_execute_sql_serializes_every_column_type(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
@@ -1150,7 +1195,7 @@ def test_execute_sql_serializes_every_column_type(monkeypatch: pytest.MonkeyPatc
         def requires_user_access_token(self) -> bool:
             return False
 
-        def execute_sql(self, sql: str):
+        def execute_sql(self, sql: str, deadline=None):
             return result
 
     config = SimpleNamespace(databases=[DatabaseConfig()])
@@ -1340,10 +1385,10 @@ class UserTokenDatabaseConfig:
     def has_sync_credentials(self) -> bool:
         return False
 
-    def execute_sql(self, sql: str):
+    def execute_sql(self, sql: str, deadline=None):
         raise AssertionError("queries must run with the user access token")
 
-    def execute_sql_with_token(self, sql: str, access_token: str):
+    def execute_sql_with_token(self, sql: str, access_token: str, deadline=None):
         assert sql == "SELECT 1 AS value"
         assert access_token == "token"
         return main.pd.DataFrame([{"value": 1}])

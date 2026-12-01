@@ -51,6 +51,7 @@ from nao_core.config.databases.allow_listed_only_guard import (  # noqa: E402
     enforce_allow_listed_only,
     query_references_base_tables,
 )
+from nao_core.config.databases.base import QueryDeadlineExceeded  # noqa: E402
 from nao_core.config.databases.bigquery import (  # noqa: E402
     BigQueryConfig,
     BigQueryServiceAccountRequired,
@@ -248,6 +249,7 @@ def _execute_sql_with_guards(
     row_security_policies: dict[tuple[str, str], RowSecurityPolicy] | None,
     database_folder: str,
     query_tag: QueryTag | None,
+    deadline: float | None,
 ) -> pd.DataFrame:
     conn = db_config.connect()
     try:
@@ -262,7 +264,7 @@ def _execute_sql_with_guards(
             row_security_policies=row_security_policies,
             database_folder=database_folder,
         )
-        return db_config.execute_sql(_tag_sql(validated_sql, query_tag), conn=conn)
+        return db_config.execute_sql(_tag_sql(validated_sql, query_tag), conn=conn, deadline=deadline)
     finally:
         conn.disconnect()
 
@@ -657,6 +659,7 @@ async def health_check():
 
 @app.post("/execute_sql", response_model=ExecuteSQLResponse, dependencies=internal_only)
 def execute_sql(request: ExecuteSQLRequest):
+    deadline = request.deadline_ms / 1000 if request.deadline_ms is not None else None
     try:
         project_path, db_config, database_folder = _load_database(request)
         group_allowed_tables = _active_group_allowed_tables(
@@ -682,6 +685,7 @@ def execute_sql(request: ExecuteSQLRequest):
                 df = db_config.execute_sql_with_token(
                     _tag_sql(validated_sql, request.query_tag),
                     request.user_access_token,
+                    deadline=deadline,
                 )
             elif (
                 db_config.allow_listed_only
@@ -699,6 +703,7 @@ def execute_sql(request: ExecuteSQLRequest):
                     row_security_policies,
                     database_folder,
                     request.query_tag,
+                    deadline,
                 )
             else:
                 validated_sql = _validate_request(
@@ -710,13 +715,37 @@ def execute_sql(request: ExecuteSQLRequest):
                     row_security_policies,
                     database_folder,
                 )
-                df = db_config.execute_sql(_tag_sql(validated_sql, request.query_tag))
+                df = db_config.execute_sql(
+                    _tag_sql(validated_sql, request.query_tag), deadline=deadline
+                )
         except (
             AllowListedOnlyGuardError,
             ColumnAccessError,
             RowSecurityGuardError,
         ) as error:
             raise HTTPException(status_code=403, detail=str(error)) from error
+        except HTTPException:
+            raise
+        except QueryDeadlineExceeded as error:
+            raise HTTPException(
+                status_code=504,
+                detail=(
+                    "The query was not run: its time limit ran out before it could start, "
+                    "while connecting to and validating against the warehouse. Try again."
+                ),
+            ) from error
+        except Exception as error:
+            if db_config.is_query_timeout(error):
+                raise HTTPException(
+                    status_code=504,
+                    detail=(
+                        "The query ran past its time limit and the warehouse cancelled it. "
+                        "Do not retry it unchanged: rewrite it to scan or join less data, "
+                        "for example by avoiding OR conditions in JOIN clauses. "
+                        f"Warehouse error: {error}"
+                    ),
+                ) from error
+            raise
         return _query_result_response(df, db_config.type)
     except HTTPException:
         raise

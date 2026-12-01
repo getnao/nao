@@ -555,7 +555,7 @@ class RedshiftConfig(DatabaseConfig):
         )
         return response["DbUser"], response["DbPassword"]
 
-    def execute_sql(self, sql: str, conn: BaseBackend | None = None) -> pd.DataFrame:
+    def execute_sql(self, sql: str, conn: BaseBackend | None = None, deadline: float | None = None) -> pd.DataFrame:
         """Execute SQL using user/password credentials.
 
         Forbidden when auth_mode=azure_entra_id: runtime queries must flow
@@ -567,12 +567,13 @@ class RedshiftConfig(DatabaseConfig):
                 "execute_sql is not allowed when auth_mode='azure_entra_id'. "
                 "Use execute_sql_with_token() with the end user's access token instead."
             )
-        return super().execute_sql(sql, conn=conn)
+        return super().execute_sql(sql, conn=conn, deadline=deadline)
 
     def execute_sql_with_token(
         self,
         sql: str,
         access_token: str,
+        deadline: float | None = None,
         conn: Any | None = None,
     ) -> pd.DataFrame:
         """Execute SQL using a JWT access token for Azure Entra ID native IdP federation."""

@@ -41,6 +41,41 @@ def test_execute_sql_with_token_connects_as_the_token_user(monkeypatch: pytest.M
     connect.return_value.disconnect.assert_called_once()
 
 
+@pytest.mark.parametrize(
+    ("session_timeout", "expected_statements"),
+    [
+        ("0", ["ALTER SESSION SET STATEMENT_TIMEOUT_IN_SECONDS = 60"]),
+        ("172800", ["ALTER SESSION SET STATEMENT_TIMEOUT_IN_SECONDS = 60"]),
+        ("30", []),
+    ],
+    ids=["no limit", "looser limit", "stricter limit is kept"],
+)
+def test_limit_query_time_only_tightens_the_session_timeout(session_timeout: str, expected_statements: list[str]):
+    conn = MagicMock()
+    conn.raw_sql.return_value.fetchone.return_value = ("STATEMENT_TIMEOUT_IN_SECONDS", session_timeout)
+
+    _snowflake_config().limit_query_time(conn, 60.9)
+
+    statements = [call.args[0] for call in conn.raw_sql.call_args_list[1:]]
+    assert statements == expected_statements
+
+
+@pytest.mark.parametrize(
+    ("errno", "msg", "expected"),
+    [
+        (630, "Statement reached its statement or warehouse timeout of 299 second(s) and was canceled.", True),
+        (604, "SQL execution canceled", False),
+    ],
+    ids=["statement timeout", "manual cancellation"],
+)
+def test_is_query_timeout_recognizes_only_statement_timeouts(errno: int, msg: str, expected: bool):
+    from snowflake.connector.errors import ProgrammingError
+
+    error = ProgrammingError(msg=msg, errno=errno, sqlstate="57014")
+
+    assert _snowflake_config().is_query_timeout(error) is expected
+
+
 def _mock_snowflake_connect(monkeypatch: pytest.MonkeyPatch, result: pd.DataFrame) -> MagicMock:
     import ibis
 

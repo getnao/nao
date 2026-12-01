@@ -4,6 +4,11 @@ import { env } from '../env';
 import { assertWarehouseTableAccess, type WarehouseTableAccess } from './context-access';
 import { type RunSqlQueryTag, serializeRunSqlQueryTag } from './sql-query-tag.service';
 
+/** Matches Bun's default fetch timeout, which used to be the only limit on warehouse queries. */
+const WAREHOUSE_QUERY_TIMEOUT_MS = 300_000;
+/** The BigQuery client polls a running job at most every 20s, so it can report a cancelled job that late. */
+const WAREHOUSE_CANCELLATION_REPORT_MS = 20_000;
+
 interface WarehouseSqlOptions {
 	projectFolder: string;
 	databaseId?: string;
@@ -85,8 +90,10 @@ async function requestWarehouseSql<T>(
 			'Content-Type': 'application/json',
 			'X-Nao-Internal-Secret': env.BETTER_AUTH_SECRET,
 		},
+		signal: AbortSignal.timeout(WAREHOUSE_QUERY_TIMEOUT_MS + WAREHOUSE_CANCELLATION_REPORT_MS),
 		body: JSON.stringify({
 			sql,
+			deadline_ms: Date.now() + WAREHOUSE_QUERY_TIMEOUT_MS,
 			nao_project_folder: options.projectFolder,
 			enforce_excluded_columns: options.enforceExcludedColumns,
 			table_access: serializeTableAccess(assertWarehouseTableAccess(options.tableAccess)),
