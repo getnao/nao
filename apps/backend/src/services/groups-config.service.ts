@@ -53,6 +53,7 @@ const DOCS_PREFIX = 'docs/';
 const MAX_PATTERNS = 200;
 const MAX_MEMBERS = 100_000;
 const MAX_SSO_GROUPS = 200;
+const MCP_CONFIG_PATH = 'agent/mcps/mcp.json';
 const LIST_OPERATORS = ['is-one-of', 'is-not-one-of'] as const satisfies RowSecurityOperator[];
 const NULL_OPERATORS = ['is-null', 'is-not-null'] as const satisfies RowSecurityOperator[];
 const VALUE_OPERATORS = ROW_SECURITY_OPERATORS.filter(
@@ -244,7 +245,13 @@ const columnPolicySchema = z
 
 const policiesSchema = z
 	.object({
-		rows: z.array(rowPolicySchema).max(MAX_GRANTS),
+		rows: z
+			.array(rowPolicySchema)
+			.max(MAX_GRANTS)
+			.refine(
+				(rows) => new Set(rows.map((row) => tableKey(row))).size === rows.length,
+				'Each table can only have one row policy.',
+			),
 		columns: z
 			.array(columnPolicySchema)
 			.max(MAX_GRANTS)
@@ -292,6 +299,8 @@ const fileSchema = z
 		budget: z.record(z.string(), z.unknown()).nullable().optional(),
 	})
 	.strict();
+
+const mcpServerNamesSchema = z.object({ mcpServers: z.record(z.string(), z.unknown()) });
 
 type GroupEntry = z.infer<typeof groupEntrySchema>;
 type Capabilities = Required<z.infer<typeof capabilitiesSchema>>;
@@ -581,7 +590,7 @@ function toNormalizedSettings({ capabilities, access, policies }: ResolvedSettin
 			includeOwnGroup: capabilities.share_targets.include_own_group,
 			configIds: uniqueSorted(capabilities.share_targets.group_ids),
 		},
-		preloadedSkills: uniqueSorted(skills.preloaded),
+		preloadedSkills: [...new Set(skills.preloaded)],
 		databaseAccess: normalizeDatabaseContextAccess(toDatabaseAccess(access.databases)),
 		...splitFileAccess(access.files),
 		mcpAccess: normalizeMcpAccess(capabilities.mcp),
@@ -734,25 +743,27 @@ function findUnknownFileGrants(projectPath: string, groups: NamedSettings[]): st
 	);
 }
 
+/** Tool names are only known once the server has been discovered at runtime, so only server names are checked. */
 function findUnknownMcpGrants(projectPath: string, groups: NamedSettings[]): string[] {
-	const mcpRoot = path.join(projectPath, 'agent', 'mcps');
+	const servers = listMcpServerNames(projectPath);
 	return groups.flatMap(({ id, settings }) =>
 		settings.mcpAccess.mode === 'all'
 			? []
-			: settings.mcpAccess.grants.flatMap((grant) => {
-					const serverPath = path.join(mcpRoot, grant.server);
-					if (!fs.existsSync(serverPath)) {
-						return [`"${id}": unknown MCP server ${grant.server}.`];
-					}
-					if (
-						grant.kind === 'tool' &&
-						!fs.existsSync(path.join(serverPath, `${encodeURIComponent(grant.tool)}.json`))
-					) {
-						return [`"${id}": unknown MCP tool ${grant.server}/${grant.tool}.`];
-					}
-					return [];
-				}),
+			: settings.mcpAccess.grants
+					.filter((grant) => !servers.has(grant.server))
+					.map((grant) => `"${id}": unknown MCP server ${grant.server} in ${MCP_CONFIG_PATH}.`),
 	);
+}
+
+function listMcpServerNames(projectPath: string): Set<string> {
+	try {
+		const result = mcpServerNamesSchema.safeParse(
+			JSON.parse(fs.readFileSync(path.join(projectPath, MCP_CONFIG_PATH), 'utf8')),
+		);
+		return new Set(result.success ? Object.keys(result.data.mcpServers) : []);
+	} catch {
+		return new Set();
+	}
 }
 
 function findUnknownSkills(projectPath: string, groups: NamedSettings[]): string[] {

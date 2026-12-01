@@ -41,6 +41,7 @@ import {
 	organization,
 	orgMember,
 	project,
+	projectLlmConfig,
 	projectMember,
 	user,
 	userGroup,
@@ -233,7 +234,8 @@ groups:
 		]);
 	});
 
-	it('creates a new project and its configured groups atomically', async () => {
+	it('creates a new project with its configured groups and environment LLM credentials', async () => {
+		process.env.OPENAI_API_KEY = 'sk-test';
 		const newProjectId = 'new-groups-config-project';
 		await db.insert(orgMember).values({ orgId: 'groups-config-org', userId: USER_ID, role: 'user' });
 		const created = await createProjectWithGroupsConfig(
@@ -270,6 +272,9 @@ groups:
 		expect(await db.select().from(activity).where(eq(activity.projectId, newProjectId))).toEqual([
 			expect.objectContaining({ type: 'user_group.config_applied', status: 'completed' }),
 		]);
+		expect(await db.select().from(projectLlmConfig).where(eq(projectLlmConfig.projectId, newProjectId))).toEqual(
+			expect.arrayContaining([expect.objectContaining({ provider: 'openai', credentialSource: 'env' })]),
+		);
 	});
 
 	function writeGroups(source: string): void {

@@ -12,7 +12,6 @@ const mocks = vi.hoisted(() => ({
 	getProjectByOrgAndName: vi.fn(),
 	isGroupsConfigManaged: vi.fn(),
 	post: vi.fn(),
-	reconcileProjectReadiness: vi.fn(),
 	recordProjectDeployment: vi.fn(),
 	reportSecuritySignal: vi.fn(),
 	validateNewProjectGroupsFile: vi.fn(),
@@ -45,7 +44,6 @@ vi.mock('../../src/services/api-key.service', () => ({
 
 vi.mock('../../src/services/project.service', () => ({
 	createProject: mocks.createProject,
-	reconcileProjectReadiness: mocks.reconcileProjectReadiness,
 	recordProjectDeployment: mocks.recordProjectDeployment,
 }));
 

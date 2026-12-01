@@ -18,7 +18,7 @@ import {
 	validateNewProjectGroupsFile,
 	validateProjectGroupsFile,
 } from '../services/groups-config-apply.service';
-import { createProject, reconcileProjectReadiness, recordProjectDeployment } from '../services/project.service';
+import { createProject, recordProjectDeployment } from '../services/project.service';
 import { listEscapingFileReferences } from '../utils/nao-config-references';
 import { consumeRateLimit } from '../utils/rate-limiter';
 import { reportSecuritySignal } from '../utils/security-signal';
@@ -112,9 +112,6 @@ export const deployRoutes = async (app: App) => {
 				const project = groupsConfig
 					? await createProjectWithGroupsConfig(projectValues, groupsConfig, apiKey.createdBy)
 					: await createProject(projectValues);
-				if (groupsConfig) {
-					await reconcileProjectReadiness(project.id);
-				}
 				projectId = project.id;
 				status = 'created';
 

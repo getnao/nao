@@ -20,6 +20,7 @@ import * as userQueries from '../queries/user.queries';
 import * as userGroupQueries from '../queries/user-group.queries';
 import { withKeyedLock } from '../utils/keyed-lock';
 import { logger, serializeError } from '../utils/logger';
+import { registerEnvLlmConfigs } from './env-llm-config.service';
 import {
 	assignConfigIds,
 	GroupsConfigError,
@@ -30,6 +31,7 @@ import {
 	requireGroupsConfig,
 } from './groups-config.service';
 import { hasFeature, LICENSE_FEATURES } from './license.service';
+import { reconcileProjectReadiness } from './project.service';
 import { revokeUnauthorizedProjectWideShares } from './project-sharing.service';
 import { validateWarehouseRowPredicate } from './warehouse-sql.service';
 
@@ -125,7 +127,10 @@ export async function createProjectWithGroupsConfig(
 	const projectWithId = { ...project, id: project.id ?? crypto.randomUUID() };
 	const orgMembers = project.orgId ? await orgQueries.listOrgMembersWithUsers(project.orgId) : [];
 	const plan = buildNewProjectWritePlan(projectWithId.id, config, actorUserId, orgMembers);
-	return groupsConfigQueries.createProjectWithGroupsConfig(projectWithId, plan);
+	const created = await groupsConfigQueries.createProjectWithGroupsConfig(projectWithId, plan);
+	await registerEnvLlmConfigs(created.id);
+	await reconcileProjectReadiness(created.id);
+	return created;
 }
 
 export async function applyAllProjectGroupsFiles(): Promise<void> {
