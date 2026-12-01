@@ -14,7 +14,7 @@ import {
 	AUTOMATION_JOB_NAME,
 	automationHandler,
 	interruptRunningAutomations,
-	resolveAutomationProjectId,
+	resolveAutomationScope,
 } from './handlers/automation.handler';
 import { BILLING_LIFECYCLE_JOB_NAME, billingLifecycleHandler } from './handlers/billing-lifecycle.handler';
 import {
@@ -30,7 +30,7 @@ import {
 	CONTEXT_RECOMMENDATIONS_JOB_NAME,
 	contextRecommendationsHandler,
 	ensureContextRecommendationsSchedules,
-	resolveContextRecommendationsProjectId,
+	resolveContextRecommendationsScope,
 } from './handlers/context-recommendations.handler';
 import {
 	INVITATION_CLEANUP_JOB_NAME,
@@ -44,13 +44,14 @@ import {
 } from './handlers/managed-credit-lifecycle.handler';
 import { MCP_QUERY_DATA_CLEANUP_JOB_NAME, mcpQueryDataCleanupHandler } from './handlers/mcp-query-data-cleanup.handler';
 import { STORY_BLOB_CLEANUP_JOB_NAME, storyBlobCleanupHandler } from './handlers/story-blob-cleanup.handler';
+import { STORY_COST_CHECK_JOB_NAME, storyCostCheckHandler } from './handlers/story-cost-check.handler';
 import {
-	resolveStoryDeliveryProjectId,
+	resolveStoryDeliveryScope,
 	STORY_DELIVERY_JOB_NAME,
 	storyDeliveryHandler,
 } from './handlers/story-delivery.handler';
 import {
-	resolveStoryRefreshProjectId,
+	resolveStoryRefreshScope,
 	STORY_REFRESH_JOB_NAME,
 	storyRefreshHandler,
 } from './handlers/story-refresh.handler';
@@ -59,6 +60,7 @@ import { flushTelemetry, requestTracingEnabled } from './instrumentation';
 import { mcpServerRoutes } from './mcp/routes';
 import { registerRequestTracing } from './middleware/request-tracing';
 import { failInterruptedProjectSyncActivities } from './queries/activity.queries';
+import { ensureCloudBillingPolicy } from './queries/billing.queries';
 import { checkDatabaseConnection } from './queries/health.queries';
 import { ensureOrganizationSetup } from './queries/organization.queries';
 import { agentRoutes } from './routes/agent';
@@ -74,6 +76,7 @@ import { cliAuthRoutes } from './routes/cli-auth';
 import { deployRoutes } from './routes/deploy';
 import { discordRoutes } from './routes/discord';
 import { embedStoryDownloadRoutes } from './routes/embed-story-download';
+import { errorReportRoutes } from './routes/error-report';
 import { githubRoutes } from './routes/github';
 import { gitlabRoutes } from './routes/gitlab';
 import { imageRoutes } from './routes/image';
@@ -106,7 +109,7 @@ import { slackService } from './services/slack';
 import { seedSlackConfigFromEnv } from './services/slack-env-seed';
 import { validateCloudBillingConfiguration } from './services/stripe.service';
 import {
-	resolveTestScheduleProjectId,
+	resolveTestScheduleScope,
 	runScheduledTests,
 	syncAllConfiguredTestSchedules,
 	TEST_SCHEDULE_JOB_NAME,
@@ -265,6 +268,10 @@ app.register(attachmentRoutes, {
 
 app.register(analyticsRoutes, {
 	prefix: '/api/analytics',
+});
+
+app.register(errorReportRoutes, {
+	prefix: '/api/error-reports',
 });
 
 app.register(testRoutes, {
@@ -535,6 +542,7 @@ app.setNotFoundHandler((request, reply) => {
 });
 
 export const startServer = async (opts: { port: number; host: string }) => {
+	await ensureCloudBillingPolicy();
 	if (isCloud) {
 		if (isCloudBillingEnabled()) {
 			await Promise.all([validateCloudBillingConfiguration(), validateCreditTopUpConfiguration()]);
@@ -580,10 +588,10 @@ export const startServer = async (opts: { port: number; host: string }) => {
 		uniqueKey: INVITATION_CLEANUP_JOB_NAME,
 	});
 
-	registerJob(AUTOMATION_JOB_NAME, automationHandler, { resolveProjectId: resolveAutomationProjectId });
-	registerJob(STORY_REFRESH_JOB_NAME, storyRefreshHandler, { resolveProjectId: resolveStoryRefreshProjectId });
-	registerJob(STORY_DELIVERY_JOB_NAME, storyDeliveryHandler, { resolveProjectId: resolveStoryDeliveryProjectId });
-	registerJob(TEST_SCHEDULE_JOB_NAME, runScheduledTests, { resolveProjectId: resolveTestScheduleProjectId });
+	registerJob(AUTOMATION_JOB_NAME, automationHandler, { resolveScope: resolveAutomationScope });
+	registerJob(STORY_REFRESH_JOB_NAME, storyRefreshHandler, { resolveScope: resolveStoryRefreshScope });
+	registerJob(STORY_DELIVERY_JOB_NAME, storyDeliveryHandler, { resolveScope: resolveStoryDeliveryScope });
+	registerJob(TEST_SCHEDULE_JOB_NAME, runScheduledTests, { resolveScope: resolveTestScheduleScope });
 	registerJob(TEST_SCHEDULE_SYNC_JOB_NAME, syncAllConfiguredTestSchedules);
 	await ensureRecurring({
 		name: TEST_SCHEDULE_SYNC_JOB_NAME,
@@ -627,6 +635,13 @@ export const startServer = async (opts: { port: number; host: string }) => {
 		uniqueKey: STORY_BLOB_CLEANUP_JOB_NAME,
 	});
 
+	registerJob(STORY_COST_CHECK_JOB_NAME, storyCostCheckHandler);
+	await ensureRecurring({
+		name: STORY_COST_CHECK_JOB_NAME,
+		cron: '5 * * * *',
+		uniqueKey: STORY_COST_CHECK_JOB_NAME,
+	});
+
 	registerJob(CONTEXT_BRANCH_CLEANUP_JOB_NAME, contextBranchCleanupHandler);
 	await ensureRecurring({
 		name: CONTEXT_BRANCH_CLEANUP_JOB_NAME,
@@ -636,7 +651,7 @@ export const startServer = async (opts: { port: number; host: string }) => {
 
 	if (env.BETA_CONTEXT_RECOMMENDATIONS_ENABLED) {
 		registerJob(CONTEXT_RECOMMENDATIONS_JOB_NAME, contextRecommendationsHandler, {
-			resolveProjectId: resolveContextRecommendationsProjectId,
+			resolveScope: resolveContextRecommendationsScope,
 		});
 		try {
 			await ensureContextRecommendationsSchedules();

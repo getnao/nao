@@ -1448,6 +1448,24 @@ export async function getChatInfo(
 	return row ?? null;
 }
 
+export async function getChatListing(
+	chatId: string,
+): Promise<{ userId: string; ownerName: string; title: string; updatedAt: Date; deletedAt: Date | null } | null> {
+	const [row] = await db
+		.select({
+			userId: s.chat.userId,
+			ownerName: s.user.name,
+			title: s.chat.title,
+			updatedAt: s.chat.updatedAt,
+			deletedAt: s.chat.deletedAt,
+		})
+		.from(s.chat)
+		.innerJoin(s.user, eq(s.user.id, s.chat.userId))
+		.where(eq(s.chat.id, chatId))
+		.execute();
+	return row ?? null;
+}
+
 export async function canUserAccessChat(chatId: string, userId: string): Promise<boolean> {
 	const [owned] = await db
 		.select({ id: s.chat.id })
