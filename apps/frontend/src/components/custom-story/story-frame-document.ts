@@ -14,6 +14,7 @@ export interface StoryFrameDocumentInput {
 	app: StoryApp;
 	styles: string[];
 	theme: StoryTheme;
+	numberLocale: string;
 	state: StoryStateSnapshot;
 	runtime: StoryRuntimeLocation;
 	channel: string;
@@ -27,6 +28,7 @@ export async function buildStoryFrameDocument(input: StoryFrameDocumentInput): P
 		kind: input.app.kind,
 		source: input.app.bundle,
 		theme: input.theme,
+		numberLocale: input.numberLocale,
 		state: input.state,
 		channel: input.channel,
 	};

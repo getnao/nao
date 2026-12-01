@@ -15,6 +15,7 @@ export interface StoryExportDocumentInput {
 	app: StoryApp;
 	styles: string[];
 	theme: StoryTheme;
+	numberLocale?: string;
 	runtime: string;
 	data: StoryExportData;
 }
@@ -34,7 +35,13 @@ const DATE_MARKER = '$naoDate';
 export function buildStoryExportDocument(input: StoryExportDocumentInput): string {
 	const payload = {
 		runtime: input.runtime,
-		boot: { kind: input.app.kind, source: input.app.bundle, theme: input.theme, exportData: input.data },
+		boot: {
+			kind: input.app.kind,
+			source: input.app.bundle,
+			theme: input.theme,
+			numberLocale: input.numberLocale,
+			exportData: input.data,
+		},
 	};
 	return composeStoryDocument(input.app, {
 		head: [

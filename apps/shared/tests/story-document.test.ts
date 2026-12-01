@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { STORY_DOCUMENT_SLOTS, type StoryApp } from '../src/story-app';
-import { composeStoryDocument, storyStylesheets } from '../src/story-document';
+import { buildStoryExportDocument, composeStoryDocument, storyStylesheets } from '../src/story-document';
 import { DEFAULT_STORY_THEME } from '../src/story-theme';
 
 const parts = { head: '<meta name="host">', body: '<script>boot()</script>' };
@@ -55,5 +55,30 @@ describe('storyStylesheets', () => {
 		const stylesheets = storyStylesheets(DEFAULT_STORY_THEME, []);
 
 		expect(stylesheets).toContain('#recharts_measurement_span{line-height:normal}');
+	});
+});
+
+describe('buildStoryExportDocument', () => {
+	const exportInput = {
+		title: 'Story',
+		app: { kind: 'react', bundle: 'export default 1' } as StoryApp,
+		styles: [],
+		theme: DEFAULT_STORY_THEME,
+		runtime: 'runtime',
+		data: { queries: {}, narratives: {} },
+	};
+
+	function readBoot(html: string): { numberLocale?: string } {
+		const payload = /<script type="application\/json" id="nao-story-export">(.*?)<\/script>/s.exec(html)?.[1];
+		return JSON.parse(payload ?? '{}').boot;
+	}
+
+	it.each([
+		{ numberLocale: 'fr-FR', expected: 'fr-FR' },
+		{ numberLocale: undefined, expected: undefined },
+	])('embeds the number locale $numberLocale in the boot payload', ({ numberLocale, expected }) => {
+		const html = buildStoryExportDocument({ ...exportInput, numberLocale });
+
+		expect(readBoot(html).numberLocale).toBe(expected);
 	});
 });

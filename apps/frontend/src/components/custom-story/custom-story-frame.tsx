@@ -42,6 +42,7 @@ import type { StoryTheme } from '@nao/shared/story-theme';
 import type { CustomStoryDataSource } from './story-data-options';
 import type { StoryRuntimeLocation } from './story-frame-document';
 import { useDateFormat } from '@/hooks/use-date-format';
+import { useNumberLocale } from '@/hooks/use-number-locale';
 import { useSession } from '@/lib/auth-client';
 import { readBlockAsk, readStoryElementAsk } from '@/lib/story-element-ask';
 import { getAppWideShortcuts, isTypingTarget } from '@/lib/keyboard-shortcuts';
@@ -115,7 +116,8 @@ export function CustomStoryFrame({
 	const dateFormat = useDateFormat();
 	const usesState = stateControls?.usesState ?? false;
 	const isAskable = onAsk !== undefined;
-	const frameDocument = useStoryFrameDocument(app, styles, theme, dataSource, usesState, onError);
+	const numberLocale = useNumberLocale();
+	const frameDocument = useStoryFrameDocument(app, styles, theme, numberLocale, dataSource, usesState, onError);
 	const srcDoc = frameDocument?.html ?? null;
 	const channel = frameDocument?.channel;
 	const bootTheme = frameDocument?.theme;
@@ -502,6 +504,7 @@ function useStoryFrameDocument(
 	app: StoryApp,
 	styles: string[],
 	theme: StoryTheme,
+	numberLocale: string,
 	dataSource: CustomStoryDataSource,
 	usesState: boolean,
 	onError?: (error: CustomStoryRuntimeError) => void,
@@ -510,6 +513,7 @@ function useStoryFrameDocument(
 	const queryClient = useQueryClient();
 	const reportError = useEffectEvent((error: unknown) => onError?.({ message: describeError(error) }));
 	const readTheme = useEffectEvent(() => theme);
+	const readNumberLocale = useEffectEvent(() => numberLocale);
 	const loadState = useEffectEvent(async (): Promise<StoryStateSnapshot> => {
 		if (!usesState) {
 			return EMPTY_STORY_STATE_SNAPSHOT;
@@ -524,12 +528,14 @@ function useStoryFrameDocument(
 		setFrameDocument(null);
 		const channel = crypto.randomUUID();
 		const bootTheme = readTheme();
+		const bootNumberLocale = readNumberLocale();
 		loadState()
 			.then((state) =>
 				buildStoryFrameDocument({
 					app,
 					styles,
 					theme: bootTheme,
+					numberLocale: bootNumberLocale,
 					state,
 					runtime: storyRuntimeLocation(),
 					channel,

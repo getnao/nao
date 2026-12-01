@@ -2,6 +2,8 @@ import type { StoryExportData, StoryMapBoundary, StoryNarratives, StoryQueryResu
 import { buildStoryExportDocument } from '@nao/shared/story-document';
 import { DEFAULT_STORY_THEME_PAIR, type StoryThemeMode } from '@nao/shared/story-theme';
 
+import * as projectQueries from '../queries/project.queries';
+import * as storyQueries from '../queries/story.queries';
 import { formatDownloadFilename } from '../utils/story-download';
 import { themeFontStylesheets } from '../utils/story-headless-page';
 import { renderStoryPdf } from '../utils/story-snapshot';
@@ -22,6 +24,7 @@ interface StoryExportContext {
 	state?: StoryExportData['state'];
 	chartPlugins: Record<string, string>;
 	mapBoundaries: Record<string, StoryMapBoundary>;
+	numberLocale?: string;
 }
 
 interface CustomStoryDocumentOptions {
@@ -48,23 +51,24 @@ export async function buildCustomStoryDocumentByStoryId(
 	mode: StoryThemeMode,
 	options: CustomStoryDocumentOptions = {},
 ): Promise<string> {
-	const [narratives, runtime, state, chartPlugins, mapBoundaries] = await Promise.all([
+	const [narratives, runtime, state, chartPlugins, mapBoundaries, numberLocale] = await Promise.all([
 		options.narratives ?? getStoredCustomStoryNarrativesByStoryId(storyId),
 		loadStandaloneStoryRuntime(),
 		options.state ?? getUnattendedCustomStoryStateByStoryId(storyId),
 		readStoryChartPluginSources(storyId),
 		readStoryMapBoundaries(storyId, version.mapBoundaryKeys),
+		readStoryNumberLocale(storyId),
 	]);
 	return buildCustomStoryDocumentHtml(
 		version,
-		{ queryData, narratives, runtime, state, chartPlugins, mapBoundaries },
+		{ queryData, narratives, runtime, state, chartPlugins, mapBoundaries, numberLocale },
 		mode,
 	);
 }
 
 function buildCustomStoryDocumentHtml(
 	version: CustomStoryVersionView,
-	{ queryData, narratives, runtime, state, chartPlugins, mapBoundaries }: StoryExportContext,
+	{ queryData, narratives, runtime, state, chartPlugins, mapBoundaries, numberLocale }: StoryExportContext,
 	mode: StoryThemeMode,
 ): string {
 	if (!version.app) {
@@ -83,9 +87,19 @@ function buildCustomStoryDocumentHtml(
 		app: version.app,
 		styles: version.styles.map((style) => style.content),
 		theme: version.theme?.[mode] ?? DEFAULT_STORY_THEME_PAIR[mode],
+		numberLocale,
 		runtime,
 		data,
 	});
+}
+
+async function readStoryNumberLocale(storyId: string): Promise<string | undefined> {
+	const projectId = await storyQueries.getStoryProjectId(storyId);
+	if (!projectId) {
+		return undefined;
+	}
+	const displaySettings = await projectQueries.getDisplaySettings(projectId);
+	return displaySettings.numberFormat?.locale;
 }
 
 function pickQueries(

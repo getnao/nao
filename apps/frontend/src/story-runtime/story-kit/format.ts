@@ -1,6 +1,17 @@
 import { DEFAULT_CHART_NUMBER_LOCALE, formatChartValue, toFiniteNumber } from '@nao/shared/chart-values';
 import type { displayChart } from '@nao/shared/tools';
 
+let activeNumberLocale = DEFAULT_CHART_NUMBER_LOCALE;
+
+/** Set once by the story host at boot; kept here so the app's own code can import this module without the host. */
+export function setStoryNumberLocale(locale: string | undefined): void {
+	activeNumberLocale = locale ?? DEFAULT_CHART_NUMBER_LOCALE;
+}
+
+export function getStoryNumberLocale(): string {
+	return activeNumberLocale;
+}
+
 export type ValueFormat = 'number' | 'compact' | 'percent' | 'currency';
 
 export interface FormatOptions {
@@ -15,7 +26,7 @@ export function formatNumber(value: unknown, options: FormatOptions = {}): strin
 	if (number === null) {
 		return typeof value === 'string' && value !== '' ? value : '—';
 	}
-	return formatChartValue(number, toChartValueFormat(options));
+	return formatChartValue(number, toChartValueFormat(options), { locale: getStoryNumberLocale() });
 }
 
 /** Maps the kit's format shorthand onto the value format classic charts use, so both render numbers alike. */

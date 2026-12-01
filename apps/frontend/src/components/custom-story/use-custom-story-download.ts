@@ -18,6 +18,7 @@ import {
 	queryDataOptions,
 	stateOptions,
 } from '@/components/custom-story/story-data-options';
+import { useNumberLocale } from '@/hooks/use-number-locale';
 import { useSession } from '@/lib/auth-client';
 import { isForbiddenError, isNotFoundError } from '@/lib/trpc-error';
 
@@ -34,6 +35,7 @@ export function useCustomStoryDownload(
 	const queryClient = useQueryClient();
 	const viewerId = useSession().data?.user.id ?? '';
 	const theme = useActiveStoryTheme(content?.theme);
+	const numberLocale = useNumberLocale();
 	return useCallback(
 		async (format: DownloadFormat) => {
 			if (!content?.app) {
@@ -48,12 +50,13 @@ export function useCustomStoryDownload(
 				app: content.app,
 				styles: content.styles.map((style) => style.content),
 				theme,
+				numberLocale,
 				runtime,
 				data,
 			});
 			return render(format, html);
 		},
-		[content, dataSource, queryClient, render, theme, viewerId],
+		[content, dataSource, numberLocale, queryClient, render, theme, viewerId],
 	);
 }
 

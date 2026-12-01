@@ -13,6 +13,7 @@ import { createRoot } from 'react-dom/client';
 
 import { resolveBlockColors } from './story-colors';
 import { highlightStoryElement } from './story-highlight';
+import { setStoryNumberLocale } from './story-kit/format';
 import { configureStoryInspector } from './story-inspector';
 import { initStoryState, readStoryState, writeStoryState } from './story-state';
 import type { StoryModel, StoryModelRequest, StoryModelResult } from '@nao/shared/story-models';
@@ -43,6 +44,7 @@ interface BootOptions {
 	kind?: StoryAppKind;
 	source: string;
 	theme: StoryTheme;
+	numberLocale?: string;
 	exportData?: StoryExportData;
 	state?: StoryStateSnapshot;
 	channel?: string;
@@ -79,11 +81,13 @@ export async function bootStory({
 	kind = 'react',
 	source,
 	theme,
+	numberLocale,
 	exportData: embeddedData,
 	state,
 	channel,
 }: BootOptions): Promise<void> {
 	activeTheme = theme;
+	setStoryNumberLocale(numberLocale);
 	frameChannel = channel;
 	exportData = embeddedData ?? null;
 	bootStoryState(state);
