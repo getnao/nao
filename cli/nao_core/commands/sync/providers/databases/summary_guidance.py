@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import re
+import shutil
+import subprocess
 from collections.abc import Callable
 from pathlib import Path
 
-from nao_core.commands.sync.rules_template import RulesTemplateError, render_rules_for_no_group
+from nao_core.commands.chat import bundled_server_binary_path
 
 MAX_PROJECT_RULES_CHARS = 20_000
 MAX_TABLE_ANNOTATIONS_CHARS = 10_000
 TRUNCATION_NOTICE = "\n[... truncated]"
+RENDER_RULES_TIMEOUT_SECONDS = 30
 
 _FRONT_MATTER = re.compile(r"\A---[ \t]*\r?\n(?:.*?\r?\n)??---[ \t]*(?:\r?\n|\Z)", re.DOTALL)
 
@@ -20,14 +23,14 @@ def load_project_rules(project_path: Path, warn: Callable[[str], None]) -> str |
 
     Blocks wrapped in `{% if group(...) %}` are left out: ai_summary.md is readable by
     every user, so it must not be written from rules restricted to some groups. The file
-    is skipped when it cannot be rendered exactly like the backend would.
+    is skipped when the backend cannot render it.
     """
     rules_file = project_path / "RULES.md"
     if not rules_file.is_file():
         return None
     try:
         rules = render_shared_rules(rules_file.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, RulesTemplateError) as error:
+    except (OSError, UnicodeDecodeError, RulesRenderError) as error:
         warn(f"RULES.md not used in ai_summary prompts: {error}")
         return None
     return _bounded("RULES.md", rules, MAX_PROJECT_RULES_CHARS, warn)
@@ -47,23 +50,44 @@ def load_table_annotations(table_path: Path, warn: Callable[[str], None]) -> str
 
 
 def render_shared_rules(source: str) -> str:
-    """Render RULES.md for a user in no group, rejecting any directive text left outside code fences.
-
-    A leftover `{%` means the line was read differently than intended, so the whole file is
-    rejected rather than risk sending a restricted rule.
-    """
-    lines = render_rules_for_no_group(source)
-    for line in lines:
-        if not line.fenced and "{%" in line.text:
-            raise RulesTemplateError(
-                f"line {line.source_line_number} has `{{%` outside a group directive or a code fence"
-            )
-    return "".join(line.text for line in lines)
+    """Render RULES.md for a user in no group with the backend's own parser, `nao-chat-server render-rules`."""
+    if "{%" not in source:
+        return source
+    command = _rules_renderer_command()
+    if command is None:
+        raise RulesRenderError("nao-chat-server was not found to render its group conditionals")
+    try:
+        result = subprocess.run(
+            [*command, "render-rules"],
+            input=source.encode("utf-8"),
+            capture_output=True,
+            timeout=RENDER_RULES_TIMEOUT_SECONDS,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise RulesRenderError(f"nao-chat-server render-rules failed: {error}") from error
+    if result.returncode != 0:
+        stderr = result.stderr.decode("utf-8", errors="replace").strip()
+        raise RulesRenderError(stderr or f"nao-chat-server render-rules exited with code {result.returncode}")
+    return result.stdout.decode("utf-8")
 
 
 def strip_front_matter(content: str) -> str:
     front_matter = _FRONT_MATTER.match(content)
     return content[front_matter.end() :] if front_matter else content
+
+
+class RulesRenderError(RuntimeError):
+    """The backend could not render RULES.md."""
+
+
+def _rules_renderer_command() -> list[str] | None:
+    """The bundled binary for pip installs, or the `nao-chat-server` on PATH, like in the Docker image."""
+    bundled_binary = bundled_server_binary_path()
+    if bundled_binary.is_file():
+        return [str(bundled_binary)]
+    binary_on_path = shutil.which("nao-chat-server")
+    return [binary_on_path] if binary_on_path else None
 
 
 def _bounded(label: str, text: str, max_chars: int, warn: Callable[[str], None]) -> str | None:

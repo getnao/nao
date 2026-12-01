@@ -128,6 +128,10 @@ COPY --chown=nao:nao apps/backend ./apps/backend
 COPY --chown=nao:nao apps/shared ./apps/shared
 COPY --chown=nao:nao skills/write-context-rules ./skills/write-context-rules
 
+# `nao sync` calls `nao-chat-server render-rules` to read RULES.md with the backend's parser
+RUN printf '#!/bin/sh\nexec bun /app/apps/backend/src/cli.ts "$@"\n' > /usr/local/bin/nao-chat-server \
+    && chmod +x /usr/local/bin/nao-chat-server
+
 # Lock down the license public key for production: strip the dev override
 # branch from apps/backend/src/services/license-public-key.ts so the
 # NAO_LICENSE_PUBLIC_KEY env var is a no-op in production images.

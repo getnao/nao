@@ -49,10 +49,7 @@ def resolve_port(port: int | None, env_var: str, default: int) -> int:
 
 def get_server_binary_path() -> Path:
     """Get the path to the bundled nao-chat-server binary."""
-    cli_dir = Path(__file__).parent.parent
-    bin_dir = cli_dir / "bin"
-    binary_name = "nao-chat-server.exe" if sys.platform == "win32" else "nao-chat-server"
-    binary_path = bin_dir / binary_name
+    binary_path = bundled_server_binary_path()
 
     if not binary_path.exists():
         console.print(f"[bold red]✗[/bold red] Server binary not found at {binary_path}")
@@ -60,6 +57,11 @@ def get_server_binary_path() -> Path:
         sys.exit(1)
 
     return binary_path
+
+
+def bundled_server_binary_path() -> Path:
+    binary_name = "nao-chat-server.exe" if sys.platform == "win32" else "nao-chat-server"
+    return Path(__file__).parent.parent / "bin" / binary_name
 
 
 def get_fastapi_main_path() -> Path:
