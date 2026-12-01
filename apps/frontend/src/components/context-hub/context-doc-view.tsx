@@ -5,6 +5,9 @@ import { useBlocker, useNavigate } from '@tanstack/react-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useDefaultLayout } from 'react-resizable-panels';
 
+import { Plus } from 'lucide-react';
+import { SimpleTooltip } from '../ui/tooltip';
+import { AddWarehouseConnection } from './add-warehouse-connection';
 import type { ShownContextHubPage } from '@nao/backend/chat';
 import type { SkillPage } from '@/components/context-hub/context-hub-skill-page';
 import type { WarehouseConfigSummary } from '@/components/context-hub/warehouse-connection-credentials';
@@ -419,6 +422,8 @@ function WarehouseConnectionPage({
 	onSelectConnection: (connectionName: string) => void;
 	onDirtyChange: (isDirty: boolean) => void;
 }) {
+	const [isAddingConnection, setIsAddingConnection] = useState(false);
+
 	return (
 		<div className='flex h-full flex-col'>
 			<TabBar label='Warehouse connections'>
@@ -431,10 +436,33 @@ function WarehouseConnectionPage({
 						onSelect={() => onSelectConnection(connection.name)}
 					/>
 				))}
+				{isAddingConnection && (
+					<EditorTab
+						label='New connection'
+						isActive
+						onSelect={() => undefined}
+						onClose={() => setIsAddingConnection(false)}
+					/>
+				)}
+				<SimpleTooltip content='Add warehouse connection'>
+					<Button
+						type='button'
+						variant='ghost'
+						size='icon-xs'
+						aria-label='Add warehouse connection'
+						onClick={() => setIsAddingConnection(true)}
+					>
+						<Plus />
+					</Button>
+				</SimpleTooltip>
 			</TabBar>
 			<div className='min-h-0 flex-1 overflow-y-auto'>
 				<div className='mx-auto w-full max-w-5xl px-8 py-8'>
-					<WarehouseConnectionCredentials summary={selectedConnection} onDirtyChange={onDirtyChange} />
+					{isAddingConnection ? (
+						<AddWarehouseConnection />
+					) : (
+						<WarehouseConnectionCredentials summary={selectedConnection} onDirtyChange={onDirtyChange} />
+					)}
 				</div>
 			</div>
 		</div>
