@@ -65,6 +65,7 @@ export function ChatsReplayPanel({ chatId, origin, highlightOnLoad, targetId }: 
 	} = useReplayNav(scrollContainerRef, contentReady, escapeStickLock);
 
 	const didAutoHighlight = useRef(false);
+	const [missingTargetId, setMissingTargetId] = useState<string>();
 
 	useEffect(() => {
 		if (!contentReady || didAutoHighlight.current) {
@@ -74,13 +75,16 @@ export function ChatsReplayPanel({ chatId, origin, highlightOnLoad, targetId }: 
 		if (!container) {
 			return;
 		}
-		if (targetId) {
+		if (targetId && targetId !== missingTargetId) {
 			didAutoHighlight.current = true;
 			const target = container.querySelector<HTMLElement>(`[data-replay-target-id="${targetId}"]`);
 			if (target) {
 				highlightTarget(target);
 			} else {
-				revealToolCall(targetId);
+				revealToolCall(targetId, () => {
+					didAutoHighlight.current = false;
+					setMissingTargetId(targetId);
+				});
 			}
 			return;
 		}
@@ -100,6 +104,7 @@ export function ChatsReplayPanel({ chatId, origin, highlightOnLoad, targetId }: 
 	}, [
 		contentReady,
 		targetId,
+		missingTargetId,
 		highlightOnLoad,
 		toolErrorTotal,
 		feedbackTotal,

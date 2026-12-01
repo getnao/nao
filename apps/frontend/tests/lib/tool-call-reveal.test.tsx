@@ -57,6 +57,16 @@ describe('revealToolCall', () => {
 		expect(findToolCall(container, 'call_other')).toBeNull();
 	});
 
+	it('tells the caller when no group holds the tool call', async () => {
+		const onMissing = vi.fn();
+		render(<CollapsedGroup toolCallIds={['call_query']} />);
+
+		act(() => revealToolCall('call_deleted', onMissing));
+		await act(() => vi.runAllTimersAsync());
+
+		expect(onMissing).toHaveBeenCalledOnce();
+	});
+
 	it('does not expand a group mounted after the reveal is done', async () => {
 		const { container, rerender } = render(<CollapsedGroup toolCallIds={['call_query']} />);
 
