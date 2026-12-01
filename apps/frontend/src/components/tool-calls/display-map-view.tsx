@@ -24,6 +24,7 @@ import {
 	withOpacity,
 } from '@nao/shared';
 import { useQuery } from '@tanstack/react-query';
+import { formatNumberCell } from '@nao/shared/story-table-utils';
 import { formatRgb } from 'culori';
 import { memo, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import type { DataDrivenPropertyValueSpecification } from 'maplibre-gl';
@@ -163,10 +164,11 @@ export default memo(function MapView({
 						config,
 						boundaries,
 						choroplethScale,
+						numberLocale,
 						resolvedBoundary?.joinProps,
 					)
 				: emptyCollection(),
-		[isChoropleth, choroplethEntries, config, boundaries, choroplethScale, resolvedBoundary],
+		[isChoropleth, choroplethEntries, config, boundaries, choroplethScale, numberLocale, resolvedBoundary],
 	);
 	const sizeDomain = useMemo(
 		() =>
@@ -283,6 +285,7 @@ export default memo(function MapView({
 		setupTooltip(map, () => configRef.current, {
 			getPoint: (index) => pointsRef.current[index],
 			getColor: () => colorRef.current,
+			getNumberLocale: () => numberLocaleRef.current,
 			getTheme: () => themeRef.current ?? resolveMapSurfaceTheme(map.getContainer()),
 		});
 
@@ -530,13 +533,14 @@ function buildRegionFeatures(
 	config: displayMap.Input,
 	boundaries: FeatureCollection | null,
 	scale: ChoroplethScale | null,
+	numberLocale: string,
 	joinProps?: string[],
 ): FeatureCollection {
 	const features: FeatureCollection['features'] = [];
 	if (config.geometry_key) {
 		for (const entry of entries) {
 			if (entry.geometry && entry.value !== null) {
-				features.push(regionFeature(entry.geometry, entry, config, scale));
+				features.push(regionFeature(entry.geometry, entry, config, scale, numberLocale));
 			}
 		}
 		return { type: 'FeatureCollection', features };
@@ -549,7 +553,7 @@ function buildRegionFeatures(
 			}
 			const geometry = index.get(entry.region);
 			if (geometry) {
-				features.push(regionFeature(geometry, entry, config, scale));
+				features.push(regionFeature(geometry, entry, config, scale, numberLocale));
 			}
 		}
 	}
@@ -561,11 +565,15 @@ function regionFeature(
 	entry: ChoroplethEntry,
 	config: displayMap.Input,
 	scale: ChoroplethScale | null,
+	numberLocale: string,
 ) {
 	return {
 		type: 'Feature' as const,
 		geometry,
-		properties: { value: entry.value, tip: JSON.stringify(choroplethTooltipModel(entry, config, scale)) },
+		properties: {
+			value: entry.value,
+			tip: JSON.stringify(choroplethTooltipModel(entry, config, scale, numberLocale)),
+		},
 	};
 }
 
@@ -579,13 +587,14 @@ function choroplethTooltipModel(
 	entry: ChoroplethEntry,
 	config: displayMap.Input,
 	scale: ChoroplethScale | null,
+	numberLocale: string,
 ): TooltipModel {
 	const rows: { label: string; value: string }[] = [];
 	for (const key of choroplethTooltipKeys(config)) {
 		if (entry.row[key] == null) {
 			continue;
 		}
-		rows.push({ label: labelize(key), value: String(entry.row[key]) });
+		rows.push({ label: labelize(key), value: formatTooltipValue(entry.row[key], numberLocale) });
 	}
 	const label = config.label_key ? entry.row[config.label_key] : entry.region;
 	return {
@@ -595,13 +604,17 @@ function choroplethTooltipModel(
 	};
 }
 
-function pointTooltipModel(point: MapPoint, config: displayMap.Input): TooltipModel {
+function formatTooltipValue(value: unknown, numberLocale: string): string {
+	return typeof value === 'number' ? formatNumberCell(value, numberLocale) : String(value);
+}
+
+function pointTooltipModel(point: MapPoint, config: displayMap.Input, numberLocale: string): TooltipModel {
 	const rows: { label: string; value: string }[] = [];
 	for (const key of pointTooltipKeys(config)) {
 		if (point.row[key] == null) {
 			continue;
 		}
-		rows.push({ label: labelize(key), value: String(point.row[key]) });
+		rows.push({ label: labelize(key), value: formatTooltipValue(point.row[key], numberLocale) });
 	}
 	const label = config.label_key ? point.row[config.label_key] : undefined;
 	return { label: label != null ? String(label) : undefined, rows };
@@ -614,6 +627,7 @@ function setupTooltip(
 		getPoint: (index: number) => MapPoint | undefined;
 		getColor: () => string;
 		getTheme: () => MapSurfaceTheme;
+		getNumberLocale: () => string;
 	},
 ) {
 	const tooltip = new maplibregl.Popup({
@@ -627,7 +641,7 @@ function setupTooltip(
 	map.on('mousemove', POINTS_LAYER_ID, (event) => {
 		const index = event.features?.[0]?.properties?.index;
 		const point = typeof index === 'number' ? handlers.getPoint(index) : undefined;
-		const model = point ? pointTooltipModel(point, getConfig()) : null;
+		const model = point ? pointTooltipModel(point, getConfig(), handlers.getNumberLocale()) : null;
 		const content = model && buildTooltipElement(model, handlers.getColor(), handlers.getTheme());
 		if (!point || !content) {
 			tooltip.remove();

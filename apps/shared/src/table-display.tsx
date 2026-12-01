@@ -51,6 +51,7 @@ export interface TableDisplayProps {
 	headerBackground?: (column: string) => string | undefined;
 	humanizeColumnLabels?: boolean;
 	dateFormat?: DateFormatSettings | null;
+	numberLocale?: string;
 	renderPagination: (pagination: TablePaginationProps & { compact: boolean }) => ReactNode;
 	cn?: ClassNameMerger;
 }
@@ -85,6 +86,7 @@ export const TableDisplay = memo(function TableDisplay({
 	headerBackground,
 	humanizeColumnLabels = false,
 	dateFormat,
+	numberLocale,
 	renderPagination,
 	cn = joinClassNames,
 }: TableDisplayProps) {
@@ -101,8 +103,8 @@ export const TableDisplay = memo(function TableDisplay({
 	const { pageData, pageIndex, pageSize, sort: activeSort } = paging;
 
 	const columnMinWidths = useMemo(
-		() => computeColumnMinWidths(data, resolvedColumns, dateFormat),
-		[data, resolvedColumns, dateFormat],
+		() => computeColumnMinWidths(data, resolvedColumns, dateFormat, numberLocale),
+		[data, resolvedColumns, dateFormat, numberLocale],
 	);
 
 	function columnLabel(column: string) {
@@ -178,7 +180,9 @@ export const TableDisplay = memo(function TableDisplay({
 										const value = row[column];
 										const isNull = value === null || value === undefined;
 										const background = cellBackground?.(column, value);
-										const cellText = isNull ? 'NULL' : formatCellValue(value, dateFormat);
+										const cellText = isNull
+											? 'NULL'
+											: formatCellValue(value, dateFormat, numberLocale);
 										return (
 											<td
 												key={`${rowIndex}-${column}`}
@@ -186,7 +190,12 @@ export const TableDisplay = memo(function TableDisplay({
 													kind: 'cell',
 													label: columnLabel(column),
 													series: column,
-													category: rowCategory(row, resolvedColumns, dateFormat),
+													category: rowCategory(
+														row,
+														resolvedColumns,
+														dateFormat,
+														numberLocale,
+													),
 													value: cellText,
 												})}
 												style={{
@@ -379,13 +388,14 @@ function nextSort(current: TableSort | null, column: string): TableSort | null {
 function computeColumnMinWidths(
 	data: TableRow[],
 	columns: string[],
-	dateFormat?: DateFormatSettings | null,
+	dateFormat: DateFormatSettings | null | undefined,
+	numberLocale: string | undefined,
 ): Record<string, string> {
 	const widths: Record<string, string> = {};
 	for (const column of columns) {
 		let maxChars = 0;
 		for (const row of data) {
-			const chars = formatCellValue(row[column], dateFormat).length;
+			const chars = formatCellValue(row[column], dateFormat, numberLocale).length;
 			if (chars > maxChars) {
 				maxChars = chars;
 			}
@@ -395,9 +405,16 @@ function computeColumnMinWidths(
 	return widths;
 }
 
-function rowCategory(row: TableRow, columns: string[], dateFormat?: DateFormatSettings | null): string | undefined {
+function rowCategory(
+	row: TableRow,
+	columns: string[],
+	dateFormat: DateFormatSettings | null | undefined,
+	numberLocale: string | undefined,
+): string | undefined {
 	const firstValue = row[columns[0]];
-	return firstValue === null || firstValue === undefined ? undefined : formatCellValue(firstValue, dateFormat);
+	return firstValue === null || firstValue === undefined
+		? undefined
+		: formatCellValue(firstValue, dateFormat, numberLocale);
 }
 
 function inferColumns(data: TableRow[]): string[] {

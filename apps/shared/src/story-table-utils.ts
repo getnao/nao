@@ -1,6 +1,7 @@
 import { type DateFormatSettings, formatDateValue, isIsoDateLike } from './date';
 
-export function formatCellValue(value: unknown, dateFormat?: DateFormatSettings | null): string {
+/** Without a locale a number is shown as is, which keeps CSV and XLSX exports raw. */
+export function formatCellValue(value: unknown, dateFormat?: DateFormatSettings | null, numberLocale?: string): string {
 	if (typeof value === 'string') {
 		if (isIsoDateLike(value)) {
 			return formatDateValue(value, dateFormat);
@@ -8,7 +9,7 @@ export function formatCellValue(value: unknown, dateFormat?: DateFormatSettings 
 		return value;
 	}
 	if (typeof value === 'number') {
-		return Number.isFinite(value) ? String(value) : 'NULL';
+		return Number.isFinite(value) ? formatNumberCell(value, numberLocale) : 'NULL';
 	}
 	if (typeof value === 'boolean') {
 		return value ? 'TRUE' : 'FALSE';
@@ -24,6 +25,11 @@ export function formatCellValue(value: unknown, dateFormat?: DateFormatSettings 
 		}
 	}
 	return String(value);
+}
+
+/** Groups and separates digits for the locale without rounding the value. */
+export function formatNumberCell(value: number, numberLocale?: string): string {
+	return numberLocale ? value.toLocaleString(numberLocale, { maximumFractionDigits: 20 }) : String(value);
 }
 
 export type SortDirection = 'asc' | 'desc';

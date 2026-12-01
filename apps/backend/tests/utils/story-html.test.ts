@@ -72,6 +72,36 @@ describe('generateStoryHtml number locale', () => {
 	});
 });
 
+describe('generateStoryHtml table and map tooltip number locale', () => {
+	const TABLE = '<table query_id="q1" />';
+	const BUBBLE_MAP =
+		'<map query_id="q1" map_type="scatter_bubble" latitude_key="lat" longitude_key="lng" size_key="size" />';
+	const QUERY_DATA = {
+		q1: {
+			data: [{ lat: 48.85, lng: 2.35, size: 2_500_000, amount: 66666.66 }],
+			columns: ['lat', 'lng', 'size', 'amount'],
+		},
+	};
+
+	it.each([
+		{ numberLocale: undefined, amount: '66,666.66', size: '2,500,000' },
+		{ numberLocale: 'fr-FR', amount: '66 666,66', size: '2 500 000' },
+		{ numberLocale: 'de-DE', amount: '66.666,66', size: '2.500.000' },
+	])('formats table cells and tooltips for $numberLocale', async ({ numberLocale, amount, size }) => {
+		const html = await generateStoryHtml(
+			{ title: 'Story', code: `${TABLE}${BUBBLE_MAP}` },
+			QUERY_DATA,
+			undefined,
+			undefined,
+			{ numberLocale },
+		);
+		const text = html.replace(/\s/g, ' ');
+
+		expect(text).toContain(`>${amount}<`);
+		expect(text).toContain(size);
+	});
+});
+
 describe('generateStoryHtml map legend number locale', () => {
 	const BUBBLE_MAP =
 		'<map query_id="q1" map_type="scatter_bubble" latitude_key="lat" longitude_key="lng" size_key="size" />';

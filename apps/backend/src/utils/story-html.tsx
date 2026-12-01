@@ -981,7 +981,8 @@ function PointMapBlock({
 		return <Placeholder label={map.title || 'Map'} message='No valid coordinates' />;
 	}
 
-	const payload = buildPointPayload(points, config, dateFormat);
+	const numberLocale = useContext(NumberLocaleContext);
+	const payload = buildPointPayload(points, config, dateFormat, numberLocale);
 	const legend =
 		config.map_type === 'scatter_bubble' && payload.sizeDomain ? (
 			<BubbleLegendOverlay
@@ -1401,7 +1402,12 @@ interface ChoroplethPayload {
 	}[];
 }
 
-function buildPointPayload(points: MapPoint[], config: displayMap.Input, dateFormat: DateFormatSettings): PointPayload {
+function buildPointPayload(
+	points: MapPoint[],
+	config: displayMap.Input,
+	dateFormat: DateFormatSettings,
+	numberLocale: string,
+): PointPayload {
 	const labelKey = config.label_key;
 	const isBubble = config.map_type === 'scatter_bubble';
 	const tooltipKeys = pointTooltipKeys(config);
@@ -1417,12 +1423,14 @@ function buildPointPayload(points: MapPoint[], config: displayMap.Input, dateFor
 		sizeDomain,
 		points: points.map((point) => {
 			const label =
-				labelKey && point.row[labelKey] != null ? formatCellValue(point.row[labelKey], dateFormat) : undefined;
+				labelKey && point.row[labelKey] != null
+					? formatCellValue(point.row[labelKey], dateFormat, numberLocale)
+					: undefined;
 			const rows = tooltipKeys
 				.filter((key) => point.row[key] != null)
 				.map((key): [string, string] => [
 					labelize(key, dateFormat),
-					formatCellValue(point.row[key], dateFormat),
+					formatCellValue(point.row[key], dateFormat, numberLocale),
 				]);
 			const radius = isBubble
 				? scaleBubbleRadius(parseNumericValue(point.row[config.size_key ?? '']), sizeDomain, maxRadius)
@@ -1449,11 +1457,14 @@ function buildChoroplethPayload(
 		}
 		const label =
 			labelKey && entry.row[labelKey] != null
-				? formatCellValue(entry.row[labelKey], dateFormat)
+				? formatCellValue(entry.row[labelKey], dateFormat, numberLocale)
 				: (entry.region ?? undefined);
 		const tipRows = tooltipKeys
 			.filter((key) => entry.row[key] != null)
-			.map((key): [string, string] => [labelize(key, dateFormat), formatCellValue(entry.row[key], dateFormat)]);
+			.map((key): [string, string] => [
+				labelize(key, dateFormat),
+				formatCellValue(entry.row[key], dateFormat, numberLocale),
+			]);
 		regions.push({
 			value: entry.value,
 			...(entry.geometry && { geometry: entry.geometry }),
@@ -1628,11 +1639,12 @@ const LEGEND_BOX_STYLE: React.CSSProperties = {
 
 function CellValue({ value }: { value: unknown }) {
 	const dateFormat = useContext(DateFormatContext);
+	const numberLocale = useContext(NumberLocaleContext);
 	const palette = useContext(PaletteContext);
 	if (value === null || value === undefined) {
 		return <span style={{ fontStyle: 'italic', color: palette.faint }}>NULL</span>;
 	}
-	return <>{formatCellValue(value, dateFormat)}</>;
+	return <>{formatCellValue(value, dateFormat, numberLocale)}</>;
 }
 
 function Placeholder({ label, message }: { label: string; message: string }) {

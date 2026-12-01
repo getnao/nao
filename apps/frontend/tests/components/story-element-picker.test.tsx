@@ -11,6 +11,7 @@ vi.mock('@/main', () => ({ trpc: { analyticsEvent: { logChatDownload: { mutation
 vi.mock('@tanstack/react-query', () => ({ useMutation: () => ({ mutate: vi.fn() }) }));
 vi.mock('@/components/export-data-menu', () => ({ ExportDataMenu: () => null }));
 vi.mock('@/hooks/use-date-format', () => ({ useDateFormat: () => ({}) }));
+vi.mock('@/hooks/use-number-locale', () => ({ useNumberLocale: () => 'en-US' }));
 vi.mock('@/hooks/use-chat-id', () => ({ useChatId: () => 'chat-1' }));
 
 describe('StoryElementPicker', () => {

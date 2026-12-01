@@ -64,7 +64,7 @@ async function segmentToMarkdown(segment: Segment, context: MarkdownContext): Pr
 	}
 }
 
-function tableToMarkdown(table: ParsedTableBlock, { queryData, dateFormat }: MarkdownContext): string {
+function tableToMarkdown(table: ParsedTableBlock, { queryData, dateFormat, numberLocale }: MarkdownContext): string {
 	const query = queryData?.[table.queryId];
 	if (!query?.columns.length) {
 		return joinBlocks(formatSectionTitle(table.title), '_Table data unavailable._');
@@ -73,7 +73,9 @@ function tableToMarkdown(table: ParsedTableBlock, { queryData, dateFormat }: Mar
 	const lines = [
 		markdownTableRow(query.columns.map(formatColumnLabel)),
 		markdownTableRow(query.columns.map(() => '---')),
-		...rows.map((row) => markdownTableRow(query.columns.map((column) => formatCellValue(row[column], dateFormat)))),
+		...rows.map((row) =>
+			markdownTableRow(query.columns.map((column) => formatCellValue(row[column], dateFormat, numberLocale))),
+		),
 	];
 	return joinBlocks(formatSectionTitle(table.title), lines.join('\n'));
 }

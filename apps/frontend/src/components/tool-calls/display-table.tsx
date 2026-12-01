@@ -7,6 +7,7 @@ import type { ColumnConditionalFormats } from '@nao/shared/conditional-formattin
 import { TablePagination } from '@/components/ui/table-pagination';
 import { TablePaginationCompact } from '@/components/ui/table-pagination-compact';
 import { useDateFormat } from '@/hooks/use-date-format';
+import { useNumberLocale } from '@/hooks/use-number-locale';
 import { cn } from '@/lib/utils';
 
 type CellBackgroundResolver = NonNullable<SharedTableDisplayProps['cellBackground']>;
@@ -22,6 +23,7 @@ export const TableDisplay = memo(function TableDisplay({
 	...props
 }: TableDisplayProps) {
 	const dateFormat = useDateFormat();
+	const numberLocale = useNumberLocale();
 	const resolveCellBackground = useMemo(() => {
 		const conditionalBackground = createCellBackgroundResolver(props.data, conditionalFormats);
 		return combineCellBackgrounds(cellBackground, conditionalBackground);
@@ -30,6 +32,7 @@ export const TableDisplay = memo(function TableDisplay({
 		<SharedTableDisplay
 			{...props}
 			dateFormat={dateFormat}
+			numberLocale={numberLocale}
 			cellBackground={resolveCellBackground}
 			renderPagination={renderPagination}
 			cn={cn}
