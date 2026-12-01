@@ -80,6 +80,10 @@ describe('maskTypedDate', () => {
 		['15/03/18', '15/03/1'],
 		['15/03/5', '15/03'],
 		['15/03/2037', '15/03/203'],
+		['2/03/2016', '2/03/2016'],
+		['4/03/2016', '04/03/2016'],
+		['157/03/2016', '15/03/2016'],
+		['15//2016', '15//2016'],
 	])('masks "%s" as "%s"', (text, masked) => {
 		expect(maskTypedDate(text, dayFirst, bounds)).toBe(masked);
 	});
@@ -104,6 +108,7 @@ describe('applyTypedDate', () => {
 	it.each([
 		['15/03', 'Type the full date as DD/MM/YYYY'],
 		['01/01/1900', 'Type the full date as DD/MM/YYYY'],
+		['2/03/2016', 'Type the full date as DD/MM/YYYY'],
 		['30/02/2016', "This date doesn't exist"],
 		['31/04/2016', "This date doesn't exist"],
 	])('rejects "%s"', (text, error) => {

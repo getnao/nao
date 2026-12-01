@@ -119,9 +119,8 @@ export function applyTypedDate(
 	order: TypedDatePart[],
 ): TypedDateResult {
 	const maskedText = maskTypedDate(text, order, bounds);
-	const placeholder = getTypedDatePlaceholder(order);
-	if (maskedText.length !== placeholder.length) {
-		return { error: `Type the full date as ${placeholder}` };
+	if (!isTypedDateComplete(maskedText, order)) {
+		return { error: `Type the full date as ${getTypedDatePlaceholder(order)}` };
 	}
 	const date = parse(maskedText, getTypedDatePattern(order), new Date());
 	if (!isValid(date)) {
@@ -150,24 +149,24 @@ export function getTypedDateOrder(locale?: string): TypedDatePart[] {
 }
 
 /**
- * Keeps only the characters that can still lead to a valid day, month and year,
- * and closes a part with a leading zero when it cannot take another digit.
+ * Keeps only the digits that can still lead to a valid day, month and year.
+ * Existing separators pin each part in place so it can be edited mid-text,
+ * and only the digits after the last separator flow into the next parts.
  */
 export function maskTypedDate(text: string, order: TypedDatePart[], bounds: CalendarBounds): string {
-	const segments: string[] = [];
-	let segment = '';
-	for (const character of text) {
-		const part = order[segments.length];
-		if (!part) {
-			break;
-		}
-		segment = typeIntoSegment(segment, character, part, bounds);
-		if (segment.length === TYPED_DATE_PARTS[part].length) {
-			segments.push(segment);
-			segment = '';
-		}
-	}
-	return [...segments, segment].filter(Boolean).join(TYPED_DATE_SEPARATOR);
+	const pieces = text.split(/\D/);
+	const lastPiece = pieces.pop() ?? '';
+	const pinnedSegments = pieces
+		.slice(0, order.length)
+		.map((piece, index) =>
+			typeIntoPart(piece, order[index], bounds, index === pieces.length - 1 && lastPiece === ''),
+		);
+	const flowingSegments = typeAcrossParts(lastPiece, order.slice(pinnedSegments.length), bounds);
+	return joinSegments([...pinnedSegments, ...flowingSegments]);
+}
+
+export function isTypedDateComplete(text: string, order: TypedDatePart[]): boolean {
+	return text.length === getTypedDatePlaceholder(order).length;
 }
 
 export function formatTypedDate(date: Date | undefined, order: TypedDatePart[]): string {
@@ -182,17 +181,54 @@ function getTypedDatePattern(order: TypedDatePart[]): string {
 	return order.map((part) => TYPED_DATE_PARTS[part].pattern).join(TYPED_DATE_SEPARATOR);
 }
 
-function typeIntoSegment(segment: string, character: string, part: TypedDatePart, bounds: CalendarBounds): string {
-	const isDigit = /\d/.test(character);
-	const candidate = isDigit ? segment + character : segment;
-	if (isDigit && canCompleteSegment(candidate, part, bounds)) {
+function typeIntoPart(digits: string, part: TypedDatePart, bounds: CalendarBounds, isClosed: boolean): string {
+	let segment = '';
+	for (const digit of digits) {
+		if (segment.length === TYPED_DATE_PARTS[part].length) {
+			break;
+		}
+		segment = appendDigit(segment, digit, part, bounds);
+	}
+	return isClosed ? padSegment(segment, part, bounds) : segment;
+}
+
+function typeAcrossParts(digits: string, parts: TypedDatePart[], bounds: CalendarBounds): string[] {
+	const segments: string[] = [];
+	let segment = '';
+	for (const digit of digits) {
+		const part = parts[segments.length];
+		if (!part) {
+			break;
+		}
+		segment = appendDigit(segment, digit, part, bounds);
+		if (segment.length === TYPED_DATE_PARTS[part].length) {
+			segments.push(segment);
+			segment = '';
+		}
+	}
+	return segment ? [...segments, segment] : segments;
+}
+
+function appendDigit(segment: string, digit: string, part: TypedDatePart, bounds: CalendarBounds): string {
+	const candidate = segment + digit;
+	if (canCompleteSegment(candidate, part, bounds)) {
 		return candidate;
 	}
-	const paddedCandidate = candidate.padStart(TYPED_DATE_PARTS[part].length, '0');
-	if (candidate && canCompleteSegment(paddedCandidate, part, bounds)) {
-		return paddedCandidate;
+	const paddedCandidate = padSegment(candidate, part, bounds);
+	return paddedCandidate === candidate ? segment : paddedCandidate;
+}
+
+function padSegment(segment: string, part: TypedDatePart, bounds: CalendarBounds): string {
+	const paddedSegment = segment.padStart(TYPED_DATE_PARTS[part].length, '0');
+	return segment && canCompleteSegment(paddedSegment, part, bounds) ? paddedSegment : segment;
+}
+
+function joinSegments(segments: string[]): string {
+	const filledSegments = [...segments];
+	while (filledSegments.length > 0 && !filledSegments.at(-1)) {
+		filledSegments.pop();
 	}
-	return segment;
+	return filledSegments.join(TYPED_DATE_SEPARATOR);
 }
 
 function canCompleteSegment(segment: string, part: TypedDatePart, bounds: CalendarBounds): boolean {
