@@ -35,7 +35,7 @@ const AppIcon = ({ className }: { className?: string }) => {
 		return (
 			<img
 				src={source}
-				alt={branding.appName ?? ''}
+				alt=''
 				className={cn('shrink-0 object-contain', className)}
 				onError={() => setFailedSources((previous) => [...previous, source])}
 			/>

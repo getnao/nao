@@ -71,7 +71,7 @@ const createMcpLabel = (parts: GroupablePart[], appName: string): string | null 
 	}
 
 	if (servers.length === 0) {
-		return 'MCP';
+		return 'MCP tools';
 	}
 
 	const labels: string[] = [];
@@ -80,7 +80,7 @@ const createMcpLabel = (parts: GroupablePart[], appName: string): string | null 
 	}
 	const externalServers = servers.filter((server) => !isNaoInternalMcpServer(server));
 	if (externalServers.length > 0) {
-		labels.push(`${externalServers.join(', ')} MCP`);
+		labels.push(`${externalServers.join(', ')} MCP tools`);
 	}
 	return labels.join(', ');
 };
