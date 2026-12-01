@@ -123,6 +123,17 @@ describe('ChartDisplay', () => {
 			expect(screen.getByText('Invalid input')).toBeDefined();
 		});
 
+		it.each([
+			['an empty chart_type', { chart_type: '', query_id: 'q1', x_axis_key: 'x' }],
+			['markup in chart_type', { chart_type: '>table</table', query_id: 'q1', title: 'T' }],
+			['a chart without series', { chart_type: 'bar', query_id: 'q1', title: 'T' }],
+		])('renders a placeholder with the default message for %s when the output is available', (_label, input) => {
+			renderToolCall({ state: 'output-available', toolCallId: 'c1', input, output: { success: true } });
+
+			expect(screen.getByText('Chart unavailable')).toBeDefined();
+			expect(screen.getByText('The chart configuration is invalid.')).toBeDefined();
+		});
+
 		it('renders a placeholder when the input is missing', () => {
 			renderToolCall({ state: 'output-error', toolCallId: 'c1', input: undefined, errorText: 'Boom' });
 
