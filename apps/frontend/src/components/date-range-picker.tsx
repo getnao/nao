@@ -3,7 +3,13 @@ import { useState } from 'react';
 import { isSameDay, startOfDay, startOfMonth } from 'date-fns';
 import type { DateRange } from 'react-day-picker';
 
-import type { DateRangeField, DateRangePreset, DateRangeSelection } from '@/lib/date-range';
+import type {
+	CalendarBounds,
+	DateRangeField,
+	DateRangePreset,
+	DateRangeSelection,
+	TypedDatePart,
+} from '@/lib/date-range';
 import { useIsMobile } from '@/hooks/use-is-mobile';
 import { Button } from '@/components/ui/button';
 import { Calendar } from '@/components/ui/calendar';
@@ -13,11 +19,14 @@ import {
 	applyTypedDate,
 	countRangeDays,
 	findMatchingPreset,
-	formatRangeDate,
 	formatShortRange,
+	formatTypedDate,
 	getCalendarBounds,
 	getInitialMonth,
 	getPreviewRange,
+	getTypedDateOrder,
+	getTypedDatePlaceholder,
+	maskTypedDate,
 	selectDay,
 } from '@/lib/date-range';
 import { cn } from '@/lib/utils';
@@ -44,6 +53,7 @@ export function DateRangePicker({
 	const [hoveredDay, setHoveredDay] = useState<Date | undefined>();
 	const [typedDateError, setTypedDateError] = useState<string | undefined>();
 	const [calendarBounds] = useState(() => getCalendarBounds());
+	const [typedDateOrder] = useState(() => getTypedDateOrder());
 
 	const handleOpenChange = (open: boolean) => {
 		if (open) {
@@ -68,7 +78,7 @@ export function DateRangePicker({
 	};
 
 	const handleDateTyped = (field: DateRangeField, text: string): boolean => {
-		const result = applyTypedDate(selection, field, text, calendarBounds);
+		const result = applyTypedDate(selection, field, text, calendarBounds, typedDateOrder);
 		if ('error' in result) {
 			setTypedDateError(result.error);
 			return false;
@@ -122,6 +132,8 @@ export function DateRangePicker({
 						<DateRangeFields
 							range={draftRange}
 							activeField={selection.activeField}
+							order={typedDateOrder}
+							bounds={calendarBounds}
 							onFieldFocus={handleFieldFocus}
 							onDateTyped={handleDateTyped}
 						/>
@@ -216,11 +228,15 @@ function DateRangePresetList({
 function DateRangeFields({
 	range,
 	activeField,
+	order,
+	bounds,
 	onFieldFocus,
 	onDateTyped,
 }: {
 	range: DateRange | undefined;
 	activeField: DateRangeField | null;
+	order: TypedDatePart[];
+	bounds: CalendarBounds;
 	onFieldFocus: (field: DateRangeField) => void;
 	onDateTyped: (field: DateRangeField, text: string) => boolean;
 }) {
@@ -230,6 +246,8 @@ function DateRangeFields({
 				key={`start-${range?.from?.getTime()}`}
 				label='Start date'
 				date={range?.from}
+				order={order}
+				bounds={bounds}
 				isActive={activeField === 'start'}
 				onFocus={() => onFieldFocus('start')}
 				onDateTyped={(text) => onDateTyped('start', text)}
@@ -239,6 +257,8 @@ function DateRangeFields({
 				key={`end-${range?.to?.getTime()}`}
 				label='End date'
 				date={range?.to}
+				order={order}
+				bounds={bounds}
 				isActive={activeField === 'end'}
 				isDisabled={!range?.from}
 				onFocus={() => onFieldFocus('end')}
@@ -251,6 +271,8 @@ function DateRangeFields({
 function DateRangeFieldInput({
 	label,
 	date,
+	order,
+	bounds,
 	isActive,
 	isDisabled = false,
 	onFocus,
@@ -258,21 +280,23 @@ function DateRangeFieldInput({
 }: {
 	label: string;
 	date: Date | undefined;
+	order: TypedDatePart[];
+	bounds: CalendarBounds;
 	isActive: boolean;
 	isDisabled?: boolean;
 	onFocus: () => void;
 	onDateTyped: (text: string) => boolean;
 }) {
-	const dateLabel = formatRangeDate(date);
+	const dateLabel = formatTypedDate(date, order);
 	const [text, setText] = useState(dateLabel);
 	const [isInvalid, setIsInvalid] = useState(false);
 
 	const submitText = () => {
-		if (text.trim() === dateLabel) {
+		if (text === dateLabel) {
 			setIsInvalid(false);
 			return;
 		}
-		if (!text.trim()) {
+		if (!text) {
 			setText(dateLabel);
 			setIsInvalid(false);
 			return;
@@ -285,11 +309,12 @@ function DateRangeFieldInput({
 			<span className='text-xs font-medium text-muted-foreground'>{label}</span>
 			<input
 				type='text'
+				inputMode='numeric'
 				value={text}
 				disabled={isDisabled}
-				placeholder='YYYY-MM-DD'
+				placeholder={getTypedDatePlaceholder(order)}
 				aria-invalid={isInvalid}
-				onChange={(event) => setText(event.target.value)}
+				onChange={(event) => setText(maskTypedDate(event.target.value, order, bounds))}
 				onFocus={onFocus}
 				onBlur={submitText}
 				onKeyDown={(event) => {
