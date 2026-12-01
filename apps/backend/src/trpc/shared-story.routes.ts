@@ -44,7 +44,7 @@ import {
 	executeStoryLiveQuery,
 	getStandaloneStoryLiveQueryData,
 	getStoryQueryData,
-	refreshStoryById,
+	refreshStoryForActivity,
 	resolveRestrictedViewerId,
 } from '../services/live-story';
 import { listShareableGroups } from '../services/project-sharing.service';
@@ -59,6 +59,8 @@ import {
 	assertStoryFiltersEnabled,
 	getFilteredStoryQueryData,
 	getFilteredStoryQueryDataByStoryId,
+	getStoryFilterTargets,
+	getStoryFilterTargetsByStoryId,
 	getStoryQuerySql,
 	getStoryQuerySqlByStoryId,
 } from '../services/story-filters';
@@ -455,6 +457,21 @@ export const sharedStoryRoutes = {
 				: getFilteredStoryQueryDataByStoryId(shared.storyId, input.selections, options);
 		}),
 
+	getFilterTargets: shareAccessProcedure
+		.input(
+			z.object({
+				storyId: z.string(),
+				selections: z.record(z.string(), z.union([z.string(), z.array(z.string())])).default({}),
+			}),
+		)
+		.query(async ({ input, ctx }) => {
+			assertStoryFiltersEnabled();
+			const shared = ctx.resource;
+			return shared.chatId
+				? getStoryFilterTargets(shared.chatId, shared.slug, input.selections)
+				: getStoryFilterTargetsByStoryId(shared.storyId, input.selections);
+		}),
+
 	getQuerySql: shareAccessProcedure
 		.input(
 			z.object({
@@ -491,29 +508,23 @@ export const sharedStoryRoutes = {
 			chatId: shared.chatId,
 			trigger: 'manual',
 		});
-		try {
-			return await withKeyedLock(`story:${shared.storyId}`, async () => {
-				const { queryData, queriesRefreshed } = await refreshStoryById(shared.storyId, {
-					billingAccessVerifiedProjectId: shared.projectId,
-				});
-				await storyViewerDataCacheQueries.deleteStoryViewerDataCache(story.id);
-				await activityQueries.completeActivity(activity.id, { queriesRefreshed });
-				logAnalyticsEvent({
-					projectId: shared.projectId,
-					type: 'refresh',
-					assetType: 'story',
-					actorUserId: ctx.user.id,
-					storyId: shared.storyId,
-					chatId: shared.chatId,
-					sharedStoryId: shared.id,
-					metadata: { type: 'refresh', trigger: 'manual', queriesRefreshed },
-				});
-				return { queryData, cachedAt: new Date() };
+		return withKeyedLock(`story:${shared.storyId}`, async () => {
+			const { queryData, queriesRefreshed } = await refreshStoryForActivity(shared.storyId, activity.id, {
+				billingAccessVerifiedProjectId: shared.projectId,
 			});
-		} catch (err) {
-			await activityQueries.failActivity(activity.id, err instanceof Error ? err.message : String(err));
-			throw err;
-		}
+			await storyViewerDataCacheQueries.deleteStoryViewerDataCache(story.id);
+			logAnalyticsEvent({
+				projectId: shared.projectId,
+				type: 'refresh',
+				assetType: 'story',
+				actorUserId: ctx.user.id,
+				storyId: shared.storyId,
+				chatId: shared.chatId,
+				sharedStoryId: shared.id,
+				metadata: { type: 'refresh', trigger: 'manual', queriesRefreshed },
+			});
+			return { queryData, cachedAt: new Date() };
+		});
 	}),
 
 	getSharedStoryInfo: projectProtectedProcedure.input(storyToShareInput).query(async ({ input, ctx }) => {
@@ -572,6 +583,7 @@ export const sharedStoryRoutes = {
 				users: z.array(shareGrantInput).default([]),
 				groups: z.array(shareGrantInput).default([]),
 				notify: z.boolean().default(false),
+				folderId: z.string().nullable().optional(),
 			}),
 		)
 		.mutation(async ({ input, ctx }) => {

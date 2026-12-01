@@ -32,6 +32,7 @@ import type {
 	ThinkingDisplay,
 } from '../types/llm';
 import { withProgressUpdates } from './anthropic-progress-updates';
+import { toDatabricksServingSettings } from './databricks';
 import {
 	DEFAULT_TEMPERATURE_MAX,
 	EFFORT_OPTIONS,
@@ -144,10 +145,10 @@ export const LLM_PROVIDERS: LlmProvidersType = {
 			const location = creds?.location || process.env.GOOGLE_VERTEX_LOCATION || 'global';
 
 			const googleAuthOptions = buildVertexAuthOptions(creds);
-			const config = { project, location, baseURL: settings.baseURL, googleAuthOptions };
+			const config = { project, location, baseURL: settings.baseURL, fetch: settings.fetch, googleAuthOptions };
 
 			if (modelId.startsWith('claude-')) {
-				return createVertexAnthropic({ ...config, fetch: fetchWithUnforcedToolChoice })(modelId);
+				return createVertexAnthropic({ ...config, fetch: withUnforcedToolChoice(settings.fetch) })(modelId);
 			}
 			return createVertex(config)(modelId);
 		},
@@ -163,12 +164,18 @@ export const LLM_PROVIDERS: LlmProvidersType = {
 
 			return createAzure({
 				apiKey: settings.apiKey,
+				fetch: settings.fetch,
 				...(settings.baseURL ? { baseURL: settings.baseURL } : resourceName ? { resourceName } : {}),
 				...(apiVersion && { apiVersion }),
 				...(useDeploymentBasedUrls && { useDeploymentBasedUrls }),
 			})(modelId);
 		},
 		defaultOptions: { store: false, reasoningSummary: 'auto' },
+	},
+	databricks: {
+		...PROVIDER_META.databricks,
+		create: (settings, modelId) =>
+			createCompatibleModel('databricks', toDatabricksServingSettings(settings), modelId),
 	},
 	qwen: {
 		...PROVIDER_META.qwen,
@@ -214,6 +221,7 @@ function createCompatibleModel(provider: LlmProvider, settings: ProviderSettings
 		name: provider,
 		baseURL,
 		apiKey: settings.apiKey,
+		fetch: settings.fetch,
 		includeUsage: true,
 		supportsStructuredOutputs: true,
 	}).chatModel(modelId);
@@ -501,6 +509,7 @@ function resolveThinking(
 			return resolveEffortThinking(effort, (e) => ({ reasoningEffort: e }));
 		case 'qwen':
 			return resolveQwenThinking(capabilities, settings);
+		case 'databricks':
 		case 'requesty':
 		case 'openaiCompatible':
 			// The SDK turns this into the `reasoning_effort` field of the OpenAI chat API.
@@ -670,13 +679,15 @@ function mergeProviderOverrides(
  * The newest Claude models reject a forced tool call, which the SDK sends for `toolChoice: 'required'` and, on
  * Vertex, for every structured output. Every Claude model accepts the same request with `auto`.
  */
-const fetchWithUnforcedToolChoice = ((input, init) => {
-	const body = JSON.parse(init?.body as string);
-	if (body.tool_choice?.type === 'any') {
-		body.tool_choice.type = 'auto';
-	}
-	return fetch(input, { ...init, body: JSON.stringify(body) });
-}) as typeof fetch;
+function withUnforcedToolChoice(baseFetch: typeof fetch = fetch): typeof fetch {
+	return ((input, init) => {
+		const body = JSON.parse(init?.body as string);
+		if (body.tool_choice?.type === 'any') {
+			body.tool_choice.type = 'auto';
+		}
+		return baseFetch(input, { ...init, body: JSON.stringify(body) });
+	}) as typeof fetch;
+}
 
 function getProviderModelConfig<P extends LlmProviderKind>(provider: P, modelId: string): ProviderConfigMap[P] {
 	const model = LLM_PROVIDERS[provider].models.find((m) => m.id === modelId);

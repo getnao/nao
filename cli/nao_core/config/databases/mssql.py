@@ -116,6 +116,10 @@ class MssqlConfig(DatabaseConfig):
     )
     schema_name: str | None = Field(default=None, description="Default schema (optional, uses 'dbo' if not set)")
     ssh_tunnel: SSHTunnelConfig | None = Field(default=None, description="SSH tunnel configuration (optional)")
+    trust_server_certificate: bool = Field(
+        default=False,
+        description="Skip server certificate validation (e.g. for private endpoints whose certificate names another host)",
+    )
 
     @model_validator(mode="before")
     @classmethod
@@ -206,7 +210,7 @@ class MssqlConfig(DatabaseConfig):
                 user=self.user,
                 password=self.password,
                 driver=self.driver,
-                **self._certificate_host_name(host),
+                **self._tls_options(host),
             )
 
         return connect_through_ssh_tunnel(
@@ -217,8 +221,10 @@ class MssqlConfig(DatabaseConfig):
             "mssql",
         )
 
-    def _certificate_host_name(self, connected_host: str) -> dict[str, str]:
-        """A tunnel reaches the server on 127.0.0.1, so TLS must still check its certificate against the real host."""
+    def _tls_options(self, connected_host: str) -> dict[str, str]:
+        """A tunnel reaches the server on 127.0.0.1, so a checked certificate must still match the real host."""
+        if self.trust_server_certificate:
+            return {"TrustServerCertificate": "yes"}
         if connected_host == self.host:
             return {}
         return {"HostNameInCertificate": self.host}
@@ -245,6 +251,7 @@ class MssqlConfig(DatabaseConfig):
             client_id=self.client_id,
             client_secret=self.client_secret,
             driver=self.driver,
+            trust_server_certificate=self.trust_server_certificate,
         )
 
     def get_database_name(self) -> str:

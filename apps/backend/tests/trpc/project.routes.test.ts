@@ -1,24 +1,33 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { restoreProcessEnvAfterEach } from '../helpers/process-env-snapshot';
 import { useTemporaryFolders } from '../helpers/temporary-folders';
 import { createTestCaller } from '../helpers/trpc-caller';
 
 const mocks = vi.hoisted(() => ({
+	isCloud: false,
 	projectPath: '',
 	listProjectMembersWithRoles: vi.fn(),
 	regenerateMessagingProviderCode: vi.fn(),
 	isUserConfinedToOrganization: vi.fn(),
+	getProjectLlmConfigByProvider: vi.fn(),
 	upsertProjectLlmConfig: vi.fn(),
+	getProjectDecisionConfigs: vi.fn(),
 	getUserRoleInProject: vi.fn(),
 	renameProject: vi.fn(),
 	canUserAccessStory: vi.fn(),
 	listShareableMembers: vi.fn(),
 }));
 
+vi.mock('../../src/env', async (importOriginal) => ({
+	...(await importOriginal<typeof import('../../src/env')>()),
+	get isCloud() {
+		return mocks.isCloud;
+	},
+}));
 vi.mock('../../src/queries/project.queries', () => ({
 	getProjectById: vi.fn(async () => project()),
 	getProjectByUserId: vi.fn(async () => project()),
@@ -31,8 +40,11 @@ vi.mock('../../src/queries/user.queries', () => ({
 	isUserConfinedToOrganization: mocks.isUserConfinedToOrganization,
 }));
 vi.mock('../../src/queries/project-llm-config.queries', () => ({
-	getProjectLlmConfigByProvider: vi.fn(() => null),
+	getProjectLlmConfigByProvider: mocks.getProjectLlmConfigByProvider,
 	upsertProjectLlmConfig: mocks.upsertProjectLlmConfig,
+}));
+vi.mock('../../src/queries/project-decision-config.queries', () => ({
+	getProjectDecisionConfigs: mocks.getProjectDecisionConfigs,
 }));
 vi.mock('../../src/queries/chat.queries', () => ({}));
 vi.mock('../../src/queries/story.queries', () => ({
@@ -105,7 +117,11 @@ describe('project LLM config overrides', () => {
 	});
 
 	beforeEach(() => {
+		mocks.getProjectLlmConfigByProvider.mockReset();
+		mocks.getProjectLlmConfigByProvider.mockResolvedValue(null);
+		mocks.isCloud = false;
 		mocks.upsertProjectLlmConfig.mockReset();
+		mocks.getProjectDecisionConfigs.mockResolvedValue([]);
 		mocks.upsertProjectLlmConfig.mockImplementation((config) => ({
 			id: 'config-id',
 			...config,
@@ -114,6 +130,30 @@ describe('project LLM config overrides', () => {
 			createdAt: new Date(),
 			updatedAt: new Date(),
 		}));
+	});
+
+	it.each(['http://169.254.169.254/v1', 'http://localhost:11434/v1'])(
+		'refuses to save the private base URL %s on cloud',
+		async (baseUrl) => {
+			mocks.isCloud = true;
+
+			await expect(
+				caller.upsertLlmConfig({ provider: 'openaiCompatible', apiKey: 'key', baseUrl }),
+			).rejects.toThrow('private address');
+			expect(mocks.upsertProjectLlmConfig).not.toHaveBeenCalled();
+		},
+	);
+
+	it('saves a private base URL on a self-hosted instance', async () => {
+		await caller.upsertLlmConfig({
+			provider: 'openaiCompatible',
+			apiKey: 'key',
+			baseUrl: 'http://localhost:11434/v1',
+		});
+
+		expect(mocks.upsertProjectLlmConfig).toHaveBeenCalledWith(
+			expect.objectContaining({ baseUrl: 'http://localhost:11434/v1' }),
+		);
 	});
 
 	it('preserves a required API key inherited from nao_config.yaml', async () => {
@@ -126,6 +166,16 @@ describe('project LLM config overrides', () => {
 				provider: 'openai',
 				apiKey: 'sk-from-config',
 			}),
+		);
+	});
+
+	it('starts from the API key saved for the decision provider of the same vendor', async () => {
+		mocks.getProjectDecisionConfigs.mockResolvedValue([{ provider: 'openai', apiKey: 'sk-from-decision' }]);
+
+		await upsertLlmConfig('openai');
+
+		expect(mocks.upsertProjectLlmConfig).toHaveBeenCalledWith(
+			expect.objectContaining({ provider: 'openai', apiKey: 'sk-from-decision' }),
 		);
 	});
 
@@ -152,6 +202,123 @@ describe('project LLM config overrides', () => {
 				},
 			}),
 		);
+	});
+
+	it('saves an environment provider as an ENV-backed credential without copying its secret', async () => {
+		writeConfig([]);
+		process.env.OPENAI_API_KEY = 'sk-from-env';
+
+		await upsertLlmConfig('openai');
+
+		expect(mocks.upsertProjectLlmConfig).toHaveBeenCalledWith(
+			expect.objectContaining({
+				provider: 'openai',
+				credentialSource: 'env',
+				apiKey: '',
+			}),
+		);
+	});
+
+	it('converts an ENV-backed credential when an admin supplies a replacement key', async () => {
+		writeConfig([]);
+		process.env.OPENAI_API_KEY = 'sk-from-env';
+		mocks.getProjectLlmConfigByProvider.mockResolvedValue({
+			id: 'env-openai',
+			name: 'OpenAI (ENV)',
+			provider: 'openai',
+			credentialSource: 'env',
+			apiKey: '',
+			credentials: null,
+			enabledModels: [],
+			customModels: [],
+			modelSettings: {},
+			baseUrl: null,
+		});
+
+		await upsertLlmConfig('openai', 'sk-replacement');
+
+		expect(mocks.upsertProjectLlmConfig).toHaveBeenCalledWith(
+			expect.objectContaining({
+				credentialSource: 'database',
+				apiKey: 'sk-replacement',
+			}),
+		);
+	});
+
+	it('reports a duplicate credential name as a conflict', async () => {
+		writeConfig([]);
+		mocks.upsertProjectLlmConfig.mockRejectedValue(
+			Object.assign(
+				new Error('UNIQUE constraint failed: project_llm_config.project_id, project_llm_config.name'),
+				{ code: 'SQLITE_CONSTRAINT_UNIQUE', errno: 2067 },
+			),
+		);
+
+		await expect(upsertLlmConfig('openai', 'sk-test')).rejects.toMatchObject({
+			code: 'CONFLICT',
+			message: "A credential named 'OpenAI' already exists.",
+		});
+	});
+});
+
+describe('project.listDatabricksServingEndpoints', () => {
+	const savedWorkspace = 'https://dbc-123.cloud.databricks.com';
+	let fetchSpy: ReturnType<typeof vi.spyOn>;
+
+	beforeEach(() => {
+		mocks.isCloud = false;
+		mocks.getProjectLlmConfigByProvider.mockResolvedValue({
+			provider: 'databricks',
+			credentialSource: 'database',
+			apiKey: 'dapi-saved',
+			baseUrl: savedWorkspace,
+			credentials: null,
+			modelSettings: {},
+		});
+		fetchSpy = vi
+			.spyOn(globalThis, 'fetch')
+			.mockImplementation(
+				async () => new Response(JSON.stringify({ endpoints: [{ name: 'team-gpt', task: 'llm/v1/chat' }] })),
+			);
+	});
+
+	afterEach(() => {
+		fetchSpy.mockRestore();
+	});
+
+	it('lists the endpoints of the saved workspace with its saved token', async () => {
+		await expect(caller.listDatabricksServingEndpoints({ baseUrl: savedWorkspace })).resolves.toEqual(['team-gpt']);
+
+		const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+		expect(url).toBe(`${savedWorkspace}/api/2.0/serving-endpoints`);
+		expect(new Headers(init.headers).get('Authorization')).toBe('Bearer dapi-saved');
+	});
+
+	it('signs in with the saved client ID when only a new secret is typed for the saved workspace', async () => {
+		mocks.getProjectLlmConfigByProvider.mockResolvedValue({
+			provider: 'databricks',
+			credentialSource: 'database',
+			apiKey: '',
+			baseUrl: savedWorkspace,
+			credentials: { clientId: 'sp-saved', clientSecret: 'sp-old-secret' },
+			modelSettings: {},
+		});
+
+		await caller.listDatabricksServingEndpoints({
+			baseUrl: savedWorkspace,
+			credentials: { clientSecret: 'sp-new-secret' },
+		});
+
+		const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+		expect(url).toBe(`${savedWorkspace}/oidc/v1/token`);
+		expect(new Headers(init.headers).get('Authorization')).toBe(`Basic ${btoa('sp-saved:sp-new-secret')}`);
+	});
+
+	it('never sends the saved token to a workspace URL typed in the form', async () => {
+		await expect(
+			caller.listDatabricksServingEndpoints({ baseUrl: 'https://elsewhere.example.com' }),
+		).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+		expect(fetchSpy).not.toHaveBeenCalled();
 	});
 });
 
@@ -244,9 +411,10 @@ function writeConfig(lines: string[]): void {
 	mocks.projectPath = directory;
 }
 
-async function upsertLlmConfig(provider: 'openai' | 'bedrock'): Promise<void> {
+async function upsertLlmConfig(provider: 'openai' | 'bedrock', apiKey?: string): Promise<void> {
 	await caller.upsertLlmConfig({
 		provider,
+		apiKey,
 		enabledModels: [],
 		customModels: [],
 		modelSettings: {},

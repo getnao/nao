@@ -942,6 +942,91 @@
 			"title": "DatabricksConfig",
 			"type": "object"
 		},
+		"DecisionConfig": {
+			"description": "Models that answer yes/no, pick-one and score questions, read by the chat app.\n\nProviders edited in the app (Settings > Project > Agent > Decision models) take precedence over this block.",
+			"properties": {
+				"providers": {
+					"description": "The decision model providers and their credentials",
+					"items": {
+						"$ref": "#/$defs/DecisionProviderConfig"
+					},
+					"title": "Providers",
+					"type": "array"
+				},
+				"model": {
+					"anyOf": [
+						{
+							"type": "string"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"default": null,
+					"description": "The model decisions run on, written `provider/model-id`, e.g. 'typesafe/jev-latest'",
+					"title": "Model"
+				}
+			},
+			"title": "DecisionConfig",
+			"type": "object"
+		},
+		"DecisionProvider": {
+			"description": "Supported decision model providers.",
+			"enum": ["typesafe", "openai", "cloudflare", "ollama", "systemOne"],
+			"title": "DecisionProvider",
+			"type": "string"
+		},
+		"DecisionProviderConfig": {
+			"description": "Credentials for a single decision model provider.",
+			"properties": {
+				"provider": {
+					"$ref": "#/$defs/DecisionProvider",
+					"description": "The decision model provider to use"
+				},
+				"api_key": {
+					"anyOf": [
+						{
+							"type": "string"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"default": null,
+					"description": "The API key to use. Left out, `openai` and `ollama` use the key of the same `llm` provider",
+					"title": "Api Key"
+				},
+				"base_url": {
+					"anyOf": [
+						{
+							"type": "string"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"default": null,
+					"description": "Base URL of the API, required for a `systemOne` compatible endpoint",
+					"title": "Base Url"
+				},
+				"account_id": {
+					"anyOf": [
+						{
+							"type": "string"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"default": null,
+					"description": "Cloudflare account ID (only for Cloudflare)",
+					"title": "Account Id"
+				}
+			},
+			"required": ["provider"],
+			"title": "DecisionProviderConfig",
+			"type": "object"
+		},
 		"DuckDBConfig": {
 			"description": "DuckDB-specific configuration.",
 			"properties": {
@@ -1578,6 +1663,12 @@
 					"description": "ODBC driver \u2014 must be 'ODBC Driver 17/18 for SQL Server' (not FreeTDS)",
 					"title": "Driver",
 					"type": "string"
+				},
+				"trust_server_certificate": {
+					"default": false,
+					"description": "Skip server certificate validation (e.g. for private endpoints whose certificate names another host)",
+					"title": "Trust Server Certificate",
+					"type": "boolean"
 				}
 			},
 			"required": ["name", "host", "database"],
@@ -1646,6 +1737,7 @@
 				"ollama",
 				"bedrock",
 				"vertex",
+				"databricks",
 				"qwen",
 				"minimax",
 				"moonshot",
@@ -2173,6 +2265,12 @@
 					],
 					"default": null,
 					"description": "SSH tunnel configuration (optional)"
+				},
+				"trust_server_certificate": {
+					"default": false,
+					"description": "Skip server certificate validation (e.g. for private endpoints whose certificate names another host)",
+					"title": "Trust Server Certificate",
+					"type": "boolean"
 				}
 			},
 			"required": ["name", "host", "database"],
@@ -2716,6 +2814,32 @@
 					"default": null,
 					"description": "Path to service account key file (only for Vertex)",
 					"title": "Key File"
+				},
+				"client_id": {
+					"anyOf": [
+						{
+							"type": "string"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"default": null,
+					"description": "Service principal client ID (only for Databricks)",
+					"title": "Client Id"
+				},
+				"client_secret": {
+					"anyOf": [
+						{
+							"type": "string"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"default": null,
+					"description": "Service principal client secret (only for Databricks)",
+					"title": "Client Secret"
 				},
 				"models": {
 					"description": "The models to expose for this provider, in display order",
@@ -3743,7 +3867,7 @@
 			"description": "Defaults for `nao test`, each one overridable by the matching command line flag.",
 			"properties": {
 				"models": {
-					"description": "The models to run the tests against, in the format 'provider:model_id', or as {model, reasoning_efforts} to run a model at several reasoning efforts",
+					"description": "The models to run the tests against, in the format 'provider:model_id', or as {model, llm_config_id, reasoning_efforts} to select a credential or run several reasoning efforts",
 					"items": {
 						"anyOf": [
 							{
@@ -3795,6 +3919,20 @@
 					"description": "The model, in the format 'provider:model_id'",
 					"title": "Model",
 					"type": "string"
+				},
+				"llm_config_id": {
+					"anyOf": [
+						{
+							"minLength": 1,
+							"type": "string"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"default": null,
+					"description": "The ID of the credential to use for this model",
+					"title": "Llm Config Id"
 				},
 				"reasoning_efforts": {
 					"anyOf": [
@@ -4233,6 +4371,18 @@
 			"default": null,
 			"description": "The LLM configuration"
 		},
+		"decision": {
+			"anyOf": [
+				{
+					"$ref": "#/$defs/DecisionConfig"
+				},
+				{
+					"type": "null"
+				}
+			],
+			"default": null,
+			"description": "The decision (System 1) models the chat app can ask"
+		},
 		"slack": {
 			"anyOf": [
 				{
@@ -4328,6 +4478,19 @@
 			],
 			"default": null,
 			"description": "The comment added to every SQL query sent to a warehouse"
+		},
+		"rules_file": {
+			"anyOf": [
+				{
+					"type": "string"
+				},
+				{
+					"type": "null"
+				}
+			],
+			"default": null,
+			"description": "The agent rules file, `RULES.md` by default. It can live in a synced repository, e.g. 'repos/business_context/nao/RULES.md'",
+			"title": "Rules File"
 		}
 	},
 	"required": ["project_name"],

@@ -5,8 +5,10 @@ const mocks = vi.hoisted(() => ({
 	assertOrganizationCloudBillingAccess: vi.fn(),
 	deleteProjectAutomation: vi.fn(),
 	deleteJob: vi.fn(),
+	getAutomation: vi.fn(),
 	getProjectAutomation: vi.fn(),
 	getAutomationById: vi.fn(),
+	hasTableAccessOf: vi.fn(),
 	linkAutomationJob: vi.fn(),
 	listProjectAutomations: vi.fn(),
 	listShareableMembers: vi.fn(),
@@ -29,6 +31,7 @@ vi.mock('../../src/handlers/automation.handler', () => ({
 vi.mock('../../src/queries/automation.queries', () => ({
 	automationJobUniqueKey: (id: string) => `automation:${id}`,
 	deleteProjectAutomation: mocks.deleteProjectAutomation,
+	getAutomation: mocks.getAutomation,
 	getAutomationById: mocks.getAutomationById,
 	getProjectAutomation: mocks.getProjectAutomation,
 	linkAutomationJob: mocks.linkAutomationJob,
@@ -49,6 +52,10 @@ vi.mock('../../src/queries/project.queries', () => ({
 }));
 vi.mock('../../src/services/agent', () => ({ agentService: { get: vi.fn() } }));
 vi.mock('../../src/services/project-sharing.service', () => ({ listShareableMembers: mocks.listShareableMembers }));
+vi.mock('../../src/services/user-group-context-access.service', async (importOriginal) => ({
+	...(await importOriginal<typeof import('../../src/services/user-group-context-access.service')>()),
+	hasTableAccessOf: mocks.hasTableAccessOf,
+}));
 vi.mock('../../src/services/cloud-billing-access.service', () => ({
 	assertOrganizationCloudBillingAccess: mocks.assertOrganizationCloudBillingAccess,
 	assertProjectCloudBillingAccess: vi.fn(),
@@ -93,6 +100,7 @@ describe('automation admin routes', () => {
 		vi.clearAllMocks();
 		mocks.roles = { 'admin-id': 'admin', 'owner-id': 'user', 'viewer-id': 'viewer' };
 		mocks.listUsersWithProjectAccess.mockResolvedValue([{ id: 'admin-id' }, { id: 'owner-id' }]);
+		mocks.hasTableAccessOf.mockResolvedValue(true);
 		mocks.upsertRecurringJob.mockResolvedValue({ id: 'job-id' });
 		mocks.getAutomationById.mockImplementation(async (id: string) => ({ ...scheduledAutomation, id }));
 	});
@@ -243,6 +251,25 @@ describe('automation admin routes', () => {
 		expect(mocks.transferProjectAutomationsOfUser).not.toHaveBeenCalled();
 	});
 
+	it("refuses to transfer automations to a member missing some of the previous owner's tables", async () => {
+		mocks.getProjectAutomation.mockResolvedValue(scheduledAutomation);
+		mocks.hasTableAccessOf.mockResolvedValue(false);
+		const missingTables = { code: 'BAD_REQUEST', message: expect.stringContaining('every table') };
+
+		await expect(
+			createCaller('admin-id').automation.transferOwnership({ id: 'scheduled-id', newOwnerId: 'admin-id' }),
+		).rejects.toMatchObject(missingTables);
+		await expect(
+			createCaller('admin-id').automation.transferAllFromUser({
+				fromUserId: 'owner-id',
+				recipientId: 'admin-id',
+			}),
+		).rejects.toMatchObject(missingTables);
+		expect(mocks.hasTableAccessOf).toHaveBeenCalledWith('project-id', 'owner-id', 'admin-id');
+		expect(mocks.transferAutomationOwnership).not.toHaveBeenCalled();
+		expect(mocks.transferProjectAutomationsOfUser).not.toHaveBeenCalled();
+	});
+
 	it("transfers all of a member's automations in the project to another member", async () => {
 		mocks.transferProjectAutomationsOfUser.mockResolvedValue(2);
 
@@ -298,6 +325,7 @@ describe('automation Slack channel validation', () => {
 		mocks.roles = { 'owner-id': 'user' };
 		mocks.upsertRecurringJob.mockResolvedValue({ id: 'job-id' });
 		mocks.updateAutomation.mockResolvedValue(scheduledAutomation);
+		mocks.getAutomation.mockResolvedValue({ ...scheduledAutomation, accessRole: 'owner' });
 		mocks.getAutomationById.mockResolvedValue(scheduledAutomation);
 	});
 
@@ -309,7 +337,6 @@ describe('automation Slack channel validation', () => {
 
 		expect(mocks.updateAutomation).toHaveBeenCalledWith(
 			'project-id',
-			'owner-id',
 			'scheduled-id',
 			expect.objectContaining({
 				integrations: { slack: { enabled: true, channelId: 'C0123456789, #data-alerts' } },

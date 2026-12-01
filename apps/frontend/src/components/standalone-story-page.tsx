@@ -6,7 +6,6 @@ import type { TrpcRouter } from '@nao/backend/trpc';
 import type { inferRouterOutputs } from '@trpc/server';
 
 import type { LiveQueryConfig, QueryDataMap } from '@/components/story-embeds';
-import { AssetAnalyticsDialog } from '@/components/asset-analytics-dialog';
 import { HighlightBubble } from '@/components/highlight-bubble';
 import { ShareDialog } from '@/components/share-dialog';
 import { useStoryViewerLiveSettings } from '@/components/side-panel/hooks/use-story-viewer-live-settings';
@@ -22,12 +21,12 @@ import { useStoryThemeForCurrentMode } from '@/components/story-theme-provider';
 import { STORY_ASK_BAR_INSET_STYLE, StoryAskBar } from '@/components/story-ask-bar';
 import { StoryPageHeader } from '@/components/story-page-header';
 import { Spinner } from '@/components/ui/spinner';
+import { StoryMonitoringDialog } from '@/components/story-monitoring-dialog';
 import { SelectionProvider } from '@/contexts/text-selection';
 import { requestAskAboutCode, requestAskAboutElement, requestAskAboutSelection } from '@/stores/ask-bar';
 import { useCitedElementFollower } from '@/hooks/use-cited-element-follower';
 import { useCodeRevealFollower } from '@/hooks/use-code-reveal';
 import { useOnAskRequest } from '@/hooks/use-on-ask-request';
-import { useOpenStandaloneStoryInChat } from '@/hooks/use-open-standalone-story-in-chat';
 import { useRetryStaleStoryRefresh } from '@/hooks/use-retry-stale-story-refresh';
 import { useCloseWhenUneditable, useStoryEditSession } from '@/hooks/use-story-edit-session';
 import { useStoryPageEditor } from '@/hooks/use-story-page-editor';
@@ -70,7 +69,6 @@ function StandaloneStoryView({ storyId, story }: { storyId: string; story: Stand
 		refresh: live.handleRefreshData,
 	});
 	const storyTheme = useStoryThemeForCurrentMode(story.theme);
-	const openInChat = useOpenStandaloneStoryInChat(storyId, story.slug);
 
 	useTrackViewDuration({ assetType: 'story', storyId, versionNumber: story.version });
 
@@ -104,9 +102,11 @@ function StandaloneStoryView({ storyId, story }: { storyId: string; story: Stand
 			editor.setViewMode('preview');
 		}
 	});
+	const [questionChatId, setQuestionChatId] = useState<string | null>(null);
 	const presence = useStoryEditSession({
 		target: { storyId },
 		isEditing: editor.viewMode !== 'preview' || editor.isCodeDirty,
+		conversationChatId: questionChatId,
 	});
 	useCloseWhenUneditable(presence.canEdit || editor.isCodeDirty, () => {
 		if (editor.viewMode !== 'preview') {
@@ -125,8 +125,6 @@ function StandaloneStoryView({ storyId, story }: { storyId: string; story: Stand
 					storyId,
 					isOwner: true,
 					canChat: !isArchived,
-					onOpenInChat: story.chatId ? undefined : openInChat.open,
-					isOpeningInChat: openInChat.isOpening,
 				}}
 				canDuplicate={!isArchived}
 				viewedVersionNumber={editor.versionNav.storedVersionNumber || undefined}
@@ -219,7 +217,14 @@ function StandaloneStoryView({ storyId, story }: { storyId: string; story: Stand
 						}
 					/>
 
-					{!isArchived && <StoryAskBar storyId={storyId} canEdit isInputHidden={isAskInputHidden} />}
+					{!isArchived && (
+						<StoryAskBar
+							storyId={storyId}
+							canEdit
+							isInputHidden={isAskInputHidden}
+							onChatChange={setQuestionChatId}
+						/>
+					)}
 				</SelectionProvider>
 			</div>
 
@@ -229,12 +234,7 @@ function StandaloneStoryView({ storyId, story }: { storyId: string; story: Stand
 				target={{ kind: 'standalone-story', storyId }}
 			/>
 
-			<AssetAnalyticsDialog
-				open={isAnalyticsOpen}
-				onOpenChange={setIsAnalyticsOpen}
-				assetType='story'
-				storyId={storyId}
-			/>
+			<StoryMonitoringDialog open={isAnalyticsOpen} onOpenChange={setIsAnalyticsOpen} storyId={storyId} />
 
 			<LiveStorySettingsDialog
 				open={isLiveSettingsOpen}

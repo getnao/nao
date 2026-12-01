@@ -6,24 +6,26 @@ Values wrapped in `${{ env('VAR') }}` or `{{ env('VAR') }}` are resolved from en
 
 ## Top-level properties
 
-| Property         | Type                                        | Required | Default | Description                                              |
-| ---------------- | ------------------------------------------- | -------- | ------- | -------------------------------------------------------- |
-| `project_name`   | string                                      | **Yes**  | —       | The name of the nao project                              |
-| `threads`        | integer                                     | No       | `null`  | Default worker threads to use for sync                   |
-| `databases`      | [DatabaseConfig[]](#databases)              | No       | `[]`    | The databases to use                                     |
-| `repos`          | [RepoConfig[]](#repos)                      | No       | `[]`    | The repositories to use                                  |
-| `notion`         | [NotionConfig](#notion)                     | No       | `null`  | The Notion configurations                                |
-| `confluence`     | [ConfluenceConfig](#confluence)             | No       | `null`  | The Confluence configuration                             |
-| `obsidian`       | [ObsidianConfig](#obsidian)                 | No       | `null`  | The Obsidian configuration                               |
-| `llm`            | [LLMConfig](#llm)                           | No       | `null`  | The LLM configuration                                    |
-| `slack`          | [SlackConfig](#slack)                       | No       | `null`  | The Slack configuration                                  |
-| `mcp`            | [McpConfig](#mcp)                           | No       | `null`  | The MCP configuration                                    |
-| `metabase`       | [MetabaseConfig](#metabaseconfig)           | No       | `null`  | The Metabase configuration                               |
-| `skills`         | [SkillsConfig](#skills)                     | No       | `null`  | The Skills configuration                                 |
-| `test`           | [TestConfig](#testconfig)                   | No       | `null`  | The defaults used by `nao test`                          |
-| `semantic_layer` | [SemanticLayerConfig](#semanticlayerconfig) | No       | `null`  | The semantic layer (dbt MetricFlow) the agent can query  |
-| `tableau`        | [TableauConfig](#tableauconfig)             | No       | `null`  | The Tableau connection                                   |
-| `query_tag`      | [QueryTagConfig](#querytagconfig)           | No       | `null`  | The comment added to every SQL query sent to a warehouse |
+| Property         | Type                                        | Required | Default | Description                                                                                                                 |
+| ---------------- | ------------------------------------------- | -------- | ------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `project_name`   | string                                      | **Yes**  | —       | The name of the nao project                                                                                                 |
+| `threads`        | integer                                     | No       | `null`  | Default worker threads to use for sync                                                                                      |
+| `databases`      | [DatabaseConfig[]](#databases)              | No       | `[]`    | The databases to use                                                                                                        |
+| `repos`          | [RepoConfig[]](#repos)                      | No       | `[]`    | The repositories to use                                                                                                     |
+| `notion`         | [NotionConfig](#notion)                     | No       | `null`  | The Notion configurations                                                                                                   |
+| `confluence`     | [ConfluenceConfig](#confluence)             | No       | `null`  | The Confluence configuration                                                                                                |
+| `obsidian`       | [ObsidianConfig](#obsidian)                 | No       | `null`  | The Obsidian configuration                                                                                                  |
+| `llm`            | [LLMConfig](#llm)                           | No       | `null`  | The LLM configuration                                                                                                       |
+| `decision`       | [DecisionConfig](#decisionconfig)           | No       | `null`  | The decision (System 1) models the chat app can ask                                                                         |
+| `slack`          | [SlackConfig](#slack)                       | No       | `null`  | The Slack configuration                                                                                                     |
+| `mcp`            | [McpConfig](#mcp)                           | No       | `null`  | The MCP configuration                                                                                                       |
+| `metabase`       | [MetabaseConfig](#metabaseconfig)           | No       | `null`  | The Metabase configuration                                                                                                  |
+| `skills`         | [SkillsConfig](#skills)                     | No       | `null`  | The Skills configuration                                                                                                    |
+| `test`           | [TestConfig](#testconfig)                   | No       | `null`  | The defaults used by `nao test`                                                                                             |
+| `semantic_layer` | [SemanticLayerConfig](#semanticlayerconfig) | No       | `null`  | The semantic layer (dbt MetricFlow) the agent can query                                                                     |
+| `tableau`        | [TableauConfig](#tableauconfig)             | No       | `null`  | The Tableau connection                                                                                                      |
+| `query_tag`      | [QueryTagConfig](#querytagconfig)           | No       | `null`  | The comment added to every SQL query sent to a warehouse                                                                    |
+| `rules_file`     | string                                      | No       | `null`  | The agent rules file, `RULES.md` by default. It can live in a synced repository, e.g. 'repos/business_context/nao/RULES.md' |
 
 ## Databases
 
@@ -205,6 +207,7 @@ Patterns in `include` / `exclude` use glob syntax against `schema.table` (e.g. `
 | `driver`                         | string                                                                              | No       | `"FreeTDS"`              | ODBC driver (FreeTDS on Mac/Linux, ODBC Driver 18 for SQL Server on Windows or with Entra ID)                                                                                                                                                                                   |
 | `schema_name`                    | string                                                                              | No       | `null`                   | Default schema (optional, uses 'dbo' if not set)                                                                                                                                                                                                                                |
 | `ssh_tunnel`                     | [SSHTunnelConfig](#sshtunnelconfig)                                                 | No       | `null`                   | SSH tunnel configuration (optional)                                                                                                                                                                                                                                             |
+| `trust_server_certificate`       | boolean                                                                             | No       | `false`                  | Skip server certificate validation (e.g. for private endpoints whose certificate names another host)                                                                                                                                                                            |
 
 ### MySQL (`type: mysql`)
 
@@ -333,6 +336,7 @@ Nested under `ssh_tunnel` in PostgreSQL, MySQL, Microsoft SQL Server, and Amazon
 | `ollama`           | `OLLAMA_API_KEY`                     | none     | `OLLAMA_BASE_URL`            |
 | `bedrock`          | `AWS_BEARER_TOKEN_BEDROCK`           | optional | —                            |
 | `vertex`           | `VERTEX_GOOGLE_SERVICE_ACCOUNT_JSON` | none     | —                            |
+| `databricks`       | `DATABRICKS_TOKEN`                   | optional | `DATABRICKS_HOST`            |
 | `qwen`             | `DASHSCOPE_API_KEY`                  | required | `DASHSCOPE_BASE_URL`         |
 | `minimax`          | `MINIMAX_API_KEY`                    | required | `MINIMAX_BASE_URL`           |
 | `moonshot`         | `MOONSHOT_API_KEY`                   | required | `MOONSHOT_BASE_URL`          |

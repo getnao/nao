@@ -100,21 +100,32 @@ const TAB_DEFS: TabDef[] = [
 	},
 ];
 
-export function AssetAnalyticsDialog({
-	open,
-	onOpenChange,
+export function AssetAnalyticsDialog({ open, onOpenChange, ...asset }: AssetAnalyticsDialogProps) {
+	return (
+		<Dialog open={open} onOpenChange={onOpenChange}>
+			<DialogContent className='grid-cols-1 sm:max-w-3xl'>
+				<AssetAnalyticsPanel {...asset} enabled={open} title={<DialogTitle>Analytics events</DialogTitle>} />
+			</DialogContent>
+		</Dialog>
+	);
+}
+
+/** Who viewed, downloaded, forked, favorited or rated the asset; also the Audience tab of a story's monitoring. */
+export function AssetAnalyticsPanel({
 	assetType,
 	chatId,
 	storyId,
 	storySlug,
-}: AssetAnalyticsDialogProps) {
+	enabled = true,
+	title,
+}: Omit<AssetAnalyticsDialogProps, 'open' | 'onOpenChange'> & { enabled?: boolean; title?: ReactNode }) {
 	const tabs = TAB_DEFS.filter((tab) => tab.assetTypes.includes(assetType));
 	const [activeTab, setActiveTab] = useState<AnalyticsEventType>('page_view');
 	const [search, setSearch] = useState('');
 
 	const query = useQuery({
 		...trpc.analyticsEvent.listForAsset.queryOptions({ assetType, chatId, storyId, storySlug }),
-		enabled: open,
+		enabled,
 		staleTime: 0,
 		refetchOnMount: 'always',
 	});
@@ -137,65 +148,60 @@ export function AssetAnalyticsDialog({
 	const activeTabDef = tabs.find((tab) => tab.id === activeTab) ?? tabs[0];
 
 	return (
-		<Dialog open={open} onOpenChange={onOpenChange}>
-			<DialogContent className='grid-cols-1 sm:max-w-3xl'>
-				<DialogHeader className='flex-row items-center justify-between gap-2 pr-8'>
-					<DialogTitle>Analytics events</DialogTitle>
-					<AnalyticsSearchInput value={search} onChange={setSearch} />
-				</DialogHeader>
-
-				{query.isLoading ? (
-					<div className='flex items-center justify-center py-8'>
-						<Loader2 className='size-5 animate-spin text-muted-foreground' />
+		<>
+			<DialogHeader className={cn('flex-row items-center gap-2', title ? 'justify-between pr-8' : 'justify-end')}>
+				{title}
+				<AnalyticsSearchInput value={search} onChange={setSearch} />
+			</DialogHeader>
+			{query.isLoading ? (
+				<div className='flex items-center justify-center py-8'>
+					<Loader2 className='size-5 animate-spin text-muted-foreground' />
+				</div>
+			) : (
+				<div className='flex min-w-0 flex-col gap-2'>
+					<div className='flex overflow-x-auto shadow-[inset_0_-1px_0_var(--color-border)]'>
+						{tabs.map((tab) => {
+							const isActive = activeTabDef.id === tab.id;
+							const tabRows = rowsByType(tab.id);
+							const count = getTabCount(tab.id, tabRows);
+							return (
+								<button
+									key={tab.id}
+									type='button'
+									onClick={() => setActiveTab(tab.id)}
+									className={cn(
+										'flex flex-1 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap px-3 py-2.5 text-sm transition-colors border-b-2',
+										isActive
+											? 'border-primary text-foreground font-medium'
+											: 'border-transparent text-muted-foreground hover:text-foreground',
+									)}
+								>
+									{tab.icon}
+									<span>{tab.label}</span>
+									<span className={isActive ? 'text-muted-foreground' : 'text-muted-foreground/60'}>
+										{count}
+									</span>
+								</button>
+							);
+						})}
 					</div>
-				) : (
-					<div className='flex min-w-0 flex-col gap-2'>
-						<div className='flex overflow-x-auto shadow-[inset_0_-1px_0_var(--color-border)]'>
-							{tabs.map((tab) => {
-								const isActive = activeTabDef.id === tab.id;
-								const tabRows = rowsByType(tab.id);
-								const count = getTabCount(tab.id, tabRows);
-								return (
-									<button
-										key={tab.id}
-										type='button'
-										onClick={() => setActiveTab(tab.id)}
-										className={cn(
-											'flex flex-1 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap px-3 py-2.5 text-sm transition-colors border-b-2',
-											isActive
-												? 'border-primary text-foreground font-medium'
-												: 'border-transparent text-muted-foreground hover:text-foreground',
-										)}
-									>
-										{tab.icon}
-										<span>{tab.label}</span>
-										<span
-											className={isActive ? 'text-muted-foreground' : 'text-muted-foreground/60'}
-										>
-											{count}
-										</span>
-									</button>
-								);
-							})}
-						</div>
 
-						{activeTabDef.id === 'page_view' ? (
-							<ViewsTabContent events={events} search={search} />
-						) : activeTabDef.id === 'favorite' ? (
-							<FavoritesTabContent rows={rowsByType('favorite')} search={search} />
-						) : activeTabDef.id === 'feedback' ? (
-							<FeedbackTabContent rows={rowsByType('feedback')} search={search} />
-						) : (
-							<ActorEventTabContent
-								rows={rowsByType(activeTabDef.id)}
-								label={activeTabDef.emptyLabel}
-								search={search}
-							/>
-						)}
-					</div>
-				)}
-			</DialogContent>
-		</Dialog>
+					{activeTabDef.id === 'page_view' ? (
+						<ViewsTabContent events={events} search={search} />
+					) : activeTabDef.id === 'favorite' ? (
+						<FavoritesTabContent rows={rowsByType('favorite')} search={search} />
+					) : activeTabDef.id === 'feedback' ? (
+						<FeedbackTabContent rows={rowsByType('feedback')} search={search} />
+					) : (
+						<ActorEventTabContent
+							rows={rowsByType(activeTabDef.id)}
+							label={activeTabDef.emptyLabel}
+							search={search}
+						/>
+					)}
+				</div>
+			)}
+		</>
 	);
 }
 

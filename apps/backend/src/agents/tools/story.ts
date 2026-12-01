@@ -7,6 +7,7 @@ import { db } from '../../db/db';
 import { env } from '../../env';
 import { getDisplayChartTableFormatsForChat } from '../../queries/chart-image';
 import * as storyQueries from '../../queries/story.queries';
+import type { StoryFileInput } from '../../queries/story-file.queries';
 import * as storyFileQueries from '../../queries/story-file.queries';
 import * as storyFolderQueries from '../../queries/story-folder.queries';
 import {
@@ -22,6 +23,7 @@ import { copyQueriesToStoryChat } from '../../services/story-question';
 import { getStoryTemplateWarnings, sqlQueriesFromResults } from '../../services/story-template-validation';
 import type { LinkedStory, ToolContext } from '../../types/tools';
 import { normalizeStoryFilePath } from '../../utils/story-file-path';
+import { injectDataTableFormats } from '../../utils/story-kit-jsx';
 import { isValidStorySlug, STORIES_MOUNT, STORY_SLUG_RULE } from '../../utils/story-mount';
 import { extractCustomStoryQueryIds } from '../../utils/story-query-data';
 import { createTool } from '../../utils/tools';
@@ -32,7 +34,8 @@ const STORY_FILTER_DESCRIPTION = [
 	'Use table+column when each option is the direct value of one database column.',
 	'For computed labels or any other database-derived values, execute a separate options query that returns exactly one column named value, then set options_query_id to that query_id.',
 	'Add allow_custom="true" to let users type a value that is not in the option list.',
-	'IDs and exact codes (user id, order id, SKU) MUST use type="text": it renders the exact value, so put AND user_id = {{ filters.user.sql }} inside its matching {% filter user %} ... {% endfilter %} block. On numeric columns add value_type="number" so the value renders unquoted (and is validated as a number).',
+	'IDs and exact codes (user id, order id, SKU) MUST use type="text": it renders the exact value, so put AND user_id = {{ filters.user.sql }} inside its matching {% filter user %} ... {% endfilter %} block.',
+	'Filter values render as quoted SQL strings, which warehouses such as BigQuery refuse to compare with a numeric or boolean column. When a select, multi_select or text filter targets a numeric or boolean column or semantic dimension, add value_type="number" or value_type="boolean" so its values render unquoted (and are validated), e.g. <filter id="is_open" label="Open" type="select" dimension="pull_request__is_open" options=\'["true","false"]\' value_type="boolean" />.',
 	'type="search" renders \'%value%\' — already wrapped in % and escaped — so only compare it with LIKE/ILIKE: AND name ILIKE {{ filters.q.sql }}. Never use = or IN with a search filter and never strip the %; use type="text" for exact matches.',
 	'For hierarchies (category > sub-category), add depends_on="<parent_filter_id>" on the child select/multi_select: its options are narrowed by the parent selection, using the parent filter column on the child table.',
 	'Semantic-layer charts (execute_semantic_query) ignore {% filter %} SQL blocks: bind the filter to a dimension instead with dimension="customer__region" (no table/column needed). nao adds the matching where constraint to every semantic-layer chart whose metrics support that dimension, and lists its options through the layer (set metric="<metric>" to choose which metric lists them). A date_range filter with dimension="metric_time" sets the query start_time/end_time.',
@@ -57,7 +60,7 @@ export function buildStoryToolDescription({
 		'For classic stories, change part of an existing story with "update" on just that part rather than "replace".',
 		'Charts are embedded via <chart query_id="..." chart_type="..." x_axis_key="..." series=\'[...]\' title="..." />.',
 		'For kpi_card charts you may add comparison_mode="percentage|variation|absolute" to show a period-over-period change pill; this requires the query to return at least two time-ordered rows (one per period) for the metric, and kpi_card does not need x_axis_key.',
-		'SQL result tables are embedded via <table query_id="..." title="..." />.',
+		'SQL result tables are embedded via <table query_id="..." title="..." />. Story tables keep the conditional formatting of the display_chart table with the same query_id, so they can be colored like in the chat.',
 		...(mapsEnabled
 			? [
 					'Maps are embedded via <map query_id="..." map_type="..." title="..." /> with the same column attributes as display_map:',
@@ -72,9 +75,9 @@ export function buildStoryToolDescription({
 		'For unequal columns add widths="w1,w2,..." to the <grid> — one positive integer per column giving its relative width (e.g. widths="2,1" makes the first column twice as wide as the second). The number of values must equal the number of columns; omit widths for equal columns. Choose widths that fit the content, e.g. a wide time-series next to a narrow KPI or pie.',
 		'Use consecutive <tab title="...">...</tab> blocks to organize a story into top-level tabs.',
 		'Default to a single flowing story. Use tabs only when the user asks for tabs, or when the content splits into clearly distinct sections that are better separated than stacked (e.g. overview vs. detail, one topic/department/metric per tab). Avoid tabs for a short or single-topic story. Always follow the user\'s explicit request (e.g. "a tab per chart" means one chart per tab). When using tabs, the entire story must consist of <tab title="...">...</tab> blocks — no content outside a tab.',
-		'A story can also be refered as a "canva", an "artifact" or a "report".',
+		'A story can also be referred to as a "canva", an "artifact" or a "report".',
 		'Users may edit stories directly; when present, the <conversation-artifacts> block of the latest user message holds the current content of every classic story in this conversation, including user edits, and the draft file paths of custom stories (read them before editing). The tool result reflects the version just produced.',
-		'Unless explicitly stated, dont use the stories to display a chart, but the display_chart tool.',
+		'Unless explicitly asked for a story, display a chart with the display_chart tool, not with a story.',
 		...(customStories ? [customStoryDescription(canReplace)] : []),
 	].join(' ');
 }
@@ -444,6 +447,7 @@ async function publishCustomStory(existingStory: DBStory, context: ToolContext):
 			);
 		}
 
+		await carryOverDataTableFormatting(existingStory.id, draft, context.chatId);
 		const result = await publishCustomStoryDraft(existingStory, context, {
 			source: 'assistant',
 			...agentProvenance(context),
@@ -493,6 +497,17 @@ function customResult(id: string, story: { title: string; version: number }, fil
 async function carryOverTableFormatting(code: string, chatId: string): Promise<string> {
 	const formatsByQueryId = await getDisplayChartTableFormatsForChat(chatId);
 	return injectTableFormatting(code, formatsByQueryId);
+}
+
+async function carryOverDataTableFormatting(storyId: string, draft: StoryFileInput[], chatId: string): Promise<void> {
+	const formatsByQueryId = await getDisplayChartTableFormatsForChat(chatId);
+	const files = draft.flatMap((file) => {
+		const content = injectDataTableFormats(file.path, file.content, formatsByQueryId);
+		return content === file.content ? [] : [{ path: file.path, content }];
+	});
+	if (files.length > 0) {
+		await applyCustomStoryDraftChanges(storyId, { files, deletePaths: [] });
+	}
 }
 
 /** The story version is already committed at this point, so a warning failure must not fail the tool. */

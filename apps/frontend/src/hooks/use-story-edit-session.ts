@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { TRPCClientError } from '@trpc/client';
+import { randomUUID } from '@nao/shared/utils';
 
 import { useSession } from '@/lib/auth-client';
 import { trpc } from '@/main';
@@ -15,7 +16,7 @@ const USER_ACTIVITY_EVENTS = ['keydown', 'pointerdown', 'wheel'] as const;
 const LOCK_REFUSAL_CODES = new Set(['CONFLICT', 'FORBIDDEN']);
 
 /** Tells this browser tab apart from the other tabs of the same person. */
-const EDIT_SESSION_ID = crypto.randomUUID();
+const EDIT_SESSION_ID = randomUUID();
 
 let pendingLockRequest: Promise<void> | null = null;
 
@@ -27,7 +28,7 @@ export interface StoryQueryTarget {
 
 export interface StoryEditPresence {
 	otherEditorName: string | null;
-	ownEditElsewhere: 'chat' | 'tab' | null;
+	ownEdit: 'thisChat' | 'otherChat' | 'otherTab' | null;
 	isLockedByOthers: boolean;
 	/** False while someone else holds the lock, or once the server refuses this person the right to edit. */
 	canEdit: boolean;
@@ -42,9 +43,11 @@ export interface StoryEditPresence {
 export function useStoryEditSession({
 	target,
 	isEditing,
+	conversationChatId = null,
 }: {
 	target: StoryQueryTarget | null;
 	isEditing: boolean;
+	conversationChatId?: string | null;
 }): StoryEditPresence {
 	const storyId = target?.storyId ?? null;
 	const editState = useQuery({
@@ -64,11 +67,21 @@ export function useStoryEditSession({
 	const isLockedByOthers = lock !== null && !lock.isMine;
 	return {
 		otherEditorName: isLockedByOthers && !lock.isYou ? lock.holderName : null,
-		ownEditElsewhere: isLockedByOthers && lock.isYou ? (lock.byAgent ? 'chat' : 'tab') : null,
+		ownEdit: isLockedByOthers && lock.isYou ? describeOwnEdit(lock, conversationChatId) : null,
 		isLockedByOthers,
 		canEdit: !isLockedByOthers && !heldLock.isRefused && !heldLock.isForbidden,
 		updatedByName,
 	};
+}
+
+function describeOwnEdit(
+	lock: { byAgent: boolean; agentChatId: string | null },
+	conversationChatId: string | null,
+): StoryEditPresence['ownEdit'] {
+	if (!lock.byAgent) {
+		return 'otherTab';
+	}
+	return conversationChatId !== null && lock.agentChatId === conversationChatId ? 'thisChat' : 'otherChat';
 }
 
 /**

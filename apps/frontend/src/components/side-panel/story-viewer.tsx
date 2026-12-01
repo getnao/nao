@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { X } from 'lucide-react';
-import { parseStoryTabs, stripStoryTabsMarkup } from '@nao/shared/story-tabs';
+import { parseStoryTabs, parseStreamingStoryTabs, stripStoryTabsMarkup } from '@nao/shared/story-tabs';
 import { ShareDialog } from '../share-dialog';
 import { StoryUnsavedChangesDialog } from '../story-unsaved-changes-dialog';
 import { StoryEditor } from './story-editor';
@@ -24,17 +24,17 @@ import { useStoryViewerVersionActions } from './hooks/use-story-viewer-version-a
 import { useStoryViewerVersions } from './hooks/use-story-viewer-versions';
 import { useStoryViewerViewMode } from './hooks/use-story-viewer-view-mode';
 import type { ShareSource, StoryFormat } from '@nao/shared/types';
-import type { CustomStoryViewerAccess } from '@nao/shared/story-app';
+import type { CustomStoryViewerAccess, StoryElementAsk } from '@nao/shared/story-app';
 import type { Editor as TiptapEditor } from '@tiptap/react';
 import type { StoryCodeViewHandle } from './story-code-view';
 import type { CodeSelection } from '@/stores/ask-bar';
-import { AssetAnalyticsDialog } from '@/components/asset-analytics-dialog';
+import { StoryMonitoringDialog } from '@/components/story-monitoring-dialog';
 import { StoryAccessError, StoryMovedNotice } from '@/components/story-access-error';
 import { ActionErrorBanner } from '@/components/custom-story/custom-story-body';
 import { CustomStoryViewer } from '@/components/custom-story/custom-story-viewer';
 import { ReadonlyCustomStoryViewer } from '@/components/custom-story/readonly-custom-story-viewer';
 import { MentionedStoriesProvider } from '@/contexts/mentioned-stories';
-import { useSidePanel } from '@/contexts/side-panel';
+import { useSidePanel, useSidePanelActions } from '@/contexts/side-panel';
 import { useChatActivity } from '@/hooks/use-chat-activity';
 import { useActiveStoryTab } from '@/hooks/use-active-story-tab';
 import { useCitedElementFollower } from '@/hooks/use-cited-element-follower';
@@ -48,6 +48,8 @@ import { useStoryEditTransitions } from '@/hooks/use-story-edit-transitions';
 import { useStoryExitGuard } from '@/hooks/use-story-exit-guard';
 import { useCloseWhenUneditable, useStoryEditSession } from '@/hooks/use-story-edit-session';
 import { StoryEditPresenceBanner } from '@/components/story-edit-presence-banner';
+import { StoryElementPicker } from '@/components/story-element-picker';
+import { useElementSelectionMode } from '@/hooks/use-element-selection-mode';
 import { ReadonlyAgentMessagesProvider, useOptionalAgentContext } from '@/contexts/agent.provider';
 import { StoryChartEditProvider } from '@/contexts/story-chart-edit';
 import { StoryMapEditProvider } from '@/contexts/story-map-edit';
@@ -168,7 +170,7 @@ function useStoryFormat(
 type MovedStory = { ownerName: string; storyId: string | null };
 
 function ClosableSidePanelNotice({ children, className }: { children: React.ReactNode; className?: string }) {
-	const { close } = useSidePanel();
+	const { close } = useSidePanelActions();
 	return (
 		<div className={cn('relative flex h-full', className)}>
 			<Button
@@ -236,7 +238,6 @@ function ClassicStoryViewer({ chatId, storySlug, isReadonlyMode: readonlyProp, i
 	const { allStories, draftStory, latestStoryOutputVersion, isAgentRunning, isStoryUpdating, isStoryInterrupted } =
 		useStoryViewerAgentState(storySlug, chatMessages, isChatAgentRunning, viewedStory?.id ?? null);
 	const resolvedStorySlug = draftStory?.id ?? storySlug;
-	const isStoryStreaming = Boolean(draftStory?.isStreaming);
 	const prevSlugRef = useRef(resolvedStorySlug);
 	const {
 		versions,
@@ -260,12 +261,14 @@ function ClassicStoryViewer({ chatId, storySlug, isReadonlyMode: readonlyProp, i
 	const {
 		storyTitle,
 		storyCode,
+		isStreaming: isStoryStreaming,
 		queryData,
 		cachedAt,
 		lastRefreshFailure,
 		needsRefresh,
 		theme,
 		isLoading: isContentLoading,
+		isSaved: isStorySaved,
 	} = useStoryViewerContent({
 		storySlug,
 		resolvedStorySlug,
@@ -286,12 +289,16 @@ function ClassicStoryViewer({ chatId, storySlug, isReadonlyMode: readonlyProp, i
 		isViewingLatest,
 		latestQueryData: queryData ?? null,
 	});
-	const tabs = useMemo(() => parseStoryTabs(storyCode ?? ''), [storyCode]);
+	const tabs = useMemo(
+		() => (isStoryStreaming ? parseStreamingStoryTabs(storyCode ?? '') : parseStoryTabs(storyCode ?? '')),
+		[storyCode, isStoryStreaming],
+	);
 	const isTabbedStory = Boolean(tabs?.length);
 	const [activeTab, setActiveTabIndex] = useActiveStoryTab({
 		tabs,
 		storySlug: resolvedStorySlug,
 		initialIndex: initialTabIndex,
+		followNewTabs: isStoryStreaming,
 	});
 	const storyBuffer = useStoryEditBuffer(storyCode ?? '');
 	const isCodeDirty = storyBuffer.isDirty;
@@ -323,6 +330,7 @@ function ClassicStoryViewer({ chatId, storySlug, isReadonlyMode: readonlyProp, i
 	const presence = useStoryEditSession({
 		target: !isReadonlyMode && storyId ? { storyId, chatId, storySlug: resolvedStorySlug } : null,
 		isEditing: viewMode !== 'preview' || isCodeDirty,
+		conversationChatId: citingChatId,
 	});
 	useCloseWhenUneditable(presence.canEdit || isDirty, () => {
 		if (viewMode !== 'preview') {
@@ -358,6 +366,18 @@ function ClassicStoryViewer({ chatId, storySlug, isReadonlyMode: readonlyProp, i
 			);
 		},
 		[citingChatId, resolvedStorySlug, chatId],
+	);
+	const [isSelectingElements, setIsSelectingElements] = useElementSelectionMode();
+	const canSelectElements = !isReadonlyMode && viewMode === 'preview';
+	const handleAskAboutElement = useCallback(
+		(ask: StoryElementAsk) => {
+			chatPendingCitationStore.addStoryElement(
+				citingChatId,
+				{ chatId, slug: resolvedStorySlug },
+				{ ...ask, intent: 'ask' },
+			);
+		},
+		[citingChatId, chatId, resolvedStorySlug],
 	);
 	useEffect(() => registerBeforeChange(exitGuard.requestExit), [exitGuard.requestExit, registerBeforeChange]);
 	const handleBeforeAgentSend = useCallback(async () => {
@@ -444,7 +464,7 @@ function ClassicStoryViewer({ chatId, storySlug, isReadonlyMode: readonlyProp, i
 
 	useStoryViewerStreamScroll({
 		scrollContainerRef,
-		isAppendingContent: Boolean(draftStory?.isStreaming),
+		isAppendingContent: isStoryStreaming,
 		code: storyCode,
 		viewMode,
 	});
@@ -491,6 +511,15 @@ function ClassicStoryViewer({ chatId, storySlug, isReadonlyMode: readonlyProp, i
 				onSwitchStory={switchStory}
 				viewMode={viewMode}
 				onViewModeChange={transitions.requestViewMode}
+				elementSelection={
+					isReadonlyMode
+						? undefined
+						: {
+								isSelecting: canSelectElements && isSelectingElements,
+								onSelectingChange: setIsSelectingElements,
+								disabled: !canSelectElements,
+							}
+				}
 				currentVersion={currentVersionNumber}
 				versions={versions}
 				versionNumber={currentVersion?.version}
@@ -554,23 +583,31 @@ function ClassicStoryViewer({ chatId, storySlug, isReadonlyMode: readonlyProp, i
 						isContentLoading ? (
 							<StoryContentLoading />
 						) : (
-							<StoryPreview
-								code={
-									isTabbedStory && tabs ? tabs[activeTab].innerCode : stripStoryTabsMarkup(storyCode)
-								}
-								fullCode={storyCode}
-								cacheSchedule={cacheSchedule}
-								queryData={versionQueryData}
-								chatId={chatId}
-								storyId={storyId}
+							<StoryElementPicker
+								isPicking={canSelectElements && isSelectingElements}
 								storySlug={resolvedStorySlug}
-								versionKey={isViewingLatest ? undefined : currentVersionNumber}
-								filtersEnabled={isViewingLatest && !isStoryUpdating}
-								isStreaming={isStoryStreaming}
-								isDataPending={isVersionQueryDataPending}
-								isViewingLatest={isViewingLatest}
-								theme={storyTheme}
-							/>
+								onPick={handleAskAboutElement}
+							>
+								<StoryPreview
+									code={
+										isTabbedStory && tabs
+											? tabs[activeTab].innerCode
+											: stripStoryTabsMarkup(storyCode)
+									}
+									fullCode={storyCode}
+									cacheSchedule={cacheSchedule}
+									queryData={versionQueryData}
+									chatId={chatId}
+									storyId={storyId}
+									storySlug={resolvedStorySlug}
+									versionKey={isViewingLatest ? undefined : currentVersionNumber}
+									filtersEnabled={isViewingLatest && isStorySaved && !isStoryUpdating}
+									isStreaming={isStoryStreaming}
+									isDataPending={isVersionQueryDataPending}
+									isViewingLatest={isViewingLatest}
+									theme={storyTheme}
+								/>
+							</StoryElementPicker>
 						)
 					) : viewMode === 'edit' ? (
 						<StoryEmbedDataProvider value={versionQueryData}>
@@ -622,12 +659,11 @@ function ClassicStoryViewer({ chatId, storySlug, isReadonlyMode: readonlyProp, i
 				onStoryTransferred={closeSidePanel}
 			/>
 
-			<AssetAnalyticsDialog
+			<StoryMonitoringDialog
 				open={isAnalyticsOpen}
 				onOpenChange={setIsAnalyticsOpen}
-				assetType='story'
+				storyId={storyId}
 				chatId={chatId}
-				storyId={storyId ?? undefined}
 				storySlug={resolvedStorySlug}
 			/>
 
@@ -658,9 +694,6 @@ function renderWithEditProvider(
 	params: { chatId: string; storySlug: string; storyTitle: string; storyCode: string; storyVersion?: number },
 	children: React.ReactNode,
 ) {
-	if (!enabled) {
-		return children;
-	}
 	return (
 		<StoryChartEditProvider
 			chatId={params.chatId}
@@ -668,6 +701,7 @@ function renderWithEditProvider(
 			storyTitle={params.storyTitle}
 			storyCode={params.storyCode}
 			storyVersion={params.storyVersion}
+			enabled={enabled}
 		>
 			<StoryTableEditProvider
 				chatId={params.chatId}
@@ -675,6 +709,7 @@ function renderWithEditProvider(
 				storyTitle={params.storyTitle}
 				storyCode={params.storyCode}
 				storyVersion={params.storyVersion}
+				enabled={enabled}
 			>
 				<StoryMapEditProvider
 					chatId={params.chatId}
@@ -682,6 +717,7 @@ function renderWithEditProvider(
 					storyTitle={params.storyTitle}
 					storyCode={params.storyCode}
 					storyVersion={params.storyVersion}
+					enabled={enabled}
 				>
 					{children}
 				</StoryMapEditProvider>

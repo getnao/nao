@@ -19,21 +19,27 @@ import type { StorySummary } from '@/lib/story.utils';
 import type { StoryViewMode } from './story-viewer.types';
 import type { StoryRefreshFailure } from '@/components/story-page-header';
 import type { StoryDownloadOptions } from '@/components/story-download';
-import type { CustomStoryViewModeControls } from '@/components/custom-story/custom-story-view-mode';
+import type {
+	CustomStoryElementSelection,
+	CustomStoryViewModeControls,
+} from '@/components/custom-story/custom-story-view-mode';
 import type { StoryVersionEntry } from '@/components/story-version-nav';
 import {
 	CustomStoryElementSelectionToggle,
 	CustomStoryViewModeToggle,
+	ElementSelectionToggle,
 	isCustomStoryViewMode,
 } from '@/components/custom-story/custom-story-view-mode';
 import { useMentionedStoriesContext } from '@/contexts/mentioned-stories';
 import { useEffectiveUserGroupFeatures } from '@/hooks/use-effective-user-group-features';
 import { useIsMobile } from '@/hooks/use-is-mobile';
 import { useMovableStory } from '@/hooks/use-movable-story';
+import { StoryMonitoringMenuItem } from '@/components/story-monitoring-dialog';
 import { StoryFolderPickerDialog, StoryMoveToFolderMenuItem } from '@/components/story-move-to-folder';
 import { StoryDownloadMenu, canDownloadStory } from '@/components/story-download';
 import {
 	ShareButton,
+	StoryArchiveMenuItem,
 	StoryDuplicateMenuItem,
 	StoryFavoriteMenuItem,
 	StoryFavoritedButton,
@@ -59,6 +65,7 @@ import { cn } from '@/lib/utils';
 interface StoryViewModeControls {
 	viewMode: StoryViewMode;
 	onViewModeChange: (mode: StoryViewMode) => void;
+	elementSelection?: CustomStoryElementSelection;
 }
 
 interface StoryHeaderBaseProps {
@@ -272,7 +279,7 @@ export const StoryHeader = memo(function StoryHeader({
 							)}
 						>
 							<Activity className='size-3.5 text-foreground' strokeWidth={2.25} />
-							<span className='text-xs font-medium'>Live story</span>
+							<span className='text-xs font-medium whitespace-nowrap'>Live story</span>
 							{isLiveUpdating ? (
 								<Loader2 className='size-3.5 animate-spin' strokeWidth={2.25} />
 							) : (
@@ -335,8 +342,10 @@ export const StoryHeader = memo(function StoryHeader({
 	const feedbackButtons = storyId ? <StoryFeedbackButtons storyId={storyId} /> : null;
 	const favoritedButton = canFavorite && <StoryFavoritedButton storyId={storyId} />;
 
-	const elementSelectionToggle = isCustomStoryViewModeControls(viewModeControls) && (
+	const elementSelectionToggle = isCustomStoryViewModeControls(viewModeControls) ? (
 		<CustomStoryElementSelectionToggle {...viewModeControls} />
+	) : (
+		viewModeControls.elementSelection && <ElementSelectionToggle {...viewModeControls.elementSelection} />
 	);
 
 	const actionButtons = showActionsMenu && (
@@ -352,10 +361,7 @@ export const StoryHeader = memo(function StoryHeader({
 				{movableStory && <StoryMoveToFolderMenuItem onSelect={() => setIsFolderPickerOpen(true)} />}
 				{!isReadonlyMode && (
 					<>
-						<DropdownMenuItem onSelect={onOpenAnalytics}>
-							<Info strokeWidth={2.25} />
-							<span>Analytics</span>
-						</DropdownMenuItem>
+						<StoryMonitoringMenuItem storyId={storyId} onSelect={onOpenAnalytics} />
 						<DropdownMenuItem onSelect={onEnlarge} disabled={!storyId}>
 							<Maximize2 strokeWidth={2.25} />
 							<span>Expand</span>
@@ -363,6 +369,7 @@ export const StoryHeader = memo(function StoryHeader({
 					</>
 				)}
 				{canDuplicate && storyId && <StoryDuplicateMenuItem storyId={storyId} versionNumber={versionNumber} />}
+				{!isReadonlyMode && storyId && <StoryArchiveMenuItem storyId={storyId} />}
 			</DropdownMenuContent>
 		</DropdownMenu>
 	);
