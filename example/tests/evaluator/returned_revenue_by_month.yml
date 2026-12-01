@@ -1,0 +1,12 @@
+name: returned_revenue_by_month
+prompt: >-
+  Per month, how many orders were returned or pending return, and how much revenue
+  did they represent? Show 0 for months without returns.
+sql: |
+  SELECT
+    DATE_TRUNC('month', order_date) AS order_month,
+    COUNT(*) FILTER (WHERE status IN ('returned', 'return_pending')) AS returned_orders,
+    COALESCE(SUM(amount) FILTER (WHERE status IN ('returned', 'return_pending')), 0) AS returned_revenue
+  FROM orders
+  GROUP BY order_month
+  ORDER BY order_month

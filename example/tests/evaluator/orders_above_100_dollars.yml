@@ -1,0 +1,7 @@
+name: orders_above_100_dollars
+prompt: Which orders had an amount above $100? Show order ID and amount.
+sql: |
+  SELECT order_id, amount
+  FROM orders
+  WHERE amount > 100
+  ORDER BY order_id

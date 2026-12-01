@@ -1,0 +1,9 @@
+name: revenue_share_by_payment_method
+prompt: What share of revenue comes from each payment method, as a percentage rounded to 1 decimal?
+sql: |
+  SELECT
+    payment_method,
+    ROUND(100.0 * SUM(amount) / SUM(SUM(amount)) OVER (), 1) AS revenue_share_pct
+  FROM stg_payments
+  GROUP BY payment_method
+  ORDER BY payment_method

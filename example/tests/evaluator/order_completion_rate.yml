@@ -1,0 +1,5 @@
+name: order_completion_rate
+prompt: What percentage of orders are completed? Round to 1 decimal.
+sql: |
+  SELECT ROUND(100.0 * COUNT(*) FILTER (WHERE status = 'completed') / COUNT(*), 1) AS completion_rate_pct
+  FROM orders

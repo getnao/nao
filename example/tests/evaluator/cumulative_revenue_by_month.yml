@@ -1,0 +1,10 @@
+name: cumulative_revenue_by_month
+prompt: Show monthly revenue and the running total of revenue since the first month.
+sql: |
+  SELECT
+    DATE_TRUNC('month', order_date) AS order_month,
+    SUM(amount) AS revenue,
+    SUM(SUM(amount)) OVER (ORDER BY DATE_TRUNC('month', order_date)) AS cumulative_revenue
+  FROM orders
+  GROUP BY order_month
+  ORDER BY order_month

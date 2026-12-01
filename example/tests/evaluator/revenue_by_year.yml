@@ -1,0 +1,8 @@
+name: revenue_by_year
+prompt: What is our revenue per year?
+sql: |
+  SELECT
+    EXTRACT(year FROM order_date) AS order_year,
+    SUM(amount) AS revenue
+  FROM orders
+  GROUP BY order_year

@@ -1,0 +1,11 @@
+name: weekly_order_counts
+prompt: >-
+  How many orders were placed each week? Weeks start on Monday; identify each
+  week by its start date.
+sql: |
+  SELECT
+    DATE_TRUNC('week', order_date) AS week_start,
+    COUNT(*) AS orders
+  FROM orders
+  GROUP BY week_start
+  ORDER BY week_start

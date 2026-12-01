@@ -1,0 +1,8 @@
+name: average_days_between_first_and_last_order
+prompt: >-
+  For repeat customers, how many days on average pass between their first and most
+  recent order? Round to 1 decimal.
+sql: |
+  SELECT ROUND(AVG(most_recent_order - first_order), 1) AS average_days_between_first_and_last_order
+  FROM customers
+  WHERE number_of_orders >= 2
