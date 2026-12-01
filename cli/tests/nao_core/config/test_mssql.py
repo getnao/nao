@@ -238,7 +238,15 @@ def test_sql_password_connect_uses_tunnel_host_and_port(monkeypatch: pytest.Monk
 
     assert config.connect() == "connection"
     assert calls == [
-        {"host": "127.0.0.1", "port": 43127, "database": "db", "user": "sa", "password": "secret", "driver": "FreeTDS"}
+        {
+            "host": "127.0.0.1",
+            "port": 43127,
+            "database": "db",
+            "user": "sa",
+            "password": "secret",
+            "driver": "FreeTDS",
+            "HostNameInCertificate": "mssql.internal",
+        }
     ]
 
 

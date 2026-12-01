@@ -206,6 +206,7 @@ class MssqlConfig(DatabaseConfig):
                 user=self.user,
                 password=self.password,
                 driver=self.driver,
+                **self._certificate_host_name(host),
             )
 
         return connect_through_ssh_tunnel(
@@ -215,6 +216,12 @@ class MssqlConfig(DatabaseConfig):
             connect_to_mssql,
             "mssql",
         )
+
+    def _certificate_host_name(self, connected_host: str) -> dict[str, str]:
+        """A tunnel reaches the server on 127.0.0.1, so TLS must still check its certificate against the real host."""
+        if connected_host == self.host:
+            return {}
+        return {"HostNameInCertificate": self.host}
 
     def _connect_with_tenant_service_principal(self) -> BaseBackend:
         """The ODBC driver only accepts the bare client ID as UID, so a pinned tenant needs an injected token."""
