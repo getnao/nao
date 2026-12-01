@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { GroupablePart } from '@/types/ai';
@@ -13,7 +13,12 @@ vi.mock('@/components/tool-calls', () => ({
 
 vi.mock('@/components/tool-calls/mcp-sub-group', () => ({ McpToolCallsSubGroup: () => null }));
 
-afterEach(cleanup);
+afterEach(() => {
+	cleanup();
+	vi.useRealTimers();
+});
+
+const LOGO = 'svg[viewBox="0 0 112 65"]';
 
 const FAILED_READ = {
 	type: 'tool-read',
@@ -63,28 +68,37 @@ describe('ToolCallsGroup', () => {
 
 		expect(screen.getByText('Working for 6s')).toBeTruthy();
 		expect(screen.getByText('Running orders')).toBeTruthy();
-		expect(container.querySelector('svg[viewBox="0 0 112 65"]')).toBeTruthy();
+		expect(container.querySelector(LOGO)).toBeTruthy();
 		expect(container.querySelector('.lucide-chevron-right')?.getAttribute('class')).toContain(
 			'group-hover/work-row:opacity-100',
 		);
 	});
 
-	it.each([
-		[true, 'the chevron', false],
-		[false, 'the finished logo', true],
-	])('ends a work row that can be expanded (%s) with %s', (isExpandable, _label, showsLogo) => {
+	it('ends a work row that can be expanded with the chevron instead of the logo', () => {
 		const { container } = render(
 			<ToolCallsGroup
 				parts={[RUNNING_QUERY]}
 				isSettled
 				settledTitle='Worked for 9s'
 				workingLabel='Working for 9s'
-				isExpandable={isExpandable}
 			/>,
 		);
 
 		expect(screen.getByText('Worked for 9s')).toBeTruthy();
 		expect(screen.queryByText('Working for 9s')).toBeNull();
-		expect(!!container.querySelector('svg[viewBox="0 0 112 65"]')).toBe(showsLogo);
+		expect(container.querySelector(LOGO)).toBeNull();
+		expect(container.querySelector('.lucide-chevron-right')).toBeTruthy();
+	});
+
+	it('fades the logo of a row that cannot open out once the work is done, leaving only the title', () => {
+		vi.useFakeTimers();
+		const props = { parts: [RUNNING_QUERY], settledTitle: 'Worked for 9s', workingLabel: 'Working for 9s' };
+		const { container, rerender } = render(<ToolCallsGroup {...props} isSettled={false} isExpandable={false} />);
+		rerender(<ToolCallsGroup {...props} isSettled isExpandable={false} />);
+
+		expect(container.querySelector(LOGO)?.closest('span')?.className).toContain('opacity-0');
+		act(() => vi.advanceTimersByTime(300));
+		expect(container.querySelector(LOGO)).toBeNull();
+		expect(screen.getByText('Worked for 9s')).toBeTruthy();
 	});
 });

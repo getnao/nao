@@ -15,6 +15,8 @@ import { cn } from '@/lib/utils';
 import { useToolGroupSummaryTitle } from '@/hooks/use-tool-group-summary-title';
 import { getToolCallIds, useExpandOnToolCallReveal } from '@/hooks/use-tool-call-reveal';
 
+const LOGO_EXIT_MS = 300;
+
 interface Props {
 	parts: GroupablePart[];
 	isSettled: boolean;
@@ -46,8 +48,8 @@ export const ToolCallsGroup = memo(({ parts, isSettled, settledTitle, workingLab
 
 	if (!isExpandable) {
 		return (
-			<div className='flex min-w-0 items-center gap-2 text-sm select-none'>
-				{isWorkRow && <WorkLogo isWorking={isLoading} />}
+			<div className='flex min-w-0 items-center text-sm select-none'>
+				{isWorkRow && <LeavingWorkLogo isWorking={isLoading} />}
 				<p className={cn('truncate', isLoading && !isWorkRow && 'text-shimmer')}>{displayedTitle}</p>
 			</div>
 		);
@@ -101,9 +103,7 @@ function WorkRowIcon({ isWorking, isExpanded }: { isWorking: boolean; isExpanded
 	const showsLogo = isWorking && !isExpanded;
 	return (
 		<span className={cn('relative flex h-3 items-center', isWorking ? 'w-[21px]' : 'w-3')}>
-			{showsLogo && (
-				<WorkLogo isWorking className='transition-opacity duration-150 group-hover/work-row:opacity-0' />
-			)}
+			{showsLogo && <WorkLogo className='transition-opacity duration-150 group-hover/work-row:opacity-0' />}
 			<ChevronRight
 				size={12}
 				strokeWidth={3.25}
@@ -117,16 +117,43 @@ function WorkRowIcon({ isWorking, isExpanded }: { isWorking: boolean; isExpanded
 	);
 }
 
-/** A row that cannot open keeps the logo: it grows once into a grey, finished logo when the work is done. */
-function WorkLogo({ isWorking, className }: { isWorking: boolean; className?: string }) {
+/** A row that cannot open leaves only its title once the work is done: the logo fades and shrinks while the title slides into its place. */
+function LeavingWorkLogo({ isWorking }: { isWorking: boolean }) {
+	const [isShown, setIsShown] = useState(isWorking);
+	if (isWorking && !isShown) {
+		setIsShown(true);
+	}
+
+	useEffect(() => {
+		if (isWorking) {
+			return;
+		}
+		const timer = setTimeout(() => setIsShown(false), LOGO_EXIT_MS);
+		return () => clearTimeout(timer);
+	}, [isWorking]);
+
+	if (!isShown) {
+		return null;
+	}
+	return (
+		<span
+			className={cn(
+				'flex shrink-0 items-center overflow-hidden transition-[width,margin-right,opacity,transform] duration-300 ease-out',
+				isWorking ? 'mr-2 w-[21px] scale-100 opacity-100' : 'mr-0 w-0 scale-50 opacity-0',
+			)}
+		>
+			<WorkLogo />
+		</span>
+	);
+}
+
+function WorkLogo({ className }: { className?: string }) {
 	return (
 		<NaoLogoAnimated
-			key={isWorking ? 'working' : 'done'}
 			width={21}
 			height={12}
 			durationSeconds={2.2}
-			loop={isWorking}
-			color={isWorking ? undefined : 'var(--muted-foreground)'}
+			loop
 			title=''
 			className={cn('shrink-0', className)}
 		/>
