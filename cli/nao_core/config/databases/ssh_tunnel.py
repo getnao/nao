@@ -131,15 +131,12 @@ def _check_host_key_policy(config: SSHTunnelConfig) -> None:
 
 
 def _resolve_bastion_address(host: str) -> str:
-    """On nao Cloud the bastion must not lead back into nao's own host, such as localhost or the metadata endpoint.
-
-    Connecting to the checked address, not the name, closes the DNS-rebinding window.
-    """
+    """On nao Cloud the bastion must be public. Connecting to the checked address, not the name, closes DNS rebinding."""
     if not is_nao_cloud():
         return host
     addresses = _resolve_addresses(host)
-    if not addresses or any(_is_nao_host_address(address) for address in addresses):
-        raise ValueError(f"nao Cloud cannot connect to the SSH bastion {host!r}: it points to nao's own host")
+    if not addresses or any(_is_internal_address(address) for address in addresses):
+        raise ValueError(f"nao Cloud cannot connect to the SSH bastion {host!r}: use its public host name or address")
     return addresses[0]
 
 
@@ -151,12 +148,12 @@ def _resolve_addresses(host: str) -> list[str]:
     return list(dict.fromkeys(str(result[4][0]).split("%")[0] for result in results))
 
 
-def _is_nao_host_address(address: str) -> bool:
-    """IPv4-mapped and 6to4 addresses route to the IPv4 address they carry, which older Pythons do not check."""
+def _is_internal_address(address: str) -> bool:
+    """A 6to4 address routes to the IPv4 address it carries, which older Pythons do not check."""
     ip = ipaddress.ip_address(address)
-    if isinstance(ip, ipaddress.IPv6Address):
-        ip = ip.ipv4_mapped or ip.sixtofour or ip
-    return ip.is_loopback or ip.is_unspecified or ip.is_link_local
+    if isinstance(ip, ipaddress.IPv6Address) and ip.sixtofour:
+        ip = ip.sixtofour
+    return not ip.is_global or ip.is_multicast or ip.is_reserved
 
 
 def _load_private_key(config: SSHTunnelConfig, dependency_extra: str) -> str | PKey:
