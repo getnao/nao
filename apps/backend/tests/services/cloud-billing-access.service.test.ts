@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
 	getOrganizationWithBilling: vi.fn(),
@@ -28,6 +28,7 @@ import {
 	assertProjectCloudBillingAccess,
 	hasCloudBillingAccess,
 	hasProjectCloudBillingAccess,
+	invalidateOrganizationSeatCache,
 	isActiveLocalTrial,
 	isActiveTrialWithoutPaidPlan,
 	isExpiredTrialWithoutPaidPlan,
@@ -231,6 +232,7 @@ describe('project cloud billing access', () => {
 describe('cloud billing access assertions', () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
+		invalidateOrganizationSeatCache('organization-1');
 		mocks.isCloudBillingEnabled.mockReturnValue(true);
 		mocks.getOrganizationWithBilling.mockResolvedValue({ bypassBilling: false, billing: entitlement('canceled') });
 		mocks.listOrgSeatCandidates.mockResolvedValue(
@@ -278,6 +280,40 @@ describe('cloud billing access assertions', () => {
 		mocks.getOrganizationWithBilling.mockResolvedValue({ bypassBilling: true, billing: null });
 
 		await expect(assertOrganizationCloudBillingAccess('organization-1', 'user-4')).resolves.toBeUndefined();
+	});
+
+	it('resolves the seats of an organization once for checks made close together', async () => {
+		await expect(assertOrganizationCloudBillingAccess('organization-1', 'user-3')).resolves.toBeUndefined();
+		await expect(assertOrganizationCloudBillingAccess('organization-1', 'user-4')).rejects.toThrow();
+
+		expect(mocks.getOrganizationWithBilling).toHaveBeenCalledTimes(1);
+		expect(mocks.listOrgSeatCandidates).toHaveBeenCalledTimes(1);
+	});
+
+	it.each([
+		['the seats are invalidated', () => invalidateOrganizationSeatCache('organization-1')],
+		['30 seconds have passed', () => vi.advanceTimersByTime(30_000)],
+	])('resolves the seats again once %s', async (_label, expireSeats) => {
+		vi.useFakeTimers();
+		onTestFinished(() => {
+			vi.useRealTimers();
+		});
+		await expect(assertOrganizationCloudBillingAccess('organization-1', 'user-4')).rejects.toThrow();
+		mocks.getOrganizationWithBilling.mockResolvedValue({ bypassBilling: true, billing: null });
+		await expect(assertOrganizationCloudBillingAccess('organization-1', 'user-4')).rejects.toThrow();
+
+		expireSeats();
+
+		await expect(assertOrganizationCloudBillingAccess('organization-1', 'user-4')).resolves.toBeUndefined();
+	});
+
+	it('does not keep a seat lookup that failed', async () => {
+		mocks.getOrganizationWithBilling.mockRejectedValueOnce(new Error('database unavailable'));
+
+		await expect(assertOrganizationCloudBillingAccess('organization-1', 'user-3')).rejects.toThrow(
+			'database unavailable',
+		);
+		await expect(assertOrganizationCloudBillingAccess('organization-1', 'user-3')).resolves.toBeUndefined();
 	});
 });
 

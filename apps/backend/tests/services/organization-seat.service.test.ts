@@ -4,11 +4,22 @@ const mocks = vi.hoisted(() => ({
 	listOrgSeatCandidates: vi.fn(),
 	listOrganizationSeatStates: vi.fn(),
 	setSeatSelection: vi.fn(),
+	setSeatReadOnly: vi.fn(),
+	getOrganizationSeats: vi.fn(),
+	invalidateOrganizationSeatCache: vi.fn(),
 }));
 
 vi.mock('../../src/queries/organization-seat.queries', () => mocks);
+vi.mock('../../src/env', async (importOriginal) => ({
+	...(await importOriginal<typeof import('../../src/env')>()),
+	isCloudBillingEnabled: () => true,
+}));
+vi.mock('../../src/services/cloud-billing-access.service', () => ({
+	getOrganizationSeats: mocks.getOrganizationSeats,
+	invalidateOrganizationSeatCache: mocks.invalidateOrganizationSeatCache,
+}));
 
-import { reserveSeat } from '../../src/services/organization-seat.service';
+import { reserveSeat, syncOrganizationSeats } from '../../src/services/organization-seat.service';
 
 describe('organization seats', () => {
 	beforeEach(() => {
@@ -43,6 +54,18 @@ describe('organization seats', () => {
 			['org-1', 'waiting-1', { selectedAt: new Date(now + 1), selectionExplicit: true }],
 			['org-1', 'waiting-2', { selectedAt: new Date(now + 2), selectionExplicit: true }],
 		]);
+	});
+
+	it('drops the cached seats before reading them, so the gate follows the change being synced', async () => {
+		mocks.getOrganizationSeats.mockImplementation(async () => {
+			expect(mocks.invalidateOrganizationSeatCache).toHaveBeenCalledWith('org-1');
+			return { readOnlyUserIds: new Set(['waiting-1']) };
+		});
+		mocks.listOrganizationSeatStates.mockResolvedValue([]);
+
+		await syncOrganizationSeats('org-1');
+
+		expect(mocks.setSeatReadOnly.mock.calls).toEqual([['org-1', 'waiting-1', true]]);
 	});
 });
 
