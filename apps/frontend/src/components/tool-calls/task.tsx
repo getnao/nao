@@ -31,7 +31,7 @@ export const TaskToolCall = ({
 		work: `${isSettled ? 'Worked' : 'Working'}${duration ? ` for ${duration}` : ''}`,
 		canOpen: !!chatId,
 	};
-	const isCompact = density === 'compact' || isInToolGroup;
+	const isCompact = density !== 'detailed' || isInToolGroup;
 	const content = isCompact ? <CompactRow summary={summary} /> : <Card summary={summary} />;
 
 	return (

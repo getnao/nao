@@ -21,6 +21,7 @@ import { AssistantCompaction } from '@/components/chat-messages/assistant-compac
 import { AssistantMessageProvider } from '@/contexts/assistant-message';
 import { MessageParts } from '@/components/chat-messages/assistant-message';
 import { useToolCallDensity } from '@/hooks/use-tool-call-density';
+import { getAnswerDurationMs, getOriginalTimestamp } from '@/hooks/use-answer-duration';
 
 export type FeedbackRecommendationMap = Record<string, { id: string; title: string; status: string }>;
 export type MessageModelMap = Record<string, MessageModel>;
@@ -217,7 +218,10 @@ const AssistantMessageReadonly = memo(
 		}
 
 		return (
-			<AssistantMessageProvider isSettled={true}>
+			<AssistantMessageProvider
+				isSettled={true}
+				durationMs={getAnswerDurationMs(answerStartedAt, getOriginalTimestamp(message))}
+			>
 				<div className={cn('group px-3 flex flex-col gap-2 bg-transparent')} data-replay-target-id={message.id}>
 					<MessageParts parts={messageParts} />
 
