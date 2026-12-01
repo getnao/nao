@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "29df72fa-66c6-48d2-949b-3786a33b4c3b",
+  "id": "c6924863-df29-47c2-b126-b553340b57eb",
   "prevId": "f3275289-ee0c-40c8-9f6d-18d4372547ca",
   "tables": {
     "account": {
@@ -3607,13 +3607,6 @@
         },
         "chat_id": {
           "name": "chat_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "story_id": {
-          "name": "story_id",
           "type": "text",
           "primaryKey": false,
           "notNull": false,
@@ -10411,6 +10404,73 @@
         }
       },
       "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "story_folder_group": {
+      "name": "story_folder_group",
+      "columns": {
+        "folder_id": {
+          "name": "folder_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "group_id": {
+          "name": "group_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "story_folder_group_groupId_idx": {
+          "name": "story_folder_group_groupId_idx",
+          "columns": [
+            "group_id"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "story_folder_group_folder_id_story_folder_id_fk": {
+          "name": "story_folder_group_folder_id_story_folder_id_fk",
+          "tableFrom": "story_folder_group",
+          "tableTo": "story_folder",
+          "columnsFrom": [
+            "folder_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "story_folder_group_group_id_user_group_id_fk": {
+          "name": "story_folder_group_group_id_user_group_id_fk",
+          "tableFrom": "story_folder_group",
+          "tableTo": "user_group",
+          "columnsFrom": [
+            "group_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "story_folder_group_folder_id_group_id_pk": {
+          "columns": [
+            "folder_id",
+            "group_id"
+          ],
+          "name": "story_folder_group_folder_id_group_id_pk"
+        }
+      },
       "uniqueConstraints": {},
       "checkConstraints": {}
     },

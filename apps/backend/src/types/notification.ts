@@ -33,4 +33,6 @@ export interface NotificationRecipient {
 export type ChannelDeliveryAttempt = {
 	userId: string;
 	channel: NotificationChannel;
+	/** Why a failed attempt failed. */
+	error?: string;
 };

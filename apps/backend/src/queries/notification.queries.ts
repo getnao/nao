@@ -1,4 +1,5 @@
-import { and, count, desc, eq, isNull } from 'drizzle-orm';
+import type { StoryHealthNotificationPayload } from '@nao/shared/types';
+import { and, count, desc, eq, gte, isNull } from 'drizzle-orm';
 
 import s, { DBNotification, NewNotification } from '../db/abstractSchema';
 import { db } from '../db/db';
@@ -37,10 +38,10 @@ export const countUnread = async (userId: string, projectId: string): Promise<nu
 	return row?.value ?? 0;
 };
 
-export const markRead = async (userId: string, notificationId: string): Promise<void> => {
+export const markRead = async (userId: string, notificationId: string, read = true): Promise<void> => {
 	await db
 		.update(s.notification)
-		.set({ readAt: new Date() })
+		.set({ readAt: read ? new Date() : null })
 		.where(and(eq(s.notification.id, notificationId), eq(s.notification.userId, userId)))
 		.execute();
 };
@@ -57,4 +58,31 @@ export const markAllRead = async (userId: string, projectId: string): Promise<vo
 			),
 		)
 		.execute();
+};
+
+/** Story health alerts go out once a day at most per story and reason. */
+/** Whether the user was already alerted about the story for the given UTC day (`YYYY-MM-DD`, today by default). */
+export const hasStoryHealthAlert = async (
+	userId: string,
+	storyId: string,
+	reason: StoryHealthNotificationPayload['reason'],
+	day = new Date().toISOString().slice(0, 10),
+): Promise<boolean> => {
+	const startOfDay = new Date(`${day}T00:00:00.000Z`);
+	const rows = await db
+		.select({ payload: s.notification.payload, createdAt: s.notification.createdAt })
+		.from(s.notification)
+		.where(
+			and(
+				eq(s.notification.userId, userId),
+				eq(s.notification.category, 'story_health'),
+				gte(s.notification.createdAt, startOfDay),
+			),
+		)
+		.execute();
+	return rows.some(({ payload, createdAt }) => {
+		const health = payload as Partial<StoryHealthNotificationPayload> | null;
+		const alertDay = health?.day ?? createdAt.toISOString().slice(0, 10);
+		return health?.storyId === storyId && health.reason === reason && alertDay === day;
+	});
 };

@@ -95,6 +95,17 @@ export async function createCostLookup(projectId: string) {
 	return { table, joinCondition };
 }
 
+/** Prices each `llm_inference` row with the project's model costs; `totalCost` reads the joined `cost_lookup`. */
+export async function createInferenceCostLookup(projectId: string) {
+	const table = await buildCostValuesTable(projectId);
+	const joinCondition = costLookupJoin(
+		s.llmInference.llmProvider,
+		s.llmInference.llmModelId,
+		s.llmInference.llmConfigId,
+	);
+	return { table, joinCondition, totalCost: INFERENCE_TOTAL_COST_EXPR };
+}
+
 const MESSAGE_USAGE_PROVIDER_EXPR = replyValueForUserMessage<LlmProvider | null>(s.chatMessage.llmProvider);
 
 const MESSAGE_USAGE_LLM_CONFIG_EXPR = replyValueForUserMessage<string | null>(s.chatMessage.llmConfigId);
@@ -642,7 +653,7 @@ function replyValueForUserMessage<T>(column: Column): SQL<T> {
 end`;
 }
 
-function getDateExpr(field: SQLWrapper, granularity: Granularity): SQL<string> {
+export function getDateExpr(field: SQLWrapper, granularity: Granularity): SQL<string> {
 	if (dbConfig.dialect === Dialect.Postgres) {
 		const format = sql.raw(`'${pgFormats[granularity]}'`);
 		return sql<string>`to_char(${field}, ${format})`;
