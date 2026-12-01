@@ -1,16 +1,11 @@
 import type { UserRole } from '@nao/shared/types';
 
 import { isCloudBillingEnabled } from '../env';
-import { getOrganizationWithBilling } from '../queries/billing.queries';
+import { getCloudBillingPolicy, getOrganizationWithBilling } from '../queries/billing.queries';
 import { isOrganizationDeactivated } from '../queries/organization.queries';
 import { listOrgSeatCandidates, type OrgSeatCandidate } from '../queries/organization-seat.queries';
 import { getProjectById, isProjectDeactivated } from '../queries/project.queries';
-import {
-	type BillingStatus,
-	type CloudBillingTier,
-	findCloudBillingPlan,
-	FREE_TIER_SEAT_LIMIT,
-} from '../types/billing';
+import { type BillingStatus, type CloudBillingTier, findCloudBillingPlan } from '../types/billing';
 import { HandlerError } from '../utils/error';
 import { isOpenProject } from '../utils/open-projects';
 
@@ -18,6 +13,7 @@ const ACTIVE_RECONCILIATION_GRACE_MS = 24 * 60 * 60 * 1000;
 const BILLING_ACCESS_RESTRICTED_MESSAGE =
 	'Cloud billing access is restricted. Ask an organization admin to update billing.';
 const DEACTIVATED_MESSAGE = 'This workspace has been deactivated. Contact nao support to restore it.';
+const SEAT_CACHE_TTL_MS = 30_000;
 
 type CloudBillingEntitlement = {
 	billingPlan?: string | null;
@@ -46,6 +42,10 @@ export type OrganizationSeats = {
 };
 
 type SeatProject = string | { id: string; orgId: string | null };
+
+const BYPASS_ENTITLEMENT: CloudEntitlement = { tier: 'bypass', seatLimit: null, paidAccessEndsAt: null };
+const NO_READ_ONLY_USERS: ReadonlySet<string> = new Set();
+const readOnlyUsersCache = new Map<string, { expiresAt: number; userIds: Promise<ReadonlySet<string>> }>();
 
 export class CloudBillingSeatRestrictedError extends HandlerError {
 	constructor() {
@@ -92,12 +92,9 @@ export function getCloudBillingAccessEndsAt(entitlement: CloudBillingEntitlement
 /** Organizations without a live trial or paid plan fall back to the free tier. */
 export function resolveCloudEntitlement(
 	billing: CloudBillingEntitlement | null,
-	bypassBilling: boolean,
+	freeSeatLimit: number,
 	now = Date.now(),
 ): CloudEntitlement {
-	if (!isCloudBillingEnabled() || bypassBilling) {
-		return { tier: 'bypass', seatLimit: null, paidAccessEndsAt: null };
-	}
 	const paidAccessEndsAt = getCloudBillingAccessEndsAt(billing);
 	const paidAccessAlive = paidAccessEndsAt !== null && paidAccessEndsAt.getTime() > now;
 	if (paidAccessAlive && billing?.billingStatus === 'trialing') {
@@ -110,18 +107,23 @@ export function resolveCloudEntitlement(
 	if (plan?.tier === 'team') {
 		return { tier: 'team', seatLimit: billing?.seatQuantity ?? 0, paidAccessEndsAt };
 	}
-	return { tier: 'free', seatLimit: FREE_TIER_SEAT_LIMIT, paidAccessEndsAt: null };
+	return { tier: 'free', seatLimit: freeSeatLimit, paidAccessEndsAt: null };
 }
 
 export async function getOrganizationCloudEntitlement(organizationId: string): Promise<CloudEntitlement> {
 	if (!isCloudBillingEnabled()) {
-		return resolveCloudEntitlement(null, true);
+		return BYPASS_ENTITLEMENT;
 	}
-	const organization = await getOrganizationWithBilling(organizationId);
+	const [organization, policy] = await Promise.all([
+		getOrganizationWithBilling(organizationId),
+		getCloudBillingPolicy(),
+	]);
 	if (!organization) {
 		throw new HandlerError('NOT_FOUND', 'Organization was not found');
 	}
-	return resolveCloudEntitlement(organization.billing, organization.bypassBilling);
+	return organization.bypassBilling
+		? BYPASS_ENTITLEMENT
+		: resolveCloudEntitlement(organization.billing, policy.freeSeatLimit);
 }
 
 export function isActiveLocalTrial(entitlement: CloudBillingEntitlement | null, now = Date.now()): boolean {
@@ -227,15 +229,16 @@ export function resolveSeatedUserIds(candidates: OrgSeatCandidate[], seatLimit: 
 	return new Set(eligible.map(({ id }) => id));
 }
 
+/** Every gated request asks this, so the answer is kept briefly and dropped as soon as seats are synced. */
 export async function isUserReadOnly(organizationId: string, userId: string): Promise<boolean> {
 	if (!isCloudBillingEnabled()) {
 		return false;
 	}
-	const entitlement = await getOrganizationCloudEntitlement(organizationId);
-	if (entitlement.seatLimit === null) {
-		return false;
-	}
-	return (await getOrganizationSeats(organizationId, entitlement)).readOnlyUserIds.has(userId);
+	return (await getCachedReadOnlyUserIds(organizationId)).has(userId);
+}
+
+export function invalidateOrganizationSeatCache(organizationId: string): void {
+	readOnlyUsersCache.delete(organizationId);
 }
 
 export async function isProjectUserReadOnly(project: SeatProject, userId: string): Promise<boolean> {
@@ -259,6 +262,29 @@ export async function assertProjectUserHasSeat(project: SeatProject, userId: str
 	if (await isProjectUserReadOnly(project, userId)) {
 		throw new CloudBillingSeatRestrictedError();
 	}
+}
+
+function getCachedReadOnlyUserIds(organizationId: string): Promise<ReadonlySet<string>> {
+	const cached = readOnlyUsersCache.get(organizationId);
+	if (cached && cached.expiresAt > Date.now()) {
+		return cached.userIds;
+	}
+	const userIds = loadReadOnlyUserIds(organizationId);
+	readOnlyUsersCache.set(organizationId, { expiresAt: Date.now() + SEAT_CACHE_TTL_MS, userIds });
+	userIds.catch(() => {
+		if (readOnlyUsersCache.get(organizationId)?.userIds === userIds) {
+			readOnlyUsersCache.delete(organizationId);
+		}
+	});
+	return userIds;
+}
+
+async function loadReadOnlyUserIds(organizationId: string): Promise<ReadonlySet<string>> {
+	const entitlement = await getOrganizationCloudEntitlement(organizationId);
+	if (entitlement.seatLimit === null) {
+		return NO_READ_ONLY_USERS;
+	}
+	return (await getOrganizationSeats(organizationId, entitlement)).readOnlyUserIds;
 }
 
 function addGrace(date: Date | null): Date | null {

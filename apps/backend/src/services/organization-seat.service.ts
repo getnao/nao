@@ -3,7 +3,7 @@ import * as billingQueries from '../queries/billing.queries';
 import * as seatQueries from '../queries/organization-seat.queries';
 import { HandlerError } from '../utils/error';
 import { withKeyedLock } from '../utils/keyed-lock';
-import { getOrganizationSeats } from './cloud-billing-access.service';
+import { getOrganizationSeats, invalidateOrganizationSeatCache } from './cloud-billing-access.service';
 
 export function withOrganizationSeatLock<T>(organizationId: string, operation: () => Promise<T>): Promise<T> {
 	return withKeyedLock(`cloud-seats:${organizationId}`, operation);
@@ -14,6 +14,7 @@ export async function syncOrganizationSeats(organizationId: string): Promise<voi
 	if (!isCloudBillingEnabled()) {
 		return;
 	}
+	invalidateOrganizationSeatCache(organizationId);
 	const [{ readOnlyUserIds }, states] = await Promise.all([
 		getOrganizationSeats(organizationId),
 		seatQueries.listOrganizationSeatStates(organizationId),

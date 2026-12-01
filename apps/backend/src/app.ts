@@ -60,6 +60,7 @@ import { flushTelemetry, requestTracingEnabled } from './instrumentation';
 import { mcpServerRoutes } from './mcp/routes';
 import { registerRequestTracing } from './middleware/request-tracing';
 import { failInterruptedProjectSyncActivities } from './queries/activity.queries';
+import { ensureCloudBillingPolicy } from './queries/billing.queries';
 import { checkDatabaseConnection } from './queries/health.queries';
 import { ensureOrganizationSetup } from './queries/organization.queries';
 import { agentRoutes } from './routes/agent';
@@ -536,6 +537,7 @@ app.setNotFoundHandler((request, reply) => {
 });
 
 export const startServer = async (opts: { port: number; host: string }) => {
+	await ensureCloudBillingPolicy();
 	if (isCloud) {
 		if (isCloudBillingEnabled()) {
 			await Promise.all([validateCloudBillingConfiguration(), validateCreditTopUpConfiguration()]);
