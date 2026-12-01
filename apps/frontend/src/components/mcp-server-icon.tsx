@@ -1,4 +1,6 @@
+import { useState } from 'react';
 import type { CSSProperties } from 'react';
+import type { BrandingState } from '@/hooks/use-branding';
 import McpIcon from '@/components/icons/model-context-protocol.svg';
 import NaoLogo from '@/components/icons/nao-logo.svg';
 import { Favicon } from '@/components/ui/favicon';
@@ -23,17 +25,19 @@ export const McpServerIcon = ({ server, className }: { server?: string | null; c
 	);
 };
 
-/** The white-label favicon or logo when one is set, the nao logo in the brand color otherwise. */
+/** The white-label favicon, then its logo, then the nao logo in the brand color; an image that fails to load falls through. */
 const AppIcon = ({ className }: { className?: string }) => {
 	const branding = useBranding();
-	const brandAsset = branding.hasFavicon ? 'favicon' : branding.hasLogo ? 'logo' : null;
+	const [failedSources, setFailedSources] = useState<string[]>([]);
+	const source = getBrandIconSources(branding).find((candidate) => !failedSources.includes(candidate));
 
-	if (branding.enabled && brandAsset) {
+	if (source) {
 		return (
 			<img
-				src={brandingAssetUrl(brandAsset, branding.updatedAt)}
+				src={source}
 				alt={branding.appName ?? ''}
 				className={cn('shrink-0 object-contain', className)}
+				onError={() => setFailedSources((previous) => [...previous, source])}
 			/>
 		);
 	}
@@ -45,4 +49,12 @@ const AppIcon = ({ className }: { className?: string }) => {
 			style={brandColor ? ({ '--brand-logo': brandColor } as CSSProperties) : undefined}
 		/>
 	);
+};
+
+const getBrandIconSources = (branding: BrandingState): string[] => {
+	if (!branding.enabled) {
+		return [];
+	}
+	const assets = [branding.hasFavicon && 'favicon', branding.hasLogo && 'logo'] as const;
+	return assets.filter((asset) => asset !== false).map((asset) => brandingAssetUrl(asset, branding.updatedAt));
 };
