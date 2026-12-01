@@ -433,7 +433,7 @@ function WarehouseConnectionPage({
 				))}
 			</TabBar>
 			<div className='min-h-0 flex-1 overflow-y-auto'>
-				<div className='mx-auto w-full max-w-5xl px-8 py-8'>
+				<div className='w-full max-w-4xl px-8 py-8'>
 					<WarehouseConnectionCredentials summary={selectedConnection} onDirtyChange={onDirtyChange} />
 				</div>
 			</div>

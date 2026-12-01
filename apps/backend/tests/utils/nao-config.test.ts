@@ -50,7 +50,7 @@ describe('warehouse environment variable names', () => {
 });
 
 describe('extractWarehouseConfigSummary', () => {
-	it('summarizes connections and credential sources without returning their values', () => {
+	it('returns non-secret values while omitting secrets', () => {
 		const dir = createProject({
 			naoConfig: [
 				'project_name: demo',
@@ -68,6 +68,9 @@ describe('extractWarehouseConfigSummary', () => {
 				'    credentials_json:',
 				`      client_email: "\${{ env('BIGQUERY_CLIENT_EMAIL') }}"`,
 				'      private_key: literal-private-key',
+				'    sso: false',
+				'    partition_filters:',
+				'      events: event_date = CURRENT_DATE()',
 				'  - type: postgres',
 				'    password: ignored-without-a-name',
 			],
@@ -82,16 +85,39 @@ describe('extractWarehouseConfigSummary', () => {
 				provider: 'snowflake',
 				database: 'ANALYTICS',
 				fields: [
-					{ name: 'database', label: 'Database Name', configured: true, source: 'literal' },
-					{ name: 'username', label: 'Username', configured: false, source: null },
-					{ name: 'schema_name', label: 'Default Schema', configured: false, source: null },
-					{ name: 'warehouse', label: 'Warehouse', configured: false, source: null },
-					{ name: 'account_id', label: 'Account Identifier', configured: true, source: 'literal' },
-					{ name: 'password', label: 'Password', configured: false, source: null },
-					{ name: 'private_key', label: 'Private Key', configured: false, source: null },
-					{ name: 'passphrase', label: 'Private Key Passphrase', configured: false, source: null },
-					{ name: 'token', label: 'Programmatic Access Token', configured: true, source: 'env' },
-					{ name: 'custom_option', label: 'Custom option', configured: true, source: 'literal' },
+					{
+						name: 'database',
+						label: 'Database Name',
+						configured: true,
+						source: 'literal',
+						value: 'ANALYTICS',
+					},
+					{ name: 'username', label: 'Username', configured: false, source: null, value: null },
+					{ name: 'schema_name', label: 'Default Schema', configured: false, source: null, value: null },
+					{ name: 'warehouse', label: 'Warehouse', configured: false, source: null, value: null },
+					{
+						name: 'account_id',
+						label: 'Account Identifier',
+						configured: true,
+						source: 'literal',
+						value: 'xy12345',
+					},
+					{ name: 'password', label: 'Password', configured: false, source: null, value: null },
+					{ name: 'private_key', label: 'Private Key', configured: false, source: null, value: null },
+					{
+						name: 'passphrase',
+						label: 'Private Key Passphrase',
+						configured: false,
+						source: null,
+						value: null,
+					},
+					{
+						name: 'token',
+						label: 'Programmatic Access Token',
+						configured: true,
+						source: 'env',
+						value: null,
+					},
 				],
 			},
 			{
@@ -99,19 +125,32 @@ describe('extractWarehouseConfigSummary', () => {
 				provider: 'bigquery',
 				database: 'reporting-project',
 				fields: [
-					{ name: 'project_id', label: 'GCP Project ID', configured: true, source: 'literal' },
-					{ name: 'dataset_id', label: 'Dataset ID', configured: false, source: null },
-					{ name: 'credentials_json', label: 'Service Account JSON', configured: true, source: 'mixed' },
-					{ name: 'location', label: 'Location', configured: false, source: null },
+					{
+						name: 'project_id',
+						label: 'GCP Project ID',
+						configured: true,
+						source: 'literal',
+						value: 'reporting-project',
+					},
+					{ name: 'dataset_id', label: 'Dataset ID', configured: false, source: null, value: null },
+					{
+						name: 'credentials_json',
+						label: 'Service Account JSON',
+						configured: true,
+						source: 'mixed',
+						value: null,
+					},
+					{ name: 'location', label: 'Location', configured: false, source: null, value: null },
 				],
 			},
 		]);
-		expect(JSON.stringify(summary)).not.toContain('xy12345');
 		expect(JSON.stringify(summary)).not.toContain('literal-private-key');
 		expect(JSON.stringify(summary)).not.toContain('retained');
 		expect(JSON.stringify(summary)).not.toContain('ignored-without-a-name');
 		expect(JSON.stringify(summary)).not.toContain('SNOWFLAKE_TOKEN');
 		expect(JSON.stringify(summary)).not.toContain('BIGQUERY_CLIENT_EMAIL');
+		expect(JSON.stringify(summary)).not.toContain('partition_filters');
+		expect(JSON.stringify(summary)).not.toContain('"sso"');
 	});
 
 	it('returns null when nao_config.yaml is absent', () => {
@@ -180,23 +219,20 @@ describe('rewriteWarehouseConfig', () => {
 		});
 	});
 
-	it('adds allowlisted fields and still edits existing custom fields without exposing values', () => {
+	it('adds catalogued fields and rejects existing custom fields', () => {
 		const dir = createProject({
 			naoConfig: ['databases:', '  - name: analytics', '    type: postgres', '    custom_option: old-value'],
 		});
 		const configHash = extractWarehouseConfigSummary(dir)!.configHash;
 
-		const result = rewriteWarehouseConfig(dir, 'analytics', configHash, {
-			schema_name: 'private',
-			custom_option: 'new-value',
-		});
+		const result = rewriteWarehouseConfig(dir, 'analytics', configHash, { schema_name: 'private' });
 
 		expectFreshEnvVarName(result.envVarNames.schema_name, 'NAO_WAREHOUSE_ANALYTICS_SCHEMA_NAME');
-		expectFreshEnvVarName(result.envVarNames.custom_option, 'NAO_WAREHOUSE_ANALYTICS_CUSTOM_OPTION');
 		expect(result.yaml).toContain(`schema_name: \${{ env('${result.envVarNames.schema_name}') }}`);
-		expect(result.yaml).toContain(`custom_option: \${{ env('${result.envVarNames.custom_option}') }}`);
 		expect(result.yaml).not.toContain('private');
-		expect(result.yaml).not.toContain('new-value');
+		expect(() => rewriteWarehouseConfig(dir, 'analytics', configHash, { custom_option: 'new-value' })).toThrow(
+			'Warehouse field is not supported by postgres: custom_option',
+		);
 	});
 
 	it('edits configured Snowflake authentication fields but rejects adding another method', () => {

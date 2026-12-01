@@ -134,6 +134,7 @@ export interface WarehouseConfigSummary {
 			label: string;
 			configured: boolean;
 			source: 'env' | 'literal' | 'mixed' | null;
+			value: string | null;
 		}[];
 	}[];
 }
@@ -667,6 +668,7 @@ export function extractWarehouseConfigSummary(projectFolder: string): WarehouseC
 export function extractWarehouseConfigSummaryFromYaml(
 	content: string,
 	displayPath = 'nao_config.yaml',
+	envVars: Record<string, string> = {},
 ): WarehouseConfigSummary | null {
 	try {
 		const document = parseDocument(content);
@@ -677,7 +679,7 @@ export function extractWarehouseConfigSummaryFromYaml(
 		const databases = isRecord(config) && Array.isArray(config.databases) ? config.databases : [];
 		return {
 			configHash: createHash('sha256').update(content).digest('hex'),
-			connections: databases.flatMap(toWarehouseConfigConnectionSummary),
+			connections: databases.flatMap((database) => toWarehouseConfigConnectionSummary(database, envVars)),
 		};
 	} catch (error) {
 		logger.warn(`Failed to summarize ${displayPath}: ${error instanceof Error ? error.message : String(error)}`, {
@@ -799,16 +801,15 @@ export function rewriteWarehouseConfigYaml(
 			throw new Error(`Warehouse field cannot be edited: ${fieldName}`);
 		}
 
-		if (Object.hasOwn(database, fieldName)) {
-			continue;
-		}
-
 		const definition: WarehouseCredentialFieldDefinition | undefined =
 			provider && isWarehouseProvider(provider)
 				? WAREHOUSE_PROVIDER_CATALOG[provider].fields.find((field) => field.yamlKey === fieldName)
 				: undefined;
 		if (!definition) {
 			throw new Error(`Warehouse field is not supported by ${provider ?? 'this provider'}: ${fieldName}`);
+		}
+		if (Object.hasOwn(database, fieldName)) {
+			continue;
 		}
 		if (definition.authenticationMethod) {
 			throw new Error(`Warehouse authentication field cannot be added: ${fieldName}`);
@@ -912,7 +913,10 @@ export function toWarehouseEnvVarName(connectionName: string, fieldName: string)
 	return `NAO_WAREHOUSE_${connection}_${field}`;
 }
 
-function toWarehouseConfigConnectionSummary(database: unknown): WarehouseConfigSummary['connections'] {
+function toWarehouseConfigConnectionSummary(
+	database: unknown,
+	envVars: Record<string, string>,
+): WarehouseConfigSummary['connections'] {
 	if (!isRecord(database)) {
 		return [];
 	}
@@ -927,7 +931,7 @@ function toWarehouseConfigConnectionSummary(database: unknown): WarehouseConfigS
 			name,
 			provider,
 			database: getWarehouseConnectionIdentifier(database, provider),
-			fields: summarizeWarehouseConfigFields(database, provider),
+			fields: summarizeWarehouseConfigFields(database, provider, envVars),
 		},
 	];
 }
@@ -941,43 +945,35 @@ function getWarehouseConnectionIdentifier(database: Record<string, unknown>, pro
 function summarizeWarehouseConfigFields(
 	database: Record<string, unknown>,
 	provider: string | null,
+	envVars: Record<string, string>,
 ): WarehouseConfigSummary['connections'][number]['fields'] {
-	const existingFields = new Map(
-		Object.entries(database).filter(([fieldName]) => !NON_EDITABLE_DATABASE_FIELDS.has(fieldName)),
-	);
-	const fields: WarehouseConfigSummary['connections'][number]['fields'] = [];
-
-	if (provider && isWarehouseProvider(provider)) {
-		for (const definition of WAREHOUSE_PROVIDER_CATALOG[provider].fields) {
-			if (existingFields.has(definition.yamlKey)) {
-				fields.push({
-					name: definition.yamlKey,
-					label: definition.label,
-					configured: true,
-					source: getConfigFieldSource(existingFields.get(definition.yamlKey)),
-				});
-				existingFields.delete(definition.yamlKey);
-			} else {
-				fields.push({
-					name: definition.yamlKey,
-					label: definition.label,
-					configured: false,
-					source: null,
-				});
-			}
-		}
+	if (!provider || !isWarehouseProvider(provider)) {
+		return [];
 	}
+	return WAREHOUSE_PROVIDER_CATALOG[provider].fields.map((definition) => {
+		const configured = Object.hasOwn(database, definition.yamlKey);
+		return {
+			name: definition.yamlKey,
+			label: definition.label,
+			configured,
+			source: configured ? getConfigFieldSource(database[definition.yamlKey]) : null,
+			value: configured ? getWarehouseConfigFormValue(database[definition.yamlKey], definition, envVars) : null,
+		};
+	});
+}
 
-	for (const [fieldName, value] of existingFields) {
-		fields.push({
-			name: fieldName,
-			label: toConfigFieldLabel(fieldName),
-			configured: true,
-			source: getConfigFieldSource(value),
-		});
+function getWarehouseConfigFormValue(
+	value: unknown,
+	definition: WarehouseCredentialFieldDefinition,
+	envVars: Record<string, string>,
+): string | null {
+	if (definition.secret) {
+		return null;
 	}
-
-	return fields;
+	const resolved = resolveWarehouseConfigValue(value, envVars);
+	return typeof resolved === 'string' || typeof resolved === 'number' || typeof resolved === 'boolean'
+		? String(resolved)
+		: null;
 }
 
 function getConfigFieldSource(value: unknown): 'env' | 'literal' | 'mixed' {
@@ -996,11 +992,6 @@ function getConfigFieldSource(value: unknown): 'env' | 'literal' | 'mixed' {
 		return 'env';
 	}
 	return sources.every((source) => source === 'literal') ? 'literal' : 'mixed';
-}
-
-function toConfigFieldLabel(name: string): string {
-	const words = name.toLowerCase().replace(/[_-]+/g, ' ');
-	return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
 function normalizeWarehouseEnvSegment(value: string): string {

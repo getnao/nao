@@ -1700,7 +1700,7 @@ export const projectRoutes = {
 		}
 
 		const access = await createSafeFileAccess(ctx.project.id, ctx.project.path, ctx.user);
-		const summary = await getWarehouseConfigSummary(access);
+		const summary = await getWarehouseConfigSummary(ctx.project.id, access);
 		if (!summary) {
 			return [];
 		}

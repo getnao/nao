@@ -4,7 +4,6 @@ import path from 'node:path';
 
 import { getWarehouseCredentialField, type WarehouseCredentialInputType } from '@nao/shared/warehouse-credentials';
 
-import * as projectQueries from '../queries/project.queries';
 import { warehouseProviderSchema } from '../types/warehouse';
 import { HandlerError } from '../utils/error';
 import {
@@ -15,11 +14,8 @@ import {
 import { canonicalizeWriteRoot, writeFileAtomically } from '../utils/safe-file-write';
 import { type ContextExplorerFileAccess, readFileContent, writeFileContent } from './context-explorer.service';
 import { validateWarehouseCredentials } from './onboarding/warehouse-provisioning';
-import {
-	getProjectWarehouseEnvVars,
-	mergeProjectWarehouseEnvVars,
-	withProjectWarehouseCredentialsLock,
-} from './warehouse-credentials';
+import { getProjectRuntimeEnvVars } from './project-runtime-env';
+import { mergeProjectWarehouseEnvVars, withProjectWarehouseCredentialsLock } from './warehouse-credentials';
 
 type SaveWarehouseConnectionCredentialsInput = {
 	projectId: string;
@@ -32,9 +28,9 @@ type SaveWarehouseConnectionCredentialsInput = {
 
 const CONFIG_PATH = '/nao_config.yaml';
 
-export async function getWarehouseConfigSummary(access: ContextExplorerFileAccess) {
-	const content = await readWarehouseConfig(access);
-	return content ? extractWarehouseConfigSummaryFromYaml(content) : null;
+export async function getWarehouseConfigSummary(projectId: string, access: ContextExplorerFileAccess) {
+	const [content, envVars] = await Promise.all([readWarehouseConfig(access), getProjectRuntimeEnvVars(projectId)]);
+	return content ? extractWarehouseConfigSummaryFromYaml(content, undefined, envVars) : null;
 }
 
 export async function saveWarehouseConnectionCredentials({
@@ -60,14 +56,8 @@ async function saveWarehouseConnectionCredentialsLocked({
 	}
 	assertConfigHash(currentYaml, configHash);
 
-	const [projectEnvVars, warehouseEnvVars] = await Promise.all([
-		projectQueries.getEnvVars(projectId),
-		getProjectWarehouseEnvVars(projectId),
-	]);
-	const currentConnection = extractWarehouseConnectionFromYaml(currentYaml, connectionName, {
-		...projectEnvVars,
-		...warehouseEnvVars,
-	});
+	const envVars = await getProjectRuntimeEnvVars(projectId);
+	const currentConnection = extractWarehouseConnectionFromYaml(currentYaml, connectionName, envVars);
 	const provider = warehouseProviderSchema.parse(currentConnection.provider);
 	const replacementValues = Object.fromEntries(
 		Object.entries(values).map(([fieldName, value]) => [
@@ -80,10 +70,7 @@ async function saveWarehouseConnectionCredentialsLocked({
 			),
 		]),
 	);
-	const rewrite = rewriteWarehouseConfigYaml(currentYaml, connectionName, configHash, values, [
-		...Object.keys(projectEnvVars),
-		...Object.keys(warehouseEnvVars),
-	]);
+	const rewrite = rewriteWarehouseConfigYaml(currentYaml, connectionName, configHash, values, Object.keys(envVars));
 	const generatedEnvVars = Object.fromEntries(
 		Object.entries(rewrite.envVarNames).map(([fieldName, envVarName]) => [
 			envVarName,
@@ -91,8 +78,7 @@ async function saveWarehouseConnectionCredentialsLocked({
 		]),
 	);
 	const connection = extractWarehouseConnectionFromYaml(rewrite.yaml, connectionName, {
-		...projectEnvVars,
-		...warehouseEnvVars,
+		...envVars,
 		...generatedEnvVars,
 	});
 

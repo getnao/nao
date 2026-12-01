@@ -129,7 +129,9 @@ describe('saveWarehouseConnectionCredentials', () => {
 		const access = userConnectedAccess(projectFolder);
 		const content = fs
 			.readFileSync(path.join(projectFolder, 'nao_config.yaml'), 'utf8')
-			.replace('name: analytics', 'name: worktree-analytics');
+			.replace('name: analytics', 'name: worktree-analytics')
+			.replace('host: db.example.com', `host: "\${{ env('WAREHOUSE_HOST') }}"`);
+		mocks.getProjectEnvVars.mockResolvedValue({ WAREHOUSE_HOST: 'worktree-db.example.com' });
 		mocks.readFileContent.mockResolvedValue({
 			content,
 			hash: hash(content),
@@ -137,9 +139,12 @@ describe('saveWarehouseConnectionCredentials', () => {
 			reason: null,
 		});
 
-		const summary = await getWarehouseConfigSummary(access);
+		const summary = await getWarehouseConfigSummary('project-1', access);
 
 		expect(summary?.connections[0]?.name).toBe('worktree-analytics');
+		expect(summary?.connections[0]?.fields.find((field) => field.name === 'host')?.value).toBe(
+			'worktree-db.example.com',
+		);
 		expect(mocks.readFileContent).toHaveBeenCalledWith('/nao_config.yaml', access);
 	});
 
