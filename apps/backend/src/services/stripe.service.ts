@@ -566,7 +566,7 @@ export function stripeDashboardUrl(path: string): string {
 }
 
 export function isStripeLiveMode(): boolean {
-	return /^[rs]k_live_/.test(env.STRIPE_CONFIG?.secretKey ?? '');
+	return /^[rs]k_live_/.test(env.STRIPE_SECRET_KEY ?? '');
 }
 
 export async function resumeCloudSubscription(input: {
@@ -1019,7 +1019,11 @@ export function getStripeClient(): Stripe {
 		throw new Error('Stripe is unavailable because cloud billing is disabled');
 	}
 
-	stripeClient ??= new Stripe(getStripeConfig().secretKey, {
+	if (!env.STRIPE_SECRET_KEY) {
+		throw new Error('STRIPE_SECRET_KEY is required when cloud billing is enabled');
+	}
+
+	stripeClient ??= new Stripe(env.STRIPE_SECRET_KEY, {
 		apiVersion: STRIPE_API_VERSION,
 		maxNetworkRetries: 2,
 		timeout: 20_000,
