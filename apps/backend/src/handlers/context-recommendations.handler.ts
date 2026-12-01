@@ -31,11 +31,11 @@ export const contextRecommendationsHandler: JobHandler<ContextRecommendationsJob
 	await runContextRecommendations(payload.projectId, { billingAccessVerifiedProjectId: payload.projectId });
 };
 
-export function resolveContextRecommendationsScope(payload: ContextRecommendationsJobPayload): JobScope {
+export async function resolveContextRecommendationsScope(payload: ContextRecommendationsJobPayload): Promise<JobScope> {
 	if (typeof payload.projectId !== 'string') {
 		throw new Error('Context recommendations job is missing a projectId payload.');
 	}
-	return { projectId: payload.projectId };
+	return { projectId: payload.projectId, ownerId: await crQueries.getFirstProjectAdminUserId(payload.projectId) };
 }
 
 /**
