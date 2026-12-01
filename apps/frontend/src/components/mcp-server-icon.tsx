@@ -1,10 +1,17 @@
+import type { CSSProperties } from 'react';
 import McpIcon from '@/components/icons/model-context-protocol.svg';
+import NaoLogo from '@/components/icons/nao-logo.svg';
 import { Favicon } from '@/components/ui/favicon';
 import { useMcpContext } from '@/contexts/mcp';
+import { brandingAssetUrl, useBranding } from '@/hooks/use-branding';
+import { isNaoInternalMcpServer } from '@/lib/mcp';
 import { cn } from '@/lib/utils';
 
 export const McpServerIcon = ({ server, className }: { server?: string | null; className?: string }) => {
 	const { servers } = useMcpContext();
+	if (isNaoInternalMcpServer(server)) {
+		return <AppIcon className={className} />;
+	}
 	const url = server ? servers?.find((entry) => entry.name === server)?.url : undefined;
 
 	return (
@@ -12,6 +19,30 @@ export const McpServerIcon = ({ server, className }: { server?: string | null; c
 			url={url}
 			className={cn('shrink-0 rounded-[3px]', className)}
 			fallback={<McpIcon className={cn('shrink-0', className)} />}
+		/>
+	);
+};
+
+/** The white-label favicon or logo when one is set, the nao logo in the brand color otherwise. */
+const AppIcon = ({ className }: { className?: string }) => {
+	const branding = useBranding();
+	const brandAsset = branding.hasFavicon ? 'favicon' : branding.hasLogo ? 'logo' : null;
+
+	if (branding.enabled && brandAsset) {
+		return (
+			<img
+				src={brandingAssetUrl(brandAsset, branding.updatedAt)}
+				alt={branding.appName ?? ''}
+				className={cn('shrink-0 object-contain', className)}
+			/>
+		);
+	}
+
+	const brandColor = branding.enabled ? branding.brandColor : null;
+	return (
+		<NaoLogo
+			className={cn('shrink-0', brandColor && '[&_stop]:[stop-color:var(--brand-logo)]', className)}
+			style={brandColor ? ({ '--brand-logo': brandColor } as CSSProperties) : undefined}
 		/>
 	);
 };

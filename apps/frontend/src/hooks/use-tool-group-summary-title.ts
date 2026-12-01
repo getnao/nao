@@ -2,9 +2,10 @@ import { useMemo } from 'react';
 import { TOOL_LABELS, pluralize } from '@nao/shared';
 import type { GroupablePart } from '@/types/ai';
 import { isReasoningPart } from '@/lib/ai';
-import { getPartMcpServer, isMcpPart } from '@/lib/mcp';
+import { getPartMcpServer, isMcpPart, isNaoInternalMcpServer } from '@/lib/mcp';
 import { getLatestToolActivityLabel } from '@/lib/tool-activity';
 import { useThrottledValue } from '@/hooks/use-throttled-value';
+import { useAppName } from '@/hooks/use-branding';
 
 /** Each title stays on screen at least this long, so fast successive tool calls remain readable. */
 export const MIN_TITLE_DISPLAY_MS = 1000;
@@ -21,26 +22,27 @@ export const useToolGroupSummaryTitle = (opts: {
 	settledTitle?: string;
 }): string => {
 	const { parts, isLoading, isExpanded, settledTitle } = opts;
+	const appName = useAppName();
 
 	const title = useMemo(() => {
-		const latestToolLabel = isLoading && !isExpanded ? getLatestToolActivityLabel(parts) : null;
+		const latestToolLabel = isLoading && !isExpanded ? getLatestToolActivityLabel(parts, appName) : null;
 		const doneTitle = isLoading ? undefined : settledTitle;
-		const fullTitle = latestToolLabel ?? doneTitle ?? createAggregateTitle(parts, isLoading);
+		const fullTitle = latestToolLabel ?? doneTitle ?? createAggregateTitle(parts, isLoading, appName);
 		const errorCount = parts.filter((part) => !isReasoningPart(part) && !!part.errorText).length;
 		if (!errorCount) {
 			return fullTitle;
 		}
 		return `${fullTitle} (${errorCount} ${pluralize('error', errorCount)})`;
-	}, [isLoading, isExpanded, parts, settledTitle]);
+	}, [isLoading, isExpanded, parts, settledTitle, appName]);
 
 	return useThrottledValue(title, MIN_TITLE_DISPLAY_MS, isLoading);
 };
 
-const createAggregateTitle = (parts: GroupablePart[], isLoading: boolean): string => {
+const createAggregateTitle = (parts: GroupablePart[], isLoading: boolean, appName: string): string => {
 	const mcpParts = parts.filter(isMcpPart);
 	const nonMcpParts = parts.filter((part) => !isMcpPart(part));
 	const toolCallsSummary = createToolCallsSummary(nonMcpParts);
-	const mcpLabel = createMcpLabel(mcpParts);
+	const mcpLabel = createMcpLabel(mcpParts, appName);
 	const exploreVerb = isLoading ? 'Exploring' : 'Explored';
 
 	if (mcpLabel && toolCallsSummary) {
@@ -55,7 +57,7 @@ const createAggregateTitle = (parts: GroupablePart[], isLoading: boolean): strin
 	return isLoading && parts.every(isReasoningPart) ? 'Thinking' : exploreVerb;
 };
 
-const createMcpLabel = (parts: GroupablePart[]): string | null => {
+const createMcpLabel = (parts: GroupablePart[], appName: string): string | null => {
 	if (parts.length === 0) {
 		return null;
 	}
@@ -68,7 +70,19 @@ const createMcpLabel = (parts: GroupablePart[]): string | null => {
 		}
 	}
 
-	return servers.length === 0 ? 'MCP' : `${servers.join(', ')} MCP`;
+	if (servers.length === 0) {
+		return 'MCP';
+	}
+
+	const labels: string[] = [];
+	if (servers.some(isNaoInternalMcpServer)) {
+		labels.push(`${appName} tools`);
+	}
+	const externalServers = servers.filter((server) => !isNaoInternalMcpServer(server));
+	if (externalServers.length > 0) {
+		labels.push(`${externalServers.join(', ')} MCP`);
+	}
+	return labels.join(', ');
 };
 
 const createToolCallsSummary = (parts: GroupablePart[]): string => {
