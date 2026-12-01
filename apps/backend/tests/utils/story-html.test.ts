@@ -72,6 +72,31 @@ describe('generateStoryHtml number locale', () => {
 	});
 });
 
+describe('generateStoryHtml map legend number locale', () => {
+	const BUBBLE_MAP =
+		'<map query_id="q1" map_type="scatter_bubble" latitude_key="lat" longitude_key="lng" size_key="size" />';
+	const QUERY_DATA = {
+		q1: {
+			data: [
+				{ lat: 48.85, lng: 2.35, size: 2_500_000 },
+				{ lat: 45.76, lng: 4.84, size: 500_000 },
+			],
+			columns: ['lat', 'lng', 'size'],
+		},
+	};
+
+	it.each([
+		{ numberLocale: undefined, expected: '2.5M' },
+		{ numberLocale: 'fr-FR', expected: '2,5M' },
+	])('labels the bubble legend with $expected for $numberLocale', async ({ numberLocale, expected }) => {
+		const html = await generateStoryHtml({ title: 'Story', code: BUBBLE_MAP }, QUERY_DATA, undefined, undefined, {
+			numberLocale,
+		});
+
+		expect(html).toContain(`>${expected}</span>`);
+	});
+});
+
 const THEME: StoryThemePair = {
 	light: {
 		...DEFAULT_STORY_THEME,

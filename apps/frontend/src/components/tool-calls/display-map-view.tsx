@@ -44,6 +44,7 @@ import type {
 
 import { Skeleton } from '@/components/ui/skeleton';
 import { useMapSlot } from '@/hooks/use-map-slot';
+import { useNumberLocale } from '@/hooks/use-number-locale';
 import { getMapStyle, isMapStyleDark, MAP_STYLE_LIGHT, resolveStyleUrl, useMapStyle } from '@/hooks/use-map-style';
 import { getActiveProjectId } from '@/lib/active-project';
 import { resolveCssVariableColor } from '@/lib/css-color';
@@ -85,7 +86,9 @@ export default memo(function MapView({
 }: MapViewProps) {
 	const containerRef = useRef<HTMLDivElement>(null);
 	const mapRef = useRef<maplibregl.Map | null>(null);
+	const numberLocale = useNumberLocale();
 	const configRef = useRef(config);
+	const numberLocaleRef = useRef(numberLocale);
 	const pointsRef = useRef(points);
 	const colorRef = useRef(DEFAULT_MARKER_COLOR);
 	const themeRef = useRef<MapSurfaceTheme | undefined>(undefined);
@@ -175,6 +178,7 @@ export default memo(function MapView({
 	const choroplethScaleRef = useRef(choroplethScale);
 	const sizeDomainRef = useRef(sizeDomain);
 	configRef.current = config;
+	numberLocaleRef.current = numberLocale;
 	pointsRef.current = points;
 	regionsRef.current = regions;
 	choroplethScaleRef.current = choroplethScale;
@@ -192,7 +196,14 @@ export default memo(function MapView({
 				const domains = { choropleth: choroplethScaleRef.current, size: sizeDomainRef.current };
 				if (styleUrlRef.current === MAP_STYLE_LIGHT) {
 					map.redraw();
-					return composeLegendUrl(map.getCanvas(), currentConfig, domains, colorRef.current, type);
+					return composeLegendUrl(
+						map.getCanvas(),
+						currentConfig,
+						domains,
+						colorRef.current,
+						type,
+						numberLocaleRef.current,
+					);
 				}
 				return captureLightSnapshot({
 					live: map,
@@ -201,6 +212,7 @@ export default memo(function MapView({
 					points: pointsRef.current,
 					regions: regionsRef.current,
 					type,
+					numberLocale: numberLocaleRef.current,
 				});
 			},
 			resize: () => {
@@ -372,7 +384,12 @@ export default memo(function MapView({
 			<div ref={containerRef} className='w-full aspect-3/2 rounded-lg overflow-hidden' />
 			{!isLive && <MapPlaceholder isPaused={isPaused} onReload={resume} />}
 			{isChoropleth && choroplethScale && (
-				<ChoroplethLegend color={color} scale={choroplethScale} theme={surfaceTheme} />
+				<ChoroplethLegend
+					color={color}
+					scale={choroplethScale}
+					theme={surfaceTheme}
+					numberLocale={numberLocale}
+				/>
 			)}
 			{isBubble && sizeDomain && (
 				<BubbleLegend
@@ -380,6 +397,7 @@ export default memo(function MapView({
 					domain={sizeDomain}
 					maxRadius={config.radius ?? BUBBLE_MAX_RADIUS}
 					theme={surfaceTheme}
+					numberLocale={numberLocale}
 				/>
 			)}
 		</div>
@@ -687,18 +705,25 @@ function buildTooltipElement(model: TooltipModel, color: string, theme: MapSurfa
 
 type LegendModel =
 	| { kind: 'choropleth'; color: string; scale: ChoroplethLegendModel }
-	| { kind: 'bubble'; color: string; domain: NumericDomain; maxRadius: number };
+	| { kind: 'bubble'; color: string; domain: NumericDomain; maxRadius: number; numberLocale: string };
 
 function legendModel(
 	config: displayMap.Input,
 	color: string,
 	domains: { choropleth: ChoroplethScale | null; size: NumericDomain | null },
+	numberLocale: string,
 ): LegendModel | null {
 	if (config.map_type === 'choropleth' && domains.choropleth) {
-		return { kind: 'choropleth', color, scale: buildChoroplethLegend(domains.choropleth) };
+		return { kind: 'choropleth', color, scale: buildChoroplethLegend(domains.choropleth, numberLocale) };
 	}
 	if (config.map_type === 'scatter_bubble' && domains.size) {
-		return { kind: 'bubble', color, domain: domains.size, maxRadius: config.radius ?? BUBBLE_MAX_RADIUS };
+		return {
+			kind: 'bubble',
+			color,
+			domain: domains.size,
+			maxRadius: config.radius ?? BUBBLE_MAX_RADIUS,
+			numberLocale,
+		};
 	}
 	return null;
 }
@@ -716,8 +741,9 @@ function composeLegendUrl(
 	domains: { choropleth: ChoroplethScale | null; size: NumericDomain | null },
 	color: string,
 	type: string,
+	numberLocale: string,
 ): string {
-	const legend = legendModel(config, color, domains);
+	const legend = legendModel(config, color, domains, numberLocale);
 	const composed = legend ? drawLegendOnCanvas(canvas, legend) : null;
 	return (composed ?? canvas).toDataURL(type);
 }
@@ -729,6 +755,7 @@ interface LightSnapshotOptions {
 	points: MapPoint[];
 	regions: FeatureCollection;
 	type: string;
+	numberLocale: string;
 }
 
 const LIGHT_SNAPSHOT_TIMEOUT = 8000;
@@ -741,6 +768,7 @@ function captureLightSnapshot({
 	points,
 	regions,
 	type,
+	numberLocale,
 }: LightSnapshotOptions): Promise<string | null> {
 	return new Promise((resolve) => {
 		const liveCanvas = live.getCanvas();
@@ -801,7 +829,7 @@ function captureLightSnapshot({
 			}
 			map.once('idle', () => {
 				window.clearTimeout(timeout);
-				finish(composeLegendUrl(map.getCanvas(), config, domains, colors.fill, type));
+				finish(composeLegendUrl(map.getCanvas(), config, domains, colors.fill, type, numberLocale));
 			});
 		});
 	});
@@ -953,7 +981,7 @@ function drawBubbleLegend(
 	const slotHeight = legend.maxRadius * 2;
 	const items = values.map((value) => {
 		const radius = scaleBubbleRadius(value, legend.domain, legend.maxRadius);
-		const text = formatCompactNumber(value);
+		const text = formatCompactNumber(value, legend.numberLocale);
 		return { radius, text, width: Math.max(radius * 2, context.measureText(text).width) };
 	});
 	const contentWidth = items.reduce((sum, item) => sum + item.width, 0) + gap * (items.length - 1);
@@ -980,8 +1008,18 @@ function drawBubbleLegend(
 	}
 }
 
-function ChoroplethLegend({ color, scale, theme }: { color: string; scale: ChoroplethScale; theme: MapSurfaceTheme }) {
-	const legend = buildChoroplethLegend(scale);
+function ChoroplethLegend({
+	color,
+	scale,
+	theme,
+	numberLocale,
+}: {
+	color: string;
+	scale: ChoroplethScale;
+	theme: MapSurfaceTheme;
+	numberLocale: string;
+}) {
+	const legend = buildChoroplethLegend(scale, numberLocale);
 	return (
 		<div
 			className='absolute bottom-2 left-2 rounded-md border border-[1px] px-2 py-1.5 text-[10px] shadow-sm backdrop-blur'
@@ -1064,11 +1102,13 @@ function BubbleLegend({
 	domain,
 	maxRadius,
 	theme,
+	numberLocale,
 }: {
 	color: string;
 	domain: NumericDomain;
 	maxRadius: number;
 	theme: MapSurfaceTheme;
+	numberLocale: string;
 }) {
 	const size = maxRadius * 2;
 	const values = bubbleLegendValues(domain);
@@ -1092,7 +1132,7 @@ function BubbleLegend({
 							/>
 						</div>
 						<span className='font-mono tabular-nums' style={{ color: theme.mutedForeground }}>
-							{formatCompactNumber(value)}
+							{formatCompactNumber(value, numberLocale)}
 						</span>
 					</div>
 				);

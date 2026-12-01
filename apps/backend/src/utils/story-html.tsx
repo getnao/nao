@@ -452,7 +452,13 @@ function computeMapFit(
 ): Fit | null {
 	const config = resolveMapConfig(rows, mapBlockToInput(map));
 	if (config.map_type === 'choropleth') {
-		const payload = buildChoroplethPayload(config, rows, { ...DEFAULT_DATE_FORMAT_SETTINGS }, inlinedBoundaries);
+		const payload = buildChoroplethPayload(
+			config,
+			rows,
+			{ ...DEFAULT_DATE_FORMAT_SETTINGS },
+			DEFAULT_CHART_NUMBER_LOCALE,
+			inlinedBoundaries,
+		);
 		const geometries = resolveChoroplethGeometries(payload).map((region) => region.geometry);
 		if (geometries.length === 0) {
 			return null;
@@ -1255,7 +1261,8 @@ function ChoroplethMapBlock({
 
 	const inlinedBoundaries = useContext(InlinedBoundariesContext);
 	const staticMaps = useContext(StaticMapsContext);
-	const payload = buildChoroplethPayload(config, rows, dateFormat, inlinedBoundaries);
+	const numberLocale = useContext(NumberLocaleContext);
+	const payload = buildChoroplethPayload(config, rows, dateFormat, numberLocale, inlinedBoundaries);
 	if (payload.regions.length === 0) {
 		return <Placeholder label={map.title || 'Map'} message='No regions to shade' />;
 	}
@@ -1429,6 +1436,7 @@ function buildChoroplethPayload(
 	config: displayMap.Input,
 	rows: Record<string, unknown>[],
 	dateFormat: DateFormatSettings,
+	numberLocale: string,
 	inlinedBoundaries?: InlinedBoundaries,
 ): ChoroplethPayload {
 	const entries = buildChoroplethEntries(rows, config);
@@ -1489,7 +1497,7 @@ function buildChoroplethPayload(
 	return {
 		type: 'choropleth',
 		color,
-		legend: scale && buildChoroplethLegend(scale),
+		legend: scale && buildChoroplethLegend(scale, numberLocale),
 		fillOpacity: choroplethOpacityExpression(scale),
 		boundaryUrl,
 		joinProps,
@@ -1577,6 +1585,7 @@ function BubbleLegendOverlay({
 	domain: NumericDomain;
 	maxRadius: number;
 }) {
+	const numberLocale = useContext(NumberLocaleContext);
 	const size = maxRadius * 2;
 	const values = bubbleLegendValues(domain);
 	return (
@@ -1595,7 +1604,7 @@ function BubbleLegendOverlay({
 								}}
 							/>
 						</div>
-						<span style={{ color: '#6b7280' }}>{formatCompactNumber(value)}</span>
+						<span style={{ color: '#6b7280' }}>{formatCompactNumber(value, numberLocale)}</span>
 					</div>
 				);
 			})}

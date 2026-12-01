@@ -12,6 +12,7 @@ import {
 	type ChoroplethLegendTick,
 	choroplethOpacity,
 	type CustomBoundarySet,
+	DEFAULT_CHART_NUMBER_LOCALE,
 	DEFAULT_MARKER_COLOR,
 	DEFAULT_MARKER_RADIUS,
 	formatCompactNumber,
@@ -49,6 +50,7 @@ export interface RenderMapInput {
 	config: displayMap.Input;
 	rows: Record<string, unknown>[];
 	customBoundaries?: CustomBoundarySet[];
+	numberLocale?: string;
 }
 
 /** Renders a `display_map` tool call to a PNG for surfaces that cannot run the interactive map (Slack, Teams, Telegram, WhatsApp). Returns null when there is nothing to draw. */
@@ -57,6 +59,7 @@ export async function generateMapImage(input: RenderMapInput): Promise<Buffer | 
 		config: input.config,
 		rows: input.rows,
 		customBoundaries: input.customBoundaries,
+		numberLocale: input.numberLocale,
 	});
 	if (browserImage) {
 		return browserImage;
@@ -65,18 +68,24 @@ export async function generateMapImage(input: RenderMapInput): Promise<Buffer | 
 	return svg ? svgToPng(svg, 3) : null;
 }
 
-async function renderMapToSvg({ config, rows, customBoundaries = [] }: RenderMapInput): Promise<string | null> {
+async function renderMapToSvg({
+	config,
+	rows,
+	customBoundaries = [],
+	numberLocale = DEFAULT_CHART_NUMBER_LOCALE,
+}: RenderMapInput): Promise<string | null> {
 	const resolved = resolveMapConfig(rows, config);
 	if (resolved.map_type === 'choropleth') {
-		return renderChoroplethSvg(resolved, rows, customBoundaries);
+		return renderChoroplethSvg(resolved, rows, customBoundaries, numberLocale);
 	}
-	return renderPointsSvg(resolved, rows);
+	return renderPointsSvg(resolved, rows, numberLocale);
 }
 
 async function renderChoroplethSvg(
 	config: displayMap.Input,
 	rows: Record<string, unknown>[],
 	customBoundaries: CustomBoundarySet[],
+	numberLocale: string,
 ): Promise<string | null> {
 	const entries = buildChoroplethEntries(rows, config);
 	const scale = buildChoroplethScale(entries, config.color_scale);
@@ -113,7 +122,7 @@ async function renderChoroplethSvg(
 		basemap,
 		backdrop: svg.backdrop,
 		title: config.title,
-		legend: scale ? <ChoroplethLegend color={color} legend={buildChoroplethLegend(scale)} /> : null,
+		legend: scale ? <ChoroplethLegend color={color} legend={buildChoroplethLegend(scale, numberLocale)} /> : null,
 		children: svg.regions.map((region, index) => (
 			<path
 				key={index}
@@ -128,7 +137,11 @@ async function renderChoroplethSvg(
 	});
 }
 
-async function renderPointsSvg(config: displayMap.Input, rows: Record<string, unknown>[]): Promise<string | null> {
+async function renderPointsSvg(
+	config: displayMap.Input,
+	rows: Record<string, unknown>[],
+	numberLocale: string,
+): Promise<string | null> {
 	const points = buildMapPoints(rows, config).slice(0, MAX_MAP_POINTS);
 	if (points.length === 0) {
 		return null;
@@ -167,7 +180,9 @@ async function renderPointsSvg(config: displayMap.Input, rows: Record<string, un
 		backdrop: svg.backdrop,
 		title: config.title,
 		legend:
-			isBubble && sizeDomain ? <BubbleLegend color={color} domain={sizeDomain} maxRadius={maxRadius} /> : null,
+			isBubble && sizeDomain ? (
+				<BubbleLegend color={color} domain={sizeDomain} maxRadius={maxRadius} numberLocale={numberLocale} />
+			) : null,
 		children: svg.circles.map((circle, index) => (
 			<circle
 				key={index}
@@ -364,7 +379,17 @@ function ChoroplethClassesLegend({ color, classes }: { color: string; classes: C
 	);
 }
 
-function BubbleLegend({ color, domain, maxRadius }: { color: string; domain: NumericDomain; maxRadius: number }) {
+function BubbleLegend({
+	color,
+	domain,
+	maxRadius,
+	numberLocale,
+}: {
+	color: string;
+	domain: NumericDomain;
+	maxRadius: number;
+	numberLocale: string;
+}) {
 	const values = bubbleLegendValues(domain);
 	const gap = 16;
 	const padding = 8;
@@ -392,7 +417,7 @@ function BubbleLegend({ color, domain, maxRadius }: { color: string; domain: Num
 					<g key={index}>
 						<circle cx={centerX} cy={baseline - radius} r={radius} fill={withOpacity(color, 0.9)} />
 						<text x={centerX} y={baseline + 14} fontSize={10} fill='#6b7280' textAnchor='middle'>
-							{formatCompactNumber(value)}
+							{formatCompactNumber(value, numberLocale)}
 						</text>
 					</g>
 				);

@@ -526,8 +526,16 @@ export async function renderMapImage(
 		return null;
 	}
 	try {
-		const customBoundaries = await projectQueries.getCustomBoundaries(projectId);
-		return await generateMapImage({ config: part.input, rows: sqlOutput.rows, customBoundaries });
+		const [customBoundaries, displaySettings] = await Promise.all([
+			projectQueries.getCustomBoundaries(projectId),
+			projectQueries.getDisplaySettings(projectId),
+		]);
+		return await generateMapImage({
+			config: part.input,
+			rows: sqlOutput.rows,
+			customBoundaries,
+			numberLocale: displaySettings.numberFormat?.locale,
+		});
 	} catch (error) {
 		logger.error(`Map image generation failed: ${String(error)}`, {
 			source: 'system',

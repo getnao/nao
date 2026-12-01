@@ -441,7 +441,7 @@ async function buildGeneratedArtifactAttachments(
 	const dateFormat = displaySettings.dateFormat ?? null;
 	const numberLocale = displaySettings.numberFormat?.locale;
 	const chartAttachments = await buildChartImageAttachments(context, dateFormat, numberLocale);
-	const mapAttachments = await buildMapImageAttachments(projectId, context);
+	const mapAttachments = await buildMapImageAttachments(projectId, context, numberLocale);
 	const storyAttachments = await buildStoryPdfAttachments(projectId, context, dateFormat, numberLocale);
 	return [...chartAttachments, ...mapAttachments, ...storyAttachments];
 }
@@ -449,6 +449,7 @@ async function buildGeneratedArtifactAttachments(
 async function buildMapImageAttachments(
 	projectId: string,
 	context: ToolContext,
+	numberLocale?: string,
 ): Promise<GeneratedArtifactAttachment[]> {
 	const maps = uniqueMaps(context.generatedArtifacts.maps);
 	if (maps.length === 0) {
@@ -462,7 +463,7 @@ async function buildMapImageAttachments(
 		if (!queryResult) {
 			continue;
 		}
-		const png = await generateMapImage({ config: map, rows: queryResult.data, customBoundaries });
+		const png = await generateMapImage({ config: map, rows: queryResult.data, customBoundaries, numberLocale });
 		if (!png) {
 			continue;
 		}
