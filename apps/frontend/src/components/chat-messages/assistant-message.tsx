@@ -63,7 +63,7 @@ export const AssistantMessage = memo(
 		const showActions = message.id !== storyIntroMessageId;
 		const hasFeedback = message.feedback != null;
 		const { startedAt, durationMs } = useAnswerTiming(answerStartedAt, getOriginalTimestamp(message), isSettled);
-		const hasWorkFold = useMemo(() => messageParts.some(isWorkFoldPart), [messageParts]);
+		const hasLogoRow = useMemo(() => hasRowLedByLogo(messageParts), [messageParts]);
 
 		if (!message.parts.length && isSettled) {
 			return null;
@@ -82,7 +82,7 @@ export const AssistantMessage = memo(
 						<div className='text-muted-foreground italic text-sm'>No response</div>
 					)}
 
-					{isCompacting ? <AssistantCompaction /> : !isSettled && !hasWorkFold && <TextShimmer showLogo />}
+					{isCompacting ? <AssistantCompaction /> : !isSettled && !hasLogoRow && <TextShimmer showLogo />}
 
 					{chatId && showActions && !(isLastMessage && isRunning) && (
 						<AssistantMessageActions
@@ -105,21 +105,37 @@ export const MessageParts = memo(
 	({ parts }: { parts: GroupedMessagePart[] }) => {
 		const { isSettled } = useAssistantMessage();
 		const keys = getGroupedPartKeys(parts);
+		const hasSingleWorkFold = parts.filter(isWorkFoldPart).length === 1;
 		return parts.map((part, i) => {
-			return <MessagePart key={keys[i]} part={part} isPartSettled={isSettled || !isPartActive(part, parts)} />;
+			return (
+				<MessagePart
+					key={keys[i]}
+					part={part}
+					isPartSettled={isSettled || !isPartActive(part, parts)}
+					isSingleWorkFold={hasSingleWorkFold}
+				/>
+			);
 		});
 	},
 	(previous, next) => areGroupedMessagePartArraysEqual(previous.parts, next.parts),
 );
 
 export const MessagePart = memo(
-	({ part, isPartSettled }: { part: GroupedMessagePart; isPartSettled: boolean }) => {
+	({
+		part,
+		isPartSettled,
+		isSingleWorkFold = true,
+	}: {
+		part: GroupedMessagePart;
+		isPartSettled: boolean;
+		isSingleWorkFold?: boolean;
+	}) => {
 		if (isToolGroupPart(part)) {
-			return <ToolCallsGroup parts={part.parts} isSettled={isPartSettled} />;
+			return <WorkingToolCallsGroup parts={part.parts} isSettled={isPartSettled} />;
 		}
 
 		if (isWorkFoldPart(part)) {
-			return <WorkFold parts={part.parts} isSettled={isPartSettled} />;
+			return <WorkFold parts={part.parts} isSettled={isPartSettled} showsDuration={isSingleWorkFold} />;
 		}
 
 		if (isQueryGroupPart(part)) {
@@ -154,7 +170,9 @@ export const MessagePart = memo(
 		}
 	},
 	(previous, next) =>
-		previous.isPartSettled === next.isPartSettled && areGroupedMessagePartsEqual(previous.part, next.part),
+		previous.isPartSettled === next.isPartSettled &&
+		previous.isSingleWorkFold === next.isSingleWorkFold &&
+		areGroupedMessagePartsEqual(previous.part, next.part),
 );
 
 /** A fold holds the running work even when a visual it moved ahead of is the last part on screen. */
@@ -162,12 +180,22 @@ function isPartActive(part: GroupedMessagePart, parts: GroupedMessagePart[]): bo
 	return isWorkFoldPart(part) ? part.endsWithWork : isLast(part, parts);
 }
 
-/** The work of a turn as one row: "Working for 6s · Running query on orders" while it runs, then "Worked for 9s". */
-function WorkFold({ parts, isSettled }: { parts: GroupablePart[]; isSettled: boolean }) {
-	const { startedAt, durationMs } = useAssistantMessage();
+/**
+ * The work of a turn as one row: "Working for 6s · Running query on orders" while it runs, then "Worked for 9s".
+ * The answer is timed as a whole, so after a steer splits the work into several rows, none of them shows a time.
+ */
+function WorkFold({
+	parts,
+	isSettled,
+	showsDuration,
+}: {
+	parts: GroupablePart[];
+	isSettled: boolean;
+	showsDuration: boolean;
+}) {
 	const [toolCallDensity] = useToolCallDensity();
-	const workDurationMs = useWorkDurationMs(startedAt, !isSettled, durationMs);
-	const elapsed = workDurationMs === undefined ? '' : ` for ${formatDuration(workDurationMs)}`;
+	const workElapsed = useWorkElapsed(isSettled);
+	const elapsed = showsDuration ? workElapsed : '';
 	return (
 		<ToolCallsGroup
 			parts={parts}
@@ -177,6 +205,25 @@ function WorkFold({ parts, isSettled }: { parts: GroupablePart[]; isSettled: boo
 			isExpandable={toolCallDensity !== 'hidden'}
 		/>
 	);
+}
+
+/** A compact or detailed group of tool calls, led by the logo and "Working for 6s" while it is the step running. */
+function WorkingToolCallsGroup({ parts, isSettled }: { parts: GroupablePart[]; isSettled: boolean }) {
+	const elapsed = useWorkElapsed(isSettled);
+	return <ToolCallsGroup parts={parts} isSettled={isSettled} workingLabel={`Working${elapsed}`} />;
+}
+
+function useWorkElapsed(isSettled: boolean): string {
+	const { startedAt, durationMs } = useAssistantMessage();
+	const workDurationMs = useWorkDurationMs(startedAt, !isSettled, durationMs);
+	return workDurationMs === undefined ? '' : ` for ${formatDuration(workDurationMs)}`;
+}
+
+/** A row led by the logo while it works already shows the answer is in progress, so the loader under the message would repeat it. */
+function hasRowLedByLogo(parts: GroupedMessagePart[]): boolean {
+	const lastPart = parts.at(-1);
+	const hasWorkingFold = parts.some((part) => isWorkFoldPart(part) && part.endsWithWork);
+	return hasWorkingFold || (lastPart !== undefined && isToolGroupPart(lastPart));
 }
 
 function SteeredMessage({ text }: { text: string }) {
