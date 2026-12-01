@@ -3,11 +3,12 @@ import { ToolCallWrapper } from './tool-call-wrapper';
 import { McpTitle } from './mcp-title';
 import type { ToolCallComponentProps } from '.';
 import type { McpTarget } from '@/lib/mcp';
-import { getMcpTarget } from '@/lib/mcp';
+import { getMcpServerLabel, getMcpTarget } from '@/lib/mcp';
 import { getFileName, getReadContextLabel } from '@/lib/file-path';
 import { useToolCallContext } from '@/contexts/tool-call';
 import { markdownPlugins } from '@/lib/markdown';
 import { markdownLinkSafety } from '@/components/external-link-dialog';
+import { useAppName } from '@/hooks/use-branding';
 
 export const ReadToolCall = ({ toolPart: { output, input } }: ToolCallComponentProps<'read'>) => {
 	const { isSettled } = useToolCallContext();
@@ -99,18 +100,21 @@ const AnnotationsSection = ({ annotations }: { annotations: { path: string; cont
 	</div>
 );
 
-const McpReadTitle = ({ target, isSettled }: { target: McpTarget; isSettled: boolean }) => (
-	<McpTitle server={target.server}>
-		{isSettled ? 'Loaded' : 'Loading...'}{' '}
-		{target.tool ? (
-			<>
-				<em>{target.tool}</em> from {target.server}
-			</>
-		) : (
-			(target.server ?? 'MCP servers')
-		)}
-	</McpTitle>
-);
+const McpReadTitle = ({ target, isSettled }: { target: McpTarget; isSettled: boolean }) => {
+	const serverLabel = getMcpServerLabel(target.server, useAppName());
+	return (
+		<McpTitle server={target.server}>
+			{isSettled ? 'Loaded' : 'Loading...'}{' '}
+			{target.tool ? (
+				<>
+					<em>{target.tool}</em> from {serverLabel}
+				</>
+			) : (
+				serverLabel
+			)}
+		</McpTitle>
+	);
+};
 
 const MARKDOWN_EXTENSIONS = new Set(['md', 'mdx', 'markdown']);
 

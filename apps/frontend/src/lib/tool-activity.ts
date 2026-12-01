@@ -2,14 +2,14 @@ import type { UIToolPart } from '@nao/backend/chat';
 import type { GroupablePart } from '@/types/ai';
 import { getToolName, isReasoningPart, isToolSettled } from '@/lib/ai';
 import { getFileName, getReadContextLabel } from '@/lib/file-path';
-import { getMcpTarget } from '@/lib/mcp';
+import { getMcpServerLabel, getMcpTarget, getMcpToolsLabel } from '@/lib/mcp';
 
 type ToolInput = Record<string, unknown>;
 
 /** Describes the latest tool call for a collapsed group title without flashing back to the summary. */
-export const getLatestToolActivityLabel = (parts: GroupablePart[]): string | null => {
+export const getLatestToolActivityLabel = (parts: GroupablePart[], appName: string): string | null => {
 	const latestPart = findLatestToolPart(parts);
-	return latestPart ? describeToolActivity(latestPart) : null;
+	return latestPart ? describeToolActivity(latestPart, appName) : null;
 };
 
 /** Parallel calls can settle out of order, so the newest call still running wins over the newest call overall. */
@@ -26,14 +26,14 @@ const isRunning = (part: UIToolPart): boolean => {
 	return !isToolSettled(part);
 };
 
-const describeToolActivity = (part: UIToolPart): string | null => {
+const describeToolActivity = (part: UIToolPart, appName: string): string | null => {
 	const input = (part.input ?? {}) as ToolInput;
 
 	const toolName = getToolName(part);
 
 	switch (toolName) {
 		case 'read':
-			return describeRead(input);
+			return describeRead(input, appName);
 		case 'write':
 			return withAsset('Saving', getFileName(asString(input.file_path)));
 		case 'str_replace':
@@ -42,26 +42,26 @@ const describeToolActivity = (part: UIToolPart): string | null => {
 		case 'grep':
 			return withAsset('Searching', asString(input.pattern));
 		case 'list':
-			return describeList(input);
+			return describeList(input, appName);
 		case 'execute_sql':
 		case 'execute_semantic_query':
 			return withAsset('Running', asString(input.name)) ?? 'Running query';
 		case 'mcp_call':
-			return describeMcpCall(input);
+			return describeMcpCall(input, appName);
 		case 'mcp_connect':
-			return withAsset('Connecting to', asString(input.server));
+			return describeMcpConnect(input, appName);
 		default:
 			return `Running ${humanizeToolName(toolName)}`;
 	}
 };
 
-const describeRead = (input: ToolInput): string | null => {
+const describeRead = (input: ToolInput, appName: string): string | null => {
 	const filePath = asString(input.file_path);
 	const mcpTarget = getMcpTarget(filePath);
 	if (mcpTarget) {
 		return mcpTarget.tool && mcpTarget.server
-			? `Loading ${mcpTarget.tool} from ${mcpTarget.server}`
-			: `Loading ${mcpTarget.server ?? 'MCP servers'}`;
+			? `Loading ${mcpTarget.tool} from ${getMcpServerLabel(mcpTarget.server, appName)}`
+			: `Loading ${getMcpServerLabel(mcpTarget.server, appName)}`;
 	}
 
 	const fileName = getFileName(filePath);
@@ -72,22 +72,27 @@ const describeRead = (input: ToolInput): string | null => {
 	return contextLabel ? `Exploring ${fileName} from ${contextLabel}` : `Exploring ${fileName}`;
 };
 
-const describeList = (input: ToolInput): string | null => {
+const describeList = (input: ToolInput, appName: string): string | null => {
 	const path = asString(input.path);
 	const mcpTarget = getMcpTarget(path);
 	if (!mcpTarget) {
 		return withAsset('Exploring', path);
 	}
-	return mcpTarget.server ? `Listing ${mcpTarget.server} MCP tools` : 'Listing MCP servers';
+	return mcpTarget.server ? `Listing ${getMcpToolsLabel(mcpTarget.server, appName)}` : 'Listing MCP servers';
 };
 
-const describeMcpCall = (input: ToolInput): string | null => {
+const describeMcpCall = (input: ToolInput, appName: string): string | null => {
 	const server = asString(input.server);
 	const tool = asString(input.tool);
 	if (!server || !tool) {
 		return null;
 	}
-	return `Using ${tool} from ${server}`;
+	return `Using ${tool} from ${getMcpServerLabel(server, appName)}`;
+};
+
+const describeMcpConnect = (input: ToolInput, appName: string): string | null => {
+	const server = asString(input.server);
+	return server ? `Connecting to ${getMcpServerLabel(server, appName)}` : null;
 };
 
 const humanizeToolName = (toolName: string): string => {
