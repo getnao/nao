@@ -57,6 +57,11 @@ export async function getOrganizationBilling(orgId: string): Promise<DBOrganizat
 	return billing ?? null;
 }
 
+/** `db:push` creates the policy table without the row its migration seeds; this adds it with the same defaults. */
+export async function ensureCloudBillingPolicy(): Promise<void> {
+	await db.insert(s.cloudBillingPolicy).values({ id: CLOUD_BILLING_POLICY_ID }).onConflictDoNothing().execute();
+}
+
 export async function getCloudBillingPolicy(): Promise<CloudBillingPolicy> {
 	const [policy] = await db
 		.select(cloudBillingPolicyColumns())
