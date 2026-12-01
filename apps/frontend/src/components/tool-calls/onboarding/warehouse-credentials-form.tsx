@@ -185,8 +185,8 @@ export function WarehouseCredentialsForm({
 						<TextField
 							form={form}
 							name='database'
-							label={provider === 'athena' ? 'Athena Database / Glue Schema' : 'Database Name'}
-							placeholder='Enter your database name'
+							label={settings.databaseLabel ?? 'Database Name'}
+							placeholder={settings.databasePlaceholder ?? 'Enter your database name'}
 							required={provider !== 'athena' && provider !== 'motherduck' && provider !== 'starrocks'}
 						/>
 					)}

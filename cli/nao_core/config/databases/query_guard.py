@@ -33,6 +33,7 @@ SQLGLOT_DIALECTS = {
     "mssql": "tsql",
     "motherduck": "duckdb",
     "mysql": "mysql",
+    "oracle": "oracle",
     "postgres": "postgres",
     "redshift": "redshift",
     "starrocks": "mysql",
@@ -178,7 +179,7 @@ def resolve_table(
         return schema, table
 
     matches: list[tuple[str, str]] = []
-    for schema in schemas:
+    for schema in _unqualified_lookup_schemas(db_config, schemas):
         table = _find_table(
             conn,
             schema,
@@ -197,6 +198,12 @@ def resolve_table(
         raise blocked(f"unqualified table {requested_table.name} was not found in the live schema")
     matched_names = ", ".join(f"{schema}.{table}" for schema, table in matches)
     raise blocked(f"unqualified table {requested_table.name} is ambiguous across: {matched_names}")
+
+
+def _unqualified_lookup_schemas(db_config: DatabaseConfigLike, schemas: list[str]) -> list[str]:
+    get_default_schema = getattr(db_config, "get_default_schema", None)
+    default_schema = get_default_schema() if callable(get_default_schema) else None
+    return schemas if default_schema is None else [default_schema]
 
 
 def match_identifier(requested: str, available: list[str]) -> str | None:
