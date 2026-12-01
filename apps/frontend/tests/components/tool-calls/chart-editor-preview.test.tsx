@@ -11,6 +11,10 @@ vi.mock('@/hooks/use-date-format', () => ({
 	useDateFormat: () => ({ preset: 'european' }),
 }));
 
+vi.mock('@/hooks/use-number-locale', () => ({
+	useNumberLocale: () => 'en-US',
+}));
+
 vi.mock('@/hooks/use-resize-observer', () => ({
 	useResizeObserver: () => undefined,
 }));

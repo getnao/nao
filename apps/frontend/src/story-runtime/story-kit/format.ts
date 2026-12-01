@@ -1,4 +1,4 @@
-import { CHART_NUMBER_LOCALE, formatChartValue, toFiniteNumber } from '@nao/shared/chart-values';
+import { DEFAULT_CHART_NUMBER_LOCALE, formatChartValue, toFiniteNumber } from '@nao/shared/chart-values';
 import type { displayChart } from '@nao/shared/tools';
 
 export type ValueFormat = 'number' | 'compact' | 'percent' | 'currency';
@@ -39,7 +39,9 @@ export function toChartValueFormat({ format, currency = 'USD', decimals }: Forma
 
 function currencySymbol(currency: string): string {
 	try {
-		const parts = new Intl.NumberFormat(CHART_NUMBER_LOCALE, { style: 'currency', currency }).formatToParts(0);
+		const parts = new Intl.NumberFormat(DEFAULT_CHART_NUMBER_LOCALE, { style: 'currency', currency }).formatToParts(
+			0,
+		);
 		return parts.find((part) => part.type === 'currency')?.value ?? `${currency} `;
 	} catch {
 		return `${currency} `;

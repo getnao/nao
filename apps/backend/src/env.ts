@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
 
+import { isSupportedNumberLocale } from '@nao/shared/date';
 import { isLlmProvider, LLM_PROVIDERS, NAMED_PROVIDER_KIND } from '@nao/shared/types';
 import dotenv from 'dotenv';
 import { z } from 'zod/v4';
@@ -318,6 +319,13 @@ const baseRawEnvSchema = z.object({
 	APP_BUILD_DATE: z.string().default(''),
 
 	NAO_DEFAULT_PROJECT_PATH: z.string().optional(),
+	/** BCP 47 locale (e.g. `fr-FR`) used to format chart numbers for projects that have not chosen one. Defaults to `en-US`. */
+	NAO_DEFAULT_NUMBER_LOCALE: optionalNonEmptyString.refine(
+		(value) => value === undefined || isSupportedNumberLocale(value),
+		{
+			message: 'must be a valid BCP 47 locale such as en-US or fr-FR',
+		},
+	),
 	/**
 	 * Comma-separated project paths a self-hosted instance starts with, shown in the project selector.
 	 * Loading more than one project requires the Enterprise `multi-project` feature.

@@ -21,10 +21,26 @@ describe('ChartTooltipContent', () => {
 	});
 });
 
-function renderTooltip(config: ChartConfig, payload: TooltipPayload): string {
+describe('ChartTooltipContent number locale', () => {
+	it.each([
+		{ numberLocale: undefined, expected: '1,234,567.89' },
+		{ numberLocale: 'fr-FR', expected: '1 234 567,89' },
+		{ numberLocale: 'de-DE', expected: '1.234.567,89' },
+	])('formats values for $numberLocale', ({ numberLocale, expected }) => {
+		const markup = renderTooltip(
+			{ revenue: { valueFormat: { d3_format: ',.2f' } } },
+			[{ dataKey: 'revenue', name: 'revenue', value: 1234567.89, payload: { name: 'A', revenue: 1234567.89 } }],
+			numberLocale,
+		);
+
+		expect(markup.replace(/\s/g, ' ')).toContain(expected);
+	});
+});
+
+function renderTooltip(config: ChartConfig, payload: TooltipPayload, numberLocale?: string): string {
 	return renderToStaticMarkup(
 		<ChartConfigProvider config={config}>
-			<ChartTooltipContent active payload={payload} label='A' />
+			<ChartTooltipContent active payload={payload} label='A' numberLocale={numberLocale} />
 		</ChartConfigProvider>,
 	);
 }

@@ -23,23 +23,34 @@ import {
 } from 'lucide-react';
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Customized } from 'recharts';
+
 import { useOptionalAgentContext } from '../../contexts/agent.provider';
 import { Button } from '../ui/button';
 import { ChartContainer, ChartLegend, ChartLegendContent, ChartTooltip, ChartTooltipContent } from '../ui/chart';
-import { DisplayChartEditDialog } from './display-chart-edit-dialog';
-import { DisplayChartTable } from './display-chart-table';
-import { ChartRangeSelector } from './display-chart-range-selector';
 import { CustomChart } from './custom-chart';
+import { DisplayChartEditDialog } from './display-chart-edit-dialog';
+import { ChartRangeSelector } from './display-chart-range-selector';
+import { DisplayChartTable } from './display-chart-table';
 import { SqlQueryDisplay } from './sql-query-display';
 import { SqlResultDisplay } from './sql-result-display';
-import { VisualizationSkeleton } from './visualization-skeleton';
 import { ToolCallWrapper } from './tool-call-wrapper';
-import type { ChartConfig } from '@nao/shared/chart-tooltip';
-import type { ChartType } from '@nao/shared/chart-types';
-import type { ToolCallComponentProps } from '.';
-import type { DateRange } from '@/lib/charts.utils';
+import { VisualizationSkeleton } from './visualization-skeleton';
 import type { DataExportFormat } from '@/components/export-data-menu';
-import { trpc } from '@/main';
+import type { DateRange } from '@/lib/charts.utils';
+import type { ToolCallComponentProps } from '.';
+import type { ChartType } from '@nao/shared/chart-types';
+import type { ChartConfig } from '@nao/shared/chart-tooltip';
+import { ExportDataMenu } from '@/components/export-data-menu';
+import { StoryViewer } from '@/components/side-panel/story-viewer';
+import { useSidePanelActions } from '@/contexts/side-panel';
+import { useToolCallContext } from '@/contexts/tool-call';
+import { useAppendCustomStoryBlock } from '@/hooks/use-append-custom-story-block';
+import { useChatId } from '@/hooks/use-chat-id';
+import { useDateFormat } from '@/hooks/use-date-format';
+import { useNumberLocale } from '@/hooks/use-number-locale';
+import { useResizeObserver } from '@/hooks/use-resize-observer';
+import { useSourceQuery } from '@/hooks/use-source-query';
+import { useStoryIds } from '@/hooks/use-story-ids';
 import {
 	DATE_RANGE_OPTIONS,
 	filterByDateRange,
@@ -47,17 +58,8 @@ import {
 	sortByDateKey,
 	toKey,
 } from '@/lib/charts.utils';
-import { useDateFormat } from '@/hooks/use-date-format';
-import { useChatId } from '@/hooks/use-chat-id';
-import { useResizeObserver } from '@/hooks/use-resize-observer';
-import { useStoryIds } from '@/hooks/use-story-ids';
-import { useSidePanelActions } from '@/contexts/side-panel';
-import { useToolCallContext } from '@/contexts/tool-call';
-import { StoryViewer } from '@/components/side-panel/story-viewer';
 import { cn } from '@/lib/utils';
-import { ExportDataMenu } from '@/components/export-data-menu';
-import { useSourceQuery } from '@/hooks/use-source-query';
-import { useAppendCustomStoryBlock } from '@/hooks/use-append-custom-story-block';
+import { trpc } from '@/main';
 import { kitBlockFromConfig } from '@/story-runtime/story-kit/block-config';
 
 const LEGEND_SCROLL_OFFSET = 120;
@@ -539,6 +541,7 @@ export const ChartDisplay = memo(function ChartDisplay({
 	disableTooltip = false,
 }: ChartDisplayProps) {
 	const dateFormat = useDateFormat();
+	const numberLocale = useNumberLocale();
 	const containerRef = useRef<HTMLDivElement>(null);
 	const [width, setWidth] = useState(0);
 	const [plotWidth, setPlotWidth] = useState(0);
@@ -693,6 +696,7 @@ export const ChartDisplay = memo(function ChartDisplay({
 				colorFor,
 				labelFormatter,
 				valueFormatter,
+				numberLocale,
 				compactXAxis,
 				compactXAxisInterval,
 				xAxisTickFontSize,
@@ -725,6 +729,7 @@ export const ChartDisplay = memo(function ChartDisplay({
 								labelFormatter={tooltipLabelFormatter}
 								nameKey={isPie ? pieValueKey : undefined}
 								valueFormatter={valueFormatter}
+								numberLocale={numberLocale}
 							/>
 						}
 					/>,
@@ -771,6 +776,7 @@ export const ChartDisplay = memo(function ChartDisplay({
 			labelFormatter,
 			tooltipLabelFormatter,
 			valueFormatter,
+			numberLocale,
 			showGrid,
 			yAxisMin,
 			yAxisMax,

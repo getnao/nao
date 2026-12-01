@@ -1413,7 +1413,12 @@ export class ProjectSlackBot {
 		}
 		try {
 			const displaySettings = await projectQueries.getDisplaySettings(this.projectId);
-			const chartInput = { config: part.input, data: sqlOutput.rows, dateFormat: displaySettings.dateFormat };
+			const chartInput = {
+				config: part.input,
+				data: sqlOutput.rows,
+				dateFormat: displaySettings.dateFormat,
+				numberLocale: displaySettings.numberFormat?.locale,
+			};
 			if (await this._pushNativeChart(chartInput, part.toolCallId, state, ctx)) {
 				return;
 			}

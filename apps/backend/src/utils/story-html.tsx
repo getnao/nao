@@ -13,6 +13,7 @@ import {
 	choroplethTooltipKeys,
 	computeKpiComparison,
 	type CustomBoundarySet,
+	DEFAULT_CHART_NUMBER_LOCALE,
 	DEFAULT_MARKER_COLOR,
 	DEFAULT_MARKER_RADIUS,
 	formatChartValue,
@@ -121,6 +122,7 @@ type InlinedBoundaries = Map<string, { geojson: unknown; joinProps: string[] | n
 type Basemaps = Map<string, Basemap>;
 
 const DateFormatContext = createContext<DateFormatSettings>({ ...DEFAULT_DATE_FORMAT_SETTINGS });
+const NumberLocaleContext = createContext<string>(DEFAULT_CHART_NUMBER_LOCALE);
 const PaletteContext = createContext<StoryExportPalette>(DEFAULT_EXPORT_PALETTE);
 const InlinedBoundariesContext = createContext<InlinedBoundaries>(new Map());
 const BasemapContext = createContext<Basemaps>(new Map());
@@ -152,9 +154,10 @@ export async function generateStoryHtml(
 	queryData: QueryDataMap | null,
 	dateFormat?: DateFormatSettings | null,
 	customBoundaries?: CustomBoundarySet[],
-	options?: { staticMaps?: boolean; theme?: StoryThemePair | null },
+	options?: { staticMaps?: boolean; theme?: StoryThemePair | null; numberLocale?: string },
 ): Promise<string> {
 	const resolvedDateFormat = dateFormat ?? { ...DEFAULT_DATE_FORMAT_SETTINGS };
+	const numberLocale = options?.numberLocale ?? DEFAULT_CHART_NUMBER_LOCALE;
 	const staticMaps = options?.staticMaps ?? false;
 	const palette = storyExportPalette(options?.theme);
 	const flattened = flattenStoryTabs(story.code);
@@ -167,24 +170,26 @@ export async function generateStoryHtml(
 		: new Map<string, Basemap>();
 	const markup = renderToStaticMarkup(
 		<DateFormatContext.Provider value={resolvedDateFormat}>
-			<PaletteContext.Provider value={palette}>
-				<StaticMapsContext.Provider value={staticMaps}>
-					<InlinedBoundariesContext.Provider value={inlinedBoundaries}>
-						<BasemapContext.Provider value={basemaps}>
-							<StoryDocument
-								title={story.title}
-								loadMapLibre={hasMap && !staticMaps}
-								loadLeaflet={hasMap && staticMaps}
-							>
-								{segments.map((seg, i) => (
-									<StorySegment key={i} segment={seg} queryData={queryData} />
-								))}
-								<StoryFooter />
-							</StoryDocument>
-						</BasemapContext.Provider>
-					</InlinedBoundariesContext.Provider>
-				</StaticMapsContext.Provider>
-			</PaletteContext.Provider>
+			<NumberLocaleContext.Provider value={numberLocale}>
+				<PaletteContext.Provider value={palette}>
+					<StaticMapsContext.Provider value={staticMaps}>
+						<InlinedBoundariesContext.Provider value={inlinedBoundaries}>
+							<BasemapContext.Provider value={basemaps}>
+								<StoryDocument
+									title={story.title}
+									loadMapLibre={hasMap && !staticMaps}
+									loadLeaflet={hasMap && staticMaps}
+								>
+									{segments.map((seg, i) => (
+										<StorySegment key={i} segment={seg} queryData={queryData} />
+									))}
+									<StoryFooter />
+								</StoryDocument>
+							</BasemapContext.Provider>
+						</InlinedBoundariesContext.Provider>
+					</StaticMapsContext.Provider>
+				</PaletteContext.Provider>
+			</NumberLocaleContext.Provider>
 		</DateFormatContext.Provider>,
 	);
 	return `<!DOCTYPE html>\n${markup}`;
@@ -201,9 +206,17 @@ export async function generateStoryEmailHtml(
 	dateFormat?: DateFormatSettings | null,
 	customBoundaries?: CustomBoundarySet[],
 	theme?: StoryThemePair | null,
+	numberLocale?: string,
 ): Promise<StoryEmailHtml> {
 	const segments = splitCodeIntoSegments(flattenStoryTabs(story.code));
-	return generateEmailSegmentsHtml(segments, queryData, dateFormat, customBoundaries, theme);
+	return generateEmailSegmentsHtml(
+		segments,
+		queryData,
+		dateFormat,
+		customBoundaries,
+		theme,
+		numberLocale ?? DEFAULT_CHART_NUMBER_LOCALE,
+	);
 }
 
 /** Draws one parsed chart or map to a PNG, legend included, for exports that cannot carry the HTML around it. */
@@ -212,9 +225,17 @@ export async function renderStoryVisualImage(
 	queryData: QueryDataMap | null,
 	dateFormat?: DateFormatSettings | null,
 	theme?: StoryThemePair | null,
+	numberLocale?: string,
 ): Promise<Buffer | null> {
 	if (segment.type === 'map') {
-		const { images } = await generateEmailSegmentsHtml([segment], queryData, dateFormat, undefined, theme);
+		const { images } = await generateEmailSegmentsHtml(
+			[segment],
+			queryData,
+			dateFormat,
+			undefined,
+			theme,
+			numberLocale ?? DEFAULT_CHART_NUMBER_LOCALE,
+		);
 		return images[0] ? Buffer.from(images[0].content) : null;
 	}
 	const queryRows = queryData?.[segment.chart.queryId]?.data as Record<string, unknown>[] | undefined;
@@ -230,6 +251,7 @@ export async function renderStoryVisualImage(
 		margin: { top: 0, right: 0, bottom: 0, left: 0 },
 		includeLegend: true,
 		dateFormat: dateFormat ?? { ...DEFAULT_DATE_FORMAT_SETTINGS },
+		numberLocale,
 		palette: storyExportPalette(theme),
 	});
 }
@@ -242,7 +264,11 @@ export interface KpiCardValue {
 }
 
 /** The latest value of each KPI series, with its change against the previous period when the chart asks for it. */
-export function kpiCardValues(chart: ParsedChartBlock, queryData: QueryDataMap | null): KpiCardValue[] {
+export function kpiCardValues(
+	chart: ParsedChartBlock,
+	queryData: QueryDataMap | null,
+	numberLocale?: string,
+): KpiCardValue[] {
 	const queryRows = queryData?.[chart.queryId]?.data as Record<string, unknown>[] | undefined;
 	if (!queryRows?.length) {
 		return [];
@@ -262,8 +288,17 @@ export function kpiCardValues(chart: ParsedChartBlock, queryData: QueryDataMap |
 		return {
 			dataKey: s.data_key,
 			label: s.label ?? s.data_key,
-			value: typeof raw === 'number' ? formatChartValue(raw, s.value_format) : String(raw ?? ''),
-			comparison: computeKpiComparison(sortedRows, resolved.xAxisKey, s.data_key, resolved.comparisonMode),
+			value:
+				typeof raw === 'number'
+					? formatChartValue(raw, s.value_format, { locale: numberLocale })
+					: String(raw ?? ''),
+			comparison: computeKpiComparison(
+				sortedRows,
+				resolved.xAxisKey,
+				s.data_key,
+				resolved.comparisonMode,
+				numberLocale,
+			),
 		};
 	});
 }
@@ -271,9 +306,10 @@ export function kpiCardValues(chart: ParsedChartBlock, queryData: QueryDataMap |
 async function generateEmailSegmentsHtml(
 	segments: Segment[],
 	queryData: QueryDataMap | null,
-	dateFormat?: DateFormatSettings | null,
-	customBoundaries?: CustomBoundarySet[],
-	theme?: StoryThemePair | null,
+	dateFormat: DateFormatSettings | null | undefined,
+	customBoundaries: CustomBoundarySet[] | undefined,
+	theme: StoryThemePair | null | undefined,
+	numberLocale: string,
 ): Promise<StoryEmailHtml> {
 	const resolvedDateFormat = dateFormat ?? { ...DEFAULT_DATE_FORMAT_SETTINGS };
 	const palette = storyExportPalette(theme);
@@ -283,22 +319,24 @@ async function generateEmailSegmentsHtml(
 	const sink = createEmailImageSink();
 	const markup = renderToStaticMarkup(
 		<DateFormatContext.Provider value={resolvedDateFormat}>
-			<PaletteContext.Provider value={palette}>
-				<StaticMapsContext.Provider value={true}>
-					<InlinedBoundariesContext.Provider value={inlinedBoundaries}>
-						<BasemapContext.Provider value={basemaps}>
-							<EmailImageSinkContext.Provider value={sink}>
-								<div style={emailContainerStyle(palette)}>
-									{segments.map((seg, i) => (
-										<StorySegment key={i} segment={seg} queryData={queryData} />
-									))}
-									<StoryFooter />
-								</div>
-							</EmailImageSinkContext.Provider>
-						</BasemapContext.Provider>
-					</InlinedBoundariesContext.Provider>
-				</StaticMapsContext.Provider>
-			</PaletteContext.Provider>
+			<NumberLocaleContext.Provider value={numberLocale}>
+				<PaletteContext.Provider value={palette}>
+					<StaticMapsContext.Provider value={true}>
+						<InlinedBoundariesContext.Provider value={inlinedBoundaries}>
+							<BasemapContext.Provider value={basemaps}>
+								<EmailImageSinkContext.Provider value={sink}>
+									<div style={emailContainerStyle(palette)}>
+										{segments.map((seg, i) => (
+											<StorySegment key={i} segment={seg} queryData={queryData} />
+										))}
+										<StoryFooter />
+									</div>
+								</EmailImageSinkContext.Provider>
+							</BasemapContext.Provider>
+						</InlinedBoundariesContext.Provider>
+					</StaticMapsContext.Provider>
+				</PaletteContext.Provider>
+			</NumberLocaleContext.Provider>
 		</DateFormatContext.Provider>,
 	);
 	return { html: markup, images: sink.images };
@@ -442,8 +480,9 @@ function StoryDocument({
 }) {
 	const dateFormat = useContext(DateFormatContext);
 	const palette = useContext(PaletteContext);
+	const numberLocale = useContext(NumberLocaleContext);
 	const pattern = resolveDateFormatPattern(dateFormat);
-	const tooltipScript = renderTooltipScript(pattern, palette.series);
+	const tooltipScript = renderTooltipScript(pattern, palette.series, numberLocale);
 	return (
 		<html lang='en'>
 			<head>
@@ -582,6 +621,7 @@ function GridBlock({
 
 function ChartBlock({ chart: rawChart, queryData }: { chart: ParsedChartBlock; queryData: QueryDataMap | null }) {
 	const dateFormat = useContext(DateFormatContext);
+	const numberLocale = useContext(NumberLocaleContext);
 	const emailSink = useContext(EmailImageSinkContext);
 	const palette = useContext(PaletteContext);
 	const queryRows = queryData?.[rawChart.queryId]?.data as Record<string, unknown>[] | undefined;
@@ -592,7 +632,7 @@ function ChartBlock({ chart: rawChart, queryData }: { chart: ParsedChartBlock; q
 	const { chart, rows } = resolveChartData(rawChart, queryRows);
 
 	if (chart.chartType === 'kpi_card') {
-		return <KpiCards values={kpiCardValues(rawChart, queryData)} />;
+		return <KpiCards values={kpiCardValues(rawChart, queryData, numberLocale)} />;
 	}
 
 	const isPie = chart.chartType === 'pie' || chart.chartType === 'donut';
@@ -625,6 +665,7 @@ function ChartBlock({ chart: rawChart, queryData }: { chart: ParsedChartBlock; q
 			margin: { top: 0, right: 0, bottom: 0, left: 0 },
 			includeLegend: isPie,
 			dateFormat,
+			numberLocale,
 			palette,
 		});
 		const chartData = JSON.stringify({
@@ -688,6 +729,7 @@ function EmailChart({
 	palette: StoryExportPalette;
 	sink: EmailImageSink;
 }) {
+	const numberLocale = useContext(NumberLocaleContext);
 	try {
 		const png = generateChartImage({
 			config: toChartConfig(chart),
@@ -697,6 +739,7 @@ function EmailChart({
 			margin: { top: 0, right: 0, bottom: 0, left: 0 },
 			includeLegend: isPie,
 			dateFormat,
+			numberLocale,
 			palette,
 		});
 		const cid = sink.add(png);
@@ -1689,21 +1732,21 @@ function cssVariableDeclarations(cssVariables: Record<string, string>): string {
 		.join(';');
 }
 
-function renderTooltipScript(datePattern: string, seriesColors: string[]): string {
+function renderTooltipScript(datePattern: string, seriesColors: string[], numberLocale: string): string {
 	// Inside a `<script>` block, an HTML parser will close the script tag on a
 	// raw `</script>` regardless of JS string quoting. Escape `<` (and the
 	// equally hazardous `--` / `]]>`) so a user-supplied custom pattern can
 	// never inject markup.
-	const escapedPattern = JSON.stringify(datePattern)
-		.replace(/</g, '\\u003C')
-		.replace(/>/g, '\\u003E')
-		.replace(/&/g, '\\u0026')
-		.replace(/\u2028/g, '\\u2028')
-		.replace(/\u2029/g, '\\u2029');
-	return TOOLTIP_SCRIPT_TEMPLATE.replace('__DATE_PATTERN__', escapedPattern).replace(
-		'__PIE_COLORS__',
-		JSON.stringify(seriesColors),
-	);
+	const escapeForScript = (value: string) =>
+		JSON.stringify(value)
+			.replace(/</g, '\\u003C')
+			.replace(/>/g, '\\u003E')
+			.replace(/&/g, '\\u0026')
+			.replace(/\u2028/g, '\\u2028')
+			.replace(/\u2029/g, '\\u2029');
+	return TOOLTIP_SCRIPT_TEMPLATE.replace('__DATE_PATTERN__', escapeForScript(datePattern))
+		.replace('__NUMBER_LOCALE__', escapeForScript(numberLocale))
+		.replace('__PIE_COLORS__', JSON.stringify(seriesColors));
 }
 
 export function renderMapScript(): string {
@@ -1854,6 +1897,9 @@ const TOOLTIP_SCRIPT_TEMPLATE = `
 (function(){
 	var PIE_COLORS=__PIE_COLORS__;
 	var DATE_PATTERN=__DATE_PATTERN__;
+	var NUMBER_LOCALE=__NUMBER_LOCALE__;
+	var DECIMAL_SEPARATOR=(1.1).toLocaleString(NUMBER_LOCALE).charAt(1)||'.';
+	function localizeDecimal(text){return text.replace('.',DECIMAL_SEPARATOR)}
 	var MONTHS_LONG=['January','February','March','April','May','June','July','August','September','October','November','December'];
 	var MONTHS_SHORT=MONTHS_LONG.map(function(m){return m.slice(0,3)});
 	var WEEKDAYS_LONG=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
@@ -1885,7 +1931,7 @@ const TOOLTIP_SCRIPT_TEMPLATE = `
 		if(/^\\d{4}-\\d{2}-\\d{2}/.test(str)){var d=new Date(str);if(!isNaN(d.getTime()))return escHtml(formatDate(d))}
 		return escHtml(str.replace(/_/g,' ').replace(/(^|[^\\p{L}\\p{M}\\p{N}_])(\\p{L})/gu,function(m,sep,letter){return sep+letter.toUpperCase()}))
 	}
-	function formatCompact(v){var a=Math.abs(v);if(a>=1e9)return (v/1e9).toFixed(1).replace(/[.]0$/,'')+'B';if(a>=1e6)return (v/1e6).toFixed(1).replace(/[.]0$/,'')+'M';if(a>=1e4)return (v/1e3).toFixed(1).replace(/[.]0$/,'')+'K';return v.toLocaleString('en-US')}
+	function formatCompact(v){var a=Math.abs(v);if(a>=1e9)return localizeDecimal((v/1e9).toFixed(1).replace(/[.]0$/,''))+'B';if(a>=1e6)return localizeDecimal((v/1e6).toFixed(1).replace(/[.]0$/,''))+'M';if(a>=1e4)return localizeDecimal((v/1e3).toFixed(1).replace(/[.]0$/,''))+'K';return v.toLocaleString(NUMBER_LOCALE)}
 	// Faithful port of d3-format's SI-prefix formatting so exported values match the chart.
 	var SI_PREFIXES=['y','z','a','f','p','n','µ','m','','k','M','G','T','P','E','Z','Y'];
 	var siPrefixExponent=0;
@@ -1922,15 +1968,15 @@ const TOOLTIP_SCRIPT_TEMPLATE = `
 		if(trim)value=formatTrim(value);
 		var unit=SI_PREFIXES[8+siPrefixExponent/3];
 		if(compact!=='si'){if(unit==='k')unit='K';if(unit==='G')unit='B'}
-		return (negative?'-':'')+value+unit;
+		return (negative?'-':'')+localizeDecimal(value)+unit;
 	}
 	function formatD3Common(v,spec,compact){
 		var fixed=/^(,)?(?:\\.([0-9]+))?f$/.exec(spec);
 		if(fixed){
 			var decimals=fixed[2]===undefined?6:Number(fixed[2]);
-			return fixed[1]?v.toLocaleString('en-US',{minimumFractionDigits:decimals,maximumFractionDigits:decimals}):v.toFixed(decimals);
+			return fixed[1]?v.toLocaleString(NUMBER_LOCALE,{minimumFractionDigits:decimals,maximumFractionDigits:decimals}):localizeDecimal(v.toFixed(decimals));
 		}
-		if(spec===',')return v.toLocaleString('en-US');
+		if(spec===',')return v.toLocaleString(NUMBER_LOCALE);
 		var si=/^\\.?([0-9]+)?(~)?s$/.exec(spec);
 		if(si)return formatSi(v,si[1]===undefined?undefined:Number(si[1]),si[2]==='~',compact);
 		return formatCompact(v);

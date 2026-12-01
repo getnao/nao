@@ -4,7 +4,13 @@ import { barYAxisDomainIsPadded, collectAxisValues, collectStackedAxisValues } f
 import { CHART_FONT_STACK } from './chart-fonts';
 import { collectFillRegions, ContrastAwareLabels } from './chart-label-contrast';
 import { type ChartType, isPercentStackedChartType, isStackedChartType } from './chart-types';
-import { formatChartValue, getChartLevelValueFormat, niceAxisMax, toFiniteNumber } from './chart-values';
+import {
+	DEFAULT_CHART_NUMBER_LOCALE,
+	formatChartValue,
+	getChartLevelValueFormat,
+	niceAxisMax,
+	toFiniteNumber,
+} from './chart-values';
 import type * as displayChart from './tools/display-chart';
 
 const DATA_LABEL_PROPS = {
@@ -112,9 +118,13 @@ interface LabelCandidateOptions {
 
 type LabelsCollector = (props: DataLabelsLayerProps) => LabelCandidate[];
 
-export function formatDataLabel(value: unknown, valueFormat?: displayChart.ValueFormat): string {
+export function formatDataLabel(
+	value: unknown,
+	valueFormat?: displayChart.ValueFormat,
+	locale = DEFAULT_CHART_NUMBER_LOCALE,
+): string {
 	const number = toFiniteNumber(value);
-	return number == null ? '' : formatChartValue(number, valueFormat, { compact: true });
+	return number == null ? '' : formatChartValue(number, valueFormat, { compact: true, locale });
 }
 
 export function shouldReserveDataLabelHeadroom<Props extends DataLabelChartProps>(props: Props): boolean {
@@ -156,11 +166,15 @@ export function shouldReserveStackTotalFootroom<Props extends DataLabelChartProp
 }
 
 /** Coordinates cartesian labels across series so conflicts can be dropped without moving labels. */
-export function renderDataLabelsLayer(series: displayChart.SeriesConfig[], backgroundColor = DEFAULT_LABEL_BACKGROUND) {
+export function renderDataLabelsLayer(
+	series: displayChart.SeriesConfig[],
+	backgroundColor = DEFAULT_LABEL_BACKGROUND,
+	locale = DEFAULT_CHART_NUMBER_LOCALE,
+) {
 	return createLabelsLayer(
 		'DataLabelsLayer',
 		({ formattedGraphicalItems, offset, width, height }) =>
-			collectLabelCandidates(formattedGraphicalItems ?? [], offset ?? {}, width, height, series),
+			collectLabelCandidates(formattedGraphicalItems ?? [], offset ?? {}, width, height, series, locale),
 		backgroundColor,
 	);
 }
@@ -169,6 +183,7 @@ export function renderStackTotalLabelsLayer(
 	data: Record<string, unknown>[],
 	series: displayChart.SeriesConfig[],
 	backgroundColor = DEFAULT_LABEL_BACKGROUND,
+	locale = DEFAULT_CHART_NUMBER_LOCALE,
 ) {
 	const valueFormat = getChartLevelValueFormat(series);
 	return createLabelsLayer(
@@ -179,7 +194,17 @@ export function renderStackTotalLabelsLayer(
 			);
 			const kind = items[0]?.item?.type?.displayName;
 			return kind
-				? stackTotalCandidates(items, data, series, kind === 'Bar', offset ?? {}, width, height, valueFormat)
+				? stackTotalCandidates(
+						items,
+						data,
+						series,
+						kind === 'Bar',
+						offset ?? {},
+						width,
+						height,
+						valueFormat,
+						locale,
+					)
 				: [];
 		},
 		backgroundColor,
@@ -189,24 +214,28 @@ export function renderStackTotalLabelsLayer(
 export function renderPieDataLabelsLayer(
 	valueFormat?: displayChart.ValueFormat,
 	backgroundColor = DEFAULT_LABEL_BACKGROUND,
+	locale = DEFAULT_CHART_NUMBER_LOCALE,
 ) {
 	return createLabelsLayer(
 		'PieDataLabelsLayer',
 		({ formattedGraphicalItems, width, height }) => {
 			const pie = (formattedGraphicalItems ?? []).find((entry) => entry.item?.type?.displayName === 'Pie');
-			return collectPieLabelCandidates(pie?.props?.sectors ?? [], width, height, valueFormat);
+			return collectPieLabelCandidates(pie?.props?.sectors ?? [], width, height, valueFormat, locale);
 		},
 		backgroundColor,
 	);
 }
 
 export function getDataLabelSetup<
-	Props extends Pick<DataLabelChartProps, 'data' | 'series' | 'showDataLabels'> & { backgroundColor?: string },
+	Props extends Pick<DataLabelChartProps, 'data' | 'series' | 'showDataLabels'> & {
+		backgroundColor?: string;
+		numberLocale?: string;
+	},
 >(props: Props, isStacked: boolean) {
 	const renderedSeries = getRenderedSeries(props.series, isStacked);
 	const stackTotalLayer =
 		props.showDataLabels && isStacked && renderedSeries.length > 0
-			? renderStackTotalLabelsLayer(props.data, props.series, props.backgroundColor)
+			? renderStackTotalLabelsLayer(props.data, props.series, props.backgroundColor, props.numberLocale)
 			: undefined;
 	return { renderedSeries, stackTotalLayer };
 }
@@ -316,7 +345,8 @@ function stackTotalCandidates(
 	plot: PlotRect,
 	chartWidth: number | undefined,
 	chartHeight: number | undefined,
-	valueFormat?: displayChart.ValueFormat,
+	valueFormat: displayChart.ValueFormat | undefined,
+	locale: string,
 ): LabelCandidate[] {
 	const totals = data.map((row) => sumStackValue(row, series));
 
@@ -335,7 +365,7 @@ function stackTotalCandidates(
 		const candidate = buildLabelCandidate(
 			anchor.cx,
 			baselineY,
-			formatDataLabel(total, valueFormat),
+			formatDataLabel(total, valueFormat, locale),
 			cartesianLabelRank(isLocalExtremum(totals, dataIndex), 0, anchor.cx),
 			{
 				bounds: cartesianLabelBounds(
@@ -379,7 +409,8 @@ function collectPieLabelCandidates(
 	sectors: PieSector[],
 	width: number | undefined,
 	height: number | undefined,
-	valueFormat?: displayChart.ValueFormat,
+	valueFormat: displayChart.ValueFormat | undefined,
+	locale: string,
 ): LabelCandidate[] {
 	if (width == null || height == null) {
 		return [];
@@ -389,7 +420,7 @@ function collectPieLabelCandidates(
 		const cy = toFiniteNumber(sector.cy);
 		const outerRadius = toFiniteNumber(sector.outerRadius);
 		const midAngle = toFiniteNumber(sector.midAngle);
-		const text = formatDataLabel(sector.value, valueFormat);
+		const text = formatDataLabel(sector.value, valueFormat, locale);
 		if (cx == null || cy == null || outerRadius == null || midAngle == null || !text) {
 			return [];
 		}
@@ -411,6 +442,7 @@ function collectLabelCandidates(
 	chartWidth: number | undefined,
 	chartHeight: number | undefined,
 	series: displayChart.SeriesConfig[],
+	locale: string,
 ): LabelCandidate[] {
 	const graphicalItems = items.filter((entry) => LABELLED_SERIES_KINDS.has(entry.item?.type?.displayName ?? ''));
 	return graphicalItems.flatMap((entry, seriesIndex) => {
@@ -434,6 +466,7 @@ function collectLabelCandidates(
 			chartWidth,
 			chartHeight,
 			seriesConfig?.value_format,
+			locale,
 		);
 	});
 }
@@ -446,14 +479,15 @@ function seriesCandidates(
 	plot: PlotRect,
 	chartWidth: number | undefined,
 	chartHeight: number | undefined,
-	valueFormat?: displayChart.ValueFormat,
+	valueFormat: displayChart.ValueFormat | undefined,
+	locale: string,
 ): LabelCandidate[] {
 	const candidates = points.flatMap((point, index): IndexedLabelCandidate[] => {
 		const value = values[index];
 		if (value == null) {
 			return [];
 		}
-		const text = formatDataLabel(value, valueFormat);
+		const text = formatDataLabel(value, valueFormat, locale);
 		if (!text) {
 			return [];
 		}

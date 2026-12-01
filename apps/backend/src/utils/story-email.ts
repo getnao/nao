@@ -16,7 +16,15 @@ export async function buildStoryPdfAttachment(
 			projectQueries.getDisplaySettings(projectId),
 			getActiveThemeForProject(projectId),
 		]);
-		const file = await buildStoryDownloadFile('pdf', title, code, queryData, displaySettings?.dateFormat, theme);
+		const file = await buildStoryDownloadFile(
+			'pdf',
+			title,
+			code,
+			queryData,
+			displaySettings?.dateFormat,
+			theme,
+			displaySettings?.numberFormat?.locale,
+		);
 		return [{ filename: file.filename, content: file.buffer, contentType: file.mimeType }];
 	} catch (error) {
 		logger.error(`Failed to build story PDF attachment: ${String(error)}`, { source: 'system', projectId });
@@ -35,7 +43,14 @@ export async function buildStoryEmailHtml(
 			projectQueries.getDisplaySettings(projectId),
 			getActiveThemeForProject(projectId),
 		]);
-		return await generateStoryEmailHtml({ title, code }, queryData, displaySettings?.dateFormat, undefined, theme);
+		return await generateStoryEmailHtml(
+			{ title, code },
+			queryData,
+			displaySettings?.dateFormat,
+			undefined,
+			theme,
+			displaySettings?.numberFormat?.locale,
+		);
 	} catch (error) {
 		logger.error(`Failed to build story email HTML: ${String(error)}`, { source: 'system', projectId });
 		return undefined;

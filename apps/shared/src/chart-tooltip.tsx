@@ -3,7 +3,7 @@ import type { LegendProps, Tooltip } from 'recharts';
 import type { Payload } from 'recharts/types/component/DefaultLegendContent';
 
 import { formatPercentShare, sumPercentStackBase } from './chart-builder';
-import { CHART_NUMBER_LOCALE, formatChartValue } from './chart-values';
+import { DEFAULT_CHART_NUMBER_LOCALE, formatChartValue } from './chart-values';
 import { type ClassNameMerger, joinClassNames } from './class-names';
 import { partAttributes } from './story-parts';
 import type * as displayChart from './tools/display-chart';
@@ -49,6 +49,7 @@ type TooltipContentProps = React.ComponentProps<typeof Tooltip> &
 		labelKey?: string;
 		percent?: boolean;
 		valueFormatter?: (value: number) => string;
+		numberLocale?: string;
 		isDualAxis?: boolean;
 		hideTotal?: boolean;
 		cn?: ClassNameMerger;
@@ -71,6 +72,7 @@ export function ChartTooltipContent({
 	labelKey,
 	percent = false,
 	valueFormatter,
+	numberLocale = DEFAULT_CHART_NUMBER_LOCALE,
 	isDualAxis = false,
 	hideTotal = false,
 	cn = joinClassNames,
@@ -195,6 +197,7 @@ export function ChartTooltipContent({
 													shareBase,
 													valueFormatter,
 													valueFormat: itemConfig?.valueFormat,
+													numberLocale,
 												})}
 											</span>
 										)}
@@ -213,7 +216,10 @@ export function ChartTooltipContent({
 									? '100%'
 									: valueFormatter
 										? valueFormatter(seriesTotal)
-										: formatChartValue(seriesTotal, firstItemFormat, { compact: true })}
+										: formatChartValue(seriesTotal, firstItemFormat, {
+												compact: true,
+												locale: numberLocale,
+											})}
 							</span>
 						</div>
 					</div>
@@ -312,16 +318,22 @@ interface TooltipValueOptions {
 	shareBase: number;
 	valueFormatter?: (value: number) => string;
 	valueFormat?: displayChart.ValueFormat;
+	numberLocale: string;
 }
 
-function formatTooltipValue(value: unknown, { percent, shareBase, valueFormatter, valueFormat }: TooltipValueOptions) {
+function formatTooltipValue(
+	value: unknown,
+	{ percent, shareBase, valueFormatter, valueFormat, numberLocale }: TooltipValueOptions,
+) {
 	if (typeof value !== 'number') {
-		return (value as { toLocaleString: (locale: string) => string }).toLocaleString(CHART_NUMBER_LOCALE);
+		return (value as { toLocaleString: (locale: string) => string }).toLocaleString(numberLocale);
 	}
 	if (percent) {
-		return formatPercentShare(value, shareBase);
+		return formatPercentShare(value, shareBase, numberLocale);
 	}
-	return valueFormatter ? valueFormatter(value) : formatChartValue(value, valueFormat, { compact: true });
+	return valueFormatter
+		? valueFormatter(value)
+		: formatChartValue(value, valueFormat, { compact: true, locale: numberLocale });
 }
 
 function getPayloadConfigFromPayload(config: ChartConfig, payload: unknown, key: string) {

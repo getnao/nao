@@ -34,6 +34,7 @@ export const chartRoutes = {
 				config,
 				data: query.toolOutput.data,
 				dateFormat: displaySettings.dateFormat,
+				numberLocale: displaySettings.numberFormat?.locale,
 			});
 
 			try {

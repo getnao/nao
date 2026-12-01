@@ -1380,6 +1380,7 @@ export const storyRoutes = {
 				content.queryData,
 				displaySettings?.dateFormat,
 				theme,
+				displaySettings?.numberFormat?.locale,
 			);
 		}),
 
@@ -1445,6 +1446,7 @@ export const storyRoutes = {
 				queryData,
 				displaySettings?.dateFormat,
 				theme,
+				displaySettings?.numberFormat?.locale,
 			);
 		}),
 };

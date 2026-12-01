@@ -23,6 +23,7 @@ interface MarkdownContext {
 	queryData: QueryDataMap | null;
 	dateFormat?: DateFormatSettings | null;
 	theme?: StoryThemePair | null;
+	numberLocale?: string;
 }
 
 const IMAGE_KEY_PREFIX = 'story-markdown:';
@@ -34,8 +35,9 @@ export async function generateStoryMarkdown(
 	queryData: QueryDataMap | null,
 	dateFormat?: DateFormatSettings | null,
 	theme?: StoryThemePair | null,
+	numberLocale?: string,
 ): Promise<string> {
-	const context = { queryData, dateFormat, theme };
+	const context = { queryData, dateFormat, theme, numberLocale };
 	const segments = splitCodeIntoSegments(flattenStoryTabs(story.code));
 	const blocks = await Promise.all(segments.map((segment) => segmentToMarkdown(segment, context)));
 	return joinBlocks(formatHeading(story.title), ...blocks.flat());
@@ -77,7 +79,7 @@ function tableToMarkdown(table: ParsedTableBlock, { queryData, dateFormat }: Mar
 }
 
 function kpiToMarkdown(chart: ParsedChartBlock, context: MarkdownContext): string {
-	const values = kpiCardValues(chart, context.queryData);
+	const values = kpiCardValues(chart, context.queryData, context.numberLocale);
 	const lines = values.map(({ label, value, comparison }) => {
 		const change = comparison
 			? ` (${CHANGE_SIGNS[comparison.direction]}${comparison.valueText} vs. ${comparison.periodLabel})`
@@ -99,7 +101,13 @@ async function visualToMarkdown(segment: VisualSegment, context: MarkdownContext
 /** Renders the parsed block rather than its raw tag, so story parameters stay resolved. */
 async function renderVisualImage(segment: VisualSegment, context: MarkdownContext): Promise<string | null> {
 	try {
-		const png = await renderStoryVisualImage(segment, context.queryData, context.dateFormat, context.theme);
+		const png = await renderStoryVisualImage(
+			segment,
+			context.queryData,
+			context.dateFormat,
+			context.theme,
+			context.numberLocale,
+		);
 		return png ? await publishImage(png) : null;
 	} catch {
 		return null;

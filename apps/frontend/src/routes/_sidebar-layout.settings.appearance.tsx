@@ -1,9 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useRef } from 'react';
-import type { TabBarItem } from '@/components/ui/tab-bar';
 
+import type { TabBarItem } from '@/components/ui/tab-bar';
 import { DateFormatSection } from '@/components/settings/date-format-section';
+import { NumberFormatSection } from '@/components/settings/number-format-section';
 import { SidebarMenuSettings } from '@/components/settings/sidebar-menu-settings';
 import { StoryThemeEditorProvider } from '@/components/settings/story-theme-editor-context';
 import { StoryThemeSettings } from '@/components/settings/story-theme-settings';
@@ -107,6 +108,7 @@ function GeneralSettings({ isAdmin }: { isAdmin: boolean }) {
 	return (
 		<>
 			<DateFormatSection isAdmin={isAdmin} />
+			<NumberFormatSection isAdmin={isAdmin} />
 			{!isCloud && (
 				<section className='flex flex-col gap-6'>
 					<h2 className='text-base font-semibold text-foreground'>Branding</h2>

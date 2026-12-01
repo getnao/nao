@@ -32,9 +32,10 @@ export async function buildStoryDownloadFile(
 	queryData: QueryDataMap | null,
 	dateFormat?: DateFormatSettings | null,
 	theme?: StoryThemePair | null,
+	numberLocale?: string,
 ): Promise<{ buffer: Buffer; filename: string; mimeType: string }> {
 	const story = { title, code };
-	const buffer = await generateStoryBuffer(format, story, queryData, dateFormat, theme);
+	const buffer = await generateStoryBuffer(format, story, queryData, dateFormat, theme, numberLocale);
 	return {
 		buffer,
 		filename: formatDownloadFilename(title, format),
@@ -49,6 +50,7 @@ export async function buildDownloadResponse(
 	queryData: QueryDataMap | null,
 	dateFormat?: DateFormatSettings | null,
 	theme?: StoryThemePair | null,
+	numberLocale?: string,
 ): Promise<{ data: string; filename: string; mimeType: string }> {
 	const { buffer, filename, mimeType } = await buildStoryDownloadFile(
 		format,
@@ -57,6 +59,7 @@ export async function buildDownloadResponse(
 		queryData,
 		dateFormat,
 		theme,
+		numberLocale,
 	);
 	return {
 		data: buffer.toString('base64'),
@@ -71,14 +74,17 @@ async function generateStoryBuffer(
 	queryData: QueryDataMap | null,
 	dateFormat: DateFormatSettings | null | undefined,
 	theme: StoryThemePair | null | undefined,
+	numberLocale: string | undefined,
 ): Promise<Buffer> {
 	switch (format) {
 		case 'pdf':
-			return generateStoryPdf(story, queryData, dateFormat, theme);
+			return generateStoryPdf(story, queryData, dateFormat, theme, numberLocale);
 		case 'html':
-			return Buffer.from(await generateStoryHtml(story, queryData, dateFormat, undefined, { theme }));
+			return Buffer.from(
+				await generateStoryHtml(story, queryData, dateFormat, undefined, { theme, numberLocale }),
+			);
 		case 'markdown':
-			return Buffer.from(await generateStoryMarkdown(story, queryData, dateFormat, theme));
+			return Buffer.from(await generateStoryMarkdown(story, queryData, dateFormat, theme, numberLocale));
 	}
 }
 

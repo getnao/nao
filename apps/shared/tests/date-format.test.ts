@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { labelize } from '../src/chart-builder';
-import { formatDateValue, isIsoDateLike, resolveDateFormatPattern } from '../src/date';
+import { formatDateValue, isIsoDateLike, isSupportedNumberLocale, resolveDateFormatPattern } from '../src/date';
 import { formatCellValue } from '../src/story-table-utils';
 
 describe('isIsoDateLike', () => {
@@ -127,5 +127,17 @@ describe('formatCellValue', () => {
 		expect(formatCellValue(42)).toBe('42');
 		expect(formatCellValue(true)).toBe('TRUE');
 		expect(formatCellValue(null)).toBe('NULL');
+	});
+});
+
+describe('isSupportedNumberLocale', () => {
+	it.each([
+		['en-US', true],
+		['fr-FR', true],
+		['de-CH', true],
+		['not a locale!', false],
+		['', false],
+	])('%s -> %s', (locale, expected) => {
+		expect(isSupportedNumberLocale(locale)).toBe(expected);
 	});
 });

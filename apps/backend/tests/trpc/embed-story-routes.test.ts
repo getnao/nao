@@ -49,6 +49,7 @@ describe('public embedded Story routes', () => {
 			chatId: 'chat-1',
 			queryData: { query_orders: { columns: ['id'], data: [{ id: 1 }] } },
 			dateFormat: null,
+			numberLocale: 'fr-FR',
 			theme: null,
 		});
 		mocks.buildDownloadResponse.mockReturnValue({ filename: 'orders.pdf' });
@@ -74,6 +75,7 @@ describe('public embedded Story routes', () => {
 			{ query_orders: { columns: ['id'], data: [{ id: 1 }] } },
 			null,
 			null,
+			'fr-FR',
 		);
 	});
 

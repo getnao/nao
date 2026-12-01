@@ -152,6 +152,7 @@ export const embedRoutes = router({
 				story.queryData,
 				story.dateFormat,
 				story.theme,
+				story.numberLocale,
 			);
 		}),
 });

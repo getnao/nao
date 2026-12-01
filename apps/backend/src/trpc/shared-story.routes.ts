@@ -680,6 +680,7 @@ export const sharedStoryRoutes = {
 				queryData,
 				displaySettings?.dateFormat,
 				theme,
+				displaySettings?.numberFormat?.locale,
 			);
 		}),
 };

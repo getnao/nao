@@ -1,6 +1,6 @@
 import type { FeatureCollection, Geometry } from 'geojson';
 
-import { CHART_NUMBER_LOCALE, formatCompactNumber } from './chart-values';
+import { DEFAULT_CHART_NUMBER_LOCALE, formatCompactNumber } from './chart-values';
 import type * as displayMap from './tools/display-map';
 
 export interface CustomBoundarySet {
@@ -707,7 +707,7 @@ function formatValueRange(range: NumericDomain, format: (value: number) => strin
 }
 
 function formatFullNumber(value: number): string {
-	return value.toLocaleString(CHART_NUMBER_LOCALE);
+	return value.toLocaleString(DEFAULT_CHART_NUMBER_LOCALE);
 }
 
 export function withOpacity(color: string, opacity: number): string {

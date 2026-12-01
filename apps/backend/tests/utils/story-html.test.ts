@@ -47,6 +47,31 @@ describe('generateStoryHtml grid flattening', () => {
 	});
 });
 
+describe('generateStoryHtml number locale', () => {
+	const KPI_CHART =
+		'<chart query_id="q1" chart_type="kpi_card" x_axis_key="month" series=\'[{"data_key":"revenue","value_format":{"d3_format":",.2f"}}]\' />';
+	const QUERY_DATA = {
+		q1: { data: [{ month: '2024-01-01', revenue: 1234567.89 }], columns: ['month', 'revenue'] },
+	};
+
+	it.each([
+		{ numberLocale: undefined, expected: '1,234,567.89', scriptLocale: 'en-US' },
+		{ numberLocale: 'fr-FR', expected: '1 234 567,89', scriptLocale: 'fr-FR' },
+		{ numberLocale: 'de-DE', expected: '1.234.567,89', scriptLocale: 'de-DE' },
+	])('formats KPI values and tooltips for $scriptLocale', async ({ numberLocale, expected, scriptLocale }) => {
+		const html = await generateStoryHtml(
+			{ title: 'Story', code: `${KPI_CHART}${CHART_ONE}` },
+			QUERY_DATA,
+			undefined,
+			undefined,
+			{ numberLocale },
+		);
+
+		expect(html.replace(/\s/g, ' ')).toContain(expected);
+		expect(html).toContain(`var NUMBER_LOCALE="${scriptLocale}";`);
+	});
+});
+
 const THEME: StoryThemePair = {
 	light: {
 		...DEFAULT_STORY_THEME,

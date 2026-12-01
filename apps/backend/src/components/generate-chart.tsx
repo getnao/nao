@@ -42,6 +42,7 @@ export interface RenderChartInput {
 	margin?: { top?: number; right?: number; bottom?: number; left?: number };
 	includeLegend?: boolean;
 	dateFormat?: DateFormatSettings | null;
+	numberLocale?: string;
 	palette?: StoryExportPalette;
 }
 
@@ -51,7 +52,7 @@ export function generateChartImage(input: RenderChartInput): Buffer {
 }
 
 export function renderChartToSvg(input: RenderChartInput): string {
-	const { config, dateFormat } = input;
+	const { config, dateFormat, numberLocale } = input;
 	const brokenDown = applyBreakdown({
 		rows: input.data,
 		chartType: config.chart_type,
@@ -116,6 +117,7 @@ export function renderChartToSvg(input: RenderChartInput): string {
 		series,
 		colorFor,
 		labelFormatter,
+		numberLocale,
 		showGrid: true,
 		showDataLabels: config.show_data_labels,
 		margin,

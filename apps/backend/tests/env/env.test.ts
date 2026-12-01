@@ -133,6 +133,19 @@ describe('cloud SMTP environment', () => {
 	});
 });
 
+describe('NAO_DEFAULT_NUMBER_LOCALE', () => {
+	it.each([
+		{ value: 'fr-FR', status: 0 },
+		{ value: '', status: 0 },
+		{ value: 'not a locale!', status: 1 },
+	])('exits with $status for "$value"', ({ value, status }) => {
+		const result = loadEnvWithOverrides({ NAO_MODE: 'self-hosted', NAO_DEFAULT_NUMBER_LOCALE: value });
+
+		expect(result.status).toBe(status);
+		expect(result.stderr.includes('NAO_DEFAULT_NUMBER_LOCALE')).toBe(status === 1);
+	});
+});
+
 function loadEnv(mode: 'cloud' | 'self-hosted', contextSource: (typeof contextSources)[number]) {
 	return loadEnvWithOverrides({
 		NAO_CONTEXT_SOURCE: contextSource,

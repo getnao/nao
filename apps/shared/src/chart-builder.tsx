@@ -56,10 +56,12 @@ import {
 } from './chart-types';
 import {
 	attachValueAffixes,
+	DEFAULT_CHART_NUMBER_LOCALE,
 	formatChartValue,
 	formatCompactNumber,
 	formatCompactUnit,
 	getChartLevelValueFormat,
+	localizeDecimal,
 	niceAxisMax,
 	toFiniteNumber,
 } from './chart-values';
@@ -151,21 +153,22 @@ export function labelize(key: unknown, dateFormat?: DateFormatSettings | null): 
  * Sub-integer magnitudes keep two significant digits (`0.004` → `0.004`) rather
  * than rounding to `0`.
  */
-export function formatYAxisTick(value: number): string {
+export function formatYAxisTick(value: number, locale = DEFAULT_CHART_NUMBER_LOCALE): string {
 	const abs = Math.abs(value);
 	if (abs >= 1_000) {
-		return formatCompactUnit(value, 2);
+		return formatCompactUnit(value, 2, locale);
 	}
 	if (Number.isInteger(value)) {
 		return String(value);
 	}
-	return String(Number(abs < 1 ? value.toPrecision(2) : value.toFixed(2)));
+	return localizeDecimal(String(Number(abs < 1 ? value.toPrecision(2) : value.toFixed(2))), locale);
 }
 
 export function computeValueAxisWidth(
 	axisValues: number[],
 	valueFormat?: displayChart.ValueFormat,
 	hasLabel = false,
+	locale = DEFAULT_CHART_NUMBER_LOCALE,
 ): number {
 	const labelAllowance = hasLabel ? AXIS_LABEL_WIDTH : 0;
 	if (axisValues.length === 0) {
@@ -187,7 +190,9 @@ export function computeValueAxisWidth(
 		candidates.push(-niceAxisMax(Math.abs(minimumValue)));
 	}
 
-	const maximumLabelLength = Math.max(...candidates.map((value) => formatValueYAxisTick(value, valueFormat).length));
+	const maximumLabelLength = Math.max(
+		...candidates.map((value) => formatValueYAxisTick(value, valueFormat, locale).length),
+	);
 	const estimatedWidth =
 		maximumLabelLength * VALUE_AXIS_CHARACTER_WIDTH + VALUE_AXIS_PADDING + labelAllowance + labelAllowance;
 	return Math.min(
@@ -210,13 +215,13 @@ export function sumPercentStackBase(entries: { value: number; isTotal?: boolean 
 }
 
 /** Formats a single value as its share of `total`, e.g. `42.5%`. Used for 100% stacked tooltips. */
-export function formatPercentShare(value: number, total: number): string {
+export function formatPercentShare(value: number, total: number, locale = DEFAULT_CHART_NUMBER_LOCALE): string {
 	if (!total) {
 		return '0%';
 	}
 	const share = (value / total) * 100;
 	const rounded = Math.round(share * 10) / 10;
-	return `${Number.isInteger(rounded) ? rounded : rounded.toFixed(1)}%`;
+	return `${Number.isInteger(rounded) ? rounded : localizeDecimal(rounded.toFixed(1), locale)}%`;
 }
 
 export type KpiComparisonDirection = 'up' | 'down' | 'flat';
@@ -233,6 +238,7 @@ export function computeKpiComparison(
 	xAxisKey: string,
 	dataKey: string,
 	mode: displayChart.ComparisonMode | undefined,
+	locale = DEFAULT_CHART_NUMBER_LOCALE,
 ): KpiComparison | null {
 	if (!mode || mode === 'none' || data.length < 2) {
 		return null;
@@ -255,17 +261,17 @@ export function computeKpiComparison(
 			return null;
 		}
 		const pct = (delta / Math.abs(previous)) * 100;
-		return { valueText: formatPercentMagnitude(Math.abs(pct)), direction, colored: true, periodLabel };
+		return { valueText: formatPercentMagnitude(Math.abs(pct), locale), direction, colored: true, periodLabel };
 	}
 	if (mode === 'variation') {
-		return { valueText: formatCompactNumber(Math.abs(delta)), direction, colored: true, periodLabel };
+		return { valueText: formatCompactNumber(Math.abs(delta), locale), direction, colored: true, periodLabel };
 	}
-	return { valueText: formatCompactNumber(Math.abs(delta)), direction, colored: false, periodLabel };
+	return { valueText: formatCompactNumber(Math.abs(delta), locale), direction, colored: false, periodLabel };
 }
 
-function formatPercentMagnitude(value: number): string {
+function formatPercentMagnitude(value: number, locale: string): string {
 	const rounded = Math.round(value * 10) / 10;
-	return `${Number.isInteger(rounded) ? rounded : rounded.toFixed(1)}%`;
+	return `${Number.isInteger(rounded) ? rounded : localizeDecimal(rounded.toFixed(1), locale)}%`;
 }
 
 export function describePreviousPeriod(previousX: unknown, currentX: unknown): string {
@@ -334,6 +340,8 @@ export interface BuildChartProps {
 	colorFor?: (key: string, index: number) => string;
 	labelFormatter?: (value: string) => string;
 	valueFormatter?: (value: number) => string;
+	/** BCP 47 locale used to format numbers in axes, labels, tooltips and KPI cards. Defaults to `en-US`. */
+	numberLocale?: string;
 	showGrid?: boolean;
 	children?: React.ReactNode[];
 	margin?: { top?: number; right?: number; bottom?: number; left?: number };
@@ -434,6 +442,7 @@ function buildResolved(props: BuildChartProps) {
 		labelFormatter,
 		backgroundColor: props.backgroundColor ?? DEFAULT_BACKGROUND,
 		chartStyle: props.chartStyle ?? DEFAULT_CHART_STYLE,
+		numberLocale: props.numberLocale ?? DEFAULT_CHART_NUMBER_LOCALE,
 		xAxisInterval,
 		margin: buildChartMargin(props, showTitle),
 		children: titleChild ? [titleChild, ...(props.children ?? [])] : props.children,
@@ -476,7 +485,9 @@ export function clampNegativeSeriesValues(
 }
 
 type ResolvedProps = BuildChartProps &
-	Required<Pick<BuildChartProps, 'colorFor' | 'labelFormatter' | 'backgroundColor' | 'chartStyle'>> & {
+	Required<
+		Pick<BuildChartProps, 'colorFor' | 'labelFormatter' | 'backgroundColor' | 'chartStyle' | 'numberLocale'>
+	> & {
 		xAxisInterval?: number;
 	};
 
@@ -499,7 +510,14 @@ function buildKpiCard(props: ResolvedProps, leadingSlot?: React.ReactNode) {
 					key={s.data_key}
 					value={data[data.length - 1]?.[s.data_key]}
 					displayName={s.label ?? s.data_key}
-					comparison={computeKpiComparison(data, props.xAxisKey, s.data_key, props.comparisonMode)}
+					comparison={computeKpiComparison(
+						data,
+						props.xAxisKey,
+						s.data_key,
+						props.comparisonMode,
+						props.numberLocale,
+					)}
+					numberLocale={props.numberLocale}
 					valueFormat={s.value_format}
 					leadingSlot={index === 0 ? leadingSlot : undefined}
 				/>
@@ -518,15 +536,16 @@ export interface KpiCardProps {
 	displayName?: string;
 	comparison: KpiComparison | null;
 	valueFormat?: displayChart.ValueFormat;
+	numberLocale?: string;
 	leadingSlot?: React.ReactNode;
 }
 
 /** `nao-kpi-card__*` classes let surfaces without Tailwind (sandboxed custom stories) style the same markup. */
-export function KpiCard({ value, displayName, comparison, valueFormat, leadingSlot }: KpiCardProps) {
+export function KpiCard({ value, displayName, comparison, valueFormat, numberLocale, leadingSlot }: KpiCardProps) {
 	let formattedValue = '';
 
 	if (typeof value === 'number') {
-		formattedValue = formatChartValue(value, valueFormat);
+		formattedValue = formatChartValue(value, valueFormat, { locale: numberLocale });
 	} else if (typeof value === 'string') {
 		formattedValue = value;
 	}
@@ -598,7 +617,11 @@ function KpiTrendArrow({ direction }: { direction: KpiComparisonDirection }) {
 	);
 }
 
-function renderValueYAxis(isPercent = false, valueFormatter = formatYAxisTick, yAxisLabel?: string) {
+function renderValueYAxis(
+	isPercent = false,
+	valueFormatter = (value: number) => formatYAxisTick(value),
+	yAxisLabel?: string,
+) {
 	return (
 		<YAxis
 			width={Y_AXIS_WIDTH + (yAxisLabel ? AXIS_LABEL_WIDTH : 0)}
@@ -613,14 +636,18 @@ function renderValueYAxis(isPercent = false, valueFormatter = formatYAxisTick, y
 	);
 }
 
-function formatValueYAxisTick(value: number, valueFormat?: displayChart.ValueFormat): string {
+function formatValueYAxisTick(
+	value: number,
+	valueFormat: displayChart.ValueFormat | undefined,
+	locale: string,
+): string {
 	if (!valueFormat) {
-		return formatYAxisTick(value);
+		return formatYAxisTick(value, locale);
 	}
 	if (valueFormat.d3_format) {
-		return formatChartValue(value, valueFormat, { compact: true });
+		return formatChartValue(value, valueFormat, { compact: true, locale });
 	}
-	return attachValueAffixes(formatYAxisTick(value), valueFormat);
+	return attachValueAffixes(formatYAxisTick(value, locale), valueFormat);
 }
 
 function renderCategoryXAxis({
@@ -705,7 +732,7 @@ function buildHorizontalBarChart(props: ResolvedProps) {
 	);
 	const valueFormat = getChartLevelValueFormat(series);
 	const valueFormatter = (value: number) =>
-		isPercent ? formatPercentAxisTick(value) : formatChartValue(value, valueFormat);
+		isPercent ? formatPercentAxisTick(value) : formatChartValue(value, valueFormat, { locale: props.numberLocale });
 	const labelValues = isPercent ? clampedRowTotals.map((value) => (value > 0 ? 1 : 0)) : signedRowTotals;
 	const showValueLabels = resolveShowDataLabels(props.chartType, props.showDataLabels);
 	const tickFormatter = (value: string) =>
@@ -754,7 +781,9 @@ function buildHorizontalBarChart(props: ResolvedProps) {
 					axisLine={false}
 					minTickGap={12}
 					tickFormatter={
-						isPercent ? formatPercentAxisTick : (value: number) => formatValueYAxisTick(value, valueFormat)
+						isPercent
+							? formatPercentAxisTick
+							: (value: number) => formatValueYAxisTick(value, valueFormat, props.numberLocale)
 					}
 				/>
 			) : (
@@ -1085,9 +1114,16 @@ function buildBarChart(props: ResolvedProps) {
 		? undefined
 		: resolveBarYAxisDomain(yAxisMin, yAxisMax, axisValues, showDataLabels === true);
 	const valueAxisValues = typeof yAxisDomain?.[1] === 'number' ? [...axisValues, yAxisDomain[1]] : axisValues;
-	const valueAxisWidth = computeValueAxisWidth(valueAxisValues, chartLevelFormat, Boolean(yAxisLabel));
+	const valueAxisWidth = computeValueAxisWidth(
+		valueAxisValues,
+		chartLevelFormat,
+		Boolean(yAxisLabel),
+		props.numberLocale,
+	);
 	const dataLabelsLayer =
-		showDataLabels && !isStacked ? renderDataLabelsLayer(series, props.backgroundColor) : undefined;
+		showDataLabels && !isStacked
+			? renderDataLabelsLayer(series, props.backgroundColor, props.numberLocale)
+			: undefined;
 
 	return (
 		<BarChart data={data} accessibilityLayer margin={margin} stackOffset={isPercent ? 'expand' : undefined}>
@@ -1107,7 +1143,7 @@ function buildBarChart(props: ResolvedProps) {
 					tickLine={false}
 					axisLine={false}
 					minTickGap={12}
-					tickFormatter={(value: number) => formatValueYAxisTick(value, chartLevelFormat)}
+					tickFormatter={(value: number) => formatValueYAxisTick(value, chartLevelFormat, props.numberLocale)}
 					domain={yAxisDomain}
 					allowDataOverflow={yAxisMin !== undefined || yAxisMax !== undefined}
 					label={axisLabel(yAxisLabel, 'left')}
@@ -1268,9 +1304,11 @@ function buildAreaChart(props: ResolvedProps) {
 	const axisValues = isStacked ? collectStackedAxisValues(data, dataKeys) : collectAxisValues(data, dataKeys);
 	const labelFootroom = shouldReserveStackTotalFootroom(props) ? DATA_LABEL_X_AXIS_FOOTROOM : 0;
 	const chartLevelFormat = getChartLevelValueFormat(series);
-	const valueAxisWidth = computeValueAxisWidth(axisValues, chartLevelFormat, Boolean(yAxisLabel));
+	const valueAxisWidth = computeValueAxisWidth(axisValues, chartLevelFormat, Boolean(yAxisLabel), props.numberLocale);
 	const dataLabelsLayer =
-		showDataLabels && !isStacked ? renderDataLabelsLayer(series, props.backgroundColor) : undefined;
+		showDataLabels && !isStacked
+			? renderDataLabelsLayer(series, props.backgroundColor, props.numberLocale)
+			: undefined;
 
 	return (
 		<AreaChart data={data} accessibilityLayer margin={margin} stackOffset={isPercent ? 'expand' : undefined}>
@@ -1304,7 +1342,7 @@ function buildAreaChart(props: ResolvedProps) {
 					tickLine={false}
 					axisLine={false}
 					minTickGap={12}
-					tickFormatter={(value: number) => formatValueYAxisTick(value, chartLevelFormat)}
+					tickFormatter={(value: number) => formatValueYAxisTick(value, chartLevelFormat, props.numberLocale)}
 					domain={resolveYAxisDomain(yAxisMin, yAxisMax, axisValues, zeroBaseline)}
 					allowDataOverflow={yAxisMin !== undefined || yAxisMax !== undefined}
 					label={axisLabel(yAxisLabel, 'left')}
@@ -1397,10 +1435,18 @@ function buildComboChart(props: ResolvedProps) {
 	const rightFormat = getChartLevelValueFormat(rightSeries);
 	const leftDomain = resolveComboAxisDomain(data, leftSeries, yAxisMin, yAxisMax);
 	const rightDomain = resolveComboAxisDomain(data, rightSeries, yAxisRightMin, yAxisRightMax);
-	const leftAxisWidth = computeComboAxisWidth(data, leftSeries, leftFormat, Boolean(yAxisLabel));
-	const rightAxisWidth = computeComboAxisWidth(data, rightSeries, rightFormat, Boolean(yAxisRightLabel));
+	const leftAxisWidth = computeComboAxisWidth(data, leftSeries, leftFormat, Boolean(yAxisLabel), props.numberLocale);
+	const rightAxisWidth = computeComboAxisWidth(
+		data,
+		rightSeries,
+		rightFormat,
+		Boolean(yAxisRightLabel),
+		props.numberLocale,
+	);
 	const areaSeries = series.filter((s) => comboSeriesType(s, chartType) === 'area');
-	const dataLabelsLayer = showDataLabels ? renderDataLabelsLayer(series, props.backgroundColor) : undefined;
+	const dataLabelsLayer = showDataLabels
+		? renderDataLabelsLayer(series, props.backgroundColor, props.numberLocale)
+		: undefined;
 
 	return (
 		<ComposedChart data={data} accessibilityLayer margin={margin}>
@@ -1440,7 +1486,7 @@ function buildComboChart(props: ResolvedProps) {
 						tickLine={false}
 						axisLine={false}
 						minTickGap={12}
-						tickFormatter={(value: number) => formatValueYAxisTick(value, leftFormat)}
+						tickFormatter={(value: number) => formatValueYAxisTick(value, leftFormat, props.numberLocale)}
 						domain={leftDomain}
 						allowDataOverflow={yAxisMin !== undefined || yAxisMax !== undefined}
 						label={axisLabel(yAxisLabel, 'left')}
@@ -1464,7 +1510,7 @@ function buildComboChart(props: ResolvedProps) {
 						tickLine={false}
 						axisLine={false}
 						minTickGap={12}
-						tickFormatter={(value: number) => formatValueYAxisTick(value, rightFormat)}
+						tickFormatter={(value: number) => formatValueYAxisTick(value, rightFormat, props.numberLocale)}
 						domain={rightDomain}
 						allowDataOverflow={yAxisRightMin !== undefined || yAxisRightMax !== undefined}
 						label={axisLabel(yAxisRightLabel, 'right')}
@@ -1509,14 +1555,15 @@ function resolveComboAxisDomain(
 function computeComboAxisWidth(
 	data: Record<string, unknown>[],
 	axisSeries: displayChart.SeriesConfig[],
-	valueFormat?: displayChart.ValueFormat,
-	hasLabel = false,
+	valueFormat: displayChart.ValueFormat | undefined,
+	hasLabel: boolean,
+	locale: string,
 ) {
 	const values = collectAxisValues(
 		data,
 		axisSeries.map((s) => s.data_key),
 	);
-	return computeValueAxisWidth(values, valueFormat, hasLabel);
+	return computeValueAxisWidth(values, valueFormat, hasLabel, locale);
 }
 
 function renderComboSeries(
@@ -1731,7 +1778,7 @@ function buildScatterChart(props: ResolvedProps) {
 		data,
 		series.map((s) => s.data_key),
 	);
-	const valueAxisWidth = computeValueAxisWidth(axisValues, chartLevelFormat, Boolean(yAxisLabel));
+	const valueAxisWidth = computeValueAxisWidth(axisValues, chartLevelFormat, Boolean(yAxisLabel), props.numberLocale);
 
 	return (
 		<ScatterChart data={data} accessibilityLayer margin={margin}>
@@ -1763,7 +1810,9 @@ function buildScatterChart(props: ResolvedProps) {
 						tickLine={false}
 						axisLine={false}
 						minTickGap={12}
-						tickFormatter={(value: number) => formatValueYAxisTick(value, chartLevelFormat)}
+						tickFormatter={(value: number) =>
+							formatValueYAxisTick(value, chartLevelFormat, props.numberLocale)
+						}
 						domain={resolveYAxisDomain(yAxisMin, yAxisMax, axisValues, false)}
 						allowDataOverflow={yAxisMin !== undefined || yAxisMax !== undefined}
 						label={axisLabel(yAxisLabel, 'left')}
@@ -1803,7 +1852,9 @@ function buildRadarChart(props: ResolvedProps) {
 					<PolarAngleAxis dataKey={xAxisKey} tick={SELECTABLE_AXIS_TICK} />
 					<PolarRadiusAxis
 						tick={SELECTABLE_AXIS_TICK}
-						tickFormatter={(value: number) => formatValueYAxisTick(value, chartLevelFormat)}
+						tickFormatter={(value: number) =>
+							formatValueYAxisTick(value, chartLevelFormat, props.numberLocale)
+						}
 					/>
 				</>
 			)}
@@ -1827,7 +1878,7 @@ function buildPieChart(props: ResolvedProps) {
 	const { data, chartType, xAxisKey, series, colorFor, children, margin, backgroundColor, showDataLabels } = props;
 	const dataKey = series[0].data_key;
 	const dataLabelsLayer = showDataLabels
-		? renderPieDataLabelsLayer(series[0].value_format, backgroundColor)
+		? renderPieDataLabelsLayer(series[0].value_format, backgroundColor, props.numberLocale)
 		: undefined;
 
 	// Callers are expected to bucket the data (see `bucketPieData`) so the legend

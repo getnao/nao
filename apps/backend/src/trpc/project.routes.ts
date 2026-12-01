@@ -1,5 +1,5 @@
 import { BACKGROUND_MODEL_CATEGORIES, type CustomBoundarySet } from '@nao/shared';
-import { DATE_FORMAT_PRESETS } from '@nao/shared/date';
+import { DATE_FORMAT_PRESETS, isSupportedNumberLocale } from '@nao/shared/date';
 import {
 	SQL_QUERY_TAG_POSITIONS,
 	SQL_QUERY_TAG_TEMPLATE_MAX_LENGTH,
@@ -1485,6 +1485,11 @@ export const projectRoutes = {
 						customFormat: z.string().trim().max(64).optional(),
 					})
 					.optional(),
+				numberFormat: z
+					.object({
+						locale: z.string().trim().refine(isSupportedNumberLocale, 'Unsupported number locale'),
+					})
+					.optional(),
 			}),
 		)
 		.mutation(async ({ ctx, input }) => {
@@ -1493,6 +1498,7 @@ export const projectRoutes = {
 				project_id: ctx.project.id,
 				date_format_preset: next.dateFormat?.preset,
 				date_format_has_custom_pattern: Boolean(next.dateFormat?.customFormat),
+				number_locale: next.numberFormat?.locale,
 			});
 			return next;
 		}),

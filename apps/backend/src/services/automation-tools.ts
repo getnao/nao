@@ -439,9 +439,10 @@ async function buildGeneratedArtifactAttachments(
 ): Promise<GeneratedArtifactAttachment[]> {
 	const displaySettings = await projectQueries.getDisplaySettings(projectId);
 	const dateFormat = displaySettings.dateFormat ?? null;
-	const chartAttachments = await buildChartImageAttachments(context, dateFormat);
+	const numberLocale = displaySettings.numberFormat?.locale;
+	const chartAttachments = await buildChartImageAttachments(context, dateFormat, numberLocale);
 	const mapAttachments = await buildMapImageAttachments(projectId, context);
-	const storyAttachments = await buildStoryPdfAttachments(projectId, context, dateFormat);
+	const storyAttachments = await buildStoryPdfAttachments(projectId, context, dateFormat, numberLocale);
 	return [...chartAttachments, ...mapAttachments, ...storyAttachments];
 }
 
@@ -482,6 +483,7 @@ async function buildMapImageAttachments(
 async function buildChartImageAttachments(
 	context: ToolContext,
 	dateFormat: DateFormatSettings | null,
+	numberLocale?: string,
 ): Promise<GeneratedArtifactAttachment[]> {
 	const charts = uniqueCharts(context.generatedArtifacts.charts);
 	const attachments: GeneratedArtifactAttachment[] = [];
@@ -497,7 +499,7 @@ async function buildChartImageAttachments(
 			kind: 'chart',
 			title,
 			filename: sanitizeFilename(title, `chart-${index + 1}`, 'png'),
-			content: generateChartImage({ config: chart, data: queryResult.data, dateFormat }),
+			content: generateChartImage({ config: chart, data: queryResult.data, dateFormat, numberLocale }),
 			contentType: 'image/png',
 			cid: `automation-chart-${index}-${crypto.randomUUID()}@nao`,
 		});
@@ -510,6 +512,7 @@ async function buildStoryPdfAttachments(
 	projectId: string,
 	context: ToolContext,
 	dateFormat: DateFormatSettings | null,
+	numberLocale?: string,
 ): Promise<GeneratedArtifactAttachment[]> {
 	const stories = uniqueStories(context.generatedArtifacts.stories);
 	if (stories.length === 0) {
@@ -525,7 +528,15 @@ async function buildStoryPdfAttachments(
 			}
 
 			const queryData = await getStoryQueryData(context, latest.code);
-			const pdf = await buildDownloadResponse('pdf', latest.title, latest.code, queryData, dateFormat, theme);
+			const pdf = await buildDownloadResponse(
+				'pdf',
+				latest.title,
+				latest.code,
+				queryData,
+				dateFormat,
+				theme,
+				numberLocale,
+			);
 			return {
 				kind: 'story',
 				title: latest.title,
