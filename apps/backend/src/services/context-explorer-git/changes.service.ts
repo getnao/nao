@@ -34,6 +34,9 @@ import type { ContextExplorerGitContext, ContextLineCounts, ParsedContextChanged
 import { COMMIT_PATTERN } from './types';
 import { requireContextExplorerGit, resolveContextExplorerGit } from './worktree.service';
 
+const GIT_PATH_OPTIONS = { resolveSymlinks: false, allowGeneratedMetadata: true };
+
+const MAX_PATCH_OUTPUT_BYTES = 1024 * 1024;
 export async function getChangedContextFiles(context: ContextExplorerGitContext): Promise<ContextChangedFile[]> {
 	try {
 		const resolution = await resolveContextExplorerGit(context);
@@ -68,20 +71,43 @@ export async function getContextFileDiff(
 	};
 }
 
+/**
+ * The uncommitted changes of the given files as one patch, new files shown in full, cut at `maxLength` characters so
+ * it fits in a prompt.
+ */
+export async function readContextChangesPatch(
+	context: ContextExplorerGitContext,
+	filePaths: string[],
+	maxLength: number,
+): Promise<string> {
+	const { repo } = await requireContextExplorerGit(context);
+	const selectedPaths = new Set(filePaths.map((filePath) => `/${normalizeProjectPath(filePath)}`));
+	const changedFiles = readChangedFiles(repo).filter((file) => selectedPaths.has(file.path));
+	const patches = changedFiles.map((file) => readFilePatch(repo, file));
+	return patches.join('\n').slice(0, maxLength);
+}
+
 export async function discardContextFileChange(
 	context: ContextExplorerGitContext,
 	filePath: string,
 ): Promise<{ hash: string | null }> {
 	const { repo } = await requireContextExplorerGit(context);
-	await discardPath(repo, context.projectFolder, filePath);
+	const changedPaths = readChangedPaths(repo);
+	if ([...changedPaths].some(isGeneratedMetadataPath)) {
+		throw new TRPCError({
+			code: 'BAD_REQUEST',
+			message: 'Generated files and metadata must be discarded together. Discard all changes instead.',
+		});
+	}
+	await discardPath(repo, context.projectFolder, filePath, changedPaths);
 	return { hash: readWorkingTreeHash(repo, filePath) };
 }
 
 export async function discardAllContextChanges(context: ContextExplorerGitContext): Promise<void> {
 	const { repo } = await requireContextExplorerGit(context);
-	const changedFiles = parseChangedFiles(readStatus(repo), repo);
-	for (const file of changedFiles) {
-		await discardPath(repo, context.projectFolder, file.path);
+	const changedPaths = readChangedPaths(repo);
+	for (const filePath of changedPaths) {
+		await discardPath(repo, context.projectFolder, filePath, changedPaths);
 	}
 }
 
@@ -156,8 +182,16 @@ function readHistoricalText(repo: ResolvedContextRepo, commit: string, projectPa
 	return decodeTextContent(content);
 }
 
-async function discardPath(repo: ResolvedContextRepo, projectFolder: string, filePath: string): Promise<void> {
+async function discardPath(
+	repo: ResolvedContextRepo,
+	projectFolder: string,
+	filePath: string,
+	changedPaths: Set<string>,
+): Promise<void> {
 	validateWorktreePath(repo, filePath);
+	if (!changedPaths.has(`/${normalizeProjectPath(filePath)}`)) {
+		throw new TRPCError({ code: 'BAD_REQUEST', message: 'This file has no changes.' });
+	}
 	const repoPath = toRepoPath(repo, filePath);
 	const { root, target } = resolveDiscardTarget(repo, filePath);
 	if (tryRunGit(repo.worktreeRoot, ['ls-files', '--error-unmatch', '--', repoPath]) !== null) {
@@ -183,7 +217,7 @@ async function discardPath(repo: ResolvedContextRepo, projectFolder: string, fil
 
 function resolveDiscardTarget(repo: ResolvedContextRepo, filePath: string): { root: string; target: string } {
 	const root = canonicalizeWriteRoot(getWorktreeProjectRoot(repo));
-	const target = toRealPath(filePath, root, { resolveSymlinks: false });
+	const target = toRealPath(filePath, root, GIT_PATH_OPTIONS);
 	assertNoSymlinkInWritePath(root, path.dirname(target), filePath);
 	return { root, target };
 }
@@ -199,8 +233,18 @@ export function readStatus(repo: Pick<ResolvedContextRepo, 'worktreeRoot' | 'pro
 	]);
 }
 
+function readChangedPaths(repo: ResolvedContextRepo): Set<string> {
+	return new Set(parseChangedFiles(readStatus(repo), repo).map((file) => file.path));
+}
+
+export function isGeneratedMetadataPath(projectPath: string): boolean {
+	return projectPath.startsWith('/.meta/');
+}
+
 function readChangedFiles(repo: ResolvedContextRepo): ContextChangedFile[] {
-	const files = parseChangedFiles(readStatus(repo), repo);
+	const allFiles = parseChangedFiles(readStatus(repo), repo);
+	const visibleFiles = allFiles.filter((file) => !isGeneratedMetadataPath(file.path));
+	const files = visibleFiles.length > 0 ? visibleFiles : allFiles;
 	const lineCounts = readChangedLineCounts(repo, files);
 	return files.map((file) => ({
 		...file,
@@ -318,6 +362,25 @@ function readCommittedText(repo: ResolvedContextRepo, projectPath: string): stri
 	return decodeTextContent(content);
 }
 
+/** A file whose changes cannot be read as text, such as a binary or oversized one, is only named. */
+function readFilePatch(repo: ResolvedContextRepo, file: ContextChangedFile): string {
+	const projectPath = normalizeProjectPath(file.path);
+	try {
+		if (file.kind === 'untracked') {
+			return `New file ${projectPath}:\n${readWorkingTreeText(repo, file.path)}`;
+		}
+		const patch = runGit(
+			repo.worktreeRoot,
+			['diff', 'HEAD', '--no-color', '--unified=2', '--', `:(literal)${toRepoPath(repo, projectPath)}`],
+			undefined,
+			MAX_PATCH_OUTPUT_BYTES,
+		);
+		return patch.toString();
+	} catch {
+		return `Changed file ${projectPath} (content not shown)`;
+	}
+}
+
 function readWorkingTreeText(repo: ResolvedContextRepo, filePath: string): string {
 	return decodeTextContent(readWorkingTreeContent(repo, filePath));
 }
@@ -331,7 +394,7 @@ function readWorkingTreeHash(repo: ResolvedContextRepo, filePath: string): strin
 }
 
 function hashRawWorkingTreeFile(repo: ResolvedContextRepo, filePath: string): string {
-	const { realPath } = resolveAndValidatePath(filePath, getWorktreeProjectRoot(repo));
+	const { realPath } = resolveAndValidatePath(filePath, getWorktreeProjectRoot(repo), GIT_PATH_OPTIONS);
 	let fileDescriptor: number | null = null;
 	try {
 		fileDescriptor = fs.openSync(realPath, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
@@ -354,12 +417,12 @@ function hashRawWorkingTreeFile(repo: ResolvedContextRepo, filePath: string): st
 }
 
 function readWorkingTreeContent(repo: ResolvedContextRepo, filePath: string): Buffer {
-	const { realPath } = resolveAndValidatePath(filePath, getWorktreeProjectRoot(repo));
+	const { realPath } = resolveAndValidatePath(filePath, getWorktreeProjectRoot(repo), GIT_PATH_OPTIONS);
 	return readValidatedContextFileSync(realPath, filePath);
 }
 
 export function validateWorktreePath(repo: ResolvedContextRepo, filePath: string): void {
-	toRealPath(filePath, getWorktreeProjectRoot(repo), { resolveSymlinks: false });
+	toRealPath(filePath, getWorktreeProjectRoot(repo), GIT_PATH_OPTIONS);
 }
 
 export function assertCleanWorktree(repo: ResolvedContextRepo): void {

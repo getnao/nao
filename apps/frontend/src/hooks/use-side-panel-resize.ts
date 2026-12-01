@@ -1,13 +1,7 @@
-import { useEffect, useRef } from 'react';
-import { useResizeObserver } from './use-resize-observer';
-import { loadPersistedWidthRatio, SIDE_PANEL_MIN_WIDTH, SIDE_PANEL_WIDTH_STORAGE_KEY } from '@/lib/side-panel';
+import { useCallback, useEffect, useRef } from 'react';
 
-/** An iframe under the cursor swallows the drag's mouse events, so none may receive them while resizing. */
-function setIframesInert(inert: boolean) {
-	for (const iframe of document.querySelectorAll('iframe')) {
-		iframe.style.pointerEvents = inert ? 'none' : '';
-	}
-}
+import { useResizeObserver } from './use-resize-observer';
+import { clampSidePanelWidth, loadPersistedWidthRatio, SIDE_PANEL_WIDTH_STORAGE_KEY } from '@/lib/side-panel';
 
 function persistRatio(ratio: number) {
 	try {
@@ -45,7 +39,7 @@ export const useSidePanelResize = (
 			cancelAnimationFrame(rafRef.current);
 			rafRef.current = requestAnimationFrame(() => {
 				const deltaX = e.clientX - startX;
-				const width = startWidth - deltaX;
+				const width = clampWidth(startWidth - deltaX, containerRef.current);
 				sidePanel.style.transitionDuration = '0ms';
 				sidePanel.style.width = `${width}px`;
 			});
@@ -56,7 +50,7 @@ export const useSidePanelResize = (
 			document.removeEventListener('mousemove', handleMouseMove);
 			document.removeEventListener('mouseup', handleMouseUp);
 			document.body.style.cursor = 'default';
-			setIframesInert(false);
+			setIframesPointerEvents('');
 
 			const container = containerRef.current;
 			if (container) {
@@ -73,7 +67,7 @@ export const useSidePanelResize = (
 			startX = e.clientX;
 			startWidth = sidePanel.getBoundingClientRect().width || 0;
 			document.body.style.cursor = 'ew-resize';
-			setIframesInert(true);
+			setIframesPointerEvents('none');
 			document.addEventListener('mousemove', handleMouseMove);
 			document.addEventListener('mouseup', handleMouseUp);
 		};
@@ -83,15 +77,15 @@ export const useSidePanelResize = (
 			resizeHandle.removeEventListener('mousedown', handleMouseDown);
 			document.removeEventListener('mousemove', handleMouseMove);
 			document.removeEventListener('mouseup', handleMouseUp);
+			setIframesPointerEvents('');
 			cancelAnimationFrame(rafRef.current);
-			setIframesInert(false);
 		};
 	}, [enabled, sidePanelRef, containerRef, resizeHandleRef]);
 
 	const enabledRef = useRef(enabled);
 	enabledRef.current = enabled;
 
-	useResizeObserver(containerRef, () => {
+	const applyPersistedWidth = useCallback(() => {
 		if (!enabledRef.current) {
 			return;
 		}
@@ -103,10 +97,23 @@ export const useSidePanelResize = (
 		}
 
 		const containerWidth = container.getBoundingClientRect().width;
-		const width = Math.max(SIDE_PANEL_MIN_WIDTH, Math.floor(ratioRef.current * containerWidth));
+		const width = clampWidth(Math.floor(ratioRef.current * containerWidth), container);
 		sidePanel.style.width = `${width}px`;
 		sidePanel.style.transitionDuration = '0ms';
-	});
+	}, [containerRef, sidePanelRef]);
+
+	useResizeObserver(containerRef, applyPersistedWidth, [applyPersistedWidth]);
 
 	return { ratioRef };
 };
+
+function clampWidth(width: number, container: HTMLElement | null): number {
+	return clampSidePanelWidth(width, container?.getBoundingClientRect().width ?? Infinity);
+}
+
+/** Iframes swallow mouse events, which would break the drag when the cursor moves over one */
+function setIframesPointerEvents(value: '' | 'none') {
+	document.querySelectorAll('iframe').forEach((iframe) => {
+		iframe.style.pointerEvents = value;
+	});
+}

@@ -44,8 +44,6 @@ _EXTRAS: dict[str, list[str]] = {
     "confluence": ["markdownify"],
     # Semantic layer engines
     "semantic-layer": ["metricflow"],
-    # Visualization
-    "dbt-charts": ["dbt_charts", "vl_convert"],
     # Secret resolution backends
     "aws-secrets": ["boto3", "glom"],
     "k8s-secrets": ["kubernetes"],
@@ -59,9 +57,17 @@ _PROVIDER_ALIASES: dict[str, str] = {
     "qwen": "openai",
     "minimax": "openai",
     "moonshot": "openai",
+    "meta": "openai",
     "openaiCompatible": "openai",
     # MotherDuck is DuckDB-compatible and uses the duckdb extra/backend.
     "motherduck": "duckdb",
+    # DuckLake runs on the DuckDB engine and uses the duckdb extra/backend.
+    "ducklake": "duckdb",
+}
+
+# LLM providers named like a database backend, whose extra differs from that backend's.
+_LLM_PROVIDER_EXTRAS: dict[str, str] = {
+    "databricks": "openai",
 }
 
 
@@ -123,7 +129,8 @@ def get_required_extras(config: NaoConfig) -> list[str]:
 
     if config.llm:
         for provider_config in config.llm.providers:
-            extra = _resolve_extra(provider_config.provider.value)
+            provider = provider_config.provider.value
+            extra = _LLM_PROVIDER_EXTRAS.get(provider) or _resolve_extra(provider)
             if extra and extra not in seen:
                 extras.append(extra)
                 seen.add(extra)

@@ -52,6 +52,8 @@ interface StoryMapEditProviderProps {
 	storySlug: string;
 	storyTitle: string;
 	storyCode: string;
+	storyVersion?: number;
+	enabled?: boolean;
 	children: React.ReactNode;
 }
 
@@ -60,18 +62,26 @@ export function StoryMapEditProvider({
 	storySlug,
 	storyTitle,
 	storyCode,
+	storyVersion,
+	enabled = true,
 	children,
 }: StoryMapEditProviderProps) {
-	const { replaceBlock, isSaving } = useStoryBlockEdit({ chatId, storySlug, storyTitle, storyCode });
+	const { replaceBlock, isSaving } = useStoryBlockEdit({
+		chatId,
+		storySlug,
+		storyTitle,
+		storyCode,
+		storyVersion,
+	});
 
 	const saveMap = useCallback(
 		(rawTag: string, config: displayMap.Input) => replaceBlock(rawTag, buildStoryMapBlock(config)),
 		[replaceBlock],
 	);
 
-	const value = useMemo<StoryMapEditHandlers>(
-		() => ({ saveMap, isSaving, saveDescription: VERSION_SAVE_DESCRIPTION }),
-		[saveMap, isSaving],
+	const value = useMemo<StoryMapEditHandlers | null>(
+		() => (enabled ? { saveMap, isSaving, saveDescription: VERSION_SAVE_DESCRIPTION } : null),
+		[enabled, saveMap, isSaving],
 	);
 
 	return <StoryMapEditContext.Provider value={value}>{children}</StoryMapEditContext.Provider>;

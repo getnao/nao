@@ -1,7 +1,7 @@
-import { memo, useMemo, useRef } from 'react';
+import { memo, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useParams, useRouterState } from '@tanstack/react-router';
-import { filterSupersededExecuteSqlParts } from '@nao/shared/execute-sql-parts';
+import { Spinner } from '../ui/spinner';
 import { TextShimmer } from '../ui/text-shimmer';
 import { ChatError } from './chat-error';
 import { FollowUpSuggestions } from './follow-up-suggestions';
@@ -9,44 +9,36 @@ import { AssistantMessage } from './assistant-message';
 import { UserMessage } from './user-message';
 import type { UIMessage } from '@nao/backend/chat';
 import type { MessageGroup } from '@/types/ai';
-import {
-	groupMessages,
-	checkIsLastMessageStreaming,
-	getLastFollowUpSuggestionsToolCall,
-	checkIsSomeToolsExecuting,
-} from '@/lib/ai';
+import type { Chat } from '@/queries/use-chat-query';
+import { groupMessages, getLastFollowUpSuggestionsToolCall, isOnboardingContextRequestMessage } from '@/lib/ai';
 import {
 	Conversation,
 	ConversationContent,
 	ConversationEmptyState,
 	ConversationScrollButton,
 } from '@/components/ui/conversation';
-import { cn, isLast } from '@/lib/utils';
+import { areArraysShallowEqual, cn, isLast } from '@/lib/utils';
 import { useAgentContext, useAgentMessages } from '@/contexts/agent.provider';
-import { useHeight } from '@/hooks/use-height';
 import { useDebounceValue } from '@/hooks/use-debounce-value';
+import { useVisibleMessages } from '@/hooks/use-visible-messages';
 import { useScrollToBottomOnNewUserMessage } from '@/hooks/use-scroll-to-bottom-on-new-user-message';
 import { useChatId } from '@/hooks/use-chat-id';
+import { getOriginalTimestamp } from '@/hooks/use-answer-duration';
 import { useChatQuery } from '@/queries/use-chat-query';
 import { trpc } from '@/main';
 
 const DEBUG_MESSAGES = false;
+/** A reconnection this quick shows no loader, so it never flickers. */
+const CATCH_UP_LOADER_DELAY_MS = 150;
 
 export function ChatMessages() {
 	const chatId = useParams({ strict: false }).chatId;
-	const contentRef = useRef<HTMLDivElement>(null);
-	const containerHeight = useHeight(contentRef, [chatId]);
 
 	// Skip fade-in animation when navigating from home after sending a message
 	const fromMessageSend = useRouterState({ select: (state) => state.location.state.fromMessageSend });
 
 	return (
-		<div
-			className={cn('mt-6 h-full min-h-0 flex', !fromMessageSend && 'animate-fade-in')}
-			ref={contentRef}
-			style={{ '--container-height': `${containerHeight}px` } as React.CSSProperties}
-			key={chatId}
-		>
+		<div className={cn('mt-6 h-full min-h-0 flex', !fromMessageSend && 'animate-fade-in')} key={chatId}>
 			<Conversation>
 				<ConversationContent className='max-w-3xl mx-auto gap-0 pt-15 pb-0 md:pb-0 max-md:pt-0'>
 					<ChatMessagesContent />
@@ -61,26 +53,20 @@ export function ChatMessages() {
 
 export const ChatMessagesContent = memo(function ChatMessagesContent() {
 	const chatId = useChatId();
-	const { isRunning } = useAgentContext();
+	const { isRunning, isCatchingUp } = useAgentContext();
 	const messages = useAgentMessages();
-	const chat = useChatQuery({ chatId });
-	const isAutomationRunning = chat.data?.automationRun?.status === 'running';
-	const effectiveIsRunning = isRunning || isAutomationRunning;
-	const isAgentGenerating = effectiveIsRunning && checkIsLastMessageStreaming(messages);
-	const someToolsExectuting = effectiveIsRunning && checkIsSomeToolsExecuting(messages);
-
-	// Debounce when the agent is running but not generating content yet to prevent flickering
-	const showThinkingLoader = useDebounceValue(effectiveIsRunning && !isAgentGenerating && !someToolsExectuting, {
-		delay: 50,
-		skipDebounce: (value) => !value, // Skip debounce if the value equals `false` to immediately remove the loader
+	const showCatchUpLoader = useDebounceValue(isCatchingUp, {
+		delay: CATCH_UP_LOADER_DELAY_MS,
+		skipDebounce: (value) => !value,
 	});
+	const { data: isAutomationRunning = false } = useChatQuery({ chatId, select: selectIsAutomationRunning });
+	const effectiveIsRunning = isRunning || isAutomationRunning;
 	const followUpSuggestionsToolCall = useMemo(() => getLastFollowUpSuggestionsToolCall(messages), [messages]);
-	const extraComponentsRef = useRef<HTMLDivElement>(null);
-	const extraComponentsHeight = useHeight(extraComponentsRef);
-	const visibleMessages = useMemo(
-		() => filterSupersededExecuteSqlParts(messages.filter((m) => !m.isForked)),
+	const displayableMessages = useMemo(
+		() => messages.filter((message) => !isOnboardingContextRequestMessage(message)),
 		[messages],
 	);
+	const visibleMessages = useVisibleMessages(displayableMessages);
 	const messageGroups = useMemo(() => groupMessages(visibleMessages), [visibleMessages]);
 	const lastMessageId = visibleMessages.at(-1)?.id;
 
@@ -94,27 +80,27 @@ export const ChatMessagesContent = memo(function ChatMessagesContent() {
 	useScrollToBottomOnNewUserMessage(messages);
 
 	return (
-		<div
-			className='flex flex-col gap-8 max-md:gap-0'
-			style={{ '--extra-components-height': `${extraComponentsHeight}px` } as React.CSSProperties}
-		>
-			{messageGroups.length === 0 ? (
-				<ConversationEmptyState />
-			) : (
-				messageGroups.map((group) => (
-					<MessageGroup
-						key={group.userMessage?.id ?? group.assistantMessages[0]?.id}
-						userMessage={group.userMessage}
-						assistantMessages={group.assistantMessages}
-						showLoader={showThinkingLoader && isLast(group, messageGroups)}
-						lastMessageId={lastMessageId}
-						isRunning={effectiveIsRunning}
-						storyIntroMessageId={storyIntroMessageId}
-					/>
-				))
-			)}
+		<div className='flex flex-col'>
+			<div className='chat-message-groups flex flex-col gap-8 max-md:gap-0'>
+				{messageGroups.length === 0 ? (
+					<ConversationEmptyState />
+				) : (
+					messageGroups.map((group) => (
+						<MessageGroup
+							key={group.userMessage?.id ?? group.assistantMessages[0]?.id}
+							userMessage={group.userMessage}
+							assistantMessages={group.assistantMessages}
+							showLoader={effectiveIsRunning && isLast(group, messageGroups)}
+							showCatchUpLoader={showCatchUpLoader && isLast(group, messageGroups)}
+							lastMessageId={lastMessageId}
+							isRunning={effectiveIsRunning && isLast(group, messageGroups)}
+							storyIntroMessageId={storyIntroMessageId}
+						/>
+					))
+				)}
+			</div>
 
-			<div className='flex flex-col gap-4' ref={extraComponentsRef} data-selection-ignore>
+			<div className='flex flex-col gap-4 pt-4 pb-6' data-selection-ignore>
 				{followUpSuggestionsToolCall && <FollowUpSuggestions toolPart={followUpSuggestionsToolCall} />}
 
 				<ChatError className='mt-4' />
@@ -123,55 +109,77 @@ export const ChatMessagesContent = memo(function ChatMessagesContent() {
 	);
 });
 
+function selectIsAutomationRunning(chat: Chat): boolean {
+	return chat.automationRun?.status === 'running';
+}
+
+interface MessageGroupProps {
+	userMessage: UIMessage | null;
+	assistantMessages: UIMessage[];
+	showLoader: boolean;
+	showCatchUpLoader: boolean;
+	lastMessageId: string | undefined;
+	isRunning: boolean;
+	storyIntroMessageId: string | undefined;
+}
+
+function areMessageGroupPropsEqual(previous: MessageGroupProps, next: MessageGroupProps): boolean {
+	return (
+		previous.userMessage === next.userMessage &&
+		areArraysShallowEqual(previous.assistantMessages, next.assistantMessages) &&
+		previous.showLoader === next.showLoader &&
+		previous.showCatchUpLoader === next.showCatchUpLoader &&
+		previous.lastMessageId === next.lastMessageId &&
+		previous.isRunning === next.isRunning &&
+		previous.storyIntroMessageId === next.storyIntroMessageId
+	);
+}
+
 const MessageGroup = memo(
 	({
 		userMessage,
 		assistantMessages,
 		showLoader,
+		showCatchUpLoader,
 		lastMessageId,
 		isRunning,
 		storyIntroMessageId,
-	}: {
-		userMessage: UIMessage | null;
-		assistantMessages: UIMessage[];
-		showLoader: boolean;
-		lastMessageId: string | undefined;
-		isRunning: boolean;
-		storyIntroMessageId: string | undefined;
-	}) => {
+	}: MessageGroupProps) => {
 		const messages = userMessage ? [userMessage, ...assistantMessages] : assistantMessages;
 		return (
-			<div className='flex flex-col gap-4 last:min-h-[calc(var(--container-height)-var(--extra-components-height)-calc(2*24px+16px))] group/message last:mb-4'>
-				{messages.map((message) => (
+			<div className='flex flex-col gap-4 group/message'>
+				{messages.map((message, index) => (
 					<MessageBlock
 						key={message.id}
 						message={message}
-						showLoader={showLoader}
+						answerStartedAt={messages[index - 1] && getOriginalTimestamp(messages[index - 1])}
 						isLastMessage={message.id === lastMessageId}
-						isRunning={isRunning}
+						isRunning={isRunning && message.id === lastMessageId}
 						storyIntroMessageId={storyIntroMessageId}
 					/>
 				))}
 
 				{showLoader && !assistantMessages.length && <TextShimmer showLogo className='px-3' />}
+				{showCatchUpLoader && <CatchUpLoader />}
 			</div>
 		);
 	},
+	areMessageGroupPropsEqual,
 );
 
 const MessageBlock = memo(
 	({
 		message,
-		showLoader,
 		isLastMessage,
 		isRunning,
 		storyIntroMessageId,
+		answerStartedAt,
 	}: {
 		message: UIMessage;
-		showLoader: boolean;
 		isLastMessage: boolean;
 		isRunning: boolean;
 		storyIntroMessageId: string | undefined;
+		answerStartedAt: number | undefined;
 	}) => {
 		const isUser = message.role === 'user';
 
@@ -195,12 +203,21 @@ const MessageBlock = memo(
 		return (
 			<AssistantMessage
 				message={message}
-				showLoader={showLoader && isLastMessage}
 				isSettled={!isLastMessage || !isRunning}
 				isRunning={isRunning}
 				isLastMessage={isLastMessage}
 				storyIntroMessageId={storyIntroMessageId}
+				answerStartedAt={answerStartedAt}
 			/>
 		);
 	},
 );
+
+function CatchUpLoader() {
+	return (
+		<div className='flex items-center gap-2 px-3 text-xs text-muted-foreground animate-fade-in'>
+			<Spinner className='size-3' />
+			Catching up on the answer…
+		</div>
+	);
+}

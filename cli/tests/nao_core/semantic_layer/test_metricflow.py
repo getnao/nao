@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import shutil
 from pathlib import Path
 
@@ -7,14 +8,17 @@ import pytest
 
 from nao_core.config.semantic_layer import SemanticLayerConfig
 from nao_core.semantic_layer import (
+    SYNCED_MANIFEST_RELATIVE_PATH,
     MetricFlowSemanticLayer,
     SemanticLayerError,
     SemanticQuery,
+    SemanticQueryError,
     metricflow_dialect_for,
     runtime_manifest_path,
 )
 
 FIXTURE_MANIFEST = Path(__file__).parent / "semantic_manifest.json"
+EXAMPLE_PROJECT = Path(__file__).parents[4] / "example"
 
 
 @pytest.fixture
@@ -24,9 +28,12 @@ def manifest_path(tmp_path: Path) -> Path:
     return destination
 
 
-def test_lists_metrics_with_their_dimensions(manifest_path: Path) -> None:
-    layer = MetricFlowSemanticLayer.load(manifest_path, "duckdb")
+@pytest.fixture
+def layer(manifest_path: Path) -> MetricFlowSemanticLayer:
+    return MetricFlowSemanticLayer.load(manifest_path, "duckdb")
 
+
+def test_lists_metrics_with_their_dimensions(layer: MetricFlowSemanticLayer) -> None:
     metrics = {metric.name: metric for metric in layer.list_metrics()}
 
     assert set(metrics) == {"average_order_value", "orders", "revenue"}
@@ -35,13 +42,13 @@ def test_lists_metrics_with_their_dimensions(manifest_path: Path) -> None:
     assert metrics["revenue"].semantic_models == ["orders"]
     assert "order__status" in metrics["revenue"].dimensions
     assert "metric_time" in metrics["revenue"].dimensions
+    assert metrics["revenue"].meta["context"]["owner"] == "Finance Analytics"
+    assert metrics["orders"].meta == {}
     assert metrics["average_order_value"].type == "ratio"
     assert metrics["average_order_value"].input_metrics == ["revenue", "orders"]
 
 
-def test_lists_dimensions(manifest_path: Path) -> None:
-    layer = MetricFlowSemanticLayer.load(manifest_path, "duckdb")
-
+def test_lists_dimensions(layer: MetricFlowSemanticLayer) -> None:
     dimensions = {dimension.name: dimension for dimension in layer.list_dimensions()}
 
     assert set(dimensions) == {"order__ordered_at", "order__status"}
@@ -50,9 +57,7 @@ def test_lists_dimensions(manifest_path: Path) -> None:
     assert dimensions["order__status"].description == "Order status"
 
 
-def test_compiles_grouped_and_filtered_query(manifest_path: Path) -> None:
-    layer = MetricFlowSemanticLayer.load(manifest_path, "duckdb")
-
+def test_compiles_grouped_and_filtered_query(layer: MetricFlowSemanticLayer) -> None:
     sql = layer.compile(
         SemanticQuery(
             metrics=["revenue", "orders"],
@@ -75,30 +80,23 @@ def test_compiles_grouped_and_filtered_query(manifest_path: Path) -> None:
 
 
 def test_compiles_per_dialect(manifest_path: Path) -> None:
-    duckdb_sql = MetricFlowSemanticLayer.load(manifest_path, "duckdb").compile(
-        SemanticQuery(metrics=["revenue"], group_by=["metric_time__month"])
-    )
-    bigquery_sql = MetricFlowSemanticLayer.load(manifest_path, "bigquery").compile(
-        SemanticQuery(metrics=["revenue"], group_by=["metric_time__month"])
-    )
+    monthly_revenue = SemanticQuery(metrics=["revenue"], group_by=["metric_time__month"])
+    duckdb_sql = MetricFlowSemanticLayer.load(manifest_path, "duckdb").compile(monthly_revenue)
+    bigquery_sql = MetricFlowSemanticLayer.load(manifest_path, "bigquery").compile(monthly_revenue)
 
     assert "DATE_TRUNC('month', ordered_at)" in duckdb_sql
     assert "TIMESTAMP_TRUNC(ordered_at, month)" in bigquery_sql
 
 
-def test_unknown_metric_reports_suggestions(manifest_path: Path) -> None:
-    layer = MetricFlowSemanticLayer.load(manifest_path, "duckdb")
-
-    with pytest.raises(SemanticLayerError, match="revenue"):
+def test_unknown_metric_reports_suggestions(layer: MetricFlowSemanticLayer) -> None:
+    with pytest.raises(SemanticQueryError, match="revenue"):
         layer.compile(SemanticQuery(metrics=["revenu"]))
 
 
-def test_rejects_empty_metrics_and_bad_dates(manifest_path: Path) -> None:
-    layer = MetricFlowSemanticLayer.load(manifest_path, "duckdb")
-
-    with pytest.raises(SemanticLayerError, match="at least one metric"):
+def test_rejects_empty_metrics_and_bad_dates(layer: MetricFlowSemanticLayer) -> None:
+    with pytest.raises(SemanticQueryError, match="at least one metric"):
         layer.compile(SemanticQuery(metrics=[]))
-    with pytest.raises(SemanticLayerError, match="start_time"):
+    with pytest.raises(SemanticQueryError, match="start_time"):
         layer.compile(SemanticQuery(metrics=["revenue"], start_time="yesterday-ish"))
 
 
@@ -110,8 +108,6 @@ def test_reuses_engine_until_manifest_changes(manifest_path: Path) -> None:
     content = manifest_path.read_text()
     manifest_path.write_text(content.replace("Total revenue from orders", "Revenue, in euros"))
     stat = manifest_path.stat()
-    import os
-
     os.utime(manifest_path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
 
     reloaded = MetricFlowSemanticLayer.load(manifest_path, "duckdb")
@@ -121,8 +117,9 @@ def test_reuses_engine_until_manifest_changes(manifest_path: Path) -> None:
 
 
 def test_missing_manifest(tmp_path: Path) -> None:
-    with pytest.raises(SemanticLayerError, match="not found"):
+    with pytest.raises(SemanticLayerError, match="not found") as raised:
         MetricFlowSemanticLayer.load(tmp_path / "missing.json", "duckdb")
+    assert not isinstance(raised.value, SemanticQueryError)
 
 
 def test_dialect_mapping() -> None:
@@ -142,3 +139,11 @@ def test_runtime_manifest_prefers_synced_copy(tmp_path: Path) -> None:
     synced.write_text("{}")
 
     assert runtime_manifest_path(config, tmp_path) == synced
+
+
+def test_example_project_ships_its_synced_manifest() -> None:
+    layer = MetricFlowSemanticLayer.load(EXAMPLE_PROJECT / SYNCED_MANIFEST_RELATIVE_PATH, "duckdb")
+
+    documented_metrics = {path.stem for path in (EXAMPLE_PROJECT / "semantics" / "metrics").glob("*.md")}
+
+    assert {metric.name for metric in layer.list_metrics()} == documented_metrics

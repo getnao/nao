@@ -2,7 +2,7 @@ import { env } from '../env';
 import * as crQueries from '../queries/context-recommendation.queries';
 import * as scheduledJobQueries from '../queries/scheduled-job.queries';
 import { runContextRecommendations } from '../services/context-recommendations.service';
-import { ensureRecurring, JobHandler } from '../services/scheduler.service';
+import { ensureRecurring, JobHandler, type JobScope } from '../services/scheduler.service';
 import {
 	CONTEXT_RECOMMENDATION_FREQUENCY_CRON,
 	ContextRecommendationFrequency,
@@ -28,8 +28,15 @@ export const contextRecommendationsHandler: JobHandler<ContextRecommendationsJob
 		);
 		return;
 	}
-	await runContextRecommendations(payload.projectId);
+	await runContextRecommendations(payload.projectId, { billingAccessVerifiedProjectId: payload.projectId });
 };
+
+export async function resolveContextRecommendationsScope(payload: ContextRecommendationsJobPayload): Promise<JobScope> {
+	if (typeof payload.projectId !== 'string') {
+		throw new Error('Context recommendations job is missing a projectId payload.');
+	}
+	return { projectId: payload.projectId, ownerId: await crQueries.getFirstProjectAdminUserId(payload.projectId) };
+}
 
 /**
  * Register (or update) the recurring analysis job for the given frequency. Pass

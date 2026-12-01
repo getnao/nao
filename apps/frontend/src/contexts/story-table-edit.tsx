@@ -22,6 +22,8 @@ interface StoryTableEditProviderProps {
 	storySlug: string;
 	storyTitle: string;
 	storyCode: string;
+	storyVersion?: number;
+	enabled?: boolean;
 	children: React.ReactNode;
 }
 
@@ -34,16 +36,27 @@ export function StoryTableEditProvider({
 	storySlug,
 	storyTitle,
 	storyCode,
+	storyVersion,
+	enabled = true,
 	children,
 }: StoryTableEditProviderProps) {
-	const { replaceBlock, isSaving } = useStoryBlockEdit({ chatId, storySlug, storyTitle, storyCode });
+	const { replaceBlock, isSaving } = useStoryBlockEdit({
+		chatId,
+		storySlug,
+		storyTitle,
+		storyCode,
+		storyVersion,
+	});
 
 	const saveTable = useCallback(
 		(rawTag: string, config: StoryTableBlockInput) => replaceBlock(rawTag, buildStoryTableBlock(config)),
 		[replaceBlock],
 	);
 
-	const value = useMemo<StoryTableEditHandlers>(() => ({ saveTable, isSaving }), [saveTable, isSaving]);
+	const value = useMemo<StoryTableEditHandlers | null>(
+		() => (enabled ? { saveTable, isSaving } : null),
+		[enabled, saveTable, isSaving],
+	);
 
 	return <StoryTableEditContext.Provider value={value}>{children}</StoryTableEditContext.Provider>;
 }

@@ -18,7 +18,15 @@ export function MessagingProviderSystemPrompt({
 			{provider === 'whatsapp' ? (
 				<WhatsAppSystemPrompt />
 			) : provider === 'mattermost' ? (
-				<MattermostSystemPrompt />
+				<ProviderFormattingPrompt provider='Mattermost'>
+					Mattermost supports standard Markdown, including tables, fenced code blocks, bold text, and links.
+					Use these formats when they make the response clearer.
+				</ProviderFormattingPrompt>
+			) : provider === 'discord' ? (
+				<ProviderFormattingPrompt provider='Discord'>
+					Discord renders standard Markdown: bold, italics, inline code and fenced code blocks. It does not
+					render [label](url) links or tables, so paste bare URLs and prefer short bulleted lists.
+				</ProviderFormattingPrompt>
 			) : (
 				<DefaultSystemPrompt provider={provider} />
 			)}
@@ -36,15 +44,12 @@ export function MessagingProviderSystemPrompt({
 	);
 }
 
-function MattermostSystemPrompt() {
+function ProviderFormattingPrompt({ provider, children }: { provider: string; children: ReactNode }) {
 	return (
 		<>
-			<DefaultSystemPrompt provider='Mattermost' />
-			<Title level={2}>Mattermost Formatting</Title>
-			<Span>
-				Mattermost supports standard Markdown, including tables, fenced code blocks, bold text, and links. Use
-				these formats when they make the response clearer.
-			</Span>
+			<DefaultSystemPrompt provider={provider} />
+			<Title level={2}>{provider} Formatting</Title>
+			<Span>{children}</Span>
 		</>
 	);
 }
@@ -65,13 +70,7 @@ function DefaultSystemPrompt({ provider }: { provider: string }) {
 			</Span>
 
 			<Title level={2}>Phase 2 — Execute</Title>
-			<List>
-				<ListItem>
-					Call all required tools silently. <Bold>Do not add any commentary between tool calls.</Bold>
-				</ListItem>
-				<ListItem>Run tools in parallel whenever possible to minimise latency.</ListItem>
-				<ListItem>Do not narrate what each tool is doing or report intermediate results.</ListItem>
-			</List>
+			<SilentExecutionRules />
 
 			<Title level={2}>Phase 3 — Output</Title>
 			<Span>After all tools have completed, produce the final response in this order:</Span>
@@ -85,6 +84,17 @@ function DefaultSystemPrompt({ provider }: { provider: string }) {
 				</ListItem>
 			</List>
 		</>
+	);
+}
+
+function SilentExecutionRules() {
+	return (
+		<List>
+			<ListItem>
+				Call all required tools silently. <Bold>Do not add any commentary between tool calls.</Bold>
+			</ListItem>
+			<ListItem>Do not narrate what each tool is doing or report intermediate results.</ListItem>
+		</List>
 	);
 }
 
@@ -138,13 +148,7 @@ function WhatsAppSystemPrompt() {
 			</List>
 
 			<Title level={2}>Execution</Title>
-			<List>
-				<ListItem>
-					Call all required tools silently. <Bold>Do not add any commentary between tool calls.</Bold>
-				</ListItem>
-				<ListItem>Run tools in parallel whenever possible to minimise latency.</ListItem>
-				<ListItem>Do not narrate what each tool is doing or report intermediate results.</ListItem>
-			</List>
+			<SilentExecutionRules />
 		</>
 	);
 }

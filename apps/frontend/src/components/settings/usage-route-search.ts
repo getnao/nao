@@ -1,5 +1,7 @@
 import { CHAT_REPLAY_FEEDBACK_STATES, CHAT_REPLAY_TOOL_STATES, providerLabels } from '@nao/shared/types';
+import { MONITORING_RANGES } from '@nao/backend/monitoring';
 import { USAGE_PERIOD_PRESET_NAMES, USAGE_SOURCES } from '@nao/backend/usage';
+import type { MonitoringRange } from '@nao/backend/monitoring';
 import type { UsagePeriodPreset, UsagePeriodSelection, UsageSource } from '@nao/backend/usage';
 import type { ChatReplayFeedbackState, ChatReplayToolState, LlmProvider } from '@nao/shared/types';
 import type { RecommendationTab } from '@/components/settings/recommendations-route-search';
@@ -8,44 +10,61 @@ import { getActiveProjectId } from '@/lib/active-project';
 
 export type TokenChartDisplayMode = 'tokens' | 'dollars';
 
+export type UsageTab = 'usage';
+
 export type ReplayHighlight = 'tool-error' | 'feedback';
 
-export type ReplayOrigin = 'recommendations';
+export type ReplayOrigin = 'recommendations' | 'tests' | 'monitoring';
 
 export type UsageRouteSearch = {
+	tab: UsageTab | undefined;
 	provider: LlmProvider | 'all';
 	periodMode: UsagePeriodPreset | undefined;
 	savedPeriodId: string | undefined;
 	users: string[] | undefined;
+	credentials: string[] | undefined;
 	feedback: ChatReplayFeedbackState[] | undefined;
 	tools: ChatReplayToolState[] | undefined;
 	sources: UsageSource[] | undefined;
+	search: string | undefined;
+	splitByUser: boolean;
 	tokenView: TokenChartDisplayMode;
+	expandReplay: boolean;
 	highlight: ReplayHighlight | undefined;
 	targetId: string | undefined;
 	origin: ReplayOrigin | undefined;
 	recoId: string | undefined;
 	recoTab: RecommendationTab | undefined;
+	testRunId: string | undefined;
+	monitoringRange: MonitoringRange | undefined;
 };
 
 export const DEFAULT_USAGE_SEARCH: UsageRouteSearch = {
+	tab: undefined,
 	provider: 'all',
 	periodMode: undefined,
 	savedPeriodId: undefined,
 	users: undefined,
+	credentials: undefined,
 	feedback: undefined,
 	tools: undefined,
 	sources: undefined,
+	search: undefined,
+	splitByUser: false,
 	tokenView: 'tokens',
+	expandReplay: false,
 	highlight: undefined,
 	targetId: undefined,
 	origin: undefined,
 	recoId: undefined,
 	recoTab: undefined,
+	testRunId: undefined,
+	monitoringRange: undefined,
 };
 
 const tokenViews = ['tokens', 'dollars'] as const satisfies readonly TokenChartDisplayMode[];
-const filterSearchKeys = ['provider', 'users', 'feedback', 'tools', 'sources'] as const;
+const usageTabs = ['usage'] as const satisfies readonly UsageTab[];
+const filterSearchKeys = ['provider', 'users', 'credentials', 'feedback', 'tools', 'sources', 'splitByUser'] as const;
 const periodSearchKeys = [
 	'periodMode',
 	'periodValue',
@@ -111,26 +130,33 @@ export function clearStoredUsagePeriodSelection(projectId: string): void {
 }
 
 const replayHighlights = ['tool-error', 'feedback'] as const satisfies readonly ReplayHighlight[];
-const replayOrigins = ['recommendations'] as const satisfies readonly ReplayOrigin[];
+const replayOrigins = ['recommendations', 'tests', 'monitoring'] as const satisfies readonly ReplayOrigin[];
 
 export function validateUsageSearch(search: Record<string, unknown>): UsageRouteSearch {
 	const period = parsePeriodSearch(search);
 	const savedPeriodId = parseSavedPeriodId(search.savedPeriodId) ?? parseSavedPeriodId(search.periodEntryId);
 
 	return {
+		tab: parseOneOf(search.tab, usageTabs),
 		provider: parseProvider(search.provider),
 		periodMode: period.mode,
 		savedPeriodId,
 		users: parseStringArray(search.users),
+		credentials: parseStringArray(search.credentials),
 		feedback: parseArrayOf(search.feedback, CHAT_REPLAY_FEEDBACK_STATES),
 		tools: parseArrayOf(search.tools, CHAT_REPLAY_TOOL_STATES),
 		sources: parseArrayOf(search.sources, USAGE_SOURCES),
+		search: parseSearchTerm(search.search),
+		splitByUser: parseBoolean(search.splitByUser),
 		tokenView: parseOneOf(search.tokenView, tokenViews) ?? 'tokens',
+		expandReplay: parseBoolean(search.expandReplay),
 		highlight: parseOneOf(search.highlight, replayHighlights),
 		targetId: typeof search.targetId === 'string' && search.targetId.length > 0 ? search.targetId : undefined,
 		origin: parseOneOf(search.origin, replayOrigins),
 		recoId: typeof search.recoId === 'string' && search.recoId.length > 0 ? search.recoId : undefined,
 		recoTab: parseOneOf(search.recoTab, RECOMMENDATION_TABS),
+		testRunId: typeof search.testRunId === 'string' && search.testRunId.length > 0 ? search.testRunId : undefined,
+		monitoringRange: parseOneOf(search.monitoringRange, MONITORING_RANGES),
 	};
 }
 
@@ -196,6 +222,15 @@ function parseProvider(value: unknown): LlmProvider | 'all' {
 
 function parseSavedPeriodId(value: unknown): string | undefined {
 	return typeof value === 'string' && value.length > 0 ? value : undefined;
+}
+
+function parseSearchTerm(value: unknown): string | undefined {
+	const term = typeof value === 'string' ? value.trim() : '';
+	return term.length > 0 ? term : undefined;
+}
+
+function parseBoolean(value: unknown): boolean {
+	return value === true || value === 'true';
 }
 
 function parseStringArray(value: unknown): string[] | undefined {

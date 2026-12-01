@@ -3,86 +3,81 @@ import { TriangleAlert } from 'lucide-react';
 import { useState } from 'react';
 
 import type { FolderItem } from '@/lib/stories-page';
+import { describeTeamGroups, getFolderSubtreeIds, ownsTeamGroups } from '@/lib/stories-page';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { FolderTreeSelect, getTargetVisibility } from '@/components/stories-folder-tree-select';
+import { FolderTreeSelect, getTargetAudience } from '@/components/stories-folder-tree-select';
+import { invalidateStoryPlacementCaches } from '@/lib/stories-cache';
 import { trpc } from '@/main';
 
 type PickerTarget =
 	| { type: 'story'; storyId: string }
-	| { type: 'folder'; folderId: string; currentVisibility?: string };
+	| { type: 'folder'; folderId: string }
+	| { type: 'selection'; storyIds: string[]; folderIds: string[] };
+
+type FolderPlacement = { storyId: string; folderId: string };
 
 export function FolderPickerDialog({
 	open,
 	onOpenChange,
 	target,
 	isOwner,
+	onMoved,
 }: {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
 	target: PickerTarget;
 	isOwner: boolean;
+	onMoved?: () => void;
 }) {
-	const [selectedId, setSelectedId] = useState<string | null>(null);
+	const [pickedId, setPickedId] = useState<string | null>();
 	const queryClient = useQueryClient();
 
-	const { data: tree = [] } = useQuery(trpc.storyFolder.listTree.queryOptions());
-
-	const moveStoryMutation = useMutation(
-		trpc.storyFolder.moveStory.mutationOptions({
-			onSuccess: () => {
-				queryClient.invalidateQueries({ queryKey: trpc.storyFolder.listItems.queryKey() });
-				queryClient.invalidateQueries({ queryKey: trpc.storyFolder.listTree.queryKey() });
-				queryClient.invalidateQueries({ queryKey: trpc.story.listAll.queryKey() });
-				queryClient.invalidateQueries({ queryKey: trpc.storyShare.list.queryKey() });
-				onOpenChange(false);
-			},
-		}),
+	const { data: tree = [], isSuccess: isTreeLoaded } = useQuery(trpc.storyFolder.listTree.queryOptions());
+	const { data: folderItems = [], isSuccess: areFolderItemsLoaded } = useQuery(
+		trpc.storyFolder.listItems.queryOptions(),
 	);
+	const isFolderDataLoaded = isTreeLoaded && areFolderItemsLoaded;
 
-	const moveFolderMutation = useMutation(
-		trpc.storyFolder.move.mutationOptions({
-			onSuccess: () => {
-				queryClient.invalidateQueries({ queryKey: trpc.storyFolder.listTree.queryKey() });
-				queryClient.invalidateQueries({ queryKey: trpc.storyFolder.listItems.queryKey() });
-				queryClient.invalidateQueries({ queryKey: trpc.story.listAll.queryKey() });
-				queryClient.invalidateQueries({ queryKey: trpc.storyShare.list.queryKey() });
-				onOpenChange(false);
-			},
-		}),
-	);
+	const currentId = isFolderDataLoaded ? getCurrentFolderId(target, folderItems, tree) : undefined;
+	const selectedId = pickedId === undefined ? (currentId ?? null) : pickedId;
+	const isCurrentSelected = selectedId === currentId;
 
-	const isPending = moveStoryMutation.isPending || moveFolderMutation.isPending;
-
-	function getDescendantIds(folderId: string, folders: FolderItem[]): Set<string> {
-		const result = new Set<string>();
-		const queue = [folderId];
-		while (queue.length > 0) {
-			const current = queue.shift()!;
-			result.add(current);
-			for (const f of folders) {
-				if (f.parentId === current) {
-					queue.push(f.id);
-				}
-			}
-		}
-		return result;
+	function handleMoved() {
+		invalidateStoryPlacementCaches(queryClient);
+		onMoved?.();
+		onOpenChange(false);
 	}
 
-	const disabledIds = target.type === 'folder' ? getDescendantIds(target.folderId, tree) : new Set<string>();
+	const moveStoryMutation = useMutation(trpc.storyFolder.moveStory.mutationOptions({ onSuccess: handleMoved }));
+	const moveFolderMutation = useMutation(trpc.storyFolder.move.mutationOptions({ onSuccess: handleMoved }));
+	const bulkMoveMutation = useMutation(trpc.storyFolder.bulkMove.mutationOptions({ onSuccess: handleMoved }));
 
-	const selectedVisibility = getTargetVisibility(selectedId, tree);
-	const sourceVisibility = target.type === 'folder' ? (target.currentVisibility ?? 'public') : null;
-	const visibilityWillChange = sourceVisibility !== null && selectedVisibility !== sourceVisibility;
+	const isPending = moveStoryMutation.isPending || moveFolderMutation.isPending || bulkMoveMutation.isPending;
+	const moveError = moveStoryMutation.error ?? moveFolderMutation.error ?? bulkMoveMutation.error;
+
+	const disabledIds = getFolderSubtreeIds(getMovedFolderIds(target), tree);
+
+	const selectedAudienceKey = getAudienceKey(selectedId, tree);
+	const audienceWillChange = [
+		...getMovedFolderIds(target).filter((folderId) => !staysTeamFolder(folderId, selectedId, tree)),
+		...getMovedStoryIds(target).map((storyId) => getStoryFolderId(storyId, folderItems)),
+	].some((folderId) => getAudienceKey(folderId, tree) !== selectedAudienceKey);
 
 	function handleMove() {
+		if (isCurrentSelected || disabledIds.has(selectedId ?? '')) {
+			return;
+		}
 		if (target.type === 'story') {
 			moveStoryMutation.mutate({ storyId: target.storyId, folderId: selectedId });
-		} else {
-			if (disabledIds.has(selectedId ?? '')) {
-				return;
-			}
+		} else if (target.type === 'folder') {
 			moveFolderMutation.mutate({ id: target.folderId, newParentId: selectedId });
+		} else {
+			bulkMoveMutation.mutate({
+				storyIds: target.storyIds,
+				folderIds: target.folderIds,
+				targetFolderId: selectedId,
+			});
 		}
 	}
 
@@ -96,7 +91,8 @@ export function FolderPickerDialog({
 				<FolderTreeSelect
 					tree={tree}
 					selectedId={selectedId}
-					onSelect={setSelectedId}
+					currentId={currentId}
+					onSelect={setPickedId}
 					isDisabled={(folder) =>
 						disabledIds.has(folder.id) ||
 						folder.systemType === 'shared_with_me' ||
@@ -104,14 +100,14 @@ export function FolderPickerDialog({
 					}
 				/>
 
-				{visibilityWillChange && (
+				{audienceWillChange && (
 					<p className='flex items-center gap-1.5 text-xs text-amber-600'>
 						<TriangleAlert className='size-3.5 shrink-0' />
-						{selectedVisibility === 'public'
-							? 'Moving here will make the folder and its stories public.'
-							: 'Moving here will make the folder and its stories private.'}
+						{getAudienceWarning(target, selectedId, tree)}
 					</p>
 				)}
+
+				{moveError && <p className='text-xs text-destructive'>{moveError.message}</p>}
 
 				<DialogFooter>
 					<Button
@@ -126,7 +122,7 @@ export function FolderPickerDialog({
 						variant='primary-gradient'
 						className='rounded-full'
 						onClick={handleMove}
-						disabled={isPending}
+						disabled={isPending || !isFolderDataLoaded || isCurrentSelected}
 					>
 						Move here
 					</Button>
@@ -134,4 +130,76 @@ export function FolderPickerDialog({
 			</DialogContent>
 		</Dialog>
 	);
+}
+
+function getMovedFolderIds(target: PickerTarget): string[] {
+	if (target.type === 'folder') {
+		return [target.folderId];
+	}
+	if (target.type === 'selection') {
+		return target.folderIds;
+	}
+	return [];
+}
+
+/** The folder holding every moved item, or undefined when they sit in different places. */
+function getCurrentFolderId(
+	target: PickerTarget,
+	folderItems: FolderPlacement[],
+	tree: FolderItem[],
+): string | null | undefined {
+	const locations = new Set([
+		...getMovedFolderIds(target).map((folderId) => findFolder(folderId, tree)?.parentId ?? null),
+		...getMovedStoryIds(target).map((storyId) => getStoryFolderId(storyId, folderItems)),
+	]);
+	return locations.size === 1 ? [...locations][0] : undefined;
+}
+
+function getMovedStoryIds(target: PickerTarget): string[] {
+	if (target.type === 'story') {
+		return [target.storyId];
+	}
+	if (target.type === 'selection') {
+		return target.storyIds;
+	}
+	return [];
+}
+
+/** A team folder moved into an open folder keeps its own groups, as the server does. */
+function staysTeamFolder(folderId: string, targetFolderId: string | null, tree: FolderItem[]): boolean {
+	const folder = findFolder(folderId, tree);
+	return folder !== undefined && ownsTeamGroups(folder, tree) && getTargetAudience(targetFolderId, tree) === 'public';
+}
+
+/** Two team folders only share an audience when they belong to the same groups. */
+function getAudienceKey(folderId: string | null, tree: FolderItem[]): string {
+	const audience = getTargetAudience(folderId, tree);
+	const groupIds = audience === 'team' ? (findFolder(folderId, tree)?.teamGroupIds ?? []) : [];
+	return [audience, ...[...groupIds].sort()].join(':');
+}
+
+function findFolder(folderId: string | null, tree: FolderItem[]): FolderItem | undefined {
+	return tree.find((folder) => folder.id === folderId);
+}
+
+function getStoryFolderId(storyId: string, folderItems: FolderPlacement[]): string | null {
+	return folderItems.find((item) => item.storyId === storyId)?.folderId ?? null;
+}
+
+const SUBJECTS: Record<PickerTarget['type'], string> = {
+	story: 'this story',
+	folder: 'the folder and its stories',
+	selection: 'the selected items',
+};
+
+function getAudienceWarning(target: PickerTarget, folderId: string | null, tree: FolderItem[]): string {
+	return `Moving here will make ${SUBJECTS[target.type]} ${describeAudience(folderId, tree)}.`;
+}
+
+function describeAudience(folderId: string | null, tree: FolderItem[]): string {
+	const audience = getTargetAudience(folderId, tree);
+	if (audience !== 'team') {
+		return audience;
+	}
+	return `visible only to ${describeTeamGroups(findFolder(folderId, tree)?.teamGroupNames ?? [])}`;
 }

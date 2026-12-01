@@ -3,6 +3,7 @@ import { z } from 'zod/v4';
 
 import { MESSAGE_SOURCES } from './chat';
 import { llmProviderSchema } from './llm';
+import type { StoryMonitoringTab } from './story-monitoring';
 
 export const granularitySchema = z.enum(['hour', 'day', 'month']);
 export type Granularity = z.infer<typeof granularitySchema>;
@@ -26,6 +27,9 @@ export const USAGE_PERIOD_PRESETS = {
 	'6m': { value: 6, unit: 'month' },
 } as const satisfies Record<string, UsagePeriodRange>;
 export type UsagePeriodPreset = keyof typeof USAGE_PERIOD_PRESETS;
+
+/** Trailing window for licence reconciliation. Fixed so the number stays comparable to a contract term. */
+export const LICENSE_ACTIVITY_WINDOW = { value: 90, unit: 'day' } as const satisfies UsagePeriodRange;
 
 export const USAGE_PERIOD_PRESET_NAMES = ['24h', '15d', '6m'] as const satisfies readonly UsagePeriodPreset[];
 export const USAGE_PERIOD_MODES = [...USAGE_PERIOD_PRESET_NAMES, 'saved'] as const;
@@ -82,6 +86,11 @@ export interface UserProjectPreferences {
 
 export interface StoredUserPreferences extends UserPreferences {
 	projectPreferences?: Record<string, UserProjectPreferences>;
+	supportRequestSentAt?: number;
+	githubStarPromptDismissedAt?: number;
+	webConversationsStarted?: number;
+	/** When the user last opened each monitoring tab, per story. */
+	storyMonitoringSeenAt?: Record<string, Partial<Record<StoryMonitoringTab, number>>>;
 }
 
 export function resolveUsagePeriod(
@@ -157,6 +166,7 @@ const usageFilterObjectSchema = z.object({
 	period: usagePeriodRangeSchema,
 	granularity: granularitySchema.optional(),
 	provider: llmProviderSchema.optional(),
+	llmConfigIds: z.array(z.string().min(1)).optional(),
 	userNames: z.array(z.string()).optional(),
 	sources: z.array(z.enum(USAGE_SOURCES)).optional(),
 });
@@ -197,14 +207,19 @@ export interface UsageRecord {
 	date: string;
 	messageCount: number;
 	webMessageCount: number;
+	automationEditorMessageCount: number;
+	contextEditorMessageCount: number;
+	automationMessageCount: number;
 	slackMessageCount: number;
 	teamsMessageCount: number;
 	telegramMessageCount: number;
 	mattermostMessageCount: number;
+	discordMessageCount: number;
 	whatsappMessageCount: number;
 	adminMessageCount: number;
 	mcpMessageCount: number;
 	contextRecommendationsMessageCount: number;
+	testMessageCount: number;
 	inputNoCacheTokens: number;
 	inputCacheReadTokens: number;
 	inputCacheWriteTokens: number;
@@ -221,4 +236,16 @@ export interface UsageRecord {
 export interface TotalUsageRecord {
 	totalMessages: number;
 	uniqueUsers: number;
+}
+
+export interface UserUsageBreakdown {
+	userName: string;
+	messageCount: number;
+	totalTokens: number;
+	totalCost: number;
+}
+
+export interface UsageByUserRecord {
+	date: string;
+	users: UserUsageBreakdown[];
 }

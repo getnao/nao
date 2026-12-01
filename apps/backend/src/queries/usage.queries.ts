@@ -1,7 +1,9 @@
-import type { LlmProvider } from '@nao/shared/types';
-import { and, eq, isNotNull, or, SQL, sql, SQLWrapper, sum } from 'drizzle-orm';
+import { isLlmProvider, type LlmProvider } from '@nao/shared/types';
+import { and, type Column, eq, gte, inArray, isNotNull, notInArray, or, SQL, sql, SQLWrapper, sum } from 'drizzle-orm';
 
-import { LLM_PROVIDERS } from '../agents/providers';
+import { DECISION_PROVIDER_META } from '../agents/decision.providers';
+import { type PricedProvider, resolveModelPrices } from '../agents/model-prices';
+import { PROVIDER_META } from '../agents/provider-meta';
 import s from '../db/abstractSchema';
 import { db } from '../db/db';
 import dbConfig, { Dialect } from '../db/dbConfig';
@@ -10,25 +12,39 @@ import {
 	type Granularity,
 	resolveUsageChartGranularity,
 	type TotalUsageRecord,
+	type UsageByUserRecord,
 	type UsageFilter,
+	type UsagePeriodRange,
 	type UsageRecord,
 	type UsageSource,
+	type UserUsageBreakdown,
 } from '../types/usage';
-import { fillMissingDates, getLookbackTimestamp } from '../utils/date';
-import { getProjectDeclaredModels } from '../utils/llm';
+import { fillMissingDates, generateDateSeries, getLookbackTimestamp } from '../utils/date';
+import { getProjectAvailableModels, getProjectDeclaredModels } from '../utils/llm';
+import { getAllProjectLlmConfigs } from './project-llm-config.queries';
 
 const COST_COLS = [
 	'provider',
 	'model_id',
+	'llm_config_id',
 	'input_no_cache',
 	'input_cache_read',
 	'input_cache_write',
 	'output',
 ] as const;
 
-type CostLookupTuple = readonly [
+type UsageByUserRow = UserUsageBreakdown & { date: string };
+
+type ProjectModel = { provider: PricedProvider; modelId: string; llmConfigId?: string };
+
+const USED_MODELS_CACHE_TTL_MS = 5 * 60 * 1000;
+
+const usedModelsCache = new Map<string, { expiresAt: number; since: Date; models: Promise<ProjectModel[]> }>();
+
+export type CostLookupTuple = readonly [
 	provider: string,
 	modelId: string,
+	llmConfigId: string,
 	inputNoCache: number,
 	inputCacheRead: number,
 	inputCacheWrite: number,
@@ -61,35 +77,38 @@ const INFERENCE_COST_EXPR = {
 	output: sql<number>`coalesce(${s.llmInference.outputTotalTokens}, 0) * coalesce(cost_lookup.output, 0) / 1000000.0`,
 };
 
+const HIDDEN_BY_DEFAULT_USAGE_SOURCES: UsageSource[] = ['test'];
+
 export const TOTAL_COST_EXPR = sql<number>`${COST_EXPR.inputNoCache} + ${COST_EXPR.inputCacheRead} + ${COST_EXPR.inputCacheWrite} + ${COST_EXPR.output}`;
+
+const INFERENCE_TOTAL_COST_EXPR = sql<number>`${INFERENCE_COST_EXPR.inputNoCache} + ${INFERENCE_COST_EXPR.inputCacheRead} + ${INFERENCE_COST_EXPR.inputCacheWrite} + ${INFERENCE_COST_EXPR.output}`;
+
+export const MESSAGE_SENDER_EXPR = sql<string>`coalesce(${s.chatMessage.senderUserId}, ${s.chat.userId})`;
 
 export async function createCostLookup(projectId: string) {
 	const table = await buildCostValuesTable(projectId);
-	const joinCondition = sql`cost_lookup.provider = ${s.chatMessage.llmProvider} AND cost_lookup.model_id = ${s.chatMessage.llmModelId}`;
+	const joinCondition = costLookupJoin(
+		s.chatMessage.llmProvider,
+		s.chatMessage.llmModelId,
+		s.chatMessage.llmConfigId,
+	);
 	return { table, joinCondition };
 }
 
-const MESSAGE_USAGE_PROVIDER_EXPR = sql<LlmProvider | null>`case
-	when ${s.chatMessage.role} = 'user' then (
-		select next_message.llm_provider
-		from chat_message as next_message
-		where next_message.chat_id = ${s.chatMessage.chatId}
-			and next_message.role = 'assistant'
-			and next_message.llm_provider is not null
-			and next_message.created_at > ${s.chatMessage.createdAt}
-			and not exists (
-				select 1
-				from chat_message as next_user_message
-				where next_user_message.chat_id = ${s.chatMessage.chatId}
-					and next_user_message.role = 'user'
-					and next_user_message.created_at > ${s.chatMessage.createdAt}
-					and next_user_message.created_at < next_message.created_at
-			)
-		order by next_message.created_at asc
-		limit 1
-	)
-	else ${s.chatMessage.llmProvider}
-end`;
+/** Prices each `llm_inference` row with the project's model costs; `totalCost` reads the joined `cost_lookup`. */
+export async function createInferenceCostLookup(projectId: string) {
+	const table = await buildCostValuesTable(projectId);
+	const joinCondition = costLookupJoin(
+		s.llmInference.llmProvider,
+		s.llmInference.llmModelId,
+		s.llmInference.llmConfigId,
+	);
+	return { table, joinCondition, totalCost: INFERENCE_TOTAL_COST_EXPR };
+}
+
+const MESSAGE_USAGE_PROVIDER_EXPR = replyValueForUserMessage<LlmProvider | null>(s.chatMessage.llmProvider);
+
+const MESSAGE_USAGE_LLM_CONFIG_EXPR = replyValueForUserMessage<string | null>(s.chatMessage.llmConfigId);
 
 const MESSAGE_USAGE_SOURCE_EXPR = sql<UsageSource | null>`case
 	when ${s.chatMessage.role} = 'assistant' then (
@@ -114,31 +133,16 @@ const INFERENCE_USAGE_SOURCE_EXPR = sql<UsageSource | null>`(
 	limit 1
 )`;
 
-export const getMessagesUsage = async (projectId: string, filter: UsageFilter): Promise<UsageRecord[]> => {
-	const { period, provider } = filter;
+export const getMessagesUsage = async (
+	projectId: string,
+	filter: UsageFilter,
+	userId?: string,
+): Promise<UsageRecord[]> => {
+	const { period } = filter;
 	const granularity = filter.granularity ?? resolveUsageChartGranularity(period);
 	const messageDateExpr = getDateExpr(s.chatMessage.createdAt, granularity);
 	const inferenceDateExpr = getDateExpr(s.llmInference.createdAt, granularity);
-	const lookbackTs = getLookbackTimestamp(period);
-	const messageLookbackFilter =
-		dbConfig.dialect === Dialect.Postgres
-			? sql`${s.chatMessage.createdAt} >= ${new Date(lookbackTs).toISOString()}`
-			: sql`${s.chatMessage.createdAt} >= ${lookbackTs}`;
-	const inferenceLookbackFilter =
-		dbConfig.dialect === Dialect.Postgres
-			? sql`${s.llmInference.createdAt} >= ${new Date(lookbackTs).toISOString()}`
-			: sql`${s.llmInference.createdAt} >= ${lookbackTs}`;
-
-	const messageWhereConditions = [eq(s.chat.projectId, projectId), messageLookbackFilter];
-	const inferenceWhereConditions = [eq(s.llmInference.projectId, projectId), inferenceLookbackFilter];
-	if (provider) {
-		messageWhereConditions.push(sql`${MESSAGE_USAGE_PROVIDER_EXPR} = ${provider}`);
-		inferenceWhereConditions.push(eq(s.llmInference.llmProvider, provider));
-	}
-	addUserNameFilter(messageWhereConditions, filter.userNames);
-	addUserNameFilter(inferenceWhereConditions, filter.userNames);
-	addSourceFilter(messageWhereConditions, filter.sources);
-	addInferenceSourceFilter(inferenceWhereConditions, filter.sources);
+	const { messageWhereConditions, inferenceWhereConditions } = buildUsageWhereConditions(projectId, filter, userId);
 
 	const costLookup = await createCostLookup(projectId);
 	const messageUsage = db.$with('message_usage').as(
@@ -152,6 +156,18 @@ export const getMessagesUsage = async (projectId: string, filter: UsageFilter): 
 				webMessageCount:
 					sql<number>`count(distinct case when ${s.chatMessage.role} = 'user' and ${s.chatMessage.source} = 'web' then ${s.chatMessage.id} end)`.as(
 						'web_message_count',
+					),
+				automationEditorMessageCount:
+					sql<number>`count(distinct case when ${s.chatMessage.role} = 'user' and ${s.chatMessage.source} = 'automationEditor' then ${s.chatMessage.id} end)`.as(
+						'automation_editor_message_count',
+					),
+				contextEditorMessageCount:
+					sql<number>`count(distinct case when ${s.chatMessage.role} = 'user' and ${s.chatMessage.source} = 'contextEditor' then ${s.chatMessage.id} end)`.as(
+						'context_editor_message_count',
+					),
+				automationMessageCount:
+					sql<number>`count(distinct case when ${s.chatMessage.role} = 'user' and ${s.chatMessage.source} = 'automation' then ${s.chatMessage.id} end)`.as(
+						'automation_message_count',
 					),
 				slackMessageCount:
 					sql<number>`count(distinct case when ${s.chatMessage.role} = 'user' and ${s.chatMessage.source} = 'slack' then ${s.chatMessage.id} end)`.as(
@@ -169,6 +185,10 @@ export const getMessagesUsage = async (projectId: string, filter: UsageFilter): 
 					sql<number>`count(distinct case when ${s.chatMessage.role} = 'user' and ${s.chatMessage.source} = 'mattermost' then ${s.chatMessage.id} end)`.as(
 						'mattermost_message_count',
 					),
+				discordMessageCount:
+					sql<number>`count(distinct case when ${s.chatMessage.role} = 'user' and ${s.chatMessage.source} = 'discord' then ${s.chatMessage.id} end)`.as(
+						'discord_message_count',
+					),
 				whatsappMessageCount:
 					sql<number>`count(distinct case when ${s.chatMessage.role} = 'user' and ${s.chatMessage.source} = 'whatsapp' then ${s.chatMessage.id} end)`.as(
 						'whatsapp_message_count',
@@ -185,6 +205,10 @@ export const getMessagesUsage = async (projectId: string, filter: UsageFilter): 
 					sql<number>`count(distinct case when ${s.chatMessage.role} = 'user' and ${s.chatMessage.source} = 'contextRecommendations' then ${s.chatMessage.id} end)`.as(
 						'context_recommendations_message_count',
 					),
+				testMessageCount:
+					sql<number>`count(distinct case when ${s.chatMessage.role} = 'user' and ${s.chatMessage.source} = 'test' then ${s.chatMessage.id} end)`.as(
+						'test_message_count',
+					),
 				inputNoCacheTokens: sum(s.chatMessage.inputNoCacheTokens).as('input_no_cache_tokens'),
 				inputCacheReadTokens: sum(s.chatMessage.inputCacheReadTokens).as('input_cache_read_tokens'),
 				inputCacheWriteTokens: sum(s.chatMessage.inputCacheWriteTokens).as('input_cache_write_tokens'),
@@ -197,7 +221,7 @@ export const getMessagesUsage = async (projectId: string, filter: UsageFilter): 
 			})
 			.from(s.chatMessage)
 			.innerJoin(s.chat, eq(s.chatMessage.chatId, s.chat.id))
-			.innerJoin(s.user, eq(s.chat.userId, s.user.id))
+			.innerJoin(s.user, eq(MESSAGE_SENDER_EXPR, s.user.id))
 			.leftJoin(costLookup.table, costLookup.joinCondition)
 			.where(and(...messageWhereConditions))
 			.groupBy(messageDateExpr),
@@ -208,14 +232,19 @@ export const getMessagesUsage = async (projectId: string, filter: UsageFilter): 
 				date: inferenceDateExpr.as('date'),
 				messageCount: sql<number>`0`.as('message_count'),
 				webMessageCount: sql<number>`0`.as('web_message_count'),
+				automationEditorMessageCount: sql<number>`0`.as('automation_editor_message_count'),
+				contextEditorMessageCount: sql<number>`0`.as('context_editor_message_count'),
+				automationMessageCount: sql<number>`0`.as('automation_message_count'),
 				slackMessageCount: sql<number>`0`.as('slack_message_count'),
 				teamsMessageCount: sql<number>`0`.as('teams_message_count'),
 				telegramMessageCount: sql<number>`0`.as('telegram_message_count'),
 				mattermostMessageCount: sql<number>`0`.as('mattermost_message_count'),
+				discordMessageCount: sql<number>`0`.as('discord_message_count'),
 				whatsappMessageCount: sql<number>`0`.as('whatsapp_message_count'),
 				adminMessageCount: sql<number>`0`.as('admin_message_count'),
 				mcpMessageCount: sql<number>`0`.as('mcp_message_count'),
 				contextRecommendationsMessageCount: sql<number>`0`.as('context_recommendations_message_count'),
+				testMessageCount: sql<number>`0`.as('test_message_count'),
 				inputNoCacheTokens: sum(s.llmInference.inputNoCacheTokens).as('input_no_cache_tokens'),
 				inputCacheReadTokens: sum(s.llmInference.inputCacheReadTokens).as('input_cache_read_tokens'),
 				inputCacheWriteTokens: sum(s.llmInference.inputCacheWriteTokens).as('input_cache_write_tokens'),
@@ -232,7 +261,7 @@ export const getMessagesUsage = async (projectId: string, filter: UsageFilter): 
 			.innerJoin(s.user, eq(s.llmInference.userId, s.user.id))
 			.leftJoin(
 				costLookup.table,
-				sql`cost_lookup.provider = ${s.llmInference.llmProvider} AND cost_lookup.model_id = ${s.llmInference.llmModelId}`,
+				costLookupJoin(s.llmInference.llmProvider, s.llmInference.llmModelId, s.llmInference.llmConfigId),
 			)
 			.where(and(...inferenceWhereConditions))
 			.groupBy(inferenceDateExpr),
@@ -246,14 +275,19 @@ export const getMessagesUsage = async (projectId: string, filter: UsageFilter): 
 			date: combinedUsage.date,
 			messageCount: sum(combinedUsage.messageCount),
 			webMessageCount: sum(combinedUsage.webMessageCount),
+			automationEditorMessageCount: sum(combinedUsage.automationEditorMessageCount),
+			contextEditorMessageCount: sum(combinedUsage.contextEditorMessageCount),
+			automationMessageCount: sum(combinedUsage.automationMessageCount),
 			slackMessageCount: sum(combinedUsage.slackMessageCount),
 			teamsMessageCount: sum(combinedUsage.teamsMessageCount),
 			telegramMessageCount: sum(combinedUsage.telegramMessageCount),
 			mattermostMessageCount: sum(combinedUsage.mattermostMessageCount),
+			discordMessageCount: sum(combinedUsage.discordMessageCount),
 			whatsappMessageCount: sum(combinedUsage.whatsappMessageCount),
 			adminMessageCount: sum(combinedUsage.adminMessageCount),
 			mcpMessageCount: sum(combinedUsage.mcpMessageCount),
 			contextRecommendationsMessageCount: sum(combinedUsage.contextRecommendationsMessageCount),
+			testMessageCount: sum(combinedUsage.testMessageCount),
 			inputNoCacheTokens: sum(combinedUsage.inputNoCacheTokens),
 			inputCacheReadTokens: sum(combinedUsage.inputCacheReadTokens),
 			inputCacheWriteTokens: sum(combinedUsage.inputCacheWriteTokens),
@@ -270,7 +304,78 @@ export const getMessagesUsage = async (projectId: string, filter: UsageFilter): 
 	return fillMissingDates(rows.map(normalizeMessageUsageRow), period, granularity);
 };
 
-export const getTotalUsage = async (projectId: string, filter: UsageFilter): Promise<TotalUsageRecord> => {
+export const getMessagesUsageByUser = async (
+	projectId: string,
+	filter: UsageFilter,
+	userId?: string,
+): Promise<UsageByUserRecord[]> => {
+	const { period } = filter;
+	const granularity = filter.granularity ?? resolveUsageChartGranularity(period);
+	const messageDateExpr = getDateExpr(s.chatMessage.createdAt, granularity);
+	const inferenceDateExpr = getDateExpr(s.llmInference.createdAt, granularity);
+	const { messageWhereConditions, inferenceWhereConditions } = buildUsageWhereConditions(projectId, filter, userId);
+
+	const costLookup = await createCostLookup(projectId);
+	const messageUsage = db.$with('message_usage_by_user').as(
+		db
+			.select({
+				date: messageDateExpr.as('date'),
+				userName: sql<string>`${s.user.name}`.as('user_name'),
+				messageCount:
+					sql<number>`count(distinct case when ${s.chatMessage.role} = 'user' then ${s.chatMessage.id} end)`.as(
+						'message_count',
+					),
+				totalTokens: sum(s.chatMessage.totalTokens).as('total_tokens'),
+				totalCost: sql<number>`sum(${TOTAL_COST_EXPR})`.as('total_cost'),
+			})
+			.from(s.chatMessage)
+			.innerJoin(s.chat, eq(s.chatMessage.chatId, s.chat.id))
+			.innerJoin(s.user, eq(MESSAGE_SENDER_EXPR, s.user.id))
+			.leftJoin(costLookup.table, costLookup.joinCondition)
+			.where(and(...messageWhereConditions))
+			.groupBy(messageDateExpr, s.user.name),
+	);
+	const inferenceUsage = db.$with('inference_usage_by_user').as(
+		db
+			.select({
+				date: inferenceDateExpr.as('date'),
+				userName: sql<string>`${s.user.name}`.as('user_name'),
+				messageCount: sql<number>`0`.as('message_count'),
+				totalTokens: sum(s.llmInference.totalTokens).as('total_tokens'),
+				totalCost: sql<number>`sum(${INFERENCE_TOTAL_COST_EXPR})`.as('total_cost'),
+			})
+			.from(s.llmInference)
+			.innerJoin(s.user, eq(s.llmInference.userId, s.user.id))
+			.leftJoin(
+				costLookup.table,
+				costLookupJoin(s.llmInference.llmProvider, s.llmInference.llmModelId, s.llmInference.llmConfigId),
+			)
+			.where(and(...inferenceWhereConditions))
+			.groupBy(inferenceDateExpr, s.user.name),
+	);
+	const combinedUsage = db
+		.$with('combined_usage_by_user')
+		.as(db.select().from(messageUsage).unionAll(db.select().from(inferenceUsage)));
+	const rows = await db
+		.with(messageUsage, inferenceUsage, combinedUsage)
+		.select({
+			date: combinedUsage.date,
+			userName: combinedUsage.userName,
+			messageCount: sum(combinedUsage.messageCount),
+			totalTokens: sum(combinedUsage.totalTokens),
+			totalCost: sum(combinedUsage.totalCost),
+		})
+		.from(combinedUsage)
+		.groupBy(({ date, userName }) => [date, userName]);
+
+	return groupUsageByDate(rows.map(normalizeUserUsageRow), period, granularity);
+};
+
+export const getTotalUsage = async (
+	projectId: string,
+	filter: UsageFilter,
+	userId?: string,
+): Promise<TotalUsageRecord> => {
 	const { period, provider } = filter;
 	const lookbackTs = getLookbackTimestamp(period);
 	const lookbackFilter =
@@ -282,17 +387,24 @@ export const getTotalUsage = async (projectId: string, filter: UsageFilter): Pro
 	if (provider) {
 		whereConditions.push(sql`${MESSAGE_USAGE_PROVIDER_EXPR} = ${provider}`);
 	}
-	addUserNameFilter(whereConditions, filter.userNames);
+	if (filter.llmConfigIds?.length) {
+		whereConditions.push(inArray(MESSAGE_USAGE_LLM_CONFIG_EXPR, filter.llmConfigIds));
+	}
+	if (userId) {
+		whereConditions.push(eq(MESSAGE_SENDER_EXPR, userId));
+	} else {
+		addUserNameFilter(whereConditions, filter.userNames);
+	}
 	addSourceFilter(whereConditions, filter.sources);
 
 	const rows = await db
 		.select({
 			totalMessages: sql<number>`count(distinct case when ${s.chatMessage.role} = 'user' then ${s.chatMessage.id} end)`,
-			uniqueUsers: sql<number>`count(distinct ${s.chat.userId})`,
+			uniqueUsers: sql<number>`count(distinct ${MESSAGE_SENDER_EXPR})`,
 		})
 		.from(s.chatMessage)
 		.innerJoin(s.chat, eq(s.chatMessage.chatId, s.chat.id))
-		.innerJoin(s.user, eq(s.chat.userId, s.user.id))
+		.innerJoin(s.user, eq(MESSAGE_SENDER_EXPR, s.user.id))
 		.where(and(...whereConditions));
 
 	return {
@@ -301,18 +413,46 @@ export const getTotalUsage = async (projectId: string, filter: UsageFilter): Pro
 	};
 };
 
-export const getUsedProviders = async (projectId: string): Promise<LlmProvider[]> => {
+/**
+ * Distinct people who sent a message anywhere in the organization. Counted in a single
+ * pass across projects so somebody active in several of them is still one active user.
+ */
+export const getOrgActiveUserCount = async (orgId: string, period: UsagePeriodRange): Promise<number> => {
+	const lookbackTs = getLookbackTimestamp(period);
+	const lookbackFilter =
+		dbConfig.dialect === Dialect.Postgres
+			? sql`${s.chatMessage.createdAt} >= ${new Date(lookbackTs).toISOString()}`
+			: sql`${s.chatMessage.createdAt} >= ${lookbackTs}`;
+
+	const rows = await db
+		.select({ activeUsers: sql<number>`count(distinct ${MESSAGE_SENDER_EXPR})` })
+		.from(s.chatMessage)
+		.innerJoin(s.chat, eq(s.chatMessage.chatId, s.chat.id))
+		.innerJoin(s.project, eq(s.chat.projectId, s.project.id))
+		.where(and(eq(s.project.orgId, orgId), eq(s.chatMessage.role, 'user'), lookbackFilter));
+
+	return Number(rows[0]?.activeUsers ?? 0);
+};
+
+/** The providers usage can be filtered by: a decision-only vendor shows in the totals but is not one of them. */
+export const getUsedProviders = async (projectId: string, userId?: string): Promise<LlmProvider[]> => {
 	const [messageRows, inferenceRows] = await Promise.all([
 		db
 			.selectDistinct({ provider: s.chatMessage.llmProvider })
 			.from(s.chatMessage)
 			.innerJoin(s.chat, eq(s.chatMessage.chatId, s.chat.id))
-			.where(and(eq(s.chat.projectId, projectId), isNotNull(s.chatMessage.llmProvider)))
+			.where(
+				and(
+					eq(s.chat.projectId, projectId),
+					isNotNull(s.chatMessage.llmProvider),
+					userId ? eq(MESSAGE_SENDER_EXPR, userId) : undefined,
+				),
+			)
 			.execute(),
 		db
 			.selectDistinct({ provider: s.llmInference.llmProvider })
 			.from(s.llmInference)
-			.where(eq(s.llmInference.projectId, projectId))
+			.where(and(eq(s.llmInference.projectId, projectId), userId ? eq(s.llmInference.userId, userId) : undefined))
 			.execute(),
 	]);
 
@@ -320,7 +460,7 @@ export const getUsedProviders = async (projectId: string): Promise<LlmProvider[]
 		...new Set(
 			[...messageRows, ...inferenceRows]
 				.map((row) => row.provider)
-				.filter((provider): provider is LlmProvider => provider !== null),
+				.filter((provider): provider is LlmProvider => !!provider && isLlmProvider(provider)),
 		),
 	];
 };
@@ -329,14 +469,19 @@ function normalizeMessageUsageRow(row: {
 	date: string;
 	messageCount: unknown;
 	webMessageCount: unknown;
+	automationEditorMessageCount: unknown;
+	contextEditorMessageCount: unknown;
+	automationMessageCount: unknown;
 	slackMessageCount: unknown;
 	teamsMessageCount: unknown;
 	telegramMessageCount: unknown;
 	mattermostMessageCount: unknown;
+	discordMessageCount: unknown;
 	whatsappMessageCount: unknown;
 	adminMessageCount: unknown;
 	mcpMessageCount: unknown;
 	contextRecommendationsMessageCount: unknown;
+	testMessageCount: unknown;
 	inputNoCacheTokens: unknown;
 	inputCacheReadTokens: unknown;
 	inputCacheWriteTokens: unknown;
@@ -356,14 +501,19 @@ function normalizeMessageUsageRow(row: {
 		date: row.date,
 		messageCount: Number(row.messageCount ?? 0),
 		webMessageCount: Number(row.webMessageCount ?? 0),
+		automationEditorMessageCount: Number(row.automationEditorMessageCount ?? 0),
+		contextEditorMessageCount: Number(row.contextEditorMessageCount ?? 0),
+		automationMessageCount: Number(row.automationMessageCount ?? 0),
 		slackMessageCount: Number(row.slackMessageCount ?? 0),
 		teamsMessageCount: Number(row.teamsMessageCount ?? 0),
 		telegramMessageCount: Number(row.telegramMessageCount ?? 0),
 		mattermostMessageCount: Number(row.mattermostMessageCount ?? 0),
+		discordMessageCount: Number(row.discordMessageCount ?? 0),
 		whatsappMessageCount: Number(row.whatsappMessageCount ?? 0),
 		adminMessageCount: Number(row.adminMessageCount ?? 0),
 		mcpMessageCount: Number(row.mcpMessageCount ?? 0),
 		contextRecommendationsMessageCount: Number(row.contextRecommendationsMessageCount ?? 0),
+		testMessageCount: Number(row.testMessageCount ?? 0),
 		inputNoCacheTokens: Number(row.inputNoCacheTokens ?? 0),
 		inputCacheReadTokens: Number(row.inputCacheReadTokens ?? 0),
 		inputCacheWriteTokens: Number(row.inputCacheWriteTokens ?? 0),
@@ -375,6 +525,72 @@ function normalizeMessageUsageRow(row: {
 		outputCost,
 		totalCost: inputNoCacheCost + inputCacheReadCost + inputCacheWriteCost + outputCost,
 	};
+}
+
+function normalizeUserUsageRow(row: {
+	date: string;
+	userName: string;
+	messageCount: unknown;
+	totalTokens: unknown;
+	totalCost: unknown;
+}): UsageByUserRow {
+	return {
+		date: row.date,
+		userName: row.userName,
+		messageCount: Number(row.messageCount ?? 0),
+		totalTokens: Number(row.totalTokens ?? 0),
+		totalCost: Number(row.totalCost ?? 0),
+	};
+}
+
+function groupUsageByDate(
+	rows: UsageByUserRow[],
+	period: UsagePeriodRange,
+	granularity: Granularity,
+): UsageByUserRecord[] {
+	const usersByDate = new Map<string, UserUsageBreakdown[]>();
+	for (const { date, ...user } of rows) {
+		const users = usersByDate.get(date) ?? [];
+		users.push(user);
+		usersByDate.set(date, users);
+	}
+
+	return generateDateSeries(period, granularity).map((date) => ({ date, users: usersByDate.get(date) ?? [] }));
+}
+
+function buildUsageWhereConditions(projectId: string, filter: UsageFilter, userId?: string) {
+	const { period, provider } = filter;
+	const lookbackTs = getLookbackTimestamp(period);
+	const messageLookbackFilter =
+		dbConfig.dialect === Dialect.Postgres
+			? sql`${s.chatMessage.createdAt} >= ${new Date(lookbackTs).toISOString()}`
+			: sql`${s.chatMessage.createdAt} >= ${lookbackTs}`;
+	const inferenceLookbackFilter =
+		dbConfig.dialect === Dialect.Postgres
+			? sql`${s.llmInference.createdAt} >= ${new Date(lookbackTs).toISOString()}`
+			: sql`${s.llmInference.createdAt} >= ${lookbackTs}`;
+
+	const messageWhereConditions = [eq(s.chat.projectId, projectId), messageLookbackFilter];
+	const inferenceWhereConditions = [eq(s.llmInference.projectId, projectId), inferenceLookbackFilter];
+	if (provider) {
+		messageWhereConditions.push(sql`${MESSAGE_USAGE_PROVIDER_EXPR} = ${provider}`);
+		inferenceWhereConditions.push(eq(s.llmInference.llmProvider, provider));
+	}
+	if (filter.llmConfigIds?.length) {
+		messageWhereConditions.push(inArray(MESSAGE_USAGE_LLM_CONFIG_EXPR, filter.llmConfigIds));
+		inferenceWhereConditions.push(inArray(s.llmInference.llmConfigId, filter.llmConfigIds));
+	}
+	if (userId) {
+		messageWhereConditions.push(eq(MESSAGE_SENDER_EXPR, userId));
+		inferenceWhereConditions.push(eq(s.llmInference.userId, userId));
+	} else {
+		addUserNameFilter(messageWhereConditions, filter.userNames);
+		addUserNameFilter(inferenceWhereConditions, filter.userNames);
+	}
+	addSourceFilter(messageWhereConditions, filter.sources);
+	addInferenceSourceFilter(inferenceWhereConditions, filter.sources);
+
+	return { messageWhereConditions, inferenceWhereConditions };
 }
 
 function addUserNameFilter(whereConditions: SQL<unknown>[], userNames: string[] | undefined) {
@@ -390,28 +606,54 @@ function addUserNameFilter(whereConditions: SQL<unknown>[], userNames: string[] 
 }
 
 function addSourceFilter(whereConditions: SQL<unknown>[], sources: UsageSource[] | undefined) {
-	if (!sources?.length) {
-		return;
-	}
-
-	const expr = or(...sources.map((source) => eq(MESSAGE_USAGE_SOURCE_EXPR, source)));
-	if (expr) {
-		whereConditions.push(expr);
-	}
+	addSourceCondition(whereConditions, MESSAGE_USAGE_SOURCE_EXPR, sources);
 }
 
 function addInferenceSourceFilter(whereConditions: SQL<unknown>[], sources: UsageSource[] | undefined) {
-	if (!sources?.length) {
-		return;
-	}
+	addSourceCondition(whereConditions, INFERENCE_USAGE_SOURCE_EXPR, sources);
+}
 
-	const expr = or(...sources.map((source) => eq(INFERENCE_USAGE_SOURCE_EXPR, source)));
+/** Without an explicit source selection, sources such as test runs are left out so they don't inflate real usage. */
+function addSourceCondition(
+	whereConditions: SQL<unknown>[],
+	sourceExpr: SQL<UsageSource | null>,
+	sources: UsageSource[] | undefined,
+) {
+	const expr = sources?.length
+		? or(...sources.map((source) => eq(sourceExpr, source)))
+		: notInArray(sql`coalesce(${sourceExpr}, '')`, HIDDEN_BY_DEFAULT_USAGE_SOURCES);
 	if (expr) {
 		whereConditions.push(expr);
 	}
 }
 
-function getDateExpr(field: SQLWrapper, granularity: Granularity): SQL<string> {
+/** A user message has no model of its own, so it takes the value of the assistant reply that answered it. */
+function replyValueForUserMessage<T>(column: Column): SQL<T> {
+	const replyColumn = sql`next_message.${sql.identifier(column.name)}`;
+	return sql<T>`case
+	when ${s.chatMessage.role} = 'user' then (
+		select ${replyColumn}
+		from chat_message as next_message
+		where next_message.chat_id = ${s.chatMessage.chatId}
+			and next_message.role = 'assistant'
+			and ${replyColumn} is not null
+			and next_message.created_at > ${s.chatMessage.createdAt}
+			and not exists (
+				select 1
+				from chat_message as next_user_message
+				where next_user_message.chat_id = ${s.chatMessage.chatId}
+					and next_user_message.role = 'user'
+					and next_user_message.created_at > ${s.chatMessage.createdAt}
+					and next_user_message.created_at < next_message.created_at
+			)
+		order by next_message.created_at asc
+		limit 1
+	)
+	else ${column}
+end`;
+}
+
+export function getDateExpr(field: SQLWrapper, granularity: Granularity): SQL<string> {
 	if (dbConfig.dialect === Dialect.Postgres) {
 		const format = sql.raw(`'${pgFormats[granularity]}'`);
 		return sql<string>`to_char(${field}, ${format})`;
@@ -421,7 +663,13 @@ function getDateExpr(field: SQLWrapper, granularity: Granularity): SQL<string> {
 	}
 }
 
-/** Build a SQL values table with cost-per-million for each (provider, modelId). */
+function costLookupJoin(provider: SQLWrapper, modelId: SQLWrapper, llmConfigId: SQLWrapper): SQL {
+	return sql`cost_lookup.provider = ${provider}
+		AND cost_lookup.model_id = ${modelId}
+		AND cost_lookup.llm_config_id = coalesce(${llmConfigId}, '')`;
+}
+
+/** Build a SQL values table with cost-per-million for each provider, model and credential. */
 async function buildCostValuesTable(projectId: string): Promise<SQL> {
 	const tuples = await getCostLookupTuples(projectId);
 
@@ -429,50 +677,154 @@ async function buildCostValuesTable(projectId: string): Promise<SQL> {
 		const rows = tuples.map(tupleToValuesRow);
 		return sql`(VALUES ${sql.join(rows, sql`, `)}) AS cost_lookup(${sql.raw(COST_COLS.join(', '))})`;
 	} else {
-		const [first, ...rest] = tuples;
-		const firstRow = tupleToSelectRow(first, true);
-		const restRows = rest.map((t) => tupleToSelectRow(t, false));
-		return sql`(${sql.join([firstRow, ...restRows], sql` UNION ALL `)}) AS cost_lookup`;
+		const rows = tuples.map(tupleToSqliteValuesRow);
+		const columns = COST_COLS.map((column, index) => `column${index + 1} AS ${column}`).join(', ');
+		return sql`(SELECT ${sql.raw(columns)} FROM (VALUES ${sql.join(rows, sql`, `)})) AS cost_lookup`;
 	}
 }
 
-async function getCostLookupTuples(projectId: string): Promise<CostLookupTuple[]> {
-	const costs = new Map<string, ModelCosts>();
-
-	for (const [provider, config] of Object.entries(LLM_PROVIDERS)) {
-		for (const model of config.models) {
-			costs.set(`${provider}\u0000${model.id}`, { ...model.costPerM });
+export async function getCostLookupTuples(projectId: string): Promise<CostLookupTuple[]> {
+	const [usedModels, availableModels, declaredSources, retainedConfigs] = await Promise.all([
+		getProjectUsedModels(projectId),
+		getProjectAvailableModels(projectId),
+		getProjectDeclaredModels(projectId),
+		getAllProjectLlmConfigs(projectId),
+	]);
+	const declaredPrices = new Map<string, ModelCosts | undefined>(
+		[...getCatalogueModels(), ...usedModels, ...availableModels].map((model) => [costKey(model), undefined]),
+	);
+	const legacyCredentialPrices = new Set<string>();
+	for (const config of retainedConfigs) {
+		for (const model of config.customModels) {
+			const legacyKey = costKey({ provider: config.provider, modelId: model.id });
+			declaredPrices.set(
+				costKey({ provider: config.provider, modelId: model.id, llmConfigId: config.id }),
+				model.costPerM,
+			);
+			if (!legacyCredentialPrices.has(legacyKey)) {
+				declaredPrices.set(legacyKey, model.costPerM);
+				legacyCredentialPrices.add(legacyKey);
+			}
 		}
 	}
 
-	for (const { provider, models } of await getProjectDeclaredModels(projectId)) {
+	for (const { provider, llmConfigId, models } of declaredSources) {
 		for (const model of models) {
-			const key = `${provider}\u0000${model.id}`;
-			costs.set(key, { ...costs.get(key), ...model.costPerM });
+			declaredPrices.set(costKey({ provider, modelId: model.id, llmConfigId }), model.costPerM);
 		}
 	}
 
-	return [...costs].map(([key, cost]) => {
-		const [provider, modelId] = key.split('\u0000');
-		return [
-			provider,
-			modelId,
-			cost.inputNoCache ?? 0,
-			cost.inputCacheRead ?? 0,
-			cost.inputCacheWrite ?? 0,
-			cost.output ?? 0,
-		] satisfies CostLookupTuple;
+	const tuples = [...declaredPrices].flatMap(([key, declared]) => {
+		const [provider, modelId, llmConfigId] = key.split('\u0000') as [PricedProvider, string, string];
+		const prices = resolveModelPrices(provider, modelId, declared);
+		return prices ? [toCostLookupTuple(provider, modelId, llmConfigId, prices)] : [];
 	});
+	return tuples.length > 0 ? tuples : [toCostLookupTuple('', '', '', {})];
+}
+
+function getCatalogueModels(): ProjectModel[] {
+	return [...listModels(PROVIDER_META), ...listModels(DECISION_PROVIDER_META)];
+}
+
+function listModels(catalogue: Record<string, { models: readonly { id: string }[] }>): ProjectModel[] {
+	return Object.entries(catalogue).flatMap(([provider, meta]) =>
+		meta.models.map((model) => ({ provider: provider as PricedProvider, modelId: model.id })),
+	);
+}
+
+/**
+ * Cached because budget checks build the cost lookup on every message. Models used since the cache was filled are read
+ * fresh, since a credential can run a model outside its picker, such as a summary model; the window starts one TTL
+ * earlier to absorb clock skew between the app and the database.
+ */
+async function getProjectUsedModels(projectId: string): Promise<ProjectModel[]> {
+	const cached = usedModelsCache.get(projectId);
+	if (cached && cached.expiresAt > Date.now()) {
+		const [models, recentModels] = await Promise.all([
+			cached.models,
+			queryProjectUsedModels(projectId, cached.since),
+		]);
+		return [...models, ...recentModels];
+	}
+	evictExpiredUsedModels();
+	const since = new Date(Date.now() - USED_MODELS_CACHE_TTL_MS);
+	const models = queryProjectUsedModels(projectId);
+	usedModelsCache.set(projectId, { expiresAt: Date.now() + USED_MODELS_CACHE_TTL_MS, since, models });
+	models.catch(() => usedModelsCache.delete(projectId));
+	return models;
+}
+
+function evictExpiredUsedModels(): void {
+	const now = Date.now();
+	for (const [projectId, entry] of usedModelsCache) {
+		if (entry.expiresAt <= now) {
+			usedModelsCache.delete(projectId);
+		}
+	}
+}
+
+async function queryProjectUsedModels(projectId: string, since?: Date): Promise<ProjectModel[]> {
+	const [messageModels, inferenceModels] = await Promise.all([
+		db
+			.selectDistinct({
+				provider: s.chatMessage.llmProvider,
+				modelId: s.chatMessage.llmModelId,
+				llmConfigId: s.chatMessage.llmConfigId,
+			})
+			.from(s.chatMessage)
+			.innerJoin(s.chat, eq(s.chatMessage.chatId, s.chat.id))
+			.where(
+				and(
+					eq(s.chat.projectId, projectId),
+					isNotNull(s.chatMessage.llmModelId),
+					since && gte(s.chatMessage.createdAt, since),
+				),
+			)
+			.execute(),
+		db
+			.selectDistinct({
+				provider: s.llmInference.llmProvider,
+				modelId: s.llmInference.llmModelId,
+				llmConfigId: s.llmInference.llmConfigId,
+			})
+			.from(s.llmInference)
+			.where(and(eq(s.llmInference.projectId, projectId), since && gte(s.llmInference.createdAt, since)))
+			.execute(),
+	]);
+	const models: ProjectModel[] = [];
+	for (const { provider, modelId, llmConfigId } of [...messageModels, ...inferenceModels]) {
+		if (provider && modelId) {
+			models.push({ provider, modelId, ...(llmConfigId && { llmConfigId }) });
+		}
+	}
+	return models;
+}
+
+function costKey({ provider, modelId, llmConfigId }: ProjectModel): string {
+	return `${provider}\u0000${modelId}\u0000${llmConfigId ?? ''}`;
+}
+
+function toCostLookupTuple(
+	provider: string,
+	modelId: string,
+	llmConfigId: string,
+	prices: ModelCosts,
+): CostLookupTuple {
+	return [
+		provider,
+		modelId,
+		llmConfigId,
+		prices.inputNoCache ?? 0,
+		prices.inputCacheRead ?? 0,
+		prices.inputCacheWrite ?? 0,
+		prices.output ?? 0,
+	];
 }
 
 function tupleToValuesRow(tuple: CostLookupTuple): SQL {
-	return sql`(${tuple[0]}::text, ${tuple[1]}::text, ${tuple[2]}::double precision, ${tuple[3]}::double precision, ${tuple[4]}::double precision, ${tuple[5]}::double precision)`;
+	return sql`(${tuple[0]}::text, ${tuple[1]}::text, ${tuple[2]}::text, ${tuple[3]}::double precision, ${tuple[4]}::double precision, ${tuple[5]}::double precision, ${tuple[6]}::double precision)`;
 }
 
-function tupleToSelectRow(tuple: CostLookupTuple, withAliases: boolean): SQL {
-	if (!withAliases) {
-		return sql`SELECT ${tuple[0]}, ${tuple[1]}, ${tuple[2]}, ${tuple[3]}, ${tuple[4]}, ${tuple[5]}`;
-	}
-
-	return sql`SELECT ${tuple[0]} AS provider, ${tuple[1]} AS model_id, ${tuple[2]} AS input_no_cache, ${tuple[3]} AS input_cache_read, ${tuple[4]} AS input_cache_write, ${tuple[5]} AS output`;
+function tupleToSqliteValuesRow(tuple: CostLookupTuple): SQL {
+	return sql`(${tuple[0]}, ${tuple[1]}, ${tuple[2]}, ${tuple[3]}, ${tuple[4]}, ${tuple[5]}, ${tuple[6]})`;
 }

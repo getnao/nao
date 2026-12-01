@@ -1,35 +1,42 @@
-import { useState } from 'react';
+import { getDefaultModelId, getModelParameterSpec, getProviderAuth, PROVIDER_META } from '@nao/backend/provider-meta';
+import { providerKind, providerLabels } from '@nao/shared/types';
 import { useForm } from '@tanstack/react-form';
 import { Check, ChevronDown, MoreHorizontal, Plus, TriangleAlert, X } from 'lucide-react';
-import { getDefaultModelId, getModelParameterSpec, getProviderAuth, PROVIDER_META } from '@nao/backend/provider-meta';
-import { NAMED_PROVIDER_KIND, providerKind, providerLabels, toProviderName } from '@nao/shared/types';
+import { useEffect, useRef, useState } from 'react';
+
 import { CustomModelDialog } from './custom-model-dialog';
+import { DatabricksServingEndpoints } from './databricks-serving-endpoints';
 import { ModelParametersDialog } from './model-parameters-dialog';
 import { applySavedModelSettings } from './model-settings-overrides';
-import type { CustomModelMetadata, ModelSettingsMap } from '@nao/backend/llm';
 import type { LlmProvider } from '@nao/shared/types';
-import { Button } from '@/components/ui/button';
+import type { CustomModelMetadata, ModelSettingsMap } from '@nao/backend/llm';
 import { Input } from '@/components/ui/input';
-import { PasswordField, TextField, TextareaField, FormError } from '@/components/ui/form-fields';
+import { FormError, PasswordField, TextareaField, TextField } from '@/components/ui/form-fields';
+import { Button } from '@/components/ui/button';
 
 /** Where credentials already come from when the UI is only layering settings on top. */
-export type InheritedKeySource = 'env' | 'config';
+export type InheritedKeySource = 'env' | 'config' | 'decision';
 
 const INHERITED_KEY_LABELS: Record<InheritedKeySource, string> = {
 	env: 'env',
 	config: 'nao_config.yaml',
+	decision: 'Decision models',
 };
 
 export interface LlmProviderFormProps {
 	provider: LlmProvider;
+	configId?: string;
 	isEditing: boolean;
 	inheritedKeySource: InheritedKeySource | null;
+	initialName?: string;
 	initialValues?: {
 		enabledModels: string[];
 		customModels: CustomModelMetadata[];
 		modelSettings: ModelSettingsMap;
 		baseUrl: string;
 	};
+	/** Model whose settings dialog opens as soon as the form is shown. */
+	initialEditedModelId?: string;
 	currentModels: readonly { id: string; name: string; default?: boolean }[];
 	takenNames?: readonly string[];
 	onSubmit: (values: {
@@ -51,9 +58,12 @@ export interface LlmProviderFormProps {
 
 export function LlmProviderForm({
 	provider,
+	configId,
 	isEditing,
 	inheritedKeySource,
+	initialName,
 	initialValues,
+	initialEditedModelId,
 	currentModels,
 	takenNames = [],
 	onSubmit,
@@ -66,9 +76,33 @@ export function LlmProviderForm({
 }: LlmProviderFormProps) {
 	const [showAdvanced, setShowAdvanced] = useState(!!initialValues?.baseUrl);
 	const [customModelInput, setCustomModelInput] = useState('');
-	const [editingCustomModelId, setEditingCustomModelId] = useState<string | null>(null);
-	const [editingModelParamsId, setEditingModelParamsId] = useState<string | null>(null);
+	const isCustomModel = (modelId: string) => !currentModels.some((m) => m.id === modelId);
 	const supportsModelParameters = (modelId: string) => getModelParameterSpec(provider, modelId).length > 0;
+	function resolveEditingCustomModelId(modelId: string | undefined): string | null {
+		return modelId && isCustomModel(modelId) ? modelId : null;
+	}
+	function resolveEditingModelParamsId(modelId: string | undefined): string | null {
+		return modelId && !isCustomModel(modelId) && supportsModelParameters(modelId) ? modelId : null;
+	}
+	const [editingCustomModelId, setEditingCustomModelId] = useState<string | null>(() =>
+		resolveEditingCustomModelId(initialEditedModelId),
+	);
+	const [editingModelParamsId, setEditingModelParamsId] = useState<string | null>(() =>
+		resolveEditingModelParamsId(initialEditedModelId),
+	);
+	const [focusedModelId, setFocusedModelId] = useState(initialEditedModelId);
+	if (initialEditedModelId !== focusedModelId) {
+		setFocusedModelId(initialEditedModelId);
+		setEditingCustomModelId(resolveEditingCustomModelId(initialEditedModelId));
+		setEditingModelParamsId(resolveEditingModelParamsId(initialEditedModelId));
+	}
+	const containerRef = useRef<HTMLDivElement>(null);
+
+	useEffect(() => {
+		if (initialEditedModelId) {
+			containerRef.current?.scrollIntoView({ block: 'center' });
+		}
+	}, [initialEditedModelId]);
 	const providerAuth = getProviderAuth(provider);
 	const showApiKey = providerAuth.apiKey !== 'none';
 	const extraFields = providerAuth.extraFields ?? [];
@@ -76,8 +110,6 @@ export function LlmProviderForm({
 	const providerLabel = providerLabels[kind];
 	const providerMeta = PROVIDER_META[kind];
 	const defaultModelId = getDefaultModelId(provider);
-	// A project can hold several endpoints of this kind, told apart by the name given here.
-	const needsName = !isEditing && kind === NAMED_PROVIDER_KIND;
 
 	const defaultCredentials = Object.fromEntries(extraFields.map((f) => [f.name, '']));
 	const inheritedKeyLabel = inheritedKeySource ? INHERITED_KEY_LABELS[inheritedKeySource] : null;
@@ -86,7 +118,7 @@ export function LlmProviderForm({
 		defaultValues: {
 			apiKey: '',
 			credentials: defaultCredentials,
-			name: '',
+			name: initialName ?? '',
 			enabledModels: initialValues?.enabledModels ?? [],
 			customModels: initialValues?.customModels ?? ([] as CustomModelMetadata[]),
 			modelSettings: initialValues?.modelSettings ?? ({} as ModelSettingsMap),
@@ -98,7 +130,7 @@ export function LlmProviderForm({
 			await onSubmit({
 				apiKey: value.apiKey || undefined,
 				credentials: Object.keys(filledCredentials).length > 0 ? filledCredentials : undefined,
-				name: needsName ? value.name : undefined,
+				name: value.name,
 				enabledModels: value.enabledModels,
 				customModels: value.customModels,
 				modelSettings: value.modelSettings,
@@ -134,7 +166,11 @@ export function LlmProviderForm({
 		return `Enter your ${providerLabel} API key`;
 	};
 
-	const isCustomModel = (modelId: string) => !currentModels.some((m) => m.id === modelId);
+	const saveProviderIfEditing = () => {
+		if (isEditing) {
+			void form.handleSubmit();
+		}
+	};
 
 	const addCustomModel = () => {
 		const trimmed = customModelInput.trim();
@@ -149,25 +185,24 @@ export function LlmProviderForm({
 	};
 
 	const nameError = (value: string): string | undefined => {
-		const normalized = toProviderName(value);
-		if (!value) {
-			return undefined;
+		const trimmed = value.trim();
+		if (!trimmed) {
+			return 'Enter a credential name.';
 		}
-		if (!normalized) {
-			return 'Name this endpoint with letters, digits and dashes.';
+		if (trimmed.length > 80) {
+			return 'Credential names can be at most 80 characters.';
 		}
-		return takenNames.includes(normalized) ? `An endpoint named ${normalized} already exists.` : undefined;
+		return takenNames.includes(trimmed) ? `A credential named ${trimmed} already exists.` : undefined;
 	};
 
 	const nameField = (
 		<form.Field name='name' validators={{ onChange: ({ value }: { value: string }) => nameError(value) }}>
 			{(field) => {
-				const normalized = toProviderName(field.state.value);
 				const invalid = nameError(field.state.value);
 				return (
 					<div className='grid gap-2'>
 						<label htmlFor='provider-name' className='text-sm font-medium text-foreground'>
-							Name <span className='text-muted-foreground font-normal'>(required)</span>
+							Credential name <span className='text-muted-foreground font-normal'>(required)</span>
 						</label>
 						<Input
 							id='provider-name'
@@ -176,13 +211,11 @@ export function LlmProviderForm({
 							onChange={(e) => field.handleChange(e.target.value)}
 							onBlur={field.handleBlur}
 							required
-							placeholder='e.g., my-vllm'
+							maxLength={80}
+							placeholder={`e.g., ${providerLabel} production`}
 						/>
 						<p className={`text-xs ${invalid ? 'text-destructive' : 'text-muted-foreground'}`}>
-							{invalid ??
-								(normalized
-									? `Models of this endpoint are listed under ${normalized}.`
-									: 'How this endpoint is named across the app, so you can add several of them.')}
+							{invalid ?? 'Shown in model selectors and user-group access settings.'}
 						</p>
 					</div>
 				);
@@ -197,7 +230,7 @@ export function LlmProviderForm({
 					className={providerMeta.requiresBaseUrl ? 'grid gap-2' : 'grid gap-2 pl-4 border-l-2 border-border'}
 				>
 					<label htmlFor='base-url' className='text-sm font-medium text-foreground'>
-						Base URL{' '}
+						{providerMeta.baseUrlField?.label ?? 'Base URL'}{' '}
 						<span className='text-muted-foreground font-normal'>
 							{providerMeta.requiresBaseUrl ? '(required)' : '(optional)'}
 						</span>
@@ -209,12 +242,13 @@ export function LlmProviderForm({
 						onChange={(e) => field.handleChange(e.target.value)}
 						onBlur={field.handleBlur}
 						required={providerMeta.requiresBaseUrl}
-						placeholder={`e.g., ${providerMeta.defaultBaseUrl ?? 'http://localhost:8000/v1'}`}
+						placeholder={`e.g., ${providerMeta.baseUrlField?.placeholder ?? providerMeta.defaultBaseUrl ?? 'http://localhost:8000/v1'}`}
 					/>
 					<p className='text-xs text-muted-foreground'>
-						{providerMeta.requiresBaseUrl
-							? 'The OpenAI-compatible endpoint to call, up to and including its version segment.'
-							: 'Use a custom endpoint instead of the default provider URL.'}
+						{providerMeta.baseUrlField?.description ??
+							(providerMeta.requiresBaseUrl
+								? 'The OpenAI-compatible endpoint to call, up to and including its version segment.'
+								: 'Use a custom endpoint instead of the default provider URL.')}
 					</p>
 				</div>
 			)}
@@ -257,7 +291,7 @@ export function LlmProviderForm({
 				</div>
 			)}
 
-			{needsName && nameField}
+			{nameField}
 
 			{showApiKey && (
 				<PasswordField
@@ -429,6 +463,18 @@ export function LlmProviderForm({
 									<Plus className='size-4' />
 								</Button>
 							</div>
+							{kind === 'databricks' && (
+								<DatabricksServingEndpoints
+									configId={configId}
+									getConnection={() => ({
+										baseUrl: form.getFieldValue('baseUrl'),
+										apiKey: form.getFieldValue('apiKey'),
+										credentials: form.getFieldValue('credentials'),
+									})}
+									enabledModels={enabledModels}
+									onAdd={(endpoint) => field.handleChange([...enabledModels, endpoint])}
+								/>
+							)}
 						</div>
 					);
 				}}
@@ -501,6 +547,7 @@ export function LlmProviderForm({
 							settings,
 						});
 						form.setFieldValue('modelSettings', next.modelSettings);
+						saveProviderIfEditing();
 					}}
 				/>
 			)}
@@ -541,6 +588,7 @@ export function LlmProviderForm({
 								form.setFieldValue('enabledModels', next.enabledModels);
 							}
 							field.handleChange(next.modelSettings);
+							saveProviderIfEditing();
 						}}
 					/>
 				);
@@ -560,7 +608,9 @@ export function LlmProviderForm({
 
 	return (
 		<>
-			<div className='flex flex-col gap-3 p-4 rounded-lg border border-primary/50 bg-muted/30'>{content}</div>
+			<div ref={containerRef} className='flex flex-col gap-3 p-4 rounded-lg border border-primary/50 bg-muted/30'>
+				{content}
+			</div>
 			{customModelDialog}
 			{modelParametersDialog}
 		</>

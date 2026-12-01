@@ -1,17 +1,24 @@
-import { REPO_PROVIDERS, type RepoProvider } from '@nao/shared/types';
+import { REPO_PROVIDERS } from '@nao/shared/types';
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 
 import * as activityQueries from '../queries/activity.queries';
-import * as userQueries from '../queries/user.queries';
-import type { ContextExplorerFileAccess } from '../services/context-explorer.service';
+import * as chatQueries from '../queries/chat.queries';
+import { generateContextCommitMessage } from '../services/context-commit-message.service';
+import { startContextEditChat } from '../services/context-editor.service';
 import {
+	createDraftFile,
 	getFileTree,
 	MAX_CONTEXT_FILE_SIZE,
 	readFileContent,
 	searchFileContents,
 	writeFileContent,
 } from '../services/context-explorer.service';
+import {
+	createGitContext,
+	createSafeFileAccess,
+	createStrictFileAccess,
+} from '../services/context-explorer-access.service';
 import {
 	commitContextChanges,
 	connectContextRepository,
@@ -25,27 +32,52 @@ import {
 	getContextFileDiff,
 	getContextRepositoryStatus,
 	getHistoricalContextDiffActions,
+	listContextRepositoryBranches,
+	pullContextBranch,
 	pullLiveContext,
-	resolveContextExplorerGit,
 	resolveContextExplorerGitSafely,
 	sanitizeLiveContextError,
 	suggestContextBranchName,
 	switchContextBranch,
+	undoLastContextCommit,
 	updateContextWorktree,
 } from '../services/context-explorer-git.service';
 import { pushContextExplorerBranch } from '../services/context-explorer-pr.service';
-import { getRepoProviderDisplayName } from '../services/review-request-provider';
 import {
-	ContextProjectResolutionError,
-	resolveContextRepository,
-	resolveContextSourceGitToken,
-} from '../utils/context-repo';
+	applyOwnerToTableFiles,
+	listContextFileHeaderProblems,
+	listContextFileOwners,
+	listContextFileSummaries,
+	listTableFileOwners,
+} from '../services/context-file-header.service';
+import { getMostReadContextFiles } from '../services/context-file-reads.service';
+import { listRecentContextChanges } from '../services/context-recent-changes.service';
+import { assertRepositoryEditable, readManagedGithubRepositoryFullName } from '../services/managed-github-repository';
+import {
+	discardAllNaoDraftFiles,
+	discardNaoDraftFile,
+	getNaoDraftFileDiff,
+	getNaoDraftFileTree,
+	hasContextRepository,
+	listNaoDraftChanges,
+	moveNaoDraftToWorktree,
+	searchNaoDraftContents,
+} from '../services/nao-draft.service';
+import { assertNoProjectSyncWritingFiles, withProjectSyncIdleWorktree } from '../services/project-sync.service';
+import { getRepoProviderDisplayName } from '../services/review-request-provider';
+import { resolveRepositoryProvider } from '../services/shared-github-token.service';
+import { listActiveUserGroups } from '../services/user-group-availability.service';
+import { skillNameSchema } from '../types/user-skill';
+import { ContextProjectResolutionError } from '../utils/context-repo';
 import { logger, serializeError } from '../utils/logger';
-import { adminProtectedProcedure, contextAdminProtectedProcedure } from './trpc';
+import { draftOwnerOf, requireProjectPath } from './route-context';
+import { cloudBillingAdminProcedure, cloudBillingContextAdminProcedure, contextAdminProtectedProcedure } from './trpc';
 
 const branchSchema = z.string().trim().min(1).max(200);
 const pathsSchema = z.array(z.string()).min(1).max(100);
+const commitPathsSchema = z.union([pathsSchema, z.literal('all')]);
 const commitSchema = z.string().regex(/^[a-f0-9]{40,64}$/i);
+const fileOwnerSchema = z.string().trim().min(1).max(320).nullable();
 const MAX_PULL_HISTORY_FILES = 1_000;
 const fileDiffInputSchema = z
 	.object({
@@ -75,7 +107,12 @@ const pullPayloadSchema = z.object({
 
 export const contextExplorerRoutes = {
 	getRepositoryStatus: contextAdminProtectedProcedure.query(async ({ ctx }) => {
-		return getContextRepositoryStatus(await createGitContext(ctx.project.id, ctx.project.path, ctx.user));
+		const context = await createGitContext(ctx.project.id, ctx.project.path, ctx.user);
+		const status = await getContextRepositoryStatus(context);
+		const isManagedRepository =
+			status.gitUnavailableReason === 'no-repo' &&
+			(await readManagedGithubRepositoryFullName(context.projectFolder)) !== null;
+		return { ...status, isManagedRepository };
 	}),
 
 	getLiveContextPullHistory: contextAdminProtectedProcedure.query(async ({ ctx }) => {
@@ -88,7 +125,7 @@ export const contextExplorerRoutes = {
 		return entries.map((entry, index) => ({ ...entry, fileExplorerAction: actions[index] ?? 'update' }));
 	}),
 
-	pullLiveContext: adminProtectedProcedure.mutation(async ({ ctx }) => {
+	pullLiveContext: cloudBillingAdminProcedure.mutation(async ({ ctx }) => {
 		const activity = await activityQueries.startContextPullActivity(ctx.project.id, ctx.user.id);
 		let token: string | null | undefined;
 		try {
@@ -137,7 +174,7 @@ export const contextExplorerRoutes = {
 		}
 	}),
 
-	connectRepository: contextAdminProtectedProcedure
+	connectRepository: cloudBillingContextAdminProcedure
 		.input(
 			z.object({
 				provider: z.enum(REPO_PROVIDERS),
@@ -148,13 +185,16 @@ export const contextExplorerRoutes = {
 			}),
 		)
 		.mutation(async ({ ctx, input }) => {
+			await assertRepositoryEditable(ctx.project.path);
 			const projectFolder = requireProjectPath(ctx.project.path);
+			const provider = await resolveRepositoryProvider(ctx.project.id, input.provider);
 			const context: ContextExplorerGitContext = {
 				projectId: ctx.project.id,
 				projectFolder,
 				userId: ctx.user.id,
 				user: { name: ctx.user.name, email: ctx.user.email },
-				token: await getProviderToken(input.provider, ctx.user.id),
+				token: await provider.getToken(ctx.user.id),
+				providerOverride: provider,
 			};
 			if (!context.token) {
 				throw new TRPCError({
@@ -162,10 +202,16 @@ export const contextExplorerRoutes = {
 					message: `Connect your ${getRepoProviderDisplayName(input.provider)} account first.`,
 				});
 			}
-			return connectContextRepository({ ...context, token: context.token, ...input });
+			const connection = await connectContextRepository({ ...context, token: context.token, ...input });
+			const git = await resolveContextExplorerGitSafely(context);
+			if (git.status === 'available') {
+				await moveNaoDraftToWorktree(draftOwnerOf(ctx), git.repo);
+			}
+			return connection;
 		}),
 
-	disconnectRepository: contextAdminProtectedProcedure.mutation(async ({ ctx }) => {
+	disconnectRepository: cloudBillingContextAdminProcedure.mutation(async ({ ctx }) => {
+		await assertRepositoryEditable(ctx.project.path);
 		return disconnectContextRepository({
 			projectId: ctx.project.id,
 			projectFolder: requireProjectPath(ctx.project.path),
@@ -174,16 +220,53 @@ export const contextExplorerRoutes = {
 	}),
 
 	getFileTree: contextAdminProtectedProcedure.query(async ({ ctx }) => {
-		const entries = await getFileTree(requireProjectPath(ctx.project.path));
-		return { entries };
+		const projectFolder = requireProjectPath(ctx.project.path);
+		const hasRepository = await hasContextRepository(ctx.project.id);
+		const managedRepository = hasRepository ? null : await readManagedGithubRepositoryFullName(projectFolder);
+		const entries = hasRepository
+			? await getFileTree(await createSafeFileAccess(ctx.project.id, ctx.project.path, ctx.user))
+			: managedRepository
+				? await getFileTree(projectFolder)
+				: await getNaoDraftFileTree(draftOwnerOf(ctx), projectFolder);
+		return { entries, isManagedRepository: managedRepository !== null };
 	}),
+
+	getRulesPreviewGroups: contextAdminProtectedProcedure.query(async ({ ctx }) => {
+		const groups = await listActiveUserGroups(ctx.project.id);
+		return {
+			enforced: true as const,
+			groups: groups.map(({ id, name, isDefault }) => ({ id, name, isDefault })),
+		};
+	}),
+
+	listFileOwners: contextAdminProtectedProcedure.query(async ({ ctx }) => listContextFileOwners(ctx.project.id)),
+
+	getFileHeaderProblems: contextAdminProtectedProcedure.query(async ({ ctx }) => {
+		const access = await createSafeFileAccess(ctx.project.id, ctx.project.path, ctx.user);
+		return listContextFileHeaderProblems(ctx.project.id, access);
+	}),
+
+	listTableFileOwners: contextAdminProtectedProcedure
+		.input(z.object({ path: z.string() }))
+		.query(async ({ ctx, input }) => {
+			const access = await createSafeFileAccess(ctx.project.id, ctx.project.path, ctx.user);
+			return listTableFileOwners(ctx.project.id, input.path, access);
+		}),
+
+	applyOwnerToTableFiles: cloudBillingContextAdminProcedure
+		.input(z.object({ path: z.string(), owner: fileOwnerSchema, onlyPaths: pathsSchema.optional() }))
+		.mutation(async ({ ctx, input }) => {
+			const access = await createStrictFileAccess(ctx.project.id, ctx.project.path, ctx.user);
+			await assertNoProjectSyncWritingFiles(ctx.project.id, ctx.user.id, Boolean(access.managedRepository));
+			return applyOwnerToTableFiles(ctx.project.id, input.path, input.owner, access, input.onlyPaths);
+		}),
 
 	readFile: contextAdminProtectedProcedure.input(z.object({ path: z.string() })).query(async ({ ctx, input }) => {
 		const access = await createSafeFileAccess(ctx.project.id, ctx.project.path, ctx.user);
 		return readFileContent(input.path, access);
 	}),
 
-	writeFile: contextAdminProtectedProcedure
+	writeFile: cloudBillingContextAdminProcedure
 		.input(
 			z.object({
 				path: z.string(),
@@ -193,18 +276,73 @@ export const contextExplorerRoutes = {
 		)
 		.mutation(async ({ ctx, input }) => {
 			const access = await createStrictFileAccess(ctx.project.id, ctx.project.path, ctx.user);
+			await assertNoProjectSyncWritingFiles(ctx.project.id, ctx.user.id, Boolean(access.managedRepository));
 			return writeFileContent(input.path, input.content, input.expectedHash, access);
 		}),
 
+	createSkill: cloudBillingContextAdminProcedure
+		.input(
+			z.object({
+				name: skillNameSchema,
+				description: z.string().trim().max(1_000),
+				body: z.string().trim().max(50_000).optional(),
+			}),
+		)
+		.mutation(async ({ ctx, input }) => {
+			const access = await createStrictFileAccess(ctx.project.id, ctx.project.path, ctx.user);
+			await assertNoProjectSyncWritingFiles(ctx.project.id, ctx.user.id, Boolean(access.managedRepository));
+			const path = `/agent/skills/${input.name}.md`;
+			const content = buildSkillTemplate(input.name, input.description, ctx.user.email, input.body);
+			await createDraftFile(path, content, access);
+			return { path };
+		}),
+
+	startEditChat: cloudBillingContextAdminProcedure.mutation(async ({ ctx }) =>
+		startContextEditChat({ userId: ctx.user.id, projectId: ctx.project.id }),
+	),
+
+	getMostReadFiles: contextAdminProtectedProcedure.query(async ({ ctx }) => getMostReadContextFiles(ctx.project.id)),
+
+	getFileSummaries: contextAdminProtectedProcedure.query(async ({ ctx }) => {
+		const access = await createSafeFileAccess(ctx.project.id, ctx.project.path, ctx.user);
+		return listContextFileSummaries(ctx.project.id, access);
+	}),
+
+	getRecentChanges: contextAdminProtectedProcedure.query(async ({ ctx }) => {
+		const access = await createSafeFileAccess(ctx.project.id, ctx.project.path, ctx.user);
+		return { changes: listRecentContextChanges(access) };
+	}),
+
+	latestEditChat: contextAdminProtectedProcedure.query(async ({ ctx }): Promise<{ chatId: string | null }> => {
+		return { chatId: await chatQueries.getLatestContextEditChatId(ctx.user.id, ctx.project.id) };
+	}),
+
 	searchContent: contextAdminProtectedProcedure
 		.input(z.object({ query: z.string().min(2).max(200) }))
-		.query(({ ctx, input }) => searchFileContents(input.query, requireProjectPath(ctx.project.path))),
+		.query(async ({ ctx, input }) => {
+			const projectFolder = requireProjectPath(ctx.project.path);
+			if (await hasContextRepository(ctx.project.id)) {
+				return searchFileContents(
+					input.query,
+					await createSafeFileAccess(ctx.project.id, ctx.project.path, ctx.user),
+				);
+			}
+			return (await readManagedGithubRepositoryFullName(projectFolder))
+				? searchFileContents(input.query, projectFolder)
+				: searchNaoDraftContents(draftOwnerOf(ctx), projectFolder, input.query);
+		}),
 
 	getChangedFiles: contextAdminProtectedProcedure.query(async ({ ctx }) => {
+		if (!(await hasContextRepository(ctx.project.id))) {
+			return listNaoDraftChanges(draftOwnerOf(ctx));
+		}
 		return getChangedContextFiles(await createGitContext(ctx.project.id, ctx.project.path, ctx.user));
 	}),
 
 	getFileDiff: contextAdminProtectedProcedure.input(fileDiffInputSchema).query(async ({ ctx, input }) => {
+		if (!input.from && !(await hasContextRepository(ctx.project.id))) {
+			return getNaoDraftFileDiff(draftOwnerOf(ctx), requireProjectPath(ctx.project.path), input.path);
+		}
 		return getContextFileDiff(
 			await createGitContext(ctx.project.id, ctx.project.path, ctx.user),
 			input.path,
@@ -222,30 +360,35 @@ export const contextExplorerRoutes = {
 			return actions[0] ?? 'update';
 		}),
 
-	updateWorktree: contextAdminProtectedProcedure
+	updateWorktree: cloudBillingContextAdminProcedure
 		.input(z.object({ requiredCommits: z.array(commitSchema).max(2).default([]) }))
 		.mutation(async ({ ctx, input }) => {
-			return updateContextWorktree(
-				await createGitContext(ctx.project.id, ctx.project.path, ctx.user),
-				input.requiredCommits,
+			return runIdleGitAction(ctx.project.id, ctx.project.path, ctx.user, (gitContext) =>
+				updateContextWorktree(gitContext, input.requiredCommits),
 			);
 		}),
 
-	switchBranch: contextAdminProtectedProcedure
+	listBranches: contextAdminProtectedProcedure.query(async ({ ctx }) => {
+		return listContextRepositoryBranches(await createGitContext(ctx.project.id, ctx.project.path, ctx.user));
+	}),
+
+	switchBranch: cloudBillingContextAdminProcedure
 		.input(z.object({ branch: branchSchema }))
 		.mutation(async ({ ctx, input }) => {
-			return switchContextBranch(
-				await createGitContext(ctx.project.id, ctx.project.path, ctx.user),
-				input.branch,
+			return runIdleGitAction(ctx.project.id, ctx.project.path, ctx.user, (gitContext) =>
+				switchContextBranch(gitContext, input.branch),
 			);
 		}),
 
-	createBranch: contextAdminProtectedProcedure
+	pullBranch: cloudBillingContextAdminProcedure.mutation(async ({ ctx }) => {
+		await pullContextBranch(await createGitContext(ctx.project.id, ctx.project.path, ctx.user));
+	}),
+
+	createBranch: cloudBillingContextAdminProcedure
 		.input(z.object({ branch: branchSchema }))
 		.mutation(async ({ ctx, input }) => {
-			return createContextBranch(
-				await createGitContext(ctx.project.id, ctx.project.path, ctx.user),
-				input.branch,
+			return runIdleGitAction(ctx.project.id, ctx.project.path, ctx.user, (gitContext) =>
+				createContextBranch(gitContext, input.branch),
 			);
 		}),
 
@@ -253,44 +396,75 @@ export const contextExplorerRoutes = {
 		return suggestContextBranchName(await createGitContext(ctx.project.id, ctx.project.path, ctx.user));
 	}),
 
-	createBranchAndCommit: contextAdminProtectedProcedure
+	createBranchAndCommit: cloudBillingContextAdminProcedure
 		.input(
 			z.object({
 				branch: branchSchema.optional(),
-				paths: pathsSchema,
+				paths: commitPathsSchema,
 				message: z.string().trim().min(1).max(500),
 			}),
 		)
 		.mutation(async ({ ctx, input }) => {
-			return createContextBranchAndCommit(
-				await createGitContext(ctx.project.id, ctx.project.path, ctx.user),
-				input,
+			return runIdleGitAction(ctx.project.id, ctx.project.path, ctx.user, (gitContext) =>
+				createContextBranchAndCommit(gitContext, input),
 			);
 		}),
 
-	commitChanges: contextAdminProtectedProcedure
-		.input(z.object({ paths: pathsSchema, message: z.string().trim().min(1).max(500) }))
+	commitChanges: cloudBillingContextAdminProcedure
+		.input(z.object({ paths: commitPathsSchema, message: z.string().trim().min(1).max(500) }))
 		.mutation(async ({ ctx, input }) => {
-			return commitContextChanges(await createGitContext(ctx.project.id, ctx.project.path, ctx.user), input);
+			return runIdleGitAction(ctx.project.id, ctx.project.path, ctx.user, (gitContext) =>
+				commitContextChanges(gitContext, input),
+			);
 		}),
 
-	discardLocalChange: contextAdminProtectedProcedure
+	discardLocalChange: cloudBillingContextAdminProcedure
 		.input(z.object({ path: z.string() }))
 		.mutation(async ({ ctx, input }) => {
-			return discardContextFileChange(
-				await createGitContext(ctx.project.id, ctx.project.path, ctx.user),
-				input.path,
+			if (!(await hasContextRepository(ctx.project.id))) {
+				return discardNaoDraftFile(draftOwnerOf(ctx), requireProjectPath(ctx.project.path), input.path);
+			}
+			return runIdleGitAction(ctx.project.id, ctx.project.path, ctx.user, (gitContext) =>
+				discardContextFileChange(gitContext, input.path),
 			);
 		}),
 
-	discardAllChanges: contextAdminProtectedProcedure.mutation(async ({ ctx }) => {
-		return discardAllContextChanges(await createGitContext(ctx.project.id, ctx.project.path, ctx.user));
+	discardAllChanges: cloudBillingContextAdminProcedure.mutation(async ({ ctx }) => {
+		if (!(await hasContextRepository(ctx.project.id))) {
+			return discardAllNaoDraftFiles(draftOwnerOf(ctx));
+		}
+		return runIdleGitAction(ctx.project.id, ctx.project.path, ctx.user, discardAllContextChanges);
 	}),
 
-	pushBranch: contextAdminProtectedProcedure.mutation(async ({ ctx }) => {
-		return pushContextExplorerBranch(await createGitContext(ctx.project.id, ctx.project.path, ctx.user));
+	undoLastCommit: cloudBillingContextAdminProcedure.mutation(async ({ ctx }) => {
+		await runIdleGitAction(ctx.project.id, ctx.project.path, ctx.user, undoLastContextCommit);
+	}),
+
+	generateCommitMessage: cloudBillingContextAdminProcedure
+		.input(z.object({ paths: pathsSchema }))
+		.mutation(async ({ ctx, input }) => {
+			return generateContextCommitMessage(
+				await createGitContext(ctx.project.id, ctx.project.path, ctx.user),
+				input.paths,
+			);
+		}),
+
+	pushBranch: cloudBillingContextAdminProcedure.mutation(async ({ ctx }) => {
+		return runIdleGitAction(ctx.project.id, ctx.project.path, ctx.user, pushContextExplorerBranch);
 	}),
 };
+
+function runIdleGitAction<T>(
+	projectId: string,
+	projectPath: string | null,
+	user: { id: string; name: string; email: string },
+	action: (context: ContextExplorerGitContext) => Promise<T>,
+): Promise<T> {
+	return withProjectSyncIdleWorktree(projectId, user.id, async () => {
+		const context = await createGitContext(projectId, projectPath, user);
+		return action(context);
+	});
+}
 
 function toContextPullHistoryEntry(activity: activityQueries.ContextPullActivityRow) {
 	const payload = parsePullPayload(activity.payload);
@@ -327,56 +501,15 @@ function logPullHistoryFailure(message: string, projectId: string, activityId: s
 	});
 }
 
-async function createSafeFileAccess(
-	projectId: string,
-	projectPath: string | null,
-	user: { id: string; name: string; email: string },
-): Promise<ContextExplorerFileAccess> {
-	const context = await createGitContext(projectId, projectPath, user);
-	return {
-		projectFolder: context.projectFolder,
-		git: await resolveContextExplorerGitSafely(context),
-	};
-}
-
-async function createStrictFileAccess(
-	projectId: string,
-	projectPath: string | null,
-	user: { id: string; name: string; email: string },
-): Promise<ContextExplorerFileAccess> {
-	const context = await createGitContext(projectId, projectPath, user);
-	return {
-		projectFolder: context.projectFolder,
-		git: await resolveContextExplorerGit(context),
-	};
-}
-
-async function createGitContext(
-	projectId: string,
-	projectPath: string | null,
-	user: { id: string; name: string; email: string },
-): Promise<ContextExplorerGitContext> {
-	const projectFolder = requireProjectPath(projectPath);
-	const repository = await resolveContextRepository(projectId);
-	return {
-		projectId,
-		projectFolder,
-		userId: user.id,
-		user: { name: user.name, email: user.email },
-		token:
-			repository?.provider === 'generic'
-				? resolveContextSourceGitToken()
-				: await getProviderToken(repository?.provider ?? 'github', user.id),
-	};
-}
-
-function getProviderToken(provider: RepoProvider, userId: string): Promise<string | null> {
-	return provider === 'gitlab' ? userQueries.getGitlabToken(userId) : userQueries.getGithubToken(userId);
-}
-
-function requireProjectPath(projectPath: string | null): string {
-	if (!projectPath) {
-		throw new TRPCError({ code: 'BAD_REQUEST', message: 'No project path configured.' });
-	}
-	return projectPath;
+function buildSkillTemplate(name: string, description: string, ownerEmail: string, body?: string): string {
+	return [
+		'---',
+		`name: ${name}`,
+		`description: ${JSON.stringify(description || `When to use the ${name} skill.`)}`,
+		`owner: ${ownerEmail}`,
+		'---',
+		'',
+		body || `# ${name}\n\nDescribe the steps the agent should follow.`,
+		'',
+	].join('\n');
 }

@@ -1,22 +1,24 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus } from 'lucide-react';
+import { Info, Plus } from 'lucide-react';
 import { useCallback, useState } from 'react';
 import { ORG_MEMBER_ROLES } from '@nao/shared/types';
+import { randomUUID } from '@nao/shared/utils';
 import type { UserRole } from '@nao/shared/types';
 
-import type { TeamMember } from '@/components/settings/team';
-import {
-	AddMemberDialog,
-	EditMemberDialog,
-	NewCredentialsDialog,
-	RemoveMemberDialog,
-	TeamMembersList,
-} from '@/components/settings/team';
+import type { CloudPlanOffer } from '@/components/settings/cloud-billing-plans';
+import type { AddMemberOutcome, AddMembersRequest, TeamMember } from '@/components/settings/team';
+import { CloudBillingChangeDialog } from '@/components/settings/cloud-billing-change-dialog';
+import { formatCloudPlanPrice, getCloudPlanName, getCloudPlanOffers } from '@/components/settings/cloud-billing-plans';
+import { AddMemberDialog, NewCredentialsDialog, RemoveMemberDialog, TeamMembersList } from '@/components/settings/team';
+import { EditMemberDialog } from '@/components/settings/team/edit-member-dialog';
 import { Button } from '@/components/ui/button';
+import { ConfirmationDialog } from '@/components/ui/confirmation-dialog';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { SettingsCard } from '@/components/ui/settings-card';
+import { SimpleTooltip } from '@/components/ui/tooltip';
 import { useIsCloud } from '@/hooks/use-nao-mode';
+import { useConfirmCloudBillingChange } from '@/hooks/use-organization-billing';
 import { usePermissions } from '@/hooks/use-permissions';
 import { useSession } from '@/lib/auth-client';
 import { trpc } from '@/main';
@@ -25,6 +27,7 @@ export function OrgMembers() {
 	const { data: session } = useSession();
 	const queryClient = useQueryClient();
 	const membersQuery = useQuery(trpc.organization.getMembers.queryOptions());
+	const userCountsQuery = useQuery(trpc.organization.getUserCounts.queryOptions());
 	const { isOrgAdmin } = usePermissions();
 	const isCloud = useIsCloud();
 
@@ -34,6 +37,8 @@ export function OrgMembers() {
 	const [resetPasswordMember, setResetPasswordMember] = useState<TeamMember | null>(null);
 	const [resetPasswordError, setResetPasswordError] = useState<string | null>(null);
 	const [credentials, setCredentials] = useState<{ email: string; password: string } | null>(null);
+	const [resetTwoFactorMember, setResetTwoFactorMember] = useState<TeamMember | null>(null);
+	const [seatOffer, setSeatOffer] = useState<SeatOffer | null>(null);
 
 	const invalidateMembers = useCallback(() => {
 		queryClient.invalidateQueries({ queryKey: trpc.organization.getMembers.queryKey() });
@@ -43,6 +48,22 @@ export function OrgMembers() {
 	const modifyMember = useMutation(trpc.organization.modifyMember.mutationOptions());
 	const removeOrgMember = useMutation(trpc.organization.removeMember.mutationOptions());
 	const resetPassword = useMutation(trpc.organization.resetMemberPassword.mutationOptions());
+	const previewMemberSeat = useMutation(trpc.billing.previewAddMemberWithSeat.mutationOptions());
+	const confirmMemberSeat = useConfirmCloudBillingChange(() =>
+		Promise.all([
+			queryClient.invalidateQueries({ queryKey: trpc.organization.getMembers.queryKey() }),
+			queryClient.invalidateQueries({ queryKey: trpc.billing.getAccess.queryKey() }),
+			queryClient.invalidateQueries({ queryKey: trpc.billing.getStatus.queryKey() }),
+		]),
+	);
+	const resetTwoFactor = useMutation(
+		trpc.organization.resetMemberTwoFactor.mutationOptions({
+			onSuccess: () => {
+				invalidateMembers();
+				closeResetTwoFactorDialog();
+			},
+		}),
+	);
 
 	const members: TeamMember[] =
 		membersQuery.data?.map((member) => ({
@@ -51,24 +72,28 @@ export function OrgMembers() {
 			email: member.email,
 			role: member.role as UserRole,
 			status: member.status,
+			twoFactorEnabled: member.twoFactorEnabled,
+			hasPassword: member.hasPassword,
 		})) ?? [];
 
-	const handleAdd = async (data: { email: string; name?: string }) => {
-		try {
-			const result = await addMember.mutateAsync({
-				email: data.email,
-				name: data.name,
-			});
-			invalidateMembers();
-			if (result.password) {
-				setCredentials({ email: data.email, password: result.password });
-			}
-			return {};
-		} catch (err: any) {
-			if (err.message === 'USER_DOES_NOT_EXIST') {
-				return { needsName: true };
-			}
-			throw err;
+	const handleAdd = async (request: AddMembersRequest) => {
+		const outcomes = await addMember.mutateAsync({ members: request.members });
+		invalidateMembers();
+		void offerSeatForAddedMember(outcomes);
+		return outcomes;
+	};
+
+	const offerSeatForAddedMember = async (outcomes: AddMemberOutcome[]) => {
+		const added = outcomes.filter((outcome) => outcome.status === 'added');
+		if (!isCloud || added.length !== 1) {
+			return;
+		}
+		const status = await queryClient.fetchQuery(trpc.billing.getStatus.queryOptions()).catch(() => null);
+		const email = added[0].email.toLowerCase();
+		const member = status?.members.find((candidate) => candidate.email.toLowerCase() === email);
+		const plan = getCloudPlanOffers(status?.currency ?? 'usd').find(({ key }) => key === status?.plan?.key);
+		if (status?.tier === 'team' && status.seatQuantity !== null && plan && member && !member.seated) {
+			setSeatOffer({ email: member.email, name: member.name, plan, seatQuantity: status.seatQuantity });
 		}
 	};
 
@@ -105,6 +130,17 @@ export function OrgMembers() {
 		}
 	};
 
+	const handleResetTwoFactor = () => {
+		if (resetTwoFactorMember) {
+			resetTwoFactor.mutate({ userId: resetTwoFactorMember.id });
+		}
+	};
+
+	const closeResetTwoFactorDialog = () => {
+		resetTwoFactor.reset();
+		setResetTwoFactorMember(null);
+	};
+
 	const openResetPasswordDialog = (member: TeamMember) => {
 		setResetPasswordError(null);
 		setResetPasswordMember(member);
@@ -117,46 +153,68 @@ export function OrgMembers() {
 
 	return (
 		<>
-			<SettingsCard
-				flush
-				action={
-					isOrgAdmin ? (
-						<Button variant='secondary' size='sm' onClick={() => setIsAddOpen(true)}>
-							<Plus />
-							Add Member
-						</Button>
-					) : undefined
-				}
-			>
-				{membersQuery.isLoading ? (
-					<div className='p-4 text-sm text-muted-foreground'>Loading members...</div>
-				) : membersQuery.isError ? (
-					<div className='p-4 text-sm text-destructive'>
-						<p>Failed to load members.</p>
-						<Button variant='ghost' size='sm' className='mt-2' onClick={() => membersQuery.refetch()}>
-							Retry
-						</Button>
-					</div>
-				) : (
-					<TeamMembersList
-						members={members}
-						currentUserId={session?.user?.id}
-						isAdmin={isOrgAdmin}
-						onEdit={setEditMember}
-						onRemove={setRemoveMember}
-						extraActions={
-							isCloud
-								? undefined
-								: (member) => <ResetPasswordAction onClick={() => openResetPasswordDialog(member)} />
-						}
+			<div className='flex flex-col gap-5'>
+				<div className='flex flex-wrap gap-x-10 gap-y-4 rounded-xl border border-border bg-background p-4'>
+					<OrgUserStat label='Organization members' value={membersQuery.data?.length} />
+					<OrgUserStat
+						label='People with access'
+						value={userCountsQuery.data?.totalUsers}
+						hint="Organization members plus people added directly to a project from its Users & Groups page, or created automatically by Slack. They aren't in the list below; see each project's user list."
 					/>
-				)}
-			</SettingsCard>
+					<OrgUserStat
+						label='Active in the last 90 days'
+						value={userCountsQuery.data?.activeUsers}
+						hint='Distinct people who sent at least one message on any channel.'
+					/>
+				</div>
+				<SettingsCard
+					flush
+					action={
+						isOrgAdmin ? (
+							<Button variant='secondary' size='sm' onClick={() => setIsAddOpen(true)}>
+								<Plus />
+								Add Member
+							</Button>
+						) : undefined
+					}
+				>
+					{membersQuery.isLoading ? (
+						<div className='p-4 text-sm text-muted-foreground'>Loading members...</div>
+					) : membersQuery.isError ? (
+						<div className='p-4 text-sm text-destructive'>
+							<p>Failed to load members.</p>
+							<Button variant='ghost' size='sm' className='mt-2' onClick={() => membersQuery.refetch()}>
+								Retry
+							</Button>
+						</div>
+					) : (
+						<TeamMembersList
+							members={members}
+							currentUserId={session?.user?.id}
+							isAdmin={isOrgAdmin}
+							onEdit={setEditMember}
+							onRemove={setRemoveMember}
+							extraActions={(member) => (
+								<>
+									{!isCloud && member.hasPassword && (
+										<ResetPasswordAction onClick={() => openResetPasswordDialog(member)} />
+									)}
+									{member.twoFactorEnabled && (
+										<DropdownMenuItem onSelect={() => setResetTwoFactorMember(member)}>
+											Reset two-factor authentication
+										</DropdownMenuItem>
+									)}
+								</>
+							)}
+						/>
+					)}
+				</SettingsCard>
+			</div>
 
 			<AddMemberDialog
 				open={isAddOpen}
 				onOpenChange={setIsAddOpen}
-				title='Add Member to Organization'
+				title='Add Members to Organization'
 				onSubmit={handleAdd}
 			/>
 
@@ -165,6 +223,7 @@ export function OrgMembers() {
 				onOpenChange={(open) => !open && setEditMember(null)}
 				member={editMember}
 				isAdmin={isOrgAdmin}
+				roleScope='organization'
 				availableRoles={ORG_MEMBER_ROLES}
 				onSubmit={handleEdit}
 			/>
@@ -177,6 +236,18 @@ export function OrgMembers() {
 				onConfirm={handleRemove}
 			/>
 
+			<ConfirmationDialog
+				open={!!resetTwoFactorMember}
+				onOpenChange={(open) => !open && closeResetTwoFactorDialog()}
+				title={`Reset ${resetTwoFactorMember?.name}'s two-factor authentication?`}
+				description='They will log in with their password only, until they set up two-factor authentication again.'
+				confirmLabel='Reset'
+				onConfirm={handleResetTwoFactor}
+				isPending={resetTwoFactor.isPending}
+				preventCloseWhilePending
+				error={resetTwoFactor.error?.message}
+			/>
+
 			<Dialog open={!!resetPasswordMember} onOpenChange={(open) => !open && closeResetPasswordDialog()}>
 				<DialogContent>
 					<DialogHeader>
@@ -185,10 +256,15 @@ export function OrgMembers() {
 					<p className='text-sm text-muted-foreground'>Are you sure you want to do this?</p>
 					{resetPasswordError && <p className='text-sm text-destructive'>{resetPasswordError}</p>}
 					<div className='flex justify-end gap-2'>
-						<Button variant='outline' onClick={closeResetPasswordDialog}>
+						<Button variant='outline' className='rounded-full' onClick={closeResetPasswordDialog}>
 							Cancel
 						</Button>
-						<Button variant='destructive' onClick={handleResetPassword} disabled={resetPassword.isPending}>
+						<Button
+							variant='destructive'
+							className='rounded-full'
+							onClick={handleResetPassword}
+							disabled={resetPassword.isPending}
+						>
 							{resetPassword.isPending ? 'Resetting…' : 'Reset password'}
 						</Button>
 					</div>
@@ -200,7 +276,45 @@ export function OrgMembers() {
 				onOpenChange={(open) => !open && setCredentials(null)}
 				credentials={credentials}
 			/>
+
+			<CloudBillingChangeDialog
+				open={!!seatOffer}
+				onOpenChange={(open) => !open && setSeatOffer(null)}
+				title={`Add a seat for ${seatOffer?.name}`}
+				description={`${seatOffer?.name} has read-only access because every seat is in use. Add a paid seat to give them full access.`}
+				plan={seatOffer?.plan ?? null}
+				current={
+					seatOffer && {
+						badge: 'Current',
+						name: getCloudPlanName('team', seatOffer.seatQuantity),
+						price: formatCloudPlanPrice(seatOffer.plan, seatOffer.seatQuantity),
+					}
+				}
+				initialSeats={seatOffer ? seatOffer.seatQuantity + 1 : null}
+				allowPromotionCode={false}
+				seatUserCount={0}
+				onPreview={() => previewMemberSeat.mutateAsync({ email: seatOffer!.email, role: 'user' })}
+				onConfirm={(previewToken) => confirmMemberSeat.mutateAsync({ previewToken, requestId: randomUUID() })}
+			/>
 		</>
+	);
+}
+
+type SeatOffer = { email: string; name: string; plan: CloudPlanOffer; seatQuantity: number };
+
+function OrgUserStat({ label, value, hint }: { label: string; value?: number; hint?: string }) {
+	const caption = (
+		<span className='flex items-center gap-1 text-xs text-muted-foreground'>
+			{label}
+			{hint && <Info className='size-3' />}
+		</span>
+	);
+
+	return (
+		<div className='flex flex-col gap-1'>
+			<span className='text-xl font-semibold text-foreground tabular-nums'>{value ?? '—'}</span>
+			{hint ? <SimpleTooltip content={hint}>{caption}</SimpleTooltip> : caption}
+		</div>
 	);
 }
 

@@ -10,11 +10,22 @@ import superjson from 'superjson';
 import { PostHogProvider } from './contexts/posthog.provider';
 import { ThemeProvider } from './contexts/theme.provider';
 import { McpProvider } from './contexts/mcp';
+import { AppErrorBoundary } from './components/app-error-boundary';
+import { RouteErrorPage } from './components/route-error-page';
 import { TooltipProvider } from './components/ui/tooltip';
-import { getActiveProjectId } from './lib/active-project';
+import { getActiveOrganizationId, subscribeToExternalActiveOrganizationChanges } from './lib/active-organization';
+import { createActiveOrganizationRecovery } from './lib/active-organization-recovery';
+import {
+	getActiveProjectId,
+	getProjectRequestHeaders,
+	subscribeToExternalActiveProjectChanges,
+} from './lib/active-project';
+import { reloadOnStaleChunkError } from './lib/stale-chunk-reload';
 import { routeTree } from './routeTree.gen';
 import reportWebVitals from './reportWebVitals';
 import type { TrpcRouter } from '@nao/backend/trpc';
+
+reloadOnStaleChunkError();
 
 // Register the router instance for type safety
 declare module '@tanstack/react-router' {
@@ -35,6 +46,7 @@ const router = createRouter({
 	scrollRestoration: true,
 	defaultStructuralSharing: true,
 	defaultPreloadStaleTime: 0,
+	defaultErrorComponent: RouteErrorPage,
 });
 
 /** Query client for state management */
@@ -47,16 +59,40 @@ export const queryClient = new QueryClient({
 	},
 });
 
+const followSelectionOfAnotherTab = () => {
+	void queryClient.invalidateQueries();
+	void router.invalidate();
+};
+subscribeToExternalActiveProjectChanges(followSelectionOfAnotherTab);
+subscribeToExternalActiveOrganizationChanges(followSelectionOfAnotherTab);
+
+const activeOrganizationRecovery = createActiveOrganizationRecovery({
+	invalidateQueries: () => void queryClient.invalidateQueries(),
+	invalidateRouter: () => void router.invalidate(),
+});
+
 /** TRPC client for typed requests to the backend */
 export const trpcClient = createTRPCClient<TrpcRouter>({
 	links: [
-		loggerLink(),
+		loggerLink({
+			enabled: (opts) => import.meta.env.DEV || (opts.direction === 'down' && opts.result instanceof Error),
+		}),
+		activeOrganizationRecovery.link,
 		httpBatchLink({
 			url: '/api/trpc',
 			transformer: superjson,
-			headers() {
+			maxURLLength: 4000,
+			headers({ opList }) {
 				const activeProjectId = getActiveProjectId();
-				return activeProjectId ? { 'x-nao-project-id': activeProjectId } : {};
+				const activeOrganizationId = getActiveOrganizationId();
+				activeOrganizationRecovery.trackRequests(
+					opList.map((operation) => operation.id),
+					{ organizationId: activeOrganizationId, projectId: activeProjectId },
+				);
+				return {
+					...getProjectRequestHeaders(),
+					...(activeOrganizationId ? { 'x-nao-organization-id': activeOrganizationId } : {}),
+				};
 			},
 		}),
 	],
@@ -74,17 +110,19 @@ if (!rootElement.innerHTML) {
 	const root = ReactDOM.createRoot(rootElement);
 	root.render(
 		<StrictMode>
-			<ThemeProvider>
-				<QueryClientProvider client={queryClient}>
-					<McpProvider>
-						<PostHogProvider>
-							<TooltipProvider>
-								<RouterProvider router={router} />
-							</TooltipProvider>
-						</PostHogProvider>
-					</McpProvider>
-				</QueryClientProvider>
-			</ThemeProvider>
+			<AppErrorBoundary>
+				<ThemeProvider>
+					<QueryClientProvider client={queryClient}>
+						<McpProvider>
+							<PostHogProvider>
+								<TooltipProvider>
+									<RouterProvider router={router} />
+								</TooltipProvider>
+							</PostHogProvider>
+						</McpProvider>
+					</QueryClientProvider>
+				</ThemeProvider>
+			</AppErrorBoundary>
 		</StrictMode>,
 	);
 }

@@ -108,6 +108,8 @@ projectsPersistence:
 
 | Key | Default | Description |
 |-----|---------|-------------|
+| `commonLabels` | `{}` | Labels added to every object and to the Pod template, never to selectors |
+| `podLabels` | `{}` | Extra labels added to the Pod template only |
 | `replicaCount` | `1` | Number of pod replicas |
 | `image.repository` | `getnao/nao` | Container image repository |
 | `image.tag` | `""` (→ appVersion) | Image tag |
@@ -124,10 +126,13 @@ projectsPersistence:
 | `config.enableUserSignup` | `false` | Allow self sign-up |
 | `config.defaultUserRole` | `"user"` | Role for new users: `admin` \| `user` \| `viewer` |
 | `config.githubSso` | `false` | Enable "Sign in with GitHub" |
+| `config.githubBaseUrl` | `""` | GitHub Enterprise Server instance URL |
+| `config.githubApiUrl` | `""` | GitHub REST API URL override (defaults to `<githubBaseUrl>/api/v3` on Enterprise) |
 | `config.gitlabSso` | `false` | Enable "Sign in with GitLab" |
 | `config.gitlabBaseUrl` | `""` | Self-hosted GitLab instance URL |
 | `config.betaAutomationsEnabled` | `true` | Recurring prompt automations |
-| `config.betaContextRecommendationsEnabled` | `false` | Context recommendations |
+| `config.betaContextRecommendationsEnabled` | `true` | Context recommendations |
+| `config.betaCustomStoriesEnabled` | `false` | Custom story theming |
 | `existingSecret` | `""` | Load all secret env vars from a pre-existing Secret instead of rendering one (the `secrets.*` block is then ignored). Rotations of that Secret need an external rollout trigger |
 | `extraEnv` | `[]` | Extra env vars appended verbatim to the nao container |
 | `extraEnvFrom` | `[]` | Extra `envFrom` sources appended after the chart's ConfigMap/Secret |
@@ -151,6 +156,11 @@ projectsPersistence:
 | `autoscaling.minReplicas` | `1` | Minimum replicas |
 | `autoscaling.maxReplicas` | `5` | Maximum replicas |
 | `podDisruptionBudget.enabled` | `false` | Enable PDB |
+| `minReadySeconds` | `0` | Seconds a new pod must stay ready before it counts as available |
+| `strategy` | `{}` | Deployment update strategy |
+| `terminationGracePeriodSeconds` | `null` (→ 30s) | Pod termination grace period; set above 120 to let the backend drain long chats |
+| `topologySpreadConstraints` | `[]` | Topology spread constraints; `labelSelector` defaults to the chart's selector labels |
+| `extraObjects` | `[]` | Extra manifests rendered with the release, passed through `tpl` |
 | `persistence.enabled` | `false` | Enable context PVC (local mode) |
 | `persistence.size` | `1Gi` | Context PVC size |
 | `persistence.existingClaim` | `""` | Use an existing PVC |

@@ -1,21 +1,23 @@
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
-import type { UserRole } from '@nao/shared/types';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 
 import type { App } from '../app';
 import { resolveMcpFacingOrigin } from '../env';
 import { getMcpEndpointSettings } from '../queries/mcp-endpoint.queries';
 import { getUserRoleInProject } from '../queries/project.queries';
+import { assertProjectCloudBillingAccess } from '../services/cloud-billing-access.service';
+import type { McpUserRole } from '../types/mcp-endpoint';
 import { resolveUserId } from './auth';
 import { getMcpAppsBundle, MCP_APPS_SCRIPT_PATH } from './embed/mcp-apps-bundle';
 import { resolveMcpProjectId } from './project';
 import { createMcpServer } from './server';
+import { withoutJsonSchemaDialect } from './tool-schema-dialect';
 
 declare module 'fastify' {
 	interface FastifyRequest {
 		mcpUserId: string;
 		mcpProjectId: string;
-		mcpRole: Exclude<UserRole, 'viewer'>;
+		mcpRole: McpUserRole;
 	}
 }
 
@@ -48,6 +50,7 @@ async function requireAuthenticatedMcpUser(request: FastifyRequest, reply: Fasti
 		replyUnauthorized(request, reply);
 		return;
 	}
+	request.actorUserId = userId;
 
 	const { projectId: requestedProjectId } = request.params as { projectId?: string };
 	const resolution = await resolveMcpProjectId(userId, requestedProjectId, mcpBaseUrl(request));
@@ -68,6 +71,7 @@ async function requireAuthenticatedMcpUser(request: FastifyRequest, reply: Fasti
 }
 
 async function handleMcpRequest(request: FastifyRequest, reply: FastifyReply): Promise<void> {
+	await assertProjectCloudBillingAccess(request.mcpProjectId, request.mcpUserId);
 	const settings = await getMcpEndpointSettings(request.mcpProjectId);
 	if (!settings.enabled) {
 		reply.status(503).send({ error: 'MCP is disabled for this workspace.' });
@@ -77,10 +81,11 @@ async function handleMcpRequest(request: FastifyRequest, reply: FastifyReply): P
 	const server = await createMcpServer(
 		request.mcpUserId,
 		request.mcpProjectId,
+		request.mcpRole,
 		settings,
 		isChartDataModeRequest(request),
 	);
-	const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+	const transport = withoutJsonSchemaDialect(new StreamableHTTPServerTransport({ sessionIdGenerator: undefined }));
 
 	reply.raw.on('close', () => {
 		transport.close().catch(() => {});

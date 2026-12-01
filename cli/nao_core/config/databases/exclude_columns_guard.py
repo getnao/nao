@@ -28,6 +28,8 @@ class _DatabaseConfigLike(Protocol):
 
     def get_database_name(self) -> str: ...
 
+    def get_catalog_names(self) -> list[str]: ...
+
     def get_schemas(self, conn: Any) -> list[str]: ...
 
     def column_matches_pattern(self, schema: str, table: str, column: str) -> bool: ...
@@ -81,7 +83,7 @@ def enforce_exclude_columns(
     try:
         if conn is None:
             conn = db_config.connect()
-        table_infos = _load_table_infos(expression, conn, db_config)
+        table_infos = _load_table_infos(expression, conn, db_config, dialect)
         qualified = _qualify_query(expression, dialect, table_infos)
         analyzer = _ExcludeColumnsAnalyzer(qualified, table_infos, db_config)
         analyzer.validate_star_locations()
@@ -114,6 +116,7 @@ def _load_table_infos(
     expression: exp.Query,
     conn: BaseBackend,
     db_config: _DatabaseConfigLike,
+    dialect: str,
 ) -> dict[tuple[str, str, str], _TableInfo]:
     schemas = load_schemas(conn, db_config, _blocked)
     tables_by_schema: dict[str, list[str]] = {}
@@ -126,12 +129,19 @@ def _load_table_infos(
             key = _table_key(source)
             if key in infos:
                 continue
-            schema, table = resolve_table(source, conn, schemas, tables_by_schema, db_config, _blocked)
+            schema, table = resolve_table(
+                source,
+                conn,
+                schemas,
+                tables_by_schema,
+                db_config,
+                dialect,
+                _blocked,
+            )
             try:
-                ibis_schema = conn.table(table, database=schema).schema()
+                columns = _live_columns(conn, schema, table)
             except Exception as error:
                 raise _blocked(f"live schema could not be loaded for {schema}.{table}: {error}") from error
-            columns = tuple(str(name) for name, _ in ibis_schema.items())
             if not columns:
                 raise _blocked(f"live schema returned no columns for {schema}.{table}")
             infos[key] = _TableInfo(schema=schema, table=table, columns=columns)
@@ -139,6 +149,34 @@ def _load_table_infos(
     if not infos and any(expression.find_all(exp.Table)):
         raise _blocked("the query's table references could not be resolved")
     return infos
+
+
+def _live_columns(
+    conn: Any,
+    schema: str,
+    table: str,
+) -> tuple[str, ...]:
+    list_live_columns = getattr(
+        conn,
+        "list_live_columns",
+        None,
+    )
+
+    if callable(list_live_columns):
+        return tuple(
+            str(name)
+            for name in list_live_columns(
+                table,
+                database=schema,
+            )
+        )
+
+    ibis_schema = conn.table(
+        table,
+        database=schema,
+    ).schema()
+
+    return tuple(str(name) for name, _ in ibis_schema.items())
 
 
 def _qualify_query(

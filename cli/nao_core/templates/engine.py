@@ -1,5 +1,6 @@
 """Template engine for rendering Jinja2 templates with user overrides."""
 
+import logging
 import os
 from pathlib import Path
 from typing import Any
@@ -12,10 +13,15 @@ from nao_core.config.llm import (
     LLMConfig,
     LLMProvider,
     ProviderConfig,
+    databricks,
 )
+
+logger = logging.getLogger(__name__)
 
 # Path to the default templates shipped with nao
 DEFAULT_TEMPLATES_DIR = Path(__file__).parent / "defaults"
+
+ANTHROPIC_MAX_OUTPUT_TOKENS = 4096
 
 
 class TemplateEngine:
@@ -130,6 +136,8 @@ class TemplateEngine:
             raise RuntimeError("No annotation model configured. Set `llm.annotation_model` in nao_config.yaml.")
 
         try:
+            if self.llm_config.provider == LLMProvider.DATABRICKS:
+                return self._complete_openai_chat(databricks.openai_client(self.llm_config), model, prompt_text)
             if self.llm_config.provider in OPENAI_COMPATIBLE_PROVIDERS:
                 return self._generate_openai_compatible(model, prompt_text)
             if self.llm_config.provider == LLMProvider.ANTHROPIC:
@@ -173,15 +181,20 @@ class TemplateEngine:
             if base_url:
                 kwargs["base_url"] = base_url
 
-        client = OpenAI(**kwargs)
+        return self._complete_openai_chat(OpenAI(**kwargs), model, prompt_text)
+
+    def _complete_openai_chat(self, client: Any, model: str, prompt_text: str) -> str:
+        """Generate text with a client of the OpenAI chat completion API."""
         response = client.chat.completions.create(
             model=model,
             messages=[{"role": "user", "content": prompt_text}],
         )
-        content = response.choices[0].message.content if response.choices else None
+        if response.choices and response.choices[0].finish_reason == "length":
+            _warn_truncated_output(model)
+        content = _message_text(response.choices[0].message.content) if response.choices else None
         if not content:
             raise RuntimeError("Empty response from model.")
-        return str(content).strip()
+        return content.strip()
 
     def _generate_anthropic(self, model: str, prompt_text: str) -> str:
         """Generate text via Anthropic Messages API."""
@@ -203,10 +216,11 @@ class TemplateEngine:
         """Invoke an Anthropic-compatible client (direct or Vertex) and return the text."""
         response = client.messages.create(
             model=model,
-            max_tokens=1024,
-            temperature=0,
+            max_tokens=ANTHROPIC_MAX_OUTPUT_TOKENS,
             messages=[{"role": "user", "content": prompt_text}],
         )
+        if response.stop_reason == "max_tokens":
+            _warn_truncated_output(model)
 
         parts: list[str] = []
         for block in response.content:
@@ -237,6 +251,8 @@ class TemplateEngine:
             temperature=0,
             messages=messages,
         )
+        if response.choices and response.choices[0].finish_reason in ("length", "model_length"):
+            _warn_truncated_output(model)
         content = response.choices[0].message.content if response.choices else None
         if not content:
             raise RuntimeError("Empty response from model.")
@@ -271,6 +287,8 @@ class TemplateEngine:
             contents=prompt_text,
             config=types.GenerateContentConfig(temperature=0),
         )
+        if response.candidates and response.candidates[0].finish_reason == types.FinishReason.MAX_TOKENS:
+            _warn_truncated_output(model)
 
         content = getattr(response, "text", None)
         if not content:
@@ -484,6 +502,17 @@ class TemplateEngine:
 # Global template engine instance (lazily initialized)
 _engine: TemplateEngine | None = None
 _engine_signature: tuple[str | None, ...] | None = None
+
+
+def _warn_truncated_output(model: str) -> None:
+    logger.warning("Output from model '%s' was truncated at its max output token limit; the text is incomplete.", model)
+
+
+def _message_text(content: Any) -> str | None:
+    """The answer of a chat message, keeping only the text blocks when a reasoning model answers with a list."""
+    if not isinstance(content, list):
+        return str(content) if content else None
+    return "".join(block.get("text", "") for block in content if block.get("type") == "text")
 
 
 def _resolve_annotation(

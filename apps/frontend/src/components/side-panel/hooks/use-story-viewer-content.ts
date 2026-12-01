@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import type { CustomStoryViewerAccess } from '@nao/shared/story-app';
 import type { QueryDataMap } from '@/components/story-embeds';
 import type { StoryDraft } from '@/lib/story.utils';
 import { useThrottledValue } from '@/hooks/use-throttled-value';
@@ -17,6 +18,7 @@ interface UseStoryViewerContentParams {
 	isViewingLatest: boolean;
 	isStoryInterrupted: boolean;
 	isReadonlyMode?: boolean;
+	readonlyAccess?: CustomStoryViewerAccess | null;
 }
 
 export const useStoryViewerContent = ({
@@ -29,6 +31,7 @@ export const useStoryViewerContent = ({
 	isViewingLatest,
 	isStoryInterrupted,
 	isReadonlyMode,
+	readonlyAccess,
 }: UseStoryViewerContentParams) => {
 	const [isBridgingDraft, setIsBridgingDraft] = useState(false);
 	const isStoryStreaming = Boolean(draftStory?.isStreaming);
@@ -74,11 +77,12 @@ export const useStoryViewerContent = ({
 		}
 	}, [isBridgingDraft, draftStory, currentVersion, isStoryInterrupted, isViewingLatest]);
 
+	const hasStreamJustEnded = wasStoryStreamingRef.current && !isStoryStreaming;
 	const shouldUseDraftStory = Boolean(
 		isViewingLatest &&
 		!isStoryInterrupted &&
 		draftStory &&
-		(draftStory.isStreaming || isBridgingDraft || !currentVersion),
+		(draftStory.isStreaming || isBridgingDraft || hasStreamJustEnded || !currentVersion),
 	);
 	const canUseDraftFallback = isViewingLatest && !isStoryInterrupted && !currentVersion;
 
@@ -105,6 +109,32 @@ export const useStoryViewerContent = ({
 	const queryData = latestStoryQuery.data?.queryData as QueryDataMap | null | undefined;
 	const cachedAt = latestStoryQuery.data?.cachedAt as string | null | undefined;
 	const lastRefreshFailure = latestStoryQuery.data?.lastRefreshFailure;
+	const needsRefresh = !isReadonlyMode && (latestStoryQuery.data?.needsRefresh ?? false);
+	const readonlyThemeQuery = useQuery({
+		...trpc.customStoryViewer.getTheme.queryOptions({
+			access: readonlyAccess ?? { kind: 'replay', chatId },
+			storySlug: resolvedStorySlug,
+		}),
+		enabled: Boolean(isReadonlyMode && readonlyAccess),
+	});
+	const projectThemeQuery = useQuery({
+		...trpc.storyTheme.getActive.queryOptions(),
+		enabled: !isReadonlyMode,
+	});
+	const theme =
+		(isReadonlyMode ? readonlyThemeQuery.data : (latestStoryQuery.data?.theme ?? projectThemeQuery.data?.theme)) ??
+		null;
 
-	return { storyTitle, storyCode, queryData, cachedAt, lastRefreshFailure, isLoading: latestStoryQuery.isLoading };
+	return {
+		storyTitle,
+		storyCode,
+		isStreaming: shouldUseDraftStory && isStoryStreaming,
+		queryData,
+		cachedAt,
+		lastRefreshFailure,
+		needsRefresh,
+		theme,
+		isLoading: latestStoryQuery.isLoading && storyCode === undefined,
+		isSaved: Boolean(isReadonlyMode || latestStoryQuery.data),
+	};
 };

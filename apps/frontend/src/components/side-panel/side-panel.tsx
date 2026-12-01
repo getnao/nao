@@ -1,7 +1,7 @@
 import { memo, useEffect } from 'react';
 
 import { ResizableHandle } from '@/components/ui/resizable';
-import { useSidePanel } from '@/contexts/side-panel';
+import { useSidePanelActions } from '@/contexts/side-panel';
 import { useSidePanelResize } from '@/hooks/use-side-panel-resize';
 import { useIsMobile } from '@/hooks/use-is-mobile';
 import { cn } from '@/lib/utils';
@@ -12,7 +12,15 @@ type SidePanelProps = {
 	resizeHandleRef: React.RefObject<HTMLDivElement | null>;
 	children: React.ReactNode;
 	isAnimating: boolean;
+	variant?: SidePanelVariant;
 	className?: string;
+};
+
+type SidePanelVariant = 'floating' | 'docked';
+
+const PANEL_VARIANT_CLASS_NAMES: Record<SidePanelVariant, string> = {
+	floating: 'bg-panel shadow-lg border rounded-l-3xl',
+	docked: 'border-l',
 };
 
 export const SidePanel = memo(function SidePanel({
@@ -21,10 +29,11 @@ export const SidePanel = memo(function SidePanel({
 	resizeHandleRef,
 	children,
 	isAnimating,
+	variant = 'floating',
 	className,
 }: SidePanelProps) {
 	const isMobile = useIsMobile();
-	const { close } = useSidePanel();
+	const { close } = useSidePanelActions();
 	useSidePanelResize(sidePanelRef, containerRef, resizeHandleRef, !isAnimating && !isMobile);
 
 	useEffect(() => {
@@ -56,7 +65,7 @@ export const SidePanel = memo(function SidePanel({
 					<ResizableHandle aria-orientation='vertical' className='absolute' />
 				</div>
 
-				<div className='h-full overflow-hidden bg-panel shadow-lg border rounded-l-3xl w-full'>
+				<div className={cn('h-full overflow-hidden w-full', PANEL_VARIANT_CLASS_NAMES[variant])}>
 					<div className='bg-background overflow-hidden h-full'>{children}</div>
 				</div>
 			</div>

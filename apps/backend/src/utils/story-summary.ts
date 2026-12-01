@@ -1,19 +1,8 @@
-import type { StoryFormat } from '@nao/shared/dbt-charts';
-import { resolveGridWidths, storyBlockRegex } from '@nao/shared/story-segments';
+import { type Segment, splitCodeIntoSegments } from '@nao/shared/story-segments';
 import { parseStoryTabs } from '@nao/shared/story-tabs';
 import type { StorySummary, SummarySegment } from '@nao/shared/types';
-import yaml from 'js-yaml';
 
-const DBT_CHART_TYPE_TO_SILHOUETTE: Record<string, string> = {
-	donut: 'pie',
-	kpi: 'kpi_card',
-	histogram: 'bar',
-};
-
-export function extractStorySummary(code: string, format: StoryFormat = 'markdown'): StorySummary {
-	if (format === 'dbt_charts') {
-		return { segments: extractBoardSegments(code) };
-	}
+export function extractStorySummary(code: string): StorySummary {
 	const tabs = parseStoryTabs(code);
 	if (!tabs?.length) {
 		return { segments: extractSegments(code) };
@@ -29,108 +18,79 @@ export function extractStorySummary(code: string, format: StoryFormat = 'markdow
 	return { segments };
 }
 
-/** A dbt Charts board summarises as one silhouette per chart, in `rows` order when present. */
-function extractBoardSegments(boardYaml: string): SummarySegment[] {
-	const charts = parseBoardCharts(boardYaml);
-	return Object.values(charts).flatMap((chart): SummarySegment[] => {
-		if (!chart || typeof chart !== 'object') {
+function extractSegments(code: string): SummarySegment[] {
+	return splitCodeIntoSegments(code).flatMap(summarySegmentsFromSegment);
+}
+
+function summarySegmentsFromSegment(segment: Segment): SummarySegment[] {
+	switch (segment.type) {
+		case 'markdown': {
+			const content = truncateText(segment.content);
+			if (content) {
+				return [{ type: 'text', content }];
+			}
 			return [];
 		}
-		const { type, title, label } = chart as { type?: unknown; title?: unknown; label?: unknown };
-		const chartTitle = typeof title === 'string' ? title : typeof label === 'string' ? label : '';
-		const dbtType = typeof type === 'string' ? type : 'bar';
-		if (dbtType === 'table') {
-			return [{ type: 'table', title: chartTitle }];
-		}
-		const chartType = DBT_CHART_TYPE_TO_SILHOUETTE[dbtType] ?? dbtType;
-		return [{ type: 'chart', chartType, title: chartTitle, ...(chartType === 'kpi_card' ? { kpiCount: 1 } : {}) }];
-	});
-}
-
-function parseBoardCharts(boardYaml: string): Record<string, unknown> {
-	try {
-		const parsed: unknown = yaml.load(boardYaml);
-		if (!parsed || typeof parsed !== 'object') {
-			return {};
-		}
-		const charts = (parsed as { charts?: unknown }).charts;
-		return charts && typeof charts === 'object' ? (charts as Record<string, unknown>) : {};
-	} catch {
-		return {};
-	}
-}
-
-function extractSegments(code: string): SummarySegment[] {
-	const segments: SummarySegment[] = [];
-	const blockRegex = storyBlockRegex();
-	let match;
-	let lastIndex = 0;
-
-	while ((match = blockRegex.exec(code)) !== null) {
-		if (match.index > lastIndex) {
-			const content = truncateText(code.slice(lastIndex, match.index));
-			if (content) {
-				segments.push({ type: 'text', content });
-			}
-		}
-
-		if (match[2] !== undefined) {
-			const attrs = parseAttributes(match[1] ?? '');
-			const children = extractSegments(match[2]);
-			const cols = parseInt(attrs.cols || String(children.length || 1), 10);
-			const widths = resolveGridWidths(attrs.widths, children.length);
-			segments.push({ type: 'grid', cols, widths, children });
-		} else if (match[3] !== undefined) {
-			const attrs = parseAttributes(match[3]);
-			if (attrs.chart_type) {
-				segments.push({
+		case 'chart': {
+			const colors = segment.chart.series.map((series, i) => series.color || defaultColor(i));
+			return [
+				{
 					type: 'chart',
-					chartType: attrs.chart_type,
-					title: attrs.title || '',
-					...(attrs.chart_type === 'kpi_card' ? { kpiCount: countSeries(attrs.series) } : {}),
-				});
-			}
-		} else if (match[4] !== undefined) {
-			const attrs = parseAttributes(match[4]);
-			segments.push({
-				type: 'table',
-				title: attrs.title || '',
-			});
-		} else if (match[6] !== undefined) {
-			const attrs = parseAttributes(match[6]);
-			segments.push({
-				type: 'map',
-				mapType: attrs.map_type || 'points',
-				title: attrs.title || '',
-			});
+					chartType: segment.chart.chartType,
+					title: segment.chart.title,
+					...(segment.chart.chartType === 'kpi_card'
+						? {
+								kpiCount: Math.max(segment.chart.series.length, 1),
+								queryId: segment.chart.queryId,
+								series: segment.chart.series.map((series) => ({
+									dataKey: series.data_key,
+									...(series.label ? { label: series.label } : {}),
+									...(series.value_format ? { valueFormat: series.value_format } : {}),
+								})),
+							}
+						: {}),
+					...(colors.length > 0 ? { colors } : {}),
+				},
+			];
 		}
-
-		lastIndex = match.index + match[0].length;
+		case 'table':
+			return [{ type: 'table', title: segment.table.title }];
+		case 'map':
+			return [
+				{
+					type: 'map',
+					mapType: segment.map.mapType,
+					title: segment.map.title,
+					...(segment.map.color ? { color: segment.map.color } : {}),
+				},
+			];
+		case 'grid':
+			return summarizeGrid(segment);
+		case 'filter':
+			return [];
 	}
-
-	if (lastIndex < code.length) {
-		const content = truncateText(code.slice(lastIndex));
-		if (content) {
-			segments.push({ type: 'text', content });
-		}
-	}
-
-	return segments;
 }
 
-function countSeries(series: string | undefined): number {
-	if (!series) {
-		return 1;
+function summarizeGrid(grid: Extract<Segment, { type: 'grid' }>): SummarySegment[] {
+	const columns = grid.children.flatMap((child, index) =>
+		summarySegmentsFromSegment(child).map((summary) => ({ summary, width: grid.widths?.[index] })),
+	);
+	if (columns.length === 0) {
+		return [];
 	}
-	try {
-		const parsed = JSON.parse(series);
-		if (Array.isArray(parsed) && parsed.length > 0) {
-			return parsed.length;
-		}
-	} catch {
-		// ignore malformed series
-	}
-	return 1;
+	const widths = grid.widths ? columns.map((column) => column.width ?? 1) : null;
+	return [
+		{
+			type: 'grid',
+			cols: Math.min(grid.cols, columns.length),
+			widths,
+			children: columns.map((column) => column.summary),
+		},
+	];
+}
+
+function defaultColor(index: number): string {
+	return `var(--chart-${(index % 11) + 1})`;
 }
 
 function truncateText(raw: string): string {
@@ -147,14 +107,4 @@ function truncateText(raw: string): string {
 	});
 
 	return truncated.join('\n');
-}
-
-function parseAttributes(attrString: string): Record<string, string> {
-	const attrs: Record<string, string> = {};
-	const regex = /(\w+)=(?:"([^"]*)"|'([^']*)')/g;
-	let match;
-	while ((match = regex.exec(attrString)) !== null) {
-		attrs[match[1]] = match[2] ?? match[3];
-	}
-	return attrs;
 }

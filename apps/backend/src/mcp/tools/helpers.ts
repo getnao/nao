@@ -37,7 +37,10 @@ export async function resolveChartChatId(chatId: string | undefined, ctx: McpCon
 	return chatId;
 }
 
-export async function resolveStory(storyId: string, ctx: McpContext): Promise<UserStoryRow> {
+export async function resolveStory(
+	storyId: string,
+	ctx: Pick<McpContext, 'projectId' | 'userId'>,
+): Promise<UserStoryRow> {
 	const story = await storyQueries.getStoryByIdForUser(storyId, ctx.userId);
 	if (!story) {
 		throw new Error(`Story not found: ${storyId}`);
@@ -49,7 +52,7 @@ export async function resolveStory(storyId: string, ctx: McpContext): Promise<Us
 	return story;
 }
 
-export async function fetchLatestStoryVersion(story: UserStoryRow) {
+export async function fetchLatestStoryVersion(story: Pick<UserStoryRow, 'chatId' | 'id' | 'slug'>) {
 	return story.chatId
 		? storyQueries.getLatestVersionByChatAndSlug(story.chatId, story.slug)
 		: storyQueries.getLatestVersionByStoryId(story.id);
@@ -63,8 +66,7 @@ export async function buildStoryMcpResultWithSandbox(
 ): Promise<ToolResult> {
 	const storyId = String(output.id);
 	const title = typeof output.title === 'string' ? output.title : 'Story';
-	const openInNaoUrl =
-		typeof output.url === 'string' ? output.url : storyUrl({ id: storyId, slug: '', chatId: chatId ?? null });
+	const openInNaoUrl = typeof output.url === 'string' ? output.url : storyUrl(storyId);
 
 	let sandboxStoryHtml: string | null = null;
 	if (code && code.trim().length > 0) {
@@ -153,6 +155,9 @@ export async function buildChartEmbedFromArtifact(
 		y_axis_right_max,
 		y_axis_right_label,
 		title,
+		show_legend,
+		breakdown_key,
+		breakdown_limit,
 	} = artifact;
 	const block = buildStoryChartBlock({
 		query_id,
@@ -168,6 +173,9 @@ export async function buildChartEmbedFromArtifact(
 		y_axis_right_max,
 		y_axis_right_label,
 		title,
+		show_legend,
+		breakdown_key,
+		breakdown_limit,
 	});
 
 	const queryData = await resolveChartQueryData({
@@ -181,7 +189,9 @@ export async function buildChartEmbedFromArtifact(
 		return null;
 	}
 
-	const expectedKeys = x_axis_key ? [x_axis_key, ...series.map((s) => s.data_key)] : series.map((s) => s.data_key);
+	const expectedKeys = [x_axis_key, breakdown_key, ...series.map((s) => s.data_key)].filter((key): key is string =>
+		Boolean(key),
+	);
 	const missingKeys = expectedKeys.filter((k) => !queryData.columns.includes(k));
 	if (missingKeys.length > 0) {
 		return { keyError: { invalidKeys: missingKeys, availableColumns: queryData.columns } };
@@ -210,6 +220,9 @@ export async function buildChartEmbedFromArtifact(
 				yAxisRightMax: y_axis_right_max,
 				yAxisRightLabel: y_axis_right_label,
 				title,
+				showLegend: show_legend,
+				breakdownKey: breakdown_key,
+				breakdownLimit: breakdown_limit,
 			},
 			sourceChatId: effectiveChatId,
 		});
@@ -346,7 +359,7 @@ export async function buildStoryEmbedFromArtifact(
 
 	const version = await fetchLatestStoryVersion(story);
 	const embedUrl = storyEmbedUrl(story.id, ctx.projectId);
-	const storyForUrl = { id: story.id, slug: story.slug, chatId: story.chatId };
+	const url = storyUrl(story.id);
 
 	const payload: StoryMcpToolPayload = {
 		embedUrl,
@@ -361,11 +374,10 @@ export async function buildStoryEmbedFromArtifact(
 		archived: story.archivedAt !== null,
 		createdAt: story.createdAt,
 		updatedAt: story.updatedAt,
-		url: storyUrl(storyForUrl),
-		chatUrl: storyChatUrl(storyForUrl),
+		url,
+		chatUrl: storyChatUrl(story),
 	};
 
-	const openInNaoUrl = typeof payload.url === 'string' ? payload.url : storyUrl(storyForUrl);
 	let sandboxStoryHtml: string | null = null;
 	const code = version?.code;
 	if (code && code.trim().length > 0) {
@@ -375,7 +387,7 @@ export async function buildStoryEmbedFromArtifact(
 				code,
 				storyId: story.id,
 				projectId: ctx.projectId,
-				openInNaoUrl,
+				openInNaoUrl: url,
 				chatId: story.chatId,
 				userId: ctx.userId,
 			});

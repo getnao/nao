@@ -12,12 +12,16 @@ import {
 	Clock,
 	Columns3,
 	FileCheck,
+	FolderUsers,
 	KeyRound,
 	LifeBuoy,
+	MessageCircleQuestion,
 	Palette,
+	Plug,
 	ShieldCheck,
 	TriangleAlert,
 	UserCheck,
+	UsersRound,
 } from 'lucide-react';
 import type { LicenseStatus } from '@nao/backend/license-types';
 
@@ -25,7 +29,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { SettingsCard, SettingsPageWrapper } from '@/components/ui/settings-card';
 import { useLicenseFeatures } from '@/hooks/use-license';
-import { requireNonViewerNonCloud } from '@/lib/require-admin';
+import { requireNonViewerNonCloud } from '@/lib/route-guards';
 import { cn } from '@/lib/utils';
 import { trpc } from '@/main';
 
@@ -229,7 +233,7 @@ function LicenseDetails({
 	);
 }
 
-const ENTERPRISE_FEATURES = [
+export const ENTERPRISE_FEATURES = [
 	{
 		key: 'sso',
 		label: 'Company sign-in (SSO)',
@@ -246,8 +250,14 @@ const ENTERPRISE_FEATURES = [
 	{
 		key: 'user-budget',
 		label: 'Spend limits per user',
-		description: 'Cap how much each person can spend on the AI models.',
+		description: 'Cap how much each person can spend on AI models, per provider or across all of them.',
 		icon: CircleDollarSign,
+	},
+	{
+		key: 'user-groups',
+		label: 'Unlimited user groups',
+		description: 'Create more than the 3 custom groups included with the free plan.',
+		icon: UsersRound,
 	},
 	{
 		key: 'multi-project',
@@ -256,15 +266,40 @@ const ENTERPRISE_FEATURES = [
 		icon: Boxes,
 	},
 	{
+		key: 'conversation-feedback',
+		label: 'Required conversation feedback',
+		description: 'Keep conversation rating controls visible in chat headers until users rate the latest answer.',
+		icon: MessageCircleQuestion,
+	},
+	{
 		key: 'exclude-columns',
 		label: 'Excluded columns',
 		description: 'Block the agent from querying columns marked as excluded.',
 		icon: Columns3,
 	},
 	{
-		label: 'Row-level security',
-		description: "Restrict which rows each person can see, using your warehouse's own rules.",
+		key: 'row-level-security',
+		label: 'Record access rules',
+		description: 'Choose which records each group can see with row-level security.',
 		icon: ShieldCheck,
+	},
+	{
+		key: 'row-level-security',
+		label: 'Sensitive fields',
+		description: 'Hide sensitive fields by default and make them visible to selected groups.',
+		icon: Columns3,
+	},
+	{
+		key: 'row-level-security',
+		label: 'MCP access per group',
+		description: 'Choose which MCP servers and tools each group can use.',
+		icon: Plug,
+	},
+	{
+		key: 'row-level-security',
+		label: 'Team folders',
+		description: 'Keep story folders visible only to the groups they belong to.',
+		icon: FolderUsers,
 	},
 	{
 		label: 'Data rights impersonation from warehouse',

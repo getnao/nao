@@ -16,6 +16,8 @@ export interface StoryChartEditHandlers {
 	isSaving: boolean;
 	/** Human-readable hint describing how the edit is persisted, shown in the edit dialog. */
 	saveDescription: string;
+	/** The saved story being edited, used to load chart SQL when the chat is not loaded. */
+	story?: { chatId: string; storySlug: string };
 }
 
 const VERSION_SAVE_DESCRIPTION = 'Tweak the chart parameters. Changes are saved to the story as a new version.';
@@ -55,6 +57,8 @@ interface StoryChartEditProviderProps {
 	storySlug: string;
 	storyTitle: string;
 	storyCode: string;
+	storyVersion?: number;
+	enabled?: boolean;
 	children: React.ReactNode;
 }
 
@@ -63,18 +67,29 @@ export function StoryChartEditProvider({
 	storySlug,
 	storyTitle,
 	storyCode,
+	storyVersion,
+	enabled = true,
 	children,
 }: StoryChartEditProviderProps) {
-	const { replaceBlock, isSaving } = useStoryBlockEdit({ chatId, storySlug, storyTitle, storyCode });
+	const { replaceBlock, isSaving } = useStoryBlockEdit({
+		chatId,
+		storySlug,
+		storyTitle,
+		storyCode,
+		storyVersion,
+	});
 
 	const saveChart = useCallback(
 		(rawTag: string, config: EditableChartInput) => replaceBlock(rawTag, buildStoryChartBlock(config)),
 		[replaceBlock],
 	);
 
-	const value = useMemo<StoryChartEditHandlers>(
-		() => ({ saveChart, isSaving, saveDescription: VERSION_SAVE_DESCRIPTION }),
-		[saveChart, isSaving],
+	const value = useMemo<StoryChartEditHandlers | null>(
+		() =>
+			enabled
+				? { saveChart, isSaving, saveDescription: VERSION_SAVE_DESCRIPTION, story: { chatId, storySlug } }
+				: null,
+		[enabled, saveChart, isSaving, chatId, storySlug],
 	);
 
 	return <StoryChartEditContext.Provider value={value}>{children}</StoryChartEditContext.Provider>;

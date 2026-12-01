@@ -2,12 +2,13 @@ import { TRPCError } from '@trpc/server';
 import { z } from 'zod/v4';
 
 import * as transcribeService from '../services/transcribe.service';
-import { projectProtectedProcedure } from './trpc';
+import { HandlerError } from '../utils/error';
+import { cloudBillingProjectProcedure, projectProtectedProcedure } from './trpc';
 
 const transcribeProviderSchema = z.enum(['openai']);
 
 export const transcribeRoutes = {
-	transcribe: projectProtectedProcedure
+	transcribe: cloudBillingProjectProcedure
 		.input(
 			z.object({
 				audio: z.string(),
@@ -17,12 +18,15 @@ export const transcribeRoutes = {
 		)
 		.mutation(async ({ ctx, input }) => {
 			try {
-				const text = await transcribeService.transcribeAudio(ctx.project.id, input.audio, {
+				const text = await transcribeService.transcribeAudio(ctx.project.id, ctx.user.id, input.audio, {
 					provider: input.provider,
 					modelId: input.modelId,
 				});
 				return { text };
 			} catch (error) {
+				if (error instanceof HandlerError) {
+					throw error;
+				}
 				throw new TRPCError({
 					code: 'BAD_REQUEST',
 					message: error instanceof Error ? error.message : 'Transcription failed',
@@ -31,6 +35,6 @@ export const transcribeRoutes = {
 		}),
 
 	getModels: projectProtectedProcedure.query(async ({ ctx }) => {
-		return transcribeService.listAvailableTranscribeModels(ctx.project.id);
+		return transcribeService.listAvailableTranscribeModels(ctx.project.id, ctx.user.id);
 	}),
 };

@@ -16,7 +16,7 @@ function SwitchThumb({ checked }: { checked: boolean }) {
 			/>
 			<span
 				className={cn(
-					'pointer-events-none relative block h-4 w-4 rounded-full bg-background shadow-lg ring-0 transition-transform',
+					'pointer-events-none relative block h-4 w-4 rounded-full bg-background shadow-lg ring-0 transition-transform motion-safe:duration-300 motion-safe:ease-(--ease-spring)',
 					checked ? 'translate-x-3' : 'translate-x-0',
 				)}
 			/>
@@ -30,15 +30,27 @@ interface SwitchProps {
 	disabled?: boolean;
 	id?: string;
 	className?: string;
+	'aria-label'?: string;
+	'aria-labelledby'?: string;
 }
 
-export function Switch({ checked, onCheckedChange, disabled, id, className }: SwitchProps) {
+export function Switch({
+	checked,
+	onCheckedChange,
+	disabled,
+	id,
+	className,
+	'aria-label': ariaLabel,
+	'aria-labelledby': ariaLabelledby,
+}: SwitchProps) {
 	return (
 		<button
 			id={id}
 			type='button'
 			role='switch'
 			aria-checked={checked}
+			aria-label={ariaLabel}
+			aria-labelledby={ariaLabelledby}
 			disabled={disabled}
 			onClick={() => onCheckedChange?.(!checked)}
 			className={cn(

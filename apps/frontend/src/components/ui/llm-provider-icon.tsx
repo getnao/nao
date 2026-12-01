@@ -14,6 +14,9 @@ import GoogleVertexIcon from '@/components/icons/google-vertex.svg';
 import QwenIcon from '@/components/icons/qwen.svg';
 import MinimaxIcon from '@/components/icons/minimax.svg';
 import MoonshotIcon from '@/components/icons/moonshot.svg';
+import NaoIcon from '@/components/icons/nao-logo-greyscale.svg';
+import MetaIcon from '@/components/icons/meta.svg';
+import DatabricksIcon from '@/components/icons/databricks.svg';
 
 import { Favicon } from '@/components/ui/favicon';
 import { cn } from '@/lib/utils';
@@ -28,6 +31,8 @@ interface LlmProviderIconProps {
 export function LlmProviderIcon({ provider, baseUrl, className: customClassName }: LlmProviderIconProps) {
 	const className = cn('text-foreground opacity-50', customClassName);
 	switch (providerKind(provider as LlmProvider)) {
+		case 'nao':
+			return <NaoIcon className={className} />;
 		case 'anthropic':
 			return <ClaudeIcon className={className} />;
 		case 'openai':
@@ -48,12 +53,16 @@ export function LlmProviderIcon({ provider, baseUrl, className: customClassName 
 			return <GoogleVertexIcon className={className} />;
 		case 'azure':
 			return <AzureIcon className={className} />;
+		case 'databricks':
+			return <DatabricksIcon className={className} />;
 		case 'qwen':
 			return <QwenIcon className={className} />;
 		case 'minimax':
 			return <MinimaxIcon className={className} />;
 		case 'moonshot':
 			return <MoonshotIcon className={className} />;
+		case 'meta':
+			return <MetaIcon className={className} />;
 		case 'openaiCompatible':
 			return (
 				<Favicon

@@ -1,4 +1,6 @@
-import { bucketPieData, buildChart, defaultColorFor, labelize, resolveDataKey } from '@nao/shared';
+import { bucketPieData, buildChart, labelize, resolveDataKey, sortByDateKey } from '@nao/shared';
+import { applyBreakdown } from '@nao/shared/chart-series';
+import { isBuiltinChartType } from '@nao/shared/chart-types';
 import type { DateFormatSettings } from '@nao/shared/date';
 import { displayChart } from '@nao/shared/tools';
 import React from 'react';
@@ -11,6 +13,7 @@ import {
 	svgToPng,
 	VERTICAL_LEGEND_WIDTH,
 } from '../utils/generate-chart';
+import { DEFAULT_EXPORT_PALETTE, exportSeriesColor, type StoryExportPalette } from '../utils/story-export-palette';
 
 export interface RenderChartInput {
 	config: Pick<
@@ -28,7 +31,10 @@ export interface RenderChartInput {
 		| 'y_axis_right_label'
 		| 'title'
 		| 'show_data_labels'
+		| 'show_legend'
 		| 'comparison_mode'
+		| 'breakdown_key'
+		| 'breakdown_limit'
 	>;
 	data: Record<string, unknown>[];
 	width?: number;
@@ -36,46 +42,60 @@ export interface RenderChartInput {
 	margin?: { top?: number; right?: number; bottom?: number; left?: number };
 	includeLegend?: boolean;
 	dateFormat?: DateFormatSettings | null;
+	palette?: StoryExportPalette;
 }
 
 export function generateChartImage(input: RenderChartInput): Buffer {
 	const svg = renderChartToSvg(input);
-	return svgToPng(svg);
+	return svgToPng(svg, 2, (input.palette ?? DEFAULT_EXPORT_PALETTE).cssVariables);
 }
 
 export function renderChartToSvg(input: RenderChartInput): string {
-	const { config, data, dateFormat } = input;
-	if (!displayChart.isBuiltinChartType(config.chart_type)) {
+	const { config, dateFormat } = input;
+	const brokenDown = applyBreakdown({
+		rows: input.data,
+		chartType: config.chart_type,
+		xAxisKey: config.x_axis_key ?? '',
+		series: config.series,
+		breakdownKey: config.breakdown_key,
+		breakdownLimit: config.breakdown_limit,
+	});
+	const data = brokenDown.rows;
+	const palette = input.palette ?? DEFAULT_EXPORT_PALETTE;
+	if (!isBuiltinChartType(config.chart_type)) {
 		throw new Error(`Custom chart "${config.chart_type}" cannot be rendered on the server.`);
 	}
 	const chartType = config.chart_type;
 	const width = input.width ?? 800;
 	const height = input.height ?? 500;
 	const margin = input.margin ?? { top: 10, right: 20, bottom: 5, left: 0 };
-	const includeLegend = input.includeLegend !== false;
+	const includeLegend = input.includeLegend !== false && config.show_legend !== false;
 	// Query data may come from a re-execution whose column-name casing differs
 	// from the config (e.g. Snowflake uppercases unquoted identifiers, DuckDB
 	// preserves them as written), so resolve keys against the actual rows —
 	// mirroring what the frontend chart components do.
 	const xAxisKey = resolveDataKey(data, config.x_axis_key ?? undefined);
-	const series = config.series.map((s) => ({ ...s, data_key: resolveDataKey(data, s.data_key) }));
+	const series = brokenDown.series.map((s) => ({ ...s, data_key: resolveDataKey(data, s.data_key) }));
 
 	const colorFor = (key: string, index: number) => {
 		const matched = series.find((s) => s.data_key === key);
-		return matched?.color || defaultColorFor(key, index);
+		return matched?.color || exportSeriesColor(palette, index);
 	};
 
 	const labelFormatter = (value: string) => labelize(value, dateFormat);
 	const maxLabelWidth = estimateMaxLabelWidth(data, xAxisKey, dateFormat);
 
 	const isPie = chartType === 'pie' || chartType === 'donut';
+	const isHorizontalBar = chartType === 'horizontal_bar' || chartType === 'horizontal_bar_100';
+	const plotHeight = height - (margin.top ?? 0) - (margin.bottom ?? 0);
 
-	const chartData = isPie ? bucketPieData(data, xAxisKey, series[0]?.data_key ?? '') : data;
+	const orderedData = config.x_axis_type === 'date' ? sortByDateKey(data, xAxisKey) : data;
+	const chartData = isPie ? bucketPieData(orderedData, xAxisKey, series[0]?.data_key ?? '') : orderedData;
 
 	let legend: LegendEntry[] = [];
 	if (includeLegend) {
 		legend = isPie
-			? buildPieLegendEntries(chartData, xAxisKey, dateFormat)
+			? buildPieLegendEntries(chartData, xAxisKey, palette, dateFormat)
 			: series.map((s, i) => ({
 					label: s.label || labelize(s.data_key, dateFormat),
 					color: colorFor(s.data_key, i),
@@ -100,8 +120,11 @@ export function renderChartToSvg(input: RenderChartInput): string {
 		showDataLabels: config.show_data_labels,
 		margin,
 		title: config.title,
-		maxXAxisTicks: Math.floor(chartWidth / maxLabelWidth),
-		backgroundColor: '#ffffff',
+		maxXAxisTicks: isHorizontalBar
+			? Math.floor(plotHeight / HORIZONTAL_BAR_LABEL_ROW_PX)
+			: Math.floor(chartWidth / maxLabelWidth),
+		backgroundColor: palette.page,
+		chartStyle: { barRadius: palette.barRadius },
 		yAxisMin: config.y_axis_min,
 		yAxisMax: config.y_axis_max,
 		comparisonMode: config.comparison_mode,
@@ -119,17 +142,19 @@ export function renderChartToSvg(input: RenderChartInput): string {
 function buildPieLegendEntries(
 	bucketedRows: Record<string, unknown>[],
 	categoryKey: string,
+	palette: StoryExportPalette,
 	dateFormat?: DateFormatSettings | null,
 ): LegendEntry[] {
 	return bucketedRows.map((row, i) => {
 		const category = String(row[categoryKey]);
-		return { label: labelize(category, dateFormat), color: defaultColorFor(category, i) };
+		return { label: labelize(category, dateFormat), color: exportSeriesColor(palette, i) };
 	});
 }
 
 const CHAR_WIDTH_PX = 7;
 const TICK_PADDING_PX = 16;
 const MIN_TICK_WIDTH_PX = 40;
+const HORIZONTAL_BAR_LABEL_ROW_PX = 18;
 
 function estimateMaxLabelWidth(
 	data: Record<string, unknown>[],
