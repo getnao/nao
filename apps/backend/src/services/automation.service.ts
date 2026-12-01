@@ -111,7 +111,7 @@ export async function updateAutomation(
 	const ownerRole = await projectQueries.getUserRoleInProject(actor.projectId, current.userId);
 	assertTriggers(settings, [actor.role, ownerRole]);
 	if (settings.enabled) {
-		await assertProjectCloudBillingAccess(actor.projectId);
+		await assertProjectCloudBillingAccess(actor.projectId, actor.userId);
 	}
 	const { cron, enabled, ...fields } = settings;
 	const automation = await automationQueries.updateAutomation(actor.projectId, id, {
@@ -233,7 +233,7 @@ async function assertCanManageAutomations(actor: AutomationActor, { billing }: {
 		throw new HandlerError('FORBIDDEN', 'Viewers cannot perform this action');
 	}
 	if (billing) {
-		await assertProjectCloudBillingAccess(actor.projectId);
+		await assertProjectCloudBillingAccess(actor.projectId, actor.userId);
 	}
 }
 
