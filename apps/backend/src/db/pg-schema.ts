@@ -1470,6 +1470,8 @@ export const story = pgTable(
 		isLiveTextDynamic: boolean('is_live_text_dynamic').default(true).notNull(),
 		cacheSchedule: text('cache_schedule'),
 		cacheScheduleDescription: text('cache_schedule_description'),
+		/** Null keeps the default limit; going over it sends the owner a story_health alert once a day. */
+		dailyCostLimitUsd: doublePrecision('daily_cost_limit_usd'),
 		scheduledJobId: text('scheduled_job_id').references(() => scheduledJob.id, { onDelete: 'set null' }),
 		archivedAt: timestamp('archived_at'),
 		certifiedAt: timestamp('certified_at'),
@@ -1756,12 +1758,14 @@ export const storyAppState = pgTable(
 export const ACTIVITY_TYPES = [
 	'context.pulled',
 	'story.refreshed',
+	'story.delivered',
 	'story.shared',
 	'story.pinned',
 	'chat.shared',
 	'chat.pinned',
 	'user_group.config_applied',
 	'user_group.config_failed',
+	'project.synced',
 	'user_group.impersonation_started',
 	'user_group.impersonation_stopped',
 ] as const;
@@ -1943,6 +1947,8 @@ export const llmInference = pgTable(
 			.notNull()
 			.references(() => user.id, { onDelete: 'cascade' }),
 		chatId: text('chat_id').references(() => chat.id, { onDelete: 'set null' }),
+		storyId: text('story_id').references(() => story.id, { onDelete: 'set null' }),
+		activityId: text('activity_id').references(() => activity.id, { onDelete: 'set null' }),
 		type: text('type', { enum: LLM_INFERENCE_TYPES }).notNull(),
 		llmProvider: text('llm_provider').$type<LlmProvider | DecisionProvider>().notNull(),
 		llmModelId: text('llm_model_id').notNull(),
@@ -1965,6 +1971,8 @@ export const llmInference = pgTable(
 		index('llm_inference_userId_idx').on(t.userId),
 		index('llm_inference_type_idx').on(t.type),
 		index('llm_inference_createdAt_idx').on(t.createdAt),
+		index('llm_inference_story_createdAt_idx').on(t.storyId, t.createdAt),
+		index('llm_inference_activityId_idx').on(t.activityId),
 	],
 );
 
@@ -2500,6 +2508,19 @@ export const storyFolderItem = pgTable(
 			.references(() => storyFolder.id, { onDelete: 'cascade' }),
 	},
 	(t) => [index('story_folder_item_folderId_idx').on(t.folderId)],
+);
+
+export const storyFolderGroup = pgTable(
+	'story_folder_group',
+	{
+		folderId: text('folder_id')
+			.notNull()
+			.references(() => storyFolder.id, { onDelete: 'cascade' }),
+		groupId: text('group_id')
+			.notNull()
+			.references(() => userGroup.id, { onDelete: 'cascade' }),
+	},
+	(t) => [primaryKey({ columns: [t.folderId, t.groupId] }), index('story_folder_group_groupId_idx').on(t.groupId)],
 );
 
 export const storyFeedback = pgTable(

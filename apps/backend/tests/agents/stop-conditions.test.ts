@@ -31,11 +31,11 @@ const createInvalidStep = (invalid: boolean): StepResult<AgentTools> =>
 		toolCalls: [{ toolName: 'list', toolCallId: 'list-call', input: {}, invalid }],
 	}) as unknown as StepResult<AgentTools>;
 
-const createCallStep = (toolName: string, input: unknown): StepResult<AgentTools> =>
+const createCallStep = (toolName: string, input: unknown, providerExecuted?: boolean): StepResult<AgentTools> =>
 	({
 		text: '',
 		content: [],
-		toolCalls: [{ toolName, toolCallId: `${toolName}-call`, input }],
+		toolCalls: [{ toolName, toolCallId: `${toolName}-call`, input, providerExecuted }],
 	}) as unknown as StepResult<AgentTools>;
 
 const createErrorStep = (toolName: string): StepResult<AgentTools> =>
@@ -185,9 +185,17 @@ describe('hasRepeatedIdenticalToolCalls', () => {
 		expect(await hasRepeatedIdenticalToolCalls({ steps })).toBe(false);
 	});
 
-	it('ignores tools whose output can change within the turn', async () => {
+	it.each([
+		{ reason: 'tools whose output can change within the turn', toolName: 'read', input: { file_path: 'RULES.md' } },
+		{
+			reason: 'calls the provider runs itself, whose input is always empty',
+			toolName: 'web_search',
+			input: {},
+			providerExecuted: true,
+		},
+	])('ignores $reason', async ({ toolName, input, providerExecuted }) => {
 		const steps = repeat(MAX_IDENTICAL_TOOL_CALLS_PER_TURN, () =>
-			createCallStep('read', { file_path: 'RULES.md' }),
+			createCallStep(toolName, input, providerExecuted),
 		);
 
 		expect(await hasRepeatedIdenticalToolCalls({ steps })).toBe(false);

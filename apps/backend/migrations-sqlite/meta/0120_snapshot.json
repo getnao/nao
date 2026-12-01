@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "583008ed-4195-4557-a9e8-2e203ea14f1c",
+  "id": "c6924863-df29-47c2-b126-b553340b57eb",
   "prevId": "f3275289-ee0c-40c8-9f6d-18d4372547ca",
   "tables": {
     "account": {
@@ -6892,13 +6892,6 @@
           "autoincrement": false,
           "default": 0
         },
-        "user_groups_config_applied_at": {
-          "name": "user_groups_config_applied_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
         "deactivated_at": {
           "name": "deactivated_at",
           "type": "integer",
@@ -10414,6 +10407,73 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
+    "story_folder_group": {
+      "name": "story_folder_group",
+      "columns": {
+        "folder_id": {
+          "name": "folder_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "group_id": {
+          "name": "group_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "story_folder_group_groupId_idx": {
+          "name": "story_folder_group_groupId_idx",
+          "columns": [
+            "group_id"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "story_folder_group_folder_id_story_folder_id_fk": {
+          "name": "story_folder_group_folder_id_story_folder_id_fk",
+          "tableFrom": "story_folder_group",
+          "tableTo": "story_folder",
+          "columnsFrom": [
+            "folder_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "story_folder_group_group_id_user_group_id_fk": {
+          "name": "story_folder_group_group_id_user_group_id_fk",
+          "tableFrom": "story_folder_group",
+          "tableTo": "user_group",
+          "columnsFrom": [
+            "group_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "story_folder_group_folder_id_group_id_pk": {
+          "columns": [
+            "folder_id",
+            "group_id"
+          ],
+          "name": "story_folder_group_folder_id_group_id_pk"
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
     "story_folder_item": {
       "name": "story_folder_item",
       "columns": {
@@ -11574,27 +11634,6 @@
           "autoincrement": false,
           "default": false
         },
-        "config_id": {
-          "name": "config_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "archived_at": {
-          "name": "archived_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "member_emails": {
-          "name": "member_emails",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
         "feature_grants": {
           "name": "feature_grants",
           "type": "text",
@@ -11685,14 +11724,6 @@
           "columns": [
             "project_id",
             "name"
-          ],
-          "isUnique": true
-        },
-        "user_group_project_config_id_unique": {
-          "name": "user_group_project_config_id_unique",
-          "columns": [
-            "project_id",
-            "config_id"
           ],
           "isUnique": true
         }

@@ -36,6 +36,7 @@ export const NOTIFICATION_CATEGORIES = [
 	'shared',
 	'subscription',
 	'test_run',
+	'story_health',
 ] as const;
 export type NotificationCategory = (typeof NOTIFICATION_CATEGORIES)[number];
 
@@ -46,6 +47,7 @@ export const NOTIFICATION_CATEGORY_LABELS: Record<NotificationCategory, string> 
 	shared: 'Shared with you',
 	subscription: 'Subscriptions',
 	test_run: 'Scheduled tests',
+	story_health: 'Story monitoring',
 };
 
 export const NOTIFICATION_CATEGORY_DESCRIPTIONS: Record<NotificationCategory, string> = {
@@ -55,6 +57,7 @@ export const NOTIFICATION_CATEGORY_DESCRIPTIONS: Record<NotificationCategory, st
 	shared: 'When someone shares a story or chat with you.',
 	subscription: "When you're added to a story's scheduled delivery.",
 	test_run: 'When a scheduled run of the tests you scheduled fails.',
+	story_health: 'When a story you edit goes over its daily cost limit or fails to deliver.',
 };
 
 export const FEEDBACK_VOTES = ['up', 'down'] as const;
@@ -116,6 +119,14 @@ export type StorySubscriptionNotificationPayload = {
 	storyId: string;
 	storyTitle: string;
 	ownerName: string;
+};
+
+export type StoryHealthNotificationPayload = {
+	kind: 'story_health';
+	storyId: string;
+	reason: 'cost' | 'delivery';
+	/** The UTC day (`YYYY-MM-DD`) whose spend went over the limit, for cost alerts. */
+	day?: string;
 };
 
 /** `storyId` and `storyTitle` are set when a single story was handed over. */
@@ -201,6 +212,7 @@ export const LLM_PROVIDERS = [
 	'bedrock',
 	'vertex',
 	'azure',
+	'databricks',
 	'qwen',
 	'minimax',
 	'moonshot',
@@ -220,6 +232,7 @@ export const providerLabels: Record<LlmProviderKind, string> = {
 	bedrock: 'Amazon Bedrock',
 	vertex: 'Vertex AI',
 	azure: 'Azure Foundry',
+	databricks: 'Databricks',
 	qwen: 'Qwen',
 	minimax: 'MiniMax',
 	moonshot: 'Moonshot',
@@ -522,6 +535,11 @@ export interface StoryVersionChange {
 	via: StoryVersionVia;
 	chat: { id: string; title: string } | null;
 }
+
+export type StoryOriginalChat =
+	| { status: 'available'; chatId: string; title: string; updatedAt: Date }
+	| { status: 'deleted' }
+	| { status: 'not_owned'; ownerName: string };
 
 export const STORY_FORMATS = ['classic', 'custom'] as const;
 export type StoryFormat = (typeof STORY_FORMATS)[number];

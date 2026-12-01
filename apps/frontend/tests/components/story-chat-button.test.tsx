@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({
 	startChatWithStories: vi.fn(),
 	resolvedStory: {
 		storyId: 'story-1',
-		chatId: 'origin-chat' as string | null,
+		chatId: 'origin-chat',
 		slug: 'revenue',
 		projectId: 'project-1',
 	},
@@ -48,10 +48,8 @@ const QUERY_RESULTS: Record<string, unknown> = {
 	},
 	mentioning: {
 		data: {
-			chats: [
-				{ chatId: 'origin-chat', title: 'Revenue analysis', updatedAt: NOW, isOrigin: true },
-				{ chatId: 'other-chat', title: 'Churn deep dive', updatedAt: NOW, isOrigin: false },
-			],
+			originalChat: { status: 'available', chatId: 'origin-chat', title: 'Revenue analysis', updatedAt: NOW },
+			chats: [{ chatId: 'other-chat', title: 'Churn deep dive', updatedAt: NOW }],
 		},
 		isPending: false,
 		isError: false,
@@ -72,39 +70,6 @@ describe('StoryChatButton', () => {
 
 		expect(mocks.requestAsk).toHaveBeenCalledWith({ chatId: null, shouldHighlight: true });
 		expect(mocks.navigate).not.toHaveBeenCalled();
-	});
-
-	it('leaves the original chat out of the menu, the version history opens it', async () => {
-		render(<StoryChatButton storyId='story-1' isOwner canChat />);
-
-		openMenu();
-
-		await screen.findByRole('menuitem', { name: /^Mention story/ });
-		expect(screen.queryByRole('menuitem', { name: /^Open original chat/ })).toBeNull();
-		expect(screen.queryByRole('menuitem', { name: /^Open in a chat/ })).toBeNull();
-	});
-
-	it('opens a standalone story in a new chat from the menu', async () => {
-		const onOpenInChat = vi.fn();
-		mocks.resolvedStory.chatId = null;
-		render(<StoryChatButton storyId='story-1' isOwner canChat onOpenInChat={onOpenInChat} />);
-
-		openMenu();
-		fireEvent.click(await screen.findByRole('menuitem', { name: /^Open in a chat/ }));
-
-		expect(onOpenInChat).toHaveBeenCalled();
-		mocks.resolvedStory.chatId = 'origin-chat';
-	});
-
-	it('keeps opening a standalone story in a chat to its owner', async () => {
-		mocks.resolvedStory.chatId = null;
-		render(<StoryChatButton storyId='story-1' isOwner={false} canChat onOpenInChat={vi.fn()} />);
-
-		openMenu();
-
-		await screen.findByRole('menuitem', { name: /^Mention story/ });
-		expect(screen.queryByRole('menuitem', { name: /^Open in a chat/ })).toBeNull();
-		mocks.resolvedStory.chatId = 'origin-chat';
 	});
 
 	it('offers to edit the story to someone it is shared with as an editor', () => {
@@ -130,14 +95,47 @@ describe('StoryChatButton chats', () => {
 
 	afterEach(cleanup);
 
-	it('lists the quick questions and the mentions, without the original chat', async () => {
+	it('lists the original chat apart from the quick questions and the mentions', async () => {
 		render(<StoryChatButton storyId='story-1' isOwner canChat />);
 
 		openMenu();
 
-		expect(await screen.findByText('Quick questions')).toBeTruthy();
+		expect(await screen.findByText('Original chat')).toBeTruthy();
+		expect(screen.getByText('Quick questions')).toBeTruthy();
 		expect(screen.getByText('Mentions')).toBeTruthy();
-		expect(screen.queryByRole('menuitem', { name: /^Revenue analysis/ })).toBeNull();
+		expect(screen.getAllByRole('menuitem', { name: /^Revenue analysis/ })).toHaveLength(1);
+	});
+
+	it('opens the original chat with the story beside it', async () => {
+		render(<StoryChatButton storyId='story-1' isOwner canChat />);
+
+		openMenu();
+		fireEvent.click(await screen.findByRole('menuitem', { name: /^Revenue analysis/ }));
+
+		await vi.waitFor(() =>
+			expect(mocks.navigate).toHaveBeenCalledWith({
+				to: '/$chatId',
+				params: { chatId: 'origin-chat' },
+				state: { openStorySlug: 'revenue' },
+			}),
+		);
+	});
+
+	it.each([
+		[{ status: 'deleted' }, 'This chat was deleted'],
+		[{ status: 'not_owned', ownerName: 'Alice' }, "Alice's chat"],
+	])('says why the original chat cannot be opened when it is %o', async (originalChat, reason) => {
+		const mentioning = QUERY_RESULTS.mentioning as { data: { originalChat: unknown } };
+		const availableChat = mentioning.data.originalChat;
+		mentioning.data.originalChat = originalChat;
+		render(<StoryChatButton storyId='story-1' isOwner canChat />);
+
+		openMenu();
+
+		const item = await screen.findByRole('menuitem', { name: reason });
+		expect(item.getAttribute('aria-disabled')).toBe('true');
+		expect(screen.getByText('Original chat')).toBeTruthy();
+		mentioning.data.originalChat = availableChat;
 	});
 
 	it('opens a quick question in the ask bar and a mention on its page', async () => {

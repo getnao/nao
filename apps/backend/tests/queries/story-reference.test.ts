@@ -499,7 +499,7 @@ describe('referencing other stories', () => {
 		await db.delete(s.story).where(inArray(s.story.id, storyIds));
 	});
 
-	it('lists the chats of the user that created or visibly reference a story, the origin first', async () => {
+	it('lists the chats of the user that visibly reference a story, apart from the one that created it', async () => {
 		await insertChat('chat-mention', OWNER_ID, new Date('2026-02-01'), {
 			role: 'user',
 			text: `Explain @[story:${CERTIFIED_STORY}]`,
@@ -530,15 +530,11 @@ describe('referencing other stories', () => {
 			OTHER_PROJECT_ID,
 		);
 
-		const chats = await listMentioningChats(OWNER_ID, PROJECT_ID, CERTIFIED_STORY, CHAT_ID);
+		const chats = await listMentioningChats(OWNER_ID, PROJECT_ID, CERTIFIED_STORY, 'chat-mention');
 
-		expect(chats.map((chat) => [chat.chatId, chat.isOrigin])).toEqual([
-			[CHAT_ID, true],
-			['chat-card', false],
-			['chat-mention', false],
-		]);
-		expect(await listMentioningChats(MEMBER_ID, PROJECT_ID, CERTIFIED_STORY, CHAT_ID)).toMatchObject([
-			{ chatId: 'chat-of-member', isOrigin: false },
+		expect(chats.map((chat) => chat.chatId)).toEqual(['chat-card']);
+		expect(await listMentioningChats(MEMBER_ID, PROJECT_ID, CERTIFIED_STORY, null)).toMatchObject([
+			{ chatId: 'chat-of-member' },
 		]);
 	});
 });
