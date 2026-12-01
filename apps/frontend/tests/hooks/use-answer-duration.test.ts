@@ -32,6 +32,17 @@ describe('useWorkDurationMs', () => {
 		expect(result.current).toBe(9_000);
 	});
 
+	it('starts ticking when work shown while idle runs again, such as a fold above a chart', () => {
+		const { result, rerender } = renderHook(
+			({ isWorking }) => useWorkDurationMs(STARTED_AT, isWorking, undefined),
+			{ initialProps: { isWorking: false } },
+		);
+
+		rerender({ isWorking: true });
+		act(() => vi.advanceTimersByTime(4_000));
+		expect(result.current).toBe(4_000);
+	});
+
 	it("takes the whole answer's duration for work already done when it appears", () => {
 		const { result } = renderHook(() => useWorkDurationMs(STARTED_AT, false, 12_000));
 

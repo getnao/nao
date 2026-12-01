@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { GroupablePart } from '@/types/ai';
 import { ToolCallsGroup } from '@/components/tool-calls/tool-calls-group';
 import { ChatViewProvider } from '@/contexts/chat-view';
+import { MIN_TITLE_DISPLAY_MS } from '@/hooks/use-tool-group-summary-title';
 
 vi.mock('@/components/tool-calls', () => ({
 	ToolCall: ({ toolPart }: { toolPart: { toolCallId: string } }) => <div>tool call {toolPart.toolCallId}</div>,
@@ -53,6 +54,28 @@ describe('ToolCallsGroup', () => {
 
 		expect(screen.queryAllByText('tool call read-1')).toHaveLength(shownCalls);
 		expect(screen.queryAllByRole('button')).toHaveLength(shownCalls);
+	});
+
+	it('titles a running group of only reasoning as Thinking', () => {
+		const reasoning = { type: 'reasoning', text: 'Looking at orders', state: 'streaming' } as GroupablePart;
+		render(<ToolCallsGroup parts={[reasoning]} isSettled={false} />);
+
+		expect(screen.getByText('Thinking')).toBeTruthy();
+	});
+
+	it('keeps titling an opened running group of tools without a label as Exploring', () => {
+		const unlabelledTool = {
+			type: 'tool-unknown_tool',
+			toolCallId: 'unknown-1',
+			state: 'input-available',
+			input: {},
+		} as unknown as GroupablePart;
+		vi.useFakeTimers();
+		render(<ToolCallsGroup parts={[unlabelledTool]} isSettled={false} />);
+		fireEvent.click(screen.getByRole('button'));
+		act(() => vi.advanceTimersByTime(MIN_TITLE_DISPLAY_MS));
+
+		expect(screen.getByRole('button').textContent).toBe('Exploring');
 	});
 
 	it('shows only the title when it cannot be expanded', () => {

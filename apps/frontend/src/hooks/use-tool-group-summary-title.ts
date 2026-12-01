@@ -52,7 +52,7 @@ const createAggregateTitle = (parts: GroupablePart[], isLoading: boolean): strin
 	if (toolCallsSummary) {
 		return `${exploreVerb} ${toolCallsSummary}`;
 	}
-	return isLoading ? 'Thinking' : exploreVerb;
+	return isLoading && parts.every(isReasoningPart) ? 'Thinking' : exploreVerb;
 };
 
 const createMcpLabel = (parts: GroupablePart[]): string | null => {

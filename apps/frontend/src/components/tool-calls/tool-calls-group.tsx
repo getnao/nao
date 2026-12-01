@@ -102,7 +102,12 @@ function WorkingTitle({ label, step }: { label: string; step: string }) {
 function WorkRowIcon({ isWorking, isExpanded }: { isWorking: boolean; isExpanded: boolean }) {
 	const showsLogo = isWorking && !isExpanded;
 	return (
-		<span className={cn('relative flex h-3 items-center', isWorking ? 'w-[21px]' : 'w-3')}>
+		<span
+			className={cn(
+				'relative flex h-3 items-center transition-[width] duration-300 ease-out',
+				isWorking ? 'w-[21px]' : 'w-3',
+			)}
+		>
 			{showsLogo && <WorkLogo className='transition-opacity duration-150 group-hover/work-row:opacity-0' />}
 			<ChevronRight
 				size={12}

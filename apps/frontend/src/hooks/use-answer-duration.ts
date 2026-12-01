@@ -25,17 +25,20 @@ export function useAnswerTiming(
 /**
  * Times the work from the start of the answer, ticking while it runs and stopping when it settles, so
  * "Working for 6s" turns into "Worked for 9s" even while the answer is still being written.
- * Work that was already done when it appeared, such as a stored answer, takes the whole answer's duration.
+ * Work that has not run since it appeared, such as a stored answer, takes the whole answer's duration.
  */
 export function useWorkDurationMs(
 	startedAt: number | undefined,
 	isWorking: boolean,
 	answerDurationMs: number | undefined,
 ): number | undefined {
-	const [wasWorkingWhenShown] = useState(isWorking);
+	const [hasWorkedHere, setHasWorkedHere] = useState(isWorking);
 	const now = useTickingNow(isWorking);
+	if (isWorking && !hasWorkedHere) {
+		setHasWorkedHere(true);
+	}
 
-	if (!wasWorkingWhenShown) {
+	if (!hasWorkedHere) {
 		return answerDurationMs;
 	}
 	return startedAt === undefined ? undefined : Math.max(0, now - startedAt);
