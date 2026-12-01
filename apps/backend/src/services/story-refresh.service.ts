@@ -10,7 +10,12 @@ import * as storyDeliveryQueries from '../queries/story-delivery.queries';
 import { logAnalyticsEvent } from '../utils/analytics-event';
 import { withKeyedLock } from '../utils/keyed-lock';
 import { logger } from '../utils/logger';
-import { hasOnlyFrozenQueries, listQueryIdsWithoutSql, refreshStoryById, type StoryQueryData } from './live-story';
+import {
+	hasOnlyFrozenQueries,
+	listQueryIdsWithoutSql,
+	refreshStoryForActivity,
+	type StoryQueryData,
+} from './live-story';
 import { notifyStoryRefreshed, notifyStoryRefreshFailed } from './notification.service';
 import { nextCronTick } from './scheduler.service';
 import { disableStoryDelivery, syncStoryDeliveryJob } from './story-delivery.service';
@@ -87,10 +92,9 @@ export async function refreshStoryManually(
 	});
 	try {
 		return await withKeyedLock(`story:${story.id}`, async () => {
-			const { queryData, queriesRefreshed } = await refreshStoryById(story.id, {
+			const { queryData, queriesRefreshed } = await refreshStoryForActivity(story.id, activity.id, {
 				billingAccessVerifiedProjectId: options.billingAccessVerifiedProjectId,
 			});
-			await activityQueries.completeActivity(activity.id, { queriesRefreshed });
 			if (queriesRefreshed > 0) {
 				await notifyStoryRefreshed({
 					projectId,
@@ -120,7 +124,6 @@ export async function refreshStoryManually(
 		});
 	} catch (err) {
 		const message = err instanceof Error ? err.message : String(err);
-		await activityQueries.failActivity(activity.id, message);
 		await notifyStoryRefreshFailed({
 			projectId,
 			ownerId,
