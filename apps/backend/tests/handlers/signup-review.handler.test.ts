@@ -55,6 +55,22 @@ describe('signupReviewSyncHandler', () => {
 		expect(mocks.enqueueVerifiedUserWelcomeEmail).toHaveBeenCalledExactlyOnceWith('approved');
 	});
 
+	it('reaches the held accounts beyond a first batch that stays on hold', async () => {
+		await db.delete(s.user);
+		const heldEmails = Array.from({ length: 501 }, (_, index) => `held-${String(index).padStart(3, '0')}@acme.io`);
+		await db
+			.insert(s.user)
+			.values(heldEmails.map((email) => ({ id: email, name: email, email, pendingSignupReview: true })));
+		mocks.fetchSignupReviews.mockImplementation(async (emails: string[]) =>
+			emails.map((email) => ({ email, status: email === 'held-500@acme.io' ? 'allow' : 'pending' })),
+		);
+
+		await signupReviewSyncHandler({}, job);
+
+		expect(mocks.fetchSignupReviews.mock.calls.map(([emails]) => emails.length)).toEqual([500, 1]);
+		expect(await readUser('held-500@acme.io')).toEqual({ pendingSignupReview: false, deactivated: false });
+	});
+
 	it('welcomes an approved account only once when two syncs overlap', async () => {
 		mocks.fetchSignupReviews.mockResolvedValue([{ email: 'approved@acme.io', status: 'allow' }]);
 
