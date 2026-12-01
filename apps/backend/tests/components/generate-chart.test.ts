@@ -25,6 +25,24 @@ const COUNTRIES = [
 	'Nigeria',
 ];
 
+describe('renderChartToSvg number locale', () => {
+	const LARGE_ROWS = [
+		{ month: 'Jan', revenue: 1_250_000 },
+		{ month: 'Feb', revenue: 2_500_000 },
+	];
+
+	it.each([
+		{ numberLocale: undefined, expected: '1.95M' },
+		{ numberLocale: 'en-US', expected: '1.95M' },
+		{ numberLocale: 'fr-FR', expected: '1,95M' },
+		{ numberLocale: 'de-DE', expected: '1,95M' },
+	])('labels the value axis with $expected for $numberLocale', ({ numberLocale, expected }) => {
+		const svg = render({}, { data: LARGE_ROWS, numberLocale });
+
+		expect(readAxisTickValues(svg)).toContain(expected);
+	});
+});
+
 describe('renderChartToSvg (combo)', () => {
 	it('renders mixed bar and line series', () => {
 		const svg = renderCombo([
@@ -102,7 +120,11 @@ describe('renderChartToSvg legend visibility', () => {
 
 function render(
 	config: Partial<ChartConfig>,
-	{ data = MONTHLY_ROWS, includeLegend }: { data?: Record<string, unknown>[]; includeLegend?: boolean } = {},
+	{
+		data = MONTHLY_ROWS,
+		includeLegend,
+		numberLocale,
+	}: { data?: Record<string, unknown>[]; includeLegend?: boolean; numberLocale?: string } = {},
 ): string {
 	return renderChartToSvg({
 		config: {
@@ -114,6 +136,7 @@ function render(
 		},
 		data,
 		includeLegend,
+		numberLocale,
 	});
 }
 
@@ -134,6 +157,11 @@ function renderHorizontalBar(data: Record<string, unknown>[]): string {
 
 function countYAxes(svg: string): number {
 	return (svg.match(/recharts-yAxis/g) ?? []).length;
+}
+
+function readAxisTickValues(svg: string): string[] {
+	const tickPattern = /recharts-cartesian-axis-tick-value[^>]*>(?:<tspan[^>]*>)?([^<]*)/g;
+	return [...svg.matchAll(tickPattern)].map((match) => match[1]);
 }
 
 function readCategoryLabels(svg: string): string[] {
