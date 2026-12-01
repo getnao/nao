@@ -123,7 +123,7 @@ export function ChatsReplayPanel({ chatId, origin, highlightOnLoad, targetId }: 
 	const [isAnalyticsOpen, setIsAnalyticsOpen] = useState(false);
 
 	return (
-		<ChatViewProvider expandOnError={true}>
+		<ChatViewProvider expandOnError={true} toolCallDensity='compact'>
 			<ChatIdContext.Provider value={chatId}>
 				<ReadonlyAgentMessagesProvider messages={messages} chatId={chatId}>
 					<SidePanelProvider
