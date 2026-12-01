@@ -204,6 +204,7 @@ export function ContextDocView({
 	useEffect(() => {
 		if (requestedPath || contextSearch.test || contextSearch.testRun || contextSearch.tests) {
 			setSelectedWarehouseConnectionName(null);
+			setIsDirty(false);
 		}
 	}, [requestedPath, contextSearch.test, contextSearch.testRun, contextSearch.tests]);
 

@@ -90,6 +90,9 @@ async function saveWarehouseConnectionCredentialsLocked({
 	assertConfigHash(latestYaml, configHash);
 	await mergeProjectWarehouseEnvVars(projectId, connectionName, provider, generatedEnvVars);
 	await writeWarehouseConfig(access, rewrite.yaml, configHash);
+	if (canRemoveSupersededEnvVars(access) && rewrite.supersededEnvVarNames.length > 0) {
+		await mergeProjectWarehouseEnvVars(projectId, connectionName, provider, {}, rewrite.supersededEnvVarNames);
+	}
 }
 
 async function readWarehouseConfig(access: ContextExplorerFileAccess): Promise<string | null> {
@@ -124,6 +127,10 @@ async function writeWarehouseConfig(
 
 function usesLocalProjectFile(access: ContextExplorerFileAccess): boolean {
 	return !access.managedRepository && access.git.status === 'unavailable' && access.git.reason === 'no-repo';
+}
+
+function canRemoveSupersededEnvVars(access: ContextExplorerFileAccess): boolean {
+	return usesLocalProjectFile(access) || access.managedRepository != null;
 }
 
 function parseReplacementValue(

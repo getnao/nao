@@ -116,12 +116,16 @@ export async function mergeProjectWarehouseEnvVars(
 	connectionName: string,
 	provider: WarehouseProvider,
 	envVars: Record<string, string>,
+	removedNames: Iterable<string> = [],
 ): Promise<void> {
 	const storedCredentials = await credentialsQueries.getProjectWarehouseCredentials(projectId, connectionName);
 	if (storedCredentials && storedCredentials.provider !== provider) {
 		throw new HandlerError('CONFLICT', 'The stored warehouse provider does not match nao_config.yaml.');
 	}
 	const existingEnvVars = storedCredentials ? decryptStoredEnvVars(storedCredentials.encryptedCredentials) : {};
+	for (const name of removedNames) {
+		delete existingEnvVars[name];
+	}
 	await saveProjectWarehouseEnvVars(projectId, connectionName, provider, {
 		...existingEnvVars,
 		...envVars,
@@ -182,6 +186,8 @@ function toFieldLabel(name: string, provider: WarehouseProvider, connectionName:
 	const connectionPrefix = `NAO_WAREHOUSE_${connectionName.toUpperCase().replace(/[^A-Z0-9]+/g, '_')}_`;
 	const onboardingPrefix = `NAO_ONBOARDING_${provider.toUpperCase().replace(/-/g, '_')}_`;
 	const prefix = [connectionPrefix, onboardingPrefix].find((candidate) => name.startsWith(candidate));
-	const words = (prefix ? name.slice(prefix.length) : name).toLowerCase().replace(/_/g, ' ');
+	const fieldName = prefix ? name.slice(prefix.length) : name;
+	const displayName = prefix === connectionPrefix ? fieldName.replace(/_[A-F0-9]{16}$/, '') : fieldName;
+	const words = displayName.toLowerCase().replace(/_/g, ' ');
 	return words.charAt(0).toUpperCase() + words.slice(1);
 }

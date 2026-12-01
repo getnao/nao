@@ -64,8 +64,8 @@ describe('WarehouseConnectionCredentials', () => {
 		const user = screen.getByLabelText('User');
 		const schema = screen.getByLabelText('Default Schema');
 		expect((password as HTMLInputElement).value).toBe('••••••••');
-		expect((password as HTMLInputElement).placeholder).toBe('Enter a new value to replace');
 		expect((password as HTMLInputElement).type).toBe('password');
+		expect((password as HTMLInputElement).readOnly).toBe(true);
 		expect(password.parentElement?.querySelector('button')).toBeNull();
 		fireEvent.focus(password);
 		expect((password as HTMLInputElement).selectionStart).toBe(0);
@@ -73,7 +73,11 @@ describe('WarehouseConnectionCredentials', () => {
 		expect((user as HTMLInputElement).value).toBe('analytics-user');
 		expect((user as HTMLInputElement).type).toBe('text');
 		expect((schema as HTMLInputElement).placeholder).toBe('Not configured');
-		fireEvent.change(password, { target: { value: '••••••••new-secret' } });
+		fireEvent.click(screen.getByRole('button', { name: 'Replace Password' }));
+		expect((password as HTMLInputElement).value).toBe('');
+		expect((password as HTMLInputElement).readOnly).toBe(false);
+		expect(screen.getByRole('button', { name: 'Cancel replacing Password' })).toBeDefined();
+		fireEvent.change(password, { target: { value: 'new•secret' } });
 		const revealPassword = screen.getByRole('button', { name: 'Show password' });
 		fireEvent.click(revealPassword);
 		expect((password as HTMLInputElement).type).toBe('text');
@@ -85,15 +89,16 @@ describe('WarehouseConnectionCredentials', () => {
 			expect(mocks.updateCredentials.mock.calls[0]?.[0]).toEqual({
 				connectionName: 'analytics',
 				configHash: 'a'.repeat(64),
-				values: { password: 'new-secret', schema_name: 'private' },
+				values: { password: 'new•secret', schema_name: 'private' },
 			}),
 		);
 		await screen.findByText('Warehouse credentials saved.');
 
 		expect((password as HTMLInputElement).value).toBe('••••••••');
 		expect((password as HTMLInputElement).type).toBe('password');
-		expect((password as HTMLInputElement).placeholder).toBe('Enter a new value to replace');
-		expect(screen.queryByRole('button', { name: /password/i })).toBeNull();
+		expect((password as HTMLInputElement).readOnly).toBe(true);
+		expect(screen.queryByRole('button', { name: /show password|hide password/i })).toBeNull();
+		expect(screen.getByRole('button', { name: 'Replace Password' })).toBeDefined();
 		expect((user as HTMLInputElement).value).toBe('analytics-user');
 		expect((schema as HTMLInputElement).value).toBe('');
 		expect((schema as HTMLInputElement).placeholder).toBe('Not configured');
@@ -114,6 +119,7 @@ describe('WarehouseConnectionCredentials', () => {
 		const password = await screen.findByLabelText('Password');
 		const user = screen.getByLabelText('User');
 		const schema = screen.getByLabelText('Default Schema');
+		fireEvent.click(screen.getByRole('button', { name: 'Replace Password' }));
 		fireEvent.change(password, { target: { value: 'new-secret' } });
 		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
@@ -191,6 +197,36 @@ describe('WarehouseConnectionCredentials', () => {
 		expect(screen.queryByLabelText('Partition filters')).toBeNull();
 	});
 
+	it('hides configured and unconfigured provider fields marked as hidden', async () => {
+		const summary: WarehouseConfigSummary = {
+			name: 'analytics',
+			provider: 'redshift',
+			database: 'analytics',
+			configHash: 'a'.repeat(64),
+			fields: [
+				{ name: 'host', label: 'Host', configured: true, source: 'literal', value: 'db.example.com' },
+				{
+					name: 'auth_mode',
+					label: 'Authentication',
+					configured: true,
+					source: 'literal',
+					value: 'password',
+				},
+				{ name: 'sslmode', label: 'SSL Mode', configured: false, source: null, value: null },
+			],
+		};
+
+		render(
+			<QueryClientProvider client={createTestQueryClient()}>
+				<WarehouseConnectionCredentials summary={summary} onDirtyChange={vi.fn()} />
+			</QueryClientProvider>,
+		);
+
+		expect(await screen.findByLabelText('Host')).toBeDefined();
+		expect(screen.queryByLabelText('Authentication')).toBeNull();
+		expect(screen.queryByLabelText('SSL Mode')).toBeNull();
+	});
+
 	it('preserves newlines in Snowflake private key replacements', async () => {
 		const summary: WarehouseConfigSummary = {
 			name: 'analytics',
@@ -210,6 +246,7 @@ describe('WarehouseConnectionCredentials', () => {
 		const input = await screen.findByLabelText('Private Key');
 		expect(input.tagName).toBe('TEXTAREA');
 		expect((input as HTMLTextAreaElement).value).toBe('••••••••');
+		fireEvent.click(screen.getByRole('button', { name: 'Replace Private Key' }));
 		fireEvent.change(input, { target: { value: privateKey } });
 		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 

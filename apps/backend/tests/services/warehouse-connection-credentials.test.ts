@@ -209,6 +209,43 @@ describe('saveWarehouseConnectionCredentials', () => {
 		});
 	});
 
+	it('preserves BigQuery settings without forwarding them to credential validation', async () => {
+		const projectFolder = createProjectWithDatabase([
+			'  - name: analytics',
+			'    type: bigquery',
+			'    project_id: analytics-project',
+			'    credentials_json:',
+			'      type: service_account',
+			'    sso: false',
+			'    partition_filters:',
+			'      events: event_date = CURRENT_DATE()',
+		]);
+		const configPath = path.join(projectFolder, 'nao_config.yaml');
+		const originalYaml = fs.readFileSync(configPath, 'utf8');
+
+		await saveWarehouseConnectionCredentials({
+			projectId: 'project-1',
+			access: localAccess(projectFolder),
+			userId: 'user-1',
+			connectionName: 'analytics',
+			configHash: hash(originalYaml),
+			values: { location: 'EU' },
+		});
+
+		expect(mocks.validateWarehouseCredentials).toHaveBeenCalledWith('user-1', {
+			provider: 'bigquery',
+			credentials: {
+				project_id: 'analytics-project',
+				credentials_json: { type: 'service_account' },
+				location: 'EU',
+			},
+		});
+		const updatedYaml = fs.readFileSync(configPath, 'utf8');
+		expect(updatedYaml).toContain('sso: false');
+		expect(updatedYaml).toContain('partition_filters:');
+		expect(updatedYaml).toContain('events: event_date = CURRENT_DATE()');
+	});
+
 	it('validates Snowflake PAT connections without forwarding the derived authenticator', async () => {
 		const projectFolder = createProjectWithDatabase([
 			'  - name: snowflake-prod',
@@ -297,22 +334,25 @@ describe('saveWarehouseConnectionCredentials', () => {
 			values: { credentials_json: '{' },
 			message: 'credentials_json must be valid JSON',
 		},
-	])('rejects an invalid catalogue-typed replacement: $message', async ({ databaseLines, values, message }) => {
-		const projectFolder = createProjectWithDatabase(databaseLines);
-		const originalYaml = fs.readFileSync(path.join(projectFolder, 'nao_config.yaml'), 'utf8');
+	] satisfies { databaseLines: string[]; values: Record<string, string>; message: string }[])(
+		'rejects an invalid catalogue-typed replacement: $message',
+		async ({ databaseLines, values, message }) => {
+			const projectFolder = createProjectWithDatabase(databaseLines);
+			const originalYaml = fs.readFileSync(path.join(projectFolder, 'nao_config.yaml'), 'utf8');
 
-		await expect(
-			saveWarehouseConnectionCredentials({
-				projectId: 'project-1',
-				access: localAccess(projectFolder),
-				userId: 'user-1',
-				connectionName: 'analytics',
-				configHash: hash(originalYaml),
-				values,
-			}),
-		).rejects.toThrow(message);
-		expect(mocks.mergeWarehouseEnvVars).not.toHaveBeenCalled();
-	});
+			await expect(
+				saveWarehouseConnectionCredentials({
+					projectId: 'project-1',
+					access: localAccess(projectFolder),
+					userId: 'user-1',
+					connectionName: 'analytics',
+					configHash: hash(originalYaml),
+					values,
+				}),
+			).rejects.toThrow(message);
+			expect(mocks.mergeWarehouseEnvVars).not.toHaveBeenCalled();
+		},
+	);
 
 	it('does not store values when YAML changes during connection validation', async () => {
 		const projectFolder = createProject();
@@ -360,7 +400,41 @@ describe('saveWarehouseConnectionCredentials', () => {
 		expect(mocks.mergeWarehouseEnvVars).toHaveBeenCalledWith('project-1', 'analytics', 'postgres', {
 			[versionedEnvVar]: '"new-secret"',
 		});
+		expect(mocks.mergeWarehouseEnvVars).toHaveBeenNthCalledWith(2, 'project-1', 'analytics', 'postgres', {}, [
+			currentEnvVar,
+		]);
 		expect(fs.readFileSync(configPath, 'utf8')).toContain(`env('${versionedEnvVar}')`);
+	});
+
+	it('keeps the superseded variable when writing the rewritten config fails', async () => {
+		const currentEnvVar = 'NAO_WAREHOUSE_ANALYTICS_PASSWORD';
+		const projectFolder = createProject(`"\${{ env('${currentEnvVar}') }}"`);
+		const content = fs.readFileSync(path.join(projectFolder, 'nao_config.yaml'), 'utf8');
+		const access = managedAccess(projectFolder);
+		mocks.getWarehouseEnvVars.mockResolvedValue({ [currentEnvVar]: '"old-secret"' });
+		mocks.readFileContent.mockResolvedValue({
+			content,
+			hash: hash(content),
+			isEditable: true,
+			reason: null,
+		});
+		mocks.writeFileContent.mockRejectedValueOnce(new Error('write failed'));
+
+		await expect(
+			saveWarehouseConnectionCredentials({
+				projectId: 'project-1',
+				access,
+				userId: 'user-1',
+				connectionName: 'analytics',
+				configHash: hash(content),
+				values: { password: 'new-secret' },
+			}),
+		).rejects.toThrow('write failed');
+
+		expect(mocks.mergeWarehouseEnvVars).toHaveBeenCalledTimes(1);
+		const mergedEnvVars = getMergedEnvVars(0);
+		const newEnvVar = findEnvVar(mergedEnvVars, 'NAO_WAREHOUSE_ANALYTICS_PASSWORD');
+		expect(mergedEnvVars).toEqual({ [newEnvVar]: '"new-secret"' });
 	});
 
 	it('assigns distinct environment variables to saves from the same stale worktree', async () => {

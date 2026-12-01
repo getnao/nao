@@ -55,7 +55,22 @@ function WarehouseConnectionCredentialsForm({
 		},
 	});
 	const changedValues = Object.fromEntries(Object.entries(replacements).filter(([, value]) => value.length > 0));
-	const hasChanges = Object.keys(changedValues).length > 0;
+
+	const clearedFieldNames = new Set(
+		summary.fields
+			.filter(
+				(field) =>
+					(field.configured || savedFields.has(field.name)) &&
+					!isSecretCredentialField(summary.provider, field.name) &&
+					Object.hasOwn(replacements, field.name) &&
+					replacements[field.name].length === 0,
+			)
+			.map((field) => field.name),
+	);
+
+	const hasInvalidFields = clearedFieldNames.size > 0;
+	const hasChanges = Object.keys(changedValues).length > 0 || hasInvalidFields;
+	const canSave = Object.keys(changedValues).length > 0 && !hasInvalidFields;
 	useEffect(() => {
 		onDirtyChange(hasChanges);
 	}, [hasChanges, onDirtyChange]);
@@ -84,28 +99,46 @@ function WarehouseConnectionCredentialsForm({
 			<div className='grid gap-4 sm:grid-cols-2 [&>*]:min-w-0'>
 				{summary.fields
 					.filter((field) => isVisibleCredentialField(summary.provider, field))
-					.map((field) => (
-						<CredentialField
-							key={field.name}
-							field={field}
-							provider={summary.provider}
-							isConfigured={field.configured || savedFields.has(field.name)}
-							value={replacements[field.name] ?? field.value ?? ''}
-							disabled={updateMutation.isPending}
-							onChange={(value) => {
-								setSaved(false);
-								setReplacements((current) => {
-									const next = { ...current };
-									if (value === (field.value ?? '')) {
+					.map((field) => {
+						const isConfigured = field.configured || savedFields.has(field.name);
+						const isReplacing = Object.hasOwn(replacements, field.name);
+						const isSecret = isSecretCredentialField(summary.provider, field.name);
+						return (
+							<CredentialField
+								key={field.name}
+								field={field}
+								provider={summary.provider}
+								isConfigured={isConfigured}
+								isReplacing={isReplacing}
+								value={isReplacing ? replacements[field.name] : (field.value ?? '')}
+								disabled={updateMutation.isPending}
+								onStartReplacing={() => {
+									setSaved(false);
+									setReplacements((current) => ({ ...current, [field.name]: '' }));
+								}}
+								onCancelReplacing={() => {
+									setReplacements((current) => {
+										const next = { ...current };
 										delete next[field.name];
-									} else {
-										next[field.name] = value;
-									}
-									return next;
-								});
-							}}
-						/>
-					))}
+										return next;
+									});
+								}}
+								onChange={(value) => {
+									setSaved(false);
+									setReplacements((current) => {
+										const next = { ...current };
+										if (!isSecret && value === (field.value ?? '')) {
+											delete next[field.name];
+										} else {
+											next[field.name] = value;
+										}
+										return next;
+									});
+								}}
+								error={clearedFieldNames.has(field.name) ? 'This field cannot be empty' : null}
+							/>
+						);
+					})}
 			</div>
 			{updateMutation.error && (
 				<Callout
@@ -135,7 +168,7 @@ function WarehouseConnectionCredentialsForm({
 							values: changedValues,
 						})
 					}
-					disabled={!hasChanges || updateMutation.isPending}
+					disabled={!canSave || updateMutation.isPending}
 					isLoading={updateMutation.isPending}
 				>
 					{!updateMutation.isPending && <Check className='size-3.5' />}
@@ -150,41 +183,78 @@ function CredentialField({
 	field,
 	provider,
 	isConfigured,
+	isReplacing,
 	value,
 	disabled,
+	onStartReplacing,
+	onCancelReplacing,
 	onChange,
+	error,
 }: {
 	field: WarehouseConfigField;
 	provider: string | null;
 	isConfigured: boolean;
+	isReplacing: boolean;
 	value: string;
 	disabled: boolean;
+	onStartReplacing: () => void;
+	onCancelReplacing: () => void;
 	onChange: (value: string) => void;
+	error: string | null;
 }) {
 	const inputId = `warehouse-config-${field.name}`;
+	const errorId = `${inputId}-error`;
 	const definition =
 		provider && isWarehouseProvider(provider) ? getWarehouseCredentialField(provider, field.name) : undefined;
-	const isSecret = definition?.secret ?? true;
-	const showsStoredSecret = isSecret && isConfigured && value.length === 0;
+	const isSecret = isSecretCredentialField(provider, field.name);
+	const showsStoredSecret = isSecret && isConfigured && !isReplacing;
 	const displayedValue = showsStoredSecret ? STORED_VALUE_MASK : value;
-	const placeholder = isSecret && isConfigured ? 'Enter a new value to replace' : 'Not configured';
-	const handleChange = (nextValue: string) => {
-		onChange(showsStoredSecret ? nextValue.replaceAll('•', '') : nextValue);
-	};
+	const placeholder = isSecret && isReplacing ? 'Enter a new value' : 'Not configured';
 	return (
 		<div className={definition?.input === 'textarea' ? 'grid gap-2 sm:col-span-2' : 'grid gap-2'}>
 			<div className='flex items-center justify-between gap-2'>
 				<label htmlFor={inputId} className='text-sm font-medium text-foreground'>
 					{field.label}
 				</label>
+				{showsStoredSecret ? (
+					<Button
+						variant='ghost'
+						size='sm'
+						type='button'
+						className='h-6 rounded-full px-2 text-xs'
+						aria-label={`Replace ${field.label}`}
+						onClick={onStartReplacing}
+						disabled={disabled}
+					>
+						Replace
+					</Button>
+				) : (
+					isSecret &&
+					isConfigured &&
+					isReplacing && (
+						<Button
+							variant='ghost'
+							size='sm'
+							type='button'
+							className='h-6 rounded-full px-2 text-xs'
+							aria-label={`Cancel replacing ${field.label}`}
+							onClick={onCancelReplacing}
+							disabled={disabled}
+						>
+							Cancel
+						</Button>
+					)
+				)}
 			</div>
 			{definition?.input === 'textarea' ? (
 				<Textarea
 					id={inputId}
+					aria-invalid={error ? true : undefined}
+					aria-describedby={error ? errorId : undefined}
 					autoComplete='new-password'
 					value={displayedValue}
 					onChange={(event) => {
-						handleChange(event.target.value);
+						onChange(event.target.value);
 					}}
 					onFocus={(event) => {
 						if (showsStoredSecret) {
@@ -194,17 +264,21 @@ function CredentialField({
 					placeholder={placeholder}
 					className='max-h-40 min-h-32 field-sizing-fixed overflow-y-auto'
 					spellCheck={false}
+					readOnly={showsStoredSecret}
 					disabled={disabled}
 				/>
 			) : (
 				<Input
+					key={isSecret ? (showsStoredSecret ? 'stored-secret' : 'secret-replacement') : 'value'}
 					id={inputId}
+					aria-invalid={error ? true : undefined}
+					aria-describedby={error ? errorId : undefined}
 					type={isSecret ? 'password' : definition?.input === 'number' ? 'number' : 'text'}
 					autoComplete={isSecret ? 'new-password' : 'off'}
 					showPasswordToggle={isSecret && !showsStoredSecret && value.length > 0}
 					value={displayedValue}
 					onChange={(event) => {
-						handleChange(event.target.value);
+						onChange(event.target.value);
 					}}
 					onFocus={(event) => {
 						if (showsStoredSecret) {
@@ -212,8 +286,14 @@ function CredentialField({
 						}
 					}}
 					placeholder={placeholder}
+					readOnly={showsStoredSecret}
 					disabled={disabled}
 				/>
+			)}
+			{error && (
+				<p id={errorId} role='alert' className='text-xs text-destructive'>
+					{error}
+				</p>
 			)}
 		</div>
 	);
@@ -224,5 +304,17 @@ function isVisibleCredentialField(provider: string | null, field: WarehouseConfi
 		return false;
 	}
 	const definition = getWarehouseCredentialField(provider, field.name);
-	return definition !== undefined && (field.configured || !definition.authenticationMethod);
+	return (
+		definition !== undefined &&
+		definition.onboarding !== 'hidden' &&
+		(field.configured || !definition.authenticationMethod)
+	);
+}
+
+function isSecretCredentialField(provider: string | null, fieldName: string): boolean {
+	return (
+		!provider ||
+		!isWarehouseProvider(provider) ||
+		getWarehouseCredentialField(provider, fieldName)?.secret !== false
+	);
 }

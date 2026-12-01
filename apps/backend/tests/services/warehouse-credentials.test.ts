@@ -104,18 +104,18 @@ describe('warehouse credentials', () => {
 
 	it('merges environment variables from every stored connection', async () => {
 		await saveProjectWarehouseEnvVars('project-1', 'analytics', 'snowflake', {
-			NAO_WAREHOUSE_ANALYTICS_TOKEN: '"snowflake-token"',
+			NAO_WAREHOUSE_ANALYTICS_TOKEN_A1B2C3D4E5F60708: '"snowflake-token"',
 		});
 
 		expect(await getProjectWarehouseEnvVars('project-1')).toEqual({
 			NAO_ONBOARDING_POSTGRES_PASSWORD: '"secret"',
 			NAO_ONBOARDING_POSTGRES_PORT: '5432',
-			NAO_WAREHOUSE_ANALYTICS_TOKEN: '"snowflake-token"',
+			NAO_WAREHOUSE_ANALYTICS_TOKEN_A1B2C3D4E5F60708: '"snowflake-token"',
 		});
 		await expect(getProjectWarehouseEnvVarsByIdentity('project-1', 'org-1')).resolves.toEqual({
 			NAO_ONBOARDING_POSTGRES_PASSWORD: '"secret"',
 			NAO_ONBOARDING_POSTGRES_PORT: '5432',
-			NAO_WAREHOUSE_ANALYTICS_TOKEN: '"snowflake-token"',
+			NAO_WAREHOUSE_ANALYTICS_TOKEN_A1B2C3D4E5F60708: '"snowflake-token"',
 		});
 		expect(await getProjectWarehouseCredentialsSummaries('project-1')).toMatchObject([
 			{ connectionName: 'analytics', fields: [{ label: 'Token' }] },
@@ -132,6 +132,21 @@ describe('warehouse credentials', () => {
 			NAO_ONBOARDING_POSTGRES_PASSWORD: '"secret"',
 			NAO_ONBOARDING_POSTGRES_PORT: '5432',
 			NAO_WAREHOUSE_PRIMARY_HOST: '"db.example.com"',
+		});
+	});
+
+	it('removes superseded variables while merging their replacements', async () => {
+		await mergeProjectWarehouseEnvVars(
+			'project-1',
+			'primary',
+			'postgres',
+			{ NAO_WAREHOUSE_PRIMARY_PASSWORD_NEW: '"new-secret"' },
+			['NAO_ONBOARDING_POSTGRES_PASSWORD'],
+		);
+
+		expect(await getProjectWarehouseEnvVars('project-1')).toEqual({
+			NAO_ONBOARDING_POSTGRES_PORT: '5432',
+			NAO_WAREHOUSE_PRIMARY_PASSWORD_NEW: '"new-secret"',
 		});
 	});
 

@@ -54,8 +54,8 @@ function WarehouseCredentialsCard({ credentials, isAdmin }: { credentials: Wareh
 			title='Warehouse credentials'
 			description={
 				isAdmin
-					? `Your ${providerLabel} connection details are stored encrypted in nao. Enter a new value to replace one.`
-					: `Your ${providerLabel} connection details are stored encrypted in nao.`
+					? `Your ${providerLabel} connection "${credentials.connectionName}" details are stored encrypted in nao. Enter a new value to replace one.`
+					: `Your ${providerLabel} connection "${credentials.connectionName}" details are stored encrypted in nao.`
 			}
 			action={
 				isAdmin && hasChanges ? (

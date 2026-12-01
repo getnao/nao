@@ -148,6 +148,7 @@ export type ConfiguredSemanticLayer = {
 export type WarehouseConfigRewrite = {
 	yaml: string;
 	envVarNames: Record<string, string>;
+	supersededEnvVarNames: string[];
 };
 
 export type WarehouseConnectionConfig = {
@@ -704,15 +705,22 @@ export function extractWarehouseConnectionFromYaml(
 	if (!provider) {
 		throw new Error(`Warehouse connection "${connectionName}" has no provider.`);
 	}
+	const definitions = isWarehouseProvider(provider) ? WAREHOUSE_PROVIDER_CATALOG[provider].fields : [];
 
 	return {
 		provider,
 		credentials: Object.fromEntries(
-			Object.entries(database).flatMap(([fieldName, value]) =>
-				NON_EDITABLE_DATABASE_FIELDS.has(fieldName)
-					? []
-					: [[fieldName, resolveWarehouseConfigValue(value, envVars)]],
-			),
+			definitions.flatMap((definition) => {
+				if (!Object.hasOwn(database, definition.yamlKey)) {
+					return [];
+				}
+				return [
+					[
+						definition.yamlKey,
+						resolveWarehouseConfigValue(database[definition.yamlKey], envVars, definition),
+					],
+				];
+			}),
 		),
 	};
 }
@@ -808,6 +816,9 @@ export function rewriteWarehouseConfigYaml(
 		if (!definition) {
 			throw new Error(`Warehouse field is not supported by ${provider ?? 'this provider'}: ${fieldName}`);
 		}
+		if (definition.onboarding === 'hidden') {
+			throw new Error(`Warehouse field cannot be edited: ${fieldName}`);
+		}
 		if (Object.hasOwn(database, fieldName)) {
 			continue;
 		}
@@ -817,10 +828,8 @@ export function rewriteWarehouseConfigYaml(
 	}
 
 	const envVarNames: Record<string, string> = {};
-	const usedEnvVarNames = new Set(reservedEnvVarNames);
-	for (const reference of content.matchAll(NAO_CONFIG_ENV_PATTERN)) {
-		usedEnvVarNames.add(reference[1]);
-	}
+	const previousEnvVarNames = getNaoConfigEnvVarNames(content);
+	const usedEnvVarNames = new Set([...reservedEnvVarNames, ...previousEnvVarNames]);
 
 	for (const fieldName of Object.keys(replacements)) {
 		const baseName = toWarehouseEnvVarName(connectionName, fieldName);
@@ -830,10 +839,17 @@ export function rewriteWarehouseConfigYaml(
 		document.setIn(['databases', index, fieldName], `\${{ env('${envVarName}') }}`);
 	}
 
+	const yaml = document.toString();
+	const currentEnvVarNames = getNaoConfigEnvVarNames(yaml);
 	return {
-		yaml: document.toString(),
+		yaml,
 		envVarNames,
+		supersededEnvVarNames: [...previousEnvVarNames].filter((name) => !currentEnvVarNames.has(name)),
 	};
+}
+
+function getNaoConfigEnvVarNames(content: string): Set<string> {
+	return new Set([...content.matchAll(NAO_CONFIG_ENV_PATTERN)].map((match) => match[1]));
 }
 
 function getWarehouseConnectionNames(config: unknown): string[] {
@@ -872,31 +888,45 @@ function findWarehouseDatabase(
 	return matches[0];
 }
 
-function resolveWarehouseConfigValue(value: unknown, envVars: Record<string, string>): unknown {
+function resolveWarehouseConfigValue(
+	value: unknown,
+	envVars: Record<string, string>,
+	definition?: WarehouseCredentialFieldDefinition,
+	isNested = false,
+): unknown {
 	if (typeof value === 'string') {
 		const exactReference = value.match(EXACT_ENV_REFERENCE_PATTERN);
 		if (exactReference) {
-			return parseWarehouseEnvValue(envVars[exactReference[1]] || getDeploymentEnvVar(exactReference[1]) || '');
+			const envValue = envVars[exactReference[1]] || getDeploymentEnvVar(exactReference[1]) || '';
+			const shouldCoerce =
+				definition === undefined ||
+				(!isNested &&
+					(definition.input === 'boolean' || definition.input === 'json' || definition.input === 'number'));
+			return decodeWarehouseEnvValue(envValue, shouldCoerce);
 		}
 		return value.replace(NAO_CONFIG_ENV_PATTERN, (_reference, name: string) => {
-			const resolved = parseWarehouseEnvValue(envVars[name] || getDeploymentEnvVar(name) || '');
+			const resolved = decodeWarehouseEnvValue(envVars[name] || getDeploymentEnvVar(name) || '', false);
 			return typeof resolved === 'string' ? resolved : JSON.stringify(resolved);
 		});
 	}
 	if (Array.isArray(value)) {
-		return value.map((item) => resolveWarehouseConfigValue(item, envVars));
+		return value.map((item) => resolveWarehouseConfigValue(item, envVars, definition, true));
 	}
 	if (isRecord(value)) {
 		return Object.fromEntries(
-			Object.entries(value).map(([key, item]) => [key, resolveWarehouseConfigValue(item, envVars)]),
+			Object.entries(value).map(([key, item]) => [
+				key,
+				resolveWarehouseConfigValue(item, envVars, definition, true),
+			]),
 		);
 	}
 	return value;
 }
 
-function parseWarehouseEnvValue(value: string): unknown {
+function decodeWarehouseEnvValue(value: string, coerce: boolean): unknown {
 	try {
-		return JSON.parse(value);
+		const parsed = JSON.parse(value);
+		return typeof parsed === 'string' || coerce ? parsed : value;
 	} catch {
 		return value;
 	}
@@ -950,16 +980,21 @@ function summarizeWarehouseConfigFields(
 	if (!provider || !isWarehouseProvider(provider)) {
 		return [];
 	}
-	return WAREHOUSE_PROVIDER_CATALOG[provider].fields.map((definition) => {
-		const configured = Object.hasOwn(database, definition.yamlKey);
-		return {
-			name: definition.yamlKey,
-			label: definition.label,
-			configured,
-			source: configured ? getConfigFieldSource(database[definition.yamlKey]) : null,
-			value: configured ? getWarehouseConfigFormValue(database[definition.yamlKey], definition, envVars) : null,
-		};
-	});
+	const definitions: readonly WarehouseCredentialFieldDefinition[] = WAREHOUSE_PROVIDER_CATALOG[provider].fields;
+	return definitions
+		.filter((definition) => definition.onboarding !== 'hidden')
+		.map((definition) => {
+			const configured = Object.hasOwn(database, definition.yamlKey);
+			return {
+				name: definition.yamlKey,
+				label: definition.label,
+				configured,
+				source: configured ? getConfigFieldSource(database[definition.yamlKey]) : null,
+				value: configured
+					? getWarehouseConfigFormValue(database[definition.yamlKey], definition, envVars)
+					: null,
+			};
+		});
 }
 
 function getWarehouseConfigFormValue(
@@ -970,7 +1005,7 @@ function getWarehouseConfigFormValue(
 	if (definition.secret) {
 		return null;
 	}
-	const resolved = resolveWarehouseConfigValue(value, envVars);
+	const resolved = resolveWarehouseConfigValue(value, envVars, definition);
 	return typeof resolved === 'string' || typeof resolved === 'number' || typeof resolved === 'boolean'
 		? String(resolved)
 		: null;

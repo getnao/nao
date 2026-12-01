@@ -172,6 +172,103 @@ describe('extractWarehouseConfigSummary', () => {
 
 		expect(extractWarehouseConfigSummary(dir)?.connections.map(({ name }) => name)).toEqual(['primary', 'replica']);
 	});
+
+	it('omits hidden provider fields from editable summaries', () => {
+		const dir = createProject({
+			naoConfig: [
+				'databases:',
+				'  - name: analytics',
+				'    type: redshift',
+				'    host: db.example.com',
+				'    auth_mode: password',
+				'    sslmode: require',
+			],
+		});
+
+		const fields = extractWarehouseConfigSummary(dir)?.connections[0]?.fields;
+
+		expect(fields?.some((field) => field.name === 'host')).toBe(true);
+		expect(fields?.some((field) => field.name === 'auth_mode')).toBe(false);
+		expect(fields?.some((field) => field.name === 'sslmode')).toBe(false);
+	});
+});
+
+describe('extractWarehouseConnectionFromYaml', () => {
+	it.each(['true', '123', 'null'])('keeps the raw string value of an environment-backed password: %s', (password) => {
+		const connection = extractWarehouseConnectionFromYaml(
+			['databases:', '  - name: analytics', '    type: postgres', `    password: "\${{ env('PASSWORD') }}"`].join(
+				'\n',
+			),
+			'analytics',
+			{ PASSWORD: password },
+		);
+
+		expect(connection.credentials.password).toBe(password);
+	});
+
+	it('coerces environment-backed number and boolean fields using their catalog types', () => {
+		const connection = extractWarehouseConnectionFromYaml(
+			[
+				'databases:',
+				'  - name: analytics',
+				'    type: clickhouse',
+				`    port: "\${{ env('PORT') }}"`,
+				`    secure: "\${{ env('SECURE') }}"`,
+			].join('\n'),
+			'analytics',
+			{ PORT: '9440', SECURE: 'true' },
+		);
+
+		expect(connection.credentials).toEqual({ port: 9440, secure: true });
+	});
+
+	it('parses a complete JSON credential while preserving environment-backed strings nested inside it', () => {
+		const content = [
+			'databases:',
+			'  - name: complete',
+			'    type: bigquery',
+			`    credentials_json: "\${{ env('CREDENTIALS_JSON') }}"`,
+			'  - name: nested',
+			'    type: bigquery',
+			'    credentials_json:',
+			`      private_key: "\${{ env('PRIVATE_KEY') }}"`,
+		].join('\n');
+		const envVars = {
+			CREDENTIALS_JSON: '{"type":"service_account","private_key":"null"}',
+			PRIVATE_KEY: 'null',
+		};
+
+		expect(extractWarehouseConnectionFromYaml(content, 'complete', envVars).credentials.credentials_json).toEqual({
+			type: 'service_account',
+			private_key: 'null',
+		});
+		expect(extractWarehouseConnectionFromYaml(content, 'nested', envVars).credentials.credentials_json).toEqual({
+			private_key: 'null',
+		});
+	});
+
+	it('omits provider settings that are not credential fields', () => {
+		const connection = extractWarehouseConnectionFromYaml(
+			[
+				'databases:',
+				'  - name: analytics',
+				'    type: bigquery',
+				'    project_id: analytics-project',
+				'    credentials_json:',
+				'      type: service_account',
+				'    sso: false',
+				'    partition_filters:',
+				'      events: event_date = CURRENT_DATE()',
+			].join('\n'),
+			'analytics',
+			{},
+		);
+
+		expect(connection.credentials).toEqual({
+			project_id: 'analytics-project',
+			credentials_json: { type: 'service_account' },
+		});
+	});
 });
 
 describe('rewriteWarehouseConfig', () => {
@@ -219,6 +316,27 @@ describe('rewriteWarehouseConfig', () => {
 		});
 	});
 
+	it('reports environment variables no longer referenced after a rewrite', () => {
+		const oldPassword = 'OLD_PASSWORD';
+		const sharedHost = 'SHARED_HOST';
+		const dir = createProject({
+			naoConfig: [
+				'databases:',
+				'  - name: analytics',
+				'    type: postgres',
+				`    host: "\${{ env('${sharedHost}') }}"`,
+				`    user: "prefix-\${{ env('${sharedHost}') }}"`,
+				`    password: "\${{ env('${oldPassword}') }}"`,
+			],
+		});
+		const configHash = extractWarehouseConfigSummary(dir)!.configHash;
+
+		const result = rewriteWarehouseConfig(dir, 'analytics', configHash, { password: 'new-secret' });
+
+		expect(result.supersededEnvVarNames).toEqual([oldPassword]);
+		expect(result.supersededEnvVarNames).not.toContain(sharedHost);
+	});
+
 	it('adds catalogued fields and rejects existing custom fields', () => {
 		const dir = createProject({
 			naoConfig: ['databases:', '  - name: analytics', '    type: postgres', '    custom_option: old-value'],
@@ -233,6 +351,33 @@ describe('rewriteWarehouseConfig', () => {
 		expect(() => rewriteWarehouseConfig(dir, 'analytics', configHash, { custom_option: 'new-value' })).toThrow(
 			'Warehouse field is not supported by postgres: custom_option',
 		);
+	});
+
+	it('rejects edits to hidden provider fields whether or not they are configured', () => {
+		const configuredDir = createProject({
+			naoConfig: [
+				'databases:',
+				'  - name: analytics',
+				'    type: redshift',
+				'    auth_mode: password',
+				'    sslmode: require',
+			],
+		});
+		const configuredHash = extractWarehouseConfigSummary(configuredDir)!.configHash;
+
+		for (const fieldName of ['auth_mode', 'sslmode']) {
+			expect(() =>
+				rewriteWarehouseConfig(configuredDir, 'analytics', configuredHash, { [fieldName]: 'value' }),
+			).toThrow(`Warehouse field cannot be edited: ${fieldName}`);
+		}
+
+		const unconfiguredDir = createProject({
+			naoConfig: ['databases:', '  - name: analytics', '    type: redshift'],
+		});
+		const unconfiguredHash = extractWarehouseConfigSummary(unconfiguredDir)!.configHash;
+		expect(() =>
+			rewriteWarehouseConfig(unconfiguredDir, 'analytics', unconfiguredHash, { auth_mode: 'password' }),
+		).toThrow('Warehouse field cannot be edited: auth_mode');
 	});
 
 	it('edits configured Snowflake authentication fields but rejects adding another method', () => {
