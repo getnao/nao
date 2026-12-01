@@ -607,14 +607,12 @@ export const startServer = async (opts: { port: number; host: string }) => {
 			uniqueKey: MANAGED_CREDIT_LIFECYCLE_JOB_NAME,
 		});
 	}
-	if (env.SIGNUP_SCREENING_URL) {
-		registerJob(SIGNUP_REVIEW_SYNC_JOB_NAME, signupReviewSyncHandler);
-		await ensureRecurring({
-			name: SIGNUP_REVIEW_SYNC_JOB_NAME,
-			cron: '* * * * *',
-			uniqueKey: SIGNUP_REVIEW_SYNC_JOB_NAME,
-		});
-	}
+	registerJob(SIGNUP_REVIEW_SYNC_JOB_NAME, signupReviewSyncHandler);
+	await ensureRecurring({
+		name: SIGNUP_REVIEW_SYNC_JOB_NAME,
+		cron: '* * * * *',
+		uniqueKey: SIGNUP_REVIEW_SYNC_JOB_NAME,
+	});
 	if (isCloudBillingEnabled()) {
 		// Process accepted webhooks in the background so Stripe receives an immediate response.
 		registerJob(STRIPE_WEBHOOK_PROCESS_JOB_NAME, stripeWebhookProcessHandler);

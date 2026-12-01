@@ -112,23 +112,13 @@ export const getUserSignInState = async (userId: string) => {
 	return user;
 };
 
-/** Held accounts oldest first; `after` is the last account of the previous page. */
-export const listUsersPendingSignupReview = async (limit: number, after?: { id: string; createdAt: Date }) => {
+/** Held accounts by id; `afterId` is the last account of the previous page. */
+export const listUsersPendingSignupReview = async (limit: number, afterId?: string) => {
 	return db
-		.select({ id: s.user.id, email: s.user.email, createdAt: s.user.createdAt })
+		.select({ id: s.user.id, email: s.user.email })
 		.from(s.user)
-		.where(
-			and(
-				eq(s.user.pendingSignupReview, true),
-				after
-					? or(
-							gt(s.user.createdAt, after.createdAt),
-							and(eq(s.user.createdAt, after.createdAt), gt(s.user.id, after.id)),
-						)
-					: undefined,
-			),
-		)
-		.orderBy(s.user.createdAt, s.user.id)
+		.where(and(eq(s.user.pendingSignupReview, true), afterId ? gt(s.user.id, afterId) : undefined))
+		.orderBy(s.user.id)
 		.limit(limit)
 		.execute();
 };

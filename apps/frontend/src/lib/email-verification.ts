@@ -37,6 +37,8 @@ export function getSignInErrorMessage(error: string | undefined): string | undef
 
 export function getEmailVerificationErrorMessage(error: string | undefined): string | undefined {
 	switch (error?.toUpperCase()) {
+		case 'ACCOUNT_DEACTIVATED':
+			return 'Your email is verified, but this account has been deactivated.';
 		case 'TOKEN_EXPIRED':
 			return 'This verification link has expired. Log in again to receive a new one.';
 		case 'INVALID_TOKEN':

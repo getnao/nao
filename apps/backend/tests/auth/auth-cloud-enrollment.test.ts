@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
 	findOrganizationByEmailDomain: vi.fn(),
 	getUser: vi.fn(),
 	getUserSignInState: vi.fn(),
+	refuseDeactivatedAccount: vi.fn(),
 	refuseSignupUnderReview: vi.fn(),
 	screenSignup: vi.fn(),
 	loggerWarn: vi.fn(),
@@ -116,6 +117,7 @@ vi.mock('../../src/services/oidc-auth.service', () => ({
 vi.mock('../../src/services/scheduler.service', () => ({ enqueueOnce: mocks.enqueueOnce }));
 vi.mock('../../src/services/signup-screening.service', () => ({
 	readSignupOrigin: vi.fn(() => ({ ipAddress: '203.0.113.7' })),
+	refuseDeactivatedAccount: mocks.refuseDeactivatedAccount,
 	refuseSignupUnderReview: mocks.refuseSignupUnderReview,
 	screenSignup: mocks.screenSignup,
 }));
@@ -201,6 +203,9 @@ describe('Cloud Google organization enrollment', () => {
 		mocks.loggerWarn.mockReset();
 		mocks.screenSignup.mockReset().mockResolvedValue('allow');
 		mocks.getUserSignInState.mockReset().mockResolvedValue({ deactivatedAt: null, pendingSignupReview: false });
+		mocks.refuseDeactivatedAccount.mockReset().mockImplementation(() => {
+			throw new Error('ACCOUNT_DEACTIVATED');
+		});
 		mocks.refuseSignupUnderReview.mockReset().mockImplementation(() => {
 			throw new Error('SIGNUP_UNDER_REVIEW');
 		});
@@ -399,7 +404,7 @@ describe('Cloud Google organization enrollment', () => {
 
 	it.each([
 		['an active account', { deactivatedAt: null, pendingSignupReview: false }, null],
-		['a deactivated account', { deactivatedAt: new Date(), pendingSignupReview: false }, 'FORBIDDEN'],
+		['a deactivated account', { deactivatedAt: new Date(), pendingSignupReview: false }, 'ACCOUNT_DEACTIVATED'],
 		['an account on hold', { deactivatedAt: null, pendingSignupReview: true }, 'SIGNUP_UNDER_REVIEW'],
 	])('signs in %s only when it is active', async (_name, signInState, refusal) => {
 		mocks.getUserSignInState.mockResolvedValue(signInState);

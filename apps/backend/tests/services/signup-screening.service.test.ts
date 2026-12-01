@@ -19,6 +19,7 @@ vi.mock('../../src/utils/logger', () => ({
 import {
 	fetchSignupReviews,
 	readSignupOrigin,
+	refuseDeactivatedAccount,
 	refuseSignupUnderReview,
 	screenSignup,
 } from '../../src/services/signup-screening.service';
@@ -37,8 +38,11 @@ describe('screenSignup', () => {
 		vi.unstubAllGlobals();
 	});
 
-	it('allows every signup without a request when no screening service is configured', async () => {
-		mocks.env = {};
+	it.each([
+		['no screening service is configured', {}],
+		['the token is missing', { SIGNUP_SCREENING_URL: 'http://screening.internal:5060' }],
+	])('allows every signup without a request when %s', async (_name, env) => {
+		mocks.env = env;
 
 		await expect(screenSignup(attempt)).resolves.toBe('allow');
 		expect(mocks.fetch).not.toHaveBeenCalled();
@@ -91,13 +95,29 @@ describe('fetchSignupReviews', () => {
 		expect(JSON.parse(init.body)).toEqual({ emails: ['held@acme.io'] });
 	});
 
+	it('keeps the path of a base URL', async () => {
+		mocks.env.SIGNUP_SCREENING_URL = 'http://gateway.internal/screening/';
+		mocks.fetch.mockResolvedValue(Response.json({ reviews: [] }));
+
+		await fetchSignupReviews(['held@acme.io']);
+
+		expect(String(mocks.fetch.mock.calls[0][0])).toBe('http://gateway.internal/screening/reviews');
+	});
+
+	it('asks nothing when no account is on hold', async () => {
+		await expect(fetchSignupReviews([])).resolves.toEqual([]);
+		expect(mocks.fetch).not.toHaveBeenCalled();
+	});
+
 	it.each([
-		['no account is on hold', { SIGNUP_SCREENING_URL: 'http://screening.internal:5060' }, []],
-		['no screening service is configured', {}, ['held@acme.io']],
-	])('asks nothing when %s', async (_name, env, emails) => {
+		['no screening service is configured', {}],
+		['the token is missing', { SIGNUP_SCREENING_URL: 'http://screening.internal:5060' }],
+	])('releases every held account when %s', async (_name, env) => {
 		mocks.env = env;
 
-		await expect(fetchSignupReviews(emails)).resolves.toEqual([]);
+		await expect(fetchSignupReviews(['held@acme.io'])).resolves.toEqual([
+			{ email: 'held@acme.io', status: 'allow' },
+		]);
 		expect(mocks.fetch).not.toHaveBeenCalled();
 	});
 
@@ -109,11 +129,14 @@ describe('fetchSignupReviews', () => {
 });
 
 describe('refuseSignupUnderReview', () => {
-	it('sends the verification link to a page that explains the review', () => {
+	it.each([
+		[refuseSignupUnderReview, 'SIGNUP_UNDER_REVIEW'],
+		[refuseDeactivatedAccount, 'ACCOUNT_DEACTIVATED'],
+	])('sends the verification link to a page that explains the refusal', (refuse, code) => {
 		const redirect = vi.fn((url: string) => new Error(`redirect ${url}`));
 
-		expect(() => refuseSignupUnderReview({ path: '/verify-email', redirect } as never)).toThrow(
-			'redirect /email-verified?error=SIGNUP_UNDER_REVIEW',
+		expect(() => refuse({ path: '/verify-email', redirect } as never)).toThrow(
+			`redirect /email-verified?error=${code}`,
 		);
 	});
 

@@ -4,10 +4,12 @@ import { z } from 'zod/v4';
 
 import { env } from '../env';
 import { logger, serializeError } from '../utils/logger';
+import { DEACTIVATED_ACCOUNT_MESSAGE } from './account-status.service';
 
 /** Leaves room for the screening service to escalate a borderline signup to a language model. */
 const SCREENING_TIMEOUT_MS = 10_000;
 const SIGNUP_UNDER_REVIEW_CODE = 'SIGNUP_UNDER_REVIEW';
+const ACCOUNT_DEACTIVATED_CODE = 'ACCOUNT_DEACTIVATED';
 const SIGNUP_UNDER_REVIEW_MESSAGE =
 	'Thanks for signing up! Our team is reviewing your account, and we will email you as soon as it is ready.';
 
@@ -31,7 +33,7 @@ export interface SignupAttempt {
  * or unreachable screening service never stops a signup.
  */
 export async function screenSignup(attempt: SignupAttempt): Promise<SignupVerdict> {
-	if (!env.SIGNUP_SCREENING_URL) {
+	if (!isSignupScreeningEnabled()) {
 		return 'allow';
 	}
 	try {
@@ -46,21 +48,34 @@ export async function screenSignup(attempt: SignupAttempt): Promise<SignupVerdic
 	}
 }
 
-/** Where the signups on hold stand on Slack; an email the service does not know is left out. */
+/**
+ * Where the signups on hold stand on Slack; an email the service does not know is left out. Fails
+ * open like `screenSignup`: once screening is turned off, every account still on hold is released.
+ */
 export async function fetchSignupReviews(emails: string[]): Promise<SignupReview[]> {
-	if (!env.SIGNUP_SCREENING_URL || emails.length === 0) {
+	if (!isSignupScreeningEnabled()) {
+		return emails.map((email) => ({ email, status: 'allow' }));
+	}
+	if (emails.length === 0) {
 		return [];
 	}
 	const { reviews } = await callScreening('/reviews', { emails }, reviewsSchema);
 	return reviews;
 }
 
-/** The verification link opens in a browser tab, so it lands on a page rather than on a JSON error. */
+export function isSignupScreeningEnabled(): boolean {
+	return Boolean(env.SIGNUP_SCREENING_URL && env.SIGNUP_SCREENING_TOKEN);
+}
+
 export function refuseSignupUnderReview(ctx: GenericEndpointContext | null | undefined): never {
-	if (ctx?.path === '/verify-email') {
-		throw ctx.redirect(`/email-verified?error=${SIGNUP_UNDER_REVIEW_CODE}`);
-	}
+	refuseOnVerificationPage(ctx, SIGNUP_UNDER_REVIEW_CODE);
 	throw new APIError('FORBIDDEN', { code: SIGNUP_UNDER_REVIEW_CODE, message: SIGNUP_UNDER_REVIEW_MESSAGE });
+}
+
+/** An account blocked on Slack can still follow its verification link. */
+export function refuseDeactivatedAccount(ctx: GenericEndpointContext | null | undefined): never {
+	refuseOnVerificationPage(ctx, ACCOUNT_DEACTIVATED_CODE);
+	throw new APIError('FORBIDDEN', { message: DEACTIVATED_ACCOUNT_MESSAGE });
 }
 
 /** Caddy sets X-Forwarded-For to the client address, so its first entry is the signup's IP. */
@@ -71,12 +86,20 @@ export function readSignupOrigin(headers: Headers | undefined): Pick<SignupAttem
 	};
 }
 
+/** The verification link opens in a browser tab, so it lands on a page rather than on a JSON error. */
+function refuseOnVerificationPage(ctx: GenericEndpointContext | null | undefined, code: string): void {
+	if (ctx?.path === '/verify-email') {
+		throw ctx.redirect(`/email-verified?error=${code}`);
+	}
+}
+
+/** Appends the path, so a base URL with a path of its own keeps it. */
 async function callScreening<T>(path: string, body: object, schema: z.ZodType<T>): Promise<T> {
-	const response = await fetch(new URL(path, env.SIGNUP_SCREENING_URL), {
+	const response = await fetch(`${env.SIGNUP_SCREENING_URL!.replace(/\/+$/, '')}${path}`, {
 		method: 'POST',
 		headers: {
 			'content-type': 'application/json',
-			...(env.SIGNUP_SCREENING_TOKEN && { authorization: `Bearer ${env.SIGNUP_SCREENING_TOKEN}` }),
+			authorization: `Bearer ${env.SIGNUP_SCREENING_TOKEN}`,
 		},
 		body: JSON.stringify(body),
 		signal: AbortSignal.timeout(SCREENING_TIMEOUT_MS),

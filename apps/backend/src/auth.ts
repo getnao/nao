@@ -38,7 +38,6 @@ import { verifyJwtWithLocalJwks } from './mcp/verify-jwt';
 import * as orgQueries from './queries/organization.queries';
 import * as projectQueries from './queries/project.queries';
 import * as userQueries from './queries/user.queries';
-import { DEACTIVATED_ACCOUNT_MESSAGE } from './services/account-status.service';
 import { initializeSelfHostedUserAfterCreation } from './services/auth-user-onboarding.service';
 import {
 	assertCloudSsoSignInAllowed,
@@ -62,7 +61,12 @@ import {
 import { augmentPluginsWithOidc, getOidcProviderId, getTrustedProvidersForOidc } from './services/oidc-auth.service';
 import { enqueueOnce } from './services/scheduler.service';
 import { sessionRotation } from './services/session-rotation-auth.service';
-import { readSignupOrigin, refuseSignupUnderReview, screenSignup } from './services/signup-screening.service';
+import {
+	readSignupOrigin,
+	refuseDeactivatedAccount,
+	refuseSignupUnderReview,
+	screenSignup,
+} from './services/signup-screening.service';
 import { syncSsoLoginGroups } from './services/sso-login-sync.service';
 import { shouldExpireSsoSession } from './services/sso-session.service';
 import { isTwoFactorSetupRequired, twoFactorPlugin } from './services/two-factor.service';
@@ -400,17 +404,6 @@ async function createAuthInstance(baseURL: string) {
 							throw new APIError('FORBIDDEN', { message: REFUSED_SIGNUP_MESSAGE });
 						}
 
-						const provider = providerId ?? 'email';
-						const origin = readSignupOrigin(ctx?.headers ?? ctx?.request?.headers);
-						const screening = await screenSignup({ email: user.email, provider, ...origin });
-						if (screening === 'block') {
-							logger.warn('Blocked a signup flagged by screening', {
-								source: 'system',
-								context: { email: user.email, provider },
-							});
-							throw new APIError('FORBIDDEN', { message: REFUSED_SIGNUP_MESSAGE });
-						}
-
 						if (providerId === 'google' && !isEmailDomainAllowed(user.email, googleAuthDomains)) {
 							throw new APIError('FORBIDDEN', {
 								message: 'This email domain is not authorized to access this application.',
@@ -425,6 +418,17 @@ async function createAuthInstance(baseURL: string) {
 							throw new APIError('FORBIDDEN', {
 								message: 'This email domain is not authorized to access this application.',
 							});
+						}
+
+						const provider = providerId ?? 'email';
+						const origin = readSignupOrigin(ctx?.headers ?? ctx?.request?.headers);
+						const screening = await screenSignup({ email: user.email, provider, ...origin });
+						if (screening === 'block') {
+							logger.warn('Blocked a signup flagged by screening', {
+								source: 'system',
+								context: { email: user.email, provider },
+							});
+							throw new APIError('FORBIDDEN', { message: REFUSED_SIGNUP_MESSAGE });
 						}
 
 						const emailTrusted = await isCloudSsoEmailTrusted(providerId, user.email);
@@ -495,7 +499,7 @@ async function createAuthInstance(baseURL: string) {
 					before: async (session, ctx) => {
 						const signInState = await userQueries.getUserSignInState(session.userId);
 						if (signInState?.deactivatedAt) {
-							throw new APIError('FORBIDDEN', { message: DEACTIVATED_ACCOUNT_MESSAGE });
+							refuseDeactivatedAccount(ctx);
 						}
 						if (signInState?.pendingSignupReview) {
 							refuseSignupUnderReview(ctx);

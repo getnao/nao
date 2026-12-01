@@ -17,7 +17,7 @@ export const signupReviewSyncHandler: JobHandler = async () => {
 		batch =
 			batch.length < REVIEW_BATCH_SIZE
 				? []
-				: await userQueries.listUsersPendingSignupReview(REVIEW_BATCH_SIZE, batch.at(-1));
+				: await userQueries.listUsersPendingSignupReview(REVIEW_BATCH_SIZE, batch.at(-1)?.id);
 	}
 };
 
@@ -30,13 +30,10 @@ async function applyReviews(pendingUsers: Array<{ id: string; email: string }>) 
 		if (!userId || status === 'pending' || !(await userQueries.settleSignupReview(userId, status))) {
 			continue;
 		}
-		logger.info(
-			status === 'allow' ? 'Released a signup approved on Slack' : 'Deactivated a signup blocked on Slack',
-			{
-				source: 'system',
-				context: { userId, email },
-			},
-		);
+		logger.info(status === 'allow' ? 'Released a held signup' : 'Deactivated a signup blocked on Slack', {
+			source: 'system',
+			context: { userId, email },
+		});
 		if (status === 'allow') {
 			await enqueueVerifiedUserWelcomeEmail(userId);
 		}
