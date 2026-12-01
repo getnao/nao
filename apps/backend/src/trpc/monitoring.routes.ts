@@ -12,8 +12,9 @@ import {
 	markStoryMonitoringSeen,
 	setStoryDailyCostLimit,
 } from '../services/story-monitoring.service';
+import { updateStoryLiveSettings } from '../services/story-refresh.service';
 import { MONITORING_RANGES } from '../types/monitoring';
-import { STORY_MONITORING_TABS } from '../types/story-monitoring';
+import { STORY_MONITORING_TABS, storyLiveSettingsSchema } from '../types/story-monitoring';
 import { automationAdminProcedure } from './automation.routes';
 import { adminProtectedProcedure, protectedProcedure } from './trpc';
 
@@ -28,6 +29,14 @@ const storyMonitorProcedure = protectedProcedure.input(storyInputSchema).use(asy
 	}
 	if (!(await canMonitorStory(input.storyId, projectId, ctx.user.id))) {
 		throw new TRPCError({ code: 'FORBIDDEN', message: 'Only the story editors can see its monitoring.' });
+	}
+	return next();
+});
+
+/** A project admin acting on any story of the project, private ones included. */
+const storyAdminProcedure = adminProtectedProcedure.input(storyInputSchema).use(async ({ ctx, input, next }) => {
+	if ((await storyQueries.getStoryProjectId(input.storyId)) !== ctx.project.id) {
+		throw new TRPCError({ code: 'NOT_FOUND', message: 'Story not found.' });
 	}
 	return next();
 });
@@ -50,6 +59,12 @@ export const monitoringRoutes = {
 	setStoryCostLimit: storyMonitorProcedure
 		.input(z.object({ limitUsd: z.number().positive().max(10_000).nullable() }))
 		.mutation(async ({ input }) => setStoryDailyCostLimit(input.storyId, input.limitUsd)),
+
+	getStoryLiveSettings: storyAdminProcedure.query(async ({ input }) => getStoryLiveSettings(input.storyId)),
+
+	updateStoryLiveSettings: storyAdminProcedure
+		.input(storyLiveSettingsSchema)
+		.mutation(async ({ input: { storyId, ...settings } }) => updateStoryLiveSettings(storyId, settings)),
 };
 
 async function canMonitorStory(storyId: string, projectId: string, userId: string): Promise<boolean> {
@@ -59,4 +74,13 @@ async function canMonitorStory(storyId: string, projectId: string, userId: strin
 		projectQueries.getUserRoleInProject(projectId, userId),
 	]);
 	return ownerId === userId || shareRole === 'editor' || projectRole === 'admin';
+}
+
+async function getStoryLiveSettings(storyId: string) {
+	const story = await storyQueries.getStoryById(storyId);
+	if (!story) {
+		throw new TRPCError({ code: 'NOT_FOUND', message: 'Story not found.' });
+	}
+	const { isLive, isLiveTextDynamic, cacheSchedule, cacheScheduleDescription } = story;
+	return { isLive, isLiveTextDynamic, cacheSchedule, cacheScheduleDescription };
 }

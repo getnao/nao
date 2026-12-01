@@ -1,8 +1,16 @@
 import type { NotificationChannel } from '@nao/shared/types';
+import { z } from 'zod/v4';
 
 import type { PeriodValue } from './monitoring';
 
 export const DEFAULT_STORY_DAILY_COST_LIMIT_USD = 2;
+
+export const storyLiveSettingsSchema = z.object({
+	isLive: z.boolean(),
+	isLiveTextDynamic: z.boolean(),
+	cacheSchedule: z.string().nullable(),
+	cacheScheduleDescription: z.string().nullable(),
+});
 
 export const STORY_MONITORING_TABS = ['refreshes', 'deliveries'] as const;
 export type StoryMonitoringTab = (typeof STORY_MONITORING_TABS)[number];

@@ -5,6 +5,7 @@ import type { StoriesMonitoring as StoriesMonitoringData, StoryMonitoringRow } f
 
 import type { QuickFilter } from '@/components/monitoring/stories-data-grid';
 import { StoriesDataGrid } from '@/components/monitoring/stories-data-grid';
+import { StoryAdminActions } from '@/components/monitoring/story-admin-actions';
 import { Bars, Line, SparkTile } from '@/components/story-monitoring-kpis';
 import { StoryMonitoringDialog } from '@/components/story-monitoring-dialog';
 import { Button } from '@/components/ui/button';
@@ -52,6 +53,7 @@ export function StoriesMonitoring() {
 				storyId={openStory?.id}
 				chatId={openStory?.chatId}
 				storyTitle={openStory?.title}
+				headerActions={openStory && <StoryAdminActions storyId={openStory.id} />}
 			/>
 		</>
 	);
