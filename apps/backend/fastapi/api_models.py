@@ -1,4 +1,4 @@
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import (
     BaseModel,
@@ -203,6 +203,15 @@ class ExecuteSQLRequest(StrictRequestModel):
         if not isinstance(value, dict) or not isinstance(value.get("enforced"), bool):
             raise ValueError("row_security.enforced must be a boolean")
         return value
+
+
+class RenderBoardRequest(ExecuteSQLRequest):
+    """A dbt Charts board, with the access its queries run under. Each query sets `sql` and `database_id` in turn."""
+
+    sql: str = ""
+    board: str
+    variables: dict[str, Any] = {}
+    format: Literal["html", "text"] = "html"
 
 
 class ExecuteSQLResponse(BaseModel):

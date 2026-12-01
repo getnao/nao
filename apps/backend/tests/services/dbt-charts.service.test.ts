@@ -1,0 +1,116 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => ({
+	buildChatlessToolContext: vi.fn(),
+	resolveExcludedColumnEnforcement: vi.fn(),
+}));
+
+vi.mock('../../src/services/agent', () => ({ buildChatlessToolContext: mocks.buildChatlessToolContext }));
+vi.mock('../../src/services/excluded-columns.service', () => ({
+	resolveExcludedColumnEnforcement: mocks.resolveExcludedColumnEnforcement,
+}));
+
+import { readBoardGuide, renderBoardAsViewer, reportStoryBoards } from '../../src/services/dbt-charts.service';
+import { createToolContext } from '../helpers/tool-context';
+
+const VIEWER = { projectId: 'project-1', userId: 'viewer-1' };
+const ORDERS_TABLE = { databaseType: 'duckdb', database: 'shop', schema: 'main', table: 'orders' };
+const VIEWER_CONTEXT = createToolContext({
+	...VIEWER,
+	warehouseTableAccess: { enforced: true, strict: true, tables: [ORDERS_TABLE] },
+});
+const RENDERED = { output: '<html>board</html>', errors: [], warnings: [] };
+const STORY = [
+	'# Orders',
+	'```dbt-charts',
+	'title: First',
+	'```',
+	'```sql',
+	'SELECT 1',
+	'```',
+	'````dbt-charts',
+	'title: Second',
+	'````',
+].join('\n');
+
+const fetchMock = vi.fn<(url: string, init: RequestInit) => Promise<Response>>();
+const sentBody = (call = 0) => JSON.parse(String(fetchMock.mock.calls[call][1].body));
+
+beforeEach(() => {
+	vi.clearAllMocks();
+	vi.stubGlobal('fetch', fetchMock);
+	fetchMock.mockImplementation(async () => Response.json(RENDERED));
+	mocks.buildChatlessToolContext.mockResolvedValue(VIEWER_CONTEXT);
+	mocks.resolveExcludedColumnEnforcement.mockResolvedValue(true);
+});
+
+afterEach(() => {
+	vi.unstubAllGlobals();
+});
+
+describe('renderBoardAsViewer', () => {
+	it('sends the board with the access of the person looking at it', async () => {
+		const request = { board: 'title: Orders', variables: { region: 'west' }, format: 'html' as const };
+
+		await expect(renderBoardAsViewer(VIEWER, request)).resolves.toEqual(RENDERED);
+
+		expect(mocks.buildChatlessToolContext).toHaveBeenCalledWith({ ...VIEWER, querySource: 'story' });
+		expect(fetchMock.mock.calls[0][0]).toMatch(/\/dbt_charts\/render$/);
+		expect(sentBody()).toMatchObject({
+			...request,
+			enforce_excluded_columns: true,
+			table_access: {
+				enforced: true,
+				tables: [{ database_type: 'duckdb', database: 'shop', schema: 'main', table: 'orders' }],
+			},
+		});
+	});
+
+	it('does not run a board where raw SQL on the warehouse is disabled', async () => {
+		mocks.buildChatlessToolContext.mockResolvedValue({ ...VIEWER_CONTEXT, semanticLayerMode: 'exclusive' });
+
+		const rendered = await renderBoardAsViewer(VIEWER, { board: 'title: Orders', format: 'html' });
+
+		expect(rendered).toMatchObject({ output: null, errors: [expect.stringContaining('disabled')] });
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
+	it('reports why the board could not be rendered at all', async () => {
+		fetchMock.mockResolvedValue(Response.json({ detail: 'dbt Charts is not installed' }, { status: 501 }));
+
+		const rendered = await renderBoardAsViewer(VIEWER, { board: 'title: Orders', format: 'html' });
+
+		expect(rendered).toMatchObject({ output: null, errors: [expect.stringContaining('not installed')] });
+	});
+});
+
+describe('reportStoryBoards', () => {
+	it('renders each board fenced in the story as text, and nothing else', async () => {
+		fetchMock
+			.mockResolvedValueOnce(Response.json({ output: '# First', errors: [], warnings: ['WARN-STYLE'] }))
+			.mockResolvedValueOnce(Response.json({ output: null, errors: ['ERR-YAML-SYNTAX'], warnings: [] }));
+
+		const reports = await reportStoryBoards(VIEWER_CONTEXT, STORY);
+
+		expect(reports).toEqual(['# First\nWARN-STYLE', 'ERR-YAML-SYNTAX']);
+		expect([sentBody(0), sentBody(1)]).toMatchObject([
+			{ board: 'title: First\n', format: 'text' },
+			{ board: 'title: Second\n', format: 'text' },
+		]);
+	});
+});
+
+describe('readBoardGuide', () => {
+	it('returns the page dbt Charts ships', async () => {
+		fetchMock.mockResolvedValue(Response.json({ body: '# dbt Charts' }));
+
+		await expect(readBoardGuide('chart')).resolves.toBe('# dbt Charts');
+		expect(fetchMock.mock.calls[0][0]).toMatch(/\/dbt_charts\/skills\/chart$/);
+	});
+
+	it('fails with the reason when the page cannot be served', async () => {
+		fetchMock.mockResolvedValue(Response.json({ detail: 'dbt Charts is not installed' }, { status: 501 }));
+
+		await expect(readBoardGuide('chart')).rejects.toThrow('dbt Charts is not installed');
+	});
+});

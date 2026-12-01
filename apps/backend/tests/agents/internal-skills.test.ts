@@ -1,12 +1,16 @@
 import { LOCAL_DATABASE_ID } from '@nao/shared/tools';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('../../src/services/dbt-charts.service', () => ({
+	readBoardGuide: async (page: string) => `The ${page} page of the dbt Charts guide.`,
+}));
 
 import { findInternalSkill, internalSkillNames, listInternalSkills } from '../../src/agents/skills';
 import loadSkillTool from '../../src/agents/tools/load-skill';
 import { createToolContext, executeTool } from '../helpers/tool-context';
 
 const bodyOf = (name: string, canRunSandbox: boolean): string => {
-	return findInternalSkill(name)!.body({ canRunSandbox });
+	return findInternalSkill(name)!.body({ canRunSandbox }) as string;
 };
 
 /** A run with no agent settings has no sandbox, which is what the tool has to assume here. */
@@ -19,18 +23,18 @@ describe('internal skill registry', () => {
 		expect(internalSkillNames()).toEqual(expect.arrayContaining(['excel-handling', 'pdf-handling']));
 	});
 
-	it('gives every skill a name, a description saying when to load it, and a body either way', () => {
+	it('gives every skill a name, a description saying when to load it, and a body either way', async () => {
 		for (const skill of listInternalSkills()) {
 			expect(skill.name).toMatch(/^[a-z0-9-]+$/);
 			expect(skill.description.length).toBeGreaterThan(20);
-			expect(skill.body({ canRunSandbox: true }).length).toBeGreaterThan(100);
-			expect(skill.body({ canRunSandbox: false }).length).toBeGreaterThan(100);
+			expect((await skill.body({ canRunSandbox: true })).length).toBeGreaterThan(100);
+			expect((await skill.body({ canRunSandbox: false })).length).toBeGreaterThan(100);
 		}
 	});
 
-	it('never mentions the sandbox in a run that has none', () => {
+	it('never mentions the sandbox in a run that has none', async () => {
 		for (const skill of listInternalSkills()) {
-			expect(skill.body({ canRunSandbox: false })).not.toMatch(/sandbox|storage_files|save_files/i);
+			expect(await skill.body({ canRunSandbox: false })).not.toMatch(/sandbox|storage_files|save_files/i);
 		}
 	});
 
@@ -67,6 +71,22 @@ describe('load_skill tool', () => {
 
 	it('lists what is available when the name is wrong, so the model can correct itself', async () => {
 		await expect(runLoadSkill('pdfs')).rejects.toThrow(/no skill called 'pdfs'.*pdf-handling/s);
+	});
+});
+
+describe('the dbt Charts skill', () => {
+	it('puts the nao rules in front of the guide dbt Charts ships', async () => {
+		const { body } = await runLoadSkill('dbt-charts');
+
+		expect(body).toMatch(/```dbt-charts[\s\S]*`source:` is the name of a nao database/);
+		expect(body.endsWith('The chart page of the dbt Charts guide.')).toBe(true);
+	});
+
+	it('serves the other pages of the guide by name, without listing them', async () => {
+		await expect(runLoadSkill('dbt-charts-styling')).resolves.toMatchObject({
+			body: 'The styling page of the dbt Charts guide.',
+		});
+		expect(internalSkillNames()).not.toContain('dbt-charts-styling');
 	});
 });
 

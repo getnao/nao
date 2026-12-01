@@ -29,7 +29,7 @@ export default createTool<loadSkill.Input, loadSkill.Output>({
 			return {
 				_version: '1' as const,
 				name: internalSkill.name,
-				body: internalSkill.body(skillCapabilities(context)),
+				body: await internalSkill.body(skillCapabilities(context)),
 			};
 		}
 

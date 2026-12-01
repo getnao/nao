@@ -1,0 +1,85 @@
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { useEffect, useRef, useState } from 'react';
+import type { CustomRendererProps } from 'streamdown';
+
+import { Skeleton } from '@/components/ui/skeleton';
+import { useDebouncedValue } from '@/hooks/use-debounced-value';
+import { cn } from '@/lib/utils';
+import { trpcClient } from '@/main';
+
+type BoardVariables = Record<string, unknown>;
+
+const EDIT_SETTLE_DELAY_MS = 400;
+const INITIAL_HEIGHT = 480;
+const HEIGHT_MESSAGE = 'nao-board-height';
+const VARIABLE_CHANGE_MESSAGE = 'dbt-variable-change';
+
+/** The page is self-contained, so its frame may neither load nor send anything; it only reports its height. */
+const FRAME_HEAD = [
+	`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:">`,
+	`<script>addEventListener('load', () => new ResizeObserver(() => parent.postMessage({ type: '${HEIGHT_MESSAGE}', height: document.body.scrollHeight }, '*')).observe(document.body))</script>`,
+].join('');
+
+/**
+ * A dbt Charts board fenced in markdown. The backend renders its page with the data access of the person
+ * reading it, and renders it again when they change one of its controls.
+ */
+export default function DbtChartsBoard({ code, isIncomplete }: CustomRendererProps) {
+	const board = useDebouncedValue(code, EDIT_SETTLE_DELAY_MS);
+	const [variables, setVariables] = useState<BoardVariables>({});
+	const [height, setHeight] = useState(INITIAL_HEIGHT);
+	const frameRef = useRef<HTMLIFrameElement>(null);
+
+	const rendered = useQuery({
+		queryKey: ['dbt-charts-board', board, variables],
+		queryFn: () => trpcClient.dbtCharts.render.mutate({ board, variables }),
+		enabled: !isIncomplete && board === code,
+		placeholderData: keepPreviousData,
+	});
+
+	useEffect(() => {
+		const handleFrameMessage = (event: MessageEvent) => {
+			if (event.source !== frameRef.current?.contentWindow) {
+				return;
+			}
+			if (event.data?.type === VARIABLE_CHANGE_MESSAGE) {
+				setVariables(event.data.variables ?? {});
+			} else if (event.data?.type === HEIGHT_MESSAGE && event.data.height > 0) {
+				setHeight(event.data.height);
+			}
+		};
+		window.addEventListener('message', handleFrameMessage);
+		return () => window.removeEventListener('message', handleFrameMessage);
+	}, []);
+
+	if (rendered.isError) {
+		return <UnrenderedBoard reasons={[rendered.error.message]} code={code} />;
+	}
+	if (!rendered.data) {
+		return <Skeleton className='my-4 h-80 w-full' />;
+	}
+	if (rendered.data.output === null) {
+		return <UnrenderedBoard reasons={rendered.data.errors} code={code} />;
+	}
+	return (
+		<iframe
+			ref={frameRef}
+			title='dbt Charts board'
+			sandbox='allow-scripts'
+			srcDoc={rendered.data.output.replace('<head>', `<head>${FRAME_HEAD}`)}
+			style={{ height }}
+			className={cn('my-4 w-full rounded-lg border bg-white', rendered.isPlaceholderData && 'opacity-60')}
+		/>
+	);
+}
+
+function UnrenderedBoard({ reasons, code }: { reasons: string[]; code: string }) {
+	return (
+		<div className='my-4 flex flex-col gap-2'>
+			<div className='rounded-md bg-destructive/10 p-3 text-sm whitespace-pre-wrap text-destructive'>
+				{reasons.join('\n')}
+			</div>
+			<pre className='overflow-x-auto rounded-md bg-muted p-3 text-xs'>{code}</pre>
+		</div>
+	);
+}

@@ -15,7 +15,7 @@ export interface InternalSkill {
 	 * Written for the run that loads it: a playbook that sends the agent to a tool the
 	 * deployment does not have is worse than no playbook, because it looks like a way out.
 	 */
-	body: (capabilities: SkillCapabilities) => string;
+	body: (capabilities: SkillCapabilities) => string | Promise<string>;
 }
 
 /** What the run loading a skill can do, for the parts of a playbook that depend on it. */

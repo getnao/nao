@@ -4,6 +4,7 @@ import os
 import secrets
 import sys
 from contextlib import asynccontextmanager
+from dataclasses import asdict
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -37,6 +38,7 @@ from api_models import (  # noqa: E402
     HealthResponse,
     PredicateRowAccessTable,
     QueryTag,
+    RenderBoardRequest,
     RowSecurity,
     TableAccess,
     ValidateRowPredicateRequest,
@@ -658,74 +660,125 @@ async def health_check():
 @app.post("/execute_sql", response_model=ExecuteSQLResponse, dependencies=internal_only)
 def execute_sql(request: ExecuteSQLRequest):
     try:
-        project_path, db_config, database_folder = _load_database(request)
-        group_allowed_tables = _active_group_allowed_tables(
-            request.table_access, db_config, database_folder
-        )
-        column_security_policies = _active_column_security_policies(
-            request.column_security, db_config, database_folder
-        )
-        row_security_policies = _active_row_security_policies(
-            request.row_security, db_config, database_folder
-        )
-        try:
-            if db_config.requires_user_access_token():
-                validated_sql = _validate_request(
-                    request,
-                    db_config,
-                    project_path,
-                    group_allowed_tables,
-                    column_security_policies,
-                    row_security_policies,
-                    database_folder,
-                )
-                df = db_config.execute_sql_with_token(
-                    _tag_sql(validated_sql, request.query_tag),
-                    request.user_access_token,
-                )
-            elif (
-                db_config.allow_listed_only
-                or group_allowed_tables is not None
-                or column_security_policies is not None
-                or row_security_policies is not None
-            ):
-                df = _execute_sql_with_guards(
-                    request.sql,
-                    db_config,
-                    project_path,
-                    request.enforce_excluded_columns,
-                    group_allowed_tables,
-                    column_security_policies,
-                    row_security_policies,
-                    database_folder,
-                    request.query_tag,
-                )
-            else:
-                validated_sql = _validate_request(
-                    request,
-                    db_config,
-                    project_path,
-                    group_allowed_tables,
-                    column_security_policies,
-                    row_security_policies,
-                    database_folder,
-                )
-                df = db_config.execute_sql(_tag_sql(validated_sql, request.query_tag))
-        except (
-            AllowListedOnlyGuardError,
-            ColumnAccessError,
-            RowSecurityGuardError,
-        ) as error:
-            raise HTTPException(status_code=403, detail=str(error)) from error
-        return _query_result_response(df, db_config.type)
+        df, dialect = _run_sql(request)
+        return _query_result_response(df, dialect)
     except HTTPException:
         raise
+    except (
+        AllowListedOnlyGuardError,
+        ColumnAccessError,
+        RowSecurityGuardError,
+    ) as error:
+        raise HTTPException(status_code=403, detail=str(error)) from error
     except NaoConfigError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except BigQueryServiceAccountRequired as e:
         raise HTTPException(status_code=403, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+def _run_sql(request: ExecuteSQLRequest) -> tuple[pd.DataFrame, str]:
+    """Runs the request's SQL on its database under every guard the request enforces."""
+    project_path, db_config, database_folder = _load_database(request)
+    group_allowed_tables = _active_group_allowed_tables(
+        request.table_access, db_config, database_folder
+    )
+    column_security_policies = _active_column_security_policies(
+        request.column_security, db_config, database_folder
+    )
+    row_security_policies = _active_row_security_policies(
+        request.row_security, db_config, database_folder
+    )
+    if db_config.requires_user_access_token():
+        validated_sql = _validate_request(
+            request,
+            db_config,
+            project_path,
+            group_allowed_tables,
+            column_security_policies,
+            row_security_policies,
+            database_folder,
+        )
+        df = db_config.execute_sql_with_token(
+            _tag_sql(validated_sql, request.query_tag),
+            request.user_access_token,
+        )
+    elif (
+        db_config.allow_listed_only
+        or group_allowed_tables is not None
+        or column_security_policies is not None
+        or row_security_policies is not None
+    ):
+        df = _execute_sql_with_guards(
+            request.sql,
+            db_config,
+            project_path,
+            request.enforce_excluded_columns,
+            group_allowed_tables,
+            column_security_policies,
+            row_security_policies,
+            database_folder,
+            request.query_tag,
+        )
+    else:
+        validated_sql = _validate_request(
+            request,
+            db_config,
+            project_path,
+            group_allowed_tables,
+            column_security_policies,
+            row_security_policies,
+            database_folder,
+        )
+        df = db_config.execute_sql(_tag_sql(validated_sql, request.query_tag))
+    return df, db_config.type
+
+
+@app.post("/dbt_charts/render", dependencies=internal_only)
+def render_dbt_charts_board(request: RenderBoardRequest):
+    """Each query of the board runs as its own guarded `/execute_sql` request on the database it names."""
+    dbt_charts = _load_dbt_charts()
+    try:
+        project_path = Path(request.nao_project_folder)
+        config = _load_project_config(project_path, request.env_vars)
+
+        def run_sql(database: str, sql: str) -> pd.DataFrame:
+            query = request.model_copy(update={"sql": sql, "database_id": database})
+            return _run_sql(query)[0]
+
+        return asdict(
+            dbt_charts.render_board(
+                request.board,
+                project_path=project_path,
+                databases={db.name: db.type for db in config.databases},
+                run_sql=run_sql,
+                variables=request.variables,
+                format=request.format,
+            )
+        )
+    except NaoConfigError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.get("/dbt_charts/skills/{name}", dependencies=internal_only)
+def read_dbt_charts_skill(name: str):
+    body = _load_dbt_charts().read_skill(name)
+    if body is None:
+        raise HTTPException(status_code=404, detail=f"dbt Charts has no skill '{name}'")
+    return {"body": body}
+
+
+def _load_dbt_charts():
+    """dbt Charts is an optional dependency, and a heavy one: it loads with the first board."""
+    try:
+        from nao_core import dbt_charts
+    except ImportError as error:
+        raise HTTPException(
+            status_code=501,
+            detail='dbt Charts is not installed: pip install "nao-core[dbt-charts]"',
+        ) from error
+    return dbt_charts
 
 
 @app.post(
