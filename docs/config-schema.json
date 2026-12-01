@@ -3304,7 +3304,7 @@
 						}
 					],
 					"default": null,
-					"description": "Path to an SSH private key",
+					"description": "Path to an SSH private key (not available on nao Cloud)",
 					"title": "Ssh Private Key Path"
 				},
 				"ssh_private_key": {

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import ipaddress
 import logging
+import socket
 from contextlib import suppress
 from io import StringIO
 from pathlib import Path
@@ -8,6 +10,7 @@ from typing import TYPE_CHECKING, Any, Callable, cast
 
 from pydantic import BaseModel, Field, model_validator
 
+from nao_core.cloud import is_nao_cloud
 from nao_core.deps import require_dependency
 
 if TYPE_CHECKING:
@@ -24,7 +27,7 @@ class SSHTunnelConfig(BaseModel):
     ssh_username: str = Field(description="SSH username")
     ssh_private_key_path: str | None = Field(
         default=None,
-        description="Path to an SSH private key",
+        description="Path to an SSH private key (not available on nao Cloud)",
     )
     ssh_private_key: str | None = Field(
         default=None,
@@ -83,7 +86,9 @@ def _create_ssh_tunnel(
     remote_port: int,
     dependency_extra: str,
 ) -> SSHTunnelForwarder:
+    _check_cloud_key_source(config)
     _check_host_key_policy(config)
+    bastion_address = _resolve_bastion_address(config.ssh_host)
 
     require_dependency(
         "sshtunnel",
@@ -95,7 +100,7 @@ def _create_ssh_tunnel(
     host_key = _parse_ssh_host_key(config.ssh_host_key, dependency_extra) if config.ssh_host_key else None
 
     return SSHTunnelForwarder(
-        (config.ssh_host, config.ssh_port),
+        (bastion_address, config.ssh_port),
         ssh_username=config.ssh_username,
         ssh_pkey=_load_private_key(config, dependency_extra),
         ssh_private_key_password=(config.ssh_private_key_passphrase if config.ssh_private_key_path else None),
@@ -103,6 +108,11 @@ def _create_ssh_tunnel(
         remote_bind_address=(remote_host, remote_port),
         local_bind_address=("127.0.0.1", 0),
     )
+
+
+def _check_cloud_key_source(config: SSHTunnelConfig) -> None:
+    if is_nao_cloud() and config.ssh_private_key_path:
+        raise ValueError("nao Cloud cannot read SSH key files: paste the key in ssh_tunnel.ssh_private_key instead")
 
 
 def _check_host_key_policy(config: SSHTunnelConfig) -> None:
@@ -118,6 +128,32 @@ def _check_host_key_policy(config: SSHTunnelConfig) -> None:
         config.ssh_port,
         config.ssh_host,
     )
+
+
+def _resolve_bastion_address(host: str) -> str:
+    """On nao Cloud the bastion must be public. Connecting to the checked address, not the name, closes DNS rebinding."""
+    if not is_nao_cloud():
+        return host
+    addresses = _resolve_addresses(host)
+    if not addresses or any(_is_internal_address(address) for address in addresses):
+        raise ValueError(f"nao Cloud cannot connect to the SSH bastion {host!r}: use its public host name or address")
+    return addresses[0]
+
+
+def _resolve_addresses(host: str) -> list[str]:
+    try:
+        results = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+    except (socket.gaierror, UnicodeError) as error:
+        raise ValueError(f"Cannot resolve the SSH bastion {host!r}") from error
+    return list(dict.fromkeys(str(result[4][0]).split("%")[0] for result in results))
+
+
+def _is_internal_address(address: str) -> bool:
+    """A 6to4 address routes to the IPv4 address it carries, which older Pythons do not check."""
+    ip = ipaddress.ip_address(address)
+    if isinstance(ip, ipaddress.IPv6Address) and ip.sixtofour:
+        ip = ip.sixtofour
+    return not ip.is_global or ip.is_multicast or ip.is_reserved
 
 
 def _load_private_key(config: SSHTunnelConfig, dependency_extra: str) -> str | PKey:

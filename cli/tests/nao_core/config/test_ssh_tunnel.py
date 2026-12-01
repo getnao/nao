@@ -197,6 +197,81 @@ def test_keeps_key_file_tunnel_without_bastion_host_key_unverified(caplog: pytes
     assert "SSH bastion bastion.example.com is not verified" in caplog.text
 
 
+@pytest.mark.parametrize(
+    ("resolved_addresses", "is_allowed"),
+    [
+        (["52.10.20.30"], True),
+        (["2a00:1450:4007:80e::200e"], True),
+        (["10.0.0.5"], False),
+        (["127.0.0.1"], False),
+        (["169.254.169.254"], False),
+        (["100.64.0.1"], False),
+        (["52.10.20.30", "172.16.0.1"], False),
+        (["::1"], False),
+        (["fd00::1"], False),
+        (["fe80::1%eth0"], False),
+        (["::ffff:10.0.0.5"], False),
+        (["64:ff9b::a00:5"], False),
+        (["2002:a00:5::1"], False),
+        (["2002:340a:141e::1"], True),
+    ],
+)
+def test_cloud_bastion_must_resolve_to_public_addresses(
+    monkeypatch: pytest.MonkeyPatch,
+    resolved_addresses: list[str],
+    is_allowed: bool,
+):
+    monkeypatch.setenv("NAO_MODE", "cloud")
+    results = [(None, None, None, "", (address, 0)) for address in resolved_addresses]
+
+    with patch.object(ssh_tunnel.socket, "getaddrinfo", return_value=results):
+        if is_allowed:
+            assert ssh_tunnel._resolve_bastion_address("bastion.example.com") == resolved_addresses[0]
+            return
+        with pytest.raises(ValueError, match="nao Cloud cannot connect to the SSH bastion"):
+            ssh_tunnel._resolve_bastion_address("bastion.example.com")
+
+
+def test_self_hosted_bastion_is_not_resolved(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.delenv("NAO_MODE", raising=False)
+
+    with patch.object(ssh_tunnel.socket, "getaddrinfo") as getaddrinfo:
+        assert ssh_tunnel._resolve_bastion_address("bastion.internal") == "bastion.internal"
+
+    getaddrinfo.assert_not_called()
+
+
+def test_cloud_connects_to_the_checked_bastion_address(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("NAO_MODE", "cloud")
+    forwarder_class = MagicMock()
+    sshtunnel_module = ModuleType("sshtunnel")
+    setattr(sshtunnel_module, "SSHTunnelForwarder", forwarder_class)
+    config = _tunnel_config(
+        ssh_private_key_path=None,
+        ssh_private_key="private-key-contents",
+        ssh_host_key="bastion.example.com ssh-ed25519 host-key",
+    )
+
+    with (
+        patch.object(ssh_tunnel, "require_dependency"),
+        patch.object(ssh_tunnel, "_load_private_key"),
+        patch.object(ssh_tunnel, "_parse_ssh_host_key"),
+        patch.object(ssh_tunnel.socket, "getaddrinfo", return_value=[(None, None, None, "", ("52.10.20.30", 0))]),
+        patch.dict("sys.modules", {"sshtunnel": sshtunnel_module}),
+    ):
+        ssh_tunnel._create_ssh_tunnel(config, "redshift.internal", 5439, "redshift")
+
+    assert forwarder_class.call_args.args == (("52.10.20.30", 22),)
+
+
+def test_cloud_refuses_private_key_files(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("NAO_MODE", "cloud")
+    config = _tunnel_config(ssh_host_key="bastion.example.com ssh-ed25519 host-key")
+
+    with pytest.raises(ValueError, match="nao Cloud cannot read SSH key files"):
+        ssh_tunnel._create_ssh_tunnel(config, "redshift.internal", 5439, "redshift")
+
+
 def test_parses_private_key_contents_from_memory():
     private_key = RSAKey.generate(1024)
     private_key_file = StringIO()
