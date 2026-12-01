@@ -5,7 +5,6 @@ import type { DownloadFormat } from '@nao/shared/types';
 
 import type { CustomStoryViewMode } from '@/components/custom-story/custom-story-view-mode';
 import type { CustomStoryFileSource } from '@/components/custom-story/story-data-options';
-import { AssetAnalyticsDialog } from '@/components/asset-analytics-dialog';
 import { CustomStoryBody } from '@/components/custom-story/custom-story-body';
 import { CustomStoryFiles } from '@/components/custom-story/custom-story-files';
 import { CustomStoryViewLayers } from '@/components/custom-story/custom-story-view-mode';
@@ -14,6 +13,7 @@ import { useStoryViewerAgentState } from '@/components/side-panel/hooks/use-stor
 import { useStoryViewerSwitchStory } from '@/components/side-panel/hooks/use-story-viewer-switch-story';
 import { StoryHeader } from '@/components/side-panel/story-header';
 import { StoryViewer } from '@/components/side-panel/story-viewer';
+import { StoryMonitoringDialog } from '@/components/story-monitoring-dialog';
 import { useSidePanel } from '@/contexts/side-panel';
 import { useCitedElementFollower } from '@/hooks/use-cited-element-follower';
 import { useCodeRevealFollower } from '@/hooks/use-code-reveal';
@@ -126,10 +126,9 @@ export function ReadonlyCustomStoryViewer({ chatId, storySlug, access }: Readonl
 				}
 			/>
 
-			<AssetAnalyticsDialog
+			<StoryMonitoringDialog
 				open={isAnalyticsOpen}
 				onOpenChange={setIsAnalyticsOpen}
-				assetType='story'
 				chatId={chatId}
 				storyId={content?.storyId}
 				storySlug={storySlug}
