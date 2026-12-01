@@ -1,20 +1,25 @@
 import { describe, expect, it } from 'vitest';
 
+import type { TypedDatePart } from '@/lib/date-range';
 import {
 	DATE_RANGE_PRESETS,
 	applyTypedDate,
 	countRangeDays,
 	findMatchingPreset,
 	formatShortRange,
+	formatTypedDate,
 	getCalendarBounds,
 	getInitialMonth,
 	getPreviewRange,
+	getTypedDateOrder,
+	maskTypedDate,
 	selectDay,
 } from '@/lib/date-range';
 
 const today = new Date(2026, 9, 19);
 const day = (month: number, date: number) => new Date(2026, month - 1, date);
 const bounds = getCalendarBounds(today);
+const dayFirst: TypedDatePart[] = ['day', 'month', 'year'];
 
 describe('selectDay', () => {
 	it('guides the user from start date to end date', () => {
@@ -49,39 +54,73 @@ describe('selectDay', () => {
 	});
 });
 
+describe('getTypedDateOrder', () => {
+	it.each<[string, TypedDatePart[]]>([
+		['fr-FR', ['day', 'month', 'year']],
+		['en-US', ['month', 'day', 'year']],
+		['ja-JP', ['year', 'month', 'day']],
+	])('follows the %s date order', (locale, order) => {
+		expect(getTypedDateOrder(locale)).toEqual(order);
+	});
+});
+
+describe('maskTypedDate', () => {
+	it.each([
+		['1', '1'],
+		['150', '15/0'],
+		['15032016', '15/03/2016'],
+		['15a03-2016', '15/03/2016'],
+		['15/03/20169', '15/03/2016'],
+		['4', '04'],
+		['35', '3'],
+		['00', '0'],
+		['3/', '03'],
+		['1513', '15/1'],
+		['15/1/', '15/01'],
+		['15/03/18', '15/03/1'],
+		['15/03/5', '15/03'],
+		['15/03/2037', '15/03/203'],
+	])('masks "%s" as "%s"', (text, masked) => {
+		expect(maskTypedDate(text, dayFirst, bounds)).toBe(masked);
+	});
+
+	it('round-trips a formatted date', () => {
+		expect(maskTypedDate(formatTypedDate(new Date(2016, 2, 5), dayFirst), dayFirst, bounds)).toBe('05/03/2016');
+	});
+});
+
 describe('applyTypedDate', () => {
-	it.each(['2016-03-15', '2016-3-15', 'Mar 15, 2016', 'march 15, 2016', '  2016-03-15  '])(
-		'sets the start date typed as "%s"',
-		(text) => {
-			const result = applyTypedDate({ range: undefined, activeField: 'start' }, 'start', text, bounds);
-			expect(result).toEqual({
-				date: new Date(2016, 2, 15),
-				selection: { range: { from: new Date(2016, 2, 15), to: undefined }, activeField: 'end' },
-			});
-		},
-	);
+	it.each<[string, TypedDatePart[]]>([
+		['15/03/2016', dayFirst],
+		['03/15/2016', ['month', 'day', 'year']],
+	])('sets the start date typed as "%s"', (text, order) => {
+		const result = applyTypedDate({ range: undefined, activeField: 'start' }, 'start', text, bounds, order);
+		expect(result).toEqual({
+			date: new Date(2016, 2, 15),
+			selection: { range: { from: new Date(2016, 2, 15), to: undefined }, activeField: 'end' },
+		});
+	});
 
 	it.each([
-		['not a date', 'Type a date like'],
-		['2016-02-30', 'Type a date like'],
-		['2016-03-15 extra', 'Type a date like'],
-		['1900-01-01', 'Pick a date between 1926 and 2036'],
-		['16-03-15', 'Pick a date between 1926 and 2036'],
+		['15/03', 'Type the full date as DD/MM/YYYY'],
+		['01/01/1900', 'Type the full date as DD/MM/YYYY'],
+		['30/02/2016', "This date doesn't exist"],
+		['31/04/2016', "This date doesn't exist"],
 	])('rejects "%s"', (text, error) => {
-		const result = applyTypedDate({ range: undefined, activeField: 'start' }, 'start', text, bounds);
-		expect('error' in result && result.error).toContain(error);
+		const result = applyTypedDate({ range: undefined, activeField: 'start' }, 'start', text, bounds, dayFirst);
+		expect(result).toEqual({ error });
 	});
 
 	it('rejects an end date before the start date instead of restarting the range', () => {
 		const selection = { range: { from: day(10, 10), to: undefined }, activeField: 'end' as const };
-		expect(applyTypedDate(selection, 'end', '2026-10-02', bounds)).toEqual({
+		expect(applyTypedDate(selection, 'end', '02/10/2026', bounds, dayFirst)).toEqual({
 			error: 'The end date must be on or after the start date',
 		});
 	});
 
 	it('completes the range when typing the end date', () => {
 		const selection = { range: { from: day(10, 1), to: day(10, 5) }, activeField: null };
-		const result = applyTypedDate(selection, 'end', '2026-10-20', bounds);
+		const result = applyTypedDate(selection, 'end', '20/10/2026', bounds, dayFirst);
 		expect('selection' in result && result.selection).toEqual({
 			range: { from: day(10, 1), to: day(10, 20) },
 			activeField: null,

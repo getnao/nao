@@ -38,9 +38,17 @@ export type CalendarBounds = { startMonth: Date; endMonth: Date };
 
 export type TypedDateResult = { selection: DateRangeSelection; date: Date } | { error: string };
 
+export type TypedDatePart = 'day' | 'month' | 'year';
+
 const CALENDAR_YEARS_BACK = 100;
 const CALENDAR_YEARS_AHEAD = 10;
-const TYPED_DATE_FORMATS = ['yyyy-MM-dd', 'MMMM d, yyyy'];
+const TYPED_DATE_SEPARATOR = '/';
+const DEFAULT_TYPED_DATE_ORDER: TypedDatePart[] = ['month', 'day', 'year'];
+const TYPED_DATE_PARTS: Record<TypedDatePart, { length: number; placeholder: string; pattern: string }> = {
+	day: { length: 2, placeholder: 'DD', pattern: 'dd' },
+	month: { length: 2, placeholder: 'MM', pattern: 'MM' },
+	year: { length: 4, placeholder: 'YYYY', pattern: 'yyyy' },
+};
 
 export const DATE_RANGE_PRESETS: DateRangePreset[] = [
 	{ id: 'today', label: 'Today', getRange: (today) => ({ from: today, to: today }) },
@@ -108,15 +116,16 @@ export function applyTypedDate(
 	field: DateRangeField,
 	text: string,
 	bounds: CalendarBounds,
+	order: TypedDatePart[],
 ): TypedDateResult {
-	const date = parseTypedDate(text);
-	if (!date) {
-		return { error: 'Type a date like 2016-01-15 or Jan 15, 2016' };
+	const maskedText = maskTypedDate(text, order, bounds);
+	const placeholder = getTypedDatePlaceholder(order);
+	if (maskedText.length !== placeholder.length) {
+		return { error: `Type the full date as ${placeholder}` };
 	}
-	if (isBefore(date, bounds.startMonth) || isAfter(date, bounds.endMonth)) {
-		return {
-			error: `Pick a date between ${bounds.startMonth.getFullYear()} and ${bounds.endMonth.getFullYear()}`,
-		};
+	const date = parse(maskedText, getTypedDatePattern(order), new Date());
+	if (!isValid(date)) {
+		return { error: "This date doesn't exist" };
 	}
 	const start = selection.range?.from;
 	if (field === 'end' && start && isBefore(date, start)) {
@@ -132,9 +141,81 @@ export function getCalendarBounds(today: Date = startOfDay(new Date())): Calenda
 	};
 }
 
-function parseTypedDate(text: string): Date | undefined {
-	const trimmedText = text.trim();
-	return TYPED_DATE_FORMATS.map((dateFormat) => parse(trimmedText, dateFormat, new Date())).find(isValid);
+export function getTypedDateOrder(locale?: string): TypedDatePart[] {
+	const order = new Intl.DateTimeFormat(locale, { day: '2-digit', month: '2-digit', year: 'numeric' })
+		.formatToParts(new Date(2016, 2, 15))
+		.map((part) => part.type)
+		.filter(isTypedDatePart);
+	return order.length === DEFAULT_TYPED_DATE_ORDER.length ? order : DEFAULT_TYPED_DATE_ORDER;
+}
+
+/**
+ * Keeps only the characters that can still lead to a valid day, month and year,
+ * and closes a part with a leading zero when it cannot take another digit.
+ */
+export function maskTypedDate(text: string, order: TypedDatePart[], bounds: CalendarBounds): string {
+	const segments: string[] = [];
+	let segment = '';
+	for (const character of text) {
+		const part = order[segments.length];
+		if (!part) {
+			break;
+		}
+		segment = typeIntoSegment(segment, character, part, bounds);
+		if (segment.length === TYPED_DATE_PARTS[part].length) {
+			segments.push(segment);
+			segment = '';
+		}
+	}
+	return [...segments, segment].filter(Boolean).join(TYPED_DATE_SEPARATOR);
+}
+
+export function formatTypedDate(date: Date | undefined, order: TypedDatePart[]): string {
+	return date ? format(date, getTypedDatePattern(order)) : '';
+}
+
+export function getTypedDatePlaceholder(order: TypedDatePart[]): string {
+	return order.map((part) => TYPED_DATE_PARTS[part].placeholder).join(TYPED_DATE_SEPARATOR);
+}
+
+function getTypedDatePattern(order: TypedDatePart[]): string {
+	return order.map((part) => TYPED_DATE_PARTS[part].pattern).join(TYPED_DATE_SEPARATOR);
+}
+
+function typeIntoSegment(segment: string, character: string, part: TypedDatePart, bounds: CalendarBounds): string {
+	const isDigit = /\d/.test(character);
+	const candidate = isDigit ? segment + character : segment;
+	if (isDigit && canCompleteSegment(candidate, part, bounds)) {
+		return candidate;
+	}
+	const paddedCandidate = candidate.padStart(TYPED_DATE_PARTS[part].length, '0');
+	if (candidate && canCompleteSegment(paddedCandidate, part, bounds)) {
+		return paddedCandidate;
+	}
+	return segment;
+}
+
+function canCompleteSegment(segment: string, part: TypedDatePart, bounds: CalendarBounds): boolean {
+	const { min, max } = getTypedDatePartRange(part, bounds);
+	const scale = 10 ** (TYPED_DATE_PARTS[part].length - segment.length);
+	const lowestValue = Number(segment) * scale;
+	const highestValue = lowestValue + scale - 1;
+	return lowestValue <= max && highestValue >= min;
+}
+
+function getTypedDatePartRange(part: TypedDatePart, bounds: CalendarBounds): { min: number; max: number } {
+	switch (part) {
+		case 'day':
+			return { min: 1, max: 31 };
+		case 'month':
+			return { min: 1, max: 12 };
+		case 'year':
+			return { min: bounds.startMonth.getFullYear(), max: bounds.endMonth.getFullYear() };
+	}
+}
+
+function isTypedDatePart(type: string): type is TypedDatePart {
+	return type in TYPED_DATE_PARTS;
 }
 
 export function getPreviewRange(selection: DateRangeSelection, hoveredDay: Date | undefined): DateRange | undefined {
