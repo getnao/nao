@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest';
 
 import {
 	DATE_RANGE_PRESETS,
+	applyTypedDate,
 	countRangeDays,
 	findMatchingPreset,
 	formatShortRange,
+	getCalendarBounds,
 	getInitialMonth,
 	getPreviewRange,
 	selectDay,
@@ -12,6 +14,7 @@ import {
 
 const today = new Date(2026, 9, 19);
 const day = (month: number, date: number) => new Date(2026, month - 1, date);
+const bounds = getCalendarBounds(today);
 
 describe('selectDay', () => {
 	it('guides the user from start date to end date', () => {
@@ -43,6 +46,46 @@ describe('selectDay', () => {
 	it('keeps the end date when editing the start date of a valid range', () => {
 		const selection = selectDay({ range: { from: day(10, 1), to: day(10, 20) }, activeField: 'start' }, day(10, 4));
 		expect(selection).toEqual({ range: { from: day(10, 4), to: day(10, 20) }, activeField: null });
+	});
+});
+
+describe('applyTypedDate', () => {
+	it.each(['2016-03-15', '2016-3-15', 'Mar 15, 2016', 'march 15, 2016', '  2016-03-15  '])(
+		'sets the start date typed as "%s"',
+		(text) => {
+			const result = applyTypedDate({ range: undefined, activeField: 'start' }, 'start', text, bounds);
+			expect(result).toEqual({
+				date: new Date(2016, 2, 15),
+				selection: { range: { from: new Date(2016, 2, 15), to: undefined }, activeField: 'end' },
+			});
+		},
+	);
+
+	it.each([
+		['not a date', 'Type a date like'],
+		['2016-02-30', 'Type a date like'],
+		['2016-03-15 extra', 'Type a date like'],
+		['1900-01-01', 'Pick a date between 1926 and 2036'],
+		['16-03-15', 'Pick a date between 1926 and 2036'],
+	])('rejects "%s"', (text, error) => {
+		const result = applyTypedDate({ range: undefined, activeField: 'start' }, 'start', text, bounds);
+		expect('error' in result && result.error).toContain(error);
+	});
+
+	it('rejects an end date before the start date instead of restarting the range', () => {
+		const selection = { range: { from: day(10, 10), to: undefined }, activeField: 'end' as const };
+		expect(applyTypedDate(selection, 'end', '2026-10-02', bounds)).toEqual({
+			error: 'The end date must be on or after the start date',
+		});
+	});
+
+	it('completes the range when typing the end date', () => {
+		const selection = { range: { from: day(10, 1), to: day(10, 5) }, activeField: null };
+		const result = applyTypedDate(selection, 'end', '2026-10-20', bounds);
+		expect('selection' in result && result.selection).toEqual({
+			range: { from: day(10, 1), to: day(10, 20) },
+			activeField: null,
+		});
 	});
 });
 

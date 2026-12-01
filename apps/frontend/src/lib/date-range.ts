@@ -1,5 +1,6 @@
 import {
 	addDays,
+	addYears,
 	differenceInCalendarDays,
 	endOfMonth,
 	endOfYear,
@@ -7,6 +8,8 @@ import {
 	isAfter,
 	isBefore,
 	isSameDay,
+	isValid,
+	parse,
 	startOfDay,
 	startOfMonth,
 	startOfQuarter,
@@ -30,6 +33,14 @@ export type DateRangeSelection = {
 	activeField: DateRangeField | null;
 	presetId?: string;
 };
+
+export type CalendarBounds = { startMonth: Date; endMonth: Date };
+
+export type TypedDateResult = { selection: DateRangeSelection; date: Date } | { error: string };
+
+const CALENDAR_YEARS_BACK = 100;
+const CALENDAR_YEARS_AHEAD = 10;
+const TYPED_DATE_FORMATS = ['yyyy-MM-dd', 'MMMM d, yyyy'];
 
 export const DATE_RANGE_PRESETS: DateRangePreset[] = [
 	{ id: 'today', label: 'Today', getRange: (today) => ({ from: today, to: today }) },
@@ -90,6 +101,40 @@ export function selectDay(selection: DateRangeSelection, day: Date): DateRangeSe
 	}
 
 	return { range: { from: day, to: undefined }, activeField: 'end' };
+}
+
+export function applyTypedDate(
+	selection: DateRangeSelection,
+	field: DateRangeField,
+	text: string,
+	bounds: CalendarBounds,
+): TypedDateResult {
+	const date = parseTypedDate(text);
+	if (!date) {
+		return { error: 'Type a date like 2016-01-15 or Jan 15, 2016' };
+	}
+	if (isBefore(date, bounds.startMonth) || isAfter(date, bounds.endMonth)) {
+		return {
+			error: `Pick a date between ${bounds.startMonth.getFullYear()} and ${bounds.endMonth.getFullYear()}`,
+		};
+	}
+	const start = selection.range?.from;
+	if (field === 'end' && start && isBefore(date, start)) {
+		return { error: 'The end date must be on or after the start date' };
+	}
+	return { date, selection: selectDay({ ...selection, activeField: field }, date) };
+}
+
+export function getCalendarBounds(today: Date = startOfDay(new Date())): CalendarBounds {
+	return {
+		startMonth: startOfYear(subYears(today, CALENDAR_YEARS_BACK)),
+		endMonth: endOfYear(addYears(today, CALENDAR_YEARS_AHEAD)),
+	};
+}
+
+function parseTypedDate(text: string): Date | undefined {
+	const trimmedText = text.trim();
+	return TYPED_DATE_FORMATS.map((dateFormat) => parse(trimmedText, dateFormat, new Date())).find(isValid);
 }
 
 export function getPreviewRange(selection: DateRangeSelection, hoveredDay: Date | undefined): DateRange | undefined {
