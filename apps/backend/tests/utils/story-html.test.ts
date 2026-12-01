@@ -72,6 +72,30 @@ describe('generateStoryHtml number locale', () => {
 	});
 });
 
+describe('generateStoryHtml raw number columns', () => {
+	const QUERY_DATA = {
+		q1: { data: [{ annee: 2026, montant: 66666.66 }], columns: ['annee', 'montant'] },
+	};
+	const FORMATTING = '{"annee":{"type":"plain","number_format":"none"}}';
+
+	it.each([
+		{ attributes: '', year: '2 026' },
+		{ attributes: ` formatting='${FORMATTING}'`, year: '2026' },
+	])('shows the year as $year', async ({ attributes, year }) => {
+		const html = await generateStoryHtml(
+			{ title: 'Story', code: `<table query_id="q1"${attributes} />` },
+			QUERY_DATA,
+			undefined,
+			undefined,
+			{ numberLocale: 'fr-FR' },
+		);
+		const text = html.replace(/\s/g, ' ');
+
+		expect(text).toContain(`>${year}<`);
+		expect(text).toContain('>66 666,66<');
+	});
+});
+
 describe('generateStoryHtml table and map tooltip number locale', () => {
 	const TABLE = '<table query_id="q1" />';
 	const BUBBLE_MAP =

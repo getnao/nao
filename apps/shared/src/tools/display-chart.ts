@@ -59,8 +59,16 @@ export const SeriesConfigSchema = z.object({
 	).optional(),
 });
 
+const NumberFormatSchema = z
+	.literal('none')
+	.describe(
+		'Set to "none" to show this column\'s numbers unformatted (e.g. years, identifiers, codes). Omit to format them with the project\'s number locale.',
+	)
+	.optional();
+
 export const ColorScaleRuleSchema = z.object({
 	type: z.literal('color-scale'),
+	number_format: NumberFormatSchema,
 	color: z
 		.string()
 		.describe(
@@ -83,6 +91,7 @@ export const ColorScaleRuleSchema = z.object({
 
 export const ThresholdRuleSchema = z.object({
 	type: z.literal('threshold'),
+	number_format: NumberFormatSchema,
 	operator: z.enum(['>=', '>', '<=', '<', '=']).describe('Comparison applied to each cell value.'),
 	value: z.number().describe('Value to compare each cell against.'),
 	color: z.string().describe('CSS background color applied when the comparison passes.'),
@@ -90,12 +99,14 @@ export const ThresholdRuleSchema = z.object({
 
 export const BooleanRuleSchema = z.object({
 	type: z.literal('boolean'),
+	number_format: NumberFormatSchema,
 	trueColor: z.string().describe('Background color for true cells (omit for none).').optional(),
 	falseColor: z.string().describe('Background color for false cells (omit for none).').optional(),
 });
 
 export const StringRuleSchema = z.object({
 	type: z.literal('string'),
+	number_format: NumberFormatSchema,
 	operator: z
 		.enum(['equals', 'in', 'like'])
 		.describe('"equals": exact match; "in": value is one of a list; "like": case-insensitive substring.'),
@@ -105,11 +116,17 @@ export const StringRuleSchema = z.object({
 	color: z.string().describe('CSS background color applied when the cell matches.'),
 });
 
+export const PlainRuleSchema = z.object({
+	type: z.literal('plain').describe("No colouring: use it to set a column's number_format alone."),
+	number_format: NumberFormatSchema,
+});
+
 export const ConditionalFormatRuleSchema = z.discriminatedUnion('type', [
 	ColorScaleRuleSchema,
 	ThresholdRuleSchema,
 	BooleanRuleSchema,
 	StringRuleSchema,
+	PlainRuleSchema,
 ]);
 
 export const ColumnConditionalFormatsSchema = z
@@ -314,6 +331,7 @@ export type ColorScaleRule = z.infer<typeof ColorScaleRuleSchema>;
 export type ThresholdRule = z.infer<typeof ThresholdRuleSchema>;
 export type BooleanRule = z.infer<typeof BooleanRuleSchema>;
 export type StringRule = z.infer<typeof StringRuleSchema>;
+export type PlainRule = z.infer<typeof PlainRuleSchema>;
 export type ConditionalFormatRule = z.infer<typeof ConditionalFormatRuleSchema>;
 export type ColumnConditionalFormats = z.infer<typeof ColumnConditionalFormatsSchema>;
 export type Output = z.infer<typeof OutputSchema>;

@@ -39,6 +39,7 @@ import {
 } from '@nao/shared';
 import { applyBreakdown } from '@nao/shared/chart-series';
 import type { ChartType } from '@nao/shared/chart-types';
+import { rawNumberColumns } from '@nao/shared/conditional-formatting';
 import {
 	type DateFormatSettings,
 	DEFAULT_DATE_FORMAT_SETTINGS,
@@ -879,6 +880,7 @@ function TableBlock({ table, queryData }: { table: ParsedTableBlock; queryData: 
 	const truncated = allRows.length > MAX_TABLE_ROWS;
 	const rows = truncated ? allRows.slice(0, MAX_TABLE_ROWS) : allRows;
 	const numericCols = new Set(columns.filter((c) => isNumericColumn(allRows, c)));
+	const rawColumns = rawNumberColumns(table.conditionalFormats);
 
 	const thStyle = (col: string): React.CSSProperties => ({
 		padding: '8px 12px',
@@ -929,7 +931,7 @@ function TableBlock({ table, queryData }: { table: ParsedTableBlock; queryData: 
 							<tr key={i} style={{ borderBottom: `1px solid ${palette.tableDivider}` }}>
 								{columns.map((col) => (
 									<td key={col} style={tdStyle(col)}>
-										<CellValue value={row[col]} />
+										<CellValue value={row[col]} rawNumber={rawColumns.has(col)} />
 									</td>
 								))}
 							</tr>
@@ -1637,14 +1639,14 @@ const LEGEND_BOX_STYLE: React.CSSProperties = {
 	fontVariantNumeric: 'tabular-nums',
 };
 
-function CellValue({ value }: { value: unknown }) {
+function CellValue({ value, rawNumber = false }: { value: unknown; rawNumber?: boolean }) {
 	const dateFormat = useContext(DateFormatContext);
 	const numberLocale = useContext(NumberLocaleContext);
 	const palette = useContext(PaletteContext);
 	if (value === null || value === undefined) {
 		return <span style={{ fontStyle: 'italic', color: palette.faint }}>NULL</span>;
 	}
-	return <>{formatCellValue(value, dateFormat, numberLocale)}</>;
+	return <>{formatCellValue(value, dateFormat, rawNumber ? undefined : numberLocale)}</>;
 }
 
 function Placeholder({ label, message }: { label: string; message: string }) {

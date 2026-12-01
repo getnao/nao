@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 
 import type { KpiComparison } from '@nao/shared';
+import { rawNumberColumns } from '@nao/shared/conditional-formatting';
 import type { DateFormatSettings } from '@nao/shared/date';
 import {
 	type ParsedChartBlock,
@@ -70,11 +71,16 @@ function tableToMarkdown(table: ParsedTableBlock, { queryData, dateFormat, numbe
 		return joinBlocks(formatSectionTitle(table.title), '_Table data unavailable._');
 	}
 	const rows = query.data as Record<string, unknown>[];
+	const rawColumns = rawNumberColumns(table.conditionalFormats);
 	const lines = [
 		markdownTableRow(query.columns.map(formatColumnLabel)),
 		markdownTableRow(query.columns.map(() => '---')),
 		...rows.map((row) =>
-			markdownTableRow(query.columns.map((column) => formatCellValue(row[column], dateFormat, numberLocale))),
+			markdownTableRow(
+				query.columns.map((column) =>
+					formatCellValue(row[column], dateFormat, rawColumns.has(column) ? undefined : numberLocale),
+				),
+			),
 		),
 	];
 	return joinBlocks(formatSectionTitle(table.title), lines.join('\n'));

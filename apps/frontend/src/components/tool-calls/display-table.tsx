@@ -1,4 +1,4 @@
-import { createCellBackgroundResolver } from '@nao/shared/conditional-formatting';
+import { createCellBackgroundResolver, rawNumberColumns } from '@nao/shared/conditional-formatting';
 import { TableDisplay as SharedTableDisplay } from '@nao/shared/table-display';
 import { memo, useMemo } from 'react';
 import type { TableDisplayProps as SharedTableDisplayProps, TablePaginationProps } from '@nao/shared/table-display';
@@ -24,6 +24,7 @@ export const TableDisplay = memo(function TableDisplay({
 }: TableDisplayProps) {
 	const dateFormat = useDateFormat();
 	const numberLocale = useNumberLocale();
+	const rawColumns = useMemo(() => rawNumberColumns(conditionalFormats), [conditionalFormats]);
 	const resolveCellBackground = useMemo(() => {
 		const conditionalBackground = createCellBackgroundResolver(props.data, conditionalFormats);
 		return combineCellBackgrounds(cellBackground, conditionalBackground);
@@ -33,6 +34,7 @@ export const TableDisplay = memo(function TableDisplay({
 			{...props}
 			dateFormat={dateFormat}
 			numberLocale={numberLocale}
+			rawNumberColumns={rawColumns}
 			cellBackground={resolveCellBackground}
 			renderPagination={renderPagination}
 			cn={cn}

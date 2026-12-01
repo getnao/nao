@@ -7,6 +7,7 @@ import {
 	computeColumnRange,
 	DEFAULT_SCALE_MAX_COLOR,
 	DEFAULT_SCALE_MIN_COLOR,
+	rawNumberColumns,
 	resolveCellBackground,
 	sanitizeConditionalFormats,
 	type StringRule,
@@ -356,3 +357,37 @@ function rgbaFrom(color: string): string {
 		.map((part) => Number.parseFloat(part.trim()));
 	return `rgba(${r}, ${g}, ${b}, ${a})`;
 }
+
+describe('column number format', () => {
+	it('keeps plain rules and number formats, and drops an unknown number format', () => {
+		const input = {
+			year: { type: 'plain', number_format: 'none' },
+			plainOnly: { type: 'plain' },
+			scaled: { type: 'color-scale', number_format: 'none' },
+			unknown: { type: 'plain', number_format: 'compact' },
+			unknownOnRule: { type: 'threshold', operator: '>=', value: 1, color: 'red', number_format: 'x' },
+		};
+
+		expect(sanitizeConditionalFormats(input)).toEqual({
+			year: { type: 'plain', number_format: 'none' },
+			plainOnly: { type: 'plain' },
+			scaled: { type: 'color-scale', number_format: 'none' },
+		});
+	});
+
+	it('lists only the columns set to none, whatever their colour rule', () => {
+		const formats = {
+			year: { type: 'plain', number_format: 'none' },
+			scaled: { type: 'color-scale', number_format: 'none' },
+			amount: { type: 'color-scale' },
+			label: { type: 'plain' },
+		} as const;
+
+		expect([...rawNumberColumns(formats)].sort()).toEqual(['scaled', 'year']);
+		expect(rawNumberColumns(undefined).size).toBe(0);
+	});
+
+	it('colours nothing for a plain rule', () => {
+		expect(resolveCellBackground({ type: 'plain', number_format: 'none' }, 5, null)).toBeUndefined();
+	});
+});

@@ -44,6 +44,21 @@ describe('generateStoryMarkdown', () => {
 	});
 
 	it.each([
+		{ attributes: '', row: '| 2 026 | 66 666,66 |' },
+		{ attributes: ` formatting='{"annee":{"type":"plain","number_format":"none"}}'`, row: '| 2026 | 66 666,66 |' },
+	])('localizes table numbers except the columns set to none: $row', async ({ attributes, row }) => {
+		const markdown = await generateStoryMarkdown(
+			{ title: '', code: `<table query_id="q3"${attributes} />` },
+			{ q3: { columns: ['annee', 'montant'], data: [{ annee: 2026, montant: 66666.66 }] } },
+			undefined,
+			undefined,
+			'fr-FR',
+		);
+
+		expect(markdown.replace(/\s/g, ' ')).toContain(row);
+	});
+
+	it.each([
 		{ block: '<table query_id="missing" title="Details" />', expected: '**Details**\n\n_Table data unavailable._' },
 		{ block: CHART.replace('q1', 'missing'), expected: '**Revenue [EUR]**\n\n_Chart unavailable._' },
 	])('marks $expected when its data is missing', async ({ block, expected }) => {

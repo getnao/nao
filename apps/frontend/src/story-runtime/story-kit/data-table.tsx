@@ -1,4 +1,8 @@
-import { createCellBackgroundResolver, sanitizeConditionalFormats } from '@nao/shared/conditional-formatting';
+import {
+	createCellBackgroundResolver,
+	rawNumberColumns,
+	sanitizeConditionalFormats,
+} from '@nao/shared/conditional-formatting';
 import { TableDisplay } from '@nao/shared/table-display';
 import {
 	ChevronLeftIcon,
@@ -256,6 +260,7 @@ function TableView({ rows, columns, formats, maxHeight, fitBlock = false }: Tabl
 		[columns, rows],
 	);
 	const cellBackground = useMemo(() => createCellBackgroundResolver(tableRows, formats), [formats, tableRows]);
+	const rawColumns = useMemo(() => rawNumberColumns(formats), [formats]);
 	return (
 		<div className='nao-table' style={style} ref={tableRef}>
 			<TableDisplay
@@ -267,6 +272,7 @@ function TableView({ rows, columns, formats, maxHeight, fitBlock = false }: Tabl
 				compactFooter
 				humanizeColumnLabels
 				numberLocale={getStoryNumberLocale()}
+				rawNumberColumns={rawColumns}
 				renderPagination={(pagination) => <TableFooter {...pagination} />}
 			/>
 		</div>

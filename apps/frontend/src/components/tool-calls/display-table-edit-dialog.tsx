@@ -7,6 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import type {
 	ColumnConditionalFormats,
+	ColumnNumberFormat,
 	ConditionalFormatRule,
 	StringOperator,
 	StringRule,
@@ -15,6 +16,9 @@ import type {
 import type { FormattableColumnType } from '@nao/shared/story-table-utils';
 
 type RuleKind = 'none' | 'color-scale' | 'threshold' | 'boolean' | 'string';
+
+/** `default` follows the number locale chosen in Appearance; `none` shows the raw number. */
+type NumberFormatChoice = 'default' | 'none';
 
 const RULE_KIND_LABELS: Record<Exclude<RuleKind, 'none'>, string> = {
 	'color-scale': 'Color scale',
@@ -60,7 +64,7 @@ interface TableFormatEditDialogProps extends Omit<TableFormatEditFormProps, 'onC
 export function TableFormatEditDialog({
 	open,
 	onOpenChange,
-	description = 'Apply conditional formatting to table columns.',
+	description = 'Apply conditional formatting and number formats to table columns.',
 	...form
 }: TableFormatEditDialogProps) {
 	return (
@@ -179,12 +183,21 @@ interface ColumnRuleRowProps {
 	onChange: (rule: ConditionalFormatRule | undefined) => void;
 }
 
-function ColumnRuleRow({ column, columnType, rule, onChange }: ColumnRuleRowProps) {
-	const kind: RuleKind = rule?.type ?? 'none';
+function ColumnRuleRow({ column, columnType, rule, onChange: onRuleChange }: ColumnRuleRowProps) {
+	const kind: RuleKind = rule && rule.type !== 'plain' ? rule.type : 'none';
 	const availableKinds = RULE_KINDS_BY_TYPE[columnType];
+	const numberFormat: NumberFormatChoice = rule?.number_format ?? 'default';
+
+	const onChange = (next: ConditionalFormatRule | undefined) => {
+		onRuleChange(withNumberFormat(next, rule?.number_format));
+	};
 
 	const handleKindChange = (value: RuleKind) => {
 		onChange(defaultRuleForKind(value));
+	};
+
+	const handleNumberFormatChange = (value: NumberFormatChoice) => {
+		onRuleChange(withNumberFormat(rule, value === 'none' ? 'none' : undefined, true));
 	};
 
 	return (
@@ -205,6 +218,27 @@ function ColumnRuleRow({ column, columnType, rule, onChange }: ColumnRuleRowProp
 					</SelectContent>
 				</Select>
 			</div>
+
+			{columnType === 'numeric' && (
+				<div className='grid grid-cols-[1fr_auto] items-center gap-2'>
+					<span className='text-xs text-muted-foreground'>Number format</span>
+					<Select
+						value={numberFormat}
+						onValueChange={(value) => handleNumberFormatChange(value as NumberFormatChoice)}
+					>
+						<SelectTrigger
+							aria-label={`Number format for ${column}`}
+							className='w-36 bg-panel [&_svg]:text-foreground! [&_svg]:opacity-100!'
+						>
+							<SelectValue />
+						</SelectTrigger>
+						<SelectContent className='bg-panel [&_svg]:text-foreground! [&_svg]:opacity-100!'>
+							<SelectItem value='default'>Default</SelectItem>
+							<SelectItem value='none'>None</SelectItem>
+						</SelectContent>
+					</Select>
+				</div>
+			)}
 
 			{rule?.type === 'color-scale' && (
 				<div className='flex items-center gap-2 pl-0.5'>
@@ -303,6 +337,21 @@ function ColumnRuleRow({ column, columnType, rule, onChange }: ColumnRuleRowProp
 			)}
 		</div>
 	);
+}
+
+/**
+ * Carries a column's number format across rule changes. A column left with neither a colour rule
+ * nor a number format has no entry; one with only a number format keeps a colourless `plain` rule.
+ */
+function withNumberFormat(
+	rule: ConditionalFormatRule | undefined,
+	numberFormat: ColumnNumberFormat | undefined,
+	replace = false,
+): ConditionalFormatRule | undefined {
+	const { number_format: _previous, ...rest } = (rule ?? { type: 'plain' }) as ConditionalFormatRule;
+	const keep = replace ? numberFormat : (numberFormat ?? rule?.number_format);
+	const next = (keep ? { ...rest, number_format: keep } : rest) as ConditionalFormatRule;
+	return next.type === 'plain' && !next.number_format ? undefined : next;
 }
 
 function defaultRuleForKind(kind: RuleKind): ConditionalFormatRule | undefined {
