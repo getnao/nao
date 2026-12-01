@@ -27,6 +27,7 @@ import { useSidePanel } from '@/hooks/use-side-panel';
 import { trpc } from '@/main';
 import { useSession } from '@/lib/auth-client';
 import { findStories } from '@/lib/story.utils';
+import { revealToolCall } from '@/lib/tool-call-reveal';
 
 type ChatsReplayPanelProps = {
 	chatId: string;
@@ -74,12 +75,14 @@ export function ChatsReplayPanel({ chatId, origin, highlightOnLoad, targetId }: 
 			return;
 		}
 		if (targetId) {
+			didAutoHighlight.current = true;
 			const target = container.querySelector<HTMLElement>(`[data-replay-target-id="${targetId}"]`);
 			if (target) {
-				didAutoHighlight.current = true;
 				highlightTarget(target);
-				return;
+			} else {
+				revealToolCall(targetId);
 			}
+			return;
 		}
 		if (!highlightOnLoad) {
 			return;
