@@ -94,7 +94,7 @@ import {
 	transferAllStoriesOfUser,
 	transferStory,
 } from '../services/story-transfer.service';
-import { getStoryOriginalChat, listStoryVersionChanges } from '../services/story-version-history';
+import { getStoryOrigin, listStoryVersionChanges } from '../services/story-version-history';
 import { logAnalyticsEvent } from '../utils/analytics-event';
 import {
 	mapBoundaryKey,
@@ -364,10 +364,19 @@ export const storyRoutes = {
 			await storyQueries.getStoryProjectId(story.id),
 			ctx.user.id,
 		);
-		const originalChat = await getStoryOriginalChat(story, ctx.user.id);
-		const originalChatId = originalChat?.status === 'available' ? originalChat.chatId : null;
+		const origin = await getStoryOrigin(story, ctx.user.id);
+		const originalChatId = origin?.via === 'chat' ? origin.chatId : null;
 		const chats = await storyReferenceQueries.listMentioningChats(ctx.user.id, projectId, story.id, originalChatId);
-		return { storySlug: story.slug, originalChat, chats };
+		return { storySlug: story.slug, chats };
+	}),
+
+	getOrigin: protectedProcedure.input(z.object({ storyId: z.string() })).query(async ({ input, ctx }) => {
+		const story = await storyQueries.getStoryById(input.storyId);
+		if (!story) {
+			throw new TRPCError({ code: 'NOT_FOUND', message: 'Story not found.' });
+		}
+		await assertCanOpenStory(story.id, await storyQueries.getStoryProjectId(story.id), ctx.user.id);
+		return getStoryOrigin(story, ctx.user.id);
 	}),
 
 	getIdByChatAndSlug: protectedProcedure

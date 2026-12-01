@@ -536,10 +536,13 @@ export interface StoryVersionChange {
 	chat: { id: string; title: string } | null;
 }
 
-export type StoryOriginalChat =
-	| { status: 'available'; chatId: string; title: string; updatedAt: Date }
-	| { status: 'deleted' }
-	| { status: 'not_owned'; ownerName: string };
+/** How a story was first made, told to the viewer without exposing someone else's chat. */
+export type StoryOrigin =
+	| { via: 'chat'; chatId: string; title: string; updatedAt: Date }
+	| { via: 'deleted_chat' }
+	| { via: 'member_chat'; ownerName: string }
+	| { via: 'mcp' }
+	| { via: 'copy' };
 
 export const STORY_FORMATS = ['classic', 'custom'] as const;
 export type StoryFormat = (typeof STORY_FORMATS)[number];
