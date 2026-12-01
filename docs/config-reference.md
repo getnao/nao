@@ -302,15 +302,15 @@ Patterns in `include` / `exclude` use glob syntax against `schema.table` (e.g. `
 
 Nested under `ssh_tunnel` in PostgreSQL, MySQL, Microsoft SQL Server, and Amazon Redshift database entries.
 
-| Property                     | Type    | Required | Default | Description                                                   |
-| ---------------------------- | ------- | -------- | ------- | ------------------------------------------------------------- |
-| `ssh_host`                   | string  | **Yes**  | —       | SSH bastion host                                              |
-| `ssh_port`                   | integer | No       | `22`    | SSH bastion port                                              |
-| `ssh_username`               | string  | **Yes**  | —       | SSH username                                                  |
-| `ssh_private_key_path`       | string  | No       | `null`  | Path to an SSH private key                                    |
-| `ssh_private_key`            | string  | No       | `null`  | SSH private key contents                                      |
-| `ssh_private_key_passphrase` | string  | No       | `null`  | SSH private key passphrase                                    |
-| `ssh_host_key`               | string  | No       | `null`  | Expected SSH bastion host key as one OpenSSH known_hosts line |
+| Property                     | Type    | Required | Default | Description                                                                                                                                                               |
+| ---------------------------- | ------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ssh_host`                   | string  | **Yes**  | —       | SSH bastion host                                                                                                                                                          |
+| `ssh_port`                   | integer | No       | `22`    | SSH bastion port                                                                                                                                                          |
+| `ssh_username`               | string  | **Yes**  | —       | SSH username                                                                                                                                                              |
+| `ssh_private_key_path`       | string  | No       | `null`  | Path to an SSH private key                                                                                                                                                |
+| `ssh_private_key`            | string  | No       | `null`  | SSH private key contents                                                                                                                                                  |
+| `ssh_private_key_passphrase` | string  | No       | `null`  | SSH private key passphrase                                                                                                                                                |
+| `ssh_host_key`               | string  | No       | `null`  | Expected SSH bastion host key as one OpenSSH known_hosts line. Required with ssh_private_key; without it, a tunnel using ssh_private_key_path does not verify the bastion |
 
 ## LLM
 

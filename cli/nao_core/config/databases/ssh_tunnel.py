@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from contextlib import suppress
 from io import StringIO
 from pathlib import Path
@@ -13,6 +14,8 @@ if TYPE_CHECKING:
     from ibis import BaseBackend
     from paramiko import PKey
     from sshtunnel import SSHTunnelForwarder
+
+logger = logging.getLogger(__name__)
 
 
 class SSHTunnelConfig(BaseModel):
@@ -35,7 +38,10 @@ class SSHTunnelConfig(BaseModel):
     )
     ssh_host_key: str | None = Field(
         default=None,
-        description="Expected SSH bastion host key as one OpenSSH known_hosts line",
+        description=(
+            "Expected SSH bastion host key as one OpenSSH known_hosts line. "
+            "Required with ssh_private_key; without it, a tunnel using ssh_private_key_path does not verify the bastion"
+        ),
     )
 
     @model_validator(mode="after")
@@ -77,8 +83,7 @@ def _create_ssh_tunnel(
     remote_port: int,
     dependency_extra: str,
 ) -> SSHTunnelForwarder:
-    if not config.ssh_host_key:
-        raise ValueError("An SSH bastion host key is required")
+    _check_host_key_policy(config)
 
     require_dependency(
         "sshtunnel",
@@ -87,7 +92,7 @@ def _create_ssh_tunnel(
     )
     from sshtunnel import SSHTunnelForwarder
 
-    host_key = _parse_ssh_host_key(config.ssh_host_key, dependency_extra)
+    host_key = _parse_ssh_host_key(config.ssh_host_key, dependency_extra) if config.ssh_host_key else None
 
     return SSHTunnelForwarder(
         (config.ssh_host, config.ssh_port),
@@ -97,6 +102,21 @@ def _create_ssh_tunnel(
         ssh_host_key=host_key,
         remote_bind_address=(remote_host, remote_port),
         local_bind_address=("127.0.0.1", 0),
+    )
+
+
+def _check_host_key_policy(config: SSHTunnelConfig) -> None:
+    """Configs written before host key verification only used key files, so they keep connecting unverified."""
+    if config.ssh_host_key:
+        return
+    if config.ssh_private_key:
+        raise ValueError("ssh_tunnel.ssh_host_key is required with a pasted private key")
+    logger.warning(
+        "ssh_tunnel.ssh_host_key is not set, so the SSH bastion %s is not verified. "
+        "Add the matching line from `ssh-keyscan -p %s %s` to your config.",
+        config.ssh_host,
+        config.ssh_port,
+        config.ssh_host,
     )
 
 

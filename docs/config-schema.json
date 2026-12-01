@@ -3219,7 +3219,7 @@
 						}
 					],
 					"default": null,
-					"description": "Expected SSH bastion host key as one OpenSSH known_hosts line",
+					"description": "Expected SSH bastion host key as one OpenSSH known_hosts line. Required with ssh_private_key; without it, a tunnel using ssh_private_key_path does not verify the bastion",
 					"title": "Ssh Host Key"
 				}
 			},

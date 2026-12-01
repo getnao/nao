@@ -167,14 +167,34 @@ def test_creates_forwarder_with_bastion_and_warehouse_addresses():
     )
 
 
-def test_rejects_tunnel_without_bastion_host_key():
+def test_rejects_pasted_private_key_without_bastion_host_key():
+    config = _tunnel_config(ssh_private_key_path=None, ssh_private_key="private-key-contents")
+
     with (
         patch.object(ssh_tunnel, "require_dependency") as require_dependency,
-        pytest.raises(ValueError, match="SSH bastion host key is required"),
+        pytest.raises(ValueError, match="ssh_host_key is required with a pasted private key"),
+    ):
+        ssh_tunnel._create_ssh_tunnel(config, "redshift.internal", 5439, "redshift")
+
+    require_dependency.assert_not_called()
+
+
+def test_keeps_key_file_tunnel_without_bastion_host_key_unverified(caplog: pytest.LogCaptureFixture):
+    forwarder_class = MagicMock()
+    sshtunnel_module = ModuleType("sshtunnel")
+    setattr(sshtunnel_module, "SSHTunnelForwarder", forwarder_class)
+
+    with (
+        patch.object(ssh_tunnel, "require_dependency"),
+        patch.object(ssh_tunnel, "_parse_ssh_host_key") as parse_host_key,
+        patch.dict("sys.modules", {"sshtunnel": sshtunnel_module}),
+        caplog.at_level("WARNING", logger=ssh_tunnel.__name__),
     ):
         ssh_tunnel._create_ssh_tunnel(_tunnel_config(), "redshift.internal", 5439, "redshift")
 
-    require_dependency.assert_not_called()
+    parse_host_key.assert_not_called()
+    assert forwarder_class.call_args.kwargs["ssh_host_key"] is None
+    assert "SSH bastion bastion.example.com is not verified" in caplog.text
 
 
 def test_parses_private_key_contents_from_memory():
