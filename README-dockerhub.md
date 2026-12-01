@@ -36,22 +36,23 @@ docker run -d \
 
 ## Environment Variables
 
-| Variable                   | Required | Description                                                                   |
-| -------------------------- | -------- | ----------------------------------------------------------------------------- |
-| `NAO_DEFAULT_PROJECT_PATH` | Yes      | Path to your nao project (`/app/example` unless `NAO_PROJECT_PATHS` is set)   |
-| `NAO_PROJECT_PATHS`        | No       | Comma-separated project paths to load with a project selector (Enterprise)    |
-| `OPENAI_API_KEY`           | No\*     | OpenAI API key                                                                |
-| `ANTHROPIC_API_KEY`        | No\*     | Anthropic API key                                                             |
-| `BETTER_AUTH_SECRET`       | No       | Secret key for authentication                                                 |
-| `DB_URI`                   | No       | PostgreSQL connection string (uses SQLite if not set)                         |
-| `SERVER_PORT`              | No       | Port to listen to                                                             |
-| `NAO_CONTEXT_SOURCE`       | No       | `local` (default), `git`, or `api`                                            |
-| `NAO_CONTEXT_GIT_URL`      | git only | HTTPS or SSH URL of the repo to clone                                         |
-| `NAO_CONTEXT_GIT_BRANCH`   | No       | Branch to clone (default: `main`)                                             |
-| `NAO_CONTEXT_GIT_TOKEN`    | No       | Access token for private HTTPS repos                                          |
-| `NAO_CONTEXT_GIT_PLATFORM` | No       | Platform override for self-hosted GitHub, GitLab, or Bitbucket hosts          |
-| `NAO_CONTEXT_GIT_SSH_KEY`  | No       | Raw SSH private key contents (deploy key), for `git@…`/`ssh://…` URLs         |
-| `NAO_CONTEXT_GIT_SUBPATH`  | No       | Subfolder of the repo to use as the project (sparse checkout, e.g. monorepos) |
+| Variable                    | Required | Description                                                                   |
+| --------------------------- | -------- | ----------------------------------------------------------------------------- |
+| `NAO_DEFAULT_PROJECT_PATH`  | Yes      | Path to your nao project (`/app/example` unless `NAO_PROJECT_PATHS` is set)   |
+| `NAO_PROJECT_PATHS`         | No       | Comma-separated project paths to load with a project selector (Enterprise)    |
+| `NAO_DEFAULT_NUMBER_LOCALE` | No       | Number format for charts and exports, e.g. `fr-FR` (default: `en-US`)         |
+| `OPENAI_API_KEY`            | No\*     | OpenAI API key                                                                |
+| `ANTHROPIC_API_KEY`         | No\*     | Anthropic API key                                                             |
+| `BETTER_AUTH_SECRET`        | No       | Secret key for authentication                                                 |
+| `DB_URI`                    | No       | PostgreSQL connection string (uses SQLite if not set)                         |
+| `SERVER_PORT`               | No       | Port to listen to                                                             |
+| `NAO_CONTEXT_SOURCE`        | No       | `local` (default), `git`, or `api`                                            |
+| `NAO_CONTEXT_GIT_URL`       | git only | HTTPS or SSH URL of the repo to clone                                         |
+| `NAO_CONTEXT_GIT_BRANCH`    | No       | Branch to clone (default: `main`)                                             |
+| `NAO_CONTEXT_GIT_TOKEN`     | No       | Access token for private HTTPS repos                                          |
+| `NAO_CONTEXT_GIT_PLATFORM`  | No       | Platform override for self-hosted GitHub, GitLab, or Bitbucket hosts          |
+| `NAO_CONTEXT_GIT_SSH_KEY`   | No       | Raw SSH private key contents (deploy key), for `git@…`/`ssh://…` URLs         |
+| `NAO_CONTEXT_GIT_SUBPATH`   | No       | Subfolder of the repo to use as the project (sparse checkout, e.g. monorepos) |
 
 \* At least one LLM API key is required to make AI queries.
 
