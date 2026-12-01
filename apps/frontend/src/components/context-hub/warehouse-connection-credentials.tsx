@@ -11,6 +11,7 @@ import { Callout } from '@/components/ui/callout';
 import { DatabaseIcon } from '@/components/ui/database-icon';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
+import { useActiveProjectId } from '@/lib/active-project';
 import { invalidateExplorerQueries } from '@/lib/context-explorer-queries';
 import { trpc } from '@/main';
 
@@ -26,7 +27,15 @@ export function WarehouseConnectionCredentials({
 	summary: WarehouseConfigSummary;
 	onDirtyChange: (isDirty: boolean) => void;
 }) {
-	return <WarehouseConnectionCredentialsForm key={summary.name} summary={summary} onDirtyChange={onDirtyChange} />;
+	const projectId = useActiveProjectId();
+
+	return (
+		<WarehouseConnectionCredentialsForm
+			key={`${projectId}:${summary.name}:${summary.configHash}`}
+			summary={summary}
+			onDirtyChange={onDirtyChange}
+		/>
+	);
 }
 
 function WarehouseConnectionCredentialsForm({

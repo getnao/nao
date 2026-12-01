@@ -375,6 +375,13 @@ export const WAREHOUSE_PROVIDER_CATALOG = {
 
 export type WarehouseProvider = keyof typeof WAREHOUSE_PROVIDER_CATALOG;
 
+export const WAREHOUSE_SSH_TUNNEL_PROVIDERS: ReadonlySet<WarehouseProvider> = new Set([
+	'mssql',
+	'mysql',
+	'postgres',
+	'redshift',
+]);
+
 export const WAREHOUSE_PROVIDERS = Object.keys(WAREHOUSE_PROVIDER_CATALOG) as [
 	WarehouseProvider,
 	...WarehouseProvider[],

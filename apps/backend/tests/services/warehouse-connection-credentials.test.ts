@@ -51,9 +51,23 @@ beforeEach(() => {
 
 describe('saveWarehouseConnectionCredentials', () => {
 	it('validates and stores the complete connection before atomically rewriting YAML', async () => {
-		const projectFolder = createProject();
+		const projectFolder = createProjectWithDatabase([
+			'  - name: analytics',
+			'    type: postgres',
+			'    host: private-db.internal',
+			'    port: 5432',
+			'    user: analytics',
+			'    password: old-secret',
+			'    ssh_tunnel:',
+			'      ssh_host: bastion.example.com',
+			'      ssh_port: 22',
+			'      ssh_username: nao',
+			`      ssh_private_key: "\${{ env('SSH_PRIVATE_KEY') }}"`,
+			'    templates: [columns, preview]',
+		]);
 		const configPath = path.join(projectFolder, 'nao_config.yaml');
 		const originalYaml = fs.readFileSync(configPath, 'utf8');
+		mocks.getProjectEnvVars.mockResolvedValue({ SSH_PRIVATE_KEY: 'null' });
 		mocks.mergeWarehouseEnvVars.mockImplementationOnce(async () => {
 			expect(fs.readFileSync(configPath, 'utf8')).toBe(originalYaml);
 		});
@@ -70,9 +84,15 @@ describe('saveWarehouseConnectionCredentials', () => {
 		expect(mocks.validateWarehouseCredentials).toHaveBeenCalledWith('user-1', {
 			provider: 'postgres',
 			credentials: {
-				host: 'db.example.com',
+				host: 'private-db.internal',
 				password: 'new-secret',
 				port: 5433,
+				ssh_tunnel: {
+					ssh_host: 'bastion.example.com',
+					ssh_port: 22,
+					ssh_private_key: 'null',
+					ssh_username: 'nao',
+				},
 				user: 'analytics',
 			},
 		});
@@ -88,6 +108,7 @@ describe('saveWarehouseConnectionCredentials', () => {
 		expect(updatedYaml).toContain('# retained project comment');
 		expect(updatedYaml).toContain(`env('${passwordEnvVar}')`);
 		expect(updatedYaml).toContain(`env('${portEnvVar}')`);
+		expect(updatedYaml).toContain(`ssh_private_key: "\${{ env('SSH_PRIVATE_KEY') }}"`);
 		expect(updatedYaml).not.toContain('new-secret');
 	});
 

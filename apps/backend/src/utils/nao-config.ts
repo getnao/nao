@@ -14,6 +14,7 @@ import {
 	getWarehouseIdentifierField,
 	isWarehouseProvider,
 	WAREHOUSE_PROVIDER_CATALOG,
+	WAREHOUSE_SSH_TUNNEL_PROVIDERS,
 	type WarehouseCredentialFieldDefinition,
 } from '@nao/shared/warehouse-credentials';
 import yaml from 'js-yaml';
@@ -706,22 +707,27 @@ export function extractWarehouseConnectionFromYaml(
 		throw new Error(`Warehouse connection "${connectionName}" has no provider.`);
 	}
 	const definitions = isWarehouseProvider(provider) ? WAREHOUSE_PROVIDER_CATALOG[provider].fields : [];
+	const credentials = Object.fromEntries(
+		definitions.flatMap((definition) => {
+			if (!Object.hasOwn(database, definition.yamlKey)) {
+				return [];
+			}
+			return [
+				[definition.yamlKey, resolveWarehouseConfigValue(database[definition.yamlKey], envVars, definition)],
+			];
+		}),
+	);
+	if (
+		isWarehouseProvider(provider) &&
+		WAREHOUSE_SSH_TUNNEL_PROVIDERS.has(provider) &&
+		Object.hasOwn(database, 'ssh_tunnel')
+	) {
+		credentials.ssh_tunnel = resolveWarehouseConfigValue(database.ssh_tunnel, envVars);
+	}
 
 	return {
 		provider,
-		credentials: Object.fromEntries(
-			definitions.flatMap((definition) => {
-				if (!Object.hasOwn(database, definition.yamlKey)) {
-					return [];
-				}
-				return [
-					[
-						definition.yamlKey,
-						resolveWarehouseConfigValue(database[definition.yamlKey], envVars, definition),
-					],
-				];
-			}),
-		),
+		credentials,
 	};
 }
 
@@ -899,9 +905,11 @@ function resolveWarehouseConfigValue(
 		if (exactReference) {
 			const envValue = envVars[exactReference[1]] || getDeploymentEnvVar(exactReference[1]) || '';
 			const shouldCoerce =
-				definition === undefined ||
-				(!isNested &&
-					(definition.input === 'boolean' || definition.input === 'json' || definition.input === 'number'));
+				!isNested &&
+				(definition === undefined ||
+					definition.input === 'boolean' ||
+					definition.input === 'json' ||
+					definition.input === 'number');
 			return decodeWarehouseEnvValue(envValue, shouldCoerce);
 		}
 		return value.replace(NAO_CONFIG_ENV_PATTERN, (_reference, name: string) => {

@@ -7,7 +7,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 import type { generateOnboardingRules as generateOnboardingRulesTool } from '@nao/shared/tools';
 import type { LlmSelectedModel } from '@nao/shared/types';
-import { getWarehouseCredentialLabel } from '@nao/shared/warehouse-credentials';
+import { getWarehouseCredentialLabel, WAREHOUSE_SSH_TUNNEL_PROVIDERS } from '@nao/shared/warehouse-credentials';
 import { TRPCError } from '@trpc/server';
 import { Effect } from 'effect';
 import yaml from 'js-yaml';
@@ -268,7 +268,6 @@ async function prepareWarehouseConfig(provider: WarehouseProvider, credentials: 
 }
 
 const WAREHOUSE_HOST_FIELDS = ['host', 'server_hostname'];
-const SSH_TUNNEL_PROVIDERS = new Set<WarehouseProvider>(['redshift', 'postgres', 'mysql', 'mssql']);
 const BARE_HOST_NAME_PATTERN = /^[a-z0-9]([a-z0-9._-]*[a-z0-9])?$/i;
 
 /**
@@ -284,7 +283,7 @@ async function findWarehouseHostRefusal({
 		return null;
 	}
 	const normalized = normalizeWarehouseCredentials(provider, credentials);
-	if (SSH_TUNNEL_PROVIDERS.has(provider) && isRecord(normalized.ssh_tunnel)) {
+	if (WAREHOUSE_SSH_TUNNEL_PROVIDERS.has(provider) && isRecord(normalized.ssh_tunnel)) {
 		const host = normalized.ssh_tunnel.ssh_host;
 		if (!(await isPublicBareHost(host))) {
 			return `nao cannot connect to "${String(host)}": enter only the public host name or address of the SSH bastion.`;
@@ -316,7 +315,7 @@ async function isPublicBareHost(host: unknown): Promise<boolean> {
 function normalizeWarehouseCredentials(provider: WarehouseProvider, credentials: object): Record<string, unknown> {
 	const normalized = toSnakeCaseRecord(credentials);
 
-	if (SSH_TUNNEL_PROVIDERS.has(provider) && isRecord(normalized.ssh_tunnel)) {
+	if (WAREHOUSE_SSH_TUNNEL_PROVIDERS.has(provider) && isRecord(normalized.ssh_tunnel)) {
 		normalized.ssh_tunnel = toSnakeCaseRecord(normalized.ssh_tunnel);
 	}
 

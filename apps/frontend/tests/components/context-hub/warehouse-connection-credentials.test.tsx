@@ -1,13 +1,15 @@
 // @vitest-environment jsdom
 
 import { QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { stubLocalStorage } from '../../helpers/browser-stubs';
 import { deferred } from '../../helpers/deferred';
 import { createTestQueryClient } from '../../helpers/query-client';
 import type { WarehouseConfigSummary } from '@/components/context-hub/warehouse-connection-credentials';
 import { WarehouseConnectionCredentials } from '@/components/context-hub/warehouse-connection-credentials';
+import { setActiveProjectId } from '@/lib/active-project';
 
 const mocks = vi.hoisted(() => ({
 	updateCredentials: vi.fn(),
@@ -43,6 +45,8 @@ const SUMMARY: WarehouseConfigSummary = {
 };
 
 beforeEach(() => {
+	stubLocalStorage();
+	setActiveProjectId('project-a');
 	mocks.updateCredentials.mockReset().mockResolvedValue(undefined);
 	mocks.invalidateExplorerQueries.mockReset().mockResolvedValue(undefined);
 });
@@ -50,6 +54,28 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('WarehouseConnectionCredentials', () => {
+	it('clears credential drafts when the active project changes', async () => {
+		const onDirtyChange = vi.fn();
+		render(
+			<QueryClientProvider client={createTestQueryClient()}>
+				<WarehouseConnectionCredentials summary={SUMMARY} onDirtyChange={onDirtyChange} />
+			</QueryClientProvider>,
+		);
+
+		fireEvent.click(await screen.findByRole('button', { name: 'Replace Password' }));
+		fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'project-a-secret' } });
+		await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(true));
+
+		act(() => setActiveProjectId('project-b'));
+
+		const password = screen.getByLabelText('Password');
+		expect((password as HTMLInputElement).value).toBe('••••••••');
+		expect((password as HTMLInputElement).readOnly).toBe(true);
+		expect(screen.getByRole('button', { name: 'Save' }).hasAttribute('disabled')).toBe(true);
+		await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false));
+		expect(mocks.updateCredentials).not.toHaveBeenCalled();
+	});
+
 	it('sends only entered replacements and updates the saved field state', async () => {
 		const queryClient = createTestQueryClient();
 		const invalidateQueries = vi.spyOn(queryClient, 'invalidateQueries');
@@ -60,7 +86,7 @@ describe('WarehouseConnectionCredentials', () => {
 			</QueryClientProvider>,
 		);
 
-		const password = await screen.findByLabelText('Password');
+		let password = await screen.findByLabelText('Password');
 		const user = screen.getByLabelText('User');
 		const schema = screen.getByLabelText('Default Schema');
 		expect((password as HTMLInputElement).value).toBe('••••••••');
@@ -74,6 +100,7 @@ describe('WarehouseConnectionCredentials', () => {
 		expect((user as HTMLInputElement).type).toBe('text');
 		expect((schema as HTMLInputElement).placeholder).toBe('Not configured');
 		fireEvent.click(screen.getByRole('button', { name: 'Replace Password' }));
+		password = screen.getByLabelText('Password');
 		expect((password as HTMLInputElement).value).toBe('');
 		expect((password as HTMLInputElement).readOnly).toBe(false);
 		expect(screen.getByRole('button', { name: 'Cancel replacing Password' })).toBeDefined();
@@ -94,6 +121,7 @@ describe('WarehouseConnectionCredentials', () => {
 		);
 		await screen.findByText('Warehouse credentials saved.');
 
+		password = screen.getByLabelText('Password');
 		expect((password as HTMLInputElement).value).toBe('••••••••');
 		expect((password as HTMLInputElement).type).toBe('password');
 		expect((password as HTMLInputElement).readOnly).toBe(true);
@@ -116,10 +144,11 @@ describe('WarehouseConnectionCredentials', () => {
 			</QueryClientProvider>,
 		);
 
-		const password = await screen.findByLabelText('Password');
+		let password = await screen.findByLabelText('Password');
 		const user = screen.getByLabelText('User');
 		const schema = screen.getByLabelText('Default Schema');
 		fireEvent.click(screen.getByRole('button', { name: 'Replace Password' }));
+		password = screen.getByLabelText('Password');
 		fireEvent.change(password, { target: { value: 'new-secret' } });
 		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
@@ -128,7 +157,9 @@ describe('WarehouseConnectionCredentials', () => {
 		expect(schema.hasAttribute('disabled')).toBe(true);
 
 		save.resolve();
-		await waitFor(() => expect(password.hasAttribute('disabled')).toBe(false));
+		await screen.findByText('Warehouse credentials saved.');
+		password = screen.getByLabelText('Password');
+		expect(password.hasAttribute('disabled')).toBe(false);
 		expect(user.hasAttribute('disabled')).toBe(false);
 		expect(schema.hasAttribute('disabled')).toBe(false);
 	});
