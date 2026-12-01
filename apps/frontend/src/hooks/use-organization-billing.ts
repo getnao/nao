@@ -1,5 +1,6 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
+import { randomUUID } from '@nao/shared/utils';
 import type { inferRouterOutputs } from '@trpc/server';
 import type { TrpcRouter } from '@nao/backend/trpc';
 import type { CloudBillingCurrency, CloudBillingInterval, CloudBillingPlanKey } from '@nao/shared/billing';
@@ -102,16 +103,15 @@ export function useOrganizationBilling(search: OrganizationBillingSearch) {
 		},
 		previewChange: (targetPlanKey: CloudBillingPlanKey, seats?: number, promotionCode?: string) =>
 			previewChange.mutateAsync({ targetPlanKey, seats, promotionCode }),
-		confirmChange: (previewToken: string) =>
-			confirmChange.mutateAsync({ previewToken, requestId: crypto.randomUUID() }),
+		confirmChange: (previewToken: string) => confirmChange.mutateAsync({ previewToken, requestId: randomUUID() }),
 		selectSeats: (selectedUserIds: string[]) => selectSeats.mutateAsync({ selectedUserIds }),
 		switchToFree: (selectedUserIds?: string[]) =>
-			switchToFree.mutateAsync({ selectedUserIds, requestId: crypto.randomUUID() }),
-		keepPlan: () => keepPlan.mutate({ requestId: crypto.randomUUID() }),
+			switchToFree.mutateAsync({ selectedUserIds, requestId: randomUUID() }),
+		keepPlan: () => keepPlan.mutate({ requestId: randomUUID() }),
 		cancelPendingChange: () => cancelPendingChange.mutate(),
-		openPortal: () => portal.mutate({ requestId: crypto.randomUUID() }),
-		openPaymentMethodPortal: () => paymentMethodPortal.mutate({ requestId: crypto.randomUUID() }),
-		resume: () => resumeSubscription.mutate({ requestId: crypto.randomUUID() }),
+		openPortal: () => portal.mutate({ requestId: randomUUID() }),
+		openPaymentMethodPortal: () => paymentMethodPortal.mutate({ requestId: randomUUID() }),
+		resume: () => resumeSubscription.mutate({ requestId: randomUUID() }),
 		syncBilling: billingSync.syncBilling,
 		retryCheckoutConfirmation: billingSync.retryCheckoutConfirmation,
 	};

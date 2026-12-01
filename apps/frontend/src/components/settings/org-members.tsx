@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Info, Plus } from 'lucide-react';
 import { useCallback, useState } from 'react';
 import { ORG_MEMBER_ROLES } from '@nao/shared/types';
+import { randomUUID } from '@nao/shared/utils';
 import type { UserRole } from '@nao/shared/types';
 
 import type { CloudPlanOffer } from '@/components/settings/cloud-billing-plans';
@@ -293,9 +294,7 @@ export function OrgMembers() {
 				allowPromotionCode={false}
 				seatUserCount={0}
 				onPreview={() => previewMemberSeat.mutateAsync({ email: seatOffer!.email, role: 'user' })}
-				onConfirm={(previewToken) =>
-					confirmMemberSeat.mutateAsync({ previewToken, requestId: crypto.randomUUID() })
-				}
+				onConfirm={(previewToken) => confirmMemberSeat.mutateAsync({ previewToken, requestId: randomUUID() })}
 			/>
 		</>
 	);

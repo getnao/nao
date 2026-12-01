@@ -1,8 +1,8 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "06b8956c-b15a-4f2c-97ca-e119bb5aad95",
-  "prevId": "1ea54738-a202-4296-8891-635381b9c8cf",
+  "id": "cb934612-ff28-4a34-9c31-25b0d566ddd6",
+  "prevId": "c6924863-df29-47c2-b126-b553340b57eb",
   "tables": {
     "account": {
       "name": "account",
@@ -1889,92 +1889,6 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
-    "cloud_billing_policy": {
-      "name": "cloud_billing_policy",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "trial_days": {
-          "name": "trial_days",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 14
-        },
-        "free_seat_limit": {
-          "name": "free_seat_limit",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 3
-        },
-        "team_min_seats": {
-          "name": "team_min_seats",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 4
-        },
-        "team_max_seats": {
-          "name": "team_max_seats",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 40
-        },
-        "credit_top_up_min_cents": {
-          "name": "credit_top_up_min_cents",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 2000
-        },
-        "credit_top_up_max_cents": {
-          "name": "credit_top_up_max_cents",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 50000
-        },
-        "platform_fee_basis_points": {
-          "name": "platform_fee_basis_points",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 500
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "(cast(unixepoch('subsecond') * 1000 as integer))"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {
-        "cloud_billing_policy_valid": {
-          "name": "cloud_billing_policy_valid",
-          "value": "trial_days > 0 AND free_seat_limit >= 0 AND team_min_seats > 0 AND team_min_seats <= team_max_seats AND credit_top_up_min_cents > 0 AND credit_top_up_min_cents <= credit_top_up_max_cents AND platform_fee_basis_points BETWEEN 0 AND 10000"
-        }
-      }
-    },
     "context_branch_ownership": {
       "name": "context_branch_ownership",
       "columns": {
@@ -3698,6 +3612,20 @@
           "notNull": false,
           "autoincrement": false
         },
+        "story_id": {
+          "name": "story_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "activity_id": {
+          "name": "activity_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "type": {
           "name": "type",
           "type": "text",
@@ -3819,6 +3747,21 @@
             "created_at"
           ],
           "isUnique": false
+        },
+        "llm_inference_story_createdAt_idx": {
+          "name": "llm_inference_story_createdAt_idx",
+          "columns": [
+            "story_id",
+            "created_at"
+          ],
+          "isUnique": false
+        },
+        "llm_inference_activityId_idx": {
+          "name": "llm_inference_activityId_idx",
+          "columns": [
+            "activity_id"
+          ],
+          "isUnique": false
         }
       },
       "foreignKeys": {
@@ -3854,6 +3797,32 @@
           "tableTo": "chat",
           "columnsFrom": [
             "chat_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "llm_inference_story_id_story_id_fk": {
+          "name": "llm_inference_story_id_story_id_fk",
+          "tableFrom": "llm_inference",
+          "tableTo": "story",
+          "columnsFrom": [
+            "story_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "llm_inference_activity_id_activity_id_fk": {
+          "name": "llm_inference_activity_id_activity_id_fk",
+          "tableFrom": "llm_inference",
+          "tableTo": "activity",
+          "columnsFrom": [
+            "activity_id"
           ],
           "columnsTo": [
             "id"
@@ -6701,41 +6670,6 @@
           "notNull": false,
           "autoincrement": false
         },
-        "seat_quantity": {
-          "name": "seat_quantity",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "stripe_subscription_schedule_id": {
-          "name": "stripe_subscription_schedule_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "pending_billing_plan": {
-          "name": "pending_billing_plan",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "pending_seat_quantity": {
-          "name": "pending_seat_quantity",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "pending_free_seat_user_ids": {
-          "name": "pending_free_seat_user_ids",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
         "current_period_starts_at": {
           "name": "current_period_starts_at",
           "type": "integer",
@@ -6818,110 +6752,6 @@
         }
       },
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
-    "organization_seat_state": {
-      "name": "organization_seat_state",
-      "columns": {
-        "org_id": {
-          "name": "org_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "user_id": {
-          "name": "user_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "selected_at": {
-          "name": "selected_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "selection_explicit": {
-          "name": "selection_explicit",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": false
-        },
-        "is_read_only": {
-          "name": "is_read_only",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": false
-        },
-        "owner_notified_at": {
-          "name": "owner_notified_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "admin_notified_at": {
-          "name": "admin_notified_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "organization_seat_state_userId_idx": {
-          "name": "organization_seat_state_userId_idx",
-          "columns": [
-            "user_id"
-          ],
-          "isUnique": false
-        }
-      },
-      "foreignKeys": {
-        "organization_seat_state_org_id_organization_id_fk": {
-          "name": "organization_seat_state_org_id_organization_id_fk",
-          "tableFrom": "organization_seat_state",
-          "tableTo": "organization",
-          "columnsFrom": [
-            "org_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "organization_seat_state_user_id_user_id_fk": {
-          "name": "organization_seat_state_user_id_user_id_fk",
-          "tableFrom": "organization_seat_state",
-          "tableTo": "user",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "organization_seat_state_org_id_user_id_pk": {
-          "columns": [
-            "org_id",
-            "user_id"
-          ],
-          "name": "organization_seat_state_org_id_user_id_pk"
-        }
-      },
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
@@ -9361,6 +9191,13 @@
           "notNull": false,
           "autoincrement": false
         },
+        "daily_cost_limit_usd": {
+          "name": "daily_cost_limit_usd",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "scheduled_job_id": {
           "name": "scheduled_job_id",
           "type": "text",
@@ -10629,6 +10466,73 @@
         }
       },
       "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "story_folder_group": {
+      "name": "story_folder_group",
+      "columns": {
+        "folder_id": {
+          "name": "folder_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "group_id": {
+          "name": "group_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "story_folder_group_groupId_idx": {
+          "name": "story_folder_group_groupId_idx",
+          "columns": [
+            "group_id"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "story_folder_group_folder_id_story_folder_id_fk": {
+          "name": "story_folder_group_folder_id_story_folder_id_fk",
+          "tableFrom": "story_folder_group",
+          "tableTo": "story_folder",
+          "columnsFrom": [
+            "folder_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "story_folder_group_group_id_user_group_id_fk": {
+          "name": "story_folder_group_group_id_user_group_id_fk",
+          "tableFrom": "story_folder_group",
+          "tableTo": "user_group",
+          "columnsFrom": [
+            "group_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "story_folder_group_folder_id_group_id_pk": {
+          "columns": [
+            "folder_id",
+            "group_id"
+          ],
+          "name": "story_folder_group_folder_id_group_id_pk"
+        }
+      },
       "uniqueConstraints": {},
       "checkConstraints": {}
     },

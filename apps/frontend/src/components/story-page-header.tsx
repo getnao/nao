@@ -4,7 +4,6 @@ import {
 	Code,
 	Ellipsis,
 	Eye,
-	Info,
 	Loader2,
 	Mail,
 	Pencil,
@@ -29,6 +28,7 @@ import {
 } from '@/components/custom-story/custom-story-view-mode';
 import { EditableStoryTitle } from '@/components/editable-story-title';
 import { StoryChatButton } from '@/components/story-chat-button';
+import { StoryOriginLabel } from '@/components/story-origin-label';
 import { StoryDownloadMenu, canDownloadStory } from '@/components/story-download';
 import {
 	ShareButton,
@@ -39,6 +39,7 @@ import {
 	StoryFavoritedButton,
 	StoryFeedbackButtons,
 } from '@/components/story-header-actions';
+import { StoryMonitoringMenuItem } from '@/components/story-monitoring-dialog';
 import { StoryFolderPickerDialog, StoryMoveToFolderMenuItem } from '@/components/story-move-to-folder';
 import { describeViewedVersion, StoryVersionNav } from '@/components/story-version-nav';
 import { Button } from '@/components/ui/button';
@@ -141,22 +142,19 @@ export function StoryPageHeader({
 	const [isFolderPickerOpen, setIsFolderPickerOpen] = useState(false);
 	const movableStory = useMovableStory(storyId);
 	const liveMenu = live?.isLive && live.isInActionsMenu ? live : undefined;
+	const originStoryId = versionControls ? (storyId ?? storyChat?.storyId) : null;
 	const showActionsMenu = (download && canDownloadStory(download)) || !!storyId || !!onOpenAnalytics || !!liveMenu;
 
 	return (
 		<div className='shrink-0'>
 			<header className='flex items-center gap-2 border-b bg-background px-4 py-2.5 md:px-6'>
-				<EditableStoryTitle
-					storyId={storyId}
+				<StoryTitleRow
 					title={title}
-					canEdit={canRename}
-					heading='h1'
-					className='min-w-20 max-w-full truncate text-base font-medium'
-					inputClassName='text-base font-medium'
+					storyId={storyId}
+					canRename={canRename}
+					authorName={authorName}
+					originStoryId={originStoryId}
 				/>
-				{authorName && (
-					<span className='hidden shrink-0 text-sm text-muted-foreground sm:inline'>by {authorName}</span>
-				)}
 
 				<div className='ml-auto flex shrink-0 items-center gap-2'>
 					{versionControls && (
@@ -203,10 +201,7 @@ export function StoryPageHeader({
 									<StoryMoveToFolderMenuItem onSelect={() => setIsFolderPickerOpen(true)} />
 								)}
 								{onOpenAnalytics && (
-									<DropdownMenuItem onSelect={onOpenAnalytics}>
-										<Info strokeWidth={2.25} />
-										<span>Analytics</span>
-									</DropdownMenuItem>
+									<StoryMonitoringMenuItem storyId={storyId} onSelect={onOpenAnalytics} />
 								)}
 								{liveMenu && <LiveStoryMenuItems live={liveMenu} />}
 								{canDuplicate && storyId && (
@@ -227,6 +222,49 @@ export function StoryPageHeader({
 				<StoryFolderPickerDialog story={movableStory} onClose={() => setIsFolderPickerOpen(false)} />
 			)}
 		</div>
+	);
+}
+
+/**
+ * Keeps the title, author and origin on one line: what doesn't fit wraps onto a hidden second line.
+ * The title gives way first, and an origin pushed out of view shows in a tooltip over the title.
+ */
+function StoryTitleRow({
+	title,
+	storyId,
+	canRename,
+	authorName,
+	originStoryId,
+}: {
+	title: string;
+	storyId?: string | null;
+	canRename: boolean;
+	authorName?: string;
+	originStoryId?: string | null;
+}) {
+	const [hiddenOrigin, setHiddenOrigin] = useState<string | null>(null);
+	const [isTooltipOpen, setIsTooltipOpen] = useState(false);
+
+	return (
+		<Tooltip open={isTooltipOpen && !!hiddenOrigin} onOpenChange={setIsTooltipOpen}>
+			<TooltipTrigger asChild>
+				<div className='-ml-1 flex h-6 min-w-0 flex-1 flex-wrap items-center gap-x-2 overflow-hidden pl-1'>
+					<EditableStoryTitle
+						storyId={storyId}
+						title={title}
+						canEdit={canRename}
+						heading='h1'
+						className='min-w-20 max-w-max grow-[1000] basis-20 truncate text-base font-medium'
+						inputClassName='text-base font-medium'
+					/>
+					{authorName && (
+						<span className='hidden shrink-0 text-sm text-muted-foreground sm:inline'>by {authorName}</span>
+					)}
+					{originStoryId && <StoryOriginLabel storyId={originStoryId} onHiddenChange={setHiddenOrigin} />}
+				</div>
+			</TooltipTrigger>
+			<TooltipContent align='start'>{hiddenOrigin}</TooltipContent>
+		</Tooltip>
 	);
 }
 

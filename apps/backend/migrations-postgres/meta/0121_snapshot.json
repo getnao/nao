@@ -1,6 +1,6 @@
 {
-  "id": "b3a216e8-29d7-4c42-a626-be7a3e456630",
-  "prevId": "fdd78e1e-f0d0-4667-917d-149902036242",
+  "id": "e70c6e79-9d05-463b-8837-92466f3d4a51",
+  "prevId": "0d8b7b35-0678-40ed-b8d1-dcf9780e7cf1",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -2157,86 +2157,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.cloud_billing_policy": {
-      "name": "cloud_billing_policy",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "trial_days": {
-          "name": "trial_days",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 14
-        },
-        "free_seat_limit": {
-          "name": "free_seat_limit",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 3
-        },
-        "team_min_seats": {
-          "name": "team_min_seats",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 4
-        },
-        "team_max_seats": {
-          "name": "team_max_seats",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 40
-        },
-        "credit_top_up_min_cents": {
-          "name": "credit_top_up_min_cents",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 2000
-        },
-        "credit_top_up_max_cents": {
-          "name": "credit_top_up_max_cents",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 50000
-        },
-        "platform_fee_basis_points": {
-          "name": "platform_fee_basis_points",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 500
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "cloud_billing_policy_valid": {
-          "name": "cloud_billing_policy_valid",
-          "value": "trial_days > 0 AND free_seat_limit >= 0 AND team_min_seats > 0 AND team_min_seats <= team_max_seats AND credit_top_up_min_cents > 0 AND credit_top_up_min_cents <= credit_top_up_max_cents AND platform_fee_basis_points BETWEEN 0 AND 10000"
-        }
-      },
-      "isRLSEnabled": false
-    },
     "public.context_branch_ownership": {
       "name": "context_branch_ownership",
       "schema": "",
@@ -4061,6 +3981,18 @@
           "primaryKey": false,
           "notNull": false
         },
+        "story_id": {
+          "name": "story_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "activity_id": {
+          "name": "activity_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "type": {
           "name": "type",
           "type": "text",
@@ -4201,6 +4133,42 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "llm_inference_story_createdAt_idx": {
+          "name": "llm_inference_story_createdAt_idx",
+          "columns": [
+            {
+              "expression": "story_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "llm_inference_activityId_idx": {
+          "name": "llm_inference_activityId_idx",
+          "columns": [
+            {
+              "expression": "activity_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -4236,6 +4204,32 @@
           "tableTo": "chat",
           "columnsFrom": [
             "chat_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "llm_inference_story_id_story_id_fk": {
+          "name": "llm_inference_story_id_story_id_fk",
+          "tableFrom": "llm_inference",
+          "tableTo": "story",
+          "columnsFrom": [
+            "story_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "llm_inference_activity_id_activity_id_fk": {
+          "name": "llm_inference_activity_id_activity_id_fk",
+          "tableFrom": "llm_inference",
+          "tableTo": "activity",
+          "columnsFrom": [
+            "activity_id"
           ],
           "columnsTo": [
             "id"
@@ -7292,36 +7286,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "seat_quantity": {
-          "name": "seat_quantity",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "stripe_subscription_schedule_id": {
-          "name": "stripe_subscription_schedule_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "pending_billing_plan": {
-          "name": "pending_billing_plan",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "pending_seat_quantity": {
-          "name": "pending_seat_quantity",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "pending_free_seat_user_ids": {
-          "name": "pending_free_seat_user_ids",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
         "current_period_starts_at": {
           "name": "current_period_starts_at",
           "type": "timestamp",
@@ -7398,114 +7362,6 @@
           ]
         }
       },
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.organization_seat_state": {
-      "name": "organization_seat_state",
-      "schema": "",
-      "columns": {
-        "org_id": {
-          "name": "org_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "user_id": {
-          "name": "user_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "selected_at": {
-          "name": "selected_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "selection_explicit": {
-          "name": "selection_explicit",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "is_read_only": {
-          "name": "is_read_only",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "owner_notified_at": {
-          "name": "owner_notified_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "admin_notified_at": {
-          "name": "admin_notified_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {
-        "organization_seat_state_userId_idx": {
-          "name": "organization_seat_state_userId_idx",
-          "columns": [
-            {
-              "expression": "user_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "organization_seat_state_org_id_organization_id_fk": {
-          "name": "organization_seat_state_org_id_organization_id_fk",
-          "tableFrom": "organization_seat_state",
-          "tableTo": "organization",
-          "columnsFrom": [
-            "org_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "organization_seat_state_user_id_user_id_fk": {
-          "name": "organization_seat_state_user_id_user_id_fk",
-          "tableFrom": "organization_seat_state",
-          "tableTo": "user",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "organization_seat_state_org_id_user_id_pk": {
-          "name": "organization_seat_state_org_id_user_id_pk",
-          "columns": [
-            "org_id",
-            "user_id"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
       "isRLSEnabled": false
@@ -10028,6 +9884,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "daily_cost_limit_usd": {
+          "name": "daily_cost_limit_usd",
+          "type": "double precision",
+          "primaryKey": false,
+          "notNull": false
+        },
         "scheduled_job_id": {
           "name": "scheduled_job_id",
           "type": "text",
@@ -11429,6 +11291,82 @@
         }
       },
       "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.story_folder_group": {
+      "name": "story_folder_group",
+      "schema": "",
+      "columns": {
+        "folder_id": {
+          "name": "folder_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "group_id": {
+          "name": "group_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "story_folder_group_groupId_idx": {
+          "name": "story_folder_group_groupId_idx",
+          "columns": [
+            {
+              "expression": "group_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "story_folder_group_folder_id_story_folder_id_fk": {
+          "name": "story_folder_group_folder_id_story_folder_id_fk",
+          "tableFrom": "story_folder_group",
+          "tableTo": "story_folder",
+          "columnsFrom": [
+            "folder_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "story_folder_group_group_id_user_group_id_fk": {
+          "name": "story_folder_group_group_id_user_group_id_fk",
+          "tableFrom": "story_folder_group",
+          "tableTo": "user_group",
+          "columnsFrom": [
+            "group_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "story_folder_group_folder_id_group_id_pk": {
+          "name": "story_folder_group_folder_id_group_id_pk",
+          "columns": [
+            "folder_id",
+            "group_id"
+          ]
+        }
+      },
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},

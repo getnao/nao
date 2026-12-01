@@ -16,7 +16,6 @@ import { CustomStoryFiles } from '@/components/custom-story/custom-story-files';
 import { CustomStoryViewLayers } from '@/components/custom-story/custom-story-view-mode';
 import { rememberStatePrompt } from '@/components/custom-story/remember-state-header';
 import { useCustomStory } from '@/components/custom-story/use-custom-story';
-import { AssetAnalyticsDialog } from '@/components/asset-analytics-dialog';
 import { ShareDialog } from '@/components/share-dialog';
 import { useStoryViewerEnlarge } from '@/components/side-panel/hooks/use-story-viewer-enlarge';
 import { useStoryViewerLiveSettings } from '@/components/side-panel/hooks/use-story-viewer-live-settings';
@@ -35,6 +34,7 @@ import { useCodeRevealFollower } from '@/hooks/use-code-reveal';
 import { useTrackViewDuration } from '@/hooks/use-track-view-duration';
 import { useCloseWhenUneditable, useStoryEditSession } from '@/hooks/use-story-edit-session';
 import { StoryEditPresenceBanner } from '@/components/story-edit-presence-banner';
+import { StoryMonitoringDialog } from '@/components/story-monitoring-dialog';
 import { useElementSelectionMode } from '@/hooks/use-element-selection-mode';
 import { chatPendingCitationStore } from '@/stores/chat-pending-citation';
 import { toAskCitation, toCodeAsk } from '@/stores/ask-bar';
@@ -251,10 +251,9 @@ export function CustomStoryViewer({ chatId, storySlug }: CustomStoryViewerProps)
 				target={{ kind: 'story', chatId: chatId, storySlug: storySlug }}
 				onStoryTransferred={close}
 			/>
-			<AssetAnalyticsDialog
+			<StoryMonitoringDialog
 				open={isAnalyticsOpen}
 				onOpenChange={setIsAnalyticsOpen}
-				assetType='story'
 				chatId={chatId}
 				storyId={storyId ?? undefined}
 				storySlug={storySlug}

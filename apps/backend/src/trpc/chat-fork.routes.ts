@@ -17,7 +17,7 @@ import { isCustomStoriesEnabled } from '../services/story-mount';
 import type { ForkMetadata, UIMessage, UIMessagePart } from '../types/chat';
 import { logAnalyticsEvent } from '../utils/analytics-event';
 import { buildQueryDataMessages } from '../utils/chat-message-story';
-import { canSendProcedure, cloudBillingMiddleware, projectProtectedProcedure, protectedProcedure } from './trpc';
+import { canSendProcedure, cloudBillingMiddleware, protectedProcedure } from './trpc';
 import { assertUserGroupFeatureForTrpc } from './user-group-feature-access';
 
 const selectionSchema = z.object({ start: z.number(), end: z.number(), text: z.string() });
@@ -81,22 +81,6 @@ const resolvedStoryForkProcedure = protectedProcedure.input(storyIdInputSchema).
 
 const storyForkProcedure = resolvedStoryForkProcedure.use(
 	cloudBillingMiddleware<{ projectId: string }>(({ projectId }) => ({ projectId })),
-);
-
-const resolvedStandaloneStoryProcedure = projectProtectedProcedure
-	.input(storyIdInputSchema)
-	.use(async ({ ctx, input, next }) => {
-		const story = await storyQueries.getStoryByIdForUser(input.storyId, ctx.user.id);
-		if (!story || story.projectId !== ctx.project.id) {
-			throw new TRPCError({ code: 'NOT_FOUND', message: 'Story not found.' });
-		}
-		return next({ ctx: { story } });
-	});
-
-const openStandaloneProcedure = resolvedStandaloneStoryProcedure.use(
-	cloudBillingMiddleware<{ project: { id: string; orgId: string | null }; story: { chatId: string | null } }>(
-		({ project, story }) => (story.chatId ? null : { projectId: project.id, organizationId: project.orgId }),
-	),
 );
 
 type SharedChatForkKind = 'fork' | 'question';
@@ -169,25 +153,6 @@ export const chatForkRoutes = {
 			});
 			return duplicate;
 		}),
-
-	openStandalone: openStandaloneProcedure.mutation(async ({ ctx }): Promise<{ chatId: string }> => {
-		const { story } = ctx;
-		if (story.chatId) {
-			return { chatId: story.chatId };
-		}
-		const { chatId } = await attachChatToStandaloneStory(story, { userId: ctx.user.id, projectId: ctx.project.id });
-
-		logAnalyticsEvent({
-			projectId: ctx.project.id,
-			type: 'fork',
-			assetType: 'story',
-			actorUserId: ctx.user.id,
-			storyId: story.id,
-			metadata: { type: 'fork', resultId: chatId, scope: 'full', versionNumber: story.version },
-		});
-
-		return { chatId };
-	}),
 };
 
 /** A copy of someone else's story is a new story of the user; any copy of a custom story is a new custom story. */
