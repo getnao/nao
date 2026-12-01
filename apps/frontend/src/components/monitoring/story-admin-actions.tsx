@@ -45,10 +45,13 @@ export function StoryAdminActions({ storyId }: { storyId: string }) {
 
 /** Opens only what the admin could already read: a private story stays with its owner. */
 function OpenStoryButton({ storyId }: { storyId: string }) {
-	const access = useQuery({ ...trpc.story.resolve.queryOptions({ storyId }), retry: false });
+	const access = useQuery({
+		...trpc.story.resolve.queryOptions({ storyId }),
+		retry: (failureCount, error) => error.data?.code !== 'NOT_FOUND' && failureCount < 2,
+	});
 	if (!access.isSuccess) {
 		return (
-			<span title={access.isError ? 'Private: only its owner and the people it is shared with can open it.' : ''}>
+			<span title={access.isError ? describeOpenError(access.error.data?.code) : ''}>
 				<Button variant='outline' size='sm' disabled>
 					<ExternalLink className='size-3.5' />
 					Open
@@ -64,6 +67,12 @@ function OpenStoryButton({ storyId }: { storyId: string }) {
 			</Link>
 		</Button>
 	);
+}
+
+function describeOpenError(code: string | undefined): string {
+	return code === 'NOT_FOUND'
+		? 'Private: only its owner and the people it is shared with can open it.'
+		: 'The story could not be checked. Reopen the panel to try again.';
 }
 
 function AdminLiveSettingsDialog({
