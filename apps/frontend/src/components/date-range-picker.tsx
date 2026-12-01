@@ -240,7 +240,7 @@ function DateRangeFieldButton({
 				aria-label={`${label}: ${dateLabel}`}
 				aria-pressed={isActive}
 				className={cn(
-					'flex h-9 items-center rounded-md border bg-background px-3 text-left text-sm transition-colors hover:border-ring disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:border-border',
+					'flex h-9 items-center rounded-md border bg-transparent px-3 dark:bg-input/30 text-left text-sm transition-colors hover:border-ring disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:border-border',
 					isActive && 'border-primary ring-[3px] ring-primary/15 hover:border-primary',
 					!date && 'text-muted-foreground',
 				)}
