@@ -33,6 +33,7 @@ export const NOTIFICATION_CATEGORIES = [
 	'budget',
 	'feedback',
 	'story_refresh',
+	'seats',
 	'shared',
 	'subscription',
 	'test_run',
@@ -44,6 +45,7 @@ export const NOTIFICATION_CATEGORY_LABELS: Record<NotificationCategory, string> 
 	budget: 'Budget alerts',
 	feedback: 'Feedback alerts',
 	story_refresh: 'Story refreshes',
+	seats: 'Seats',
 	shared: 'Shared with you',
 	subscription: 'Subscriptions',
 	test_run: 'Scheduled tests',
@@ -54,6 +56,7 @@ export const NOTIFICATION_CATEGORY_DESCRIPTIONS: Record<NotificationCategory, st
 	budget: 'Alerts when a provider or member budget limit is reached.',
 	feedback: 'Alerts when users leave positive or negative feedback.',
 	story_refresh: 'Results of your story refreshes.',
+	seats: 'When your scheduled work is paused or organization members lose their seat.',
 	shared: 'When someone shares a story or chat with you.',
 	subscription: "When you're added to a story's scheduled delivery.",
 	test_run: 'When a scheduled run of the tests you scheduled fails.',
@@ -536,10 +539,13 @@ export interface StoryVersionChange {
 	chat: { id: string; title: string } | null;
 }
 
-export type StoryOriginalChat =
-	| { status: 'available'; chatId: string; title: string; updatedAt: Date }
-	| { status: 'deleted' }
-	| { status: 'not_owned'; ownerName: string };
+/** How a story was first made, told to the viewer without exposing someone else's chat. */
+export type StoryOrigin =
+	| { via: 'chat'; chatId: string; title: string; updatedAt: Date }
+	| { via: 'deleted_chat' }
+	| { via: 'member_chat'; ownerName: string }
+	| { via: 'mcp' }
+	| { via: 'copy' };
 
 export const STORY_FORMATS = ['classic', 'custom'] as const;
 export type StoryFormat = (typeof STORY_FORMATS)[number];
