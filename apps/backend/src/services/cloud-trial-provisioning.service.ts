@@ -39,22 +39,17 @@ export async function provisionCloudTrial(organizationId: string, actingUserId?:
 	await reconcileCloudBillingCustomer({ stripeCustomerId, organizationIdHint: organizationId });
 }
 
-/** Holds the seat lock so no reconciliation sees the trial between the old placeholder and its replacement. */
-export async function matchCloudTrialPlaceholderCurrency(input: {
-	organizationId: string;
-	stripeCustomerId: string;
-	currency: CloudBillingCurrency;
-}): Promise<void> {
-	const replaced = await withOrganizationSeatLock(input.organizationId, async () => {
-		const placeholders = (await listCloudSubscriptions(input.stripeCustomerId)).filter(
-			({ kind, subscription }) => kind === 'trial-placeholder' && !isTerminalBillingStatus(subscription.status),
-		);
-		const placeholder = placeholders.length === 1 ? placeholders[0].subscription : null;
-		if (!placeholder || placeholder.currency === input.currency) {
-			return false;
-		}
-		await replaceCloudTrialPlaceholderSubscription(placeholder, input.organizationId, input.currency);
-		return true;
+/**
+ * Runs `operation` under the seat lock right after the trial placeholder matches `currency`, so neither a
+ * reconciliation nor another admin's currency switch sees the trial between the swap and the operation.
+ */
+export async function withCloudTrialPlaceholderCurrency<T>(
+	input: { organizationId: string; stripeCustomerId: string; currency: CloudBillingCurrency },
+	operation: () => Promise<T>,
+): Promise<T> {
+	const { replaced, result } = await withOrganizationSeatLock(input.organizationId, async () => {
+		const replaced = await replacePlaceholderInOtherCurrency(input);
+		return { replaced, result: await operation() };
 	});
 	if (replaced) {
 		await reconcileCloudBillingCustomer({
@@ -62,6 +57,23 @@ export async function matchCloudTrialPlaceholderCurrency(input: {
 			organizationIdHint: input.organizationId,
 		});
 	}
+	return result;
+}
+
+async function replacePlaceholderInOtherCurrency(input: {
+	organizationId: string;
+	stripeCustomerId: string;
+	currency: CloudBillingCurrency;
+}): Promise<boolean> {
+	const placeholders = (await listCloudSubscriptions(input.stripeCustomerId)).filter(
+		({ kind, subscription }) => kind === 'trial-placeholder' && !isTerminalBillingStatus(subscription.status),
+	);
+	const placeholder = placeholders.length === 1 ? placeholders[0].subscription : null;
+	if (!placeholder || placeholder.currency === input.currency) {
+		return false;
+	}
+	await replaceCloudTrialPlaceholderSubscription(placeholder, input.organizationId, input.currency);
+	return true;
 }
 
 async function createAndAttachCustomer(

@@ -25,7 +25,7 @@ import {
 	isActiveTrialWithoutPaidPlan,
 	isExpiredTrialWithoutPaidPlan,
 } from './cloud-billing-access.service';
-import { matchCloudTrialPlaceholderCurrency } from './cloud-trial-provisioning.service';
+import { withCloudTrialPlaceholderCurrency } from './cloud-trial-provisioning.service';
 import { createCreditTopUpCheckoutSession, getCreditTopUpPurchase } from './credit-top-up.service';
 import { issueCreditPurchase } from './credit-wallet.service';
 import {
@@ -159,21 +159,21 @@ export async function createCloudTrialCheckoutForAdmin(input: AdminBillingChecko
 	}
 	const quantity = planQuantity(input.planKey, input.seats);
 	const stripeCustomerId = await ensureCloudCustomer(organization, input.userId);
-	if (trialEndsAt) {
-		await matchCloudTrialPlaceholderCurrency({
+	const createCheckout = () =>
+		createCloudCheckoutSession({
+			planKey: input.planKey,
+			quantity,
+			currency: input.currency,
 			organizationId: organization.id,
 			stripeCustomerId,
-			currency: input.currency,
+			...(trialEndsAt ? { trialEnd: trialEndsAt } : {}),
 		});
-	}
-	return createCloudCheckoutSession({
-		planKey: input.planKey,
-		quantity,
-		currency: input.currency,
-		organizationId: organization.id,
-		stripeCustomerId,
-		...(trialEndsAt ? { trialEnd: trialEndsAt } : {}),
-	});
+	return trialEndsAt
+		? withCloudTrialPlaceholderCurrency(
+				{ organizationId: organization.id, stripeCustomerId, currency: input.currency },
+				createCheckout,
+			)
+		: createCheckout();
 }
 
 export async function createCreditTopUpCheckoutForAdmin(
