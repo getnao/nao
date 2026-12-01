@@ -8,12 +8,14 @@ from time import sleep
 from typing import Annotated, Optional
 
 from cyclopts import Parameter
+from rich.markup import escape
 
 from nao_core import __version__, native
 from nao_core.branding import should_show_banner
 from nao_core.config import NaoConfig, resolve_project_path
 from nao_core.config.llm import PROVIDER_AUTH, LLMConfig, LLMProvider, ProviderConfig
 from nao_core.mode import MODE
+from nao_core.text_files import read_text
 from nao_core.tracking import track_command
 from nao_core.ui import UI, console
 
@@ -109,7 +111,7 @@ def ensure_auth_secret(bin_dir: Path) -> str | None:
     # Try to load existing secret from file
     if secret_path.exists():
         try:
-            secret = secret_path.read_text().strip()
+            secret = read_text(secret_path).strip()
             if secret:
                 console.print(f"[bold green]✓[/bold green] Loaded auth secret from {secret_path}")
                 return secret
@@ -119,7 +121,7 @@ def ensure_auth_secret(bin_dir: Path) -> str | None:
     # Generate and save new secret
     new_secret = secrets.token_urlsafe(32)
     try:
-        secret_path.write_text(new_secret)
+        secret_path.write_text(new_secret, encoding="utf-8")
         # Set restrictive permissions (owner read/write only)
         secret_path.chmod(0o600)
         console.print(f"[bold green]✓[/bold green] Generated new auth secret and saved to {secret_path}")
@@ -153,6 +155,8 @@ def build_llm_env(llm: LLMConfig) -> dict[str, str]:
             env.update(_bedrock_env(provider_config))
         elif provider_config.provider == LLMProvider.VERTEX:
             env.update(_vertex_env(provider_config))
+        elif provider_config.provider == LLMProvider.DATABRICKS:
+            env.update(_databricks_env(provider_config))
 
     return env
 
@@ -180,6 +184,15 @@ def _vertex_env(provider_config: ProviderConfig) -> dict[str, str]:
         env["VERTEX_GOOGLE_SERVICE_ACCOUNT_JSON"] = provider_config.service_account_json
     if provider_config.key_file:
         env["VERTEX_GOOGLE_APPLICATION_CREDENTIALS"] = str(Path(provider_config.key_file).resolve())
+    return env
+
+
+def _databricks_env(provider_config: ProviderConfig) -> dict[str, str]:
+    env: dict[str, str] = {}
+    if provider_config.client_id:
+        env["DATABRICKS_CLIENT_ID"] = provider_config.client_id
+    if provider_config.client_secret:
+        env["DATABRICKS_CLIENT_SECRET"] = provider_config.client_secret
     return env
 
 
@@ -360,6 +373,6 @@ def chat(
         sys.exit(0)
 
     except Exception as e:
-        console.print(f"[bold red]✗[/bold red] Failed to start servers: {e}")
+        console.print(f"[bold red]✗[/bold red] Failed to start servers: {escape(str(e))}")
         shutdown_servers()
         sys.exit(1)

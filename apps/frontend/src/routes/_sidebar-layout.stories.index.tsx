@@ -11,10 +11,11 @@ import {
 import { sortableKeyboardCoordinates } from '@dnd-kit/sortable';
 import { getEventCoordinates } from '@dnd-kit/utilities';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { createFileRoute, useNavigate } from '@tanstack/react-router';
+import { createFileRoute, retainSearchParams, useNavigate } from '@tanstack/react-router';
 import { Archive, Folder, Home } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { BULK_ITEMS_LIMIT, SYSTEM_EXAMPLE_PROJECT_ID } from '@nao/shared';
+import type { StoriesPageFilters } from '@nao/shared/sidebar-menu';
 import type { BulkStoryItem, StoryPanelDisplayMode } from '@nao/shared/types';
 import type { CollisionDetection, DragEndEvent, DragStartEvent, Modifier } from '@dnd-kit/core';
 
@@ -24,6 +25,7 @@ import type { PointerPosition } from '@/hooks/use-drag-pointer';
 import type { StoryReferences } from '@/lib/story-reference';
 import { FolderBreadcrumb } from '@/components/stories-folder-breadcrumb';
 import { StoriesSelectionBar } from '@/components/stories-selection-bar';
+import { FolderAccessDialog } from '@/components/stories-folder-access-popover';
 import { FolderCreateDialog } from '@/components/stories-folder-create-dialog';
 import { FolderDeleteDialog } from '@/components/stories-folder-delete-dialog';
 import { FolderPickerDialog } from '@/components/stories-folder-picker-dialog';
@@ -38,6 +40,7 @@ import { useRunningChatIds } from '@/hooks/use-chat-activity';
 import { usePermissions } from '@/hooks/use-permissions';
 import { useProjectSwitch } from '@/hooks/use-project-switch';
 import { useDragPointer } from '@/hooks/use-drag-pointer';
+import { findStoriesPageEntry, useSidebarMenu } from '@/hooks/use-sidebar-menu';
 import { useStartChatWithStories } from '@/hooks/use-start-chat-with-stories';
 import { useSession } from '@/lib/auth-client';
 import { hasAnyStoryReference, isOverNewChatDropTarget, NO_STORY_REFERENCES } from '@/lib/story-reference';
@@ -50,6 +53,8 @@ import {
 	getFolderSubtreeIds,
 	getStoredSetting,
 	isSystemFolder,
+	isTeamFolder,
+	ownsTeamGroups,
 	readStoredSort,
 	STORIES_DISPLAY_KEY,
 	writeStoredSort,
@@ -60,11 +65,25 @@ import { trpc } from '@/main';
 import { selectedStoryReferencesStore, storyDragOverNewChatStore } from '@/stores/story-references';
 
 export const Route = createFileRoute('/_sidebar-layout/stories/')({
-	validateSearch: (search: Record<string, unknown>) => ({
+	validateSearch: (search: Record<string, unknown>): { folderId: string | null; view?: string } => ({
 		folderId: typeof search.folderId === 'string' ? search.folderId : null,
+		...(typeof search.view === 'string' ? { view: search.view } : {}),
 	}),
-	component: StoriesPage,
+	search: { middlewares: [retainSearchParams(['view'])] },
+	component: StoriesRoutePage,
 });
+
+/** A sidebar menu entry can open this page as a named view with preset filters, e.g. "Apps". */
+function StoriesRoutePage() {
+	const { view } = Route.useSearch();
+	const { entries, isLoading } = useSidebarMenu();
+	const storiesView = findStoriesPageEntry(entries, view);
+
+	if (view && isLoading) {
+		return null;
+	}
+	return <StoriesPage key={storiesView ? view : 'all'} view={storiesView} />;
+}
 
 const snapCenterToCursor: Modifier = ({ activatorEvent, draggingNodeRect, transform }) => {
 	if (!draggingNodeRect || !activatorEvent) {
@@ -113,10 +132,11 @@ type DialogState =
 	| { kind: 'delete'; folder: FolderItem }
 	| { kind: 'picker-story'; item: StoryItem }
 	| { kind: 'picker-folder'; folder: FolderItem }
+	| { kind: 'access'; folder: FolderItem }
 	| { kind: 'picker-selection'; selection: StoryReferences }
 	| null;
 
-function StoriesPage() {
+function StoriesPage({ view }: { view: StoriesView | null }) {
 	const { data: session } = useSession();
 	const queryClient = useQueryClient();
 	const navigate = useNavigate();
@@ -130,7 +150,7 @@ function StoriesPage() {
 	);
 	const [sort, setSort] = useState<SortState>(() => readStoredSort());
 	const [searchQuery, setSearchQuery] = useState('');
-	const [filters, setFilters] = useState<StoriesFilters>(DEFAULT_FILTERS);
+	const [filters, setFilters] = useState<StoriesFilters>(() => getInitialFilters(view));
 	const [showArchived, setShowArchived] = useState(false);
 	const [dialog, setDialog] = useState<DialogState>(null);
 	const [activeId, setActiveId] = useState<string | null>(null);
@@ -151,14 +171,17 @@ function StoriesPage() {
 	const userStories = useQuery({
 		...trpc.story.listAll.queryOptions({ projectId: storiesProjectId }),
 		enabled: !!storiesProjectId,
+		staleTime: 0,
 	});
 	const standaloneStories = useQuery({
 		...trpc.story.listStandalone.queryOptions(),
 		enabled: !!activeProjectId,
+		staleTime: 0,
 	});
 	const sharedStories = useQuery({
 		...trpc.storyShare.list.queryOptions({ projectId: storiesProjectId ?? '' }),
 		enabled: !!storiesProjectId,
+		staleTime: 0,
 	});
 	const favorites = useQuery({ ...trpc.favorite.list.queryOptions(), enabled: !!activeProjectId });
 	const storyViewCounts = useQuery({
@@ -181,6 +204,7 @@ function StoriesPage() {
 	const folderTree = useQuery({
 		...trpc.storyFolder.listTree.queryOptions({ archived: false }),
 		enabled: !!activeProjectId,
+		staleTime: 0,
 	});
 	const archivedFolderTree = useQuery({
 		...trpc.storyFolder.listTree.queryOptions({ archived: true }),
@@ -189,6 +213,7 @@ function StoriesPage() {
 	const folderItems = useQuery({
 		...trpc.storyFolder.listItems.queryOptions(),
 		enabled: !!activeProjectId,
+		staleTime: 0,
 	});
 
 	const currentUserName = session?.user?.name ?? 'Me';
@@ -311,7 +336,7 @@ function StoriesPage() {
 	]);
 
 	const breadcrumbPath = useMemo((): BreadcrumbNode[] => {
-		const root: BreadcrumbNode = { id: null, name: showArchived ? 'Archived' : 'Root' };
+		const root: BreadcrumbNode = { id: null, name: showArchived ? 'Archived' : (view?.label ?? 'Home') };
 		if (!currentFolderId) {
 			return [root];
 		}
@@ -327,11 +352,12 @@ function StoriesPage() {
 				id: folder.id,
 				name: folder.name,
 				isPrivate: folder.visibility === 'private' || folder.systemType === 'shared_with_me',
+				isTeam: isTeamFolder(folder),
 			});
 			id = 'parentId' in folder ? (folder.parentId ?? null) : null;
 		}
 		return [root, ...path];
-	}, [currentFolderId, folders, showArchived]);
+	}, [currentFolderId, folders, showArchived, view]);
 
 	const isLoading = showArchived
 		? project.isLoading || archivedStories.isLoading || archivedStandaloneStories.isLoading
@@ -359,7 +385,7 @@ function StoriesPage() {
 	async function handleProjectChange(projectId: string) {
 		const didSwitch = await switchProject(projectId);
 		if (didSwitch) {
-			navigate({ to: '/stories', search: { folderId: null } });
+			navigate({ to: '/stories', search: { folderId: null, view: undefined } });
 		}
 	}
 
@@ -750,6 +776,7 @@ function StoriesPage() {
 							onDeleteFolder={(folder) => setDialog({ kind: 'delete', folder })}
 							onArchiveFolder={handleArchiveFolder}
 							onRestoreFolder={handleRestoreFolder}
+							onShowFolderAccess={(folder) => setDialog({ kind: 'access', folder })}
 							className='mb-6'
 							selectedStoryIds={selectedStoryIds}
 							selectedFolderIds={selectedFolderIds}
@@ -777,6 +804,7 @@ function StoriesPage() {
 						onDeleteFolder={(folder) => setDialog({ kind: 'delete', folder })}
 						onArchiveFolder={handleArchiveFolder}
 						onRestoreFolder={handleRestoreFolder}
+						onShowFolderAccess={(folder) => setDialog({ kind: 'access', folder })}
 						onNewFolder={() => setDialog({ kind: 'create' })}
 						selectedStoryIds={selectedStoryIds}
 						selectedFolderIds={selectedFolderIds}
@@ -839,12 +867,13 @@ function StoriesPage() {
 					parentName={
 						dialog.folder.parentId
 							? (folders.find((f) => f.id === dialog.folder.parentId)?.name ?? 'parent folder')
-							: 'Root'
+							: 'Home'
 					}
 					hasChildren={
 						folders.some((f) => f.parentId === dialog.folder.id) ||
 						(folderItems.data ?? []).some((i) => i.folderId === dialog.folder.id)
 					}
+					teamGroupNames={ownsTeamGroups(dialog.folder, folders) ? dialog.folder.teamGroupNames : []}
 				/>
 			)}
 
@@ -885,8 +914,19 @@ function StoriesPage() {
 							setDialog(null);
 						}
 					}}
-					target={{ type: 'folder', folderId: dialog.folder.id, currentVisibility: dialog.folder.visibility }}
+					target={{ type: 'folder', folderId: dialog.folder.id }}
 					isOwner={dialog.folder.ownerId === session?.user?.id}
+				/>
+			)}
+
+			{dialog?.kind === 'access' && (
+				<FolderAccessDialog
+					folder={dialog.folder}
+					onOpenChange={(open) => {
+						if (!open) {
+							setDialog(null);
+						}
+					}}
 				/>
 			)}
 		</div>
@@ -940,4 +980,14 @@ function DragOverlayCard({ item, count }: { item: StoryItem | FolderItem; count:
 			)}
 		</div>
 	);
+}
+
+type StoriesView = { label: string; filters: StoriesPageFilters };
+
+function getInitialFilters(view: StoriesView | null): StoriesFilters {
+	if (!view) {
+		return DEFAULT_FILTERS;
+	}
+	const { format, certifiedOnly, liveOnly, owner } = view.filters;
+	return { ...DEFAULT_FILTERS, format, certifiedOnly, liveOnly, owner };
 }

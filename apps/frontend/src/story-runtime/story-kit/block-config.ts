@@ -1,4 +1,5 @@
 import { labelize } from '@nao/shared/chart-builder';
+import { isPieChart } from '@nao/shared/chart-types';
 import { isNumericColumn } from './columns';
 import { toChartValueFormat } from './format';
 import type { ChartType } from '@nao/shared/chart-types';
@@ -42,7 +43,10 @@ export interface ChartOptions extends ChartAxisProps, FormatOptions {
 	xKey?: string;
 	series?: SeriesInput[];
 	showDataLabels?: boolean;
+	showLegend?: boolean;
 	hideTotal?: boolean;
+	breakdownKey?: string;
+	breakdownLimit?: number;
 }
 
 export interface ResolvedChart {
@@ -55,6 +59,8 @@ export interface KitBlockElement {
 	props: Record<string, unknown>;
 }
 
+export type KitBlockSourceConfig = Omit<StoryBlockChartConfig, 'chart_type'> & { chart_type: string };
+
 export function blockRef<Component extends StoryKitEditableBlock>(
 	component: Component,
 	props: object,
@@ -65,16 +71,22 @@ export function blockRef<Component extends StoryKitEditableBlock>(
 export function resolveChart(
 	rows: Row[],
 	columns: string[],
-	{ xKey, series }: ChartOptions,
+	{ xKey, series, breakdownKey }: ChartOptions,
 	chartType?: ChartType,
 ): ResolvedChart {
 	const xAxisKey = chartType === 'scatter' ? (xKey ?? columns[0]) : resolveXKey(rows, columns, xKey);
-	const inputs = series ?? columns.filter((column) => column !== xAxisKey && isNumericColumn(rows, column));
+	const inputs =
+		series ??
+		columns.filter((column) => column !== xAxisKey && column !== breakdownKey && isNumericColumn(rows, column));
 	return { xAxisKey, series: inputs.map(toSeriesSpec) };
 }
 
 export function resolveXKey(rows: Row[], columns: string[], xKey?: string): string {
 	return xKey ?? columns.find((column) => !isNumericColumn(rows, column)) ?? columns[0];
+}
+
+export function resolveShowLegend(chartType: ChartType, resolved: ResolvedChart, options: ChartOptions = {}): boolean {
+	return options.showLegend ?? (isPieChart(chartType) || resolved.series.length > 1 || Boolean(options.breakdownKey));
 }
 
 export function toSeriesConfigs(series: SeriesSpec[], options: FormatOptions): displayChart.SeriesConfig[] {
@@ -131,7 +143,10 @@ export function chartBlockConfig(
 		y_axis_right_max: options.yAxisRightMax,
 		y_axis_right_label: options.yAxisRightLabel,
 		show_data_labels: options.showDataLabels,
+		show_legend: options.showLegend,
 		hide_total: options.hideTotal,
+		breakdown_key: options.breakdownKey,
+		breakdown_limit: options.breakdownLimit,
 	});
 }
 
@@ -153,7 +168,7 @@ export function kpiBlockConfig(
 	});
 }
 
-export function kitBlockFromConfig(config: StoryBlockChartConfig): KitBlockElement {
+export function kitBlockFromConfig(config: KitBlockSourceConfig): KitBlockElement {
 	if (config.chart_type === 'kpi_card') {
 		const [value] = config.series;
 		return {
@@ -185,12 +200,15 @@ export function kitBlockFromConfig(config: StoryBlockChartConfig): KitBlockEleme
 			yAxisRightMax: config.y_axis_right_max,
 			yAxisRightLabel: config.y_axis_right_label,
 			showDataLabels: config.show_data_labels,
+			showLegend: config.show_legend,
 			hideTotal: config.hide_total,
+			breakdownKey: config.breakdown_key,
+			breakdownLimit: config.breakdown_limit,
 		}),
 	};
 }
 
-function presetForChartType(chartType: ChartType): KitBlockElement {
+function presetForChartType(chartType: string): KitBlockElement {
 	switch (chartType) {
 		case 'bar':
 			return { component: 'BarChart', props: {} };

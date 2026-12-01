@@ -1,14 +1,15 @@
-import type { RepoProvider } from '@nao/shared/types';
 import { TRPCError } from '@trpc/server';
 
-import * as userQueries from '../queries/user.queries';
-import { resolveContextRepository, resolveContextSourceGitToken } from '../utils/context-repo';
+import { resolveContextRepository } from '../utils/context-repo';
 import type { ContextExplorerFileAccess } from './context-explorer.service';
 import {
 	type ContextExplorerGitContext,
+	type ContextExplorerGitResolution,
 	resolveContextExplorerGit,
 	resolveContextExplorerGitSafely,
 } from './context-explorer-git.service';
+import { readManagedGithubRepositoryFullName } from './managed-github-repository';
+import { resolveRepositoryProvider } from './shared-github-token.service';
 
 interface ContextExplorerUser {
 	id: string;
@@ -23,10 +24,12 @@ export async function createSafeFileAccess(
 	user: ContextExplorerUser,
 ): Promise<ContextExplorerFileAccess> {
 	const context = await createGitContext(projectId, projectPath, user);
+	const git = await resolveContextExplorerGitSafely(context);
 	return {
 		projectFolder: context.projectFolder,
-		git: await resolveContextExplorerGitSafely(context),
+		git,
 		draftOwner: { projectId, userId: user.id },
+		managedRepository: await resolveManagedRepository(git, context),
 	};
 }
 
@@ -36,11 +39,24 @@ export async function createStrictFileAccess(
 	user: ContextExplorerUser,
 ): Promise<ContextExplorerFileAccess> {
 	const context = await createGitContext(projectId, projectPath, user);
+	const git = await resolveContextExplorerGit(context);
 	return {
 		projectFolder: context.projectFolder,
-		git: await resolveContextExplorerGit(context),
+		git,
 		draftOwner: { projectId, userId: user.id },
+		managedRepository: await resolveManagedRepository(git, context),
 	};
+}
+
+async function resolveManagedRepository(
+	git: ContextExplorerGitResolution,
+	context: ContextExplorerGitContext,
+): Promise<ContextExplorerFileAccess['managedRepository']> {
+	if (git.status !== 'unavailable' || git.reason !== 'no-repo') {
+		return null;
+	}
+	const repoFullName = await readManagedGithubRepositoryFullName(context.projectFolder);
+	return repoFullName ? { repoFullName, author: context.user } : null;
 }
 
 export async function createGitContext(
@@ -52,18 +68,13 @@ export async function createGitContext(
 		throw new TRPCError({ code: 'BAD_REQUEST', message: 'No project path configured.' });
 	}
 	const repository = await resolveContextRepository(projectId);
+	const provider = await resolveRepositoryProvider(projectId, repository?.provider ?? 'github');
 	return {
 		projectId,
 		projectFolder: projectPath,
 		userId: user.id,
 		user: { name: user.name, email: user.email },
-		token:
-			repository?.provider === 'generic'
-				? resolveContextSourceGitToken()
-				: await getProviderToken(repository?.provider ?? 'github', user.id),
+		token: await provider.getToken(user.id),
+		providerOverride: repository ? provider : undefined,
 	};
-}
-
-export function getProviderToken(provider: RepoProvider, userId: string): Promise<string | null> {
-	return provider === 'gitlab' ? userQueries.getGitlabToken(userId) : userQueries.getGithubToken(userId);
 }

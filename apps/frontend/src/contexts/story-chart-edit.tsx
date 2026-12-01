@@ -57,6 +57,8 @@ interface StoryChartEditProviderProps {
 	storySlug: string;
 	storyTitle: string;
 	storyCode: string;
+	storyVersion?: number;
+	enabled?: boolean;
 	children: React.ReactNode;
 }
 
@@ -65,18 +67,29 @@ export function StoryChartEditProvider({
 	storySlug,
 	storyTitle,
 	storyCode,
+	storyVersion,
+	enabled = true,
 	children,
 }: StoryChartEditProviderProps) {
-	const { replaceBlock, isSaving } = useStoryBlockEdit({ chatId, storySlug, storyTitle, storyCode });
+	const { replaceBlock, isSaving } = useStoryBlockEdit({
+		chatId,
+		storySlug,
+		storyTitle,
+		storyCode,
+		storyVersion,
+	});
 
 	const saveChart = useCallback(
 		(rawTag: string, config: EditableChartInput) => replaceBlock(rawTag, buildStoryChartBlock(config)),
 		[replaceBlock],
 	);
 
-	const value = useMemo<StoryChartEditHandlers>(
-		() => ({ saveChart, isSaving, saveDescription: VERSION_SAVE_DESCRIPTION, story: { chatId, storySlug } }),
-		[saveChart, isSaving, chatId, storySlug],
+	const value = useMemo<StoryChartEditHandlers | null>(
+		() =>
+			enabled
+				? { saveChart, isSaving, saveDescription: VERSION_SAVE_DESCRIPTION, story: { chatId, storySlug } }
+				: null,
+		[enabled, saveChart, isSaving, chatId, storySlug],
 	);
 
 	return <StoryChartEditContext.Provider value={value}>{children}</StoryChartEditContext.Provider>;

@@ -5,6 +5,7 @@ import type { Payload } from 'recharts/types/component/DefaultLegendContent';
 import { formatPercentShare, sumPercentStackBase } from './chart-builder';
 import { CHART_NUMBER_LOCALE, formatChartValue } from './chart-values';
 import { type ClassNameMerger, joinClassNames } from './class-names';
+import { partAttributes } from './story-parts';
 import type * as displayChart from './tools/display-chart';
 
 export const CHART_THEMES = { light: '', dark: '.dark' } as const;
@@ -137,7 +138,7 @@ export function ChartTooltipContent({
 				{visiblePayload.map((item, index) => {
 					const key = `${nameKey || item.name || item.dataKey || 'value'}`;
 					const itemConfig = getPayloadConfigFromPayload(config, item, key);
-					const indicatorColor = color || item.payload.fill || item.color;
+					const indicatorColor = color || item.payload.fill || itemConfig?.color || item.color;
 
 					return (
 						<div
@@ -227,6 +228,7 @@ type LegendContentProps = React.ComponentProps<'div'> &
 		hideIcon?: boolean;
 		nameKey?: string;
 		onItemClick?: (dataKey: string) => void;
+		onItemDoubleClick?: (dataKey: string) => void;
 		payload?: (Payload & { isHidden?: boolean })[];
 		cn?: ClassNameMerger;
 	};
@@ -241,6 +243,7 @@ export function ChartLegendContent({
 	align = 'center',
 	nameKey,
 	onItemClick,
+	onItemDoubleClick,
 	cn = joinClassNames,
 }: LegendContentProps) {
 	const { config } = useChart();
@@ -281,6 +284,12 @@ export function ChartLegendContent({
 								item.isHidden && 'nao-chart-legend__item--hidden opacity-40',
 							)}
 							onClick={() => onItemClick?.(dataKey)}
+							onDoubleClick={() => onItemDoubleClick?.(dataKey)}
+							{...partAttributes({
+								kind: 'legend-item',
+								series: dataKey,
+								label: typeof itemConfig?.label === 'string' ? itemConfig.label : dataKey,
+							})}
 						>
 							{itemConfig?.icon && !hideIcon ? (
 								<itemConfig.icon />

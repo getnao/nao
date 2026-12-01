@@ -32,6 +32,7 @@ import type {
 	ThinkingDisplay,
 } from '../types/llm';
 import { withProgressUpdates } from './anthropic-progress-updates';
+import { toDatabricksServingSettings } from './databricks';
 import {
 	DEFAULT_TEMPERATURE_MAX,
 	EFFORT_OPTIONS,
@@ -39,11 +40,13 @@ import {
 	EFFORT_TO_BEDROCK,
 	EFFORT_TO_GEMINI_LEVEL,
 	EFFORT_TO_OPENAI,
+	findKnownModel,
 	getModelCapabilities,
 	isAnthropicApiModel,
 	OPENAI_COMPATIBLE_BASE_URLS,
 	PROVIDER_META,
 } from './provider-meta';
+import { TOOL_RESULT_CLEARING_EDIT } from './tool-result-clearing';
 import { withWellFormedPrompt } from './well-formed-prompt';
 
 export {
@@ -73,30 +76,7 @@ export const LLM_PROVIDERS: LlmProvidersType = {
 		create: (settings, modelId) => withProgressUpdates(createAnthropic(settings).chat(modelId)),
 		defaultOptions: {
 			disableParallelToolUse: false,
-			contextManagement: {
-				edits: [
-					{
-						type: 'clear_tool_uses_20250919',
-						trigger: {
-							type: 'input_tokens',
-							value: 180_000,
-						},
-						clearToolInputs: false,
-						excludeTools: [
-							'codemode',
-							'display_chart',
-							'execute_semantic_query',
-							'execute_sql',
-							'execute_sandboxed_code',
-							'grep',
-							'list',
-							'read',
-							'search',
-							'story',
-						],
-					},
-				],
-			},
+			contextManagement: { edits: [TOOL_RESULT_CLEARING_EDIT] },
 		} satisfies AnthropicProviderOptions,
 	},
 	openai: {
@@ -165,10 +145,10 @@ export const LLM_PROVIDERS: LlmProvidersType = {
 			const location = creds?.location || process.env.GOOGLE_VERTEX_LOCATION || 'global';
 
 			const googleAuthOptions = buildVertexAuthOptions(creds);
-			const config = { project, location, baseURL: settings.baseURL, googleAuthOptions };
+			const config = { project, location, baseURL: settings.baseURL, fetch: settings.fetch, googleAuthOptions };
 
 			if (modelId.startsWith('claude-')) {
-				return createVertexAnthropic(config)(modelId);
+				return createVertexAnthropic({ ...config, fetch: withUnforcedToolChoice(settings.fetch) })(modelId);
 			}
 			return createVertex(config)(modelId);
 		},
@@ -184,12 +164,18 @@ export const LLM_PROVIDERS: LlmProvidersType = {
 
 			return createAzure({
 				apiKey: settings.apiKey,
+				fetch: settings.fetch,
 				...(settings.baseURL ? { baseURL: settings.baseURL } : resourceName ? { resourceName } : {}),
 				...(apiVersion && { apiVersion }),
 				...(useDeploymentBasedUrls && { useDeploymentBasedUrls }),
 			})(modelId);
 		},
 		defaultOptions: { store: false, reasoningSummary: 'auto' },
+	},
+	databricks: {
+		...PROVIDER_META.databricks,
+		create: (settings, modelId) =>
+			createCompatibleModel('databricks', toDatabricksServingSettings(settings), modelId),
 	},
 	qwen: {
 		...PROVIDER_META.qwen,
@@ -235,6 +221,7 @@ function createCompatibleModel(provider: LlmProvider, settings: ProviderSettings
 		name: provider,
 		baseURL,
 		apiKey: settings.apiKey,
+		fetch: settings.fetch,
 		includeUsage: true,
 		supportsStructuredOutputs: true,
 	}).chatModel(modelId);
@@ -343,16 +330,24 @@ export function createProviderModel(
 }
 
 export function getContextWindow(provider: LlmProvider, modelId: string): number {
-	const models = LLM_PROVIDERS[providerKind(provider)].models;
-	return models.find((m) => m.id === modelId)?.contextWindow ?? DEFAULT_CONTEXT_WINDOW;
+	return findKnownModel(provider, modelId)?.contextWindow ?? DEFAULT_CONTEXT_WINDOW;
 }
 
 function resolveDefaultOptions(provider: LlmProvider, modelId: string, defaultOptions: object): object {
-	if (getModelCapabilities(provider, modelId)?.thinking !== 'none') {
-		return defaultOptions;
+	if (getModelCapabilities(provider, modelId)?.thinking === 'none') {
+		const { reasoningSummary: _reasoningSummary, ...sampling } = defaultOptions as { reasoningSummary?: unknown };
+		return sampling;
 	}
-	const { reasoningSummary: _reasoningSummary, ...sampling } = defaultOptions as { reasoningSummary?: unknown };
-	return sampling;
+	return isListedOpenAiReasoningModel(provider, modelId)
+		? { ...defaultOptions, forceReasoning: true }
+		: defaultOptions;
+}
+
+/** The OpenAI SDK spots reasoning models by id prefix and drops every reasoning option on ids it does not know, such as `gpt-6-sol`. */
+function isListedOpenAiReasoningModel(provider: LlmProvider, modelId: string): boolean {
+	const kind = providerKind(provider);
+	const thinking = findKnownModel(provider, modelId)?.capabilities?.thinking;
+	return (kind === 'nao' || kind === 'openai') && thinking !== undefined && thinking !== 'none';
 }
 
 function resolveInferenceOptions(
@@ -523,6 +518,7 @@ function resolveThinking(
 			return resolveEffortThinking(effort, (e) => ({ reasoningEffort: e }));
 		case 'qwen':
 			return resolveQwenThinking(capabilities, settings);
+		case 'databricks':
 		case 'requesty':
 		case 'openaiCompatible':
 			// The SDK turns this into the `reasoning_effort` field of the OpenAI chat API.
@@ -686,6 +682,20 @@ function mergeProviderOverrides(
 		merged.thinkingConfig = { ...a, ...b };
 	}
 	return merged;
+}
+
+/**
+ * The newest Claude models reject a forced tool call, which the SDK sends for `toolChoice: 'required'` and, on
+ * Vertex, for every structured output. Every Claude model accepts the same request with `auto`.
+ */
+function withUnforcedToolChoice(baseFetch: typeof fetch = fetch): typeof fetch {
+	return ((input, init) => {
+		const body = JSON.parse(init?.body as string);
+		if (body.tool_choice?.type === 'any') {
+			body.tool_choice.type = 'auto';
+		}
+		return baseFetch(input, { ...init, body: JSON.stringify(body) });
+	}) as typeof fetch;
 }
 
 function getProviderModelConfig<P extends LlmProviderKind>(provider: P, modelId: string): ProviderConfigMap[P] {

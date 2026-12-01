@@ -3,6 +3,7 @@ import { z } from 'zod/v4';
 
 import { MESSAGE_SOURCES } from './chat';
 import { llmProviderSchema } from './llm';
+import type { StoryMonitoringTab } from './story-monitoring';
 
 export const granularitySchema = z.enum(['hour', 'day', 'month']);
 export type Granularity = z.infer<typeof granularitySchema>;
@@ -86,6 +87,10 @@ export interface UserProjectPreferences {
 export interface StoredUserPreferences extends UserPreferences {
 	projectPreferences?: Record<string, UserProjectPreferences>;
 	supportRequestSentAt?: number;
+	githubStarPromptDismissedAt?: number;
+	webConversationsStarted?: number;
+	/** When the user last opened each monitoring tab, per story. */
+	storyMonitoringSeenAt?: Record<string, Partial<Record<StoryMonitoringTab, number>>>;
 }
 
 export function resolveUsagePeriod(
@@ -161,6 +166,7 @@ const usageFilterObjectSchema = z.object({
 	period: usagePeriodRangeSchema,
 	granularity: granularitySchema.optional(),
 	provider: llmProviderSchema.optional(),
+	llmConfigIds: z.array(z.string().min(1)).optional(),
 	userNames: z.array(z.string()).optional(),
 	sources: z.array(z.enum(USAGE_SOURCES)).optional(),
 });
@@ -201,6 +207,9 @@ export interface UsageRecord {
 	date: string;
 	messageCount: number;
 	webMessageCount: number;
+	automationEditorMessageCount: number;
+	contextEditorMessageCount: number;
+	automationMessageCount: number;
 	slackMessageCount: number;
 	teamsMessageCount: number;
 	telegramMessageCount: number;

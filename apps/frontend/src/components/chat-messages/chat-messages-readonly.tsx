@@ -5,7 +5,8 @@ import { filterSupersededExecuteSqlParts } from '@nao/shared/execute-sql-parts';
 import { UserMessageBubble } from './user-message';
 import type { StickToBottomContext } from 'use-stick-to-bottom';
 import type { ForkMetadata, MessageModel, UIMessage } from '@nao/backend/chat';
-import { SelectionCitationExcerpt } from '@/components/selection-citation-excerpt';
+import type { CitationData } from '@nao/shared/types';
+import { CitationPill } from '@/components/citation-pill';
 import { MessageModelLabel } from '@/components/chat-messages/message-model-label';
 import { AnswerDuration, MessageDateTime } from '@/components/chat-messages/message-timing';
 import { checkAssistantMessageHasContent, groupMessages, groupToolCalls } from '@/lib/ai';
@@ -20,6 +21,7 @@ import { AssistantCompaction } from '@/components/chat-messages/assistant-compac
 import { AssistantMessageProvider } from '@/contexts/assistant-message';
 import { MessageParts } from '@/components/chat-messages/assistant-message';
 import { useToolCallDensity } from '@/hooks/use-tool-call-density';
+import { getAnswerDurationMs, getOriginalTimestamp } from '@/hooks/use-answer-duration';
 
 export type FeedbackRecommendationMap = Record<string, { id: string; title: string; status: string }>;
 export type MessageModelMap = Record<string, MessageModel>;
@@ -63,10 +65,12 @@ export function ChatMessagesReadonly({
 		if (!isForkedMessage) {
 			return null;
 		}
-		const rawText = forkMetadata.selectionText;
-		const text = rawText.length > 200 ? `${rawText.slice(0, 200)}\u2026` : rawText;
-		const citationLabel = `@chars ${forkMetadata.selectionStart}–${forkMetadata.selectionEnd}`;
-		return { id: isForkedMessage.id, citation: citationLabel, text };
+		return {
+			id: isForkedMessage.id,
+			start: forkMetadata.selectionStart,
+			end: forkMetadata.selectionEnd,
+			text: forkMetadata.selectionText,
+		};
 	}, [messages, forkMetadata]);
 
 	return (
@@ -109,7 +113,7 @@ const MessageGroupReadonly = ({
 }: {
 	userMessage: UIMessage | null;
 	assistantMessages: UIMessage[];
-	citation: { id: string; citation: string; text: string } | null;
+	citation: ForkCitation | null;
 	feedbackRecommendations?: FeedbackRecommendationMap;
 	messageModels?: MessageModelMap;
 	showTimestamps: boolean;
@@ -142,7 +146,7 @@ const MessageBlockReadonly = ({
 }: {
 	message: UIMessage;
 	previousMessage: UIMessage | undefined;
-	citation: { id: string; citation: string; text: string } | null;
+	citation: ForkCitation | null;
 	feedbackRecommendations?: FeedbackRecommendationMap;
 	messageModels?: MessageModelMap;
 	showTimestamps: boolean;
@@ -214,7 +218,10 @@ const AssistantMessageReadonly = memo(
 		}
 
 		return (
-			<AssistantMessageProvider isSettled={true}>
+			<AssistantMessageProvider
+				isSettled={true}
+				durationMs={getAnswerDurationMs(answerStartedAt, getOriginalTimestamp(message))}
+			>
 				<div className={cn('group px-3 flex flex-col gap-2 bg-transparent')} data-replay-target-id={message.id}>
 					<MessageParts parts={messageParts} />
 
@@ -268,10 +275,12 @@ const AssistantMessageReadonly = memo(
 	},
 );
 
-const CitationBlockReadonly = ({ citation }: { citation: { id: string; citation: string; text: string } }) => {
+type ForkCitation = CitationData & { id: string };
+
+const CitationBlockReadonly = ({ citation }: { citation: ForkCitation }) => {
 	return (
-		<div className='px-4 py-3 border border-border bg-background shrink-0 rounded-xl'>
-			<SelectionCitationExcerpt label={citation.citation} text={citation.text} maxLength={0} />
+		<div className='flex shrink-0 justify-end'>
+			<CitationPill citation={citation} />
 		</div>
 	);
 };

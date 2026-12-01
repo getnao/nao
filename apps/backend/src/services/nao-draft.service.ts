@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import path from 'node:path';
 
 import type {
 	ContextChangedFile,
@@ -12,11 +13,21 @@ import { TRPCError } from '@trpc/server';
 import type { DBContextDraftFile } from '../db/abstractSchema';
 import type { DraftOwner } from '../queries/context-draft.queries';
 import * as contextDraftQueries from '../queries/context-draft.queries';
-import { normalizeProjectPath, resolveContextRepository } from '../utils/context-repo';
+import {
+	getCommittedProjectPaths,
+	getWorktreeProjectRoot,
+	normalizeProjectPath,
+	resolveContextRepository,
+	type ResolvedContextRepo,
+} from '../utils/context-repo';
+import { tryRunGit } from '../utils/git-repo';
+import { writeFileAtomically } from '../utils/safe-file-write';
 import {
 	compareTreeEntries,
 	getFileTree,
 	hashContent,
+	MAX_SEARCH_FILES,
+	MAX_SEARCH_PREVIEW_LENGTH,
 	readValidatedContextFileSync,
 	resolveAndValidatePath,
 	searchFileContents,
@@ -42,7 +53,10 @@ export async function getNaoDraftFileTree(owner: DraftOwner, projectFolder: stri
 	return entries;
 }
 
-/** Searches the live files with the draft's content in place of theirs, and the files the draft adds. */
+/**
+ * Searches the live files with the draft's content in place of theirs, and the files the draft adds, within the
+ * limits of the live search. The draft matches come first, so a busy live search cannot hide the user's own edits.
+ */
 export async function searchNaoDraftContents(
 	owner: DraftOwner,
 	projectFolder: string,
@@ -57,9 +71,10 @@ export async function searchNaoDraftContents(
 		const result = searchText(`/${file.path}`, file.content, query);
 		return result ? [result] : [];
 	});
+	const results = [...draftResults, ...liveSearch.results.filter((result) => !draftPaths.has(result.path))];
 	return {
-		results: [...liveSearch.results.filter((result) => !draftPaths.has(result.path)), ...draftResults],
-		truncated: liveSearch.truncated,
+		results: results.slice(0, MAX_SEARCH_FILES),
+		truncated: liveSearch.truncated || results.length > MAX_SEARCH_FILES,
 	};
 }
 
@@ -97,6 +112,41 @@ export async function discardNaoDraftFile(
 
 export async function discardAllNaoDraftFiles(owner: DraftOwner): Promise<void> {
 	await contextDraftQueries.deleteDraftFiles(owner);
+}
+
+/**
+ * Carries the edits a user saved in nao into their worktree of the repository the project was just connected to,
+ * where they show as changes ready to commit. A file keeps its draft when Changes would not list it there, when it
+ * cannot be written, or when it was saved again meanwhile.
+ */
+export async function moveNaoDraftToWorktree(owner: DraftOwner, repo: ResolvedContextRepo): Promise<void> {
+	const trackedPaths = getCommittedProjectPaths(repo);
+	const worktreeProjectRoot = getWorktreeProjectRoot(repo);
+	for (const file of await listSortedDraftFiles(owner)) {
+		const isListedInChanges = trackedPaths.has(file.path) || isNewFileGitShows(repo, file);
+		if (isListedInChanges && writeWorktreeFile(worktreeProjectRoot, file)) {
+			await contextDraftQueries.deleteDraftFileIfUnchanged(owner, file.path, file.content);
+		}
+	}
+}
+
+/** A file the repository does not track only shows as a change when the project has no such file and git does not ignore it. */
+function isNewFileGitShows(repo: ResolvedContextRepo, file: DBContextDraftFile): boolean {
+	const repositoryPath = repo.projectPrefix ? `${repo.projectPrefix}/${file.path}` : file.path;
+	const isIgnored = tryRunGit(repo.worktreeRoot, ['check-ignore', '--quiet', '--', repositoryPath]) !== null;
+	return file.baseHash === null && !isIgnored;
+}
+
+function writeWorktreeFile(worktreeProjectRoot: string, file: DBContextDraftFile): boolean {
+	const displayPath = `/${file.path}`;
+	try {
+		const { realPath, root } = resolveAndValidatePath(displayPath, worktreeProjectRoot);
+		fs.mkdirSync(path.dirname(realPath), { recursive: true });
+		writeFileAtomically({ content: file.content, displayPath, root, target: realPath });
+		return true;
+	} catch {
+		return false;
+	}
 }
 
 export async function readNaoDraft(owner: DraftOwner, projectFolder: string): Promise<DraftSource> {
@@ -176,7 +226,7 @@ function searchText(virtualPath: string, content: string, query: string): FileCo
 		path: virtualPath,
 		count: matchingLines.reduce((total, line) => total + line.count, 0),
 		line: first.line,
-		text: first.text.trim(),
+		text: first.text.trim().slice(0, MAX_SEARCH_PREVIEW_LENGTH),
 	};
 }
 

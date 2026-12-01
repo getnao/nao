@@ -2,9 +2,12 @@ import { describe, expect, it } from 'vitest';
 
 import { buildStoryChartBlock, buildStoryFilterBlock, buildStoryMapBlock } from '../src/chart-block';
 import {
+	extractQueryIds,
 	getGridTemplateColumns,
 	getStoryFiltersFromCode,
+	getStoryParametersFromCode,
 	groupBlocksIntoGrid,
+	incompleteMapMessage,
 	insertGridColumn,
 	mapBlockToInput,
 	parseChartBlock,
@@ -15,6 +18,7 @@ import {
 	reorderGridColumns,
 	resizeGridColumns,
 	resolveGridWidths,
+	resolveStoryParameters,
 	setGridColumnsMarkup,
 	splitCodeIntoSegments,
 	splitGridColumnsRaw,
@@ -594,6 +598,62 @@ describe('splitCodeIntoSegments chart total visibility', () => {
 	});
 });
 
+describe('splitCodeIntoSegments chart breakdown', () => {
+	it('round-trips breakdown_key and breakdown_limit through buildStoryChartBlock', () => {
+		const code = buildStoryChartBlock({
+			query_id: 'q1',
+			chart_type: 'stacked_area',
+			x_axis_key: 'week',
+			x_axis_type: 'date',
+			series: [{ data_key: 'domains' }],
+			title: 'Domains by version',
+			breakdown_key: 'nao_version',
+			breakdown_limit: 5,
+		});
+
+		expect(chartOf(code)).toMatchObject({ breakdownKey: 'nao_version', breakdownLimit: 5 });
+	});
+});
+
+describe('splitCodeIntoSegments chart legend visibility', () => {
+	const chartWithLegend = (attr: string) =>
+		`<chart query_id="q1" chart_type="bar" x_axis_key="month" series='[{"data_key":"rev"}]'${attr} />`;
+
+	it('parses an explicit show_legend and leaves it unset when omitted', () => {
+		expect(chartOf(chartWithLegend(' show_legend="false"'))?.showLegend).toBe(false);
+		expect(chartOf(chartWithLegend(' show_legend="true"'))?.showLegend).toBe(true);
+		expect(chartOf(chartWithLegend(''))?.showLegend).toBeUndefined();
+	});
+
+	it.each([true, false])('round-trips show_legend=%s through buildStoryChartBlock', (showLegend) => {
+		const code = buildStoryChartBlock({
+			query_id: 'q1',
+			chart_type: 'bar',
+			x_axis_key: 'month',
+			x_axis_type: null,
+			series: [{ data_key: 'rev' }],
+			title: 'Revenue',
+			show_legend: showLegend,
+		});
+
+		expect(code).toContain(`show_legend="${showLegend}"`);
+		expect(chartOf(code)?.showLegend).toBe(showLegend);
+	});
+
+	it('omits show_legend from the block when unset', () => {
+		const code = buildStoryChartBlock({
+			query_id: 'q1',
+			chart_type: 'bar',
+			x_axis_key: 'month',
+			x_axis_type: null,
+			series: [{ data_key: 'rev' }],
+			title: 'Revenue',
+		});
+
+		expect(code).not.toContain('show_legend=');
+	});
+});
+
 describe('splitCodeIntoSegments slash-in-attribute handling', () => {
 	it('parses a chart whose title contains a slash', () => {
 		const code =
@@ -719,6 +779,55 @@ describe('story filter tags', () => {
 			},
 		]);
 	});
+
+	it('builds, parses, and extracts an options query source', () => {
+		const code = buildStoryFilterBlock({
+			id: 'customer',
+			label: 'Customer',
+			type: 'multi_select',
+			options_query_id: 'query_customer_options',
+		});
+
+		expect(code).toContain('options_query_id="query_customer_options"');
+		expect(getStoryFiltersFromCode(code)).toEqual([
+			{
+				id: 'customer',
+				label: 'Customer',
+				filterType: 'multi_select',
+				optionsQueryId: 'query_customer_options',
+				rawTag: expect.any(String),
+			},
+		]);
+		expect(extractQueryIds(code)).toEqual(new Set(['query_customer_options']));
+	});
+
+	it('parses exact text filters and dependent selects', () => {
+		const code = [
+			buildStoryFilterBlock({ id: 'user', label: 'User ID', type: 'text', value_type: 'number' }),
+			buildStoryFilterBlock({
+				id: 'subcategory',
+				column: 'subcategory',
+				type: 'multi_select',
+				table: 'products',
+				depends_on: 'category',
+				allow_custom: true,
+			}),
+		].join('\n');
+
+		expect(getStoryFiltersFromCode(code)).toEqual([
+			{ id: 'user', label: 'User ID', filterType: 'text', valueType: 'number', rawTag: expect.any(String) },
+			{
+				id: 'subcategory',
+				column: 'subcategory',
+				label: 'subcategory',
+				filterType: 'multi_select',
+				table: 'products',
+				dependsOn: 'category',
+				allowCustom: true,
+				rawTag: expect.any(String),
+			},
+		]);
+	});
 });
 
 describe('buildStoryMapBlock', () => {
@@ -829,5 +938,100 @@ describe('mapBlockToInput', () => {
 	it('defaults the map type to points', () => {
 		const map = parseMapBlock('query_id="q1" latitude_key="lat" longitude_key="lng" title="Points"');
 		expect(mapBlockToInput(map!).map_type).toBe('points');
+	});
+});
+
+describe('incomplete map blocks', () => {
+	it('keeps a point map without coordinates as a segment naming the missing attributes', () => {
+		const segments = splitCodeIntoSegments(
+			'## Stores\n<map query_id="query_46a998e7" map_type="scatter_bubble" title="Stores" />',
+		);
+
+		expect(segments).toMatchObject([
+			{ type: 'markdown', content: '## Stores' },
+			{
+				type: 'map',
+				map: { queryId: 'query_46a998e7', missingAttributes: ['latitude_key', 'longitude_key'] },
+			},
+		]);
+	});
+
+	it('names only the coordinate column that is missing', () => {
+		const map = parseMapBlock('query_id="q1" map_type="points" latitude_key="lat"');
+		expect(map?.missingAttributes).toEqual(['longitude_key']);
+	});
+
+	it('does not flag a complete point map or a choropleth', () => {
+		const points = parseMapBlock('query_id="q1" map_type="points" latitude_key="lat" longitude_key="lng"');
+		const choropleth = parseMapBlock('query_id="q1" map_type="choropleth" value_key="v" geometry_key="g"');
+
+		expect(points).not.toHaveProperty('missingAttributes');
+		expect(choropleth).not.toHaveProperty('missingAttributes');
+	});
+
+	it('describes the incomplete map for the placeholder', () => {
+		const map = parseMapBlock('query_id="q1" map_type="points"');
+		expect(incompleteMapMessage(map!)).toBe(
+			'Map cannot be displayed: the <map> tag is missing latitude_key, longitude_key (query: q1)',
+		);
+	});
+});
+
+describe('story parameters', () => {
+	const code = [
+		`<parameter id="metric" label="Metric" type="metric" options='[{"value":"revenue","label":"Revenue"},{"value":"unique_sales","label":"Unique sales"}]' default="revenue" />`,
+		'## {{ params.metric.label }} by week',
+		`<chart query_id="query_1" chart_type="line" x_axis_key="metric_time__week" series='[{"data_key":"{{ params.metric }}","label":"{{ params.metric.label }}"}]' />`,
+	].join('\n');
+
+	it('parses parameter tags with labelled options', () => {
+		expect(getStoryParametersFromCode(code)).toEqual([
+			{
+				id: 'metric',
+				label: 'Metric',
+				parameterType: 'metric',
+				options: [
+					{ value: 'revenue', label: 'Revenue' },
+					{ value: 'unique_sales', label: 'Unique sales' },
+				],
+				defaultValue: 'revenue',
+				rawTag: expect.any(String),
+			},
+		]);
+	});
+
+	it('substitutes defaults in markdown and tags while keeping the raw tag', () => {
+		const segments = splitCodeIntoSegments(code);
+		expect(segments.map((segment) => segment.type)).toEqual(['markdown', 'chart']);
+		expect(segments[0]).toEqual({ type: 'markdown', content: '## Revenue by week' });
+		const chart = segments[1].type === 'chart' ? segments[1].chart : null;
+		expect(chart?.series[0]).toMatchObject({ data_key: 'revenue', label: 'Revenue' });
+		expect(chart?.rawTag).toContain('{{ params.metric }}');
+	});
+
+	it('substitutes the selected option', () => {
+		const parameters = resolveStoryParameters(getStoryParametersFromCode(code), { metric: 'unique_sales' });
+		const segments = splitCodeIntoSegments(code, parameters);
+		expect(segments[0]).toEqual({ type: 'markdown', content: '## Unique sales by week' });
+	});
+
+	it('escapes inserted labels for plain and JSON attributes', () => {
+		const quotedCode = [
+			`<parameter id="metric" options='[{"value":"net_revenue","label":"Revenue \\u0022net\\u0022 & co\\u0027s"}]' />`,
+			`<chart query_id="query_1" chart_type="line" x_axis_key="month" title="{{ params.metric.label }}" series='[{"data_key":"{{ params.metric }}","label":"{{ params.metric.label }}"}]' />`,
+		].join('\n');
+		const chart = splitCodeIntoSegments(quotedCode).find((segment) => segment.type === 'chart');
+
+		expect(chart?.type === 'chart' && chart.chart.title).toBe(`Revenue "net" & co's`);
+		expect(chart?.type === 'chart' && chart.chart.series[0]).toMatchObject({
+			data_key: 'net_revenue',
+			label: `Revenue "net" & co's`,
+		});
+	});
+
+	it('falls back to the default for unknown selections', () => {
+		expect(resolveStoryParameters(getStoryParametersFromCode(code), { metric: 'orders' })).toEqual({
+			metric: { value: 'revenue', label: 'Revenue' },
+		});
 	});
 });

@@ -5,7 +5,6 @@ import type { DownloadFormat } from '@nao/shared/types';
 
 import type { CustomStoryViewMode } from '@/components/custom-story/custom-story-view-mode';
 import type { CustomStoryFileSource } from '@/components/custom-story/story-data-options';
-import { AssetAnalyticsDialog } from '@/components/asset-analytics-dialog';
 import { CustomStoryBody } from '@/components/custom-story/custom-story-body';
 import { CustomStoryFiles } from '@/components/custom-story/custom-story-files';
 import { CustomStoryViewLayers } from '@/components/custom-story/custom-story-view-mode';
@@ -14,7 +13,10 @@ import { useStoryViewerAgentState } from '@/components/side-panel/hooks/use-stor
 import { useStoryViewerSwitchStory } from '@/components/side-panel/hooks/use-story-viewer-switch-story';
 import { StoryHeader } from '@/components/side-panel/story-header';
 import { StoryViewer } from '@/components/side-panel/story-viewer';
+import { StoryMonitoringDialog } from '@/components/story-monitoring-dialog';
 import { useSidePanel } from '@/contexts/side-panel';
+import { useCitedElementFollower } from '@/hooks/use-cited-element-follower';
+import { useCodeRevealFollower } from '@/hooks/use-code-reveal';
 import { useTrackViewDuration } from '@/hooks/use-track-view-duration';
 import { isNotFoundError } from '@/lib/trpc-error';
 import { trpc, trpcClient } from '@/main';
@@ -28,6 +30,8 @@ interface ReadonlyCustomStoryViewerProps {
 export function ReadonlyCustomStoryViewer({ chatId, storySlug, access }: ReadonlyCustomStoryViewerProps) {
 	const { close, setCurrentStorySlug, isReplay, shareSource } = useSidePanel();
 	const [viewMode, setViewMode] = useState<CustomStoryViewMode>('app');
+	useCodeRevealFollower(storySlug, () => setViewMode('files'));
+	useCitedElementFollower(storySlug, () => setViewMode('app'));
 	const [isAnalyticsOpen, setIsAnalyticsOpen] = useState(false);
 	const contentQuery = useQuery(trpc.customStoryViewer.getVersion.queryOptions({ access, storySlug }));
 	const content = contentQuery.data;
@@ -74,7 +78,7 @@ export function ReadonlyCustomStoryViewer({ chatId, storySlug, access }: Readonl
 				viewMode={viewMode}
 				onViewModeChange={setViewMode}
 				currentVersion={content ? 1 : 0}
-				versionDates={content ? [content.version.createdAt] : []}
+				versions={content ? [{ createdAt: content.version.createdAt }] : []}
 				versionNumber={content?.version.number}
 				versionDate={content?.version.createdAt}
 				onSelectVersion={ignore}
@@ -122,10 +126,9 @@ export function ReadonlyCustomStoryViewer({ chatId, storySlug, access }: Readonl
 				}
 			/>
 
-			<AssetAnalyticsDialog
+			<StoryMonitoringDialog
 				open={isAnalyticsOpen}
 				onOpenChange={setIsAnalyticsOpen}
-				assetType='story'
 				chatId={chatId}
 				storyId={content?.storyId}
 				storySlug={storySlug}

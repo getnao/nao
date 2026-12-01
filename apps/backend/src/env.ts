@@ -21,9 +21,71 @@ const optionalNonEmptyString = z
 	.optional()
 	.transform((value) => value?.trim() || undefined);
 
+const projectHostApprovals = z
+	.string()
+	.optional()
+	.transform((value, context): Record<string, string[]> => {
+		if (!value?.trim()) {
+			return {};
+		}
+		try {
+			const parsed: unknown = JSON.parse(value);
+			if (
+				typeof parsed !== 'object' ||
+				parsed === null ||
+				Array.isArray(parsed) ||
+				Object.values(parsed).some(
+					(hosts) =>
+						!Array.isArray(hosts) ||
+						hosts.length === 0 ||
+						hosts.some((host) => typeof host !== 'string' || !host.trim()),
+				)
+			) {
+				throw new Error();
+			}
+			return parsed as Record<string, string[]>;
+		} catch {
+			context.addIssue({
+				code: 'custom',
+				message: 'must be a JSON object mapping project IDs to non-empty hostname arrays',
+			});
+			return z.NEVER;
+		}
+	});
+
+function parseCommaSeparatedList(value: string | undefined): string[] {
+	return (value ?? '')
+		.split(',')
+		.map((entry) => entry.trim())
+		.filter(Boolean);
+}
+
 function blankToUndefined(value: unknown): unknown {
 	return typeof value === 'string' && value.trim() === '' ? undefined : value;
 }
+
+const stripeIdentifier = z.string().trim().min(1);
+
+const stripeConfigSchema = z.object({
+	products: z.object({
+		legacyUnlimited: stripeIdentifier,
+		trial: stripeIdentifier,
+		team: stripeIdentifier,
+		unlimited: stripeIdentifier,
+		credit: stripeIdentifier,
+		platformFee: stripeIdentifier,
+	}),
+	prices: z.object({
+		trial: stripeIdentifier,
+		cloud_team_monthly_v1: stripeIdentifier,
+		cloud_team_yearly_v1: stripeIdentifier,
+		cloud_unlimited_monthly_v1: stripeIdentifier,
+		cloud_unlimited_yearly_v1: stripeIdentifier,
+	}),
+	portalConfigurationId: stripeIdentifier.optional(),
+});
+
+export type StripeConfig = z.output<typeof stripeConfigSchema>;
 
 const emittedDeprecationWarnings = new Set<string>();
 
@@ -129,6 +191,11 @@ const baseRawEnvSchema = z.object({
 	GITHUB_CLIENT_ID: z.string().optional(),
 	GITHUB_CLIENT_SECRET: z.string().optional(),
 	GITHUB_ALLOWED_USERS: z.string().optional(),
+	/**
+	 * GitHub access token every project commits, pushes and opens pull requests with, as when an admin saves one in
+	 * Settings > Git. It takes over from a saved token, and nao Cloud ignores it, as each project saves its own.
+	 */
+	GITHUB_ACCESS_TOKEN: optionalNonEmptyString,
 	GITHUB_SSO: z
 		.enum(['true', 'false'])
 		.optional()
@@ -163,6 +230,12 @@ const baseRawEnvSchema = z.object({
 		.optional()
 		.transform((val) => val?.trim() || undefined)
 		.pipe(z.url({ message: 'GITLAB_REDIRECT_URI must be a valid URL' }).optional()),
+
+	CLOUD_GITHUB_PROJECT_SKIP_PUBLISHING: z
+		.enum(['true', 'false'])
+		.optional()
+		.default('false')
+		.transform((value) => value === 'true'),
 
 	CLOUD_GITHUB_PROJECT_ORG: optionalNonEmptyString,
 	CLOUD_GITHUB_PROJECT_APP_ID: optionalNonEmptyString,
@@ -209,6 +282,10 @@ const baseRawEnvSchema = z.object({
 	OIDC_SCOPES: z.string().optional(),
 	OIDC_AUTH_DOMAINS: z.string().optional(),
 	OIDC_PKCE: z.string().optional(),
+	OIDC_PROMPT: z.preprocess(
+		blankToUndefined,
+		z.enum(['select_account', 'login', 'consent', 'none', 'omit']).optional(),
+	),
 	OIDC_GROUPS_CLAIM: z.string().optional(),
 	OIDC_GROUP_NAO_ROLE_MAPPING: z.string().optional(),
 	OIDC_GROUP_ROLE_MAPPING: z.string().optional(),
@@ -264,8 +341,23 @@ const baseRawEnvSchema = z.object({
 	APP_BUILD_DATE: z.string().default(''),
 
 	NAO_DEFAULT_PROJECT_PATH: z.string().optional(),
+	/**
+	 * Comma-separated project paths a self-hosted instance starts with, shown in the project selector.
+	 * Loading more than one project requires the Enterprise `multi-project` feature.
+	 */
+	NAO_PROJECT_PATHS: z
+		.string()
+		.optional()
+		.transform((val) => parseCommaSeparatedList(val)),
 	NAO_MODE: z.enum(['self-hosted', 'cloud']).default('self-hosted'),
+	/** `shadow` reports excess calls as security signals without refusing them. Defaults to `shadow` on cloud, `off` elsewhere. */
+	NAO_RATE_LIMIT_MODE: z.enum(['off', 'shadow', 'enforce']).optional(),
 	NAO_PROJECTS_DIR: z.string().default('./projects'),
+	NAO_SYNC_MAX_RUNTIME_HOURS: z.coerce.number().positive().default(24),
+	NAO_SYNC_MAX_FILE_SIZE_MB: z.coerce.number().positive().default(500),
+	NAO_SYNC_MAX_OUTPUT_SIZE_GB: z.coerce.number().int().positive().default(8),
+	NAO_SYNC_MAX_OUTPUT_FILES: z.coerce.number().int().positive().default(20_000),
+	NAO_SYNC_APPROVED_PRIVATE_WAREHOUSE_HOSTS: projectHostApprovals,
 	/** Enables the internal cloud backoffice API and is only honoured when NAO_MODE=cloud. */
 	NAO_BACKOFFICE_API_KEY: z
 		.string()
@@ -273,6 +365,7 @@ const baseRawEnvSchema = z.object({
 		.transform((val) => val?.trim() || undefined)
 		.pipe(z.string().min(32).optional()),
 	NAO_MANAGED_OPENAI_API_KEY: optionalNonEmptyString,
+
 	NAO_CORE_VERSION: z.string().optional(),
 	NAO_CONTEXT_SOURCE: z.enum(['local', 'git', 'api']).optional(),
 	NAO_CONTEXT_GIT_URL: z.string().optional(),
@@ -281,6 +374,15 @@ const baseRawEnvSchema = z.object({
 	NAO_CONTEXT_GIT_TOKEN: z.string().optional(),
 	NAO_CONTEXT_GIT_SSH_KEY: z.string().optional(),
 	NAO_CONTEXT_GIT_PLATFORM: z.enum(['github', 'gitlab', 'bitbucket']).optional(),
+	/**
+	 * Set to false to turn off branch management of the repositories `nao sync` copies into the context: their branches
+	 * can no longer be picked in the Context Hub changes or tested. Their files stay in the context.
+	 */
+	NAO_CONTEXT_SYNCED_REPOS_ENABLED: z
+		.enum(['true', 'false'])
+		.optional()
+		.default('true')
+		.transform((val) => val === 'true'),
 
 	CLOUD_BILLING_ENABLED: z
 		.enum(['true', 'false'])
@@ -295,38 +397,21 @@ const baseRawEnvSchema = z.object({
 		.string()
 		.optional()
 		.transform((val) => val?.trim() || undefined),
-	STRIPE_CLOUD_PRODUCT_ID: z
-		.string()
-		.optional()
-		.transform((val) => val?.trim() || undefined),
-	STRIPE_CLOUD_TRIAL_PRODUCT_ID: z
-		.string()
-		.optional()
-		.transform((val) => val?.trim() || undefined),
-	STRIPE_CLOUD_TRIAL_PRICE_LOOKUP_KEY: z
-		.string()
-		.optional()
-		.transform((val) => val?.trim() || undefined),
-	STRIPE_CLOUD_MONTHLY_PRICE_LOOKUP_KEY: z
-		.string()
-		.optional()
-		.transform((val) => val?.trim() || undefined),
-	STRIPE_CLOUD_YEARLY_PRICE_LOOKUP_KEY: z
-		.string()
-		.optional()
-		.transform((val) => val?.trim() || undefined),
-	STRIPE_CREDIT_PRODUCT_ID: z
-		.string()
-		.optional()
-		.transform((val) => val?.trim() || undefined),
-	STRIPE_CREDIT_PLATFORM_FEE_PRODUCT_ID: z
-		.string()
-		.optional()
-		.transform((val) => val?.trim() || undefined),
-	STRIPE_PORTAL_CONFIGURATION_ID: z
-		.string()
-		.optional()
-		.transform((val) => val?.trim() || undefined),
+	STRIPE_CONFIG: z.preprocess(
+		blankToUndefined,
+		z
+			.string()
+			.transform((value, ctx) => {
+				try {
+					return JSON.parse(value) as unknown;
+				} catch {
+					ctx.addIssue({ code: 'custom', message: 'STRIPE_CONFIG must be valid JSON' });
+					return z.NEVER;
+				}
+			})
+			.pipe(stripeConfigSchema)
+			.optional(),
+	),
 
 	NAO_STORAGE_BACKEND: z.enum(['none', 'local', 's3']).default('local'),
 	NAO_STORAGE_LOCAL_PATH: z.string().default('./storage'),
@@ -442,12 +527,7 @@ const baseRawEnvSchema = z.object({
 	DISABLED_PROVIDERS: z
 		.string()
 		.optional()
-		.transform((val) =>
-			(val ?? '')
-				.split(',')
-				.map((entry) => entry.trim())
-				.filter(Boolean),
-		)
+		.transform((val) => parseCommaSeparatedList(val))
 		.refine((providers) => providers.every(isLlmProvider), {
 			message: `DISABLED_PROVIDERS must be a comma-separated list of provider kinds (${LLM_PROVIDERS.join(', ')}) or named instances (${NAMED_PROVIDER_KIND}/<name>)`,
 		}),
@@ -465,6 +545,13 @@ const baseRawEnvSchema = z.object({
 		.optional()
 		.transform((val) => val?.trim() || undefined)
 		.pipe(z.url({ message: 'LANGFUSE_BASE_URL must be a valid URL' }).optional()),
+
+	OTEL_EXPORTER_OTLP_ENDPOINT: z
+		.string()
+		.optional()
+		.transform((val) => val?.trim() || undefined)
+		.pipe(z.url({ message: 'OTEL_EXPORTER_OTLP_ENDPOINT must be a valid URL' }).optional()),
+	OTEL_SERVICE_NAME: z.string().default('nao'),
 
 	BETA_AUTOMATIONS_ENABLED: z
 		.enum(['true', 'false'])
@@ -501,17 +588,7 @@ const rawEnvSchema = z.preprocess(resolveDeprecatedEnvAliases, baseRawEnvSchema)
 const envSchema = rawEnvSchema
 	.superRefine((data, ctx) => {
 		if (isCloudBillingEnabled(data)) {
-			for (const variable of [
-				'STRIPE_SECRET_KEY',
-				'STRIPE_WEBHOOK_SECRET',
-				'STRIPE_CLOUD_PRODUCT_ID',
-				'STRIPE_CLOUD_TRIAL_PRODUCT_ID',
-				'STRIPE_CLOUD_TRIAL_PRICE_LOOKUP_KEY',
-				'STRIPE_CLOUD_MONTHLY_PRICE_LOOKUP_KEY',
-				'STRIPE_CLOUD_YEARLY_PRICE_LOOKUP_KEY',
-				'STRIPE_CREDIT_PRODUCT_ID',
-				'STRIPE_CREDIT_PLATFORM_FEE_PRODUCT_ID',
-			] as const) {
+			for (const variable of ['STRIPE_SECRET_KEY', 'STRIPE_WEBHOOK_SECRET', 'STRIPE_CONFIG'] as const) {
 				if (!data[variable]) {
 					ctx.addIssue({
 						code: 'custom',
@@ -556,7 +633,7 @@ const envSchema = rawEnvSchema
 			'CLOUD_GITHUB_PROJECT_PRIVATE_KEY',
 		] as const;
 		const managedGithubIsConfigured = fields.some((field) => !!data[field]);
-		if (data.NAO_MODE !== 'cloud' && !managedGithubIsConfigured) {
+		if (data.CLOUD_GITHUB_PROJECT_SKIP_PUBLISHING || (data.NAO_MODE !== 'cloud' && !managedGithubIsConfigured)) {
 			return;
 		}
 
@@ -593,6 +670,11 @@ if (!result.success) {
 
 if (result.data.NAO_DEFAULT_PROJECT_PATH && result.data.NAO_MODE === 'cloud') {
 	console.error('NAO_DEFAULT_PROJECT_PATH and NAO_MODE=cloud cannot be set at the same time.');
+	process.exit(1);
+}
+
+if (result.data.NAO_PROJECT_PATHS.length > 0 && result.data.NAO_MODE === 'cloud') {
+	console.error('NAO_PROJECT_PATHS and NAO_MODE=cloud cannot be set at the same time.');
 	process.exit(1);
 }
 
@@ -686,5 +768,5 @@ export function isMcpPublicHost(requestHost: string | undefined): boolean {
 export function noProjectMessage(): string {
 	return isCloud
 		? 'No project configured. Create a project or ask your organization admin to add you to one.'
-		: 'No project configured. Set NAO_DEFAULT_PROJECT_PATH environment variable.';
+		: 'No project configured. Set NAO_DEFAULT_PROJECT_PATH or NAO_PROJECT_PATHS environment variable.';
 }

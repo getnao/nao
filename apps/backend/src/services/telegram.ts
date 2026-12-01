@@ -30,6 +30,7 @@ import {
 	renderMapImage,
 } from '../utils/messaging-provider';
 import { agentService } from './agent';
+import { triggerChatFeedbackAutomations } from './automation-feedback-trigger.service';
 import { getAppName } from './branding.service';
 import { assertProjectCloudBillingAccess } from './cloud-billing-access.service';
 const UPDATE_INTERVAL_MS = 200;
@@ -58,7 +59,8 @@ class TelegramService {
 			this._projectId !== config.projectId ||
 			this._redirectUrl !== config.redirectUrl ||
 			this._modelSelection?.provider !== config.modelSelection?.provider ||
-			this._modelSelection?.modelId !== config.modelSelection?.modelId
+			this._modelSelection?.modelId !== config.modelSelection?.modelId ||
+			this._modelSelection?.llmConfigId !== config.modelSelection?.llmConfigId
 		);
 	}
 
@@ -108,6 +110,7 @@ class TelegramService {
 				return;
 			}
 			await feedbackQueries.upsertFeedback({ messageId, vote: 'up' });
+			void triggerChatFeedbackAutomations({ messageId, vote: 'up' });
 			await this._updateCompletionCardVote(event.thread?.id || '', 'up');
 		});
 
@@ -117,6 +120,7 @@ class TelegramService {
 				return;
 			}
 			await feedbackQueries.upsertFeedback({ messageId, vote: 'down' });
+			void triggerChatFeedbackAutomations({ messageId, vote: 'down' });
 			await this._updateCompletionCardVote(event.thread?.id || '', 'down');
 		});
 	}

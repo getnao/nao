@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 from enum import Enum
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 import questionary
-from pydantic import BaseModel, Field, model_validator
+from pydantic import Field, model_validator
 
 from nao_core.config.exceptions import InitError
 from nao_core.ui import ask_confirm, ask_select, ask_text
@@ -16,6 +15,7 @@ if TYPE_CHECKING:
 
 from .base import DatabaseConfig
 from .context import DatabaseContext
+from .ssh_tunnel import SSHTunnelConfig, connect_through_ssh_tunnel
 
 
 class RedshiftAuthMode(str, Enum):
@@ -30,26 +30,45 @@ class RedshiftDatabaseContext(DatabaseContext):
     def columns(self) -> list[dict[str, Any]]:
         if self._columns_cache is None:
             col_descs = self._fetch_column_descriptions()
-            query = f"""
-                SELECT
-                    column_name, data_type, is_nullable,
-                    character_maximum_length, numeric_precision, numeric_scale
-                FROM information_schema.columns
-                WHERE table_schema = '{self._schema}'
-                AND table_name = '{self._table_name}'
-                ORDER BY ordinal_position
-            """
-            result = self._fetchall(self._conn.raw_sql(query))  # type: ignore[union-attr]
+            rows = self._fetch_local_columns() or self._fetch_all_columns()
+
             self._columns_cache = [
                 {
                     "name": row[0],
                     "type": self._format_redshift_type(row[1], row[2] == "YES", row[3], row[4], row[5]),
                     "nullable": row[2] == "YES",
-                    "description": col_descs.get(row[0]),
+                    "description": col_descs.get(row[0]) or _clean_remark(row[6] if len(row) > 6 else None),
                 }
-                for row in result
+                for row in rows
             ]
+
         return self._filter_excluded_columns(self._columns_cache)
+
+    def _fetch_local_columns(self) -> list[Any]:
+        query = f"""
+            SELECT
+                column_name, data_type, is_nullable,
+                character_maximum_length, numeric_precision, numeric_scale
+            FROM information_schema.columns
+            WHERE table_schema = '{_quote_literal(self._schema)}'
+            AND table_name = '{_quote_literal(self._table_name)}'
+            ORDER BY ordinal_position
+        """
+        return list(self._fetchall(self._conn.raw_sql(query)))  # type: ignore[union-attr]
+
+    def _fetch_all_columns(self) -> list[Any]:
+        query = f"""
+            SELECT
+                column_name, data_type, is_nullable,
+                character_maximum_length, numeric_precision, numeric_scale,
+                remarks
+            FROM svv_all_columns
+            WHERE database_name = current_database()
+            AND schema_name = '{_quote_literal(self._schema)}'
+            AND table_name = '{_quote_literal(self._table_name)}'
+            ORDER BY ordinal_position
+        """
+        return list(self._fetchall(self._conn.raw_sql(query)))  # type: ignore[union-attr]
 
     def clustering_columns(self) -> list[str]:
         try:
@@ -157,13 +176,94 @@ class RedshiftDatabaseContext(DatabaseContext):
                 return str(row[0]).strip() or None
         except Exception:
             pass
-        return None
+        return self._fetch_all_tables_remark()
+
+    def _fetch_all_tables_remark(self) -> str | None:
+        query = f"""
+            SELECT remarks
+            FROM svv_all_tables
+            WHERE database_name = current_database()
+            AND schema_name = '{_quote_literal(self._schema)}'
+            AND table_name = '{_quote_literal(self._table_name)}'
+        """
+        try:
+            row = self._conn.raw_sql(query).fetchone()  # type: ignore[union-attr]
+            return _clean_remark(row[0] if row else None)
+        except Exception:
+            return None
 
     def _cast_float(self, expr: str) -> str:
         return f"{expr}::float"
 
     def _cast_complex_to_string(self, col_sql: str) -> str:
         return f"JSON_SERIALIZE({col_sql})"
+
+
+class _RedshiftBackend:
+    def __init__(self, backend: BaseBackend):
+        self._backend = backend
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._backend, name)
+
+    def list_tables(
+        self,
+        *args: Any,
+        database: str | None = None,
+        **kwargs: Any,
+    ) -> list[str]:
+        tables = self._backend.list_tables(*args, database=database, **kwargs)
+        if database is None or args or kwargs:
+            return tables
+
+        shared_tables = [table for table in _list_all_tables(self._backend, database) if table not in tables]
+        return [*tables, *sorted(shared_tables)]
+
+    def list_live_columns(self, table: str, *, database: str) -> list[str]:
+        columns = _list_all_columns(self._backend, database, table)
+
+        if columns:
+            return columns
+
+        ibis_schema = self._backend.table(table, database=database).schema()
+
+        return [str(name) for name, _ in ibis_schema.items()]
+
+
+def _list_all_tables(conn: BaseBackend, schema: str) -> list[str]:
+    query = f"""
+        SELECT table_name
+        FROM svv_all_tables
+        WHERE database_name = current_database()
+          AND schema_name = '{_quote_literal(schema)}'
+    """
+    try:
+        return [row[0] for row in conn.raw_sql(query).fetchall()]  # type: ignore[union-attr]
+    except Exception:
+        return []
+
+
+def _list_all_columns(
+    conn: BaseBackend,
+    schema: str,
+    table: str,
+) -> list[str]:
+    query = f"""
+        SELECT column_name
+        FROM svv_all_columns
+        WHERE database_name = current_database()
+          AND schema_name = '{_quote_literal(schema)}'
+          AND table_name = '{_quote_literal(table)}'
+        ORDER BY ordinal_position
+    """
+    try:
+        return [row[0] for row in conn.raw_sql(query).fetchall()]  # type: ignore[union-attr]
+    except Exception:
+        return []
+
+
+def _clean_remark(remark: Any) -> str | None:
+    return str(remark).strip() or None if remark else None
 
 
 def _quote_literal(value: str) -> str:
@@ -187,16 +287,6 @@ def _get_redshift_sortkey_columns(conn: BaseBackend, schema: str, table: str) ->
     """
     result = conn.raw_sql(query).fetchall()  # type: ignore[union-attr]
     return [row[0] for row in result]
-
-
-class RedshiftSSHTunnelConfig(BaseModel):
-    """SSH tunnel configuration for Redshift connection."""
-
-    ssh_host: str = Field(description="SSH host")
-    ssh_port: int = Field(default=22, description="SSH port")
-    ssh_username: str = Field(description="SSH username")
-    ssh_private_key_path: str = Field(description="Path to SSH private key file")
-    ssh_private_key_passphrase: str | None = Field(default=None, description="SSH private key passphrase (optional)")
 
 
 class RedshiftConfig(DatabaseConfig):
@@ -225,7 +315,7 @@ class RedshiftConfig(DatabaseConfig):
     )
     schema_name: str | None = Field(default=None, description="Default schema (optional, uses 'public' if not set)")
     sslmode: str = Field(default="require", description="SSL mode for the connection")
-    ssh_tunnel: RedshiftSSHTunnelConfig | None = Field(default=None, description="SSH tunnel configuration (optional)")
+    ssh_tunnel: SSHTunnelConfig | None = Field(default=None, description="SSH tunnel configuration (optional)")
 
     cluster_id: str | None = Field(
         default=None,
@@ -259,6 +349,12 @@ class RedshiftConfig(DatabaseConfig):
                     "aws_session_token requires aws_access_key_id and aws_secret_access_key to also be provided"
                 )
         return self
+
+    def requires_user_access_token(self) -> bool:
+        return self.auth_mode == RedshiftAuthMode.AZURE_ENTRA_ID
+
+    def has_sync_credentials(self) -> bool:
+        return self.auth_mode == RedshiftAuthMode.IAM or bool(self.user and self.password)
 
     @classmethod
     def promptConfig(cls) -> "RedshiftConfig":
@@ -328,13 +424,18 @@ class RedshiftConfig(DatabaseConfig):
             ssh_username = ask_text("SSH username:", required_field=True)
             ssh_private_key_path = ask_text("Path to SSH private key:", required_field=True)
             ssh_private_key_passphrase = ask_text("SSH private key passphrase (optional):", password=True)
+            ssh_host_key = ask_text(
+                "SSH bastion host key (one OpenSSH known_hosts line):",
+                required_field=True,
+            )
 
-            ssh_tunnel = RedshiftSSHTunnelConfig(
+            ssh_tunnel = SSHTunnelConfig(
                 ssh_host=ssh_host or "",
                 ssh_port=int(ssh_port_str),
                 ssh_username=ssh_username or "",
                 ssh_private_key_path=ssh_private_key_path or "",
                 ssh_private_key_passphrase=ssh_private_key_passphrase or None,
+                ssh_host_key=ssh_host_key or "",
             )
 
         return RedshiftConfig(
@@ -381,45 +482,28 @@ class RedshiftConfig(DatabaseConfig):
         require_database_backend("postgres", extra="redshift", database_type="redshift")
         import ibis
 
-        connect_host = self.host
-        connect_port = self.port
+        def connect_to_redshift(host: str, port: int) -> BaseBackend:
+            kwargs: dict = {
+                "host": host,
+                "port": port,
+                "database": self.database,
+                "user": db_user,
+                "password": db_password,
+                "client_encoding": "utf8",
+                "sslmode": self.sslmode,
+            }
 
-        if self.ssh_tunnel:
-            from nao_core.deps import require_dependency
+            if self.schema_name:
+                kwargs["schema"] = self.schema_name
 
-            require_dependency("sshtunnel", "redshift", "for SSH tunnel connections")
-            from sshtunnel import SSHTunnelForwarder
+            return _RedshiftBackend(ibis.postgres.connect(**kwargs))  # type: ignore[return-value]
 
-            ssh_pkey_path = Path(self.ssh_tunnel.ssh_private_key_path).expanduser()
-
-            tunnel = SSHTunnelForwarder(
-                (self.ssh_tunnel.ssh_host, self.ssh_tunnel.ssh_port),
-                ssh_username=self.ssh_tunnel.ssh_username,
-                ssh_pkey=str(ssh_pkey_path),
-                ssh_private_key_password=self.ssh_tunnel.ssh_private_key_passphrase,
-                remote_bind_address=(self.host, self.port),
-                local_bind_address=("127.0.0.1", 0),
-            )
-            tunnel.start()
-
-            connect_host = "127.0.0.1"
-            connect_port = tunnel.local_bind_port
-
-        kwargs: dict = {
-            "host": connect_host,
-            "port": connect_port,
-            "database": self.database,
-            "user": db_user,
-            "password": db_password,
-            "client_encoding": "utf8",
-            "sslmode": self.sslmode,
-        }
-
-        if self.schema_name:
-            kwargs["schema"] = self.schema_name
-
-        return ibis.postgres.connect(
-            **kwargs,
+        return connect_through_ssh_tunnel(
+            self.ssh_tunnel,
+            self.host,
+            self.port,
+            connect_to_redshift,
+            "redshift",
         )
 
     def _get_iam_credentials(self) -> tuple[str, str]:

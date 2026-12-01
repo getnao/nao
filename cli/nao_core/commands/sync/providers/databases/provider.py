@@ -51,6 +51,7 @@ from nao_core.config.databases.column_catalog import (
 from nao_core.config.llm import LLMConfig
 from nao_core.templates.context import NaoContext, create_nao_context
 from nao_core.templates.engine import TemplateEngine, get_template_engine
+from nao_core.text_files import read_text
 from nao_core.ui import UI
 
 from ..base import SyncProvider, SyncResult
@@ -150,7 +151,7 @@ def _failed_render_notice(template_name: str) -> str:
 
 def _is_failed_render_placeholder(output_file: Path) -> bool:
     try:
-        return _failed_render_notice(output_file.stem) in output_file.read_text()
+        return _failed_render_notice(output_file.stem) in read_text(output_file)
     except (OSError, UnicodeError):
         return False
 
@@ -231,7 +232,7 @@ def _should_refresh(
         return False
     if policy == ProfilingRefreshPolicy.INTERVAL:
         try:
-            content = output_file.read_text()
+            content = read_text(output_file)
             match = re.search(r"\*\*Computed at:\*\*\s*`([^`]+)`", content, re.IGNORECASE)
             if match:
                 computed_at_str = match.group(1)
@@ -326,6 +327,7 @@ def sync_database(
         total_errors = 0
 
         schema_tables: dict[str, list[str]] = {}
+        empty_schemas: list[str] = []
         failed_schemas: set[str] = set()
         failed_tables: set[tuple[str, str]] = set()
 
@@ -338,6 +340,9 @@ def sync_database(
                 failed_schemas.add(schema)
                 progress.update(schema_task, advance=1)
                 continue
+
+            if not all_tables:
+                empty_schemas.append(schema)
 
             tables = [
                 t
@@ -353,7 +358,15 @@ def sync_database(
                 )
             schema_tables[schema] = tables
 
+        if empty_schemas and len(empty_schemas) + len(failed_schemas) == len(schemas):
+            UI.print(
+                f"  [yellow]⚠[/yellow] [dim]No tables listed in[/dim] {', '.join(empty_schemas)} "
+                "[dim]- check that this user can see the tables of these schemas[/dim]"
+            )
+
         selected_tables = [(schema, t) for schema, tables in schema_tables.items() for t in tables]
+
+        db_config.prepare_sync_metadata(conn, schema_tables, pool)
 
         usage_stats: dict[str, TableUsageStats] = {}
         if has_query_history and raw_queries and selected_tables:
@@ -432,7 +445,9 @@ def sync_database(
                     if sv.get("definition"):
                         content_parts.append("## Definition\n")
                         content_parts.append(f"```sql\n{sv['definition']}\n```\n")
-                    (sv_path / "definition.md").write_text(with_generated_marker("\n".join(content_parts)))
+                    (sv_path / "definition.md").write_text(
+                        with_generated_marker("\n".join(content_parts)), encoding="utf-8"
+                    )
                     state.add_table(schema, sv["name"])
                 UI.print(f"  [green]✓ {schema}[/green] [dim]— {len(semantic_views)} semantic views synced[/dim]")
 
@@ -457,6 +472,7 @@ def sync_database(
         for future in pending:
             future.cancel()
         wait(pending)
+        db_config.clear_sync_metadata()
         conn.disconnect()
 
 
@@ -561,7 +577,7 @@ def render_table(
             content = _placeholder_for_failed_render(table, tpl_name, output_file, e, messages.append)
 
         if content is not None:
-            output_file.write_text(with_generated_marker(content))
+            output_file.write_text(with_generated_marker(content), encoding="utf-8")
 
     return RenderedTable(columns=ctx.all_columns(), errors=errors, messages=messages)
 
@@ -679,10 +695,8 @@ class DatabaseSyncProvider(SyncProvider):
                         total_tables += state.tables_synced
                         total_render_errors += state.render_errors
                     except Exception as e:
-                        error = _fmt_error(e)
-                        database_name = escape(db.name)
-                        failures.append(f"{database_name}: {error}")
-                        UI.print(f"[bold red]✗[/bold red] Failed to sync {database_name}: {error}")
+                        failures.append(f"{db.name}: {e}")
+                        UI.print(f"[bold red]✗[/bold red] Failed to sync {escape(db.name)}: {_fmt_error(e)}")
             else:
                 with (
                     ThreadPoolExecutor(max_workers=threads) as pool,
@@ -711,10 +725,8 @@ class DatabaseSyncProvider(SyncProvider):
                             total_tables += state.tables_synced
                             total_render_errors += state.render_errors
                         except Exception as e:
-                            error = _fmt_error(e)
-                            database_name = escape(db.name)
-                            failures.append(f"{database_name}: {error}")
-                            UI.print(f"[bold red]✗[/bold red] Failed to sync {database_name}: {error}")
+                            failures.append(f"{db.name}: {e}")
+                            UI.print(f"[bold red]✗[/bold red] Failed to sync {escape(db.name)}: {_fmt_error(e)}")
 
         if not select:
             for state in sync_states:

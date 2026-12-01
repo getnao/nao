@@ -1,8 +1,8 @@
 import { isSameTestModel, testResultModel } from '@nao/backend/test-run';
 import { TESTS_FOLDER } from '@nao/shared/test-paths';
-
 import type { ActiveEffort } from '@nao/backend/llm';
 import type { TestModel } from '@nao/backend/test-run';
+
 import type { TestResultOutcome, TestRunWithResults } from '@/components/settings/test-run-types';
 import { AttemptDots, ModelName } from '@/components/settings/test-model-labels';
 import {
@@ -40,7 +40,7 @@ export function TestModelMatrix({
 					<th className='px-3 py-1.5 font-medium whitespace-nowrap'>Model</th>
 					{efforts.map((effort) => (
 						<th key={effort ?? 'default'} className='w-24 px-3 py-1.5 font-medium'>
-							{effort ?? (efforts.length === 1 ? 'Attempts' : 'Default')}
+							{effort ?? (efforts.length === 1 ? 'Answers' : 'Default')}
 						</th>
 					))}
 					<th aria-hidden className='w-full' />
@@ -128,5 +128,9 @@ function listEffortColumns(models: TestModel[]): (ActiveEffort | null)[] {
 }
 
 function toBaseModel(model: TestModel): TestModel {
-	return { provider: model.provider, modelId: model.modelId };
+	return {
+		provider: model.provider,
+		modelId: model.modelId,
+		...(model.llmConfigId && { llmConfigId: model.llmConfigId }),
+	};
 }

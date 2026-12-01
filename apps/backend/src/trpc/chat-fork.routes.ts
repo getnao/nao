@@ -1,3 +1,5 @@
+import { extractQueryIds } from '@nao/shared/story-segments';
+import type { StoryFormat } from '@nao/shared/types';
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod/v4';
 
@@ -9,11 +11,13 @@ import * as storyQueries from '../queries/story.queries';
 import * as storyReferenceQueries from '../queries/story-reference.queries';
 import { compactionService } from '../services/compaction';
 import { attachChatToStandaloneStory } from '../services/standalone-story';
-import { forkStoryIntoChat } from '../services/story-fork';
+import { duplicateStory, StoryDuplicateError } from '../services/story-duplicate';
+import { forkStoryIntoChat, loadStoryQuerySources } from '../services/story-fork';
+import { isCustomStoriesEnabled } from '../services/story-mount';
 import type { ForkMetadata, UIMessage, UIMessagePart } from '../types/chat';
 import { logAnalyticsEvent } from '../utils/analytics-event';
 import { buildQueryDataMessages } from '../utils/chat-message-story';
-import { canSendProcedure, cloudBillingMiddleware, projectProtectedProcedure, protectedProcedure } from './trpc';
+import { canSendProcedure, cloudBillingMiddleware, protectedProcedure } from './trpc';
 import { assertUserGroupFeatureForTrpc } from './user-group-feature-access';
 
 const selectionSchema = z.object({ start: z.number(), end: z.number(), text: z.string() });
@@ -79,22 +83,6 @@ const storyForkProcedure = resolvedStoryForkProcedure.use(
 	cloudBillingMiddleware<{ projectId: string }>(({ projectId }) => ({ projectId })),
 );
 
-const resolvedStandaloneStoryProcedure = projectProtectedProcedure
-	.input(storyIdInputSchema)
-	.use(async ({ ctx, input, next }) => {
-		const story = await storyQueries.getStoryByIdForUser(input.storyId, ctx.user.id);
-		if (!story || story.projectId !== ctx.project.id) {
-			throw new TRPCError({ code: 'NOT_FOUND', message: 'Story not found.' });
-		}
-		return next({ ctx: { story } });
-	});
-
-const openStandaloneProcedure = resolvedStandaloneStoryProcedure.use(
-	cloudBillingMiddleware<{ project: { id: string; orgId: string | null }; story: { chatId: string | null } }>(
-		({ project, story }) => (story.chatId ? null : { projectId: project.id, organizationId: project.orgId }),
-	),
-);
-
 type SharedChatForkKind = 'fork' | 'question';
 
 export interface SelectionInfo {
@@ -128,7 +116,7 @@ export const chatForkRoutes = {
 			const hasAttachedStoryChat = !story.chatId && story.ownerId === user.id;
 			if (hasAttachedStoryChat) {
 				await attachChatToStandaloneStory(
-					{ id: story.storyId, slug: story.slug, title: story.title, code: story.code },
+					{ id: story.storyId, slug: story.slug, title: story.title, code: story.code, format: story.format },
 					{ userId: user.id, projectId },
 				);
 			}
@@ -146,35 +134,54 @@ export const chatForkRoutes = {
 			return { chatId: chat.id, hasAttachedStoryChat };
 		}),
 
-	forkStory: storyForkProcedure.mutation(async ({ ctx }): Promise<{ chatId: string }> => {
-		const { story, projectId, user } = ctx;
-		if (story.ownerId !== user.id) {
-			await assertUserGroupFeatureForTrpc(projectId, user.id, 'storyCreation');
-		}
-		const { chatId } = await forkStoryIntoChat(story, { userId: user.id, projectId });
-		logStoryFork({ ...story, projectId }, user.id, chatId, 'full');
-		return { chatId };
-	}),
-
-	openStandalone: openStandaloneProcedure.mutation(async ({ ctx }): Promise<{ chatId: string }> => {
-		const { story } = ctx;
-		if (story.chatId) {
-			return { chatId: story.chatId };
-		}
-		const { chatId } = await attachChatToStandaloneStory(story, { userId: ctx.user.id, projectId: ctx.project.id });
-
-		logAnalyticsEvent({
-			projectId: ctx.project.id,
-			type: 'fork',
-			assetType: 'story',
-			actorUserId: ctx.user.id,
-			storyId: story.id,
-			metadata: { type: 'fork', resultId: chatId, scope: 'full', versionNumber: story.version },
-		});
-
-		return { chatId };
-	}),
+	duplicateStory: storyForkProcedure
+		.input(z.object({ versionNumber: z.number().int().positive().optional() }))
+		.mutation(async ({ ctx, input }): Promise<{ storyId: string; title: string }> => {
+			const { story, projectId, user } = ctx;
+			const isOwner = story.ownerId === user.id;
+			await assertCanDuplicateStory(story, { projectId, userId: user.id, isOwner });
+			const versionNumber = isOwner ? (input.versionNumber ?? story.version) : story.version;
+			const duplicate = await duplicateStoryAsTrpc({ storyId: story.storyId, versionNumber }, user.id, projectId);
+			logAnalyticsEvent({
+				projectId,
+				type: 'fork',
+				assetType: 'story',
+				actorUserId: user.id,
+				storyId: story.storyId,
+				chatId: story.chatId,
+				metadata: { type: 'fork', resultId: duplicate.storyId, scope: 'full', versionNumber },
+			});
+			return duplicate;
+		}),
 };
+
+/** A copy of someone else's story is a new story of the user; any copy of a custom story is a new custom story. */
+async function assertCanDuplicateStory(
+	story: { format: StoryFormat },
+	actor: { projectId: string; userId: string; isOwner: boolean },
+): Promise<void> {
+	if (!actor.isOwner) {
+		await assertUserGroupFeatureForTrpc(actor.projectId, actor.userId, 'storyCreation');
+	}
+	if (story.format === 'custom') {
+		await assertCustomStoryForkAllowed(actor.projectId, actor.userId);
+	}
+}
+
+async function duplicateStoryAsTrpc(
+	source: { storyId: string; versionNumber: number },
+	userId: string,
+	projectId: string,
+): Promise<{ storyId: string; title: string }> {
+	try {
+		return await duplicateStory(source, { userId, projectId });
+	} catch (error) {
+		if (error instanceof StoryDuplicateError) {
+			throw new TRPCError({ code: 'BAD_REQUEST', message: error.message });
+		}
+		throw error;
+	}
+}
 
 async function forkSharedChat(
 	share: sharedChatQueries.SharedChatWithDetails,
@@ -226,13 +233,14 @@ async function forkSharedStoryItem(
 			share.authorName,
 			selection,
 		);
-		const [rawMessages, queryData] = await Promise.all([
+		const [rawMessages, queryData, querySources] = await Promise.all([
 			chatQueries.getChatMessages(share.chatId!),
 			sharedStoryQueries.getQueryDataFromCode(share.chatId!, share.code),
+			loadStoryQuerySources({ id: share.storyId, chatId: share.chatId }, extractQueryIds(share.code)),
 		]);
 		const seededMessages = compactionService.useLastCompaction(rawMessages);
 		const messages = [
-			...buildQueryDataMessages(queryData),
+			...buildQueryDataMessages(queryData, querySources),
 			buildStoryContextMessage(share.slug, share.title, share.code),
 			...seededMessages,
 			buildSelectionContextMessage(share.title, selection),
@@ -247,6 +255,9 @@ async function forkSharedStoryItem(
 		return { chatId: chat.id };
 	}
 
+	if (share.format === 'custom') {
+		await assertCustomStoryForkAllowed(projectId, userId);
+	}
 	const { chatId } = await forkStoryIntoChat(share, { userId, projectId });
 	logStoryFork({ ...share, sharedStoryId: share.id }, userId, chatId, 'full');
 	return { chatId };
@@ -368,4 +379,12 @@ function buildStoryContextMessage(slug: string, title: string, code: string): Om
 			} as UIMessagePart,
 		],
 	};
+}
+
+/** A custom fork is built and published like any custom story, so it needs the same rights as authoring one. */
+async function assertCustomStoryForkAllowed(projectId: string, userId: string): Promise<void> {
+	if (!isCustomStoriesEnabled()) {
+		throw new TRPCError({ code: 'FORBIDDEN', message: 'Custom stories are disabled on this instance.' });
+	}
+	await assertUserGroupFeatureForTrpc(projectId, userId, 'customStoryCreation');
 }

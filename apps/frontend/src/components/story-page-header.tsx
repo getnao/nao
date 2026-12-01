@@ -4,7 +4,6 @@ import {
 	Code,
 	Ellipsis,
 	Eye,
-	Info,
 	Loader2,
 	Mail,
 	Pencil,
@@ -12,23 +11,36 @@ import {
 	RotateCcw,
 	Save,
 } from 'lucide-react';
+import { useState } from 'react';
 
 import type { StoryViewMode } from '@/components/side-panel/story-viewer.types';
 import type { StoryDownloadOptions } from '@/components/story-download';
-import type { CustomStoryViewModeControls } from '@/components/custom-story/custom-story-view-mode';
+import type {
+	CustomStoryElementSelection,
+	CustomStoryViewModeControls,
+} from '@/components/custom-story/custom-story-view-mode';
 import type { StoryChatControls } from '@/components/story-chat-button';
-import { CustomStoryViewModeToggle, isCustomStoryViewMode } from '@/components/custom-story/custom-story-view-mode';
+import type { StoryVersionEntry } from '@/components/story-version-nav';
+import {
+	ElementSelectionToggle,
+	CustomStoryViewModeToggle,
+	isCustomStoryViewMode,
+} from '@/components/custom-story/custom-story-view-mode';
 import { EditableStoryTitle } from '@/components/editable-story-title';
 import { StoryChatButton } from '@/components/story-chat-button';
+import { StoryOriginLabel } from '@/components/story-origin-label';
 import { StoryDownloadMenu, canDownloadStory } from '@/components/story-download';
 import {
 	ShareButton,
+	StoryArchiveMenuItem,
 	StoryCertifyMenuItem,
 	StoryDuplicateMenuItem,
 	StoryFavoriteMenuItem,
 	StoryFavoritedButton,
 	StoryFeedbackButtons,
 } from '@/components/story-header-actions';
+import { StoryMonitoringMenuItem } from '@/components/story-monitoring-dialog';
+import { StoryFolderPickerDialog, StoryMoveToFolderMenuItem } from '@/components/story-move-to-folder';
 import { describeViewedVersion, StoryVersionNav } from '@/components/story-version-nav';
 import { Button } from '@/components/ui/button';
 import {
@@ -39,8 +51,10 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { SwitchIndicator } from '@/components/ui/switch';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { useMovableStory } from '@/hooks/use-movable-story';
 import { useTimeAgo } from '@/hooks/use-time-ago';
 import { cn } from '@/lib/utils';
+import { requestAsk } from '@/stores/ask-bar';
 
 interface LiveControls {
 	isLive: boolean;
@@ -72,25 +86,30 @@ interface ClassicViewModeControls {
 	onSave?: () => void;
 	onCancel?: () => void;
 	isSaving?: boolean;
+	saveError?: string | null;
+	isEditLocked?: boolean;
 }
 
 type ViewModeControls = ClassicViewModeControls | CustomStoryViewModeControls;
 
 interface VersionControls {
 	currentVersion: number;
-	versionDates: (string | Date)[];
+	versions: StoryVersionEntry[];
 	versionDate?: string | Date | null;
 	isViewingLatest: boolean;
 	onSelectVersion: (version: number) => void;
-	onRestore: () => void;
+	onRestore?: () => void;
+	isRestoreDisabled?: boolean;
 }
 
 export interface StoryPageHeaderProps {
 	title: string;
 	authorName?: string;
 	storyChat?: StoryChatControls;
-	/** Offers to copy the story into a new chat of the user. */
+	/** Offers to copy the story into a new standalone story of the user. */
 	canDuplicate?: boolean;
+	/** The version the copy is made from; the latest one when omitted. */
+	viewedVersionNumber?: number;
 	live?: LiveControls;
 	download?: StoryDownloadOptions;
 	storyId?: string | null;
@@ -100,6 +119,7 @@ export interface StoryPageHeaderProps {
 	onOpenAnalytics?: () => void;
 	viewModeControls?: ViewModeControls;
 	versionControls?: VersionControls;
+	elementSelection?: CustomStoryElementSelection;
 }
 
 export function StoryPageHeader({
@@ -107,6 +127,7 @@ export function StoryPageHeader({
 	authorName,
 	storyChat,
 	canDuplicate = false,
+	viewedVersionNumber,
 	live,
 	download,
 	storyId,
@@ -116,31 +137,33 @@ export function StoryPageHeader({
 	onOpenAnalytics,
 	viewModeControls,
 	versionControls,
+	elementSelection,
 }: StoryPageHeaderProps) {
+	const [isFolderPickerOpen, setIsFolderPickerOpen] = useState(false);
+	const movableStory = useMovableStory(storyId);
 	const liveMenu = live?.isLive && live.isInActionsMenu ? live : undefined;
+	const originStoryId = versionControls ? (storyId ?? storyChat?.storyId) : null;
 	const showActionsMenu = (download && canDownloadStory(download)) || !!storyId || !!onOpenAnalytics || !!liveMenu;
 
 	return (
 		<div className='shrink-0'>
 			<header className='flex items-center gap-2 border-b bg-background px-4 py-2.5 md:px-6'>
-				<EditableStoryTitle
-					storyId={storyId}
+				<StoryTitleRow
 					title={title}
-					canEdit={canRename}
-					heading='h1'
-					className='min-w-20 max-w-full truncate text-base font-medium'
-					inputClassName='text-base font-medium'
+					storyId={storyId}
+					canRename={canRename}
+					authorName={authorName}
+					originStoryId={originStoryId}
 				/>
-				{authorName && (
-					<span className='hidden shrink-0 text-sm text-muted-foreground sm:inline'>by {authorName}</span>
-				)}
 
 				<div className='ml-auto flex shrink-0 items-center gap-2'>
 					{versionControls && (
 						<StoryVersionNav
+							storyId={storyId}
 							currentVersion={versionControls.currentVersion}
-							versionDates={versionControls.versionDates}
+							versions={versionControls.versions}
 							onSelectVersion={versionControls.onSelectVersion}
+							onOpenQuickQuestion={storyChat?.canChat ? (chatId) => requestAsk({ chatId }) : undefined}
 						/>
 					)}
 					{viewModeControls && <ViewModeToggle controls={viewModeControls} />}
@@ -155,6 +178,8 @@ export function StoryPageHeader({
 					{storyId && <StoryFavoritedButton storyId={storyId} />}
 
 					{onShare && <ShareButton isShared={isShared} onShare={onShare} />}
+
+					{elementSelection && <ElementSelectionToggle {...elementSelection} />}
 
 					{showActionsMenu && (
 						<DropdownMenu>
@@ -172,14 +197,17 @@ export function StoryPageHeader({
 								{download && <StoryDownloadMenu {...download} />}
 								{storyId && <StoryCertifyMenuItem storyId={storyId} />}
 								{storyId && <StoryFavoriteMenuItem storyId={storyId} />}
+								{movableStory && (
+									<StoryMoveToFolderMenuItem onSelect={() => setIsFolderPickerOpen(true)} />
+								)}
 								{onOpenAnalytics && (
-									<DropdownMenuItem onSelect={onOpenAnalytics}>
-										<Info strokeWidth={2.25} />
-										<span>Analytics</span>
-									</DropdownMenuItem>
+									<StoryMonitoringMenuItem storyId={storyId} onSelect={onOpenAnalytics} />
 								)}
 								{liveMenu && <LiveStoryMenuItems live={liveMenu} />}
-								{canDuplicate && storyId && <StoryDuplicateMenuItem storyId={storyId} />}
+								{canDuplicate && storyId && (
+									<StoryDuplicateMenuItem storyId={storyId} versionNumber={viewedVersionNumber} />
+								)}
+								{storyId && <StoryArchiveMenuItem storyId={storyId} />}
 							</DropdownMenuContent>
 						</DropdownMenu>
 					)}
@@ -190,7 +218,53 @@ export function StoryPageHeader({
 				<StoryRefreshFailureBanner failure={live.lastRefreshFailure} isRetrying={live.isRefreshing} />
 			)}
 			<StorySubHeader viewModeControls={viewModeControls} versionControls={versionControls} />
+			{movableStory && isFolderPickerOpen && (
+				<StoryFolderPickerDialog story={movableStory} onClose={() => setIsFolderPickerOpen(false)} />
+			)}
 		</div>
+	);
+}
+
+/**
+ * Keeps the title, author and origin on one line: what doesn't fit wraps onto a hidden second line.
+ * The title gives way first, and an origin pushed out of view shows in a tooltip over the title.
+ */
+function StoryTitleRow({
+	title,
+	storyId,
+	canRename,
+	authorName,
+	originStoryId,
+}: {
+	title: string;
+	storyId?: string | null;
+	canRename: boolean;
+	authorName?: string;
+	originStoryId?: string | null;
+}) {
+	const [hiddenOrigin, setHiddenOrigin] = useState<string | null>(null);
+	const [isTooltipOpen, setIsTooltipOpen] = useState(false);
+
+	return (
+		<Tooltip open={isTooltipOpen && !!hiddenOrigin} onOpenChange={setIsTooltipOpen}>
+			<TooltipTrigger asChild>
+				<div className='-ml-1 flex h-6 min-w-0 flex-1 flex-wrap items-center gap-x-2 overflow-hidden pl-1'>
+					<EditableStoryTitle
+						storyId={storyId}
+						title={title}
+						canEdit={canRename}
+						heading='h1'
+						className='min-w-20 max-w-max grow-[1000] basis-20 truncate text-base font-medium'
+						inputClassName='text-base font-medium'
+					/>
+					{authorName && (
+						<span className='hidden shrink-0 text-sm text-muted-foreground sm:inline'>by {authorName}</span>
+					)}
+					{originStoryId && <StoryOriginLabel storyId={originStoryId} onHiddenChange={setHiddenOrigin} />}
+				</div>
+			</TooltipTrigger>
+			<TooltipContent align='start'>{hiddenOrigin}</TooltipContent>
+		</Tooltip>
 	);
 }
 
@@ -199,7 +273,14 @@ function ViewModeToggle({ controls }: { controls: ViewModeControls }) {
 		return <CustomStoryViewModeToggle {...controls} />;
 	}
 
-	const { viewMode, onViewModeChange, canEdit = false, isAgentRunning = false, isSaving = false } = controls;
+	const {
+		viewMode,
+		onViewModeChange,
+		canEdit = false,
+		isAgentRunning = false,
+		isSaving = false,
+		isEditLocked = false,
+	} = controls;
 
 	return (
 		<div className='flex items-center gap-1.5 rounded-full border p-0.5'>
@@ -225,7 +306,7 @@ function ViewModeToggle({ controls }: { controls: ViewModeControls }) {
 						'hover:rounded-full',
 					)}
 					onClick={() => onViewModeChange('edit')}
-					disabled={isAgentRunning || isSaving}
+					disabled={isAgentRunning || isSaving || isEditLocked}
 					aria-label='Edit'
 				>
 					<Pencil className='size-3' strokeWidth={2.25} />
@@ -258,13 +339,21 @@ function StorySubHeader({
 	const isEditing = viewMode === 'edit' || (viewMode === 'code' && isCodeDirty);
 
 	if (classicControls && isEditing) {
-		const { onViewModeChange, onCancel, isCodeValid = true, onSave, isSaving = false } = classicControls;
+		const { onViewModeChange, onCancel, isCodeValid = true, onSave, isSaving = false, saveError } = classicControls;
 		const isEditingCode = viewMode === 'code' && isCodeDirty;
 		return (
-			<div className='flex items-center justify-between border-b bg-muted/40 px-4 py-2 md:px-6'>
-				<span className='text-xs text-muted-foreground'>
-					{viewMode === 'edit' ? 'Editing' : isCodeValid ? 'Editing code' : 'Fix validation errors to save'}
-				</span>
+			<div className='flex items-center justify-between gap-3 border-b bg-muted/40 px-4 py-2 md:px-6'>
+				{saveError ? (
+					<SaveErrorAlert message={saveError} />
+				) : (
+					<span className='text-xs text-muted-foreground'>
+						{viewMode === 'edit'
+							? 'Editing'
+							: isCodeValid
+								? 'Editing code'
+								: 'Fix validation errors to save'}
+					</span>
+				)}
 				<div className='flex items-center gap-2'>
 					<Button
 						variant='outline'
@@ -292,25 +381,42 @@ function StorySubHeader({
 	}
 
 	if (versionControls && !versionControls.isViewingLatest) {
+		const restoreError = classicControls?.saveError;
 		return (
 			<div className='flex items-center justify-between border-b bg-muted/40 px-4 py-2 md:px-6'>
-				<span className='text-xs text-muted-foreground'>
-					{describeViewedVersion(versionControls.versionDate, versionControls.currentVersion)}
-				</span>
-				<Button
-					variant='outline'
-					size='sm'
-					onClick={versionControls.onRestore}
-					className='gap-1.5 rounded-full'
-				>
-					<RotateCcw className='size-3' strokeWidth={2.25} />
-					<span>Restore</span>
-				</Button>
+				{restoreError ? (
+					<SaveErrorAlert message={restoreError} />
+				) : (
+					<span className='text-xs text-muted-foreground'>
+						{describeViewedVersion(versionControls.versionDate, versionControls.currentVersion)}
+					</span>
+				)}
+				{versionControls.onRestore && (
+					<Button
+						variant='outline'
+						size='sm'
+						onClick={versionControls.onRestore}
+						disabled={versionControls.isRestoreDisabled}
+						className='gap-1.5 rounded-full'
+					>
+						<RotateCcw className='size-3' strokeWidth={2.25} />
+						<span>Restore</span>
+					</Button>
+				)}
 			</div>
 		);
 	}
 
 	return null;
+}
+
+function SaveErrorAlert({ message }: { message: string }) {
+	return (
+		<span role='alert' className='flex items-center gap-1.5 text-xs text-destructive'>
+			<CircleAlert className='size-3.5 shrink-0' />
+			{message}
+		</span>
+	);
 }
 
 function isCustomStoryViewModeControls(controls: ViewModeControls): controls is CustomStoryViewModeControls {

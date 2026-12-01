@@ -2,18 +2,19 @@ import { getModelReasoningEfforts } from '@nao/backend/provider-meta';
 import { pluralize } from '@nao/shared';
 import { isSameModel } from '@nao/shared/types';
 import { useQuery } from '@tanstack/react-query';
-import { ChevronDown, Cpu, Minus, Plus } from 'lucide-react';
+import { Check, ChevronDown, Copy, Cpu, Minus, Plus } from 'lucide-react';
+import { useState } from 'react';
 
 import type { ActiveEffort, ReasoningEffort } from '@nao/backend/llm';
 import type { TestModelDefaultEffort, TestModelSelection } from '@nao/backend/test-run';
 import type { LlmSelectedModel } from '@nao/shared/types';
-import type { TestModelStats } from '@/components/settings/test-run-types';
+
+import type { TestDefinition, TestModelStats } from '@/components/settings/test-run-types';
 import type { TestRunSettings } from '@/hooks/use-test-run-settings';
 import { formatUnitCost } from '@/components/settings/test-run-types';
+import { ActiveScheduleCount, TestSchedules } from '@/components/settings/test-schedules';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
-import { LlmProviderIcon } from '@/components/ui/llm-provider-icon';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import {
 	DropdownMenu,
 	DropdownMenuCheckboxItem,
@@ -22,27 +23,40 @@ import {
 	DropdownMenuSeparator,
 	DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { LlmProviderIcon } from '@/components/ui/llm-provider-icon';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { SimpleTooltip } from '@/components/ui/tooltip';
-import { cn } from '@/lib/utils';
+import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
+import { formatTestSettingsYaml } from '@/lib/test-settings-yaml';
 import {
 	countModelRuns,
 	countRunEfforts,
+	describeModelSelection,
 	listPickedEfforts,
 	MAX_TEST_RUN_ATTEMPTS,
 	MAX_TEST_RUN_MODELS,
 	MAX_TEST_RUN_THREADS,
 } from '@/hooks/use-test-run-settings';
+import { llmModelValue, toLlmSelectedModel } from '@/lib/llm-model';
+import { cn } from '@/lib/utils';
 import { trpc } from '@/main';
 
 interface TestModelPickerProps {
 	settings: TestRunSettings;
 	testCount: number;
-	/** Context variants the next run tries, 2 when it compares the user's changes with production. */
+	/** Context variants the next run tries, 2 when it compares the user's changes with the main branch. */
 	variantCount: number;
+	schedulableTests?: TestDefinition[];
 	disabled?: boolean;
 }
 
-export function TestModelPicker({ settings, testCount, variantCount, disabled }: TestModelPickerProps) {
+export function TestModelPicker({
+	settings,
+	testCount,
+	variantCount,
+	schedulableTests,
+	disabled,
+}: TestModelPickerProps) {
 	const availableModels = useQuery(trpc.project.listAvailableTranscribeModels.queryOptions());
 	const stats = useQuery(trpc.testRun.getModelStats.queryOptions());
 	const defaultEfforts = useQuery(trpc.testRun.getDefaultReasoningEfforts.queryOptions());
@@ -52,7 +66,7 @@ export function TestModelPicker({ settings, testCount, variantCount, disabled }:
 		const isSelected = models.some((selected) => isSameModel(selected, model));
 		const nextModels = isSelected
 			? models.filter((selected) => !isSameModel(selected, model))
-			: [...models, { provider: model.provider, modelId: model.modelId }];
+			: [...models, toLlmSelectedModel(model)];
 		if (nextModels.length > 0 && nextModels.length <= MAX_TEST_RUN_MODELS) {
 			settings.update({ models: nextModels });
 		}
@@ -69,20 +83,18 @@ export function TestModelPicker({ settings, testCount, variantCount, disabled }:
 	return (
 		<Popover>
 			<PopoverTrigger asChild>
-				<Button
-					type='button'
-					size='sm'
-					variant='outline'
-					className='h-6 gap-1.5 px-2 text-xs'
-					disabled={disabled}
-					aria-label='Models to test'
-				>
+				<Button type='button' size='pill' variant='secondary' disabled={disabled} aria-label='Models to test'>
 					<Cpu className='size-3.5' />
-					{describeSelection(models, attempts)}
-					<ChevronDown className='size-3 text-muted-foreground' />
+					{describeModelSelection(models, attempts)}
+					{schedulableTests && <ActiveScheduleCount />}
+					<ChevronDown className='size-3.5 text-muted-foreground' />
 				</Button>
 			</PopoverTrigger>
-			<PopoverContent align='end' className='w-96 p-0 text-xs' onInteractOutside={keepOpenInsideMenus}>
+			<PopoverContent
+				align='end'
+				className='max-h-(--radix-popover-content-available-height) w-96 overflow-y-auto p-0 text-xs'
+				onInteractOutside={keepOpenInsideMenus}
+			>
 				<div className='flex items-center justify-between px-3 pt-3 pb-1.5'>
 					<span className='text-sm font-semibold'>Models to test</span>
 					{settings.isCustom ? (
@@ -103,7 +115,7 @@ export function TestModelPicker({ settings, testCount, variantCount, disabled }:
 						const isSelected = selected !== undefined;
 						return (
 							<li
-								key={`${model.provider}:${model.modelId}`}
+								key={llmModelValue(model)}
 								className='flex items-center gap-2 px-3 py-1.5 hover:bg-accent/50'
 							>
 								<label className='flex min-w-0 flex-1 cursor-pointer items-center gap-2'>
@@ -114,6 +126,9 @@ export function TestModelPicker({ settings, testCount, variantCount, disabled }:
 										className='size-3.5'
 									/>
 									<span className='min-w-0 flex-1 truncate'>{model.name}</span>
+									{model.llmConfigName && (
+										<span className='truncate text-muted-foreground'>{model.llmConfigName}</span>
+									)}
 								</label>
 								{selected && (
 									<ReasoningEffortBars
@@ -129,11 +144,11 @@ export function TestModelPicker({ settings, testCount, variantCount, disabled }:
 				</ul>
 				<div className='flex items-center justify-between gap-3 border-t px-3 py-2'>
 					<span className='flex flex-col'>
-						<span>Attempts per test</span>
-						<span className='text-muted-foreground'>Several attempts reveal flaky answers.</span>
+						<span>Times to ask each test</span>
+						<span className='text-muted-foreground'>Several answers reveal flaky tests.</span>
 					</span>
 					<NumberStepper
-						label='Attempts per test'
+						label='Times to ask each test'
 						value={attempts}
 						max={MAX_TEST_RUN_ATTEMPTS}
 						onChange={(next) => settings.update({ attempts: next })}
@@ -142,7 +157,7 @@ export function TestModelPicker({ settings, testCount, variantCount, disabled }:
 				<div className='flex items-center justify-between gap-3 border-t px-3 py-2'>
 					<span className='flex flex-col'>
 						<span>Threads</span>
-						<span className='text-muted-foreground'>Attempts that run at the same time.</span>
+						<span className='text-muted-foreground'>Answers generated at the same time.</span>
 					</span>
 					<NumberStepper
 						label='Threads'
@@ -159,26 +174,22 @@ export function TestModelPicker({ settings, testCount, variantCount, disabled }:
 					threads={threads}
 					variantCount={variantCount}
 				/>
+				<CopyAsConfigButton settings={settings} />
+				{schedulableTests && <TestSchedules settings={settings} tests={schedulableTests} />}
 			</PopoverContent>
 		</Popover>
 	);
 }
 
 /**
- * The effort menus portal out of the popover and come from another copy of Radix, so the popover would take a click in
- * them for one outside and close.
+ * The effort menus and the selects of a schedule portal out of the popover and come from another copy of Radix, so the
+ * popover would take a click in them for one outside and close.
  */
 function keepOpenInsideMenus(event: Event) {
-	if (event.target instanceof Element && event.target.closest('[data-slot="dropdown-menu-content"]')) {
+	const portalledMenus = '[data-slot="dropdown-menu-content"], [data-slot="select-content"]';
+	if (event.target instanceof Element && event.target.closest(portalledMenus)) {
 		event.preventDefault();
 	}
-}
-
-function describeSelection(models: TestModelSelection[], attempts: number): string {
-	const modelLabel = models.length === 1 ? models[0].modelId : `${models.length} models`;
-	const runCount = countModelRuns(models);
-	const label = runCount > models.length ? `${modelLabel} · ${runCount} runs` : modelLabel;
-	return attempts > 1 ? `${label} · ×${attempts}` : label;
 }
 
 /**
@@ -290,7 +301,7 @@ function ModelCostHint({ stats }: { stats: TestModelStats | undefined }) {
 	}
 	return (
 		<SimpleTooltip
-			content={`Average cost of one test attempt with this model, over its ${stats.attempts} ${pluralize('attempt', stats.attempts)} of the last 30 days.`}
+			content={`Average cost of one answer with this model, over its ${stats.attempts} ${pluralize('answer', stats.attempts)} of the last 30 days.`}
 		>
 			<span className='min-w-24 shrink-0 cursor-help text-right text-muted-foreground tabular-nums'>
 				{formatUnitCost(stats.averageCost)}/question
@@ -369,9 +380,9 @@ function RunEstimate({
 		longestAttemptMs,
 	);
 	return (
-		<div className='mx-3 mb-3 rounded-md bg-muted/60 px-2.5 py-2'>
+		<div className='mx-3 mb-1 rounded-md bg-muted/60 px-2.5 py-2'>
 			<span className='font-medium'>
-				{attemptCount} {pluralize('attempt', attemptCount)}
+				{attemptCount} {pluralize('answer', attemptCount)}
 			</span>
 			<span className='text-muted-foreground'>
 				{' '}
@@ -390,6 +401,36 @@ function RunEstimate({
 					'No estimate: some models have not run yet.'
 				)}
 			</div>
+		</div>
+	);
+}
+
+/** Copies the selection as the `test` block of nao_config.yaml, to make it the project defaults through review. */
+function CopyAsConfigButton({ settings }: { settings: TestRunSettings }) {
+	const { isCopied, copy } = useCopyToClipboard();
+	const [copyFailed, setCopyFailed] = useState(false);
+	const copyLabel = copyFailed ? 'Copy failed' : isCopied ? 'Copied' : 'Copy as nao_config.yaml';
+
+	const handleCopy = async () => {
+		setCopyFailed(false);
+		try {
+			await copy(formatTestSettingsYaml(settings));
+		} catch {
+			setCopyFailed(true);
+		}
+	};
+
+	return (
+		<div className='flex justify-end px-3 pb-2'>
+			<button
+				type='button'
+				className='flex cursor-pointer items-center gap-1 text-muted-foreground underline-offset-4 hover:text-foreground hover:underline'
+				disabled={settings.models.length === 0}
+				onClick={handleCopy}
+			>
+				{isCopied ? <Check className='size-3' /> : <Copy className='size-3' />}
+				<span className={copyFailed ? 'text-destructive' : undefined}>{copyLabel}</span>
+			</button>
 		</div>
 	);
 }

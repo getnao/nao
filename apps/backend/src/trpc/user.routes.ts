@@ -13,9 +13,13 @@ import * as userPreferenceQueries from '../queries/user-preference.queries';
 import { cleanupContextWorktree } from '../services/context-explorer-git.service';
 import { discordService } from '../services/discord';
 import { canUseDiscordInProject } from '../services/discord-helpers';
+import { dismissGithubStarPrompt, shouldShowGithubStarPrompt } from '../services/github-star-prompt.service';
 import { addProjectMember } from '../services/membership.service';
-import { addTeamMember } from '../services/team-member';
+import { syncOrganizationSeats } from '../services/organization-seat.service';
+import { posthog, PostHogEvent } from '../services/posthog';
+import { addTeamMembers } from '../services/team-member';
 import { validateAssignableUserGroupIds } from '../services/user-group-availability.service';
+import { teamMembersInputSchema } from '../types/team-member';
 import type { StoredUserPreferences } from '../types/usage';
 import { type DiscordLinkTokenPayload, verifyDiscordLinkToken } from '../utils/discord-link-token';
 import { buildUserAddedEmail } from '../utils/email-builders';
@@ -77,6 +81,9 @@ export const userRoutes = {
 
 			if (input.newRole && input.newRole !== previousRole) {
 				await projectQueries.updateProjectMemberRole(ctx.project.id, input.userId, input.newRole);
+				if (ctx.project.orgId) {
+					await syncOrganizationSeats(ctx.project.orgId);
+				}
 				const nextRole = await projectQueries.getUserRoleInProject(ctx.project.id, input.userId);
 				if (
 					ctx.project.path &&
@@ -95,8 +102,7 @@ export const userRoutes = {
 	addUserToProject: adminProtectedProcedure
 		.input(
 			z.object({
-				email: z.string().min(1),
-				name: z.string().min(1).optional(),
+				members: teamMembersInputSchema,
 				groupIds: z.array(z.string().min(1)).max(100).default([]),
 			}),
 		)
@@ -107,9 +113,8 @@ export const userRoutes = {
 				await handleUserGroupQuery(() => validateAssignableUserGroupIds(projectId, groupIds));
 			}
 
-			return addTeamMember({
-				email: input.email,
-				name: input.name,
+			return addTeamMembers({
+				members: input.members,
 				checkExisting: async (userId) => !!(await projectQueries.getProjectMember(projectId, userId)),
 				addMember: async (userId) => {
 					await addProjectMember({ userId, projectId, role: env.DEFAULT_USER_ROLE }, groupIds);
@@ -131,6 +136,18 @@ export const userRoutes = {
 		)
 		.mutation(async ({ input, ctx }) => {
 			return toPublicUserPreferences(await userPreferenceQueries.updateUserPreferences(ctx.user.id, input));
+		}),
+
+	getGithubStarPrompt: protectedProcedure.query(async ({ ctx }) => {
+		return { shouldShow: await shouldShowGithubStarPrompt(ctx.user.id) };
+	}),
+
+	dismissGithubStarPrompt: protectedProcedure
+		.input(z.object({ starred: z.boolean() }))
+		.mutation(async ({ ctx, input }) => {
+			await dismissGithubStarPrompt(ctx.user.id);
+			const event = input.starred ? PostHogEvent.GithubStarClicked : PostHogEvent.GithubStarPromptDismissed;
+			posthog.capture(ctx.user.id, event);
 		}),
 
 	getMemorySettings: protectedProcedure.query(async ({ ctx }) => {

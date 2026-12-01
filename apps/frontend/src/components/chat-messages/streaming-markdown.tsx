@@ -31,7 +31,7 @@ export const StreamingMarkdown = memo(
 		const transformedTail = transform ? transform(tail) : tail;
 
 		return (
-			<>
+			<div className='space-y-4'>
 				{sealedBlocks.map((block, index) => (
 					<StreamingMarkdownBlock
 						key={index}
@@ -45,6 +45,7 @@ export const StreamingMarkdown = memo(
 					<Streamdown
 						linkSafety={markdownLinkSafety}
 						className='assistant-markdown'
+						dir='auto'
 						allowedTags={allowedTags}
 						components={components}
 						isAnimating
@@ -55,7 +56,7 @@ export const StreamingMarkdown = memo(
 						{transformedTail}
 					</Streamdown>
 				)}
-			</>
+			</div>
 		);
 	},
 );
@@ -71,6 +72,7 @@ const StreamingMarkdownBlock = memo(
 			<Streamdown
 				linkSafety={markdownLinkSafety}
 				className='assistant-markdown'
+				dir='auto'
 				allowedTags={allowedTags}
 				components={components}
 				literalTagContent={literalTagContent}
