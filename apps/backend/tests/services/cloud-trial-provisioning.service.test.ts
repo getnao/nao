@@ -11,10 +11,18 @@ const mocks = vi.hoisted(() => ({
 	listSubscriptions: vi.fn(),
 	reconcileCustomer: vi.fn(),
 	replacePlaceholder: vi.fn(),
+	seatLock: { held: false },
 }));
 
 vi.mock('../../src/services/organization-seat.service', () => ({
-	withOrganizationSeatLock: (_: string, operation: () => Promise<unknown>) => operation(),
+	withOrganizationSeatLock: async (_: string, operation: () => Promise<unknown>) => {
+		mocks.seatLock.held = true;
+		try {
+			return await operation();
+		} finally {
+			mocks.seatLock.held = false;
+		}
+	},
 }));
 
 vi.mock('../../src/queries/billing.queries', () => ({
@@ -43,8 +51,8 @@ vi.mock('../../src/services/stripe.service', () => ({
 }));
 
 import {
-	matchCloudTrialPlaceholderCurrency,
 	provisionCloudTrial,
+	withCloudTrialPlaceholderCurrency,
 } from '../../src/services/cloud-trial-provisioning.service';
 
 const trialEnd = new Date('2099-01-15T00:00:00.000Z');
@@ -140,18 +148,34 @@ describe('cloud trial provisioning', () => {
 	it.each([
 		['eur', true],
 		['usd', false],
-	] as const)('replaces a USD placeholder before a %s Checkout: %s', async (currency, replaced) => {
-		const placeholder = { id: 'sub_trial', status: 'trialing', currency: 'usd' };
-		mocks.listSubscriptions.mockResolvedValue([
-			{ kind: 'trial-placeholder', subscription: { id: 'sub_old', status: 'canceled', currency: 'eur' } },
-			{ kind: 'trial-placeholder', subscription: placeholder },
-		]);
+	] as const)(
+		'replaces a USD placeholder before a %s Checkout, in the same seat lock: %s',
+		async (currency, replaced) => {
+			const placeholder = { id: 'sub_trial', status: 'trialing', currency: 'usd' };
+			mocks.listSubscriptions.mockResolvedValue([
+				{ kind: 'trial-placeholder', subscription: { id: 'sub_old', status: 'canceled', currency: 'eur' } },
+				{ kind: 'trial-placeholder', subscription: placeholder },
+			]);
+			const createCheckout = vi.fn(async () => ({ lockHeld: mocks.seatLock.held }));
+			mocks.reconcileCustomer.mockImplementation(async () => ({ lockHeld: mocks.seatLock.held }));
 
-		await matchCloudTrialPlaceholderCurrency({ organizationId: 'org-id', stripeCustomerId: 'cus_cloud', currency });
+			await expect(
+				withCloudTrialPlaceholderCurrency(
+					{ organizationId: 'org-id', stripeCustomerId: 'cus_cloud', currency },
+					createCheckout,
+				),
+			).resolves.toEqual({ lockHeld: true });
 
-		expect(mocks.replacePlaceholder.mock.calls).toEqual(replaced ? [[placeholder, 'org-id', currency]] : []);
-		expect(mocks.reconcileCustomer).toHaveBeenCalledTimes(replaced ? 1 : 0);
-	});
+			expect(mocks.replacePlaceholder.mock.calls).toEqual(replaced ? [[placeholder, 'org-id', currency]] : []);
+			if (replaced) {
+				expect(mocks.replacePlaceholder.mock.invocationCallOrder[0]).toBeLessThan(
+					createCheckout.mock.invocationCallOrder[0],
+				);
+				await expect(mocks.reconcileCustomer.mock.results[0].value).resolves.toEqual({ lockHeld: false });
+			}
+			expect(mocks.reconcileCustomer).toHaveBeenCalledTimes(replaced ? 1 : 0);
+		},
+	);
 });
 
 function organization(overrides: Record<string, unknown> = {}) {

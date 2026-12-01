@@ -66,7 +66,7 @@ vi.mock('../../src/services/billing-reconciliation.service', () => ({
 }));
 
 vi.mock('../../src/services/cloud-trial-provisioning.service', () => ({
-	matchCloudTrialPlaceholderCurrency: vi.fn(),
+	withCloudTrialPlaceholderCurrency: (_: unknown, operation: () => Promise<unknown>) => operation(),
 }));
 
 vi.mock('../../src/services/stripe.service', () => ({
