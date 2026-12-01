@@ -31,7 +31,7 @@ export function WarehouseConnectionCredentials({
 
 	return (
 		<WarehouseConnectionCredentialsForm
-			key={`${projectId}:${summary.name}:${summary.configHash}`}
+			key={`${projectId}:${summary.name}`}
 			summary={summary}
 			onDirtyChange={onDirtyChange}
 		/>
@@ -49,10 +49,12 @@ function WarehouseConnectionCredentialsForm({
 	const [replacements, setReplacements] = useState<Record<string, string>>({});
 	const [savedFields, setSavedFields] = useState<Set<string>>(new Set());
 	const [saved, setSaved] = useState(false);
+	const [draftConfigHash, setDraftConfigHash] = useState<string | null>(null);
 	const updateMutation = useMutation({
 		...trpc.project.updateWarehouseConnectionCredentials.mutationOptions(),
 		onSuccess: async (_data, variables) => {
 			setReplacements({});
+			setDraftConfigHash(null);
 			setSavedFields((current) => new Set([...current, ...Object.keys(variables.values)]));
 			setSaved(true);
 			await Promise.all([
@@ -63,6 +65,17 @@ function WarehouseConnectionCredentialsForm({
 			]);
 		},
 	});
+	const discardDraft = () => {
+		setReplacements({});
+		setDraftConfigHash(null);
+		setSavedFields(new Set());
+		setSaved(false);
+		updateMutation.reset();
+	};
+	const beginDraft = () => {
+		setDraftConfigHash((current) => current ?? summary.configHash);
+		setSaved(false);
+	};
 	const changedValues = Object.fromEntries(Object.entries(replacements).filter(([, value]) => value.length > 0));
 
 	const clearedFieldNames = new Set(
@@ -79,7 +92,8 @@ function WarehouseConnectionCredentialsForm({
 
 	const hasInvalidFields = clearedFieldNames.size > 0;
 	const hasChanges = Object.keys(changedValues).length > 0 || hasInvalidFields;
-	const canSave = Object.keys(changedValues).length > 0 && !hasInvalidFields;
+	const isDraftStale = draftConfigHash !== null && draftConfigHash !== summary.configHash;
+	const canSave = Object.keys(changedValues).length > 0 && !hasInvalidFields && !isDraftStale;
 	useEffect(() => {
 		onDirtyChange(hasChanges);
 	}, [hasChanges, onDirtyChange]);
@@ -122,7 +136,7 @@ function WarehouseConnectionCredentialsForm({
 								value={isReplacing ? replacements[field.name] : (field.value ?? '')}
 								disabled={updateMutation.isPending}
 								onStartReplacing={() => {
-									setSaved(false);
+									beginDraft();
 									setReplacements((current) => ({ ...current, [field.name]: '' }));
 								}}
 								onCancelReplacing={() => {
@@ -133,7 +147,7 @@ function WarehouseConnectionCredentialsForm({
 									});
 								}}
 								onChange={(value) => {
-									setSaved(false);
+									beginDraft();
 									setReplacements((current) => {
 										const next = { ...current };
 										if (!isSecret && value === (field.value ?? '')) {
@@ -158,6 +172,19 @@ function WarehouseConnectionCredentialsForm({
 					{updateMutation.error.message}
 				</Callout>
 			)}
+			{isDraftStale && (
+				<Callout variant='warning' role='alert' className='items-center text-xs [&>svg]:mt-0'>
+					<div className='flex flex-wrap items-center justify-between gap-2'>
+						<span>
+							Warehouse configuration changed while you were editing. Your draft is preserved but cannot
+							be saved against the newer configuration.
+						</span>
+						<Button type='button' variant='outline' size='sm' onClick={discardDraft}>
+							Discard draft and use latest configuration
+						</Button>
+					</div>
+				</Callout>
+			)}
 			{saved && (
 				<div
 					role='status'
@@ -173,7 +200,7 @@ function WarehouseConnectionCredentialsForm({
 					onClick={() =>
 						updateMutation.mutate({
 							connectionName: summary.name,
-							configHash: summary.configHash,
+							configHash: draftConfigHash ?? summary.configHash,
 							values: changedValues,
 						})
 					}

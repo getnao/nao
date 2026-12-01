@@ -76,11 +76,47 @@ describe('WarehouseConnectionCredentials', () => {
 		expect(mocks.updateCredentials).not.toHaveBeenCalled();
 	});
 
+	it('preserves credential drafts until a configuration reload is confirmed', async () => {
+		const queryClient = createTestQueryClient();
+		const onDirtyChange = vi.fn();
+		const view = render(
+			<QueryClientProvider client={queryClient}>
+				<WarehouseConnectionCredentials summary={SUMMARY} onDirtyChange={onDirtyChange} />
+			</QueryClientProvider>,
+		);
+
+		fireEvent.click(await screen.findByRole('button', { name: 'Replace Password' }));
+		fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'stale-secret' } });
+		await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(true));
+
+		view.rerender(
+			<QueryClientProvider client={queryClient}>
+				<WarehouseConnectionCredentials
+					summary={{ ...SUMMARY, configHash: 'b'.repeat(64) }}
+					onDirtyChange={onDirtyChange}
+				/>
+			</QueryClientProvider>,
+		);
+
+		expect((screen.getByLabelText('Password') as HTMLInputElement).value).toBe('stale-secret');
+		expect(screen.getByRole('alert').textContent).toContain(
+			'Warehouse configuration changed while you were editing',
+		);
+		expect(screen.getByRole('button', { name: 'Save' }).hasAttribute('disabled')).toBe(true);
+		expect(onDirtyChange).toHaveBeenLastCalledWith(true);
+		fireEvent.click(screen.getByRole('button', { name: 'Discard draft and use latest configuration' }));
+
+		await waitFor(() => expect((screen.getByLabelText('Password') as HTMLInputElement).value).toBe('••••••••'));
+		await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false));
+		expect(screen.queryByText(/Warehouse configuration changed while you were editing/)).toBeNull();
+		expect(mocks.updateCredentials).not.toHaveBeenCalled();
+	});
+
 	it('sends only entered replacements and updates the saved field state', async () => {
 		const queryClient = createTestQueryClient();
 		const invalidateQueries = vi.spyOn(queryClient, 'invalidateQueries');
 		const onDirtyChange = vi.fn();
-		render(
+		const view = render(
 			<QueryClientProvider client={queryClient}>
 				<WarehouseConnectionCredentials summary={SUMMARY} onDirtyChange={onDirtyChange} />
 			</QueryClientProvider>,
@@ -120,6 +156,15 @@ describe('WarehouseConnectionCredentials', () => {
 			}),
 		);
 		await screen.findByText('Warehouse credentials saved.');
+		view.rerender(
+			<QueryClientProvider client={queryClient}>
+				<WarehouseConnectionCredentials
+					summary={{ ...SUMMARY, configHash: 'b'.repeat(64) }}
+					onDirtyChange={onDirtyChange}
+				/>
+			</QueryClientProvider>,
+		);
+		expect(screen.getByText('Warehouse credentials saved.')).toBeDefined();
 
 		password = screen.getByLabelText('Password');
 		expect((password as HTMLInputElement).value).toBe('••••••••');
