@@ -50,6 +50,11 @@ function WarehouseConnectionCredentialsForm({
 	const [savedFields, setSavedFields] = useState<Set<string>>(new Set());
 	const [saved, setSaved] = useState(false);
 	const [draftConfigHash, setDraftConfigHash] = useState<string | null>(null);
+	useEffect(() => {
+		if (Object.keys(replacements).length === 0) {
+			setDraftConfigHash(null);
+		}
+	}, [replacements]);
 	const updateMutation = useMutation({
 		...trpc.project.updateWarehouseConnectionCredentials.mutationOptions(),
 		onSuccess: async (_data, variables) => {
