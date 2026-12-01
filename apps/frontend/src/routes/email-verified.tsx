@@ -5,6 +5,7 @@ import { AuthForm } from '@/components/auth-form';
 import { Button } from '@/components/ui/button';
 import {
 	getEmailVerificationErrorMessage,
+	getEmailVerificationErrorTitle,
 	isSignupUnderReview,
 	SIGNUP_UNDER_REVIEW_MESSAGE,
 } from '@/lib/email-verification';
@@ -42,7 +43,7 @@ export function EmailVerified() {
 	if (error) {
 		return (
 			<AuthForm
-				title='Email not verified'
+				title={getEmailVerificationErrorTitle(error)}
 				content={
 					<div className='flex flex-col items-center text-center'>
 						<div className='mb-5 flex size-14 items-center justify-center rounded-2xl border border-destructive/20 bg-destructive/5'>
