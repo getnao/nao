@@ -12,23 +12,26 @@ export const MIN_TITLE_DISPLAY_MS = 1000;
 /**
  * Creates a summary title for the tool group based on the tool calls (e.g. "Explored X files, X folders (X errors)").
  * While the group is loading and collapsed, the title follows the latest tool call instead (e.g. "Exploring crm.md from docs").
+ * A settled title, when given, replaces the summary once the group is done.
  */
 export const useToolGroupSummaryTitle = (opts: {
 	parts: GroupablePart[];
 	isLoading: boolean;
 	isExpanded: boolean;
+	settledTitle?: string;
 }): string => {
-	const { parts, isLoading, isExpanded } = opts;
+	const { parts, isLoading, isExpanded, settledTitle } = opts;
 
 	const title = useMemo(() => {
 		const latestToolLabel = isLoading && !isExpanded ? getLatestToolActivityLabel(parts) : null;
-		const fullTitle = latestToolLabel ?? createAggregateTitle(parts, isLoading);
+		const doneTitle = isLoading ? undefined : settledTitle;
+		const fullTitle = latestToolLabel ?? doneTitle ?? createAggregateTitle(parts, isLoading);
 		const errorCount = parts.filter((part) => !isReasoningPart(part) && !!part.errorText).length;
 		if (!errorCount) {
 			return fullTitle;
 		}
 		return `${fullTitle} (${errorCount} ${pluralize('error', errorCount)})`;
-	}, [isLoading, isExpanded, parts]);
+	}, [isLoading, isExpanded, parts, settledTitle]);
 
 	return useThrottledValue(title, MIN_TITLE_DISPLAY_MS, isLoading);
 };
@@ -49,7 +52,7 @@ const createAggregateTitle = (parts: GroupablePart[], isLoading: boolean): strin
 	if (toolCallsSummary) {
 		return `${exploreVerb} ${toolCallsSummary}`;
 	}
-	return exploreVerb;
+	return isLoading && parts.every(isReasoningPart) ? 'Thinking' : exploreVerb;
 };
 
 const createMcpLabel = (parts: GroupablePart[]): string | null => {

@@ -855,6 +855,20 @@
       "when": 1795862054878,
       "tag": "0121_story_monitoring",
       "breakpoints": true
+    },
+    {
+      "idx": 122,
+      "version": "7",
+      "when": 1796119418485,
+      "tag": "0122_add_cloud_billing_seats",
+      "breakpoints": true
+    },
+    {
+      "idx": 123,
+      "version": "7",
+      "when": 1796120335554,
+      "tag": "0123_cloud_billing_policy",
+      "breakpoints": true
     }
   ]
 }

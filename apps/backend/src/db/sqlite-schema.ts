@@ -305,6 +305,11 @@ export const organizationBilling = sqliteTable('organization_billing', {
 	stripeCustomerId: text('stripe_customer_id').unique(),
 	stripeSubscriptionId: text('stripe_subscription_id').unique(),
 	stripePriceId: text('stripe_price_id'),
+	seatQuantity: integer('seat_quantity'),
+	stripeSubscriptionScheduleId: text('stripe_subscription_schedule_id'),
+	pendingBillingPlan: text('pending_billing_plan'),
+	pendingSeatQuantity: integer('pending_seat_quantity'),
+	pendingFreeSeatUserIds: text('pending_free_seat_user_ids', { mode: 'json' }).$type<string[]>(),
 	currentPeriodStartsAt: integer('current_period_starts_at', { mode: 'timestamp_ms' }),
 	currentPeriodEndsAt: integer('current_period_ends_at', { mode: 'timestamp_ms' }),
 	cancellationScheduled: integer('cancellation_scheduled', { mode: 'boolean' }),
@@ -313,6 +318,30 @@ export const organizationBilling = sqliteTable('organization_billing', {
 	billingUpdatedAt: integer('billing_updated_at', { mode: 'timestamp_ms' }),
 	billingSyncToken: text('billing_sync_token'),
 });
+
+export const cloudBillingPolicy = sqliteTable(
+	'cloud_billing_policy',
+	{
+		id: text('id').primaryKey(),
+		trialDays: integer('trial_days').notNull().default(14),
+		freeSeatLimit: integer('free_seat_limit').notNull().default(3),
+		teamMinSeats: integer('team_min_seats').notNull().default(4),
+		teamMaxSeats: integer('team_max_seats').notNull().default(40),
+		creditTopUpMinCents: integer('credit_top_up_min_cents').notNull().default(2_000),
+		creditTopUpMaxCents: integer('credit_top_up_max_cents').notNull().default(50_000),
+		platformFeeBasisPoints: integer('platform_fee_basis_points').notNull().default(500),
+		updatedAt: integer('updated_at', { mode: 'timestamp_ms' })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.$onUpdate(() => new Date())
+			.notNull(),
+	},
+	() => [
+		check(
+			'cloud_billing_policy_valid',
+			sql`trial_days > 0 AND free_seat_limit >= 0 AND team_min_seats > 0 AND team_min_seats <= team_max_seats AND credit_top_up_min_cents > 0 AND credit_top_up_min_cents <= credit_top_up_max_cents AND platform_fee_basis_points BETWEEN 0 AND 10000`,
+		),
+	],
+);
 
 export const stripeWebhookEvent = sqliteTable('stripe_webhook_event', {
 	id: text('id').primaryKey(),
@@ -341,6 +370,24 @@ export const orgMember = sqliteTable(
 			.notNull(),
 	},
 	(t) => [primaryKey({ columns: [t.orgId, t.userId] }), index('org_member_userId_idx').on(t.userId)],
+);
+
+export const organizationSeatState = sqliteTable(
+	'organization_seat_state',
+	{
+		orgId: text('org_id')
+			.notNull()
+			.references(() => organization.id, { onDelete: 'cascade' }),
+		userId: text('user_id')
+			.notNull()
+			.references(() => user.id, { onDelete: 'cascade' }),
+		selectedAt: integer('selected_at', { mode: 'timestamp_ms' }),
+		selectionExplicit: integer('selection_explicit', { mode: 'boolean' }).default(false).notNull(),
+		isReadOnly: integer('is_read_only', { mode: 'boolean' }).default(false).notNull(),
+		ownerNotifiedAt: integer('owner_notified_at', { mode: 'timestamp_ms' }),
+		adminNotifiedAt: integer('admin_notified_at', { mode: 'timestamp_ms' }),
+	},
+	(t) => [primaryKey({ columns: [t.orgId, t.userId] }), index('organization_seat_state_userId_idx').on(t.userId)],
 );
 
 export const project = sqliteTable(

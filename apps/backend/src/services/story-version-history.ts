@@ -1,4 +1,4 @@
-import type { StoryOriginalChat, StoryVersionChange, StoryVersionOrigin, StoryVersionVia } from '@nao/shared/types';
+import type { StoryOrigin, StoryVersionChange, StoryVersionOrigin, StoryVersionVia } from '@nao/shared/types';
 
 import * as chatQueries from '../queries/chat.queries';
 import * as storyQueries from '../queries/story.queries';
@@ -17,20 +17,24 @@ export async function listStoryVersionChanges(
 	return new Map(rows.map((row) => [row.version, describeChange(row, originalChatId, viewerId)]));
 }
 
-/** Tells the viewer which chat created the story, or why they can't open it, without exposing someone else's chat. */
-export async function getStoryOriginalChat(story: StoryChatLink, viewerId: string): Promise<StoryOriginalChat | null> {
-	const creation = findCreatingChat(await storyQueries.getFirstVersionProvenance(story.id), story.chatId);
-	if (!creation) {
-		return null;
+export async function getStoryOrigin(story: StoryChatLink, viewerId: string): Promise<StoryOrigin | null> {
+	const firstVersion = await storyQueries.getFirstVersionProvenance(story.id);
+	if (firstVersion?.origin === 'mcp' || firstVersion?.origin === 'copy') {
+		return { via: firstVersion.origin };
 	}
-	const chat = creation.chatId ? await chatQueries.getChatListing(creation.chatId) : null;
-	if (!creation.chatId || !chat || chat.deletedAt) {
-		return { status: 'deleted' };
+	const creation = findCreatingChat(firstVersion, story.chatId);
+	return creation ? describeCreatingChat(creation.chatId, viewerId) : null;
+}
+
+async function describeCreatingChat(chatId: string | null, viewerId: string): Promise<StoryOrigin> {
+	const chat = chatId ? await chatQueries.getChatListing(chatId) : null;
+	if (!chatId || !chat || chat.deletedAt) {
+		return { via: 'deleted_chat' };
 	}
 	if (chat.userId !== viewerId) {
-		return { status: 'not_owned', ownerName: chat.ownerName };
+		return { via: 'member_chat', ownerName: chat.ownerName };
 	}
-	return { status: 'available', chatId: creation.chatId, title: chat.title, updatedAt: chat.updatedAt };
+	return { via: 'chat', chatId, title: chat.title, updatedAt: chat.updatedAt };
 }
 
 /**

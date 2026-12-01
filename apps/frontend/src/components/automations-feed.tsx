@@ -23,6 +23,7 @@ import {
 	Share2,
 	ThumbsDown,
 	ThumbsUp,
+	Users,
 	Wallet,
 } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
@@ -926,6 +927,7 @@ const NOTIFICATION_CATEGORY_ICONS: Record<NotificationCategory, ComponentType<{ 
 	budget: Wallet,
 	feedback: ThumbsDown,
 	story_refresh: RefreshCw,
+	seats: Users,
 	shared: Share2,
 	subscription: BellPlus,
 	test_run: FlaskConical,

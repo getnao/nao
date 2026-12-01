@@ -334,11 +334,20 @@ export function getContextWindow(provider: LlmProvider, modelId: string): number
 }
 
 function resolveDefaultOptions(provider: LlmProvider, modelId: string, defaultOptions: object): object {
-	if (getModelCapabilities(provider, modelId)?.thinking !== 'none') {
-		return defaultOptions;
+	if (getModelCapabilities(provider, modelId)?.thinking === 'none') {
+		const { reasoningSummary: _reasoningSummary, ...sampling } = defaultOptions as { reasoningSummary?: unknown };
+		return sampling;
 	}
-	const { reasoningSummary: _reasoningSummary, ...sampling } = defaultOptions as { reasoningSummary?: unknown };
-	return sampling;
+	return isListedOpenAiReasoningModel(provider, modelId)
+		? { ...defaultOptions, forceReasoning: true }
+		: defaultOptions;
+}
+
+/** The OpenAI SDK spots reasoning models by id prefix and drops every reasoning option on ids it does not know, such as `gpt-6-sol`. */
+function isListedOpenAiReasoningModel(provider: LlmProvider, modelId: string): boolean {
+	const kind = providerKind(provider);
+	const thinking = findKnownModel(provider, modelId)?.capabilities?.thinking;
+	return (kind === 'nao' || kind === 'openai') && thinking !== undefined && thinking !== 'none';
 }
 
 function resolveInferenceOptions(

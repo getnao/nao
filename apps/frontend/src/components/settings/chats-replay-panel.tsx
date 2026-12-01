@@ -27,6 +27,7 @@ import { useSidePanel } from '@/hooks/use-side-panel';
 import { trpc } from '@/main';
 import { useSession } from '@/lib/auth-client';
 import { findStories } from '@/lib/story.utils';
+import { revealToolCall } from '@/lib/tool-call-reveal';
 
 type ChatsReplayPanelProps = {
 	chatId: string;
@@ -64,6 +65,7 @@ export function ChatsReplayPanel({ chatId, origin, highlightOnLoad, targetId }: 
 	} = useReplayNav(scrollContainerRef, contentReady, escapeStickLock);
 
 	const didAutoHighlight = useRef(false);
+	const [missingTargetId, setMissingTargetId] = useState<string>();
 
 	useEffect(() => {
 		if (!contentReady || didAutoHighlight.current) {
@@ -73,13 +75,18 @@ export function ChatsReplayPanel({ chatId, origin, highlightOnLoad, targetId }: 
 		if (!container) {
 			return;
 		}
-		if (targetId) {
+		if (targetId && targetId !== missingTargetId) {
+			didAutoHighlight.current = true;
 			const target = container.querySelector<HTMLElement>(`[data-replay-target-id="${targetId}"]`);
 			if (target) {
-				didAutoHighlight.current = true;
 				highlightTarget(target);
-				return;
+			} else {
+				revealToolCall(targetId, () => {
+					didAutoHighlight.current = false;
+					setMissingTargetId(targetId);
+				});
 			}
+			return;
 		}
 		if (!highlightOnLoad) {
 			return;
@@ -97,6 +104,7 @@ export function ChatsReplayPanel({ chatId, origin, highlightOnLoad, targetId }: 
 	}, [
 		contentReady,
 		targetId,
+		missingTargetId,
 		highlightOnLoad,
 		toolErrorTotal,
 		feedbackTotal,
@@ -123,7 +131,7 @@ export function ChatsReplayPanel({ chatId, origin, highlightOnLoad, targetId }: 
 	const [isAnalyticsOpen, setIsAnalyticsOpen] = useState(false);
 
 	return (
-		<ChatViewProvider expandOnError={true}>
+		<ChatViewProvider expandOnError={true} toolCallDensity='compact'>
 			<ChatIdContext.Provider value={chatId}>
 				<ReadonlyAgentMessagesProvider messages={messages} chatId={chatId}>
 					<SidePanelProvider
