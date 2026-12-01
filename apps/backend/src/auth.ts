@@ -562,7 +562,7 @@ export async function enqueueVerifiedUserWelcomeEmail(userId: string): Promise<v
 	}
 	try {
 		const user = await userQueries.getUser({ id: userId });
-		if (!user?.emailVerified || user.requiresPasswordReset || user.pendingSignupReview) {
+		if (!user?.emailVerified || user.requiresPasswordReset || user.pendingSignupReview || user.deactivatedAt) {
 			return;
 		}
 		await enqueueOnce({

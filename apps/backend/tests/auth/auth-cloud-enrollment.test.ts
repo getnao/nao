@@ -414,13 +414,16 @@ describe('Cloud Google organization enrollment', () => {
 		}
 	});
 
-	it('waits for the approval before welcoming an account on hold', async () => {
+	it.each([
+		['an account on hold', { pendingSignupReview: true, deactivatedAt: null }],
+		['an account blocked on Slack', { pendingSignupReview: false, deactivatedAt: new Date() }],
+	])('does not welcome %s when its email is verified', async (_name, state) => {
 		mocks.getUser.mockResolvedValue({
 			id: 'held-user',
 			email: 'held@example.com',
 			emailVerified: true,
 			requiresPasswordReset: false,
-			pendingSignupReview: true,
+			...state,
 		});
 		const options = await getAuthOptions();
 
