@@ -76,6 +76,8 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 		title: 'Tool Call Density',
 		description: 'Adjust how much detail is shown for tool calls.',
 		keywords: [
+			'show nothing',
+			'hidden',
 			'focused',
 			'compact',
 			'detailed',

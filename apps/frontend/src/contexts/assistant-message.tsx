@@ -3,6 +3,7 @@ import { useMemoObject } from '@/hooks/useMemoObject';
 
 interface AssistantMessageContextValue {
 	isSettled: boolean;
+	startedAt?: number;
 	durationMs?: number;
 }
 
@@ -19,14 +20,16 @@ export const useAssistantMessage = () => {
 export const AssistantMessageProvider = ({
 	children,
 	isSettled,
+	startedAt,
 	durationMs,
 }: {
 	children: React.ReactNode;
 	isSettled: boolean;
+	startedAt?: number;
 	durationMs?: number;
 }) => {
 	return (
-		<AssistantMessageContext.Provider value={useMemoObject({ isSettled, durationMs })}>
+		<AssistantMessageContext.Provider value={useMemoObject({ isSettled, startedAt, durationMs })}>
 			{children}
 		</AssistantMessageContext.Provider>
 	);

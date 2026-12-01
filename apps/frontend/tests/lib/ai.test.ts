@@ -508,6 +508,12 @@ describe('focused density', () => {
 
 		expect(grouped.map((part) => part.type)).toEqual(['work-fold', 'data-steer', 'work-fold', 'text']);
 	});
+
+	it('folds the work the same way when the user shows nothing of it', () => {
+		const parts = [readPart, textPart('Here is revenue by month:'), chartPart, readPart, textPart('Done.')];
+
+		expect(groupToolCalls(parts, 'hidden')).toEqual(groupToolCalls(parts, 'focused'));
+	});
 });
 
 describe('isOnboardingContextRequestMessage', () => {

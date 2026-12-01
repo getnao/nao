@@ -146,6 +146,7 @@ describe('user group configuration', () => {
 	});
 
 	it.each([
+		['hidden', 'hidden'],
 		['focused', 'focused'],
 		['compact', 'compact'],
 		['verbose', 'detailed'],

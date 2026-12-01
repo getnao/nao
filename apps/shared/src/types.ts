@@ -21,12 +21,13 @@ export const USER_ROLE_LABELS: Record<UserRole, string> = {
 	context_admin: 'Context Admin',
 };
 
-export const TOOL_CALL_DENSITIES = ['focused', 'compact', 'detailed'] as const;
+export const TOOL_CALL_DENSITIES = ['hidden', 'focused', 'compact', 'detailed'] as const;
 
 /** How much detail to show for tool calls in the chat. */
 export type ToolCallDensity = (typeof TOOL_CALL_DENSITIES)[number];
 
 export const TOOL_CALL_DENSITY_LABELS: Record<ToolCallDensity, string> = {
+	hidden: 'Show nothing',
 	focused: 'Focused',
 	compact: 'Compact',
 	detailed: 'Detailed',

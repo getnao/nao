@@ -3,6 +3,8 @@ import { TOOL_CALL_DENSITIES, TOOL_CALL_DENSITY_LABELS } from '@nao/shared/types
 import type { ToolCallDensity } from '@nao/shared/types';
 import { cn } from '@/lib/utils';
 
+const THUMB_SIZE_PX = 16;
+
 const densityOptions = TOOL_CALL_DENSITIES.map((value) => ({ value, label: TOOL_CALL_DENSITY_LABELS[value] }));
 
 export const ToolCallDensitySlider = ({
@@ -17,7 +19,7 @@ export const ToolCallDensitySlider = ({
 	const selectedIndex = densityOptions.findIndex((option) => option.value === value);
 
 	return (
-		<div className='flex w-44 flex-col gap-1.5'>
+		<div className='flex w-64 flex-col gap-1.5'>
 			<Slider.Root
 				className={cn(
 					'relative flex h-4 w-full touch-none select-none items-center transition-opacity',
@@ -35,10 +37,10 @@ export const ToolCallDensitySlider = ({
 						<span
 							key={option.value}
 							className={cn(
-								'absolute top-1/2 size-1 -translate-y-1/2 rounded-full bg-muted-foreground/60',
-								getStepDotPosition(index),
+								'absolute top-1/2 size-1 -translate-x-1/2 -translate-y-1/2 rounded-full bg-muted-foreground/60',
 								index === selectedIndex && 'opacity-0',
 							)}
+							style={{ left: getStepDotLeft(index) }}
 						/>
 					))}
 				</Slider.Track>
@@ -72,9 +74,9 @@ export const ToolCallDensitySlider = ({
 	);
 };
 
-function getStepDotPosition(index: number): string {
-	if (index === 0) {
-		return 'left-1.5';
-	}
-	return index === densityOptions.length - 1 ? 'right-1.5' : 'left-1/2 -translate-x-1/2';
+/** Radix keeps the thumb inside the track, so its center sits half a thumb in at the ends and drifts linearly between. */
+function getStepDotLeft(index: number): string {
+	const percent = (index / (densityOptions.length - 1)) * 100;
+	const offsetPx = THUMB_SIZE_PX / 2 - (percent / 100) * THUMB_SIZE_PX;
+	return `calc(${percent}% + ${offsetPx}px)`;
 }

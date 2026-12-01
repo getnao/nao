@@ -1,13 +1,17 @@
 import { useState, useEffect, memo, useMemo } from 'react';
+import { ChevronRight } from 'lucide-react';
 import { McpToolCallsSubGroup } from './mcp-sub-group';
 import { ToolCall } from './index';
+import type { ReactNode } from 'react';
 import type { GroupablePart } from '@/types/ai';
 import { Expandable } from '@/components/ui/expandable';
+import NaoLogoAnimated from '@/components/icons/nao-logo-animated';
 import { AssistantReasoning } from '@/components/chat-messages/assistant-reasoning';
 import { useChatView } from '@/contexts/chat-view';
 import { ToolGroupProvider } from '@/contexts/tool-group';
 import { isReasoningPart } from '@/lib/ai';
 import { groupMcpToolCalls } from '@/lib/mcp';
+import { cn } from '@/lib/utils';
 import { useToolGroupSummaryTitle } from '@/hooks/use-tool-group-summary-title';
 import { getToolCallIds, useExpandOnToolCallReveal } from '@/hooks/use-tool-call-reveal';
 
@@ -15,9 +19,12 @@ interface Props {
 	parts: GroupablePart[];
 	isSettled: boolean;
 	settledTitle?: string;
+	/** Turns the group into a work row: the logo leads it, and this label precedes the current step while it runs. */
+	workingLabel?: string;
+	isExpandable?: boolean;
 }
 
-export const ToolCallsGroup = memo(({ parts, isSettled, settledTitle }: Props) => {
+export const ToolCallsGroup = memo(({ parts, isSettled, settledTitle, workingLabel, isExpandable = true }: Props) => {
 	const isLoading = !isSettled;
 	const hasError = parts.some((p) => !isReasoningPart(p) && p.state === 'output-error');
 	const { expandOnError } = useChatView();
@@ -31,15 +38,29 @@ export const ToolCallsGroup = memo(({ parts, isSettled, settledTitle }: Props) =
 
 	useExpandOnToolCallReveal(getToolCallIds(parts), setIsExpanded);
 
-	const title = useToolGroupSummaryTitle({ parts, isLoading, isExpanded, settledTitle });
+	const title = useToolGroupSummaryTitle({ parts, isLoading, isExpanded: isExpanded && isExpandable, settledTitle });
 	const groupedParts = useMemo(() => groupMcpToolCalls(parts), [parts]);
+	const isWorkRow = workingLabel !== undefined;
+	const displayedTitle: ReactNode =
+		isLoading && isWorkRow ? <WorkingTitle label={workingLabel} step={title} /> : title;
+
+	if (!isExpandable) {
+		return (
+			<div className='flex min-w-0 items-center gap-2 text-sm select-none'>
+				{isWorkRow && <WorkLogo isWorking={isLoading} />}
+				<p className={cn('truncate', isLoading && !isWorkRow && 'text-shimmer')}>{displayedTitle}</p>
+			</div>
+		);
+	}
 
 	return (
 		<Expandable
-			title={title}
+			title={displayedTitle}
 			expanded={isExpanded}
 			onExpandedChange={setIsExpanded}
-			isLoading={isLoading}
+			isLoading={isLoading && !isWorkRow}
+			leadingIcon={isWorkRow ? <WorkRowIcon isWorking={isLoading} isExpanded={isExpanded} /> : undefined}
+			triggerClassName={isWorkRow ? 'group/work-row' : undefined}
 			variant='inline'
 		>
 			<ToolGroupProvider>
@@ -64,3 +85,50 @@ export const ToolCallsGroup = memo(({ parts, isSettled, settledTitle }: Props) =
 		</Expandable>
 	);
 });
+
+function WorkingTitle({ label, step }: { label: string; step: string }) {
+	return (
+		<>
+			<span className='tabular-nums'>{label}</span>
+			<span className='text-muted-foreground/60'> · </span>
+			<span className='text-shimmer'>{step}</span>
+		</>
+	);
+}
+
+/** The logo stands in for the chevron while the work runs; hovering or opening the row brings the chevron back. */
+function WorkRowIcon({ isWorking, isExpanded }: { isWorking: boolean; isExpanded: boolean }) {
+	const showsLogo = isWorking && !isExpanded;
+	return (
+		<span className={cn('relative flex h-3 items-center', isWorking ? 'w-[21px]' : 'w-3')}>
+			{showsLogo && (
+				<WorkLogo isWorking className='transition-opacity duration-150 group-hover/work-row:opacity-0' />
+			)}
+			<ChevronRight
+				size={12}
+				strokeWidth={3.25}
+				className={cn(
+					'absolute left-0 transition-[transform,opacity] duration-200',
+					isExpanded && 'rotate-90',
+					showsLogo && 'opacity-0 group-hover/work-row:opacity-100',
+				)}
+			/>
+		</span>
+	);
+}
+
+/** A row that cannot open keeps the logo: it grows once into a grey, finished logo when the work is done. */
+function WorkLogo({ isWorking, className }: { isWorking: boolean; className?: string }) {
+	return (
+		<NaoLogoAnimated
+			key={isWorking ? 'working' : 'done'}
+			width={21}
+			height={12}
+			durationSeconds={2.2}
+			loop={isWorking}
+			color={isWorking ? undefined : 'var(--muted-foreground)'}
+			title=''
+			className={cn('shrink-0', className)}
+		/>
+	);
+}

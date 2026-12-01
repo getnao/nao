@@ -70,6 +70,7 @@ const COMPACT_NON_COLLAPSIBLE_TOOLS: (StaticToolName | DynamicToolName)[] = [
 ];
 
 const NON_COLLAPSIBLE_TOOLS_BY_DENSITY: Record<ToolCallDensity, (StaticToolName | DynamicToolName)[]> = {
+	hidden: COMPACT_NON_COLLAPSIBLE_TOOLS,
 	focused: COMPACT_NON_COLLAPSIBLE_TOOLS,
 	compact: COMPACT_NON_COLLAPSIBLE_TOOLS,
 	detailed: [
@@ -243,7 +244,7 @@ export const groupToolCalls = (parts: UIMessagePart[], density: ToolCallDensity 
 		if (isSettledEmptyReasoning(rawPart) || isProgressUpdateShownAsText(rawPart, parts[index + 1])) {
 			continue;
 		}
-		const part = density === 'focused' ? showCaptionAsText(rawPart, parts[index + 1]) : rawPart;
+		const part = foldsWork(density) ? showCaptionAsText(rawPart, parts[index + 1]) : rawPart;
 		if (isPartGroupable(part, density)) {
 			currentGroup.push(part);
 		} else if (
@@ -260,7 +261,11 @@ export const groupToolCalls = (parts: UIMessagePart[], density: ToolCallDensity 
 
 	flushGroup();
 	const grouped = groupAdjacentStoryQueries(collapseSupersededStoryActions(groupConsecutiveQueries(result)));
-	return density === 'focused' ? foldWork(grouped) : grouped;
+	return foldsWork(density) ? foldWork(grouped) : grouped;
+};
+
+const foldsWork = (density: ToolCallDensity): boolean => {
+	return density === 'focused' || density === 'hidden';
 };
 
 /** Claude writes the sentence introducing a chart as a progress update, which would otherwise fold away with the work. */

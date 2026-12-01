@@ -29,7 +29,7 @@ import { cn, isLast } from '@/lib/utils';
 import { useChatId } from '@/hooks/use-chat-id';
 import { useIsCancellingMessage } from '@/hooks/use-is-cancelling-message-store';
 import { useToolCallDensity } from '@/hooks/use-tool-call-density';
-import { getOriginalTimestamp, useAnswerDurationMs } from '@/hooks/use-answer-duration';
+import { getOriginalTimestamp, useAnswerTiming, useWorkDurationMs } from '@/hooks/use-answer-duration';
 import { formatDuration } from '@/components/subagent/use-subagent-duration';
 import { AssistantMessageProvider, useAssistantMessage } from '@/contexts/assistant-message';
 import { useAgentContext } from '@/contexts/agent.provider';
@@ -62,7 +62,8 @@ export const AssistantMessage = memo(
 		const isCompacting = message.parts.at(-1)?.type === 'data-compactionSummaryStarted';
 		const showActions = message.id !== storyIntroMessageId;
 		const hasFeedback = message.feedback != null;
-		const durationMs = useAnswerDurationMs(answerStartedAt, getOriginalTimestamp(message), isSettled);
+		const { startedAt, durationMs } = useAnswerTiming(answerStartedAt, getOriginalTimestamp(message), isSettled);
+		const hasWorkFold = useMemo(() => messageParts.some(isWorkFoldPart), [messageParts]);
 
 		if (!message.parts.length && isSettled) {
 			return null;
@@ -73,7 +74,7 @@ export const AssistantMessage = memo(
 		}
 
 		return (
-			<AssistantMessageProvider isSettled={isSettled} durationMs={durationMs}>
+			<AssistantMessageProvider isSettled={isSettled} startedAt={startedAt} durationMs={durationMs}>
 				<div className={cn('group px-3 flex flex-col gap-2 bg-transparent')}>
 					<MessageParts parts={messageParts} />
 
@@ -81,7 +82,7 @@ export const AssistantMessage = memo(
 						<div className='text-muted-foreground italic text-sm'>No response</div>
 					)}
 
-					{isCompacting ? <AssistantCompaction /> : !isSettled && <TextShimmer showLogo />}
+					{isCompacting ? <AssistantCompaction /> : !isSettled && !hasWorkFold && <TextShimmer showLogo />}
 
 					{chatId && showActions && !(isLastMessage && isRunning) && (
 						<AssistantMessageActions
@@ -161,10 +162,21 @@ function isPartActive(part: GroupedMessagePart, parts: GroupedMessagePart[]): bo
 	return isWorkFoldPart(part) ? part.endsWithWork : isLast(part, parts);
 }
 
+/** The work of a turn as one row: "Working for 6s · Running query on orders" while it runs, then "Worked for 9s". */
 function WorkFold({ parts, isSettled }: { parts: GroupablePart[]; isSettled: boolean }) {
-	const { durationMs } = useAssistantMessage();
-	const title = durationMs === undefined ? 'Worked' : `Worked for ${formatDuration(durationMs)}`;
-	return <ToolCallsGroup parts={parts} isSettled={isSettled} settledTitle={title} />;
+	const { startedAt, durationMs } = useAssistantMessage();
+	const [toolCallDensity] = useToolCallDensity();
+	const workDurationMs = useWorkDurationMs(startedAt, !isSettled, durationMs);
+	const elapsed = workDurationMs === undefined ? '' : ` for ${formatDuration(workDurationMs)}`;
+	return (
+		<ToolCallsGroup
+			parts={parts}
+			isSettled={isSettled}
+			settledTitle={`Worked${elapsed}`}
+			workingLabel={`Working${elapsed}`}
+			isExpandable={toolCallDensity !== 'hidden'}
+		/>
+	);
 }
 
 function SteeredMessage({ text }: { text: string }) {
