@@ -18,7 +18,6 @@ import {
 	isNotNull,
 	isNull,
 	like,
-	lte,
 	ne,
 	notInArray,
 	or,
@@ -1097,12 +1096,7 @@ export interface PastChatScope {
 export interface PastChatFilters {
 	keywords: string[];
 	author?: string;
-	updatedAfter?: Date;
-	updatedBefore?: Date;
 	excludeChatId: string | null;
-	/** Whether a keyword may match answers written for someone else, not only questions and the user's own answers. */
-	matchOthersAnswers: boolean;
-	limit: number;
 }
 
 export interface PastChatSummary {
@@ -1112,8 +1106,9 @@ export interface PastChatSummary {
 	authorName: string;
 	shareId: string | null;
 	updatedAt: Date;
-	firstQuestion: string | null;
 }
+
+const PAST_CHATS_SEARCH_LIMIT = 10;
 
 /** The chats of the project the user may open (their own and the ones shared with them), newest first. */
 export const searchPastChats = async (scope: PastChatScope, filters: PastChatFilters): Promise<PastChatSummary[]> => {
@@ -1122,17 +1117,13 @@ export const searchPastChats = async (scope: PastChatScope, filters: PastChatFil
 		.where(
 			and(
 				isReadablePastChat(scope, lockedGroupIds),
-				...filters.keywords.map((keyword) =>
-					pastChatMentions(keyword, scope.userId, filters.matchOthersAnswers),
-				),
+				...filters.keywords.map(pastChatMentions),
 				filters.author ? pastChatAuthorMatches(filters.author) : undefined,
-				filters.updatedAfter ? gte(s.chat.updatedAt, filters.updatedAfter) : undefined,
-				filters.updatedBefore ? lte(s.chat.updatedAt, filters.updatedBefore) : undefined,
 				filters.excludeChatId ? ne(s.chat.id, filters.excludeChatId) : undefined,
 			),
 		)
 		.orderBy(desc(s.chat.updatedAt))
-		.limit(filters.limit)
+		.limit(PAST_CHATS_SEARCH_LIMIT)
 		.execute();
 };
 
@@ -1146,18 +1137,6 @@ export const getPastChatSummary = async (chatId: string, scope: PastChatScope): 
 	return chat ?? null;
 };
 
-const firstQuestionExpr = sql<string | null>`(
-	select ${s.messagePart.text}
-	from ${s.chatMessage}
-	inner join ${s.messagePart} on ${s.messagePart.messageId} = ${s.chatMessage.id}
-	where ${s.chatMessage.chatId} = ${s.chat.id}
-		and ${s.chatMessage.role} = 'user'
-		and ${s.chatMessage.supersededAt} is null
-		and ${s.messagePart.type} = 'text'
-	order by ${s.chatMessage.createdAt} asc, ${s.messagePart.order} asc
-	limit 1
-)`;
-
 function selectPastChats() {
 	return db
 		.select({
@@ -1167,7 +1146,6 @@ function selectPastChats() {
 			authorName: s.user.name,
 			shareId: s.sharedChat.id,
 			updatedAt: s.chat.updatedAt,
-			firstQuestion: firstQuestionExpr,
 		})
 		.from(s.chat)
 		.innerJoin(s.user, eq(s.user.id, s.chat.userId))
@@ -1191,32 +1169,20 @@ function isReadablePastChat(scope: PastChatScope, lockedGroupIds: readonly strin
 	);
 }
 
-/**
- * Without `matchOthersAnswers`, a keyword only matches titles, questions and the answers given to the user: not the
- * answers of someone else's chat, nor the ones a fork copied from it into the user's chat.
- */
-function pastChatMentions(keyword: string, userId: string, matchOthersAnswers: boolean) {
+function pastChatMentions(keyword: string) {
 	const pattern = toContainsLikePattern(keyword);
-	const messageMatches = and(
-		eq(s.chatMessage.chatId, s.chat.id),
-		isNull(s.chatMessage.supersededAt),
-		eq(s.messagePart.type, 'text'),
-		matchOthersAnswers ? undefined : or(eq(s.chatMessage.role, 'user'), isAnswerGivenTo(userId)),
-		sql`lower(${s.messagePart.text}) like ${pattern} escape '\\'`,
-	);
 	return sql`(
 		lower(${s.chat.title}) like ${pattern} escape '\\'
 		or exists (
 			select 1
 			from ${s.chatMessage}
 			inner join ${s.messagePart} on ${s.messagePart.messageId} = ${s.chatMessage.id}
-			where ${messageMatches}
+			where ${s.chatMessage.chatId} = ${s.chat.id}
+				and ${s.chatMessage.supersededAt} is null
+				and ${s.messagePart.type} = 'text'
+				and lower(${s.messagePart.text}) like ${pattern} escape '\\'
 		)
 	)`;
-}
-
-function isAnswerGivenTo(userId: string) {
-	return and(eq(s.chat.userId, userId), or(isNull(s.chatMessage.isForked), eq(s.chatMessage.isForked, false)));
 }
 
 function pastChatAuthorMatches(author: string) {

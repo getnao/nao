@@ -14,16 +14,6 @@ export function isValidIsoDateString(s: string): boolean {
 	return date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d;
 }
 
-export function toUtcDayStart(isoDate: string): Date {
-	const [y, m, d] = isoDate.split('-').map(Number);
-	return new Date(Date.UTC(y, m - 1, d));
-}
-
-export function toUtcDayEnd(isoDate: string): Date {
-	const [y, m, d] = isoDate.split('-').map(Number);
-	return new Date(Date.UTC(y, m - 1, d, 23, 59, 59, 999));
-}
-
 export function getLookbackTimestamp(period: UsagePeriodRange): number {
 	const start = new Date();
 	moveToBucket(start, period.unit, period.value - 1);

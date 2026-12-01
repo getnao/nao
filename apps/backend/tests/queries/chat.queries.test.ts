@@ -169,7 +169,7 @@ describe('a chat its owner deletes', () => {
 describe('past chats a user can reuse', () => {
 	const projectId = 'past-project';
 	const scope = { userId: 'past-me', projectId };
-	const everything: PastChatFilters = { keywords: [], excludeChatId: null, matchOthersAnswers: true, limit: 30 };
+	const everything: PastChatFilters = { keywords: [], excludeChatId: null };
 
 	beforeAll(seedPastChats);
 
@@ -193,33 +193,21 @@ describe('past chats a user can reuse', () => {
 	});
 
 	it.each([
-		{ keywords: ['revenue', 'region'], matchOthersAnswers: true, expected: ['past-own'] },
-		{ keywords: ['churn', 'pipeline'], matchOthersAnswers: true, expected: [] },
-		{
-			keywords: ['ENTERPRISE'],
-			matchOthersAnswers: true,
-			expected: ['past-direct-share', 'past-fork', 'past-project-share'],
-		},
-		{ keywords: ['enterprise'], matchOthersAnswers: false, expected: [] },
-		{ keywords: ['january'], matchOthersAnswers: false, expected: ['past-fork'] },
-		{ keywords: ['rise'], matchOthersAnswers: false, expected: ['past-project-share'] },
-		{ keywords: ['emea'], matchOthersAnswers: false, expected: ['past-own'] },
-		{ keywords: ['%'], matchOthersAnswers: true, expected: [] },
-	])(
-		'matches $keywords in titles and readable messages (answers of others: $matchOthersAnswers)',
-		async ({ keywords, matchOthersAnswers, expected }) => {
-			const found = await searchPastChats(scope, { ...everything, keywords, matchOthersAnswers });
+		{ keywords: ['revenue', 'region'], expected: ['past-own'] },
+		{ keywords: ['churn', 'pipeline'], expected: [] },
+		{ keywords: ['ENTERPRISE'], expected: ['past-direct-share', 'past-fork', 'past-project-share'] },
+		{ keywords: ['january'], expected: ['past-fork'] },
+		{ keywords: ['%'], expected: [] },
+	])('matches every one of $keywords in titles or messages', async ({ keywords, expected }) => {
+		const found = await searchPastChats(scope, { ...everything, keywords });
 
-			expect(found.map((chat) => chat.id).sort()).toEqual([...expected].sort());
-		},
-	);
+		expect(found.map((chat) => chat.id).sort()).toEqual([...expected].sort());
+	});
 
 	it.each([
 		{ filters: { author: 'ALICE@' }, expected: ['past-group-share', 'past-direct-share', 'past-project-share'] },
-		{ filters: { updatedAfter: new Date('2026-11-15') }, expected: ['past-group-share', 'past-direct-share'] },
-		{ filters: { updatedBefore: new Date('2026-11-05') }, expected: ['past-own'] },
 		{
-			filters: { excludeChatId: 'past-group-share', limit: 2 },
+			filters: { author: 'alice', excludeChatId: 'past-group-share' },
 			expected: ['past-direct-share', 'past-project-share'],
 		},
 	])('narrows the newest-first list with $filters', async ({ filters, expected }) => {
@@ -228,12 +216,11 @@ describe('past chats a user can reuse', () => {
 		expect(found.map((chat) => chat.id)).toEqual(expected);
 	});
 
-	it('names the author, the share that opens the chat and its first question', async () => {
+	it('names the author and the share that opens the chat', async () => {
 		expect(await getPastChatSummary('past-direct-share', scope)).toMatchObject({
 			authorId: 'past-alice',
 			authorName: 'Alice',
 			shareId: 'past-direct-share-share',
-			firstQuestion: 'Show the pipeline',
 		});
 	});
 

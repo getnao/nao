@@ -7,16 +7,12 @@ import readPastChatTool from '../../src/agents/tools/read-past-chat';
 import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
 import { upsertMessage } from '../../src/queries/chat.queries';
-import { hasEffectiveWarehouseRestrictions } from '../../src/services/user-group-context-access.service';
 import { createToolContext, executeTool } from '../helpers/tool-context';
 
 vi.mock('../../src/db/db', async () => {
 	const { createInMemoryDbWithInlineTransactions } = await import('../helpers/in-memory-db');
 	return { db: createInMemoryDbWithInlineTransactions() };
 });
-vi.mock('../../src/services/user-group-context-access.service', () => ({
-	hasEffectiveWarehouseRestrictions: vi.fn(async () => false),
-}));
 
 const PROJECT_ID = 'read-past-project';
 const ME = 'read-past-me';
@@ -24,7 +20,6 @@ const ALICE = 'read-past-alice';
 const SQL = 'SELECT region, SUM(revenue) AS revenue FROM sales GROUP BY region';
 const ANSWER = 'EMEA led the quarter.';
 const CHART_SETTINGS = { chart_type: 'bar', x_axis_key: 'region' };
-const WORDY_TEXT = 'x'.repeat(3_900);
 const context = createToolContext({ userId: ME, projectId: PROJECT_ID, chatId: 'read-past-current' });
 
 beforeAll(seed);
@@ -35,79 +30,42 @@ afterAll(() => {
 
 describe('read_past_chat', () => {
 	it.each([
-		{ chatId: 'read-past-own', restricted: false, answerShown: true },
-		{ chatId: 'read-past-own', restricted: true, answerShown: true },
-		{ chatId: 'read-past-shared', restricted: false, answerShown: true },
-		{ chatId: 'read-past-shared', restricted: true, answerShown: false },
-	])(
-		'returns the answers of $chatId to a user restricted $restricted: $answerShown',
-		async ({ chatId, restricted, answerShown }) => {
-			vi.mocked(hasEffectiveWarehouseRestrictions).mockResolvedValue(restricted);
+		{ chatId: 'read-past-own', author: 'the user', path: '/read-past-own' },
+		{ chatId: 'read-past-shared', author: 'Alice', path: '/shared-chat/read-past-share' },
+	])('reads the questions, answers, queries and charts of $chatId', async ({ chatId, author, path }) => {
+		const output = await executeTool(readPastChatTool, { chat_id: chatId }, context);
 
-			const output = await executeTool(readPastChatTool, { chat_id: chatId }, context);
-
-			expect(output.answers_hidden).toBe(!answerShown);
-			expect(output.messages).toEqual([
-				{ number: 1, role: 'user', text: 'What was revenue by region?', queries: [], charts: [] },
-				{
-					number: 2,
-					role: 'assistant',
-					text: answerShown ? ANSWER : null,
-					queries: [
-						{
-							query_id: 'query_rev',
-							name: 'Revenue',
-							database_id: 'warehouse',
-							sql: SQL,
-							semantic_query: null,
-						},
-					],
-					charts: [{ query_id: 'query_rev', settings: CHART_SETTINGS }],
-				},
-			]);
-		},
-	);
-
-	it.each([
-		{ restricted: false, answersHidden: false, textShown: [true, true, true, true] },
-		{ restricted: true, answersHidden: true, textShown: [true, false, true, true] },
-	])(
-		'treats the answers a fork copied as written for someone else (restricted $restricted)',
-		async ({ restricted, answersHidden, textShown }) => {
-			vi.mocked(hasEffectiveWarehouseRestrictions).mockResolvedValue(restricted);
-
-			const output = await executeTool(readPastChatTool, { chat_id: 'read-past-fork' }, context);
-
-			expect(output.is_own).toBe(true);
-			expect(output.answers_hidden).toBe(answersHidden);
-			expect(output.messages.map((message) => message.text !== null)).toEqual(textShown);
-		},
-	);
+		expect(output.author).toBe(author);
+		expect(new URL(output.url).pathname).toBe(path);
+		expect(output.messages).toEqual([
+			{ role: 'user', text: 'What was revenue by region?', queries: [], charts: [] },
+			{
+				role: 'assistant',
+				text: ANSWER,
+				queries: [
+					{
+						query_id: 'query_rev',
+						name: 'Revenue',
+						database_id: 'warehouse',
+						sql: SQL,
+						semantic_query: null,
+					},
+				],
+				charts: [{ query_id: 'query_rev', settings: CHART_SETTINGS }],
+			},
+		]);
+	});
 
 	it('never returns the rows of past queries nor the thoughts of the agent', async () => {
-		vi.mocked(hasEffectiveWarehouseRestrictions).mockResolvedValue(false);
-
 		const output = await executeTool(readPastChatTool, { chat_id: 'read-past-shared' }, context);
 
 		expect(JSON.stringify(output)).not.toMatch(/ROW-ONLY-REGION|987654321|THOUGHT-ONLY/);
 	});
 
 	it('turns past citations into plain text, as their query ids only exist in the past chat', async () => {
-		vi.mocked(hasEffectiveWarehouseRestrictions).mockResolvedValue(false);
-
-		const output = await executeTool(readPastChatTool, { chat_id: 'read-past-fork' }, context);
+		const output = await executeTool(readPastChatTool, { chat_id: 'read-past-citation' }, context);
 
 		expect(output.messages.at(-1)?.text).toBe('Last year EMEA led too, with 4M.');
-	});
-
-	it.each([
-		{ chatId: 'read-past-own', isOwn: true, shareId: null, path: '/read-past-own' },
-		{ chatId: 'read-past-shared', isOwn: false, shareId: 'read-past-share', path: '/shared-chat/read-past-share' },
-	])('links $chatId the way the user can open it', async ({ chatId, isOwn, shareId, path }) => {
-		const output = await executeTool(readPastChatTool, { chat_id: chatId }, context);
-
-		expect(output).toMatchObject({ is_own: isOwn, share_id: shareId, author: isOwn ? 'Me' : 'Alice' });
-		expect(new URL(output.url).pathname).toBe(path);
 	});
 
 	it.each(['read-past-private', 'read-past-missing'])(
@@ -119,43 +77,25 @@ describe('read_past_chat', () => {
 		},
 	);
 
-	it.each([
-		{ before: undefined, numbers: range(6, 25), omitted: 5 },
-		{ before: 6, numbers: range(1, 5), omitted: 0 },
-	])(
-		'reads the 20 latest messages before $before and counts the earlier ones',
-		async ({ before, numbers, omitted }) => {
-			const output = await executeTool(readPastChatTool, { chat_id: 'read-past-long', before }, context);
+	it('reads the 20 latest messages', async () => {
+		const output = await executeTool(readPastChatTool, { chat_id: 'read-past-long' }, context);
 
-			expect(output.messages.map((message) => message.number)).toEqual(numbers);
-			expect(output.messages.map((message) => message.text)).toEqual(
-				numbers.map((number) => `Question ${number}`),
-			);
-			expect(output.omitted_message_count).toBe(omitted);
-		},
-	);
-
-	it('stops before the messages outgrow the output budget', async () => {
-		const output = await executeTool(readPastChatTool, { chat_id: 'read-past-wordy' }, context);
-
-		expect(output.omitted_message_count).toBeGreaterThan(0);
-		expect(output.messages.at(-1)?.number).toBe(15);
-		expect(output.omitted_message_count + output.messages.length).toBe(15);
-		expect(JSON.stringify(output.messages).length).toBeLessThanOrEqual(40_000);
+		expect(output.messages.map((message) => message.text)).toEqual(
+			range(6, 25).map((number) => `Question ${number}`),
+		);
 	});
 
-	it('shares the SQL budget between the queries of one answer, keeping every query', async () => {
+	it('shortens long SQL and caps what the model reads', async () => {
 		const output = await executeTool(readPastChatTool, { chat_id: 'read-past-many-queries' }, context);
+		const modelOutput = readPastChatTool.toModelOutput!({ toolCallId: 'call-1', input: { chat_id: '' }, output });
 
-		const answer = output.messages.at(-1);
-		expect(answer?.queries.map((query) => query.query_id)).toEqual(range(1, 6).map((number) => `query_${number}`));
-		for (const [index, query] of (answer?.queries ?? []).entries()) {
-			expect(query.sql).toMatch(
-				new RegExp(`^SELECT ${index + 1} AS first_.* \\[truncated\\] .*AS last_${index + 1}$`),
-			);
-			expect(query.sql!.length).toBeLessThanOrEqual(Math.floor(20_000 / 6));
+		const queries = output.messages.flatMap((message) => message.queries);
+		expect(queries).toHaveLength(15);
+		for (const query of queries) {
+			expect(query.sql).toMatch(/^SELECT \d+ AS first_.* \[truncated\] .*AS last_\d+$/);
+			expect(query.sql!.length).toBeLessThanOrEqual(4_000);
 		}
-		expect(JSON.stringify(output.messages).length).toBeLessThanOrEqual(40_000);
+		expect((modelOutput as { value: string }).value.length).toBeLessThanOrEqual(40_000);
 	});
 });
 
@@ -178,14 +118,12 @@ async function seed() {
 		{ projectId: PROJECT_ID, userId: ME, role: 'user' },
 		{ projectId: PROJECT_ID, userId: ALICE, role: 'user' },
 	]);
-	const forkOfShared = { type: 'chat' as const, id: 'read-past-share', title: 'Revenue', authorName: 'Alice' };
 	await db.insert(s.chat).values([
 		{ id: 'read-past-own', userId: ME, projectId: PROJECT_ID, title: 'Revenue' },
 		{ id: 'read-past-shared', userId: ALICE, projectId: PROJECT_ID, title: 'Revenue' },
 		{ id: 'read-past-private', userId: ALICE, projectId: PROJECT_ID, title: 'Private' },
-		{ id: 'read-past-fork', userId: ME, projectId: PROJECT_ID, title: 'Revenue', forkMetadata: forkOfShared },
+		{ id: 'read-past-citation', userId: ME, projectId: PROJECT_ID, title: 'Citation' },
 		{ id: 'read-past-long', userId: ME, projectId: PROJECT_ID, title: 'Long' },
-		{ id: 'read-past-wordy', userId: ME, projectId: PROJECT_ID, title: 'Wordy' },
 		{ id: 'read-past-many-queries', userId: ME, projectId: PROJECT_ID, title: 'Many queries' },
 	]);
 	await db.insert(s.sharedChat).values({ id: 'read-past-share', chatId: 'read-past-shared', visibility: 'project' });
@@ -193,14 +131,8 @@ async function seed() {
 	for (const chatId of ['read-past-own', 'read-past-shared', 'read-past-private']) {
 		await insertRevenueAnswer(chatId);
 	}
-	await insertRevenueAnswer('read-past-fork', { isForked: true });
-	await insertMessageAt(3, {
-		chatId: 'read-past-fork',
-		role: 'user',
-		parts: [{ type: 'text', text: 'And last year?' }],
-	});
-	await insertMessageAt(4, {
-		chatId: 'read-past-fork',
+	await insertMessageAt(1, {
+		chatId: 'read-past-citation',
 		role: 'assistant',
 		parts: [
 			{
@@ -216,17 +148,10 @@ async function seed() {
 			parts: [{ type: 'text', text: `Question ${minute}` }],
 		});
 	}
-	for (let minute = 1; minute <= 15; minute++) {
-		await insertMessageAt(minute, {
-			chatId: 'read-past-wordy',
-			role: 'user',
-			parts: [{ type: 'text', text: WORDY_TEXT }],
-		});
-	}
 	await insertMessageAt(1, {
 		chatId: 'read-past-many-queries',
 		role: 'assistant',
-		parts: range(1, 6).map((number) => ({
+		parts: range(1, 15).map((number) => ({
 			type: 'tool-execute_sql' as const,
 			toolCallId: `many-queries-${number}`,
 			state: 'output-available' as const,
@@ -245,17 +170,15 @@ async function insertMessageAt(minute: number, message: Parameters<typeof upsert
 		.where(eq(s.chatMessage.id, messageId));
 }
 
-async function insertRevenueAnswer(chatId: string, { isForked }: { isForked?: boolean } = {}) {
+async function insertRevenueAnswer(chatId: string) {
 	await insertMessageAt(1, {
 		chatId,
 		role: 'user',
-		isForked,
 		parts: [{ type: 'text', text: 'What was revenue by region?' }],
 	});
 	await insertMessageAt(2, {
 		chatId,
 		role: 'assistant',
-		isForked,
 		parts: [
 			{ type: 'reasoning', text: 'THOUGHT-ONLY: the EMEA row is the largest.' },
 			{

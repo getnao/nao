@@ -408,27 +408,6 @@ describe('getGroupedPartKeys', () => {
 	});
 });
 
-describe('past chat grouping', () => {
-	const listPart = createToolPart({ type: 'tool-list', toolName: 'list', toolCallId: 'list-1' }) as UIMessagePart;
-	const searchPart = createToolPart({
-		type: 'tool-search_past_chats',
-		toolName: 'search_past_chats',
-		toolCallId: 'search-1',
-	}) as UIMessagePart;
-	const readPart = createToolPart({
-		type: 'tool-read_past_chat',
-		toolName: 'read_past_chat',
-		toolCallId: 'read-1',
-	}) as UIMessagePart;
-
-	it.each([
-		{ density: 'detailed' as const, expected: [{ type: 'tool-group', parts: [listPart, searchPart] }, readPart] },
-		{ density: 'compact' as const, expected: [{ type: 'tool-group', parts: [listPart, searchPart, readPart] }] },
-	])('shows the past chat that was read outside the explored group in $density mode', ({ density, expected }) => {
-		expect(groupToolCalls([listPart, searchPart, readPart], density)).toEqual(expected);
-	});
-});
-
 describe('onboarding command grouping', () => {
 	it.each(['compact', 'detailed'] as const)('keeps commands outside the explored group in %s mode', (density) => {
 		const readPart = createToolPart({ type: 'tool-read', toolName: 'read' }) as UIMessagePart;

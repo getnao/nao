@@ -50,10 +50,6 @@ const describeToolActivity = (part: UIToolPart): string | null => {
 			return describeMcpCall(input);
 		case 'mcp_connect':
 			return withAsset('Connecting to', asString(input.server));
-		case 'search_past_chats':
-			return withAsset('Searching past chats for', asString(input.query)) ?? 'Searching past chats';
-		case 'read_past_chat':
-			return 'Reading a past chat';
 		default:
 			return `Running ${humanizeToolName(toolName)}`;
 	}

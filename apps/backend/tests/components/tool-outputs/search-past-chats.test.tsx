@@ -6,7 +6,7 @@ import { renderToMarkdown } from '../../../src/lib/markdown';
 import { printOutput } from './print-output';
 
 describe('SearchPastChatsOutput', () => {
-	it('lists each chat with its id, author, first question and link', () => {
+	it('lists each chat with its id, author and link', () => {
 		const result = renderToMarkdown(
 			<SearchPastChatsOutput
 				output={{
@@ -16,20 +16,14 @@ describe('SearchPastChatsOutput', () => {
 							chat_id: 'chat-1',
 							title: 'Revenue by region',
 							author: 'Alice',
-							is_own: false,
 							updated_at: '2026-11-20T10:00:00.000Z',
-							first_question: 'What was revenue\nby region?',
-							share_id: 'share-1',
 							url: 'http://localhost:3000/shared-chat/share-1',
 						},
 						{
 							chat_id: 'chat-2',
 							title: 'Churn',
-							author: 'Me',
-							is_own: true,
+							author: 'the user',
 							updated_at: '2026-11-01T10:00:00.000Z',
-							first_question: null,
-							share_id: null,
 							url: 'http://localhost:3000/chat-2',
 						},
 					],
@@ -40,7 +34,7 @@ describe('SearchPastChatsOutput', () => {
 
 		expect(result).toBe(
 			`Chats (2), newest first:
-- "Revenue by region" (chat_id: chat-1), by Alice, last active 2026-11-20. First question: "What was revenue by region?". Link: http://localhost:3000/shared-chat/share-1
+- "Revenue by region" (chat_id: chat-1), by Alice, last active 2026-11-20. Link: http://localhost:3000/shared-chat/share-1
 - "Churn" (chat_id: chat-2), by the user, last active 2026-11-01. Link: http://localhost:3000/chat-2`,
 		);
 	});

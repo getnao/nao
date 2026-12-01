@@ -12,15 +12,12 @@ export const SearchPastChatsOutput = ({ output }: { output: searchPastChats.Outp
 		<Block>
 			<TitledList title={`${pluralize('Chat', output.chats.length)} (${output.chats.length}), newest first`}>
 				{output.chats.map((chat) => (
-					<ListItem key={chat.chat_id}>{formatChat(chat)}</ListItem>
+					<ListItem key={chat.chat_id}>
+						"{chat.title}" (chat_id: {chat.chat_id}), by {chat.author}, last active{' '}
+						{chat.updated_at.slice(0, 10)}. Link: {chat.url}
+					</ListItem>
 				))}
 			</TitledList>
 		</Block>
 	);
-};
-
-const formatChat = (chat: searchPastChats.Chat) => {
-	const author = chat.is_own ? 'the user' : chat.author;
-	const question = chat.first_question ? ` First question: "${chat.first_question.replace(/\s+/g, ' ')}".` : '';
-	return `"${chat.title}" (chat_id: ${chat.chat_id}), by ${author}, last active ${chat.updated_at.slice(0, 10)}.${question} Link: ${chat.url}`;
 };

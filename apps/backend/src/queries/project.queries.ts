@@ -42,7 +42,6 @@ import dbConfig, { Dialect } from '../db/dbConfig';
 import { env, isCloud } from '../env';
 import { getActiveProjectPaths, isSelfHostedMultiProjectEnabled } from '../services/multi-project.service';
 import type { ListProjectChatsResponse, ProjectChatsFacetKey, UserWithRole } from '../types/project';
-import { toUtcDayEnd, toUtcDayStart } from '../utils/date';
 import { HandlerError } from '../utils/error';
 import { toContainsLikePattern } from '../utils/like-pattern';
 import { isOpenProject } from '../utils/open-projects';
@@ -713,6 +712,16 @@ export const retrieveProjectById = async (projectId: string): Promise<DBProject>
 		throw new HandlerError('BAD_REQUEST', `Project path not configured: ${projectId}`);
 	}
 	return project;
+};
+
+const toUtcDayStart = (isoDate: string): Date => {
+	const [y, m, d] = isoDate.split('-').map(Number);
+	return new Date(Date.UTC(y, m - 1, d));
+};
+
+const toUtcDayEnd = (isoDate: string): Date => {
+	const [y, m, d] = isoDate.split('-').map(Number);
+	return new Date(Date.UTC(y, m - 1, d, 23, 59, 59, 999));
 };
 
 const buildMemberJoin = (projectId: string) =>

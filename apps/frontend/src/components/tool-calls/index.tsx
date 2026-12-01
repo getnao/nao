@@ -22,7 +22,6 @@ import { onboardingToolComponents } from './onboarding';
 import { QueryAppDbToolCall } from './query-app-db';
 import { ReadToolCall } from './read';
 import { PageQueryResultToolCall } from './page-query-result';
-import { ReadPastChatToolCall, SearchPastChatsToolCall } from './past-chats';
 import { RecordRecommendationToolCall } from './record-recommendation';
 import { SearchToolCall } from './search';
 import { StrReplaceToolCall } from './str-replace';
@@ -53,10 +52,8 @@ const toolComponents: Partial<{
 	grep: GrepToolCall,
 	list: ListToolCall,
 	read: ReadToolCall,
-	read_past_chat: ReadPastChatToolCall,
 	page_query_result: PageQueryResultToolCall,
 	search: SearchToolCall,
-	search_past_chats: SearchPastChatsToolCall,
 	str_replace: StrReplaceToolCall,
 	task: TaskToolCall,
 	write: WriteToolCall,

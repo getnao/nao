@@ -74,7 +74,6 @@ const NON_COLLAPSIBLE_TOOLS_BY_DENSITY: Record<ToolCallDensity, (StaticToolName 
 		'clarification',
 		'codemode',
 		'execute_sandboxed_code',
-		'read_past_chat',
 		...ONBOARDING_CARD_TOOLS,
 	],
 };

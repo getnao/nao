@@ -2,40 +2,23 @@ import type { readPastChat } from '@nao/shared/tools';
 
 import { Block, CodeBlock, Span, XML } from '../../lib/markdown';
 
-export const ReadPastChatOutput = ({ output }: { output: readPastChat.Output }) => {
-	const author = output.is_own ? 'written by the user' : `by ${output.author}, shared with the user`;
-	const firstShownNumber = output.messages[0]?.number;
-
-	return (
-		<Block>
-			<Span>
-				Chat "{output.title}" (chat_id: {output.chat_id}), {author}.
-			</Span>
-			<Span>Its past query results are not included: re-run a query before stating a number from it.</Span>
-			<Span>
-				If your answer reuses it, say so and link it: [{output.title}]({output.url})
-			</Span>
-			{output.answers_hidden && (
-				<Span>
-					Answers written for someone else are hidden: the user's data access is restricted and they could
-					quote rows the user cannot read. Rely on the questions and queries of those turns.
-				</Span>
-			)}
-			{output.omitted_message_count > 0 && firstShownNumber !== undefined && (
-				<Span>
-					{output.omitted_message_count} earlier messages are not shown: read them with before:{' '}
-					{firstShownNumber}.
-				</Span>
-			)}
-			{output.messages.map((message) => (
-				<PastChatMessage key={message.number} message={message} />
-			))}
-		</Block>
-	);
-};
+export const ReadPastChatOutput = ({ output }: { output: readPastChat.Output }) => (
+	<Block>
+		<Span>
+			Chat "{output.title}" (chat_id: {output.chat_id}) by {output.author}.
+		</Span>
+		<Span>Its past query results are not included: re-run a query before stating a number from it.</Span>
+		<Span>
+			If your answer reuses it, say so and link it: [{output.title}]({output.url})
+		</Span>
+		{output.messages.map((message, index) => (
+			<PastChatMessage key={index} message={message} />
+		))}
+	</Block>
+);
 
 const PastChatMessage = ({ message }: { message: readPastChat.Message }) => (
-	<XML tag={message.role === 'user' ? 'question' : 'answer'} props={{ number: String(message.number) }}>
+	<XML tag={message.role === 'user' ? 'question' : 'answer'}>
 		{message.text}
 		{message.queries.length > 0 &&
 			message.queries.map((query, index) => <PastQuery key={`query-${index}`} query={query} />)}
