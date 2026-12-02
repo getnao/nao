@@ -205,13 +205,13 @@ describe('StoryPageHeader actions', () => {
 		favoritesQuery.data = { storyIds: ['story-1'] };
 		renderPageHeader({ title: 'Revenue', storyId: 'story-1' });
 
-		expect(screen.getByRole('button', { name: 'Unfavorite' })).toBeDefined();
+		expect(screen.getByRole('button', { name: 'Remove from favorites' })).toBeDefined();
 	});
 
 	it('hides the header star when the story is not favorited', () => {
 		renderPageHeader({ title: 'Revenue', storyId: 'story-1' });
 
-		expect(screen.queryByRole('button', { name: 'Unfavorite' })).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Remove from favorites' })).toBeNull();
 	});
 
 	it('submits story feedback with the chosen vote and optional message', () => {
