@@ -144,8 +144,8 @@ describe('TestWorkbench', () => {
 		expect(await screen.findByText('Broken by your changes')).toBeTruthy();
 		expect(within(screen.getByRole('option')).getByText('regressed')).toBeTruthy();
 		expect(screen.queryByRole('radiogroup', { name: 'Context' })).toBeNull();
-		expect(screen.getByTitle('Changed: main struck out, then improve-revenue')).toBeTruthy();
-		expect(screen.getByText('100').closest('td')?.textContent).toBe('10090');
+		expect(screen.getByText('1 value differs')).toBeTruthy();
+		expect(screen.getByText('90').closest('td')?.textContent).toBe('90main 100');
 	});
 
 	it('invites to compare a test that never ran with the main branch', async () => {

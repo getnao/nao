@@ -1,4 +1,4 @@
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { McpServer } from '@modelcontextprotocol/server';
 import { BULK_ITEMS_LIMIT } from '@nao/shared';
 import { z } from 'zod';
 
