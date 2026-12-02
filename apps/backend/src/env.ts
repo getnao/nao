@@ -271,6 +271,11 @@ const baseRawEnvSchema = z.object({
 		.optional()
 		.default('false')
 		.transform((val) => val === 'true'),
+	ENABLE_CONVERSATION_FEEDBACK_PROMPT: z
+		.enum(['true', 'false'])
+		.optional()
+		.default('true')
+		.transform((val) => val === 'true'),
 
 	DEFAULT_USER_ROLE: z.enum(['admin', 'user', 'viewer']).default('user'),
 

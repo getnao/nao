@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
 	storyId: null as string | null,
 	mode: 'default' as 'default' | 'onboarding',
 	isFeedbackRequired: false,
+	isFeedbackPromptEnabled: true,
 }));
 
 vi.mock('@/contexts/agent.provider', () => ({
@@ -64,6 +65,9 @@ vi.mock('@/hooks/use-message-feedback', () => ({
 	useSubmitMessageFeedback: () => ({ isPending: false, mutate: mocks.submitFeedback }),
 	useIsConversationFeedbackRequired: () => mocks.isFeedbackRequired,
 }));
+vi.mock('@/hooks/use-nao-mode', () => ({
+	useIsConversationFeedbackPromptEnabled: () => mocks.isFeedbackPromptEnabled,
+}));
 vi.mock('@/main', () => ({
 	trpc: {
 		feedback: { submit: { mutationOptions: vi.fn() } },
@@ -77,6 +81,7 @@ beforeEach(() => {
 	mocks.storyId = null;
 	mocks.mode = 'default';
 	mocks.isFeedbackRequired = false;
+	mocks.isFeedbackPromptEnabled = true;
 	mocks.messages = [{ id: 'assistant-1', role: 'assistant', parts: [{ type: 'text', text: 'Result' }] }];
 	const observerCallbacks = new Map<ResizeObserver, ResizeObserverCallback>();
 	globalThis.ResizeObserver = class {
@@ -130,6 +135,12 @@ describe('ChatInputSuggestions', () => {
 			'when the project requires conversation feedback',
 			() => {
 				mocks.isFeedbackRequired = true;
+			},
+		],
+		[
+			'when the instance disables the feedback prompt',
+			() => {
+				mocks.isFeedbackPromptEnabled = false;
 			},
 		],
 	])('does not show conversation feedback %s', (_, arrange) => {
