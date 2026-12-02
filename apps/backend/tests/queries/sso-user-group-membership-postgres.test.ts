@@ -237,6 +237,7 @@ function ssoMappings(oidc: string[]) {
 		providers: {
 			oidc,
 			microsoft: [],
+			jwt: [],
 		},
 	};
 }

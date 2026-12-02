@@ -47,13 +47,25 @@ const mocks = vi.hoisted(() => ({
 	mutateAsync: vi.fn(),
 	navigate: vi.fn(),
 	copyText: vi.fn(),
+	jwtConfig: null as { organizationRolesManagedByIdp: boolean } | null,
 }));
 
 vi.mock('@/hooks/use-license', () => ({ useLicenseFeatures: mocks.useLicenseFeatures }));
 vi.mock('@/hooks/use-custom-stories-enabled', () => ({ useCustomStoriesEnabled: mocks.useCustomStoriesEnabled }));
 vi.mock('@tanstack/react-query', () => ({
-	useQuery: (options?: { queryKey?: string[] }) =>
-		options?.queryKey?.[0] === 'transfer-recipients' ? { data: [] } : mocks.useQuery(options),
+	useQuery: (options?: { queryKey?: string[] }) => {
+		const queryKey = options?.queryKey?.[0];
+		if (queryKey === 'transfer-recipients') {
+			return { data: [] };
+		}
+		if (queryKey === 'jwt-config') {
+			return { isLoading: false, isError: false, data: mocks.jwtConfig };
+		}
+		if (queryKey === 'effective-jwt-env-mappings') {
+			return { isLoading: false, isError: false, isSuccess: true, data: [], refetch: vi.fn() };
+		}
+		return mocks.useQuery(options);
+	},
 	useQueryClient: () => ({ invalidateQueries: mocks.invalidateQueries, fetchQuery: mocks.fetchQuery }),
 	useMutation: mocks.useMutation,
 }));
@@ -95,6 +107,7 @@ vi.mock('@/main', () => ({
 		authConfig: {
 			microsoft: { isSetup: { queryOptions: vi.fn(() => ({ queryKey: ['microsoft-config'] })) } },
 			oidc: { getConfig: { queryOptions: vi.fn(() => ({ queryKey: ['oidc-config'] })) } },
+			jwt: { getConfig: { queryOptions: vi.fn(() => ({ queryKey: ['jwt-config'] })) } },
 			sso: { getStatus: { queryOptions: vi.fn(() => ({ queryKey: ['sso-status'] })) } },
 		},
 		contextExplorer: {
@@ -170,6 +183,10 @@ vi.mock('@/main', () => ({
 			effectiveMicrosoftEnvMappings: {
 				queryOptions: vi.fn(() => ({ queryKey: ['effective-microsoft-env-mappings'] })),
 				queryKey: vi.fn(() => ['effective-microsoft-env-mappings']),
+			},
+			effectiveJwtEnvMappings: {
+				queryOptions: vi.fn(() => ({ queryKey: ['effective-jwt-env-mappings'] })),
+				queryKey: vi.fn(() => ['effective-jwt-env-mappings']),
 			},
 			setMembership: { mutationOptions: vi.fn() },
 			setMemberships: { mutationKey: () => ['set-memberships'] },
@@ -401,7 +418,7 @@ const groupWithStaleOidcMapping = {
 	...analysts,
 	ssoMappings: {
 		version: 1 as const,
-		providers: { oidc: ['finance-team'], microsoft: [] },
+		providers: { oidc: ['finance-team'], microsoft: [], jwt: [] },
 	},
 };
 const groupsAtFreeLimit = [
@@ -442,6 +459,7 @@ const overview = {
 };
 
 beforeEach(() => {
+	mocks.jwtConfig = null;
 	mocks.useCustomStoriesEnabled.mockReturnValue(false);
 	mocks.mutate.mockReset();
 	mocks.mutateAsync.mockReset();
@@ -1421,7 +1439,7 @@ describe('UserGroupEditor', () => {
 				ssoMappings: {
 					version: 1,
 					defaultProjectRole: null,
-					providers: { oidc: ['finance-team'], microsoft: [] },
+					providers: { oidc: ['finance-team'], microsoft: [], jwt: [] },
 				},
 			}),
 		);
@@ -1450,6 +1468,7 @@ describe('UserGroupEditor', () => {
 					providers: {
 						oidc: [],
 						microsoft: ['a0b1c2d3-e4f5-6789-abcd-ef0123456789'],
+						jwt: [],
 					},
 				},
 			}),
@@ -1464,7 +1483,7 @@ describe('UserGroupEditor', () => {
 			...analysts,
 			ssoMappings: {
 				version: 1,
-				providers: { oidc: [], microsoft: [identifier] },
+				providers: { oidc: [], microsoft: [identifier], jwt: [] },
 			},
 		});
 
@@ -1515,6 +1534,16 @@ describe('UserGroupEditor', () => {
 		expect(screen.getByRole('textbox', { name: 'Microsoft Entra group object ID' })).toBeTruthy();
 	});
 
+	it('shows the JWT mapping section when JWT sign-in is the only configured provider', () => {
+		mocks.jwtConfig = { organizationRolesManagedByIdp: false };
+		mockSsoProviders(null, false);
+		renderEditor('sso');
+
+		expect(screen.getByRole('heading', { name: 'SSO group mapping: JWT' })).toBeTruthy();
+		expect(screen.getByRole('textbox', { name: 'JWT group name' })).toBeTruthy();
+		expect(screen.queryByRole('heading', { name: 'SSO group mapping: Microsoft Entra' })).toBeNull();
+	});
+
 	it('does not expose stale OIDC mappings when provider configuration fails to resolve', () => {
 		mocks.useQuery.mockImplementation((options?: { queryKey?: string[] }) => {
 			if (options?.queryKey?.[0] === 'oidc-config') {
@@ -1563,7 +1592,7 @@ describe('UserGroupEditor', () => {
 			...analysts,
 			ssoMappings: {
 				version: 1,
-				providers: { oidc: ['former-provider-group'], microsoft: [] },
+				providers: { oidc: ['former-provider-group'], microsoft: [], jwt: [] },
 			},
 		});
 

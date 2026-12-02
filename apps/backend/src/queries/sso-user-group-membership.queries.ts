@@ -383,21 +383,21 @@ function isMappingMatched(
 		.filter((candidate) => candidate.projectId === mapping.projectId)
 		.map((candidate) => ({ id: candidate.groupId, name: candidate.groupName }));
 	const resolvedEnvMappings =
-		provider === 'oidc'
-			? resolveOidcGroupNaoGroupMappingTargets(
-					mapping.projectId,
-					oidcMappings.filter((envMapping) => identifiers.has(envMapping.oidcGroup)),
-					availableTargets,
-				)
-			: resolveEntraGroupNaoGroupMappingTargets(
+		provider === 'microsoft'
+			? resolveEntraGroupNaoGroupMappingTargets(
 					mapping.projectId,
 					entraMappings.filter((envMapping) => identifiers.has(envMapping.entraGroupId)),
 					availableTargets,
+				)
+			: resolveOidcGroupNaoGroupMappingTargets(
+					mapping.projectId,
+					oidcMappings.filter((envMapping) => identifiers.has(envMapping.oidcGroup)),
+					availableTargets,
 				);
 	const selectedEnvMappings =
-		provider === 'oidc'
-			? resolveOidcGroupNaoGroupMappings([...identifiers], mapping.projectId, oidcMappings)
-			: resolveEntraGroupNaoGroupMappings([...identifiers], mapping.projectId, entraMappings);
+		provider === 'microsoft'
+			? resolveEntraGroupNaoGroupMappings([...identifiers], mapping.projectId, entraMappings)
+			: resolveOidcGroupNaoGroupMappings([...identifiers], mapping.projectId, oidcMappings);
 	const matchesEnv = [...resolvedEnvMappings.values()].some((target) => target.id === mapping.groupId);
 	const matchesUi = mapping.identifiers.some(
 		(identifier) => identifiers.has(identifier) && !selectedEnvMappings.has(identifier),

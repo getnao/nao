@@ -49,7 +49,7 @@ const baseGroup = {
 	toolCallDensityPolicy: { defaultDensity: 'compact' as const, canChange: true },
 	databaseAccess: { mode: 'all' as const, strict: true },
 	docsAccess: { mode: 'all' as const },
-	ssoMappings: { version: 1 as const, providers: { oidc: ['stored'], microsoft: [] } },
+	ssoMappings: { version: 1 as const, providers: { oidc: ['stored'], microsoft: [], jwt: [] } },
 	createdAt,
 	updatedAt,
 };

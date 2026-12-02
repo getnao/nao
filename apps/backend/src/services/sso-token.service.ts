@@ -137,7 +137,7 @@ async function fetchDiscoveryMetadata(discoveryUrl: string): Promise<OidcDiscove
 	return { issuer, jwksUri };
 }
 
-function getRemoteJwks(jwksUri: string): ReturnType<typeof createRemoteJWKSet> {
+export function getRemoteJwks(jwksUri: string): ReturnType<typeof createRemoteJWKSet> {
 	const cached = jwksCache.get(jwksUri);
 	if (cached) {
 		return cached;

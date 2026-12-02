@@ -86,4 +86,20 @@ const handleSsoSignIn = async (email: string, callbackURL = '/'): Promise<string
 	window.location.href = data.url;
 };
 
-export { handleGithubSignIn, handleGitlabSignIn, handleGoogleSignIn, handleOidcSignIn, handleSsoSignIn };
+/** Exchanges the JWT a gateway adds to the request for a nao session, then refreshes the session state. */
+const handleJwtSignIn = async (): Promise<void> => {
+	const { error } = await authClient.$fetch('/jwt/sign-in', { method: 'POST' });
+	if (error) {
+		throw new Error(error.message ?? 'Could not sign you in.');
+	}
+	authClient.$store.notify('$sessionSignal');
+};
+
+export {
+	handleGithubSignIn,
+	handleGitlabSignIn,
+	handleGoogleSignIn,
+	handleJwtSignIn,
+	handleOidcSignIn,
+	handleSsoSignIn,
+};
