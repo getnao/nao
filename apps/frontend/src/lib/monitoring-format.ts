@@ -95,6 +95,20 @@ export function formatBucketLabel(bucket: string, range: MonitoringRange): strin
 	return Number.isNaN(date.getTime()) ? bucket : dayFormatter.format(date);
 }
 
+export function formatUsd(value: number): string {
+	if (value > 0 && value < 0.01) {
+		return '<$0.01';
+	}
+	return `$${value.toFixed(value >= 100 ? 0 : 2)}`;
+}
+
+export function formatTokens(value: number): string {
+	if (value >= 1_000_000) {
+		return `${trimTrailingZero((value / 1_000_000).toFixed(1))}M`;
+	}
+	return value >= 1000 ? `${Math.round(value / 1000)}k` : `${value}`;
+}
+
 function trimTrailingZero(value: string): string {
 	return value.replace(/\.0+$/, '').replace(/(\.\d*?)0+$/, '$1');
 }

@@ -221,7 +221,7 @@ export const getChat = async (
 	}
 
 	const result = opts.includeFeedback ? rows : rows.map(({ message_feedback: _, ...row }) => row);
-	const messages = aggregateChatMessagParts(result);
+	const messages = await withStoryIds(chatId, aggregateChatMessagParts(result));
 	const versionInfoMap = await buildVersionInfoMap(chatId);
 	const messagesWithVersions = messages.map((message) =>
 		versionInfoMap.has(message.id) ? { ...message, versionInfo: versionInfoMap.get(message.id) } : message,
@@ -354,7 +354,41 @@ export const getChatMessages = async (
 		.orderBy(asc(s.chatMessage.createdAt), asc(s.messagePart.order))
 		.execute();
 
-	return aggregateChatMessagParts(result);
+	return withStoryIds(chatId, aggregateChatMessagParts(result));
+};
+
+type StoryToolPart = Extract<UIMessagePart, { type: 'tool-story'; state: 'output-available' }>;
+
+/** Story calls saved before they carried story_id name a story of their chat by its slug only. */
+const withStoryIds = async (chatId: string, messages: UIMessage[]): Promise<UIMessage[]> => {
+	if (!messages.some((message) => message.parts.some(isStoryPartWithoutId))) {
+		return messages;
+	}
+	const stories = await db
+		.select({ id: s.story.id, slug: s.story.slug })
+		.from(s.story)
+		.where(eq(s.story.chatId, chatId))
+		.execute();
+	const storyIdBySlug = new Map(stories.map((story) => [story.slug, story.id]));
+	return messages.map((message) => ({
+		...message,
+		parts: message.parts.map((part) => (isStoryPartWithoutId(part) ? withStoryId(part, storyIdBySlug) : part)),
+	}));
+};
+
+const withStoryId = (part: StoryToolPart, storyIdBySlug: Map<string, string>): StoryToolPart => {
+	const storyId = storyIdBySlug.get(part.output.id);
+	return storyId ? { ...part, output: { ...part.output, story_id: storyId } } : part;
+};
+
+const isStoryPartWithoutId = (part: UIMessagePart): part is StoryToolPart => {
+	return (
+		part.type === 'tool-story' &&
+		part.state === 'output-available' &&
+		part.output.success &&
+		!part.output.story_id &&
+		!part.output.story_chat_id
+	);
 };
 
 export const deleteLastEmptyTurn = async (
@@ -1409,6 +1443,24 @@ export async function getChatInfo(
 	const [row] = await db
 		.select({ projectId: s.chat.projectId, userId: s.chat.userId, title: s.chat.title })
 		.from(s.chat)
+		.where(eq(s.chat.id, chatId))
+		.execute();
+	return row ?? null;
+}
+
+export async function getChatListing(
+	chatId: string,
+): Promise<{ userId: string; ownerName: string; title: string; updatedAt: Date; deletedAt: Date | null } | null> {
+	const [row] = await db
+		.select({
+			userId: s.chat.userId,
+			ownerName: s.user.name,
+			title: s.chat.title,
+			updatedAt: s.chat.updatedAt,
+			deletedAt: s.chat.deletedAt,
+		})
+		.from(s.chat)
+		.innerJoin(s.user, eq(s.user.id, s.chat.userId))
 		.where(eq(s.chat.id, chatId))
 		.execute();
 	return row ?? null;

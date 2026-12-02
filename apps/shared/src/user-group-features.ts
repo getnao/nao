@@ -1,4 +1,4 @@
-import { MAX_PRELOADED_SKILLS, type ToolCallDensity, type UserRole } from './types';
+import { MAX_PRELOADED_SKILLS, TOOL_CALL_DENSITIES, type ToolCallDensity, type UserRole } from './types';
 
 export const USER_GROUP_FEATURES = [
 	'storyCreation',
@@ -260,7 +260,7 @@ export function parseStoredUserGroupConfig(value: unknown, isDefault = false): U
 	return {
 		features: normalizeUserGroupFeatures(features),
 		toolCallDensity: {
-			defaultDensity: policy.defaultDensity === 'compact' ? 'compact' : 'detailed',
+			defaultDensity: parseToolCallDensity(policy.defaultDensity),
 			canChange: policy.canChange === true,
 		},
 		projectSharing: parseProjectSharingPermission(value.projectSharing),
@@ -270,6 +270,10 @@ export function parseStoredUserGroupConfig(value: unknown, isDefault = false): U
 		advancedContextExplorer:
 			typeof value.advancedContextExplorer === 'boolean' ? value.advancedContextExplorer : isDefault,
 	};
+}
+
+function parseToolCallDensity(value: unknown): ToolCallDensity {
+	return TOOL_CALL_DENSITIES.find((density) => density === value) ?? 'detailed';
 }
 
 export function serializeUserGroupConfig(

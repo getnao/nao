@@ -34,6 +34,7 @@ import { useMentionedStoriesContext } from '@/contexts/mentioned-stories';
 import { useEffectiveUserGroupFeatures } from '@/hooks/use-effective-user-group-features';
 import { useIsMobile } from '@/hooks/use-is-mobile';
 import { useMovableStory } from '@/hooks/use-movable-story';
+import { StoryMonitoringMenuItem } from '@/components/story-monitoring-dialog';
 import { StoryFolderPickerDialog, StoryMoveToFolderMenuItem } from '@/components/story-move-to-folder';
 import { StoryDownloadMenu, canDownloadStory } from '@/components/story-download';
 import {
@@ -278,7 +279,7 @@ export const StoryHeader = memo(function StoryHeader({
 							)}
 						>
 							<Activity className='size-3.5 text-foreground' strokeWidth={2.25} />
-							<span className='text-xs font-medium'>Live story</span>
+							<span className='text-xs font-medium whitespace-nowrap'>Live story</span>
 							{isLiveUpdating ? (
 								<Loader2 className='size-3.5 animate-spin' strokeWidth={2.25} />
 							) : (
@@ -360,10 +361,7 @@ export const StoryHeader = memo(function StoryHeader({
 				{movableStory && <StoryMoveToFolderMenuItem onSelect={() => setIsFolderPickerOpen(true)} />}
 				{!isReadonlyMode && (
 					<>
-						<DropdownMenuItem onSelect={onOpenAnalytics}>
-							<Info strokeWidth={2.25} />
-							<span>Analytics</span>
-						</DropdownMenuItem>
+						<StoryMonitoringMenuItem storyId={storyId} onSelect={onOpenAnalytics} />
 						<DropdownMenuItem onSelect={onEnlarge} disabled={!storyId}>
 							<Maximize2 strokeWidth={2.25} />
 							<span>Expand</span>

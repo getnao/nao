@@ -24,8 +24,20 @@ export type StoryQueryGroupItem = GroupablePart | StoryStatusPart;
 /** Story status rows shown together with the query runs immediately around them. */
 export type StoryQueryGroupPart = { type: 'story-query-group'; parts: StoryQueryGroupItem[] };
 
+/**
+ * Everything a turn did before its answer, folded behind one "Worked for" row in the focused density.
+ * `endsWithWork` marks the fold of the latest stretch when its last part is work, so a running message is still working in it.
+ */
+export type WorkFoldPart = { type: 'work-fold'; parts: GroupablePart[]; endsWithWork: boolean };
+
 /** Union of regular message parts and tool groups */
-export type GroupedMessagePart = UIMessagePart | ToolGroupPart | QueryGroupPart | StoryStatusPart | StoryQueryGroupPart;
+export type GroupedMessagePart =
+	| UIMessagePart
+	| ToolGroupPart
+	| QueryGroupPart
+	| StoryStatusPart
+	| StoryQueryGroupPart
+	| WorkFoldPart;
 
 /** A group of user and assistant messages. */
 export interface MessageGroup {
