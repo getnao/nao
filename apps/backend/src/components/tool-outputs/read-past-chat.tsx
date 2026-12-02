@@ -19,7 +19,7 @@ export const ReadPastChatOutput = ({ output }: { output: readPastChat.Output }) 
 
 const PastChatMessage = ({ message }: { message: readPastChat.Message }) => (
 	<XML tag={message.role === 'user' ? 'question' : 'answer'}>
-		{message.text}
+		{message.text?.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')}
 		{message.queries.length > 0 &&
 			message.queries.map((query, index) => <PastQuery key={`query-${index}`} query={query} />)}
 		{message.charts.length > 0 &&
