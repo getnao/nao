@@ -129,7 +129,7 @@ describe('test run queries', () => {
 
 		const runs = await listRuns(PROJECT_ID, 1);
 
-		expect(runs.map((run) => run.id)).toEqual([oldQueued.id, latest.id]);
+		expect(runs.map((run) => run.id)).toEqual([latest.id, oldQueued.id]);
 	});
 
 	it('lists the runs that selected a test, newest first, even before they recorded a result of it', async () => {

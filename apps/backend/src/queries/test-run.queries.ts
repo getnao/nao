@@ -103,14 +103,16 @@ export async function getRunStatus(runId: string): Promise<DBTestRun['status'] |
 	return run?.status ?? null;
 }
 
-/** The latest runs of the project, and every active run however old, so the queue always shows in full. */
+/** The latest runs of the project, and every active run however old so the queue shows in full, newest first. */
 export async function listRuns(projectId: string, limit = DEFAULT_RUN_LIST_LIMIT): Promise<TestRunWithAuthor[]> {
 	const [latestRuns, activeRuns] = await Promise.all([
 		selectRunsWithAuthor(eq(s.testRun.projectId, projectId), limit),
 		selectRunsWithAuthor(and(eq(s.testRun.projectId, projectId), inArray(s.testRun.status, ACTIVE_STATUSES))),
 	]);
 	const latestRunIds = new Set(latestRuns.map((run) => run.id));
-	return [...activeRuns.filter((run) => !latestRunIds.has(run.id)), ...latestRuns];
+	return [...activeRuns.filter((run) => !latestRunIds.has(run.id)), ...latestRuns].sort(
+		(left, right) => right.createdAt.getTime() - left.createdAt.getTime(),
+	);
 }
 
 /**
