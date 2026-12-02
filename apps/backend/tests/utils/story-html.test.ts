@@ -139,7 +139,7 @@ Some details text
 	});
 });
 
-const LEGEND_MARKER = 'gap:16px;padding-top:12px';
+const LEGEND_MARKER = 'flex-wrap:wrap;align-items:center;justify-content:center;gap:6px 16px';
 
 describe('generateStoryHtml chart legend visibility', () => {
 	const chartStory = (chartType: string, attr = '') => ({
@@ -162,6 +162,23 @@ describe('generateStoryHtml chart legend visibility', () => {
 		expect(await generateStoryHtml(chartStory('horizontal_bar', ' show_legend="true"'), QUERY_DATA)).toContain(
 			LEGEND_MARKER,
 		);
+	});
+
+	it('wraps a legend wider than the page so every series keeps its entry', async () => {
+		const labels = ['Customers who purchased this period', 'Customers who purchased the previous period'];
+		const series = JSON.stringify([
+			{ data_key: 'current', label: labels[0] },
+			{ data_key: 'previous', label: labels[1] },
+		]);
+		const html = await generateStoryHtml(
+			{ title: 'Story', code: `<chart query_id="q3" chart_type="bar" x_axis_key="bucket" series='${series}' />` },
+			{ q3: { columns: ['bucket', 'current', 'previous'], data: [{ bucket: '0-9', current: 3, previous: 2 }] } },
+		);
+
+		expect(html).toContain(LEGEND_MARKER);
+		for (const label of labels) {
+			expect(html).toContain(`<span style="overflow-wrap:anywhere">${label}</span>`);
+		}
 	});
 
 	it('hides the legend of emailed charts when show_legend is false', async () => {
