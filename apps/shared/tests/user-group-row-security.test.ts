@@ -308,6 +308,20 @@ describe('user group row security', () => {
 		).toBe("(`region` IN ('west\\\\coast', 'o''hare'))");
 	});
 
+	it.each([
+		['9007199254740993', '9007199254740993'],
+		['-12.50', '-12.50'],
+		['0', '0'],
+		['00501', "'00501'"],
+		['0x1F', "'0x1F'"],
+		['1e3', "'1e3'"],
+		['Infinity', "'Infinity'"],
+	])('compiles %s exactly as %s', (value, literal) => {
+		expect(compileRowSecurityConditions([{ column: 'tenant_id', operator: 'equals', value }], 'duckdb')).toBe(
+			`("tenant_id" = ${literal})`,
+		);
+	});
+
 	it('compiles conditions with an explicit OR combinator', () => {
 		expect(
 			compileRowSecurityConditions(
