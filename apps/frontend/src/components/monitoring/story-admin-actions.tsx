@@ -1,5 +1,5 @@
 import { BULK_ITEMS_LIMIT } from '@nao/shared';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import {
 	Archive,
@@ -88,12 +88,13 @@ export function StoriesBulkActions({ stories, onClear }: { stories: StoryMonitor
 	const centeredStyle = useContentCenteredStyle();
 	const [isScheduleOpen, setIsScheduleOpen] = useState(false);
 	const update = useUpdateStories();
+	const isUpdating = useIsStoriesUpdating();
 	if (stories.length === 0) {
 		return null;
 	}
 	const storyIds = stories.map((story) => story.id);
 	const isOverLimit = storyIds.length > BULK_ITEMS_LIMIT;
-	const isDisabled = update.isPending || isOverLimit;
+	const isDisabled = isUpdating || isOverLimit;
 	const apply = (action: StoryAdminAction) => update.mutate({ storyIds, action });
 	const applyAndWait = (action: StoryAdminAction) => update.mutateAsync({ storyIds, action });
 	const hasArchived = stories.some((story) => story.status === 'archived');
@@ -107,7 +108,7 @@ export function StoriesBulkActions({ stories, onClear }: { stories: StoryMonitor
 			)}
 		>
 			<span className='pr-2 text-sm font-medium tabular-nums'>{stories.length} selected</span>
-			<BulkStatus isOverLimit={isOverLimit} update={update} />
+			<BulkStatus isOverLimit={isOverLimit} isUpdating={isUpdating} update={update} />
 			<BulkButton icon={CalendarClock} disabled={isDisabled} onClick={() => setIsScheduleOpen(true)}>
 				Schedule
 			</BulkButton>
@@ -151,7 +152,7 @@ export function StoriesBulkActions({ stories, onClear }: { stories: StoryMonitor
 				story={{ storyId: storyIds[0] }}
 				{...NOT_LIVE}
 				proposeLive
-				isUpdating={update.isPending}
+				isUpdating={isUpdating}
 				withDelivery={false}
 				onSaveSettings={async (settings) => {
 					await applyAndWait({ type: 'set_schedule', settings });
@@ -161,11 +162,19 @@ export function StoriesBulkActions({ stories, onClear }: { stories: StoryMonitor
 	);
 }
 
-function BulkStatus({ isOverLimit, update }: { isOverLimit: boolean; update: StoriesUpdate }) {
+function BulkStatus({
+	isOverLimit,
+	isUpdating,
+	update,
+}: {
+	isOverLimit: boolean;
+	isUpdating: boolean;
+	update: StoriesUpdate;
+}) {
 	if (isOverLimit) {
 		return <span className='pr-2 text-xs text-muted-foreground'>Select at most {BULK_ITEMS_LIMIT} stories</span>;
 	}
-	if (update.isPending) {
+	if (isUpdating) {
 		return <Loader2 className='mr-2 size-3.5 animate-spin text-muted-foreground' />;
 	}
 	if (update.error) {
@@ -217,6 +226,11 @@ function useUpdateStories() {
 	return useMutation(
 		trpc.monitoring.updateStories.mutationOptions({ onSuccess: () => invalidateStoryQueries(queryClient) }),
 	);
+}
+
+/** True while any bulk change runs, including one started before the bar reset for a new selection. */
+function useIsStoriesUpdating(): boolean {
+	return useIsMutating({ mutationKey: trpc.monitoring.updateStories.mutationKey() }) > 0;
 }
 
 function invalidateStoryQueries(queryClient: ReturnType<typeof useQueryClient>) {
