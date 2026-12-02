@@ -14,7 +14,13 @@ interface WarehouseSqlOptions {
 	columnSecurity: WarehouseColumnSecurity;
 	rowSecurity: WarehouseRowSecurity;
 	queryTag?: RunSqlQueryTag | null;
+	signal?: AbortSignal;
 }
+
+/** Bun's fetch gives up on a response that stays silent for 300s, shorter than a long warehouse query. */
+const WITHOUT_IDLE_TIMEOUT = { timeout: false };
+/** Frees runs nobody can stop (automations, story refreshes, messaging apps) from a query that never returns. */
+const MAX_QUERY_DURATION_MS = 30 * 60_000;
 
 export interface WarehouseSqlResult {
 	data: Record<string, unknown>[];
@@ -79,6 +85,7 @@ async function requestWarehouseSql<T>(
 	sql: string,
 	options: WarehouseSqlOptions,
 ): Promise<T> {
+	const deadline = AbortSignal.timeout(MAX_QUERY_DURATION_MS);
 	const response = await fetch(`http://localhost:${env.FASTAPI_PORT}${path}`, {
 		method: 'POST',
 		headers: {
@@ -97,6 +104,12 @@ async function requestWarehouseSql<T>(
 			...(options.warehouseAccessToken && { user_access_token: options.warehouseAccessToken }),
 			...(options.queryTag && { query_tag: serializeRunSqlQueryTag(options.queryTag, options.databaseId) }),
 		}),
+		signal: options.signal ? AbortSignal.any([options.signal, deadline]) : deadline,
+		...WITHOUT_IDLE_TIMEOUT,
+	}).catch((error: unknown) => {
+		throw deadline.aborted
+			? new Error(`The warehouse query was stopped after running for ${MAX_QUERY_DURATION_MS / 60_000} minutes.`)
+			: error;
 	});
 
 	if (!response.ok) {
