@@ -105,7 +105,12 @@ const BRAND_RULES: [string[], string][] = [
 	],
 	[['.nao-filter__control'], 'background:var(--card);border-color:var(--border)'],
 	[['.nao-filter__control:hover', '.nao-filter__clear:hover'], `background:${INK_VEIL};color:var(--foreground)`],
-	[['.nao-filter[data-active=true] .nao-filter__control'], 'border-color:var(--primary)'],
+	[
+		['.nao-filter[data-active=true] .nao-filter__control', '.nao-filter__control:focus-visible'],
+		'border-color:var(--primary)',
+	],
+	/** A focused control takes the same hairline accent as an active one, not the app's wide focus ring. */
+	[['.nao-filter__control:focus-visible'], 'box-shadow:none'],
 	/** Pickers mount inside the themed surface, so their menus speak the story's type and lines too. */
 	[
 		['[data-slot=select-content]', '[data-slot=dropdown-menu-content]', '[data-slot=popover-content]'],
@@ -120,6 +125,8 @@ const BRAND_RULES: [string[], string][] = [
 		['[role=tab]'],
 		`display:inline-flex;align-items:center;height:36px;margin-bottom:calc(-1 * ${FRAME_BORDER_WIDTH});padding:0 12px;white-space:nowrap;color:var(--muted-foreground);background:transparent;border:${FRAME_BORDER_WIDTH} solid transparent;border-bottom:0;border-radius:var(--radius-md,6px) var(--radius-md,6px) 0 0;cursor:pointer;transition:background-color .15s,color .15s`,
 	],
+	/** The tab strip sits on the block surface, so the active tab opens onto the page beneath it. */
+	[['.nao-story-tabs'], 'background:var(--card)'],
 	[['.nao-story-tabs__rule'], `height:${FRAME_BORDER_WIDTH}`],
 	[['.nao-story-tabs__tab'], `border-width:${FRAME_BORDER_WIDTH};border-bottom-width:0`],
 	[['[role=tab]:hover'], 'color:var(--foreground);background:color-mix(in srgb,var(--background) 50%,transparent)'],
