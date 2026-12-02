@@ -5,9 +5,12 @@ import {
 	getStoryFiltersFromCode,
 	getStoryParametersFromCode,
 	resolveStoryParameters,
+	splitCodeIntoSegments,
 } from '@nao/shared/story-segments';
+import { stripStoryTabsMarkup } from '@nao/shared/story-tabs';
+import type { ResolvedStoryParameters } from '@nao/shared/story-parameter-template';
 import type { StoryFilterSelection, StoryFilterSelections } from '@nao/shared/sql-template';
-import type { ParsedFilterBlock, ParsedParameterBlock } from '@nao/shared/story-segments';
+import type { ParsedFilterBlock, ParsedParameterBlock, Segment } from '@nao/shared/story-segments';
 
 import type { QueryDataMap } from '@/components/story-embeds';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
@@ -42,7 +45,12 @@ export type StoryQueryFilterStatuses = Record<string, StoryQueryFilterStatus>;
 /** Filter ids per query id: the filters that can change each query, whatever their selection. */
 export type StoryFilterTargets = Record<string, string[]>;
 
+/** Per filter id, the titles of the charts, tables and maps the filter cannot change, out of the story's `chartCount`. */
+export type UnfilterableCharts = Record<string, { titles: string[]; chartCount: number }>;
+
 const NO_FILTER_TARGETS: StoryFilterTargets = {};
+
+const NO_UNFILTERABLE_CHARTS: UnfilterableCharts = {};
 
 const NO_QUERY_FILTER_STATUSES: StoryQueryFilterStatuses = {};
 
@@ -160,7 +168,8 @@ export function useStoryFilters({
 		() => pickSelections(debouncedSelections, parameters),
 		[debouncedSelections, parameters],
 	);
-	const filterTargets = useStoryFilterTargets(api, parameterSelections, filtersEnabled && filters.length > 0);
+	const loadedFilterTargets = useStoryFilterTargets(api, parameterSelections, filtersEnabled && filters.length > 0);
+	const filterTargets = loadedFilterTargets ?? NO_FILTER_TARGETS;
 	const filteredQueryData = activeQuery.data as FilteredQueryDataMap | undefined;
 	const isFetching = activeQuery.isFetching;
 	const displayedSelections = useDisplayedSelections({
@@ -171,6 +180,13 @@ export function useStoryFilters({
 	const resolvedParameters = useMemo(
 		() => resolveStoryParameters(parametersInCode, displayedSelections),
 		[parametersInCode, displayedSelections],
+	);
+	const unfilterableCharts = useMemo(
+		() =>
+			loadedFilterTargets
+				? listUnfilterableCharts(code, filters, loadedFilterTargets, resolvedParameters)
+				: NO_UNFILTERABLE_CHARTS,
+		[code, filters, loadedFilterTargets, resolvedParameters],
 	);
 	const skippedFilters = useMemo(
 		() => (debouncedHasActive ? listSkippedFilters(filters, filteredQueryData) : NO_SKIPPED_FILTERS),
@@ -226,6 +242,7 @@ export function useStoryFilters({
 		queryFilterStatuses,
 		filterSummary,
 		filterTargets,
+		unfilterableCharts,
 		selections,
 		activeSelections,
 		debouncedSelections,
@@ -317,7 +334,7 @@ function useStoryFilterTargets(
 	api: StoryFilterApi | null | undefined,
 	selections: StoryFilterSelections,
 	enabled: boolean,
-): StoryFilterTargets {
+): StoryFilterTargets | undefined {
 	const ownedQuery = useQuery({
 		...trpc.story.getFilterTargets.queryOptions({
 			chatId: api?.kind === 'owned' ? api.chatId : '',
@@ -341,7 +358,49 @@ function useStoryFilterTargets(
 		enabled: enabled && api?.kind === 'standalone',
 	});
 	const query = { owned: ownedQuery, shared: sharedQuery, standalone: standaloneQuery }[api?.kind ?? 'owned'];
-	return query.data ?? NO_FILTER_TARGETS;
+	return query.data;
+}
+
+/** A filter cannot change a chart, table or map whose query it does not target; filters that reach every block are left out. */
+export function listUnfilterableCharts(
+	code: string,
+	filters: ParsedFilterBlock[],
+	filterTargets: StoryFilterTargets,
+	parameters?: ResolvedStoryParameters,
+): UnfilterableCharts {
+	const blocks = listDataBlocks(splitCodeIntoSegments(stripStoryTabsMarkup(code), parameters));
+	return Object.fromEntries(
+		filters.flatMap((filter) => {
+			const titles = blocks
+				.filter((block) => !filterTargets[block.queryId]?.includes(filter.id))
+				.map((block) => block.title);
+			return titles.length > 0 ? [[filter.id, { titles, chartCount: blocks.length }]] : [];
+		}),
+	);
+}
+
+function listDataBlocks(segments: Segment[]): { queryId: string; title: string }[] {
+	return segments.flatMap((segment) => {
+		switch (segment.type) {
+			case 'grid':
+				return listDataBlocks(segment.children);
+			case 'chart':
+				return [
+					{
+						queryId: segment.chart.queryId,
+						title:
+							segment.chart.title ||
+							segment.chart.series.map((series) => series.label || series.data_key).join(', '),
+					},
+				];
+			case 'table':
+				return [{ queryId: segment.table.queryId, title: segment.table.title || 'Untitled table' }];
+			case 'map':
+				return [{ queryId: segment.map.queryId, title: segment.map.title || 'Untitled map' }];
+			default:
+				return [];
+		}
+	});
 }
 
 /** A failed request fails every saved query; otherwise each query reports its own outcome. */

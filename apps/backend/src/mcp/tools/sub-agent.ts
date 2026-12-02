@@ -1,4 +1,4 @@
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { McpServer } from '@modelcontextprotocol/server';
 import { normalizeCitationMarkers } from '@nao/shared';
 import { type LlmSelectedModel, STORY_FORMATS } from '@nao/shared/types';
 import { getToolName, type InferUIMessageChunk, isToolUIPart, readUIMessageStream } from 'ai';
@@ -174,7 +174,7 @@ export async function registerSubAgentTools(server: McpServer, ctx: McpContext):
 			story_ids: z
 				.array(z.string())
 				.describe(
-					'UUIDs of stories the sub-agent created or updated. Forward each one to `get_story` / `update_story` / `archive_story` / `delete_story`.',
+					'UUIDs of stories the sub-agent created or updated. Forward each one to `get_story` / `update_story` / `move_story` / `archive_story` / `delete_story`.',
 				),
 			model: ASK_NAO_MODEL_SCHEMA,
 		},

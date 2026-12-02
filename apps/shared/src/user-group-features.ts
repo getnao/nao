@@ -2,6 +2,7 @@ import {
 	MAX_PRELOADED_SKILLS,
 	SEMANTIC_LAYER_MODES,
 	type SemanticLayerMode,
+	TOOL_CALL_DENSITIES,
 	type ToolCallDensity,
 	type UserRole,
 } from './types';
@@ -270,7 +271,7 @@ export function parseStoredUserGroupConfig(value: unknown, isDefault = false): U
 	return {
 		features: normalizeUserGroupFeatures(features),
 		toolCallDensity: {
-			defaultDensity: policy.defaultDensity === 'compact' ? 'compact' : 'detailed',
+			defaultDensity: parseToolCallDensity(policy.defaultDensity),
 			canChange: policy.canChange === true,
 		},
 		projectSharing: parseProjectSharingPermission(value.projectSharing),
@@ -281,6 +282,10 @@ export function parseStoredUserGroupConfig(value: unknown, isDefault = false): U
 			typeof value.advancedContextExplorer === 'boolean' ? value.advancedContextExplorer : isDefault,
 		semanticLayerMode: parseSemanticLayerMode(value.semanticLayerMode),
 	};
+}
+
+function parseToolCallDensity(value: unknown): ToolCallDensity {
+	return TOOL_CALL_DENSITIES.find((density) => density === value) ?? 'detailed';
 }
 
 export function serializeUserGroupConfig(

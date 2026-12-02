@@ -94,7 +94,8 @@ import {
 	transferAllStoriesOfUser,
 	transferStory,
 } from '../services/story-transfer.service';
-import { listStoryVersionChanges } from '../services/story-version-history';
+import { getStoryOrigin, listStoryVersionChanges } from '../services/story-version-history';
+import { storyLiveSettingsSchema } from '../types/story-monitoring';
 import { logAnalyticsEvent } from '../utils/analytics-event';
 import {
 	mapBoundaryKey,
@@ -177,12 +178,6 @@ const cloudBillingStoryOwnerProjectProcedure = storyOwnerProjectProcedure.use(
 
 const chatStoryInput = z.object({ chatId: z.string(), storySlug: z.string() });
 const storyFilterSelectionsInput = z.record(z.string(), z.union([z.string(), z.array(z.string())]));
-const liveSettingsInput = z.object({
-	isLive: z.boolean(),
-	isLiveTextDynamic: z.boolean(),
-	cacheSchedule: z.string().nullable(),
-	cacheScheduleDescription: z.string().nullable(),
-});
 const deliverySettingsInput = z.object({
 	enabled: z.boolean(),
 	cron: z.string().nullable(),
@@ -364,8 +359,19 @@ export const storyRoutes = {
 			await storyQueries.getStoryProjectId(story.id),
 			ctx.user.id,
 		);
-		const chats = await storyReferenceQueries.listMentioningChats(ctx.user.id, projectId, story.id, story.chatId);
+		const origin = await getStoryOrigin(story, ctx.user.id);
+		const originalChatId = origin?.via === 'chat' ? origin.chatId : null;
+		const chats = await storyReferenceQueries.listMentioningChats(ctx.user.id, projectId, story.id, originalChatId);
 		return { storySlug: story.slug, chats };
+	}),
+
+	getOrigin: protectedProcedure.input(z.object({ storyId: z.string() })).query(async ({ input, ctx }) => {
+		const story = await storyQueries.getStoryById(input.storyId);
+		if (!story) {
+			throw new TRPCError({ code: 'NOT_FOUND', message: 'Story not found.' });
+		}
+		await assertCanOpenStory(story.id, await storyQueries.getStoryProjectId(story.id), ctx.user.id);
+		return getStoryOrigin(story, ctx.user.id);
 	}),
 
 	getIdByChatAndSlug: protectedProcedure
@@ -1034,7 +1040,7 @@ export const storyRoutes = {
 		}),
 
 	updateLiveSettings: chatStoryProcedure
-		.input(chatStoryInput.extend(liveSettingsInput.shape))
+		.input(chatStoryInput.extend(storyLiveSettingsSchema.shape))
 		.mutation(async ({ input }) => {
 			const { chatId, storySlug, ...settings } = input;
 			const story = await requireStoryByChatAndSlug(chatId, storySlug);
@@ -1055,7 +1061,7 @@ export const storyRoutes = {
 		}),
 
 	updateStandaloneLiveSettings: storyOwnerProjectProcedure
-		.input(z.object({ storyId: z.string(), ...liveSettingsInput.shape }))
+		.input(z.object({ storyId: z.string(), ...storyLiveSettingsSchema.shape }))
 		.mutation(async ({ input }) => {
 			const { storyId, ...settings } = input;
 			await updateStoryLiveSettings(storyId, settings);
@@ -1292,7 +1298,7 @@ export const storyRoutes = {
 		}),
 
 	listSharedArchived: projectProtectedProcedure.query(async ({ ctx }) => {
-		const stories = await sharedStoryQueries.listProjectArchivedSharedStories(ctx.project.id);
+		const stories = await sharedStoryQueries.listUserSharedStories(ctx.project.id, ctx.user.id, { archived: true });
 		return listSharedStoriesForViewer(stories, ctx.project.id, ctx.user.id);
 	}),
 

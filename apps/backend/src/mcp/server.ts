@@ -1,4 +1,4 @@
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { McpServer } from '@modelcontextprotocol/server';
 
 import { getCustomBoundaries, getProjectById } from '../queries/project.queries';
 import { resolveSemanticLayerMode } from '../services/semantic-layer.service';
@@ -13,6 +13,7 @@ import { registerContextAdminTools } from './tools/context-admin-tools';
 import { registerContextLayerTools } from './tools/context-layer';
 import { registerMemberBudgetTools } from './tools/member-budget';
 import { registerPersonalSkillTools } from './tools/personal-skills';
+import { registerStoryMonitoringTools } from './tools/story-monitoring';
 import { registerSubAgentTools } from './tools/sub-agent';
 
 export async function createMcpServer(
@@ -25,7 +26,7 @@ export async function createMcpServer(
 	const server = new McpServer(
 		{ name: 'nao', version: '0.1.0' },
 		{
-			capabilities: { tools: {}, resources: {} },
+			capabilities: { tools: { listChanged: false }, resources: { listChanged: false } },
 			instructions: chartDataMode ? DATA_MODE_SERVER_INSTRUCTIONS : BASE_SERVER_INSTRUCTIONS,
 		},
 	);
@@ -53,6 +54,7 @@ export async function createMcpServer(
 	}
 
 	registerContextAdminTools(server, ctx);
+	registerStoryMonitoringTools(server, ctx);
 	await registerMemberBudgetTools(server, ctx);
 	await registerPersonalSkillTools(server, ctx);
 	registerNaoMcpApps(server);

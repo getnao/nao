@@ -12,6 +12,8 @@ import type { ToolCallComponentProps } from '.';
 import { useAgentMessagesSelector } from '@/contexts/agent.provider';
 import { useToolCallContext } from '@/contexts/tool-call';
 import { getToolName } from '@/lib/ai';
+import { getMcpServerLabel } from '@/lib/mcp';
+import { useAppName } from '@/hooks/use-branding';
 import { markdownLinkSafety } from '@/components/external-link-dialog';
 
 type McpContent = { type: string; text: string };
@@ -96,6 +98,8 @@ const McpChartOutput = ({ chartBlock }: { chartBlock: string }) => {
 					yAxisRightMax={chart.yAxisRightMax}
 					yAxisRightLabel={chart.yAxisRightLabel}
 					showLegend={chart.showLegend}
+					breakdownKey={chart.breakdownKey}
+					breakdownLimit={chart.breakdownLimit}
 				/>
 			</div>
 		</div>
@@ -175,17 +179,17 @@ const McpOutputContent = ({ text }: { text: string }) => {
 	);
 };
 
-const getMcpTitle = (toolPart: UIToolPart, fallback: string): ReactNode | string => {
+const getMcpTitle = (toolPart: UIToolPart, fallback: string, appName: string): ReactNode | string => {
 	const input = (toolPart as { input?: { server?: string; tool?: string } }).input;
 	if (!input?.server) {
 		return fallback;
 	}
 	if (!input.tool) {
-		return <McpTitle server={input.server}>Connecting to {input.server}</McpTitle>;
+		return <McpTitle server={input.server}>Connecting to {getMcpServerLabel(input.server, appName)}</McpTitle>;
 	}
 	return (
 		<McpTitle server={input.server}>
-			Using <em>{input.tool}</em> from {input.server}
+			Using <em>{input.tool}</em> from {getMcpServerLabel(input.server, appName)}
 		</McpTitle>
 	);
 };
@@ -205,7 +209,7 @@ const getAuthRequiredServer = (output: unknown): string | null => {
 
 export const McpToolCall = ({ toolPart }: ToolCallComponentProps) => {
 	const { isSettled } = useToolCallContext();
-	const title = getMcpTitle(toolPart, getToolName(toolPart));
+	const title = getMcpTitle(toolPart, getToolName(toolPart), useAppName());
 
 	if (isSettled) {
 		const authServer = getAuthRequiredServer(toolPart.output);

@@ -7,7 +7,7 @@ import {
 	resolveWarehouseRowSecurity,
 } from '@nao/shared';
 import { Lock } from 'lucide-react';
-import { USER_ROLE_LABELS } from '@nao/shared/types';
+import { TOOL_CALL_DENSITY_LABELS, USER_ROLE_LABELS } from '@nao/shared/types';
 import type { MemberStatus, SemanticLayerMode, UserRole } from '@nao/shared/types';
 import type {
 	DatabaseContextAccess,
@@ -331,7 +331,7 @@ function EffectiveFeatures({ access }: { access: EffectiveUserGroupAccess }) {
 						<dt className='text-sm text-muted-foreground'>Default density</dt>
 						<dd>
 							<Badge variant='secondary'>
-								{getDensityLabel(access.toolCallDensityPolicy.defaultDensity)}
+								{TOOL_CALL_DENSITY_LABELS[access.toolCallDensityPolicy.defaultDensity]}
 							</Badge>
 						</dd>
 					</div>
@@ -345,10 +345,6 @@ function EffectiveFeatures({ access }: { access: EffectiveUserGroupAccess }) {
 			</div>
 		</div>
 	);
-}
-
-function getDensityLabel(density: ToolCallDensityPolicy['defaultDensity']): string {
-	return density === 'compact' ? 'Compact' : 'Detailed';
 }
 
 function EffectiveRowSecurity({

@@ -76,6 +76,8 @@ const MCP_TOOL_GROUPS: McpToolGroup[] = [
 			{ name: 'get_story', description: 'Fetches a story with its latest content.' },
 			{ name: 'archive_story', description: 'Archives a story, which can be restored from the UI.' },
 			{ name: 'delete_story', description: 'Deletes a story and its versions for good.' },
+			{ name: 'list_story_folders', description: 'Lists the story folders the user can see.' },
+			{ name: 'move_story', description: 'Moves a story to a folder, sharing it with whoever sees that folder.' },
 		],
 	},
 	{
@@ -105,6 +107,21 @@ const MCP_TOOL_GROUPS: McpToolGroup[] = [
 			{ name: 'list_recommendations', description: 'Lists the context recommendations nao derived from usage.' },
 			{ name: 'get_recommendation', description: 'Fetches a recommendation with what is needed to apply it.' },
 			{ name: 'set_recommendation_status', description: 'Marks a recommendation as applied or dismissed.' },
+		],
+	},
+	{
+		title: 'Story monitoring',
+		availability: 'Admins',
+		tools: [
+			{
+				name: 'get_stories_monitoring',
+				description: 'Lists every story of the project with its readers, refresh failures and cost.',
+			},
+			{ name: 'get_story_monitoring', description: 'Fetches the failed refreshes and daily cost of a story.' },
+			{
+				name: 'bulk_update_stories',
+				description: 'Archives or restores several stories, or changes their schedule and cost limit.',
+			},
 		],
 	},
 	{

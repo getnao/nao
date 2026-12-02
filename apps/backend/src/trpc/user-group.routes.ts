@@ -52,6 +52,7 @@ import type { ActivityType } from '../db/abstractSchema';
 import { env, isCloud } from '../env';
 import * as projectQueries from '../queries/project.queries';
 import * as llmConfigQueries from '../queries/project-llm-config.queries';
+import * as storyFolderQueries from '../queries/story-folder.queries';
 import * as storyViewerDataCacheQueries from '../queries/story-viewer-data-cache.queries';
 import * as userGroupQueries from '../queries/user-group.queries';
 import * as impersonationQueries from '../queries/user-group-impersonation.queries';
@@ -64,6 +65,7 @@ import {
 	previewProjectWideShareRevocation,
 	revokeUnauthorizedProjectWideShares,
 } from '../services/project-sharing.service';
+import { assertShareableUserGroupIds } from '../services/shareable-user-groups.service';
 import {
 	listEffectiveEntraUserGroupMappings,
 	listEffectiveOidcUserGroupMappings,
@@ -81,6 +83,7 @@ import {
 } from '../services/user-group-feature-access.service';
 import { validateWarehouseRowPredicate } from '../services/warehouse-sql.service';
 import { budgetLimitUsdSchema } from '../types/member-budget';
+import { logger, serializeError } from '../utils/logger';
 import { assertMemberBudgetLicensed } from '../utils/member-budget';
 import { parseEntraGroupNaoGroupMapping, parseOidcGroupNaoGroupMapping } from '../utils/sso-group-mapping';
 import { adminProtectedProcedure, projectProtectedProcedure } from './trpc';
@@ -94,6 +97,7 @@ const toolCallDensityPolicySchema = z.object({
 });
 const projectSharingSchema = z.enum(PROJECT_SHARING_PERMISSIONS);
 const semanticLayerModeSchema = z.enum(SEMANTIC_LAYER_MODES).nullable();
+const storyFolderIdsSchema = z.array(z.string().min(1)).max(1_000);
 const shareTargetsSchema = z
 	.object({
 		includeOwnGroup: z.boolean(),
@@ -495,10 +499,12 @@ export const userGroupRoutes = {
 				budgetLimitUsd: budgetLimitUsdSchema.optional(),
 				sharedBudgetLimitUsd: budgetLimitUsdSchema.optional(),
 				semanticLayerMode: semanticLayerModeSchema.default(null),
+				storyFolderIds: storyFolderIdsSchema.optional(),
 			}),
 		)
 		.mutation(async ({ ctx, input }) => {
 			await assertGroupBudgetEditable(ctx.project.id, input);
+			await assertTeamFoldersChangeAllowed(ctx.project.id, null, input.storyFolderIds);
 			const llmAccess = await validateLlmAccess(ctx.project.id, input.llmConfigIds, input.llmModelIdsByConfig);
 			const databaseAccess = normalizeDatabaseContextAccess(input.databaseAccess);
 			const docsAccess = normalizeFileTreeAccess(input.docsAccess);
@@ -568,6 +574,7 @@ export const userGroupRoutes = {
 					? createUserGroup(...values)
 					: createUserGroup(...values, rowPoliciesRegistry, columnPoliciesRegistry);
 			});
+			await saveNewGroupTeamFolders(ctx, group.id, input.storyFolderIds);
 			await saveGroupBudget(ctx.project.id, group.id, input);
 			return group;
 		}),
@@ -597,11 +604,13 @@ export const userGroupRoutes = {
 				budgetLimitUsd: budgetLimitUsdSchema.optional(),
 				sharedBudgetLimitUsd: budgetLimitUsdSchema.optional(),
 				semanticLayerMode: semanticLayerModeSchema.optional(),
+				storyFolderIds: storyFolderIdsSchema.optional(),
 			}),
 		)
 		.mutation(async ({ ctx, input }) => {
 			await handleQuery(() => assertUserGroupManageable(ctx.project.id, input.groupId));
 			await assertGroupBudgetEditable(ctx.project.id, input);
+			await assertTeamFoldersChangeAllowed(ctx.project.id, input.groupId, input.storyFolderIds);
 			const llmAccess =
 				input.llmConfigIds === undefined
 					? undefined
@@ -688,6 +697,7 @@ export const userGroupRoutes = {
 				await storyViewerDataCacheQueries.invalidateProjectViewerCaches(ctx.project.id);
 			}
 			await saveGroupBudget(ctx.project.id, input.groupId, input);
+			await saveGroupTeamFolders(ctx, input.groupId, input.storyFolderIds);
 			await revokeUnauthorizedProjectWideShares(ctx.project.id);
 			return group;
 		}),
@@ -715,8 +725,11 @@ export const userGroupRoutes = {
 
 	delete: adminProtectedProcedure.input(z.object({ groupId: z.string().min(1) })).mutation(async ({ ctx, input }) => {
 		await handleQuery(() => assertUserGroupManageable(ctx.project.id, input.groupId));
-		await handleQuery(() => userGroupQueries.deleteUserGroup(ctx.project.id, input.groupId));
 		await storyViewerDataCacheQueries.invalidateProjectViewerCaches(ctx.project.id);
+		await storyFolderQueries.withProjectFolderLock(ctx.project.id, async () => {
+			await assertNoFolderLeftWithoutGroup(input.groupId);
+			await handleQuery(() => userGroupQueries.deleteUserGroup(ctx.project.id, input.groupId));
+		});
 		await revokeUnauthorizedProjectWideShares(ctx.project.id);
 	}),
 
@@ -754,6 +767,77 @@ export const userGroupRoutes = {
 			await revokeUnauthorizedProjectWideShares(ctx.project.id);
 		}),
 };
+
+async function saveGroupTeamFolders(
+	ctx: { project: { id: string }; user: { id: string } },
+	groupId: string,
+	storyFolderIds: string[] | undefined,
+): Promise<void> {
+	if (storyFolderIds === undefined) {
+		return;
+	}
+	try {
+		await storyFolderQueries.setGroupTeamFolders(ctx.project.id, groupId, storyFolderIds, ctx.user.id);
+	} catch (error) {
+		if (error instanceof storyFolderQueries.TeamFolderError) {
+			throw new TRPCError({ code: 'BAD_REQUEST', message: error.message });
+		}
+		throw error;
+	}
+}
+
+/** A new group whose folders cannot be saved is removed again, so creating it again does not hit its own name. */
+async function saveNewGroupTeamFolders(
+	ctx: { project: { id: string }; user: { id: string } },
+	groupId: string,
+	storyFolderIds: string[] | undefined,
+): Promise<void> {
+	try {
+		await saveGroupTeamFolders(ctx, groupId, storyFolderIds);
+	} catch (error) {
+		try {
+			await userGroupQueries.deleteUserGroup(ctx.project.id, groupId);
+		} catch (deleteError) {
+			logger.error('Failed to remove a new user group whose team folders could not be saved.', {
+				source: 'system',
+				context: { projectId: ctx.project.id, groupId, error: serializeError(deleteError) },
+			});
+		}
+		throw error;
+	}
+}
+
+/** Like MCP restrictions, taking folders away from a group stays possible without the license. */
+async function assertTeamFoldersChangeAllowed(
+	projectId: string,
+	groupId: string | null,
+	storyFolderIds: string[] | undefined,
+): Promise<void> {
+	if (!storyFolderIds?.length) {
+		return;
+	}
+	const currentFolderIds = groupId ? await storyFolderQueries.listGroupFolderIds(groupId) : [];
+	if (storyFolderIds.every((folderId) => currentFolderIds.includes(folderId))) {
+		return;
+	}
+	if (!(await hasFeature(LICENSE_FEATURES.rowLevelSecurity, { projectId }))) {
+		throw new TRPCError({ code: 'FORBIDDEN', message: 'Team folders require an Enterprise license.' });
+	}
+	if (groupId) {
+		await assertShareableUserGroupIds(projectId, [groupId]);
+	}
+}
+
+/** A team folder without groups would open to the entire project, so its last group cannot just disappear. */
+async function assertNoFolderLeftWithoutGroup(groupId: string): Promise<void> {
+	const folderNames = await storyFolderQueries.listFolderNamesOnlyOwnedByGroup(groupId);
+	if (folderNames.length > 0) {
+		throw new TRPCError({
+			code: 'BAD_REQUEST',
+			message: `This group is the only one with access to ${folderNames.map((name) => `"${name}"`).join(', ')}. Remove these folders from the group in its Folders tab, or give them to another group, before deleting it. Archived folders must be restored first.`,
+		});
+	}
+}
 
 interface GroupBudgetsInput {
 	budgetLimitUsd?: number | null;
