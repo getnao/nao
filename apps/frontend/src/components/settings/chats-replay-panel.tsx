@@ -261,10 +261,11 @@ function useOpenStoryOnLoad({
 	contentReady: boolean;
 	open: (content: ReactNode, storySlug?: string) => void;
 }) {
-	const openedSlug = useRef<string | undefined>(undefined);
+	const openedStory = useRef<string | undefined>(undefined);
 	useEffect(() => {
-		if (contentReady && storySlug && openedSlug.current !== storySlug) {
-			openedSlug.current = storySlug;
+		const story = `${chatId}/${storySlug}`;
+		if (contentReady && storySlug && openedStory.current !== story) {
+			openedStory.current = story;
 			open(<StoryViewer chatId={chatId} storySlug={storySlug} />, storySlug);
 		}
 	}, [chatId, storySlug, contentReady, open]);
