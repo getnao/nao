@@ -29,7 +29,6 @@ import {
 	ModelMessage,
 	type OutputInterface,
 	type PrepareStepResult,
-	pruneMessages,
 	stepCountIs,
 	type StepResult,
 	type StopCondition,
@@ -682,7 +681,7 @@ export class AgentManager {
 			),
 			this._steers,
 		);
-		const stepMessages = this._addCache(this._pruneFollowUpCalls(conversationMessages));
+		const stepMessages = this._addCache(conversationMessages);
 		return {
 			...this._profile.stepTools?.(steps),
 			messages: stepMessages,
@@ -1424,15 +1423,6 @@ export class AgentManager {
 	 */
 	private _addCache(messages: ModelMessage[]): ModelMessage[] {
 		return addPromptCache(messages, this._modelSelection);
-	}
-
-	/** Keeps only the latest `suggest_follow_ups` call, which asks the model for its answer. */
-	private _pruneFollowUpCalls(messages: ModelMessage[]): ModelMessage[] {
-		return pruneMessages({
-			messages,
-			toolCalls: [{ tools: ['suggest_follow_ups'], type: 'before-last-message' }],
-			emptyMessages: 'remove',
-		});
 	}
 
 	getModelId(): string {
