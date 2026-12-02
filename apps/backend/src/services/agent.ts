@@ -109,6 +109,7 @@ import { scheduleSaveLlmInferenceRecord } from '../utils/schedule-task';
 import { AnchoredSteer, insertSteerMessages, splitSteeredMessages } from '../utils/steering';
 import { STORY_LIBRARY_MOUNT } from '../utils/story-library';
 import { sanitizeTitle, TITLE_MAX_OUTPUT_TOKENS, titleFromPrompt, titleGenerationUserMessage } from '../utils/title';
+import { collectToolErrors } from '../utils/tool-errors-stream';
 import { isStoragePath } from '../utils/tools';
 import { formatErrorMessageForUI, truncateMiddle } from '../utils/utils';
 import { replaceForeignWebToolParts } from '../utils/web-tool-parts';
@@ -434,6 +435,7 @@ export class AgentService {
 			contextFolder: options.contextFolder,
 		});
 		toolContext.linkedStory = await resolveLinkedStory(chat);
+		toolContext.readsPastChats = !profile.excludesMemories;
 		const webTools = await this._resolveWebTools(chat.projectId, resolvedLlmSelectedModel, agentSettings);
 		const agentTools = await profile.tools({ chat, agentSettings, toolContext, webTools, customBoundaries });
 		const userGroupAccess = resolveAgentUserGroupAccess(toolContext.userGroupFeatures, agentTools);
@@ -739,6 +741,7 @@ export class AgentManager {
 		let result: StreamTextResult<AgentTools, OutputInterface> | undefined;
 		const assistantMessageId = crypto.randomUUID();
 		this._usageContext.messageId = assistantMessageId;
+		const toolErrors = new Set<unknown>();
 		const handleError = (err: unknown): string => {
 			error = err;
 			logger.error(`Agent stream error: ${String(err)}`, {
@@ -747,6 +750,9 @@ export class AgentManager {
 				context: { chatId: this.chat.id, modelId: this._modelSelection.modelId },
 			});
 			return formatErrorMessageForUI(err);
+		};
+		const handleStreamPartError = (err: unknown): string => {
+			return toolErrors.has(err) ? formatErrorMessageForUI(err) : handleError(err);
 		};
 
 		return createUIMessageStream<UIMessage>({
@@ -783,7 +789,7 @@ export class AgentManager {
 				result = await this._agent.stream({
 					messages,
 					abortSignal: this._abortController.signal,
-					experimental_transform: normalizeCitationMarkersStream(),
+					experimental_transform: [normalizeCitationMarkersStream(), collectToolErrors(toolErrors)],
 				});
 				this._streamResult = result;
 
@@ -799,7 +805,7 @@ export class AgentManager {
 				writer.merge(
 					result.toUIMessageStream({
 						sendStart: false,
-						onError: handleError,
+						onError: handleStreamPartError,
 					}),
 				);
 			},

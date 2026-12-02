@@ -1,4 +1,5 @@
 import { parseChartAttributes, resolveGridWidths, TAG_ATTRS } from '@nao/shared/story-segments';
+import { story as storyTool } from '@nao/shared/tools';
 import type { UIMessage, UIToolPart } from '@nao/backend/chat';
 
 export type PendingStoryBlock =
@@ -31,9 +32,18 @@ export function getStoryToolPartSlug(part: UIToolPart<'story'>, viewedStory?: Vi
 		return part.output.id;
 	}
 	if (part.input?.action === 'create') {
-		return part.input.id;
+		return part.input.id ?? (hasCompleteTitle(part) ? storyTool.toStorySlug(part.input.title!) : undefined);
 	}
 	return viewedStory && part.input?.id === viewedStory.id ? viewedStory.slug : undefined;
+}
+
+/** A streaming title is only final once the call has moved on to the story content. */
+function hasCompleteTitle(part: UIToolPart<'story'>): boolean {
+	const input = part.input;
+	if (!input?.title) {
+		return false;
+	}
+	return part.state !== 'input-streaming' || input.code !== undefined || input.files !== undefined;
 }
 
 const isStoryIdMatch = (expectedId: string, candidateId: string) => {
@@ -48,6 +58,18 @@ const isStoryIdPrefixMatch = (expectedId: string, candidateId: string) => {
  * Scans messages for story tool calls to find distinct stories.
  * Uses completed tool outputs only.
  */
+/** Answers written before the agent only handled story ids may name a story by its slug. */
+export function findStoryIdBySlug(messages: UIMessage[], slug: string): string | undefined {
+	for (const message of messages) {
+		for (const part of message.parts) {
+			if (part.type === 'tool-story' && part.output?.id === slug && part.output.story_id) {
+				return part.output.story_id;
+			}
+		}
+	}
+	return undefined;
+}
+
 export function findStories(messages: UIMessage[]): StorySummary[] {
 	const cachedStories = storiesByMessages.get(messages);
 	if (cachedStories) {

@@ -444,6 +444,8 @@ describe('project.getWarehouseConfigSummaries', () => {
 				name: 'analytics',
 				provider: 'snowflake',
 				database: 'ANALYTICS',
+				authenticationMethod: 'programmatic_access_token',
+				sshTunnel: undefined,
 				configHash: expect.stringMatching(/^[a-f0-9]{64}$/),
 				fields: [
 					{
@@ -457,6 +459,7 @@ describe('project.getWarehouseConfigSummaries', () => {
 					{ name: 'schema_name', label: 'Default Schema', configured: false, source: null, value: null },
 					{ name: 'warehouse', label: 'Warehouse', configured: false, source: null, value: null },
 					{ name: 'account_id', label: 'Account Identifier', configured: false, source: null, value: null },
+					{ name: 'role', label: 'Role', configured: false, source: null, value: null },
 					{ name: 'password', label: 'Password', configured: true, source: 'env', value: null },
 					{ name: 'private_key', label: 'Private Key', configured: false, source: null, value: null },
 					{

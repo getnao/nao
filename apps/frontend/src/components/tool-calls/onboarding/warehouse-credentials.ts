@@ -37,6 +37,7 @@ export interface WarehouseCredentialsFormValues {
 	awsAccessKeyId: string;
 	awsSecretAccessKey: string;
 	awsSessionToken: string;
+	role: string;
 	useSshTunnel: boolean;
 	sshHost: string;
 	sshPort: string;
@@ -96,6 +97,7 @@ export function getWarehouseCredentialsDefaults(provider: SqlProvider): Warehous
 		awsAccessKeyId: '',
 		awsSecretAccessKey: '',
 		awsSessionToken: '',
+		role: '',
 		useSshTunnel: false,
 		sshHost: '',
 		sshPort: '22',
@@ -216,6 +218,7 @@ export function buildWarehouseCredentials(
 				accountId: values.accountId,
 				username: values.user,
 				...buildSnowflakeAuthentication(values),
+				role: values.role || undefined,
 			};
 		case 'starrocks':
 			return {

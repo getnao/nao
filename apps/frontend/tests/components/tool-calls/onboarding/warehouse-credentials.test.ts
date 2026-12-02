@@ -43,6 +43,7 @@ const values: WarehouseCredentialsFormValues = {
 	awsAccessKeyId: 'access-key',
 	awsSecretAccessKey: 'secret-key',
 	awsSessionToken: 'session-token',
+	role: 'ANALYTICS_READER',
 	useSshTunnel: false,
 	sshHost: 'bastion.example.com',
 	sshPort: '22',
@@ -174,6 +175,7 @@ const providerCases: Array<{
 			warehouse: 'compute',
 			accountId: 'account',
 			username: 'nao',
+			role: 'ANALYTICS_READER',
 		},
 	},
 	{

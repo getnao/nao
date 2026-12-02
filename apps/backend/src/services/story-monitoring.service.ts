@@ -252,6 +252,7 @@ function buildStoryRow(
 	const status = story.archivedAt ? 'archived' : story.isLive ? 'live' : 'not_live';
 	return {
 		id: story.id,
+		slug: story.slug,
 		chatId: story.chatId,
 		title: story.title,
 		owner: story.ownerName ?? 'Unknown',

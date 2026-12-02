@@ -558,6 +558,60 @@ describe('WarehouseConnectionCredentials', () => {
 		expect(screen.queryByLabelText('SSL Mode')).toBeNull();
 	});
 
+	it('sends the current Snowflake authentication method when adding its passphrase', async () => {
+		const summary: WarehouseConfigSummary = {
+			name: 'analytics',
+			provider: 'snowflake',
+			database: 'ANALYTICS',
+			configHash: 'a'.repeat(64),
+			authenticationMethod: 'private_key',
+			fields: [
+				{ name: 'private_key', label: 'Private Key', configured: true, source: 'env', value: null },
+				{ name: 'passphrase', label: 'Private Key Passphrase', configured: false, source: null, value: null },
+			],
+		};
+
+		render(
+			<QueryClientProvider client={createTestQueryClient()}>
+				<WarehouseConnectionCredentials summary={summary} onDirtyChange={vi.fn()} />
+			</QueryClientProvider>,
+		);
+
+		fireEvent.change(await screen.findByLabelText('Private Key Passphrase'), {
+			target: { value: 'new-passphrase' },
+		});
+		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+		await waitFor(() =>
+			expect(mocks.updateCredentials.mock.calls[0]?.[0]).toEqual({
+				connectionName: 'analytics',
+				configHash: 'a'.repeat(64),
+				values: { passphrase: 'new-passphrase' },
+				authenticationMethod: 'private_key',
+			}),
+		);
+
+		let input = screen.getByLabelText('Private Key Passphrase') as HTMLInputElement;
+		await waitFor(() => expect(input.value).toBe('••••••••'));
+
+		fireEvent.focus(input);
+		fireEvent.keyDown(input, { key: 'Backspace' });
+		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+		await waitFor(() =>
+			expect(mocks.updateCredentials.mock.calls[1]?.[0]).toEqual({
+				connectionName: 'analytics',
+				configHash: 'a'.repeat(64),
+				values: {},
+				authenticationMethod: 'private_key',
+				removeFields: ['passphrase'],
+			}),
+		);
+
+		input = screen.getByLabelText('Private Key Passphrase') as HTMLInputElement;
+		await waitFor(() => expect(input.value).toBe(''));
+	});
+
 	it('preserves newlines in Snowflake private key replacements', async () => {
 		const summary: WarehouseConfigSummary = {
 			name: 'analytics',
@@ -588,6 +642,7 @@ describe('WarehouseConnectionCredentials', () => {
 				connectionName: 'analytics',
 				configHash: 'a'.repeat(64),
 				values: { private_key: privateKey },
+				authenticationMethod: 'private_key',
 			}),
 		);
 	});

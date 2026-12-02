@@ -43,6 +43,7 @@ import {
 	managedCreditLifecycleHandler,
 } from './handlers/managed-credit-lifecycle.handler';
 import { MCP_QUERY_DATA_CLEANUP_JOB_NAME, mcpQueryDataCleanupHandler } from './handlers/mcp-query-data-cleanup.handler';
+import { SIGNUP_REVIEW_SYNC_JOB_NAME, signupReviewSyncHandler } from './handlers/signup-review.handler';
 import { STORY_BLOB_CLEANUP_JOB_NAME, storyBlobCleanupHandler } from './handlers/story-blob-cleanup.handler';
 import { STORY_COST_CHECK_JOB_NAME, storyCostCheckHandler } from './handlers/story-cost-check.handler';
 import {
@@ -606,6 +607,12 @@ export const startServer = async (opts: { port: number; host: string }) => {
 			uniqueKey: MANAGED_CREDIT_LIFECYCLE_JOB_NAME,
 		});
 	}
+	registerJob(SIGNUP_REVIEW_SYNC_JOB_NAME, signupReviewSyncHandler);
+	await ensureRecurring({
+		name: SIGNUP_REVIEW_SYNC_JOB_NAME,
+		cron: '* * * * *',
+		uniqueKey: SIGNUP_REVIEW_SYNC_JOB_NAME,
+	});
 	if (isCloudBillingEnabled()) {
 		// Process accepted webhooks in the background so Stripe receives an immediate response.
 		registerJob(STRIPE_WEBHOOK_PROCESS_JOB_NAME, stripeWebhookProcessHandler);

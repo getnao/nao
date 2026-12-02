@@ -96,7 +96,15 @@ function WarehouseConnectionCredentialsForm({
 			setSshTunnelReplacements({});
 			setShowSshTunnelErrors(false);
 			setDraftConfigHash(null);
-			setSavedFields((current) => new Set([...current, ...Object.keys(variables.values)]));
+			setSavedFields((current) => {
+				const next = new Set([...current, ...Object.keys(variables.values)]);
+
+				for (const fieldName of variables.removeFields ?? []) {
+					next.delete(fieldName);
+				}
+
+				return next;
+			});
 			setSaved(true);
 			await Promise.all([
 				queryClient.invalidateQueries({
@@ -198,6 +206,11 @@ function WarehouseConnectionCredentialsForm({
 			)
 			.map((field) => field.name),
 	);
+	const shouldSubmitAuthenticationMethod =
+		authenticationMethod !== null &&
+		(authenticationMethodChanged ||
+			Object.keys(changedValues).some(isSnowflakeAuthenticationField) ||
+			[...removedFieldNames].some(isSnowflakeAuthenticationField));
 
 	const hasInvalidFields =
 		invalidClearedFieldNames.size > 0 ||
@@ -462,7 +475,7 @@ function WarehouseConnectionCredentialsForm({
 							connectionName: summary.name,
 							configHash: draftConfigHash ?? summary.configHash,
 							values: changedValues,
-							...(authenticationMethodChanged && authenticationMethod ? { authenticationMethod } : {}),
+							...(shouldSubmitAuthenticationMethod ? { authenticationMethod } : {}),
 							...(removedFieldNames.size > 0 ? { removeFields: [...removedFieldNames] } : {}),
 							...(sshTunnelOperation ? { sshTunnel: sshTunnelOperation } : {}),
 						});

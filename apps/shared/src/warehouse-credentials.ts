@@ -33,6 +33,7 @@ export type WarehouseCredentialFormKey =
 	| 'privateKey'
 	| 'privateKeyPassphrase'
 	| 'protocol'
+	| 'role'
 	| 's3StagingDirectory'
 	| 'schemaName'
 	| 'secure'
@@ -313,6 +314,7 @@ export const WAREHOUSE_PROVIDER_CATALOG = {
 			optionalTextField('schema_name', 'schemaName', 'Default Schema'),
 			customOptionalTextField('warehouse', 'warehouse', 'Warehouse'),
 			customRequiredTextField('account_id', 'accountId', 'Account Identifier'),
+			optionalTextField('role', 'role', 'Role'),
 			{
 				...requiredSecretField('password', 'password', 'Password'),
 				required: 'conditional',

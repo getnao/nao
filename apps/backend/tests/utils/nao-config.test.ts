@@ -104,6 +104,7 @@ describe('extractWarehouseConfigSummary', () => {
 						source: 'literal',
 						value: 'xy12345',
 					},
+					{ name: 'role', label: 'Role', configured: false, source: null, value: null },
 					{ name: 'password', label: 'Password', configured: false, source: null, value: null },
 					{ name: 'private_key', label: 'Private Key', configured: false, source: null, value: null },
 					{

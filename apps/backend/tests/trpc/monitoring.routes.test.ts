@@ -1,0 +1,82 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => ({
+	getStoryById: vi.fn(),
+	getStoryProjectId: vi.fn(),
+	updateStoryLiveSettings: vi.fn(),
+	roles: {} as Record<string, 'admin' | 'user' | null>,
+}));
+
+vi.mock('../../src/auth', () => ({ getAuth: vi.fn() }));
+vi.mock('../../src/db/db', () => ({ db: {} }));
+vi.mock('../../src/queries/project.queries', () => ({
+	getProjectByUserId: vi.fn(async () => ({ id: 'project-id', name: 'Project', orgId: 'org-id' })),
+	getUserRoleInProject: vi.fn(async (_projectId: string, userId: string) => mocks.roles[userId] ?? null),
+}));
+vi.mock('../../src/queries/story.queries', () => ({
+	getStoryById: mocks.getStoryById,
+	getStoryProjectId: mocks.getStoryProjectId,
+}));
+vi.mock('../../src/queries/shared-story.queries', () => ({ getStoryShareRole: vi.fn() }));
+vi.mock('../../src/services/story-refresh.service', () => ({ updateStoryLiveSettings: mocks.updateStoryLiveSettings }));
+vi.mock('../../src/services/story-monitoring.service', () => ({}));
+vi.mock('../../src/services/monitoring-automations.service', () => ({}));
+vi.mock('../../src/trpc/automation.routes', async () => ({
+	automationAdminProcedure: (await import('../../src/trpc/trpc')).adminProtectedProcedure,
+}));
+vi.mock('../../src/services/cloud-billing-access.service', () => ({
+	resolveSeatedProjectRole: async (_project: unknown, _userId: string, role: unknown) => role,
+	assertOrganizationCloudBillingAccess: vi.fn(),
+	assertProjectCloudBillingAccess: vi.fn(),
+}));
+
+import { monitoringRoutes } from '../../src/trpc/monitoring.routes';
+import { router } from '../../src/trpc/trpc';
+import { createTestCaller } from '../helpers/trpc-caller';
+
+const testRouter = router({ monitoring: monitoringRoutes });
+const createCaller = (userId: string) => createTestCaller(testRouter, { userId });
+
+const stopSchedule = { isLive: false, isLiveTextDynamic: false, cacheSchedule: null, cacheScheduleDescription: null };
+
+describe('monitoring story live settings', () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		mocks.roles = { 'admin-id': 'admin', 'owner-id': 'user' };
+		mocks.getStoryProjectId.mockResolvedValue('project-id');
+		mocks.getStoryById.mockResolvedValue({
+			id: 'story-id',
+			isLive: true,
+			isLiveTextDynamic: true,
+			cacheSchedule: '0 * * * *',
+			cacheScheduleDescription: null,
+			code: 'private story code',
+		});
+	});
+
+	it('lets an admin read and stop the schedule of a story they do not own', async () => {
+		const caller = createCaller('admin-id').monitoring;
+
+		await expect(caller.getStoryLiveSettings({ storyId: 'story-id' })).resolves.toEqual({
+			isLive: true,
+			isLiveTextDynamic: true,
+			cacheSchedule: '0 * * * *',
+			cacheScheduleDescription: null,
+		});
+		await caller.updateStoryLiveSettings({ storyId: 'story-id', ...stopSchedule });
+
+		expect(mocks.updateStoryLiveSettings).toHaveBeenCalledWith('story-id', stopSchedule);
+	});
+
+	it.each([
+		{ caseName: 'a member who is not admin', userId: 'owner-id', storyProjectId: 'project-id', code: 'FORBIDDEN' },
+		{ caseName: 'a story of another project', userId: 'admin-id', storyProjectId: 'other-id', code: 'NOT_FOUND' },
+	])('refuses $caseName', async ({ userId, storyProjectId, code }) => {
+		mocks.getStoryProjectId.mockResolvedValue(storyProjectId);
+
+		await expect(
+			createCaller(userId).monitoring.updateStoryLiveSettings({ storyId: 'story-id', ...stopSchedule }),
+		).rejects.toMatchObject({ code });
+		expect(mocks.updateStoryLiveSettings).not.toHaveBeenCalled();
+	});
+});
