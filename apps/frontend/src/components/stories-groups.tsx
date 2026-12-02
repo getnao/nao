@@ -437,6 +437,12 @@ function StoryActionsMenu({
 						{item.isCertified ? 'Remove certification' : 'Certify'}
 					</DropdownMenuItem>
 				)}
+				{pin.canToggle && (
+					<DropdownMenuItem onSelect={pin.toggle} disabled={pin.isPending}>
+						<Pin />
+						{pin.label}
+					</DropdownMenuItem>
+				)}
 				<DropdownMenuItem onSelect={() => favorite.toggle(item.storyId)} disabled={favorite.isPending}>
 					<Star />
 					{item.isFavorited ? 'Remove from favorites' : 'Add to favorites'}
@@ -445,12 +451,6 @@ function StoryActionsMenu({
 					<DropdownMenuItem onSelect={() => onMoveToFolder(item)}>
 						<FolderInput />
 						Move to folder
-					</DropdownMenuItem>
-				)}
-				{pin.canToggle && (
-					<DropdownMenuItem onSelect={pin.toggle} disabled={pin.isPending}>
-						<Pin />
-						{pin.label}
 					</DropdownMenuItem>
 				)}
 				{canDuplicate && <StoryDuplicateMenuItem storyId={item.storyId} />}
