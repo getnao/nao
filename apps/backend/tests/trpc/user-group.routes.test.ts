@@ -61,7 +61,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('../../src/auth', () => ({ getAuth: vi.fn() }));
 vi.mock('../../src/utils/logger', () => import('../helpers/logger-mock'));
-vi.mock('../../src/env', () => ({ env: mocks.env }));
+vi.mock('../../src/env', () => ({ env: mocks.env, isCloudBillingEnabled: () => false }));
 vi.mock('../../src/agents/user-rules', () => ({
 	getDatabaseContextCatalog: mocks.getDatabaseContextCatalog,
 }));
@@ -596,6 +596,32 @@ describe('user group routes', () => {
 			'project-id',
 			'group-id',
 			expect.objectContaining({ skillsAccess: { mode: 'all' } }),
+		);
+	});
+
+	it('passes semantic layer overrides through group updates and accepts project default', async () => {
+		const update = (semanticLayerMode: 'exclusive' | null) =>
+			caller.update({
+				groupId: 'group-id',
+				featureGrants: [],
+				toolCallDensityPolicy: DETAILED_DENSITY_POLICY,
+				semanticLayerMode,
+			});
+
+		await update('exclusive');
+		await update(null);
+
+		expect(mocks.updateUserGroup).toHaveBeenNthCalledWith(
+			1,
+			'project-id',
+			'group-id',
+			expect.objectContaining({ semanticLayerMode: 'exclusive' }),
+		);
+		expect(mocks.updateUserGroup).toHaveBeenNthCalledWith(
+			2,
+			'project-id',
+			'group-id',
+			expect.objectContaining({ semanticLayerMode: null }),
 		);
 	});
 

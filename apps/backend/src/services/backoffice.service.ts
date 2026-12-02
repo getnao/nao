@@ -164,7 +164,7 @@ export async function updateUser(
 			throw new HandlerError('CONFLICT', 'Email is already in use');
 		}
 	}
-	const changes = { ...values, ...resolveDeactivationChange(user.deactivatedAt, deactivated) };
+	const changes = { ...values, ...resolveUserDeactivationChange(user, deactivated) };
 	const updated = Object.keys(changes).length ? await userQueries.updateUserForBackoffice(userId, changes) : user;
 	if (values.email !== undefined && values.email !== user.email) {
 		await reconcileGroupsMembershipsForUser(userId);
@@ -297,6 +297,17 @@ function toUserSummary(user: NonNullable<Awaited<ReturnType<typeof userQueries.g
 		createdAt: user.createdAt,
 		updatedAt: user.updatedAt,
 	};
+}
+
+/** Dates a held signup's deactivation after its creation, so approving the signup no longer reactivates it. */
+function resolveUserDeactivationChange(
+	user: { createdAt: Date; deactivatedAt: Date | null },
+	deactivated: boolean | undefined,
+): { deactivatedAt?: Date | null } {
+	if (deactivated && user.deactivatedAt?.getTime() === user.createdAt.getTime()) {
+		return { deactivatedAt: new Date() };
+	}
+	return resolveDeactivationChange(user.deactivatedAt, deactivated);
 }
 
 /** Keeps the original deactivation date when an already deactivated user, organization or project is deactivated again. */

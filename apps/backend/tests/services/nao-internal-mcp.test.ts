@@ -50,6 +50,15 @@ describe('nao internal MCP server', () => {
 		).rejects.toThrow('has no tool for this user');
 	});
 
+	it.each([
+		{ readsPastChats: true, tools: ['search_past_chats', 'read_past_chat'] },
+		{ readsPastChats: false, tools: [] },
+	])('gives the past chat tools to runs that may read them ($readsPastChats)', async ({ readsPastChats, tools }) => {
+		const context = { ...AUTHOR, canManagePersonalSkills: false, readsPastChats };
+
+		expect((await listNaoInternalMcpTools(context)).map((tool) => tool.name)).toEqual(tools);
+	});
+
 	it('serves one OpenAPI spec per tool from memory, to call through mcp_call', async () => {
 		const entries = await listNaoInternalMcpFolder(AUTHOR, `${SPECS_FOLDER}/`);
 		expect(entries.map((entry) => entry.path)).toEqual([

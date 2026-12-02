@@ -18,9 +18,26 @@ const mocks = vi.hoisted(() => ({
 	countStoryViewsByDay: vi.fn(),
 	getLastStoryViews: vi.fn(),
 	listProjectsWithStoryInferences: vi.fn(),
+	updateStoryDailyCostLimit: vi.fn(),
+	archiveByStoryId: vi.fn(),
+	unarchiveByStoryId: vi.fn(),
+	rehomeUnarchivedStory: vi.fn(),
+	updateStoryLiveSettings: vi.fn(),
+	unscheduleStoryRefreshJob: vi.fn(),
+	syncStoryScheduledJobs: vi.fn(),
 }));
 
-vi.mock('../../src/queries/story.queries', () => ({ getStoryById: mocks.getStoryById }));
+vi.mock('../../src/queries/story.queries', () => ({
+	getStoryById: mocks.getStoryById,
+	archiveByStoryId: mocks.archiveByStoryId,
+	unarchiveByStoryId: mocks.unarchiveByStoryId,
+}));
+vi.mock('../../src/queries/story-folder.queries', () => ({ rehomeUnarchivedStory: mocks.rehomeUnarchivedStory }));
+vi.mock('../../src/services/story-refresh.service', () => ({
+	updateStoryLiveSettings: mocks.updateStoryLiveSettings,
+	unscheduleStoryRefreshJob: mocks.unscheduleStoryRefreshJob,
+	syncStoryScheduledJobs: mocks.syncStoryScheduledJobs,
+}));
 vi.mock('../../src/queries/story-delivery.queries', () => ({ getByStoryId: mocks.getByStoryId }));
 vi.mock('../../src/queries/user-preference.queries', () => ({ getUserPreferences: mocks.getUserPreferences }));
 vi.mock('../../src/queries/notification.queries', () => ({
@@ -45,10 +62,12 @@ vi.mock('../../src/queries/story-monitoring.queries', () => ({
 	countStoryViewsByDay: mocks.countStoryViewsByDay,
 	getLastStoryViews: mocks.getLastStoryViews,
 	listProjectsWithStoryInferences: mocks.listProjectsWithStoryInferences,
+	updateStoryDailyCostLimit: mocks.updateStoryDailyCostLimit,
 }));
 
 import {
 	alertStoriesOverCostLimit,
+	applyStoryAdminAction,
 	getStoriesMonitoring,
 	getStoryMonitoring,
 	getUnseenTabs,
@@ -239,6 +258,89 @@ describe('getStoriesMonitoring', () => {
 				costPerDay: expect.closeTo(0.2),
 			}),
 			expect.objectContaining({ id: 'unread', status: 'archived', views: 0, lastReadAt: null, schedule: '—' }),
+		]);
+	});
+});
+
+describe('applyStoryAdminAction', () => {
+	const goLive = {
+		isLive: true,
+		isLiveTextDynamic: false,
+		cacheSchedule: '0 9 * * 1',
+		cacheScheduleDescription: null,
+	};
+
+	beforeEach(() => {
+		mocks.listProjectStories.mockResolvedValue([
+			projectStory('live'),
+			projectStory('archived', { archivedAt: NOW, ownerId: 'other-owner-id' }),
+		]);
+	});
+
+	it('archives the stories still in use, and stops the refreshes of every story', async () => {
+		const result = await applyStoryAdminAction('project-id', ['live', 'archived'], { type: 'archive' });
+
+		expect(result).toEqual({ updated: ['live', 'archived'], failed: [] });
+		expect(mocks.archiveByStoryId.mock.calls).toEqual([['live']]);
+		expect(mocks.unscheduleStoryRefreshJob.mock.calls).toEqual([['live'], ['archived']]);
+	});
+
+	it('keeps a story archived when its restore fails halfway, so a retry starts again', async () => {
+		mocks.syncStoryScheduledJobs.mockRejectedValueOnce(new Error('The job could not be saved.'));
+
+		const result = await applyStoryAdminAction('project-id', ['archived'], { type: 'restore' });
+
+		expect(result.failed).toEqual([
+			{ storyId: 'archived', title: 'Story archived', error: 'The job could not be saved.' },
+		]);
+		expect(mocks.unarchiveByStoryId).not.toHaveBeenCalled();
+	});
+
+	it('restores an archived story to its owner and reschedules it, leaving the others in their folder', async () => {
+		await applyStoryAdminAction('project-id', ['live', 'archived'], { type: 'restore' });
+
+		expect(mocks.unarchiveByStoryId.mock.calls).toEqual([['archived']]);
+		expect(mocks.rehomeUnarchivedStory.mock.calls).toEqual([['other-owner-id', 'project-id', 'archived']]);
+		expect(mocks.syncStoryScheduledJobs.mock.calls).toEqual([['archived']]);
+	});
+
+	it('reports each story that refuses the change and still updates the others', async () => {
+		mocks.updateStoryLiveSettings.mockImplementation(async (storyId: string) => {
+			if (storyId === 'frozen') {
+				throw new Error('This story has no saved queries to rerun.');
+			}
+		});
+		mocks.listProjectStories.mockResolvedValue([
+			projectStory('live'),
+			projectStory('frozen'),
+			projectStory('archived', { archivedAt: NOW }),
+		]);
+
+		const result = await applyStoryAdminAction('project-id', ['live', 'frozen', 'archived', 'other-project'], {
+			type: 'set_schedule',
+			settings: goLive,
+		});
+
+		expect(result).toEqual({
+			updated: ['live'],
+			failed: [
+				{ storyId: 'frozen', title: 'Story frozen', error: 'This story has no saved queries to rerun.' },
+				{
+					storyId: 'archived',
+					title: 'Story archived',
+					error: 'An archived story cannot go live. Restore it first.',
+				},
+				{ storyId: 'other-project', title: null, error: 'Story not found.' },
+			],
+		});
+	});
+
+	it('sets the same daily cost limit on every story', async () => {
+		await applyStoryAdminAction('project-id', ['live', 'archived'], { type: 'set_cost_limit', limitUsd: 5 });
+
+		expect(mocks.updateStoryDailyCostLimit.mock.calls).toEqual([
+			['live', 5],
+			['archived', 5],
 		]);
 	});
 });

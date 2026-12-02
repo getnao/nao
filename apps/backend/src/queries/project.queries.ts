@@ -43,6 +43,7 @@ import { env, isCloud } from '../env';
 import { getActiveProjectPaths, isSelfHostedMultiProjectEnabled } from '../services/multi-project.service';
 import type { ListProjectChatsResponse, ProjectChatsFacetKey, UserWithRole } from '../types/project';
 import { HandlerError } from '../utils/error';
+import { toContainsLikePattern } from '../utils/like-pattern';
 import { isOpenProject } from '../utils/open-projects';
 import { getDefaultProjectPath } from '../utils/project-paths';
 import { createCostLookup, TOTAL_COST_EXPR } from './usage.queries';
@@ -1054,11 +1055,6 @@ export const listProjectChats = async (
 		facets,
 	};
 };
-
-function toContainsLikePattern(term: string): string {
-	const escaped = term.toLowerCase().replace(/[%_\\]/g, '\\$&');
-	return `%${escaped}%`;
-}
 
 function buildTieredSort(
 	dir: typeof asc | typeof desc,

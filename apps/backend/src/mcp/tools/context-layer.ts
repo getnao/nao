@@ -1,4 +1,4 @@
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { McpServer } from '@modelcontextprotocol/server';
 import { extractQueryIds } from '@nao/shared/story-segments';
 import { executeSemanticQuery, executeSql, grep, list, LOCAL_DATABASE_ID, readFile } from '@nao/shared/tools';
 import type { SemanticLayerMode } from '@nao/shared/types';
@@ -656,6 +656,7 @@ async function createChatLinkedStory(args: {
 
 	await pinStoryMessageToChat({
 		chatId: args.chatId,
+		storyId: created.id,
 		slug: args.slug,
 		title: args.title,
 		code: args.code,

@@ -26,6 +26,7 @@ import {
 	type ProjectColumnSecurity,
 	type ProjectRowSecurity,
 	rowSecurityTableKey,
+	SEMANTIC_LAYER_MODES,
 	type SkillsAccess,
 	stripRowSecurityWhereClause,
 	type UserGroupColumnPolicies,
@@ -108,6 +109,7 @@ const uiManagedGroupsAdminProcedure = groupsLockedAdminProcedure.use(async ({ ct
 	await assertGroupsUiManaged(ctx.project.id);
 	return next();
 });
+const semanticLayerModeSchema = z.enum(SEMANTIC_LAYER_MODES).nullable();
 const storyFolderIdsSchema = z.array(z.string().min(1)).max(1_000);
 const llmConfigIdsSchema = z.array(z.string().min(1)).max(200);
 const llmModelIdsByConfigSchema = z.record(z.string().min(1), z.array(z.string().trim().min(1).max(500)).max(1_000));
@@ -330,6 +332,7 @@ export const userGroupRoutes = {
 				llmModelIdsByConfig: llmModelIdsByConfigSchema.default({}),
 				budgetLimitUsd: budgetLimitUsdSchema.optional(),
 				sharedBudgetLimitUsd: budgetLimitUsdSchema.optional(),
+				semanticLayerMode: semanticLayerModeSchema.default(null),
 				storyFolderIds: storyFolderIdsSchema.optional(),
 			}),
 		)
@@ -393,6 +396,14 @@ export const userGroupRoutes = {
 					llmAccess.llmConfigIds,
 					llmAccess.llmModelIdsByConfig,
 				] as const;
+				if (input.semanticLayerMode !== null) {
+					return createUserGroup(
+						...values,
+						rowPoliciesRegistry,
+						columnPoliciesRegistry,
+						input.semanticLayerMode,
+					);
+				}
 				return rowPoliciesRegistry === undefined && columnPoliciesRegistry === undefined
 					? createUserGroup(...values)
 					: createUserGroup(...values, rowPoliciesRegistry, columnPoliciesRegistry);
@@ -426,6 +437,7 @@ export const userGroupRoutes = {
 				llmModelIdsByConfig: llmModelIdsByConfigSchema.optional(),
 				budgetLimitUsd: budgetLimitUsdSchema.optional(),
 				sharedBudgetLimitUsd: budgetLimitUsdSchema.optional(),
+				semanticLayerMode: semanticLayerModeSchema.optional(),
 				storyFolderIds: storyFolderIdsSchema.optional(),
 			}),
 		)
@@ -498,6 +510,7 @@ export const userGroupRoutes = {
 					showAllSettings: input.showAllSettings,
 					advancedContextExplorer: input.advancedContextExplorer,
 					preloadedSkills: input.preloadedSkills,
+					semanticLayerMode: input.semanticLayerMode,
 					...(databaseAccess === undefined ? {} : { databaseAccess }),
 					...(docsAccess === undefined ? {} : { docsAccess }),
 					...(filesAccess === undefined ? {} : { filesAccess }),

@@ -12,6 +12,7 @@ export const systemRoutes = {
 		selfHostedMultiProjectEnabled: await isSelfHostedMultiProjectEnabled(),
 		enableUserLogin: env.ENABLE_USER_LOGIN,
 		enableUserSignup: await isUserSignupAvailable(),
+		enableConversationFeedbackPrompt: env.ENABLE_CONVERSATION_FEEDBACK_PROMPT,
 		emailVerificationEnabled: env.NAO_MODE === 'cloud' && emailService.isEnabled(),
 		betaAutomationsEnabled: env.BETA_AUTOMATIONS_ENABLED,
 		betaContextRecommendationsEnabled: env.BETA_CONTEXT_RECOMMENDATIONS_ENABLED,

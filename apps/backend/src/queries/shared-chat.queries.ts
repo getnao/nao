@@ -374,7 +374,7 @@ export async function removeSharedChatGroups(
 }
 
 /** Mirrors `listUsersWithProjectAccess`: a project member, or a member of the project's organization. */
-function canEnterSharedChatProject(userId: string | SQLWrapper): SQL {
+export function canEnterSharedChatProject(userId: string | SQLWrapper): SQL {
 	return sql`exists (
 		select 1 from ${s.chat}
 		inner join ${s.project} on ${s.project.id} = ${s.chat.projectId}

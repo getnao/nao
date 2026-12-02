@@ -1,6 +1,6 @@
 /* @license Enterprise */
 
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { McpServer } from '@modelcontextprotocol/server';
 import { MEMBER_BUDGET_PERIODS } from '@nao/shared/types';
 import { z } from 'zod';
 

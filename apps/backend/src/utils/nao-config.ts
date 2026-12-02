@@ -707,6 +707,13 @@ export function extractConfiguredTestSettings(projectFolder: string): Configured
 	if (!isValidThreads) {
 		errors.push(`test.threads must be an integer of at least 1, got ${JSON.stringify(threads)}.`);
 	}
+	const maxConcurrentThreads = testConfig.max_concurrent_threads ?? null;
+	const isValidMaxConcurrentThreads = maxConcurrentThreads === null || isPositiveInteger(maxConcurrentThreads);
+	if (!isValidMaxConcurrentThreads) {
+		errors.push(
+			`test.max_concurrent_threads must be an integer of at least 1, got ${JSON.stringify(maxConcurrentThreads)}.`,
+		);
+	}
 	const tolerances = testComparisonTolerancesSchema.safeParse(testConfig.comparison ?? {});
 	if (!tolerances.success) {
 		errors.push(`test.comparison is invalid: ${z.prettifyError(tolerances.error)}`);
@@ -716,6 +723,7 @@ export function extractConfiguredTestSettings(projectFolder: string): Configured
 		models,
 		attempts: isValidAttempts ? attempts : 1,
 		threads: isValidThreads ? threads : null,
+		maxConcurrentThreads: isValidMaxConcurrentThreads ? maxConcurrentThreads : null,
 		tolerances: tolerances.success ? tolerances.data : DEFAULT_TEST_COMPARISON_TOLERANCES,
 		schedules: parseTestSchedules(testConfig.schedules, errors),
 		errors,

@@ -1,10 +1,13 @@
 import * as notificationQueries from '../queries/notification.queries';
 import * as storyQueries from '../queries/story.queries';
 import * as storyDeliveryQueries from '../queries/story-delivery.queries';
+import * as storyFolderQueries from '../queries/story-folder.queries';
 import * as monitoringQueries from '../queries/story-monitoring.queries';
 import * as userPreferenceQueries from '../queries/user-preference.queries';
 import type {
 	StoriesMonitoring,
+	StoryAdminAction,
+	StoryAdminActionResult,
 	StoryDeliveryActivityPayload,
 	StoryDeliveryRun,
 	StoryMonitoring,
@@ -18,6 +21,7 @@ import { DEFAULT_STORY_DAILY_COST_LIMIT_USD } from '../types/story-monitoring';
 import { durationBetween, percentile, ratio } from '../utils/monitoring-stats';
 import { notifyStoryCostOverLimit } from './notification.service';
 import { nextCronTick } from './scheduler.service';
+import { syncStoryScheduledJobs, unscheduleStoryRefreshJob, updateStoryLiveSettings } from './story-refresh.service';
 
 const DAY_MS = 24 * 60 * 60_000;
 const PERIOD_DAYS = 14;
@@ -124,6 +128,30 @@ export async function markStoryMonitoringSeen(storyId: string, userId: string, t
 /** Null goes back to the default limit. */
 export async function setStoryDailyCostLimit(storyId: string, limitUsd: number | null): Promise<void> {
 	await monitoringQueries.updateStoryDailyCostLimit(storyId, limitUsd);
+}
+
+/** One admin change on several stories of the project; a story that refuses it does not stop the others. */
+export async function applyStoryAdminAction(
+	projectId: string,
+	storyIds: string[],
+	action: StoryAdminAction,
+): Promise<StoryAdminActionResult> {
+	const stories = new Map((await monitoringQueries.listProjectStories(projectId)).map((story) => [story.id, story]));
+	const result: StoryAdminActionResult = { updated: [], failed: [] };
+	for (const storyId of new Set(storyIds)) {
+		const story = stories.get(storyId);
+		try {
+			if (!story) {
+				throw new Error('Story not found.');
+			}
+			await applyActionToStory(projectId, story, action);
+			result.updated.push(storyId);
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error);
+			result.failed.push({ storyId, title: story?.title ?? null, error: message });
+		}
+	}
+	return result;
 }
 
 /**
@@ -233,6 +261,49 @@ export async function getStoriesMonitoring(projectId: string, now = new Date()):
 	};
 }
 
+async function applyActionToStory(
+	projectId: string,
+	story: monitoringQueries.MonitoredStoryRow,
+	action: StoryAdminAction,
+): Promise<void> {
+	switch (action.type) {
+		case 'archive':
+			return archiveStory(story);
+		case 'restore':
+			return restoreStory(projectId, story);
+		case 'set_schedule':
+			if (action.settings.isLive && story.archivedAt) {
+				throw new Error('An archived story cannot go live. Restore it first.');
+			}
+			return updateStoryLiveSettings(story.id, action.settings);
+		case 'set_cost_limit':
+			return monitoringQueries.updateStoryDailyCostLimit(story.id, action.limitUsd);
+	}
+}
+
+/** Unscheduling runs on an archived story too, so a retry finishes an archive that failed halfway. */
+async function archiveStory(story: monitoringQueries.MonitoredStoryRow): Promise<void> {
+	if (!story.archivedAt) {
+		await storyQueries.archiveByStoryId(story.id);
+	}
+	await unscheduleStoryRefreshJob(story.id);
+}
+
+/**
+ * The story goes back to its owner's stories, and a live one gets its refresh schedule back.
+ * It stays archived until both are done, so a retry starts again from a restore that failed halfway.
+ */
+async function restoreStory(projectId: string, story: monitoringQueries.MonitoredStoryRow): Promise<void> {
+	if (!story.archivedAt) {
+		return;
+	}
+	if (story.ownerId) {
+		await storyFolderQueries.rehomeUnarchivedStory(story.ownerId, projectId, story.id);
+	}
+	await syncStoryScheduledJobs(story.id);
+	await storyQueries.unarchiveByStoryId(story.id);
+}
+
 function buildStoryRow(
 	story: monitoringQueries.MonitoredStoryRow,
 	usage: {
@@ -252,6 +323,7 @@ function buildStoryRow(
 	const status = story.archivedAt ? 'archived' : story.isLive ? 'live' : 'not_live';
 	return {
 		id: story.id,
+		slug: story.slug,
 		chatId: story.chatId,
 		title: story.title,
 		owner: story.ownerName ?? 'Unknown',
