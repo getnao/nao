@@ -2,26 +2,28 @@ import { TESTS_FOLDER } from '@nao/shared/test-paths';
 import { requestWarehouseCredentials } from '@nao/shared/tools';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useBlocker, useNavigate } from '@tanstack/react-router';
+import { Plus } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useDefaultLayout } from 'react-resizable-panels';
-
-import { Plus } from 'lucide-react';
 import { SimpleTooltip } from '../ui/tooltip';
 import { AddWarehouseConnection } from './add-warehouse-connection';
 import type { ShownContextHubPage } from '@nao/backend/chat';
+import type { Dispatch, SetStateAction } from 'react';
+
 import type { SkillPage } from '@/components/context-hub/context-hub-skill-page';
 import type { WarehouseConfigSummary } from '@/components/context-hub/warehouse-connection-credentials';
 import type { ContextHubView } from '@/hooks/use-context-hub-view';
 import type { ContextExplorerSearch, DocViewTestsPage } from '@/lib/context-explorer-search';
 import type { ContextHubContent } from '@/lib/context-hub';
+import type { WarehouseConnectionDraft } from './add-warehouse-connection';
 import { ContextHubChatPanel, useContextHubChatPanelOpen } from '@/components/context-hub/context-hub-chat-panel';
 import { ContextHubNavigator } from '@/components/context-hub/context-hub-navigator';
 import { ContextHubOverview } from '@/components/context-hub/context-hub-overview';
-import { DiscardChangesDialog } from '@/components/context-hub/discard-changes-dialog';
 import { ContextHubSkillPage, isSameSkillPage } from '@/components/context-hub/context-hub-skill-page';
 import { ContextHubTestPage, ContextHubTestSuite } from '@/components/context-hub/context-hub-tests';
 import { ContextHubViewMenu } from '@/components/context-hub/context-hub-view-menu';
 import { ContextHubViewer } from '@/components/context-hub/context-hub-viewer';
+import { DiscardChangesDialog } from '@/components/context-hub/discard-changes-dialog';
 import { WarehouseConnectionCredentials } from '@/components/context-hub/warehouse-connection-credentials';
 import { OpenEditorChatButton } from '@/components/editor-chat-panel';
 import { NewSkillButton, NewSkillDialog, useNewSkillScope } from '@/components/personal-skills';
@@ -90,6 +92,7 @@ export function ContextDocView({
 	const diffPath = shownDiff?.requestedPath === requestedPath ? shownDiff.path : null;
 	const [pendingTarget, setPendingTarget] = useState<ViewerTarget | null>(null);
 	const [selectedWarehouseConnectionName, setSelectedWarehouseConnectionName] = useState<string | null>(null);
+	const [warehouseConnectionDraft, setWarehouseConnectionDraft] = useState<WarehouseConnectionDraft | null>(null);
 	const [isNewSkillOpen, setIsNewSkillOpen] = useState(false);
 	const [newSkillScope, setNewSkillScope] = useNewSkillScope();
 	const isSkillsLinkOpen = contextSearch.skills === 'open';
@@ -311,7 +314,9 @@ export function ContextDocView({
 									connections={warehouseConnections}
 									connectionLabels={warehouseConnectionLabels}
 									selectedConnection={selectedWarehouseConnection}
+									draft={warehouseConnectionDraft}
 									onSelectConnection={openWarehouseConnection}
+									onDraftChange={setWarehouseConnectionDraft}
 									onDirtyChange={setIsDirty}
 								/>
 							) : skillPage ? (
@@ -413,16 +418,24 @@ function WarehouseConnectionPage({
 	connections,
 	connectionLabels,
 	selectedConnection,
+	draft,
 	onSelectConnection,
+	onDraftChange,
 	onDirtyChange,
 }: {
 	connections: WarehouseConfigSummary[];
 	connectionLabels: ReadonlyMap<string, string>;
 	selectedConnection: WarehouseConfigSummary;
+	draft: WarehouseConnectionDraft | null;
 	onSelectConnection: (connectionName: string) => void;
+	onDraftChange: Dispatch<SetStateAction<WarehouseConnectionDraft | null>>;
 	onDirtyChange: (isDirty: boolean) => void;
 }) {
 	const [isAddingConnection, setIsAddingConnection] = useState(false);
+	const selectConnection = (connectionName: string) => {
+		setIsAddingConnection(false);
+		onSelectConnection(connectionName);
+	};
 
 	return (
 		<div className='flex h-full flex-col'>
@@ -432,34 +445,46 @@ function WarehouseConnectionPage({
 						key={connection.name}
 						label={connectionLabels.get(connection.name) ?? connection.name}
 						description={getWarehouseProviderLabel(connection.provider)}
-						isActive={connection.name === selectedConnection.name}
-						onSelect={() => onSelectConnection(connection.name)}
+						isActive={!isAddingConnection && connection.name === selectedConnection.name}
+						onSelect={() => selectConnection(connection.name)}
 					/>
 				))}
-				{isAddingConnection && (
+				{draft && (
 					<EditorTab
 						label='New connection'
-						isActive
-						onSelect={() => undefined}
-						onClose={() => setIsAddingConnection(false)}
+						isActive={isAddingConnection}
+						onSelect={() => setIsAddingConnection(true)}
+						onClose={() => {
+							setIsAddingConnection(false);
+							onDraftChange(null);
+						}}
 					/>
 				)}
-				<SimpleTooltip content='Add warehouse connection'>
-					<Button
-						type='button'
-						variant='ghost'
-						size='icon-xs'
-						aria-label='Add warehouse connection'
-						onClick={() => setIsAddingConnection(true)}
-					>
-						<Plus />
-					</Button>
-				</SimpleTooltip>
+				{draft === null && (
+					<SimpleTooltip content='Add warehouse connection'>
+						<Button
+							type='button'
+							variant='ghost'
+							size='icon-xs'
+							aria-label='Add warehouse connection'
+							onClick={() => {
+								onDraftChange((current) => current ?? { provider: null });
+								setIsAddingConnection(true);
+							}}
+						>
+							<Plus />
+						</Button>
+					</SimpleTooltip>
+				)}
 			</TabBar>
 			<div className='min-h-0 flex-1 overflow-y-auto'>
 				<div className='mx-auto w-full max-w-5xl px-8 py-8'>
-					{isAddingConnection ? (
-						<AddWarehouseConnection />
+					{isAddingConnection && draft ? (
+						<AddWarehouseConnection
+							configHash={selectedConnection.configHash}
+							draft={draft}
+							onDraftChange={onDraftChange}
+						/>
 					) : (
 						<WarehouseConnectionCredentials summary={selectedConnection} onDirtyChange={onDirtyChange} />
 					)}

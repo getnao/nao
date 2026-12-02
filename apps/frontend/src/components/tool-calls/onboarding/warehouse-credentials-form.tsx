@@ -10,7 +10,6 @@ import {
 import { providerHasField, SQL_PROVIDER_SETTINGS } from './warehouse-provider-config';
 import type { WarehouseCredentialsFormValues } from './warehouse-credentials';
 import type { SqlProvider, WarehouseCredentialField } from './warehouse-provider-config';
-
 import { Button } from '@/components/ui/button';
 import { Callout } from '@/components/ui/callout';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -19,13 +18,14 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 
 interface WarehouseCredentialsFormProps {
 	provider: SqlProvider;
-	onSubmit: (values: WarehouseCredentialsFormValues) => Promise<void>;
+	onSubmit?: (values: WarehouseCredentialsFormValues) => Promise<void>;
 	onCancel?: () => void;
 	isValidating: boolean;
 	isPending: boolean;
 	error: { message: string } | null;
 	initialValues?: WarehouseCredentialsFormValues;
 	onValuesChange?: (values: WarehouseCredentialsFormValues) => void;
+	submitHint?: string;
 }
 
 export function WarehouseCredentialsForm({
@@ -37,13 +37,14 @@ export function WarehouseCredentialsForm({
 	error,
 	initialValues,
 	onValuesChange,
+	submitHint,
 }: WarehouseCredentialsFormProps) {
 	const settings = SQL_PROVIDER_SETTINGS[provider];
 	const hasField = (field: WarehouseCredentialField) => providerHasField(provider, field);
 	const form = useForm({
 		defaultValues: initialValues ?? getWarehouseCredentialsDefaults(provider),
 		onSubmit: async ({ value }) => {
-			await onSubmit(value);
+			await onSubmit?.(value);
 		},
 	});
 	const replaceDefaultPort = (currentDefault: number, nextDefault: number) => {
@@ -56,7 +57,9 @@ export function WarehouseCredentialsForm({
 		<form
 			onSubmit={(event) => {
 				event.preventDefault();
-				form.handleSubmit();
+				if (onSubmit) {
+					form.handleSubmit();
+				}
 			}}
 			className='flex flex-col gap-4'
 		>
@@ -450,26 +453,37 @@ export function WarehouseCredentialsForm({
 					{error.message}
 				</Callout>
 			)}
-			<form.Subscribe selector={(state) => state.canSubmit}>
-				{(canSubmit) => (
-					<div className='flex justify-end gap-2'>
-						{onCancel && (
-							<Button variant='ghost' size='sm' type='button' className='rounded-full' onClick={onCancel}>
-								Cancel
-							</Button>
-						)}
-						<Button
-							size='sm'
-							type='submit'
-							className='rounded-full'
-							disabled={!canSubmit || isValidating || isPending}
-							isLoading={isValidating || isPending}
-						>
-							{isValidating ? 'Checking connection…' : isPending ? 'Starting setup…' : 'Connect'}
-						</Button>
-					</div>
-				)}
-			</form.Subscribe>
+			{onSubmit && (
+				<form.Subscribe selector={(state) => state.canSubmit}>
+					{(canSubmit) => (
+						<div className='flex items-center gap-3'>
+							{submitHint && <p className='text-xs text-muted-foreground'>{submitHint}</p>}
+							<div className='ml-auto flex gap-2'>
+								{onCancel && (
+									<Button
+										variant='ghost'
+										size='sm'
+										type='button'
+										className='rounded-full'
+										onClick={onCancel}
+									>
+										Cancel
+									</Button>
+								)}
+								<Button
+									size='sm'
+									type='submit'
+									className='rounded-full'
+									disabled={!canSubmit || isValidating || isPending}
+									isLoading={isValidating || isPending}
+								>
+									{isValidating ? 'Checking connection…' : isPending ? 'Starting setup…' : 'Connect'}
+								</Button>
+							</div>
+						</div>
+					)}
+				</form.Subscribe>
+			)}
 		</form>
 	);
 }

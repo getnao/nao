@@ -68,3 +68,15 @@ export function listProjectWarehouseCredentials(projectId: string) {
 		.where(eq(s.projectWarehouseCredentials.projectId, projectId))
 		.execute();
 }
+
+export function deleteProjectWarehouseCredentials(projectId: string, connectionName: string): Promise<void> {
+	return db
+		.delete(s.projectWarehouseCredentials)
+		.where(
+			and(
+				eq(s.projectWarehouseCredentials.projectId, projectId),
+				eq(s.projectWarehouseCredentials.connectionName, connectionName),
+			),
+		)
+		.execute();
+}

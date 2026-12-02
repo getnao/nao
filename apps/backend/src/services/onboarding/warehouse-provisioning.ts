@@ -1,20 +1,18 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import type { generateOnboardingRules as generateOnboardingRulesTool } from '@nao/shared/tools';
 import type { LlmSelectedModel } from '@nao/shared/types';
-import { getWarehouseCredentialLabel } from '@nao/shared/warehouse-credentials';
 import { TRPCError } from '@trpc/server';
 import { Effect } from 'effect';
 import yaml from 'js-yaml';
 import { z } from 'zod/v4';
 
 import type { DBWarehouseProvisioningJob, NewWarehouseProvisioningJob } from '../../db/abstractSchema';
-import { env, isCloud } from '../../env';
+import { env } from '../../env';
 import { contextRecommendationsJobUniqueKey } from '../../handlers/context-recommendations.handler';
 import * as warehouseConnectionCheckQueries from '../../queries/onboarding/warehouse-connection-check.queries';
 import * as warehouseProvisioningJobQueries from '../../queries/onboarding/warehouse-provisioning-job.queries';
@@ -39,7 +37,6 @@ import { decryptSecret, encryptSecret } from '../../utils/encryption';
 import { describeError, logger, serializeError } from '../../utils/logger';
 import { extractConfiguredDatabases } from '../../utils/nao-config';
 import { createWarehouseLogRedactor, type WarehouseLogRedactor } from '../../utils/onboarding/warehouse-setup';
-import { assertSafeHost } from '../../utils/safe-fetch';
 import {
 	deleteManagedGithubRepository,
 	getManagedGithubRepositoryFullName,
@@ -48,10 +45,16 @@ import {
 } from '../managed-github-repository';
 import { reconcileProjectReadiness } from '../project.service';
 import { createNewProject, createTempProjectDir } from '../project-import.service';
+import {
+	assertWarehouseConnectionHostIsSafe,
+	prepareWarehouseConnection,
+	validateWarehouseConnection,
+	WarehouseConnectionPreparationError,
+	WarehouseConnectionValidationError,
+} from '../warehouse-connection-preparation';
 import { saveProjectWarehouseEnvVars } from '../warehouse-credentials';
 import { generateOnboardingRules } from './onboarding-rules';
 
-const PREPARE_TIMEOUT_MS = 30_000;
 const INIT_TIMEOUT_MS = 15 * 60_000;
 const DEBUG_TIMEOUT_MS = 5 * 60_000;
 const COMMAND_OUTPUT_LIMIT = 8000;
@@ -99,54 +102,14 @@ interface CommandLogs {
 	assertNotCancelled: () => Promise<void>;
 }
 
-const preparedWarehouseSchema = z.object({
-	database_config: z.record(z.string(), z.unknown()),
-	env_vars: z.record(z.string(), z.string()),
-});
-
-const preparationErrorSchema = z.object({
-	detail: z.union([
-		z.string(),
-		z.object({
-			code: z.literal('invalid_warehouse_credentials'),
-			fields: z.array(z.string()),
-		}),
-	]),
-});
-
-const warehouseValidationErrorSchema = z.object({
-	detail: z.union([
-		z.string(),
-		z.object({
-			code: z.enum(['invalid_warehouse_credentials', 'warehouse_connection_failed']),
-			fields: z.array(z.string()),
-		}),
-	]),
-});
-
 const persistedCredentialsSchema = z.object({
 	version: z.literal(1),
 	credentials: warehouseConnectionCredentialsSchema,
 });
 
-const warehouseValidationResponseSchema = z.object({
-	valid: z.literal(true),
-});
-
-class WarehousePreparationError extends Error {}
-
 class WarehouseSetupCancelledError extends Error {
 	constructor() {
 		super(SETUP_CANCELLED_MESSAGE);
-	}
-}
-
-class WarehouseValidationError extends Error {
-	constructor(
-		message: string,
-		readonly outcome: Exclude<WarehouseConnectionCheckOutcome, 'ok'>,
-	) {
-		super(message);
 	}
 }
 
@@ -156,17 +119,13 @@ export async function validateWarehouseCredentials(
 ): Promise<{ valid: true }> {
 	const connection = warehouseCredentialsSchema.parse(input);
 	try {
-		const hostRefusal = await findWarehouseHostRefusal(connection);
-		if (hostRefusal) {
-			throw new WarehouseValidationError(hostRefusal, 'connection_error');
-		}
-		const result = await requestWarehouseValidation(connection);
+		await validateWarehouseConnection(connection);
 		await recordConnectionCheck(userId, connection.provider, 'ok');
-		return result;
+		return { valid: true };
 	} catch (error) {
-		if (error instanceof WarehouseValidationError) {
+		if (error instanceof WarehouseConnectionValidationError) {
 			await recordConnectionCheck(userId, connection.provider, error.outcome, error.message);
-			throw new TRPCError({ code: 'BAD_REQUEST', message: error.message });
+			throw error;
 		}
 		await recordConnectionCheck(
 			userId,
@@ -176,48 +135,6 @@ export async function validateWarehouseCredentials(
 		);
 		throw error;
 	}
-}
-
-async function requestWarehouseValidation(connection: ProjectWarehouseCredentials): Promise<{ valid: true }> {
-	let response: Response;
-	try {
-		response = await fetch(`http://localhost:${env.FASTAPI_PORT}/warehouse/validate`, {
-			method: 'POST',
-			headers: {
-				'Content-Type': 'application/json',
-				'X-Nao-Internal-Secret': env.BETTER_AUTH_SECRET,
-			},
-			body: JSON.stringify({
-				provider: connection.provider,
-				credentials: normalizeWarehouseCredentials(connection.provider, connection.credentials),
-			}),
-			signal: AbortSignal.timeout(30_000),
-		});
-	} catch (error) {
-		if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
-			throw new WarehouseValidationError(
-				'The warehouse connection timed out. Check the host and port, then try again.',
-				'connection_error',
-			);
-		}
-		throw error;
-	}
-
-	if (!response.ok) {
-		const body = warehouseValidationErrorSchema.safeParse(await response.json().catch(() => null));
-		const detail = body.success && typeof body.data.detail !== 'string' ? body.data.detail : null;
-		const fields = detail
-			? [...new Set(detail.fields.map((field) => getWarehouseCredentialLabel(connection.provider, field)))]
-			: [];
-		throw new WarehouseValidationError(
-			fields.length > 0
-				? `Could not connect. Check ${new Intl.ListFormat('en', { type: 'conjunction' }).format(fields)}.`
-				: 'The warehouse rejected these credentials. Check them and try again.',
-			detail?.code === 'invalid_warehouse_credentials' ? 'missing_credentials' : 'connection_error',
-		);
-	}
-
-	return warehouseValidationResponseSchema.parse(await response.json());
 }
 
 /** The onboarding funnel reads these checks; failing to record one must not block the user. */
@@ -235,97 +152,6 @@ async function recordConnectionCheck(
 			context: { error: serializeError(recordError) },
 		});
 	}
-}
-
-async function prepareWarehouseConfig(provider: WarehouseProvider, credentials: object) {
-	const response = await fetch(`http://localhost:${env.FASTAPI_PORT}/warehouse/prepare`, {
-		method: 'POST',
-		headers: {
-			'Content-Type': 'application/json',
-			'X-Nao-Internal-Secret': env.BETTER_AUTH_SECRET,
-		},
-		body: JSON.stringify({
-			provider,
-			credentials: normalizeWarehouseCredentials(provider, credentials),
-		}),
-		signal: AbortSignal.timeout(PREPARE_TIMEOUT_MS),
-	});
-
-	if (!response.ok) {
-		const body = preparationErrorSchema.safeParse(await response.json().catch(() => null));
-		if (body.success && typeof body.data.detail !== 'string') {
-			const fields = body.data.detail.fields
-				.map((field) => field.split('.').at(-1)?.replaceAll('_', ' ') ?? field)
-				.join(', ');
-			throw new WarehousePreparationError(
-				fields ? `Some connection details are invalid: ${fields}.` : 'Some connection details are invalid.',
-			);
-		}
-		throw new WarehousePreparationError('Some connection details are missing or invalid.');
-	}
-
-	return preparedWarehouseSchema.parse(await response.json());
-}
-
-const WAREHOUSE_HOST_FIELDS = ['host', 'server_hostname'];
-const BARE_HOST_NAME_PATTERN = /^[a-z0-9]([a-z0-9._-]*[a-z0-9])?$/i;
-
-/**
- * nao Cloud connects to the warehouse from inside its own network, so the host must be a public one, written as a
- * bare name or address: a port, a path or connection-string syntax could make the connector reach another host
- * than the one checked here. A self-hosted instance is left free to reach the warehouses of its private network.
- */
-async function findWarehouseHostRefusal({
-	provider,
-	credentials,
-}: ProjectWarehouseCredentials): Promise<string | null> {
-	if (!isCloud) {
-		return null;
-	}
-	const normalized = normalizeWarehouseCredentials(provider, credentials);
-	for (const field of WAREHOUSE_HOST_FIELDS) {
-		const host = normalized[field];
-		if (host === undefined || host === null || host === '') {
-			continue;
-		}
-		if (!(await isPublicBareHost(host))) {
-			return `nao cannot connect to "${String(host)}": enter only the public host name or address of the warehouse.`;
-		}
-	}
-	return null;
-}
-
-async function isPublicBareHost(host: unknown): Promise<boolean> {
-	if (typeof host !== 'string' || !(BARE_HOST_NAME_PATTERN.test(host) || net.isIPv6(host))) {
-		return false;
-	}
-	return assertSafeHost(host).then(
-		() => true,
-		() => false,
-	);
-}
-
-function normalizeWarehouseCredentials(provider: WarehouseProvider, credentials: object): Record<string, unknown> {
-	const normalized = toSnakeCaseRecord(credentials);
-
-	if (provider === 'redshift' && isRecord(normalized.ssh_tunnel)) {
-		normalized.ssh_tunnel = toSnakeCaseRecord(normalized.ssh_tunnel);
-	}
-
-	return normalized;
-}
-
-function toSnakeCaseRecord(values: object): Record<string, unknown> {
-	return Object.fromEntries(
-		Object.entries(values).map(([key, value]) => [
-			key.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`),
-			value,
-		]),
-	);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 type StartWarehouseProvisioningInput = {
@@ -364,10 +190,7 @@ export async function startWarehouseProvisioning(
 		provider: input.provider,
 		credentials: input.credentials,
 	});
-	const hostRefusal = await findWarehouseHostRefusal(connection);
-	if (hostRefusal) {
-		throw new TRPCError({ code: 'BAD_REQUEST', message: hostRefusal });
-	}
+	await assertWarehouseConnectionHostIsSafe(connection);
 	const job = await createQueuedJob({
 		id: crypto.randomUUID(),
 		userId: input.userId,
@@ -718,19 +541,19 @@ async function provisionWarehouse(jobId: string, input: StartWarehouseProvisioni
 			throw new ProjectNameConflictError(input.projectName);
 		}
 
-		const provisionConfig = await prepareWarehouseConfig(input.provider, input.credentials);
+		const provisionConfig = await prepareWarehouseConnection(input);
 
 		await updateJob(jobId, { status: 'initializing' });
-		writeWarehouseConfig(projectDir, input.projectName, input.provider, provisionConfig.database_config);
-		const commandEnvironment = createCommandEnvironment(provisionConfig.env_vars);
+		writeWarehouseConfig(projectDir, input.projectName, input.provider, provisionConfig.databaseConfig);
+		const commandEnvironment = createCommandEnvironment(provisionConfig.envVars);
 		const commandLogs: CommandLogs = {
-			redactor: createWarehouseLogRedactor(provisionConfig.env_vars),
+			redactor: createWarehouseLogRedactor(provisionConfig.envVars),
 			publish: (logs) => updateJob(jobId, { logs }),
 			assertNotCancelled: () => assertJobNotCancelled(jobId),
 		};
 		await runNaoCommand(['init', '--yes'], projectDir, commandEnvironment, INIT_TIMEOUT_MS, commandLogs);
 
-		writeWarehouseConfig(projectDir, input.projectName, input.provider, provisionConfig.database_config);
+		writeWarehouseConfig(projectDir, input.projectName, input.provider, provisionConfig.databaseConfig);
 
 		await updateJob(jobId, { status: 'debugging', logs: '' });
 		await runNaoCommand(['debug'], projectDir, commandEnvironment, DEBUG_TIMEOUT_MS, commandLogs);
@@ -759,7 +582,7 @@ async function provisionWarehouse(jobId: string, input: StartWarehouseProvisioni
 		}
 		registeredProjectPath = registeredProject.path;
 
-		await saveProjectWarehouseEnvVars(project.projectId, input.provider, input.provider, provisionConfig.env_vars);
+		await saveProjectWarehouseEnvVars(project.projectId, input.provider, input.provider, provisionConfig.envVars);
 
 		await updateJob(jobId, {
 			status: 'awaiting_context',
@@ -1340,7 +1163,7 @@ export function getPublicProvisioningError(error: unknown): string {
 		return error.message;
 	}
 
-	if (error instanceof WarehousePreparationError) {
+	if (error instanceof WarehouseConnectionPreparationError) {
 		return error.message;
 	}
 
