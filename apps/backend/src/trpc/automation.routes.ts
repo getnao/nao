@@ -204,7 +204,7 @@ export const automationRoutes = {
 
 	create: automationMutationProcedure.input(createAutomationSchema).mutation(async ({ ctx, input }) => {
 		await assertUserGroupFeatureForTrpc(ctx.project.id, ctx.user.id, 'automationCreation');
-		assertTriggers(input, ctx.userRole);
+		assertTriggers(input, [ctx.userRole]);
 		const { cron, enabled, title, editorChatId, ...promptInput } = input;
 		const modelSelection =
 			input.modelProvider && input.modelId
@@ -259,7 +259,8 @@ export const automationRoutes = {
 			if (!existing) {
 				return null;
 			}
-			assertTriggers(input, await projectQueries.getUserRoleInProject(ctx.project.id, existing.userId));
+			const ownerRole = await projectQueries.getUserRoleInProject(ctx.project.id, existing.userId);
+			assertTriggers(input, [ctx.userRole, ownerRole]);
 			const automation = await automationQueries.updateAutomation(ctx.project.id, id, {
 				...data,
 				scheduleDescription: data.scheduleDescription || null,
@@ -579,10 +580,10 @@ async function removeAutomationSchedule(automationId: string): Promise<Automatio
 	return cleared;
 }
 
-/** Events reach the automation's owner, so their role decides which ones it may listen to. */
+/** Events reach the automation's owner and shape what its editors receive, so every one of them must be allowed. */
 function assertTriggers(
 	{ cron, webhookEnabled, eventTriggers }: AutomationTriggersInput,
-	ownerRole: UserRole | null,
+	roles: (UserRole | null)[],
 ): void {
 	if (!cron.trim() && !webhookEnabled && !hasEnabledEventTrigger(eventTriggers)) {
 		throw new TRPCError({ code: 'BAD_REQUEST', message: 'Add at least one trigger.' });
@@ -593,7 +594,7 @@ function assertTriggers(
 	if (
 		eventTriggers.feedback?.enabled &&
 		eventTriggers.feedback.sources.includes('chat') &&
-		!canRoleReceiveChatFeedback(ownerRole)
+		!roles.every(canRoleReceiveChatFeedback)
 	) {
 		throw new TRPCError({
 			code: 'FORBIDDEN',
@@ -601,7 +602,7 @@ function assertTriggers(
 		});
 	}
 	const hasRunTrigger = Boolean(eventTriggers.test_run?.enabled || eventTriggers.recommendation_run?.enabled);
-	if (hasRunTrigger && !canRoleReceiveContextEvents(ownerRole)) {
+	if (hasRunTrigger && !roles.every(canRoleReceiveContextEvents)) {
 		throw new TRPCError({
 			code: 'FORBIDDEN',
 			message: 'Only admins and context admins can trigger automations on test and recommendation runs.',
