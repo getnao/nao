@@ -407,7 +407,7 @@ function describeRow(kind: RowKind, sides: DiffSides): string | null {
 }
 
 function summarizeDifferences(diff: TestDataDiff, rows: GridRow[], sides: DiffSides): string[] {
-	const changedCellCount = rows.reduce((total, row) => total + countChangedCells(row.row), 0);
+	const changedCellCount = rows.reduce((total, row) => total + countChangedCells(row.row, diff), 0);
 	const missingRowCount = rows.filter((row) => row.kind === 'missing').length;
 	const extraRowCount = rows.filter((row) => row.kind === 'extra').length;
 	const missingColumnCount = diff.missingColumns.length;
@@ -421,8 +421,13 @@ function summarizeDifferences(diff: TestDataDiff, rows: GridRow[], sides: DiffSi
 	].filter((difference): difference is string => Boolean(difference));
 }
 
-function countChangedCells(row: TestDataDiffRow): number {
-	return row.statuses?.filter((status) => status === 'differ').length ?? 0;
+/** Cells of a column the answer lacks also differ, but the summary already counts that column once. */
+function countChangedCells(row: TestDataDiffRow, diff: TestDataDiff): number {
+	return (
+		row.statuses?.filter(
+			(status, index) => status === 'differ' && !diff.missingColumns.includes(diff.columns[index]),
+		).length ?? 0
+	);
 }
 
 /** What the grid does not show: columns left out of the comparison, and rows past the stored ones. */

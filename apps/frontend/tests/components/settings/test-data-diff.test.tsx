@@ -35,6 +35,17 @@ describe('TestDataDiffView', () => {
 		expect(screen.getByText('Not compared: orders, only in improve-revenue.')).toBeTruthy();
 	});
 
+	it('counts a column the answer lacks once, not as a changed value on every row', () => {
+		const diff = {
+			...DIFF,
+			missingColumns: ['total'],
+			rows: [{ expected: ['jan', 100], actual: ['jan', null], statuses: ['match', 'differ'] }],
+		} as TestDataDiff;
+		render(<TestDataDiffView diff={diff} sides={SIDES} />);
+
+		expect(screen.getByRole('paragraph').textContent).toBe('1 column missing from improve-revenue');
+	});
+
 	it.each([
 		{ isTruncated: false, summary: 'All 1 row match.' },
 		{ isTruncated: true, summary: 'In the first 1 row: everything matches.' },
