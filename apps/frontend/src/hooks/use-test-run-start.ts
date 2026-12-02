@@ -62,7 +62,7 @@ export function useTestRunStart({
 		upstream,
 		isStarting,
 		error: runStart.error?.message,
-		runsAhead: countRunsAhead(runQueue),
+		runsAhead: countRunsAhead(runQueue, settings.threads),
 		disabledReason: getRunDisabledReason({ blockedReason, settings, isStarting, isCheckingUpstream }),
 		run: () =>
 			runStart.mutate({

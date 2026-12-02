@@ -248,11 +248,17 @@ function removeLeftoverContextSnapshots(projectFolder: string, projectId: string
 	}
 }
 
+/** A run cancelled while queued never started, so nothing reads its snapshot any more. */
 export async function cancelTestRun(run: DBTestRun): Promise<boolean> {
-	if (!(await testRunQueries.cancelRun(run.id))) {
+	if (await testRunQueries.cancelRun(run.id, ['queued'])) {
+		if (run.plan?.draftFolder) {
+			removeContextSnapshot(run.plan.draftFolder);
+		}
+	} else if (await testRunQueries.cancelRun(run.id, ['running'])) {
+		liveRuns.get(run.id)?.abort();
+	} else {
 		return false;
 	}
-	liveRuns.get(run.id)?.abort();
 	await dispatchQueuedRuns(run.projectId);
 	return true;
 }
@@ -477,7 +483,7 @@ async function resolveFallbackModels(
 async function executeTestRun(run: DBTestRun): Promise<void> {
 	const failureMessage = findStartFailure(run);
 	if (failureMessage || !run.plan || !run.triggeredByUserId) {
-		await testRunQueries.failRun(run.id, failureMessage ?? TEST_RUN_STALE_MESSAGE);
+		await testRunQueries.failRun(run, failureMessage ?? TEST_RUN_STALE_MESSAGE);
 		await notifyScheduledRunOutcome(run);
 		return;
 	}
@@ -504,9 +510,9 @@ async function executeTestRun(run: DBTestRun): Promise<void> {
 				}),
 			),
 		);
-		await testRunQueries.completeRun(run.id);
+		await testRunQueries.completeRun(run);
 	} catch (error) {
-		await testRunQueries.failRun(run.id, error instanceof Error ? error.message : String(error));
+		await testRunQueries.failRun(run, error instanceof Error ? error.message : String(error));
 	} finally {
 		liveRuns.delete(run.id);
 	}
@@ -583,7 +589,7 @@ async function notifyScheduledRunOutcome(run: DBTestRun): Promise<void> {
  */
 async function recordHeartbeat(run: DBTestRun, abortController: AbortController): Promise<void> {
 	try {
-		if (!(await testRunQueries.recordHeartbeat(run.id))) {
+		if (!(await testRunQueries.recordHeartbeat(run))) {
 			abortController.abort();
 		}
 	} catch (error) {
@@ -620,7 +626,7 @@ async function runAttemptUnlessCancelled(
 		return;
 	}
 	const result = await runAttempt(run, userId, job, plan, abortSignal);
-	await testRunQueries.recordResultWhileRunning(result);
+	await testRunQueries.recordResultWhileRunning(result, run);
 }
 
 async function runAttempt(

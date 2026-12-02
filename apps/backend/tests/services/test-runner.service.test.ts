@@ -88,6 +88,7 @@ import {
 } from '../../src/services/test-runner.service';
 import { useTemporaryFolders } from '../helpers/temporary-folders';
 
+const RUN_CLAIM = expect.objectContaining({ id: 'run-1' });
 const DEFAULT_MODEL = { provider: 'openai', modelId: 'gpt-4.1' };
 
 const createTemporaryFolder = useTemporaryFolders();
@@ -116,6 +117,13 @@ beforeEach(() => {
 	mocks.getRunStatus.mockImplementation(async () => storedRun?.status ?? null);
 	mocks.completeRun.mockImplementation(async () => setStoredRunStatus('completed'));
 	mocks.failRun.mockImplementation(async () => setStoredRunStatus('failed'));
+	mocks.cancelRun.mockImplementation(async (_runId: string, statuses: string[]) => {
+		if (!statuses.includes(String(storedRun?.status))) {
+			return false;
+		}
+		setStoredRunStatus('cancelled');
+		return true;
+	});
 	mocks.listRecordedAttempts.mockResolvedValue([]);
 	mocks.recordResultWhileRunning.mockResolvedValue(true);
 	mocks.recordHeartbeat.mockResolvedValue(true);
@@ -154,7 +162,9 @@ describe('startTestRun', () => {
 		writeConfig('test:\n  models: [openai:gpt-4.1, anthropic:claude-sonnet-4-5]\n  k: 2');
 
 		const run = await startTestRun({ projectId: 'project-1', userId: 'user-1', tags: ['finance'] });
-		await vi.waitFor(() => expect(mocks.completeRun).toHaveBeenCalledWith('run-1'));
+		await vi.waitFor(() =>
+			expect(mocks.completeRun).toHaveBeenCalledWith(expect.objectContaining({ id: 'run-1' })),
+		);
 
 		expect(run.totalAttempts).toBe(4);
 		expect(mocks.createRun).toHaveBeenCalledWith(
@@ -184,6 +194,7 @@ describe('startTestRun', () => {
 					actualRowCount: 1,
 				}),
 			}),
+			RUN_CLAIM,
 		);
 		expect(mocks.failRun).not.toHaveBeenCalled();
 	});
@@ -273,6 +284,7 @@ describe('startTestRun', () => {
 					sourceQueries: [{ id: 'query_1', sql: 'SELECT count(*) FROM orders' }],
 				}),
 			}),
+			RUN_CLAIM,
 		);
 	});
 
@@ -323,7 +335,10 @@ describe('startTestRun', () => {
 		await vi.waitFor(() => expect(mocks.completeRun).toHaveBeenCalled());
 
 		expect(run.models).toEqual([model]);
-		expect(mocks.recordResultWhileRunning).toHaveBeenCalledWith(expect.objectContaining({ reasoningEffort: null }));
+		expect(mocks.recordResultWhileRunning).toHaveBeenCalledWith(
+			expect.objectContaining({ reasoningEffort: null }),
+			RUN_CLAIM,
+		);
 	});
 
 	it('records a failed attempt when the agent errors, without failing the run', async () => {
@@ -340,6 +355,7 @@ describe('startTestRun', () => {
 				message: 'error: rate limited',
 				errorMessage: 'rate limited',
 			}),
+			RUN_CLAIM,
 		);
 	});
 
@@ -375,7 +391,12 @@ describe('startTestRun', () => {
 
 		expect(mocks.failRun).not.toHaveBeenCalled();
 		finishSecondAttempt();
-		await vi.waitFor(() => expect(mocks.failRun).toHaveBeenCalledWith('run-1', 'database unavailable'));
+		await vi.waitFor(() =>
+			expect(mocks.failRun).toHaveBeenCalledWith(
+				expect.objectContaining({ id: 'run-1' }),
+				'database unavailable',
+			),
+		);
 		expect(mocks.recordResultWhileRunning).toHaveBeenCalledTimes(2);
 	});
 
@@ -417,7 +438,7 @@ describe('startTestRun', () => {
 		await vi.waitFor(() => expect(mocks.completeRun).toHaveBeenCalled());
 
 		expect(mocks.recordResultWhileRunning).toHaveBeenCalledTimes(1);
-		expect(mocks.recordResultWhileRunning).toHaveBeenCalledWith(expect.objectContaining({ attempt: 2 }));
+		expect(mocks.recordResultWhileRunning).toHaveBeenCalledWith(expect.objectContaining({ attempt: 2 }), RUN_CLAIM);
 	});
 
 	it('rejects a run that covers an invalid test file, as nao test does', async () => {
@@ -497,7 +518,7 @@ describe('startTestRun', () => {
 		await startTestRun({ projectId: 'project-1', userId: 'user-1', isScheduled: true });
 		await vi.waitFor(() => expect(mocks.notifyScheduledTestsFailed).toHaveBeenCalledWith(failedRun, []));
 
-		expect(mocks.failRun).toHaveBeenCalledWith('run-1', expect.any(String));
+		expect(mocks.failRun).toHaveBeenCalledWith(expect.objectContaining({ id: 'run-1' }), expect.any(String));
 	});
 
 	it('reports nothing for a run a user started', async () => {
@@ -561,9 +582,11 @@ describe('startComparisonRun', () => {
 		);
 		expect(mocks.recordResultWhileRunning).toHaveBeenCalledWith(
 			expect.objectContaining({ testPath: 'revenue.yml', contextVariant: 'draft' }),
+			RUN_CLAIM,
 		);
 		expect(mocks.recordResultWhileRunning).toHaveBeenCalledWith(
 			expect.objectContaining({ testPath: 'revenue.yml', contextVariant: 'production' }),
+			RUN_CLAIM,
 		);
 	});
 
@@ -646,6 +669,7 @@ describe('startComparisonRun', () => {
 		expect(contextFolders).toEqual([draftFolder]);
 		expect(mocks.recordResultWhileRunning).toHaveBeenCalledWith(
 			expect.objectContaining({ testPath: 'revenue.yml', contextVariant: 'draft' }),
+			RUN_CLAIM,
 		);
 	});
 
@@ -705,6 +729,17 @@ describe('startComparisonRun', () => {
 		expect(mocks.removeContextSnapshot).toHaveBeenCalledWith(draftFolder);
 	});
 
+	it('removes the snapshot of a run cancelled while it waits in the queue', async () => {
+		writeDraftTestFile('revenue.yml', 'prompt: What is the revenue?');
+		mocks.claimNextQueuedRun.mockResolvedValue(null);
+
+		const run = await startComparisonRun({ projectId: 'project-1', userId: 'user-1', draft: gitDraft() });
+		expect(mocks.removeContextSnapshot).not.toHaveBeenCalled();
+
+		await expect(cancelTestRun(run)).resolves.toBe(true);
+		expect(mocks.removeContextSnapshot).toHaveBeenCalledWith(draftFolder);
+	});
+
 	function writeDraftTestFile(relativePath: string, content: string) {
 		const filePath = path.join(draftFolder, 'tests', relativePath);
 		fs.mkdirSync(path.dirname(filePath), { recursive: true });
@@ -715,7 +750,6 @@ describe('startComparisonRun', () => {
 describe('cancelTestRun', () => {
 	it('aborts the attempts in flight, including those still setting up their agent', async () => {
 		writeTestFile('revenue.yml', 'prompt: What is the revenue?');
-		mocks.cancelRun.mockResolvedValue(true);
 		let abortSignal: AbortSignal | undefined;
 		let finishAttempt: () => void = () => {};
 		mocks.runTestInChat.mockImplementation(

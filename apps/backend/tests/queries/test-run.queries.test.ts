@@ -13,6 +13,7 @@ import {
 	getRunStatus,
 	listRecordedAttempts,
 	listResultOutcomes,
+	listRuns,
 	listRunsOfTest,
 	listTestAttemptTotals,
 	recordHeartbeat,
@@ -78,9 +79,9 @@ describe('test run queries', () => {
 	it('records results only while the run is running', async () => {
 		const run = await createRunningRun();
 
-		await expect(recordResultWhileRunning(attemptResult(run.id, 1))).resolves.toBe(true);
+		await expect(recordResultWhileRunning(attemptResult(run.id, 1), run)).resolves.toBe(true);
 		await cancelRun(run.id);
-		await expect(recordResultWhileRunning(attemptResult(run.id, 2))).resolves.toBe(false);
+		await expect(recordResultWhileRunning(attemptResult(run.id, 2), run)).resolves.toBe(false);
 
 		const [stored] = await db.select().from(s.testRun).where(eq(s.testRun.id, run.id)).execute();
 		expect(stored).toMatchObject({ completedAttempts: 1, passedAttempts: 1, totalTokens: 10 });
@@ -95,7 +96,7 @@ describe('test run queries', () => {
 		await db.update(s.testRun).set({ status: 'running' }).where(eq(s.testRun.id, withoutPlan.id)).execute();
 		await db.update(s.testRun).set({ heartbeatAt: longAgo }).execute();
 
-		await expect(recordHeartbeat(live.id)).resolves.toBe(true);
+		await expect(recordHeartbeat(live)).resolves.toBe(true);
 		await recoverStaleRuns(STALE_INPUT);
 
 		await expect(getRunStatus(queued.id)).resolves.toBe('queued');
@@ -105,7 +106,10 @@ describe('test run queries', () => {
 		await db.update(s.testRun).set({ heartbeatAt: longAgo }).where(eq(s.testRun.id, live.id)).execute();
 		await recoverStaleRuns(STALE_INPUT);
 		await expect(getRunStatus(live.id)).resolves.toBe('queued');
-		await expect(recordHeartbeat(live.id)).resolves.toBe(false);
+		await expect(claimNextQueuedRun(PROJECT_ID, null)).resolves.toMatchObject({ id: live.id, resumeCount: 1 });
+		await expect(recordHeartbeat(live)).resolves.toBe(false);
+		await expect(recordResultWhileRunning(attemptResult(live.id, 1), live)).resolves.toBe(false);
+		await expect(recordHeartbeat({ id: live.id, resumeCount: 1 })).resolves.toBe(true);
 
 		await db
 			.update(s.testRun)
@@ -114,6 +118,18 @@ describe('test run queries', () => {
 			.execute();
 		await recoverStaleRuns(STALE_INPUT);
 		await expect(getRunStatus(live.id)).resolves.toBe('failed');
+	});
+
+	it('lists the latest runs with every active run, however old', async () => {
+		const oldQueued = await createRun({ ...RUN_INPUT, createdAt: new Date(Date.now() - 60_000) });
+		const oldCancelled = await createRun({ ...RUN_INPUT, createdAt: new Date(Date.now() - 60_000) });
+		await cancelRun(oldCancelled.id);
+		const latest = await createRun(RUN_INPUT);
+		await cancelRun(latest.id);
+
+		const runs = await listRuns(PROJECT_ID, 1);
+
+		expect(runs.map((run) => run.id)).toEqual([oldQueued.id, latest.id]);
 	});
 
 	it('lists the runs that selected a test, newest first, even before they recorded a result of it', async () => {
@@ -144,9 +160,9 @@ describe('test run queries', () => {
 
 	it('totals the attempts of each test of a comparison run per context variant', async () => {
 		const run = await createRunningRun({ trigger: 'comparison', totalAttempts: 3 });
-		await recordResultWhileRunning(attemptResult(run.id, 1));
-		await recordResultWhileRunning({ ...attemptResult(run.id, 1), contextVariant: 'draft' });
-		await recordResultWhileRunning({ ...attemptResult(run.id, 2), contextVariant: 'draft', passed: false });
+		await recordResultWhileRunning(attemptResult(run.id, 1), run);
+		await recordResultWhileRunning({ ...attemptResult(run.id, 1), contextVariant: 'draft' }, run);
+		await recordResultWhileRunning({ ...attemptResult(run.id, 2), contextVariant: 'draft', passed: false }, run);
 
 		const totals = await listTestAttemptTotals([run.id]);
 

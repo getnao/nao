@@ -8,6 +8,11 @@ import type { TestModel } from '../types/test-run';
 const ACTIVE_STATUSES: DBTestRun['status'][] = ['queued', 'running'];
 
 type TestRunWithAuthor = DBTestRun & { triggeredByName: string | null };
+/**
+ * The run as one process claimed it. Queuing a run again bumps its `resumeCount`, so the writes of a process that lost
+ * the run match no row once another process claimed it.
+ */
+type RunClaim = Pick<DBTestRun, 'id' | 'resumeCount'>;
 const DEFAULT_RUN_LIST_LIMIT = 50;
 
 export async function createRun(input: NewTestRun): Promise<DBTestRun> {
@@ -98,8 +103,14 @@ export async function getRunStatus(runId: string): Promise<DBTestRun['status'] |
 	return run?.status ?? null;
 }
 
+/** The latest runs of the project, and every active run however old, so the queue always shows in full. */
 export async function listRuns(projectId: string, limit = DEFAULT_RUN_LIST_LIMIT): Promise<TestRunWithAuthor[]> {
-	return selectRunsWithAuthor(eq(s.testRun.projectId, projectId), limit);
+	const [latestRuns, activeRuns] = await Promise.all([
+		selectRunsWithAuthor(eq(s.testRun.projectId, projectId), limit),
+		selectRunsWithAuthor(and(eq(s.testRun.projectId, projectId), inArray(s.testRun.status, ACTIVE_STATUSES))),
+	]);
+	const latestRunIds = new Set(latestRuns.map((run) => run.id));
+	return [...activeRuns.filter((run) => !latestRunIds.has(run.id)), ...latestRuns];
 }
 
 /**
@@ -352,10 +363,10 @@ export async function listResultsOfTest(runIds: string[], testPath: string): Pro
  * The SQLite body is synchronous because Bun commits before an async body's awaited writes run, which would let the
  * totals count a result whose insert failed.
  */
-export async function recordResultWhileRunning(result: NewTestRunResult): Promise<boolean> {
+export async function recordResultWhileRunning(result: NewTestRunResult, claim: RunClaim): Promise<boolean> {
 	if (dbConfig.dialect === Dialect.Sqlite) {
 		return db.transaction((t) => {
-			const updated = foldResultIntoRun(t, result).all();
+			const updated = foldResultIntoRun(t, result, claim).all();
 			if (updated.length === 0) {
 				return false;
 			}
@@ -364,7 +375,7 @@ export async function recordResultWhileRunning(result: NewTestRunResult): Promis
 		});
 	}
 	return db.transaction(async (t) => {
-		const updated = await foldResultIntoRun(t, result).execute();
+		const updated = await foldResultIntoRun(t, result, claim).execute();
 		if (updated.length === 0) {
 			return false;
 		}
@@ -373,38 +384,39 @@ export async function recordResultWhileRunning(result: NewTestRunResult): Promis
 	});
 }
 
-export async function completeRun(runId: string): Promise<void> {
+export async function completeRun(claim: RunClaim): Promise<void> {
 	await db
 		.update(s.testRun)
 		.set({ status: 'completed', completedAt: new Date() })
-		.where(and(eq(s.testRun.id, runId), eq(s.testRun.status, 'running')))
+		.where(isClaimedRun(claim))
 		.execute();
 }
 
-export async function failRun(runId: string, errorMessage: string): Promise<void> {
+export async function failRun(claim: RunClaim, errorMessage: string): Promise<void> {
 	await db
 		.update(s.testRun)
 		.set({ status: 'failed', completedAt: new Date(), errorMessage })
-		.where(and(eq(s.testRun.id, runId), eq(s.testRun.status, 'running')))
+		.where(isClaimedRun(claim))
 		.execute();
 }
 
-export async function cancelRun(runId: string): Promise<boolean> {
+/** Cancels the run while it has one of `statuses`, any active one by default. */
+export async function cancelRun(runId: string, statuses = ACTIVE_STATUSES): Promise<boolean> {
 	const rows = await db
 		.update(s.testRun)
 		.set({ status: 'cancelled', completedAt: new Date() })
-		.where(and(eq(s.testRun.id, runId), inArray(s.testRun.status, ACTIVE_STATUSES)))
+		.where(and(eq(s.testRun.id, runId), inArray(s.testRun.status, statuses)))
 		.returning({ id: s.testRun.id })
 		.execute();
 	return rows.length > 0;
 }
 
-/** Returns whether the run is still running, as another replica may have cancelled it. */
-export async function recordHeartbeat(runId: string): Promise<boolean> {
+/** Returns whether this process still runs the run, as another replica may have cancelled or queued it again. */
+export async function recordHeartbeat(claim: RunClaim): Promise<boolean> {
 	const rows = await db
 		.update(s.testRun)
 		.set({ heartbeatAt: new Date() })
-		.where(and(eq(s.testRun.id, runId), eq(s.testRun.status, 'running')))
+		.where(isClaimedRun(claim))
 		.returning({ id: s.testRun.id })
 		.execute();
 	return rows.length > 0;
@@ -436,7 +448,15 @@ export async function recoverStaleRuns(input: {
 		.execute();
 }
 
-function foldResultIntoRun(t: DBTransaction, result: NewTestRunResult) {
+function isClaimedRun(claim: RunClaim): SQL | undefined {
+	return and(
+		eq(s.testRun.id, claim.id),
+		eq(s.testRun.status, 'running'),
+		eq(s.testRun.resumeCount, claim.resumeCount),
+	);
+}
+
+function foldResultIntoRun(t: DBTransaction, result: NewTestRunResult, claim: RunClaim) {
 	return t
 		.update(s.testRun)
 		.set({
@@ -445,7 +465,7 @@ function foldResultIntoRun(t: DBTransaction, result: NewTestRunResult) {
 			totalTokens: sql`${s.testRun.totalTokens} + ${result.totalTokens ?? 0}`,
 			totalCost: sql`coalesce(${s.testRun.totalCost}, 0) + ${result.totalCost ?? 0}`,
 		})
-		.where(and(eq(s.testRun.id, result.runId), eq(s.testRun.status, 'running')))
+		.where(isClaimedRun(claim))
 		.returning({ id: s.testRun.id });
 }
 
@@ -455,14 +475,15 @@ function selectionIncludes(testPath: string): SQL {
 		: sql`exists (select 1 from json_each(${s.testRun.selection}) where json_each.value = ${testPath})`;
 }
 
-async function selectRunsWithAuthor(where: SQL | undefined, limit: number): Promise<TestRunWithAuthor[]> {
-	const rows = await db
+/** All the matching runs without `limit`. */
+async function selectRunsWithAuthor(where: SQL | undefined, limit?: number): Promise<TestRunWithAuthor[]> {
+	const query = db
 		.select({ run: s.testRun, triggeredByName: s.user.name })
 		.from(s.testRun)
 		.leftJoin(s.user, eq(s.user.id, s.testRun.triggeredByUserId))
 		.where(where)
 		.orderBy(desc(s.testRun.createdAt))
-		.limit(limit)
-		.execute();
+		.$dynamic();
+	const rows = await (limit === undefined ? query : query.limit(limit)).execute();
 	return rows.map(({ run, triggeredByName }) => ({ ...run, triggeredByName }));
 }

@@ -672,7 +672,7 @@ export const startServer = async (opts: { port: number; host: string }) => {
 	}
 
 	startScheduler();
-	startTestRunQueue();
+	const stopTestRunQueue = startTestRunQueue();
 	await startLicenseHeartbeat();
 	await failInterruptedProjectSyncActivities().catch((error) => {
 		logger.error(`Failed to close interrupted project syncs: ${describeError(error)}`, { source: 'system' });
@@ -703,6 +703,7 @@ export const startServer = async (opts: { port: number; host: string }) => {
 			return;
 		}
 		void stopScheduler();
+		void stopTestRunQueue();
 		await drainInFlightRequests(env.SHUTDOWN_DRAIN_DELAY_MS);
 		await handleShutdown();
 	};
