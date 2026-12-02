@@ -69,7 +69,7 @@ function describeFeedbackTrigger(trigger: AutomationFeedbackTrigger): string {
 }
 
 function describeRunOutcomeTrigger({ outcomes }: AutomationRunOutcomeTrigger): string {
-	if (outcomes.length > 1) {
+	if (new Set(outcomes).size > 1) {
 		return 'Any outcome';
 	}
 	return outcomes[0] === 'succeeded' ? 'Succeeded' : 'Failed';

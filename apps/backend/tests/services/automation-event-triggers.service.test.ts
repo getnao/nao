@@ -81,9 +81,10 @@ describe('run outcome automation triggers', () => {
 
 	it('passes the failed tests and a link to the run', async () => {
 		await triggerTestRunAutomations(buildTestRun({ passedAttempts: 1 }), [
-			{ testName: 'revenue', passed: false },
-			{ testName: 'revenue', passed: false },
-			{ testName: 'churn', passed: true },
+			{ testPath: 'sales/revenue.yml', passed: false },
+			{ testPath: 'sales/revenue.yml', passed: false },
+			{ testPath: 'finance/revenue.yml', passed: false },
+			{ testPath: 'sales/churn.yml', passed: true },
 		]);
 
 		expect(mocks.listEventTriggeredAutomations).toHaveBeenCalledWith('project-id', 'test_run');
@@ -97,7 +98,7 @@ describe('run outcome automation triggers', () => {
 				errorMessage: null,
 				passedAttempts: 1,
 				totalAttempts: 2,
-				failedTests: ['revenue'],
+				failedTests: ['sales/revenue.yml', 'finance/revenue.yml'],
 				url: 'https://nao.test/context-hub?testRun=test-run-id',
 			},
 		});

@@ -28,6 +28,8 @@ type EndedTestRun = Pick<
 	'id' | 'projectId' | 'status' | 'errorMessage' | 'passedAttempts' | 'totalAttempts'
 >;
 
+type TestResult = { testPath: string; passed: boolean };
+
 type EventTriggeredAutomations = {
 	projectId: string;
 	eventType: NaoEventType;
@@ -37,10 +39,7 @@ type EventTriggeredAutomations = {
 };
 
 /** Starts the automations listening to the end of scheduled test runs. A cancelled run is no outcome. */
-export async function triggerTestRunAutomations(
-	run: EndedTestRun,
-	results: { testName: string; passed: boolean }[],
-): Promise<void> {
+export async function triggerTestRunAutomations(run: EndedTestRun, results: TestResult[]): Promise<void> {
 	await triggerRunOutcomeAutomations(run.projectId, 'test_run', async () => buildTestRunEvent(run, results));
 }
 
@@ -130,10 +129,7 @@ async function triggerRunOutcomeAutomations(
 	});
 }
 
-function buildTestRunEvent(
-	run: EndedTestRun,
-	results: { testName: string; passed: boolean }[],
-): TestRunTriggerEvent | null {
+function buildTestRunEvent(run: EndedTestRun, results: TestResult[]): TestRunTriggerEvent | null {
 	const outcome = getTestRunOutcome(run);
 	if (!outcome) {
 		return null;
@@ -189,7 +185,8 @@ function getTestRunOutcome(run: EndedTestRun): RunOutcome | null {
 	return run.passedAttempts === run.totalAttempts ? 'succeeded' : 'failed';
 }
 
-function listFailedTests(results: { testName: string; passed: boolean }[]): string[] {
-	const failedTests = new Set(results.filter((result) => !result.passed).map((result) => result.testName));
+/** Test names are only unique within their file, so failed tests are listed by path. */
+function listFailedTests(results: TestResult[]): string[] {
+	const failedTests = new Set(results.filter((result) => !result.passed).map((result) => result.testPath));
 	return [...failedTests].slice(0, MAX_LISTED_FAILED_TESTS);
 }
