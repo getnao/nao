@@ -46,11 +46,7 @@ export function StoriesMonitoring() {
 					onQuickFiltersChange={setQuickFilters}
 					onOpenStory={(story) => setOpenStoryId(story.id)}
 					renderSelectionActions={(selected, clearSelection) => (
-						<StoriesBulkActions
-							key={selected.map((story) => story.id).join()}
-							stories={selected}
-							onClear={clearSelection}
-						/>
+						<StoriesBulkActions stories={selected} onClear={clearSelection} />
 					)}
 				/>
 			</section>
