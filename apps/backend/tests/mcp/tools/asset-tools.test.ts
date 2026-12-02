@@ -44,13 +44,16 @@ describe('MCP story tools on stories shared with the user', () => {
 				source: 'user' as const,
 			})),
 		);
-		await db.insert(s.sharedStory).values({
-			id: 'share-1',
-			storyId: 'shared-story',
-			projectId: 'project-1',
-			userId: 'user-2',
-			visibility: 'specific',
-		});
+		await db.insert(s.sharedStory).values([
+			{
+				id: 'share-1',
+				storyId: 'shared-story',
+				projectId: 'project-1',
+				userId: 'user-2',
+				visibility: 'specific',
+			},
+			{ id: 'own-share', storyId: 'own-story', projectId: 'project-1', userId: 'user-1', visibility: 'project' },
+		]);
 		await db.insert(s.sharedStoryAccess).values({ sharedStoryId: 'share-1', userId: 'user-1' });
 	});
 

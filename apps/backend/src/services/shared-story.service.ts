@@ -58,8 +58,7 @@ export async function listStoryIdsSharedWithUser(
 	if (await hasEffectiveWarehouseRestrictions(projectId, userId)) {
 		return [];
 	}
-	const shares = await sharedStoryQueries.listUserSharedStories(projectId, userId, options);
-	return shares.filter((share) => share.ownerUserId !== userId).map((share) => share.storyId);
+	return sharedStoryQueries.listStoryIdsSharedWithUser(projectId, userId, options);
 }
 
 /**
