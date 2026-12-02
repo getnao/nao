@@ -63,11 +63,14 @@ function DiffSummary({ diff, rows, sides }: { diff: TestDataDiff; rows: GridRow[
 	const differences = summarizeDifferences(diff, rows, sides);
 	return (
 		<p className='shrink-0 border-b px-3 py-1.5 text-muted-foreground'>
-			{differences.length > 0
-				? differences.join(' · ')
-				: `All ${rows.length} ${pluralize('row', rows.length)} match.`}
+			{diff.isTruncated && `In the first ${rows.length} ${pluralize('row', rows.length)}: `}
+			{differences.length > 0 ? differences.join(' · ') : describeMatch(rows.length, diff.isTruncated)}
 		</p>
 	);
+}
+
+function describeMatch(rowCount: number, isTruncated: boolean): string {
+	return isTruncated ? 'everything matches.' : `All ${rowCount} ${pluralize('row', rowCount)} match.`;
 }
 
 function DiffGrid({ diff, rows, sides }: { diff: TestDataDiff; rows: GridRow[]; sides: DiffSides }) {
@@ -326,7 +329,6 @@ function DiffCell({
 	return <CellValue value={shown} className={cn('block', alignment)} />;
 }
 
-/** The second side's value, marked, then the first side's value it should have matched, named. */
 function ChangedCell({
 	expected,
 	actual,
@@ -404,7 +406,6 @@ function describeRow(kind: RowKind, sides: DiffSides): string | null {
 	}
 }
 
-/** The differences in words, empty when both sides hold the same rows and columns. */
 function summarizeDifferences(diff: TestDataDiff, rows: GridRow[], sides: DiffSides): string[] {
 	const changedCellCount = rows.reduce((total, row) => total + countChangedCells(row.row), 0);
 	const missingRowCount = rows.filter((row) => row.kind === 'missing').length;

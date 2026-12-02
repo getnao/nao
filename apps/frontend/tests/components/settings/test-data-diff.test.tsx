@@ -35,10 +35,13 @@ describe('TestDataDiffView', () => {
 		expect(screen.getByText('Not compared: orders, only in improve-revenue.')).toBeTruthy();
 	});
 
-	it('says when every row matches', () => {
-		render(<TestDataDiffView diff={{ ...DIFF, rows: [DIFF.rows[1]] }} sides={SIDES} />);
+	it.each([
+		{ isTruncated: false, summary: 'All 1 row match.' },
+		{ isTruncated: true, summary: 'In the first 1 row: everything matches.' },
+	])('says when every stored row matches, truncated: $isTruncated', ({ isTruncated, summary }) => {
+		render(<TestDataDiffView diff={{ ...DIFF, rows: [DIFF.rows[1]], isTruncated }} sides={SIDES} />);
 
-		expect(screen.getByText('All 1 row match.')).toBeTruthy();
+		expect(screen.getByRole('paragraph').textContent).toBe(summary);
 	});
 
 	it('shows a changed value next to the one it should match, and says which rows only one side has', () => {
