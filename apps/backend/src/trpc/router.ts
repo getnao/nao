@@ -14,6 +14,7 @@ import { citationRoutes } from './citation.routes';
 import { contextExplorerRoutes } from './context-explorer.routes';
 import { contextRecommendationRoutes } from './context-recommendation.routes';
 import { customStoryViewerRoutes } from './custom-story-viewer.routes';
+import { dbtChartsRoutes } from './dbt-charts.routes';
 import { decisionRoutes } from './decision.routes';
 import { embedRoutes } from './embed.routes';
 import { favoriteRoutes } from './favorite.routes';
@@ -70,6 +71,7 @@ export const trpcRouter = router({
 	sharedChat: sharedChatRoutes,
 	sidebarMenu: sidebarMenuRoutes,
 	customStoryViewer: customStoryViewerRoutes,
+	dbtCharts: dbtChartsRoutes,
 	standaloneCustomStory: standaloneCustomStoryRoutes,
 	automation: automationRoutes,
 	monitoring: monitoringRoutes,

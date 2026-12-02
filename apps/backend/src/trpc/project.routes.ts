@@ -36,6 +36,7 @@ import * as whatsappConfigQueries from '../queries/project-whatsapp-config.queri
 import * as projectWhatsappLinkQueries from '../queries/project-whatsapp-link.queries';
 import * as storyQueries from '../queries/story.queries';
 import * as userQueries from '../queries/user.queries';
+import { resolveSeatedProjectRole } from '../services/cloud-billing-access.service';
 import {
 	createGitContext,
 	createSafeFileAccess,
@@ -85,6 +86,7 @@ import {
 } from '../services/warehouse-connection-credentials';
 import {
 	getProjectWarehouseCredentialsSummaries,
+	updateProjectGithubContextToken,
 	updateProjectWarehouseCredentials,
 } from '../services/warehouse-credentials';
 import { AgentSettings } from '../types/agent-settings';
@@ -98,7 +100,8 @@ import {
 	modelSettingsMapSchema,
 	type ProviderSettings,
 } from '../types/llm';
-import { warehouseCredentialsSchema } from '../types/warehouse';
+import { githubFineGrainedAccessTokenSchema } from '../types/onboarding/warehouse-provisioning';
+import { warehouseConnectionCredentialsUpdateSchema, warehouseCredentialsSchema } from '../types/warehouse';
 import { getChatContextUsage } from '../utils/chat-context-usage';
 import { isValidIsoDateString } from '../utils/date';
 import {
@@ -366,7 +369,8 @@ export const projectRoutes = {
 		if (!project) {
 			return null;
 		}
-		const userRole = await projectQueries.getUserRoleInProject(project.id, ctx.user.id);
+		const storedRole = await projectQueries.getUserRoleInProject(project.id, ctx.user.id);
+		const userRole = await resolveSeatedProjectRole(project, ctx.user.id, storedRole);
 		return { id: project.id, name: project.name, path: project.path, userRole };
 	}),
 
@@ -1427,6 +1431,7 @@ export const projectRoutes = {
 					})
 					.optional(),
 				mapEnabled: z.boolean().optional(),
+				dbtChartsEnabled: z.boolean().optional(),
 				requireConversationFeedback: z.boolean().optional(),
 				transcribe: z
 					.object({
@@ -1475,6 +1480,7 @@ export const projectRoutes = {
 			const merged: AgentSettings = {
 				memoryEnabled: input.memoryEnabled ?? existing.memoryEnabled,
 				mapEnabled: input.mapEnabled ?? existing.mapEnabled,
+				dbtChartsEnabled: input.dbtChartsEnabled ?? existing.dbtChartsEnabled,
 				requireConversationFeedback: input.requireConversationFeedback ?? existing.requireConversationFeedback,
 				experimental: { ...existing.experimental, ...input.experimental },
 				transcribe: { ...existing.transcribe, ...input.transcribe },
@@ -1493,6 +1499,7 @@ export const projectRoutes = {
 				sql_query_tag_enabled: merged.sql?.queryTag?.enabled,
 				codemode_enabled: merged.experimental?.codemode,
 				map_enabled: merged.mapEnabled,
+				dbt_charts_enabled: merged.dbtChartsEnabled,
 				memory_enabled: merged.memoryEnabled,
 				require_conversation_feedback: merged.requireConversationFeedback,
 				web_search_enabled: merged.webSearch?.enabled,
@@ -1718,7 +1725,7 @@ export const projectRoutes = {
 		}
 
 		const access = await createSafeFileAccess(ctx.project.id, ctx.project.path, ctx.user);
-		const summary = await getWarehouseConfigSummary(access);
+		const summary = await getWarehouseConfigSummary(ctx.project.id, access);
 		if (!summary) {
 			return [];
 		}
@@ -1746,14 +1753,21 @@ export const projectRoutes = {
 			void mcpService.refreshProjectConfig(ctx.project.id);
 		}),
 
-	updateWarehouseConnectionCredentials: adminProtectedProcedure
+	updateGithubContextToken: adminProtectedProcedure
 		.input(
 			z.object({
 				connectionName: z.string().trim().min(1).max(200),
-				configHash: z.string().regex(/^[a-f0-9]{64}$/),
-				values: z.record(z.string(), z.string().min(1)),
+				accessToken: githubFineGrainedAccessTokenSchema.nullable(),
 			}),
 		)
+		.mutation(async ({ ctx, input }) => {
+			await updateProjectGithubContextToken(ctx.project.id, input.connectionName, input.accessToken);
+			await reconcileProjectReadiness(ctx.project.id);
+			void mcpService.refreshProjectConfig(ctx.project.id);
+		}),
+
+	updateWarehouseConnectionCredentials: adminProtectedProcedure
+		.input(warehouseConnectionCredentialsUpdateSchema)
 		.mutation(async ({ ctx, input }) => {
 			assertCloudWarehouseCredentialEditing();
 			if (!ctx.project.path) {

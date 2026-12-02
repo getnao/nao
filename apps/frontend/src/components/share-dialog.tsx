@@ -366,15 +366,17 @@ function ShareFolderSelect({
 						<ChevronDown className='size-4 shrink-0 opacity-50 transition-transform duration-200 [[data-state=open]_&]:rotate-180' />
 					</button>
 				</PopoverTrigger>
-				<PopoverContent align='end' className='w-72 border-0 p-0'>
-					<FolderTreeSelect
-						tree={tree}
-						selectedId={value}
-						currentId={currentId}
-						onSelect={select}
-						isDisabled={(folder) => !canSelect(folder)}
-						isRootDisabled={!canSelect(null)}
-					/>
+				<PopoverContent align='end' className='w-72 border-0 bg-background p-0'>
+					<div className='rounded-md dark:bg-input/30'>
+						<FolderTreeSelect
+							tree={tree}
+							selectedId={value}
+							currentId={currentId}
+							onSelect={select}
+							isDisabled={(folder) => !canSelect(folder)}
+							isRootDisabled={!canSelect(null)}
+						/>
+					</div>
 				</PopoverContent>
 			</Popover>
 		</div>

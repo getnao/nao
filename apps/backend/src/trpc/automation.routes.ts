@@ -3,6 +3,7 @@ import {
 	type AutomationEventTriggers,
 	FEEDBACK_SOURCES,
 	FEEDBACK_VOTES,
+	RUN_OUTCOMES,
 	SHARE_ROLES,
 	SHARE_VISIBILITY,
 	type UserRole,
@@ -24,6 +25,7 @@ import * as projectQueries from '../queries/project.queries';
 import * as scheduledJobQueries from '../queries/scheduled-job.queries';
 import { agentService } from '../services/agent';
 import { startAutomationEditChat } from '../services/automation-editor.service';
+import { canRoleReceiveContextEvents } from '../services/automation-event-triggers.service';
 import { canRoleReceiveChatFeedback } from '../services/automation-feedback-trigger.service';
 import { getAutomationShareSettings, saveAutomationShareSettings } from '../services/automation-share.service';
 import { inferAutomationTitle } from '../services/automation-title';
@@ -122,6 +124,11 @@ const integrationSchema = z
 	})
 	.default({});
 
+const runOutcomeTriggerSchema = z.object({
+	enabled: z.boolean().default(true),
+	outcomes: z.array(z.enum(RUN_OUTCOMES)).min(1, 'Pick at least one outcome.'),
+});
+
 const eventTriggersSchema = z
 	.object({
 		feedback: z
@@ -131,6 +138,8 @@ const eventTriggersSchema = z
 				sources: z.array(z.enum(FEEDBACK_SOURCES)).min(1, 'Pick at least one source.'),
 			})
 			.optional(),
+		test_run: runOutcomeTriggerSchema.optional(),
+		recommendation_run: runOutcomeTriggerSchema.optional(),
 	})
 	.default({});
 
@@ -195,7 +204,7 @@ export const automationRoutes = {
 
 	create: automationMutationProcedure.input(createAutomationSchema).mutation(async ({ ctx, input }) => {
 		await assertUserGroupFeatureForTrpc(ctx.project.id, ctx.user.id, 'automationCreation');
-		assertTriggers(input, ctx.userRole);
+		assertTriggers(input, [ctx.userRole]);
 		const { cron, enabled, title, editorChatId, ...promptInput } = input;
 		const modelSelection =
 			input.modelProvider && input.modelId
@@ -245,11 +254,13 @@ export const automationRoutes = {
 		.input(writeAutomationSchema.extend({ id: z.string() }))
 		.use(enablingAutomationBillingMiddleware)
 		.mutation(async ({ ctx, input }) => {
-			assertTriggers(input, ctx.userRole);
 			const { id, cron, enabled, ...data } = input;
-			if (!(await automationQueries.getAutomation(ctx.project.id, ctx.user.id, id, 'editor'))) {
+			const existing = await automationQueries.getAutomation(ctx.project.id, ctx.user.id, id, 'editor');
+			if (!existing) {
 				return null;
 			}
+			const ownerRole = await projectQueries.getUserRoleInProject(ctx.project.id, existing.userId);
+			assertTriggers(input, [ctx.userRole, ownerRole]);
 			const automation = await automationQueries.updateAutomation(ctx.project.id, id, {
 				...data,
 				scheduleDescription: data.scheduleDescription || null,
@@ -569,9 +580,10 @@ async function removeAutomationSchedule(automationId: string): Promise<Automatio
 	return cleared;
 }
 
+/** Events reach the automation's owner and shape what its editors receive, so every one of them must be allowed. */
 function assertTriggers(
 	{ cron, webhookEnabled, eventTriggers }: AutomationTriggersInput,
-	userRole: UserRole | null,
+	roles: (UserRole | null)[],
 ): void {
 	if (!cron.trim() && !webhookEnabled && !hasEnabledEventTrigger(eventTriggers)) {
 		throw new TRPCError({ code: 'BAD_REQUEST', message: 'Add at least one trigger.' });
@@ -579,10 +591,21 @@ function assertTriggers(
 	if (cron.trim()) {
 		assertValidCron(cron.trim());
 	}
-	if (eventTriggers.feedback?.sources.includes('chat') && !canRoleReceiveChatFeedback(userRole)) {
+	if (
+		eventTriggers.feedback?.enabled &&
+		eventTriggers.feedback.sources.includes('chat') &&
+		!roles.every(canRoleReceiveChatFeedback)
+	) {
 		throw new TRPCError({
 			code: 'FORBIDDEN',
 			message: 'Only admins and context admins can trigger automations on chat feedback.',
+		});
+	}
+	const hasRunTrigger = Boolean(eventTriggers.test_run?.enabled || eventTriggers.recommendation_run?.enabled);
+	if (hasRunTrigger && !roles.every(canRoleReceiveContextEvents)) {
+		throw new TRPCError({
+			code: 'FORBIDDEN',
+			message: 'Only admins and context admins can trigger automations on test and recommendation runs.',
 		});
 	}
 }

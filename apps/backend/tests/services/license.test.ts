@@ -2,8 +2,10 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { exportSPKI, generateKeyPair, SignJWT } from 'jose';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 
+import s from '../../src/db/abstractSchema';
+import { db } from '../../src/db/db';
 import { __reloadEnvForTesting } from '../../src/env';
 import {
 	getLicense,
@@ -29,8 +31,17 @@ const EIGHT_DAYS_AGO_SECONDS = -8 * 24 * 60 * 60;
 
 const createTemporaryFolder = useTemporaryFolders();
 
+vi.mock('../../src/db/db', async () => {
+	const { createInMemoryDb } = await import('../helpers/in-memory-db');
+	return { db: createInMemoryDb() };
+});
+
 describe('license.service', () => {
 	restoreProcessEnvAfterEach({ afterRestore: __reloadEnvForTesting });
+
+	afterAll(() => {
+		db.$client.close();
+	});
 
 	afterEach(() => {
 		stopLicenseHeartbeat();
@@ -259,6 +270,29 @@ describe('license.service', () => {
 		expect(body.additionalInfo.userCount === null || typeof body.additionalInfo.userCount === 'number').toBe(true);
 	});
 
+	it('leaves the messages of test runs out of the startup ping usage', async () => {
+		const fetch = vi.fn(async () => new Response(null, { status: 201 }));
+		process.env.MODE = 'prod';
+		setLicenseEnv({ licensePath: undefined });
+		vi.stubGlobal('fetch', fetch);
+		await seedChatMessages([
+			{ role: 'user', source: 'web' },
+			{ role: 'user', source: null },
+			{ role: 'user', source: 'test' },
+			{ role: 'assistant', source: 'web', inputNoCacheTokens: 10, outputTotalTokens: 4 },
+			{ role: 'assistant', source: null, inputCacheReadTokens: 3, inputCacheWriteTokens: 2 },
+			{ role: 'assistant', source: 'test', inputNoCacheTokens: 500, outputTotalTokens: 500 },
+		]);
+
+		await pingLicensesServer();
+
+		const [, init] = fetch.mock.calls[0] as [string, RequestInit];
+		expect(JSON.parse(String(init.body)).additionalInfo).toMatchObject({
+			messageCount: 2,
+			tokenCounts: { input: 10, cacheRead: 3, cacheWrite: 2, output: 4 },
+		});
+	});
+
 	it('expires offline licenses strictly at expiresAt', async () => {
 		await installSignedLicense({ isOffline: true }, { expiresInSeconds: -60 });
 
@@ -304,6 +338,13 @@ async function installSignedLicense(
 	const licenseFile = await createSignedLicenseFile(claims, options);
 	setLicenseEnv(licenseFile);
 	return licenseFile;
+}
+
+async function seedChatMessages(messages: Omit<typeof s.chatMessage.$inferInsert, 'chatId'>[]): Promise<void> {
+	await db.insert(s.user).values({ id: 'ping-user', name: 'Ping', email: 'ping-user@example.com' });
+	await db.insert(s.project).values({ id: 'ping-project', name: 'Ping', type: 'local', path: '/tmp/ping' });
+	await db.insert(s.chat).values({ id: 'ping-chat', userId: 'ping-user', projectId: 'ping-project', title: 'Ping' });
+	await db.insert(s.chatMessage).values(messages.map((message) => ({ ...message, chatId: 'ping-chat' })));
 }
 
 function setLicenseEnv({ licensePath, publicKeyPem }: LicenseEnv): void {

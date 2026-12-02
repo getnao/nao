@@ -14,6 +14,7 @@ export interface StoryCostRow {
 export interface MonitoredStoryRow {
 	id: string;
 	title: string;
+	slug: string;
 	chatId: string | null;
 	isLive: boolean;
 	archivedAt: Date | null;
@@ -137,6 +138,7 @@ export async function listProjectStories(projectId: string): Promise<MonitoredSt
 		.select({
 			id: s.story.id,
 			title: s.story.title,
+			slug: s.story.slug,
 			chatId: s.story.chatId,
 			isLive: s.story.isLive,
 			archivedAt: s.story.archivedAt,

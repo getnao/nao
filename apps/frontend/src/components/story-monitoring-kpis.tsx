@@ -60,41 +60,71 @@ export function StoryMonitoringKpis({ storyId, monitoring }: { storyId: string; 
 /** The daily cost that sends the owner an alert; empty goes back to the default. */
 function CostLimitEditor({ storyId, limitUsd }: { storyId: string; limitUsd: number }) {
 	const queryClient = useQueryClient();
-	const [isOpen, setIsOpen] = useState(false);
-	const [draft, setDraft] = useState(String(limitUsd));
 	const setLimit = useMutation(
 		trpc.monitoring.setStoryCostLimit.mutationOptions({
-			onSuccess: async () => {
-				setIsOpen(false);
-				await queryClient.invalidateQueries({ queryKey: trpc.monitoring.getStory.queryKey({ storyId }) });
-			},
+			onSuccess: () =>
+				queryClient.invalidateQueries({ queryKey: trpc.monitoring.getStory.queryKey({ storyId }) }),
 		}),
 	);
+	return (
+		<CostLimitPopover
+			title='Alert me when this story costs more than'
+			limitUsd={limitUsd}
+			onSave={(nextLimitUsd) => setLimit.mutateAsync({ storyId, limitUsd: nextLimitUsd })}
+		>
+			<button type='button' className='flex items-center gap-1 hover:text-foreground'>
+				<span className='w-3 border-t border-dashed border-destructive/60' />
+				alert at {formatUsd(limitUsd)}/day
+				<Pencil className='size-2.5' />
+			</button>
+		</CostLimitPopover>
+	);
+}
+
+/** Closes once the limit is saved; `children` is the button that opens it. */
+export function CostLimitPopover({
+	title,
+	limitUsd,
+	onSave,
+	children,
+}: {
+	title: string;
+	limitUsd?: number;
+	onSave: (limitUsd: number | null) => Promise<unknown>;
+	children: ReactNode;
+}) {
+	const initialDraft = limitUsd === undefined ? '' : String(limitUsd);
+	const [isOpen, setIsOpen] = useState(false);
+	const [isSaving, setIsSaving] = useState(false);
+	const [draft, setDraft] = useState(initialDraft);
 	const parsed = draft.trim() === '' ? null : Number(draft);
 	const isValid = parsed === null || (Number.isFinite(parsed) && parsed > 0);
+	const save = async () => {
+		setIsSaving(true);
+		const isSaved = await onSave(parsed).then(
+			() => true,
+			() => false,
+		);
+		setIsSaving(false);
+		setIsOpen(!isSaved);
+	};
 	return (
 		<Popover
 			open={isOpen}
 			onOpenChange={(open) => {
 				setIsOpen(open);
-				setDraft(String(limitUsd));
+				setDraft(initialDraft);
 			}}
 		>
-			<PopoverTrigger asChild>
-				<button type='button' className='flex items-center gap-1 hover:text-foreground'>
-					<span className='w-3 border-t border-dashed border-destructive/60' />
-					alert at {formatUsd(limitUsd)}/day
-					<Pencil className='size-2.5' />
-				</button>
-			</PopoverTrigger>
+			<PopoverTrigger asChild>{children}</PopoverTrigger>
 			<PopoverContent align='start' className='flex w-60 flex-col gap-2 text-xs'>
-				<span className='font-medium'>Alert me when this story costs more than</span>
+				<span className='font-medium'>{title}</span>
 				<form
 					className='flex items-center gap-2'
 					onSubmit={(event) => {
 						event.preventDefault();
 						if (isValid) {
-							setLimit.mutate({ storyId, limitUsd: parsed });
+							void save();
 						}
 					}}
 				>
@@ -109,7 +139,7 @@ function CostLimitEditor({ storyId, limitUsd }: { storyId: string; limitUsd: num
 						autoFocus
 					/>
 					<span className='shrink-0 text-muted-foreground'>/ day</span>
-					<Button type='submit' size='sm' disabled={!isValid || setLimit.isPending}>
+					<Button type='submit' size='sm' disabled={!isValid || isSaving}>
 						Save
 					</Button>
 				</form>

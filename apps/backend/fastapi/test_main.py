@@ -1,4 +1,5 @@
 import json
+import sys
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -6,6 +7,7 @@ from unittest.mock import patch
 
 import duckdb
 import main
+import nao_core
 import pytest
 import yaml
 from api_models import EnforcedTableAccess
@@ -23,7 +25,7 @@ UNENFORCED_ROW_SECURITY = {"enforced": False}
 class TestClient(FastApiTestClient):
     def request(self, method, url, **kwargs):
         request_json = kwargs.get("json")
-        if url in {"/execute_sql", "/validate_sql"} and isinstance(request_json, dict):
+        if url in {"/execute_sql", "/validate_sql", "/dbt_charts/render"} and isinstance(request_json, dict):
             kwargs["json"] = {
                 "column_security": UNENFORCED_COLUMN_SECURITY,
                 "row_security": UNENFORCED_ROW_SECURITY,
@@ -1707,3 +1709,128 @@ def test_describe_semantic_layer_without_semantic_layer(duckdb_project_folder):
 
     assert response.status_code == 400
     assert "semantic_layer" in response.json()["detail"]
+
+
+USERS_BOARD = """
+queries:
+  users: SELECT {columns} FROM users
+charts:
+  users:
+    type: table
+    query: users
+rows: [users]
+"""
+
+
+def render_users_board(project_folder: str, columns: str):
+    pytest.importorskip("dbt_charts")
+    return TestClient(app, headers=INTERNAL_HEADERS).post(
+        "/dbt_charts/render",
+        json={
+            "board": USERS_BOARD.format(columns=columns),
+            "format": "text",
+            "nao_project_folder": project_folder,
+            "table_access": UNENFORCED_TABLE_ACCESS,
+            "enforce_excluded_columns": True,
+        },
+    )
+
+
+def test_dbt_charts_board_runs_its_queries_on_the_project_database(duckdb_project_with_excluded_columns):
+    response = render_users_board(duckdb_project_with_excluded_columns, "id, name")
+
+    assert response.status_code == 200, response.text
+    assert response.json()["errors"] == []
+    assert "Alice" in response.json()["output"]
+
+
+def test_dbt_charts_board_queries_go_through_the_sql_guards(duckdb_project_with_excluded_columns):
+    response = render_users_board(duckdb_project_with_excluded_columns, "email")
+
+    assert response.status_code == 200, response.text
+    assert "excluded column(s): main.users.email" in " ".join(response.json()["errors"])
+    assert "alice@example.com" not in response.json()["output"]
+
+
+def test_dbt_charts_board_file_is_listed_and_renders_from_its_path(duckdb_project_with_excluded_columns):
+    pytest.importorskip("dbt_charts")
+    board_file = Path(duckdb_project_with_excluded_columns) / "repos" / "shop" / "charts" / "users.yml"
+    board_file.parent.mkdir(parents=True)
+    board_file.write_text("title: Users\n" + USERS_BOARD.format(columns="id, name"))
+    client = TestClient(app, headers=INTERNAL_HEADERS)
+
+    listed = client.post("/dbt_charts/boards", json={"nao_project_folder": duckdb_project_with_excluded_columns})
+    rendered = client.post(
+        "/dbt_charts/render",
+        json={
+            "path": "repos/shop/charts/users.yml",
+            "format": "text",
+            "nao_project_folder": duckdb_project_with_excluded_columns,
+            "table_access": UNENFORCED_TABLE_ACCESS,
+        },
+    )
+
+    assert listed.status_code == 200, listed.text
+    assert [(board["path"], board["title"], board["chart_types"]) for board in listed.json()["boards"]] == [
+        ("repos/shop/charts/users.yml", "Users", ["table"])
+    ]
+    assert rendered.status_code == 200, rendered.text
+    assert rendered.json()["errors"] == []
+    assert "Alice" in rendered.json()["output"]
+
+
+def test_dbt_charts_board_query_carries_the_tag_of_its_database(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    pytest.importorskip("dbt_charts")
+    executed: list[str] = []
+
+    class DatabaseConfig:
+        name = "warehouse"
+        type = "duckdb"
+        allow_listed_only = False
+
+        def get_database_name(self) -> str:
+            return "warehouse"
+
+        def requires_user_access_token(self) -> bool:
+            return False
+
+        def execute_sql(self, sql: str):
+            executed.append(sql)
+            return main.pd.DataFrame({"id": [1]})
+
+    config = SimpleNamespace(databases=[DatabaseConfig()])
+    monkeypatch.setattr(main.NaoConfig, "try_load", staticmethod(lambda *args, **kwargs: config))
+
+    response = TestClient(app, headers=INTERNAL_HEADERS).post(
+        "/dbt_charts/render",
+        json={
+            "board": USERS_BOARD.format(columns="id"),
+            "format": "text",
+            "nao_project_folder": str(tmp_path),
+            "table_access": UNENFORCED_TABLE_ACCESS,
+            "query_tag": {"comment": "nao"},
+            "query_tags": {"warehouse": {"comment": "nao warehouse"}, "lake": {"comment": "nao lake"}},
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    assert [sql.splitlines()[0] for sql in executed] == ["/* nao warehouse */"]
+
+
+def test_dbt_charts_routes_say_when_the_extra_is_not_installed(monkeypatch):
+    monkeypatch.delattr(nao_core, "dbt_charts", raising=False)
+    monkeypatch.setitem(sys.modules, "nao_core.dbt_charts", None)
+
+    response = TestClient(app, headers=INTERNAL_HEADERS).get("/dbt_charts/skills/chart")
+
+    assert response.status_code == 501
+    assert "nao-core[dbt-charts]" in response.json()["detail"]
+
+
+@pytest.mark.parametrize(("name", "status_code"), [("chart", 200), ("not-a-skill", 404)])
+def test_dbt_charts_skill_is_read_from_the_installed_package(name: str, status_code: int):
+    pytest.importorskip("dbt_charts")
+
+    response = TestClient(app, headers=INTERNAL_HEADERS).get(f"/dbt_charts/skills/{name}")
+
+    assert response.status_code == status_code

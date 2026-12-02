@@ -145,6 +145,8 @@ const FORM_PANEL_MAX_WIDTH = 720;
 const CHART_PANEL_MIN_WIDTH = 320;
 const PANEL_OVERFLOW_HIDDEN = { overflow: 'hidden' } as const;
 const PANEL_SCROLL_Y = { overflowY: 'auto' } as const;
+const COLUMN_SELECT_TRIGGER_CLASS =
+	'w-full min-w-0 bg-panel [&_svg]:text-foreground! [&_svg]:opacity-100! *:data-[slot=select-value]:block *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:truncate';
 
 /**
  * Chart editor dialog: the query result columns on the left, the configuration form in the
@@ -580,9 +582,7 @@ function ChartConfigEditForm({
 			{draft.chart_type !== 'kpi_card' && (
 				<div className='grid gap-3 py-2'>
 					<span className='text-sm font-semibold text-foreground'>X-axis</span>
-					<div
-						className={`grid gap-3 items-end ${supportsAxisLabels ? 'grid-cols-[1fr_1fr_1fr]' : 'grid-cols-[1fr_1fr]'}`}
-					>
+					<div className={`grid gap-3 items-end ${supportsAxisLabels ? 'grid-cols-3' : 'grid-cols-2'}`}>
 						<div className='grid gap-1'>
 							<span className='text-xs text-muted-foreground'>Column</span>
 							<ColumnSelect
@@ -659,7 +659,7 @@ function ChartConfigEditForm({
 						<Plus className='size-3.5' /> Add series
 					</Button>
 				</div>
-				<div className='flex flex-col gap-3'>
+				<div className='@container flex flex-col gap-3'>
 					{draft.series.map((series, index) => {
 						const placement: UnitPlacement = series.value_format?.prefix ? 'prefix' : 'suffix';
 						const unit =
@@ -668,21 +668,20 @@ function ChartConfigEditForm({
 								: (series.value_format?.suffix ?? '');
 						const isOpen = openValueFormatIndexes.has(index);
 						const row = (
-							<div
-								className={`grid ${isCombo ? 'grid-cols-[1fr_1fr_auto_auto_auto_auto]' : 'grid-cols-[1fr_1fr_auto_auto_auto]'} gap-2 items-center`}
-							>
+							<div className='flex flex-wrap items-center gap-2'>
 								<ColumnSelect
 									value={series.data_key}
 									columns={availableColumns.length > 0 ? availableColumns : [series.data_key]}
 									onChange={(value) => updateSeriesAt(index, { data_key: value })}
 									draggedColumnKind={draggedColumnKind}
 									acceptsKind={acceptNumericKind}
+									className='basis-full @lg:grow @lg:basis-32'
 								/>
 								<Input
 									value={series.label ?? ''}
 									onChange={(e) => updateSeriesAt(index, { label: e.target.value || undefined })}
 									placeholder='Label (optional)'
-									className='h-8 rounded-lg text-sm bg-panel'
+									className='h-8 grow basis-32 rounded-lg text-sm bg-panel'
 								/>
 								{isCombo && (
 									<YAxisSideToggle
@@ -997,9 +996,10 @@ interface ColumnSelectProps {
 	onChange: (value: string) => void;
 	draggedColumnKind: ColumnValueKind | null;
 	acceptsKind?: (kind: ColumnValueKind) => boolean;
+	className?: string;
 }
 
-function ColumnSelect({ value, columns, onChange, draggedColumnKind, acceptsKind }: ColumnSelectProps) {
+function ColumnSelect({ value, columns, onChange, draggedColumnKind, acceptsKind, className }: ColumnSelectProps) {
 	const { isOver, dropTargetProps } = useColumnDropTarget({ onDrop: onChange, acceptsKind });
 	const isDropCandidate = draggedColumnKind !== null && (acceptsKind?.(draggedColumnKind) ?? true);
 	const columnsWithValues = getSelectableColumns(columns);
@@ -1008,13 +1008,14 @@ function ColumnSelect({ value, columns, onChange, draggedColumnKind, acceptsKind
 		<div
 			{...dropTargetProps}
 			className={cn(
-				'rounded-md',
+				'min-w-0 rounded-md',
 				isDropCandidate && 'outline-2 outline-offset-2 outline-primary/40 outline-dashed',
 				isOver && 'outline-primary outline-solid',
+				className,
 			)}
 		>
 			<Select value={value} onValueChange={onChange} disabled={items.length === 0}>
-				<SelectTrigger className='w-full text-sm bg-panel [&_svg]:text-foreground! [&_svg]:opacity-100!'>
+				<SelectTrigger className={COLUMN_SELECT_TRIGGER_CLASS}>
 					<SelectValue placeholder='Select column' />
 				</SelectTrigger>
 				<SelectContent className='bg-panel [&_svg]:text-foreground! [&_svg]:opacity-100!'>
@@ -1143,7 +1144,7 @@ function BreakdownFields({ columns, breakdownKey, breakdownLimit, onChange }: Br
 	return (
 		<div className='grid gap-3 py-2'>
 			<span className='text-sm font-semibold text-foreground'>Break down by</span>
-			<div className='grid grid-cols-[2fr_1fr] gap-3 items-end'>
+			<div className='grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)] gap-3 items-end'>
 				<div className='grid gap-1'>
 					<span className='text-xs text-muted-foreground'>Column</span>
 					<Select
@@ -1155,7 +1156,7 @@ function BreakdownFields({ columns, breakdownKey, breakdownLimit, onChange }: Br
 							})
 						}
 					>
-						<SelectTrigger className='w-full bg-panel [&_svg]:text-foreground! [&_svg]:opacity-100!'>
+						<SelectTrigger className={COLUMN_SELECT_TRIGGER_CLASS}>
 							<SelectValue />
 						</SelectTrigger>
 						<SelectContent className='border-none bg-panel [&_svg]:text-foreground! [&_svg]:opacity-100!'>

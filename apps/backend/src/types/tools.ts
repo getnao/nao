@@ -64,6 +64,8 @@ export interface ToolContext {
 	personalSkills?: PersonalSkill[];
 	/** Whether the user may write personal skills, which gives the run the tools of nao's own MCP server. */
 	canManagePersonalSkills?: boolean;
+	/** Whether nao's own MCP server lets the run search and read the user's past chats; off when the outcome must not depend on who runs it. */
+	readsPastChats?: boolean;
 	/**
 	 * The user's identity provider access token (Microsoft Entra ID or OIDC, EE only), forwarded to
 	 * warehouses that run queries as the signed-in user; always null in the open-source edition.

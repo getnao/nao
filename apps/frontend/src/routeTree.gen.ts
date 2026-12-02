@@ -32,6 +32,7 @@ import { Route as SidebarLayoutChatLayoutIndexRouteImport } from './routes/_side
 import { Route as EmbedStoryStoryIdRouteImport } from './routes/embed.story.$storyId'
 import { Route as EmbedMapMapEmbedIdRouteImport } from './routes/embed.map.$mapEmbedId'
 import { Route as EmbedChartChartEmbedIdRouteImport } from './routes/embed.chart.$chartEmbedId'
+import { Route as SidebarLayoutStoriesBoardRouteImport } from './routes/_sidebar-layout.stories.board'
 import { Route as SidebarLayoutStoriesStoryIdRouteImport } from './routes/_sidebar-layout.stories.$storyId'
 import { Route as SidebarLayoutSharedChatShareIdRouteImport } from './routes/_sidebar-layout.shared-chat.$shareId'
 import { Route as SidebarLayoutSettingsWhiteLabelRouteImport } from './routes/_sidebar-layout.settings.white-label'
@@ -204,6 +205,12 @@ const EmbedChartChartEmbedIdRoute = EmbedChartChartEmbedIdRouteImport.update({
   path: '/chart/$chartEmbedId',
   getParentRoute: () => EmbedRoute,
 } as any)
+const SidebarLayoutStoriesBoardRoute =
+  SidebarLayoutStoriesBoardRouteImport.update({
+    id: '/stories/board',
+    path: '/stories/board',
+    getParentRoute: () => SidebarLayoutRoute,
+  } as any)
 const SidebarLayoutStoriesStoryIdRoute =
   SidebarLayoutStoriesStoryIdRouteImport.update({
     id: '/stories/$storyId',
@@ -563,6 +570,7 @@ export interface FileRoutesByFullPath {
   '/settings/white-label': typeof SidebarLayoutSettingsWhiteLabelRoute
   '/shared-chat/$shareId': typeof SidebarLayoutSharedChatShareIdRoute
   '/stories/$storyId': typeof SidebarLayoutStoriesStoryIdRoute
+  '/stories/board': typeof SidebarLayoutStoriesBoardRoute
   '/embed/chart/$chartEmbedId': typeof EmbedChartChartEmbedIdRoute
   '/embed/map/$mapEmbedId': typeof EmbedMapMapEmbedIdRoute
   '/embed/story/$storyId': typeof EmbedStoryStoryIdRoute
@@ -636,6 +644,7 @@ export interface FileRoutesByTo {
   '/settings/white-label': typeof SidebarLayoutSettingsWhiteLabelRoute
   '/shared-chat/$shareId': typeof SidebarLayoutSharedChatShareIdRoute
   '/stories/$storyId': typeof SidebarLayoutStoriesStoryIdRoute
+  '/stories/board': typeof SidebarLayoutStoriesBoardRoute
   '/embed/chart/$chartEmbedId': typeof EmbedChartChartEmbedIdRoute
   '/embed/map/$mapEmbedId': typeof EmbedMapMapEmbedIdRoute
   '/embed/story/$storyId': typeof EmbedStoryStoryIdRoute
@@ -713,6 +722,7 @@ export interface FileRoutesById {
   '/_sidebar-layout/settings/white-label': typeof SidebarLayoutSettingsWhiteLabelRoute
   '/_sidebar-layout/shared-chat/$shareId': typeof SidebarLayoutSharedChatShareIdRoute
   '/_sidebar-layout/stories/$storyId': typeof SidebarLayoutStoriesStoryIdRoute
+  '/_sidebar-layout/stories/board': typeof SidebarLayoutStoriesBoardRoute
   '/embed/chart/$chartEmbedId': typeof EmbedChartChartEmbedIdRoute
   '/embed/map/$mapEmbedId': typeof EmbedMapMapEmbedIdRoute
   '/embed/story/$storyId': typeof EmbedStoryStoryIdRoute
@@ -793,6 +803,7 @@ export interface FileRouteTypes {
     | '/settings/white-label'
     | '/shared-chat/$shareId'
     | '/stories/$storyId'
+    | '/stories/board'
     | '/embed/chart/$chartEmbedId'
     | '/embed/map/$mapEmbedId'
     | '/embed/story/$storyId'
@@ -866,6 +877,7 @@ export interface FileRouteTypes {
     | '/settings/white-label'
     | '/shared-chat/$shareId'
     | '/stories/$storyId'
+    | '/stories/board'
     | '/embed/chart/$chartEmbedId'
     | '/embed/map/$mapEmbedId'
     | '/embed/story/$storyId'
@@ -942,6 +954,7 @@ export interface FileRouteTypes {
     | '/_sidebar-layout/settings/white-label'
     | '/_sidebar-layout/shared-chat/$shareId'
     | '/_sidebar-layout/stories/$storyId'
+    | '/_sidebar-layout/stories/board'
     | '/embed/chart/$chartEmbedId'
     | '/embed/map/$mapEmbedId'
     | '/embed/story/$storyId'
@@ -1162,6 +1175,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/embed/chart/$chartEmbedId'
       preLoaderRoute: typeof EmbedChartChartEmbedIdRouteImport
       parentRoute: typeof EmbedRoute
+    }
+    '/_sidebar-layout/stories/board': {
+      id: '/_sidebar-layout/stories/board'
+      path: '/stories/board'
+      fullPath: '/stories/board'
+      preLoaderRoute: typeof SidebarLayoutStoriesBoardRouteImport
+      parentRoute: typeof SidebarLayoutRoute
     }
     '/_sidebar-layout/stories/$storyId': {
       id: '/_sidebar-layout/stories/$storyId'
@@ -1781,6 +1801,7 @@ interface SidebarLayoutRouteChildren {
   SidebarLayoutAutomationsNewRoute: typeof SidebarLayoutAutomationsNewRoute
   SidebarLayoutSharedChatShareIdRoute: typeof SidebarLayoutSharedChatShareIdRoute
   SidebarLayoutStoriesStoryIdRoute: typeof SidebarLayoutStoriesStoryIdRoute
+  SidebarLayoutStoriesBoardRoute: typeof SidebarLayoutStoriesBoardRoute
   SidebarLayoutAutomationsIndexRoute: typeof SidebarLayoutAutomationsIndexRoute
   SidebarLayoutFeedIndexRoute: typeof SidebarLayoutFeedIndexRoute
   SidebarLayoutInboxIndexRoute: typeof SidebarLayoutInboxIndexRoute
@@ -1800,6 +1821,7 @@ const SidebarLayoutRouteChildren: SidebarLayoutRouteChildren = {
   SidebarLayoutAutomationsNewRoute: SidebarLayoutAutomationsNewRoute,
   SidebarLayoutSharedChatShareIdRoute: SidebarLayoutSharedChatShareIdRoute,
   SidebarLayoutStoriesStoryIdRoute: SidebarLayoutStoriesStoryIdRoute,
+  SidebarLayoutStoriesBoardRoute: SidebarLayoutStoriesBoardRoute,
   SidebarLayoutAutomationsIndexRoute: SidebarLayoutAutomationsIndexRoute,
   SidebarLayoutFeedIndexRoute: SidebarLayoutFeedIndexRoute,
   SidebarLayoutInboxIndexRoute: SidebarLayoutInboxIndexRoute,

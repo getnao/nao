@@ -4,9 +4,14 @@ import {
 	getWarehouseCredentialField,
 	getWarehouseCredentialLabel,
 	getWarehouseIdentifierField,
+	isSnowflakeAuthenticationFieldRequired,
 	isWarehouseProvider,
+	SNOWFLAKE_AUTH_MODES,
+	WAREHOUSE_AUTHENTICATION_METHODS,
 	WAREHOUSE_PROVIDER_CATALOG,
 	WAREHOUSE_PROVIDERS,
+	WAREHOUSE_SSH_TUNNEL_FIELDS,
+	WAREHOUSE_SSH_TUNNEL_PROVIDERS,
 } from '../src/warehouse-credentials';
 
 describe('warehouse provider catalogue', () => {
@@ -35,5 +40,29 @@ describe('warehouse provider catalogue', () => {
 		expect(getWarehouseIdentifierField('postgres')).toBe('database');
 		expect(isWarehouseProvider('postgres')).toBe(true);
 		expect(isWarehouseProvider('unknown')).toBe(false);
+	});
+
+	it('describes reusable authentication and SSH tunnel capabilities', () => {
+		expect(WAREHOUSE_AUTHENTICATION_METHODS.snowflake).toBe(SNOWFLAKE_AUTH_MODES);
+		expect(SNOWFLAKE_AUTH_MODES.map((method) => method.value)).toEqual([
+			'password',
+			'private_key',
+			'programmatic_access_token',
+		]);
+		expect(isSnowflakeAuthenticationFieldRequired('private_key', 'private_key')).toBe(true);
+		expect(isSnowflakeAuthenticationFieldRequired('private_key', 'passphrase')).toBe(false);
+		expect([...WAREHOUSE_SSH_TUNNEL_PROVIDERS]).toEqual(['mssql', 'mysql', 'postgres', 'redshift']);
+		expect(WAREHOUSE_SSH_TUNNEL_FIELDS.map((field) => field.yamlKey)).toEqual([
+			'ssh_host',
+			'ssh_port',
+			'ssh_username',
+			'ssh_private_key_passphrase',
+			'ssh_private_key',
+			'ssh_host_key',
+		]);
+		expect(WAREHOUSE_SSH_TUNNEL_FIELDS.find((field) => field.yamlKey === 'ssh_private_key')).toMatchObject({
+			required: true,
+			secret: true,
+		});
 	});
 });

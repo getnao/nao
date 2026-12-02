@@ -36,6 +36,7 @@ vi.mock('../../src/env', async (importOriginal) => ({
 	},
 }));
 vi.mock('../../src/queries/project.queries', () => ({
+	getEnvVars: vi.fn(async () => ({})),
 	getProjectById: vi.fn(async () => project()),
 	getProjectByUserId: vi.fn(async () => project()),
 	getUserRoleInProject: mocks.getUserRoleInProject,
@@ -78,6 +79,10 @@ vi.mock('../../src/services/warehouse-connection-credentials', async (importOrig
 vi.mock('../../src/services/cloud-billing-access.service', () => ({
 	assertOrganizationCloudBillingAccess: vi.fn(),
 	assertProjectCloudBillingAccess: vi.fn(),
+	resolveSeatedProjectRole: vi.fn(async (_project: unknown, _userId: string, role: string) => role),
+}));
+vi.mock('../../src/services/project-runtime-env', () => ({
+	getProjectRuntimeEnvVars: vi.fn(async () => ({})),
 }));
 vi.mock('../../src/queries/project-saved-prompt.queries', () => ({}));
 vi.mock('../../src/queries/project-slack-config.queries', () => ({}));
@@ -441,7 +446,7 @@ describe('project.getWarehouseConfigSummaries', () => {
 		mocks.isCloud = true;
 	});
 
-	it('returns editable field sources and the config hash without credential values', async () => {
+	it('returns non-secret warehouse values without exposing credentials', async () => {
 		writeConfig([
 			'project_name: demo',
 			'databases:',
@@ -460,20 +465,42 @@ describe('project.getWarehouseConfigSummaries', () => {
 				name: 'analytics',
 				provider: 'snowflake',
 				database: 'ANALYTICS',
+				authenticationMethod: 'programmatic_access_token',
+				sshTunnel: undefined,
 				configHash: expect.stringMatching(/^[a-f0-9]{64}$/),
 				fields: [
-					{ name: 'database', label: 'Database Name', configured: true, source: 'literal' },
-					{ name: 'username', label: 'Username', configured: false, source: null },
-					{ name: 'schema_name', label: 'Default Schema', configured: false, source: null },
-					{ name: 'warehouse', label: 'Warehouse', configured: false, source: null },
-					{ name: 'account_id', label: 'Account Identifier', configured: false, source: null },
-					{ name: 'password', label: 'Password', configured: true, source: 'env' },
-					{ name: 'private_key', label: 'Private Key', configured: false, source: null },
-					{ name: 'passphrase', label: 'Private Key Passphrase', configured: false, source: null },
-					{ name: 'token', label: 'Programmatic Access Token', configured: true, source: 'literal' },
+					{
+						name: 'database',
+						label: 'Database Name',
+						configured: true,
+						source: 'literal',
+						value: 'ANALYTICS',
+					},
+					{ name: 'username', label: 'Username', configured: false, source: null, value: null },
+					{ name: 'schema_name', label: 'Default Schema', configured: false, source: null, value: null },
+					{ name: 'warehouse', label: 'Warehouse', configured: false, source: null, value: null },
+					{ name: 'account_id', label: 'Account Identifier', configured: false, source: null, value: null },
+					{ name: 'role', label: 'Role', configured: false, source: null, value: null },
+					{ name: 'password', label: 'Password', configured: true, source: 'env', value: null },
+					{ name: 'private_key', label: 'Private Key', configured: false, source: null, value: null },
+					{
+						name: 'passphrase',
+						label: 'Private Key Passphrase',
+						configured: false,
+						source: null,
+						value: null,
+					},
+					{
+						name: 'token',
+						label: 'Programmatic Access Token',
+						configured: true,
+						source: 'literal',
+						value: null,
+					},
 				],
 			},
 		]);
+		expect(JSON.stringify(summaries)).toContain('ANALYTICS');
 		expect(JSON.stringify(summaries)).not.toContain('literal-private-token');
 		expect(JSON.stringify(summaries)).not.toContain('SNOWFLAKE_PASSWORD');
 	});

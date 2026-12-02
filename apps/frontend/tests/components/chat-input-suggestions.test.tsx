@@ -1,20 +1,18 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ChatInputSuggestions } from '@/components/chat-input-suggestions';
-
-let triggerResizeObservers: () => void;
 
 const mocks = vi.hoisted(() => ({
 	messages: [] as unknown[],
 	queueOrSendMessage: vi.fn(),
 	submitFeedback: vi.fn(),
 	inactivityDelays: [] as number[],
-	storyId: null as string | null,
 	mode: 'default' as 'default' | 'onboarding',
 	isFeedbackRequired: false,
+	isFeedbackPromptEnabled: true,
 }));
 
 vi.mock('@/contexts/agent.provider', () => ({
@@ -44,25 +42,12 @@ vi.mock('@/components/chat-messages/assistant-message-actions', () => ({
 	FeedbackDialog: () => null,
 	NegativeFeedbackDialog: () => null,
 }));
-vi.mock('@/components/side-panel/live-story-settings-dialog', () => ({
-	LiveStorySettingsDialog: () => null,
-}));
-vi.mock('@/components/side-panel/hooks/use-story-viewer-live-settings', () => ({
-	useStoryViewerLiveSettings: () => ({
-		storyId: mocks.storyId,
-		isLive: false,
-		isLiveTextDynamic: true,
-		cacheSchedule: null,
-		cacheScheduleDescription: null,
-		isUpdating: false,
-		isRefreshing: false,
-		handleSaveSettings: vi.fn(),
-		handleRefreshData: vi.fn(),
-	}),
-}));
 vi.mock('@/hooks/use-message-feedback', () => ({
 	useSubmitMessageFeedback: () => ({ isPending: false, mutate: mocks.submitFeedback }),
 	useIsConversationFeedbackRequired: () => mocks.isFeedbackRequired,
+}));
+vi.mock('@/hooks/use-nao-mode', () => ({
+	useIsConversationFeedbackPromptEnabled: () => mocks.isFeedbackPromptEnabled,
 }));
 vi.mock('@/main', () => ({
 	trpc: {
@@ -74,9 +59,9 @@ vi.mock('@/main', () => ({
 beforeEach(() => {
 	localStorage.clear();
 	mocks.inactivityDelays = [];
-	mocks.storyId = null;
 	mocks.mode = 'default';
 	mocks.isFeedbackRequired = false;
+	mocks.isFeedbackPromptEnabled = true;
 	mocks.messages = [{ id: 'assistant-1', role: 'assistant', parts: [{ type: 'text', text: 'Result' }] }];
 	const observerCallbacks = new Map<ResizeObserver, ResizeObserverCallback>();
 	globalThis.ResizeObserver = class {
@@ -93,9 +78,6 @@ beforeEach(() => {
 		takeRecords() {
 			return [];
 		}
-	};
-	triggerResizeObservers = () => {
-		observerCallbacks.forEach((callback, observer) => callback([], observer));
 	};
 });
 
@@ -130,6 +112,12 @@ describe('ChatInputSuggestions', () => {
 			'when the project requires conversation feedback',
 			() => {
 				mocks.isFeedbackRequired = true;
+			},
+		],
+		[
+			'when the instance disables the feedback prompt',
+			() => {
+				mocks.isFeedbackPromptEnabled = false;
 			},
 		],
 	])('does not show conversation feedback %s', (_, arrange) => {
@@ -169,36 +157,6 @@ describe('ChatInputSuggestions', () => {
 		rerender(<ChatInputSuggestions storyCreationEnabled isHidden />);
 
 		expect(panel?.hasAttribute('inert')).toBe(true);
-	});
-
-	it('only expands a live Story description when it is truncated', () => {
-		mocks.storyId = 'story-1';
-		mocks.messages = [
-			{
-				id: 'assistant-1',
-				role: 'assistant',
-				parts: [
-					{
-						type: 'tool-story',
-						input: { action: 'create' },
-						output: { success: true, version: 1, id: 'story-1' },
-					},
-				],
-			},
-		];
-		const scrollHeight = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(21);
-		vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(20);
-
-		render(<ChatInputSuggestions storyCreationEnabled={false} />);
-		expect(screen.queryByText('Read more')).toBeNull();
-
-		act(() => {
-			scrollHeight.mockReturnValue(40);
-			triggerResizeObservers();
-		});
-
-		fireEvent.click(screen.getByText('Read more'));
-		expect(screen.getByText('Show less')).toBeTruthy();
 	});
 
 	describe('conversation feedback dismissal', () => {

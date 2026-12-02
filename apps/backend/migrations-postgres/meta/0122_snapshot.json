@@ -1,5 +1,5 @@
 {
-  "id": "099c94b9-619c-4880-adcc-48a026826804",
+  "id": "9f001fff-65b7-450f-a1c7-665937d37428",
   "prevId": "e70c6e79-9d05-463b-8837-92466f3d4a51",
   "version": "7",
   "dialect": "postgresql",
@@ -7286,6 +7286,36 @@
           "primaryKey": false,
           "notNull": false
         },
+        "seat_quantity": {
+          "name": "seat_quantity",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "stripe_subscription_schedule_id": {
+          "name": "stripe_subscription_schedule_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "pending_billing_plan": {
+          "name": "pending_billing_plan",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "pending_seat_quantity": {
+          "name": "pending_seat_quantity",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "pending_free_seat_user_ids": {
+          "name": "pending_free_seat_user_ids",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
         "current_period_starts_at": {
           "name": "current_period_starts_at",
           "type": "timestamp",
@@ -7362,6 +7392,114 @@
           ]
         }
       },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.organization_seat_state": {
+      "name": "organization_seat_state",
+      "schema": "",
+      "columns": {
+        "org_id": {
+          "name": "org_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "selected_at": {
+          "name": "selected_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "selection_explicit": {
+          "name": "selection_explicit",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "is_read_only": {
+          "name": "is_read_only",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "owner_notified_at": {
+          "name": "owner_notified_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "admin_notified_at": {
+          "name": "admin_notified_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "organization_seat_state_userId_idx": {
+          "name": "organization_seat_state_userId_idx",
+          "columns": [
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "organization_seat_state_org_id_organization_id_fk": {
+          "name": "organization_seat_state_org_id_organization_id_fk",
+          "tableFrom": "organization_seat_state",
+          "tableTo": "organization",
+          "columnsFrom": [
+            "org_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "organization_seat_state_user_id_user_id_fk": {
+          "name": "organization_seat_state_user_id_user_id_fk",
+          "tableFrom": "organization_seat_state",
+          "tableTo": "user",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "organization_seat_state_org_id_user_id_pk": {
+          "name": "organization_seat_state_org_id_user_id_pk",
+          "columns": [
+            "org_id",
+            "user_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
       "isRLSEnabled": false
@@ -8670,13 +8808,7 @@
         "project_id": {
           "name": "project_id",
           "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "connection_name": {
-          "name": "connection_name",
-          "type": "text",
-          "primaryKey": false,
+          "primaryKey": true,
           "notNull": true
         },
         "provider": {
@@ -8722,15 +8854,7 @@
           "onUpdate": "no action"
         }
       },
-      "compositePrimaryKeys": {
-        "project_warehouse_credentials_project_id_connection_name_pk": {
-          "name": "project_warehouse_credentials_project_id_connection_name_pk",
-          "columns": [
-            "project_id",
-            "connection_name"
-          ]
-        }
-      },
+      "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},

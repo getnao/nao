@@ -13,9 +13,10 @@ function AutomationEditorPrompt({ isSaved }: { isSaved: boolean }) {
 					? 'The user is editing one of their automations, from a chat beside its form.'
 					: 'The user is creating a new automation, from a chat beside its form.'}{' '}
 				An automation is a prompt that an agent like you runs unattended, on a schedule, when its webhook is
-				called, or on a nao event such as a thumbs up or down left on a chat answer or a story, and whose
-				results are delivered by email or to Slack. Help the user design it: clarify what they want to receive,
-				explore the data with your usual tools to write precise instructions, and set it up.
+				called, or on a nao event (a thumbs up or down left on a chat answer or a story, the end of a scheduled
+				test run, or the end of a context recommendations run), and whose results are delivered by email or to
+				Slack. Help the user design it: clarify what they want to receive, explore the data with your usual
+				tools to write precise instructions, and set it up.
 			</Span>
 
 			<Title level={3}>Working on the automation</Title>

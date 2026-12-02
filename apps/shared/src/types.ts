@@ -21,10 +21,17 @@ export const USER_ROLE_LABELS: Record<UserRole, string> = {
 	context_admin: 'Context Admin',
 };
 
-export const TOOL_CALL_DENSITIES = ['compact', 'detailed'] as const;
+export const TOOL_CALL_DENSITIES = ['hidden', 'focused', 'compact', 'detailed'] as const;
 
 /** How much detail to show for tool calls in the chat. */
 export type ToolCallDensity = (typeof TOOL_CALL_DENSITIES)[number];
+
+export const TOOL_CALL_DENSITY_LABELS: Record<ToolCallDensity, string> = {
+	hidden: 'Show nothing',
+	focused: 'Focused',
+	compact: 'Compact',
+	detailed: 'Detailed',
+};
 
 export const NOTIFICATION_CHANNELS = ['in_app', 'email', 'slack'] as const;
 export type NotificationChannel = (typeof NOTIFICATION_CHANNELS)[number];
@@ -33,6 +40,7 @@ export const NOTIFICATION_CATEGORIES = [
 	'budget',
 	'feedback',
 	'story_refresh',
+	'seats',
 	'shared',
 	'subscription',
 	'test_run',
@@ -44,6 +52,7 @@ export const NOTIFICATION_CATEGORY_LABELS: Record<NotificationCategory, string> 
 	budget: 'Budget alerts',
 	feedback: 'Feedback alerts',
 	story_refresh: 'Story refreshes',
+	seats: 'Seats',
 	shared: 'Shared with you',
 	subscription: 'Subscriptions',
 	test_run: 'Scheduled tests',
@@ -54,6 +63,7 @@ export const NOTIFICATION_CATEGORY_DESCRIPTIONS: Record<NotificationCategory, st
 	budget: 'Alerts when a provider or member budget limit is reached.',
 	feedback: 'Alerts when users leave positive or negative feedback.',
 	story_refresh: 'Results of your story refreshes.',
+	seats: 'When your scheduled work is paused or organization members lose their seat.',
 	shared: 'When someone shares a story or chat with you.',
 	subscription: "When you're added to a story's scheduled delivery.",
 	test_run: 'When a scheduled run of the tests you scheduled fails.',
@@ -73,12 +83,26 @@ export type AutomationFeedbackTrigger = {
 	sources: FeedbackSource[];
 };
 
-export const NAO_EVENT_TYPES = ['feedback'] as const;
+export const RUN_OUTCOMES = ['succeeded', 'failed'] as const;
+export type RunOutcome = (typeof RUN_OUTCOMES)[number];
+
+/** Runs an automation whenever a background run of nao ends with one of these outcomes. */
+export type AutomationRunOutcomeTrigger = {
+	enabled: boolean;
+	outcomes: RunOutcome[];
+};
+
+export const NAO_EVENT_TYPES = ['feedback', 'test_run', 'recommendation_run'] as const;
 export type NaoEventType = (typeof NAO_EVENT_TYPES)[number];
+export type NaoRunEventType = Exclude<NaoEventType, 'feedback'>;
 
 /** nao events an automation listens to, keyed by event type. */
 export type AutomationEventTriggers = {
 	feedback?: AutomationFeedbackTrigger;
+	/** A scheduled test run ended. */
+	test_run?: AutomationRunOutcomeTrigger;
+	/** A context recommendations run ended. */
+	recommendation_run?: AutomationRunOutcomeTrigger;
 };
 
 export type SharedItemLabel = 'story' | 'chat';
@@ -536,10 +560,13 @@ export interface StoryVersionChange {
 	chat: { id: string; title: string } | null;
 }
 
-export type StoryOriginalChat =
-	| { status: 'available'; chatId: string; title: string; updatedAt: Date }
-	| { status: 'deleted' }
-	| { status: 'not_owned'; ownerName: string };
+/** How a story was first made, told to the viewer without exposing someone else's chat. */
+export type StoryOrigin =
+	| { via: 'chat'; chatId: string; title: string; updatedAt: Date }
+	| { via: 'deleted_chat' }
+	| { via: 'member_chat'; ownerName: string }
+	| { via: 'mcp' }
+	| { via: 'copy' };
 
 export const STORY_FORMATS = ['classic', 'custom'] as const;
 export type StoryFormat = (typeof STORY_FORMATS)[number];

@@ -1,6 +1,6 @@
 import net from 'node:net';
 
-import { getWarehouseCredentialLabel } from '@nao/shared/warehouse-credentials';
+import { getWarehouseCredentialLabel, WAREHOUSE_SSH_TUNNEL_PROVIDERS } from '@nao/shared/warehouse-credentials';
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod/v4';
 
@@ -43,6 +43,12 @@ const warehouseValidationErrorSchema = z.object({
 
 const warehouseValidationResponseSchema = z.object({
 	valid: z.literal(true),
+	schemas: z.array(
+		z.object({
+			schema: z.string(),
+			tables: z.array(z.string()),
+		}),
+	),
 });
 
 export class WarehouseConnectionPreparationError extends Error {}
@@ -56,10 +62,10 @@ export class WarehouseConnectionValidationError extends TRPCError {
 	}
 }
 
-export async function validateWarehouseConnection(connection: ProjectWarehouseCredentials): Promise<void> {
+export async function validateWarehouseConnection(connection: ProjectWarehouseCredentials) {
 	const parsedConnection = warehouseCredentialsSchema.parse(connection);
 	await assertWarehouseConnectionHostIsSafe(parsedConnection);
-	await requestWarehouseValidation(parsedConnection);
+	return requestWarehouseValidation(parsedConnection);
 }
 
 export async function prepareWarehouseConnection(connection: ProjectWarehouseCredentials): Promise<{
@@ -105,6 +111,16 @@ export async function assertWarehouseConnectionHostIsSafe(connection: ProjectWar
 		return;
 	}
 	const normalized = normalizeWarehouseCredentials(connection.provider, connection.credentials);
+	if (WAREHOUSE_SSH_TUNNEL_PROVIDERS.has(connection.provider) && isRecord(normalized.ssh_tunnel)) {
+		const host = normalized.ssh_tunnel.ssh_host;
+		if (!(await isPublicBareHost(host))) {
+			throw new WarehouseConnectionValidationError(
+				`nao cannot connect to "${String(host)}": enter only the public host name or address of the SSH bastion.`,
+				'connection_error',
+			);
+		}
+		return;
+	}
 	for (const field of WAREHOUSE_HOST_FIELDS) {
 		const host = normalized[field];
 		if (host === undefined || host === null || host === '') {
@@ -119,7 +135,7 @@ export async function assertWarehouseConnectionHostIsSafe(connection: ProjectWar
 	}
 }
 
-async function requestWarehouseValidation(connection: ProjectWarehouseCredentials): Promise<void> {
+async function requestWarehouseValidation(connection: ProjectWarehouseCredentials) {
 	let response: Response;
 	try {
 		response = await fetch(`http://localhost:${env.FASTAPI_PORT}/warehouse/validate`, {
@@ -158,7 +174,7 @@ async function requestWarehouseValidation(connection: ProjectWarehouseCredential
 		);
 	}
 
-	warehouseValidationResponseSchema.parse(await response.json());
+	return warehouseValidationResponseSchema.parse(await response.json());
 }
 
 async function isPublicBareHost(host: unknown): Promise<boolean> {
@@ -174,7 +190,7 @@ async function isPublicBareHost(host: unknown): Promise<boolean> {
 function normalizeWarehouseCredentials(provider: WarehouseProvider, credentials: object): Record<string, unknown> {
 	const normalized = toSnakeCaseRecord(credentials);
 
-	if (provider === 'redshift' && isRecord(normalized.ssh_tunnel)) {
+	if (WAREHOUSE_SSH_TUNNEL_PROVIDERS.has(provider) && isRecord(normalized.ssh_tunnel)) {
 		normalized.ssh_tunnel = toSnakeCaseRecord(normalized.ssh_tunnel);
 	}
 

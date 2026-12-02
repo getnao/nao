@@ -39,6 +39,10 @@ vi.mock('@/components/editable-story-title', () => ({
 	EditableStoryTitle: ({ title }: { title: string }) => <span>{title}</span>,
 }));
 
+vi.mock('@/components/story-origin-label', () => ({
+	StoryOriginLabel: ({ storyId }: { storyId: string }) => <span>origin of {storyId}</span>,
+}));
+
 vi.mock('@/components/story-download', () => ({
 	StoryDownloadMenu: () => null,
 	canDownloadStory: () => true,
@@ -201,13 +205,13 @@ describe('StoryPageHeader actions', () => {
 		favoritesQuery.data = { storyIds: ['story-1'] };
 		renderPageHeader({ title: 'Revenue', storyId: 'story-1' });
 
-		expect(screen.getByRole('button', { name: 'Unfavorite' })).toBeDefined();
+		expect(screen.getByRole('button', { name: 'Remove from favorites' })).toBeDefined();
 	});
 
 	it('hides the header star when the story is not favorited', () => {
 		renderPageHeader({ title: 'Revenue', storyId: 'story-1' });
 
-		expect(screen.queryByRole('button', { name: 'Unfavorite' })).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Remove from favorites' })).toBeNull();
 	});
 
 	it('submits story feedback with the chosen vote and optional message', () => {
@@ -236,6 +240,23 @@ describe('StoryPageHeader actions', () => {
 		);
 
 		expect(screen.queryByRole('button', { name: 'Good story' })).toBeNull();
+	});
+});
+
+describe('StoryPageHeader story origin', () => {
+	it.each([
+		['shows', true],
+		['hides', false],
+	])('%s where the story came from depending on whether its versions are shown', (_label, hasVersions) => {
+		renderPageHeader({
+			title: 'Revenue',
+			storyId: 'story-1',
+			versionControls: hasVersions
+				? { currentVersion: 1, versions: [], isViewingLatest: true, onSelectVersion: vi.fn() }
+				: undefined,
+		});
+
+		expect(Boolean(screen.queryByText('origin of story-1'))).toBe(hasVersions);
 	});
 });
 

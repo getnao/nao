@@ -13,7 +13,11 @@ import { isLlmProvider, type LlmSelectedModel, type RepoProvider } from '@nao/sh
 import {
 	getWarehouseIdentifierField,
 	isWarehouseProvider,
+	SNOWFLAKE_AUTH_MODES,
+	type SnowflakeAuthMode,
 	WAREHOUSE_PROVIDER_CATALOG,
+	WAREHOUSE_SSH_TUNNEL_FIELDS,
+	WAREHOUSE_SSH_TUNNEL_PROVIDERS,
 	type WarehouseCredentialFieldDefinition,
 } from '@nao/shared/warehouse-credentials';
 import yaml from 'js-yaml';
@@ -32,6 +36,7 @@ import {
 	type TestModelSelection,
 	type TestScheduleSettings,
 } from '../types/test-run';
+import type { WarehouseConnectionCredentialsUpdate } from '../types/warehouse';
 import { getTestScheduleCronError } from './cron';
 import { getDeploymentEnvVar } from './deployment-env';
 import { logger } from './logger';
@@ -134,7 +139,18 @@ export interface WarehouseConfigSummary {
 			label: string;
 			configured: boolean;
 			source: 'env' | 'literal' | 'mixed' | null;
+			value: string | null;
 		}[];
+		authenticationMethod?: SnowflakeAuthMode;
+		sshTunnel?: {
+			configured: boolean;
+			sshHost: string | null;
+			sshPort: number | null;
+			sshUsername: string | null;
+			sshHostKey: string | null;
+			privateKeyConfigured: boolean;
+			passphraseConfigured: boolean;
+		};
 	}[];
 }
 
@@ -147,6 +163,15 @@ export type ConfiguredSemanticLayer = {
 export type WarehouseConfigRewrite = {
 	yaml: string;
 	envVarNames: Record<string, string>;
+	supersededEnvVarNames: string[];
+};
+
+type WarehouseConfigRewriteOptions = {
+	authenticationMethod?: SnowflakeAuthMode;
+	displayPath?: string;
+	reservedEnvVarNames?: Iterable<string>;
+	sshTunnel?: NonNullable<WarehouseConnectionCredentialsUpdate['sshTunnel']>;
+	removeFields?: readonly string[];
 };
 
 export type WarehouseConnectionConfig = {
@@ -667,6 +692,7 @@ export function extractWarehouseConfigSummary(projectFolder: string): WarehouseC
 export function extractWarehouseConfigSummaryFromYaml(
 	content: string,
 	displayPath = 'nao_config.yaml',
+	envVars: Record<string, string> = {},
 ): WarehouseConfigSummary | null {
 	try {
 		const document = parseDocument(content);
@@ -677,7 +703,7 @@ export function extractWarehouseConfigSummaryFromYaml(
 		const databases = isRecord(config) && Array.isArray(config.databases) ? config.databases : [];
 		return {
 			configHash: createHash('sha256').update(content).digest('hex'),
-			connections: databases.flatMap(toWarehouseConfigConnectionSummary),
+			connections: databases.flatMap((database) => toWarehouseConfigConnectionSummary(database, envVars)),
 		};
 	} catch (error) {
 		logger.warn(`Failed to summarize ${displayPath}: ${error instanceof Error ? error.message : String(error)}`, {
@@ -702,16 +728,28 @@ export function extractWarehouseConnectionFromYaml(
 	if (!provider) {
 		throw new Error(`Warehouse connection "${connectionName}" has no provider.`);
 	}
+	const definitions = isWarehouseProvider(provider) ? WAREHOUSE_PROVIDER_CATALOG[provider].fields : [];
+	const credentials = Object.fromEntries(
+		definitions.flatMap((definition) => {
+			if (!Object.hasOwn(database, definition.yamlKey)) {
+				return [];
+			}
+			return [
+				[definition.yamlKey, resolveWarehouseConfigValue(database[definition.yamlKey], envVars, definition)],
+			];
+		}),
+	);
+	if (
+		isWarehouseProvider(provider) &&
+		WAREHOUSE_SSH_TUNNEL_PROVIDERS.has(provider) &&
+		Object.hasOwn(database, 'ssh_tunnel')
+	) {
+		credentials.ssh_tunnel = resolveWarehouseConfigValue(database.ssh_tunnel, envVars);
+	}
 
 	return {
 		provider,
-		credentials: Object.fromEntries(
-			Object.entries(database).flatMap(([fieldName, value]) =>
-				NON_EDITABLE_DATABASE_FIELDS.has(fieldName)
-					? []
-					: [[fieldName, resolveWarehouseConfigValue(value, envVars)]],
-			),
-		),
+		credentials,
 	};
 }
 
@@ -761,6 +799,7 @@ export function rewriteWarehouseConfig(
 	connectionName: string,
 	configHash: string,
 	replacements: Record<string, string>,
+	options: Omit<WarehouseConfigRewriteOptions, 'displayPath'> = {},
 ): WarehouseConfigRewrite {
 	const configPath = path.join(projectFolder, 'nao_config.yaml');
 	if (!fs.existsSync(configPath)) {
@@ -768,7 +807,10 @@ export function rewriteWarehouseConfig(
 	}
 
 	const content = fs.readFileSync(configPath, 'utf-8');
-	return rewriteWarehouseConfigYaml(content, connectionName, configHash, replacements, [], configPath);
+	return rewriteWarehouseConfigYaml(content, connectionName, configHash, replacements, {
+		...options,
+		displayPath: configPath,
+	});
 }
 
 export function rewriteWarehouseConfigYaml(
@@ -776,8 +818,13 @@ export function rewriteWarehouseConfigYaml(
 	connectionName: string,
 	configHash: string,
 	replacements: Record<string, string>,
-	reservedEnvVarNames: Iterable<string> = [],
-	displayPath = 'nao_config.yaml',
+	{
+		authenticationMethod,
+		displayPath = 'nao_config.yaml',
+		removeFields = [],
+		reservedEnvVarNames = [],
+		sshTunnel,
+	}: WarehouseConfigRewriteOptions = {},
 ): WarehouseConfigRewrite {
 	const hash = createHash('sha256').update(content).digest('hex');
 	if (hash !== configHash) {
@@ -799,10 +846,6 @@ export function rewriteWarehouseConfigYaml(
 			throw new Error(`Warehouse field cannot be edited: ${fieldName}`);
 		}
 
-		if (Object.hasOwn(database, fieldName)) {
-			continue;
-		}
-
 		const definition: WarehouseCredentialFieldDefinition | undefined =
 			provider && isWarehouseProvider(provider)
 				? WAREHOUSE_PROVIDER_CATALOG[provider].fields.find((field) => field.yamlKey === fieldName)
@@ -810,15 +853,56 @@ export function rewriteWarehouseConfigYaml(
 		if (!definition) {
 			throw new Error(`Warehouse field is not supported by ${provider ?? 'this provider'}: ${fieldName}`);
 		}
+		if (definition.onboarding === 'hidden') {
+			throw new Error(`Warehouse field cannot be edited: ${fieldName}`);
+		}
 		if (definition.authenticationMethod) {
-			throw new Error(`Warehouse authentication field cannot be added: ${fieldName}`);
+			const fieldAuthenticationMethod = toSnowflakeAuthenticationMethod(definition.authenticationMethod);
+			if (authenticationMethod && fieldAuthenticationMethod !== authenticationMethod) {
+				throw new Error(`Warehouse authentication field does not match ${authenticationMethod}: ${fieldName}`);
+			}
+			if (!authenticationMethod && !Object.hasOwn(database, fieldName)) {
+				throw new Error(`Warehouse authentication field cannot be added: ${fieldName}`);
+			}
+		}
+	}
+
+	for (const fieldName of removeFields) {
+		if (Object.hasOwn(replacements, fieldName)) {
+			throw new Error(`Warehouse field cannot be updated and removed together: ${fieldName}`);
+		}
+		const definition: WarehouseCredentialFieldDefinition | undefined =
+			provider && isWarehouseProvider(provider)
+				? WAREHOUSE_PROVIDER_CATALOG[provider].fields.find((field) => field.yamlKey === fieldName)
+				: undefined;
+		if (!definition || definition.onboarding === 'hidden') {
+			throw new Error(`Warehouse field cannot be removed: ${fieldName}`);
+		}
+		if (definition.required !== false) {
+			throw new Error(`Required warehouse field cannot be removed: ${fieldName}`);
 		}
 	}
 
 	const envVarNames: Record<string, string> = {};
-	const usedEnvVarNames = new Set(reservedEnvVarNames);
-	for (const reference of content.matchAll(NAO_CONFIG_ENV_PATTERN)) {
-		usedEnvVarNames.add(reference[1]);
+	const previousEnvVarNames = getNaoConfigEnvVarNames(content);
+	const usedEnvVarNames = new Set([...reservedEnvVarNames, ...previousEnvVarNames]);
+
+	if (authenticationMethod) {
+		applySnowflakeAuthenticationMethod(document, database, index, provider, authenticationMethod, replacements);
+	}
+	if (sshTunnel) {
+		applyWarehouseSshTunnelOperation(
+			document,
+			index,
+			provider,
+			connectionName,
+			sshTunnel,
+			envVarNames,
+			usedEnvVarNames,
+		);
+	}
+	for (const fieldName of removeFields) {
+		document.deleteIn(['databases', index, fieldName]);
 	}
 
 	for (const fieldName of Object.keys(replacements)) {
@@ -829,10 +913,106 @@ export function rewriteWarehouseConfigYaml(
 		document.setIn(['databases', index, fieldName], `\${{ env('${envVarName}') }}`);
 	}
 
+	const yaml = document.toString();
+	const currentEnvVarNames = getNaoConfigEnvVarNames(yaml);
 	return {
-		yaml: document.toString(),
+		yaml,
 		envVarNames,
+		supersededEnvVarNames: [...previousEnvVarNames].filter((name) => !currentEnvVarNames.has(name)),
 	};
+}
+
+function applyWarehouseSshTunnelOperation(
+	document: ReturnType<typeof parseDocument>,
+	index: number,
+	provider: string | null,
+	connectionName: string,
+	operation: NonNullable<WarehouseConnectionCredentialsUpdate['sshTunnel']>,
+	envVarNames: Record<string, string>,
+	usedEnvVarNames: Set<string>,
+): void {
+	if (!provider || !isWarehouseProvider(provider) || !WAREHOUSE_SSH_TUNNEL_PROVIDERS.has(provider)) {
+		throw new Error(`SSH tunnels are not supported by ${provider ?? 'this provider'}.`);
+	}
+	if (operation.action === 'remove') {
+		document.deleteIn(['databases', index, 'ssh_tunnel']);
+		return;
+	}
+
+	for (const formKey of operation.removeFields ?? []) {
+		const definition = WAREHOUSE_SSH_TUNNEL_FIELDS.find((field) => field.formKey === formKey);
+		if (!definition || definition.required) {
+			throw new Error(`SSH tunnel field cannot be removed: ${formKey}`);
+		}
+		if (operation.values[formKey] !== undefined) {
+			throw new Error(`SSH tunnel field cannot be updated and removed together: ${formKey}`);
+		}
+		document.deleteIn(['databases', index, 'ssh_tunnel', definition.yamlKey]);
+	}
+
+	for (const definition of WAREHOUSE_SSH_TUNNEL_FIELDS) {
+		const value = operation.values[definition.formKey];
+		if (value === undefined) {
+			continue;
+		}
+		const path = ['databases', index, 'ssh_tunnel', definition.yamlKey];
+		if (!definition.secret) {
+			document.setIn(path, value);
+			continue;
+		}
+		const envVarName = toFreshWarehouseEnvVarName(
+			toWarehouseEnvVarName(connectionName, definition.yamlKey),
+			usedEnvVarNames,
+		);
+		envVarNames[`ssh_tunnel.${definition.yamlKey}`] = envVarName;
+		usedEnvVarNames.add(envVarName);
+		document.setIn(path, `\${{ env('${envVarName}') }}`);
+	}
+}
+
+function applySnowflakeAuthenticationMethod(
+	document: ReturnType<typeof parseDocument>,
+	database: Record<string, unknown>,
+	index: number,
+	provider: string | null,
+	authenticationMethod: SnowflakeAuthMode,
+	replacements: Record<string, string>,
+): void {
+	if (provider !== 'snowflake') {
+		throw new Error('Authentication methods can only be changed for Snowflake connections.');
+	}
+
+	const method = SNOWFLAKE_AUTH_MODES.find((candidate) => candidate.value === authenticationMethod);
+	if (!method) {
+		throw new Error(`Unsupported Snowflake authentication method: ${authenticationMethod}`);
+	}
+	for (const fieldName of method.requiredFields) {
+		if (!Object.hasOwn(database, fieldName) && !Object.hasOwn(replacements, fieldName)) {
+			throw new Error(`${fieldName} is required for ${method.label} authentication.`);
+		}
+	}
+
+	const retainedFields = new Set<string>(method.credentialFields);
+	for (const fieldName of ['password', 'private_key', 'private_key_path', 'passphrase', 'token']) {
+		if (!retainedFields.has(fieldName)) {
+			document.deleteIn(['databases', index, fieldName]);
+		}
+	}
+	if (authenticationMethod === 'programmatic_access_token') {
+		document.setIn(['databases', index, 'authenticator'], 'programmatic_access_token');
+	} else {
+		document.deleteIn(['databases', index, 'authenticator']);
+	}
+}
+
+function toSnowflakeAuthenticationMethod(
+	authenticationMethod: Exclude<WarehouseCredentialFieldDefinition['authenticationMethod'], undefined>,
+): SnowflakeAuthMode {
+	return authenticationMethod === 'token' ? 'programmatic_access_token' : authenticationMethod;
+}
+
+function getNaoConfigEnvVarNames(content: string): Set<string> {
+	return new Set([...content.matchAll(NAO_CONFIG_ENV_PATTERN)].map((match) => match[1]));
 }
 
 function getWarehouseConnectionNames(config: unknown): string[] {
@@ -871,31 +1051,47 @@ function findWarehouseDatabase(
 	return matches[0];
 }
 
-function resolveWarehouseConfigValue(value: unknown, envVars: Record<string, string>): unknown {
+function resolveWarehouseConfigValue(
+	value: unknown,
+	envVars: Record<string, string>,
+	definition?: Pick<WarehouseCredentialFieldDefinition, 'input'>,
+	isNested = false,
+): unknown {
 	if (typeof value === 'string') {
 		const exactReference = value.match(EXACT_ENV_REFERENCE_PATTERN);
 		if (exactReference) {
-			return parseWarehouseEnvValue(envVars[exactReference[1]] || getDeploymentEnvVar(exactReference[1]) || '');
+			const envValue = envVars[exactReference[1]] || getDeploymentEnvVar(exactReference[1]) || '';
+			const shouldCoerce =
+				!isNested &&
+				(definition === undefined ||
+					definition.input === 'boolean' ||
+					definition.input === 'json' ||
+					definition.input === 'number');
+			return decodeWarehouseEnvValue(envValue, shouldCoerce);
 		}
 		return value.replace(NAO_CONFIG_ENV_PATTERN, (_reference, name: string) => {
-			const resolved = parseWarehouseEnvValue(envVars[name] || getDeploymentEnvVar(name) || '');
+			const resolved = decodeWarehouseEnvValue(envVars[name] || getDeploymentEnvVar(name) || '', false);
 			return typeof resolved === 'string' ? resolved : JSON.stringify(resolved);
 		});
 	}
 	if (Array.isArray(value)) {
-		return value.map((item) => resolveWarehouseConfigValue(item, envVars));
+		return value.map((item) => resolveWarehouseConfigValue(item, envVars, definition, true));
 	}
 	if (isRecord(value)) {
 		return Object.fromEntries(
-			Object.entries(value).map(([key, item]) => [key, resolveWarehouseConfigValue(item, envVars)]),
+			Object.entries(value).map(([key, item]) => [
+				key,
+				resolveWarehouseConfigValue(item, envVars, definition, true),
+			]),
 		);
 	}
 	return value;
 }
 
-function parseWarehouseEnvValue(value: string): unknown {
+function decodeWarehouseEnvValue(value: string, coerce: boolean): unknown {
 	try {
-		return JSON.parse(value);
+		const parsed = JSON.parse(value);
+		return typeof parsed === 'string' || coerce ? parsed : value;
 	} catch {
 		return value;
 	}
@@ -912,7 +1108,10 @@ export function toWarehouseEnvVarName(connectionName: string, fieldName: string)
 	return `NAO_WAREHOUSE_${connection}_${field}`;
 }
 
-function toWarehouseConfigConnectionSummary(database: unknown): WarehouseConfigSummary['connections'] {
+function toWarehouseConfigConnectionSummary(
+	database: unknown,
+	envVars: Record<string, string>,
+): WarehouseConfigSummary['connections'] {
 	if (!isRecord(database)) {
 		return [];
 	}
@@ -927,9 +1126,73 @@ function toWarehouseConfigConnectionSummary(database: unknown): WarehouseConfigS
 			name,
 			provider,
 			database: getWarehouseConnectionIdentifier(database, provider),
-			fields: summarizeWarehouseConfigFields(database, provider),
+			fields: summarizeWarehouseConfigFields(database, provider, envVars),
+			authenticationMethod: getAuthenticationMethod(database, provider),
+			sshTunnel: summarizeSshTunnel(database, provider, envVars),
 		},
 	];
+}
+
+function getAuthenticationMethod(
+	database: Record<string, unknown>,
+	provider: string | null,
+): SnowflakeAuthMode | undefined {
+	if (provider !== 'snowflake') {
+		return undefined;
+	}
+	if (database.authenticator === 'programmatic_access_token' || Object.hasOwn(database, 'token')) {
+		return 'programmatic_access_token';
+	}
+	if (Object.hasOwn(database, 'private_key') || Object.hasOwn(database, 'private_key_path')) {
+		return 'private_key';
+	}
+	if (Object.hasOwn(database, 'password')) {
+		return 'password';
+	}
+	return undefined;
+}
+
+function summarizeSshTunnel(
+	database: Record<string, unknown>,
+	provider: string | null,
+	envVars: Record<string, string>,
+): WarehouseConfigSummary['connections'][number]['sshTunnel'] {
+	if (!provider || !isWarehouseProvider(provider) || !WAREHOUSE_SSH_TUNNEL_PROVIDERS.has(provider)) {
+		return undefined;
+	}
+
+	const tunnel = database.ssh_tunnel;
+	if (!isRecord(tunnel)) {
+		return {
+			configured: false,
+			sshHost: null,
+			sshPort: null,
+			sshUsername: null,
+			sshHostKey: null,
+			privateKeyConfigured: false,
+			passphraseConfigured: false,
+		};
+	}
+
+	const resolveField = (yamlKey: string): unknown => {
+		const definition = WAREHOUSE_SSH_TUNNEL_FIELDS.find((field) => field.yamlKey === yamlKey);
+		return resolveWarehouseConfigValue(tunnel[yamlKey], envVars, definition);
+	};
+
+	const sshHost = resolveField('ssh_host');
+	const sshPort = resolveField('ssh_port');
+	const sshUsername = resolveField('ssh_username');
+	const sshHostKey = resolveField('ssh_host_key');
+
+	return {
+		configured: true,
+		sshHost: typeof sshHost === 'string' ? sshHost : null,
+		sshPort: typeof sshPort === 'number' ? sshPort : null,
+		sshUsername: typeof sshUsername === 'string' ? sshUsername : null,
+		sshHostKey: typeof sshHostKey === 'string' ? sshHostKey : null,
+		privateKeyConfigured: Object.hasOwn(tunnel, 'ssh_private_key'),
+		passphraseConfigured: Object.hasOwn(tunnel, 'ssh_private_key_passphrase'),
+	};
 }
 
 function getWarehouseConnectionIdentifier(database: Record<string, unknown>, provider: string | null): string | null {
@@ -941,43 +1204,40 @@ function getWarehouseConnectionIdentifier(database: Record<string, unknown>, pro
 function summarizeWarehouseConfigFields(
 	database: Record<string, unknown>,
 	provider: string | null,
+	envVars: Record<string, string>,
 ): WarehouseConfigSummary['connections'][number]['fields'] {
-	const existingFields = new Map(
-		Object.entries(database).filter(([fieldName]) => !NON_EDITABLE_DATABASE_FIELDS.has(fieldName)),
-	);
-	const fields: WarehouseConfigSummary['connections'][number]['fields'] = [];
-
-	if (provider && isWarehouseProvider(provider)) {
-		for (const definition of WAREHOUSE_PROVIDER_CATALOG[provider].fields) {
-			if (existingFields.has(definition.yamlKey)) {
-				fields.push({
-					name: definition.yamlKey,
-					label: definition.label,
-					configured: true,
-					source: getConfigFieldSource(existingFields.get(definition.yamlKey)),
-				});
-				existingFields.delete(definition.yamlKey);
-			} else {
-				fields.push({
-					name: definition.yamlKey,
-					label: definition.label,
-					configured: false,
-					source: null,
-				});
-			}
-		}
+	if (!provider || !isWarehouseProvider(provider)) {
+		return [];
 	}
-
-	for (const [fieldName, value] of existingFields) {
-		fields.push({
-			name: fieldName,
-			label: toConfigFieldLabel(fieldName),
-			configured: true,
-			source: getConfigFieldSource(value),
+	const definitions: readonly WarehouseCredentialFieldDefinition[] = WAREHOUSE_PROVIDER_CATALOG[provider].fields;
+	return definitions
+		.filter((definition) => definition.onboarding !== 'hidden')
+		.map((definition) => {
+			const configured = Object.hasOwn(database, definition.yamlKey);
+			return {
+				name: definition.yamlKey,
+				label: definition.label,
+				configured,
+				source: configured ? getConfigFieldSource(database[definition.yamlKey]) : null,
+				value: configured
+					? getWarehouseConfigFormValue(database[definition.yamlKey], definition, envVars)
+					: null,
+			};
 		});
-	}
+}
 
-	return fields;
+function getWarehouseConfigFormValue(
+	value: unknown,
+	definition: WarehouseCredentialFieldDefinition,
+	envVars: Record<string, string>,
+): string | null {
+	if (definition.secret) {
+		return null;
+	}
+	const resolved = resolveWarehouseConfigValue(value, envVars, definition);
+	return typeof resolved === 'string' || typeof resolved === 'number' || typeof resolved === 'boolean'
+		? String(resolved)
+		: null;
 }
 
 function getConfigFieldSource(value: unknown): 'env' | 'literal' | 'mixed' {
@@ -996,11 +1256,6 @@ function getConfigFieldSource(value: unknown): 'env' | 'literal' | 'mixed' {
 		return 'env';
 	}
 	return sources.every((source) => source === 'literal') ? 'literal' : 'mixed';
-}
-
-function toConfigFieldLabel(name: string): string {
-	const words = name.toLowerCase().replace(/[_-]+/g, ' ');
-	return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
 function normalizeWarehouseEnvSegment(value: string): string {
@@ -1086,6 +1341,13 @@ export function extractConfiguredTestSettings(projectFolder: string): Configured
 	if (!isValidThreads) {
 		errors.push(`test.threads must be an integer of at least 1, got ${JSON.stringify(threads)}.`);
 	}
+	const maxConcurrentThreads = testConfig.max_concurrent_threads ?? null;
+	const isValidMaxConcurrentThreads = maxConcurrentThreads === null || isPositiveInteger(maxConcurrentThreads);
+	if (!isValidMaxConcurrentThreads) {
+		errors.push(
+			`test.max_concurrent_threads must be an integer of at least 1, got ${JSON.stringify(maxConcurrentThreads)}.`,
+		);
+	}
 	const tolerances = testComparisonTolerancesSchema.safeParse(testConfig.comparison ?? {});
 	if (!tolerances.success) {
 		errors.push(`test.comparison is invalid: ${z.prettifyError(tolerances.error)}`);
@@ -1095,6 +1357,7 @@ export function extractConfiguredTestSettings(projectFolder: string): Configured
 		models,
 		attempts: isValidAttempts ? attempts : 1,
 		threads: isValidThreads ? threads : null,
+		maxConcurrentThreads: isValidMaxConcurrentThreads ? maxConcurrentThreads : null,
 		tolerances: tolerances.success ? tolerances.data : DEFAULT_TEST_COMPARISON_TOLERANCES,
 		schedules: parseTestSchedules(testConfig.schedules, errors),
 		errors,

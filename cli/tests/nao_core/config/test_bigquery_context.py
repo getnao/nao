@@ -1144,3 +1144,20 @@ class TestLocation:
 
         assert config._dry_run_bytes("SELECT 1", mock_conn) == 42
         assert mock_conn.client.query.call_args.kwargs["location"] == "us-central1"
+
+
+class TestExecuteSql:
+    @pytest.mark.parametrize(
+        ("dataset_id", "expected_default_dataset"),
+        [("my_dataset", "my-project.my_dataset"), (None, None)],
+        ids=["with dataset_id", "without dataset_id"],
+    )
+    def test_applies_dataset_id_as_default_dataset(self, dataset_id, expected_default_dataset):
+        config = BigQueryConfig(name="test", project_id="my-project", dataset_id=dataset_id)
+        mock_conn = MagicMock()
+
+        config.execute_sql("SELECT * FROM dim_accounts", conn=mock_conn)
+
+        job_config = mock_conn.raw_sql.call_args.kwargs["query_job_config"]
+        default_dataset = str(job_config.default_dataset) if job_config else None
+        assert default_dataset == expected_default_dataset
