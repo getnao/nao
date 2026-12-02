@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
 	getOrgMember: vi.fn(),
 	getProjectById: vi.fn(),
 	getUser: vi.fn(),
+	reconcileGroupsMembershipsForUser: vi.fn(),
 	recordOrganizationJoinCandidate: vi.fn(),
 	recordProjectJoinCandidate: vi.fn(),
 	updateOrgMemberRole: vi.fn(),
@@ -37,6 +38,9 @@ vi.mock('../../src/services/context-explorer-git.service', () => ({
 vi.mock('../../src/services/credit-grant.service', () => ({
 	recordOrganizationJoinCandidate: mocks.recordOrganizationJoinCandidate,
 	recordProjectJoinCandidate: mocks.recordProjectJoinCandidate,
+}));
+vi.mock('../../src/services/groups-config-apply.service', () => ({
+	reconcileGroupsMembershipsForUser: mocks.reconcileGroupsMembershipsForUser,
 }));
 vi.mock('../../src/services/project-user-group-membership.service', () => ({
 	addProjectMemberWithUserGroups: mocks.addProjectMemberWithUserGroups,
@@ -68,6 +72,7 @@ describe('membership service', () => {
 		expect(mocks.addOrgMemberIfMissing.mock.invocationCallOrder[0]).toBeLessThan(
 			mocks.recordOrganizationJoinCandidate.mock.invocationCallOrder[0],
 		);
+		expect(mocks.reconcileGroupsMembershipsForUser).toHaveBeenCalledWith('user-1');
 	});
 
 	it.each([
@@ -92,6 +97,7 @@ describe('membership service', () => {
 		expect(persistMember.mock.invocationCallOrder[0]).toBeLessThan(
 			mocks.recordProjectJoinCandidate.mock.invocationCallOrder[0],
 		);
+		expect(mocks.reconcileGroupsMembershipsForUser).toHaveBeenCalledWith('user-1');
 	});
 
 	it('keeps the role of an existing member who gets a paid seat', async () => {

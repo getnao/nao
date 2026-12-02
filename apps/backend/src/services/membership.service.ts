@@ -8,6 +8,7 @@ import type { OrgRole } from '../types/organization';
 import { HandlerError } from '../utils/error';
 import { cleanupContextWorktree } from './context-explorer-git.service';
 import { recordOrganizationJoinCandidate, recordProjectJoinCandidate } from './credit-grant.service';
+import { reconcileGroupsMembershipsForUser } from './groups-config-apply.service';
 import { clearSeatSelectionAndSync, reserveSeat, syncOrganizationSeats } from './organization-seat.service';
 import { addProjectMemberWithUserGroups } from './project-user-group-membership.service';
 
@@ -129,6 +130,7 @@ async function persistOrganizationMember<T>(member: NewOrgMember, persist: () =>
 	const created = await persist();
 	await recordOrganizationJoinCandidate(member.orgId, member.userId);
 	await syncOrganizationSeats(member.orgId);
+	await reconcileGroupsMembershipsForUser(member.userId);
 	return created;
 }
 
@@ -141,6 +143,7 @@ async function createProjectMember(member: NewProjectMember, groupIds: string[] 
 	if (orgId) {
 		await syncOrganizationSeats(orgId);
 	}
+	await reconcileGroupsMembershipsForUser(member.userId);
 	return created;
 }
 
