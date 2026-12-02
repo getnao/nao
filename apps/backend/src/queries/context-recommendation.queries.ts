@@ -242,6 +242,15 @@ export async function listRecommendations(
 		.execute();
 }
 
+export async function listRunRecommendations(runId: string): Promise<DBContextRecommendation[]> {
+	return db
+		.select()
+		.from(s.contextRecommendation)
+		.where(eq(s.contextRecommendation.runId, runId))
+		.orderBy(desc(s.contextRecommendation.impactScore))
+		.execute();
+}
+
 export async function getRecommendationByFingerprint(
 	projectId: string,
 	fingerprint: string,

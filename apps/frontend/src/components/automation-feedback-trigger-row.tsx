@@ -2,20 +2,20 @@ import { ThumbsUp, Trash2 } from 'lucide-react';
 import type { AutomationFeedbackTrigger, FeedbackSource, FeedbackVote } from '@nao/shared/types';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 
-type FeedbackSelectOption<T extends string> = {
+export type TriggerSelectOption<T extends string> = {
 	value: string;
 	label: string;
 	selection: T[];
 	requiresChatAccess?: boolean;
 };
 
-const VOTE_OPTIONS: FeedbackSelectOption<FeedbackVote>[] = [
+const VOTE_OPTIONS: TriggerSelectOption<FeedbackVote>[] = [
 	{ value: 'any', label: 'Any vote', selection: ['up', 'down'] },
 	{ value: 'up', label: 'Thumbs up', selection: ['up'] },
 	{ value: 'down', label: 'Thumbs down', selection: ['down'] },
 ];
 
-const SOURCE_OPTIONS: FeedbackSelectOption<FeedbackSource>[] = [
+const SOURCE_OPTIONS: TriggerSelectOption<FeedbackSource>[] = [
 	{ value: 'any', label: 'Chats & stories', selection: ['chat', 'story'], requiresChatAccess: true },
 	{ value: 'chat', label: 'Chats', selection: ['chat'], requiresChatAccess: true },
 	{ value: 'story', label: 'Stories', selection: ['story'] },
@@ -42,7 +42,7 @@ export function FeedbackTriggerRow({
 					<span className='text-sm font-medium'>On feedback</span>
 				</div>
 				<div className='flex items-center gap-1'>
-					<FeedbackSelect
+					<TriggerSelect
 						ariaLabel='Feedback votes'
 						options={VOTE_OPTIONS}
 						selection={trigger.votes}
@@ -51,7 +51,7 @@ export function FeedbackTriggerRow({
 						canUseChatSource={canUseChatSource}
 					/>
 					<span className='text-sm text-muted-foreground'>on</span>
-					<FeedbackSelect
+					<TriggerSelect
 						ariaLabel='Feedback sources'
 						options={SOURCE_OPTIONS}
 						selection={trigger.sources}
@@ -87,7 +87,7 @@ export function buildDefaultFeedbackTrigger(canUseChatSource: boolean): Automati
 	};
 }
 
-function FeedbackSelect<T extends string>({
+export function TriggerSelect<T extends string>({
 	ariaLabel,
 	options,
 	selection,
@@ -96,7 +96,7 @@ function FeedbackSelect<T extends string>({
 	canUseChatSource,
 }: {
 	ariaLabel: string;
-	options: FeedbackSelectOption<T>[];
+	options: TriggerSelectOption<T>[];
 	selection: T[];
 	onChange: (selection: T[]) => void;
 	disabled: boolean;
