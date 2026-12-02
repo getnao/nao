@@ -1524,7 +1524,7 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 		section: 'Stories',
 		title: 'Stories usage and cost',
 		description:
-			'Every story of the project with its readers, refresh failures and LLM cost per day, grouped by owner, status or schedule.',
+			'Every story of the project with its readers, refresh failures and LLM cost per day, grouped by owner, status or schedule. Select stories to archive them or change their schedule and cost limit at once.',
 		keywords: [
 			'monitoring',
 			'stories',
@@ -1534,6 +1534,11 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 			'leaderboard',
 			'unread',
 			'live stories',
+			'bulk edit',
+			'archive stories',
+			'restore',
+			'stop refresh',
+			'cost limit',
 		],
 		adminOnly: true,
 	},

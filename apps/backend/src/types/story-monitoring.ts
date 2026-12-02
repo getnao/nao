@@ -12,6 +12,20 @@ export const storyLiveSettingsSchema = z.object({
 	cacheScheduleDescription: z.string().nullable(),
 });
 
+/** What a project admin changes on several stories at once from Monitoring. */
+export const storyAdminActionSchema = z.discriminatedUnion('type', [
+	z.object({ type: z.literal('archive') }),
+	z.object({ type: z.literal('restore') }),
+	z.object({ type: z.literal('set_schedule'), settings: storyLiveSettingsSchema }),
+	z.object({ type: z.literal('set_cost_limit'), limitUsd: z.number().positive().max(10_000).nullable() }),
+]);
+export type StoryAdminAction = z.infer<typeof storyAdminActionSchema>;
+
+export interface StoryAdminActionResult {
+	updated: string[];
+	failed: { storyId: string; title: string | null; error: string }[];
+}
+
 export const STORY_MONITORING_TABS = ['refreshes', 'deliveries'] as const;
 export type StoryMonitoringTab = (typeof STORY_MONITORING_TABS)[number];
 

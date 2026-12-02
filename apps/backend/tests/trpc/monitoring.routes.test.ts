@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => ({
 	getStoryById: vi.fn(),
 	getStoryProjectId: vi.fn(),
 	updateStoryLiveSettings: vi.fn(),
+	applyStoryAdminAction: vi.fn(),
 	roles: {} as Record<string, 'admin' | 'user' | null>,
 }));
 
@@ -19,7 +20,9 @@ vi.mock('../../src/queries/story.queries', () => ({
 }));
 vi.mock('../../src/queries/shared-story.queries', () => ({ getStoryShareRole: vi.fn() }));
 vi.mock('../../src/services/story-refresh.service', () => ({ updateStoryLiveSettings: mocks.updateStoryLiveSettings }));
-vi.mock('../../src/services/story-monitoring.service', () => ({}));
+vi.mock('../../src/services/story-monitoring.service', () => ({
+	applyStoryAdminAction: mocks.applyStoryAdminAction,
+}));
 vi.mock('../../src/services/monitoring-automations.service', () => ({}));
 vi.mock('../../src/trpc/automation.routes', async () => ({
 	automationAdminProcedure: (await import('../../src/trpc/trpc')).adminProtectedProcedure,
@@ -66,6 +69,17 @@ describe('monitoring story live settings', () => {
 		await caller.updateStoryLiveSettings({ storyId: 'story-id', ...stopSchedule });
 
 		expect(mocks.updateStoryLiveSettings).toHaveBeenCalledWith('story-id', stopSchedule);
+	});
+
+	it('lets only an admin change several stories at once, within their project', async () => {
+		const input = { storyIds: ['story-id', 'other-story-id'], action: { type: 'archive' as const } };
+
+		await createCaller('admin-id').monitoring.updateStories(input);
+		await expect(createCaller('owner-id').monitoring.updateStories(input)).rejects.toMatchObject({
+			code: 'FORBIDDEN',
+		});
+
+		expect(mocks.applyStoryAdminAction.mock.calls).toEqual([['project-id', input.storyIds, input.action]]);
 	});
 
 	it.each([
