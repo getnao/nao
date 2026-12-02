@@ -6,6 +6,7 @@ import {
 	MAX_BUSINESS_CONTEXT_FILE_SIZE_MB,
 	MAX_BUSINESS_CONTEXT_TOTAL_SIZE_MB,
 } from '@nao/shared/attachments';
+import { sha256 } from '@noble/hashes/sha2.js';
 import { FileText, Upload, X } from 'lucide-react';
 import { useRef, useState } from 'react';
 import type { DragEvent } from 'react';
@@ -211,9 +212,8 @@ function validateFile(file: File): string | null {
 }
 
 async function fileFingerprint(file: File): Promise<string> {
-	const bytes = Uint8Array.from(new Uint8Array(await readFile(file)));
-	const digest = await crypto.subtle.digest('SHA-256', bytes);
-	return `${file.name}:${Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')}`;
+	const digest = sha256(new Uint8Array(await readFile(file)));
+	return `${file.name}:${Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('')}`;
 }
 
 function readFile(file: File): Promise<ArrayBuffer> {

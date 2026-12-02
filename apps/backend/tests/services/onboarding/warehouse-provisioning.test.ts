@@ -623,7 +623,7 @@ describe('warehouse provisioning', () => {
 		async (provider) => {
 			controls.isCloud = true;
 			controls.lookup.mockResolvedValue([{ address: '93.184.216.34' }]);
-			vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ valid: true })));
+			vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ valid: true, schemas: [] })));
 			const connection = {
 				provider,
 				credentials: {
@@ -632,7 +632,10 @@ describe('warehouse provisioning', () => {
 				},
 			};
 
-			await expect(validateWarehouseCredentials('user-1', connection)).resolves.toEqual({ valid: true });
+			await expect(validateWarehouseCredentials('user-1', connection)).resolves.toEqual({
+				valid: true,
+				schemas: [],
+			});
 
 			vi.useFakeTimers();
 			await expect(

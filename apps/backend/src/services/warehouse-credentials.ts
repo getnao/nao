@@ -75,32 +75,7 @@ export async function saveProjectWarehouseEnvVars(
 
 export async function getProjectWarehouseEnvVars(projectId: string): Promise<Record<string, string>> {
 	const storedCredentials = await credentialsQueries.getProjectWarehouseCredentials(projectId);
-	if (!storedCredentials) {
-		return {};
-	}
-
-	const payload = decryptStoredWarehouseEnv(storedCredentials.encryptedCredentials);
-	const hadStoredGithubToken = ONBOARDING_GITHUB_REPOSITORY_URL_ENV in payload.envVars;
-	const envVars = withoutStoredGithubToken(payload.envVars);
-	if (payload.version === 1) {
-		return hadStoredGithubToken ? withDisabledGithubRepository(envVars) : envVars;
-	}
-	if (payload.version === 2) {
-		return payload.githubConnection ? withDisabledGithubRepository(envVars) : envVars;
-	}
-	if (!payload.githubConnection) {
-		return envVars;
-	}
-	if (!payload.githubConnection.accessToken) {
-		return withDisabledGithubRepository(envVars);
-	}
-
-	return {
-		...envVars,
-		[ONBOARDING_GITHUB_REPOSITORY_URL_ENV]: JSON.stringify(
-			authenticatedRepoUrl(payload.githubConnection.accessToken, payload.githubConnection.repoFullName),
-		),
-	};
+	return storedCredentials ? resolveStoredEnvVars(storedCredentials.encryptedCredentials) : {};
 }
 
 export async function getProjectWarehouseEnvVarsByIdentity(
@@ -108,7 +83,7 @@ export async function getProjectWarehouseEnvVarsByIdentity(
 	orgId: string | null,
 ): Promise<Record<string, string> | null> {
 	const storedCredentials = await credentialsQueries.getProjectWarehouseCredentialsByIdentity(projectId, orgId);
-	return storedCredentials ? decryptStoredEnvVars(storedCredentials.encryptedCredentials) : null;
+	return storedCredentials ? resolveStoredEnvVars(storedCredentials.encryptedCredentials) : null;
 }
 
 /** Describes the stored warehouse credentials of a project without revealing their values. */
@@ -204,6 +179,31 @@ export async function updateProjectGithubContextToken(projectId: string, accessT
 			},
 		},
 	);
+}
+
+function resolveStoredEnvVars(encryptedCredentials: string): Record<string, string> {
+	const payload = decryptStoredWarehouseEnv(encryptedCredentials);
+	const hadStoredGithubToken = ONBOARDING_GITHUB_REPOSITORY_URL_ENV in payload.envVars;
+	const envVars = withoutStoredGithubToken(payload.envVars);
+	if (payload.version === 1) {
+		return hadStoredGithubToken ? withDisabledGithubRepository(envVars) : envVars;
+	}
+	if (payload.version === 2) {
+		return payload.githubConnection ? withDisabledGithubRepository(envVars) : envVars;
+	}
+	if (!payload.githubConnection) {
+		return envVars;
+	}
+	if (!payload.githubConnection.accessToken) {
+		return withDisabledGithubRepository(envVars);
+	}
+
+	return {
+		...envVars,
+		[ONBOARDING_GITHUB_REPOSITORY_URL_ENV]: JSON.stringify(
+			authenticatedRepoUrl(payload.githubConnection.accessToken, payload.githubConnection.repoFullName),
+		),
+	};
 }
 
 function decryptStoredWarehouseEnv(encryptedCredentials: string): StoredWarehouseEnv {

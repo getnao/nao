@@ -38,9 +38,11 @@ describe('FileContextSetup', () => {
 		expect(screen.queryByRole('button', { name: 'Remove company.pdf' })).toBeNull();
 	});
 
-	it('shows file fingerprint failures instead of rejecting the event handler promise', async () => {
+	it('shows file read failures instead of rejecting the event handler promise', async () => {
 		const onFilesChange = vi.fn();
-		vi.spyOn(crypto.subtle, 'digest').mockRejectedValueOnce(new Error('Could not fingerprint company.txt.'));
+		vi.spyOn(FileReader.prototype, 'readAsArrayBuffer').mockImplementationOnce(function (this: FileReader) {
+			this.onerror?.(new ProgressEvent('error') as ProgressEvent<FileReader>);
+		});
 		render(
 			<FileContextSetup
 				files={[]}
@@ -56,7 +58,7 @@ describe('FileContextSetup', () => {
 			target: { files: [file] },
 		});
 
-		await screen.findByText('Could not fingerprint company.txt.');
+		await screen.findByText('Could not read company.txt.');
 		expect(onFilesChange).not.toHaveBeenCalled();
 	});
 
@@ -109,10 +111,16 @@ describe('FileContextSetup', () => {
 	});
 
 	it('reports processing until the selected file is ready', async () => {
-		const digest = deferred<ArrayBuffer>();
+		const reading = deferred<void>();
+		const readAsArrayBuffer = FileReader.prototype.readAsArrayBuffer;
 		const onFilesChange = vi.fn();
 		const onProcessingChange = vi.fn();
-		vi.spyOn(crypto.subtle, 'digest').mockReturnValueOnce(digest.promise);
+		vi.spyOn(FileReader.prototype, 'readAsArrayBuffer').mockImplementationOnce(function (
+			this: FileReader,
+			blob: Blob,
+		) {
+			void reading.promise.then(() => readAsArrayBuffer.call(this, blob));
+		});
 		render(
 			<FileContextSetup
 				files={[]}
@@ -129,7 +137,7 @@ describe('FileContextSetup', () => {
 
 		expect(onProcessingChange).toHaveBeenCalledWith(true);
 		expect(onFilesChange).not.toHaveBeenCalled();
-		digest.resolve(new ArrayBuffer(32));
+		reading.resolve();
 		await waitFor(() => expect(onProcessingChange).toHaveBeenLastCalledWith(false));
 		expect(onFilesChange).toHaveBeenCalledOnce();
 	});
