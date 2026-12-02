@@ -10,7 +10,7 @@ const TONE_CLASSES: Record<CalloutTone, { box: string; icon: string }> = {
 	error: { box: 'border-destructive/30 bg-destructive/5', icon: 'text-destructive' },
 };
 
-/** What needs a look on a monitoring tab, with a shortcut that filters the table down to it. */
+/** What needs a look on a monitoring tab, with an optional shortcut that filters the table down to it. */
 export function MonitoringCallout({
 	tone,
 	icon: Icon,
@@ -22,7 +22,7 @@ export function MonitoringCallout({
 	icon: LucideIcon;
 	title: ReactNode;
 	detail: ReactNode;
-	onShow: () => void;
+	onShow?: () => void;
 }) {
 	const classes = TONE_CLASSES[tone];
 	return (
@@ -32,9 +32,11 @@ export function MonitoringCallout({
 				<span className='font-medium'>{title}</span>
 				<span className='text-muted-foreground'> · {detail}</span>
 			</span>
-			<Button variant='outline' size='sm' onClick={onShow}>
-				Show them
-			</Button>
+			{onShow && (
+				<Button variant='outline' size='sm' onClick={onShow}>
+					Show them
+				</Button>
+			)}
 		</div>
 	);
 }

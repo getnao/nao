@@ -2,7 +2,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { CircleX, Loader2 } from 'lucide-react';
 import { useState } from 'react';
-import type { AutomationsMonitoring as AutomationsMonitoringData, MonitoringRange } from '@nao/backend/monitoring';
+import type { AutomationsMonitoring as AutomationsMonitoringData } from '@nao/backend/monitoring';
 
 import type { AutomationQuickFilter } from '@/components/monitoring/automations-data-grid';
 import { AutomationsDataGrid, getAutomationHealth } from '@/components/monitoring/automations-data-grid';
@@ -33,12 +33,8 @@ export function AutomationsMonitoring() {
 	return (
 		<div className='flex min-h-0 flex-1 flex-col overflow-auto xl:overflow-hidden'>
 			<div className='flex shrink-0 flex-col gap-3 px-4 py-4 md:px-8 md:py-6'>
-				<AutomationsKpis monitoring={monitoring.data} range={range} />
-				<FailingAutomationsCallout
-					monitoring={monitoring.data}
-					range={range}
-					onShow={() => setQuickFilters(['failing'])}
-				/>
+				<AutomationsKpis monitoring={monitoring.data} range={monitoring.data.range} />
+				<FailedRunsCallout monitoring={monitoring.data} onShowFailing={() => setQuickFilters(['failing'])} />
 			</div>
 			<AutomationsDataGrid
 				automations={monitoring.data.automations}
@@ -49,50 +45,58 @@ export function AutomationsMonitoring() {
 	);
 }
 
-function FailingAutomationsCallout({
+/** Failing automations first; otherwise any failed run of the period, so its error stays one click away. */
+function FailedRunsCallout({
 	monitoring,
-	range,
-	onShow,
+	onShowFailing,
 }: {
 	monitoring: AutomationsMonitoringData;
-	range: MonitoringRange;
-	onShow: () => void;
+	onShowFailing: () => void;
 }) {
-	const failing = monitoring.automations.filter((automation) => getAutomationHealth(automation) === 'failing');
-	if (failing.length === 0) {
+	const [latestFailure] = monitoring.recentFailures;
+	if (!latestFailure) {
 		return null;
 	}
+	const failing = monitoring.automations.filter((automation) => getAutomationHealth(automation) === 'failing');
+	const period = RANGE_LABELS[monitoring.range].toLowerCase();
+	const detail = (
+		<>
+			latest: {latestFailure.automationTitle}, {latestFailure.errorMessage ?? 'no error message'}
+			{latestFailure.chatId && (
+				<>
+					{' · '}
+					<Link
+						to='/settings/usage/replay/$chatId'
+						params={{ chatId: latestFailure.chatId }}
+						search={{ ...DEFAULT_USAGE_SEARCH, origin: 'monitoring', monitoringRange: monitoring.range }}
+						className='font-medium text-primary hover:underline'
+					>
+						Open run
+					</Link>
+				</>
+			)}
+		</>
+	);
+
+	if (failing.length === 0) {
+		const failedRuns = monitoring.kpis.failedRuns.current;
+		return (
+			<MonitoringCallout
+				tone='warning'
+				icon={CircleX}
+				title={`${formatInteger(failedRuns)} ${failedRuns === 1 ? 'run' : 'runs'} failed in the ${period}`}
+				detail={detail}
+			/>
+		);
+	}
 	const failedRuns = failing.reduce((total, automation) => total + automation.failedRuns, 0);
-	const [latestFailure] = monitoring.recentFailures;
-	const period = RANGE_LABELS[range].toLowerCase();
 	return (
 		<MonitoringCallout
 			tone='error'
 			icon={CircleX}
 			title={`${failing.length} ${failing.length === 1 ? 'automation' : 'automations'} failed ${formatInteger(failedRuns)} ${failedRuns === 1 ? 'time' : 'times'} in the ${period}`}
-			detail={
-				latestFailure ? (
-					<>
-						latest: {latestFailure.automationTitle}, {latestFailure.errorMessage ?? 'no error message'}
-						{latestFailure.chatId && (
-							<>
-								{' · '}
-								<Link
-									to='/settings/usage/replay/$chatId'
-									params={{ chatId: latestFailure.chatId }}
-									search={{ ...DEFAULT_USAGE_SEARCH, origin: 'monitoring', monitoringRange: range }}
-									className='font-medium text-primary hover:underline'
-								>
-									Open run
-								</Link>
-							</>
-						)}
-					</>
-				) : (
-					'open them to see why'
-				)
-			}
-			onShow={onShow}
+			detail={detail}
+			onShow={onShowFailing}
 		/>
 	);
 }
