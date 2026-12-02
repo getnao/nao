@@ -44,14 +44,15 @@ export function StoryAdminActions({ story }: { story: StoryMonitoringRow }) {
 	const settings = useQuery(trpc.monitoring.getStoryLiveSettings.queryOptions({ storyId }));
 	const update = useUpdateStories();
 	const isArchived = story.status === 'archived';
+	const problem = describeProblem(update);
 	return (
 		<>
 			<OpenStoryButton story={story} />
-			<span title={describeProblem(update)}>
+			<span title={problem}>
 				<Button
 					variant='outline'
 					size='sm'
-					className={cn(describeProblem(update) && 'text-destructive')}
+					className={cn(problem && 'text-destructive')}
 					disabled={update.isPending}
 					onClick={() =>
 						update.mutate({ storyIds: [storyId], action: { type: isArchived ? 'restore' : 'archive' } })
@@ -59,6 +60,7 @@ export function StoryAdminActions({ story }: { story: StoryMonitoringRow }) {
 				>
 					{isArchived ? <ArchiveRestore className='size-3.5' /> : <Archive className='size-3.5' />}
 					{isArchived ? 'Restore' : 'Archive'}
+					{problem && ' failed, retry'}
 				</Button>
 			</span>
 			<span title={settings.isError ? 'The schedule could not be loaded.' : ''}>
