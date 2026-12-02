@@ -21,7 +21,7 @@ export function MonitoringHeader({ tabs, activeTab }: MonitoringHeaderProps) {
 						What happens on this project, and what needs a look.
 					</p>
 				</div>
-				{activeTab && <MonitoringRangeSelect value={range} onChange={setRange} />}
+				{activeTab?.id === 'automations' && <MonitoringRangeSelect value={range} onChange={setRange} />}
 			</div>
 			{activeTab && <MonitoringTabsNav tabs={tabs} activeTab={activeTab} />}
 		</header>
