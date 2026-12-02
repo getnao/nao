@@ -11,14 +11,17 @@ Importing this module requires the optional dependency: `pip install "nao-core[d
 from __future__ import annotations
 
 import math
+import os
 import re
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Literal
+from typing import Any, Callable, Iterator, Literal
 
 import numpy as np
 import pandas as pd
 from dbt_charts.agent_api import ProjectSession
+from dbt_charts.agent_api.boards import list_boards as list_project_boards
 from dbt_charts.agent_api.cache import open_cache
 from dbt_charts.agent_api.skills import SkillNotFound, get_skill
 from dbt_charts.cli.filesystem_project import FilesystemProject
@@ -32,7 +35,14 @@ from dbt_charts.core.execute.compose import ResolvedQuery
 from dbt_charts.core.execute.env import build_exec_env
 from dbt_charts.core.execute.query_result import RowFetchLimit, take
 from dbt_charts.core.execute.sql_literals import INLINE_PLACEHOLDERS
-from dbt_charts.core.project import InMemoryBoard
+from dbt_charts.core.project import (
+    CHARTS_SUBDIR,
+    PROJECT_CONFIG_NAME,
+    SKIP_SCAN_DIRS,
+    InMemoryBoard,
+    ProjectPath,
+    stored_relpath,
+)
 
 SqlRunner = Callable[[str, str], pd.DataFrame]
 """Runs `sql` on the nao database named by the first argument."""
@@ -41,6 +51,12 @@ RenderFormat = Literal["html", "text"]
 """`html` is a standalone page with live variable controls; `text` is the summary an agent reads."""
 
 DBT_PROJECT_GLOBS = ("dbt_project.yml", "repos/*/dbt_project.yml", "repos/*/*/dbt_project.yml")
+
+BOARD_ROOT_MAX_DEPTH = 5
+"""How deep under the nao project a folder of boards is looked for: a dbt project nested in a synced repository."""
+
+NEVER_BOARD_FOLDERS = SKIP_SCAN_DIRS | {"databases"}
+"""`databases` holds the synced warehouse metadata: thousands of folders, and never a board."""
 
 NAO_TYPE_TO_DIALECT = {"ducklake": "duckdb", "motherduck": "duckdb", "starrocks": "mysql"}
 
@@ -52,6 +68,17 @@ PASSTHROUGH_CALL = re.compile(
 
 
 @dataclass
+class BoardFile:
+    """A board kept as a file of the nao project, such as `repos/shop/charts/revenue.yml`."""
+
+    path: str
+    title: str
+    notes: str
+    chart_types: list[str]
+    updated_at: str
+
+
+@dataclass
 class RenderedBoard:
     output: str | None
     """None when the board could not be drawn at all; `errors` then says why."""
@@ -60,8 +87,9 @@ class RenderedBoard:
 
 
 def render_board(
-    board: str,
+    board: str | None = None,
     *,
+    path: str | None = None,
     project_path: Path,
     databases: dict[str, str],
     run_sql: SqlRunner,
@@ -70,10 +98,20 @@ def render_board(
 ) -> RenderedBoard:
     """Compile a board, run its queries through `run_sql` and render it.
 
-    `databases` maps each nao database name to its nao type. A board that names no `source:` runs on
-    the project's database when there is only one.
+    The board is either its YAML or the `path` of one of the project's board files, which renders with
+    what its own folder shares with it (`meta.yml`, partials). `databases` maps each nao database name
+    to its nao type. A board that names no `source:` runs on the project's database when there is only one.
     """
-    project = NaoProject(project_path, databases)
+    if path is None:
+        project = NaoProject(project_path, databases)
+        board_file = InMemoryBoard(board or "", path=None)
+    else:
+        places = ((root, relpath) for listed, root, relpath in _board_files(project_path) if listed.path == path)
+        place = next(places, None)
+        if place is None:
+            return RenderedBoard(output=None, errors=[f"There is no dbt Charts board at {path}."])
+        project = NaoProject(place[0], databases)
+        board_file = ProjectPath(project, place[1]).read_board()
     backend: Backend = NaoBackend(run_sql)
     env = build_exec_env(
         project,
@@ -85,7 +123,7 @@ def render_board(
     try:
         with ProjectSession.from_project(project, cache=cache, env=env, owns_env=True) as session:
             result = session.render_board(
-                InMemoryBoard(board, path=None),
+                board_file,
                 variables=variables or {},
                 strict_variables=False,
                 format=format,
@@ -99,6 +137,26 @@ def render_board(
         errors=[describe_diagnostic(error) for error in [*board_errors, *result.chart_errors]],
         warnings=[describe_diagnostic(warning) for warning in result.warnings],
     )
+
+
+def list_boards(project_path: Path) -> list[BoardFile]:
+    """The board files of the nao project: those of every `charts/` folder it holds, synced repositories included."""
+    return sorted((board for board, _, _ in _board_files(project_path)), key=lambda board: board.path)
+
+
+def find_board_roots(project_path: Path) -> list[Path]:
+    """Folders dbt Charts treats as a project: they hold a `charts/` folder or a `dbt_charts.yml`."""
+    roots: list[Path] = []
+    for folder, subfolders, files in os.walk(project_path):
+        depth = len(Path(folder).relative_to(project_path).parts)
+        if CHARTS_SUBDIR in subfolders or PROJECT_CONFIG_NAME in files:
+            roots.append(Path(folder))
+        subfolders[:] = (
+            []
+            if depth >= BOARD_ROOT_MAX_DEPTH
+            else [name for name in subfolders if name not in NEVER_BOARD_FOLDERS and not name.startswith(".")]
+        )
+    return roots
 
 
 def read_skill(name: str) -> str | None:
@@ -202,6 +260,33 @@ class NaoBackend:
 
     def close(self) -> None:
         pass
+
+
+def _board_files(project_path: Path) -> Iterator[tuple[BoardFile, Path, str]]:
+    """Each board file with where dbt Charts reads it: the folder of its dbt Charts project, and its path there.
+
+    A file under two nested projects belongs to the nearest one.
+    """
+    listed: set[Path] = set()
+    for root in sorted(find_board_roots(project_path), key=lambda root: len(root.parts), reverse=True):
+        project = FilesystemProject(root)
+        for board in list_project_boards(project).boards:
+            file = project.root / stored_relpath(board.file.relpath, project.boards_dir)
+            if file in listed:
+                continue
+            listed.add(file)
+            charts = board.file.read_yaml().get("charts", {})
+            yield (
+                BoardFile(
+                    path=file.relative_to(project_path.resolve()).as_posix(),
+                    title=str(board.title),
+                    notes=str(board.notes),
+                    chart_types=[str(chart.get("type", "")) for chart in charts.values() if isinstance(chart, dict)],
+                    updated_at=datetime.fromtimestamp(file.stat().st_mtime, timezone.utc).isoformat(),
+                ),
+                project.root,
+                board.file.relpath,
+            )
 
 
 def typed_rows(frame: pd.DataFrame, limit: RowFetchLimit) -> TypedRows:

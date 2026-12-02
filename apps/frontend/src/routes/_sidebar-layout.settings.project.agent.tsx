@@ -7,6 +7,7 @@ import type { TabBarItem } from '@/components/ui/tab-bar';
 
 import { SettingsDecisionModels } from '@/components/settings/decision-models';
 import { DefaultModelsSection } from '@/components/settings/default-models-section';
+import { SettingsDbtCharts } from '@/components/settings/dbt-charts';
 import { McpSettings } from '@/components/settings/display-mcp';
 import { SettingsExcludeColumns } from '@/components/settings/exclude-columns';
 import { SettingsExperimental } from '@/components/settings/experimental';
@@ -132,6 +133,7 @@ function ToolsSettings({ isAdmin }: { isAdmin: boolean }) {
 			<SavedPrompts isAdmin={isAdmin} />
 			{isAdmin && <SettingsProjectMemory />}
 			<SettingsDisplayMap isAdmin={isAdmin} />
+			<SettingsDbtCharts isAdmin={isAdmin} />
 			<SettingsExperimental isAdmin={isAdmin} />
 			<SettingsSandboxSecrets />
 			<SettingsRequiredConversationFeedback isAdmin={isAdmin} />

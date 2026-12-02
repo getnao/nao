@@ -212,10 +212,16 @@ class RenderBoardRequest(ExecuteSQLRequest):
     """
 
     sql: str = ""
-    board: str
+    board: str | None = None
+    """The YAML of the board, or `path` for one of the project's board files."""
+    path: str | None = None
     variables: dict[str, Any] = {}
     format: Literal["html", "text"] = "html"
     query_tags: dict[str, QueryTag] = {}
+
+
+class ListBoardsRequest(StrictRequestModel):
+    nao_project_folder: str
 
 
 class ExecuteSQLResponse(BaseModel):

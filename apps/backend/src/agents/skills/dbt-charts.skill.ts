@@ -29,11 +29,16 @@ The guide below is written by dbt Labs for their own tools. In nao:
 - A board stands alone: it cannot read a nao query_id, and nao <chart> tags cannot read its queries.
 `;
 
+const TURNED_OFF =
+	'A dbt Charts board would not render here: dbt Charts is turned off in this project, or raw SQL on the warehouse is disabled. Use nao charts instead, and tell the user an admin can turn dbt Charts on in the agent settings.';
+
 export const dbtChartsSkill: InternalSkill = {
 	name: 'dbt-charts',
 	description:
 		'How to write a dbt Charts board: a dashboard in YAML (queries, charts, filters, layout) that renders live inside a story or a chat answer. Load this when the user asks for dbt Charts, a dbt Charts board or a dashboard as code.',
-	body: async () => `${NAO_BOARD_RULES}\n${await readBoardGuide('chart')}`,
+	body: async ({ canDrawBoards }) => {
+		return canDrawBoards ? `${NAO_BOARD_RULES}\n${await readBoardGuide('chart')}` : TURNED_OFF;
+	},
 };
 
 /** The other pages of the dbt Charts guide: loadable by name, never listed in the system prompt. */
@@ -41,5 +46,6 @@ export const findDbtChartsPage = (name: string): InternalSkill | undefined => {
 	if (!name.startsWith(PAGE_PREFIX)) {
 		return undefined;
 	}
-	return { name, description: '', body: () => readBoardGuide(name.slice(PAGE_PREFIX.length)) };
+	const page = name.slice(PAGE_PREFIX.length);
+	return { name, description: '', body: ({ canDrawBoards }) => (canDrawBoards ? readBoardGuide(page) : TURNED_OFF) };
 };

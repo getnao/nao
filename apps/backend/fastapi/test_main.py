@@ -1752,6 +1752,33 @@ def test_dbt_charts_board_queries_go_through_the_sql_guards(duckdb_project_with_
     assert "alice@example.com" not in response.json()["output"]
 
 
+def test_dbt_charts_board_file_is_listed_and_renders_from_its_path(duckdb_project_with_excluded_columns):
+    pytest.importorskip("dbt_charts")
+    board_file = Path(duckdb_project_with_excluded_columns) / "repos" / "shop" / "charts" / "users.yml"
+    board_file.parent.mkdir(parents=True)
+    board_file.write_text("title: Users\n" + USERS_BOARD.format(columns="id, name"))
+    client = TestClient(app, headers=INTERNAL_HEADERS)
+
+    listed = client.post("/dbt_charts/boards", json={"nao_project_folder": duckdb_project_with_excluded_columns})
+    rendered = client.post(
+        "/dbt_charts/render",
+        json={
+            "path": "repos/shop/charts/users.yml",
+            "format": "text",
+            "nao_project_folder": duckdb_project_with_excluded_columns,
+            "table_access": UNENFORCED_TABLE_ACCESS,
+        },
+    )
+
+    assert listed.status_code == 200, listed.text
+    assert [(board["path"], board["title"], board["chart_types"]) for board in listed.json()["boards"]] == [
+        ("repos/shop/charts/users.yml", "Users", ["table"])
+    ]
+    assert rendered.status_code == 200, rendered.text
+    assert rendered.json()["errors"] == []
+    assert "Alice" in rendered.json()["output"]
+
+
 def test_dbt_charts_board_query_carries_the_tag_of_its_database(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     pytest.importorskip("dbt_charts")
     executed: list[str] = []

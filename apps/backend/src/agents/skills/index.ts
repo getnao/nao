@@ -4,6 +4,7 @@ import { pdfSkill } from './pdf.skill';
 import { storyKitSkill } from './story-kit.skill';
 import type { InternalSkill } from './types';
 
+export { dbtChartsSkill } from './dbt-charts.skill';
 export { storyKitSkill } from './story-kit.skill';
 export type { InternalSkill, SkillCapabilities } from './types';
 

@@ -13,7 +13,13 @@ vi.mock('../../src/services/excluded-columns.service', () => ({
 	resolveExcludedColumnEnforcement: mocks.resolveExcludedColumnEnforcement,
 }));
 
-import { readBoardGuide, renderBoardAsViewer, reportStoryBoards } from '../../src/services/dbt-charts.service';
+import {
+	canDrawBoards,
+	listBoardFilesAsViewer,
+	readBoardGuide,
+	renderBoardAsViewer,
+	reportStoryBoards,
+} from '../../src/services/dbt-charts.service';
 import { useTemporaryFolders } from '../helpers/temporary-folders';
 import { createToolContext } from '../helpers/tool-context';
 
@@ -21,6 +27,7 @@ const VIEWER = { projectId: 'project-1', userId: 'viewer-1' };
 const ORDERS_TABLE = { databaseType: 'duckdb', database: 'shop', schema: 'main', table: 'orders' };
 const VIEWER_CONTEXT = createToolContext({
 	...VIEWER,
+	agentSettings: { dbtChartsEnabled: true },
 	warehouseTableAccess: { enforced: true, strict: true, tables: [ORDERS_TABLE] },
 	warehouseColumnSecurity: {
 		enforced: true,
@@ -106,12 +113,19 @@ describe('renderBoardAsViewer', () => {
 		});
 	});
 
-	it('does not run a board where raw SQL on the warehouse is disabled', async () => {
-		mocks.buildChatlessToolContext.mockResolvedValue({ ...VIEWER_CONTEXT, semanticLayerMode: 'exclusive' });
+	it.each([
+		{ project: 'whose admin has not turned dbt Charts on', context: { agentSettings: null }, reason: 'turned off' },
+		{
+			project: 'where raw SQL on the warehouse is disabled',
+			context: { semanticLayerMode: 'exclusive' as const },
+			reason: 'disabled',
+		},
+	])('does not run a board in a project $project', async ({ context, reason }) => {
+		mocks.buildChatlessToolContext.mockResolvedValue({ ...VIEWER_CONTEXT, ...context });
 
 		const rendered = await renderBoardAsViewer(VIEWER, { board: 'title: Orders', format: 'html' });
 
-		expect(rendered).toMatchObject({ output: null, errors: [expect.stringContaining('disabled')] });
+		expect(rendered).toMatchObject({ output: null, errors: [expect.stringContaining(reason)] });
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
@@ -121,6 +135,101 @@ describe('renderBoardAsViewer', () => {
 		const rendered = await renderBoardAsViewer(VIEWER, { board: 'title: Orders', format: 'html' });
 
 		expect(rendered).toMatchObject({ output: null, errors: [expect.stringContaining('not installed')] });
+	});
+});
+
+describe('board files', () => {
+	const SHOP_BOARD = 'repos/shop/charts/revenue.yml';
+	const LISTED = ['charts/top.yml', SHOP_BOARD].map((path) => ({
+		path,
+		title: 'Revenue',
+		notes: '',
+		chart_types: ['line'],
+		updated_at: '2026-12-01T10:00:00+00:00',
+	}));
+
+	/** A viewer whose group only reads the `repos/shop` folder of a project that holds both listed boards. */
+	function viewerOfTheShopRepository() {
+		const projectFolder = createTemporaryFolder('nao-board-files-');
+		for (const board of LISTED) {
+			fs.mkdirSync(path.dirname(path.join(projectFolder, board.path)), { recursive: true });
+			fs.writeFileSync(path.join(projectFolder, board.path), 'title: Revenue\n');
+		}
+		return {
+			...VIEWER_CONTEXT,
+			projectFolder,
+			filesContextAccess: {
+				enforced: true as const,
+				access: { mode: 'restricted' as const, grants: [{ kind: 'folder' as const, path: 'repos/shop' }] },
+			},
+		};
+	}
+
+	it('lists the boards of the project whose file the person may read', async () => {
+		const context = viewerOfTheShopRepository();
+		mocks.buildChatlessToolContext.mockResolvedValue(context);
+		fetchMock.mockResolvedValue(Response.json({ boards: LISTED }));
+
+		await expect(listBoardFilesAsViewer(VIEWER)).resolves.toEqual([
+			{
+				path: SHOP_BOARD,
+				title: 'Revenue',
+				notes: '',
+				chartTypes: ['line'],
+				updatedAt: '2026-12-01T10:00:00+00:00',
+			},
+		]);
+		expect(fetchMock.mock.calls[0][0]).toMatch(/\/dbt_charts\/boards$/);
+		expect(sentBody()).toEqual({ nao_project_folder: context.projectFolder });
+	});
+
+	it.each([
+		{ project: 'whose admin has not turned dbt Charts on', context: { agentSettings: null } },
+		{ project: 'where raw SQL on the warehouse is disabled', context: { semanticLayerMode: 'exclusive' as const } },
+	])('does not look for boards in a project $project', async ({ context }) => {
+		mocks.buildChatlessToolContext.mockResolvedValue({ ...VIEWER_CONTEXT, ...context });
+
+		await expect(listBoardFilesAsViewer(VIEWER)).resolves.toEqual([]);
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
+	it('lists no board when the server has no dbt Charts installed', async () => {
+		fetchMock.mockResolvedValue(Response.json({ detail: 'dbt Charts is not installed' }, { status: 501 }));
+		const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+		await expect(listBoardFilesAsViewer(VIEWER)).resolves.toEqual([]);
+		expect(logged).toHaveBeenCalledOnce();
+		logged.mockRestore();
+	});
+
+	it.each([
+		{ board: SHOP_BOARD, rendering: 'renders', expected: RENDERED, requests: 1 },
+		{ board: 'charts/top.yml', rendering: 'does not render', expected: { output: null }, requests: 0 },
+	])('$rendering the board file $board for a person who only reads repos/shop', async (row) => {
+		mocks.buildChatlessToolContext.mockResolvedValue(viewerOfTheShopRepository());
+
+		const rendered = await renderBoardAsViewer(VIEWER, { path: row.board, format: 'html' });
+
+		expect(rendered).toMatchObject(row.expected);
+		expect(fetchMock).toHaveBeenCalledTimes(row.requests);
+		expect(fetchMock.mock.calls.map(([, init]) => JSON.parse(String(init.body)).path)).toEqual(
+			row.requests ? [row.board] : [],
+		);
+	});
+});
+
+describe('canDrawBoards', () => {
+	it.each([
+		{ run: 'with dbt Charts on', context: { agentSettings: { dbtChartsEnabled: true } }, expected: true },
+		{ run: 'with dbt Charts off', context: { agentSettings: { dbtChartsEnabled: false } }, expected: false },
+		{ run: 'with no agent settings', context: { agentSettings: null }, expected: false },
+		{
+			run: 'where raw SQL may not reach the warehouse',
+			context: { agentSettings: { dbtChartsEnabled: true }, semanticLayerMode: 'exclusive' as const },
+			expected: false,
+		},
+	])('is $expected $run', ({ context, expected }) => {
+		expect(canDrawBoards(createToolContext(context))).toBe(expected);
 	});
 });
 

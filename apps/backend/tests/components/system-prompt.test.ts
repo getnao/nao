@@ -324,6 +324,15 @@ describe('SystemPrompt saved files rules', () => {
 		expect(markdown).not.toContain('custom-story-kit');
 	});
 
+	it.each([
+		{ dbtChartsEnabled: true, listed: true },
+		{ dbtChartsEnabled: false, listed: false },
+	])('lists the dbt Charts skill only where an admin turned it on ($dbtChartsEnabled)', (row) => {
+		const markdown = renderToMarkdown(SystemPrompt({ options: { dbtChartsEnabled: row.dbtChartsEnabled } }));
+
+		expect(markdown.includes('- **dbt-charts** — ')).toBe(row.listed);
+	});
+
 	it('keeps the no-guess column rule when the columns template is not synced', () => {
 		const markdown = renderToMarkdown(SystemPrompt({ templates: ['preview'], internalSkills: [] }));
 		expect(markdown).not.toContain('`columns.md` —');
