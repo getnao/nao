@@ -226,7 +226,7 @@ function TileFigure({ value, detail }: { value: string; detail: ReactNode }) {
 	);
 }
 
-/** One bar per day; empty days keep a faint mark so the strip reads as a timeline. */
+/** One bar per day; empty days keep a faint mark so the strip reads as a timeline, and a tiny value still shows a bar. */
 export function Bars({
 	values,
 	failed,
@@ -271,7 +271,7 @@ export function Bars({
 											'w-full rounded-[1px]',
 											isOver ? 'bg-destructive/80' : 'bg-chart-1',
 										)}
-										style={{ height: `${(value / max) * 100}%` }}
+										style={{ height: `${Math.max(12, (value / max) * 100)}%` }}
 									/>
 								) : (
 									<span className='h-0.5 w-full rounded-[1px] bg-muted-foreground/20' />

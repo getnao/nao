@@ -9,7 +9,8 @@ import type {
 	AutomationMonitoringRow,
 	AutomationRunFailure,
 	AutomationRunsBucket,
-	AutomationRunTriggerKey,
+	AutomationRunStatus,
+	AutomationRunTrigger,
 	AutomationsKpis,
 	AutomationsMonitoring,
 	MonitoringRange,
@@ -43,8 +44,7 @@ export async function getAutomationsMonitoring(
 	return {
 		kpis: buildKpis(currentRuns, previousRuns, automations),
 		runsOverTime: buildRunsOverTime(currentRuns, window),
-		triggers: countTriggers(currentRuns),
-		automations: buildAutomationRows(automations, currentRuns),
+		automations: buildAutomationRows(automations, currentRuns, window),
 		recentFailures: listRecentFailures(currentRuns),
 	};
 }
@@ -67,33 +67,42 @@ function buildKpis(
 }
 
 function buildRunsOverTime(runs: AutomationRunRecord[], window: MonitoringWindow): AutomationRunsBucket[] {
-	const buckets = new Map(listBucketKeys(window).map((bucket) => [bucket, emptyBucket(bucket)]));
-	for (const run of runs) {
-		const bucket = buckets.get(toBucketKey(run.startedAt, window.range));
-		if (bucket) {
-			bucket[run.status] += 1;
-		}
-	}
-	return [...buckets.values()];
+	return [...groupRunsByBucket(runs, window)].map(([bucket, bucketRuns]) => ({
+		bucket,
+		durationP50Ms: percentile(listDurations(bucketRuns), MEDIAN),
+		...countStatuses(bucketRuns),
+	}));
 }
 
-function countTriggers(runs: AutomationRunRecord[]): AutomationsMonitoring['triggers'] {
-	const counts = new Map<AutomationRunTriggerKey, number>();
+/** Every bucket of the window, in order, including the empty ones. */
+function groupRunsByBucket(runs: AutomationRunRecord[], window: MonitoringWindow): Map<string, AutomationRunRecord[]> {
+	const groups = new Map(listBucketKeys(window).map((bucket): [string, AutomationRunRecord[]] => [bucket, []]));
 	for (const run of runs) {
-		const trigger = run.trigger ?? 'unknown';
-		counts.set(trigger, (counts.get(trigger) ?? 0) + 1);
+		groups.get(toBucketKey(run.startedAt, window.range))?.push(run);
 	}
-	return [...counts].map(([trigger, count]) => ({ trigger, count })).sort((left, right) => right.count - left.count);
+	return groups;
+}
+
+function countStatuses(runs: AutomationRunRecord[]): Record<AutomationRunStatus, number> {
+	const counts = Object.fromEntries(AUTOMATION_RUN_STATUSES.map((status) => [status, 0])) as Record<
+		AutomationRunStatus,
+		number
+	>;
+	for (const run of runs) {
+		counts[run.status] += 1;
+	}
+	return counts;
 }
 
 /** Every automation of the project, including those that did not run, most failing first. */
 function buildAutomationRows(
 	automations: ProjectAutomationSummary[],
 	runs: AutomationRunRecord[],
+	window: MonitoringWindow,
 ): AutomationMonitoringRow[] {
 	const runsByAutomation = groupRunsByAutomation(runs);
 	return automations
-		.map((automation) => buildAutomationRow(automation, runsByAutomation.get(automation.id) ?? []))
+		.map((automation) => buildAutomationRow(automation, runsByAutomation.get(automation.id) ?? [], window))
 		.sort((left, right) => right.failedRuns - left.failedRuns || right.runs - left.runs);
 }
 
@@ -113,16 +122,21 @@ function groupRunsByAutomation(runs: AutomationRunRecord[]): Map<string, Automat
 function buildAutomationRow(
 	automation: ProjectAutomationSummary,
 	runs: AutomationRunRecord[],
+	window: MonitoringWindow,
 ): AutomationMonitoringRow {
 	const failedRuns = countFailed(runs);
+	const buckets = [...groupRunsByBucket(runs, window).values()];
 	return {
 		id: automation.id,
 		title: automation.title,
 		owner: automation.owner ? { id: automation.owner.id, name: automation.owner.name } : null,
 		isActive: isAutomationActive(automation),
+		triggers: listConfiguredTriggers(automation),
 		runs: runs.length,
 		failedRuns,
 		failureRate: ratio(failedRuns, runs.length),
+		runsPerBucket: buckets.map((bucketRuns) => bucketRuns.length),
+		failedPerBucket: buckets.map(countFailed),
 		durationP50Ms: percentile(listDurations(runs), MEDIAN),
 		lastRun:
 			automation.lastRunStatus && automation.lastRunStartedAt
@@ -152,9 +166,16 @@ function isAutomationActive(automation: ProjectAutomationSummary): boolean {
 	if (automation.cron) {
 		return automation.enabled;
 	}
-	return (
-		automation.webhookEnabled || NAO_EVENT_TYPES.some((eventType) => automation.eventTriggers[eventType]?.enabled)
-	);
+	return listConfiguredTriggers(automation).length > 0;
+}
+
+function listConfiguredTriggers(automation: ProjectAutomationSummary): AutomationRunTrigger[] {
+	const listensToEvents = NAO_EVENT_TYPES.some((eventType) => automation.eventTriggers[eventType]?.enabled);
+	return [
+		...(automation.cron ? (['schedule'] as const) : []),
+		...(automation.webhookEnabled ? (['webhook'] as const) : []),
+		...(listensToEvents ? (['feedback'] as const) : []),
+	];
 }
 
 function successRate(runs: AutomationRunRecord[]): number | null {
@@ -172,11 +193,4 @@ function listDurations(runs: AutomationRunRecord[]): number[] {
 		.filter((run) => run.status === 'completed' || run.status === 'failed')
 		.map((run) => durationBetween(run.startedAt, run.completedAt))
 		.filter((duration): duration is number => duration !== null);
-}
-
-function emptyBucket(bucket: string): AutomationRunsBucket {
-	return {
-		bucket,
-		...Object.fromEntries(AUTOMATION_RUN_STATUSES.map((status) => [status, 0])),
-	} as AutomationRunsBucket;
 }

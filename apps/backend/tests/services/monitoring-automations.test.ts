@@ -90,12 +90,14 @@ describe('getAutomationsMonitoring', () => {
 			activeAutomations: 2,
 			totalAutomations: 3,
 		});
-		expect(monitoring.triggers).toEqual([
-			{ trigger: 'schedule', count: 2 },
-			{ trigger: 'feedback', count: 1 },
-			{ trigger: 'unknown', count: 1 },
-		]);
 		expect(monitoring.runsOverTime.reduce((total, bucket) => total + bucket.failed, 0)).toBe(1);
+		expect(monitoring.runsOverTime.find((bucket) => bucket.completed > 0)?.durationP50Ms).toBe(60_000);
+		expect(monitoring.automations.map(({ id, triggers }) => ({ id, triggers }))).toEqual(
+			expect.arrayContaining([
+				{ id: 'daily', triggers: ['schedule'] },
+				{ id: 'on-feedback', triggers: ['feedback'] },
+			]),
+		);
 		expect(monitoring.recentFailures).toEqual([
 			expect.objectContaining({ automationId: 'daily', errorMessage: 'Slack is down', trigger: 'schedule' }),
 		]);
@@ -108,7 +110,7 @@ describe('getAutomationsMonitoring', () => {
 			run('flaky', 2, { status: 'failed' }),
 		]);
 
-		const { automations } = await getAutomationsMonitoring('project-id', '7d');
+		const { automations, runsOverTime } = await getAutomationsMonitoring('project-id', '7d');
 
 		expect(
 			automations.map(({ id, runs, failedRuns, failureRate }) => ({ id, runs, failedRuns, failureRate })),
@@ -116,5 +118,10 @@ describe('getAutomationsMonitoring', () => {
 			{ id: 'flaky', runs: 2, failedRuns: 1, failureRate: 0.5 },
 			{ id: 'quiet', runs: 0, failedRuns: 0, failureRate: 0 },
 		]);
+		const [flaky, quiet] = automations;
+		expect(flaky.runsPerBucket).toHaveLength(runsOverTime.length);
+		expect(flaky.runsPerBucket.at(-1)).toBe(2);
+		expect(flaky.failedPerBucket.at(-1)).toBe(1);
+		expect(quiet.runsPerBucket.every((count) => count === 0)).toBe(true);
 	});
 });

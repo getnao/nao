@@ -15,7 +15,6 @@ export interface PeriodValue<T> {
 export interface AutomationsMonitoring {
 	kpis: AutomationsKpis;
 	runsOverTime: AutomationRunsBucket[];
-	triggers: { trigger: AutomationRunTriggerKey; count: number }[];
 	automations: AutomationMonitoringRow[];
 	recentFailures: AutomationRunFailure[];
 }
@@ -32,16 +31,24 @@ export interface AutomationsKpis {
 }
 
 /** UTC hour buckets (`YYYY-MM-DDTHH`) for the 24h range, UTC day buckets (`YYYY-MM-DD`) otherwise. */
-export type AutomationRunsBucket = { bucket: string } & Record<AutomationRunStatus, number>;
+export type AutomationRunsBucket = { bucket: string; durationP50Ms: number | null } & Record<
+	AutomationRunStatus,
+	number
+>;
 
 export interface AutomationMonitoringRow {
 	id: string;
 	title: string;
 	owner: { id: string; name: string } | null;
 	isActive: boolean;
+	/** What starts the automation on its own; every automation can also be run by hand. */
+	triggers: AutomationRunTrigger[];
 	runs: number;
 	failedRuns: number;
 	failureRate: number;
+	/** Aligned with `runsOverTime` buckets. */
+	runsPerBucket: number[];
+	failedPerBucket: number[];
 	durationP50Ms: number | null;
 	lastRun: { status: AutomationRunStatus; startedAt: Date } | null;
 }
