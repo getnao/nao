@@ -11,6 +11,7 @@ import { useAgentContext, useAgentMessagesGetter, useAgentMessagesSelector } fro
 import { useChatId } from '@/hooks/use-chat-id';
 import { useInactivityTrigger } from '@/hooks/use-inactivity-trigger';
 import { useIsConversationFeedbackRequired, useSubmitMessageFeedback } from '@/hooks/use-message-feedback';
+import { useIsConversationFeedbackPromptEnabled } from '@/hooks/use-nao-mode';
 import { useStoryIds } from '@/hooks/use-story-ids';
 import { checkAssistantMessageHasContent, NEW_CHAT_ID } from '@/lib/ai';
 import { countDisplayCharts } from '@/lib/charts.utils';
@@ -516,6 +517,7 @@ function useConversationFeedback(): ConversationFeedback {
 	const [feedbackDialogVote, setFeedbackDialogVote] = useState<FeedbackVote>('down');
 	const [feedbackDialogOpen, setFeedbackDialogOpen] = useState(false);
 	const isFeedbackRequired = useIsConversationFeedbackRequired();
+	const isPromptEnabled = useIsConversationFeedbackPromptEnabled();
 
 	const submitFeedback = useSubmitMessageFeedback(() => {
 		setThanksForChat(chatId ?? null);
@@ -525,6 +527,7 @@ function useConversationFeedback(): ConversationFeedback {
 	const isPersistedChat = !!chatId && chatId !== NEW_CHAT_ID;
 	const isDismissed = !!chatId && dismissedChats.has(chatId);
 	const isEligible =
+		isPromptEnabled &&
 		!isFeedbackRequired &&
 		mode !== 'onboarding' &&
 		isPersistedChat &&
