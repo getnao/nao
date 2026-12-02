@@ -1,6 +1,7 @@
 import { useCallback } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ToolCallDensity, UserPreferences } from '@nao/shared/types';
+import { useChatView } from '@/contexts/chat-view';
 import { useEffectiveUserGroupFeatures } from '@/hooks/use-effective-user-group-features';
 import { useSession } from '@/lib/auth-client';
 import { getEffectiveToolCallDensity } from '@/lib/effective-user-group-features';
@@ -11,6 +12,7 @@ const PREFERENCES_STALE_TIME_MS = 5 * 60 * 1000;
 export const useToolCallDensity = () => {
 	const { data: session } = useSession();
 	const { toolCallDensityPolicy, isLoading: isPolicyLoading } = useEffectiveUserGroupFeatures();
+	const { toolCallDensity: viewDensity } = useChatView();
 	const queryClient = useQueryClient();
 	const preferencesQueryKey = trpc.user.getPreferences.queryKey();
 
@@ -47,7 +49,7 @@ export const useToolCallDensity = () => {
 	);
 
 	const storedDensity = preferencesQuery.data?.toolCallDensity;
-	const density = getEffectiveToolCallDensity(storedDensity, toolCallDensityPolicy);
+	const density = viewDensity ?? getEffectiveToolCallDensity(storedDensity, toolCallDensityPolicy);
 	const isLoading = isPolicyLoading || (!!session?.user && preferencesQuery.isPending);
 	const canChange = !isPolicyLoading && toolCallDensityPolicy.canChange;
 

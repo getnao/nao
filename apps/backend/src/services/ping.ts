@@ -1,4 +1,4 @@
-import { count, eq, type SQL, sql } from 'drizzle-orm';
+import { and, count, eq, isNull, ne, or, type SQL, sql } from 'drizzle-orm';
 import type { AnySQLiteColumn, AnySQLiteTable } from 'drizzle-orm/sqlite-core';
 
 import { getConnections } from '../agents/user-rules';
@@ -69,13 +69,14 @@ interface TokenCounts {
 }
 
 async function startupAdditionalInfo(): Promise<StartupAdditionalInfo> {
+	const database = loadDatabase();
 	const [userCount, messageCount, storyCount, mcpCallCount, tokenCounts, googleConfigured, databaseTypes] =
 		await Promise.all([
-			getUserCount(),
-			getMessageCount(),
-			getStoryCount(),
-			getMcpCallCount(),
-			getTokenCounts(),
+			getUserCount(database),
+			getMessageCount(database),
+			getStoryCount(database),
+			getMcpCallCount(database),
+			getTokenCounts(database),
 			isGoogleConfigured(),
 			getDatabaseTypes(),
 		]);
@@ -121,28 +122,29 @@ async function getDatabaseTypes(): Promise<string[]> {
 	}
 }
 
-function getUserCount(): Promise<number | null> {
-	return countRows((s) => s.user);
+function getUserCount(database: Promise<Database>): Promise<number | null> {
+	return countRows(database, (s) => s.user);
 }
 
-function getStoryCount(): Promise<number | null> {
-	return countRows((s) => s.story);
+function getStoryCount(database: Promise<Database>): Promise<number | null> {
+	return countRows(database, (s) => s.story);
 }
 
-function getMcpCallCount(): Promise<number | null> {
-	return countRows((s) => s.mcpCallLog);
+function getMcpCallCount(database: Promise<Database>): Promise<number | null> {
+	return countRows(database, (s) => s.mcpCallLog);
 }
 
-function getMessageCount(): Promise<number | null> {
+function getMessageCount(database: Promise<Database>): Promise<number | null> {
 	return countRows(
+		database,
 		(s) => s.chatMessage,
-		(s) => eq(s.chatMessage.role, 'user'),
+		(s) => and(eq(s.chatMessage.role, 'user'), isOutsideTestRuns(s)),
 	);
 }
 
-async function getTokenCounts(): Promise<TokenCounts | null> {
+async function getTokenCounts(database: Promise<Database>): Promise<TokenCounts | null> {
 	try {
-		const [{ db }, { default: s }] = await Promise.all([import('../db/db'), import('../db/abstractSchema')]);
+		const { db, s } = await database;
 		const m = s.chatMessage;
 		const [row] = await db
 			.select({
@@ -151,7 +153,8 @@ async function getTokenCounts(): Promise<TokenCounts | null> {
 				cacheWrite: sumColumn(m.inputCacheWriteTokens),
 				output: sumColumn(m.outputTotalTokens),
 			})
-			.from(m);
+			.from(m)
+			.where(isOutsideTestRuns(s));
 		return row ?? { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 };
 	} catch {
 		return null;
@@ -164,12 +167,28 @@ function sumColumn(column: AnySQLiteColumn): SQL<number> {
 
 type Schema = typeof import('../db/abstractSchema').default;
 
+interface Database {
+	db: typeof import('../db/db').db;
+	s: Schema;
+}
+
+async function loadDatabase(): Promise<Database> {
+	const [{ db }, { default: s }] = await Promise.all([import('../db/db'), import('../db/abstractSchema')]);
+	return { db, s };
+}
+
+/** Test runs replay their prompts in real chats, which would inflate the usage of an instance. */
+function isOutsideTestRuns(s: Schema): SQL | undefined {
+	return or(isNull(s.chatMessage.source), ne(s.chatMessage.source, 'test'));
+}
+
 async function countRows(
+	database: Promise<Database>,
 	selectTable: (s: Schema) => AnySQLiteTable,
-	buildWhere?: (s: Schema) => SQL,
+	buildWhere?: (s: Schema) => SQL | undefined,
 ): Promise<number | null> {
 	try {
-		const [{ db }, { default: s }] = await Promise.all([import('../db/db'), import('../db/abstractSchema')]);
+		const { db, s } = await database;
 		const query = db.select({ count: count() }).from(selectTable(s));
 		const rows = buildWhere ? await query.where(buildWhere(s)) : await query;
 		return rows[0]?.count ?? 0;

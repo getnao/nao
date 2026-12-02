@@ -142,6 +142,7 @@ export function StoryTabbedContent({
 							filters={storyFilters.filters}
 							parameters={storyFilters.parameters}
 							skippedFilters={storyFilters.skippedFilters}
+							unfilterableCharts={storyFilters.unfilterableCharts}
 							selections={storyFilters.selections}
 							onSelectionChange={storyFilters.setSelection}
 							onClear={storyFilters.clearSelections}

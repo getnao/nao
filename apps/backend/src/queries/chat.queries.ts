@@ -45,10 +45,11 @@ import {
 } from '../types/chat';
 import { applyChatFilters, buildChatGroups, type EnrichedChat, type SourcePlatform } from '../utils/chat-list';
 import { convertDBPartToUIPart, mapUIPartsToDBParts } from '../utils/chat-message-part-mappings';
+import { toContainsLikePattern } from '../utils/like-pattern';
 import { getErrorMessage } from '../utils/utils';
 import * as executeSqlQueries from './execute-sql.queries';
 import { listLockedUserGroupIdsOfMember } from './locked-user-groups';
-import { sharedChatGrantsUser } from './shared-chat.queries';
+import { canEnterSharedChatProject, sharedChatGrantsUser } from './shared-chat.queries';
 
 const chatCreatedAtMs =
 	dbConfig.dialect === Dialect.Postgres
@@ -221,7 +222,7 @@ export const getChat = async (
 	}
 
 	const result = opts.includeFeedback ? rows : rows.map(({ message_feedback: _, ...row }) => row);
-	const messages = aggregateChatMessagParts(result);
+	const messages = await withStoryIds(chatId, aggregateChatMessagParts(result));
 	const versionInfoMap = await buildVersionInfoMap(chatId);
 	const messagesWithVersions = messages.map((message) =>
 		versionInfoMap.has(message.id) ? { ...message, versionInfo: versionInfoMap.get(message.id) } : message,
@@ -354,7 +355,41 @@ export const getChatMessages = async (
 		.orderBy(asc(s.chatMessage.createdAt), asc(s.messagePart.order))
 		.execute();
 
-	return aggregateChatMessagParts(result);
+	return withStoryIds(chatId, aggregateChatMessagParts(result));
+};
+
+type StoryToolPart = Extract<UIMessagePart, { type: 'tool-story'; state: 'output-available' }>;
+
+/** Story calls saved before they carried story_id name a story of their chat by its slug only. */
+const withStoryIds = async (chatId: string, messages: UIMessage[]): Promise<UIMessage[]> => {
+	if (!messages.some((message) => message.parts.some(isStoryPartWithoutId))) {
+		return messages;
+	}
+	const stories = await db
+		.select({ id: s.story.id, slug: s.story.slug })
+		.from(s.story)
+		.where(eq(s.story.chatId, chatId))
+		.execute();
+	const storyIdBySlug = new Map(stories.map((story) => [story.slug, story.id]));
+	return messages.map((message) => ({
+		...message,
+		parts: message.parts.map((part) => (isStoryPartWithoutId(part) ? withStoryId(part, storyIdBySlug) : part)),
+	}));
+};
+
+const withStoryId = (part: StoryToolPart, storyIdBySlug: Map<string, string>): StoryToolPart => {
+	const storyId = storyIdBySlug.get(part.output.id);
+	return storyId ? { ...part, output: { ...part.output, story_id: storyId } } : part;
+};
+
+const isStoryPartWithoutId = (part: UIMessagePart): part is StoryToolPart => {
+	return (
+		part.type === 'tool-story' &&
+		part.state === 'output-available' &&
+		part.output.success &&
+		!part.output.story_id &&
+		!part.output.story_chat_id
+	);
 };
 
 export const deleteLastEmptyTurn = async (
@@ -1087,6 +1122,108 @@ export const searchUserChats = async (userId: string, query: string, limit = 10)
 	return results.slice(0, limit);
 };
 
+export interface PastChatScope {
+	userId: string;
+	projectId: string;
+}
+
+export interface PastChatFilters {
+	keywords: string[];
+	author?: string;
+	excludeChatId: string | null;
+}
+
+export interface PastChatSummary {
+	id: string;
+	title: string;
+	authorId: string;
+	authorName: string;
+	shareId: string | null;
+	updatedAt: Date;
+}
+
+const PAST_CHATS_SEARCH_LIMIT = 10;
+
+/** The chats of the project the user may open (their own and the ones shared with them), newest first. */
+export const searchPastChats = async (scope: PastChatScope, filters: PastChatFilters): Promise<PastChatSummary[]> => {
+	const lockedGroupIds = await listLockedUserGroupIdsOfMember(scope.userId);
+	return selectPastChats()
+		.where(
+			and(
+				isReadablePastChat(scope, lockedGroupIds),
+				...filters.keywords.map(pastChatMentions),
+				filters.author ? pastChatAuthorMatches(filters.author) : undefined,
+				filters.excludeChatId ? ne(s.chat.id, filters.excludeChatId) : undefined,
+			),
+		)
+		.orderBy(desc(s.chat.updatedAt))
+		.limit(PAST_CHATS_SEARCH_LIMIT)
+		.execute();
+};
+
+/** The chat when the user may open it, null when it does not exist or is not theirs to read. */
+export const getPastChatSummary = async (chatId: string, scope: PastChatScope): Promise<PastChatSummary | null> => {
+	const lockedGroupIds = await listLockedUserGroupIdsOfMember(scope.userId);
+	const [chat] = await selectPastChats()
+		.where(and(eq(s.chat.id, chatId), isReadablePastChat(scope, lockedGroupIds)))
+		.limit(1)
+		.execute();
+	return chat ?? null;
+};
+
+function selectPastChats() {
+	return db
+		.select({
+			id: s.chat.id,
+			title: s.chat.title,
+			authorId: s.chat.userId,
+			authorName: s.user.name,
+			shareId: s.sharedChat.id,
+			updatedAt: s.chat.updatedAt,
+		})
+		.from(s.chat)
+		.innerJoin(s.user, eq(s.user.id, s.chat.userId))
+		.leftJoin(s.sharedChat, eq(s.sharedChat.chatId, s.chat.id));
+}
+
+/** Mirrors the chat history: the user's own chats plus the ones shared with them, in this project only. */
+function isReadablePastChat(scope: PastChatScope, lockedGroupIds: readonly string[]) {
+	return and(
+		eq(s.chat.projectId, scope.projectId),
+		isNull(s.chat.deletedAt),
+		isNotAutomationRunChat(),
+		isNotOnboardingChat(),
+		isNotPageScopedChat(),
+		isNotTestChat(),
+		or(
+			eq(s.chat.userId, scope.userId),
+			and(eq(s.sharedChat.visibility, 'project'), canEnterSharedChatProject(scope.userId)),
+			and(eq(s.sharedChat.visibility, 'specific'), sharedChatGrantsUser(scope.userId, lockedGroupIds)),
+		),
+	);
+}
+
+function pastChatMentions(keyword: string) {
+	const pattern = toContainsLikePattern(keyword);
+	return sql`(
+		lower(${s.chat.title}) like ${pattern} escape '\\'
+		or exists (
+			select 1
+			from ${s.chatMessage}
+			inner join ${s.messagePart} on ${s.messagePart.messageId} = ${s.chatMessage.id}
+			where ${s.chatMessage.chatId} = ${s.chat.id}
+				and ${s.chatMessage.supersededAt} is null
+				and ${s.messagePart.type} = 'text'
+				and lower(${s.messagePart.text}) like ${pattern} escape '\\'
+		)
+	)`;
+}
+
+function pastChatAuthorMatches(author: string) {
+	const pattern = toContainsLikePattern(author);
+	return sql`(lower(${s.user.name}) like ${pattern} escape '\\' or lower(${s.user.email}) like ${pattern} escape '\\')`;
+}
+
 const caseInsensitiveLike = (column: Parameters<typeof like>[0], pattern: string) => {
 	if (dbConfig.dialect === Dialect.Postgres) {
 		return sql`${column} ILIKE ${pattern}`;
@@ -1409,6 +1546,24 @@ export async function getChatInfo(
 	const [row] = await db
 		.select({ projectId: s.chat.projectId, userId: s.chat.userId, title: s.chat.title })
 		.from(s.chat)
+		.where(eq(s.chat.id, chatId))
+		.execute();
+	return row ?? null;
+}
+
+export async function getChatListing(
+	chatId: string,
+): Promise<{ userId: string; ownerName: string; title: string; updatedAt: Date; deletedAt: Date | null } | null> {
+	const [row] = await db
+		.select({
+			userId: s.chat.userId,
+			ownerName: s.user.name,
+			title: s.chat.title,
+			updatedAt: s.chat.updatedAt,
+			deletedAt: s.chat.deletedAt,
+		})
+		.from(s.chat)
+		.innerJoin(s.user, eq(s.user.id, s.chat.userId))
 		.where(eq(s.chat.id, chatId))
 		.execute();
 	return row ?? null;

@@ -41,7 +41,7 @@ const USED_MODELS_CACHE_TTL_MS = 5 * 60 * 1000;
 
 const usedModelsCache = new Map<string, { expiresAt: number; since: Date; models: Promise<ProjectModel[]> }>();
 
-type CostLookupTuple = readonly [
+export type CostLookupTuple = readonly [
 	provider: string,
 	modelId: string,
 	llmConfigId: string,
@@ -93,6 +93,17 @@ export async function createCostLookup(projectId: string) {
 		s.chatMessage.llmConfigId,
 	);
 	return { table, joinCondition };
+}
+
+/** Prices each `llm_inference` row with the project's model costs; `totalCost` reads the joined `cost_lookup`. */
+export async function createInferenceCostLookup(projectId: string) {
+	const table = await buildCostValuesTable(projectId);
+	const joinCondition = costLookupJoin(
+		s.llmInference.llmProvider,
+		s.llmInference.llmModelId,
+		s.llmInference.llmConfigId,
+	);
+	return { table, joinCondition, totalCost: INFERENCE_TOTAL_COST_EXPR };
 }
 
 const MESSAGE_USAGE_PROVIDER_EXPR = replyValueForUserMessage<LlmProvider | null>(s.chatMessage.llmProvider);
@@ -642,7 +653,7 @@ function replyValueForUserMessage<T>(column: Column): SQL<T> {
 end`;
 }
 
-function getDateExpr(field: SQLWrapper, granularity: Granularity): SQL<string> {
+export function getDateExpr(field: SQLWrapper, granularity: Granularity): SQL<string> {
 	if (dbConfig.dialect === Dialect.Postgres) {
 		const format = sql.raw(`'${pgFormats[granularity]}'`);
 		return sql<string>`to_char(${field}, ${format})`;
@@ -672,7 +683,7 @@ async function buildCostValuesTable(projectId: string): Promise<SQL> {
 	}
 }
 
-async function getCostLookupTuples(projectId: string): Promise<CostLookupTuple[]> {
+export async function getCostLookupTuples(projectId: string): Promise<CostLookupTuple[]> {
 	const [usedModels, availableModels, declaredSources, retainedConfigs] = await Promise.all([
 		getProjectUsedModels(projectId),
 		getProjectAvailableModels(projectId),

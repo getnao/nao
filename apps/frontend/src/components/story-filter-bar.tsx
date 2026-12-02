@@ -1,4 +1,4 @@
-import { AlertTriangle, FilterX, Info, ListFilter, X } from 'lucide-react';
+import { AlertTriangle, ChartNoAxesColumn, FilterX, Info, ListFilter, X } from 'lucide-react';
 import { format } from 'date-fns';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { isFilterSelectionActive, isValidFilterTextValue } from '@nao/shared/sql-template';
@@ -7,7 +7,7 @@ import type { StoryFilterSelection } from '@nao/shared/sql-template';
 import type { DateRange } from 'react-day-picker';
 import type { ParsedFilterBlock, ParsedParameterBlock } from '@nao/shared/story-segments';
 
-import type { SkippedStoryFilter, StoryFilterApi } from '@/hooks/use-story-filters';
+import type { SkippedStoryFilter, StoryFilterApi, UnfilterableCharts } from '@/hooks/use-story-filters';
 import type { FilterSlot } from '@/lib/story-filter-overflow';
 import { DateRangePicker } from '@/components/date-range-picker';
 import { FixInChatButton } from '@/components/fix-in-chat-button';
@@ -18,6 +18,7 @@ import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { useStoryFilterHover } from '@/contexts/story-query-sql';
 import { Skeleton } from '@/components/ui/skeleton';
+import { SimpleTooltip } from '@/components/ui/tooltip';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { useFilterRowOverflow } from '@/hooks/use-filter-row-overflow';
 import { useStoryFilterOptions } from '@/hooks/use-story-filter-options';
@@ -30,6 +31,7 @@ export function StoryFilterBar({
 	filters,
 	parameters = NO_PARAMETERS,
 	skippedFilters = [],
+	unfilterableCharts,
 	selections,
 	onSelectionChange,
 	onClear,
@@ -38,6 +40,7 @@ export function StoryFilterBar({
 	filters: ParsedFilterBlock[];
 	parameters?: ParsedParameterBlock[];
 	skippedFilters?: SkippedStoryFilter[];
+	unfilterableCharts?: UnfilterableCharts;
 	selections: Record<string, StoryFilterSelection>;
 	onSelectionChange: (filterId: string, selection: StoryFilterSelection) => void;
 	onClear: () => void;
@@ -95,6 +98,7 @@ export function StoryFilterBar({
 			element: (
 				<StoryFilterControl
 					filter={filter}
+					unfilterableCharts={unfilterableCharts?.[filter.id]}
 					selection={selections[filter.id]}
 					parentSelection={getActiveParentSelection(filter, filters, selections)}
 					onChange={(selection) => onSelectionChange(filter.id, selection)}
@@ -280,6 +284,7 @@ function isChangedParameter(parameter: ParsedParameterBlock, selection: StoryFil
 
 function StoryFilterControl({
 	filter,
+	unfilterableCharts,
 	selection,
 	parentSelection,
 	onChange,
@@ -287,6 +292,7 @@ function StoryFilterControl({
 	api,
 }: {
 	filter: ParsedFilterBlock;
+	unfilterableCharts?: UnfilterableCharts[string];
 	selection: StoryFilterSelection | undefined;
 	parentSelection?: StoryFilterSelection;
 	onChange: (selection: StoryFilterSelection) => void;
@@ -302,7 +308,10 @@ function StoryFilterControl({
 	return (
 		<div className='nao-filter flex min-w-36 flex-col gap-1' data-active={isActive || undefined} {...hoverTarget}>
 			<div className='flex items-center justify-between gap-1'>
-				<span className='nao-label text-xs font-medium text-muted-foreground'>{filter.label}</span>
+				<span className='flex min-w-0 items-center gap-1'>
+					<span className='nao-label text-xs font-medium text-muted-foreground'>{filter.label}</span>
+					{unfilterableCharts && <UnfilterableChartsHint {...unfilterableCharts} />}
+				</span>
 				{isInvalidNumber && <span className='text-xs text-destructive'>Numbers only</span>}
 				{hasSelection && (
 					<button
@@ -342,6 +351,23 @@ function StoryFilterControl({
 				/>
 			)}
 		</div>
+	);
+}
+
+function UnfilterableChartsHint({ titles, chartCount }: UnfilterableCharts[string]) {
+	const appliedCount = chartCount - titles.length;
+	const description = `Doesn't apply to: ${titles.join(', ')}`;
+	return (
+		<SimpleTooltip content={description}>
+			<button
+				type='button'
+				aria-label={`Applies to ${appliedCount} of ${chartCount} charts. ${description}`}
+				className='inline-flex items-center gap-0.5 rounded-sm px-0.5 text-[10px] tabular-nums text-amber-500 transition-colors'
+			>
+				<ChartNoAxesColumn className='size-3' />
+				{appliedCount}/{chartCount}
+			</button>
+		</SimpleTooltip>
 	);
 }
 

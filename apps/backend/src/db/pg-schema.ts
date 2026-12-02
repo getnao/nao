@@ -137,6 +137,7 @@ import {
 import { ORG_ROLES } from '../types/organization';
 import type { StoryQuerySources } from '../types/story-cache';
 import {
+	StoredTestRunPlan,
 	TEST_CONTEXT_VARIANTS,
 	TEST_RUN_STATUSES,
 	TEST_RUN_TRIGGERS,
@@ -293,6 +294,11 @@ export const organizationBilling = pgTable('organization_billing', {
 	stripeCustomerId: text('stripe_customer_id').unique(),
 	stripeSubscriptionId: text('stripe_subscription_id').unique(),
 	stripePriceId: text('stripe_price_id'),
+	seatQuantity: integer('seat_quantity'),
+	stripeSubscriptionScheduleId: text('stripe_subscription_schedule_id'),
+	pendingBillingPlan: text('pending_billing_plan'),
+	pendingSeatQuantity: integer('pending_seat_quantity'),
+	pendingFreeSeatUserIds: jsonb('pending_free_seat_user_ids').$type<string[]>(),
 	currentPeriodStartsAt: timestamp('current_period_starts_at'),
 	currentPeriodEndsAt: timestamp('current_period_ends_at'),
 	cancellationScheduled: boolean('cancellation_scheduled'),
@@ -301,6 +307,30 @@ export const organizationBilling = pgTable('organization_billing', {
 	billingUpdatedAt: timestamp('billing_updated_at'),
 	billingSyncToken: text('billing_sync_token'),
 });
+
+export const cloudBillingPolicy = pgTable(
+	'cloud_billing_policy',
+	{
+		id: text('id').primaryKey(),
+		trialDays: integer('trial_days').notNull().default(14),
+		freeSeatLimit: integer('free_seat_limit').notNull().default(3),
+		teamMinSeats: integer('team_min_seats').notNull().default(4),
+		teamMaxSeats: integer('team_max_seats').notNull().default(40),
+		creditTopUpMinCents: integer('credit_top_up_min_cents').notNull().default(2_000),
+		creditTopUpMaxCents: integer('credit_top_up_max_cents').notNull().default(50_000),
+		platformFeeBasisPoints: integer('platform_fee_basis_points').notNull().default(500),
+		updatedAt: timestamp('updated_at')
+			.defaultNow()
+			.$onUpdate(() => new Date())
+			.notNull(),
+	},
+	() => [
+		check(
+			'cloud_billing_policy_valid',
+			sql`trial_days > 0 AND free_seat_limit >= 0 AND team_min_seats > 0 AND team_min_seats <= team_max_seats AND credit_top_up_min_cents > 0 AND credit_top_up_min_cents <= credit_top_up_max_cents AND platform_fee_basis_points BETWEEN 0 AND 10000`,
+		),
+	],
+);
 
 export const stripeWebhookEvent = pgTable('stripe_webhook_event', {
 	id: text('id').primaryKey(),
@@ -325,6 +355,24 @@ export const orgMember = pgTable(
 		createdAt: timestamp('created_at').defaultNow().notNull(),
 	},
 	(t) => [primaryKey({ columns: [t.orgId, t.userId] }), index('org_member_userId_idx').on(t.userId)],
+);
+
+export const organizationSeatState = pgTable(
+	'organization_seat_state',
+	{
+		orgId: text('org_id')
+			.notNull()
+			.references(() => organization.id, { onDelete: 'cascade' }),
+		userId: text('user_id')
+			.notNull()
+			.references(() => user.id, { onDelete: 'cascade' }),
+		selectedAt: timestamp('selected_at'),
+		selectionExplicit: boolean('selection_explicit').default(false).notNull(),
+		isReadOnly: boolean('is_read_only').default(false).notNull(),
+		ownerNotifiedAt: timestamp('owner_notified_at'),
+		adminNotifiedAt: timestamp('admin_notified_at'),
+	},
+	(t) => [primaryKey({ columns: [t.orgId, t.userId] }), index('organization_seat_state_userId_idx').on(t.userId)],
 );
 
 export const project = pgTable(
@@ -1363,6 +1411,10 @@ export const testRun = pgTable(
 		contextChanges: jsonb('context_changes').$type<TestContextChange[]>(),
 		models: jsonb('models').$type<TestRunModels>().notNull(),
 		attempts: integer('attempts').notNull().default(1),
+		threads: integer('threads').notNull().default(1),
+		plan: jsonb('plan').$type<StoredTestRunPlan>(),
+		/** How many times the run was queued again after the process executing it stopped. */
+		resumeCount: integer('resume_count').notNull().default(0),
 		selection: jsonb('selection').$type<string[]>(),
 		totalAttempts: integer('total_attempts').notNull().default(0),
 		completedAttempts: integer('completed_attempts').notNull().default(0),
@@ -1376,13 +1428,7 @@ export const testRun = pgTable(
 		/** Refreshed by the process executing the run, so other processes can tell a run left behind by a restart. */
 		heartbeatAt: timestamp('heartbeat_at').defaultNow().notNull(),
 	},
-	(t) => [
-		index('test_run_projectId_idx').on(t.projectId),
-		index('test_run_status_idx').on(t.status),
-		uniqueIndex('test_run_active_project_idx')
-			.on(t.projectId)
-			.where(sql`${t.status} IN ('queued', 'running')`),
-	],
+	(t) => [index('test_run_projectId_idx').on(t.projectId), index('test_run_status_idx').on(t.status)],
 );
 
 export const testRunResult = pgTable(
@@ -1465,6 +1511,8 @@ export const story = pgTable(
 		isLiveTextDynamic: boolean('is_live_text_dynamic').default(true).notNull(),
 		cacheSchedule: text('cache_schedule'),
 		cacheScheduleDescription: text('cache_schedule_description'),
+		/** Null keeps the default limit; going over it sends the owner a story_health alert once a day. */
+		dailyCostLimitUsd: doublePrecision('daily_cost_limit_usd'),
 		scheduledJobId: text('scheduled_job_id').references(() => scheduledJob.id, { onDelete: 'set null' }),
 		archivedAt: timestamp('archived_at'),
 		certifiedAt: timestamp('certified_at'),
@@ -1751,6 +1799,7 @@ export const storyAppState = pgTable(
 export const ACTIVITY_TYPES = [
 	'context.pulled',
 	'story.refreshed',
+	'story.delivered',
 	'story.shared',
 	'story.pinned',
 	'chat.shared',
@@ -1937,6 +1986,8 @@ export const llmInference = pgTable(
 			.notNull()
 			.references(() => user.id, { onDelete: 'cascade' }),
 		chatId: text('chat_id').references(() => chat.id, { onDelete: 'set null' }),
+		storyId: text('story_id').references(() => story.id, { onDelete: 'set null' }),
+		activityId: text('activity_id').references(() => activity.id, { onDelete: 'set null' }),
 		type: text('type', { enum: LLM_INFERENCE_TYPES }).notNull(),
 		llmProvider: text('llm_provider').$type<LlmProvider | DecisionProvider>().notNull(),
 		llmModelId: text('llm_model_id').notNull(),
@@ -1959,6 +2010,8 @@ export const llmInference = pgTable(
 		index('llm_inference_userId_idx').on(t.userId),
 		index('llm_inference_type_idx').on(t.type),
 		index('llm_inference_createdAt_idx').on(t.createdAt),
+		index('llm_inference_story_createdAt_idx').on(t.storyId, t.createdAt),
+		index('llm_inference_activityId_idx').on(t.activityId),
 	],
 );
 

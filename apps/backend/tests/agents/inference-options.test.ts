@@ -202,6 +202,16 @@ describe('OpenAI / Azure', () => {
 		expect(options.forceReasoning).toBe(true);
 	});
 
+	it.each([
+		['a listed reasoning model the SDK does not know', 'gpt-6-sol', true],
+		['a listed sampling model', 'gpt-4.1', undefined],
+		['a custom model', 'my-fine-tune', undefined],
+	])('sets forceReasoning without a configured effort on %s', (_label, modelId, forceReasoning) => {
+		const { options } = resolve('openai', modelId);
+
+		expect(options.forceReasoning).toBe(forceReasoning);
+	});
+
 	it('does not set forceReasoning on azure, whose SDK has no such option', () => {
 		const { options } = resolve('azure', 'gpt-5.5', { reasoningEffort: 'high' });
 
