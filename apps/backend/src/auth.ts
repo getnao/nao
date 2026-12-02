@@ -61,12 +61,7 @@ import {
 import { augmentPluginsWithOidc, getOidcProviderId, getTrustedProvidersForOidc } from './services/oidc-auth.service';
 import { enqueueOnce } from './services/scheduler.service';
 import { sessionRotation } from './services/session-rotation-auth.service';
-import {
-	readSignupOrigin,
-	refuseDeactivatedAccount,
-	refuseSignupUnderReview,
-	screenSignup,
-} from './services/signup-screening.service';
+import { readSignupOrigin, refuseDeactivatedAccount, screenSignup } from './services/signup-screening.service';
 import { syncSsoLoginGroups } from './services/sso-login-sync.service';
 import { shouldExpireSsoSession } from './services/sso-session.service';
 import { isTwoFactorSetupRequired, twoFactorPlugin } from './services/two-factor.service';
@@ -439,7 +434,7 @@ async function createAuthInstance(baseURL: string) {
 							data: {
 								...user,
 								...(emailTrusted && { emailVerified: true }),
-								...(screening === 'review' && { pendingSignupReview: true }),
+								...(screening === 'review' && { deactivatedAt: new Date() }),
 							},
 						};
 					},
@@ -497,12 +492,8 @@ async function createAuthInstance(baseURL: string) {
 			session: {
 				create: {
 					before: async (session, ctx) => {
-						const signInState = await userQueries.getUserSignInState(session.userId);
-						if (signInState?.deactivatedAt) {
+						if (await userQueries.isUserDeactivated(session.userId)) {
 							refuseDeactivatedAccount(ctx);
-						}
-						if (signInState?.pendingSignupReview) {
-							refuseSignupUnderReview(ctx);
 						}
 						return true;
 					},
@@ -517,7 +508,7 @@ async function createAuthInstance(baseURL: string) {
 			additionalFields: {
 				requiresPasswordReset: { type: 'boolean', default: false, input: false },
 				messagingProviderCode: { type: 'string', default: '', input: false },
-				pendingSignupReview: { type: 'boolean', default: false, input: false },
+				deactivatedAt: { type: 'date', required: false, input: false },
 			},
 		},
 	});
@@ -559,14 +550,14 @@ async function sendAccountExistsEmail(user: { email: string; name: string }) {
 	await emailService.sendEmail(user.email, await buildAccountExistsEmail(user, env.BETTER_AUTH_URL));
 }
 
-/** An account held by signup screening gets its welcome email once it is approved. */
+/** An account held by signup screening gets its welcome email once it is reactivated. */
 export async function enqueueVerifiedUserWelcomeEmail(userId: string): Promise<void> {
 	if (!isCloudWelcomeEmailEnabled()) {
 		return;
 	}
 	try {
 		const user = await userQueries.getUser({ id: userId });
-		if (!user?.emailVerified || user.requiresPasswordReset || user.pendingSignupReview || user.deactivatedAt) {
+		if (!user?.emailVerified || user.requiresPasswordReset || user.deactivatedAt) {
 			return;
 		}
 		await enqueueOnce({

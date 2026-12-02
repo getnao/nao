@@ -24,9 +24,8 @@ const mocks = vi.hoisted(() => ({
 	},
 	findOrganizationByEmailDomain: vi.fn(),
 	getUser: vi.fn(),
-	getUserSignInState: vi.fn(),
+	isUserDeactivated: vi.fn(),
 	refuseDeactivatedAccount: vi.fn(),
-	refuseSignupUnderReview: vi.fn(),
 	screenSignup: vi.fn(),
 	loggerWarn: vi.fn(),
 	markEmailVerified: vi.fn(),
@@ -75,7 +74,7 @@ vi.mock('../../src/queries/project.queries', () => ({ listUserProjects: vi.fn() 
 vi.mock('../../src/queries/user.queries', () => ({
 	countUsers: vi.fn().mockResolvedValue(0),
 	getUser: mocks.getUser,
-	getUserSignInState: mocks.getUserSignInState,
+	isUserDeactivated: mocks.isUserDeactivated,
 	markEmailVerified: mocks.markEmailVerified,
 }));
 vi.mock('../../src/services/auth-user-onboarding.service', () => ({
@@ -118,7 +117,6 @@ vi.mock('../../src/services/scheduler.service', () => ({ enqueueOnce: mocks.enqu
 vi.mock('../../src/services/signup-screening.service', () => ({
 	readSignupOrigin: vi.fn(() => ({ ipAddress: '203.0.113.7' })),
 	refuseDeactivatedAccount: mocks.refuseDeactivatedAccount,
-	refuseSignupUnderReview: mocks.refuseSignupUnderReview,
 	screenSignup: mocks.screenSignup,
 }));
 vi.mock('../../src/services/sso-login-sync.service', () => ({ syncSsoLoginGroups: vi.fn() }));
@@ -202,12 +200,9 @@ describe('Cloud Google organization enrollment', () => {
 		mocks.markEmailVerified.mockReset().mockResolvedValue(true);
 		mocks.loggerWarn.mockReset();
 		mocks.screenSignup.mockReset().mockResolvedValue('allow');
-		mocks.getUserSignInState.mockReset().mockResolvedValue({ deactivatedAt: null, pendingSignupReview: false });
+		mocks.isUserDeactivated.mockReset().mockResolvedValue(false);
 		mocks.refuseDeactivatedAccount.mockReset().mockImplementation(() => {
 			throw new Error('ACCOUNT_DEACTIVATED');
-		});
-		mocks.refuseSignupUnderReview.mockReset().mockImplementation(() => {
-			throw new Error('SIGNUP_UNDER_REVIEW');
 		});
 	});
 
@@ -390,7 +385,7 @@ describe('Cloud Google organization enrollment', () => {
 		});
 	});
 
-	it('creates the account of a signup the screening service holds, flagged for review', async () => {
+	it('creates the account of a signup the screening service holds deactivated', async () => {
 		mocks.screenSignup.mockResolvedValue('review');
 		const options = await getAuthOptions();
 
@@ -399,15 +394,16 @@ describe('Cloud Google organization enrollment', () => {
 			{ params: { id: 'google' } },
 		);
 
-		await expect(creation).resolves.toEqual({ data: { email: 'someone@acme.io', pendingSignupReview: true } });
+		await expect(creation).resolves.toEqual({
+			data: { email: 'someone@acme.io', deactivatedAt: expect.any(Date) },
+		});
 	});
 
 	it.each([
-		['an active account', { deactivatedAt: null, pendingSignupReview: false }, null],
-		['a deactivated account', { deactivatedAt: new Date(), pendingSignupReview: false }, 'ACCOUNT_DEACTIVATED'],
-		['an account on hold', { deactivatedAt: null, pendingSignupReview: true }, 'SIGNUP_UNDER_REVIEW'],
-	])('signs in %s only when it is active', async (_name, signInState, refusal) => {
-		mocks.getUserSignInState.mockResolvedValue(signInState);
+		['an active account', false, null],
+		['a deactivated account', true, 'ACCOUNT_DEACTIVATED'],
+	])('signs in %s only when it is active', async (_name, deactivated, refusal) => {
+		mocks.isUserDeactivated.mockResolvedValue(deactivated);
 		const options = await getAuthOptions();
 
 		const signIn = options.databaseHooks.session.create.before({ userId: 'user-1' }, { path: '/verify-email' });
@@ -419,16 +415,13 @@ describe('Cloud Google organization enrollment', () => {
 		}
 	});
 
-	it.each([
-		['an account on hold', { pendingSignupReview: true, deactivatedAt: null }],
-		['an account blocked on Slack', { pendingSignupReview: false, deactivatedAt: new Date() }],
-	])('does not welcome %s when its email is verified', async (_name, state) => {
+	it('does not welcome a deactivated account when its email is verified', async () => {
 		mocks.getUser.mockResolvedValue({
 			id: 'held-user',
 			email: 'held@example.com',
 			emailVerified: true,
 			requiresPasswordReset: false,
-			...state,
+			deactivatedAt: new Date(),
 		});
 		const options = await getAuthOptions();
 

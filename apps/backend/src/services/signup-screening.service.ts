@@ -8,14 +8,17 @@ import { DEACTIVATED_ACCOUNT_MESSAGE } from './account-status.service';
 
 /** Leaves room for the screening service to escalate a borderline signup to a language model. */
 const SCREENING_TIMEOUT_MS = 10_000;
-const SIGNUP_UNDER_REVIEW_CODE = 'SIGNUP_UNDER_REVIEW';
 const ACCOUNT_DEACTIVATED_CODE = 'ACCOUNT_DEACTIVATED';
-const SIGNUP_UNDER_REVIEW_MESSAGE =
-	'Thanks for signing up! Our team is reviewing your account, and we will email you as soon as it is ready.';
 
 const verdictSchema = z.object({ decision: z.enum(['allow', 'block', 'review']) });
 const reviewsSchema = z.object({
-	reviews: z.array(z.object({ email: z.string(), status: z.enum(['pending', 'allow', 'block']) })),
+	reviews: z.array(
+		z.object({
+			email: z.string(),
+			status: z.enum(['pending', 'allow', 'block']),
+			reviewedAt: z.iso.datetime().nullish(),
+		}),
+	),
 });
 
 export type SignupVerdict = z.infer<typeof verdictSchema>['decision'];
@@ -29,8 +32,8 @@ export interface SignupAttempt {
 }
 
 /**
- * `review` holds the account until a teammate approves it on Slack. Fails open: a slow, failing
- * or unreachable screening service never stops a signup.
+ * `review` creates the account deactivated until the screening service approves it. Fails open: a
+ * slow, failing or unreachable screening service never stops a signup.
  */
 export async function screenSignup(attempt: SignupAttempt): Promise<SignupVerdict> {
 	if (!isSignupScreeningEnabled()) {
@@ -48,15 +51,9 @@ export async function screenSignup(attempt: SignupAttempt): Promise<SignupVerdic
 	}
 }
 
-/**
- * Where the signups on hold stand on Slack; an email the service does not know is left out. Fails
- * open like `screenSignup`: once screening is turned off, every account still on hold is released.
- */
+/** Where the signups on hold stand; an email the screening service never held is left out. */
 export async function fetchSignupReviews(emails: string[]): Promise<SignupReview[]> {
-	if (!isSignupScreeningEnabled()) {
-		return emails.map((email) => ({ email, status: 'allow' }));
-	}
-	if (emails.length === 0) {
+	if (!isSignupScreeningEnabled() || emails.length === 0) {
 		return [];
 	}
 	const { reviews } = await callScreening('/reviews', { emails }, reviewsSchema);
@@ -67,14 +64,11 @@ export function isSignupScreeningEnabled(): boolean {
 	return Boolean(env.SIGNUP_SCREENING_URL && env.SIGNUP_SCREENING_TOKEN);
 }
 
-export function refuseSignupUnderReview(ctx: GenericEndpointContext | null | undefined): never {
-	refuseOnVerificationPage(ctx, SIGNUP_UNDER_REVIEW_CODE);
-	throw new APIError('FORBIDDEN', { code: SIGNUP_UNDER_REVIEW_CODE, message: SIGNUP_UNDER_REVIEW_MESSAGE });
-}
-
-/** An account blocked on Slack can still follow its verification link. */
+/** A deactivated account can still follow its verification link, which opens a page rather than a JSON error. */
 export function refuseDeactivatedAccount(ctx: GenericEndpointContext | null | undefined): never {
-	refuseOnVerificationPage(ctx, ACCOUNT_DEACTIVATED_CODE);
+	if (ctx?.path === '/verify-email') {
+		throw ctx.redirect(`/email-verified?error=${ACCOUNT_DEACTIVATED_CODE}`);
+	}
 	throw new APIError('FORBIDDEN', { message: DEACTIVATED_ACCOUNT_MESSAGE });
 }
 
@@ -84,13 +78,6 @@ export function readSignupOrigin(headers: Headers | undefined): Pick<SignupAttem
 		ipAddress: headers?.get('x-forwarded-for')?.split(',')[0]?.trim() || undefined,
 		userAgent: headers?.get('user-agent') ?? undefined,
 	};
-}
-
-/** The verification link opens in a browser tab, so it lands on a page rather than on a JSON error. */
-function refuseOnVerificationPage(ctx: GenericEndpointContext | null | undefined, code: string): void {
-	if (ctx?.path === '/verify-email') {
-		throw ctx.redirect(`/email-verified?error=${code}`);
-	}
 }
 
 /** Appends the path, so a base URL with a path of its own keeps it. */

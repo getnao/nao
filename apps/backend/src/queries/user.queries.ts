@@ -1,6 +1,6 @@
 import type { MemberStatus } from '@nao/shared/types';
 import crypto from 'crypto';
-import { and, count, eq, gt, inArray, isNotNull, isNull, lt, ne, or, sql } from 'drizzle-orm';
+import { and, count, eq, gt, inArray, isNotNull, isNull, lt, lte, ne, or, sql } from 'drizzle-orm';
 
 import s, { NewAccount, NewUser, User } from '../db/abstractSchema';
 import { db } from '../db/db';
@@ -103,35 +103,26 @@ export const isUserConfinedToOrganization = async (userId: string, orgId: string
 	return !foreignProjectMembership;
 };
 
-export const getUserSignInState = async (userId: string) => {
-	const [user] = await db
-		.select({ deactivatedAt: s.user.deactivatedAt, pendingSignupReview: s.user.pendingSignupReview })
-		.from(s.user)
-		.where(eq(s.user.id, userId))
-		.execute();
-	return user;
-};
-
-/** Held accounts by id; `afterId` is the last account of the previous page. */
-export const listUsersPendingSignupReview = async (limit: number, afterId?: string) => {
+/** Deactivated accounts by id; `afterId` is the last account of the previous page. */
+export const listDeactivatedUsers = async (limit: number, afterId?: string) => {
 	return db
-		.select({ id: s.user.id, email: s.user.email })
+		.select({ id: s.user.id, email: s.user.email, deactivatedAt: s.user.deactivatedAt })
 		.from(s.user)
-		.where(and(eq(s.user.pendingSignupReview, true), afterId ? gt(s.user.id, afterId) : undefined))
+		.where(and(isNotNull(s.user.deactivatedAt), afterId ? gt(s.user.id, afterId) : undefined))
 		.orderBy(s.user.id)
 		.limit(limit)
 		.execute();
 };
 
-/** Releases an account held by signup screening; a blocked one is deactivated. */
-export const settleSignupReview = async (userId: string, decision: 'allow' | 'block'): Promise<boolean> => {
-	const settled = await db
+/** Only an account deactivated before `approvedAt`, so a later deactivation is never undone. */
+export const reactivateUserDeactivatedBefore = async (userId: string, approvedAt: Date): Promise<boolean> => {
+	const reactivated = await db
 		.update(s.user)
-		.set({ pendingSignupReview: false, ...(decision === 'block' && { deactivatedAt: new Date() }) })
-		.where(and(eq(s.user.id, userId), eq(s.user.pendingSignupReview, true)))
+		.set({ deactivatedAt: null })
+		.where(and(eq(s.user.id, userId), lte(s.user.deactivatedAt, approvedAt)))
 		.returning({ id: s.user.id })
 		.execute();
-	return settled.length > 0;
+	return reactivated.length > 0;
 };
 
 export const isUserDeactivated = async (userId: string): Promise<boolean> => {

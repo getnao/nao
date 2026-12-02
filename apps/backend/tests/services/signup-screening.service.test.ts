@@ -16,11 +16,11 @@ vi.mock('../../src/utils/logger', () => ({
 	serializeError: (error: unknown) => String(error),
 }));
 
+import { DEACTIVATED_ACCOUNT_MESSAGE } from '../../src/services/account-status.service';
 import {
 	fetchSignupReviews,
 	readSignupOrigin,
 	refuseDeactivatedAccount,
-	refuseSignupUnderReview,
 	screenSignup,
 } from '../../src/services/signup-screening.service';
 
@@ -86,7 +86,7 @@ describe('fetchSignupReviews', () => {
 	});
 
 	it('asks the service where the held emails stand', async () => {
-		const reviews = [{ email: 'held@acme.io', status: 'allow' }];
+		const reviews = [{ email: 'held@acme.io', status: 'allow', reviewedAt: '2026-12-01T10:00:00.000Z' }];
 		mocks.fetch.mockResolvedValue(Response.json({ reviews }));
 
 		await expect(fetchSignupReviews(['held@acme.io'])).resolves.toEqual(reviews);
@@ -112,12 +112,10 @@ describe('fetchSignupReviews', () => {
 	it.each([
 		['no screening service is configured', {}],
 		['the token is missing', { SIGNUP_SCREENING_URL: 'http://screening.internal:5060' }],
-	])('releases every held account when %s', async (_name, env) => {
+	])('releases no account when %s', async (_name, env) => {
 		mocks.env = env;
 
-		await expect(fetchSignupReviews(['held@acme.io'])).resolves.toEqual([
-			{ email: 'held@acme.io', status: 'allow' },
-		]);
+		await expect(fetchSignupReviews(['held@acme.io'])).resolves.toEqual([]);
 		expect(mocks.fetch).not.toHaveBeenCalled();
 	});
 
@@ -128,21 +126,18 @@ describe('fetchSignupReviews', () => {
 	});
 });
 
-describe('refuseSignupUnderReview', () => {
-	it.each([
-		[refuseSignupUnderReview, 'SIGNUP_UNDER_REVIEW'],
-		[refuseDeactivatedAccount, 'ACCOUNT_DEACTIVATED'],
-	])('sends the verification link to a page that explains the refusal', (refuse, code) => {
+describe('refuseDeactivatedAccount', () => {
+	it('sends the verification link to a page that explains the refusal', () => {
 		const redirect = vi.fn((url: string) => new Error(`redirect ${url}`));
 
-		expect(() => refuse({ path: '/verify-email', redirect } as never)).toThrow(
-			`redirect /email-verified?error=${code}`,
+		expect(() => refuseDeactivatedAccount({ path: '/verify-email', redirect } as never)).toThrow(
+			'redirect /email-verified?error=ACCOUNT_DEACTIVATED',
 		);
 	});
 
-	it('refuses any other sign-in with a code the login page explains', () => {
-		expect(() => refuseSignupUnderReview({ path: '/sign-in/email' } as never)).toThrow(
-			expect.objectContaining({ body: expect.objectContaining({ code: 'SIGNUP_UNDER_REVIEW' }) }),
+	it('refuses any other sign-in with the deactivated account message', () => {
+		expect(() => refuseDeactivatedAccount({ path: '/sign-in/email' } as never)).toThrow(
+			DEACTIVATED_ACCOUNT_MESSAGE,
 		);
 	});
 });
