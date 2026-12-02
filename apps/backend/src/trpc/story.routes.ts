@@ -95,6 +95,7 @@ import {
 	transferStory,
 } from '../services/story-transfer.service';
 import { getStoryOrigin, listStoryVersionChanges } from '../services/story-version-history';
+import { storyLiveSettingsSchema } from '../types/story-monitoring';
 import { logAnalyticsEvent } from '../utils/analytics-event';
 import {
 	mapBoundaryKey,
@@ -177,12 +178,6 @@ const cloudBillingStoryOwnerProjectProcedure = storyOwnerProjectProcedure.use(
 
 const chatStoryInput = z.object({ chatId: z.string(), storySlug: z.string() });
 const storyFilterSelectionsInput = z.record(z.string(), z.union([z.string(), z.array(z.string())]));
-const liveSettingsInput = z.object({
-	isLive: z.boolean(),
-	isLiveTextDynamic: z.boolean(),
-	cacheSchedule: z.string().nullable(),
-	cacheScheduleDescription: z.string().nullable(),
-});
 const deliverySettingsInput = z.object({
 	enabled: z.boolean(),
 	cron: z.string().nullable(),
@@ -1045,7 +1040,7 @@ export const storyRoutes = {
 		}),
 
 	updateLiveSettings: chatStoryProcedure
-		.input(chatStoryInput.extend(liveSettingsInput.shape))
+		.input(chatStoryInput.extend(storyLiveSettingsSchema.shape))
 		.mutation(async ({ input }) => {
 			const { chatId, storySlug, ...settings } = input;
 			const story = await requireStoryByChatAndSlug(chatId, storySlug);
@@ -1066,7 +1061,7 @@ export const storyRoutes = {
 		}),
 
 	updateStandaloneLiveSettings: storyOwnerProjectProcedure
-		.input(z.object({ storyId: z.string(), ...liveSettingsInput.shape }))
+		.input(z.object({ storyId: z.string(), ...storyLiveSettingsSchema.shape }))
 		.mutation(async ({ input }) => {
 			const { storyId, ...settings } = input;
 			await updateStoryLiveSettings(storyId, settings);
