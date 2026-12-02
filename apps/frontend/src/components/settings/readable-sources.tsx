@@ -59,7 +59,12 @@ export function SettingsReadableSources({ isAdmin }: SettingsReadableSourcesProp
 			description='Sources nao can read, used for now to show images in custom stories. nao reads gs:// and s3:// links with its own cloud credentials and fetches https:// files itself, so viewers never need access to the bucket. Anyone who can open a story, including through a share link, can see any image under these sources.'
 			action={
 				isAdmin && (
-					<Button variant='secondary' size='sm' onClick={() => setIsAdding(true)} disabled={isAdding}>
+					<Button
+						variant='secondary'
+						size='sm'
+						onClick={() => setIsAdding(true)}
+						disabled={isAdding || !agentSettings.data}
+					>
 						<Plus className='size-4' />
 						Add
 					</Button>
