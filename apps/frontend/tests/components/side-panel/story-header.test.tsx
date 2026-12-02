@@ -3,6 +3,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { stubResizeObserver } from '../../helpers/browser-stubs';
 import { openDropdownMenu } from '../../helpers/dropdown-menu';
 import type { StoryHeaderProps } from '@/components/side-panel/story-header';
 import type { StoryViewMode } from '@/components/side-panel/story-viewer.types';
@@ -61,6 +62,7 @@ vi.mock('@/components/story-download', () => ({
 
 vi.mock('@/components/story-page-header', () => ({
 	LiveStoryTimestamp: () => null,
+	StoryRefreshButton: () => null,
 	StoryRefreshFailureBanner: () => null,
 }));
 
@@ -126,7 +128,13 @@ vi.mock('@/main', () => ({
 	},
 }));
 
-afterEach(cleanup);
+beforeEach(stubResizeObserver);
+
+afterEach(() => {
+	cleanup();
+	vi.unstubAllGlobals();
+	vi.restoreAllMocks();
+});
 
 describe('StoryHeader actions', () => {
 	beforeEach(() => {
@@ -234,6 +242,66 @@ describe('StoryHeader editing subheader', () => {
 
 		expect(screen.getByText('Editing code')).toBeDefined();
 		expect(screen.getByRole('button', { name: /save/i })).toBeDefined();
+	});
+});
+
+describe('StoryHeader live story hint', () => {
+	const HINT_TITLE = 'Keep this story up to date';
+
+	beforeEach(() => localStorage.clear());
+
+	it.each([
+		['the story is already live', { isLive: true }],
+		['the story is a readonly replay', { isReadonlyMode: true, isReplay: true }],
+		['the agent is still writing it', { isAgentRunning: true }],
+	])('does not point to live mode when %s', (_, overrides) => {
+		renderHeader({ storyId: 'story-1', ...overrides });
+
+		expect(screen.queryByText(HINT_TITLE)).toBeNull();
+	});
+
+	it('opens the live settings from the hint and never hints that story again', () => {
+		const onOpenLiveSettings = vi.fn();
+		renderHeader({ storyId: 'story-1', onOpenLiveSettings });
+
+		fireEvent.click(screen.getByRole('button', { name: 'Set up' }));
+		cleanup();
+		renderHeader({ storyId: 'story-1' });
+
+		expect(onOpenLiveSettings).toHaveBeenCalledOnce();
+		expect(screen.queryByText(HINT_TITLE)).toBeNull();
+	});
+
+	it('hints a story once, even when the panel closes without an answer', () => {
+		renderHeader({ storyId: 'story-1' });
+		expect(screen.getByText(HINT_TITLE)).toBeDefined();
+		cleanup();
+
+		renderHeader({ storyId: 'story-1' });
+
+		expect(screen.queryByText(HINT_TITLE)).toBeNull();
+	});
+
+	it('still shows the hint when the browser refuses to store it', () => {
+		vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+			throw new DOMException('Quota exceeded', 'QuotaExceededError');
+		});
+
+		renderHeader({ storyId: 'story-1' });
+
+		expect(screen.getByText(HINT_TITLE)).toBeDefined();
+	});
+
+	it('stops hinting once three stories were hinted', () => {
+		for (const storyId of ['story-1', 'story-2', 'story-3']) {
+			renderHeader({ storyId });
+			fireEvent.click(screen.getByRole('button', { name: 'Got it' }));
+			cleanup();
+		}
+
+		renderHeader({ storyId: 'story-4' });
+
+		expect(screen.queryByText(HINT_TITLE)).toBeNull();
 	});
 });
 

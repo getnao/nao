@@ -82,6 +82,8 @@ type SystemPromptOptions = {
 	customStoriesEnabled?: boolean;
 	/** True when a board can render in this run, so the agent may write boards. */
 	dbtChartsEnabled?: boolean;
+	/** True when the agent can turn the user's stories live through nao's internal MCP server. */
+	canMakeStoriesLive?: boolean;
 };
 
 export const MEMORY_TOKEN_LIMIT = 1000;
@@ -116,6 +118,7 @@ export function SystemPrompt({
 		savedFilesEnabled = true,
 		customStoriesEnabled = false,
 		dbtChartsEnabled = false,
+		canMakeStoriesLive = false,
 	} = options;
 	const hasTool = (name: string) => !toolNames || toolNames.includes(name);
 	const hasStoryLibrary = hasTool('list') && hasTool('read');
@@ -230,6 +233,14 @@ export function SystemPrompt({
 							Call it only after all data gathering is complete, as the sole and final tool call, never in
 							parallel with another tool. The interface presents the suggestions separately, so do not
 							announce them in the visible answer.
+						</ListItem>
+					),
+					hasTool('suggest_follow_ups') && hasTool('story') && canMakeStoriesLive && (
+						<ListItem>
+							When the <Bold>story</Bold> tool created a story in this turn and the user did not ask for
+							it to be live, make one follow-up an offer to keep it up to date on a schedule that fits its
+							data, e.g. "Refresh this story every Monday at 9am". When the user picks it, turn the story
+							live with set_story_live from nao's internal MCP server.
 						</ListItem>
 					),
 					...dialectToolCallRules,

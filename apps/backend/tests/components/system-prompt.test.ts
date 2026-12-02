@@ -278,6 +278,20 @@ describe('SystemPrompt context structure', () => {
 	});
 });
 
+describe('SystemPrompt live story follow-up', () => {
+	const LIVE_FOLLOW_UP = 'Refresh this story every Monday at 9am';
+
+	it.each([
+		['the agent can make stories live', ['suggest_follow_ups', 'story'], true, true],
+		['the agent cannot make stories live', ['suggest_follow_ups', 'story'], false, false],
+		['the run cannot create stories', ['suggest_follow_ups'], true, false],
+		['the run suggests no follow-ups', ['story'], true, false],
+	])('offers to keep a new story up to date only when %s', (_, toolNames, canMakeStoriesLive, expected) => {
+		const markdown = renderToMarkdown(SystemPrompt({ toolNames, options: { canMakeStoriesLive } }));
+		expect(markdown.includes(LIVE_FOLLOW_UP)).toBe(expected);
+	});
+});
+
 describe('SystemPrompt saved files rules', () => {
 	it('tells the agent grep also searches inside saved files on a filesystem backend', () => {
 		const markdown = renderToMarkdown(SystemPrompt({ options: { canGrepSavedFiles: true } }));
