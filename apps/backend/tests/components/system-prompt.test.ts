@@ -367,6 +367,23 @@ describe('SystemPrompt saved files rules', () => {
 		expect(markdown).toContain('Saved state works like localStorage');
 	});
 
+	it.each([
+		[
+			['https://upload.wikimedia.org/wikipedia'],
+			'only loads files under the sources nao can read: https://upload.wikimedia.org/wikipedia',
+		],
+		[[], 'There is no source nao can read in this project'],
+	])('tells custom stories which sources nao can read (%j)', (readableSources, expected) => {
+		const markdown = renderToMarkdown(
+			SystemPrompt({
+				toolNames: ['execute_sql', 'write', 'story'],
+				readableSources,
+				options: { customStoriesEnabled: true },
+			}),
+		);
+		expect(markdown).toContain(expected);
+	});
+
 	it('explains that an attachment arrives as a path, not as content', () => {
 		const markdown = renderToMarkdown(SystemPrompt({}));
 		expect(markdown).toContain('**/home/uploads**');
