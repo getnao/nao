@@ -173,6 +173,7 @@ describe('WarehouseConnectionCredentials', () => {
 			}),
 		);
 		await screen.findByRole('button', { name: 'Saved!' });
+		expect(screen.getByRole('status').textContent).toBe('Warehouse credentials saved.');
 		view.rerender(
 			<QueryClientProvider client={queryClient}>
 				<WarehouseConnectionCredentials

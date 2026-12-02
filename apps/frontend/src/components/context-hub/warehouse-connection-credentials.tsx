@@ -450,6 +450,9 @@ function WarehouseConnectionCredentialsForm({
 						{updateMutation.error.message}
 					</span>
 				)}
+				<span role='status' className='sr-only'>
+					{saved ? 'Warehouse credentials saved.' : ''}
+				</span>
 				<Button
 					size='sm'
 					className='rounded-full'
