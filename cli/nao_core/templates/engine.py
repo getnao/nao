@@ -336,7 +336,6 @@ class TemplateEngine:
         response = client.converse(
             modelId=model,
             messages=[{"role": "user", "content": [{"text": prompt_text}]}],
-            inferenceConfig={"temperature": 0},
         )
 
         content_blocks = response.get("output", {}).get("message", {}).get("content", [])
