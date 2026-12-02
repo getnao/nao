@@ -1,3 +1,4 @@
+import type { StoryQueryResult } from '@nao/shared/story-app';
 import { extractQueryIds, injectTableFormatting } from '@nao/shared/story-segments';
 import { story } from '@nao/shared/tools';
 
@@ -10,6 +11,7 @@ import * as storyQueries from '../../queries/story.queries';
 import type { StoryFileInput } from '../../queries/story-file.queries';
 import * as storyFileQueries from '../../queries/story-file.queries';
 import * as storyFolderQueries from '../../queries/story-folder.queries';
+import { getStoredCustomStoryQueryDataByStoryId } from '../../services/custom-story';
 import {
 	applyCustomStoryDraftChanges,
 	createCustomStoryDraft,
@@ -469,7 +471,7 @@ async function publishCustomStory(existingStory: DBStory, context: ToolContext):
 		const blockedImages = await findBlockedStoryImageSources(
 			context.projectId,
 			draft.map((file) => file.content),
-			await draftQueryResults(draft, context),
+			await draftQueryResults(existingStory.id, draft, context),
 		);
 		if (blockedImages.length > 0) {
 			return fail(existingStory.slug, blockedImagesError(existingStory.slug, blockedImages), published);
@@ -509,18 +511,23 @@ async function publishCustomStory(existingStory: DBStory, context: ToolContext):
 	}
 }
 
+/** Queries this chat ran replace the story's rows when it publishes; the others keep the rows the story already reads. */
 async function draftQueryResults(
+	storyId: string,
 	draft: { content: string }[],
 	context: ToolContext,
-): Promise<Record<string, QueryResult>> {
+): Promise<Record<string, StoryQueryResult>> {
 	const queryIds = [...extractCustomStoryQueryIds(draft)];
 	const results = await Promise.all(queryIds.map((queryId) => getQueryResult(context, queryId)));
-	return Object.fromEntries(
+	const fromChat: Record<string, QueryResult> = Object.fromEntries(
 		queryIds.flatMap((queryId, index) => {
 			const result = results[index];
 			return result ? [[queryId, result]] : [];
 		}),
 	);
+	const missingIds = queryIds.filter((queryId) => !fromChat[queryId]);
+	const fromStory = missingIds.length > 0 ? await getStoredCustomStoryQueryDataByStoryId(storyId, missingIds) : {};
+	return { ...fromStory, ...fromChat };
 }
 
 function blockedImagesError(slug: string, sources: string[]): string {

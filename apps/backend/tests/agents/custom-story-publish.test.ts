@@ -50,6 +50,7 @@ describe('publishing a custom story', () => {
 	beforeEach(async () => {
 		onBuild.current = async () => {};
 		await db.delete(s.storyVersion);
+		await db.delete(s.storyEditLock);
 		await db.delete(s.storyDataCache);
 		await db.delete(s.storyDraftFile);
 		await storyFileQueries.writeDraftFile(STORY_ID, { path: 'app.jsx', content: 'export default () => null;' });
@@ -138,6 +139,46 @@ describe('publishing a custom story', () => {
 		expect(await db.select().from(s.storyVersion)).toEqual([]);
 	});
 
+	it('refuses to publish from another chat when a query saved in the story chat returns an image from a source the project does not allow', async () => {
+		await db.insert(s.chat).values({ id: 'chat-2', projectId: 'project-1', userId: 'user-1', title: 'Other chat' });
+		await db.insert(s.chatMessage).values({ id: 'message-products', chatId: 'chat-1', role: 'assistant' });
+		await db.insert(s.messagePart).values({
+			messageId: 'message-products',
+			order: 0,
+			type: 'tool-execute_sql',
+			toolName: 'execute_sql',
+			toolCallId: 'call-products',
+			queryId: 'query_products',
+			toolState: 'output-available',
+			toolInput: { sql_query: 'select image from products' },
+			toolOutput: {
+				id: 'query_products',
+				columns: ['image'],
+				data: [{ image: 'https://cdn.acme.com/private/secret.jpg' }],
+			},
+		} as typeof s.messagePart.$inferInsert);
+		await storyFileQueries.writeDraftFile(STORY_ID, {
+			path: 'app.jsx',
+			content:
+				'export default () => useQueryData("query_products").data.map((row) => <Image src={row.image} />);',
+		});
+		await db.insert(s.storyVersion).values({
+			storyId: STORY_ID,
+			version: 1,
+			code: '',
+			action: 'create',
+			source: 'assistant',
+		});
+
+		const output = await publish(new Map(), 'chat-2');
+
+		expect(output).toMatchObject({
+			success: false,
+			error: expect.stringContaining('(https://cdn.acme.com/private/secret.jpg)'),
+		});
+		expect(await db.select().from(s.storyVersion)).toHaveLength(1);
+	});
+
 	it('publishes when an image link template could be filled from the rows of a query it never shows', async () => {
 		await storyFileQueries.writeDraftFile(STORY_ID, {
 			path: 'app.jsx',
@@ -194,12 +235,12 @@ describe('publishing a custom story', () => {
 	});
 });
 
-function publish(queryResults: ToolContext['queryResults'] = new Map()) {
+function publish(queryResults: ToolContext['queryResults'] = new Map(), chatId = 'chat-1') {
 	const tool = storyTool as Tool<{ action: 'publish'; id: string }, { success: boolean }>;
 	return executeTool(
 		tool,
 		{ action: 'publish', id: STORY_ID },
-		createToolContext({ userGroupFeatures: ['storyCreation', 'customStoryCreation'], queryResults }),
+		createToolContext({ userGroupFeatures: ['storyCreation', 'customStoryCreation'], queryResults, chatId }),
 	);
 }
 
