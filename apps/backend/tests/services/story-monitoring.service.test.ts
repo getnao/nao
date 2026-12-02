@@ -277,12 +277,23 @@ describe('applyStoryAdminAction', () => {
 		]);
 	});
 
-	it('archives the stories still in use and stops their refreshes', async () => {
+	it('archives the stories still in use, and stops the refreshes of every story', async () => {
 		const result = await applyStoryAdminAction('project-id', ['live', 'archived'], { type: 'archive' });
 
 		expect(result).toEqual({ updated: ['live', 'archived'], failed: [] });
 		expect(mocks.archiveByStoryId.mock.calls).toEqual([['live']]);
-		expect(mocks.unscheduleStoryRefreshJob.mock.calls).toEqual([['live']]);
+		expect(mocks.unscheduleStoryRefreshJob.mock.calls).toEqual([['live'], ['archived']]);
+	});
+
+	it('keeps a story archived when its restore fails halfway, so a retry starts again', async () => {
+		mocks.syncStoryScheduledJobs.mockRejectedValueOnce(new Error('The job could not be saved.'));
+
+		const result = await applyStoryAdminAction('project-id', ['archived'], { type: 'restore' });
+
+		expect(result.failed).toEqual([
+			{ storyId: 'archived', title: 'Story archived', error: 'The job could not be saved.' },
+		]);
+		expect(mocks.unarchiveByStoryId).not.toHaveBeenCalled();
 	});
 
 	it('restores an archived story to its owner and reschedules it, leaving the others in their folder', async () => {

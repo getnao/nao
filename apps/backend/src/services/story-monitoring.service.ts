@@ -281,24 +281,27 @@ async function applyActionToStory(
 	}
 }
 
+/** Unscheduling runs on an archived story too, so a retry finishes an archive that failed halfway. */
 async function archiveStory(story: monitoringQueries.MonitoredStoryRow): Promise<void> {
-	if (story.archivedAt) {
-		return;
+	if (!story.archivedAt) {
+		await storyQueries.archiveByStoryId(story.id);
 	}
-	await storyQueries.archiveByStoryId(story.id);
 	await unscheduleStoryRefreshJob(story.id);
 }
 
-/** The story goes back to its owner's stories, and a live one gets its refresh schedule back. */
+/**
+ * The story goes back to its owner's stories, and a live one gets its refresh schedule back.
+ * It stays archived until both are done, so a retry starts again from a restore that failed halfway.
+ */
 async function restoreStory(projectId: string, story: monitoringQueries.MonitoredStoryRow): Promise<void> {
 	if (!story.archivedAt) {
 		return;
 	}
-	await storyQueries.unarchiveByStoryId(story.id);
 	if (story.ownerId) {
 		await storyFolderQueries.rehomeUnarchivedStory(story.ownerId, projectId, story.id);
 	}
 	await syncStoryScheduledJobs(story.id);
+	await storyQueries.unarchiveByStoryId(story.id);
 }
 
 function buildStoryRow(

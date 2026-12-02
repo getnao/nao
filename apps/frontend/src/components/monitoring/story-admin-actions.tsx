@@ -14,7 +14,7 @@ import {
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 
-import type { StoryAdminAction, StoryAdminActionResult, StoryMonitoringRow } from '@nao/backend/story-monitoring';
+import type { StoryAdminAction, StoryMonitoringRow } from '@nao/backend/story-monitoring';
 import { LiveStorySettingsDialog } from '@/components/side-panel/live-story-settings-dialog';
 import { CostLimitPopover } from '@/components/story-monitoring-kpis';
 import { Button } from '@/components/ui/button';
@@ -47,10 +47,11 @@ export function StoryAdminActions({ story }: { story: StoryMonitoringRow }) {
 	return (
 		<>
 			<OpenStoryButton story={story} />
-			<span title={describeFailures(update.data)}>
+			<span title={describeProblem(update)}>
 				<Button
 					variant='outline'
 					size='sm'
+					className={cn(describeProblem(update) && 'text-destructive')}
 					disabled={update.isPending}
 					onClick={() =>
 						update.mutate({ storyIds: [storyId], action: { type: isArchived ? 'restore' : 'archive' } })
@@ -93,7 +94,8 @@ export function StoriesBulkActions({ stories, onClear }: { stories: StoryMonitor
 	const storyIds = stories.map((story) => story.id);
 	const isOverLimit = storyIds.length > BULK_ITEMS_LIMIT;
 	const isDisabled = update.isPending || isOverLimit;
-	const apply = (action: StoryAdminAction) => update.mutateAsync({ storyIds, action });
+	const apply = (action: StoryAdminAction) => update.mutate({ storyIds, action });
+	const applyAndWait = (action: StoryAdminAction) => update.mutateAsync({ storyIds, action });
 	const hasArchived = stories.some((story) => story.status === 'archived');
 	const hasUnarchived = stories.some((story) => story.status !== 'archived');
 	return (
@@ -105,7 +107,7 @@ export function StoriesBulkActions({ stories, onClear }: { stories: StoryMonitor
 			)}
 		>
 			<span className='pr-2 text-sm font-medium tabular-nums'>{stories.length} selected</span>
-			<BulkStatus isOverLimit={isOverLimit} isPending={update.isPending} result={update.data} />
+			<BulkStatus isOverLimit={isOverLimit} update={update} />
 			<BulkButton icon={CalendarClock} disabled={isDisabled} onClick={() => setIsScheduleOpen(true)}>
 				Schedule
 			</BulkButton>
@@ -118,7 +120,7 @@ export function StoriesBulkActions({ stories, onClear }: { stories: StoryMonitor
 			</BulkButton>
 			<CostLimitPopover
 				title={`Alert the owners when one of these ${stories.length} stories costs more than`}
-				onSave={(limitUsd) => apply({ type: 'set_cost_limit', limitUsd })}
+				onSave={(limitUsd) => applyAndWait({ type: 'set_cost_limit', limitUsd })}
 			>
 				<BulkButton icon={CircleDollarSign} disabled={isDisabled}>
 					Cost limit
@@ -152,35 +154,36 @@ export function StoriesBulkActions({ stories, onClear }: { stories: StoryMonitor
 				isUpdating={update.isPending}
 				withDelivery={false}
 				onSaveSettings={async (settings) => {
-					await apply({ type: 'set_schedule', settings });
+					await applyAndWait({ type: 'set_schedule', settings });
 				}}
 			/>
 		</div>
 	);
 }
 
-function BulkStatus({
-	isOverLimit,
-	isPending,
-	result,
-}: {
-	isOverLimit: boolean;
-	isPending: boolean;
-	result?: StoryAdminActionResult;
-}) {
+function BulkStatus({ isOverLimit, update }: { isOverLimit: boolean; update: StoriesUpdate }) {
 	if (isOverLimit) {
 		return <span className='pr-2 text-xs text-muted-foreground'>Select at most {BULK_ITEMS_LIMIT} stories</span>;
 	}
-	if (isPending) {
+	if (update.isPending) {
 		return <Loader2 className='mr-2 size-3.5 animate-spin text-muted-foreground' />;
 	}
-	if (!result) {
+	if (update.error) {
+		return (
+			<span className='pr-2 text-xs text-destructive' title={update.error.message}>
+				Nothing changed, try again
+			</span>
+		);
+	}
+	if (!update.data) {
 		return null;
 	}
 	return (
-		<span className='pr-2 text-xs text-muted-foreground' title={describeFailures(result)}>
-			{result.updated.length} updated
-			{result.failed.length > 0 && <span className='text-destructive'> · {result.failed.length} failed</span>}
+		<span className='pr-2 text-xs text-muted-foreground' title={describeProblem(update)}>
+			{update.data.updated.length} updated
+			{update.data.failed.length > 0 && (
+				<span className='text-destructive'> · {update.data.failed.length} failed</span>
+			)}
 		</span>
 	);
 }
@@ -198,8 +201,14 @@ function BulkButton({
 	);
 }
 
-function describeFailures(result?: StoryAdminActionResult): string {
-	return (result?.failed ?? []).map((failure) => `${failure.title ?? failure.storyId}: ${failure.error}`).join('\n');
+type StoriesUpdate = ReturnType<typeof useUpdateStories>;
+
+/** Why the last change did not go through, whole or for some stories; empty when it did. */
+function describeProblem({ error, data }: Pick<StoriesUpdate, 'error' | 'data'>): string {
+	if (error) {
+		return error.message;
+	}
+	return (data?.failed ?? []).map((failure) => `${failure.title ?? failure.storyId}: ${failure.error}`).join('\n');
 }
 
 /** The change shows at once in Monitoring, and the story pages forget what they cached. */

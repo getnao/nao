@@ -10,7 +10,7 @@ import {
 } from '@tanstack/react-table';
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Columns3, Group, Search } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
-import { useMemo, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import type {
 	Column,
@@ -86,7 +86,7 @@ export function StoriesDataGrid({
 	quickFilters: QuickFilter[];
 	onQuickFiltersChange: (filters: QuickFilter[]) => void;
 	onOpenStory: (story: GridStory) => void;
-	/** Gets the checked stories that the search and filters still show. */
+	/** Gets the checked stories that the search and filters still show, and starts afresh when the checks change. */
 	renderSelectionActions: (selected: GridStory[], clearSelection: () => void) => ReactNode;
 }) {
 	const [search, setSearch] = useState('');
@@ -270,7 +270,9 @@ export function StoriesDataGrid({
 				onPageChange={(page) => table.setPageIndex(page)}
 				onPageSizeChange={(size) => table.setPageSize(size)}
 			/>
-			{renderSelectionActions(selected, () => setRowSelection({}))}
+			<Fragment key={Object.keys(rowSelection).sort().join()}>
+				{renderSelectionActions(selected, () => setRowSelection({}))}
+			</Fragment>
 		</div>
 	);
 }
