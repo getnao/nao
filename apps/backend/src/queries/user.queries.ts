@@ -1,6 +1,6 @@
 import type { MemberStatus } from '@nao/shared/types';
 import crypto from 'crypto';
-import { and, count, eq, gt, inArray, isNotNull, isNull, lt, lte, ne, or, sql } from 'drizzle-orm';
+import { and, count, eq, gt, inArray, isNotNull, isNull, lt, ne, or, sql } from 'drizzle-orm';
 
 import s, { NewAccount, NewUser, User } from '../db/abstractSchema';
 import { db } from '../db/db';
@@ -103,26 +103,31 @@ export const isUserConfinedToOrganization = async (userId: string, orgId: string
 	return !foreignProjectMembership;
 };
 
-/** Deactivated accounts by id; `afterId` is the last account of the previous page. */
-export const listDeactivatedUsers = async (limit: number, afterId?: string) => {
+/**
+ * Signup screening holds an account by deactivating it as of its creation; any other deactivation
+ * comes later, so it is never mistaken for a hold.
+ */
+const isHeldSignup = eq(s.user.deactivatedAt, s.user.createdAt);
+
+/** Held accounts by id; `afterId` is the last account of the previous page. */
+export const listHeldSignups = async (limit: number, afterId?: string) => {
 	return db
-		.select({ id: s.user.id, email: s.user.email, deactivatedAt: s.user.deactivatedAt })
+		.select({ id: s.user.id, email: s.user.email })
 		.from(s.user)
-		.where(and(isNotNull(s.user.deactivatedAt), afterId ? gt(s.user.id, afterId) : undefined))
+		.where(and(isHeldSignup, afterId ? gt(s.user.id, afterId) : undefined))
 		.orderBy(s.user.id)
 		.limit(limit)
 		.execute();
 };
 
-/** Only an account deactivated before `approvedAt`, so a later deactivation is never undone. */
-export const reactivateUserDeactivatedBefore = async (userId: string, approvedAt: Date): Promise<boolean> => {
-	const reactivated = await db
+export const releaseHeldSignup = async (userId: string): Promise<boolean> => {
+	const released = await db
 		.update(s.user)
 		.set({ deactivatedAt: null })
-		.where(and(eq(s.user.id, userId), lte(s.user.deactivatedAt, approvedAt)))
+		.where(and(eq(s.user.id, userId), isHeldSignup))
 		.returning({ id: s.user.id })
 		.execute();
-	return reactivated.length > 0;
+	return released.length > 0;
 };
 
 export const isUserDeactivated = async (userId: string): Promise<boolean> => {

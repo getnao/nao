@@ -16,7 +16,6 @@ const reviewsSchema = z.object({
 		z.object({
 			email: z.string(),
 			status: z.enum(['pending', 'allow', 'block']),
-			reviewedAt: z.iso.datetime().nullish(),
 		}),
 	),
 });
@@ -32,8 +31,9 @@ export interface SignupAttempt {
 }
 
 /**
- * `review` creates the account deactivated until the screening service approves it. Fails open: a
- * slow, failing or unreachable screening service never stops a signup.
+ * `review` creates the account deactivated as of its creation, which marks it as held until the
+ * screening service approves it. Fails open: a slow, failing or unreachable screening service never
+ * stops a signup.
  */
 export async function screenSignup(attempt: SignupAttempt): Promise<SignupVerdict> {
 	if (!isSignupScreeningEnabled()) {

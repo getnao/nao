@@ -434,7 +434,7 @@ async function createAuthInstance(baseURL: string) {
 							data: {
 								...user,
 								...(emailTrusted && { emailVerified: true }),
-								...(screening === 'review' && { deactivatedAt: new Date() }),
+								...(screening === 'review' && { deactivatedAt: user.createdAt }),
 							},
 						};
 					},

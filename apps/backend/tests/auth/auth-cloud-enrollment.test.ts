@@ -385,17 +385,18 @@ describe('Cloud Google organization enrollment', () => {
 		});
 	});
 
-	it('creates the account of a signup the screening service holds deactivated', async () => {
+	it('creates the account of a signup the screening service holds deactivated as of its creation', async () => {
 		mocks.screenSignup.mockResolvedValue('review');
 		const options = await getAuthOptions();
+		const createdAt = new Date('2026-12-01T09:00:00Z');
 
 		const creation = options.databaseHooks.user.create.before(
-			{ email: 'someone@acme.io' },
+			{ email: 'someone@acme.io', createdAt },
 			{ params: { id: 'google' } },
 		);
 
 		await expect(creation).resolves.toEqual({
-			data: { email: 'someone@acme.io', deactivatedAt: expect.any(Date) },
+			data: { email: 'someone@acme.io', createdAt, deactivatedAt: createdAt },
 		});
 	});
 

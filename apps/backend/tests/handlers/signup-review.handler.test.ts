@@ -25,8 +25,7 @@ vi.mock('../../src/services/signup-screening.service', () => ({
 }));
 
 const job = {} as Parameters<typeof signupReviewSyncHandler>[1];
-const heldAt = new Date('2026-12-01T09:00:00Z');
-const approvedAt = '2026-12-01T10:00:00.000Z';
+const createdAt = new Date('2026-12-01T09:00:00Z');
 
 describe('signupReviewSyncHandler', () => {
 	beforeEach(async () => {
@@ -34,26 +33,22 @@ describe('signupReviewSyncHandler', () => {
 		mocks.fetchSignupReviews.mockReset();
 		mocks.isSignupScreeningEnabled.mockReset().mockReturnValue(true);
 		await db.delete(s.user);
-		await db.insert(s.user).values([
-			{ id: 'approved', name: 'Approved', email: 'approved@acme.io', deactivatedAt: heldAt },
-			{ id: 'blocked', name: 'Blocked', email: 'blocked@acme.io', deactivatedAt: heldAt },
-			{ id: 'waiting', name: 'Waiting', email: 'waiting@acme.io', deactivatedAt: heldAt },
-			{
-				id: 'deactivated-later',
-				name: 'Deactivated later',
-				email: 'later@acme.io',
-				deactivatedAt: new Date('2026-12-01T11:00:00Z'),
-			},
-			{ id: 'active', name: 'Active', email: 'active@acme.io' },
-		]);
+		await db
+			.insert(s.user)
+			.values([
+				heldUser('approved'),
+				heldUser('blocked'),
+				heldUser('waiting'),
+				{ ...heldUser('deactivated-by-admin'), deactivatedAt: new Date('2026-12-01T10:00:00Z') },
+				{ id: 'active', name: 'active', email: 'active@acme.io', createdAt },
+			]);
 	});
 
-	it('reactivates only the accounts approved after they were deactivated', async () => {
+	it('reactivates only the held accounts their review approves', async () => {
 		mocks.fetchSignupReviews.mockResolvedValue([
-			{ email: 'approved@acme.io', status: 'allow', reviewedAt: approvedAt },
-			{ email: 'blocked@acme.io', status: 'block', reviewedAt: approvedAt },
-			{ email: 'waiting@acme.io', status: 'pending', reviewedAt: null },
-			{ email: 'later@acme.io', status: 'allow', reviewedAt: approvedAt },
+			{ email: 'approved@acme.io', status: 'allow' },
+			{ email: 'blocked@acme.io', status: 'block' },
+			{ email: 'waiting@acme.io', status: 'pending' },
 		] satisfies SignupReview[]);
 
 		await signupReviewSyncHandler({}, job);
@@ -61,40 +56,39 @@ describe('signupReviewSyncHandler', () => {
 		expect(mocks.fetchSignupReviews).toHaveBeenCalledExactlyOnceWith([
 			'approved@acme.io',
 			'blocked@acme.io',
-			'later@acme.io',
 			'waiting@acme.io',
 		]);
 		expect(await isDeactivated('approved')).toBe(false);
 		expect(await isDeactivated('blocked')).toBe(true);
 		expect(await isDeactivated('waiting')).toBe(true);
-		expect(await isDeactivated('deactivated-later')).toBe(true);
 		expect(mocks.enqueueVerifiedUserWelcomeEmail).toHaveBeenCalledExactlyOnceWith('approved');
 	});
 
-	it('reaches the deactivated accounts beyond a first batch', async () => {
+	it('never reactivates an account an admin deactivated, even once its signup is approved', async () => {
+		mocks.fetchSignupReviews.mockResolvedValue([{ email: 'deactivated-by-admin@acme.io', status: 'allow' }]);
+
+		await signupReviewSyncHandler({}, job);
+
+		expect(await isDeactivated('deactivated-by-admin')).toBe(true);
+		expect(mocks.enqueueVerifiedUserWelcomeEmail).not.toHaveBeenCalled();
+	});
+
+	it('reaches the held accounts beyond a first batch that stays on hold', async () => {
 		await db.delete(s.user);
-		const emails = Array.from({ length: 501 }, (_, index) => `held-${String(index).padStart(3, '0')}@acme.io`);
-		await db
-			.insert(s.user)
-			.values(emails.map((email) => ({ id: email, name: email, email, deactivatedAt: heldAt })));
-		mocks.fetchSignupReviews.mockImplementation(async (batch: string[]) =>
-			batch.map((email) =>
-				email === 'held-500@acme.io'
-					? { email, status: 'allow', reviewedAt: approvedAt }
-					: { email, status: 'pending', reviewedAt: null },
-			),
+		const ids = Array.from({ length: 501 }, (_, index) => `held-${String(index).padStart(3, '0')}`);
+		await db.insert(s.user).values(ids.map(heldUser));
+		mocks.fetchSignupReviews.mockImplementation(async (emails: string[]) =>
+			emails.map((email) => ({ email, status: email === 'held-500@acme.io' ? 'allow' : 'pending' })),
 		);
 
 		await signupReviewSyncHandler({}, job);
 
-		expect(mocks.fetchSignupReviews.mock.calls.map(([batch]) => batch.length)).toEqual([500, 1]);
-		expect(await isDeactivated('held-500@acme.io')).toBe(false);
+		expect(mocks.fetchSignupReviews.mock.calls.map(([emails]) => emails.length)).toEqual([500, 1]);
+		expect(await isDeactivated('held-500')).toBe(false);
 	});
 
 	it('welcomes an approved account only once when two syncs overlap', async () => {
-		mocks.fetchSignupReviews.mockResolvedValue([
-			{ email: 'approved@acme.io', status: 'allow', reviewedAt: approvedAt },
-		]);
+		mocks.fetchSignupReviews.mockResolvedValue([{ email: 'approved@acme.io', status: 'allow' }]);
 
 		await Promise.all([signupReviewSyncHandler({}, job), signupReviewSyncHandler({}, job)]);
 
@@ -109,6 +103,10 @@ describe('signupReviewSyncHandler', () => {
 		expect(mocks.fetchSignupReviews).not.toHaveBeenCalled();
 	});
 });
+
+function heldUser(id: string) {
+	return { id, name: id, email: `${id}@acme.io`, createdAt, deactivatedAt: createdAt };
+}
 
 async function isDeactivated(id: string) {
 	const [user] = await db.select({ deactivatedAt: s.user.deactivatedAt }).from(s.user).where(eq(s.user.id, id));

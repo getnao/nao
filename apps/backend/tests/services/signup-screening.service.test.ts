@@ -86,7 +86,7 @@ describe('fetchSignupReviews', () => {
 	});
 
 	it('asks the service where the held emails stand', async () => {
-		const reviews = [{ email: 'held@acme.io', status: 'allow', reviewedAt: '2026-12-01T10:00:00.000Z' }];
+		const reviews = [{ email: 'held@acme.io', status: 'allow' }];
 		mocks.fetch.mockResolvedValue(Response.json({ reviews }));
 
 		await expect(fetchSignupReviews(['held@acme.io'])).resolves.toEqual(reviews);
