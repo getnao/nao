@@ -241,6 +241,11 @@ export async function getCustomStoryForMcp(storyId: string, ctx: McpContext): Pr
 	});
 }
 
+/** A viewer of a shared custom story gets its link only: the draft files are its editors' unpublished work. */
+export function getSharedCustomStoryForMcp(story: storyQueries.UserStoryRow): ToolResult {
+	return buildCustomStoryToolResult({ ...storyLinks(story), version: story.version, live: toStoryLiveOutput(story) });
+}
+
 export async function resolveCustomStory(storyId: string, ctx: McpContext): Promise<DBStory | null> {
 	const story = await storyQueries.getStoryById(storyId);
 	if (!story || story.format !== 'custom') {
@@ -325,7 +330,7 @@ function keptQuerySources(story: Pick<DBStory, 'isLive'>, cache: DBStoryDataCach
 	return story.isLive ? (cache?.querySources ?? null) : null;
 }
 
-function storyLinks(story: DBStory) {
+function storyLinks(story: Pick<DBStory, 'id' | 'title' | 'chatId'>) {
 	return { id: story.id, title: story.title, url: storyUrl(story.id), chatUrl: storyChatUrl(story) };
 }
 

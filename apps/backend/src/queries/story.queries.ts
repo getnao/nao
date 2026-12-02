@@ -148,7 +148,31 @@ export async function getStoryOwner(storyId: string): Promise<StoryOwner | null>
 	return row ?? null;
 }
 
-export async function getStoryByIdForUser(storyId: string, userId: string): Promise<UserStoryRow | null> {
+export function getStoryByIdForUser(storyId: string, userId: string): Promise<UserStoryRow | null> {
+	return getStoryRow(
+		and(
+			eq(s.story.id, storyId),
+			or(eq(s.chat.userId, userId), and(isNull(s.story.chatId), eq(s.story.userId, userId))),
+		)!,
+	);
+}
+
+/** Reads a story without checking who may see it: callers check access first, e.g. through its share. */
+export function getStoryWithLatestVersion(storyId: string): Promise<UserStoryRow | null> {
+	return getStoryRow(eq(s.story.id, storyId));
+}
+
+export function listStoriesWithLatestVersion(
+	storyIds: string[],
+	options?: { archived?: boolean; limit?: number },
+): Promise<UserStoryRow[]> {
+	if (storyIds.length === 0) {
+		return Promise.resolve([]);
+	}
+	return queryStoriesWithLatestVersion(inArray(s.story.id, storyIds), options);
+}
+
+async function getStoryRow(whereCondition: SQL): Promise<UserStoryRow | null> {
 	const latestVersions = latestVersionsSubquery();
 
 	const [row] = await db
@@ -181,12 +205,7 @@ export async function getStoryByIdForUser(storyId: string, userId: string): Prom
 			s.storyVersion,
 			and(eq(s.storyVersion.storyId, s.story.id), eq(s.storyVersion.version, latestVersions.maxVersion)),
 		)
-		.where(
-			and(
-				eq(s.story.id, storyId),
-				or(eq(s.chat.userId, userId), and(isNull(s.story.chatId), eq(s.story.userId, userId))),
-			),
-		)
+		.where(whereCondition)
 		.limit(1)
 		.execute();
 
