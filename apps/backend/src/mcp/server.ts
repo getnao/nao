@@ -45,6 +45,7 @@ export async function createMcpServer(
 		const configuredDatabases = project?.path ? extractConfiguredDatabases(project.path) : [];
 		const semanticLayerMode = project?.path ? resolveSemanticLayerMode(project.path, project.agentSettings) : null;
 		registerContextLayerTools(server, ctx, configuredDatabases, semanticLayerMode);
+		registerProjectSkillTools(server, ctx);
 	}
 
 	if (settings.subAgentModeEnabled || settings.contextLayerModeEnabled) {
@@ -55,7 +56,6 @@ export async function createMcpServer(
 	registerContextAdminTools(server, ctx);
 	await registerMemberBudgetTools(server, ctx);
 	await registerPersonalSkillTools(server, ctx);
-	registerProjectSkillTools(server, ctx);
 	registerNaoMcpApps(server);
 
 	return server;
