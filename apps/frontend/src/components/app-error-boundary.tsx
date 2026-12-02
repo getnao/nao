@@ -22,7 +22,9 @@ export class AppErrorBoundary extends Component<{ children: ReactNode }, AppErro
 		this.setState({ componentStack: info.componentStack ?? null });
 	}
 
-	reset = () => this.setState({ hasError: false, error: undefined, componentStack: null });
+	reset = () => {
+		this.setState({ hasError: false, error: undefined, componentStack: null });
+	};
 
 	render() {
 		return this.state.hasError ? (

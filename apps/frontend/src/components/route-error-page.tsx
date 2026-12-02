@@ -1,6 +1,7 @@
-import { Link } from '@tanstack/react-router';
+import { Link, useRouter } from '@tanstack/react-router';
 import { Check, Copy, LoaderCircle, Send, TriangleAlert, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import type { ErrorComponentProps } from '@tanstack/react-router';
 
 import SlackIcon from '@/components/icons/slack.svg';
 import { Button } from '@/components/ui/button';
@@ -9,6 +10,16 @@ import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
 import { cn } from '@/lib/utils';
 
 const slackChannelUrl = 'https://naolabs.slack.com/channels/help-nao';
+
+/** Route error component: retrying invalidates the router so failed loaders run again, not only the render. */
+export function RouterErrorPage({ error, info }: ErrorComponentProps) {
+	const router = useRouter();
+	const retryRoute = useCallback(() => {
+		void router.invalidate();
+	}, [router]);
+
+	return <RouteErrorPage error={error} componentStack={info?.componentStack} reset={retryRoute} />;
+}
 
 export function RouteErrorPage({
 	error,
@@ -191,7 +202,9 @@ function useResetAfterHotUpdate(reset?: () => void) {
 		if (!hot?.off || !reset) {
 			return;
 		}
-		const handleHotUpdate = () => reset();
+		const handleHotUpdate = () => {
+			reset();
+		};
 		hot.on('vite:afterUpdate', handleHotUpdate);
 		return () => hot.off?.('vite:afterUpdate', handleHotUpdate);
 	}, [reset]);
