@@ -9,8 +9,7 @@ import type { AgentProfile } from './types';
 
 /**
  * The analytics agent of the chat beside the Context Hub, which also edits context files in the user's changes. It
- * edits the rules and context shared by everyone, so the published RULES.md and the user's memories stay out of its
- * prompt, and it cannot read the user's past chats.
+ * edits the rules and context shared by everyone, so the published RULES.md and the user's memories stay out of its prompt.
  */
 export function contextEditorAgent({
 	editor,
@@ -22,7 +21,7 @@ export function contextEditorAgent({
 	const hasRecommendations = env.BETA_CONTEXT_RECOMMENDATIONS_ENABLED;
 	return {
 		source: 'contextEditor',
-		tools: analyticsToolsExcluding(['search_past_chats', 'read_past_chat'], {
+		tools: analyticsToolsExcluding([], {
 			...createContextEditorTools(editor),
 			...createContextEditorSkillTools(editor),
 			...(hasRecommendations && createContextEditorRecommendationTools(editor)),

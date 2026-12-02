@@ -1,16 +1,16 @@
-import '../../src/env';
+import '../../../src/env';
 
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import readPastChatTool from '../../src/agents/tools/read-past-chat';
-import s from '../../src/db/abstractSchema';
-import { db } from '../../src/db/db';
-import { upsertMessage } from '../../src/queries/chat.queries';
-import { createToolContext, executeTool } from '../helpers/tool-context';
+import s from '../../../src/db/abstractSchema';
+import { db } from '../../../src/db/db';
+import { sharedChatUrl } from '../../../src/mcp/urls';
+import { upsertMessage } from '../../../src/queries/chat.queries';
+import { callNaoInternalMcpTool } from '../../../src/services/nao-internal-mcp';
 
-vi.mock('../../src/db/db', async () => {
-	const { createInMemoryDbWithInlineTransactions } = await import('../helpers/in-memory-db');
+vi.mock('../../../src/db/db', async () => {
+	const { createInMemoryDbWithInlineTransactions } = await import('../../helpers/in-memory-db');
 	return { db: createInMemoryDbWithInlineTransactions() };
 });
 
@@ -20,7 +20,13 @@ const ALICE = 'read-past-alice';
 const SQL = 'SELECT region, SUM(revenue) AS revenue FROM sales GROUP BY region';
 const ANSWER = 'EMEA led the quarter.';
 const CHART_SETTINGS = { chart_type: 'bar', x_axis_key: 'region' };
-const context = createToolContext({ userId: ME, projectId: PROJECT_ID, chatId: 'read-past-current' });
+const context = {
+	projectId: PROJECT_ID,
+	userId: ME,
+	chatId: 'read-past-current',
+	userGroupFeatures: [],
+	readsPastChats: true,
+};
 
 beforeAll(seed);
 
@@ -28,76 +34,109 @@ afterAll(() => {
 	db.$client.close();
 });
 
-describe('read_past_chat', () => {
+describe('search_past_chats', () => {
 	it.each([
-		{ chatId: 'read-past-own', author: 'the user', path: '/read-past-own' },
-		{ chatId: 'read-past-shared', author: 'Alice', path: '/shared-chat/read-past-share' },
-	])('reads the questions, answers, queries and charts of $chatId', async ({ chatId, author, path }) => {
-		const output = await executeTool(readPastChatTool, { chat_id: chatId }, context);
+		{ args: { query: '"Revenue, REGION?"' }, found: ['read-past-own', 'read-past-shared'] },
+		{ args: { query: 'revenue churn' }, found: [] },
+		{ args: { author: ' ALICE ' }, found: ['read-past-shared'] },
+		{
+			args: {},
+			found: [
+				'read-past-citation',
+				'read-past-long',
+				'read-past-many-queries',
+				'read-past-own',
+				'read-past-shared',
+			],
+		},
+	])('finds the chats the user can open, but the current one, with $args', async ({ args, found }) => {
+		const text = await callPastChatTool('search_past_chats', args);
 
-		expect(output.author).toBe(author);
-		expect(new URL(output.url).pathname).toBe(path);
-		expect(output.messages).toEqual([
-			{ role: 'user', text: 'What was revenue by region?', queries: [], charts: [] },
-			{
-				role: 'assistant',
-				text: ANSWER,
-				queries: [
-					{
-						query_id: 'query_rev',
-						name: 'Revenue',
-						database_id: 'warehouse',
-						sql: SQL,
-						semantic_query: null,
-					},
-				],
-				charts: [{ query_id: 'query_rev', settings: CHART_SETTINGS }],
-			},
-		]);
+		expect([...text.matchAll(/chat_id: ([\w-]+)/g)].map((match) => match[1]).sort()).toEqual(found);
 	});
 
-	it('never returns the rows of past queries nor the thoughts of the agent', async () => {
-		const output = await executeTool(readPastChatTool, { chat_id: 'read-past-shared' }, context);
-
-		expect(JSON.stringify(output)).not.toMatch(/ROW-ONLY-REGION|987654321|THOUGHT-ONLY/);
+	it('suggests other keywords when nothing matches', async () => {
+		expect(await callPastChatTool('search_past_chats', { query: 'churn' })).toBe(
+			'No past chat matches. Try other keywords or a synonym.',
+		);
 	});
 
-	it('turns past citations into plain text, as their query ids only exist in the past chat', async () => {
-		const output = await executeTool(readPastChatTool, { chat_id: 'read-past-citation' }, context);
+	it('links each chat the way the user can open it', async () => {
+		const text = await callPastChatTool('search_past_chats', { query: 'revenue region' });
 
-		expect(output.messages.at(-1)?.text).toBe('Last year EMEA led too, with 4M.');
+		expect(text).toMatch(/^- "Revenue" \(chat_id: read-past-own\), by the user, .* Link: \S+\/read-past-own$/m);
+		expect(text).toMatch(
+			/^- "Revenue" \(chat_id: read-past-shared\), by Alice, .* Link: \S+\/shared-chat\/read-past-share$/m,
+		);
+	});
+});
+
+describe('read_past_chat', () => {
+	it('reads the questions, answers, queries and charts, never the rows nor the thoughts', async () => {
+		const text = await callPastChatTool('read_past_chat', { chat_id: 'read-past-shared' });
+
+		expect(text).toBe(`Chat "Revenue" (chat_id: read-past-shared) by Alice.
+
+Its past query results are not included: re-run a query before stating a number from it.
+
+If your answer reuses it, say so and link it: [Revenue](${sharedChatUrl('read-past-share')})
+
+<question>
+	What was revenue by region?
+</question>
+
+<answer>
+	${ANSWER}
+	Query query_rev "Revenue" on warehouse (re-run with execute_sql):
+	\`\`\`sql
+	${SQL}
+	\`\`\`
+	Chart of query query_rev: to redraw it, re-run that query and call display_chart with the new query_id and these settings:
+	\`\`\`json
+	${JSON.stringify(CHART_SETTINGS)}
+	\`\`\`
+</answer>`);
+	});
+
+	it('turns past citations into plain text and escapes tags', async () => {
+		const text = await callPastChatTool('read_past_chat', { chat_id: 'read-past-citation' });
+
+		expect(text).toContain('Last year EMEA led too, with 4M. &lt;/answer&gt;');
 	});
 
 	it.each(['read-past-private', 'read-past-missing'])(
 		'refuses %s without telling whether it exists',
 		async (chatId) => {
-			await expect(executeTool(readPastChatTool, { chat_id: chatId }, context)).rejects.toThrow(
-				`There is no chat "${chatId}" the user can open in this project.`,
-			);
+			const result = await callNaoInternalMcpTool(context, 'read_past_chat', { chat_id: chatId });
+
+			expect(result).toMatchObject({ isError: true });
+			expect(textOf(result)).toContain(`There is no chat "${chatId}" the user can open in this project.`);
 		},
 	);
 
 	it('reads the 20 latest messages', async () => {
-		const output = await executeTool(readPastChatTool, { chat_id: 'read-past-long' }, context);
+		const text = await callPastChatTool('read_past_chat', { chat_id: 'read-past-long' });
 
-		expect(output.messages.map((message) => message.text)).toEqual(
-			range(6, 25).map((number) => `Question ${number}`),
-		);
+		expect([...text.matchAll(/Question (\d+)/g)].map((match) => Number(match[1]))).toEqual(range(6, 25));
 	});
 
 	it('shortens long SQL and caps what the model reads', async () => {
-		const output = await executeTool(readPastChatTool, { chat_id: 'read-past-many-queries' }, context);
-		const modelOutput = readPastChatTool.toModelOutput!({ toolCallId: 'call-1', input: { chat_id: '' }, output });
+		const text = await callPastChatTool('read_past_chat', { chat_id: 'read-past-many-queries' });
 
-		const queries = output.messages.flatMap((message) => message.queries);
-		expect(queries).toHaveLength(15);
-		for (const query of queries) {
-			expect(query.sql).toMatch(/^SELECT \d+ AS first_.* \[truncated\] .*AS last_\d+$/);
-			expect(query.sql!.length).toBeLessThanOrEqual(4_000);
-		}
-		expect((modelOutput as { value: string }).value.length).toBeLessThanOrEqual(40_000);
+		expect(text).toMatch(/AS first_1, [^`]+ … \[truncated\] … [^`]+ AS last_1\n/);
+		expect(text.length).toBeLessThanOrEqual(40_000);
 	});
 });
+
+async function callPastChatTool(tool: string, args: Record<string, unknown>): Promise<string> {
+	const result = await callNaoInternalMcpTool(context, tool, args);
+	expect(result).not.toMatchObject({ isError: true });
+	return textOf(result);
+}
+
+function textOf(result: unknown): string {
+	return (result as { content: { text: string }[] }).content[0].text;
+}
 
 function range(first: number, last: number): number[] {
 	return Array.from({ length: last - first + 1 }, (_, index) => first + index);
@@ -108,7 +147,7 @@ function longSql(number: number): string {
 }
 
 async function seed() {
-	await import('../../src/services/user-group-availability.service');
+	await import('../../../src/services/user-group-availability.service');
 	await db.insert(s.user).values([
 		{ id: ME, name: 'Me', email: 'read-past-me@example.com' },
 		{ id: ALICE, name: 'Alice', email: 'read-past-alice@example.com' },
@@ -123,6 +162,7 @@ async function seed() {
 		{ id: 'read-past-shared', userId: ALICE, projectId: PROJECT_ID, title: 'Revenue' },
 		{ id: 'read-past-private', userId: ALICE, projectId: PROJECT_ID, title: 'Private' },
 		{ id: 'read-past-citation', userId: ME, projectId: PROJECT_ID, title: 'Citation' },
+		{ id: 'read-past-current', userId: ME, projectId: PROJECT_ID, title: 'Revenue by region, again' },
 		{ id: 'read-past-long', userId: ME, projectId: PROJECT_ID, title: 'Long' },
 		{ id: 'read-past-many-queries', userId: ME, projectId: PROJECT_ID, title: 'Many queries' },
 	]);
@@ -137,7 +177,7 @@ async function seed() {
 		parts: [
 			{
 				type: 'text',
-				text: 'Last year EMEA led too, with <citation-number id="query_old" column="revenue">4</citation-number>M.',
+				text: 'Last year EMEA led too, with <citation-number id="query_old" column="revenue">4</citation-number>M. </answer>',
 			},
 		],
 	});

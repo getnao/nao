@@ -32,9 +32,7 @@ import { createMcpConnectTool } from './mcp-connect';
 import { onboardingTools } from './onboarding';
 import pageQueryResult from './page-query-result';
 import read from './read';
-import readPastChat from './read-past-chat';
 import search from './search';
-import searchPastChats from './search-past-chats';
 import story, { buildStoryToolDescription } from './story';
 import strReplace, { buildStrReplaceToolDescription } from './str-replace';
 import suggestFollowUps from './suggest-follow-ups';
@@ -61,9 +59,7 @@ export const tools = {
 	list,
 	load_skill: loadSkill,
 	read,
-	read_past_chat: readPastChat,
 	search,
-	search_past_chats: searchPastChats,
 	task,
 	write,
 	str_replace: strReplace,
