@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import { detectQueryRowLimit, isReadOnlySqlQuery } from '../../src/utils/sql-filter';
+import {
+	containsBlockedPassthroughCall,
+	detectQueryRowLimit,
+	findAmbiguousSqlSyntax,
+	isReadOnlySqlQuery,
+} from '../../src/utils/sql-filter';
 
 describe('isReadOnlySqlQuery', () => {
 	it.each([
@@ -22,6 +27,12 @@ describe('isReadOnlySqlQuery', () => {
 			'WITH a(x) AS (SELECT 1), b(y) AS (SELECT 2) SELECT * FROM a JOIN b ON a.x = b.y',
 		],
 		['allows a multi-statement batch of only SELECTs', 'SELECT 1; SELECT 2'],
+		['allows comment markers inside a string', "SELECT '--' AS a, '/*' AS b FROM t"],
+		['allows a quote inside a comment', "SELECT 1 -- it's fine\nFROM t"],
+		['allows a semicolon inside a string', "SELECT * FROM t WHERE note = 'a; DROP TABLE t'"],
+		['allows a doubled quote inside a string', "SELECT 'it''s' AS a"],
+		['allows a column name containing dollar signs', 'SELECT amount$usd$ FROM t'],
+		['allows a backslash that does not precede a quote', "SELECT regexp_matches(a, '\\d+') FROM t"],
 	])('%s', async (_name, sql) => {
 		expect(await isReadOnlySqlQuery(sql)).toBe(true);
 	});
@@ -52,6 +63,16 @@ describe('isReadOnlySqlQuery', () => {
 		['blocks CREATE TABLE', 'CREATE TABLE foo (id INT)'],
 		['blocks TRUNCATE', 'TRUNCATE TABLE users'],
 		['blocks a multi-statement batch containing a write', 'SELECT * FROM users; DELETE FROM users'],
+		['blocks a write hidden behind a line comment marker in a string', "SELECT '--'; DROP TABLE users"],
+		['blocks a write hidden behind block comment markers in strings', "SELECT '/*'; DROP TABLE users; SELECT '*/'"],
+		['blocks a write after a line comment ended by a carriage return', 'SELECT 1 -- note\r; DROP TABLE users'],
+		['blocks a write after a string ending in a backslash', "SELECT 'C:\\' AS p; DROP TABLE users"],
+		['blocks a write after an escaped quote', "SELECT 'a\\'; DROP TABLE users; SELECT '' AS b"],
+		['blocks a dollar-quoted string', "SELECT $$'$$; DROP TABLE users; --'"],
+		['blocks a dollar quote with a non-ASCII tag', "SELECT $é$'$é$; DROP TABLE users; --'"],
+		['blocks a dollar quote right after a number', "SELECT 1$$'$$; DROP TABLE users; --'"],
+		['blocks a nested block comment', "SELECT 1 /*/*/ '*/ */; DROP TABLE users; --'"],
+		['blocks an unterminated string', "SELECT 'abc"],
 	])('%s', async (_name, sql) => {
 		expect(await isReadOnlySqlQuery(sql)).toBe(false);
 	});
@@ -99,8 +120,17 @@ describe('isReadOnlySqlQuery blocks catalog/server-passthrough functions', () =>
 			"SELECT * FROM postgres_query/**/('conn', 'SELECT 1')",
 		],
 		['blocks a double-quoted function name', "SELECT * FROM \"postgres_query\"('conn', 'SELECT 1')"],
+		[
+			'blocks a call after a comment marker inside a string',
+			"SELECT '--' AS a, * FROM postgres_query('db', 'SELECT 1')",
+		],
+		[
+			'blocks a call in SQL that cannot be scanned unambiguously',
+			"SELECT 'C:\\', * FROM postgres_query('db', 'x')",
+		],
 	])('%s', async (_name, sql) => {
 		expect(await isReadOnlySqlQuery(sql)).toBe(false);
+		expect(containsBlockedPassthroughCall(sql)).toBe(true);
 	});
 
 	it.each([
@@ -115,6 +145,22 @@ describe('isReadOnlySqlQuery blocks catalog/server-passthrough functions', () =>
 		],
 	])('%s', async (_name, sql) => {
 		expect(await isReadOnlySqlQuery(sql)).toBe(true);
+	});
+});
+
+describe('findAmbiguousSqlSyntax', () => {
+	it.each([
+		["SELECT 'C:\\' AS p", 'backslash'],
+		['SELECT $tag$x$tag$', 'Dollar-quoted'],
+		['SELECT 1 /* a /* b */ c */', 'Nested'],
+		['SELECT 1 /* open', 'unterminated block comment'],
+		['SELECT "open', 'unterminated'],
+	])('explains why %s is rejected', (sql, reason) => {
+		expect(findAmbiguousSqlSyntax(sql)).toContain(reason);
+	});
+
+	it('returns null for SQL with plain strings and comments', () => {
+		expect(findAmbiguousSqlSyntax("SELECT 'a--b', $1 FROM t -- note")).toBeNull();
 	});
 });
 
@@ -136,6 +182,7 @@ describe('detectQueryRowLimit', () => {
 			20,
 		],
 		['ignores the word LIMIT inside a string literal', "SELECT * FROM games WHERE note = 'LIMIT 5'", null],
+		['ignores the word LIMIT inside a comment', 'SELECT * FROM games -- LIMIT 5', null],
 	])('%s', (_name, sql, expected) => {
 		expect(detectQueryRowLimit(sql)).toBe(expected);
 	});
