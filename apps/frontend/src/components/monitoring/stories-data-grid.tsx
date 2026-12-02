@@ -442,7 +442,7 @@ function buildColumns(thumbnails: Map<string, ThumbnailSource>): ColumnDef<GridS
 			accessorKey: 'failureRate',
 			aggregationFn: 'mean',
 			meta: { align: 'right' },
-			cell: ({ getValue }) => <ErrorRate rate={getValue<number>()} />,
+			cell: ({ row, getValue }) => <ErrorRate rate={row.original?.refreshes ? getValue<number>() : null} />,
 			aggregatedCell: ({ getValue }) => <ErrorRate rate={getValue<number>()} />,
 		},
 		{

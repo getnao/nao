@@ -289,7 +289,7 @@ const COLUMNS: ColumnDef<GridAutomation>[] = [
 	{
 		accessorKey: 'failureRate',
 		meta: { align: 'right' },
-		cell: ({ getValue }) => <ErrorRate rate={getValue<number>()} />,
+		cell: ({ row, getValue }) => <ErrorRate rate={row.original.runs > 0 ? getValue<number>() : null} />,
 	},
 	{
 		id: 'durationP50Ms',
