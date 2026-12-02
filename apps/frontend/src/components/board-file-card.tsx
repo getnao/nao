@@ -1,8 +1,8 @@
 import { Link } from '@tanstack/react-router';
-import { LayoutDashboard } from 'lucide-react';
 import type { StoryPanelDisplayMode } from '@nao/shared/types';
 
 import type { StoryItem } from '@/lib/stories-page';
+import DbtIcon from '@/components/icons/dbt.svg';
 import {
 	AuthorDateLabel,
 	GRID_CARD_CLASS,
@@ -65,7 +65,7 @@ function BoardFileBadge({ iconOnly = false }: { iconOnly?: boolean }) {
 	return (
 		<SimpleTooltip content='dbt Charts board from the project files'>
 			<span className='inline-flex shrink-0 items-center gap-1 text-muted-foreground'>
-				<LayoutDashboard className='size-3' />
+				<DbtIcon className='size-3 text-[#ff694b]' />
 				<span className={iconOnly ? 'sr-only' : 'text-[11px] font-medium truncate'}>dbt Charts</span>
 			</span>
 		</SimpleTooltip>

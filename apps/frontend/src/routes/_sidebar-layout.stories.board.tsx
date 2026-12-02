@@ -3,6 +3,7 @@ import { createFileRoute, Link } from '@tanstack/react-router';
 import { ArrowLeft } from 'lucide-react';
 
 import { LiveBoard } from '@/components/dbt-charts-board';
+import DbtIcon from '@/components/icons/dbt.svg';
 import { trpc } from '@/main';
 
 export const Route = createFileRoute('/_sidebar-layout/stories/board')({
@@ -29,6 +30,7 @@ function BoardFilePage() {
 				>
 					<ArrowLeft className='size-4' />
 				</Link>
+				<DbtIcon className='size-4 shrink-0 text-[#ff694b]' />
 				<h1 className='truncate text-base font-medium'>{title}</h1>
 				<span className='hidden truncate text-sm text-muted-foreground sm:inline'>{path}</span>
 			</header>
