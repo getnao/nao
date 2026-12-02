@@ -224,7 +224,7 @@ jobs:
                       docker run -p "127.0.0.1:$NEW_PORT:5005" \
                         --restart unless-stopped \
                         --stop-timeout 150 \
-                        --memory 2g \
+                        --memory 4g \
                         -v nao-chat-storage:/app/storage \
                         -e "NAO_STORAGE_LOCAL_PATH=/app/storage" \
                         -e "SHUTDOWN_DRAIN_DELAY_MS=10000" \
