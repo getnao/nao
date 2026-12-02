@@ -370,14 +370,14 @@ describe('SystemPrompt saved files rules', () => {
 	it.each([
 		[
 			['https://upload.wikimedia.org/wikipedia'],
-			'only loads files under these allowed sources: https://upload.wikimedia.org/wikipedia',
+			'only loads files under the sources nao can read: https://upload.wikimedia.org/wikipedia',
 		],
-		[[], 'No image source is allowed in this project'],
-	])('tells custom stories which image sources load (%j)', (allowedStoryImageSources, expected) => {
+		[[], 'There is no source nao can read in this project'],
+	])('tells custom stories which sources nao can read (%j)', (readableSources, expected) => {
 		const markdown = renderToMarkdown(
 			SystemPrompt({
 				toolNames: ['execute_sql', 'write', 'story'],
-				allowedStoryImageSources,
+				readableSources,
 				options: { customStoriesEnabled: true },
 			}),
 		);

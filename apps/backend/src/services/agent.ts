@@ -129,6 +129,7 @@ import { answerWithoutAgent } from './quick-answer';
 import { sandboxSecretService } from './sandbox-secret.service';
 import { resolveSemanticLayerMode } from './semantic-layer.service';
 import { skillService } from './skill';
+import { readableSourcesFromSettings } from './source-reader';
 import { buildRunSqlQueryTag, type SqlQuerySource } from './sql-query-tag.service';
 import { isStorageEnabled } from './storage';
 import { canGrepUserFiles } from './storage/user-files';
@@ -137,7 +138,6 @@ import {
 	renewAgentStoryEditLocks,
 	STORY_EDIT_LOCK_RENEW_MS,
 } from './story-edit-lock.service';
-import { allowedStoryImageSources } from './story-image';
 import { customStoryAuthoringError } from './story-mount';
 import { resolveStoryOriginConversationSafely } from './story-origin';
 import { addStoryQuestionReference, resolveLinkedStory } from './story-question';
@@ -979,7 +979,7 @@ export class AgentManager {
 				personalSkills: this._toolContext.personalSkills,
 				customCharts,
 				mapBoundaries,
-				allowedStoryImageSources: allowedStoryImageSources(this._toolContext.agentSettings),
+				readableSources: readableSourcesFromSettings(this._toolContext.agentSettings),
 				mcpServers,
 				sandboxSecrets,
 				trustedStories,

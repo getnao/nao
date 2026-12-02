@@ -53,8 +53,8 @@ type SystemPromptProps = {
 	customCharts?: ChartPluginManifestEntry[];
 	/** GeoJSON boundary sets the project admin added; only their description is listed, never the geometry. */
 	mapBoundaries?: CustomBoundarySet[];
-	/** Sources the project admin allows custom stories to show images from. */
-	allowedStoryImageSources?: string[];
+	/** Sources nao can read in this project, which custom stories show images from. */
+	readableSources?: string[];
 	/** Names of MCP servers the agent is allowed to call (tools discovered as on-disk specs). */
 	mcpServers?: string[];
 	/** Secrets the user made available to sandboxes as environment variables — names and purposes only, never values. */
@@ -103,7 +103,7 @@ export function SystemPrompt({
 	internalSkills = listInternalSkills(),
 	customCharts = [],
 	mapBoundaries = [],
-	allowedStoryImageSources = [],
+	readableSources = [],
 	mcpServers = [],
 	sandboxSecrets = [],
 	trustedStories = [],
@@ -259,7 +259,7 @@ export function SystemPrompt({
 			{canAuthorCustomStories && (
 				<CustomStoriesBlock
 					canReplace={hasTool('str_replace')}
-					imageSources={allowedStoryImageSources}
+					readableSources={readableSources}
 					canLoadSkill={hasTool('load_skill')}
 				/>
 			)}
@@ -653,11 +653,11 @@ function PermanentStorageBlock({
 /** The story-kit guide is long, so it is loaded as a skill whenever the run can load one. */
 function CustomStoriesBlock({
 	canReplace,
-	imageSources,
+	readableSources,
 	canLoadSkill,
 }: {
 	canReplace: boolean;
-	imageSources: string[];
+	readableSources: string[];
 	canLoadSkill: boolean;
 }) {
 	return (
@@ -718,27 +718,27 @@ function CustomStoriesBlock({
 								</ListItem>,
 							]
 						: storyKitGuideItems()),
-					<StoryImageSourcesItem key='image-sources' sources={imageSources} />,
+					<ReadableSourcesItem key='readable-sources' sources={readableSources} />,
 				]}
 			</List>
 		</Block>
 	);
 }
 
-/** Without the allowlist the agent guesses an image host, sees it blocked and drops the images instead of asking. */
-function StoryImageSourcesItem({ sources }: { sources: string[] }) {
+/** Without the list the agent guesses an image host, sees it blocked and drops the images instead of asking. */
+function ReadableSourcesItem({ sources }: { sources: string[] }) {
 	if (sources.length === 0) {
 		return (
 			<ListItem>
-				No image source is allowed in this project, so <Bold>Image</Bold> cannot show anything yet. When the
-				user wants pictures, <BlockedImagesInstruction />
+				There is no source nao can read in this project, so <Bold>Image</Bold> cannot show anything yet. When
+				the user wants pictures, <BlockedImagesInstruction />
 			</ListItem>
 		);
 	}
 	return (
 		<ListItem>
-			<Bold>Image</Bold> only loads files under these allowed sources: {sources.join(', ')}. Use the direct link
-			to the file itself, never a page that shows it. When a picture the user wants is not under them,{' '}
+			<Bold>Image</Bold> only loads files under the sources nao can read: {sources.join(', ')}. Use the direct
+			link to the file itself, never a page that shows it. When a picture the user wants is not under them,{' '}
 			<BlockedImagesInstruction />
 		</ListItem>
 	);
@@ -748,8 +748,8 @@ function StoryImageSourcesItem({ sources }: { sources: string[] }) {
 function BlockedImagesInstruction() {
 	return (
 		<>
-			<Bold>stop before writing or publishing the story</Bold>: tell the user in the chat that an admin must allow
-			its source in Settings › Agent › Story images, and ask whether to go on without it. If they agree, leave
+			<Bold>stop before writing or publishing the story</Bold>: tell the user in the chat that an admin must add
+			its source in Settings › Agent › Readable sources, and ask whether to go on without it. If they agree, leave
 			that picture out entirely, along with what only exists to show it (like its card): no placeholder, no "image
 			unavailable" text and no note about it in the story. Never swap pictures for drawings without asking.
 		</>

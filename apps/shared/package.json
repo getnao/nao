@@ -39,6 +39,7 @@
 		"./table-display": "./src/table-display.tsx",
 		"./story-tabs": "./src/story-tabs.ts",
 		"./story-parts": "./src/story-parts.ts",
+		"./readable-source": "./src/readable-source.ts",
 		"./story-app": "./src/story-app.ts",
 		"./story-brand-mark": "./src/story-brand-mark.tsx",
 		"./story-document": "./src/story-document.ts",

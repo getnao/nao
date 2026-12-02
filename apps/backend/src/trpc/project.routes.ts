@@ -1,16 +1,16 @@
 import { BACKGROUND_MODEL_CATEGORIES, type CustomBoundarySet } from '@nao/shared';
 import { DATE_FORMAT_PRESETS } from '@nao/shared/date';
 import {
+	MAX_READABLE_SOURCES,
+	MAX_SOURCE_LENGTH,
+	normalizeReadableSource,
+	READABLE_SOURCE_FORMAT_MESSAGE,
+} from '@nao/shared/readable-source';
+import {
 	SQL_QUERY_TAG_POSITIONS,
 	SQL_QUERY_TAG_TEMPLATE_MAX_LENGTH,
 	type SqlQueryTagVariables,
 } from '@nao/shared/sql-query-tag';
-import {
-	MAX_STORY_IMAGE_ALLOWED_SOURCES,
-	MAX_STORY_IMAGE_SOURCE_LENGTH,
-	normalizeStoryImageAllowedSource,
-	STORY_IMAGE_SOURCE_FORMAT_MESSAGE,
-} from '@nao/shared/story-image';
 import {
 	LLM_ACCESS_MODES,
 	type LlmProvider,
@@ -64,8 +64,8 @@ import { getMissingProjectEnvVars, reconcileProjectReadiness, updateProjectEnvVa
 import { isProjectSetupComplete } from '../services/project-readiness.service';
 import { listShareableMembers } from '../services/project-sharing.service';
 import { slackService } from '../services/slack';
+import { isSourceAllowedByOperator, readableSourcesFromSettings } from '../services/source-reader';
 import { resolveDefaultDatabaseId } from '../services/sql-query-tag.service';
-import { allowedStoryImageSources, isStoryImageSourceAllowedByOperator } from '../services/story-image';
 import { listAvailableTranscribeModels as getAvailableTranscribeModels } from '../services/transcribe.service';
 import { resolveAvailableUserGroupAccess } from '../services/user-group-availability.service';
 import {
@@ -134,9 +134,9 @@ const isoDateString = z.string().refine(isValidIsoDateString, {
 	message: 'Must be a valid YYYY-MM-DD date',
 });
 
-const storyImageAllowedSourcesSchema = z
-	.array(z.string().max(MAX_STORY_IMAGE_SOURCE_LENGTH).transform(normalizeStoryImageAllowedSourceInput))
-	.max(MAX_STORY_IMAGE_ALLOWED_SOURCES)
+const readableSourcesSchema = z
+	.array(z.string().max(MAX_SOURCE_LENGTH).transform(normalizeReadableSourceInput))
+	.max(MAX_READABLE_SOURCES)
 	.transform((sources) => [...new Set(sources)]);
 
 const backgroundModelSelectionSchema = z.object({
@@ -314,16 +314,16 @@ async function storeBoundarySource(
 	return { url, featureCount: await validateBoundarySource(url) };
 }
 
-function normalizeStoryImageAllowedSourceInput(source: string, ctx: z.RefinementCtx): string {
-	const normalized = normalizeStoryImageAllowedSource(source);
+function normalizeReadableSourceInput(source: string, ctx: z.RefinementCtx): string {
+	const normalized = normalizeReadableSource(source);
 	if (!normalized) {
-		ctx.addIssue({ code: 'custom', message: STORY_IMAGE_SOURCE_FORMAT_MESSAGE });
+		ctx.addIssue({ code: 'custom', message: READABLE_SOURCE_FORMAT_MESSAGE });
 		return z.NEVER;
 	}
-	if (!isStoryImageSourceAllowedByOperator(normalized)) {
+	if (!isSourceAllowedByOperator(normalized)) {
 		ctx.addIssue({
 			code: 'custom',
-			message: `${normalized} is outside the buckets this nao instance may read (NAO_STORY_IMAGE_BUCKETS).`,
+			message: `${normalized} is outside the buckets this nao instance may read (NAO_READABLE_BUCKETS).`,
 		});
 		return z.NEVER;
 	}
@@ -1390,7 +1390,7 @@ export const projectRoutes = {
 
 		return {
 			...settings,
-			storyImages: settings?.storyImages && { allowedSources: allowedStoryImageSources(settings) },
+			readableSources: settings?.readableSources && readableSourcesFromSettings(settings),
 			capabilities: {
 				sandbox: isSandboxAvailable,
 				semanticLayer: ctx.project.path ? extractConfiguredSemanticLayer(ctx.project.path) !== null : false,
@@ -1429,7 +1429,7 @@ export const projectRoutes = {
 				mapEnabled: z.boolean().optional(),
 				dbtChartsEnabled: z.boolean().optional(),
 				requireConversationFeedback: z.boolean().optional(),
-				storyImages: z.object({ allowedSources: storyImageAllowedSourcesSchema.optional() }).optional(),
+				readableSources: readableSourcesSchema.optional(),
 				transcribe: z
 					.object({
 						enabled: z.boolean().optional(),
@@ -1479,7 +1479,7 @@ export const projectRoutes = {
 				mapEnabled: input.mapEnabled ?? existing.mapEnabled,
 				dbtChartsEnabled: input.dbtChartsEnabled ?? existing.dbtChartsEnabled,
 				requireConversationFeedback: input.requireConversationFeedback ?? existing.requireConversationFeedback,
-				storyImages: { ...existing.storyImages, ...input.storyImages },
+				readableSources: input.readableSources ?? existing.readableSources,
 				experimental: { ...existing.experimental, ...input.experimental },
 				transcribe: { ...existing.transcribe, ...input.transcribe },
 				sql: { ...existing.sql, ...input.sql },

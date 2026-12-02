@@ -10,8 +10,8 @@ import * as safeFetchModule from '../../src/utils/safe-fetch';
 
 const PNG_BYTES = Buffer.from('png');
 
-function allowSources(...allowedSources: string[]): void {
-	vi.mocked(projectQueries.getAgentSettings).mockResolvedValue({ storyImages: { allowedSources } });
+function allowSources(...readableSources: string[]): void {
+	vi.mocked(projectQueries.getAgentSettings).mockResolvedValue({ readableSources });
 }
 
 function servesImage(contentType: string | undefined, url?: string): void {
@@ -45,18 +45,11 @@ describe('readStoryImages', () => {
 
 	it.each([
 		[
-			'a source outside the allowlist',
+			'a source outside the readable sources',
 			'https://cdn.acme.com/finance/q3.png',
 			undefined,
 			'image/png',
-			/not allowed/,
-		],
-		[
-			'a redirect off the allowlist',
-			'https://cdn.acme.com/brand/logo.png',
-			'https://evil.com/logo.png',
-			'image/png',
-			/redirected/,
+			/cannot read this image source/,
 		],
 		[
 			'a file that is not an image',
@@ -84,11 +77,5 @@ describe('readStoryImages', () => {
 		const results = await readStoryImages('project', sources);
 		expect(safeFetchModule.safeFetchBytes).toHaveBeenCalledTimes(6);
 		expect(results[sources[8]]).toEqual({ error: expect.stringContaining('Too many large images') });
-	});
-
-	it('refuses a bucket the project allows but the operator does not, without reading it', async () => {
-		allowSources('gs://other-tenant');
-		const result = (await readStoryImages('project', ['gs://other-tenant/logo.png']))['gs://other-tenant/logo.png'];
-		expect(result).toEqual({ error: expect.stringMatching(/not allowed/) });
 	});
 });

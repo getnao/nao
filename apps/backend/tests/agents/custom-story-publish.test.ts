@@ -39,7 +39,7 @@ describe('publishing a custom story', () => {
 			name: 'Project',
 			type: 'local',
 			path: '/tmp/project',
-			agentSettings: { storyImages: { allowedSources: ['https://cdn.acme.com/brand'] } },
+			agentSettings: { readableSources: ['https://cdn.acme.com/brand'] },
 		});
 		await db.insert(s.chat).values({ id: 'chat-1', projectId: 'project-1', userId: 'user-1', title: 'Chat' });
 		await db

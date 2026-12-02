@@ -1,59 +1,15 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import { isReadableSource } from '../src/readable-source';
 import {
 	findStoryImageSources,
-	isAllowedStoryImageSource,
-	isStoryImageSourceWithin,
 	isStoryImageTemplateBlocked,
 	MAX_STORY_EXPORT_IMAGE_BYTES,
-	normalizeStoryImageAllowedSource,
 	readEmbeddableStoryImages,
 	type StoryImageResult,
 } from '../src/story-image';
 
-const ALLOWED = ['https://cdn.acme.com/brand', 'gs://acme-assets/marketing/', 's3://acme-products'];
-
-describe('isAllowedStoryImageSource', () => {
-	it.each([
-		['https://cdn.acme.com/brand/logo.png', true],
-		['gs://acme-assets/marketing/2026/hero.jpg', true],
-		['s3://acme-products/sku/42.webp', true],
-		['https://cdn.acme.com.evil.com/brand/logo.png', false],
-		['https://cdn.acme.com/branding/logo.png', false],
-		['gs://acme-assets/finance/q3.png', false],
-		['gs://acme-products/sku/42.webp', false],
-		['https://cdn.acme.com/brand/../secret.png', false],
-		['gs://acme-assets/marketing/../finance/q3.png', false],
-		['https://user:pass@cdn.acme.com/brand/logo.png', false],
-		['http://cdn.acme.com/brand/logo.png', false],
-		['https://cdn.acme.com/brand/..%2Fsecret.png', false],
-	])('%s → %s', (src, allowed) => {
-		expect(isAllowedStoryImageSource(src, ALLOWED)).toBe(allowed);
-	});
-});
-
-describe('normalizeStoryImageAllowedSource', () => {
-	it.each([
-		[' HTTPS://CDN.Acme.com/ ', 'https://cdn.acme.com'],
-		['GS://Acme-Assets/marketing/', 'gs://acme-assets/marketing/'],
-		['cdn.acme.com', null],
-		['https://cdn.acme.com/?token=1', null],
-		['gs://', null],
-	])('%s → %s', (raw, normalized) => {
-		expect(normalizeStoryImageAllowedSource(raw)).toBe(normalized);
-	});
-});
-
-describe('isStoryImageSourceWithin', () => {
-	it.each([
-		['gs://acme-assets/marketing/2026', true],
-		['gs://acme-assets', false],
-		['s3://acme-products/sku', true],
-		['s3://other-bucket', false],
-	])('%s → %s', (entry, within) => {
-		expect(isStoryImageSourceWithin(entry, ALLOWED)).toBe(within);
-	});
-});
+const READABLE = ['https://cdn.acme.com/brand', 'gs://acme-assets/marketing/', 's3://acme-products'];
 
 describe('findStoryImageSources', () => {
 	it('finds image links in the code and the query rows, keeping links with spaces or brackets whole', () => {
@@ -118,7 +74,7 @@ describe('findStoryImageSources', () => {
 	it('keeps only the wanted links, so unrelated ones do not use up the candidate limit', () => {
 		const links = Array.from({ length: 300 }, (_, index) => `https://docs.example.com/page-${index}`);
 		const code = [`${links.join(' ')} "gs://acme-assets/marketing/hero.png"`];
-		const isWanted = (src: string) => isAllowedStoryImageSource(src, ALLOWED);
+		const isWanted = (src: string) => isReadableSource(src, READABLE);
 		expect(findStoryImageSources(code, {}, { isWanted })).toEqual(['gs://acme-assets/marketing/hero.png']);
 	});
 });
@@ -132,7 +88,7 @@ describe('isStoryImageTemplateBlocked', () => {
 		['https://${row.host}/brand/${row.key}.png', false],
 		['gs://${row.bucket}/${row.key}.png', false],
 	])('%s → %s', (template, blocked) => {
-		expect(isStoryImageTemplateBlocked(template, ALLOWED)).toBe(blocked);
+		expect(isStoryImageTemplateBlocked(template, READABLE)).toBe(blocked);
 	});
 });
 

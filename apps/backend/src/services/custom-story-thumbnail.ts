@@ -29,7 +29,7 @@ import {
 	type ViewerStoryRequest,
 	type ViewerStorySnapshot,
 } from './live-story';
-import { getAllowedStoryImageSources } from './story-image';
+import { getReadableSources } from './source-reader';
 import { hasEffectiveWarehouseRestrictions } from './user-group-context-access.service';
 
 const THUMBNAIL_VIEWPORT = { width: 1280, height: 980 };
@@ -363,18 +363,18 @@ async function saveThumbnails(versionId: string, images: ModeThumbnails, renderK
 	return storyFileQueries.setVersionThumbnail(versionId, JSON.stringify(images), renderKey);
 }
 
-/** Live data, shared state, project chart plugins, boundary sets and image sources change in place, without a new version, so they are part of the key. */
+/** Live data, shared state, project chart plugins, boundary sets and readable sources change in place, without a new version, so they are part of the key. */
 async function thumbnailRenderKey(
 	story: Pick<DBStory, 'id' | 'isLive'>,
 	theme: StoryThemePair | null,
 ): Promise<string> {
 	const projectId = await storyQueries.getStoryProjectId(story.id);
-	const [dataCachedAt, sharedState, chartPlugins, mapBoundaries, allowedImageSources] = await Promise.all([
+	const [dataCachedAt, sharedState, chartPlugins, mapBoundaries, readableSources] = await Promise.all([
 		story.isLive ? storyQueries.getStoryDataCachedAt(story.id) : null,
 		storyAppStateQueries.listProjectStoryAppState(story.id),
 		cachedChartPluginsFingerprint(story.id),
 		projectId ? mapBoundariesFingerprint(projectId) : undefined,
-		projectId ? allowedImageSourcesFingerprint(projectId) : undefined,
+		projectId ? readableSourcesFingerprint(projectId) : undefined,
 	]);
 	return [
 		`${THUMBNAIL_VIEWPORT.width}x${THUMBNAIL_VIEWPORT.height}`,
@@ -383,7 +383,7 @@ async function thumbnailRenderKey(
 		sharedState.length > 0 ? sharedStateFingerprint(sharedState) : undefined,
 		chartPlugins,
 		mapBoundaries,
-		allowedImageSources,
+		readableSources,
 	]
 		.filter((part) => part !== undefined)
 		.join('.');
@@ -422,8 +422,8 @@ async function mapBoundariesFingerprint(projectId: string): Promise<string | und
 	return createHash('sha256').update(sources.join('\n')).digest('hex').slice(0, 12);
 }
 
-async function allowedImageSourcesFingerprint(projectId: string): Promise<string | undefined> {
-	const sources = await getAllowedStoryImageSources(projectId);
+async function readableSourcesFingerprint(projectId: string): Promise<string | undefined> {
+	const sources = await getReadableSources(projectId);
 	if (sources.length === 0) {
 		return undefined;
 	}

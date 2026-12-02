@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, X } from 'lucide-react';
-import { normalizeStoryImageAllowedSource, STORY_IMAGE_SOURCE_FORMAT_MESSAGE } from '@nao/shared/story-image';
+import { normalizeReadableSource, READABLE_SOURCE_FORMAT_MESSAGE } from '@nao/shared/readable-source';
 
 import { Button } from '@/components/ui/button';
 import { Empty } from '@/components/ui/empty';
@@ -10,11 +10,11 @@ import { SettingsCard } from '@/components/ui/settings-card';
 import { cn } from '@/lib/utils';
 import { trpc } from '@/main';
 
-interface SettingsStoryImagesProps {
+interface SettingsReadableSourcesProps {
 	isAdmin: boolean;
 }
 
-export function SettingsStoryImages({ isAdmin }: SettingsStoryImagesProps) {
+export function SettingsReadableSources({ isAdmin }: SettingsReadableSourcesProps) {
 	const queryClient = useQueryClient();
 	const agentSettings = useQuery(trpc.project.getAgentSettings.queryOptions());
 	const updateAgentSettings = useMutation(
@@ -28,11 +28,11 @@ export function SettingsStoryImages({ isAdmin }: SettingsStoryImagesProps) {
 	const [draft, setDraft] = useState('');
 	const [draftError, setDraftError] = useState<string | null>(null);
 
-	const sources = agentSettings.data?.storyImages?.allowedSources ?? [];
+	const sources = agentSettings.data?.readableSources ?? [];
 	const error = draftError ?? updateAgentSettings.error?.message;
 
-	const save = (allowedSources: string[]) => {
-		updateAgentSettings.mutate({ storyImages: { allowedSources } });
+	const save = (readableSources: string[]) => {
+		updateAgentSettings.mutate({ readableSources });
 	};
 
 	const closeDraft = () => {
@@ -42,9 +42,9 @@ export function SettingsStoryImages({ isAdmin }: SettingsStoryImagesProps) {
 	};
 
 	const addDraft = () => {
-		const source = normalizeStoryImageAllowedSource(draft);
+		const source = normalizeReadableSource(draft);
 		if (!source) {
-			setDraftError(STORY_IMAGE_SOURCE_FORMAT_MESSAGE);
+			setDraftError(READABLE_SOURCE_FORMAT_MESSAGE);
 			return;
 		}
 		closeDraft();
@@ -55,8 +55,8 @@ export function SettingsStoryImages({ isAdmin }: SettingsStoryImagesProps) {
 
 	return (
 		<SettingsCard
-			title='Story images'
-			description='Sources custom stories may show images from. nao reads gs:// and s3:// links with its own cloud credentials and fetches https:// images itself, so viewers never need access to the bucket. Anyone who can open a story, including through a share link, can see any image under these sources.'
+			title='Readable sources'
+			description='Sources nao can read, used for now to show images in custom stories. nao reads gs:// and s3:// links with its own cloud credentials and fetches https:// files itself, so viewers never need access to the bucket. Anyone who can open a story, including through a share link, can see any image under these sources.'
 			action={
 				isAdmin && (
 					<Button variant='secondary' size='sm' onClick={() => setIsAdding(true)} disabled={isAdding}>
@@ -109,8 +109,8 @@ export function SettingsStoryImages({ isAdmin }: SettingsStoryImagesProps) {
 					{sources.length === 0 && !isAdding && (
 						<Empty className='w-full'>
 							{isAdmin
-								? 'No image sources yet: stories cannot show any image.'
-								: 'No image sources yet. Contact your admin to allow some.'}
+								? 'No readable sources yet: stories cannot show any image.'
+								: 'No readable sources yet. Contact your admin to add some.'}
 						</Empty>
 					)}
 					{sources.map((source) => (

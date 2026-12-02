@@ -16,12 +16,12 @@ import { SavedPrompts } from '@/components/settings/saved-prompts';
 import { SettingsSandboxSecrets } from '@/components/settings/sandbox-secrets';
 import { SettingsDisplayMap } from '@/components/settings/display-map';
 import { SettingsProjectMemory } from '@/components/settings/project-memory';
+import { SettingsReadableSources } from '@/components/settings/readable-sources';
 import { SettingsRequiredConversationFeedback } from '@/components/settings/required-conversation-feedback';
 import { SettingsSemanticLayer } from '@/components/settings/semantic-layer';
 import { SettingsSqlQueryTag } from '@/components/settings/sql-query-tag';
 import { SettingsSqlWritePermissions } from '@/components/settings/sql-write-permissions';
 import { SettingsTranscribe } from '@/components/settings/settings-transcribe';
-import { SettingsStoryImages } from '@/components/settings/story-images';
 import { SubagentModelSection } from '@/components/settings/subagent-model-section';
 import { SettingsWebSearch } from '@/components/settings/web-search';
 import { SettingsCard } from '@/components/ui/settings-card';
@@ -137,7 +137,7 @@ function ToolsSettings({ isAdmin }: { isAdmin: boolean }) {
 			<SavedPrompts isAdmin={isAdmin} />
 			{isAdmin && <SettingsProjectMemory />}
 			<SettingsDisplayMap isAdmin={isAdmin} />
-			{customStoriesEnabled && <SettingsStoryImages isAdmin={isAdmin} />}
+			{customStoriesEnabled && <SettingsReadableSources isAdmin={isAdmin} />}
 			<SettingsDbtCharts isAdmin={isAdmin} />
 			<SettingsExperimental isAdmin={isAdmin} />
 			<SettingsSandboxSecrets />
