@@ -36,6 +36,31 @@ describe('describeRunListItem', () => {
 		expect(view.statusTooltip.startedBy).toMatch(/^Scheduled · /);
 	});
 
+	it.each([
+		{ status: 'running' as const, queuePosition: null, result: { label: '25%' }, activeStarter: 'Marie' },
+		{ status: 'queued' as const, queuePosition: 2, result: { label: 'queued #2' }, activeStarter: 'Marie' },
+		{ status: 'completed' as const, queuePosition: null, result: { label: '0/3' }, activeStarter: null },
+	])('names who started a $status run while it is active, and where it waits', (expected) => {
+		const view = describeRunListItem(
+			{
+				...run({
+					status: expected.status,
+					completedAttempts: 1,
+					totalAttempts: 4,
+					production: totals({ testCount: 3, passedTests: 0 }),
+				}),
+				triggeredByName: 'Marie',
+			},
+			{ ...CONTEXT, queuedRunIds: ['run-0', 'run-1'] },
+		);
+
+		expect(view).toMatchObject({
+			queuePosition: expected.queuePosition,
+			result: expected.result,
+			activeStarter: expected.activeStarter,
+		});
+	});
+
 	it('names a single test and leaves its result to the icon', () => {
 		const view = describeRunListItem(
 			run({ selection: ['revenue.yml'], production: totals({ testCount: 1, passedTests: 1 }) }),

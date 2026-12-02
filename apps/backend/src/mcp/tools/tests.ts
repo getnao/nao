@@ -7,7 +7,7 @@ import * as testRunQueries from '../../queries/test-run.queries';
 import * as userQueries from '../../queries/user.queries';
 import { getLatestOutcomesByTest, listRunsWithTestTotals } from '../../services/test-history.service';
 import { startRunInMode, type TestRunMode } from '../../services/test-run-start.service';
-import { cancelTestRun, failStaleTestRuns } from '../../services/test-runner.service';
+import { cancelTestRun } from '../../services/test-runner.service';
 import { discoverTests } from '../../services/test-suite.service';
 import { MAX_TEST_RUN_ATTEMPTS, TEST_RUN_STATUSES, TEST_RUN_TRIGGERS } from '../../types/test-run';
 import { compareContextVariants, listOneSidedTests } from '../../utils/test-comparison';
@@ -29,7 +29,8 @@ const RUN_TESTS_DESCRIPTION =
 	'the changes side by side, `changes` with the changes only. The changes are those of `upstream`, a branch of a ' +
 	'repository synced into the context, or else your File Explorer changes in nao. Tests the changes add only run ' +
 	'with the changes.\n' +
-	'The run goes on in the background, one at a time per project: poll `get_test_run` with the returned `runId`.';
+	'The run waits in the project queue while other runs use the threads `test.max_concurrent_threads` allows, then ' +
+	'goes on in the background: poll `get_test_run` with the returned `runId`.';
 
 const LIST_TEST_RUNS_DESCRIPTION =
 	'List the latest test runs of this nao project, newest first, with how many tests passed on each side ' +
@@ -189,7 +190,6 @@ function registerListTestRuns(server: McpServer, ctx: McpContext): void {
 		},
 		errorMessage: errorMessageOf('list_test_runs'),
 		handler: async () => {
-			await failStaleTestRuns(ctx.projectId);
 			const runs = await listRunsWithTestTotals(ctx.projectId);
 			return jsonToolResult({
 				runs: runs.map((run) => ({
@@ -239,7 +239,6 @@ function registerGetTestRun(server: McpServer, ctx: McpContext): void {
 		},
 		errorMessage: errorMessageOf('get_test_run'),
 		handler: async ({ run_id }) => {
-			await failStaleTestRuns(ctx.projectId);
 			const run = await requireRun(ctx, run_id);
 			const results = await testRunQueries.listResultOutcomes(run.id);
 			return jsonToolResult({
