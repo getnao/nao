@@ -56,6 +56,8 @@ import {
 	applyProjectGroupsFile,
 	createProjectWithGroupsConfig,
 	reconcileGroupsMembershipsForUser,
+	tryApplyProjectGroupsFile,
+	validateNewProjectGroupsFile,
 	validateProjectGroupsFile,
 } from '../../src/services/groups-config-apply.service';
 import { exportGroupsConfig } from '../../src/services/groups-config-export.service';
@@ -213,6 +215,31 @@ groups:
 
 		await expect(applyAllProjectGroupsFiles()).resolves.toBeUndefined();
 		expect((await listUserGroups(PROJECT_ID)).map((group) => group.configId)).toContain('finance');
+	});
+
+	it('skips a managed project whose folder is gone at startup', async () => {
+		await db.update(project).set({ userGroupsConfigAppliedAt: new Date() }).where(eq(project.id, PROJECT_ID));
+		fs.rmSync(projectPath, { recursive: true, force: true });
+
+		await expect(applyAllProjectGroupsFiles()).resolves.toBeUndefined();
+	});
+
+	it('records an invalid file without failing callers that only try to apply it', async () => {
+		writeGroups('groups: []\n');
+
+		await expect(tryApplyProjectGroupsFile(PROJECT_ID, projectPath, USER_ID)).resolves.toBeUndefined();
+		const [failure] = await db.select().from(activity).where(eq(activity.type, 'user_group.config_failed'));
+		expect(failure.errorMessage).toContain('The "all_users" group is required.');
+	});
+
+	it('rejects a new project with SSO env mappings like an existing one', async () => {
+		process.env.OIDC_GROUP_NAO_GROUP_MAPPING = 'finance:*:Finance';
+		__reloadEnvForTesting();
+		writeGroups('groups:\n    - id: all_users\n');
+
+		await expect(validateNewProjectGroupsFile('groups-config-org', projectPath)).rejects.toThrow(
+			'Remove OIDC_GROUP_NAO_GROUP_MAPPING',
+		);
 	});
 
 	it('archives unlisted groups and reactivates the same row when its id returns', async () => {

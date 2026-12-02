@@ -8,7 +8,7 @@ const mocks = vi.hoisted(() => ({
 	isMicrosoft: vi.fn(),
 	isOidc: vi.fn(),
 	registerEnvLlmConfigs: vi.fn(),
-	applyProjectGroupsFile: vi.fn(),
+	tryApplyProjectGroupsFile: vi.fn(),
 }));
 
 vi.mock('../../src/queries/organization.queries', () => ({
@@ -17,7 +17,7 @@ vi.mock('../../src/queries/organization.queries', () => ({
 	initializeDefaultOrganizationForFirstUser: mocks.initializeDefaultOrganization,
 }));
 vi.mock('../../src/services/groups-config-apply.service', () => ({
-	applyProjectGroupsFile: mocks.applyProjectGroupsFile,
+	tryApplyProjectGroupsFile: mocks.tryApplyProjectGroupsFile,
 }));
 vi.mock('../../src/services/microsoft-auth.service', () => ({
 	isSocialProviderMicrosoft: mocks.isMicrosoft,
@@ -42,7 +42,7 @@ beforeEach(() => {
 	mocks.isOidc.mockReset().mockReturnValue(false);
 	mocks.getDefaultProject.mockReset().mockResolvedValue(null);
 	mocks.registerEnvLlmConfigs.mockReset().mockResolvedValue(0);
-	mocks.applyProjectGroupsFile.mockReset().mockResolvedValue(undefined);
+	mocks.tryApplyProjectGroupsFile.mockReset().mockResolvedValue(undefined);
 });
 
 describe('initializeSelfHostedUserAfterCreation', () => {
@@ -80,7 +80,7 @@ describe('initializeSelfHostedUserAfterCreation', () => {
 		expect(mocks.addDefaultOrganization).not.toHaveBeenCalled();
 		expect(mocks.addDefaultProject).not.toHaveBeenCalled();
 		expect(mocks.registerEnvLlmConfigs).not.toHaveBeenCalled();
-		expect(mocks.applyProjectGroupsFile).not.toHaveBeenCalled();
+		expect(mocks.tryApplyProjectGroupsFile).not.toHaveBeenCalled();
 	});
 
 	it('initializes env credentials and groups config when a default project exists', async () => {
@@ -89,6 +89,6 @@ describe('initializeSelfHostedUserAfterCreation', () => {
 		await initializeSelfHostedUserAfterCreation('user-1', undefined, true);
 
 		expect(mocks.registerEnvLlmConfigs).toHaveBeenCalledWith('project-1');
-		expect(mocks.applyProjectGroupsFile).toHaveBeenCalledWith('project-1', '/project', 'user-1');
+		expect(mocks.tryApplyProjectGroupsFile).toHaveBeenCalledWith('project-1', '/project', 'user-1');
 	});
 });

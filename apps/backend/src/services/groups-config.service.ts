@@ -160,7 +160,7 @@ const accessSchema = z
 			z
 				.object({
 					mode: z.literal('restricted'),
-					strict: z.boolean().default(false),
+					strict: z.boolean().default(true),
 					grants: z
 						.array(
 							z.discriminatedUnion('kind', [
@@ -296,7 +296,13 @@ const fileSchema = z
 				'Protected tables are not managed by groups.yaml. Configure them in the security settings.',
 			)
 			.optional(),
-		budget: z.record(z.string(), z.unknown()).nullable().optional(),
+		budget: z
+			.unknown()
+			.refine(
+				(value) => value === null || value === undefined,
+				'Budgets are not managed by groups.yaml yet. Configure them in the group settings.',
+			)
+			.optional(),
 	})
 	.strict();
 
@@ -320,7 +326,7 @@ export const HIDDEN_DEFAULTS: ResolvedSettings = {
 		skills: { mode: 'restricted', allowed: [], preloaded: [] },
 	},
 	access: {
-		databases: { mode: 'restricted', strict: false, grants: [], patterns: [] },
+		databases: { mode: 'restricted', strict: true, grants: [], patterns: [] },
 		files: { mode: 'restricted', grants: [] },
 	},
 	policies: { rows: [], columns: [] },

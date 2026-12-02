@@ -5,7 +5,7 @@ import { createTestCaller } from '../helpers/trpc-caller';
 
 const mocks = vi.hoisted(() => ({
 	ContextProjectResolutionError: class ContextProjectResolutionError extends Error {},
-	applyProjectGroupsFile: vi.fn(),
+	tryApplyProjectGroupsFile: vi.fn(),
 	assertRepositoryEditable: vi.fn(),
 	completeActivity: vi.fn(),
 	connectContextRepository: vi.fn(),
@@ -84,7 +84,7 @@ vi.mock('../../src/services/cloud-billing-access.service', () => ({
 }));
 
 vi.mock('../../src/services/groups-config-apply.service', () => ({
-	applyProjectGroupsFile: mocks.applyProjectGroupsFile,
+	tryApplyProjectGroupsFile: mocks.tryApplyProjectGroupsFile,
 }));
 
 vi.mock('../../src/services/sso-group-mapping.service', () => ({

@@ -11,7 +11,7 @@ Use this skill when an administrator wants to move user-group settings from the 
 
 1. Ask the administrator to open User group settings and use **Download YAML**. Every project starts with UI-managed groups; the downloaded file preserves their stable identities, memberships and settings.
 2. Put the downloaded file at the project root, next to `nao_config.yaml`.
-3. Edit only the keys described by the file and the project's `GROUPS_AS_CODE.md` documentation.
+3. Edit only the keys already present in the downloaded file. `nao group lint` rejects unknown keys and names the group and path of each error.
 4. Run `nao group format`, then `nao group lint`.
 5. Review the changes with Git.
 6. Commit the file and run `nao deploy`. The first valid apply switches the project permanently to code management.

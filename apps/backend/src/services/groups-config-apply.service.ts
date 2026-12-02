@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+
 import {
 	columnSecurityTableKey,
 	compileRowSecurityConditions,
@@ -64,6 +66,7 @@ export async function validateNewProjectGroupsFile(
 		return null;
 	}
 	lintGroupsConfig(projectPath, config);
+	assertNoSsoEnvMappings();
 	if (!(await hasFeature(LICENSE_FEATURES.userGroups, { orgId }))) {
 		throw new GroupsConfigError('Code-managed user groups require a user groups license.');
 	}
@@ -119,6 +122,19 @@ export async function applyProjectGroupsFile(
 	}
 }
 
+/** For callers whose own work must not fail on groups.yaml; the failure stays visible as a config_failed activity. */
+export async function tryApplyProjectGroupsFile(
+	projectId: string,
+	projectPath: string,
+	actorUserId: string | null,
+): Promise<void> {
+	await logGroupsConfigFailure(() => applyProjectGroupsFile(projectId, projectPath, actorUserId), { projectId });
+}
+
+export async function tryReconcileGroupsMembershipsForUser(userId: string): Promise<void> {
+	await logGroupsConfigFailure(() => reconcileGroupsMembershipsForUser(userId), { userId });
+}
+
 export async function createProjectWithGroupsConfig(
 	project: NewProject,
 	config: NormalizedUserGroupsConfig,
@@ -136,6 +152,9 @@ export async function createProjectWithGroupsConfig(
 export async function applyAllProjectGroupsFiles(): Promise<void> {
 	const failures: string[] = [];
 	for (const project of await projectQueries.listProjectFolders({ servedOnly: true })) {
+		if (!fs.existsSync(project.path)) {
+			continue;
+		}
 		try {
 			await applyProjectGroupsFile(project.id, project.path, null);
 		} catch (error) {
@@ -216,11 +235,7 @@ export function withGroupsConfigLock<T>(projectId: string, task: () => Promise<T
 }
 
 async function validateGroupsConfig(projectId: string, config: NormalizedUserGroupsConfig): Promise<void> {
-	if (env.OIDC_GROUP_NAO_GROUP_MAPPING?.trim() || env.AZURE_AD_GROUP_NAO_GROUP_MAPPING?.trim()) {
-		throw new GroupsConfigError(
-			'Remove OIDC_GROUP_NAO_GROUP_MAPPING and AZURE_AD_GROUP_NAO_GROUP_MAPPING and declare sso_groups in groups.yaml instead.',
-		);
-	}
+	assertNoSsoEnvMappings();
 	if (!(await hasFeature(LICENSE_FEATURES.userGroups, { projectId }))) {
 		throw new GroupsConfigError('Code-managed user groups require a user groups license.');
 	}
@@ -233,6 +248,25 @@ async function validateGroupsConfig(projectId: string, config: NormalizedUserGro
 		throw new GroupsConfigError('SSO group mappings require an Enterprise license.');
 	}
 	await Promise.all([assertRowPolicies(projectId, config), assertColumnPolicies(projectId, config)]);
+}
+
+function assertNoSsoEnvMappings(): void {
+	if (env.OIDC_GROUP_NAO_GROUP_MAPPING?.trim() || env.AZURE_AD_GROUP_NAO_GROUP_MAPPING?.trim()) {
+		throw new GroupsConfigError(
+			'Remove OIDC_GROUP_NAO_GROUP_MAPPING and AZURE_AD_GROUP_NAO_GROUP_MAPPING and declare sso_groups in groups.yaml instead.',
+		);
+	}
+}
+
+async function logGroupsConfigFailure(task: () => Promise<unknown>, context: Record<string, string>): Promise<void> {
+	try {
+		await task();
+	} catch (error) {
+		logger.error(`groups.yaml could not be applied: ${error instanceof Error ? error.message : String(error)}`, {
+			source: 'system',
+			context: { ...context, ...serializeError(error) },
+		});
+	}
 }
 
 function requiresRowSecurityLicense(config: NormalizedUserGroupsConfig): boolean {

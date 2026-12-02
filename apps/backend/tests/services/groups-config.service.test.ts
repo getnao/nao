@@ -43,6 +43,11 @@ describe('groups config', () => {
 			'Protected tables are not managed by groups.yaml',
 		],
 		[
+			'rejects budget until groups.yaml manages it',
+			'groups:\n  - id: all_users\nbudget: { limit_usd: 10 }\n',
+			'Budgets are not managed by groups.yaml yet',
+		],
+		[
 			'rejects docs_grants outside docs',
 			'groups:\n  - id: all_users\n    access:\n      files:\n        mode: all\n        docs_grants: [{ kind: folder, path: semantics }]\n',
 			'docs_grants only accepts paths under docs/',
@@ -60,6 +65,19 @@ describe('groups config', () => {
 		],
 	])('%s', (_label, source, message) => {
 		expect(() => parseGroupsConfig(source)).toThrowError(new RegExp(message.replaceAll('.', '\\.')));
+	});
+
+	it('enforces restricted database grants on SQL unless strict is turned off', () => {
+		const config = parseGroupsConfig(`
+groups:
+    - id: all_users
+      access:
+          databases: { mode: restricted }
+    - id: finance
+`);
+
+		expect(config.allUsers.databaseAccess).toMatchObject({ mode: 'restricted', strict: true });
+		expect(config.groups[0].databaseAccess).toMatchObject({ mode: 'restricted', strict: true });
 	});
 
 	it('replaces inherited leaves instead of merging their lists', () => {

@@ -92,8 +92,8 @@ export const deployRoutes = async (app: App) => {
 				}
 				fs.mkdirSync(existing.path!, { recursive: true });
 				copyDirectoryContents(extractDir, existing.path!);
-				await applyProjectGroupsFile(projectId, existing.path!, apiKey.createdBy);
 				await recordProjectDeployment(projectId);
+				await applyProjectGroupsFile(projectId, existing.path!, apiKey.createdBy);
 			} else {
 				const groupsConfig = await validateNewProjectGroupsFile(org.id, extractDir);
 				const projectId_ = crypto.randomUUID();
