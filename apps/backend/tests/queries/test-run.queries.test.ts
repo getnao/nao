@@ -91,7 +91,7 @@ describe('test run queries', () => {
 	it('queues again the running runs whose process stopped refreshing their heartbeat, then fails them', async () => {
 		const longAgo = new Date(Date.now() - STALE_AFTER_MS - 60_000);
 		const live = await createRunningRun();
-		const queued = await createRun({ ...RUN_INPUT, plan: PLAN });
+		const queued = await createRun({ ...RUN_INPUT, plan: PLAN, createdAt: new Date(Date.now() + 60_000) });
 		const withoutPlan = await createRun(RUN_INPUT);
 		await db.update(s.testRun).set({ status: 'running' }).where(eq(s.testRun.id, withoutPlan.id)).execute();
 		await db.update(s.testRun).set({ heartbeatAt: longAgo }).execute();
