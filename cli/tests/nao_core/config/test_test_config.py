@@ -41,7 +41,7 @@ def test_test_block_is_optional():
 def test_defaults():
     test_config = TestConfig()
 
-    assert test_config.models == ["openai:gpt-4.1"]
+    assert test_config.models == []
     assert test_config.threads == 1
     assert test_config.k == 1
     assert test_config.comparison.rtol == 1e-5

@@ -42,10 +42,10 @@ class AbandonedTestRunsError(KeyboardInterrupt):
 
 @dataclass
 class ModelConfig:
-    """Model configuration for testing."""
+    """Model configuration for testing, the default chat model of the app when it names no provider."""
 
-    provider: str
-    model_id: str
+    provider: str = ""
+    model_id: str = ""
     llm_config_id: str | None = None
     reasoning_effort: str | None = None
 
@@ -58,6 +58,8 @@ class ModelConfig:
         return cls(provider=provider, model_id=model_id)
 
     def __str__(self) -> str:
+        if not self.provider:
+            return "default"
         name = f"{self.provider}:{self.model_id}"
         if self.llm_config_id:
             name = f"{name}@{self.llm_config_id}"
@@ -66,6 +68,8 @@ class ModelConfig:
 
 def resolve_model_configs(models: list[str | TestModelConfig], client: AgentClient) -> list[ModelConfig]:
     """Expand the configured models into one model per reasoning effort each runs at."""
+    if not models:
+        return [ModelConfig()]
     return [model for entry in models for model in expand_model_entry(entry, client)]
 
 
@@ -266,6 +270,9 @@ def run_test(
             reasoning_effort=model.reasoning_effort,
         )
 
+        if not model.provider and result.model:
+            UI.print(f"[dim]  Model: {result.model}[/dim]")
+
         if result.text:
             UI.print(f"[dim]  Response: {result.text[:200]}...[/dim]")
 
@@ -429,7 +436,7 @@ def server_verdict_result(
 
 def resolve_model_costs(config: NaoConfig, model: ModelConfig) -> ModelCosts | None:
     """Look up the configured price of the model under test."""
-    if not config.llm:
+    if not config.llm or not model.provider:
         return None
 
     return config.llm.costs(model.provider, model.model_id)
@@ -732,7 +739,10 @@ def test(
         list[str] | None,
         Parameter(
             name=["-m", "--model"],
-            help="Models to test (format: provider:model_id). Can be specified multiple times. Overrides test.models.",
+            help=(
+                "Models to test (format: provider:model_id). Can be specified multiple times. Overrides test.models, "
+                "the default chat model of the app runs without either."
+            ),
         ),
     ] = None,
     threads: Annotated[
