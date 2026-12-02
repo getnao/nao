@@ -66,10 +66,11 @@ describe('MCP story monitoring tools', () => {
 	});
 
 	it('lists the stories other members keep private, and only the ones a filter matches', async () => {
-		const everything = await admin.call('get_stories_monitoring', {});
-		const unread = await admin.call('get_stories_monitoring', { only: 'unread' });
+		const everything = await admin.call('get_stories_monitoring', { limit: 1 });
+		const unread = await admin.call('get_stories_monitoring', { only: 'unread', limit: 100 });
 
 		expect(everything.structuredContent).toMatchObject({ matchingStories: 2 });
+		expect(everything.structuredContent?.stories).toHaveLength(1);
 		expect(unread.structuredContent?.stories).toEqual([
 			expect.objectContaining({ id: 'private-live', owner: 'Owner', status: 'live', schedule: 'Every hour' }),
 		]);

@@ -33,7 +33,9 @@ const GET_STORIES_MONITORING_DESCRIPTION =
 const GET_STORY_MONITORING_DESCRIPTION =
 	'Fetch the monitoring of one story of the project (admins only): its refresh schedule, its latest failed ' +
 	'refreshes and deliveries with their error, and its cost and refreshes per day over the last 14 days.\n\n' +
-	'USE WHEN: a story from `get_stories_monitoring` fails or costs too much and you need to know why.';
+	'USE WHEN: a story from `get_stories_monitoring` fails or costs too much and you need to know why.\n' +
+	'`lastFailures` only covers the runs counted in `runs`: the refreshes since `refresh.runsSince` and the ' +
+	'latest sends, 12 at most. An older failure does not show.';
 
 const BULK_UPDATE_STORIES_DESCRIPTION =
 	'Apply one change to several stories of the project at once, whoever owns them (admins only): `archive` them, ' +
@@ -167,6 +169,7 @@ export function registerStoryMonitoringTools(server: McpServer, ctx: McpContext)
 					channels: delivery.channels,
 					lastAt: toIso(delivery.lastAt),
 					nextAt: toIso(delivery.nextAt),
+					runs: delivery.runs.length,
 					lastFailures: lastFailures(delivery.runs).map(toDeliveryFailure),
 				},
 				days: monitoring.days.map(({ day, costUsd, refreshes, failedRefreshes }) => ({
