@@ -30,7 +30,8 @@ const BLOCKED_PASSTHROUGH_RE = new RegExp(`(?<![\\w"])"?(${BLOCKED_PASSTHROUGH_F
 
 const QUOTES = new Set(["'", '"', '`']);
 const DOLLAR_QUOTE_RE = /\$(?:[A-Za-z_\P{ASCII}][\w\P{ASCII}]*)?\$/uy;
-const TRAILING_NAME_RE = /[\w$\P{ASCII}]*$/u;
+const NAME_START_RE = /[A-Za-z_\P{ASCII}]/u;
+const NAME_RUN_RE = /[\w$\P{ASCII}]*/uy;
 const LINE_END_RE = /[\r\n]/g;
 
 type SqlSegment = { kind: 'code' | 'comment' | 'string' | 'quoted-identifier'; text: string };
@@ -199,7 +200,7 @@ function scanSql(sql: string): SqlScan {
 	while (position < sql.length) {
 		const segment = readNonCodeSegment(sql, position);
 		if (!segment) {
-			position++;
+			position = endOfCodeToken(sql, position);
 			continue;
 		}
 		if ('ambiguity' in segment) {
@@ -224,23 +225,24 @@ function readNonCodeSegment(sql: string, start: number): SqlSegment | { ambiguit
 	if (QUOTES.has(sql[start])) {
 		return readQuoted(sql, start);
 	}
-	if (sql[start] === '$' && isDollarQuoteOpener(sql, start)) {
+	DOLLAR_QUOTE_RE.lastIndex = start;
+	if (sql[start] === '$' && DOLLAR_QUOTE_RE.test(sql)) {
 		return { ambiguity: 'Dollar-quoted strings ($$...$$) are not supported. Use single-quoted strings.' };
 	}
 	return null;
 }
 
 /**
- * PostgreSQL lets names contain `$` (`amount$usd$`), where it opens no dollar quote. A run of name characters
- * that starts with a digit may be a number instead, which a dollar quote can follow.
+ * PostgreSQL lets names contain `$` (`amount$usd$`), where it opens no dollar quote, so a whole name is skipped
+ * at once. A digit is not a name start, so a dollar quote right after a number (`1$$...$$`) is still read.
  */
-function isDollarQuoteOpener(sql: string, start: number): boolean {
-	const precedingName = TRAILING_NAME_RE.exec(sql.slice(0, start))?.[0] ?? '';
-	if (precedingName && !/^\d/.test(precedingName)) {
-		return false;
+function endOfCodeToken(sql: string, start: number): number {
+	if (!NAME_START_RE.test(sql[start])) {
+		return start + 1;
 	}
-	DOLLAR_QUOTE_RE.lastIndex = start;
-	return DOLLAR_QUOTE_RE.test(sql);
+	NAME_RUN_RE.lastIndex = start;
+	NAME_RUN_RE.test(sql);
+	return NAME_RUN_RE.lastIndex;
 }
 
 function readLineComment(sql: string, start: number): SqlSegment {
