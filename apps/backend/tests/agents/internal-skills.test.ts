@@ -2,20 +2,26 @@ import { LOCAL_DATABASE_ID } from '@nao/shared/tools';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../src/services/dbt-charts.service', () => ({
+	isDbtChartsEnabled: (agentSettings: AgentSettings | null | undefined) => agentSettings?.dbtChartsEnabled === true,
 	readBoardGuide: async (page: string) => `The ${page} page of the dbt Charts guide.`,
 }));
 
 import { findInternalSkill, internalSkillNames, listInternalSkills } from '../../src/agents/skills';
 import loadSkillTool from '../../src/agents/tools/load-skill';
+import type { AgentSettings } from '../../src/types/agent-settings';
 import { createToolContext, executeTool } from '../helpers/tool-context';
 
 const bodyOf = (name: string, canRunSandbox: boolean): string => {
-	return findInternalSkill(name)!.body({ canRunSandbox }) as string;
+	return findInternalSkill(name)!.body({ canRunSandbox, canDrawBoards: true }) as string;
 };
 
 /** A run with no agent settings has no sandbox, which is what the tool has to assume here. */
-const runLoadSkill = async (name: string): Promise<{ name: string; body: string }> => {
-	return (await executeTool(loadSkillTool, { name }, createToolContext())) as { name: string; body: string };
+const runLoadSkill = async (
+	name: string,
+	agentSettings: AgentSettings | null = null,
+): Promise<{ name: string; body: string }> => {
+	const context = createToolContext({ agentSettings });
+	return (await executeTool(loadSkillTool, { name }, context)) as { name: string; body: string };
 };
 
 describe('internal skill registry', () => {
@@ -27,14 +33,15 @@ describe('internal skill registry', () => {
 		for (const skill of listInternalSkills()) {
 			expect(skill.name).toMatch(/^[a-z0-9-]+$/);
 			expect(skill.description.length).toBeGreaterThan(20);
-			expect((await skill.body({ canRunSandbox: true })).length).toBeGreaterThan(100);
-			expect((await skill.body({ canRunSandbox: false })).length).toBeGreaterThan(100);
+			expect((await skill.body({ canRunSandbox: true, canDrawBoards: true })).length).toBeGreaterThan(100);
+			expect((await skill.body({ canRunSandbox: false, canDrawBoards: true })).length).toBeGreaterThan(100);
 		}
 	});
 
 	it('never mentions the sandbox in a run that has none', async () => {
 		for (const skill of listInternalSkills()) {
-			expect(await skill.body({ canRunSandbox: false })).not.toMatch(/sandbox|storage_files|save_files/i);
+			const body = await skill.body({ canRunSandbox: false, canDrawBoards: true });
+			expect(body).not.toMatch(/sandbox|storage_files|save_files/i);
 		}
 	});
 
@@ -75,19 +82,31 @@ describe('load_skill tool', () => {
 });
 
 describe('the dbt Charts skill', () => {
+	const DBT_CHARTS_ON: AgentSettings = { dbtChartsEnabled: true };
+
 	it('puts the nao rules in front of the guide dbt Charts ships', async () => {
-		const { body } = await runLoadSkill('dbt-charts');
+		const { body } = await runLoadSkill('dbt-charts', DBT_CHARTS_ON);
 
 		expect(body).toMatch(/```dbt-charts[\s\S]*`source:` is the name of a nao database/);
 		expect(body.endsWith('The chart page of the dbt Charts guide.')).toBe(true);
 	});
 
 	it('serves the other pages of the guide by name, without listing them', async () => {
-		await expect(runLoadSkill('dbt-charts-styling')).resolves.toMatchObject({
+		await expect(runLoadSkill('dbt-charts-styling', DBT_CHARTS_ON)).resolves.toMatchObject({
 			body: 'The styling page of the dbt Charts guide.',
 		});
 		expect(internalSkillNames()).not.toContain('dbt-charts-styling');
 	});
+
+	it.each(['dbt-charts', 'dbt-charts-styling'])(
+		'says dbt Charts is turned off instead of teaching %s where no board would render',
+		async (name) => {
+			const { body } = await runLoadSkill(name);
+
+			expect(body).toContain('turned off');
+			expect(body).not.toContain('dbt Charts guide');
+		},
+	);
 });
 
 describe('the pdf skill', () => {

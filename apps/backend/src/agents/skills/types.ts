@@ -22,4 +22,6 @@ export interface InternalSkill {
 export interface SkillCapabilities {
 	/** False when `execute_sandboxed_code` is not in the run's tool set, so pandas is not an option. */
 	canRunSandbox: boolean;
+	/** False while the project admin has not turned dbt Charts on, so no board would render. */
+	canDrawBoards: boolean;
 }

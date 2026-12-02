@@ -6,7 +6,7 @@ import pytest
 pytest.importorskip("dbt_charts")
 duckdb = pytest.importorskip("duckdb")
 
-from nao_core.dbt_charts import read_skill, render_board  # noqa: E402
+from nao_core.dbt_charts import list_boards, read_skill, render_board  # noqa: E402
 
 BOARD = """
 title: Orders
@@ -49,7 +49,7 @@ def warehouse() -> Warehouse:
     return Warehouse()
 
 
-def render(board: str, warehouse: Warehouse, project_path: Path, **options):
+def render(board: str | None, warehouse: Warehouse, project_path: Path, **options):
     options.setdefault("databases", {"warehouse": "duckdb"})
     return render_board(board, project_path=project_path, run_sql=warehouse, **options)
 
@@ -154,3 +154,58 @@ MANIFEST = {
     },
     "sources": {},
 }
+
+
+@pytest.fixture
+def project_with_board_files(tmp_path: Path) -> Path:
+    files = {
+        "charts/overview.yml": BOARD.replace("Orders", "Overview"),
+        "repos/shop/charts/finance/revenue.yml": BOARD,
+        "repos/shop/charts/finance/_shared.yml": BOARD,
+        "repos/shop/charts/meta.yml": "source: warehouse\n",
+        "repos/shop/charts/charts/nested.yml": BOARD,
+        "repos/shop/models/schema.yml": "version: 2\n",
+        "repos/shop/target/charts/compiled.yml": BOARD,
+        "databases/charts/table.yml": BOARD,
+    }
+    for path, content in files.items():
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text(content)
+    return tmp_path
+
+
+def test_lists_the_boards_of_every_charts_folder_of_the_project(project_with_board_files: Path):
+    boards = list_boards(project_with_board_files)
+
+    assert [(board.path, board.title, board.chart_types) for board in boards] == [
+        ("charts/overview.yml", "Overview", ["line"]),
+        ("repos/shop/charts/charts/nested.yml", "Orders", ["line"]),
+        ("repos/shop/charts/finance/revenue.yml", "Orders", ["line"]),
+    ]
+
+
+def test_a_board_file_renders_with_what_its_folder_shares(warehouse: Warehouse, project_with_board_files: Path):
+    rendered = render_board(
+        path="repos/shop/charts/finance/revenue.yml",
+        project_path=project_with_board_files,
+        databases={"warehouse": "duckdb", "lake": "duckdb"},
+        run_sql=warehouse,
+        format="text",
+    )
+
+    assert rendered.errors == []
+    assert [database for database, _ in warehouse.calls] == ["warehouse"]
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["repos/shop/models/schema.yml", "repos/shop/charts/finance/_shared.yml", "../outside.yml", "charts/missing.yml"],
+)
+def test_only_a_listed_board_file_renders(warehouse: Warehouse, project_with_board_files: Path, path: str):
+    (project_with_board_files.parent / "outside.yml").write_text(BOARD)
+
+    rendered = render(None, warehouse, project_with_board_files, path=path)
+
+    assert rendered.output is None
+    assert rendered.errors == [f"There is no dbt Charts board at {path}."]
+    assert warehouse.calls == []

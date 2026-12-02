@@ -36,6 +36,7 @@ from api_models import (  # noqa: E402
     ExecuteSQLRequest,
     ExecuteSQLResponse,
     HealthResponse,
+    ListBoardsRequest,
     PredicateRowAccessTable,
     QueryTag,
     RenderBoardRequest,
@@ -753,6 +754,7 @@ def render_dbt_charts_board(request: RenderBoardRequest):
         return asdict(
             dbt_charts.render_board(
                 request.board,
+                path=request.path,
                 project_path=project_path,
                 databases={db.name: db.type for db in config.databases},
                 run_sql=run_sql,
@@ -762,6 +764,13 @@ def render_dbt_charts_board(request: RenderBoardRequest):
         )
     except NaoConfigError as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/dbt_charts/boards", dependencies=internal_only)
+def list_dbt_charts_boards(request: ListBoardsRequest):
+    """The board files of the project, wherever its folders and synced repositories keep them."""
+    boards = _load_dbt_charts().list_boards(Path(request.nao_project_folder))
+    return {"boards": [asdict(board) for board in boards]}
 
 
 @app.get("/dbt_charts/skills/{name}", dependencies=internal_only)

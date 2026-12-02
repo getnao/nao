@@ -10,7 +10,7 @@ import { LOCAL_DATABASE_ID } from '@nao/shared/tools';
 import type { SemanticLayerMode } from '@nao/shared/types';
 
 import type { InternalSkill } from '../../agents/skills';
-import { listInternalSkills, storyKitSkill } from '../../agents/skills';
+import { dbtChartsSkill, listInternalSkills, storyKitSkill } from '../../agents/skills';
 import { Block, Bold, Br, Link, List, ListItem, Location, Span, Title } from '../../lib/markdown';
 import { NAO_INTERNAL_MCP_DESCRIPTION } from '../../services/nao-internal-mcp';
 import type { SandboxSecretDefinition } from '../../services/sandbox-secret.service';
@@ -80,6 +80,8 @@ type SystemPromptOptions = {
 	canGrepSavedFiles?: boolean;
 	/** True when the instance exposes source-based custom stories under `/stories`. */
 	customStoriesEnabled?: boolean;
+	/** True when the project admin turned dbt Charts on, so the agent may write boards. */
+	dbtChartsEnabled?: boolean;
 };
 
 export const MEMORY_TOKEN_LIMIT = 1000;
@@ -109,7 +111,12 @@ export function SystemPrompt({
 	toolNames,
 	options = {},
 }: SystemPromptProps) {
-	const { canGrepSavedFiles = true, savedFilesEnabled = true, customStoriesEnabled = false } = options;
+	const {
+		canGrepSavedFiles = true,
+		savedFilesEnabled = true,
+		customStoriesEnabled = false,
+		dbtChartsEnabled = false,
+	} = options;
 	const hasTool = (name: string) => !toolNames || toolNames.includes(name);
 	const hasStoryLibrary = hasTool('list') && hasTool('read');
 	const queryToolLabel = hasTool('execute_semantic_query') ? 'execute_sql or execute_semantic_query' : 'execute_sql';
@@ -123,7 +130,9 @@ export function SystemPrompt({
 		...skills,
 		...preloadedSkills,
 		...personalSkills,
-	]).filter((skill) => skill.name !== storyKitSkill.name || canAuthorCustomStories);
+	])
+		.filter((skill) => skill.name !== storyKitSkill.name || canAuthorCustomStories)
+		.filter((skill) => skill.name !== dbtChartsSkill.name || dbtChartsEnabled);
 
 	return (
 		<Block>

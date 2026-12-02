@@ -120,6 +120,7 @@ import { appendChatArtifacts, collapseStoryToolOutputs, safeGetChatArtifacts } f
 import { assertProjectCloudBillingAccess, assertProjectUserHasSeat } from './cloud-billing-access.service';
 import { compactionService, RunCompaction } from './compaction';
 import { assertManagedAiCreditsAvailable } from './credit-wallet.service';
+import { isDbtChartsEnabled } from './dbt-charts.service';
 import { mcpService } from './mcp';
 import { memoryService } from './memory';
 import { hasNaoInternalMcpTools } from './nao-internal-mcp';
@@ -987,6 +988,7 @@ export class AgentManager {
 					savedFilesEnabled: isStorageEnabled(),
 					canGrepSavedFiles: canGrepUserFiles(),
 					customStoriesEnabled: customStoryAuthoringError(this._toolContext.userGroupFeatures) === null,
+					dbtChartsEnabled: isDbtChartsEnabled(this._toolContext.agentSettings),
 				},
 			}),
 		);

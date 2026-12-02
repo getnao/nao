@@ -1396,6 +1396,7 @@ export const projectRoutes = {
 					})
 					.optional(),
 				mapEnabled: z.boolean().optional(),
+				dbtChartsEnabled: z.boolean().optional(),
 				requireConversationFeedback: z.boolean().optional(),
 				transcribe: z
 					.object({
@@ -1444,6 +1445,7 @@ export const projectRoutes = {
 			const merged: AgentSettings = {
 				memoryEnabled: input.memoryEnabled ?? existing.memoryEnabled,
 				mapEnabled: input.mapEnabled ?? existing.mapEnabled,
+				dbtChartsEnabled: input.dbtChartsEnabled ?? existing.dbtChartsEnabled,
 				requireConversationFeedback: input.requireConversationFeedback ?? existing.requireConversationFeedback,
 				experimental: { ...existing.experimental, ...input.experimental },
 				transcribe: { ...existing.transcribe, ...input.transcribe },
@@ -1462,6 +1464,7 @@ export const projectRoutes = {
 				sql_query_tag_enabled: merged.sql?.queryTag?.enabled,
 				codemode_enabled: merged.experimental?.codemode,
 				map_enabled: merged.mapEnabled,
+				dbt_charts_enabled: merged.dbtChartsEnabled,
 				memory_enabled: merged.memoryEnabled,
 				require_conversation_feedback: merged.requireConversationFeedback,
 				web_search_enabled: merged.webSearch?.enabled,

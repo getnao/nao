@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { deferred } from '../helpers/deferred';
 import { createTestQueryClient } from '../helpers/query-client';
-import DbtChartsBoard from '@/components/dbt-charts-board';
+import DbtChartsBoard, { LiveBoard } from '@/components/dbt-charts-board';
 import { setActiveProjectId } from '@/lib/active-project';
 
 const mocks = vi.hoisted(() => ({ render: vi.fn() }));
@@ -44,6 +44,24 @@ describe('DbtChartsBoard', () => {
 		expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
 		expect(frame.srcdoc).toContain("default-src 'none'");
 		expect(frame.srcdoc).toContain('<title>Orders</title>');
+	});
+
+	it('renders a board file from its path, and says why without showing a source it never had', async () => {
+		mocks.render.mockResolvedValue({
+			output: null,
+			errors: ['There is no dbt Charts board at a.yml.'],
+			warnings: [],
+		});
+
+		const { container } = render(
+			<QueryClientProvider client={createTestQueryClient()}>
+				<LiveBoard source={{ path: 'a.yml' }} />
+			</QueryClientProvider>,
+		);
+
+		expect(await screen.findByText('There is no dbt Charts board at a.yml.')).toBeTruthy();
+		expect(mocks.render).toHaveBeenCalledWith({ path: 'a.yml', variables: {} });
+		expect(container.querySelector('pre')).toBeNull();
 	});
 
 	it('waits for the end of a board that is still being written', () => {

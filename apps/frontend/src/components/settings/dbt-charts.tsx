@@ -1,0 +1,45 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+
+import { SettingsCard } from '@/components/ui/settings-card';
+import { SettingsControlRow } from '@/components/ui/settings-toggle-row';
+import { Switch } from '@/components/ui/switch';
+import { trpc } from '@/main';
+
+export function SettingsDbtCharts({ isAdmin }: { isAdmin: boolean }) {
+	const queryClient = useQueryClient();
+	const agentSettings = useQuery(trpc.project.getAgentSettings.queryOptions());
+
+	const updateAgentSettings = useMutation(
+		trpc.project.updateAgentSettings.mutationOptions({
+			onSuccess: () => {
+				queryClient.invalidateQueries({ queryKey: trpc.project.getAgentSettings.queryOptions().queryKey });
+				queryClient.invalidateQueries({ queryKey: trpc.dbtCharts.listBoardFiles.queryKey() });
+			},
+		}),
+	);
+
+	const handleEnabledChange = (enabled: boolean) => {
+		updateAgentSettings.mutate({ dbtChartsEnabled: enabled });
+	};
+
+	return (
+		<SettingsCard
+			title='dbt Charts'
+			description='Dashboards as code: a dbt Charts board is a YAML file of queries, charts and filters that renders live.'
+		>
+			<SettingsControlRow
+				id='dbt-charts'
+				label='Enable dbt Charts'
+				description='The agent can write boards in stories and chats, and the boards of the project files are listed with the stories.'
+				control={
+					<Switch
+						id='dbt-charts'
+						checked={agentSettings.data?.dbtChartsEnabled ?? false}
+						onCheckedChange={handleEnabledChange}
+						disabled={!isAdmin || updateAgentSettings.isPending}
+					/>
+				}
+			/>
+		</SettingsCard>
+	);
+}

@@ -1,6 +1,7 @@
 import { isSkillGranted } from '@nao/shared';
 import { loadSkill } from '@nao/shared/tools';
 
+import { isDbtChartsEnabled } from '../../services/dbt-charts.service';
 import { isProjectContextPathAllowed } from '../../services/project-context-path-access.service';
 import { isSandboxAvailable } from '../../services/sandbox-runtime';
 import { type Skill, skillService } from '../../services/skill';
@@ -41,7 +42,10 @@ export default createTool<loadSkill.Input, loadSkill.Output>({
 
 /** Mirrors how the tool set itself is assembled, so a skill only offers tools the run really has. */
 const skillCapabilities = (context: ToolContext | undefined): SkillCapabilities => {
-	return { canRunSandbox: isSandboxAvailable && context?.agentSettings?.experimental?.sandboxes === true };
+	return {
+		canRunSandbox: isSandboxAvailable && context?.agentSettings?.experimental?.sandboxes === true,
+		canDrawBoards: isDbtChartsEnabled(context?.agentSettings),
+	};
 };
 
 /**
