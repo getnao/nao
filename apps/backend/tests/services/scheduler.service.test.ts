@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
 	claimDueJobs: vi.fn(),
@@ -33,6 +33,7 @@ vi.mock('../../src/utils/logger', () => ({
 	serializeError: (error: unknown) => ({ error: String(error) }),
 }));
 
+import { db } from '../../src/db/db';
 import type * as ScheduledJobQueries from '../../src/queries/scheduled-job.queries';
 import { __resetSchedulerForTesting, registerJob, startScheduler } from '../../src/services/scheduler.service';
 import type * as InMemoryDb from '../helpers/in-memory-db';
@@ -51,6 +52,11 @@ describe('scheduler', () => {
 	afterEach(async () => {
 		await __resetSchedulerForTesting();
 		vi.useRealTimers();
+	});
+
+	afterAll(async () => {
+		await __resetSchedulerForTesting();
+		db.$client.close();
 	});
 
 	it.each([
