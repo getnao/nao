@@ -41,7 +41,11 @@ function markStoryHinted(storyId: string) {
 	if (!shouldHintStory(storyId)) {
 		return;
 	}
-	hintedStoriesStorage.set([...hintedStoriesStorage.get(), storyId]);
+	try {
+		hintedStoriesStorage.set([...hintedStoriesStorage.get(), storyId]);
+	} catch {
+		return;
+	}
 	listeners.forEach((listener) => listener());
 }
 

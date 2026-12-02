@@ -133,6 +133,7 @@ beforeEach(stubResizeObserver);
 afterEach(() => {
 	cleanup();
 	vi.unstubAllGlobals();
+	vi.restoreAllMocks();
 });
 
 describe('StoryHeader actions', () => {
@@ -279,6 +280,16 @@ describe('StoryHeader live story hint', () => {
 		renderHeader({ storyId: 'story-1' });
 
 		expect(screen.queryByText(HINT_TITLE)).toBeNull();
+	});
+
+	it('still shows the hint when the browser refuses to store it', () => {
+		vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+			throw new DOMException('Quota exceeded', 'QuotaExceededError');
+		});
+
+		renderHeader({ storyId: 'story-1' });
+
+		expect(screen.getByText(HINT_TITLE)).toBeDefined();
 	});
 
 	it('stops hinting once three stories were hinted', () => {
