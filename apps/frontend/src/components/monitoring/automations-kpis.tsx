@@ -46,12 +46,14 @@ export function AutomationsKpis({ monitoring, range }: { monitoring: Automations
 				deltaBad={successRate !== null && previousSuccessRate !== null && successRate < previousSuccessRate}
 			>
 				<Line
-					values={runsOverTime.map((bucket) => bucketSuccessRate(bucket) * 100)}
+					values={runsOverTime.map((bucket) => (bucketSuccessRate(bucket) ?? 1) * 100)}
 					tooltips={tooltips((index) => {
 						const bucket = runsOverTime[index];
-						return countRuns(bucket) === 0
-							? 'no runs'
-							: `${formatPercent(bucketSuccessRate(bucket))} success`;
+						const rate = bucketSuccessRate(bucket);
+						if (countRuns(bucket) === 0) {
+							return 'no runs';
+						}
+						return rate === null ? 'no finished runs' : `${formatPercent(rate)} success`;
 					})}
 				/>
 			</SparkTile>
@@ -110,9 +112,9 @@ function countRuns(bucket: AutomationsMonitoring['runsOverTime'][number]): numbe
 	return bucket.completed + bucket.failed + bucket.cancelled + bucket.running;
 }
 
-function bucketSuccessRate(bucket: AutomationsMonitoring['runsOverTime'][number]): number {
+function bucketSuccessRate(bucket: AutomationsMonitoring['runsOverTime'][number]): number | null {
 	const finished = bucket.completed + bucket.failed;
-	return finished > 0 ? bucket.completed / finished : 1;
+	return finished > 0 ? bucket.completed / finished : null;
 }
 
 function describeRuns(bucket: AutomationsMonitoring['runsOverTime'][number]): string {
