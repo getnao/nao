@@ -500,14 +500,19 @@ code.dollar:before {
 	}
 }
 
-/* Keeps a story's filters in reach while it scrolls; the top padding masks content sliding under the bar. */
-.story-filter-bar-sticky {
-	position: sticky;
-	top: 0;
-	z-index: 20;
-	margin-top: -1rem;
-	padding-top: 1rem;
-	background: var(--background);
+/*
+ * Keeps a story's filters in reach while it scrolls; the top padding masks content sliding under the bar.
+ * Small screens wrap the filters onto many rows, so they keep the bar in the flow instead of covering the story.
+ */
+@media (min-width: 768px) and (min-height: 600px) {
+	.story-filter-bar-sticky {
+		position: sticky;
+		top: 0;
+		z-index: 20;
+		margin-top: -1rem;
+		padding-top: 1rem;
+		background: var(--background);
+	}
 }
 
 .story-filter-bar-reveal {
