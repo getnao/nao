@@ -32,6 +32,7 @@ import {
 	SharingBadge,
 } from '@/components/item-card';
 import { CustomStoryThumbnail } from '@/components/custom-story-thumbnail';
+import { StoryDuplicateMenuItem } from '@/components/story-header-actions';
 import { StoryThumbnail } from '@/components/story-thumbnail';
 import {
 	DropdownMenu,
@@ -45,6 +46,7 @@ import { useToggleFavorite } from '@/hooks/use-toggle-favorite';
 import { useToggleStoryCertification } from '@/hooks/use-toggle-story-certification';
 import { useActiveStoryTheme } from '@/hooks/use-active-story-theme';
 import { useChatActivity } from '@/hooks/use-chat-activity';
+import { useEffectiveUserGroupFeatures } from '@/hooks/use-effective-user-group-features';
 import { usePermissions } from '@/hooks/use-permissions';
 import { hasAnyStoryReference, setStoryDragData } from '@/lib/story-reference';
 import { selectedStoryReferencesStore } from '@/stores/story-references';
@@ -378,11 +380,18 @@ function StoryActionsMenu({
 	showArchived: boolean;
 	onMoveToFolder?: (item: StoryItem) => void;
 }) {
-	const { isAdmin } = usePermissions();
+	const { isAdmin, isViewer } = usePermissions();
+	const { storyCreationEnabled, customStoryCreationEnabled } = useEffectiveUserGroupFeatures();
 	const favorite = useToggleFavorite('story');
 	const certification = useToggleStoryCertification();
 	const archive = useStoryArchiveToggle(item, showArchived);
 	const openedWithPointer = useRef(false);
+	const isOwnedByUser = item.kind === 'own' || item.kind === 'own-standalone';
+	const canDuplicate =
+		!showArchived &&
+		!isViewer &&
+		(isOwnedByUser || storyCreationEnabled) &&
+		(item.format !== 'custom' || customStoryCreationEnabled);
 
 	function stop(e: MouseEvent) {
 		e.preventDefault();
@@ -428,12 +437,6 @@ function StoryActionsMenu({
 						{item.isCertified ? 'Remove certification' : 'Certify'}
 					</DropdownMenuItem>
 				)}
-				{pin.canToggle && (
-					<DropdownMenuItem onSelect={pin.toggle} disabled={pin.isPending}>
-						<Pin />
-						{pin.label}
-					</DropdownMenuItem>
-				)}
 				<DropdownMenuItem onSelect={() => favorite.toggle(item.storyId)} disabled={favorite.isPending}>
 					<Star />
 					{item.isFavorited ? 'Remove from favorites' : 'Add to favorites'}
@@ -444,6 +447,13 @@ function StoryActionsMenu({
 						Move to folder
 					</DropdownMenuItem>
 				)}
+				{pin.canToggle && (
+					<DropdownMenuItem onSelect={pin.toggle} disabled={pin.isPending}>
+						<Pin />
+						{pin.label}
+					</DropdownMenuItem>
+				)}
+				{canDuplicate && <StoryDuplicateMenuItem storyId={item.storyId} />}
 				{archive.canToggle && (
 					<DropdownMenuItem onSelect={archive.toggle} disabled={archive.isPending}>
 						{showArchived ? <ArchiveRestoreIcon /> : <ArchiveIcon />}
