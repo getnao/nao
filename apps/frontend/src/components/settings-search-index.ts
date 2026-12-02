@@ -367,6 +367,14 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 		keywords: ['warehouse', 'credentials', 'password', 'token', 'secret', 'connection', 'database'],
 		adminOnly: true,
 	},
+	{
+		page: '/settings/project',
+		pageLabel: 'Project Settings',
+		title: 'Fine-grained GitHub access token',
+		description: 'Replace or revoke the token used to sync a GitHub context repository.',
+		keywords: ['github', 'repository', 'context', 'token', 'fine-grained', 'reconnect'],
+		adminOnly: true,
+	},
 
 	// ── Project > Budget ─────────────────────────────────────
 	{
@@ -1015,7 +1023,7 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 		section: 'nao MCP',
 		title: 'Tools',
 		description:
-			'Every tool the nao MCP endpoint exposes: sub-agent and context-layer tools, charts and stories, chat history, tests, recommendations and budgets.',
+			'Every tool the nao MCP endpoint exposes: sub-agent and context-layer tools, charts and stories, chat history, tests, recommendations, story monitoring and budgets.',
 		keywords: [
 			'mcp tools',
 			'tool list',
@@ -1037,6 +1045,9 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 			'list_recommendations',
 			'get_recommendation',
 			'set_recommendation_status',
+			'get_stories_monitoring',
+			'get_story_monitoring',
+			'bulk_update_stories',
 			'export_member_budgets',
 		],
 	},
@@ -1373,6 +1384,23 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 		pageLabel: 'Users & Groups',
 		section: 'Manage Groups',
 		search: { tab: 'groups' },
+		title: 'Semantic layer',
+		description: 'Choose whether a group inherits the project semantic mode or overrides it.',
+		keywords: [
+			'semantic layer',
+			'semantics first',
+			'semantics only',
+			'do not use semantics',
+			'project default',
+			'group override',
+		],
+		adminOnly: true,
+	},
+	{
+		page: '/settings/project/user-groups',
+		pageLabel: 'Users & Groups',
+		section: 'Manage Groups',
+		search: { tab: 'groups' },
 		title: 'Allow sharing to entire project',
 		description: 'Choose whether group members can share chats and stories with every project member.',
 		keywords: ['share', 'sharing', 'entire project', 'visibility', 'share dialog', 'restrict sharing', 'groups'],
@@ -1534,7 +1562,7 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 		section: 'Stories',
 		title: 'Stories usage and cost',
 		description:
-			'Every story of the project with its readers, refresh failures and LLM cost per day, grouped by owner, status or schedule.',
+			'Every story of the project with its readers, refresh failures and LLM cost per day, grouped by owner, status or schedule. Select stories to archive them or change their schedule and cost limit at once.',
 		keywords: [
 			'monitoring',
 			'stories',
@@ -1544,6 +1572,11 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 			'leaderboard',
 			'unread',
 			'live stories',
+			'bulk edit',
+			'archive stories',
+			'restore',
+			'stop refresh',
+			'cost limit',
 		],
 		adminOnly: true,
 	},

@@ -43,6 +43,7 @@ import {
 	managedCreditLifecycleHandler,
 } from './handlers/managed-credit-lifecycle.handler';
 import { MCP_QUERY_DATA_CLEANUP_JOB_NAME, mcpQueryDataCleanupHandler } from './handlers/mcp-query-data-cleanup.handler';
+import { SIGNUP_REVIEW_SYNC_JOB_NAME, signupReviewSyncHandler } from './handlers/signup-review.handler';
 import { STORY_BLOB_CLEANUP_JOB_NAME, storyBlobCleanupHandler } from './handlers/story-blob-cleanup.handler';
 import { STORY_COST_CHECK_JOB_NAME, storyCostCheckHandler } from './handlers/story-cost-check.handler';
 import {
@@ -84,6 +85,7 @@ import { mapBoundariesRoutes } from './routes/map-boundaries';
 import { mattermostRoutes } from './routes/mattermost';
 import { mcpOAuthRoutes } from './routes/mcp-oauth';
 import { notificationUnsubscribeRoutes } from './routes/notification-unsubscribe';
+import { onboardingContextFileRoutes } from './routes/onboarding-context-files';
 import { slackRoutes } from './routes/slack';
 import { ssoRoutes } from './routes/sso';
 import { storyThumbnailRoutes } from './routes/story-thumbnail';
@@ -108,6 +110,7 @@ import { ensureRecurring, registerJob, startScheduler, stopScheduler } from './s
 import { slackService } from './services/slack';
 import { seedSlackConfigFromEnv } from './services/slack-env-seed';
 import { validateCloudBillingConfiguration } from './services/stripe.service';
+import { startTestRunQueue } from './services/test-runner.service';
 import {
 	resolveTestScheduleScope,
 	runScheduledTests,
@@ -264,6 +267,10 @@ app.register(agentRoutes, {
 
 app.register(attachmentRoutes, {
 	prefix: '/api/attachments',
+});
+
+app.register(onboardingContextFileRoutes, {
+	prefix: '/api/onboarding/context-files',
 });
 
 app.register(analyticsRoutes, {
@@ -606,6 +613,12 @@ export const startServer = async (opts: { port: number; host: string }) => {
 			uniqueKey: MANAGED_CREDIT_LIFECYCLE_JOB_NAME,
 		});
 	}
+	registerJob(SIGNUP_REVIEW_SYNC_JOB_NAME, signupReviewSyncHandler);
+	await ensureRecurring({
+		name: SIGNUP_REVIEW_SYNC_JOB_NAME,
+		cron: '* * * * *',
+		uniqueKey: SIGNUP_REVIEW_SYNC_JOB_NAME,
+	});
 	if (isCloudBillingEnabled()) {
 		// Process accepted webhooks in the background so Stripe receives an immediate response.
 		registerJob(STRIPE_WEBHOOK_PROCESS_JOB_NAME, stripeWebhookProcessHandler);
@@ -664,6 +677,7 @@ export const startServer = async (opts: { port: number; host: string }) => {
 	}
 
 	startScheduler();
+	const stopTestRunQueue = startTestRunQueue();
 	await startLicenseHeartbeat();
 	await failInterruptedProjectSyncActivities().catch((error) => {
 		logger.error(`Failed to close interrupted project syncs: ${describeError(error)}`, { source: 'system' });
@@ -694,6 +708,7 @@ export const startServer = async (opts: { port: number; host: string }) => {
 			return;
 		}
 		void stopScheduler();
+		void stopTestRunQueue();
 		await drainInFlightRequests(env.SHUTDOWN_DRAIN_DELAY_MS);
 		await handleShutdown();
 	};

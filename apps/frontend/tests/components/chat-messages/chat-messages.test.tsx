@@ -56,6 +56,7 @@ vi.mock('@/main', () => ({
 }));
 vi.mock('@/queries/use-chat-query', () => ({ useChatQuery: () => ({ data: false }) }));
 vi.mock('@/hooks/use-chat-id', () => ({ useChatId: () => 'chat-1' }));
+vi.mock('@/hooks/use-branding', () => ({ useAppName: () => 'nao' }));
 vi.mock('@/hooks/use-tool-call-density', () => ({ useToolCallDensity: () => [mocks.density] }));
 vi.mock('@/hooks/use-scroll-to-bottom-on-new-user-message', () => ({ useScrollToBottomOnNewUserMessage: () => {} }));
 vi.mock('@/components/chat-messages/user-message', () => ({ UserMessage: () => <p>Question</p> }));

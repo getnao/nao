@@ -2,6 +2,7 @@ import * as SheetPrimitive from '@radix-ui/react-dialog';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Gauge, Loader2, RefreshCw, Send, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
+import type { ReactNode } from 'react';
 import type { StoryMonitoring, StoryMonitoringTab as SeenTab } from '@nao/backend/story-monitoring';
 
 import { AssetAnalyticsPanel } from '@/components/asset-analytics-dialog';
@@ -26,6 +27,7 @@ interface StoryMonitoringDialogProps {
 	initialTab?: StoryMonitoringTab;
 	/** Shown when the panel opens away from the story, e.g. from Settings › Monitoring. */
 	storyTitle?: string;
+	headerActions?: ReactNode;
 }
 
 export function StoryMonitoringDialog({
@@ -36,6 +38,7 @@ export function StoryMonitoringDialog({
 	storySlug,
 	initialTab = 'refreshes',
 	storyTitle,
+	headerActions,
 }: StoryMonitoringDialogProps) {
 	const [tab, setTab] = useState<StoryMonitoringTab>(initialTab);
 	const monitoring = useQuery({
@@ -66,11 +69,14 @@ export function StoryMonitoringDialog({
 								{monitoring.data && <ScheduleSummary monitoring={monitoring.data} />}
 							</SheetPrimitive.Description>
 						</div>
-						<SheetPrimitive.Close asChild>
-							<Button variant='ghost' size='icon-sm' aria-label='Close'>
-								<X className='size-4' />
-							</Button>
-						</SheetPrimitive.Close>
+						<div className='flex shrink-0 items-center gap-1.5'>
+							{headerActions}
+							<SheetPrimitive.Close asChild>
+								<Button variant='ghost' size='icon-sm' aria-label='Close'>
+									<X className='size-4' />
+								</Button>
+							</SheetPrimitive.Close>
+						</div>
 					</header>
 					<TabBar
 						idBase='story-monitoring'

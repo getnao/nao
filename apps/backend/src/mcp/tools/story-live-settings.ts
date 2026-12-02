@@ -121,7 +121,7 @@ export async function saveMcpLiveSettings(
 	return { live: toStoryLiveOutput(settings) };
 }
 
-function mergeLiveSettings(current: StoryLiveSettings, input: StoryLiveInput): StoryLiveSettings {
+export function mergeLiveSettings(current: StoryLiveSettings, input: StoryLiveInput): StoryLiveSettings {
 	if (!input.enabled) {
 		return NOT_LIVE_SETTINGS;
 	}

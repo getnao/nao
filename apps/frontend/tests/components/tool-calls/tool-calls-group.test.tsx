@@ -14,6 +14,8 @@ vi.mock('@/components/tool-calls', () => ({
 
 vi.mock('@/components/tool-calls/mcp-sub-group', () => ({ McpToolCallsSubGroup: () => null }));
 
+vi.mock('@/hooks/use-branding', () => ({ useAppName: () => 'nao' }));
+
 afterEach(() => {
 	cleanup();
 	vi.useRealTimers();

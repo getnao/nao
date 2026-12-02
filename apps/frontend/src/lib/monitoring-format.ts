@@ -18,6 +18,8 @@ export const TRIGGER_LABELS: Record<AutomationRunTriggerKey, string> = {
 	manual: 'Run now',
 	webhook: 'Webhook',
 	feedback: 'Feedback',
+	test_run: 'Test run',
+	recommendation_run: 'Recommendation run',
 	unknown: 'Not recorded',
 };
 

@@ -1,6 +1,11 @@
 import { z } from 'zod/v4';
 
-import { type AutomationEventTriggers, FEEDBACK_SOURCES, FEEDBACK_VOTES } from './types';
+import { type AutomationEventTriggers, FEEDBACK_SOURCES, FEEDBACK_VOTES, RUN_OUTCOMES } from './types';
+
+const runOutcomeTriggerSchema = z.object({
+	enabled: z.boolean(),
+	outcomes: z.array(z.enum(RUN_OUTCOMES)).min(1),
+});
 
 /** The automation as it stands in the editor, saved or not, which the editing chat reads and changes. */
 export const automationDraftSchema = z.object({
@@ -18,6 +23,8 @@ export const automationDraftSchema = z.object({
 					sources: z.array(z.enum(FEEDBACK_SOURCES)).min(1),
 				})
 				.optional(),
+			test_run: runOutcomeTriggerSchema.optional(),
+			recommendation_run: runOutcomeTriggerSchema.optional(),
 		})
 		.default({}),
 	modelProvider: z.string().max(100).optional(),
@@ -65,7 +72,7 @@ export type AutomationDraftUpdate = Partial<
 	eventTriggers?: AutomationEventTriggers;
 };
 
-export type AutomationDraftField = 'title' | 'prompt' | 'schedule' | 'webhook' | 'feedback' | 'email' | 'slack';
+export type AutomationDraftField = 'title' | 'prompt' | 'schedule' | 'webhook' | 'events' | 'email' | 'slack';
 
 /** What the editing chat's `update_automation` tool returns, which the editor applies to its form. */
 export interface AutomationDraftUpdateResult {
@@ -102,7 +109,7 @@ export function listAutomationDraftUpdateFields(update: AutomationDraftUpdate): 
 		fields.push('webhook');
 	}
 	if (update.eventTriggers !== undefined) {
-		fields.push('feedback');
+		fields.push('events');
 	}
 	if (update.integrations && 'email' in update.integrations) {
 		fields.push('email');

@@ -8,7 +8,7 @@ import type { TestDefinition } from '@/components/settings/test-run-types';
 import type { TestFilters } from '@/components/settings/test-suite-filter-menu';
 import { ContextHubSectionIcon } from '@/components/context-hub/context-hub-section-icon';
 import { SqlCode } from '@/components/settings/test-attempt-sql';
-import { ActiveRunStatus } from '@/components/settings/test-drawer';
+import { RunQueueStatus } from '@/components/settings/test-run-queue';
 import { RunsColumnWidthContext, useRunsColumnWidthState } from '@/components/settings/test-drawer-layout';
 import { SuiteRunActions, TestFileRunActions } from '@/components/settings/test-run-actions';
 import { NO_TEST_FILTERS } from '@/components/settings/test-suite-filter-menu';
@@ -48,7 +48,7 @@ export function ContextHubTestSuite({
 	onSelectRun: (runId: string | null) => void;
 	onOpenTest: (explorerPath: string, runId?: string) => void;
 }) {
-	const { runs, activeRun, draft, tests, invalidateRuns } = useTestDrawerData();
+	const { runs, runQueue, draft, tests, invalidateRuns } = useTestDrawerData();
 	const runSettings = useTestRunSettings();
 	const runsColumnWidth = useRunsColumnWidthState();
 	const [selectedPaths, setSelectedPaths] = useState<Set<string>>(new Set());
@@ -85,11 +85,11 @@ export function ContextHubTestSuite({
 					}
 					actions={
 						<>
-							{activeRun && <ActiveRunStatus run={activeRun} />}
+							<RunQueueStatus queue={runQueue} />
 							<SuiteRunActions
 								settings={runSettings}
 								draft={draft}
-								activeRun={activeRun}
+								runQueue={runQueue}
 								scope={getSuiteRunScope(tests ?? NO_TESTS, selection)}
 								tests={tests ?? NO_TESTS}
 								onRunStarted={handleRunStarted}
@@ -101,6 +101,7 @@ export function ContextHubTestSuite({
 					<TestSuitePanel
 						draft={draft}
 						runs={runs}
+						runQueue={runQueue}
 						selectedRunId={selectedRunId}
 						selection={selection}
 						onSelectRun={onSelectRun}
@@ -129,7 +130,7 @@ export function ContextHubTestPage({
 	/** Absent for people who only get the doc view. */
 	onEditFile?: () => void;
 }) {
-	const { activeRun, draft, tests, invalidateRuns } = useTestDrawerData();
+	const { runQueue, draft, tests, invalidateRuns } = useTestDrawerData();
 	const runSettings = useTestRunSettings();
 	const runsColumnWidth = useRunsColumnWidthState();
 	const savedTest = useContextFile(testPath);
@@ -163,7 +164,7 @@ export function ContextHubTestPage({
 					}
 					actions={
 						<>
-							{activeRun && <ActiveRunStatus run={activeRun} />}
+							<RunQueueStatus queue={runQueue} />
 							{onEditFile && (
 								<Button
 									type='button'
@@ -180,7 +181,7 @@ export function ContextHubTestPage({
 								<TestFileRunActions
 									settings={runSettings}
 									draft={draft}
-									activeRun={activeRun}
+									runQueue={runQueue}
 									testFile={testFile}
 									validation={validation}
 									onRunStarted={handleRunStarted}
@@ -208,7 +209,7 @@ export function ContextHubTestPage({
 								onSelectRun={onSelectRun}
 								onOpenSuiteRun={onOpenSuiteRun}
 								runSettings={runSettings}
-								activeRun={activeRun}
+								runQueue={runQueue}
 								onRunStarted={handleRunStarted}
 							/>
 						</div>

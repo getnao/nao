@@ -1,5 +1,10 @@
 import { NAO_EVENT_TYPES } from '@nao/shared/types';
-import type { AutomationEventTriggers, AutomationFeedbackTrigger, NaoEventType } from '@nao/shared/types';
+import type {
+	AutomationEventTriggers,
+	AutomationFeedbackTrigger,
+	AutomationRunOutcomeTrigger,
+	NaoEventType,
+} from '@nao/shared/types';
 
 type AutomationTriggers = {
 	cron: string;
@@ -11,6 +16,8 @@ type AutomationTriggers = {
 
 export const NAO_EVENT_LABELS: Record<NaoEventType, string> = {
 	feedback: 'Feedback',
+	test_run: 'Test run',
+	recommendation_run: 'Recommendation run',
 };
 
 /** Scheduled automations are switched on and off by their schedule; others by their webhook and nao events. */
@@ -42,15 +49,30 @@ export function getAutomationTriggerLabel(automation: AutomationTriggers): strin
 }
 
 export function describeNaoEventTrigger(eventType: NaoEventType, eventTriggers: AutomationEventTriggers): string {
-	const trigger = eventTriggers[eventType];
-	if (!trigger?.enabled) {
-		return 'Disabled';
+	if (eventType === 'feedback') {
+		const trigger = eventTriggers.feedback;
+		return trigger?.enabled ? describeFeedbackTrigger(trigger) : 'Disabled';
 	}
-	return describeFeedbackTrigger(trigger);
+	const trigger = eventTriggers[eventType];
+	return trigger?.enabled ? describeRunOutcomeTrigger(trigger) : 'Disabled';
+}
+
+export function describeNaoEventTriggers(eventTriggers: AutomationEventTriggers): string {
+	const descriptions = getEnabledNaoEvents(eventTriggers).map(
+		(eventType) => `${NAO_EVENT_LABELS[eventType]}: ${describeNaoEventTrigger(eventType, eventTriggers)}`,
+	);
+	return descriptions.length > 0 ? descriptions.join(' · ') : 'None';
 }
 
 function describeFeedbackTrigger(trigger: AutomationFeedbackTrigger): string {
 	return `${describeFeedbackVotes(trigger)} on ${describeFeedbackSources(trigger)}`;
+}
+
+function describeRunOutcomeTrigger({ outcomes }: AutomationRunOutcomeTrigger): string {
+	if (new Set(outcomes).size > 1) {
+		return 'Any outcome';
+	}
+	return outcomes[0] === 'succeeded' ? 'Succeeded' : 'Failed';
 }
 
 function getEventTriggerNames(automation: AutomationTriggers): string[] {

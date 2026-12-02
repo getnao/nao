@@ -29,7 +29,6 @@ import {
 	ModelMessage,
 	type OutputInterface,
 	type PrepareStepResult,
-	pruneMessages,
 	stepCountIs,
 	type StepResult,
 	type StopCondition,
@@ -313,7 +312,11 @@ async function _buildContextBase(opts: {
 		projectId: opts.projectId,
 		supportsCustomCharts: opts.supportsCustomCharts !== false,
 		agentSettings,
-		semanticLayerMode: resolveSemanticLayerMode(projectFolder, agentSettings),
+		semanticLayerMode: resolveSemanticLayerMode(
+			projectFolder,
+			agentSettings,
+			contextAccess.semanticLayerModeOverride,
+		),
 		sqlQueryTag,
 		envVars,
 		warehouseTableAccess: contextAccess.warehouseTableAccess,
@@ -436,6 +439,7 @@ export class AgentService {
 			contextFolder: options.contextFolder,
 		});
 		toolContext.linkedStory = await resolveLinkedStory(chat);
+		toolContext.readsPastChats = !profile.excludesMemories;
 		const webTools = await this._resolveWebTools(chat.projectId, resolvedLlmSelectedModel, agentSettings);
 		const agentTools = await profile.tools({ chat, agentSettings, toolContext, webTools, customBoundaries });
 		const userGroupAccess = resolveAgentUserGroupAccess(toolContext.userGroupFeatures, agentTools);
@@ -682,7 +686,7 @@ export class AgentManager {
 			),
 			this._steers,
 		);
-		const stepMessages = this._addCache(this._pruneFollowUpCalls(conversationMessages));
+		const stepMessages = this._addCache(conversationMessages);
 		return {
 			...this._profile.stepTools?.(steps),
 			messages: stepMessages,
@@ -1425,15 +1429,6 @@ export class AgentManager {
 	 */
 	private _addCache(messages: ModelMessage[]): ModelMessage[] {
 		return addPromptCache(messages, this._modelSelection);
-	}
-
-	/** Keeps only the latest `suggest_follow_ups` call, which asks the model for its answer. */
-	private _pruneFollowUpCalls(messages: ModelMessage[]): ModelMessage[] {
-		return pruneMessages({
-			messages,
-			toolCalls: [{ tools: ['suggest_follow_ups'], type: 'before-last-message' }],
-			emptyMessages: 'remove',
-		});
 	}
 
 	getModelId(): string {

@@ -101,7 +101,9 @@ export const ChatMessagesContent = memo(function ChatMessagesContent() {
 			</div>
 
 			<div className='flex flex-col gap-4 pt-4 pb-6' data-selection-ignore>
-				{followUpSuggestionsToolCall && <FollowUpSuggestions toolPart={followUpSuggestionsToolCall} />}
+				{followUpSuggestionsToolCall && !effectiveIsRunning && (
+					<FollowUpSuggestions toolPart={followUpSuggestionsToolCall} />
+				)}
 
 				<ChatError className='mt-4' />
 			</div>

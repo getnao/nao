@@ -129,10 +129,12 @@ import {
 	type WarehouseProvisioningBusinessContext,
 	type WarehouseProvisioningModelSelection,
 	type WarehouseProvisioningStep,
+	type WarehouseProvisioningWarning,
 } from '../types/onboarding/warehouse-provisioning';
 import { ORG_ROLES } from '../types/organization';
 import type { StoryQuerySources } from '../types/story-cache';
 import {
+	StoredTestRunPlan,
 	TEST_CONTEXT_VARIANTS,
 	TEST_RUN_STATUSES,
 	TEST_RUN_TRIGGERS,
@@ -527,6 +529,7 @@ export const warehouseProvisioningJob = sqliteTable(
 		encryptedCredentials: text('encrypted_credentials'),
 		businessContext: text('business_context', { mode: 'json' }).$type<WarehouseProvisioningBusinessContext>(),
 		modelSelection: text('model_selection', { mode: 'json' }).$type<WarehouseProvisioningModelSelection>(),
+		warnings: text('warnings', { mode: 'json' }).$type<WarehouseProvisioningWarning[]>(),
 		modelProjectId: text('model_project_id'),
 		status: text('status', { enum: WAREHOUSE_PROVISIONING_STATUSES }).notNull().default('queued'),
 		failedStatus: text('failed_status', { enum: WAREHOUSE_PROVISIONING_STATUSES }),
@@ -1501,6 +1504,10 @@ export const testRun = sqliteTable(
 		contextChanges: text('context_changes', { mode: 'json' }).$type<TestContextChange[]>(),
 		models: text('models', { mode: 'json' }).$type<TestRunModels>().notNull(),
 		attempts: integer('attempts').notNull().default(1),
+		threads: integer('threads').notNull().default(1),
+		plan: text('plan', { mode: 'json' }).$type<StoredTestRunPlan>(),
+		/** How many times the run was queued again after the process executing it stopped. */
+		resumeCount: integer('resume_count').notNull().default(0),
 		selection: text('selection', { mode: 'json' }).$type<string[]>(),
 		totalAttempts: integer('total_attempts').notNull().default(0),
 		completedAttempts: integer('completed_attempts').notNull().default(0),
@@ -1518,13 +1525,7 @@ export const testRun = sqliteTable(
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),
 	},
-	(t) => [
-		index('test_run_projectId_idx').on(t.projectId),
-		index('test_run_status_idx').on(t.status),
-		uniqueIndex('test_run_active_project_idx')
-			.on(t.projectId)
-			.where(sql`${t.status} IN ('queued', 'running')`),
-	],
+	(t) => [index('test_run_projectId_idx').on(t.projectId), index('test_run_status_idx').on(t.status)],
 );
 
 export const testRunResult = sqliteTable(
