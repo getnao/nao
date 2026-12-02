@@ -6,6 +6,7 @@ import pytest
 pytest.importorskip("dbt_charts")
 duckdb = pytest.importorskip("duckdb")
 
+from nao_core.config.databases.query_guard import SQLGLOT_DIALECTS  # noqa: E402
 from nao_core.dbt_charts import list_boards, read_skill, render_board  # noqa: E402
 
 BOARD = """
@@ -154,6 +155,14 @@ MANIFEST = {
     },
     "sources": {},
 }
+
+
+@pytest.mark.parametrize("nao_type", sorted(SQLGLOT_DIALECTS))
+def test_a_board_runs_on_every_type_of_nao_database(warehouse: Warehouse, tmp_path: Path, nao_type: str):
+    rendered = render(BOARD, warehouse, tmp_path, databases={"warehouse": nao_type}, format="text")
+
+    assert rendered.errors == []
+    assert [database for database, _ in warehouse.calls] == ["warehouse"]
 
 
 @pytest.fixture
