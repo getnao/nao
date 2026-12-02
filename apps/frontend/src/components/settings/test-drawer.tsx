@@ -323,6 +323,7 @@ export function TestDrawerLayout({
 									<TestSuitePanel
 										draft={draft}
 										runs={runs}
+										runQueue={runQueue}
 										selectedRunId={selectedRunId}
 										selection={selection}
 										onSelectRun={onSelectRun}

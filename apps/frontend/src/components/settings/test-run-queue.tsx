@@ -3,6 +3,7 @@ import { Clock, X } from 'lucide-react';
 
 import type { RunQueue, TestRunSummary } from '@/components/settings/test-run-types';
 import { describeRunTests } from '@/components/settings/test-run-list-item';
+import { countThreadsInUse } from '@/components/settings/test-run-types';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Spinner } from '@/components/ui/spinner';
@@ -14,7 +15,6 @@ export function RunQueueStatus({ queue }: { queue: RunQueue }) {
 	if (queue.runs.length === 0) {
 		return null;
 	}
-	const runningThreads = running.reduce((total, run) => total + run.threads, 0);
 
 	return (
 		<Popover>
@@ -35,7 +35,7 @@ export function RunQueueStatus({ queue }: { queue: RunQueue }) {
 					<div className='mt-1 flex justify-between border-t px-2 pt-1.5 pb-1 text-muted-foreground'>
 						<span>Threads in use</span>
 						<span className='tabular-nums'>
-							{runningThreads} / {queue.maxConcurrentThreads}
+							{countThreadsInUse(queue)} / {queue.maxConcurrentThreads}
 						</span>
 					</div>
 				)}

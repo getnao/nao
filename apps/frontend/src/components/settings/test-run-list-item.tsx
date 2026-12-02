@@ -352,7 +352,7 @@ function findQueuePosition(run: RunListSource, queuedRunIds: string[] = []): num
 
 function describeQueuePosition(position: number): RunListItemView['result'] {
 	return {
-		label: `#${position}`,
+		label: `queued #${position}`,
 		tooltip:
 			position === 1
 				? 'Starts next'

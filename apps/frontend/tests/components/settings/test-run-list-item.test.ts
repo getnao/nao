@@ -38,7 +38,7 @@ describe('describeRunListItem', () => {
 
 	it.each([
 		{ status: 'running' as const, queuePosition: null, result: { label: '25%' }, activeStarter: 'Marie' },
-		{ status: 'queued' as const, queuePosition: 2, result: { label: '#2' }, activeStarter: 'Marie' },
+		{ status: 'queued' as const, queuePosition: 2, result: { label: 'queued #2' }, activeStarter: 'Marie' },
 		{ status: 'completed' as const, queuePosition: null, result: { label: '0/3' }, activeStarter: null },
 	])('names who started a $status run while it is active, and where it waits', (expected) => {
 		const view = describeRunListItem(

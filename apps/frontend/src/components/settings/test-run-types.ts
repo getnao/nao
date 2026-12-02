@@ -155,10 +155,15 @@ export function listQueuedRuns<T extends Pick<TestRunSummary, 'status' | 'create
 		.sort((left, right) => new Date(left.createdAt).getTime() - new Date(right.createdAt).getTime());
 }
 
+export function countThreadsInUse({ runs }: RunQueue): number {
+	return runs.filter((run) => run.status === 'running').reduce((total, run) => total + run.threads, 0);
+}
+
 /** How many active runs a run started now waits for, 0 when it starts right away. */
-export function countRunsAhead({ runs, maxConcurrentThreads }: RunQueue): number {
+export function countRunsAhead(queue: RunQueue): number {
+	const { runs, maxConcurrentThreads } = queue;
 	const running = runs.filter((run) => run.status === 'running');
-	const runningThreads = running.reduce((total, run) => total + run.threads, 0);
+	const runningThreads = countThreadsInUse(queue);
 	const hasFreeThreads =
 		running.length === 0 || (maxConcurrentThreads !== null && runningThreads < maxConcurrentThreads);
 	return hasFreeThreads && running.length === runs.length ? 0 : runs.length;
