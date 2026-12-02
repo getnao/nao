@@ -31,6 +31,7 @@ describe('isReadOnlySqlQuery', () => {
 		['allows a quote inside a comment', "SELECT 1 -- it's fine\nFROM t"],
 		['allows a semicolon inside a string', "SELECT * FROM t WHERE note = 'a; DROP TABLE t'"],
 		['allows a doubled quote inside a string', "SELECT 'it''s' AS a"],
+		['allows a column name containing dollar signs', 'SELECT amount$usd$ FROM t'],
 		['allows a backslash that does not precede a quote', "SELECT regexp_matches(a, '\\d+') FROM t"],
 	])('%s', async (_name, sql) => {
 		expect(await isReadOnlySqlQuery(sql)).toBe(true);
@@ -68,6 +69,8 @@ describe('isReadOnlySqlQuery', () => {
 		['blocks a write after a string ending in a backslash', "SELECT 'C:\\' AS p; DROP TABLE users"],
 		['blocks a write after an escaped quote', "SELECT 'a\\'; DROP TABLE users; SELECT '' AS b"],
 		['blocks a dollar-quoted string', "SELECT $$'$$; DROP TABLE users; --'"],
+		['blocks a dollar quote with a non-ASCII tag', "SELECT $é$'$é$; DROP TABLE users; --'"],
+		['blocks a dollar quote right after a number', "SELECT 1$$'$$; DROP TABLE users; --'"],
 		['blocks a nested block comment', "SELECT 1 /*/*/ '*/ */; DROP TABLE users; --'"],
 		['blocks an unterminated string', "SELECT 'abc"],
 	])('%s', async (_name, sql) => {

@@ -29,7 +29,8 @@ const BLOCKED_PASSTHROUGH_FUNCTIONS = [
 const BLOCKED_PASSTHROUGH_RE = new RegExp(`(?<![\\w"])"?(${BLOCKED_PASSTHROUGH_FUNCTIONS.join('|')})"?\\s*\\(`, 'i');
 
 const QUOTES = new Set(["'", '"', '`']);
-const DOLLAR_QUOTE_RE = /\$(?:[A-Za-z_]\w*)?\$/y;
+const DOLLAR_QUOTE_RE = /\$(?:[A-Za-z_\P{ASCII}][\w\P{ASCII}]*)?\$/uy;
+const TRAILING_NAME_RE = /[\w$\P{ASCII}]*$/u;
 const LINE_END_RE = /[\r\n]/g;
 
 type SqlSegment = { kind: 'code' | 'comment' | 'string' | 'quoted-identifier'; text: string };
@@ -223,11 +224,23 @@ function readNonCodeSegment(sql: string, start: number): SqlSegment | { ambiguit
 	if (QUOTES.has(sql[start])) {
 		return readQuoted(sql, start);
 	}
-	DOLLAR_QUOTE_RE.lastIndex = start;
-	if (sql[start] === '$' && DOLLAR_QUOTE_RE.test(sql)) {
+	if (sql[start] === '$' && isDollarQuoteOpener(sql, start)) {
 		return { ambiguity: 'Dollar-quoted strings ($$...$$) are not supported. Use single-quoted strings.' };
 	}
 	return null;
+}
+
+/**
+ * PostgreSQL lets names contain `$` (`amount$usd$`), where it opens no dollar quote. A run of name characters
+ * that starts with a digit may be a number instead, which a dollar quote can follow.
+ */
+function isDollarQuoteOpener(sql: string, start: number): boolean {
+	const precedingName = TRAILING_NAME_RE.exec(sql.slice(0, start))?.[0] ?? '';
+	if (precedingName && !/^\d/.test(precedingName)) {
+		return false;
+	}
+	DOLLAR_QUOTE_RE.lastIndex = start;
+	return DOLLAR_QUOTE_RE.test(sql);
 }
 
 function readLineComment(sql: string, start: number): SqlSegment {
