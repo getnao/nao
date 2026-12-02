@@ -469,8 +469,8 @@ async function notifyScheduledRunOutcome(run: DBTestRun): Promise<void> {
 		const endedRun = await testRunQueries.getRun(run.projectId, run.id);
 		if (endedRun) {
 			const results = await testRunQueries.listResultOutcomes(run.id);
-			await notifyScheduledTestsFailed(endedRun, results);
 			await triggerTestRunAutomations(endedRun, results);
+			await notifyScheduledTestsFailed(endedRun, results);
 		}
 	} catch (error) {
 		logger.error(`Could not notify the outcome of scheduled test run ${run.id}: ${String(error)}`, {

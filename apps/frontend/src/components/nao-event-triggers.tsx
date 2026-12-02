@@ -129,6 +129,7 @@ export function NaoEventTriggerRows({
 					key={eventType}
 					eventType={eventType}
 					trigger={trigger}
+					canUseRunEvents={context.canUseChatFeedback}
 					onChange={(updated) => onChange({ ...eventTriggers, [eventType]: updated })}
 					onRemove={() => onChange(removeNaoEventTrigger(eventTriggers, eventType))}
 					disabled={disabled}
@@ -162,42 +163,51 @@ export function addNaoEventTrigger(
 function RunOutcomeTriggerRow({
 	eventType,
 	trigger,
+	canUseRunEvents,
 	onChange,
 	onRemove,
 	disabled,
 }: {
 	eventType: NaoRunEventType;
 	trigger: AutomationRunOutcomeTrigger;
+	canUseRunEvents: boolean;
 	onChange: (trigger: AutomationRunOutcomeTrigger) => void;
 	onRemove: () => void;
 	disabled: boolean;
 }) {
 	const { Icon, label } = RUN_EVENT_ROWS[eventType];
 	return (
-		<div className='flex items-center justify-between gap-3 rounded-lg px-2 py-1.5'>
-			<div className='flex min-w-0 items-center gap-2'>
-				<Icon className='size-4 shrink-0 text-muted-foreground' />
-				<span className='text-sm font-medium'>{label}</span>
+		<div className='grid gap-1.5 rounded-lg px-2 py-1.5'>
+			<div className='flex items-center justify-between gap-3'>
+				<div className='flex min-w-0 items-center gap-2'>
+					<Icon className='size-4 shrink-0 text-muted-foreground' />
+					<span className='text-sm font-medium'>{label}</span>
+				</div>
+				<div className='flex items-center gap-1'>
+					<TriggerSelect
+						ariaLabel={`${label} outcomes`}
+						options={OUTCOME_OPTIONS}
+						selection={trigger.outcomes}
+						onChange={(outcomes) => onChange({ ...trigger, outcomes })}
+						disabled={disabled}
+						canUseChatSource
+					/>
+					<button
+						type='button'
+						onClick={onRemove}
+						disabled={disabled}
+						aria-label={`Remove ${label.toLowerCase()} trigger`}
+						className='inline-flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50'
+					>
+						<Trash2 className='size-3.5' />
+					</button>
+				</div>
 			</div>
-			<div className='flex items-center gap-1'>
-				<TriggerSelect
-					ariaLabel={`${label} outcomes`}
-					options={OUTCOME_OPTIONS}
-					selection={trigger.outcomes}
-					onChange={(outcomes) => onChange({ ...trigger, outcomes })}
-					disabled={disabled}
-					canUseChatSource
-				/>
-				<button
-					type='button'
-					onClick={onRemove}
-					disabled={disabled}
-					aria-label={`Remove ${label.toLowerCase()} trigger`}
-					className='inline-flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50'
-				>
-					<Trash2 className='size-3.5' />
-				</button>
-			</div>
+			{!canUseRunEvents && (
+				<p className='text-xs text-muted-foreground'>
+					Only admins and context admins can run automations on test and recommendation runs.
+				</p>
+			)}
 		</div>
 	);
 }

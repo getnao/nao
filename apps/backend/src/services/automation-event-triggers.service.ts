@@ -1,31 +1,32 @@
 import type { NaoEventType, NaoRunEventType, RunOutcome, UserRole } from '@nao/shared/types';
 
-import type { DBTestRun } from '../db/abstractSchema';
+import type { DBContextRecommendationRun, DBTestRun } from '../db/abstractSchema';
 import { env } from '../env';
 import { startAutomationRun } from '../handlers/automation.handler';
 import type { AutomationWithSchedule } from '../queries/automation.queries';
 import * as automationQueries from '../queries/automation.queries';
+import * as recommendationQueries from '../queries/context-recommendation.queries';
 import * as projectQueries from '../queries/project.queries';
-import type { AutomationTriggerEvent, RecommendationRunTriggerEvent, RunTriggerEvent } from '../types/automation';
+import type {
+	AutomationTriggerEvent,
+	RecommendationRunTriggerEvent,
+	RunTriggerEvent,
+	TestRunTriggerEvent,
+} from '../types/automation';
 import { logger } from '../utils/logger';
 import { assertProjectCloudBillingAccess, isProjectUserReadOnly } from './cloud-billing-access.service';
 
 const CONTEXT_EVENT_OWNER_ROLES: readonly UserRole[] = ['admin', 'context_admin'];
 const MAX_LISTED_FAILED_TESTS = 20;
+const RECOMMENDATION_RUN_OUTCOMES: Partial<Record<DBContextRecommendationRun['status'], RunOutcome>> = {
+	completed: 'succeeded',
+	failed: 'failed',
+};
 
 type EndedTestRun = Pick<
 	DBTestRun,
 	'id' | 'projectId' | 'status' | 'errorMessage' | 'passedAttempts' | 'totalAttempts'
 >;
-
-type EndedRecommendationRun = {
-	projectId: string;
-	outcome: RunOutcome;
-	errorMessage?: string | null;
-	newRecommendations?: RecommendationRunTriggerEvent['newRecommendations'];
-	updatedCount?: number;
-	resolvedCount?: number;
-};
 
 type EventTriggeredAutomations = {
 	projectId: string;
@@ -40,32 +41,18 @@ export async function triggerTestRunAutomations(
 	run: EndedTestRun,
 	results: { testName: string; passed: boolean }[],
 ): Promise<void> {
-	const outcome = getTestRunOutcome(run);
-	if (!outcome) {
-		return;
-	}
-	await triggerRunOutcomeAutomations(run.projectId, {
-		kind: 'test_run',
-		outcome,
-		errorMessage: run.status === 'failed' ? (run.errorMessage ?? 'The run stopped before it finished.') : null,
-		passedAttempts: run.passedAttempts,
-		totalAttempts: run.totalAttempts,
-		failedTests: listFailedTests(results),
-		url: toAbsoluteUrl(`/context-hub?testRun=${run.id}`),
-	});
+	await triggerRunOutcomeAutomations(run.projectId, 'test_run', async () => buildTestRunEvent(run, results));
 }
 
-/** Starts the automations listening to the end of context recommendations runs. */
-export async function triggerRecommendationRunAutomations(run: EndedRecommendationRun): Promise<void> {
-	await triggerRunOutcomeAutomations(run.projectId, {
-		kind: 'recommendation_run',
-		outcome: run.outcome,
-		errorMessage: run.errorMessage ?? null,
-		newRecommendations: run.newRecommendations ?? [],
-		updatedCount: run.updatedCount ?? 0,
-		resolvedCount: run.resolvedCount ?? 0,
-		url: toAbsoluteUrl('/settings/recommendations'),
-	});
+/** Reads the run back, as a user may have cancelled it meanwhile, which is no outcome. */
+export async function triggerRecommendationRunAutomations(
+	projectId: string,
+	runId: string,
+	resolvedCount: number,
+): Promise<void> {
+	await triggerRunOutcomeAutomations(projectId, 'recommendation_run', () =>
+		buildRecommendationRunEvent(projectId, runId, resolvedCount),
+	);
 }
 
 /** Starts every automation of the project listening to this event, whose owner may still receive it. */
@@ -122,18 +109,68 @@ export function toAbsoluteUrl(path: string): string {
 	return `${env.BETTER_AUTH_URL.replace(/\/$/, '')}${path}`;
 }
 
-async function triggerRunOutcomeAutomations(projectId: string, event: RunTriggerEvent): Promise<void> {
-	const eventType: NaoRunEventType = event.kind;
-	await runWhenAutomationsEnabled(eventType, () =>
-		startEventTriggeredAutomations({
+async function triggerRunOutcomeAutomations(
+	projectId: string,
+	eventType: NaoRunEventType,
+	buildEvent: () => Promise<RunTriggerEvent | null>,
+): Promise<void> {
+	await runWhenAutomationsEnabled(eventType, async () => {
+		const event = await buildEvent();
+		if (!event) {
+			return;
+		}
+		await startEventTriggeredAutomations({
 			projectId,
 			eventType,
 			event,
 			matches: (automation) => Boolean(automation.eventTriggers[eventType]?.outcomes.includes(event.outcome)),
 			canOwnerReceive: async (automation) =>
 				canRoleReceiveContextEvents(await projectQueries.getUserRoleInProject(projectId, automation.userId)),
-		}),
-	);
+		});
+	});
+}
+
+function buildTestRunEvent(
+	run: EndedTestRun,
+	results: { testName: string; passed: boolean }[],
+): TestRunTriggerEvent | null {
+	const outcome = getTestRunOutcome(run);
+	if (!outcome) {
+		return null;
+	}
+	return {
+		kind: 'test_run',
+		outcome,
+		errorMessage: run.status === 'failed' ? (run.errorMessage ?? 'The run stopped before it finished.') : null,
+		passedAttempts: run.passedAttempts,
+		totalAttempts: run.totalAttempts,
+		failedTests: listFailedTests(results),
+		url: toAbsoluteUrl(`/context-hub?testRun=${run.id}`),
+	};
+}
+
+/** Every recommendation the run saved carries its id: the ones first seen since it started are new. */
+async function buildRecommendationRunEvent(
+	projectId: string,
+	runId: string,
+	resolvedCount: number,
+): Promise<RecommendationRunTriggerEvent | null> {
+	const run = await recommendationQueries.getRunById(projectId, runId);
+	const outcome = run ? RECOMMENDATION_RUN_OUTCOMES[run.status] : null;
+	if (!run || !outcome) {
+		return null;
+	}
+	const recommendations = outcome === 'succeeded' ? await recommendationQueries.listRunRecommendations(runId) : [];
+	const created = recommendations.filter((recommendation) => recommendation.firstSeenAt >= run.startedAt);
+	return {
+		kind: 'recommendation_run',
+		outcome,
+		errorMessage: run.errorMessage ?? null,
+		newRecommendations: created.map(({ title, summary, impactScore }) => ({ title, summary, impactScore })),
+		updatedCount: recommendations.length - created.length,
+		resolvedCount,
+		url: toAbsoluteUrl('/settings/recommendations'),
+	};
 }
 
 /** A paused schedule stops every trigger of the automation, like it does for the webhook. */

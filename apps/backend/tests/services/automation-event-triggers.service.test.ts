@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
 	listEventTriggeredAutomations: vi.fn(),
 	startAutomationRun: vi.fn(),
+	getRunById: vi.fn(),
+	listRunRecommendations: vi.fn(),
 	roles: {} as Record<string, 'admin' | 'context_admin' | 'user' | 'viewer' | null>,
 }));
 
@@ -10,6 +12,10 @@ vi.mock('../../src/env', () => ({ env: { BETA_AUTOMATIONS_ENABLED: true, BETTER_
 vi.mock('../../src/handlers/automation.handler', () => ({ startAutomationRun: mocks.startAutomationRun }));
 vi.mock('../../src/queries/automation.queries', () => ({
 	listEventTriggeredAutomations: mocks.listEventTriggeredAutomations,
+}));
+vi.mock('../../src/queries/context-recommendation.queries', () => ({
+	getRunById: mocks.getRunById,
+	listRunRecommendations: mocks.listRunRecommendations,
 }));
 vi.mock('../../src/queries/project.queries', () => ({
 	getUserRoleInProject: vi.fn(async (_projectId: string, userId: string) => mocks.roles[userId] ?? null),
@@ -98,19 +104,18 @@ describe('run outcome automation triggers', () => {
 	});
 
 	it('only starts recommendation run automations owned by admins or context admins', async () => {
+		const startedAt = new Date('2026-12-01T10:00:00Z');
+		mocks.getRunById.mockResolvedValue({ status: 'completed', errorMessage: null, startedAt });
+		mocks.listRunRecommendations.mockResolvedValue([
+			{ title: 'Document churn', summary: 'Churn is unclear', impactScore: 40, firstSeenAt: startedAt },
+			{ title: 'Older one', summary: 'Seen before', impactScore: 10, firstSeenAt: new Date('2026-11-01') },
+		]);
 		mocks.listEventTriggeredAutomations.mockResolvedValue([
 			buildAutomation('admin-owned', 'recommendation_run', ['succeeded']),
 			buildAutomation('user-owned', 'recommendation_run', ['succeeded'], 'user-id'),
 		]);
-		const newRecommendations = [{ title: 'Document churn', summary: 'Churn is unclear', impactScore: 40 }];
 
-		await triggerRecommendationRunAutomations({
-			projectId: 'project-id',
-			outcome: 'succeeded',
-			newRecommendations,
-			updatedCount: 2,
-			resolvedCount: 1,
-		});
+		await triggerRecommendationRunAutomations('project-id', 'recommendation-run-id', 1);
 
 		expect(startedAutomationIds()).toEqual(['admin-owned']);
 		expect(mocks.startAutomationRun).toHaveBeenCalledWith(
@@ -121,12 +126,27 @@ describe('run outcome automation triggers', () => {
 					kind: 'recommendation_run',
 					outcome: 'succeeded',
 					errorMessage: null,
-					newRecommendations,
-					updatedCount: 2,
+					newRecommendations: [{ title: 'Document churn', summary: 'Churn is unclear', impactScore: 40 }],
+					updatedCount: 1,
 					resolvedCount: 1,
 					url: 'https://nao.test/settings/recommendations',
 				},
 			}),
 		);
+	});
+
+	it.each([
+		{ status: 'failed', started: ['on-failure'] },
+		{ status: 'cancelled', started: [] },
+	])('reads the outcome of a $status recommendation run back', async ({ status, started }) => {
+		mocks.getRunById.mockResolvedValue({ status, errorMessage: 'boom', startedAt: new Date() });
+		mocks.listEventTriggeredAutomations.mockResolvedValue([
+			buildAutomation('on-success', 'recommendation_run', ['succeeded']),
+			buildAutomation('on-failure', 'recommendation_run', ['failed']),
+		]);
+
+		await triggerRecommendationRunAutomations('project-id', 'recommendation-run-id', 0);
+
+		expect(startedAutomationIds()).toEqual(started);
 	});
 });

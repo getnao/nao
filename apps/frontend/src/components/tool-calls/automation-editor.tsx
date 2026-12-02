@@ -39,16 +39,22 @@ export const UpdateAutomationToolCall = ({ toolPart }: ToolCallComponentProps) =
 		return <ToolCallWrapper title={isSettled ? 'Could not update the automation' : 'Updating the automation...'} />;
 	}
 
+	const changedFields = output.changedFields.map(toCurrentField);
 	return (
-		<ToolCallWrapper title={`Updated the ${formatFieldList(output.changedFields)}`}>
+		<ToolCallWrapper title={`Updated the ${formatFieldList(changedFields)}`}>
 			<dl className='grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1.5 p-3 text-xs'>
-				{output.changedFields.map((field) => (
+				{changedFields.map((field) => (
 					<UpdatedField key={field} field={field} result={output} />
 				))}
 			</dl>
 		</ToolCallWrapper>
 	);
 };
+
+/** Chats saved before nao events were grouped report the feedback trigger as its own field. */
+function toCurrentField(field: AutomationDraftField | 'feedback'): AutomationDraftField {
+	return field === 'feedback' ? 'events' : field;
+}
 
 function UpdatedField({ field, result }: { field: AutomationDraftField; result: AutomationDraftUpdateResult }) {
 	return (
