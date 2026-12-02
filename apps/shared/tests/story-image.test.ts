@@ -73,7 +73,7 @@ describe('findStoryImageSources', () => {
 
 	it('keeps only the wanted links, so unrelated ones do not use up the candidate limit', () => {
 		const links = Array.from({ length: 300 }, (_, index) => `https://docs.example.com/page-${index}`);
-		const code = [`${links.join(' ')} "gs://acme-assets/marketing/hero.png"`];
+		const code = [`${links.join(' ')} gs://acme-assets/marketing/hero.png`];
 		const isWanted = (src: string) => isReadableSource(src, READABLE);
 		expect(findStoryImageSources(code, {}, { isWanted })).toEqual(['gs://acme-assets/marketing/hero.png']);
 	});
