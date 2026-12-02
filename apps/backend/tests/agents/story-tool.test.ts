@@ -74,6 +74,17 @@ describe('story create', () => {
 			'dbt Charts board 1 — fix any error it reports before considering this story complete:\n\n3 rows | revenue: 10–20',
 		);
 	});
+
+	it('tells the agent when the boards of a saved story could not be checked', async () => {
+		vi.spyOn(dbtCharts, 'reportStoryBoards').mockRejectedValue(new Error('fetch failed'));
+
+		const output = await createStory('Unchecked board', '```dbt-charts\ntitle: Revenue\n```');
+
+		expect(output).toMatchObject({
+			success: true,
+			board_reports: [expect.stringContaining('could not be checked: fetch failed')],
+		});
+	});
 });
 
 function createStory(title: string, code = `# ${title}\n`) {

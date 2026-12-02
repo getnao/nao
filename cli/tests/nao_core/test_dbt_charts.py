@@ -90,8 +90,18 @@ def test_dates_reach_dbt_charts_as_dates(warehouse: Warehouse, tmp_path: Path):
             "setup_sql is not supported",
         ),
         ("title: [", {"warehouse": "duckdb"}, "ERR-YAML-SYNTAX"),
+        (BOARD.replace("SELECT month, revenue FROM", "DELETE FROM"), {"warehouse": "duckdb"}, "ERR-MUTATING-SQL"),
+        (BOARD.replace("ORDER BY month", "; DROP TABLE orders"), {"warehouse": "duckdb"}, "ERR-MUTATING-SQL"),
     ],
-    ids=["file source", "unknown source", "no default among several databases", "setup sql", "invalid yaml"],
+    ids=[
+        "file source",
+        "unknown source",
+        "no default among several databases",
+        "setup sql",
+        "invalid yaml",
+        "write statement",
+        "second statement",
+    ],
 )
 def test_reports_a_board_it_refuses_without_running_its_query(
     board: str, databases: dict[str, str], error: str, warehouse: Warehouse, tmp_path: Path

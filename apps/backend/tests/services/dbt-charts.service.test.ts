@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
@@ -11,6 +14,7 @@ vi.mock('../../src/services/excluded-columns.service', () => ({
 }));
 
 import { readBoardGuide, renderBoardAsViewer, reportStoryBoards } from '../../src/services/dbt-charts.service';
+import { useTemporaryFolders } from '../helpers/temporary-folders';
 import { createToolContext } from '../helpers/tool-context';
 
 const VIEWER = { projectId: 'project-1', userId: 'viewer-1' };
@@ -18,7 +22,16 @@ const ORDERS_TABLE = { databaseType: 'duckdb', database: 'shop', schema: 'main',
 const VIEWER_CONTEXT = createToolContext({
 	...VIEWER,
 	warehouseTableAccess: { enforced: true, strict: true, tables: [ORDERS_TABLE] },
+	warehouseColumnSecurity: {
+		enforced: true,
+		tables: [{ ...ORDERS_TABLE, restrictedColumns: ['cost'], access: 'restricted', deniedColumns: ['cost'] }],
+	},
+	warehouseRowSecurity: {
+		enforced: true,
+		tables: [{ ...ORDERS_TABLE, constraintColumns: ['region'], access: 'predicate', predicate: "region = 'west'" }],
+	},
 });
+const EMPTY_TAG_VARIABLES = { user_id: '', user_email: '', user_groups: '', project_id: '', chat_id: '' };
 const RENDERED = { output: '<html>board</html>', errors: [], warnings: [] };
 const STORY = [
 	'# Orders',
@@ -33,6 +46,7 @@ const STORY = [
 	'````',
 ].join('\n');
 
+const createTemporaryFolder = useTemporaryFolders();
 const fetchMock = vi.fn<(url: string, init: RequestInit) => Promise<Response>>();
 const sentBody = (call = 0) => JSON.parse(String(fetchMock.mock.calls[call][1].body));
 
@@ -63,6 +77,32 @@ describe('renderBoardAsViewer', () => {
 				enforced: true,
 				tables: [{ database_type: 'duckdb', database: 'shop', schema: 'main', table: 'orders' }],
 			},
+			column_security: { enforced: true, tables: [expect.objectContaining({ denied_columns: ['cost'] })] },
+			row_security: { enforced: true, tables: [expect.objectContaining({ predicate: "region = 'west'" })] },
+		});
+	});
+
+	it('tags the queries of the board with the database each one runs on', async () => {
+		const projectFolder = createTemporaryFolder('nao-board-tags-');
+		fs.writeFileSync(
+			path.join(projectFolder, 'nao_config.yaml'),
+			'databases:\n  - name: shop\n    type: duckdb\n  - name: lake\n    type: duckdb\n',
+		);
+		mocks.buildChatlessToolContext.mockResolvedValue({
+			...VIEWER_CONTEXT,
+			projectFolder,
+			sqlQueryTag: {
+				config: { template: 'nao {{ database_id }}', position: 'end' },
+				variables: { ...EMPTY_TAG_VARIABLES, source: 'story' },
+				defaultDatabaseId: '',
+			},
+		});
+
+		await renderBoardAsViewer(VIEWER, { board: 'title: Orders', format: 'html' });
+
+		expect(sentBody().query_tags).toEqual({
+			shop: { comment: 'nao shop', position: 'end' },
+			lake: { comment: 'nao lake', position: 'end' },
 		});
 	});
 

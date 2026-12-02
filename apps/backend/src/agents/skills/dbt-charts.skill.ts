@@ -23,7 +23,7 @@ The guide below is written by dbt Labs for their own tools. In nao:
 - \`source:\` is the name of a nao database, the one execute_sql takes as database_id. Omit it when the project has a single database. Data files, \`sources:\` entries, \`dbt_charts.yml\` and \`setup_sql\` are not available.
 - Queries are read-only and run as the person looking at the board, with their own data access.
 - \`ref()\` and \`source()\` resolve when the project holds a dbt project with a compiled manifest.
-- \`execute_sql(source=…)\` is nao's execute_sql: explore tables and test each query with it first.
+- \`execute_sql(source=…)\` is nao's execute_sql, where the source goes in database_id: explore tables and test each query with it first.
 - \`render_board\` is the story tool: creating or updating the story returns one \`board_reports\` entry per board, with what it draws and its errors. Fix every error before you finish.
 - \`get_skill('<page>')\` is load_skill with \`${PAGE_PREFIX}<page>\`.
 - A board stands alone: it cannot read a nao query_id, and nao <chart> tags cannot read its queries.

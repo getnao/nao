@@ -553,7 +553,8 @@ async function storyBoardReports(context: ToolContext, code: string): Promise<{ 
 		return reports.length > 0 ? { board_reports: reports } : {};
 	} catch (error) {
 		console.error('Failed to render the dbt Charts boards of a story', error);
-		return {};
+		const reason = error instanceof Error ? error.message : String(error);
+		return { board_reports: [`The story is saved, but its dbt Charts boards could not be checked: ${reason}`] };
 	}
 }
 

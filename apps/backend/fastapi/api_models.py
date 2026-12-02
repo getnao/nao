@@ -206,12 +206,16 @@ class ExecuteSQLRequest(StrictRequestModel):
 
 
 class RenderBoardRequest(ExecuteSQLRequest):
-    """A dbt Charts board, with the access its queries run under. Each query sets `sql` and `database_id` in turn."""
+    """A dbt Charts board, with the access its queries run under.
+
+    Each query sets `sql`, `database_id` and the tag of its database in turn.
+    """
 
     sql: str = ""
     board: str
     variables: dict[str, Any] = {}
     format: Literal["html", "text"] = "html"
+    query_tags: dict[str, QueryTag] = {}
 
 
 class ExecuteSQLResponse(BaseModel):

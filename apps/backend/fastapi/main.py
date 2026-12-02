@@ -744,7 +744,10 @@ def render_dbt_charts_board(request: RenderBoardRequest):
         config = _load_project_config(project_path, request.env_vars)
 
         def run_sql(database: str, sql: str) -> pd.DataFrame:
-            query = request.model_copy(update={"sql": sql, "database_id": database})
+            query_tag = request.query_tags.get(database, request.query_tag)
+            query = request.model_copy(
+                update={"sql": sql, "database_id": database, "query_tag": query_tag}
+            )
             return _run_sql(query)[0]
 
         return asdict(

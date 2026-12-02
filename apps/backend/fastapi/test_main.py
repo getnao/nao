@@ -1752,6 +1752,44 @@ def test_dbt_charts_board_queries_go_through_the_sql_guards(duckdb_project_with_
     assert "alice@example.com" not in response.json()["output"]
 
 
+def test_dbt_charts_board_query_carries_the_tag_of_its_database(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    pytest.importorskip("dbt_charts")
+    executed: list[str] = []
+
+    class DatabaseConfig:
+        name = "warehouse"
+        type = "duckdb"
+        allow_listed_only = False
+
+        def get_database_name(self) -> str:
+            return "warehouse"
+
+        def requires_user_access_token(self) -> bool:
+            return False
+
+        def execute_sql(self, sql: str):
+            executed.append(sql)
+            return main.pd.DataFrame({"id": [1]})
+
+    config = SimpleNamespace(databases=[DatabaseConfig()])
+    monkeypatch.setattr(main.NaoConfig, "try_load", staticmethod(lambda *args, **kwargs: config))
+
+    response = TestClient(app, headers=INTERNAL_HEADERS).post(
+        "/dbt_charts/render",
+        json={
+            "board": USERS_BOARD.format(columns="id"),
+            "format": "text",
+            "nao_project_folder": str(tmp_path),
+            "table_access": UNENFORCED_TABLE_ACCESS,
+            "query_tag": {"comment": "nao"},
+            "query_tags": {"warehouse": {"comment": "nao warehouse"}, "lake": {"comment": "nao lake"}},
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    assert [sql.splitlines()[0] for sql in executed] == ["/* nao warehouse */"]
+
+
 def test_dbt_charts_routes_say_when_the_extra_is_not_installed(monkeypatch):
     monkeypatch.delattr(nao_core, "dbt_charts", raising=False)
     monkeypatch.setitem(sys.modules, "nao_core.dbt_charts", None)

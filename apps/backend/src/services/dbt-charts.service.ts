@@ -2,9 +2,11 @@ import { story } from '@nao/shared/tools';
 
 import { env } from '../env';
 import type { ChatlessToolContext, ToolContext } from '../types/tools';
+import { extractConfiguredDatabases } from '../utils/nao-config';
 import { buildChatlessToolContext } from './agent';
 import { resolveExcludedColumnEnforcement } from './excluded-columns.service';
 import { isWarehouseSqlEnabled } from './semantic-layer.service';
+import { serializeRunSqlQueryTag } from './sql-query-tag.service';
 import { buildWarehouseSqlOptions, requestWarehouseSql, WarehouseSqlError } from './warehouse-sql.service';
 
 export interface BoardRequest {
@@ -52,7 +54,7 @@ export async function renderBoard(
 	try {
 		return await requestWarehouseSql<RenderedBoard>(
 			'/dbt_charts/render',
-			{ ...request },
+			{ ...request, query_tags: serializeBoardQueryTags(toolContext) },
 			buildWarehouseSqlOptions({ toolContext, enforceExcludedColumns }, undefined),
 		);
 	} catch (error) {
@@ -80,6 +82,18 @@ export async function readBoardGuide(page: string): Promise<string> {
 		throw new Error(typeof result.detail === 'string' ? result.detail : `dbt Charts has no "${page}" guide.`);
 	}
 	return result.body;
+}
+
+/** A board names the database of each of its queries, so their tag is rendered for every database of the project. */
+function serializeBoardQueryTags({ projectFolder, sqlQueryTag }: ToolContext | ChatlessToolContext) {
+	if (!sqlQueryTag) {
+		return undefined;
+	}
+	const tags = extractConfiguredDatabases(projectFolder).map(({ id }) => [
+		id,
+		serializeRunSqlQueryTag(sqlQueryTag, id),
+	]);
+	return Object.fromEntries(tags.filter(([, tag]) => tag));
 }
 
 function unrendered(reason: string): RenderedBoard {
