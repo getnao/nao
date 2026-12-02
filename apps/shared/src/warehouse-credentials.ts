@@ -2,6 +2,13 @@ export type WarehouseCredentialInputType = 'boolean' | 'json' | 'number' | 'pass
 
 export type WarehouseAuthenticationMethod = 'password' | 'private_key' | 'token';
 
+export interface WarehouseAuthenticationMethodDefinition {
+	value: string;
+	label: string;
+	credentialFields: readonly string[];
+	requiredFields: readonly string[];
+}
+
 export type WarehouseCredentialFormKey =
 	| 'accessToken'
 	| 'accountId'
@@ -375,12 +382,121 @@ export const WAREHOUSE_PROVIDER_CATALOG = {
 
 export type WarehouseProvider = keyof typeof WAREHOUSE_PROVIDER_CATALOG;
 
+export const SNOWFLAKE_AUTH_MODES = [
+	{
+		value: 'password',
+		label: 'Password',
+		credentialFields: ['password'],
+		requiredFields: ['password'],
+	},
+	{
+		value: 'private_key',
+		label: 'Key pair',
+		credentialFields: ['private_key', 'passphrase'],
+		requiredFields: ['private_key'],
+	},
+	{
+		value: 'programmatic_access_token',
+		label: 'Programmatic access token',
+		credentialFields: ['token'],
+		requiredFields: ['token'],
+	},
+] as const satisfies readonly WarehouseAuthenticationMethodDefinition[];
+
+export type SnowflakeAuthMode = (typeof SNOWFLAKE_AUTH_MODES)[number]['value'];
+
+export const WAREHOUSE_AUTHENTICATION_METHODS = {
+	snowflake: SNOWFLAKE_AUTH_MODES,
+} as const satisfies Partial<Record<WarehouseProvider, readonly WarehouseAuthenticationMethodDefinition[]>>;
+
 export const WAREHOUSE_SSH_TUNNEL_PROVIDERS: ReadonlySet<WarehouseProvider> = new Set([
 	'mssql',
 	'mysql',
 	'postgres',
 	'redshift',
 ]);
+
+export type WarehouseSshTunnelFormKey =
+	| 'sshHost'
+	| 'sshPort'
+	| 'sshUsername'
+	| 'sshPrivateKey'
+	| 'sshPrivateKeyPassphrase'
+	| 'sshHostKey';
+
+export interface WarehouseSshTunnelFieldDefinition {
+	yamlKey: string;
+	formKey: WarehouseSshTunnelFormKey;
+	label: string;
+	input: 'number' | 'password' | 'text' | 'textarea';
+	required: boolean;
+	secret: boolean;
+	placeholder: string;
+	hint?: string;
+	fullWidth?: boolean;
+	rows?: number;
+}
+
+export const WAREHOUSE_SSH_TUNNEL_FIELDS: readonly WarehouseSshTunnelFieldDefinition[] = [
+	{
+		yamlKey: 'ssh_host',
+		formKey: 'sshHost',
+		label: 'Bastion Host',
+		input: 'text',
+		required: true,
+		secret: false,
+		placeholder: 'bastion.example.com',
+	},
+	{
+		yamlKey: 'ssh_port',
+		formKey: 'sshPort',
+		label: 'Bastion Port',
+		input: 'number',
+		required: true,
+		secret: false,
+		placeholder: '22',
+	},
+	{
+		yamlKey: 'ssh_username',
+		formKey: 'sshUsername',
+		label: 'SSH Username',
+		input: 'text',
+		required: true,
+		secret: false,
+		placeholder: 'nao',
+	},
+	{
+		yamlKey: 'ssh_private_key_passphrase',
+		formKey: 'sshPrivateKeyPassphrase',
+		label: 'Private Key Passphrase',
+		input: 'password',
+		required: false,
+		secret: true,
+		placeholder: 'Enter your key passphrase',
+	},
+	{
+		yamlKey: 'ssh_private_key',
+		formKey: 'sshPrivateKey',
+		label: 'SSH Private Key',
+		input: 'textarea',
+		required: true,
+		secret: true,
+		placeholder: '-----BEGIN OPENSSH PRIVATE KEY-----\n…\n-----END OPENSSH PRIVATE KEY-----',
+		fullWidth: true,
+		rows: 6,
+	},
+	{
+		yamlKey: 'ssh_host_key',
+		formKey: 'sshHostKey',
+		label: 'Bastion Host Key',
+		input: 'text',
+		required: true,
+		secret: false,
+		placeholder: 'bastion.example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA…',
+		hint: "The bastion's public SSH host key",
+		fullWidth: true,
+	},
+];
 
 export const WAREHOUSE_PROVIDERS = Object.keys(WAREHOUSE_PROVIDER_CATALOG) as [
 	WarehouseProvider,
@@ -416,6 +532,14 @@ export function getWarehouseCredentialLabel(provider: WarehouseProvider, fieldPa
 		}
 	}
 	return fieldPath.split('.').at(-1)?.replaceAll('_', ' ') ?? fieldPath;
+}
+
+export function isSnowflakeAuthenticationFieldRequired(method: string, yamlKey: string): boolean {
+	return (
+		SNOWFLAKE_AUTH_MODES.find((candidate) => candidate.value === method)?.requiredFields.some(
+			(requiredField) => requiredField === yamlKey,
+		) ?? false
+	);
 }
 
 function standardSqlFields(): readonly WarehouseCredentialFieldDefinition[] {

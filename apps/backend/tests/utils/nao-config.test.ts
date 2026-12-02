@@ -11,6 +11,7 @@ import {
 	extractRequiredSyncEnvVars,
 	extractRulesFile,
 	extractWarehouseConfigSummary,
+	extractWarehouseConfigSummaryFromYaml,
 	extractWarehouseConnectionFromYaml,
 	resolveEnvReferences,
 	rewriteWarehouseConfig,
@@ -84,6 +85,7 @@ describe('extractWarehouseConfigSummary', () => {
 				name: 'analytics',
 				provider: 'snowflake',
 				database: 'ANALYTICS',
+				authenticationMethod: 'programmatic_access_token',
 				fields: [
 					{
 						name: 'database',
@@ -151,6 +153,74 @@ describe('extractWarehouseConfigSummary', () => {
 		expect(JSON.stringify(summary)).not.toContain('BIGQUERY_CLIENT_EMAIL');
 		expect(JSON.stringify(summary)).not.toContain('partition_filters');
 		expect(JSON.stringify(summary)).not.toContain('"sso"');
+	});
+
+	it.each([
+		['password', ['    password: secret'], 'password'],
+		['private key', ['    private_key: private-key'], 'private_key'],
+		[
+			'programmatic access token',
+			['    authenticator: programmatic_access_token', '    token: token'],
+			'programmatic_access_token',
+		],
+	] as const)('identifies Snowflake %s authentication', (_label, authentication, expected) => {
+		const summary = extractWarehouseConfigSummaryFromYaml(
+			['databases:', '  - name: analytics', '    type: snowflake', ...authentication].join('\n'),
+		);
+
+		expect(summary?.connections[0]?.authenticationMethod).toBe(expected);
+	});
+
+	it('summarizes SSH tunnels without returning their secrets', () => {
+		const summary = extractWarehouseConfigSummaryFromYaml(
+			[
+				'databases:',
+				'  - name: tunneled',
+				'    type: postgres',
+				'    ssh_tunnel:',
+				`      ssh_host: "\${{ env('SSH_HOST') }}"`,
+				`      ssh_port: "\${{ env('SSH_PORT') }}"`,
+				'      ssh_username: nao',
+				`      ssh_private_key: "\${{ env('SSH_PRIVATE_KEY') }}"`,
+				'      ssh_private_key_passphrase: literal-passphrase',
+				`      ssh_host_key: "\${{ env('SSH_HOST_KEY') }}"`,
+				'  - name: direct',
+				'    type: mysql',
+				'  - name: unsupported',
+				'    type: bigquery',
+				'    ssh_tunnel:',
+				'      ssh_host: ignored.example.com',
+			].join('\n'),
+			'nao_config.yaml',
+			{
+				SSH_HOST: 'bastion.example.com',
+				SSH_PORT: '22',
+				SSH_PRIVATE_KEY: 'private-key-material',
+				SSH_HOST_KEY: 'bastion.example.com ssh-ed25519 public-host-key',
+			},
+		);
+
+		expect(summary?.connections[0]?.sshTunnel).toEqual({
+			configured: true,
+			sshHost: 'bastion.example.com',
+			sshPort: 22,
+			sshUsername: 'nao',
+			sshHostKey: 'bastion.example.com ssh-ed25519 public-host-key',
+			privateKeyConfigured: true,
+			passphraseConfigured: true,
+		});
+		expect(summary?.connections[1]?.sshTunnel).toEqual({
+			configured: false,
+			sshHost: null,
+			sshPort: null,
+			sshUsername: null,
+			sshHostKey: null,
+			privateKeyConfigured: false,
+			passphraseConfigured: false,
+		});
+		expect(summary?.connections[2]?.sshTunnel).toBeUndefined();
+		expect(JSON.stringify(summary)).not.toContain('private-key-material');
+		expect(JSON.stringify(summary)).not.toContain('literal-passphrase');
 	});
 
 	it('returns null when nao_config.yaml is absent', () => {
@@ -335,6 +405,172 @@ describe('rewriteWarehouseConfig', () => {
 
 		expect(result.supersededEnvVarNames).toEqual([oldPassword]);
 		expect(result.supersededEnvVarNames).not.toContain(sharedHost);
+	});
+
+	it('removes optional connection and SSH tunnel fields', () => {
+		const schemaEnvVar = 'OLD_SCHEMA';
+		const passphraseEnvVar = 'OLD_PASSPHRASE';
+		const dir = createProject({
+			naoConfig: [
+				'databases:',
+				'  - name: analytics',
+				'    type: postgres',
+				`    schema_name: "\${{ env('${schemaEnvVar}') }}"`,
+				'    ssh_tunnel:',
+				'      ssh_host: bastion.example.com',
+				'      ssh_port: 22',
+				'      ssh_username: nao',
+				'      ssh_private_key: private-key',
+				`      ssh_private_key_passphrase: "\${{ env('${passphraseEnvVar}') }}"`,
+				'      ssh_host_key: bastion.example.com ssh-ed25519 public-key',
+			],
+		});
+		const configHash = extractWarehouseConfigSummary(dir)!.configHash;
+
+		const result = rewriteWarehouseConfig(
+			dir,
+			'analytics',
+			configHash,
+			{},
+			{
+				removeFields: ['schema_name'],
+				sshTunnel: {
+					action: 'update',
+					values: {},
+					removeFields: ['sshPrivateKeyPassphrase'],
+				},
+			},
+		);
+
+		expect(result.yaml).not.toContain('schema_name:');
+		expect(result.yaml).not.toContain('ssh_private_key_passphrase:');
+		expect(result.supersededEnvVarNames).toEqual([schemaEnvVar, passphraseEnvVar]);
+	});
+
+	it('creates an SSH tunnel while keeping its secrets out of YAML', () => {
+		const dir = createProject({
+			naoConfig: [
+				'databases:',
+				'  - name: analytics',
+				'    type: postgres',
+				'    host: private-db.internal',
+				'    user: nao',
+				'    password: secret',
+			],
+		});
+		const configHash = extractWarehouseConfigSummary(dir)!.configHash;
+
+		const result = rewriteWarehouseConfig(
+			dir,
+			'analytics',
+			configHash,
+			{},
+			{
+				sshTunnel: {
+					action: 'update',
+					values: {
+						sshHost: 'bastion.example.com',
+						sshPort: 22,
+						sshUsername: 'tunnel-user',
+						sshPrivateKey: 'private-key-material',
+						sshPrivateKeyPassphrase: 'key-passphrase',
+						sshHostKey: 'bastion.example.com ssh-ed25519 public-key',
+					},
+				},
+			},
+		);
+
+		const privateKeyEnvVar = result.envVarNames['ssh_tunnel.ssh_private_key'];
+		const passphraseEnvVar = result.envVarNames['ssh_tunnel.ssh_private_key_passphrase'];
+		expectFreshEnvVarName(privateKeyEnvVar, 'NAO_WAREHOUSE_ANALYTICS_SSH_PRIVATE_KEY');
+		expectFreshEnvVarName(passphraseEnvVar, 'NAO_WAREHOUSE_ANALYTICS_SSH_PRIVATE_KEY_PASSPHRASE');
+		expect(result.yaml).toContain('ssh_host: bastion.example.com');
+		expect(result.yaml).toContain('ssh_port: 22');
+		expect(result.yaml).toContain('ssh_username: tunnel-user');
+		expect(result.yaml).toContain('ssh_host_key: bastion.example.com ssh-ed25519 public-key');
+		expect(result.yaml).toContain(`ssh_private_key: \${{ env('${privateKeyEnvVar}') }}`);
+		expect(result.yaml).toContain(passphraseEnvVar);
+		expect(result.yaml).not.toContain('private-key-material');
+		expect(result.yaml).not.toContain('key-passphrase');
+		expect(
+			extractWarehouseConnectionFromYaml(result.yaml, 'analytics', {
+				[privateKeyEnvVar]: '"private-key-material"',
+				[passphraseEnvVar]: '"key-passphrase"',
+			}).credentials.ssh_tunnel,
+		).toEqual({
+			ssh_host: 'bastion.example.com',
+			ssh_port: 22,
+			ssh_username: 'tunnel-user',
+			ssh_private_key: 'private-key-material',
+			ssh_private_key_passphrase: 'key-passphrase',
+			ssh_host_key: 'bastion.example.com ssh-ed25519 public-key',
+		});
+	});
+
+	it('patches and removes SSH tunnels without changing omitted fields', () => {
+		const oldPrivateKey = 'OLD_PRIVATE_KEY';
+		const oldPassphrase = 'OLD_PASSPHRASE';
+		const dir = createProject({
+			naoConfig: [
+				'databases:',
+				'  - name: analytics',
+				'    type: postgres',
+				'    ssh_tunnel:',
+				'      ssh_host: old-bastion.example.com',
+				'      ssh_port: 22',
+				'      ssh_username: tunnel-user',
+				`      ssh_private_key: "\${{ env('${oldPrivateKey}') }}"`,
+				`      ssh_private_key_passphrase: "\${{ env('${oldPassphrase}') }}"`,
+				'      ssh_host_key: old-bastion.example.com ssh-ed25519 public-key',
+			],
+		});
+		const configHash = extractWarehouseConfigSummary(dir)!.configHash;
+		const updated = rewriteWarehouseConfig(
+			dir,
+			'analytics',
+			configHash,
+			{},
+			{
+				sshTunnel: {
+					action: 'update',
+					values: {
+						sshHost: 'new-bastion.example.com',
+						sshPrivateKey: 'new-private-key',
+					},
+				},
+			},
+		);
+
+		expect(updated.yaml).toContain('ssh_host: new-bastion.example.com');
+		expect(updated.yaml).toContain('ssh_port: 22');
+		expect(updated.yaml).toContain('ssh_username: tunnel-user');
+		expect(updated.yaml).toContain(`ssh_private_key_passphrase: "\${{ env('${oldPassphrase}') }}"`);
+		expect(updated.yaml).toContain('ssh_host_key: old-bastion.example.com ssh-ed25519 public-key');
+		expect(updated.supersededEnvVarNames).toContain(oldPrivateKey);
+		expect(updated.supersededEnvVarNames).not.toContain(oldPassphrase);
+
+		const removed = rewriteWarehouseConfig(
+			dir,
+			'analytics',
+			configHash,
+			{},
+			{
+				sshTunnel: { action: 'remove' },
+			},
+		);
+		expect(removed.yaml).not.toContain('ssh_tunnel:');
+		expect(removed.supersededEnvVarNames).toEqual([oldPrivateKey, oldPassphrase]);
+	});
+
+	it('rejects SSH tunnel operations for unsupported providers', () => {
+		const dir = createProject({
+			naoConfig: ['databases:', '  - name: analytics', '    type: bigquery'],
+		});
+		const configHash = extractWarehouseConfigSummary(dir)!.configHash;
+
+		expect(() =>
+			rewriteWarehouseConfig(dir, 'analytics', configHash, {}, { sshTunnel: { action: 'remove' } }),
+		).toThrow('SSH tunnels are not supported by bigquery');
 	});
 
 	it('adds catalogued fields and rejects existing custom fields', () => {

@@ -2,9 +2,20 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { getWarehouseCredentialField, type WarehouseCredentialInputType } from '@nao/shared/warehouse-credentials';
+import {
+	getWarehouseCredentialField,
+	SNOWFLAKE_AUTH_MODES,
+	type SnowflakeAuthMode,
+	WAREHOUSE_SSH_TUNNEL_FIELDS,
+	WAREHOUSE_SSH_TUNNEL_PROVIDERS,
+	type WarehouseCredentialInputType,
+} from '@nao/shared/warehouse-credentials';
 
-import { warehouseProviderSchema } from '../types/warehouse';
+import {
+	type WarehouseConnectionCredentialsUpdate,
+	type WarehouseProvider,
+	warehouseProviderSchema,
+} from '../types/warehouse';
 import { HandlerError } from '../utils/error';
 import {
 	extractWarehouseConfigSummaryFromYaml,
@@ -17,13 +28,10 @@ import { validateWarehouseCredentials } from './onboarding/warehouse-provisionin
 import { getProjectRuntimeEnvVars } from './project-runtime-env';
 import { mergeProjectWarehouseEnvVars, withProjectWarehouseCredentialsLock } from './warehouse-credentials';
 
-type SaveWarehouseConnectionCredentialsInput = {
+type SaveWarehouseConnectionCredentialsInput = WarehouseConnectionCredentialsUpdate & {
 	projectId: string;
 	access: ContextExplorerFileAccess;
 	userId: string;
-	connectionName: string;
-	configHash: string;
-	values: Record<string, string>;
 };
 
 const CONFIG_PATH = '/nao_config.yaml';
@@ -49,6 +57,9 @@ async function saveWarehouseConnectionCredentialsLocked({
 	connectionName,
 	configHash,
 	values,
+	authenticationMethod,
+	removeFields = [],
+	sshTunnel,
 }: SaveWarehouseConnectionCredentialsInput): Promise<void> {
 	const currentYaml = await readWarehouseConfig(access);
 	if (!currentYaml) {
@@ -59,6 +70,13 @@ async function saveWarehouseConnectionCredentialsLocked({
 	const envVars = await getProjectRuntimeEnvVars(projectId);
 	const currentConnection = extractWarehouseConnectionFromYaml(currentYaml, connectionName, envVars);
 	const provider = warehouseProviderSchema.parse(currentConnection.provider);
+	assertRemovableWarehouseFields(provider, removeFields, values);
+	if (authenticationMethod) {
+		assertSnowflakeAuthenticationMethod(provider, authenticationMethod, currentConnection.credentials, values);
+	}
+	if (sshTunnel) {
+		assertWarehouseSshTunnelOperation(provider, sshTunnel, currentConnection.credentials);
+	}
 	const replacementValues = Object.fromEntries(
 		Object.entries(values).map(([fieldName, value]) => [
 			fieldName,
@@ -70,11 +88,16 @@ async function saveWarehouseConnectionCredentialsLocked({
 			),
 		]),
 	);
-	const rewrite = rewriteWarehouseConfigYaml(currentYaml, connectionName, configHash, values, Object.keys(envVars));
+	const rewrite = rewriteWarehouseConfigYaml(currentYaml, connectionName, configHash, values, {
+		authenticationMethod,
+		removeFields,
+		reservedEnvVarNames: Object.keys(envVars),
+		sshTunnel,
+	});
 	const generatedEnvVars = Object.fromEntries(
 		Object.entries(rewrite.envVarNames).map(([fieldName, envVarName]) => [
 			envVarName,
-			JSON.stringify(replacementValues[fieldName]),
+			JSON.stringify(getRewriteValue(fieldName, replacementValues, sshTunnel)),
 		]),
 	);
 	const connection = extractWarehouseConnectionFromYaml(rewrite.yaml, connectionName, {
@@ -89,9 +112,107 @@ async function saveWarehouseConnectionCredentialsLocked({
 	}
 	assertConfigHash(latestYaml, configHash);
 	await mergeProjectWarehouseEnvVars(projectId, connectionName, provider, generatedEnvVars);
-	await writeWarehouseConfig(access, rewrite.yaml, configHash);
+	try {
+		await writeWarehouseConfig(access, rewrite.yaml, configHash);
+	} catch (writeError) {
+		const yamlAfterFailure = await readWarehouseConfig(access).catch(() => null);
+		const yamlWasNotWritten =
+			yamlAfterFailure !== null && createHash('sha256').update(yamlAfterFailure).digest('hex') === configHash;
+		if (yamlWasNotWritten) {
+			try {
+				await mergeProjectWarehouseEnvVars(
+					projectId,
+					connectionName,
+					provider,
+					{},
+					Object.keys(generatedEnvVars),
+				);
+			} catch (cleanupError) {
+				throw new AggregateError(
+					[writeError, cleanupError],
+					'Failed to write warehouse configuration and clean up its generated credentials.',
+				);
+			}
+		}
+		throw writeError;
+	}
+
 	if (canRemoveSupersededEnvVars(access) && rewrite.supersededEnvVarNames.length > 0) {
 		await mergeProjectWarehouseEnvVars(projectId, connectionName, provider, {}, rewrite.supersededEnvVarNames);
+	}
+}
+
+function assertRemovableWarehouseFields(
+	provider: WarehouseProvider,
+	removeFields: readonly string[],
+	replacements: Record<string, string>,
+): void {
+	for (const fieldName of removeFields) {
+		const definition = getWarehouseCredentialField(provider, fieldName);
+		if (!definition || definition.onboarding === 'hidden') {
+			throw new HandlerError('BAD_REQUEST', `Warehouse field cannot be removed: ${fieldName}`);
+		}
+		if (definition.required !== false) {
+			throw new HandlerError('BAD_REQUEST', `${definition.label} cannot be removed.`);
+		}
+		if (Object.hasOwn(replacements, fieldName)) {
+			throw new HandlerError('BAD_REQUEST', `${definition.label} cannot be updated and removed together.`);
+		}
+	}
+}
+
+function assertWarehouseSshTunnelOperation(
+	provider: WarehouseProvider,
+	operation: NonNullable<WarehouseConnectionCredentialsUpdate['sshTunnel']>,
+	currentCredentials: Record<string, unknown>,
+): void {
+	if (!WAREHOUSE_SSH_TUNNEL_PROVIDERS.has(provider)) {
+		throw new HandlerError('BAD_REQUEST', `SSH tunnels are not supported by ${provider}.`);
+	}
+	if (operation.action === 'remove' || isRecord(currentCredentials.ssh_tunnel)) {
+		return;
+	}
+	for (const definition of WAREHOUSE_SSH_TUNNEL_FIELDS) {
+		if (definition.required && operation.values[definition.formKey] === undefined) {
+			throw new HandlerError('BAD_REQUEST', `${definition.label} is required to enable an SSH tunnel.`);
+		}
+	}
+}
+
+function getRewriteValue(
+	fieldPath: string,
+	replacementValues: Record<string, unknown>,
+	sshTunnel: WarehouseConnectionCredentialsUpdate['sshTunnel'],
+): unknown {
+	if (!fieldPath.startsWith('ssh_tunnel.')) {
+		return replacementValues[fieldPath];
+	}
+	const yamlKey = fieldPath.slice('ssh_tunnel.'.length);
+	const definition = WAREHOUSE_SSH_TUNNEL_FIELDS.find((field) => field.yamlKey === yamlKey);
+	const value = definition && sshTunnel?.action === 'update' ? sshTunnel.values[definition.formKey] : undefined;
+	if (value === undefined) {
+		throw new Error(`Missing rewritten SSH tunnel value: ${yamlKey}`);
+	}
+	return value;
+}
+
+function assertSnowflakeAuthenticationMethod(
+	provider: string,
+	authenticationMethod: SnowflakeAuthMode,
+	currentCredentials: Record<string, unknown>,
+	replacements: Record<string, string>,
+): void {
+	if (provider !== 'snowflake') {
+		throw new HandlerError('BAD_REQUEST', 'Authentication methods can only be changed for Snowflake connections.');
+	}
+	const method = SNOWFLAKE_AUTH_MODES.find((candidate) => candidate.value === authenticationMethod);
+	if (!method) {
+		throw new HandlerError('BAD_REQUEST', `Unsupported Snowflake authentication method: ${authenticationMethod}`);
+	}
+	for (const fieldName of method.requiredFields) {
+		if (!Object.hasOwn(currentCredentials, fieldName) && !Object.hasOwn(replacements, fieldName)) {
+			throw new HandlerError('BAD_REQUEST', `${fieldName} is required for ${method.label} authentication.`);
+		}
 	}
 }
 

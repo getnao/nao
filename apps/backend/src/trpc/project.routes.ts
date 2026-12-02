@@ -93,6 +93,7 @@ import {
 	modelSettingsMapSchema,
 	type ProviderSettings,
 } from '../types/llm';
+import { warehouseConnectionCredentialsUpdateSchema } from '../types/warehouse';
 import { getChatContextUsage } from '../utils/chat-context-usage';
 import { isValidIsoDateString } from '../utils/date';
 import {
@@ -1727,13 +1728,7 @@ export const projectRoutes = {
 		}),
 
 	updateWarehouseConnectionCredentials: adminProtectedProcedure
-		.input(
-			z.object({
-				connectionName: z.string().trim().min(1).max(200),
-				configHash: z.string().regex(/^[a-f0-9]{64}$/),
-				values: z.record(z.string(), z.string().min(1)),
-			}),
-		)
+		.input(warehouseConnectionCredentialsUpdateSchema)
 		.mutation(async ({ ctx, input }) => {
 			assertCloudWarehouseCredentialEditing();
 			if (!ctx.project.path) {

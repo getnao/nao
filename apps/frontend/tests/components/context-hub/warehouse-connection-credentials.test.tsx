@@ -4,7 +4,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { stubLocalStorage } from '../../helpers/browser-stubs';
+import { stubLocalStorage, stubScrollIntoView } from '../../helpers/browser-stubs';
 import { deferred } from '../../helpers/deferred';
 import { createTestQueryClient } from '../../helpers/query-client';
 import type { WarehouseConfigSummary } from '@/components/context-hub/warehouse-connection-credentials';
@@ -46,12 +46,17 @@ const SUMMARY: WarehouseConfigSummary = {
 
 beforeEach(() => {
 	stubLocalStorage();
+	stubScrollIntoView();
 	setActiveProjectId('project-a');
 	mocks.updateCredentials.mockReset().mockResolvedValue(undefined);
 	mocks.invalidateExplorerQueries.mockReset().mockResolvedValue(undefined);
 });
 
 afterEach(cleanup);
+
+function pasteText(element: Element, value: string): void {
+	fireEvent.paste(element, { clipboardData: { getData: () => value } });
+}
 
 describe('WarehouseConnectionCredentials', () => {
 	it('clears credential drafts when the active project changes', async () => {
@@ -62,15 +67,16 @@ describe('WarehouseConnectionCredentials', () => {
 			</QueryClientProvider>,
 		);
 
-		fireEvent.click(await screen.findByRole('button', { name: 'Replace Password' }));
-		fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'project-a-secret' } });
+		const projectAPassword = await screen.findByLabelText('Password');
+		fireEvent.focus(projectAPassword);
+		pasteText(projectAPassword, 'project-a-secret');
 		await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(true));
 
 		act(() => setActiveProjectId('project-b'));
 
 		const password = screen.getByLabelText('Password');
 		expect((password as HTMLInputElement).value).toBe('••••••••');
-		expect((password as HTMLInputElement).readOnly).toBe(true);
+		expect((password as HTMLInputElement).readOnly).toBe(false);
 		expect(screen.getByRole('button', { name: 'Save' }).hasAttribute('disabled')).toBe(true);
 		await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false));
 		expect(mocks.updateCredentials).not.toHaveBeenCalled();
@@ -85,8 +91,9 @@ describe('WarehouseConnectionCredentials', () => {
 			</QueryClientProvider>,
 		);
 
-		fireEvent.click(await screen.findByRole('button', { name: 'Replace Password' }));
-		fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'stale-secret' } });
+		const password = await screen.findByLabelText('Password');
+		fireEvent.focus(password);
+		pasteText(password, 'stale-secret');
 		await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(true));
 
 		view.rerender(
@@ -126,21 +133,31 @@ describe('WarehouseConnectionCredentials', () => {
 		const user = screen.getByLabelText('User');
 		const schema = screen.getByLabelText('Default Schema');
 		expect((password as HTMLInputElement).value).toBe('••••••••');
+		expect(password.getAttribute('placeholder')).toBeNull();
 		expect((password as HTMLInputElement).type).toBe('password');
-		expect((password as HTMLInputElement).readOnly).toBe(true);
+		expect((password as HTMLInputElement).readOnly).toBe(false);
 		expect(password.parentElement?.querySelector('button')).toBeNull();
 		fireEvent.focus(password);
+		password = screen.getByLabelText('Password');
+		expect((password as HTMLInputElement).value).toBe('••••••••');
+		expect((password as HTMLInputElement).readOnly).toBe(false);
 		expect((password as HTMLInputElement).selectionStart).toBe(0);
 		expect((password as HTMLInputElement).selectionEnd).toBe(8);
+		expect(screen.queryByRole('button', { name: 'Replace Password' })).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Cancel replacing Password' })).toBeNull();
+		fireEvent.keyDown(password, { key: 'Backspace' });
+		password = screen.getByLabelText('Password');
+		expect((password as HTMLInputElement).value).toBe('');
+		fireEvent.blur(password);
+		password = screen.getByLabelText('Password');
+		expect((password as HTMLInputElement).value).toBe('••••••••');
+		fireEvent.focus(password);
+		password = screen.getByLabelText('Password');
 		expect((user as HTMLInputElement).value).toBe('analytics-user');
 		expect((user as HTMLInputElement).type).toBe('text');
 		expect((schema as HTMLInputElement).placeholder).toBe('Not configured');
-		fireEvent.click(screen.getByRole('button', { name: 'Replace Password' }));
+		pasteText(password, 'new•secret');
 		password = screen.getByLabelText('Password');
-		expect((password as HTMLInputElement).value).toBe('');
-		expect((password as HTMLInputElement).readOnly).toBe(false);
-		expect(screen.getByRole('button', { name: 'Cancel replacing Password' })).toBeDefined();
-		fireEvent.change(password, { target: { value: 'new•secret' } });
 		const revealPassword = screen.getByRole('button', { name: 'Show password' });
 		fireEvent.click(revealPassword);
 		expect((password as HTMLInputElement).type).toBe('text');
@@ -169,15 +186,53 @@ describe('WarehouseConnectionCredentials', () => {
 		password = screen.getByLabelText('Password');
 		expect((password as HTMLInputElement).value).toBe('••••••••');
 		expect((password as HTMLInputElement).type).toBe('password');
-		expect((password as HTMLInputElement).readOnly).toBe(true);
+		expect((password as HTMLInputElement).readOnly).toBe(false);
 		expect(screen.queryByRole('button', { name: /show password|hide password/i })).toBeNull();
-		expect(screen.getByRole('button', { name: 'Replace Password' })).toBeDefined();
+		expect(screen.queryByRole('button', { name: 'Replace Password' })).toBeNull();
 		expect((user as HTMLInputElement).value).toBe('analytics-user');
 		expect((schema as HTMLInputElement).value).toBe('');
 		expect((schema as HTMLInputElement).placeholder).toBe('Not configured');
 		expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ['warehouse-config-summaries'] });
 		expect(mocks.invalidateExplorerQueries).toHaveBeenCalledWith(queryClient);
 		expect(onDirtyChange).toHaveBeenLastCalledWith(false);
+	});
+
+	it('marks configured optional fields for removal and allows undo', async () => {
+		const summary: WarehouseConfigSummary = {
+			...SUMMARY,
+			fields: SUMMARY.fields.map((field) =>
+				field.name === 'schema_name'
+					? { ...field, configured: true, source: 'literal', value: 'private' }
+					: field,
+			),
+		};
+		render(
+			<QueryClientProvider client={createTestQueryClient()}>
+				<WarehouseConnectionCredentials summary={summary} onDirtyChange={vi.fn()} />
+			</QueryClientProvider>,
+		);
+
+		const schema = await screen.findByLabelText('Default Schema');
+		fireEvent.change(schema, { target: { value: '' } });
+		expect(screen.getByText('Removed on save')).toBeDefined();
+		expect(screen.getByRole('button', { name: 'Save' }).hasAttribute('disabled')).toBe(false);
+
+		fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+		expect((schema as HTMLInputElement).value).toBe('private');
+		expect(screen.queryByText('Removed on save')).toBeNull();
+		expect(screen.getByRole('button', { name: 'Save' }).hasAttribute('disabled')).toBe(true);
+
+		fireEvent.change(schema, { target: { value: '' } });
+		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+		await waitFor(() =>
+			expect(mocks.updateCredentials.mock.calls[0]?.[0]).toEqual({
+				connectionName: 'analytics',
+				configHash: 'a'.repeat(64),
+				values: {},
+				removeFields: ['schema_name'],
+			}),
+		);
 	});
 
 	it('disables credential fields until a pending save completes', async () => {
@@ -192,9 +247,10 @@ describe('WarehouseConnectionCredentials', () => {
 		let password = await screen.findByLabelText('Password');
 		const user = screen.getByLabelText('User');
 		const schema = screen.getByLabelText('Default Schema');
-		fireEvent.click(screen.getByRole('button', { name: 'Replace Password' }));
+		fireEvent.focus(password);
 		password = screen.getByLabelText('Password');
-		fireEvent.change(password, { target: { value: 'new-secret' } });
+		pasteText(password, 'new-secret');
+		password = screen.getByLabelText('Password');
 		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
 		await waitFor(() => expect(password.hasAttribute('disabled')).toBe(true));
@@ -215,6 +271,7 @@ describe('WarehouseConnectionCredentials', () => {
 			provider: 'snowflake',
 			database: 'ANALYTICS',
 			configHash: 'a'.repeat(64),
+			authenticationMethod: 'password',
 			fields: [
 				{ name: 'warehouse', label: 'Warehouse', configured: false, source: null, value: null },
 				{ name: 'password', label: 'Password', configured: true, source: 'env', value: null },
@@ -231,10 +288,208 @@ describe('WarehouseConnectionCredentials', () => {
 		);
 
 		expect(await screen.findByLabelText('Password')).toBeDefined();
+		expect(screen.getByRole('combobox', { name: 'Authentication' }).textContent).toContain('Password');
 		expect(screen.getByLabelText('Warehouse')).toBeDefined();
 		expect(screen.queryByLabelText('Private Key')).toBeNull();
 		expect(screen.queryByLabelText('Private Key Passphrase')).toBeNull();
 		expect(screen.queryByLabelText('Programmatic Access Token')).toBeNull();
+	});
+
+	it('requires and submits credentials when switching Snowflake authentication methods', async () => {
+		const summary: WarehouseConfigSummary = {
+			name: 'analytics',
+			provider: 'snowflake',
+			database: 'ANALYTICS',
+			configHash: 'a'.repeat(64),
+			authenticationMethod: 'password',
+			fields: [
+				{ name: 'password', label: 'Password', configured: true, source: 'env', value: null },
+				{ name: 'private_key', label: 'Private Key', configured: false, source: null, value: null },
+				{ name: 'passphrase', label: 'Private Key Passphrase', configured: false, source: null, value: null },
+				{ name: 'token', label: 'Programmatic Access Token', configured: false, source: null, value: null },
+			],
+		};
+		render(
+			<QueryClientProvider client={createTestQueryClient()}>
+				<WarehouseConnectionCredentials summary={summary} onDirtyChange={vi.fn()} />
+			</QueryClientProvider>,
+		);
+
+		fireEvent.click(await screen.findByRole('combobox', { name: 'Authentication' }));
+		fireEvent.click(await screen.findByRole('option', { name: 'Key pair' }));
+
+		const privateKey = screen.getByLabelText('Private Key');
+		expect(privateKey.hasAttribute('aria-invalid')).toBe(false);
+		expect(screen.queryByText('Required')).toBeNull();
+		expect(screen.getByRole('button', { name: 'Save' }).hasAttribute('disabled')).toBe(false);
+		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+		expect(privateKey.getAttribute('aria-invalid')).toBe('true');
+		expect(screen.getByText('Required')).toBeDefined();
+		expect(screen.getByRole('button', { name: 'Save' }).hasAttribute('disabled')).toBe(true);
+		expect(mocks.updateCredentials).not.toHaveBeenCalled();
+
+		fireEvent.change(privateKey, { target: { value: 'private-key' } });
+		fireEvent.change(screen.getByLabelText('Private Key Passphrase'), {
+			target: { value: 'key-passphrase' },
+		});
+		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+		await waitFor(() =>
+			expect(mocks.updateCredentials.mock.calls[0]?.[0]).toEqual({
+				connectionName: 'analytics',
+				configHash: 'a'.repeat(64),
+				values: {
+					private_key: 'private-key',
+					passphrase: 'key-passphrase',
+				},
+				authenticationMethod: 'private_key',
+			}),
+		);
+	});
+
+	it('shows SSH tunnel errors only after Save and submits a complete new tunnel', async () => {
+		const summary: WarehouseConfigSummary = {
+			...SUMMARY,
+			sshTunnel: {
+				configured: false,
+				sshHost: null,
+				sshPort: null,
+				sshUsername: null,
+				sshHostKey: null,
+				privateKeyConfigured: false,
+				passphraseConfigured: false,
+			},
+		};
+		render(
+			<QueryClientProvider client={createTestQueryClient()}>
+				<WarehouseConnectionCredentials summary={summary} onDirtyChange={vi.fn()} />
+			</QueryClientProvider>,
+		);
+
+		const toggle = await screen.findByRole('switch', { name: 'Use SSH tunnel' });
+		expect(toggle.getAttribute('aria-checked')).toBe('false');
+		fireEvent.click(toggle);
+
+		expect(screen.queryByText('Required')).toBeNull();
+		expect(screen.getByRole('button', { name: 'Save' }).hasAttribute('disabled')).toBe(false);
+		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		expect(screen.getAllByText('Required')).toHaveLength(5);
+		expect(mocks.updateCredentials).not.toHaveBeenCalled();
+
+		fireEvent.change(screen.getByLabelText('Bastion Host'), { target: { value: 'bastion.example.com' } });
+		fireEvent.change(screen.getByLabelText('Bastion Port'), { target: { value: '22' } });
+		fireEvent.change(screen.getByLabelText('SSH Username'), { target: { value: 'tunnel-user' } });
+		fireEvent.change(screen.getByLabelText('SSH Private Key'), { target: { value: 'private-key' } });
+		fireEvent.change(screen.getByLabelText('Bastion Host Key'), {
+			target: { value: 'bastion.example.com ssh-ed25519 public-key' },
+		});
+		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+		await waitFor(() =>
+			expect(mocks.updateCredentials.mock.calls[0]?.[0]).toEqual({
+				connectionName: 'analytics',
+				configHash: 'a'.repeat(64),
+				values: {},
+				sshTunnel: {
+					action: 'update',
+					values: {
+						sshHost: 'bastion.example.com',
+						sshPort: 22,
+						sshUsername: 'tunnel-user',
+						sshPrivateKey: 'private-key',
+						sshHostKey: 'bastion.example.com ssh-ed25519 public-key',
+					},
+				},
+			}),
+		);
+	});
+
+	it('prefills and patches an existing SSH tunnel without exposing its secrets', async () => {
+		const summary: WarehouseConfigSummary = {
+			...SUMMARY,
+			sshTunnel: {
+				configured: true,
+				sshHost: 'old-bastion.example.com',
+				sshPort: 22,
+				sshUsername: 'tunnel-user',
+				sshHostKey: 'old-bastion.example.com ssh-ed25519 public-key',
+				privateKeyConfigured: true,
+				passphraseConfigured: true,
+			},
+		};
+		render(
+			<QueryClientProvider client={createTestQueryClient()}>
+				<WarehouseConnectionCredentials summary={summary} onDirtyChange={vi.fn()} />
+			</QueryClientProvider>,
+		);
+
+		expect(((await screen.findByLabelText('Bastion Host')) as HTMLInputElement).value).toBe(
+			'old-bastion.example.com',
+		);
+		expect((screen.getByLabelText('Bastion Port') as HTMLInputElement).value).toBe('22');
+		expect((screen.getByLabelText('SSH Private Key') as HTMLTextAreaElement).value).toBe('••••••••');
+		expect((screen.getByLabelText('Private Key Passphrase') as HTMLInputElement).value).toBe('••••••••');
+
+		const passphrase = screen.getByLabelText('Private Key Passphrase');
+		fireEvent.focus(passphrase);
+		fireEvent.keyDown(passphrase, { key: 'Backspace' });
+		fireEvent.blur(screen.getByLabelText('Private Key Passphrase'));
+		expect((screen.getByLabelText('Private Key Passphrase') as HTMLInputElement).value).toBe('');
+		expect(screen.getByText('Removed on save')).toBeDefined();
+
+		fireEvent.change(screen.getByLabelText('Bastion Host'), { target: { value: 'new-bastion.example.com' } });
+		pasteText(screen.getByLabelText('SSH Private Key'), 'new-private-key');
+		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+		await waitFor(() =>
+			expect(mocks.updateCredentials.mock.calls[0]?.[0]).toEqual({
+				connectionName: 'analytics',
+				configHash: 'a'.repeat(64),
+				values: {},
+				sshTunnel: {
+					action: 'update',
+					values: {
+						sshHost: 'new-bastion.example.com',
+						sshPrivateKey: 'new-private-key',
+					},
+					removeFields: ['sshPrivateKeyPassphrase'],
+				},
+			}),
+		);
+	});
+
+	it('submits removal when an existing SSH tunnel is disabled', async () => {
+		const summary: WarehouseConfigSummary = {
+			...SUMMARY,
+			sshTunnel: {
+				configured: true,
+				sshHost: 'bastion.example.com',
+				sshPort: 22,
+				sshUsername: 'tunnel-user',
+				sshHostKey: 'bastion.example.com ssh-ed25519 public-key',
+				privateKeyConfigured: true,
+				passphraseConfigured: false,
+			},
+		};
+		render(
+			<QueryClientProvider client={createTestQueryClient()}>
+				<WarehouseConnectionCredentials summary={summary} onDirtyChange={vi.fn()} />
+			</QueryClientProvider>,
+		);
+
+		fireEvent.click(await screen.findByRole('switch', { name: 'Use SSH tunnel' }));
+		expect(screen.queryByLabelText('Bastion Host')).toBeNull();
+		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+		await waitFor(() =>
+			expect(mocks.updateCredentials.mock.calls[0]?.[0]).toEqual({
+				connectionName: 'analytics',
+				configHash: 'a'.repeat(64),
+				values: {},
+				sshTunnel: { action: 'remove' },
+			}),
+		);
 	});
 
 	it('hides BigQuery settings that are not credential fields', async () => {
@@ -309,6 +564,7 @@ describe('WarehouseConnectionCredentials', () => {
 			provider: 'snowflake',
 			database: 'ANALYTICS',
 			configHash: 'a'.repeat(64),
+			authenticationMethod: 'private_key',
 			fields: [{ name: 'private_key', label: 'Private Key', configured: true, source: 'env', value: null }],
 		};
 		const privateKey = '-----BEGIN PRIVATE KEY-----\nkey material\n-----END PRIVATE KEY-----';
@@ -319,11 +575,12 @@ describe('WarehouseConnectionCredentials', () => {
 			</QueryClientProvider>,
 		);
 
-		const input = await screen.findByLabelText('Private Key');
+		let input = await screen.findByLabelText('Private Key');
 		expect(input.tagName).toBe('TEXTAREA');
 		expect((input as HTMLTextAreaElement).value).toBe('••••••••');
-		fireEvent.click(screen.getByRole('button', { name: 'Replace Private Key' }));
-		fireEvent.change(input, { target: { value: privateKey } });
+		fireEvent.focus(input);
+		input = screen.getByLabelText('Private Key');
+		pasteText(input, privateKey);
 		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
 		await waitFor(() =>

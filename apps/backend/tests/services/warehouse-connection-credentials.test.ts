@@ -50,6 +50,410 @@ beforeEach(() => {
 });
 
 describe('saveWarehouseConnectionCredentials', () => {
+	it('enables and validates a complete SSH tunnel', async () => {
+		const projectFolder = createProject();
+		const configPath = path.join(projectFolder, 'nao_config.yaml');
+		const originalYaml = fs.readFileSync(configPath, 'utf8');
+
+		await saveWarehouseConnectionCredentials({
+			projectId: 'project-1',
+			access: localAccess(projectFolder),
+			userId: 'user-1',
+			connectionName: 'analytics',
+			configHash: hash(originalYaml),
+			values: {},
+			sshTunnel: {
+				action: 'update',
+				values: {
+					sshHost: 'bastion.example.com',
+					sshPort: 22,
+					sshUsername: 'tunnel-user',
+					sshPrivateKey: 'private-key',
+					sshPrivateKeyPassphrase: 'key-passphrase',
+					sshHostKey: 'bastion.example.com ssh-ed25519 public-key',
+				},
+			},
+		});
+
+		expect(mocks.validateWarehouseCredentials).toHaveBeenCalledWith('user-1', {
+			provider: 'postgres',
+			credentials: {
+				host: 'db.example.com',
+				port: 5432,
+				user: 'analytics',
+				password: 'old-secret',
+				ssh_tunnel: {
+					ssh_host: 'bastion.example.com',
+					ssh_port: 22,
+					ssh_username: 'tunnel-user',
+					ssh_private_key: 'private-key',
+					ssh_private_key_passphrase: 'key-passphrase',
+					ssh_host_key: 'bastion.example.com ssh-ed25519 public-key',
+				},
+			},
+		});
+		const mergedEnvVars = getMergedEnvVars(0);
+		expect(Object.values(mergedEnvVars)).toEqual(['"key-passphrase"', '"private-key"']);
+		const updatedYaml = fs.readFileSync(configPath, 'utf8');
+		expect(updatedYaml).toContain('ssh_host: bastion.example.com');
+		expect(updatedYaml).toContain('ssh_port: 22');
+		expect(updatedYaml).not.toContain('private-key');
+		expect(updatedYaml).not.toContain('key-passphrase');
+	});
+
+	it('patches an existing SSH tunnel and removes only its superseded secret', async () => {
+		const oldPrivateKey = 'OLD_PRIVATE_KEY';
+		const oldPassphrase = 'OLD_PASSPHRASE';
+		const projectFolder = createProjectWithDatabase([
+			'  - name: analytics',
+			'    type: postgres',
+			'    host: private-db.internal',
+			'    user: analytics',
+			'    password: old-secret',
+			'    ssh_tunnel:',
+			'      ssh_host: old-bastion.example.com',
+			'      ssh_port: 22',
+			'      ssh_username: tunnel-user',
+			`      ssh_private_key: "\${{ env('${oldPrivateKey}') }}"`,
+			`      ssh_private_key_passphrase: "\${{ env('${oldPassphrase}') }}"`,
+			'      ssh_host_key: old-bastion.example.com ssh-ed25519 public-key',
+		]);
+		const configPath = path.join(projectFolder, 'nao_config.yaml');
+		const originalYaml = fs.readFileSync(configPath, 'utf8');
+		mocks.getProjectEnvVars.mockResolvedValue({
+			[oldPrivateKey]: '"old-private-key"',
+			[oldPassphrase]: '"old-passphrase"',
+		});
+
+		await saveWarehouseConnectionCredentials({
+			projectId: 'project-1',
+			access: localAccess(projectFolder),
+			userId: 'user-1',
+			connectionName: 'analytics',
+			configHash: hash(originalYaml),
+			values: {},
+			sshTunnel: {
+				action: 'update',
+				values: {
+					sshHost: 'new-bastion.example.com',
+					sshPrivateKey: 'new-private-key',
+				},
+			},
+		});
+
+		expect(mocks.validateWarehouseCredentials).toHaveBeenCalledWith(
+			'user-1',
+			expect.objectContaining({
+				credentials: expect.objectContaining({
+					ssh_tunnel: {
+						ssh_host: 'new-bastion.example.com',
+						ssh_port: 22,
+						ssh_username: 'tunnel-user',
+						ssh_private_key: 'new-private-key',
+						ssh_private_key_passphrase: 'old-passphrase',
+						ssh_host_key: 'old-bastion.example.com ssh-ed25519 public-key',
+					},
+				}),
+			}),
+		);
+		expect(mocks.mergeWarehouseEnvVars).toHaveBeenLastCalledWith('project-1', 'analytics', 'postgres', {}, [
+			oldPrivateKey,
+		]);
+		expect(fs.readFileSync(configPath, 'utf8')).toContain(`env('${oldPassphrase}')`);
+	});
+
+	it('removes optional connection and SSH tunnel fields with their superseded secrets', async () => {
+		const schemaEnvVar = 'OLD_SCHEMA';
+		const passphraseEnvVar = 'OLD_PASSPHRASE';
+		const projectFolder = createProjectWithDatabase([
+			'  - name: analytics',
+			'    type: postgres',
+			'    host: private-db.internal',
+			'    user: analytics',
+			'    password: old-secret',
+			`    schema_name: "\${{ env('${schemaEnvVar}') }}"`,
+			'    ssh_tunnel:',
+			'      ssh_host: bastion.example.com',
+			'      ssh_port: 22',
+			'      ssh_username: tunnel-user',
+			'      ssh_private_key: private-key',
+			`      ssh_private_key_passphrase: "\${{ env('${passphraseEnvVar}') }}"`,
+			'      ssh_host_key: bastion.example.com ssh-ed25519 public-key',
+		]);
+		const configPath = path.join(projectFolder, 'nao_config.yaml');
+		const originalYaml = fs.readFileSync(configPath, 'utf8');
+		mocks.getProjectEnvVars.mockResolvedValue({
+			[schemaEnvVar]: '"private"',
+			[passphraseEnvVar]: '"old-passphrase"',
+		});
+
+		await saveWarehouseConnectionCredentials({
+			projectId: 'project-1',
+			access: localAccess(projectFolder),
+			userId: 'user-1',
+			connectionName: 'analytics',
+			configHash: hash(originalYaml),
+			values: {},
+			removeFields: ['schema_name'],
+			sshTunnel: {
+				action: 'update',
+				values: {},
+				removeFields: ['sshPrivateKeyPassphrase'],
+			},
+		});
+
+		expect(mocks.validateWarehouseCredentials).toHaveBeenCalledWith('user-1', {
+			provider: 'postgres',
+			credentials: {
+				host: 'private-db.internal',
+				user: 'analytics',
+				password: 'old-secret',
+				ssh_tunnel: {
+					ssh_host: 'bastion.example.com',
+					ssh_port: 22,
+					ssh_username: 'tunnel-user',
+					ssh_private_key: 'private-key',
+					ssh_host_key: 'bastion.example.com ssh-ed25519 public-key',
+				},
+			},
+		});
+		expect(mocks.mergeWarehouseEnvVars).toHaveBeenLastCalledWith('project-1', 'analytics', 'postgres', {}, [
+			schemaEnvVar,
+			passphraseEnvVar,
+		]);
+		const updatedYaml = fs.readFileSync(configPath, 'utf8');
+		expect(updatedYaml).not.toContain('schema_name:');
+		expect(updatedYaml).not.toContain('ssh_private_key_passphrase:');
+	});
+
+	it('rejects removing required warehouse fields', async () => {
+		const projectFolder = createProject();
+		const originalYaml = fs.readFileSync(path.join(projectFolder, 'nao_config.yaml'), 'utf8');
+
+		await expect(
+			saveWarehouseConnectionCredentials({
+				projectId: 'project-1',
+				access: localAccess(projectFolder),
+				userId: 'user-1',
+				connectionName: 'analytics',
+				configHash: hash(originalYaml),
+				values: {},
+				removeFields: ['host'],
+			}),
+		).rejects.toThrow('Host cannot be removed');
+		expect(mocks.validateWarehouseCredentials).not.toHaveBeenCalled();
+	});
+
+	it('removes an SSH tunnel and its superseded secrets', async () => {
+		const projectFolder = createProjectWithDatabase([
+			'  - name: analytics',
+			'    type: postgres',
+			'    host: db.example.com',
+			'    user: analytics',
+			'    password: old-secret',
+			'    ssh_tunnel:',
+			'      ssh_host: bastion.example.com',
+			'      ssh_port: 22',
+			'      ssh_username: tunnel-user',
+			`      ssh_private_key: "\${{ env('OLD_PRIVATE_KEY') }}"`,
+			`      ssh_private_key_passphrase: "\${{ env('OLD_PASSPHRASE') }}"`,
+			'      ssh_host_key: bastion.example.com ssh-ed25519 public-key',
+		]);
+		const configPath = path.join(projectFolder, 'nao_config.yaml');
+		const originalYaml = fs.readFileSync(configPath, 'utf8');
+
+		await saveWarehouseConnectionCredentials({
+			projectId: 'project-1',
+			access: localAccess(projectFolder),
+			userId: 'user-1',
+			connectionName: 'analytics',
+			configHash: hash(originalYaml),
+			values: {},
+			sshTunnel: { action: 'remove' },
+		});
+
+		expect(mocks.validateWarehouseCredentials).toHaveBeenCalledWith('user-1', {
+			provider: 'postgres',
+			credentials: {
+				host: 'db.example.com',
+				user: 'analytics',
+				password: 'old-secret',
+			},
+		});
+		expect(fs.readFileSync(configPath, 'utf8')).not.toContain('ssh_tunnel:');
+		expect(mocks.mergeWarehouseEnvVars).toHaveBeenLastCalledWith('project-1', 'analytics', 'postgres', {}, [
+			'OLD_PRIVATE_KEY',
+			'OLD_PASSPHRASE',
+		]);
+	});
+
+	it('requires complete new tunnels and rejects unsupported providers', async () => {
+		const postgresFolder = createProject();
+		const postgresYaml = fs.readFileSync(path.join(postgresFolder, 'nao_config.yaml'), 'utf8');
+		await expect(
+			saveWarehouseConnectionCredentials({
+				projectId: 'project-1',
+				access: localAccess(postgresFolder),
+				userId: 'user-1',
+				connectionName: 'analytics',
+				configHash: hash(postgresYaml),
+				values: {},
+				sshTunnel: { action: 'update', values: { sshHost: 'bastion.example.com' } },
+			}),
+		).rejects.toThrow('Bastion Port is required to enable an SSH tunnel');
+
+		const bigQueryFolder = createProjectWithDatabase([
+			'  - name: analytics',
+			'    type: bigquery',
+			'    project_id: analytics',
+		]);
+		const bigQueryYaml = fs.readFileSync(path.join(bigQueryFolder, 'nao_config.yaml'), 'utf8');
+		await expect(
+			saveWarehouseConnectionCredentials({
+				projectId: 'project-1',
+				access: localAccess(bigQueryFolder),
+				userId: 'user-1',
+				connectionName: 'analytics',
+				configHash: hash(bigQueryYaml),
+				values: {},
+				sshTunnel: { action: 'remove' },
+			}),
+		).rejects.toThrow('SSH tunnels are not supported by bigquery');
+		expect(mocks.validateWarehouseCredentials).not.toHaveBeenCalled();
+	});
+
+	it('switches Snowflake from password to key-pair authentication', async () => {
+		const currentPasswordEnvVar = 'SNOWFLAKE_PASSWORD';
+		const projectFolder = createProjectWithDatabase([
+			'  - name: snowflake-prod',
+			'    type: snowflake',
+			'    account_id: org-account',
+			'    username: nao',
+			`    password: "\${{ env('${currentPasswordEnvVar}') }}"`,
+			'    database: analytics',
+		]);
+		const configPath = path.join(projectFolder, 'nao_config.yaml');
+		const originalYaml = fs.readFileSync(configPath, 'utf8');
+		mocks.getWarehouseEnvVars.mockResolvedValue({ [currentPasswordEnvVar]: '"old-secret"' });
+
+		await saveWarehouseConnectionCredentials({
+			projectId: 'project-1',
+			access: localAccess(projectFolder),
+			userId: 'user-1',
+			connectionName: 'snowflake-prod',
+			configHash: hash(originalYaml),
+			values: {
+				private_key: 'private-key',
+				passphrase: 'key-passphrase',
+			},
+			authenticationMethod: 'private_key',
+		});
+
+		expect(mocks.validateWarehouseCredentials).toHaveBeenCalledWith('user-1', {
+			provider: 'snowflake',
+			credentials: {
+				account_id: 'org-account',
+				username: 'nao',
+				private_key: 'private-key',
+				passphrase: 'key-passphrase',
+				database: 'analytics',
+			},
+		});
+		const updatedYaml = fs.readFileSync(configPath, 'utf8');
+		expect(updatedYaml).not.toContain('password:');
+		expect(updatedYaml).not.toContain('authenticator:');
+		expect(updatedYaml).toContain("private_key: ${{ env('NAO_WAREHOUSE_SNOWFLAKE_PROD_PRIVATE_KEY_");
+		expect(updatedYaml).toContain("passphrase: ${{ env('NAO_WAREHOUSE_SNOWFLAKE_PROD_PASSPHRASE_");
+		expect(mocks.mergeWarehouseEnvVars).toHaveBeenLastCalledWith('project-1', 'snowflake-prod', 'snowflake', {}, [
+			currentPasswordEnvVar,
+		]);
+	});
+
+	it('switches Snowflake to programmatic access token authentication', async () => {
+		const projectFolder = createProjectWithDatabase([
+			'  - name: snowflake-prod',
+			'    type: snowflake',
+			'    account_id: org-account',
+			'    username: nao',
+			'    private_key: old-key',
+			'    passphrase: old-passphrase',
+			'    database: analytics',
+		]);
+		const configPath = path.join(projectFolder, 'nao_config.yaml');
+		const originalYaml = fs.readFileSync(configPath, 'utf8');
+
+		await saveWarehouseConnectionCredentials({
+			projectId: 'project-1',
+			access: localAccess(projectFolder),
+			userId: 'user-1',
+			connectionName: 'snowflake-prod',
+			configHash: hash(originalYaml),
+			values: { token: 'new-token' },
+			authenticationMethod: 'programmatic_access_token',
+		});
+
+		const updatedYaml = fs.readFileSync(configPath, 'utf8');
+		expect(updatedYaml).toContain('authenticator: programmatic_access_token');
+		expect(updatedYaml).toContain("token: ${{ env('NAO_WAREHOUSE_SNOWFLAKE_PROD_TOKEN_");
+		expect(updatedYaml).not.toContain('private_key:');
+		expect(updatedYaml).not.toContain('passphrase:');
+		expect(updatedYaml).not.toContain('password:');
+	});
+
+	it('switches Snowflake from programmatic access token to password authentication', async () => {
+		const projectFolder = createProjectWithDatabase([
+			'  - name: snowflake-prod',
+			'    type: snowflake',
+			'    account_id: org-account',
+			'    username: nao',
+			'    token: old-token',
+			'    authenticator: programmatic_access_token',
+			'    database: analytics',
+		]);
+		const configPath = path.join(projectFolder, 'nao_config.yaml');
+		const originalYaml = fs.readFileSync(configPath, 'utf8');
+
+		await saveWarehouseConnectionCredentials({
+			projectId: 'project-1',
+			access: localAccess(projectFolder),
+			userId: 'user-1',
+			connectionName: 'snowflake-prod',
+			configHash: hash(originalYaml),
+			values: { password: 'new-password' },
+			authenticationMethod: 'password',
+		});
+
+		const updatedYaml = fs.readFileSync(configPath, 'utf8');
+		expect(updatedYaml).toContain("password: ${{ env('NAO_WAREHOUSE_SNOWFLAKE_PROD_PASSWORD_");
+		expect(updatedYaml).not.toContain('token:');
+		expect(updatedYaml).not.toContain('authenticator:');
+	});
+
+	it('requires complete credentials when changing Snowflake authentication method', async () => {
+		const projectFolder = createProjectWithDatabase([
+			'  - name: snowflake-prod',
+			'    type: snowflake',
+			'    account_id: org-account',
+			'    username: nao',
+			'    password: old-secret',
+			'    database: analytics',
+		]);
+		const originalYaml = fs.readFileSync(path.join(projectFolder, 'nao_config.yaml'), 'utf8');
+
+		await expect(
+			saveWarehouseConnectionCredentials({
+				projectId: 'project-1',
+				access: localAccess(projectFolder),
+				userId: 'user-1',
+				connectionName: 'snowflake-prod',
+				configHash: hash(originalYaml),
+				values: {},
+				authenticationMethod: 'private_key',
+			}),
+		).rejects.toThrow('private_key is required for Key pair authentication');
+		expect(mocks.validateWarehouseCredentials).not.toHaveBeenCalled();
+	});
+
 	it('validates and stores the complete connection before atomically rewriting YAML', async () => {
 		const projectFolder = createProjectWithDatabase([
 			'  - name: analytics',
@@ -427,7 +831,7 @@ describe('saveWarehouseConnectionCredentials', () => {
 		expect(fs.readFileSync(configPath, 'utf8')).toContain(`env('${versionedEnvVar}')`);
 	});
 
-	it('keeps the superseded variable when writing the rewritten config fails', async () => {
+	it('removes the generated variable when writing the rewritten config fails', async () => {
 		const currentEnvVar = 'NAO_WAREHOUSE_ANALYTICS_PASSWORD';
 		const projectFolder = createProject(`"\${{ env('${currentEnvVar}') }}"`);
 		const content = fs.readFileSync(path.join(projectFolder, 'nao_config.yaml'), 'utf8');
@@ -452,10 +856,13 @@ describe('saveWarehouseConnectionCredentials', () => {
 			}),
 		).rejects.toThrow('write failed');
 
-		expect(mocks.mergeWarehouseEnvVars).toHaveBeenCalledTimes(1);
+		expect(mocks.mergeWarehouseEnvVars).toHaveBeenCalledTimes(2);
 		const mergedEnvVars = getMergedEnvVars(0);
 		const newEnvVar = findEnvVar(mergedEnvVars, 'NAO_WAREHOUSE_ANALYTICS_PASSWORD');
 		expect(mergedEnvVars).toEqual({ [newEnvVar]: '"new-secret"' });
+		expect(mocks.mergeWarehouseEnvVars).toHaveBeenNthCalledWith(2, 'project-1', 'analytics', 'postgres', {}, [
+			newEnvVar,
+		]);
 	});
 
 	it('assigns distinct environment variables to saves from the same stale worktree', async () => {
