@@ -14,7 +14,12 @@ import { runQueryOnLocalFiles } from '../../services/local-query.service';
 import { isWarehouseSqlEnabled, type SemanticQuery } from '../../services/semantic-layer.service';
 import { executeWarehouseSql } from '../../services/warehouse-sql.service';
 import { ToolContext } from '../../types/tools';
-import { containsBlockedPassthroughCall, detectQueryRowLimit, isReadOnlySqlQuery } from '../../utils/sql-filter';
+import {
+	containsBlockedPassthroughCall,
+	detectQueryRowLimit,
+	findAmbiguousSqlSyntax,
+	isReadOnlySqlQuery,
+} from '../../utils/sql-filter';
 import { createTool } from '../../utils/tools';
 import { queryAppDb } from './query-app-db';
 
@@ -41,6 +46,10 @@ export async function executeQuery(
 	const effectiveSql = stripSqlFilterBlocks(sql_query);
 	if (templateWarnings.length > 0 && sqlIncludesFilterTemplate(effectiveSql)) {
 		throw new Error(`Invalid story filter SQL template: ${templateWarnings.join(' ')}`);
+	}
+	const ambiguity = findAmbiguousSqlSyntax(effectiveSql);
+	if (ambiguity) {
+		throw new Error(ambiguity);
 	}
 	if (containsBlockedPassthroughCall(effectiveSql)) {
 		throw new Error(

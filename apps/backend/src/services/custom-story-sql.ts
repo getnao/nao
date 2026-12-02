@@ -3,7 +3,7 @@ import type { StoryQueryResult, StorySqlRequest } from '@nao/shared/story-app';
 import { type StoryQueryFilters, toStoryFilterBindings, withInactiveFilterSpecs } from '@nao/shared/story-query-inputs';
 import { LOCAL_DATABASE_ID } from '@nao/shared/tools';
 
-import { containsBlockedPassthroughCall, isReadOnlySqlQuery } from '../utils/sql-filter';
+import { containsBlockedPassthroughCall, findAmbiguousSqlSyntax, isReadOnlySqlQuery } from '../utils/sql-filter';
 import { buildToolContext } from './agent';
 import { assertProjectCloudBillingAccess } from './cloud-billing-access.service';
 import { resolveExcludedColumnEnforcement } from './excluded-columns.service';
@@ -80,6 +80,10 @@ async function assertStorySqlAllowed(sql: string, databaseId: string | undefined
 		throw new CustomStorySqlError(
 			`Stories run SQL on the warehouse only, not on "${LOCAL_DATABASE_ID}": read saved results with useQueryData.`,
 		);
+	}
+	const ambiguity = findAmbiguousSqlSyntax(sql);
+	if (ambiguity) {
+		throw new CustomStorySqlError(ambiguity);
 	}
 	if (containsBlockedPassthroughCall(sql)) {
 		throw new CustomStorySqlError('Stories cannot call catalog or server-passthrough functions.');
