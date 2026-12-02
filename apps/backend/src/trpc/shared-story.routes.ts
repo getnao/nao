@@ -49,7 +49,7 @@ import {
 } from '../services/live-story';
 import { listShareableGroups } from '../services/project-sharing.service';
 import { filterShareableUserGroupIds } from '../services/shareable-user-groups.service';
-import { listSharedStoriesForViewer, unshareStory } from '../services/shared-story.service';
+import { canUserAccessShare, listSharedStoriesForViewer, unshareStory } from '../services/shared-story.service';
 import {
 	filterOptionsRequestSchema,
 	getStoryFilterOptions,
@@ -72,7 +72,6 @@ import {
 	saveStoryShareSettings,
 	type ShareActor,
 } from '../services/story-share-settings.service';
-import { hasEffectiveWarehouseRestrictions } from '../services/user-group-context-access.service';
 import { hasUserGroupFeature } from '../services/user-group-feature-access.service';
 import { logAnalyticsEvent } from '../utils/analytics-event';
 import {
@@ -689,27 +688,6 @@ function findStoryToShare(input: StoryToShare): Promise<DBStory | null> {
 	return 'storyId' in input
 		? storyQueries.getStoryById(input.storyId)
 		: storyQueries.getStoryByChatAndSlug(input.chatId, input.storySlug);
-}
-
-async function canUserAccessShare(
-	share: {
-		id: string;
-		visibility: string;
-		userId: string;
-		ownerUserId?: string | null;
-		chatId?: string | null;
-		projectId: string;
-	},
-	userId: string,
-): Promise<boolean> {
-	const canAccessShare =
-		share.visibility !== 'specific' ||
-		share.userId === userId ||
-		(await sharedStoryQueries.canUserAccessSharedStory(share.id, userId));
-	if (!canAccessShare || share.chatId || share.ownerUserId === userId) {
-		return canAccessShare;
-	}
-	return !(await hasEffectiveWarehouseRestrictions(share.projectId, userId));
 }
 
 async function getStoryRefreshAccess(
