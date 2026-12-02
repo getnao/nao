@@ -52,7 +52,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/hooks/use-license', () => ({ useLicenseFeatures: mocks.useLicenseFeatures }));
 vi.mock('@/hooks/use-custom-stories-enabled', () => ({ useCustomStoriesEnabled: mocks.useCustomStoriesEnabled }));
 vi.mock('@tanstack/react-query', () => ({
-	useQuery: mocks.useQuery,
+	useQuery: (options?: { queryKey?: string[] }) =>
+		options?.queryKey?.[0] === 'transfer-recipients' ? { data: [] } : mocks.useQuery(options),
 	useQueryClient: () => ({ invalidateQueries: mocks.invalidateQueries, fetchQuery: mocks.fetchQuery }),
 	useMutation: mocks.useMutation,
 }));
@@ -101,16 +102,22 @@ vi.mock('@/main', () => ({
 		},
 		project: {
 			getDatabaseObjects: { queryKey: vi.fn(() => ['database-objects']) },
+			getAgentSettings: { queryOptions: vi.fn(() => ({ queryKey: ['agent-settings'] })) },
 			getLlmAccessReadiness: {
 				queryKey: vi.fn(() => ['llm-access-readiness']),
 				queryOptions: vi.fn(() => ({ queryKey: ['llm-access-readiness'] })),
 			},
 			getLlmConfigs: { queryOptions: vi.fn(() => ({ queryKey: ['llm-configs'] })) },
 			listAllUsersWithRoles: { queryKey: vi.fn(() => ['project-members']) },
+			listTransferRecipients: {
+				queryOptions: vi.fn(() => ({ queryKey: ['transfer-recipients'] })),
+				queryKey: vi.fn(() => ['transfer-recipients']),
+			},
 			removeProjectMember: { mutationOptions: vi.fn() },
 		},
 		story: {
 			countOwnedStories: { queryOptions: vi.fn(() => ({ queryKey: ['owned-stories'] })) },
+			listTransferRecipients: { queryKey: vi.fn(() => ['story-transfer-recipients']) },
 			transferAllFromUser: { mutationOptions: vi.fn() },
 		},
 		system: {
@@ -131,6 +138,10 @@ vi.mock('@/main', () => ({
 			getOverview: { queryOptions: vi.fn(() => ({ queryKey: ['member-budget-overview'] })) },
 			getForMember: { queryOptions: vi.fn(() => ({ queryKey: ['member-budget-for-member'] })) },
 			setPersonalBudget: { mutationOptions: vi.fn() },
+		},
+		storyFolder: {
+			listTree: { queryOptions: vi.fn(() => ({ queryKey: ['story-folder-tree'] })) },
+			access: { queryKey: vi.fn(() => ['story-folder-access']) },
 		},
 		userGroup: {
 			overview: { queryOptions: vi.fn(), queryKey: vi.fn(() => ['overview']) },
@@ -184,6 +195,10 @@ vi.mock('@/components/settings/tool-call-density-slider', () => ({
 			Density slider
 		</button>
 	),
+}));
+vi.mock('@/components/settings/user-group-folders', () => ({
+	listGroupTeamFolderIds: () => [],
+	UserGroupFolders: () => null,
 }));
 vi.mock('@/components/settings/user-group-context-access', () => ({
 	UserGroupDataAccess: ({
@@ -326,6 +341,7 @@ const allUsers = {
 	ssoMappings: EMPTY_USER_GROUP_SSO_MAPPINGS,
 	llmConfigIds: [] as string[],
 	llmModelIdsByConfig: {},
+	semanticLayerMode: null,
 };
 const analysts = {
 	...allUsers,
@@ -996,6 +1012,7 @@ describe('UserGroupEditor', () => {
 			'Data access',
 			'MCP',
 			'Skills',
+			'Folders',
 			'Budget',
 			'Advanced settings',
 		]);
@@ -1898,6 +1915,21 @@ describe('UserGroupEditor', () => {
 		expect(screen.getByRole('button', { name: 'Strict mode' }).getAttribute('aria-pressed')).toBe('false');
 	});
 
+	it('marks a semantic layer group override as an unsaved Context change', async () => {
+		mockQueries({
+			'agent-settings': {
+				semanticLayer: { mode: 'prioritized' },
+				capabilities: { semanticLayer: true },
+			},
+		});
+		renderEditor('context');
+
+		fireEvent.click(screen.getByRole('combobox', { name: 'Semantic layer' }));
+		fireEvent.click(await screen.findByRole('option', { name: 'Semantics only' }));
+
+		expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy();
+	});
+
 	it('hides actions after refreshed group data matches the draft', () => {
 		const { rerender } = renderEditor();
 		renameGroup('Analytics');
@@ -2009,6 +2041,15 @@ describe('UserGroupEditor', () => {
 				preloadedSkills: ['revenue'],
 			}),
 		).toBe(true);
+		expect(
+			hasUserGroupEditorChanges(group, {
+				name: group.name,
+				featureGrants: group.featureGrants,
+				toolCallDensityPolicy: group.toolCallDensityPolicy,
+				databaseAccess: group.databaseAccess,
+				semanticLayerMode: 'exclusive',
+			}),
+		).toBe(true);
 	});
 });
 
@@ -2052,6 +2093,15 @@ describe('UserGroupUserDetail', () => {
 		expect(screen.getByText('Yes')).toBeTruthy();
 		expect(screen.queryByRole('switch')).toBeNull();
 		expect(screen.queryByText('Density slider')).toBeNull();
+	});
+
+	it('shows effective semantic access from all applicable groups', () => {
+		renderUserDetail({ activeTab: 'context', semanticLayerMode: 'exclusive' });
+
+		expect(screen.getByRole('heading', { name: 'Effective semantic access' })).toBeTruthy();
+		expect(screen.getByText('Semantics only')).toBeTruthy();
+		expect(screen.getByText('Semantic queries allowed')).toBeTruthy();
+		expect(screen.getByText('Warehouse SQL blocked')).toBeTruthy();
 	});
 
 	it('shows only the MCP servers and tools granted to the user', () => {
@@ -2605,6 +2655,7 @@ function createUserDetail(
 			projectColumnSecurity={props.projectColumnSecurity ?? EMPTY_PROJECT_COLUMN_SECURITY}
 			securityState={props.securityState ?? 'ready'}
 			onRetrySecurity={props.onRetrySecurity}
+			semanticLayerMode={props.semanticLayerMode}
 			activeTab={activeTab}
 			onTabChange={vi.fn()}
 		/>

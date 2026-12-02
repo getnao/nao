@@ -25,7 +25,7 @@ import {
 } from '../../src/services/nao-internal-mcp';
 import type { ToolContext } from '../../src/types/tools';
 
-const AUTHOR = { projectId: 'project-1', userId: 'user-1', canManagePersonalSkills: true };
+const AUTHOR = { projectId: 'project-1', userId: 'user-1', canManagePersonalSkills: true, userGroupFeatures: [] };
 const SKILL = { name: 'weekly-orders', description: 'My Monday numbers.', shareStatus: 'private' };
 const SPECS_FOLDER = '/agent/mcps/nao__internal';
 
@@ -48,6 +48,15 @@ describe('nao internal MCP server', () => {
 		await expect(
 			callNaoInternalMcpTool({ ...AUTHOR, canManagePersonalSkills: false }, 'list_personal_skills', {}),
 		).rejects.toThrow('has no tool for this user');
+	});
+
+	it.each([
+		{ readsPastChats: true, tools: ['search_past_chats', 'read_past_chat'] },
+		{ readsPastChats: false, tools: [] },
+	])('gives the past chat tools to runs that may read them ($readsPastChats)', async ({ readsPastChats, tools }) => {
+		const context = { ...AUTHOR, canManagePersonalSkills: false, readsPastChats };
+
+		expect((await listNaoInternalMcpTools(context)).map((tool) => tool.name)).toEqual(tools);
 	});
 
 	it('serves one OpenAPI spec per tool from memory, to call through mcp_call', async () => {

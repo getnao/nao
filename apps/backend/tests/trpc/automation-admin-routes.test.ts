@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
 	getAutomation: vi.fn(),
 	getProjectAutomation: vi.fn(),
 	getAutomationById: vi.fn(),
+	hasTableAccessOf: vi.fn(),
 	linkAutomationJob: vi.fn(),
 	listProjectAutomations: vi.fn(),
 	listShareableMembers: vi.fn(),
@@ -23,6 +24,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../../src/env', () => ({ env: { BETA_AUTOMATIONS_ENABLED: true } }));
 vi.mock('../../src/auth', () => ({ getAuth: vi.fn() }));
 vi.mock('../../src/db/db', () => ({ db: {} }));
+vi.mock('../../src/services/seat-notification.service', () => ({ notifyScheduledWorkPaused: vi.fn() }));
 vi.mock('../../src/handlers/automation.handler', () => ({
 	AUTOMATION_JOB_NAME: 'automation',
 	startAutomationRun: vi.fn(),
@@ -51,7 +53,12 @@ vi.mock('../../src/queries/project.queries', () => ({
 }));
 vi.mock('../../src/services/agent', () => ({ agentService: { get: vi.fn() } }));
 vi.mock('../../src/services/project-sharing.service', () => ({ listShareableMembers: mocks.listShareableMembers }));
+vi.mock('../../src/services/user-group-context-access.service', async (importOriginal) => ({
+	...(await importOriginal<typeof import('../../src/services/user-group-context-access.service')>()),
+	hasTableAccessOf: mocks.hasTableAccessOf,
+}));
 vi.mock('../../src/services/cloud-billing-access.service', () => ({
+	resolveSeatedProjectRole: async (_project: unknown, _userId: string, role: unknown) => role,
 	assertOrganizationCloudBillingAccess: mocks.assertOrganizationCloudBillingAccess,
 	assertProjectCloudBillingAccess: vi.fn(),
 }));
@@ -95,6 +102,7 @@ describe('automation admin routes', () => {
 		vi.clearAllMocks();
 		mocks.roles = { 'admin-id': 'admin', 'owner-id': 'user', 'viewer-id': 'viewer' };
 		mocks.listUsersWithProjectAccess.mockResolvedValue([{ id: 'admin-id' }, { id: 'owner-id' }]);
+		mocks.hasTableAccessOf.mockResolvedValue(true);
 		mocks.upsertRecurringJob.mockResolvedValue({ id: 'job-id' });
 		mocks.getAutomationById.mockImplementation(async (id: string) => ({ ...scheduledAutomation, id }));
 	});
@@ -154,7 +162,7 @@ describe('automation admin routes', () => {
 
 		await createCaller('admin-id').automation.setEnabledAsAdmin({ id: 'scheduled-id', enabled: true });
 
-		expect(mocks.assertOrganizationCloudBillingAccess).toHaveBeenCalledWith('org-id');
+		expect(mocks.assertOrganizationCloudBillingAccess).toHaveBeenCalledWith('org-id', 'admin-id');
 		expect(mocks.upsertRecurringJob).toHaveBeenCalledWith(expect.objectContaining({ status: 'pending' }));
 	});
 
@@ -163,7 +171,7 @@ describe('automation admin routes', () => {
 
 		const result = await createCaller('admin-id').automation.setEnabledAsAdmin({ id: 'webhook-id', enabled: true });
 
-		expect(mocks.assertOrganizationCloudBillingAccess).toHaveBeenCalledWith('org-id');
+		expect(mocks.assertOrganizationCloudBillingAccess).toHaveBeenCalledWith('org-id', 'admin-id');
 		expect(mocks.setAutomationEventTriggers).toHaveBeenCalledWith('webhook-id', {
 			webhookEnabled: true,
 			eventTriggers: {},
@@ -241,6 +249,25 @@ describe('automation admin routes', () => {
 				recipientId: 'viewer-id',
 			}),
 		).rejects.toMatchObject({ code: 'BAD_REQUEST', message: 'Viewers cannot own automations.' });
+		expect(mocks.transferAutomationOwnership).not.toHaveBeenCalled();
+		expect(mocks.transferProjectAutomationsOfUser).not.toHaveBeenCalled();
+	});
+
+	it("refuses to transfer automations to a member missing some of the previous owner's tables", async () => {
+		mocks.getProjectAutomation.mockResolvedValue(scheduledAutomation);
+		mocks.hasTableAccessOf.mockResolvedValue(false);
+		const missingTables = { code: 'BAD_REQUEST', message: expect.stringContaining('every table') };
+
+		await expect(
+			createCaller('admin-id').automation.transferOwnership({ id: 'scheduled-id', newOwnerId: 'admin-id' }),
+		).rejects.toMatchObject(missingTables);
+		await expect(
+			createCaller('admin-id').automation.transferAllFromUser({
+				fromUserId: 'owner-id',
+				recipientId: 'admin-id',
+			}),
+		).rejects.toMatchObject(missingTables);
+		expect(mocks.hasTableAccessOf).toHaveBeenCalledWith('project-id', 'owner-id', 'admin-id');
 		expect(mocks.transferAutomationOwnership).not.toHaveBeenCalled();
 		expect(mocks.transferProjectAutomationsOfUser).not.toHaveBeenCalled();
 	});

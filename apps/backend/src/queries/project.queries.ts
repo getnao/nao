@@ -43,6 +43,7 @@ import { env, isCloud } from '../env';
 import { getActiveProjectPaths, isSelfHostedMultiProjectEnabled } from '../services/multi-project.service';
 import type { ListProjectChatsResponse, ProjectChatsFacetKey, UserWithRole } from '../types/project';
 import { HandlerError } from '../utils/error';
+import { toContainsLikePattern } from '../utils/like-pattern';
 import { isOpenProject } from '../utils/open-projects';
 import { getDefaultProjectPath } from '../utils/project-paths';
 import { createCostLookup, TOTAL_COST_EXPR } from './usage.queries';
@@ -368,11 +369,12 @@ export const listUsersWithProjectAccessDetails = async (projectId: string): Prom
 	return results;
 };
 
-export const listProjectFolders = async (): Promise<{ id: string; path: string }[]> => {
+/** The folders of the projects still in service: background jobs leave deactivated projects untouched. */
+export const listActiveProjectFolders = async (): Promise<{ id: string; path: string }[]> => {
 	const projects = await db
 		.select({ id: s.project.id, path: s.project.path })
 		.from(s.project)
-		.where(isNotNull(s.project.path))
+		.where(and(isNotNull(s.project.path), notDeactivatedProjectsFilter()))
 		.execute();
 	return projects.flatMap(({ id, path }) => (path ? [{ id, path }] : []));
 };
@@ -682,6 +684,19 @@ const defaultUserGroupValues = (projectId: string) => ({
 export const getEnvVars = async (projectId: string): Promise<Record<string, string>> => {
 	const project = await getProjectById(projectId);
 	return (project?.envVars as Record<string, string>) ?? {};
+};
+
+export const getProjectEnvVarsByIdentity = async (
+	projectId: string,
+	orgId: string | null,
+): Promise<Record<string, string> | null> => {
+	const [project] = await db
+		.select({ envVars: s.project.envVars })
+		.from(s.project)
+		.where(and(eq(s.project.id, projectId), orgId === null ? isNull(s.project.orgId) : eq(s.project.orgId, orgId)))
+		.limit(1)
+		.execute();
+	return project?.envVars ?? null;
 };
 
 export const updateEnvVars = async (projectId: string, envVars: Record<string, string>): Promise<void> => {
@@ -1023,11 +1038,6 @@ export const listProjectChats = async (
 		facets,
 	};
 };
-
-function toContainsLikePattern(term: string): string {
-	const escaped = term.toLowerCase().replace(/[%_\\]/g, '\\$&');
-	return `%${escaped}%`;
-}
 
 function buildTieredSort(
 	dir: typeof asc | typeof desc,

@@ -9,6 +9,7 @@ import { createTestQueryClient } from '../../helpers/query-client';
 import { openDropdownMenu } from '../../helpers/dropdown-menu';
 import type { TestRunSummary } from '@/components/settings/test-run-types';
 import type { TestFilters } from '@/components/settings/test-suite-filter-menu';
+import { buildRunQueue } from '@/components/settings/test-run-types';
 import { TestSuitePanel } from '@/components/settings/test-suite-panel';
 import { TooltipProvider } from '@/components/ui/tooltip';
 
@@ -141,11 +142,7 @@ describe('TestSuitePanel', () => {
 
 		const leaderboard = (await screen.findAllByRole('table'))[0];
 		const rows = within(leaderboard).getAllByRole('row') as HTMLTableRowElement[];
-		expect(rows.map((row) => row.cells[0].textContent)).toEqual([
-			'Model',
-			'claude-sonnet-5Most accurate',
-			'claude-haiku-5Best value',
-		]);
+		expect(rows.map((row) => row.cells[0].textContent)).toEqual(['Model', 'claude-sonnet-5MA', 'claude-haiku-5BV']);
 		expect(filterLabels()).toEqual(['All2', 'Passed1', 'Failed1', 'Models disagree1']);
 
 		fireEvent.click(screen.getByRole('radio', { name: /Models disagree/ }));
@@ -246,6 +243,33 @@ describe('TestSuitePanel', () => {
 		const runs = within(await screen.findByRole('navigation', { name: 'Test runs' }));
 		expect((await runs.findByText('All tests')).closest('button')?.textContent).toBe('All tests2/2main');
 		expect(runs.getByText('2 tests').closest('button')?.textContent).toBe('2 tests2/2main');
+	});
+
+	it('groups the running and queued runs above the recent ones, with the threads they use', async () => {
+		mocks.listTests.mockResolvedValue({
+			tests: [],
+			invalidFiles: [],
+			latestOutcomes: {},
+			settings: { errors: [] },
+		});
+		renderPanel({
+			selectedRunId: null,
+			runs: [
+				{ ...runSummary('run-queued', ['churn.yml']), status: 'queued', triggeredByName: 'Marie' },
+				{ ...runSummary('run-running', ['revenue.yml', 'churn.yml']), status: 'running', threads: 4 },
+				runSummary('run-done', ['revenue.yml']),
+			],
+		});
+
+		const runs = within(await screen.findByRole('navigation', { name: 'Test runs' }));
+		expect(runs.getByText('4/12 threads')).toBeTruthy();
+		expect(runs.getAllByRole('button').map((button) => button.textContent?.split('main')[0])).toEqual([
+			'2 tests100%',
+			'churnqueued #1',
+			'',
+			'revenue',
+		]);
+		expect(runs.getByText('Marie')).toBeTruthy();
 	});
 
 	it('narrows the tests to a tag and picks them for the next run', async () => {
@@ -532,6 +556,7 @@ function renderPanel({
 				<TestSuitePanel
 					draft={null}
 					runs={runs}
+					runQueue={buildRunQueue(runs, 12)}
 					selectedRunId={selectedRunId}
 					selection={{
 						selectedPaths: new Set(),

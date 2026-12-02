@@ -132,7 +132,9 @@ describe('createAutomationEditorTools', () => {
 		const tools = createAutomationEditorTools({ draft: DRAFT, automationId: null, canUseChatFeedback: true });
 
 		const before = await runTool(tools, 'get_automation');
-		expect(before.missingBeforeSave).toEqual(['a trigger: a schedule, the webhook or the feedback trigger']);
+		expect(before.missingBeforeSave).toEqual([
+			'a trigger: a schedule, the webhook or a nao event (feedback, test run, recommendation run)',
+		]);
 
 		const result = await runTool(tools, 'update_automation', {
 			schedule: { cron: '0 9 * * 1', description: 'Every Monday at 9am' },
@@ -151,7 +153,7 @@ describe('createAutomationEditorTools', () => {
 		const tools = createAutomationEditorTools({ draft: DRAFT, automationId: null, canUseChatFeedback: true });
 
 		const result = await runTool(tools, 'update_automation', { feedback_trigger: { enabled: true } });
-		expect(result.changedFields).toEqual(['feedback']);
+		expect(result.changedFields).toEqual(['events']);
 		expect(result.update).toEqual({
 			eventTriggers: { feedback: { enabled: true, votes: ['down'], sources: ['chat', 'story'] } },
 		});
@@ -177,6 +179,35 @@ describe('createAutomationEditorTools', () => {
 			),
 		).toThrow('Only admins and context admins');
 	});
+
+	it.each(['test_run', 'recommendation_run'] as const)(
+		'sets the %s trigger next to the other nao events, failed runs by default',
+		async (eventType) => {
+			const draft: AutomationDraft = {
+				...DRAFT,
+				eventTriggers: { feedback: { enabled: true, votes: ['down'], sources: ['story'] } },
+			};
+			const { feedback } = draft.eventTriggers;
+			const tools = createAutomationEditorTools({ draft, automationId: null, canUseChatFeedback: true });
+
+			const result = await runTool(tools, 'update_automation', { [`${eventType}_trigger`]: { enabled: true } });
+			expect(result.update).toEqual({
+				eventTriggers: { feedback, [eventType]: { enabled: true, outcomes: ['failed'] } },
+			});
+
+			const changed = await runTool(tools, 'update_automation', {
+				[`${eventType}_trigger`]: { enabled: true, outcomes: ['succeeded', 'failed'] },
+			});
+			expect(changed.automation.naoEvents[eventType]).toEqual({ outcomes: ['succeeded', 'failed'] });
+			expect(() =>
+				buildAutomationDraftUpdate(
+					DRAFT,
+					{ [`${eventType}_trigger`]: { enabled: true } },
+					{ canUseChatFeedback: false },
+				),
+			).toThrow('Only admins and context admins');
+		},
+	);
 
 	it('describes the MCP servers a run can use, with their tools and status', async () => {
 		mocks.getServersStatus.mockResolvedValue([

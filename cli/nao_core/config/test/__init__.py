@@ -96,6 +96,14 @@ class TestConfig(BaseModel):
         ),
     )
     threads: int = Field(default=1, ge=1, description="Number of test runs to execute in parallel")
+    max_concurrent_threads: int | None = Field(
+        default=None,
+        ge=1,
+        description=(
+            "Threads the deployed app runs across all test runs of the project, queuing the runs that do not fit, "
+            "one run at a time when unset; ignored by `nao test`"
+        ),
+    )
     k: int = Field(
         default=1,
         ge=1,

@@ -12,7 +12,7 @@ import { HighlightBubble } from '@/components/highlight-bubble';
 import { StoryElementPicker } from '@/components/story-element-picker';
 import { StoryTabbedContent } from '@/components/story-tabbed-content';
 import { useStoryThemeForCurrentMode } from '@/components/story-theme-provider';
-import { AssetAnalyticsDialog } from '@/components/asset-analytics-dialog';
+import { StoryMonitoringDialog } from '@/components/story-monitoring-dialog';
 import { Button } from '@/components/ui/button';
 import { trpc } from '@/main';
 import { LiveStorySettingsDialog } from '@/components/side-panel/live-story-settings-dialog';
@@ -37,6 +37,7 @@ import { useStoryPageEditor } from '@/hooks/use-story-page-editor';
 import { useStoryVersionQueryData } from '@/hooks/use-story-version-query-data';
 import { useTrackViewDuration } from '@/hooks/use-track-view-duration';
 import { useElementSelectionMode } from '@/hooks/use-element-selection-mode';
+import { invalidateStoryArchiveCaches } from '@/lib/stories-cache';
 
 export function OwnedStoryPage({
 	chatId,
@@ -99,13 +100,7 @@ export function OwnedStoryPage({
 		latestQueryData: story.queryData as QueryDataMap | null,
 	});
 	const unarchiveMutation = useMutation(
-		trpc.story.unarchive.mutationOptions({
-			onSuccess: () => {
-				queryClient.invalidateQueries({ queryKey: trpc.story.getLatest.queryKey({ chatId, storySlug }) });
-				queryClient.invalidateQueries({ queryKey: trpc.story.listAll.queryKey() });
-				queryClient.invalidateQueries({ queryKey: trpc.story.listArchived.queryKey() });
-			},
-		}),
+		trpc.story.unarchive.mutationOptions({ onSuccess: () => invalidateStoryArchiveCaches(queryClient) }),
 	);
 
 	const isArchived = Boolean(story.archivedAt);
@@ -295,12 +290,12 @@ export function OwnedStoryPage({
 						target={{ kind: 'story', chatId: chatId, storySlug: storySlug }}
 					/>
 
-					<AssetAnalyticsDialog
+					<StoryMonitoringDialog
 						open={isAnalyticsOpen}
 						onOpenChange={setIsAnalyticsOpen}
-						assetType='story'
-						storyId={storyId ?? undefined}
+						storyId={storyId}
 						chatId={chatId}
+						storySlug={storySlug}
 					/>
 				</>
 			)}

@@ -11,9 +11,19 @@ interface TextFieldProps {
 	placeholder?: string;
 	hint?: string;
 	required?: boolean;
+	errorPlacement?: 'below' | 'label';
 }
 
-export function TextField({ form, name, label, type = 'text', placeholder, hint, required = false }: TextFieldProps) {
+export function TextField({
+	form,
+	name,
+	label,
+	type = 'text',
+	placeholder,
+	hint,
+	required = false,
+	errorPlacement = 'below',
+}: TextFieldProps) {
 	return (
 		<form.Field
 			name={name}
@@ -23,27 +33,36 @@ export function TextField({ form, name, label, type = 'text', placeholder, hint,
 				state: { value: string; meta: { errors: string[] } };
 				handleChange: (v: string) => void;
 				handleBlur: () => void;
-			}) => (
-				<div className='grid gap-2'>
-					<label htmlFor={name} className='text-sm font-medium text-foreground'>
-						{label}
-						{hint && <span className='text-muted-foreground font-normal ml-1'>{hint}</span>}
-					</label>
-					<Input
-						id={name}
-						name={name}
-						type={type}
-						placeholder={placeholder}
-						value={field.state.value ?? ''}
-						onChange={(e) => field.handleChange(e.target.value)}
-						onBlur={field.handleBlur}
-						required={required}
-					/>
-					{field.state.meta.errors.length > 0 && (
-						<p className='text-xs text-destructive'>{field.state.meta.errors[0]}</p>
-					)}
-				</div>
-			)}
+			}) => {
+				const error = field.state.meta.errors[0];
+				const errorId = `${name}-error`;
+
+				return (
+					<div className='grid gap-2'>
+						{errorPlacement === 'label' ? (
+							<div className='flex min-w-0 items-center justify-between gap-2'>
+								<FieldLabel htmlFor={name} label={label} hint={hint} />
+								{error && <FieldError id={errorId} error={error} />}
+							</div>
+						) : (
+							<FieldLabel htmlFor={name} label={label} hint={hint} />
+						)}
+						<Input
+							id={name}
+							name={name}
+							type={type}
+							placeholder={placeholder}
+							value={field.state.value ?? ''}
+							onChange={(e) => field.handleChange(e.target.value)}
+							onBlur={field.handleBlur}
+							required={required}
+							aria-invalid={Boolean(error)}
+							aria-describedby={error ? errorId : undefined}
+						/>
+						{errorPlacement === 'below' && error && <FieldError id={errorId} error={error} />}
+					</div>
+				);
+			}}
 		</form.Field>
 	);
 }
@@ -59,9 +78,18 @@ interface PasswordFieldProps {
 	placeholder?: string;
 	hint?: string;
 	required?: boolean;
+	errorPlacement?: 'below' | 'label';
 }
 
-export function PasswordField({ form, name, label, placeholder, hint, required = false }: PasswordFieldProps) {
+export function PasswordField({
+	form,
+	name,
+	label,
+	placeholder,
+	hint,
+	required = false,
+	errorPlacement,
+}: PasswordFieldProps) {
 	return (
 		<TextField
 			form={form}
@@ -71,6 +99,7 @@ export function PasswordField({ form, name, label, placeholder, hint, required =
 			placeholder={placeholder}
 			hint={hint}
 			required={required}
+			errorPlacement={errorPlacement}
 		/>
 	);
 }
@@ -83,6 +112,7 @@ interface TextareaFieldProps {
 	hint?: string;
 	required?: boolean;
 	rows?: number;
+	errorPlacement?: 'below' | 'label';
 }
 
 export function TextareaField({
@@ -93,6 +123,7 @@ export function TextareaField({
 	hint,
 	required = false,
 	rows = 4,
+	errorPlacement = 'below',
 }: TextareaFieldProps) {
 	return (
 		<form.Field
@@ -103,29 +134,55 @@ export function TextareaField({
 				state: { value: string; meta: { errors: string[] } };
 				handleChange: (v: string) => void;
 				handleBlur: () => void;
-			}) => (
-				<div className='grid gap-2'>
-					<label htmlFor={name} className='text-sm font-medium text-foreground'>
-						{label}
-						{hint && <span className='text-muted-foreground font-normal ml-1'>{hint}</span>}
-					</label>
-					<Textarea
-						id={name}
-						name={name}
-						placeholder={placeholder}
-						value={field.state.value ?? ''}
-						onChange={(e) => field.handleChange(e.target.value)}
-						onBlur={field.handleBlur}
-						required={required}
-						rows={rows}
-						className='font-mono text-xs'
-					/>
-					{field.state.meta.errors.length > 0 && (
-						<p className='text-xs text-destructive'>{field.state.meta.errors[0]}</p>
-					)}
-				</div>
-			)}
+			}) => {
+				const error = field.state.meta.errors[0];
+				const errorId = `${name}-error`;
+
+				return (
+					<div className='grid gap-2'>
+						{errorPlacement === 'label' ? (
+							<div className='flex min-w-0 items-center justify-between gap-2'>
+								<FieldLabel htmlFor={name} label={label} hint={hint} />
+								{error && <FieldError id={errorId} error={error} />}
+							</div>
+						) : (
+							<FieldLabel htmlFor={name} label={label} hint={hint} />
+						)}
+						<Textarea
+							id={name}
+							name={name}
+							placeholder={placeholder}
+							value={field.state.value ?? ''}
+							onChange={(e) => field.handleChange(e.target.value)}
+							onBlur={field.handleBlur}
+							required={required}
+							rows={rows}
+							className='font-mono text-xs'
+							aria-invalid={Boolean(error)}
+							aria-describedby={error ? errorId : undefined}
+						/>
+						{errorPlacement === 'below' && error && <FieldError id={errorId} error={error} />}
+					</div>
+				);
+			}}
 		</form.Field>
+	);
+}
+
+function FieldLabel({ htmlFor, label, hint }: { htmlFor: string; label: string; hint?: string }) {
+	return (
+		<label htmlFor={htmlFor} className='text-sm font-medium text-foreground'>
+			{label}
+			{hint && <span className='ml-1 font-normal text-muted-foreground'>{hint}</span>}
+		</label>
+	);
+}
+
+function FieldError({ id, error }: { id: string; error: string }) {
+	return (
+		<p id={id} className='shrink-0 text-xs text-destructive'>
+			{error}
+		</p>
 	);
 }
 

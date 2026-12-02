@@ -1,4 +1,5 @@
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { Client, type FetchLike, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+import { McpServer } from '@modelcontextprotocol/server';
 import fastify from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -87,6 +88,22 @@ async function postInitialize(app: Awaited<ReturnType<typeof createApp>>, url: s
 	});
 }
 
+/** Sends an SDK client's HTTP requests through Fastify's `inject()`. */
+function injectFetch(app: Awaited<ReturnType<typeof createApp>>): FetchLike {
+	return async (url, init) => {
+		const response = await app.inject({
+			method: (init?.method ?? 'GET') as 'POST',
+			url: new URL(url).pathname,
+			headers: Object.fromEntries(new Headers(init?.headers)),
+			payload: init?.body as string | undefined,
+		});
+		return new Response(response.rawPayload, {
+			status: response.statusCode,
+			headers: response.headers as Record<string, string>,
+		});
+	};
+}
+
 describe('resolveMcpProjectId', () => {
 	beforeEach(() => {
 		testState.projects = [];
@@ -158,7 +175,22 @@ describe('MCP endpoint project scoping', () => {
 		expect(response.body).toContain('"serverInfo"');
 		expect(testState.createdForProjects).toEqual(['project-b']);
 		expect(testState.assertProjectCloudBillingAccess).toHaveBeenCalledOnce();
-		expect(testState.assertProjectCloudBillingAccess).toHaveBeenCalledWith('project-b');
+		expect(testState.assertProjectCloudBillingAccess).toHaveBeenCalledWith('project-b', 'user-1');
+	});
+
+	it.each([
+		{ era: 'legacy', versionNegotiation: { mode: 'legacy' as const } },
+		{ era: 'modern', versionNegotiation: { mode: { pin: '2026-07-28' } } },
+	])('connects $era protocol clients', async ({ era, versionNegotiation }) => {
+		const client = new Client({ name: 'test-client', version: '0.0.0' }, { versionNegotiation });
+
+		await client.connect(
+			new StreamableHTTPClientTransport(new URL('http://localhost/mcp/project-b'), { fetch: injectFetch(app) }),
+		);
+
+		expect(client.getProtocolEra()).toBe(era);
+		expect(testState.createdForProjects).toContain('project-b');
+		await client.close();
 	});
 
 	it('rejects a project with restricted cloud billing before creating the server', async () => {
