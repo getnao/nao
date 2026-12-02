@@ -1,3 +1,4 @@
+import { pluralize } from '@nao/shared';
 import { flexRender, getCoreRowModel, getSortedRowModel, useReactTable } from '@tanstack/react-table';
 import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react';
 import { useMemo, useState } from 'react';
@@ -10,7 +11,7 @@ type Cell = NonNullable<TestDataDiffRow['expected']>[number];
 type CellStatus = NonNullable<TestDataDiffRow['statuses']>[number];
 type RowKind = 'match' | 'differ' | 'missing' | 'extra';
 
-/** The names of the two sides of the diff: removed rows only exist on the first, added ones on the second. */
+/** Short names of the two sides of the diff: removed rows only exist on the first, added ones on the second. */
 interface DiffSides {
 	removed: string;
 	added: string;
@@ -21,22 +22,23 @@ interface GridRow {
 	row: TestDataDiffRow;
 }
 
-const ROW_MARKERS: Record<RowKind, string> = { match: '', differ: '±', missing: '−', extra: '+' };
-const GUTTER_COLUMN_WIDTH = 28;
+const GUTTER_COLUMN_WIDTH = 32;
+/** Side names longer than this are cut in the cells. */
+const SIDE_LABEL_MAX_CHARACTERS = 16;
 const DATA_COLUMN_MIN_WIDTH = 60;
 /** Past this width a column truncates its values, which the user can still widen it to read. */
 const DATA_COLUMN_MAX_WIDTH = 360;
-/** Width of a character of the 11px monospace cells. */
-const MONO_CHAR_WIDTH = 6.7;
-/** Horizontal padding of a cell, with room for the highlights of a changed value. */
+/** Width of a character of the 12px monospace cells. */
+const MONO_CHAR_WIDTH = 7.3;
+/** Horizontal padding of a cell. */
 const CELL_PADDING = 22;
 /** Horizontal padding of a header, with room for its sort icon. */
-const HEADER_PADDING = 32;
+const HEADER_PADDING = 36;
 const MISSING_COLUMN_PREFIX = '− ';
 
 /**
- * The rows of two sides cell by cell in a spreadsheet that fills its pane, whose columns sort and resize, colored like
- * a git diff: red rows only exist on the first side, green ones on the second.
+ * The rows of two sides cell by cell in a spreadsheet that fills its pane, whose columns sort and resize, under a line
+ * that sums up the differences. A changed cell shows the second side's value next to the first one's, named.
  */
 export function TestDataDiffView({ diff, sides }: { diff: TestDataDiff; sides: DiffSides }) {
 	const rows = useMemo(() => diff.rows.map((row) => ({ kind: rowKind(row), row })), [diff.rows]);
@@ -44,15 +46,27 @@ export function TestDataDiffView({ diff, sides }: { diff: TestDataDiff; sides: D
 
 	return (
 		<div className='flex min-h-0 min-w-0 flex-1 flex-col text-xs'>
+			<DiffSummary diff={diff} rows={rows} sides={sides} />
 			<DiffGrid diff={diff} rows={rows} sides={sides} />
 			{notes.length > 0 && (
-				<div className='flex shrink-0 flex-wrap gap-x-3 border-t bg-muted/40 px-2 py-0.5 text-[11px] text-muted-foreground'>
+				<div className='flex shrink-0 flex-wrap gap-x-3 border-t bg-muted/40 px-3 py-1 text-muted-foreground'>
 					{notes.map((note) => (
 						<span key={note}>{note}</span>
 					))}
 				</div>
 			)}
 		</div>
+	);
+}
+
+function DiffSummary({ diff, rows, sides }: { diff: TestDataDiff; rows: GridRow[]; sides: DiffSides }) {
+	const differences = summarizeDifferences(diff, rows, sides);
+	return (
+		<p className='shrink-0 border-b px-3 py-1.5 text-muted-foreground'>
+			{differences.length > 0
+				? differences.join(' · ')
+				: `All ${rows.length} ${pluralize('row', rows.length)} match.`}
+		</p>
 	);
 }
 
@@ -75,7 +89,7 @@ function DiffGrid({ diff, rows, sides }: { diff: TestDataDiff; rows: GridRow[]; 
 	return (
 		<div className='min-h-0 flex-1 overflow-auto bg-background'>
 			<table
-				className='table-fixed border-collapse font-mono text-[11px]'
+				className='table-fixed border-collapse font-mono text-xs'
 				style={{ width: table.getTotalSize(), minWidth: '100%' }}
 			>
 				<thead className='sticky top-0 z-10 bg-muted'>
@@ -86,6 +100,7 @@ function DiffGrid({ diff, rows, sides }: { diff: TestDataDiff; rows: GridRow[]; 
 									key={header.id}
 									header={header}
 									isMissing={diff.missingColumns.includes(header.column.id)}
+									sides={sides}
 								/>
 							))}
 							<th aria-hidden className='border-b' />
@@ -94,7 +109,7 @@ function DiffGrid({ diff, rows, sides }: { diff: TestDataDiff; rows: GridRow[]; 
 				</thead>
 				<tbody>
 					{table.getRowModel().rows.map((row) => (
-						<DiffGridRow key={row.id} row={row} />
+						<DiffGridRow key={row.id} row={row} sides={sides} />
 					))}
 					{rows.length === 0 && (
 						<tr>
@@ -112,7 +127,15 @@ function DiffGrid({ diff, rows, sides }: { diff: TestDataDiff; rows: GridRow[]; 
 	);
 }
 
-function DiffGridHeader({ header, isMissing }: { header: Header<GridRow, unknown>; isMissing: boolean }) {
+function DiffGridHeader({
+	header,
+	isMissing,
+	sides,
+}: {
+	header: Header<GridRow, unknown>;
+	isMissing: boolean;
+	sides: DiffSides;
+}) {
 	const { column } = header;
 	const sorted = column.getIsSorted();
 	const SortIcon = sorted === 'asc' ? ArrowUp : sorted === 'desc' ? ArrowDown : ArrowUpDown;
@@ -120,16 +143,16 @@ function DiffGridHeader({ header, isMissing }: { header: Header<GridRow, unknown
 		<th
 			style={{ width: header.getSize() }}
 			className={cn(
-				'group relative h-6 border-r border-b p-0 text-left font-normal whitespace-nowrap',
-				isMissing ? 'bg-red-500/15 text-red-700 dark:text-red-400' : 'text-muted-foreground',
+				'group relative h-7 border-r border-b p-0 text-left font-normal whitespace-nowrap',
+				isMissing ? 'text-destructive' : 'text-muted-foreground',
 			)}
 		>
 			{column.getCanSort() && (
 				<button
 					type='button'
 					onClick={column.getToggleSortingHandler()}
-					className='flex h-6 w-full cursor-pointer items-center gap-1 px-1.5 text-left hover:text-foreground'
-					title={isMissing ? `The answer has no ${column.id} column` : `Sort by ${column.id}`}
+					className='flex h-7 w-full cursor-pointer items-center gap-1 px-2 text-left hover:text-foreground'
+					title={isMissing ? `Missing from ${sides.added}` : `Sort by ${column.id}`}
 				>
 					<span className='min-w-0 flex-1 truncate'>
 						{isMissing && MISSING_COLUMN_PREFIX}
@@ -160,28 +183,28 @@ function DiffGridHeader({ header, isMissing }: { header: Header<GridRow, unknown
 	);
 }
 
-function DiffGridRow({ row }: { row: Row<GridRow> }) {
+function DiffGridRow({ row, sides }: { row: Row<GridRow>; sides: DiffSides }) {
 	const { kind } = row.original;
 	return (
 		<tr
 			className={cn(
 				'[&>td]:border-b [&>td]:border-border/70',
-				kind === 'missing' && 'bg-red-500/10 text-red-700 dark:text-red-400',
-				kind === 'extra' && 'bg-green-500/10 text-green-700 dark:text-green-400',
+				kind === 'missing' && 'bg-muted/50 text-muted-foreground',
+				kind === 'extra' && 'bg-muted/50',
 			)}
 		>
 			{row.getVisibleCells().map((cell) => (
 				<td
 					key={cell.id}
 					className={cn(
-						'h-[22px] overflow-hidden border-r text-ellipsis whitespace-nowrap',
-						cell.column.id === 'gutter' ? 'bg-muted/60 px-1' : 'px-1.5',
+						'h-[26px] overflow-hidden border-r text-ellipsis whitespace-nowrap',
+						cell.column.id === 'gutter' ? 'bg-muted/60 px-1' : 'px-2',
 					)}
 				>
 					{flexRender(cell.column.columnDef.cell, cell.getContext())}
 				</td>
 			))}
-			<td aria-hidden />
+			<td className='px-2 font-sans whitespace-nowrap text-muted-foreground'>{describeRow(kind, sides)}</td>
 		</tr>
 	);
 }
@@ -194,27 +217,43 @@ function buildColumns(diff: TestDataDiff, sides: DiffSides): ColumnDef<GridRow>[
 		enableSorting: false,
 		enableResizing: false,
 		header: '',
-		cell: ({ row, table }) => (
-			<RowGutter kind={row.original.kind} position={table.getRowModel().rows.indexOf(row) + 1} sides={sides} />
-		),
+		cell: ({ row, table }) => <RowNumber position={table.getRowModel().rows.indexOf(row) + 1} />,
 	};
+	const sideLabelLength = sideLabel(sides.removed).length;
 	const dataColumns = diff.columns.map((column, index): ColumnDef<GridRow> => {
 		const isMissingColumn = diff.missingColumns.includes(column);
 		const valueOf = (row: TestDataDiffRow) => shownValue(row, index, isMissingColumn);
 		return {
 			id: column,
-			size: fitColumnWidth(diff, column, index, isMissingColumn),
+			size: fitColumnWidth({ diff, column, index, isMissingColumn, sideLabelLength }),
 			accessorFn: (gridRow) => valueOf(gridRow.row),
 			sortingFn: (left, right) => compareCells(valueOf(left.original.row), valueOf(right.original.row)),
-			cell: ({ row }) => <DiffCell row={row.original.row} index={index} isMissingColumn={isMissingColumn} />,
+			cell: ({ row }) => (
+				<DiffCell row={row.original.row} index={index} isMissingColumn={isMissingColumn} sides={sides} />
+			),
 		};
 	});
 	return [gutterColumn, ...dataColumns];
 }
 
-/** Wide enough for the header and the longest value of a column, both values of a changed cell side by side. */
-function fitColumnWidth(diff: TestDataDiff, column: string, index: number, isMissingColumn: boolean): number {
-	const longestValue = Math.max(0, ...diff.rows.map((row) => countShownCharacters(row, index, isMissingColumn)));
+/** Wide enough for the header and the longest value of a column, both values of a changed cell included. */
+function fitColumnWidth({
+	diff,
+	column,
+	index,
+	isMissingColumn,
+	sideLabelLength,
+}: {
+	diff: TestDataDiff;
+	column: string;
+	index: number;
+	isMissingColumn: boolean;
+	sideLabelLength: number;
+}): number {
+	const longestValue = Math.max(
+		0,
+		...diff.rows.map((row) => countShownCharacters(row, index, isMissingColumn, sideLabelLength)),
+	);
 	const headerLength = column.length + (isMissingColumn ? MISSING_COLUMN_PREFIX.length : 0);
 	const width = Math.max(
 		headerLength * MONO_CHAR_WIDTH + HEADER_PADDING,
@@ -223,65 +262,93 @@ function fitColumnWidth(diff: TestDataDiff, column: string, index: number, isMis
 	return Math.round(Math.min(DATA_COLUMN_MAX_WIDTH, Math.max(DATA_COLUMN_MIN_WIDTH, width)));
 }
 
-function countShownCharacters(row: TestDataDiffRow, index: number, isMissingColumn: boolean): number {
+function countShownCharacters(
+	row: TestDataDiffRow,
+	index: number,
+	isMissingColumn: boolean,
+	sideLabelLength: number,
+): number {
 	const status = row.statuses?.[index];
+	const expected = formatCell(row.expected?.[index] ?? null);
 	const actual = formatCell(row.actual?.[index] ?? null);
-	if (status === 'differ' || status === 'close') {
-		return formatCell(row.expected?.[index] ?? null).length + actual.length + 1;
+	if (status === 'differ') {
+		return actual.length + sideLabelLength + expected.length + 3;
+	}
+	if (status === 'close') {
+		return expected.length + actual.length + 1;
 	}
 	return formatCell(shownValue(row, index, isMissingColumn)).length;
 }
 
-function RowGutter({ kind, position, sides }: { kind: RowKind; position: number; sides: DiffSides }) {
-	const marker = ROW_MARKERS[kind];
+function RowNumber({ position }: { position: number }) {
 	return (
-		<span
-			className={cn(
-				'block text-center font-sans text-[10px] tabular-nums',
-				marker ? 'text-xs font-bold' : 'text-muted-foreground/70',
-			)}
-			title={describeRowKind(kind, sides)}
-		>
-			{marker || position}
+		<span className='block text-center font-sans text-[11px] text-muted-foreground/70 tabular-nums'>
+			{position}
 		</span>
 	);
 }
 
-function DiffCell({ row, index, isMissingColumn }: { row: TestDataDiffRow; index: number; isMissingColumn: boolean }) {
+function DiffCell({
+	row,
+	index,
+	isMissingColumn,
+	sides,
+}: {
+	row: TestDataDiffRow;
+	index: number;
+	isMissingColumn: boolean;
+	sides: DiffSides;
+}) {
 	const actual = row.actual?.[index] ?? null;
 	const expected = row.expected?.[index] ?? null;
 	const status: CellStatus | null = row.statuses?.[index] ?? null;
 	const shown = shownValue(row, index, isMissingColumn);
 	const alignment = typeof shown === 'number' ? 'text-right' : undefined;
 	if (isMissingColumn && row.expected) {
-		return <CellValue value={expected} className={cn('block text-red-700 dark:text-red-400', alignment)} />;
+		return <CellValue value={expected} className={cn('block text-muted-foreground', alignment)} />;
 	}
 	if (status === 'differ') {
-		return (
-			<span className={cn('block', alignment)}>
-				<span className='mr-1 rounded-sm bg-red-500/15 px-0.5 text-red-700 line-through dark:text-red-400'>
-					<CellValue value={expected} />
-				</span>
-				<span className='rounded-sm bg-green-500/15 px-0.5 text-green-700 dark:text-green-400'>
-					<CellValue value={actual} />
-				</span>
-			</span>
-		);
+		return <ChangedCell expected={expected} actual={actual} sides={sides} className={alignment} />;
 	}
 	if (status === 'close') {
 		return (
 			<span
-				className={cn('-mx-1.5 -my-0.5 block bg-amber-500/10 px-1.5 py-0.5', alignment)}
+				className={cn('-mx-2 block bg-amber-500/10 px-2 leading-[26px]', alignment)}
 				title='Close enough to pass'
 			>
 				<CellValue value={actual} />
-				<sup className='ml-1 text-[9px] text-amber-700 dark:text-amber-400'>
+				<sup className='ml-1 text-[10px] text-amber-700 dark:text-amber-400'>
 					≈<CellValue value={expected} />
 				</sup>
 			</span>
 		);
 	}
 	return <CellValue value={shown} className={cn('block', alignment)} />;
+}
+
+/** The second side's value, marked, then the first side's value it should have matched, named. */
+function ChangedCell({
+	expected,
+	actual,
+	sides,
+	className,
+}: {
+	expected: Cell;
+	actual: Cell;
+	sides: DiffSides;
+	className?: string;
+}) {
+	return (
+		<span
+			className={cn('-mx-2 block bg-destructive/[0.08] px-2 leading-[26px]', className)}
+			title={`${sides.added}: ${formatCell(actual)}, ${sides.removed}: ${formatCell(expected)}`}
+		>
+			<CellValue value={actual} className='font-medium text-destructive' />
+			<span className='ml-2 font-sans text-muted-foreground'>
+				{sideLabel(sides.removed)} <CellValue value={expected} className='font-mono' />
+			</span>
+		</span>
+	);
 }
 
 function CellValue({ value, className }: { value: Cell; className?: string }) {
@@ -292,6 +359,10 @@ function CellValue({ value, className }: { value: Cell; className?: string }) {
 
 function formatCell(value: Cell): string {
 	return value === null ? 'null' : String(value);
+}
+
+function sideLabel(name: string): string {
+	return name.length > SIDE_LABEL_MAX_CHARACTERS ? `${name.slice(0, SIDE_LABEL_MAX_CHARACTERS - 1)}…` : name;
 }
 
 /** The answer's value when the answer has this row and column, even a null one, else the expected value. */
@@ -321,28 +392,47 @@ function rowKind(row: TestDataDiffRow): RowKind {
 	return row.statuses?.every((status) => status !== 'differ') ? 'match' : 'differ';
 }
 
-function describeRowKind(kind: RowKind, sides: DiffSides): string | undefined {
+function describeRow(kind: RowKind, sides: DiffSides): string | null {
 	switch (kind) {
 		case 'missing':
-			return `Only on ${sides.removed}`;
+			return `missing from ${sides.added}`;
 		case 'extra':
-			return `Only on ${sides.added}`;
+			return `not in ${sides.removed}`;
 		case 'differ':
-			return `Changed: ${sides.removed} struck out, then ${sides.added}`;
 		case 'match':
-			return undefined;
+			return null;
 	}
+}
+
+/** The differences in words, empty when both sides hold the same rows and columns. */
+function summarizeDifferences(diff: TestDataDiff, rows: GridRow[], sides: DiffSides): string[] {
+	const changedCellCount = rows.reduce((total, row) => total + countChangedCells(row.row), 0);
+	const missingRowCount = rows.filter((row) => row.kind === 'missing').length;
+	const extraRowCount = rows.filter((row) => row.kind === 'extra').length;
+	const missingColumnCount = diff.missingColumns.length;
+	return [
+		changedCellCount > 0 &&
+			`${changedCellCount} ${pluralize('value', changedCellCount)} ${changedCellCount === 1 ? 'differs' : 'differ'}`,
+		missingRowCount > 0 && `${missingRowCount} ${pluralize('row', missingRowCount)} missing from ${sides.added}`,
+		extraRowCount > 0 && `${extraRowCount} ${pluralize('row', extraRowCount)} not in ${sides.removed}`,
+		missingColumnCount > 0 &&
+			`${missingColumnCount} ${pluralize('column', missingColumnCount)} missing from ${sides.added}`,
+	].filter((difference): difference is string => Boolean(difference));
+}
+
+function countChangedCells(row: TestDataDiffRow): number {
+	return row.statuses?.filter((status) => status === 'differ').length ?? 0;
 }
 
 /** What the grid does not show: columns left out of the comparison, and rows past the stored ones. */
 function listDiffNotes(diff: TestDataDiff, sides: DiffSides): string[] {
 	const notes: string[] = [];
 	if (diff.extraColumns.length > 0) {
-		notes.push(`Not compared: ${diff.extraColumns.join(', ')}, only on ${sides.added}.`);
+		notes.push(`Not compared: ${diff.extraColumns.join(', ')}, only in ${sides.added}.`);
 	}
 	if (diff.isTruncated) {
 		notes.push(
-			`First rows only, out of ${diff.expectedRowCount} on ${sides.removed} and ${diff.actualRowCount} on ${sides.added}.`,
+			`First rows only, out of ${diff.expectedRowCount} in ${sides.removed} and ${diff.actualRowCount} in ${sides.added}.`,
 		);
 	}
 	return notes;

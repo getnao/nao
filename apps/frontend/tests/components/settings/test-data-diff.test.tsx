@@ -26,19 +26,32 @@ const DIFF: TestDataDiff = {
 describe('TestDataDiffView', () => {
 	afterEach(cleanup);
 
-	it('marks the rows only on one side and shows a changed value struck out before the new one', () => {
+	it('sums up the differences above the grid', () => {
 		render(<TestDataDiffView diff={DIFF} sides={SIDES} />);
 
-		expect(screen.getByTitle('Only on main').textContent).toBe('−');
-		expect(screen.getByTitle('Only on improve-revenue').textContent).toBe('+');
-		expect(screen.getByText('210').closest('td')?.textContent).toBe('210200');
-		expect(screen.getByText('Not compared: orders, only on improve-revenue.')).toBeTruthy();
+		expect(
+			screen.getByText('1 value differs · 1 row missing from improve-revenue · 1 row not in main'),
+		).toBeTruthy();
+		expect(screen.getByText('Not compared: orders, only in improve-revenue.')).toBeTruthy();
 	});
 
-	it('numbers the rows that match, like a spreadsheet', () => {
+	it('says when every row matches', () => {
+		render(<TestDataDiffView diff={{ ...DIFF, rows: [DIFF.rows[1]] }} sides={SIDES} />);
+
+		expect(screen.getByText('All 1 row match.')).toBeTruthy();
+	});
+
+	it('shows a changed value next to the one it should match, and says which rows only one side has', () => {
 		render(<TestDataDiffView diff={DIFF} sides={SIDES} />);
 
-		expect(readColumn(-1)).toEqual(['±', '2', '−', '+']);
+		expect(screen.getByText('200').closest('td')?.textContent).toBe('200main 210');
+		expect(readColumn(2)).toEqual(['', '', 'missing from improve-revenue', 'not in main']);
+	});
+
+	it('numbers every row, like a spreadsheet', () => {
+		render(<TestDataDiffView diff={DIFF} sides={SIDES} />);
+
+		expect(readColumn(-1)).toEqual(['1', '2', '3', '4']);
 	});
 
 	it('sorts the rows by a column, as numbers', () => {
