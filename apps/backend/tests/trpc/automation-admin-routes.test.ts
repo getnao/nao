@@ -198,6 +198,33 @@ describe('automation admin routes', () => {
 		expect(result).toMatchObject({ enabled: true, ...fixture.restored });
 	});
 
+	it.each([
+		{
+			name: 'an editor resumes an admin',
+			ownerId: 'admin-id',
+			resume: () => createCaller('owner-id').automation.setEnabled({ id: 'unscheduled-id', enabled: true }),
+		},
+		{
+			name: 'an admin resumes a user',
+			ownerId: 'owner-id',
+			resume: () =>
+				createCaller('admin-id').automation.setEnabledAsAdmin({ id: 'unscheduled-id', enabled: true }),
+		},
+	])("refuses to turn chat feedback back on when $name's automation", async ({ ownerId, resume }) => {
+		const automation = {
+			...unscheduledAutomation,
+			userId: ownerId,
+			webhookEnabled: false,
+			eventTriggers: { feedback: { enabled: false, votes: ['down'], sources: ['chat'] } },
+		};
+		mocks.getAutomation.mockResolvedValue({ ...automation, accessRole: 'editor' });
+		mocks.getProjectAutomation.mockResolvedValue(automation);
+
+		await expect(resume()).rejects.toMatchObject({ code: 'FORBIDDEN' });
+		expect(mocks.setAutomationEventTriggers).not.toHaveBeenCalled();
+		expect(mocks.setAutomationPaused).not.toHaveBeenCalled();
+	});
+
 	it('refuses to enable an automation without billing access', async () => {
 		mocks.assertOrganizationCloudBillingAccess.mockRejectedValueOnce(
 			new TRPCError({ code: 'FORBIDDEN', message: 'Cloud billing access is restricted' }),
