@@ -4,12 +4,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useDefaultLayout, usePanelRef } from 'react-resizable-panels';
 import type { ReactNode } from 'react';
 
-import type { TestDefinition, TestRunSummary } from '@/components/settings/test-run-types';
+import type { TestDefinition } from '@/components/settings/test-run-types';
 import type { TestFilters } from '@/components/settings/test-suite-filter-menu';
 import type { TestFileValidationState } from '@/hooks/use-test-file-validation';
 import { EditorTab, SortableTabs, TAB_BAR_HEIGHT, TabBar } from '@/components/settings/sortable-tabs';
 import { RunsColumnWidthContext, useRunsColumnWidthState } from '@/components/settings/test-drawer-layout';
 import { SuiteRunActions, TestFileRunActions } from '@/components/settings/test-run-actions';
+import { RunQueueStatus } from '@/components/settings/test-run-queue';
 import { NO_TEST_FILTERS } from '@/components/settings/test-suite-filter-menu';
 import { getSuiteRunScope, TestSuitePanel } from '@/components/settings/test-suite-panel';
 import { TestTabRunButton } from '@/components/settings/test-tab-run-button';
@@ -71,7 +72,7 @@ export function TestDrawerLayout({
 		id: 'context-explorer-tests',
 		storage: localStorage,
 	});
-	const { runs, activeRun, draft, tests, invalidateRuns } = useTestDrawerData();
+	const { runs, runQueue, draft, tests, invalidateRuns } = useTestDrawerData();
 	const runSettings = useTestRunSettings();
 	const [selectedPaths, setSelectedPaths] = useState<Set<string>>(new Set());
 	const [testFilters, setTestFilters] = useState<TestFilters>(NO_TEST_FILTERS);
@@ -244,12 +245,12 @@ export function TestDrawerLayout({
 						}
 						trailing={
 							<div className='ml-2 flex shrink-0 items-center gap-3'>
-								{activeRun && <ActiveRunStatus run={activeRun} />}
+								<RunQueueStatus queue={runQueue} />
 								{shownTestFile ? (
 									<TestFileRunActions
 										settings={runSettings}
 										draft={draft}
-										activeRun={activeRun}
+										runQueue={runQueue}
 										testFile={shownTestFile}
 										validation={validation}
 										onRunStarted={handleRunStarted}
@@ -259,7 +260,7 @@ export function TestDrawerLayout({
 										<SuiteRunActions
 											settings={runSettings}
 											draft={draft}
-											activeRun={activeRun}
+											runQueue={runQueue}
 											scope={getSuiteRunScope(tests ?? NO_TESTS, selection)}
 											tests={tests ?? NO_TESTS}
 											onRunStarted={handleRunStarted}
@@ -286,7 +287,7 @@ export function TestDrawerLayout({
 									isTestFileInvalid={shownTestFile?.path === testPath && !validation.validation?.test}
 									settings={runSettings}
 									draft={draft}
-									activeRun={activeRun}
+									runQueue={runQueue}
 									onStart={() => selectTabToRun(testPath)}
 									onRunStarted={handleRunStarted}
 								/>
@@ -310,7 +311,7 @@ export function TestDrawerLayout({
 											onSelectRun={onSelectRun}
 											onOpenSuiteRun={openSuiteRun}
 											runSettings={runSettings}
-											activeRun={activeRun}
+											runQueue={runQueue}
 											onRunStarted={handleRunStarted}
 										/>
 									) : (
@@ -347,15 +348,6 @@ function getTestTabLabel(
 	const editedTestName = shownTestFile?.path === testPath ? validation.validation?.test?.name : undefined;
 	const savedTestName = tests?.find((test) => toExplorerTestPath(test.path) === testPath)?.name;
 	return editedTestName ?? savedTestName ?? getFileName(testPath) ?? testPath;
-}
-
-export function ActiveRunStatus({ run }: { run: TestRunSummary }) {
-	return (
-		<span className='flex items-center gap-1.5 text-muted-foreground'>
-			<Spinner className='size-3' />
-			{run.trigger === 'comparison' ? 'Comparing' : 'Running'} {run.completedAttempts}/{run.totalAttempts}
-		</span>
-	);
 }
 
 /**

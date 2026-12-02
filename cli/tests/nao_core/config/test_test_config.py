@@ -14,6 +14,7 @@ def test_test_block_is_loaded_from_config(tmp_path):
         "  - openai:gpt-4.1\n"
         "  - anthropic:claude-sonnet-4-5\n"
         "  threads: 4\n"
+        "  max_concurrent_threads: 12\n"
         "  comparison:\n"
         "    rtol: 0.001\n"
         "    atol: 0.01\n"
@@ -25,6 +26,7 @@ def test_test_block_is_loaded_from_config(tmp_path):
     assert config.test is not None
     assert config.test.models == ["openai:gpt-4.1", "anthropic:claude-sonnet-4-5"]
     assert config.test.threads == 4
+    assert config.test.max_concurrent_threads == 12
     assert config.test.comparison.rtol == 0.001
     assert config.test.comparison.atol == 0.01
     assert config.test.comparison.decimals == 4
@@ -53,7 +55,7 @@ def test_models_must_declare_a_provider_and_a_model_id(model):
         TestConfig(models=[model])
 
 
-@pytest.mark.parametrize("field", ["threads", "k"])
+@pytest.mark.parametrize("field", ["threads", "max_concurrent_threads", "k"])
 def test_counts_must_be_positive(field):
     with pytest.raises(ValidationError):
         TestConfig.model_validate({field: 0})

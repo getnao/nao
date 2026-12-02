@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, inArray, isNull, lt, lte, max, or, type SQL, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, max, or, type SQL, sql } from 'drizzle-orm';
 
 import s, { DBTestRun, DBTestRunResult, NewTestRun, NewTestRunResult } from '../db/abstractSchema';
 import { db, type DBTransaction } from '../db/db';
@@ -10,15 +10,72 @@ const ACTIVE_STATUSES: DBTestRun['status'][] = ['queued', 'running'];
 type TestRunWithAuthor = DBTestRun & { triggeredByName: string | null };
 const DEFAULT_RUN_LIST_LIMIT = 50;
 
-/** Returns null when the project already has an active run, which a partial unique index enforces. */
-export async function createRunUnlessActive(input: NewTestRun): Promise<DBTestRun | null> {
+export async function createRun(input: NewTestRun): Promise<DBTestRun> {
 	const [run] = await db
 		.insert(s.testRun)
-		.values({ ...input, heartbeatAt: new Date() })
-		.onConflictDoNothing()
+		.values({ ...input, status: 'queued', heartbeatAt: new Date() })
+		.returning()
+		.execute();
+	return run;
+}
+
+/**
+ * Starts the oldest queued run of the project when its threads fit next to those of the running runs, or when nothing
+ * runs. Without `maxConcurrentThreads`, runs go one at a time. Returns null when the run must wait or none is queued.
+ */
+export async function claimNextQueuedRun(
+	projectId: string,
+	maxConcurrentThreads: number | null,
+): Promise<DBTestRun | null> {
+	const oldestQueuedRunId = db
+		.select({ id: s.testRun.id })
+		.from(s.testRun)
+		.where(and(eq(s.testRun.projectId, projectId), eq(s.testRun.status, 'queued')))
+		.orderBy(asc(s.testRun.createdAt), asc(s.testRun.id))
+		.limit(1);
+	const runningThreads = db
+		.select({ total: sql`coalesce(sum(${s.testRun.threads}), 0)` })
+		.from(s.testRun)
+		.where(and(eq(s.testRun.projectId, projectId), eq(s.testRun.status, 'running')));
+	const [run] = await db
+		.update(s.testRun)
+		.set({ status: 'running', startedAt: new Date(), heartbeatAt: new Date() })
+		.where(
+			and(
+				eq(s.testRun.id, sql`(${oldestQueuedRunId})`),
+				eq(s.testRun.status, 'queued'),
+				sql`((${runningThreads}) = 0 or (${runningThreads}) + ${s.testRun.threads} <= ${maxConcurrentThreads ?? 0})`,
+			),
+		)
 		.returning()
 		.execute();
 	return run ?? null;
+}
+
+export async function listProjectIdsWithQueuedRuns(): Promise<string[]> {
+	const rows = await db
+		.selectDistinct({ projectId: s.testRun.projectId })
+		.from(s.testRun)
+		.where(eq(s.testRun.status, 'queued'))
+		.execute();
+	return rows.map((row) => row.projectId);
+}
+
+/** The attempts a run already recorded, which a resumed run skips. */
+export async function listRecordedAttempts(runId: string) {
+	return db
+		.select({
+			testPath: s.testRunResult.testPath,
+			llmProvider: s.testRunResult.llmProvider,
+			llmModelId: s.testRunResult.llmModelId,
+			llmConfigId: s.testRunResult.llmConfigId,
+			reasoningEffort: s.testRunResult.reasoningEffort,
+			contextVariant: s.testRunResult.contextVariant,
+			attempt: s.testRunResult.attempt,
+		})
+		.from(s.testRunResult)
+		.where(eq(s.testRunResult.runId, runId))
+		.execute();
 }
 
 export async function getRun(projectId: string, runId: string): Promise<DBTestRun | null> {
@@ -289,16 +346,6 @@ export async function listResultsOfTest(runIds: string[], testPath: string): Pro
 		.execute();
 }
 
-export async function markRunRunning(runId: string, totalAttempts: number): Promise<boolean> {
-	const rows = await db
-		.update(s.testRun)
-		.set({ status: 'running', startedAt: new Date(), heartbeatAt: new Date(), totalAttempts })
-		.where(and(eq(s.testRun.id, runId), eq(s.testRun.status, 'queued')))
-		.returning({ id: s.testRun.id })
-		.execute();
-	return rows.length > 0;
-}
-
 /**
  * Folds an attempt result into the run totals and stores it, unless the run stopped running meanwhile.
  *
@@ -338,7 +385,7 @@ export async function failRun(runId: string, errorMessage: string): Promise<void
 	await db
 		.update(s.testRun)
 		.set({ status: 'failed', completedAt: new Date(), errorMessage })
-		.where(and(eq(s.testRun.id, runId), inArray(s.testRun.status, ACTIVE_STATUSES)))
+		.where(and(eq(s.testRun.id, runId), eq(s.testRun.status, 'running')))
 		.execute();
 }
 
@@ -352,39 +399,41 @@ export async function cancelRun(runId: string): Promise<boolean> {
 	return rows.length > 0;
 }
 
-/** Returns whether the run is still active, as another replica may have cancelled it. */
+/** Returns whether the run is still running, as another replica may have cancelled it. */
 export async function recordHeartbeat(runId: string): Promise<boolean> {
 	const rows = await db
 		.update(s.testRun)
 		.set({ heartbeatAt: new Date() })
-		.where(and(eq(s.testRun.id, runId), inArray(s.testRun.status, ACTIVE_STATUSES)))
+		.where(and(eq(s.testRun.id, runId), eq(s.testRun.status, 'running')))
 		.returning({ id: s.testRun.id })
 		.execute();
 	return rows.length > 0;
 }
 
 /**
- * Fails the active runs of a project whose process stopped refreshing their heartbeat, such as runs left behind by a
- * restart, which would otherwise block new runs.
+ * Queues again the running runs whose process stopped refreshing their heartbeat, such as runs left behind by a
+ * restart, so that another process resumes them. Runs resumed `maxResumes` times already, or stored before runs kept
+ * their plan, fail instead.
  */
-export async function failStaleRuns(input: {
-	projectId: string;
+export async function recoverStaleRuns(input: {
 	staleAfterMs: number;
+	maxResumes: number;
 	errorMessage: string;
-}): Promise<number> {
-	const rows = await db
+}): Promise<void> {
+	const isStale = and(
+		eq(s.testRun.status, 'running'),
+		lte(s.testRun.heartbeatAt, new Date(Date.now() - input.staleAfterMs)),
+	);
+	await db
+		.update(s.testRun)
+		.set({ status: 'queued', resumeCount: sql`${s.testRun.resumeCount} + 1`, heartbeatAt: new Date() })
+		.where(and(isStale, lt(s.testRun.resumeCount, input.maxResumes), isNotNull(s.testRun.plan)))
+		.execute();
+	await db
 		.update(s.testRun)
 		.set({ status: 'failed', completedAt: new Date(), errorMessage: input.errorMessage })
-		.where(
-			and(
-				eq(s.testRun.projectId, input.projectId),
-				inArray(s.testRun.status, ACTIVE_STATUSES),
-				lte(s.testRun.heartbeatAt, new Date(Date.now() - input.staleAfterMs)),
-			),
-		)
-		.returning({ id: s.testRun.id })
+		.where(isStale)
 		.execute();
-	return rows.length;
 }
 
 function foldResultIntoRun(t: DBTransaction, result: NewTestRunResult) {

@@ -3888,6 +3888,20 @@
 					"title": "Threads",
 					"type": "integer"
 				},
+				"max_concurrent_threads": {
+					"anyOf": [
+						{
+							"minimum": 1,
+							"type": "integer"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"default": null,
+					"description": "Threads the deployed app runs across all test runs of the project, queuing the runs that do not fit, one run at a time when unset; ignored by `nao test`",
+					"title": "Max Concurrent Threads"
+				},
 				"k": {
 					"default": 1,
 					"description": "Number of times to run each test case, used to compute pass@k and pass^k",

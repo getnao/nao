@@ -136,6 +136,34 @@ export function isActiveRun(run: Pick<TestRunSummary, 'status'>): boolean {
 	return run.status === 'queued' || run.status === 'running';
 }
 
+/** The active runs of the project, the running ones first then the queued ones in the order they start. */
+export interface RunQueue {
+	runs: TestRunSummary[];
+	/** The threads the runs share, null when they run one at a time. */
+	maxConcurrentThreads: number | null;
+}
+
+export function buildRunQueue(runs: TestRunSummary[], maxConcurrentThreads: number | null): RunQueue {
+	const running = runs.filter((run) => run.status === 'running');
+	return { runs: [...running, ...listQueuedRuns(runs)], maxConcurrentThreads };
+}
+
+/** The queued runs in the order the server starts them: oldest first. */
+export function listQueuedRuns<T extends Pick<TestRunSummary, 'status' | 'createdAt'>>(runs: T[]): T[] {
+	return runs
+		.filter((run) => run.status === 'queued')
+		.sort((left, right) => new Date(left.createdAt).getTime() - new Date(right.createdAt).getTime());
+}
+
+/** How many active runs a run started now waits for, 0 when it starts right away. */
+export function countRunsAhead({ runs, maxConcurrentThreads }: RunQueue): number {
+	const running = runs.filter((run) => run.status === 'running');
+	const runningThreads = running.reduce((total, run) => total + run.threads, 0);
+	const hasFreeThreads =
+		running.length === 0 || (maxConcurrentThreads !== null && runningThreads < maxConcurrentThreads);
+	return hasFreeThreads && running.length === runs.length ? 0 : runs.length;
+}
+
 /** The context a run that is not a comparison ran its tests against. */
 export function getSingleRunVariant(run: Pick<TestRunSummary, 'trigger'>): ContextVariant {
 	return run.trigger === 'changes' ? 'draft' : 'production';

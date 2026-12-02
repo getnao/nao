@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+
 import type { LlmProvider, LlmSelectedModel } from '@nao/shared/types';
 import { Effect } from 'effect';
 
@@ -13,6 +15,7 @@ import {
 	type InvalidTestFile,
 	MAX_TEST_RUN_ATTEMPTS,
 	MAX_TEST_RUN_THREADS,
+	type StoredTestRunPlan,
 	TEST_CONTEXT_VARIANTS,
 	type TestComparisonTolerances,
 	type TestContextChange,
@@ -25,9 +28,9 @@ import {
 	type TestSourceQuery,
 	type TestSuite,
 } from '../types/test-run';
-import { fromPromise, runEffect, withHeartbeat } from '../utils/effect-runtime';
+import { fromPromise, repeatInBackground, runEffect, withHeartbeat } from '../utils/effect-runtime';
 import { resolveModelInferenceSettings } from '../utils/llm';
-import { logger, serializeError } from '../utils/logger';
+import { logger } from '../utils/logger';
 import { extractConfiguredTestSettings } from '../utils/nao-config';
 import { listOneSidedTests, type OneSidedTests } from '../utils/test-comparison';
 import { comparedColumns, orderRecordsForComparison } from '../utils/test-data-comparison';
@@ -57,6 +60,11 @@ const TEST_RUN_STALE_MS = 4 * TEST_RUN_HEARTBEAT_MS;
 /** Snapshots left by a crashed process are removed once older than any run lasts, as another process's run may read one. */
 const CONTEXT_SNAPSHOT_MAX_AGE_MS = 6 * 60 * 60_000;
 const TEST_RUN_STALE_MESSAGE = 'The test run was interrupted before it finished.';
+/** A run that keeps stopping its process is failed rather than resumed forever. */
+const MAX_TEST_RUN_RESUMES = 2;
+const SNAPSHOT_EXPIRED_MESSAGE =
+	'The test run waited too long in the queue and its copy of the context changes expired.';
+const MISSING_STARTER_MESSAGE = 'The user who started the test run no longer exists.';
 const MAX_STORED_ROWS = 50;
 const NO_CONTEXT_CHANGES_MESSAGE = 'Your File Explorer has no context changes to compare.';
 
@@ -64,12 +72,6 @@ const NO_CONTEXT_CHANGES_MESSAGE = 'Your File Explorer has no context changes to
 const liveRuns = new Map<string, AbortController>();
 
 export class TestRunInputError extends Error {}
-
-export class TestRunConflictError extends Error {
-	constructor() {
-		super('A test run is already in progress.');
-	}
-}
 
 export interface StartTestRunInput {
 	projectId: string;
@@ -129,14 +131,13 @@ interface TestAttemptJob {
 	variant: TestContextVariant;
 }
 
-/** Creates a run against the production context and executes it in the background. */
+/** Queues a run against the production context, which starts in the background once the project has threads free. */
 export async function startTestRun(input: StartTestRunInput): Promise<DBTestRun> {
 	const projectFolder = await getProjectFolder(input.projectId);
-	await failStaleTestRuns(input.projectId);
 
 	const suite = input.tests ? { tests: input.tests, invalidFiles: [] } : discoverTests(projectFolder);
 	const plan = await planTestRun(input, projectFolder, suite);
-	return createAndExecuteRun(
+	return createAndQueueRun(
 		input,
 		{ ...plan, variants: ['production'], draftFolder: null, oneSidedTests: new Map() },
 		{ trigger: getProductionRunTrigger(input) },
@@ -169,8 +170,6 @@ async function startDraftContextRun(
 	trigger: 'comparison' | 'changes',
 ): Promise<DBTestRun> {
 	const projectFolder = await getProjectFolder(input.projectId);
-	await failStaleTestRuns(input.projectId);
-
 	const snapshot = await createRunContextSnapshot(input, projectFolder);
 	let run: DBTestRun;
 	try {
@@ -186,7 +185,7 @@ async function startDraftContextRun(
 			? { tests: input.tests, invalidFiles: [] }
 			: discoverChangedTests({ projectFolder, draftFolder: snapshot.folder, variants, oneSidedTests });
 		const plan = await planTestRun(input, projectFolder, suite);
-		run = await createAndExecuteRun(
+		run = await createAndQueueRun(
 			input,
 			{ ...plan, variants, draftFolder: snapshot.folder, oneSidedTests },
 			{
@@ -237,7 +236,7 @@ async function createRunContextSnapshot(
 	};
 }
 
-/** Runs only once this run is the project's active one, so no other run of the project can still read a snapshot. */
+/** Snapshots outlive any run, as a queued run waits at most until its snapshot expires. */
 function removeLeftoverContextSnapshots(projectFolder: string, projectId: string): void {
 	try {
 		removeContextSnapshotsOlderThan(projectFolder, projectId, CONTEXT_SNAPSHOT_MAX_AGE_MS);
@@ -254,46 +253,102 @@ export async function cancelTestRun(run: DBTestRun): Promise<boolean> {
 		return false;
 	}
 	liveRuns.get(run.id)?.abort();
+	await dispatchQueuedRuns(run.projectId);
 	return true;
 }
 
-/** Runs left active by a stopped process would otherwise show as in progress and block new runs. */
-export async function failStaleTestRuns(projectId: string): Promise<void> {
-	await testRunQueries.failStaleRuns({
-		projectId,
-		staleAfterMs: TEST_RUN_STALE_MS,
-		errorMessage: TEST_RUN_STALE_MESSAGE,
+/** Resumes the runs a stopped process left behind, and starts the queued runs that threads freed elsewhere allow. */
+export function startTestRunQueue(): () => Promise<void> {
+	return repeatInBackground('Test run queue', fromPromise(sweepTestRunQueue), TEST_RUN_HEARTBEAT_MS, {
+		immediately: true,
 	});
 }
 
-async function createAndExecuteRun(
+/**
+ * Starts the oldest queued runs of the project while their threads fit within `test.max_concurrent_threads`. A failure
+ * leaves the runs queued for the next sweep.
+ */
+async function dispatchQueuedRuns(projectId: string): Promise<void> {
+	try {
+		const { maxConcurrentThreads } = extractConfiguredTestSettings(await getProjectFolder(projectId));
+		let run = await testRunQueries.claimNextQueuedRun(projectId, maxConcurrentThreads);
+		while (run) {
+			void executeClaimedRun(run);
+			run = await testRunQueries.claimNextQueuedRun(projectId, maxConcurrentThreads);
+		}
+	} catch (error) {
+		logger.error(`Could not start the queued test runs: ${String(error)}`, { source: 'agent', projectId });
+	}
+}
+
+async function sweepTestRunQueue(): Promise<void> {
+	await testRunQueries.recoverStaleRuns({
+		staleAfterMs: TEST_RUN_STALE_MS,
+		maxResumes: MAX_TEST_RUN_RESUMES,
+		errorMessage: TEST_RUN_STALE_MESSAGE,
+	});
+	for (const projectId of await testRunQueries.listProjectIdsWithQueuedRuns()) {
+		await dispatchQueuedRuns(projectId);
+	}
+}
+
+async function createAndQueueRun(
 	input: Pick<StartTestRunInput, 'projectId' | 'userId'>,
 	plan: TestRunPlan,
 	context: TestRunContext,
 ): Promise<DBTestRun> {
-	const run = await testRunQueries.createRunUnlessActive({
+	const { maxConcurrentThreads } = extractConfiguredTestSettings(await getProjectFolder(input.projectId));
+	const run = await testRunQueries.createRun({
 		projectId: input.projectId,
 		triggeredByUserId: input.userId,
 		...context,
 		models: plan.models,
 		attempts: plan.attempts,
+		threads: Math.min(plan.threads, maxConcurrentThreads ?? plan.threads),
 		selection: plan.tests.map((test) => test.path),
 		totalAttempts: buildAttemptJobs(plan).length,
+		plan: toStoredPlan(plan),
 	});
-	if (!run) {
-		throw new TestRunConflictError();
-	}
-
-	void executeTestRun(run, input.userId, plan)
-		.catch((error) => {
-			logger.error(`Test run ${run.id} crashed: ${String(error)}`, { source: 'agent', projectId: run.projectId });
-		})
-		.finally(() => {
-			if (plan.draftFolder) {
-				removeContextSnapshot(plan.draftFolder);
-			}
-		});
+	await dispatchQueuedRuns(input.projectId);
 	return run;
+}
+
+async function executeClaimedRun(run: DBTestRun): Promise<void> {
+	try {
+		await executeTestRun(run);
+		await removeSnapshotOfEndedRun(run);
+	} catch (error) {
+		logger.error(`Test run ${run.id} crashed: ${String(error)}`, { source: 'agent', projectId: run.projectId });
+	}
+	await dispatchQueuedRuns(run.projectId);
+}
+
+/** A run queued again by another process, after this one missed its heartbeats, still needs its snapshot. */
+async function removeSnapshotOfEndedRun(run: DBTestRun): Promise<void> {
+	const status = await testRunQueries.getRunStatus(run.id);
+	if (run.plan?.draftFolder && status !== 'queued' && status !== 'running') {
+		removeContextSnapshot(run.plan.draftFolder);
+	}
+}
+
+function toStoredPlan(plan: TestRunPlan): StoredTestRunPlan {
+	return {
+		tests: plan.tests,
+		verificationModel: plan.verificationModel,
+		tolerances: plan.tolerances,
+		variants: plan.variants,
+		draftFolder: plan.draftFolder,
+	};
+}
+
+function readRunPlan(run: DBTestRun, storedPlan: StoredTestRunPlan): TestRunPlan {
+	return {
+		...storedPlan,
+		models: run.models,
+		attempts: run.attempts,
+		threads: run.threads,
+		oneSidedTests: listOneSidedTests(run.contextChanges),
+	};
 }
 
 async function planTestRun(
@@ -419,24 +474,27 @@ async function resolveFallbackModels(
 	return [defaultModel];
 }
 
-async function executeTestRun(run: DBTestRun, userId: string, plan: TestRunPlan): Promise<void> {
-	const jobs = buildAttemptJobs(plan);
-	if (!(await markRunRunningOrFail(run, jobs.length))) {
+async function executeTestRun(run: DBTestRun): Promise<void> {
+	const failureMessage = findStartFailure(run);
+	if (failureMessage || !run.plan || !run.triggeredByUserId) {
+		await testRunQueries.failRun(run.id, failureMessage ?? TEST_RUN_STALE_MESSAGE);
 		await notifyScheduledRunOutcome(run);
 		return;
 	}
-
+	const userId = run.triggeredByUserId;
+	const plan = readRunPlan(run, run.plan);
 	const abortController = new AbortController();
 	liveRuns.set(run.id, abortController);
-	const attempts = runAttempts(jobs, plan.threads, (job) =>
-		runAttemptUnlessCancelled(run, userId, job, plan, abortController.signal),
-	);
 	const heartbeat = {
 		name: `Test run ${run.id} heartbeat`,
 		beat: () => recordHeartbeat(run, abortController),
 		every: TEST_RUN_HEARTBEAT_MS,
 	};
 	try {
+		const jobs = await listPendingJobs(run.id, plan);
+		const attempts = runAttempts(jobs, plan.threads, (job) =>
+			runAttemptUnlessCancelled(run, userId, job, plan, abortController.signal),
+		);
 		await runEffect(
 			fromPromise(() => initializeAgentTools(run.projectId)).pipe(
 				Effect.andThen(attempts),
@@ -453,6 +511,48 @@ async function executeTestRun(run: DBTestRun, userId: string, plan: TestRunPlan)
 		liveRuns.delete(run.id);
 	}
 	await notifyScheduledRunOutcome(run);
+}
+
+function findStartFailure(run: DBTestRun): string | null {
+	if (!run.triggeredByUserId) {
+		return MISSING_STARTER_MESSAGE;
+	}
+	if (run.plan?.draftFolder && !fs.existsSync(run.plan.draftFolder)) {
+		return SNAPSHOT_EXPIRED_MESSAGE;
+	}
+	return null;
+}
+
+/** The attempts of the run without a recorded result, all of them unless the run is resumed. */
+async function listPendingJobs(runId: string, plan: TestRunPlan): Promise<TestAttemptJob[]> {
+	const recorded = new Set((await testRunQueries.listRecordedAttempts(runId)).map(toAttemptKey));
+	return buildAttemptJobs(plan).filter((job) => !recorded.has(toAttemptKey(describeJobAttempt(job))));
+}
+
+type RecordedAttempt = Awaited<ReturnType<typeof testRunQueries.listRecordedAttempts>>[number];
+
+function describeJobAttempt({ test, model, attempt, variant }: TestAttemptJob): RecordedAttempt {
+	return {
+		testPath: test.path,
+		llmProvider: model.provider,
+		llmModelId: model.modelId,
+		llmConfigId: model.llmConfigId ?? null,
+		reasoningEffort: model.reasoningEffort ?? null,
+		contextVariant: variant,
+		attempt,
+	};
+}
+
+function toAttemptKey(attempt: RecordedAttempt): string {
+	return JSON.stringify([
+		attempt.testPath,
+		attempt.llmProvider,
+		attempt.llmModelId,
+		attempt.llmConfigId,
+		attempt.reasoningEffort,
+		attempt.contextVariant,
+		attempt.attempt,
+	]);
 }
 
 async function initializeAgentTools(projectId: string): Promise<void> {
@@ -474,20 +574,6 @@ async function notifyScheduledRunOutcome(run: DBTestRun): Promise<void> {
 			source: 'agent',
 			projectId: run.projectId,
 		});
-	}
-}
-
-async function markRunRunningOrFail(run: DBTestRun, attemptCount: number): Promise<boolean> {
-	try {
-		return await testRunQueries.markRunRunning(run.id, attemptCount);
-	} catch (error) {
-		logger.error('Failed to mark the test run as running', {
-			source: 'agent',
-			projectId: run.projectId,
-			context: serializeError(error),
-		});
-		await testRunQueries.failRun(run.id, 'Failed to start the test run');
-		return false;
 	}
 }
 

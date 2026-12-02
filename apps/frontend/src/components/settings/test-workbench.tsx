@@ -6,7 +6,7 @@ import type { ReactNode } from 'react';
 import type { RunFilters } from '@/components/settings/test-run-filter-menu';
 import type { RunBranches } from '@/components/settings/test-run-labels';
 import type { RunListContext } from '@/components/settings/test-run-list-item';
-import type { DraftContext, TestHistoryRun, TestRunSummary } from '@/components/settings/test-run-types';
+import type { DraftContext, RunQueue, TestHistoryRun } from '@/components/settings/test-run-types';
 import type { TestFileValidationState } from '@/hooks/use-test-file-validation';
 import type { ContextRunMode } from '@/hooks/use-test-run-start';
 import type { TestRunSettings } from '@/hooks/use-test-run-settings';
@@ -15,6 +15,7 @@ import { RunDetails } from '@/components/settings/test-run-details';
 import { ALL_RUNS, matchesRunFilters } from '@/components/settings/test-run-filter-menu';
 import { BranchCode, BranchName, getMainBranch, getRunBranches } from '@/components/settings/test-run-labels';
 import { describeRunListItem, RunListItem } from '@/components/settings/test-run-list-item';
+import { listQueuedRuns } from '@/components/settings/test-run-types';
 import { Button } from '@/components/ui/button';
 import { Empty } from '@/components/ui/empty';
 import { Spinner } from '@/components/ui/spinner';
@@ -31,7 +32,7 @@ interface TestWorkbenchProps {
 	/** Opens a run of several tests in the "All tests" tab, with all its tests. */
 	onOpenSuiteRun: (runId: string) => void;
 	runSettings: TestRunSettings;
-	activeRun: TestRunSummary | undefined;
+	runQueue: RunQueue;
 	onRunStarted: (run: { id: string }) => void;
 }
 
@@ -43,14 +44,18 @@ export function TestWorkbench({
 	onSelectRun,
 	onOpenSuiteRun,
 	runSettings,
-	activeRun,
+	runQueue,
 	onRunStarted,
 }: TestWorkbenchProps) {
 	const history = useTestHistory(testFile.path, selectedRunId);
 	const currentHash = validation.validation?.test?.hash;
 	const runs = history.data ?? [];
 	const selectedRun = runs.find((run) => run.id === selectedRunId) ?? runs.at(0);
-	const runListContext = { mainBranch: getMainBranch(draft), testPath: fromExplorerTestPath(testFile.path) };
+	const runListContext = {
+		mainBranch: getMainBranch(draft),
+		testPath: fromExplorerTestPath(testFile.path),
+		queuedRunIds: listQueuedRuns(runQueue.runs).map((run) => run.id),
+	};
 
 	return (
 		<div className='flex h-full min-h-0 flex-col'>
@@ -68,7 +73,7 @@ export function TestWorkbench({
 					validation={validation}
 					draft={draft}
 					runSettings={runSettings}
-					activeRun={activeRun}
+					runQueue={runQueue}
 					onRunStarted={onRunStarted}
 				/>
 			) : (
@@ -136,14 +141,14 @@ function NeverRunState({
 	validation,
 	draft,
 	runSettings,
-	activeRun,
+	runQueue,
 	onRunStarted,
 }: {
 	testFile: { path: string; content: string };
 	validation: TestFileValidationState;
 	draft: DraftContext | null;
 	runSettings: TestRunSettings;
-	activeRun: TestRunSummary | undefined;
+	runQueue: RunQueue;
 	onRunStarted: (run: { id: string }) => void;
 }) {
 	const testRun = useTestFileRun({
@@ -152,7 +157,7 @@ function NeverRunState({
 		isTestFileInvalid: !validation.validation?.test,
 		settings: runSettings,
 		draft,
-		activeRun,
+		runQueue,
 		onRunStarted,
 	});
 	const branches = getRunBranches({}, draft);

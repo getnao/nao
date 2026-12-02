@@ -109,6 +109,7 @@ import { ensureRecurring, registerJob, startScheduler, stopScheduler } from './s
 import { slackService } from './services/slack';
 import { seedSlackConfigFromEnv } from './services/slack-env-seed';
 import { validateCloudBillingConfiguration } from './services/stripe.service';
+import { startTestRunQueue } from './services/test-runner.service';
 import {
 	resolveTestScheduleScope,
 	runScheduledTests,
@@ -671,6 +672,7 @@ export const startServer = async (opts: { port: number; host: string }) => {
 	}
 
 	startScheduler();
+	startTestRunQueue();
 	await startLicenseHeartbeat();
 	await failInterruptedProjectSyncActivities().catch((error) => {
 		logger.error(`Failed to close interrupted project syncs: ${describeError(error)}`, { source: 'system' });

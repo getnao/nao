@@ -1,13 +1,15 @@
+import { pluralize } from '@nao/shared';
 import { fromExplorerTestPath } from '@nao/shared/test-paths';
 import { useMutation } from '@tanstack/react-query';
 import { useSyncExternalStore } from 'react';
 
 import type { TrpcRouter } from '@nao/backend/trpc';
 import type { inferRouterInputs } from '@trpc/server';
-import type { DraftContext, TestRunSummary } from '@/components/settings/test-run-types';
+import type { DraftContext, RunQueue } from '@/components/settings/test-run-types';
 import type { TestRunSettings } from '@/hooks/use-test-run-settings';
 import type { UpstreamTestSource } from '@/hooks/use-upstream-test-source';
 import { getMainBranch } from '@/components/settings/test-run-labels';
+import { countRunsAhead } from '@/components/settings/test-run-types';
 import { formatUpstreamRef, useUpstreamTestSource } from '@/hooks/use-upstream-test-source';
 import { createLocalStorage } from '@/lib/local-storage';
 import { trpc } from '@/main';
@@ -25,7 +27,7 @@ interface TestRunStartOptions {
 	blockedReason: string | null;
 	settings: TestRunSettings;
 	draft: DraftContext | null;
-	activeRun: TestRunSummary | undefined;
+	runQueue: RunQueue;
 	onRunStarted: (run: { id: string }) => void;
 }
 
@@ -44,7 +46,7 @@ export function useTestRunStart({
 	blockedReason,
 	settings,
 	draft,
-	activeRun,
+	runQueue,
 	onRunStarted,
 }: TestRunStartOptions) {
 	const runStart = useMutation(trpc.testRun.startRun.mutationOptions({ onSuccess: onRunStarted }));
@@ -60,7 +62,8 @@ export function useTestRunStart({
 		upstream,
 		isStarting,
 		error: runStart.error?.message,
-		disabledReason: getRunDisabledReason({ activeRun, blockedReason, settings, isStarting, isCheckingUpstream }),
+		runsAhead: countRunsAhead(runQueue),
+		disabledReason: getRunDisabledReason({ blockedReason, settings, isStarting, isCheckingUpstream }),
 		run: () =>
 			runStart.mutate({
 				mode,
@@ -105,6 +108,10 @@ export function useContextRunMode() {
 	return [mode, setContextRunMode] as const;
 }
 
+export function describeQueueWait(runsAhead: number): string {
+	return `Queued: starts after the ${runsAhead} ${pluralize('run', runsAhead)} ahead.`;
+}
+
 /** Names the tested changes in sentences such as "Run this test with your changes". */
 export function describeChanges(upstream: UpstreamTestSource | null): string {
 	return upstream ? formatUpstreamRef(upstream) : 'your changes';
@@ -122,21 +129,16 @@ function describeTestFileRun(mode: ContextRunMode, mainBranch: string, changes: 
 }
 
 function getRunDisabledReason({
-	activeRun,
 	blockedReason,
 	settings,
 	isStarting,
 	isCheckingUpstream,
 }: {
-	activeRun: TestRunSummary | undefined;
 	blockedReason: string | null;
 	settings: TestRunSettings;
 	isStarting: boolean;
 	isCheckingUpstream: boolean;
 }): string | null {
-	if (activeRun) {
-		return 'Wait for the run in progress to finish.';
-	}
 	if (blockedReason) {
 		return blockedReason;
 	}

@@ -137,6 +137,7 @@ import {
 import { ORG_ROLES } from '../types/organization';
 import type { StoryQuerySources } from '../types/story-cache';
 import {
+	StoredTestRunPlan,
 	TEST_CONTEXT_VARIANTS,
 	TEST_RUN_STATUSES,
 	TEST_RUN_TRIGGERS,
@@ -1410,6 +1411,10 @@ export const testRun = pgTable(
 		contextChanges: jsonb('context_changes').$type<TestContextChange[]>(),
 		models: jsonb('models').$type<TestRunModels>().notNull(),
 		attempts: integer('attempts').notNull().default(1),
+		threads: integer('threads').notNull().default(1),
+		plan: jsonb('plan').$type<StoredTestRunPlan>(),
+		/** How many times the run was queued again after the process executing it stopped. */
+		resumeCount: integer('resume_count').notNull().default(0),
 		selection: jsonb('selection').$type<string[]>(),
 		totalAttempts: integer('total_attempts').notNull().default(0),
 		completedAttempts: integer('completed_attempts').notNull().default(0),
@@ -1423,13 +1428,7 @@ export const testRun = pgTable(
 		/** Refreshed by the process executing the run, so other processes can tell a run left behind by a restart. */
 		heartbeatAt: timestamp('heartbeat_at').defaultNow().notNull(),
 	},
-	(t) => [
-		index('test_run_projectId_idx').on(t.projectId),
-		index('test_run_status_idx').on(t.status),
-		uniqueIndex('test_run_active_project_idx')
-			.on(t.projectId)
-			.where(sql`${t.status} IN ('queued', 'running')`),
-	],
+	(t) => [index('test_run_projectId_idx').on(t.projectId), index('test_run_status_idx').on(t.status)],
 );
 
 export const testRunResult = pgTable(

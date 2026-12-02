@@ -28,7 +28,12 @@ import {
 	matchesTestFilters,
 	TestSuiteFilterMenu,
 } from '@/components/settings/test-suite-filter-menu';
-import { formatTestModel, getTestModelColorAt, testModelKey } from '@/components/settings/test-run-types';
+import {
+	formatTestModel,
+	getTestModelColorAt,
+	listQueuedRuns,
+	testModelKey,
+} from '@/components/settings/test-run-types';
 import { outcomeTone } from '@/components/settings/test-run-verdict';
 import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -74,6 +79,7 @@ export function TestSuitePanel({
 	const runListContext = {
 		mainBranch: getMainBranch(draft),
 		suiteTestPaths: suite.data?.tests.map((test) => test.path),
+		queuedRunIds: listQueuedRuns(runs ?? []).map((run) => run.id),
 	};
 	const [runFilters, setRunFilters] = useState<RunFilters>(ALL_RUNS);
 	const listedRuns = runs?.filter((run) => matchesRunFilters(run, runFilters)).slice(0, MAX_LISTED_RUNS);

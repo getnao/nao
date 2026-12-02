@@ -254,7 +254,7 @@ function renderWorkbench(
 					onSelectRun={onSelectRun}
 					onOpenSuiteRun={onOpenSuiteRun}
 					runSettings={runSettings}
-					activeRun={undefined}
+					runQueue={{ runs: [], maxConcurrentThreads: null }}
 					onRunStarted={onRunStarted}
 				/>
 			</TooltipProvider>
