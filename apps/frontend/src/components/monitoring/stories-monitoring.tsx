@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
-import { EyeOff, Loader2 } from 'lucide-react';
+import { Link } from '@tanstack/react-router';
+import { EyeOff, Loader2, Plug } from 'lucide-react';
 import { useState } from 'react';
 import type { StoriesMonitoring as StoriesMonitoringData } from '@nao/backend/story-monitoring';
 
@@ -53,6 +54,7 @@ export function StoriesMonitoring() {
 						/>
 					)}
 				/>
+				<McpHint />
 			</section>
 			<StoryMonitoringDialog
 				key={openStory?.id}
@@ -110,6 +112,26 @@ function StoriesKpis({ monitoring }: { monitoring: StoriesMonitoringData }) {
 				<Bars values={daily.map((day) => day.costUsd)} />
 			</SparkTile>
 		</div>
+	);
+}
+
+/** Admins get the same list and bulk changes as tools of the nao MCP endpoint. */
+function McpHint() {
+	return (
+		<p className='flex items-center gap-1.5 text-xs text-muted-foreground'>
+			<Plug className='size-3.5 shrink-0' />
+			<span>
+				Admins can do this through the nao MCP too: ask your AI client which live stories nobody reads, then to
+				archive them.{' '}
+				<Link
+					to='/settings/project/integrations'
+					search={{ tab: 'nao-mcp' }}
+					className='underline underline-offset-2 hover:text-foreground'
+				>
+					Set up nao MCP
+				</Link>
+			</span>
+		</p>
 	);
 }
 
