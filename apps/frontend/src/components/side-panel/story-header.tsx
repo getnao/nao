@@ -624,8 +624,8 @@ function LiveStoryHint({
 	onSetUp: () => void;
 	children: React.ReactNode;
 }) {
-	const hint = useLiveStoryHint(storyId);
-	const isOpen = isEligible && hint.isOpen;
+	const hint = useLiveStoryHint(storyId, isEligible);
+	const isOpen = hint.isOpen;
 
 	const handleSetUp = () => {
 		hint.dismiss();

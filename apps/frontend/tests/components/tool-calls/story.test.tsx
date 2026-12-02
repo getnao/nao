@@ -67,7 +67,15 @@ afterEach(() => {
 });
 
 describe('StoryToolCall live offer', () => {
-	it('offers live mode on the latest card of the story and proposes a schedule', () => {
+	it.each([
+		['it is the last story call', []],
+		['a later edit failed', [{ ...updatePart, toolCallId: 'call-3', state: 'output-error', output: undefined }]],
+		[
+			'a later call saved a same-slug story of another chat',
+			[{ ...updatePart, toolCallId: 'call-3', output: { ...updatePart.output, story_chat_id: 'chat-2' } }],
+		],
+	])('offers live mode on the last saved card of the story when %s, proposing a schedule', (_, laterParts) => {
+		mocks.messages = [{ id: 'assistant-1', role: 'assistant', parts: [createPart, updatePart, ...laterParts] }];
 		renderStoryCall(updatePart);
 
 		fireEvent.click(screen.getByText('Make live'));

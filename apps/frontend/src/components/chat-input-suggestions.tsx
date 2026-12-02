@@ -490,7 +490,9 @@ export function SuggestionCard({
 			)}
 			<div className={cn('min-w-0 flex-1', icon && 'ml-9')}>
 				<p className='truncate text-sm font-medium text-foreground'>{message}</p>
-				{description && <p className='text-xs text-muted-foreground'>{description}</p>}
+				{description && (
+					<p className='line-clamp-2 text-xs text-muted-foreground @lg:line-clamp-none'>{description}</p>
+				)}
 			</div>
 			{children && (
 				<div

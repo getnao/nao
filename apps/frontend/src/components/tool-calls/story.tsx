@@ -7,7 +7,7 @@ import { StoryCard } from '../story-card';
 import { Skeleton } from '../ui/skeleton';
 import { TextShimmer } from '../ui/text-shimmer';
 import type { ToolCallComponentProps } from '.';
-import type { UIMessage } from '@nao/backend/chat';
+import type { UIMessage, UIToolPart } from '@nao/backend/chat';
 import type { QueryDataMap } from '@/components/story-embeds';
 import { useStoryViewerLiveSettings } from '@/components/side-panel/hooks/use-story-viewer-live-settings';
 import { LiveStorySettingsDialog } from '@/components/side-panel/live-story-settings-dialog';
@@ -62,7 +62,8 @@ export const StoryToolCall = ({ toolPart }: ToolCallComponentProps<'story'>) => 
 	});
 	const liveOffer = useMakeStoryLiveOffer({
 		toolCallId: toolPart.toolCallId,
-		storySlug: finalStorySlug,
+		story: chatId && finalStorySlug ? { chatId, slug: finalStorySlug } : null,
+		conversationChatId: contextOrUrlChatId ?? sidePanelChatId,
 		isLive: latestStory?.isLive,
 	});
 	const summary = extractStorySummary(latestStory?.code ?? output?.code ?? '');
@@ -186,17 +187,19 @@ export const StoryToolCall = ({ toolPart }: ToolCallComponentProps<'story'>) => 
  */
 function useMakeStoryLiveOffer({
 	toolCallId,
-	storySlug,
+	story,
+	conversationChatId,
 	isLive,
 }: {
 	toolCallId: string;
-	storySlug?: string;
+	story: StoryLocation | null;
+	conversationChatId?: string | null;
 	isLive?: boolean;
 }) {
 	const agent = useOptionalAgentContext();
 	const isHintDone = useIsLiveStoryHintDone();
 	const isLatestStoryCard = useAgentMessagesSelector(
-		(messages) => !!storySlug && findLastStoryToolCallId(messages, storySlug) === toolCallId,
+		(messages) => !!story && findLastSavedStoryCallId(messages, story, conversationChatId) === toolCallId,
 	);
 	const [isSettingsOpen, setSettingsOpen] = useState(false);
 
@@ -260,18 +263,38 @@ function MakeStoryLiveDialog({
 	);
 }
 
-/** The call id of the last story tool call acting on this story, whose card carries the story's live offer. */
-function findLastStoryToolCallId(messages: UIMessage[], storySlug: string): string | undefined {
+/** A story is identified by its chat and slug: two chats can each hold a story with the same slug. */
+interface StoryLocation {
+	chatId: string;
+	slug: string;
+}
+
+/** The call id of the last story tool call that saved this story, whose card carries the story's live offer. */
+function findLastSavedStoryCallId(
+	messages: UIMessage[],
+	story: StoryLocation,
+	conversationChatId?: string | null,
+): string | undefined {
 	for (let m = messages.length - 1; m >= 0; m--) {
 		const parts = messages[m]?.parts ?? [];
 		for (let p = parts.length - 1; p >= 0; p--) {
 			const part = parts[p];
-			if (part.type === 'tool-story' && getStoryToolPartSlug(part) === storySlug) {
+			if (part.type === 'tool-story' && isSavedCallOfStory(part, story, conversationChatId)) {
 				return part.toolCallId;
 			}
 		}
 	}
 	return undefined;
+}
+
+function isSavedCallOfStory(
+	part: UIToolPart<'story'>,
+	story: StoryLocation,
+	conversationChatId?: string | null,
+): boolean {
+	const isSaved = part.state === 'output-available' && !!part.output?.success && !part.output.error;
+	const chatId = part.output?.story_chat_id ?? conversationChatId;
+	return isSaved && chatId === story.chatId && getStoryToolPartSlug(part) === story.slug;
 }
 
 function StoryError({ message }: { message: string }) {

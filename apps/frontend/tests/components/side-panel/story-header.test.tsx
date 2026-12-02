@@ -271,6 +271,16 @@ describe('StoryHeader live story hint', () => {
 		expect(screen.queryByText(HINT_TITLE)).toBeNull();
 	});
 
+	it('hints a story once, even when the panel closes without an answer', () => {
+		renderHeader({ storyId: 'story-1' });
+		expect(screen.getByText(HINT_TITLE)).toBeDefined();
+		cleanup();
+
+		renderHeader({ storyId: 'story-1' });
+
+		expect(screen.queryByText(HINT_TITLE)).toBeNull();
+	});
+
 	it('stops hinting once three stories were hinted', () => {
 		for (const storyId of ['story-1', 'story-2', 'story-3']) {
 			renderHeader({ storyId });

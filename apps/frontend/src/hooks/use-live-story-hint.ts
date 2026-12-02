@@ -1,4 +1,4 @@
-import { useCallback, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { createLocalStorage } from '@/lib/local-storage';
 
 /** How many stories get a hint on their live toggle before the chat offers live mode on the story card instead. */
@@ -7,17 +7,24 @@ const LIVE_STORY_HINT_LIMIT = 3;
 const hintedStoriesStorage = createLocalStorage<string[]>('nao-live-story-hinted-stories', []);
 const listeners = new Set<() => void>();
 
-/** Whether the live toggle of this story should still point the user to live mode, and how to retire the hint. */
-export function useLiveStoryHint(storyId: string | null | undefined) {
-	const isOpen = useSyncExternalStore(subscribe, () => !!storyId && shouldHintStory(storyId));
+/**
+ * Points the live toggle of a story to live mode once. The story counts as hinted as soon as the hint shows, so leaving
+ * the page while it is open never brings it back.
+ */
+export function useLiveStoryHint(storyId: string | null | undefined, isEligible: boolean) {
+	const canHint = useSyncExternalStore(subscribe, () => !!storyId && shouldHintStory(storyId));
+	const [shownStoryId, setShownStoryId] = useState<string | null>(null);
 
-	const dismiss = useCallback(() => {
-		if (storyId && shouldHintStory(storyId)) {
+	useEffect(() => {
+		if (isEligible && canHint && storyId) {
 			markStoryHinted(storyId);
+			setShownStoryId(storyId);
 		}
-	}, [storyId]);
+	}, [isEligible, canHint, storyId]);
 
-	return { isOpen, dismiss };
+	const dismiss = useCallback(() => setShownStoryId(null), []);
+
+	return { isOpen: isEligible && !!storyId && shownStoryId === storyId, dismiss };
 }
 
 /** True once the user saw the hint on enough stories to know where live mode lives. */
@@ -31,6 +38,9 @@ function shouldHintStory(storyId: string): boolean {
 }
 
 function markStoryHinted(storyId: string) {
+	if (!shouldHintStory(storyId)) {
+		return;
+	}
 	hintedStoriesStorage.set([...hintedStoriesStorage.get(), storyId]);
 	listeners.forEach((listener) => listener());
 }
