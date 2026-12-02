@@ -1,20 +1,25 @@
 import { useQuery } from '@tanstack/react-query';
-import { Clock } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import { Activity, Clock } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 
 import { extractStorySummary } from '../../../../backend/src/utils/story-summary';
 import { StoryCard } from '../story-card';
 import { Skeleton } from '../ui/skeleton';
 import { TextShimmer } from '../ui/text-shimmer';
 import type { ToolCallComponentProps } from '.';
+import type { UIMessage } from '@nao/backend/chat';
 import type { QueryDataMap } from '@/components/story-embeds';
+import { useStoryViewerLiveSettings } from '@/components/side-panel/hooks/use-story-viewer-live-settings';
+import { LiveStorySettingsDialog } from '@/components/side-panel/live-story-settings-dialog';
 import { StoryViewer } from '@/components/side-panel/story-viewer';
 import { StoryMoveToFolderButton } from '@/components/story-move-to-folder';
 import { useStoryThemeForCurrentMode } from '@/components/story-theme-provider';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { useAgentMessagesSelector, useOptionalAgentContext } from '@/contexts/agent.provider';
 import { useSidePanel } from '@/contexts/side-panel';
 import { useActiveStoryTheme } from '@/hooks/use-active-story-theme';
 import { useChatId } from '@/hooks/use-chat-id';
+import { useIsLiveStoryHintDone } from '@/hooks/use-live-story-hint';
 import { useRefreshStoryChat } from '@/hooks/use-refresh-story-chat';
 import { useTimeAgo } from '@/hooks/use-time-ago';
 import { getStoryToolPartSlug } from '@/lib/story.utils';
@@ -54,6 +59,11 @@ export const StoryToolCall = ({ toolPart }: ToolCallComponentProps<'story'>) => 
 			storySlug: finalStorySlug ?? '',
 		}),
 		enabled: !isStreaming && canOpen,
+	});
+	const liveOffer = useMakeStoryLiveOffer({
+		toolCallId: toolPart.toolCallId,
+		storySlug: finalStorySlug,
+		isLive: latestStory?.isLive,
 	});
 	const summary = extractStorySummary(latestStory?.code ?? output?.code ?? '');
 	const projectStoryTheme = useActiveStoryTheme();
@@ -137,28 +147,132 @@ export const StoryToolCall = ({ toolPart }: ToolCallComponentProps<'story'>) => 
 	};
 
 	return (
-		<StoryCard
-			title={title ?? 'Story'}
-			isCustomStory={isCustomStory}
-			summary={summary}
-			storyId={latestStory?.storyId}
-			version={latestStory?.version}
-			theme={storyTheme}
-			queryData={latestStory?.queryData as QueryDataMap | null | undefined}
-			canOpen={canOpen}
-			onOpen={handleOpen}
-			actions={latestStory && <StoryMoveToFolderButton storyId={latestStory.storyId} />}
-			status={
-				<>
-					<span className='text-xs text-muted-foreground'>{statusLabel}</span>
-					{latestStory?.isLive && latestStory?.cachedAt && (
-						<LiveStoryTimestamp cachedAt={latestStory.cachedAt} />
-					)}
-				</>
-			}
-		/>
+		<>
+			<StoryCard
+				title={title ?? 'Story'}
+				isCustomStory={isCustomStory}
+				summary={summary}
+				storyId={latestStory?.storyId}
+				version={latestStory?.version}
+				theme={storyTheme}
+				queryData={latestStory?.queryData as QueryDataMap | null | undefined}
+				canOpen={canOpen}
+				onOpen={handleOpen}
+				actions={latestStory && <StoryMoveToFolderButton storyId={latestStory.storyId} />}
+				status={
+					<>
+						<span className='text-xs text-muted-foreground'>{statusLabel}</span>
+						{latestStory?.isLive && latestStory?.cachedAt && (
+							<LiveStoryTimestamp cachedAt={latestStory.cachedAt} />
+						)}
+						{liveOffer.isVisible && <MakeStoryLivePill onClick={() => liveOffer.setSettingsOpen(true)} />}
+					</>
+				}
+			/>
+			{liveOffer.isSettingsOpen && chatId && finalStorySlug && (
+				<MakeStoryLiveDialog
+					chatId={chatId}
+					storySlug={finalStorySlug}
+					onClose={() => liveOffer.setSettingsOpen(false)}
+				/>
+			)}
+		</>
 	);
 };
+
+/**
+ * Offers live mode on the latest card of a story once the user has seen the hint on the live toggle of a few stories,
+ * so the offer stays in the conversation without covering it.
+ */
+function useMakeStoryLiveOffer({
+	toolCallId,
+	storySlug,
+	isLive,
+}: {
+	toolCallId: string;
+	storySlug?: string;
+	isLive?: boolean;
+}) {
+	const agent = useOptionalAgentContext();
+	const isHintDone = useIsLiveStoryHintDone();
+	const isLatestStoryCard = useAgentMessagesSelector(
+		(messages) => !!storySlug && findLastStoryToolCallId(messages, storySlug) === toolCallId,
+	);
+	const [isSettingsOpen, setSettingsOpen] = useState(false);
+
+	const isVisible =
+		isHintDone && isLive === false && isLatestStoryCard && !!agent && !agent.isReadonly && !agent.isRunning;
+
+	return { isVisible, isSettingsOpen, setSettingsOpen };
+}
+
+/** Sits in the card's status line, inside the button that opens the story, so it is a span that keeps clicks to itself. */
+function MakeStoryLivePill({ onClick }: { onClick: () => void }) {
+	const handleClick = (event: React.MouseEvent) => {
+		event.stopPropagation();
+		onClick();
+	};
+
+	return (
+		<Tooltip>
+			<TooltipTrigger asChild>
+				<span
+					onClick={handleClick}
+					className='flex cursor-pointer items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-medium text-foreground hover:bg-secondary @max-sm/story-card:hidden'
+				>
+					<Activity className='size-3 text-primary' strokeWidth={2.25} />
+					Make live
+				</span>
+			</TooltipTrigger>
+			<TooltipContent>Re-run this story's queries on a schedule</TooltipContent>
+		</Tooltip>
+	);
+}
+
+function MakeStoryLiveDialog({
+	chatId,
+	storySlug,
+	onClose,
+}: {
+	chatId: string;
+	storySlug: string;
+	onClose: () => void;
+}) {
+	const live = useStoryViewerLiveSettings({ chatId, storySlug });
+
+	return (
+		<LiveStorySettingsDialog
+			open
+			onOpenChange={(open) => {
+				if (!open) {
+					onClose();
+				}
+			}}
+			story={{ chatId, storySlug }}
+			isLive={live.isLive}
+			isLiveTextDynamic={live.isLiveTextDynamic}
+			cacheSchedule={live.cacheSchedule}
+			cacheScheduleDescription={live.cacheScheduleDescription}
+			isUpdating={live.isUpdating}
+			proposeLive
+			onSaveSettings={live.handleSaveSettings}
+		/>
+	);
+}
+
+/** The call id of the last story tool call acting on this story, whose card carries the story's live offer. */
+function findLastStoryToolCallId(messages: UIMessage[], storySlug: string): string | undefined {
+	for (let m = messages.length - 1; m >= 0; m--) {
+		const parts = messages[m]?.parts ?? [];
+		for (let p = parts.length - 1; p >= 0; p--) {
+			const part = parts[p];
+			if (part.type === 'tool-story' && getStoryToolPartSlug(part) === storySlug) {
+				return part.toolCallId;
+			}
+		}
+	}
+	return undefined;
+}
 
 function StoryError({ message }: { message: string }) {
 	return (

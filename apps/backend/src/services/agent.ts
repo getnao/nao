@@ -993,6 +993,9 @@ export class AgentManager {
 					canGrepSavedFiles: canGrepUserFiles(),
 					customStoriesEnabled: customStoryAuthoringError(this._toolContext.userGroupFeatures) === null,
 					dbtChartsEnabled: canDrawBoards(this._toolContext),
+					canMakeStoriesLive:
+						mcpServers.includes(NAO_INTERNAL_MCP_SERVER) &&
+						this._toolContext.userGroupFeatures.includes('storyCreation'),
 				},
 			}),
 		);
