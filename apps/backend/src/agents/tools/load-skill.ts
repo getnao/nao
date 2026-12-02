@@ -1,13 +1,14 @@
 import { isSkillGranted } from '@nao/shared';
 import { loadSkill } from '@nao/shared/tools';
 
+import { canDrawBoards } from '../../services/dbt-charts.service';
 import { isProjectContextPathAllowed } from '../../services/project-context-path-access.service';
 import { isSandboxAvailable } from '../../services/sandbox-runtime';
 import { type Skill, skillService } from '../../services/skill';
 import type { ToolContext } from '../../types/tools';
 import { createTool } from '../../utils/tools';
 import type { SkillCapabilities } from '../skills';
-import { findInternalSkill, internalSkillNames } from '../skills';
+import { dbtChartsSkill, findInternalSkill, internalSkillNames } from '../skills';
 
 export default createTool<loadSkill.Input, loadSkill.Output>({
 	description: loadSkill.description,
@@ -29,7 +30,7 @@ export default createTool<loadSkill.Input, loadSkill.Output>({
 			return {
 				_version: '1' as const,
 				name: internalSkill.name,
-				body: internalSkill.body(skillCapabilities(context)),
+				body: await internalSkill.body(skillCapabilities(context)),
 			};
 		}
 
@@ -41,7 +42,10 @@ export default createTool<loadSkill.Input, loadSkill.Output>({
 
 /** Mirrors how the tool set itself is assembled, so a skill only offers tools the run really has. */
 const skillCapabilities = (context: ToolContext | undefined): SkillCapabilities => {
-	return { canRunSandbox: isSandboxAvailable && context?.agentSettings?.experimental?.sandboxes === true };
+	return {
+		canRunSandbox: isSandboxAvailable && context?.agentSettings?.experimental?.sandboxes === true,
+		canDrawBoards: canDrawBoards(context),
+	};
 };
 
 /**
@@ -78,5 +82,8 @@ const availableSkillNames = (context: ToolContext | undefined): string[] => {
 				.map((skill) => skill.name)
 		: [];
 	const personalSkillNames = context?.personalSkills?.map((skill) => skill.name) ?? [];
-	return [...new Set([...internalSkillNames(), ...projectSkillNames, ...personalSkillNames])];
+	const builtInSkillNames = internalSkillNames().filter(
+		(name) => name !== dbtChartsSkill.name || canDrawBoards(context),
+	);
+	return [...new Set([...builtInSkillNames, ...projectSkillNames, ...personalSkillNames])];
 };

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { FolderItem, FolderShareAudience, StoriesFilters, StoryItem } from '@/lib/stories-page';
 import {
+	buildBoardFileItems,
 	buildCurrentLevelEntries,
 	DEFAULT_FILTERS,
 	DEFAULT_SORT,
@@ -9,6 +10,14 @@ import {
 	listFittingFolders,
 	pickDefaultFolderId,
 } from '@/lib/stories-page';
+
+const BOARD_FILE = {
+	path: 'repos/shop/charts/revenue.yml',
+	title: 'Revenue',
+	notes: 'Monthly revenue',
+	chartTypes: ['line', 'table'],
+	updatedAt: '2026-11-30T08:00:00Z',
+};
 
 describe('stories library filters', () => {
 	const items = [
@@ -19,6 +28,7 @@ describe('stories library filters', () => {
 			sharing: { visibility: 'project', sharedWithCount: 0, sharedWithGroupCount: 0, isPinned: false },
 		}),
 		buildStory({ storyId: 'shared-with-me', kind: 'shared-with-me', isShared: true }),
+		...buildBoardFileItems([BOARD_FILE]),
 	];
 
 	it.each<[Partial<StoriesFilters>, string[]]>([
@@ -27,6 +37,9 @@ describe('stories library filters', () => {
 		[{ sharedOnly: true }, ['shared-by-me', 'shared-with-me']],
 		[{ format: 'custom' }, ['live-custom']],
 		[{ format: 'classic' }, ['favorite', 'shared-by-me', 'shared-with-me']],
+		[{ format: 'dbt-charts' }, ['board-file:repos/shop/charts/revenue.yml']],
+		[{ owner: 'me' }, ['live-custom', 'favorite', 'shared-by-me']],
+		[{ owner: 'others' }, ['shared-with-me']],
 		[{ sharedOnly: true, owner: 'me' }, ['shared-by-me']],
 	])('keeps only stories matching %o', (filters, expectedIds) => {
 		const result = filterStories(items, '', { ...DEFAULT_FILTERS, ...filters });
@@ -53,6 +66,26 @@ describe('stories library filters', () => {
 			'many',
 			'few',
 			'none',
+		]);
+	});
+});
+
+describe('board files', () => {
+	it('lists a board file as a story of its folder that opens the board page', () => {
+		const [item] = buildBoardFileItems([BOARD_FILE]);
+
+		expect(item).toMatchObject({
+			title: 'Revenue',
+			author: 'repos/shop/charts',
+			kind: 'board-file',
+			folderId: null,
+			link: { to: '/stories/board', search: { path: 'repos/shop/charts/revenue.yml' } },
+		});
+		expect(item.updatedAt).toEqual(new Date('2026-11-30T08:00:00Z'));
+		expect(item.summary.segments).toEqual([
+			{ type: 'text', content: 'Monthly revenue' },
+			{ type: 'chart', chartType: 'line', title: '' },
+			{ type: 'chart', chartType: 'bar', title: '' },
 		]);
 	});
 });

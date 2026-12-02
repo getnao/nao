@@ -15,6 +15,7 @@ import {
 	createCustomStoryDraft,
 	publishCustomStoryDraft,
 } from '../../services/custom-story-authoring';
+import { reportStoryBoards } from '../../services/dbt-charts.service';
 import { ensureStoryChat, findEditableStory } from '../../services/editable-story';
 import { describeSemanticLayerCached } from '../../services/semantic-layer.service';
 import { acquireStoryEditLock, StoryEditLockedError } from '../../services/story-edit-lock.service';
@@ -310,6 +311,7 @@ async function classicResult(
 		code: version.code,
 		title: version.title,
 		...(await storyTemplateWarnings(context, version.code, storyChatId)),
+		...(await storyBoardReports(context, version.code)),
 	};
 }
 
@@ -542,6 +544,17 @@ async function storyTemplateWarnings(
 	} catch (error) {
 		console.error('Failed to compute story template warnings', error);
 		return {};
+	}
+}
+
+async function storyBoardReports(context: ToolContext, code: string): Promise<{ board_reports?: string[] }> {
+	try {
+		const reports = await reportStoryBoards(context, code);
+		return reports.length > 0 ? { board_reports: reports } : {};
+	} catch (error) {
+		console.error('Failed to render the dbt Charts boards of a story', error);
+		const reason = error instanceof Error ? error.message : String(error);
+		return { board_reports: [`The story is saved, but its dbt Charts boards could not be checked: ${reason}`] };
 	}
 }
 

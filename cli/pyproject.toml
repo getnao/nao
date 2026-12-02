@@ -93,6 +93,9 @@ confluence = ["markdownify>=0.13.0,<2"]
 # minor version is pinned and bumped deliberately after re-running the compile tests.
 semantic-layer = ["metricflow>=0.213.0,<0.214"]
 
+# dbt Charts boards rendered in stories and chats; their queries run through nao connections.
+dbt-charts = ["dbt-charts>=0.13.0,<0.14; python_version >= '3.11'"]
+
 # Secret resolution backends
 aws-secrets = ["boto3>=1.34.0", "glom>=23.0.0"]
 k8s-secrets = ["kubernetes>=29.0.0"]
@@ -102,7 +105,7 @@ all-databases = [
     "nao-core[postgres,bigquery,snowflake,duckdb,clickhouse,databricks,mysql,mssql,athena,trino,redshift,fabric,starrocks]",
 ]
 all-llms = ["nao-core[openai,anthropic,mistral,gemini,ollama]"]
-all = ["nao-core[all-databases,all-llms,notion,confluence,semantic-layer,aws-secrets,k8s-secrets]"]
+all = ["nao-core[all-databases,all-llms,notion,confluence,semantic-layer,aws-secrets,k8s-secrets,dbt-charts]"]
 dev = ["pytest>=9.0.2", "pytest-cov", "pytest-timeout>=2.3.0"]
 
 [project.scripts]

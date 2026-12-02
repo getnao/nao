@@ -31,6 +31,7 @@ import {
 	PrivateBadge,
 	SharingBadge,
 } from '@/components/item-card';
+import { BoardFileCard } from '@/components/board-file-card';
 import { CustomStoryThumbnail } from '@/components/custom-story-thumbnail';
 import { StoryThumbnail } from '@/components/story-thumbnail';
 import {
@@ -92,16 +93,7 @@ export function StoriesEmptyState() {
 	);
 }
 
-export function StoryCard({
-	item,
-	displayMode,
-	showArchived,
-	onMoveToFolder,
-	dragIdPrefix,
-	selected = false,
-	selectionActive = false,
-	onToggleSelect,
-}: {
+interface StoryCardProps {
 	item: StoryItem;
 	displayMode: StoryPanelDisplayMode;
 	showArchived: boolean;
@@ -110,7 +102,25 @@ export function StoryCard({
 	selected?: boolean;
 	selectionActive?: boolean;
 	onToggleSelect?: (storyId: string) => void;
-}) {
+}
+
+export function StoryCard(props: StoryCardProps) {
+	if (props.item.kind === 'board-file') {
+		return <BoardFileCard item={props.item} displayMode={props.displayMode} />;
+	}
+	return <SavedStoryCard {...props} />;
+}
+
+function SavedStoryCard({
+	item,
+	displayMode,
+	showArchived,
+	onMoveToFolder,
+	dragIdPrefix,
+	selected = false,
+	selectionActive = false,
+	onToggleSelect,
+}: StoryCardProps) {
 	const { role, isAdmin, isViewer } = usePermissions();
 	const isHomePage = useRouterState({ select: (s) => s.location.pathname === '/' });
 	const storyTheme = useActiveStoryTheme();

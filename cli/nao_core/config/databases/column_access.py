@@ -6,7 +6,6 @@ from typing import Any, Protocol
 import sqlglot
 from sqlglot import exp
 from sqlglot.errors import OptimizeError, ParseError, SchemaError
-from sqlglot.optimizer.qualify import qualify
 from sqlglot.optimizer.scope import traverse_scope
 
 from nao_core.commands.sync.cleanup import get_database_folder_names
@@ -19,7 +18,7 @@ from nao_core.config.databases.column_access_analysis import (
     _TableInfo,
 )
 from nao_core.config.databases.column_catalog import column_catalog_path, load_column_catalog
-from nao_core.config.databases.query_guard import assert_no_unvalidated_data_functions
+from nao_core.config.databases.query_guard import assert_no_unvalidated_data_functions, qualify_columns
 
 
 class _DatabaseConfigLike(Protocol):
@@ -329,28 +328,15 @@ def _qualify_query(
             current[info.table] = {column: "UNKNOWN" for column in info.columns}
 
     try:
-        qualified = _run_qualify(expression, dialect, schema)
+        qualified = qualify_columns(expression, dialect, schema, validate=False)
     except SchemaError:
-        qualified = _run_qualify(expression, dialect, {})
+        qualified = qualify_columns(expression, dialect, {}, validate=False)
     except OptimizeError as error:
         raise _blocked(f"column references could not be resolved: {error}") from error
 
     if not isinstance(qualified, exp.Query):
         raise _blocked("the parsed statement is not a query")
     return qualified
-
-
-def _run_qualify(expression: exp.Query, dialect: str, schema: dict[str, Any]) -> exp.Expr:
-    return qualify(
-        expression,
-        dialect=dialect,
-        schema=schema,
-        expand_stars=False,
-        infer_schema=True,
-        quote_identifiers=False,
-        identify=False,
-        validate_qualify_columns=False,
-    )
 
 
 def _set_table_schema(table: exp.Table, schema: str) -> None:

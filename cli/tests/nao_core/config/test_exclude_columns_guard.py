@@ -141,6 +141,13 @@ def test_explicit_excluded_column_from_cte_star_is_blocked():
         )
 
 
+def test_allowed_column_read_through_a_cte_star_is_allowed():
+    config = FakeDatabaseConfig(["*.email"])
+    sql = "WITH selected_orders AS (SELECT * FROM orders) SELECT total FROM selected_orders"
+
+    assert enforce_exclude_columns(sql, config) == sql
+
+
 def test_safe_query_is_allowed_unchanged():
     config = FakeDatabaseConfig(["*.email"])
     sql = "SELECT id, name FROM users WHERE id > 10"
