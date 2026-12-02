@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { DEFAULT_TEST_COMPARISON_TOLERANCES, type TestComparisonTolerances } from '../../src/types/test-run';
+import { DEFAULT_TEST_COMPARISON_TOLERANCES } from '../../src/types/test-run';
 import {
 	buildTestDataDiff,
 	compareTestData,
@@ -220,28 +220,22 @@ describe('compareTestData', () => {
 });
 
 type Rows = Record<string, unknown>[];
-type ComparisonCase = [
-	name: string,
-	actual: Rows,
-	expected: Rows,
-	shouldPass: boolean,
-	tolerances?: TestComparisonTolerances,
-];
+type ComparisonCase = [name: string, passed: boolean, actual: Rows, expected: Rows];
 
-const singleCell = (name: string, actual: unknown, expected: unknown, shouldPass: boolean): ComparisonCase => [
+const singleCell = (name: string, actual: unknown, expected: unknown, passed: boolean): ComparisonCase => [
 	name,
+	passed,
 	[{ v: actual }],
 	[{ v: expected }],
-	shouldPass,
 ];
 
-function comparesAsPassed(actual: Rows, expected: Rows, tolerances?: TestComparisonTolerances): boolean {
+function comparesAsPassed(actual: Rows, expected: Rows): boolean {
 	const expectedColumns = Object.keys(expected[0] ?? actual[0] ?? {});
-	return compareTestData({ actual, expected, expectedColumns }, tolerances).passed;
+	return compareTestData({ actual, expected, expectedColumns }).passed;
 }
 
-describe('compareTestData adversarial corpus', () => {
-	const holds: ComparisonCase[] = [
+describe('compareTestData tricky cases it already gets right', () => {
+	const cases: ComparisonCase[] = [
 		singleCell('a different label', 'One-time', 'Recurring', false),
 		singleCell('a percentage against its ratio', 12.5, 0.125, false),
 		singleCell('a wrong percentage string', '12.5%', 0.135, false),
@@ -252,9 +246,10 @@ describe('compareTestData adversarial corpus', () => {
 		singleCell('a different time of day', '2018-04-01 12:30:00', '2018-04-01T12:31:00', false),
 		singleCell('a different boolean', false, true, false),
 		singleCell('a numeric NaN against null', Number.NaN, null, true),
-		['a different multiset of duplicates', [{ v: 1 }, { v: 1 }, { v: 2 }], [{ v: 1 }, { v: 2 }, { v: 2 }], false],
+		['a different multiset of duplicates', false, [{ v: 1 }, { v: 1 }, { v: 2 }], [{ v: 1 }, { v: 2 }, { v: 2 }]],
 		[
 			'values swapped between rows when the label sorts first',
+			false,
 			[
 				{ country: 'DE', revenue: 20 },
 				{ country: 'FR', revenue: 10 },
@@ -263,10 +258,10 @@ describe('compareTestData adversarial corpus', () => {
 				{ country: 'DE', revenue: 10 },
 				{ country: 'FR', revenue: 20 },
 			],
-			false,
 		],
 		[
 			'values swapped between rows when the amount sorts first',
+			false,
 			[
 				{ amount: 20, country: 'DE' },
 				{ amount: 10, country: 'FR' },
@@ -275,10 +270,10 @@ describe('compareTestData adversarial corpus', () => {
 				{ amount: 10, country: 'DE' },
 				{ amount: 20, country: 'FR' },
 			],
-			false,
 		],
 		[
 			'an extra grand total row',
+			false,
 			[
 				{ c: 'DE', r: 10 },
 				{ c: 'FR', r: 20 },
@@ -288,10 +283,10 @@ describe('compareTestData adversarial corpus', () => {
 				{ c: 'DE', r: 10 },
 				{ c: 'FR', r: 20 },
 			],
-			false,
 		],
 		[
 			'labels swapped between rows that differ only by case',
+			false,
 			[
 				{ k: 'a', v: 2 },
 				{ k: 'B', v: 1 },
@@ -300,40 +295,42 @@ describe('compareTestData adversarial corpus', () => {
 				{ k: 'A', v: 1 },
 				{ k: 'b', v: 2 },
 			],
-			false,
 		],
 	];
 
-	it.each(holds)('%s gives passed=%s', (_, actual, expected, shouldPass, tolerances) => {
-		expect(comparesAsPassed(actual, expected, tolerances)).toBe(shouldPass);
+	it.each(cases)('%s: passed=%s', (_, passed, actual, expected) => {
+		expect(comparesAsPassed(actual, expected)).toBe(passed);
 	});
+});
 
-	const knownGaps: ComparisonCase[] = [
-		singleCell('false negative: label casing', 'One-time', 'one-time', true),
-		singleCell('false negative: trailing whitespace', 'FR ', 'FR', true),
-		singleCell('false negative: a percentage string against its ratio', '12.5%', 0.125, true),
-		singleCell('false negative: float noise on a rounding boundary', 0.12500000000000003, 0.125, true),
-		singleCell('false negative: scientific notation', '1e5', 100000, true),
-		singleCell('false negative: an accounting negative', '(1,234)', -1234, true),
-		singleCell('false negative: DuckDB NaN text against null', 'NaN', null, true),
-		singleCell('false negative: a boolean against its text', true, 'true', true),
+describe('compareTestData known bugs, asserting the wrong verdict it gives today until each one is fixed', () => {
+	const cases: ComparisonCase[] = [
+		singleCell('false negative: label casing', 'One-time', 'one-time', false),
+		singleCell('false negative: trailing whitespace', 'FR ', 'FR', false),
+		singleCell('false negative: a percentage string against its ratio', '12.5%', 0.125, false),
+		singleCell('false negative: float noise on a rounding boundary', 0.12500000000000003, 0.125, false),
+		singleCell('false negative: scientific notation', '1e5', 100000, false),
+		singleCell('false negative: an accounting negative', '(1,234)', -1234, false),
+		singleCell('false negative: DuckDB NaN text against null', 'NaN', null, false),
+		singleCell('false negative: a boolean against its text', true, 'true', false),
 		singleCell(
 			'false negative: the DuckDB +00 offset',
 			'2018-04-01 00:00:00+00',
 			'2018-04-01T00:00:00+00:00',
-			true,
+			false,
 		),
 		singleCell(
 			'false negative: the same instant at another offset',
 			'2018-04-01T02:00:00+02:00',
 			'2018-04-01T00:00:00Z',
-			true,
+			false,
 		),
-		singleCell('false negative: a month name', 'April 2018', '2018-04-01', true),
-		singleCell('false negative: a quarter label', '2018-Q1', '2018-01-01', true),
-		singleCell('false negative: object key order', { a: 1, b: 2 }, { b: 2, a: 1 }, true),
+		singleCell('false negative: a month name', 'April 2018', '2018-04-01', false),
+		singleCell('false negative: a quarter label', '2018-Q1', '2018-01-01', false),
+		singleCell('false negative: object key order', { a: 1, b: 2 }, { b: 2, a: 1 }, false),
 		[
 			'false negative: rows paired on exact values before the tolerance check',
+			false,
 			[
 				{ amount: 1000004, region: 'East' },
 				{ amount: 1000002, region: 'West' },
@@ -342,26 +339,25 @@ describe('compareTestData adversarial corpus', () => {
 				{ amount: 1000000, region: 'East' },
 				{ amount: 1000003, region: 'West' },
 			],
-			true,
 		],
-		singleCell('false positive: a sign flip on a small rate', -0.003, 0.003, false),
-		singleCell('false positive: an integer zero against a small rate', 0, 0.004, false),
-		singleCell('false positive: an id off by one', 100001, 100000, false),
-		singleCell('false positive: a date key a month off', 20180501, 20180401, false),
-		singleCell('false positive: a postal code off by one', '110002', '110001', false),
-		singleCell('false positive: an id beyond float precision', '9007199254740993', 9007199254740992, false),
-		singleCell('false positive: a European decimal read as thousands', '1,234', 1234, false),
+		singleCell('false positive: a sign flip on a small rate', -0.003, 0.003, true),
+		singleCell('false positive: an integer zero against a small rate', 0, 0.004, true),
+		singleCell('false positive: an id off by one', 100001, 100000, true),
+		singleCell('false positive: a date key a month off', 20180501, 20180401, true),
+		singleCell('false positive: a postal code off by one', '110002', '110001', true),
+		singleCell('false positive: an id beyond float precision', '9007199254740993', 9007199254740992, true),
+		singleCell('false positive: a European decimal read as thousands', '1,234', 1234, true),
 		[
 			'false positive: a European decimal column read cell by cell',
+			true,
 			[{ v: '1,234' }, { v: '2,5' }],
 			[{ v: 1234 }, { v: 2.5 }],
-			false,
 		],
-		['false positive: rows without columns against no rows', [{}, {}], [], false],
+		['false positive: rows without columns against no rows', true, [{}, {}], []],
 	];
 
-	it.fails.each(knownGaps)('known gap, %s, should give passed=%s', (_, actual, expected, shouldPass, tolerances) => {
-		expect(comparesAsPassed(actual, expected, tolerances)).toBe(shouldPass);
+	it.each(cases)('%s: passed=%s today', (_, passed, actual, expected) => {
+		expect(comparesAsPassed(actual, expected)).toBe(passed);
 	});
 });
 
