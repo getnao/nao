@@ -3,6 +3,7 @@ import {
 	EMPTY_STORY_STATE_SNAPSHOT,
 	isFromStoryChannel,
 	isStoryFrameMessage,
+	isStoryLinkUrl,
 	STORY_CONNECT_MESSAGE,
 	STORY_FORWARDED_KEYS,
 	STORY_RUNTIME_PATH,
@@ -10,6 +11,7 @@ import {
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 import { hasStoryQueryInputs, storyQueryRequestKey, storySqlRequestKey } from '@nao/shared/story-query-inputs';
+import { randomUUID } from '@nao/shared/utils';
 import {
 	fetchChartPluginSource,
 	fetchMapBoundary,
@@ -390,6 +392,11 @@ export function CustomStoryFrame({
 				case 'nao-story:keydown':
 					replayKeydown(document, message);
 					break;
+				case 'nao-story:open-url':
+					if (isUserGesture() && isStoryLinkUrl(message.url)) {
+						window.open(message.url, '_blank', 'noopener,noreferrer');
+					}
+					break;
 			}
 		};
 		if (portRef.current) {
@@ -522,7 +529,7 @@ function useStoryFrameDocument(
 	useEffect(() => {
 		let cancelled = false;
 		setFrameDocument(null);
-		const channel = crypto.randomUUID();
+		const channel = randomUUID();
 		const bootTheme = readTheme();
 		loadState()
 			.then((state) =>

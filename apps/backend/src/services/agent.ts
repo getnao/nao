@@ -30,7 +30,6 @@ import {
 	type OutputInterface,
 	type PrepareStepResult,
 	pruneMessages,
-	readUIMessageStream,
 	stepCountIs,
 	type StepResult,
 	type StopCondition,
@@ -89,6 +88,7 @@ import {
 } from '../utils/ai';
 import { assertBudgetNotExceeded } from '../utils/budget';
 import { normalizeCitationMarkersStream } from '../utils/citation-markers-stream';
+import { drainUIMessageStream } from '../utils/drain-ui-message-stream';
 import { fromPromise, repeatInBackground } from '../utils/effect-runtime';
 import { HandlerError } from '../utils/error';
 import {
@@ -100,14 +100,16 @@ import {
 	resolveProviderSettings,
 } from '../utils/llm';
 import { logger } from '../utils/logger';
-import { sanitizeToolCalls } from '../utils/model-message';
+import { pruneReasoningBeforeCurrentTurn, sanitizeToolCalls } from '../utils/model-message';
 import { extractConfiguredDatabases, readProjectContext } from '../utils/nao-config';
 import { getAssistantMessageTrackingProperties } from '../utils/posthog.utils';
 import { addPromptCache, cachedSystemInstructions } from '../utils/prompt-cache';
+import { type QueryResultSummary, summarizeQueryResults } from '../utils/query-results-summary';
 import { scheduleSaveLlmInferenceRecord } from '../utils/schedule-task';
 import { AnchoredSteer, insertSteerMessages, splitSteeredMessages } from '../utils/steering';
 import { STORY_LIBRARY_MOUNT } from '../utils/story-library';
 import { sanitizeTitle, TITLE_MAX_OUTPUT_TOKENS, titleFromPrompt, titleGenerationUserMessage } from '../utils/title';
+import { collectToolErrors } from '../utils/tool-errors-stream';
 import { isStoragePath } from '../utils/tools';
 import { formatErrorMessageForUI, truncateMiddle } from '../utils/utils';
 import { replaceForeignWebToolParts } from '../utils/web-tool-parts';
@@ -115,7 +117,7 @@ import { assertUserIsActive } from './account-status.service';
 import { resolveUserBackgroundModel } from './background-model.service';
 import { listChartPlugins } from './chart-plugin';
 import { appendChatArtifacts, collapseStoryToolOutputs, safeGetChatArtifacts } from './chat-artifacts';
-import { assertProjectCloudBillingAccess } from './cloud-billing-access.service';
+import { assertProjectCloudBillingAccess, assertProjectUserHasSeat } from './cloud-billing-access.service';
 import { compactionService, RunCompaction } from './compaction';
 import { assertManagedAiCreditsAvailable } from './credit-wallet.service';
 import { mcpService } from './mcp';
@@ -123,6 +125,7 @@ import { memoryService } from './memory';
 import { hasNaoInternalMcpTools } from './nao-internal-mcp';
 import { posthog, PostHogEvent } from './posthog';
 import { getProjectRuntimeEnvVars } from './project-runtime-env';
+import { answerWithoutAgent } from './quick-answer';
 import { sandboxSecretService } from './sandbox-secret.service';
 import { resolveSemanticLayerMode } from './semantic-layer.service';
 import { skillService } from './skill';
@@ -389,6 +392,7 @@ export class AgentService {
 		if (options.billingAccessVerifiedProjectId !== chat.projectId) {
 			await assertProjectCloudBillingAccess(chat.projectId);
 		}
+		await assertProjectUserHasSeat(chat.projectId, chat.userId);
 		await this._disposeAgent(chat.id);
 		const resolvedLlmSelectedModel = await this._getResolvedLlmSelectedModel(
 			chat.projectId,
@@ -431,6 +435,7 @@ export class AgentService {
 			contextFolder: options.contextFolder,
 		});
 		toolContext.linkedStory = await resolveLinkedStory(chat);
+		toolContext.readsPastChats = !profile.excludesMemories;
 		const webTools = await this._resolveWebTools(chat.projectId, resolvedLlmSelectedModel, agentSettings);
 		const agentTools = await profile.tools({ chat, agentSettings, toolContext, webTools, customBoundaries });
 		const userGroupAccess = resolveAgentUserGroupAccess(toolContext.userGroupFeatures, agentTools);
@@ -672,10 +677,12 @@ export class AgentManager {
 
 		this._pickUpPendingSteers(steps);
 		const conversationMessages = insertSteerMessages(
-			workingMessages[0]?.role === 'system' ? workingMessages.slice(1) : workingMessages,
+			pruneReasoningBeforeCurrentTurn(
+				workingMessages[0]?.role === 'system' ? workingMessages.slice(1) : workingMessages,
+			),
 			this._steers,
 		);
-		const stepMessages = this._addCache(this._pruneMessages(conversationMessages));
+		const stepMessages = this._addCache(this._pruneFollowUpCalls(conversationMessages));
 		return {
 			...this._profile.stepTools?.(steps),
 			messages: stepMessages,
@@ -715,18 +722,8 @@ export class AgentManager {
 		return this._toolContext.queryResults.get(queryId);
 	}
 
-	get queryResultsSummary(): {
-		id: string;
-		columns: string[];
-		row_count: number;
-		preview: Record<string, unknown>[];
-	}[] {
-		return [...this._toolContext.queryResults.entries()].map(([id, result]) => ({
-			id,
-			columns: result.columns,
-			row_count: result.data.length,
-			preview: result.data.slice(0, 3),
-		}));
+	get queryResultsSummary(): QueryResultSummary[] {
+		return summarizeQueryResults(this._toolContext.queryResults);
 	}
 
 	stream(
@@ -744,6 +741,7 @@ export class AgentManager {
 		let result: StreamTextResult<AgentTools, OutputInterface> | undefined;
 		const assistantMessageId = crypto.randomUUID();
 		this._usageContext.messageId = assistantMessageId;
+		const toolErrors = new Set<unknown>();
 		const handleError = (err: unknown): string => {
 			error = err;
 			logger.error(`Agent stream error: ${String(err)}`, {
@@ -752,6 +750,9 @@ export class AgentManager {
 				context: { chatId: this.chat.id, modelId: this._modelSelection.modelId },
 			});
 			return formatErrorMessageForUI(err);
+		};
+		const handleStreamPartError = (err: unknown): string => {
+			return toolErrors.has(err) ? formatErrorMessageForUI(err) : handleError(err);
 		};
 
 		return createUIMessageStream<UIMessage>({
@@ -772,6 +773,10 @@ export class AgentManager {
 					});
 				}
 
+				if (await this._answerWithoutAgent(writer, uiMessages, opts.mentions)) {
+					return;
+				}
+
 				this._streamWriter = writer;
 				const messages = await this._buildModelMessages(
 					uiMessages,
@@ -784,7 +789,7 @@ export class AgentManager {
 				result = await this._agent.stream({
 					messages,
 					abortSignal: this._abortController.signal,
-					experimental_transform: normalizeCitationMarkersStream(),
+					experimental_transform: [normalizeCitationMarkersStream(), collectToolErrors(toolErrors)],
 				});
 				this._streamResult = result;
 
@@ -800,7 +805,7 @@ export class AgentManager {
 				writer.merge(
 					result.toUIMessageStream({
 						sendStart: false,
-						onError: handleError,
+						onError: handleStreamPartError,
 					}),
 				);
 			},
@@ -829,6 +834,23 @@ export class AgentManager {
 					this._finish();
 				}
 			},
+		});
+	}
+
+	/** A web message a quick-answer gate covers, such as a chart restyle, is answered by the decision model, without the LLM. */
+	private async _answerWithoutAgent(
+		writer: UIMessageStreamWriter<UIMessage>,
+		uiMessages: UIMessage[],
+		mentions?: Mention[],
+	): Promise<boolean> {
+		if (this._profile.source !== 'web' || mentions?.length) {
+			return false;
+		}
+		return answerWithoutAgent(writer, {
+			messages: uiMessages,
+			tools: this._agentTools,
+			context: this._toolContext,
+			abortSignal: this._abortController.signal,
 		});
 	}
 
@@ -1164,10 +1186,7 @@ export class AgentManager {
 	 */
 	async streamToCompletion(uiMessages: UIMessage[]): Promise<AgentRunResult> {
 		const startTime = performance.now();
-		const stream = this.stream(uiMessages);
-		for await (const message of readUIMessageStream<UIMessage>({ stream, terminateOnError: true })) {
-			void message;
-		}
+		await drainUIMessageStream(this.stream(uiMessages));
 		await this.waitUntilFinished();
 
 		const result = this._streamResult;
@@ -1407,13 +1426,10 @@ export class AgentManager {
 		return addPromptCache(messages, this._modelSelection);
 	}
 
-	/**
-	 * Prunes certain messages parts like reasoning and tool calls from the conversation.
-	 */
-	private _pruneMessages(messages: ModelMessage[]): ModelMessage[] {
+	/** Keeps only the latest `suggest_follow_ups` call, which asks the model for its answer. */
+	private _pruneFollowUpCalls(messages: ModelMessage[]): ModelMessage[] {
 		return pruneMessages({
 			messages,
-			reasoning: 'before-last-message',
 			toolCalls: [{ tools: ['suggest_follow_ups'], type: 'before-last-message' }],
 			emptyMessages: 'remove',
 		});

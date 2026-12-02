@@ -29,7 +29,7 @@ import {
 	STORY_QUERIES_FILE,
 } from '../../utils/story-library';
 import { groupBy } from '../../utils/utils';
-import { getDialectSqlQueryRules, getDialectToolCallRules } from './dialect-rules';
+import { getDialectSqlQueryRules, getDialectToolCallRules, LOCAL_DUCKDB_SQL_RULES } from './dialect-rules';
 import { NaoContextStructure, UserRulesSection } from './nao-context-structure';
 import { storyKitGuideItems } from './story-kit-guide';
 
@@ -260,7 +260,13 @@ export function SystemPrompt({
 				</ListItem>
 				<ListItem>
 					Use "stacked_area" to show how multiple series compose a total over time (e.g. revenue by payment
-					method, users by plan) — requires 2+ series and pivoted data.
+					method, users by plan).
+				</ListItem>
+				<ListItem>
+					To draw one series per value of a column (a line per country, a stack per plan), query long rows
+					such as (month, country, revenue), keep one series and set breakdown_key to the column instead of
+					pivoting in SQL: values that appear later show up on refresh without editing the chart. Set
+					breakdown_limit when the column holds more than ~8 values.
 				</ListItem>
 				<ListItem>
 					Use "stacked_bar_100" or "stacked_area_100" for 100% stacked charts that normalize each category to
@@ -709,8 +715,9 @@ function ExistingStoriesBlock({ trustedStories, canGrep }: { trustedStories: Sto
 				<ListItem>
 					If a story already answers the request, whatever its format, do not rebuild it: summarize it and
 					hand it over with {`<${STORY_REFERENCE_TAG} id="<story id>">Title</${STORY_REFERENCE_TAG}>`} on its
-					own line (it renders as a card; never use a URL). Offer a new version only if the user wants it
-					changed.
+					own line (it renders as a card; never use a URL). This tag is only for stories found under {library}
+					: never write it for a story the story tool created or edited in this conversation, whose card
+					already shows. Offer a new version only if the user wants it changed.
 				</ListItem>
 				<ListItem>
 					To show or build on its data, re-run its SQL with execute_sql and say which story you built on.
@@ -811,6 +818,11 @@ function LocalDatabaseBlock({
 					? 'For questions a warehouse can answer on its own, keep using the warehouse — this is for files and for results you already have.'
 					: 'It holds no warehouse data of its own: get the numbers from execute_semantic_query first, then reshape them here.'}
 			</Span>
+			<List>
+				{LOCAL_DUCKDB_SQL_RULES.map((rule) => (
+					<ListItem>{rule}</ListItem>
+				))}
+			</List>
 		</Block>
 	);
 }

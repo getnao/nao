@@ -1,4 +1,3 @@
-import type { UserRole } from '@nao/shared/types';
 import { initTRPC, TRPCError } from '@trpc/server';
 import type { CreateFastifyContextOptions } from '@trpc/server/adapters/fastify';
 import superjson from 'superjson';
@@ -12,11 +11,13 @@ import * as userQueries from '../queries/user.queries';
 import {
 	assertOrganizationCloudBillingAccess,
 	assertProjectCloudBillingAccess,
+	resolveSeatedProjectRole,
 } from '../services/cloud-billing-access.service';
 import { isOrganizationRoleMappingActive } from '../services/sso-group-mapping.service';
 import { canSeeAdvancedSettings } from '../services/user-group-feature-access.service';
 import { isTrialAvailable } from '../types/billing';
 import { HandlerError } from '../utils/error';
+import { consumeRateLimit, type RateLimitBucket, RateLimitExceededError } from '../utils/rate-limiter';
 import { convertHeaders } from '../utils/utils';
 
 export type Context = Awaited<ReturnType<typeof createContext>>;
@@ -31,6 +32,7 @@ export const createContext = async (opts: CreateFastifyContextOptions) => {
 		selectedProjectId: headers.get('x-nao-project-id'),
 		selectedOrganizationId: headers.get('x-nao-organization-id'),
 		requestSpan: opts.req.requestSpan,
+		clientIp: opts.req.ip,
 	};
 };
 
@@ -69,10 +71,11 @@ export function cloudBillingMiddleware<TContext, TInput = unknown>(
 		if (!scope) {
 			return next();
 		}
+		const userId = (ctx as Partial<Context>).session?.user.id;
 		if (scope.organizationId) {
-			await assertOrganizationCloudBillingAccess(scope.organizationId);
+			await assertOrganizationCloudBillingAccess(scope.organizationId, userId);
 		} else if (scope.projectId) {
-			await assertProjectCloudBillingAccess(scope.projectId);
+			await assertProjectCloudBillingAccess(scope.projectId, userId);
 		} else {
 			throw new TRPCError({ code: 'NOT_FOUND', message: 'Cloud billing organization was not found' });
 		}
@@ -96,7 +99,34 @@ const withProcedureSpan = t.middleware(async ({ ctx, path, next }) => {
 	return traceProcedure(ctx.requestSpan, path, next);
 });
 
-export const publicProcedure = t.procedure.use(withProcedureSpan).use(withHandlerErrors);
+/** Every call counts, signed in or not, so a script cannot sweep the API anonymously either. */
+const withCallRateLimit = t.middleware(async ({ ctx, next }) => {
+	const userId = ctx.session?.user.id;
+	consumeTrpcRateLimit('trpc', userId ?? `ip:${ctx.clientIp}`, userId);
+	return next();
+});
+
+export const publicProcedure = t.procedure.use(withProcedureSpan).use(withHandlerErrors).use(withCallRateLimit);
+
+/** Limits a procedure further, on the key it names: the caller, their organization or the project. */
+export function rateLimitedBy<TContext>(bucket: RateLimitBucket, keyOf: (ctx: TContext) => string) {
+	return t.middleware(async ({ ctx, next }) => {
+		consumeTrpcRateLimit(bucket, keyOf(ctx as TContext), ctx.session?.user.id);
+		return next();
+	});
+}
+
+/** Thrown as a TRPCError, since `next()` hands a failure back as a result that withHandlerErrors never catches. */
+function consumeTrpcRateLimit(bucket: RateLimitBucket, key: string, userId: string | undefined): void {
+	try {
+		consumeRateLimit(bucket, key, userId);
+	} catch (error) {
+		if (error instanceof RateLimitExceededError) {
+			throw new TRPCError({ code: 'TOO_MANY_REQUESTS', message: error.message, cause: error });
+		}
+		throw error;
+	}
+}
 
 /** Signed in, and still reachable by members who must set up two-factor authentication first. */
 export const sessionProcedure = publicProcedure.use(async ({ ctx, next }) => {
@@ -157,7 +187,11 @@ export const projectProtectedProcedure = protectedProcedure.use(async ({ ctx, ty
 					: 'No project configured',
 		});
 	}
-	const userRole: UserRole | null = await projectQueries.getUserRoleInProject(project.id, ctx.user.id);
+	const userRole = await resolveSeatedProjectRole(
+		project,
+		ctx.user.id,
+		await projectQueries.getUserRoleInProject(project.id, ctx.user.id),
+	);
 
 	return next({ ctx: { project, userRole } });
 });
@@ -207,7 +241,11 @@ export function resourceProjectProcedure<T extends { projectId: string }>(
 			throw new TRPCError({ code: 'NOT_FOUND', message: `${label} not found.` });
 		}
 
-		const userRole: UserRole | null = await projectQueries.getUserRoleInProject(resource.projectId, ctx.user.id);
+		const userRole = await resolveSeatedProjectRole(
+			resource.projectId,
+			ctx.user.id,
+			await projectQueries.getUserRoleInProject(resource.projectId, ctx.user.id),
+		);
 		if (!userRole) {
 			throw new TRPCError({ code: 'FORBIDDEN', message: 'You do not have access to this project.' });
 		}
@@ -272,7 +310,7 @@ export const cloudBillingProjectImportProcedure = organizationProtectedProcedure
 	if (await projectQueries.organizationHasProjects(ctx.organization.id)) {
 		const billing = await getOrganizationBilling(ctx.organization.id);
 		if (!isTrialAvailable(billing)) {
-			await assertOrganizationCloudBillingAccess(ctx.organization.id);
+			await assertOrganizationCloudBillingAccess(ctx.organization.id, ctx.user.id);
 		}
 	}
 	return next({ ctx });

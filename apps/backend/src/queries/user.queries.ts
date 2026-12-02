@@ -103,6 +103,33 @@ export const isUserConfinedToOrganization = async (userId: string, orgId: string
 	return !foreignProjectMembership;
 };
 
+/**
+ * Signup screening holds an account by deactivating it as of its creation; any other deactivation
+ * comes later, so it is never mistaken for a hold.
+ */
+const isHeldSignup = eq(s.user.deactivatedAt, s.user.createdAt);
+
+/** Held accounts by id; `afterId` is the last account of the previous page. */
+export const listHeldSignups = async (limit: number, afterId?: string) => {
+	return db
+		.select({ id: s.user.id, email: s.user.email })
+		.from(s.user)
+		.where(and(isHeldSignup, afterId ? gt(s.user.id, afterId) : undefined))
+		.orderBy(s.user.id)
+		.limit(limit)
+		.execute();
+};
+
+export const releaseHeldSignup = async (userId: string): Promise<boolean> => {
+	const released = await db
+		.update(s.user)
+		.set({ deactivatedAt: null })
+		.where(and(eq(s.user.id, userId), isHeldSignup))
+		.returning({ id: s.user.id })
+		.execute();
+	return released.length > 0;
+};
+
 export const isUserDeactivated = async (userId: string): Promise<boolean> => {
 	const [user] = await db
 		.select({ deactivatedAt: s.user.deactivatedAt })

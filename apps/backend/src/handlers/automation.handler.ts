@@ -18,6 +18,7 @@ import {
 	type SlackChannelDelivery,
 } from '../services/automation-tools';
 import { mcpService } from '../services/mcp';
+import type { JobScope } from '../services/scheduler.service';
 import { skillService } from '../services/skill';
 import type { AutomationIntegrationResult, AutomationRunTrigger, AutomationTriggerEvent } from '../types/automation';
 import type { UIMessage, UIMessagePart } from '../types/chat';
@@ -69,7 +70,7 @@ export async function automationHandler(payload: AutomationJobPayload, _job?: DB
 	});
 }
 
-export async function resolveAutomationProjectId(payload: AutomationJobPayload): Promise<string> {
+export async function resolveAutomationScope(payload: AutomationJobPayload): Promise<JobScope> {
 	const automationId = payload.automationId;
 	if (!automationId) {
 		throw new Error('automationId is required.');
@@ -78,7 +79,7 @@ export async function resolveAutomationProjectId(payload: AutomationJobPayload):
 	if (!automation) {
 		throw new Error(`Automation not found: ${automationId}`);
 	}
-	return automation.projectId;
+	return { projectId: automation.projectId, ownerId: automation.userId };
 }
 
 /** Fails the automation runs of this instance and stops their agents, so a restart never leaves a run going. */
@@ -213,7 +214,7 @@ async function finishAutomationRun(
 		}
 		running.agent = agent;
 		const stream = agent.stream(uiChat.messages, { timezone: automation.timezone ?? undefined });
-		await drainAndPersistStream(stream, chat.id, () => agent.isStopped);
+		const streamError = await drainAndPersistStream(stream, chat.id, () => agent.isStopped);
 
 		const messages = await chatQueries.getChatMessages(chat.id);
 		const assistantMessage = [...messages].reverse().find((m) => m.role === 'assistant');
@@ -234,6 +235,9 @@ async function finishAutomationRun(
 			},
 		});
 
+		if (missingTools.length > 0 && streamError) {
+			throw new Error(`Model error: ${streamError}`);
+		}
 		if (missingTools.length > 0) {
 			throw new Error(
 				`Agent finished without calling required integration tool(s): ${missingTools.join(', ')}. ` +
@@ -298,17 +302,36 @@ async function waitForAgentToSettle(runId: string, agent: RunningAutomation['age
 	}
 }
 
-/** Stops saving snapshots once the agent is stopped, since the agent then saves the settled answer itself. */
+/**
+ * Stops saving snapshots once the agent is stopped, since the agent then saves the settled answer itself.
+ * Resolves with the last error the agent streamed, such as a provider rejecting the request.
+ */
 async function drainAndPersistStream(
 	stream: ReadableStream<InferUIMessageChunk<UIMessage>>,
 	chatId: string,
 	isStopped: () => boolean,
-): Promise<void> {
+): Promise<string | undefined> {
 	const persistence = createStreamPersistence(chatId);
-	for await (const message of readUIMessageStream<UIMessage>({ stream })) {
+	let streamError: string | undefined;
+	const onError = (error: unknown) => {
+		streamError = readStreamErrorText(error instanceof Error ? error.message : String(error));
+	};
+	for await (const message of readUIMessageStream<UIMessage>({ stream, onError })) {
 		if (!isStopped()) {
 			await persistence.persist(message);
 		}
+	}
+	return streamError;
+}
+
+/** Stream errors can be JSON payloads meant for the chat UI; keep only their message. */
+function readStreamErrorText(errorText: string): string {
+	try {
+		const payload = JSON.parse(errorText);
+		const message = typeof payload?.error === 'string' ? payload.error : payload?.error?.message;
+		return typeof message === 'string' ? message : errorText;
+	} catch {
+		return errorText;
 	}
 }
 
