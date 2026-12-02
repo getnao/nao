@@ -8,6 +8,7 @@ import { z } from 'zod/v4';
 import {
 	parseEntraGroupNaoGroupMapping,
 	parseEntraGroupOrganizationRoleMapping,
+	parseGroupOrganizationRoleMapping,
 	parseOidcGroupNaoGroupMapping,
 } from './utils/sso-group-mapping';
 
@@ -850,6 +851,13 @@ function validateJwtAuthConfiguration(data: z.output<typeof baseRawEnvSchema>, c
 	if (data.OIDC_PROVIDER_ID === 'jwt') {
 		fail('OIDC_PROVIDER_ID', 'OIDC_PROVIDER_ID cannot be "jwt" when JWT_AUTH_ENABLED=true');
 	}
+	const invalidRoleMappingEntries = findInvalidRoleMappingEntries(data.JWT_AUTH_GROUP_NAO_ROLE_MAPPING);
+	if (invalidRoleMappingEntries.length > 0) {
+		fail(
+			'JWT_AUTH_GROUP_NAO_ROLE_MAPPING',
+			`JWT_AUTH_GROUP_NAO_ROLE_MAPPING entries must be group:role with role admin, user or viewer: ${invalidRoleMappingEntries.join(', ')}`,
+		);
+	}
 	if (
 		data.JWT_AUTH_GROUP_NAO_ROLE_MAPPING &&
 		(data.OIDC_GROUP_NAO_ROLE_MAPPING || data.AZURE_AD_GROUP_NAO_ROLE_MAPPING)
@@ -859,6 +867,14 @@ function validateJwtAuthConfiguration(data: z.output<typeof baseRawEnvSchema>, c
 			'JWT_AUTH_GROUP_NAO_ROLE_MAPPING cannot be combined with another identity provider role mapping',
 		);
 	}
+}
+
+/** A mistyped entry would silently drop out of the mapping and loosen the group check at sign-in. */
+function findInvalidRoleMappingEntries(raw: string | undefined): string[] {
+	return (raw ?? '')
+		.split(',')
+		.map((entry) => entry.trim())
+		.filter((entry) => entry && parseGroupOrganizationRoleMapping(entry).size === 0);
 }
 
 function isSecureUrl(value: string): boolean {

@@ -2127,12 +2127,13 @@ describe('user group queries', () => {
 			providers: {
 				oidc: ['finance'],
 				microsoft: [MICROSOFT_GROUP_ID],
-				jwt: [],
+				jwt: ['sales'],
 			},
 		});
 		await db.insert(userGroupMember).values([
 			{ groupId: group.id, userId: DIRECT_USER_ID, provider: 'oidc' },
 			{ groupId: group.id, userId: DIRECT_USER_ID, provider: 'microsoft' },
+			{ groupId: group.id, userId: DIRECT_USER_ID, provider: 'jwt' },
 		]);
 
 		await updateUserGroup(PROJECT_ID, group.id, {

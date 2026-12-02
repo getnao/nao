@@ -4,7 +4,6 @@ import { describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
 	env: { JWT_AUTH_SESSION_MAX_AGE: 3600 } as Record<string, unknown>,
 	jwtEnabled: true,
-	accountProviders: [] as string[],
 }));
 
 vi.mock('../../src/env', () => ({ env: mocks.env }));
@@ -17,7 +16,7 @@ vi.mock('../../src/services/oidc-auth.service', () => ({
 	isOidcConfigured: () => false,
 }));
 vi.mock('../../src/queries/account.queries', () => ({
-	hasAccountForProvider: async (_userId: string, providerId: string) => mocks.accountProviders.includes(providerId),
+	hasAccountForProvider: async () => true,
 }));
 
 import { shouldExpireSsoSession } from '../../src/services/sso-session.service';
@@ -26,19 +25,21 @@ describe('shouldExpireSsoSession', () => {
 	it.each([
 		['a JWT session older than its max age', { ageSeconds: 3601 }, true],
 		['a JWT session within its max age', { ageSeconds: 600 }, false],
-		['an old session of a user who never signed in with a JWT', { ageSeconds: 3601, providers: [] }, false],
+		['an old password session of a user linked to a JWT account', { ageSeconds: 3601, signInMethod: null }, false],
 		['an old session while JWT sign-in is disabled', { ageSeconds: 3601, jwtEnabled: false }, false],
-	])('decides for %s', async (_case, { ageSeconds, providers = ['jwt'], jwtEnabled = true }, expected) => {
+	])('decides for %s', async (_case, { ageSeconds, signInMethod = 'jwt', jwtEnabled = true }, expected) => {
 		mocks.jwtEnabled = jwtEnabled;
-		mocks.accountProviders = providers;
 
-		await expect(shouldExpireSsoSession(sessionCreatedSecondsAgo(ageSeconds))).resolves.toBe(expected);
+		await expect(shouldExpireSsoSession(sessionCreatedSecondsAgo(ageSeconds, signInMethod))).resolves.toBe(
+			expected,
+		);
 	});
 });
 
-function sessionCreatedSecondsAgo(seconds: number): Session {
+function sessionCreatedSecondsAgo(seconds: number, signInMethod: string | null): Session {
 	const createdAt = new Date(Date.now() - seconds * 1000);
 	return {
+		signInMethod,
 		id: 'session-1',
 		userId: 'user-1',
 		token: 'token',

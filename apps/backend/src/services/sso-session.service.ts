@@ -9,7 +9,7 @@ import { isJwtAuthConfigured, JWT_AUTH_PROVIDER_ID } from './jwt-auth.service';
 import { getOidcProviderId, isOidcConfigured } from './oidc-auth.service';
 
 export async function shouldExpireSsoSession(session: Session): Promise<boolean> {
-	return (await hasExceededJwtSessionMaxAge(session)) || (await hasExceededOidcSessionMaxAge(session));
+	return hasExceededJwtSessionMaxAge(session) || (await hasExceededOidcSessionMaxAge(session));
 }
 
 async function hasExceededOidcSessionMaxAge(session: Session): Promise<boolean> {
@@ -24,10 +24,11 @@ async function hasExceededOidcSessionMaxAge(session: Session): Promise<boolean> 
 	return accountQueries.hasAccountForProvider(session.userId, getOidcProviderId());
 }
 
-async function hasExceededJwtSessionMaxAge(session: Session): Promise<boolean> {
-	if (!isJwtAuthConfigured() || !hasSsoSessionExceededMaxAge(session.createdAt, env.JWT_AUTH_SESSION_MAX_AGE)) {
-		return false;
-	}
-
-	return accountQueries.hasAccountForProvider(session.userId, JWT_AUTH_PROVIDER_ID);
+/** Only sessions opened by JWT sign-in expire, so a linked user's password sessions keep their normal lifetime. */
+function hasExceededJwtSessionMaxAge(session: Session & { signInMethod?: string | null }): boolean {
+	return (
+		isJwtAuthConfigured() &&
+		session.signInMethod === JWT_AUTH_PROVIDER_ID &&
+		hasSsoSessionExceededMaxAge(session.createdAt, env.JWT_AUTH_SESSION_MAX_AGE)
+	);
 }

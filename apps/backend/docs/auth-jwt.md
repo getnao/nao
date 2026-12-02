@@ -53,7 +53,7 @@ The endpoint also returns `{ "token": "<session token>" }`, which a server-side 
 | `JWT_AUTH_GROUP_NAO_ROLE_MAPPING`  | No       | —                         | Maps groups to organization roles — see [Organization roles](#organization-roles)  |
 | `JWT_AUTH_GROUP_NAO_GROUP_MAPPING` | No       | —                         | Maps groups to nao User Groups — see [User Groups](#user-groups)                   |
 
-nao refuses to start when JWT sign-in is enabled with a missing JWKS URL, issuer or audience, a non-https JWKS URL, a symmetric algorithm, an invalid header name, `NAO_MODE=cloud`, or `OIDC_PROVIDER_ID=jwt`.
+nao refuses to start when JWT sign-in is enabled with a missing JWKS URL, issuer or audience, a non-https JWKS URL, a symmetric algorithm, an invalid header name, a role mapping entry that is not `group:admin|user|viewer`, `NAO_MODE=cloud`, or `OIDC_PROVIDER_ID=jwt`.
 
 ```env
 JWT_AUTH_ENABLED=true
@@ -94,7 +94,7 @@ The format and precedence rules are the same as `OIDC_GROUP_NAO_GROUP_MAPPING`, 
 
 ## Session lifetime
 
-A session opened from a token ends after `JWT_AUTH_SESSION_MAX_AGE` seconds, measured from sign-in and not extended by activity. The next page load goes back through the login page, which signs in again with the token the proxy provides. A user removed from your identity system therefore loses access within that delay.
+A session opened by JWT sign-in ends after `JWT_AUTH_SESSION_MAX_AGE` seconds, measured from sign-in and not extended by activity. The next page load goes back through the login page, which signs in again with the token the proxy provides. A user removed from your identity system therefore loses access within that delay.
 
 ## Troubleshooting
 

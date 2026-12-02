@@ -37,6 +37,7 @@ import {
 	serializeUserGroupRowPolicies,
 	serializeUserGroupSsoMappings,
 	type SkillsAccess,
+	SSO_GROUP_PROVIDERS,
 	type SsoGroupProvider,
 	type StoredProjectRowSecurity,
 	type ToolCallDensityPolicy,
@@ -1102,7 +1103,7 @@ function getChangedSsoProviders(
 	nextMappings: ReturnType<typeof serializeUserGroupSsoMappings>,
 ): SsoGroupProvider[] {
 	const current = parseStoredUserGroupSsoMappings(currentMappings).providers;
-	return (['oidc', 'microsoft'] as const).filter(
+	return SSO_GROUP_PROVIDERS.filter(
 		(provider) => !haveSameIdentifiers(current[provider], nextMappings.providers[provider]),
 	);
 }

@@ -65,6 +65,7 @@ describe('jwtAuth sign-in', () => {
 		expect(response.status).toBe(200);
 		expect(response.headers.get('set-cookie')).toContain('better-auth.session_token=');
 		expect(session?.user).toMatchObject({ email: 'ada@acme.test', name: 'Ada Lovelace', emailVerified: true });
+		expect(session?.session).toMatchObject({ signInMethod: 'jwt' });
 		expect(onSignIn).toHaveBeenCalledWith(
 			session?.user.id,
 			expect.objectContaining({ sub: 'user-42', groups: ['finance'] }),

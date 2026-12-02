@@ -170,6 +170,7 @@ describe('JWT sign-in environment', () => {
 			{ JWT_AUTH_GROUP_NAO_ROLE_MAPPING: 'admins:admin', OIDC_GROUP_NAO_ROLE_MAPPING: 'admins:admin' },
 		],
 		['JWT_AUTH_GROUP_NAO_GROUP_MAPPING', { JWT_AUTH_GROUP_NAO_GROUP_MAPPING: 'finance:*' }],
+		['nao-admins:administrator', { JWT_AUTH_GROUP_NAO_ROLE_MAPPING: 'nao-users:user,nao-admins:administrator' }],
 	])('refuses to start with an invalid %s', (variable, overrides) => {
 		Object.assign(process.env, completeJwtEnv, overrides);
 

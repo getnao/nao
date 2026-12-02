@@ -57,6 +57,9 @@ export function augmentPluginsWithJwtAuth(plugins: BetterAuthPlugin[]): void {
 export function jwtAuth(options: JwtAuthOptions) {
 	return {
 		id: 'jwt-auth',
+		schema: {
+			session: { fields: { signInMethod: { type: 'string', required: false, input: false } } },
+		},
 		endpoints: {
 			signInWithJwt: createAuthEndpoint('/jwt/sign-in', { method: 'POST' }, async (ctx) => {
 				const claims = await verifyRequestToken(ctx.headers, options);
@@ -78,6 +81,9 @@ export function jwtAuth(options: JwtAuthOptions) {
 				}
 
 				await options.onSignIn(result.data.user.id, claims);
+				await ctx.context.internalAdapter.updateSession(result.data.session.token, {
+					signInMethod: JWT_AUTH_PROVIDER_ID,
+				});
 				await setSessionCookie(ctx, result.data);
 				return ctx.json({ token: result.data.session.token });
 			}),
