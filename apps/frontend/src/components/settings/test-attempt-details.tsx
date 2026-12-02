@@ -27,7 +27,7 @@ const ATTEMPT_TABS: TabBarItem<AttemptTab>[] = [
 	{ id: 'sql', label: 'SQL' },
 ];
 
-const REFERENCE_SIDES = { removed: 'the reference', added: "the agent's answer" };
+const REFERENCE_SIDES = { removed: 'expected', added: 'agent' };
 
 export function TestAttemptDetails({ shownAttempt, branches }: { shownAttempt: ShownAttempt; branches: RunBranches }) {
 	const idBase = useId();

@@ -11,7 +11,7 @@ import { PostHogProvider } from './contexts/posthog.provider';
 import { ThemeProvider } from './contexts/theme.provider';
 import { McpProvider } from './contexts/mcp';
 import { AppErrorBoundary } from './components/app-error-boundary';
-import { RouteErrorPage } from './components/route-error-page';
+import { RouterErrorPage } from './components/route-error-page';
 import { TooltipProvider } from './components/ui/tooltip';
 import { getActiveOrganizationId, subscribeToExternalActiveOrganizationChanges } from './lib/active-organization';
 import { createActiveOrganizationRecovery } from './lib/active-organization-recovery';
@@ -46,7 +46,7 @@ const router = createRouter({
 	scrollRestoration: true,
 	defaultStructuralSharing: true,
 	defaultPreloadStaleTime: 0,
-	defaultErrorComponent: RouteErrorPage,
+	defaultErrorComponent: RouterErrorPage,
 });
 
 /** Query client for state management */

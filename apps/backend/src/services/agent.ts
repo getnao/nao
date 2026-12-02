@@ -29,7 +29,6 @@ import {
 	ModelMessage,
 	type OutputInterface,
 	type PrepareStepResult,
-	pruneMessages,
 	stepCountIs,
 	type StepResult,
 	type StopCondition,
@@ -120,6 +119,7 @@ import { appendChatArtifacts, collapseStoryToolOutputs, safeGetChatArtifacts } f
 import { assertProjectCloudBillingAccess, assertProjectUserHasSeat } from './cloud-billing-access.service';
 import { compactionService, RunCompaction } from './compaction';
 import { assertManagedAiCreditsAvailable } from './credit-wallet.service';
+import { canDrawBoards } from './dbt-charts.service';
 import { mcpService } from './mcp';
 import { memoryService } from './memory';
 import { hasNaoInternalMcpTools } from './nao-internal-mcp';
@@ -312,7 +312,11 @@ async function _buildContextBase(opts: {
 		projectId: opts.projectId,
 		supportsCustomCharts: opts.supportsCustomCharts !== false,
 		agentSettings,
-		semanticLayerMode: resolveSemanticLayerMode(projectFolder, agentSettings),
+		semanticLayerMode: resolveSemanticLayerMode(
+			projectFolder,
+			agentSettings,
+			contextAccess.semanticLayerModeOverride,
+		),
 		sqlQueryTag,
 		envVars,
 		warehouseTableAccess: contextAccess.warehouseTableAccess,
@@ -682,7 +686,7 @@ export class AgentManager {
 			),
 			this._steers,
 		);
-		const stepMessages = this._addCache(this._pruneFollowUpCalls(conversationMessages));
+		const stepMessages = this._addCache(conversationMessages);
 		return {
 			...this._profile.stepTools?.(steps),
 			messages: stepMessages,
@@ -988,6 +992,10 @@ export class AgentManager {
 					savedFilesEnabled: isStorageEnabled(),
 					canGrepSavedFiles: canGrepUserFiles(),
 					customStoriesEnabled: customStoryAuthoringError(this._toolContext.userGroupFeatures) === null,
+					dbtChartsEnabled: canDrawBoards(this._toolContext),
+					canMakeStoriesLive:
+						mcpServers.includes(NAO_INTERNAL_MCP_SERVER) &&
+						this._toolContext.userGroupFeatures.includes('storyCreation'),
 				},
 			}),
 		);
@@ -1424,15 +1432,6 @@ export class AgentManager {
 	 */
 	private _addCache(messages: ModelMessage[]): ModelMessage[] {
 		return addPromptCache(messages, this._modelSelection);
-	}
-
-	/** Keeps only the latest `suggest_follow_ups` call, which asks the model for its answer. */
-	private _pruneFollowUpCalls(messages: ModelMessage[]): ModelMessage[] {
-		return pruneMessages({
-			messages,
-			toolCalls: [{ tools: ['suggest_follow_ups'], type: 'before-last-message' }],
-			emptyMessages: 'remove',
-		});
 	}
 
 	getModelId(): string {

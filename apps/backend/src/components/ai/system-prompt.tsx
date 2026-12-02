@@ -10,7 +10,7 @@ import { LOCAL_DATABASE_ID } from '@nao/shared/tools';
 import type { SemanticLayerMode } from '@nao/shared/types';
 
 import type { InternalSkill } from '../../agents/skills';
-import { listInternalSkills, storyKitSkill } from '../../agents/skills';
+import { dbtChartsSkill, listInternalSkills, storyKitSkill } from '../../agents/skills';
 import { Block, Bold, Br, Link, List, ListItem, Location, Span, Title } from '../../lib/markdown';
 import { NAO_INTERNAL_MCP_DESCRIPTION } from '../../services/nao-internal-mcp';
 import type { SandboxSecretDefinition } from '../../services/sandbox-secret.service';
@@ -80,6 +80,10 @@ type SystemPromptOptions = {
 	canGrepSavedFiles?: boolean;
 	/** True when the instance exposes source-based custom stories under `/stories`. */
 	customStoriesEnabled?: boolean;
+	/** True when a board can render in this run, so the agent may write boards. */
+	dbtChartsEnabled?: boolean;
+	/** True when the agent can turn the user's stories live through nao's internal MCP server. */
+	canMakeStoriesLive?: boolean;
 };
 
 export const MEMORY_TOKEN_LIMIT = 1000;
@@ -109,7 +113,13 @@ export function SystemPrompt({
 	toolNames,
 	options = {},
 }: SystemPromptProps) {
-	const { canGrepSavedFiles = true, savedFilesEnabled = true, customStoriesEnabled = false } = options;
+	const {
+		canGrepSavedFiles = true,
+		savedFilesEnabled = true,
+		customStoriesEnabled = false,
+		dbtChartsEnabled = false,
+		canMakeStoriesLive = false,
+	} = options;
 	const hasTool = (name: string) => !toolNames || toolNames.includes(name);
 	const hasStoryLibrary = hasTool('list') && hasTool('read');
 	const queryToolLabel = hasTool('execute_semantic_query') ? 'execute_sql or execute_semantic_query' : 'execute_sql';
@@ -123,7 +133,9 @@ export function SystemPrompt({
 		...skills,
 		...preloadedSkills,
 		...personalSkills,
-	]).filter((skill) => skill.name !== storyKitSkill.name || canAuthorCustomStories);
+	])
+		.filter((skill) => skill.name !== storyKitSkill.name || canAuthorCustomStories)
+		.filter((skill) => skill.name !== dbtChartsSkill.name || dbtChartsEnabled);
 
 	return (
 		<Block>
@@ -221,6 +233,14 @@ export function SystemPrompt({
 							Call it only after all data gathering is complete, as the sole and final tool call, never in
 							parallel with another tool. The interface presents the suggestions separately, so do not
 							announce them in the visible answer.
+						</ListItem>
+					),
+					hasTool('suggest_follow_ups') && hasTool('story') && canMakeStoriesLive && (
+						<ListItem>
+							When the <Bold>story</Bold> tool created a story in this turn and the user did not ask for
+							it to be live, make one follow-up an offer to keep it up to date on a schedule that fits its
+							data, e.g. "Refresh this story every Monday at 9am". When the user picks it, turn the story
+							live with set_story_live from nao's internal MCP server.
 						</ListItem>
 					),
 					...dialectToolCallRules,

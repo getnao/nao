@@ -85,6 +85,7 @@ import { mapBoundariesRoutes } from './routes/map-boundaries';
 import { mattermostRoutes } from './routes/mattermost';
 import { mcpOAuthRoutes } from './routes/mcp-oauth';
 import { notificationUnsubscribeRoutes } from './routes/notification-unsubscribe';
+import { onboardingContextFileRoutes } from './routes/onboarding-context-files';
 import { slackRoutes } from './routes/slack';
 import { ssoRoutes } from './routes/sso';
 import { storyThumbnailRoutes } from './routes/story-thumbnail';
@@ -98,6 +99,7 @@ import { validateCreditTopUpConfiguration } from './services/credit-top-up.servi
 import { discordService } from './services/discord';
 import { registerEnvLlmConfigsForAllProjects } from './services/env-llm-config.service';
 import { ensureSystemExampleProject } from './services/example-project';
+import { applyAllProjectGroupsFiles } from './services/groups-config-apply.service';
 import { startLicenseHeartbeat } from './services/license.service';
 import { logLicenseStatus } from './services/license-startup';
 import { reportManagedGithubConfiguration } from './services/managed-github-repository';
@@ -109,6 +111,7 @@ import { ensureRecurring, registerJob, startScheduler, stopScheduler } from './s
 import { slackService } from './services/slack';
 import { seedSlackConfigFromEnv } from './services/slack-env-seed';
 import { validateCloudBillingConfiguration } from './services/stripe.service';
+import { startTestRunQueue } from './services/test-runner.service';
 import {
 	resolveTestScheduleScope,
 	runScheduledTests,
@@ -265,6 +268,10 @@ app.register(agentRoutes, {
 
 app.register(attachmentRoutes, {
 	prefix: '/api/attachments',
+});
+
+app.register(onboardingContextFileRoutes, {
+	prefix: '/api/onboarding/context-files',
 });
 
 app.register(analyticsRoutes, {
@@ -568,6 +575,7 @@ export const startServer = async (opts: { port: number; host: string }) => {
 		});
 	}
 	await logLicenseStatus();
+	await applyAllProjectGroupsFiles();
 	await reconcileOrganizationSetupGrants();
 
 	void runLogCleanup().catch((err) => {
@@ -671,6 +679,7 @@ export const startServer = async (opts: { port: number; host: string }) => {
 	}
 
 	startScheduler();
+	const stopTestRunQueue = startTestRunQueue();
 	await startLicenseHeartbeat();
 	await failInterruptedProjectSyncActivities().catch((error) => {
 		logger.error(`Failed to close interrupted project syncs: ${describeError(error)}`, { source: 'system' });
@@ -701,6 +710,7 @@ export const startServer = async (opts: { port: number; host: string }) => {
 			return;
 		}
 		void stopScheduler();
+		void stopTestRunQueue();
 		await drainInFlightRequests(env.SHUTDOWN_DRAIN_DELAY_MS);
 		await handleShutdown();
 	};

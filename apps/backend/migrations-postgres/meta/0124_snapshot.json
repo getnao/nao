@@ -1,5 +1,5 @@
 {
-  "id": "548362ea-3e5e-419b-ad13-041ec2b0f38d",
+  "id": "3a09dd0a-cbcf-4203-ad0e-5023b0f6f141",
   "prevId": "dcfe32cf-66fc-4d03-8c68-15eccadd5731",
   "version": "7",
   "dialect": "postgresql",
@@ -8888,13 +8888,7 @@
         "project_id": {
           "name": "project_id",
           "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "connection_name": {
-          "name": "connection_name",
-          "type": "text",
-          "primaryKey": false,
+          "primaryKey": true,
           "notNull": true
         },
         "provider": {
@@ -8940,15 +8934,7 @@
           "onUpdate": "no action"
         }
       },
-      "compositePrimaryKeys": {
-        "project_warehouse_credentials_project_id_connection_name_pk": {
-          "name": "project_warehouse_credentials_project_id_connection_name_pk",
-          "columns": [
-            "project_id",
-            "connection_name"
-          ]
-        }
-      },
+      "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
@@ -12167,6 +12153,26 @@
           "notNull": true,
           "default": 1
         },
+        "threads": {
+          "name": "threads",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "plan": {
+          "name": "plan",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "resume_count": {
+          "name": "resume_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
         "selection": {
           "name": "selection",
           "type": "jsonb",
@@ -12267,22 +12273,6 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "test_run_active_project_idx": {
-          "name": "test_run_active_project_idx",
-          "columns": [
-            {
-              "expression": "project_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"test_run\".\"status\" IN ('queued', 'running')",
           "concurrently": false,
           "method": "btree",
           "with": {}

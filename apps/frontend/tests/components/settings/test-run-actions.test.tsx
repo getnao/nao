@@ -8,13 +8,15 @@ import { createTestQueryClient } from '../../helpers/query-client';
 import { openDropdownMenu } from '../../helpers/dropdown-menu';
 import type { ReactNode } from 'react';
 
-import type { DraftContext, TestRunSummary } from '@/components/settings/test-run-types';
+import type { DraftContext, RunQueue, TestRunSummary } from '@/components/settings/test-run-types';
 import type { TestFileValidationState } from '@/hooks/use-test-file-validation';
 import type { TestRunSettings } from '@/hooks/use-test-run-settings';
 import { SuiteRunActions, TestFileRunActions } from '@/components/settings/test-run-actions';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { FileExplorerWorktreeProvider } from '@/contexts/file-explorer-worktree';
 import { isMac } from '@/lib/platform';
+
+const EMPTY_QUEUE: RunQueue = { runs: [], maxConcurrentThreads: null };
 
 const mocks = vi.hoisted(() => ({
 	startRun: vi.fn(),
@@ -108,7 +110,7 @@ describe('TestFileRunActions', () => {
 			<TestFileRunActions
 				settings={settings()}
 				draft={draftWith([])}
-				activeRun={undefined}
+				runQueue={EMPTY_QUEUE}
 				testFile={TEST_FILE}
 				validation={VALID}
 				onRunStarted={onRunStarted}
@@ -136,7 +138,7 @@ describe('TestFileRunActions', () => {
 			<TestFileRunActions
 				settings={settings()}
 				draft={draftWith([changedPath])}
-				activeRun={undefined}
+				runQueue={EMPTY_QUEUE}
 				testFile={TEST_FILE}
 				validation={VALID}
 				onRunStarted={vi.fn()}
@@ -161,7 +163,7 @@ describe('TestFileRunActions', () => {
 			<TestFileRunActions
 				settings={settings()}
 				draft={draftWith(['RULES.md'])}
-				activeRun={undefined}
+				runQueue={EMPTY_QUEUE}
 				testFile={TEST_FILE}
 				validation={VALID}
 				onRunStarted={vi.fn()}
@@ -181,7 +183,7 @@ describe('TestFileRunActions', () => {
 			<TestFileRunActions
 				settings={settings()}
 				draft={draftWith(['RULES.md'])}
-				activeRun={undefined}
+				runQueue={EMPTY_QUEUE}
 				testFile={TEST_FILE}
 				validation={VALID}
 				onRunStarted={vi.fn()}
@@ -209,7 +211,7 @@ describe('TestFileRunActions', () => {
 			<TestFileRunActions
 				settings={settings()}
 				draft={draftWith(['RULES.md'])}
-				activeRun={undefined}
+				runQueue={EMPTY_QUEUE}
 				testFile={TEST_FILE}
 				validation={VALID}
 				onRunStarted={vi.fn()}
@@ -227,7 +229,7 @@ describe('TestFileRunActions', () => {
 			<TestFileRunActions
 				settings={settings()}
 				draft={null}
-				activeRun={undefined}
+				runQueue={EMPTY_QUEUE}
 				testFile={TEST_FILE}
 				validation={{ validation: { test: null, error: 'prompt is required' }, error: undefined }}
 				onRunStarted={vi.fn()}
@@ -240,22 +242,26 @@ describe('TestFileRunActions', () => {
 		expect(mocks.startRun).not.toHaveBeenCalled();
 	});
 
-	it('offers to cancel the run in progress instead of starting another', async () => {
-		mocks.cancelRun.mockResolvedValue({ cancelled: true });
+	it('queues a run behind the run in progress instead of blocking it', async () => {
+		mocks.startRun.mockResolvedValue({ id: 'run-new' });
 		renderWithProviders(
 			<TestFileRunActions
 				settings={settings()}
 				draft={null}
-				activeRun={{ id: 'run-1', status: 'running' } as TestRunSummary}
+				runQueue={{
+					runs: [{ id: 'run-1', status: 'running', threads: 3 } as TestRunSummary],
+					maxConcurrentThreads: null,
+				}}
 				testFile={TEST_FILE}
 				validation={VALID}
 				onRunStarted={vi.fn()}
 			/>,
 		);
 
-		expect(screen.queryByRole('button', { name: 'Run test' })).toBeNull();
-		fireEvent.click(screen.getByRole('button', { name: 'Cancel run' }));
-		await waitFor(() => expect(mocks.cancelRun.mock.calls[0][0]).toEqual({ runId: 'run-1' }));
+		const runButton = screen.getByRole('button', { name: 'Run test' });
+		expect(runButton.hasAttribute('disabled')).toBe(false);
+		fireEvent.click(runButton);
+		await waitFor(() => expect(mocks.startRun).toHaveBeenCalled());
 	});
 });
 
@@ -285,7 +291,7 @@ describe('SuiteRunActions', () => {
 			<SuiteRunActions
 				settings={settings()}
 				draft={null}
-				activeRun={undefined}
+				runQueue={EMPTY_QUEUE}
 				scope={{ paths: undefined, testCount: 6, label: '6 tests' }}
 				onRunStarted={vi.fn()}
 			/>,
@@ -326,7 +332,7 @@ describe('SuiteRunActions', () => {
 				<SuiteRunActions
 					settings={settings()}
 					draft={null}
-					activeRun={undefined}
+					runQueue={EMPTY_QUEUE}
 					scope={{ paths: undefined, testCount: 6, label: '6 tests' }}
 					onRunStarted={vi.fn()}
 				/>
@@ -353,7 +359,7 @@ describe('SuiteRunActions', () => {
 				<SuiteRunActions
 					settings={settings()}
 					draft={null}
-					activeRun={undefined}
+					runQueue={EMPTY_QUEUE}
 					scope={{ paths: undefined, testCount: 6, label: '6 tests' }}
 					onRunStarted={vi.fn()}
 				/>
@@ -373,7 +379,7 @@ describe('SuiteRunActions', () => {
 			<SuiteRunActions
 				settings={settings({ models: MODELS.slice(0, 1), attempts: 1 })}
 				draft={null}
-				activeRun={undefined}
+				runQueue={EMPTY_QUEUE}
 				scope={{ paths: undefined, testCount: 6, label: '6 tests' }}
 				onRunStarted={vi.fn()}
 			/>,
@@ -391,7 +397,7 @@ describe('SuiteRunActions', () => {
 			<SuiteRunActions
 				settings={settings({ models: MODELS.slice(0, 1), attempts: 1 })}
 				draft={null}
-				activeRun={undefined}
+				runQueue={EMPTY_QUEUE}
 				scope={{ paths: undefined, testCount: 6, label: '6 tests' }}
 				onRunStarted={vi.fn()}
 			/>,
@@ -408,7 +414,7 @@ describe('SuiteRunActions', () => {
 			<SuiteRunActions
 				settings={settings()}
 				draft={null}
-				activeRun={undefined}
+				runQueue={EMPTY_QUEUE}
 				scope={{ paths: ['revenue.yml', 'churn.yml'], testCount: 2, label: '2 selected' }}
 				onRunStarted={vi.fn()}
 			/>,
@@ -431,7 +437,7 @@ describe('SuiteRunActions', () => {
 			<SuiteRunActions
 				settings={settings({ models: MODELS.slice(0, 1), attempts: 1 })}
 				draft={null}
-				activeRun={undefined}
+				runQueue={EMPTY_QUEUE}
 				scope={{ paths: undefined, testCount: 6, label: '6 tests' }}
 				onRunStarted={vi.fn()}
 			/>,

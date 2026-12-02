@@ -15,11 +15,16 @@ import {
 import { providerHasField, SQL_PROVIDER_SETTINGS } from './warehouse-provider-config';
 import type { WarehouseCredentialsFormValues } from './warehouse-credentials';
 import type { SqlProvider, WarehouseCredentialField } from './warehouse-provider-config';
+import type { ComponentProps } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Callout } from '@/components/ui/callout';
 import { Checkbox } from '@/components/ui/checkbox';
-import { PasswordField, TextareaField, TextField } from '@/components/ui/form-fields';
+import {
+	PasswordField as BasePasswordField,
+	TextareaField as BaseTextareaField,
+	TextField as BaseTextField,
+} from '@/components/ui/form-fields';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 
@@ -577,4 +582,16 @@ function FormValuesObserver({
 		onChange?.(values);
 	}, [onChange, values]);
 	return null;
+}
+
+function TextField(props: ComponentProps<typeof BaseTextField>) {
+	return <BaseTextField {...props} errorPlacement='label' />;
+}
+
+function PasswordField(props: ComponentProps<typeof BasePasswordField>) {
+	return <BasePasswordField {...props} errorPlacement='label' />;
+}
+
+function TextareaField(props: ComponentProps<typeof BaseTextareaField>) {
+	return <BaseTextareaField {...props} errorPlacement='label' />;
 }

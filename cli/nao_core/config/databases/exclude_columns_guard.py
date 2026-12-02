@@ -5,7 +5,6 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from sqlglot import exp
 from sqlglot.errors import OptimizeError
-from sqlglot.optimizer.qualify import qualify
 from sqlglot.optimizer.scope import Scope, traverse_scope
 
 from nao_core.config.databases.query_guard import (
@@ -13,6 +12,7 @@ from nao_core.config.databases.query_guard import (
     load_schemas,
     match_identifier,
     parse_query,
+    qualify_columns,
     resolve_table,
 )
 
@@ -210,16 +210,7 @@ def _qualify_query(
         current[info.table] = {column: "UNKNOWN" for column in info.columns}
 
     try:
-        qualified = qualify(
-            expression,
-            dialect=dialect,
-            schema=schema,
-            expand_stars=False,
-            infer_schema=True,
-            quote_identifiers=False,
-            identify=False,
-            validate_qualify_columns=True,
-        )
+        qualified = qualify_columns(expression, dialect, schema, validate=True)
     except OptimizeError as error:
         raise _blocked(f"column references could not be resolved: {error}") from error
 

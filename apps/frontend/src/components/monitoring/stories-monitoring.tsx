@@ -1,11 +1,12 @@
 import { useQuery } from '@tanstack/react-query';
-import { EyeOff, Loader2 } from 'lucide-react';
+import { Link } from '@tanstack/react-router';
+import { EyeOff, Loader2, Plug } from 'lucide-react';
 import { useState } from 'react';
-import type { StoriesMonitoring as StoriesMonitoringData, StoryMonitoringRow } from '@nao/backend/story-monitoring';
+import type { StoriesMonitoring as StoriesMonitoringData } from '@nao/backend/story-monitoring';
 
 import type { QuickFilter } from '@/components/monitoring/stories-data-grid';
 import { StoriesDataGrid } from '@/components/monitoring/stories-data-grid';
-import { StoryAdminActions } from '@/components/monitoring/story-admin-actions';
+import { StoriesBulkActions, StoryAdminActions } from '@/components/monitoring/story-admin-actions';
 import { Bars, Line, SparkTile } from '@/components/story-monitoring-kpis';
 import { StoryMonitoringDialog } from '@/components/story-monitoring-dialog';
 import { Button } from '@/components/ui/button';
@@ -25,7 +26,7 @@ export function StoriesMonitoring() {
 	const [quickFilters, setQuickFilters] = useState<QuickFilter[]>(
 		new URLSearchParams(window.location.search).get('quick') === 'unread' ? ['unread'] : [],
 	);
-	const [openStory, setOpenStory] = useState<StoryMonitoringRow | null>(null);
+	const [openStoryId, setOpenStoryId] = useState<string | null>(null);
 
 	if (!monitoring.data) {
 		return (
@@ -34,6 +35,7 @@ export function StoriesMonitoring() {
 			</div>
 		);
 	}
+	const openStory = monitoring.data.stories.find((story) => story.id === openStoryId);
 	return (
 		<>
 			<StoriesKpis monitoring={monitoring.data} />
@@ -43,13 +45,17 @@ export function StoriesMonitoring() {
 					stories={monitoring.data.stories}
 					quickFilters={quickFilters}
 					onQuickFiltersChange={setQuickFilters}
-					onOpenStory={setOpenStory}
+					onOpenStory={(story) => setOpenStoryId(story.id)}
+					renderSelectionActions={(selected, clearSelection) => (
+						<StoriesBulkActions stories={selected} onClear={clearSelection} />
+					)}
 				/>
+				<McpHint />
 			</section>
 			<StoryMonitoringDialog
 				key={openStory?.id}
-				open={openStory !== null}
-				onOpenChange={(open) => !open && setOpenStory(null)}
+				open={!!openStory}
+				onOpenChange={(open) => !open && setOpenStoryId(null)}
 				storyId={openStory?.id}
 				chatId={openStory?.chatId}
 				storyTitle={openStory?.title}
@@ -102,6 +108,26 @@ function StoriesKpis({ monitoring }: { monitoring: StoriesMonitoringData }) {
 				<Bars values={daily.map((day) => day.costUsd)} />
 			</SparkTile>
 		</div>
+	);
+}
+
+/** Admins get the same list and bulk changes as tools of the nao MCP endpoint. */
+function McpHint() {
+	return (
+		<p className='flex items-center gap-1.5 text-xs text-muted-foreground'>
+			<Plug className='size-3.5 shrink-0' />
+			<span>
+				Admins can do this through the nao MCP too: ask your AI client which live stories nobody reads, then to
+				archive them.{' '}
+				<Link
+					to='/settings/project/integrations'
+					search={{ tab: 'nao-mcp' }}
+					className='underline underline-offset-2 hover:text-foreground'
+				>
+					Set up nao MCP
+				</Link>
+			</span>
+		</p>
 	);
 }
 

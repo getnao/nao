@@ -224,7 +224,7 @@ jobs:
                       docker run -p "127.0.0.1:$NEW_PORT:5005" \
                         --restart unless-stopped \
                         --stop-timeout 150 \
-                        --memory 2g \
+                        --memory 4g \
                         -v nao-chat-storage:/app/storage \
                         -e "NAO_STORAGE_LOCAL_PATH=/app/storage" \
                         -e "SHUTDOWN_DRAIN_DELAY_MS=10000" \
@@ -246,6 +246,7 @@ jobs:
                         -e "OTEL_SERVICE_NAME=moon" \
                         -e "BETTER_AUTH_SECRET=${{ secrets.BETTER_AUTH_SECRET }}" \
                         -e "ENABLE_USER_SIGNUP=false" \
+                        -e "ENABLE_CONVERSATION_FEEDBACK_PROMPT=false" \
                         -e "BETA_AUTOMATIONS_ENABLED=true" \
                         -e "BETA_CONTEXT_RECOMMENDATIONS_ENABLED=true" \
                         -e "BETA_STORY_FILTERS_ENABLED=true" \

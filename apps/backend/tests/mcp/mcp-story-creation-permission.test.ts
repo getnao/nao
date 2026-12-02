@@ -77,13 +77,13 @@ describe('MCP Story creation permission', () => {
 		);
 		registerContextLayerTools(denied.asMcpServer(), createMcpContext({ storyCreationEnabled: true }), []);
 
-		expect(Object.keys(allowed.tools.get('create_story')?.inputSchema ?? {})).toEqual(
+		expect(Object.keys(allowed.tools.get('create_story')?.inputSchema?.shape ?? {})).toEqual(
 			expect.arrayContaining(['format', 'files']),
 		);
-		expect(Object.keys(allowed.tools.get('update_story')?.inputSchema ?? {})).toEqual(
+		expect(Object.keys(allowed.tools.get('update_story')?.inputSchema?.shape ?? {})).toEqual(
 			expect.arrayContaining(['files', 'delete_paths']),
 		);
-		expect(Object.keys(denied.tools.get('create_story')?.inputSchema ?? {})).not.toContain('format');
-		expect(Object.keys(denied.tools.get('update_story')?.inputSchema ?? {})).not.toContain('files');
+		expect(Object.keys(denied.tools.get('create_story')?.inputSchema?.shape ?? {})).not.toContain('format');
+		expect(Object.keys(denied.tools.get('update_story')?.inputSchema?.shape ?? {})).not.toContain('files');
 	});
 });
