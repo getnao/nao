@@ -735,14 +735,7 @@ function ChartLegend({ series }: { series: ParsedChartBlock['series'] }) {
 				return (
 					<div
 						key={s.data_key}
-						style={{
-							display: 'flex',
-							alignItems: 'center',
-							gap: 6,
-							maxWidth: '100%',
-							color: palette.muted,
-							fontSize: 12,
-						}}
+						style={{ display: 'flex', alignItems: 'center', gap: 6, color: palette.muted, fontSize: 12 }}
 					>
 						<div style={{ width: 8, height: 8, borderRadius: 2, flexShrink: 0, background: color }} />
 						<span style={{ overflowWrap: 'anywhere' }}>{s.label || labelize(s.data_key, dateFormat)}</span>
