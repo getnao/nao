@@ -1,3 +1,4 @@
+import { BULK_ITEMS_LIMIT } from '@nao/shared';
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod/v4';
 
@@ -6,6 +7,7 @@ import * as sharedStoryQueries from '../queries/shared-story.queries';
 import * as storyQueries from '../queries/story.queries';
 import { getAutomationsMonitoring } from '../services/monitoring-automations.service';
 import {
+	applyStoryAdminAction,
 	getStoriesMonitoring,
 	getStoryMonitoring,
 	getUnseenTabs,
@@ -14,7 +16,7 @@ import {
 } from '../services/story-monitoring.service';
 import { updateStoryLiveSettings } from '../services/story-refresh.service';
 import { MONITORING_RANGES } from '../types/monitoring';
-import { STORY_MONITORING_TABS, storyLiveSettingsSchema } from '../types/story-monitoring';
+import { STORY_MONITORING_TABS, storyAdminActionSchema, storyLiveSettingsSchema } from '../types/story-monitoring';
 import { automationAdminProcedure } from './automation.routes';
 import { adminProtectedProcedure, protectedProcedure } from './trpc';
 
@@ -65,6 +67,15 @@ export const monitoringRoutes = {
 	updateStoryLiveSettings: storyAdminProcedure
 		.input(storyLiveSettingsSchema)
 		.mutation(async ({ input: { storyId, ...settings } }) => updateStoryLiveSettings(storyId, settings)),
+
+	updateStories: adminProtectedProcedure
+		.input(
+			z.object({
+				storyIds: z.array(z.string()).min(1).max(BULK_ITEMS_LIMIT),
+				action: storyAdminActionSchema,
+			}),
+		)
+		.mutation(async ({ ctx, input }) => applyStoryAdminAction(ctx.project.id, input.storyIds, input.action)),
 };
 
 async function canMonitorStory(storyId: string, projectId: string, userId: string): Promise<boolean> {

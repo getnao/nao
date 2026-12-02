@@ -1,11 +1,11 @@
 import { useQuery } from '@tanstack/react-query';
 import { EyeOff, Loader2 } from 'lucide-react';
 import { useState } from 'react';
-import type { StoriesMonitoring as StoriesMonitoringData, StoryMonitoringRow } from '@nao/backend/story-monitoring';
+import type { StoriesMonitoring as StoriesMonitoringData } from '@nao/backend/story-monitoring';
 
 import type { QuickFilter } from '@/components/monitoring/stories-data-grid';
 import { StoriesDataGrid } from '@/components/monitoring/stories-data-grid';
-import { StoryAdminActions } from '@/components/monitoring/story-admin-actions';
+import { StoriesBulkActions, StoryAdminActions } from '@/components/monitoring/story-admin-actions';
 import { Bars, Line, SparkTile } from '@/components/story-monitoring-kpis';
 import { StoryMonitoringDialog } from '@/components/story-monitoring-dialog';
 import { Button } from '@/components/ui/button';
@@ -25,7 +25,7 @@ export function StoriesMonitoring() {
 	const [quickFilters, setQuickFilters] = useState<QuickFilter[]>(
 		new URLSearchParams(window.location.search).get('quick') === 'unread' ? ['unread'] : [],
 	);
-	const [openStory, setOpenStory] = useState<StoryMonitoringRow | null>(null);
+	const [openStoryId, setOpenStoryId] = useState<string | null>(null);
 
 	if (!monitoring.data) {
 		return (
@@ -34,6 +34,7 @@ export function StoriesMonitoring() {
 			</div>
 		);
 	}
+	const openStory = monitoring.data.stories.find((story) => story.id === openStoryId);
 	return (
 		<>
 			<StoriesKpis monitoring={monitoring.data} />
@@ -43,13 +44,20 @@ export function StoriesMonitoring() {
 					stories={monitoring.data.stories}
 					quickFilters={quickFilters}
 					onQuickFiltersChange={setQuickFilters}
-					onOpenStory={setOpenStory}
+					onOpenStory={(story) => setOpenStoryId(story.id)}
+					renderSelectionActions={(selected, clearSelection) => (
+						<StoriesBulkActions
+							key={selected.map((story) => story.id).join()}
+							stories={selected}
+							onClear={clearSelection}
+						/>
+					)}
 				/>
 			</section>
 			<StoryMonitoringDialog
 				key={openStory?.id}
-				open={openStory !== null}
-				onOpenChange={(open) => !open && setOpenStory(null)}
+				open={!!openStory}
+				onOpenChange={(open) => !open && setOpenStoryId(null)}
 				storyId={openStory?.id}
 				chatId={openStory?.chatId}
 				storyTitle={openStory?.title}

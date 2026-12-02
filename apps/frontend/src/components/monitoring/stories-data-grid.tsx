@@ -11,6 +11,7 @@ import {
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Columns3, Group, Search } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
+import type { ReactNode } from 'react';
 import type {
 	Column,
 	ColumnDef,
@@ -18,6 +19,7 @@ import type {
 	ExpandedState,
 	GroupingState,
 	Row,
+	RowSelectionState,
 	SortingState,
 } from '@tanstack/react-table';
 
@@ -27,6 +29,7 @@ import type { QueryDataMap } from '@/components/story-embeds';
 import { CustomStoryThumbnail } from '@/components/custom-story-thumbnail';
 import { Bars } from '@/components/story-monitoring-kpis';
 import { StoryThumbnail } from '@/components/story-thumbnail';
+import { Checkbox } from '@/components/ui/checkbox';
 import {
 	DropdownMenu,
 	DropdownMenuCheckboxItem,
@@ -77,17 +80,21 @@ export function StoriesDataGrid({
 	quickFilters,
 	onQuickFiltersChange: setQuickFilters,
 	onOpenStory,
+	renderSelectionActions,
 }: {
 	stories: StoryMonitoringRow[];
 	quickFilters: QuickFilter[];
 	onQuickFiltersChange: (filters: QuickFilter[]) => void;
 	onOpenStory: (story: GridStory) => void;
+	/** Gets the checked stories that the search and filters still show. */
+	renderSelectionActions: (selected: GridStory[], clearSelection: () => void) => ReactNode;
 }) {
 	const [search, setSearch] = useState('');
 	const [sorting, setSorting] = useState<SortingState>([{ id: 'costPerDay', desc: true }]);
 	const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([]);
 	const [grouping, setGrouping] = useState<GroupingState>([]);
 	const [expanded, setExpanded] = useState<ExpandedState>({});
+	const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
 	const thumbnails = useStoryThumbnails();
 	const columns = useMemo(() => buildColumns(thumbnails), [thumbnails]);
 	const stories = useMemo(() => rows.map(toGridStory), [rows]);
@@ -104,7 +111,9 @@ export function StoriesDataGrid({
 	const table = useReactTable({
 		data,
 		columns,
-		state: { sorting, columnFilters, grouping, expanded },
+		state: { sorting, columnFilters, grouping, expanded, rowSelection },
+		getRowId: (story) => story.id,
+		onRowSelectionChange: setRowSelection,
 		onSortingChange: setSorting,
 		onColumnFiltersChange: setColumnFilters,
 		onGroupingChange: setGrouping,
@@ -122,6 +131,7 @@ export function StoriesDataGrid({
 
 	const groupValue = (grouping[0] as GroupableColumn | undefined) ?? 'none';
 	const filteredCount = table.getFilteredRowModel().rows.length;
+	const selected = table.getFilteredSelectedRowModel().flatRows.map((row) => row.original);
 
 	return (
 		<div className='flex min-w-0 flex-col gap-3'>
@@ -223,10 +233,22 @@ export function StoriesDataGrid({
 										key={header.id}
 										className={cn(
 											'h-9 px-3',
+											header.column.id === SELECT_COLUMN_ID && 'w-9 pr-0',
 											header.column.columnDef.meta?.align === 'right' && 'text-right',
 										)}
 									>
-										<ColumnMenu column={header.column} stories={stories} />
+										{header.column.id === SELECT_COLUMN_ID ? (
+											<Checkbox
+												aria-label='Select all stories'
+												checked={
+													table.getIsAllRowsSelected() ||
+													(table.getIsSomeRowsSelected() && 'indeterminate')
+												}
+												onCheckedChange={(checked) => table.toggleAllRowsSelected(!!checked)}
+											/>
+										) : (
+											<ColumnMenu column={header.column} stories={stories} />
+										)}
 									</TableHead>
 								))}
 							</TableRow>
@@ -248,6 +270,7 @@ export function StoriesDataGrid({
 				onPageChange={(page) => table.setPageIndex(page)}
 				onPageSizeChange={(size) => table.setPageSize(size)}
 			/>
+			{renderSelectionActions(selected, () => setRowSelection({}))}
 		</div>
 	);
 }
@@ -264,6 +287,7 @@ function GridRow({ row, onOpenStory }: { row: Row<GridStory>; onOpenStory: (stor
 					key={cell.id}
 					className={cn(
 						'px-3 py-2',
+						cell.column.id === SELECT_COLUMN_ID && 'w-9 pr-0',
 						cell.column.columnDef.meta?.align === 'right' && 'text-right tabular-nums',
 					)}
 				>
@@ -378,8 +402,34 @@ const COLUMN_LABELS: Record<string, string> = {
 const valuesIn = (row: Row<GridStory>, id: string, filterValue: string[]) =>
 	filterValue.includes(String(row.getValue(id)));
 
+const SELECT_COLUMN_ID = 'select';
+
+/** On a group row, the checkbox takes every story of the group. */
+function SelectCell({ row }: { row: Row<GridStory> }) {
+	const isGroup = row.getIsGrouped();
+	return (
+		<Checkbox
+			aria-label={isGroup ? 'Select the stories of this group' : `Select ${row.original.title}`}
+			checked={
+				isGroup
+					? row.getIsAllSubRowsSelected() || (row.getIsSomeSelected() && 'indeterminate')
+					: row.getIsSelected()
+			}
+			onCheckedChange={(checked) => row.toggleSelected(!!checked)}
+			onClick={(event) => event.stopPropagation()}
+		/>
+	);
+}
+
 function buildColumns(thumbnails: Map<string, ThumbnailSource>): ColumnDef<GridStory>[] {
 	return [
+		{
+			id: SELECT_COLUMN_ID,
+			enableGrouping: false,
+			enableSorting: false,
+			cell: SelectCell,
+			aggregatedCell: SelectCell,
+		},
 		{
 			accessorKey: 'title',
 			enableGrouping: false,

@@ -1,13 +1,26 @@
+import { BULK_ITEMS_LIMIT } from '@nao/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { CalendarClock, ExternalLink, Loader2 } from 'lucide-react';
+import {
+	Archive,
+	ArchiveRestore,
+	CalendarClock,
+	CalendarOff,
+	CircleDollarSign,
+	ExternalLink,
+	Loader2,
+	X,
+} from 'lucide-react';
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 
-import type { StoryMonitoringRow } from '@nao/backend/story-monitoring';
+import type { StoryAdminAction, StoryAdminActionResult, StoryMonitoringRow } from '@nao/backend/story-monitoring';
 import { LiveStorySettingsDialog } from '@/components/side-panel/live-story-settings-dialog';
+import { CostLimitPopover } from '@/components/story-monitoring-kpis';
 import { Button } from '@/components/ui/button';
 import { DEFAULT_USAGE_SEARCH } from '@/components/settings/usage-route-search';
+import { useContentCenteredStyle } from '@/hooks/use-sidebar-content-offset';
+import { cn } from '@/lib/utils';
 import { trpc } from '@/main';
 
 interface LiveSettings {
@@ -17,14 +30,36 @@ interface LiveSettings {
 	cacheScheduleDescription: string | null;
 }
 
-/** Lets an admin open a story from Monitoring and change or stop its refresh schedule. */
+const NOT_LIVE: LiveSettings = {
+	isLive: false,
+	isLiveTextDynamic: false,
+	cacheSchedule: null,
+	cacheScheduleDescription: null,
+};
+
+/** Lets an admin open a story from Monitoring, change or stop its refresh schedule, and archive it. */
 export function StoryAdminActions({ story }: { story: StoryMonitoringRow }) {
 	const storyId = story.id;
 	const [isScheduleOpen, setIsScheduleOpen] = useState(false);
 	const settings = useQuery(trpc.monitoring.getStoryLiveSettings.queryOptions({ storyId }));
+	const update = useUpdateStories();
+	const isArchived = story.status === 'archived';
 	return (
 		<>
 			<OpenStoryButton story={story} />
+			<span title={describeFailures(update.data)}>
+				<Button
+					variant='outline'
+					size='sm'
+					disabled={update.isPending}
+					onClick={() =>
+						update.mutate({ storyIds: [storyId], action: { type: isArchived ? 'restore' : 'archive' } })
+					}
+				>
+					{isArchived ? <ArchiveRestore className='size-3.5' /> : <Archive className='size-3.5' />}
+					{isArchived ? 'Restore' : 'Archive'}
+				</Button>
+			</span>
 			<span title={settings.isError ? 'The schedule could not be loaded.' : ''}>
 				<Button variant='outline' size='sm' disabled={!settings.data} onClick={() => setIsScheduleOpen(true)}>
 					{settings.isPending ? (
@@ -44,6 +79,142 @@ export function StoryAdminActions({ story }: { story: StoryMonitoringRow }) {
 				/>
 			)}
 		</>
+	);
+}
+
+/** Floating bar that applies one change to every checked story of the Monitoring grid. */
+export function StoriesBulkActions({ stories, onClear }: { stories: StoryMonitoringRow[]; onClear: () => void }) {
+	const centeredStyle = useContentCenteredStyle();
+	const [isScheduleOpen, setIsScheduleOpen] = useState(false);
+	const update = useUpdateStories();
+	if (stories.length === 0) {
+		return null;
+	}
+	const storyIds = stories.map((story) => story.id);
+	const isOverLimit = storyIds.length > BULK_ITEMS_LIMIT;
+	const isDisabled = update.isPending || isOverLimit;
+	const apply = (action: StoryAdminAction) => update.mutateAsync({ storyIds, action });
+	const hasArchived = stories.some((story) => story.status === 'archived');
+	const hasUnarchived = stories.some((story) => story.status !== 'archived');
+	return (
+		<div
+			style={centeredStyle}
+			className={cn(
+				'fixed bottom-6 z-50 -translate-x-1/2 transition-[left] duration-300',
+				'flex items-center gap-1 whitespace-nowrap rounded-full border bg-background px-4 py-2 shadow-lg',
+			)}
+		>
+			<span className='pr-2 text-sm font-medium tabular-nums'>{stories.length} selected</span>
+			<BulkStatus isOverLimit={isOverLimit} isPending={update.isPending} result={update.data} />
+			<BulkButton icon={CalendarClock} disabled={isDisabled} onClick={() => setIsScheduleOpen(true)}>
+				Schedule
+			</BulkButton>
+			<BulkButton
+				icon={CalendarOff}
+				disabled={isDisabled || stories.every((story) => story.status !== 'live')}
+				onClick={() => apply({ type: 'set_schedule', settings: NOT_LIVE })}
+			>
+				Stop refresh
+			</BulkButton>
+			<CostLimitPopover
+				title={`Alert the owners when one of these ${stories.length} stories costs more than`}
+				onSave={(limitUsd) => apply({ type: 'set_cost_limit', limitUsd })}
+			>
+				<BulkButton icon={CircleDollarSign} disabled={isDisabled}>
+					Cost limit
+				</BulkButton>
+			</CostLimitPopover>
+			{hasUnarchived && (
+				<BulkButton icon={Archive} disabled={isDisabled} onClick={() => apply({ type: 'archive' })}>
+					Archive
+				</BulkButton>
+			)}
+			{hasArchived && (
+				<BulkButton icon={ArchiveRestore} disabled={isDisabled} onClick={() => apply({ type: 'restore' })}>
+					Restore
+				</BulkButton>
+			)}
+			<Button
+				size='icon-xs'
+				variant='ghost'
+				aria-label='Clear selection'
+				className='rounded-full hover:rounded-full'
+				onClick={onClear}
+			>
+				<X className='size-3.5' />
+			</Button>
+			<LiveStorySettingsDialog
+				open={isScheduleOpen}
+				onOpenChange={setIsScheduleOpen}
+				story={{ storyId: storyIds[0] }}
+				{...NOT_LIVE}
+				proposeLive
+				isUpdating={update.isPending}
+				withDelivery={false}
+				onSaveSettings={async (settings) => {
+					await apply({ type: 'set_schedule', settings });
+				}}
+			/>
+		</div>
+	);
+}
+
+function BulkStatus({
+	isOverLimit,
+	isPending,
+	result,
+}: {
+	isOverLimit: boolean;
+	isPending: boolean;
+	result?: StoryAdminActionResult;
+}) {
+	if (isOverLimit) {
+		return <span className='pr-2 text-xs text-muted-foreground'>Select at most {BULK_ITEMS_LIMIT} stories</span>;
+	}
+	if (isPending) {
+		return <Loader2 className='mr-2 size-3.5 animate-spin text-muted-foreground' />;
+	}
+	if (!result) {
+		return null;
+	}
+	return (
+		<span className='pr-2 text-xs text-muted-foreground' title={describeFailures(result)}>
+			{result.updated.length} updated
+			{result.failed.length > 0 && <span className='text-destructive'> · {result.failed.length} failed</span>}
+		</span>
+	);
+}
+
+function BulkButton({
+	icon: Icon,
+	children,
+	...props
+}: React.ComponentProps<typeof Button> & { icon: typeof Archive }) {
+	return (
+		<Button size='sm' variant='ghost' className='h-7 gap-1.5 rounded-full text-xs' {...props}>
+			<Icon className='size-3.5' />
+			{children}
+		</Button>
+	);
+}
+
+function describeFailures(result?: StoryAdminActionResult): string {
+	return (result?.failed ?? []).map((failure) => `${failure.title ?? failure.storyId}: ${failure.error}`).join('\n');
+}
+
+/** The change shows at once in Monitoring, and the story pages forget what they cached. */
+function useUpdateStories() {
+	const queryClient = useQueryClient();
+	return useMutation(
+		trpc.monitoring.updateStories.mutationOptions({ onSuccess: () => invalidateStoryQueries(queryClient) }),
+	);
+}
+
+function invalidateStoryQueries(queryClient: ReturnType<typeof useQueryClient>) {
+	return Promise.all(
+		[trpc.monitoring, trpc.story, trpc.storyShare, trpc.storyFolder].map((router) =>
+			queryClient.invalidateQueries({ queryKey: router.pathKey() }),
+		),
 	);
 }
 
@@ -122,12 +293,7 @@ function AdminLiveSettingsDialog({
 	const queryClient = useQueryClient();
 	const update = useMutation(
 		trpc.monitoring.updateStoryLiveSettings.mutationOptions({
-			onSuccess: () =>
-				Promise.all(
-					[trpc.monitoring, trpc.story, trpc.storyShare].map((router) =>
-						queryClient.invalidateQueries({ queryKey: router.pathKey() }),
-					),
-				),
+			onSuccess: () => invalidateStoryQueries(queryClient),
 		}),
 	);
 	return (
