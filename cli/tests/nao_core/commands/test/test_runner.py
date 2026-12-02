@@ -199,11 +199,11 @@ def test_client_sends_the_credential_id_with_the_model(monkeypatch):
             {"provider": "openai", "modelId": "gpt-4.1"},
             id="without-reasoning-effort",
         ),
-        pytest.param({}, None, id="default-chat-model"),
+        pytest.param({}, "omitted", id="default-chat-model"),
     ],
 )
 def test_client_sends_only_the_model_fields_it_has(monkeypatch, run_options, expected_model):
-    assert _client_payload(monkeypatch, _case("orders"), **run_options).get("model") == expected_model
+    assert _client_payload(monkeypatch, _case("orders"), **run_options).get("model", "omitted") == expected_model
 
 
 def test_client_reads_the_model_the_server_ran(monkeypatch):
@@ -270,6 +270,12 @@ def test_resolve_model_configs_preserves_the_credential_id():
 
     assert models == [ModelConfig(provider="openai", model_id="gpt-5", llm_config_id="credential-b")]
     assert str(models[0]) == "openai:gpt-5@credential-b"
+
+
+@pytest.mark.parametrize("model", ["openai:", ":gpt-5", "gpt-5"])
+def test_resolve_model_configs_rejects_a_partial_model(model):
+    with pytest.raises(ValueError, match="expected the format 'provider:model_id'"):
+        resolve_model_configs([model], Mock())
 
 
 def test_resolve_model_configs_rejects_efforts_the_model_does_not_support():

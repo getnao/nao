@@ -16,7 +16,7 @@ from cyclopts import Parameter
 from nao_core import native
 from nao_core.config import NaoConfig, resolve_project_path
 from nao_core.config.llm import ModelCosts
-from nao_core.config.test import ComparisonConfig, TestConfig, TestModelConfig
+from nao_core.config.test import ComparisonConfig, TestConfig, TestModelConfig, validate_model_name
 from nao_core.ui import UI
 
 from .assertions import combine_check_messages, evaluate_assertions
@@ -52,9 +52,7 @@ class ModelConfig:
     @classmethod
     def parse(cls, model_str: str) -> "ModelConfig":
         """Parse 'provider:model_id' string."""
-        if ":" not in model_str:
-            raise ValueError(f"Invalid model format: {model_str}. Use 'provider:model_id'")
-        provider, model_id = model_str.split(":", 1)
+        provider, _, model_id = validate_model_name(model_str).partition(":")
         return cls(provider=provider, model_id=model_id)
 
     def __str__(self) -> str:
