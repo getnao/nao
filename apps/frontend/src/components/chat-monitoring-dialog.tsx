@@ -14,7 +14,11 @@ export function ChatMonitoringDialog({
 	onOpenChange: (open: boolean) => void;
 	chatId: string;
 }) {
-	const audience = useQuery({ ...trpc.analyticsEvent.getChatAudience.queryOptions({ chatId }), enabled: open });
+	const audience = useQuery({
+		...trpc.analyticsEvent.getChatAudience.queryOptions({ chatId }),
+		enabled: open,
+		staleTime: 0,
+	});
 	return (
 		<MonitoringPanel
 			open={open}

@@ -45,6 +45,7 @@ export function StoryMonitoringDialog({
 	const audience = useQuery({
 		...trpc.monitoring.getStoryAudience.queryOptions({ storyId: storyId ?? '' }),
 		enabled: open && tab === 'audience' && !!storyId,
+		staleTime: 0,
 	});
 	const unseen = useStoryMonitoringUnseen(open ? storyId : null);
 	const markSeen = useMarkStoryMonitoringSeen(storyId);
