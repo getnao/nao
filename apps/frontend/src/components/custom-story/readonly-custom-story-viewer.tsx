@@ -129,9 +129,8 @@ export function ReadonlyCustomStoryViewer({ chatId, storySlug, access }: Readonl
 			<StoryMonitoringDialog
 				open={isAnalyticsOpen}
 				onOpenChange={setIsAnalyticsOpen}
-				chatId={chatId}
 				storyId={content?.storyId}
-				storySlug={storySlug}
+				layout='dialog'
 			/>
 		</div>
 	);

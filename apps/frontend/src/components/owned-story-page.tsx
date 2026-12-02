@@ -290,13 +290,7 @@ export function OwnedStoryPage({
 						target={{ kind: 'story', chatId: chatId, storySlug: storySlug }}
 					/>
 
-					<StoryMonitoringDialog
-						open={isAnalyticsOpen}
-						onOpenChange={setIsAnalyticsOpen}
-						storyId={storyId}
-						chatId={chatId}
-						storySlug={storySlug}
-					/>
+					<StoryMonitoringDialog open={isAnalyticsOpen} onOpenChange={setIsAnalyticsOpen} storyId={storyId} />
 				</>
 			)}
 		</div>

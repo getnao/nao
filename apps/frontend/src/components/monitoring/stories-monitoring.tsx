@@ -57,7 +57,6 @@ export function StoriesMonitoring() {
 				open={!!openStory}
 				onOpenChange={(open) => !open && setOpenStoryId(null)}
 				storyId={openStory?.id}
-				chatId={openStory?.chatId}
 				storyTitle={openStory?.title}
 				headerActions={openStory && <StoryAdminActions story={openStory} />}
 			/>

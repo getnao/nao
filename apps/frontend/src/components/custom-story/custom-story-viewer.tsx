@@ -254,9 +254,8 @@ export function CustomStoryViewer({ chatId, storySlug }: CustomStoryViewerProps)
 			<StoryMonitoringDialog
 				open={isAnalyticsOpen}
 				onOpenChange={setIsAnalyticsOpen}
-				chatId={chatId}
 				storyId={storyId ?? undefined}
-				storySlug={storySlug}
+				layout='dialog'
 			/>
 			<LiveStorySettingsDialog
 				open={isLiveSettingsOpen}

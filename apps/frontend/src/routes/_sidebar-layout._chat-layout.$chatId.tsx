@@ -31,7 +31,7 @@ import { SidePanelProvider } from '@/contexts/side-panel';
 import { EditableChatTitle } from '@/components/editable-chat-title';
 import { useChatQuery } from '@/queries/use-chat-query';
 import { useHeight } from '@/hooks/use-height';
-import { AssetAnalyticsDialog } from '@/components/asset-analytics-dialog';
+import { ChatMonitoringDialog } from '@/components/chat-monitoring-dialog';
 import { ShareDialog } from '@/components/share-dialog';
 import { usePermissions } from '@/hooks/use-permissions';
 import { trpc } from '@/main';
@@ -350,12 +350,7 @@ function ChatPage() {
 				onOpenChange={setIsShareDialogOpen}
 				target={{ kind: 'chat', chatId }}
 			/>
-			<AssetAnalyticsDialog
-				open={isAnalyticsOpen}
-				onOpenChange={setIsAnalyticsOpen}
-				assetType='chat'
-				chatId={chatId}
-			/>
+			<ChatMonitoringDialog open={isAnalyticsOpen} onOpenChange={setIsAnalyticsOpen} chatId={chatId} />
 		</SidePanelProvider>
 	);
 }
