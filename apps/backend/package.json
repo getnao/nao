@@ -19,7 +19,8 @@
 		"./schema": "./src/db/abstractSchema.ts",
 		"./license-types": "./src/types/license.ts",
 		"./monitoring": "./src/types/monitoring.ts",
-		"./story-monitoring": "./src/types/story-monitoring.ts"
+		"./story-monitoring": "./src/types/story-monitoring.ts",
+		"./asset-audience": "./src/types/asset-audience.ts"
 	},
 	"scripts": {
 		"dev": "PATH=\"$(cd ../../cli && pwd)/.venv/bin:$PATH\" bun --watch src/index.ts",

@@ -665,8 +665,7 @@ function ClassicStoryViewer({ chatId, storySlug, isReadonlyMode: readonlyProp, i
 				open={isAnalyticsOpen}
 				onOpenChange={setIsAnalyticsOpen}
 				storyId={storyId}
-				chatId={chatId}
-				storySlug={resolvedStorySlug}
+				layout='dialog'
 			/>
 
 			<LiveStorySettingsDialog

@@ -8,7 +8,7 @@ import type { UIMessage } from '@nao/backend/chat';
 
 import type { ReplayCrumb } from '@/components/settings/replay-breadcrumb';
 import type { ReplayHighlight } from '@/components/settings/usage-route-search';
-import { AssetAnalyticsDialog } from '@/components/asset-analytics-dialog';
+import { ChatMonitoringDialog } from '@/components/chat-monitoring-dialog';
 import { SidePanelProvider } from '@/contexts/side-panel';
 import { SidePanel } from '@/components/side-panel/side-panel';
 import { Avatar } from '@/components/ui/avatar';
@@ -234,10 +234,9 @@ export function ChatsReplayPanel({ chatId, origin, highlightOnLoad, targetId, st
 								)}
 							</div>
 
-							<AssetAnalyticsDialog
+							<ChatMonitoringDialog
 								open={isAnalyticsOpen}
 								onOpenChange={setIsAnalyticsOpen}
-								assetType='chat'
 								chatId={chatId}
 							/>
 						</div>

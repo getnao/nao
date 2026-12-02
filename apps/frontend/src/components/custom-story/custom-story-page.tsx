@@ -219,7 +219,6 @@ export function CustomStoryPreviewPage({ chatId, storySlug, authorName, isOwner 
 						open={isAnalyticsOpen}
 						onOpenChange={setIsAnalyticsOpen}
 						storyId={storyId ?? undefined}
-						chatId={chatId}
 					/>
 					<LiveStorySettingsDialog
 						open={isLiveSettingsOpen}
