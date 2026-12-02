@@ -1,16 +1,14 @@
 import { LOCAL_DATABASE_ID } from '@nao/shared/tools';
 import { describe, expect, it, vi } from 'vitest';
 
-vi.mock('../../src/services/dbt-charts.service', () => ({
-	canDrawBoards: (context: { agentSettings?: AgentSettings | null } | undefined) => {
-		return context?.agentSettings?.dbtChartsEnabled === true;
-	},
+vi.mock('../../src/services/dbt-charts.service', async (importOriginal) => ({
+	...(await importOriginal<typeof import('../../src/services/dbt-charts.service')>()),
 	readBoardGuide: async (page: string) => `The ${page} page of the dbt Charts guide.`,
 }));
 
 import { findInternalSkill, internalSkillNames, listInternalSkills } from '../../src/agents/skills';
 import loadSkillTool from '../../src/agents/tools/load-skill';
-import type { AgentSettings } from '../../src/types/agent-settings';
+import type { ToolContext } from '../../src/types/tools';
 import { createToolContext, executeTool } from '../helpers/tool-context';
 
 const bodyOf = (name: string, canRunSandbox: boolean): string => {
@@ -18,11 +16,8 @@ const bodyOf = (name: string, canRunSandbox: boolean): string => {
 };
 
 /** A run with no agent settings has no sandbox, which is what the tool has to assume here. */
-const runLoadSkill = async (
-	name: string,
-	agentSettings: AgentSettings | null = null,
-): Promise<{ name: string; body: string }> => {
-	const context = createToolContext({ agentSettings });
+const runLoadSkill = async (name: string, run: Partial<ToolContext> = {}): Promise<{ name: string; body: string }> => {
+	const context = createToolContext({ agentSettings: null, ...run });
 	return (await executeTool(loadSkillTool, { name }, context)) as { name: string; body: string };
 };
 
@@ -84,7 +79,14 @@ describe('load_skill tool', () => {
 });
 
 describe('the dbt Charts skill', () => {
-	const DBT_CHARTS_ON: AgentSettings = { dbtChartsEnabled: true };
+	const DBT_CHARTS_ON: Partial<ToolContext> = { agentSettings: { dbtChartsEnabled: true } };
+	const NO_BOARD_RUNS = [
+		{ where: 'dbt Charts is turned off', run: {} },
+		{
+			where: 'raw SQL may not reach the warehouse',
+			run: { ...DBT_CHARTS_ON, semanticLayerMode: 'exclusive' as const },
+		},
+	];
 
 	it('puts the nao rules in front of the guide dbt Charts ships', async () => {
 		const { body } = await runLoadSkill('dbt-charts', DBT_CHARTS_ON);
@@ -100,22 +102,23 @@ describe('the dbt Charts skill', () => {
 		expect(internalSkillNames()).not.toContain('dbt-charts-styling');
 	});
 
-	it.each([
-		{ agentSettings: DBT_CHARTS_ON, listed: true },
-		{ agentSettings: null, listed: false },
-	])('names dbt Charts among the skills to load only where a board renders ($listed)', async (row) => {
-		const error = await runLoadSkill('unknown', row.agentSettings).catch((caught: Error) => caught);
-
-		expect(String(error).includes('dbt-charts')).toBe(row.listed);
-		expect(String(error)).toContain('pdf-handling');
+	it('names dbt Charts among the skills to load where a board renders', async () => {
+		await expect(runLoadSkill('unknown', DBT_CHARTS_ON)).rejects.toThrow(/Available: .*dbt-charts/);
 	});
 
-	it.each(['dbt-charts', 'dbt-charts-styling'])(
-		'says dbt Charts is turned off instead of teaching %s where no board would render',
-		async (name) => {
-			const { body } = await runLoadSkill(name);
+	it.each(NO_BOARD_RUNS)('does not name dbt Charts among the skills to load where $where', async ({ run }) => {
+		const error = await runLoadSkill('unknown', run).catch((caught: Error) => caught);
 
-			expect(body).toContain('turned off');
+		expect(String(error)).toContain('pdf-handling');
+		expect(String(error)).not.toContain('dbt-charts');
+	});
+
+	it.each(NO_BOARD_RUNS.flatMap((row) => ['dbt-charts', 'dbt-charts-styling'].map((name) => ({ ...row, name }))))(
+		'says a board would not render instead of teaching $name where $where',
+		async ({ name, run }) => {
+			const { body } = await runLoadSkill(name, run);
+
+			expect(body).toContain('would not render');
 			expect(body).not.toContain('dbt Charts guide');
 		},
 	);
