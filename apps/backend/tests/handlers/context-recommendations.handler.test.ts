@@ -6,17 +6,20 @@ import {
 	contextRecommendationsJobUniqueKey,
 	ensureContextRecommendationsSchedule,
 	ensureContextRecommendationsSchedules,
+	resolveContextRecommendationsScope,
 } from '../../src/handlers/context-recommendations.handler';
 
 const mocks = vi.hoisted(() => ({
 	deleteJobByUniqueKey: vi.fn(),
 	ensureRecurring: vi.fn(),
+	getFirstProjectAdminUserId: vi.fn(),
 	getLatestRun: vi.fn(),
 	listProjectRecommendationScheduleConfigs: vi.fn(),
 	runContextRecommendations: vi.fn(),
 }));
 
 vi.mock('../../src/queries/context-recommendation.queries', () => ({
+	getFirstProjectAdminUserId: mocks.getFirstProjectAdminUserId,
 	getLatestRun: mocks.getLatestRun,
 	listProjectRecommendationScheduleConfigs: mocks.listProjectRecommendationScheduleConfigs,
 }));
@@ -97,6 +100,15 @@ describe('context recommendations scheduling', () => {
 
 		expect(mocks.runContextRecommendations).toHaveBeenCalledWith('project-1', {
 			billingAccessVerifiedProjectId: 'project-1',
+		});
+	});
+
+	it('scopes the scheduled run to the admin it runs as, so it pauses while they have no seat', async () => {
+		mocks.getFirstProjectAdminUserId.mockResolvedValue('admin-1');
+
+		await expect(resolveContextRecommendationsScope({ projectId: 'project-1' })).resolves.toEqual({
+			projectId: 'project-1',
+			ownerId: 'admin-1',
 		});
 	});
 

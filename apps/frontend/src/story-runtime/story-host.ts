@@ -8,12 +8,14 @@ import {
 } from '@nao/shared/story-app';
 import { STORY_THEME_STYLE_ID, storyThemeStyles } from '@nao/shared/story-document';
 import { hasStoryQueryInputs, storyQueryRequestKey, storySqlRequestKey } from '@nao/shared/story-query-inputs';
+import { randomUUID } from '@nao/shared/utils';
 import { Component, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 
 import { resolveBlockColors } from './story-colors';
 import { highlightStoryElement } from './story-highlight';
 import { configureStoryInspector } from './story-inspector';
+import { routeLinkClicks } from './story-links';
 import { initStoryState, readStoryState, writeStoryState } from './story-state';
 import type { StoryModel, StoryModelRequest, StoryModelResult } from '@nao/shared/story-models';
 import type { ErrorInfo, ReactNode } from 'react';
@@ -88,6 +90,9 @@ export async function bootStory({
 	exportData = embeddedData ?? null;
 	bootStoryState(state);
 	installGlobalErrorReporting();
+	if (!exportData) {
+		routeLinkClicks((url) => send({ type: 'nao-story:open-url', url }));
+	}
 
 	try {
 		if (kind === 'html') {
@@ -472,7 +477,7 @@ function awaitReply<T>(
 	pending: Map<string, PendingRequest<T>>,
 	buildMessage: (requestId: string) => StoryFrameMessage,
 ): Promise<T> {
-	const requestId = crypto.randomUUID();
+	const requestId = randomUUID();
 	return new Promise<T>((resolve, reject) => {
 		const timeout = window.setTimeout(() => {
 			pending.delete(requestId);

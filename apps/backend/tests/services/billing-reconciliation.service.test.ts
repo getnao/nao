@@ -4,11 +4,14 @@ const mocks = vi.hoisted(() => ({
 	attachCustomer: vi.fn(),
 	cancelPlaceholder: vi.fn(),
 	claimSync: vi.fn(),
+	clearChangeIntent: vi.fn(),
 	getBillingByCustomer: vi.fn(),
 	getOrganizationById: vi.fn(),
 	hasDefaultPaymentMethod: vi.fn(),
 	listSubscriptions: vi.fn(),
 	logError: vi.fn(),
+	putMemberWithSeat: vi.fn(),
+	restorePlaceholder: vi.fn(),
 	subscriptionProjection: vi.fn(),
 	updatePaymentMethod: vi.fn(),
 	updatePaidTrialEnd: vi.fn(),
@@ -41,14 +44,37 @@ vi.mock('../../src/services/stripe.service', () => ({
 			subscription,
 		}));
 	},
+	restoreInterruptedCloudTrialPlaceholder: mocks.restorePlaceholder,
 	updateCloudPaidSubscriptionTrialEnd: mocks.updatePaidTrialEnd,
 }));
 
 vi.mock('../../src/utils/logger', () => ({
 	logger: { error: mocks.logError },
+	serializeError: (error: unknown) => error,
+}));
+vi.mock('../../src/services/cloud-billing-access.service', () => ({
+	getOrganizationCloudEntitlement: vi.fn(async () => ({
+		tier: 'unlimited',
+		seatLimit: null,
+		paidAccessEndsAt: null,
+	})),
+}));
+vi.mock('../../src/services/membership.service', () => ({
+	putOrganizationMemberWithSeat: mocks.putMemberWithSeat,
+}));
+vi.mock('../../src/services/organization-seat.service', () => ({
+	applyPendingFreeSeatSelection: vi.fn(),
+	syncOrganizationSeats: vi.fn(),
+	withOrganizationSeatLock: (_organizationId: string, operation: () => unknown) => operation(),
+}));
+vi.mock('../../src/services/seat-notification.service', () => ({ notifyAdminsOfReadOnlyMembers: vi.fn() }));
+vi.mock('../../src/services/stripe-subscription-change.service', () => ({
+	clearCloudSubscriptionChangeIntent: mocks.clearChangeIntent,
+	releaseCloudSubscriptionSchedule: vi.fn(),
 }));
 
 import { reconcileCloudBillingCustomer } from '../../src/services/billing-reconciliation.service';
+import { HandlerError } from '../../src/utils/error';
 
 describe('cloud billing reconciliation', () => {
 	beforeEach(() => {
@@ -58,6 +84,7 @@ describe('cloud billing reconciliation', () => {
 		mocks.claimSync.mockResolvedValue({ billing, token: 'sync-token' });
 		mocks.hasDefaultPaymentMethod.mockResolvedValue(false);
 		mocks.cancelPlaceholder.mockResolvedValue(undefined);
+		mocks.restorePlaceholder.mockResolvedValue(null);
 		mocks.subscriptionProjection.mockResolvedValue({
 			billingStatus: 'active',
 			stripeCustomerId: 'cus_cloud',
@@ -166,6 +193,26 @@ describe('cloud billing reconciliation', () => {
 		expect(mocks.subscriptionProjection).toHaveBeenCalledWith(expect.objectContaining({ id: 'sub_newer' }));
 	});
 
+	it('restores a placeholder canceled by an interrupted currency switch instead of saving the canceled trial', async () => {
+		const placeholderMetadata = { nao_org_id: 'org-id', nao_subscription_kind: 'trial-placeholder' };
+		const canceled = buildSubscription({ id: 'sub_usd', metadata: placeholderMetadata, status: 'canceled' });
+		const restored = buildSubscription({
+			id: 'sub_eur',
+			metadata: placeholderMetadata,
+			status: 'trialing',
+			created: 2,
+		});
+		mocks.listSubscriptions.mockResolvedValueOnce([canceled]).mockResolvedValue([canceled, restored]);
+		mocks.restorePlaceholder.mockImplementation(async (subscription) =>
+			subscription.id === 'sub_usd' ? restored : null,
+		);
+
+		await reconcileCloudBillingCustomer({ stripeCustomerId: 'cus_cloud' });
+
+		expect(mocks.restorePlaceholder).toHaveBeenCalledWith(canceled, 'org-id');
+		expect(mocks.subscriptionProjection.mock.calls).toEqual([[restored]]);
+	});
+
 	it('prefers the persisted subscription and logs when Stripe has multiple current subscriptions', async () => {
 		const billing = buildBilling({ stripeSubscriptionId: 'sub_old' });
 		mocks.getBillingByCustomer.mockResolvedValue(billing);
@@ -247,6 +294,36 @@ describe('cloud billing reconciliation', () => {
 			ignored: true,
 		});
 		expect(mocks.claimSync).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		{
+			case: 'keeps the change and fails for a retry when the paid seat member could not be added',
+			error: new Error('db down'),
+			fails: true,
+			clearedChanges: 0,
+		},
+		{
+			case: 'drops the change when the paid seat member can no longer be added',
+			error: new HandlerError('NOT_FOUND', 'User not found'),
+			fails: false,
+			clearedChanges: 1,
+		},
+	])('$case', async ({ error, fails, clearedChanges }) => {
+		const intent = { target: 'team:4', member: { userId: 'user-2', role: 'user' } };
+		mocks.listSubscriptions.mockResolvedValue([
+			buildSubscription({ metadata: { nao_org_id: 'org-id', nao_change_intent: JSON.stringify(intent) } }),
+		]);
+		mocks.putMemberWithSeat.mockRejectedValue(error);
+
+		const failed = await reconcileCloudBillingCustomer({ stripeCustomerId: 'cus_cloud' }).then(
+			() => false,
+			() => true,
+		);
+
+		expect(failed).toBe(fails);
+		expect(mocks.putMemberWithSeat).toHaveBeenCalledWith('org-id', 'user-2', 'user');
+		expect(mocks.clearChangeIntent).toHaveBeenCalledTimes(clearedChanges);
 	});
 
 	it('yields to a concurrent reconciliation that superseded its sync token', async () => {

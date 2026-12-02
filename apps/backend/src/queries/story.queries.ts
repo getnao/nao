@@ -117,8 +117,8 @@ export async function getStoryProjectId(storyId: string): Promise<string | null>
 	return row.chatProjectId ?? row.storyProjectId ?? null;
 }
 
-export async function getStoryOwnerId(storyId: string): Promise<string | undefined> {
-	const [row] = await db
+export async function getStoryOwnerId(storyId: string, executor: DBExecutor = db): Promise<string | undefined> {
+	const [row] = await executor
 		.select({
 			storyUserId: s.story.userId,
 			chatUserId: s.chat.userId,
@@ -786,6 +786,19 @@ export type StoryVersionChangeRow = Pick<DBStoryVersion, 'version' | 'origin' | 
 		isQuickQuestion: boolean;
 	} | null;
 };
+
+export async function getFirstVersionProvenance(
+	storyId: string,
+): Promise<Pick<DBStoryVersion, 'origin' | 'sourceChatId'> | null> {
+	const [row] = await db
+		.select({ origin: s.storyVersion.origin, sourceChatId: s.storyVersion.sourceChatId })
+		.from(s.storyVersion)
+		.where(eq(s.storyVersion.storyId, storyId))
+		.orderBy(asc(s.storyVersion.version))
+		.limit(1)
+		.execute();
+	return row ?? null;
+}
 
 /** Each version with its author and the chat it was made from, oldest first. */
 export async function listStoryVersionChanges(storyId: string): Promise<StoryVersionChangeRow[]> {

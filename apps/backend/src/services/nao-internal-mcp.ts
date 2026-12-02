@@ -6,6 +6,7 @@ import type { list } from '@nao/shared/tools';
 import { minimatch } from 'minimatch';
 import path from 'path';
 
+import { pastChatMcpTools } from '../mcp/tools/past-chats';
 import { personalSkillMcpTools } from '../mcp/tools/personal-skills';
 import { registerInternalMcpTool, type RegisterMcpToolOptions } from '../mcp/tools/register-mcp-tool';
 import { setStoryLiveMcpTool } from '../mcp/tools/story-live-settings';
@@ -13,7 +14,8 @@ import type { ToolContext } from '../types/tools';
 import { buildMcpOpenApiDocument, type McpToolDefinition } from './mcp-openapi';
 
 /**
- * nao's own MCP server: tools acting on nao itself, such as the user's personal skills or their stories' live settings. The agent finds them like the
+ * nao's own MCP server: tools acting on nao itself, such as the user's personal skills, their stories' live settings or
+ * their past chats. The agent finds them like the
  * tools of the project's servers, as specs under `/agent/mcps/nao__internal/` called through `mcp_call`, so they cost
  * nothing until it needs one. The specs depend on who asks, so they are served from memory, never written to disk.
  */
@@ -21,12 +23,18 @@ import { buildMcpOpenApiDocument, type McpToolDefinition } from './mcp-openapi';
 /** What the system prompt says the server is for, next to its name. */
 export const NAO_INTERNAL_MCP_DESCRIPTION =
 	'nao itself: the user’s own personal skills, to list them or create one when the user asks to save how a request should be answered; ' +
-	'and the live settings of the user’s stories, to keep one up to date on a schedule.';
+	'the live settings of the user’s stories, to keep one up to date on a schedule; ' +
+	'and the chats the user can open (their own and the ones shared with them), to find and reuse an earlier analysis ' +
+	'when the question may already have been answered or the user refers to past work.';
 
 const MCPS_FOLDER = '/agent/mcps';
 const SPECS_FOLDER = `${MCPS_FOLDER}/${NAO_INTERNAL_MCP_SERVER}`;
 
-type InternalMcpContext = Pick<ToolContext, 'projectId' | 'userId' | 'canManagePersonalSkills' | 'userGroupFeatures'>;
+type InternalMcpContext = Pick<
+	ToolContext,
+	'projectId' | 'userId' | 'canManagePersonalSkills' | 'userGroupFeatures' | 'readsPastChats'
+> &
+	Partial<Pick<ToolContext, 'chatId'>>;
 
 export interface NaoInternalMcpSpecFile {
 	virtualPath: string;
@@ -153,11 +161,15 @@ function createNaoInternalMcpServer(context: InternalMcpContext): McpServer {
 	return server;
 }
 
-/** Each tool follows the app: personal skills for users who may write them, live settings for story creators. */
+/**
+ * Each tool follows the app: personal skills for users who may write them, live settings for story creators, past chats
+ * for runs that may depend on who runs them.
+ */
 function internalMcpTools(context: InternalMcpContext): RegisterMcpToolOptions[] {
 	return [
 		...(context.canManagePersonalSkills === true ? personalSkillMcpTools(context) : []),
 		...(context.userGroupFeatures.includes('storyCreation') ? [setStoryLiveMcpTool(context)] : []),
+		...(context.readsPastChats === true ? pastChatMcpTools(context) : []),
 	];
 }
 

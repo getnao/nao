@@ -6,6 +6,7 @@ const ORIGIN_LABELS = {
 	recommendations: 'Recommendations',
 	tests: 'File Explorer',
 	monitoring: 'Monitoring',
+	stories: 'Stories',
 } as const;
 
 /** The page a replay was opened from, so the breadcrumb can name it and lead back to it. */
@@ -31,6 +32,10 @@ export function useReplayOrigin(usageSearch: UsageRouteSearch) {
 				search: { range: usageSearch.monitoringRange },
 				replace: true,
 			});
+			return;
+		}
+		if (usageSearch.origin === 'stories') {
+			navigate({ to: '/settings/monitoring/stories', replace: true });
 			return;
 		}
 		navigate({

@@ -57,11 +57,15 @@ export const hasRepeatedToolErrors: StopCondition<AgentTools> = ({ steps }) => {
 	return maxOccurrences(toolNames) >= MAX_TOOL_ERRORS_PER_TURN;
 };
 
-/** Ends the turn when the model calls the same tool with the exact same input again and again. */
+/**
+ * Ends the turn when the model calls the same tool with the exact same input again and again.
+ * Calls the provider runs itself (OpenAI's `web_search`) are skipped: their input is always `{}`,
+ * so different searches would look identical.
+ */
 export const hasRepeatedIdenticalToolCalls: StopCondition<AgentTools> = ({ steps }) => {
 	const callKeys = steps.flatMap((step) =>
 		step.toolCalls.flatMap((toolCall) =>
-			toolCall && !REPEATABLE_TOOLS.has(toolCall.toolName)
+			toolCall && !toolCall.providerExecuted && !REPEATABLE_TOOLS.has(toolCall.toolName)
 				? [`${toolCall.toolName}:${JSON.stringify(toolCall.input)}`]
 				: [],
 		),
