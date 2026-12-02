@@ -64,6 +64,29 @@ describe('DbtChartsBoard', () => {
 		expect(container.querySelector('pre')).toBeNull();
 	});
 
+	it.each([
+		{ source: { path: 'a.yml' }, kind: 'a board file again, as its repository may have changed it', renders: 2 },
+		{ source: { board: BOARD }, kind: 'a written board from what it already rendered', renders: 1 },
+	])('reopens $kind', async ({ source, renders }) => {
+		const queryClient = createTestQueryClient();
+		queryClient.setDefaultOptions({ queries: { retry: false, staleTime: 60_000 } });
+		const open = () => {
+			return render(
+				<QueryClientProvider client={queryClient}>
+					<LiveBoard source={source} />
+				</QueryClientProvider>,
+			);
+		};
+		const first = open();
+		await screen.findByTitle('dbt Charts board');
+		first.unmount();
+
+		open();
+		await screen.findByTitle('dbt Charts board');
+
+		await waitFor(() => expect(mocks.render).toHaveBeenCalledTimes(renders));
+	});
+
 	it('waits for the end of a board that is still being written', () => {
 		renderBoard(true);
 

@@ -14,6 +14,7 @@ vi.mock('../../src/services/excluded-columns.service', () => ({
 }));
 
 import {
+	canDrawBoards,
 	listBoardFilesAsViewer,
 	readBoardGuide,
 	renderBoardAsViewer,
@@ -184,13 +185,21 @@ describe('board files', () => {
 
 	it.each([
 		{ project: 'whose admin has not turned dbt Charts on', context: { agentSettings: null } },
-		{ project: 'whose server has no dbt Charts installed', context: {} },
-	])('lists no board in a project $project', async ({ context }) => {
+		{ project: 'where raw SQL on the warehouse is disabled', context: { semanticLayerMode: 'exclusive' as const } },
+	])('does not look for boards in a project $project', async ({ context }) => {
 		mocks.buildChatlessToolContext.mockResolvedValue({ ...VIEWER_CONTEXT, ...context });
-		fetchMock.mockResolvedValue(Response.json({ detail: 'dbt Charts is not installed' }, { status: 501 }));
-		vi.spyOn(console, 'error').mockImplementation(() => {});
 
 		await expect(listBoardFilesAsViewer(VIEWER)).resolves.toEqual([]);
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
+	it('lists no board when the server has no dbt Charts installed', async () => {
+		fetchMock.mockResolvedValue(Response.json({ detail: 'dbt Charts is not installed' }, { status: 501 }));
+		const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+		await expect(listBoardFilesAsViewer(VIEWER)).resolves.toEqual([]);
+		expect(logged).toHaveBeenCalledOnce();
+		logged.mockRestore();
 	});
 
 	it.each([
@@ -206,6 +215,21 @@ describe('board files', () => {
 		expect(fetchMock.mock.calls.map(([, init]) => JSON.parse(String(init.body)).path)).toEqual(
 			row.requests ? [row.board] : [],
 		);
+	});
+});
+
+describe('canDrawBoards', () => {
+	it.each([
+		{ run: 'with dbt Charts on', context: { agentSettings: { dbtChartsEnabled: true } }, expected: true },
+		{ run: 'with dbt Charts off', context: { agentSettings: { dbtChartsEnabled: false } }, expected: false },
+		{ run: 'with no agent settings', context: { agentSettings: null }, expected: false },
+		{
+			run: 'where raw SQL may not reach the warehouse',
+			context: { agentSettings: { dbtChartsEnabled: true }, semanticLayerMode: 'exclusive' as const },
+			expected: false,
+		},
+	])('is $expected $run', ({ context, expected }) => {
+		expect(canDrawBoards(createToolContext(context))).toBe(expected);
 	});
 });
 

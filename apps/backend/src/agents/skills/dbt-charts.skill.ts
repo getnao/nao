@@ -30,7 +30,7 @@ The guide below is written by dbt Labs for their own tools. In nao:
 `;
 
 const TURNED_OFF =
-	'dbt Charts is turned off in this project, so a board would not render. Use nao charts instead, and tell the user an admin can turn dbt Charts on in the agent settings.';
+	'A dbt Charts board would not render here: dbt Charts is turned off in this project, or raw SQL on the warehouse is disabled. Use nao charts instead, and tell the user an admin can turn dbt Charts on in the agent settings.';
 
 export const dbtChartsSkill: InternalSkill = {
 	name: 'dbt-charts',

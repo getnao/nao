@@ -566,6 +566,9 @@ function matchesOwnerFilter(item: StoryItem, owner: StoriesOwnerFilter): boolean
 	if (owner === 'anyone') {
 		return true;
 	}
+	if (item.kind === 'board-file') {
+		return false;
+	}
 	const isOwnedByMe = item.kind === 'own' || item.kind === 'own-standalone';
 	return owner === 'me' ? isOwnedByMe : !isOwnedByMe;
 }

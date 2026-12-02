@@ -39,6 +39,7 @@ describe('stories library filters', () => {
 		[{ format: 'classic' }, ['favorite', 'shared-by-me', 'shared-with-me']],
 		[{ format: 'dbt-charts' }, ['board-file:repos/shop/charts/revenue.yml']],
 		[{ owner: 'me' }, ['live-custom', 'favorite', 'shared-by-me']],
+		[{ owner: 'others' }, ['shared-with-me']],
 		[{ sharedOnly: true, owner: 'me' }, ['shared-by-me']],
 	])('keeps only stories matching %o', (filters, expectedIds) => {
 		const result = filterStories(items, '', { ...DEFAULT_FILTERS, ...filters });

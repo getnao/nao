@@ -45,9 +45,12 @@ const BOARD_FENCE = new RegExp(
 	'gm',
 );
 
-/** dbt Charts is off until a project admin turns it on. */
-export function isDbtChartsEnabled(agentSettings: AgentSettings | null | undefined): boolean {
-	return agentSettings?.dbtChartsEnabled === true;
+/**
+ * Whether a board can render in this run: a project admin turned dbt Charts on, and its queries, which are
+ * raw SQL, may reach the warehouse.
+ */
+export function canDrawBoards(toolContext: BoardGate | undefined): boolean {
+	return isDbtChartsEnabled(toolContext?.agentSettings) && isWarehouseSqlEnabled(toolContext?.semanticLayerMode);
 }
 
 /**
@@ -61,7 +64,7 @@ export async function renderBoardAsViewer(viewer: Viewer, request: BoardRequest)
 /** The board files of the project the person may read: none while dbt Charts is off or not installed. */
 export async function listBoardFilesAsViewer(viewer: Viewer): Promise<BoardFile[]> {
 	const toolContext = await buildChatlessToolContext({ ...viewer, querySource: 'story' });
-	if (!isDbtChartsEnabled(toolContext.agentSettings)) {
+	if (!canDrawBoards(toolContext)) {
 		return [];
 	}
 	const { boards } = await requestDbtCharts<{ boards: ListedBoardFile[] }>('/dbt_charts/boards', {
@@ -114,6 +117,13 @@ export async function reportStoryBoards(toolContext: ToolContext, code: string):
 export async function readBoardGuide(page: string): Promise<string> {
 	const guide = await requestDbtCharts<{ body: string }>(`/dbt_charts/skills/${encodeURIComponent(page)}`);
 	return guide.body;
+}
+
+type BoardGate = Pick<AnyToolContext, 'agentSettings' | 'semanticLayerMode'>;
+
+/** dbt Charts is off until a project admin turns it on. */
+function isDbtChartsEnabled(agentSettings: AgentSettings | null | undefined): boolean {
+	return agentSettings?.dbtChartsEnabled === true;
 }
 
 type ListedBoardFile = Omit<BoardFile, 'chartTypes' | 'updatedAt'> & { chart_types: string[]; updated_at: string };

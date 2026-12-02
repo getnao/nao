@@ -13,6 +13,8 @@ type BoardVariables = Record<string, unknown>;
 /** A board is either its YAML or the path, in the project, of the file that holds it. */
 type BoardSource = { board: string } | { path: string };
 
+export const BOARD_QUERY_KEY = 'dbt-charts-board';
+
 const EDIT_SETTLE_DELAY_MS = 400;
 const INITIAL_HEIGHT = 480;
 const HEIGHT_MESSAGE = 'nao-board-height';
@@ -33,7 +35,8 @@ export default function DbtChartsBoard({ code, isIncomplete }: CustomRendererPro
 
 /**
  * The backend renders the page of the board with the data access of the person reading it, and renders it
- * again when they change one of its controls.
+ * again when they change one of its controls. A board file is read again each time it is opened, as its
+ * repository may have changed it.
  */
 export function LiveBoard({
 	source,
@@ -50,9 +53,10 @@ export function LiveBoard({
 
 	const projectId = useActiveProjectId();
 	const rendered = useQuery({
-		queryKey: ['dbt-charts-board', projectId, source, variables],
+		queryKey: [BOARD_QUERY_KEY, projectId, source, variables],
 		queryFn: () => trpcClient.dbtCharts.render.mutate({ ...source, variables }),
 		enabled: isSettled,
+		refetchOnMount: 'path' in source ? 'always' : true,
 		placeholderData: (previous, previousQuery) => {
 			return previousQuery?.queryKey[1] === projectId ? previous : undefined;
 		},

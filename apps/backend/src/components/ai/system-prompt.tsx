@@ -80,7 +80,7 @@ type SystemPromptOptions = {
 	canGrepSavedFiles?: boolean;
 	/** True when the instance exposes source-based custom stories under `/stories`. */
 	customStoriesEnabled?: boolean;
-	/** True when the project admin turned dbt Charts on, so the agent may write boards. */
+	/** True when a board can render in this run, so the agent may write boards. */
 	dbtChartsEnabled?: boolean;
 };
 

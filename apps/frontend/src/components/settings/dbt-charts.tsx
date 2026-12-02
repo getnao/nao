@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
+import { BOARD_QUERY_KEY } from '@/components/dbt-charts-board';
 import { SettingsCard } from '@/components/ui/settings-card';
 import { SettingsControlRow } from '@/components/ui/settings-toggle-row';
 import { Switch } from '@/components/ui/switch';
@@ -14,6 +15,7 @@ export function SettingsDbtCharts({ isAdmin }: { isAdmin: boolean }) {
 			onSuccess: () => {
 				queryClient.invalidateQueries({ queryKey: trpc.project.getAgentSettings.queryOptions().queryKey });
 				queryClient.invalidateQueries({ queryKey: trpc.dbtCharts.listBoardFiles.queryKey() });
+				queryClient.invalidateQueries({ queryKey: [BOARD_QUERY_KEY] });
 			},
 		}),
 	);

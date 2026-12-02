@@ -2,7 +2,9 @@ import { LOCAL_DATABASE_ID } from '@nao/shared/tools';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../src/services/dbt-charts.service', () => ({
-	isDbtChartsEnabled: (agentSettings: AgentSettings | null | undefined) => agentSettings?.dbtChartsEnabled === true,
+	canDrawBoards: (context: { agentSettings?: AgentSettings | null } | undefined) => {
+		return context?.agentSettings?.dbtChartsEnabled === true;
+	},
 	readBoardGuide: async (page: string) => `The ${page} page of the dbt Charts guide.`,
 }));
 
@@ -96,6 +98,16 @@ describe('the dbt Charts skill', () => {
 			body: 'The styling page of the dbt Charts guide.',
 		});
 		expect(internalSkillNames()).not.toContain('dbt-charts-styling');
+	});
+
+	it.each([
+		{ agentSettings: DBT_CHARTS_ON, listed: true },
+		{ agentSettings: null, listed: false },
+	])('names dbt Charts among the skills to load only where a board renders ($listed)', async (row) => {
+		const error = await runLoadSkill('unknown', row.agentSettings).catch((caught: Error) => caught);
+
+		expect(String(error).includes('dbt-charts')).toBe(row.listed);
+		expect(String(error)).toContain('pdf-handling');
 	});
 
 	it.each(['dbt-charts', 'dbt-charts-styling'])(
