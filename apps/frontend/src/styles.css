@@ -500,6 +500,16 @@ code.dollar:before {
 	}
 }
 
+/* Keeps a story's filters in reach while it scrolls; the top padding masks content sliding under the bar. */
+.story-filter-bar-sticky {
+	position: sticky;
+	top: 0;
+	z-index: 20;
+	margin-top: -1rem;
+	padding-top: 1rem;
+	background: var(--background);
+}
+
 .story-filter-bar-reveal {
 	display: grid;
 	animation: story-filter-bar-reveal 300ms ease-out;
