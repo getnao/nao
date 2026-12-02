@@ -1,4 +1,4 @@
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { McpServer } from '@modelcontextprotocol/server';
 
 import { getCustomBoundaries, getProjectById } from '../queries/project.queries';
 import { resolveSemanticLayerMode } from '../services/semantic-layer.service';
@@ -25,7 +25,7 @@ export async function createMcpServer(
 	const server = new McpServer(
 		{ name: 'nao', version: '0.1.0' },
 		{
-			capabilities: { tools: {}, resources: {} },
+			capabilities: { tools: { listChanged: false }, resources: { listChanged: false } },
 			instructions: chartDataMode ? DATA_MODE_SERVER_INSTRUCTIONS : BASE_SERVER_INSTRUCTIONS,
 		},
 	);
