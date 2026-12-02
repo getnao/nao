@@ -17,6 +17,7 @@ import { resolveDefaultModelSelection } from '../utils/llm';
 import { logger } from '../utils/logger';
 import { readProjectContext } from '../utils/nao-config';
 import { agentService } from './agent';
+import { triggerRecommendationRunAutomations } from './automation-event-triggers.service';
 import { autoCreateRecommendationPullRequests, resolveRecommendationRepo } from './context-pr.service';
 import { ensureFeedbackCoverage, normalizeFeedbackLinks } from './context-recommendations.feedback-coverage';
 import { flagExpensiveContextFiles } from './context-recommendations.file-costs';
@@ -177,11 +178,13 @@ export async function runContextRecommendations(
 			llmModelId: model.modelId,
 			llmConfigId: model.llmConfigId,
 		});
+		await triggerRecommendationRunAutomations({ projectId, outcome: 'succeeded', ...summarizeActions(actions) });
 		return { runId: run.id };
 	} catch (err) {
 		const message = err instanceof Error ? err.message : String(err);
 		logger.error(`Context recommendations run failed: ${message}`, { source: 'agent' });
 		await crQueries.failRun(run.id, message);
+		await triggerFailedRunAutomations(projectId, run.id, message);
 		throw err;
 	}
 }
@@ -260,6 +263,27 @@ function toExistingRec(r: DBContextRecommendation): ExistingRecommendation {
 		status: r.status,
 		occurrenceCount: r.occurrenceCount,
 	};
+}
+
+function summarizeActions(actions: ReconcileAction[]) {
+	const inserted = actions.filter((action) => action.kind === 'insert');
+	return {
+		newRecommendations: inserted.map((action) => ({
+			title: action.finding.title,
+			summary: action.finding.summary,
+			impactScore: action.impactScore,
+		})),
+		updatedCount: actions.filter((action) => action.kind === 'update').length,
+		resolvedCount: actions.filter((action) => action.kind === 'resolve').length,
+	};
+}
+
+/** A run cancelled by a user also ends in an error, but it is no failure to report. */
+async function triggerFailedRunAutomations(projectId: string, runId: string, errorMessage: string): Promise<void> {
+	const endedRun = await crQueries.getRunById(projectId, runId);
+	if (endedRun?.status === 'failed') {
+		await triggerRecommendationRunAutomations({ projectId, outcome: 'failed', errorMessage });
+	}
 }
 
 async function applyActions(

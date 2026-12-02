@@ -3,6 +3,7 @@ import {
 	type AutomationEventTriggers,
 	FEEDBACK_SOURCES,
 	FEEDBACK_VOTES,
+	RUN_OUTCOMES,
 	SHARE_ROLES,
 	SHARE_VISIBILITY,
 	type UserRole,
@@ -24,6 +25,7 @@ import * as projectQueries from '../queries/project.queries';
 import * as scheduledJobQueries from '../queries/scheduled-job.queries';
 import { agentService } from '../services/agent';
 import { startAutomationEditChat } from '../services/automation-editor.service';
+import { canRoleReceiveContextEvents } from '../services/automation-event-triggers.service';
 import { canRoleReceiveChatFeedback } from '../services/automation-feedback-trigger.service';
 import { getAutomationShareSettings, saveAutomationShareSettings } from '../services/automation-share.service';
 import { inferAutomationTitle } from '../services/automation-title';
@@ -122,6 +124,11 @@ const integrationSchema = z
 	})
 	.default({});
 
+const runOutcomeTriggerSchema = z.object({
+	enabled: z.boolean().default(true),
+	outcomes: z.array(z.enum(RUN_OUTCOMES)).min(1, 'Pick at least one outcome.'),
+});
+
 const eventTriggersSchema = z
 	.object({
 		feedback: z
@@ -131,6 +138,8 @@ const eventTriggersSchema = z
 				sources: z.array(z.enum(FEEDBACK_SOURCES)).min(1, 'Pick at least one source.'),
 			})
 			.optional(),
+		test_run: runOutcomeTriggerSchema.optional(),
+		recommendation_run: runOutcomeTriggerSchema.optional(),
 	})
 	.default({});
 
@@ -583,6 +592,12 @@ function assertTriggers(
 		throw new TRPCError({
 			code: 'FORBIDDEN',
 			message: 'Only admins and context admins can trigger automations on chat feedback.',
+		});
+	}
+	if ((eventTriggers.test_run || eventTriggers.recommendation_run) && !canRoleReceiveContextEvents(userRole)) {
+		throw new TRPCError({
+			code: 'FORBIDDEN',
+			message: 'Only admins and context admins can trigger automations on test and recommendation runs.',
 		});
 	}
 }

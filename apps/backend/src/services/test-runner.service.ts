@@ -32,6 +32,7 @@ import { extractConfiguredTestSettings } from '../utils/nao-config';
 import { listOneSidedTests, type OneSidedTests } from '../utils/test-comparison';
 import { comparedColumns, orderRecordsForComparison } from '../utils/test-data-comparison';
 import type { AgentRunResult } from './agent';
+import { triggerTestRunAutomations } from './automation-event-triggers.service';
 import {
 	createDraftContextSnapshot,
 	type DraftSource,
@@ -467,7 +468,9 @@ async function notifyScheduledRunOutcome(run: DBTestRun): Promise<void> {
 	try {
 		const endedRun = await testRunQueries.getRun(run.projectId, run.id);
 		if (endedRun) {
-			await notifyScheduledTestsFailed(endedRun, await testRunQueries.listResultOutcomes(run.id));
+			const results = await testRunQueries.listResultOutcomes(run.id);
+			await notifyScheduledTestsFailed(endedRun, results);
+			await triggerTestRunAutomations(endedRun, results);
 		}
 	} catch (error) {
 		logger.error(`Could not notify the outcome of scheduled test run ${run.id}: ${String(error)}`, {

@@ -83,12 +83,26 @@ export type AutomationFeedbackTrigger = {
 	sources: FeedbackSource[];
 };
 
-export const NAO_EVENT_TYPES = ['feedback'] as const;
+export const RUN_OUTCOMES = ['succeeded', 'failed'] as const;
+export type RunOutcome = (typeof RUN_OUTCOMES)[number];
+
+/** Runs an automation whenever a background run of nao ends with one of these outcomes. */
+export type AutomationRunOutcomeTrigger = {
+	enabled: boolean;
+	outcomes: RunOutcome[];
+};
+
+export const NAO_EVENT_TYPES = ['feedback', 'test_run', 'recommendation_run'] as const;
 export type NaoEventType = (typeof NAO_EVENT_TYPES)[number];
+export type NaoRunEventType = Exclude<NaoEventType, 'feedback'>;
 
 /** nao events an automation listens to, keyed by event type. */
 export type AutomationEventTriggers = {
 	feedback?: AutomationFeedbackTrigger;
+	/** A scheduled test run ended. */
+	test_run?: AutomationRunOutcomeTrigger;
+	/** A context recommendations run ended. */
+	recommendation_run?: AutomationRunOutcomeTrigger;
 };
 
 export type SharedItemLabel = 'story' | 'chat';

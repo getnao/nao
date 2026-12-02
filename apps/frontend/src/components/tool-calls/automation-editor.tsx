@@ -3,14 +3,14 @@ import { ToolCallWrapper } from './tool-call-wrapper';
 import type { AutomationDraftField, AutomationDraftUpdateResult } from '@nao/shared/automation-draft';
 import type { ToolCallComponentProps } from '.';
 import { useToolCallContext } from '@/contexts/tool-call';
-import { describeNaoEventTrigger } from '@/lib/automation-triggers';
+import { describeNaoEventTriggers } from '@/lib/automation-triggers';
 
 const FIELD_LABELS: Record<AutomationDraftField, string> = {
 	title: 'title',
 	prompt: 'instructions',
 	schedule: 'schedule',
 	webhook: 'webhook',
-	feedback: 'feedback trigger',
+	events: 'nao event triggers',
 	email: 'email delivery',
 	slack: 'Slack delivery',
 };
@@ -75,8 +75,8 @@ function describeUpdatedField(field: AutomationDraftField, { update }: Automatio
 			return update.cron ? `${update.scheduleDescription} (${update.cron})` : 'Removed';
 		case 'webhook':
 			return update.webhookEnabled ? 'On' : 'Off';
-		case 'feedback':
-			return describeNaoEventTrigger('feedback', update.eventTriggers ?? {});
+		case 'events':
+			return describeNaoEventTriggers(update.eventTriggers ?? {});
 		case 'email': {
 			const email = update.integrations?.email;
 			return email?.enabled ? email.recipients.join(', ') : 'Off';
