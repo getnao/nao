@@ -90,6 +90,7 @@ function settingsSections(
 			},
 			show_all_settings: group.showAllSettings,
 			advanced_context_explorer: group.advancedContextExplorer,
+			...(group.semanticLayerMode ? { semantic_layer_mode: group.semanticLayerMode } : {}),
 			project_sharing: group.projectSharing,
 			share_targets: {
 				include_own_group: group.shareTargets.includeOwnGroup,

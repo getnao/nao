@@ -130,6 +130,8 @@ export type UserGroupEditorTab =
 	| 'advanced'
 	| 'sso';
 
+const LOCAL_SETTINGS_TABS: UserGroupEditorTab[] = ['llm-access', 'folders', 'budget'];
+
 export function resolveUserGroupEditorTab(value: unknown): UserGroupEditorTab {
 	if (value === 'security') {
 		return 'context';
@@ -269,7 +271,7 @@ export function UserGroupEditor({
 	const previousGroupRef = useRef(editorGroup);
 	const createGroup = useMutation(trpc.userGroup.create.mutationOptions());
 	const updateGroup = useMutation(trpc.userGroup.update.mutationOptions());
-	const updateBudget = useMutation(trpc.userGroup.updateBudget.mutationOptions());
+	const updateLocalSettings = useMutation(trpc.userGroup.updateLocalSettings.mutationOptions());
 	const { mutateAsync: updateLlmAccess } = useMutation(trpc.userGroup.updateLlmAccess.mutationOptions());
 	const deleteGroup = useMutation(trpc.userGroup.delete.mutationOptions());
 	const licenseFeatures = useLicenseFeatures();
@@ -662,7 +664,11 @@ export function UserGroupEditor({
 		const storyFolderInput = hasStoryFolderChanges ? { storyFolderIds } : {};
 		try {
 			if (readOnly && existingGroup) {
-				await updateBudget.mutateAsync({ groupId: existingGroup.id, ...budgetInput });
+				await updateLocalSettings.mutateAsync({
+					groupId: existingGroup.id,
+					...budgetInput,
+					...storyFolderInput,
+				});
 				await invalidateUserGroupQueries(queryClient);
 			} else if (existingGroup) {
 				await updateGroup.mutateAsync({
@@ -790,10 +796,7 @@ export function UserGroupEditor({
 						idBase='user-group-editor'
 						className='overflow-x-auto overflow-y-hidden border-b'
 					/>
-					<fieldset
-						disabled={readOnly && activeTab !== 'llm-access' && activeTab !== 'budget'}
-						className='contents'
-					>
+					<fieldset disabled={readOnly && !LOCAL_SETTINGS_TABS.includes(activeTab)} className='contents'>
 						<TabPanel idBase='user-group-editor' tabId={activeTab} className='pt-5'>
 							{activeTab === 'features' && (
 								<UserGroupFeatures
@@ -1066,7 +1069,9 @@ export function UserGroupEditor({
 					) : (
 						<span />
 					)}
-					{(readOnly ? hasGroupBudgetChanges || hasGroupSharedBudgetChanges : hasUnsavedChanges) && (
+					{(readOnly
+						? hasGroupBudgetChanges || hasGroupSharedBudgetChanges || hasStoryFolderChanges
+						: hasUnsavedChanges) && (
 						<div className='ml-auto flex gap-2'>
 							<Button variant='ghost' className='rounded-full border' onClick={handleCancel}>
 								Cancel
@@ -1076,7 +1081,9 @@ export function UserGroupEditor({
 								className='rounded-full'
 								onClick={handleSave}
 								disabled={!existingGroup?.isDefault && name.trim().length === 0}
-								isLoading={createGroup.isPending || updateGroup.isPending || updateBudget.isPending}
+								isLoading={
+									createGroup.isPending || updateGroup.isPending || updateLocalSettings.isPending
+								}
 							>
 								Save
 							</Button>

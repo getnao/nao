@@ -1698,14 +1698,16 @@ describe('user group budget', () => {
 		expect(mocks.setGroupSharedBudget).toHaveBeenCalledWith('project-id', 'group-id', 2000);
 	});
 
-	it('keeps budgets and LLM access editable when groups.yaml manages the project', async () => {
+	it('keeps budgets, team folders and LLM access editable when groups.yaml manages the project', async () => {
 		mocks.isGroupsConfigManaged.mockResolvedValue(true);
 		mocks.getProjectLlmConfigs.mockResolvedValue([{ id: 'credential-a' }]);
+		mocks.listGroupFolderIds.mockResolvedValue(['board', 'finance']);
 
-		await caller.updateBudget({ groupId: 'group-id', budgetLimitUsd: 300 });
+		await caller.updateLocalSettings({ groupId: 'group-id', budgetLimitUsd: 300, storyFolderIds: ['board'] });
 		await caller.updateLlmAccess({ groupId: 'group-id', llmConfigIds: ['credential-a'] });
 
 		expect(mocks.setGroupBudget).toHaveBeenCalledWith('project-id', 'group-id', 300);
+		expect(mocks.setGroupTeamFolders).toHaveBeenCalledWith('project-id', 'group-id', ['board'], 'user-id');
 		expect(mocks.updateUserGroupLlmAccess).toHaveBeenCalledWith('project-id', 'group-id', ['credential-a'], {});
 	});
 

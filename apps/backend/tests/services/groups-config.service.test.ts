@@ -80,6 +80,19 @@ groups:
 		expect(config.groups[0].databaseAccess).toMatchObject({ mode: 'restricted', strict: true });
 	});
 
+	it('reads the semantic layer mode and inherits the project mode when it is omitted', () => {
+		const config = parseGroupsConfig(`
+groups:
+    - id: all_users
+    - id: finance
+      capabilities:
+          semantic_layer_mode: exclusive
+`);
+
+		expect(config.allUsers.semanticLayerMode).toBeNull();
+		expect(config.groups[0].semanticLayerMode).toBe('exclusive');
+	});
+
 	it('replaces inherited leaves instead of merging their lists', () => {
 		const config = parseGroupsConfig(`
 groups:

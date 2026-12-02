@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { serializeUserGroupConfig } from '@nao/shared';
 import { count, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -240,6 +241,31 @@ groups:
 		await expect(validateNewProjectGroupsFile('groups-config-org', projectPath)).rejects.toThrow(
 			'Remove OIDC_GROUP_NAO_GROUP_MAPPING',
 		);
+	});
+
+	it('keeps a UI group semantic layer mode through export and apply', async () => {
+		await db.insert(userGroup).values({
+			id: 'existing-finance',
+			projectId: PROJECT_ID,
+			name: 'Finance',
+			isDefault: false,
+			featureGrants: serializeUserGroupConfig(
+				[],
+				{ defaultDensity: 'detailed', canChange: true },
+				'inherit',
+				false,
+				[],
+				undefined,
+				false,
+				'prioritized',
+			),
+		});
+		writeGroups(await exportGroupsConfig(PROJECT_ID));
+
+		await applyProjectGroupsFile(PROJECT_ID, projectPath, USER_ID);
+
+		const finance = (await listUserGroups(PROJECT_ID)).find((group) => group.id === 'existing-finance');
+		expect(finance?.semanticLayerMode).toBe('prioritized');
 	});
 
 	it('archives unlisted groups and reactivates the same row when its id returns', async () => {

@@ -177,7 +177,7 @@ vi.mock('@/main', () => ({
 			create: { mutationOptions: vi.fn() },
 			update: { mutationOptions: vi.fn() },
 			updateLlmAccess: { mutationOptions: vi.fn() },
-			updateBudget: { mutationOptions: vi.fn() },
+			updateLocalSettings: { mutationOptions: vi.fn() },
 			delete: { mutationOptions: vi.fn() },
 		},
 	},

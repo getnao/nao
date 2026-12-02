@@ -20,6 +20,7 @@ const KEY_ORDER = [
 	'can_change',
 	'show_all_settings',
 	'advanced_context_explorer',
+	'semantic_layer_mode',
 	'project_sharing',
 	'share_targets',
 	'include_own_group',

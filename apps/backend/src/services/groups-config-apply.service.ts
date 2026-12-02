@@ -366,6 +366,7 @@ function storedSettings(
 				groupIds: settings.shareTargets.configIds.map((configId) => idsByConfigId.get(configId)!),
 			},
 			settings.advancedContextExplorer,
+			settings.semanticLayerMode,
 		),
 		contextGrants: serializeUserGroupContextAccess({
 			databaseAccess: settings.databaseAccess,

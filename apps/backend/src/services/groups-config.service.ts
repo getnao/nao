@@ -26,6 +26,8 @@ import {
 	ROW_SECURITY_MAX_VALUE_LENGTH,
 	ROW_SECURITY_OPERATORS,
 	type RowSecurityOperator,
+	SEMANTIC_LAYER_MODES,
+	type SemanticLayerMode,
 	type SkillsAccess,
 	TOOL_CALL_DENSITIES,
 	type ToolCallDensityPolicy,
@@ -97,6 +99,7 @@ const capabilitiesSchema = z
 			.strict(),
 		show_all_settings: z.boolean(),
 		advanced_context_explorer: z.boolean(),
+		semantic_layer_mode: z.enum(SEMANTIC_LAYER_MODES).nullable(),
 		project_sharing: z.enum(PROJECT_SHARING_PERMISSIONS),
 		share_targets: z
 			.object({
@@ -320,6 +323,7 @@ export const HIDDEN_DEFAULTS: ResolvedSettings = {
 		tool_call_density: { default_density: 'detailed', can_change: true },
 		show_all_settings: false,
 		advanced_context_explorer: false,
+		semantic_layer_mode: null,
 		project_sharing: 'inherit',
 		share_targets: { include_own_group: true, group_ids: [] },
 		mcp: { mode: 'restricted', grants: [] },
@@ -337,6 +341,7 @@ export interface NormalizedUserGroupSettings {
 	toolCallDensityPolicy: ToolCallDensityPolicy;
 	showAllSettings: boolean;
 	advancedContextExplorer: boolean;
+	semanticLayerMode: SemanticLayerMode | null;
 	projectSharing: ProjectSharingPermission;
 	shareTargets: { includeOwnGroup: boolean; configIds: string[] };
 	preloadedSkills: string[];
@@ -591,6 +596,7 @@ function toNormalizedSettings({ capabilities, access, policies }: ResolvedSettin
 		},
 		showAllSettings: capabilities.show_all_settings,
 		advancedContextExplorer: capabilities.advanced_context_explorer,
+		semanticLayerMode: capabilities.semantic_layer_mode,
 		projectSharing: capabilities.project_sharing,
 		shareTargets: {
 			includeOwnGroup: capabilities.share_targets.include_own_group,

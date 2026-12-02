@@ -536,18 +536,22 @@ export const userGroupRoutes = {
 			return group;
 		}),
 
-	updateBudget: groupsLockedAdminProcedure
+	/** Budgets and team folders are not in groups.yaml, so they stay editable once groups are code-managed. */
+	updateLocalSettings: groupsLockedAdminProcedure
 		.input(
 			z.object({
 				groupId: z.string().min(1),
 				budgetLimitUsd: budgetLimitUsdSchema.optional(),
 				sharedBudgetLimitUsd: budgetLimitUsdSchema.optional(),
+				storyFolderIds: storyFolderIdsSchema.optional(),
 			}),
 		)
 		.mutation(async ({ ctx, input }) => {
 			await handleQuery(() => assertUserGroupManageable(ctx.project.id, input.groupId));
 			await assertGroupBudgetEditable(ctx.project.id, input);
+			await assertTeamFoldersChangeAllowed(ctx.project.id, input.groupId, input.storyFolderIds);
 			await saveGroupBudget(ctx.project.id, input.groupId, input);
+			await saveGroupTeamFolders(ctx, input.groupId, input.storyFolderIds);
 		}),
 
 	updateLlmAccess: groupsLockedAdminProcedure
