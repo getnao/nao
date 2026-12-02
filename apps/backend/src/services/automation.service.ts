@@ -136,7 +136,7 @@ export async function setAutomationEnabled(
 	if (!automation) {
 		return null;
 	}
-	return setAutomationActive(automation, enabled);
+	return setAutomationActive(automation, enabled, actor.role);
 }
 
 /** Only the owner deletes an automation. */
@@ -175,13 +175,16 @@ export function toAutomationSettings(automation: AutomationWithSchedule): Automa
 export async function setAutomationActive(
 	automation: AutomationWithSchedule,
 	active: boolean,
+	actorRole: UserRole | null,
 ): Promise<AutomationWithSchedule> {
+	const restoresTurnedOffTriggers =
+		active && !automation.cron && !automation.webhookEnabled && !hasEnabledEventTrigger(automation.eventTriggers);
+	if (restoresTurnedOffTriggers) {
+		return restoreTurnedOffTriggers(automation, actorRole);
+	}
 	await automationQueries.setAutomationPaused(automation.id, !active);
 	if (automation.cron) {
 		return syncAutomationJob(automation, automation.cron, active);
-	}
-	if (active && !automation.webhookEnabled && !hasEnabledEventTrigger(automation.eventTriggers)) {
-		return restoreTurnedOffTriggers(automation);
 	}
 	return { ...automation, paused: !active, enabled: active };
 }
@@ -268,9 +271,15 @@ function assertTriggers(
  * Unscheduled automations used to be paused by turning their triggers off. Resuming one of them turns
  * its nao events back on, and its webhook only when it has no nao event.
  */
-async function restoreTurnedOffTriggers(automation: AutomationWithSchedule): Promise<AutomationWithSchedule> {
+async function restoreTurnedOffTriggers(
+	automation: AutomationWithSchedule,
+	actorRole: UserRole | null,
+): Promise<AutomationWithSchedule> {
 	const eventTriggers = setEventTriggersEnabled(automation.eventTriggers, true);
 	const webhookEnabled = Object.keys(eventTriggers).length === 0;
+	const ownerRole = await projectQueries.getUserRoleInProject(automation.projectId, automation.userId);
+	assertTriggers({ cron: '', webhookEnabled, eventTriggers }, [actorRole, ownerRole]);
+	await automationQueries.setAutomationPaused(automation.id, false);
 	await automationQueries.setAutomationEventTriggers(automation.id, { webhookEnabled, eventTriggers });
 	return { ...automation, paused: false, enabled: true, webhookEnabled, eventTriggers };
 }

@@ -319,7 +319,7 @@ export const automationRoutes = {
 		.use(enablingAutomationBillingMiddleware)
 		.mutation(async ({ ctx, input }) => {
 			const automation = await getProjectAutomationOrThrow(ctx.project.id, input.id);
-			return setAutomationActive(automation, input.enabled);
+			return setAutomationActive(automation, input.enabled, ctx.userRole);
 		}),
 
 	transferOwnership: automationAdminProcedure
