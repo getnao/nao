@@ -108,6 +108,7 @@ def test_a_failing_query_is_reported_with_the_warehouse_message(warehouse: Wareh
     rendered = render(BOARD.replace("revenue FROM", "revenu FROM"), warehouse, tmp_path, format="text")
 
     assert 'column "revenu" not found' in " ".join(rendered.errors)
+    assert 'column "revenu" not found' in (rendered.output or "")
 
 
 def test_ref_resolves_against_the_dbt_project_of_a_synced_repository(warehouse: Warehouse, tmp_path: Path):

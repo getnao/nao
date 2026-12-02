@@ -1,9 +1,10 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import type { CustomRendererProps } from 'streamdown';
 
 import { Skeleton } from '@/components/ui/skeleton';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
+import { useActiveProjectId } from '@/lib/active-project';
 import { cn } from '@/lib/utils';
 import { trpcClient } from '@/main';
 
@@ -30,11 +31,14 @@ export default function DbtChartsBoard({ code, isIncomplete }: CustomRendererPro
 	const [height, setHeight] = useState(INITIAL_HEIGHT);
 	const frameRef = useRef<HTMLIFrameElement>(null);
 
+	const projectId = useActiveProjectId();
 	const rendered = useQuery({
-		queryKey: ['dbt-charts-board', board, variables],
+		queryKey: ['dbt-charts-board', projectId, board, variables],
 		queryFn: () => trpcClient.dbtCharts.render.mutate({ board, variables }),
 		enabled: !isIncomplete && board === code,
-		placeholderData: keepPreviousData,
+		placeholderData: (previous, previousQuery) => {
+			return previousQuery?.queryKey[1] === projectId ? previous : undefined;
+		},
 	});
 
 	useEffect(() => {

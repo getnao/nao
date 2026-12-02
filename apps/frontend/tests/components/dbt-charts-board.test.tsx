@@ -4,8 +4,10 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { deferred } from '../helpers/deferred';
 import { createTestQueryClient } from '../helpers/query-client';
 import DbtChartsBoard from '@/components/dbt-charts-board';
+import { setActiveProjectId } from '@/lib/active-project';
 
 const mocks = vi.hoisted(() => ({ render: vi.fn() }));
 
@@ -28,7 +30,10 @@ describe('DbtChartsBoard', () => {
 		mocks.render.mockResolvedValue({ output: PAGE, errors: [], warnings: [] });
 	});
 
-	afterEach(cleanup);
+	afterEach(() => {
+		cleanup();
+		setActiveProjectId(null);
+	});
 
 	it('shows the rendered page in a frame that can run scripts but reach nothing', async () => {
 		renderBoard();
@@ -63,6 +68,17 @@ describe('DbtChartsBoard', () => {
 		await waitFor(() =>
 			expect(mocks.render).toHaveBeenLastCalledWith({ board: BOARD, variables: { region: 'west' } }),
 		);
+	});
+
+	it('drops the page of another project while its own is being rendered', async () => {
+		renderBoard();
+		await screen.findByTitle('dbt Charts board');
+		mocks.render.mockReturnValue(deferred().promise);
+
+		act(() => setActiveProjectId('another-project'));
+
+		await waitFor(() => expect(mocks.render).toHaveBeenCalledTimes(2));
+		expect(screen.queryByTitle('dbt Charts board')).toBeNull();
 	});
 
 	it('ignores a message that does not come from its own frame', async () => {
