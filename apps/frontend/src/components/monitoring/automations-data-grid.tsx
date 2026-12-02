@@ -70,7 +70,7 @@ export function getAutomationHealth(automation: AutomationMonitoringRow): Automa
 	return automation.failureRate >= HIGH_ERROR_RATE ? 'failing' : 'active';
 }
 
-/** Every automation of the project, sortable and filterable like the stories grid; a row opens the automation. */
+/** Every automation of the project, sortable and filterable like the stories grid; a row opens the automation when shared with the admin. */
 export function AutomationsDataGrid({
 	automations: rows,
 	quickFilters,
@@ -211,13 +211,16 @@ export function AutomationsDataGrid({
 						table.getRowModel().rows.map((row) => (
 							<TableRow
 								key={row.id}
-								onClick={() =>
-									navigate({
-										to: '/automations/$automationId',
-										params: { automationId: row.original.id },
-									})
+								onClick={
+									row.original.canOpen
+										? () =>
+												navigate({
+													to: '/automations/$automationId',
+													params: { automationId: row.original.id },
+												})
+										: undefined
 								}
-								className='!border-0 cursor-pointer'
+								className={cn('!border-0', row.original.canOpen && 'cursor-pointer')}
 							>
 								{row.getVisibleCells().map((cell) => (
 									<TableCell
