@@ -1005,7 +1005,7 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 		section: 'nao MCP',
 		title: 'Tools',
 		description:
-			'Every tool the nao MCP endpoint exposes: sub-agent and context-layer tools, charts and stories, chat history, tests, recommendations and budgets.',
+			'Every tool the nao MCP endpoint exposes: sub-agent and context-layer tools, charts and stories, chat history, tests, recommendations, story monitoring and budgets.',
 		keywords: [
 			'mcp tools',
 			'tool list',
@@ -1027,6 +1027,9 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 			'list_recommendations',
 			'get_recommendation',
 			'set_recommendation_status',
+			'get_stories_monitoring',
+			'get_story_monitoring',
+			'bulk_update_stories',
 			'export_member_budgets',
 		],
 	},
