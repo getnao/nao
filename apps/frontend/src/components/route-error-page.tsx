@@ -1,6 +1,6 @@
 import { Link } from '@tanstack/react-router';
 import { Check, Copy, LoaderCircle, Send, TriangleAlert, X } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import SlackIcon from '@/components/icons/slack.svg';
 import { Button } from '@/components/ui/button';
@@ -14,11 +14,14 @@ export function RouteErrorPage({
 	error,
 	componentStack,
 	fullScreen = false,
+	reset,
 }: {
 	error?: unknown;
 	componentStack?: string | null;
 	fullScreen?: boolean;
+	reset?: () => void;
 }) {
+	useResetAfterHotUpdate(reset);
 	const isHomePage = window.location.pathname === '/';
 	const pageUrl = `${window.location.origin}${window.location.pathname}`;
 	const errorReport = getErrorReport(error, componentStack);
@@ -179,6 +182,19 @@ export function RouteErrorPage({
 			</div>
 		</div>
 	);
+}
+
+/** In development, retries the failed render after Vite hot-reloads a module, instead of keeping the error page. */
+function useResetAfterHotUpdate(reset?: () => void) {
+	useEffect(() => {
+		const hot = import.meta.hot;
+		if (!hot?.off || !reset) {
+			return;
+		}
+		const handleHotUpdate = () => reset();
+		hot.on('vite:afterUpdate', handleHotUpdate);
+		return () => hot.off?.('vite:afterUpdate', handleHotUpdate);
+	}, [reset]);
 }
 
 function getErrorReport(

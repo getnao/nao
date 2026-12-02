@@ -22,10 +22,17 @@ export class AppErrorBoundary extends Component<{ children: ReactNode }, AppErro
 		this.setState({ componentStack: info.componentStack ?? null });
 	}
 
+	reset = () => this.setState({ hasError: false, error: undefined, componentStack: null });
+
 	render() {
 		return this.state.hasError ? (
 			<TooltipProvider>
-				<RouteErrorPage error={this.state.error} componentStack={this.state.componentStack} fullScreen />
+				<RouteErrorPage
+					error={this.state.error}
+					componentStack={this.state.componentStack}
+					reset={this.reset}
+					fullScreen
+				/>
 			</TooltipProvider>
 		) : (
 			this.props.children

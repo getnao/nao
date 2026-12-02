@@ -756,7 +756,6 @@ export const ChartDisplay = memo(function ChartDisplay({
 							verticalAlign='bottom'
 							content={
 								<ChartLegendContent
-									className={isPie ? 'flex-wrap' : undefined}
 									onItemClick={isPie ? undefined : handleToggleSeriesVisibility}
 									onItemDoubleClick={isPie ? undefined : handleIsolateSeries}
 								/>
