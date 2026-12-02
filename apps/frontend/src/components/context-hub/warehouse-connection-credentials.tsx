@@ -431,15 +431,6 @@ function WarehouseConnectionCredentialsForm({
 					)}
 				</div>
 			)}
-			{updateMutation.error && (
-				<Callout
-					variant='destructive'
-					role='alert'
-					className='items-center rounded-lg border-destructive/15 bg-destructive/5 px-3 py-2.5 text-xs [&>svg]:mt-0'
-				>
-					{updateMutation.error.message}
-				</Callout>
-			)}
 			{isDraftStale && (
 				<Callout variant='warning' role='alert' className='items-center text-xs [&>svg]:mt-0'>
 					<div className='flex flex-wrap items-center justify-between gap-2'>
@@ -453,15 +444,12 @@ function WarehouseConnectionCredentialsForm({
 					</div>
 				</Callout>
 			)}
-			{saved && (
-				<div
-					role='status'
-					className='rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-600 dark:text-emerald-500'
-				>
-					Warehouse credentials saved.
-				</div>
-			)}
-			<div className='flex justify-end'>
+			<div className='flex items-center justify-end gap-3'>
+				{updateMutation.error && (
+					<span role='alert' className='text-right text-xs text-destructive'>
+						{updateMutation.error.message}
+					</span>
+				)}
 				<Button
 					size='sm'
 					className='rounded-full'
@@ -484,7 +472,7 @@ function WarehouseConnectionCredentialsForm({
 					isLoading={updateMutation.isPending}
 				>
 					{!updateMutation.isPending && <Check className='size-3.5' />}
-					Save
+					{saved ? 'Saved!' : 'Save'}
 				</Button>
 			</div>
 		</section>

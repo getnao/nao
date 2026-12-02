@@ -172,7 +172,7 @@ describe('WarehouseConnectionCredentials', () => {
 				values: { password: 'new•secret', schema_name: 'private' },
 			}),
 		);
-		await screen.findByText('Warehouse credentials saved.');
+		await screen.findByRole('button', { name: 'Saved!' });
 		view.rerender(
 			<QueryClientProvider client={queryClient}>
 				<WarehouseConnectionCredentials
@@ -181,7 +181,7 @@ describe('WarehouseConnectionCredentials', () => {
 				/>
 			</QueryClientProvider>,
 		);
-		expect(screen.getByText('Warehouse credentials saved.')).toBeDefined();
+		expect(screen.getByRole('button', { name: 'Saved!' })).toBeDefined();
 
 		password = screen.getByLabelText('Password');
 		expect((password as HTMLInputElement).value).toBe('••••••••');
@@ -258,11 +258,30 @@ describe('WarehouseConnectionCredentials', () => {
 		expect(schema.hasAttribute('disabled')).toBe(true);
 
 		save.resolve();
-		await screen.findByText('Warehouse credentials saved.');
+		await screen.findByRole('button', { name: 'Saved!' });
 		password = screen.getByLabelText('Password');
 		expect(password.hasAttribute('disabled')).toBe(false);
 		expect(user.hasAttribute('disabled')).toBe(false);
 		expect(schema.hasAttribute('disabled')).toBe(false);
+	});
+
+	it('shows save errors beside the save button', async () => {
+		mocks.updateCredentials.mockRejectedValueOnce(new Error('nao cannot reach the warehouse'));
+		render(
+			<QueryClientProvider client={createTestQueryClient()}>
+				<WarehouseConnectionCredentials summary={SUMMARY} onDirtyChange={vi.fn()} />
+			</QueryClientProvider>,
+		);
+
+		const password = await screen.findByLabelText('Password');
+		fireEvent.focus(password);
+		pasteText(password, 'wrong-secret');
+		const saveButton = screen.getByRole('button', { name: 'Save' });
+		fireEvent.click(saveButton);
+
+		const error = await screen.findByRole('alert');
+		expect(error.textContent).toBe('nao cannot reach the warehouse');
+		expect(error.parentElement).toBe(saveButton.parentElement);
 	});
 
 	it('hides unconfigured Snowflake authentication methods while showing optional fields', async () => {
