@@ -88,7 +88,7 @@ type LatestRunSummary = Pick<AutomationListItem, 'lastRunStatus' | 'lastRunStart
 
 export type ProjectAutomationSummary = Pick<
 	DBAutomation,
-	'id' | 'title' | 'scheduleDescription' | 'webhookEnabled' | 'eventTriggers'
+	'id' | 'userId' | 'title' | 'scheduleDescription' | 'webhookEnabled' | 'eventTriggers'
 > &
 	Pick<AutomationWithSchedule, 'cron' | 'enabled'> &
 	LatestRunSummary & {
@@ -100,6 +100,7 @@ export const listProjectAutomations = async (projectId: string): Promise<Project
 	const rows = await db
 		.select({
 			id: s.automation.id,
+			userId: s.automation.userId,
 			title: s.automation.title,
 			scheduleDescription: s.automation.scheduleDescription,
 			webhookEnabled: s.automation.webhookEnabled,

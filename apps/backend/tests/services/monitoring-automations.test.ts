@@ -3,9 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
 	listProjectAutomations: vi.fn(),
 	listProjectAutomationRunsSince: vi.fn(),
+	resolveAutomationRoles: vi.fn(),
 }));
 
 vi.mock('../../src/queries/automation.queries', () => ({ listProjectAutomations: mocks.listProjectAutomations }));
+vi.mock('../../src/queries/automation-share.queries', () => ({
+	resolveAutomationRoles: mocks.resolveAutomationRoles,
+}));
 vi.mock('../../src/queries/monitoring-automations.queries', () => ({
 	listProjectAutomationRunsSince: mocks.listProjectAutomationRunsSince,
 }));
@@ -18,6 +22,7 @@ const HOUR_MS = 60 * 60_000;
 function automation(id: string, overrides: Record<string, unknown> = {}) {
 	return {
 		id,
+		userId: 'owner-id',
 		title: `Automation ${id}`,
 		scheduleDescription: null,
 		webhookEnabled: false,
@@ -51,6 +56,7 @@ describe('getAutomationsMonitoring', () => {
 	beforeEach(() => {
 		vi.useFakeTimers();
 		vi.setSystemTime(NOW);
+		mocks.resolveAutomationRoles.mockResolvedValue(new Map());
 	});
 
 	afterEach(() => {
@@ -75,7 +81,7 @@ describe('getAutomationsMonitoring', () => {
 			run('on-feedback', 1, { trigger: null, status: 'running', completedAt: null }),
 		]);
 
-		const monitoring = await getAutomationsMonitoring('project-id', '24h');
+		const monitoring = await getAutomationsMonitoring('project-id', 'admin-id', '24h');
 
 		expect(mocks.listProjectAutomationRunsSince).toHaveBeenCalledWith(
 			'project-id',
@@ -103,20 +109,28 @@ describe('getAutomationsMonitoring', () => {
 		]);
 	});
 
-	it('lists every automation, the most failing first', async () => {
+	it('lists every automation, the most failing first, and which ones the admin can open', async () => {
 		mocks.listProjectAutomations.mockResolvedValue([automation('quiet'), automation('flaky')]);
 		mocks.listProjectAutomationRunsSince.mockResolvedValue([
 			run('flaky', 4),
 			run('flaky', 2, { status: 'failed' }),
 		]);
+		mocks.resolveAutomationRoles.mockResolvedValue(new Map([['flaky', 'viewer']]));
 
-		const { automations, runsOverTime } = await getAutomationsMonitoring('project-id', '7d');
+		const { automations, runsOverTime } = await getAutomationsMonitoring('project-id', 'admin-id', '7d');
 
+		expect(mocks.resolveAutomationRoles).toHaveBeenCalledWith('project-id', expect.any(Array), 'admin-id');
 		expect(
-			automations.map(({ id, runs, failedRuns, failureRate }) => ({ id, runs, failedRuns, failureRate })),
+			automations.map(({ id, runs, failedRuns, failureRate, canOpen }) => ({
+				id,
+				runs,
+				failedRuns,
+				failureRate,
+				canOpen,
+			})),
 		).toEqual([
-			{ id: 'flaky', runs: 2, failedRuns: 1, failureRate: 0.5 },
-			{ id: 'quiet', runs: 0, failedRuns: 0, failureRate: 0 },
+			{ id: 'flaky', runs: 2, failedRuns: 1, failureRate: 0.5, canOpen: true },
+			{ id: 'quiet', runs: 0, failedRuns: 0, failureRate: 0, canOpen: false },
 		]);
 		const [flaky, quiet] = automations;
 		expect(flaky.runsPerBucket).toHaveLength(runsOverTime.length);

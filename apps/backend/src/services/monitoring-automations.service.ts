@@ -2,6 +2,7 @@ import { NAO_EVENT_TYPES } from '@nao/shared/types';
 
 import type { ProjectAutomationSummary } from '../queries/automation.queries';
 import * as automationQueries from '../queries/automation.queries';
+import { type AutomationRole, resolveAutomationRoles } from '../queries/automation-share.queries';
 import type { AutomationRunRecord } from '../queries/monitoring-automations.queries';
 import * as monitoringAutomationQueries from '../queries/monitoring-automations.queries';
 import { AUTOMATION_RUN_STATUSES } from '../types/automation';
@@ -33,18 +34,21 @@ const P95 = 0.95;
 /** How the project's automations ran over the range: volumes, failures, triggers and durations. */
 export async function getAutomationsMonitoring(
 	projectId: string,
+	userId: string,
 	range: MonitoringRange,
 ): Promise<AutomationsMonitoring> {
 	const window = resolveMonitoringWindow(range);
 	const automations = await automationQueries.listProjectAutomations(projectId);
 	const runs = await monitoringAutomationQueries.listProjectAutomationRunsSince(projectId, window.previousSince);
+	const viewerRoles = await resolveAutomationRoles(projectId, automations, userId);
 	const currentRuns = runs.filter((run) => isInCurrentPeriod(run.startedAt, window));
 	const previousRuns = runs.filter((run) => run.startedAt < window.since);
 
 	return {
+		range,
 		kpis: buildKpis(currentRuns, previousRuns, automations),
 		runsOverTime: buildRunsOverTime(currentRuns, window),
-		automations: buildAutomationRows(automations, currentRuns, window),
+		automations: buildAutomationRows(automations, currentRuns, window, viewerRoles),
 		recentFailures: listRecentFailures(currentRuns),
 	};
 }
@@ -99,10 +103,18 @@ function buildAutomationRows(
 	automations: ProjectAutomationSummary[],
 	runs: AutomationRunRecord[],
 	window: MonitoringWindow,
+	viewerRoles: Map<string, AutomationRole>,
 ): AutomationMonitoringRow[] {
 	const runsByAutomation = groupRunsByAutomation(runs);
 	return automations
-		.map((automation) => buildAutomationRow(automation, runsByAutomation.get(automation.id) ?? [], window))
+		.map((automation) =>
+			buildAutomationRow(
+				automation,
+				runsByAutomation.get(automation.id) ?? [],
+				window,
+				viewerRoles.has(automation.id),
+			),
+		)
 		.sort((left, right) => right.failedRuns - left.failedRuns || right.runs - left.runs);
 }
 
@@ -123,6 +135,7 @@ function buildAutomationRow(
 	automation: ProjectAutomationSummary,
 	runs: AutomationRunRecord[],
 	window: MonitoringWindow,
+	canOpen: boolean,
 ): AutomationMonitoringRow {
 	const failedRuns = countFailed(runs);
 	const buckets = [...groupRunsByBucket(runs, window).values()];
@@ -130,6 +143,7 @@ function buildAutomationRow(
 		id: automation.id,
 		title: automation.title,
 		owner: automation.owner ? { id: automation.owner.id, name: automation.owner.name } : null,
+		canOpen,
 		isActive: isAutomationActive(automation),
 		triggers: listConfiguredTriggers(automation),
 		runs: runs.length,

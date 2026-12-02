@@ -13,6 +13,7 @@ export interface PeriodValue<T> {
 }
 
 export interface AutomationsMonitoring {
+	range: MonitoringRange;
 	kpis: AutomationsKpis;
 	runsOverTime: AutomationRunsBucket[];
 	automations: AutomationMonitoringRow[];
@@ -40,6 +41,8 @@ export interface AutomationMonitoringRow {
 	id: string;
 	title: string;
 	owner: { id: string; name: string } | null;
+	/** Whether the requesting admin can open the automation's page, which follows its sharing. */
+	canOpen: boolean;
 	isActive: boolean;
 	/** What starts the automation on its own; every automation can also be run by hand. */
 	triggers: AutomationRunTrigger[];

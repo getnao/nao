@@ -41,7 +41,7 @@ const storyAdminProcedure = adminProtectedProcedure.input(storyInputSchema).use(
 
 export const monitoringRoutes = {
 	getAutomations: automationAdminProcedure.input(rangeInputSchema).query(async ({ ctx, input }) => {
-		return getAutomationsMonitoring(ctx.project.id, input.range);
+		return getAutomationsMonitoring(ctx.project.id, ctx.user.id, input.range);
 	}),
 
 	getStories: adminProtectedProcedure.query(async ({ ctx }) => getStoriesMonitoring(ctx.project.id)),
