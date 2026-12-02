@@ -71,6 +71,7 @@ export function QuickFilterChip({
 		<button
 			type='button'
 			onClick={onToggle}
+			aria-pressed={isOn}
 			className={cn(
 				'h-8 rounded-full border px-3 text-xs',
 				isOn ? 'bg-accent font-medium text-foreground' : 'text-muted-foreground hover:text-foreground',
