@@ -115,6 +115,7 @@ export type StoryMonitoringStatus = 'live' | 'not_live' | 'archived';
 
 export interface StoryMonitoringRow {
 	id: string;
+	slug: string;
 	chatId: string | null;
 	title: string;
 	owner: string;

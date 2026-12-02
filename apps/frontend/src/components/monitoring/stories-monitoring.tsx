@@ -53,7 +53,7 @@ export function StoriesMonitoring() {
 				storyId={openStory?.id}
 				chatId={openStory?.chatId}
 				storyTitle={openStory?.title}
-				headerActions={openStory && <StoryAdminActions storyId={openStory.id} />}
+				headerActions={openStory && <StoryAdminActions story={openStory} />}
 			/>
 		</>
 	);

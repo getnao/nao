@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Info } from 'lucide-react';
 import { formatDate } from 'date-fns';
+import type { ReactNode } from 'react';
 import type { StickToBottomContext } from 'use-stick-to-bottom';
 import type { UIMessage } from '@nao/backend/chat';
 
@@ -15,6 +16,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { ChatMessagesReadonly } from '@/components/chat-messages/chat-messages-readonly';
 import { ChatStoryShortcut } from '@/components/chat-story-shortcut';
 import { StoryOpenButton } from '@/components/story-open-button';
+import { StoryViewer } from '@/components/side-panel/story-viewer';
 import { InlineStatusBar } from '@/components/settings/chats-replay-inline-status-bar';
 import { ReplayConversationModels } from '@/components/settings/replay-conversation-models';
 import { CopyReplayLinkButton, ReplayHeader, ReplayIconButton } from '@/components/settings/replay-header';
@@ -34,9 +36,11 @@ type ChatsReplayPanelProps = {
 	origin: ReplayCrumb;
 	highlightOnLoad?: ReplayHighlight;
 	targetId?: string;
+	/** Opened in the side panel once the chat loads. */
+	storySlug?: string;
 };
 
-export function ChatsReplayPanel({ chatId, origin, highlightOnLoad, targetId }: ChatsReplayPanelProps) {
+export function ChatsReplayPanel({ chatId, origin, highlightOnLoad, targetId, storySlug }: ChatsReplayPanelProps) {
 	const scrollContainerRef = useRef<HTMLDivElement>(null);
 	const chatReplayQuery = useQuery(
 		trpc.project.getChatReplay.queryOptions(
@@ -129,6 +133,7 @@ export function ChatsReplayPanel({ chatId, origin, highlightOnLoad, targetId }: 
 	const messages = replay?.messages ?? NO_MESSAGES;
 	const latestStorySlug = findStories(messages).at(-1)?.id;
 	const [isAnalyticsOpen, setIsAnalyticsOpen] = useState(false);
+	useOpenStoryOnLoad({ chatId, storySlug, contentReady, open: sidePanel.open });
 
 	return (
 		<ChatViewProvider expandOnError={true} toolCallDensity='compact'>
@@ -244,3 +249,23 @@ export function ChatsReplayPanel({ chatId, origin, highlightOnLoad, targetId }: 
 }
 
 const NO_MESSAGES: UIMessage[] = [];
+
+function useOpenStoryOnLoad({
+	chatId,
+	storySlug,
+	contentReady,
+	open,
+}: {
+	chatId: string;
+	storySlug: string | undefined;
+	contentReady: boolean;
+	open: (content: ReactNode, storySlug?: string) => void;
+}) {
+	const openedSlug = useRef<string | undefined>(undefined);
+	useEffect(() => {
+		if (contentReady && storySlug && openedSlug.current !== storySlug) {
+			openedSlug.current = storySlug;
+			open(<StoryViewer chatId={chatId} storySlug={storySlug} />, storySlug);
+		}
+	}, [chatId, storySlug, contentReady, open]);
+}

@@ -22,6 +22,7 @@ function ChatReplayRoute() {
 			origin={{ label: origin.label, onClick: origin.goBack }}
 			highlightOnLoad={usageSearch.highlight}
 			targetId={usageSearch.targetId}
+			storySlug={usageSearch.storySlug}
 		/>
 	);
 }
