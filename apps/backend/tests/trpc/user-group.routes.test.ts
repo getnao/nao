@@ -1022,6 +1022,7 @@ describe('user group routes', () => {
 				providers: {
 					oidc: [' Finance ', 'finance', 'DATA'],
 					microsoft: [' A0B1C2D3-E4F5-6789-ABCD-EF0123456789 ', 'a0b1c2d3-e4f5-6789-abcd-ef0123456789'],
+					jwt: [' Sales-EU ', 'sales-eu'],
 				},
 				defaultProjectRole: 'context_admin',
 			},
@@ -1039,6 +1040,7 @@ describe('user group routes', () => {
 				providers: {
 					oidc: ['finance', 'data'],
 					microsoft: ['a0b1c2d3-e4f5-6789-abcd-ef0123456789'],
+					jwt: ['sales-eu'],
 				},
 				defaultProjectRole: 'context_admin',
 			},

@@ -341,6 +341,14 @@ export function UserGroupEditor({
 		...trpc.userGroup.effectiveMicrosoftEnvMappings.queryOptions(),
 		enabled: hasSso && existingGroup !== null,
 	});
+	const jwtConfig = useQuery({
+		...trpc.authConfig.jwt.getConfig.queryOptions(),
+		enabled: hasSso,
+	});
+	const effectiveJwtEnvMappings = useQuery({
+		...trpc.userGroup.effectiveJwtEnvMappings.queryOptions(),
+		enabled: hasSso && existingGroup !== null,
+	});
 	const ssoLicenseState = licenseFeatures.isLoading
 		? 'loading'
 		: licenseFeatures.isError
@@ -358,25 +366,26 @@ export function UserGroupEditor({
 		microsoftConfig,
 		microsoftConfig.data === true,
 	);
+	const jwtConfigurationState = resolveSsoConfigurationState(
+		ssoLicenseState,
+		jwtConfig,
+		jwtConfig.data !== null && jwtConfig.data !== undefined,
+	);
 	const hasStoredOidcMappings = ssoMappings.providers.oidc.length > 0;
 	const hasStoredMicrosoftMappings = ssoMappings.providers.microsoft.length > 0;
-	const oidcEnvMappingsState =
-		existingGroup === null || effectiveOidcEnvMappings.isSuccess
-			? 'ready'
-			: effectiveOidcEnvMappings.isError
-				? 'error'
-				: 'loading';
-	const microsoftEnvMappingsState =
-		existingGroup === null || effectiveMicrosoftEnvMappings.isSuccess
-			? 'ready'
-			: effectiveMicrosoftEnvMappings.isError
-				? 'error'
-				: 'loading';
-	const hasConfiguredSsoProvider = oidcConfigurationState === 'ready' || microsoftConfigurationState === 'ready';
+	const hasStoredJwtMappings = ssoMappings.providers.jwt.length > 0;
+	const oidcEnvMappingsState = resolveEnvMappingsState(existingGroup, effectiveOidcEnvMappings);
+	const microsoftEnvMappingsState = resolveEnvMappingsState(existingGroup, effectiveMicrosoftEnvMappings);
+	const jwtEnvMappingsState = resolveEnvMappingsState(existingGroup, effectiveJwtEnvMappings);
+	const hasConfiguredSsoProvider =
+		oidcConfigurationState === 'ready' ||
+		microsoftConfigurationState === 'ready' ||
+		jwtConfigurationState === 'ready';
 	const isSsoConfigLoading =
 		ssoLicenseState === 'loading' ||
 		oidcConfigurationState === 'loading' ||
-		microsoftConfigurationState === 'loading';
+		microsoftConfigurationState === 'loading' ||
+		jwtConfigurationState === 'loading';
 	const hasSsoTab = hasConfiguredSsoProvider;
 	const groupAccessTabsUnavailable = !licenseFeatures.isLoading && !hasRowLevelSecurity;
 	const lockedTabs = new Set<UserGroupEditorTab>([
@@ -936,8 +945,10 @@ export function UserGroupEditor({
 										licenseState={ssoLicenseState}
 										oidcState={oidcConfigurationState}
 										microsoftState={microsoftConfigurationState}
+										jwtState={jwtConfigurationState}
 										onRetryOidc={() => retrySsoConfiguration(oidcConfig)}
 										onRetryMicrosoft={() => retrySsoConfiguration(microsoftConfig)}
+										onRetryJwt={() => retrySsoConfiguration(jwtConfig)}
 									/>
 								) : (
 									<>
@@ -1014,6 +1025,34 @@ export function UserGroupEditor({
 																		...ssoMappings.providers,
 																		microsoft,
 																	},
+																}),
+															)
+														}
+													/>
+												)}
+												{(hasStoredJwtMappings || jwtConfigurationState !== 'unavailable') && (
+													<UserGroupSsoMapping
+														key={`${existingGroup?.id ?? 'new'}:jwt`}
+														identifiers={ssoMappings.providers.jwt}
+														provider='jwt'
+														providerName='JWT'
+														currentGroupId={existingGroup?.id}
+														effectiveEnvMappings={
+															effectiveJwtEnvMappings.isSuccess
+																? effectiveJwtEnvMappings.data
+																: []
+														}
+														envMappingsState={jwtEnvMappingsState}
+														onRetryEnvMappings={() =>
+															void effectiveJwtEnvMappings.refetch()
+														}
+														configurationState={jwtConfigurationState}
+														onRetryConfiguration={() => retrySsoConfiguration(jwtConfig)}
+														onChange={(jwt) =>
+															setSsoMappings(
+																normalizeUserGroupSsoMappings({
+																	...ssoMappings,
+																	providers: { ...ssoMappings.providers, jwt },
 																}),
 															)
 														}
@@ -1142,6 +1181,16 @@ function isProjectSharingAllowedByDefault(
 
 type SsoConfigurationState = 'ready' | 'loading' | 'error' | 'unavailable';
 
+function resolveEnvMappingsState(
+	existingGroup: UserGroupEditorGroup | null,
+	query: { isSuccess: boolean; isError: boolean },
+): 'ready' | 'loading' | 'error' {
+	if (existingGroup === null || query.isSuccess) {
+		return 'ready';
+	}
+	return query.isError ? 'error' : 'loading';
+}
+
 function resolveSsoConfigurationState(
 	licenseState: SsoConfigurationState,
 	query: { isLoading: boolean; isError: boolean },
@@ -1220,22 +1269,27 @@ function DefaultGroupSsoStatus({
 	licenseState,
 	oidcState,
 	microsoftState,
+	jwtState,
 	onRetryOidc,
 	onRetryMicrosoft,
+	onRetryJwt,
 }: {
 	licenseState: SsoConfigurationState;
 	oidcState: SsoConfigurationState;
 	microsoftState: SsoConfigurationState;
+	jwtState: SsoConfigurationState;
 	onRetryOidc: () => void;
 	onRetryMicrosoft: () => void;
+	onRetryJwt: () => void;
 }) {
+	const states = [oidcState, microsoftState, jwtState];
 	if (licenseState === 'loading') {
 		return <p className='text-sm text-muted-foreground'>Loading SSO availability...</p>;
 	}
-	if (oidcState === 'loading' || microsoftState === 'loading') {
+	if (states.includes('loading')) {
 		return <p className='text-sm text-muted-foreground'>Loading SSO configuration...</p>;
 	}
-	if (oidcState === 'error' || microsoftState === 'error') {
+	if (states.includes('error')) {
 		return (
 			<div className='flex flex-wrap items-center gap-2 rounded-lg border p-3'>
 				<p className='mr-auto text-sm text-destructive'>
@@ -1253,10 +1307,15 @@ function DefaultGroupSsoStatus({
 						Retry Microsoft Entra
 					</Button>
 				)}
+				{jwtState === 'error' && (
+					<Button type='button' variant='outline' size='sm' onClick={onRetryJwt}>
+						Retry JWT
+					</Button>
+				)}
 			</div>
 		);
 	}
-	if (oidcState !== 'ready' && microsoftState !== 'ready') {
+	if (!states.includes('ready')) {
 		return null;
 	}
 	return (
@@ -1473,6 +1532,7 @@ export function invalidateUserGroupQueries(queryClient: QueryClient) {
 		queryClient.invalidateQueries({ queryKey: trpc.userGroup.effectiveAccessForUser.queryKey() }),
 		queryClient.invalidateQueries({ queryKey: trpc.userGroup.effectiveOidcEnvMappings.queryKey() }),
 		queryClient.invalidateQueries({ queryKey: trpc.userGroup.effectiveMicrosoftEnvMappings.queryKey() }),
+		queryClient.invalidateQueries({ queryKey: trpc.userGroup.effectiveJwtEnvMappings.queryKey() }),
 		queryClient.invalidateQueries({ queryKey: trpc.project.getDatabaseObjects.queryKey() }),
 		queryClient.invalidateQueries({ queryKey: trpc.project.getLlmAccessReadiness.queryKey() }),
 		queryClient.invalidateQueries({ queryKey: trpc.project.listTransferRecipients.queryKey() }),

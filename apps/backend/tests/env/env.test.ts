@@ -5,6 +5,8 @@ import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
+import { __reloadEnvForTesting, env } from '../../src/env';
+import { restoreProcessEnvAfterEach } from '../helpers/process-env-snapshot';
 import { TEST_STRIPE_CONFIG, TEST_STRIPE_ENV } from '../helpers/stripe-config';
 
 const contextSources = ['local', 'git', 'api'] as const;
@@ -130,6 +132,56 @@ describe('cloud SMTP environment', () => {
 				SMTP_PASSWORD: '',
 			}).status,
 		).toBe(0);
+	});
+});
+
+describe('JWT sign-in environment', () => {
+	const completeJwtEnv = {
+		JWT_AUTH_ENABLED: 'true',
+		JWT_AUTH_JWKS_URL: 'https://auth.acme.test/.well-known/jwks.json',
+		JWT_AUTH_ISSUER: 'https://auth.acme.test',
+		JWT_AUTH_AUDIENCE: 'nao',
+	};
+	restoreProcessEnvAfterEach({ afterRestore: __reloadEnvForTesting });
+
+	it('accepts a complete configuration and fills the defaults', () => {
+		Object.assign(process.env, completeJwtEnv, { JWT_AUTH_HEADER: 'X-Forwarded-Access-Token' });
+
+		__reloadEnvForTesting();
+
+		expect(env).toMatchObject({
+			JWT_AUTH_HEADER: 'X-Forwarded-Access-Token',
+			JWT_AUTH_EMAIL_CLAIM: 'email',
+			JWT_AUTH_SESSION_MAX_AGE: 3600,
+		});
+		expect(env.JWT_AUTH_ALGORITHMS).not.toContain('HS256');
+	});
+
+	it.each([
+		['JWT_AUTH_JWKS_URL', { JWT_AUTH_JWKS_URL: '' }],
+		['JWT_AUTH_ISSUER', { JWT_AUTH_ISSUER: '' }],
+		['JWT_AUTH_AUDIENCE', { JWT_AUTH_AUDIENCE: '' }],
+		['JWT_AUTH_JWKS_URL must be an https URL', { JWT_AUTH_JWKS_URL: 'http://auth.acme.test/jwks.json' }],
+		['JWT_AUTH_ALGORITHMS', { JWT_AUTH_ALGORITHMS: 'RS256,HS256' }],
+		['JWT_AUTH_HEADER', { JWT_AUTH_HEADER: 'Authorization: Bearer' }],
+		['OIDC_PROVIDER_ID', { OIDC_PROVIDER_ID: 'jwt' }],
+		[
+			'JWT_AUTH_GROUP_NAO_ROLE_MAPPING',
+			{ JWT_AUTH_GROUP_NAO_ROLE_MAPPING: 'admins:admin', OIDC_GROUP_NAO_ROLE_MAPPING: 'admins:admin' },
+		],
+		['JWT_AUTH_GROUP_NAO_GROUP_MAPPING', { JWT_AUTH_GROUP_NAO_GROUP_MAPPING: 'finance:*' }],
+		['nao-admins:administrator', { JWT_AUTH_GROUP_NAO_ROLE_MAPPING: 'nao-users:user,nao-admins:administrator' }],
+	])('refuses to start with an invalid %s', (variable, overrides) => {
+		Object.assign(process.env, completeJwtEnv, overrides);
+
+		expect(() => __reloadEnvForTesting()).toThrow(variable);
+	});
+
+	it('refuses to start in cloud mode', () => {
+		const result = loadEnvWithOverrides({ NAO_MODE: 'cloud', ...completeJwtEnv });
+
+		expect(result.status).toBe(1);
+		expect(result.stderr).toContain('JWT_AUTH_ENABLED cannot be set when NAO_MODE=cloud');
 	});
 });
 

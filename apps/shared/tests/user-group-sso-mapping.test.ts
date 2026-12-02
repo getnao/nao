@@ -16,6 +16,7 @@ describe('User Group SSO mappings', () => {
 				providers: {
 					oidc: [' Finance ', 'finance', 'DATA'],
 					microsoft: [' A0B1 ', 'a0b1'],
+					jwt: [' Sales-EU ', 'sales-eu'],
 				},
 			}),
 		).toEqual({
@@ -23,6 +24,7 @@ describe('User Group SSO mappings', () => {
 			providers: {
 				oidc: ['finance', 'data'],
 				microsoft: ['a0b1'],
+				jwt: ['sales-eu'],
 			},
 		});
 	});
@@ -32,12 +34,12 @@ describe('User Group SSO mappings', () => {
 		expect(parseStoredUserGroupSsoMappings('{bad json')).toEqual(EMPTY_USER_GROUP_SSO_MAPPINGS);
 		expect(parseStoredUserGroupSsoMappings('{"providers":{"oidc":["Team"]}}')).toEqual({
 			version: 1,
-			providers: { oidc: ['team'], microsoft: [] },
+			providers: { oidc: ['team'], microsoft: [], jwt: [] },
 			defaultProjectRole: null,
 		});
 		expect(parseStoredUserGroupSsoMappings({ oidc: ['Legacy'] })).toEqual({
 			version: 1,
-			providers: { oidc: ['legacy'], microsoft: [] },
+			providers: { oidc: ['legacy'], microsoft: [], jwt: [] },
 			defaultProjectRole: null,
 		});
 	});
@@ -46,18 +48,18 @@ describe('User Group SSO mappings', () => {
 		expect(
 			parseStoredUserGroupSsoMappings({
 				version: 1,
-				providers: { oidc: [], microsoft: [] },
+				providers: { oidc: [], microsoft: [], jwt: [] },
 				defaultProjectRole: 'context_admin',
 			}),
 		).toEqual({
 			version: 1,
-			providers: { oidc: [], microsoft: [] },
+			providers: { oidc: [], microsoft: [], jwt: [] },
 			defaultProjectRole: 'context_admin',
 		});
 		expect(
 			parseStoredUserGroupSsoMappings({
 				version: 1,
-				providers: { oidc: [], microsoft: [] },
+				providers: { oidc: [], microsoft: [], jwt: [] },
 				defaultProjectRole: 'owner',
 			}).defaultProjectRole,
 		).toBeNull();

@@ -1,6 +1,6 @@
 import { USER_ROLES, type UserRole } from './types';
 
-export const SSO_GROUP_PROVIDERS = ['oidc', 'microsoft'] as const;
+export const SSO_GROUP_PROVIDERS = ['oidc', 'microsoft', 'jwt'] as const;
 
 export type SsoGroupProvider = (typeof SSO_GROUP_PROVIDERS)[number];
 
@@ -17,6 +17,7 @@ export const EMPTY_USER_GROUP_SSO_MAPPINGS: UserGroupSsoMappings = {
 	providers: {
 		oidc: [],
 		microsoft: [],
+		jwt: [],
 	},
 	defaultProjectRole: null,
 };
@@ -30,6 +31,7 @@ export function normalizeUserGroupSsoMappings(value: unknown): UserGroupSsoMappi
 		providers: {
 			oidc: normalizeSsoGroupIdentifiers('oidc', providers?.oidc),
 			microsoft: normalizeSsoGroupIdentifiers('microsoft', providers?.microsoft),
+			jwt: normalizeSsoGroupIdentifiers('jwt', providers?.jwt),
 		},
 		defaultProjectRole: normalizeDefaultProjectRole(parsed),
 	};
@@ -62,9 +64,8 @@ export function normalizeSsoGroupIdentifiers(provider: SsoGroupProvider, value: 
 	return [...new Set(identifiers)];
 }
 
-export function normalizeSsoGroupIdentifier(provider: SsoGroupProvider, value: string): string {
-	const identifier = value.trim();
-	return provider === 'oidc' || provider === 'microsoft' ? identifier.toLowerCase() : identifier;
+export function normalizeSsoGroupIdentifier(_provider: SsoGroupProvider, value: string): string {
+	return value.trim().toLowerCase();
 }
 
 export function isMicrosoftEntraGroupId(value: string): boolean {

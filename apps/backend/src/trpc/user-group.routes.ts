@@ -176,6 +176,7 @@ const ssoMappingsSchema = z
 						ssoIdentifierSchema.refine(isMicrosoftEntraGroupId, 'Invalid Microsoft Entra group object ID.'),
 					)
 					.max(200),
+				jwt: z.array(ssoIdentifierSchema).max(200).default([]),
 			})
 			.strict(),
 		defaultProjectRole: z.enum(USER_ROLES).nullable().optional(),
@@ -406,6 +407,14 @@ export const userGroupRoutes = {
 			throw new TRPCError({ code: 'INTERNAL_SERVER_ERROR', message: 'The OIDC User Group mapping is invalid.' });
 		}
 		return listEffectiveOidcUserGroupMappings(ctx.project.id, mappings.mappings);
+	}),
+
+	effectiveJwtEnvMappings: adminProtectedProcedure.query(async ({ ctx }) => {
+		if (!(await hasFeature(LICENSE_FEATURES.sso))) {
+			throw new TRPCError({ code: 'FORBIDDEN', message: 'SSO requires an Enterprise license.' });
+		}
+		const mappings = parseOidcGroupNaoGroupMapping(env.JWT_AUTH_GROUP_NAO_GROUP_MAPPING);
+		return mappings.status === 'valid' ? listEffectiveOidcUserGroupMappings(ctx.project.id, mappings.mappings) : [];
 	}),
 
 	effectiveMicrosoftEnvMappings: adminProtectedProcedure.query(async ({ ctx }) => {

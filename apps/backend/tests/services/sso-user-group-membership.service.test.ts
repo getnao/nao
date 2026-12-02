@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
-	env: {} as Record<string, string | undefined>,
+	env: {} as Record<string, string | boolean | undefined>,
 	hasFeature: vi.fn(),
 	hasSyncState: vi.fn(),
 	readClaims: vi.fn(),
@@ -36,11 +36,14 @@ vi.mock('../../src/utils/logger', () => ({
 	serializeError: (error: unknown) => ({ message: error instanceof Error ? error.message : String(error) }),
 }));
 
-import { syncUserGroupsFromOidc } from '../../src/services/sso-user-group-membership.service';
+import { syncUserGroupsFromJwt, syncUserGroupsFromOidc } from '../../src/services/sso-user-group-membership.service';
 
 beforeEach(() => {
 	mocks.env.OIDC_GROUPS_CLAIM = undefined;
 	mocks.env.OIDC_GROUP_NAO_GROUP_MAPPING = undefined;
+	mocks.env.JWT_AUTH_ENABLED = true;
+	mocks.env.JWT_AUTH_GROUPS_CLAIM = 'roles';
+	mocks.env.JWT_AUTH_GROUP_NAO_GROUP_MAPPING = undefined;
 	mocks.hasFeature.mockReset().mockResolvedValue(true);
 	mocks.hasSyncState.mockReset().mockResolvedValue(true);
 	mocks.readClaims.mockReset();
@@ -126,5 +129,29 @@ describe('syncUserGroupsFromOidc', () => {
 			source: 'system',
 			context: { userId: 'user-1', error: { message: 'token read failed' } },
 		});
+	});
+});
+
+describe('syncUserGroupsFromJwt', () => {
+	it('reconciles the groups of the verified claims under the JWT provider and its own env mapping', async () => {
+		mocks.env.OIDC_GROUP_NAO_GROUP_MAPPING = 'finance:*:Managers';
+		mocks.env.JWT_AUTH_GROUP_NAO_GROUP_MAPPING = 'Finance:*:Analysts';
+		mocks.hasSyncState.mockResolvedValue(false);
+
+		await syncUserGroupsFromJwt('user-1', { groups: ['ignored'], roles: ['FINANCE'] });
+
+		expect(mocks.readClaims).not.toHaveBeenCalled();
+		expect(mocks.reconcile).toHaveBeenCalledWith('user-1', 'jwt', ['FINANCE'], {
+			hasUnlimitedUserGroups: true,
+			oidcMappings: [{ oidcGroup: 'finance', projectScope: '*', naoUserGroup: 'analysts' }],
+		});
+	});
+
+	it('does nothing when JWT sign-in is disabled', async () => {
+		mocks.env.JWT_AUTH_ENABLED = false;
+
+		await syncUserGroupsFromJwt('user-1', { roles: ['finance'] });
+
+		expect(mocks.reconcile).not.toHaveBeenCalled();
 	});
 });

@@ -22,6 +22,8 @@ const mocks = vi.hoisted(() => ({
 	sendVerificationEmail: vi.fn(),
 	signInEmail: vi.fn(),
 	signUpEmail: vi.fn(),
+	handleJwtSignIn: vi.fn(),
+	jwtConfig: null as { organizationRolesManagedByIdp: boolean } | null,
 }));
 
 vi.mock('@tanstack/react-router', () => ({
@@ -44,12 +46,22 @@ vi.mock('@tanstack/react-query', () => ({
 	useQuery: (options: { queryKey: string }) =>
 		options.queryKey === 'public-config'
 			? { data: mocks.publicConfig, isLoading: false }
-			: { data: true, isLoading: false },
+			: options.queryKey === 'jwt-config'
+				? { data: mocks.jwtConfig, isLoading: false }
+				: { data: true, isLoading: false },
+	useMutation: (options: { mutationFn: () => Promise<void>; onError: (error: Error) => void }) => ({
+		mutate: () => void options.mutationFn().catch(options.onError),
+		isPending: false,
+		isSuccess: false,
+	}),
 }));
 
 vi.mock('@/main', () => ({
 	trpc: {
-		authConfig: { smtp: { isSetup: { queryOptions: () => ({ queryKey: 'smtp' }) } } },
+		authConfig: {
+			smtp: { isSetup: { queryOptions: () => ({ queryKey: 'smtp' }) } },
+			jwt: { getConfig: { queryOptions: () => ({ queryKey: 'jwt-config' }) } },
+		},
 		system: { getPublicConfig: { queryOptions: () => ({ queryKey: 'public-config' }) } },
 	},
 }));
@@ -83,6 +95,7 @@ vi.mock('@/lib/auth-client', () => ({
 	sendVerificationEmail: (...args: unknown[]) => mocks.sendVerificationEmail(...args),
 	signIn: { email: (...args: unknown[]) => mocks.signInEmail(...args) },
 	signUp: { email: (...args: unknown[]) => mocks.signUpEmail(...args) },
+	handleJwtSignIn: () => mocks.handleJwtSignIn(),
 }));
 
 vi.mock('@/lib/last-sign-in-method', () => ({
@@ -104,10 +117,33 @@ describe('email verification auth routes', () => {
 		mocks.sendVerificationEmail.mockReset().mockResolvedValue({ error: null });
 		mocks.signInEmail.mockReset();
 		mocks.signUpEmail.mockReset();
+		mocks.handleJwtSignIn.mockReset().mockResolvedValue(undefined);
+		mocks.jwtConfig = null;
 		window.history.replaceState({}, '', '/');
 	});
 
 	afterEach(cleanup);
+
+	it.each([
+		['once when JWT sign-in is configured', { organizationRolesManagedByIdp: false }, 1],
+		['never when JWT sign-in is not configured', null, 0],
+	])('signs in with the gateway token %s', (_case, jwtConfig, expectedCalls) => {
+		mocks.jwtConfig = jwtConfig;
+
+		const { rerender } = render(<Login />);
+		rerender(<Login />);
+
+		expect(mocks.handleJwtSignIn).toHaveBeenCalledTimes(expectedCalls);
+	});
+
+	it('shows why the gateway token was refused', async () => {
+		mocks.jwtConfig = { organizationRolesManagedByIdp: false };
+		mocks.handleJwtSignIn.mockRejectedValue(new Error('The sign-in token is invalid.'));
+
+		render(<Login />);
+
+		expect((await screen.findByRole('alert')).textContent).toBe('The sign-in token is invalid.');
+	});
 
 	it('replaces successful cloud sign-up with a check-inbox state', async () => {
 		mocks.searchByPath['/signup'] = { redirect: '/settings' };

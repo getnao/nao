@@ -52,6 +52,7 @@ import { emailService } from './services/email';
 import { githubApiUrl, githubNoreplyEmail, githubOAuthConfig } from './services/github';
 import { augmentPluginsWithGithubEnterprise } from './services/github-enterprise-auth.service';
 import * as gitlabService from './services/gitlab';
+import { augmentPluginsWithJwtAuth } from './services/jwt-auth.service';
 import { hasFeature, LICENSE_FEATURES } from './services/license.service';
 import { addOrganizationMemberIfMissing } from './services/membership.service';
 import {
@@ -250,6 +251,7 @@ async function createAuthInstance(baseURL: string) {
 	if (ssoEnabled) {
 		augmentSocialProvidersWithMicrosoft(socialProviders);
 		augmentPluginsWithOidc(ssoPlugins);
+		augmentPluginsWithJwtAuth(ssoPlugins);
 	}
 	augmentPluginsWithCloudSso(ssoPlugins);
 

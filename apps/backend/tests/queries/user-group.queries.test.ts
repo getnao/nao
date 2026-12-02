@@ -1875,6 +1875,22 @@ describe('user group queries', () => {
 		expect(await listSsoGroupIds(DIRECT_USER_ID)).toEqual(expect.arrayContaining([viewers.id, admins.id]));
 	});
 
+	it('matches JWT groups by name and env mapping without touching OIDC memberships', async () => {
+		const analysts = await createUserGroup(PROJECT_ID, 'Analysts');
+		const sales = await createSsoMappedGroup(PROJECT_ID, 'Sales', jwtSsoMappings(['sales']));
+		const oidcFinance = await createSsoMappedGroup(PROJECT_ID, 'OIDC Finance', ssoMappings(['finance']));
+		await reconcileSsoUserGroupMemberships(DIRECT_USER_ID, 'oidc', ['finance']);
+
+		await reconcileSsoUserGroupMemberships(DIRECT_USER_ID, 'jwt', ['FINANCE', 'Sales'], {
+			oidcMappings: [{ oidcGroup: 'finance', projectScope: '*', naoUserGroup: 'analysts' }],
+		});
+
+		const jwtGroupIds = await listSsoGroupIds(DIRECT_USER_ID, 'jwt');
+		expect(jwtGroupIds).toEqual(expect.arrayContaining([analysts.id, sales.id]));
+		expect(jwtGroupIds).not.toContain(oidcFinance.id);
+		expect(await listSsoGroupIds(DIRECT_USER_ID, 'oidc')).toEqual([oidcFinance.id]);
+	});
+
 	it('lets env mappings override the same claimed UI group while preserving other UI matches', async () => {
 		const analysts = await createUserGroup(PROJECT_ID, 'Analysts');
 		const uiFinance = await createSsoMappedGroup(PROJECT_ID, 'UI Finance', ssoMappings(['finance']));
@@ -2111,11 +2127,13 @@ describe('user group queries', () => {
 			providers: {
 				oidc: ['finance'],
 				microsoft: [MICROSOFT_GROUP_ID],
+				jwt: ['sales'],
 			},
 		});
 		await db.insert(userGroupMember).values([
 			{ groupId: group.id, userId: DIRECT_USER_ID, provider: 'oidc' },
 			{ groupId: group.id, userId: DIRECT_USER_ID, provider: 'microsoft' },
+			{ groupId: group.id, userId: DIRECT_USER_ID, provider: 'jwt' },
 		]);
 
 		await updateUserGroup(PROJECT_ID, group.id, {
@@ -2125,6 +2143,7 @@ describe('user group queries', () => {
 				providers: {
 					oidc: [],
 					microsoft: [MICROSOFT_GROUP_ID],
+					jwt: [],
 				},
 			},
 		});
@@ -2266,9 +2285,13 @@ function expectOnlyOneFulfilled(
 function microsoftSsoMappings(microsoft: string[], defaultProjectRole?: UserRole): UserGroupSsoMappings {
 	return {
 		version: 1,
-		providers: { oidc: [], microsoft },
+		providers: { oidc: [], microsoft, jwt: [] },
 		...(defaultProjectRole ? { defaultProjectRole } : {}),
 	};
+}
+
+function jwtSsoMappings(jwt: string[]): UserGroupSsoMappings {
+	return { version: 1, providers: { oidc: [], microsoft: [], jwt } };
 }
 
 function ssoMappings(oidc: string[], defaultProjectRole?: UserRole) {
@@ -2277,6 +2300,7 @@ function ssoMappings(oidc: string[], defaultProjectRole?: UserRole) {
 		providers: {
 			oidc,
 			microsoft: [],
+			jwt: [],
 		},
 		...(defaultProjectRole ? { defaultProjectRole } : {}),
 	};

@@ -34,6 +34,13 @@ export async function isOidcOrganizationRoleMappingActive(): Promise<boolean> {
 	return hasFeature(LICENSE_FEATURES.sso);
 }
 
+export async function isJwtOrganizationRoleMappingActive(): Promise<boolean> {
+	if (!hasConfiguredJwtOrganizationRoleMapping()) {
+		return false;
+	}
+	return hasFeature(LICENSE_FEATURES.sso);
+}
+
 export async function isMicrosoftOrganizationRoleMappingActive(): Promise<boolean> {
 	const parsed = parseEntraGroupOrganizationRoleMapping(env.AZURE_AD_GROUP_NAO_ROLE_MAPPING);
 	if (!isMicrosoftConfigured() || parsed.status !== 'valid' || parsed.mapping.size === 0) {
@@ -106,6 +113,24 @@ export async function syncOrganizationRoleFromMicrosoftGroups(userId: string, gr
 		}
 	} catch (error) {
 		logger.error('Failed to sync organization role from Microsoft Entra groups', {
+			source: 'system',
+			context: { userId, error: serializeError(error) },
+		});
+	}
+}
+
+export async function syncOrganizationRoleFromJwtGroups(userId: string, groups: string[]): Promise<void> {
+	try {
+		if (!(await isJwtOrganizationRoleMappingActive())) {
+			return;
+		}
+		const mapping = parseGroupOrganizationRoleMapping(env.JWT_AUTH_GROUP_NAO_ROLE_MAPPING);
+		const organizationRole = resolveOrganizationRoleFromGroups(groups, mapping);
+		if (organizationRole) {
+			await applyOrganizationRole(userId, organizationRole);
+		}
+	} catch (error) {
+		logger.error('Failed to sync organization role from JWT groups', {
 			source: 'system',
 			context: { userId, error: serializeError(error) },
 		});
@@ -201,8 +226,15 @@ function hasConfiguredOrganizationRoleMapping(): boolean {
 	if (isOidcConfigured() && parseGroupOrganizationRoleMapping(env.OIDC_GROUP_NAO_ROLE_MAPPING).size > 0) {
 		return true;
 	}
+	if (hasConfiguredJwtOrganizationRoleMapping()) {
+		return true;
+	}
 	const entraMapping = parseEntraGroupOrganizationRoleMapping(env.AZURE_AD_GROUP_NAO_ROLE_MAPPING);
 	return isMicrosoftConfigured() && entraMapping.status === 'valid' && entraMapping.mapping.size > 0;
+}
+
+function hasConfiguredJwtOrganizationRoleMapping(): boolean {
+	return env.JWT_AUTH_ENABLED && parseGroupOrganizationRoleMapping(env.JWT_AUTH_GROUP_NAO_ROLE_MAPPING).size > 0;
 }
 
 /** Guards the invariant that an organization keeps at least one admin. */

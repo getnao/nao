@@ -1,9 +1,9 @@
 import { createFileRoute, Link, useNavigate, useRouter } from '@tanstack/react-router';
 import { useForm } from '@tanstack/react-form';
-import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { useEffect, useRef, useState } from 'react';
 import type { ChallengeMethod } from '@/components/two-factor-challenge';
-import { handleSsoSignIn, sendVerificationEmail, signIn, twoFactor } from '@/lib/auth-client';
+import { handleJwtSignIn, handleSsoSignIn, sendVerificationEmail, signIn, twoFactor } from '@/lib/auth-client';
 import { AuthForm, FormTextField } from '@/components/auth-form';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -111,27 +111,32 @@ export function Login() {
 		},
 	});
 	const isFirstStep = !pendingEmail && !challengeMethod;
+	const isSigningInWithJwt = useJwtSignIn({ oauthAuthorizeUrl, onError: setServerError });
 
 	return (
 		<AuthForm
 			form={form}
 			title={
-				pendingEmail
-					? 'Check your inbox'
-					: challengeMethod
-						? 'Two-factor authentication'
-						: isSsoMode
-							? 'Log in with SSO'
-							: 'Log in'
+				isSigningInWithJwt
+					? 'Signing you in'
+					: pendingEmail
+						? 'Check your inbox'
+						: challengeMethod
+							? 'Two-factor authentication'
+							: isSsoMode
+								? 'Log in with SSO'
+								: 'Log in'
 			}
 			submitText='Log in'
 			serverError={serverError}
-			displaySocialProviders={isFirstStep && !isSsoMode}
+			displaySocialProviders={isFirstStep && !isSsoMode && !isSigningInWithJwt}
 			socialCallbackUrl={oauthAuthorizeUrl ?? safeRedirect ?? undefined}
 			displayEmailPasswordForm={isUserLoginEnabled}
 			emailPasswordDisabledMessage='Email and password login is disabled. Use a configured sign-in provider to continue.'
 			content={
-				pendingEmail ? (
+				isSigningInWithJwt ? (
+					<p className='text-center text-sm text-muted-foreground'>Checking your identity…</p>
+				) : pendingEmail ? (
 					<EmailVerificationPending
 						email={pendingEmail}
 						callbackURL={verificationCallbackURL}
@@ -194,6 +199,40 @@ export function Login() {
 			)}
 		</AuthForm>
 	);
+}
+
+/**
+ * Behind a gateway that adds a signed JWT to every request, signs in once without showing the form.
+ * The refreshed session then sends the user on to their redirect, like any other sign-in.
+ */
+function useJwtSignIn({
+	oauthAuthorizeUrl,
+	onError,
+}: {
+	oauthAuthorizeUrl: string | null;
+	onError: (error: string) => void;
+}) {
+	const jwtConfig = useQuery(trpc.authConfig.jwt.getConfig.queryOptions());
+	const hasAttempted = useRef(false);
+	const { mutate, isPending, isSuccess } = useMutation({
+		mutationFn: handleJwtSignIn,
+		onSuccess: () => {
+			if (oauthAuthorizeUrl) {
+				window.location.href = oauthAuthorizeUrl;
+			}
+		},
+		onError: (error) => onError(error.message),
+	});
+
+	useEffect(() => {
+		if (!jwtConfig.data || hasAttempted.current) {
+			return;
+		}
+		hasAttempted.current = true;
+		mutate();
+	}, [jwtConfig.data, mutate]);
+
+	return isPending || isSuccess;
 }
 
 /** The sign-in answer lists `totp` only for accounts set up with an authenticator app. */

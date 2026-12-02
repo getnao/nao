@@ -8,11 +8,13 @@ import * as projectQueries from '../queries/project.queries';
 import { emailService } from '../services/email';
 import { isGithubSsoEnabled } from '../services/github';
 import { isGitlabSsoEnabled } from '../services/gitlab';
+import { isJwtAuthConfigured } from '../services/jwt-auth.service';
 import { hasFeature, LICENSE_FEATURES } from '../services/license.service';
 import { isMicrosoftConfigured } from '../services/microsoft-auth.service';
 import { getOidcProviderId, isOidcConfigured } from '../services/oidc-auth.service';
 import {
 	inspectSsoToken,
+	isJwtOrganizationRoleMappingActive,
 	isMicrosoftOrganizationRoleMappingActive,
 	isOidcOrganizationRoleMappingActive,
 	isOrganizationRoleMappingActive,
@@ -137,6 +139,14 @@ export const authConfigRoutes = {
 				);
 				return inspectSsoToken(targetUserId);
 			}),
+	},
+	jwt: {
+		getConfig: publicProcedure.query(async () => {
+			if (!isJwtAuthConfigured() || !(await hasFeature(LICENSE_FEATURES.sso))) {
+				return null;
+			}
+			return { organizationRolesManagedByIdp: await isJwtOrganizationRoleMappingActive() };
+		}),
 	},
 	smtp: {
 		isSetup: publicProcedure.query(() => emailService.isEnabled()),

@@ -8,6 +8,7 @@ import { z } from 'zod/v4';
 import {
 	parseEntraGroupNaoGroupMapping,
 	parseEntraGroupOrganizationRoleMapping,
+	parseGroupOrganizationRoleMapping,
 	parseOidcGroupNaoGroupMapping,
 } from './utils/sso-group-mapping';
 
@@ -63,6 +64,25 @@ function parseCommaSeparatedList(value: string | undefined): string[] {
 function blankToUndefined(value: unknown): unknown {
 	return typeof value === 'string' && value.trim() === '' ? undefined : value;
 }
+
+const JWT_AUTH_ALGORITHMS = [
+	'RS256',
+	'RS384',
+	'RS512',
+	'PS256',
+	'PS384',
+	'PS512',
+	'ES256',
+	'ES384',
+	'ES512',
+	'EdDSA',
+] as const;
+
+const enabledFlag = z
+	.enum(['true', 'false'])
+	.optional()
+	.default('false')
+	.transform((value) => value === 'true');
 
 const stripeIdentifier = z.string().trim().min(1);
 
@@ -297,6 +317,42 @@ const baseRawEnvSchema = z.object({
 				'OIDC_GROUP_NAO_GROUP_MAPPING must be comma-separated oidc-group:project-scope:nao-user-group entries without commas or colons in values',
 		}),
 	SSO_SESSION_MAX_AGE: z.coerce.number().int().positive().optional(),
+
+	JWT_AUTH_ENABLED: enabledFlag,
+	JWT_AUTH_JWKS_URL: optionalNonEmptyString,
+	JWT_AUTH_ISSUER: optionalNonEmptyString,
+	JWT_AUTH_AUDIENCE: optionalNonEmptyString,
+	JWT_AUTH_HEADER: z.preprocess(
+		blankToUndefined,
+		z
+			.string()
+			.trim()
+			.regex(/^[A-Za-z0-9-]+$/, { message: 'JWT_AUTH_HEADER must be an HTTP header name' })
+			.default('authorization'),
+	),
+	JWT_AUTH_ALGORITHMS: z
+		.string()
+		.optional()
+		.transform((value) => {
+			const algorithms = parseCommaSeparatedList(value);
+			return algorithms.length > 0 ? algorithms : [...JWT_AUTH_ALGORITHMS];
+		})
+		.pipe(z.array(z.enum(JWT_AUTH_ALGORITHMS))),
+	JWT_AUTH_MAX_TOKEN_AGE: z.preprocess(blankToUndefined, z.coerce.number().int().positive().default(86_400)),
+	JWT_AUTH_SESSION_MAX_AGE: z.preprocess(blankToUndefined, z.coerce.number().int().positive().default(3600)),
+	JWT_AUTH_EMAIL_CLAIM: z.preprocess(blankToUndefined, z.string().trim().default('email')),
+	JWT_AUTH_NAME_CLAIM: z.preprocess(blankToUndefined, z.string().trim().default('name')),
+	JWT_AUTH_GROUPS_CLAIM: z.preprocess(blankToUndefined, z.string().trim().default('groups')),
+	JWT_AUTH_TRUST_EMAIL: enabledFlag,
+	JWT_AUTH_DOMAINS: optionalNonEmptyString,
+	JWT_AUTH_GROUP_NAO_ROLE_MAPPING: optionalNonEmptyString,
+	JWT_AUTH_GROUP_NAO_GROUP_MAPPING: z
+		.string()
+		.optional()
+		.refine((value) => parseOidcGroupNaoGroupMapping(value).status === 'valid', {
+			message:
+				'JWT_AUTH_GROUP_NAO_GROUP_MAPPING must be comma-separated jwt-group:project-scope:nao-user-group entries without commas or colons in values',
+		}),
 
 	SMTP_PASSWORD: z
 		.string()
@@ -652,6 +708,7 @@ const envSchema = rawEnvSchema
 			}
 		}
 	})
+	.superRefine(validateJwtAuthConfiguration)
 	// Refresh tokens must outlive access tokens, otherwise a client can hold a valid
 	// access token it can no longer renew once the refresh token has expired.
 	.refine((e) => e.MCP_REFRESH_TOKEN_TTL > e.MCP_ACCESS_TOKEN_TTL, {
@@ -771,4 +828,62 @@ export function noProjectMessage(): string {
 	return isCloud
 		? 'No project configured. Create a project or ask your organization admin to add you to one.'
 		: 'No project configured. Set NAO_DEFAULT_PROJECT_PATH or NAO_PROJECT_PATHS environment variable.';
+}
+
+/** JWT sign-in trusts whoever holds the signing keys, so an incomplete or ambiguous setup refuses to start. */
+function validateJwtAuthConfiguration(data: z.output<typeof baseRawEnvSchema>, ctx: z.RefinementCtx): void {
+	if (!data.JWT_AUTH_ENABLED) {
+		return;
+	}
+	const fail = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message });
+
+	for (const variable of ['JWT_AUTH_JWKS_URL', 'JWT_AUTH_ISSUER', 'JWT_AUTH_AUDIENCE'] as const) {
+		if (!data[variable]) {
+			fail(variable, `${variable} is required when JWT_AUTH_ENABLED=true`);
+		}
+	}
+	if (data.JWT_AUTH_JWKS_URL && !isSecureUrl(data.JWT_AUTH_JWKS_URL)) {
+		fail('JWT_AUTH_JWKS_URL', 'JWT_AUTH_JWKS_URL must be an https URL');
+	}
+	if (data.NAO_MODE === 'cloud') {
+		fail('JWT_AUTH_ENABLED', 'JWT_AUTH_ENABLED cannot be set when NAO_MODE=cloud');
+	}
+	if (data.OIDC_PROVIDER_ID === 'jwt') {
+		fail('OIDC_PROVIDER_ID', 'OIDC_PROVIDER_ID cannot be "jwt" when JWT_AUTH_ENABLED=true');
+	}
+	const invalidRoleMappingEntries = findInvalidRoleMappingEntries(data.JWT_AUTH_GROUP_NAO_ROLE_MAPPING);
+	if (invalidRoleMappingEntries.length > 0) {
+		fail(
+			'JWT_AUTH_GROUP_NAO_ROLE_MAPPING',
+			`JWT_AUTH_GROUP_NAO_ROLE_MAPPING entries must be group:role with role admin, user or viewer: ${invalidRoleMappingEntries.join(', ')}`,
+		);
+	}
+	if (
+		data.JWT_AUTH_GROUP_NAO_ROLE_MAPPING &&
+		(data.OIDC_GROUP_NAO_ROLE_MAPPING || data.AZURE_AD_GROUP_NAO_ROLE_MAPPING)
+	) {
+		fail(
+			'JWT_AUTH_GROUP_NAO_ROLE_MAPPING',
+			'JWT_AUTH_GROUP_NAO_ROLE_MAPPING cannot be combined with another identity provider role mapping',
+		);
+	}
+}
+
+/** A mistyped entry would silently drop out of the mapping and loosen the group check at sign-in. */
+function findInvalidRoleMappingEntries(raw: string | undefined): string[] {
+	return (raw ?? '')
+		.split(',')
+		.map((entry) => entry.trim())
+		.filter((entry) => entry && parseGroupOrganizationRoleMapping(entry).size === 0);
+}
+
+function isSecureUrl(value: string): boolean {
+	try {
+		const url = new URL(value);
+		return (
+			url.protocol === 'https:' || (url.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(url.hostname))
+		);
+	} catch {
+		return false;
+	}
 }
