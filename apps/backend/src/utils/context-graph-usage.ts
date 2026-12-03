@@ -8,6 +8,10 @@ export type ContextNodeUsage = Partial<Record<ContextUsageSignal, number>>;
 
 const TABLE_IN_PATH = /table=([A-Za-z0-9_]+)/;
 const FROM_OR_JOIN = /\b(distinct\s+)?(?:from|join)\s+([\w$.`"[\]-]+)(\s*\()?/gi;
+const RELATION = /[\w$.`"[\]-]+(?:\s+(?:as\s+)?\w+)?/.source;
+/** The relations after the first of a comma-separated `FROM` list, as in `from orders o, payments p`. */
+const COMMA_RELATIONS = new RegExp(String.raw`\bfrom\s+${RELATION}((?:\s*,\s*${RELATION})+)`, 'gi');
+const LIST_KEYWORDS = new Set(['lateral', 'unnest', 'table', 'values']);
 const FUNCTION_WITH_FROM = /\b(?:extract|substring|trim|overlay)\s*\([^()]*\)/gi;
 const CTE_NAME = /\b(\w+)\s+as\s*\(/gi;
 const TABLE_NAME = /^[a-z_][a-z0-9_]*$/;
@@ -49,24 +53,31 @@ export function withQueriedTables(graph: ContextGraph, usage: Map<string, Contex
 /** Reads the tables a query reads after `from` or `join`, without its CTEs, table functions and system tables. */
 export function findQueriedTables(sql: string): string[] {
 	const cteNames = new Set([...sql.matchAll(CTE_NAME)].map((match) => match[1].toLowerCase()));
-	const tables = [...sql.replace(FUNCTION_WITH_FROM, '').matchAll(FROM_OR_JOIN)].flatMap(
-		([, distinct, reference, parenthesis]) => {
-			const parts = reference
-				.replace(/[`"[\]]/g, '')
-				.toLowerCase()
-				.split('.');
-			const table = parts.at(-1) ?? '';
-			const isTable =
-				!distinct &&
-				!parenthesis &&
-				TABLE_NAME.test(table) &&
-				!QUERY_RESULT.test(table) &&
-				!cteNames.has(table) &&
-				!parts.some((part) => SYSTEM_SCHEMAS.includes(part));
-			return isTable ? [table] : [];
-		},
-	);
-	return [...new Set(tables)];
+	const stripped = sql.replace(FUNCTION_WITH_FROM, '');
+	const references = [
+		...[...stripped.matchAll(FROM_OR_JOIN)].flatMap(([, distinct, reference, parenthesis]) =>
+			distinct || parenthesis ? [] : [reference],
+		),
+		...[...stripped.matchAll(COMMA_RELATIONS)].flatMap(([, list]) =>
+			list.split(',').flatMap((relation) => relation.trim().split(/\s+/)[0] || []),
+		),
+	];
+	return [...new Set(references.flatMap((reference) => tableOfReference(reference, cteNames)))];
+}
+
+function tableOfReference(reference: string, cteNames: Set<string>): string[] {
+	const parts = reference
+		.replace(/[`"[\]]/g, '')
+		.toLowerCase()
+		.split('.');
+	const table = parts.at(-1) ?? '';
+	const isTable =
+		TABLE_NAME.test(table) &&
+		!QUERY_RESULT.test(table) &&
+		!LIST_KEYWORDS.has(table) &&
+		!cteNames.has(table) &&
+		!parts.some((part) => SYSTEM_SCHEMAS.includes(part));
+	return isTable ? [table] : [];
 }
 
 function queriedTableNode(nodeId: string): ContextGraphNode {

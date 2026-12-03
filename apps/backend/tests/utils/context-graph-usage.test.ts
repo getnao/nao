@@ -116,6 +116,11 @@ describe('findQueriedTables', () => {
 		{ sql: 'select * from unnest([1, 2]) join generate_series(1, 3) on true', tables: [] },
 		{ sql: 'select * from information_schema.columns where a is distinct from b', tables: [] },
 		{ sql: 'select * from query_3ed95f8f', tables: [] },
+		{
+			sql: 'select * from orders o, raw.payments as p, customers where o.id = p.id',
+			tables: ['orders', 'payments', 'customers'],
+		},
+		{ sql: 'select * from events e, lateral flatten(input => e.tags) group by a, b', tables: ['events'] },
 	])('reads $tables from $sql', ({ sql, tables }) => {
 		expect(findQueriedTables(sql)).toEqual(tables);
 	});

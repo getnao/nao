@@ -5,9 +5,9 @@ import { buildContextGraph, type ContextGraph } from '../../src/utils/context-gr
 const TABLES = 'databases/type=bigquery/database=prod/schema=silver';
 const DBT_REPO = 'repos/https:/github.com/acme/dbt';
 
-function graphOf(files: Record<string, string>, tableFiles: string[] = []): ContextGraph {
+function graphOf(files: Record<string, string>, filesWithoutText: string[] = []): ContextGraph {
 	return buildContextGraph({
-		files: [...Object.keys(files), ...tableFiles],
+		files: [...Object.keys(files), ...filesWithoutText],
 		texts: new Map(Object.entries(files)),
 		hiddenFromAgent: new Set(['tests/orders.yml']),
 	});
@@ -32,6 +32,7 @@ describe('buildContextGraph', () => {
 		{ written: 'read `table=orders/columns.md`', expected: 'path table:orders' },
 		{ written: 'query fct_orders', expected: 'uses table:fct_orders' },
 		{ written: 'count the `users`', expected: 'uses table:users' },
+		{ written: 'run `scripts/backfill.py`', expected: 'path file:/scripts/backfill.py' },
 		{ written: 'count analytics.users', expected: 'uses table:users' },
 		{ written: 'one folder per repo, `repos/<name>/`', expected: 'pattern folder:/repos/' },
 		{ written: 'docs in `models/**/schema.yml`', expected: `pattern folder:/${DBT_REPO}/models/` },
@@ -54,6 +55,7 @@ describe('buildContextGraph', () => {
 				`${TABLES}/table=orders/columns.md`,
 				`${TABLES}/table=fct_orders/columns.md`,
 				`${TABLES}/table=users/columns.md`,
+				'scripts/backfill.py',
 			],
 		);
 
@@ -62,7 +64,10 @@ describe('buildContextGraph', () => {
 
 	it('reads dbt lineage, table descriptions and model files as table links', () => {
 		const graph = graphOf(
-			{ 'models/fct_orders.sql': "select * from {{ ref('stg_orders') }} join {{ source('shop', 'raw_items') }}" },
+			{
+				'models/fct_orders.sql':
+					"select * from {{ ref('stg_orders') }} join {{ source('shop', 'raw_items') }} join {{ ref('billing', 'stg_invoices', v=2) }}",
+			},
 			[`${TABLES}/table=fct_orders/description.md`, `${TABLES}/table=fct_orders/preview.md`],
 		);
 		const withDescription = buildContextGraph({
@@ -74,7 +79,11 @@ describe('buildContextGraph', () => {
 			hiddenFromAgent: new Set(),
 		});
 
-		expect(edgesFrom(graph, 'table:fct_orders')).toEqual(['ref table:stg_orders', 'ref table:raw_items']);
+		expect(edgesFrom(graph, 'table:fct_orders')).toEqual([
+			'ref table:stg_orders',
+			'ref table:stg_invoices',
+			'ref table:raw_items',
+		]);
 		expect(edgesFrom(graph, 'file:/models/fct_orders.sql')).toContain('defines table:fct_orders');
 		expect(edgesFrom(withDescription, 'table:fct_orders')).toContain('mention table:stg_orders');
 		expect(graph.nodes.find((node) => node.id === 'table:fct_orders')).toMatchObject({ synced: true, dbt: true });

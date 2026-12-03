@@ -52,7 +52,8 @@ export function useNewToolOutputs<Output>({
 				handledToolCalls.set(chatId, handOutputsOver(settledOutputs, new Set(), onOutputRef.current));
 			} else if (savedMessages) {
 				const pastOutputs = listSettledOutputs<Output>(savedMessages, toolName);
-				handledToolCalls.set(chatId, new Set(pastOutputs.map(({ toolCallId }) => toolCallId)));
+				const pastToolCallIds = new Set(pastOutputs.map(({ toolCallId }) => toolCallId));
+				handledToolCalls.set(chatId, handOutputsOver(settledOutputs, pastToolCallIds, onOutputRef.current));
 			}
 			return;
 		}

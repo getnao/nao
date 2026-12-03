@@ -232,9 +232,9 @@ function GraphSection() {
 				The hub has a graph of the context: each table, file and folder is a node, linked when one names the
 				other, like a dbt <Code>ref()</Code>, a path written in <Code>RULES.md</Code> or a table named in a
 				description. Each node counts how often the agents touched it in users&apos; chats lately, through
-				reads, greps, SQL queries and skill loads. A table is either synced into the context, queried by the
-				agents without being in the context, a view of nao&apos;s own database queried in admin mode, or only
-				inferred from the dbt project and never queried.
+				reads, folder listings, greps, searches, SQL queries and skill loads. A table is either synced into the
+				context, queried by the agents without being in the context, a view of nao&apos;s own database queried
+				in admin mode, or only inferred from the dbt project and never queried.
 			</Span>
 			<List>
 				<ListItem>

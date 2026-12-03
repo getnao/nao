@@ -58,7 +58,7 @@ export interface ContextGraphSource {
 export const TABLE_DESCRIPTION_FILES = new Set(['description.md', 'annotations.md', 'ai_summary.md']);
 
 const TABLE_FOLDER = /table=([A-Za-z0-9_]+)$/;
-const REF_CALL = /ref\(\s*['"]([A-Za-z0-9_]+)['"]\s*\)/g;
+const REF_CALL = /ref\(\s*(?:['"][A-Za-z0-9_]+['"]\s*,\s*)?['"]([A-Za-z0-9_]+)['"]\s*(?:,[^)]*)?\)/g;
 const SOURCE_CALL = /source\(\s*['"][A-Za-z0-9_]+['"]\s*,\s*['"]([A-Za-z0-9_]+)['"]\s*\)/g;
 const PATH_SEGMENT = String.raw`(?:[\w.=<>*-]|\{[\w,]+\})+`;
 const PATH_TOKEN = new RegExp(
@@ -82,9 +82,10 @@ const SKILL_FOLDER_FILE = 'skill.md';
  */
 export function buildContextGraph(source: ContextGraphSource): ContextGraph {
 	const tableFolders = findTableFolders(source.files);
-	const contentFiles = source.files.filter((file) => !isTableFolderFile(file) && source.texts.has(file));
+	const contentFiles = source.files.filter((file) => !isTableFolderFile(file));
+	const textFiles = contentFiles.filter((file) => source.texts.has(file));
 	const dbtModels = new Map(
-		contentFiles.filter((file) => file.endsWith('.sql')).map((file) => [path.posix.basename(file, '.sql'), file]),
+		textFiles.filter((file) => file.endsWith('.sql')).map((file) => [path.posix.basename(file, '.sql'), file]),
 	);
 	const textOf = (file: string) => source.texts.get(file) ?? '';
 
@@ -99,10 +100,10 @@ export function buildContextGraph(source: ContextGraphSource): ContextGraph {
 
 	const edges = deduplicate([
 		...lineageEdges,
-		...filePathEdges(contentFiles, textOf, resolver),
-		...fileNameEdges(contentFiles, textOf, tableNames),
+		...filePathEdges(textFiles, textOf, resolver),
+		...fileNameEdges(textFiles, textOf, tableNames),
 		...tableMentionEdges(tableFolders, textOf, tableMatcher),
-		...fileToTableEdges(contentFiles, textOf, tableMatcher, dbtModels),
+		...fileToTableEdges(textFiles, textOf, tableMatcher, dbtModels),
 	]);
 	const linked = new Set(edges.map((item) => `${item.source}\n${item.target}`));
 	edges.push(

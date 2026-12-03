@@ -179,12 +179,13 @@ async function loadGraph(context: ToolContext): Promise<{ graph: ContextGraph; u
 function listGraphNodes(graph: ContextGraph, input: z.infer<typeof listInputSchema>): GraphNodeSummary[] {
 	const text = input.text?.toLowerCase();
 	const sortKey = input.sort_by === 'links' ? 'links' : 'toolCalls';
+	const linkCounts = countLinks(graph.edges);
 	return graph.nodes
 		.filter((node) => !input.type || node.type === input.type)
 		.filter((node) => !input.table_source || (node.type === 'table' && tableSource(node) === input.table_source))
 		.filter((node) => !text || `${node.label} ${node.path ?? ''}`.toLowerCase().includes(text))
 		.filter((node) => !input.untouched || isUntouched(node))
-		.map((node) => summarizeNode(graph, node))
+		.map((node) => summarizeNode(node, linkCounts.get(node.id) ?? 0))
 		.sort((left, right) => right[sortKey] - left[sortKey] || left.name.localeCompare(right.name));
 }
 
@@ -197,7 +198,7 @@ function describeGraphNode(graph: ContextGraph, node: ContextGraphNode): GraphNo
 			: [];
 	};
 	return {
-		...summarizeNode(graph, node),
+		...summarizeNode(node, countLinks(graph.edges).get(node.id) ?? 0),
 		usage: node.usage ?? {},
 		linksTo: graph.edges
 			.filter((edge) => edge.source === node.id)
@@ -226,7 +227,16 @@ function findGraphNode(graph: ContextGraph, reference: string): ContextGraphNode
 	return byName.length === 1 ? byName[0] : null;
 }
 
-function summarizeNode(graph: ContextGraph, node: ContextGraphNode): GraphNodeSummary {
+function countLinks(edges: ContextGraphEdge[]): Map<string, number> {
+	const counts = new Map<string, number>();
+	for (const { source, target } of edges) {
+		counts.set(source, (counts.get(source) ?? 0) + 1);
+		counts.set(target, (counts.get(target) ?? 0) + 1);
+	}
+	return counts;
+}
+
+function summarizeNode(node: ContextGraphNode, links: number): GraphNodeSummary {
 	return {
 		id: node.id,
 		type: node.type,
@@ -234,7 +244,7 @@ function summarizeNode(graph: ContextGraph, node: ContextGraphNode): GraphNodeSu
 		path: node.path ?? null,
 		toolCalls: countGraphUsage(node.usage, 'all'),
 		chats: countGraphUsage(node.usage, 'chats'),
-		links: graph.edges.filter((edge) => edge.source === node.id || edge.target === node.id).length,
+		links,
 		...(node.type === 'table' && { source: tableSource(node), dbtModel: Boolean(node.dbt) }),
 		...(node.ignored && { hiddenFromAgent: true }),
 	};
