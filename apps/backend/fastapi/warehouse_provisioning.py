@@ -7,6 +7,8 @@ from nao_core.cloud import is_nao_cloud
 from nao_core.config.databases import parse_database_config
 from pydantic import ValidationError
 
+BIGQUERY_TOKEN_URI = "https://oauth2.googleapis.com/token"
+
 ALLOWED_SSH_TUNNEL_FIELDS = {
     "ssh_host",
     "ssh_port",
@@ -285,7 +287,7 @@ def validate_warehouse_credentials(
             "name": provider,
         }
     )
-    _assert_safe_warehouse_hosts(sanitized_credentials)
+    _assert_safe_warehouse_endpoints(provider, sanitized_credentials)
     connection = config.connect()
     try:
         schemas = []
@@ -306,9 +308,21 @@ def validate_warehouse_credentials(
         connection.disconnect()
 
 
-def _assert_safe_warehouse_hosts(credentials: dict[str, object]) -> None:
+def _assert_safe_warehouse_endpoints(
+    provider: str, credentials: dict[str, object]
+) -> None:
     if not is_nao_cloud():
         return
+
+    if provider == "bigquery":
+        credentials_json = credentials.get("credentials_json")
+        if (
+            not isinstance(credentials_json, dict)
+            or credentials_json.get("token_uri") != BIGQUERY_TOKEN_URI
+        ):
+            raise ValueError(
+                f"BigQuery credentials_json.token_uri must be {BIGQUERY_TOKEN_URI!r}"
+            )
 
     ssh_tunnel = credentials.get("ssh_tunnel")
     if isinstance(ssh_tunnel, dict):

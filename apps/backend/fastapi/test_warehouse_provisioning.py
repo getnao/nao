@@ -429,6 +429,44 @@ def test_cloud_validation_rejects_rebound_private_host(monkeypatch):
     config.connect.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    ("token_uri", "is_allowed"),
+    [
+        ("https://oauth2.googleapis.com/token", True),
+        ("http://10.0.0.8/internal/action", False),
+    ],
+)
+def test_cloud_validation_requires_canonical_bigquery_token_uri(
+    monkeypatch, token_uri, is_allowed
+):
+    connection = Mock()
+    config = Mock()
+    config.connect.return_value = connection
+    config.get_schemas.return_value = []
+    monkeypatch.setenv("NAO_MODE", "cloud")
+    monkeypatch.setattr(
+        "warehouse_provisioning.parse_database_config", lambda _: config
+    )
+
+    credentials = {
+        "project_id": "nao-analytics",
+        "credentials_json": {
+            **BIGQUERY_CREDENTIALS_JSON,
+            "token_uri": token_uri,
+        },
+    }
+    if is_allowed:
+        assert validate_warehouse_credentials("bigquery", credentials) == []
+        config.connect.assert_called_once_with()
+        connection.disconnect.assert_called_once_with()
+        return
+
+    with pytest.raises(ValueError, match="credentials_json.token_uri"):
+        validate_warehouse_credentials("bigquery", credentials)
+
+    config.connect.assert_not_called()
+
+
 def test_validate_notion_context_returns_accessible_pages(monkeypatch):
     notion_provider = importlib.import_module(
         "nao_core.commands.sync.providers.notion.provider"
