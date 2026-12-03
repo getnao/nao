@@ -470,7 +470,7 @@ export const countUnreadAutomationRuns = async (projectId: string, userId: strin
 	return row?.value ?? 0;
 };
 
-/** The runs that carry a chat, across every project of the automations the user owns. */
+/** The runs that carry a live chat, across every project of the automations the user owns. */
 export const listRecentAutomationRunsOfUser = async (userId: string, since: Date, limit: number) => {
 	await failStaleAutomationRuns();
 	return db
@@ -485,13 +485,8 @@ export const listRecentAutomationRunsOfUser = async (userId: string, since: Date
 		})
 		.from(s.automationRun)
 		.innerJoin(s.automation, eq(s.automation.id, s.automationRun.automationId))
-		.where(
-			and(
-				eq(s.automation.userId, userId),
-				isNotNull(s.automationRun.chatId),
-				gte(s.automationRun.startedAt, since),
-			),
-		)
+		.innerJoin(s.chat, eq(s.chat.id, s.automationRun.chatId))
+		.where(and(eq(s.automation.userId, userId), isNull(s.chat.deletedAt), gte(s.automationRun.startedAt, since)))
 		.orderBy(desc(s.automationRun.startedAt))
 		.limit(limit)
 		.execute();

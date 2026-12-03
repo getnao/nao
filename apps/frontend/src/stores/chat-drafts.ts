@@ -1,8 +1,9 @@
 import { useSyncExternalStore } from 'react';
 import { Store } from './abstract-store';
+import type { CitationData } from '@nao/shared/types';
 import type { SelectedMention } from 'prompt-mentions';
 
-export type ChatDraft = { text: string; mentions: SelectedMention[] };
+export type ChatDraft = { text: string; citations?: CitationData[]; mentions: SelectedMention[] };
 
 const STORAGE_KEY = 'nao-chat-drafts';
 
@@ -46,6 +47,8 @@ class ChatDraftStore extends Store<Record<string, ChatDraft>> {
 		this.notify();
 	};
 }
+
+export const EMPTY_CHAT_DRAFT: ChatDraft = { text: '', mentions: [] };
 
 export const chatDraftStore = new ChatDraftStore();
 

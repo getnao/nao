@@ -29,16 +29,25 @@ import {
 } from '@/lib/chat-tasks';
 import { cn, hideIf } from '@/lib/utils';
 import { trpc } from '@/main';
-import { chatDraftStore, useChatDrafts } from '@/stores/chat-drafts';
+import { chatDraftStore, EMPTY_CHAT_DRAFT, useChatDrafts } from '@/stores/chat-drafts';
 
 const TASKS_REFETCH_INTERVAL_MS = 30_000;
 const SETTLED_INITIAL_COUNT = 5;
 
 type TaskActionHandler = (chatId: string, action: ChatTaskAction, snoozeUntil?: number) => void;
+type TaskRowContext = { onAction: TaskActionHandler; resumeOnboarding: boolean };
 
-export function SidebarTasks({ isCollapsed, isViewer }: { isCollapsed: boolean; isViewer: boolean }) {
+export function SidebarTasks({
+	isCollapsed,
+	isViewer,
+	resumeOnboarding,
+}: {
+	isCollapsed: boolean;
+	isViewer: boolean;
+	resumeOnboarding: boolean;
+}) {
 	const tasks = useChatTasks();
-	const onAction = useTaskAction();
+	const rowContext = { onAction: useTaskAction(), resumeOnboarding };
 	const groups = groupTasksByStatus(tasks);
 
 	return (
@@ -49,7 +58,7 @@ export function SidebarTasks({ isCollapsed, isViewer }: { isCollapsed: boolean; 
 			)}
 		>
 			<div className='flex-1 min-h-0 overflow-y-auto'>
-				<TaskSections sections={TOP_TASK_SECTIONS} groups={groups} onAction={onAction} />
+				<TaskSections sections={TOP_TASK_SECTIONS} groups={groups} rowContext={rowContext} />
 				{tasks.length === 0 && (
 					<div className='p-4 text-center text-sm text-muted-foreground'>
 						{isViewer ? 'No chats shared with you.' : 'Nothing to do yet. Start a new chat!'}
@@ -57,7 +66,7 @@ export function SidebarTasks({ isCollapsed, isViewer }: { isCollapsed: boolean; 
 				)}
 			</div>
 			<div className='shrink-0 max-h-[45%] overflow-y-auto pt-4 pb-2'>
-				<TaskSections sections={BOTTOM_TASK_SECTIONS} groups={groups} onAction={onAction} />
+				<TaskSections sections={BOTTOM_TASK_SECTIONS} groups={groups} rowContext={rowContext} />
 			</div>
 		</div>
 	);
@@ -66,16 +75,22 @@ export function SidebarTasks({ isCollapsed, isViewer }: { isCollapsed: boolean; 
 function TaskSections({
 	sections,
 	groups,
-	onAction,
+	rowContext,
 }: {
 	sections: { status: ChatTaskStatus; label: string }[];
 	groups: Record<ChatTaskStatus, SidebarTask[]>;
-	onAction: TaskActionHandler;
+	rowContext: TaskRowContext;
 }) {
 	return (
 		<div>
 			{sections.map(({ status, label }) => (
-				<TaskSection key={status} status={status} label={label} tasks={groups[status]} onAction={onAction} />
+				<TaskSection
+					key={status}
+					status={status}
+					label={label}
+					tasks={groups[status]}
+					rowContext={rowContext}
+				/>
 			))}
 		</div>
 	);
@@ -133,7 +148,7 @@ function useTaskAction(): TaskActionHandler {
 
 	return (chatId, action, snoozeUntil) => {
 		if (action === 'settle') {
-			chatDraftStore.set(chatId, { text: '', mentions: [] });
+			chatDraftStore.set(chatId, EMPTY_CHAT_DRAFT);
 		}
 		mutate({ chatId, action, snoozeUntil });
 	};
@@ -143,12 +158,12 @@ function TaskSection({
 	status,
 	label,
 	tasks,
-	onAction,
+	rowContext,
 }: {
 	status: ChatTaskStatus;
 	label: string;
 	tasks: SidebarTask[];
-	onAction: TaskActionHandler;
+	rowContext: TaskRowContext;
 }) {
 	const { isOpen, toggle } = useSidebarSectionOpen(`section:tasks:${status}`);
 	const [expanded, setExpanded] = useState(false);
@@ -179,7 +194,7 @@ function TaskSection({
 			{isOpen && (
 				<div className='space-y-0.5'>
 					{visibleTasks.map((task) => (
-						<TaskRow key={task.chatId} task={task} onAction={onAction} />
+						<TaskRow key={task.chatId} task={task} context={rowContext} />
 					))}
 					{status === 'settled' && tasks.length > SETTLED_INITIAL_COUNT && (
 						<button
@@ -196,17 +211,13 @@ function TaskSection({
 	);
 }
 
-function TaskRow({ task, onAction }: { task: SidebarTask; onAction: TaskActionHandler }) {
+function TaskRow({ task, context }: { task: SidebarTask; context: TaskRowContext }) {
 	const activity = useChatActivity(task.chatId);
 	const isSettled = task.status === 'settled';
-	const link =
-		task.source === 'shared' && task.shareId
-			? ({ to: '/shared-chat/$shareId', params: { shareId: task.shareId } } as const)
-			: ({ to: '/$chatId', params: { chatId: task.chatId } } as const);
 
 	return (
 		<Link
-			{...link}
+			{...getTaskLink(task, context.resumeOnboarding)}
 			className='group relative w-full rounded-md px-2 py-1.5 min-w-0 flex gap-2 items-center transition-[background-color,opacity]'
 			inactiveProps={{
 				className: cn(
@@ -229,9 +240,20 @@ function TaskRow({ task, onAction }: { task: SidebarTask; onAction: TaskActionHa
 			<div className='flex items-center group-hover:invisible group-has-data-[state=open]:invisible'>
 				<TaskMeta task={task} />
 			</div>
-			{task.status !== 'working' && <TaskActions task={task} onAction={onAction} />}
+			{task.status !== 'working' && <TaskActions task={task} onAction={context.onAction} />}
 		</Link>
 	);
+}
+
+/** An unfinished project setup reopens in onboarding, where its controls live. */
+function getTaskLink(task: SidebarTask, resumeOnboarding: boolean) {
+	if (task.isOnboarding && resumeOnboarding) {
+		return { to: '/onboarding', search: { chatId: task.chatId } } as const;
+	}
+	if (task.source === 'shared' && task.shareId) {
+		return { to: '/shared-chat/$shareId', params: { shareId: task.shareId } } as const;
+	}
+	return { to: '/$chatId', params: { chatId: task.chatId } } as const;
 }
 
 function TaskSourceIcon({ task }: { task: SidebarTask }) {

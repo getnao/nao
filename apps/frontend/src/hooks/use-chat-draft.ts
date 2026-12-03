@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef } from 'react';
-import type { PromptHandle } from 'prompt-mentions';
 import type { ChatDraft } from '@/stores/chat-drafts';
 import { chatDraftStore } from '@/stores/chat-drafts';
 
@@ -10,12 +9,10 @@ import { chatDraftStore } from '@/stores/chat-drafts';
 export function useChatDraft({
 	chatId,
 	enabled,
-	promptRef,
 	onRestore,
 }: {
 	chatId: string | undefined;
 	enabled: boolean;
-	promptRef: React.RefObject<PromptHandle | null>;
 	onRestore: (draft: ChatDraft | undefined) => void;
 }) {
 	const draftChatIdRef = useRef<string | undefined>(undefined);
@@ -35,13 +32,10 @@ export function useChatDraft({
 		draftChatIdRef.current = chatId;
 	}, [chatId, enabled]);
 
-	return useCallback(
-		(text: string) => {
-			const draftChatId = draftChatIdRef.current;
-			if (draftChatId) {
-				chatDraftStore.set(draftChatId, { text, mentions: promptRef.current?.getMentions() ?? [] });
-			}
-		},
-		[promptRef],
-	);
+	return useCallback((draft: ChatDraft) => {
+		const draftChatId = draftChatIdRef.current;
+		if (draftChatId) {
+			chatDraftStore.set(draftChatId, draft);
+		}
+	}, []);
 }

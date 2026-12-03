@@ -267,7 +267,11 @@ export function Sidebar() {
 					isTrial={project.data === null}
 				/>
 			) : sidebarMode === 'tasks' ? (
-				<SidebarTasks isCollapsed={effectiveIsCollapsed} isViewer={isViewer} />
+				<SidebarTasks
+					isCollapsed={effectiveIsCollapsed}
+					isViewer={isViewer}
+					resumeOnboarding={(project.isSuccess && project.data === null) || limbo}
+				/>
 			) : (
 				<>
 					<SidebarAutomationsNav isCollapsed={effectiveIsCollapsed} enabled={showAutomations} />

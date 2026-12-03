@@ -87,6 +87,7 @@ import { hasAnyStoryReference, mayCarryStories, readDroppedReferences } from '@/
 import { takePendingStoryReferences, usePendingStoryReferences } from '@/stores/story-references';
 import { messageQueueStore } from '@/stores/chat-message-queue';
 import { chatInputRestoreStore, useChatInputRestore } from '@/stores/chat-input-restore';
+import { EMPTY_CHAT_DRAFT } from '@/stores/chat-drafts';
 import { ChatPendingCitationStore, chatPendingCitationStore, toMessageCitations } from '@/stores/chat-pending-citation';
 import { useChatPendingCitations } from '@/hooks/use-chat-pending-citation';
 import {
@@ -368,16 +369,20 @@ function ChatInputBase({
 	const saveDraft = useChatDraft({
 		chatId,
 		enabled: !!allowQueueing && variant === 'default',
-		promptRef,
 		onRestore: (draft) => {
 			if (draft) {
-				setInputText(fillPrompt(draft.text, [], draft.mentions));
+				setInputText(fillPrompt(draft.text, draft.citations, draft.mentions));
 				return;
 			}
 			promptRef.current?.clear();
 			setInputText('');
 		},
 	});
+	const saveDraftOf = (text: string) => {
+		const snapshot = citationStore.getSnapshot();
+		const pendingCitations = snapshot?.chatId === citationScope ? snapshot.citations : [];
+		saveDraft({ ...toMessageCitations(pendingCitations, text), mentions: promptRef.current?.getMentions() ?? [] });
+	};
 
 	const queryClient = useQueryClient();
 	const currentProjectId = project.data?.id;
@@ -587,7 +592,7 @@ function ChatInputBase({
 				setMentions(mentions);
 				promptRef.current?.clear();
 				setInputText('');
-				saveDraft('');
+				saveDraft(EMPTY_CHAT_DRAFT);
 
 				const { images, documents } = attachmentUpload.getPayload();
 				attachmentUpload.clearAttachments();
@@ -804,7 +809,7 @@ function ChatInputBase({
 						citationOptions={citationPills.options}
 						onChange={(value) => {
 							setInputText(value);
-							saveDraft(value);
+							saveDraftOf(value);
 						}}
 						onEnter={(value, mentions) => submitMessage(value, mentions)}
 						onMentionDeleted={citationPills.handleMentionDeleted}
