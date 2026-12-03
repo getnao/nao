@@ -179,10 +179,7 @@ export function CustomStoryPreviewPage({ chatId, storySlug, authorName, isOwner 
 					}
 					files={
 						content && (
-							<div
-								className='h-full'
-								style={showAskBar ? { paddingBottom: STORY_ASK_BAR_INSET } : undefined}
-							>
+							<div className='h-full pb-[var(--ask-bar-inset,0px)]'>
 								<CustomStoryFiles
 									key={content.version.id}
 									source={story.dataSource}
