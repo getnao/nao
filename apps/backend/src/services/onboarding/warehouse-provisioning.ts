@@ -7,6 +7,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 import type { generateOnboardingRules as generateOnboardingRulesTool } from '@nao/shared/tools';
 import type { LlmSelectedModel } from '@nao/shared/types';
+import { getWarehouseCredentialLabel, WAREHOUSE_SSH_TUNNEL_PROVIDERS } from '@nao/shared/warehouse-credentials';
 import { TRPCError } from '@trpc/server';
 import { Effect } from 'effect';
 import yaml from 'js-yaml';
@@ -146,39 +147,6 @@ const contextValidationErrorSchema = z.object({
 	detail: z.string(),
 });
 
-const WAREHOUSE_CREDENTIAL_LABELS: Record<string, string> = {
-	access_token: 'Access Token',
-	account_id: 'Account ID',
-	aws_access_key_id: 'AWS Access Key ID',
-	aws_secret_access_key: 'AWS Secret Access Key',
-	aws_session_token: 'AWS Session Token',
-	catalog: 'Catalog',
-	client_id: 'Client ID',
-	client_secret: 'Client Secret',
-	credentials_json: 'Service Account JSON',
-	database: 'Database Name',
-	dataset_id: 'Dataset ID',
-	host: 'Host',
-	http_path: 'HTTP Path',
-	http_scheme: 'HTTP Scheme',
-	location: 'Location',
-	passphrase: 'Private Key Passphrase',
-	password: 'Password',
-	port: 'Port',
-	private_key: 'Private Key',
-	project_id: 'GCP Project ID',
-	protocol: 'Protocol',
-	region_name: 'AWS Region',
-	s3_staging_dir: 'S3 Staging Directory',
-	schema_name: 'Schema Name',
-	server_hostname: 'Server Hostname',
-	tenant_id: 'Tenant ID',
-	token: 'Access Token',
-	user: 'Username',
-	username: 'Username',
-	role: 'Role',
-};
-
 const persistedCredentialsSchema = z.discriminatedUnion('version', [
 	z.object({
 		version: z.literal(1),
@@ -270,7 +238,9 @@ async function requestWarehouseValidation(connection: ProjectWarehouseCredential
 	if (!response.ok) {
 		const body = warehouseValidationErrorSchema.safeParse(await response.json().catch(() => null));
 		const detail = body.success && typeof body.data.detail !== 'string' ? body.data.detail : null;
-		const fields = detail ? [...new Set(detail.fields.map(getWarehouseCredentialLabel))] : [];
+		const fields = detail
+			? [...new Set(detail.fields.map((field) => getWarehouseCredentialLabel(connection.provider, field)))]
+			: [];
 		throw new WarehouseValidationError(
 			fields.length > 0
 				? `Could not connect. Check ${new Intl.ListFormat('en', { type: 'conjunction' }).format(fields)}.`
@@ -394,16 +364,6 @@ async function recordConnectionCheck(
 	}
 }
 
-function getWarehouseCredentialLabel(fieldPath: string): string {
-	for (const field of fieldPath.split('.')) {
-		const label = WAREHOUSE_CREDENTIAL_LABELS[field];
-		if (label) {
-			return label;
-		}
-	}
-	return fieldPath.split('.').at(-1)?.replaceAll('_', ' ') ?? fieldPath;
-}
-
 async function prepareWarehouseConfig(provider: WarehouseProvider, credentials: object) {
 	const response = await fetch(`http://localhost:${env.FASTAPI_PORT}/warehouse/prepare`, {
 		method: 'POST',
@@ -435,7 +395,6 @@ async function prepareWarehouseConfig(provider: WarehouseProvider, credentials: 
 }
 
 const WAREHOUSE_HOST_FIELDS = ['host', 'server_hostname'];
-const SSH_TUNNEL_PROVIDERS = new Set<WarehouseProvider>(['redshift', 'postgres', 'mysql', 'mssql']);
 const BARE_HOST_NAME_PATTERN = /^[a-z0-9]([a-z0-9._-]*[a-z0-9])?$/i;
 
 /**
@@ -451,7 +410,7 @@ async function findWarehouseHostRefusal({
 		return null;
 	}
 	const normalized = normalizeWarehouseCredentials(provider, credentials);
-	if (SSH_TUNNEL_PROVIDERS.has(provider) && isRecord(normalized.ssh_tunnel)) {
+	if (WAREHOUSE_SSH_TUNNEL_PROVIDERS.has(provider) && isRecord(normalized.ssh_tunnel)) {
 		const host = normalized.ssh_tunnel.ssh_host;
 		if (!(await isPublicBareHost(host))) {
 			return `nao cannot connect to "${String(host)}": enter only the public host name or address of the SSH bastion.`;
@@ -483,7 +442,7 @@ async function isPublicBareHost(host: unknown): Promise<boolean> {
 function normalizeWarehouseCredentials(provider: WarehouseProvider, credentials: object): Record<string, unknown> {
 	const normalized = toSnakeCaseRecord(credentials);
 
-	if (SSH_TUNNEL_PROVIDERS.has(provider) && isRecord(normalized.ssh_tunnel)) {
+	if (WAREHOUSE_SSH_TUNNEL_PROVIDERS.has(provider) && isRecord(normalized.ssh_tunnel)) {
 		normalized.ssh_tunnel = toSnakeCaseRecord(normalized.ssh_tunnel);
 	}
 
@@ -1116,14 +1075,22 @@ async function syncWarehouse(jobId: string, input: ProvisionWarehouseInput, proj
 		}
 		registeredProjectPath = registeredProject.path;
 
-		await saveProjectWarehouseEnvVars(project.projectId, input.provider, projectConfig.envVars, {
-			...(projectConfig.contextSources.github && {
-				githubConnection: {
-					repoFullName: projectConfig.contextSources.github.repoFullName,
-					accessToken: projectConfig.contextSources.github.accessToken,
+		if (projectConfig.contextSources.github) {
+			await saveProjectWarehouseEnvVars(
+				project.projectId,
+				input.provider,
+				input.provider,
+				projectConfig.envVars,
+				{
+					githubConnection: {
+						repoFullName: projectConfig.contextSources.github.repoFullName,
+						accessToken: projectConfig.contextSources.github.accessToken,
+					},
 				},
-			}),
-		});
+			);
+		} else {
+			await saveProjectWarehouseEnvVars(project.projectId, input.provider, input.provider, projectConfig.envVars);
+		}
 
 		await updateJob(jobId, {
 			status: 'awaiting_context',
