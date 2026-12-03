@@ -32,7 +32,7 @@ import {
 	resolveReadableStory,
 	resolveStory,
 } from './helpers';
-import { registerAgentToolAsMcp, registerMcpTool } from './register-mcp-tool';
+import { READ_ONLY_TOOL, registerAgentToolAsMcp, registerMcpTool } from './register-mcp-tool';
 import { registerStoryFolderTools } from './story-folders';
 import { STORY_LIST_ITEM_SCHEMA, type StoryAccess, type StoryListItem, toStoryListItem } from './story-list-item';
 import { toStoryLiveOutput } from './story-live-settings';
@@ -99,6 +99,7 @@ export function registerAssetTools(server: McpServer, ctx: McpContext, customBou
 function registerDisplayChart(server: McpServer, ctx: McpContext): void {
 	registerAgentToolAsMcp<displayChart.Input, displayChart.Output, DisplayChartMcpInput>(server, ctx, {
 		name: 'display_chart',
+		annotations: READ_ONLY_TOOL,
 		agentTool: displayChartTool,
 		title: 'Display Chart',
 		description: ctx.chartDataMode ? DISPLAY_CHART_DATA_MODE_DESCRIPTION : DISPLAY_CHART_DESCRIPTION,
@@ -210,6 +211,7 @@ function buildInvalidKeysResult(error: { invalidKeys: string[]; availableColumns
 function registerDisplayMap(server: McpServer, ctx: McpContext, customBoundaries: CustomBoundarySet[]): void {
 	registerMcpTool(server, ctx, {
 		name: 'display_map',
+		annotations: READ_ONLY_TOOL,
 		title: 'Display Map',
 		description: DISPLAY_MAP_DESCRIPTION,
 		inputSchema: displayMap.buildInputObjectSchema(customBoundaries).extend({
@@ -289,6 +291,7 @@ function buildMapInvalidKeysResult(error: { invalidKeys: string[]; availableColu
 function registerStoryManagementTools(server: McpServer, ctx: McpContext): void {
 	registerMcpTool(server, ctx, {
 		name: 'list_stories',
+		annotations: READ_ONLY_TOOL,
 		title: 'List Stories',
 		description: LIST_STORIES_DESCRIPTION,
 		inputSchema: {
@@ -318,6 +321,7 @@ function registerStoryManagementTools(server: McpServer, ctx: McpContext): void 
 
 	registerMcpTool(server, ctx, {
 		name: 'get_story',
+		annotations: READ_ONLY_TOOL,
 		title: 'Get Story',
 		description: GET_STORY_DESCRIPTION,
 		inputSchema: { story_id: STORY_ID_INPUT },
