@@ -64,6 +64,8 @@ export function buildStoryToolDescription({
 		'or "replace" to overwrite the entire content (producing a new version). Every action but "create" takes the story id, which "create" returns.',
 		'For classic stories, change part of an existing story with "update" on just that part rather than "replace".',
 		'Charts are embedded via <chart query_id="..." chart_type="..." x_axis_key="..." series=\'[...]\' title="..." />.',
+		'For a secondary Y-axis, use chart_type="mixed" and set y_axis:"right" on the series that uses it. Each series data_key must match a query result column.',
+		'After a story edit, inspect the returned story code and resolve template_warnings. A saved version alone is not proof of visual rendering; do not claim the rendered change was verified unless you have evidence. If you cannot verify it, tell the user.',
 		'For kpi_card charts you may add comparison_mode="percentage|variation|absolute" to show a period-over-period change pill; this requires the query to return at least two time-ordered rows (one per period) for the metric, and kpi_card does not need x_axis_key.',
 		'SQL result tables are embedded via <table query_id="..." title="..." />. Story tables keep the conditional formatting of the display_chart table with the same query_id, so they can be colored like in the chat.',
 		...(mapsEnabled

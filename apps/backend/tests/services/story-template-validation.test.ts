@@ -63,7 +63,40 @@ describe('getStoryTemplateWarnings', () => {
 		});
 
 		expect(warnings).toEqual([]);
-		expect(mocks.getLatestSqlQueriesByIds).toHaveBeenCalledWith('chat-1', new Set([PREVIOUS_TURN_ID]));
+		expect(mocks.getLatestSqlQueriesByIds).toHaveBeenCalledWith('chat-1', new Set([PREVIOUS_TURN_ID]), true);
+	});
+
+	it.each([
+		['bar', 'right', 'needs chart_type="mixed"'],
+		['mixed', 'left', 'has no series with y_axis="right"'],
+		['mixed', 'right', null],
+	] as const)('checks secondary axis configuration (%s, %s)', async (chartType, axis, warning) => {
+		const code = `<chart query_id="${SAME_TURN_ID}" chart_type="${chartType}" x_axis_key="x" y_axis_right_label="Rate" series='[{"data_key":"rate","y_axis":"${axis}"}]' />`;
+		const warnings = await getStoryTemplateWarnings('chat-1', code, {
+			[SAME_TURN_ID]: { sqlQuery: 'SELECT 2', columns: ['x', 'rate'] },
+		});
+
+		expect(warnings).toEqual(warning ? [expect.stringContaining(warning)] : []);
+	});
+
+	it('flags a missing series column in a grid chart using same-turn query columns', async () => {
+		const code = `<grid><chart query_id="${SAME_TURN_ID}" chart_type="mixed" x_axis_key="x" series='[{"data_key":"missing_rate","y_axis":"right"}]' /></grid>`;
+		const warnings = await getStoryTemplateWarnings('chat-1', code, {
+			[SAME_TURN_ID]: { sqlQuery: 'SELECT 2', columns: ['x', 'rate'] },
+		});
+
+		expect(warnings).toEqual([expect.stringContaining('absent from the saved query result: missing_rate')]);
+	});
+
+	it('checks bindings against persisted query columns', async () => {
+		mocks.getLatestSqlQueriesByIds.mockResolvedValue({
+			[PREVIOUS_TURN_ID]: { sqlQuery: 'SELECT 1', columns: ['x', 'rate'], adminMode: false },
+		});
+		const code = `<chart query_id="${PREVIOUS_TURN_ID}" chart_type="mixed" x_axis_key="x" series='[{"data_key":"missing_rate","y_axis":"right"}]' />`;
+
+		const warnings = await getStoryTemplateWarnings('chat-1', code);
+
+		expect(warnings).toEqual([expect.stringContaining('absent from the saved query result: missing_rate')]);
 	});
 
 	it('flags a map block that lacks the columns its map_type requires', async () => {
@@ -119,12 +152,12 @@ describe('getStoryTemplateWarnings', () => {
 describe('sqlQueriesFromResults', () => {
 	it('keeps only results that carry their SQL', () => {
 		const results = new Map([
-			[SAME_TURN_ID, { columns: [], data: [], sqlQuery: 'SELECT 2', databaseId: 'db-1' }],
+			[SAME_TURN_ID, { columns: ['rate'], data: [], sqlQuery: 'SELECT 2', databaseId: 'db-1' }],
 			[PREVIOUS_TURN_ID, { columns: [], data: [] }],
 		]);
 
 		expect(sqlQueriesFromResults(results)).toEqual({
-			[SAME_TURN_ID]: { sqlQuery: 'SELECT 2', databaseId: 'db-1' },
+			[SAME_TURN_ID]: { sqlQuery: 'SELECT 2', databaseId: 'db-1', columns: ['rate'] },
 		});
 	});
 });
