@@ -86,6 +86,10 @@ describe('AddWarehouseConnection', () => {
 		);
 		await waitFor(() => expect(screen.queryByRole('button', { name: 'Connect' })).toBeNull());
 		expect(screen.getByText('The connection is saved and will be ready after this sync succeeds.')).toBeTruthy();
+		expect((screen.getByRole('button', { name: 'Syncing…' }) as HTMLButtonElement).disabled).toBe(true);
+		const host = screen.getByLabelText('Host') as HTMLInputElement;
+		expect((host.closest('fieldset') as HTMLFieldSetElement).disabled).toBe(true);
+		expect(host.value).toBe('warehouse.example.com');
 	});
 
 	it('shows the connection error and keeps the draft open for invalid credentials', async () => {
@@ -111,7 +115,13 @@ describe('AddWarehouseConnection', () => {
 			},
 		);
 
-		expect(screen.getByText('Syncing project')).toBeTruthy();
+		const logToggle = screen.getByText('View nao sync logs');
+		const details = logToggle.closest('details') as HTMLDetailsElement;
+		expect(details.open).toBe(false);
+		expect(screen.queryByText('Syncing project')).toBeNull();
+		expect(screen.getByRole('button', { name: 'Syncing…' })).toBeTruthy();
+		fireEvent.click(logToggle);
+		expect(details.open).toBe(true);
 		expect(screen.getByText('Syncing postgres-2')).toBeTruthy();
 	});
 
@@ -121,7 +131,7 @@ describe('AddWarehouseConnection', () => {
 		fireEvent.click(screen.getByRole('button', { name: 'Retry sync' }));
 
 		await waitFor(() => expect(mocks.startProjectSync).toHaveBeenCalledOnce());
-		expect(screen.getByText('Checking sync status')).toBeTruthy();
+		expect(screen.getByRole('button', { name: 'Syncing…' })).toBeTruthy();
 	});
 });
 

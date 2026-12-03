@@ -31,6 +31,7 @@ import { Switch } from '@/components/ui/switch';
 interface WarehouseCredentialsFormProps {
 	provider: SqlProvider;
 	onSubmit?: (values: WarehouseCredentialsFormValues) => Promise<void>;
+	onSubmitAction?: () => Promise<void>;
 	onCancel?: () => void;
 	isValidating: boolean;
 	isPending: boolean;
@@ -38,11 +39,16 @@ interface WarehouseCredentialsFormProps {
 	initialValues?: WarehouseCredentialsFormValues;
 	onValuesChange?: (values: WarehouseCredentialsFormValues) => void;
 	submitHint?: string;
+	submitLabel?: string;
+	pendingLabel?: string;
+	isDisabled?: boolean;
+	submitDisabled?: boolean;
 }
 
 export function WarehouseCredentialsForm({
 	provider,
 	onSubmit,
+	onSubmitAction,
 	onCancel,
 	isValidating,
 	isPending,
@@ -50,6 +56,10 @@ export function WarehouseCredentialsForm({
 	initialValues,
 	onValuesChange,
 	submitHint,
+	submitLabel = 'Connect',
+	pendingLabel = 'Starting setup…',
+	isDisabled = false,
+	submitDisabled,
 }: WarehouseCredentialsFormProps) {
 	const settings = SQL_PROVIDER_SETTINGS[provider];
 	const hasField = (field: WarehouseCredentialField) => providerHasField(provider, field);
@@ -78,7 +88,7 @@ export function WarehouseCredentialsForm({
 			<form.Subscribe selector={(state) => state.values}>
 				{(values) => <FormValuesObserver values={values} onChange={onValuesChange} />}
 			</form.Subscribe>
-			<fieldset disabled={isValidating || isPending}>
+			<fieldset disabled={isDisabled || isValidating || isPending}>
 				<div className='grid gap-4 sm:grid-cols-2 [&>*]:min-w-0'>
 					{provider === 'bigquery' && (
 						<>
@@ -551,7 +561,7 @@ export function WarehouseCredentialsForm({
 					{error.message}
 				</Callout>
 			)}
-			{onSubmit && (
+			{(onSubmit || onSubmitAction) && (
 				<form.Subscribe selector={(state) => state.canSubmit}>
 					{(canSubmit) => (
 						<div className='flex items-center gap-3'>
@@ -570,12 +580,13 @@ export function WarehouseCredentialsForm({
 								)}
 								<Button
 									size='sm'
-									type='submit'
+									type={onSubmitAction ? 'button' : 'submit'}
 									className='rounded-full'
-									disabled={!canSubmit || isValidating || isPending}
+									disabled={(submitDisabled ?? !canSubmit) || isValidating || isPending}
 									isLoading={isValidating || isPending}
+									onClick={onSubmitAction ? () => void onSubmitAction() : undefined}
 								>
-									{isValidating ? 'Checking connection…' : isPending ? 'Starting setup…' : 'Connect'}
+									{isValidating ? 'Checking connection…' : isPending ? pendingLabel : submitLabel}
 								</Button>
 							</div>
 						</div>

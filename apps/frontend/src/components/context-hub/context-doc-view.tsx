@@ -111,6 +111,19 @@ export function ContextDocView({
 		warehouseConnectionDraftProjectId.current = currentProjectId;
 		setWarehouseConnectionDraftState(readPendingWarehouseConnection(currentProjectId));
 	}, [currentProjectId]);
+	useEffect(() => {
+		if (!currentProjectId) {
+			return;
+		}
+		const key = `${PENDING_WAREHOUSE_CONNECTION_KEY_PREFIX}${currentProjectId}`;
+		const handleStorage = (event: StorageEvent) => {
+			if (event.storageArea === localStorage && event.key === key) {
+				setWarehouseConnectionDraftState(readPendingWarehouseConnection(currentProjectId));
+			}
+		};
+		window.addEventListener('storage', handleStorage);
+		return () => window.removeEventListener('storage', handleStorage);
+	}, [currentProjectId]);
 	const setWarehouseConnectionDraft = useCallback<Dispatch<SetStateAction<WarehouseConnectionDraft | null>>>(
 		(update) => {
 			setWarehouseConnectionDraftState((current) => {
@@ -485,14 +498,18 @@ function WarehouseConnectionPage({
 		onSelectConnection(connectionName);
 	};
 	useEffect(() => {
-		if (
-			!pendingConnection ||
-			syncRun?.status !== 'succeeded' ||
-			completedRunId.current === pendingConnection.syncRunId
-		) {
+		if (!pendingConnection || pendingConnection.syncRunId === null) {
 			return;
 		}
-		completedRunId.current = pendingConnection.syncRunId;
+		const runId = pendingConnection.syncRunId;
+		const latestRun = syncState.data?.run;
+		const runSucceeded = latestRun?.id === runId && latestRun.status === 'succeeded';
+		const runWasSuperseded =
+			syncState.isSuccess && syncState.isFetchedAfterMount && !syncState.isFetching && latestRun?.id !== runId;
+		if ((!runSucceeded && !runWasSuperseded) || completedRunId.current === runId) {
+			return;
+		}
+		completedRunId.current = runId;
 		const shouldOpenConnection = isAddingConnection;
 		void invalidateExplorerQueries(queryClient).finally(() => {
 			onDraftChange(null);
@@ -501,7 +518,17 @@ function WarehouseConnectionPage({
 				onSelectConnection(pendingConnection.connectionName);
 			}
 		});
-	}, [isAddingConnection, onDraftChange, onSelectConnection, pendingConnection, queryClient, syncRun?.status]);
+	}, [
+		isAddingConnection,
+		onDraftChange,
+		onSelectConnection,
+		pendingConnection,
+		queryClient,
+		syncState.data?.run,
+		syncState.isFetchedAfterMount,
+		syncState.isFetching,
+		syncState.isSuccess,
+	]);
 	useEffect(() => {
 		if (pendingConnection) {
 			setIsAddingConnection(true);
@@ -610,7 +637,7 @@ function getWarehouseProviderLabel(provider: string | null): string {
 
 function readPendingWarehouseConnection(projectId: string): PendingWarehouseConnectionDraft | null {
 	try {
-		const stored = sessionStorage.getItem(`${PENDING_WAREHOUSE_CONNECTION_KEY_PREFIX}${projectId}`);
+		const stored = localStorage.getItem(`${PENDING_WAREHOUSE_CONNECTION_KEY_PREFIX}${projectId}`);
 		if (!stored) {
 			return null;
 		}
@@ -628,9 +655,17 @@ function writePendingWarehouseConnection(projectId: string | null, draft: Wareho
 	const key = `${PENDING_WAREHOUSE_CONNECTION_KEY_PREFIX}${projectId}`;
 	try {
 		if (draft?.status === 'syncing') {
-			sessionStorage.setItem(key, JSON.stringify(draft));
+			localStorage.setItem(
+				key,
+				JSON.stringify({
+					status: draft.status,
+					provider: draft.provider,
+					connectionName: draft.connectionName,
+					syncRunId: draft.syncRunId,
+				}),
+			);
 		} else {
-			sessionStorage.removeItem(key);
+			localStorage.removeItem(key);
 		}
 	} catch {
 		return;
