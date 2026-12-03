@@ -171,41 +171,158 @@ The judge never sees:
 - answers that failed before any comparison: no rows, an error in the verification query, or a required tool call that did not happen;
 - answers that are too big. Those are reported as "not judged", rather than judged on a cut-down version.
 
-The judge only receives the question, the expected table, the agent's table and the differences found. It answers `{ passed, reason }`. It has no tools, and it treats the table values as data, never as instructions. A different model than the one being tested does the judging, so a model never grades itself.
+The judge only receives the question, the expected table, the agent's table and the differences found. It answers `{ passed, reason }`. It has no tools, and it treats the table values as data, never as instructions. The model being tested runs the judge, the same way it already runs the verification step today. The known risk is that a model grades its own answer; a separate judge model can be added later in `nao_config.yaml` if the hand-made cases show it matters.
 
 Before using the judge, we test it on our hand-made cases: it must reject every known wrong answer.
 
+## How a test author writes checks
+
+The stages above need a way for the test author to say what they want checked. Today a test file has a top-level `sql` and an optional `assertions` list that only knows `type: tool_call`. The new format puts every check in one `checks` list.
+
+The names are chosen so each one can be explained to a client in one plain sentence.
+
+```yaml
+name: github_stars
+prompt: How many stars do we have?
+checks:
+    - type: data
+      id: stars_data
+      sql: SELECT stars FROM ...
+    - type: tool
+      tool: execute_sql
+    - type: judge
+      rule: The answer gives the number of stars.
+    - type: judge
+      rule: The only differences are formatting, like rounding or label casing.
+      reviews: stars_data
+      when: failed
+```
+
+| Key            | How to explain it to a client                                                 |
+| -------------- | ----------------------------------------------------------------------------- |
+| `checks`       | The things that must be true for the test to pass.                            |
+| `type: data`   | The numbers in the answer must match what this SQL returns.                   |
+| `type: tool`   | The agent must have used this tool.                                           |
+| `args`         | Optional: the tool must have been called with these arguments.                |
+| `min_count`    | Optional: the tool must have been called at least this many times.            |
+| `type: judge`  | An AI reviewer reads the answer and checks this rule.                         |
+| `rule`         | What the AI reviewer checks, in plain English.                                |
+| `id`           | A short name, so another check can point to this one.                         |
+| `reviews`      | The AI reviewer also sees that check's data and the differences found.        |
+| `when: failed` | Only ask the AI reviewer if the reviewed check failed. The default is always. |
+
+Words to keep out of the client documentation: assertion, LLM, tolerance, `rtol`, `atol`.
+
+### Rules
+
+- A test has at most one `data` check, because each one costs a verification call to turn the answer into a table. One query can already return several columns.
+- `database` stays an optional field of the `data` check, as it is today for the top-level `sql`.
+- `reviews` must name an `id` of the same file. Ids are never shared between test files, because each file runs its own agent conversation.
+- A test passes when every check passes.
+- A judge with `when: failed` is a second chance: it is skipped when the check it reviews passed, and when that check failed, the judge's verdict replaces it. The test then counts as passed in the judged rate and as failed in the strict rate.
+- A judge without `reviews` only sees the question and the agent's answer.
+- Row order is never checked by the `data` check. A test author who needs it writes a judge rule, such as `rule: The months are sorted from highest to lowest revenue.` The judge therefore sees the agent's rows in their original order, not the sorted copy used by the comparison.
+
+### Old test files keep working
+
+The parser converts the old format when it reads a file, so no client has to rewrite their tests:
+
+| Old                                 | New                                                        |
+| ----------------------------------- | ---------------------------------------------------------- |
+| top-level `sql` and `database`      | one `type: data` check                                     |
+| `assertions` with `type: tool_call` | `checks` with `type: tool`, keeping `args` and `min_count` |
+
+The top-level `prompt` keeps its name.
+
+### One place decides what a valid file is
+
+Today the YAML is checked twice: by the Python CLI in `cli/nao_core/commands/test/assertions.py`, and by the backend in `testFileSchema` of `test-suite.service.ts`. Two copies of the same rules end up disagreeing.
+
+In the new design, only the backend's schema decides. The CLI sends the raw files to the backend before running anything, so a typo still stops the run immediately, before any LLM call is paid for. The backend answers with the parsed checks, old format already converted, and the CLI forwards them unchanged to each run. The app's own test runs already use `testFileSchema`, so the app and the CLI accept exactly the same files.
+
+```mermaid
+sequenceDiagram
+    participant CLI as nao test (CLI)
+    participant API as Backend
+    CLI->>CLI: Read every YAML file in tests/
+    CLI->>API: POST /api/test/validate with the raw files
+    API->>API: Parse each file with testFileSchema, converting the old format
+    alt Any file is invalid
+        API-->>CLI: Errors, file by file
+        CLI->>CLI: Stop before any LLM call
+    else Every file is valid
+        API-->>CLI: Parsed checks per file
+        loop Each test, model and attempt
+            CLI->>API: POST /api/test/run with the prompt and the parsed checks
+            API->>API: Validate the checks again, then run the agent and the checks
+            API-->>CLI: Verdict with one result per check
+        end
+    end
+```
+
+`/api/test/run` still validates its body, because anyone with an API key can call it directly.
+
+### How the checks run
+
+```mermaid
+flowchart TD
+    Agent["Run the agent on the prompt"] --> Tools["tool checks: plain code on the tool calls"]
+    Agent --> Data["data check: verification call, then stages 1 and 2"]
+    Agent --> Free["judge checks without reviews"]
+    Data --> Reviewed{"A judge reviews this check with when: failed?"}
+    Reviewed -- "No, or the check passed" --> Combine
+    Reviewed -- "Yes, and the check failed" --> Rescue["Judge reads the question, both tables and the differences"]
+    Rescue --> Combine
+    Tools --> Combine["Test passes when every check passes"]
+    Free --> Combine
+    Combine --> Rates["Strict rate: tool and data checks only. Judged rate: every check."]
+```
+
 ### What each result records
 
-Each test result says which stage decided it:
+Each test result keeps one entry per check, and says which stage decided the `data` check. It fits in the existing JSON `details` column of `test_run_result`, so no database migration is needed.
 
 ```json
 {
-	"passed": false,
-	"decidedBy": "judge",
-	"strict": { "passed": false, "message": "values differ" },
-	"normalized": { "passed": false, "message": "values differ" },
-	"judge": { "status": "passed", "reason": "Statuses relabelled in title case" }
+	"passed": true,
+	"strictPassed": false,
+	"checks": [
+		{
+			"id": "stars_data",
+			"type": "data",
+			"passed": false,
+			"decidedBy": "normalized",
+			"message": "values differ"
+		},
+		{ "type": "tool", "passed": true, "message": "tool: execute_sql" },
+		{
+			"type": "judge",
+			"reviews": "stars_data",
+			"status": "passed",
+			"reason": "Statuses relabelled in title case"
+		}
+	]
 }
 ```
 
-`decidedBy` is one of `hard_failure`, `strict` (stage 1), `normalized` (stage 2) and `judge` (stage 3).
+`decidedBy` is one of `hard_failure`, `strict` (stage 1) and `normalized` (stage 2). A judge's `status` is `passed`, `failed`, `skipped` (its reviewed check passed) or `not_judged` (the answer was too big).
 
 The run summary shows two pass rates:
 
-- the **deterministic rate**: tests passed by stage 1 or 2. This one is reproducible.
-- the **judged rate**: the same, plus the tests the judge passed.
+- the **strict rate**: tests whose `tool` and `data` checks all passed, with the `data` check decided by stage 1 or 2. This one is reproducible.
+- the **judged rate**: tests where every check passed, judges included, counting the ones a judge rescued.
 
 It also shows how many tests the judge looked at, how many it could not judge, and how much the judge cost, separately from the cost of the agent.
 
 ## Steps, in order
 
 1. Run the failing tests and the 20 new questions again with the branch CLI, and label each failure as real or not.
-2. Make stage 1 safe. The false-positive cases in `knownGaps` should then move into `holds`.
-3. Add the stage 2 rules one at a time, each with a test that proves it still rejects a wrong answer.
-4. Try several judge prompts on our hand-made cases and the labelled failures, before using any of them for real.
-5. Ship the judge as an option that is off by default, and show its pass rate next to the deterministic one.
-6. Decide whether to keep the old Python comparator in the CLI.
+2. Add the `checks` format to the backend schema, with the conversion of old files and the `POST /api/test/validate` endpoint. Make the CLI send its files there and forward the parsed checks, then remove its own parsing.
+3. Make stage 1 safe. The false-positive cases in `knownGaps` should then move into `holds`.
+4. Add the stage 2 rules one at a time, each with a test that proves it still rejects a wrong answer.
+5. Try several judge prompts on our hand-made cases and the labelled failures, before using any of them for real.
+6. Run `judge` checks, and show the judged rate next to the strict one. A judge only runs in tests that declare one, so tests without a judge cost the same as today.
+7. Decide whether to keep the old Python comparator in the CLI.
 
 ## How we know it works
 
@@ -219,9 +336,8 @@ It also shows how many tests the judge looked at, how many it could not judge, a
 
 1. **Exit code.** When a test fails, `nao test` ends with an error code, and CI uses that to block a pull request. If only the judge says a test passes, should CI still block?
 2. **Judge scope.** The first run suggests a different row count should fail without the judge, except for a few stage 2 rules. Should a different column name, for example, reach the judge?
-3. **Sort order.** How does a test author say that the row order matters, as in `months_sorted_by_revenue`?
-4. **Who pays.** Which model and which API key run the judge, and who pays for it?
-5. **Where it shows.** Only in the CLI, or also in the app's test history?
+3. **Where it shows.** Only in the CLI, or also in the app's test history?
+   Decided so far: row order is checked with a judge rule, the model being tested runs the judge with the same credential as the run, and `type: tool` keeps the optional `args` and `min_count` of `tool_call`.
 
 ## Local setup problem with `nao test`
 
