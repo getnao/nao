@@ -128,20 +128,19 @@ function getChartWarnings(segments: Segment[], sqlQueries: SqlQueryMap): string[
 			return [];
 		}
 		const { chart } = segment;
-		if (!isBuiltinChartType(chart.chartType)) {
-			return [];
-		}
 		const name = `Chart "${chart.title || chart.queryId}"`;
 		const warnings: string[] = [];
-		const rightSeries = chart.series.some((series) => series.y_axis === 'right');
-		const rightAxisSettings =
-			chart.yAxisRightLabel !== undefined ||
-			chart.yAxisRightMin !== undefined ||
-			chart.yAxisRightMax !== undefined;
-		if ((rightSeries || rightAxisSettings) && chart.chartType !== 'mixed') {
-			warnings.push(`${name} needs chart_type="mixed" to render a right Y-axis.`);
-		} else if (rightAxisSettings && !rightSeries) {
-			warnings.push(`${name} configures a right Y-axis but has no series with y_axis="right".`);
+		if (isBuiltinChartType(chart.chartType)) {
+			const rightSeries = chart.series.some((series) => series.y_axis === 'right');
+			const rightAxisSettings =
+				chart.yAxisRightLabel !== undefined ||
+				chart.yAxisRightMin !== undefined ||
+				chart.yAxisRightMax !== undefined;
+			if ((rightSeries || rightAxisSettings) && chart.chartType !== 'mixed') {
+				warnings.push(`${name} needs chart_type="mixed" to render a right Y-axis.`);
+			} else if (rightAxisSettings && !rightSeries) {
+				warnings.push(`${name} configures a right Y-axis but has no series with y_axis="right".`);
+			}
 		}
 		const columns = sqlQueries[chart.queryId]?.columns;
 		if (columns?.length) {
