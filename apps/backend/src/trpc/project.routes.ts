@@ -1708,6 +1708,9 @@ export const projectRoutes = {
 		}
 
 		const access = await createSafeFileAccess(ctx.project.id, ctx.project.path, ctx.user);
+		if (!access.managedRepository) {
+			return [];
+		}
 		const summary = await getWarehouseConfigSummary(ctx.project.id, access);
 		if (!summary) {
 			return [];
@@ -1754,7 +1757,13 @@ export const projectRoutes = {
 			}
 
 			const access = await createStrictFileAccess(ctx.project.id, ctx.project.path, ctx.user);
-			await assertNoProjectSyncWritingFiles(ctx.project.id, ctx.user.id, Boolean(access.managedRepository));
+			if (!access.managedRepository) {
+				throw new TRPCError({
+					code: 'FORBIDDEN',
+					message: 'Warehouse credentials can only be edited for projects connected through nao.',
+				});
+			}
+			await assertNoProjectSyncWritingFiles(ctx.project.id, ctx.user.id, true);
 			await saveWarehouseConnectionCredentials({
 				projectId: ctx.project.id,
 				access,

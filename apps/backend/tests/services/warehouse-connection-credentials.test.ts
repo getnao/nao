@@ -46,7 +46,16 @@ beforeEach(() => {
 	mocks.getWarehouseEnvVars.mockResolvedValue({});
 	mocks.validateWarehouseCredentials.mockResolvedValue({ valid: true });
 	mocks.mergeWarehouseEnvVars.mockResolvedValue(undefined);
-	mocks.writeFileContent.mockResolvedValue({ hash: 'updated-hash' });
+	mocks.readFileContent.mockImplementation(async (_filePath: string, access: ContextExplorerFileAccess) => {
+		const content = fs.readFileSync(path.join(access.projectFolder, 'nao_config.yaml'), 'utf8');
+		return { content, hash: hash(content), isEditable: true, reason: null };
+	});
+	mocks.writeFileContent.mockImplementation(
+		async (_filePath: string, content: string, _expectedHash: string, access: ContextExplorerFileAccess) => {
+			fs.writeFileSync(path.join(access.projectFolder, 'nao_config.yaml'), content);
+			return { hash: hash(content) };
+		},
+	);
 });
 
 describe('saveWarehouseConnectionCredentials', () => {
@@ -516,20 +525,18 @@ describe('saveWarehouseConnectionCredentials', () => {
 		expect(updatedYaml).not.toContain('new-secret');
 	});
 
-	it.each([
-		['a user-connected repository', userConnectedAccess],
-		['a nao-managed repository', managedAccess],
-	])('delegates the YAML update for %s', async (_label, createAccess) => {
+	it('delegates the YAML update to the nao-managed repository writer', async () => {
 		const projectFolder = createProject();
 		const configPath = path.join(projectFolder, 'nao_config.yaml');
 		const originalYaml = fs.readFileSync(configPath, 'utf8');
-		const access = createAccess(projectFolder);
+		const access = managedAccess(projectFolder);
 		mocks.readFileContent.mockResolvedValue({
 			content: originalYaml,
 			hash: hash(originalYaml),
 			isEditable: true,
 			reason: null,
 		});
+		mocks.writeFileContent.mockResolvedValueOnce({ hash: 'updated-hash' });
 
 		await saveWarehouseConnectionCredentials({
 			projectId: 'project-1',
@@ -549,9 +556,9 @@ describe('saveWarehouseConnectionCredentials', () => {
 		expect(fs.readFileSync(configPath, 'utf8')).toBe(originalYaml);
 	});
 
-	it('summarizes the effective repository config', async () => {
+	it('summarizes the effective nao-managed repository config', async () => {
 		const projectFolder = createProject();
-		const access = userConnectedAccess(projectFolder);
+		const access = managedAccess(projectFolder);
 		const content = fs
 			.readFileSync(path.join(projectFolder, 'nao_config.yaml'), 'utf8')
 			.replace('name: analytics', 'name: worktree-analytics')
@@ -865,10 +872,10 @@ describe('saveWarehouseConnectionCredentials', () => {
 		]);
 	});
 
-	it('assigns distinct environment variables to saves from the same stale worktree', async () => {
+	it('assigns distinct environment variables to saves from the same stale managed checkout', async () => {
 		const projectFolder = createProject();
 		const originalYaml = fs.readFileSync(path.join(projectFolder, 'nao_config.yaml'), 'utf8');
-		const access = userConnectedAccess(projectFolder);
+		const access = managedAccess(projectFolder);
 		mocks.readFileContent.mockResolvedValue({
 			content: originalYaml,
 			hash: hash(originalYaml),
@@ -925,31 +932,6 @@ function localAccess(projectFolder: string): ContextExplorerFileAccess {
 			reason: 'no-repo',
 			message: 'No context repository is connected.',
 			repo: null,
-		},
-		draftOwner: { projectId: 'project-1', userId: 'user-1' },
-	};
-}
-
-function userConnectedAccess(projectFolder: string): ContextExplorerFileAccess {
-	return {
-		projectFolder,
-		git: {
-			status: 'available',
-			repo: {
-				provider: 'github',
-				repoFullName: 'nao/example',
-				branch: 'nao/context-edits',
-				source: 'settings',
-				worktreeRoot: projectFolder,
-				projectPrefix: '',
-			},
-			context: {
-				projectId: 'project-1',
-				projectFolder,
-				userId: 'user-1',
-				user: { name: 'User', email: 'user@example.com' },
-				token: 'token',
-			},
 		},
 		draftOwner: { projectId: 'project-1', userId: 'user-1' },
 	};

@@ -1,6 +1,4 @@
 import { createHash } from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
 
 import {
 	getWarehouseCredentialField,
@@ -22,7 +20,6 @@ import {
 	extractWarehouseConnectionFromYaml,
 	rewriteWarehouseConfigYaml,
 } from '../utils/nao-config';
-import { canonicalizeWriteRoot, writeFileAtomically } from '../utils/safe-file-write';
 import { type ContextExplorerFileAccess, readFileContent, writeFileContent } from './context-explorer.service';
 import { validateWarehouseCredentials } from './onboarding/warehouse-provisioning';
 import { getProjectRuntimeEnvVars } from './project-runtime-env';
@@ -137,7 +134,7 @@ async function saveWarehouseConnectionCredentialsLocked({
 		throw writeError;
 	}
 
-	if (canRemoveSupersededEnvVars(access) && rewrite.supersededEnvVarNames.length > 0) {
+	if (rewrite.supersededEnvVarNames.length > 0) {
 		await mergeProjectWarehouseEnvVars(projectId, connectionName, provider, {}, rewrite.supersededEnvVarNames);
 	}
 }
@@ -217,10 +214,6 @@ function assertSnowflakeAuthenticationMethod(
 }
 
 async function readWarehouseConfig(access: ContextExplorerFileAccess): Promise<string | null> {
-	if (usesLocalProjectFile(access)) {
-		const configPath = path.join(canonicalizeWriteRoot(access.projectFolder), 'nao_config.yaml');
-		return fs.existsSync(configPath) ? fs.readFileSync(configPath, 'utf8') : null;
-	}
 	return (await readFileContent(CONFIG_PATH, access)).content;
 }
 
@@ -229,29 +222,7 @@ async function writeWarehouseConfig(
 	content: string,
 	expectedHash: string,
 ): Promise<void> {
-	if (!usesLocalProjectFile(access)) {
-		await writeFileContent(CONFIG_PATH, content, expectedHash, access);
-		return;
-	}
-	const root = canonicalizeWriteRoot(access.projectFolder);
-	const target = path.join(root, 'nao_config.yaml');
-	writeFileAtomically({
-		content,
-		displayPath: 'nao_config.yaml',
-		root,
-		target,
-		beforeRename: () => {
-			assertConfigHash(fs.readFileSync(target, 'utf8'), expectedHash);
-		},
-	});
-}
-
-function usesLocalProjectFile(access: ContextExplorerFileAccess): boolean {
-	return !access.managedRepository && access.git.status === 'unavailable' && access.git.reason === 'no-repo';
-}
-
-function canRemoveSupersededEnvVars(access: ContextExplorerFileAccess): boolean {
-	return usesLocalProjectFile(access) || access.managedRepository != null;
+	await writeFileContent(CONFIG_PATH, content, expectedHash, access);
 }
 
 function parseReplacementValue(
