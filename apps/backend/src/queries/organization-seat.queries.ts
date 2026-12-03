@@ -1,5 +1,5 @@
 import type { UserRole } from '@nao/shared/types';
-import { and, eq, isNotNull, isNull, or, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
 
 import s, { type DBOrganizationSeatState } from '../db/abstractSchema';
 import { db } from '../db/db';
@@ -18,6 +18,8 @@ export type OrgSeatCandidate = {
 	selectedAt: Date | null;
 	selectionExplicit: boolean;
 };
+
+export type OrganizationSeatUsage = { seatUserCount: number; readOnlyUserCount: number };
 
 type SeatNotification = 'owner' | 'admin';
 
@@ -93,6 +95,46 @@ export async function listOrgSeatCandidates(orgId: string): Promise<OrgSeatCandi
 			joinedAt: candidate.membershipClass === 'project_only' ? projectJoinedAt! : candidate.joinedAt,
 		}))
 		.sort(compareSeatCandidates);
+}
+
+/** Seat usage of every organization, or of `orgId` only, counting people the way `listOrgSeatCandidates` does. */
+export async function countSeatUsageByOrganization(orgId?: string): Promise<Map<string, OrganizationSeatUsage>> {
+	const [orgSeats, projectSeats, readOnlySeats] = await Promise.all([
+		db
+			.select({ orgId: s.orgMember.orgId, userId: s.orgMember.userId })
+			.from(s.orgMember)
+			.where(and(ne(s.orgMember.role, 'viewer'), orgId ? eq(s.orgMember.orgId, orgId) : undefined))
+			.execute(),
+		db
+			.select({ orgId: s.project.orgId, userId: s.projectMember.userId })
+			.from(s.projectMember)
+			.innerJoin(s.project, eq(s.project.id, s.projectMember.projectId))
+			.where(and(ne(s.projectMember.role, 'viewer'), orgId ? eq(s.project.orgId, orgId) : undefined))
+			.execute(),
+		db
+			.select({ orgId: s.organizationSeatState.orgId, userId: s.organizationSeatState.userId })
+			.from(s.organizationSeatState)
+			.where(
+				and(
+					eq(s.organizationSeatState.isReadOnly, true),
+					orgId ? eq(s.organizationSeatState.orgId, orgId) : undefined,
+				),
+			)
+			.execute(),
+	]);
+	const seatUsers = groupUserIdsByOrganization([...orgSeats, ...projectSeats]);
+	const readOnlyUsers = groupUserIdsByOrganization(readOnlySeats);
+	return new Map(
+		[...seatUsers].map(([organizationId, userIds]) => [
+			organizationId,
+			{
+				seatUserCount: userIds.size,
+				readOnlyUserCount: [...(readOnlyUsers.get(organizationId) ?? [])].filter((userId) =>
+					userIds.has(userId),
+				).length,
+			},
+		]),
+	);
 }
 
 export async function listOrganizationSeatStates(orgId: string): Promise<DBOrganizationSeatState[]> {
@@ -179,6 +221,16 @@ export async function listScheduledWorkOwnedBy(orgId: string, userId: string) {
 			.execute(),
 	]);
 	return { automations, stories };
+}
+
+function groupUserIdsByOrganization(rows: { orgId: string | null; userId: string }[]): Map<string, Set<string>> {
+	const userIdsByOrganization = new Map<string, Set<string>>();
+	for (const { orgId, userId } of rows) {
+		if (orgId) {
+			userIdsByOrganization.set(orgId, (userIdsByOrganization.get(orgId) ?? new Set()).add(userId));
+		}
+	}
+	return userIdsByOrganization;
 }
 
 const SEAT_CLASS_RANK: Record<SeatMembershipClass, number> = { org_admin: 0, org_member: 1, project_only: 2 };

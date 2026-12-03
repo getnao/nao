@@ -319,11 +319,18 @@ describe('cloud backoffice routes', () => {
 	});
 
 	it('serves organization billing state and the billing overview', async () => {
+		await db.insert(s.organizationSeatState).values({ orgId: ORG_ID, userId: MEMBER_ID, isReadOnly: true });
 		const organizations = await get('/organizations');
 		expect(organizations.json().items[0].billing).toMatchObject({
 			state: 'trialing',
+			tier: 'bypass',
 			status: 'trialing',
+			planTier: 'unlimited',
+			legacyPlan: true,
 			interval: 'monthly',
+			seatLimit: null,
+			seatUserCount: 2,
+			readOnlyUserCount: 1,
 			hasAccess: true,
 			hasDefaultPaymentMethod: true,
 			stripeCustomerId: 'cus_test',

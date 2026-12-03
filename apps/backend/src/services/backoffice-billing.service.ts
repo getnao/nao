@@ -4,11 +4,16 @@ import type { DBOrganizationBilling } from '../db/abstractSchema';
 import { isCloudBillingEnabled } from '../env';
 import * as backofficeBillingQueries from '../queries/backoffice-billing.queries';
 import * as billingQueries from '../queries/billing.queries';
-import { type BillingStatus, findCloudBillingPlan } from '../types/billing';
+import { countSeatUsageByOrganization, type OrganizationSeatUsage } from '../queries/organization-seat.queries';
+import { type BillingStatus, type CloudBillingTier, findCloudBillingPlan } from '../types/billing';
 import { HandlerError } from '../utils/error';
 import { logger } from '../utils/logger';
 import { getCreditsOverview } from './backoffice-credits.service';
-import { getCloudBillingAccessEndsAt, hasCloudBillingAccess } from './cloud-billing-access.service';
+import {
+	getCloudBillingAccessEndsAt,
+	hasCloudBillingAccess,
+	resolveCloudEntitlement,
+} from './cloud-billing-access.service';
 import type { CloudSubscriptionRevenue, StripeAccountInvoice } from './stripe.service';
 import * as stripeService from './stripe.service';
 
@@ -33,13 +38,41 @@ export type BackofficeBillingState =
 	| 'bypassed'
 	| 'none';
 
-export function toBillingSummary(bypassBilling: boolean, billing: DBOrganizationBilling | null) {
+/** `freeSeatLimit` is null while cloud billing is disabled, because every organization is then bypassed. */
+export type BillingSummaryContext = {
+	freeSeatLimit: number | null;
+	seatUsage: Map<string, OrganizationSeatUsage>;
+};
+
+type BillingSummaryOrganization = { id: string; bypassBilling: boolean; billing: DBOrganizationBilling | null };
+
+export async function loadBillingSummaryContext(orgId?: string): Promise<BillingSummaryContext> {
+	const [policy, seatUsage] = await Promise.all([
+		isCloudBillingEnabled() ? billingQueries.getCloudBillingPolicy() : null,
+		countSeatUsageByOrganization(orgId),
+	]);
+	return { freeSeatLimit: policy?.freeSeatLimit ?? null, seatUsage };
+}
+
+export function toBillingSummary(
+	{ id, bypassBilling, billing }: BillingSummaryOrganization,
+	context: BillingSummaryContext,
+) {
+	const plan = findCloudBillingPlan(billing?.billingPlan);
+	const entitlement = resolveEntitlement(bypassBilling, billing, context.freeSeatLimit);
+	const seatUsage = context.seatUsage.get(id);
 	return {
 		state: billingState(bypassBilling, billing?.billingStatus ?? null),
+		tier: entitlement.tier,
 		status: billing?.billingStatus ?? null,
 		plan: billing?.billingPlan ?? null,
-		interval: findCloudBillingPlan(billing?.billingPlan)?.interval ?? null,
+		planTier: plan?.tier ?? null,
+		legacyPlan: plan?.legacy ?? false,
+		interval: plan?.interval ?? null,
 		seatQuantity: billing?.seatQuantity ?? null,
+		seatLimit: entitlement.seatLimit,
+		seatUserCount: seatUsage?.seatUserCount ?? 0,
+		readOnlyUserCount: seatUsage?.readOnlyUserCount ?? 0,
 		hasAccess: !isCloudBillingEnabled() || bypassBilling || hasCloudBillingAccess(billing),
 		accessEndsAt: getCloudBillingAccessEndsAt(billing),
 		trialStartedAt: billing?.trialStartedAt ?? null,
@@ -59,7 +92,7 @@ export async function getOrganizationBillingDetail(orgId: string) {
 	if (!organization) {
 		throw new HandlerError('NOT_FOUND', 'Organization not found');
 	}
-	const billing = toBillingSummary(organization.bypassBilling, organization.billing);
+	const billing = toBillingSummary(organization, await loadBillingSummaryContext(orgId));
 	const stripeCustomerId = organization.billing?.stripeCustomerId;
 	if (!isCloudBillingEnabled() || !organization.billing || !stripeCustomerId) {
 		return { billing, stripe: null, stripeError: null };
@@ -73,10 +106,11 @@ export async function getOrganizationBillingDetail(orgId: string) {
 }
 
 export async function getBillingOverview() {
-	const [organizations, events, credits] = await Promise.all([
+	const [organizations, events, credits, summaryContext] = await Promise.all([
 		backofficeBillingQueries.listOrganizationsWithBilling(),
 		backofficeBillingQueries.listRecentStripeWebhookEvents(RECENT_EVENT_LIMIT),
 		getCreditsOverview(),
+		loadBillingSummaryContext(),
 	]);
 	const billingEnabled = isCloudBillingEnabled();
 	return {
@@ -85,12 +119,23 @@ export async function getBillingOverview() {
 		organizations: organizations.map(({ billing, creditBalanceMicroUsd, ...organization }) => ({
 			...organization,
 			creditBalanceMicroUsd: Number(creditBalanceMicroUsd ?? 0),
-			billing: toBillingSummary(organization.bypassBilling, billing),
+			billing: toBillingSummary({ ...organization, billing }, summaryContext),
 		})),
 		events,
 		credits,
 		...(billingEnabled ? await loadRevenue(organizations) : { revenue: null, stripeError: null }),
 	};
+}
+
+function resolveEntitlement(
+	bypassBilling: boolean,
+	billing: DBOrganizationBilling | null,
+	freeSeatLimit: number | null,
+): { tier: CloudBillingTier; seatLimit: number | null } {
+	if (bypassBilling || freeSeatLimit === null) {
+		return { tier: 'bypass', seatLimit: null };
+	}
+	return resolveCloudEntitlement(billing, freeSeatLimit);
 }
 
 function billingState(bypassBilling: boolean, status: BillingStatus | null): BackofficeBillingState {
