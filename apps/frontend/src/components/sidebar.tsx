@@ -9,6 +9,7 @@ import { SidebarBackToApp } from './sidebar-back-to-app';
 import { SidebarCommunity } from './sidebar-community';
 import { SidebarMenuNav } from './sidebar-menu-nav';
 import { SidebarSettingsNav } from './sidebar-settings-nav';
+import { SidebarTasks } from './sidebar-tasks';
 import { SidebarUserMenu } from './sidebar-user-menu';
 import { SidebarVersionNotice } from './sidebar-version-notice';
 import { Spinner } from './ui/spinner';
@@ -33,6 +34,7 @@ import { useCloudSetupState } from '@/hooks/use-cloud-setup-state';
 import { resetLastAppLocation, useTrackLastAppLocation } from '@/hooks/use-last-app-location';
 import { useIsCloud } from '@/hooks/use-nao-mode';
 import { useProjectSwitch } from '@/hooks/use-project-switch';
+import { useSidebarMode } from '@/hooks/use-sidebar-mode';
 import { useSidebarSectionOpen } from '@/hooks/use-sidebar-section-open';
 import { useTimeAgo } from '@/hooks/use-time-ago';
 import { getActiveProjectId, setActiveProjectId } from '@/lib/active-project';
@@ -80,6 +82,7 @@ export function Sidebar() {
 	const unreadAutomationRunCount = useUnreadAutomationRunCount(showAutomations, project.data?.id).data ?? 0;
 	const hasInboxActivity = unreadCount > 0 || unreadAutomationRunCount > 0;
 	const { groupBy, filters, setGroupBy, toggleFilter } = useChatViewPreferences();
+	const [sidebarMode] = useSidebarMode();
 
 	const locationPath = useRouterState({ select: (s) => s.location.pathname });
 	const isSettingsRoute = matchRoute({ to: '/settings', fuzzy: true });
@@ -262,6 +265,12 @@ export function Sidebar() {
 					isCloudBillingEnabled={config.data?.cloudBillingEnabled === true}
 					isOrgAdmin={isOrgAdmin}
 					isTrial={project.data === null}
+				/>
+			) : sidebarMode === 'tasks' ? (
+				<SidebarTasks
+					isCollapsed={effectiveIsCollapsed}
+					isViewer={isViewer}
+					resumeOnboarding={(project.isSuccess && project.data === null) || limbo}
 				/>
 			) : (
 				<>

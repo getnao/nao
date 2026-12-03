@@ -890,6 +890,13 @@
       "when": 1796220286760,
       "tag": "0126_groups_as_code_v2",
       "breakpoints": true
+    },
+    {
+      "idx": 127,
+      "version": "6",
+      "when": 1796309927851,
+      "tag": "0127_chat_task_state",
+      "breakpoints": true
     }
   ]
 }
