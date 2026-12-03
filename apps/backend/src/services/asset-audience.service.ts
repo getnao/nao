@@ -34,13 +34,14 @@ export async function getAssetAudience(asset: AudienceAsset, now = new Date()): 
 	const countOn = (type: AudienceEventType, dayList: string[]) =>
 		dayList.map((day) => counts.get(`${type}:${day}`) ?? 0);
 	const latestVotes = latestVoteByPerson(votes);
-	const currentSessions = toViewSessions(viewEvents.filter((row) => eventTime(row) >= since.getTime()));
-	const previousSessions = toViewSessions(
-		viewEvents.filter((row) => {
-			const time = eventTime(row);
-			return time >= previousSince.getTime() && time < since.getTime();
-		}),
+	const sessions = toViewSessions(viewEvents);
+	const currentSessions = sessions.filter(
+		(session) => session.timestamp.getTime() >= since.getTime() && session.timestamp.getTime() <= now.getTime(),
 	);
+	const previousSessions = sessions.filter((session) => {
+		const time = session.timestamp.getTime();
+		return time >= previousSince.getTime() && time < since.getTime();
+	});
 	const sessionsByDay = countSessionsByDay(currentSessions, currentDays);
 
 	return {
@@ -122,11 +123,10 @@ function toViewSessions(events: ViewEventRow[]): ViewSession[] {
 		const actorUserId = group[0]?.actorUserId ?? null;
 		const actorName = group[0]?.actorName ?? null;
 		const segments: ViewSession[] = [];
-		const views: ViewSession[] = [];
 
 		for (const row of group) {
 			if (row.type === 'page_view') {
-				views.push({ actorUserId, actorName, timestamp: new Date(row.createdAt), durationMs: null });
+				segments.push({ actorUserId, actorName, timestamp: new Date(row.createdAt), durationMs: 0 });
 			} else if (row.metadata?.type === 'view_duration') {
 				const timestamp = timestampOf(row);
 				if (timestamp) {
@@ -135,8 +135,10 @@ function toViewSessions(events: ViewEventRow[]): ViewSession[] {
 			}
 		}
 
-		const sessions = mergeSegmentsIntoSessions(segments);
-		return sessions.length > 0 ? sessions : views;
+		return mergeSegmentsIntoSessions(segments).map((session) => ({
+			...session,
+			durationMs: session.durationMs && session.durationMs > 0 ? session.durationMs : null,
+		}));
 	});
 }
 
@@ -199,17 +201,18 @@ function countSessionsByDay(sessions: ViewSession[], days: string[]): number[] {
 	return days.map((day) => counts.get(day) ?? 0);
 }
 
-function eventTime(row: ViewEventRow): number {
-	return timestampOf(row)?.getTime() ?? new Date(row.createdAt).getTime();
-}
-
 function timestampOf(row: ViewEventRow): Date | null {
-	if (row.metadata?.type === 'view_duration' && Number.isFinite(row.metadata.startedAt)) {
-		const timestamp = new Date(row.metadata.startedAt);
-		return Number.isNaN(timestamp.getTime()) ? null : timestamp;
+	const createdAt = new Date(row.createdAt);
+	if (Number.isNaN(createdAt.getTime())) {
+		return null;
 	}
-	const timestamp = new Date(row.createdAt);
-	return Number.isNaN(timestamp.getTime()) ? null : timestamp;
+	if (row.metadata?.type === 'view_duration' && Number.isFinite(row.metadata.startedAt)) {
+		const startedAt = new Date(row.metadata.startedAt);
+		if (!Number.isNaN(startedAt.getTime()) && startedAt.getTime() <= createdAt.getTime()) {
+			return startedAt;
+		}
+	}
+	return createdAt;
 }
 
 function byType<T>(build: (type: AudienceEventType) => T): Record<AudienceEventType, T> {

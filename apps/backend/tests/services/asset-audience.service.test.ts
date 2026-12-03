@@ -90,19 +90,78 @@ describe('getAssetAudience', () => {
 		expect(readers).toEqual(new Set([MARC_ID, JULIE_ID]));
 	});
 
+	it('keeps a later page open after a timed visit, instead of dropping it', async () => {
+		const eighteenMinutes = 18 * 60_000;
+		const startedAt = NOW.getTime() - 26 * HOUR_MS;
+		await insertStoryEvents([
+			{
+				actor: MARC_ID,
+				hoursAgo: 1,
+				metadata: {
+					type: 'view_duration',
+					durationMs: eighteenMinutes,
+					startedAt,
+				},
+			},
+			{ actor: MARC_ID, hoursAgo: 2, metadata: { type: 'page_view' } },
+		]);
+
+		const audience = await getAssetAudience({ assetType: 'story', storyId: STORY_ID }, NOW);
+
+		expect(audience.totals.page_view.current).toBe(2);
+		expect(audience.activity.filter((row) => row.type === 'page_view')).toEqual([
+			expect.objectContaining({ actorName: 'Marc Dubois', durationMs: null }),
+			expect.objectContaining({
+				actorName: 'Marc Dubois',
+				durationMs: eighteenMinutes,
+				lastAt: new Date(startedAt),
+			}),
+		]);
+	});
+
+	it('keeps one visit that crosses the 14-day boundary, instead of splitting it', async () => {
+		const since = new Date('2026-11-17T00:00:00Z');
+		const fiveMinutes = 5 * 60_000;
+		await insertStoryEvents([
+			{
+				actor: MARC_ID,
+				hoursAgo: 1,
+				metadata: {
+					type: 'view_duration',
+					durationMs: fiveMinutes,
+					startedAt: since.getTime() - 10 * 60_000,
+				},
+			},
+			{
+				actor: MARC_ID,
+				hoursAgo: 1,
+				metadata: {
+					type: 'view_duration',
+					durationMs: fiveMinutes,
+					startedAt: since.getTime() + 5 * 60_000,
+				},
+			},
+		]);
+
+		const audience = await getAssetAudience({ assetType: 'story', storyId: STORY_ID }, NOW);
+
+		expect(audience.totals.page_view).toEqual({ current: 0, previous: 1 });
+	});
+
 	it('lists time-spent visits instead of every page open, and keeps a long read as one moment', async () => {
 		const eighteenMinutes = 18 * 60_000;
+		const startedAt = NOW.getTime() - 2 * HOUR_MS;
 		await insertStoryEvents([
 			{ actor: MARC_ID, hoursAgo: 2, metadata: { type: 'page_view' } },
 			{ actor: MARC_ID, hoursAgo: 2.1, metadata: { type: 'page_view' } },
 			{ actor: MARC_ID, hoursAgo: 2.2, metadata: { type: 'page_view' } },
 			{
 				actor: MARC_ID,
-				hoursAgo: 2,
+				hoursAgo: 1,
 				metadata: {
 					type: 'view_duration',
 					durationMs: eighteenMinutes,
-					startedAt: NOW.getTime() - 2 * HOUR_MS,
+					startedAt,
 				},
 			},
 			{
