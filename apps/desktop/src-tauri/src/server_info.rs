@@ -4,7 +4,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 /// The first nao server release that exposes `/api/server-info` and `/api/desktop-auth/session`.
-pub const MIN_SERVER_VERSION: &str = "0.4.7";
+pub const MIN_SERVER_VERSION: &str = "0.4.12";
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const LEGACY_API_GREETING: &str = "Welcome to the API!";
