@@ -6,6 +6,7 @@ export interface NumberFormatControls {
 	style: NumberStyle;
 	digits: number;
 	thousandsSeparator: boolean;
+	trimTrailingZeros: boolean;
 }
 
 export interface NumberFormatPreset {
@@ -24,9 +25,14 @@ export const NUMBER_FORMAT_PRESETS: NumberFormatPreset[] = [
 
 export const MAX_FORMAT_DIGITS = 6;
 
-const AUTOMATIC_CONTROLS: NumberFormatControls = { style: 'automatic', digits: 0, thousandsSeparator: true };
+const AUTOMATIC_CONTROLS: NumberFormatControls = {
+	style: 'automatic',
+	digits: 0,
+	thousandsSeparator: true,
+	trimTrailingZeros: false,
+};
 const FIXED_FORMAT = /^(,)?(?:\.(\d+))?f$/;
-const COMPACT_FORMAT = /^(?:\.(\d+))?~?s$/;
+const COMPACT_FORMAT = /^(?:\.(\d+))?(~)?s$/;
 const DEFAULT_D3_PRECISION = 6;
 
 /** Reads a d3 specifier into the editor controls, or null when the controls cannot express it. */
@@ -40,11 +46,17 @@ export function parseNumberFormat(d3Format: string | undefined): NumberFormatCon
 			style: 'number',
 			digits: Number(fixed[2] ?? DEFAULT_D3_PRECISION),
 			thousandsSeparator: Boolean(fixed[1]),
+			trimTrailingZeros: false,
 		};
 	}
 	const compact = COMPACT_FORMAT.exec(d3Format);
 	if (compact) {
-		return { style: 'compact', digits: Number(compact[1] ?? DEFAULT_D3_PRECISION), thousandsSeparator: true };
+		return {
+			style: 'compact',
+			digits: Number(compact[1] ?? DEFAULT_D3_PRECISION),
+			thousandsSeparator: true,
+			trimTrailingZeros: Boolean(compact[2]),
+		};
 	}
 	return null;
 }
@@ -54,7 +66,7 @@ export function toD3Format(controls: NumberFormatControls): string | undefined {
 		return undefined;
 	}
 	if (controls.style === 'compact') {
-		return `.${Math.max(1, controls.digits)}s`;
+		return `.${Math.max(1, controls.digits)}${controls.trimTrailingZeros ? '~' : ''}s`;
 	}
 	return `${controls.thousandsSeparator ? ',' : ''}.${controls.digits}f`;
 }
@@ -70,23 +82,19 @@ export function controlsForStyle(style: NumberStyle, previous: NumberFormatContr
 }
 
 /**
- * Moves what the controls can express out of a custom specifier: a leading "$" becomes the
- * prefix and the rest falls back to a plain number with the same decimals.
+ * Moves a leading "$" out of a custom specifier into the prefix, or returns null when the rest
+ * still needs d3 (a percent, exponent or other type) and converting would change the values shown.
  */
-export function convertCustomFormat(valueFormat: displayChart.ValueFormat): displayChart.ValueFormat {
+export function convertCustomFormat(valueFormat: displayChart.ValueFormat): displayChart.ValueFormat | null {
 	const specifier = valueFormat.d3_format ?? '';
-	const currencyPrefix = specifier.startsWith('$') ? '$' : undefined;
-	const body = currencyPrefix ? specifier.slice(1) : specifier;
-	const controls = parseNumberFormat(body) ?? {
-		style: 'number',
-		digits: Number(/\.(\d+)/.exec(body)?.[1] ?? 0),
-		thousandsSeparator: body.includes(','),
-	};
-	return {
-		...valueFormat,
-		d3_format: toD3Format(controls),
-		prefix: valueFormat.prefix ?? currencyPrefix,
-	};
+	if (!specifier.startsWith('$')) {
+		return null;
+	}
+	const controls = parseNumberFormat(specifier.slice(1));
+	if (!controls) {
+		return null;
+	}
+	return { ...valueFormat, d3_format: toD3Format(controls), prefix: valueFormat.prefix ?? '$' };
 }
 
 export function isSameValueFormat(left?: displayChart.ValueFormat, right?: displayChart.ValueFormat): boolean {

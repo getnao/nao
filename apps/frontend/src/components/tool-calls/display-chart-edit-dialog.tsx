@@ -1209,9 +1209,13 @@ interface SeriesValueFormatFieldsProps {
 
 function SeriesValueFormatFields({ valueFormat, onChange }: SeriesValueFormatFieldsProps) {
 	const controls = parseNumberFormat(valueFormat?.d3_format);
-	const setControls = (next: NumberFormatControls) => onChange({ ...valueFormat, d3_format: toD3Format(next) });
-	const setAffix = (field: 'prefix' | 'suffix', value: string) =>
+	const convertedFormat = controls ? null : convertCustomFormat(valueFormat ?? {});
+	const setControls = (next: NumberFormatControls) => {
+		onChange({ ...valueFormat, d3_format: toD3Format(next) });
+	};
+	const setAffix = (field: 'prefix' | 'suffix', value: string) => {
 		onChange({ ...valueFormat, [field]: value || undefined });
+	};
 
 	return (
 		<div className='grid gap-3 rounded-md border border-dashed border-border p-3'>
@@ -1235,7 +1239,7 @@ function SeriesValueFormatFields({ valueFormat, onChange }: SeriesValueFormatFie
 			) : (
 				<CustomFormatNotice
 					d3Format={valueFormat?.d3_format ?? ''}
-					onConvert={() => onChange(convertCustomFormat(valueFormat ?? {}))}
+					onConvert={convertedFormat ? () => onChange(convertedFormat) : undefined}
 				/>
 			)}
 			<div className='grid grid-cols-2 gap-2'>
@@ -1333,16 +1337,18 @@ function NumberFormatControlFields({ controls, onChange }: NumberFormatControlFi
 	);
 }
 
-function CustomFormatNotice({ d3Format, onConvert }: { d3Format: string; onConvert: () => void }) {
+function CustomFormatNotice({ d3Format, onConvert }: { d3Format: string; onConvert?: () => void }) {
 	return (
 		<div className='flex items-center justify-between gap-3 rounded-md bg-muted px-3 py-2 text-xs'>
 			<span className='text-muted-foreground'>
 				Custom format <code className='font-mono text-foreground'>{d3Format}</code> can't be edited with the
-				controls.
+				controls.{!onConvert && ' Pick a preset to replace it.'}
 			</span>
-			<Button type='button' size='sm' variant='outline' onClick={onConvert}>
-				Convert
-			</Button>
+			{onConvert && (
+				<Button type='button' size='sm' variant='outline' onClick={onConvert}>
+					Convert
+				</Button>
+			)}
 		</div>
 	);
 }
