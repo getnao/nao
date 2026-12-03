@@ -223,6 +223,8 @@ def chat(
     fastapi_port: Annotated[Optional[int], Parameter(name=["--fastapi-port"])] = None,
     ngrok: Annotated[bool, Parameter(name=["--ngrok"])] = False,
     sandbox: Annotated[bool, Parameter(name=["--sandbox"])] = False,
+    host: Annotated[Optional[str], Parameter(name=["--host"])] = None,
+    no_browser: Annotated[bool, Parameter(name=["--no-browser"], negative=())] = False,
 ):
     """Start the nao chat UI.
 
@@ -241,6 +243,11 @@ def chat(
     sandbox : bool
         Download the sandbox runtime so code execution in a micro-VM can be enabled
         in the settings. Only needed once; later runs reuse the cached download.
+    host : str
+        Sets the interface the chat server listens on. Defaults to all interfaces;
+        use 127.0.0.1 to keep it private to this computer.
+    no_browser : bool
+        Don't open the web interface in the browser once the server is ready.
     """
     if should_show_banner():
         UI.banner(__version__)
@@ -324,7 +331,7 @@ def chat(
             console.print("[bold yellow]⚠[/bold yellow] FastAPI server is taking longer than expected to start...")
 
         chat_process = subprocess.Popen(
-            [str(binary_path), "--port", str(port)],
+            [str(binary_path), "--port", str(port), *(["--host", host] if host else [])],
             cwd=str(bin_dir),
             env=env,
             stdout=subprocess.PIPE,
@@ -339,8 +346,9 @@ def chat(
         if wait_for_server(port):
             url = ngrok_url or f"http://localhost:{port}"
             console.print(f"[bold green]✓[/bold green] Chat server ready at {url}")
-            console.print("\n[bold]Opening browser...[/bold]")
-            webbrowser.open(url)
+            if not no_browser:
+                console.print("\n[bold]Opening browser...[/bold]")
+                webbrowser.open(url)
             console.print("\n[dim]Press Ctrl+C to stop the servers[/dim]\n")
         else:
             console.print("[bold yellow]⚠[/bold yellow] Chat server is taking longer than expected to start...")

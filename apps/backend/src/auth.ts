@@ -279,7 +279,11 @@ async function createAuthInstance(baseURL: string) {
 				validAudiences: MCP_VALID_AUDIENCES,
 			}),
 			twoFactorPlugin(),
-			desktopAuthPlugin(),
+			desktopAuthPlugin(
+				env.NAO_DESKTOP_LOCAL_SECRET
+					? { secret: env.NAO_DESKTOP_LOCAL_SECRET, userName: env.NAO_DESKTOP_LOCAL_USER_NAME }
+					: undefined,
+			),
 			...ssoPlugins,
 		],
 		disabledPaths: getCloudSsoDisabledPaths(),

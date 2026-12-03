@@ -9,6 +9,14 @@ pub enum Screen {
     Connecting {
         server_id: String,
     },
+    /// First run of a local project: the app installs nao.
+    SettingUp {
+        server_id: String,
+    },
+    LocalError {
+        server_id: String,
+        message: String,
+    },
     SigningIn {
         server_id: String,
         sign_in_url: String,
@@ -50,6 +58,11 @@ fn route_and_params(screen: &Screen) -> (&'static str, Vec<(&'static str, &str)>
     match screen {
         Screen::Servers => ("servers", vec![]),
         Screen::Connecting { server_id } => ("connecting", vec![("server", server_id)]),
+        Screen::SettingUp { server_id } => ("setting-up", vec![("server", server_id)]),
+        Screen::LocalError { server_id, message } => (
+            "local-error",
+            vec![("server", server_id), ("message", message)],
+        ),
         Screen::SigningIn {
             server_id,
             sign_in_url,

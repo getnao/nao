@@ -298,6 +298,9 @@ const baseRawEnvSchema = z.object({
 		.pipe(z.string().min(32).optional()),
 	NAO_MANAGED_OPENAI_API_KEY: optionalNonEmptyString,
 	NAO_CORE_VERSION: z.string().optional(),
+	/** Set by the desktop app when it runs this server on the user's computer (see `desktopAuthPlugin`). */
+	NAO_DESKTOP_LOCAL_SECRET: z.string().min(32).optional(),
+	NAO_DESKTOP_LOCAL_USER_NAME: z.string().default('You'),
 	NAO_CONTEXT_SOURCE: z.enum(['local', 'git', 'api']).optional(),
 	NAO_CONTEXT_GIT_URL: z.string().optional(),
 	NAO_CONTEXT_GIT_BRANCH: z.string().optional(),

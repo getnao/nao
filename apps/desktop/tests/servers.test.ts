@@ -5,6 +5,7 @@ import {
 	describeSignInError,
 	describeTooOldServer,
 	displayHost,
+	displayLocation,
 	findServer,
 	formatLastUsed,
 	isInsecureServerUrl,
@@ -68,6 +69,17 @@ describe('displayHost', () => {
 
 	it('falls back to the raw value for invalid URLs', () => {
 		expect(displayHost('not a url')).toBe('not a url');
+	});
+});
+
+describe('displayLocation', () => {
+	it('shows the folder of a local project and the host of a server', () => {
+		const server = { id: 'a', name: 'A', url: 'https://nao.example.com', lastUsedAt: null, builtIn: false };
+
+		expect(displayLocation(server)).toBe('nao.example.com');
+		expect(displayLocation({ ...server, url: 'file:///Users/ada/shop/', projectPath: '/Users/ada/shop' })).toBe(
+			'/Users/ada/shop',
+		);
 	});
 });
 

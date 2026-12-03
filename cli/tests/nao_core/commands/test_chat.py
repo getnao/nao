@@ -333,6 +333,18 @@ class TestChatCommand:
         assert chat_server_env["FASTAPI_PORT"] == "9005"
         chat_mocks.wait_for_server.assert_any_call(9005)
 
+    def test_chat_listens_on_all_interfaces_by_default(self, chat_mocks):
+        chat()
+
+        assert "--host" not in chat_mocks.popen.call_args_list[1].args[0]
+
+    def test_chat_runs_privately_without_a_browser_for_the_desktop_app(self, chat_mocks):
+        chat(host="127.0.0.1", no_browser=True)
+
+        command = chat_mocks.popen.call_args_list[1].args[0]
+        assert command[command.index("--host") + 1] == "127.0.0.1"
+        chat_mocks.open_browser.assert_not_called()
+
     def test_chat_handles_keyboard_interrupt(self, chat_mocks):
         """Verify graceful shutdown on Ctrl+C."""
         _interrupt_server_output(chat_mocks.process)

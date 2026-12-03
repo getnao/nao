@@ -6,6 +6,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use tokio::sync::oneshot;
 use url::Url;
 
+use crate::local_project::RunningProject;
 use crate::navigation::Destination;
 use crate::server_store::{Server, ServerList};
 
@@ -22,6 +23,7 @@ pub struct AppState {
     pub servers: Mutex<ServerList>,
     pub sign_in: Mutex<Option<PendingSignIn>>,
     pub downloads: Mutex<HashMap<String, PathBuf>>,
+    pub local_project: Mutex<Option<RunningProject>>,
     /// Bumped every time the main webview switches content, so background work started
     /// for a previous screen (server checks, health monitoring) can tell it is stale.
     view_generation: AtomicU64,
@@ -38,6 +40,7 @@ impl AppState {
             servers: Mutex::new(servers),
             sign_in: Mutex::new(None),
             downloads: Mutex::new(HashMap::new()),
+            local_project: Mutex::new(None),
             view_generation: AtomicU64::new(0),
             sign_in_attempts: AtomicU64::new(0),
         }

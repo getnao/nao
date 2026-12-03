@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use tauri::{AppHandle, Manager};
@@ -7,6 +8,7 @@ use url::Url;
 
 use crate::health_monitor;
 use crate::local_agent;
+use crate::local_project::{self, StartStep};
 use crate::navigation::Destination;
 use crate::screens::{screen_url, Screen};
 use crate::server_info::{check_server, ServerCheckError};
@@ -46,8 +48,20 @@ pub fn open_server(app: &AppHandle, server_id: &str) -> Result<(), ServerListErr
     );
 
     let app = app.clone();
-    tauri::async_runtime::spawn(async move { connect(&app, server).await });
+    tauri::async_runtime::spawn(async move {
+        if server.is_local() {
+            open_local_project(&app, server).await;
+        } else {
+            stop_local_project(&app).await;
+            connect(&app, server).await;
+        }
+    });
     Ok(())
+}
+
+pub async fn stop_local_project(app: &AppHandle) {
+    let app = app.clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || local_project::stop(&app)).await;
 }
 
 pub fn handle_sign_in_request(app: &AppHandle, error: Option<String>) {
@@ -161,6 +175,44 @@ async fn connect(app: &AppHandle, server: Server) {
             Screen::Unreachable {
                 server_id: server.id,
                 reason: unreachable_reason(&error).to_string(),
+            },
+        ),
+    }
+}
+
+/// The app runs the project's server, then signs in to it without a browser.
+async fn open_local_project(app: &AppHandle, server: Server) {
+    let state = app.state::<AppState>();
+    let generation = AtomicU64::new(state.view_generation());
+    let result = local_project::start(app, &server, |step| {
+        if step == StartStep::Installing {
+            show_screen(
+                app,
+                Screen::SettingUp {
+                    server_id: server.id.clone(),
+                },
+            );
+            generation.store(state.view_generation(), Ordering::SeqCst);
+        }
+    })
+    .await;
+    if state.view_generation() != generation.load(Ordering::SeqCst) {
+        return;
+    }
+
+    match result {
+        Ok(session) => {
+            let running = Server {
+                url: session.origin.as_str().trim_end_matches('/').to_string(),
+                ..server
+            };
+            show_server(app, &running, Some(session.sign_in_url));
+        }
+        Err(error) => show_screen(
+            app,
+            Screen::LocalError {
+                server_id: server.id,
+                message: error.to_string(),
             },
         ),
     }

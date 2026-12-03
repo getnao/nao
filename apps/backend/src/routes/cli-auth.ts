@@ -69,12 +69,34 @@ export const desktopAuthRoutes = async (app: App) => {
 				headers: convertHeaders(request.headers),
 				asResponse: true,
 			});
-			reply.status(response.status).header('Referrer-Policy', 'no-referrer');
-			response.headers.forEach((value, key) => reply.header(key, value));
-			return reply.send();
+			return relayDesktopSession(reply, response);
+		},
+	);
+
+	app.get(
+		'/local-session',
+		{
+			schema: {
+				querystring: z.object({ secret: z.string().optional() }),
+			},
+		},
+		async (request, reply) => {
+			const auth = await getAuth();
+			const response = await auth.api.createLocalDesktopSession({
+				query: { secret: request.query.secret },
+				headers: convertHeaders(request.headers),
+				asResponse: true,
+			});
+			return relayDesktopSession(reply, response);
 		},
 	);
 };
+
+function relayDesktopSession(reply: FastifyReply, response: Response) {
+	reply.status(response.status).header('Referrer-Policy', 'no-referrer');
+	response.headers.forEach((value, key) => reply.header(key, value));
+	return reply.send();
+}
 
 /**
  * Only a cookie session from the web app may mint CLI codes: bearer tokens are

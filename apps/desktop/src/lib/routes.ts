@@ -8,6 +8,8 @@ export type Route =
 	| { name: 'servers' }
 	| { name: 'add-server' }
 	| { name: 'connecting'; serverId: string }
+	| { name: 'setting-up'; serverId: string }
+	| { name: 'local-error'; serverId: string; message: string }
 	| { name: 'signing-in'; serverId: string; signInUrl: string }
 	| { name: 'sign-in'; serverId: string; error?: string }
 	| { name: 'unreachable'; serverId: string; reason: UnreachableReason }
@@ -31,6 +33,10 @@ export function parseRoute(hash: string): Route {
 	switch (path) {
 		case '/connecting':
 			return { name: 'connecting', serverId };
+		case '/setting-up':
+			return { name: 'setting-up', serverId };
+		case '/local-error':
+			return { name: 'local-error', serverId, message: params.get('message') ?? '' };
 		case '/signing-in':
 			return parseSigningInRoute(serverId, params);
 		case '/sign-in':

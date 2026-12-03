@@ -6,6 +6,8 @@ export interface Server {
 	url: string;
 	lastUsedAt: number | null;
 	builtIn: boolean;
+	/** Set for a nao project on this computer, which the app runs itself. */
+	projectPath?: string;
 }
 
 export type CommandError =
@@ -16,6 +18,7 @@ export type CommandError =
 	| { kind: 'invalid_tls' }
 	| { kind: 'not_found' }
 	| { kind: 'built_in' }
+	| { kind: 'not_a_project'; message: string }
 	| { kind: 'internal'; message: string };
 
 const MINUTE_MS = 60_000;
@@ -34,6 +37,15 @@ export function sortServers(servers: Server[]): Server[] {
 
 export function findServer(servers: Server[] | undefined, id: string): Server | undefined {
 	return servers?.find((server) => server.id === id);
+}
+
+export function isLocalProject(server: Server): boolean {
+	return server.projectPath !== undefined;
+}
+
+/** Where the server lives: the project folder for a local project, the host otherwise. */
+export function displayLocation(server: Server): string {
+	return server.projectPath ?? displayHost(server.url);
 }
 
 export function isInsecureServerUrl(url: string): boolean {
@@ -77,6 +89,7 @@ export function describeCommandError(error: unknown): string {
 
 	switch (error.kind) {
 		case 'invalid_url':
+		case 'not_a_project':
 			return error.message;
 		case 'unreachable':
 			return "We couldn't reach this server. Check the URL and your network connection.";

@@ -1,7 +1,10 @@
+use std::path::Path;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::{AppHandle, Runtime};
 use tauri_plugin_store::StoreExt;
+use url::Url;
 
 use crate::server_url::default_server_name;
 
@@ -22,6 +25,15 @@ pub struct Server {
     pub last_used_at: Option<i64>,
     #[serde(default)]
     pub built_in: bool,
+    /// Set for a nao project on this computer: the app runs its server, and `url` is the folder's `file://` URL.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_path: Option<String>,
+}
+
+impl Server {
+    pub fn is_local(&self) -> bool {
+        self.project_path.is_some()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -103,6 +115,32 @@ impl ServerList {
             url: url.to_string(),
             last_used_at: None,
             built_in: false,
+            project_path: None,
+        };
+        self.servers.push(server.clone());
+        server
+    }
+
+    /// Adding a folder that is already in the list returns the existing entry.
+    pub fn add_local_project(&mut self, folder: &Path, id: String) -> Server {
+        let url = Url::from_directory_path(folder)
+            .map(String::from)
+            .unwrap_or_else(|_| folder.display().to_string());
+        if let Some(existing) = self.servers.iter().find(|server| server.url == url) {
+            return existing.clone();
+        }
+
+        let name = folder
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+            .unwrap_or_else(|| folder.display().to_string());
+        let server = Server {
+            id,
+            name,
+            url,
+            last_used_at: None,
+            built_in: false,
+            project_path: Some(folder.display().to_string()),
         };
         self.servers.push(server.clone());
         server
@@ -157,6 +195,7 @@ fn nao_cloud(last_used_at: Option<i64>) -> Server {
         url: NAO_CLOUD_URL.to_string(),
         last_used_at,
         built_in: true,
+        project_path: None,
     }
 }
 
@@ -172,6 +211,7 @@ mod tests {
             url: url.into(),
             last_used_at: None,
             built_in: false,
+            project_path: None,
         }
     }
 
@@ -257,6 +297,23 @@ mod tests {
         assert_eq!(second, first);
         assert_eq!(cloud.id, NAO_CLOUD_ID);
         assert_eq!(list.servers().len(), 2);
+    }
+
+    #[test]
+    fn adds_a_local_project_once_named_after_its_folder() {
+        let mut list = ServerList::from_saved(Vec::new());
+        let folder = std::env::temp_dir().join("jaffle-shop");
+
+        let project = list.add_local_project(&folder, "local".into());
+        let again = list.add_local_project(&folder, "other".into());
+
+        assert_eq!(project.name, "jaffle-shop");
+        assert_eq!(project.project_path.as_deref(), folder.to_str());
+        assert!(project.is_local());
+        assert_eq!(again, project);
+
+        let restored = ServerList::from_json(Some(list.to_json()));
+        assert_eq!(restored.find("local"), Some(&project));
     }
 
     #[test]
