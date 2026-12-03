@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 
 import {
 	getWarehouseCredentialField,
+	isWarehouseDataScopeField,
 	SNOWFLAKE_AUTH_MODES,
 	type SnowflakeAuthMode,
 	WAREHOUSE_SSH_TUNNEL_FIELDS,
@@ -67,6 +68,7 @@ async function saveWarehouseConnectionCredentialsLocked({
 	const envVars = await getProjectRuntimeEnvVars(projectId);
 	const currentConnection = extractWarehouseConnectionFromYaml(currentYaml, connectionName, envVars);
 	const provider = warehouseProviderSchema.parse(currentConnection.provider);
+	assertDataScopeFieldsUnchanged(provider, Object.keys(values), removeFields);
 	assertRemovableWarehouseFields(provider, removeFields, values);
 	if (authenticationMethod) {
 		assertSnowflakeAuthenticationMethod(provider, authenticationMethod, currentConnection.credentials, values);
@@ -136,6 +138,20 @@ async function saveWarehouseConnectionCredentialsLocked({
 
 	if (rewrite.supersededEnvVarNames.length > 0) {
 		await mergeProjectWarehouseEnvVars(projectId, connectionName, provider, {}, rewrite.supersededEnvVarNames);
+	}
+}
+
+function assertDataScopeFieldsUnchanged(
+	provider: WarehouseProvider,
+	replacements: readonly string[],
+	removals: readonly string[],
+): void {
+	const fieldName = [...replacements, ...removals].find((candidate) =>
+		isWarehouseDataScopeField(provider, candidate),
+	);
+	if (fieldName) {
+		const label = getWarehouseCredentialField(provider, fieldName)?.label ?? fieldName;
+		throw new HandlerError('BAD_REQUEST', `${label} is data scope and cannot be edited as a credential.`);
 	}
 }
 
