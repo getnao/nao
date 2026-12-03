@@ -2097,7 +2097,7 @@ const TOOLTIP_SCRIPT_TEMPLATE = `
 			var isDualAxis=(cfg.series||[]).some(function(s){return s.y_axis==='right'});
 			var seriesTotal=0;
 			cfg.series.forEach(function(s){var sv=row[s.data_key];if(typeof sv==='number'&&!s.is_total)seriesTotal+=sv;});
-			function pctShare(v){if(typeof v!=='number'||!seriesTotal)return '0%';var sh=Math.round(v/seriesTotal*1000)/10;return (sh%1===0?sh:sh.toFixed(1))+'%';}
+			function pctShare(v){if(typeof v!=='number'||!seriesTotal)return '0%';var sh=Math.round(v/seriesTotal*1000)/10;return (sh%1===0?sh:localizeDecimal(sh.toFixed(1)))+'%';}
 			var numericValues=[];
 			var hasTotalSeries=false;
 			var firstNonTotalSeries=cfg.series.find(function(s){return !s.is_total})||cfg.series[0];

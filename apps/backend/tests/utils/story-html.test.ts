@@ -71,6 +71,18 @@ describe('generateStoryHtml number locale', () => {
 		expect(html.replace(/\s/g, ' ')).toContain(expected);
 		expect(html).toContain(`var NUMBER_LOCALE="${scriptLocale}";`);
 	});
+
+	it('localizes the decimal separator of pie tooltip percentages', async () => {
+		const html = await generateStoryHtml(
+			{ title: 'Story', code: `${KPI_CHART}${CHART_ONE}` },
+			QUERY_DATA,
+			undefined,
+			undefined,
+			{ numberLocale: 'fr-FR' },
+		);
+
+		expect(html).toContain('localizeDecimal(sh.toFixed(1))');
+	});
 });
 
 describe('generateStoryHtml raw number columns', () => {

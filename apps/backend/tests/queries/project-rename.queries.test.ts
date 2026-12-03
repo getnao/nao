@@ -119,6 +119,15 @@ describe('display settings', () => {
 		expect(settings.numberFormat).toEqual({ locale: 'de-DE' });
 	});
 
+	it('keeps following the instance default after an unrelated display setting is saved', async () => {
+		await updateDisplaySettings(DISPLAY_PROJECT_ID, { dateFormat: { preset: 'iso' } });
+		env.NAO_DEFAULT_NUMBER_LOCALE = 'fr-FR';
+
+		const settings = await getDisplaySettings(DISPLAY_PROJECT_ID);
+
+		expect(settings.numberFormat).toEqual({ locale: 'fr-FR' });
+	});
+
 	it('keeps the date format when only the number format changes, and the reverse', async () => {
 		await updateDisplaySettings(DISPLAY_PROJECT_ID, { dateFormat: { preset: 'iso' } });
 		await updateDisplaySettings(DISPLAY_PROJECT_ID, { numberFormat: { locale: 'fr-FR' } });
