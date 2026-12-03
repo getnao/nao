@@ -35,7 +35,7 @@ const TASKS_REFETCH_INTERVAL_MS = 30_000;
 const SETTLED_INITIAL_COUNT = 5;
 
 type TaskActionHandler = (chatId: string, action: ChatTaskAction, snoozeUntil?: number) => void;
-type TaskRowContext = { onAction: TaskActionHandler; resumeOnboarding: boolean };
+type TaskRowContext = { onAction: TaskActionHandler; resumeOnboardingChatId?: string };
 
 export function SidebarTasks({
 	isCollapsed,
@@ -47,7 +47,10 @@ export function SidebarTasks({
 	resumeOnboarding: boolean;
 }) {
 	const tasks = useChatTasks();
-	const rowContext = { onAction: useTaskAction(), resumeOnboarding };
+	const rowContext = {
+		onAction: useTaskAction(),
+		resumeOnboardingChatId: resumeOnboarding ? findOnboardingChatId(tasks) : undefined,
+	};
 	const groups = groupTasksByStatus(tasks);
 
 	return (
@@ -217,7 +220,7 @@ function TaskRow({ task, context }: { task: SidebarTask; context: TaskRowContext
 
 	return (
 		<Link
-			{...getTaskLink(task, context.resumeOnboarding)}
+			{...getTaskLink(task, context.resumeOnboardingChatId)}
 			className='group relative w-full rounded-md px-2 py-1.5 min-w-0 flex gap-2 items-center transition-[background-color,opacity]'
 			inactiveProps={{
 				className: cn(
@@ -246,14 +249,19 @@ function TaskRow({ task, context }: { task: SidebarTask; context: TaskRowContext
 }
 
 /** An unfinished project setup reopens in onboarding, where its controls live. */
-function getTaskLink(task: SidebarTask, resumeOnboarding: boolean) {
-	if (task.isOnboarding && resumeOnboarding) {
+function getTaskLink(task: SidebarTask, resumeOnboardingChatId?: string) {
+	if (task.chatId === resumeOnboardingChatId) {
 		return { to: '/onboarding', search: { chatId: task.chatId } } as const;
 	}
 	if (task.source === 'shared' && task.shareId) {
 		return { to: '/shared-chat/$shareId', params: { shareId: task.shareId } } as const;
 	}
 	return { to: '/$chatId', params: { chatId: task.chatId } } as const;
+}
+
+function findOnboardingChatId(tasks: SidebarTask[]) {
+	const onboardingTasks = tasks.filter((task) => task.isOnboarding);
+	return onboardingTasks.sort((a, b) => b.activityAt - a.activityAt)[0]?.chatId;
 }
 
 function TaskSourceIcon({ task }: { task: SidebarTask }) {
