@@ -1550,11 +1550,11 @@ function parseGitlabRepoFullName(url: string): string | null {
 export function createNewConnectionName(content: string, provider: string, storedNames: Iterable<string>): string {
 	const configuredNames =
 		extractWarehouseConfigSummaryFromYaml(content)?.connections.map((connection) => connection.name) ?? [];
-	const names = new Set([...configuredNames, ...storedNames]);
+	const names = new Set([...configuredNames, ...storedNames].map((name) => normalizeWarehouseEnvSegment(name)));
 
 	for (let suffix = 1; ; suffix++) {
 		const candidate = suffix === 1 ? provider : `${provider}-${suffix}`;
-		if (!names.has(candidate)) {
+		if (!names.has(normalizeWarehouseEnvSegment(candidate))) {
 			return candidate;
 		}
 	}

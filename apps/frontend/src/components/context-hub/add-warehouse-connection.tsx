@@ -41,12 +41,14 @@ export function AddWarehouseConnection({
 	syncRun,
 	syncError,
 	onDraftChange,
+	onDirtyChange,
 }: {
 	configHash: string;
 	draft: WarehouseConnectionDraft;
 	syncRun: WarehouseConnectionSyncRun | null;
 	syncError: string | null;
 	onDraftChange: Dispatch<SetStateAction<WarehouseConnectionDraft | null>>;
+	onDirtyChange: (isDirty: boolean) => void;
 }) {
 	const queryClient = useQueryClient();
 	const createConnection = useMutation({
@@ -55,6 +57,7 @@ export function AddWarehouseConnection({
 			if (draft.status !== 'editing' || !draft.provider) {
 				return;
 			}
+			onDirtyChange(false);
 			onDraftChange({
 				status: 'syncing',
 				provider: draft.provider,
@@ -78,9 +81,13 @@ export function AddWarehouseConnection({
 	});
 	const updateCredentials = useCallback(
 		(credentials: WarehouseCredentialsFormValues) => {
+			if (draft.status !== 'editing') {
+				return;
+			}
+			onDirtyChange(true);
 			onDraftChange((current) => (current?.status === 'editing' ? { ...current, credentials } : current));
 		},
-		[onDraftChange],
+		[draft.status, onDirtyChange, onDraftChange],
 	);
 	const connect = async (values: WarehouseCredentialsFormValues) => {
 		if (draft.status !== 'editing' || !draft.provider) {
@@ -146,7 +153,8 @@ export function AddWarehouseConnection({
 				<Select
 					value={draft.provider ?? ''}
 					disabled={isSyncing || createConnection.isPending}
-					onValueChange={(value) =>
+					onValueChange={(value) => {
+						onDirtyChange(true);
 						onDraftChange((current) =>
 							current?.status === 'editing'
 								? {
@@ -155,8 +163,8 @@ export function AddWarehouseConnection({
 										credentials: undefined,
 									}
 								: current,
-						)
-					}
+						);
+					}}
 				>
 					<SelectTrigger id='new-warehouse-provider' className='w-full max-w-xs'>
 						<SelectValue placeholder='Select a provider' />

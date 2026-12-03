@@ -58,6 +58,7 @@ describe('AddWarehouseConnection', () => {
 
 		selectPostgres();
 
+		expect(screen.getByText('Dirty draft')).toBeTruthy();
 		expect(screen.getByLabelText('Host')).toBeTruthy();
 		expect(screen.getByLabelText('Port')).toBeTruthy();
 		expect(screen.getByLabelText('Database Name')).toBeTruthy();
@@ -74,6 +75,7 @@ describe('AddWarehouseConnection', () => {
 		selectPostgres();
 		completePostgresForm();
 
+		expect(screen.getByText('Dirty draft')).toBeTruthy();
 		expect(screen.getByText('Connecting this warehouse will automatically sync your project.')).toBeTruthy();
 		fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
 
@@ -85,6 +87,7 @@ describe('AddWarehouseConnection', () => {
 			}),
 		);
 		await waitFor(() => expect(screen.queryByRole('button', { name: 'Connect' })).toBeNull());
+		expect(screen.getByText('Clean draft')).toBeTruthy();
 		expect(screen.getByText('The connection is saved and will be ready after this sync succeeds.')).toBeTruthy();
 		expect((screen.getByRole('button', { name: 'Syncing…' }) as HTMLButtonElement).disabled).toBe(true);
 		const host = screen.getByLabelText('Host') as HTMLInputElement;
@@ -101,6 +104,7 @@ describe('AddWarehouseConnection', () => {
 		fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
 
 		expect((await screen.findByRole('alert')).textContent).toContain('Could not connect. Check Host and Password.');
+		expect(screen.getByText('Dirty draft')).toBeTruthy();
 		expect(screen.getByRole('button', { name: 'Connect' })).toBeTruthy();
 	});
 
@@ -167,9 +171,11 @@ function DraftHarness({
 }) {
 	const [draft, setDraft] = useState<WarehouseConnectionDraft | null>(initialDraft);
 	const [shown, setShown] = useState(true);
+	const [isDirty, setIsDirty] = useState(false);
 
 	return (
 		<>
+			<span>{isDirty ? 'Dirty draft' : 'Clean draft'}</span>
 			<button type='button' onClick={() => setShown((current) => !current)}>
 				{shown ? 'Hide draft' : 'Show draft'}
 			</button>
@@ -180,6 +186,7 @@ function DraftHarness({
 					syncRun={syncRun}
 					syncError={null}
 					onDraftChange={setDraft}
+					onDirtyChange={setIsDirty}
 				/>
 			)}
 		</>

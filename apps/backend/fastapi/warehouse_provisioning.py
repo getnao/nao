@@ -1,6 +1,9 @@
+import ipaddress
 import json
 import re
+import socket
 
+from nao_core.cloud import is_nao_cloud
 from nao_core.config.databases import parse_database_config
 from pydantic import ValidationError
 
@@ -274,13 +277,15 @@ def validate_warehouse_credentials(
     provider: str,
     credentials: dict[str, object],
 ) -> list[dict[str, object]]:
+    sanitized_credentials = sanitize_warehouse_credentials(provider, credentials)
     config = parse_database_config(
         {
-            **sanitize_warehouse_credentials(provider, credentials),
+            **sanitized_credentials,
             "type": provider,
             "name": provider,
         }
     )
+    _assert_safe_warehouse_hosts(sanitized_credentials)
     connection = config.connect()
     try:
         schemas = []
@@ -299,6 +304,43 @@ def validate_warehouse_credentials(
         return sorted(schemas, key=lambda item: str(item["schema"]).casefold())
     finally:
         connection.disconnect()
+
+
+def _assert_safe_warehouse_hosts(credentials: dict[str, object]) -> None:
+    if not is_nao_cloud():
+        return
+
+    ssh_tunnel = credentials.get("ssh_tunnel")
+    if isinstance(ssh_tunnel, dict):
+        _assert_public_host(ssh_tunnel.get("ssh_host"), "SSH bastion")
+        return
+
+    for field in ("host", "server_hostname"):
+        host = credentials.get(field)
+        if host is not None:
+            _assert_public_host(host, "warehouse")
+
+
+def _assert_public_host(host: object, destination: str) -> None:
+    if not isinstance(host, str):
+        raise ValueError(f"The {destination} host is invalid")
+    try:
+        results = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+    except (socket.gaierror, UnicodeError) as error:
+        raise ValueError(f"Cannot resolve the {destination} host {host!r}") from error
+
+    addresses = {str(result[4][0]).split("%")[0] for result in results}
+    if not addresses or any(_is_internal_address(address) for address in addresses):
+        raise ValueError(
+            f"nao Cloud cannot connect to the {destination} host {host!r}: use a public address"
+        )
+
+
+def _is_internal_address(address: str) -> bool:
+    ip = ipaddress.ip_address(address)
+    if isinstance(ip, ipaddress.IPv6Address) and ip.sixtofour:
+        ip = ip.sixtofour
+    return not ip.is_global or ip.is_multicast or ip.is_reserved
 
 
 def validate_notion_context(

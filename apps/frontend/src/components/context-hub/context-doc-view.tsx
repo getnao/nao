@@ -65,7 +65,8 @@ type ViewerTarget =
 	| { type: 'tests'; runId?: string }
 	| { type: 'test'; path: string; runId?: string }
 	| { type: 'credentials'; connectionName: string }
-	| { type: 'new-warehouse-connection' };
+	| { type: 'new-warehouse-connection' }
+	| { type: 'close-new-warehouse-connection' };
 
 /** A diff stays shown only while the URL points at the file it was opened over, so Back and Forward replace it. */
 interface ShownDiff {
@@ -179,11 +180,28 @@ export function ContextDocView({
 		withResolver: true,
 	});
 
+	const clearConnectionSearch = () => {
+		if (!contextSearch.connection) {
+			return;
+		}
+		isShowingTargetRef.current = true;
+		void navigate({
+			to: '.',
+			search: ({ connection: _, ...remainingSearch }: ContextExplorerSearch) => remainingSearch,
+		}).finally(() => {
+			isShowingTargetRef.current = false;
+		});
+	};
 	const showTarget = (target: ViewerTarget) => {
 		setIsDirty(false);
 		if (target.type === 'new-warehouse-connection') {
 			setWarehouseConnectionDraft((current) => current ?? { status: 'editing', provider: null });
 			setIsAddingWarehouseConnection(true);
+			return;
+		}
+		if (target.type === 'close-new-warehouse-connection') {
+			setWarehouseConnectionDraft(null);
+			setIsAddingWarehouseConnection(false);
 			return;
 		}
 		setIsAddingWarehouseConnection(false);
@@ -198,11 +216,13 @@ export function ContextDocView({
 		}
 		if (target.type === 'skill') {
 			setSkillPage(target.page);
+			clearConnectionSearch();
 			return;
 		}
 		setSkillPage(null);
 		if (target.type === 'diff') {
 			setShownDiff({ path: target.path, requestedPath });
+			clearConnectionSearch();
 			return;
 		}
 		setShownDiff(null);
@@ -379,10 +399,9 @@ export function ContextDocView({
 									isAddingConnection={isAddingWarehouseConnection}
 									onSelectConnection={openWarehouseConnection}
 									onSelectNewConnection={openNewWarehouseConnection}
-									onCloseNewConnection={() => {
-										setIsAddingWarehouseConnection(false);
-										setWarehouseConnectionDraft(null);
-									}}
+									onCloseNewConnection={() =>
+										requestTarget({ type: 'close-new-warehouse-connection' })
+									}
 									onDraftChange={setWarehouseConnectionDraft}
 									onDirtyChange={setIsDirty}
 								/>
@@ -627,6 +646,7 @@ function WarehouseConnectionPage({
 							syncRun={syncRun}
 							syncError={syncState.error?.message ?? null}
 							onDraftChange={onDraftChange}
+							onDirtyChange={onDirtyChange}
 						/>
 					) : (
 						<WarehouseConnectionCredentials summary={selectedConnection} onDirtyChange={onDirtyChange} />
@@ -697,7 +717,12 @@ function isPendingWarehouseConnection(value: unknown): value is PendingWarehouse
 }
 
 function toTargetSearch(
-	target: Exclude<ViewerTarget, { type: 'credentials' | 'diff' | 'new-warehouse-connection' | 'skill' }>,
+	target: Exclude<
+		ViewerTarget,
+		{
+			type: 'close-new-warehouse-connection' | 'credentials' | 'diff' | 'new-warehouse-connection' | 'skill';
+		}
+	>,
 ): ContextExplorerSearch {
 	switch (target.type) {
 		case 'file':

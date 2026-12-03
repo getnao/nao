@@ -584,7 +584,9 @@ export function WarehouseCredentialsForm({
 									className='rounded-full'
 									disabled={(submitDisabled ?? !canSubmit) || isValidating || isPending}
 									isLoading={isValidating || isPending}
-									onClick={onSubmitAction ? () => void onSubmitAction() : undefined}
+									onClick={
+										onSubmitAction ? () => void onSubmitAction().catch(() => undefined) : undefined
+									}
 								>
 									{isValidating ? 'Checking connection…' : isPending ? pendingLabel : submitLabel}
 								</Button>

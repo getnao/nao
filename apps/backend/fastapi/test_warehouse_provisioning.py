@@ -1,5 +1,6 @@
 import importlib
 import json
+import socket
 from unittest.mock import MagicMock, Mock
 
 import pytest
@@ -332,6 +333,7 @@ def test_infer_warehouse_error_fields(provider, message, expected):
 
 
 def test_validate_warehouse_credentials_returns_sorted_inventory(monkeypatch):
+    monkeypatch.delenv("NAO_MODE", raising=False)
     connection = Mock()
     connection.list_tables.side_effect = lambda database: {
         "sales": ["orders", "customers"],
@@ -358,6 +360,8 @@ def test_validate_warehouse_credentials_returns_sorted_inventory(monkeypatch):
 
 
 def test_validate_warehouse_credentials_skips_inaccessible_schemas(monkeypatch):
+    monkeypatch.delenv("NAO_MODE", raising=False)
+
     def list_tables(database):
         if database == "restricted":
             raise RuntimeError("table discovery failed")
@@ -378,6 +382,51 @@ def test_validate_warehouse_credentials_skips_inaccessible_schemas(monkeypatch):
     ) == [{"schema": "public", "tables": ["users"]}]
 
     connection.disconnect.assert_called_once_with()
+
+
+def test_cloud_validation_rechecks_public_host_before_connecting(monkeypatch):
+    connection = Mock()
+    config = Mock()
+    config.connect.return_value = connection
+    config.get_schemas.return_value = []
+    getaddrinfo = Mock(return_value=[(None, None, None, "", ("52.10.20.30", 0))])
+    monkeypatch.setenv("NAO_MODE", "cloud")
+    monkeypatch.setattr(
+        "warehouse_provisioning.parse_database_config", lambda _: config
+    )
+    monkeypatch.setattr("warehouse_provisioning.socket.getaddrinfo", getaddrinfo)
+
+    assert (
+        validate_warehouse_credentials(
+            "postgres",
+            {**POSTGRES_REQUEST["credentials"], "host": "db.example.com"},
+        )
+        == []
+    )
+
+    getaddrinfo.assert_called_once_with("db.example.com", None, type=socket.SOCK_STREAM)
+    config.connect.assert_called_once_with()
+    connection.disconnect.assert_called_once_with()
+
+
+def test_cloud_validation_rejects_rebound_private_host(monkeypatch):
+    config = Mock()
+    monkeypatch.setenv("NAO_MODE", "cloud")
+    monkeypatch.setattr(
+        "warehouse_provisioning.parse_database_config", lambda _: config
+    )
+    monkeypatch.setattr(
+        "warehouse_provisioning.socket.getaddrinfo",
+        lambda *_args, **_kwargs: [(None, None, None, "", ("169.254.169.254", 0))],
+    )
+
+    with pytest.raises(ValueError, match="use a public address"):
+        validate_warehouse_credentials(
+            "postgres",
+            {**POSTGRES_REQUEST["credentials"], "host": "db.example.com"},
+        )
+
+    config.connect.assert_not_called()
 
 
 def test_validate_notion_context_returns_accessible_pages(monkeypatch):
