@@ -206,11 +206,8 @@ function timestampOf(row: ViewEventRow): Date | null {
 	if (Number.isNaN(createdAt.getTime())) {
 		return null;
 	}
-	if (row.metadata?.type === 'view_duration' && Number.isFinite(row.metadata.startedAt)) {
-		const startedAt = new Date(row.metadata.startedAt);
-		if (!Number.isNaN(startedAt.getTime()) && startedAt.getTime() <= createdAt.getTime()) {
-			return startedAt;
-		}
+	if (row.metadata?.type === 'view_duration' && row.metadata.durationMs > 0) {
+		return new Date(createdAt.getTime() - row.metadata.durationMs);
 	}
 	return createdAt;
 }
