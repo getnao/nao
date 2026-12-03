@@ -316,6 +316,8 @@ def _assert_safe_warehouse_endpoints(
 
     if provider == "bigquery":
         credentials_json = credentials.get("credentials_json")
+        if isinstance(credentials_json, str):
+            credentials_json = json.loads(credentials_json)
         if (
             not isinstance(credentials_json, dict)
             or credentials_json.get("token_uri") != BIGQUERY_TOKEN_URI

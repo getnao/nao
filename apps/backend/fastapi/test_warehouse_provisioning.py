@@ -450,10 +450,12 @@ def test_cloud_validation_requires_canonical_bigquery_token_uri(
 
     credentials = {
         "project_id": "nao-analytics",
-        "credentials_json": {
-            **BIGQUERY_CREDENTIALS_JSON,
-            "token_uri": token_uri,
-        },
+        "credentials_json": json.dumps(
+            {
+                **BIGQUERY_CREDENTIALS_JSON,
+                "token_uri": token_uri,
+            }
+        ),
     }
     if is_allowed:
         assert validate_warehouse_credentials("bigquery", credentials) == []
