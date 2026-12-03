@@ -130,10 +130,7 @@ async function saveWarehouseConnectionCredentialsLocked({
 	try {
 		await writeWarehouseConfig(access, rewrite.yaml, configHash);
 	} catch (writeError) {
-		const yamlAfterFailure = await readWarehouseConfig(access).catch(() => null);
-		const yamlWasNotWritten =
-			yamlAfterFailure !== null && createHash('sha256').update(yamlAfterFailure).digest('hex') === configHash;
-		if (yamlWasNotWritten) {
+		if (!(await warehouseConfigMatchesContent(access, rewrite.yaml))) {
 			try {
 				await mergeProjectWarehouseEnvVars(
 					projectId,
@@ -281,17 +278,19 @@ export async function createWarehouseConnection(input: CreateWarehouseConnection
 		try {
 			await writeWarehouseConfig(input.access, rewrite.yaml, input.configHash);
 		} catch (error) {
-			try {
-				await deleteProjectWarehouseCredentials(input.projectId, newName);
-			} catch (cleanupError) {
-				logger.error('Could not delete warehouse credentials after config write failed', {
-					source: 'system',
-					context: {
-						projectId: input.projectId,
-						connectionName: newName,
-						error: serializeError(cleanupError),
-					},
-				});
+			if (!(await warehouseConfigMatchesContent(input.access, rewrite.yaml))) {
+				try {
+					await deleteProjectWarehouseCredentials(input.projectId, newName);
+				} catch (cleanupError) {
+					logger.error('Could not delete warehouse credentials after config write failed', {
+						source: 'system',
+						context: {
+							projectId: input.projectId,
+							connectionName: newName,
+							error: serializeError(cleanupError),
+						},
+					});
+				}
 			}
 			throw error;
 		}
@@ -310,6 +309,14 @@ async function writeWarehouseConfig(
 	expectedHash: string,
 ): Promise<void> {
 	await writeFileContent(CONFIG_PATH, content, expectedHash, access);
+}
+
+async function warehouseConfigMatchesContent(
+	access: ContextExplorerFileAccess,
+	expectedContent: string,
+): Promise<boolean> {
+	const content = await readWarehouseConfig(access).catch(() => null);
+	return content === expectedContent;
 }
 
 function parseReplacementValue(

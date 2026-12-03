@@ -64,7 +64,8 @@ type ViewerTarget =
 	| { type: 'diff'; path: string }
 	| { type: 'tests'; runId?: string }
 	| { type: 'test'; path: string; runId?: string }
-	| { type: 'credentials'; connectionName: string };
+	| { type: 'credentials'; connectionName: string }
+	| { type: 'new-warehouse-connection' };
 
 /** A diff stays shown only while the URL points at the file it was opened over, so Back and Forward replace it. */
 interface ShownDiff {
@@ -98,7 +99,7 @@ export function ContextDocView({
 	const [shownDiff, setShownDiff] = useState<ShownDiff | null>(null);
 	const diffPath = shownDiff?.requestedPath === requestedPath ? shownDiff.path : null;
 	const [pendingTarget, setPendingTarget] = useState<ViewerTarget | null>(null);
-	const [selectedWarehouseConnectionName, setSelectedWarehouseConnectionName] = useState<string | null>(null);
+	const [isAddingWarehouseConnection, setIsAddingWarehouseConnection] = useState(false);
 	const [warehouseConnectionDraft, setWarehouseConnectionDraftState] = useState<WarehouseConnectionDraft | null>(
 		null,
 	);
@@ -157,7 +158,7 @@ export function ContextDocView({
 		[warehouseConnections, content.tables],
 	);
 	const selectedWarehouseConnection =
-		warehouseConnections.find((connection) => connection.name === selectedWarehouseConnectionName) ?? null;
+		warehouseConnections.find((connection) => connection.name === contextSearch.connection) ?? null;
 	const tables = useMemo(
 		() => content.tables.filter((table) => matchesContextHubTable(table, search)),
 		[content.tables, search],
@@ -180,12 +181,17 @@ export function ContextDocView({
 
 	const showTarget = (target: ViewerTarget) => {
 		setIsDirty(false);
-		setSelectedWarehouseConnectionName(target.type === 'credentials' ? target.connectionName : null);
+		if (target.type === 'new-warehouse-connection') {
+			setWarehouseConnectionDraft((current) => current ?? { status: 'editing', provider: null });
+			setIsAddingWarehouseConnection(true);
+			return;
+		}
+		setIsAddingWarehouseConnection(false);
 		if (target.type === 'credentials') {
 			setSkillPage(null);
 			setShownDiff(null);
 			isShowingTargetRef.current = true;
-			void navigate({ to: '.', search: {} }).finally(() => {
+			void navigate({ to: '.', search: { connection: target.connectionName } }).finally(() => {
 				isShowingTargetRef.current = false;
 			});
 			return;
@@ -219,6 +225,20 @@ export function ContextDocView({
 	const openTests = (runId?: string) => requestTarget({ type: 'tests', runId });
 	const openTest = (path: string, runId?: string) => requestTarget({ type: 'test', path, runId });
 	const openWarehouseConnection = (connectionName: string) => requestTarget({ type: 'credentials', connectionName });
+	const openNewWarehouseConnection = () => requestTarget({ type: 'new-warehouse-connection' });
+
+	useEffect(() => {
+		if (warehouseConnectionDraft?.status === 'syncing') {
+			setIsAddingWarehouseConnection(true);
+		}
+	}, [warehouseConnectionDraft]);
+	const previousConnectionSearchRef = useRef(contextSearch.connection);
+	useEffect(() => {
+		if (previousConnectionSearchRef.current !== contextSearch.connection) {
+			setIsAddingWarehouseConnection(false);
+			previousConnectionSearchRef.current = contextSearch.connection;
+		}
+	}, [contextSearch.connection]);
 
 	useRegisterOpenContextFileCallback(openFile, [openFile]);
 
@@ -250,7 +270,6 @@ export function ContextDocView({
 
 	useEffect(() => {
 		if (requestedPath || contextSearch.test || contextSearch.testRun || contextSearch.tests) {
-			setSelectedWarehouseConnectionName(null);
 			setIsDirty(false);
 		}
 	}, [requestedPath, contextSearch.test, contextSearch.testRun, contextSearch.tests]);
@@ -357,7 +376,13 @@ export function ContextDocView({
 									connectionLabels={warehouseConnectionLabels}
 									selectedConnection={selectedWarehouseConnection}
 									draft={warehouseConnectionDraft}
+									isAddingConnection={isAddingWarehouseConnection}
 									onSelectConnection={openWarehouseConnection}
+									onSelectNewConnection={openNewWarehouseConnection}
+									onCloseNewConnection={() => {
+										setIsAddingWarehouseConnection(false);
+										setWarehouseConnectionDraft(null);
+									}}
 									onDraftChange={setWarehouseConnectionDraft}
 									onDirtyChange={setIsDirty}
 								/>
@@ -461,7 +486,10 @@ function WarehouseConnectionPage({
 	connectionLabels,
 	selectedConnection,
 	draft,
+	isAddingConnection,
 	onSelectConnection,
+	onSelectNewConnection,
+	onCloseNewConnection,
 	onDraftChange,
 	onDirtyChange,
 }: {
@@ -469,12 +497,14 @@ function WarehouseConnectionPage({
 	connectionLabels: ReadonlyMap<string, string>;
 	selectedConnection: WarehouseConfigSummary;
 	draft: WarehouseConnectionDraft | null;
+	isAddingConnection: boolean;
 	onSelectConnection: (connectionName: string) => void;
+	onSelectNewConnection: () => void;
+	onCloseNewConnection: () => void;
 	onDraftChange: Dispatch<SetStateAction<WarehouseConnectionDraft | null>>;
 	onDirtyChange: (isDirty: boolean) => void;
 }) {
 	const queryClient = useQueryClient();
-	const [isAddingConnection, setIsAddingConnection] = useState(false);
 	const pendingConnection = draft?.status === 'syncing' ? draft : null;
 	const syncState = useQuery({
 		...trpc.projectSync.getStatus.queryOptions(),
@@ -493,10 +523,6 @@ function WarehouseConnectionPage({
 			? (syncState.data.run as WarehouseConnectionSyncRun)
 			: null;
 	const completedRunId = useRef<string | null>(null);
-	const selectConnection = (connectionName: string) => {
-		setIsAddingConnection(false);
-		onSelectConnection(connectionName);
-	};
 	useEffect(() => {
 		if (!pendingConnection || pendingConnection.syncRunId === null) {
 			return;
@@ -513,7 +539,6 @@ function WarehouseConnectionPage({
 		const shouldOpenConnection = isAddingConnection;
 		void invalidateExplorerQueries(queryClient).finally(() => {
 			onDraftChange(null);
-			setIsAddingConnection(false);
 			if (shouldOpenConnection) {
 				onSelectConnection(pendingConnection.connectionName);
 			}
@@ -529,11 +554,6 @@ function WarehouseConnectionPage({
 		syncState.isFetching,
 		syncState.isSuccess,
 	]);
-	useEffect(() => {
-		if (pendingConnection) {
-			setIsAddingConnection(true);
-		}
-	}, [pendingConnection]);
 
 	const visibleConnections = pendingConnection
 		? connections.filter((connection) => connection.name !== pendingConnection.connectionName)
@@ -563,7 +583,7 @@ function WarehouseConnectionPage({
 						label={connectionLabels.get(connection.name) ?? connection.name}
 						description={getWarehouseProviderLabel(connection.provider)}
 						isActive={!isAddingConnection && connection.name === selectedConnection.name}
-						onSelect={() => selectConnection(connection.name)}
+						onSelect={() => onSelectConnection(connection.name)}
 					/>
 				))}
 				{draft && (
@@ -580,15 +600,8 @@ function WarehouseConnectionPage({
 							) : undefined
 						}
 						isActive={isAddingConnection}
-						onSelect={() => setIsAddingConnection(true)}
-						onClose={
-							draft.status === 'editing'
-								? () => {
-										setIsAddingConnection(false);
-										onDraftChange(null);
-									}
-								: undefined
-						}
+						onSelect={onSelectNewConnection}
+						onClose={draft.status === 'editing' ? onCloseNewConnection : undefined}
 					/>
 				)}
 				{draft === null && (
@@ -598,10 +611,7 @@ function WarehouseConnectionPage({
 							variant='ghost'
 							size='icon-xs'
 							aria-label='Add warehouse connection'
-							onClick={() => {
-								onDraftChange((current) => current ?? { status: 'editing', provider: null });
-								setIsAddingConnection(true);
-							}}
+							onClick={onSelectNewConnection}
 						>
 							<Plus />
 						</Button>
@@ -687,7 +697,7 @@ function isPendingWarehouseConnection(value: unknown): value is PendingWarehouse
 }
 
 function toTargetSearch(
-	target: Exclude<ViewerTarget, { type: 'credentials' | 'diff' | 'skill' }>,
+	target: Exclude<ViewerTarget, { type: 'credentials' | 'diff' | 'new-warehouse-connection' | 'skill' }>,
 ): ContextExplorerSearch {
 	switch (target.type) {
 		case 'file':
@@ -744,16 +754,24 @@ function getTestsPagePath(testsPage: DocViewTestsPage): string {
 	return testsPage.type === 'test' ? testsPage.path : `/${TESTS_FOLDER}`;
 }
 
-/** Back and Forward move between files through the search, which would replace the edited file. */
+/** Back and Forward move between editable targets through the search. */
 function leavesOpenFile(
 	current: { pathname: string; search: object },
 	next: { pathname: string; search: object },
 ): boolean {
-	return current.pathname !== next.pathname || getSearchPath(current.search) !== getSearchPath(next.search);
+	return (
+		current.pathname !== next.pathname ||
+		getSearchPath(current.search) !== getSearchPath(next.search) ||
+		getSearchConnection(current.search) !== getSearchConnection(next.search)
+	);
 }
 
 function getSearchPath(search: object): unknown {
 	return 'path' in search ? search.path : undefined;
+}
+
+function getSearchConnection(search: object): unknown {
+	return 'connection' in search ? search.connection : undefined;
 }
 
 /** Only the tables and docs the hub lists open in it, so a link to another context file shows nothing. */

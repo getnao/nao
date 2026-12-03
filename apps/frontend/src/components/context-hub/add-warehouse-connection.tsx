@@ -145,7 +145,7 @@ export function AddWarehouseConnection({
 				</label>
 				<Select
 					value={draft.provider ?? ''}
-					disabled={isSyncing}
+					disabled={isSyncing || createConnection.isPending}
 					onValueChange={(value) =>
 						onDraftChange((current) =>
 							current?.status === 'editing'

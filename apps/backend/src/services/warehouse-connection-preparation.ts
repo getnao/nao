@@ -12,7 +12,8 @@ import {
 } from '../types/warehouse';
 import { assertSafeHost } from '../utils/safe-fetch';
 
-const REQUEST_TIMEOUT_MS = 30_000;
+const PREPARATION_TIMEOUT_MS = 30_000;
+const VALIDATION_TIMEOUT_MS = 120_000;
 const WAREHOUSE_HOST_FIELDS = ['host', 'server_hostname'];
 const BARE_HOST_NAME_PATTERN = /^[a-z0-9]([a-z0-9._-]*[a-z0-9])?$/i;
 
@@ -83,7 +84,7 @@ export async function prepareWarehouseConnection(connection: ProjectWarehouseCre
 			provider: parsedConnection.provider,
 			credentials: normalizeWarehouseCredentials(parsedConnection.provider, parsedConnection.credentials),
 		}),
-		signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+		signal: AbortSignal.timeout(PREPARATION_TIMEOUT_MS),
 	});
 
 	if (!response.ok) {
@@ -148,7 +149,7 @@ async function requestWarehouseValidation(connection: ProjectWarehouseCredential
 				provider: connection.provider,
 				credentials: normalizeWarehouseCredentials(connection.provider, connection.credentials),
 			}),
-			signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+			signal: AbortSignal.timeout(VALIDATION_TIMEOUT_MS),
 		});
 	} catch (error) {
 		if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {

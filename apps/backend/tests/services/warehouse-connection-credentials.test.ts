@@ -260,13 +260,12 @@ describe('saveWarehouseConnectionCredentials', () => {
 			saveWarehouseConnectionCredentials({
 				projectId: 'project-1',
 				access: localAccess(projectFolder),
-				userId: 'user-1',
 				connectionName: 'analytics',
 				configHash: hash(originalYaml),
 				values: { [field]: value },
 			}),
 		).rejects.toThrow(`${label} is data scope and cannot be edited as a credential`);
-		expect(mocks.validateWarehouseCredentials).not.toHaveBeenCalled();
+		expect(mocks.validateWarehouseConnection).not.toHaveBeenCalled();
 	});
 
 	it('rejects removing data scope', async () => {
@@ -281,14 +280,13 @@ describe('saveWarehouseConnectionCredentials', () => {
 			saveWarehouseConnectionCredentials({
 				projectId: 'project-1',
 				access: localAccess(projectFolder),
-				userId: 'user-1',
 				connectionName: 'analytics',
 				configHash: hash(originalYaml),
 				values: {},
 				removeFields: ['schema_name'],
 			}),
 		).rejects.toThrow('Default Schema is data scope and cannot be edited as a credential');
-		expect(mocks.validateWarehouseCredentials).not.toHaveBeenCalled();
+		expect(mocks.validateWarehouseConnection).not.toHaveBeenCalled();
 	});
 
 	it('rejects removing required warehouse fields', async () => {
@@ -909,6 +907,35 @@ describe('saveWarehouseConnectionCredentials', () => {
 		]);
 	});
 
+	it('removes the generated variable when a concurrent config replaces the failed rewrite', async () => {
+		const currentEnvVar = 'NAO_WAREHOUSE_ANALYTICS_PASSWORD';
+		const projectFolder = createProject(`"\${{ env('${currentEnvVar}') }}"`);
+		const configPath = path.join(projectFolder, 'nao_config.yaml');
+		const content = fs.readFileSync(configPath, 'utf8');
+		const access = managedAccess(projectFolder);
+		mocks.getWarehouseEnvVars.mockResolvedValue({ [currentEnvVar]: '"old-secret"' });
+		mocks.writeFileContent.mockImplementationOnce(async () => {
+			fs.writeFileSync(configPath, content.replace('project_name: demo', 'project_name: concurrent'));
+			throw new Error('write conflict');
+		});
+
+		await expect(
+			saveWarehouseConnectionCredentials({
+				projectId: 'project-1',
+				access,
+				connectionName: 'analytics',
+				configHash: hash(content),
+				values: { password: 'new-secret' },
+			}),
+		).rejects.toThrow('write conflict');
+
+		const newEnvVar = findEnvVar(getMergedEnvVars(0), currentEnvVar);
+		expect(mocks.mergeWarehouseEnvVars).toHaveBeenNthCalledWith(2, 'project-1', 'analytics', 'postgres', {}, [
+			newEnvVar,
+		]);
+		expect(fs.readFileSync(configPath, 'utf8')).toContain('project_name: concurrent');
+	});
+
 	it('assigns distinct environment variables to saves from the same stale managed checkout', async () => {
 		const projectFolder = createProject();
 		const originalYaml = fs.readFileSync(path.join(projectFolder, 'nao_config.yaml'), 'utf8');
@@ -1025,6 +1052,64 @@ describe('createWarehouseConnection', () => {
 			expect.any(Object),
 		);
 		expect(mocks.deleteProjectWarehouseCredentials).toHaveBeenCalledWith('project-1', 'postgres');
+	});
+
+	it('deletes newly stored credentials when a concurrent config replaces the failed rewrite', async () => {
+		const projectFolder = createProject();
+		const configPath = path.join(projectFolder, 'nao_config.yaml');
+		const currentYaml = fs.readFileSync(configPath, 'utf8');
+		const access = managedAccess(projectFolder);
+		mocks.writeFileContent.mockImplementationOnce(async () => {
+			fs.writeFileSync(configPath, currentYaml.replace('project_name: demo', 'project_name: concurrent'));
+			throw new Error('write conflict');
+		});
+
+		await expect(
+			createWarehouseConnection({
+				projectId: 'project-1',
+				userId: 'user-1',
+				access,
+				configHash: hash(currentYaml),
+				provider: 'postgres',
+				credentials: { host: 'db.example.com' },
+			}),
+		).rejects.toThrow('write conflict');
+
+		expect(mocks.deleteProjectWarehouseCredentials).toHaveBeenCalledWith('project-1', 'postgres');
+		expect(fs.readFileSync(configPath, 'utf8')).toContain('project_name: concurrent');
+	});
+
+	it('keeps newly stored credentials when a write error leaves the new YAML in place', async () => {
+		const projectFolder = createProject();
+		const configPath = path.join(projectFolder, 'nao_config.yaml');
+		const currentYaml = fs.readFileSync(configPath, 'utf8');
+		const access = managedAccess(projectFolder);
+		const writeError = new Error('GitHub did not confirm the publish');
+		mocks.writeFileContent.mockImplementationOnce(
+			async (
+				_filePath: string,
+				content: string,
+				_expectedHash: string,
+				fileAccess: ContextExplorerFileAccess,
+			) => {
+				fs.writeFileSync(path.join(fileAccess.projectFolder, 'nao_config.yaml'), content);
+				throw writeError;
+			},
+		);
+
+		await expect(
+			createWarehouseConnection({
+				projectId: 'project-1',
+				userId: 'user-1',
+				access,
+				configHash: hash(currentYaml),
+				provider: 'postgres',
+				credentials: { host: 'db.example.com' },
+			}),
+		).rejects.toBe(writeError);
+
+		expect(fs.readFileSync(configPath, 'utf8')).toContain('name: postgres');
+		expect(mocks.deleteProjectWarehouseCredentials).not.toHaveBeenCalled();
 	});
 });
 
