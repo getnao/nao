@@ -70,6 +70,7 @@ import {
 } from '@/lib/ai';
 import { cn } from '@/lib/utils';
 import { useChatId } from '@/hooks/use-chat-id';
+import { useChatDraft } from '@/hooks/use-chat-draft';
 import { useCanManagePersonalSkills } from '@/hooks/use-can-manage-personal-skills';
 import { useModelSelection } from '@/hooks/use-model-selection';
 import { usePermissions } from '@/hooks/use-permissions';
@@ -364,6 +365,20 @@ function ChatInputBase({
 		[citationScope, citationStore, promptRef],
 	);
 
+	const saveDraft = useChatDraft({
+		chatId,
+		enabled: !!allowQueueing && variant === 'default',
+		promptRef,
+		onRestore: (draft) => {
+			if (draft) {
+				setInputText(fillPrompt(draft.text, [], draft.mentions));
+				return;
+			}
+			promptRef.current?.clear();
+			setInputText('');
+		},
+	});
+
 	const queryClient = useQueryClient();
 	const currentProjectId = project.data?.id;
 
@@ -572,6 +587,7 @@ function ChatInputBase({
 				setMentions(mentions);
 				promptRef.current?.clear();
 				setInputText('');
+				saveDraft('');
 
 				const { images, documents } = attachmentUpload.getPayload();
 				attachmentUpload.clearAttachments();
@@ -595,6 +611,7 @@ function ChatInputBase({
 			runGuardedAgentSend,
 			submitQueuedMessageWithGuard,
 			steerOnEnter,
+			saveDraft,
 		],
 	);
 
@@ -785,7 +802,10 @@ function ChatInputBase({
 						placeholder={effectivePlaceholder}
 						storyCreationEnabled={storyCreationEnabled}
 						citationOptions={citationPills.options}
-						onChange={(value) => setInputText(value)}
+						onChange={(value) => {
+							setInputText(value);
+							saveDraft(value);
+						}}
 						onEnter={(value, mentions) => submitMessage(value, mentions)}
 						onMentionDeleted={citationPills.handleMentionDeleted}
 						newSkillDialog={{ isOpen: isNewSkillOpen, onOpenChange: setIsNewSkillOpen }}

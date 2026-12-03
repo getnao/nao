@@ -1,0 +1,53 @@
+import { useSyncExternalStore } from 'react';
+import { Store } from './abstract-store';
+import type { SelectedMention } from 'prompt-mentions';
+
+export type ChatDraft = { text: string; mentions: SelectedMention[] };
+
+const STORAGE_KEY = 'nao-chat-drafts';
+
+/** Unsent prompts per chat, kept across reloads so the tasks sidebar can show them as drafts. */
+class ChatDraftStore extends Store<Record<string, ChatDraft>> {
+	protected state = readDrafts();
+
+	get = (chatId: string): ChatDraft | undefined => this.state[chatId];
+
+	getAll = () => this.state;
+
+	set = (chatId: string, draft: ChatDraft) => {
+		const isEmpty = !draft.text.trim();
+		if (isEmpty && !this.state[chatId]) {
+			return;
+		}
+		const next = { ...this.state };
+		if (isEmpty) {
+			delete next[chatId];
+		} else {
+			next[chatId] = draft;
+		}
+		this.state = next;
+		writeDrafts(next);
+		this.notify();
+	};
+}
+
+export const chatDraftStore = new ChatDraftStore();
+
+export const useChatDrafts = () => useSyncExternalStore(chatDraftStore.subscribe, chatDraftStore.getAll);
+
+function readDrafts(): Record<string, ChatDraft> {
+	try {
+		const stored = localStorage.getItem(STORAGE_KEY);
+		return stored ? JSON.parse(stored) : {};
+	} catch {
+		return {};
+	}
+}
+
+function writeDrafts(drafts: Record<string, ChatDraft>) {
+	try {
+		localStorage.setItem(STORAGE_KEY, JSON.stringify(drafts));
+	} catch {
+		// Ignore quota and availability errors
+	}
+}

@@ -17,6 +17,7 @@ import { soundNotificationStorage } from '@/hooks/use-stream-end-sound';
 import { steerOnEnterStorage } from '@/components/chat-input-message-queue';
 import { useToolCallDensity } from '@/hooks/use-tool-call-density';
 import { ThemeSelector } from '@/components/settings/theme-selector';
+import { SidebarModeSelector } from '@/components/settings/sidebar-mode-selector';
 import { ToolCallDensitySetting } from '@/components/settings/tool-call-density-setting';
 import { DangerZone } from '@/components/settings/danger-zone';
 import { SettingsMemories } from '@/components/settings/memories';
@@ -124,6 +125,11 @@ function GeneralPage() {
 							onValueChange={setToolCallDensity}
 							canChange={toolCallDensityState.canChange}
 							isLoading={toolCallDensityState.isLoading}
+						/>
+						<SettingsControlRow
+							label='Sidebar'
+							description='Classic lists your chats. Tasks sorts chats, shared chats and automation runs by what needs you.'
+							control={<SidebarModeSelector />}
 						/>
 						<SettingsControlRow
 							label='Theme'
