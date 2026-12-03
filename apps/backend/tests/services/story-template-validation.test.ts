@@ -88,6 +88,15 @@ describe('getStoryTemplateWarnings', () => {
 		expect(warnings).toEqual([expect.stringContaining('absent from the saved query result: missing_rate')]);
 	});
 
+	it('does not apply built-in chart validation to a custom chart type', async () => {
+		const code = `<chart query_id="${SAME_TURN_ID}" chart_type="custom_chart" x_axis_key="x" series='[{"data_key":"custom_key","y_axis":"right"}]' />`;
+		const warnings = await getStoryTemplateWarnings('chat-1', code, {
+			[SAME_TURN_ID]: { sqlQuery: 'SELECT 2', columns: ['x', 'rate'] },
+		});
+
+		expect(warnings).toEqual([]);
+	});
+
 	it('checks bindings against persisted query columns', async () => {
 		mocks.getLatestSqlQueriesByIds.mockResolvedValue({
 			[PREVIOUS_TURN_ID]: { sqlQuery: 'SELECT 1', columns: ['x', 'rate'], adminMode: false },

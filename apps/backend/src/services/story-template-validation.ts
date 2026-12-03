@@ -1,3 +1,4 @@
+import { isBuiltinChartType } from '@nao/shared/chart-types';
 import { extractSqlFilterIds, findUnreferencedStoryFilters, validateSqlFilterTemplate } from '@nao/shared/sql-template';
 import {
 	collectMapBlocks,
@@ -126,6 +127,9 @@ function getChartWarnings(segments: Segment[], sqlQueries: SqlQueryMap): string[
 			return [];
 		}
 		const { chart } = segment;
+		if (!isBuiltinChartType(chart.chartType)) {
+			return [];
+		}
 		const name = `Chart "${chart.title || chart.queryId}"`;
 		const warnings: string[] = [];
 		const rightSeries = chart.series.some((series) => series.y_axis === 'right');
