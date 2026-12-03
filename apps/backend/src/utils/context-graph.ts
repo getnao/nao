@@ -87,7 +87,9 @@ export function buildContextGraph(source: ContextGraphSource): ContextGraph {
 	const dbtModels = new Map(
 		textFiles.filter((file) => file.endsWith('.sql')).map((file) => [path.posix.basename(file, '.sql'), file]),
 	);
-	const textOf = (file: string) => source.texts.get(file) ?? '';
+	const textOf = (file: string) => {
+		return source.texts.get(file) ?? '';
+	};
 
 	const lineageEdges = dbtLineageEdges(dbtModels, textOf);
 	const tableNames = new Set([

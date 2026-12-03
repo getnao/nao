@@ -121,6 +121,7 @@ describe('findQueriedTables', () => {
 			tables: ['orders', 'payments', 'customers'],
 		},
 		{ sql: 'select * from events e, lateral flatten(input => e.tags) group by a, b', tables: ['events'] },
+		{ sql: 'select g.n from projects, generate_series(1, 3) as g(n)', tables: ['projects'] },
 	])('reads $tables from $sql', ({ sql, tables }) => {
 		expect(findQueriedTables(sql)).toEqual(tables);
 	});

@@ -8,7 +8,7 @@ export type ContextNodeUsage = Partial<Record<ContextUsageSignal, number>>;
 
 const TABLE_IN_PATH = /table=([A-Za-z0-9_]+)/;
 const FROM_OR_JOIN = /\b(distinct\s+)?(?:from|join)\s+([\w$.`"[\]-]+)(\s*\()?/gi;
-const RELATION = /[\w$.`"[\]-]+(?:\s+(?:as\s+)?\w+)?/.source;
+const RELATION = /[\w$.`"[\]-]+(?![\w$.`"[\]-]|\s*\()(?:\s+(?:as\s+)?\w+)?/.source;
 /** The relations after the first of a comma-separated `FROM` list, as in `from orders o, payments p`. */
 const COMMA_RELATIONS = new RegExp(String.raw`\bfrom\s+${RELATION}((?:\s*,\s*${RELATION})+)`, 'gi');
 const LIST_KEYWORDS = new Set(['lateral', 'unnest', 'table', 'values']);
