@@ -46,10 +46,10 @@ export type BillingSummaryContext = {
 
 type BillingSummaryOrganization = { id: string; bypassBilling: boolean; billing: DBOrganizationBilling | null };
 
-export async function loadBillingSummaryContext(orgId?: string): Promise<BillingSummaryContext> {
+export async function loadBillingSummaryContext(orgIds?: string[]): Promise<BillingSummaryContext> {
 	const [policy, seatUsage] = await Promise.all([
 		isCloudBillingEnabled() ? billingQueries.getCloudBillingPolicy() : null,
-		countSeatUsageByOrganization(orgId),
+		countSeatUsageByOrganization(orgIds),
 	]);
 	return { freeSeatLimit: policy?.freeSeatLimit ?? null, seatUsage };
 }
@@ -60,7 +60,7 @@ export function toBillingSummary(
 ) {
 	const plan = findCloudBillingPlan(billing?.billingPlan);
 	const entitlement = resolveEntitlement(bypassBilling, billing, context.freeSeatLimit);
-	const seatUsage = context.seatUsage.get(id);
+	const seatUsage = context.seatUsage.get(id) ?? { seatUserCount: 0, deselectedUserCount: 0 };
 	return {
 		state: billingState(bypassBilling, billing?.billingStatus ?? null),
 		tier: entitlement.tier,
@@ -71,8 +71,8 @@ export function toBillingSummary(
 		interval: plan?.interval ?? null,
 		seatQuantity: billing?.seatQuantity ?? null,
 		seatLimit: entitlement.seatLimit,
-		seatUserCount: seatUsage?.seatUserCount ?? 0,
-		readOnlyUserCount: seatUsage?.readOnlyUserCount ?? 0,
+		seatUserCount: seatUsage.seatUserCount,
+		readOnlyUserCount: countReadOnlyUsers(seatUsage, entitlement.seatLimit),
 		hasAccess: !isCloudBillingEnabled() || bypassBilling || hasCloudBillingAccess(billing),
 		accessEndsAt: getCloudBillingAccessEndsAt(billing),
 		trialStartedAt: billing?.trialStartedAt ?? null,
@@ -92,7 +92,7 @@ export async function getOrganizationBillingDetail(orgId: string) {
 	if (!organization) {
 		throw new HandlerError('NOT_FOUND', 'Organization not found');
 	}
-	const billing = toBillingSummary(organization, await loadBillingSummaryContext(orgId));
+	const billing = toBillingSummary(organization, await loadBillingSummaryContext([orgId]));
 	const stripeCustomerId = organization.billing?.stripeCustomerId;
 	if (!isCloudBillingEnabled() || !organization.billing || !stripeCustomerId) {
 		return { billing, stripe: null, stripeError: null };
@@ -136,6 +136,14 @@ function resolveEntitlement(
 		return { tier: 'bypass', seatLimit: null };
 	}
 	return resolveCloudEntitlement(billing, freeSeatLimit);
+}
+
+/** Mirrors `resolveSeatedUserIds`: deselected people never take a seat, the others fill seats up to the limit. */
+function countReadOnlyUsers({ seatUserCount, deselectedUserCount }: OrganizationSeatUsage, seatLimit: number | null) {
+	if (seatLimit === null) {
+		return 0;
+	}
+	return seatUserCount - Math.min(seatLimit, seatUserCount - deselectedUserCount);
 }
 
 function billingState(bypassBilling: boolean, status: BillingStatus | null): BackofficeBillingState {

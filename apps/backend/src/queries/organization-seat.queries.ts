@@ -1,5 +1,5 @@
 import type { UserRole } from '@nao/shared/types';
-import { and, eq, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
 
 import s, { type DBOrganizationSeatState } from '../db/abstractSchema';
 import { db } from '../db/db';
@@ -19,7 +19,7 @@ export type OrgSeatCandidate = {
 	selectionExplicit: boolean;
 };
 
-export type OrganizationSeatUsage = { seatUserCount: number; readOnlyUserCount: number };
+export type OrganizationSeatUsage = { seatUserCount: number; deselectedUserCount: number };
 
 type SeatNotification = 'owner' | 'admin';
 
@@ -97,43 +97,51 @@ export async function listOrgSeatCandidates(orgId: string): Promise<OrgSeatCandi
 		.sort(compareSeatCandidates);
 }
 
-/** Seat usage of every organization, or of `orgId` only, counting people the way `listOrgSeatCandidates` does. */
-export async function countSeatUsageByOrganization(orgId?: string): Promise<Map<string, OrganizationSeatUsage>> {
-	const [orgSeats, projectSeats, readOnlySeats] = await Promise.all([
+/**
+ * Seat usage of the given organizations, or of every organization when `orgIds` is omitted.
+ * People are counted like `listOrgSeatCandidates`; deselected people are non-admins an admin explicitly took a seat from.
+ */
+export async function countSeatUsageByOrganization(orgIds?: string[]): Promise<Map<string, OrganizationSeatUsage>> {
+	if (orgIds?.length === 0) {
+		return new Map();
+	}
+	const [orgSeats, projectSeats, deselectedSeats] = await Promise.all([
 		db
-			.select({ orgId: s.orgMember.orgId, userId: s.orgMember.userId })
+			.select({ orgId: s.orgMember.orgId, userId: s.orgMember.userId, role: s.orgMember.role })
 			.from(s.orgMember)
-			.where(and(ne(s.orgMember.role, 'viewer'), orgId ? eq(s.orgMember.orgId, orgId) : undefined))
+			.where(and(ne(s.orgMember.role, 'viewer'), orgIds ? inArray(s.orgMember.orgId, orgIds) : undefined))
 			.execute(),
 		db
 			.select({ orgId: s.project.orgId, userId: s.projectMember.userId })
 			.from(s.projectMember)
 			.innerJoin(s.project, eq(s.project.id, s.projectMember.projectId))
-			.where(and(ne(s.projectMember.role, 'viewer'), orgId ? eq(s.project.orgId, orgId) : undefined))
+			.where(and(ne(s.projectMember.role, 'viewer'), orgIds ? inArray(s.project.orgId, orgIds) : undefined))
 			.execute(),
 		db
 			.select({ orgId: s.organizationSeatState.orgId, userId: s.organizationSeatState.userId })
 			.from(s.organizationSeatState)
 			.where(
 				and(
-					eq(s.organizationSeatState.isReadOnly, true),
-					orgId ? eq(s.organizationSeatState.orgId, orgId) : undefined,
+					eq(s.organizationSeatState.selectionExplicit, true),
+					isNull(s.organizationSeatState.selectedAt),
+					orgIds ? inArray(s.organizationSeatState.orgId, orgIds) : undefined,
 				),
 			)
 			.execute(),
 	]);
 	const seatUsers = groupUserIdsByOrganization([...orgSeats, ...projectSeats]);
-	const readOnlyUsers = groupUserIdsByOrganization(readOnlySeats);
+	const admins = groupUserIdsByOrganization(orgSeats.filter(({ role }) => role === 'admin'));
+	const deselected = groupUserIdsByOrganization(deselectedSeats);
 	return new Map(
-		[...seatUsers].map(([organizationId, userIds]) => [
-			organizationId,
-			{
-				seatUserCount: userIds.size,
-				readOnlyUserCount: [...(readOnlyUsers.get(organizationId) ?? [])].filter((userId) =>
-					userIds.has(userId),
-				).length,
-			},
-		]),
+		[...seatUsers].map(([organizationId, userIds]) => {
+			const isDeselected = (userId: string) =>
+				deselected.get(organizationId)?.has(userId) === true &&
+				admins.get(organizationId)?.has(userId) !== true;
+			return [
+				organizationId,
+				{ seatUserCount: userIds.size, deselectedUserCount: [...userIds].filter(isDeselected).length },
+			];
+		}),
 	);
 }
 

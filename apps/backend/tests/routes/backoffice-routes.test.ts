@@ -319,7 +319,9 @@ describe('cloud backoffice routes', () => {
 	});
 
 	it('serves organization billing state and the billing overview', async () => {
-		await db.insert(s.organizationSeatState).values({ orgId: ORG_ID, userId: MEMBER_ID, isReadOnly: true });
+		await db
+			.insert(s.organizationSeatState)
+			.values({ orgId: ORG_ID, userId: MEMBER_ID, isReadOnly: true, selectionExplicit: true, selectedAt: null });
 		const organizations = await get('/organizations');
 		expect(organizations.json().items[0].billing).toMatchObject({
 			state: 'trialing',
@@ -330,7 +332,7 @@ describe('cloud backoffice routes', () => {
 			interval: 'monthly',
 			seatLimit: null,
 			seatUserCount: 2,
-			readOnlyUserCount: 1,
+			readOnlyUserCount: 0,
 			hasAccess: true,
 			hasDefaultPaymentMethod: true,
 			stripeCustomerId: 'cus_test',

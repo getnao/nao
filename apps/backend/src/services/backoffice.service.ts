@@ -20,10 +20,8 @@ import * as membershipService from './membership.service';
 import { assessProjectReadiness } from './project-readiness.service';
 
 export async function listOrganizations(input: SearchPaginationInput) {
-	const [page, summaryContext] = await Promise.all([
-		backofficeQueries.listOrganizations(input),
-		loadBillingSummaryContext(),
-	]);
+	const page = await backofficeQueries.listOrganizations(input);
+	const summaryContext = await loadBillingSummaryContext(page.items.map(({ id }) => id));
 	return {
 		...page,
 		items: await Promise.all(
@@ -265,7 +263,7 @@ async function toOrganizationSummary(organization: Awaited<ReturnType<typeof req
 		bypassBilling: organization.bypassBilling,
 		deactivatedAt: organization.deactivatedAt,
 		license: await toOrganizationLicenseSummary(organization.id, organization.license),
-		billing: toBillingSummary(organization, await loadBillingSummaryContext(organization.id)),
+		billing: toBillingSummary(organization, await loadBillingSummaryContext([organization.id])),
 		createdAt: organization.createdAt,
 		updatedAt: organization.updatedAt,
 	};
