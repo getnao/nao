@@ -523,7 +523,7 @@ function CredentialField({
 		: isSecret && isReplacing
 			? 'Enter a new value'
 			: isDataScope
-				? getDataScopePlaceholder(field.name, definition?.required)
+				? getDataScopePlaceholder(provider, field.name, definition?.required)
 				: 'Not configured';
 	const configuredDescriptionId = `${inputId}-configured`;
 	const dataScopeDescriptionId = `${inputId}-data-scope`;
@@ -963,9 +963,16 @@ function isVisibleCredentialField(
 	);
 }
 
-function getDataScopePlaceholder(fieldName: string, required: boolean | 'conditional' | undefined): string {
+function getDataScopePlaceholder(
+	provider: string | null,
+	fieldName: string,
+	required: boolean | 'conditional' | undefined,
+): string {
 	if (required !== false) {
 		return 'Missing from configuration';
+	}
+	if (provider === 'starrocks' && fieldName === 'catalog') {
+		return 'All accessible catalogs';
 	}
 	if (fieldName === 'dataset_id') {
 		return 'All accessible datasets';

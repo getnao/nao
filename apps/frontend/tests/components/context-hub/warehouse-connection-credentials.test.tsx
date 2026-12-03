@@ -568,6 +568,26 @@ describe('WarehouseConnectionCredentials', () => {
 		expect(screen.queryByLabelText('Partition filters')).toBeNull();
 	});
 
+	it('shows that an unconfigured StarRocks catalog includes every accessible catalog', async () => {
+		const summary: WarehouseConfigSummary = {
+			name: 'analytics',
+			provider: 'starrocks',
+			database: null,
+			configHash: 'a'.repeat(64),
+			fields: [{ name: 'catalog', label: 'Catalog', configured: false, source: null, value: null }],
+		};
+
+		render(
+			<QueryClientProvider client={createTestQueryClient()}>
+				<WarehouseConnectionCredentials summary={summary} onDirtyChange={vi.fn()} />
+			</QueryClientProvider>,
+		);
+
+		const catalog = (await screen.findByLabelText('Catalog')) as HTMLInputElement;
+		expect(catalog.readOnly).toBe(true);
+		expect(catalog.placeholder).toBe('All accessible catalogs');
+	});
+
 	it('hides configured and unconfigured provider fields marked as hidden', async () => {
 		const summary: WarehouseConfigSummary = {
 			name: 'analytics',
