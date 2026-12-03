@@ -1224,7 +1224,7 @@ function SeriesValueFormatFields({ valueFormat, onChange }: SeriesValueFormatFie
 					<button
 						key={preset.label}
 						type='button'
-						onClick={() => onChange({ compact: valueFormat?.compact, ...preset.valueFormat })}
+						onClick={() => onChange(preset.valueFormat)}
 						className={cn(
 							'h-7 rounded-full border border-border bg-panel px-2.5 text-xs tabular-nums transition-colors hover:bg-accent',
 							isSameValueFormat(valueFormat, preset.valueFormat) && 'border-primary bg-accent',

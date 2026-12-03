@@ -101,6 +101,7 @@ export function isSameValueFormat(left?: displayChart.ValueFormat, right?: displ
 	return (
 		(left?.d3_format ?? '') === (right?.d3_format ?? '') &&
 		(left?.prefix ?? '') === (right?.prefix ?? '') &&
-		(left?.suffix ?? '') === (right?.suffix ?? '')
+		(left?.suffix ?? '') === (right?.suffix ?? '') &&
+		(left?.compact ?? 'financial') === (right?.compact ?? 'financial')
 	);
 }

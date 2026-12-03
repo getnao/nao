@@ -83,7 +83,8 @@ describe('convertCustomFormat', () => {
 
 describe('isSameValueFormat', () => {
 	it.each([
-		[{ d3_format: ',.0f', prefix: '$' }, { d3_format: ',.0f', prefix: '$', compact: 'si' as const }, true],
+		[{ d3_format: '.2s', prefix: '$' }, { d3_format: '.2s', prefix: '$', compact: 'financial' as const }, true],
+		[{ d3_format: '.2s' }, { d3_format: '.2s', compact: 'si' as const }, false],
 		[{ d3_format: ',.0f' }, { d3_format: ',.0f', prefix: '' }, true],
 		[{ d3_format: ',.0f', prefix: '$' }, { d3_format: ',.0f' }, false],
 		[undefined, { d3_format: '.2s' }, false],
