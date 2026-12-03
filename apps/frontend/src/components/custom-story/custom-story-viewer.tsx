@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { StoryBlockEditPayload, StoryTableFormatEditRequest, StoryElementCitation } from '@nao/shared/story-app';
+import type { StoryBlockEditPayload, StoryElementCitation, StoryTableFormatEditRequest } from '@nao/shared/story-app';
 
 import type {
 	StoryBlockEditTarget,
@@ -13,14 +13,14 @@ import {
 } from '@/components/custom-story/custom-story-block-edit';
 import { ActionErrorBanner, CustomStoryBody, useActiveStoryTheme } from '@/components/custom-story/custom-story-body';
 import { buildFixMessage, CustomStoryFiles, StoryBuildErrors } from '@/components/custom-story/custom-story-files';
+import { CustomStoryViewLayers } from '@/components/custom-story/custom-story-view-mode';
+import { rememberStatePrompt } from '@/components/custom-story/remember-state-header';
+import { useCustomStory } from '@/components/custom-story/use-custom-story';
 import {
 	customStoryDraftPreviewKey,
 	customStoryUnsavedFiles,
 	useCustomStoryFileEdits,
 } from '@/components/custom-story/use-custom-story-file-edits';
-import { CustomStoryViewLayers } from '@/components/custom-story/custom-story-view-mode';
-import { rememberStatePrompt } from '@/components/custom-story/remember-state-header';
-import { useCustomStory } from '@/components/custom-story/use-custom-story';
 import { ShareDialog } from '@/components/share-dialog';
 import { useStoryViewerEnlarge } from '@/components/side-panel/hooks/use-story-viewer-enlarge';
 import { useStoryViewerLiveSettings } from '@/components/side-panel/hooks/use-story-viewer-live-settings';
@@ -30,19 +30,21 @@ import { LiveStorySettingsDialog } from '@/components/side-panel/live-story-sett
 import { ArchivedBanner } from '@/components/side-panel/story-archived-banner';
 import { StoryHeader } from '@/components/side-panel/story-header';
 import { StoryViewer } from '@/components/side-panel/story-viewer';
-import { useOptionalAgentContext } from '@/contexts/agent.provider';
-import { useSidePanel } from '@/contexts/side-panel';
-import { useEffectiveUserGroupFeatures } from '@/hooks/use-effective-user-group-features';
-import { useRetryStaleStoryRefresh } from '@/hooks/use-retry-stale-story-refresh';
-import { useCitedElementFollower } from '@/hooks/use-cited-element-follower';
-import { useCodeRevealFollower } from '@/hooks/use-code-reveal';
-import { useTrackViewDuration } from '@/hooks/use-track-view-duration';
-import { useCloseWhenUneditable, useStoryEditSession } from '@/hooks/use-story-edit-session';
 import { StoryEditPresenceBanner } from '@/components/story-edit-presence-banner';
 import { StoryMonitoringDialog } from '@/components/story-monitoring-dialog';
+import { StoryUnsavedChangesDialog } from '@/components/story-unsaved-changes-dialog';
+import { useOptionalAgentContext } from '@/contexts/agent.provider';
+import { useSidePanel } from '@/contexts/side-panel';
+import { useCitedElementFollower } from '@/hooks/use-cited-element-follower';
+import { useCodeRevealFollower } from '@/hooks/use-code-reveal';
+import { useEffectiveUserGroupFeatures } from '@/hooks/use-effective-user-group-features';
 import { useElementSelectionMode } from '@/hooks/use-element-selection-mode';
-import { chatPendingCitationStore } from '@/stores/chat-pending-citation';
+import { useRetryStaleStoryRefresh } from '@/hooks/use-retry-stale-story-refresh';
+import { useCloseWhenUneditable, useStoryEditSession } from '@/hooks/use-story-edit-session';
+import { useStoryExitGuard } from '@/hooks/use-story-exit-guard';
+import { useTrackViewDuration } from '@/hooks/use-track-view-duration';
 import { toAskCitation, toCodeAsk } from '@/stores/ask-bar';
+import { chatPendingCitationStore } from '@/stores/chat-pending-citation';
 
 interface CustomStoryViewerProps {
 	chatId: string;
@@ -76,6 +78,13 @@ export function CustomStoryViewer({ chatId, storySlug }: CustomStoryViewerProps)
 	});
 	const canEditBlocks =
 		story.isViewingLatest && !story.isAgentRunning && !story.isArchived && !isReadonlyMode && presence.canEdit;
+	const canSaveFiles = canEditBlocks && customStoryCreationEnabled;
+	const exitGuard = useStoryExitGuard({
+		isDirty: fileEdits.hasChanges,
+		canSave: canSaveFiles && fileEdits.isSavable,
+		save: fileEdits.save,
+		discard: fileEdits.discard,
+	});
 	useCloseWhenUneditable(canEditBlocks, () => {
 		setEditTarget(null);
 		setTableFormatTarget(null);
@@ -172,7 +181,7 @@ export function CustomStoryViewer({ chatId, storySlug }: CustomStoryViewerProps)
 				onSwitchStory={switchStory}
 				viewMode={viewMode}
 				onViewModeChange={setViewMode}
-				unsavedFiles={customStoryUnsavedFiles(fileEdits, canEditBlocks && customStoryCreationEnabled)}
+				unsavedFiles={customStoryUnsavedFiles(fileEdits, canSaveFiles)}
 				elementSelection={
 					canAsk ? { isSelecting: isSelectingElements, onSelectingChange: setIsSelectingElements } : undefined
 				}
@@ -180,7 +189,7 @@ export function CustomStoryViewer({ chatId, storySlug }: CustomStoryViewerProps)
 				versions={story.versions}
 				versionNumber={story.viewedVersion ?? undefined}
 				versionDate={story.viewedVersionDate}
-				onSelectVersion={story.goToVersion}
+				onSelectVersion={(version) => exitGuard.requestExit(() => story.goToVersion(version))}
 				isViewingLatest={story.isViewingLatest}
 				onRestore={story.restore}
 				onShare={() => sharing.setIsShareDialogOpen(true)}
@@ -253,6 +262,7 @@ export function CustomStoryViewer({ chatId, storySlug }: CustomStoryViewerProps)
 				}
 			/>
 
+			<StoryUnsavedChangesDialog {...exitGuard.dialogProps} />
 			<CustomStoryBlockEditDialog
 				target={canEditBlocks ? editTarget : null}
 				theme={theme}

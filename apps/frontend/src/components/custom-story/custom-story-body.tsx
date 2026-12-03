@@ -1,10 +1,10 @@
-import { AlertTriangle } from 'lucide-react';
 import { DEFAULT_STORY_THEME_PAIR } from '@nao/shared/story-theme';
+import { AlertTriangle } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { inferRouterOutputs } from '@trpc/server';
 import type { TrpcRouter } from '@nao/backend/trpc';
-import type { StoryBlockEditPayload, StoryTableFormatEditRequest, StoryElementCitation } from '@nao/shared/story-app';
+import type { StoryBlockEditPayload, StoryElementCitation, StoryTableFormatEditRequest } from '@nao/shared/story-app';
 import type { StoryTheme, StoryThemePair } from '@nao/shared/story-theme';
+import type { inferRouterOutputs } from '@trpc/server';
 
 import type { CustomStoryRuntimeError } from '@/components/custom-story/custom-story-frame';
 import type { CustomStoryDataSource } from '@/components/custom-story/story-data-options';
@@ -105,7 +105,8 @@ export function CustomStoryBody({
 							onEditTableFormat={onEditTableFormat}
 							onAsk={onAsk}
 							isSelectingElements={isSelectingElements}
-							onRememberState={onRememberState}
+							onRememberState={draftPreview ? undefined : onRememberState}
+							persistState={!draftPreview}
 							onError={handleRuntimeError}
 							stateControls={{
 								usesState: displayed.usesState,

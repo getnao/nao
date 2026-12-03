@@ -2,9 +2,9 @@
 
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-
 import { openDropdownMenu } from '../helpers/dropdown-menu';
 import type { ComponentProps } from 'react';
+
 import { StoryPageHeader } from '@/components/story-page-header';
 import { TooltipProvider } from '@/components/ui/tooltip';
 
@@ -306,6 +306,19 @@ describe('StoryPageHeader editing subheader', () => {
 
 		expect(onSave).toHaveBeenCalledOnce();
 		expect(onDiscard).toHaveBeenCalledOnce();
+	});
+
+	it('disables save when no custom files remain', () => {
+		renderPageHeader({
+			title: 'Revenue',
+			viewModeControls: {
+				viewMode: 'app',
+				onViewModeChange: vi.fn(),
+				unsavedFiles: { count: 0, onSave: vi.fn(), onDiscard: vi.fn() },
+			},
+		});
+
+		expect(screen.getByRole('button', { name: /save & publish/i }).hasAttribute('disabled')).toBe(true);
 	});
 });
 

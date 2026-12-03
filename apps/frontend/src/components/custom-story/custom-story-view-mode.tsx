@@ -65,7 +65,7 @@ export function CustomStoryUnsavedFilesBar({ unsavedFiles }: { unsavedFiles: Cus
 					variant='primary-gradient'
 					size='sm'
 					onClick={onSave}
-					disabled={!canSave || isSaving}
+					disabled={!canSave || count === 0 || isSaving}
 					isLoading={isSaving}
 					className='gap-1.5'
 				>

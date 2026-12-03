@@ -4,6 +4,7 @@ import type { StoryApp } from '@nao/shared/story-app';
 
 import type { CustomStoryUnsavedFiles } from '@/components/custom-story/custom-story-view-mode';
 import type { CustomStoryFileSource } from '@/components/custom-story/story-data-options';
+import type { StorySaveResult } from '@/lib/story-save';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { trpc } from '@/main';
 
@@ -50,6 +51,7 @@ export function useCustomStoryFileEdits(source: CustomStoryFileSource, versionNu
 					setLastGoodPreview(result);
 					setPreviewedPaths(draftPathKey(debouncedFiles));
 					setPreviewStamp((current) => current + 1);
+					setBuildErrors([]);
 					setLivePreviewErrors([]);
 					return;
 				}
@@ -81,9 +83,10 @@ export function useCustomStoryFileEdits(source: CustomStoryFileSource, versionNu
 		setLastGoodPreview(null);
 		setPreviewedPaths('');
 		setPreviewStamp(0);
-	}, [source.storySlug, versionNumber]);
+	}, [chatId, source.storySlug, versionNumber]);
 
 	const setDraft = (path: string, content: string, original: string) => {
+		setBuildErrors([]);
 		setDrafts((current) => {
 			const next = { ...current };
 			if (content === original) {
@@ -95,16 +98,16 @@ export function useCustomStoryFileEdits(source: CustomStoryFileSource, versionNu
 		});
 	};
 
-	const save = async () => {
+	const save = async (): Promise<StorySaveResult> => {
 		if (!chatId) {
-			return;
+			return 'unavailable';
 		}
 		try {
 			const { storySlug } = source;
 			const result = await saveMutation.mutateAsync({ chatId, storySlug, versionNumber, files });
 			if (!result.success) {
 				setBuildErrors(result.buildErrors);
-				return;
+				return 'failed';
 			}
 			setDrafts({});
 			setBuildErrors([]);
@@ -119,8 +122,9 @@ export function useCustomStoryFileEdits(source: CustomStoryFileSource, versionNu
 					queryKey: trpc.story.getCustomVersion.queryKey({ chatId, storySlug }),
 				}),
 			]);
+			return 'saved';
 		} catch {
-			return;
+			return 'failed';
 		}
 	};
 

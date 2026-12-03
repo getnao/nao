@@ -1,49 +1,51 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useMemo, useState } from 'react';
+import type { StoryBlockEditPayload, StoryElementCitation, StoryTableFormatEditRequest } from '@nao/shared/story-app';
 import type { DownloadFormat } from '@nao/shared/types';
-import type { StoryBlockEditPayload, StoryTableFormatEditRequest, StoryElementCitation } from '@nao/shared/story-app';
+
 import type {
 	StoryBlockEditTarget,
 	StoryTableFormatEditTarget,
 } from '@/components/custom-story/custom-story-block-edit';
-import type { CodeSelection } from '@/stores/ask-bar';
-
-import type { CustomStoryDataSource, CustomStoryFileSource } from '@/components/custom-story/story-data-options';
 import type { CustomStoryViewMode } from '@/components/custom-story/custom-story-view-mode';
+import type { CustomStoryDataSource, CustomStoryFileSource } from '@/components/custom-story/story-data-options';
 import type { StoryPageHeaderProps } from '@/components/story-page-header';
-import { STORY_ASK_BAR_INSET, StoryAskBar } from '@/components/story-ask-bar';
+import type { CodeSelection } from '@/stores/ask-bar';
 import {
 	CustomStoryBlockEditDialog,
 	CustomStoryTableFormatDialog,
 } from '@/components/custom-story/custom-story-block-edit';
 import { ActionErrorBanner, CustomStoryBody, useActiveStoryTheme } from '@/components/custom-story/custom-story-body';
 import { buildFixMessage, CustomStoryFiles, StoryBuildErrors } from '@/components/custom-story/custom-story-files';
+import { CustomStoryViewLayers } from '@/components/custom-story/custom-story-view-mode';
+import { useCustomStory, useStandaloneCustomStoryVersions } from '@/components/custom-story/use-custom-story';
+import { useCustomStoryDownload } from '@/components/custom-story/use-custom-story-download';
 import {
 	customStoryDraftPreviewKey,
 	customStoryUnsavedFiles,
 	useCustomStoryFileEdits,
 } from '@/components/custom-story/use-custom-story-file-edits';
-import { CustomStoryViewLayers } from '@/components/custom-story/custom-story-view-mode';
-import { useCustomStory, useStandaloneCustomStoryVersions } from '@/components/custom-story/use-custom-story';
-import { useCustomStoryDownload } from '@/components/custom-story/use-custom-story-download';
 import { ShareDialog } from '@/components/share-dialog';
 import { SharedStoryHeader } from '@/components/shared-story-header';
 import { useStoryViewerLiveSettings } from '@/components/side-panel/hooks/use-story-viewer-live-settings';
 import { useStoryViewerSharing } from '@/components/side-panel/hooks/use-story-viewer-sharing';
 import { LiveStorySettingsDialog } from '@/components/side-panel/live-story-settings-dialog';
 import { ArchivedBanner } from '@/components/side-panel/story-archived-banner';
+import { STORY_ASK_BAR_INSET, StoryAskBar } from '@/components/story-ask-bar';
 import { StoryEditPresenceBanner } from '@/components/story-edit-presence-banner';
-import { StoryPageHeader } from '@/components/story-page-header';
 import { StoryMonitoringDialog } from '@/components/story-monitoring-dialog';
+import { StoryPageHeader } from '@/components/story-page-header';
+import { StoryUnsavedChangesDialog } from '@/components/story-unsaved-changes-dialog';
 import { useCitedElementFollower } from '@/hooks/use-cited-element-follower';
 import { useCodeRevealFollower } from '@/hooks/use-code-reveal';
-import { useCloseWhenUneditable, useStoryEditSession } from '@/hooks/use-story-edit-session';
 import { useEffectiveUserGroupFeatures } from '@/hooks/use-effective-user-group-features';
-import { useOnAskRequest } from '@/hooks/use-on-ask-request';
-import { useRetryStaleStoryRefresh } from '@/hooks/use-retry-stale-story-refresh';
-import { useTrackViewDuration } from '@/hooks/use-track-view-duration';
 import { useElementSelectionMode } from '@/hooks/use-element-selection-mode';
 import { useResolvedStory } from '@/hooks/use-mentioned-stories';
+import { useOnAskRequest } from '@/hooks/use-on-ask-request';
+import { useRetryStaleStoryRefresh } from '@/hooks/use-retry-stale-story-refresh';
+import { useCloseWhenUneditable, useStoryEditSession } from '@/hooks/use-story-edit-session';
+import { useStoryExitGuard } from '@/hooks/use-story-exit-guard';
+import { useTrackViewDuration } from '@/hooks/use-track-view-duration';
 import { trpc, trpcClient } from '@/main';
 import { requestAsk, requestAskAboutCode } from '@/stores/ask-bar';
 
@@ -85,6 +87,13 @@ export function CustomStoryPreviewPage({ chatId, storySlug, authorName, isOwner 
 		conversationChatId: questionChatId,
 	});
 	const canEditBlocks = story.isViewingLatest && !story.isAgentRunning && !story.isArchived && presence.canEdit;
+	const canSaveFiles = canEditBlocks && customStoryCreationEnabled;
+	const exitGuard = useStoryExitGuard({
+		isDirty: fileEdits.hasChanges,
+		canSave: canSaveFiles && fileEdits.isSavable,
+		save: fileEdits.save,
+		discard: fileEdits.discard,
+	});
 	useCloseWhenUneditable(canEditBlocks, () => {
 		setEditTarget(null);
 		setTableFormatTarget(null);
@@ -146,7 +155,7 @@ export function CustomStoryPreviewPage({ chatId, storySlug, authorName, isOwner 
 				viewModeControls={{
 					viewMode,
 					onViewModeChange: setViewMode,
-					unsavedFiles: customStoryUnsavedFiles(fileEdits, canEditBlocks && customStoryCreationEnabled),
+					unsavedFiles: customStoryUnsavedFiles(fileEdits, canSaveFiles),
 				}}
 				elementSelection={
 					showAskBar && viewMode === 'app'
@@ -158,7 +167,7 @@ export function CustomStoryPreviewPage({ chatId, storySlug, authorName, isOwner 
 					versions: story.versions,
 					versionDate: story.viewedVersionDate,
 					isViewingLatest: story.isViewingLatest,
-					onSelectVersion: story.goToVersion,
+					onSelectVersion: (version) => exitGuard.requestExit(() => story.goToVersion(version)),
 					onRestore: story.restore,
 					isRestoreDisabled: story.isRestoring || !presence.canEdit,
 				}}
@@ -225,6 +234,7 @@ export function CustomStoryPreviewPage({ chatId, storySlug, authorName, isOwner 
 				target={canEditBlocks ? tableFormatTarget : null}
 				onClose={() => setTableFormatTarget(null)}
 			/>
+			<StoryUnsavedChangesDialog {...exitGuard.dialogProps} />
 			{isOwner && (
 				<>
 					<ShareDialog

@@ -292,7 +292,7 @@ function ClassicStoryViewer({ chatId, storySlug, isReadonlyMode: readonlyProp, i
 	const storyBuffer = useStoryEditBuffer(storyCode ?? '');
 	const isCodeDirty = storyBuffer.isDirty;
 	const previewSourceCode = isCodeDirty ? storyBuffer.getCode() : (storyCode ?? '');
-	const tabs = isStoryStreaming ? parseStreamingStoryTabs(storyCode ?? '') : parseStoryTabs(previewSourceCode);
+	const tabs = isStoryStreaming ? parseStreamingStoryTabs(previewSourceCode) : parseStoryTabs(previewSourceCode);
 	const isTabbedStory = Boolean(tabs?.length);
 	const [activeTab, setActiveTabIndex] = useActiveStoryTab({
 		tabs,

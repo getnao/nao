@@ -110,6 +110,7 @@ describe('custom story file edits', () => {
 			});
 
 			expect(result).toMatchObject({ success: true, app: { kind: 'react', bundle: 'bundle' } });
+			expect(buildStoryApp).toHaveBeenCalledWith([{ path: 'app.jsx', content: EDITED_SOURCE }]);
 			expect(await db.select().from(s.storyVersion)).toHaveLength(1);
 			expect(await storyFileQueries.listDraftFiles(STORY_ID)).toEqual([
 				expect.objectContaining({ path: 'app.jsx', content: APP_SOURCE }),
@@ -142,6 +143,8 @@ describe('custom story file edits', () => {
 				}),
 			).resolves.toEqual({ success: true, version: 2 });
 			expect(await db.select().from(s.storyVersion)).toHaveLength(2);
+			const [published] = await storyFileQueries.listVersionFiles(await latestVersionId());
+			expect(published.content).toContain('Profit');
 		});
 	});
 

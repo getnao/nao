@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createTestQueryClient } from '../../helpers/query-client';
 import { useCustomStoryFileEdits } from '@/components/custom-story/use-custom-story-file-edits';
 
-const { previewFn } = vi.hoisted(() => ({ previewFn: vi.fn() }));
+const { previewFn, saveFn } = vi.hoisted(() => ({ previewFn: vi.fn(), saveFn: vi.fn() }));
 
 vi.mock('@/hooks/use-debounced-value', () => ({
 	useDebouncedValue: (value: unknown) => value,
@@ -23,7 +23,7 @@ vi.mock('@/main', () => ({
 			},
 			saveCustomStoryFiles: {
 				mutationOptions: () => ({
-					mutationFn: async () => ({ success: true, version: 2 }),
+					mutationFn: saveFn,
 				}),
 			},
 			listVersions: {
@@ -58,6 +58,8 @@ function setup() {
 describe('useCustomStoryFileEdits', () => {
 	beforeEach(() => {
 		previewFn.mockReset();
+		saveFn.mockReset();
+		saveFn.mockResolvedValue({ success: true, version: 2 });
 	});
 
 	it('builds a draft preview from unsaved files without waiting for App view', async () => {
@@ -120,5 +122,21 @@ describe('useCustomStoryFileEdits', () => {
 
 		await waitFor(() => expect(result.current.buildErrors).toEqual(['other.jsx:1:1 — broken']));
 		expect(result.current.preview).toBeNull();
+	});
+
+	it('drops save build errors when the draft changes', async () => {
+		previewFn.mockResolvedValue(SUCCESS);
+		saveFn.mockResolvedValueOnce({ success: false, buildErrors: ['app.jsx:1:1 — save'] });
+		const { result } = setup();
+
+		act(() => result.current.setDraft('app.jsx', DRAFT, ORIGINAL));
+		await waitFor(() => expect(result.current.preview?.app).toEqual(SUCCESS.app));
+		await act(async () => {
+			await result.current.save();
+		});
+		expect(result.current.buildErrors).toEqual(['app.jsx:1:1 — save']);
+
+		act(() => result.current.setDraft('app.jsx', LATER_DRAFT, ORIGINAL));
+		expect(result.current.buildErrors).toEqual([]);
 	});
 });
