@@ -10,12 +10,14 @@ const STORAGE_KEY = 'nao-chat-drafts';
 /** Unsent prompts per chat, kept across reloads so the tasks sidebar can show them as drafts. */
 class ChatDraftStore extends Store<Record<string, ChatDraft>> {
 	protected state = readDrafts();
+	/** Drafts that only live in memory because the browser refused to store them. */
+	private unsavedDrafts: Record<string, ChatDraft> = {};
 
 	constructor() {
 		super();
 		window.addEventListener('storage', (event) => {
 			if (event.key === STORAGE_KEY || event.key === null) {
-				this.state = readDrafts();
+				this.state = { ...readDrafts(), ...this.unsavedDrafts };
 				this.notify();
 			}
 		});
@@ -30,19 +32,20 @@ class ChatDraftStore extends Store<Record<string, ChatDraft>> {
 		if (isEmpty && !this.state[chatId]) {
 			return;
 		}
-		const next = { ...this.state, ...readDrafts() };
+		const next = { ...readDrafts(), ...this.unsavedDrafts };
 		if (isEmpty) {
 			delete next[chatId];
 		} else {
 			next[chatId] = draft;
 		}
 		this.state = next;
-		writeDrafts(next);
+		this.unsavedDrafts = writeDrafts(next) ? {} : next;
 		this.notify();
 	};
 
 	clear = () => {
 		this.state = {};
+		this.unsavedDrafts = {};
 		writeDrafts({});
 		this.notify();
 	};
@@ -63,10 +66,11 @@ function readDrafts(): Record<string, ChatDraft> {
 	}
 }
 
-function writeDrafts(drafts: Record<string, ChatDraft>) {
+function writeDrafts(drafts: Record<string, ChatDraft>): boolean {
 	try {
 		localStorage.setItem(STORAGE_KEY, JSON.stringify(drafts));
+		return true;
 	} catch {
-		// Ignore quota and availability errors
+		return false;
 	}
 }
