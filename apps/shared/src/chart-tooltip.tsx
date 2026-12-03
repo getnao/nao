@@ -3,7 +3,7 @@ import type { LegendProps, Tooltip } from 'recharts';
 import type { Payload } from 'recharts/types/component/DefaultLegendContent';
 
 import { formatPercentShare, sumPercentStackBase } from './chart-builder';
-import { DEFAULT_CHART_NUMBER_LOCALE, formatChartValue } from './chart-values';
+import { DEFAULT_CHART_NUMBER_LOCALE, formatChartValue, toFiniteNumber } from './chart-values';
 import { type ClassNameMerger, joinClassNames } from './class-names';
 import { partAttributes } from './story-parts';
 import type * as displayChart from './tools/display-chart';
@@ -325,15 +325,16 @@ function formatTooltipValue(
 	value: unknown,
 	{ percent, shareBase, valueFormatter, valueFormat, numberLocale }: TooltipValueOptions,
 ) {
-	if (typeof value !== 'number') {
+	const numericValue = toFiniteNumber(value);
+	if (numericValue === null) {
 		return (value as { toLocaleString: (locale: string) => string }).toLocaleString(numberLocale);
 	}
 	if (percent) {
-		return formatPercentShare(value, shareBase, numberLocale);
+		return formatPercentShare(numericValue, shareBase, numberLocale);
 	}
 	return valueFormatter
-		? valueFormatter(value)
-		: formatChartValue(value, valueFormat, { compact: true, locale: numberLocale });
+		? valueFormatter(numericValue)
+		: formatChartValue(numericValue, valueFormat, { compact: true, locale: numberLocale });
 }
 
 function getPayloadConfigFromPayload(config: ChartConfig, payload: unknown, key: string) {

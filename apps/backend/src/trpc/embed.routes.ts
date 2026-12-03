@@ -1,3 +1,4 @@
+import { DEFAULT_NUMBER_FORMAT_SETTINGS } from '@nao/shared/date';
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 
@@ -48,6 +49,7 @@ export const embedRoutes = router({
 			code: story.code,
 			queryData: story.queryData,
 			theme: story.theme,
+			numberLocale: story.numberLocale ?? DEFAULT_NUMBER_FORMAT_SETTINGS.locale,
 			openInNaoPath: storyPath(story.storyId),
 		};
 	}),

@@ -70,7 +70,7 @@ export function NumberFormatSection({ isAdmin }: NumberFormatSectionProps) {
 	);
 }
 
-/** Keeps a locale set through `NAO_DEFAULT_NUMBER_LOCALE` selectable even when it is not one of the presets. */
+/** Keeps a locale saved before the presets were enforced selectable. */
 function buildLocaleOptions(currentLocale: string): string[] {
 	const presets: string[] = [...NUMBER_LOCALE_PRESETS];
 	return presets.includes(currentLocale) ? presets : [currentLocale, ...presets];

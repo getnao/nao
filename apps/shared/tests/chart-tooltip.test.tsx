@@ -35,6 +35,23 @@ describe('ChartTooltipContent number locale', () => {
 
 		expect(markup.replace(/\s/g, ' ')).toContain(expected);
 	});
+
+	it('localizes a numeric value that arrives as a string', () => {
+		const markup = renderTooltip(
+			{ revenue: { valueFormat: { d3_format: ',.2f' } } },
+			[
+				{
+					dataKey: 'revenue',
+					name: 'revenue',
+					value: '1234567.89',
+					payload: { name: 'A', revenue: '1234567.89' },
+				},
+			],
+			'fr-FR',
+		);
+
+		expect(markup.replace(/\s/g, ' ')).toContain('1 234 567,89');
+	});
 });
 
 function renderTooltip(config: ChartConfig, payload: TooltipPayload, numberLocale?: string): string {

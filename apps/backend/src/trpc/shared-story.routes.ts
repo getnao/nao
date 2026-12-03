@@ -1,3 +1,4 @@
+import { DEFAULT_NUMBER_FORMAT_SETTINGS } from '@nao/shared/date';
 import { extractQueryIds } from '@nao/shared/story-segments';
 import { prepareRestrictedStoryCode } from '@nao/shared/story-viewer-restrictions';
 import {
@@ -151,9 +152,10 @@ export const sharedStoryRoutes = {
 		const { canRefresh } = await getStoryRefreshAccess(shared.storyId, ctx.user.id, ctx.userRole);
 		const canFork = await getStoryForkAccess(shared, ctx.user.id, ctx.userRole);
 
-		const [lastRefreshFailure, theme] = await Promise.all([
+		const [lastRefreshFailure, theme, displaySettings] = await Promise.all([
 			activityQueries.getLatestStoryRefreshFailure(shared.storyId),
 			getActiveThemeForStory(shared.storyId),
+			projectQueries.getDisplaySettings(shared.projectId),
 		]);
 		const { queryData, cachedAt, code, needsRefresh } =
 			shared.format === 'custom'
@@ -194,6 +196,7 @@ export const sharedStoryRoutes = {
 			lastRefreshFailure,
 			needsRefresh: needsRefresh ?? false,
 			theme,
+			numberLocale: displaySettings.numberFormat?.locale ?? DEFAULT_NUMBER_FORMAT_SETTINGS.locale,
 			userRole: ctx.userRole,
 			canRefresh,
 			canFork,

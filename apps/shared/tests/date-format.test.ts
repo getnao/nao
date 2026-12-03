@@ -124,6 +124,9 @@ describe('formatCellValue', () => {
 		{ value: 2.912345678, locale: 'fr-FR', expected: '2,912345678' },
 		{ value: -1234.5, locale: 'de-DE', expected: '-1.234,5' },
 		{ value: 0.1 + 0.2, locale: 'en-US', expected: '0.30000000000000004' },
+		{ value: 1e-21, locale: 'fr-FR', expected: '1e-21' },
+		{ value: -1.5e-25, locale: 'de-DE', expected: '-1.5e-25' },
+		{ value: 0, locale: 'fr-FR', expected: '0' },
 	])('formats the number $value as $expected for locale $locale', ({ value, locale, expected }) => {
 		expect(formatCellValue(value, null, locale).replace(/\s/g, ' ')).toBe(expected);
 	});
@@ -154,6 +157,9 @@ describe('isSupportedNumberLocale', () => {
 		['en-US', true],
 		['fr-FR', true],
 		['de-CH', true],
+		['en-IN', false],
+		['ar-EG', false],
+		['fr-fr', false],
 		['not a locale!', false],
 		['', false],
 	])('%s -> %s', (locale, expected) => {

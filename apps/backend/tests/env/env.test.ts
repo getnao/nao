@@ -137,6 +137,7 @@ describe('NAO_DEFAULT_NUMBER_LOCALE', () => {
 	it.each([
 		{ value: 'fr-FR', status: 0 },
 		{ value: '', status: 0 },
+		{ value: 'en-IN', status: 1 },
 		{ value: 'not a locale!', status: 1 },
 	])('exits with $status for "$value"', ({ value, status }) => {
 		const result = loadEnvWithOverrides({ NAO_MODE: 'self-hosted', NAO_DEFAULT_NUMBER_LOCALE: value });

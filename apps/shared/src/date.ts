@@ -63,11 +63,7 @@ export const DEFAULT_NUMBER_FORMAT_SETTINGS: NumberFormatSettings = {
 export const NUMBER_LOCALE_PRESETS = ['en-US', 'fr-FR', 'de-DE', 'de-CH', 'es-ES', 'it-IT', 'pt-BR', 'nl-NL'] as const;
 
 export function isSupportedNumberLocale(locale: string): boolean {
-	try {
-		return Intl.NumberFormat.supportedLocalesOf(locale).length > 0;
-	} catch {
-		return false;
-	}
+	return (NUMBER_LOCALE_PRESETS as readonly string[]).includes(locale);
 }
 
 export const DEFAULT_DATE_FORMAT_SETTINGS: DateFormatSettings = {

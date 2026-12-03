@@ -96,7 +96,7 @@ describe('NumberFormatSection', () => {
 		});
 	});
 
-	it('keeps a locale from NAO_DEFAULT_NUMBER_LOCALE selectable when it is not a preset', async () => {
+	it('keeps a saved locale selectable when it is no longer a preset', async () => {
 		mocks.getDisplaySettings.mockResolvedValue({ numberFormat: { locale: 'sv-SE' } });
 
 		renderSection();

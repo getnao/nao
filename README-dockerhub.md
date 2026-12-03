@@ -40,7 +40,7 @@ docker run -d \
 | --------------------------- | -------- | ----------------------------------------------------------------------------- |
 | `NAO_DEFAULT_PROJECT_PATH`  | Yes      | Path to your nao project (`/app/example` unless `NAO_PROJECT_PATHS` is set)   |
 | `NAO_PROJECT_PATHS`         | No       | Comma-separated project paths to load with a project selector (Enterprise)    |
-| `NAO_DEFAULT_NUMBER_LOCALE` | No       | Number format for charts and exports, e.g. `fr-FR` (default: `en-US`)         |
+| `NAO_DEFAULT_NUMBER_LOCALE` | No       | Number format preset: `fr-FR`, `de-DE`, … (default: `en-US`)                  |
 | `OPENAI_API_KEY`            | No\*     | OpenAI API key                                                                |
 | `ANTHROPIC_API_KEY`         | No\*     | Anthropic API key                                                             |
 | `BETTER_AUTH_SECRET`        | No       | Secret key for authentication                                                 |

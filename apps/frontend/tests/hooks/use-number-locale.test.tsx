@@ -5,7 +5,7 @@ import { cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createTestQueryClient } from '../helpers/query-client';
 import type { ReactNode } from 'react';
-import { useNumberLocale } from '@/hooks/use-number-locale';
+import { NumberLocaleContext, useNumberLocale, useNumberLocaleState } from '@/hooks/use-number-locale';
 
 const mocks = vi.hoisted(() => ({ getDisplaySettings: vi.fn() }));
 
@@ -25,6 +25,16 @@ function renderLocale() {
 		<QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
 	);
 	return renderHook(() => useNumberLocale(), { wrapper });
+}
+
+function renderLocaleState(providedLocale?: string) {
+	const queryClient = createTestQueryClient();
+	const wrapper = ({ children }: { children: ReactNode }) => (
+		<QueryClientProvider client={queryClient}>
+			<NumberLocaleContext.Provider value={providedLocale}>{children}</NumberLocaleContext.Provider>
+		</QueryClientProvider>
+	);
+	return renderHook(() => useNumberLocaleState(), { wrapper });
 }
 
 describe('useNumberLocale', () => {
@@ -49,5 +59,31 @@ describe('useNumberLocale', () => {
 
 		await waitFor(() => expect(mocks.getDisplaySettings).toHaveBeenCalled());
 		await waitFor(() => expect(result.current).toBe(expected));
+	});
+
+	it('prefers the locale a page provides and does not read the viewer project', () => {
+		mocks.getDisplaySettings.mockResolvedValue({ numberFormat: { locale: 'de-DE' } });
+
+		const { result } = renderLocaleState('fr-FR');
+
+		expect(result.current).toEqual({ numberLocale: 'fr-FR', isReady: true });
+		expect(mocks.getDisplaySettings).not.toHaveBeenCalled();
+	});
+
+	it('is not ready until the settings answered, then reports the project locale', async () => {
+		mocks.getDisplaySettings.mockResolvedValue({ numberFormat: { locale: 'fr-FR' } });
+
+		const { result } = renderLocaleState();
+
+		expect(result.current).toEqual({ numberLocale: 'en-US', isReady: false });
+		await waitFor(() => expect(result.current).toEqual({ numberLocale: 'fr-FR', isReady: true }));
+	});
+
+	it('is ready with the fallback locale when the settings cannot be read', async () => {
+		mocks.getDisplaySettings.mockRejectedValue(new Error('UNAUTHORIZED'));
+
+		const { result } = renderLocaleState();
+
+		await waitFor(() => expect(result.current).toEqual({ numberLocale: 'en-US', isReady: true }));
 	});
 });

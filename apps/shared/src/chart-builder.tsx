@@ -164,6 +164,11 @@ export function formatYAxisTick(value: number, locale = DEFAULT_CHART_NUMBER_LOC
 	return localizeDecimal(String(Number(abs < 1 ? value.toPrecision(2) : value.toFixed(2))), locale);
 }
 
+/** Keeps the digits as they are, so a year stays 2024, and only localizes the decimal separator. */
+function formatNumericXAxisTick(value: number | string, locale: string): string {
+	return typeof value === 'number' ? localizeDecimal(String(value), locale) : String(value);
+}
+
 export function computeValueAxisWidth(
 	axisValues: number[],
 	valueFormat?: displayChart.ValueFormat,
@@ -653,6 +658,7 @@ function formatValueYAxisTick(
 function renderCategoryXAxis({
 	xAxisKey,
 	xAxisType,
+	numberLocale,
 	xAxisInterval,
 	labelFormatter,
 	compact,
@@ -664,6 +670,7 @@ function renderCategoryXAxis({
 }: {
 	xAxisKey: string;
 	xAxisType?: 'number' | 'category';
+	numberLocale: string;
 	xAxisInterval?: number;
 	labelFormatter: (value: string) => string;
 	compact?: boolean;
@@ -673,9 +680,13 @@ function renderCategoryXAxis({
 	labelFootroom?: number;
 	xAxisLabel?: string;
 }) {
-	const tickFormatter = compact
+	const categoryTickFormatter = compact
 		? (value: string) => formatCategoryTick(value, labelFormatter, maxLabelChars)
 		: labelFormatter;
+	const tickFormatter =
+		xAxisType === 'number'
+			? (value: number | string) => formatNumericXAxisTick(value, numberLocale)
+			: categoryTickFormatter;
 
 	return (
 		<XAxis
@@ -825,7 +836,7 @@ function buildHorizontalBarChart(props: ResolvedProps) {
 						isAnimationActive={Boolean(props.animate)}
 						animationDuration={CHART_ANIMATION_DURATION_MS}
 					>
-						{renderDataPointCells(data, item, xAxisKey)}
+						{renderDataPointCells(data, item, xAxisKey, props.numberLocale)}
 					</Bar>
 				))
 			) : (
@@ -843,7 +854,7 @@ function buildHorizontalBarChart(props: ResolvedProps) {
 					isAnimationActive={Boolean(props.animate)}
 					animationDuration={CHART_ANIMATION_DURATION_MS}
 				>
-					{renderDataPointCells(data, renderedSeries[0], xAxisKey)}
+					{renderDataPointCells(data, renderedSeries[0], xAxisKey, props.numberLocale)}
 				</Bar>
 			)}
 			{horizontalBarValueLabelsLayer && <Customized component={horizontalBarValueLabelsLayer} />}
@@ -1154,6 +1165,7 @@ function buildBarChart(props: ResolvedProps) {
 			) : (
 				renderCategoryXAxis({
 					xAxisKey,
+					numberLocale: props.numberLocale,
 					xAxisType: xAxisType ?? 'category',
 					xAxisInterval,
 					labelFormatter,
@@ -1181,7 +1193,7 @@ function buildBarChart(props: ResolvedProps) {
 					isAnimationActive={Boolean(props.animate)}
 					animationDuration={CHART_ANIMATION_DURATION_MS}
 				>
-					{renderDataPointCells(data, s, xAxisKey)}
+					{renderDataPointCells(data, s, xAxisKey, props.numberLocale)}
 				</Bar>
 			))}
 			{stackTotalLayer && <Customized component={stackTotalLayer} />}
@@ -1353,6 +1365,7 @@ function buildAreaChart(props: ResolvedProps) {
 			) : (
 				renderCategoryXAxis({
 					xAxisKey,
+					numberLocale: props.numberLocale,
 					xAxisType,
 					xAxisInterval,
 					labelFormatter,
@@ -1375,10 +1388,11 @@ function buildAreaChart(props: ResolvedProps) {
 					fill={isLine ? 'none' : isStacked ? colorFor(s.data_key, i) : `url(#${gradientIdFor(i)})`}
 					fillOpacity={isStacked ? 1 : undefined}
 					stackId={isStacked ? 'stack' : undefined}
-					dot={renderPartDot(data, s, xAxisKey)}
+					dot={renderPartDot(data, s, xAxisKey, props.numberLocale)}
 					activeDot={renderPartActiveDot(
 						s,
 						xAxisKey,
+						props.numberLocale,
 						isStacked ? { fill: colorFor(s.data_key, i), stroke: separatorColor } : undefined,
 					)}
 					isAnimationActive={Boolean(props.animate)}
@@ -1521,6 +1535,7 @@ function buildComboChart(props: ResolvedProps) {
 			) : (
 				renderCategoryXAxis({
 					xAxisKey,
+					numberLocale: props.numberLocale,
 					xAxisType: xAxisType ?? 'category',
 					xAxisInterval,
 					labelFormatter,
@@ -1532,7 +1547,17 @@ function buildComboChart(props: ResolvedProps) {
 			)}
 			{children}
 			{series.map((s, i) =>
-				renderComboSeries(data, xAxisKey, s, i, chartType, colorFor, idPrefix, props.chartStyle),
+				renderComboSeries(
+					data,
+					xAxisKey,
+					s,
+					i,
+					chartType,
+					colorFor,
+					idPrefix,
+					props.chartStyle,
+					props.numberLocale,
+				),
 			)}
 			{dataLabelsLayer && <Customized component={dataLabelsLayer} />}
 		</ComposedChart>
@@ -1575,6 +1600,7 @@ function renderComboSeries(
 	colorFor: (key: string, index: number) => string,
 	idPrefix: string,
 	chartStyle: ChartStyle,
+	numberLocale: string,
 ) {
 	const color = colorFor(series.data_key, index);
 	const yAxisId = comboAxisSide(series);
@@ -1589,8 +1615,8 @@ function renderComboSeries(
 				type='monotone'
 				stroke={color}
 				strokeWidth={2}
-				dot={renderPartDot(data, series, xAxisKey)}
-				activeDot={renderPartActiveDot(series, xAxisKey)}
+				dot={renderPartDot(data, series, xAxisKey, numberLocale)}
+				activeDot={renderPartActiveDot(series, xAxisKey, numberLocale)}
 				isAnimationActive={false}
 			/>
 		);
@@ -1604,8 +1630,8 @@ function renderComboSeries(
 				type='monotone'
 				stroke={color}
 				fill={`url(#${idPrefix}grad-combo-${index})`}
-				dot={renderPartDot(data, series, xAxisKey)}
-				activeDot={renderPartActiveDot(series, xAxisKey)}
+				dot={renderPartDot(data, series, xAxisKey, numberLocale)}
+				activeDot={renderPartActiveDot(series, xAxisKey, numberLocale)}
 				isAnimationActive={false}
 			/>
 		);
@@ -1619,7 +1645,7 @@ function renderComboSeries(
 			radius={uniformRadius(chartStyle.barRadius)}
 			isAnimationActive={false}
 		>
-			{renderDataPointCells(data, series, xAxisKey)}
+			{renderDataPointCells(data, series, xAxisKey, numberLocale)}
 		</Bar>
 	);
 }
@@ -1628,13 +1654,14 @@ function dataPointPart(
 	row: Record<string, unknown>,
 	series: displayChart.SeriesConfig,
 	xAxisKey: string,
+	numberLocale: string,
 ): StoryBlockPart {
 	const value = toFiniteNumber(row[series.data_key]);
 	return {
 		kind: 'data-point',
 		category: String(row[xAxisKey] ?? ''),
 		series: series.data_key,
-		...(value !== null ? { value: formatChartValue(value, series.value_format) } : {}),
+		...(value !== null ? { value: formatChartValue(value, series.value_format, { locale: numberLocale }) } : {}),
 	};
 }
 
@@ -1642,14 +1669,26 @@ function hasSelectablePoints(data: Record<string, unknown>[]): boolean {
 	return data.length <= MAX_SELECTABLE_POINTS;
 }
 
-function renderDataPointCells(data: Record<string, unknown>[], series: displayChart.SeriesConfig, xAxisKey: string) {
+function renderDataPointCells(
+	data: Record<string, unknown>[],
+	series: displayChart.SeriesConfig,
+	xAxisKey: string,
+	numberLocale: string,
+) {
 	if (!hasSelectablePoints(data)) {
 		return null;
 	}
-	return data.map((row, index) => <Cell key={index} {...partAttributes(dataPointPart(row, series, xAxisKey))} />);
+	return data.map((row, index) => (
+		<Cell key={index} {...partAttributes(dataPointPart(row, series, xAxisKey, numberLocale))} />
+	));
 }
 
-function renderPartDot(data: Record<string, unknown>[], series: displayChart.SeriesConfig, xAxisKey: string) {
+function renderPartDot(
+	data: Record<string, unknown>[],
+	series: displayChart.SeriesConfig,
+	xAxisKey: string,
+	numberLocale: string,
+) {
 	if (!hasSelectablePoints(data)) {
 		return false;
 	}
@@ -1677,7 +1716,7 @@ function renderPartDot(data: Record<string, unknown>[], series: displayChart.Ser
 				r={POINT_HIT_RADIUS}
 				fill='transparent'
 				stroke='none'
-				{...partAttributes(dataPointPart(payload, series, xAxisKey))}
+				{...partAttributes(dataPointPart(payload, series, xAxisKey, numberLocale))}
 			/>
 		);
 	};
@@ -1697,6 +1736,7 @@ interface ActiveDotProps {
 function renderPartActiveDot(
 	series: displayChart.SeriesConfig,
 	xAxisKey: string,
+	numberLocale: string,
 	colors?: { fill: string; stroke: string },
 ) {
 	return function PartActiveDot(props: unknown) {
@@ -1715,7 +1755,7 @@ function renderPartActiveDot(
 				fill={colors?.fill ?? fill}
 				stroke={colors?.stroke ?? stroke}
 				strokeWidth={strokeWidth}
-				{...partAttributes(dataPointPart(payload, series, xAxisKey))}
+				{...partAttributes(dataPointPart(payload, series, xAxisKey, numberLocale))}
 			/>
 		);
 	};
@@ -1801,6 +1841,7 @@ function buildScatterChart(props: ResolvedProps) {
 						tickLine={false}
 						axisLine={false}
 						minTickGap={12}
+						tickFormatter={(value: number | string) => formatNumericXAxisTick(value, props.numberLocale)}
 						height={CATEGORY_XAXIS_HEIGHT + (xAxisLabel ? X_AXIS_LABEL_HEIGHT : 0)}
 						label={xAxisLabelProps(xAxisLabel)}
 					/>
@@ -1828,7 +1869,7 @@ function buildScatterChart(props: ResolvedProps) {
 					isAnimationActive={Boolean(props.animate)}
 					animationDuration={CHART_ANIMATION_DURATION_MS}
 				>
-					{renderDataPointCells(data, s, xAxisKey)}
+					{renderDataPointCells(data, s, xAxisKey, props.numberLocale)}
 				</Scatter>
 			))}
 		</ScatterChart>
@@ -1906,7 +1947,7 @@ function buildPieChart(props: ResolvedProps) {
 				isAnimationActive={Boolean(props.animate)}
 				animationDuration={CHART_ANIMATION_DURATION_MS}
 			>
-				{renderDataPointCells(data, series[0], xAxisKey)}
+				{renderDataPointCells(data, series[0], xAxisKey, props.numberLocale)}
 			</Pie>
 			{dataLabelsLayer && <Customized component={dataLabelsLayer} />}
 			{children}

@@ -1,4 +1,4 @@
-import { Children, cloneElement, isValidElement, type ReactElement, type ReactNode } from 'react';
+import { Children, cloneElement, Fragment, isValidElement, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -14,7 +14,7 @@ import { CHART_FONT_STACK } from '../src/chart-fonts';
 import { ChartConfigProvider, ChartLegendContent } from '../src/chart-tooltip';
 import { BUILTIN_CHART_TYPES } from '../src/chart-types';
 import { formatChartValue } from '../src/chart-values';
-import { type ChartElement, findChartElement, findChartElements } from './helpers/chart-elements';
+import { type ChartElement, findChartElement, findChartElements, flattenChildren } from './helpers/chart-elements';
 
 const LONG_CATEGORY = 'A very long category';
 
@@ -171,6 +171,25 @@ describe('buildChart', () => {
 		expect(xAxis?.props.tick).toEqual({ fontSize: 9, fontFamily: CHART_FONT_STACK, 'data-nao-part': 'axis-tick' });
 		expect(xAxis?.props.tickFormatter(LONG_CATEGORY)).toBe(LONG_CATEGORY);
 	});
+
+	it.each([{ chartType: 'bar' as const }, { chartType: 'scatter' as const }])(
+		'localizes the decimal separator of numeric x ticks on a $chartType chart',
+		({ chartType }) => {
+			const chart = buildChart(
+				monthlyConfig({
+					chartType,
+					xAxisType: 'number',
+					data: [{ month: 1.5, revenue: 3 }],
+					numberLocale: 'fr-FR',
+				}),
+			);
+			const axesFragment = flattenChildren(chart.props.children).find((child) => child.type === Fragment);
+			const xAxis = findChartElement(chart, 'XAxis') ?? (axesFragment && findChartElement(axesFragment, 'XAxis'));
+
+			expect(xAxis?.props.tickFormatter(1.5)).toBe('1,5');
+			expect(xAxis?.props.tickFormatter(2024)).toBe('2024');
+		},
+	);
 
 	it('reserves the fixed category axis height when labels are not compact', () => {
 		const xAxis = findChartElement(buildCategoryChart({ data: [{ name: 'Category', value: 10 }] }), 'XAxis');
@@ -331,6 +350,21 @@ describe('chart parts', () => {
 		expect(markup).toMatch(
 			/data-nao-part="data-point"[^>]*data-nao-part-series="revenue"[^>]*data-nao-part-category="2018-02"[^>]*data-nao-part-value="\$26"/,
 		);
+	});
+
+	it.each([
+		{ numberLocale: undefined, expected: '1,234,567.89' },
+		{ numberLocale: 'fr-FR', expected: '1 234 567,89' },
+	])('formats the value of a data point for $numberLocale', ({ numberLocale, expected }) => {
+		const markup = render(
+			monthlyConfig({
+				data: [{ month: '2018-02', revenue: 1234567.89 }],
+				series: [{ data_key: 'revenue', value_format: { d3_format: ',.2f' } }],
+				numberLocale,
+			}),
+		);
+
+		expect(markup.replace(/\s/g, ' ')).toContain(`data-nao-part-value="${expected}"`);
 	});
 
 	it.each([
