@@ -1236,6 +1236,7 @@ describe('warehouse provisioning', () => {
 			credentials: { password: 'super-secret' },
 			tableSelection: {
 				mode: 'selected',
+				schemas: ['archive*'],
 				tables: [
 					{ schema: 'analytics', table: 'orders' },
 					{ schema: 'analytics', table: 'customers' },
@@ -1293,7 +1294,7 @@ describe('warehouse provisioning', () => {
 					notion: { pages: string[] };
 				}
 			).databases[0]?.include,
-		).toEqual(['analytics.orders', 'analytics.customers', 'sales[*].forecast[?]']);
+		).toEqual(['archive[*].*', 'analytics.orders', 'analytics.customers', 'sales[*].forecast[?]']);
 		expect(
 			(
 				yaml.load(registeredConfig) as {
