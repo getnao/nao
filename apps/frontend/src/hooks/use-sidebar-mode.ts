@@ -48,8 +48,13 @@ export const useSidebarMode = () => {
 
 	const storedMode = preferences.data?.sidebarMode;
 	useEffect(() => {
-		if (storedMode) {
+		if (!storedMode) {
+			return;
+		}
+		try {
 			lastSidebarModeStorage.set(storedMode);
+		} catch {
+			// The server preference still applies when the browser cannot store the cache
 		}
 	}, [storedMode]);
 

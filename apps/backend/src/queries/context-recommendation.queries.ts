@@ -805,7 +805,7 @@ export async function getRecommendationLinksForMessages(
 	return rows;
 }
 
-/** The latest run status of each chat a context recommendation run wrote to. */
+/** The latest run status of each chat a context recommendation run wrote to, a stale running run counting as failed. */
 export const listRecommendationRunStatusesByChatId = async (
 	chatIds: string[],
 ): Promise<Map<string, ContextRecommendationRunStatus>> => {
@@ -813,10 +813,23 @@ export const listRecommendationRunStatusesByChatId = async (
 		return new Map();
 	}
 	const rows = await db
-		.select({ chatId: s.contextRecommendationRun.chatId, status: s.contextRecommendationRun.status })
+		.select({
+			chatId: s.contextRecommendationRun.chatId,
+			status: s.contextRecommendationRun.status,
+			startedAt: s.contextRecommendationRun.startedAt,
+		})
 		.from(s.contextRecommendationRun)
 		.where(inArray(s.contextRecommendationRun.chatId, chatIds))
 		.orderBy(asc(s.contextRecommendationRun.startedAt))
 		.execute();
-	return new Map(rows.flatMap((row) => (row.chatId ? [[row.chatId, row.status] as const] : [])));
+	const staleCutoff = Date.now() - CONTEXT_RECOMMENDATION_RUN_STALE_MS;
+	return new Map(
+		rows.flatMap((row) => {
+			if (!row.chatId) {
+				return [];
+			}
+			const isStale = row.status === 'running' && row.startedAt.getTime() <= staleCutoff;
+			return [[row.chatId, isStale ? 'failed' : row.status] as const];
+		}),
+	);
 };

@@ -30,7 +30,7 @@ class ChatDraftStore extends Store<Record<string, ChatDraft>> {
 		if (isEmpty && !this.state[chatId]) {
 			return;
 		}
-		const next = { ...readDrafts() };
+		const next = { ...this.state, ...readDrafts() };
 		if (isEmpty) {
 			delete next[chatId];
 		} else {
