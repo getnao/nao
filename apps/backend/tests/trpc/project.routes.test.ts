@@ -3,6 +3,7 @@ import path from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { commitAll, initRepository } from '../helpers/context-git-fixture';
 import { restoreProcessEnvAfterEach } from '../helpers/process-env-snapshot';
 import { useTemporaryFolders } from '../helpers/temporary-folders';
 import { createTestCaller } from '../helpers/trpc-caller';
@@ -444,6 +445,22 @@ describe('project.getProjectMembersByStoryId', () => {
 describe('project.getWarehouseConfigSummaries', () => {
 	beforeEach(() => {
 		mocks.isCloud = true;
+		mocks.createFileAccess.mockImplementation(
+			async (projectId: string, projectFolder: string, user: { id: string; name: string; email: string }) => ({
+				projectFolder,
+				git: {
+					status: 'unavailable',
+					reason: 'no-repo',
+					message: 'No context repository is connected.',
+					repo: null,
+				},
+				draftOwner: { projectId, userId: user.id },
+				managedRepository: {
+					repoFullName: 'nao-projects/example',
+					author: { name: user.name, email: user.email },
+				},
+			}),
+		);
 	});
 
 	it('returns non-secret warehouse values without exposing credentials', async () => {
@@ -457,6 +474,8 @@ describe('project.getWarehouseConfigSummaries', () => {
 			`    password: "\${{ env('SNOWFLAKE_PASSWORD') }}"`,
 			'    templates: [columns, preview]',
 		]);
+		initRepository(mocks.projectPath);
+		commitAll(mocks.projectPath, 'Initial config');
 
 		const summaries = await caller.getWarehouseConfigSummaries();
 
@@ -503,6 +522,32 @@ describe('project.getWarehouseConfigSummaries', () => {
 		expect(JSON.stringify(summaries)).toContain('ANALYTICS');
 		expect(JSON.stringify(summaries)).not.toContain('literal-private-token');
 		expect(JSON.stringify(summaries)).not.toContain('SNOWFLAKE_PASSWORD');
+	});
+
+	it('hides credential editing for projects without a nao-managed repository', async () => {
+		writeConfig([]);
+		const access = {
+			projectFolder: mocks.projectPath,
+			git: {
+				status: 'unavailable',
+				reason: 'no-repo',
+				message: 'No context repository is connected.',
+				repo: null,
+			},
+			draftOwner: { projectId: 'project-id', userId: CALLER_ID },
+		};
+		mocks.createFileAccess.mockResolvedValueOnce(access);
+
+		await expect(caller.getWarehouseConfigSummaries()).resolves.toEqual([]);
+
+		mocks.createFileAccess.mockResolvedValueOnce(access);
+		await expect(
+			caller.updateWarehouseConnectionCredentials({
+				connectionName: 'analytics',
+				configHash: 'a'.repeat(64),
+				values: { password: 'secret' },
+			}),
+		).rejects.toMatchObject({ code: 'FORBIDDEN' });
 	});
 
 	it('rejects warehouse credential access on self-hosted deployments', async () => {

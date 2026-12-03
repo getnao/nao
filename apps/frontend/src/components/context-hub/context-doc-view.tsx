@@ -2,8 +2,8 @@ import { TESTS_FOLDER } from '@nao/shared/test-paths';
 import { requestWarehouseCredentials } from '@nao/shared/tools';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useBlocker, useNavigate } from '@tanstack/react-router';
-import { Plus } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { CircleAlert, Plus } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useDefaultLayout } from 'react-resizable-panels';
 import { SimpleTooltip } from '../ui/tooltip';
 import { AddWarehouseConnection } from './add-warehouse-connection';
@@ -15,7 +15,11 @@ import type { WarehouseConfigSummary } from '@/components/context-hub/warehouse-
 import type { ContextHubView } from '@/hooks/use-context-hub-view';
 import type { ContextExplorerSearch, DocViewTestsPage } from '@/lib/context-explorer-search';
 import type { ContextHubContent } from '@/lib/context-hub';
-import type { WarehouseConnectionDraft } from './add-warehouse-connection';
+import type {
+	PendingWarehouseConnectionDraft,
+	WarehouseConnectionDraft,
+	WarehouseConnectionSyncRun,
+} from './add-warehouse-connection';
 import { ContextHubChatPanel, useContextHubChatPanelOpen } from '@/components/context-hub/context-hub-chat-panel';
 import { ContextHubNavigator } from '@/components/context-hub/context-hub-navigator';
 import { ContextHubOverview } from '@/components/context-hub/context-hub-overview';
@@ -68,6 +72,8 @@ interface ShownDiff {
 	requestedPath: string | null;
 }
 
+const PENDING_WAREHOUSE_CONNECTION_KEY_PREFIX = 'nao:pending-warehouse-connection:';
+
 /**
  * The doc view of the Context Hub: the tables and docs the agent knows, by section, with a chat to edit them and the
  * tests that check them. It is laid out like the file tree, so switching between them keeps the same frame.
@@ -86,13 +92,35 @@ export function ContextDocView({
 	const requestedPath = testsPage ? null : (contextSearch.path ?? null);
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
+	const currentProject = useQuery(trpc.project.getCurrent.queryOptions());
 	const [search, setSearch] = useState('');
 	const [isDirty, setIsDirty] = useState(false);
 	const [shownDiff, setShownDiff] = useState<ShownDiff | null>(null);
 	const diffPath = shownDiff?.requestedPath === requestedPath ? shownDiff.path : null;
 	const [pendingTarget, setPendingTarget] = useState<ViewerTarget | null>(null);
 	const [selectedWarehouseConnectionName, setSelectedWarehouseConnectionName] = useState<string | null>(null);
-	const [warehouseConnectionDraft, setWarehouseConnectionDraft] = useState<WarehouseConnectionDraft | null>(null);
+	const [warehouseConnectionDraft, setWarehouseConnectionDraftState] = useState<WarehouseConnectionDraft | null>(
+		null,
+	);
+	const warehouseConnectionDraftProjectId = useRef<string | null>(null);
+	const currentProjectId = currentProject.data?.id ?? null;
+	useEffect(() => {
+		if (!currentProjectId || warehouseConnectionDraftProjectId.current === currentProjectId) {
+			return;
+		}
+		warehouseConnectionDraftProjectId.current = currentProjectId;
+		setWarehouseConnectionDraftState(readPendingWarehouseConnection(currentProjectId));
+	}, [currentProjectId]);
+	const setWarehouseConnectionDraft = useCallback<Dispatch<SetStateAction<WarehouseConnectionDraft | null>>>(
+		(update) => {
+			setWarehouseConnectionDraftState((current) => {
+				const next = typeof update === 'function' ? update(current) : update;
+				writePendingWarehouseConnection(currentProjectId, next);
+				return next;
+			});
+		},
+		[currentProjectId],
+	);
 	const [isNewSkillOpen, setIsNewSkillOpen] = useState(false);
 	const [newSkillScope, setNewSkillScope] = useNewSkillScope();
 	const isSkillsLinkOpen = contextSearch.skills === 'open';
@@ -432,16 +460,77 @@ function WarehouseConnectionPage({
 	onDraftChange: Dispatch<SetStateAction<WarehouseConnectionDraft | null>>;
 	onDirtyChange: (isDirty: boolean) => void;
 }) {
+	const queryClient = useQueryClient();
 	const [isAddingConnection, setIsAddingConnection] = useState(false);
+	const pendingConnection = draft?.status === 'syncing' ? draft : null;
+	const syncState = useQuery({
+		...trpc.projectSync.getStatus.queryOptions(),
+		enabled: pendingConnection !== null && pendingConnection.syncRunId !== null,
+		refetchInterval: (query) => {
+			const run = query.state.data?.run;
+			return pendingConnection &&
+				pendingConnection.syncRunId !== null &&
+				(run?.id !== pendingConnection.syncRunId || run.status === 'queued' || run.status === 'running')
+				? 1000
+				: false;
+		},
+	});
+	const syncRun =
+		pendingConnection && syncState.data?.run?.id === pendingConnection.syncRunId
+			? (syncState.data.run as WarehouseConnectionSyncRun)
+			: null;
+	const completedRunId = useRef<string | null>(null);
 	const selectConnection = (connectionName: string) => {
 		setIsAddingConnection(false);
 		onSelectConnection(connectionName);
 	};
+	useEffect(() => {
+		if (
+			!pendingConnection ||
+			syncRun?.status !== 'succeeded' ||
+			completedRunId.current === pendingConnection.syncRunId
+		) {
+			return;
+		}
+		completedRunId.current = pendingConnection.syncRunId;
+		const shouldOpenConnection = isAddingConnection;
+		void invalidateExplorerQueries(queryClient).finally(() => {
+			onDraftChange(null);
+			setIsAddingConnection(false);
+			if (shouldOpenConnection) {
+				onSelectConnection(pendingConnection.connectionName);
+			}
+		});
+	}, [isAddingConnection, onDraftChange, onSelectConnection, pendingConnection, queryClient, syncRun?.status]);
+	useEffect(() => {
+		if (pendingConnection) {
+			setIsAddingConnection(true);
+		}
+	}, [pendingConnection]);
+
+	const visibleConnections = pendingConnection
+		? connections.filter((connection) => connection.name !== pendingConnection.connectionName)
+		: connections;
+	const pendingStatus =
+		pendingConnection?.syncRunId === null
+			? 'Sync failed'
+			: syncRun?.status === 'failed'
+				? 'Sync failed'
+				: syncRun?.status === 'cancelled'
+					? 'Sync cancelled'
+					: syncRun?.status === 'completed_with_errors'
+						? 'Sync completed with errors'
+						: 'Syncing';
+	const pendingFailed =
+		pendingConnection?.syncRunId === null ||
+		syncRun?.status === 'failed' ||
+		syncRun?.status === 'cancelled' ||
+		syncRun?.status === 'completed_with_errors';
 
 	return (
 		<div className='flex h-full flex-col'>
 			<TabBar label='Warehouse connections'>
-				{connections.map((connection) => (
+				{visibleConnections.map((connection) => (
 					<EditorTab
 						key={connection.name}
 						label={connectionLabels.get(connection.name) ?? connection.name}
@@ -452,13 +541,27 @@ function WarehouseConnectionPage({
 				))}
 				{draft && (
 					<EditorTab
-						label='New connection'
+						label={draft.status === 'syncing' ? draft.connectionName : 'New connection'}
+						description={draft.status === 'syncing' ? pendingStatus : undefined}
+						leading={
+							draft.status === 'syncing' ? (
+								pendingFailed ? (
+									<CircleAlert className='size-3.5 text-destructive' />
+								) : (
+									<Spinner className='size-3.5 text-violet opacity-100' />
+								)
+							) : undefined
+						}
 						isActive={isAddingConnection}
 						onSelect={() => setIsAddingConnection(true)}
-						onClose={() => {
-							setIsAddingConnection(false);
-							onDraftChange(null);
-						}}
+						onClose={
+							draft.status === 'editing'
+								? () => {
+										setIsAddingConnection(false);
+										onDraftChange(null);
+									}
+								: undefined
+						}
 					/>
 				)}
 				{draft === null && (
@@ -469,7 +572,7 @@ function WarehouseConnectionPage({
 							size='icon-xs'
 							aria-label='Add warehouse connection'
 							onClick={() => {
-								onDraftChange((current) => current ?? { provider: null });
+								onDraftChange((current) => current ?? { status: 'editing', provider: null });
 								setIsAddingConnection(true);
 							}}
 						>
@@ -484,6 +587,8 @@ function WarehouseConnectionPage({
 						<AddWarehouseConnection
 							configHash={selectedConnection.configHash}
 							draft={draft}
+							syncRun={syncRun}
+							syncError={syncState.error?.message ?? null}
 							onDraftChange={onDraftChange}
 						/>
 					) : (
@@ -501,6 +606,49 @@ function getWarehouseProviderLabel(provider: string | null): string {
 	}
 	const labels: Record<string, string> = requestWarehouseCredentials.WAREHOUSE_PROVIDER_LABELS;
 	return labels[provider] ?? provider;
+}
+
+function readPendingWarehouseConnection(projectId: string): PendingWarehouseConnectionDraft | null {
+	try {
+		const stored = sessionStorage.getItem(`${PENDING_WAREHOUSE_CONNECTION_KEY_PREFIX}${projectId}`);
+		if (!stored) {
+			return null;
+		}
+		const value: unknown = JSON.parse(stored);
+		return isPendingWarehouseConnection(value) ? value : null;
+	} catch {
+		return null;
+	}
+}
+
+function writePendingWarehouseConnection(projectId: string | null, draft: WarehouseConnectionDraft | null): void {
+	if (!projectId) {
+		return;
+	}
+	const key = `${PENDING_WAREHOUSE_CONNECTION_KEY_PREFIX}${projectId}`;
+	try {
+		if (draft?.status === 'syncing') {
+			sessionStorage.setItem(key, JSON.stringify(draft));
+		} else {
+			sessionStorage.removeItem(key);
+		}
+	} catch {
+		return;
+	}
+}
+
+function isPendingWarehouseConnection(value: unknown): value is PendingWarehouseConnectionDraft {
+	if (typeof value !== 'object' || value === null) {
+		return false;
+	}
+	const pending = value as Record<string, unknown>;
+	return (
+		pending.status === 'syncing' &&
+		typeof pending.provider === 'string' &&
+		(requestWarehouseCredentials.PROVIDERS as readonly string[]).includes(pending.provider) &&
+		typeof pending.connectionName === 'string' &&
+		(pending.syncRunId === null || typeof pending.syncRunId === 'string')
+	);
 }
 
 function toTargetSearch(

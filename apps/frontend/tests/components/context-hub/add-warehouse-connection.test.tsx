@@ -7,11 +7,15 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 
 import { stubScrollIntoView } from '../../helpers/browser-stubs';
 import { createTestQueryClient } from '../../helpers/query-client';
-import type { WarehouseConnectionDraft } from '@/components/context-hub/add-warehouse-connection';
+import type {
+	WarehouseConnectionDraft,
+	WarehouseConnectionSyncRun,
+} from '@/components/context-hub/add-warehouse-connection';
 import { AddWarehouseConnection } from '@/components/context-hub/add-warehouse-connection';
 
 const mocks = vi.hoisted(() => ({
 	createWarehouseConnection: vi.fn(),
+	startProjectSync: vi.fn(),
 }));
 
 vi.mock('@/main', () => ({
@@ -24,6 +28,14 @@ vi.mock('@/main', () => ({
 				queryKey: () => ['warehouse-config-summaries'],
 			},
 		},
+		projectSync: {
+			start: {
+				mutationOptions: () => ({ mutationFn: mocks.startProjectSync }),
+			},
+			getStatus: {
+				queryKey: () => ['project-sync-status'],
+			},
+		},
 	},
 }));
 
@@ -33,6 +45,7 @@ beforeEach(() => {
 		connectionName: 'postgres-2',
 		syncRun: { id: 'sync-id', status: 'queued' },
 	});
+	mocks.startProjectSync.mockReset().mockResolvedValue({ id: 'retry-sync-id', status: 'queued' });
 });
 afterEach(cleanup);
 
@@ -72,6 +85,7 @@ describe('AddWarehouseConnection', () => {
 			}),
 		);
 		await waitFor(() => expect(screen.queryByRole('button', { name: 'Connect' })).toBeNull());
+		expect(screen.getByText('The connection is saved and will be ready after this sync succeeds.')).toBeTruthy();
 	});
 
 	it('shows the connection error and keeps the draft open for invalid credentials', async () => {
@@ -85,12 +99,39 @@ describe('AddWarehouseConnection', () => {
 		expect((await screen.findByRole('alert')).textContent).toContain('Could not connect. Check Host and Password.');
 		expect(screen.getByRole('button', { name: 'Connect' })).toBeTruthy();
 	});
+
+	it('shows sync progress and logs after the connection is saved', () => {
+		renderDraft(
+			{ status: 'syncing', provider: 'postgres', connectionName: 'postgres-2', syncRunId: 'sync-id' },
+			{
+				id: 'sync-id',
+				status: 'running',
+				logs: 'Syncing postgres-2',
+				error: null,
+			},
+		);
+
+		expect(screen.getByText('Syncing project')).toBeTruthy();
+		expect(screen.getByText('Syncing postgres-2')).toBeTruthy();
+	});
+
+	it('retries when the connection was saved but its sync did not start', async () => {
+		renderDraft({ status: 'syncing', provider: 'postgres', connectionName: 'postgres-2', syncRunId: null });
+
+		fireEvent.click(screen.getByRole('button', { name: 'Retry sync' }));
+
+		await waitFor(() => expect(mocks.startProjectSync).toHaveBeenCalledOnce());
+		expect(screen.getByText('Checking sync status')).toBeTruthy();
+	});
 });
 
-function renderDraft() {
+function renderDraft(
+	initialDraft: WarehouseConnectionDraft = { status: 'editing', provider: null },
+	syncRun: WarehouseConnectionSyncRun | null = null,
+) {
 	render(
 		<QueryClientProvider client={createTestQueryClient()}>
-			<DraftHarness />
+			<DraftHarness initialDraft={initialDraft} syncRun={syncRun} />
 		</QueryClientProvider>,
 	);
 }
@@ -107,8 +148,14 @@ function completePostgresForm() {
 	fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'secret' } });
 }
 
-function DraftHarness() {
-	const [draft, setDraft] = useState<WarehouseConnectionDraft | null>({ provider: null });
+function DraftHarness({
+	initialDraft,
+	syncRun,
+}: {
+	initialDraft: WarehouseConnectionDraft;
+	syncRun: WarehouseConnectionSyncRun | null;
+}) {
+	const [draft, setDraft] = useState<WarehouseConnectionDraft | null>(initialDraft);
 	const [shown, setShown] = useState(true);
 
 	return (
@@ -117,7 +164,13 @@ function DraftHarness() {
 				{shown ? 'Hide draft' : 'Show draft'}
 			</button>
 			{shown && draft && (
-				<AddWarehouseConnection configHash={'a'.repeat(64)} draft={draft} onDraftChange={setDraft} />
+				<AddWarehouseConnection
+					configHash={'a'.repeat(64)}
+					draft={draft}
+					syncRun={syncRun}
+					syncError={null}
+					onDraftChange={setDraft}
+				/>
 			)}
 		</>
 	);
