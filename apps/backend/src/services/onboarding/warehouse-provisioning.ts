@@ -935,9 +935,10 @@ export async function submitWarehouseContextSources(
 	}
 
 	const projectDir = job.temporaryDirectory;
+	const storedSetup = decryptJobSetup(job);
 	const setup: PersistedWarehouseSetup = {
-		...decryptJobSetup(job),
-		contextSources: onboardingContextSourcesSchema.parse(contextSources),
+		...storedSetup,
+		contextSources: { ...storedSetup.contextSources, ...onboardingContextSourcesSchema.parse(contextSources) },
 	};
 	const input: ProvisionWarehouseInput = {
 		userId: job.userId,
@@ -962,7 +963,7 @@ export async function submitWarehouseContextSources(
 			status: 'syncing',
 			logs: '',
 			warnings: [],
-			businessContext,
+			businessContext: { ...(job.businessContext ?? {}), ...businessContext },
 			encryptedCredentials: encryptJobSetup(setup),
 		});
 	} catch (error) {

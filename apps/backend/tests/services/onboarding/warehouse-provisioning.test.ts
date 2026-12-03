@@ -1679,6 +1679,38 @@ describe('warehouse provisioning', () => {
 		expect(warehouseJobs.get(jobId)?.encryptedCredentials).toBeNull();
 	});
 
+	it('keeps the context of a retried setup when its business context step is skipped', async () => {
+		const firstProjectDirectory = mockSuccessfulProvisioning('project-first-attempt');
+		const { jobId } = await startOnboardingSetup();
+		await submitContextSources(
+			jobId,
+			{ notion: { apiKey: 'notion-secret', pages: ['https://notion.so/company-context'] } },
+			{ additionalContext: 'A bicycle rental company.' },
+		);
+		await vi.waitFor(async () => {
+			expect((await getWarehouseProvisioningJob(jobId, 'user-1'))?.status).toBe('awaiting_context');
+		});
+		markJobFailed(jobId);
+		const retriedProjectDirectory = mockSuccessfulProvisioning('project-retried');
+
+		const retriedJob = await retryWarehouseProvisioning('user-1', 'chat-1');
+		await submitContextSources(retriedJob.id);
+
+		await vi.waitFor(() => {
+			expect(saveProjectWarehouseEnvVars).toHaveBeenCalledWith(
+				'project-retried',
+				'postgres',
+				expect.objectContaining({ NAO_ONBOARDING_NOTION_API_KEY: '"notion-secret"' }),
+				{},
+			);
+		});
+		expect(warehouseJobs.get(retriedJob.id)?.businessContext).toEqual({
+			additionalContext: 'A bicycle rental company.',
+		});
+		fs.rmSync(firstProjectDirectory, { recursive: true, force: true });
+		fs.rmSync(retriedProjectDirectory, { recursive: true, force: true });
+	});
+
 	it('asks for the connection details again when a stopped setup no longer stores them', async () => {
 		vi.useFakeTimers();
 		const { jobId } = await startOnboardingSetup();
