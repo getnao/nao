@@ -88,13 +88,16 @@ describe('getStoryTemplateWarnings', () => {
 		expect(warnings).toEqual([expect.stringContaining('absent from the saved query result: missing_rate')]);
 	});
 
-	it('does not apply built-in chart validation to a custom chart type', async () => {
-		const code = `<chart query_id="${SAME_TURN_ID}" chart_type="custom_chart" x_axis_key="x" series='[{"data_key":"custom_key","y_axis":"right"}]' />`;
+	it.each([
+		['custom_key', []],
+		['missing_key', [expect.stringContaining('absent from the saved query result: missing_key')]],
+	] as const)('checks custom chart bindings without built-in axis validation (%s)', async (key, expected) => {
+		const code = `<chart query_id="${SAME_TURN_ID}" chart_type="custom_chart" x_axis_key="x" series='[{"data_key":"${key}","y_axis":"right"}]' />`;
 		const warnings = await getStoryTemplateWarnings('chat-1', code, {
-			[SAME_TURN_ID]: { sqlQuery: 'SELECT 2', columns: ['x', 'rate'] },
+			[SAME_TURN_ID]: { sqlQuery: 'SELECT 2', columns: ['x', 'custom_key'] },
 		});
 
-		expect(warnings).toEqual([]);
+		expect(warnings).toEqual(expected);
 	});
 
 	it('accepts case-insensitive chart bindings in persisted query columns', async () => {
