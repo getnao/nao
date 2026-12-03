@@ -31,6 +31,22 @@ describe('useRecentMessageGroups', () => {
 		expect(shownIds(result.current.shownGroups)).toEqual(range(5, 25));
 	});
 
+	it('keeps the reader at the same distance from the bottom when older turns mount', () => {
+		const { result, getByTestId } = renderGroups(createGroups(25));
+		const scrollElement = getByTestId('older-groups-sentinel').parentElement!.parentElement!;
+		let scrollTop = 50;
+		Object.defineProperties(scrollElement, {
+			scrollHeight: { configurable: true, get: () => result.current.shownGroups.length * 100 },
+			clientHeight: { configurable: true, get: () => 5000 },
+			scrollTop: { configurable: true, get: () => scrollTop, set: (value: number) => (scrollTop = value) },
+		});
+
+		act(() => revealOlderGroups());
+
+		expect(result.current.shownGroups).toHaveLength(20);
+		expect(scrollTop).toBe(1050);
+	});
+
 	it('shows every group when disabled', () => {
 		const { result } = renderGroups(createGroups(25), false);
 
@@ -63,9 +79,9 @@ function renderGroups(groups: MessageGroup[], isEnabled = true) {
 	const result = { current: undefined as unknown as ReturnType<typeof useRecentMessageGroups> };
 	const Harness = ({ groups: currentGroups }: { groups: MessageGroup[] }) => {
 		result.current = useRecentMessageGroups(currentGroups, isEnabled);
-		return <div ref={result.current.olderGroupsSentinelRef} />;
+		return <div ref={result.current.olderGroupsSentinelRef} data-testid='older-groups-sentinel' />;
 	};
-	const { rerender } = render(
+	const { rerender, getByTestId } = render(
 		<StickToBottom>
 			<StickToBottom.Content>
 				<Harness groups={groups} />
@@ -74,6 +90,7 @@ function renderGroups(groups: MessageGroup[], isEnabled = true) {
 	);
 	return {
 		result,
+		getByTestId,
 		rerender: ({ groups: nextGroups }: { groups: MessageGroup[] }) =>
 			rerender(
 				<StickToBottom>
