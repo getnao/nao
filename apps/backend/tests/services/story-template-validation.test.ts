@@ -97,6 +97,17 @@ describe('getStoryTemplateWarnings', () => {
 		expect(warnings).toEqual([]);
 	});
 
+	it('accepts case-insensitive chart bindings in persisted query columns', async () => {
+		mocks.getLatestSqlQueriesByIds.mockResolvedValue({
+			[PREVIOUS_TURN_ID]: { sqlQuery: 'SELECT 1', columns: ['X', 'RATE', 'REGION'], adminMode: false },
+		});
+		const code = `<chart query_id="${PREVIOUS_TURN_ID}" chart_type="mixed" x_axis_key="x" breakdown_key="region" series='[{"data_key":"rate","y_axis":"right"}]' />`;
+
+		const warnings = await getStoryTemplateWarnings('chat-1', code);
+
+		expect(warnings).toEqual([]);
+	});
+
 	it('checks bindings against persisted query columns', async () => {
 		mocks.getLatestSqlQueriesByIds.mockResolvedValue({
 			[PREVIOUS_TURN_ID]: { sqlQuery: 'SELECT 1', columns: ['x', 'rate'], adminMode: false },

@@ -1,4 +1,5 @@
 import { isBuiltinChartType } from '@nao/shared/chart-types';
+import { resolveColumnName } from '@nao/shared/map';
 import { extractSqlFilterIds, findUnreferencedStoryFilters, validateSqlFilterTemplate } from '@nao/shared/sql-template';
 import {
 	collectMapBlocks,
@@ -149,7 +150,7 @@ function getChartWarnings(segments: Segment[], sqlQueries: SqlQueryMap): string[
 				...chart.series.map((series) => series.data_key),
 				chart.breakdownKey,
 			]);
-			const missing = [...keys].filter((key) => key && !columns.includes(key));
+			const missing = [...keys].filter((key) => key && !columns.includes(resolveColumnName(columns, key)));
 			if (missing.length > 0) {
 				warnings.push(
 					`${name} references columns absent from the saved query result: ${missing.join(', ')}. Check the query output and correct the chart bindings before claiming the edit worked.`,
