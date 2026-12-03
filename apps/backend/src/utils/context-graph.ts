@@ -66,6 +66,7 @@ const PATH_TOKEN = new RegExp(
 	'g',
 );
 const BRACE_SET = /\{([\w,]+)\}/;
+const MAX_BRACE_EXPANSIONS = 64;
 const BACKTICKED_NAME = /`([\w-]{3,})`/g;
 const FRONTMATTER_NAME = /^name:\s*['"]?([\w-]+)/m;
 const PATTERN_MARKERS = ['<', '*', '...'];
@@ -178,14 +179,23 @@ function filePathEdges(
 	});
 }
 
+/** Expands `{a,b}` sets into every path they write, skipping a token whose sets would make too many. */
 function expandBraces(token: string): string[] {
+	const combinations = [...token.matchAll(new RegExp(BRACE_SET, 'g'))].reduce(
+		(total, match) => total * match[1].split(',').length,
+		1,
+	);
+	return combinations > MAX_BRACE_EXPANSIONS ? [] : expandBraceSets(token);
+}
+
+function expandBraceSets(token: string): string[] {
 	const match = BRACE_SET.exec(token);
 	if (!match) {
 		return [token];
 	}
 	const before = token.slice(0, match.index);
 	const after = token.slice(match.index + match[0].length);
-	return match[1].split(',').flatMap((option) => expandBraces(before + option + after));
+	return match[1].split(',').flatMap((option) => expandBraceSets(before + option + after));
 }
 
 /** Turns a path written in a context file into the file, folder or table it points at. */

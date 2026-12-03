@@ -206,9 +206,24 @@ function ContextGraphExplorer({
 	const { defaultLayout, onLayoutChanged } = useDefaultLayout({ id: 'context-graph', storage: localStorage });
 
 	const [hiddenGroups, setHiddenGroups] = useLocalStorage(hiddenGroupsStorage);
-	const shown = useMemo(
+	const visible = useMemo(
 		() => selectGraphLens(graph, lens, { showFolderContents: false, hiddenGroups }),
 		[graph, lens, hiddenGroups],
+	);
+	const hiddenPointedKey = useMemo(
+		() => hiddenIdsOf(visible.nodes, [...highlightedIds, ...(selectedId ? [selectedId] : [])]).join('\n'),
+		[visible, highlightedIds, selectedId],
+	);
+	const shown = useMemo(
+		() =>
+			hiddenPointedKey
+				? selectGraphLens(graph, lens, {
+						showFolderContents: false,
+						hiddenGroups,
+						revealedIds: hiddenPointedKey.split('\n'),
+					})
+				: visible,
+		[graph, lens, hiddenGroups, visible, hiddenPointedKey],
 	);
 	const groupCounts = useMemo(
 		() => countNodeGroups(selectGraphLens(graph, lens, { showFolderContents: false }).nodes),
@@ -1241,6 +1256,12 @@ function sampleNode(group: GraphNodeGroup): ContextGraphNode {
 }
 
 /** Shows only one group of a legend section, or every group of it again when that group is already the only one. */
+/** The nodes pointed at that the lens hides, sorted so the layout reruns only when they change. */
+function hiddenIdsOf(shownNodes: ContextGraphNode[], pointedIds: string[]): string[] {
+	const shownIds = new Set(shownNodes.map((node) => node.id));
+	return [...new Set(pointedIds.filter((nodeId) => !shownIds.has(nodeId)))].sort();
+}
+
 function isolateLegendGroup(
 	hidden: GraphNodeGroup[],
 	group: GraphNodeGroup,

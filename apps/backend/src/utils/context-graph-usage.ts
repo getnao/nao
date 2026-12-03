@@ -2,13 +2,7 @@ import { LOCAL_DATABASE_ID } from '@nao/shared/tools';
 
 import type { ContextToolCall } from '../queries/context-file-reads.queries';
 import { ALLOWED_APP_DB_VIEWS } from './app-db-allowlist';
-import {
-	type ContextGraph,
-	type ContextGraphNode,
-	type ContextUsageSignal,
-	TableNameMatcher,
-	tableNode,
-} from './context-graph';
+import { type ContextGraph, type ContextGraphNode, type ContextUsageSignal, tableNode } from './context-graph';
 
 export type ContextNodeUsage = Partial<Record<ContextUsageSignal, number>>;
 
@@ -87,7 +81,6 @@ class UsageResolver {
 	private readonly tableIds = new Set<string>();
 	private readonly tableIdsByLowerName = new Map<string, string>();
 	private readonly skillIds = new Map<string, string>();
-	private readonly tableMatcher: TableNameMatcher;
 
 	constructor(graph: ContextGraph) {
 		for (const node of graph.nodes) {
@@ -101,7 +94,6 @@ class UsageResolver {
 				this.skillIds.set(node.skillName, node.id);
 			}
 		}
-		this.tableMatcher = new TableNameMatcher([...this.tableIds].map((id) => id.slice('table:'.length)));
 	}
 
 	resolve(call: ContextToolCall): Array<[string, ContextUsageSignal]> {
@@ -131,13 +123,14 @@ class UsageResolver {
 		}
 	}
 
-	/** The tables of the graph a query names, and those it reads from the warehouse that the graph does not have yet. */
+	/** The tables a warehouse query reads, so a name in a string, a comment or a column does not count. */
 	private queriedTableIds(sql: string, isWarehouse: boolean): string[] {
-		const named = [...this.tableMatcher.find(sql)].map((table) => `table:${table}`);
-		const read = isWarehouse
-			? findQueriedTables(sql).map((table) => this.tableIdsByLowerName.get(table) ?? `table:${table}`)
-			: [];
-		return [...new Set([...named, ...read])];
+		if (!isWarehouse) {
+			return [];
+		}
+		return [
+			...new Set(findQueriedTables(sql).map((table) => this.tableIdsByLowerName.get(table) ?? `table:${table}`)),
+		];
 	}
 
 	private pathNodes(paths: unknown[], signal: ContextUsageSignal): Array<[string, ContextUsageSignal]> {

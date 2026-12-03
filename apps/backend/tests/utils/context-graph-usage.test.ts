@@ -59,6 +59,14 @@ describe('countContextGraphUsage', () => {
 		expect(countContextGraphUsage(graph, [toolCall]).get(node)).toEqual({ [signal]: 1, chats: 1 });
 	});
 
+	it('counts only the tables a query reads, not a table name in a string or a column', () => {
+		const usage = countContextGraphUsage(graph, [
+			call('a', 'execute_sql', { sql_query: "select 'orders' as label, orders_count from payments" }),
+		]);
+
+		expect(usage.get('table:orders')).toBeUndefined();
+	});
+
 	it('counts calls and the distinct chats they came from, and skips paths outside the graph', () => {
 		const usage = countContextGraphUsage(graph, [
 			call('a', 'read', { file_path: 'docs/crm.md' }),

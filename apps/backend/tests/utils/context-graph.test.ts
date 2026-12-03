@@ -143,6 +143,12 @@ describe('buildContextGraph', () => {
 		).toEqual(['file:/models/active.sql table:users']);
 	});
 
+	it('skips a path whose brace sets would expand into too many paths', () => {
+		const graph = graphOf({ 'RULES.md': `see \`${'{a,b}'.repeat(30)}.md\``, 'aaa.md': '' });
+
+		expect(edgesFrom(graph, 'file:/RULES.md')).toEqual([]);
+	});
+
 	it('ignores names shared by two files and backticks in SQL', () => {
 		const graph = graphOf({
 			'RULES.md': 'the `arr` skill',

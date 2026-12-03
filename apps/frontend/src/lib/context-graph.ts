@@ -80,11 +80,21 @@ export function nodeGroup(node: ContextGraphNode): GraphNodeGroup {
 export function selectGraphLens(
 	graph: ContextGraphData,
 	lens: ContextGraphLens,
-	{ showFolderContents, hiddenGroups = [] }: { showFolderContents: boolean; hiddenGroups?: GraphNodeGroup[] },
+	{
+		showFolderContents,
+		hiddenGroups = [],
+		revealedIds = [],
+	}: {
+		showFolderContents: boolean;
+		hiddenGroups?: GraphNodeGroup[];
+		/** Nodes to show even when the legend hides their group or nothing links them, like those the chat points at. */
+		revealedIds?: string[];
+	},
 ): { nodes: ContextGraphNode[]; edges: ContextGraphEdge[] } {
+	const revealed = new Set(revealedIds);
 	const isInLens = (node: ContextGraphNode) =>
 		(lens === 'all' || (lens === 'tables' ? node.type === 'table' : node.type !== 'table')) &&
-		!hiddenGroups.includes(nodeGroup(node));
+		(revealed.has(node.id) || !hiddenGroups.includes(nodeGroup(node)));
 	const nodesById = new Map(graph.nodes.filter(isInLens).map((node) => [node.id, node]));
 	const edges = graph.edges.filter(
 		(edge) =>
@@ -96,7 +106,8 @@ export function selectGraphLens(
 	const linked = new Set(edges.flatMap((edge) => [edge.source, edge.target]));
 	return {
 		nodes: [...nodesById.values()].filter(
-			(node) => node.type === 'table' || nodeGroup(node) === 'touched' || linked.has(node.id),
+			(node) =>
+				node.type === 'table' || nodeGroup(node) === 'touched' || linked.has(node.id) || revealed.has(node.id),
 		),
 		edges,
 	};

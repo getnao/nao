@@ -53,6 +53,21 @@ describe('selectGraphLens', () => {
 			edges: [],
 		},
 		{
+			lens: 'tables',
+			showFolderContents: false,
+			hiddenGroups: ['dbt'],
+			revealedIds: ['table:stg_orders'],
+			nodes: ['table:orders', 'table:stg_orders', 'table:lonely'],
+			edges: ['ref'],
+		},
+		{
+			lens: 'files',
+			showFolderContents: false,
+			revealedIds: ['file:/docs/crm.md'],
+			nodes: ['file:/RULES.md', 'folder:/docs/', 'file:/docs/crm.md', 'file:/used.md'],
+			edges: ['path'],
+		},
+		{
 			lens: 'all',
 			showFolderContents: false,
 			hiddenGroups: ['untouched'],
@@ -86,11 +101,12 @@ describe('selectGraphLens', () => {
 			edges: ['path', 'uses', 'ref'],
 		},
 	] as const)(
-		'shows the $lens lens without the untouched files nothing links, hiding $hiddenGroups',
-		({ lens, showFolderContents, nodes, edges, hiddenGroups = [] }) => {
+		'shows the $lens lens without the untouched files nothing links, hiding $hiddenGroups, revealing $revealedIds',
+		({ lens, showFolderContents, nodes, edges, hiddenGroups = [], revealedIds = [] }) => {
 			const shown = selectGraphLens(graph, lens, {
 				showFolderContents,
 				hiddenGroups: [...hiddenGroups],
+				revealedIds: [...revealedIds],
 			});
 
 			expect(shown.nodes.map((node) => node.id)).toEqual(nodes);
