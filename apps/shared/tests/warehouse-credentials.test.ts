@@ -5,6 +5,7 @@ import {
 	getWarehouseCredentialLabel,
 	getWarehouseIdentifierField,
 	isSnowflakeAuthenticationFieldRequired,
+	isWarehouseDataScopeField,
 	isWarehouseProvider,
 	SNOWFLAKE_AUTH_MODES,
 	WAREHOUSE_AUTHENTICATION_METHODS,
@@ -40,6 +41,17 @@ describe('warehouse provider catalogue', () => {
 		expect(getWarehouseIdentifierField('postgres')).toBe('database');
 		expect(isWarehouseProvider('postgres')).toBe(true);
 		expect(isWarehouseProvider('unknown')).toBe(false);
+	});
+
+	it('identifies fields that control the synchronized data scope', () => {
+		expect(isWarehouseDataScopeField('bigquery', 'project_id')).toBe(true);
+		expect(isWarehouseDataScopeField('bigquery', 'dataset_id')).toBe(true);
+		expect(isWarehouseDataScopeField('postgres', 'database')).toBe(true);
+		expect(isWarehouseDataScopeField('postgres', 'schema_name')).toBe(true);
+		expect(isWarehouseDataScopeField('databricks', 'catalog')).toBe(true);
+		expect(isWarehouseDataScopeField('postgres', 'host')).toBe(false);
+		expect(isWarehouseDataScopeField('bigquery', 'credentials_json')).toBe(false);
+		expect(isWarehouseDataScopeField('bigquery', 'schema_name')).toBe(false);
 	});
 
 	it('describes reusable authentication and SSH tunnel capabilities', () => {

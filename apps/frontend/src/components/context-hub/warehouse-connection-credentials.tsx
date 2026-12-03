@@ -1,6 +1,7 @@
 import { requestWarehouseCredentials } from '@nao/shared/tools';
 import {
 	getWarehouseCredentialField,
+	isWarehouseDataScopeField,
 	isWarehouseProvider,
 	SNOWFLAKE_AUTH_MODES,
 	WAREHOUSE_SSH_TUNNEL_FIELDS,
@@ -27,9 +28,11 @@ import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { useActiveProjectId } from '@/lib/active-project';
 import { invalidateExplorerQueries } from '@/lib/context-explorer-queries';
+import { cn } from '@/lib/utils';
 import { trpc } from '@/main';
 
 const STORED_VALUE_MASK = '••••••••';
+const DATA_SCOPE_DESCRIPTION = 'This setting affects synced tables and isn’t editable here.';
 
 export type WarehouseConfigSummary = inferRouterOutputs<TrpcRouter>['project']['getWarehouseConfigSummaries'][number];
 type WarehouseConfigField = WarehouseConfigSummary['fields'][number];
@@ -509,6 +512,8 @@ function CredentialField({
 	const errorId = `${inputId}-error`;
 	const definition =
 		provider && isWarehouseProvider(provider) ? getWarehouseCredentialField(provider, field.name) : undefined;
+	const isDataScope =
+		provider !== null && isWarehouseProvider(provider) && isWarehouseDataScopeField(provider, field.name);
 	const isSecret = isSecretCredentialField(provider, field.name);
 	const showsStoredSecret = isSecret && isConfigured && !isReplacing;
 	const willRemove = isRemovable && isConfigured && isReplacing && value.length === 0;
@@ -517,12 +522,16 @@ function CredentialField({
 		? undefined
 		: isSecret && isReplacing
 			? 'Enter a new value'
-			: 'Not configured';
+			: isDataScope
+				? getDataScopePlaceholder(provider, field.name, definition?.required)
+				: 'Not configured';
 	const configuredDescriptionId = `${inputId}-configured`;
+	const dataScopeDescriptionId = `${inputId}-data-scope`;
 	const removalId = `${inputId}-removal`;
 	const describedBy = [
 		error ? errorId : null,
 		showsStoredSecret ? configuredDescriptionId : null,
+		isDataScope ? dataScopeDescriptionId : null,
 		willRemove ? removalId : null,
 	]
 		.filter(Boolean)
@@ -579,9 +588,14 @@ function CredentialField({
 							}
 						}}
 						placeholder={placeholder}
-						className='max-h-40 min-h-32 field-sizing-fixed overflow-y-auto'
+						className={cn(
+							'max-h-40 min-h-32 field-sizing-fixed overflow-y-auto',
+							isDataScope && 'cursor-not-allowed bg-muted/50 text-muted-foreground shadow-none',
+						)}
 						spellCheck={false}
 						disabled={disabled}
+						readOnly={isDataScope}
+						title={isDataScope ? DATA_SCOPE_DESCRIPTION : undefined}
 					/>
 					{showsStoredSecret && <StoredSecretDescription descriptionId={configuredDescriptionId} />}
 				</div>
@@ -629,9 +643,19 @@ function CredentialField({
 						}}
 						placeholder={placeholder}
 						disabled={disabled}
+						readOnly={isDataScope}
+						className={
+							isDataScope ? 'cursor-not-allowed bg-muted/50 text-muted-foreground shadow-none' : undefined
+						}
+						title={isDataScope ? DATA_SCOPE_DESCRIPTION : undefined}
 					/>
 					{showsStoredSecret && <StoredSecretDescription descriptionId={configuredDescriptionId} />}
 				</div>
+			)}
+			{isDataScope && (
+				<p id={dataScopeDescriptionId} className='sr-only'>
+					{DATA_SCOPE_DESCRIPTION}
+				</p>
 			)}
 		</div>
 	);
@@ -937,6 +961,26 @@ function isVisibleCredentialField(
 		definition.onboarding !== 'hidden' &&
 		(field.configured || !definition.authenticationMethod)
 	);
+}
+
+function getDataScopePlaceholder(
+	provider: string | null,
+	fieldName: string,
+	required: boolean | 'conditional' | undefined,
+): string {
+	if (required !== false) {
+		return 'Missing from configuration';
+	}
+	if (provider === 'starrocks' && fieldName === 'catalog') {
+		return 'All accessible catalogs';
+	}
+	if (fieldName === 'dataset_id') {
+		return 'All accessible datasets';
+	}
+	if (fieldName === 'schema_name') {
+		return 'All accessible schemas';
+	}
+	return 'Connection default';
 }
 
 function isSnowflakeAuthenticationField(fieldName: string): boolean {
