@@ -72,6 +72,10 @@ describe('convertCustomFormat', () => {
 			{ d3_format: ',.2f', prefix: '$', suffix: ' USD' },
 		],
 		[{ d3_format: '$.3~s' }, { d3_format: '.3~s', prefix: '$' }],
+		[
+			{ d3_format: '$,.2f', prefix: 'USD ' },
+			{ d3_format: ',.2f', prefix: 'USD $' },
+		],
 	])('moves the currency of %o into the prefix', (valueFormat, expected) => {
 		expect(convertCustomFormat(valueFormat)).toEqual(expected);
 	});

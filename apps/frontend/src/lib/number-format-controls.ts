@@ -94,7 +94,7 @@ export function convertCustomFormat(valueFormat: displayChart.ValueFormat): disp
 	if (!controls) {
 		return null;
 	}
-	return { ...valueFormat, d3_format: toD3Format(controls), prefix: valueFormat.prefix ?? '$' };
+	return { ...valueFormat, d3_format: toD3Format(controls), prefix: `${valueFormat.prefix ?? ''}$` };
 }
 
 export function isSameValueFormat(left?: displayChart.ValueFormat, right?: displayChart.ValueFormat): boolean {
