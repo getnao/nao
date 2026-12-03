@@ -14,6 +14,7 @@ import { formatStoryFile } from '../utils/story-file-format';
 import { isViewableStoryFile, normalizeStoryFilePath } from '../utils/story-file-path';
 import { appendKitBlock, applyKitBlockChange, matchesKitBlock, parseKitSource } from '../utils/story-kit-jsx';
 import { extractCustomStoryQueryIds } from '../utils/story-query-data';
+import { storyHasLocalState, storyUsesState } from '../utils/story-state-usage';
 import { CustomStoryNotFoundError, getStoredCustomStoryQueryDataByStoryId } from './custom-story';
 import { assertWriterAddsNoChatQueries } from './custom-story-query-access';
 import { queueCustomStoryThumbnail } from './custom-story-thumbnail';
@@ -54,6 +55,16 @@ interface StoryFilesSaveInput {
 }
 
 type StoryFilesSaveResult = { success: true; version: number } | { success: false; buildErrors: string[] };
+
+export type StoryFilesPreviewResult =
+	| {
+			success: true;
+			app: StoryApp;
+			styles: { path: string; content: string }[];
+			usesState: boolean;
+			hasLocalState: boolean;
+	  }
+	| { success: false; buildErrors: string[] };
 
 type LatestVersionInput = Pick<StoryBlockEditInput, 'chatId' | 'storySlug' | 'versionNumber'>;
 
@@ -107,6 +118,40 @@ export async function appendCustomStoryBlock(input: StoryBlockAppendInput): Prom
 }
 
 export async function saveCustomStoryFiles(input: StoryFilesSaveInput): Promise<StoryFilesSaveResult> {
+	const prepared = await prepareEditedCustomStoryFiles(input);
+	if (!prepared.ok) {
+		return { success: false, buildErrors: prepared.buildErrors };
+	}
+
+	const version = await publishFileEdits(
+		prepared.storyId,
+		input,
+		prepared.draft,
+		prepared.changedFiles,
+		prepared.app,
+	);
+	return { success: true, version: version.version };
+}
+
+/** Builds the unsaved files as they would publish, without writing the draft or cutting a version. */
+export async function previewCustomStoryFiles(input: StoryFilesSaveInput): Promise<StoryFilesPreviewResult> {
+	const prepared = await prepareEditedCustomStoryFiles(input);
+	if (!prepared.ok) {
+		return { success: false, buildErrors: prepared.buildErrors };
+	}
+
+	return {
+		success: true,
+		app: prepared.app,
+		styles: prepared.files
+			.filter((file) => file.path.toLowerCase().endsWith('.css'))
+			.map((file) => ({ path: file.path, content: file.content })),
+		usesState: storyUsesState(prepared.files),
+		hasLocalState: storyHasLocalState(prepared.files),
+	};
+}
+
+async function prepareEditedCustomStoryFiles(input: StoryFilesSaveInput) {
 	const story = await getEditableCustomStory(input.chatId, input.storySlug);
 	const draft = await loadDraftMatchingLatestVersion(story.id, input);
 	const edits = await normalizeFileEdits(draft, input.files);
@@ -119,12 +164,17 @@ export async function saveCustomStoryFiles(input: StoryFilesSaveInput): Promise<
 
 	const build = await buildStoryApp(files);
 	if (!build.ok) {
-		return { success: false, buildErrors: build.errors };
+		return { ok: false as const, buildErrors: build.errors };
 	}
 
-	const changedFiles = [...edits].map(([path, content]) => ({ path, content }));
-	const version = await publishFileEdits(story.id, input, draft, changedFiles, build.app);
-	return { success: true, version: version.version };
+	return {
+		ok: true as const,
+		storyId: story.id,
+		draft,
+		files,
+		changedFiles: [...edits].map(([path, content]) => ({ path, content })),
+		app: build.app,
+	};
 }
 
 /** Restoring re-publishes an older version's files and bundle as the new latest version. */
