@@ -1,6 +1,6 @@
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { Client } from '@modelcontextprotocol/client';
+import { SkillsClient } from '@modelcontextprotocol/client/ext/skills';
+import { InMemoryTransport, McpServer } from '@modelcontextprotocol/server';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -25,7 +25,8 @@ vi.mock('../../../src/queries/project.queries', () => ({
 vi.mock('../../../src/services/agent', () => ({ buildMcpToolContext: mocks.buildMcpToolContext }));
 vi.mock('../../../src/utils/logger', () => import('../../helpers/logger-mock'));
 
-import { registerProjectSkillTools } from '../../../src/mcp/tools/project-skills';
+import type { McpContext } from '../../../src/mcp/logging';
+import { attachProjectSkills, registerProjectSkillTools } from '../../../src/mcp/tools/project-skills';
 import { skillService } from '../../../src/services/skill';
 import type {
 	ResolvedFilesContextAccess,
@@ -51,6 +52,11 @@ beforeAll(async () => {
 		join(skillsFolder, 'churn.md'),
 		'---\nname: churn\ndescription: How to compute churn.\n---\n\nCount a customer once.\n',
 	);
+	writeFileSync(
+		join(skillsFolder, 'weekly-orders.md'),
+		'---\nname: Weekly Orders\ndescription: How to count weekly orders.\n---\n\nUse the order date.\n',
+	);
+	writeFileSync(join(skillsFolder, 'draft.md'), '---\nname: draft\n---\n\nNot ready.\n');
 	writeFileSync(
 		join(skillsFolder, 'broken.md'),
 		'---\nname: broken\ndescription: [mcp project skills unclosed\n---\n\nBody\n',
@@ -83,9 +89,11 @@ describe('MCP list_nao_skills', () => {
 			skills: expect.arrayContaining([
 				{ name: 'revenue', description: 'How to compute revenue.' },
 				{ name: 'churn', description: 'How to compute churn.' },
+				{ name: 'Weekly Orders', description: 'How to count weekly orders.' },
+				{ name: 'draft', description: '' },
 			]),
 		});
-		expect((result.structuredContent as { skills: unknown[] }).skills).toHaveLength(2);
+		expect((result.structuredContent as { skills: unknown[] }).skills).toHaveLength(4);
 	});
 
 	it('lists only the skills granted to the caller', async () => {
@@ -160,6 +168,45 @@ describe('MCP get_nao_skill', () => {
 	});
 });
 
+describe('MCP skills extension', () => {
+	it('serves the skills under slug names, leaving out the skills the extension rejects', async () => {
+		const skills = await connectSkillsClient();
+
+		const { skills: entries } = await skills.list();
+
+		expect(skills.supported).toBe(true);
+		expect(entries.map((entry) => [entry.uri, entry.frontmatter.description])).toEqual([
+			['skill://churn/SKILL.md', 'How to compute churn.'],
+			['skill://revenue/SKILL.md', 'How to compute revenue.'],
+			['skill://weekly-orders/SKILL.md', 'How to count weekly orders.'],
+		]);
+	});
+
+	it('reads a skill, verified against its listed digest', async () => {
+		const skills = await connectSkillsClient();
+		const { skill } = await skills.get('skill://weekly-orders/SKILL.md');
+
+		const file = await skills.read(skill);
+
+		expect(file.verified).toBe(true);
+		expect(file.frontmatter).toEqual({ name: 'weekly-orders', description: 'How to count weekly orders.' });
+		expect(file.body?.trim()).toBe('Use the order date.');
+	});
+
+	it.each([
+		['not granted', { skillsAccess: restrictedSkills(['revenue']) }, ['skill://revenue/SKILL.md']],
+		['not readable', { skillsAccess: { mode: 'all' as const }, filesContextAccess: docsOnlyFiles() }, []],
+	])('hides skills whose file is %s', async (_case, access, expectedUris) => {
+		mockAccess(access);
+		const skills = await connectSkillsClient();
+
+		const { skills: entries } = await skills.list();
+
+		expect(entries.map((entry) => entry.uri)).toEqual(expectedUris);
+		await expect(skills.get('skill://churn/SKILL.md')).rejects.toThrow();
+	});
+});
+
 function mockAccess(overrides: {
 	skillsAccess: ResolvedSkillsAccess;
 	filesContextAccess?: ResolvedFilesContextAccess;
@@ -176,8 +223,26 @@ function docsOnlyFiles(): ResolvedFilesContextAccess {
 }
 
 async function callTool(name: string, args: Record<string, unknown>, settings: Partial<McpEndpointSettings> = {}) {
-	const server = new McpServer({ name: 'test', version: '0.0.0' });
-	registerProjectSkillTools(server, {
+	const client = await connect((server) => registerProjectSkillTools(server, mcpContext(settings)));
+	return client.callTool({ name, arguments: args });
+}
+
+async function connectSkillsClient(): Promise<SkillsClient> {
+	return new SkillsClient(await connect((server) => attachProjectSkills(server, mcpContext())));
+}
+
+async function connect(register: (server: McpServer) => void): Promise<Client> {
+	const server = new McpServer({ name: 'test', version: '0.0.0' }, { capabilities: { resources: {} } });
+	register(server);
+	const client = new Client({ name: 'test-client', version: '0.0.0' });
+	const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+	await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+	connections.push({ client, server });
+	return client;
+}
+
+function mcpContext(settings: Partial<McpEndpointSettings> = {}): McpContext {
+	return {
 		userId: 'user-1',
 		projectId: PROJECT_ID,
 		role: 'user',
@@ -185,10 +250,5 @@ async function callTool(name: string, args: Record<string, unknown>, settings: P
 		chartDataMode: false,
 		storyCreationEnabled: false,
 		customStoryCreationEnabled: false,
-	});
-	const client = new Client({ name: 'test-client', version: '0.0.0' });
-	const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-	await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
-	connections.push({ client, server });
-	return client.callTool({ name, arguments: args });
+	};
 }

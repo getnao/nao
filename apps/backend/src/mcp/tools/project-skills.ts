@@ -1,10 +1,18 @@
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { McpServer } from '@modelcontextprotocol/server';
+import {
+	type Skill as SkillEntry,
+	SkillCatalogError,
+	skillEntry,
+	SkillsExtension,
+	type SkillSource,
+} from '@modelcontextprotocol/server/ext/skills';
 import { z } from 'zod';
 
 import { buildMcpToolContext } from '../../services/agent';
 import { isProjectSkillAllowed } from '../../services/project-skill-access.service';
 import { type Skill, skillService } from '../../services/skill';
 import type { McpToolContext } from '../../types/tools';
+import { logger } from '../../utils/logger';
 import type { McpContext } from '../logging';
 import { jsonToolResult, registerMcpTool } from './register-mcp-tool';
 
@@ -24,6 +32,12 @@ const SKILL_SUMMARY_SCHEMA = z.object({
 	description: z.string().describe('When the skill applies.'),
 });
 
+/** Serves the project skills through the MCP skills extension, so hosts that support it load them natively. */
+export function attachProjectSkills(server: McpServer, ctx: McpContext): void {
+	new SkillsExtension({ source: projectSkillSource(ctx) }).attach(server);
+}
+
+/** The tool fallback for hosts that do not support the MCP skills extension. */
 export function registerProjectSkillTools(server: McpServer, ctx: McpContext): void {
 	registerListNaoSkills(server, ctx);
 	registerGetNaoSkill(server, ctx);
@@ -64,6 +78,67 @@ function registerGetNaoSkill(server: McpServer, ctx: McpContext): void {
 			return jsonToolResult({ name: skill.name, description: skill.description, instructions });
 		},
 	});
+}
+
+interface PublishedSkill {
+	entry: SkillEntry;
+	markdown: string;
+}
+
+function projectSkillSource(ctx: McpContext): SkillSource {
+	return {
+		list: async () => ({ skills: (await publishSkills(ctx)).map(({ entry }) => entry) }),
+		get: async (uri) => (await findPublishedSkill(ctx, uri))?.entry,
+		read: async (uri) => {
+			const skill = await findPublishedSkill(ctx, uri);
+			return skill ? { text: skill.markdown, mimeType: 'text/markdown' } : undefined;
+		},
+	};
+}
+
+async function findPublishedSkill(ctx: McpContext, uri: string): Promise<PublishedSkill | undefined> {
+	return (await publishSkills(ctx)).find(({ entry }) => entry.uri === uri);
+}
+
+async function publishSkills(ctx: McpContext): Promise<PublishedSkill[]> {
+	const skills = await listAllowedSkills(ctx);
+	const published = await Promise.all(skills.map((skill) => publishSkill(ctx.projectId, skill)));
+	return published.filter((skill) => skill !== null);
+}
+
+/**
+ * The extension wants a `SKILL.md` whose frontmatter name is a lowercase slug matching its folder,
+ * so the frontmatter is rewritten from the parsed skill and a skill it still rejects is left out.
+ */
+async function publishSkill(projectId: string, skill: Skill): Promise<PublishedSkill | null> {
+	const body = skillService.getSkillBody(projectId, skill.name);
+	if (!body) {
+		return null;
+	}
+
+	const name = toSkillSlug(skill.name);
+	const markdown = `---\nname: ${name}\ndescription: ${JSON.stringify(skill.description)}\n---\n\n${body}\n`;
+	try {
+		return { entry: await skillEntry(name, { 'SKILL.md': markdown }), markdown };
+	} catch (error) {
+		if (!SkillCatalogError.isInstance(error)) {
+			throw error;
+		}
+		const problems = error.problems.map((problem) => problem.message).join('; ');
+		logger.warn(`MCP: project skill '${skill.name}' is not served as an MCP skill: ${problems}`, {
+			source: 'tool',
+		});
+		return null;
+	}
+}
+
+function toSkillSlug(name: string): string {
+	return name
+		.toLowerCase()
+		.replace(/[^a-z0-9]+/g, '-')
+		.replace(/^-+|-+$/g, '')
+		.slice(0, 64)
+		.replace(/-+$/, '');
 }
 
 async function listAllowedSkills(ctx: McpContext): Promise<Skill[]> {
