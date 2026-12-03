@@ -21,7 +21,7 @@ import { logAnalyticsEvent } from '../utils/analytics-event';
 import { canUserViewChatContent } from '../utils/chat-access';
 import { getChatContextUsage } from '../utils/chat-context-usage';
 import { buildChatDownloadResponse } from '../utils/chat-download';
-import { withQueryResultPreviewsInChat } from '../utils/query-result-preview';
+import { toChatPreview } from '../utils/query-result-preview';
 import { ownedResourceProcedure, protectedProcedure } from './trpc';
 
 const chatOwnerProcedure = ownedResourceProcedure(chatQueries.getChatOwnerId, 'chat');
@@ -52,7 +52,7 @@ export const chatRoutes = {
 		}
 
 		return {
-			...withQueryResultPreviewsInChat(chat),
+			...toChatPreview(chat),
 			automationRun: (await automationQueries.getAutomationRunByChatId(input.chatId)) ?? undefined,
 		};
 	}),

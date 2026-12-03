@@ -213,6 +213,7 @@ export function ChatsReplayPanel({ chatId, origin, highlightOnLoad, targetId, st
 												feedbackRecommendations={replay.feedbackRecommendations}
 												messageModels={replay.messageModels}
 												showTimestamps
+												renderAllMessages
 											/>
 										</div>
 										{sidePanel.content && (
