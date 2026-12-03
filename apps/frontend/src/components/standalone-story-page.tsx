@@ -198,7 +198,7 @@ function StandaloneStoryView({ storyId, story }: { storyId: string; story: Stand
 									onPick={(ask) => requestAskAboutElement(ask, story.slug)}
 								>
 									<StandaloneStoryContent
-										code={editor.code}
+										code={editor.codeDraft}
 										queryData={queryData}
 										theme={storyTheme}
 										storyId={storyId}

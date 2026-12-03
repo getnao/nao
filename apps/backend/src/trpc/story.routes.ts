@@ -48,6 +48,7 @@ import { listSharedStoriesForViewer } from '../services/shared-story.service';
 import {
 	appendCustomStoryBlock,
 	editCustomStoryBlock,
+	previewCustomStoryFiles,
 	restoreCustomStoryVersion,
 	saveCustomStoryFiles,
 	StoryBlockEditError,
@@ -179,6 +180,15 @@ const cloudBillingStoryOwnerProjectProcedure = storyOwnerProjectProcedure.use(
 );
 
 const chatStoryInput = z.object({ chatId: z.string(), storySlug: z.string() });
+const customStoryFilesInput = z.object({
+	chatId: z.string(),
+	storySlug: z.string(),
+	versionNumber: z.number().int().positive(),
+	files: z
+		.array(z.object({ path: z.string(), content: z.string() }))
+		.min(1)
+		.max(60),
+});
 const storyFilterSelectionsInput = z.record(z.string(), z.union([z.string(), z.array(z.string())]));
 const deliverySettingsInput = z.object({
 	enabled: z.boolean(),
@@ -859,40 +869,40 @@ export const storyRoutes = {
 			}
 		}),
 
-	saveCustomStoryFiles: storyEditorProcedure
-		.input(
-			z.object({
-				chatId: z.string(),
-				storySlug: z.string(),
-				versionNumber: z.number().int().positive(),
-				files: z
-					.array(z.object({ path: z.string(), content: z.string() }))
-					.min(1)
-					.max(60),
-			}),
-		)
-		.mutation(async ({ input, ctx }) => {
-			await assertNoOneElseEditing(input.chatId, input.storySlug, ctx.user.id);
-			if (agentService.get(input.chatId)) {
-				throw new TRPCError({
-					code: 'CONFLICT',
-					message: 'The agent is working on this chat. Save your changes once it is done.',
-				});
+	saveCustomStoryFiles: storyEditorProcedure.input(customStoryFilesInput).mutation(async ({ input, ctx }) => {
+		await assertNoOneElseEditing(input.chatId, input.storySlug, ctx.user.id);
+		if (agentService.get(input.chatId)) {
+			throw new TRPCError({
+				code: 'CONFLICT',
+				message: 'The agent is working on this chat. Save your changes once it is done.',
+			});
+		}
+		const projectId = await chatQueries.getChatProjectId(input.chatId);
+		if (!projectId) {
+			throw new TRPCError({ code: 'NOT_FOUND', message: 'Chat not found.' });
+		}
+		await assertUserGroupFeatureForTrpc(projectId, ctx.user.id, 'customStoryCreation');
+		try {
+			return await saveCustomStoryFiles({ ...input, authorId: ctx.user.id });
+		} catch (error) {
+			if (error instanceof StoryBlockEditError) {
+				throw new TRPCError({ code: 'BAD_REQUEST', message: error.message });
 			}
-			const projectId = await chatQueries.getChatProjectId(input.chatId);
-			if (!projectId) {
-				throw new TRPCError({ code: 'NOT_FOUND', message: 'Chat not found.' });
+			throw toCustomStoryTrpcError(error);
+		}
+	}),
+
+	previewCustomStoryFiles: storyEditorProcedure.input(customStoryFilesInput).mutation(async ({ input, ctx }) => {
+		await assertUserGroupFeatureForTrpc(ctx.projectId, ctx.user.id, 'customStoryCreation');
+		try {
+			return await previewCustomStoryFiles({ ...input, authorId: ctx.user.id });
+		} catch (error) {
+			if (error instanceof StoryBlockEditError) {
+				throw new TRPCError({ code: 'BAD_REQUEST', message: error.message });
 			}
-			await assertUserGroupFeatureForTrpc(projectId, ctx.user.id, 'customStoryCreation');
-			try {
-				return await saveCustomStoryFiles({ ...input, authorId: ctx.user.id });
-			} catch (error) {
-				if (error instanceof StoryBlockEditError) {
-					throw new TRPCError({ code: 'BAD_REQUEST', message: error.message });
-				}
-				throw toCustomStoryTrpcError(error);
-			}
-		}),
+			throw toCustomStoryTrpcError(error);
+		}
+	}),
 
 	restoreCustomVersion: storyEditorProcedure
 		.input(
