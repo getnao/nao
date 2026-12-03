@@ -12,7 +12,12 @@ import {
 	CustomStoryTableFormatDialog,
 } from '@/components/custom-story/custom-story-block-edit';
 import { ActionErrorBanner, CustomStoryBody, useActiveStoryTheme } from '@/components/custom-story/custom-story-body';
-import { CustomStoryFiles } from '@/components/custom-story/custom-story-files';
+import { buildFixMessage, CustomStoryFiles, StoryBuildErrors } from '@/components/custom-story/custom-story-files';
+import {
+	customStoryDraftPreviewKey,
+	customStoryUnsavedFiles,
+	useCustomStoryFileEdits,
+} from '@/components/custom-story/use-custom-story-file-edits';
 import { CustomStoryViewLayers } from '@/components/custom-story/custom-story-view-mode';
 import { rememberStatePrompt } from '@/components/custom-story/remember-state-header';
 import { useCustomStory } from '@/components/custom-story/use-custom-story';
@@ -62,10 +67,11 @@ export function CustomStoryViewer({ chatId, storySlug }: CustomStoryViewerProps)
 	const storyId = story.versionsQuery.data?.id ?? content?.storyId ?? null;
 	const [editTarget, setEditTarget] = useState<StoryBlockEditTarget | null>(null);
 	const [tableFormatTarget, setTableFormatTarget] = useState<StoryTableFormatEditTarget | null>(null);
-	const [hasFileChanges, setHasFileChanges] = useState(false);
+	const [viewMode, setViewMode] = useState<CustomStoryViewMode>('app');
+	const fileEdits = useCustomStoryFileEdits(story.dataSource, content?.version.number ?? 0);
 	const presence = useStoryEditSession({
 		target: !isReadonlyMode && storyId ? { storyId, chatId, storySlug } : null,
-		isEditing: editTarget !== null || tableFormatTarget !== null || hasFileChanges,
+		isEditing: editTarget !== null || tableFormatTarget !== null || fileEdits.hasChanges,
 		conversationChatId: citingChatId,
 	});
 	const canEditBlocks =
@@ -84,7 +90,6 @@ export function CustomStoryViewer({ chatId, storySlug }: CustomStoryViewerProps)
 		refresh: live.handleRefreshData,
 	});
 	const { handleEnlarge } = useStoryViewerEnlarge({ storyId });
-	const [viewMode, setViewMode] = useState<CustomStoryViewMode>('app');
 	useCodeRevealFollower(storySlug, () => setViewMode('files'));
 	useCitedElementFollower(storySlug, () => setViewMode('app'));
 	const [isSelectingElements, setIsSelectingElements] = useElementSelectionMode();
@@ -167,6 +172,7 @@ export function CustomStoryViewer({ chatId, storySlug }: CustomStoryViewerProps)
 				onSwitchStory={switchStory}
 				viewMode={viewMode}
 				onViewModeChange={setViewMode}
+				unsavedFiles={customStoryUnsavedFiles(fileEdits, canEditBlocks && customStoryCreationEnabled)}
 				elementSelection={
 					canAsk ? { isSelecting: isSelectingElements, onSelectingChange: setIsSelectingElements } : undefined
 				}
@@ -201,6 +207,14 @@ export function CustomStoryViewer({ chatId, storySlug }: CustomStoryViewerProps)
 			<StoryEditPresenceBanner presence={presence} />
 			{story.isArchived && <ArchivedBanner chatId={chatId} storySlug={storySlug} />}
 			{story.restoreError && <ActionErrorBanner message={story.restoreError.message} />}
+			{fileEdits.buildErrors.length > 0 && (
+				<div className='border-b px-4 py-2'>
+					<StoryBuildErrors
+						errors={fileEdits.buildErrors}
+						fixMessage={buildFixMessage(storySlug, fileEdits.buildErrors, fileEdits.drafts)}
+					/>
+				</div>
+			)}
 
 			<CustomStoryViewLayers
 				viewMode={viewMode}
@@ -211,7 +225,7 @@ export function CustomStoryViewer({ chatId, storySlug }: CustomStoryViewerProps)
 						isLoading={story.isLoading}
 						error={story.error}
 						hasPublishedVersion={story.hasPublishedVersion}
-						editable={canEditBlocks && viewMode === 'app'}
+						editable={canEditBlocks && viewMode === 'app' && !fileEdits.hasChanges}
 						onEditBlock={handleEditBlock}
 						onEditTableFormat={handleEditTableFormat}
 						onAsk={canAsk ? handleAsk : undefined}
@@ -219,6 +233,9 @@ export function CustomStoryViewer({ chatId, storySlug }: CustomStoryViewerProps)
 						onRememberState={
 							canEditBlocks && customStoryCreationEnabled && agent ? handleRememberState : undefined
 						}
+						draftPreview={fileEdits.preview}
+						isDraftPreviewPending={fileEdits.isPreviewPending}
+						draftPreviewKey={fileEdits.preview ? customStoryDraftPreviewKey(fileEdits) : undefined}
 					/>
 				}
 				files={
@@ -228,8 +245,8 @@ export function CustomStoryViewer({ chatId, storySlug }: CustomStoryViewerProps)
 							source={story.dataSource}
 							versionNumber={content.version.number}
 							files={content.files}
+							edits={fileEdits}
 							editable={canEditBlocks && customStoryCreationEnabled}
-							onHasChangesChange={setHasFileChanges}
 							onAskAboutCode={canAsk ? handleAskAboutCode : undefined}
 						/>
 					)

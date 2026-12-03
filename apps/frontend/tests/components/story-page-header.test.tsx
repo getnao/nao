@@ -287,6 +287,26 @@ describe('StoryPageHeader editing subheader', () => {
 		expect(screen.getByRole('button', { name: /save/i })).toBeDefined();
 		expect(screen.getByRole('button', { name: /cancel/i })).toBeDefined();
 	});
+
+	it('keeps save controls on App when custom files are unsaved', () => {
+		const onSave = vi.fn();
+		const onDiscard = vi.fn();
+		renderPageHeader({
+			title: 'Revenue',
+			viewModeControls: {
+				viewMode: 'app',
+				onViewModeChange: vi.fn(),
+				unsavedFiles: { count: 1, onSave, onDiscard },
+			},
+		});
+
+		expect(screen.getByText('1 unsaved file')).toBeDefined();
+		fireEvent.click(screen.getByRole('button', { name: /save & publish/i }));
+		fireEvent.click(screen.getByRole('button', { name: /discard/i }));
+
+		expect(onSave).toHaveBeenCalledOnce();
+		expect(onDiscard).toHaveBeenCalledOnce();
+	});
 });
 
 describe('StoryPageHeader on an older version', () => {

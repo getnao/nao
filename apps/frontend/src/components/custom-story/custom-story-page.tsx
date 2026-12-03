@@ -17,7 +17,12 @@ import {
 	CustomStoryTableFormatDialog,
 } from '@/components/custom-story/custom-story-block-edit';
 import { ActionErrorBanner, CustomStoryBody, useActiveStoryTheme } from '@/components/custom-story/custom-story-body';
-import { CustomStoryFiles } from '@/components/custom-story/custom-story-files';
+import { buildFixMessage, CustomStoryFiles, StoryBuildErrors } from '@/components/custom-story/custom-story-files';
+import {
+	customStoryDraftPreviewKey,
+	customStoryUnsavedFiles,
+	useCustomStoryFileEdits,
+} from '@/components/custom-story/use-custom-story-file-edits';
 import { CustomStoryViewLayers } from '@/components/custom-story/custom-story-view-mode';
 import { useCustomStory, useStandaloneCustomStoryVersions } from '@/components/custom-story/use-custom-story';
 import { useCustomStoryDownload } from '@/components/custom-story/use-custom-story-download';
@@ -72,11 +77,11 @@ export function CustomStoryPreviewPage({ chatId, storySlug, authorName, isOwner 
 	const [isLiveSettingsOpen, setIsLiveSettingsOpen] = useState(false);
 	const [editTarget, setEditTarget] = useState<StoryBlockEditTarget | null>(null);
 	const [tableFormatTarget, setTableFormatTarget] = useState<StoryTableFormatEditTarget | null>(null);
-	const [hasFileChanges, setHasFileChanges] = useState(false);
 	const [questionChatId, setQuestionChatId] = useState<string | null>(null);
+	const fileEdits = useCustomStoryFileEdits(story.dataSource, content?.version.number ?? 0);
 	const presence = useStoryEditSession({
 		target: storyId ? { storyId, chatId, storySlug } : null,
-		isEditing: editTarget !== null || tableFormatTarget !== null || hasFileChanges,
+		isEditing: editTarget !== null || tableFormatTarget !== null || fileEdits.hasChanges,
 		conversationChatId: questionChatId,
 	});
 	const canEditBlocks = story.isViewingLatest && !story.isAgentRunning && !story.isArchived && presence.canEdit;
@@ -138,7 +143,11 @@ export function CustomStoryPreviewPage({ chatId, storySlug, authorName, isOwner 
 				isShared={sharing.isShared}
 				onShare={isOwner ? () => sharing.setIsShareDialogOpen(true) : undefined}
 				onOpenAnalytics={isOwner ? () => setIsAnalyticsOpen(true) : undefined}
-				viewModeControls={{ viewMode, onViewModeChange: setViewMode }}
+				viewModeControls={{
+					viewMode,
+					onViewModeChange: setViewMode,
+					unsavedFiles: customStoryUnsavedFiles(fileEdits, canEditBlocks && customStoryCreationEnabled),
+				}}
 				elementSelection={
 					showAskBar && viewMode === 'app'
 						? { isSelecting: isSelectingElements, onSelectingChange: setIsSelectingElements }
@@ -158,6 +167,14 @@ export function CustomStoryPreviewPage({ chatId, storySlug, authorName, isOwner 
 			<StoryEditPresenceBanner presence={presence} />
 			{story.isArchived && isOwner && <ArchivedBanner chatId={chatId} storySlug={storySlug} />}
 			{story.restoreError && <ActionErrorBanner message={story.restoreError.message} />}
+			{fileEdits.buildErrors.length > 0 && (
+				<div className='border-b px-4 py-2'>
+					<StoryBuildErrors
+						errors={fileEdits.buildErrors}
+						fixMessage={buildFixMessage(storySlug, fileEdits.buildErrors, fileEdits.drafts)}
+					/>
+				</div>
+			)}
 
 			<div className='relative flex min-h-0 flex-1 flex-col'>
 				<CustomStoryViewLayers
@@ -170,11 +187,14 @@ export function CustomStoryPreviewPage({ chatId, storySlug, authorName, isOwner 
 							isLoading={story.isLoading}
 							error={story.error}
 							hasPublishedVersion={story.hasPublishedVersion}
-							editable={canEditBlocks && viewMode === 'app'}
+							editable={canEditBlocks && viewMode === 'app' && !fileEdits.hasChanges}
 							onEditBlock={handleEditBlock}
 							onEditTableFormat={handleEditTableFormat}
 							onAsk={showAskBar ? handleAsk : undefined}
 							isSelectingElements={isSelectingElements && viewMode === 'app'}
+							draftPreview={fileEdits.preview}
+							isDraftPreviewPending={fileEdits.isPreviewPending}
+							draftPreviewKey={fileEdits.preview ? customStoryDraftPreviewKey(fileEdits) : undefined}
 						/>
 					}
 					files={
@@ -185,9 +205,9 @@ export function CustomStoryPreviewPage({ chatId, storySlug, authorName, isOwner 
 									source={story.dataSource}
 									versionNumber={content.version.number}
 									files={content.files}
+									edits={fileEdits}
 									editable={canEditBlocks && customStoryCreationEnabled}
 									onAskAboutCode={showAskBar ? handleAskAboutCode : undefined}
-									onHasChangesChange={setHasFileChanges}
 								/>
 							</div>
 						)

@@ -252,6 +252,50 @@ describe('StoryHeader editing subheader', () => {
 		expect(screen.getByRole('button', { name: /save/i })).toBeDefined();
 		expect(screen.getByRole('button', { name: /cancel/i })).toBeDefined();
 	});
+
+	it('keeps save controls on App when custom files are unsaved', () => {
+		const onSave = vi.fn();
+		const onDiscard = vi.fn();
+		render(
+			<TooltipProvider>
+				<StoryHeader
+					title='Revenue'
+					chatId='chat-1'
+					storySlug='revenue'
+					allStories={[]}
+					onSwitchStory={vi.fn()}
+					viewMode='app'
+					onViewModeChange={vi.fn()}
+					unsavedFiles={{ count: 1, onSave, onDiscard }}
+					currentVersion={1}
+					versions={[]}
+					onSelectVersion={vi.fn()}
+					isViewingLatest
+					onRestore={vi.fn()}
+					onShare={vi.fn()}
+					onOpenAnalytics={vi.fn()}
+					onEnlarge={vi.fn()}
+					isShared={false}
+					isAgentRunning={false}
+					isStoryUpdating={false}
+					isReadonlyMode={false}
+					isLive={false}
+					isRefreshing={false}
+					isLiveUpdating={false}
+					onRefreshData={vi.fn()}
+					onOpenLiveSettings={vi.fn()}
+					onClose={vi.fn()}
+				/>
+			</TooltipProvider>,
+		);
+
+		expect(screen.getByText('1 unsaved file')).toBeDefined();
+		fireEvent.click(screen.getByRole('button', { name: /save & publish/i }));
+		fireEvent.click(screen.getByRole('button', { name: /discard/i }));
+
+		expect(onSave).toHaveBeenCalledOnce();
+		expect(onDiscard).toHaveBeenCalledOnce();
+	});
 });
 
 describe('StoryHeader live story hint', () => {

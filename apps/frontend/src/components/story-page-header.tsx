@@ -22,8 +22,9 @@ import type {
 import type { StoryChatControls } from '@/components/story-chat-button';
 import type { StoryVersionEntry } from '@/components/story-version-nav';
 import {
-	ElementSelectionToggle,
+	CustomStoryUnsavedFilesBar,
 	CustomStoryViewModeToggle,
+	ElementSelectionToggle,
 	isCustomStoryViewMode,
 } from '@/components/custom-story/custom-story-view-mode';
 import { EditableStoryTitle } from '@/components/editable-story-title';
@@ -334,9 +335,15 @@ function StorySubHeader({
 }) {
 	const classicControls =
 		viewModeControls && !isCustomStoryViewModeControls(viewModeControls) ? viewModeControls : undefined;
+	const customUnsaved =
+		viewModeControls && isCustomStoryViewModeControls(viewModeControls) ? viewModeControls.unsavedFiles : undefined;
 	const viewMode = classicControls?.viewMode ?? 'preview';
 	const isCodeDirty = classicControls?.isCodeDirty ?? false;
 	const isEditing = viewMode === 'edit' || isCodeDirty;
+
+	if (customUnsaved) {
+		return <CustomStoryUnsavedFilesBar unsavedFiles={customUnsaved} />;
+	}
 
 	if (classicControls && isEditing) {
 		const { onViewModeChange, onCancel, isCodeValid = true, onSave, isSaving = false, saveError } = classicControls;

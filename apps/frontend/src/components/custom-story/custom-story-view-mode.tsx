@@ -1,4 +1,4 @@
-import { Code, Eye, SquareMousePointer } from 'lucide-react';
+import { Code, Eye, Save, SquareMousePointer } from 'lucide-react';
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 
@@ -10,10 +10,20 @@ import { cn } from '@/lib/utils';
 
 export type CustomStoryViewMode = 'app' | 'files';
 
+export interface CustomStoryUnsavedFiles {
+	count: number;
+	onSave: () => void;
+	onDiscard: () => void;
+	isSaving?: boolean;
+	canSave?: boolean;
+	saveError?: string | null;
+}
+
 export interface CustomStoryViewModeControls {
 	viewMode: CustomStoryViewMode;
 	onViewModeChange: (mode: CustomStoryViewMode) => void;
 	elementSelection?: CustomStoryElementSelection;
+	unsavedFiles?: CustomStoryUnsavedFiles;
 }
 
 export interface CustomStoryElementSelection {
@@ -34,6 +44,37 @@ export function isCustomStoryViewMode(mode: string): mode is CustomStoryViewMode
 
 export function CustomStoryViewModeToggle({ viewMode, onViewModeChange }: CustomStoryViewModeControls) {
 	return <IconSegmentedToggle options={VIEW_MODES} value={viewMode} onValueChange={onViewModeChange} />;
+}
+
+export function CustomStoryUnsavedFilesBar({ unsavedFiles }: { unsavedFiles: CustomStoryUnsavedFiles }) {
+	const { count, onSave, onDiscard, isSaving = false, canSave = true, saveError } = unsavedFiles;
+	return (
+		<div className='flex items-center justify-between gap-3 border-b bg-muted/40 px-4 py-2 md:px-6'>
+			{saveError ? (
+				<span className='text-xs text-destructive'>{saveError}</span>
+			) : (
+				<span className='text-xs text-muted-foreground'>
+					{count} unsaved {count === 1 ? 'file' : 'files'}
+				</span>
+			)}
+			<div className='flex items-center gap-2'>
+				<Button variant='outline' size='sm' onClick={onDiscard} disabled={isSaving}>
+					Discard
+				</Button>
+				<Button
+					variant='primary-gradient'
+					size='sm'
+					onClick={onSave}
+					disabled={!canSave || isSaving}
+					isLoading={isSaving}
+					className='gap-1.5'
+				>
+					<Save className='size-3' strokeWidth={2.25} />
+					<span>Save & publish</span>
+				</Button>
+			</div>
+		</div>
+	);
 }
 
 /** Only on the app view, and only when the story's host takes questions about its elements. */
