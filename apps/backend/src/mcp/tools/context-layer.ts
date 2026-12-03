@@ -218,7 +218,6 @@ function registerExecuteSemanticQuery(server: McpServer, ctx: McpContext): void 
 		ctx,
 		{
 			name: 'execute_semantic_query',
-			annotations: READ_ONLY_TOOL,
 			agentTool: executeSemanticQueryTool,
 			title: 'Execute Semantic Query',
 			description: EXECUTE_SEMANTIC_QUERY_DESCRIPTION,

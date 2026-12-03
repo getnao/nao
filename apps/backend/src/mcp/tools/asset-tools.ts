@@ -99,7 +99,6 @@ export function registerAssetTools(server: McpServer, ctx: McpContext, customBou
 function registerDisplayChart(server: McpServer, ctx: McpContext): void {
 	registerAgentToolAsMcp<displayChart.Input, displayChart.Output, DisplayChartMcpInput>(server, ctx, {
 		name: 'display_chart',
-		annotations: READ_ONLY_TOOL,
 		agentTool: displayChartTool,
 		title: 'Display Chart',
 		description: ctx.chartDataMode ? DISPLAY_CHART_DATA_MODE_DESCRIPTION : DISPLAY_CHART_DESCRIPTION,
@@ -211,7 +210,6 @@ function buildInvalidKeysResult(error: { invalidKeys: string[]; availableColumns
 function registerDisplayMap(server: McpServer, ctx: McpContext, customBoundaries: CustomBoundarySet[]): void {
 	registerMcpTool(server, ctx, {
 		name: 'display_map',
-		annotations: READ_ONLY_TOOL,
 		title: 'Display Map',
 		description: DISPLAY_MAP_DESCRIPTION,
 		inputSchema: displayMap.buildInputObjectSchema(customBoundaries).extend({

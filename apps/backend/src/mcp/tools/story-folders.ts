@@ -6,7 +6,7 @@ import { z } from 'zod';
 import * as storyFolderQueries from '../../queries/story-folder.queries';
 import { type FolderContext, getViewer, moveStoryForUser } from '../../services/story-folder-move.service';
 import type { McpContext, ToolResult } from '../logging';
-import { jsonToolResult, READ_ONLY_TOOL, registerMcpTool } from './register-mcp-tool';
+import { jsonToolResult, registerMcpTool } from './register-mcp-tool';
 
 const LIST_STORY_FOLDERS_DESCRIPTION =
 	'List the story folders the user can see, with who sees the stories filed in each one.\n\n' +
@@ -51,7 +51,6 @@ export function registerStoryFolderTools(server: McpServer, ctx: McpContext): vo
 
 	registerMcpTool(server, ctx, {
 		name: 'list_story_folders',
-		annotations: READ_ONLY_TOOL,
 		title: 'List Story Folders',
 		description: LIST_STORY_FOLDERS_DESCRIPTION,
 		inputSchema: {},
