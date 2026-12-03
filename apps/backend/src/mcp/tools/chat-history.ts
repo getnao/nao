@@ -1,4 +1,4 @@
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { McpServer } from '@modelcontextprotocol/server';
 import { normalizeCitationMarkers } from '@nao/shared';
 import type { ProjectChatListItem, UpdatedAtFilter } from '@nao/shared/types';
 import { getToolName, isToolUIPart } from 'ai';
@@ -10,7 +10,7 @@ import * as userQueries from '../../queries/user.queries';
 import { MESSAGE_SOURCES, type UIMessage, type UIMessagePart } from '../../types/chat';
 import type { ProjectChatsFacetKey } from '../../types/project';
 import { isValidIsoDateString } from '../../utils/date';
-import { withQueryResultPreviewsInChat } from '../../utils/query-result-preview';
+import { toChatPreview } from '../../utils/query-result-preview';
 import { truncateMiddle } from '../../utils/utils';
 import type { McpContext } from '../logging';
 import { chatReplayUrl } from '../urls';
@@ -210,7 +210,7 @@ function registerGetChat(server: McpServer, ctx: McpContext): void {
 				createdAt: new Date(chat.createdAt).toISOString(),
 				updatedAt: new Date(chat.updatedAt).toISOString(),
 				replayUrl: chatReplayUrl(chat.id),
-				messages: withQueryResultPreviewsInChat(chat).messages.map((message) =>
+				messages: toChatPreview(chat).messages.map((message) =>
 					toChatMessage(message, {
 						includeToolOutputs: include_tool_outputs,
 						fullToolInputs: full_tool_inputs,

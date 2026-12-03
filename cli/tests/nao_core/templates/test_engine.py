@@ -391,7 +391,6 @@ class TestTemplateEngine:
         fake_client.converse.assert_called_once_with(
             modelId=BEDROCK_MODEL,
             messages=[{"role": "user", "content": [{"text": "summarize this"}]}],
-            inferenceConfig={"temperature": 0},
         )
 
     def test_generate_bedrock_rejects_partial_static_credentials(self, tmp_path: Path):

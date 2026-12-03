@@ -119,6 +119,7 @@ import { appendChatArtifacts, collapseStoryToolOutputs, safeGetChatArtifacts } f
 import { assertProjectCloudBillingAccess, assertProjectUserHasSeat } from './cloud-billing-access.service';
 import { compactionService, RunCompaction } from './compaction';
 import { assertManagedAiCreditsAvailable } from './credit-wallet.service';
+import { canDrawBoards } from './dbt-charts.service';
 import { mcpService } from './mcp';
 import { memoryService } from './memory';
 import { hasNaoInternalMcpTools } from './nao-internal-mcp';
@@ -128,6 +129,7 @@ import { answerWithoutAgent } from './quick-answer';
 import { sandboxSecretService } from './sandbox-secret.service';
 import { resolveSemanticLayerMode } from './semantic-layer.service';
 import { skillService } from './skill';
+import { readableSourcesFromSettings } from './source-reader';
 import { buildRunSqlQueryTag, type SqlQuerySource } from './sql-query-tag.service';
 import { isStorageEnabled } from './storage';
 import { canGrepUserFiles } from './storage/user-files';
@@ -311,7 +313,11 @@ async function _buildContextBase(opts: {
 		projectId: opts.projectId,
 		supportsCustomCharts: opts.supportsCustomCharts !== false,
 		agentSettings,
-		semanticLayerMode: resolveSemanticLayerMode(projectFolder, agentSettings),
+		semanticLayerMode: resolveSemanticLayerMode(
+			projectFolder,
+			agentSettings,
+			contextAccess.semanticLayerModeOverride,
+		),
 		sqlQueryTag,
 		envVars,
 		warehouseTableAccess: contextAccess.warehouseTableAccess,
@@ -973,6 +979,7 @@ export class AgentManager {
 				personalSkills: this._toolContext.personalSkills,
 				customCharts,
 				mapBoundaries,
+				readableSources: readableSourcesFromSettings(this._toolContext.agentSettings),
 				mcpServers,
 				sandboxSecrets,
 				trustedStories,
@@ -987,6 +994,10 @@ export class AgentManager {
 					savedFilesEnabled: isStorageEnabled(),
 					canGrepSavedFiles: canGrepUserFiles(),
 					customStoriesEnabled: customStoryAuthoringError(this._toolContext.userGroupFeatures) === null,
+					dbtChartsEnabled: canDrawBoards(this._toolContext),
+					canMakeStoriesLive:
+						mcpServers.includes(NAO_INTERNAL_MCP_SERVER) &&
+						this._toolContext.userGroupFeatures.includes('storyCreation'),
 				},
 			}),
 		);

@@ -29,6 +29,7 @@ const mocks = vi.hoisted(() => ({
 	getUserRoleInProject: vi.fn(),
 	hasFeature: vi.fn(),
 	invalidateProjectViewerCaches: vi.fn(),
+	isGroupsConfigManaged: vi.fn(),
 	listUserGroups: vi.fn(),
 	listActiveUserGroups: vi.fn(),
 	listFolderNamesOnlyOwnedByGroup: vi.fn(),
@@ -73,6 +74,9 @@ vi.mock('../../src/queries/project-llm-config.queries', () => ({
 }));
 vi.mock('../../src/queries/story-viewer-data-cache.queries', () => ({
 	invalidateProjectViewerCaches: mocks.invalidateProjectViewerCaches,
+}));
+vi.mock('../../src/queries/groups-config.queries', () => ({
+	isGroupsConfigManaged: mocks.isGroupsConfigManaged,
 }));
 vi.mock('../../src/queries/user-group.queries', () => ({
 	UserGroupQueryError: mocks.UserGroupQueryError,
@@ -164,6 +168,7 @@ beforeEach(() => {
 		userId === 'target-user-id' ? 'viewer' : mocks.role,
 	);
 	mocks.hasFeature.mockResolvedValue(true);
+	mocks.isGroupsConfigManaged.mockResolvedValue(false);
 	mocks.getUserGroupOverview.mockResolvedValue({ users: [], groups: [], memberships: [] });
 	mocks.getDatabaseContextCatalog.mockReturnValue({ syncState: 'ready', objects: [] });
 	mocks.getDocsContextCatalog.mockReturnValue({ syncState: 'ready', entries: [] });
@@ -233,6 +238,34 @@ describe('user group routes', () => {
 				tables: [{ ...ORDERS_TABLE, constraintColumns: ['region'] }],
 			}),
 		).rejects.toMatchObject({ code: 'FORBIDDEN' });
+		expect(mocks.updateProjectRowSecurity).not.toHaveBeenCalled();
+	});
+
+	it('rejects constraint column removals that would prune a SQL row policy managed by groups.yaml', async () => {
+		mocks.isGroupsConfigManaged.mockResolvedValue(true);
+		mocks.getProjectRowSecurity.mockResolvedValue({
+			version: 1,
+			tables: [{ ...ORDERS_TABLE, constraintColumns: ['tenant_id', 'region'] }],
+		});
+		mocks.getDatabaseContextCatalog.mockReturnValue({
+			syncState: 'ready',
+			objects: [{ ...ORDERS_TABLE, columns: ['tenant_id', 'region'] }],
+		});
+		mocks.listUserGroups.mockResolvedValue([
+			{
+				rowPolicies: {
+					version: 1,
+					policies: [
+						{ ...ORDERS_POLICY_TABLE, access: 'predicate', mode: 'sql', predicate: "WHERE region = 'eu'" },
+					],
+				},
+			},
+		]);
+
+		await expect(caller.updateRowSecurity({ version: 1, tables: [ORDERS_TABLE] })).rejects.toMatchObject({
+			code: 'BAD_REQUEST',
+			message: 'This change would invalidate a row policy managed by groups.yaml.',
+		});
 		expect(mocks.updateProjectRowSecurity).not.toHaveBeenCalled();
 	});
 
@@ -563,6 +596,32 @@ describe('user group routes', () => {
 			'project-id',
 			'group-id',
 			expect.objectContaining({ skillsAccess: { mode: 'all' } }),
+		);
+	});
+
+	it('passes semantic layer overrides through group updates and accepts project default', async () => {
+		const update = (semanticLayerMode: 'exclusive' | null) =>
+			caller.update({
+				groupId: 'group-id',
+				featureGrants: [],
+				toolCallDensityPolicy: DETAILED_DENSITY_POLICY,
+				semanticLayerMode,
+			});
+
+		await update('exclusive');
+		await update(null);
+
+		expect(mocks.updateUserGroup).toHaveBeenNthCalledWith(
+			1,
+			'project-id',
+			'group-id',
+			expect.objectContaining({ semanticLayerMode: 'exclusive' }),
+		);
+		expect(mocks.updateUserGroup).toHaveBeenNthCalledWith(
+			2,
+			'project-id',
+			'group-id',
+			expect.objectContaining({ semanticLayerMode: null }),
 		);
 	});
 
@@ -1637,6 +1696,19 @@ describe('user group budget', () => {
 
 		expect(mocks.setGroupBudget).toHaveBeenCalledWith('project-id', 'group-id', 300);
 		expect(mocks.setGroupSharedBudget).toHaveBeenCalledWith('project-id', 'group-id', 2000);
+	});
+
+	it('keeps budgets, team folders and LLM access editable when groups.yaml manages the project', async () => {
+		mocks.isGroupsConfigManaged.mockResolvedValue(true);
+		mocks.getProjectLlmConfigs.mockResolvedValue([{ id: 'credential-a' }]);
+		mocks.listGroupFolderIds.mockResolvedValue(['board', 'finance']);
+
+		await caller.updateLocalSettings({ groupId: 'group-id', budgetLimitUsd: 300, storyFolderIds: ['board'] });
+		await caller.updateLlmAccess({ groupId: 'group-id', llmConfigIds: ['credential-a'] });
+
+		expect(mocks.setGroupBudget).toHaveBeenCalledWith('project-id', 'group-id', 300);
+		expect(mocks.setGroupTeamFolders).toHaveBeenCalledWith('project-id', 'group-id', ['board'], 'user-id');
+		expect(mocks.updateUserGroupLlmAccess).toHaveBeenCalledWith('project-id', 'group-id', ['credential-a'], {});
 	});
 
 	it('leaves the group budget untouched when no limit is sent', async () => {

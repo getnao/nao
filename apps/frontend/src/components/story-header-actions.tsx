@@ -76,7 +76,7 @@ export function StoryFavoriteMenuItem({ storyId }: { storyId: string }) {
 	return (
 		<DropdownMenuItem onSelect={toggle} disabled={isPending}>
 			<Star className={cn(isFavorited && 'fill-foreground')} strokeWidth={2.25} />
-			<span>{isFavorited ? 'Unfavorite' : 'Favorite'}</span>
+			<span>{isFavorited ? 'Remove from favorites' : 'Add to favorites'}</span>
 		</DropdownMenuItem>
 	);
 }
@@ -125,12 +125,12 @@ export function StoryFavoritedButton({ storyId }: { storyId: string }) {
 					className='hover:rounded-full'
 					onClick={toggle}
 					disabled={isPending}
-					aria-label='Unfavorite'
+					aria-label='Remove from favorites'
 				>
 					<Star className='size-3.5 fill-foreground' strokeWidth={2.25} />
 				</Button>
 			</TooltipTrigger>
-			<TooltipContent>Unfavorite</TooltipContent>
+			<TooltipContent>Remove from favorites</TooltipContent>
 		</Tooltip>
 	);
 }

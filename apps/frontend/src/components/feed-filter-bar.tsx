@@ -1,4 +1,3 @@
-import { ListFilter, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { NOTIFICATION_CATEGORIES, NOTIFICATION_CATEGORY_LABELS } from '@nao/shared/types';
 import type {
@@ -9,22 +8,12 @@ import type {
 	StorySubscriptionNotificationPayload,
 	StoryTransferNotificationPayload,
 } from '@nao/shared/types';
-import type { ReactNode } from 'react';
 
 import type { AutomationFeedItem } from '@/components/automations-feed';
+import { FilterMenu, FilterMenuSection, toggleFilterValue } from '@/components/filter-menu';
 import { Button } from '@/components/ui/button';
-import {
-	DropdownMenu,
-	DropdownMenuCheckboxItem,
-	DropdownMenuContent,
-	DropdownMenuItem,
-	DropdownMenuLabel,
-	DropdownMenuSeparator,
-	DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
 import { SimpleTooltip } from '@/components/ui/tooltip';
 import { getActiveProjectId } from '@/lib/active-project';
-import { cn } from '@/lib/utils';
 
 export type FeedTypeKey = 'automation' | NotificationCategory;
 export type FeedReadStatus = 'all' | 'unread';
@@ -70,83 +59,30 @@ export function FeedFilterBar({
 	);
 	const hasActiveFilters = filters.types.length > 0 || filters.actors.length > 0;
 
-	function toggleType(type: FeedTypeKey) {
-		const next = filters.types.includes(type)
-			? filters.types.filter((value) => value !== type)
-			: [...filters.types, type];
-		onChange({ ...filters, types: next });
-	}
-
-	function toggleActor(actor: string) {
-		const next = filters.actors.includes(actor)
-			? filters.actors.filter((value) => value !== actor)
-			: [...filters.actors, actor];
-		onChange({ ...filters, actors: next });
-	}
-
-	function clearFilters() {
-		onChange({ ...filters, types: [], actors: [] });
-	}
-
 	return (
 		<div className='flex items-center gap-1'>
-			<DropdownMenu>
-				<DropdownMenuTrigger asChild>
-					<Button
-						variant='ghost'
-						className={cn(
-							'relative h-8 px-2',
-							hasActiveFilters ? 'text-foreground' : 'text-muted-foreground',
-						)}
-						aria-label='Filter'
-					>
-						<span className='relative'>
-							<ListFilter className='size-4' />
-							{hasActiveFilters && (
-								<span className='absolute -right-0.5 top-0 size-1.5 rounded-full bg-primary' />
-							)}
-						</span>
-					</Button>
-				</DropdownMenuTrigger>
-				<DropdownMenuContent align='end' className='w-56'>
-					<DropdownMenuLabel>Type</DropdownMenuLabel>
-					{typeOptions.map((option) => (
-						<ToolbarOption
-							key={option.key}
-							selected={filters.types.includes(option.key)}
-							onSelect={() => toggleType(option.key)}
-							count={typeCounts.get(option.key) ?? 0}
-						>
-							{option.label}
-						</ToolbarOption>
-					))}
-					{actorOptions.length > 0 && (
-						<>
-							<DropdownMenuSeparator />
-							<DropdownMenuLabel>People</DropdownMenuLabel>
-							{actorOptions.map((actor) => (
-								<ToolbarOption
-									key={actor}
-									selected={filters.actors.includes(actor)}
-									onSelect={() => toggleActor(actor)}
-									count={actorCounts.get(actor) ?? 0}
-								>
-									{actor}
-								</ToolbarOption>
-							))}
-						</>
-					)}
-					{hasActiveFilters && (
-						<>
-							<DropdownMenuSeparator />
-							<DropdownMenuItem onSelect={clearFilters}>
-								<X className='size-3.5' />
-								Clear filters
-							</DropdownMenuItem>
-						</>
-					)}
-				</DropdownMenuContent>
-			</DropdownMenu>
+			<FilterMenu
+				hasActiveFilters={hasActiveFilters}
+				onClear={() => onChange({ ...filters, types: [], actors: [] })}
+			>
+				<FilterMenuSection
+					label='Type'
+					options={typeOptions.map((option) => ({ ...option, count: typeCounts.get(option.key) ?? 0 }))}
+					selected={filters.types}
+					onToggle={(type) => onChange({ ...filters, types: toggleFilterValue(filters.types, type) })}
+				/>
+				<FilterMenuSection
+					separated
+					label='People'
+					options={actorOptions.map((actor) => ({
+						key: actor,
+						label: actor,
+						count: actorCounts.get(actor) ?? 0,
+					}))}
+					selected={filters.actors}
+					onToggle={(actor) => onChange({ ...filters, actors: toggleFilterValue(filters.actors, actor) })}
+				/>
+			</FilterMenu>
 
 			<SimpleTooltip content={SORT_LABELS[filters.sort]}>
 				<Button
@@ -269,30 +205,6 @@ function SortArrows({ sort, className }: { sort: FeedSort; className?: string })
 				<path d='M17 4v16' />
 			</g>
 		</svg>
-	);
-}
-
-function ToolbarOption({
-	selected,
-	onSelect,
-	count,
-	children,
-}: {
-	selected: boolean;
-	onSelect: () => void;
-	count?: number;
-	children: ReactNode;
-}) {
-	return (
-		<DropdownMenuCheckboxItem
-			checked={selected}
-			onSelect={(event) => event.preventDefault()}
-			onCheckedChange={() => onSelect()}
-			className='justify-between gap-4'
-		>
-			<span>{children}</span>
-			{count !== undefined && <span className='text-muted-foreground'>{count}</span>}
-		</DropdownMenuCheckboxItem>
 	);
 }
 

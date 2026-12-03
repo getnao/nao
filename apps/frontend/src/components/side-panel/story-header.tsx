@@ -33,6 +33,7 @@ import {
 import { useMentionedStoriesContext } from '@/contexts/mentioned-stories';
 import { useEffectiveUserGroupFeatures } from '@/hooks/use-effective-user-group-features';
 import { useIsMobile } from '@/hooks/use-is-mobile';
+import { useLiveStoryHint } from '@/hooks/use-live-story-hint';
 import { useMovableStory } from '@/hooks/use-movable-story';
 import { StoryMonitoringMenuItem } from '@/components/story-monitoring-dialog';
 import { StoryFolderPickerDialog, StoryMoveToFolderMenuItem } from '@/components/story-move-to-folder';
@@ -48,6 +49,7 @@ import {
 import { describeViewedVersion, StoryVersionNav } from '@/components/story-version-nav';
 import { EditableStoryTitle } from '@/components/editable-story-title';
 import { Button } from '@/components/ui/button';
+import { Popover, PopoverAnchor, PopoverArrow, PopoverContent } from '@/components/ui/popover';
 import { trpc } from '@/main';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import {
@@ -266,40 +268,46 @@ export const StoryHeader = memo(function StoryHeader({
 
 	const liveControls = (!isReadonlyMode || isReplay) && (
 		<>
-			<Tooltip>
-				<TooltipTrigger asChild>
-					<span className='inline-flex' tabIndex={isLiveUpdating ? 0 : undefined}>
-						<button
-							type='button'
-							onClick={onOpenLiveSettings}
-							disabled={isReadonlyMode || isAgentRunning || isLiveUpdating}
-							className={cn(
-								'flex items-center gap-2 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 border hover:bg-secondary rounded-full px-2 py-0.75',
-								isLiveUpdating && 'pointer-events-none',
-							)}
-						>
-							<Activity className='size-3.5 text-foreground' strokeWidth={2.25} />
-							<span className='text-xs font-medium whitespace-nowrap'>Live story</span>
-							{isLiveUpdating ? (
-								<Loader2 className='size-3.5 animate-spin' strokeWidth={2.25} />
-							) : (
-								<SwitchIndicator checked={isLive} />
-							)}
-						</button>
-					</span>
-				</TooltipTrigger>
-				<TooltipContent>
-					{isLiveUpdating
-						? 'Updating...'
-						: isReadonlyMode
-							? isLive
-								? 'Live mode on'
-								: 'Live mode off'
-							: isLive
-								? 'Live story settings'
-								: 'Enable live mode'}
-				</TooltipContent>
-			</Tooltip>
+			<LiveStoryHint
+				storyId={storyId}
+				isEligible={!isLive && !isReadonlyMode && !isAgentRunning && !isLiveUpdating}
+				onSetUp={onOpenLiveSettings}
+			>
+				<Tooltip>
+					<TooltipTrigger asChild>
+						<span className='inline-flex' tabIndex={isLiveUpdating ? 0 : undefined}>
+							<button
+								type='button'
+								onClick={onOpenLiveSettings}
+								disabled={isReadonlyMode || isAgentRunning || isLiveUpdating}
+								className={cn(
+									'flex items-center gap-2 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 border hover:bg-secondary rounded-full px-2 py-0.75',
+									isLiveUpdating && 'pointer-events-none',
+								)}
+							>
+								<Activity className='size-3.5 text-foreground' strokeWidth={2.25} />
+								<span className='text-xs font-medium whitespace-nowrap'>Live story</span>
+								{isLiveUpdating ? (
+									<Loader2 className='size-3.5 animate-spin' strokeWidth={2.25} />
+								) : (
+									<SwitchIndicator checked={isLive} />
+								)}
+							</button>
+						</span>
+					</TooltipTrigger>
+					<TooltipContent>
+						{isLiveUpdating
+							? 'Updating...'
+							: isReadonlyMode
+								? isLive
+									? 'Live mode on'
+									: 'Live mode off'
+								: isLive
+									? 'Live story settings'
+									: 'Enable live mode'}
+					</TooltipContent>
+				</Tooltip>
+			</LiveStoryHint>
 			{isLive && (
 				<>
 					{cachedAt && <LiveStoryTimestamp cachedAt={cachedAt} />}
@@ -602,4 +610,67 @@ function isCustomStoryViewModeControls(
 	controls: StoryViewModeControls | CustomStoryViewModeControls,
 ): controls is CustomStoryViewModeControls {
 	return isCustomStoryViewMode(controls.viewMode);
+}
+
+/** Points first-time users to the live toggle of a story they just got, a few times before the story card takes over. */
+function LiveStoryHint({
+	storyId,
+	isEligible,
+	onSetUp,
+	children,
+}: {
+	storyId?: string | null;
+	isEligible: boolean;
+	onSetUp: () => void;
+	children: React.ReactNode;
+}) {
+	const hint = useLiveStoryHint(storyId, isEligible);
+	const isOpen = hint.isOpen;
+
+	const handleSetUp = () => {
+		hint.dismiss();
+		onSetUp();
+	};
+
+	const handleOpenChange = (open: boolean) => {
+		if (!open) {
+			hint.dismiss();
+		}
+	};
+
+	return (
+		<Popover open={isOpen} onOpenChange={handleOpenChange}>
+			<PopoverAnchor asChild>
+				<span className={cn('inline-flex rounded-full', isOpen && 'ring-2 ring-primary')}>{children}</span>
+			</PopoverAnchor>
+			<PopoverContent
+				className='flex w-72 flex-col gap-2 rounded-xl p-3'
+				sideOffset={10}
+				collisionPadding={12}
+				onOpenAutoFocus={(event) => event.preventDefault()}
+			>
+				<PopoverArrow asChild width={16} height={8}>
+					<svg viewBox='0 0 16 8' className='overflow-visible' aria-hidden>
+						<polygon points='0,-1 16,-1 16,-0.5 8,7.5 0,-0.5' className='fill-popover' />
+						<polyline points='0,-0.5 8,7.5 16,-0.5' className='fill-none stroke-border' />
+					</svg>
+				</PopoverArrow>
+				<p className='text-sm font-medium'>Keep this story up to date</p>
+				<p className='text-xs text-muted-foreground'>Turn on live mode to re-run its queries on a schedule.</p>
+				<div className='flex justify-end gap-1'>
+					<Button
+						variant='ghost'
+						size='sm'
+						className='rounded-full text-muted-foreground'
+						onClick={hint.dismiss}
+					>
+						Got it
+					</Button>
+					<Button variant='primary-gradient' size='sm' className='rounded-full' onClick={handleSetUp}>
+						Set up
+					</Button>
+				</div>
+			</PopoverContent>
+		</Popover>
+	);
 }

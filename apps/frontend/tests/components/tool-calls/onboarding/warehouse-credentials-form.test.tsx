@@ -88,7 +88,9 @@ describe('WarehouseCredentialsForm', () => {
 
 		fireEvent.change(screen.getByLabelText(/^Password/), { target: { value: 'secret' } });
 		fireEvent.change(screen.getByLabelText(/^Password/), { target: { value: '' } });
-		await screen.findByText('Required');
+		const passwordError = await screen.findByText('Required');
+		expect(passwordError.parentElement?.querySelector('label')?.textContent).toBe('Password');
+		expect(screen.getByLabelText(/^Password/).getAttribute('aria-invalid')).toBe('true');
 		fireEvent.change(container.querySelector('select') as HTMLSelectElement, {
 			target: { value: 'private_key' },
 		});

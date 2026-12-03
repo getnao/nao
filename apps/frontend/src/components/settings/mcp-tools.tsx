@@ -112,6 +112,21 @@ const MCP_TOOL_GROUPS: McpToolGroup[] = [
 		],
 	},
 	{
+		title: 'Story monitoring',
+		availability: 'Admins',
+		tools: [
+			{
+				name: 'get_stories_monitoring',
+				description: 'Lists every story of the project with its readers, refresh failures and cost.',
+			},
+			{ name: 'get_story_monitoring', description: 'Fetches the failed refreshes and daily cost of a story.' },
+			{
+				name: 'bulk_update_stories',
+				description: 'Archives or restores several stories, or changes their schedule and cost limit.',
+			},
+		],
+	},
+	{
 		title: 'Member budgets',
 		availability: 'Admins',
 		condition: 'License',

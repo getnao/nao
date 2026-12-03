@@ -1,8 +1,8 @@
-import { Link } from '@tanstack/react-router';
+import { useNavigate } from '@tanstack/react-router';
 import type { MonitoringTab } from '@/lib/monitoring-tabs';
 import { MonitoringRangeSelect } from '@/components/monitoring/monitoring-filters';
+import { TabBar } from '@/components/ui/tab-bar';
 import { useMonitoringFilters } from '@/hooks/use-monitoring-filters';
-import { cn } from '@/lib/utils';
 
 interface MonitoringHeaderProps {
 	tabs: MonitoringTab[];
@@ -21,37 +21,30 @@ export function MonitoringHeader({ tabs, activeTab }: MonitoringHeaderProps) {
 						What happens on this project, and what needs a look.
 					</p>
 				</div>
-				{activeTab && <MonitoringRangeSelect value={range} onChange={setRange} />}
+				{activeTab?.id === 'automations' && <MonitoringRangeSelect value={range} onChange={setRange} />}
 			</div>
-			<MonitoringTabsNav tabs={tabs} activeTabId={activeTab?.id} />
+			{activeTab && <MonitoringTabsNav tabs={tabs} activeTab={activeTab} />}
 		</header>
 	);
 }
 
-function MonitoringTabsNav({ tabs, activeTabId }: { tabs: MonitoringTab[]; activeTabId: string | undefined }) {
+function MonitoringTabsNav({ tabs, activeTab }: { tabs: MonitoringTab[]; activeTab: MonitoringTab }) {
 	const { range } = useMonitoringFilters();
+	const navigate = useNavigate();
 
 	return (
-		<nav aria-label='Monitoring sections' className='-mb-px flex overflow-x-auto border-b border-border'>
-			{tabs.map((tab) => {
-				const isActive = tab.id === activeTabId;
-				return (
-					<Link
-						key={tab.id}
-						to={tab.to}
-						search={{ range }}
-						aria-current={isActive ? 'page' : undefined}
-						className={cn(
-							'-mb-px shrink-0 whitespace-nowrap border-b-2 px-3 py-2.5 text-sm font-medium transition-colors',
-							isActive
-								? 'border-primary text-foreground'
-								: 'border-transparent text-muted-foreground hover:text-foreground',
-						)}
-					>
-						{tab.label}
-					</Link>
-				);
-			})}
-		</nav>
+		<TabBar
+			idBase='monitoring'
+			label='Monitoring sections'
+			tabs={tabs.map((tab) => ({ id: tab.id, label: tab.label }))}
+			activeTab={activeTab.id}
+			onTabChange={(nextTabId) => {
+				const nextTab = tabs.find((tab) => tab.id === nextTabId);
+				if (nextTab) {
+					void navigate({ to: nextTab.to, search: { range } });
+				}
+			}}
+			className='border-b'
+		/>
 	);
 }

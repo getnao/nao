@@ -1,4 +1,4 @@
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { McpServer } from '@modelcontextprotocol/server';
 import {
 	CONTEXT_RECOMMENDATION_CATEGORY_LABELS,
 	normalizeContextRecommendationCategory,
