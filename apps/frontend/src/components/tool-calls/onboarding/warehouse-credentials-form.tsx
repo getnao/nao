@@ -30,31 +30,43 @@ import { Switch } from '@/components/ui/switch';
 
 interface WarehouseCredentialsFormProps {
 	provider: SqlProvider;
-	onSubmit: (values: WarehouseCredentialsFormValues) => Promise<void>;
+	onSubmit?: (values: WarehouseCredentialsFormValues) => Promise<void>;
+	onSubmitAction?: () => Promise<void>;
 	onCancel?: () => void;
 	isValidating: boolean;
 	isPending: boolean;
 	error: { message: string } | null;
 	initialValues?: WarehouseCredentialsFormValues;
 	onValuesChange?: (values: WarehouseCredentialsFormValues) => void;
+	submitHint?: string;
+	submitLabel?: string;
+	pendingLabel?: string;
+	isDisabled?: boolean;
+	submitDisabled?: boolean;
 }
 
 export function WarehouseCredentialsForm({
 	provider,
 	onSubmit,
+	onSubmitAction,
 	onCancel,
 	isValidating,
 	isPending,
 	error,
 	initialValues,
 	onValuesChange,
+	submitHint,
+	submitLabel = 'Connect',
+	pendingLabel = 'Starting setup…',
+	isDisabled = false,
+	submitDisabled,
 }: WarehouseCredentialsFormProps) {
 	const settings = SQL_PROVIDER_SETTINGS[provider];
 	const hasField = (field: WarehouseCredentialField) => providerHasField(provider, field);
 	const form = useForm({
 		defaultValues: initialValues ?? getWarehouseCredentialsDefaults(provider),
 		onSubmit: async ({ value }) => {
-			await onSubmit(value);
+			await onSubmit?.(value);
 		},
 	});
 	const replaceDefaultPort = (currentDefault: number, nextDefault: number) => {
@@ -67,14 +79,16 @@ export function WarehouseCredentialsForm({
 		<form
 			onSubmit={(event) => {
 				event.preventDefault();
-				form.handleSubmit();
+				if (onSubmit) {
+					form.handleSubmit();
+				}
 			}}
 			className='flex flex-col gap-4'
 		>
 			<form.Subscribe selector={(state) => state.values}>
 				{(values) => <FormValuesObserver values={values} onChange={onValuesChange} />}
 			</form.Subscribe>
-			<fieldset disabled={isValidating || isPending}>
+			<fieldset disabled={isDisabled || isValidating || isPending}>
 				<div className='grid gap-4 sm:grid-cols-2 [&>*]:min-w-0'>
 					{provider === 'bigquery' && (
 						<>
@@ -547,26 +561,40 @@ export function WarehouseCredentialsForm({
 					{error.message}
 				</Callout>
 			)}
-			<form.Subscribe selector={(state) => state.canSubmit}>
-				{(canSubmit) => (
-					<div className='flex justify-end gap-2'>
-						{onCancel && (
-							<Button variant='ghost' size='sm' type='button' className='rounded-full' onClick={onCancel}>
-								Cancel
-							</Button>
-						)}
-						<Button
-							size='sm'
-							type='submit'
-							className='rounded-full'
-							disabled={!canSubmit || isValidating || isPending}
-							isLoading={isValidating || isPending}
-						>
-							{isValidating ? 'Checking connection…' : isPending ? 'Starting setup…' : 'Connect'}
-						</Button>
-					</div>
-				)}
-			</form.Subscribe>
+			{(onSubmit || onSubmitAction) && (
+				<form.Subscribe selector={(state) => state.canSubmit}>
+					{(canSubmit) => (
+						<div className='flex items-center gap-3'>
+							{submitHint && <p className='text-xs text-muted-foreground'>{submitHint}</p>}
+							<div className='ml-auto flex gap-2'>
+								{onCancel && (
+									<Button
+										variant='ghost'
+										size='sm'
+										type='button'
+										className='rounded-full'
+										onClick={onCancel}
+									>
+										Cancel
+									</Button>
+								)}
+								<Button
+									size='sm'
+									type={onSubmitAction ? 'button' : 'submit'}
+									className='rounded-full'
+									disabled={(submitDisabled ?? !canSubmit) || isValidating || isPending}
+									isLoading={isValidating || isPending}
+									onClick={
+										onSubmitAction ? () => void onSubmitAction().catch(() => undefined) : undefined
+									}
+								>
+									{isValidating ? 'Checking connection…' : isPending ? pendingLabel : submitLabel}
+								</Button>
+							</div>
+						</div>
+					)}
+				</form.Subscribe>
+			)}
 		</form>
 	);
 }

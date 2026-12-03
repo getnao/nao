@@ -1546,3 +1546,115 @@ function parseGitlabRepoFullName(url: string): string | null {
 	const match = url.match(new RegExp(`${escapeRegExp(host)}[:/](.+?)(?:\\.git)?(?:[#?].*)?$`, 'i'));
 	return match ? match[1] : null;
 }
+
+export function createNewConnectionName(content: string, provider: string, storedNames: Iterable<string>): string {
+	const configuredNames =
+		extractWarehouseConfigSummaryFromYaml(content)?.connections.map((connection) => connection.name) ?? [];
+	const names = new Set([...configuredNames, ...storedNames].map((name) => normalizeWarehouseEnvSegment(name)));
+
+	for (let suffix = 1; ; suffix++) {
+		const candidate = suffix === 1 ? provider : `${provider}-${suffix}`;
+		if (!names.has(normalizeWarehouseEnvSegment(candidate))) {
+			return candidate;
+		}
+	}
+}
+
+export function appendWarehouseConnectionToYaml({
+	content,
+	configHash,
+	connectionName,
+	provider,
+	databaseConfig,
+	envVars,
+	reservedEnvVarNames,
+}: {
+	content: string;
+	configHash: string;
+	connectionName: string;
+	provider: string;
+	databaseConfig: Record<string, unknown>;
+	envVars: Record<string, string>;
+	reservedEnvVarNames: Iterable<string>;
+}): { yaml: string; envVars: Record<string, string> } {
+	const hash = createHash('sha256').update(content).digest('hex');
+	if (hash !== configHash) {
+		throw new Error('Config file nao_config.yaml has been modified since it was read.');
+	}
+
+	const document = parseDocument(content);
+	if (document.errors.length > 0) {
+		throw new Error(`Failed to parse config file nao_config.yaml: ${document.errors[0].message}`);
+	}
+
+	const config = document.toJS();
+	if (!isRecord(config) || !Array.isArray(config.databases)) {
+		throw new Error('Config file is not a valid Nao_config.yaml file.');
+	}
+
+	const existingNames = getWarehouseConnectionNames(config);
+	if (existingNames.includes(connectionName)) {
+		throw new Error(`Connection name "${connectionName}" already exists in the config file.`);
+	}
+	assertUniqueWarehouseEnvPrefixes([...existingNames, connectionName]);
+
+	const usedEnvVarNames = new Set(reservedEnvVarNames);
+	for (const reference of content.matchAll(NAO_CONFIG_ENV_PATTERN)) {
+		usedEnvVarNames.add(reference[1]);
+	}
+
+	const onboardingPrefix = `NAO_ONBOARDING_${normalizeWarehouseEnvSegment(provider)}_`;
+	const renamedEnvVars: Record<string, string> = {};
+	const envVarRenames = new Map<string, string>();
+
+	for (const [oldName, value] of Object.entries(envVars)) {
+		if (!oldName.startsWith(onboardingPrefix)) {
+			throw new Error(`Unexpected onboarding environment variable: ${oldName}`);
+		}
+		const fieldName = oldName.slice(onboardingPrefix.length);
+		const baseName = toWarehouseEnvVarName(connectionName, fieldName);
+		const newName = toFreshWarehouseEnvVarName(baseName, usedEnvVarNames);
+		envVarRenames.set(oldName, newName);
+		renamedEnvVars[newName] = value;
+		usedEnvVarNames.add(newName);
+	}
+
+	const remappedConfig = remapWarehouseEnvReferences(databaseConfig, envVarRenames);
+	const fields = Object.fromEntries(
+		Object.entries(remappedConfig).filter(([name]) => !['name', 'type', 'templates'].includes(name)),
+	);
+
+	document.addIn(['databases'], {
+		name: connectionName,
+		type: provider,
+		...fields,
+		templates: ['columns', 'preview'],
+	});
+
+	return {
+		yaml: document.toString(),
+		envVars: renamedEnvVars,
+	};
+}
+
+function remapWarehouseEnvReferences(value: unknown, renames: Map<string, string>): Record<string, unknown> {
+	const remap = (item: unknown): unknown => {
+		if (typeof item === 'string') {
+			return item.replace(NAO_CONFIG_ENV_PATTERN, (reference, oldName: string) => {
+				const newName = renames.get(oldName);
+				if (!newName) {
+					throw new Error(`Missing value for environment variable ${oldName}.`);
+				}
+				return reference.replace(oldName, newName);
+			});
+		}
+		if (Array.isArray(item)) {
+			return item.map(remap);
+		}
+		if (isRecord(item)) {
+			return Object.fromEntries(Object.entries(item).map(([key, child]) => [key, remap(child)]));
+		}
+		return item;
+	};
+	return remap(value) as Record<string, unknown>;
+}
