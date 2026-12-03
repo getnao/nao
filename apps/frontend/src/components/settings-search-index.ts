@@ -2105,8 +2105,9 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 		search: { tab: 'stories' },
 		section: 'Stories',
 		title: 'Charts',
-		description: 'Series palette, grid lines and bar radius for story charts.',
-		keywords: ['chart', 'palette', 'series', 'grid', 'bar radius'],
+		description:
+			'Series palette for charts in stories, chats and settings; grid lines and bar radius for story charts.',
+		keywords: ['chart', 'palette', 'series', 'grid', 'bar radius', 'chat'],
 		adminOnly: true,
 	},
 
