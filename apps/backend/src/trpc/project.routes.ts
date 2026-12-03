@@ -116,7 +116,7 @@ import {
 	extractRequiredEnvVars,
 } from '../utils/nao-config';
 import { findConfigLlmProvider } from '../utils/nao-config-llm';
-import { withQueryResultPreviewsInChat } from '../utils/query-result-preview';
+import { toChatPreview } from '../utils/query-result-preview';
 import { assertSafeHost, parseAndValidateGeoJson, safeFetch } from '../utils/safe-fetch';
 import { buildCredentialPreviews, getProcessEnvSourcedVarNames, previewApiKey } from '../utils/utils';
 import {
@@ -1662,7 +1662,7 @@ export const projectRoutes = {
 			}
 
 			return {
-				...withQueryResultPreviewsInChat(chat),
+				...toChatPreview(chat),
 				ownerId: ownerId ?? null,
 				ownerName,
 				chatOwnerId: ownerId ?? null,
