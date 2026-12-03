@@ -505,6 +505,8 @@ export const WAREHOUSE_PROVIDERS = Object.keys(WAREHOUSE_PROVIDER_CATALOG) as [
 	...WarehouseProvider[],
 ];
 
+const WAREHOUSE_DATA_SCOPE_FIELDS = new Set(['catalog', 'database', 'dataset_id', 'project_id', 'schema_name']);
+
 export function getWarehouseIdentifierField(provider: WarehouseProvider): string {
 	const definition: WarehouseProviderDefinition = WAREHOUSE_PROVIDER_CATALOG[provider];
 	return definition.identifierField ?? 'database';
@@ -524,6 +526,10 @@ export function getWarehouseCredentialField(
 ): WarehouseCredentialFieldDefinition | undefined {
 	const definition: WarehouseProviderDefinition = WAREHOUSE_PROVIDER_CATALOG[provider];
 	return definition.fields.find((field) => field.yamlKey === yamlKey);
+}
+
+export function isWarehouseDataScopeField(provider: WarehouseProvider, yamlKey: string): boolean {
+	return WAREHOUSE_DATA_SCOPE_FIELDS.has(yamlKey) && getWarehouseCredentialField(provider, yamlKey) !== undefined;
 }
 
 export function getWarehouseCredentialLabel(provider: WarehouseProvider, fieldPath: string): string {
