@@ -229,7 +229,8 @@ export function OwnedStoryPage({
 										canEditCharts &&
 											editor.versionNav.isViewingLatest &&
 											!isChatRunning &&
-											presence.canEdit,
+											presence.canEdit &&
+											!editor.isCodeDirty,
 										{
 											chatId,
 											storySlug,
@@ -238,7 +239,7 @@ export function OwnedStoryPage({
 											storyVersion: editor.versionNav.storedVersionNumber || undefined,
 										},
 										<PreviewContent
-											code={editor.code}
+											code={editor.codeDraft}
 											queryData={queryData}
 											theme={storyTheme}
 											chatId={chatId}

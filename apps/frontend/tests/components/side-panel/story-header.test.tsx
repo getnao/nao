@@ -230,10 +230,11 @@ describe('StoryHeader editing subheader', () => {
 		expect(screen.getByRole('button', { name: /save/i })).toBeDefined();
 	});
 
-	it('hides save controls in Preview mode', () => {
+	it('hides save controls in Preview mode when the story is clean', () => {
 		renderHeader({ viewMode: 'preview' });
 
 		expect(screen.queryByText('Editing')).toBeNull();
+		expect(screen.queryByText('Unsaved changes')).toBeNull();
 		expect(screen.queryByRole('button', { name: /save/i })).toBeNull();
 	});
 
@@ -242,6 +243,14 @@ describe('StoryHeader editing subheader', () => {
 
 		expect(screen.getByText('Editing code')).toBeDefined();
 		expect(screen.getByRole('button', { name: /save/i })).toBeDefined();
+	});
+
+	it('keeps save controls in Preview when the code draft is dirty', () => {
+		renderHeader({ viewMode: 'preview', isCodeDirty: true });
+
+		expect(screen.getByText('Unsaved changes')).toBeDefined();
+		expect(screen.getByRole('button', { name: /save/i })).toBeDefined();
+		expect(screen.getByRole('button', { name: /cancel/i })).toBeDefined();
 	});
 });
 

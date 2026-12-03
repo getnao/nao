@@ -260,6 +260,35 @@ describe('StoryPageHeader story origin', () => {
 	});
 });
 
+describe('StoryPageHeader editing subheader', () => {
+	it('hides save controls in Preview when the story is clean', () => {
+		renderPageHeader({
+			title: 'Revenue',
+			viewModeControls: { viewMode: 'preview', onViewModeChange: vi.fn() },
+		});
+
+		expect(screen.queryByText('Unsaved changes')).toBeNull();
+		expect(screen.queryByRole('button', { name: /save/i })).toBeNull();
+	});
+
+	it('keeps save controls in Preview when the code draft is dirty', () => {
+		renderPageHeader({
+			title: 'Revenue',
+			viewModeControls: {
+				viewMode: 'preview',
+				onViewModeChange: vi.fn(),
+				isCodeDirty: true,
+				onSave: vi.fn(),
+				onCancel: vi.fn(),
+			},
+		});
+
+		expect(screen.getByText('Unsaved changes')).toBeDefined();
+		expect(screen.getByRole('button', { name: /save/i })).toBeDefined();
+		expect(screen.getByRole('button', { name: /cancel/i })).toBeDefined();
+	});
+});
+
 describe('StoryPageHeader on an older version', () => {
 	afterEach(cleanup);
 

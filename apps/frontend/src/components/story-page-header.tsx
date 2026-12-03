@@ -336,22 +336,17 @@ function StorySubHeader({
 		viewModeControls && !isCustomStoryViewModeControls(viewModeControls) ? viewModeControls : undefined;
 	const viewMode = classicControls?.viewMode ?? 'preview';
 	const isCodeDirty = classicControls?.isCodeDirty ?? false;
-	const isEditing = viewMode === 'edit' || (viewMode === 'code' && isCodeDirty);
+	const isEditing = viewMode === 'edit' || isCodeDirty;
 
 	if (classicControls && isEditing) {
 		const { onViewModeChange, onCancel, isCodeValid = true, onSave, isSaving = false, saveError } = classicControls;
-		const isEditingCode = viewMode === 'code' && isCodeDirty;
 		return (
 			<div className='flex items-center justify-between gap-3 border-b bg-muted/40 px-4 py-2 md:px-6'>
 				{saveError ? (
 					<SaveErrorAlert message={saveError} />
 				) : (
 					<span className='text-xs text-muted-foreground'>
-						{viewMode === 'edit'
-							? 'Editing'
-							: isCodeValid
-								? 'Editing code'
-								: 'Fix validation errors to save'}
+						{unsavedStoryBannerLabel(viewMode, isCodeValid)}
 					</span>
 				)}
 				<div className='flex items-center gap-2'>
@@ -367,7 +362,7 @@ function StorySubHeader({
 						variant='primary-gradient'
 						size='sm'
 						onClick={onSave}
-						disabled={isSaving || (isEditingCode && !isCodeValid)}
+						disabled={isSaving || (viewMode === 'code' && !isCodeValid)}
 						isLoading={isSaving}
 						className='gap-1.5'
 					>
@@ -408,6 +403,16 @@ function StorySubHeader({
 	}
 
 	return null;
+}
+
+function unsavedStoryBannerLabel(viewMode: string, isCodeValid: boolean) {
+	if (viewMode === 'edit') {
+		return 'Editing';
+	}
+	if (viewMode === 'code') {
+		return isCodeValid ? 'Editing code' : 'Fix validation errors to save';
+	}
+	return 'Unsaved changes';
 }
 
 function SaveErrorAlert({ message }: { message: string }) {

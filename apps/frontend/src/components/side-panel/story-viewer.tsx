@@ -289,10 +289,10 @@ function ClassicStoryViewer({ chatId, storySlug, isReadonlyMode: readonlyProp, i
 		isViewingLatest,
 		latestQueryData: queryData ?? null,
 	});
-	const tabs = useMemo(
-		() => (isStoryStreaming ? parseStreamingStoryTabs(storyCode ?? '') : parseStoryTabs(storyCode ?? '')),
-		[storyCode, isStoryStreaming],
-	);
+	const storyBuffer = useStoryEditBuffer(storyCode ?? '');
+	const isCodeDirty = storyBuffer.isDirty;
+	const previewSourceCode = isCodeDirty ? storyBuffer.getCode() : (storyCode ?? '');
+	const tabs = isStoryStreaming ? parseStreamingStoryTabs(storyCode ?? '') : parseStoryTabs(previewSourceCode);
 	const isTabbedStory = Boolean(tabs?.length);
 	const [activeTab, setActiveTabIndex] = useActiveStoryTab({
 		tabs,
@@ -300,8 +300,6 @@ function ClassicStoryViewer({ chatId, storySlug, isReadonlyMode: readonlyProp, i
 		initialIndex: initialTabIndex,
 		followNewTabs: isStoryStreaming,
 	});
-	const storyBuffer = useStoryEditBuffer(storyCode ?? '');
-	const isCodeDirty = storyBuffer.isDirty;
 	useTrackViewDuration({
 		assetType: 'story',
 		chatId,
@@ -349,7 +347,6 @@ function ClassicStoryViewer({ chatId, storySlug, isReadonlyMode: readonlyProp, i
 		isDirty,
 		isCodeValid,
 		isSaving,
-		save: saveCurrentVersion,
 		requestExit: exitGuard.requestExit,
 	});
 	useCodeRevealFollower(resolvedStorySlug, () => transitions.requestViewMode('code'));
@@ -573,7 +570,8 @@ function ClassicStoryViewer({ chatId, storySlug, isReadonlyMode: readonlyProp, i
 						!archivedAt &&
 						!isAgentRunning &&
 						presence.canEdit &&
-						viewMode !== 'edit',
+						viewMode !== 'edit' &&
+						!isCodeDirty,
 					{
 						chatId,
 						storySlug: resolvedStorySlug,
@@ -594,16 +592,16 @@ function ClassicStoryViewer({ chatId, storySlug, isReadonlyMode: readonlyProp, i
 									code={
 										isTabbedStory && tabs
 											? tabs[activeTab].innerCode
-											: stripStoryTabsMarkup(storyCode)
+											: stripStoryTabsMarkup(codeDraft)
 									}
-									fullCode={storyCode}
+									fullCode={codeDraft}
 									cacheSchedule={cacheSchedule}
 									queryData={versionQueryData}
 									chatId={chatId}
 									storyId={storyId}
 									storySlug={resolvedStorySlug}
 									versionKey={isViewingLatest ? undefined : currentVersionNumber}
-									filtersEnabled={isViewingLatest && isStorySaved && !isStoryUpdating}
+									filtersEnabled={isViewingLatest && isStorySaved && !isStoryUpdating && !isCodeDirty}
 									isStreaming={isStoryStreaming}
 									isDataPending={isVersionQueryDataPending}
 									isViewingLatest={isViewingLatest}
