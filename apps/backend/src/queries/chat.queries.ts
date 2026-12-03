@@ -201,27 +201,18 @@ export const getChat = async (
 		includeFeedback: false,
 	},
 ): Promise<[UIChat, userId: string] | []> => {
-	const rows = await db
-		.select({
-			chat: s.chat,
-			chat_message: s.chatMessage,
-			message_part: selectMessagePartColumns(opts),
-			message_feedback: s.messageFeedback,
-		})
-		.from(s.chat)
-		.innerJoin(s.chatMessage, eq(s.chatMessage.chatId, s.chat.id))
-		.where(and(eq(s.chatMessage.chatId, chatId), isNull(s.chatMessage.supersededAt), isNull(s.chat.deletedAt)))
-		.innerJoin(s.messagePart, eq(s.messagePart.messageId, s.chatMessage.id))
-		.leftJoin(s.messageFeedback, eq(s.messageFeedback.messageId, s.chatMessage.id))
-		.orderBy(asc(s.chatMessage.createdAt), asc(s.messagePart.order))
-		.execute();
-
-	const chat = rows.at(0)?.chat;
-	if (!chat) {
+	const [[chat], result] = await Promise.all([
+		db
+			.select()
+			.from(s.chat)
+			.where(and(eq(s.chat.id, chatId), isNull(s.chat.deletedAt)))
+			.execute(),
+		selectActiveMessageRows(chatId, opts),
+	]);
+	if (!chat || result.length === 0) {
 		return [];
 	}
 
-	const result = opts.includeFeedback ? rows : rows.map(({ message_feedback: _, ...row }) => row);
 	const messages = await withStoryIds(chatId, aggregateChatMessagParts(result));
 	const versionInfoMap = await buildVersionInfoMap(chatId);
 	const messagesWithVersions = messages.map((message) =>
@@ -288,6 +279,59 @@ const buildVersionInfoMap = async (chatId: string): Promise<Map<string, MessageV
 };
 
 /**
+ * The parts are read by message id rather than joined: on a long chat, Postgres would otherwise
+ * scan the whole `message_part` table instead of its message id index.
+ */
+const selectActiveMessageRows = async (
+	chatId: string,
+	opts: { includeFeedback?: boolean; queryResultPreviews?: boolean },
+): Promise<
+	{ chat_message: DBChatMessage; message_part: DBMessagePart; message_feedback?: MessageFeedback | null }[]
+> => {
+	const messageRows = await db
+		.select({ chat_message: s.chatMessage, message_feedback: s.messageFeedback })
+		.from(s.chatMessage)
+		.leftJoin(s.messageFeedback, eq(s.messageFeedback.messageId, s.chatMessage.id))
+		.where(and(eq(s.chatMessage.chatId, chatId), isNull(s.chatMessage.supersededAt)))
+		.orderBy(asc(s.chatMessage.createdAt))
+		.execute();
+	if (messageRows.length === 0) {
+		return [];
+	}
+
+	const parts = await db
+		.select(selectMessagePartColumns(opts))
+		.from(s.messagePart)
+		.where(
+			inArray(
+				s.messagePart.messageId,
+				messageRows.map((row) => row.chat_message.id),
+			),
+		)
+		.orderBy(asc(s.messagePart.order))
+		.execute();
+	const partsByMessageId = groupPartsByMessageId(parts);
+
+	return messageRows.flatMap(({ chat_message, message_feedback }) =>
+		(partsByMessageId.get(chat_message.id) ?? []).map((message_part) => ({
+			chat_message,
+			message_part,
+			...(opts.includeFeedback && { message_feedback }),
+		})),
+	);
+};
+
+const groupPartsByMessageId = (parts: DBMessagePart[]): Map<string, DBMessagePart[]> => {
+	const partsByMessageId = new Map<string, DBMessagePart[]>();
+	for (const part of parts) {
+		const messageParts = partsByMessageId.get(part.messageId) ?? [];
+		messageParts.push(part);
+		partsByMessageId.set(part.messageId, messageParts);
+	}
+	return partsByMessageId;
+};
+
+/**
  * With `queryResultPreviews`, a large query result is read as its stored preview, so the database
  * never reads nor sends its full rows. Callers that need the rows load them by query id.
  */
@@ -347,14 +391,7 @@ export const getChatMessages = async (
 	chatId: string,
 	opts: { queryResultPreviews?: boolean } = {},
 ): Promise<UIMessage[]> => {
-	const result = await db
-		.select({ chat_message: s.chatMessage, message_part: selectMessagePartColumns(opts) })
-		.from(s.chatMessage)
-		.where(and(eq(s.chatMessage.chatId, chatId), isNull(s.chatMessage.supersededAt)))
-		.innerJoin(s.messagePart, eq(s.messagePart.messageId, s.chatMessage.id))
-		.orderBy(asc(s.chatMessage.createdAt), asc(s.messagePart.order))
-		.execute();
-
+	const result = await selectActiveMessageRows(chatId, opts);
 	return withStoryIds(chatId, aggregateChatMessagParts(result));
 };
 

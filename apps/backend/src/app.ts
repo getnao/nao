@@ -510,6 +510,8 @@ const isReservedBackendPath = (url: string) => {
 
 /** Hashed build chunks must 404 when missing (e.g. after a deploy) rather than fall back to index.html. */
 const isBuiltAssetPath = (url: string) => url.startsWith('/assets/');
+/** Vite names every built asset after its content hash, so a cached copy never goes stale. */
+const BUILT_ASSET_CACHE_CONTROL = 'public, max-age=31536000, immutable';
 
 console.log('Static root:', staticRoot || 'Not found (API-only mode)');
 
@@ -532,6 +534,11 @@ if (staticRoot) {
 		root: staticRoot,
 		prefix: '/',
 		wildcard: false,
+		setHeaders: (reply) => {
+			if (isBuiltAssetPath(reply.request.url)) {
+				reply.header('cache-control', BUILT_ASSET_CACHE_CONTROL);
+			}
+		},
 	});
 }
 
