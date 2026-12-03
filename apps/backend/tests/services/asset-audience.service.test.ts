@@ -61,7 +61,107 @@ describe('getAssetAudience', () => {
 		expect(audience.daily.page_view).toHaveLength(14);
 		expect(audience.daily.page_view.slice(-2)).toEqual([2, 1]);
 		expect(audience.activity).toEqual([
-			expect.objectContaining({ actorName: 'Marc Dubois', type: 'page_view', count: 3 }),
+			expect.objectContaining({ actorName: 'Marc Dubois', type: 'page_view', count: 1, durationMs: null }),
+			expect.objectContaining({ actorName: 'Marc Dubois', type: 'page_view', count: 1, durationMs: null }),
+			expect.objectContaining({ actorName: 'Marc Dubois', type: 'page_view', count: 1, durationMs: null }),
+		]);
+	});
+
+	it('counts each logged-in visitor once, including someone who only left time spent', async () => {
+		const eighteenMinutes = 18 * 60_000;
+		await insertStoryEvents([
+			{ actor: MARC_ID, hoursAgo: 2, metadata: { type: 'page_view' } },
+			{ actor: MARC_ID, hoursAgo: 3, metadata: { type: 'page_view' } },
+			{
+				actor: JULIE_ID,
+				hoursAgo: 1,
+				metadata: {
+					type: 'view_duration',
+					durationMs: eighteenMinutes,
+					startedAt: NOW.getTime() - HOUR_MS,
+				},
+			},
+		]);
+
+		const audience = await getAssetAudience({ assetType: 'story', storyId: STORY_ID }, NOW);
+		const readers = uniqueReaderIds(audience.activity);
+
+		expect(audience.totals.page_view.current).toBe(3);
+		expect(readers).toEqual(new Set([MARC_ID, JULIE_ID]));
+	});
+
+	it('lists time-spent visits instead of every page open, and keeps a long read as one moment', async () => {
+		const eighteenMinutes = 18 * 60_000;
+		await insertStoryEvents([
+			{ actor: MARC_ID, hoursAgo: 2, metadata: { type: 'page_view' } },
+			{ actor: MARC_ID, hoursAgo: 2.1, metadata: { type: 'page_view' } },
+			{ actor: MARC_ID, hoursAgo: 2.2, metadata: { type: 'page_view' } },
+			{
+				actor: MARC_ID,
+				hoursAgo: 2,
+				metadata: {
+					type: 'view_duration',
+					durationMs: eighteenMinutes,
+					startedAt: NOW.getTime() - 2 * HOUR_MS,
+				},
+			},
+			{
+				actor: JULIE_ID,
+				hoursAgo: 5,
+				metadata: { type: 'page_view' },
+			},
+			{
+				actor: JULIE_ID,
+				hoursAgo: 26,
+				metadata: { type: 'page_view' },
+			},
+		]);
+
+		const audience = await getAssetAudience({ assetType: 'story', storyId: STORY_ID }, NOW);
+
+		expect(audience.totals.page_view).toEqual({ current: 3, previous: 0 });
+		expect(audience.activity.filter((row) => row.type === 'page_view')).toEqual([
+			expect.objectContaining({
+				actorName: 'Marc Dubois',
+				type: 'page_view',
+				count: 1,
+				durationMs: eighteenMinutes,
+			}),
+			expect.objectContaining({ actorName: 'Julie Roux', type: 'page_view', count: 1, durationMs: null }),
+			expect.objectContaining({ actorName: 'Julie Roux', type: 'page_view', count: 1, durationMs: null }),
+		]);
+	});
+
+	it('merges nearby time-spent segments into one visit and splits them after an hour', async () => {
+		const tenMinutes = 10 * 60_000;
+		await insertStoryEvents([
+			{
+				actor: MARC_ID,
+				hoursAgo: 3,
+				metadata: { type: 'view_duration', durationMs: tenMinutes, startedAt: NOW.getTime() - 3 * HOUR_MS },
+			},
+			{
+				actor: MARC_ID,
+				hoursAgo: 3 - 10 / 60,
+				metadata: {
+					type: 'view_duration',
+					durationMs: tenMinutes,
+					startedAt: NOW.getTime() - 3 * HOUR_MS + tenMinutes,
+				},
+			},
+			{
+				actor: MARC_ID,
+				hoursAgo: 1,
+				metadata: { type: 'view_duration', durationMs: tenMinutes, startedAt: NOW.getTime() - HOUR_MS },
+			},
+		]);
+
+		const audience = await getAssetAudience({ assetType: 'story', storyId: STORY_ID }, NOW);
+
+		expect(audience.totals.page_view.current).toBe(2);
+		expect(audience.activity).toEqual([
+			expect.objectContaining({ actorName: 'Marc Dubois', durationMs: tenMinutes }),
+			expect.objectContaining({ actorName: 'Marc Dubois', durationMs: 2 * tenMinutes }),
 		]);
 	});
 
@@ -105,6 +205,10 @@ async function insertStoryEvents(
 	for (const event of events) {
 		await insertEvent({ assetType: 'story', storyId: STORY_ID, ...event });
 	}
+}
+
+function uniqueReaderIds(activity: { type: string; actorUserId: string | null }[]) {
+	return new Set(activity.filter((row) => row.type === 'page_view' && row.actorUserId).map((row) => row.actorUserId));
 }
 
 async function insertEvent(event: {
