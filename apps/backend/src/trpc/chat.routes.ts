@@ -144,11 +144,16 @@ export const chatRoutes = {
 
 	updateTask: protectedProcedure
 		.input(
-			z.object({
-				chatId: z.string(),
-				action: z.enum(CHAT_TASK_ACTIONS),
-				snoozeUntil: z.number().int().positive().optional(),
-			}),
+			z
+				.object({
+					chatId: z.string(),
+					action: z.enum(CHAT_TASK_ACTIONS),
+					snoozeUntil: z.number().int().positive().optional(),
+				})
+				.refine((input) => input.action !== 'snooze' || input.snoozeUntil !== undefined, {
+					message: 'A snooze needs the time it ends.',
+					path: ['snoozeUntil'],
+				}),
 		)
 		.mutation(async ({ input, ctx }): Promise<void> => {
 			const projectId = await chatQueries.getActiveChatProjectId(input.chatId);

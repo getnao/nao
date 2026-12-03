@@ -4,12 +4,15 @@ import * as automationQueries from '../queries/automation.queries';
 import * as chatQueries from '../queries/chat.queries';
 import type { ChatTaskState } from '../queries/chat-task-state.queries';
 import * as chatTaskStateQueries from '../queries/chat-task-state.queries';
+import * as contextRecommendationQueries from '../queries/context-recommendation.queries';
 import type { AutomationIntegrationResult, AutomationRunStatus } from '../types/automation';
+import type { ContextRecommendationRunStatus } from '../types/context-recommendation';
 import { isRecentActivity, resolveChatTaskStatus } from '../utils/chat-task-status';
 import { agentStreamService } from './agent-stream';
 
-const AUTOMATION_RUN_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
-const AUTOMATION_RUN_LIMIT = 50;
+const RUN_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
+const AUTOMATION_RUN_QUERY_LIMIT = 500;
+const SETTLED_RUN_LIMIT = 50;
 
 type TaskBase = Omit<ChatTask, 'status' | 'snoozedUntil'>;
 type TaskSignals = { isRunning: boolean; needsAttention: boolean };
@@ -30,14 +33,16 @@ export async function listChatTasks(userId: string, now = Date.now()): Promise<C
 		listChatsOfUser(userId),
 		automationQueries.listRecentAutomationRunsOfUser(
 			userId,
-			new Date(now - AUTOMATION_RUN_WINDOW_MS),
-			AUTOMATION_RUN_LIMIT,
+			new Date(now - RUN_WINDOW_MS),
+			AUTOMATION_RUN_QUERY_LIMIT,
 		),
 	]);
 	const runningIds = new Set(runningChatIds);
-	const [lastMessageTimes, shareTimes] = await Promise.all([
-		chatTaskStateQueries.listLastMessageTimes(chats.map((chat) => chat.id)),
+	const chatIds = chats.map((chat) => chat.id);
+	const [lastMessageTimes, shareTimes, recommendationRunStatuses] = await Promise.all([
+		chatTaskStateQueries.listLastMessageTimes(chatIds),
 		chatTaskStateQueries.listShareTimes(chats.flatMap((chat) => (chat.shareId ? [chat.shareId] : []))),
+		contextRecommendationQueries.listRecommendationRunStatusesByChatId(chatIds),
 	]);
 
 	const chatTasks = chats.map((chat) => {
@@ -47,10 +52,7 @@ export async function listChatTasks(userId: string, now = Date.now()): Promise<C
 		);
 		return buildTask(
 			toChatTaskBase(chat, activityAt),
-			{
-				isRunning: chat.kind === 'own' && runningIds.has(chat.id),
-				needsAttention: !chat.isSystemRun && isRecentActivity(activityAt, now),
-			},
+			toChatSignals(chat, activityAt, runningIds, recommendationRunStatuses.get(chat.id), now),
 			states.get(chat.id),
 			now,
 		);
@@ -59,7 +61,7 @@ export async function listChatTasks(userId: string, now = Date.now()): Promise<C
 		run.chatId ? [buildRunTask(run, run.chatId, states.get(run.chatId), now)] : [],
 	);
 
-	return [...chatTasks, ...runTasks].sort((a, b) => b.activityAt - a.activityAt);
+	return [...chatTasks, ...capSettledRuns(runTasks)].sort((a, b) => b.activityAt - a.activityAt);
 }
 
 export async function updateChatTask(
@@ -77,14 +79,33 @@ export async function updateChatTask(
 	await chatTaskStateQueries.saveChatTaskState(userId, chatId, states[action]);
 }
 
-/** System runs, such as context recommendations, settle on their own like automation runs. */
-const SYSTEM_RUN_PLATFORMS = new Set(['Context recommendations']);
+async function listChatsOfUser(userId: string): Promise<GroupedChatItem[]> {
+	const { groups } = await chatQueries.listGroupedChats(userId, 'ownership', ['all']);
+	return groups.flatMap((group) => group.chats);
+}
 
-async function listChatsOfUser(userId: string): Promise<(GroupedChatItem & { isSystemRun: boolean })[]> {
-	const { groups } = await chatQueries.listGroupedChats(userId, 'sourcePlatform', ['mine', 'shared_with_me']);
-	return groups.flatMap((group) =>
-		group.chats.map((chat) => ({ ...chat, isSystemRun: SYSTEM_RUN_PLATFORMS.has(group.label ?? '') })),
-	);
+/** A context recommendation run settles on its own like an automation run, unless it failed within the run window. */
+function toChatSignals(
+	chat: GroupedChatItem,
+	activityAt: number,
+	runningIds: Set<string>,
+	recommendationRunStatus: ContextRecommendationRunStatus | undefined,
+	now: number,
+): TaskSignals {
+	const isAgentRunning = chat.kind === 'own' && runningIds.has(chat.id);
+	if (recommendationRunStatus) {
+		return {
+			isRunning: isAgentRunning || recommendationRunStatus === 'running',
+			needsAttention: recommendationRunStatus === 'failed' && now - activityAt < RUN_WINDOW_MS,
+		};
+	}
+	return { isRunning: isAgentRunning, needsAttention: isRecentActivity(activityAt, now) };
+}
+
+/** Every run that needs the user stays, while settled runs keep only the newest few. */
+function capSettledRuns(runTasks: ChatTask[]): ChatTask[] {
+	let settledCount = 0;
+	return runTasks.filter((task) => task.status !== 'settled' || ++settledCount <= SETTLED_RUN_LIMIT);
 }
 
 function toChatTaskBase(chat: GroupedChatItem, activityAt: number): TaskBase {

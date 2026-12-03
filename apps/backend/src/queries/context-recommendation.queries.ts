@@ -12,6 +12,7 @@ import { db, type DBExecutor } from '../db/db';
 import dbConfig, { Dialect } from '../db/dbConfig';
 import {
 	ContextFileReadCost,
+	ContextRecommendationRunStatus,
 	ContextRecommendationStatus,
 	RecommendationInsight,
 	WindowTotals,
@@ -803,3 +804,19 @@ export async function getRecommendationLinksForMessages(
 		.execute();
 	return rows;
 }
+
+/** The latest run status of each chat a context recommendation run wrote to. */
+export const listRecommendationRunStatusesByChatId = async (
+	chatIds: string[],
+): Promise<Map<string, ContextRecommendationRunStatus>> => {
+	if (chatIds.length === 0) {
+		return new Map();
+	}
+	const rows = await db
+		.select({ chatId: s.contextRecommendationRun.chatId, status: s.contextRecommendationRun.status })
+		.from(s.contextRecommendationRun)
+		.where(inArray(s.contextRecommendationRun.chatId, chatIds))
+		.orderBy(asc(s.contextRecommendationRun.startedAt))
+		.execute();
+	return new Map(rows.flatMap((row) => (row.chatId ? [[row.chatId, row.status] as const] : [])));
+};

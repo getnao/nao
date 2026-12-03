@@ -1,5 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlarmClock, BotIcon, Check, ChevronRight, EllipsisVertical, Undo2, UsersIcon } from 'lucide-react';
+import { AlarmClock, BotIcon, Check, ChevronRight, EllipsisVertical, Trash2, Undo2, UsersIcon } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from './ui/button';
 import {
@@ -264,6 +264,7 @@ function TaskMeta({ task }: { task: SidebarTask }) {
 }
 
 function TaskActions({ task, onAction }: { task: SidebarTask; onAction: TaskActionHandler }) {
+	const isDraft = task.status === 'draft';
 	const canSettle = task.status !== 'settled';
 	const canWake = task.status === 'settled' || task.status === 'snoozed';
 
@@ -275,7 +276,7 @@ function TaskActions({ task, onAction }: { task: SidebarTask; onAction: TaskActi
 				event.stopPropagation();
 			}}
 		>
-			{canSettle && (
+			{canSettle && !isDraft && (
 				<Button
 					variant='ghost'
 					size='icon-xs'
@@ -295,8 +296,8 @@ function TaskActions({ task, onAction }: { task: SidebarTask; onAction: TaskActi
 				<DropdownMenuContent className='w-auto min-w-40' onClick={(event) => event.stopPropagation()}>
 					{canSettle && (
 						<DropdownMenuItem onSelect={() => onAction(task.chatId, 'settle')}>
-							<Check />
-							Settle
+							{isDraft ? <Trash2 /> : <Check />}
+							{isDraft ? 'Discard draft' : 'Settle'}
 						</DropdownMenuItem>
 					)}
 					<DropdownMenuSub>

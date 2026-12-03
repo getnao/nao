@@ -10,6 +10,16 @@ const STORAGE_KEY = 'nao-chat-drafts';
 class ChatDraftStore extends Store<Record<string, ChatDraft>> {
 	protected state = readDrafts();
 
+	constructor() {
+		super();
+		window.addEventListener('storage', (event) => {
+			if (event.key === STORAGE_KEY || event.key === null) {
+				this.state = readDrafts();
+				this.notify();
+			}
+		});
+	}
+
 	get = (chatId: string): ChatDraft | undefined => this.state[chatId];
 
 	getAll = () => this.state;
@@ -19,7 +29,7 @@ class ChatDraftStore extends Store<Record<string, ChatDraft>> {
 		if (isEmpty && !this.state[chatId]) {
 			return;
 		}
-		const next = { ...this.state };
+		const next = { ...readDrafts() };
 		if (isEmpty) {
 			delete next[chatId];
 		} else {
@@ -27,6 +37,12 @@ class ChatDraftStore extends Store<Record<string, ChatDraft>> {
 		}
 		this.state = next;
 		writeDrafts(next);
+		this.notify();
+	};
+
+	clear = () => {
+		this.state = {};
+		writeDrafts({});
 		this.notify();
 	};
 }
