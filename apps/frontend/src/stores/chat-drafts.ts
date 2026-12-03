@@ -10,14 +10,14 @@ const STORAGE_KEY = 'nao-chat-drafts';
 /** Unsent prompts per chat, kept across reloads so the tasks sidebar can show them as drafts. */
 class ChatDraftStore extends Store<Record<string, ChatDraft>> {
 	protected state = readDrafts();
-	/** Drafts that only live in memory because the browser refused to store them. */
-	private unsavedDrafts: Record<string, ChatDraft> = {};
+	/** Edits the browser refused to store, replayed over storage; `null` is a deleted draft. */
+	private unsavedEdits: Record<string, ChatDraft | null> = {};
 
 	constructor() {
 		super();
 		window.addEventListener('storage', (event) => {
 			if (event.key === STORAGE_KEY || event.key === null) {
-				this.state = { ...readDrafts(), ...this.unsavedDrafts };
+				this.state = applyEdits(readDrafts(), this.unsavedEdits);
 				this.notify();
 			}
 		});
@@ -32,20 +32,16 @@ class ChatDraftStore extends Store<Record<string, ChatDraft>> {
 		if (isEmpty && !this.state[chatId]) {
 			return;
 		}
-		const next = { ...readDrafts(), ...this.unsavedDrafts };
-		if (isEmpty) {
-			delete next[chatId];
-		} else {
-			next[chatId] = draft;
-		}
+		const edits = { ...this.unsavedEdits, [chatId]: isEmpty ? null : draft };
+		const next = applyEdits(readDrafts(), edits);
 		this.state = next;
-		this.unsavedDrafts = writeDrafts(next) ? {} : next;
+		this.unsavedEdits = writeDrafts(next) ? {} : edits;
 		this.notify();
 	};
 
 	clear = () => {
 		this.state = {};
-		this.unsavedDrafts = {};
+		this.unsavedEdits = {};
 		writeDrafts({});
 		this.notify();
 	};
@@ -56,6 +52,18 @@ export const EMPTY_CHAT_DRAFT: ChatDraft = { text: '', mentions: [] };
 export const chatDraftStore = new ChatDraftStore();
 
 export const useChatDrafts = () => useSyncExternalStore(chatDraftStore.subscribe, chatDraftStore.getAll);
+
+function applyEdits(drafts: Record<string, ChatDraft>, edits: Record<string, ChatDraft | null>) {
+	const next = { ...drafts };
+	for (const [chatId, draft] of Object.entries(edits)) {
+		if (draft) {
+			next[chatId] = draft;
+		} else {
+			delete next[chatId];
+		}
+	}
+	return next;
+}
 
 function readDrafts(): Record<string, ChatDraft> {
 	try {
