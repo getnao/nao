@@ -1,4 +1,4 @@
-import { AlertTriangle, FilterX, Info, X } from 'lucide-react';
+import { AlertTriangle, ChartNoAxesColumn, FilterX, Info, X } from 'lucide-react';
 import { format } from 'date-fns';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { isFilterSelectionActive, isValidFilterTextValue } from '@nao/shared/sql-template';
@@ -6,7 +6,7 @@ import type { StoryFilterSelection } from '@nao/shared/sql-template';
 import type { DateRange } from 'react-day-picker';
 import type { ParsedFilterBlock, ParsedParameterBlock } from '@nao/shared/story-segments';
 
-import type { SkippedStoryFilter, StoryFilterApi } from '@/hooks/use-story-filters';
+import type { SkippedStoryFilter, StoryFilterApi, UnfilterableCharts } from '@/hooks/use-story-filters';
 import { DateRangePicker } from '@/components/date-range-picker';
 import { FixInChatButton } from '@/components/fix-in-chat-button';
 import { StoryFilterOptionsSelect } from '@/components/story-filter-options-select';
@@ -15,7 +15,9 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useStoryFilterHover } from '@/contexts/story-query-sql';
 import { Skeleton } from '@/components/ui/skeleton';
+import { SimpleTooltip } from '@/components/ui/tooltip';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
+import { cn } from '@/lib/utils';
 
 const PARENT_SELECTION_DEBOUNCE_MS = 300;
 const FILTER_HOVER_INTENT_MS = 250;
@@ -24,18 +26,22 @@ export function StoryFilterBar({
 	filters,
 	parameters = [],
 	skippedFilters = [],
+	unfilterableCharts,
 	selections,
 	onSelectionChange,
 	onClear,
 	api,
+	className,
 }: {
 	filters: ParsedFilterBlock[];
 	parameters?: ParsedParameterBlock[];
 	skippedFilters?: SkippedStoryFilter[];
+	unfilterableCharts?: UnfilterableCharts;
 	selections: Record<string, StoryFilterSelection>;
 	onSelectionChange: (filterId: string, selection: StoryFilterSelection) => void;
 	onClear: () => void;
 	api?: StoryFilterApi | null;
+	className?: string;
 }) {
 	const [optionErrors, setOptionErrors] = useState<Record<string, string>>({});
 
@@ -71,7 +77,7 @@ export function StoryFilterBar({
 	const hasActiveFilters = hasActiveSelections(filters, parameters, selections);
 
 	return (
-		<div className='flex flex-col gap-2'>
+		<div className={cn('flex flex-col gap-2', className)}>
 			<div className='nao-filter-bar flex flex-wrap items-end gap-3 rounded-lg border bg-muted/20 p-3'>
 				{parameters.map((parameter) => (
 					<StoryParameterControl
@@ -89,6 +95,7 @@ export function StoryFilterBar({
 					<StoryFilterControl
 						key={filter.id}
 						filter={filter}
+						unfilterableCharts={unfilterableCharts?.[filter.id]}
 						selection={selections[filter.id]}
 						parentSelection={getActiveParentSelection(filter, filters, selections)}
 						onChange={(selection) => onSelectionChange(filter.id, selection)}
@@ -162,6 +169,7 @@ function hasActiveSelections(
 
 function StoryFilterControl({
 	filter,
+	unfilterableCharts,
 	selection,
 	parentSelection,
 	onChange,
@@ -169,6 +177,7 @@ function StoryFilterControl({
 	api,
 }: {
 	filter: ParsedFilterBlock;
+	unfilterableCharts?: UnfilterableCharts[string];
 	selection: StoryFilterSelection | undefined;
 	parentSelection?: StoryFilterSelection;
 	onChange: (selection: StoryFilterSelection) => void;
@@ -184,7 +193,10 @@ function StoryFilterControl({
 	return (
 		<div className='nao-filter flex min-w-36 flex-col gap-1' data-active={isActive || undefined} {...hoverTarget}>
 			<div className='flex items-center justify-between gap-1'>
-				<span className='nao-label text-xs font-medium text-muted-foreground'>{filter.label}</span>
+				<span className='flex min-w-0 items-center gap-1'>
+					<span className='nao-label text-xs font-medium text-muted-foreground'>{filter.label}</span>
+					{unfilterableCharts && <UnfilterableChartsHint {...unfilterableCharts} />}
+				</span>
 				{isInvalidNumber && <span className='text-xs text-destructive'>Numbers only</span>}
 				{hasSelection && (
 					<button
@@ -224,6 +236,23 @@ function StoryFilterControl({
 				/>
 			)}
 		</div>
+	);
+}
+
+function UnfilterableChartsHint({ titles, chartCount }: UnfilterableCharts[string]) {
+	const appliedCount = chartCount - titles.length;
+	const description = `Doesn't apply to: ${titles.join(', ')}`;
+	return (
+		<SimpleTooltip content={description}>
+			<button
+				type='button'
+				aria-label={`Applies to ${appliedCount} of ${chartCount} charts. ${description}`}
+				className='inline-flex items-center gap-0.5 rounded-sm px-0.5 text-[10px] tabular-nums text-amber-500 transition-colors'
+			>
+				<ChartNoAxesColumn className='size-3' />
+				{appliedCount}/{chartCount}
+			</button>
+		</SimpleTooltip>
 	);
 }
 

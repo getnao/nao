@@ -23,6 +23,7 @@ import { useDebounceValue } from '@/hooks/use-debounce-value';
 import { useVisibleMessages } from '@/hooks/use-visible-messages';
 import { useScrollToBottomOnNewUserMessage } from '@/hooks/use-scroll-to-bottom-on-new-user-message';
 import { useChatId } from '@/hooks/use-chat-id';
+import { getOriginalTimestamp } from '@/hooks/use-answer-duration';
 import { useChatQuery } from '@/queries/use-chat-query';
 import { trpc } from '@/main';
 
@@ -100,7 +101,9 @@ export const ChatMessagesContent = memo(function ChatMessagesContent() {
 			</div>
 
 			<div className='flex flex-col gap-4 pt-4 pb-6' data-selection-ignore>
-				{followUpSuggestionsToolCall && <FollowUpSuggestions toolPart={followUpSuggestionsToolCall} />}
+				{followUpSuggestionsToolCall && !effectiveIsRunning && (
+					<FollowUpSuggestions toolPart={followUpSuggestionsToolCall} />
+				)}
 
 				<ChatError className='mt-4' />
 			</div>
@@ -147,10 +150,11 @@ const MessageGroup = memo(
 		const messages = userMessage ? [userMessage, ...assistantMessages] : assistantMessages;
 		return (
 			<div className='flex flex-col gap-4 group/message'>
-				{messages.map((message) => (
+				{messages.map((message, index) => (
 					<MessageBlock
 						key={message.id}
 						message={message}
+						answerStartedAt={messages[index - 1] && getOriginalTimestamp(messages[index - 1])}
 						isLastMessage={message.id === lastMessageId}
 						isRunning={isRunning && message.id === lastMessageId}
 						storyIntroMessageId={storyIntroMessageId}
@@ -171,11 +175,13 @@ const MessageBlock = memo(
 		isLastMessage,
 		isRunning,
 		storyIntroMessageId,
+		answerStartedAt,
 	}: {
 		message: UIMessage;
 		isLastMessage: boolean;
 		isRunning: boolean;
 		storyIntroMessageId: string | undefined;
+		answerStartedAt: number | undefined;
 	}) => {
 		const isUser = message.role === 'user';
 
@@ -203,6 +209,7 @@ const MessageBlock = memo(
 				isRunning={isRunning}
 				isLastMessage={isLastMessage}
 				storyIntroMessageId={storyIntroMessageId}
+				answerStartedAt={answerStartedAt}
 			/>
 		);
 	},

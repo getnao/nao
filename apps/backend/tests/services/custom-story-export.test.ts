@@ -18,6 +18,7 @@ vi.mock('../../src/services/custom-story-state', () => ({
 }));
 vi.mock('../../src/services/chart-plugin', () => ({ readStoryChartPluginSources: vi.fn(async () => ({})) }));
 vi.mock('../../src/services/story-map-boundary', () => ({ readStoryMapBoundaries: vi.fn(async () => ({})) }));
+vi.mock('../../src/services/story-image', () => ({ readStoryImagesForExport: vi.fn(async () => ({})) }));
 vi.mock('../../src/utils/story-standalone-runtime', () => ({
 	loadStandaloneStoryRuntime: vi.fn(async () => 'runtime'),
 }));

@@ -39,7 +39,7 @@ import {
 } from '@nao/shared';
 import { applyBreakdown } from '@nao/shared/chart-series';
 import type { ChartType } from '@nao/shared/chart-types';
-import { rawNumberColumns } from '@nao/shared/conditional-formatting';
+import { createCellBackgroundResolver, rawNumberColumns } from '@nao/shared/conditional-formatting';
 import {
 	type DateFormatSettings,
 	DEFAULT_DATE_FORMAT_SETTINGS,
@@ -769,7 +769,16 @@ function ChartLegend({ series }: { series: ParsedChartBlock['series'] }) {
 	const dateFormat = useContext(DateFormatContext);
 	const palette = useContext(PaletteContext);
 	return (
-		<div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 16, paddingTop: 12 }}>
+		<div
+			style={{
+				display: 'flex',
+				flexWrap: 'wrap',
+				alignItems: 'center',
+				justifyContent: 'center',
+				gap: '6px 16px',
+				padding: '12px 16px 0',
+			}}
+		>
 			{series.map((s, i) => {
 				const color = s.color || exportSeriesColor(palette, i);
 				return (
@@ -778,7 +787,7 @@ function ChartLegend({ series }: { series: ParsedChartBlock['series'] }) {
 						style={{ display: 'flex', alignItems: 'center', gap: 6, color: palette.muted, fontSize: 12 }}
 					>
 						<div style={{ width: 8, height: 8, borderRadius: 2, flexShrink: 0, background: color }} />
-						{s.label || labelize(s.data_key, dateFormat)}
+						<span style={{ overflowWrap: 'anywhere' }}>{s.label || labelize(s.data_key, dateFormat)}</span>
 					</div>
 				);
 			})}
@@ -881,6 +890,7 @@ function TableBlock({ table, queryData }: { table: ParsedTableBlock; queryData: 
 	const rows = truncated ? allRows.slice(0, MAX_TABLE_ROWS) : allRows;
 	const numericCols = new Set(columns.filter((c) => isNumericColumn(allRows, c)));
 	const rawColumns = rawNumberColumns(table.conditionalFormats);
+	const cellBackground = createCellBackgroundResolver(allRows, table.conditionalFormats);
 
 	const thStyle = (col: string): React.CSSProperties => ({
 		padding: '8px 12px',
@@ -930,7 +940,10 @@ function TableBlock({ table, queryData }: { table: ParsedTableBlock; queryData: 
 						{rows.map((row, i) => (
 							<tr key={i} style={{ borderBottom: `1px solid ${palette.tableDivider}` }}>
 								{columns.map((col) => (
-									<td key={col} style={tdStyle(col)}>
+									<td
+										key={col}
+										style={{ ...tdStyle(col), background: cellBackground?.(col, row[col]) }}
+									>
 										<CellValue value={row[col]} rawNumber={rawColumns.has(col)} />
 									</td>
 								))}

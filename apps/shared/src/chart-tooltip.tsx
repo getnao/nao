@@ -267,7 +267,7 @@ export function ChartLegendContent({
 				isVertical
 					? 'flex-col items-start justify-center gap-2 pl-4'
 					: cn(
-							'w-full items-center',
+							'w-full flex-wrap items-center gap-y-1.5 px-4',
 							align === 'right' ? 'justify-end' : align === 'left' ? 'justify-start' : 'justify-center',
 							verticalAlign === 'top' ? 'pb-3' : 'pt-3',
 						),

@@ -2,7 +2,9 @@ import { createContext, useContext, useRef } from 'react';
 import type { KeyboardEvent, PointerEvent, ReactNode } from 'react';
 
 import type { RunFilters } from '@/components/settings/test-run-filter-menu';
+import type { RunQueue } from '@/components/settings/test-run-types';
 import { RunFilterMenu } from '@/components/settings/test-run-filter-menu';
+import { countThreadsInUse } from '@/components/settings/test-run-types';
 import { useLocalStorage } from '@/hooks/use-local-storage';
 import { createLocalStorage } from '@/lib/local-storage';
 import { cn } from '@/lib/utils';
@@ -68,6 +70,20 @@ export function RecentRunsHeader({
 		<PanelHeader>
 			<span className='text-[10px] font-medium tracking-wide uppercase'>Recent runs</span>
 			<RunFilterMenu filters={filters} onChange={onChange} />
+		</PanelHeader>
+	);
+}
+
+/** Heads the runs going on or waiting, with the threads they use when the project caps them. */
+export function InProgressRunsHeader({ queue }: { queue: RunQueue }) {
+	return (
+		<PanelHeader className='justify-between'>
+			<span className='text-[10px] font-medium tracking-wide uppercase'>In progress</span>
+			{queue.maxConcurrentThreads !== null && (
+				<span className='text-[10px] tabular-nums'>
+					{countThreadsInUse(queue)}/{queue.maxConcurrentThreads} threads
+				</span>
+			)}
 		</PanelHeader>
 	);
 }

@@ -8,6 +8,10 @@ export function chatUrl(chatId: string): string {
 	return appUrl(`/${chatId}`);
 }
 
+export function sharedChatUrl(shareId: string): string {
+	return appUrl(`/shared-chat/${shareId}`);
+}
+
 export function chatReplayUrl(chatId: string): string {
 	return appUrl(`/settings/usage/replay/${chatId}`);
 }

@@ -139,9 +139,11 @@ export function StoryTabbedContent({
 				<div className='flex-1 overflow-auto'>
 					<div className={contentClassName}>
 						<StoryFilterBar
+							className='story-filter-bar-sticky'
 							filters={storyFilters.filters}
 							parameters={storyFilters.parameters}
 							skippedFilters={storyFilters.skippedFilters}
+							unfilterableCharts={storyFilters.unfilterableCharts}
 							selections={storyFilters.selections}
 							onSelectionChange={storyFilters.setSelection}
 							onClear={storyFilters.clearSelections}

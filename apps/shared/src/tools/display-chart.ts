@@ -259,6 +259,10 @@ export type Input = ChartInput | KpiCardInput | TableInput;
 
 const DisplayTypeSchema = z.union([ChartTypeSchema, z.literal('table')]);
 
+export function isValidDisplayType(type: unknown): boolean {
+	return DisplayTypeSchema.safeParse(type).success;
+}
+
 const BaseInputSchema = z.object({
 	query_id: z
 		.string()

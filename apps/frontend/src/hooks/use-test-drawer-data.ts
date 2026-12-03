@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef } from 'react';
 
-import { ACTIVE_RUN_REFETCH_MS, isActiveRun } from '@/components/settings/test-run-types';
+import { ACTIVE_RUN_REFETCH_MS, buildRunQueue, isActiveRun } from '@/components/settings/test-run-types';
 import { useTestSuite } from '@/hooks/use-upstream-context';
 import { trpc } from '@/main';
 
@@ -22,21 +22,24 @@ export function useTestDrawerData() {
 		...trpc.contextExplorer.getChangedFiles.queryOptions(),
 		enabled: false,
 	}).dataUpdatedAt;
-	const activeRun = runs.data?.find(isActiveRun);
-	const previousActiveRunId = useRef(activeRun?.id);
+	const runQueue = buildRunQueue(runs.data ?? [], suite.data?.settings.maxConcurrentThreads ?? null);
+	const activeRunIds = runQueue.runs.map((run) => run.id).join(',');
+	const previousActiveRunIds = useRef(activeRunIds);
 
 	useEffect(() => {
 		void queryClient.invalidateQueries({ queryKey: trpc.testRun.getDraftContext.queryKey() });
 	}, [changedFilesUpdatedAt, queryClient]);
 
+	/** A run ended once one of the previous active runs is no longer active. */
 	useEffect(() => {
-		if (previousActiveRunId.current && previousActiveRunId.current !== activeRun?.id) {
+		const activeIds = new Set(activeRunIds.split(','));
+		if (previousActiveRunIds.current.split(',').some((id) => id && !activeIds.has(id))) {
 			void queryClient.invalidateQueries({ queryKey: trpc.testRun.listTests.queryKey() });
 			void queryClient.invalidateQueries({ queryKey: trpc.testRun.getTestHistory.queryKey() });
 			void queryClient.invalidateQueries({ queryKey: trpc.testRun.getRun.queryKey() });
 		}
-		previousActiveRunId.current = activeRun?.id;
-	}, [activeRun?.id, queryClient]);
+		previousActiveRunIds.current = activeRunIds;
+	}, [activeRunIds, queryClient]);
 
 	const invalidateRuns = useCallback(() => {
 		void queryClient.invalidateQueries({ queryKey: trpc.testRun.listRuns.queryKey() });
@@ -45,7 +48,7 @@ export function useTestDrawerData() {
 
 	return {
 		runs: runs.data,
-		activeRun,
+		runQueue,
 		draft: draftContext.data?.status === 'available' ? draftContext.data : null,
 		tests: suite.data?.tests,
 		invalidateRuns,

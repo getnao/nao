@@ -37,4 +37,14 @@ describe('display chart custom types', () => {
 		expect(resolveShowDataLabels('horizontal_bar_100', true)).toBe(true);
 		expect(resolveShowDataLabels('bar', true)).toBe(true);
 	});
+
+	it.each([
+		['', false],
+		['>table</table', false],
+		['bar', true],
+		['table', true],
+		['bubble', true],
+	])('validates display type %j as %s', (type, expected) => {
+		expect(displayChart.isValidDisplayType(type)).toBe(expected);
+	});
 });

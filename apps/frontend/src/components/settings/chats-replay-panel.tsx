@@ -2,12 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Info } from 'lucide-react';
 import { formatDate } from 'date-fns';
+import type { ReactNode } from 'react';
 import type { StickToBottomContext } from 'use-stick-to-bottom';
 import type { UIMessage } from '@nao/backend/chat';
 
 import type { ReplayCrumb } from '@/components/settings/replay-breadcrumb';
 import type { ReplayHighlight } from '@/components/settings/usage-route-search';
-import { AssetAnalyticsDialog } from '@/components/asset-analytics-dialog';
+import { ChatMonitoringDialog } from '@/components/chat-monitoring-dialog';
 import { SidePanelProvider } from '@/contexts/side-panel';
 import { SidePanel } from '@/components/side-panel/side-panel';
 import { Avatar } from '@/components/ui/avatar';
@@ -15,6 +16,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { ChatMessagesReadonly } from '@/components/chat-messages/chat-messages-readonly';
 import { ChatStoryShortcut } from '@/components/chat-story-shortcut';
 import { StoryOpenButton } from '@/components/story-open-button';
+import { StoryViewer } from '@/components/side-panel/story-viewer';
 import { InlineStatusBar } from '@/components/settings/chats-replay-inline-status-bar';
 import { ReplayConversationModels } from '@/components/settings/replay-conversation-models';
 import { CopyReplayLinkButton, ReplayHeader, ReplayIconButton } from '@/components/settings/replay-header';
@@ -27,15 +29,18 @@ import { useSidePanel } from '@/hooks/use-side-panel';
 import { trpc } from '@/main';
 import { useSession } from '@/lib/auth-client';
 import { findStories } from '@/lib/story.utils';
+import { revealToolCall } from '@/lib/tool-call-reveal';
 
 type ChatsReplayPanelProps = {
 	chatId: string;
 	origin: ReplayCrumb;
 	highlightOnLoad?: ReplayHighlight;
 	targetId?: string;
+	/** Opened in the side panel once the chat loads. */
+	storySlug?: string;
 };
 
-export function ChatsReplayPanel({ chatId, origin, highlightOnLoad, targetId }: ChatsReplayPanelProps) {
+export function ChatsReplayPanel({ chatId, origin, highlightOnLoad, targetId, storySlug }: ChatsReplayPanelProps) {
 	const scrollContainerRef = useRef<HTMLDivElement>(null);
 	const chatReplayQuery = useQuery(
 		trpc.project.getChatReplay.queryOptions(
@@ -64,6 +69,7 @@ export function ChatsReplayPanel({ chatId, origin, highlightOnLoad, targetId }: 
 	} = useReplayNav(scrollContainerRef, contentReady, escapeStickLock);
 
 	const didAutoHighlight = useRef(false);
+	const [missingTargetId, setMissingTargetId] = useState<string>();
 
 	useEffect(() => {
 		if (!contentReady || didAutoHighlight.current) {
@@ -73,13 +79,18 @@ export function ChatsReplayPanel({ chatId, origin, highlightOnLoad, targetId }: 
 		if (!container) {
 			return;
 		}
-		if (targetId) {
+		if (targetId && targetId !== missingTargetId) {
+			didAutoHighlight.current = true;
 			const target = container.querySelector<HTMLElement>(`[data-replay-target-id="${targetId}"]`);
 			if (target) {
-				didAutoHighlight.current = true;
 				highlightTarget(target);
-				return;
+			} else {
+				revealToolCall(targetId, () => {
+					didAutoHighlight.current = false;
+					setMissingTargetId(targetId);
+				});
 			}
+			return;
 		}
 		if (!highlightOnLoad) {
 			return;
@@ -97,6 +108,7 @@ export function ChatsReplayPanel({ chatId, origin, highlightOnLoad, targetId }: 
 	}, [
 		contentReady,
 		targetId,
+		missingTargetId,
 		highlightOnLoad,
 		toolErrorTotal,
 		feedbackTotal,
@@ -121,9 +133,10 @@ export function ChatsReplayPanel({ chatId, origin, highlightOnLoad, targetId }: 
 	const messages = replay?.messages ?? NO_MESSAGES;
 	const latestStorySlug = findStories(messages).at(-1)?.id;
 	const [isAnalyticsOpen, setIsAnalyticsOpen] = useState(false);
+	useOpenStoryOnLoad({ chatId, storySlug, contentReady, open: sidePanel.open });
 
 	return (
-		<ChatViewProvider expandOnError={true}>
+		<ChatViewProvider expandOnError={true} toolCallDensity='compact'>
 			<ChatIdContext.Provider value={chatId}>
 				<ReadonlyAgentMessagesProvider messages={messages} chatId={chatId}>
 					<SidePanelProvider
@@ -221,10 +234,9 @@ export function ChatsReplayPanel({ chatId, origin, highlightOnLoad, targetId }: 
 								)}
 							</div>
 
-							<AssetAnalyticsDialog
+							<ChatMonitoringDialog
 								open={isAnalyticsOpen}
 								onOpenChange={setIsAnalyticsOpen}
-								assetType='chat'
 								chatId={chatId}
 							/>
 						</div>
@@ -236,3 +248,24 @@ export function ChatsReplayPanel({ chatId, origin, highlightOnLoad, targetId }: 
 }
 
 const NO_MESSAGES: UIMessage[] = [];
+
+function useOpenStoryOnLoad({
+	chatId,
+	storySlug,
+	contentReady,
+	open,
+}: {
+	chatId: string;
+	storySlug: string | undefined;
+	contentReady: boolean;
+	open: (content: ReactNode, storySlug?: string) => void;
+}) {
+	const openedStory = useRef<string | undefined>(undefined);
+	useEffect(() => {
+		const story = `${chatId}/${storySlug}`;
+		if (contentReady && storySlug && openedStory.current !== story) {
+			openedStory.current = story;
+			open(<StoryViewer chatId={chatId} storySlug={storySlug} />, storySlug);
+		}
+	}, [chatId, storySlug, contentReady, open]);
+}

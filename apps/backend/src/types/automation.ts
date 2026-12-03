@@ -1,11 +1,18 @@
-import type { FeedbackVote } from '@nao/shared/types';
+import type { FeedbackVote, RunOutcome } from '@nao/shared/types';
 
 export const AUTOMATION_RUN_STATUSES = ['running', 'completed', 'failed', 'cancelled'] as const;
 
 export type AutomationRunStatus = (typeof AUTOMATION_RUN_STATUSES)[number];
 
 /** What started an automation run. Runs from before triggers were recorded have none. */
-export const AUTOMATION_RUN_TRIGGERS = ['schedule', 'manual', 'webhook', 'feedback'] as const;
+export const AUTOMATION_RUN_TRIGGERS = [
+	'schedule',
+	'manual',
+	'webhook',
+	'feedback',
+	'test_run',
+	'recommendation_run',
+] as const;
 
 export type AutomationRunTrigger = (typeof AUTOMATION_RUN_TRIGGERS)[number];
 
@@ -62,5 +69,28 @@ export type StoryFeedbackTriggerEvent = FeedbackTriggerEventBase & {
 
 export type FeedbackTriggerEvent = ChatFeedbackTriggerEvent | StoryFeedbackTriggerEvent;
 
+export type TestRunTriggerEvent = {
+	kind: 'test_run';
+	outcome: RunOutcome;
+	/** Why the run stopped before its tests finished, when it did. */
+	errorMessage: string | null;
+	passedAttempts: number;
+	totalAttempts: number;
+	failedTests: string[];
+	url: string;
+};
+
+export type RecommendationRunTriggerEvent = {
+	kind: 'recommendation_run';
+	outcome: RunOutcome;
+	errorMessage: string | null;
+	newRecommendations: { title: string; summary: string; impactScore: number }[];
+	updatedCount: number;
+	resolvedCount: number;
+	url: string;
+};
+
+export type RunTriggerEvent = TestRunTriggerEvent | RecommendationRunTriggerEvent;
+
 /** The event that started an automation run, when it was not a schedule, webhook or manual run. */
-export type AutomationTriggerEvent = FeedbackTriggerEvent;
+export type AutomationTriggerEvent = FeedbackTriggerEvent | RunTriggerEvent;

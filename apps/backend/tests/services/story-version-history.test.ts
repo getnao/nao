@@ -17,7 +17,7 @@ import {
 	releaseAgentStoryEditLocks,
 	releaseStoryEditLock,
 } from '../../src/services/story-edit-lock.service';
-import { getStoryOriginalChat, listStoryVersionChanges } from '../../src/services/story-version-history';
+import { getStoryOrigin, listStoryVersionChanges } from '../../src/services/story-version-history';
 import { createToolContext, executeTool } from '../helpers/tool-context';
 
 vi.mock('../../src/db/db', async () => {
@@ -87,17 +87,29 @@ describe('story version history', () => {
 			'the chat that created it, not one it was opened in later',
 			{ chatId: OTHER_CHAT_ID, origin: 'agent', sourceChatId: ORIGIN_CHAT_ID },
 			OWNER_ID,
-			{ status: 'available', chatId: ORIGIN_CHAT_ID, title: 'Revenue analysis', updatedAt: expect.any(Date) },
+			{ via: 'chat', chatId: ORIGIN_CHAT_ID, title: 'Revenue analysis', updatedAt: expect.any(Date) },
 		],
 		[
 			'the chat of a story made before its origin was recorded',
 			{ chatId: ORIGIN_CHAT_ID, origin: null, sourceChatId: null },
 			OWNER_ID,
-			{ status: 'available', chatId: ORIGIN_CHAT_ID, title: 'Revenue analysis', updatedAt: expect.any(Date) },
+			{ via: 'chat', chatId: ORIGIN_CHAT_ID, title: 'Revenue analysis', updatedAt: expect.any(Date) },
 		],
 		[
-			'nothing for a story made outside any chat',
+			'MCP for a story it made, even once opened in a chat',
 			{ chatId: OTHER_CHAT_ID, origin: 'mcp', sourceChatId: null },
+			OWNER_ID,
+			{ via: 'mcp' },
+		],
+		[
+			'a copy for a duplicated story',
+			{ chatId: null, origin: 'copy', sourceChatId: null },
+			OWNER_ID,
+			{ via: 'copy' },
+		],
+		[
+			'nothing for a story whose first version was saved by hand',
+			{ chatId: OTHER_CHAT_ID, origin: 'editor', sourceChatId: null },
 			OWNER_ID,
 			null,
 		],
@@ -105,26 +117,26 @@ describe('story version history', () => {
 			'a deleted chat',
 			{ chatId: null, origin: 'agent', sourceChatId: DELETED_CHAT_ID },
 			OWNER_ID,
-			{ status: 'deleted' },
+			{ via: 'deleted_chat' },
 		],
 		[
 			'a chat that no longer exists',
 			{ chatId: null, origin: 'agent', sourceChatId: null },
 			OWNER_ID,
-			{ status: 'deleted' },
+			{ via: 'deleted_chat' },
 		],
 		[
 			"someone else's chat without its title",
 			{ chatId: null, origin: 'agent', sourceChatId: ORIGIN_CHAT_ID },
 			VIEWER_ID,
-			{ status: 'not_owned', ownerName: 'Owner' },
+			{ via: 'member_chat', ownerName: 'Owner' },
 		],
-	])('names as original chat %s', async (_case, story, viewerId, expected) => {
+	])('tells the origin of a story as %s', async (_case, story, viewerId, expected) => {
 		const storyId = await insertStoryCreatedBy(story);
 
-		const originalChat = await getStoryOriginalChat({ id: storyId, chatId: story.chatId }, viewerId);
+		const origin = await getStoryOrigin({ id: storyId, chatId: story.chatId }, viewerId);
 
-		expect(originalChat).toEqual(expected);
+		expect(origin).toEqual(expected);
 	});
 
 	it('labels the versions of the chat that created a story it was later opened elsewhere', async () => {

@@ -556,12 +556,14 @@ function ClassicStoryViewer({ chatId, storySlug, isReadonlyMode: readonlyProp, i
 			{Boolean(archivedAt) && <ArchivedBanner chatId={chatId} storySlug={resolvedStorySlug} />}
 
 			{viewMode === 'preview' && isTabbedStory && tabs && (
-				<StoryTabsBar
-					tabs={tabs.map((tab) => ({ title: tab.title }))}
-					activeIndex={activeTab}
-					onSelect={setActiveTabIndex}
-					contentClassName='px-6'
-				/>
+				<StoryThemeProvider theme={storyTheme} className='h-auto'>
+					<StoryTabsBar
+						tabs={tabs.map((tab) => ({ title: tab.title }))}
+						activeIndex={activeTab}
+						onSelect={setActiveTabIndex}
+						contentClassName='px-6'
+					/>
+				</StoryThemeProvider>
 			)}
 
 			<div ref={scrollContainerRef} className='flex-1 min-h-0 overflow-auto'>
@@ -663,8 +665,7 @@ function ClassicStoryViewer({ chatId, storySlug, isReadonlyMode: readonlyProp, i
 				open={isAnalyticsOpen}
 				onOpenChange={setIsAnalyticsOpen}
 				storyId={storyId}
-				chatId={chatId}
-				storySlug={resolvedStorySlug}
+				layout='dialog'
 			/>
 
 			<LiveStorySettingsDialog
