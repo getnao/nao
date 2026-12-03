@@ -11,7 +11,7 @@ import { getMcpEndpointSettings } from '../queries/mcp-endpoint.queries';
 import { getUserRoleInProject } from '../queries/project.queries';
 import { assertProjectCloudBillingAccess } from '../services/cloud-billing-access.service';
 import type { McpUserRole } from '../types/mcp-endpoint';
-import { resolveUserId } from './auth';
+import { resolveMcpIdentity } from './auth';
 import { getMcpAppsBundle, MCP_APPS_SCRIPT_PATH } from './embed/mcp-apps-bundle';
 import { resolveMcpProjectId } from './project';
 import { createMcpServer } from './server';
@@ -48,15 +48,20 @@ export const mcpServerRoutes = async (app: App) => {
 };
 
 async function requireAuthenticatedMcpUser(request: FastifyRequest, reply: FastifyReply): Promise<void> {
-	const userId = await resolveUserId(request);
-	if (!userId) {
+	const identity = await resolveMcpIdentity(request);
+	if (!identity) {
 		replyUnauthorized(request, reply);
 		return;
 	}
+	const { userId, projectId } = identity;
 	request.actorUserId = userId;
 
 	const { projectId: requestedProjectId } = request.params as { projectId?: string };
-	const resolution = await resolveMcpProjectId(userId, requestedProjectId, mcpBaseUrl(request));
+	if (projectId && requestedProjectId && requestedProjectId !== projectId) {
+		reply.status(403).send({ error: 'You do not have access to this MCP endpoint.' });
+		return;
+	}
+	const resolution = await resolveMcpProjectId(userId, projectId ?? requestedProjectId, mcpBaseUrl(request));
 	if ('error' in resolution) {
 		reply.status(400).send({ error: resolution.error });
 		return;

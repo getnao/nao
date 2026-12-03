@@ -4,7 +4,7 @@ import fastify from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const testState = vi.hoisted(() => ({
-	userId: 'user-1' as string | null,
+	identity: { userId: 'user-1' } as { userId: string; projectId?: string } | null,
 	projects: [] as Array<{ id: string; name: string }>,
 	roles: {} as Record<string, string | null>,
 	createdForProjects: [] as string[],
@@ -19,7 +19,7 @@ vi.mock('../../src/utils/logger', () => ({
 }));
 
 vi.mock('../../src/mcp/auth', () => ({
-	resolveUserId: async () => testState.userId,
+	resolveMcpIdentity: async () => testState.identity,
 }));
 
 vi.mock('../../src/queries/project.queries', () => ({
@@ -153,7 +153,7 @@ describe('MCP endpoint project scoping', () => {
 	let app: Awaited<ReturnType<typeof createApp>>;
 
 	beforeEach(async () => {
-		testState.userId = 'user-1';
+		testState.identity = { userId: 'user-1' };
 		testState.projects = [
 			{ id: 'project-a', name: 'Sales' },
 			{ id: 'project-b', name: 'Marketing' },
@@ -222,6 +222,19 @@ describe('MCP endpoint project scoping', () => {
 		expect(testState.createdForProjects).toEqual(['project-a']);
 	});
 
+	it.each([
+		{ url: '/mcp', status: 200 },
+		{ url: '/mcp/project-a', status: 200 },
+		{ url: '/mcp/project-b', status: 403 },
+	])('limits a service identity to its bound project at $url', async ({ url, status }) => {
+		testState.identity = { userId: 'user-1', projectId: 'project-a' };
+
+		const response = await postInitialize(app, url);
+
+		expect(response.statusCode).toBe(status);
+		expect(testState.createdForProjects).toEqual(status === 200 ? ['project-a'] : []);
+	});
+
 	it('forbids projects the user is not a member of', async () => {
 		const response = await postInitialize(app, '/mcp/project-of-someone-else');
 
@@ -238,7 +251,7 @@ describe('MCP endpoint project scoping', () => {
 	});
 
 	it('challenges unauthenticated requests on the scoped URL', async () => {
-		testState.userId = null;
+		testState.identity = null;
 
 		const response = await postInitialize(app, '/mcp/project-a');
 
