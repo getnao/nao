@@ -42,6 +42,7 @@ const mocks = vi.hoisted(() => ({
 	assertStoryNotBeingEdited: vi.fn(),
 	assertCanInviteStoryGuests: vi.fn(),
 	assertProjectAllowsStoryGuests: vi.fn(),
+	canInviteStoryGuests: vi.fn(async () => true),
 	sendStoryGuestInvites: vi.fn(async () => []),
 }));
 
@@ -93,6 +94,7 @@ vi.mock('../../src/services/story-guest.service', () => ({
 	sendStoryGuestInvites: mocks.sendStoryGuestInvites,
 	assertCanInviteStoryGuests: mocks.assertCanInviteStoryGuests,
 	assertProjectAllowsStoryGuests: mocks.assertProjectAllowsStoryGuests,
+	canInviteStoryGuests: mocks.canInviteStoryGuests,
 }));
 vi.mock('../../src/services/standalone-story', () => ({
 	attachChatToStandaloneStory: mocks.attachChatToStandaloneStory,
@@ -126,6 +128,7 @@ describe('story edit rights shared through roles', () => {
 		mocks.assertProjectAllowsStoryGuests.mockReset();
 		mocks.sendStoryGuestInvites.mockReset();
 		mocks.sendStoryGuestInvites.mockResolvedValue([]);
+		mocks.canInviteStoryGuests.mockResolvedValue(true);
 		mocks.storyFolderId = PRIVATE_FOLDER_ID;
 	});
 
@@ -652,6 +655,17 @@ describe('story edit rights shared through roles', () => {
 				})
 			).knownGuestEmails,
 		).toEqual([]);
+	});
+
+	it('neither offers guest invites nor suggests past guests when the project cannot invite them', async () => {
+		await save({ guests: ['client@example.com'] });
+		mocks.canInviteStoryGuests.mockResolvedValue(false);
+
+		expect(await getStoryShareSettings(await story(), OWNER)).toMatchObject({
+			canInviteGuests: false,
+			knownGuestEmails: [],
+			guests: [expect.objectContaining({ email: 'client@example.com' })],
+		});
 	});
 
 	it('keeps the share when only an external email is invited', async () => {
