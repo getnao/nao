@@ -967,7 +967,7 @@ export async function submitWarehouseContextSources(
 			encryptedCredentials: encryptJobSetup(setup),
 		});
 	} catch (error) {
-		await warehouseProvisioningJobQueries.releaseWarehouseProvisioningJobLock(jobId, WORKER_ID);
+		await releaseJobLock(jobId);
 		throw error;
 	}
 
@@ -1134,7 +1134,6 @@ async function syncWarehouse(jobId: string, input: ProvisionWarehouseInput, proj
 			temporaryDirectory: null,
 		});
 		await cleanupStagedWarehouseContextFiles(jobId, projectDir);
-		await assertJobNotCancelled(jobId);
 	} catch (error) {
 		if (registeredProjectId && registeredProjectPath) {
 			await rollbackRegisteredProject(registeredProjectId, registeredProjectPath);
@@ -1298,10 +1297,6 @@ async function cleanupStagedWarehouseContextFiles(jobId: string, projectDir: str
 
 async function maybeStartFinalization(jobId: string): Promise<void> {
 	const job = await warehouseProvisioningJobQueries.getWarehouseProvisioningJobById(jobId);
-	if (job?.status === 'cancelled') {
-		await cleanUpCancelledJob(jobId);
-		return;
-	}
 	if (!job || job.status !== 'awaiting_context' || !job.projectId || !job.businessContext || !job.modelProjectId) {
 		return;
 	}
@@ -1318,7 +1313,7 @@ async function maybeStartFinalization(jobId: string): Promise<void> {
 	try {
 		await updateJob(jobId, { status: 'finalizing' });
 	} catch (error) {
-		await warehouseProvisioningJobQueries.releaseWarehouseProvisioningJobLock(jobId, WORKER_ID);
+		await releaseJobLock(jobId);
 		throw error;
 	}
 
@@ -1839,8 +1834,14 @@ async function withJobLease(jobId: string, operation: () => Promise<void>): Prom
 			),
 		);
 	} finally {
-		await warehouseProvisioningJobQueries.releaseWarehouseProvisioningJobLock(jobId, WORKER_ID);
+		await releaseJobLock(jobId);
 	}
+}
+
+/** Cancelling a setup whose lock is held leaves its rollback to the lock holder, so releasing the lock completes it. */
+async function releaseJobLock(jobId: string): Promise<void> {
+	await warehouseProvisioningJobQueries.releaseWarehouseProvisioningJobLock(jobId, WORKER_ID);
+	await cleanUpCancelledJob(jobId);
 }
 
 function logReconciliationError(error: unknown): void {

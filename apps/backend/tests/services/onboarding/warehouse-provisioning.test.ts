@@ -1917,6 +1917,34 @@ describe('warehouse provisioning', () => {
 		fs.rmSync(registeredProjectDirectory, { recursive: true, force: true });
 	});
 
+	it('rolls back a setup cancelled right after its finalization claimed the lock', async () => {
+		const registeredProjectDirectory = mockSuccessfulProvisioning('project-cancelled-at-claim');
+		const { jobId } = await startOnboardingSetup();
+		await submitContextSources(jobId);
+		await vi.waitFor(() => {
+			expect(warehouseJobs.get(jobId)?.status).toBe('awaiting_context');
+			expect(warehouseJobs.get(jobId)?.lockedBy).toBeNull();
+		});
+		const claimMock = vi.mocked(warehouseProvisioningJobQueries.claimWarehouseProvisioningJob);
+		const claim = claimMock.getMockImplementation();
+		claimMock.mockImplementationOnce(async (...args) => {
+			const claimed = await claim?.(...args);
+			await cancelWarehouseProvisioning('user-1');
+			return claimed ?? null;
+		});
+
+		await expect(
+			submitWarehouseBusinessContext('user-1', 'chat-1', {
+				businessContext: { additionalContext: 'A bicycle rental company.' },
+				modelProjectId: 'example-project',
+			}),
+		).rejects.toThrow();
+
+		expect(projectQueries.deleteProject).toHaveBeenCalledWith('project-cancelled-at-claim');
+		expect(warehouseJobs.get(jobId)).toMatchObject({ status: 'cancelled', lockedBy: null });
+		fs.rmSync(registeredProjectDirectory, { recursive: true, force: true });
+	});
+
 	it('stops the running command of a cancelled setup without reporting a failure', async () => {
 		mockSuccessfulProvisioning('project-running');
 		let killSync: ReturnType<typeof vi.fn> | undefined;
