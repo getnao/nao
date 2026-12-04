@@ -1,16 +1,14 @@
 import type { DateFormatSettings } from '@nao/shared/date';
 import type { StoryThemePair } from '@nao/shared/story-theme';
-import { prepareRestrictedStoryCode } from '@nao/shared/story-viewer-restrictions';
 
 import * as projectQueries from '../queries/project.queries';
 import * as storyQueries from '../queries/story.queries';
 import * as userGroupQueries from '../queries/user-group.queries';
 import { getActiveThemeForProject } from '../services/custom-story';
-import { getStandaloneStoryLiveQueryData, getStoryQueryData } from '../services/live-story';
-import { hasEffectiveWarehouseRestrictions } from '../services/user-group-context-access.service';
 import { assertProjectMcpEnabled, verifyEmbedToken } from './embed-token';
 import { HandlerError } from './error';
-import { backfillMissingQueryDataForSandbox, type StoryQueryDataMap } from './story-query-data';
+import type { StoryQueryDataMap } from './story-query-data';
+import { loadStoryVersionData } from './story-version-data';
 
 export type EmbedStoryContent = {
 	storyId: string;
@@ -65,7 +63,7 @@ export async function loadEmbedStoryContent(
 	}
 
 	const [storyData, displaySettings, theme] = await Promise.all([
-		loadEmbedStoryData(version, projectId, ownerId, scopedViewerId),
+		loadStoryVersionData(version, projectId, ownerId, scopedViewerId),
 		projectQueries.getDisplaySettings(projectId),
 		getActiveThemeForProject(projectId),
 	]);
@@ -81,55 +79,4 @@ export async function loadEmbedStoryContent(
 		dateFormat: displaySettings.dateFormat ?? null,
 		theme,
 	};
-}
-
-async function loadEmbedStoryData(
-	version: Awaited<ReturnType<typeof storyQueries.getLatestVersionByStoryId>>,
-	projectId: string,
-	ownerId: string,
-	viewerId: string | undefined,
-): Promise<{ code: string; queryData: StoryQueryDataMap | null }> {
-	if (!version) {
-		throw new HandlerError('NOT_FOUND', 'Story not found.');
-	}
-	if (!version.chatId) {
-		if (viewerId && viewerId !== ownerId && (await hasEffectiveWarehouseRestrictions(projectId, viewerId))) {
-			throw new HandlerError('FORBIDDEN', 'Standalone story embeds are unavailable with restricted data access.');
-		}
-		if (version.isLive) {
-			const live = await getStandaloneStoryLiveQueryData(
-				version.storyId,
-				version.code,
-				version.isLive,
-				version.cacheSchedule,
-			);
-			return { code: live.code, queryData: live.queryData };
-		}
-		return {
-			code: version.code,
-			queryData: await backfillMissingQueryDataForSandbox(version.code, {
-				storyId: version.storyId,
-				chatId: version.chatId,
-				projectId,
-				userId: ownerId,
-			}),
-		};
-	}
-	const result = await getStoryQueryData(
-		version.chatId,
-		version.slug,
-		version.code,
-		version.isLive,
-		version.cacheSchedule,
-		{ viewerUserId: viewerId },
-	);
-	const queryData = result.allowsPersistedFallback
-		? await backfillMissingQueryDataForSandbox(version.code, {
-				storyId: version.storyId,
-				chatId: version.chatId,
-				projectId,
-				userId: ownerId,
-			})
-		: result.queryData;
-	return { code: prepareRestrictedStoryCode(result.code).code, queryData };
 }
