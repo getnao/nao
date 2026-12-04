@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 import type { McpServer } from '@modelcontextprotocol/server';
 import {
 	type Skill as SkillEntry,
@@ -102,7 +104,10 @@ async function findPublishedSkill(ctx: McpContext, uri: string): Promise<Publish
 
 async function publishSkills(ctx: McpContext): Promise<PublishedSkill[]> {
 	const skills = await listAllowedSkills(ctx);
-	const published = await Promise.all(skills.map((skill) => publishSkill(ctx.projectId, skill)));
+	const projectSkills = skillService.getSkills(ctx.projectId);
+	const published = await Promise.all(
+		skills.map((skill) => publishSkill(ctx.projectId, skill, publishedSkillName(skill, projectSkills))),
+	);
 	return published.filter((skill) => skill !== null);
 }
 
@@ -110,13 +115,12 @@ async function publishSkills(ctx: McpContext): Promise<PublishedSkill[]> {
  * The extension wants a `SKILL.md` whose frontmatter name is a lowercase slug matching its folder,
  * so the frontmatter is rewritten from the parsed skill and a skill it still rejects is left out.
  */
-async function publishSkill(projectId: string, skill: Skill): Promise<PublishedSkill | null> {
+async function publishSkill(projectId: string, skill: Skill, name: string): Promise<PublishedSkill | null> {
 	const body = skillService.getSkillBody(projectId, skill.name);
 	if (!body) {
 		return null;
 	}
 
-	const name = toSkillSlug(skill.name);
 	const markdown = `---\nname: ${name}\ndescription: ${JSON.stringify(skill.description)}\n---\n\n${body}\n`;
 	try {
 		return { entry: await skillEntry(name, { 'SKILL.md': markdown }), markdown };
@@ -130,6 +134,25 @@ async function publishSkill(projectId: string, skill: Skill): Promise<PublishedS
 		});
 		return null;
 	}
+}
+
+/**
+ * Names come from every project skill, so a skill keeps its address whoever asks. A name that is already a slug
+ * keeps it; a rewritten name whose slug is empty or shared gets a suffix hashed from the original name.
+ */
+function publishedSkillName(skill: Skill, projectSkills: Skill[]): string {
+	const slug = toSkillSlug(skill.name);
+	if (slug === skill.name) {
+		return slug;
+	}
+
+	const isShared = projectSkills.some((other) => other.name !== skill.name && toSkillSlug(other.name) === slug);
+	return slug && !isShared ? slug : withNameHash(slug, skill.name);
+}
+
+function withNameHash(slug: string, name: string): string {
+	const hash = createHash('sha256').update(name).digest('hex').slice(0, 8);
+	return `${(slug || 'skill').slice(0, 55).replace(/-+$/, '')}-${hash}`;
 }
 
 function toSkillSlug(name: string): string {

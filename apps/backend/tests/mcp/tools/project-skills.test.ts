@@ -56,6 +56,11 @@ beforeAll(async () => {
 		join(skillsFolder, 'weekly-orders.md'),
 		'---\nname: Weekly Orders\ndescription: How to count weekly orders.\n---\n\nUse the order date.\n',
 	);
+	writeFileSync(
+		join(skillsFolder, 'orders.md'),
+		'---\nname: weekly-orders\ndescription: How to count orders.\n---\n\nCount paid orders.\n',
+	);
+	writeFileSync(join(skillsFolder, 'sales.md'), '---\nname: 売上\ndescription: How to compute sales.\n---\n\nNet.\n');
 	writeFileSync(join(skillsFolder, 'draft.md'), '---\nname: draft\n---\n\nNot ready.\n');
 	writeFileSync(
 		join(skillsFolder, 'broken.md'),
@@ -90,10 +95,12 @@ describe('MCP list_nao_skills', () => {
 				{ name: 'revenue', description: 'How to compute revenue.' },
 				{ name: 'churn', description: 'How to compute churn.' },
 				{ name: 'Weekly Orders', description: 'How to count weekly orders.' },
+				{ name: 'weekly-orders', description: 'How to count orders.' },
+				{ name: '売上', description: 'How to compute sales.' },
 				{ name: 'draft', description: '' },
 			]),
 		});
-		expect((result.structuredContent as { skills: unknown[] }).skills).toHaveLength(4);
+		expect((result.structuredContent as { skills: unknown[] }).skills).toHaveLength(6);
 	});
 
 	it('lists only the skills granted to the caller', async () => {
@@ -169,27 +176,30 @@ describe('MCP get_nao_skill', () => {
 });
 
 describe('MCP skills extension', () => {
-	it('serves the skills under slug names, leaving out the skills the extension rejects', async () => {
+	it('serves each skill under its own slug, leaving out the skills the extension rejects', async () => {
 		const skills = await connectSkillsClient();
 
 		const { skills: entries } = await skills.list();
 
 		expect(skills.supported).toBe(true);
-		expect(entries.map((entry) => [entry.uri, entry.frontmatter.description])).toEqual([
+		expect(entries.map((entry) => [entry.uri, entry.frontmatter.description]).sort()).toEqual([
 			['skill://churn/SKILL.md', 'How to compute churn.'],
 			['skill://revenue/SKILL.md', 'How to compute revenue.'],
-			['skill://weekly-orders/SKILL.md', 'How to count weekly orders.'],
+			[expect.stringMatching(/^skill:\/\/skill-[0-9a-f]{8}\/SKILL\.md$/), 'How to compute sales.'],
+			[expect.stringMatching(/^skill:\/\/weekly-orders-[0-9a-f]{8}\/SKILL\.md$/), 'How to count weekly orders.'],
+			['skill://weekly-orders/SKILL.md', 'How to count orders.'],
 		]);
 	});
 
 	it('reads a skill, verified against its listed digest', async () => {
 		const skills = await connectSkillsClient();
-		const { skill } = await skills.get('skill://weekly-orders/SKILL.md');
+		const { skills: entries } = await skills.list();
+		const skill = entries.find((entry) => entry.frontmatter.description === 'How to count weekly orders.');
 
-		const file = await skills.read(skill);
+		const file = await skills.read(skill!);
 
 		expect(file.verified).toBe(true);
-		expect(file.frontmatter).toEqual({ name: 'weekly-orders', description: 'How to count weekly orders.' });
+		expect(file.frontmatter).toEqual({ name: skill!.frontmatter.name, description: 'How to count weekly orders.' });
 		expect(file.body?.trim()).toBe('Use the order date.');
 	});
 

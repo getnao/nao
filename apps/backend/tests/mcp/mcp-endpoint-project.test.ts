@@ -212,7 +212,7 @@ describe('MCP endpoint project scoping', () => {
 
 			expect(client.getProtocolEra()).toBe(era);
 			expect(testState.createdForProjects).toContain('project-b');
-			expect(testState.clientSupportsSkills.at(-1)).toBe(supportsSkills);
+			expect(new Set(testState.clientSupportsSkills)).toEqual(new Set([supportsSkills]));
 			await client.close();
 		},
 	);
