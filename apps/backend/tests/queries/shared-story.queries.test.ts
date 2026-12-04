@@ -6,7 +6,9 @@ import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
 import {
 	createSharedStory,
+	deleteSharedStoryGuestChallenge,
 	getSharedStoryGuest,
+	incrementSharedStoryGuestChallengeAttempts,
 	listKnownGuestEmailsForUser,
 	listSharedStoryGuests,
 	replaceSharedStoryGuestChallenge,
@@ -14,8 +16,8 @@ import {
 } from '../../src/queries/shared-story.queries';
 
 vi.mock('../../src/db/db', async () => {
-	const { createInMemoryDb } = await import('../helpers/in-memory-db');
-	return { db: createInMemoryDb() };
+	const { createInMemoryDbWithInlineTransactions } = await import('../helpers/in-memory-db');
+	return { db: createInMemoryDbWithInlineTransactions() };
 });
 
 const PROJECT_ID = 'guest-project';
@@ -114,17 +116,39 @@ describe('shared story guests', () => {
 		expect(await getSharedStoryGuest(restored.id)).toMatchObject({ email: 'ada@example.com', storyId: STORY_ID });
 	});
 
-	it('replaces the one-time code for a guest', async () => {
+	it('replaces the one-time code for a guest and starts its attempts over', async () => {
 		const [guest] = await replaceSharedStoryGuests(shareId, ['ada@example.com'], OWNER_ID);
 		await replaceSharedStoryGuestChallenge(guest.id, {
 			codeHash: 'hash-1',
 			expiresAt: new Date(Date.now() + 60_000),
 		});
+		await incrementSharedStoryGuestChallengeAttempts(guest.id);
 		await replaceSharedStoryGuestChallenge(guest.id, {
 			codeHash: 'hash-2',
 			expiresAt: new Date(Date.now() + 60_000),
 		});
 
-		expect(await getSharedStoryGuest(guest.id)).toMatchObject({ email: 'ada@example.com', storyId: STORY_ID });
+		expect(await incrementSharedStoryGuestChallengeAttempts(guest.id)).toMatchObject({
+			codeHash: 'hash-2',
+			attemptCount: 1,
+		});
+	});
+
+	it('consumes a one-time code once, and never a newer code', async () => {
+		const [guest] = await replaceSharedStoryGuests(shareId, ['ada@example.com'], OWNER_ID);
+		await replaceSharedStoryGuestChallenge(guest.id, {
+			codeHash: 'hash-1',
+			expiresAt: new Date(Date.now() + 60_000),
+		});
+
+		expect(await deleteSharedStoryGuestChallenge(guest.id, 'hash-1')).toBe(true);
+		expect(await deleteSharedStoryGuestChallenge(guest.id, 'hash-1')).toBe(false);
+
+		await replaceSharedStoryGuestChallenge(guest.id, {
+			codeHash: 'hash-2',
+			expiresAt: new Date(Date.now() + 60_000),
+		});
+		expect(await deleteSharedStoryGuestChallenge(guest.id, 'hash-1')).toBe(false);
+		expect(await incrementSharedStoryGuestChallengeAttempts(guest.id)).toMatchObject({ codeHash: 'hash-2' });
 	});
 });

@@ -16,13 +16,23 @@ export const RATE_LIMITS = {
 	'llm-config-write': { max: 60, windowMs: HOUR_MS },
 	'guest-otp-request': { max: 5, windowMs: 10 * MINUTE_MS },
 	'guest-otp-verify': { max: 10, windowMs: 10 * MINUTE_MS },
+	'guest-otp-request-ip': { max: 50, windowMs: 10 * MINUTE_MS },
+	'guest-otp-verify-ip': { max: 100, windowMs: 10 * MINUTE_MS },
 } as const satisfies Record<string, { max: number; windowMs: number }>;
 export type RateLimitBucket = keyof typeof RATE_LIMITS;
 
 export type RateLimitMode = 'off' | 'shadow' | 'enforce';
 
-/** Public one-time codes stay blocked even when the rest of the app is in shadow or off. */
-const ENFORCED_BUCKETS: ReadonlySet<RateLimitBucket> = new Set(['guest-otp-request', 'guest-otp-verify']);
+/**
+ * Public one-time codes stay blocked even when the rest of the app is in shadow or off. One IP can be a whole office,
+ * so its caps sit well above a single guest's.
+ */
+const ENFORCED_BUCKETS: ReadonlySet<RateLimitBucket> = new Set([
+	'guest-otp-request',
+	'guest-otp-verify',
+	'guest-otp-request-ip',
+	'guest-otp-verify-ip',
+]);
 
 export class RateLimitExceededError extends HandlerError {
 	constructor(readonly retryAfterSeconds: number) {

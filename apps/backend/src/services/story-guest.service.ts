@@ -4,6 +4,7 @@ import type { StoryFormat } from '@nao/shared/types';
 import { TRPCError } from '@trpc/server';
 
 import { env } from '../env';
+import * as projectQueries from '../queries/project.queries';
 import * as sharedStoryQueries from '../queries/shared-story.queries';
 import * as storyQueries from '../queries/story.queries';
 import * as userGroupQueries from '../queries/user-group.queries';
@@ -26,15 +27,17 @@ import { readStoryChartPluginSources } from './chart-plugin';
 import {
 	getActiveThemeForStory,
 	getCustomStoryVersion,
+	getLatestCustomStoryVersionByStoryId,
 	getSharedCustomStoryNarratives,
 	getSharedCustomStoryQueryData,
 	getStandaloneCustomStoryNarratives,
 	getStandaloneCustomStoryQueryData,
 	getStandaloneCustomStoryVersion,
+	getStoredCustomStoryQueryDataByStoryId,
 } from './custom-story';
 import { getUnattendedCustomStoryStateByStoryId } from './custom-story-state';
 import { emailService } from './email';
-import { readStoryImages } from './story-image';
+import { readStoryImagesShownByStory } from './story-image';
 import { readStoryMapBoundary } from './story-map-boundary';
 import { hasUserGroupFeature } from './user-group-feature-access.service';
 
@@ -109,27 +112,28 @@ export async function sendStoryGuestInvites(
 }
 
 export async function requestStoryGuestCode(guestId: string, clientIp: string): Promise<void> {
-	consumeRateLimit('guest-otp-request', `ip:${clientIp}`);
-	consumeRateLimit('guest-otp-request', `guest:${guestId}`);
+	consumeRateLimit('guest-otp-request-ip', clientIp);
+	consumeRateLimit('guest-otp-request', guestId);
 	if (!emailService.isEnabled()) {
 		throw new TRPCError({
 			code: 'PRECONDITION_FAILED',
 			message: 'Email is not available. Ask the person who shared this story to send the link again later.',
 		});
 	}
-	const guest = await sharedStoryQueries.getSharedStoryGuest(guestId);
-	if (!guest || (await projectRestrictsWarehouseRows(guest.projectId))) {
+	const guest = await getAvailableGuest(guestId);
+	if (!guest) {
 		return;
 	}
 	const code = generateStoryGuestCode();
+	const codeHash = hashStoryGuestCode(guestId, code);
 	await sharedStoryQueries.replaceSharedStoryGuestChallenge(guestId, {
-		codeHash: hashStoryGuestCode(guestId, code),
+		codeHash,
 		expiresAt: new Date(Date.now() + STORY_GUEST_CODE_TTL_MS),
 	});
 	try {
 		await emailService.sendEmail(guest.email, await buildStoryGuestCodeEmail(guest, code), { throwOnError: true });
 	} catch (error) {
-		await sharedStoryQueries.deleteSharedStoryGuestChallenge(guestId);
+		await sharedStoryQueries.deleteSharedStoryGuestChallenge(guestId, codeHash);
 		throw error;
 	}
 }
@@ -139,28 +143,25 @@ export async function verifyStoryGuestCode(
 	code: string,
 	clientIp: string,
 ): Promise<{ cookie: string }> {
-	consumeRateLimit('guest-otp-verify', `ip:${clientIp}`);
-	consumeRateLimit('guest-otp-verify', `guest:${guestId}`);
-	const guest = await sharedStoryQueries.getSharedStoryGuest(guestId);
-	if (!guest || (await projectRestrictsWarehouseRows(guest.projectId))) {
+	consumeRateLimit('guest-otp-verify-ip', clientIp);
+	consumeRateLimit('guest-otp-verify', guestId);
+	if (!(await getAvailableGuest(guestId))) {
 		throw invalidCode();
 	}
-	const challenge = await sharedStoryQueries.getSharedStoryGuestChallenge(guestId);
-	if (!challenge || challenge.expiresAt.getTime() <= Date.now()) {
-		if (challenge) {
-			await sharedStoryQueries.deleteSharedStoryGuestChallenge(guestId);
-		}
+	const challenge = await sharedStoryQueries.incrementSharedStoryGuestChallengeAttempts(guestId);
+	if (!challenge) {
 		throw invalidCode();
 	}
-	const attempts = await sharedStoryQueries.incrementSharedStoryGuestChallengeAttempts(guestId);
-	if (attempts > STORY_GUEST_CODE_MAX_ATTEMPTS) {
-		await sharedStoryQueries.deleteSharedStoryGuestChallenge(guestId);
+	if (challenge.expiresAt.getTime() <= Date.now() || challenge.attemptCount > STORY_GUEST_CODE_MAX_ATTEMPTS) {
+		await sharedStoryQueries.deleteSharedStoryGuestChallenge(guestId, challenge.codeHash);
 		throw invalidCode();
 	}
-	if (!storyGuestCodesMatch(challenge.codeHash, hashStoryGuestCode(guestId, code))) {
+	if (
+		!storyGuestCodesMatch(challenge.codeHash, hashStoryGuestCode(guestId, code)) ||
+		!(await sharedStoryQueries.deleteSharedStoryGuestChallenge(guestId, challenge.codeHash))
+	) {
 		throw invalidCode();
 	}
-	await sharedStoryQueries.deleteSharedStoryGuestChallenge(guestId);
 	return {
 		cookie: serializeStoryGuestCookie(guestId, generateStoryGuestToken(guestId), {
 			secure: isSecureStoryGuestCookie(env.BETTER_AUTH_URL),
@@ -172,8 +173,8 @@ export async function getStoryGuestView(
 	guestId: string,
 	cookies: Record<string, string>,
 ): Promise<{ verified: false } | GuestStoryView> {
-	const guest = await sharedStoryQueries.getSharedStoryGuest(guestId);
-	if (!guest || (await projectRestrictsWarehouseRows(guest.projectId))) {
+	const guest = await getAvailableGuest(guestId);
+	if (!guest) {
 		throw new TRPCError({ code: 'NOT_FOUND', message: 'This link is no longer valid.' });
 	}
 	const token = readStoryGuestToken(cookies, guestId);
@@ -189,8 +190,8 @@ export async function requireVerifiedStoryGuest(
 	guestId: string,
 	cookies: Record<string, string>,
 ): Promise<VerifiedStoryGuest> {
-	const guest = await sharedStoryQueries.getSharedStoryGuest(guestId);
-	if (!guest || (await projectRestrictsWarehouseRows(guest.projectId))) {
+	const guest = await getAvailableGuest(guestId);
+	if (!guest) {
 		throw new TRPCError({ code: 'NOT_FOUND', message: 'This link is no longer valid.' });
 	}
 	const token = readStoryGuestToken(cookies, guestId);
@@ -207,12 +208,19 @@ export async function getGuestCustomVersion(guest: VerifiedStoryGuest, versionNu
 		: getStandaloneCustomStoryVersion(target.storyId, versionNumber);
 }
 
+/**
+ * Reruns use the owner's access, as a guest has none in nao. Filters only narrow the rows the owner shared, but a
+ * parameter can switch a semantic query to another metric, so a guest cannot send one.
+ */
 export async function getGuestCustomStoryQueryData(
 	guest: VerifiedStoryGuest,
 	queryId: string,
 	versionNumber?: number,
 	inputs?: StoryQueryInputs,
 ) {
+	if (Object.keys(inputs?.params ?? {}).length > 0) {
+		throw new TRPCError({ code: 'FORBIDDEN', message: 'This story cannot change its parameters from this link.' });
+	}
 	const target = await requireGuestCustomStory(guest.storyId);
 	if (target.chatId) {
 		return getSharedCustomStoryQueryData(
@@ -240,8 +248,10 @@ export function getGuestCustomStoryChartPlugins(guest: VerifiedStoryGuest) {
 	return readStoryChartPluginSources(guest.storyId);
 }
 
-export function getGuestCustomStoryImages(guest: VerifiedStoryGuest, sources: string[]) {
-	return readStoryImages(guest.projectId, sources);
+export async function getGuestCustomStoryImages(guest: VerifiedStoryGuest, sources: string[]) {
+	const version = await getLatestCustomStoryVersionByStoryId(guest.storyId);
+	const queries = await getStoredCustomStoryQueryDataByStoryId(guest.storyId, version.queryIds);
+	return readStoryImagesShownByStory(guest.projectId, { app: version.app, queries }, sources);
 }
 
 export function getGuestCustomStoryMapBoundary(guest: VerifiedStoryGuest, key: string) {
@@ -297,6 +307,19 @@ function assertEmailSetUp(): void {
 			message: 'Set up email before sharing a story with people outside nao.',
 		});
 	}
+}
+
+/** A guest link works while its invite stands, the project is active and no warehouse row is restricted. */
+async function getAvailableGuest(guestId: string) {
+	const guest = await sharedStoryQueries.getSharedStoryGuest(guestId);
+	if (
+		!guest ||
+		(await projectQueries.isProjectDeactivated(guest.projectId)) ||
+		(await projectRestrictsWarehouseRows(guest.projectId))
+	) {
+		return null;
+	}
+	return guest;
 }
 
 function groupsGrantGuestSharing(inviter: StoryGuestInviter): Promise<boolean> {

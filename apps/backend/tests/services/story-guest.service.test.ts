@@ -2,7 +2,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
 	getSharedStoryGuest: vi.fn(),
-	getSharedStoryGuestChallenge: vi.fn(),
 	replaceSharedStoryGuestChallenge: vi.fn(),
 	incrementSharedStoryGuestChallengeAttempts: vi.fn(),
 	deleteSharedStoryGuestChallenge: vi.fn(),
@@ -24,15 +23,18 @@ const mocks = vi.hoisted(() => ({
 	readStoryChartPluginSources: vi.fn(),
 	readStoryMapBoundary: vi.fn(),
 	getProjectRowSecurity: vi.fn(),
+	isProjectDeactivated: vi.fn(async () => false),
 	hasUserGroupFeature: vi.fn(async () => true),
 }));
 
 vi.mock('../../src/queries/shared-story.queries', () => ({
 	getSharedStoryGuest: mocks.getSharedStoryGuest,
-	getSharedStoryGuestChallenge: mocks.getSharedStoryGuestChallenge,
 	replaceSharedStoryGuestChallenge: mocks.replaceSharedStoryGuestChallenge,
 	incrementSharedStoryGuestChallengeAttempts: mocks.incrementSharedStoryGuestChallengeAttempts,
 	deleteSharedStoryGuestChallenge: mocks.deleteSharedStoryGuestChallenge,
+}));
+vi.mock('../../src/queries/project.queries', () => ({
+	isProjectDeactivated: mocks.isProjectDeactivated,
 }));
 vi.mock('../../src/queries/user-group.queries', () => ({
 	getProjectRowSecurity: mocks.getProjectRowSecurity,
@@ -114,9 +116,10 @@ describe('story guests', () => {
 			projectId: 'project-1',
 		});
 		mocks.replaceSharedStoryGuestChallenge.mockResolvedValue(undefined);
-		mocks.deleteSharedStoryGuestChallenge.mockResolvedValue(undefined);
+		mocks.deleteSharedStoryGuestChallenge.mockResolvedValue(true);
 		mocks.sendEmail.mockResolvedValue(undefined);
 		mocks.getProjectRowSecurity.mockResolvedValue({ version: 1, tables: [] });
+		mocks.isProjectDeactivated.mockResolvedValue(false);
 	});
 
 	it('does not say whether an unknown guest exists when a code is requested', async () => {
@@ -149,19 +152,39 @@ describe('story guests', () => {
 
 	it('sets a cookie after the code matches, and refuses a used or unknown code', async () => {
 		const { hashStoryGuestCode } = await import('../../src/utils/story-guest-token');
-		mocks.getSharedStoryGuestChallenge.mockResolvedValue({
-			guestId: GUEST_ID,
-			codeHash: hashStoryGuestCode(GUEST_ID, '123456'),
+		const codeHash = hashStoryGuestCode(GUEST_ID, '123456');
+		mocks.incrementSharedStoryGuestChallengeAttempts.mockResolvedValue({
+			codeHash,
 			expiresAt: new Date(Date.now() + 60_000),
-			attemptCount: 0,
+			attemptCount: 1,
 		});
-		mocks.incrementSharedStoryGuestChallengeAttempts.mockResolvedValue(1);
 
 		const { cookie } = await verifyStoryGuestCode(GUEST_ID, '123456', '1.1.1.1');
 		expect(cookie).toContain(storyGuestCookieName(GUEST_ID));
-		expect(mocks.deleteSharedStoryGuestChallenge).toHaveBeenCalledWith(GUEST_ID);
+		expect(mocks.deleteSharedStoryGuestChallenge).toHaveBeenCalledWith(GUEST_ID, codeHash);
 
 		await expect(verifyStoryGuestCode(GUEST_ID, '000000', '1.1.1.1')).rejects.toMatchObject({
+			code: 'UNAUTHORIZED',
+		});
+	});
+
+	it.each([
+		['another request already used the code', true, false],
+		['no code was requested', false, true],
+	])('refuses a matching code when %s', async (_label, hasChallenge, consumes) => {
+		const { hashStoryGuestCode } = await import('../../src/utils/story-guest-token');
+		mocks.incrementSharedStoryGuestChallengeAttempts.mockResolvedValue(
+			hasChallenge
+				? {
+						codeHash: hashStoryGuestCode(GUEST_ID, '123456'),
+						expiresAt: new Date(Date.now() + 60_000),
+						attemptCount: 1,
+					}
+				: null,
+		);
+		mocks.deleteSharedStoryGuestChallenge.mockResolvedValue(consumes);
+
+		await expect(verifyStoryGuestCode(GUEST_ID, '123456', '1.1.1.1')).rejects.toMatchObject({
 			code: 'UNAUTHORIZED',
 		});
 	});
@@ -214,13 +237,26 @@ describe('story guests', () => {
 		).resolves.toEqual([{ id: 'g2', email: 'bob@example.com' }]);
 	});
 
-	it('hides a guest link when the project restricts warehouse rows', async () => {
+	it('refuses guest invites when the project restricts warehouse rows', async () => {
 		mocks.getProjectRowSecurity.mockResolvedValue({ version: 1, tables: [{ table: 'orders' }] });
 
 		await expect(assertProjectAllowsStoryGuests('project-1')).rejects.toMatchObject({
 			code: 'PRECONDITION_FAILED',
 		});
-		await expect(getStoryGuestView(GUEST_ID, {})).rejects.toMatchObject({ code: 'NOT_FOUND' });
+	});
+
+	it.each([
+		[
+			'the project restricts warehouse rows',
+			() => mocks.getProjectRowSecurity.mockResolvedValue({ version: 1, tables: [{ table: 'orders' }] }),
+		],
+		['the project is deactivated', () => mocks.isProjectDeactivated.mockResolvedValue(true)],
+	])('hides a guest link when %s', async (_label, arrange) => {
+		arrange();
+		const cookies = { [storyGuestCookieName(GUEST_ID)]: generateStoryGuestToken(GUEST_ID) };
+
+		await expect(getStoryGuestView(GUEST_ID, cookies)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+		await expect(requireVerifiedStoryGuest(GUEST_ID, cookies)).rejects.toMatchObject({ code: 'NOT_FOUND' });
 		await expect(requestStoryGuestCode(GUEST_ID, '1.1.1.1')).resolves.toBeUndefined();
 		expect(mocks.sendEmail).not.toHaveBeenCalled();
 	});
@@ -307,5 +343,16 @@ describe('story guests', () => {
 		expect(mocks.getStandaloneCustomStoryQueryData).toHaveBeenCalledWith('story-1', 'q_revenue', 2, {
 			rerun: { inputs: undefined, viewerId: 'owner-1' },
 		});
+	});
+
+	it('refuses parameters from a guest, since they could switch the query to another metric', async () => {
+		const token = generateStoryGuestToken(GUEST_ID);
+		const guest = await requireVerifiedStoryGuest(GUEST_ID, { [storyGuestCookieName(GUEST_ID)]: token });
+
+		await expect(
+			getGuestCustomStoryQueryData(guest, 'q_revenue', undefined, { params: { metric: 'salary' } }),
+		).rejects.toMatchObject({ code: 'FORBIDDEN' });
+		expect(mocks.getSharedCustomStoryQueryData).not.toHaveBeenCalled();
+		expect(mocks.getStandaloneCustomStoryQueryData).not.toHaveBeenCalled();
 	});
 });
