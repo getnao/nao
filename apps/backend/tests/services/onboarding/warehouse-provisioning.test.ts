@@ -1864,7 +1864,10 @@ describe('warehouse provisioning', () => {
 		const registeredProjectDirectory = mockSuccessfulProvisioning('project-cancelled');
 		const { jobId } = await startOnboardingSetup();
 		await submitContextSources(jobId);
-		await vi.waitFor(() => expect(warehouseJobs.get(jobId)?.status).toBe('awaiting_context'));
+		await vi.waitFor(() => {
+			expect(warehouseJobs.get(jobId)?.status).toBe('awaiting_context');
+			expect(warehouseJobs.get(jobId)?.lockedBy).toBeNull();
+		});
 
 		await expect(cancelWarehouseProvisioning('user-1')).resolves.toBe(true);
 
