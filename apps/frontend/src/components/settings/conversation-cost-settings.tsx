@@ -1,0 +1,91 @@
+import { useEffect, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { CONVERSATION_COST_TIER_FACTORS, MAX_BUDGET_LIMIT_USD } from '@nao/shared/types';
+import { Input } from '@/components/ui/input';
+import { SettingsCard } from '@/components/ui/settings-card';
+import { SettingsControlRow } from '@/components/ui/settings-toggle-row';
+import { usePermissions } from '@/hooks/use-permissions';
+import { trpc } from '@/main';
+
+const INPUT_ID = 'conversation-cost-warning';
+
+export function ConversationCostSettings() {
+	const { isAdmin } = usePermissions();
+	const queryClient = useQueryClient();
+	const agentSettings = useQuery(trpc.project.getAgentSettings.queryOptions());
+	const updateAgentSettings = useMutation(
+		trpc.project.updateAgentSettings.mutationOptions({
+			onSuccess: () =>
+				queryClient.invalidateQueries({ queryKey: trpc.project.getAgentSettings.queryOptions().queryKey }),
+		}),
+	);
+	const savedWarningUsd = agentSettings.data?.conversationCost?.warningUsd ?? null;
+	const [draft, setDraft] = useState(formatDraft(savedWarningUsd));
+
+	useEffect(() => {
+		setDraft(formatDraft(savedWarningUsd));
+	}, [savedWarningUsd]);
+
+	const saveDraft = () => {
+		const warningUsd = parseDraft(draft);
+		if (warningUsd === savedWarningUsd) {
+			setDraft(formatDraft(savedWarningUsd));
+			return;
+		}
+		updateAgentSettings.mutate({ conversationCost: { warningUsd } });
+	};
+
+	return (
+		<SettingsCard
+			title='Conversation cost warning'
+			description='Warn users in the chat when a conversation becomes expensive, and suggest starting a new one. Setting it also shows users what their conversation has cost so far.'
+		>
+			<SettingsControlRow
+				id={INPUT_ID}
+				label='Warn from'
+				description={`Dollars spent in one conversation. The warning shows again at ${describeRepeatFactors()} this amount. Leave empty to turn it off.`}
+				control={
+					<div className='flex items-center gap-1 text-sm text-muted-foreground'>
+						$
+						<Input
+							id={INPUT_ID}
+							type='number'
+							min={0}
+							max={MAX_BUDGET_LIMIT_USD}
+							step='any'
+							placeholder='Off'
+							value={draft}
+							disabled={!isAdmin || agentSettings.isPending || updateAgentSettings.isPending}
+							onChange={(event) => setDraft(event.target.value)}
+							onBlur={saveDraft}
+							onKeyDown={(event) => {
+								if (event.key === 'Enter') {
+									event.currentTarget.blur();
+								}
+							}}
+							className='w-20 h-7 text-right [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none'
+						/>
+					</div>
+				}
+			/>
+		</SettingsCard>
+	);
+}
+
+function formatDraft(warningUsd: number | null): string {
+	return warningUsd === null ? '' : String(warningUsd);
+}
+
+function parseDraft(draft: string): number | null {
+	const value = Number(draft);
+	if (draft.trim() === '' || !Number.isFinite(value) || value <= 0) {
+		return null;
+	}
+	return Math.min(value, MAX_BUDGET_LIMIT_USD);
+}
+
+function describeRepeatFactors(): string {
+	return CONVERSATION_COST_TIER_FACTORS.slice(1)
+		.map((factor) => `${factor}×`)
+		.join(' and ');
+}

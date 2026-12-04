@@ -14,6 +14,7 @@ import { resolveSemanticLayerMode } from '../services/semantic-layer.service';
 import { tokenCounter } from '../services/token-counter';
 import { resolveAvailableUserGroupAccess } from '../services/user-group-availability.service';
 import type { ContextUsage, UIMessage } from '../types/chat';
+import { getConversationCost } from './conversation-cost';
 import { resolveContextWindow } from './llm';
 
 export async function getChatContextUsage(opts: {
@@ -21,6 +22,7 @@ export async function getChatContextUsage(opts: {
 	userId: string;
 	model?: LlmSelectedModel;
 	projectId?: string;
+	showCostWithoutWarning?: boolean;
 }): Promise<ContextUsage | null> {
 	const projectId = opts.projectId ?? (await chatQueries.getChatProjectId(opts.chatId));
 	if (!projectId) {
@@ -35,16 +37,27 @@ export async function getChatContextUsage(opts: {
 		? resolveSemanticLayerMode(project.path, agentSettings, userGroupAccess.semanticLayerModeOverride)
 		: null;
 	const tools = getTools(agentSettings, undefined, { semanticLayerMode });
-	const messages = await getChatAsModelMessages({ ...opts, projectId, tools });
-	const messageTokens = tokenCounter.estimateMessages(messages);
-	const toolTokens = await tokenCounter.estimateTools(tools);
+	const [messages, toolTokens, contextWindow, cost] = await Promise.all([
+		buildChatModelMessages({ ...opts, projectId, tools }),
+		tokenCounter.estimateTools(tools),
+		opts.model ? resolveContextWindow(projectId, opts.model) : null,
+		getConversationCost({
+			projectId,
+			chatId: opts.chatId,
+			warningUsd: agentSettings?.conversationCost?.warningUsd,
+			showWithoutWarning: opts.showCostWithoutWarning,
+		}),
+	]);
+	const systemMessage = messages.slice(0, 1);
 	return {
-		tokensUsed: messageTokens + toolTokens,
-		contextWindow: opts.model ? await resolveContextWindow(projectId, opts.model) : null,
+		tokensUsed: tokenCounter.estimateMessages(messages) + toolTokens,
+		baseTokens: tokenCounter.estimateMessages(systemMessage) + toolTokens,
+		contextWindow,
+		cost,
 	};
 }
 
-export async function getChatAsModelMessages(opts: {
+async function buildChatModelMessages(opts: {
 	chatId: string;
 	userId: string;
 	projectId: string;
