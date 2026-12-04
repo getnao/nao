@@ -285,9 +285,7 @@ const buildVersionInfoMap = async (chatId: string): Promise<Map<string, MessageV
 const selectActiveMessageRows = async (
 	chatId: string,
 	opts: { includeFeedback?: boolean; queryResultPreviews?: boolean },
-): Promise<
-	{ chat_message: DBChatMessage; message_part: DBMessagePart; message_feedback?: MessageFeedback | null }[]
-> => {
+): Promise<MessageRow[]> => {
 	const messageRows = await db
 		.select({ chat_message: s.chatMessage, message_feedback: s.messageFeedback })
 		.from(s.chatMessage)
@@ -311,15 +309,47 @@ const selectActiveMessageRows = async (
 		.orderBy(asc(s.messagePart.order))
 		.execute();
 	const partsByMessageId = groupPartsByMessageId(parts);
+	const failedRequestErrors = findFailedRequestErrors(
+		messageRows.map((row) => row.chat_message),
+		partsByMessageId,
+	);
 
 	return messageRows.flatMap(({ chat_message, message_feedback }) =>
 		(partsByMessageId.get(chat_message.id) ?? []).map((message_part) => ({
 			chat_message,
 			message_part,
+			failedRequestError: failedRequestErrors.get(chat_message.id),
 			...(opts.includeFeedback && { message_feedback }),
 		})),
 	);
 };
+
+type MessageRow = {
+	chat_message: DBChatMessage;
+	message_part: DBMessagePart;
+	message_feedback?: MessageFeedback | null;
+	failedRequestError?: string;
+};
+
+/** Maps each user message to the error of its answer, when that answer failed before writing any text or calling a tool. */
+const findFailedRequestErrors = (
+	messages: DBChatMessage[],
+	partsByMessageId: Map<string, DBMessagePart[]>,
+): Map<string, string> => {
+	const errors = new Map<string, string>();
+	let userMessageId: string | undefined;
+	for (const message of messages) {
+		if (message.role === 'user') {
+			userMessageId = message.id;
+		} else if (userMessageId && message.errorMessage && !hasAnswer(partsByMessageId.get(message.id))) {
+			errors.set(userMessageId, message.errorMessage);
+		}
+	}
+	return errors;
+};
+
+const hasAnswer = (parts: DBMessagePart[] = []): boolean =>
+	parts.some((part) => (part.type === 'text' && part.text) || part.toolCallId);
 
 const groupPartsByMessageId = (parts: DBMessagePart[]): Map<string, DBMessagePart[]> => {
 	const partsByMessageId = new Map<string, DBMessagePart[]>();
@@ -349,13 +379,7 @@ const selectMessagePartColumns = (opts: { queryResultPreviews?: boolean }) => {
 };
 
 /** Aggregate the message parts into a list of UI messages. */
-const aggregateChatMessagParts = (
-	result: {
-		chat_message: DBChatMessage;
-		message_part: DBMessagePart;
-		message_feedback?: MessageFeedback | null;
-	}[],
-): UIMessage[] => {
+const aggregateChatMessagParts = (result: MessageRow[]): UIMessage[] => {
 	const messagesMap = result.reduce(
 		(acc, row) => {
 			const uiPart = convertDBPartToUIPart(row.message_part);
@@ -377,6 +401,7 @@ const aggregateChatMessagParts = (
 					stopReason: row.chat_message.stopReason ?? undefined,
 					llmProvider: row.chat_message.llmProvider ?? undefined,
 					createdAt: row.chat_message.createdAt?.getTime(),
+					...(row.failedRequestError && { failedRequestError: row.failedRequestError }),
 				};
 			}
 			return acc;
@@ -697,10 +722,27 @@ export const createForkedChat = async (newChat: NewChat, messages: Array<Omit<UI
 			role: message.role,
 			isForked: true,
 			citations: message.citations ?? null,
-			createdAt: new Date(baseTime + i),
+			createdAt: new Date(baseTime + 2 * i),
 		}));
+		const failedReplyRows = messages.flatMap((message, i) =>
+			message.failedRequestError
+				? [
+						{
+							id: crypto.randomUUID(),
+							chatId: savedChat.id,
+							role: 'assistant' as const,
+							isForked: true,
+							errorMessage: message.failedRequestError,
+							createdAt: new Date(baseTime + 2 * i + 1),
+						},
+					]
+				: [],
+		);
 
-		await t.insert(s.chatMessage).values(messageRows).execute();
+		await t
+			.insert(s.chatMessage)
+			.values([...messageRows, ...failedReplyRows])
+			.execute();
 
 		const allParts = messages.flatMap((message, i) =>
 			remapToolCallIds(mapUIPartsToDBParts(message.parts, messageRows[i].id)),

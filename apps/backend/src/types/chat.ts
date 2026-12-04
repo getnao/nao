@@ -111,6 +111,8 @@ export type UIMessage = UIGenericMessage<unknown, MessageCustomDataParts, UITool
 	createdAt?: number;
 	/** Edit/resend version history for a user message turn. */
 	versionInfo?: MessageVersionInfo;
+	/** On a user message, the error of the model request it started when that request failed before any answer. */
+	failedRequestError?: string;
 };
 
 export interface MessageVersionInfo {
