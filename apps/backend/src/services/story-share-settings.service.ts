@@ -82,7 +82,7 @@ export async function getStoryShareSettings(story: DBStory, actor: ShareActor): 
 		hasProjectRowPolicies(actor.projectId),
 	]);
 	const canManage = canManageStoryShare(owner?.id, actor);
-	const canInviteGuests = canManage && (await canInviteStoryGuests(actor.projectId));
+	const canInviteGuests = canManage && (await canInviteStoryGuests(actor));
 	const [users, groups, guests, knownGuestEmails] = await Promise.all([
 		share ? sharedStoryQueries.listSharedStoryUserGrants(share.id) : [],
 		share && share.visibility !== 'project' ? sharedStoryQueries.listSharedStoryGroupGrants(share.id) : [],
@@ -134,7 +134,7 @@ async function replaceStoryAccess(story: DBStory, actor: ShareActor, change: Sto
 	const memberGuests = guests.flatMap((guest) => (guest.userId && guest.userId !== ownerId ? [guest.userId] : []));
 	const externalGuests = guests.filter((guest) => guest.userId === null).map((guest) => guest.email);
 	const existingShare = await sharedStoryQueries.getSharedStoryInfo(story.id, actor.projectId);
-	await assertNewGuestInvitesAllowed(actor.projectId, existingShare?.id ?? null, externalGuests);
+	await assertNewGuestInvitesAllowed(actor, existingShare?.id ?? null, externalGuests);
 	const users = [
 		...change.users.filter((user) => user.id !== ownerId),
 		...memberGuests.map((userId) => ({ id: userId, role: 'viewer' as const })),
@@ -644,7 +644,7 @@ function projectAccessRole(userId: string, access: ProjectAccess): ShareRole {
 }
 
 async function assertNewGuestInvitesAllowed(
-	projectId: string,
+	actor: ShareActor,
 	shareId: string | null,
 	emails: string[],
 ): Promise<void> {
@@ -658,8 +658,8 @@ async function assertNewGuestInvitesAllowed(
 			return;
 		}
 	}
-	assertCanInviteStoryGuests();
-	await assertProjectAllowsStoryGuests(projectId);
+	await assertCanInviteStoryGuests(actor);
+	await assertProjectAllowsStoryGuests(actor.projectId);
 }
 
 async function resolveGuestEmails(
