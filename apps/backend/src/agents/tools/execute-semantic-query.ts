@@ -18,21 +18,26 @@ export default createTool<executeSemanticQuery.Input, executeSemanticQuery.Outpu
 	description: DESCRIPTION,
 	inputSchema: schemas.InputSchema,
 	outputSchema: schemas.OutputSchema,
-	execute: (input, context) => runSemanticQuery(input, context),
+	execute: (input, context, { abortSignal }) => runSemanticQuery(input, context, { abortSignal }),
 	toModelOutput: ({ output }) => renderToModelOutput(ExecuteSemanticQueryOutput({ output }), output),
 });
+
+type RunSemanticQueryOptions = {
+	queryId?: `query_${string}`;
+	abortSignal?: AbortSignal;
+};
 
 /** Compiles the metric query with the current semantic layer definitions, then runs the SQL like execute_sql. */
 export async function runSemanticQuery(
 	{ name, ...query }: executeSemanticQuery.Input,
 	context: ToolContext,
-	queryId?: `query_${string}`,
+	{ queryId, abortSignal }: RunSemanticQueryOptions = {},
 ): Promise<executeSemanticQuery.Output> {
 	const compiled = await compileSemanticQuery(query, context);
 	const output = await executeQuery(
 		{ sql_query: compiled.sql, database_id: compiled.database_id, name, query_id: queryId },
 		context,
-		{ semanticQuery: query },
+		{ semanticQuery: query, abortSignal },
 	);
 	return { ...output, compiled_sql: compiled.sql, database_id: compiled.database_id };
 }
