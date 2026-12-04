@@ -107,7 +107,6 @@ export const listProjectAutomations = async (projectId: string): Promise<Project
 			eventTriggers: s.automation.eventTriggers,
 			paused: s.automation.paused,
 			cron: s.scheduledJob.cron,
-			scheduledJobStatus: s.scheduledJob.status,
 			owner: { id: s.user.id, name: s.user.name, email: s.user.email },
 		})
 		.from(s.automation)
@@ -118,10 +117,10 @@ export const listProjectAutomations = async (projectId: string): Promise<Project
 		.execute();
 
 	const latestRuns = await getLatestRunSummaries(rows.map((row) => row.id));
-	return rows.map(({ cron, scheduledJobStatus, paused, ...row }) => ({
+	return rows.map(({ cron, paused, ...row }) => ({
 		...row,
 		cron: cron ?? '',
-		enabled: scheduledJobStatus ? scheduledJobStatus !== 'paused' : !paused,
+		enabled: !paused,
 		...(latestRuns.get(row.id) ?? { lastRunStatus: null, lastRunStartedAt: null }),
 	}));
 };
@@ -574,7 +573,7 @@ function mapAutomationWithSchedule(
 	return {
 		...automation,
 		cron: scheduledJob?.cron ?? '',
-		enabled: scheduledJob ? scheduledJob.status !== 'paused' : !automation.paused,
+		enabled: !automation.paused,
 		scheduledJob,
 	};
 }
