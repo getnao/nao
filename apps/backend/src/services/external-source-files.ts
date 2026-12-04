@@ -16,26 +16,7 @@ interface ExternalFileAccess {
 	release: () => Promise<void>;
 }
 
-/** Keep Hive key=value directories verbatim; never materialize arbitrary remote path segments. */
-function hivePartitionFolders(sourcePath: string): string[] {
-	return sourcePath.split('/').slice(0, -1).filter((segment) => {
-		if (!segment.includes('=') && !/%3d/i.test(segment)) {
-			return false;
-		}
-		// Reject rather than sanitize: changing a key or value changes query results.
-		// The conservative alphabet also excludes separators, traversal and encoded names.
-		if (
-			!/^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*=[a-zA-Z0-9_.-]+$/.test(segment) ||
-			segment.length > 160 ||
-			segment.endsWith('.')
-		) {
-			throw new Error('Unsupported Hive partition folder in external source. Use simple key=value folder names.');
-		}
-		return true;
-	});
-}
-
-/** Downloads exact, authorized objects outside DuckDB. Only the staged files are allowlisted. */
+/** Validates all sources before downloading outside DuckDB; only staged files are allowlisted. */
 export async function openExternalSourceFiles(sql: string, projectId: string): Promise<ExternalFileAccess> {
 	const sources = externalSourcePathsIn(sql);
 	if (sources.length === 0) {
@@ -47,7 +28,6 @@ export async function openExternalSourceFiles(sql: string, projectId: string): P
 
 	const readableSources = await getReadableSources(projectId);
 	const partitions = new Map<string, string[]>();
-	// Validate every source before making any network requests.
 	for (const source of sources) {
 		const location = parseSourceLocation(source);
 		if (!location || !isReadableSource(source, readableSources)) {
@@ -76,10 +56,8 @@ export async function openExternalSourceFiles(sql: string, projectId: string): P
 				throw new Error('External files exceed the local query size limit.');
 			}
 			remainingBytes -= bytes.byteLength;
-			// Preserve extensions (including .csv.gz) for DuckDB format/compression inference.
-			// Never use an untrusted object name as a local filesystem path.
 			const location = parseSourceLocation(source)!;
-			const name = path.posix.basename(location.path).replace(/[^a-zA-Z0-9._-]/g, '_').slice(-160);
+			const name = stagedFilename(location.path);
 			const partitionDirectory = path.join(directory, ...partitions.get(source)!);
 			await mkdir(partitionDirectory, { recursive: true, mode: 0o700 });
 			const filePath = path.join(partitionDirectory, `${staged.size}-${name}`);
@@ -101,4 +79,26 @@ export async function openExternalSourceFiles(sql: string, projectId: string): P
 		await release();
 		throw error;
 	}
+}
+
+/** Preserves Hive partition names verbatim and rejects unsupported names rather than changing query results. */
+function hivePartitionFolders(sourcePath: string): string[] {
+	return sourcePath.split('/').slice(0, -1).filter((segment) => {
+		if (!segment.includes('=') && !/%3d/i.test(segment)) {
+			return false;
+		}
+		if (
+			!/^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*=[a-zA-Z0-9_.-]+$/.test(segment) ||
+			segment.length > 160 ||
+			segment.endsWith('.')
+		) {
+			throw new Error('Unsupported Hive partition folder in external source. Use simple key=value folder names.');
+		}
+		return true;
+	});
+}
+
+/** Sanitizes the untrusted basename while retaining extensions for DuckDB format and compression inference. */
+function stagedFilename(sourcePath: string): string {
+	return path.posix.basename(sourcePath).replace(/[^a-zA-Z0-9._-]/g, '_').slice(-160);
 }
