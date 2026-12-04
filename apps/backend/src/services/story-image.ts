@@ -63,6 +63,19 @@ export async function readClassicStoryImages(
 	);
 }
 
+/** Someone outside the project only gets the images the story shows, not every image the project can read. */
+export async function readStoryImagesShownByStory(
+	story: { id: string; projectId: string; app: StoryApp | null; queries: Record<string, StoryQueryResult> },
+	sources: string[],
+): Promise<Record<string, StoryImageResult>> {
+	const requested = new Set(sources);
+	const shown = story.app
+		? findStoryImageSources(storyAppCode(story.app), story.queries, { isWanted: (src) => requested.has(src) })
+		: [];
+	const images = shown.length > 0 ? await readStoryImages(story, shown) : {};
+	return Object.fromEntries(sources.map((src) => [src, images[src] ?? { error: NOT_SHOWN_MESSAGE }]));
+}
+
 /** The images a printed, emailed or thumbnailed story embeds, since that page cannot ask nao for them. */
 export async function readStoryImagesForExport(
 	storyId: string,

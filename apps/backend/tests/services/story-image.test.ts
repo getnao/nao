@@ -13,7 +13,12 @@ vi.mock('../../src/utils/safe-fetch', () => ({ safeFetchBytes: vi.fn() }));
 import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
 import * as projectQueries from '../../src/queries/project.queries';
-import { copyStoryAttachments, readClassicStoryImages, readStoryImages } from '../../src/services/story-image';
+import {
+	copyStoryAttachments,
+	readClassicStoryImages,
+	readStoryImages,
+	readStoryImagesShownByStory,
+} from '../../src/services/story-image';
 import * as safeFetchModule from '../../src/utils/safe-fetch';
 
 const PNG_BYTES = Buffer.from('png');
@@ -171,6 +176,37 @@ describe('readClassicStoryImages', () => {
 			[hidden]: { error: expect.stringContaining('does not show this image') },
 		});
 		expect(safeFetchModule.safeFetchBytes).toHaveBeenCalledTimes(3);
+	});
+});
+
+describe('readStoryImagesShownByStory', () => {
+	beforeEach(() => {
+		allowSources('https://cdn.acme.com/brand');
+		servesImage('image/png');
+		vi.mocked(safeFetchModule.safeFetchBytes).mockClear();
+	});
+
+	it('reads the images the story code and its rows show, and refuses any other readable image', async () => {
+		const story = {
+			...STORY,
+			app: {
+				kind: 'react' as const,
+				bundle: '<Image src={row.photo} /><Image src="https://cdn.acme.com/brand/logo.png" />',
+			},
+			queries: { q_team: { columns: ['photo'], data: [{ photo: 'https://cdn.acme.com/brand/ada.png' }] } },
+		};
+		const results = await readStoryImagesShownByStory(story, [
+			'https://cdn.acme.com/brand/logo.png',
+			'https://cdn.acme.com/brand/ada.png',
+			'https://cdn.acme.com/brand/secret.png',
+		]);
+
+		expect(results['https://cdn.acme.com/brand/logo.png']).toHaveProperty('dataUri');
+		expect(results['https://cdn.acme.com/brand/ada.png']).toHaveProperty('dataUri');
+		expect(results['https://cdn.acme.com/brand/secret.png']).toEqual({
+			error: expect.stringContaining('does not show'),
+		});
+		expect(safeFetchModule.safeFetchBytes).toHaveBeenCalledTimes(2);
 	});
 });
 
