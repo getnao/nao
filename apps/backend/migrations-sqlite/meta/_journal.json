@@ -897,6 +897,13 @@
       "when": 1796309927851,
       "tag": "0127_chat_task_state",
       "breakpoints": true
+    },
+    {
+      "idx": 128,
+      "version": "6",
+      "when": 1796398223708,
+      "tag": "0128_shared_story_guest",
+      "breakpoints": true
     }
   ]
 }
