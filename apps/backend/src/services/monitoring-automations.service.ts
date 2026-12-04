@@ -1,4 +1,4 @@
-import { NAO_EVENT_TYPES, isAutomationActive } from '@nao/shared/types';
+import { isAutomationActive, NAO_EVENT_TYPES } from '@nao/shared/types';
 
 import type { ProjectAutomationSummary } from '../queries/automation.queries';
 import * as automationQueries from '../queries/automation.queries';
