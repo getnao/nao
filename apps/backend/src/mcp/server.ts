@@ -13,15 +13,22 @@ import { registerContextAdminTools } from './tools/context-admin-tools';
 import { registerContextLayerTools } from './tools/context-layer';
 import { registerMemberBudgetTools } from './tools/member-budget';
 import { registerPersonalSkillTools } from './tools/personal-skills';
+import { attachProjectSkills, registerProjectSkillTools } from './tools/project-skills';
 import { registerStoryMonitoringTools } from './tools/story-monitoring';
 import { registerSubAgentTools } from './tools/sub-agent';
+
+/** What the MCP request asks for, on top of the project's endpoint settings. */
+export interface McpRequestOptions {
+	chartDataMode?: boolean;
+	clientSupportsSkills?: boolean;
+}
 
 export async function createMcpServer(
 	userId: string,
 	projectId: string,
 	role: McpUserRole,
 	settings: McpEndpointSettings,
-	chartDataMode = false,
+	{ chartDataMode = false, clientSupportsSkills = false }: McpRequestOptions = {},
 ): Promise<McpServer> {
 	const server = new McpServer(
 		{ name: 'nao', version: '0.1.0' },
@@ -46,6 +53,10 @@ export async function createMcpServer(
 			? resolveSemanticLayerMode(project.path, project.agentSettings, userGroupAccess.semanticLayerModeOverride)
 			: null;
 		registerContextLayerTools(server, ctx, configuredDatabases, semanticLayerMode);
+		attachProjectSkills(server, ctx);
+		if (!clientSupportsSkills) {
+			registerProjectSkillTools(server, ctx);
+		}
 	}
 
 	if (settings.subAgentModeEnabled || settings.contextLayerModeEnabled) {
