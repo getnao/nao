@@ -458,6 +458,11 @@ describe('SystemPrompt configured database ids', () => {
 });
 
 describe('SystemPrompt local database rules', () => {
+	it('advertises readable data sources even without custom stories', () => {
+		const markdown = renderToMarkdown(SystemPrompt({ toolNames: ['execute_sql'], readableSources: ['gs://acme-data/sales'] }));
+		expect(markdown).toContain('Readable external sources: gs://acme-data/sales');
+		expect(markdown).toContain('remote globs and listing do not');
+	});
 	it('names the reserved database id and what it is for', () => {
 		const markdown = renderToMarkdown(SystemPrompt({}));
 

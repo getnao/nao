@@ -56,7 +56,7 @@ export function SettingsReadableSources({ isAdmin }: SettingsReadableSourcesProp
 	return (
 		<SettingsCard
 			title='Readable sources'
-			description='Sources nao can read, used for now to show images in custom stories. nao reads gs:// and s3:// links with its own cloud credentials and fetches https:// files itself, so viewers never need access to the bucket. Anyone who can open a story, including through a share link, can see any image under these sources.'
+			description='Sources nao can read for custom story images and local DuckDB queries. nao uses its own cloud credentials for gs:// and s3:// and fetches https:// files itself. Anyone who can chat in this project can query files under these sources, bypassing warehouse column and group access rules. Results may appear in shared stories; anyone who can open a story, including through a share link, can see its images. Only add sources safe for all project users.'
 			action={
 				isAdmin && (
 					<Button
@@ -114,7 +114,7 @@ export function SettingsReadableSources({ isAdmin }: SettingsReadableSourcesProp
 					{sources.length === 0 && !isAdding && (
 						<Empty className='w-full'>
 							{isAdmin
-								? 'No readable sources yet: stories cannot show any image.'
+								? 'No readable sources yet: external images and data files are unavailable.'
 								: 'No readable sources yet. Contact your admin to add some.'}
 						</Empty>
 					)}

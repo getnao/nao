@@ -43,7 +43,11 @@ export async function readSource(
 	options: ReadSourceOptions,
 ): Promise<SourceFile> {
 	const location = parseSourceLocation(src);
-	if (!location || !isReadableSource(src, readableSources)) {
+	if (
+		!location ||
+		!isReadableSource(src, readableSources) ||
+		(location.scheme !== 'https' && !isSourceAllowedByOperator(src))
+	) {
 		throw new Error('nao cannot read this source in this project.');
 	}
 	switch (location.scheme) {
@@ -58,7 +62,15 @@ export async function readSource(
 
 /** A redirect can lead off the readable hosts, so the URL the file finally came from is checked again. */
 async function readHttpsFile(src: string, readableSources: string[], options: ReadSourceOptions): Promise<SourceFile> {
-	const file = await safeFetchBytes(src, { maxBytes: options.maxBytes, headers: { accept: options.accept } });
+	const file = await safeFetchBytes(src, {
+		maxBytes: options.maxBytes,
+		headers: { accept: options.accept },
+		assertAllowedUrl: (url) => {
+			if (!isReadableSource(url, readableSources)) {
+				throw new Error('The link redirected to a source nao cannot read.');
+			}
+		},
+	});
 	if (!isReadableSource(file.url, readableSources)) {
 		throw new Error('The link redirected to a source nao cannot read.');
 	}
@@ -84,7 +96,10 @@ async function readGcsObject(bucket: string, key: string, maxBytes: number): Pro
 	if (!response.ok) {
 		throw new Error(`Google Cloud Storage answered ${response.status}.`);
 	}
-	const bytes = Buffer.from(await response.arrayBuffer());
+	if (!response.body) {
+		throw new Error('The object has no content.');
+	}
+	const bytes = await readCappedStream(response.body, maxBytes);
 	return {
 		bytes: assertWithinSizeLimit(bytes, maxBytes),
 		contentType: response.headers.get('content-type') ?? undefined,
@@ -105,13 +120,38 @@ async function readS3Object(bucket: string, key: string, maxBytes: number): Prom
 	if (!response.Body) {
 		throw new Error('The object has no content.');
 	}
-	const bytes = Buffer.from(await response.Body.transformToByteArray());
+	const bytes = await readCappedStream(response.Body.transformToWebStream(), maxBytes);
 	return { bytes: assertWithinSizeLimit(bytes, maxBytes), contentType: response.ContentType };
 }
 
 /** Asks for one byte past the limit, so an oversized object is detected without downloading all of it. */
 function oversizeProbeRange(maxBytes: number): string {
 	return `bytes=0-${maxBytes}`;
+}
+
+/** Enforce the cap even if a server ignores the Range header. */
+async function readCappedStream(stream: ReadableStream<Uint8Array>, maxBytes: number): Promise<Buffer> {
+	const reader = stream.getReader();
+	const chunks: Uint8Array[] = [];
+	let total = 0;
+	try {
+		while (true) {
+			const { done, value } = await reader.read();
+			if (done) {
+				return Buffer.concat(chunks, total);
+			}
+			total += value.byteLength;
+			if (total > maxBytes) {
+				throw new Error(`Files are limited to ${maxBytes / 1024 / 1024} MB.`);
+			}
+			chunks.push(value);
+		}
+	} catch (error) {
+		await reader.cancel().catch(() => {});
+		throw error;
+	} finally {
+		reader.releaseLock();
+	}
 }
 
 function assertWithinSizeLimit(bytes: Buffer, maxBytes: number): Buffer {

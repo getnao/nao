@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+	externalSourcePathsIn,
 	filePathAccessIn,
 	referencedQueryIds,
+	rewriteExternalSourceLiterals,
 	rewriteStorageLiterals,
 	storagePathsIn,
 } from '../../src/utils/sql-file-paths';
@@ -132,5 +134,21 @@ describe('filePathAccessIn', () => {
 			paths: ['/project/a.parquet', '/home/b.parquet'],
 			hasUnknownPath: false,
 		});
+	});
+});
+
+describe('external source literals', () => {
+	it('finds exact remote paths, deduplicates them and rewrites mixed arrays', () => {
+		const sql = "SELECT * FROM read_parquet(['gs://acme-data/a.parquet', '/home/b.parquet', 'gs://acme-data/a.parquet'])";
+		expect(externalSourcePathsIn(sql)).toEqual(['gs://acme-data/a.parquet']);
+		expect(rewriteExternalSourceLiterals(sql, () => '/tmp/a.parquet')).toBe(
+			"SELECT * FROM read_parquet(['/tmp/a.parquet', '/home/b.parquet', '/tmp/a.parquet'])",
+		);
+	});
+
+	it('ignores comments, ordinary strings and computed paths', () => {
+		const sql = "SELECT 'https://example.com/a.csv' /* read_csv('s3://bucket/a.csv') */ FROM read_csv(concat('gs://bucket/', 'a.csv'))";
+		expect(externalSourcePathsIn(sql)).toEqual([]);
+		expect(rewriteExternalSourceLiterals(sql, () => '/tmp/a')).toBe(sql);
 	});
 });

@@ -49,6 +49,23 @@ export const storagePathsIn = (sql: string): string[] => {
 	return rewriteStorageLiterals(sql, (relativePath) => relativePath).storagePaths;
 };
 
+/** Only explicit remote file arguments are staged; other SQL literals are left alone. */
+export const isExternalSourcePath = (literal: string): boolean => /^(?:https|gs|s3):\/\//i.test(literal);
+
+export const rewriteExternalSourceLiterals = (sql: string, toLocalPath: (source: string) => string): string =>
+	mapStringLiterals(sql, (literal, beforeLiteral) =>
+		isExternalSourcePath(literal) && isFilePathArgument(beforeLiteral) ? toLocalPath(literal) : literal,
+	);
+
+export const externalSourcePathsIn = (sql: string): string[] => {
+	const sources = new Set<string>();
+	rewriteExternalSourceLiterals(sql, (source) => {
+		sources.add(source);
+		return source;
+	});
+	return [...sources];
+};
+
 export const filePathAccessIn = (sql: string): SqlFilePathAccess => {
 	const paths: string[] = [];
 	const masked = mapStringLiterals(sql, (literal, beforeLiteral) => {

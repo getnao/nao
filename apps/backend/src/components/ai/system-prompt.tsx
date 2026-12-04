@@ -266,6 +266,7 @@ export function SystemPrompt({
 			{hasStoryLibrary && <ExistingStoriesBlock trustedStories={trustedStories} canGrep={hasTool('grep')} />}
 			{hasTool('execute_sql') && (
 				<LocalDatabaseBlock
+					readableSources={readableSources}
 					canSaveResults={hasTool('write') && savedFilesEnabled}
 					hasSemanticResults={hasTool('execute_semantic_query')}
 					warehouseSqlEnabled={semanticLayerMode !== 'exclusive'}
@@ -821,10 +822,12 @@ function describeTrustedStory(story: StorySummary): string {
 }
 
 function LocalDatabaseBlock({
+	readableSources,
 	canSaveResults,
 	hasSemanticResults,
 	warehouseSqlEnabled,
 }: {
+	readableSources: string[];
 	canSaveResults: boolean;
 	hasSemanticResults: boolean;
 	warehouseSqlEnabled: boolean;
@@ -879,8 +882,10 @@ function LocalDatabaseBlock({
 				It is DuckDB, so write DuckDB SQL. The query itself only reads: writing a file is what{' '}
 				{canSaveResults ? <Bold>save_to</Bold> : 'the write tool'} is for, and a <Bold>COPY … TO</Bold> in the
 				SQL is rejected. It sees only the user's own saved files under <Bold>/home</Bold> and the project
-				folder: a remote URL (http, https, s3) is not readable, so a file the user links to has to be uploaded
-				first.{' '}
+				folder and explicitly allowed external files.{' '}
+				{readableSources.length > 0
+					? `Readable external sources: ${readableSources.join(', ')}. Use exact HTTPS, gs:// or s3:// file URLs as literal arguments to read_csv or read_parquet (or another supported read_* function). Arrays of exact paths work; remote globs and listing do not. These files are not subject to warehouse column or group rules.`
+					: 'No external sources are configured; a remote file must be uploaded first.'}{' '}
 				{warehouseSqlEnabled
 					? 'For questions a warehouse can answer on its own, keep using the warehouse — this is for files and for results you already have.'
 					: 'It holds no warehouse data of its own: get the numbers from execute_semantic_query first, then reshape them here.'}

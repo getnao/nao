@@ -28,6 +28,12 @@ describe('readableSourcesFromSettings', () => {
 });
 
 describe('readSource', () => {
+	it('enforces the operator ceiling even if passed a broader project list', async () => {
+		await expect(readSource('gs://acme-assets/private/a.csv', ['gs://acme-assets'], OPTIONS)).rejects.toThrow(
+			/cannot read/,
+		);
+	});
+
 	it('refuses a source outside the readable sources without reading it', async () => {
 		vi.mocked(safeFetchModule.safeFetchBytes).mockClear();
 		await expect(readSource('https://evil.com/data.csv', ['https://cdn.acme.com'], OPTIONS)).rejects.toThrow(

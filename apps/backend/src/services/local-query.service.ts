@@ -6,7 +6,13 @@ import { fileExtension } from '@nao/shared/attachments';
 import type { executeSql } from '@nao/shared/tools';
 
 import type { ChatlessToolContext, QueryResult, ToolContext } from '../types/tools';
-import { filePathAccessIn, referencedQueryIds, rewriteStorageLiterals, storagePathsIn } from '../utils/sql-file-paths';
+import {
+	filePathAccessIn,
+	isExternalSourcePath,
+	referencedQueryIds,
+	rewriteStorageLiterals,
+	storagePathsIn,
+} from '../utils/sql-file-paths';
 import {
 	isStoragePath,
 	resolveCanonicalProjectPath,
@@ -17,6 +23,7 @@ import {
 	toStorageVirtualPath,
 } from '../utils/tools';
 import { runLocalQuery } from './duckdb.service';
+import { openExternalSourceFiles } from './external-source-files';
 import { isProjectContextPathAllowed } from './project-context-path-access.service';
 import { getQueryResult } from './query-result.service';
 import { isStorageEnabled, relativePathFromKey, STORAGE_DISABLED_MESSAGE } from './storage';
@@ -33,9 +40,10 @@ export interface LocalQueryOutcome {
  * Runs a query against nao's own DuckDB rather than a warehouse: files by path, earlier query
  * results by id, and joins across the two.
  *
- * Two translations happen before DuckDB sees anything. Paths under `/home` become the real paths
+ * Paths under `/home` become the real paths
  * the files live at, which differ per user and per storage backend, and every `query_…` the SQL
- * mentions is materialised as a table. DuckDB is then confined to authorized project files and
+ * mentions is materialised as a table. Authorized external files are staged and rewritten too.
+ * DuckDB is then confined to authorized project files and
  * the scoped directories those translations produced.
  */
 export async function runQueryOnLocalFiles(
@@ -45,27 +53,34 @@ export async function runQueryOnLocalFiles(
 ): Promise<LocalQueryOutcome> {
 	const destination = saveTo ? resolveDestination(saveTo) : null;
 	const access = await openStorageFilesFor(sql, context);
-	const staging = destination ? await stageOutputFile(destination) : null;
-
 	try {
-		const result = await runLocalQuery({
-			sql: access.sql,
-			queryResults: await collectReferencedResults(sql, context),
-			allowedPaths: await collectAllowedProjectFiles(sql, context),
-			allowedDirectories: [...access.directories, ...(staging ? [staging.directory] : [])],
-			...(staging && { output: { filePath: staging.filePath, format: staging.format } }),
-		});
+		const external = await openExternalSourceFiles(access.sql, context.projectId);
+		try {
+			const staging = destination ? await stageOutputFile(destination) : null;
+			try {
+				const result = await runLocalQuery({
+					sql: external.sql,
+					queryResults: await collectReferencedResults(sql, context),
+					allowedPaths: [...(await collectAllowedProjectFiles(sql, context)), ...external.paths],
+					allowedDirectories: [...access.directories, ...(staging ? [staging.directory] : [])],
+					...(staging && { output: { filePath: staging.filePath, format: staging.format } }),
+				});
 
-		return { result, ...(staging && { savedFile: await keepOutputFile(staging, context) }) };
+				return { result, ...(staging && { savedFile: await keepOutputFile(staging, context) }) };
+			} finally {
+				await staging?.release();
+			}
+		} finally {
+			await external.release();
+		}
 	} finally {
 		await access.release();
-		await staging?.release();
 	}
 }
 
 async function collectAllowedProjectFiles(sql: string, context: ToolContext | ChatlessToolContext): Promise<string[]> {
 	const access = filePathAccessIn(sql);
-	if (!access.hasUnknownPath && !access.paths.some(hasGlob)) {
+	if (!access.hasUnknownPath && !access.paths.some((filePath) => !isExternalSourcePath(filePath) && hasGlob(filePath))) {
 		return collectExactProjectFiles(access.paths, context);
 	}
 
@@ -87,7 +102,7 @@ async function collectExactProjectFiles(
 	paths: string[],
 	context: ToolContext | ChatlessToolContext,
 ): Promise<string[]> {
-	const projectPaths = paths.filter((requestedPath) => !isStoragePath(requestedPath));
+	const projectPaths = paths.filter((requestedPath) => !isStoragePath(requestedPath) && !isExternalSourcePath(requestedPath));
 	if (projectPaths.length === 0) {
 		return [];
 	}

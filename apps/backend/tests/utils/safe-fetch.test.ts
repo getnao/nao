@@ -5,7 +5,7 @@ import { gzipSync } from 'node:zlib';
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { fetchPublicUrl, isPrivateAddress, isPrivateHostname, resolveSafeAddress } from '../../src/utils/safe-fetch';
+import { fetchPublicUrl, isPrivateAddress, isPrivateHostname, resolveSafeAddress, safeFetchBytes } from '../../src/utils/safe-fetch';
 import { UnsafeUrlError } from '../../src/utils/security-errors';
 
 const lookup = vi.hoisted(() => vi.fn());
@@ -228,3 +228,26 @@ function replyStream(reply: Reply): Readable {
 		},
 	});
 }
+
+
+describe('safeFetchBytes source authorization', () => {
+	beforeEach(() => {
+		pinned.requests.length = 0;
+		pinned.replies.length = 0;
+		resolvesTo('93.184.215.14');
+	});
+
+	it('rejects an unauthorized redirect before connecting to its host', async () => {
+		pinned.replies.push({ status: 302, headers: { location: 'https://other.example.com/data.csv' } });
+		await expect(
+			safeFetchBytes('https://allowed.example.com/data.csv', {
+				assertAllowedUrl: (url) => {
+					if (new URL(url).hostname !== 'allowed.example.com') {
+						throw new Error('Source is not allowed');
+					}
+				},
+			}),
+		).rejects.toThrow('Source is not allowed');
+		expect(pinned.requests).toHaveLength(1);
+	});
+});

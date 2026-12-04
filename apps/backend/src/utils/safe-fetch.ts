@@ -58,6 +58,8 @@ interface PinnedResponse {
 }
 
 export interface SafeFetchOptions {
+	/** Optional caller-specific authorization, checked before connecting to every hop. */
+	assertAllowedUrl?: (url: string) => void;
 	allowHttp?: boolean;
 	maxBytes?: number;
 	headers?: Record<string, string>;
@@ -310,6 +312,7 @@ async function fetchFollowingRedirects(
 		throw new Error(options.allowHttp ? 'Only http and https URLs are allowed.' : 'Only HTTPS URLs are allowed.');
 	}
 
+	options.assertAllowedUrl?.(parsed.toString());
 	const address = await resolveSafeAddress(parsed.hostname);
 
 	const controller = new AbortController();

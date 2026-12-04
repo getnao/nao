@@ -8,6 +8,12 @@ vi.mock('../../src/queries/chat.queries', () => ({
 	getQueryResultByQueryId: vi.fn(async () => null),
 }));
 
+vi.mock('../../src/services/source-reader', () => ({
+	getReadableSources: vi.fn(async () => ['https://example.com/data']),
+	readSource: vi.fn(async () => ({ bytes: Buffer.from('region,amount\nEU,10\nUS,32\n'), contentType: 'text/csv' })),
+	READABLE_SOURCES_SETTINGS: 'Readable sources',
+}));
+
 import type { executeSql } from '@nao/shared/tools';
 
 import { __reloadEnvForTesting } from '../../src/env';
@@ -31,6 +37,20 @@ beforeEach(async () => {
 	projectFolder = createTemporaryFolder('nao-local-query-project-');
 	outsideDir = createTemporaryFolder('nao-local-query-secret-');
 	await fs.writeFile(path.join(outsideDir, 'secrets.csv'), 'token\nsk-live-42\n');
+});
+
+describe('querying external files', () => {
+	it('joins staged HTTPS data with a saved file using real DuckDB', async () => {
+		await writeUserFile(userScope, 'targets.csv', 'region,target\nEU,20\nUS,50\n');
+		const result = await run(
+			"SELECT region, amount, target FROM read_csv('https://example.com/data/sales.csv') JOIN read_csv('/home/targets.csv') USING (region) ORDER BY region",
+		);
+		expect(result.data).toEqual([{ region: 'EU', amount: 10, target: 20 }, { region: 'US', amount: 32, target: 50 }]);
+	});
+
+	it('rejects a source outside the project allowlist', async () => {
+		await expect(run("SELECT * FROM read_csv('https://example.com/private/sales.csv')")).rejects.toThrow(/cannot read/);
+	});
 });
 
 describe('querying saved files', () => {
@@ -177,10 +197,14 @@ describe('what the query cannot reach', () => {
 		await expect(run("SELECT * FROM read_csv('/home/../user-2/private.csv')")).rejects.toThrow();
 	});
 
-	it('refuses to fetch over the network', async () => {
-		await expect(run("SELECT * FROM read_csv('https://example.com/data.csv')")).rejects.toThrow(
-			/file system operations are disabled|Permission Error|external access/,
-		);
+	it('refuses a non-allowlisted remote file', async () => {
+		await expect(run("SELECT * FROM read_csv('https://example.com/data.csv')")).rejects.toThrow(/cannot read/);
+	});
+
+	it('still refuses direct network access through a computed path', async () => {
+		await expect(
+			run("SELECT * FROM read_csv(concat('https://example.com/data/', 'sales.csv'))"),
+		).rejects.toThrow(/file system operations are disabled|Permission Error|external access/);
 	});
 
 	it('refuses to glob the filesystem for files to read', async () => {
