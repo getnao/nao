@@ -354,6 +354,20 @@ def _query_result_response(df: pd.DataFrame, dialect: str) -> Response:
     return Response(content=content, media_type="application/json")
 
 
+def _query_result_too_large_http_exception(
+    error: QueryResultTooLargeError,
+) -> HTTPException:
+    limit_mb = error.max_result_size_bytes / 1024**2
+    return HTTPException(
+        status_code=413,
+        detail=(
+            f"Query result is larger than the {limit_mb:g} MB limit. "
+            "Aggregate, filter or LIMIT the query, or ask an admin to raise "
+            "NAO_SQL_MAX_RESULT_SIZE_MB."
+        ),
+    )
+
+
 def _serialized_row_chunks(
     df: pd.DataFrame,
     columns: list[str],
@@ -749,15 +763,7 @@ def execute_sql(request: ExecuteSQLRequest):
     except HTTPException:
         raise
     except QueryResultTooLargeError as error:
-        limit_mb = error.max_result_size_bytes / 1024**2
-        raise HTTPException(
-            status_code=413,
-            detail=(
-                f"Query result is larger than the {limit_mb:g} MB limit. "
-                "Aggregate, filter or LIMIT the query, or ask an admin to raise "
-                "NAO_SQL_MAX_RESULT_SIZE_MB."
-            ),
-        ) from error
+        raise _query_result_too_large_http_exception(error) from error
     except (
         AllowListedOnlyGuardError,
         ColumnAccessError,
@@ -840,25 +846,34 @@ def render_dbt_charts_board(request: RenderBoardRequest):
     try:
         project_path = Path(request.nao_project_folder)
         config = _load_project_config(project_path, request.env_vars)
+        result_too_large_error: QueryResultTooLargeError | None = None
 
         def run_sql(database: str, sql: str) -> pd.DataFrame:
+            nonlocal result_too_large_error
             query_tag = request.query_tags.get(database, request.query_tag)
             query = request.model_copy(
                 update={"sql": sql, "database_id": database, "query_tag": query_tag}
             )
-            return _run_sql(query)[0]
+            try:
+                return _run_sql(query)[0]
+            except QueryResultTooLargeError as error:
+                result_too_large_error = error
+                raise
 
-        return asdict(
-            dbt_charts.render_board(
-                request.board,
-                path=request.path,
-                project_path=project_path,
-                databases={db.name: db.type for db in config.databases},
-                run_sql=run_sql,
-                variables=request.variables,
-                format=request.format,
-            )
+        rendered_board = dbt_charts.render_board(
+            request.board,
+            path=request.path,
+            project_path=project_path,
+            databases={db.name: db.type for db in config.databases},
+            run_sql=run_sql,
+            variables=request.variables,
+            format=request.format,
         )
+        if result_too_large_error is not None:
+            raise result_too_large_error
+        return asdict(rendered_board)
+    except QueryResultTooLargeError as error:
+        raise _query_result_too_large_http_exception(error) from error
     except NaoConfigError as e:
         raise HTTPException(status_code=400, detail=str(e))
 

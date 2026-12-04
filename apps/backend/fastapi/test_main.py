@@ -1861,6 +1861,24 @@ def test_dbt_charts_board_runs_its_queries_on_the_project_database(
     assert "Alice" in response.json()["output"]
 
 
+def test_dbt_charts_board_rejects_oversized_query(
+    monkeypatch: pytest.MonkeyPatch,
+    duckdb_project_with_excluded_columns,
+):
+    def reject_oversized_query(*args, **kwargs):
+        raise main.QueryResultTooLargeError(10 * 1024**2)
+
+    monkeypatch.setattr(main, "_run_sql", reject_oversized_query)
+
+    response = render_users_board(
+        duckdb_project_with_excluded_columns,
+        "id, name",
+    )
+
+    assert response.status_code == 413
+    assert "Aggregate, filter or LIMIT the query" in response.json()["detail"]
+
+
 def test_dbt_charts_board_queries_go_through_the_sql_guards(
     duckdb_project_with_excluded_columns,
 ):

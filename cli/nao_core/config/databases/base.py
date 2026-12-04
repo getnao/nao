@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import fnmatch
 import re
+import sys
 import warnings
 from abc import ABC, abstractmethod
 from enum import Enum
 from itertools import islice
+from numbers import Integral
 from typing import TYPE_CHECKING, Any, cast
 
 import questionary
@@ -480,11 +482,11 @@ def _fetch_limited_dataframe(
     columns: list[str],
     max_result_size_bytes: int,
 ) -> pd.DataFrame:
-    def batches():
-        while rows := cursor.fetchmany(SQL_RESULT_FETCH_BATCH_ROWS):
-            yield rows
-
-    return _build_limited_dataframe(batches(), columns, max_result_size_bytes)
+    return _fetch_adaptive_limited_dataframe(
+        cursor.fetchmany,
+        columns,
+        max_result_size_bytes,
+    )
 
 
 def _fetch_limited_iterable_dataframe(
@@ -493,12 +495,46 @@ def _fetch_limited_iterable_dataframe(
     max_result_size_bytes: int,
 ) -> pd.DataFrame:
     iterator = iter(rows)
+    return _fetch_adaptive_limited_dataframe(
+        lambda batch_rows: list(islice(iterator, batch_rows)),
+        columns,
+        max_result_size_bytes,
+    )
 
-    def batches():
-        while batch := list(islice(iterator, SQL_RESULT_FETCH_BATCH_ROWS)):
-            yield batch
 
-    return _build_limited_dataframe(batches(), columns, max_result_size_bytes)
+def _fetch_adaptive_limited_dataframe(
+    fetch_rows: Any,
+    columns: list[str],
+    max_result_size_bytes: int,
+) -> pd.DataFrame:
+    import pandas as pd
+
+    accepted_chunks: list[pd.DataFrame] = []
+    result_size_bytes = 0
+    batch_rows = 1
+
+    while rows := fetch_rows(batch_rows):
+        chunk = _dataframe_from_records(rows, columns)
+        chunk_size_bytes = _dataframe_size_bytes(chunk)
+        result_size_bytes += chunk_size_bytes
+
+        if result_size_bytes > max_result_size_bytes:
+            raise QueryResultTooLargeError(max_result_size_bytes)
+
+        accepted_chunks.append(chunk)
+        remaining_size_bytes = max_result_size_bytes - result_size_bytes
+        bytes_per_row = max(1, (chunk_size_bytes + len(rows) - 1) // len(rows))
+        rows_within_budget = max(1, remaining_size_bytes // bytes_per_row)
+        batch_rows = min(
+            SQL_RESULT_FETCH_BATCH_ROWS,
+            batch_rows * 2,
+            rows_within_budget,
+        )
+
+    if not accepted_chunks:
+        return pd.DataFrame(columns=pd.Index(columns))
+
+    return _restore_nullable_integer_columns(pd.concat(accepted_chunks, ignore_index=True))
 
 
 def _build_limited_dataframe(
@@ -506,24 +542,32 @@ def _build_limited_dataframe(
     columns: list[str],
     max_result_size_bytes: int,
 ) -> pd.DataFrame:
+    chunks = (_dataframe_from_records(rows, columns) for rows in batches)
+    return _collect_limited_dataframe_chunks(chunks, max_result_size_bytes, columns)
+
+
+def _collect_limited_dataframe_chunks(
+    chunks: Any,
+    max_result_size_bytes: int,
+    columns: list[str] | None = None,
+) -> pd.DataFrame:
     import pandas as pd
 
-    chunks: list[pd.DataFrame] = []
+    accepted_chunks: list[pd.DataFrame] = []
     result_size_bytes = 0
 
-    for rows in batches:
-        chunk = pd.DataFrame.from_records(rows, columns=columns)
+    for chunk in chunks:
         result_size_bytes += _dataframe_size_bytes(chunk)
 
         if result_size_bytes > max_result_size_bytes:
             raise QueryResultTooLargeError(max_result_size_bytes)
 
-        chunks.append(chunk)
+        accepted_chunks.append(chunk)
 
-    if not chunks:
-        return pd.DataFrame(columns=pd.Index(columns))
+    if not accepted_chunks:
+        return pd.DataFrame(columns=pd.Index(columns or []))
 
-    return pd.concat(chunks, ignore_index=True)
+    return _restore_nullable_integer_columns(pd.concat(accepted_chunks, ignore_index=True))
 
 
 def ensure_dataframe_within_limit(
@@ -541,4 +585,87 @@ def ensure_dataframe_within_limit(
 
 
 def _dataframe_size_bytes(dataframe: pd.DataFrame) -> int:
-    return int(dataframe.memory_usage(index=True, deep=True).sum())
+    size_bytes = int(dataframe.memory_usage(index=True, deep=True).sum())
+    seen: set[int] = set()
+
+    for index in range(len(dataframe.columns)):
+        column = dataframe.iloc[:, index]
+        if column.dtype == object:
+            size_bytes += sum(_nested_contents_size_bytes(value, seen) for value in column.array)
+
+    return size_bytes
+
+
+def _nested_contents_size_bytes(value: Any, seen: set[int]) -> int:
+    if not isinstance(value, (dict, list, tuple, set, frozenset)):
+        return 0
+
+    value_id = id(value)
+    if value_id in seen:
+        return 0
+    seen.add(value_id)
+
+    if isinstance(value, dict):
+        return sum(_deep_size_bytes(key, seen) + _deep_size_bytes(item, seen) for key, item in value.items())
+    return sum(_deep_size_bytes(item, seen) for item in value)
+
+
+def _deep_size_bytes(value: Any, seen: set[int]) -> int:
+    value_id = id(value)
+    if value_id in seen:
+        return 0
+    seen.add(value_id)
+
+    size_bytes = sys.getsizeof(value)
+    if isinstance(value, dict):
+        size_bytes += sum(_deep_size_bytes(key, seen) + _deep_size_bytes(item, seen) for key, item in value.items())
+    elif isinstance(value, (list, tuple, set, frozenset)):
+        size_bytes += sum(_deep_size_bytes(item, seen) for item in value)
+    return size_bytes
+
+
+def _dataframe_from_records(rows: list[Any], columns: list[str]) -> pd.DataFrame:
+    import pandas as pd
+
+    data: dict[int, Any] = {}
+    for index in range(len(columns)):
+        values = [row[index] for row in rows]
+        non_null_values = [value for value in values if value is not None]
+        if (
+            len(non_null_values) < len(values)
+            and non_null_values
+            and all(isinstance(value, Integral) and not isinstance(value, bool) for value in non_null_values)
+        ):
+            try:
+                data[index] = pd.array(values)
+            except (OverflowError, TypeError):
+                data[index] = pd.array(values, dtype=object)
+        else:
+            data[index] = values
+
+    dataframe = pd.DataFrame(data)
+    dataframe.columns = pd.Index(columns)
+    return dataframe
+
+
+def _restore_nullable_integer_columns(dataframe: pd.DataFrame) -> pd.DataFrame:
+    import pandas as pd
+
+    for index in range(len(dataframe.columns)):
+        column = dataframe.iloc[:, index]
+        if column.dtype != object:
+            continue
+
+        values = column.tolist()
+        non_null_values = [value for value in values if value is not None]
+        if (
+            len(non_null_values) < len(values)
+            and non_null_values
+            and all(isinstance(value, Integral) and not isinstance(value, bool) for value in non_null_values)
+        ):
+            try:
+                dataframe.isetitem(index, pd.array(values))
+            except (OverflowError, TypeError):
+                pass
+
+    return dataframe

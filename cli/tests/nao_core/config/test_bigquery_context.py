@@ -1185,7 +1185,24 @@ class TestExecuteSql:
                 max_result_size_bytes=1,
             )
 
-        assert len(consumed_rows) == 1_000
+        assert len(consumed_rows) == 1
+        cursor.to_dataframe.assert_not_called()
+
+    def test_rejects_large_nested_result_above_size_limit(self):
+        config = BigQueryConfig(name="test", project_id="my-project")
+        mock_conn = MagicMock()
+        cursor = mock_conn.raw_sql.return_value
+        cursor.schema = [MagicMock(name="payload")]
+        cursor.schema[0].name = "payload"
+        cursor.__iter__.return_value = iter([({"value": "x" * 1_000_000},)])
+
+        with pytest.raises(QueryResultTooLargeError):
+            config.execute_sql(
+                "SELECT payload FROM huge_nested_results",
+                conn=mock_conn,
+                max_result_size_bytes=500_000,
+            )
+
         cursor.to_dataframe.assert_not_called()
 
     def test_builds_limited_result_from_iterator(self):

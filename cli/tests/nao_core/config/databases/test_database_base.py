@@ -20,6 +20,7 @@ def test_execute_sql_stops_batched_fetch_when_result_exceeds_limit():
         )
 
     assert cursor.fetchmany_calls == 1
+    assert cursor.fetchmany_sizes == [1]
     assert cursor.fetchall_calls == 0
     assert cursor.fetchdf_calls == 0
 
@@ -46,6 +47,17 @@ def test_execute_sql_builds_dataframe_from_batches():
     assert cursor.fetchdf_calls == 0
 
 
+def test_execute_sql_preserves_large_nullable_integers():
+    result = DuckDBConfig(name="test", path=":memory:").execute_sql(
+        "SELECT value FROM (VALUES (9007199254740993::BIGINT), (NULL::BIGINT)) AS result(value)",
+        max_result_size_bytes=1024 * 1024,
+    )
+
+    assert result["value"].dtype == pd.Int64Dtype()
+    assert result.iloc[0, 0] == 9_007_199_254_740_993
+    assert pd.isna(result.iloc[1, 0])
+
+
 class FakeConnection:
     def __init__(self, cursor):
         self.cursor = cursor
@@ -59,11 +71,13 @@ class FakeCursor:
         self.batches = iter(batches)
         self.description = [(column,) for column in columns]
         self.fetchmany_calls = 0
+        self.fetchmany_sizes = []
         self.fetchall_calls = 0
         self.fetchdf_calls = 0
 
-    def fetchmany(self, _size):
+    def fetchmany(self, size):
         self.fetchmany_calls += 1
+        self.fetchmany_sizes.append(size)
         return next(self.batches)
 
     def fetchall(self):
