@@ -1,3 +1,4 @@
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -61,13 +62,13 @@ impl NaoRuntime {
         if !self.uv().exists() {
             self.download_uv().await?;
         }
-        let root = self.root.clone();
         let uv = self.uv();
         let venv = self.venv();
         let requirement = self.requirement.clone();
+        let environment = self.uv_environment();
         tauri::async_runtime::spawn_blocking(move || {
-            run_uv(&uv, &root, &venv_args(&venv))?;
-            run_uv(&uv, &root, &install_args(&venv, &requirement))
+            run_uv(&uv, &environment, &venv_args(&venv))?;
+            run_uv(&uv, &environment, &install_args(&venv, &requirement))
         })
         .await
         .map_err(|error| RuntimeError::Install(error.to_string()))??;
@@ -100,6 +101,25 @@ impl NaoRuntime {
         std::fs::rename(uv, self.uv()).map_err(download_error)?;
         let _ = std::fs::remove_dir_all(&unpack_dir);
         Ok(())
+    }
+
+    /// Lets `nao` and the uv it runs use the app's uv, Python and cache, as the install did.
+    pub fn uv_environment(&self) -> Vec<(&'static str, OsString)> {
+        let uv_dir = self
+            .uv()
+            .parent()
+            .expect("uv lives in a folder")
+            .to_path_buf();
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let path =
+            std::env::join_paths(std::iter::once(uv_dir).chain(std::env::split_paths(&path)))
+                .unwrap_or(path);
+        vec![
+            ("UV_PYTHON_INSTALL_DIR", self.root.join("python").into()),
+            ("UV_CACHE_DIR", self.root.join("cache").into()),
+            ("UV_NO_CONFIG", "1".into()),
+            ("PATH", path),
+        ]
     }
 
     fn uv(&self) -> PathBuf {
@@ -169,13 +189,14 @@ fn install_args(venv: &Path, requirement: &str) -> Vec<String> {
     ]
 }
 
-/// uv keeps its Python and cache next to the runtime and ignores the user's own uv configuration.
-fn run_uv(uv: &Path, root: &Path, args: &[String]) -> Result<(), RuntimeError> {
+fn run_uv(
+    uv: &Path,
+    environment: &[(&str, OsString)],
+    args: &[String],
+) -> Result<(), RuntimeError> {
     let output = Command::new(uv)
         .args(args)
-        .env("UV_PYTHON_INSTALL_DIR", root.join("python"))
-        .env("UV_CACHE_DIR", root.join("cache"))
-        .env("UV_NO_CONFIG", "1")
+        .envs(environment.iter().map(|(key, value)| (key, value)))
         .env_remove("VIRTUAL_ENV")
         .output()
         .map_err(|error| RuntimeError::Install(error.to_string()))?;

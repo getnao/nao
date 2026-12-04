@@ -345,6 +345,27 @@ class TestChatCommand:
         assert command[command.index("--host") + 1] == "127.0.0.1"
         chat_mocks.open_browser.assert_not_called()
 
+    def test_chat_installs_the_missing_extras_before_starting(self, chat_mocks):
+        with (
+            patch("nao_core.deps.get_missing_extras", return_value=["bigquery"]),
+            patch("nao_core.deps.install_extras", return_value=True) as install_extras,
+        ):
+            chat(install_missing=True)
+
+        install_extras.assert_called_once_with(["bigquery"])
+        assert chat_mocks.popen.call_count == 2
+
+    def test_chat_stops_when_the_missing_extras_cannot_be_installed(self, chat_mocks):
+        with (
+            patch("nao_core.deps.get_missing_extras", return_value=["bigquery"]),
+            patch("nao_core.deps.install_extras", return_value=False),
+            pytest.raises(SystemExit) as exc_info,
+        ):
+            chat(install_missing=True)
+
+        assert exc_info.value.code == 1
+        chat_mocks.popen.assert_not_called()
+
     def test_chat_handles_keyboard_interrupt(self, chat_mocks):
         """Verify graceful shutdown on Ctrl+C."""
         _interrupt_server_output(chat_mocks.process)

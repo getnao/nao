@@ -16,7 +16,8 @@ use crate::state::{lock, AppState};
 pub const PROJECT_CONFIG_FILE: &str = "nao_config.yaml";
 const LOOPBACK: &str = "127.0.0.1";
 const SECRET_BYTES: usize = 32;
-const STARTUP_TIMEOUT: Duration = Duration::from_secs(180);
+/// Covers the first start of a project, which installs the packages its databases and LLMs need.
+const STARTUP_TIMEOUT: Duration = Duration::from_secs(600);
 const STARTUP_POLL: Duration = Duration::from_millis(500);
 const STOP_GRACE: Duration = Duration::from_secs(5);
 const LOG_TAIL_LINES: usize = 15;
@@ -80,7 +81,7 @@ pub async fn start(
     on_step(StartStep::Starting);
     let project_data = data_dir.join("local-projects").join(&server.id);
     let launch = Launch::prepare(&project_data)?;
-    let child = launch.spawn(&runtime.nao_executable(), &project_dir)?;
+    let child = launch.spawn(&runtime, &project_dir)?;
     let running = RunningProject {
         server_id: server.id.clone(),
         origin: launch.origin.clone(),
@@ -159,11 +160,18 @@ impl Launch {
         })
     }
 
-    fn spawn(&self, nao: &Path, project_dir: &Path) -> Result<Child, LocalProjectError> {
+    fn spawn(&self, runtime: &NaoRuntime, project_dir: &Path) -> Result<Child, LocalProjectError> {
         let log = File::create(self.log_path()).map_err(start_error)?;
-        let mut command = Command::new(nao);
+        let mut command = Command::new(runtime.nao_executable());
         command
-            .args(["chat", "--host", LOOPBACK, "--no-browser", "--port"])
+            .args([
+                "chat",
+                "--install-missing",
+                "--host",
+                LOOPBACK,
+                "--no-browser",
+            ])
+            .arg("--port")
             .arg(self.port.to_string())
             .arg("--fastapi-port")
             .arg(self.fastapi_port.to_string())
@@ -179,6 +187,7 @@ impl Launch {
             )
             .env("NAO_DESKTOP_LOCAL_SECRET", &self.secret)
             .env("NAO_DESKTOP_LOCAL_USER_NAME", computer_user_name())
+            .envs(runtime.uv_environment())
             .env("PYTHONUNBUFFERED", "1")
             .env_remove("VIRTUAL_ENV")
             .stdin(Stdio::null())

@@ -173,7 +173,7 @@ def install_extras(extras: list[str]) -> bool:
 
     uv_path = shutil.which("uv")
     if uv_path:
-        cmd = [uv_path, "pip", "install", spec]
+        cmd = [uv_path, "pip", "install", "--python", sys.executable, spec]
     else:
         cmd = [sys.executable, "-m", "pip", "install", spec]
 
