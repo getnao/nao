@@ -3,8 +3,10 @@ mod controller;
 mod downloads;
 mod health_monitor;
 mod local_agent;
+mod local_project;
 mod main_window;
 mod menu;
+mod nao_runtime;
 mod navigation;
 mod random;
 mod screens;
@@ -21,7 +23,7 @@ mod updater;
 
 use std::error::Error;
 
-use tauri::{AppHandle, Config, Manager};
+use tauri::{AppHandle, Config, Manager, RunEvent};
 use url::Url;
 
 use crate::local_agent::LocalAgent;
@@ -48,6 +50,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::list_servers,
             commands::add_server,
+            commands::add_local_project,
             commands::remove_server,
             commands::select_server,
             commands::start_sign_in,
@@ -58,8 +61,13 @@ pub fn run() {
             local_agent::local_agent_stop_turn,
         ])
         .setup(|app| setup(app.handle()))
-        .run(tauri::generate_context!())
-        .expect("error while running the nao desktop app");
+        .build(tauri::generate_context!())
+        .expect("error while building the nao desktop app")
+        .run(|app, event| {
+            if let RunEvent::Exit = event {
+                local_project::stop(app);
+            }
+        });
 }
 
 fn setup(app: &AppHandle) -> Result<(), Box<dyn Error>> {

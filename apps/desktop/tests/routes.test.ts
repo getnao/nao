@@ -31,6 +31,12 @@ describe('parseRoute', () => {
 			version: '0.3.1',
 			minimum: '0.3.29',
 		});
+		expect(parseRoute('#/setting-up?server=abc')).toEqual({ name: 'setting-up', serverId: 'abc' });
+		expect(parseRoute('#/local-error?server=abc&message=nao+stopped')).toEqual({
+			name: 'local-error',
+			serverId: 'abc',
+			message: 'nao stopped',
+		});
 	});
 
 	it('defaults unknown unreachable reasons to "unreachable"', () => {

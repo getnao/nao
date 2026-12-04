@@ -1,13 +1,20 @@
-import { ChevronRight, Cloud, Plus, Server as ServerIcon, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { ChevronRight, Cloud, FolderOpen, Laptop, Plus, Server as ServerIcon, Trash2 } from 'lucide-react';
+import { type ReactNode, useState } from 'react';
 
 import { Button } from '@/components/button';
 import { Message } from '@/components/message';
 import { ScreenLayout } from '@/components/screen-layout';
 import { useAction } from '@/hooks/use-action';
-import { removeServer, selectServer } from '@/lib/commands';
+import { addLocalProject, removeServer, selectServer } from '@/lib/commands';
 import { navigateTo } from '@/lib/routes';
-import { displayHost, formatLastUsed, isInsecureServerUrl, type Server, sortServers } from '@/lib/servers';
+import {
+	displayLocation,
+	formatLastUsed,
+	isInsecureServerUrl,
+	isLocalProject,
+	type Server,
+	sortServers,
+} from '@/lib/servers';
 
 export function ServerPicker({
 	servers,
@@ -23,27 +30,64 @@ export function ServerPicker({
 		await removeServer(id);
 		await onServersChanged();
 	});
-	const error = loadError ?? select.error ?? remove.error;
+	const openProject = useAction(async () => {
+		const project = await addLocalProject();
+		if (project) {
+			await onServersChanged();
+			await selectServer(project.id);
+		}
+	});
+	const error = loadError ?? select.error ?? remove.error ?? openProject.error;
+	const sorted = sortServers(servers ?? []);
+	const isBusy = select.isPending || openProject.isPending;
+
+	const renderRow = (server: Server) => (
+		<ServerRow
+			key={server.id}
+			server={server}
+			disabled={isBusy}
+			onSelect={() => select.run(server.id)}
+			onRemove={() => remove.run(server.id)}
+		/>
+	);
 
 	return (
-		<ScreenLayout title='Choose a server' description='Connect to nao Cloud or to your own nao instance.'>
-			<div className='flex flex-col gap-2' data-testid='server-list'>
-				{sortServers(servers ?? []).map((server) => (
-					<ServerRow
-						key={server.id}
-						server={server}
-						disabled={select.isPending}
-						onSelect={() => select.run(server.id)}
-						onRemove={() => remove.run(server.id)}
-					/>
-				))}
-			</div>
+		<ScreenLayout title='Where do you want to use nao?'>
+			<Section
+				title='On this computer'
+				description='Open a folder where you ran nao init. The app installs and runs nao for you.'
+			>
+				<div className='flex flex-col gap-2' data-testid='local-project-list'>
+					{sorted.filter(isLocalProject).map(renderRow)}
+				</div>
+				<Button variant='outline' onClick={() => openProject.run()} isLoading={openProject.isPending}>
+					<FolderOpen />
+					Open a project folder
+				</Button>
+			</Section>
+			<Section title='On a server' description='nao Cloud, or the nao server of your company.'>
+				<div className='flex flex-col gap-2' data-testid='server-list'>
+					{sorted.filter((server) => !isLocalProject(server)).map(renderRow)}
+				</div>
+				<Button variant='outline' onClick={() => navigateTo({ name: 'add-server' })}>
+					<Plus />
+					Add a server
+				</Button>
+			</Section>
 			{error && <Message tone='error'>{error}</Message>}
-			<Button variant='outline' onClick={() => navigateTo({ name: 'add-server' })}>
-				<Plus />
-				Add a server
-			</Button>
 		</ScreenLayout>
+	);
+}
+
+function Section({ title, description, children }: { title: string; description: string; children: ReactNode }) {
+	return (
+		<section className='flex flex-col gap-3'>
+			<div className='flex flex-col gap-1'>
+				<h2 className='text-sm font-medium'>{title}</h2>
+				<p className='text-xs text-muted-foreground'>{description}</p>
+			</div>
+			{children}
+		</section>
 	);
 }
 
@@ -59,7 +103,7 @@ function ServerRow({
 	onRemove: () => void;
 }) {
 	const [isConfirmingRemoval, setIsConfirmingRemoval] = useState(false);
-	const Icon = server.builtIn ? Cloud : ServerIcon;
+	const Icon = serverIcon(server);
 
 	return (
 		<div className='group flex items-center gap-1 rounded-xl border border-border bg-card pr-2 shadow-sm'>
@@ -73,7 +117,7 @@ function ServerRow({
 				<span className='flex min-w-0 flex-1 flex-col'>
 					<span className='truncate text-sm font-medium'>{server.name}</span>
 					<span className='truncate text-xs text-muted-foreground'>
-						{displayHost(server.url)} · {formatLastUsed(server.lastUsedAt, Date.now())}
+						{displayLocation(server)} · {formatLastUsed(server.lastUsedAt, Date.now())}
 					</span>
 				</span>
 				{isInsecureServerUrl(server.url) && (
@@ -98,4 +142,11 @@ function ServerRow({
 				))}
 		</div>
 	);
+}
+
+function serverIcon(server: Server) {
+	if (isLocalProject(server)) {
+		return Laptop;
+	}
+	return server.builtIn ? Cloud : ServerIcon;
 }

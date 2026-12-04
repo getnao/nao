@@ -1,7 +1,13 @@
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 
+use std::path::PathBuf;
+
+use tauri_plugin_dialog::DialogExt;
+use tokio::sync::oneshot;
+
 use crate::controller;
+use crate::local_project::{self, is_project_folder, PROJECT_CONFIG_FILE};
 use crate::random::random_hex;
 use crate::server_info::{check_server, ServerCheckError};
 use crate::server_store::{save_server_list, Server, ServerListError};
@@ -25,6 +31,9 @@ pub enum CommandError {
     InvalidTls,
     NotFound,
     BuiltIn,
+    NotAProject {
+        message: String,
+    },
     Internal {
         message: String,
     },
@@ -51,12 +60,50 @@ pub async fn add_server(
     Ok(server)
 }
 
+/// Asks for a nao project folder and adds it to the list. `None` when the user closes the picker.
 #[tauri::command]
-pub fn remove_server(app: AppHandle, id: String) -> Result<(), CommandError> {
+pub async fn add_local_project(app: AppHandle) -> Result<Option<Server>, CommandError> {
+    let Some(folder) = pick_folder(&app).await else {
+        return Ok(None);
+    };
+    if !is_project_folder(&folder) {
+        return Err(CommandError::NotAProject {
+            message: format!(
+                "{} is not a nao project: it has no {PROJECT_CONFIG_FILE}. Pick the folder where you ran `nao init`.",
+                folder.display()
+            ),
+        });
+    }
+
     let state = app.state::<AppState>();
     let mut servers = lock(&state.servers);
-    servers.remove(&id)?;
-    save_server_list(&app, &servers).map_err(|message| CommandError::Internal { message })
+    let server = servers.add_local_project(&folder, random_hex(SERVER_ID_BYTES));
+    save_server_list(&app, &servers).map_err(|message| CommandError::Internal { message })?;
+    Ok(Some(server))
+}
+
+async fn pick_folder(app: &AppHandle) -> Option<PathBuf> {
+    let (sender, receiver) = oneshot::channel();
+    app.dialog()
+        .file()
+        .set_title("Open a nao project")
+        .pick_folder(move |folder| {
+            let _ = sender.send(folder.and_then(|folder| folder.into_path().ok()));
+        });
+    receiver.await.ok().flatten()
+}
+
+#[tauri::command]
+pub async fn remove_server(app: AppHandle, id: String) -> Result<(), CommandError> {
+    {
+        let state = app.state::<AppState>();
+        let mut servers = lock(&state.servers);
+        servers.remove(&id)?;
+        save_server_list(&app, &servers).map_err(|message| CommandError::Internal { message })?;
+    }
+    let _ =
+        tauri::async_runtime::spawn_blocking(move || local_project::stop_project(&app, &id)).await;
+    Ok(())
 }
 
 #[tauri::command]

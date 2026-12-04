@@ -18,11 +18,16 @@ vi.mock('../../src/middleware/auth', () => ({
 }));
 
 import { cliAuthRoutes, desktopAuthRoutes } from '../../src/routes/cli-auth';
-import { desktopAuthPlugin } from '../../src/services/desktop-auth.service';
+import {
+	desktopAuthPlugin,
+	LOCAL_DESKTOP_USER_EMAIL,
+	type LocalDesktopOptions,
+} from '../../src/services/desktop-auth.service';
 
 const SECRET = 'desktop-auth-test-secret-with-enough-entropy';
 const EXPIRED_REDIRECT = '/login?error=desktop_auth_expired';
 const CODE_LIFETIME_MS = 5 * 60 * 1000;
+const LOCAL: LocalDesktopOptions = { secret: 'local-desktop-secret-0123456789abcdef', userName: 'Grace' };
 
 type TestAuth = ReturnType<typeof createTestAuth>;
 
@@ -115,6 +120,52 @@ describe('desktop auth session endpoint', () => {
 	});
 });
 
+describe('desktop auth local session endpoint', () => {
+	let app: FastifyInstance;
+
+	beforeEach(async () => {
+		app = await buildApp();
+	});
+
+	afterEach(async () => {
+		await app.close();
+	});
+
+	it('creates the local user on first use and signs the app in as them', async () => {
+		const auth = useAuth(createTestAuth('http://127.0.0.1:5005', LOCAL));
+
+		const res = await redeemLocalSecret(app, LOCAL.secret);
+
+		expect(res.headers.location).toBe('/');
+		const session = await auth.api.getSession({ headers: new Headers({ cookie: sessionCookie(res).pair }) });
+		expect(session?.user).toMatchObject({ email: LOCAL_DESKTOP_USER_EMAIL, name: 'Grace', emailVerified: true });
+		expect(session?.session.userAgent).toBe('nao-desktop');
+	});
+
+	it('signs in as the first user when the server already has users', async () => {
+		const auth = useAuth(createTestAuth('http://127.0.0.1:5005', LOCAL));
+		const context = await auth.$context;
+		const first = await context.internalAdapter.createUser({ email: 'ada@example.com', name: 'Ada' });
+		await context.internalAdapter.createUser({ email: 'bob@example.com', name: 'Bob' });
+
+		const res = await redeemLocalSecret(app, LOCAL.secret);
+
+		const session = await auth.api.getSession({ headers: new Headers({ cookie: sessionCookie(res).pair }) });
+		expect(session?.user.id).toBe(first.id);
+		expect(await context.internalAdapter.countTotalUsers()).toBe(2);
+	});
+
+	it.each([
+		['a wrong secret', LOCAL, 'local-desktop-secret-0123456789abcdeX'],
+		['no secret', LOCAL, undefined],
+		['a server the app did not start', undefined, LOCAL.secret],
+	])('rejects %s', async (_case, local, secret) => {
+		useAuth(createTestAuth('http://127.0.0.1:5005', local));
+
+		expectExpiredRedirect(await redeemLocalSecret(app, secret));
+	});
+});
+
 describe('cli token endpoint', () => {
 	let app: FastifyInstance;
 
@@ -147,22 +198,26 @@ describe('cli token endpoint', () => {
 	});
 });
 
-function createTestAuth(baseURL: string) {
+function createTestAuth(baseURL: string, local?: LocalDesktopOptions) {
 	return betterAuth({
 		secret: SECRET,
 		baseURL,
 		basePath: '/api/auth',
 		database: memoryAdapter({ user: [], session: [], account: [], verification: [] }),
-		plugins: [desktopAuthPlugin()],
+		plugins: [desktopAuthPlugin(local)],
 		logger: { disabled: true },
 	});
 }
 
+function useAuth(auth: TestAuth): TestAuth {
+	mocks.auth = auth;
+	return auth;
+}
+
 async function useServer(baseURL: string): Promise<TestAuth> {
-	const auth = createTestAuth(baseURL);
+	const auth = useAuth(createTestAuth(baseURL));
 	const context = await auth.$context;
 	const user = await context.internalAdapter.createUser({ email: 'ada@example.com', name: 'Ada' });
-	mocks.auth = auth;
 	mocks.userId = user.id;
 	return auth;
 }
@@ -190,6 +245,11 @@ async function mintCode(app: FastifyInstance, client: 'cli' | 'desktop', origin 
 
 function redeemDesktopCode(app: FastifyInstance, code: string) {
 	return app.inject({ method: 'GET', url: `/api/desktop-auth/session?code=${encodeURIComponent(code)}` });
+}
+
+function redeemLocalSecret(app: FastifyInstance, secret: string | undefined) {
+	const query = secret === undefined ? '' : `?secret=${encodeURIComponent(secret)}`;
+	return app.inject({ method: 'GET', url: `/api/desktop-auth/local-session${query}` });
 }
 
 function exchangeForToken(app: FastifyInstance, code: string) {

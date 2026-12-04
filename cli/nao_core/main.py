@@ -1,9 +1,16 @@
 import json
 import sys
 
-from dotenv import load_dotenv
+from dotenv import find_dotenv, load_dotenv
 
-load_dotenv()
+
+def load_env_files() -> None:
+    """The `.env` of the folder nao runs in, then the one above the nao sources when nao runs from a checkout."""
+    load_dotenv(find_dotenv(usecwd=True))
+    load_dotenv()
+
+
+load_env_files()
 
 from cyclopts import App, CycloptsError  # noqa: E402
 

@@ -4,6 +4,7 @@ import { routeHash } from '@/lib/routes';
 import { findServer } from '@/lib/servers';
 import { AddServer } from '@/screens/add-server';
 import { Connecting } from '@/screens/connecting';
+import { LocalProjectError, SettingUp } from '@/screens/local-project';
 import { ServerPicker } from '@/screens/server-picker';
 import { ServerTooOld } from '@/screens/server-too-old';
 import { ServerUnreachable } from '@/screens/server-unreachable';
@@ -21,6 +22,16 @@ export function App() {
 			return <AddServer />;
 		case 'connecting':
 			return <Connecting server={findServer(servers, route.serverId)} />;
+		case 'setting-up':
+			return <SettingUp />;
+		case 'local-error':
+			return (
+				<LocalProjectError
+					serverId={route.serverId}
+					server={findServer(servers, route.serverId)}
+					message={route.message}
+				/>
+			);
 		case 'signing-in':
 			return <SigningIn server={findServer(servers, route.serverId)} signInUrl={route.signInUrl} />;
 		case 'sign-in':

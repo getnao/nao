@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const commands = vi.hoisted(() => ({
+	addLocalProject: vi.fn(),
 	addServer: vi.fn(),
 	removeServer: vi.fn(),
 	selectServer: vi.fn(),
@@ -33,6 +34,15 @@ const LOCAL: Server = {
 	url: 'http://localhost:5005',
 	lastUsedAt: null,
 	builtIn: false,
+};
+
+const SHOP: Server = {
+	id: 'shop',
+	name: 'shop',
+	url: 'file:///Users/ada/shop/',
+	lastUsedAt: null,
+	builtIn: false,
+	projectPath: '/Users/ada/shop',
 };
 
 beforeEach(() => {
@@ -118,6 +128,44 @@ describe('ServerPicker', () => {
 		renderPicker(undefined, 'Could not read the server list.');
 
 		expect(screen.getByText('Could not read the server list.')).toBeTruthy();
+	});
+
+	it('lists local projects apart from servers, with their folder', () => {
+		renderPicker([SHOP, ACME, CLOUD]);
+
+		const local = within(screen.getByTestId('local-project-list'));
+		expect(local.getByRole('button', { name: /^shop/ }).textContent).toContain('/Users/ada/shop');
+		expect(serverNames().join()).not.toContain('shop');
+	});
+
+	it('opens a project folder picked by the user', async () => {
+		commands.addLocalProject.mockResolvedValue(SHOP);
+		commands.selectServer.mockResolvedValue(undefined);
+		const { onServersChanged } = renderPicker();
+
+		fireEvent.click(screen.getByRole('button', { name: /Open a project folder/ }));
+
+		await waitFor(() => expect(commands.selectServer).toHaveBeenCalledWith('shop'));
+		expect(onServersChanged).toHaveBeenCalled();
+	});
+
+	it('does nothing when the folder picker is closed', async () => {
+		commands.addLocalProject.mockResolvedValue(null);
+		renderPicker();
+
+		fireEvent.click(screen.getByRole('button', { name: /Open a project folder/ }));
+
+		await waitFor(() => expect(commands.addLocalProject).toHaveBeenCalled());
+		expect(commands.selectServer).not.toHaveBeenCalled();
+	});
+
+	it('explains why a folder is not a nao project', async () => {
+		commands.addLocalProject.mockRejectedValue({ kind: 'not_a_project', message: 'No nao_config.yaml here.' });
+		renderPicker();
+
+		fireEvent.click(screen.getByRole('button', { name: /Open a project folder/ }));
+
+		expect(await screen.findByText('No nao_config.yaml here.')).toBeTruthy();
 	});
 
 	it('navigates to the add-server screen', () => {

@@ -1,8 +1,11 @@
+import sys
 from importlib.metadata import requires
+from unittest.mock import Mock
 
 import pytest
 from packaging.requirements import Requirement
 
+from nao_core import deps
 from nao_core.config import NaoConfig
 from nao_core.config.semantic_layer import SemanticLayerConfig
 from nao_core.deps import MissingDependencyError, get_required_extras, require_database_backend, require_dependency
@@ -55,3 +58,16 @@ def test_semantic_layer_config_requires_semantic_layer_extra():
 
     assert "semantic-layer" in get_required_extras(config)
     assert "semantic-layer" not in get_required_extras(NaoConfig(project_name="p"))
+
+
+def test_install_extras_installs_into_the_python_nao_runs_in(monkeypatch):
+    run = Mock(return_value=Mock(returncode=0))
+    monkeypatch.setattr("shutil.which", lambda name: "/opt/uv")
+    monkeypatch.setattr("subprocess.run", run)
+
+    assert deps.install_extras(["bigquery", "anthropic"])
+
+    command = run.call_args.args[0]
+    assert command[:3] == ["/opt/uv", "pip", "install"]
+    assert command[command.index("--python") + 1] == sys.executable
+    assert command[-1] == "nao-core[bigquery,anthropic]"

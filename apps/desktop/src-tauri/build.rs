@@ -1,6 +1,7 @@
 const APP_COMMANDS: &[&str] = &[
     "list_servers",
     "add_server",
+    "add_local_project",
     "remove_server",
     "select_server",
     "start_sign_in",

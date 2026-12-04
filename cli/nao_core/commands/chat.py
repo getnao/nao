@@ -223,6 +223,9 @@ def chat(
     fastapi_port: Annotated[Optional[int], Parameter(name=["--fastapi-port"])] = None,
     ngrok: Annotated[bool, Parameter(name=["--ngrok"])] = False,
     sandbox: Annotated[bool, Parameter(name=["--sandbox"])] = False,
+    host: Annotated[Optional[str], Parameter(name=["--host"])] = None,
+    no_browser: Annotated[bool, Parameter(name=["--no-browser"], negative=())] = False,
+    install_missing: Annotated[bool, Parameter(name=["--install-missing"], negative=())] = False,
 ):
     """Start the nao chat UI.
 
@@ -241,6 +244,13 @@ def chat(
     sandbox : bool
         Download the sandbox runtime so code execution in a micro-VM can be enabled
         in the settings. Only needed once; later runs reuse the cached download.
+    host : str
+        Sets the interface the chat server listens on. Defaults to all interfaces;
+        use 127.0.0.1 to keep it private to this computer.
+    no_browser : bool
+        Don't open the web interface in the browser once the server is ready.
+    install_missing : bool
+        Install the optional packages the project's databases and LLM providers need before starting.
     """
     if should_show_banner():
         UI.banner(__version__)
@@ -249,6 +259,8 @@ def chat(
     config = NaoConfig.try_load(resolve_project_path(), exit_on_error=True)
     assert config is not None
     console.print(f"[bold green]✓[/bold green] Loaded config from {Path.cwd() / 'nao_config.yaml'}")
+    if install_missing:
+        _install_missing_extras(config)
 
     binary_path = get_server_binary_path()
     bin_dir = binary_path.parent
@@ -324,7 +336,7 @@ def chat(
             console.print("[bold yellow]⚠[/bold yellow] FastAPI server is taking longer than expected to start...")
 
         chat_process = subprocess.Popen(
-            [str(binary_path), "--port", str(port)],
+            [str(binary_path), "--port", str(port), *(["--host", host] if host else [])],
             cwd=str(bin_dir),
             env=env,
             stdout=subprocess.PIPE,
@@ -339,8 +351,9 @@ def chat(
         if wait_for_server(port):
             url = ngrok_url or f"http://localhost:{port}"
             console.print(f"[bold green]✓[/bold green] Chat server ready at {url}")
-            console.print("\n[bold]Opening browser...[/bold]")
-            webbrowser.open(url)
+            if not no_browser:
+                console.print("\n[bold]Opening browser...[/bold]")
+                webbrowser.open(url)
             console.print("\n[dim]Press Ctrl+C to stop the servers[/dim]\n")
         else:
             console.print("[bold yellow]⚠[/bold yellow] Chat server is taking longer than expected to start...")
@@ -362,3 +375,17 @@ def chat(
         console.print(f"[bold red]✗[/bold red] Failed to start servers: {escape(str(e))}")
         shutdown_servers()
         sys.exit(1)
+
+
+def _install_missing_extras(config: NaoConfig) -> None:
+    from nao_core.deps import get_missing_extras, install_extras
+
+    missing = get_missing_extras(config)
+    if not missing:
+        return
+    spec = f"nao-core[{','.join(missing)}]"
+    console.print(f"[bold cyan]Installing {escape(spec)}...[/bold cyan]")
+    if not install_extras(missing):
+        console.print(f"[bold red]✗[/bold red] Couldn't install {escape(spec)}")
+        sys.exit(1)
+    console.print("[bold green]✓[/bold green] Dependencies installed")

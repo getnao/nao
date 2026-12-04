@@ -7,6 +7,7 @@
 	"permissions": [
 		"allow-list-servers",
 		"allow-add-server",
+		"allow-add-local-project",
 		"allow-remove-server",
 		"allow-select-server",
 		"allow-start-sign-in",

@@ -10,6 +10,11 @@ export function addServer(url: string, name: string): Promise<Server> {
 	return invoke<Server>('add_server', { url, name: name.trim() || null });
 }
 
+/** Opens a folder picker; resolves to `null` when the user closes it. */
+export function addLocalProject(): Promise<Server | null> {
+	return invoke<Server | null>('add_local_project');
+}
+
 export function removeServer(id: string): Promise<void> {
 	return invoke('remove_server', { id });
 }
