@@ -301,7 +301,7 @@ export function SystemPrompt({
 					absolute totals.
 				</ListItem>
 				<ListItem>
-					Use "horizontal_bar" for sideways tracked bars comparing one or more metrics across a handful of
+					Use "horizontal_bar" for horizontal bars comparing one or more metrics across a handful of
 					categories; multiple series stack within each row. Use "horizontal_bar_100" when each row's
 					composition should sum to 100%, and sort and limit the rows in SQL.
 				</ListItem>
