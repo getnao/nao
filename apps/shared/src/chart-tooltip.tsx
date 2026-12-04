@@ -113,15 +113,15 @@ export function ChartTooltipContent({
 		const key = `${nameKey || item.name || item.dataKey || 'value'}`;
 		return getPayloadConfigFromPayload(config, item, key)?.isTotal === true;
 	};
-	const numericValues = visiblePayload.map((item) => item.value).filter((v): v is number => typeof v === 'number');
+	const numericEntries = visiblePayload.flatMap((item) => {
+		const value = toFiniteNumber(item.value);
+		return value === null ? [] : [{ value, isTotal: isTotalItem(item) }];
+	});
+	const numericValues = numericEntries.map((entry) => entry.value);
 	const hasTotalSeries = visiblePayload.some(isTotalItem);
 	const seriesTotal = numericValues.reduce((sum, v) => sum + v, 0);
 	// 100% shares are relative to the stacked (non-total) series only, so each category sums to 100%.
-	const shareBase = sumPercentStackBase(
-		visiblePayload
-			.filter((item) => typeof item.value === 'number')
-			.map((item) => ({ value: item.value as number, isTotal: isTotalItem(item) })),
-	);
+	const shareBase = sumPercentStackBase(numericEntries);
 	// In 100% stacked mode every category totals 100%, so ignore already-aggregated total series.
 	const showTotal = !isDualAxis && numericValues.length > 1 && (percent || (!hasTotalSeries && !hideTotal));
 	const firstItem = visiblePayload[0];

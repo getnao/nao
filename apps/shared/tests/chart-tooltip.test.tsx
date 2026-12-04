@@ -54,10 +54,27 @@ describe('ChartTooltipContent number locale', () => {
 	});
 });
 
-function renderTooltip(config: ChartConfig, payload: TooltipPayload, numberLocale?: string): string {
+describe('ChartTooltipContent percent shares', () => {
+	it('computes shares from numeric strings', () => {
+		const markup = renderTooltip(
+			{ a: {}, b: {} },
+			[
+				{ dataKey: 'a', name: 'a', value: '25', payload: { name: 'A', a: '25' } },
+				{ dataKey: 'b', name: 'b', value: '75', payload: { name: 'A', b: '75' } },
+			],
+			undefined,
+			true,
+		);
+
+		expect(markup).toContain('25%');
+		expect(markup).toContain('75%');
+	});
+});
+
+function renderTooltip(config: ChartConfig, payload: TooltipPayload, numberLocale?: string, percent?: boolean): string {
 	return renderToStaticMarkup(
 		<ChartConfigProvider config={config}>
-			<ChartTooltipContent active payload={payload} label='A' numberLocale={numberLocale} />
+			<ChartTooltipContent active payload={payload} label='A' numberLocale={numberLocale} percent={percent} />
 		</ChartConfigProvider>,
 	);
 }
