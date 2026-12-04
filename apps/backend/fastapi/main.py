@@ -3,6 +3,7 @@ import math
 import os
 import secrets
 import sys
+from collections.abc import Iterator
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 from datetime import date, datetime
@@ -54,6 +55,7 @@ from nao_core.config.databases.allow_listed_only_guard import (  # noqa: E402
     enforce_allow_listed_only,
     query_references_base_tables,
 )
+from nao_core.config.databases.base import QueryResultTooLargeError  # noqa: E402
 from nao_core.config.databases.bigquery import (  # noqa: E402
     BigQueryConfig,
     BigQueryServiceAccountRequired,
@@ -89,6 +91,10 @@ from warehouse_provisioning import (  # noqa: E402
 )
 
 port = int(os.environ.get("PORT", 8005))
+
+SQL_MAX_RESULT_SIZE_MB = float(os.environ.get("NAO_SQL_MAX_RESULT_SIZE_MB", "10"))
+SQL_MAX_RESULT_SIZE_BYTES = int(SQL_MAX_RESULT_SIZE_MB * 1024**2)
+SQL_RESULT_SERIALIZATION_CHUNK_ROWS = 1_000
 
 # Global scheduler instance
 scheduler = None
@@ -302,7 +308,11 @@ def _execute_sql_with_guards(
             row_security_policies=row_security_policies,
             database_folder=database_folder,
         )
-        return db_config.execute_sql(_tag_sql(validated_sql, query_tag), conn=conn)
+        return db_config.execute_sql(
+            _tag_sql(validated_sql, query_tag),
+            conn=conn,
+            max_result_size_bytes=SQL_MAX_RESULT_SIZE_BYTES,
+        )
     finally:
         conn.disconnect()
 
@@ -326,16 +336,66 @@ def _tag_sql(sql: str, query_tag: QueryTag | None) -> str:
 
 
 def _query_result_response(df: pd.DataFrame, dialect: str) -> Response:
-    """Results can hold hundreds of thousands of rows: serialize column by column and skip response model validation."""
+    """Serialize a bounded result in row chunks and skip response model validation."""
     columns = [str(column) for column in df.columns]
-    column_values = [_column_values(df.iloc[:, index]) for index in range(len(columns))]
-    data = [dict(zip(columns, row)) for row in zip(*column_values)]
-    content = orjson.dumps(
-        {"data": data, "row_count": len(data), "columns": columns, "dialect": dialect},
-        default=_json_fallback,
-        option=orjson.OPT_SERIALIZE_NUMPY,
+    prefix = b'{"data":['
+    envelope = orjson.dumps(
+        {"row_count": len(df), "columns": columns, "dialect": dialect}
     )
+    suffix = b"]," + envelope[1:]
+    rows = b",".join(
+        _serialized_row_chunks(
+            df,
+            columns,
+            fixed_size_bytes=len(prefix) + len(suffix),
+        )
+    )
+    content = b"".join((prefix, rows, suffix))
     return Response(content=content, media_type="application/json")
+
+
+def _query_result_too_large_http_exception(
+    error: QueryResultTooLargeError,
+) -> HTTPException:
+    limit_mb = error.max_result_size_bytes / 1024**2
+    return HTTPException(
+        status_code=413,
+        detail=(
+            f"Query result is larger than the {limit_mb:g} MB limit. "
+            "Aggregate, filter or LIMIT the query, or ask an admin to raise "
+            "NAO_SQL_MAX_RESULT_SIZE_MB."
+        ),
+    )
+
+
+def _serialized_row_chunks(
+    df: pd.DataFrame,
+    columns: list[str],
+    *,
+    fixed_size_bytes: int,
+) -> Iterator[bytes]:
+    serialized_size_bytes = fixed_size_bytes
+    first_chunk = True
+
+    if serialized_size_bytes > SQL_MAX_RESULT_SIZE_BYTES:
+        raise QueryResultTooLargeError(SQL_MAX_RESULT_SIZE_BYTES)
+
+    for start in range(0, len(df), SQL_RESULT_SERIALIZATION_CHUNK_ROWS):
+        chunk = df.iloc[start : start + SQL_RESULT_SERIALIZATION_CHUNK_ROWS]
+        column_values = [
+            _column_values(chunk.iloc[:, index]) for index in range(len(columns))
+        ]
+        rows = [dict(zip(columns, row)) for row in zip(*column_values)]
+        serialized = orjson.dumps(
+            rows, default=_json_fallback, option=orjson.OPT_SERIALIZE_NUMPY
+        )[1:-1]
+        serialized_size_bytes += len(serialized) + (0 if first_chunk else 1)
+
+        if serialized_size_bytes > SQL_MAX_RESULT_SIZE_BYTES:
+            raise QueryResultTooLargeError(SQL_MAX_RESULT_SIZE_BYTES)
+
+        first_chunk = False
+        yield serialized
 
 
 def _column_values(column: pd.Series) -> list:
@@ -702,6 +762,8 @@ def execute_sql(request: ExecuteSQLRequest):
         return _query_result_response(df, dialect)
     except HTTPException:
         raise
+    except QueryResultTooLargeError as error:
+        raise _query_result_too_large_http_exception(error) from error
     except (
         AllowListedOnlyGuardError,
         ColumnAccessError,
@@ -741,6 +803,7 @@ def _run_sql(request: ExecuteSQLRequest) -> tuple[pd.DataFrame, str]:
         df = db_config.execute_sql_with_token(
             _tag_sql(validated_sql, request.query_tag),
             request.user_access_token,
+            max_result_size_bytes=SQL_MAX_RESULT_SIZE_BYTES,
         )
     elif (
         db_config.allow_listed_only
@@ -769,7 +832,10 @@ def _run_sql(request: ExecuteSQLRequest) -> tuple[pd.DataFrame, str]:
             row_security_policies,
             database_folder,
         )
-        df = db_config.execute_sql(_tag_sql(validated_sql, request.query_tag))
+        df = db_config.execute_sql(
+            _tag_sql(validated_sql, request.query_tag),
+            max_result_size_bytes=SQL_MAX_RESULT_SIZE_BYTES,
+        )
     return df, db_config.type
 
 
@@ -780,25 +846,34 @@ def render_dbt_charts_board(request: RenderBoardRequest):
     try:
         project_path = Path(request.nao_project_folder)
         config = _load_project_config(project_path, request.env_vars)
+        result_too_large_error: QueryResultTooLargeError | None = None
 
         def run_sql(database: str, sql: str) -> pd.DataFrame:
+            nonlocal result_too_large_error
             query_tag = request.query_tags.get(database, request.query_tag)
             query = request.model_copy(
                 update={"sql": sql, "database_id": database, "query_tag": query_tag}
             )
-            return _run_sql(query)[0]
+            try:
+                return _run_sql(query)[0]
+            except QueryResultTooLargeError as error:
+                result_too_large_error = error
+                raise
 
-        return asdict(
-            dbt_charts.render_board(
-                request.board,
-                path=request.path,
-                project_path=project_path,
-                databases={db.name: db.type for db in config.databases},
-                run_sql=run_sql,
-                variables=request.variables,
-                format=request.format,
-            )
+        rendered_board = dbt_charts.render_board(
+            request.board,
+            path=request.path,
+            project_path=project_path,
+            databases={db.name: db.type for db in config.databases},
+            run_sql=run_sql,
+            variables=request.variables,
+            format=request.format,
         )
+        if result_too_large_error is not None:
+            raise result_too_large_error
+        return asdict(rendered_board)
+    except QueryResultTooLargeError as error:
+        raise _query_result_too_large_http_exception(error) from error
     except NaoConfigError as e:
         raise HTTPException(status_code=400, detail=str(e))
 

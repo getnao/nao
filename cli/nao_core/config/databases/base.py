@@ -2,10 +2,13 @@ from __future__ import annotations
 
 import fnmatch
 import re
+import sys
 import warnings
 from abc import ABC, abstractmethod
 from enum import Enum
-from typing import TYPE_CHECKING, cast
+from itertools import islice
+from numbers import Integral
+from typing import TYPE_CHECKING, Any, cast
 
 import questionary
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -99,6 +102,15 @@ class RefreshConfig(BaseModel):
 
 class ProfilingConfig(RefreshConfig):
     """Configuration for profiling refresh policy."""
+
+
+SQL_RESULT_FETCH_BATCH_ROWS = 1_000
+
+
+class QueryResultTooLargeError(ValueError):
+    def __init__(self, max_result_size_bytes: int):
+        self.max_result_size_bytes = max_result_size_bytes
+        super().__init__(f"Query result exceeded its {max_result_size_bytes}-byte limit")
 
 
 class DatabaseConfig(BaseModel, ABC):
@@ -235,7 +247,9 @@ class DatabaseConfig(BaseModel, ABC):
         """Create an Ibis connection for this database."""
         ...
 
-    def execute_sql(self, sql: str, conn: BaseBackend | None = None) -> pd.DataFrame:
+    def execute_sql(
+        self, sql: str, conn: BaseBackend | None = None, *, max_result_size_bytes: int | None = None
+    ) -> pd.DataFrame:
         """Execute arbitrary SQL and return results as a DataFrame."""
         import pandas as pd  # noqa: F811
 
@@ -244,26 +258,38 @@ class DatabaseConfig(BaseModel, ABC):
             conn = self.connect()
         try:
             cursor = conn.raw_sql(sql)  # type: ignore[union-attr]
+            description = getattr(cursor, "description", None)
+
+            if (
+                max_result_size_bytes is not None
+                and description is not None
+                and callable(getattr(cursor, "fetchmany", None))
+            ):
+                columns = [desc[0] for desc in description]
+                return _fetch_limited_dataframe(cursor, columns, max_result_size_bytes)
 
             if hasattr(cursor, "fetchdf"):
-                return cursor.fetchdf()
+                return ensure_dataframe_within_limit(cursor.fetchdf(), max_result_size_bytes)
             if hasattr(cursor, "to_dataframe"):
-                return cursor.to_dataframe()
+                return ensure_dataframe_within_limit(cursor.to_dataframe(), max_result_size_bytes)
             if hasattr(cursor, "to_pandas"):
-                return cursor.to_pandas()
+                return ensure_dataframe_within_limit(cursor.to_pandas(), max_result_size_bytes)
 
             # ClickHouse (clickhouse_connect) returns QueryResult with result_rows + column_names
             if hasattr(cursor, "result_rows") and hasattr(cursor, "column_names"):
                 columns = list(cursor.column_names)
-                return pd.DataFrame(cursor.result_rows, columns=columns)  # type: ignore[arg-type]
+                dataframe = pd.DataFrame(cursor.result_rows, columns=columns)  # type: ignore[arg-type]
+                return ensure_dataframe_within_limit(dataframe, max_result_size_bytes)
 
-            if hasattr(cursor, "description") and cursor.description is not None and hasattr(cursor, "fetchall"):
-                columns = [desc[0] for desc in cursor.description]
-                return pd.DataFrame([tuple(row) for row in cursor.fetchall()], columns=columns)  # type: ignore[arg-type]
+            if description is not None and hasattr(cursor, "fetchall"):
+                columns = [desc[0] for desc in description]
+                dataframe = pd.DataFrame.from_records(cursor.fetchall(), columns=columns)
+                return ensure_dataframe_within_limit(dataframe, max_result_size_bytes)
 
             raise TypeError(
                 f"Unsupported raw_sql result type: {type(cursor).__name__}. "
-                "Expected cursor with fetchdf, to_dataframe, to_pandas, result_rows/column_names, or description/fetchall."
+                "Expected cursor with fetchdf, to_dataframe, to_pandas, "
+                "result_rows/column_names, or description/fetchall."
             )
         finally:
             if owns_connection:
@@ -280,7 +306,13 @@ class DatabaseConfig(BaseModel, ABC):
         """Whether connect() has credentials to validate a query against the live schema."""
         return True
 
-    def execute_sql_with_token(self, sql: str, access_token: str) -> pd.DataFrame:
+    def execute_sql_with_token(
+        self,
+        sql: str,
+        access_token: str,
+        *,
+        max_result_size_bytes: int | None = None,
+    ) -> pd.DataFrame:
         """Execute SQL as the end user identified by an identity provider access token."""
         raise NotImplementedError(f"{self.type} does not support running queries with a user access token")
 
@@ -443,3 +475,197 @@ class DatabaseConfig(BaseModel, ABC):
                 creds_list = ", ".join(f"'{c}'" for c in empty_creds)
                 return False, f"{error_msg} (check if environment variables for {creds_list} are set and non-empty)"
             return False, error_msg
+
+
+def _fetch_limited_dataframe(
+    cursor: Any,
+    columns: list[str],
+    max_result_size_bytes: int,
+) -> pd.DataFrame:
+    return _fetch_adaptive_limited_dataframe(
+        cursor.fetchmany,
+        columns,
+        max_result_size_bytes,
+    )
+
+
+def _fetch_limited_iterable_dataframe(
+    rows: Any,
+    columns: list[str],
+    max_result_size_bytes: int,
+) -> pd.DataFrame:
+    iterator = iter(rows)
+    return _fetch_adaptive_limited_dataframe(
+        lambda batch_rows: list(islice(iterator, batch_rows)),
+        columns,
+        max_result_size_bytes,
+    )
+
+
+def _fetch_adaptive_limited_dataframe(
+    fetch_rows: Any,
+    columns: list[str],
+    max_result_size_bytes: int,
+) -> pd.DataFrame:
+    import pandas as pd
+
+    accepted_chunks: list[pd.DataFrame] = []
+    result_size_bytes = 0
+    batch_rows = 1
+
+    while rows := fetch_rows(batch_rows):
+        chunk = _dataframe_from_records(rows, columns)
+        chunk_size_bytes = _dataframe_size_bytes(chunk)
+        result_size_bytes += chunk_size_bytes
+
+        if result_size_bytes > max_result_size_bytes:
+            raise QueryResultTooLargeError(max_result_size_bytes)
+
+        accepted_chunks.append(chunk)
+        remaining_size_bytes = max_result_size_bytes - result_size_bytes
+        bytes_per_row = max(1, (chunk_size_bytes + len(rows) - 1) // len(rows))
+        rows_within_budget = max(1, remaining_size_bytes // bytes_per_row)
+        batch_rows = min(
+            SQL_RESULT_FETCH_BATCH_ROWS,
+            batch_rows * 2,
+            rows_within_budget,
+        )
+
+    if not accepted_chunks:
+        return pd.DataFrame(columns=pd.Index(columns))
+
+    return _restore_nullable_integer_columns(pd.concat(accepted_chunks, ignore_index=True))
+
+
+def _build_limited_dataframe(
+    batches: Any,
+    columns: list[str],
+    max_result_size_bytes: int,
+) -> pd.DataFrame:
+    chunks = (_dataframe_from_records(rows, columns) for rows in batches)
+    return _collect_limited_dataframe_chunks(chunks, max_result_size_bytes, columns)
+
+
+def _collect_limited_dataframe_chunks(
+    chunks: Any,
+    max_result_size_bytes: int,
+    columns: list[str] | None = None,
+) -> pd.DataFrame:
+    import pandas as pd
+
+    accepted_chunks: list[pd.DataFrame] = []
+    result_size_bytes = 0
+
+    for chunk in chunks:
+        result_size_bytes += _dataframe_size_bytes(chunk)
+
+        if result_size_bytes > max_result_size_bytes:
+            raise QueryResultTooLargeError(max_result_size_bytes)
+
+        accepted_chunks.append(chunk)
+
+    if not accepted_chunks:
+        return pd.DataFrame(columns=pd.Index(columns or []))
+
+    return _restore_nullable_integer_columns(pd.concat(accepted_chunks, ignore_index=True))
+
+
+def ensure_dataframe_within_limit(
+    dataframe: pd.DataFrame,
+    max_result_size_bytes: int | None,
+) -> pd.DataFrame:
+    if max_result_size_bytes is None:
+        return dataframe
+
+    result_size_bytes = _dataframe_size_bytes(dataframe)
+    if result_size_bytes > max_result_size_bytes:
+        raise QueryResultTooLargeError(max_result_size_bytes)
+
+    return dataframe
+
+
+def _dataframe_size_bytes(dataframe: pd.DataFrame) -> int:
+    size_bytes = int(dataframe.memory_usage(index=True, deep=True).sum())
+    seen: set[int] = set()
+
+    for index in range(len(dataframe.columns)):
+        column = dataframe.iloc[:, index]
+        if column.dtype == object:
+            size_bytes += sum(_nested_contents_size_bytes(value, seen) for value in column.array)
+
+    return size_bytes
+
+
+def _nested_contents_size_bytes(value: Any, seen: set[int]) -> int:
+    if not isinstance(value, (dict, list, tuple, set, frozenset)):
+        return 0
+
+    value_id = id(value)
+    if value_id in seen:
+        return 0
+    seen.add(value_id)
+
+    if isinstance(value, dict):
+        return sum(_deep_size_bytes(key, seen) + _deep_size_bytes(item, seen) for key, item in value.items())
+    return sum(_deep_size_bytes(item, seen) for item in value)
+
+
+def _deep_size_bytes(value: Any, seen: set[int]) -> int:
+    value_id = id(value)
+    if value_id in seen:
+        return 0
+    seen.add(value_id)
+
+    size_bytes = sys.getsizeof(value)
+    if isinstance(value, dict):
+        size_bytes += sum(_deep_size_bytes(key, seen) + _deep_size_bytes(item, seen) for key, item in value.items())
+    elif isinstance(value, (list, tuple, set, frozenset)):
+        size_bytes += sum(_deep_size_bytes(item, seen) for item in value)
+    return size_bytes
+
+
+def _dataframe_from_records(rows: list[Any], columns: list[str]) -> pd.DataFrame:
+    import pandas as pd
+
+    data: dict[int, Any] = {}
+    for index in range(len(columns)):
+        values = [row[index] for row in rows]
+        non_null_values = [value for value in values if value is not None]
+        if (
+            len(non_null_values) < len(values)
+            and non_null_values
+            and all(isinstance(value, Integral) and not isinstance(value, bool) for value in non_null_values)
+        ):
+            try:
+                data[index] = pd.array(values)
+            except (OverflowError, TypeError):
+                data[index] = pd.array(values, dtype=object)
+        else:
+            data[index] = values
+
+    dataframe = pd.DataFrame(data)
+    dataframe.columns = pd.Index(columns)
+    return dataframe
+
+
+def _restore_nullable_integer_columns(dataframe: pd.DataFrame) -> pd.DataFrame:
+    import pandas as pd
+
+    for index in range(len(dataframe.columns)):
+        column = dataframe.iloc[:, index]
+        if column.dtype != object:
+            continue
+
+        values = column.tolist()
+        non_null_values = [value for value in values if value is not None]
+        if (
+            len(non_null_values) < len(values)
+            and non_null_values
+            and all(isinstance(value, Integral) and not isinstance(value, bool) for value in non_null_values)
+        ):
+            try:
+                dataframe.isetitem(index, pd.array(values))
+            except (OverflowError, TypeError):
+                pass
+
+    return dataframe

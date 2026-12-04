@@ -286,20 +286,32 @@ class SnowflakeConfig(DatabaseConfig):
     def requires_user_access_token(self) -> bool:
         return self.auth_mode == SnowflakeAuthMode.EXTERNAL_OAUTH
 
-    def execute_sql(self, sql: str, conn: BaseBackend | None = None) -> pd.DataFrame:
+    def execute_sql(
+        self,
+        sql: str,
+        conn: BaseBackend | None = None,
+        *,
+        max_result_size_bytes: int | None = None,
+    ) -> pd.DataFrame:
         """Execute SQL with the configured account, which external_oauth reserves for sync and validation."""
         if self.requires_user_access_token():
             raise RuntimeError(
                 "execute_sql is not allowed when auth_mode='external_oauth'. "
                 "Use execute_sql_with_token() with the end user's access token instead."
             )
-        return super().execute_sql(sql, conn=conn)
+        return super().execute_sql(sql, conn=conn, max_result_size_bytes=max_result_size_bytes)
 
-    def execute_sql_with_token(self, sql: str, access_token: str) -> pd.DataFrame:
+    def execute_sql_with_token(
+        self,
+        sql: str,
+        access_token: str,
+        *,
+        max_result_size_bytes: int | None = None,
+    ) -> pd.DataFrame:
         """Execute SQL as the Snowflake user mapped from an External OAuth access token."""
         conn = self._connect_with_token(access_token)
         try:
-            return super().execute_sql(sql, conn=conn)
+            return super().execute_sql(sql, conn=conn, max_result_size_bytes=max_result_size_bytes)
         finally:
             conn.disconnect()
 

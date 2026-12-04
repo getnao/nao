@@ -13,7 +13,7 @@ if TYPE_CHECKING:
     import pandas as pd
     from ibis import BaseBackend
 
-from .base import DatabaseConfig
+from .base import DatabaseConfig, _fetch_limited_dataframe
 from .context import DatabaseContext
 from .ssh_tunnel import SSHTunnelConfig, connect_through_ssh_tunnel
 
@@ -535,7 +535,13 @@ class RedshiftConfig(DatabaseConfig):
         )
         return response["DbUser"], response["DbPassword"]
 
-    def execute_sql(self, sql: str, conn: BaseBackend | None = None) -> pd.DataFrame:
+    def execute_sql(
+        self,
+        sql: str,
+        conn: BaseBackend | None = None,
+        *,
+        max_result_size_bytes: int | None = None,
+    ) -> pd.DataFrame:
         """Execute SQL using user/password credentials.
 
         Forbidden when auth_mode=azure_entra_id: runtime queries must flow
@@ -547,13 +553,15 @@ class RedshiftConfig(DatabaseConfig):
                 "execute_sql is not allowed when auth_mode='azure_entra_id'. "
                 "Use execute_sql_with_token() with the end user's access token instead."
             )
-        return super().execute_sql(sql, conn=conn)
+        return super().execute_sql(sql, conn=conn, max_result_size_bytes=max_result_size_bytes)
 
     def execute_sql_with_token(
         self,
         sql: str,
         access_token: str,
         conn: Any | None = None,
+        *,
+        max_result_size_bytes: int | None = None,
     ) -> pd.DataFrame:
         """Execute SQL using a JWT access token for Azure Entra ID native IdP federation."""
         import pandas as pd
@@ -588,8 +596,9 @@ class RedshiftConfig(DatabaseConfig):
             if cursor.description is None:
                 return pd.DataFrame()
             columns = [desc[0] for desc in cursor.description]
-            rows = cursor.fetchall()
-            return pd.DataFrame(rows, columns=columns)  # type: ignore[arg-type]
+            if max_result_size_bytes is not None:
+                return _fetch_limited_dataframe(cursor, columns, max_result_size_bytes)
+            return pd.DataFrame.from_records(cursor.fetchall(), columns=columns)
         finally:
             if owns_connection:
                 conn.close()

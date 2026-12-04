@@ -25,7 +25,11 @@ UNENFORCED_ROW_SECURITY = {"enforced": False}
 class TestClient(FastApiTestClient):
     def request(self, method, url, **kwargs):
         request_json = kwargs.get("json")
-        if url in {"/execute_sql", "/validate_sql", "/dbt_charts/render"} and isinstance(request_json, dict):
+        if url in {
+            "/execute_sql",
+            "/validate_sql",
+            "/dbt_charts/render",
+        } and isinstance(request_json, dict):
             kwargs["json"] = {
                 "column_security": UNENFORCED_COLUMN_SECURITY,
                 "row_security": UNENFORCED_ROW_SECURITY,
@@ -390,9 +394,7 @@ def test_table_access_request_model_accepts_project_table_limit():
 
     EnforcedTableAccess.model_validate({"enforced": True, "tables": [table] * 10_000})
     with pytest.raises(ValidationError):
-        EnforcedTableAccess.model_validate(
-            {"enforced": True, "tables": [table] * 10_001}
-        )
+        EnforcedTableAccess.model_validate({"enforced": True, "tables": [table] * 10_001})
 
 
 def test_row_security_request_model_accepts_blocked_table():
@@ -667,14 +669,23 @@ def test_connections_sharing_database_name_query_their_own_database(
     assert response.json()["data"] == [{"shop": expected_shop}]
 
 
-def test_table_access_is_scoped_per_connection_sharing_database_name(shared_database_name_project: Path):
+def test_table_access_is_scoped_per_connection_sharing_database_name(
+    shared_database_name_project: Path,
+):
     client = TestClient(app, headers=INTERNAL_HEADERS)
     request = {
         "sql": "SELECT shop FROM orders",
         "nao_project_folder": str(shared_database_name_project),
         "table_access": {
             "enforced": True,
-            "tables": [{"database_type": "duckdb", "database": "shop_a_ro", "schema": "main", "table": "orders"}],
+            "tables": [
+                {
+                    "database_type": "duckdb",
+                    "database": "shop_a_ro",
+                    "schema": "main",
+                    "table": "orders",
+                }
+            ],
         },
     }
 
@@ -972,7 +983,7 @@ def test_motherduck_excluded_columns_apply_to_execute_and_validate(
         def requires_user_access_token(self) -> bool:
             return False
 
-        def execute_sql(self, sql: str):
+        def execute_sql(self, sql: str, *, max_result_size_bytes: int | None = None):
             assert sql == "SELECT 1 AS value"
             return main.pd.DataFrame([{"value": 1}])
 
@@ -1025,8 +1036,16 @@ def test_motherduck_excluded_columns_apply_to_execute_and_validate(
     [
         ("SELECT 1", None, "SELECT 1"),
         ("SELECT 1", {"comment": "nao user=ada"}, "/* nao user=ada */\nSELECT 1"),
-        ("SELECT 1", {"comment": "nao user=ada", "position": "end"}, "SELECT 1\n/* nao user=ada */"),
-        ("SELECT 1;\n", {"comment": "nao user=ada", "position": "end"}, "SELECT 1\n/* nao user=ada */;"),
+        (
+            "SELECT 1",
+            {"comment": "nao user=ada", "position": "end"},
+            "SELECT 1\n/* nao user=ada */",
+        ),
+        (
+            "SELECT 1;\n",
+            {"comment": "nao user=ada", "position": "end"},
+            "SELECT 1\n/* nao user=ada */;",
+        ),
         (
             "SELECT 1",
             {"comment": "nao */ DROP TABLE users; /* !50000 x"},
@@ -1054,7 +1073,7 @@ def test_execute_sql_tags_the_query_sent_to_the_warehouse(
         def requires_user_access_token(self) -> bool:
             return False
 
-        def execute_sql(self, sql: str):
+        def execute_sql(self, sql: str, *, max_result_size_bytes: int | None = None):
             executed.append(sql)
             return main.pd.DataFrame({"value": [1]})
 
@@ -1082,6 +1101,7 @@ def test_execute_sql_tags_the_validated_query_on_every_execution_path(
     execution_path: str,
 ):
     executed: list[str] = []
+    result_size_limits: list[int | None] = []
     result = main.pd.DataFrame({"value": [1]})
 
     class DatabaseConfig:
@@ -1098,12 +1118,20 @@ def test_execute_sql_tags_the_validated_query_on_every_execution_path(
         def connect(self):
             return SimpleNamespace(disconnect=lambda: None)
 
-        def execute_sql(self, sql: str, conn=None):
+        def execute_sql(self, sql: str, conn=None, *, max_result_size_bytes: int | None = None):
             executed.append(sql)
+            result_size_limits.append(max_result_size_bytes)
             return result
 
-        def execute_sql_with_token(self, sql: str, access_token: str):
+        def execute_sql_with_token(
+            self,
+            sql: str,
+            access_token: str,
+            *,
+            max_result_size_bytes: int | None = None,
+        ):
             executed.append(sql)
+            result_size_limits.append(max_result_size_bytes)
             return result
 
     config = SimpleNamespace(databases=[DatabaseConfig()])
@@ -1123,6 +1151,7 @@ def test_execute_sql_tags_the_validated_query_on_every_execution_path(
 
     assert response.status_code == 200, response.text
     assert executed == ["/* nao */\nSELECT 1 AS validated"]
+    assert result_size_limits == [main.SQL_MAX_RESULT_SIZE_BYTES]
 
 
 def test_execute_sql_serializes_every_column_type(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
@@ -1152,7 +1181,7 @@ def test_execute_sql_serializes_every_column_type(monkeypatch: pytest.MonkeyPatc
         def requires_user_access_token(self) -> bool:
             return False
 
-        def execute_sql(self, sql: str):
+        def execute_sql(self, sql: str, *, max_result_size_bytes: int | None = None):
             return result
 
     config = SimpleNamespace(databases=[DatabaseConfig()])
@@ -1160,7 +1189,11 @@ def test_execute_sql_serializes_every_column_type(monkeypatch: pytest.MonkeyPatc
 
     response = TestClient(app, headers=INTERNAL_HEADERS).post(
         "/execute_sql",
-        json={"sql": "SELECT 1", "nao_project_folder": str(tmp_path), "table_access": UNENFORCED_TABLE_ACCESS},
+        json={
+            "sql": "SELECT 1",
+            "nao_project_folder": str(tmp_path),
+            "table_access": UNENFORCED_TABLE_ACCESS,
+        },
     )
 
     assert response.status_code == 200, response.text
@@ -1215,6 +1248,85 @@ def test_execute_sql_simple_duckdb(duckdb_project_folder):
         columns=["id", "message"],
         expected_data=[{"id": 1, "message": "hello"}],
     )
+
+
+def test_execute_sql_serializes_rows_across_chunks(
+    monkeypatch: pytest.MonkeyPatch,
+    duckdb_project_folder,
+):
+    monkeypatch.setattr(main, "SQL_RESULT_SERIALIZATION_CHUNK_ROWS", 2)
+    response = TestClient(app, headers=INTERNAL_HEADERS).post(
+        "/execute_sql",
+        json={
+            "sql": "SELECT range AS id FROM range(5)",
+            "nao_project_folder": duckdb_project_folder,
+            "table_access": UNENFORCED_TABLE_ACCESS,
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    assert_sql_result(
+        response.json(),
+        row_count=5,
+        columns=["id"],
+        expected_data=[{"id": id} for id in range(5)],
+    )
+
+
+def test_execute_sql_rejects_nested_value_above_serialized_limit(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+):
+    monkeypatch.setattr(main, "SQL_MAX_RESULT_SIZE_BYTES", 1024)
+    monkeypatch.setattr(
+        main,
+        "_run_sql",
+        lambda _request: (
+            main.pd.DataFrame({"payload": [{"padding": "x" * 2_000}]}),
+            "duckdb",
+        ),
+    )
+
+    response = TestClient(app, headers=INTERNAL_HEADERS).post(
+        "/execute_sql",
+        json={
+            "sql": "SELECT 1",
+            "nao_project_folder": str(tmp_path),
+            "table_access": UNENFORCED_TABLE_ACCESS,
+        },
+    )
+
+    assert response.status_code == 413
+    assert "Aggregate, filter or LIMIT the query" in response.json()["detail"]
+
+
+def test_execute_sql_rejects_oversized_result_and_remains_available(
+    monkeypatch: pytest.MonkeyPatch,
+    duckdb_project_folder,
+):
+    monkeypatch.setattr(main, "SQL_MAX_RESULT_SIZE_BYTES", 1024)
+    client = TestClient(app, headers=INTERNAL_HEADERS)
+    request = {
+        "nao_project_folder": duckdb_project_folder,
+        "table_access": UNENFORCED_TABLE_ACCESS,
+    }
+
+    oversized = client.post(
+        "/execute_sql",
+        json={
+            **request,
+            "sql": "SELECT repeat('x', 100) AS padding FROM range(1000)",
+        },
+    )
+    healthy = client.post(
+        "/execute_sql",
+        json={**request, "sql": "SELECT 1 AS value"},
+    )
+
+    assert oversized.status_code == 413
+    assert "Aggregate, filter or LIMIT the query" in oversized.json()["detail"]
+    assert healthy.status_code == 200
+    assert healthy.json()["data"] == [{"value": 1}]
 
 
 def test_execute_sql_blocks_star_with_excluded_columns(
@@ -1342,10 +1454,16 @@ class UserTokenDatabaseConfig:
     def has_sync_credentials(self) -> bool:
         return False
 
-    def execute_sql(self, sql: str):
+    def execute_sql(self, sql: str, *, max_result_size_bytes: int | None = None):
         raise AssertionError("queries must run with the user access token")
 
-    def execute_sql_with_token(self, sql: str, access_token: str):
+    def execute_sql_with_token(
+        self,
+        sql: str,
+        access_token: str,
+        *,
+        max_result_size_bytes: int | None = None,
+    ):
         assert sql == "SELECT 1 AS value"
         assert access_token == "token"
         return main.pd.DataFrame([{"value": 1}])
@@ -1373,7 +1491,9 @@ def post_user_token_query(sql: str, **extra):
     )
 
 
-def test_user_token_tableless_query_does_not_require_sync_credentials(user_token_database):
+def test_user_token_tableless_query_does_not_require_sync_credentials(
+    user_token_database,
+):
     response = post_user_token_query("SELECT 1 AS value", user_access_token="token")
 
     assert response.status_code == 200
@@ -1389,7 +1509,11 @@ def test_user_token_tableless_query_does_not_require_sync_credentials(user_token
     ("sql", "extra", "expected_detail"),
     [
         ("SELECT 1 AS value", {}, "nao has no access token for them"),
-        ("SELECT * FROM users", {"user_access_token": "token"}, "require sync credentials"),
+        (
+            "SELECT * FROM users",
+            {"user_access_token": "token"},
+            "require sync credentials",
+        ),
     ],
 )
 def test_user_token_database_rejects_queries_it_cannot_run_safely(
@@ -1448,12 +1572,8 @@ def bigquery_project_folder():
 
 
 @pytest.mark.parametrize("endpoint", ["/execute_sql", "/validate_sql"])
-@pytest.mark.parametrize(
-    "sql", ["SELECT SESSION_USER() AS identity", "SELECT * FROM customer.orders"]
-)
-def test_cloud_bigquery_sso_never_uses_server_credentials(
-    bigquery_project_folder, monkeypatch, endpoint, sql
-):
+@pytest.mark.parametrize("sql", ["SELECT SESSION_USER() AS identity", "SELECT * FROM customer.orders"])
+def test_cloud_bigquery_sso_never_uses_server_credentials(bigquery_project_folder, monkeypatch, endpoint, sql):
     monkeypatch.setenv("NAO_MODE", "cloud")
     client = TestClient(app, headers=INTERNAL_HEADERS)
 
@@ -1507,29 +1627,21 @@ def _available_databases(project_folder: str, env_vars: dict[str, str] | None = 
     return response.json()["detail"]["available_databases"]
 
 
-def test_cloud_project_config_never_reads_the_server_environment(
-    env_templated_project_folder, monkeypatch
-):
+def test_cloud_project_config_never_reads_the_server_environment(env_templated_project_folder, monkeypatch):
     monkeypatch.setenv("NAO_MODE", "cloud")
 
     assert _available_databases(env_templated_project_folder) == ["db-", "other"]
 
 
-def test_cloud_project_config_reads_the_project_env_vars(
-    env_templated_project_folder, monkeypatch
-):
+def test_cloud_project_config_reads_the_project_env_vars(env_templated_project_folder, monkeypatch):
     monkeypatch.setenv("NAO_MODE", "cloud")
 
-    databases = _available_databases(
-        env_templated_project_folder, {"BETTER_AUTH_SECRET": "project-value"}
-    )
+    databases = _available_databases(env_templated_project_folder, {"BETTER_AUTH_SECRET": "project-value"})
 
     assert databases == ["db-project-value", "other"]
 
 
-def test_self_hosted_project_config_reads_the_server_environment(
-    env_templated_project_folder, monkeypatch
-):
+def test_self_hosted_project_config_reads_the_server_environment(env_templated_project_folder, monkeypatch):
     monkeypatch.delenv("NAO_MODE", raising=False)
 
     assert _available_databases(env_templated_project_folder) == [
@@ -1660,7 +1772,10 @@ def test_compile_semantic_query_reports_unknown_metric(semantic_layer_project_fo
 
     response = client.post(
         "/semantic_layer/compile",
-        json={"nao_project_folder": semantic_layer_project_folder, "metrics": ["revenu"]},
+        json={
+            "nao_project_folder": semantic_layer_project_folder,
+            "metrics": ["revenu"],
+        },
     )
 
     assert response.status_code == 422
@@ -1736,7 +1851,9 @@ def render_users_board(project_folder: str, columns: str):
     )
 
 
-def test_dbt_charts_board_runs_its_queries_on_the_project_database(duckdb_project_with_excluded_columns):
+def test_dbt_charts_board_runs_its_queries_on_the_project_database(
+    duckdb_project_with_excluded_columns,
+):
     response = render_users_board(duckdb_project_with_excluded_columns, "id, name")
 
     assert response.status_code == 200, response.text
@@ -1744,7 +1861,27 @@ def test_dbt_charts_board_runs_its_queries_on_the_project_database(duckdb_projec
     assert "Alice" in response.json()["output"]
 
 
-def test_dbt_charts_board_queries_go_through_the_sql_guards(duckdb_project_with_excluded_columns):
+def test_dbt_charts_board_rejects_oversized_query(
+    monkeypatch: pytest.MonkeyPatch,
+    duckdb_project_with_excluded_columns,
+):
+    def reject_oversized_query(*args, **kwargs):
+        raise main.QueryResultTooLargeError(10 * 1024**2)
+
+    monkeypatch.setattr(main, "_run_sql", reject_oversized_query)
+
+    response = render_users_board(
+        duckdb_project_with_excluded_columns,
+        "id, name",
+    )
+
+    assert response.status_code == 413
+    assert "Aggregate, filter or LIMIT the query" in response.json()["detail"]
+
+
+def test_dbt_charts_board_queries_go_through_the_sql_guards(
+    duckdb_project_with_excluded_columns,
+):
     response = render_users_board(duckdb_project_with_excluded_columns, "email")
 
     assert response.status_code == 200, response.text
@@ -1752,14 +1889,19 @@ def test_dbt_charts_board_queries_go_through_the_sql_guards(duckdb_project_with_
     assert "alice@example.com" not in response.json()["output"]
 
 
-def test_dbt_charts_board_file_is_listed_and_renders_from_its_path(duckdb_project_with_excluded_columns):
+def test_dbt_charts_board_file_is_listed_and_renders_from_its_path(
+    duckdb_project_with_excluded_columns,
+):
     pytest.importorskip("dbt_charts")
     board_file = Path(duckdb_project_with_excluded_columns) / "repos" / "shop" / "charts" / "users.yml"
     board_file.parent.mkdir(parents=True)
     board_file.write_text("title: Users\n" + USERS_BOARD.format(columns="id, name"))
     client = TestClient(app, headers=INTERNAL_HEADERS)
 
-    listed = client.post("/dbt_charts/boards", json={"nao_project_folder": duckdb_project_with_excluded_columns})
+    listed = client.post(
+        "/dbt_charts/boards",
+        json={"nao_project_folder": duckdb_project_with_excluded_columns},
+    )
     rendered = client.post(
         "/dbt_charts/render",
         json={
@@ -1794,7 +1936,7 @@ def test_dbt_charts_board_query_carries_the_tag_of_its_database(monkeypatch: pyt
         def requires_user_access_token(self) -> bool:
             return False
 
-        def execute_sql(self, sql: str):
+        def execute_sql(self, sql: str, *, max_result_size_bytes: int | None = None):
             executed.append(sql)
             return main.pd.DataFrame({"id": [1]})
 
@@ -1809,7 +1951,10 @@ def test_dbt_charts_board_query_carries_the_tag_of_its_database(monkeypatch: pyt
             "nao_project_folder": str(tmp_path),
             "table_access": UNENFORCED_TABLE_ACCESS,
             "query_tag": {"comment": "nao"},
-            "query_tags": {"warehouse": {"comment": "nao warehouse"}, "lake": {"comment": "nao lake"}},
+            "query_tags": {
+                "warehouse": {"comment": "nao warehouse"},
+                "lake": {"comment": "nao lake"},
+            },
         },
     )
 
