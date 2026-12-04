@@ -271,6 +271,8 @@ function storyModel(model: Partial<ShareModel>): ShareModel {
 		withGroups: true,
 		shareUrl: 'https://nao.test/stories/story-1',
 		placement: null,
+		canInviteGuests: false,
+		knownGuestEmails: [],
 		...model,
 	};
 }

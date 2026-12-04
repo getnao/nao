@@ -31,6 +31,8 @@ export interface ShareModel {
 	withGroups: boolean;
 	shareUrl: string | null;
 	placement: SharePlacement | null;
+	canInviteGuests: boolean;
+	knownGuestEmails: string[];
 }
 
 interface SharePlacement {
@@ -141,6 +143,7 @@ function useStoryShareTarget(target: StoryShareLookup | null, enabled: boolean):
 					projectRole: draft.projectRole,
 					users: toRoleGrants(grants, 'user'),
 					groups: toRoleGrants(grants, 'group'),
+					guests: grants.filter((grant) => grant.kind === 'guest').map((grant) => grant.name),
 					folderId,
 					notify,
 				});
@@ -227,6 +230,8 @@ function toChatModel(settings: ChatShareSettings): ShareModel {
 		withGroups: true,
 		shareUrl: settings.shareId && buildSharedChatUrl(settings.shareId),
 		placement: null,
+		canInviteGuests: false,
+		knownGuestEmails: [],
 	};
 }
 
@@ -243,6 +248,8 @@ function toStoryModel(settings: StoryShareSettings): ShareModel {
 		withGroups: true,
 		shareUrl: buildStoryUrl(settings.storyId),
 		placement: { folderId: settings.folderId, lastUsedFolderId: settings.lastUsedFolderId },
+		canInviteGuests: settings.canInviteGuests,
+		knownGuestEmails: settings.knownGuestEmails,
 	};
 }
 
@@ -259,12 +266,15 @@ function toAutomationModel(settings: AutomationShareSettings): ShareModel {
 		withGroups: true,
 		shareUrl: buildAutomationUrl(settings.automationId),
 		placement: null,
+		canInviteGuests: false,
+		knownGuestEmails: [],
 	};
 }
 
 function toRoleShareGrants(settings: {
 	users: { id: string; name: string; email: string; role: ShareRole }[];
 	groups: { id: string; name: string; memberCount: number; role: ShareRole }[];
+	guests?: { id: string; email: string }[];
 }): ShareGrant[] {
 	const groups: ShareGrant[] = settings.groups.map((group) => ({
 		key: shareSubjectKey('group', group.id),
@@ -282,7 +292,15 @@ function toRoleShareGrants(settings: {
 		detail: user.email,
 		role: user.role,
 	}));
-	return [...groups, ...people];
+	const guests: ShareGrant[] = (settings.guests ?? []).map((guest) => ({
+		key: shareSubjectKey('guest', guest.email),
+		kind: 'guest',
+		id: guest.id,
+		name: guest.email,
+		detail: 'External',
+		role: 'viewer',
+	}));
+	return [...groups, ...people, ...guests];
 }
 
 function toRoleGrants(grants: ShareGrant[], kind: ShareGrant['kind']): { id: string; role: ShareRole }[] {

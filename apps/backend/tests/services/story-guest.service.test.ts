@@ -81,6 +81,7 @@ vi.mock('../../src/services/user-group-context-access.service', () => ({
 
 import {
 	assertProjectAllowsStoryGuests,
+	canInviteStoryGuests,
 	getGuestCustomStoryQueryData,
 	getGuestCustomVersion,
 	getStoryGuestView,
@@ -215,6 +216,17 @@ describe('story guests', () => {
 		await expect(getStoryGuestView(GUEST_ID, {})).rejects.toMatchObject({ code: 'NOT_FOUND' });
 		await expect(requestStoryGuestCode(GUEST_ID, '1.1.1.1')).resolves.toBeUndefined();
 		expect(mocks.sendEmail).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		['email is set up and no table is restricted', true, [], true],
+		['email is not set up', false, [], false],
+		['a warehouse table is restricted', true, [{ table: 'orders' }], false],
+	])('offers guest invites only when %s', async (_label, emailEnabled, tables, expected) => {
+		mocks.emailEnabled.mockReturnValue(emailEnabled);
+		mocks.getProjectRowSecurity.mockResolvedValue({ version: 1, tables });
+
+		await expect(canInviteStoryGuests('project-1')).resolves.toBe(expected);
 	});
 
 	it('refuses custom story data when the cookie is missing', async () => {
