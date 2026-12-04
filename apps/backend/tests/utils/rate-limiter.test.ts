@@ -67,6 +67,22 @@ describe('consumeRateLimit', () => {
 		vi.advanceTimersByTime(windowMs);
 		expect(() => callTimes(max, 'user-1')).not.toThrow();
 	});
+
+	it.each([
+		{ mode: 'off' as const, bucket: 'guest-otp-request' as const },
+		{ mode: 'off' as const, bucket: 'guest-otp-verify' as const },
+		{ mode: 'shadow' as const, bucket: 'guest-otp-request' as const },
+		{ mode: 'shadow' as const, bucket: 'guest-otp-verify' as const },
+	])('still blocks $bucket when rate limits are $mode', ({ mode, bucket }) => {
+		env.NAO_RATE_LIMIT_MODE = mode;
+		const limit = RATE_LIMITS[bucket].max;
+		for (let call = 0; call < limit; call++) {
+			consumeRateLimit(bucket, 'guest-1');
+		}
+
+		expect(() => consumeRateLimit(bucket, 'guest-1')).toThrow(RateLimitExceededError);
+		expect(mocks.reportSecuritySignal).toHaveBeenCalledWith('rate-limited', bucket, { userId: undefined });
+	});
 });
 
 describe('rateLimitedBy', () => {
