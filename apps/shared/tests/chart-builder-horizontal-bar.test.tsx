@@ -10,7 +10,7 @@ const DENSE_CUSTOMERS = Array.from({ length: 60 }, (_, index) => ({
 }));
 
 describe('buildChart horizontal bars', () => {
-	it('builds one horizontal bar series with category and hidden value axes', () => {
+	it('builds one horizontal bar series with category and value axes', () => {
 		const chart = buildHorizontalBarChart({
 			data: [
 				{ category: 'First', value: 20 },
@@ -33,8 +33,10 @@ describe('buildChart horizontal bars', () => {
 		expect('stackId' in bars[0].props).toBe(false);
 		expect('shape' in bars[0].props).toBe(false);
 		expect('maxBarSize' in bars[0].props).toBe(false);
-		expect(bars[0].props.background).toBeTypeOf('function');
-		expect(xAxis?.props).toMatchObject({ type: 'number', hide: true, domain: [0, 50] });
+		expect(bars[0].props.background).toBeUndefined();
+		expect(xAxis?.props).toMatchObject({ type: 'number' });
+		expect(xAxis?.props.hide).not.toBe(true);
+		expect(xAxis?.props.domain).toBeUndefined();
 		expect(yAxis?.props).toMatchObject({ type: 'category', dataKey: 'category' });
 	});
 
@@ -99,7 +101,7 @@ describe('buildChart horizontal bars', () => {
 		const html = renderChart(chart, 600, 300);
 
 		expect(readHorizontalBarValueLabels(html).map((label) => label.text)).toEqual(['$1,200 USD']);
-		expect(html).toContain('fill="var(--muted, #e5e7eb)"');
+		expect(html).not.toContain('fill="var(--muted, #e5e7eb)"');
 	});
 
 	it('renders formatted values in a fixed right-aligned column', () => {
@@ -118,7 +120,7 @@ describe('buildChart horizontal bars', () => {
 		expect(labels.every((label) => label.textAnchor === 'end')).toBe(true);
 	});
 
-	it('stacks multiple series over one track and labels row totals', () => {
+	it('stacks multiple series and labels row totals', () => {
 		const chart = buildHorizontalBarChart({
 			data: [
 				{ category: 'First', direct: 20, partner: 30, total: 50 },
@@ -135,7 +137,7 @@ describe('buildChart horizontal bars', () => {
 		expect(bars.every((bar) => !('barSize' in bar.props))).toBe(true);
 		expect(bars.map((bar) => bar.props.maxBarSize)).toEqual([28, 28]);
 		expect(chart.props.barCategoryGap).toBe('20%');
-		expect(bars.filter((bar) => Boolean(bar.props.background))).toHaveLength(1);
+		expect(bars.every((bar) => bar.props.background === undefined)).toBe(true);
 		expect(xAxis?.props).toMatchObject({ type: 'number' });
 		expect(xAxis?.props.domain).toBeUndefined();
 		expect(xAxis?.props.hide).not.toBe(true);
@@ -227,14 +229,12 @@ describe('buildChart horizontal bars', () => {
 		expect(html).not.toContain('fill="var(--muted, #e5e7eb)"');
 	});
 
-	it('keeps the progress track and hidden axis when no value is negative', () => {
+	it('omits the zero baseline when no value is negative', () => {
 		const chart = buildHorizontalBarChart({
 			data: [{ category: 'First', value: 30 }],
 		});
-		const xAxis = findChartElement(chart, 'XAxis');
 
-		expect(findChartElements(chart, 'ReferenceLine').length > 0).toBe(false);
-		expect(xAxis?.props).toMatchObject({ hide: true, domain: [0, 30] });
+		expect(findChartElements(chart, 'ReferenceLine')).toHaveLength(0);
 	});
 
 	it('normalizes stacked horizontal bars to a percentage axis', () => {
