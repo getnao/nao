@@ -102,7 +102,9 @@ async function collectExactProjectFiles(
 	paths: string[],
 	context: ToolContext | ChatlessToolContext,
 ): Promise<string[]> {
-	const projectPaths = paths.filter((requestedPath) => !isStoragePath(requestedPath) && !isExternalSourcePath(requestedPath));
+	const projectPaths = paths.filter(
+		(requestedPath) => !isStoragePath(requestedPath) && !isExternalSourcePath(requestedPath),
+	);
 	if (projectPaths.length === 0) {
 		return [];
 	}
