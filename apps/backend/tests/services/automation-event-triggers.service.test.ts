@@ -35,7 +35,7 @@ function buildAutomation(id: string, eventType: string, outcomes: string[], user
 		id,
 		userId,
 		scheduledJob: null,
-		enabled: false,
+		enabled: true,
 		eventTriggers: { [eventType]: { enabled: true, outcomes } },
 	};
 }

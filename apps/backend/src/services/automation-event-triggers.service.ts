@@ -169,10 +169,9 @@ async function buildRecommendationRunEvent(
 	};
 }
 
-/** A paused schedule stops every trigger of the automation, like it does for the webhook. */
+/** A paused automation stops every trigger, like it does for the webhook. */
 function isListening(automation: AutomationWithSchedule, eventType: NaoEventType): boolean {
-	const isSchedulePaused = Boolean(automation.scheduledJob) && !automation.enabled;
-	return Boolean(automation.eventTriggers[eventType]?.enabled) && !isSchedulePaused;
+	return Boolean(automation.eventTriggers[eventType]?.enabled) && automation.enabled;
 }
 
 function getTestRunOutcome(run: EndedTestRun): RunOutcome | null {
