@@ -81,6 +81,7 @@ import { ChatlessToolContext, McpToolContext, QueryResult, ToolContext } from '.
 import {
 	convertToCost,
 	convertToTokenUsage,
+	excludeFailedRequests,
 	findLastUserMessage,
 	getLastUserMessageText,
 	settleToolParts,
@@ -869,7 +870,7 @@ export class AgentManager {
 		chatUrl?: string,
 		storyFilters?: ShownStoryFilters,
 	): Promise<ModelMessage[]> {
-		const settledUiMessages = await settleToolParts(uiMessages);
+		const settledUiMessages = await settleToolParts(excludeFailedRequests(uiMessages));
 		const artifacts = await safeGetChatArtifacts(this.chat.id, settledUiMessages, this.chat.projectId);
 		const uiMessagesWithPortableWebTools = replaceForeignWebToolParts(
 			settledUiMessages,

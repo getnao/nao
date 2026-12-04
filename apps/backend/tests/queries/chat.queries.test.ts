@@ -155,6 +155,51 @@ describe('a chat of several turns', () => {
 	});
 });
 
+describe('a request that failed before any answer', () => {
+	const chatId = 'failed-request-chat';
+
+	beforeAll(async () => {
+		await db
+			.insert(s.user)
+			.values({ id: 'failed-request-user', name: 'User', email: 'failed-request@example.com' });
+		await db.insert(s.project).values({ id: 'failed-request-project', name: 'Sales', type: 'local', path: '/tmp' });
+		await db
+			.insert(s.chat)
+			.values({ id: chatId, userId: 'failed-request-user', projectId: 'failed-request-project', title: 'Sales' });
+		const turns = [
+			{ id: 'image-question', role: 'user', parts: [{ type: 'text', text: 'whats this' }] },
+			{ id: 'rejected', role: 'assistant', parts: [{ type: 'step-start' }], error: 'No image input' },
+			{ id: 'tool-question', role: 'user', parts: [{ type: 'text', text: 'Sales?' }] },
+			{ id: 'partial', role: 'assistant', parts: [{ type: 'text', text: 'Looking' }], error: 'Timed out' },
+		] as const;
+		for (const [index, turn] of turns.entries()) {
+			await upsertMessage({
+				id: turn.id,
+				chatId,
+				role: turn.role,
+				parts: [...turn.parts],
+				error: 'error' in turn ? turn.error : undefined,
+			});
+			await db
+				.update(s.chatMessage)
+				.set({ createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, index)) })
+				.where(eq(s.chatMessage.id, turn.id));
+		}
+	});
+
+	it('flags the user message that started it, not one whose answer had begun', async () => {
+		const [chat] = await getChat(chatId);
+		const messages = await getChatMessages(chatId);
+
+		for (const loaded of [chat?.messages, messages]) {
+			expect(loaded?.filter((message) => message.failedRequestError).map((message) => message.id)).toEqual([
+				'image-question',
+			]);
+			expect(loaded?.[0].failedRequestError).toBe('No image input');
+		}
+	});
+});
+
 describe('story calls saved without a story id', () => {
 	const chatId = 'pinned-story-chat';
 
