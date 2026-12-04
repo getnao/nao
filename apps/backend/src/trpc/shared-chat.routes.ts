@@ -157,6 +157,7 @@ export const sharedChatRoutes = {
 				queryData,
 				displaySettings.dateFormat,
 				theme,
+				displaySettings.numberFormat?.locale,
 			);
 		}),
 };

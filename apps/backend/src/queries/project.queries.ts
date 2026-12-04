@@ -14,7 +14,7 @@ import {
 	serializeUserGroupContextAccess,
 	SYSTEM_EXAMPLE_PROJECT_ID,
 } from '@nao/shared';
-import { DEFAULT_DATE_FORMAT_SETTINGS, type DisplaySettings } from '@nao/shared/date';
+import { DEFAULT_DATE_FORMAT_SETTINGS, DEFAULT_NUMBER_FORMAT_SETTINGS, type DisplaySettings } from '@nao/shared/date';
 import type { SidebarMenu } from '@nao/shared/sidebar-menu';
 import type { LlmAccessMode, UpdatedAtFilter, UserRole } from '@nao/shared/types';
 import {
@@ -508,18 +508,23 @@ export const getDisplaySettings = async (projectId: string): Promise<DisplaySett
 	const stored = project?.displaySettings ?? {};
 	return {
 		dateFormat: stored.dateFormat ?? { ...DEFAULT_DATE_FORMAT_SETTINGS },
+		numberFormat: stored.numberFormat ?? {
+			locale: env.NAO_DEFAULT_NUMBER_LOCALE ?? DEFAULT_NUMBER_FORMAT_SETTINGS.locale,
+		},
 	};
 };
 
 export const updateDisplaySettings = async (projectId: string, settings: DisplaySettings): Promise<DisplaySettings> => {
-	const current = await getDisplaySettings(projectId);
+	const project = await getProjectById(projectId);
+	const stored = project?.displaySettings ?? {};
 	const next: DisplaySettings = {
-		...current,
+		...stored,
 		...settings,
-		dateFormat: settings.dateFormat ?? current.dateFormat,
+		dateFormat: settings.dateFormat ?? stored.dateFormat ?? { ...DEFAULT_DATE_FORMAT_SETTINGS },
+		numberFormat: settings.numberFormat ?? stored.numberFormat,
 	};
 	await db.update(s.project).set({ displaySettings: next }).where(eq(s.project.id, projectId)).execute();
-	return next;
+	return getDisplaySettings(projectId);
 };
 
 export const getDefaultModelSettings = async (projectId: string): Promise<DefaultModelSettings | null> => {

@@ -1,4 +1,8 @@
-import { createCellBackgroundResolver, sanitizeConditionalFormats } from '@nao/shared/conditional-formatting';
+import {
+	createCellBackgroundResolver,
+	rawNumberColumns,
+	sanitizeConditionalFormats,
+} from '@nao/shared/conditional-formatting';
 import { TableDisplay } from '@nao/shared/table-display';
 import {
 	ChevronLeftIcon,
@@ -18,6 +22,7 @@ import { blockRef } from './block-config';
 import { useStoryEditing } from './hooks';
 import { Block, BlockState } from './block';
 import { isNumericColumn, withNumericValues } from './columns';
+import { getStoryNumberLocale } from './format';
 import { useBlockData } from './use-block-data';
 import { useFittingPageSize } from './use-fitting-page-size';
 import type { ColumnConditionalFormats } from '@nao/shared/conditional-formatting';
@@ -255,6 +260,7 @@ function TableView({ rows, columns, formats, maxHeight, fitBlock = false }: Tabl
 		[columns, rows],
 	);
 	const cellBackground = useMemo(() => createCellBackgroundResolver(tableRows, formats), [formats, tableRows]);
+	const rawColumns = useMemo(() => rawNumberColumns(formats), [formats]);
 	return (
 		<div className='nao-table' style={style} ref={tableRef}>
 			<TableDisplay
@@ -265,6 +271,8 @@ function TableView({ rows, columns, formats, maxHeight, fitBlock = false }: Tabl
 				maxRowsBeforePagination={pageSize}
 				compactFooter
 				humanizeColumnLabels
+				numberLocale={getStoryNumberLocale()}
+				rawNumberColumns={rawColumns}
 				renderPagination={(pagination) => <TableFooter {...pagination} />}
 			/>
 		</div>

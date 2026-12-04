@@ -48,6 +48,122 @@ describe('generateStoryHtml grid flattening', () => {
 	});
 });
 
+describe('generateStoryHtml number locale', () => {
+	const KPI_CHART =
+		'<chart query_id="q1" chart_type="kpi_card" x_axis_key="month" series=\'[{"data_key":"revenue","value_format":{"d3_format":",.2f"}}]\' />';
+	const QUERY_DATA = {
+		q1: { data: [{ month: '2024-01-01', revenue: 1234567.89 }], columns: ['month', 'revenue'] },
+	};
+
+	it.each([
+		{ numberLocale: undefined, expected: '1,234,567.89', scriptLocale: 'en-US' },
+		{ numberLocale: 'fr-FR', expected: '1 234 567,89', scriptLocale: 'fr-FR' },
+		{ numberLocale: 'de-DE', expected: '1.234.567,89', scriptLocale: 'de-DE' },
+	])('formats KPI values and tooltips for $scriptLocale', async ({ numberLocale, expected, scriptLocale }) => {
+		const html = await generateStoryHtml(
+			{ title: 'Story', code: `${KPI_CHART}${CHART_ONE}` },
+			QUERY_DATA,
+			undefined,
+			undefined,
+			{ numberLocale },
+		);
+
+		expect(html.replace(/\s/g, ' ')).toContain(expected);
+		expect(html).toContain(`var NUMBER_LOCALE="${scriptLocale}";`);
+	});
+
+	it('localizes the decimal separator of pie tooltip percentages', async () => {
+		const html = await generateStoryHtml(
+			{ title: 'Story', code: `${KPI_CHART}${CHART_ONE}` },
+			QUERY_DATA,
+			undefined,
+			undefined,
+			{ numberLocale: 'fr-FR' },
+		);
+
+		expect(html).toContain('localizeDecimal(sh.toFixed(1))');
+	});
+});
+
+describe('generateStoryHtml raw number columns', () => {
+	const QUERY_DATA = {
+		q1: { data: [{ annee: 2026, montant: 66666.66 }], columns: ['annee', 'montant'] },
+	};
+	const FORMATTING = '{"annee":{"type":"plain","number_format":"none"}}';
+
+	it.each([
+		{ attributes: '', year: '2 026' },
+		{ attributes: ` formatting='${FORMATTING}'`, year: '2026' },
+	])('shows the year as $year', async ({ attributes, year }) => {
+		const html = await generateStoryHtml(
+			{ title: 'Story', code: `<table query_id="q1"${attributes} />` },
+			QUERY_DATA,
+			undefined,
+			undefined,
+			{ numberLocale: 'fr-FR' },
+		);
+		const text = html.replace(/\s/g, ' ');
+
+		expect(text).toContain(`>${year}<`);
+		expect(text).toContain('>66 666,66<');
+	});
+});
+
+describe('generateStoryHtml table and map tooltip number locale', () => {
+	const TABLE = '<table query_id="q1" />';
+	const BUBBLE_MAP =
+		'<map query_id="q1" map_type="scatter_bubble" latitude_key="lat" longitude_key="lng" size_key="size" />';
+	const QUERY_DATA = {
+		q1: {
+			data: [{ lat: 48.85, lng: 2.35, size: 2_500_000, amount: 66666.66 }],
+			columns: ['lat', 'lng', 'size', 'amount'],
+		},
+	};
+
+	it.each([
+		{ numberLocale: undefined, amount: '66,666.66', size: '2,500,000' },
+		{ numberLocale: 'fr-FR', amount: '66 666,66', size: '2 500 000' },
+		{ numberLocale: 'de-DE', amount: '66.666,66', size: '2.500.000' },
+	])('formats table cells and tooltips for $numberLocale', async ({ numberLocale, amount, size }) => {
+		const html = await generateStoryHtml(
+			{ title: 'Story', code: `${TABLE}${BUBBLE_MAP}` },
+			QUERY_DATA,
+			undefined,
+			undefined,
+			{ numberLocale },
+		);
+		const text = html.replace(/\s/g, ' ');
+
+		expect(text).toContain(`>${amount}<`);
+		expect(text).toContain(size);
+	});
+});
+
+describe('generateStoryHtml map legend number locale', () => {
+	const BUBBLE_MAP =
+		'<map query_id="q1" map_type="scatter_bubble" latitude_key="lat" longitude_key="lng" size_key="size" />';
+	const QUERY_DATA = {
+		q1: {
+			data: [
+				{ lat: 48.85, lng: 2.35, size: 2_500_000 },
+				{ lat: 45.76, lng: 4.84, size: 500_000 },
+			],
+			columns: ['lat', 'lng', 'size'],
+		},
+	};
+
+	it.each([
+		{ numberLocale: undefined, expected: '2.5M' },
+		{ numberLocale: 'fr-FR', expected: '2,5M' },
+	])('labels the bubble legend with $expected for $numberLocale', async ({ numberLocale, expected }) => {
+		const html = await generateStoryHtml({ title: 'Story', code: BUBBLE_MAP }, QUERY_DATA, undefined, undefined, {
+			numberLocale,
+		});
+
+		expect(html).toContain(`>${expected}</span>`);
+	});
+});
+
 const THEME: StoryThemePair = {
 	light: {
 		...DEFAULT_STORY_THEME,

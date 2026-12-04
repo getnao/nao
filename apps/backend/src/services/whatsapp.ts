@@ -595,6 +595,7 @@ class WhatsappService {
 				config: part.input,
 				data: sqlOutput.rows,
 				dateFormat: displaySettings.dateFormat,
+				numberLocale: displaySettings.numberFormat?.locale,
 			});
 			const chartId = await chartImageQueries.saveChart(part.toolCallId, png.toString('base64'));
 			state.renderedToolCallIds.add(part.toolCallId);

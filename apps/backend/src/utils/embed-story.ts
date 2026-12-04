@@ -21,6 +21,7 @@ export type EmbedStoryContent = {
 	chatId: string | null;
 	queryData: StoryQueryDataMap | null;
 	dateFormat: DateFormatSettings | null;
+	numberLocale?: string;
 	theme: StoryThemePair | null;
 };
 
@@ -79,6 +80,7 @@ export async function loadEmbedStoryContent(
 		chatId: version.chatId,
 		queryData: storyData.queryData,
 		dateFormat: displaySettings.dateFormat ?? null,
+		numberLocale: displaySettings.numberFormat?.locale,
 		theme,
 	};
 }

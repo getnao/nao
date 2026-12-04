@@ -1,4 +1,4 @@
-import { memo, type ReactNode, useEffect, useMemo, useState } from 'react';
+import { memo, type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 
 import { type ClassNameMerger, joinClassNames } from './class-names';
 import type { DateFormatSettings } from './date';
@@ -51,6 +51,9 @@ export interface TableDisplayProps {
 	headerBackground?: (column: string) => string | undefined;
 	humanizeColumnLabels?: boolean;
 	dateFormat?: DateFormatSettings | null;
+	numberLocale?: string;
+	/** Columns whose numbers are shown as stored, whatever the number locale. */
+	rawNumberColumns?: ReadonlySet<string>;
 	renderPagination: (pagination: TablePaginationProps & { compact: boolean }) => ReactNode;
 	cn?: ClassNameMerger;
 }
@@ -85,6 +88,8 @@ export const TableDisplay = memo(function TableDisplay({
 	headerBackground,
 	humanizeColumnLabels = false,
 	dateFormat,
+	numberLocale,
+	rawNumberColumns,
 	renderPagination,
 	cn = joinClassNames,
 }: TableDisplayProps) {
@@ -100,9 +105,13 @@ export const TableDisplay = memo(function TableDisplay({
 	const paging = useTablePaging(data, resolvedColumns, maxRowsBeforePagination, serverPagination);
 	const { pageData, pageIndex, pageSize, sort: activeSort } = paging;
 
+	const localeFor = useCallback(
+		(column: string) => (rawNumberColumns?.has(column) ? undefined : numberLocale),
+		[numberLocale, rawNumberColumns],
+	);
 	const columnMinWidths = useMemo(
-		() => computeColumnMinWidths(data, resolvedColumns, dateFormat),
-		[data, resolvedColumns, dateFormat],
+		() => computeColumnMinWidths(data, resolvedColumns, dateFormat, localeFor),
+		[data, resolvedColumns, dateFormat, localeFor],
 	);
 
 	function columnLabel(column: string) {
@@ -178,7 +187,9 @@ export const TableDisplay = memo(function TableDisplay({
 										const value = row[column];
 										const isNull = value === null || value === undefined;
 										const background = cellBackground?.(column, value);
-										const cellText = isNull ? 'NULL' : formatCellValue(value, dateFormat);
+										const cellText = isNull
+											? 'NULL'
+											: formatCellValue(value, dateFormat, localeFor(column));
 										return (
 											<td
 												key={`${rowIndex}-${column}`}
@@ -186,7 +197,7 @@ export const TableDisplay = memo(function TableDisplay({
 													kind: 'cell',
 													label: columnLabel(column),
 													series: column,
-													category: rowCategory(row, resolvedColumns, dateFormat),
+													category: rowCategory(row, resolvedColumns, dateFormat, localeFor),
 													value: cellText,
 												})}
 												style={{
@@ -376,16 +387,19 @@ function nextSort(current: TableSort | null, column: string): TableSort | null {
 	return null;
 }
 
+type LocaleResolver = (column: string) => string | undefined;
+
 function computeColumnMinWidths(
 	data: TableRow[],
 	columns: string[],
-	dateFormat?: DateFormatSettings | null,
+	dateFormat: DateFormatSettings | null | undefined,
+	localeFor: LocaleResolver,
 ): Record<string, string> {
 	const widths: Record<string, string> = {};
 	for (const column of columns) {
 		let maxChars = 0;
 		for (const row of data) {
-			const chars = formatCellValue(row[column], dateFormat).length;
+			const chars = formatCellValue(row[column], dateFormat, localeFor(column)).length;
 			if (chars > maxChars) {
 				maxChars = chars;
 			}
@@ -395,9 +409,16 @@ function computeColumnMinWidths(
 	return widths;
 }
 
-function rowCategory(row: TableRow, columns: string[], dateFormat?: DateFormatSettings | null): string | undefined {
+function rowCategory(
+	row: TableRow,
+	columns: string[],
+	dateFormat: DateFormatSettings | null | undefined,
+	localeFor: LocaleResolver,
+): string | undefined {
 	const firstValue = row[columns[0]];
-	return firstValue === null || firstValue === undefined ? undefined : formatCellValue(firstValue, dateFormat);
+	return firstValue === null || firstValue === undefined
+		? undefined
+		: formatCellValue(firstValue, dateFormat, localeFor(columns[0]));
 }
 
 function inferColumns(data: TableRow[]): string[] {

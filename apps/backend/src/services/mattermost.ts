@@ -644,6 +644,7 @@ class ProjectMattermostBot {
 				config: part.input,
 				data: sqlOutput.rows,
 				dateFormat: displaySettings.dateFormat,
+				numberLocale: displaySettings.numberFormat?.locale,
 			});
 			state.renderedToolCallIds.add(part.toolCallId);
 			ctx.answerTextPartIndex = -1;

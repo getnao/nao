@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { buildChart } from '../src/chart-builder';
 import { shouldReserveDataLabelHeadroom } from '../src/chart-data-labels';
 import { resolveBarYAxisDomain } from '../src/chart-domain';
-import { CHART_NUMBER_LOCALE, niceAxisMax } from '../src/chart-values';
+import { DEFAULT_CHART_NUMBER_LOCALE, niceAxisMax } from '../src/chart-values';
 import { findChartElement, renderChart } from './helpers/chart-elements';
 
 interface RenderedLabel {
@@ -558,7 +558,7 @@ describe('buildChart data labels', () => {
 		const labels = parseDataLabels(html);
 		const sectors = parsePieSectors(
 			html,
-			data.map((entry) => entry.value.toLocaleString(CHART_NUMBER_LOCALE)),
+			data.map((entry) => entry.value.toLocaleString(DEFAULT_CHART_NUMBER_LOCALE)),
 		);
 
 		expect(labels.some((label) => label.text === '6,000')).toBe(true);

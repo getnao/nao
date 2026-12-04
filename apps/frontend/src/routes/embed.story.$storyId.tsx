@@ -8,6 +8,7 @@ import type { QueryDataMap } from '@/components/story-embeds';
 import { StoryAppView } from '@/components/mcp-app/story-app-view';
 import { Spinner } from '@/components/ui/spinner';
 import { NAO_MCP_EMBED_MEASURE_ATTR, useMcpAppEmbedHeightReporting } from '@/hooks/use-mcp-app-embed-height';
+import { NumberLocaleContext } from '@/hooks/use-number-locale';
 import { readEmbedTokenFromLocation } from '@/lib/embed-token';
 import { trpc, trpcClient } from '@/main';
 
@@ -44,14 +45,16 @@ function StoryEmbedPage() {
 	} else {
 		const naoUrl = `${window.location.origin}${story.openInNaoPath}`;
 		inner = (
-			<StoryAppView
-				title={story.title}
-				code={story.code}
-				queryData={story.queryData as QueryDataMap | null}
-				theme={story.theme}
-				naoUrl={naoUrl}
-				onDownload={(format) => downloadStory(storyId, token, format)}
-			/>
+			<NumberLocaleContext.Provider value={story.numberLocale}>
+				<StoryAppView
+					title={story.title}
+					code={story.code}
+					queryData={story.queryData as QueryDataMap | null}
+					theme={story.theme}
+					naoUrl={naoUrl}
+					onDownload={(format) => downloadStory(storyId, token, format)}
+				/>
+			</NumberLocaleContext.Provider>
 		);
 	}
 

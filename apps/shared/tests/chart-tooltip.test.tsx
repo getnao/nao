@@ -21,10 +21,60 @@ describe('ChartTooltipContent', () => {
 	});
 });
 
-function renderTooltip(config: ChartConfig, payload: TooltipPayload): string {
+describe('ChartTooltipContent number locale', () => {
+	it.each([
+		{ numberLocale: undefined, expected: '1,234,567.89' },
+		{ numberLocale: 'fr-FR', expected: '1 234 567,89' },
+		{ numberLocale: 'de-DE', expected: '1.234.567,89' },
+	])('formats values for $numberLocale', ({ numberLocale, expected }) => {
+		const markup = renderTooltip(
+			{ revenue: { valueFormat: { d3_format: ',.2f' } } },
+			[{ dataKey: 'revenue', name: 'revenue', value: 1234567.89, payload: { name: 'A', revenue: 1234567.89 } }],
+			numberLocale,
+		);
+
+		expect(markup.replace(/\s/g, ' ')).toContain(expected);
+	});
+
+	it('localizes a numeric value that arrives as a string', () => {
+		const markup = renderTooltip(
+			{ revenue: { valueFormat: { d3_format: ',.2f' } } },
+			[
+				{
+					dataKey: 'revenue',
+					name: 'revenue',
+					value: '1234567.89',
+					payload: { name: 'A', revenue: '1234567.89' },
+				},
+			],
+			'fr-FR',
+		);
+
+		expect(markup.replace(/\s/g, ' ')).toContain('1 234 567,89');
+	});
+});
+
+describe('ChartTooltipContent percent shares', () => {
+	it('computes shares from numeric strings', () => {
+		const markup = renderTooltip(
+			{ a: {}, b: {} },
+			[
+				{ dataKey: 'a', name: 'a', value: '25', payload: { name: 'A', a: '25' } },
+				{ dataKey: 'b', name: 'b', value: '75', payload: { name: 'A', b: '75' } },
+			],
+			undefined,
+			true,
+		);
+
+		expect(markup).toContain('25%');
+		expect(markup).toContain('75%');
+	});
+});
+
+function renderTooltip(config: ChartConfig, payload: TooltipPayload, numberLocale?: string, percent?: boolean): string {
 	return renderToStaticMarkup(
 		<ChartConfigProvider config={config}>
-			<ChartTooltipContent active payload={payload} label='A' />
+			<ChartTooltipContent active payload={payload} label='A' numberLocale={numberLocale} percent={percent} />
 		</ChartConfigProvider>,
 	);
 }

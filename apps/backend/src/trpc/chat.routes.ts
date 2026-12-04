@@ -113,6 +113,7 @@ export const chatRoutes = {
 				includeSql: input.includeSql,
 				includeCode: input.includeCode,
 				dateFormat: displaySettings?.dateFormat,
+				numberLocale: displaySettings?.numberFormat?.locale,
 			});
 
 			if (chat.projectId) {

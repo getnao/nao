@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 
 import type { KpiComparison } from '@nao/shared';
+import { rawNumberColumns } from '@nao/shared/conditional-formatting';
 import type { DateFormatSettings } from '@nao/shared/date';
 import {
 	type ParsedChartBlock,
@@ -23,6 +24,7 @@ interface MarkdownContext {
 	queryData: QueryDataMap | null;
 	dateFormat?: DateFormatSettings | null;
 	theme?: StoryThemePair | null;
+	numberLocale?: string;
 }
 
 const IMAGE_KEY_PREFIX = 'story-markdown:';
@@ -34,8 +36,9 @@ export async function generateStoryMarkdown(
 	queryData: QueryDataMap | null,
 	dateFormat?: DateFormatSettings | null,
 	theme?: StoryThemePair | null,
+	numberLocale?: string,
 ): Promise<string> {
-	const context = { queryData, dateFormat, theme };
+	const context = { queryData, dateFormat, theme, numberLocale };
 	const segments = splitCodeIntoSegments(flattenStoryTabs(story.code));
 	const blocks = await Promise.all(segments.map((segment) => segmentToMarkdown(segment, context)));
 	return joinBlocks(formatHeading(story.title), ...blocks.flat());
@@ -62,22 +65,29 @@ async function segmentToMarkdown(segment: Segment, context: MarkdownContext): Pr
 	}
 }
 
-function tableToMarkdown(table: ParsedTableBlock, { queryData, dateFormat }: MarkdownContext): string {
+function tableToMarkdown(table: ParsedTableBlock, { queryData, dateFormat, numberLocale }: MarkdownContext): string {
 	const query = queryData?.[table.queryId];
 	if (!query?.columns.length) {
 		return joinBlocks(formatSectionTitle(table.title), '_Table data unavailable._');
 	}
 	const rows = query.data as Record<string, unknown>[];
+	const rawColumns = rawNumberColumns(table.conditionalFormats);
 	const lines = [
 		markdownTableRow(query.columns.map(formatColumnLabel)),
 		markdownTableRow(query.columns.map(() => '---')),
-		...rows.map((row) => markdownTableRow(query.columns.map((column) => formatCellValue(row[column], dateFormat)))),
+		...rows.map((row) =>
+			markdownTableRow(
+				query.columns.map((column) =>
+					formatCellValue(row[column], dateFormat, rawColumns.has(column) ? undefined : numberLocale),
+				),
+			),
+		),
 	];
 	return joinBlocks(formatSectionTitle(table.title), lines.join('\n'));
 }
 
 function kpiToMarkdown(chart: ParsedChartBlock, context: MarkdownContext): string {
-	const values = kpiCardValues(chart, context.queryData);
+	const values = kpiCardValues(chart, context.queryData, context.numberLocale);
 	const lines = values.map(({ label, value, comparison }) => {
 		const change = comparison
 			? ` (${CHANGE_SIGNS[comparison.direction]}${comparison.valueText} vs. ${comparison.periodLabel})`
@@ -99,7 +109,13 @@ async function visualToMarkdown(segment: VisualSegment, context: MarkdownContext
 /** Renders the parsed block rather than its raw tag, so story parameters stay resolved. */
 async function renderVisualImage(segment: VisualSegment, context: MarkdownContext): Promise<string | null> {
 	try {
-		const png = await renderStoryVisualImage(segment, context.queryData, context.dateFormat, context.theme);
+		const png = await renderStoryVisualImage(
+			segment,
+			context.queryData,
+			context.dateFormat,
+			context.theme,
+			context.numberLocale,
+		);
 		return png ? await publishImage(png) : null;
 	} catch {
 		return null;

@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
 	getStoryShareAccess: vi.fn(),
 	canUserAccessSharedStory: vi.fn(),
 	getUserRoleInProject: vi.fn(),
+	getDisplaySettings: vi.fn(),
 	getStoryByChatAndSlug: vi.fn(),
 	getStoryById: vi.fn(),
 	getStoryOwnerId: vi.fn(),
@@ -36,6 +37,7 @@ vi.mock('../../src/queries/chat.queries', () => ({
 vi.mock('../../src/queries/project.queries', () => ({
 	getProjectByUserId: vi.fn(async () => ({ id: 'project-1', orgId: 'org-1', name: 'Project', path: null })),
 	getUserRoleInProject: mocks.getUserRoleInProject,
+	getDisplaySettings: mocks.getDisplaySettings,
 }));
 vi.mock('../../src/queries/shared-story.queries', () => ({
 	getSharedStory: mocks.getSharedStory,
@@ -232,6 +234,7 @@ describe('shared Story manual refresh', () => {
 		mocks.getStoryOwnerId.mockResolvedValue('owner-1');
 		mocks.startStoryRefreshActivity.mockResolvedValue({ id: 'activity-1' });
 		mocks.getLatestStoryRefreshFailure.mockResolvedValue(null);
+		mocks.getDisplaySettings.mockResolvedValue({ numberFormat: { locale: 'en-US' } });
 		mocks.getStoryQueryData.mockResolvedValue({
 			queryData: { query_orders: { columns: ['id'], data: [{ id: 1 }] } },
 			cachedAt: new Date('2026-09-12T10:00:00.000Z'),
@@ -263,6 +266,18 @@ describe('shared Story manual refresh', () => {
 		expect(story).not.toHaveProperty('ownerUserId');
 		expect(mocks.getSharedStoryByStoryId).toHaveBeenCalledWith('story-1');
 		expect(mocks.getSharedStory).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		{ settings: { numberFormat: { locale: 'fr-FR' } }, expected: 'fr-FR' },
+		{ settings: {}, expected: 'en-US' },
+	])('returns the number locale $expected of the Story project', async ({ settings, expected }) => {
+		mocks.getDisplaySettings.mockResolvedValue(settings);
+
+		const story = await createCaller('owner-1').storyShare.get({ storyId: 'story-1' });
+
+		expect(story.numberLocale).toBe(expected);
+		expect(mocks.getDisplaySettings).toHaveBeenCalledWith('project-1');
 	});
 
 	it.each([

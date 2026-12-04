@@ -6,6 +6,19 @@ import { injectTableFormatting, parseTableBlock, splitCodeIntoSegments } from '.
 import { displayChart } from '../src/tools';
 
 describe('buildStoryTableBlock', () => {
+	it('round-trips a column number format through the story parser', () => {
+		const conditionalFormats: ColumnConditionalFormats = {
+			year: { type: 'plain', number_format: 'none' },
+			amount: { type: 'color-scale', number_format: 'none' },
+		};
+		const block = buildStoryTableBlock({ query_id: 'q1', conditional_formats: conditionalFormats });
+
+		const table = splitCodeIntoSegments(block).find((segment) => segment.type === 'table');
+
+		expect(block).toContain('formatting=');
+		expect(table?.type === 'table' && table.table.conditionalFormats).toEqual(conditionalFormats);
+	});
+
 	it('round-trips a table with conditional formatting through the story parser', () => {
 		const block = buildStoryTableBlock({
 			query_id: 'query_abc',

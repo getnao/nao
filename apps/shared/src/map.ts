@@ -1,6 +1,6 @@
 import type { FeatureCollection, Geometry } from 'geojson';
 
-import { CHART_NUMBER_LOCALE, formatCompactNumber } from './chart-values';
+import { DEFAULT_CHART_NUMBER_LOCALE, formatCompactNumber } from './chart-values';
 import type * as displayMap from './tools/display-map';
 
 export interface CustomBoundarySet {
@@ -538,9 +538,12 @@ export function choroplethOpacityExpression(scale: ChoroplethScale | null): numb
 }
 
 /** Legend shared by every renderer: a gradient with labelled ticks, or one swatch per quantile class. */
-export function buildChoroplethLegend(scale: ChoroplethScale): ChoroplethLegendModel {
+export function buildChoroplethLegend(
+	scale: ChoroplethScale,
+	locale = DEFAULT_CHART_NUMBER_LOCALE,
+): ChoroplethLegendModel {
 	if (scale.type === 'quantile') {
-		const labels = quantileClassLabels(scale.classes);
+		const labels = quantileClassLabels(scale.classes, locale);
 		return {
 			kind: 'classes',
 			classes: scale.classes.map((range, index) => ({
@@ -550,9 +553,9 @@ export function buildChoroplethLegend(scale: ChoroplethScale): ChoroplethLegendM
 		};
 	}
 	if (scale.type === 'log' && scale.min !== scale.max) {
-		return { kind: 'gradient', ticks: logLegendTicks(scale) };
+		return { kind: 'gradient', ticks: logLegendTicks(scale, locale) };
 	}
-	return { kind: 'gradient', ticks: [legendTick(scale.min, 0), legendTick(scale.max, 1)] };
+	return { kind: 'gradient', ticks: [legendTick(scale.min, 0, locale), legendTick(scale.max, 1, locale)] };
 }
 
 function choroplethValues(entries: ChoroplethEntry[]): (number | null)[] {
@@ -655,13 +658,13 @@ function clampRatio(ratio: number): number {
 }
 
 /** Min, max and the powers of 10 between them, skipping powers whose label would touch a neighbour's. */
-function logLegendTicks(scale: NumericDomain): ChoroplethLegendTick[] {
+function logLegendTicks(scale: NumericDomain, locale: string): ChoroplethLegendTick[] {
 	const low = Math.log10(scale.min);
 	const high = Math.log10(scale.max);
-	const ticks = [legendTick(scale.min, 0)];
-	const lastTick = legendTick(scale.max, 1);
+	const ticks = [legendTick(scale.min, 0, locale)];
+	const lastTick = legendTick(scale.max, 1, locale);
 	for (let exponent = Math.ceil(low); exponent <= Math.floor(high); exponent++) {
-		const tick = legendTick(10 ** exponent, (exponent - low) / (high - low));
+		const tick = legendTick(10 ** exponent, (exponent - low) / (high - low), locale);
 		if (labelsFit(ticks[ticks.length - 1], tick) && labelsFit(tick, lastTick)) {
 			ticks.push(tick);
 		}
@@ -670,9 +673,9 @@ function logLegendTicks(scale: NumericDomain): ChoroplethLegendTick[] {
 	return ticks;
 }
 
-function legendTick(value: number, position: number): ChoroplethLegendTick {
+function legendTick(value: number, position: number, locale: string): ChoroplethLegendTick {
 	const align = position === 0 ? 'start' : position === 1 ? 'end' : 'center';
-	return { label: formatCompactNumber(value), position, align };
+	return { label: formatCompactNumber(value, locale), position, align };
 }
 
 function labelsFit(left: ChoroplethLegendTick, right: ChoroplethLegendTick): boolean {
@@ -692,12 +695,14 @@ function labelExtent(tick: ChoroplethLegendTick): { start: number; end: number }
 }
 
 /** Compact labels, unless compacting gives two classes the same label: then every label shows full precision. */
-function quantileClassLabels(classes: NumericDomain[]): string[] {
-	const compactLabels = classes.map((range) => formatValueRange(range, formatCompactNumber));
+function quantileClassLabels(classes: NumericDomain[], locale: string): string[] {
+	const compactLabels = classes.map((range) =>
+		formatValueRange(range, (value) => formatCompactNumber(value, locale)),
+	);
 	if (new Set(compactLabels).size === compactLabels.length) {
 		return compactLabels;
 	}
-	return classes.map((range) => formatValueRange(range, formatFullNumber));
+	return classes.map((range) => formatValueRange(range, (value) => formatFullNumber(value, locale)));
 }
 
 function formatValueRange(range: NumericDomain, format: (value: number) => string): string {
@@ -706,8 +711,8 @@ function formatValueRange(range: NumericDomain, format: (value: number) => strin
 	return min === max ? min : `${min}–${max}`;
 }
 
-function formatFullNumber(value: number): string {
-	return value.toLocaleString(CHART_NUMBER_LOCALE);
+function formatFullNumber(value: number, locale: string): string {
+	return value.toLocaleString(locale);
 }
 
 export function withOpacity(color: string, opacity: number): string {

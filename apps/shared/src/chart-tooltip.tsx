@@ -3,7 +3,7 @@ import type { LegendProps, Tooltip } from 'recharts';
 import type { Payload } from 'recharts/types/component/DefaultLegendContent';
 
 import { formatPercentShare, sumPercentStackBase } from './chart-builder';
-import { CHART_NUMBER_LOCALE, formatChartValue } from './chart-values';
+import { DEFAULT_CHART_NUMBER_LOCALE, formatChartValue, toFiniteNumber } from './chart-values';
 import { type ClassNameMerger, joinClassNames } from './class-names';
 import { partAttributes } from './story-parts';
 import type * as displayChart from './tools/display-chart';
@@ -49,6 +49,7 @@ type TooltipContentProps = React.ComponentProps<typeof Tooltip> &
 		labelKey?: string;
 		percent?: boolean;
 		valueFormatter?: (value: number) => string;
+		numberLocale?: string;
 		isDualAxis?: boolean;
 		hideTotal?: boolean;
 		cn?: ClassNameMerger;
@@ -71,6 +72,7 @@ export function ChartTooltipContent({
 	labelKey,
 	percent = false,
 	valueFormatter,
+	numberLocale = DEFAULT_CHART_NUMBER_LOCALE,
 	isDualAxis = false,
 	hideTotal = false,
 	cn = joinClassNames,
@@ -111,15 +113,15 @@ export function ChartTooltipContent({
 		const key = `${nameKey || item.name || item.dataKey || 'value'}`;
 		return getPayloadConfigFromPayload(config, item, key)?.isTotal === true;
 	};
-	const numericValues = visiblePayload.map((item) => item.value).filter((v): v is number => typeof v === 'number');
+	const numericEntries = visiblePayload.flatMap((item) => {
+		const value = toFiniteNumber(item.value);
+		return value === null ? [] : [{ value, isTotal: isTotalItem(item) }];
+	});
+	const numericValues = numericEntries.map((entry) => entry.value);
 	const hasTotalSeries = visiblePayload.some(isTotalItem);
 	const seriesTotal = numericValues.reduce((sum, v) => sum + v, 0);
 	// 100% shares are relative to the stacked (non-total) series only, so each category sums to 100%.
-	const shareBase = sumPercentStackBase(
-		visiblePayload
-			.filter((item) => typeof item.value === 'number')
-			.map((item) => ({ value: item.value as number, isTotal: isTotalItem(item) })),
-	);
+	const shareBase = sumPercentStackBase(numericEntries);
 	// In 100% stacked mode every category totals 100%, so ignore already-aggregated total series.
 	const showTotal = !isDualAxis && numericValues.length > 1 && (percent || (!hasTotalSeries && !hideTotal));
 	const firstItem = visiblePayload[0];
@@ -195,6 +197,7 @@ export function ChartTooltipContent({
 													shareBase,
 													valueFormatter,
 													valueFormat: itemConfig?.valueFormat,
+													numberLocale,
 												})}
 											</span>
 										)}
@@ -213,7 +216,10 @@ export function ChartTooltipContent({
 									? '100%'
 									: valueFormatter
 										? valueFormatter(seriesTotal)
-										: formatChartValue(seriesTotal, firstItemFormat, { compact: true })}
+										: formatChartValue(seriesTotal, firstItemFormat, {
+												compact: true,
+												locale: numberLocale,
+											})}
 							</span>
 						</div>
 					</div>
@@ -312,16 +318,23 @@ interface TooltipValueOptions {
 	shareBase: number;
 	valueFormatter?: (value: number) => string;
 	valueFormat?: displayChart.ValueFormat;
+	numberLocale: string;
 }
 
-function formatTooltipValue(value: unknown, { percent, shareBase, valueFormatter, valueFormat }: TooltipValueOptions) {
-	if (typeof value !== 'number') {
-		return (value as { toLocaleString: (locale: string) => string }).toLocaleString(CHART_NUMBER_LOCALE);
+function formatTooltipValue(
+	value: unknown,
+	{ percent, shareBase, valueFormatter, valueFormat, numberLocale }: TooltipValueOptions,
+) {
+	const numericValue = toFiniteNumber(value);
+	if (numericValue === null) {
+		return (value as { toLocaleString: (locale: string) => string }).toLocaleString(numberLocale);
 	}
 	if (percent) {
-		return formatPercentShare(value, shareBase);
+		return formatPercentShare(numericValue, shareBase, numberLocale);
 	}
-	return valueFormatter ? valueFormatter(value) : formatChartValue(value, valueFormat, { compact: true });
+	return valueFormatter
+		? valueFormatter(numericValue)
+		: formatChartValue(numericValue, valueFormat, { compact: true, locale: numberLocale });
 }
 
 function getPayloadConfigFromPayload(config: ChartConfig, payload: unknown, key: string) {

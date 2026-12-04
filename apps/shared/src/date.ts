@@ -42,13 +42,28 @@ export interface DateFormatSettings {
 /**
  * Project-level display settings persisted on the project row.
  *
- * Currently only carries the date format used in chart axes, tooltips,
- * legends and SQL query result tables, but is shaped as an object so we can
- * add more display preferences (number format, timezone, …) without another
- * migration.
+ * Carries the date format used in chart axes, tooltips, legends and SQL query
+ * result tables, and the number locale used by charts, tooltips and exports.
+ * Shaped as an object so we can add more display preferences (timezone, …)
+ * without another migration.
  */
 export interface DisplaySettings {
 	dateFormat?: DateFormatSettings;
+	numberFormat?: NumberFormatSettings;
+}
+
+export interface NumberFormatSettings {
+	locale: string;
+}
+
+export const DEFAULT_NUMBER_FORMAT_SETTINGS: NumberFormatSettings = {
+	locale: 'en-US',
+};
+
+export const NUMBER_LOCALE_PRESETS = ['en-US', 'fr-FR', 'de-DE', 'de-CH', 'es-ES', 'it-IT', 'pt-BR', 'nl-NL'] as const;
+
+export function isSupportedNumberLocale(locale: string): boolean {
+	return (NUMBER_LOCALE_PRESETS as readonly string[]).includes(locale);
 }
 
 export const DEFAULT_DATE_FORMAT_SETTINGS: DateFormatSettings = {

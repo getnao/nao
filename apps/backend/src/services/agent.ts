@@ -969,6 +969,7 @@ export class AgentManager {
 				? [NAO_INTERNAL_MCP_SERVER]
 				: []),
 		].filter((server) => !allowedMcpServers || allowedMcpServers.includes(server));
+		const { numberFormat } = await projectQueries.getDisplaySettings(this.chat.projectId);
 		const basePrompt = renderToMarkdown(
 			SystemPrompt({
 				memories,
@@ -989,6 +990,7 @@ export class AgentManager {
 				repoNames,
 				contextPresence,
 				timezone,
+				numberLocale: numberFormat?.locale,
 				role: this._profile.role,
 				toolNames,
 				options: {

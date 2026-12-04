@@ -1,8 +1,10 @@
-import { format as d3Format, formatSpecifier } from 'd3-format';
+import { formatLocale, type FormatLocaleObject, formatSpecifier } from 'd3-format';
 
 import type { ValueFormat } from './tools/display-chart';
 
-export const CHART_NUMBER_LOCALE = 'en-US';
+export const DEFAULT_CHART_NUMBER_LOCALE = 'en-US';
+
+const d3LocaleCache = new Map<string, FormatLocaleObject>();
 
 const COMPACT_UNITS = [
 	{ value: 1_000_000_000_000, suffix: 'T' },
@@ -11,19 +13,24 @@ const COMPACT_UNITS = [
 	{ value: 1_000, suffix: 'K' },
 ] as const;
 
-export function formatCompactNumber(value: number): string {
+export function formatCompactNumber(value: number, locale = DEFAULT_CHART_NUMBER_LOCALE): string {
 	const abs = Math.abs(value);
 	if (abs >= 10_000) {
-		return formatCompactUnit(value, 1);
+		return formatCompactUnit(value, 1, locale);
 	}
-	return value.toLocaleString(CHART_NUMBER_LOCALE);
+	return value.toLocaleString(locale);
 }
 
-export function formatCompactUnit(value: number, fractionDigits: number): string {
+/** Swaps the `.` of a plain JS number string for the locale's decimal separator. */
+export function localizeDecimal(text: string, locale = DEFAULT_CHART_NUMBER_LOCALE): string {
+	return text.replace('.', getNumberSeparators(locale).decimal);
+}
+
+export function formatCompactUnit(value: number, fractionDigits: number, locale = DEFAULT_CHART_NUMBER_LOCALE): string {
 	const abs = Math.abs(value);
 	let unitIndex = COMPACT_UNITS.findIndex((unit) => abs >= unit.value);
 	if (unitIndex === -1) {
-		return String(Number(value.toFixed(fractionDigits)));
+		return localizeDecimal(String(Number(value.toFixed(fractionDigits))), locale);
 	}
 
 	let unit = COMPACT_UNITS[unitIndex];
@@ -33,12 +40,17 @@ export function formatCompactUnit(value: number, fractionDigits: number): string
 		unit = COMPACT_UNITS[unitIndex];
 		scaledValue = Number((value / unit.value).toFixed(fractionDigits));
 	}
-	return `${scaledValue}${unit.suffix}`;
+	return `${localizeDecimal(String(scaledValue), locale)}${unit.suffix}`;
 }
 
-export function formatChartValue(value: number, valueFormat?: ValueFormat, opts?: { compact?: boolean }): string {
-	const formatted = formatWithD3(value, valueFormat);
-	const body = formatted ?? (opts?.compact ? formatCompactNumber(value) : value.toLocaleString(CHART_NUMBER_LOCALE));
+export function formatChartValue(
+	value: number,
+	valueFormat?: ValueFormat,
+	opts?: { compact?: boolean; locale?: string },
+): string {
+	const locale = opts?.locale ?? DEFAULT_CHART_NUMBER_LOCALE;
+	const formatted = formatWithD3(value, valueFormat, locale);
+	const body = formatted ?? (opts?.compact ? formatCompactNumber(value, locale) : value.toLocaleString(locale));
 	return attachValueAffixes(body, valueFormat);
 }
 
@@ -88,13 +100,35 @@ export function toFiniteNumber(value: unknown): number | null {
 	return null;
 }
 
-function formatWithD3(value: number, valueFormat?: ValueFormat): string | null {
+export function getNumberSeparators(locale: string): { decimal: string; group: string } {
+	try {
+		const parts = new Intl.NumberFormat(locale).formatToParts(1234567.8);
+		return {
+			decimal: parts.find((part) => part.type === 'decimal')?.value ?? '.',
+			group: parts.find((part) => part.type === 'group')?.value ?? ',',
+		};
+	} catch {
+		return { decimal: '.', group: ',' };
+	}
+}
+
+function getD3Locale(locale: string): FormatLocaleObject {
+	let d3Locale = d3LocaleCache.get(locale);
+	if (!d3Locale) {
+		const { decimal, group } = getNumberSeparators(locale);
+		d3Locale = formatLocale({ decimal, thousands: group, grouping: [3], currency: ['$', ''] });
+		d3LocaleCache.set(locale, d3Locale);
+	}
+	return d3Locale;
+}
+
+function formatWithD3(value: number, valueFormat: ValueFormat | undefined, locale: string): string | null {
 	if (!valueFormat?.d3_format) {
 		return null;
 	}
 	try {
 		const specifier = formatSpecifier(valueFormat.d3_format);
-		const formatted = d3Format(valueFormat.d3_format)(value);
+		const formatted = getD3Locale(locale).format(valueFormat.d3_format)(value);
 		if (specifier.type !== 's' || valueFormat.compact === 'si') {
 			return formatted;
 		}

@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
 
+import { isSupportedNumberLocale, NUMBER_LOCALE_PRESETS } from '@nao/shared/date';
 import { normalizeReadableSource } from '@nao/shared/readable-source';
 import { isLlmProvider, LLM_PROVIDERS, NAMED_PROVIDER_KIND } from '@nao/shared/types';
 import dotenv from 'dotenv';
@@ -360,6 +361,13 @@ const baseRawEnvSchema = z.object({
 	APP_BUILD_DATE: z.string().default(''),
 
 	NAO_DEFAULT_PROJECT_PATH: z.string().optional(),
+	/** One of the number locale presets (e.g. `fr-FR`) used to format numbers for projects that have not chosen one. Defaults to `en-US`. */
+	NAO_DEFAULT_NUMBER_LOCALE: optionalNonEmptyString.refine(
+		(value) => value === undefined || isSupportedNumberLocale(value),
+		{
+			message: `must be one of ${NUMBER_LOCALE_PRESETS.join(', ')}`,
+		},
+	),
 	/**
 	 * Comma-separated project paths a self-hosted instance starts with, shown in the project selector.
 	 * Loading more than one project requires the Enterprise `multi-project` feature.

@@ -10,6 +10,7 @@ import {
 	choroplethOpacityExpression,
 	computeMapBounds,
 	type CustomBoundarySet,
+	DEFAULT_CHART_NUMBER_LOCALE,
 	DEFAULT_MARKER_COLOR,
 	DEFAULT_MARKER_RADIUS,
 	formatCompactNumber,
@@ -41,6 +42,7 @@ export interface BrowserMapInput {
 	config: displayMap.Input;
 	rows: Record<string, unknown>[];
 	customBoundaries?: CustomBoundarySet[];
+	numberLocale?: string;
 }
 
 interface MapPointConfig {
@@ -58,6 +60,7 @@ export async function renderMapWithBrowser({
 	config,
 	rows,
 	customBoundaries = [],
+	numberLocale = DEFAULT_CHART_NUMBER_LOCALE,
 }: BrowserMapInput): Promise<Buffer | null> {
 	if (process.env.NAO_MAP_BROWSER_RENDER === 'false') {
 		return null;
@@ -65,8 +68,8 @@ export async function renderMapWithBrowser({
 	const resolved = resolveMapConfig(rows, config);
 	const built =
 		resolved.map_type === 'choropleth'
-			? await buildChoroplethMap(resolved, rows, customBoundaries)
-			: buildPointsMap(resolved, rows);
+			? await buildChoroplethMap(resolved, rows, customBoundaries, numberLocale)
+			: buildPointsMap(resolved, rows, numberLocale);
 	if (!built) {
 		return null;
 	}
@@ -80,7 +83,11 @@ interface BuiltMap {
 	legendHtml: string;
 }
 
-function buildPointsMap(config: displayMap.Input, rows: Record<string, unknown>[]): BuiltMap | null {
+function buildPointsMap(
+	config: displayMap.Input,
+	rows: Record<string, unknown>[],
+	numberLocale: string,
+): BuiltMap | null {
 	const points = buildMapPoints(rows, config).slice(0, MAX_MAP_POINTS);
 	if (points.length === 0) {
 		return null;
@@ -118,7 +125,7 @@ function buildPointsMap(config: displayMap.Input, rows: Record<string, unknown>[
 					]
 				: null,
 		},
-		legendHtml: isBubble && sizeDomain ? bubbleLegendHtml(color, sizeDomain, maxRadius) : '',
+		legendHtml: isBubble && sizeDomain ? bubbleLegendHtml(color, sizeDomain, maxRadius, numberLocale) : '',
 	};
 }
 
@@ -126,6 +133,7 @@ async function buildChoroplethMap(
 	config: displayMap.Input,
 	rows: Record<string, unknown>[],
 	customBoundaries: CustomBoundarySet[],
+	numberLocale: string,
 ): Promise<BuiltMap | null> {
 	const entries = buildChoroplethEntries(rows, config);
 	const scale = buildChoroplethScale(entries, config.color_scale);
@@ -156,7 +164,7 @@ async function buildChoroplethMap(
 			regions,
 			fillOpacity: choroplethOpacityExpression(scale),
 		},
-		legendHtml: scale ? choroplethLegendHtml(color, buildChoroplethLegend(scale)) : '',
+		legendHtml: scale ? choroplethLegendHtml(color, buildChoroplethLegend(scale, numberLocale)) : '',
 	};
 }
 
@@ -262,7 +270,7 @@ ${titleBar}
 </html>`;
 }
 
-function bubbleLegendHtml(color: string, domain: NumericDomain, maxRadius: number): string {
+function bubbleLegendHtml(color: string, domain: NumericDomain, maxRadius: number, numberLocale: string): string {
 	const items = bubbleLegendValues(domain)
 		.map((value) => {
 			const radius = scaleBubbleRadius(value, domain, maxRadius);
@@ -271,7 +279,7 @@ function bubbleLegendHtml(color: string, domain: NumericDomain, maxRadius: numbe
 			const circleStyle = escapeAttribute(
 				`width:${size}px;height:${size}px;background:${withOpacity(color, 0.9)}`,
 			);
-			return `<div class="nao-map-legend-item"><div class="nao-map-legend-circle-wrap" style="${wrapStyle}"><span class="nao-map-legend-circle" style="${circleStyle}"></span></div><span>${escapeHtml(formatCompactNumber(value))}</span></div>`;
+			return `<div class="nao-map-legend-item"><div class="nao-map-legend-circle-wrap" style="${wrapStyle}"><span class="nao-map-legend-circle" style="${circleStyle}"></span></div><span>${escapeHtml(formatCompactNumber(value, numberLocale))}</span></div>`;
 		})
 		.join('');
 	return `<div class="nao-map-legend">${items}</div>`;

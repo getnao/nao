@@ -4,6 +4,7 @@ import { basename } from 'node:path';
 import { createSlackAdapter } from '@chat-adapter/slack';
 import { createMemoryState } from '@chat-adapter/state-memory';
 import { stripAssistantTags } from '@nao/shared';
+import { DEFAULT_CHART_NUMBER_LOCALE } from '@nao/shared/chart-values';
 import { isQueryResultPart, type QueryResultPartType } from '@nao/shared/execute-sql-parts';
 import { displayChart } from '@nao/shared/tools';
 import type { LlmSelectedModel } from '@nao/shared/types';
@@ -1413,8 +1414,16 @@ export class ProjectSlackBot {
 		}
 		try {
 			const displaySettings = await projectQueries.getDisplaySettings(this.projectId);
-			const chartInput = { config: part.input, data: sqlOutput.rows, dateFormat: displaySettings.dateFormat };
-			if (await this._pushNativeChart(chartInput, part.toolCallId, state, ctx)) {
+			const chartInput = {
+				config: part.input,
+				data: sqlOutput.rows,
+				dateFormat: displaySettings.dateFormat,
+				numberLocale: displaySettings.numberFormat?.locale,
+			};
+			if (
+				isDefaultNumberLocale(chartInput.numberLocale) &&
+				(await this._pushNativeChart(chartInput, part.toolCallId, state, ctx))
+			) {
 				return;
 			}
 
@@ -1928,6 +1937,11 @@ class SlackService {
 			previous.modelSelection?.llmConfigId !== next.modelSelection?.llmConfigId
 		);
 	}
+}
+
+/** Slack formats the numbers of a native chart itself, so only the default locale can use it. */
+function isDefaultNumberLocale(locale: string | undefined): boolean {
+	return !locale || locale === DEFAULT_CHART_NUMBER_LOCALE;
 }
 
 function getSlackThreadId(channelId: string, threadTs: string): string {

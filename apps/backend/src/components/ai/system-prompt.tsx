@@ -6,6 +6,7 @@ import {
 	NAO_INTERNAL_MCP_SERVER,
 	STORY_REFERENCE_TAG,
 } from '@nao/shared';
+import { DEFAULT_CHART_NUMBER_LOCALE, formatChartValue } from '@nao/shared/chart-values';
 import { LOCAL_DATABASE_ID } from '@nao/shared/tools';
 import type { SemanticLayerMode } from '@nao/shared/types';
 
@@ -67,6 +68,8 @@ type SystemPromptProps = {
 	repoNames?: string[];
 	contextPresence?: ContextPresence;
 	timezone?: string;
+	/** The project's number locale; the agent writes numbers in its replies with the same separators as the charts. */
+	numberLocale?: string;
 	/** Replaces the analyst introduction, for profiles with another purpose that keep the rest of the prompt. */
 	role?: string;
 	/** Names of the tools in the run's tool set — rules for surface-dependent tools (e.g. display_map) are only emitted when the tool is present. Omit to include every rule. */
@@ -112,6 +115,7 @@ export function SystemPrompt({
 	repoNames = [],
 	contextPresence,
 	timezone,
+	numberLocale = DEFAULT_CHART_NUMBER_LOCALE,
 	role = ANALYST_ROLE,
 	toolNames,
 	options = {},
@@ -150,6 +154,7 @@ export function SystemPrompt({
 				<Br />
 				Today's date is <Bold>{formatCurrentDate(timezone)}</Bold>.
 				<Br />
+				{numberLocale !== DEFAULT_CHART_NUMBER_LOCALE && <NumberLocaleRule locale={numberLocale} />}
 				The user's context, database content included, is defined as files in the project folder: search them
 				for information about a database instead of querying it directly (it's faster and avoids leaking
 				sensitive information).
@@ -454,6 +459,17 @@ export function SystemPrompt({
 				{visibleMemories.length > 0 && <MemoryBlock memories={visibleMemories} />}
 			</Block>
 		</Block>
+	);
+}
+
+function NumberLocaleRule({ locale }: { locale: string }) {
+	const example = formatChartValue(1234567.89, { d3_format: ',.2f' }, { locale });
+	return (
+		<>
+			Write every number in your replies, tables included, with the {locale} conventions, e.g.{' '}
+			<Bold>{example}</Bold>. Keep raw values untouched in SQL, code and file contents.
+			<Br />
+		</>
 	);
 }
 

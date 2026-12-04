@@ -7,6 +7,7 @@ import type { StoryTheme } from '@nao/shared/story-theme';
 import type { QueryDataMap } from '@/components/story-embeds';
 import { ChartContainer } from '@/components/ui/chart';
 import { StoryThemeProvider } from '@/components/story-theme-provider';
+import { useNumberLocale } from '@/hooks/use-number-locale';
 import { cn } from '@/lib/utils';
 
 export const SHEET_VISUAL = `rounded-[2px]
@@ -494,7 +495,9 @@ function MiniChart({
 	series?: KpiPreviewSeries;
 	queryData?: QueryDataMap | null;
 }) {
-	const kpiValues = chartType === 'kpi_card' ? getKpiPreviewValues({ queryData, queryId, series }) : null;
+	const numberLocale = useNumberLocale();
+	const kpiValues =
+		chartType === 'kpi_card' ? getKpiPreviewValues({ queryData, queryId, series, numberLocale }) : null;
 
 	return (
 		<PreviewBlock title={chartType === 'kpi_card' ? '' : title} variant={variant}>
@@ -507,14 +510,16 @@ function MiniChart({
 	);
 }
 
-function getKpiPreviewValues({
+export function getKpiPreviewValues({
 	queryData,
 	queryId,
 	series,
+	numberLocale,
 }: {
 	queryData?: QueryDataMap | null;
 	queryId?: string;
 	series?: KpiPreviewSeries;
+	numberLocale?: string;
 }): KpiPreviewValue[] | null {
 	if (!queryData || !queryId || !series || series.length === 0) {
 		return null;
@@ -527,7 +532,9 @@ function getKpiPreviewValues({
 		const label = item.label ?? item.dataKey;
 		const rawValue = latestRow[item.dataKey];
 		if (typeof rawValue === 'number') {
-			return [{ label, value: formatChartValue(rawValue, item.valueFormat, { compact: true }) }];
+			return [
+				{ label, value: formatChartValue(rawValue, item.valueFormat, { compact: true, locale: numberLocale }) },
+			];
 		}
 		if (typeof rawValue === 'string' && rawValue.trim() !== '') {
 			return [{ label, value: rawValue }];
