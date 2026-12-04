@@ -1,0 +1,282 @@
+import type { StoryQueryInputs } from '@nao/shared/story-query-inputs';
+import type { StoryThemePair } from '@nao/shared/story-theme';
+import type { StoryFormat } from '@nao/shared/types';
+import { TRPCError } from '@trpc/server';
+
+import { env } from '../env';
+import * as sharedStoryQueries from '../queries/shared-story.queries';
+import * as storyQueries from '../queries/story.queries';
+import * as userGroupQueries from '../queries/user-group.queries';
+import { buildStoryGuestCodeEmail, buildStoryGuestInviteEmail } from '../utils/email-builders';
+import { consumeRateLimit } from '../utils/rate-limiter';
+import { isSecureStoryGuestCookie, readStoryGuestToken, serializeStoryGuestCookie } from '../utils/story-guest-cookie';
+import {
+	generateStoryGuestCode,
+	generateStoryGuestToken,
+	hashStoryGuestCode,
+	STORY_GUEST_CODE_MAX_ATTEMPTS,
+	STORY_GUEST_CODE_TTL_MS,
+	storyGuestCodesMatch,
+	verifyStoryGuestToken,
+} from '../utils/story-guest-token';
+import { storyGuestPath } from '../utils/story-links';
+import type { StoryQueryDataMap } from '../utils/story-query-data';
+import { loadStoryVersionData } from '../utils/story-version-data';
+import { readStoryChartPluginSources } from './chart-plugin';
+import {
+	getActiveThemeForStory,
+	getCustomStoryVersion,
+	getSharedCustomStoryNarratives,
+	getSharedCustomStoryQueryData,
+	getStandaloneCustomStoryNarratives,
+	getStandaloneCustomStoryQueryData,
+	getStandaloneCustomStoryVersion,
+} from './custom-story';
+import { getUnattendedCustomStoryStateByStoryId } from './custom-story-state';
+import { emailService } from './email';
+import { readStoryImages } from './story-image';
+import { readStoryMapBoundary } from './story-map-boundary';
+
+const INVALID_CODE_MESSAGE = 'That code is not valid. Ask for a new one if it has expired.';
+
+export type GuestStoryView = {
+	verified: true;
+	storyId: string;
+	title: string;
+	format: StoryFormat;
+	code: string;
+	queryData: StoryQueryDataMap | null;
+	theme: StoryThemePair | null;
+};
+
+export function assertCanInviteStoryGuests(): void {
+	if (!emailService.isEnabled()) {
+		throw new TRPCError({
+			code: 'PRECONDITION_FAILED',
+			message: 'Set up email before sharing a story with people outside nao.',
+		});
+	}
+}
+
+export async function assertProjectAllowsStoryGuests(projectId: string): Promise<void> {
+	if (await projectRestrictsWarehouseRows(projectId)) {
+		throw new TRPCError({
+			code: 'PRECONDITION_FAILED',
+			message: 'This project restricts warehouse rows, so stories cannot be shared with people outside nao.',
+		});
+	}
+}
+
+export async function sendStoryGuestInvites(
+	guests: Array<{ id: string; email: string }>,
+	share: { sharerName: string; storyTitle: string },
+): Promise<Array<{ id: string; email: string }>> {
+	if (guests.length === 0) {
+		return [];
+	}
+	assertCanInviteStoryGuests();
+	const origin = env.BETTER_AUTH_URL.replace(/\/$/, '');
+	const failed: Array<{ id: string; email: string }> = [];
+	for (const guest of guests) {
+		try {
+			await emailService.sendEmail(
+				guest.email,
+				await buildStoryGuestInviteEmail(guest, {
+					sharerName: share.sharerName,
+					itemTitle: share.storyTitle,
+					itemUrl: `${origin}${storyGuestPath(guest.id)}`,
+				}),
+				{ throwOnError: true },
+			);
+		} catch {
+			failed.push(guest);
+		}
+	}
+	return failed;
+}
+
+export async function requestStoryGuestCode(guestId: string, clientIp: string): Promise<void> {
+	consumeRateLimit('guest-otp-request', `ip:${clientIp}`);
+	consumeRateLimit('guest-otp-request', `guest:${guestId}`);
+	if (!emailService.isEnabled()) {
+		throw new TRPCError({
+			code: 'PRECONDITION_FAILED',
+			message: 'Email is not available. Ask the person who shared this story to send the link again later.',
+		});
+	}
+	const guest = await sharedStoryQueries.getSharedStoryGuest(guestId);
+	if (!guest || (await projectRestrictsWarehouseRows(guest.projectId))) {
+		return;
+	}
+	const code = generateStoryGuestCode();
+	await sharedStoryQueries.replaceSharedStoryGuestChallenge(guestId, {
+		codeHash: hashStoryGuestCode(guestId, code),
+		expiresAt: new Date(Date.now() + STORY_GUEST_CODE_TTL_MS),
+	});
+	try {
+		await emailService.sendEmail(guest.email, await buildStoryGuestCodeEmail(guest, code), { throwOnError: true });
+	} catch (error) {
+		await sharedStoryQueries.deleteSharedStoryGuestChallenge(guestId);
+		throw error;
+	}
+}
+
+export async function verifyStoryGuestCode(
+	guestId: string,
+	code: string,
+	clientIp: string,
+): Promise<{ cookie: string }> {
+	consumeRateLimit('guest-otp-verify', `ip:${clientIp}`);
+	consumeRateLimit('guest-otp-verify', `guest:${guestId}`);
+	const guest = await sharedStoryQueries.getSharedStoryGuest(guestId);
+	if (!guest || (await projectRestrictsWarehouseRows(guest.projectId))) {
+		throw invalidCode();
+	}
+	const challenge = await sharedStoryQueries.getSharedStoryGuestChallenge(guestId);
+	if (!challenge || challenge.expiresAt.getTime() <= Date.now()) {
+		if (challenge) {
+			await sharedStoryQueries.deleteSharedStoryGuestChallenge(guestId);
+		}
+		throw invalidCode();
+	}
+	const attempts = await sharedStoryQueries.incrementSharedStoryGuestChallengeAttempts(guestId);
+	if (attempts > STORY_GUEST_CODE_MAX_ATTEMPTS) {
+		await sharedStoryQueries.deleteSharedStoryGuestChallenge(guestId);
+		throw invalidCode();
+	}
+	if (!storyGuestCodesMatch(challenge.codeHash, hashStoryGuestCode(guestId, code))) {
+		throw invalidCode();
+	}
+	await sharedStoryQueries.deleteSharedStoryGuestChallenge(guestId);
+	return {
+		cookie: serializeStoryGuestCookie(guestId, generateStoryGuestToken(guestId), {
+			secure: isSecureStoryGuestCookie(env.BETTER_AUTH_URL),
+		}),
+	};
+}
+
+export async function getStoryGuestView(
+	guestId: string,
+	cookies: Record<string, string>,
+): Promise<{ verified: false } | GuestStoryView> {
+	const guest = await sharedStoryQueries.getSharedStoryGuest(guestId);
+	if (!guest || (await projectRestrictsWarehouseRows(guest.projectId))) {
+		throw new TRPCError({ code: 'NOT_FOUND', message: 'This link is no longer valid.' });
+	}
+	const token = readStoryGuestToken(cookies, guestId);
+	if (!token || !verifyStoryGuestToken(token, guestId)) {
+		return { verified: false };
+	}
+	return { verified: true, ...(await loadGuestStoryContent(guest.storyId)) };
+}
+
+export type VerifiedStoryGuest = NonNullable<Awaited<ReturnType<typeof sharedStoryQueries.getSharedStoryGuest>>>;
+
+export async function requireVerifiedStoryGuest(
+	guestId: string,
+	cookies: Record<string, string>,
+): Promise<VerifiedStoryGuest> {
+	const guest = await sharedStoryQueries.getSharedStoryGuest(guestId);
+	if (!guest || (await projectRestrictsWarehouseRows(guest.projectId))) {
+		throw new TRPCError({ code: 'NOT_FOUND', message: 'This link is no longer valid.' });
+	}
+	const token = readStoryGuestToken(cookies, guestId);
+	if (!token || !verifyStoryGuestToken(token, guestId)) {
+		throw new TRPCError({ code: 'UNAUTHORIZED', message: 'This link is no longer valid.' });
+	}
+	return guest;
+}
+
+export async function getGuestCustomVersion(guest: VerifiedStoryGuest, versionNumber?: number) {
+	const target = await requireGuestCustomStory(guest.storyId);
+	return target.chatId
+		? getCustomStoryVersion(target.chatId, target.slug, versionNumber)
+		: getStandaloneCustomStoryVersion(target.storyId, versionNumber);
+}
+
+export async function getGuestCustomStoryQueryData(
+	guest: VerifiedStoryGuest,
+	queryId: string,
+	versionNumber?: number,
+	inputs?: StoryQueryInputs,
+) {
+	const target = await requireGuestCustomStory(guest.storyId);
+	if (target.chatId) {
+		return getSharedCustomStoryQueryData(
+			target.chatId,
+			target.slug,
+			queryId,
+			versionNumber,
+			target.ownerId,
+			inputs,
+		);
+	}
+	return getStandaloneCustomStoryQueryData(target.storyId, queryId, versionNumber, {
+		rerun: { inputs, viewerId: target.ownerId },
+	});
+}
+
+export async function getGuestCustomStoryNarratives(guest: VerifiedStoryGuest) {
+	const target = await requireGuestCustomStory(guest.storyId);
+	return target.chatId
+		? getSharedCustomStoryNarratives(target.chatId, target.slug, target.ownerId)
+		: getStandaloneCustomStoryNarratives(target.storyId);
+}
+
+export function getGuestCustomStoryChartPlugins(guest: VerifiedStoryGuest) {
+	return readStoryChartPluginSources(guest.storyId);
+}
+
+export function getGuestCustomStoryImages(guest: VerifiedStoryGuest, sources: string[]) {
+	return readStoryImages(guest.projectId, sources);
+}
+
+export function getGuestCustomStoryMapBoundary(guest: VerifiedStoryGuest, key: string) {
+	return readStoryMapBoundary(guest.storyId, key);
+}
+
+export async function getGuestCustomStoryState(guest: VerifiedStoryGuest) {
+	await requireGuestCustomStory(guest.storyId);
+	return getUnattendedCustomStoryStateByStoryId(guest.storyId);
+}
+
+function invalidCode(): TRPCError {
+	return new TRPCError({ code: 'UNAUTHORIZED', message: INVALID_CODE_MESSAGE });
+}
+
+async function requireGuestCustomStory(storyId: string) {
+	const [story, ownerId] = await Promise.all([
+		storyQueries.getStoryById(storyId),
+		storyQueries.getStoryOwnerId(storyId),
+	]);
+	if (!story || story.format !== 'custom' || !ownerId) {
+		throw new TRPCError({ code: 'NOT_FOUND', message: 'This link is no longer valid.' });
+	}
+	return { storyId: story.id, chatId: story.chatId, slug: story.slug, ownerId };
+}
+
+async function loadGuestStoryContent(storyId: string) {
+	const [story, version, ownerId, theme] = await Promise.all([
+		storyQueries.getStoryById(storyId),
+		storyQueries.getLatestVersionByStoryId(storyId),
+		storyQueries.getStoryOwnerId(storyId),
+		getActiveThemeForStory(storyId),
+	]);
+	if (!story || !version || !ownerId) {
+		throw new TRPCError({ code: 'NOT_FOUND', message: 'This link is no longer valid.' });
+	}
+	const format = story.format ?? 'classic';
+	if (format === 'custom') {
+		return { storyId, title: version.title, format, code: '', queryData: null, theme };
+	}
+	const projectId = story.projectId ?? (await storyQueries.getStoryProjectId(storyId));
+	if (!projectId) {
+		throw new TRPCError({ code: 'NOT_FOUND', message: 'This link is no longer valid.' });
+	}
+	const storyData = await loadStoryVersionData(version, projectId, ownerId);
+	return { storyId, title: version.title, format, code: storyData.code, queryData: storyData.queryData, theme };
+}
+
+async function projectRestrictsWarehouseRows(projectId: string): Promise<boolean> {
+	return (await userGroupQueries.getProjectRowSecurity(projectId)).tables.length > 0;
+}
