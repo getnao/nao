@@ -82,9 +82,6 @@ const refreshRunningJobDefinition = async (id: string, input: UpsertRecurringInp
 	if (input.maxAttempts !== undefined) {
 		set.maxAttempts = input.maxAttempts;
 	}
-	if (input.status === 'paused') {
-		set.status = 'paused';
-	}
 
 	const [row] = await db.update(s.scheduledJob).set(set).where(eq(s.scheduledJob.id, id)).returning().execute();
 	return row;

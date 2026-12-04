@@ -21,38 +21,26 @@ describe('upsertRecurringJob', () => {
 		await db.delete(s.scheduledJob).execute();
 	});
 
-	it('pauses a running job so a pause asked during the run is not lost', async () => {
-		await insertJob({ status: 'running' });
+	it.each(['paused', 'pending'] as const)(
+		'keeps a running job running when asked to set it %s, so a resume cannot start a second run',
+		async (status) => {
+			await insertJob({ status: 'running' });
 
-		const job = await upsertRecurringJob({
-			name: 'automation.run',
-			cron: '0 9 * * *',
-			uniqueKey: UNIQUE_KEY,
-			payload: { automationId: 'automation-1' },
-			runAt: NEXT_RUN_AT,
-			status: 'paused',
-			resetRunAtOnConflict: true,
-		});
+			const job = await upsertRecurringJob({
+				name: 'automation.run',
+				cron: '0 9 * * *',
+				uniqueKey: UNIQUE_KEY,
+				payload: { automationId: 'automation-1' },
+				runAt: NEXT_RUN_AT,
+				status,
+				resetRunAtOnConflict: true,
+			});
 
-		expect(job.status).toBe('paused');
-		expect(job.cron).toBe('0 9 * * *');
-		expect(job.attempts).toBe(1);
-	});
-
-	it('does not set a running job back to pending, so two workers cannot claim it', async () => {
-		await insertJob({ status: 'running' });
-
-		const job = await upsertRecurringJob({
-			name: 'automation.run',
-			cron: '0 * * * *',
-			uniqueKey: UNIQUE_KEY,
-			runAt: NEXT_RUN_AT,
-			status: 'pending',
-			resetRunAtOnConflict: true,
-		});
-
-		expect(job.status).toBe('running');
-	});
+			expect(job.status).toBe('running');
+			expect(job.cron).toBe('0 9 * * *');
+			expect(job.attempts).toBe(1);
+		},
+	);
 });
 
 describe('rescheduleJob', () => {
