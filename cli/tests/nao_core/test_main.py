@@ -1,4 +1,5 @@
 import json
+import os
 import sys
 from unittest.mock import Mock
 
@@ -34,3 +35,14 @@ def test_json_only_changes_error_handling_for_metabase_commands(monkeypatch):
 
     check_for_updates.assert_called_once_with()
     app.assert_called_once_with()
+
+
+def test_loads_the_env_file_of_the_folder_nao_runs_in(tmp_path, monkeypatch):
+    (tmp_path / ".env").write_text("NAO_TEST_PROJECT_VARIABLE=from-project\n")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("NAO_TEST_PROJECT_VARIABLE", "")
+    monkeypatch.delenv("NAO_TEST_PROJECT_VARIABLE")
+
+    main_module.load_env_files()
+
+    assert os.environ.get("NAO_TEST_PROJECT_VARIABLE") == "from-project"
