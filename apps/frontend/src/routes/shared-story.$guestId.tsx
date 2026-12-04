@@ -68,7 +68,10 @@ function SharedStoryGuestRoute() {
 				isSending={requestCode.isPending}
 				isVerifying={verifyCode.isPending}
 				error={verifyCode.error?.message ?? requestCode.error?.message}
-				onSend={() => requestCode.mutate({ guestId })}
+				onSend={() => {
+					verifyCode.reset();
+					requestCode.mutate({ guestId });
+				}}
 				onVerify={(code) => verifyCode.mutate({ guestId, code })}
 			/>
 		);
