@@ -12,13 +12,16 @@ export const USER_GROUP_FEATURES = [
 	'customStoryCreation',
 	'automationCreation',
 	'personalSkills',
+	'storyGuestSharing',
 ] as const;
 
 export type UserGroupFeature = (typeof USER_GROUP_FEATURES)[number];
 
-/** What a new project's All Users group grants: everything but personal skills, which an admin turns on per group. */
+/** Features an admin turns on per group; a new project's All Users group grants every other one. */
+const OPT_IN_USER_GROUP_FEATURES: readonly UserGroupFeature[] = ['personalSkills', 'storyGuestSharing'];
+
 export const DEFAULT_USER_GROUP_FEATURES: readonly UserGroupFeature[] = USER_GROUP_FEATURES.filter(
-	(feature) => feature !== 'personalSkills',
+	(feature) => !OPT_IN_USER_GROUP_FEATURES.includes(feature),
 );
 
 export const PROJECT_SHARING_PERMISSIONS = ['inherit', 'allowed', 'blocked'] as const;
@@ -105,6 +108,11 @@ export const USER_GROUP_FEATURE_DEFINITIONS: ReadonlyArray<UserGroupFeatureDefin
 		key: 'personalSkills',
 		label: 'Personal skills',
 		description: 'Allow the user to write their own skills in the Context Hub',
+	},
+	{
+		key: 'storyGuestSharing',
+		label: 'Guest sharing',
+		description: 'Allow the user to share stories by email with people who do not have a nao account',
 	},
 ];
 

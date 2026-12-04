@@ -384,6 +384,7 @@ export async function addSharedStoryAllowedUsers(sharedStoryId: string, userIds:
 
 export type SharedStoryUserGrant = { id: string; name: string; email: string; role: ShareRole };
 export type SharedStoryGroupGrant = { id: string; name: string; memberCount: number; role: ShareRole };
+export type SharedStoryGuestGrant = { id: string; email: string };
 
 export async function listSharedStoryUserGrants(sharedStoryId: string): Promise<SharedStoryUserGrant[]> {
 	return db
@@ -533,6 +534,171 @@ export async function deleteSharedStoryRecipients(sharedStoryId: string): Promis
 
 export async function deleteSharedStory(id: string): Promise<void> {
 	await db.delete(s.sharedStory).where(eq(s.sharedStory.id, id)).execute();
+}
+
+export async function listSharedStoryGuests(sharedStoryId: string): Promise<SharedStoryGuestGrant[]> {
+	return db
+		.select({ id: s.sharedStoryGuest.id, email: s.sharedStoryGuest.email })
+		.from(s.sharedStoryGuest)
+		.where(and(eq(s.sharedStoryGuest.sharedStoryId, sharedStoryId), isNull(s.sharedStoryGuest.revokedAt)))
+		.orderBy(s.sharedStoryGuest.email)
+		.execute();
+}
+
+export async function hasSharedStoryGuests(sharedStoryId: string): Promise<boolean> {
+	const [row] = await db
+		.select({ id: s.sharedStoryGuest.id })
+		.from(s.sharedStoryGuest)
+		.where(eq(s.sharedStoryGuest.sharedStoryId, sharedStoryId))
+		.limit(1)
+		.execute();
+	return row !== undefined;
+}
+
+export async function listKnownGuestEmailsForUser(projectId: string, userId: string): Promise<string[]> {
+	const rows = await db
+		.selectDistinct({ email: s.sharedStoryGuest.email })
+		.from(s.sharedStoryGuest)
+		.innerJoin(s.sharedStory, eq(s.sharedStory.id, s.sharedStoryGuest.sharedStoryId))
+		.where(and(eq(s.sharedStory.projectId, projectId), eq(s.sharedStoryGuest.invitedByUserId, userId)))
+		.orderBy(s.sharedStoryGuest.email)
+		.execute();
+	return rows.map((row) => row.email);
+}
+
+export async function getSharedStoryGuest(guestId: string) {
+	const [row] = await db
+		.select({
+			id: s.sharedStoryGuest.id,
+			email: s.sharedStoryGuest.email,
+			sharedStoryId: s.sharedStoryGuest.sharedStoryId,
+			storyId: s.sharedStory.storyId,
+			projectId: s.sharedStory.projectId,
+		})
+		.from(s.sharedStoryGuest)
+		.innerJoin(s.sharedStory, eq(s.sharedStory.id, s.sharedStoryGuest.sharedStoryId))
+		.where(and(eq(s.sharedStoryGuest.id, guestId), isNull(s.sharedStoryGuest.revokedAt)))
+		.limit(1)
+		.execute();
+	return row ?? null;
+}
+
+/** Keeps guest rows so they can be invited again, and returns who was added or restored so they can be emailed. */
+export async function replaceSharedStoryGuests(
+	sharedStoryId: string,
+	emails: string[],
+	invitedByUserId?: string,
+): Promise<{ id: string; email: string }[]> {
+	const wanted = [...new Set(emails.map((email) => email.trim().toLowerCase()).filter(Boolean))];
+	return db.transaction(async (tx) => {
+		const current = await tx
+			.select({
+				id: s.sharedStoryGuest.id,
+				email: s.sharedStoryGuest.email,
+				revokedAt: s.sharedStoryGuest.revokedAt,
+				invitedByUserId: s.sharedStoryGuest.invitedByUserId,
+			})
+			.from(s.sharedStoryGuest)
+			.where(eq(s.sharedStoryGuest.sharedStoryId, sharedStoryId))
+			.execute();
+		const wantedSet = new Set(wanted);
+		const currentByEmail = new Map(current.map((guest) => [guest.email, guest]));
+		const revokedIds = current
+			.filter((guest) => !wantedSet.has(guest.email) && guest.revokedAt === null)
+			.map((guest) => guest.id);
+		await revokeGuests(tx, revokedIds);
+		const added: { id: string; email: string }[] = [];
+		for (const email of wanted) {
+			const existing = currentByEmail.get(email);
+			if (existing && existing.revokedAt === null) {
+				continue;
+			}
+			if (existing) {
+				await tx.delete(s.sharedStoryGuest).where(eq(s.sharedStoryGuest.id, existing.id)).execute();
+			}
+			const [created] = await tx
+				.insert(s.sharedStoryGuest)
+				.values({
+					sharedStoryId,
+					email,
+					invitedByUserId: invitedByUserId ?? existing?.invitedByUserId,
+				})
+				.returning()
+				.execute();
+			added.push({ id: created.id, email: created.email });
+		}
+		return added;
+	});
+}
+
+export async function revokeSharedStoryGuests(ids: string[]): Promise<void> {
+	await revokeGuests(db, ids);
+}
+
+async function revokeGuests(executor: DBExecutor, ids: string[]): Promise<void> {
+	if (ids.length === 0) {
+		return;
+	}
+	await executor
+		.delete(s.sharedStoryGuestChallenge)
+		.where(inArray(s.sharedStoryGuestChallenge.guestId, ids))
+		.execute();
+	await executor
+		.update(s.sharedStoryGuest)
+		.set({ revokedAt: new Date() })
+		.where(inArray(s.sharedStoryGuest.id, ids))
+		.execute();
+}
+
+export async function replaceSharedStoryGuestChallenge(
+	guestId: string,
+	challenge: { codeHash: string; expiresAt: Date },
+): Promise<void> {
+	await db
+		.insert(s.sharedStoryGuestChallenge)
+		.values({
+			guestId,
+			codeHash: challenge.codeHash,
+			expiresAt: challenge.expiresAt,
+			attemptCount: 0,
+		})
+		.onConflictDoUpdate({
+			target: s.sharedStoryGuestChallenge.guestId,
+			set: {
+				codeHash: challenge.codeHash,
+				expiresAt: challenge.expiresAt,
+				attemptCount: 0,
+				createdAt: new Date(),
+			},
+		})
+		.execute();
+}
+
+/** Counts the attempt and reads the code it is checked against in one write, so two attempts never see the same count. */
+export async function incrementSharedStoryGuestChallengeAttempts(guestId: string) {
+	const [row] = await db
+		.update(s.sharedStoryGuestChallenge)
+		.set({ attemptCount: sql`${s.sharedStoryGuestChallenge.attemptCount} + 1` })
+		.where(eq(s.sharedStoryGuestChallenge.guestId, guestId))
+		.returning({
+			codeHash: s.sharedStoryGuestChallenge.codeHash,
+			expiresAt: s.sharedStoryGuestChallenge.expiresAt,
+			attemptCount: s.sharedStoryGuestChallenge.attemptCount,
+		})
+		.execute();
+	return row ?? null;
+}
+
+/** Only deletes the code that was read, never a newer one, and tells whether this call is the one that consumed it. */
+export async function deleteSharedStoryGuestChallenge(guestId: string, codeHash: string): Promise<boolean> {
+	const deleted = await db
+		.delete(s.sharedStoryGuestChallenge)
+		.where(
+			and(eq(s.sharedStoryGuestChallenge.guestId, guestId), eq(s.sharedStoryGuestChallenge.codeHash, codeHash)),
+		)
+		.returning({ guestId: s.sharedStoryGuestChallenge.guestId })
+		.execute();
+	return deleted.length > 0;
 }
 
 export async function deleteProjectWideSharedStory(id: string): Promise<boolean> {

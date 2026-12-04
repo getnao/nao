@@ -22,10 +22,25 @@ const CONCURRENT_IMAGE_READS = 3;
 const MAX_STORY_IMAGE_CHARS_PER_REQUEST = 20 * 1024 * 1024;
 const REQUEST_BUDGET_MESSAGE = 'Too many large images were asked for at once.';
 const NOT_READABLE_MESSAGE = `nao cannot read this image source. Ask an admin to add it in ${READABLE_SOURCES_SETTINGS}.`;
+const NOT_SHOWN_MESSAGE = 'This story does not show this image.';
 
 /** nao reads each image with its own credentials and hands it back as a `data:` URL, as the frame reaches no host. */
 export async function readStoryImages(projectId: string, sources: string[]): Promise<Record<string, StoryImageResult>> {
 	return readStoryImageBatch(await getReadableSources(projectId), sources);
+}
+
+/** Someone outside the project only gets the images the story shows, not every image the project can read. */
+export async function readStoryImagesShownByStory(
+	projectId: string,
+	story: { app: StoryApp | null; queries: Record<string, StoryQueryResult> },
+	sources: string[],
+): Promise<Record<string, StoryImageResult>> {
+	const requested = new Set(sources);
+	const shown = story.app
+		? findStoryImageSources(storyAppCode(story.app), story.queries, { isWanted: (src) => requested.has(src) })
+		: [];
+	const images = shown.length > 0 ? await readStoryImages(projectId, shown) : {};
+	return Object.fromEntries(sources.map((src) => [src, images[src] ?? { error: NOT_SHOWN_MESSAGE }]));
 }
 
 /** The images a printed, emailed or thumbnailed story embeds, since that page cannot ask nao for them. */

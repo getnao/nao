@@ -1,0 +1,76 @@
+// @vitest-environment jsdom
+
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { GuestCodeForm, GuestStoryView } from '@/components/guest-story-page';
+
+vi.mock('@/components/mcp-app/story-app-view', () => ({
+	StoryAppView: ({ title }: { title: string }) => <div>{title}</div>,
+}));
+vi.mock('@/components/mcp-app/mcp-app-header', () => ({
+	McpAppHeader: ({ title }: { title: string }) => <h1>{title}</h1>,
+}));
+vi.mock('@/components/custom-story/custom-story-body', () => ({
+	CustomStoryBody: () => <div>Custom story app</div>,
+}));
+vi.mock('@tanstack/react-query', () => ({
+	useQuery: () => ({ data: { title: 'App', version: { number: 1 } }, isLoading: false, error: null }),
+}));
+vi.mock('@/main', () => ({
+	trpc: {
+		storyGuest: {
+			getCustomVersion: { queryOptions: () => ({ queryKey: ['guest-custom'] }) },
+		},
+	},
+}));
+
+describe('GuestCodeForm', () => {
+	afterEach(cleanup);
+
+	it('does not email a code until the guest asks for one', () => {
+		const onSend = vi.fn();
+		render(
+			<GuestCodeForm codeSent={false} isSending={false} isVerifying={false} onSend={onSend} onVerify={vi.fn()} />,
+		);
+
+		expect(screen.getByRole('button', { name: 'Email me a code' })).toBeTruthy();
+		expect(screen.queryByLabelText('One-time code')).toBeNull();
+		expect(onSend).not.toHaveBeenCalled();
+	});
+
+	it('emails a code when the guest clicks the button', () => {
+		const onSend = vi.fn();
+		render(
+			<GuestCodeForm codeSent={false} isSending={false} isVerifying={false} onSend={onSend} onVerify={vi.fn()} />,
+		);
+
+		fireEvent.click(screen.getByRole('button', { name: 'Email me a code' }));
+		expect(onSend).toHaveBeenCalledOnce();
+	});
+});
+
+describe('GuestStoryView', () => {
+	afterEach(cleanup);
+
+	it('shows a classic story', () => {
+		render(
+			<GuestStoryView
+				guestId='guest-1'
+				story={{ title: 'Board', format: 'classic', code: '# Board', queryData: null, theme: null }}
+			/>,
+		);
+		expect(screen.getByText('Board')).toBeTruthy();
+	});
+
+	it('shows a custom story after the guest is verified', () => {
+		render(
+			<GuestStoryView
+				guestId='guest-1'
+				story={{ title: 'App', format: 'custom', code: '', queryData: null, theme: null }}
+			/>,
+		);
+		expect(screen.getByText('App')).toBeTruthy();
+		expect(screen.getByText('Custom story app')).toBeTruthy();
+	});
+});

@@ -10,6 +10,7 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as SignupRouteImport } from './routes/signup'
+import { Route as SharedStoryRouteImport } from './routes/shared-story'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as ForgotPasswordRouteImport } from './routes/forgot-password'
@@ -19,6 +20,7 @@ import { Route as DiscordLinkRouteImport } from './routes/discord-link'
 import { Route as ConsentRouteImport } from './routes/consent'
 import { Route as CliLoginRouteImport } from './routes/cli-login'
 import { Route as SidebarLayoutRouteImport } from './routes/_sidebar-layout'
+import { Route as SharedStoryGuestIdRouteImport } from './routes/shared-story.$guestId'
 import { Route as SidebarLayoutSettingsRouteImport } from './routes/_sidebar-layout.settings'
 import { Route as SidebarLayoutOnboardingRouteImport } from './routes/_sidebar-layout.onboarding'
 import { Route as SidebarLayoutContextHubRouteImport } from './routes/_sidebar-layout.context-hub'
@@ -93,6 +95,11 @@ const SignupRoute = SignupRouteImport.update({
   path: '/signup',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SharedStoryRoute = SharedStoryRouteImport.update({
+  id: '/shared-story',
+  path: '/shared-story',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ResetPasswordRoute = ResetPasswordRouteImport.update({
   id: '/reset-password',
   path: '/reset-password',
@@ -136,6 +143,11 @@ const CliLoginRoute = CliLoginRouteImport.update({
 const SidebarLayoutRoute = SidebarLayoutRouteImport.update({
   id: '/_sidebar-layout',
   getParentRoute: () => rootRouteImport,
+} as any)
+const SharedStoryGuestIdRoute = SharedStoryGuestIdRouteImport.update({
+  id: '/$guestId',
+  path: '/$guestId',
+  getParentRoute: () => SharedStoryRoute,
 } as any)
 const SidebarLayoutSettingsRoute = SidebarLayoutSettingsRouteImport.update({
   id: '/settings',
@@ -546,10 +558,12 @@ export interface FileRoutesByFullPath {
   '/forgot-password': typeof ForgotPasswordRoute
   '/login': typeof LoginRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/shared-story': typeof SharedStoryRouteWithChildren
   '/signup': typeof SignupRoute
   '/context-hub': typeof SidebarLayoutContextHubRoute
   '/onboarding': typeof SidebarLayoutOnboardingRoute
   '/settings': typeof SidebarLayoutSettingsRouteWithChildren
+  '/shared-story/$guestId': typeof SharedStoryGuestIdRoute
   '/$chatId': typeof SidebarLayoutChatLayoutChatIdRoute
   '/automations/$automationId': typeof SidebarLayoutAutomationsAutomationIdRoute
   '/automations/new': typeof SidebarLayoutAutomationsNewRoute
@@ -624,9 +638,11 @@ export interface FileRoutesByTo {
   '/forgot-password': typeof ForgotPasswordRoute
   '/login': typeof LoginRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/shared-story': typeof SharedStoryRouteWithChildren
   '/signup': typeof SignupRoute
   '/context-hub': typeof SidebarLayoutContextHubRoute
   '/onboarding': typeof SidebarLayoutOnboardingRoute
+  '/shared-story/$guestId': typeof SharedStoryGuestIdRoute
   '/$chatId': typeof SidebarLayoutChatLayoutChatIdRoute
   '/automations/$automationId': typeof SidebarLayoutAutomationsAutomationIdRoute
   '/automations/new': typeof SidebarLayoutAutomationsNewRoute
@@ -697,11 +713,13 @@ export interface FileRoutesById {
   '/forgot-password': typeof ForgotPasswordRoute
   '/login': typeof LoginRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/shared-story': typeof SharedStoryRouteWithChildren
   '/signup': typeof SignupRoute
   '/_sidebar-layout/_chat-layout': typeof SidebarLayoutChatLayoutRouteWithChildren
   '/_sidebar-layout/context-hub': typeof SidebarLayoutContextHubRoute
   '/_sidebar-layout/onboarding': typeof SidebarLayoutOnboardingRoute
   '/_sidebar-layout/settings': typeof SidebarLayoutSettingsRouteWithChildren
+  '/shared-story/$guestId': typeof SharedStoryGuestIdRoute
   '/_sidebar-layout/_chat-layout/$chatId': typeof SidebarLayoutChatLayoutChatIdRoute
   '/_sidebar-layout/automations/$automationId': typeof SidebarLayoutAutomationsAutomationIdRoute
   '/_sidebar-layout/automations/new': typeof SidebarLayoutAutomationsNewRoute
@@ -779,10 +797,12 @@ export interface FileRouteTypes {
     | '/forgot-password'
     | '/login'
     | '/reset-password'
+    | '/shared-story'
     | '/signup'
     | '/context-hub'
     | '/onboarding'
     | '/settings'
+    | '/shared-story/$guestId'
     | '/$chatId'
     | '/automations/$automationId'
     | '/automations/new'
@@ -857,9 +877,11 @@ export interface FileRouteTypes {
     | '/forgot-password'
     | '/login'
     | '/reset-password'
+    | '/shared-story'
     | '/signup'
     | '/context-hub'
     | '/onboarding'
+    | '/shared-story/$guestId'
     | '/$chatId'
     | '/automations/$automationId'
     | '/automations/new'
@@ -929,11 +951,13 @@ export interface FileRouteTypes {
     | '/forgot-password'
     | '/login'
     | '/reset-password'
+    | '/shared-story'
     | '/signup'
     | '/_sidebar-layout/_chat-layout'
     | '/_sidebar-layout/context-hub'
     | '/_sidebar-layout/onboarding'
     | '/_sidebar-layout/settings'
+    | '/shared-story/$guestId'
     | '/_sidebar-layout/_chat-layout/$chatId'
     | '/_sidebar-layout/automations/$automationId'
     | '/_sidebar-layout/automations/new'
@@ -1010,6 +1034,7 @@ export interface RootRouteChildren {
   ForgotPasswordRoute: typeof ForgotPasswordRoute
   LoginRoute: typeof LoginRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
+  SharedStoryRoute: typeof SharedStoryRouteWithChildren
   SignupRoute: typeof SignupRoute
 }
 
@@ -1020,6 +1045,13 @@ declare module '@tanstack/react-router' {
       path: '/signup'
       fullPath: '/signup'
       preLoaderRoute: typeof SignupRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/shared-story': {
+      id: '/shared-story'
+      path: '/shared-story'
+      fullPath: '/shared-story'
+      preLoaderRoute: typeof SharedStoryRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/reset-password': {
@@ -1084,6 +1116,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/'
       preLoaderRoute: typeof SidebarLayoutRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    '/shared-story/$guestId': {
+      id: '/shared-story/$guestId'
+      path: '/$guestId'
+      fullPath: '/shared-story/$guestId'
+      preLoaderRoute: typeof SharedStoryGuestIdRouteImport
+      parentRoute: typeof SharedStoryRoute
     }
     '/_sidebar-layout/settings': {
       id: '/_sidebar-layout/settings'
@@ -1852,6 +1891,18 @@ const EmbedRouteChildren: EmbedRouteChildren = {
 
 const EmbedRouteWithChildren = EmbedRoute._addFileChildren(EmbedRouteChildren)
 
+interface SharedStoryRouteChildren {
+  SharedStoryGuestIdRoute: typeof SharedStoryGuestIdRoute
+}
+
+const SharedStoryRouteChildren: SharedStoryRouteChildren = {
+  SharedStoryGuestIdRoute: SharedStoryGuestIdRoute,
+}
+
+const SharedStoryRouteWithChildren = SharedStoryRoute._addFileChildren(
+  SharedStoryRouteChildren,
+)
+
 const rootRouteChildren: RootRouteChildren = {
   SidebarLayoutRoute: SidebarLayoutRouteWithChildren,
   CliLoginRoute: CliLoginRoute,
@@ -1862,6 +1913,7 @@ const rootRouteChildren: RootRouteChildren = {
   ForgotPasswordRoute: ForgotPasswordRoute,
   LoginRoute: LoginRoute,
   ResetPasswordRoute: ResetPasswordRoute,
+  SharedStoryRoute: SharedStoryRouteWithChildren,
   SignupRoute: SignupRoute,
 }
 export const routeTree = rootRouteImport
