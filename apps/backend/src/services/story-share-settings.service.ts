@@ -65,7 +65,7 @@ export async function getStoryShareSettings(story: DBStory, actor: ShareActor): 
 	const [users, groups, guests, knownGuestEmails] = await Promise.all([
 		share ? sharedStoryQueries.listSharedStoryUserGrants(share.id) : [],
 		share && share.visibility !== 'project' ? sharedStoryQueries.listSharedStoryGroupGrants(share.id) : [],
-		share ? sharedStoryQueries.listSharedStoryGuests(share.id) : [],
+		canManage && share ? sharedStoryQueries.listSharedStoryGuests(share.id) : [],
 		canInviteGuests
 			? sharedStoryQueries.listKnownGuestEmailsForUser(actor.projectId, actor.id)
 			: Promise.resolve([] as string[]),
@@ -91,17 +91,23 @@ export async function getStoryShareSettings(story: DBStory, actor: ShareActor): 
 
 /**
  * Replaces who can access the story with the given state, sharing or unsharing it as needed. Folder changes wait,
- * so the folder checked against the share cannot change audience before the story is filed there.
+ * so the folder checked against the share cannot change audience before the story is filed there. Guest invites are
+ * emailed once the lock is released, so a slow mail server never holds up the project's folders.
  */
 export async function saveStoryShareSettings(
 	story: DBStory,
 	actor: ShareActor,
 	change: StoryShareChange,
 ): Promise<void> {
-	await storyFolderQueries.withProjectFolderLock(actor.projectId, () => replaceStoryAccess(story, actor, change));
+	const addedGuests = await storyFolderQueries.withProjectFolderLock(actor.projectId, () =>
+		replaceStoryAccess(story, actor, change),
+	);
+	await inviteAddedGuests(story, actor, addedGuests);
 }
 
-async function replaceStoryAccess(story: DBStory, actor: ShareActor, change: StoryShareChange): Promise<void> {
+type AddedGuest = { id: string; email: string };
+
+async function replaceStoryAccess(story: DBStory, actor: ShareActor, change: StoryShareChange): Promise<AddedGuest[]> {
 	await assertFolderChangeAllowed(story.id, change.folderId);
 	const ownerId = await storyQueries.getStoryOwnerId(story.id);
 	const guests = await resolveGuestEmails(actor.projectId, change.guests ?? []);
@@ -129,7 +135,7 @@ async function replaceStoryAccess(story: DBStory, actor: ShareActor, change: Sto
 		if (change.folderId !== undefined) {
 			await storyFolderQueries.setStoryFolder(story.id, change.folderId);
 		}
-		return;
+		return [];
 	}
 	if (change.visibility === 'project') {
 		await assertCanShareToProject(actor.projectId, actor.id);
@@ -161,17 +167,6 @@ async function replaceStoryAccess(story: DBStory, actor: ShareActor, change: Sto
 		await storyFolderQueries.keepDeliveryRecipientsWithinShare([story.id], actor.projectId);
 	}
 	const addedGuests = await sharedStoryQueries.replaceSharedStoryGuests(share.id, externalGuests, actor.id);
-	const failedInvites = await sendStoryGuestInvites(addedGuests, {
-		sharerName: actor.name,
-		storyTitle: story.title,
-	});
-	if (failedInvites.length > 0) {
-		await sharedStoryQueries.revokeSharedStoryGuests(failedInvites.map((guest) => guest.id));
-		throw new TRPCError({
-			code: 'INTERNAL_SERVER_ERROR',
-			message: `Couldn't email ${failedInvites.map((guest) => guest.email).join(', ')}. Save again to resend.`,
-		});
-	}
 
 	const currentRoles = await effectiveRoles(story.id, affectedUserIds);
 	const changes = diffRecipientRoles(previousRoles, currentRoles, actor.id);
@@ -189,11 +184,25 @@ async function replaceStoryAccess(story: DBStory, actor: ShareActor, change: Sto
 				excludedUserIds: alreadyTold,
 			});
 		}
-		return;
+		return addedGuests;
 	}
 	for (const role of SHARE_ROLES) {
 		notifyNewRecipients(story, actor, changes.added[role], role, change.notify);
 	}
+	return addedGuests;
+}
+
+/** A guest whose invite did not send is removed again, so saving once more invites and emails them. */
+async function inviteAddedGuests(story: DBStory, actor: ShareActor, guests: AddedGuest[]): Promise<void> {
+	const failedInvites = await sendStoryGuestInvites(guests, { sharerName: actor.name, storyTitle: story.title });
+	if (failedInvites.length === 0) {
+		return;
+	}
+	await sharedStoryQueries.revokeSharedStoryGuests(failedInvites.map((guest) => guest.id));
+	throw new TRPCError({
+		code: 'INTERNAL_SERVER_ERROR',
+		message: `Couldn't email ${failedInvites.map((guest) => guest.email).join(', ')}. Save again to resend.`,
+	});
 }
 
 export function canManageStoryShare(ownerId: string | undefined, actor: Pick<ShareActor, 'id' | 'role'>): boolean {
