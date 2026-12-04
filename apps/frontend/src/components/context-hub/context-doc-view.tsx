@@ -5,10 +5,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useDefaultLayout } from 'react-resizable-panels';
 
 import type { ShownContextHubPage } from '@nao/backend/chat';
+import type { ContextGraphViewState } from '@nao/shared/context-editor';
 import type { SkillPage } from '@/components/context-hub/context-hub-skill-page';
 import type { ContextHubView } from '@/hooks/use-context-hub-view';
 import type { ContextExplorerSearch, DocViewTestsPage } from '@/lib/context-explorer-search';
 import type { ContextHubContent } from '@/lib/context-hub';
+import { ContextGraphView } from '@/components/context-hub/context-graph-view';
 import { ContextHubChatPanel, useContextHubChatPanelOpen } from '@/components/context-hub/context-hub-chat-panel';
 import { ContextHubNavigator } from '@/components/context-hub/context-hub-navigator';
 import { ContextHubOverview } from '@/components/context-hub/context-hub-overview';
@@ -41,7 +43,9 @@ import {
 	matchesContextHubTable,
 	matchesContextHubTest,
 } from '@/lib/context-hub';
+import { useContextGraphEnabled } from '@/hooks/use-context-graph-enabled';
 import { trpc } from '@/main';
+import { useContextGraphView } from '@/stores/context-graph-view';
 
 /** What the right column shows: a table or doc page, nothing, a change picked in the Changes tab, or the tests. */
 type ViewerTarget =
@@ -49,7 +53,8 @@ type ViewerTarget =
 	| { type: 'file'; path: string | null }
 	| { type: 'diff'; path: string }
 	| { type: 'tests'; runId?: string }
-	| { type: 'test'; path: string; runId?: string };
+	| { type: 'test'; path: string; runId?: string }
+	| { type: 'graph' };
 
 /** A diff stays shown only while the URL points at the file it was opened over, so Back and Forward replace it. */
 interface ShownDiff {
@@ -70,7 +75,9 @@ export function ContextDocView({
 	onSwitchView?: (view: ContextHubView, openPath: string | null) => void;
 }) {
 	const testsPage = getDocViewTestsPage(contextSearch);
-	const requestedPath = testsPage ? null : (contextSearch.path ?? null);
+	const isGraphEnabled = useContextGraphEnabled();
+	const isGraphOpen = isGraphEnabled && contextSearch.graph === 'open' && !testsPage;
+	const requestedPath = testsPage || isGraphOpen ? null : (contextSearch.path ?? null);
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
 	const isCloud = useIsCloud();
@@ -141,6 +148,9 @@ export function ContextDocView({
 	const openSkillPage = (page: SkillPage) => requestTarget({ type: 'skill', page });
 	const openTests = (runId?: string) => requestTarget({ type: 'tests', runId });
 	const openTest = (path: string, runId?: string) => requestTarget({ type: 'test', path, runId });
+	const isGraphShown = isGraphOpen && !skillPage && diffPath === null;
+	const graphView = useContextGraphView();
+	const openGraph = () => requestTarget({ type: 'graph' });
 
 	useRegisterOpenContextFileCallback(openFile, [openFile]);
 
@@ -236,6 +246,8 @@ export function ContextDocView({
 										onNewSkill={() => setIsNewSkillOpen(true)}
 										skillPage={skillPage}
 										onOpenSkillPage={openSkillPage}
+										isGraphOpen={isGraphShown}
+										onOpenGraph={isGraphEnabled ? openGraph : undefined}
 									/>
 								)
 							}
@@ -276,6 +288,8 @@ export function ContextDocView({
 										/>
 									}
 								/>
+							) : diffPath === null && isGraphOpen ? (
+								<ContextGraphView search={search} onOpenFile={openFile} />
 							) : diffPath === null && testsPage?.type === 'test' ? (
 								<ContextHubTestPage
 									key={testsPage.path}
@@ -314,9 +328,18 @@ export function ContextDocView({
 					</ResizablePanel>
 				</ResizablePanelGroup>
 				<ContextHubChatPanel
-					shown={getShownPage({ skillPage, diffPath, testsPage, testRun: contextSearch.testRun, openPath })}
+					shown={
+						isGraphShown
+							? toShownGraphPage(graphView)
+							: getShownPage({ skillPage, diffPath, testsPage, testRun: contextSearch.testRun, openPath })
+					}
 					isOpen={isChatOpen}
 					onOpenChange={setIsChatOpen}
+					onShowGraph={() => {
+						if (!isGraphShown) {
+							openGraph();
+						}
+					}}
 				/>
 
 				<NewSkillDialog
@@ -364,6 +387,8 @@ function toTargetSearch(target: Exclude<ViewerTarget, { type: 'diff' | 'skill' }
 			return { tests: 'open', testRun: target.runId };
 		case 'test':
 			return { test: target.path, testRun: target.runId };
+		case 'graph':
+			return { graph: 'open' };
 	}
 }
 
@@ -394,6 +419,10 @@ function getShownPage({
 		return { type: 'tests', runId: testRun ?? null };
 	}
 	return openPath ? { type: 'file', path: openPath } : { type: 'overview' };
+}
+
+function toShownGraphPage({ lens, colorMode, signal, selectedId }: ContextGraphViewState): ShownContextHubPage {
+	return { type: 'graph', lens, colorMode, signal, selectedId };
 }
 
 function toShownSkillPage(page: SkillPage): ShownContextHubPage {
