@@ -293,15 +293,18 @@ function ProjectMemberList({
 	const people = rows.filter((row) => row.kind === 'user');
 	const guests = rows.filter((row) => row.kind === 'guest');
 	const invite = canManage && canInviteGuests ? pendingGuestInvite(search, [...people, ...guests]) : null;
-	const inviteRows = invite ? [...guests, invite] : guests;
+	const visibleGuests = shareListSections(guests, search).invites;
+	const inviteRows = invite ? [...visibleGuests, invite] : visibleGuests;
 	const visiblePeople = shareListSections(people, search).people;
 	const showInvites = canInviteGuests || guests.length > 0;
 
 	const onSearchChange = (value: string) => {
 		setSearch(value);
-		if (parseInviteEmail(value)) {
+		const isEmail = parseInviteEmail(value) !== null;
+		if (isEmail) {
 			setAreInvitesExpanded(true);
-		} else if (value.trim()) {
+		}
+		if (value.trim() && (!isEmail || shareListSections(people, value).people.length > 0)) {
 			setIsExpanded(true);
 		}
 	};
