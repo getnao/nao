@@ -312,7 +312,7 @@ async function fetchFollowingRedirects(
 		throw new Error(options.allowHttp ? 'Only http and https URLs are allowed.' : 'Only HTTPS URLs are allowed.');
 	}
 
-	options.assertAllowedUrl?.(parsed.toString());
+	await options.assertAllowedUrl?.(parsed.toString());
 	const address = await resolveSafeAddress(parsed.hostname);
 
 	const controller = new AbortController();
