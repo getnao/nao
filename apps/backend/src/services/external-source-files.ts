@@ -1,5 +1,5 @@
 import { isReadableSource, parseSourceLocation } from '@nao/shared/readable-source';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -16,6 +16,25 @@ interface ExternalFileAccess {
 	release: () => Promise<void>;
 }
 
+/** Keep Hive key=value directories verbatim; never materialize arbitrary remote path segments. */
+function hivePartitionFolders(sourcePath: string): string[] {
+	return sourcePath.split('/').slice(0, -1).filter((segment) => {
+		if (!segment.includes('=') && !/%3d/i.test(segment)) {
+			return false;
+		}
+		// Reject rather than sanitize: changing a key or value changes query results.
+		// The conservative alphabet also excludes separators, traversal and encoded names.
+		if (
+			!/^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*=[a-zA-Z0-9_.-]+$/.test(segment) ||
+			segment.length > 160 ||
+			segment.endsWith('.')
+		) {
+			throw new Error('Unsupported Hive partition folder in external source. Use simple key=value folder names.');
+		}
+		return true;
+	});
+}
+
 /** Downloads exact, authorized objects outside DuckDB. Only the staged files are allowlisted. */
 export async function openExternalSourceFiles(sql: string, projectId: string): Promise<ExternalFileAccess> {
 	const sources = externalSourcePathsIn(sql);
@@ -27,6 +46,7 @@ export async function openExternalSourceFiles(sql: string, projectId: string): P
 	}
 
 	const readableSources = await getReadableSources(projectId);
+	const partitions = new Map<string, string[]>();
 	// Validate every source before making any network requests.
 	for (const source of sources) {
 		const location = parseSourceLocation(source);
@@ -36,6 +56,7 @@ export async function openExternalSourceFiles(sql: string, projectId: string): P
 		if (/[*?\[\]{}]/.test(location.path)) {
 			throw new Error('Wildcards are not supported for external sources. Name each file explicitly.');
 		}
+		partitions.set(source, hivePartitionFolders(location.path));
 	}
 
 	const maxFileBytes = Math.floor(env.NAO_STORAGE_MAX_FILE_SIZE_MB * 1024 * 1024);
@@ -59,7 +80,9 @@ export async function openExternalSourceFiles(sql: string, projectId: string): P
 			// Never use an untrusted object name as a local filesystem path.
 			const location = parseSourceLocation(source)!;
 			const name = path.posix.basename(location.path).replace(/[^a-zA-Z0-9._-]/g, '_').slice(-160);
-			const filePath = path.join(directory, `${staged.size}-${name}`);
+			const partitionDirectory = path.join(directory, ...partitions.get(source)!);
+			await mkdir(partitionDirectory, { recursive: true, mode: 0o700 });
+			const filePath = path.join(partitionDirectory, `${staged.size}-${name}`);
 			await writeFile(filePath, bytes, { flag: 'wx', mode: 0o600 });
 			staged.set(source, filePath);
 		}

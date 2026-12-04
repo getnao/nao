@@ -51,6 +51,36 @@ describe('openExternalSourceFiles', () => {
 		await expect(stat(access.paths[0])).rejects.toMatchObject({ code: 'ENOENT' });
 	});
 
+	it('preserves nested Hive partitions and separates files with identical basenames', async () => {
+		const access = await openExternalSourceFiles(
+			"SELECT year, month FROM read_parquet(['s3://acme-data/sales/year=2025/month=01/a.parquet', 's3://acme-data/sales/year=2026/month=01/a.parquet'], hive_partitioning=true)",
+			'p',
+		);
+		try {
+			expect(access.paths[0]).toMatch(/year=2025[\\/]month=01[\\/]0-a\.parquet$/);
+			expect(access.paths[1]).toMatch(/year=2026[\\/]month=01[\\/]1-a\.parquet$/);
+			for (const file of access.paths) {
+				expect(access.sql).toContain(file);
+				expect(await readFile(file, 'utf8')).toBe('value\n42\n');
+			}
+		} finally {
+			await access.release();
+		}
+		for (const file of access.paths) {
+			await expect(stat(file)).rejects.toMatchObject({ code: 'ENOENT' });
+		}
+	});
+
+	it.each(['year=hello%20world', 'year%3D2025', 'year=bad\\name', 'year='])(
+		'rejects unsupported Hive folder %s before downloading',
+		async (folder) => {
+			await expect(
+				openExternalSourceFiles(`SELECT * FROM read_parquet('s3://acme-data/sales/${folder}/a.parquet')`, 'p'),
+			).rejects.toThrow(/Unsupported Hive partition folder/);
+			expect(readSource).not.toHaveBeenCalled();
+		},
+	);
+
 	it.each(['https://evil.com/a.csv', 's3://acme-data/private/a.csv', 'gs://acme-data/sales/*.csv'])(
 		'rejects %s before downloading any file',
 		async (source) => {

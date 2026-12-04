@@ -19,6 +19,7 @@ import type { executeSql } from '@nao/shared/tools';
 import { __reloadEnvForTesting } from '../../src/env';
 import type { LocalQueryOutcome } from '../../src/services/local-query.service';
 import { runQueryOnLocalFiles } from '../../src/services/local-query.service';
+import { getReadableSources, readSource } from '../../src/services/source-reader';
 import { statUserFile, writeUserFile } from '../../src/services/storage/user-files';
 import type { QueryResult, ToolContext } from '../../src/types/tools';
 import { otherUserScope, userScope, useTemporaryLocalStorage } from '../helpers/storage-backend';
@@ -46,6 +47,25 @@ describe('querying external files', () => {
 			"SELECT region, amount, target FROM read_csv('https://example.com/data/sales.csv') JOIN read_csv('/home/targets.csv') USING (region) ORDER BY region",
 		);
 		expect(result.data).toEqual([{ region: 'EU', amount: 10, target: 20 }, { region: 'US', amount: 32, target: 50 }]);
+	});
+
+	it('recovers Hive partition columns from staged Parquet paths', async () => {
+		const { DuckDBInstance } = await import('@duckdb/node-api');
+		const instance = await DuckDBInstance.create(':memory:');
+		const connection = await instance.connect();
+		const fixture = path.join(projectFolder, 'hive-fixture.parquet');
+		try {
+			await connection.run(`COPY (SELECT 42 AS amount) TO '${fixture.replaceAll("'", "''")}' (FORMAT PARQUET)`);
+		} finally {
+			connection.closeSync();
+			instance.closeSync();
+		}
+		vi.mocked(getReadableSources).mockResolvedValueOnce(['s3://acme-data/sales']);
+		vi.mocked(readSource).mockResolvedValueOnce({ bytes: await fs.readFile(fixture), contentType: undefined });
+		const result = await run(
+			"SELECT CAST(year AS INTEGER) AS year, amount FROM read_parquet(['s3://acme-data/sales/year=2025/a.parquet'], hive_partitioning=true)",
+		);
+		expect(result.data).toEqual([{ year: 2025, amount: 42 }]);
 	});
 
 	it('rejects a source outside the project allowlist', async () => {
