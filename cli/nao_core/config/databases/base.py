@@ -5,7 +5,7 @@ import re
 import warnings
 from abc import ABC, abstractmethod
 from enum import Enum
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import questionary
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -99,6 +99,15 @@ class RefreshConfig(BaseModel):
 
 class ProfilingConfig(RefreshConfig):
     """Configuration for profiling refresh policy."""
+
+
+SQL_RESULT_FETCH_BATCH_ROWS = 1_000
+
+
+class QueryResultTooLargeError(ValueError):
+    def __init__(self, max_result_size_bytes: int):
+        self.max_result_size_bytes = max_result_size_bytes
+        super().__init__(f"Query result exceeded its {max_result_size_bytes}-byte limit")
 
 
 class DatabaseConfig(BaseModel, ABC):
@@ -235,7 +244,9 @@ class DatabaseConfig(BaseModel, ABC):
         """Create an Ibis connection for this database."""
         ...
 
-    def execute_sql(self, sql: str, conn: BaseBackend | None = None) -> pd.DataFrame:
+    def execute_sql(
+        self, sql: str, conn: BaseBackend | None = None, *, max_result_size_bytes: int | None = None
+    ) -> pd.DataFrame:
         """Execute arbitrary SQL and return results as a DataFrame."""
         import pandas as pd  # noqa: F811
 
@@ -244,26 +255,38 @@ class DatabaseConfig(BaseModel, ABC):
             conn = self.connect()
         try:
             cursor = conn.raw_sql(sql)  # type: ignore[union-attr]
+            description = getattr(cursor, "description", None)
+
+            if (
+                max_result_size_bytes is not None
+                and description is not None
+                and callable(getattr(cursor, "fetchmany", None))
+            ):
+                columns = [desc[0] for desc in description]
+                return _fetch_limited_dataframe(cursor, columns, max_result_size_bytes)
 
             if hasattr(cursor, "fetchdf"):
-                return cursor.fetchdf()
+                return ensure_dataframe_within_limit(cursor.fetchdf(), max_result_size_bytes)
             if hasattr(cursor, "to_dataframe"):
-                return cursor.to_dataframe()
+                return ensure_dataframe_within_limit(cursor.to_dataframe(), max_result_size_bytes)
             if hasattr(cursor, "to_pandas"):
-                return cursor.to_pandas()
+                return ensure_dataframe_within_limit(cursor.to_pandas(), max_result_size_bytes)
 
             # ClickHouse (clickhouse_connect) returns QueryResult with result_rows + column_names
             if hasattr(cursor, "result_rows") and hasattr(cursor, "column_names"):
                 columns = list(cursor.column_names)
-                return pd.DataFrame(cursor.result_rows, columns=columns)  # type: ignore[arg-type]
+                dataframe = pd.DataFrame(cursor.result_rows, columns=columns)  # type: ignore[arg-type]
+                return ensure_dataframe_within_limit(dataframe, max_result_size_bytes)
 
-            if hasattr(cursor, "description") and cursor.description is not None and hasattr(cursor, "fetchall"):
-                columns = [desc[0] for desc in cursor.description]
-                return pd.DataFrame([tuple(row) for row in cursor.fetchall()], columns=columns)  # type: ignore[arg-type]
+            if description is not None and hasattr(cursor, "fetchall"):
+                columns = [desc[0] for desc in description]
+                dataframe = pd.DataFrame.from_records(cursor.fetchall(), columns=columns)
+                return ensure_dataframe_within_limit(dataframe, max_result_size_bytes)
 
             raise TypeError(
                 f"Unsupported raw_sql result type: {type(cursor).__name__}. "
-                "Expected cursor with fetchdf, to_dataframe, to_pandas, result_rows/column_names, or description/fetchall."
+                "Expected cursor with fetchdf, to_dataframe, to_pandas, "
+                "result_rows/column_names, or description/fetchall."
             )
         finally:
             if owns_connection:
@@ -280,7 +303,13 @@ class DatabaseConfig(BaseModel, ABC):
         """Whether connect() has credentials to validate a query against the live schema."""
         return True
 
-    def execute_sql_with_token(self, sql: str, access_token: str) -> pd.DataFrame:
+    def execute_sql_with_token(
+        self,
+        sql: str,
+        access_token: str,
+        *,
+        max_result_size_bytes: int | None = None,
+    ) -> pd.DataFrame:
         """Execute SQL as the end user identified by an identity provider access token."""
         raise NotImplementedError(f"{self.type} does not support running queries with a user access token")
 
@@ -443,3 +472,46 @@ class DatabaseConfig(BaseModel, ABC):
                 creds_list = ", ".join(f"'{c}'" for c in empty_creds)
                 return False, f"{error_msg} (check if environment variables for {creds_list} are set and non-empty)"
             return False, error_msg
+
+
+def _fetch_limited_dataframe(
+    cursor: Any,
+    columns: list[str],
+    max_result_size_bytes: int,
+) -> pd.DataFrame:
+    import pandas as pd
+
+    chunks: list[pd.DataFrame] = []
+    result_size_bytes = 0
+
+    while rows := cursor.fetchmany(SQL_RESULT_FETCH_BATCH_ROWS):
+        chunk = pd.DataFrame.from_records(rows, columns=columns)
+        result_size_bytes += _dataframe_size_bytes(chunk)
+
+        if result_size_bytes > max_result_size_bytes:
+            raise QueryResultTooLargeError(max_result_size_bytes)
+
+        chunks.append(chunk)
+
+    if not chunks:
+        return pd.DataFrame(columns=pd.Index(columns))
+
+    return pd.concat(chunks, ignore_index=True)
+
+
+def ensure_dataframe_within_limit(
+    dataframe: pd.DataFrame,
+    max_result_size_bytes: int | None,
+) -> pd.DataFrame:
+    if max_result_size_bytes is None:
+        return dataframe
+
+    result_size_bytes = _dataframe_size_bytes(dataframe)
+    if result_size_bytes > max_result_size_bytes:
+        raise QueryResultTooLargeError(max_result_size_bytes)
+
+    return dataframe
+
+
+def _dataframe_size_bytes(dataframe: pd.DataFrame) -> int:
+    return int(dataframe.memory_usage(index=True, deep=True).sum())

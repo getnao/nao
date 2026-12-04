@@ -17,7 +17,7 @@ if TYPE_CHECKING:
     import pandas as pd
     from ibis import BaseBackend
 
-from .base import DatabaseConfig
+from .base import DatabaseConfig, ensure_dataframe_within_limit
 from .context import DatabaseContext
 
 logger = logging.getLogger(__name__)
@@ -548,15 +548,31 @@ class BigQueryConfig(DatabaseConfig):
             max_query_size=max_query_size,
         )
 
-    def execute_sql(self, sql: str, conn: BaseBackend | None = None) -> pd.DataFrame:
+    def execute_sql(
+        self,
+        sql: str,
+        conn: BaseBackend | None = None,
+        *,
+        max_result_size_bytes: int | None = None,
+    ) -> pd.DataFrame:
         owns_connection = conn is None
         if conn is None:
             conn = self.connect()
+
         try:
             if self.max_query_size and self.max_query_size > 0:
                 self._check_max_query_size(sql, conn)
-            cursor = conn.raw_sql(sql, query_job_config=self._default_dataset_job_config())  # type: ignore[union-attr]
-            return cursor.to_dataframe(create_bqstorage_client=False)
+
+            cursor = conn.raw_sql(  # type: ignore[union-attr]
+                sql,
+                query_job_config=self._default_dataset_job_config(),
+            )
+            dataframe = cursor.to_dataframe(create_bqstorage_client=False)
+
+            return ensure_dataframe_within_limit(
+                dataframe,
+                max_result_size_bytes,
+            )
         finally:
             if owns_connection:
                 conn.disconnect()

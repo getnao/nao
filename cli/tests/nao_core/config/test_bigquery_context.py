@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, patch
 import pandas as pd
 import pytest
 
+from nao_core.config.databases.base import QueryResultTooLargeError
 from nao_core.config.databases.bigquery import (
     BigQueryConfig,
     BigQueryDatabaseContext,
@@ -1161,3 +1162,15 @@ class TestExecuteSql:
         job_config = mock_conn.raw_sql.call_args.kwargs["query_job_config"]
         default_dataset = str(job_config.default_dataset) if job_config else None
         assert default_dataset == expected_default_dataset
+
+    def test_rejects_result_above_size_limit(self):
+        config = BigQueryConfig(name="test", project_id="my-project")
+        mock_conn = MagicMock()
+        mock_conn.raw_sql.return_value.to_dataframe.return_value = pd.DataFrame({"padding": ["x" * 1_000]})
+
+        with pytest.raises(QueryResultTooLargeError):
+            config.execute_sql(
+                "SELECT padding FROM huge_results",
+                conn=mock_conn,
+                max_result_size_bytes=1,
+            )
