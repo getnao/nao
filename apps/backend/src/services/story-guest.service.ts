@@ -49,6 +49,10 @@ export type GuestStoryView = {
 	theme: StoryThemePair | null;
 };
 
+export async function canInviteStoryGuests(projectId: string): Promise<boolean> {
+	return emailService.isEnabled() && !(await projectRestrictsWarehouseRows(projectId));
+}
+
 export function assertCanInviteStoryGuests(): void {
 	if (!emailService.isEnabled()) {
 		throw new TRPCError({
