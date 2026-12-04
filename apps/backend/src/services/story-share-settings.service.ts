@@ -18,6 +18,7 @@ import { getFolderViewer } from './story-folder-viewer.service';
 import {
 	assertCanInviteStoryGuests,
 	assertProjectAllowsStoryGuests,
+	canInviteStoryGuests,
 	sendStoryGuestInvites,
 } from './story-guest.service';
 
@@ -33,6 +34,7 @@ export type StoryShareSettings = {
 	users: sharedStoryQueries.SharedStoryUserGrant[];
 	groups: sharedStoryQueries.SharedStoryGroupGrant[];
 	guests: sharedStoryQueries.SharedStoryGuestGrant[];
+	canInviteGuests: boolean;
 	knownGuestEmails: string[];
 	folderId: string | null;
 	lastUsedFolderId: string | null;
@@ -59,11 +61,12 @@ export async function getStoryShareSettings(story: DBStory, actor: ShareActor): 
 		storyFolderQueries.getLastUsedFolderId(actor.id, actor.projectId),
 	]);
 	const canManage = canManageStoryShare(owner?.id, actor);
+	const canInviteGuests = canManage && (await canInviteStoryGuests(actor.projectId));
 	const [users, groups, guests, knownGuestEmails] = await Promise.all([
 		share ? sharedStoryQueries.listSharedStoryUserGrants(share.id) : [],
 		share && share.visibility !== 'project' ? sharedStoryQueries.listSharedStoryGroupGrants(share.id) : [],
 		share ? sharedStoryQueries.listSharedStoryGuests(share.id) : [],
-		canManage
+		canInviteGuests
 			? sharedStoryQueries.listKnownGuestEmailsForUser(actor.projectId, actor.id)
 			: Promise.resolve([] as string[]),
 	]);
@@ -79,6 +82,7 @@ export async function getStoryShareSettings(story: DBStory, actor: ShareActor): 
 		users,
 		groups,
 		guests,
+		canInviteGuests,
 		knownGuestEmails,
 		folderId: folderItem?.folderId ?? null,
 		lastUsedFolderId,
