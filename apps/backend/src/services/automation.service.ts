@@ -171,7 +171,7 @@ export function toAutomationSettings(automation: AutomationWithSchedule): Automa
 	};
 }
 
-/** Scheduled automations are also paused through their job, which the scheduler reads. */
+/** The paused column is whether the automation is on. A scheduled job is paused too so it is not claimed. */
 export async function setAutomationActive(
 	automation: AutomationWithSchedule,
 	active: boolean,
