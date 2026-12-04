@@ -103,7 +103,7 @@ export function buildContextGraph(source: ContextGraphSource): ContextGraph {
 	const edges = deduplicate([
 		...lineageEdges,
 		...filePathEdges(textFiles, textOf, resolver),
-		...fileNameEdges(textFiles, textOf, tableNames),
+		...fileNameEdges(contentFiles, textFiles, textOf, tableNames),
 		...tableMentionEdges(tableFolders, textOf, tableMatcher),
 		...fileToTableEdges(textFiles, textOf, tableMatcher, dbtModels),
 	]);
@@ -304,6 +304,7 @@ class PathResolver {
 
 function fileNameEdges(
 	contentFiles: string[],
+	textFiles: string[],
 	textOf: (file: string) => string,
 	tableNames: Set<string>,
 ): ContextGraphEdge[] {
@@ -328,7 +329,7 @@ function fileNameEdges(
 			.filter(([name, files]) => files.size === 1 && name.length >= 3)
 			.map(([name, files]) => [name, [...files][0]]),
 	);
-	return contentFiles
+	return textFiles
 		.filter((file) => !file.endsWith('.sql'))
 		.flatMap((file) => {
 			const names = new Set([...textOf(file).matchAll(BACKTICKED_NAME)].map((match) => match[1]));

@@ -33,6 +33,7 @@ describe('buildContextGraph', () => {
 		{ written: 'query fct_orders', expected: 'uses table:fct_orders' },
 		{ written: 'count the `users`', expected: 'uses table:users' },
 		{ written: 'run `scripts/backfill.py`', expected: 'path file:/scripts/backfill.py' },
+		{ written: 'run the `backfill` script', expected: 'name file:/scripts/backfill.py' },
 		{ written: 'count analytics.users', expected: 'uses table:users' },
 		{ written: 'one folder per repo, `repos/<name>/`', expected: 'pattern folder:/repos/' },
 		{ written: 'docs in `models/**/schema.yml`', expected: `pattern folder:/${DBT_REPO}/models/` },
