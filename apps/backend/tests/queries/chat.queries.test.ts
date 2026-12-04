@@ -7,6 +7,7 @@ import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
 import { queryAllProvidersCostsSince } from '../../src/queries/budget.queries';
 import {
+	createForkedChat,
 	getChat,
 	getChatMessages,
 	getLatestContextEditChatId,
@@ -197,6 +198,22 @@ describe('a request that failed before any answer', () => {
 			]);
 			expect(loaded?.[0].failedRequestError).toBe('No image input');
 		}
+	});
+
+	it('stays flagged in a fork of the chat', async () => {
+		const fork = await createForkedChat(
+			{ userId: 'failed-request-user', projectId: 'failed-request-project', title: 'Fork' },
+			await getChatMessages(chatId),
+		);
+
+		const forkedMessages = await getChatMessages(fork.id);
+
+		expect(forkedMessages.map((message) => message.failedRequestError)).toEqual([
+			'No image input',
+			undefined,
+			undefined,
+			undefined,
+		]);
 	});
 });
 

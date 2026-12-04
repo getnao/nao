@@ -722,10 +722,27 @@ export const createForkedChat = async (newChat: NewChat, messages: Array<Omit<UI
 			role: message.role,
 			isForked: true,
 			citations: message.citations ?? null,
-			createdAt: new Date(baseTime + i),
+			createdAt: new Date(baseTime + 2 * i),
 		}));
+		const failedReplyRows = messages.flatMap((message, i) =>
+			message.failedRequestError
+				? [
+						{
+							id: crypto.randomUUID(),
+							chatId: savedChat.id,
+							role: 'assistant' as const,
+							isForked: true,
+							errorMessage: message.failedRequestError,
+							createdAt: new Date(baseTime + 2 * i + 1),
+						},
+					]
+				: [],
+		);
 
-		await t.insert(s.chatMessage).values(messageRows).execute();
+		await t
+			.insert(s.chatMessage)
+			.values([...messageRows, ...failedReplyRows])
+			.execute();
 
 		const allParts = messages.flatMap((message, i) =>
 			remapToolCallIds(mapUIPartsToDBParts(message.parts, messageRows[i].id)),
