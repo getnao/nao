@@ -1176,6 +1176,33 @@ export const sharedStoryGroupAccess = pgTable(
 	],
 );
 
+export const sharedStoryGuest = pgTable(
+	'shared_story_guest',
+	{
+		id: text('id')
+			.$defaultFn(() => crypto.randomUUID())
+			.primaryKey(),
+		sharedStoryId: text('shared_story_id')
+			.notNull()
+			.references(() => sharedStory.id, { onDelete: 'cascade' }),
+		email: text('email').notNull(),
+		invitedByUserId: text('invited_by_user_id').references(() => user.id, { onDelete: 'set null' }),
+		revokedAt: timestamp('revoked_at'),
+		createdAt: timestamp('created_at').defaultNow().notNull(),
+	},
+	(t) => [uniqueIndex('shared_story_guest_share_email_unique').on(t.sharedStoryId, t.email)],
+);
+
+export const sharedStoryGuestChallenge = pgTable('shared_story_guest_challenge', {
+	guestId: text('guest_id')
+		.primaryKey()
+		.references(() => sharedStoryGuest.id, { onDelete: 'cascade' }),
+	codeHash: text('code_hash').notNull(),
+	expiresAt: timestamp('expires_at').notNull(),
+	attemptCount: integer('attempt_count').default(0).notNull(),
+	createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
 export const projectSavedPrompt = pgTable(
 	'project_saved_prompt',
 	{
