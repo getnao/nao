@@ -14,7 +14,7 @@ import { toChatPreview } from '../../utils/query-result-preview';
 import { truncateMiddle } from '../../utils/utils';
 import type { McpContext } from '../logging';
 import { chatReplayUrl } from '../urls';
-import { jsonToolResult, registerMcpTool } from './register-mcp-tool';
+import { jsonToolResult, READ_ONLY_TOOL, registerMcpTool } from './register-mcp-tool';
 
 const SEARCH_CHATS_DESCRIPTION =
 	'Search the chat history of every member of this nao project (admins and context admins only).\n\n' +
@@ -102,6 +102,7 @@ export function registerChatHistoryTools(server: McpServer, ctx: McpContext): vo
 function registerSearchChats(server: McpServer, ctx: McpContext): void {
 	registerMcpTool(server, ctx, {
 		name: 'search_chats',
+		annotations: READ_ONLY_TOOL,
 		title: 'Search Chats',
 		description: SEARCH_CHATS_DESCRIPTION,
 		inputSchema: {
@@ -165,6 +166,7 @@ function registerSearchChats(server: McpServer, ctx: McpContext): void {
 function registerGetChat(server: McpServer, ctx: McpContext): void {
 	registerMcpTool(server, ctx, {
 		name: 'get_chat',
+		annotations: READ_ONLY_TOOL,
 		title: 'Get Chat',
 		description: GET_CHAT_DESCRIPTION,
 		inputSchema: {
