@@ -118,6 +118,8 @@ function featureLabel(feature: UserGroupFeature): string {
 			return 'Personal skills';
 		case 'sqlEditor':
 			return 'The SQL editor';
+		case 'storyGuestSharing':
+			return 'Guest sharing';
 	}
 }
 
@@ -200,6 +202,10 @@ const AGENT_FEATURE_POLICIES: Record<UserGroupFeature, AgentFeaturePolicy> = {
 	sqlEditor: {
 		isOffered: () => false,
 		restrictionMessage: 'The SQL editor is unavailable for this user in this project.',
+	},
+	storyGuestSharing: {
+		isOffered: () => false,
+		restrictionMessage: 'Guest sharing is unavailable for this user in this project.',
 	},
 	automationCreation: {
 		restrictionMessage:
