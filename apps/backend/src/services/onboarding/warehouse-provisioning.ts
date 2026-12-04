@@ -974,11 +974,6 @@ export async function submitWarehouseContextSources(
 	setImmediate(() => {
 		void (async () => {
 			await withJobLease(jobId, () => syncWarehouse(jobId, input, projectDir));
-			const job = await warehouseProvisioningJobQueries.getWarehouseProvisioningJobById(jobId);
-			if (job?.status === 'cancelled') {
-				await cleanUpCancelledJob(jobId);
-				return;
-			}
 			await maybeStartFinalization(jobId);
 		})().catch(logReconciliationError);
 	});
@@ -1303,6 +1298,10 @@ async function cleanupStagedWarehouseContextFiles(jobId: string, projectDir: str
 
 async function maybeStartFinalization(jobId: string): Promise<void> {
 	const job = await warehouseProvisioningJobQueries.getWarehouseProvisioningJobById(jobId);
+	if (job?.status === 'cancelled') {
+		await cleanUpCancelledJob(jobId);
+		return;
+	}
 	if (!job || job.status !== 'awaiting_context' || !job.projectId || !job.businessContext || !job.modelProjectId) {
 		return;
 	}
