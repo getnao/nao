@@ -953,6 +953,13 @@
       "when": 1797944843668,
       "tag": "0135_add_story_image",
       "breakpoints": true
+    },
+    {
+      "idx": 136,
+      "version": "6",
+      "when": 1798148944320,
+      "tag": "0136_shared_story_guest",
+      "breakpoints": true
     }
   ]
 }
