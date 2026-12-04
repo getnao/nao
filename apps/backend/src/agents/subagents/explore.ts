@@ -10,6 +10,7 @@ import { getUserRules } from '../user-rules';
 import type { SubagentDefinition } from './types';
 
 const USER_RULES_MAX_CHARS = 6_000;
+const EXPLORE_MAX_STEPS = 15;
 
 export const exploreSubagent: SubagentDefinition = {
 	type: 'explore',
@@ -18,13 +19,14 @@ export const exploreSubagent: SubagentDefinition = {
 		'Use it when the relevant context is not yet known in the conversation and finding it would take more than a couple of lookups.',
 		'The prompt must state the thoroughness level: "quick" for a targeted lookup, "medium" for a moderate exploration, "very thorough" for a comprehensive sweep across locations and naming conventions.',
 	].join(' '),
-	maxSteps: 15,
+	maxSteps: EXPLORE_MAX_STEPS,
 	tools: { read, list, grep, search },
 	systemPrompt: (context) => {
 		const { repos, templates, presence } = readProjectContext(context.projectFolder);
 		const userRules = getUserRules(context.projectFolder);
 		return renderToMarkdown(
 			ExploreSubagentPrompt({
+				maxSteps: EXPLORE_MAX_STEPS,
 				templates,
 				repoNames: repos.map((repo) => repo.name),
 				contextPresence: presence,
