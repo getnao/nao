@@ -12,8 +12,14 @@ import { notifySharedItem } from './notification.service';
 import { assertCanShareToProject, assertCanShareWith } from './project-sharing.service';
 import { assertShareableUserGroupIds } from './shareable-user-groups.service';
 import { unshareStory } from './shared-story.service';
+import { teardownStoryDelivery } from './story-delivery.service';
 import { assertStoryNotBeingEdited } from './story-folder-access.service';
 import { getFolderViewer } from './story-folder-viewer.service';
+import {
+	assertCanInviteStoryGuests,
+	assertProjectAllowsStoryGuests,
+	sendStoryGuestInvites,
+} from './story-guest.service';
 
 export type ShareActor = { id: string; name: string; role: UserRole | null; projectId: string };
 
@@ -26,6 +32,8 @@ export type StoryShareSettings = {
 	owner: storyQueries.StoryOwner | null;
 	users: sharedStoryQueries.SharedStoryUserGrant[];
 	groups: sharedStoryQueries.SharedStoryGroupGrant[];
+	guests: sharedStoryQueries.SharedStoryGuestGrant[];
+	knownGuestEmails: string[];
 	folderId: string | null;
 	lastUsedFolderId: string | null;
 };
@@ -37,6 +45,7 @@ export type StoryShareChange = {
 	projectRole: ShareRole;
 	users: ShareGrantChange[];
 	groups: ShareGrantChange[];
+	guests?: string[];
 	notify: boolean;
 	folderId?: string | null;
 };
@@ -49,21 +58,28 @@ export async function getStoryShareSettings(story: DBStory, actor: ShareActor): 
 		storyFolderQueries.getStoryFolderItem(story.id),
 		storyFolderQueries.getLastUsedFolderId(actor.id, actor.projectId),
 	]);
-	const [users, groups] = share
-		? await Promise.all([
-				sharedStoryQueries.listSharedStoryUserGrants(share.id),
-				share.visibility === 'project' ? [] : sharedStoryQueries.listSharedStoryGroupGrants(share.id),
-			])
-		: [[], []];
+	const canManage = canManageStoryShare(owner?.id, actor);
+	const [users, groups, guests, knownGuestEmails] = await Promise.all([
+		share ? sharedStoryQueries.listSharedStoryUserGrants(share.id) : [],
+		share && share.visibility !== 'project' ? sharedStoryQueries.listSharedStoryGroupGrants(share.id) : [],
+		share ? sharedStoryQueries.listSharedStoryGuests(share.id) : [],
+		canManage
+			? sharedStoryQueries.listKnownGuestEmailsForUser(actor.projectId, actor.id)
+			: Promise.resolve([] as string[]),
+	]);
 	return {
 		storyId: story.id,
-		canManage: canManageStoryShare(owner?.id, actor),
-		isShared: share !== null,
+		canManage,
+		isShared:
+			share !== null &&
+			(share.visibility === 'project' || users.length > 0 || groups.length > 0 || guests.length > 0),
 		visibility: share?.visibility ?? 'specific',
 		projectRole: share?.projectRole ?? 'viewer',
 		owner,
 		users,
 		groups,
+		guests,
+		knownGuestEmails,
 		folderId: folderItem?.folderId ?? null,
 		lastUsedFolderId,
 	};
@@ -84,15 +100,28 @@ export async function saveStoryShareSettings(
 async function replaceStoryAccess(story: DBStory, actor: ShareActor, change: StoryShareChange): Promise<void> {
 	await assertFolderChangeAllowed(story.id, change.folderId);
 	const ownerId = await storyQueries.getStoryOwnerId(story.id);
-	const users = change.users.filter((user) => user.id !== ownerId);
+	const guests = await resolveGuestEmails(actor.projectId, change.guests ?? []);
+	const memberGuests = guests.flatMap((guest) => (guest.userId && guest.userId !== ownerId ? [guest.userId] : []));
+	const externalGuests = guests.filter((guest) => guest.userId === null).map((guest) => guest.email);
+	const existingShare = await sharedStoryQueries.getSharedStoryInfo(story.id, actor.projectId);
+	await assertNewGuestInvitesAllowed(actor.projectId, existingShare?.id ?? null, externalGuests);
+	const users = [
+		...change.users.filter((user) => user.id !== ownerId),
+		...memberGuests.map((userId) => ({ id: userId, role: 'viewer' as const })),
+	].filter((user, index, list) => list.findIndex((other) => other.id === user.id) === index);
 	const groups = change.visibility === 'project' ? [] : change.groups;
 	const recipients = { userIds: users.map((user) => user.id), groupIds: groups.map((group) => group.id) };
 
-	if (change.visibility === 'specific' && recipients.userIds.length === 0 && recipients.groupIds.length === 0) {
+	if (
+		change.visibility === 'specific' &&
+		recipients.userIds.length === 0 &&
+		recipients.groupIds.length === 0 &&
+		externalGuests.length === 0
+	) {
 		if (change.folderId !== undefined) {
 			await assertFolderFitsShare(change.folderId, { ...change, groups }, ownerId, actor);
 		}
-		await unshareIfShared(story, actor);
+		await revokeGuestsOrUnshare(story, actor);
 		if (change.folderId !== undefined) {
 			await storyFolderQueries.setStoryFolder(story.id, change.folderId);
 		}
@@ -104,7 +133,6 @@ async function replaceStoryAccess(story: DBStory, actor: ShareActor, change: Sto
 	if (change.folderId !== undefined) {
 		await assertFolderFitsShare(change.folderId, { ...change, groups }, ownerId, actor);
 	}
-	const existingShare = await sharedStoryQueries.getSharedStoryInfo(story.id, actor.projectId);
 	const newRecipients = await listNewRecipients(existingShare?.id ?? null, recipients);
 	await assertShareableUserGroupIds(actor.projectId, newRecipients.groupIds);
 	await assertCanShareWith(actor.projectId, actor.id, newRecipients);
@@ -127,6 +155,18 @@ async function replaceStoryAccess(story: DBStory, actor: ShareActor, change: Sto
 	}
 	if (change.visibility === 'specific') {
 		await storyFolderQueries.keepDeliveryRecipientsWithinShare([story.id], actor.projectId);
+	}
+	const addedGuests = await sharedStoryQueries.replaceSharedStoryGuests(share.id, externalGuests, actor.id);
+	const failedInvites = await sendStoryGuestInvites(addedGuests, {
+		sharerName: actor.name,
+		storyTitle: story.title,
+	});
+	if (failedInvites.length > 0) {
+		await sharedStoryQueries.revokeSharedStoryGuests(failedInvites.map((guest) => guest.id));
+		throw new TRPCError({
+			code: 'INTERNAL_SERVER_ERROR',
+			message: `Couldn't email ${failedInvites.map((guest) => guest.email).join(', ')}. Save again to resend.`,
+		});
 	}
 
 	const currentRoles = await effectiveRoles(story.id, affectedUserIds);
@@ -202,6 +242,30 @@ async function unshareIfShared(story: DBStory, actor: ShareActor): Promise<void>
 	if (share) {
 		await unshareStory({ id: share.id, storyId: story.id, projectId: actor.projectId, userId: actor.id });
 	}
+}
+
+async function revokeGuestsOrUnshare(story: DBStory, actor: ShareActor): Promise<void> {
+	const share = await sharedStoryQueries.getSharedStoryInfo(story.id, actor.projectId);
+	if (!share) {
+		return;
+	}
+	if (await sharedStoryQueries.hasSharedStoryGuests(share.id)) {
+		await teardownStoryDelivery(story.id);
+		await sharedStoryQueries.replaceSharedStoryAccess(share.id, {
+			visibility: 'specific',
+			projectRole: share.projectRole,
+			users: [],
+			groups: [],
+		});
+		await sharedStoryQueries.replaceSharedStoryGuests(share.id, []);
+		const storyOwnerId = (await storyQueries.getStoryOwnerId(story.id)) ?? actor.id;
+		await storyFolderQueries.ensureStoryPrivate(story.id, {
+			storyOwnerId,
+			projectId: actor.projectId,
+		});
+		return;
+	}
+	await unshareIfShared(story, actor);
 }
 
 /** Only the people and groups a save adds are checked: those already on the share keep their access. */
@@ -420,4 +484,36 @@ async function notifyProjectRoleChange(
 
 function projectAccessRole(userId: string, access: ProjectAccess): ShareRole {
 	return access.roles.get(userId) ?? access.projectRole;
+}
+
+async function assertNewGuestInvitesAllowed(
+	projectId: string,
+	shareId: string | null,
+	emails: string[],
+): Promise<void> {
+	if (emails.length === 0) {
+		return;
+	}
+	if (shareId) {
+		const current = await sharedStoryQueries.listSharedStoryGuests(shareId);
+		const known = new Set(current.map((guest) => guest.email));
+		if (emails.every((email) => known.has(email))) {
+			return;
+		}
+	}
+	assertCanInviteStoryGuests();
+	await assertProjectAllowsStoryGuests(projectId);
+}
+
+async function resolveGuestEmails(
+	projectId: string,
+	emails: string[],
+): Promise<Array<{ email: string; userId: string | null }>> {
+	const wanted = [...new Set(emails.map((email) => email.trim().toLowerCase()).filter(Boolean))];
+	if (wanted.length === 0) {
+		return [];
+	}
+	const members = await projectQueries.listUsersWithProjectAccess(projectId);
+	const memberByEmail = new Map(members.map((member) => [member.email.trim().toLowerCase(), member.id]));
+	return wanted.map((email) => ({ email, userId: memberByEmail.get(email) ?? null }));
 }

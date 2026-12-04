@@ -587,6 +587,7 @@ export const sharedStoryRoutes = {
 				projectRole: z.enum(SHARE_ROLES).default('viewer'),
 				users: z.array(shareGrantInput).default([]),
 				groups: z.array(shareGrantInput).default([]),
+				guests: z.array(z.string().trim().toLowerCase().email().max(320)).default([]),
 				notify: z.boolean().default(false),
 				folderId: z.string().nullable().optional(),
 			}),
