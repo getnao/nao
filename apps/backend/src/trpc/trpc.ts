@@ -18,6 +18,7 @@ import { canSeeAdvancedSettings } from '../services/user-group-feature-access.se
 import { isTrialAvailable } from '../types/billing';
 import { HandlerError } from '../utils/error';
 import { consumeRateLimit, type RateLimitBucket, RateLimitExceededError } from '../utils/rate-limiter';
+import { parseCookieHeader } from '../utils/story-guest-cookie';
 import { convertHeaders } from '../utils/utils';
 
 export type Context = Awaited<ReturnType<typeof createContext>>;
@@ -33,6 +34,10 @@ export const createContext = async (opts: CreateFastifyContextOptions) => {
 		selectedOrganizationId: headers.get('x-nao-organization-id'),
 		requestSpan: opts.req.requestSpan,
 		clientIp: opts.req.ip,
+		cookies: parseCookieHeader(typeof opts.req.headers.cookie === 'string' ? opts.req.headers.cookie : undefined),
+		setCookie: (cookie: string) => {
+			opts.res.header('Set-Cookie', cookie);
+		},
 	};
 };
 
