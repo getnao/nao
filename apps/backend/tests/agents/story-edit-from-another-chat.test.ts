@@ -9,8 +9,14 @@ import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
 import { __reloadEnvForTesting } from '../../src/env';
 import { getLatestSqlQueriesByIds } from '../../src/queries/execute-sql.queries';
-import { getLatestVersionByChatAndSlug, getStoryById } from '../../src/queries/story.queries';
+import {
+	getLatestVersionByChatAndSlug,
+	getSqlQueryById,
+	getStoryById,
+	upsertStoryDataCacheByStoryId,
+} from '../../src/queries/story.queries';
 import { getDraftFile } from '../../src/queries/story-file.queries';
+import { upsertStoryQueries } from '../../src/queries/story-query.queries';
 import { findEditableStory } from '../../src/services/editable-story';
 import { attachChatToStandaloneStory } from '../../src/services/standalone-story';
 import {
@@ -185,6 +191,33 @@ describe('editing a story from another chat', () => {
 		expect(first.chatId).toBe(second.chatId);
 		expect((await getStoryById(story.id))?.chatId).toBe(first.chatId);
 		expect(await db.select().from(s.chat).where(eq(s.chat.title, 'Raced'))).toHaveLength(1);
+	});
+
+	it('keeps a semantic query saved without its compiled SQL readable in the chat a standalone story gets', async () => {
+		const story = {
+			id: 'edit-semantic-story',
+			slug: 'semantic',
+			title: 'Semantic',
+			code: '',
+			format: 'custom' as const,
+		};
+		const semanticQuery = { metrics: ['revenue'], group_by: ['metric_time__month'] };
+		await db.insert(s.story).values({ ...story, userId: OWNER_ID, projectId: PROJECT_ID });
+		await upsertStoryQueries(story.id, { query_semantic: { sqlQuery: '', adminMode: false, semanticQuery } });
+		await upsertStoryDataCacheByStoryId(story.id, {
+			query_semantic: {
+				columns: ['metric_time__month', 'revenue'],
+				data: [{ metric_time__month: '2026-01', revenue: 1 }],
+			},
+		});
+
+		const { chatId } = await attachChatToStandaloneStory(story, { userId: OWNER_ID, projectId: PROJECT_ID });
+
+		expect(await getSqlQueryById(chatId, 'query_semantic')).toEqual({
+			sqlQuery: '',
+			adminMode: false,
+			semanticQuery,
+		});
 	});
 
 	it('keeps a standalone story of someone else out of reach of a caller without a chat', async () => {
