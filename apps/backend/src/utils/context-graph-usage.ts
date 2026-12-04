@@ -74,7 +74,7 @@ function tableOfReference(reference: string, cteNames: Set<string>): string[] {
 	const isTable =
 		TABLE_NAME.test(table) &&
 		!QUERY_RESULT.test(table) &&
-		!LIST_KEYWORDS.has(table) &&
+		!(LIST_KEYWORDS.has(table) && !/[`"[]/.test(reference)) &&
 		!cteNames.has(table) &&
 		!parts.some((part) => SYSTEM_SCHEMAS.includes(part));
 	return isTable ? [table] : [];
