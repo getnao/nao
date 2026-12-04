@@ -56,6 +56,14 @@ describe('ShareAccessPanel', () => {
 		expect(screen.getByText('Type an email above to invite someone outside the project')).toBeTruthy();
 	});
 
+	it('offers no External invite when the user cannot invite guests', () => {
+		stubScrollIntoView();
+		renderPanel({ draft: projectDraft(), canInviteGuests: false });
+
+		expect(screen.queryByText('External invite')).toBeNull();
+		expect(screen.getByPlaceholderText('Search people')).toBeTruthy();
+	});
+
 	it('opens External invite when an email is typed while the project list is folded', () => {
 		stubScrollIntoView();
 		renderPanel({ draft: projectDraft(), canInviteGuests: true });
