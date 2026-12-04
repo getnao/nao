@@ -41,6 +41,7 @@
 		"db:seed": "bun scripts/db.seed.ts",
 		"db:seed:cloud": "bun scripts/db.seed-cloud.ts",
 		"models:sync": "bun scripts/models-dev.sync.ts",
+		"wrapped:eval": "bun scripts/wrapped-politeness.eval.ts",
 		"db:check-migrations": "bun scripts/db.check-migrations.ts",
 		"format": "prettier --write .",
 		"test:tool-outputs": "PRINT_OUTPUT=true vitest run tests/components/tool-outputs/"

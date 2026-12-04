@@ -12,6 +12,7 @@ import { emailService } from '../services/email';
 import { addOrganizationMember, putOrganizationMember, removeOrganizationMember } from '../services/membership.service';
 import { configureOrganizationSso, getOrganizationSso } from '../services/organization-sso.service';
 import { addTeamMembers } from '../services/team-member';
+import { computeWrappedWordAndPoliteness } from '../services/wrapped.service';
 import { ORG_ROLES, organizationSsoConfigInputSchema } from '../types/organization';
 import { teamMembersInputSchema } from '../types/team-member';
 import { LICENSE_ACTIVITY_WINDOW } from '../types/usage';
@@ -115,6 +116,13 @@ export const organizationRoutes = {
 			);
 			return { domains: requestedDomains };
 		}),
+
+	previewWrapped: orgAdminOnlyProcedure.query(async ({ ctx }) => {
+		if (env.MODE !== 'dev') {
+			throw new TRPCError({ code: 'NOT_FOUND', message: 'The Wrapped preview only runs in dev mode.' });
+		}
+		return computeWrappedWordAndPoliteness(ctx.org.id);
+	}),
 
 	getSso: orgAdminOnlyProcedure.query(async ({ ctx }) => (isCloud ? getOrganizationSso(ctx.org.id) : null)),
 
