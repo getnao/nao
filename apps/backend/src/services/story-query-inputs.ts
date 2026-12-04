@@ -12,7 +12,6 @@ import {
 	createOwnerExecutionContext,
 	createStoryExecutionContext,
 	executeStoryQueries,
-	resolveChatQueryScope,
 	resolveStoryQueryScope,
 	type StoryExecutionContext,
 	type StoryQueryResult,
@@ -47,11 +46,11 @@ export async function executeStoryQueryWithInputs(
 		throw new Error(`Query ${queryId} not found in chat ${chatId} nor saved with its story`);
 	}
 
-	const [chatScope, executionContext] = await Promise.all([
-		resolveChatQueryScope(chatId),
+	const [storyScope, executionContext] = await Promise.all([
+		resolveStoryQueryScope(story),
 		createStoryExecutionContext(chatId, options.viewerId),
 	]);
-	const scope = { ...chatScope, ownerId: options.viewerId };
+	const scope = { ...storyScope, ownerId: options.viewerId };
 	return executeQueryWithInputs(scope, executionContext, queryId, query, inputs, options);
 }
 

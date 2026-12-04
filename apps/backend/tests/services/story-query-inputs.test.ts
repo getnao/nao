@@ -13,7 +13,12 @@ vi.mock('../../src/services/live-story', () => ({
 	resultOrStoredRows: async (_scope: unknown, queryData: Record<string, unknown>, queryId: string) => {
 		return queryData[queryId];
 	},
-	resolveChatQueryScope: async (chatId: string) => ({ projectId: 'project-1', ownerId: 'owner-1', chatId }),
+	resolveStoryQueryScope: async (story: { chatId: string }) => ({
+		projectId: 'project-1',
+		ownerId: 'owner-1',
+		chatId: story.chatId,
+		loadSqlQueries: mocks.loadStorySqlQueries,
+	}),
 }));
 vi.mock('../../src/services/story-sql-queries', () => ({ loadStorySqlQueries: mocks.loadStorySqlQueries }));
 
@@ -44,6 +49,17 @@ describe('executeStoryQueryWithInputs', () => {
 		expect(mocks.createStoryExecutionContext).toHaveBeenCalledWith('chat-1', 'viewer-1');
 		expect(mocks.executeStoryQueries.mock.calls[0][2].executionContext).toBe(VIEWER_CONTEXT);
 		expect(mocks.executeStoryQueries.mock.calls[0][0]).toMatchObject({ ownerId: 'viewer-1' });
+	});
+
+	it('finds the upstream queries of a local query among the queries saved with the story too', async () => {
+		await executeStoryQueryWithInputs(
+			STORY,
+			'query_1',
+			{ filters: { status: 'completed' } },
+			{ viewerId: 'viewer-1' },
+		);
+
+		expect(mocks.executeStoryQueries.mock.calls[0][0].loadSqlQueries).toBe(mocks.loadStorySqlQueries);
 	});
 
 	it('fails when neither the chat nor the story keeps the query', async () => {
