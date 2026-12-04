@@ -1166,7 +1166,17 @@ class TestExecuteSql:
     def test_rejects_result_above_size_limit(self):
         config = BigQueryConfig(name="test", project_id="my-project")
         mock_conn = MagicMock()
-        mock_conn.raw_sql.return_value.to_dataframe.return_value = pd.DataFrame({"padding": ["x" * 1_000]})
+        cursor = mock_conn.raw_sql.return_value
+        cursor.schema = [MagicMock(name="padding")]
+        cursor.schema[0].name = "padding"
+        consumed_rows = []
+
+        def rows():
+            for index in range(1_001):
+                consumed_rows.append(index)
+                yield ("x" * 1_000,)
+
+        cursor.__iter__.side_effect = rows
 
         with pytest.raises(QueryResultTooLargeError):
             config.execute_sql(
@@ -1174,3 +1184,23 @@ class TestExecuteSql:
                 conn=mock_conn,
                 max_result_size_bytes=1,
             )
+
+        assert len(consumed_rows) == 1_000
+        cursor.to_dataframe.assert_not_called()
+
+    def test_builds_limited_result_from_iterator(self):
+        config = BigQueryConfig(name="test", project_id="my-project")
+        mock_conn = MagicMock()
+        cursor = mock_conn.raw_sql.return_value
+        cursor.schema = [MagicMock(name="value")]
+        cursor.schema[0].name = "value"
+        cursor.__iter__.return_value = iter([(1,), (2,)])
+
+        result = config.execute_sql(
+            "SELECT value FROM small_results",
+            conn=mock_conn,
+            max_result_size_bytes=1_024,
+        )
+
+        pd.testing.assert_frame_equal(result, pd.DataFrame({"value": [1, 2]}))
+        cursor.to_dataframe.assert_not_called()

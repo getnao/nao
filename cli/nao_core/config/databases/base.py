@@ -5,6 +5,7 @@ import re
 import warnings
 from abc import ABC, abstractmethod
 from enum import Enum
+from itertools import islice
 from typing import TYPE_CHECKING, Any, cast
 
 import questionary
@@ -479,12 +480,38 @@ def _fetch_limited_dataframe(
     columns: list[str],
     max_result_size_bytes: int,
 ) -> pd.DataFrame:
+    def batches():
+        while rows := cursor.fetchmany(SQL_RESULT_FETCH_BATCH_ROWS):
+            yield rows
+
+    return _build_limited_dataframe(batches(), columns, max_result_size_bytes)
+
+
+def _fetch_limited_iterable_dataframe(
+    rows: Any,
+    columns: list[str],
+    max_result_size_bytes: int,
+) -> pd.DataFrame:
+    iterator = iter(rows)
+
+    def batches():
+        while batch := list(islice(iterator, SQL_RESULT_FETCH_BATCH_ROWS)):
+            yield batch
+
+    return _build_limited_dataframe(batches(), columns, max_result_size_bytes)
+
+
+def _build_limited_dataframe(
+    batches: Any,
+    columns: list[str],
+    max_result_size_bytes: int,
+) -> pd.DataFrame:
     import pandas as pd
 
     chunks: list[pd.DataFrame] = []
     result_size_bytes = 0
 
-    while rows := cursor.fetchmany(SQL_RESULT_FETCH_BATCH_ROWS):
+    for rows in batches:
         chunk = pd.DataFrame.from_records(rows, columns=columns)
         result_size_bytes += _dataframe_size_bytes(chunk)
 

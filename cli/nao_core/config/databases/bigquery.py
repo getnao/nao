@@ -17,7 +17,7 @@ if TYPE_CHECKING:
     import pandas as pd
     from ibis import BaseBackend
 
-from .base import DatabaseConfig, ensure_dataframe_within_limit
+from .base import DatabaseConfig, _fetch_limited_iterable_dataframe
 from .context import DatabaseContext
 
 logger = logging.getLogger(__name__)
@@ -567,12 +567,15 @@ class BigQueryConfig(DatabaseConfig):
                 sql,
                 query_job_config=self._default_dataset_job_config(),
             )
-            dataframe = cursor.to_dataframe(create_bqstorage_client=False)
+            if max_result_size_bytes is not None:
+                columns = [field.name for field in cursor.schema]
+                return _fetch_limited_iterable_dataframe(
+                    cursor,
+                    columns,
+                    max_result_size_bytes,
+                )
 
-            return ensure_dataframe_within_limit(
-                dataframe,
-                max_result_size_bytes,
-            )
+            return cursor.to_dataframe(create_bqstorage_client=False)
         finally:
             if owns_connection:
                 conn.disconnect()
