@@ -1,0 +1,275 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => ({
+	getSharedStoryGuest: vi.fn(),
+	getSharedStoryGuestChallenge: vi.fn(),
+	replaceSharedStoryGuestChallenge: vi.fn(),
+	incrementSharedStoryGuestChallengeAttempts: vi.fn(),
+	deleteSharedStoryGuestChallenge: vi.fn(),
+	sendEmail: vi.fn(),
+	emailEnabled: vi.fn(() => true),
+	getStoryById: vi.fn(),
+	getLatestVersionByStoryId: vi.fn(),
+	getStoryOwnerId: vi.fn(),
+	getStoryProjectId: vi.fn(),
+	getActiveThemeForStory: vi.fn(),
+	getStoryQueryData: vi.fn(),
+	getCustomStoryVersion: vi.fn(),
+	getStandaloneCustomStoryVersion: vi.fn(),
+	getSharedCustomStoryQueryData: vi.fn(),
+	getStandaloneCustomStoryQueryData: vi.fn(),
+	getSharedCustomStoryNarratives: vi.fn(),
+	getStandaloneCustomStoryNarratives: vi.fn(),
+	getUnattendedCustomStoryStateByStoryId: vi.fn(),
+	readStoryChartPluginSources: vi.fn(),
+	readStoryMapBoundary: vi.fn(),
+	getProjectRowSecurity: vi.fn(),
+}));
+
+vi.mock('../../src/queries/shared-story.queries', () => ({
+	getSharedStoryGuest: mocks.getSharedStoryGuest,
+	getSharedStoryGuestChallenge: mocks.getSharedStoryGuestChallenge,
+	replaceSharedStoryGuestChallenge: mocks.replaceSharedStoryGuestChallenge,
+	incrementSharedStoryGuestChallengeAttempts: mocks.incrementSharedStoryGuestChallengeAttempts,
+	deleteSharedStoryGuestChallenge: mocks.deleteSharedStoryGuestChallenge,
+}));
+vi.mock('../../src/queries/user-group.queries', () => ({
+	getProjectRowSecurity: mocks.getProjectRowSecurity,
+}));
+vi.mock('../../src/queries/story.queries', () => ({
+	getStoryById: mocks.getStoryById,
+	getLatestVersionByStoryId: mocks.getLatestVersionByStoryId,
+	getStoryOwnerId: mocks.getStoryOwnerId,
+	getStoryProjectId: mocks.getStoryProjectId,
+}));
+vi.mock('../../src/services/email', () => ({
+	emailService: { isEnabled: mocks.emailEnabled, sendEmail: mocks.sendEmail },
+}));
+vi.mock('../../src/services/custom-story', () => ({
+	getActiveThemeForStory: mocks.getActiveThemeForStory,
+	getCustomStoryVersion: mocks.getCustomStoryVersion,
+	getStandaloneCustomStoryVersion: mocks.getStandaloneCustomStoryVersion,
+	getSharedCustomStoryQueryData: mocks.getSharedCustomStoryQueryData,
+	getStandaloneCustomStoryQueryData: mocks.getStandaloneCustomStoryQueryData,
+	getSharedCustomStoryNarratives: mocks.getSharedCustomStoryNarratives,
+	getStandaloneCustomStoryNarratives: mocks.getStandaloneCustomStoryNarratives,
+}));
+vi.mock('../../src/services/custom-story-state', () => ({
+	getUnattendedCustomStoryStateByStoryId: mocks.getUnattendedCustomStoryStateByStoryId,
+}));
+vi.mock('../../src/services/chart-plugin', () => ({
+	readStoryChartPluginSources: mocks.readStoryChartPluginSources,
+}));
+vi.mock('../../src/services/story-map-boundary', () => ({
+	readStoryMapBoundary: mocks.readStoryMapBoundary,
+}));
+vi.mock('../../src/services/live-story', () => ({
+	getStoryQueryData: mocks.getStoryQueryData,
+	getStandaloneStoryLiveQueryData: vi.fn(),
+}));
+vi.mock('../../src/utils/email-builders', () => ({
+	buildStoryGuestInviteEmail: vi.fn(async () => ({ subject: 'invite' })),
+	buildStoryGuestCodeEmail: vi.fn(async () => ({ subject: 'code' })),
+}));
+vi.mock('../../src/utils/story-query-data', () => ({
+	backfillMissingQueryDataForSandbox: vi.fn(async () => ({})),
+}));
+vi.mock('../../src/utils/rate-limiter', () => ({ consumeRateLimit: vi.fn() }));
+vi.mock('../../src/services/user-group-context-access.service', () => ({
+	hasEffectiveWarehouseRestrictions: vi.fn(async () => false),
+}));
+
+import {
+	assertProjectAllowsStoryGuests,
+	getGuestCustomStoryQueryData,
+	getGuestCustomVersion,
+	getStoryGuestView,
+	requestStoryGuestCode,
+	requireVerifiedStoryGuest,
+	sendStoryGuestInvites,
+	verifyStoryGuestCode,
+} from '../../src/services/story-guest.service';
+import { storyGuestCookieName } from '../../src/utils/story-guest-cookie';
+import { generateStoryGuestToken } from '../../src/utils/story-guest-token';
+
+const GUEST_ID = '11111111-1111-4111-8111-111111111111';
+
+describe('story guests', () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		mocks.emailEnabled.mockReturnValue(true);
+		mocks.getSharedStoryGuest.mockResolvedValue({
+			id: GUEST_ID,
+			email: 'ada@example.com',
+			sharedStoryId: 'share-1',
+			storyId: 'story-1',
+			projectId: 'project-1',
+		});
+		mocks.replaceSharedStoryGuestChallenge.mockResolvedValue(undefined);
+		mocks.deleteSharedStoryGuestChallenge.mockResolvedValue(undefined);
+		mocks.sendEmail.mockResolvedValue(undefined);
+		mocks.getProjectRowSecurity.mockResolvedValue({ version: 1, tables: [] });
+	});
+
+	it('does not say whether an unknown guest exists when a code is requested', async () => {
+		mocks.getSharedStoryGuest.mockResolvedValue(null);
+
+		await expect(requestStoryGuestCode(GUEST_ID, '1.1.1.1')).resolves.toBeUndefined();
+		expect(mocks.sendEmail).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		['an invited guest', { id: GUEST_ID, email: 'ada@example.com', storyId: 'story-1', projectId: 'project-1' }],
+		['an unknown guest', null],
+	])('answers the same for %s when email is not set up', async (_label, guest) => {
+		mocks.emailEnabled.mockReturnValue(false);
+		mocks.getSharedStoryGuest.mockResolvedValue(guest);
+
+		await expect(requestStoryGuestCode(GUEST_ID, '1.1.1.1')).rejects.toMatchObject({
+			code: 'PRECONDITION_FAILED',
+		});
+	});
+
+	it('emails a code when the guest is still invited', async () => {
+		await requestStoryGuestCode(GUEST_ID, '1.1.1.1');
+
+		expect(mocks.replaceSharedStoryGuestChallenge).toHaveBeenCalledOnce();
+		expect(mocks.sendEmail).toHaveBeenCalledWith('ada@example.com', expect.objectContaining({ subject: 'code' }), {
+			throwOnError: true,
+		});
+	});
+
+	it('sets a cookie after the code matches, and refuses a used or unknown code', async () => {
+		const { hashStoryGuestCode } = await import('../../src/utils/story-guest-token');
+		mocks.getSharedStoryGuestChallenge.mockResolvedValue({
+			guestId: GUEST_ID,
+			codeHash: hashStoryGuestCode(GUEST_ID, '123456'),
+			expiresAt: new Date(Date.now() + 60_000),
+			attemptCount: 0,
+		});
+		mocks.incrementSharedStoryGuestChallengeAttempts.mockResolvedValue(1);
+
+		const { cookie } = await verifyStoryGuestCode(GUEST_ID, '123456', '1.1.1.1');
+		expect(cookie).toContain(storyGuestCookieName(GUEST_ID));
+		expect(mocks.deleteSharedStoryGuestChallenge).toHaveBeenCalledWith(GUEST_ID);
+
+		await expect(verifyStoryGuestCode(GUEST_ID, '000000', '1.1.1.1')).rejects.toMatchObject({
+			code: 'UNAUTHORIZED',
+		});
+	});
+
+	it('lets a verified guest open the story', async () => {
+		mocks.getStoryById.mockResolvedValue({ id: 'story-1', format: 'classic', projectId: 'project-1' });
+		mocks.getLatestVersionByStoryId.mockResolvedValue({
+			storyId: 'story-1',
+			title: 'Board',
+			code: '# Board',
+			slug: 'board',
+			chatId: 'chat-1',
+			isLive: false,
+			cacheSchedule: null,
+		});
+		mocks.getStoryOwnerId.mockResolvedValue('owner-1');
+		mocks.getActiveThemeForStory.mockResolvedValue(null);
+		mocks.getStoryQueryData.mockResolvedValue({ code: '# Board', queryData: {}, allowsPersistedFallback: false });
+
+		const token = generateStoryGuestToken(GUEST_ID);
+		const view = await getStoryGuestView(GUEST_ID, { [storyGuestCookieName(GUEST_ID)]: token });
+		expect(view).toMatchObject({ verified: true, title: 'Board' });
+	});
+
+	it('asks for a code when the cookie is missing', async () => {
+		await expect(getStoryGuestView(GUEST_ID, {})).resolves.toEqual({ verified: false });
+	});
+
+	it('refuses to invite guests when email is not set up', async () => {
+		mocks.emailEnabled.mockReturnValue(false);
+		await expect(
+			sendStoryGuestInvites([{ id: GUEST_ID, email: 'ada@example.com' }], {
+				sharerName: 'Owner',
+				storyTitle: 'Board',
+			}),
+		).rejects.toMatchObject({ code: 'PRECONDITION_FAILED' });
+	});
+
+	it('returns guests whose invite email did not send', async () => {
+		mocks.sendEmail.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('smtp'));
+
+		await expect(
+			sendStoryGuestInvites(
+				[
+					{ id: 'g1', email: 'ada@example.com' },
+					{ id: 'g2', email: 'bob@example.com' },
+				],
+				{ sharerName: 'Owner', storyTitle: 'Board' },
+			),
+		).resolves.toEqual([{ id: 'g2', email: 'bob@example.com' }]);
+	});
+
+	it('hides a guest link when the project restricts warehouse rows', async () => {
+		mocks.getProjectRowSecurity.mockResolvedValue({ version: 1, tables: [{ table: 'orders' }] });
+
+		await expect(assertProjectAllowsStoryGuests('project-1')).rejects.toMatchObject({
+			code: 'PRECONDITION_FAILED',
+		});
+		await expect(getStoryGuestView(GUEST_ID, {})).rejects.toMatchObject({ code: 'NOT_FOUND' });
+		await expect(requestStoryGuestCode(GUEST_ID, '1.1.1.1')).resolves.toBeUndefined();
+		expect(mocks.sendEmail).not.toHaveBeenCalled();
+	});
+
+	it('refuses custom story data when the cookie is missing', async () => {
+		await expect(requireVerifiedStoryGuest(GUEST_ID, {})).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+	});
+
+	it('opens a custom story for a verified guest as the owner saved it', async () => {
+		mocks.getStoryById.mockResolvedValue({
+			id: 'story-1',
+			format: 'custom',
+			chatId: 'chat-1',
+			slug: 'app',
+		});
+		mocks.getStoryOwnerId.mockResolvedValue('owner-1');
+		mocks.getCustomStoryVersion.mockResolvedValue({ title: 'App', version: { number: 1 } });
+		mocks.getSharedCustomStoryQueryData.mockResolvedValue({ data: [{ n: 1 }], columns: ['n'] });
+
+		const token = generateStoryGuestToken(GUEST_ID);
+		const cookies = { [storyGuestCookieName(GUEST_ID)]: token };
+		const guest = await requireVerifiedStoryGuest(GUEST_ID, cookies);
+
+		await expect(getGuestCustomVersion(guest)).resolves.toEqual({ title: 'App', version: { number: 1 } });
+		await getGuestCustomStoryQueryData(guest, 'q_revenue');
+
+		expect(mocks.getCustomStoryVersion).toHaveBeenCalledWith('chat-1', 'app', undefined);
+		expect(mocks.getSharedCustomStoryQueryData).toHaveBeenCalledWith(
+			'chat-1',
+			'app',
+			'q_revenue',
+			undefined,
+			'owner-1',
+			undefined,
+		);
+	});
+
+	it('reads a standalone custom story by its id', async () => {
+		mocks.getStoryById.mockResolvedValue({
+			id: 'story-1',
+			format: 'custom',
+			chatId: null,
+			slug: 'app',
+		});
+		mocks.getStoryOwnerId.mockResolvedValue('owner-1');
+		mocks.getStandaloneCustomStoryVersion.mockResolvedValue({ title: 'App', version: { number: 2 } });
+		mocks.getStandaloneCustomStoryQueryData.mockResolvedValue({ data: [], columns: [] });
+
+		const token = generateStoryGuestToken(GUEST_ID);
+		const guest = await requireVerifiedStoryGuest(GUEST_ID, { [storyGuestCookieName(GUEST_ID)]: token });
+
+		await expect(getGuestCustomVersion(guest, 2)).resolves.toEqual({ title: 'App', version: { number: 2 } });
+		await getGuestCustomStoryQueryData(guest, 'q_revenue', 2);
+
+		expect(mocks.getStandaloneCustomStoryVersion).toHaveBeenCalledWith('story-1', 2);
+		expect(mocks.getStandaloneCustomStoryQueryData).toHaveBeenCalledWith('story-1', 'q_revenue', 2, {
+			rerun: { inputs: undefined, viewerId: 'owner-1' },
+		});
+	});
+});
