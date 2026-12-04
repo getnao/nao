@@ -219,7 +219,7 @@ export async function getGuestCustomStoryQueryData(
 export async function getGuestCustomStoryNarratives(guest: VerifiedStoryGuest) {
 	const target = await requireGuestCustomStory(guest.storyId);
 	return target.chatId
-		? getSharedCustomStoryNarratives(target.chatId, target.slug, target.ownerId)
+		? getSharedCustomStoryNarratives(target.chatId, target.slug, { viewerUserId: target.ownerId })
 		: getStandaloneCustomStoryNarratives(target.storyId);
 }
 
