@@ -3,16 +3,19 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-
 import type { ReactNode } from 'react';
+
 import { Route } from '@/routes/__root';
 
-const mocks = vi.hoisted(() => ({ isSessionPending: false }));
+const mocks = vi.hoisted(() => ({ isSessionPending: false, pathname: '/login' }));
 
 vi.mock('@tanstack/react-router', () => ({
 	createRootRoute: (options: object) => ({ options }),
 	Outlet: () => <LoginPage />,
-	useRouterState: () => '/login',
+	useRouterState: ({ select }: { select?: (state: { location: { pathname: string } }) => unknown } = {}) => {
+		const state = { location: { pathname: mocks.pathname } };
+		return select ? select(state) : state;
+	},
 }));
 vi.mock('@/hooks/use-session-or-navigate-to-index-page', () => ({
 	useSessionOrNavigateToIndexPage: () => ({ isPending: mocks.isSessionPending }),
@@ -54,6 +57,7 @@ function renderRoot() {
 
 beforeEach(() => {
 	mocks.isSessionPending = false;
+	mocks.pathname = '/login';
 });
 
 afterEach(() => {
@@ -66,6 +70,15 @@ it('does not mount the page before the session has loaded', () => {
 	renderRoot();
 
 	expect(screen.queryByRole('button')).toBeNull();
+});
+
+it('renders a guest share link without waiting for the session', () => {
+	mocks.pathname = '/shared-story/guest-1';
+	mocks.isSessionPending = true;
+
+	renderRoot();
+
+	expect(screen.getByRole('button')).toBeTruthy();
 });
 
 it('hides the page while a signed-out session refetches, and keeps the step it was on', () => {
