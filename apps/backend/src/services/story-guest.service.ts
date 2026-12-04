@@ -36,6 +36,7 @@ import { getUnattendedCustomStoryStateByStoryId } from './custom-story-state';
 import { emailService } from './email';
 import { readStoryImages } from './story-image';
 import { readStoryMapBoundary } from './story-map-boundary';
+import { hasUserGroupFeature } from './user-group-feature-access.service';
 
 const INVALID_CODE_MESSAGE = 'That code is not valid. Ask for a new one if it has expired.';
 
@@ -49,17 +50,25 @@ export type GuestStoryView = {
 	theme: StoryThemePair | null;
 };
 
-export async function canInviteStoryGuests(projectId: string): Promise<boolean> {
-	return emailService.isEnabled() && !(await projectRestrictsWarehouseRows(projectId));
+export type StoryGuestInviter = { id: string; projectId: string };
+
+/** Guest sharing is a group feature an admin turns on; email and no row restrictions are the project-side requirements. */
+export async function canInviteStoryGuests(inviter: StoryGuestInviter): Promise<boolean> {
+	return (
+		emailService.isEnabled() &&
+		(await groupsGrantGuestSharing(inviter)) &&
+		!(await projectRestrictsWarehouseRows(inviter.projectId))
+	);
 }
 
-export function assertCanInviteStoryGuests(): void {
-	if (!emailService.isEnabled()) {
+export async function assertCanInviteStoryGuests(inviter: StoryGuestInviter): Promise<void> {
+	if (!(await groupsGrantGuestSharing(inviter))) {
 		throw new TRPCError({
-			code: 'PRECONDITION_FAILED',
-			message: 'Set up email before sharing a story with people outside nao.',
+			code: 'FORBIDDEN',
+			message: 'Guest sharing is not enabled for your user group.',
 		});
 	}
+	assertEmailSetUp();
 }
 
 export async function assertProjectAllowsStoryGuests(projectId: string): Promise<void> {
@@ -78,7 +87,7 @@ export async function sendStoryGuestInvites(
 	if (guests.length === 0) {
 		return [];
 	}
-	assertCanInviteStoryGuests();
+	assertEmailSetUp();
 	const origin = env.BETTER_AUTH_URL.replace(/\/$/, '');
 	const failed: Array<{ id: string; email: string }> = [];
 	for (const guest of guests) {
@@ -279,6 +288,19 @@ async function loadGuestStoryContent(storyId: string) {
 	}
 	const storyData = await loadStoryVersionData(version, projectId, ownerId);
 	return { storyId, title: version.title, format, code: storyData.code, queryData: storyData.queryData, theme };
+}
+
+function assertEmailSetUp(): void {
+	if (!emailService.isEnabled()) {
+		throw new TRPCError({
+			code: 'PRECONDITION_FAILED',
+			message: 'Set up email before sharing a story with people outside nao.',
+		});
+	}
+}
+
+function groupsGrantGuestSharing(inviter: StoryGuestInviter): Promise<boolean> {
+	return hasUserGroupFeature(inviter.projectId, inviter.id, 'storyGuestSharing');
 }
 
 async function projectRestrictsWarehouseRows(projectId: string): Promise<boolean> {

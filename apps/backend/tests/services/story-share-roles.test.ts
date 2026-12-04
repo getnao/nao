@@ -447,6 +447,23 @@ describe('story edit rights shared through roles', () => {
 		const settings = await getStoryShareSettings(await story(), OWNER);
 		expect(settings.guests).toEqual([expect.objectContaining({ email: 'client@example.com' })]);
 		expect(await getSharedStoryInfo(STORY_ID, PROJECT_ID)).not.toBeNull();
+		expect(mocks.assertCanInviteStoryGuests).toHaveBeenCalledWith(
+			expect.objectContaining({ id: OWNER_ID, projectId: PROJECT_ID }),
+		);
+	});
+
+	it('lets the owner keep or remove invited guests after their group loses guest sharing', async () => {
+		await save({ guests: ['client@example.com', 'other@example.com'] });
+		mocks.assertCanInviteStoryGuests.mockRejectedValue(new TRPCError({ code: 'FORBIDDEN', message: 'Blocked.' }));
+
+		await save({ guests: ['client@example.com'] });
+
+		expect((await getStoryShareSettings(await story(), OWNER)).guests).toEqual([
+			expect.objectContaining({ email: 'client@example.com' }),
+		]);
+		await expect(save({ guests: ['client@example.com', 'new@example.com'] })).rejects.toMatchObject({
+			code: 'FORBIDDEN',
+		});
 	});
 
 	it('keeps external invites when the story is shared with the whole project', async () => {

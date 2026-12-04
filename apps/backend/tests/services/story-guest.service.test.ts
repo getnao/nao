@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => ({
 	readStoryChartPluginSources: vi.fn(),
 	readStoryMapBoundary: vi.fn(),
 	getProjectRowSecurity: vi.fn(),
+	hasUserGroupFeature: vi.fn(async () => true),
 }));
 
 vi.mock('../../src/queries/shared-story.queries', () => ({
@@ -78,8 +79,12 @@ vi.mock('../../src/utils/rate-limiter', () => ({ consumeRateLimit: vi.fn() }));
 vi.mock('../../src/services/user-group-context-access.service', () => ({
 	hasEffectiveWarehouseRestrictions: vi.fn(async () => false),
 }));
+vi.mock('../../src/services/user-group-feature-access.service', () => ({
+	hasUserGroupFeature: mocks.hasUserGroupFeature,
+}));
 
 import {
+	assertCanInviteStoryGuests,
 	assertProjectAllowsStoryGuests,
 	canInviteStoryGuests,
 	getGuestCustomStoryQueryData,
@@ -94,11 +99,13 @@ import { storyGuestCookieName } from '../../src/utils/story-guest-cookie';
 import { generateStoryGuestToken } from '../../src/utils/story-guest-token';
 
 const GUEST_ID = '11111111-1111-4111-8111-111111111111';
+const INVITER = { id: 'owner-1', projectId: 'project-1' };
 
 describe('story guests', () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		mocks.emailEnabled.mockReturnValue(true);
+		mocks.hasUserGroupFeature.mockResolvedValue(true);
 		mocks.getSharedStoryGuest.mockResolvedValue({
 			id: GUEST_ID,
 			email: 'ada@example.com',
@@ -219,14 +226,31 @@ describe('story guests', () => {
 	});
 
 	it.each([
-		['email is set up and no table is restricted', true, [], true],
-		['email is not set up', false, [], false],
-		['a warehouse table is restricted', true, [{ table: 'orders' }], false],
-	])('offers guest invites only when %s', async (_label, emailEnabled, tables, expected) => {
+		['the group grants it, email is set up and no table is restricted', true, true, [], true],
+		['the group does not grant guest sharing', false, true, [], false],
+		['email is not set up', true, false, [], false],
+		['a warehouse table is restricted', true, true, [{ table: 'orders' }], false],
+	])('offers guest invites only when %s', async (_label, granted, emailEnabled, tables, expected) => {
+		mocks.hasUserGroupFeature.mockResolvedValue(granted);
 		mocks.emailEnabled.mockReturnValue(emailEnabled);
 		mocks.getProjectRowSecurity.mockResolvedValue({ version: 1, tables });
 
-		await expect(canInviteStoryGuests('project-1')).resolves.toBe(expected);
+		await expect(canInviteStoryGuests(INVITER)).resolves.toBe(expected);
+		if (expected) {
+			expect(mocks.hasUserGroupFeature).toHaveBeenCalledWith('project-1', 'owner-1', 'storyGuestSharing');
+		}
+	});
+
+	it('refuses new invites from a user whose groups do not grant guest sharing, before looking at email', async () => {
+		mocks.hasUserGroupFeature.mockResolvedValue(false);
+		mocks.emailEnabled.mockReturnValue(false);
+
+		await expect(assertCanInviteStoryGuests(INVITER)).rejects.toMatchObject({
+			code: 'FORBIDDEN',
+			message: 'Guest sharing is not enabled for your user group.',
+		});
+		mocks.hasUserGroupFeature.mockResolvedValue(true);
+		await expect(assertCanInviteStoryGuests(INVITER)).rejects.toMatchObject({ code: 'PRECONDITION_FAILED' });
 	});
 
 	it('refuses custom story data when the cookie is missing', async () => {
