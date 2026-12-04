@@ -85,6 +85,11 @@ export function initialGuestGrantsByVisibility(draft: ShareDraft): GuestGrantsBy
 	};
 }
 
+/** Every draft change counts, a folder change too, so switching back to a mode restores its guests as they were left. */
+export function rememberGuestGrants(snapshots: GuestGrantsByVisibility, draft: ShareDraft): GuestGrantsByVisibility {
+	return { ...snapshots, [draft.visibility]: guestGrantsOf(draft) };
+}
+
 /** Specific people starts empty unless those guests were already chosen in specific mode. */
 export function switchShareVisibility(
 	draft: ShareDraft,
@@ -94,7 +99,7 @@ export function switchShareVisibility(
 	if (visibility === draft.visibility) {
 		return { draft, snapshots };
 	}
-	const nextSnapshots = { ...snapshots, [draft.visibility]: guestGrantsOf(draft) };
+	const nextSnapshots = rememberGuestGrants(snapshots, draft);
 	const guests = nextSnapshots[visibility];
 	const grants =
 		visibility === 'specific' ? guests : [...draft.grants.filter((grant) => grant.kind !== 'guest'), ...guests];

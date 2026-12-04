@@ -25,6 +25,7 @@ import {
 	initialGuestGrantsByVisibility,
 	isProjectOverride,
 	projectMemberRole,
+	rememberGuestGrants,
 	setGrantRole,
 	setProjectMemberRole,
 	setRoleForWholeProject,
@@ -59,6 +60,11 @@ export function ShareAccessPanel(props: ShareAccessPanelProps) {
 	const hasNotifyToggle = canManage && props.canNotify;
 	const seenGuests = useSeenGuestCandidates(draft);
 	const [guestGrantsByVisibility, setGuestGrantsByVisibility] = useState(() => initialGuestGrantsByVisibility(draft));
+	const [rememberedDraft, setRememberedDraft] = useState(draft);
+	if (rememberedDraft !== draft) {
+		setRememberedDraft(draft);
+		setGuestGrantsByVisibility((snapshots) => rememberGuestGrants(snapshots, draft));
+	}
 	const candidates = useMemo(() => {
 		const keys = new Set(props.candidates.map((candidate) => candidate.key));
 		return [...props.candidates, ...seenGuests.filter((guest) => !keys.has(guest.key))];

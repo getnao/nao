@@ -11,6 +11,7 @@ import {
 	isShareDraftChanged,
 	isShareDraftEmpty,
 	projectMemberRole,
+	rememberGuestGrants,
 	setGrantRole,
 	setProjectMemberRole,
 	setRoleForWholeProject,
@@ -174,6 +175,28 @@ describe('share draft', () => {
 		const toSpecific = switchShareVisibility(draft, 'specific', snapshots);
 
 		expect(switchShareVisibility(toSpecific.draft, 'project', toSpecific.snapshots).draft.grants).toEqual([guest]);
+	});
+
+	it('does not bring back a guest removed in specific people after a folder moved the share to the project', () => {
+		const guest = grant(
+			{
+				key: 'guest:client@example.com',
+				kind: 'guest',
+				id: 'client@example.com',
+				name: 'client@example.com',
+				detail: 'External',
+			},
+			'viewer',
+		);
+		const draft: ShareDraft = { visibility: 'specific', projectRole: 'viewer', grants: [guest] };
+		const withoutGuest = toggleGrant(draft, guest);
+		const inOpenFolder = fitDraftToFolder(withoutGuest, null, []);
+		const snapshots = rememberGuestGrants(
+			rememberGuestGrants(initialGuestGrantsByVisibility(draft), withoutGuest),
+			inOpenFolder,
+		);
+
+		expect(switchShareVisibility(inOpenFolder, 'specific', snapshots).draft.grants).toEqual([]);
 	});
 
 	it('leaves the chosen people in place when switching back to the whole project', () => {
