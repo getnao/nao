@@ -1464,6 +1464,27 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 		pageLabel: 'Users & Groups',
 		section: 'Manage Groups',
 		search: { tab: 'groups' },
+		title: 'Guest sharing',
+		description:
+			'Choose whether group members can share stories by email with people who do not have a nao account.',
+		keywords: [
+			'guest',
+			'guests',
+			'external',
+			'outside',
+			'email invite',
+			'one-time code',
+			'share story',
+			'sharing',
+			'groups',
+		],
+		adminOnly: true,
+	},
+	{
+		page: '/settings/project/user-groups',
+		pageLabel: 'Users & Groups',
+		section: 'Manage Groups',
+		search: { tab: 'groups' },
 		title: 'Skills',
 		description:
 			'Choose which project skills a group can use, and which ones load in full at the start of every chat.',

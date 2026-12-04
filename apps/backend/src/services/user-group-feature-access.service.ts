@@ -116,6 +116,8 @@ function featureLabel(feature: UserGroupFeature): string {
 			return 'Automation creation';
 		case 'personalSkills':
 			return 'Personal skills';
+		case 'storyGuestSharing':
+			return 'Guest sharing';
 	}
 }
 
@@ -186,6 +188,10 @@ const AGENT_FEATURE_POLICIES: Record<UserGroupFeature, AgentFeaturePolicy> = {
 	personalSkills: {
 		isOffered: () => false,
 		restrictionMessage: 'Personal skills are unavailable for this user in this project.',
+	},
+	storyGuestSharing: {
+		isOffered: () => false,
+		restrictionMessage: 'Guest sharing is unavailable for this user in this project.',
 	},
 	automationCreation: {
 		restrictionMessage:

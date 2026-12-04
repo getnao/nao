@@ -143,6 +143,9 @@ vi.mock('@/main', () => ({
 			listTree: { queryOptions: vi.fn(() => ({ queryKey: ['story-folder-tree'] })) },
 			access: { queryKey: vi.fn(() => ['story-folder-access']) },
 		},
+		storyShare: {
+			getShareSettings: { queryKey: vi.fn(() => ['story-share-settings']) },
+		},
 		userGroup: {
 			overview: { queryOptions: vi.fn(), queryKey: vi.fn(() => ['overview']) },
 			configStatus: { queryOptions: vi.fn(() => ({ queryKey: ['config-status'] })) },
@@ -1025,7 +1028,7 @@ describe('UserGroupEditor', () => {
 		expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
 	});
 
-	it('invalidates effective user access and database objects with user-group queries', async () => {
+	it('invalidates effective user access, database objects and story share settings with user-group queries', async () => {
 		const queryClient = {
 			invalidateQueries: mocks.invalidateQueries,
 		} as unknown as Parameters<typeof invalidateUserGroupQueries>[0];
@@ -1034,6 +1037,7 @@ describe('UserGroupEditor', () => {
 
 		expect(mocks.invalidateQueries).toHaveBeenCalledWith({ queryKey: ['effective-access-for-user'] });
 		expect(mocks.invalidateQueries).toHaveBeenCalledWith({ queryKey: ['database-objects'] });
+		expect(mocks.invalidateQueries).toHaveBeenCalledWith({ queryKey: ['story-share-settings'] });
 	});
 
 	it('shows the active editor tab', () => {
@@ -2220,6 +2224,7 @@ describe('UserGroupUserDetail', () => {
 					customStoryCreation: false,
 					automationCreation: true,
 					personalSkills: false,
+					storyGuestSharing: false,
 				},
 				toolCallDensityPolicy: { defaultDensity: 'detailed', canChange: false },
 				databaseAccess: { mode: 'all', strict: false },
@@ -2268,6 +2273,7 @@ describe('UserGroupUserDetail', () => {
 					customStoryCreation: false,
 					automationCreation: false,
 					personalSkills: false,
+					storyGuestSharing: false,
 				},
 				toolCallDensityPolicy: { defaultDensity: 'compact', canChange: true },
 				databaseAccess: {
@@ -2327,6 +2333,7 @@ describe('UserGroupUserDetail', () => {
 					customStoryCreation: false,
 					automationCreation: false,
 					personalSkills: false,
+					storyGuestSharing: false,
 				},
 				toolCallDensityPolicy: { defaultDensity: 'detailed', canChange: false },
 				databaseAccess: { mode: 'all', strict: false },
@@ -2724,7 +2731,13 @@ function createEffectiveAccess(
 	rowPolicies: ComponentProps<typeof UserGroupUserDetail>['effectiveAccess']['rowPolicies'],
 ): ComponentProps<typeof UserGroupUserDetail>['effectiveAccess'] {
 	return {
-		features: { storyCreation: true, customStoryCreation: false, automationCreation: false, personalSkills: false },
+		features: {
+			storyCreation: true,
+			customStoryCreation: false,
+			automationCreation: false,
+			personalSkills: false,
+			storyGuestSharing: false,
+		},
 		toolCallDensityPolicy: { defaultDensity: 'compact', canChange: true },
 		databaseAccess: { mode: 'all', strict: true },
 		docsAccess: { mode: 'restricted', grants: [] },
