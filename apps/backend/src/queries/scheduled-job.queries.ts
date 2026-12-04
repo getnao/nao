@@ -1,4 +1,4 @@
-import { and, eq, inArray, like, lte, or, sql } from 'drizzle-orm';
+import { and, eq, inArray, like, lte, ne, or, type SQL, sql } from 'drizzle-orm';
 
 import s, { type DBScheduledJob, type NewScheduledJob } from '../db/abstractSchema';
 import { db, type DBExecutor } from '../db/db';
@@ -81,6 +81,9 @@ const refreshRunningJobDefinition = async (id: string, input: UpsertRecurringInp
 	};
 	if (input.maxAttempts !== undefined) {
 		set.maxAttempts = input.maxAttempts;
+	}
+	if (input.status === 'paused') {
+		set.status = 'paused';
 	}
 
 	const [row] = await db.update(s.scheduledJob).set(set).where(eq(s.scheduledJob.id, id)).returning().execute();
@@ -246,18 +249,14 @@ export const deleteProjectJobs = async (projectId: string): Promise<void> => {
 };
 
 export const rescheduleJob = async (id: string, lockedBy: string, runAt: Date): Promise<void> => {
-	await db
-		.update(s.scheduledJob)
-		.set({
-			status: 'pending',
-			runAt,
-			attempts: 0,
-			lastError: null,
-			lockedAt: null,
-			lockedBy: null,
-		})
-		.where(and(eq(s.scheduledJob.id, id), eq(s.scheduledJob.lockedBy, lockedBy)))
-		.execute();
+	await updateJobUnlessPaused(id, lockedBy, {
+		status: 'pending',
+		runAt,
+		attempts: 0,
+		lastError: null,
+		lockedAt: null,
+		lockedBy: null,
+	});
 };
 
 export const markJobFailed = async (
@@ -266,18 +265,46 @@ export const markJobFailed = async (
 	error: string,
 	nextRunAt: Date | null,
 ): Promise<void> => {
+	await updateJobUnlessPaused(id, lockedBy, {
+		status: nextRunAt ? 'pending' : 'failed',
+		runAt: nextRunAt ?? sql`${s.scheduledJob.runAt}`,
+		lastError: error,
+		lockedAt: null,
+		lockedBy: null,
+	});
+};
+
+async function updateJobUnlessPaused(
+	id: string,
+	lockedBy: string,
+	{
+		status,
+		...fields
+	}: {
+		status: DBScheduledJob['status'];
+		runAt: Date | SQL;
+		attempts?: number;
+		lastError: string | null;
+		lockedAt: Date | null;
+		lockedBy: string | null;
+	},
+): Promise<void> {
+	const ownedByWorker = and(eq(s.scheduledJob.id, id), eq(s.scheduledJob.lockedBy, lockedBy));
+	const [updated] = await db
+		.update(s.scheduledJob)
+		.set({ status, ...fields })
+		.where(and(ownedByWorker, ne(s.scheduledJob.status, 'paused')))
+		.returning({ id: s.scheduledJob.id })
+		.execute();
+	if (updated) {
+		return;
+	}
 	await db
 		.update(s.scheduledJob)
-		.set({
-			status: nextRunAt ? 'pending' : 'failed',
-			runAt: nextRunAt ?? sql`${s.scheduledJob.runAt}`,
-			lastError: error,
-			lockedAt: null,
-			lockedBy: null,
-		})
-		.where(and(eq(s.scheduledJob.id, id), eq(s.scheduledJob.lockedBy, lockedBy)))
+		.set(fields)
+		.where(and(ownedByWorker, eq(s.scheduledJob.status, 'paused')))
 		.execute();
-};
+}
 
 export const updateJobPayload = async (id: string, payload: Record<string, unknown>): Promise<void> => {
 	await db.update(s.scheduledJob).set({ payload }).where(eq(s.scheduledJob.id, id)).execute();
