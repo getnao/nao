@@ -2062,6 +2062,23 @@ describe('live story SQL execution', () => {
 
 		await expect(executeStoryLiveQuery(STANDALONE_STORY, 'query_frozen')).resolves.toEqual(savedRows);
 	});
+
+	it.each([
+		{ case: 'shows them to a viewer with full access', restricted: false },
+		{ case: 'refuses them to a viewer with restricted access', restricted: true },
+	])('$case when a chat story query has no SQL, only saved rows', async ({ restricted }) => {
+		const savedRows = { columns: ['order_id'], data: [{ order_id: 7 }] };
+		mocks.getStoryDataCacheByStoryId.mockResolvedValue({ queryData: { query_frozen: savedRows } });
+		mocks.hasEffectiveWarehouseRestrictions.mockResolvedValue(restricted);
+
+		const result = executeStoryLiveQuery({ id: 'story-chat', chatId: 'chat-1' }, 'query_frozen', {
+			viewerUserId: 'viewer-1',
+		});
+
+		await (restricted
+			? expect(result).rejects.toThrow(STORY_QUERY_ACCESS_DENIED_MESSAGE)
+			: expect(result).resolves.toEqual(savedRows));
+	});
 });
 
 function querySource(sql: string, databaseId: string | null = null, adminMode = false) {
