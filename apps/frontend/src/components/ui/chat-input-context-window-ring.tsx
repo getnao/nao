@@ -1,10 +1,9 @@
 import { useQuery } from '@tanstack/react-query';
-import type { UIMessage } from '@nao/backend/chat';
 import { cn } from '@/lib/utils';
+import { formatUsd } from '@/lib/monitoring-format';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { trpc } from '@/main';
-import { useChatId } from '@/hooks/use-chat-id';
-import { useAgentContext, useAgentMessagesSelector } from '@/contexts/agent.provider';
+import { useChatContextUsage } from '@/hooks/use-chat-context-usage';
 
 const RADIUS = 8;
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
@@ -36,6 +35,10 @@ function buildTooltipText({
 	return `${percentLabel}% · ${formatTokens(tokensUsed)}/${formatTokens(contextWindow)} context used`;
 }
 
+function buildCostText(costUsd: number | null | undefined): string | null {
+	return costUsd == null ? null : `Conversation cost: ${formatUsd(costUsd)}`;
+}
+
 function ringColor(value: number): string {
 	if (value >= 85) {
 		return 'stroke-destructive';
@@ -49,10 +52,12 @@ function ringColor(value: number): string {
 export function ContextWindowRingView({
 	tokensUsed,
 	contextWindow,
+	costUsd,
 	className,
 }: {
 	tokensUsed: number;
 	contextWindow: number;
+	costUsd?: number | null;
 	className?: string;
 }) {
 	const percentRaw = tokensUsed > 0 ? (tokensUsed / contextWindow) * 100 : 0;
@@ -60,13 +65,14 @@ export function ContextWindowRingView({
 	const clamped = clampPercent(percent);
 	const offset = CIRCUMFERENCE * (1 - clamped / 100);
 	const tooltipText = buildTooltipText({ percent: clamped, tokensUsed, contextWindow });
+	const costText = buildCostText(costUsd);
 
 	return (
 		<Tooltip delayDuration={200}>
 			<TooltipTrigger asChild>
 				<span
 					tabIndex={0}
-					aria-label={tooltipText}
+					aria-label={costText ? `${tooltipText}. ${costText}` : tooltipText}
 					className={cn(
 						'inline-flex shrink-0 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-offset-2 focus-visible:ring-offset-background',
 						className,
@@ -96,46 +102,28 @@ export function ContextWindowRingView({
 				</span>
 			</TooltipTrigger>
 			<TooltipContent side='top' align='center'>
-				{tooltipText}
+				<p>{tooltipText}</p>
+				{costText && <p>{costText}</p>}
 			</TooltipContent>
 		</Tooltip>
 	);
 }
 
 export function ContextWindowRing({ className }: { className?: string }) {
-	const chatId = useChatId();
-	const { selectedModel, isRunning } = useAgentContext();
-	const hasAssistantMessage = useAgentMessagesSelector(hasSomeAssistantMessage);
+	const { contextUsage } = useChatContextUsage();
 
-	const contextUsage = useQuery(
-		trpc.chat.getContextUsage.queryOptions(
-			{
-				chatId: chatId ?? '',
-				model: selectedModel ?? undefined,
-			},
-			{
-				enabled: !!chatId && !isRunning && hasAssistantMessage && !!selectedModel,
-				staleTime: 0,
-				refetchOnWindowFocus: false,
-			},
-		),
-	);
-
-	if (!hasAssistantMessage || contextUsage.data?.contextWindow == null) {
+	if (contextUsage?.contextWindow == null) {
 		return null;
 	}
 
 	return (
 		<ContextWindowRingView
-			tokensUsed={contextUsage.data.tokensUsed}
-			contextWindow={contextUsage.data.contextWindow}
+			tokensUsed={contextUsage.tokensUsed}
+			contextWindow={contextUsage.contextWindow}
+			costUsd={contextUsage.cost.costUsd}
 			className={className}
 		/>
 	);
-}
-
-function hasSomeAssistantMessage(messages: UIMessage[]): boolean {
-	return messages.some((message) => message.role === 'assistant');
 }
 
 export function ReplayContextWindowRing({ chatId, className }: { chatId: string; className?: string }) {
@@ -156,6 +144,7 @@ export function ReplayContextWindowRing({ chatId, className }: { chatId: string;
 		<ContextWindowRingView
 			tokensUsed={contextUsage.data.tokensUsed}
 			contextWindow={contextUsage.data.contextWindow}
+			costUsd={contextUsage.data.cost.costUsd}
 			className={className}
 		/>
 	);

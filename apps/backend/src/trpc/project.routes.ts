@@ -15,6 +15,7 @@ import {
 	LLM_ACCESS_MODES,
 	type LlmProvider,
 	type LlmSelectedModel,
+	MAX_BUDGET_LIMIT_USD,
 	providerLabel,
 	SEMANTIC_LAYER_MODES,
 } from '@nao/shared/types';
@@ -1470,6 +1471,11 @@ export const projectRoutes = {
 						model: llmSelectedModelSchema.nullable().optional(),
 					})
 					.optional(),
+				conversationCost: z
+					.object({
+						warningUsd: z.number().positive().max(MAX_BUDGET_LIMIT_USD).nullable(),
+					})
+					.optional(),
 			}),
 		)
 		.mutation(async ({ ctx, input }) => {
@@ -1486,6 +1492,7 @@ export const projectRoutes = {
 				webSearch: { ...existing.webSearch, ...input.webSearch },
 				semanticLayer: { ...existing.semanticLayer, ...input.semanticLayer },
 				subagent: { ...existing.subagent, ...input.subagent },
+				conversationCost: { ...existing.conversationCost, ...input.conversationCost },
 			};
 			posthog.capture(ctx.user.id, PostHogEvent.ProjectAgentSettingsUpdated, {
 				project_id: ctx.project.id,
@@ -1686,6 +1693,7 @@ export const projectRoutes = {
 				userId: ownerId ?? ctx.user.id,
 				model: model ?? undefined,
 				projectId,
+				showCostWithoutWarning: true,
 			});
 
 			if (!usage) {

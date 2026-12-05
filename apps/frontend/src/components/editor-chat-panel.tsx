@@ -101,6 +101,7 @@ export function EditorChatPanel({
 					getRequestBody={getRequestBody}
 					sessionEffects={sessionEffects}
 					onPendingMessageSent={session.clearPendingMessage}
+					onNewConversation={session.startOver}
 				/>
 			) : (
 				<EmptyConversation
@@ -195,12 +196,14 @@ function SessionChat({
 	getRequestBody,
 	sessionEffects,
 	onPendingMessageSent,
+	onNewConversation,
 }: {
 	session: EditorChatSession;
 	placeholder: string;
 	getRequestBody: () => Record<string, unknown>;
 	sessionEffects?: (session: EditorChatSession) => ReactNode;
 	onPendingMessageSent: () => void;
+	onNewConversation: () => void;
 }) {
 	return (
 		<ChatIdContext.Provider value={session.chatId}>
@@ -214,7 +217,11 @@ function SessionChat({
 						</ConversationContent>
 						<ConversationScrollButton />
 					</Conversation>
-					<ChatInput placeholder={placeholder} adminModeAvailable={false} />
+					<ChatInput
+						placeholder={placeholder}
+						adminModeAvailable={false}
+						onNewConversation={onNewConversation}
+					/>
 				</AgentProvider>
 			</SetChatInputCallbackProvider>
 		</ChatIdContext.Provider>
