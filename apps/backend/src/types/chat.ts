@@ -192,8 +192,6 @@ export type TokenCost = {
 
 export type ContextUsage = {
 	tokensUsed: number;
-	/** The context of the same chat with no message yet: system prompt, memories and tools. */
-	baseTokens: number;
 	contextWindow: number | null;
 	cost: ConversationCost;
 };

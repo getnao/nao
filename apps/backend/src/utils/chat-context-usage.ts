@@ -14,7 +14,7 @@ import { resolveSemanticLayerMode } from '../services/semantic-layer.service';
 import { tokenCounter } from '../services/token-counter';
 import { resolveAvailableUserGroupAccess } from '../services/user-group-availability.service';
 import type { ContextUsage, UIMessage } from '../types/chat';
-import { getConversationCost } from './conversation-cost';
+import { safeGetConversationCost } from './conversation-cost';
 import { resolveContextWindow } from './llm';
 
 export async function getChatContextUsage(opts: {
@@ -38,26 +38,24 @@ export async function getChatContextUsage(opts: {
 		: null;
 	const tools = getTools(agentSettings, undefined, { semanticLayerMode });
 	const [messages, toolTokens, contextWindow, cost] = await Promise.all([
-		buildChatModelMessages({ ...opts, projectId, tools }),
+		getChatAsModelMessages({ ...opts, projectId, tools }),
 		tokenCounter.estimateTools(tools),
 		opts.model ? resolveContextWindow(projectId, opts.model) : null,
-		getConversationCost({
+		safeGetConversationCost({
 			projectId,
 			chatId: opts.chatId,
 			warningUsd: agentSettings?.conversationCost?.warningUsd,
 			showWithoutWarning: opts.showCostWithoutWarning,
 		}),
 	]);
-	const systemMessage = messages.slice(0, 1);
 	return {
 		tokensUsed: tokenCounter.estimateMessages(messages) + toolTokens,
-		baseTokens: tokenCounter.estimateMessages(systemMessage) + toolTokens,
 		contextWindow,
 		cost,
 	};
 }
 
-async function buildChatModelMessages(opts: {
+export async function getChatAsModelMessages(opts: {
 	chatId: string;
 	userId: string;
 	projectId: string;

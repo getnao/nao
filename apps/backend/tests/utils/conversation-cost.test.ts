@@ -1,12 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { getConversationCost, resolveConversationCostTier } from '../../src/utils/conversation-cost';
+import { resolveConversationCostTier, safeGetConversationCost } from '../../src/utils/conversation-cost';
+import { logger } from '../helpers/logger-mock';
 
 const mocks = vi.hoisted(() => ({
 	getChatCost: vi.fn(),
 }));
 
 vi.mock('../../src/queries/usage.queries', () => ({ getChatCost: mocks.getChatCost }));
+vi.mock('../../src/utils/logger', () => import('../helpers/logger-mock'));
 
 describe('resolveConversationCostTier', () => {
 	it.each([
@@ -23,9 +25,10 @@ describe('resolveConversationCostTier', () => {
 	});
 });
 
-describe('getConversationCost', () => {
+describe('safeGetConversationCost', () => {
 	beforeEach(() => {
 		mocks.getChatCost.mockReset().mockResolvedValue(5);
+		logger.error.mockClear();
 	});
 
 	it.each([
@@ -37,17 +40,25 @@ describe('getConversationCost', () => {
 		'with a %s threshold and showWithoutWarning %s, returns %j',
 		async (warningUsd, showWithoutWarning, expected) => {
 			await expect(
-				getConversationCost({ projectId: 'project-id', chatId: 'chat-id', warningUsd, showWithoutWarning }),
+				safeGetConversationCost({ projectId: 'project-id', chatId: 'chat-id', warningUsd, showWithoutWarning }),
 			).resolves.toEqual(expected);
 			expect(mocks.getChatCost).toHaveBeenCalledWith('project-id', 'chat-id');
 		},
 	);
 
 	it.each([null, undefined])('hides the cost from users when the threshold is %s', async (warningUsd) => {
-		await expect(getConversationCost({ projectId: 'project-id', chatId: 'chat-id', warningUsd })).resolves.toEqual({
-			costUsd: null,
-			tier: 0,
-		});
+		await expect(
+			safeGetConversationCost({ projectId: 'project-id', chatId: 'chat-id', warningUsd }),
+		).resolves.toEqual({ costUsd: null, tier: 0 });
 		expect(mocks.getChatCost).not.toHaveBeenCalled();
+	});
+
+	it('hides the cost and logs the error when it cannot be computed', async () => {
+		mocks.getChatCost.mockRejectedValue(new Error('database is locked'));
+
+		await expect(
+			safeGetConversationCost({ projectId: 'project-id', chatId: 'chat-id', warningUsd: 2 }),
+		).resolves.toEqual({ costUsd: null, tier: 0 });
+		expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('database is locked'), expect.anything());
 	});
 });

@@ -2,11 +2,15 @@ import { CONVERSATION_COST_TIER_FACTORS, type ConversationCostTier } from '@nao/
 
 import * as usageQueries from '../queries/usage.queries';
 import type { ConversationCost } from '../types/chat';
+import { logger } from './logger';
 
 const HIDDEN_CONVERSATION_COST: ConversationCost = { costUsd: null, tier: 0 };
 
-/** Users see the cost only once an admin sets a warning threshold; admins replaying a chat always do. */
-export async function getConversationCost(opts: {
+/**
+ * Users see the cost only once an admin sets a warning threshold; admins replaying a chat always do.
+ * Hidden when it cannot be computed, so the rest of the context usage still loads.
+ */
+export async function safeGetConversationCost(opts: {
 	projectId: string;
 	chatId: string;
 	warningUsd: number | null | undefined;
@@ -16,8 +20,17 @@ export async function getConversationCost(opts: {
 	if (!warningUsd && !opts.showWithoutWarning) {
 		return HIDDEN_CONVERSATION_COST;
 	}
-	const costUsd = await usageQueries.getChatCost(opts.projectId, opts.chatId);
-	return { costUsd, tier: resolveConversationCostTier(costUsd, warningUsd) };
+	try {
+		const costUsd = await usageQueries.getChatCost(opts.projectId, opts.chatId);
+		return { costUsd, tier: resolveConversationCostTier(costUsd, warningUsd) };
+	} catch (error) {
+		logger.error(`Failed to compute conversation cost: ${String(error)}`, {
+			source: 'agent',
+			projectId: opts.projectId,
+			context: { chatId: opts.chatId },
+		});
+		return HIDDEN_CONVERSATION_COST;
+	}
 }
 
 /** How many multiples of the warning threshold the conversation has crossed: 0 below it or when either is unknown. */

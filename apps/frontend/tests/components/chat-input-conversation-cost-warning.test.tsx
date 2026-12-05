@@ -13,7 +13,6 @@ const mocks = vi.hoisted(() => ({
 		contextUsage: undefined as
 			| {
 					tokensUsed: number;
-					baseTokens: number;
 					contextWindow: number;
 					cost: { costUsd: number | null; tier: number };
 			  }
@@ -29,7 +28,7 @@ const WARNING_TEXT = /This conversation has already cost/;
 beforeEach(() => {
 	localStorage.clear();
 	mocks.navigate.mockReset();
-	setUsage({ tier: 1, tokensUsed: 80_000, baseTokens: 10_000 });
+	setUsage({ tier: 1 });
 });
 
 afterEach(() => {
@@ -38,30 +37,21 @@ afterEach(() => {
 });
 
 describe('ConversationCostWarning', () => {
-	it.each([
-		[80_000, 10_000, 'Each new message re-sends about 8× the context of a fresh conversation, so it keeps'],
-		[15_000, 10_000, 'Each new message re-sends the whole conversation, so it keeps'],
-	])('describes a context of %s tokens over a %s-token base', (tokensUsed, baseTokens, expected) => {
-		setUsage({ tier: 1, tokensUsed, baseTokens });
-
-		render(<ConversationCostWarning />);
-
-		expect(screen.getByRole('status').textContent).toContain(expected);
-	});
-
 	it('leads with what the conversation has cost so far', () => {
-		setUsage({ tier: 1, tokensUsed: 80_000, baseTokens: 10_000, costUsd: 3.2 });
+		setUsage({ tier: 1, costUsd: 3.2 });
 
 		render(<ConversationCostWarning />);
 
-		expect(screen.getByRole('status').textContent).toContain('This conversation has already cost $3.20.');
+		expect(screen.getByRole('status').textContent).toContain(
+			'This conversation has already cost $3.20. Each new message re-sends the whole conversation',
+		);
 	});
 
 	it.each([
 		['below the threshold', 0 as const, 12],
 		['when the cost is unknown', 1 as const, null],
 	])('stays hidden %s', (_label, tier, costUsd) => {
-		setUsage({ tier, tokensUsed: 80_000, baseTokens: 10_000, costUsd });
+		setUsage({ tier, costUsd });
 
 		render(<ConversationCostWarning />);
 
@@ -74,7 +64,7 @@ describe('ConversationCostWarning', () => {
 		fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
 		expect(screen.queryByText(WARNING_TEXT)).toBeNull();
 
-		setUsage({ tier: 2, tokensUsed: 160_000, baseTokens: 10_000 });
+		setUsage({ tier: 2 });
 		rerender(<ConversationCostWarning />);
 		expect(screen.getByText(WARNING_TEXT)).toBeTruthy();
 	});
@@ -107,19 +97,9 @@ describe('ConversationCostWarning', () => {
 	});
 });
 
-function setUsage({
-	tier,
-	tokensUsed,
-	baseTokens,
-	costUsd = 12,
-}: {
-	tier: ConversationCostTier;
-	tokensUsed: number;
-	baseTokens: number;
-	costUsd?: number | null;
-}) {
+function setUsage({ tier, costUsd = 12 }: { tier: ConversationCostTier; costUsd?: number | null }) {
 	mocks.usage = {
 		chatId: 'chat-1',
-		contextUsage: { tokensUsed, baseTokens, contextWindow: 200_000, cost: { costUsd, tier } },
+		contextUsage: { tokensUsed: 80_000, contextWindow: 200_000, cost: { costUsd, tier } },
 	};
 }

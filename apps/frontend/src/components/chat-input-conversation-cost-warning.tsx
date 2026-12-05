@@ -8,8 +8,6 @@ import { useLocalStorage } from '@/hooks/use-local-storage';
 import { createLocalStorage } from '@/lib/local-storage';
 import { formatUsd } from '@/lib/monitoring-format';
 
-const MIN_CONTEXT_MULTIPLE_SHOWN = 2;
-
 /** Shown by the app, never by the agent, once the conversation's cost crosses a tier the admin set. */
 export function ConversationCostWarning({ onNewConversation }: { onNewConversation?: () => void }) {
 	const { chatId, contextUsage } = useChatContextUsage();
@@ -24,7 +22,6 @@ export function ConversationCostWarning({ onNewConversation }: { onNewConversati
 			chatId={chatId}
 			tier={contextUsage.cost.tier}
 			costUsd={contextUsage.cost.costUsd}
-			contextMultiple={computeContextMultiple(contextUsage.tokensUsed, contextUsage.baseTokens)}
 			onNewConversation={onNewConversation}
 		/>
 	);
@@ -34,13 +31,11 @@ function ConversationCostWarningBanner({
 	chatId,
 	tier,
 	costUsd,
-	contextMultiple,
 	onNewConversation,
 }: {
 	chatId: string;
 	tier: ConversationCostTier;
 	costUsd: number;
-	contextMultiple: number;
 	onNewConversation?: () => void;
 }) {
 	const navigate = useNavigate();
@@ -68,9 +63,9 @@ function ConversationCostWarningBanner({
 			<div className='flex flex-1 min-w-0 flex-col items-start gap-2'>
 				<p>
 					This conversation has already cost{' '}
-					<strong className='font-medium text-foreground'>{formatUsd(costUsd)}</strong>.{' '}
-					{describeContextGrowth(contextMultiple)}, so it keeps getting more expensive. For an analysis you
-					refresh regularly, a live story is the better fit. Otherwise, start a new conversation.
+					<strong className='font-medium text-foreground'>{formatUsd(costUsd)}</strong>. Each new message
+					re-sends the whole conversation, so it keeps getting more expensive. For an analysis you refresh
+					regularly, a live story is the better fit. Otherwise, start a new conversation.
 				</p>
 				<Button variant='outline' size='sm' onClick={startNewConversation}>
 					New conversation
@@ -87,16 +82,6 @@ function ConversationCostWarningBanner({
 			</Button>
 		</div>
 	);
-}
-
-function describeContextGrowth(contextMultiple: number): string {
-	return contextMultiple >= MIN_CONTEXT_MULTIPLE_SHOWN
-		? `Each new message re-sends about ${contextMultiple}× the context of a fresh conversation`
-		: 'Each new message re-sends the whole conversation';
-}
-
-function computeContextMultiple(tokensUsed: number, baseTokens: number): number {
-	return baseTokens > 0 ? Math.floor(tokensUsed / baseTokens) : 0;
 }
 
 function dismissedTierStorage(chatId: string) {

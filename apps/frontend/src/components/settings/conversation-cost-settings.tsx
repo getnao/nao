@@ -13,14 +13,15 @@ export function ConversationCostSettings() {
 	const { isAdmin } = usePermissions();
 	const queryClient = useQueryClient();
 	const agentSettings = useQuery(trpc.project.getAgentSettings.queryOptions());
+	const savedWarningUsd = agentSettings.data?.conversationCost?.warningUsd ?? null;
+	const [draft, setDraft] = useState(formatDraft(savedWarningUsd));
 	const updateAgentSettings = useMutation(
 		trpc.project.updateAgentSettings.mutationOptions({
 			onSuccess: () =>
 				queryClient.invalidateQueries({ queryKey: trpc.project.getAgentSettings.queryOptions().queryKey }),
+			onError: () => setDraft(formatDraft(savedWarningUsd)),
 		}),
 	);
-	const savedWarningUsd = agentSettings.data?.conversationCost?.warningUsd ?? null;
-	const [draft, setDraft] = useState(formatDraft(savedWarningUsd));
 
 	useEffect(() => {
 		setDraft(formatDraft(savedWarningUsd));
@@ -28,7 +29,7 @@ export function ConversationCostSettings() {
 
 	const saveDraft = () => {
 		const warningUsd = parseDraft(draft);
-		if (warningUsd === savedWarningUsd) {
+		if (warningUsd === undefined || warningUsd === savedWarningUsd) {
 			setDraft(formatDraft(savedWarningUsd));
 			return;
 		}
@@ -76,10 +77,14 @@ function formatDraft(warningUsd: number | null): string {
 	return warningUsd === null ? '' : String(warningUsd);
 }
 
-function parseDraft(draft: string): number | null {
-	const value = Number(draft);
-	if (draft.trim() === '' || !Number.isFinite(value) || value <= 0) {
+/** Null turns the warning off and only comes from an empty field; undefined is an invalid amount to discard. */
+function parseDraft(draft: string): number | null | undefined {
+	if (draft.trim() === '') {
 		return null;
+	}
+	const value = Number(draft);
+	if (!Number.isFinite(value) || value <= 0) {
+		return undefined;
 	}
 	return Math.min(value, MAX_BUDGET_LIMIT_USD);
 }
