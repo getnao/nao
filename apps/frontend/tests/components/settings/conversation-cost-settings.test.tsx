@@ -62,13 +62,14 @@ describe('ConversationCostSettings', () => {
 		expect(mocks.updateAgentSettings).not.toHaveBeenCalled();
 	});
 
-	it('restores the saved warning when saving fails', async () => {
+	it('restores the saved warning and shows the error when saving fails', async () => {
 		mocks.updateAgentSettings.mockRejectedValue(new Error('network error'));
 		const input = await renderSettings();
 
 		submit(input, '12');
 
 		await waitFor(() => expect(input.value).toBe(String(SAVED_WARNING_USD)));
+		expect(screen.getByText('network error')).toBeTruthy();
 		expect(mocks.updateAgentSettings).toHaveBeenCalledTimes(1);
 	});
 });

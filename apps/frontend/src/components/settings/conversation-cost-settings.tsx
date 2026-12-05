@@ -69,6 +69,9 @@ export function ConversationCostSettings() {
 					</div>
 				}
 			/>
+			{updateAgentSettings.error && (
+				<p className='text-sm text-destructive'>{updateAgentSettings.error.message}</p>
+			)}
 		</SettingsCard>
 	);
 }
