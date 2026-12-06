@@ -54,12 +54,11 @@ export function ChatArtifactsMenu({ chatId, chatColumnRef, panelClassName, label
 	const { open: openSidePanel } = useSidePanelActions();
 	const artifacts = useAgentMessagesSelector(collectChatArtifacts, areChatArtifactsEqual);
 	const contextUsage = useContextUsage();
-	const tightestBudget = useTightestBudget();
 	const mentionedStories = useMentionedStories(chatId, artifacts.mentionedStories);
 	const openMentionedStory = useOpenMentionedStory(useOpenStoryInSidePanel());
 	const showsStories = sections.includes('stories');
 	const shownContextUsage = sections.includes('contextWindow') ? contextUsage : null;
-	const shownBudget = sections.includes('budget') ? tightestBudget : null;
+	const shownBudget = useTightestBudget(sections.includes('budget'));
 	const count = countChatArtifacts(artifacts, sections) + (showsStories ? mentionedStories.length : 0);
 	const isDocked = useHasRoomBesideChat(chatColumnRef);
 	const [isExpanded, setIsExpanded] = useState(false);

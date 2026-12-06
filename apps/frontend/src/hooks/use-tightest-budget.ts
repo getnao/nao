@@ -10,11 +10,11 @@ export interface TightestBudget {
 }
 
 /** The budget the user is closest to exhausting for the selected provider, refreshed after each answer. */
-export function useTightestBudget(): TightestBudget | null {
+export function useTightestBudget(isShown: boolean): TightestBudget | null {
 	const { selectedModel, isRunning } = useAgentContext();
 	const project = useQuery(trpc.project.getCurrent.queryOptions());
 	const provider = selectedModel?.provider;
-	const isBudgeted = project.data != null && !!provider && provider !== 'nao';
+	const isBudgeted = isShown && project.data != null && !!provider && provider !== 'nao';
 
 	const budgetStatus = useQuery(
 		trpc.budget.checkBudgetStatus.queryOptions(
