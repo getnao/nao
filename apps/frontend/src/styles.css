@@ -1249,6 +1249,11 @@ code.dollar:before {
 	direction: ltr;
 }
 
+.katex-display {
+	overflow-x: auto;
+	overflow-y: hidden;
+}
+
 /* dir='auto' wraps each block in a `display: contents` element, which drops Streamdown's space-y margin. */
 .assistant-markdown > [dir]:not(:last-child) > :last-child {
 	margin-block-end: calc(var(--spacing) * 4);
