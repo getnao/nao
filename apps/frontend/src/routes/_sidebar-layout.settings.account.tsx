@@ -130,7 +130,7 @@ function GeneralPage() {
 						/>
 						<SettingsControlRow
 							label='Sidebar'
-							description='Classic lists your chats. Tasks sorts chats, shared chats and automation runs by what needs you.'
+							description='Classic lists your chats. Zen sorts chats, shared chats and automation runs by what needs you.'
 							control={<SidebarModeSelector />}
 						/>
 						<SettingsControlRow

@@ -94,8 +94,8 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 		pageLabel: 'Account',
 		section: 'General Settings',
 		title: 'Sidebar',
-		description: 'Classic lists your chats. Tasks sorts chats, shared chats and automation runs by what needs you.',
-		keywords: ['tasks', 'classic', 'working', 'waiting', 'draft', 'snooze', 'settle', 'inbox', 'triage'],
+		description: 'Classic lists your chats. Zen sorts chats, shared chats and automation runs by what needs you.',
+		keywords: ['zen', 'tasks', 'classic', 'working', 'waiting', 'draft', 'snooze', 'settle', 'inbox', 'triage'],
 	},
 	{
 		page: '/settings/account',
