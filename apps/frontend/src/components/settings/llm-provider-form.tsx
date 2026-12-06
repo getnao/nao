@@ -207,6 +207,7 @@ export function LlmProviderForm({
 						<Input
 							id='provider-name'
 							type='text'
+							autoComplete='off'
 							value={field.state.value}
 							onChange={(e) => field.handleChange(e.target.value)}
 							onBlur={field.handleBlur}
@@ -238,6 +239,7 @@ export function LlmProviderForm({
 					<Input
 						id='base-url'
 						type='url'
+						autoComplete='off'
 						value={field.state.value}
 						onChange={(e) => field.handleChange(e.target.value)}
 						onBlur={field.handleBlur}
