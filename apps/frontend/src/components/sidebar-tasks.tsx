@@ -220,7 +220,7 @@ function TaskSectionHeader({
 			className='group sticky top-0 z-10 flex items-center gap-2 w-full px-2 pt-3 pb-1.5 text-sm text-muted-foreground bg-sidebar dark:bg-background cursor-pointer'
 		>
 			<span className='mr-auto'>{label}</span>
-			<span className='tabular-nums'>{count}</span>
+			<span className='text-xs tabular-nums'>{count}</span>
 			<ChevronRight
 				className={cn('size-4 shrink-0 transition-[transform,rotate] duration-200', isOpen && 'rotate-90')}
 			/>
@@ -245,9 +245,7 @@ function TaskRow({ task, context }: { task: SidebarTask; context: TaskRowContext
 			activeProps={{ className: 'text-foreground bg-sidebar-accent font-medium' }}
 		>
 			{task.status === 'working' && <Spinner className='size-3.5 shrink-0' />}
-			{(task.status === 'waiting' || activity.unread) && (
-				<span className='size-1.5 shrink-0 rounded-full bg-primary' />
-			)}
+			{(task.status === 'waiting' || activity.unread) && <TaskDot task={task} />}
 			<div className='truncate text-sm mr-auto'>{task.isOnboarding ? 'Project setup' : task.title}</div>
 			<TaskSourceIcon task={task} />
 			<div className='flex items-center group-hover:invisible group-has-data-[state=open]:invisible'>
@@ -287,6 +285,18 @@ function TaskSourceIcon({ task }: { task: SidebarTask }) {
 	);
 }
 
+/** A failed automation run shows a red dot, with the failure in its tooltip. */
+function TaskDot({ task }: { task: SidebarTask }) {
+	const failure = task.status === 'waiting' && task.source === 'automation' ? task.detail : null;
+	return (
+		<span
+			title={failure ?? undefined}
+			aria-label={failure ?? undefined}
+			className={cn('size-1.5 shrink-0 rounded-full', failure ? 'bg-destructive' : 'bg-primary')}
+		/>
+	);
+}
+
 function TaskMeta({ task }: { task: SidebarTask }) {
 	const timeAgo = useTimeAgo(task.activityAt);
 
@@ -296,9 +306,6 @@ function TaskMeta({ task }: { task: SidebarTask }) {
 				{formatSnoozedUntil(task.snoozedUntil, new Date())}
 			</span>
 		);
-	}
-	if (task.status === 'waiting' && task.source === 'automation' && task.detail) {
-		return <span className='text-xs font-medium text-destructive whitespace-nowrap'>{task.detail}</span>;
 	}
 	return <span className='text-xs text-muted-foreground whitespace-nowrap'>{timeAgo.humanReadable}</span>;
 }
