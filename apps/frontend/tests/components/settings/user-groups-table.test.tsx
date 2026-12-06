@@ -2220,6 +2220,7 @@ describe('UserGroupUserDetail', () => {
 					customStoryCreation: false,
 					automationCreation: true,
 					personalSkills: false,
+					sqlEditor: false,
 				},
 				toolCallDensityPolicy: { defaultDensity: 'detailed', canChange: false },
 				databaseAccess: { mode: 'all', strict: false },
@@ -2268,6 +2269,7 @@ describe('UserGroupUserDetail', () => {
 					customStoryCreation: false,
 					automationCreation: false,
 					personalSkills: false,
+					sqlEditor: false,
 				},
 				toolCallDensityPolicy: { defaultDensity: 'compact', canChange: true },
 				databaseAccess: {
@@ -2327,6 +2329,7 @@ describe('UserGroupUserDetail', () => {
 					customStoryCreation: false,
 					automationCreation: false,
 					personalSkills: false,
+					sqlEditor: false,
 				},
 				toolCallDensityPolicy: { defaultDensity: 'detailed', canChange: false },
 				databaseAccess: { mode: 'all', strict: false },
@@ -2724,7 +2727,13 @@ function createEffectiveAccess(
 	rowPolicies: ComponentProps<typeof UserGroupUserDetail>['effectiveAccess']['rowPolicies'],
 ): ComponentProps<typeof UserGroupUserDetail>['effectiveAccess'] {
 	return {
-		features: { storyCreation: true, customStoryCreation: false, automationCreation: false, personalSkills: false },
+		features: {
+			storyCreation: true,
+			customStoryCreation: false,
+			automationCreation: false,
+			personalSkills: false,
+			sqlEditor: false,
+		},
 		toolCallDensityPolicy: { defaultDensity: 'compact', canChange: true },
 		databaseAccess: { mode: 'all', strict: true },
 		docsAccess: { mode: 'restricted', grants: [] },

@@ -20,6 +20,7 @@ export const systemRoutes = {
 		betaSubagentsEnabled: env.BETA_SUBAGENTS_ENABLED,
 		betaCustomStoriesEnabled: env.BETA_CUSTOM_STORIES_ENABLED,
 		betaContextGraphEnabled: env.BETA_CONTEXT_GRAPH_ENABLED,
+		betaSqlEditorEnabled: env.BETA_SQL_EDITOR_ENABLED,
 	})),
 
 	version: adminProtectedProcedure.query(() => ({

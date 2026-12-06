@@ -1,7 +1,9 @@
 import { executeSemanticQuery } from '@nao/shared/tools';
+import { TRPCError } from '@trpc/server';
 import { z } from 'zod/v4';
 
 import { getLatestExecuteSqlByQueryId, type LatestExecuteSqlRow } from '../queries/execute-sql.queries';
+import { getSqlEditorCatalog, runSqlEditorQuery, writeSqlEditorQuery } from '../services/sql-editor.service';
 import {
 	compileSemanticQueryInChat,
 	describeSemanticLayerForQuery,
@@ -9,7 +11,8 @@ import {
 	updateSemanticQueryInChat,
 } from '../services/update-semantic-query';
 import { previewSqlQueryInChat, updateSqlQueryInChat } from '../services/update-sql';
-import { cloudBillingMiddleware, protectedProcedure } from './trpc';
+import { cloudBillingCanSendProcedure, cloudBillingMiddleware, protectedProcedure } from './trpc';
+import { assertUserGroupFeatureForTrpc } from './user-group-feature-access';
 
 const storedQueryInput = z.object({
 	queryId: z.string().regex(/^query_.+$/),
@@ -42,7 +45,30 @@ const cloudBillingStoredQueryProcedure = storedQueryProcedure.use(
 	),
 );
 
+/** The standalone SQL editor: open to the members whose groups grant it, with the access of those groups. */
+const sqlEditorProcedure = cloudBillingCanSendProcedure.use(async ({ ctx, next }) => {
+	await assertUserGroupFeatureForTrpc(ctx.project.id, ctx.user.id, 'sqlEditor');
+	if (!ctx.project.path) {
+		throw new TRPCError({ code: 'BAD_REQUEST', message: 'Project path does not exist.' });
+	}
+	return next({
+		ctx: { member: { projectId: ctx.project.id, projectFolder: ctx.project.path, userId: ctx.user.id } },
+	});
+});
+
+const sqlEditorTargetInput = z.object({ databaseId: z.string().optional() });
+
 export const sqlRoutes = {
+	editorCatalog: sqlEditorProcedure.query(({ ctx }) => getSqlEditorCatalog(ctx.member)),
+
+	runEditorQuery: sqlEditorProcedure
+		.input(sqlEditorTargetInput.extend({ sql: z.string().trim().min(1) }))
+		.mutation(({ ctx, input }) => runSqlEditorQuery(ctx.member, input)),
+
+	writeEditorQuery: sqlEditorProcedure
+		.input(sqlEditorTargetInput.extend({ prompt: z.string().trim().min(1).max(4000), sql: z.string().optional() }))
+		.mutation(async ({ ctx, input }) => ({ sql: await writeSqlEditorQuery(ctx.member, input) })),
+
 	previewQuery: cloudBillingStoredQueryProcedure.input(sqlEditInput).mutation(async ({ input, ctx }) => {
 		return previewSqlQueryInChat({
 			queryId: input.queryId,
