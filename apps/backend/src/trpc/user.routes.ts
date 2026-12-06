@@ -1,4 +1,4 @@
-import { SIDEBAR_MODES, TOOL_CALL_DENSITIES } from '@nao/shared/types';
+import { CHAT_PANEL_SECTIONS, SIDEBAR_MODES, TOOL_CALL_DENSITIES } from '@nao/shared/types';
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod/v4';
 
@@ -138,6 +138,7 @@ export const userRoutes = {
 			z.object({
 				toolCallDensity: z.enum(TOOL_CALL_DENSITIES).optional(),
 				sidebarMode: z.enum(SIDEBAR_MODES).optional(),
+				chatPanelSections: z.array(z.enum(CHAT_PANEL_SECTIONS)).optional(),
 			}),
 		)
 		.mutation(async ({ input, ctx }) => {

@@ -9,8 +9,13 @@ import { useAgentContext, useAgentMessagesSelector } from '@/contexts/agent.prov
 const RADIUS = 8;
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 
-function clampPercent(percent: number): number {
-	return Math.max(0, Math.min(100, percent));
+/** At least 0.1% once any token is used, so a started conversation never reads as empty. */
+function toPercent(tokensUsed: number, contextWindow: number): number {
+	if (tokensUsed <= 0) {
+		return 0;
+	}
+	const percent = parseFloat(((tokensUsed / contextWindow) * 100).toFixed(1));
+	return Math.min(100, Math.max(0.1, percent));
 }
 
 function formatTokens(n: number): string {
@@ -36,14 +41,36 @@ function buildTooltipText({
 	return `${percentLabel}% · ${formatTokens(tokensUsed)}/${formatTokens(contextWindow)} context used`;
 }
 
-function ringColor(value: number): string {
-	if (value >= 85) {
-		return 'stroke-destructive';
+type UsageLevel = 'low' | 'high' | 'critical';
+
+const RING_COLORS: Record<UsageLevel, string> = {
+	low: 'stroke-primary',
+	high: 'stroke-amber-500',
+	critical: 'stroke-destructive',
+};
+
+const BAR_COLORS: Record<UsageLevel, string> = {
+	low: 'bg-primary',
+	high: 'bg-amber-500',
+	critical: 'bg-destructive',
+};
+
+function ringColor(percent: number): string {
+	return RING_COLORS[usageLevel(percent)];
+}
+
+function barColor(percent: number): string {
+	return BAR_COLORS[usageLevel(percent)];
+}
+
+function usageLevel(percent: number): UsageLevel {
+	if (percent >= 85) {
+		return 'critical';
 	}
-	if (value >= 65) {
-		return 'stroke-amber-500';
+	if (percent >= 65) {
+		return 'high';
 	}
-	return 'stroke-primary';
+	return 'low';
 }
 
 export function ContextWindowRingView({
@@ -55,9 +82,7 @@ export function ContextWindowRingView({
 	contextWindow: number;
 	className?: string;
 }) {
-	const percentRaw = tokensUsed > 0 ? (tokensUsed / contextWindow) * 100 : 0;
-	const percent = tokensUsed > 0 ? Math.min(100, Math.max(0.1, parseFloat(percentRaw.toFixed(1)))) : 0;
-	const clamped = clampPercent(percent);
+	const clamped = toPercent(tokensUsed, contextWindow);
 	const offset = CIRCUMFERENCE * (1 - clamped / 100);
 	const tooltipText = buildTooltipText({ percent: clamped, tokensUsed, contextWindow });
 
@@ -103,6 +128,58 @@ export function ContextWindowRingView({
 }
 
 export function ContextWindowRing({ className }: { className?: string }) {
+	const contextUsage = useContextUsage();
+
+	if (!contextUsage) {
+		return null;
+	}
+
+	return (
+		<ContextWindowRingView
+			tokensUsed={contextUsage.tokensUsed}
+			contextWindow={contextUsage.contextWindow}
+			className={className}
+		/>
+	);
+}
+
+/** A labelled bar of how much of the model's context window the conversation fills. */
+export function ContextWindowBar() {
+	const contextUsage = useContextUsage();
+
+	if (!contextUsage) {
+		return null;
+	}
+
+	const percent = toPercent(contextUsage.tokensUsed, contextUsage.contextWindow);
+	return (
+		<div className='flex flex-col gap-1.5 px-2 py-1'>
+			<div className='flex items-center justify-between text-[11px] font-medium uppercase tracking-wide text-muted-foreground'>
+				<span>Context window</span>
+				<span className='normal-case tracking-normal tabular-nums'>
+					{percent.toFixed(1)}% · {formatTokens(contextUsage.tokensUsed)}/
+					{formatTokens(contextUsage.contextWindow)}
+				</span>
+			</div>
+			<div
+				role='progressbar'
+				aria-label='Context window used'
+				aria-valuenow={Math.round(percent)}
+				aria-valuemin={0}
+				aria-valuemax={100}
+				className='h-1.5 overflow-hidden rounded-full bg-muted-foreground/20'
+			>
+				<div
+					className={cn('h-full rounded-full transition-[width] duration-700', barColor(percent))}
+					style={{ width: `${percent}%` }}
+				/>
+			</div>
+		</div>
+	);
+}
+
+/** The conversation's context usage, once the agent answered and while it is not running. */
+function useContextUsage() {
 	const chatId = useChatId();
 	const { selectedModel, isRunning } = useAgentContext();
 	const hasAssistantMessage = useAgentMessagesSelector(hasSomeAssistantMessage);
@@ -121,17 +198,11 @@ export function ContextWindowRing({ className }: { className?: string }) {
 		),
 	);
 
-	if (!hasAssistantMessage || contextUsage.data?.contextWindow == null) {
+	const contextWindow = contextUsage.data?.contextWindow;
+	if (!hasAssistantMessage || contextWindow == null) {
 		return null;
 	}
-
-	return (
-		<ContextWindowRingView
-			tokensUsed={contextUsage.data.tokensUsed}
-			contextWindow={contextUsage.data.contextWindow}
-			className={className}
-		/>
-	);
+	return { tokensUsed: contextUsage.data?.tokensUsed ?? 0, contextWindow };
 }
 
 function hasSomeAssistantMessage(messages: UIMessage[]): boolean {

@@ -3,6 +3,7 @@ import { isQueryResultPart } from '@nao/shared/execute-sql-parts';
 import { getMessageDocuments } from './ai';
 import { areStoriesEqual, findStories } from './story.utils';
 import type { UIMessage, UIMessagePart } from '@nao/backend/chat';
+import type { ChatPanelSection } from '@nao/shared/types';
 import type { StorySummary } from './story.utils';
 
 export interface FileArtifact {
@@ -69,8 +70,14 @@ export function findQueryToolCallId(messages: UIMessage[], queryId: string): str
 	return collectChatArtifacts(messages).queries.find((query) => query.id === queryId)?.toolCallId;
 }
 
-export function countChatArtifacts(artifacts: ChatArtifacts, includeQueries: boolean): number {
-	return artifacts.stories.length + artifacts.files.length + (includeQueries ? artifacts.queries.length : 0);
+export function countChatArtifacts(artifacts: ChatArtifacts, sections: readonly ChatPanelSection[]): number {
+	const counts: Record<ChatPanelSection, number> = {
+		stories: artifacts.stories.length,
+		queries: artifacts.queries.length,
+		files: artifacts.files.length,
+		contextWindow: 0,
+	};
+	return sections.reduce((total, section) => total + counts[section], 0);
 }
 
 export function areChatArtifactsEqual(left: ChatArtifacts, right: ChatArtifacts): boolean {
