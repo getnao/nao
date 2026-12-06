@@ -52,6 +52,7 @@ export function SidebarTasks({
 		resumeOnboardingChatId: resumeOnboarding ? findOnboardingChatId(tasks) : undefined,
 	};
 	const groups = groupTasksByStatus(tasks);
+	const hasTopTasks = TOP_TASK_SECTIONS.some(({ status }) => groups[status].length > 0);
 
 	return (
 		<div
@@ -68,7 +69,7 @@ export function SidebarTasks({
 					</div>
 				)}
 			</div>
-			<div className='shrink-0 max-h-[45%] overflow-y-auto pt-4 pb-2'>
+			<div className={cn('min-h-0 overflow-y-auto mt-4 pb-2', hasTopTasks && 'max-h-[45%]')}>
 				<TaskSections sections={BOTTOM_TASK_SECTIONS} groups={groups} rowContext={rowContext} />
 			</div>
 		</div>
