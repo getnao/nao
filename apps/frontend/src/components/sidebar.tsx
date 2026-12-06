@@ -26,6 +26,7 @@ import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { TrialOnboardingBanner } from '@/components/onboarding/trial-onboarding-banner';
 import { useSidebar } from '@/contexts/sidebar';
+import { useCanUseSqlEditor } from '@/hooks/use-sql-assist';
 import { useCanManagePersonalSkills } from '@/hooks/use-can-manage-personal-skills';
 import { brandingAssetUrl, useBranding } from '@/hooks/use-branding';
 import { useChatViewPreferences } from '@/hooks/use-chat-view-preferences';
@@ -74,6 +75,7 @@ export function Sidebar() {
 	const { isAdmin, isContextAdmin, isOrgAdmin, isViewer } = usePermissions();
 	const canSeeAdvancedSettings = useCanSeeAdvancedSettings();
 	const canManagePersonalSkills = useCanManagePersonalSkills();
+	const canUseSqlEditor = useCanUseSqlEditor();
 	const showContextHub = isAdmin || isContextAdmin || canManagePersonalSkills;
 	const isCloud = useIsCloud();
 	const betaAutomationsEnabled = config.data?.betaAutomationsEnabled === true;
@@ -246,6 +248,7 @@ export function Sidebar() {
 								canCreateChat: !isViewer,
 								canSeeAutomations: showAutomations,
 								canSeeContextHub: showContextHub,
+								canSeeSqlEditor: canUseSqlEditor,
 								hasInboxActivity,
 							}}
 						/>

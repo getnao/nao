@@ -29,6 +29,7 @@ const BLOCKED_PASSTHROUGH_FUNCTIONS = [
 const BLOCKED_PASSTHROUGH_RE = new RegExp(`(?<![\\w"])"?(${BLOCKED_PASSTHROUGH_FUNCTIONS.join('|')})"?\\s*\\(`, 'i');
 
 const QUOTES = new Set(["'", '"', '`']);
+const QUOTED_TEXT_MARK = '?';
 const DOLLAR_QUOTE_RE = /\$(?:[A-Za-z_\P{ASCII}][\w\P{ASCII}]*)?\$/uy;
 const NAME_START_RE = /[A-Za-z_\P{ASCII}]/u;
 const NAME_RUN_RE = /[\w$\P{ASCII}]*/uy;
@@ -113,13 +114,10 @@ function hasBlockedPassthroughCall(segments: SqlSegment[]): boolean {
  * by its own SQL — it deliberately ignores limits inside subqueries/CTEs.
  */
 export function detectQueryRowLimit(sql: string): number | null {
-	const scan = scanSql(sql);
-	if ('ambiguity' in scan) {
+	const masked = maskNonCode(sql);
+	if (masked === null) {
 		return null;
 	}
-	const masked = scan.segments
-		.map((segment) => (segment.kind === 'code' ? segment.text : blank(segment.text)))
-		.join('');
 	const topLevel = extractTopLevelSql(masked);
 
 	const limitOffsetComma = /\bLIMIT\s+\d+\s*,\s*(\d+)/i.exec(topLevel);
@@ -146,6 +144,51 @@ export function detectQueryRowLimit(sql: string): number | null {
 	}
 
 	return null;
+}
+
+/**
+ * `sql` with `LIMIT limit` added to its query, or null when the query is left as written: it is not a single
+ * SELECT, it has a limit clause of its own (`LIMIT ALL` included), or its quoting cannot be read.
+ * The limit goes before the terminator and the trailing comments, so `SELECT 1; -- note` stays one statement.
+ */
+export function addRowLimit(sql: string, limit: number): string | null {
+	const masked = maskNonCode(sql, QUOTED_TEXT_MARK);
+	if (masked === null) {
+		return null;
+	}
+	const end = masked.replace(/[;\s]+$/, '').length;
+	const query = masked.slice(0, end);
+	const isUnlimitedQuery =
+		/^\s*(?:SELECT|WITH)\b/i.test(query) &&
+		!query.includes(';') &&
+		!/\b(?:LIMIT|FETCH\s+(?:FIRST|NEXT))\b/i.test(extractTopLevelSql(query)) &&
+		!/\bTOP\s*\(?\s*\d/i.test(query);
+	return isUnlimitedQuery ? `${sql.slice(0, end)}\nLIMIT ${limit}${sql.slice(end)}` : null;
+}
+
+/** How many statements `sql` holds, empty ones aside. Null when its quoting cannot be read. */
+export function countSqlStatements(sql: string): number | null {
+	const scan = scanSql(sql);
+	return 'ambiguity' in scan ? null : splitStatements(scan.segments).length;
+}
+
+/**
+ * `sql` with its comments blanked out and its strings and quoted identifiers filled with `quotedFill`: a space
+ * hides them, a mark keeps them part of the query when its end is looked for. Null when the quoting cannot be read.
+ */
+function maskNonCode(sql: string, quotedFill = ' '): string | null {
+	const scan = scanSql(sql);
+	if ('ambiguity' in scan) {
+		return null;
+	}
+	return scan.segments
+		.map((segment) => {
+			if (segment.kind === 'code') {
+				return segment.text;
+			}
+			return segment.kind === 'comment' ? blank(segment.text) : segment.text.replace(/[^\r\n]/g, quotedFill);
+		})
+		.join('');
 }
 
 /**

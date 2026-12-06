@@ -116,13 +116,19 @@ function featureLabel(feature: UserGroupFeature): string {
 			return 'Automation creation';
 		case 'personalSkills':
 			return 'Personal skills';
+		case 'sqlEditor':
+			return 'The SQL editor';
 	}
 }
 
+/** A group grants a beta feature only while the instance has it turned on. */
 export function createUserGroupFeatureFlags(features: readonly UserGroupFeature[]): UserGroupFeatureFlags {
 	const effectiveFeatures = new Set(features);
 	return Object.fromEntries(
-		USER_GROUP_FEATURES.map((feature) => [feature, effectiveFeatures.has(feature)]),
+		USER_GROUP_FEATURES.map((feature) => [
+			feature,
+			effectiveFeatures.has(feature) && (INSTANCE_FEATURE_GATES[feature]?.() ?? true),
+		]),
 	) as UserGroupFeatureFlags;
 }
 
@@ -165,6 +171,10 @@ function formatEffectiveUserGroupAccess(
 	};
 }
 
+const INSTANCE_FEATURE_GATES: Partial<Record<UserGroupFeature, () => boolean>> = {
+	sqlEditor: () => env.BETA_SQL_EDITOR_ENABLED,
+};
+
 interface AgentFeaturePolicy {
 	requiredTool?: string;
 	isOffered?: () => boolean;
@@ -186,6 +196,10 @@ const AGENT_FEATURE_POLICIES: Record<UserGroupFeature, AgentFeaturePolicy> = {
 	personalSkills: {
 		isOffered: () => false,
 		restrictionMessage: 'Personal skills are unavailable for this user in this project.',
+	},
+	sqlEditor: {
+		isOffered: () => false,
+		restrictionMessage: 'The SQL editor is unavailable for this user in this project.',
 	},
 	automationCreation: {
 		restrictionMessage:

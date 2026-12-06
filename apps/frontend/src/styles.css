@@ -1361,3 +1361,8 @@ code.dollar:before {
 .chart-editor-table th[aria-sort='descending'] .nao-table-display__sort {
 	opacity: 1;
 }
+
+/* The statement the SQL editor's AI prompt is about to rewrite. */
+.monaco-editor .sql-assist-target {
+	background: color-mix(in oklab, var(--primary) 10%, transparent);
+}

@@ -1410,6 +1410,7 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 			'custom stories',
 			'automations',
 			'personal skills',
+			'sql editor',
 			'budget',
 			'group budget',
 			'advanced settings',
