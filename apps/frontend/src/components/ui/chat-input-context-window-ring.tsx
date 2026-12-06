@@ -1,7 +1,9 @@
 import { useQuery } from '@tanstack/react-query';
 import type { UIMessage } from '@nao/backend/chat';
+import type { UsageLevel } from '@/components/ui/usage-bar';
 import { cn } from '@/lib/utils';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { UsageBar, usageLevel } from '@/components/ui/usage-bar';
 import { trpc } from '@/main';
 import { useChatId } from '@/hooks/use-chat-id';
 import { useAgentContext, useAgentMessagesSelector } from '@/contexts/agent.provider';
@@ -41,36 +43,14 @@ function buildTooltipText({
 	return `${percentLabel}% · ${formatTokens(tokensUsed)}/${formatTokens(contextWindow)} context used`;
 }
 
-type UsageLevel = 'low' | 'high' | 'critical';
-
 const RING_COLORS: Record<UsageLevel, string> = {
 	low: 'stroke-primary',
 	high: 'stroke-amber-500',
 	critical: 'stroke-destructive',
 };
 
-const BAR_COLORS: Record<UsageLevel, string> = {
-	low: 'bg-primary',
-	high: 'bg-amber-500',
-	critical: 'bg-destructive',
-};
-
 function ringColor(percent: number): string {
 	return RING_COLORS[usageLevel(percent)];
-}
-
-function barColor(percent: number): string {
-	return BAR_COLORS[usageLevel(percent)];
-}
-
-function usageLevel(percent: number): UsageLevel {
-	if (percent >= 85) {
-		return 'critical';
-	}
-	if (percent >= 65) {
-		return 'high';
-	}
-	return 'low';
 }
 
 export function ContextWindowRingView({
@@ -147,27 +127,11 @@ export function ContextWindowRing({ className }: { className?: string }) {
 export function ContextWindowBar({ tokensUsed, contextWindow }: { tokensUsed: number; contextWindow: number }) {
 	const percent = toPercent(tokensUsed, contextWindow);
 	return (
-		<div className='flex flex-col gap-1.5 px-2 py-1'>
-			<div className='flex items-center justify-between text-[11px] font-medium uppercase tracking-wide text-muted-foreground'>
-				<span>Context</span>
-				<span className='normal-case tracking-normal tabular-nums'>
-					{percent.toFixed(1)}% · {formatTokens(tokensUsed)}/{formatTokens(contextWindow)}
-				</span>
-			</div>
-			<div
-				role='progressbar'
-				aria-label='Context used'
-				aria-valuenow={Math.round(percent)}
-				aria-valuemin={0}
-				aria-valuemax={100}
-				className='h-1.5 overflow-hidden rounded-full bg-muted-foreground/20'
-			>
-				<div
-					className={cn('h-full rounded-full transition-[width] duration-700', barColor(percent))}
-					style={{ width: `${percent}%` }}
-				/>
-			</div>
-		</div>
+		<UsageBar
+			label='Context'
+			detail={`${percent.toFixed(1)}% · ${formatTokens(tokensUsed)}/${formatTokens(contextWindow)}`}
+			percent={percent}
+		/>
 	);
 }
 

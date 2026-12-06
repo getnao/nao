@@ -2,6 +2,7 @@ import { AtSign, ChevronDown, Layers, Table2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
 import type { ChatPanelSection } from '@nao/shared/types';
+import type { TightestBudget } from '@/hooks/use-tightest-budget';
 import type { ChatArtifacts, FileArtifact, QueryArtifact } from '@/lib/chat-artifacts';
 import type { StorySummary } from '@/lib/story.utils';
 import type { ResolvedStory } from '@/hooks/use-mentioned-stories';
@@ -13,13 +14,16 @@ import { StoryViewer } from '@/components/side-panel/story-viewer';
 import { Button } from '@/components/ui/button';
 import { ContextWindowBar, useContextUsage } from '@/components/ui/chat-input-context-window-ring';
 import { SearchField } from '@/components/ui/search-field';
+import { UsageBar } from '@/components/ui/usage-bar';
 import StoryIcon from '@/components/ui/story-icon';
 import { useAgentMessagesSelector } from '@/contexts/agent.provider';
 import { useSidePanelActions } from '@/contexts/side-panel';
 import { useOpenMentionedStory, useMentionedStories } from '@/hooks/use-mentioned-stories';
+import { useTightestBudget } from '@/hooks/use-tightest-budget';
 import { useToolCallDensity } from '@/hooks/use-tool-call-density';
 import { useChatPanelSections } from '@/hooks/use-user-preferences';
 import { areChatArtifactsEqual, collectChatArtifacts, countChatArtifacts } from '@/lib/chat-artifacts';
+import { formatUsd } from '@/lib/member-budget';
 import { revealToolCall } from '@/lib/tool-call-reveal';
 import { cn } from '@/lib/utils';
 
@@ -50,10 +54,12 @@ export function ChatArtifactsMenu({ chatId, chatColumnRef, panelClassName, label
 	const { open: openSidePanel } = useSidePanelActions();
 	const artifacts = useAgentMessagesSelector(collectChatArtifacts, areChatArtifactsEqual);
 	const contextUsage = useContextUsage();
+	const tightestBudget = useTightestBudget();
 	const mentionedStories = useMentionedStories(chatId, artifacts.mentionedStories);
 	const openMentionedStory = useOpenMentionedStory(useOpenStoryInSidePanel());
 	const showsStories = sections.includes('stories');
 	const shownContextUsage = sections.includes('contextWindow') ? contextUsage : null;
+	const shownBudget = sections.includes('budget') ? tightestBudget : null;
 	const count = countChatArtifacts(artifacts, sections) + (showsStories ? mentionedStories.length : 0);
 	const isDocked = useHasRoomBesideChat(chatColumnRef);
 	const [isExpanded, setIsExpanded] = useState(false);
@@ -64,7 +70,7 @@ export function ChatArtifactsMenu({ chatId, chatColumnRef, panelClassName, label
 
 	useDismissOnOutsideInteraction(rootRef, isExpanded && !isDocked, collapse);
 
-	if (count === 0 && !shownContextUsage) {
+	if (count === 0 && !shownContextUsage && !shownBudget) {
 		if (isExpanded) {
 			setIsExpanded(false);
 		}
@@ -125,12 +131,15 @@ export function ChatArtifactsMenu({ chatId, chatColumnRef, panelClassName, label
 						onOpenFile={openFile}
 						onRevealQuery={revealQuery}
 					/>
-					{shownContextUsage && (
-						<div className='border-t pt-2'>
-							<ContextWindowBar
-								tokensUsed={shownContextUsage.tokensUsed}
-								contextWindow={shownContextUsage.contextWindow}
-							/>
+					{(shownContextUsage || shownBudget) && (
+						<div className='flex flex-col gap-2 border-t pt-2'>
+							{shownContextUsage && (
+								<ContextWindowBar
+									tokensUsed={shownContextUsage.tokensUsed}
+									contextWindow={shownContextUsage.contextWindow}
+								/>
+							)}
+							{shownBudget && <BudgetBar budget={shownBudget} />}
 						</div>
 					)}
 				</div>
@@ -144,6 +153,17 @@ function useVisibleSections(): ChatPanelSection[] {
 	const [sections] = useChatPanelSections();
 	const [density] = useToolCallDensity();
 	return density === 'hidden' ? sections.filter((section) => section !== 'queries') : sections;
+}
+
+function BudgetBar({ budget }: { budget: TightestBudget }) {
+	return (
+		<UsageBar
+			label='Budget'
+			detail={`${formatUsd(budget.spendUsd, 2)}/${formatUsd(budget.limitUsd)}`}
+			percent={(budget.spendUsd / budget.limitUsd) * 100}
+			hint={`${budget.label} · resets ${budget.resetLabel}`}
+		/>
+	);
 }
 
 function PanelHeading({ count }: { count: number }) {

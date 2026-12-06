@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
 	sections: [] as ChatPanelSection[],
 	density: 'detailed' as 'detailed' | 'hidden',
 	contextUsage: null as { tokensUsed: number; contextWindow: number } | null,
+	budget: null as { label: string; spendUsd: number; limitUsd: number; resetLabel: string } | null,
 	messages: [] as UIMessage[],
 	openSidePanel: vi.fn(),
 	revealToolCall: vi.fn(),
@@ -34,6 +35,10 @@ vi.mock('@/hooks/use-user-preferences', () => ({
 
 vi.mock('@/hooks/use-tool-call-density', () => ({
 	useToolCallDensity: () => [mocks.density, vi.fn(), { canChange: true, isLoading: false }],
+}));
+
+vi.mock('@/hooks/use-tightest-budget', () => ({
+	useTightestBudget: () => mocks.budget,
 }));
 
 vi.mock('@/components/ui/chat-input-context-window-ring', () => ({
@@ -117,6 +122,7 @@ describe('ChatArtifactsMenu', () => {
 		mocks.sections = ['stories', 'queries', 'files', 'contextWindow'];
 		mocks.density = 'detailed';
 		mocks.contextUsage = { tokensUsed: 1000, contextWindow: 200000 };
+		mocks.budget = null;
 		mocks.messages = [user('u1', filePart), assistant('a1', storyPart, queryPart)];
 		mocks.openSidePanel.mockReset();
 	});
@@ -212,6 +218,17 @@ describe('ChatArtifactsMenu', () => {
 		fireEvent.click(screen.getByRole('button', { name: 'Overview (2)' }));
 		expect(screen.queryByText('Queries')).toBeNull();
 		expect(screen.getByText('Stories')).toBeDefined();
+	});
+
+	it('shows the budget the user is closest to exhausting', () => {
+		mocks.sections = ['budget'];
+		mocks.messages = [];
+		mocks.budget = { label: 'Analysts shared budget', spendUsd: 12.4, limitUsd: 50, resetLabel: 'on Monday' };
+		renderMenu(WIDE_COLUMN);
+
+		expect(screen.getByText('$12.40/$50')).toBeDefined();
+		expect(screen.getByText('Analysts shared budget · resets on Monday')).toBeDefined();
+		expect(screen.getByRole('progressbar', { name: 'Budget used' }).getAttribute('aria-valuenow')).toBe('25');
 	});
 
 	it('renders nothing when the picked sections have nothing to show', () => {

@@ -76,6 +76,7 @@ export function countChatArtifacts(artifacts: ChatArtifacts, sections: readonly 
 		queries: artifacts.queries.length,
 		files: artifacts.files.length,
 		contextWindow: 0,
+		budget: 0,
 	};
 	return sections.reduce((total, section) => total + counts[section], 0);
 }
