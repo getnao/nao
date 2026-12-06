@@ -92,13 +92,13 @@ describe('collectChatArtifacts', () => {
 		expect(collectChatArtifacts(messages)).toEqual({ stories: [], mentionedStories: [], files: [], queries: [] });
 	});
 
-	it('counts queries only when asked to', () => {
+	it('counts only the sections the panel shows', () => {
 		const artifacts = collectChatArtifacts([
 			message('a1', 'assistant', queryPart('query_a', undefined, ['x'], 1), storyPart('s', 'S')),
 		]);
 
-		expect(countChatArtifacts(artifacts, true)).toBe(2);
-		expect(countChatArtifacts(artifacts, false)).toBe(1);
+		expect(countChatArtifacts(artifacts, ['stories', 'queries', 'files'])).toBe(2);
+		expect(countChatArtifacts(artifacts, ['stories', 'files', 'contextWindow'])).toBe(1);
 	});
 
 	it('leaves out the messages carried over from a forked chat', () => {

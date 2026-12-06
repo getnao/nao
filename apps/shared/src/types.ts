@@ -213,9 +213,15 @@ export const DEFAULT_SEMANTIC_LAYER_MODE: SemanticLayerMode = 'prioritized';
 export const SIDEBAR_MODES = ['classic', 'tasks'] as const;
 export type SidebarMode = (typeof SIDEBAR_MODES)[number];
 
+export const CHAT_PANEL_SECTIONS = ['stories', 'queries', 'files', 'contextWindow', 'budget'] as const;
+export type ChatPanelSection = (typeof CHAT_PANEL_SECTIONS)[number];
+
+export const DEFAULT_CHAT_PANEL_SECTIONS: ChatPanelSection[] = ['stories', 'queries', 'contextWindow', 'budget'];
+
 export interface UserPreferences {
 	toolCallDensity?: ToolCallDensity;
 	sidebarMode?: SidebarMode;
+	chatPanelSections?: ChatPanelSection[];
 }
 
 export type UpdatedAtFilter = { mode: 'single'; value: string } | { mode: 'range'; start: string; end: string };
