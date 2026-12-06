@@ -217,7 +217,7 @@ function TaskSectionHeader({
 		<button
 			type='button'
 			onClick={onToggle}
-			className='group sticky top-0 z-10 flex items-center gap-2 w-full px-2 py-1.5 text-sm text-muted-foreground bg-sidebar dark:bg-background cursor-pointer'
+			className='group sticky top-0 z-10 flex items-center gap-2 w-full px-2 pt-3 pb-1.5 text-sm text-muted-foreground bg-sidebar dark:bg-background cursor-pointer'
 		>
 			<span className='mr-auto'>{label}</span>
 			<span className='tabular-nums'>{count}</span>
