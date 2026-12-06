@@ -290,6 +290,7 @@ function TaskDot({ task }: { task: SidebarTask }) {
 	const failure = task.status === 'waiting' && task.source === 'automation' ? task.detail : null;
 	return (
 		<span
+			role={failure ? 'img' : undefined}
 			title={failure ?? undefined}
 			aria-label={failure ?? undefined}
 			className={cn('size-1.5 shrink-0 rounded-full', failure ? 'bg-destructive' : 'bg-primary')}
