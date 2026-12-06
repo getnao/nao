@@ -104,7 +104,7 @@ export function quoteIdentifier(name: string, databaseType: string): string {
 	const isPlain =
 		/^[A-Za-z_][\w$]*$/.test(name) &&
 		!RESERVED_WORDS.has(name.toLowerCase()) &&
-		!(LOWERCASE_FOLDING_DIALECTS.has(databaseType) && name !== name.toLowerCase());
+		(UNQUOTED_NAME_FOLDING.get(databaseType)?.(name) ?? name) === name;
 	if (isPlain) {
 		return name;
 	}
@@ -291,7 +291,7 @@ function statementAround(code: string, offset: number): { start: number; end: nu
  */
 function scanSql(sql: string): { code: string; isLiteralAt: (offset: number) => boolean } {
 	const literals: { start: number; end: number; isOpenEnded: boolean }[] = [];
-	const pattern = /'(?:[^']|'')*('?)|--[^\n]*|\/\*[\s\S]*?(\*\/|$)|"(?:[^"]|"")*"?|`[^`]*`?/g;
+	const pattern = /'(?:[^']|'')*('?)|--[^\n]*|\/\*[\s\S]*?(\*\/|$)|"(?:[^"]|"")*"?|`(?:[^`\\]|``|\\[\s\S])*`?/g;
 	const code = sql.replace(pattern, (literal, closingQuote: string | undefined, closingComment, start: number) => {
 		if (literal.startsWith('"') || literal.startsWith('`')) {
 			return literal.replaceAll(';', ' ');
@@ -330,8 +330,11 @@ const RESERVED_WORDS = new Set([
 	...'all any both check column create default foreign grant primary references table to unique user'.split(' '),
 ]);
 
-/** Dialects that read an unquoted `Orders` as `orders`. */
-const LOWERCASE_FOLDING_DIALECTS = new Set(['postgres']);
+/** How a dialect reads an unquoted name: `Orders` is `orders` to PostgreSQL and `ORDERS` to Snowflake. */
+const UNQUOTED_NAME_FOLDING = new Map<string, (name: string) => string>([
+	['postgres', (name) => name.toLowerCase()],
+	['snowflake', (name) => name.toUpperCase()],
+]);
 
 const FUNCTIONS =
 	'count sum avg min max coalesce nullif cast concat lower upper trim substring replace length round abs floor ceil greatest least date_trunc extract date_diff date_add row_number rank dense_rank lag lead first_value last_value string_agg array_agg'.split(

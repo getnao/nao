@@ -102,6 +102,11 @@ describe('findStatementAt', () => {
 			'select "a;b", `c;d`| from t; select 2',
 			'select "a;b", `c;d` from t',
 		],
+		[
+			'a statement holding an escaped backtick in a quoted name',
+			'select `a``;b`, `c\\`;d`|; select 2',
+			'select `a``;b`, `c\\`;d`',
+		],
 	])('finds %s', (_, sql, expected) => {
 		const { text, offset } = withCursor(sql);
 
@@ -118,6 +123,8 @@ describe('qualifiedTableName', () => {
 		['a name with a space on bigquery', 'bigquery', 'my table', 'main.`my table`'],
 		['a reserved word', 'duckdb', 'order', 'main."order"'],
 		['a mixed-case name on postgres', 'postgres', 'Orders', 'main."Orders"'],
+		['a name that is not upper case on snowflake', 'snowflake', 'Orders', '"main"."Orders"'],
+		['no upper-case name on snowflake', 'snowflake', 'ORDERS', '"main".ORDERS'],
 		['no mixed-case name on a dialect that keeps the case', 'bigquery', 'Orders', 'main.Orders'],
 	])('quotes %s', (_, databaseType, name, expected) => {
 		expect(qualifiedTableName({ ...table('main', name, []), databaseType })).toBe(expected);
