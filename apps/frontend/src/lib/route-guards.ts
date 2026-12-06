@@ -77,8 +77,11 @@ export async function requireContextHubOrPersonalSkillsAccess() {
 /** The SQL editor opens to the non-viewers whose groups grant it. */
 export async function requireSqlEditorAccess() {
 	const project = await queryClient.ensureQueryData(trpc.project.getCurrent.queryOptions());
+	if (!project || project.userRole === 'viewer') {
+		throw redirect({ to: '/' });
+	}
 	const access = await queryClient.ensureQueryData(trpc.userGroup.effectiveAccess.queryOptions());
-	if (!project || project.userRole === 'viewer' || !access.features.sqlEditor) {
+	if (!access.features.sqlEditor) {
 		throw redirect({ to: '/' });
 	}
 }

@@ -99,8 +99,13 @@ export function qualifiedTableName(table: SqlCatalogTable): string {
 	return `${quoteIdentifier(table.schema, table.databaseType)}.${quoteIdentifier(table.table, table.databaseType)}`;
 }
 
+/** Quotes a name that would not survive unquoted: special characters, a reserved word, or a case the dialect folds away. */
 export function quoteIdentifier(name: string, databaseType: string): string {
-	if (/^[A-Za-z_][\w$]*$/.test(name)) {
+	const isPlain =
+		/^[A-Za-z_][\w$]*$/.test(name) &&
+		!RESERVED_WORDS.has(name.toLowerCase()) &&
+		!(LOWERCASE_FOLDING_DIALECTS.has(databaseType) && name !== name.toLowerCase());
+	if (isPlain) {
 		return name;
 	}
 	return BACKTICK_DIALECTS.has(databaseType) ? `\`${name}\`` : `"${name.replaceAll('"', '""')}"`;
@@ -256,11 +261,14 @@ function findCommonTableExpressions(statement: string): string[] {
 	return [...statement.matchAll(/\b([\w$]+)\s+as\s*\(/gi)].map((match) => match[1]);
 }
 
+/** A three-part name keeps to its database when the catalog knows it under that name. */
 function resolveTables(path: string[], tables: SqlCatalogTable[]): SqlCatalogTable[] {
-	const [table, schema] = [...path].reverse();
-	return tables.filter(
+	const [table, schema, database] = [...path].reverse();
+	const named = tables.filter(
 		(candidate) => isSameName(candidate.table, table) && (!schema || isSameName(candidate.schema, schema)),
 	);
+	const inDatabase = database ? named.filter((candidate) => isSameName(candidate.database, database)) : [];
+	return inDatabase.length > 0 ? inDatabase : named;
 }
 
 function splitPath(path: string): string[] {
@@ -277,11 +285,17 @@ function statementAround(code: string, offset: number): { start: number; end: nu
 	return { start, end: end === -1 ? code.length : end };
 }
 
-/** `code` is `sql` with its strings and comments blanked out, so that keywords and `;` found in it are real ones. */
+/**
+ * `code` is `sql` with its strings and comments blanked out, so that keywords and `;` found in it are real ones.
+ * Quoted names stay readable, minus the `;` they may hold.
+ */
 function scanSql(sql: string): { code: string; isLiteralAt: (offset: number) => boolean } {
 	const literals: { start: number; end: number; isOpenEnded: boolean }[] = [];
-	const pattern = /'(?:[^']|'')*('?)|--[^\n]*|\/\*[\s\S]*?(\*\/|$)/g;
+	const pattern = /'(?:[^']|'')*('?)|--[^\n]*|\/\*[\s\S]*?(\*\/|$)|"(?:[^"]|"")*"?|`[^`]*`?/g;
 	const code = sql.replace(pattern, (literal, closingQuote: string | undefined, closingComment, start: number) => {
+		if (literal.startsWith('"') || literal.startsWith('`')) {
+			return literal.replaceAll(';', ' ');
+		}
 		const isOpenEnded = literal.startsWith('--') || closingQuote === '' || closingComment === '';
 		literals.push({ start, end: start + literal.length, isOpenEnded });
 		return literal.replace(/[^\n]/g, ' ');
@@ -309,6 +323,15 @@ const KEYWORDS = [
 	...['GROUP BY', 'ORDER BY', 'PARTITION BY', 'LEFT JOIN', 'RIGHT JOIN', 'INNER JOIN', 'FULL OUTER JOIN'],
 	...['CROSS JOIN', 'UNION ALL', 'IS NOT NULL', 'NULLS FIRST', 'NULLS LAST'],
 ];
+
+const RESERVED_WORDS = new Set([
+	...NOT_AN_ALIAS,
+	...KEYWORDS.flatMap((keyword) => keyword.toLowerCase().split(' ')),
+	...'all any both check column create default foreign grant primary references table to unique user'.split(' '),
+]);
+
+/** Dialects that read an unquoted `Orders` as `orders`. */
+const LOWERCASE_FOLDING_DIALECTS = new Set(['postgres']);
 
 const FUNCTIONS =
 	'count sum avg min max coalesce nullif cast concat lower upper trim substring replace length round abs floor ceil greatest least date_trunc extract date_diff date_add row_number rank dense_rank lag lead first_value last_value string_agg array_agg'.split(

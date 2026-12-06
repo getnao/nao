@@ -52,8 +52,9 @@ export function SqlCodeEditor({ value, onChange, onMount, onRun, readOnly, assis
 			if (model) {
 				tablesByModel.set(model, () => live.current.assist?.tables);
 			}
+			const canAssist = () => Boolean(live.current.assist) && !live.current.readOnly;
 			const openPrompt = () => {
-				if (!live.current.assist || live.current.readOnly) {
+				if (!canAssist()) {
 					return;
 				}
 				promptRef.current ??= openAssistPrompt(mounted, monaco);
@@ -62,12 +63,11 @@ export function SqlCodeEditor({ value, onChange, onMount, onRun, readOnly, assis
 			mounted.addAction({ id: SQL_ASSIST_ACTION_ID, label: 'Write SQL with AI', run: openPrompt });
 			mounted.onKeyDown((event) => {
 				const isShortcut = (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey;
-				const handler =
-					event.keyCode === monaco.KeyCode.KeyL
-						? openPrompt
-						: event.keyCode === monaco.KeyCode.Enter
-							? live.current.onRun
-							: undefined;
+				const handlers = {
+					[monaco.KeyCode.KeyL]: canAssist() ? openPrompt : undefined,
+					[monaco.KeyCode.Enter]: live.current.onRun,
+				};
+				const handler = handlers[event.keyCode];
 				if (isShortcut && handler) {
 					event.preventDefault();
 					event.stopPropagation();

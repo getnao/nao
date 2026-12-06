@@ -56,17 +56,23 @@ const sqlEditorProcedure = cloudBillingCanSendProcedure.use(async ({ ctx, next }
 	});
 });
 
+const MAX_EDITOR_SQL_LENGTH = 100_000;
 const sqlEditorTargetInput = z.object({ databaseId: z.string().optional() });
 
 export const sqlRoutes = {
 	editorCatalog: sqlEditorProcedure.query(({ ctx }) => getSqlEditorCatalog(ctx.member)),
 
 	runEditorQuery: sqlEditorProcedure
-		.input(sqlEditorTargetInput.extend({ sql: z.string().trim().min(1) }))
+		.input(sqlEditorTargetInput.extend({ sql: z.string().trim().min(1).max(MAX_EDITOR_SQL_LENGTH) }))
 		.mutation(({ ctx, input }) => runSqlEditorQuery(ctx.member, input)),
 
 	writeEditorQuery: sqlEditorProcedure
-		.input(sqlEditorTargetInput.extend({ prompt: z.string().trim().min(1).max(4000), sql: z.string().optional() }))
+		.input(
+			sqlEditorTargetInput.extend({
+				prompt: z.string().trim().min(1).max(4000),
+				sql: z.string().max(MAX_EDITOR_SQL_LENGTH).optional(),
+			}),
+		)
 		.mutation(async ({ ctx, input }) => ({ sql: await writeSqlEditorQuery(ctx.member, input) })),
 
 	previewQuery: cloudBillingStoredQueryProcedure.input(sqlEditInput).mutation(async ({ input, ctx }) => {

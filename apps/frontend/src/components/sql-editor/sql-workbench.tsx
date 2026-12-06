@@ -1,5 +1,5 @@
 import { useMemo, useRef } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation } from '@tanstack/react-query';
 import { AlignLeft, Loader2, Play, Sparkles } from 'lucide-react';
 import type { editor } from 'monaco-editor';
 import type { SqlCatalogTable } from '@/lib/sql-autocomplete';
@@ -29,11 +29,18 @@ interface SqlDraft {
 	databaseId?: string;
 }
 
-/** The SQL editor page: the tables the member can read, an editor on the selected connection and the result of the last run. */
-export function SqlWorkbench() {
+/**
+ * The SQL editor page: the tables of the selected connection the member can read, an editor on that connection
+ * and the result of the last run. Mount one per project: the draft is read once, from the project's own slot.
+ */
+export function SqlWorkbench({ projectId }: { projectId: string }) {
 	const catalog = useSqlEditorCatalog();
 	const run = useMutation(trpc.sql.runEditorQuery.mutationOptions());
-	const [draft, setDraft] = useLocalStorage(useDraftStorage());
+	const draftStorage = useMemo(
+		() => createLocalStorage<SqlDraft>(`nao-sql-editor-draft:${projectId}`, { sql: '' }),
+		[projectId],
+	);
+	const [draft, setDraft] = useLocalStorage(draftStorage);
 	const editorRef = useRef<editor.IStandaloneCodeEditor | null>(null);
 
 	const databases = catalog.data?.databases ?? [];
@@ -71,7 +78,7 @@ export function SqlWorkbench() {
 		<ResizablePanelGroup orientation='horizontal' className='min-h-0 flex-1'>
 			<ResizablePanel id='tables' defaultSize='22%' minSize={180} className='bg-sidebar/40'>
 				<SqlTableTree
-					tables={catalog.data?.tables ?? []}
+					tables={assist?.tables ?? []}
 					onInsert={insertAtCursor}
 					onPreview={(table) => runSql(previewQuery(table))}
 				/>
@@ -240,10 +247,4 @@ function previewQuery(table: SqlCatalogTable): string {
 	return TOP_CLAUSE_DIALECTS.has(table.databaseType)
 		? `SELECT TOP ${PREVIEW_ROWS} * FROM ${name}`
 		: `SELECT * FROM ${name} LIMIT ${PREVIEW_ROWS}`;
-}
-
-/** One draft per project, kept in the browser so the query survives a reload. The route loads the project before it renders. */
-function useDraftStorage() {
-	const projectId = useQuery(trpc.project.getCurrent.queryOptions()).data?.id;
-	return useMemo(() => createLocalStorage<SqlDraft>(`nao-sql-editor-draft:${projectId}`, { sql: '' }), [projectId]);
 }

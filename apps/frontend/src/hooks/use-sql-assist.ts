@@ -25,15 +25,22 @@ export function useSqlEditorCatalog(isEnabled = true) {
 	});
 }
 
-/** Autocomplete and AI writing for a SQL editor on `databaseId`; undefined for members without the SQL editor. */
+/**
+ * Autocomplete and AI writing for a SQL editor on the connection `databaseId`, with the tables of that connection.
+ * Undefined for members without the SQL editor and for a database it does not serve, like the local DuckDB.
+ */
 export function useSqlAssist(databaseId: string | undefined, isEnabled = true): SqlAssist | undefined {
-	const tables = useSqlEditorCatalog(isEnabled).data?.tables;
+	const catalog = useSqlEditorCatalog(isEnabled).data;
 	const { mutateAsync: writeQuery } = useMutation(trpc.sql.writeEditorQuery.mutationOptions());
 
 	return useMemo(() => {
-		if (!tables) {
+		const connectionId = databaseId ?? (catalog?.databases.length === 1 ? catalog.databases[0].id : undefined);
+		if (!catalog?.databases.some((database) => database.id === connectionId)) {
 			return undefined;
 		}
-		return { tables, write: async (request) => (await writeQuery({ ...request, databaseId })).sql };
-	}, [tables, databaseId, writeQuery]);
+		return {
+			tables: catalog.tables.filter((table) => table.databaseId === connectionId),
+			write: async (request) => (await writeQuery({ ...request, databaseId: connectionId })).sql,
+		};
+	}, [catalog, databaseId, writeQuery]);
 }

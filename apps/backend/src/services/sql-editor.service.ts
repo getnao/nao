@@ -8,7 +8,7 @@ import { llmTelemetry } from '../agents/telemetry';
 import { executeQuery } from '../agents/tools/execute-sql';
 import { getDatabaseContextCatalog } from '../agents/user-rules';
 import { type ConfiguredDatabase, extractConfiguredDatabases } from '../utils/nao-config';
-import { detectQueryRowLimit, isReadOnlySqlQuery } from '../utils/sql-filter';
+import { addRowLimit, countSqlStatements, isReadOnlySqlQuery } from '../utils/sql-filter';
 import { buildChatlessToolContext } from './agent';
 import { resolveUserBackgroundModel } from './background-model.service';
 import { isWarehouseTableAllowed, resolveProjectContextAccess } from './user-group-context-access.service';
@@ -29,6 +29,8 @@ export interface SqlEditorMember {
 }
 
 export interface SqlEditorTable {
+	/** The connection the table is queried on. */
+	databaseId: string;
 	databaseType: string;
 	database: string;
 	schema: string;
@@ -53,19 +55,24 @@ export interface SqlEditorResult {
 /** The connections of the project and the tables and columns the member's groups let them read. */
 export async function getSqlEditorCatalog(member: SqlEditorMember): Promise<SqlEditorCatalog> {
 	const access = await resolveProjectContextAccess(member.projectId, member.userId, member.projectFolder);
+	const databases = listWarehouseDatabases(member.projectFolder);
 	const tables = getDatabaseContextCatalog(member.projectFolder)
 		.objects.filter(
 			(table) =>
 				isWarehouseTableAllowed(access.warehouseTableAccess, table) &&
 				getWarehouseColumnSecurityTable(access.warehouseColumnSecurity, table)?.access !== 'blocked',
 		)
-		.map((table) => ({
-			...table,
-			columns: table.columns.filter((column) =>
+		.flatMap((table) => {
+			const databaseId = findConnectionId(databases, table);
+			if (!databaseId) {
+				return [];
+			}
+			const columns = table.columns.filter((column) =>
 				isWarehouseColumnAllowed(access.warehouseColumnSecurity, table, column),
-			),
-		}));
-	return { databases: listWarehouseDatabases(member.projectFolder), tables };
+			);
+			return [{ ...table, databaseId, columns }];
+		});
+	return { databases: databases.map(({ id, type }) => ({ id, type })), tables };
 }
 
 /** Runs under the same guards as the agent's execute_sql: table, column and row security, read-only unless writes are enabled. */
@@ -74,6 +81,9 @@ export async function runSqlEditorQuery(
 	query: { sql: string; databaseId?: string },
 ): Promise<SqlEditorResult> {
 	const database = requireWarehouseDatabase(member.projectFolder, query.databaseId);
+	if ((countSqlStatements(query.sql) ?? 1) > 1) {
+		throw badRequest('The SQL editor runs one statement at a time. Select the statement to run.');
+	}
 	const context = await buildChatlessToolContext({
 		projectId: member.projectId,
 		userId: member.userId,
@@ -109,7 +119,7 @@ export async function writeSqlEditorQuery(
 	}
 
 	const catalog = await getSqlEditorCatalog(member);
-	const tables = catalog.tables.filter((table) => !database?.type || table.databaseType === database.type);
+	const tables = catalog.tables.filter((table) => !database || table.databaseId === database.id);
 	const { text } = await generateText({
 		...disableModelReasoning(model.provider, model.model),
 		system: buildWriterSystemPrompt(database?.type, rankTables(tables, `${request.prompt}\n${request.sql ?? ''}`)),
@@ -128,15 +138,9 @@ export async function applyDefaultRowLimit(
 	sql: string,
 	databaseType: string | undefined,
 ): Promise<{ sql: string; defaultLimit: number | null }> {
-	const isLimitable =
-		!DIALECTS_WITHOUT_LIMIT_CLAUSE.has(databaseType ?? '') &&
-		/^(?:\s|--[^\n]*\n|\/\*[\s\S]*?\*\/)*(?:select|with)\b/i.test(sql) &&
-		detectQueryRowLimit(sql) === null &&
-		(await isReadOnlySqlQuery(sql));
-	if (!isLimitable) {
-		return { sql, defaultLimit: null };
-	}
-	return { sql: `${sql.replace(/[;\s]+$/, '')}\nLIMIT ${DEFAULT_ROW_LIMIT}`, defaultLimit: DEFAULT_ROW_LIMIT };
+	const isLimitable = !DIALECTS_WITHOUT_LIMIT_CLAUSE.has(databaseType ?? '') && (await isReadOnlySqlQuery(sql));
+	const limited = isLimitable ? addRowLimit(sql, DEFAULT_ROW_LIMIT) : null;
+	return limited === null ? { sql, defaultLimit: null } : { sql: limited, defaultLimit: DEFAULT_ROW_LIMIT };
 }
 
 /** The tables the request most likely needs, best first: the model gets the columns of the first ones only. */
@@ -187,15 +191,28 @@ function stripCodeFence(text: string): string {
 		.trim();
 }
 
-function listWarehouseDatabases(projectFolder: string): Pick<ConfiguredDatabase, 'id' | 'type'>[] {
-	return extractConfiguredDatabases(projectFolder)
-		.filter((database) => database.id !== LOCAL_DATABASE_ID)
-		.map(({ id, type }) => ({ id, type }));
+function listWarehouseDatabases(projectFolder: string): ConfiguredDatabase[] {
+	return extractConfiguredDatabases(projectFolder).filter((database) => database.id !== LOCAL_DATABASE_ID);
 }
 
-/** Undefined when the project has a single connection and the request names none: the warehouse service picks it. */
+/** The connection a synced table belongs to: among those of its type, the one whose config names its database. */
+function findConnectionId(
+	databases: ConfiguredDatabase[],
+	table: { databaseType: string; database: string },
+): string | undefined {
+	const candidates = databases.filter((database) => database.type === table.databaseType);
+	const named = candidates.find((database) =>
+		[database.database, database.project_id, database.catalog].includes(table.database),
+	);
+	return (named ?? candidates[0])?.id;
+}
+
+/** The named connection, or the only one of the project. Undefined when the project has none. */
 function requireWarehouseDatabase(projectFolder: string, databaseId: string | undefined) {
 	const databases = listWarehouseDatabases(projectFolder);
+	if (!databaseId && databases.length > 1) {
+		throw badRequest('This project has several warehouse connections: choose the one to query.');
+	}
 	const database = databaseId ? databases.find((candidate) => candidate.id === databaseId) : databases[0];
 	if (databaseId && !database) {
 		throw badRequest(`Database "${databaseId}" is not a warehouse connection of this project.`);

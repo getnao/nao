@@ -74,18 +74,33 @@ describe('SQL editor', () => {
 		const catalog = await getSqlEditorCatalog(member);
 
 		expect(catalog.databases.map((database) => database.id)).toEqual(['warehouse', 'legacy']);
-		expect(catalog.tables.map((table) => [table.table, table.columns])).toEqual([
-			['orders', ['order_id', 'amount']],
-			['customers', ['customer_id']],
+		expect(catalog.tables.map((table) => [table.databaseId, table.table, table.columns])).toEqual([
+			['warehouse', 'orders', ['order_id', 'amount']],
+			['warehouse', 'customers', ['customer_id']],
 		]);
+	});
+
+	it('gives each table the connection whose config names its database', async () => {
+		mocks.extractConfiguredDatabases.mockReturnValue([
+			{ id: 'sales', type: 'duckdb', database: 'sales' },
+			{ id: 'shop', type: 'duckdb', database: 'jaffle_shop' },
+		]);
+		mocks.getDatabaseContextCatalog.mockReturnValue({
+			syncState: 'ready',
+			objects: [orders, { ...customers, databaseType: 'postgres' }],
+		});
+
+		const catalog = await getSqlEditorCatalog(member);
+
+		expect(catalog.tables.map((table) => [table.databaseId, table.table])).toEqual([['shop', 'orders']]);
 	});
 
 	it.each([
 		[
 			'a query without a limit',
-			'select * from orders;\n',
+			'select * from orders; -- all of them\n',
 			'duckdb',
-			`select * from orders\nLIMIT ${DEFAULT_ROW_LIMIT}`,
+			`select * from orders\nLIMIT ${DEFAULT_ROW_LIMIT}; -- all of them\n`,
 		],
 		['a query starting with a comment', '-- top\nwith o as (select 1) select * from o', 'duckdb', undefined],
 	])('limits %s', async (_, sql, databaseType, expected) => {
@@ -124,19 +139,21 @@ describe('SQL editor', () => {
 	});
 
 	it.each([
-		['a connection the project does not have', 'unknown'],
-		["nao's local database", 'duckdb_local'],
-	])('refuses to run on %s', async (_, databaseId) => {
-		await expect(runSqlEditorQuery(member, { sql: 'select 1', databaseId })).rejects.toMatchObject({
-			code: 'BAD_REQUEST',
-		});
+		['a connection the project does not have', 'select 1', 'unknown'],
+		["nao's local database", 'select 1', 'duckdb_local'],
+		['no connection when the project has several', 'select 1', undefined],
+		['several statements at once', 'select 1; select 2', 'warehouse'],
+	])('refuses to run on %s', async (_, sql, databaseId) => {
+		await expect(runSqlEditorQuery(member, { sql, databaseId })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
 		expect(mocks.executeQuery).not.toHaveBeenCalled();
 	});
 
 	it('reports a failed query as a bad request carrying the warehouse message', async () => {
 		mocks.executeQuery.mockRejectedValue(new Error('Table "nope" does not exist'));
 
-		await expect(runSqlEditorQuery(member, { sql: 'select * from nope' })).rejects.toMatchObject({
+		await expect(
+			runSqlEditorQuery(member, { sql: 'select * from nope', databaseId: 'warehouse' }),
+		).rejects.toMatchObject({
 			code: 'BAD_REQUEST',
 			message: 'Table "nope" does not exist',
 		});
@@ -167,7 +184,9 @@ describe('SQL editor', () => {
 	it('refuses to write SQL when the member has no model to run it on', async () => {
 		mocks.resolveUserBackgroundModel.mockResolvedValue(null);
 
-		await expect(writeSqlEditorQuery(member, { prompt: 'count orders' })).rejects.toMatchObject({
+		await expect(
+			writeSqlEditorQuery(member, { prompt: 'count orders', databaseId: 'warehouse' }),
+		).rejects.toMatchObject({
 			code: 'BAD_REQUEST',
 		});
 		expect(mocks.generateText).not.toHaveBeenCalled();

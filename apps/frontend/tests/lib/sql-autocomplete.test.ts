@@ -37,6 +37,22 @@ describe('completeSql', () => {
 		expect(labels).toEqual(expect.arrayContaining(['GROUP BY', 'coalesce']));
 	});
 
+	it('reads a three-part table name in its own database when the catalog has it there', () => {
+		const archived = { ...table('main', 'orders', ['archived_at']), database: 'archive' };
+		const labels = (sql: string) => {
+			const { text, offset } = withCursor(sql);
+			return completeSql(text, offset, [...TABLES, archived])?.suggestions.map(({ label }) => label);
+		};
+
+		expect(labels('select o.| from archive.main.orders o')).toEqual(['archived_at']);
+		expect(labels('select o.| from elsewhere.main.orders o')).toEqual([
+			'order_id',
+			'customer_id',
+			'amount',
+			'archived_at',
+		]);
+	});
+
 	it('only reads the tables of the statement the cursor is in', () => {
 		expect(labelsAt('select * from raw.events; select o| from main.customers')).not.toContain('event_id');
 	});
@@ -81,6 +97,11 @@ describe('findStatementAt', () => {
 		['the last statement from the end of the text', 'select 1;\nselect 2;\n|', 'select 2'],
 		['a statement holding a semicolon in a string', "select ';' as a|; select 2", "select ';' as a"],
 		['a statement holding a semicolon in a comment', 'select 1 -- a; b\n+ 2|', 'select 1 -- a; b\n+ 2'],
+		[
+			'a statement holding a semicolon in a quoted name',
+			'select "a;b", `c;d`| from t; select 2',
+			'select "a;b", `c;d` from t',
+		],
 	])('finds %s', (_, sql, expected) => {
 		const { text, offset } = withCursor(sql);
 
@@ -93,10 +114,13 @@ describe('findStatementAt', () => {
 
 describe('qualifiedTableName', () => {
 	it.each([
-		['duckdb', 'main."my table"'],
-		['bigquery', 'main.`my table`'],
-	])('quotes for %s', (databaseType, expected) => {
-		expect(qualifiedTableName({ ...table('main', 'my table', []), databaseType })).toBe(expected);
+		['a name with a space on duckdb', 'duckdb', 'my table', 'main."my table"'],
+		['a name with a space on bigquery', 'bigquery', 'my table', 'main.`my table`'],
+		['a reserved word', 'duckdb', 'order', 'main."order"'],
+		['a mixed-case name on postgres', 'postgres', 'Orders', 'main."Orders"'],
+		['no mixed-case name on a dialect that keeps the case', 'bigquery', 'Orders', 'main.Orders'],
+	])('quotes %s', (_, databaseType, name, expected) => {
+		expect(qualifiedTableName({ ...table('main', name, []), databaseType })).toBe(expected);
 	});
 });
 
