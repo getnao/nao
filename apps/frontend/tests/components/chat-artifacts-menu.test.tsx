@@ -173,7 +173,7 @@ describe('ChatArtifactsMenu', () => {
 
 		expect(screen.queryByText('Churn')).toBeNull();
 		fireEvent.click(screen.getByText('Queries'));
-		fireEvent.change(screen.getByRole('searchbox', { name: 'Search queries' }), { target: { value: 'revenue' } });
+		fireEvent.change(screen.getByRole('textbox', { name: 'Search queries' }), { target: { value: 'revenue' } });
 
 		expect(screen.getByText('Revenue by month')).toBeDefined();
 		expect(screen.getByText('Revenue by region')).toBeDefined();

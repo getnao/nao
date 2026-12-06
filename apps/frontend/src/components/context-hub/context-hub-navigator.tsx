@@ -1,6 +1,6 @@
 import { TESTS_FOLDER, toExplorerTestPath } from '@nao/shared/test-paths';
 import { useQuery } from '@tanstack/react-query';
-import { ChevronRight, Folder, Hammer, Inbox, Plus, Search, User, Waypoints, X } from 'lucide-react';
+import { ChevronRight, Folder, Hammer, Inbox, Plus, User, Waypoints } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 
@@ -13,6 +13,7 @@ import { CONTEXT_HUB_SECTION_STYLES, TESTS_SECTION_STYLE } from '@/components/co
 import { isSameSkillPage } from '@/components/context-hub/context-hub-skill-page';
 import { PERSONAL_ICON_CLASS_NAME } from '@/components/personal-skills';
 import { Button } from '@/components/ui/button';
+import { SearchField } from '@/components/ui/search-field';
 import { CONTEXT_HUB_DOC_SECTIONS, formatTableLocation } from '@/lib/context-hub';
 import { getTreeNodePadding } from '@/lib/tree-expansion';
 import { cn } from '@/lib/utils';
@@ -88,7 +89,12 @@ export function ContextHubNavigator({
 	return (
 		<div className='flex h-full flex-col'>
 			<div className='flex h-10 shrink-0 items-center border-b px-2'>
-				<NavigatorSearch search={search} onSearchChange={onSearchChange} />
+				<SearchField
+					value={search}
+					onChange={onSearchChange}
+					placeholder='Search tables, docs and tests'
+					className='flex-1'
+				/>
 			</div>
 			<nav aria-label='Context' className='flex-1 overflow-auto p-2'>
 				{onOpenGraph && (!isSearching || isGraphOpen) && <GraphRow isOpen={isGraphOpen} onOpen={onOpenGraph} />}
@@ -294,38 +300,6 @@ function TestsSection({
 				/>
 			)}
 		</NavigatorSection>
-	);
-}
-
-function NavigatorSearch({ search, onSearchChange }: { search: string; onSearchChange: (search: string) => void }) {
-	return (
-		<div className='flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-full bg-muted/60 pr-1 pl-2.5 text-muted-foreground transition-colors focus-within:bg-background focus-within:ring-1 focus-within:ring-ring'>
-			<Search className='size-3.5 shrink-0' />
-			<input
-				type='text'
-				value={search}
-				onChange={(event) => onSearchChange(event.target.value)}
-				onKeyDown={(event) => {
-					if (event.key === 'Escape' && search) {
-						event.preventDefault();
-						onSearchChange('');
-					}
-				}}
-				placeholder='Search tables, docs and tests'
-				aria-label='Search tables, docs and tests'
-				className='h-full min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground'
-			/>
-			{search && (
-				<button
-					type='button'
-					aria-label='Clear search'
-					onClick={() => onSearchChange('')}
-					className='flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-full hover:bg-muted hover:text-foreground'
-				>
-					<X className='size-3' />
-				</button>
-			)}
-		</div>
 	);
 }
 

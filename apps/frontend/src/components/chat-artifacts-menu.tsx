@@ -1,4 +1,4 @@
-import { AtSign, ChevronDown, Layers, Search, Table2 } from 'lucide-react';
+import { AtSign, ChevronDown, Layers, Table2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
 import type { ChatPanelSection } from '@nao/shared/types';
@@ -12,6 +12,7 @@ import { useOpenStoryInSidePanel } from '@/components/side-panel/open-story-in-s
 import { StoryViewer } from '@/components/side-panel/story-viewer';
 import { Button } from '@/components/ui/button';
 import { ContextWindowBar, useContextUsage } from '@/components/ui/chat-input-context-window-ring';
+import { SearchField } from '@/components/ui/search-field';
 import StoryIcon from '@/components/ui/story-icon';
 import { useAgentMessagesSelector } from '@/contexts/agent.provider';
 import { useSidePanelActions } from '@/contexts/side-panel';
@@ -234,7 +235,9 @@ function QueriesSection({
 
 	return (
 		<ArtifactSection title='Queries' count={queries.length} defaultCollapsed={isLong}>
-			{isLong && <SectionSearch value={search} onChange={setSearch} placeholder='Search queries' />}
+			{isLong && (
+				<SearchField value={search} onChange={setSearch} placeholder='Search queries' className='mx-1 mb-1' />
+			)}
 			{matchingQueries.map((query) => (
 				<ArtifactItem
 					key={query.id}
@@ -247,30 +250,6 @@ function QueriesSection({
 			))}
 			{matchingQueries.length === 0 && <p className='px-2 py-1.5 text-xs text-muted-foreground'>No match</p>}
 		</ArtifactSection>
-	);
-}
-
-function SectionSearch({
-	value,
-	onChange,
-	placeholder,
-}: {
-	value: string;
-	onChange: (value: string) => void;
-	placeholder: string;
-}) {
-	return (
-		<label className='mx-1 mb-1 flex items-center gap-1.5 rounded-md border px-2 py-1 focus-within:ring-2 focus-within:ring-ring/50'>
-			<Search className='size-3 shrink-0 text-muted-foreground' />
-			<input
-				type='search'
-				value={value}
-				onChange={(event) => onChange(event.target.value)}
-				placeholder={placeholder}
-				aria-label={placeholder}
-				className='min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:text-muted-foreground'
-			/>
-		</label>
 	);
 }
 
