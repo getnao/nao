@@ -14,7 +14,7 @@ import {
 import { Link } from './ui/link';
 import { Spinner } from './ui/spinner';
 import type { ChatTaskAction, ChatTaskStatus } from '@nao/shared/types';
-import type { SidebarTask } from '@/lib/chat-tasks';
+import type { SidebarTask, TaskSectionConfig } from '@/lib/chat-tasks';
 import { useChatActivity, useRunningChatIds } from '@/hooks/use-chat-activity';
 import { useSidebarSectionOpen } from '@/hooks/use-sidebar-section-open';
 import { useTimeAgo } from '@/hooks/use-time-ago';
@@ -80,7 +80,7 @@ function TaskSections({
 	groups,
 	rowContext,
 }: {
-	sections: { status: ChatTaskStatus; label: string }[];
+	sections: TaskSectionConfig[];
 	groups: Record<ChatTaskStatus, SidebarTask[]>;
 	rowContext: TaskRowContext;
 }) {
@@ -164,7 +164,7 @@ function TaskSection({
 	rowContext,
 }: {
 	status: ChatTaskStatus;
-	label: string;
+	label?: string;
 	tasks: SidebarTask[];
 	rowContext: TaskRowContext;
 }) {
@@ -177,25 +177,13 @@ function TaskSection({
 
 	const isCapped = status === 'settled' && !expanded;
 	const visibleTasks = isCapped ? tasks.slice(0, SETTLED_INITIAL_COUNT) : tasks;
+	const showTasks = label ? isOpen : true;
 
 	return (
 		<div className='px-2'>
-			<button
-				type='button'
-				onClick={toggle}
-				className='group flex items-center gap-2 w-full px-2 pt-3 pb-1 text-xs font-medium text-muted-foreground cursor-pointer'
-			>
-				<span>{label}</span>
-				<span className='tabular-nums text-muted-foreground/70'>{tasks.length}</span>
-				<ChevronRight
-					className={cn(
-						'size-3.5 shrink-0 transition-[transform,opacity,rotate] duration-200 group-hover:opacity-100',
-						isOpen ? 'opacity-100 rotate-90' : 'opacity-0 rotate-0',
-					)}
-				/>
-			</button>
-			{isOpen && (
-				<div className='space-y-0.5'>
+			{label && <TaskSectionHeader label={label} count={tasks.length} isOpen={isOpen} onToggle={toggle} />}
+			{showTasks && (
+				<div className='space-y-1'>
 					{visibleTasks.map((task) => (
 						<TaskRow key={task.chatId} task={task} context={rowContext} />
 					))}
@@ -214,6 +202,32 @@ function TaskSection({
 	);
 }
 
+function TaskSectionHeader({
+	label,
+	count,
+	isOpen,
+	onToggle,
+}: {
+	label: string;
+	count: number;
+	isOpen: boolean;
+	onToggle: () => void;
+}) {
+	return (
+		<button
+			type='button'
+			onClick={onToggle}
+			className='group sticky top-0 z-10 flex items-center gap-2 w-full px-2 pt-3 pb-1.5 text-sm text-muted-foreground bg-sidebar dark:bg-background cursor-pointer'
+		>
+			<span className='mr-auto'>{label}</span>
+			<span className='text-xs tabular-nums'>{count}</span>
+			<ChevronRight
+				className={cn('size-4 shrink-0 transition-[transform,rotate] duration-200', isOpen && 'rotate-90')}
+			/>
+		</button>
+	);
+}
+
 function TaskRow({ task, context }: { task: SidebarTask; context: TaskRowContext }) {
 	const activity = useChatActivity(task.chatId);
 	const isSettled = task.status === 'settled';
@@ -221,7 +235,7 @@ function TaskRow({ task, context }: { task: SidebarTask; context: TaskRowContext
 	return (
 		<Link
 			{...getTaskLink(task, context.resumeOnboardingChatId)}
-			className='group relative w-full rounded-md px-2 py-1.5 min-w-0 flex gap-2 items-center transition-[background-color,opacity]'
+			className='group relative w-full rounded-md px-2 py-2 min-w-0 flex gap-2 items-center transition-[background-color,opacity]'
 			inactiveProps={{
 				className: cn(
 					'text-sidebar-foreground hover:bg-sidebar-accent',
@@ -231,14 +245,8 @@ function TaskRow({ task, context }: { task: SidebarTask; context: TaskRowContext
 			activeProps={{ className: 'text-foreground bg-sidebar-accent font-medium' }}
 		>
 			{task.status === 'working' && <Spinner className='size-3.5 shrink-0' />}
-			<div
-				className={cn(
-					'truncate text-sm mr-auto',
-					(task.status === 'waiting' || activity.unread) && 'font-semibold',
-				)}
-			>
-				{task.isOnboarding ? 'Project setup' : task.title}
-			</div>
+			{(task.status === 'waiting' || activity.unread) && <TaskDot task={task} />}
+			<div className='truncate text-sm mr-auto'>{task.isOnboarding ? 'Project setup' : task.title}</div>
 			<TaskSourceIcon task={task} />
 			<div className='flex items-center group-hover:invisible group-has-data-[state=open]:invisible'>
 				<TaskMeta task={task} />
@@ -277,6 +285,19 @@ function TaskSourceIcon({ task }: { task: SidebarTask }) {
 	);
 }
 
+/** A failed automation run shows a red dot, with the failure in its tooltip. */
+function TaskDot({ task }: { task: SidebarTask }) {
+	const failure = task.status === 'waiting' && task.source === 'automation' ? task.detail : null;
+	return (
+		<span
+			role={failure ? 'img' : undefined}
+			title={failure ?? undefined}
+			aria-label={failure ?? undefined}
+			className={cn('size-1.5 shrink-0 rounded-full', failure ? 'bg-destructive' : 'bg-primary')}
+		/>
+	);
+}
+
 function TaskMeta({ task }: { task: SidebarTask }) {
 	const timeAgo = useTimeAgo(task.activityAt);
 
@@ -286,9 +307,6 @@ function TaskMeta({ task }: { task: SidebarTask }) {
 				{formatSnoozedUntil(task.snoozedUntil, new Date())}
 			</span>
 		);
-	}
-	if (task.status === 'waiting' && task.source === 'automation' && task.detail) {
-		return <span className='text-xs font-medium text-destructive whitespace-nowrap'>{task.detail}</span>;
 	}
 	return <span className='text-xs text-muted-foreground whitespace-nowrap'>{timeAgo.humanReadable}</span>;
 }
