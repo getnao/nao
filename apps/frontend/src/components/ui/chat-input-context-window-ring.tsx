@@ -149,14 +149,14 @@ export function ContextWindowBar({ tokensUsed, contextWindow }: { tokensUsed: nu
 	return (
 		<div className='flex flex-col gap-1.5 px-2 py-1'>
 			<div className='flex items-center justify-between text-[11px] font-medium uppercase tracking-wide text-muted-foreground'>
-				<span>Context window</span>
+				<span>Context</span>
 				<span className='normal-case tracking-normal tabular-nums'>
 					{percent.toFixed(1)}% · {formatTokens(tokensUsed)}/{formatTokens(contextWindow)}
 				</span>
 			</div>
 			<div
 				role='progressbar'
-				aria-label='Context window used'
+				aria-label='Context used'
 				aria-valuenow={Math.round(percent)}
 				aria-valuemin={0}
 				aria-valuemax={100}

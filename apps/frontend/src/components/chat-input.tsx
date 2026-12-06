@@ -127,6 +127,7 @@ type ChatInputBaseProps = {
 	fillsFromFollowUps?: boolean;
 	acceptsPendingStoryReferences?: boolean;
 	adminModeAvailable?: boolean;
+	showsContextWindow?: boolean;
 };
 
 type ChatInputInlineProps = {
@@ -142,6 +143,7 @@ export function ChatInput({
 	placeholder,
 	acceptsPendingStoryReferences = false,
 	adminModeAvailable = true,
+	showsContextWindow = true,
 	onSubmitMessage,
 }: {
 	variant?: ChatInputVariant;
@@ -149,6 +151,8 @@ export function ChatInput({
 	acceptsPendingStoryReferences?: boolean;
 	/** False for conversations with a dedicated agent, which admin mode would replace. */
 	adminModeAvailable?: boolean;
+	/** False when the chat overview already shows the context window usage. */
+	showsContextWindow?: boolean;
 	/** Takes the message in place of the agent, for a conversation that has to be created first. */
 	onSubmitMessage?: SubmitChatMessage;
 }) {
@@ -165,6 +169,7 @@ export function ChatInput({
 			fillsFromFollowUps
 			acceptsPendingStoryReferences={acceptsPendingStoryReferences}
 			adminModeAvailable={adminModeAvailable}
+			showsContextWindow={showsContextWindow}
 		/>
 	);
 }
@@ -203,6 +208,7 @@ function ChatInputBase({
 	fillsFromFollowUps = false,
 	acceptsPendingStoryReferences = false,
 	adminModeAvailable = true,
+	showsContextWindow = true,
 }: ChatInputBaseProps) {
 	const [inputText, setInputText] = useState('');
 	const [managedCreditDialogOpen, setManagedCreditDialogOpen] = useState(false);
@@ -864,7 +870,7 @@ function ChatInputBase({
 								</Button>
 							)}
 
-							<ContextWindowRing className='@max-xs:hidden' />
+							{showsContextWindow && <ContextWindowRing className='@max-xs:hidden' />}
 
 							{isTranscribeReady && isRecording && <RecordingTimer />}
 							{hasTranscribeProvider && (

@@ -14,7 +14,7 @@ const SECTION_LABELS: Record<ChatPanelSection, string> = {
 	stories: 'Stories',
 	queries: 'Queries',
 	files: 'Files',
-	contextWindow: 'Context window',
+	contextWindow: 'Context',
 };
 
 export function ChatPanelSectionsSelector() {
