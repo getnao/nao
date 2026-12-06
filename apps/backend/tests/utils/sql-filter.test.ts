@@ -202,6 +202,12 @@ describe('addRowLimit', () => {
 		['limits a query that starts with a comment', '/* top */ WITH g AS (SELECT 1) SELECT * FROM g', undefined],
 		['limits a query whose subquery has a limit', 'SELECT * FROM (SELECT 1 LIMIT 5) g', undefined],
 		['ignores the word LIMIT in a quoted name', 'SELECT "limit" FROM games', undefined],
+		['keeps a quoted table name that ends the query', 'SELECT * FROM "games"', undefined],
+		[
+			'keeps a string that ends the query',
+			"SELECT * FROM games WHERE note = 'a; b' ; -- note",
+			"SELECT * FROM games WHERE note = 'a; b'\nLIMIT 10 ; -- note",
+		],
 	])('%s', (_name, sql, expected) => {
 		expect(addRowLimit(sql, 10)).toBe(expected ?? `${sql}\nLIMIT 10`);
 	});

@@ -29,6 +29,7 @@ const BLOCKED_PASSTHROUGH_FUNCTIONS = [
 const BLOCKED_PASSTHROUGH_RE = new RegExp(`(?<![\\w"])"?(${BLOCKED_PASSTHROUGH_FUNCTIONS.join('|')})"?\\s*\\(`, 'i');
 
 const QUOTES = new Set(["'", '"', '`']);
+const QUOTED_TEXT_MARK = '?';
 const DOLLAR_QUOTE_RE = /\$(?:[A-Za-z_\P{ASCII}][\w\P{ASCII}]*)?\$/uy;
 const NAME_START_RE = /[A-Za-z_\P{ASCII}]/u;
 const NAME_RUN_RE = /[\w$\P{ASCII}]*/uy;
@@ -151,7 +152,7 @@ export function detectQueryRowLimit(sql: string): number | null {
  * The limit goes before the terminator and the trailing comments, so `SELECT 1; -- note` stays one statement.
  */
 export function addRowLimit(sql: string, limit: number): string | null {
-	const masked = maskNonCode(sql);
+	const masked = maskNonCode(sql, QUOTED_TEXT_MARK);
 	if (masked === null) {
 		return null;
 	}
@@ -171,13 +172,23 @@ export function countSqlStatements(sql: string): number | null {
 	return 'ambiguity' in scan ? null : splitStatements(scan.segments).length;
 }
 
-/** `sql` with its comments, strings and quoted identifiers blanked out. Null when its quoting cannot be read. */
-function maskNonCode(sql: string): string | null {
+/**
+ * `sql` with its comments blanked out and its strings and quoted identifiers filled with `quotedFill`: a space
+ * hides them, a mark keeps them part of the query when its end is looked for. Null when the quoting cannot be read.
+ */
+function maskNonCode(sql: string, quotedFill = ' '): string | null {
 	const scan = scanSql(sql);
 	if ('ambiguity' in scan) {
 		return null;
 	}
-	return scan.segments.map((segment) => (segment.kind === 'code' ? segment.text : blank(segment.text))).join('');
+	return scan.segments
+		.map((segment) => {
+			if (segment.kind === 'code') {
+				return segment.text;
+			}
+			return segment.kind === 'comment' ? blank(segment.text) : segment.text.replace(/[^\r\n]/g, quotedFill);
+		})
+		.join('');
 }
 
 /**
