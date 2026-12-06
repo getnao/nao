@@ -144,21 +144,14 @@ export function ContextWindowRing({ className }: { className?: string }) {
 }
 
 /** A labelled bar of how much of the model's context window the conversation fills. */
-export function ContextWindowBar() {
-	const contextUsage = useContextUsage();
-
-	if (!contextUsage) {
-		return null;
-	}
-
-	const percent = toPercent(contextUsage.tokensUsed, contextUsage.contextWindow);
+export function ContextWindowBar({ tokensUsed, contextWindow }: { tokensUsed: number; contextWindow: number }) {
+	const percent = toPercent(tokensUsed, contextWindow);
 	return (
 		<div className='flex flex-col gap-1.5 px-2 py-1'>
 			<div className='flex items-center justify-between text-[11px] font-medium uppercase tracking-wide text-muted-foreground'>
 				<span>Context window</span>
 				<span className='normal-case tracking-normal tabular-nums'>
-					{percent.toFixed(1)}% · {formatTokens(contextUsage.tokensUsed)}/
-					{formatTokens(contextUsage.contextWindow)}
+					{percent.toFixed(1)}% · {formatTokens(tokensUsed)}/{formatTokens(contextWindow)}
 				</span>
 			</div>
 			<div
@@ -178,8 +171,8 @@ export function ContextWindowBar() {
 	);
 }
 
-/** The conversation's context usage, once the agent answered and while it is not running. */
-function useContextUsage() {
+/** The conversation's context usage once the agent answered; while it runs, the last measure stays. */
+export function useContextUsage() {
 	const chatId = useChatId();
 	const { selectedModel, isRunning } = useAgentContext();
 	const hasAssistantMessage = useAgentMessagesSelector(hasSomeAssistantMessage);

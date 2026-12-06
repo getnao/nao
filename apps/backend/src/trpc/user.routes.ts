@@ -138,7 +138,11 @@ export const userRoutes = {
 			z.object({
 				toolCallDensity: z.enum(TOOL_CALL_DENSITIES).optional(),
 				sidebarMode: z.enum(SIDEBAR_MODES).optional(),
-				chatPanelSections: z.array(z.enum(CHAT_PANEL_SECTIONS)).optional(),
+				chatPanelSections: z
+					.array(z.enum(CHAT_PANEL_SECTIONS))
+					.max(CHAT_PANEL_SECTIONS.length)
+					.refine((sections) => new Set(sections).size === sections.length, 'Sections must be unique')
+					.optional(),
 			}),
 		)
 		.mutation(async ({ input, ctx }) => {

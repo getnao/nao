@@ -8,6 +8,8 @@ import { ChatArtifactsMenu } from '@/components/chat-artifacts-menu';
 
 const mocks = vi.hoisted(() => ({
 	sections: [] as ChatPanelSection[],
+	density: 'detailed' as 'detailed' | 'hidden',
+	contextUsage: null as { tokensUsed: number; contextWindow: number } | null,
 	messages: [] as UIMessage[],
 	openSidePanel: vi.fn(),
 	revealToolCall: vi.fn(),
@@ -30,8 +32,13 @@ vi.mock('@/hooks/use-user-preferences', () => ({
 	useChatPanelSections: () => [mocks.sections, vi.fn()],
 }));
 
+vi.mock('@/hooks/use-tool-call-density', () => ({
+	useToolCallDensity: () => [mocks.density, vi.fn(), { canChange: true, isLoading: false }],
+}));
+
 vi.mock('@/components/ui/chat-input-context-window-ring', () => ({
 	ContextWindowBar: () => <div>Context bar</div>,
+	useContextUsage: () => mocks.contextUsage,
 }));
 
 vi.mock('@/contexts/agent.provider', () => ({
@@ -108,6 +115,8 @@ describe('ChatArtifactsMenu', () => {
 	beforeEach(() => {
 		vi.stubGlobal('ResizeObserver', ResizeObserverMock);
 		mocks.sections = ['stories', 'queries', 'files', 'contextWindow'];
+		mocks.density = 'detailed';
+		mocks.contextUsage = { tokensUsed: 1000, contextWindow: 200000 };
 		mocks.messages = [user('u1', filePart), assistant('a1', storyPart, queryPart)];
 		mocks.openSidePanel.mockReset();
 	});
@@ -196,9 +205,19 @@ describe('ChatArtifactsMenu', () => {
 		expect(screen.queryByText('Queries')).toBeNull();
 	});
 
+	it('leaves queries out when tool calls are hidden, as they cannot be revealed', () => {
+		mocks.density = 'hidden';
+		renderMenu(NARROW_COLUMN);
+
+		fireEvent.click(screen.getByRole('button', { name: 'Overview (2)' }));
+		expect(screen.queryByText('Queries')).toBeNull();
+		expect(screen.getByText('Stories')).toBeDefined();
+	});
+
 	it('renders nothing when the picked sections have nothing to show', () => {
 		mocks.sections = ['stories', 'contextWindow'];
 		mocks.messages = [user('u1', filePart)];
+		mocks.contextUsage = null;
 		const { container } = renderMenu(WIDE_COLUMN);
 
 		expect(container.innerHTML).toBe('');
