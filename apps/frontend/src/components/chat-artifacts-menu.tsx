@@ -126,10 +126,12 @@ export function ChatArtifactsMenu({ chatId, chatColumnRef, panelClassName, label
 						onRevealQuery={revealQuery}
 					/>
 					{shownContextUsage && (
-						<ContextWindowBar
-							tokensUsed={shownContextUsage.tokensUsed}
-							contextWindow={shownContextUsage.contextWindow}
-						/>
+						<div className='border-t pt-2'>
+							<ContextWindowBar
+								tokensUsed={shownContextUsage.tokensUsed}
+								contextWindow={shownContextUsage.contextWindow}
+							/>
+						</div>
 					)}
 				</div>
 			)}
