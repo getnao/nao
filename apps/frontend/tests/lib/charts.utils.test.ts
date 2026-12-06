@@ -37,6 +37,7 @@ describe('resolveCategoryAxisLayout', () => {
 		['labels fit side by side', 600, 6, 8, { compact: false }],
 		['the plot is not measured yet', 0, 12, 9, { compact: false }],
 		['slanted months all fit', 520, 12, 9, { compact: true, fontSize: 12 }],
+		['slanted months shrink but all fit', 260, 12, 9, { compact: true, fontSize: 10 }],
 		['dense long labels', 650, 40, 18, { compact: true, fontSize: 9, maxLabelChars: 14, interval: 1 }],
 	])('lays out the axis when %s', (_case, axisWidth, categoryCount, longestLabelLength, expected) => {
 		expect(resolveCategoryAxisLayout(axisWidth, categoryCount, longestLabelLength)).toEqual(expected);
