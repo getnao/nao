@@ -175,6 +175,18 @@ export const reclaimStaleJobs = async (now: Date, leaseDurationMs: number): Prom
 	return result.length;
 };
 
+export const renewJobLease = async (id: string, lockedBy: string): Promise<boolean> => {
+	const result = await db
+		.update(s.scheduledJob)
+		.set({ lockedAt: new Date() })
+		.where(
+			and(eq(s.scheduledJob.id, id), eq(s.scheduledJob.status, 'running'), eq(s.scheduledJob.lockedBy, lockedBy)),
+		)
+		.returning({ id: s.scheduledJob.id })
+		.execute();
+	return result.length > 0;
+};
+
 export const getJobById = async (id: string): Promise<DBScheduledJob | null> => {
 	const [row] = await db.select().from(s.scheduledJob).where(eq(s.scheduledJob.id, id)).limit(1).execute();
 	return row ?? null;
@@ -199,8 +211,11 @@ export const getJobByUniqueKey = async (uniqueKey: string): Promise<DBScheduledJ
 	return row ?? null;
 };
 
-export const deleteJob = async (id: string): Promise<void> => {
-	await db.delete(s.scheduledJob).where(eq(s.scheduledJob.id, id)).execute();
+export const deleteJob = async (id: string, lockedBy?: string): Promise<void> => {
+	await db
+		.delete(s.scheduledJob)
+		.where(and(eq(s.scheduledJob.id, id), lockedBy ? eq(s.scheduledJob.lockedBy, lockedBy) : undefined))
+		.execute();
 };
 
 export const deleteJobByUniqueKey = async (uniqueKey: string): Promise<void> => {
@@ -230,7 +245,7 @@ export const deleteProjectJobs = async (projectId: string): Promise<void> => {
 		.execute();
 };
 
-export const rescheduleJob = async (id: string, runAt: Date): Promise<void> => {
+export const rescheduleJob = async (id: string, lockedBy: string, runAt: Date): Promise<void> => {
 	await db
 		.update(s.scheduledJob)
 		.set({
@@ -241,11 +256,16 @@ export const rescheduleJob = async (id: string, runAt: Date): Promise<void> => {
 			lockedAt: null,
 			lockedBy: null,
 		})
-		.where(eq(s.scheduledJob.id, id))
+		.where(and(eq(s.scheduledJob.id, id), eq(s.scheduledJob.lockedBy, lockedBy)))
 		.execute();
 };
 
-export const markJobFailed = async (id: string, error: string, nextRunAt: Date | null): Promise<void> => {
+export const markJobFailed = async (
+	id: string,
+	lockedBy: string,
+	error: string,
+	nextRunAt: Date | null,
+): Promise<void> => {
 	await db
 		.update(s.scheduledJob)
 		.set({
@@ -255,7 +275,7 @@ export const markJobFailed = async (id: string, error: string, nextRunAt: Date |
 			lockedAt: null,
 			lockedBy: null,
 		})
-		.where(eq(s.scheduledJob.id, id))
+		.where(and(eq(s.scheduledJob.id, id), eq(s.scheduledJob.lockedBy, lockedBy)))
 		.execute();
 };
 
