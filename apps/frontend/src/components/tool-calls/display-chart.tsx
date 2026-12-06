@@ -308,7 +308,7 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 				viewMode === 'chart' ? 'border-transparent hover:border-border' : 'border-border',
 				viewMode === 'chart' ? 'gap-2 px-3' : 'gap-0',
 				isKpiChartView ? 'py-3' : '',
-				viewMode === 'chart' && chartConfig.chart_type !== 'kpi_card' && !normalSize ? 'aspect-3/2' : '',
+				chartConfig.chart_type !== 'kpi_card' && !normalSize ? 'aspect-3/2' : '',
 			)}
 		>
 			<div
@@ -450,9 +450,11 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 			)}
 
 			{viewMode === 'data' ? (
-				<SqlResultDisplay output={sourceData} />
+				<div className='min-h-0 flex-1 overflow-auto'>
+					<SqlResultDisplay output={sourceData} />
+				</div>
 			) : viewMode === 'query' && sqlQuery ? (
-				<SqlQueryDisplay query={sqlQuery} />
+				<SqlQueryDisplay query={sqlQuery} className='min-h-0 flex-1 max-h-none' />
 			) : !isBuiltinChartType(chartConfig.chart_type) ? (
 				<CustomChart config={customChartConfig} data={filteredData} />
 			) : (
