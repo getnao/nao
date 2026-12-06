@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { resolveDataKey } from '@nao/shared';
-import { resolvePieTooltipLabel } from '@/lib/charts.utils';
+import { resolveCategoryAxisLayout, resolvePieTooltipLabel } from '@/lib/charts.utils';
 
 describe('resolveDataKey', () => {
 	it('returns an empty string when the key is undefined (kpi cards have no x-axis)', () => {
@@ -29,5 +29,16 @@ describe('resolvePieTooltipLabel', () => {
 	it('returns an empty string for an empty or missing payload', () => {
 		expect(resolvePieTooltipLabel([])).toBe('');
 		expect(resolvePieTooltipLabel(undefined)).toBe('');
+	});
+});
+
+describe('resolveCategoryAxisLayout', () => {
+	it.each([
+		['labels fit side by side', 600, 6, 8, { compact: false }],
+		['the plot is not measured yet', 0, 12, 9, { compact: false }],
+		['slanted months all fit', 520, 12, 9, { compact: true, fontSize: 12 }],
+		['dense long labels', 650, 40, 18, { compact: true, fontSize: 9, maxLabelChars: 14, interval: 1 }],
+	])('lays out the axis when %s', (_case, axisWidth, categoryCount, longestLabelLength, expected) => {
+		expect(resolveCategoryAxisLayout(axisWidth, categoryCount, longestLabelLength)).toEqual(expected);
 	});
 });
