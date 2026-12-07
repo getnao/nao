@@ -63,15 +63,20 @@ export async function readClassicStoryImages(
 	);
 }
 
-/** Someone outside the project only gets the images the story shows, not every image the project can read. */
+/**
+ * Someone outside the project only gets the images the story shows, not every image the project can read. Rows are
+ * only loaded when the code alone does not name every image asked for.
+ */
 export async function readStoryImagesShownByStory(
-	story: { id: string; projectId: string; app: StoryApp | null; queries: Record<string, StoryQueryResult> },
+	story: {
+		id: string;
+		projectId: string;
+		app: StoryApp | null;
+		loadQueries: () => Promise<Record<string, StoryQueryResult>>;
+	},
 	sources: string[],
 ): Promise<Record<string, StoryImageResult>> {
-	const requested = new Set(sources);
-	const shown = story.app
-		? findStoryImageSources(storyAppCode(story.app), story.queries, { isWanted: (src) => requested.has(src) })
-		: [];
+	const shown = story.app ? await findShownStoryImages(storyAppCode(story.app), story.loadQueries, sources) : [];
 	const images = shown.length > 0 ? await readStoryImages(story, shown) : {};
 	return Object.fromEntries(sources.map((src) => [src, images[src] ?? { error: NOT_SHOWN_MESSAGE }]));
 }
@@ -187,6 +192,20 @@ function readImagesForExport(
 	return readEmbeddableStoryImages(sources, (batch) =>
 		readStoryImageBatch(batch, (src) => readStoryImage(storyId, src, readableSources)),
 	);
+}
+
+async function findShownStoryImages(
+	code: string[],
+	loadQueries: () => Promise<Record<string, StoryQueryResult>>,
+	sources: string[],
+): Promise<string[]> {
+	const requested = new Set(sources);
+	const isWanted = (src: string) => requested.has(src);
+	const shownByCode = findStoryImageSources(code, {}, { isWanted });
+	if (shownByCode.length === requested.size) {
+		return shownByCode;
+	}
+	return findStoryImageSources(code, await loadQueries(), { isWanted });
 }
 
 /** A few images load at a time and the request stops once its budget is spent, so one call cannot fill the server's memory. */
