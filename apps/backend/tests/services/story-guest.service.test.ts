@@ -115,7 +115,7 @@ describe('story guests', () => {
 			storyId: 'story-1',
 			projectId: 'project-1',
 		});
-		mocks.replaceSharedStoryGuestChallenge.mockResolvedValue(undefined);
+		mocks.replaceSharedStoryGuestChallenge.mockResolvedValue(true);
 		mocks.deleteSharedStoryGuestChallenge.mockResolvedValue(true);
 		mocks.sendEmail.mockResolvedValue(undefined);
 		mocks.getProjectRowSecurity.mockResolvedValue({ version: 1, tables: [] });
@@ -148,6 +148,13 @@ describe('story guests', () => {
 		expect(mocks.sendEmail).toHaveBeenCalledWith('ada@example.com', expect.objectContaining({ subject: 'code' }), {
 			throwOnError: true,
 		});
+	});
+
+	it('sends no new email while the last code is still within its resend wait', async () => {
+		mocks.replaceSharedStoryGuestChallenge.mockResolvedValue(false);
+
+		await expect(requestStoryGuestCode(GUEST_ID, '1.1.1.1')).resolves.toBeUndefined();
+		expect(mocks.sendEmail).not.toHaveBeenCalled();
 	});
 
 	it('sets a cookie after the code matches, and refuses a used or unknown code', async () => {

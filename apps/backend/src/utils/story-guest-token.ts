@@ -8,6 +8,7 @@ const SIGNATURE_SCOPE = 'story-guest';
 export const STORY_GUEST_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export const STORY_GUEST_CODE_TTL_MS = 10 * 60 * 1000;
 export const STORY_GUEST_CODE_MAX_ATTEMPTS = 5;
+export const STORY_GUEST_CODE_RESEND_AFTER_MS = 30 * 1000;
 
 export interface StoryGuestTokenPayload {
 	guestId: string;
