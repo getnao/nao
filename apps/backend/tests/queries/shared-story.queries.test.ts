@@ -118,15 +118,9 @@ describe('shared story guests', () => {
 
 	it('replaces the one-time code for a guest and starts its attempts over', async () => {
 		const [guest] = await replaceSharedStoryGuests(shareId, ['ada@example.com'], OWNER_ID);
-		await replaceSharedStoryGuestChallenge(guest.id, {
-			codeHash: 'hash-1',
-			expiresAt: new Date(Date.now() + 60_000),
-		});
+		await replaceSharedStoryGuestChallenge(guest.id, challenge('hash-1'));
 		await incrementSharedStoryGuestChallengeAttempts(guest.id);
-		await replaceSharedStoryGuestChallenge(guest.id, {
-			codeHash: 'hash-2',
-			expiresAt: new Date(Date.now() + 60_000),
-		});
+		await replaceSharedStoryGuestChallenge(guest.id, challenge('hash-2'));
 
 		expect(await incrementSharedStoryGuestChallengeAttempts(guest.id)).toMatchObject({
 			codeHash: 'hash-2',
@@ -134,21 +128,27 @@ describe('shared story guests', () => {
 		});
 	});
 
+	it('keeps the current code when a new one is asked for before the resend wait is over', async () => {
+		const [guest] = await replaceSharedStoryGuests(shareId, ['ada@example.com'], OWNER_ID);
+
+		expect(await replaceSharedStoryGuestChallenge(guest.id, challenge('hash-1', 60_000))).toBe(true);
+		expect(await replaceSharedStoryGuestChallenge(guest.id, challenge('hash-2', 60_000))).toBe(false);
+		expect(await incrementSharedStoryGuestChallengeAttempts(guest.id)).toMatchObject({ codeHash: 'hash-1' });
+	});
+
 	it('consumes a one-time code once, and never a newer code', async () => {
 		const [guest] = await replaceSharedStoryGuests(shareId, ['ada@example.com'], OWNER_ID);
-		await replaceSharedStoryGuestChallenge(guest.id, {
-			codeHash: 'hash-1',
-			expiresAt: new Date(Date.now() + 60_000),
-		});
+		await replaceSharedStoryGuestChallenge(guest.id, challenge('hash-1'));
 
 		expect(await deleteSharedStoryGuestChallenge(guest.id, 'hash-1')).toBe(true);
 		expect(await deleteSharedStoryGuestChallenge(guest.id, 'hash-1')).toBe(false);
 
-		await replaceSharedStoryGuestChallenge(guest.id, {
-			codeHash: 'hash-2',
-			expiresAt: new Date(Date.now() + 60_000),
-		});
+		await replaceSharedStoryGuestChallenge(guest.id, challenge('hash-2'));
 		expect(await deleteSharedStoryGuestChallenge(guest.id, 'hash-1')).toBe(false);
 		expect(await incrementSharedStoryGuestChallengeAttempts(guest.id)).toMatchObject({ codeHash: 'hash-2' });
 	});
 });
+
+function challenge(codeHash: string, resendAfterMs = 0) {
+	return { codeHash, expiresAt: new Date(Date.now() + 60_000), resendAfterMs };
+}

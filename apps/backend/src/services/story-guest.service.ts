@@ -17,6 +17,7 @@ import {
 	generateStoryGuestToken,
 	hashStoryGuestCode,
 	STORY_GUEST_CODE_MAX_ATTEMPTS,
+	STORY_GUEST_CODE_RESEND_AFTER_MS,
 	STORY_GUEST_CODE_TTL_MS,
 	storyGuestCodesMatch,
 	verifyStoryGuestToken,
@@ -125,10 +126,14 @@ export async function requestStoryGuestCode(guestId: string, clientIp: string): 
 	}
 	const code = generateStoryGuestCode();
 	const codeHash = hashStoryGuestCode(guestId, code);
-	await sharedStoryQueries.replaceSharedStoryGuestChallenge(guestId, {
+	const stored = await sharedStoryQueries.replaceSharedStoryGuestChallenge(guestId, {
 		codeHash,
 		expiresAt: new Date(Date.now() + STORY_GUEST_CODE_TTL_MS),
+		resendAfterMs: STORY_GUEST_CODE_RESEND_AFTER_MS,
 	});
+	if (!stored) {
+		return;
+	}
 	try {
 		await emailService.sendEmail(guest.email, await buildStoryGuestCodeEmail(guest, code), { throwOnError: true });
 	} catch (error) {
