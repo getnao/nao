@@ -45,6 +45,8 @@ const IMAGE_CALL_PATTERN = /\bImage\b|\.image\(/;
 const TEMPLATE_EXPRESSION_PATTERN = /\$\{([^}]*)\}/;
 const ROW_FIELD_PATTERN = /^\s*[A-Za-z_$][\w$]*(?:\??\.[A-Za-z_$][\w$]*)*\s*$/;
 const ROW_FIELD_SEPARATOR = /\??\./;
+const IDENTIFIER_PATTERN = /^[A-Za-z_$][\w$]*$/;
+const PROPERTY_ACCESS_PATTERN = /\??\.\s*([A-Za-z_$][\w$]*)/g;
 
 type StoryRow = Record<string, unknown>;
 
@@ -100,7 +102,7 @@ export function findStoryImageTemplates(code: string[]): string[] {
 
 /**
  * A template computing its link, like `${encodeURIComponent(row.key)}`, only resolves when the story runs, so a link
- * counts when its fixed parts match and each filled part is a value of one row, as written or URL-decoded.
+ * counts when one row fills every expression from the columns that expression names, as written or URL-encoded.
  */
 export function isStoryImageFilledFromRows(
 	src: string,
@@ -109,8 +111,19 @@ export function isStoryImageFilledFromRows(
 ): boolean {
 	const rows = collectRows(queries);
 	return templates.some((template) => {
-		const filled = splitTemplateFill(src, templateLiterals(template));
-		return filled !== null && rows.some((row) => filled.every((part) => isRowValue(part, row)));
+		const literals = templateLiterals(template);
+		const fields = templateExpressions(template).map(expressionFields);
+		if (!src.startsWith(literals[0]) || fields.some((named) => named.length === 0)) {
+			return false;
+		}
+		return rows.some((row) =>
+			matchesFilledTemplate(
+				src,
+				literals[0].length,
+				literals,
+				fields.map((named) => fieldValues(row, named)),
+			),
+		);
 	});
 }
 
@@ -209,44 +222,38 @@ function templateLiterals(template: string): string[] {
 	return template.split(TEMPLATE_EXPRESSION_PATTERN).filter((_part, index) => index % 2 === 0);
 }
 
-/** Each filled part ends at the next fixed part, and two expressions side by side cannot be told apart. */
-function splitTemplateFill(src: string, literals: string[]): string[] | null {
-	if (literals.length < 2 || !src.startsWith(literals[0])) {
-		return null;
-	}
-	const filled: string[] = [];
-	let start = literals[0].length;
-	for (const [index, literal] of literals.entries()) {
-		if (index === 0) {
-			continue;
-		}
-		const isLast = index === literals.length - 1;
-		if (!isLast && literal === '') {
-			return null;
-		}
-		const end = isLast ? src.length - literal.length : src.indexOf(literal, start + 1);
-		if (end <= start || (isLast && !src.endsWith(literal))) {
-			return null;
-		}
-		filled.push(src.slice(start, end));
-		start = end + literal.length;
-	}
-	return filled;
+function templateExpressions(template: string): string[] {
+	return template.split(TEMPLATE_EXPRESSION_PATTERN).filter((_part, index) => index % 2 === 1);
 }
 
-function isRowValue(part: string, row: StoryRow): boolean {
-	const decoded = decodeUriPart(part);
-	return Object.values(row).some(
-		(value) => isTemplateValue(value) && (String(value) === part || String(value) === decoded),
+/** The columns an expression reads: `row.key` and `encodeURIComponent(row.key)` read `key`, a bare `key` reads `key`. */
+function expressionFields(expression: string): string[] {
+	const trimmed = expression.trim();
+	if (IDENTIFIER_PATTERN.test(trimmed)) {
+		return [trimmed];
+	}
+	return [...trimmed.matchAll(PROPERTY_ACCESS_PATTERN)].map((match) => match[1]);
+}
+
+function fieldValues(row: StoryRow, fields: string[]): string[] {
+	return fields.flatMap((field) => {
+		const value = Object.hasOwn(row, field) ? row[field] : undefined;
+		return isTemplateValue(value) ? [String(value), encodeURIComponent(String(value))] : [];
+	});
+}
+
+/** Every value is tried for each expression in turn, so a value holding the next fixed part, like a `/`, still matches. */
+function matchesFilledTemplate(src: string, start: number, literals: string[], values: string[][], index = 0): boolean {
+	if (index === values.length) {
+		return start === src.length;
+	}
+	const next = literals[index + 1];
+	return values[index].some(
+		(value) =>
+			value !== '' &&
+			src.startsWith(`${value}${next}`, start) &&
+			matchesFilledTemplate(src, start + value.length + next.length, literals, values, index + 1),
 	);
-}
-
-function decodeUriPart(part: string): string | null {
-	try {
-		return decodeURIComponent(part);
-	} catch {
-		return null;
-	}
 }
 
 function rowField(expression: string): string | null {
