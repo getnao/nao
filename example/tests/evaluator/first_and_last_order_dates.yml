@@ -1,7 +1,0 @@
-name: first_and_last_order_dates
-prompt: When was our first order and when was our most recent order?
-sql: |
-  SELECT
-    MIN(order_date) AS first_order_date,
-    MAX(order_date) AS last_order_date
-  FROM orders

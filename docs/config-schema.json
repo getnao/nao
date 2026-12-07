@@ -649,11 +649,18 @@
 					"type": "number"
 				},
 				"decimals": {
-					"default": 2,
-					"description": "Decimals kept when rounding float values before comparing",
-					"minimum": 0,
-					"title": "Decimals",
-					"type": "integer"
+					"anyOf": [
+						{
+							"minimum": 0,
+							"type": "integer"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"default": null,
+					"description": "Decimals kept when rounding float values before comparing; omitted means no rounding",
+					"title": "Decimals"
 				}
 			},
 			"title": "ComparisonConfig",

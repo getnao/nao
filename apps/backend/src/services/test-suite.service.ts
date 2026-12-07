@@ -10,19 +10,35 @@ import {
 	type InvalidTestFile,
 	type NewTestFile,
 	testAssertionSchema,
+	type TestCheck,
+	testChecksSchema,
+	type TestDataCheck,
 	type TestDefinition,
 	type TestSuite,
+	type TestToolCheck,
 } from '../types/test-run';
 
-const testFileSchema = z.object({
-	name: z.string().trim().min(1).nullish(),
-	prompt: z.string().trim().min(1),
-	sql: z.string().nullish(),
-	database: z.string().trim().min(1).nullish(),
-	assertions: z.array(testAssertionSchema).nullish(),
-	tags: z.array(z.string().trim().min(1)).nullish(),
-	owner: z.string().trim().min(1).nullish(),
-});
+const testFileSchema = z
+	.object({
+		name: z.string().trim().min(1).nullish(),
+		prompt: z.string().trim().min(1),
+		sql: z.string().nullish(),
+		database: z.string().trim().min(1).nullish(),
+		assertions: z.array(testAssertionSchema).nullish(),
+		checks: testChecksSchema.nullish(),
+		tags: z.array(z.string().trim().min(1)).nullish(),
+		owner: z.string().trim().min(1).nullish(),
+	})
+	.superRefine((file, context) => {
+		const hasLegacyChecks = file.sql != null || file.database != null || file.assertions != null;
+		if (file.checks != null && hasLegacyChecks) {
+			context.addIssue({
+				code: 'custom',
+				message: "'checks' cannot be combined with 'sql', 'database', or 'assertions'",
+				path: ['checks'],
+			});
+		}
+	});
 
 export function discoverTests(projectFolder: string): TestSuite {
 	const testsFolder = path.join(projectFolder, TESTS_FOLDER);
@@ -61,6 +77,31 @@ export function serializeTestFile(test: NewTestFile): string {
 		document.owner = test.owner;
 	}
 	return yaml.dump(document, { lineWidth: -1 });
+}
+
+export function testDefinitionToChecks(test: TestDefinition): TestCheck[] {
+	const checks: TestCheck[] = [];
+	if (test.sql) {
+		checks.push({
+			type: 'data',
+			...(test.dataCheckId && { id: test.dataCheckId }),
+			sql: test.sql,
+			...(test.databaseId && { database: test.databaseId }),
+		});
+	}
+	checks.push(
+		...test.assertions.map(
+			(assertion): TestToolCheck => ({
+				type: 'tool',
+				...(assertion.id && { id: assertion.id }),
+				tool: assertion.tool,
+				...(assertion.args && { args: assertion.args }),
+				min_count: assertion.min_count,
+			}),
+		),
+		...test.judges,
+	);
+	return checks;
 }
 
 /** Candidate explorer paths for a new test file, the first one free being used. */
@@ -145,17 +186,52 @@ export function parseTestContent(relativePath: string, content: string): TestDef
 	}
 
 	const test = parsed.data;
+	const checks = test.checks ?? legacyChecks(test.sql, test.database, test.assertions);
+	const dataCheck = checks.find((check): check is TestDataCheck => check.type === 'data');
 	return {
 		path: relativePath,
 		name: test.name ?? path.basename(relativePath, path.extname(relativePath)),
 		prompt: test.prompt,
-		sql: test.sql?.trim() || null,
-		databaseId: test.database ?? null,
-		assertions: test.assertions ?? [],
+		sql: dataCheck?.sql ?? null,
+		databaseId: dataCheck?.database ?? test.database ?? null,
+		assertions: checks
+			.filter((check): check is TestToolCheck => check.type === 'tool')
+			.map(({ id, tool, args, min_count }) => ({
+				type: 'tool_call',
+				...(id && { id }),
+				tool,
+				args,
+				min_count,
+			})),
+		dataCheckId: dataCheck?.id ?? null,
+		judges: checks.filter((check) => check.type === 'judge'),
 		tags: [...new Set(test.tags ?? [])],
 		owner: test.owner ?? null,
 		hash: createHash('sha256').update(content).digest('hex'),
 	};
+}
+
+function legacyChecks(
+	sql: string | null | undefined,
+	database: string | null | undefined,
+	assertions: z.infer<typeof testAssertionSchema>[] | null | undefined,
+): TestCheck[] {
+	const checks: TestCheck[] = [];
+	if (sql?.trim()) {
+		checks.push({ type: 'data', sql: sql.trim(), ...(database && { database }) });
+	}
+	checks.push(
+		...(assertions ?? []).map(
+			(assertion): TestToolCheck => ({
+				type: 'tool',
+				...(assertion.id && { id: assertion.id }),
+				tool: assertion.tool,
+				...(assertion.args && { args: assertion.args }),
+				min_count: assertion.min_count,
+			}),
+		),
+	);
+	return checks;
 }
 
 function describeError(error: unknown): string {

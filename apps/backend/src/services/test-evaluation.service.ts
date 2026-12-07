@@ -1,6 +1,15 @@
 import { executeQuery } from '../agents/tools/execute-sql';
 import { getAgentSettings, getUserRoleInProject, retrieveProjectById } from '../queries/project.queries';
-import type { TestAssertion, TestComparisonTolerances, TestModel, TestVerdict } from '../types/test-run';
+import type {
+	TestAssertion,
+	TestCheckResult,
+	TestComparisonTolerances,
+	TestJudgeCheck,
+	TestJudgeCheckResult,
+	TestModel,
+	TestVerdict,
+} from '../types/test-run';
+import { MAX_TEST_JUDGE_ROWS } from '../types/test-run';
 import type { ToolContext } from '../types/tools';
 import { evaluateTestVerdict, type TestVerification } from '../utils/test-verdict';
 import type { AgentRunResult } from './agent';
@@ -16,6 +25,8 @@ interface TestAttemptInput {
 	sql?: string | null;
 	databaseId?: string | null;
 	assertions: TestAssertion[];
+	dataCheckId?: string | null;
+	judges?: TestJudgeCheck[];
 	tolerances?: TestComparisonTolerances;
 }
 
@@ -60,10 +71,133 @@ export async function evaluateTestAttempt(input: {
 		assertions: test.assertions,
 		toolCalls,
 		hasReferenceSql: Boolean(test.sql),
+		dataCheckId: test.dataCheckId,
 		verification: verification ?? null,
 		tolerances: test.tolerances,
 	});
-	return { toolCalls, verification, verdict };
+	const judgedVerdict = await evaluateJudges({
+		projectId,
+		userId,
+		test,
+		result,
+		verification,
+		verdict,
+		verificationModel,
+	});
+	return { toolCalls, verification, verdict: judgedVerdict };
+}
+
+async function evaluateJudges(input: {
+	projectId: string;
+	userId: string;
+	test: TestAttemptInput;
+	result: AgentRunResult;
+	verification: TestAttemptEvaluation['verification'];
+	verdict: TestVerdict;
+	verificationModel?: TestModel;
+}): Promise<TestVerdict> {
+	const judges = input.test.judges ?? [];
+	if (judges.length === 0) {
+		return input.verdict;
+	}
+
+	const baseChecks = input.verdict.checks ?? [];
+	const hardFailure = baseChecks.some(
+		(check) =>
+			(check.type === 'tool' && !check.passed) || (check.type === 'data' && check.decidedBy === 'hard_failure'),
+	);
+	const judgeResults: TestJudgeCheckResult[] = [];
+	const costs: (number | null)[] = [];
+
+	for (const judge of judges) {
+		const reviewed = judge.reviews
+			? baseChecks.find(
+					(check): check is Extract<TestCheckResult, { type: 'data' }> =>
+						check.type === 'data' && check.id === judge.reviews,
+				)
+			: undefined;
+		if (judge.when === 'failed' && reviewed?.passed) {
+			judgeResults.push(toJudgeResult(judge, 'skipped', 'The reviewed check passed.'));
+			continue;
+		}
+		if (hardFailure) {
+			judgeResults.push(toJudgeResult(judge, 'not_judged', 'A required check failed before judging.'));
+			continue;
+		}
+		if (
+			judge.reviews &&
+			(!input.verification ||
+				input.verification.data === null ||
+				input.verification.data.length > MAX_TEST_JUDGE_ROWS ||
+				input.verification.expectedData.length > MAX_TEST_JUDGE_ROWS)
+		) {
+			judgeResults.push(toJudgeResult(judge, 'not_judged', 'The reviewed answer is too large to judge.'));
+			continue;
+		}
+
+		const judged = await testAgentService.runJudge(
+			input.projectId,
+			input.userId,
+			{
+				question: input.test.prompt,
+				rule: judge.rule,
+				responseText: input.result.text,
+				...(judge.reviews &&
+					input.verification && {
+						actualData: input.verification.data ?? [],
+						expectedData: input.verification.expectedData,
+						differences: input.verdict.comparison,
+					}),
+			},
+			input.verificationModel,
+		);
+		costs.push(judged.cost);
+		judgeResults.push(toJudgeResult(judge, judged.passed ? 'passed' : 'failed', judged.reason));
+	}
+
+	const checks: TestCheckResult[] = [...baseChecks, ...judgeResults];
+	const strictPassed = input.verdict.strictPassed ?? input.verdict.passed;
+	const failedData = baseChecks.find((check) => check.type === 'data' && !check.passed);
+	const reviewingResults = failedData?.id
+		? judgeResults.filter((check) => check.reviews === failedData.id && check.status !== 'skipped')
+		: [];
+	const dataWasRescued =
+		Boolean(failedData) &&
+		reviewingResults.length > 0 &&
+		reviewingResults.every((check) => check.status === 'passed');
+	const basePassedWithoutData = baseChecks.every(
+		(check) => check.type === 'data' || check.type === 'judge' || check.passed,
+	);
+	const judgesPassed = judgeResults.every((check) => check.status === 'passed' || check.status === 'skipped');
+	const passed = basePassedWithoutData && (!failedData || dataWasRescued) && judgesPassed;
+	const judgeReasons = judgeResults
+		.filter((check) => check.status !== 'skipped')
+		.map((check) => `judge ${check.status}: ${check.reason}`)
+		.join('; ');
+	const knownCosts = costs.filter((cost): cost is number => cost !== null);
+
+	return {
+		...input.verdict,
+		passed,
+		strictPassed,
+		message: [input.verdict.message, judgeReasons].filter(Boolean).join('; '),
+		checks,
+		judgeCost: knownCosts.length > 0 ? knownCosts.reduce((total, cost) => total + cost, 0) : null,
+	};
+}
+
+function toJudgeResult(
+	judge: TestJudgeCheck,
+	status: TestJudgeCheckResult['status'],
+	reason: string,
+): TestJudgeCheckResult {
+	return {
+		type: 'judge',
+		...(judge.id && { id: judge.id }),
+		...(judge.reviews && { reviews: judge.reviews }),
+		status,
+		reason,
+	};
 }
 
 /** Runs the reference SQL of a test as a run would, to show the data the agent's answer must match. */

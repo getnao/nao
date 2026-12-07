@@ -11,7 +11,6 @@ from nao_core.config.llm import ModelCosts
 from nao_core.config.test import ComparisonConfig
 from nao_core.ui import UI
 
-from .assertions import Assertion
 from .case import TestCase
 
 BACKEND_URL = os.getenv("BACKEND_URL", "http://localhost:5005")
@@ -19,6 +18,7 @@ CONNECT_TIMEOUT_SECONDS = 10
 # The agent answers a test with as many tool calls as it needs, so only a request silent for far longer is dropped.
 RUN_TEST_TIMEOUT = (CONNECT_TIMEOUT_SECONDS, 30 * 60)
 REASONING_EFFORTS_TIMEOUT = (CONNECT_TIMEOUT_SECONDS, 30)
+VALIDATE_TESTS_TIMEOUT = (CONNECT_TIMEOUT_SECONDS, 30)
 
 DataclassT = TypeVar("DataclassT")
 
@@ -66,6 +66,9 @@ class TestVerdict:
     passed: bool
     message: str
     comparison: str | None = None
+    strictPassed: bool | None = None
+    checks: list[dict[str, Any]] | None = None
+    judgeCost: float | None = None
 
 
 @dataclass
@@ -179,17 +182,10 @@ class AgentClient:
         if reasoning_effort:
             payload["model"]["reasoningEffort"] = reasoning_effort
 
-        if test_case.sql:
-            payload["sql"] = test_case.sql
-
-        if test_case.database:
-            payload["databaseId"] = test_case.database
-
-        if test_case.assertions:
-            payload["assertions"] = [serialize_assertion(assertion) for assertion in test_case.assertions]
+        payload["checks"] = test_case.checks
 
         if comparison is not None:
-            payload["comparison"] = comparison.model_dump()
+            payload["comparison"] = comparison.model_dump(exclude_none=True)
 
         cost_payload = serialize_model_costs(costs)
         if cost_payload is not None:
@@ -257,6 +253,32 @@ class AgentClient:
 
         return read_json(response)["reasoningEfforts"]
 
+    def validate_tests(
+        self,
+        files: list[dict[str, str]],
+        retry_auth: bool = True,
+    ) -> dict[str, Any]:
+        """Validate raw test files with the backend's canonical schema."""
+        session, auth_generation = self._get_session()
+        response = send_request(
+            session.post,
+            f"{self.backend_url}/api/test/validate",
+            json={"files": files},
+            timeout=VALIDATE_TESTS_TIMEOUT,
+        )
+
+        if response.status_code == 401:
+            if retry_auth and self._handle_auth_retry(auth_generation):
+                return self.validate_tests(files, retry_auth=False)
+            raise AgentClientError(
+                "Invalid API key." if self._api_key else "Unauthorized. Please check your credentials."
+            )
+        if response.status_code == 404:
+            raise AgentClientError("This nao server cannot validate test files, update it first.")
+        if response.status_code != 200:
+            raise AgentClientError(f"Request failed: {response.status_code} {response.text}")
+        return read_json(response)
+
 
 _client: AgentClient | None = None
 
@@ -308,14 +330,6 @@ def serialize_model_costs(costs: ModelCosts | None) -> dict[str, float] | None:
     }
     serialized = {key: value for key, value in priced.items() if value is not None}
     return serialized or None
-
-
-def serialize_assertion(assertion: Assertion) -> dict[str, Any]:
-    """Convert an assertion to the backend API shape."""
-    serialized: dict[str, Any] = {"type": "tool_call", "tool": assertion.tool, "min_count": assertion.min_count}
-    if assertion.args is not None:
-        serialized["args"] = assertion.args
-    return serialized
 
 
 def from_known_fields(cls: type[DataclassT], data: dict[str, Any]) -> DataclassT:

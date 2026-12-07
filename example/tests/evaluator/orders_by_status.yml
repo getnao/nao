@@ -1,7 +1,0 @@
-name: orders_by_status
-prompt: How many orders do we have in each order status?
-sql: |
-  SELECT status, COUNT(*) AS orders
-  FROM orders
-  GROUP BY status
-  ORDER BY status

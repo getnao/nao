@@ -44,7 +44,7 @@ def test_defaults():
     assert test_config.k == 1
     assert test_config.comparison.rtol == 1e-5
     assert test_config.comparison.atol == 1e-8
-    assert test_config.comparison.decimals == 2
+    assert test_config.comparison.decimals is None
 
 
 @pytest.mark.parametrize("model", ["gpt-4.1", "openai:", ":gpt-4.1"])

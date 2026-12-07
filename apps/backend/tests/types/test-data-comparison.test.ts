@@ -16,7 +16,12 @@ describe('compareTestData', () => {
 			expectedColumns: ['total'],
 		});
 
-		expect(verdict).toEqual({ passed: true, message: 'match', comparison: null });
+		expect(verdict).toEqual({
+			passed: true,
+			message: 'match (normalized)',
+			comparison: null,
+			decidedBy: 'normalized',
+		});
 	});
 
 	it('still detects a mismatch on formatted numbers', () => {
@@ -41,27 +46,27 @@ describe('compareTestData', () => {
 		expect(verdict.passed).toBe(false);
 	});
 
-	it('rounds floats to two decimals by default', () => {
+	it('does not round floats by default', () => {
 		const verdict = compareTestData({
 			actual: [{ value: 1.234, label: 'a' }],
 			expected: [{ value: 1.231, label: 'a' }],
 			expectedColumns: ['value', 'label'],
 		});
 
-		expect(verdict.passed).toBe(true);
+		expect(verdict.passed).toBe(false);
 	});
 
-	it('honours a custom number of decimals', () => {
+	it('rounds floats only when decimals is set', () => {
 		const verdict = compareTestData(
 			{
 				actual: [{ value: 1.234 }],
 				expected: [{ value: 1.231 }],
 				expectedColumns: ['value'],
 			},
-			{ rtol: 0, atol: 0, decimals: 3 },
+			{ rtol: 0, atol: 0, decimals: 2 },
 		);
 
-		expect(verdict.passed).toBe(false);
+		expect(verdict.passed).toBe(true);
 	});
 
 	it('reports the verification error when no data was produced', () => {
@@ -76,6 +81,7 @@ describe('compareTestData', () => {
 			passed: false,
 			message: 'Binder Error: column total does not exist',
 			comparison: null,
+			decidedBy: 'hard_failure',
 		});
 	});
 
@@ -92,17 +98,17 @@ describe('compareTestData', () => {
 			expectedColumns: ['country', 'revenue'],
 		});
 
-		expect(verdict).toEqual({ passed: true, message: 'match', comparison: null });
+		expect(verdict).toEqual({ passed: true, message: 'match', comparison: null, decidedBy: 'strict' });
 	});
 
-	it('matches numbers within tolerances', () => {
+	it('compares whole numbers exactly', () => {
 		const verdict = compareTestData({
 			actual: [{ count: 1000000 }],
 			expected: [{ count: 1000001 }],
 			expectedColumns: ['count'],
 		});
 
-		expect(verdict).toEqual({ passed: true, message: 'match (approximate)', comparison: null });
+		expect(verdict.passed).toBe(false);
 	});
 
 	it('fails on missing columns', () => {
@@ -179,7 +185,7 @@ describe('compareTestData', () => {
 			expectedColumns: ['order_month'],
 		});
 
-		expect(verdict).toEqual({ passed: true, message: 'match', comparison: null });
+		expect(verdict).toEqual({ passed: true, message: 'match', comparison: null, decidedBy: 'strict' });
 	});
 
 	it('writes timestamps one way but keeps their time of day', () => {
@@ -205,7 +211,12 @@ describe('compareTestData', () => {
 			expectedColumns: ['order_month', 'revenue'],
 		});
 
-		expect(verdict).toEqual({ passed: true, message: 'match', comparison: null });
+		expect(verdict).toEqual({
+			passed: true,
+			message: 'match (normalized)',
+			comparison: null,
+			decidedBy: 'normalized',
+		});
 	});
 
 	it('keeps comparing days when a date column is not only first days of months', () => {
@@ -296,6 +307,16 @@ describe('compareTestData tricky cases it already gets right', () => {
 				{ k: 'b', v: 2 },
 			],
 		],
+		singleCell('different decimal values', 16.89, 16.9, false),
+		singleCell('an ambiguous slash date', '01/04/2018', '2018-04-01', false),
+		singleCell('yes against a boolean', 'yes', true, false),
+		singleCell('object values with different casing', { label: 'Paris' }, { label: 'paris' }, false),
+		[
+			'labels that would merge when case is ignored',
+			false,
+			[{ v: 'Paris' }, { v: 'paris' }],
+			[{ v: 'paris' }, { v: 'paris' }],
+		],
 	];
 
 	it.each(cases)('%s: passed=%s', (_, passed, actual, expected) => {
@@ -303,60 +324,52 @@ describe('compareTestData tricky cases it already gets right', () => {
 	});
 });
 
-describe('compareTestData known bugs, asserting the wrong verdict it gives today until each one is fixed', () => {
+describe('compareTestData fixed normalization and safety cases', () => {
 	const cases: ComparisonCase[] = [
-		singleCell('false negative: label casing', 'One-time', 'one-time', false),
-		singleCell('false negative: trailing whitespace', 'FR ', 'FR', false),
-		singleCell('false negative: a percentage string against its ratio', '12.5%', 0.125, false),
-		singleCell('false negative: float noise on a rounding boundary', 0.12500000000000003, 0.125, false),
-		singleCell('false negative: scientific notation', '1e5', 100000, false),
-		singleCell('false negative: an accounting negative', '(1,234)', -1234, false),
-		singleCell('false negative: DuckDB NaN text against null', 'NaN', null, false),
-		singleCell('false negative: a boolean against its text', true, 'true', false),
-		singleCell(
-			'false negative: the DuckDB +00 offset',
-			'2018-04-01 00:00:00+00',
-			'2018-04-01T00:00:00+00:00',
-			false,
-		),
-		singleCell(
-			'false negative: the same instant at another offset',
-			'2018-04-01T02:00:00+02:00',
-			'2018-04-01T00:00:00Z',
-			false,
-		),
-		singleCell('false negative: a month name', 'April 2018', '2018-04-01', false),
-		singleCell('false negative: a quarter label', '2018-Q1', '2018-01-01', false),
-		singleCell('false negative: object key order', { a: 1, b: 2 }, { b: 2, a: 1 }, false),
+		singleCell('label casing', 'One-time', 'one-time', true),
+		singleCell('trailing whitespace', 'FR ', 'FR', true),
+		singleCell('a percentage string against its ratio', '12.5%', 0.125, true),
+		singleCell('float noise on a former rounding boundary', 0.12500000000000003, 0.125, true),
+		singleCell('scientific notation', '1e5', 100000, true),
+		singleCell('an accounting negative', '(1,234)', -1234, true),
+		singleCell('DuckDB NaN text against null', 'NaN', null, true),
+		singleCell('a boolean against its text', true, 'true', true),
+		singleCell('the DuckDB +00 offset', '2018-04-01 00:00:00+00', '2018-04-01T00:00:00+00:00', true),
+		singleCell('the same instant at another offset', '2018-04-01T02:00:00+02:00', '2018-04-01T00:00:00Z', true),
+		singleCell('a month name', 'April 2018', '2018-04-01', true),
+		singleCell('a quarter label', '2018-Q1', '2018-01-01', true),
+		singleCell('a year number', 2018, '2018-01-01', true),
+		singleCell('an ISO week', '2018-W14', '2018-04-02', true),
+		singleCell('object key order', { a: 1, b: 2 }, { b: 2, a: 1 }, true),
 		[
-			'false negative: rows paired on exact values before the tolerance check',
-			false,
+			'rows paired by labels before the tolerance check',
+			true,
 			[
-				{ amount: 1000004, region: 'East' },
-				{ amount: 1000002, region: 'West' },
+				{ amount: 100.0000004, region: 'East' },
+				{ amount: 200.0000002, region: 'West' },
 			],
 			[
-				{ amount: 1000000, region: 'East' },
-				{ amount: 1000003, region: 'West' },
+				{ amount: 100, region: 'East' },
+				{ amount: 200, region: 'West' },
 			],
 		],
-		singleCell('false positive: a sign flip on a small rate', -0.003, 0.003, true),
-		singleCell('false positive: an integer zero against a small rate', 0, 0.004, true),
-		singleCell('false positive: an id off by one', 100001, 100000, true),
-		singleCell('false positive: a date key a month off', 20180501, 20180401, true),
-		singleCell('false positive: a postal code off by one', '110002', '110001', true),
-		singleCell('false positive: an id beyond float precision', '9007199254740993', 9007199254740992, true),
-		singleCell('false positive: a European decimal read as thousands', '1,234', 1234, true),
+		singleCell('a sign flip on a small rate', -0.003, 0.003, false),
+		singleCell('an integer zero against a small rate', 0, 0.004, false),
+		singleCell('an id off by one', 100001, 100000, false),
+		singleCell('a date key a month off', 20180501, 20180401, false),
+		singleCell('a postal code off by one', '110002', '110001', false),
+		singleCell('an id beyond float precision', '9007199254740993', 9007199254740992, false),
+		singleCell('an ambiguous comma number', '1,234', 1234, false),
 		[
-			'false positive: a European decimal column read cell by cell',
-			true,
+			'a European decimal column read consistently',
+			false,
 			[{ v: '1,234' }, { v: '2,5' }],
 			[{ v: 1234 }, { v: 2.5 }],
 		],
-		['false positive: rows without columns against no rows', true, [{}, {}], []],
+		['rows without columns against no rows', false, [{}, {}], []],
 	];
 
-	it.each(cases)('%s: passed=%s today', (_, passed, actual, expected) => {
+	it.each(cases)('%s: passed=%s', (_, passed, actual, expected) => {
 		expect(comparesAsPassed(actual, expected)).toBe(passed);
 	});
 });
@@ -397,7 +410,7 @@ describe('buildTestDataDiff', () => {
 			expectedColumns: ['order_month'],
 		});
 
-		expect(diff?.rows).toEqual([{ expected: ['2018-04'], actual: ['2018-04'], statuses: ['match'] }]);
+		expect(diff?.rows).toEqual([{ expected: ['2018-04-01'], actual: ['2018-04-01'], statuses: ['match'] }]);
 	});
 
 	it('pairs the rows in the order the verdict compares them, columns as the test declares them', () => {
@@ -422,7 +435,7 @@ describe('buildTestDataDiff', () => {
 			isTruncated: false,
 			rows: [
 				{ expected: [210, 'feb'], actual: [200, 'feb'], statuses: ['differ', 'match'] },
-				{ expected: [100, 'jan'], actual: [100, 'jan'], statuses: ['match', 'match'] },
+				{ expected: [100, 'jan'], actual: [100.004, 'jan'], statuses: ['differ', 'match'] },
 			],
 		});
 	});

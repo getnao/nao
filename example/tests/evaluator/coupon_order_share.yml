@@ -1,5 +1,0 @@
-name: coupon_order_share
-prompt: What fraction of orders used a coupon, as a ratio between 0 and 1 rounded to 3 decimals?
-sql: |
-  SELECT ROUND(COUNT(*) FILTER (WHERE coupon_amount > 0) / COUNT(*), 3) AS coupon_order_share
-  FROM orders

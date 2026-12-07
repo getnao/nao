@@ -1,9 +1,0 @@
-name: average_order_value_by_weekday
-prompt: What is the average order value for each day of the week, rounded to 2 decimals?
-sql: |
-  SELECT
-    DAYNAME(order_date) AS weekday,
-    ROUND(AVG(amount), 2) AS average_order_value
-  FROM orders
-  GROUP BY weekday, ISODOW(order_date)
-  ORDER BY ISODOW(order_date)

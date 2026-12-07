@@ -21,7 +21,12 @@ describe('evaluateTestVerdict', () => {
 			verification: null,
 		});
 
-		expect(verdict).toEqual({ passed: true, message: 'tool_call: clarification', comparison: null });
+		expect(verdict).toMatchObject({
+			passed: true,
+			strictPassed: true,
+			message: 'tool_call: clarification',
+			comparison: null,
+		});
 	});
 
 	it('fails an assertion-only test when the tool was not called', () => {
@@ -32,7 +37,12 @@ describe('evaluateTestVerdict', () => {
 			verification: null,
 		});
 
-		expect(verdict).toEqual({ passed: false, message: 'missing tool_call: clarification', comparison: null });
+		expect(verdict).toMatchObject({
+			passed: false,
+			strictPassed: false,
+			message: 'missing tool_call: clarification',
+			comparison: null,
+		});
 	});
 
 	it('compares the data with the given tolerances and reports the differences', () => {
@@ -47,12 +57,18 @@ describe('evaluateTestVerdict', () => {
 			tolerances: { rtol: 0.1, atol: 0, decimals: 2 },
 		});
 
-		expect(strict).toEqual({
+		expect(strict).toMatchObject({
 			passed: false,
+			strictPassed: false,
 			message: 'values differ',
 			comparison: 'row 0, total: actual=1.04, expected=1',
 		});
-		expect(lenient).toEqual({ passed: true, message: 'match (approximate)', comparison: null });
+		expect(lenient).toMatchObject({
+			passed: true,
+			strictPassed: true,
+			message: 'match (approximate)',
+			comparison: null,
+		});
 	});
 
 	it('combines data verification and assertions', () => {
@@ -63,7 +79,12 @@ describe('evaluateTestVerdict', () => {
 			verification: matchingVerification,
 		});
 
-		expect(verdict).toEqual({ passed: true, message: 'tool_call: execute_sql; match', comparison: null });
+		expect(verdict).toMatchObject({
+			passed: true,
+			strictPassed: true,
+			message: 'tool_call: execute_sql; match',
+			comparison: null,
+		});
 	});
 
 	it('fails when the data matches but an assertion does not hold', () => {
@@ -86,8 +107,9 @@ describe('evaluateTestVerdict', () => {
 			verification: null,
 		});
 
-		expect(verdict).toEqual({
+		expect(verdict).toMatchObject({
 			passed: false,
+			strictPassed: false,
 			message: 'tool_call: execute_sql; no verification data',
 			comparison: null,
 		});
@@ -96,7 +118,7 @@ describe('evaluateTestVerdict', () => {
 	it('passes without any check to verify', () => {
 		expect(
 			evaluateTestVerdict({ assertions: [], toolCalls: [], hasReferenceSql: false, verification: null }),
-		).toEqual({ passed: true, message: 'no verification', comparison: null });
+		).toMatchObject({ passed: true, strictPassed: true, message: 'no verification', comparison: null });
 	});
 });
 

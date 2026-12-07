@@ -6,10 +6,9 @@ from concurrent.futures import Future, ThreadPoolExecutor, as_completed, wait
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from pathlib import Path
-from typing import Annotated, cast
+from typing import Annotated
 from urllib.parse import urlparse
 
-import numpy as np
 import pandas as pd
 from cyclopts import Parameter
 
@@ -19,11 +18,9 @@ from nao_core.config.llm import ModelCosts
 from nao_core.config.test import ComparisonConfig, TestConfig, TestModelConfig
 from nao_core.ui import UI
 
-from .assertions import combine_check_messages, evaluate_assertions
 from .case import TESTS_FOLDER, InvalidTestFileError, TestCase, discover_tests
-from .client import BACKEND_URL, AgentClient, AgentClientError, TestVerdict, VerificationResult, get_client
+from .client import BACKEND_URL, AgentClient, AgentClientError, TestVerdict, get_client
 from .client import TestResult as AgentTestResult
-from .compare import normalize_dataframe_numbers
 from .summary import (
     ModelSummary,
     group_by_test_and_model,
@@ -107,6 +104,7 @@ class TestRunDetails:
     tool_calls: list[dict] | None = None
     reference_sql: str | None = None
     verification_sql: str | None = None
+    checks: list[dict] | None = None
 
 
 @dataclass
@@ -116,6 +114,7 @@ class TestRunResult:
     name: str
     model: str
     passed: bool
+    strict_passed: bool
     message: str
     tokens: int | None = None
     cost: float | None = None
@@ -124,119 +123,8 @@ class TestRunResult:
     error: str | None = None
     details: TestRunDetails | None = None
     attempt: int | None = None
-
-
-def check_dataframe(
-    verification: VerificationResult, rtol: float = 1e-5, atol: float = 1e-8, decimals: int = 2
-) -> tuple[bool, str, str | None]:
-    """Check if actual data matches expected. Returns (passed, message, comparison).
-
-    Args:
-        verification: The verification result containing actual and expected data.
-        rtol: Relative tolerance for float comparison.
-        atol: Absolute tolerance for float comparison.
-        decimals: Decimals kept when rounding float values before comparing.
-    """
-    if verification.data is None:
-        return False, verification.error or "no data returned", None
-
-    actual = pd.DataFrame(verification.data)
-    expected = pd.DataFrame(verification.expectedData)
-    cols = verification.expectedColumns
-
-    if actual.empty and expected.empty:
-        return True, "both empty", None
-    if actual.empty:
-        return False, "actual is empty", None
-    if expected.empty:
-        return False, "expected is empty", None
-
-    # Filter to expected columns
-    if cols:
-        missing = set(cols) - set(actual.columns)
-        if missing:
-            return False, f"missing columns: {missing}", None
-        actual = cast(pd.DataFrame, actual[cols])
-        expected = cast(pd.DataFrame, expected[cols])
-
-    if len(actual) != len(expected):
-        return False, f"row count: {len(actual)} vs {len(expected)}", None
-
-    actual = normalize_dataframe_numbers(actual)
-    expected = normalize_dataframe_numbers(expected)
-
-    def round_numeric(df: pd.DataFrame, decimals: int) -> pd.DataFrame:
-        """Round float-like columns to the given number of decimals for stable comparisons."""
-        for col in df.columns:
-            series = df[col]
-            if pd.api.types.is_float_dtype(series) or (
-                pd.api.types.is_numeric_dtype(series) and not pd.api.types.is_integer_dtype(series)
-            ):
-                df[col] = series.round(decimals)
-        return df
-
-    # Normalize: reset index, infer types, and sort columns consistently
-    actual = pd.DataFrame(actual.reset_index(drop=True).infer_objects(copy=False))
-    expected = pd.DataFrame(expected.reset_index(drop=True).infer_objects(copy=False))
-
-    # Sort columns alphabetically for consistent comparison
-    sorted_cols = sorted(actual.columns)
-    actual = cast(pd.DataFrame, actual[sorted_cols])
-    expected = cast(pd.DataFrame, expected[sorted_cols])
-
-    # Round float-like values to avoid noisy diffs
-    actual = round_numeric(actual, decimals=decimals)
-    expected = round_numeric(expected, decimals=decimals)
-
-    # Sort rows by all columns (in alphabetic order) to ignore row order
-    actual = actual.sort_values(by=sorted_cols).reset_index(drop=True)
-    expected = expected.sort_values(by=sorted_cols).reset_index(drop=True)
-
-    if actual.equals(expected):
-        return True, "match", None
-
-    # Try approximate comparison for numeric columns
-    try:
-        is_close = True
-        for col in actual.columns:
-            actual_series = cast(pd.Series, actual[col])
-            expected_series = cast(pd.Series, expected[col])
-
-            # Check if both columns are numeric
-            if pd.api.types.is_numeric_dtype(actual_series) and pd.api.types.is_numeric_dtype(expected_series):
-                # Use numpy's isclose for float comparison
-                if not np.allclose(
-                    actual_series.to_numpy(),
-                    expected_series.to_numpy(),
-                    rtol=rtol,
-                    atol=atol,
-                    equal_nan=True,
-                ):
-                    is_close = False
-                    break
-            else:
-                # For non-numeric columns, require exact equality
-                if not actual_series.equals(expected_series):
-                    is_close = False
-                    break
-
-        if is_close:
-            return True, "match (approximate)", None
-    except Exception:
-        pass  # Fall through to show diff
-
-    # Build comparison string
-    comparison: str | None = None
-    try:
-        diff = actual.compare(expected, result_names=("actual", "expected"))
-        comparison = diff.to_string()
-        UI.print(f"[dim]{comparison}[/dim]")
-    except Exception:
-        comparison = f"Actual:\n{actual.to_string()}\n\nExpected:\n{expected.to_string()}"
-        UI.print(f"[dim]  Actual:\n{actual.to_string()}[/dim]")
-        UI.print(f"[dim]  Expected:\n{expected.to_string()}[/dim]")
-
-    return False, "values differ", comparison
+    judge_cost: float | None = None
+    check_results: list[dict] | None = None
 
 
 def run_test(
@@ -281,96 +169,7 @@ def run_test(
         if result.verdict:
             return server_verdict_result(test_case, model, result, result.verdict, tool_call_count)
 
-        assertions_passed, assertions_msg = evaluate_assertions(test_case.assertions, result.tool_calls)
-
-        if result.verification:
-            tolerances = comparison or ComparisonConfig()
-            if result.verification.sql:
-                UI.print(f"[dim]  Verification SQL: {result.verification.sql}[/dim]")
-            data_passed, data_msg, diff = check_dataframe(
-                result.verification,
-                rtol=tolerances.rtol,
-                atol=tolerances.atol,
-                decimals=tolerances.decimals,
-            )
-            passed = assertions_passed and data_passed
-            msg = combine_check_messages(assertions_msg, data_msg)
-            status = "[green]✓[/green]" if passed else "[red]✗[/red]"
-            UI.print(f"  {status} {msg}")
-            return TestRunResult(
-                name=test_case.name,
-                model=str(model),
-                passed=passed,
-                message=msg,
-                tokens=result.usage.totalTokens,
-                cost=result.cost.totalCost,
-                duration_ms=result.duration_ms,
-                tool_call_count=tool_call_count,
-                details=TestRunDetails(
-                    response_text=result.text,
-                    actual_data=result.verification.data,
-                    expected_data=result.verification.expectedData,
-                    comparison=diff,
-                    tool_calls=result.tool_calls,
-                    reference_sql=test_case.sql,
-                    verification_sql=result.verification.sql,
-                ),
-            )
-
-        if test_case.assertions and not test_case.sql:
-            status = "[green]✓[/green]" if assertions_passed else "[red]✗[/red]"
-            UI.print(f"  {status} {assertions_msg}")
-            return TestRunResult(
-                name=test_case.name,
-                model=str(model),
-                passed=assertions_passed,
-                message=assertions_msg,
-                tokens=result.usage.totalTokens,
-                cost=result.cost.totalCost,
-                duration_ms=result.duration_ms,
-                tool_call_count=tool_call_count,
-                details=TestRunDetails(
-                    response_text=result.text,
-                    tool_calls=result.tool_calls,
-                    reference_sql=test_case.sql,
-                ),
-            )
-
-        if test_case.assertions and test_case.sql:
-            msg = combine_check_messages(assertions_msg, "no verification data")
-            UI.print(f"  [red]✗[/red] {msg}")
-            return TestRunResult(
-                name=test_case.name,
-                model=str(model),
-                passed=False,
-                message=msg,
-                tokens=result.usage.totalTokens,
-                cost=result.cost.totalCost,
-                duration_ms=result.duration_ms,
-                tool_call_count=tool_call_count,
-                details=TestRunDetails(
-                    response_text=result.text,
-                    tool_calls=result.tool_calls,
-                    reference_sql=test_case.sql,
-                ),
-            )
-
-        UI.print("[yellow]  ⚠ no verification data[/yellow]")
-        return TestRunResult(
-            name=test_case.name,
-            model=str(model),
-            passed=True,
-            message="no verification",
-            tokens=result.usage.totalTokens,
-            cost=result.cost.totalCost,
-            duration_ms=result.duration_ms,
-            tool_call_count=tool_call_count,
-            details=TestRunDetails(
-                response_text=result.text,
-                tool_calls=result.tool_calls,
-                reference_sql=test_case.sql,
-            ),
-        )
+        raise AgentClientError("This nao server did not return a test verdict, update it first.")
 
     except AgentClientError as e:
         return errored_result(test_case, model, str(e))
@@ -385,9 +184,10 @@ def errored_result(test_case: TestCase, model: ModelConfig, error: str) -> TestR
         name=test_case.name,
         model=str(model),
         passed=False,
+        strict_passed=False,
         message="error",
         error=error,
-        details=TestRunDetails(reference_sql=test_case.sql),
+        details=TestRunDetails(reference_sql=test_case.reference_sql),
     )
 
 
@@ -410,18 +210,22 @@ def server_verdict_result(
         name=test_case.name,
         model=str(model),
         passed=verdict.passed,
+        strict_passed=verdict.strictPassed if verdict.strictPassed is not None else verdict.passed,
         message=verdict.message,
         tokens=result.usage.totalTokens,
         cost=result.cost.totalCost,
         duration_ms=result.duration_ms,
         tool_call_count=tool_call_count,
+        judge_cost=verdict.judgeCost,
+        check_results=verdict.checks,
         details=TestRunDetails(
             response_text=result.text,
             actual_data=verification.data if verification else None,
             expected_data=verification.expectedData if verification else None,
             comparison=verdict.comparison,
+            checks=verdict.checks,
             tool_calls=result.tool_calls,
-            reference_sql=test_case.sql,
+            reference_sql=test_case.reference_sql,
             verification_sql=verification.sql if verification else None,
         ),
     )
@@ -544,11 +348,13 @@ def print_run_table(results: list[TestRunResult]) -> None:
     rows = []
     for (name, model), group in sorted(group_by_test_and_model(run_dicts).items()):
         metrics = pass_metrics_for_group(group)
+        strict_rate = sum(1 for run in group if run.get("strict_passed", run.get("passed"))) / len(group)
         row = {
             "Test": name,
             "Model": model,
             "Status": status_icon(float(metrics["pass_hat_k"]) == 1.0),
-            "Success %": format_pass_fraction(float(metrics["pass_at_1"])),
+            "Judged %": format_pass_fraction(float(metrics["pass_at_1"])),
+            "Strict %": format_pass_fraction(strict_rate),
         }
         if int(metrics["k"]) > 1:
             row["Pass@k"] = format_pass_fraction(float(metrics["pass_at_k"]))
@@ -556,6 +362,7 @@ def print_run_table(results: list[TestRunResult]) -> None:
             {
                 "Tokens": sum(run.get("tokens") or 0 for run in group),
                 "Cost": sum(run.get("cost") or 0 for run in group),
+                "Judge Cost": sum(run.get("judge_cost") or 0 for run in group),
                 "Time (s)": round(sum(run.get("duration_ms") or 0 for run in group) / 1000, 1),
                 "Tools": sum(run.get("tool_call_count") or 0 for run in group),
             }
@@ -573,9 +380,11 @@ def print_legacy_run_table(results: list[TestRunResult]) -> None:
                 "Test": result.name,
                 "Model": result.model,
                 "Status": status_icon(result.passed),
+                "Strict": status_icon(result.strict_passed),
                 "Message": result.message,
                 "Tokens": result.tokens or 0,
                 "Cost": result.cost or 0,
+                "Judge Cost": result.judge_cost or 0,
                 "Time (s)": round((result.duration_ms or 0) / 1000, 1),
                 "Tools": result.tool_call_count or 0,
             }
@@ -591,7 +400,8 @@ def print_model_table(summaries: list[ModelSummary]) -> None:
         [
             {
                 "Model": column_label(summary.model),
-                "Pass Rate": format_pass_rate(summary.pass_rate),
+                "Judged Rate": format_pass_rate(summary.pass_rate),
+                "Strict Rate": format_pass_rate(summary.strict_pass_rate),
                 "Passed": f"{summary.passed}/{summary.total}",
                 "Tokens": summary.total_tokens,
                 "Cost": summary.total_cost,
@@ -610,15 +420,21 @@ def print_summary_table(results: list[TestRunResult]) -> None:
     groups = group_by_test_and_model(run_dicts)
     total = len(run_dicts)
     passed = sum(1 for run in run_dicts if run.get("passed"))
+    strict_passed = sum(1 for run in run_dicts if run.get("strict_passed", run.get("passed")))
     always_passed = sum(1 for group in groups.values() if all(run.get("passed") for run in group))
     total_duration_ms = sum(run.get("duration_ms") or 0 for run in run_dicts)
+    aggregate = summarize(run_dicts)
 
     row = {
         "Tests": len(groups),
-        "Success %": format_pass_fraction(passed / total if total else 0.0),
+        "Judged %": format_pass_fraction(passed / total if total else 0.0),
+        "Strict %": format_pass_fraction(strict_passed / total if total else 0.0),
         "Always Pass %": format_pass_fraction(always_passed / len(groups) if groups else 0.0),
         "Tokens": sum(run.get("tokens") or 0 for run in run_dicts),
         "Cost": f"${sum(run.get('cost') or 0 for run in run_dicts):.4f}",
+        "Judge Cost": f"${sum(run.get('judge_cost') or 0 for run in run_dicts):.4f}",
+        "Judged": aggregate["judged"],
+        "Not Judged": aggregate["not_judged"],
         "Time (s)": round(total_duration_ms / 1000, 1),
         "Tools": sum(run.get("tool_call_count") or 0 for run in run_dicts),
     }
@@ -718,7 +534,7 @@ def ensure_verification_engine(test_cases: list[TestCase]) -> None:
     Only tests that declare reference SQL are verified, and a remote backend brings
     its own engine, so neither case is worth a download.
     """
-    if not any(test_case.sql for test_case in test_cases):
+    if not any(test_case.reference_sql for test_case in test_cases):
         return
 
     if urlparse(BACKEND_URL).hostname not in ("localhost", "127.0.0.1", "::1"):
@@ -827,8 +643,8 @@ def test(
     UI.print("")
 
     try:
-        test_cases = discover_tests(project_path)
-    except InvalidTestFileError as e:
+        test_cases = discover_tests(project_path, client.validate_tests)
+    except (InvalidTestFileError, AgentClientError) as e:
         UI.error(str(e))
         sys.exit(1)
 
@@ -901,6 +717,13 @@ def test(
         print_summary_table(results)
         if len(model_summaries) > 1:
             print_model_matrix(results)
+
+    aggregate = summarize(run_dicts)
+    if aggregate["judged"] or aggregate["not_judged"]:
+        UI.print(
+            f"[dim]Judge: {aggregate['judged']} judged, {aggregate['not_judged']} not judged, "
+            f"${aggregate['judge_cost']:.4f}[/dim]"
+        )
 
     passed = sum(1 for r in results if r.passed)
     failed = sum(1 for r in results if not r.passed)

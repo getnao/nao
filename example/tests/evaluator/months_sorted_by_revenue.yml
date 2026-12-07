@@ -1,9 +1,0 @@
-name: months_sorted_by_revenue
-prompt: List the months sorted from highest to lowest revenue.
-sql: |
-  SELECT
-    DATE_TRUNC('month', order_date) AS order_month,
-    SUM(amount) AS revenue
-  FROM orders
-  GROUP BY order_month
-  ORDER BY revenue DESC

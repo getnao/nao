@@ -1,6 +1,0 @@
-name: orders_in_may_2018
-prompt: How many orders were placed in May 2018?
-sql: |
-  SELECT COUNT(*) AS orders
-  FROM orders
-  WHERE order_date >= DATE '2018-05-01' AND order_date < DATE '2018-06-01'

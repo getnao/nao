@@ -1,24 +1,12 @@
-from dataclasses import dataclass, field
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
-
-import yaml
+from typing import Any
 
 from nao_core.text_files import read_text
 from nao_core.ui import UI
 
-from .assertions import Assertion, parse_assertions
-
 TESTS_FOLDER = "tests/"
-
-
-class _TestFileLoader(yaml.SafeLoader):
-    """Keeps unquoted dates as strings, the way the agent sends them in tool call args."""
-
-
-_TestFileLoader.yaml_implicit_resolvers = {
-    first_char: [(tag, regexp) for tag, regexp in resolvers if tag != "tag:yaml.org,2002:timestamp"]
-    for first_char, resolvers in yaml.SafeLoader.yaml_implicit_resolvers.items()
-}
 
 
 class InvalidTestFileError(Exception):
@@ -32,26 +20,18 @@ class TestCase:
     name: str
     prompt: str
     file_path: Path
-    sql: str | None = None
-    database: str | None = None
-    assertions: list[Assertion] = field(default_factory=list)
+    checks: list[dict[str, Any]]
 
-    @classmethod
-    def from_yaml(cls, file_path: Path) -> "TestCase":
-        """Load a test case from a YAML file."""
-        data = yaml.load(read_text(file_path), Loader=_TestFileLoader)
-
-        return cls(
-            name=data.get("name", file_path.stem),
-            prompt=data["prompt"],
-            sql=data.get("sql"),
-            database=data.get("database"),
-            file_path=file_path,
-            assertions=parse_assertions(data.get("assertions")),
-        )
+    @property
+    def reference_sql(self) -> str | None:
+        data = next((check for check in self.checks if check.get("type") == "data"), None)
+        return data.get("sql") if data else None
 
 
-def discover_tests(project_path: Path) -> list[TestCase]:
+def discover_tests(
+    project_path: Path,
+    validate: Callable[[list[dict[str, str]]], dict[str, Any]],
+) -> list[TestCase]:
     """Discover all test cases in the tests/ folder.
 
     Raises ``InvalidTestFileError`` when any test file fails to load, so that a malformed
@@ -73,17 +53,24 @@ def discover_tests(project_path: Path) -> list[TestCase]:
         UI.warn(f"No test files found in {tests_dir}")
         return []
 
-    test_cases: list[TestCase] = []
-    load_errors: list[str] = []
-    for file_path in sorted(test_files):
-        try:
-            test_cases.append(TestCase.from_yaml(file_path))
-        except Exception as e:
-            load_errors.append(f"{file_path.relative_to(tests_dir)}: {e}")
-
-    if load_errors:
+    sorted_files = sorted(test_files)
+    validated = validate(
+        [{"path": str(file_path.relative_to(tests_dir)), "content": read_text(file_path)} for file_path in sorted_files]
+    )
+    invalid_files = validated.get("invalidFiles", [])
+    if invalid_files:
         raise InvalidTestFileError(
-            "Failed to load test file(s):\n" + "\n".join(f"  - {error}" for error in load_errors)
+            "Failed to load test file(s):\n"
+            + "\n".join(f"  - {file['path']}: {file['error']}" for file in invalid_files)
         )
 
-    return test_cases
+    files_by_path = {str(file.relative_to(tests_dir)): file for file in sorted_files}
+    return [
+        TestCase(
+            name=test["name"],
+            prompt=test["prompt"],
+            checks=test["checks"],
+            file_path=files_by_path[test["path"]],
+        )
+        for test in validated["tests"]
+    ]
