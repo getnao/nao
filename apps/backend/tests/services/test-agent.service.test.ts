@@ -5,6 +5,7 @@ import { MockLanguageModelV3 } from 'ai/test';
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
+import type { ProviderModelResult } from '../../src/agents/providers';
 import type { AgentRunResult } from '../../src/services/agent';
 import { findSourceQueries, TestAgentService } from '../../src/services/test-agent.service';
 import { buildVerificationMessages } from '../../src/services/test-agent-verification';
@@ -174,6 +175,22 @@ describe('TestAgentService.runVerification', () => {
 	});
 });
 
+describe('TestAgentService.runJudge', () => {
+	it('prices a model nao has no prices for at the costs the CLI sends', async () => {
+		const service = new JudgingTestAgentService();
+
+		const judged = await service.runJudge(
+			'project-1',
+			'user-1',
+			{ question: 'Q', rule: 'R', responseText: 'A' },
+			undefined,
+			{ inputNoCache: 2, output: 4 },
+		);
+
+		expect(judged).toEqual({ passed: true, reason: 'Fine.', cost: 0.006 });
+	});
+});
+
 describe('TestAgentService.extractToolCalls', () => {
 	it('returns the error of a failed tool call alongside the successful results', async () => {
 		const result = await generateText({
@@ -228,6 +245,30 @@ class CapturingTestAgentService extends TestAgentService {
 	): Promise<LlmSelectedModel> {
 		this.resolvedModelRequest = { projectId, userId, modelSelection };
 		throw new Error('stop after model resolution');
+	}
+}
+
+class JudgingTestAgentService extends TestAgentService {
+	protected override async _getResolvedLlmSelectedModel(): Promise<LlmSelectedModel> {
+		return { provider: 'openai', modelId: 'custom-judge' };
+	}
+
+	protected override async _getModelConfig(): Promise<ProviderModelResult> {
+		return {
+			model: new MockLanguageModelV3({
+				doGenerate: async () => ({
+					content: [{ type: 'text', text: '{"passed":true,"reason":"Fine."}' }],
+					finishReason: { unified: 'stop', raw: 'stop' },
+					usage: {
+						inputTokens: { total: 1000, noCache: 1000, cacheRead: 0, cacheWrite: 0 },
+						outputTokens: { total: 1000, text: 1000, reasoning: 0 },
+					},
+					warnings: [],
+				}),
+			}),
+			providerOptions: {},
+			contextWindow: 1000,
+		};
 	}
 }
 

@@ -56,10 +56,10 @@ describe('compareTestData', () => {
 		expect(verdict.passed).toBe(false);
 	});
 
-	it('rounds floats only when decimals is set', () => {
+	it.each([1.234, '1.234'])('rounds floats only when decimals is set, for %j too', (actual) => {
 		const verdict = compareTestData(
 			{
-				actual: [{ value: 1.234 }],
+				actual: [{ value: actual }],
 				expected: [{ value: 1.231 }],
 				expectedColumns: ['value'],
 			},
@@ -486,6 +486,22 @@ describe('buildTestDataDiff', () => {
 			{ expected: ['jan', 100], actual: ['jan', 100], statuses: ['match', 'match'] },
 			{ expected: ['mar', 300], actual: ['mar', 300], statuses: ['match', 'match'] },
 			{ expected: null, actual: ['may', 500], statuses: null },
+		]);
+	});
+
+	it('lines up identical rows by their labels when a number column sorts first by name', () => {
+		const diff = buildTestDataDiff({
+			actual: [{ amount: 10, region: 'B' }],
+			expected: [
+				{ amount: 20, region: 'A' },
+				{ amount: 10, region: 'B' },
+			],
+			expectedColumns: [],
+		});
+
+		expect(diff?.rows).toEqual([
+			{ expected: [20, 'a'], actual: null, statuses: null },
+			{ expected: [10, 'b'], actual: [10, 'b'], statuses: ['match', 'match'] },
 		]);
 	});
 

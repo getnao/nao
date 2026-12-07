@@ -1,5 +1,6 @@
 import { executeQuery } from '../agents/tools/execute-sql';
 import { getAgentSettings, getUserRoleInProject, retrieveProjectById } from '../queries/project.queries';
+import type { ModelCosts } from '../types/llm';
 import type {
 	TestAssertion,
 	TestCheckResult,
@@ -12,6 +13,7 @@ import type {
 import { MAX_TEST_JUDGE_ROWS } from '../types/test-run';
 import type { ToolContext } from '../types/tools';
 import { evaluateTestVerdict, type TestVerification } from '../utils/test-verdict';
+import { getErrorMessage } from '../utils/utils';
 import type { AgentRunResult } from './agent';
 import { getProjectRuntimeEnvVars } from './project-runtime-env';
 import { resolveSemanticLayerMode } from './semantic-layer.service';
@@ -44,8 +46,10 @@ export async function evaluateTestAttempt(input: {
 	result: AgentRunResult;
 	/** Writes the query that checks the answer, at its reasoning effort when it has one. */
 	verificationModel?: TestModel;
+	/** Prices the judges when the project does not know the verification model's prices. */
+	costs?: ModelCosts;
 }): Promise<TestAttemptEvaluation> {
-	const { projectId, userId, test, result, verificationModel } = input;
+	const { projectId, userId, test, result, verificationModel, costs } = input;
 	const toolCalls = TestAgentService.extractToolCalls(result);
 
 	let verification: TestAttemptEvaluation['verification'];
@@ -83,6 +87,7 @@ export async function evaluateTestAttempt(input: {
 		verification,
 		verdict,
 		verificationModel,
+		costs,
 	});
 	return { toolCalls, verification, verdict: judgedVerdict };
 }
@@ -95,6 +100,7 @@ async function evaluateJudges(input: {
 	verification: TestAttemptEvaluation['verification'];
 	verdict: TestVerdict;
 	verificationModel?: TestModel;
+	costs?: ModelCosts;
 }): Promise<TestVerdict> {
 	const judges = input.test.judges ?? [];
 	if (judges.length === 0) {
@@ -135,24 +141,35 @@ async function evaluateJudges(input: {
 			continue;
 		}
 
-		const judged = await testAgentService.runJudge(
-			input.projectId,
-			input.userId,
-			{
-				question: input.test.prompt,
-				rule: judge.rule,
-				responseText: input.result.text,
-				...(judge.reviews &&
-					input.verification && {
-						actualData: input.verification.data ?? [],
-						expectedData: input.verification.expectedData,
-						differences: input.verdict.comparison,
-					}),
-			},
-			input.verificationModel,
-		);
-		costs.push(judged.cost);
-		judgeResults.push(toJudgeResult(judge, judged.passed ? 'passed' : 'failed', judged.reason));
+		try {
+			const judged = await testAgentService.runJudge(
+				input.projectId,
+				input.userId,
+				{
+					question: input.test.prompt,
+					rule: judge.rule,
+					responseText: input.result.text,
+					...(judge.reviews &&
+						input.verification && {
+							actualData: input.verification.data ?? [],
+							expectedData: input.verification.expectedData,
+							differences: input.verdict.comparison,
+						}),
+				},
+				input.verificationModel,
+				input.costs,
+			);
+			costs.push(judged.cost);
+			judgeResults.push(toJudgeResult(judge, judged.passed ? 'passed' : 'failed', judged.reason));
+		} catch (error) {
+			judgeResults.push(
+				toJudgeResult(
+					judge,
+					'not_judged',
+					`The judge could not run: ${getErrorMessage(error) ?? 'Unknown error'}`,
+				),
+			);
+		}
 	}
 
 	const checks: TestCheckResult[] = [...baseChecks, ...judgeResults];

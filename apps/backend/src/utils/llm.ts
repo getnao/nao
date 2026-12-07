@@ -21,8 +21,10 @@ import {
 import { env, isCloud } from '../env';
 import * as projectQueries from '../queries/project.queries';
 import * as projectLlmConfigQueries from '../queries/project-llm-config.queries';
+import type { TokenCost, TokenUsage } from '../types/chat';
 import type {
 	CustomModelMetadata,
+	ModelCosts,
 	ModelInferenceSettings,
 	ModelRequest,
 	ModelSettingsMap,
@@ -30,6 +32,7 @@ import type {
 	ProviderModelSource,
 	ProviderSettings,
 } from '../types/llm';
+import { convertToCost } from './ai';
 import { type ConfigLlm, type ConfigLlmProvider, findConfigLlmProvider, readProjectConfigLlm } from './nao-config-llm';
 import { fetchPublicUrl } from './safe-fetch';
 
@@ -603,6 +606,23 @@ export const getProjectDeclaredModels = async (
 		...(llmConfigId && { llmConfigId }),
 		models: customModels,
 	}));
+};
+
+/** Prices usage at the model's declared prices, else nao's built-in ones, else the supplied costs. */
+export const computeProjectModelCost = async (
+	projectId: string,
+	model: LlmSelectedModel,
+	usage: TokenUsage,
+	costs?: ModelCosts,
+): Promise<TokenCost> => {
+	const customModels = await getProjectDeclaredModels(projectId)
+		.then(
+			(sources) =>
+				sources.find((source) => source.provider === model.provider && source.llmConfigId === model.llmConfigId)
+					?.models ?? [],
+		)
+		.catch(() => []);
+	return convertToCost(usage, model.provider, model.modelId, customModels, costs);
 };
 
 /** Names models the way the project lists them, falling back to nao's catalogue then the raw model id. */

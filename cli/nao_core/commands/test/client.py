@@ -1,3 +1,4 @@
+import json
 import os
 import threading
 from collections.abc import Callable
@@ -19,6 +20,9 @@ CONNECT_TIMEOUT_SECONDS = 10
 RUN_TEST_TIMEOUT = (CONNECT_TIMEOUT_SECONDS, 30 * 60)
 REASONING_EFFORTS_TIMEOUT = (CONNECT_TIMEOUT_SECONDS, 30)
 VALIDATE_TESTS_TIMEOUT = (CONNECT_TIMEOUT_SECONDS, 30)
+# The backend validates at most 1,000 files per request, in a body capped at 35 MB.
+MAX_VALIDATE_FILES = 1_000
+MAX_VALIDATE_REQUEST_BYTES = 10 * 1024 * 1024
 
 DataclassT = TypeVar("DataclassT")
 
@@ -253,12 +257,15 @@ class AgentClient:
 
         return read_json(response)["reasoningEfforts"]
 
-    def validate_tests(
-        self,
-        files: list[dict[str, str]],
-        retry_auth: bool = True,
-    ) -> dict[str, Any]:
-        """Validate raw test files with the backend's canonical schema."""
+    def validate_tests(self, files: list[dict[str, str]]) -> dict[str, Any]:
+        """Validate raw test files with the backend's canonical schema, in requests the backend accepts."""
+        results = [self._validate_test_batch(batch) for batch in batch_test_files(files)]
+        return {
+            "tests": [test for result in results for test in result.get("tests", [])],
+            "invalidFiles": [file for result in results for file in result.get("invalidFiles", [])],
+        }
+
+    def _validate_test_batch(self, files: list[dict[str, str]], retry_auth: bool = True) -> dict[str, Any]:
         session, auth_generation = self._get_session()
         response = send_request(
             session.post,
@@ -269,7 +276,7 @@ class AgentClient:
 
         if response.status_code == 401:
             if retry_auth and self._handle_auth_retry(auth_generation):
-                return self.validate_tests(files, retry_auth=False)
+                return self._validate_test_batch(files, retry_auth=False)
             raise AgentClientError(
                 "Invalid API key." if self._api_key else "Unauthorized. Please check your credentials."
             )
@@ -300,6 +307,22 @@ def get_client(
             project_name=project_name,
         )
     return _client
+
+
+def batch_test_files(files: list[dict[str, str]]) -> list[list[dict[str, str]]]:
+    """Split test files so each request stays within the file count and body size the backend accepts."""
+    batches: list[list[dict[str, str]]] = [[]]
+    batch_bytes = 0
+    for file in files:
+        file_bytes = len(json.dumps(file))
+        if batches[-1] and (
+            len(batches[-1]) >= MAX_VALIDATE_FILES or batch_bytes + file_bytes > MAX_VALIDATE_REQUEST_BYTES
+        ):
+            batches.append([])
+            batch_bytes = 0
+        batches[-1].append(file)
+        batch_bytes += file_bytes
+    return batches
 
 
 def send_request(request: Callable[..., requests.Response], url: str, **kwargs: Any) -> requests.Response:

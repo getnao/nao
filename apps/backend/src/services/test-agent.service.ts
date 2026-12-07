@@ -7,7 +7,8 @@ import type { UIMessage } from '../types/chat';
 import type { ModelCosts } from '../types/llm';
 import type { TestModel, TestSourceQuery } from '../types/test-run';
 import type { QueryResult } from '../types/tools';
-import { convertToCost, convertToTokenUsage } from '../utils/ai';
+import { convertToTokenUsage } from '../utils/ai';
+import { computeProjectModelCost } from '../utils/llm';
 import { getErrorMessage } from '../utils/utils';
 import { AgentChat, AgentRunResult, AgentService } from './agent';
 import { runSqlOverQueryResults } from './duckdb.service';
@@ -189,6 +190,7 @@ export class TestAgentService extends AgentService {
 		userId: string,
 		input: TestJudgeInput,
 		model?: TestModel,
+		costs?: ModelCosts,
 	): Promise<TestJudgeResult> {
 		const resolvedModel = await this._getResolvedLlmSelectedModel(projectId, model, userId);
 		const modelConfig = await this._getModelConfig(
@@ -207,11 +209,8 @@ export class TestAgentService extends AgentService {
 			prompt: JSON.stringify(input),
 			experimental_telemetry: llmTelemetry('nao-test-judge', { projectId }),
 		});
-		const usage = convertToTokenUsage(result.usage);
-		return {
-			...result.output,
-			cost: convertToCost(usage, resolvedModel.provider, resolvedModel.modelId).totalCost ?? null,
-		};
+		const cost = await computeProjectModelCost(projectId, resolvedModel, convertToTokenUsage(result.usage), costs);
+		return { ...result.output, cost: cost.totalCost ?? null };
 	}
 
 	private static _buildUserMessage(text: string): UIMessage {

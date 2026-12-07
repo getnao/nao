@@ -139,12 +139,18 @@ export function buildTestDataDiff(
 
 	const sortedColumns = [...columns].sort();
 	const displayOrder = columns.map((column) => sortedColumns.indexOf(column));
-	const { actualTable, expectedTable } = normalizeTables(actual, expected, sortedColumns, tolerances.decimals, true);
+	const { actualTable, expectedTable, sortOrder } = normalizeTables(
+		actual,
+		expected,
+		sortedColumns,
+		tolerances.decimals,
+		true,
+	);
 	const toDisplayOrder = <T>(values: T[]) => displayOrder.map((index) => values[index]);
 	const pairs =
 		actualTable.rows.length === expectedTable.rows.length
 			? actualTable.rows.map((row, index) => ({ actualRow: row, expectedRow: expectedTable.rows[index] }))
-			: mergeSortedRows(actualTable.rows, expectedTable.rows);
+			: mergeSortedRows(actualTable.rows, expectedTable.rows, sortOrder);
 	const rows = pairs.map(({ actualRow, expectedRow }) => {
 		return {
 			expected: expectedRow ? toDisplayOrder(expectedRow) : null,
@@ -203,7 +209,11 @@ export function orderRecordsForComparison(
  * Lines up two sorted tables of different lengths so a missing or extra row does not shift the rows after it:
  * identical rows pair up, the others stand alone on their side.
  */
-function mergeSortedRows(actual: Cell[][], expected: Cell[][]): { actualRow?: Cell[]; expectedRow?: Cell[] }[] {
+function mergeSortedRows(
+	actual: Cell[][],
+	expected: Cell[][],
+	sortOrder: number[],
+): { actualRow?: Cell[]; expectedRow?: Cell[] }[] {
 	const pairs: { actualRow?: Cell[]; expectedRow?: Cell[] }[] = [];
 	let actualIndex = 0;
 	let expectedIndex = 0;
@@ -213,7 +223,7 @@ function mergeSortedRows(actual: Cell[][], expected: Cell[][]): { actualRow?: Ce
 				? 1
 				: expectedIndex >= expected.length
 					? -1
-					: compareRows(actual[actualIndex], expected[expectedIndex]);
+					: compareRows(actual[actualIndex], expected[expectedIndex], sortOrder);
 		if (order === 0) {
 			pairs.push({ actualRow: actual[actualIndex++], expectedRow: expected[expectedIndex++] });
 		} else if (order < 0) {
@@ -298,26 +308,32 @@ function normalizeTables(
 	columns: string[],
 	decimals: number | undefined,
 	loose = false,
-): { actualTable: NormalizedTable; expectedTable: NormalizedTable } {
+): { actualTable: NormalizedTable; expectedTable: NormalizedTable; sortOrder: number[] } {
 	const actualTable = normalizeRows(actual, columns, decimals);
 	const expectedTable = normalizeRows(expected, columns, decimals);
 	if (loose) {
-		columns.forEach((_, index) => normalizeColumnPair(actualTable, expectedTable, index));
+		columns.forEach((_, index) => normalizeColumnPair(actualTable, expectedTable, index, decimals));
 	}
+	const sortOrder = columnSortOrder(actualTable.kinds, expectedTable.kinds, loose);
 	return {
-		actualTable: sortTable(actualTable, loose),
-		expectedTable: sortTable(expectedTable, loose),
+		actualTable: sortTable(actualTable, sortOrder),
+		expectedTable: sortTable(expectedTable, sortOrder),
+		sortOrder,
 	};
 }
 
-function sortTable({ kinds, rows }: NormalizedTable, labelsFirst = false): NormalizedTable {
-	const indexes = labelsFirst
-		? kinds
-				.map((kind, index) => ({ kind, index }))
-				.sort((left, right) => Number(left.kind !== 'other') - Number(right.kind !== 'other'))
-				.map(({ index }) => index)
-		: kinds.map((_, index) => index);
-	return { kinds, rows: [...rows].sort((left, right) => compareRows(left, right, indexes)) };
+/** One column order for both tables, so rows sorted on each side still line up when merged. */
+function columnSortOrder(actualKinds: ColumnKind[], expectedKinds: ColumnKind[], labelsFirst: boolean): number[] {
+	const indexes = actualKinds.map((_, index) => index);
+	if (!labelsFirst) {
+		return indexes;
+	}
+	const isLabel = (index: number) => actualKinds[index] === 'other' || expectedKinds[index] === 'other';
+	return indexes.sort((left, right) => Number(!isLabel(left)) - Number(!isLabel(right)));
+}
+
+function sortTable({ kinds, rows }: NormalizedTable, sortOrder: number[]): NormalizedTable {
+	return { kinds, rows: [...rows].sort((left, right) => compareRows(left, right, sortOrder)) };
 }
 
 function normalizeRows(
@@ -325,17 +341,22 @@ function normalizeRows(
 	columns: string[],
 	decimals: number | undefined,
 ): NormalizedTable {
-	const rawRows = records.map((record) => columns.map((column) => normalizeStrictValue(record[column])));
-	const kinds = columns.map((_, index) => inferColumnKind(rawRows.map((row) => row[index])));
-	const roundedRows =
-		decimals === undefined
-			? rawRows
-			: rawRows.map((row) =>
-					row.map((cell, index) =>
-						kinds[index] === 'float' && typeof cell === 'number' ? roundHalfEven(cell, decimals) : cell,
-					),
-				);
-	return { kinds, rows: roundedRows };
+	const rows = records.map((record) => columns.map((column) => normalizeStrictValue(record[column])));
+	const table = { kinds: columns.map((_, index) => inferColumnKind(rows.map((row) => row[index]))), rows };
+	columns.forEach((_, index) => roundFloatColumn(table, index, decimals));
+	return table;
+}
+
+function roundFloatColumn({ kinds, rows }: NormalizedTable, index: number, decimals: number | undefined): void {
+	if (decimals === undefined || kinds[index] !== 'float') {
+		return;
+	}
+	for (const row of rows) {
+		const cell = row[index];
+		if (typeof cell === 'number') {
+			row[index] = roundHalfEven(cell, decimals);
+		}
+	}
 }
 
 function normalizeStrictValue(value: unknown): Cell {
@@ -364,7 +385,12 @@ function normalizeTimestamp(value: string): string {
 	return `${date}T${time}${significantFraction}`;
 }
 
-function normalizeColumnPair(actual: NormalizedTable, expected: NormalizedTable, index: number): void {
+function normalizeColumnPair(
+	actual: NormalizedTable,
+	expected: NormalizedTable,
+	index: number,
+	decimals: number | undefined,
+): void {
 	normalizeTimezoneColumn(actual.rows, index);
 	normalizeTimezoneColumn(expected.rows, index);
 	normalizePeriodColumnPair(actual.rows, expected.rows, index);
@@ -376,6 +402,8 @@ function normalizeColumnPair(actual: NormalizedTable, expected: NormalizedTable,
 	normalizeLabelColumnPair(actual.rows, expected.rows, index);
 	actual.kinds[index] = inferColumnKind(actual.rows.map((row) => row[index]));
 	expected.kinds[index] = inferColumnKind(expected.rows.map((row) => row[index]));
+	roundFloatColumn(actual, index, decimals);
+	roundFloatColumn(expected, index, decimals);
 }
 
 function normalizeTimezoneColumn(rows: Cell[][], index: number): void {

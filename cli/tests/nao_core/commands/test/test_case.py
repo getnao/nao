@@ -74,12 +74,15 @@ def test_discover_tests_ignores_outputs_dir(tmp_path):
     assert [file["path"] for file in received] == ["real.yml"]
 
 
-def test_discover_tests_reports_every_backend_validation_error(tmp_path):
+def test_discover_tests_reports_every_read_and_backend_validation_error(tmp_path):
     (tmp_path / "tests").mkdir()
     (tmp_path / "tests" / "first.yml").write_text("prompt: p\n")
     (tmp_path / "tests" / "second.yml").write_text("sql: select 1\n")
+    (tmp_path / "tests" / "unreadable.yml").mkdir()
+    received = []
 
     def validate(files):
+        received.extend(file["path"] for file in files)
         return {
             "tests": [],
             "invalidFiles": [
@@ -95,3 +98,5 @@ def test_discover_tests_reports_every_backend_validation_error(tmp_path):
     assert "checks must be a list" in str(excinfo.value)
     assert "second.yml" in str(excinfo.value)
     assert "prompt is required" in str(excinfo.value)
+    assert "unreadable.yml" in str(excinfo.value)
+    assert received == ["first.yml", "second.yml"]

@@ -168,6 +168,47 @@ describe('test routes', () => {
 		);
 	});
 
+	it('keeps the strict verdict when a judge cannot run', async () => {
+		mocks.executeQuery.mockResolvedValue({ data: [{ total: 10 }], columns: ['total'] });
+		mocks.runVerification.mockResolvedValue({ data: [{ total: 10 }], sql: 'select 10', error: null });
+		mocks.runJudge.mockRejectedValueOnce(new Error('judge outage'));
+		const costs = { inputNoCache: 1, output: 2 };
+
+		const reply = await runExpectedQuery({
+			prompt: 'Question',
+			checks: [
+				{ type: 'data', id: 'answer', sql: 'select 10' },
+				{ type: 'judge', rule: 'Explains the total.' },
+			],
+			meta: { costs },
+		});
+
+		expect(mocks.runJudge).toHaveBeenCalledWith(
+			'project-id',
+			'user-id',
+			expect.any(Object),
+			expect.any(Object),
+			costs,
+		);
+		expect(reply.status).not.toHaveBeenCalled();
+		expect(reply.send).toHaveBeenCalledWith(
+			expect.objectContaining({
+				verdict: expect.objectContaining({
+					passed: false,
+					strictPassed: true,
+					checks: [
+						expect.objectContaining({ type: 'data', passed: true }),
+						expect.objectContaining({
+							type: 'judge',
+							status: 'not_judged',
+							reason: 'The judge could not run: judge outage',
+						}),
+					],
+				}),
+			}),
+		);
+	});
+
 	it('does not judge a hard failure', async () => {
 		mocks.executeQuery.mockResolvedValue({ data: [{ total: 10 }], columns: ['total'] });
 		mocks.runVerification.mockResolvedValue({ data: [{ amount: 10 }], sql: 'select 10', error: null });

@@ -79,13 +79,7 @@ import {
 import type { ModelCosts, ModelInferenceSettings } from '../types/llm';
 import { Provider } from '../types/messaging-provider';
 import { ChatlessToolContext, McpToolContext, QueryResult, ToolContext } from '../types/tools';
-import {
-	convertToCost,
-	convertToTokenUsage,
-	findLastUserMessage,
-	getLastUserMessageText,
-	settleToolParts,
-} from '../utils/ai';
+import { convertToTokenUsage, findLastUserMessage, getLastUserMessageText, settleToolParts } from '../utils/ai';
 import { assertBudgetNotExceeded } from '../utils/budget';
 import { normalizeCitationMarkersStream } from '../utils/citation-markers-stream';
 import { drainUIMessageStream } from '../utils/drain-ui-message-stream';
@@ -93,7 +87,7 @@ import { fromPromise, repeatInBackground } from '../utils/effect-runtime';
 import { HandlerError } from '../utils/error';
 import {
 	attachServingLlmConfig,
-	getProjectDeclaredModels,
+	computeProjectModelCost,
 	resolveAnnotationModelId,
 	resolveDefaultChatModel,
 	resolveProviderModel,
@@ -1212,17 +1206,7 @@ export class AgentManager {
 	}
 
 	private async _computeCost(usage: TokenUsage, costs?: ModelCosts): Promise<TokenCost> {
-		const customModels = await getProjectDeclaredModels(this.chat.projectId)
-			.then(
-				(sources) =>
-					sources.find(
-						(source) =>
-							source.provider === this._modelSelection.provider &&
-							source.llmConfigId === this._modelSelection.llmConfigId,
-					)?.models ?? [],
-			)
-			.catch(() => []);
-		return convertToCost(usage, this._modelSelection.provider, this._modelSelection.modelId, customModels, costs);
+		return computeProjectModelCost(this.chat.projectId, this._modelSelection, usage, costs);
 	}
 
 	checkIsUserOwner(userId: string): boolean {

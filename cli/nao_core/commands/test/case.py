@@ -54,14 +54,20 @@ def discover_tests(
         return []
 
     sorted_files = sorted(test_files)
-    validated = validate(
-        [{"path": str(file_path.relative_to(tests_dir)), "content": read_text(file_path)} for file_path in sorted_files]
-    )
-    invalid_files = validated.get("invalidFiles", [])
-    if invalid_files:
+    readable_files: list[dict[str, str]] = []
+    load_errors: list[str] = []
+    for file_path in sorted_files:
+        path = str(file_path.relative_to(tests_dir))
+        try:
+            readable_files.append({"path": path, "content": read_text(file_path)})
+        except (OSError, UnicodeError) as error:
+            load_errors.append(f"{path}: {error}")
+
+    validated = validate(readable_files)
+    load_errors += [f"{file['path']}: {file['error']}" for file in validated.get("invalidFiles", [])]
+    if load_errors:
         raise InvalidTestFileError(
-            "Failed to load test file(s):\n"
-            + "\n".join(f"  - {file['path']}: {file['error']}" for file in invalid_files)
+            "Failed to load test file(s):\n" + "\n".join(f"  - {error}" for error in load_errors)
         )
 
     files_by_path = {str(file.relative_to(tests_dir)): file for file in sorted_files}

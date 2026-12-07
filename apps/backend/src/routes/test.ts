@@ -129,6 +129,7 @@ export const testRoutes = async (app: App) => {
 					test: { prompt, ...parsedChecks, tolerances: comparison },
 					result,
 					verificationModel: model,
+					costs,
 				});
 
 				return reply.send({

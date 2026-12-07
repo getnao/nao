@@ -163,6 +163,22 @@ def test_client_validates_test_files_with_backend(monkeypatch):
     )
 
 
+def test_client_validates_more_files_than_one_request_accepts_in_batches(monkeypatch):
+    client = AgentClient(backend_url="http://backend")
+    session = Mock()
+    session.post.side_effect = lambda url, json, timeout: Mock(
+        status_code=200,
+        json=Mock(return_value={"tests": [{"path": file["path"]} for file in json["files"]], "invalidFiles": []}),
+    )
+    monkeypatch.setattr(client, "_get_session", lambda: (session, 0))
+    files = [{"path": f"test_{index}.yml", "content": "prompt: p"} for index in range(1_001)]
+
+    validated = client.validate_tests(files)
+
+    assert [len(call.kwargs["json"]["files"]) for call in session.post.call_args_list] == [1_000, 1]
+    assert [test["path"] for test in validated["tests"]] == [file["path"] for file in files]
+
+
 def test_client_reports_servers_that_cannot_validate_tests(monkeypatch):
     client = AgentClient(backend_url="http://backend")
     session = Mock()
