@@ -1,6 +1,17 @@
 import { useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, ChevronDown, CircleAlert, Folder, Link as LinkIcon, Loader2, SearchIcon, Users, X } from 'lucide-react';
+import {
+	AlertTriangle,
+	Check,
+	ChevronDown,
+	CircleAlert,
+	Folder,
+	Link as LinkIcon,
+	Loader2,
+	SearchIcon,
+	Users,
+	X,
+} from 'lucide-react';
 import type { ShareRole } from '@nao/shared/types';
 
 import type { ShareModel, ShareTarget, ShareTargetState } from '@/hooks/use-share-target';
@@ -12,6 +23,7 @@ import { ShareAccessPanel } from '@/components/share-access-panel';
 import { FolderTreeSelect } from '@/components/stories-folder-tree-select';
 import { Avatar } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { ConfirmationDialog } from '@/components/ui/confirmation-dialog';
 import {
 	Dialog,
@@ -210,6 +222,17 @@ function ShareDialogBody({
 					/>
 				)}
 			</ShareAccessPanel>
+			{storyId && model.rowSecurity && !sharesWithNobody && (
+				<RowSecurityBypassOption
+					storyId={storyId}
+					rowSecurity={model.rowSecurity}
+					isOwner={model.owner?.id === session?.user?.id}
+					checked={Boolean(draft.bypassRowSecurity)}
+					disabled={!model.canManage}
+					onCheckedChange={(checked) => setEditedDraft({ ...draft, bypassRowSecurity: checked })}
+					onReviewed={commands.invalidate}
+				/>
+			)}
 			{storyId && (
 				<TransferOwnerConfirmation
 					newOwner={newOwner}
@@ -384,7 +407,12 @@ function ShareFolderSelect({
 }
 
 function toSavedState(model: ShareModel): ShareSavedState {
-	return { isShared: model.isShared, ...model.generalAccess, grants: model.grants };
+	return {
+		isShared: model.isShared,
+		...model.generalAccess,
+		grants: model.grants,
+		bypassRowSecurity: Boolean(model.rowSecurity?.bypass),
+	};
 }
 
 /** Project members the story can be handed to: everyone but viewers and its current owner. */
@@ -529,6 +557,85 @@ function ShareActionError({
 			</Button>
 		</div>
 	);
+}
+
+function RowSecurityBypassOption({
+	storyId,
+	rowSecurity,
+	isOwner,
+	checked,
+	disabled,
+	onCheckedChange,
+	onReviewed,
+}: {
+	storyId: string;
+	rowSecurity: NonNullable<ShareModel['rowSecurity']>;
+	isOwner: boolean;
+	checked: boolean;
+	disabled: boolean;
+	onCheckedChange: (checked: boolean) => void;
+	onReviewed: () => Promise<unknown>;
+}) {
+	const review = useMutation(trpc.storyShare.reviewRowSecurityBypass.mutationOptions({ onSuccess: onReviewed }));
+	const canReview = checked && rowSecurity.bypass === 'pending' && rowSecurity.canApprove;
+	return (
+		<div className='flex flex-col gap-2 rounded-lg border p-3'>
+			<div className='flex items-center gap-2'>
+				<Checkbox
+					id='bypass-row-security'
+					checked={checked}
+					disabled={disabled}
+					onCheckedChange={(value) => onCheckedChange(value === true)}
+				/>
+				<label htmlFor='bypass-row-security' className='text-sm font-medium'>
+					Share with {isOwner ? 'my' : "the owner's"} data rights (bypass RLS policies)
+				</label>
+			</div>
+			{checked && (
+				<div className='flex gap-2 rounded-md bg-amber-500/10 px-2.5 py-2 text-xs text-amber-700 dark:text-amber-300'>
+					<AlertTriangle className='mt-px size-3.5 shrink-0' />
+					<p>
+						Viewers will see {isOwner ? 'your' : "the owner's"} data, not their own.{' '}
+						{describeRowSecurityBypassStatus(rowSecurity)}
+					</p>
+				</div>
+			)}
+			{canReview && (
+				<div className='flex items-center justify-end gap-2'>
+					{review.error && <span className='flex-1 text-xs text-destructive'>{review.error.message}</span>}
+					<Button
+						variant='outline'
+						size='sm'
+						className='rounded-full'
+						disabled={review.isPending}
+						onClick={() => review.mutate({ storyId, isApproved: false })}
+					>
+						Decline
+					</Button>
+					<Button
+						size='sm'
+						className='rounded-full'
+						disabled={review.isPending}
+						onClick={() => review.mutate({ storyId, isApproved: true })}
+					>
+						Approve
+					</Button>
+				</div>
+			)}
+		</div>
+	);
+}
+
+function describeRowSecurityBypassStatus(rowSecurity: NonNullable<ShareModel['rowSecurity']>): string {
+	if (rowSecurity.bypass === 'approved') {
+		return 'An admin approved it. Sharing with new people needs a new approval.';
+	}
+	if (rowSecurity.bypass === 'pending') {
+		return 'Waiting for an admin to approve it: until then, viewers see their own rows.';
+	}
+	return rowSecurity.canApprove
+		? 'It applies as soon as you save.'
+		: 'An admin must approve it first: until then, viewers see their own rows.';
 }
 
 function TransferOwnerConfirmation({
