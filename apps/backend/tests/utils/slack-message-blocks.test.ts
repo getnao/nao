@@ -8,6 +8,7 @@ import {
 	countHiddenTableNotices,
 	createCompletionCard,
 	createMapLinkCard,
+	createSlackDataTable,
 	createSlackTableRenderState,
 	createStopButtonActions,
 	createStopButtonCard,
@@ -573,6 +574,54 @@ describe('createTextBlocks', () => {
 
 		expect(firstBlocks.filter((block) => block.type === 'table')).toHaveLength(1);
 		expect(secondBlocks.filter((block) => block.type === 'table')).toHaveLength(1);
+	});
+});
+
+describe('createSlackDataTable', () => {
+	it('preserves Markdown punctuation in query column names and values', () => {
+		const blocks = createSlackDataTable(
+			'Literal values',
+			[
+				{
+					'*metric*': 'a*b*c',
+					link: '[label](https://example.com)',
+					underscore: '_literal_',
+					pipe: 'a|b',
+					code: '`value`',
+				},
+			],
+			'https://nao.example.com/chat-1',
+		);
+
+		expect(tableChild(blocks)).toMatchObject({
+			headers: ['*metric*', 'link', 'underscore', 'pipe', 'code'],
+			rows: [['a*b*c', '[label](https://example.com)', '_literal_', 'a|b', '`value`']],
+		});
+	});
+
+	it.each([
+		['no rows', []],
+		['a row with no columns', [{}]],
+	])('returns the empty fallback for %s', (_name, rows) => {
+		const blocks = createSlackDataTable('Empty results', rows, 'https://nao.example.com/chat-1');
+
+		expect(tableChild(blocks)).toBeUndefined();
+		expect(textContents(blocks)).toEqual(['*Empty results*\n\n_No tabular data returned._']);
+	});
+
+	it('links to the full table when Slack limits omit rows', () => {
+		const chatUrl = 'https://nao.example.com/chat-1';
+		const blocks = createSlackDataTable(
+			'Long results',
+			Array.from({ length: 100 }, (_, index) => ({ value: index })),
+			chatUrl,
+		);
+
+		expect(tableChild(blocks)?.rows).toHaveLength(99);
+		expect(blocks.at(-1)).toMatchObject({
+			type: 'actions',
+			children: [{ type: 'link-button', url: chatUrl, label: 'Open in nao to see full table' }],
+		});
 	});
 });
 

@@ -36,7 +36,6 @@ import { createChatTitle } from '../utils/ai';
 import { buildUserAddedEmail } from '../utils/email-builders';
 import { claimOnce } from '../utils/keyed-lock';
 import { logger } from '../utils/logger';
-import { createMarkdownTable } from '../utils/markdown-messaging';
 import {
 	buildSlackCardNotificationText,
 	buildSlackTableBlocks,
@@ -47,6 +46,7 @@ import {
 	createLiveToolCall,
 	createMapLinkCard,
 	createNotificationCard,
+	createSlackDataTable,
 	createSlackTableRenderState,
 	createStopButtonActions,
 	createSummaryToolCalls,
@@ -120,6 +120,7 @@ type SlackStreamState = {
 	payloadRejected: boolean;
 	tableStateAtRunEnd: SlackTableRenderState | null;
 	tableStateAtRunStart: SlackTableRenderState;
+	renderedStoryIds: Set<string>;
 };
 type SlackCompletionCard = {
 	channelId: string;
@@ -823,6 +824,7 @@ export class ProjectSlackBot {
 			payloadRejected: false,
 			tableStateAtRunEnd: null,
 			tableStateAtRunStart: createSlackTableRenderState(),
+			renderedStoryIds: new Set(),
 		};
 		this._slackStreamStates.set(ctx, streamState);
 		return streamState;
@@ -1444,6 +1446,7 @@ export class ProjectSlackBot {
 		}
 	}
 
+	/** Slack allows one table block per message, so tool tables are posted separately; streamed text remains earlier in thread order. */
 	private async _handleTablePart(
 		part: Extract<UIMessagePart, { type: 'tool-display_chart' }>,
 		sqlOutput: SqlOutput,
@@ -1451,20 +1454,9 @@ export class ProjectSlackBot {
 		ctx: ConversationContext,
 	): Promise<void> {
 		const title = part.input?.title ?? sqlOutput.name ?? 'Results';
-		const markdown =
-			createMarkdownTable({
-				title,
-				rows: sqlOutput.rows,
-			}) ?? `**${title}**\n\n_No tabular data returned._`;
 		const chatUrl = new URL(ctx.chatId, this._redirectUrl).toString();
 		const appName = await getAppName();
-		await this._postSlackCard(
-			ctx,
-			createTextBlocks(markdown, {
-				truncation: { kind: 'link', url: chatUrl },
-				appName,
-			}),
-		);
+		await this._postSlackCard(ctx, createSlackDataTable(title, sqlOutput.rows, chatUrl, appName));
 		state.renderedToolCallIds.add(part.toolCallId);
 	}
 
@@ -1481,10 +1473,15 @@ export class ProjectSlackBot {
 		) {
 			return;
 		}
+		const storyId = part.output.story_id;
+		const slackState = this._getSlackStreamState(ctx);
+		if (slackState.renderedStoryIds.has(storyId)) {
+			return;
+		}
 
 		try {
 			const appName = await getAppName();
-			const storyUrl = new URL(storyPath(part.output.story_id), this._redirectUrl).toString();
+			const storyUrl = new URL(storyPath(storyId), this._redirectUrl).toString();
 			const card = createNotificationCard(
 				`**${part.output.title}**`,
 				[{ url: storyUrl, label: `View story in ${appName}` }],
@@ -1493,6 +1490,7 @@ export class ProjectSlackBot {
 			this._closeCurrentTextRun(ctx);
 			ctx.blocks.push(...card.children);
 			await this._editConversationCard(ctx, ctx.blocks);
+			slackState.renderedStoryIds.add(storyId);
 			state.renderedToolCallIds.add(part.toolCallId);
 		} catch (error) {
 			logger.error(`Story card rendering failed: ${String(error)}`, {

@@ -324,4 +324,50 @@ describe('ProjectSlackBot story delivery', () => {
 		expect(editConversationCard).not.toHaveBeenCalled();
 		expect(state.renderedToolCallIds.has('story-failed')).toBe(false);
 	});
+
+	it('renders one card per story in each assistant response', async () => {
+		const bot = createBot();
+		const editConversationCard = vi.fn(async () => true);
+		bot['_editConversationCard'] = editConversationCard;
+		const firstState = createState();
+		const firstContext = createContext();
+
+		await bot['_handleNewToolResults'](
+			[
+				storyPart('story-create', {
+					success: true,
+					storyId: 'database-story-id',
+					title: 'Customer Breakdown',
+				}),
+				storyPart('story-publish', {
+					success: true,
+					storyId: 'database-story-id',
+					title: 'Customer Breakdown',
+				}),
+			],
+			new Set(),
+			firstState,
+			firstContext,
+		);
+
+		expect(firstContext.blocks.filter((block) => block.type === 'actions')).toHaveLength(1);
+		expect(editConversationCard).toHaveBeenCalledTimes(1);
+
+		const secondContext = createContext();
+		await bot['_handleNewToolResults'](
+			[
+				storyPart('story-update', {
+					success: true,
+					storyId: 'database-story-id',
+					title: 'Customer Breakdown',
+				}),
+			],
+			new Set(),
+			createState(),
+			secondContext,
+		);
+
+		expect(secondContext.blocks.filter((block) => block.type === 'actions')).toHaveLength(1);
+		expect(editConversationCard).toHaveBeenCalledTimes(2);
+	});
 });
