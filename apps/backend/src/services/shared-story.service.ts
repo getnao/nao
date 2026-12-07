@@ -1,4 +1,5 @@
 import { prepareRestrictedStoryCode } from '@nao/shared/story-viewer-restrictions';
+import type { RowSecurityBypassStatus } from '@nao/shared/types';
 
 import type { DBSharedStory } from '../db/abstractSchema';
 import type { SharedStoryWithLatest } from '../queries/shared-story.queries';
@@ -16,12 +17,16 @@ type StoryShare = Pick<DBSharedStory, 'id' | 'storyId' | 'projectId' | 'userId'>
 /**
  * Shared stories as `userId` gets them listed. Code, summary, KPI preview and stored thumbnail all come from the
  * owner's rows, so a viewer with restricted warehouse access gets none of them for someone else's story, and does
- * not see standalone stories, which cannot be rebuilt with their access.
+ * not see standalone stories, which cannot be rebuilt with their access, unless an admin approved sharing the
+ * story with its owner's data rights.
  */
 export async function listSharedStoriesForViewer(stories: SharedStoryWithLatest[], projectId: string, userId: string) {
 	const isRestricted = await hasEffectiveWarehouseRestrictions(projectId, userId);
 	const items = stories
-		.map(({ ownerUserId, ...story }) => ({ ...story, canShowThumbnail: !isRestricted || ownerUserId === userId }))
+		.map(({ ownerUserId, ...story }) => ({
+			...story,
+			canShowThumbnail: !isRestricted || ownerUserId === userId || story.rowSecurityBypass === 'approved',
+		}))
 		.filter((story) => story.chatId || story.canShowThumbnail)
 		.map((story) => {
 			const code = story.canShowThumbnail ? story.code : withoutOwnerCopy(story.code);
@@ -80,7 +85,10 @@ export async function findReadableSharedStory(
 	return readsAsOwner ? share : null;
 }
 
-/** Standalone stories cannot be rebuilt with restricted warehouse access, so only their owner opens them then. */
+/**
+ * Standalone stories cannot be rebuilt with restricted warehouse access, so only their owner opens them then,
+ * unless an admin approved sharing the story with its owner's data rights.
+ */
 export async function canUserAccessShare(
 	share: {
 		id: string;
@@ -89,6 +97,7 @@ export async function canUserAccessShare(
 		ownerUserId?: string | null;
 		chatId?: string | null;
 		projectId: string;
+		rowSecurityBypass?: RowSecurityBypassStatus | null;
 	},
 	userId: string,
 ): Promise<boolean> {
@@ -96,7 +105,7 @@ export async function canUserAccessShare(
 		share.visibility !== 'specific' ||
 		share.userId === userId ||
 		(await sharedStoryQueries.canUserAccessSharedStory(share.id, userId));
-	if (!canAccessShare || share.chatId || share.ownerUserId === userId) {
+	if (!canAccessShare || share.chatId || share.ownerUserId === userId || share.rowSecurityBypass === 'approved') {
 		return canAccessShare;
 	}
 	return !(await hasEffectiveWarehouseRestrictions(share.projectId, userId));

@@ -485,20 +485,21 @@ export async function getSharedCustomStoryQueryData(
 	versionNumber: number | undefined,
 	viewerUserId: string,
 	inputs?: StoryQueryInputs,
+	dataRightsUserId: string | undefined = viewerUserId,
 ): Promise<StoryQueryResult> {
 	const version = await getCustomStoryVersionRow(chatId, storySlug, versionNumber);
 	await assertQueryReferencedByVersion(version.id, queryId);
 	return getCustomStoryQueryData(chatId, storySlug, queryId, {
 		rerun: { inputs, viewerId: viewerUserId },
 		storyVersionId: version.id,
-		viewerUserId,
+		viewerUserId: dataRightsUserId,
 	});
 }
 
 export function getSharedCustomStoryNarratives(
 	chatId: string,
 	storySlug: string,
-	viewerUserId: string,
+	viewerUserId: string | undefined,
 ): Promise<StoryNarratives> {
 	return getCustomStoryNarratives(chatId, storySlug, { viewerUserId });
 }

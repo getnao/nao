@@ -36,8 +36,8 @@ vi.mock('../../src/queries/shared-story.queries', () => ({
 }));
 vi.mock('../../src/queries/story.queries', () => ({
 	getStoryDataCacheByStoryId: mocks.getStoryDataCacheByStoryId,
-	getVersionByStoryIdAndNumber: mocks.getVersionByStoryIdAndNumber,
 	getStoryQueryDataByStoryIds: vi.fn(async () => new Map()),
+	getVersionByStoryIdAndNumber: mocks.getVersionByStoryIdAndNumber,
 }));
 vi.mock('../../src/queries/story-folder.queries', () => ({}));
 vi.mock('../../src/services/activity', () => ({ logActivity: vi.fn() }));
@@ -227,13 +227,61 @@ describe('storyShare custom story readers', () => {
 			undefined,
 			'viewer-1',
 			undefined,
+			'viewer-1',
 		);
 		expect(mocks.getSharedCustomStoryNarratives).toHaveBeenCalledWith('chat-1', 'revenue', 'viewer-1');
 		expect(mocks.getStandaloneCustomStoryVersion).not.toHaveBeenCalled();
 	});
+
+	it.each([
+		{ rowSecurityBypass: 'pending' as const, dataRightsUserId: 'viewer-1' },
+		{ rowSecurityBypass: 'approved' as const, dataRightsUserId: undefined },
+	])(
+		"reads a chat story with the owner's rights only once an admin approved it ($rowSecurityBypass)",
+		async ({ rowSecurityBypass, dataRightsUserId }) => {
+			mockShare({ chatId: 'chat-1', rowSecurityBypass });
+
+			await createCaller().storyShare.getCustomStoryQueryData({ ...STORY_INPUT, queryId: 'q_revenue' });
+			await createCaller().storyShare.getCustomStoryNarratives(STORY_INPUT);
+
+			expect(mocks.getSharedCustomStoryQueryData).toHaveBeenCalledWith(
+				'chat-1',
+				'revenue',
+				'q_revenue',
+				undefined,
+				'viewer-1',
+				undefined,
+				dataRightsUserId,
+			);
+			expect(mocks.getSharedCustomStoryNarratives).toHaveBeenCalledWith('chat-1', 'revenue', dataRightsUserId);
+		},
+	);
+
+	it("opens and lists a standalone story for a restricted viewer once an admin approved the owner's rights", async () => {
+		mocks.hasEffectiveWarehouseRestrictions.mockResolvedValue(true);
+		mockShare({ chatId: null, rowSecurityBypass: 'approved' });
+		mocks.getStandaloneCustomStoryVersion.mockResolvedValue({ version: 2 });
+		mocks.listUserSharedStories.mockResolvedValue([
+			sharedStoryListItem({ storyId: 'approved-story', chatId: null, rowSecurityBypass: 'approved' }),
+			sharedStoryListItem({ storyId: 'pending-story', chatId: null, rowSecurityBypass: 'pending' }),
+		]);
+
+		await expect(createCaller().storyShare.getCustomVersion(STORY_INPUT)).resolves.toEqual({ version: 2 });
+		const stories = await createCaller().storyShare.list({ projectId: 'project-1' });
+
+		expect(stories.map((story) => [story.storyId, story.canShowThumbnail])).toEqual([['approved-story', true]]);
+	});
 });
 
-function mockShare({ chatId, format = 'custom' }: { chatId: string | null; format?: string }) {
+function mockShare({
+	chatId,
+	format = 'custom',
+	rowSecurityBypass = null,
+}: {
+	chatId: string | null;
+	format?: string;
+	rowSecurityBypass?: 'pending' | 'approved' | null;
+}) {
 	mocks.getSharedStoryByStoryId.mockResolvedValue({
 		id: 'share-1',
 		projectId: 'project-1',
@@ -245,6 +293,7 @@ function mockShare({ chatId, format = 'custom' }: { chatId: string | null; forma
 		slug: 'revenue',
 		format,
 		code: '',
+		rowSecurityBypass,
 	});
 }
 
@@ -252,8 +301,17 @@ function rows(value: string) {
 	return { columns: ['value'], data: [{ value }] };
 }
 
-function sharedStoryListItem({ storyId, chatId }: { storyId: string; chatId: string | null }) {
+function sharedStoryListItem({
+	storyId,
+	chatId,
+	rowSecurityBypass = null,
+}: {
+	storyId: string;
+	chatId: string | null;
+	rowSecurityBypass?: 'pending' | 'approved' | null;
+}) {
 	return {
+		rowSecurityBypass,
 		id: `share-${storyId}`,
 		storyId,
 		projectId: 'project-1',

@@ -5,6 +5,7 @@ import { createHash } from 'crypto';
 
 import type { DBStory, DBStoryAppState } from '../db/abstractSchema';
 import * as projectQueries from '../queries/project.queries';
+import * as sharedStoryQueries from '../queries/shared-story.queries';
 import * as storyQueries from '../queries/story.queries';
 import * as storyAppStateQueries from '../queries/story-app-state.queries';
 import * as storyFileQueries from '../queries/story-file.queries';
@@ -93,7 +94,10 @@ export interface CustomStoryThumbnail {
 }
 
 export async function canShowStoredCustomStoryThumbnail(storyId: string, userId: string): Promise<boolean> {
-	if ((await storyQueries.getStoryOwnerId(storyId)) === userId) {
+	if (
+		(await storyQueries.getStoryOwnerId(storyId)) === userId ||
+		(await sharedStoryQueries.hasApprovedRowSecurityBypass(storyId))
+	) {
 		return true;
 	}
 	const projectId = await storyQueries.getStoryProjectId(storyId);
