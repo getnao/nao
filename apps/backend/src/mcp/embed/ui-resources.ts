@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 
+import type { McpUiHostCapabilities } from '@modelcontextprotocol/ext-apps';
 import { registerAppResource, RESOURCE_MIME_TYPE } from '@modelcontextprotocol/ext-apps/server';
 import type { McpServer } from '@modelcontextprotocol/server';
 
@@ -155,33 +156,14 @@ body.is-loading{min-height:160px}
 	var body = document.body;
 	body.classList.add('is-loading');
 	var embedResizeListener = null;
-	var embedLoadWatchTimer = null;
 	var lastBlobUrl = null;
-	var pendingBlobFallbackTimer = null;
-	var pendingBlobFallbackHtml = null;
-	var sawEmbedResizeFromCurrentNavigation = false;
-	var currentEmbedFallbackHtml = null;
-	var currentEmbedUrlForLink = null;
+	var hostCapabilities = null;
+	var chooseEmbedView = ${chooseEmbedView.toString()};
 	// Hosts that block the embed URL (strict CSP) only ever render the inline blob delivered with the
 	// tool result. That result is not replayed when the host re-mounts an earlier app iframe, so we
 	// cache it per tool call and restore it instead of falling back to a stuck "Waiting for result…".
 	var resultStorageKey = null;
 	var lastResolvedPayload = null;
-
-	function clearEmbedLoadWatch() {
-		if (embedLoadWatchTimer) {
-			clearTimeout(embedLoadWatchTimer);
-			embedLoadWatchTimer = null;
-		}
-	}
-
-	function clearPendingBlobFallback() {
-		if (pendingBlobFallbackTimer) {
-			clearTimeout(pendingBlobFallbackTimer);
-			pendingBlobFallbackTimer = null;
-		}
-		pendingBlobFallbackHtml = null;
-	}
 
 	function detachEmbedResizeListener() {
 		if (embedResizeListener) {
@@ -195,9 +177,6 @@ body.is-loading{min-height:160px}
 		embedResizeListener = function (event) {
 			if (event.source !== frame.contentWindow) return;
 			if (!event.data || event.data.type !== 'nao-embed-size') return;
-			sawEmbedResizeFromCurrentNavigation = true;
-			clearPendingBlobFallback();
-			clearEmbedLoadWatch();
 			hideStatus();
 			var h = event.data.height;
 			if (typeof h !== 'number' || !isFinite(h) || h < 40 || h > 8000) return;
@@ -222,50 +201,16 @@ body.is-loading{min-height:160px}
 		statusEl.textContent = '';
 	}
 
-	function setSrc(url, options) {
-		options = options || {};
+	function setSrc(url) {
 		if (!url || frame.src === url) return;
 		detachEmbedResizeListener();
-		clearPendingBlobFallback();
-		clearEmbedLoadWatch();
 		var prevBlob = lastBlobUrl;
 		lastBlobUrl = null;
-		sawEmbedResizeFromCurrentNavigation = false;
-		var fallbackHtml = options.fallbackBlobHtml;
-		currentEmbedFallbackHtml =
-			typeof fallbackHtml === 'string' && fallbackHtml.length > 0 ? fallbackHtml : null;
-		currentEmbedUrlForLink = url.indexOf('blob:') !== 0 && /^https?:\\/\\//.test(url) ? url : null;
 		setStatus(url.indexOf('blob:') === 0 ? 'Loading preview…' : 'Loading…');
 		attachEmbedResizeListener();
-		var useBlobFallback = currentEmbedFallbackHtml && url.indexOf('blob:') !== 0 && /^https?:\\/\\//.test(url);
-		if (useBlobFallback) {
-			pendingBlobFallbackHtml = currentEmbedFallbackHtml;
-			pendingBlobFallbackTimer = setTimeout(function () {
-				if (sawEmbedResizeFromCurrentNavigation || !pendingBlobFallbackHtml) return;
-				var html = pendingBlobFallbackHtml;
-				clearPendingBlobFallback();
-				setBlobHtml(html);
-			}, 1600);
-		}
-		if (currentEmbedUrlForLink) {
-			embedLoadWatchTimer = setTimeout(function () {
-				embedLoadWatchTimer = null;
-				if (sawEmbedResizeFromCurrentNavigation) return;
-				if (currentEmbedFallbackHtml) {
-					setBlobHtml(currentEmbedFallbackHtml);
-					return;
-				}
-				setStatus(
-					'Embed did not load (iframe blocked or BETTER_AUTH_URL mismatch). Open the link from the tool reply.',
-					true,
-				);
-			}, 4000);
-		}
 		frame.addEventListener('load', function () {
 			body.classList.remove('is-loading');
-			if (!sawEmbedResizeFromCurrentNavigation) {
-				hideStatus();
-			}
+			hideStatus();
 			if (prevBlob && prevBlob !== url) {
 				try {
 					URL.revokeObjectURL(prevBlob);
@@ -282,8 +227,6 @@ body.is-loading{min-height:160px}
 	// Custom stories only render inside nao: the tool reply already carries their link, so the app stays empty.
 	function collapse() {
 		detachEmbedResizeListener();
-		clearPendingBlobFallback();
-		clearEmbedLoadWatch();
 		frame.hidden = true;
 		if (lastBlobUrl) {
 			try {
@@ -450,25 +393,9 @@ body.is-loading{min-height:160px}
 	function restoreRenderedPayload() {
 		if (hasRenderedPreview) return true;
 		var p = readStoredPayload();
-		if (!p) return false;
-		// The embed URL already failed to load in this host (that is why nothing rendered on this
-		// mount), so restore straight from the self-contained blob when we have one.
-		if (p.sandboxChartHtml.length > 0) {
-			setBlobHtml(p.sandboxChartHtml);
-			hasRenderedPreview = true;
-			return true;
-		}
-		if (p.embedUrl.length > 0) {
-			setSrc(p.embedUrl);
-			hasRenderedPreview = true;
-			return true;
-		}
-		if (p.linkOnly) {
-			collapse();
-			hasRenderedPreview = true;
-			return true;
-		}
-		return false;
+		if (!p || (!p.embedUrl && !p.sandboxChartHtml && !p.linkOnly)) return false;
+		renderPayload(p);
+		return true;
 	}
 
 	function applyToolPayload(raw) {
@@ -476,25 +403,24 @@ body.is-loading{min-height:160px}
 		if (!p) return false;
 		lastResolvedPayload = p;
 		writeStoredPayload(p);
-		var chartBlob = p.sandboxChartHtml;
-		var embedUrl = p.embedUrl;
-		var sandboxFallback = chartBlob;
-		if (embedUrl.length > 0) {
-			setSrc(embedUrl, sandboxFallback.length > 0 ? { fallbackBlobHtml: sandboxFallback } : {});
-			hasRenderedPreview = true;
-			return true;
-		}
-		if (chartBlob.length > 0) {
-			setBlobHtml(chartBlob);
-			hasRenderedPreview = true;
-			return true;
-		}
+		renderPayload(p);
+		return true;
+	}
+
+	function renderPayload(p) {
+		hasRenderedPreview = true;
 		if (p.linkOnly) {
 			collapse();
-			hasRenderedPreview = true;
-			return true;
+			return;
 		}
-		return false;
+		var view = chooseEmbedView(p.embedUrl, p.sandboxChartHtml.length > 0, hostCapabilities);
+		if (view === 'frame') {
+			setSrc(p.embedUrl);
+		} else if (view === 'blob') {
+			setBlobHtml(p.sandboxChartHtml);
+		} else {
+			setStatus('This client does not allow the nao preview. Open the link from the tool reply.', true);
+		}
 	}
 
 	function ingestToolResult(raw) {
@@ -596,6 +522,7 @@ body.is-loading{min-height:160px}
 			var msg = event.data;
 			if (!msg || msg.jsonrpc !== '2.0') return;
 			if (msg.id === initId && msg.result) {
+				hostCapabilities = msg.result.hostCapabilities || null;
 				setResultStorageKeyFromContext(msg.result.hostContext);
 				finish();
 			}
@@ -636,6 +563,7 @@ body.is-loading{min-height:160px}
 				.connect(new globalThis.PostMessageTransport(window.parent, window.parent))
 				.then(function () {
 					try {
+						hostCapabilities = mcpApp.getHostCapabilities() || null;
 						setResultStorageKeyFromContext(mcpApp.getHostContext && mcpApp.getHostContext());
 					} catch (e) {}
 					markHostReady();
@@ -703,6 +631,38 @@ body.is-loading{min-height:160px}
 </script>
 </body>
 </html>`;
+}
+
+export type EmbedView = 'frame' | 'blob' | 'none';
+
+/**
+ * Shows the real nao page only when the host lists its origin among the frame domains it allows, else the
+ * self-contained blob. A host that reports no list gets the blob when there is one. Serialized into the
+ * app shell, so it must not reference anything outside its own body.
+ */
+export function chooseEmbedView(
+	embedUrl: string,
+	hasBlob: boolean,
+	hostCapabilities: McpUiHostCapabilities | null | undefined,
+): EmbedView {
+	const fallback = hasBlob ? 'blob' : 'none';
+	if (!embedUrl) {
+		return fallback;
+	}
+	const frameDomains = hostCapabilities?.sandbox?.csp?.frameDomains;
+	if (!frameDomains) {
+		return hasBlob ? 'blob' : 'frame';
+	}
+	const { protocol, host } = new URL(embedUrl);
+	const isAllowed = frameDomains.some((domain) => {
+		const normalized = domain.replace(/\/+$/, '');
+		const wildcard = /^(https?:)\/\/\*\.(.+)$/.exec(normalized);
+		if (wildcard) {
+			return wildcard[1] === protocol && host.endsWith(`.${wildcard[2]}`);
+		}
+		return normalized === `${protocol}//${host}`;
+	});
+	return isAllowed ? 'frame' : fallback;
 }
 
 function escapeHtmlText(value: string): string {
