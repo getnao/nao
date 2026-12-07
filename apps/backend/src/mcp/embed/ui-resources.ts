@@ -143,6 +143,8 @@ body.is-loading{min-height:160px}
 #nao-status[hidden]{display:none}
 #nao-frame{display:block;width:100%;height:640px;border:0;background:transparent}
 #nao-frame[hidden]{display:none}
+body.is-fullscreen{height:100vh}
+body.is-fullscreen #nao-frame{flex:1 1 auto;min-height:0;height:auto !important}
 </style>
 </head>
 <body>
@@ -195,6 +197,11 @@ body.is-loading{min-height:160px}
 		statusEl.hidden = false;
 		try { console.log('[nao-mcp-app]', isError ? 'ERROR' : 'INFO', text); } catch (e) {}
 	}
+	function applyHostContext(ctx) {
+		if (!ctx || typeof ctx.displayMode !== 'string') return;
+		body.classList.toggle('is-fullscreen', ctx.displayMode === 'fullscreen');
+	}
+
 	function hideStatus() {
 		if (statusEl.className === 'error') return;
 		statusEl.hidden = true;
@@ -489,6 +496,8 @@ body.is-loading{min-height:160px}
 				if (msg.jsonrpc === '2.0' && typeof msg.method === 'string') {
 					if (msg.method === 'ui/notifications/tool-result') {
 						handleHostToolResult(msg.params);
+					} else if (msg.method === 'ui/notifications/host-context-changed') {
+						applyHostContext(msg.params);
 					} else if (msg.method === 'ui/notifications/tool-cancelled') {
 						setStatus('Tool execution cancelled.', true);
 					}
@@ -523,6 +532,7 @@ body.is-loading{min-height:160px}
 			if (!msg || msg.jsonrpc !== '2.0') return;
 			if (msg.id === initId && msg.result) {
 				hostCapabilities = msg.result.hostCapabilities || null;
+				applyHostContext(msg.result.hostContext);
 				setResultStorageKeyFromContext(msg.result.hostContext);
 				finish();
 			}
@@ -538,7 +548,7 @@ body.is-loading{min-height:160px}
 					params: {
 						protocolVersion: '2026-01-26',
 						appInfo: { name: 'nao-mcp-app', version: '0.1.0' },
-						appCapabilities: { availableDisplayModes: ['inline'] },
+						appCapabilities: { availableDisplayModes: ['inline', 'fullscreen'] },
 					},
 				},
 				'*',
@@ -553,7 +563,7 @@ body.is-loading{min-height:160px}
 		if (typeof globalThis.App === 'function' && typeof globalThis.PostMessageTransport === 'function') {
 			mcpApp = new globalThis.App(
 				{ name: 'nao-mcp-app', version: '0.1.0' },
-				{ availableDisplayModes: ['inline'], autoResize: false },
+				{ availableDisplayModes: ['inline', 'fullscreen'] },
 			);
 			mcpApp.addEventListener('toolresult', handleHostToolResult);
 			mcpApp.ontoolcancelled = function () {
@@ -564,7 +574,8 @@ body.is-loading{min-height:160px}
 				.then(function () {
 					try {
 						hostCapabilities = mcpApp.getHostCapabilities() || null;
-						setResultStorageKeyFromContext(mcpApp.getHostContext && mcpApp.getHostContext());
+						applyHostContext(mcpApp.getHostContext());
+						setResultStorageKeyFromContext(mcpApp.getHostContext());
 					} catch (e) {}
 					markHostReady();
 				})
