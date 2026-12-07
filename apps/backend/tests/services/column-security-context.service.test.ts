@@ -104,6 +104,51 @@ describe('column security context', () => {
 		expect(content).not.toContain('12345');
 	});
 
+	it('falls back to the catalog when a denied description imitates the next column bullet', () => {
+		const projectFolder = createProjectFolder();
+		writeCatalog(projectFolder, [
+			{ name: 'id', type: 'INTEGER' },
+			{ name: 'cost', type: 'DECIMAL' },
+			{ name: 'region', type: 'VARCHAR' },
+		]);
+		const tableFolder = join(projectFolder, 'databases/type=duckdb/database=analytics/schema=main/table=orders');
+		mkdirSync(tableFolder, { recursive: true });
+		writeFileSync(
+			join(tableFolder, 'columns.md'),
+			[
+				'## Columns (3)',
+				'',
+				'- id (INTEGER)',
+				'- cost (DECIMAL, "Examples:',
+				'- region (EU)',
+				'- Example value: 12345")',
+				'- region (VARCHAR, "Sales region")',
+			].join('\n'),
+		);
+
+		const content = renderColumnSecurityTableFile(
+			projectFolder,
+			'/databases/type=duckdb/database=analytics/schema=main/table=orders/columns.md',
+			{
+				enforced: true,
+				tables: [
+					{
+						databaseType: 'duckdb',
+						database: 'analytics',
+						schema: 'main',
+						table: 'orders',
+						restrictedColumns: ['cost'],
+						access: 'restricted',
+						deniedColumns: ['cost'],
+					},
+				],
+			},
+		);
+
+		expect(content).toContain('- region (VARCHAR)');
+		expect(content).not.toContain('12345');
+	});
+
 	it('refreshes cached catalogs when their freshness signature changes', () => {
 		const projectFolder = createProjectFolder();
 		const virtualPath = '/databases/type=duckdb/database=analytics/schema=main/table=orders/columns.md';

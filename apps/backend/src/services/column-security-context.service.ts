@@ -162,7 +162,10 @@ function isColumnsHeading(line: string | undefined): boolean {
 	return line !== undefined && /^## Columns \(\d+\)\s*$/.test(line);
 }
 
-/** A column only ends at the bullet of the next catalog column, so wrapped descriptions can't end it early. */
+/**
+ * A column only ends at the bullet of the next catalog column, so wrapped descriptions can't end it early.
+ * Any other column bullet makes the boundary ambiguous and returns null.
+ */
 function removeColumnBullets(
 	lines: string[],
 	catalogColumns: readonly string[],
@@ -175,6 +178,8 @@ function removeColumnBullets(
 		if (nextColumn < catalogColumns.length && isColumnBullet(line, catalogColumns[nextColumn])) {
 			isDenied = deniedColumns.includes(catalogColumns[nextColumn]);
 			nextColumn++;
+		} else if (catalogColumns.some((column) => isColumnBullet(line, column))) {
+			return null;
 		}
 		if (!isDenied) {
 			kept.push(line);
