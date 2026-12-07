@@ -2,6 +2,7 @@ import { extractQueryIds } from '@nao/shared/story-segments';
 import { prepareRestrictedStoryCode } from '@nao/shared/story-viewer-restrictions';
 import {
 	DOWNLOAD_FORMATS,
+	type RowSecurityBypassStatus,
 	SHARE_ROLES,
 	SHARE_VISIBILITY,
 	STORY_DOWNLOAD_FORMATS,
@@ -164,7 +165,7 @@ export const sharedStoryRoutes = {
 							deferRefresh: canRefresh && lastRefreshFailure !== null,
 							deferFirstRefresh: canRefresh,
 							storyVersionId: shared.storyVersionId,
-							viewerUserId: ctx.user.id,
+							viewerUserId: viewerScopeUserId(shared, ctx.user.id),
 						})
 					: await getStandaloneStoryLiveQueryData(shared.storyId, shared.code, isLive, cacheSchedule, {
 							deferRefresh: canRefresh && lastRefreshFailure !== null,
@@ -255,6 +256,7 @@ export const sharedStoryRoutes = {
 						input.versionNumber,
 						ctx.user.id,
 						input.inputs,
+						viewerScopeUserId(shared, ctx.user.id),
 					);
 				}
 				return getStandaloneCustomStoryQueryData(shared.storyId, input.queryId, input.versionNumber, {
@@ -315,7 +317,11 @@ export const sharedStoryRoutes = {
 		const shared = ctx.resource;
 		try {
 			return shared.chatId
-				? await getSharedCustomStoryNarratives(shared.chatId, shared.slug, ctx.user.id)
+				? await getSharedCustomStoryNarratives(
+						shared.chatId,
+						shared.slug,
+						viewerScopeUserId(shared, ctx.user.id),
+					)
 				: await getStandaloneCustomStoryNarratives(shared.storyId);
 		} catch (error) {
 			throw toCustomStoryTrpcError(error);
@@ -400,7 +406,7 @@ export const sharedStoryRoutes = {
 			if (!shared.chatId) {
 				return { queryData: (await getStandaloneStoryQueryData(shared.storyId, version.code)).queryData };
 			}
-			const viewerUserId = await resolveRestrictedViewerId(shared.chatId, ctx.user.id);
+			const viewerUserId = await resolveRestrictedViewerId(shared.chatId, viewerScopeUserId(shared, ctx.user.id));
 			if (!viewerUserId) {
 				return { queryData: await sharedStoryQueries.getQueryDataFromCode(shared.chatId, version.code) };
 			}
@@ -424,7 +430,10 @@ export const sharedStoryRoutes = {
 			}
 			const options = { billingAccessVerifiedProjectId: shared.projectId, storyCode: shared.code };
 			return shared.chatId
-				? executeLiveQuery(shared.chatId, input.queryId, { ...options, viewerUserId: ctx.user.id })
+				? executeLiveQuery(shared.chatId, input.queryId, {
+						...options,
+						viewerUserId: viewerScopeUserId(shared, ctx.user.id),
+					})
 				: executeStoryLiveQuery({ id: shared.storyId, chatId: null }, input.queryId, options);
 		}),
 
@@ -439,7 +448,7 @@ export const sharedStoryRoutes = {
 			return shared.chatId
 				? getStoryFilterOptions(shared.chatId, shared.slug, filterId, request, {
 						...options,
-						viewerUserId: ctx.user.id,
+						viewerUserId: viewerScopeUserId(shared, ctx.user.id),
 					})
 				: getStoryFilterOptionsByStoryId(shared.storyId, filterId, request, options);
 		}),
@@ -458,7 +467,7 @@ export const sharedStoryRoutes = {
 			return shared.chatId
 				? getFilteredStoryQueryData(shared.chatId, shared.slug, input.selections, {
 						...options,
-						viewerUserId: ctx.user.id,
+						viewerUserId: viewerScopeUserId(shared, ctx.user.id),
 					})
 				: getFilteredStoryQueryDataByStoryId(shared.storyId, input.selections, options);
 		}),
@@ -660,7 +669,7 @@ export const sharedStoryRoutes = {
 						version.code,
 						version.isLive,
 						version.cacheSchedule,
-						{ storyVersionId: version.id, viewerUserId: ctx.user.id },
+						{ storyVersionId: version.id, viewerUserId: viewerScopeUserId(shared, ctx.user.id) },
 					)
 				: await getStandaloneDownloadData(shared.storyId, version, input.versionNumber !== undefined);
 
@@ -703,6 +712,14 @@ function findStoryToShare(input: StoryToShare): Promise<DBStory | null> {
 	return 'storyId' in input
 		? storyQueries.getStoryById(input.storyId)
 		: storyQueries.getStoryByChatAndSlug(input.chatId, input.storySlug);
+}
+
+/** Once an admin approves sharing with the owner's data rights, viewers read the story as its owner, like before row-level security applied to them. */
+function viewerScopeUserId(
+	share: { rowSecurityBypass: RowSecurityBypassStatus | null },
+	userId: string,
+): string | undefined {
+	return share.rowSecurityBypass === 'approved' ? undefined : userId;
 }
 
 async function getStoryRefreshAccess(

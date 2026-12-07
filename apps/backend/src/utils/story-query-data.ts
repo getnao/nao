@@ -85,6 +85,9 @@ export async function withKpiPreviewData<T extends KpiPreviewSource>(
 	stories: T[],
 	storyIdOf: (story: T) => string,
 ): Promise<(T & { kpiPreviewData: StoryQueryDataMap | null })[]> {
+	if (stories.length === 0) {
+		return [];
+	}
 	const queryIdsByStory = new Map(
 		stories.map((story) => [storyIdOf(story), collectKpiQueryIds(story.summary.segments)]),
 	);
