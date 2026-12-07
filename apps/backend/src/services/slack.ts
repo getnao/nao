@@ -31,11 +31,12 @@ import {
 } from '../queries/project-slack-config.queries';
 import { getUser } from '../queries/user.queries';
 import { UIChat, UIMessage, UIMessagePart } from '../types/chat';
-import { ConversationContext, StreamState, ToolCallEntry } from '../types/messaging-provider';
+import { ConversationContext, SqlOutput, StreamState, ToolCallEntry } from '../types/messaging-provider';
 import { createChatTitle } from '../utils/ai';
 import { buildUserAddedEmail } from '../utils/email-builders';
 import { claimOnce } from '../utils/keyed-lock';
 import { logger } from '../utils/logger';
+import { createMarkdownTable } from '../utils/markdown-messaging';
 import {
 	buildSlackCardNotificationText,
 	buildSlackTableBlocks,
@@ -69,6 +70,7 @@ import {
 	type SlackNativeChartInput,
 } from '../utils/slack-native-chart';
 import { shouldReplyToSlackThreadMessage } from '../utils/slack-reply-policy';
+import { storyPath } from '../utils/story-links';
 import { isStoriesPath } from '../utils/story-mount';
 import { toStorageRelativePath } from '../utils/tools';
 import { isEmailDomainAllowed } from '../utils/utils';
@@ -1356,6 +1358,8 @@ export class ProjectSlackBot {
 			await this._handleChartPart(part, state, ctx);
 		} else if (part.type === 'tool-display_map') {
 			await this._handleMapPart(part, state, ctx);
+		} else if (part.type === 'tool-story') {
+			await this._handleStoryPart(part, state, ctx);
 		} else if (part.type === 'tool-write') {
 			await this._handleWritePart(part, state, ctx);
 		}
@@ -1404,14 +1408,15 @@ export class ProjectSlackBot {
 		if (!part.output?.success) {
 			return;
 		}
-		if (displayChart.isTableInput(part.input)) {
-			return;
-		}
 		const sqlOutput = await resolveChatSqlOutput(state, ctx.chatId, part.input.query_id);
 		if (!sqlOutput) {
 			return;
 		}
 		try {
+			if (displayChart.isTableInput(part.input)) {
+				await this._handleTablePart(part, sqlOutput, state, ctx);
+				return;
+			}
 			const displaySettings = await projectQueries.getDisplaySettings(this.projectId);
 			const chartInput = { config: part.input, data: sqlOutput.rows, dateFormat: displaySettings.dateFormat };
 			if (await this._pushNativeChart(chartInput, part.toolCallId, state, ctx)) {
@@ -1433,6 +1438,64 @@ export class ProjectSlackBot {
 			await this._editConversationCard(ctx, ctx.blocks);
 		} catch (error) {
 			logger.error(`Chart image generation failed: ${String(error)}`, {
+				source: 'system',
+				context: { chatId: ctx.chatId, toolCallId: part.toolCallId },
+			});
+		}
+	}
+
+	private async _handleTablePart(
+		part: Extract<UIMessagePart, { type: 'tool-display_chart' }>,
+		sqlOutput: SqlOutput,
+		state: StreamState,
+		ctx: ConversationContext,
+	): Promise<void> {
+		const title = part.input?.title ?? sqlOutput.name ?? 'Results';
+		const markdown =
+			createMarkdownTable({
+				title,
+				rows: sqlOutput.rows,
+			}) ?? `**${title}**\n\n_No tabular data returned._`;
+		const chatUrl = new URL(ctx.chatId, this._redirectUrl).toString();
+		const appName = await getAppName();
+		await this._postSlackCard(
+			ctx,
+			createTextBlocks(markdown, {
+				truncation: { kind: 'link', url: chatUrl },
+				appName,
+			}),
+		);
+		state.renderedToolCallIds.add(part.toolCallId);
+	}
+
+	private async _handleStoryPart(
+		part: Extract<UIMessagePart, { type: 'tool-story' }>,
+		state: StreamState,
+		ctx: ConversationContext,
+	): Promise<void> {
+		if (
+			part.state !== 'output-available' ||
+			!part.output.success ||
+			!part.output.story_id ||
+			state.renderedToolCallIds.has(part.toolCallId)
+		) {
+			return;
+		}
+
+		try {
+			const appName = await getAppName();
+			const storyUrl = new URL(storyPath(part.output.story_id), this._redirectUrl).toString();
+			const card = createNotificationCard(
+				`**${part.output.title}**`,
+				[{ url: storyUrl, label: `View story in ${appName}` }],
+				appName,
+			);
+			this._closeCurrentTextRun(ctx);
+			ctx.blocks.push(...card.children);
+			await this._editConversationCard(ctx, ctx.blocks);
+			state.renderedToolCallIds.add(part.toolCallId);
+		} catch (error) {
+			logger.error(`Story card rendering failed: ${String(error)}`, {
 				source: 'system',
 				context: { chatId: ctx.chatId, toolCallId: part.toolCallId },
 			});

@@ -77,6 +77,23 @@ function chartPart(toolCallId: string, state: 'input-available' | 'output-availa
 	} as unknown as UIMessagePart;
 }
 
+function storyPart(toolCallId: string, output: { success: boolean; storyId?: string; title: string }): UIMessagePart {
+	return {
+		type: 'tool-story',
+		toolCallId,
+		state: 'output-available',
+		input: { action: 'create', title: output.title, code: `# ${output.title}` },
+		output: {
+			id: 'story-slug',
+			version: 1,
+			code: `# ${output.title}`,
+			title: output.title,
+			success: output.success,
+			...(output.storyId ? { story_id: output.storyId } : {}),
+		},
+	} as unknown as UIMessagePart;
+}
+
 const queries = [
 	queryPart('q1', 'query_month', [
 		{ month: 'jan', orders: 3 },
@@ -102,6 +119,11 @@ const pieChart = {
 	x_axis_key: 'status',
 	x_axis_type: 'category',
 	series: [{ data_key: 'orders' }],
+};
+const table = {
+	query_id: 'query_status',
+	chart_type: 'table',
+	title: 'Orders by Status',
 };
 
 describe('ProjectSlackBot parallel tool results', () => {
@@ -181,5 +203,125 @@ describe('ProjectSlackBot native chart delivery', () => {
 
 		expect(ctx.blocks.some((block) => block.type === 'chart')).toBe(false);
 		expect(bot['_uploadChartImageFile']).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe('ProjectSlackBot native table delivery', () => {
+	it('posts display_chart table results as a separate Slack card', async () => {
+		const bot = createBot();
+		const postSlackCard = vi.fn(async () => '1700000000.000200');
+		bot['_postSlackCard'] = postSlackCard;
+		const state = createState();
+		const ctx = createContext();
+
+		await bot['_handleNewToolResults'](
+			[queries[1], chartPart('t1', 'output-available', table)],
+			new Set(),
+			state,
+			ctx,
+		);
+
+		expect(postSlackCard).toHaveBeenCalledOnce();
+		expect(postSlackCard.mock.calls[0][0]).toBe(ctx);
+		expect(postSlackCard.mock.calls[0][1]).toEqual([
+			expect.objectContaining({ type: 'text', content: '*Orders by Status*' }),
+			expect.objectContaining({
+				type: 'table',
+				headers: ['status', 'orders'],
+				rows: [
+					['completed', '6'],
+					['returned', '2'],
+				],
+			}),
+		]);
+		expect(state.renderedToolCallIds.has('t1')).toBe(true);
+	});
+
+	it('posts an explicit message when the query returned no tabular data', async () => {
+		const bot = createBot();
+		const postSlackCard = vi.fn(async () => '1700000000.000200');
+		bot['_postSlackCard'] = postSlackCard;
+		const state = createState();
+		const ctx = createContext();
+
+		await bot['_handleNewToolResults'](
+			[
+				queryPart('q-empty', 'query_empty', []),
+				chartPart('t-empty', 'output-available', {
+					query_id: 'query_empty',
+					chart_type: 'table',
+					title: 'Empty results',
+				}),
+			],
+			new Set(),
+			state,
+			ctx,
+		);
+
+		expect(postSlackCard.mock.calls[0][1]).toEqual([
+			expect.objectContaining({
+				type: 'text',
+				content: '*Empty results*\n\n_No tabular data returned._',
+			}),
+		]);
+		expect(state.renderedToolCallIds.has('t-empty')).toBe(true);
+	});
+});
+
+describe('ProjectSlackBot story delivery', () => {
+	it('adds a link to a successfully created story', async () => {
+		const bot = createBot();
+		const editConversationCard = vi.fn(async () => true);
+		bot['_editConversationCard'] = editConversationCard;
+		const state = createState();
+		const ctx = createContext();
+
+		await bot['_handleNewToolResults'](
+			[
+				storyPart('story-1', {
+					success: true,
+					storyId: 'database-story-id',
+					title: 'Customer Breakdown',
+				}),
+			],
+			new Set(),
+			state,
+			ctx,
+		);
+
+		expect(ctx.blocks).toEqual([
+			expect.objectContaining({ type: 'text', content: '*Customer Breakdown*' }),
+			expect.objectContaining({
+				type: 'actions',
+				children: [
+					expect.objectContaining({
+						type: 'link-button',
+						url: 'https://nao.example.com/stories/database-story-id',
+						label: 'View story in nao',
+					}),
+				],
+			}),
+		]);
+		expect(editConversationCard).toHaveBeenCalledWith(ctx, ctx.blocks);
+		expect(state.renderedToolCallIds.has('story-1')).toBe(true);
+	});
+
+	it('does not render a card when story creation failed', async () => {
+		const bot = createBot();
+		const editConversationCard = vi.fn(async () => true);
+		bot['_editConversationCard'] = editConversationCard;
+		const state = createState();
+		const ctx = createContext();
+
+		await bot['_handleNewToolResults'](
+			[storyPart('story-failed', { success: false, title: 'Failed Story' })],
+			new Set(),
+			state,
+			ctx,
+		);
+
+		expect(ctx.blocks).toEqual([]);
+		expect(editConversationCard).not.toHaveBeenCalled();
+		expect(state.renderedToolCallIds.has('story-failed')).toBe(false);
 	});
 });
