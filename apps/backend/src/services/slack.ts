@@ -3,6 +3,7 @@ import { basename } from 'node:path';
 
 import { createSlackAdapter } from '@chat-adapter/slack';
 import { createMemoryState } from '@chat-adapter/state-memory';
+import { createRedisState } from '@chat-adapter/state-redis';
 import { stripAssistantTags } from '@nao/shared';
 import { isQueryResultPart, type QueryResultPartType } from '@nao/shared/execute-sql-parts';
 import { displayChart } from '@nao/shared/tools';
@@ -14,11 +15,21 @@ import {
 	WebClient,
 } from '@slack/web-api';
 import { InferUIMessageChunk, readUIMessageStream } from 'ai';
-import { Chat, deriveChannelId, Message, parseMarkdown, SlashCommandEvent, Thread, ThreadImpl } from 'chat';
+import {
+	Chat,
+	deriveChannelId,
+	Message,
+	type MessageContext,
+	parseMarkdown,
+	SlashCommandEvent,
+	Thread,
+	ThreadImpl,
+} from 'chat';
 
 import { messagingAgent } from '../agents/profiles/messaging';
 import { generateChartImage } from '../components/generate-chart';
 import type { User } from '../db/abstractSchema';
+import { env } from '../env';
 import * as chartImageQueries from '../queries/chart-image';
 import * as chatQueries from '../queries/chat.queries';
 import * as feedbackQueries from '../queries/feedback.queries';
@@ -84,7 +95,7 @@ const UPDATE_INTERVAL_MS = 200;
 /** Matches the Slack adapter's redelivery window: opt-in Delayed Events retry hourly for up to 24 hours. */
 const SLACK_MESSAGE_CLAIM_LEASE_MS = 24 * 60 * 60_000;
 
-const SLACK_MENTION_REGEX = /(?:<@|@)([A-Z0-9]+)(?:\|[^>]+)?>?\s*/g;
+const SLACK_MENTION_REGEX = /(?:<@[A-Z0-9]+(?:\|[^>]+)?>|(?<!\w)@[A-Z0-9._-]+)\s*/gi;
 const SLACK_USER_MENTION_REGEX = /(^|[^\w<])@([a-zA-Z0-9._-]+)/g;
 const CODE_SPAN_REGEX = /(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`)/;
 const RESERVED_SLACK_MENTIONS = new Set(['channel', 'everyone', 'here']);
@@ -141,6 +152,19 @@ type SlackUserAuthorization =
 	| { status: 'user-not-found'; email: string }
 	| { status: 'no-permission' };
 
+const SLACK_STATE_KEY_PREFIX = 'nao:slack:state';
+
+function createSlackState(projectId: string) {
+	if (!env.REDIS_URL) {
+		return createMemoryState();
+	}
+
+	return createRedisState({
+		url: env.REDIS_URL,
+		keyPrefix: `${SLACK_STATE_KEY_PREFIX}:${projectId}`,
+	});
+}
+
 export class ProjectSlackBot {
 	public readonly projectId: string;
 	private _bot: Chat;
@@ -181,7 +205,11 @@ export class ProjectSlackBot {
 					agentView: config.dmThreadsEnabled,
 				}),
 			},
-			state: createMemoryState(),
+			state: createSlackState(this.projectId),
+			concurrency: {
+				strategy: 'queue',
+				queueEntryTtlMs: 10 * 60_000, // 10 minutes
+			},
 		});
 
 		this._registerHandlers();
@@ -475,22 +503,21 @@ export class ProjectSlackBot {
 			});
 		});
 
-		this._bot.onNewMention(async (thread, message) => {
+		this._bot.onNewMention(async (thread, message, context) => {
 			const startsThread = await this._isThreadStarter(thread.id);
 			if (startsThread && this._config.replyMode === 'thread') {
 				await thread.subscribe();
 			}
-			await this._handleWorkFlow(thread, message, { fetchUnseenMessages: true });
+			await this._handleQueuedMessages(thread, message, context, { fetchUnseenMessages: true });
 		});
 
-		this._bot.onSubscribedMessage(async (thread, message) => {
-			if (!shouldReplyToSlackThreadMessage(this._config.replyMode, message)) {
-				return;
-			}
-			await this._handleWorkFlow(thread, message, { fetchUnseenMessages: this._config.replyMode === 'mention' });
+		this._bot.onSubscribedMessage(async (thread, message, context) => {
+			await this._handleQueuedMessages(thread, message, context, {
+				fetchUnseenMessages: this._config.replyMode === 'mention',
+			});
 		});
 
-		this._bot.onNewMessage(/[\s\S]+/, async (thread, message) => {
+		this._bot.onNewMessage(/[\s\S]+/, async (thread, message, context) => {
 			if (message.isMention || !shouldReplyToSlackThreadMessage(this._config.replyMode, message)) {
 				return;
 			}
@@ -499,7 +526,7 @@ export class ProjectSlackBot {
 				return;
 			}
 			await thread.subscribe();
-			await this._handleWorkFlow(thread, message, { fetchUnseenMessages: true });
+			await this._handleQueuedMessages(thread, message, context, { fetchUnseenMessages: true });
 		});
 
 		this._bot.onAction('stop_generation', async (event) => {
@@ -574,6 +601,23 @@ export class ProjectSlackBot {
 			await this._updateCompletionCardVote(threadId, 'down');
 			return { action: 'close' };
 		});
+	}
+
+	private async _handleQueuedMessages(
+		thread: Thread,
+		message: Message,
+		context: MessageContext | undefined,
+		options: { fetchUnseenMessages: boolean },
+	): Promise<void> {
+		const messages = [...(context?.skipped ?? []), message];
+
+		for (const queuedMessage of messages) {
+			if (!shouldReplyToSlackThreadMessage(this._config.replyMode, queuedMessage)) {
+				continue;
+			}
+
+			await this._handleWorkFlow(thread, queuedMessage, options);
+		}
 	}
 
 	private async _updateCompletionCardVote(threadId: string, vote: 'up' | 'down'): Promise<void> {
