@@ -14,6 +14,11 @@ import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
 import { deleteProjectWideAutomationShares } from '../../src/queries/automation-share.queries';
 import {
+	getSharedStoryGuest,
+	getStoryShareAccess,
+	replaceSharedStoryGuests,
+} from '../../src/queries/shared-story.queries';
+import {
 	assertCanShareToProject,
 	assertCanShareWith,
 	getShareAudience,
@@ -26,8 +31,8 @@ import {
 const mocks = vi.hoisted(() => ({ ensureStoryPrivate: vi.fn(), teardownStoryDelivery: vi.fn() }));
 
 vi.mock('../../src/db/db', async () => {
-	const { createInMemoryDb } = await import('../helpers/in-memory-db');
-	return { db: createInMemoryDb() };
+	const { createInMemoryDbWithInlineTransactions } = await import('../helpers/in-memory-db');
+	return { db: createInMemoryDbWithInlineTransactions() };
 });
 vi.mock('../../src/services/license.service', () => ({
 	hasFeature: vi.fn(async () => true),
@@ -260,6 +265,19 @@ describe('project sharing permission', () => {
 
 		expect(await listSharedStoryIds()).toEqual(['alice-story']);
 		expect(mocks.ensureStoryPrivate).not.toHaveBeenCalled();
+	});
+
+	it('narrows a revoked project-wide story share to the guests it holds', async () => {
+		await shareStory('alice-story', ALICE_ID);
+		const [share] = await db.select().from(s.sharedStory).where(eq(s.sharedStory.storyId, 'alice-story'));
+		const [guest] = await replaceSharedStoryGuests(share.id, ['client@example.com'], ALICE_ID);
+		await setProjectSharing(CLIENT_A_ID, 'blocked');
+
+		await revokeUnauthorizedProjectWideShares(PROJECT_ID);
+
+		expect(await getStoryShareAccess('alice-story', PROJECT_ID)).toMatchObject({ visibility: 'specific' });
+		expect(await getSharedStoryGuest(guest.id)).toMatchObject({ email: 'client@example.com' });
+		expect(mocks.ensureStoryPrivate).toHaveBeenCalledOnce();
 	});
 });
 

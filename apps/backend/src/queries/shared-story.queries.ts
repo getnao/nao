@@ -21,6 +21,7 @@ import {
 import s, { type DBSharedStory } from '../db/abstractSchema';
 import { db, type DBExecutor, type DBTransaction } from '../db/db';
 import dbConfig, { Dialect } from '../db/dbConfig';
+import { rows, runStepsInTransaction, type Steps, write } from '../db/query-steps';
 import * as executeSqlQueries from './execute-sql.queries';
 import { listLockedUserGroupIds, listLockedUserGroupIdsOfMember } from './locked-user-groups';
 
@@ -659,14 +660,28 @@ export async function listSharedStoryGuests(sharedStoryId: string): Promise<Shar
 		.execute();
 }
 
-export async function hasSharedStoryGuests(sharedStoryId: string): Promise<boolean> {
-	const [row] = await db
-		.select({ id: s.sharedStoryGuest.id })
-		.from(s.sharedStoryGuest)
-		.where(eq(s.sharedStoryGuest.sharedStoryId, sharedStoryId))
-		.limit(1)
-		.execute();
-	return row !== undefined;
+/** Guests are invited one by one, so a share still holding an active guest invite is never deleted as empty. */
+export const sharedStoryHasActiveGuests = sql`exists (select 1 from ${s.sharedStoryGuest} where ${s.sharedStoryGuest.sharedStoryId} = ${s.sharedStory.id} and ${s.sharedStoryGuest.revokedAt} is null)`;
+
+/** The project-wide shares guests hold stop reaching the project instead of being deleted, with their invites kept. */
+export function* narrowProjectWideSharesWithGuests(where: SQL): Steps<string[]> {
+	const narrowed = yield* rows((executor) =>
+		executor
+			.update(s.sharedStory)
+			.set({ visibility: 'specific' })
+			.where(and(where, eq(s.sharedStory.visibility, 'project'), sharedStoryHasActiveGuests))
+			.returning({ id: s.sharedStory.id, storyId: s.sharedStory.storyId }),
+	);
+	const shareIds = narrowed.map((share) => share.id);
+	if (shareIds.length > 0) {
+		yield* write((executor) =>
+			executor.delete(s.sharedStoryAccess).where(inArray(s.sharedStoryAccess.sharedStoryId, shareIds)),
+		);
+		yield* write((executor) =>
+			executor.delete(s.sharedStoryGroupAccess).where(inArray(s.sharedStoryGroupAccess.sharedStoryId, shareIds)),
+		);
+	}
+	return narrowed.map((share) => share.storyId);
 }
 
 export async function listKnownGuestEmailsForUser(projectId: string, userId: string): Promise<string[]> {
@@ -815,13 +830,20 @@ export async function deleteSharedStoryGuestChallenge(guestId: string, codeHash:
 	return deleted.length > 0;
 }
 
-export async function deleteProjectWideSharedStory(id: string): Promise<boolean> {
-	const deleted = await db
-		.delete(s.sharedStory)
-		.where(and(eq(s.sharedStory.id, id), eq(s.sharedStory.visibility, 'project')))
-		.returning({ id: s.sharedStory.id })
-		.execute();
-	return deleted.length > 0;
+/** Tells whether the share stopped reaching the whole project, deleted or narrowed to the guests it holds. */
+export async function revokeProjectWideSharedStory(id: string): Promise<boolean> {
+	return runStepsInTransaction(function* () {
+		if ((yield* narrowProjectWideSharesWithGuests(eq(s.sharedStory.id, id))).length > 0) {
+			return true;
+		}
+		const deleted = yield* rows((executor) =>
+			executor
+				.delete(s.sharedStory)
+				.where(and(eq(s.sharedStory.id, id), eq(s.sharedStory.visibility, 'project')))
+				.returning({ id: s.sharedStory.id }),
+		);
+		return deleted.length > 0;
+	});
 }
 
 export async function listProjectWideSharedStories(
