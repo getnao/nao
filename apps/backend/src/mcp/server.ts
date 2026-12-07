@@ -1,5 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/server';
 
+import { MCP_SERVER_URL } from '../env';
 import { getCustomBoundaries, getProjectById } from '../queries/project.queries';
 import { resolveSemanticLayerMode } from '../services/semantic-layer.service';
 import { isCustomStoriesEnabled } from '../services/story-mount';
@@ -21,6 +22,8 @@ import { registerSubAgentTools } from './tools/sub-agent';
 export interface McpRequestOptions {
 	chartDataMode?: boolean;
 	clientSupportsSkills?: boolean;
+	/** The URL the client added as its connector, which Claude derives the app sandbox host from. */
+	connectorUrl?: string;
 }
 
 export async function createMcpServer(
@@ -28,7 +31,7 @@ export async function createMcpServer(
 	projectId: string,
 	role: McpUserRole,
 	settings: McpEndpointSettings,
-	{ chartDataMode = false, clientSupportsSkills = false }: McpRequestOptions = {},
+	{ chartDataMode = false, clientSupportsSkills = false, connectorUrl = MCP_SERVER_URL }: McpRequestOptions = {},
 ): Promise<McpServer> {
 	const server = new McpServer(
 		{ name: 'nao', version: '0.1.0' },
@@ -68,7 +71,7 @@ export async function createMcpServer(
 	registerStoryMonitoringTools(server, ctx);
 	await registerMemberBudgetTools(server, ctx);
 	await registerPersonalSkillTools(server, ctx);
-	registerNaoMcpApps(server);
+	registerNaoMcpApps(server, connectorUrl);
 
 	return server;
 }

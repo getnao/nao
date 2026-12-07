@@ -10,7 +10,7 @@ export const STORY_APP_URI = 'ui://nao/app/story.html';
 export const CHART_APP_URI = 'ui://nao/app/chart.html';
 export const MAP_APP_URI = 'ui://nao/app/map.html';
 
-export function registerNaoMcpApps(server: McpServer): void {
+export function registerNaoMcpApps(server: McpServer, connectorUrl: string): void {
 	registerAppResource(
 		server,
 		'Nao Story App',
@@ -22,7 +22,7 @@ export function registerNaoMcpApps(server: McpServer): void {
 					uri: STORY_APP_URI,
 					mimeType: RESOURCE_MIME_TYPE,
 					text: buildAppShellHtml('Nao Story'),
-					_meta: { ui: buildContentUiMeta(server) },
+					_meta: { ui: buildContentUiMeta(server, connectorUrl) },
 				},
 			],
 		}),
@@ -39,7 +39,7 @@ export function registerNaoMcpApps(server: McpServer): void {
 					uri: CHART_APP_URI,
 					mimeType: RESOURCE_MIME_TYPE,
 					text: buildAppShellHtml('Nao Chart'),
-					_meta: { ui: buildContentUiMeta(server) },
+					_meta: { ui: buildContentUiMeta(server, connectorUrl) },
 				},
 			],
 		}),
@@ -56,7 +56,7 @@ export function registerNaoMcpApps(server: McpServer): void {
 					uri: MAP_APP_URI,
 					mimeType: RESOURCE_MIME_TYPE,
 					text: buildAppShellHtml('Nao Map'),
-					_meta: { ui: buildContentUiMeta(server) },
+					_meta: { ui: buildContentUiMeta(server, connectorUrl) },
 				},
 			],
 		}),
@@ -77,13 +77,13 @@ function buildListingUiMeta(): Record<string, unknown> {
 	};
 }
 
-function buildContentUiMeta(server: McpServer): Record<string, unknown> {
+function buildContentUiMeta(server: McpServer, connectorUrl: string): Record<string, unknown> {
 	const naoOrigin = new URL(env.BETTER_AUTH_URL).origin;
 	const meta: Record<string, unknown> = {
 		csp: buildCsp(naoOrigin),
 		permissions: { clipboardWrite: {} },
 	};
-	const domain = resolveSandboxDomain(server, naoOrigin);
+	const domain = resolveSandboxDomain(server, naoOrigin, connectorUrl);
 	if (domain) {
 		meta.domain = domain;
 	}
@@ -98,13 +98,13 @@ function buildCsp(origin: string) {
 	};
 }
 
-function resolveSandboxDomain(server: McpServer, naoOrigin: string): string | null {
+function resolveSandboxDomain(server: McpServer, naoOrigin: string, connectorUrl: string): string | null {
 	const clientName = readClientName(server);
 	if (!clientName) {
 		return null;
 	}
 	if (clientName.includes('claude')) {
-		return computeClaudeSandboxDomain(`${naoOrigin}/mcp`);
+		return computeClaudeSandboxDomain(connectorUrl);
 	}
 	if (clientName.includes('chatgpt') || clientName.includes('openai')) {
 		return naoOrigin;
