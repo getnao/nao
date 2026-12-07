@@ -13,7 +13,6 @@ import { notifySharedItem } from './notification.service';
 import { assertCanShareToProject, assertCanShareWith } from './project-sharing.service';
 import { assertShareableUserGroupIds } from './shareable-user-groups.service';
 import { unshareStory } from './shared-story.service';
-import { teardownStoryDelivery } from './story-delivery.service';
 import { assertStoryNotBeingEdited } from './story-folder-access.service';
 import { getFolderViewer } from './story-folder-viewer.service';
 import {
@@ -135,7 +134,7 @@ async function replaceStoryAccess(story: DBStory, actor: ShareActor, change: Sto
 		if (change.folderId !== undefined) {
 			await assertFolderFitsShare(change.folderId, { ...change, groups }, ownerId, actor);
 		}
-		await revokeGuestsOrUnshare(story, actor);
+		await unshareIfShared(story, actor);
 		if (change.folderId !== undefined) {
 			await storyFolderQueries.setStoryFolder(story.id, change.folderId);
 		}
@@ -259,30 +258,6 @@ async function unshareIfShared(story: DBStory, actor: ShareActor): Promise<void>
 	if (share) {
 		await unshareStory({ id: share.id, storyId: story.id, projectId: actor.projectId, userId: actor.id });
 	}
-}
-
-async function revokeGuestsOrUnshare(story: DBStory, actor: ShareActor): Promise<void> {
-	const share = await sharedStoryQueries.getSharedStoryInfo(story.id, actor.projectId);
-	if (!share) {
-		return;
-	}
-	if (await sharedStoryQueries.hasSharedStoryGuests(share.id)) {
-		await teardownStoryDelivery(story.id);
-		await sharedStoryQueries.replaceSharedStoryAccess(share.id, {
-			visibility: 'specific',
-			projectRole: share.projectRole,
-			users: [],
-			groups: [],
-		});
-		await sharedStoryQueries.replaceSharedStoryGuests(share.id, []);
-		const storyOwnerId = (await storyQueries.getStoryOwnerId(story.id)) ?? actor.id;
-		await storyFolderQueries.ensureStoryPrivate(story.id, {
-			storyOwnerId,
-			projectId: actor.projectId,
-		});
-		return;
-	}
-	await unshareIfShared(story, actor);
 }
 
 /** Only the people and groups a save adds are checked: those already on the share keep their access. */

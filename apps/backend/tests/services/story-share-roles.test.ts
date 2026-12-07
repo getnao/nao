@@ -14,12 +14,11 @@ import {
 } from '../../src/queries/shared-story.queries';
 import { getStoryById } from '../../src/queries/story.queries';
 import { getByStoryId } from '../../src/queries/story-delivery.queries';
-import { ensureStoryPrivate, setStoryFolder } from '../../src/queries/story-folder.queries';
+import { setStoryFolder } from '../../src/queries/story-folder.queries';
 import { getReferenceableStory } from '../../src/queries/story-reference.queries';
 import { ensureStoryChat } from '../../src/services/editable-story';
 import { notifySharedItem } from '../../src/services/notification.service';
 import { assertCanShareWith } from '../../src/services/project-sharing.service';
-import { teardownStoryDelivery } from '../../src/services/story-delivery.service';
 import {
 	assertCanManageStoryShare,
 	getStoryShareSettings,
@@ -357,8 +356,11 @@ describe('story edit rights shared through roles', () => {
 		expect(await getByStoryId(STORY_ID)).toMatchObject({ enabled: true, recipientUserIds: [GROUP_MEMBER_ID] });
 	});
 
-	it('unshares the story when it is limited to nobody', async () => {
-		await save({ visibility: 'project' });
+	it.each([
+		['the whole project', { visibility: 'project' as const }],
+		['guests', { guests: ['client@example.com'] }],
+	])('unshares the story when it goes from %s to nobody', async (_label, shared) => {
+		await save(shared);
 
 		await save({});
 
@@ -366,22 +368,17 @@ describe('story edit rights shared through roles', () => {
 	});
 
 	it('keeps an invited email after they are removed so they can be invited again', async () => {
-		await save({ guests: ['client@example.com'] });
-		const [guest] = (await getStoryShareSettings(await story(), OWNER)).guests;
+		await save({ guests: ['client@example.com', 'partner@example.com'] });
+		const { guests } = await getStoryShareSettings(await story(), OWNER);
+		const removed = guests.find((guest) => guest.email === 'client@example.com');
 
-		await save({});
+		await save({ guests: ['partner@example.com'] });
 
 		expect(await getStoryShareSettings(await story(), OWNER)).toMatchObject({
-			isShared: false,
-			guests: [],
-			knownGuestEmails: ['client@example.com'],
+			guests: [expect.objectContaining({ email: 'partner@example.com' })],
+			knownGuestEmails: ['client@example.com', 'partner@example.com'],
 		});
-		expect(await getSharedStoryGuest(guest.id)).toBeNull();
-		expect(teardownStoryDelivery).toHaveBeenCalledWith(STORY_ID);
-		expect(ensureStoryPrivate).toHaveBeenCalledWith(STORY_ID, {
-			storyOwnerId: OWNER_ID,
-			projectId: PROJECT_ID,
-		});
+		expect(await getSharedStoryGuest(removed!.id)).toBeNull();
 	});
 
 	it('keeps a guest off the share when the invite email fails, so saving again can retry', async () => {

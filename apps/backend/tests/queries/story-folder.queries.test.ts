@@ -5,7 +5,12 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, 
 
 import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
-import { getStoryShareAccess, listUserSharedStories } from '../../src/queries/shared-story.queries';
+import {
+	getSharedStoryGuest,
+	getStoryShareAccess,
+	listUserSharedStories,
+	replaceSharedStoryGuests,
+} from '../../src/queries/shared-story.queries';
 import { canUserAccessStory } from '../../src/queries/story.queries';
 import { getByStoryId } from '../../src/queries/story-delivery.queries';
 import type { FolderAudience, FolderViewer } from '../../src/queries/story-folder.queries';
@@ -172,6 +177,29 @@ describe('team folders', () => {
 
 		await moveStoryToFolder(STORY_ID, privateRoot, placement);
 		expect(await getStoryShareAccess(STORY_ID, PROJECT_ID)).toBeNull();
+	});
+
+	it.each([
+		{ from: 'the open folders', groupIds: undefined },
+		{ from: 'a team folder', groupIds: [GROUP_ID] },
+	])('keeps the guests of a story moved from $from into a private folder', async ({ groupIds }) => {
+		const source = groupIds
+			? (await createFolder({ ownerId: OWNER_ID, projectId: PROJECT_ID, name: 'Sales', groupIds })).id
+			: null;
+		const placement = { storyOwnerId: OWNER_ID, projectId: PROJECT_ID };
+		await moveStoryToFolder(STORY_ID, source, placement);
+		const [share] = await db.select().from(s.sharedStory).where(eq(s.sharedStory.storyId, STORY_ID));
+		const [guest] = await replaceSharedStoryGuests(share.id, ['ada@example.com'], OWNER_ID);
+
+		await moveStoryToFolder(STORY_ID, await ensurePrivateRoot(OWNER_ID, PROJECT_ID), placement);
+
+		expect(await getStoryShareAccess(STORY_ID, PROJECT_ID)).toMatchObject({
+			visibility: 'specific',
+			allowedUserIds: [],
+			allowedGroupIds: [],
+		});
+		expect(await getSharedStoryGuest(guest.id)).toMatchObject({ email: 'ada@example.com' });
+		expect(await canUserAccessStory(STORY_ID, MEMBER_ID)).toBe(false);
 	});
 
 	it('lists the stories of an archived team folder only to its groups and admins', async () => {
