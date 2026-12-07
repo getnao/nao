@@ -1,17 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import {
-	AlertTriangle,
-	Check,
-	ChevronDown,
-	CircleAlert,
-	Folder,
-	Link as LinkIcon,
-	Loader2,
-	SearchIcon,
-	Users,
-	X,
-} from 'lucide-react';
+import { Check, ChevronDown, CircleAlert, Folder, Link as LinkIcon, Loader2, SearchIcon, Users, X } from 'lucide-react';
 import type { ShareRole } from '@nao/shared/types';
 
 import type { ShareModel, ShareTarget, ShareTargetState } from '@/hooks/use-share-target';
@@ -23,6 +12,7 @@ import { ShareAccessPanel } from '@/components/share-access-panel';
 import { FolderTreeSelect } from '@/components/stories-folder-tree-select';
 import { Avatar } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
+import { Callout } from '@/components/ui/callout';
 import { Checkbox } from '@/components/ui/checkbox';
 import { ConfirmationDialog } from '@/components/ui/confirmation-dialog';
 import {
@@ -592,13 +582,10 @@ function RowSecurityBypassOption({
 				</label>
 			</div>
 			{checked && (
-				<div className='flex gap-2 rounded-md bg-amber-500/10 px-2.5 py-2 text-xs text-amber-700 dark:text-amber-300'>
-					<AlertTriangle className='mt-px size-3.5 shrink-0' />
-					<p>
-						Viewers will see {isOwner ? 'your' : "the owner's"} data, not their own.{' '}
-						{describeRowSecurityBypassStatus(rowSecurity)}
-					</p>
-				</div>
+				<Callout variant='warning' className='text-xs'>
+					Viewers will see {isOwner ? 'your' : "the owner's"} data, not their own.{' '}
+					{describeRowSecurityBypassStatus(rowSecurity)}
+				</Callout>
 			)}
 			{canReview && (
 				<div className='flex items-center justify-end gap-2'>
