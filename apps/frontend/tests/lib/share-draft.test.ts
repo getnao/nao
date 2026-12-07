@@ -52,6 +52,7 @@ describe('share draft', () => {
 
 		expect(isShareDraftChanged(draft, saved)).toBe(false);
 		expect(isShareDraftChanged(setGrantRole(draft, ADA, 'editor'), saved)).toBe(true);
+		expect(isShareDraftChanged({ ...draft, bypassRowSecurity: true }, saved)).toBe(true);
 		expect(isShareDraftChanged(createShareDraft(NOT_SHARED, true), NOT_SHARED)).toBe(true);
 	});
 

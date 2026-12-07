@@ -8,6 +8,7 @@ export interface ShareDraft {
 	visibility: Visibility;
 	projectRole: ShareRole;
 	grants: ShareGrant[];
+	bypassRowSecurity?: boolean;
 }
 
 export interface ShareSavedState {
@@ -15,13 +16,19 @@ export interface ShareSavedState {
 	visibility: Visibility;
 	projectRole: ShareRole;
 	grants: ShareGrant[];
+	bypassRowSecurity?: boolean;
 }
 
 export function createShareDraft(saved: ShareSavedState, canShareToProject: boolean): ShareDraft {
 	if (!saved.isShared) {
 		return { visibility: canShareToProject ? 'project' : 'specific', projectRole: 'viewer', grants: [] };
 	}
-	return { visibility: saved.visibility, projectRole: saved.projectRole, grants: saved.grants };
+	return {
+		visibility: saved.visibility,
+		projectRole: saved.projectRole,
+		grants: saved.grants,
+		bypassRowSecurity: saved.bypassRowSecurity,
+	};
 }
 
 /** A draft naming nobody shares with no one: saving it stops sharing. */
@@ -38,6 +45,7 @@ export function isShareDraftChanged(draft: ShareDraft, saved: ShareSavedState): 
 	return (
 		draft.visibility !== saved.visibility ||
 		draft.projectRole !== saved.projectRole ||
+		Boolean(draft.bypassRowSecurity) !== Boolean(saved.bypassRowSecurity) ||
 		describeGrants(toSavedGrants(draft)) !== describeGrants(saved.grants)
 	);
 }

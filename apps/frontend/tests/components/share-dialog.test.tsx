@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => ({
 	model: undefined as ShareModel | undefined,
 	save: vi.fn(),
 	transfer: vi.fn(),
+	review: vi.fn(),
 	editDraft: undefined as ((draft: ShareDraft) => void) | undefined,
 	changeOwner: undefined as ((owner: ShareOwner) => void) | undefined,
 	canShareToProject: false,
@@ -46,7 +47,12 @@ vi.mock('@tanstack/react-query', () => ({
 		data: { transferRecipients: [], folderTree: FOLDER_TREE }[options.queryKey?.[0] ?? ''] ?? false,
 	}),
 	useQueryClient: () => ({}),
-	useMutation: () => ({ mutate: mocks.transfer, reset: vi.fn(), isPending: false, error: null }),
+	useMutation: (options?: { mutationKey?: string[] }) => ({
+		mutate: options?.mutationKey?.[0] === 'reviewRowSecurityBypass' ? mocks.review : mocks.transfer,
+		reset: vi.fn(),
+		isPending: false,
+		error: null,
+	}),
 }));
 vi.mock('@/main', () => ({
 	trpc: {
@@ -55,6 +61,9 @@ vi.mock('@/main', () => ({
 		story: {
 			listTransferRecipients: { queryOptions: () => ({ queryKey: ['transferRecipients'] }) },
 			transferOwnership: { mutationOptions: () => ({}) },
+		},
+		storyShare: {
+			reviewRowSecurityBypass: { mutationOptions: () => ({ mutationKey: ['reviewRowSecurityBypass'] }) },
 		},
 	},
 }));
@@ -250,6 +259,41 @@ describe('ShareDialog', () => {
 		expect(screen.queryByRole('dialog', { name: 'Transfer ownership to Ada?' })).toBeNull();
 		expect(mocks.transfer).not.toHaveBeenCalled();
 	});
+
+	it("warns that viewers will see the owner's data and saves the request for an admin", async () => {
+		mocks.model = storyModel({
+			isShared: true,
+			grants: [ADA_GRANT],
+			rowSecurity: { bypass: null, canApprove: false },
+		});
+		renderDialog();
+
+		fireEvent.click(screen.getByRole('checkbox', { name: 'Share with my data rights (bypass RLS policies)' }));
+		expect(
+			screen.getByText(/Viewers will see your data, not their own\. An admin must approve it first/),
+		).toBeTruthy();
+		await act(async () => {
+			fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		});
+
+		expect(mocks.save).toHaveBeenCalledWith(expect.objectContaining({ bypassRowSecurity: true }), {
+			notify: false,
+			folderId: undefined,
+		});
+	});
+
+	it('lets an admin approve a pending request, and only an admin', () => {
+		const pending = { isShared: true, grants: [ADA_GRANT] };
+		mocks.model = storyModel({ ...pending, rowSecurity: { bypass: 'pending', canApprove: false } });
+		const { rerender } = renderDialog();
+		expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
+
+		mocks.model = storyModel({ ...pending, rowSecurity: { bypass: 'pending', canApprove: true } });
+		rerender(<ShareDialog open onOpenChange={vi.fn()} target={STORY_TARGET} />);
+		fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+
+		expect(mocks.review).toHaveBeenCalledWith({ storyId: 'story-1', isApproved: true });
+	});
 });
 
 const STORY_TARGET = { kind: 'story' as const, chatId: 'chat-1', storySlug: 'revenue' };
@@ -271,6 +315,7 @@ function storyModel(model: Partial<ShareModel>): ShareModel {
 		withGroups: true,
 		shareUrl: 'https://nao.test/stories/story-1',
 		placement: null,
+		rowSecurity: null,
 		...model,
 	};
 }
