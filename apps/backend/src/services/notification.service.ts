@@ -157,6 +157,52 @@ export async function notifyStoryTransfer(params: {
 	});
 }
 
+export async function notifyRowSecurityBypassRequested(params: {
+	projectId: string;
+	requesterId: string;
+	requesterName: string;
+	storyId: string;
+	storyTitle: string;
+}): Promise<void> {
+	const members = await projectQueries.listUsersWithProjectAccess(params.projectId);
+	const adminIds = members
+		.filter((member) => member.role === 'admin' && member.id !== params.requesterId)
+		.map((member) => member.id);
+	await notifyUsers(adminIds, {
+		category: 'shared',
+		title: `${params.requesterName} asks to share a story with their data rights`,
+		body: `Viewers of "${params.storyTitle}" would see ${params.requesterName}'s rows instead of their own. Approve or decline it from the story's sharing settings.`,
+		linkUrl: storyPath(params.storyId),
+		ctaLabel: 'Review sharing',
+		projectId: params.projectId,
+		channels: ['in_app', 'email'],
+	});
+}
+
+export async function notifyRowSecurityBypassDecided(params: {
+	projectId: string;
+	ownerId: string;
+	reviewerName: string;
+	storyId: string;
+	storyTitle: string;
+	isApproved: boolean;
+}): Promise<void> {
+	await notify({
+		userId: params.ownerId,
+		projectId: params.projectId,
+		category: 'shared',
+		title: params.isApproved
+			? `${params.reviewerName} approved sharing a story with your data rights`
+			: `${params.reviewerName} declined sharing a story with your data rights`,
+		body: params.isApproved
+			? `Viewers of "${params.storyTitle}" now see your rows.`
+			: `Viewers of "${params.storyTitle}" keep seeing their own rows.`,
+		linkUrl: storyPath(params.storyId),
+		ctaLabel: 'Open story',
+		channels: ['in_app'],
+	});
+}
+
 export async function notifyStoryRefreshFailed(params: {
 	projectId: string;
 	ownerId: string;

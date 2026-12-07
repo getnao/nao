@@ -164,6 +164,23 @@ describe('transferring story ownership', () => {
 			expect.objectContaining({ recipientId: RECIPIENT_ID, previousOwnerId: LEAVER_ID }),
 		);
 	});
+
+	it("stops sharing the previous owner's data rights, which an admin approved for them only", async () => {
+		await db.insert(s.sharedStory).values({
+			storyId: RECIPIENT_STORY_ID,
+			projectId: PROJECT_ID,
+			userId: RECIPIENT_ID,
+			visibility: 'project',
+			rowSecurityBypass: 'approved',
+		});
+
+		await transferStory(RECIPIENT_STORY_ID, OWNER_ID, ADMIN);
+
+		expect(await getSharedStoryInfo(RECIPIENT_STORY_ID, PROJECT_ID)).toMatchObject({
+			visibility: 'project',
+			rowSecurityBypass: null,
+		});
+	});
 });
 
 async function seed() {
