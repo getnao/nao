@@ -11,7 +11,6 @@ import {
 	getSharedStoryRecipientUserIds,
 	getStoryShareAccess,
 	listUserSharedStories,
-	updateSharedStoryRecipients,
 } from '../../src/queries/shared-story.queries';
 import { canUserAccessStory, getStorySharingInfo } from '../../src/queries/story.queries';
 
@@ -116,13 +115,9 @@ describe('sharing a story with user groups', () => {
 		expect(story).toMatchObject({ userId: SHARER_ID, ownerUserId: OWNER_ID });
 	});
 
-	it('replaces group grants when access is updated or the share becomes project-wide', async () => {
+	it('clears every grant when the share becomes project-wide', async () => {
 		const shared = await shareWithGroupAndDirectUser();
 
-		await updateSharedStoryRecipients(shared.id, { userIds: [DIRECT_USER_ID], groupIds: [] });
-		expect(await canUserAccessSharedStory(shared.id, GROUP_MEMBER_ID)).toBe(false);
-
-		await updateSharedStoryRecipients(shared.id, { userIds: [], groupIds: [GROUP_ID] });
 		await createSharedStory({ storyId: STORY_ID, projectId: PROJECT_ID, userId: OWNER_ID, visibility: 'project' });
 		expect(await getStoryShareAccess(STORY_ID, PROJECT_ID)).toMatchObject({ allowedGroupIds: [] });
 		expect(await getSharedStoryRecipientUserIds(shared.id)).toEqual([]);

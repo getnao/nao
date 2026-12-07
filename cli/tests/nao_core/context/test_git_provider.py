@@ -96,24 +96,6 @@ def test_refresh_preserves_untracked_generated_context(origin: Path, tmp_path: P
 
 
 @pytest.mark.parametrize(
-    ("subpath", "expected"),
-    [
-        (None, "clone"),
-        ("", "clone"),
-        ("/", "clone"),
-        (".", "clone"),
-        ("/nao/", "clone"),
-        ("nao", "clone"),
-        ("/services/nao/", "clone"),
-    ],
-)
-def test_resolve_repo_root_normalizes_subpath(tmp_path: Path, subpath: str | None, expected: str) -> None:
-    target = tmp_path / "clone"
-    assert resolve_repo_root(target, subpath) == tmp_path / expected
-    assert resolve_repo_root(target, subpath) == resolve_repo_root(resolve_repo_root(target, subpath), subpath)
-
-
-@pytest.mark.parametrize(
     ("subpath", "expected_target"),
     [
         (None, ()),

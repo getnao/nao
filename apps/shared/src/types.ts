@@ -363,19 +363,6 @@ export function findSelectedModel<T extends LlmSelectedModel>(
 	return sameModel.length === 1 ? sameModel[0] : undefined;
 }
 
-/** The model a stored result names in its own columns, under the shape of a selected model. */
-export function resultModel(result: {
-	llmProvider: LlmProvider;
-	llmModelId: string;
-	llmConfigId?: string | null;
-}): LlmSelectedModel {
-	return {
-		provider: result.llmProvider,
-		modelId: result.llmModelId,
-		...(result.llmConfigId && { llmConfigId: result.llmConfigId }),
-	};
-}
-
 export type SummarySegment =
 	| { type: 'text'; content: string }
 	| {

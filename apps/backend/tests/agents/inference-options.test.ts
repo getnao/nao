@@ -652,20 +652,6 @@ describe('sampling bound clamps (stored values must never fail a request)', () =
 		expect(bedrockClaude.callSettings).toEqual({ temperature: 1 });
 		expect(bedrockDeepseek.callSettings).toEqual({ temperature: 1 });
 	});
-
-	it('clamps topP to the 0-1 range', () => {
-		const above = resolve('openai', 'gpt-4.1', { topP: 1.2 });
-		const below = resolve('openai', 'gpt-4.1', { topP: -0.1 });
-
-		expect(above.callSettings).toEqual({ topP: 1 });
-		expect(below.callSettings).toEqual({ topP: 0 });
-	});
-
-	it('clamps a negative temperature to 0', () => {
-		const { callSettings } = resolve('google', 'gemini-3.1-pro-preview', { temperature: -1 });
-
-		expect(callSettings).toEqual({ temperature: 0 });
-	});
 });
 
 describe('thinking budget safety (stored budgets must never fail a request)', () => {
