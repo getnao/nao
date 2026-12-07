@@ -8,6 +8,10 @@ const MISMARKED_CITATION_TAG_REGEX = /\uE200(?=\/?citation-number)/g;
 const OPENAI_NATIVE_CITATION_REGEX = /[ \t]*\uE200[^\uE200\uE201<>\n]*\uE201/g;
 const OPENAI_NATIVE_CITATION_BOUNDARY_REGEX = /[\uE200\uE201<>\n]/;
 const MAX_OPENAI_NATIVE_CITATION_LENGTH = 200;
+const LOOK_ALIKE_CITATION_TAG_REGEX = new RegExp(
+	`(</?)${[...'citation-number'].map((char) => `(?:${char}|[^\\x00-\\x7F])`).join('')}(?=[\\s>])`,
+	'gu',
+);
 
 export type ColumnLineageNode = {
 	name: string;
@@ -26,20 +30,8 @@ export type CitationPayload = {
 	column_lineage: ColumnLineageNode;
 };
 
-/**
- * OpenAI models sometimes write citations in ChatGPT's private-use markup (U+E200…U+E201) instead of
- * `<citation-number>`, which renders as unreadable boxes. A marker that stands in for the tag's `<`
- * becomes `<` again; ChatGPT's own `\uE200cite\uE202turn0\uE201` citations point nowhere and are dropped.
- */
 export const normalizeCitationMarkers = (text: string): string => {
-	if (!OPENAI_CITATION_MARKER_REGEX.test(text)) {
-		return text;
-	}
-
-	return text
-		.replace(MISMARKED_CITATION_TAG_REGEX, '<')
-		.replace(OPENAI_NATIVE_CITATION_REGEX, '')
-		.replace(OPENAI_CITATION_MARKERS_REGEX, '');
+	return repairLookAlikeCitationTags(normalizeOpenAiCitationMarkers(text));
 };
 
 /**
@@ -79,4 +71,25 @@ function skipSpacesBackward(text: string, offset: number): number {
 		start -= 1;
 	}
 	return start;
+}
+
+/**
+ * OpenAI models sometimes write citations in ChatGPT's private-use markup (U+E200…U+E201) instead of
+ * `<citation-number>`, which renders as unreadable boxes. A marker that stands in for the tag's `<`
+ * becomes `<` again; ChatGPT's own `\uE200cite\uE202turn0\uE201` citations point nowhere and are dropped.
+ */
+function normalizeOpenAiCitationMarkers(text: string): string {
+	if (!OPENAI_CITATION_MARKER_REGEX.test(text)) {
+		return text;
+	}
+
+	return text
+		.replace(MISMARKED_CITATION_TAG_REGEX, '<')
+		.replace(OPENAI_NATIVE_CITATION_REGEX, '')
+		.replace(OPENAI_CITATION_MARKERS_REGEX, '');
+}
+
+/** Models sometimes swap a letter of the tag name for a look-alike from another script, e.g. `<ցitation-number>`. */
+function repairLookAlikeCitationTags(text: string): string {
+	return text.replace(LOOK_ALIKE_CITATION_TAG_REGEX, '$1citation-number');
 }
