@@ -87,13 +87,17 @@ describe('readStoryImagesShownByStory', () => {
 		vi.mocked(safeFetchModule.safeFetchBytes).mockClear();
 	});
 
+	const app = {
+		kind: 'react' as const,
+		bundle: '<Image src={row.photo} /><Image src="https://cdn.acme.com/brand/logo.png" />',
+	};
+
 	it('reads the images the story code and its rows show, and refuses any other readable image', async () => {
 		const story = {
-			app: {
-				kind: 'react' as const,
-				bundle: '<Image src={row.photo} /><Image src="https://cdn.acme.com/brand/logo.png" />',
-			},
-			queries: { q_team: { columns: ['photo'], data: [{ photo: 'https://cdn.acme.com/brand/ada.png' }] } },
+			app,
+			loadQueries: async () => ({
+				q_team: { columns: ['photo'], data: [{ photo: 'https://cdn.acme.com/brand/ada.png' }] },
+			}),
 		};
 		const results = await readStoryImagesShownByStory('project', story, [
 			'https://cdn.acme.com/brand/logo.png',
@@ -107,5 +111,13 @@ describe('readStoryImagesShownByStory', () => {
 			error: expect.stringContaining('does not show'),
 		});
 		expect(safeFetchModule.safeFetchBytes).toHaveBeenCalledTimes(2);
+	});
+
+	it('does not run the queries when the code names every image asked for', async () => {
+		const loadQueries = vi.fn(async () => ({}));
+
+		await readStoryImagesShownByStory('project', { app, loadQueries }, ['https://cdn.acme.com/brand/logo.png']);
+
+		expect(loadQueries).not.toHaveBeenCalled();
 	});
 });
