@@ -1,6 +1,7 @@
 import '../../src/env';
 
 import { TRPCError } from '@trpc/server';
+import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import s from '../../src/db/abstractSchema';
@@ -25,6 +26,7 @@ import {
 	withdrawRowSecurityReviews,
 } from '../../src/services/notification.service';
 import { assertCanShareWith } from '../../src/services/project-sharing.service';
+import { teardownStoryDelivery } from '../../src/services/story-delivery.service';
 import {
 	assertCanManageStoryShare,
 	getStoryShareSettings,
@@ -421,10 +423,18 @@ describe('story edit rights shared through roles', () => {
 		['guests', { guests: ['client@example.com'] }],
 	])('unshares the story when it goes from %s to nobody', async (_label, shared) => {
 		await save(shared);
+		await db.delete(s.storyFolderItem);
 
 		await save({});
 
 		expect(await getSharedStoryInfo(STORY_ID, PROJECT_ID)).toBeNull();
+		expect(teardownStoryDelivery).toHaveBeenCalledWith(STORY_ID);
+		const [placed] = await db
+			.select({ ownerId: s.storyFolder.ownerId, visibility: s.storyFolder.visibility })
+			.from(s.storyFolderItem)
+			.innerJoin(s.storyFolder, eq(s.storyFolder.id, s.storyFolderItem.folderId))
+			.where(eq(s.storyFolderItem.storyId, STORY_ID));
+		expect(placed).toEqual({ ownerId: OWNER_ID, visibility: 'private' });
 	});
 
 	it("waits for an admin's review before viewers get the owner's row-level data rights", async () => {
