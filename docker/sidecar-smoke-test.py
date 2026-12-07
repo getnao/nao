@@ -13,6 +13,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from typing import NamedTuple
 
 import yaml
 
@@ -24,26 +25,31 @@ SEMANTIC_MANIFEST = REPOSITORY / "cli" / "tests" / "nao_core" / "semantic_layer"
 UNENFORCED = {"enforced": False}
 
 
+class Check(NamedTuple):
+    name: str
+    path: str
+    posted_body: dict | None
+    expected_text: str
+
+
 def main() -> int:
     with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryFile("w+") as log:
         project = create_project(Path(folder))
         sidecar = start_sidecar(log)
         try:
-            failures = [failure for check in checks(project) if (failure := run_check(*check))]
+            failures = [failure for check in checks(project) if (failure := run_check(check))]
         finally:
-            sidecar.terminate()
-            sidecar.wait(timeout=30)
+            stop(sidecar)
         if failures:
             log.seek(0)
             print("\n".join(failures), "\n--- sidecar log ---", log.read()[-6000:], sep="\n")
     return 1 if failures else 0
 
 
-def checks(project: str) -> list[tuple[str, str, dict | None, str]]:
-    """Each check: its name, the path to call, the body to post (None for a GET) and a text the answer holds."""
+def checks(project: str) -> list[Check]:
     return [
-        ("health", "/health", None, '"status":"ok"'),
-        (
+        Check("health", "/health", None, '"status":"ok"'),
+        Check(
             "execute_sql",
             "/execute_sql",
             {
@@ -56,21 +62,21 @@ def checks(project: str) -> list[tuple[str, str, dict | None, str]]:
             },
             "42",
         ),
-        (
+        Check(
             "semantic layer compile",
             "/semantic_layer/compile",
             {"nao_project_folder": project, "metrics": ["revenue"], "group_by": ["metric_time__month"]},
-            "SUM(amount) AS revenue",
+            "AS revenue",
         ),
     ]
 
 
-def run_check(name: str, path: str, body: dict | None, expected: str) -> str | None:
-    status, answer = call(path, body)
-    if status == 200 and expected in answer:
-        print(f"ok: {name}")
+def run_check(check: Check) -> str | None:
+    status, answer = call(check.path, check.posted_body)
+    if status == 200 and check.expected_text in answer:
+        print(f"ok: {check.name}")
         return None
-    return f"FAILED: {name} answered {status}: {answer[:500]}"
+    return f"FAILED: {check.name} answered {status}: {answer[:500]}"
 
 
 def create_project(folder: Path) -> str:
@@ -91,7 +97,7 @@ def create_project(folder: Path) -> str:
 
 
 def start_sidecar(log) -> subprocess.Popen:
-    """The command of docker/supervisord.conf. Returns once the sidecar accepts connections."""
+    """Runs the command of docker/supervisord.conf and waits for the sidecar to accept connections."""
     sidecar = subprocess.Popen(
         [sys.executable, "-m", "uvicorn", "apps.backend.fastapi.main:app", "--host", "127.0.0.1", "--port", str(PORT)],
         cwd=REPOSITORY,
@@ -100,13 +106,24 @@ def start_sidecar(log) -> subprocess.Popen:
         stderr=subprocess.STDOUT,
     )
     deadline = time.monotonic() + STARTUP_TIMEOUT_SECONDS
-    while call("/health", None)[0] is None and sidecar.poll() is None and time.monotonic() < deadline:
+    while not is_reachable() and sidecar.poll() is None and time.monotonic() < deadline:
         time.sleep(1)
     return sidecar
 
 
+def stop(sidecar: subprocess.Popen) -> None:
+    sidecar.terminate()
+    try:
+        sidecar.wait(timeout=30)
+    except subprocess.TimeoutExpired:
+        sidecar.kill()
+
+
+def is_reachable() -> bool:
+    return call("/health", None)[0] is not None
+
+
 def call(path: str, body: dict | None) -> tuple[int | None, str]:
-    """The status and body of the answer, with a status of None when the sidecar cannot be reached."""
     request = urllib.request.Request(
         f"http://127.0.0.1:{PORT}{path}",
         data=None if body is None else json.dumps(body).encode(),

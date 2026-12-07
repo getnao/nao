@@ -24,35 +24,9 @@ env:
     CLOUD_GREEN_PORT: 5051
 
 jobs:
-    # The image installs its Python dependencies without a lock file, so a release of one of them can
-    # break the sidecar with no change here. Nothing is built or deployed unless the sidecar answers
-    # on the versions this run resolves, and the builds below install those same versions.
-    sidecar-check:
-        name: Check the Python sidecar answers
-        runs-on: ubuntu-latest
-        outputs:
-            index-cutoff: ${{ steps.cutoff.outputs.value }}
-
-        steps:
-            - uses: actions/checkout@v4
-
-            # The date the dependency cooldown of cli/pyproject.toml reaches back to, fixed for the whole run.
-            - name: Freeze the package index
-              id: cutoff
-              run: |
-                  cooldown=$(sed -n 's/^exclude-newer = "\(.*\)"/\1/p' cli/pyproject.toml | head -n 1)
-                  echo "value=$(date -u -d "${cooldown:-0 days} ago" +%Y-%m-%dT%H:%M:%SZ)" >> $GITHUB_OUTPUT
-
-            - name: Install the image's Python packages
-              run: docker build --target python-builder --build-arg PYTHON_INDEX_CUTOFF=${{ steps.cutoff.outputs.value }} -t nao-python .
-
-            - name: Boot the sidecar and call it
-              run: docker run --rm -v "$PWD:/repo" -w /repo nao-python python docker/sidecar-smoke-test.py
-
     build:
         name: Build ${{ matrix.platform }}
         runs-on: ${{ matrix.runner }}
-        needs: sidecar-check
         strategy:
             fail-fast: false
             matrix:
@@ -67,6 +41,22 @@ jobs:
               with:
                   fetch-tags: true
                   fetch-depth: 0
+
+            # The image installs its Python dependencies without a lock file, so a release of one of them
+            # can break the sidecar with no change here. Nothing is built unless the sidecar answers on
+            # the versions this job resolves, and the image below installs those same versions.
+            # The cut-off is the date the cooldown of cli/pyproject.toml reaches back to.
+            - name: Freeze the package index
+              id: cutoff
+              run: |
+                  cooldown=$(sed -n 's/^exclude-newer = "\(.*\)"/\1/p' cli/pyproject.toml | head -n 1)
+                  echo "value=$(date -u -d "${cooldown:-0 days} ago" +%Y-%m-%dT%H:%M:%SZ)" >> $GITHUB_OUTPUT
+
+            - name: Install the image's Python packages
+              run: docker build --target python-builder --build-arg PYTHON_INDEX_CUTOFF=${{ steps.cutoff.outputs.value }} -t nao-python .
+
+            - name: Check the Python sidecar answers
+              run: docker run --rm -v "$PWD:/repo" -w /repo nao-python python docker/sidecar-smoke-test.py
 
             - name: Get short SHA
               id: sha
@@ -136,7 +126,7 @@ jobs:
                       APP_COMMIT=${{ steps.sha.outputs.short_sha }}
                       APP_BUILD_DATE=${{ steps.build_date.outputs.value }}
                       NAO_CLI_VERSION=${{ steps.cli_version.outputs.version }}
-                      PYTHON_INDEX_CUTOFF=${{ needs.sidecar-check.outputs.index-cutoff }}
+                      PYTHON_INDEX_CUTOFF=${{ steps.cutoff.outputs.value }}
 
             - name: Export digest
               run: |
