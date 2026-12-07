@@ -9,7 +9,7 @@ const OPENAI_NATIVE_CITATION_REGEX = /[ \t]*\uE200[^\uE200\uE201<>\n]*\uE201/g;
 const OPENAI_NATIVE_CITATION_BOUNDARY_REGEX = /[\uE200\uE201<>\n]/;
 const MAX_OPENAI_NATIVE_CITATION_LENGTH = 200;
 const LOOK_ALIKE_CITATION_TAG_REGEX = new RegExp(
-	`(</?)${[...'citation-number'].map((char) => `(?:${char}|[^\\x00-\\x7F])`).join('')}(?=[\\s>])`,
+	`(</?)${[...'citation-number'].map((char) => `(?:${char}|(?![\\x00-\\x7F])\\p{L})`).join('')}(?=[\\s>])`,
 	'gu',
 );
 

@@ -36,7 +36,7 @@ describe('normalizeCitationMarkers', () => {
 	});
 
 	it('leaves other tags with non-ASCII names alone', () => {
-		const text = '<ցitation-numbers>42</ցitation>';
+		const text = '<ցitation-numbers>42</ցitation> <→itation-number>42</citation-number>';
 		expect(normalizeCitationMarkers(text)).toBe(text);
 	});
 
