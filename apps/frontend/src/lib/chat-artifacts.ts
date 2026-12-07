@@ -9,7 +9,6 @@ import type { StorySummary } from './story.utils';
 export interface FileArtifact {
 	path: string;
 	filename: string;
-	mediaType: string;
 }
 
 export interface QueryArtifact {
@@ -34,6 +33,9 @@ export interface ChatArtifacts {
 }
 
 type MessageArtifacts = Omit<ChatArtifacts, 'stories'>;
+
+/** Where the `write` tool saves the user's files; it also writes story files, which the stories section covers. */
+const STORAGE_PATH_PREFIX = '/home/';
 
 const artifactsByMessages = new WeakMap<UIMessage[], ChatArtifacts>();
 const artifactsByMessage = new WeakMap<UIMessage, MessageArtifacts>();
@@ -103,7 +105,7 @@ function getMessageArtifacts(message: UIMessage): MessageArtifacts {
 	}
 	const artifacts: MessageArtifacts = {
 		mentionedStories: listMentionedStories(message),
-		files: message.role === 'user' ? getMessageDocuments(message) : [],
+		files: message.role === 'user' ? listUploadedFiles(message) : listWrittenFiles(message),
 		queries: message.parts.map(toQueryArtifact).filter((query) => query !== undefined),
 	};
 	artifactsByMessage.set(message, artifacts);
@@ -118,6 +120,20 @@ function listMentionedStories(message: UIMessage): MentionedStoryArtifact[] {
 		return message.role === 'user'
 			? extractStoryReferenceIds(part.text).map((storyId) => ({ storyId, title: undefined }))
 			: extractStoryReferenceTags(part.text);
+	});
+}
+
+function listUploadedFiles(message: UIMessage): FileArtifact[] {
+	return getMessageDocuments(message).map(({ path, filename }) => ({ path, filename }));
+}
+
+function listWrittenFiles(message: UIMessage): FileArtifact[] {
+	return message.parts.flatMap((part): FileArtifact[] => {
+		if (part.type !== 'tool-write' || part.state !== 'output-available' || !part.output) {
+			return [];
+		}
+		const { path } = part.output;
+		return path.startsWith(STORAGE_PATH_PREFIX) ? [{ path, filename: path.split('/').pop() ?? path }] : [];
 	});
 }
 
