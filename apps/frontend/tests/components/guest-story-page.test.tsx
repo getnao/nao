@@ -2,6 +2,7 @@
 
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { DEFAULT_DATE_FORMAT_SETTINGS } from '@nao/shared/date';
 
 import { GuestCodeForm, GuestStoryView } from '@/components/guest-story-page';
 
@@ -53,11 +54,13 @@ describe('GuestCodeForm', () => {
 describe('GuestStoryView', () => {
 	afterEach(cleanup);
 
+	const storyFields = { queryData: null, theme: null, dateFormat: { ...DEFAULT_DATE_FORMAT_SETTINGS } };
+
 	it('shows a classic story', () => {
 		render(
 			<GuestStoryView
 				guestId='guest-1'
-				story={{ title: 'Board', format: 'classic', code: '# Board', queryData: null, theme: null }}
+				story={{ ...storyFields, title: 'Board', format: 'classic', code: '# Board' }}
 			/>,
 		);
 		expect(screen.getByText('Board')).toBeTruthy();
@@ -65,10 +68,7 @@ describe('GuestStoryView', () => {
 
 	it('shows a custom story after the guest is verified', () => {
 		render(
-			<GuestStoryView
-				guestId='guest-1'
-				story={{ title: 'App', format: 'custom', code: '', queryData: null, theme: null }}
-			/>,
+			<GuestStoryView guestId='guest-1' story={{ ...storyFields, title: 'App', format: 'custom', code: '' }} />,
 		);
 		expect(screen.getByText('App')).toBeTruthy();
 		expect(screen.getByText('Custom story app')).toBeTruthy();
