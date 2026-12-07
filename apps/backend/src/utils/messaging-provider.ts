@@ -187,9 +187,13 @@ export function createSlackDataTable(
 	if (columns.length === 0) {
 		return createTextBlocks(`**${title}**\n\n_No tabular data returned._`);
 	}
+
+	const visibleColumns = columns.slice(0, SLACK_TABLE_MAX_COLUMNS);
+	const visibleRows = rows.slice(0, SLACK_TABLE_MAX_DATA_ROWS);
+
 	const fitted = fitTableToSlackLimits(
-		columns,
-		rows.map((row) => columns.map((column) => stringifyCell(row[column]))),
+		visibleColumns,
+		visibleRows.map((row) => visibleColumns.map((column) => stringifyCell(row[column]))),
 		SLACK_TABLE_MAX_TOTAL_CHARS,
 	);
 
@@ -204,8 +208,8 @@ export function createSlackDataTable(
 
 	const notice = createTableTruncationNotice(
 		{ kind: 'link', url: chatUrl },
-		fitted.hiddenColumns,
-		fitted.hiddenRows,
+		columns.length - fitted.headers.length,
+		rows.length - fitted.rows.length,
 		appName,
 	);
 	if (notice) {

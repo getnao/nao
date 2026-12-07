@@ -623,6 +623,29 @@ describe('createSlackDataTable', () => {
 			children: [{ type: 'link-button', url: chatUrl, label: 'Open in nao to see full table' }],
 		});
 	});
+
+	it('does not read cells outside Slack row and column limits', () => {
+		const firstRow = Object.fromEntries(Array.from({ length: 20 }, (_, index) => [`column_${index}`, index]));
+		Object.defineProperty(firstRow, 'unused_column', {
+			enumerable: true,
+			get: () => {
+				throw new Error('Unused column was read');
+			},
+		});
+		const unusedRow = {};
+		Object.defineProperty(unusedRow, 'column_0', {
+			enumerable: true,
+			get: () => {
+				throw new Error('Unused row was read');
+			},
+		});
+		const rows = [firstRow, ...Array.from({ length: 98 }, () => ({ column_0: 1 })), unusedRow];
+
+		const blocks = createSlackDataTable('Results', rows, 'https://nao.example.com/chat-1');
+
+		expect(tableChild(blocks)?.headers).toHaveLength(20);
+		expect(tableChild(blocks)?.rows).toHaveLength(99);
+	});
 });
 
 describe('countHiddenTableNotices', () => {
