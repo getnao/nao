@@ -63,7 +63,7 @@
 	},
 	"scripts": {
 		"test": "vitest run",
-		"lint": "tsc --noEmit && eslint",
+		"lint": "node ../../node_modules/typescript-native/bin/tsc --noEmit && eslint --cache --cache-strategy content --cache-location node_modules/.cache/eslint/",
 		"lint:fix": "eslint --fix",
 		"format": "prettier --write ."
 	},
