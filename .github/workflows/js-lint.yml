@@ -26,7 +26,6 @@ jobs:
               uses: actions/setup-node@v4
               with:
                   node-version-file: '.nvmrc'
-                  cache: 'npm'
 
             - name: Setup Bun
               uses: oven-sh/setup-bun@v2
@@ -34,10 +33,31 @@ jobs:
             - name: Use the pinned npm
               run: ./scripts/use-pinned-npm.sh
 
+            # Unpacking 1,700+ packages takes a minute; restoring the installed tree takes seconds.
+            - name: Restore node_modules
+              id: node-modules
+              uses: actions/cache@v4
+              with:
+                  path: |
+                      node_modules
+                      apps/*/node_modules
+                  key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nvmrc', 'package-lock.json') }}
+
             - name: Install dependencies
+              if: steps.node-modules.outputs.cache-hit != 'true'
               run: npm ci
               env:
                   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+            # ESLint and Prettier skip the files whose content they already checked.
+            - name: Restore lint caches
+              uses: actions/cache@v4
+              with:
+                  path: |
+                      node_modules/.cache/prettier
+                      apps/*/node_modules/.cache/eslint
+                  key: lint-caches-${{ github.sha }}
+                  restore-keys: lint-caches-
 
             - name: Lockfile canonical check
               run: npm run lock:check
