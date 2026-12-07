@@ -3389,7 +3389,7 @@ requires-dist = [
     { name = "numpy", specifier = ">=1.26.0" },
     { name = "ollama", marker = "extra == 'ollama'", specifier = ">=0.4.0" },
     { name = "openai", marker = "extra == 'openai'", specifier = ">=1.0.0" },
-    { name = "opentelemetry-api", specifier = "<1.46" },
+    { name = "opentelemetry-api", specifier = "!=1.46.0" },
     { name = "orjson", specifier = ">=3.10.0" },
     { name = "packaging", specifier = ">=21.3" },
     { name = "pandas", specifier = ">=2.1.0" },
