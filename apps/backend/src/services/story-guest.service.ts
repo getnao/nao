@@ -28,13 +28,11 @@ import { readStoryChartPluginSources } from './chart-plugin';
 import {
 	getActiveThemeForStory,
 	getCustomStoryVersion,
-	getLatestCustomStoryVersionByStoryId,
 	getSharedCustomStoryNarratives,
 	getSharedCustomStoryQueryData,
 	getStandaloneCustomStoryNarratives,
 	getStandaloneCustomStoryQueryData,
 	getStandaloneCustomStoryVersion,
-	getStoredCustomStoryQueryDataByStoryId,
 } from './custom-story';
 import { getUnattendedCustomStoryStateByStoryId } from './custom-story-state';
 import { emailService } from './email';
@@ -247,10 +245,14 @@ export function getGuestCustomStoryChartPlugins(guest: VerifiedStoryGuest) {
 	return readStoryChartPluginSources(guest.storyId);
 }
 
+/** Images are checked against the rows the guest is served, which a story that never caches runs fresh. */
 export async function getGuestCustomStoryImages(guest: VerifiedStoryGuest, sources: string[]) {
-	const version = await getLatestCustomStoryVersionByStoryId(guest.storyId);
-	const queries = await getStoredCustomStoryQueryDataByStoryId(guest.storyId, version.queryIds);
-	return readStoryImagesShownByStory(guest.projectId, { app: version.app, queries }, sources);
+	const version = await getGuestCustomVersion(guest);
+	return readStoryImagesShownByStory(
+		guest.projectId,
+		{ app: version.app, loadQueries: () => loadGuestQueryData(guest, version.queryIds) },
+		sources,
+	);
 }
 
 export function getGuestCustomStoryMapBoundary(guest: VerifiedStoryGuest, key: string) {
@@ -282,6 +284,16 @@ async function assertStoryNamesParams(
 	if (!values.every(isNamed)) {
 		throw new TRPCError({ code: 'FORBIDDEN', message: 'This story cannot change its parameters from this link.' });
 	}
+}
+
+async function loadGuestQueryData(guest: VerifiedStoryGuest, queryIds: string[]) {
+	const results = await Promise.allSettled(queryIds.map((queryId) => getGuestCustomStoryQueryData(guest, queryId)));
+	return Object.fromEntries(
+		queryIds.flatMap((queryId, index) => {
+			const result = results[index];
+			return result.status === 'fulfilled' ? [[queryId, result.value]] : [];
+		}),
+	);
 }
 
 async function requireGuestCustomStory(storyId: string) {
