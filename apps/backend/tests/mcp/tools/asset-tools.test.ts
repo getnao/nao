@@ -112,3 +112,63 @@ describe('MCP story tools on stories shared with the user', () => {
 		expect(story.archivedAt).toBeNull();
 	});
 });
+
+describe('MCP app preview', () => {
+	beforeAll(async () => {
+		await db.insert(s.mcpCallLog).values([
+			{ id: 'log-1', projectId: 'project-1', userId: 'user-1', toolName: 'execute_sql', success: true },
+			{ id: 'log-2', projectId: 'project-1', userId: 'user-2', toolName: 'execute_sql', success: true },
+		]);
+		const expiresAt = new Date(Date.now() + 60_000);
+		await db.insert(s.mcpQueryData).values(
+			[
+				['query-own', 'log-1'],
+				['query-other', 'log-2'],
+			].map(([queryId, callLogId]) => ({
+				queryId,
+				callLogId,
+				projectId: 'project-1',
+				columns: ['month', 'revenue'],
+				data: [{ month: 'Jan', revenue: 10 }],
+				expiresAt,
+			})),
+		);
+		await db.insert(s.mcpChartEmbed).values(
+			[
+				['chart-own', 'query-own'],
+				['chart-other', 'query-other'],
+			].map(([chartEmbedId, queryId]) => ({
+				chartEmbedId,
+				queryId,
+				chartConfig: {
+					chartType: 'bar' as const,
+					xAxisKey: 'month',
+					xAxisType: 'category' as const,
+					series: [{ data_key: 'revenue' }],
+					title: 'Revenue by month',
+				},
+			})),
+		);
+	});
+
+	it.each([
+		['an own story', 'story', 'own-story', 'Own'],
+		['a story shared with the user', 'story', 'shared-story', 'Shared'],
+		["a chart from the user's own query", 'chart', 'chart-own', 'Revenue by month'],
+	])('builds the preview of %s', async (_, kind, id, title) => {
+		const result = await server.call('get_app_preview', { kind, id });
+
+		expect(result.isError).toBeUndefined();
+		expect(result.structuredContent?.html).toEqual(expect.stringContaining(title));
+	});
+
+	it.each([
+		['a story nobody shared with the user', 'story', 'private-story'],
+		["a chart built on another member's query", 'chart', 'chart-other'],
+	])('refuses the preview of %s', async (_, kind, id) => {
+		const result = await server.call('get_app_preview', { kind, id });
+
+		expect(result.isError).toBe(true);
+		expect(result.structuredContent).toBeUndefined();
+	});
+});

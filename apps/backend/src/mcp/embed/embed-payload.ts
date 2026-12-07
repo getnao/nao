@@ -1,8 +1,7 @@
 import { MCP_EMBED_SANDBOX_HTML_FIELD, type McpEmbedKind } from '@nao/shared/types';
 
-export const MAX_SANDBOX_MCP_BYTES = 130 * 1024;
-
-export const MAX_SANDBOX_HTML_CHARS = 220_000;
+/** Larger previews stay out of the tool result: the app view fetches them with `get_app_preview`. */
+const MAX_SANDBOX_MCP_BYTES = 130 * 1024;
 
 export function attachSandboxToAppPayload<T extends Record<string, unknown>>(
 	payload: T,

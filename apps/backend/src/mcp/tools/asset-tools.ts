@@ -22,6 +22,7 @@ import {
 import { CHART_APP_URI, MAP_APP_URI, STORY_APP_URI, uiToolMeta } from '../embed/ui-resources';
 import type { McpContext, ToolResult } from '../logging';
 import { storyChatUrl, storyEmbedUrl, storyUrl } from '../urls';
+import { registerAppPreviewTool } from './app-preview';
 import { getCustomStoryForMcp, getSharedCustomStoryForMcp } from './custom-story-mcp';
 import {
 	buildChartEmbedFromArtifact,
@@ -94,6 +95,7 @@ export function registerAssetTools(server: McpServer, ctx: McpContext, customBou
 	registerDisplayMap(server, ctx, customBoundaries ?? []);
 	registerStoryManagementTools(server, ctx);
 	registerStoryFolderTools(server, ctx);
+	registerAppPreviewTool(server, ctx, customBoundaries ?? []);
 }
 
 function registerDisplayChart(server: McpServer, ctx: McpContext): void {

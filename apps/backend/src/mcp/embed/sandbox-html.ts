@@ -5,7 +5,6 @@ import type { QueryDataMap } from '../../utils/story-download';
 import { generateStoryHtml } from '../../utils/story-html';
 import { backfillMissingQueryDataForSandbox } from '../../utils/story-query-data';
 import { storyEmbedUrls } from '../urls';
-import { MAX_SANDBOX_HTML_CHARS, MAX_SANDBOX_MCP_BYTES } from './embed-payload';
 import { SANDBOX_EMBED_ROOT_STYLES, SANDBOX_ICON_DOWNLOAD, SANDBOX_ICON_EXTERNAL_LINK } from './header';
 
 type StorySandboxHeaderConfig = {
@@ -30,7 +29,7 @@ export async function buildStorySandboxHtml(params: {
 	projectId: string;
 	chatId?: string | null;
 	userId?: string;
-}): Promise<string | null> {
+}): Promise<string> {
 	const [queryData, theme] = await Promise.all([
 		backfillMissingQueryDataForSandbox(params.code, {
 			storyId: params.storyId,
@@ -70,7 +69,7 @@ export async function buildChartSandboxHtml(params: {
 	columns: string[];
 	data: Record<string, unknown>[];
 	naoChatUrl: string | null;
-}): Promise<string | null> {
+}): Promise<string> {
 	const code = `# ${params.title}\n\n${params.chartBlock}`;
 	const queryData: QueryDataMap = {
 		[params.queryId]: { columns: params.columns, data: params.data },
@@ -95,7 +94,7 @@ export async function buildMapSandboxHtml(params: {
 	data: Record<string, unknown>[];
 	naoChatUrl: string | null;
 	customBoundaries?: CustomBoundarySet[];
-}): Promise<string | null> {
+}): Promise<string> {
 	const code = `# ${params.title}\n\n${params.mapBlock}`;
 	const queryData: QueryDataMap = {
 		[params.queryId]: { columns: params.columns, data: params.data },
@@ -292,12 +291,8 @@ function buildChartHeaderActionsJs(config: ChartSandboxHeaderConfig): string {
 	}`;
 }
 
-function finalizeSandboxHtml(html: string, footerScript: string): string | null {
-	const doc = html.replace(/<\/body>\s*<\/html>\s*$/i, `${footerScript}</body></html>`);
-	if (doc.length <= MAX_SANDBOX_HTML_CHARS && Buffer.byteLength(doc, 'utf8') <= MAX_SANDBOX_MCP_BYTES) {
-		return doc;
-	}
-	return null;
+function finalizeSandboxHtml(html: string, footerScript: string): string {
+	return html.replace(/<\/body>\s*<\/html>\s*$/i, `${footerScript}</body></html>`);
 }
 
 function injectMcpEmbedRootStyles(html: string): string {

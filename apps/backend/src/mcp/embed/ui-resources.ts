@@ -11,6 +11,9 @@ export const STORY_APP_URI = 'ui://nao/app/story.html';
 export const CHART_APP_URI = 'ui://nao/app/chart.html';
 export const MAP_APP_URI = 'ui://nao/app/map.html';
 
+/** The app-only tool the shell calls for a preview too large to ride in the tool result. */
+export const APP_PREVIEW_TOOL_NAME = 'get_app_preview';
+
 export function registerNaoMcpApps(server: McpServer, connectorUrl: string): void {
 	registerAppResource(
 		server,
