@@ -1,3 +1,4 @@
+import { type DateFormatSettings, DEFAULT_DATE_FORMAT_SETTINGS } from '@nao/shared/date';
 import type { StoryQueryInputs } from '@nao/shared/story-query-inputs';
 import type { StoryThemePair } from '@nao/shared/story-theme';
 import type { StoryFormat } from '@nao/shared/types';
@@ -50,6 +51,7 @@ export type GuestStoryView = {
 	code: string;
 	queryData: StoryQueryDataMap | null;
 	theme: StoryThemePair | null;
+	dateFormat: DateFormatSettings;
 };
 
 export type StoryGuestInviter = { id: string; projectId: string };
@@ -184,7 +186,15 @@ export async function getStoryGuestView(
 	if (!token || !verifyStoryGuestToken(token, guestId)) {
 		return { verified: false };
 	}
-	return { verified: true, ...(await loadGuestStoryContent(guest.storyId)) };
+	const [content, displaySettings] = await Promise.all([
+		loadGuestStoryContent(guest.storyId),
+		projectQueries.getDisplaySettings(guest.projectId),
+	]);
+	return {
+		verified: true,
+		...content,
+		dateFormat: displaySettings.dateFormat ?? { ...DEFAULT_DATE_FORMAT_SETTINGS },
+	};
 }
 
 export type VerifiedStoryGuest = NonNullable<Awaited<ReturnType<typeof sharedStoryQueries.getSharedStoryGuest>>>;

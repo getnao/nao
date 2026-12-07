@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
+import type { DateFormatSettings } from '@nao/shared/date';
 import type { StoryThemePair } from '@nao/shared/story-theme';
 
 import type { CustomStoryDataSource } from '@/components/custom-story/story-data-options';
@@ -9,6 +10,7 @@ import { McpAppHeader } from '@/components/mcp-app/mcp-app-header';
 import { StoryAppView } from '@/components/mcp-app/story-app-view';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { DateFormatProvider } from '@/hooks/use-date-format';
 import { trpc } from '@/main';
 
 type GuestStory = {
@@ -17,6 +19,7 @@ type GuestStory = {
 	code: string;
 	queryData: QueryDataMap | null;
 	theme: StoryThemePair | null;
+	dateFormat: DateFormatSettings;
 };
 
 export function GuestCodeForm({
@@ -88,10 +91,15 @@ export function GuestCodeForm({
 }
 
 export function GuestStoryView({ guestId, story }: { guestId: string; story: GuestStory }) {
-	if (story.format === 'custom') {
-		return <GuestCustomStoryView guestId={guestId} title={story.title} />;
-	}
-	return <StoryAppView title={story.title} code={story.code} queryData={story.queryData} theme={story.theme} />;
+	return (
+		<DateFormatProvider value={story.dateFormat}>
+			{story.format === 'custom' ? (
+				<GuestCustomStoryView guestId={guestId} title={story.title} />
+			) : (
+				<StoryAppView title={story.title} code={story.code} queryData={story.queryData} theme={story.theme} />
+			)}
+		</DateFormatProvider>
+	);
 }
 
 function GuestCustomStoryView({ guestId, title }: { guestId: string; title: string }) {

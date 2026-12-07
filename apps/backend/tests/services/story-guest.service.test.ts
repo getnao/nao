@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
 	getProjectRowSecurity: vi.fn(),
 	isProjectDeactivated: vi.fn(async () => false),
 	hasUserGroupFeature: vi.fn(async () => true),
+	americanDateFormat: { preset: 'american' },
 }));
 
 vi.mock('../../src/queries/shared-story.queries', () => ({
@@ -35,6 +36,7 @@ vi.mock('../../src/queries/shared-story.queries', () => ({
 }));
 vi.mock('../../src/queries/project.queries', () => ({
 	isProjectDeactivated: mocks.isProjectDeactivated,
+	getDisplaySettings: vi.fn(async () => ({ dateFormat: mocks.americanDateFormat })),
 }));
 vi.mock('../../src/queries/user-group.queries', () => ({
 	getProjectRowSecurity: mocks.getProjectRowSecurity,
@@ -213,7 +215,7 @@ describe('story guests', () => {
 
 		const token = generateStoryGuestToken(GUEST_ID);
 		const view = await getStoryGuestView(GUEST_ID, { [storyGuestCookieName(GUEST_ID)]: token });
-		expect(view).toMatchObject({ verified: true, title: 'Board' });
+		expect(view).toMatchObject({ verified: true, title: 'Board', dateFormat: { preset: 'american' } });
 	});
 
 	it('asks for a code when the cookie is missing', async () => {
