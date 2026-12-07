@@ -345,14 +345,20 @@ describe('story guests', () => {
 		});
 	});
 
-	it('refuses parameters from a guest, since they could switch the query to another metric', async () => {
+	it('lets a guest send the parameters the story names, and refuses any other metric', async () => {
+		mocks.getStoryById.mockResolvedValue({ id: 'story-1', format: 'custom', chatId: 'chat-1', slug: 'app' });
+		mocks.getStoryOwnerId.mockResolvedValue('owner-1');
+		mocks.getCustomStoryVersion.mockResolvedValue({
+			app: { kind: 'react', bundle: `useQueryData("q_revenue",{params:{metric:"revenue"}})` },
+		});
+		mocks.getSharedCustomStoryQueryData.mockResolvedValue({ data: [], columns: [] });
 		const token = generateStoryGuestToken(GUEST_ID);
 		const guest = await requireVerifiedStoryGuest(GUEST_ID, { [storyGuestCookieName(GUEST_ID)]: token });
 
+		await getGuestCustomStoryQueryData(guest, 'q_revenue', undefined, { params: { metric: 'revenue' } });
 		await expect(
 			getGuestCustomStoryQueryData(guest, 'q_revenue', undefined, { params: { metric: 'salary' } }),
 		).rejects.toMatchObject({ code: 'FORBIDDEN' });
-		expect(mocks.getSharedCustomStoryQueryData).not.toHaveBeenCalled();
-		expect(mocks.getStandaloneCustomStoryQueryData).not.toHaveBeenCalled();
+		expect(mocks.getSharedCustomStoryQueryData).toHaveBeenCalledOnce();
 	});
 });
