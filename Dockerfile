@@ -44,6 +44,11 @@ FROM python:3.12-slim AS python-builder
 # are rewritten so the installed nao-core package reports this version.
 ARG NAO_CLI_VERSION=
 
+# Optional fixed cut-off of the package index (RFC 3339), in place of the moving cooldown of
+# cli/pyproject.toml. CI passes the one its sidecar check ran on, so that the image installs the
+# versions that were checked.
+ARG PYTHON_INDEX_CUTOFF=
+
 WORKDIR /app
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -67,7 +72,7 @@ RUN if [ -n "$NAO_CLI_VERSION" ]; then \
     fi
 
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv pip install --system '.[all]'
+    uv pip install --system '.[all]' ${PYTHON_INDEX_CUTOFF:+--exclude-newer "$PYTHON_INDEX_CUTOFF"}
 
 # =============================================================================
 # STAGE 5: Runtime image
