@@ -4,6 +4,7 @@ import {
 	findDirectStoryImageSources,
 	findStoryImageSources,
 	findStoryImageTemplates,
+	isStoryImageFilledFromRows,
 	isStoryImageMediaType,
 	isStoryImageTemplateBlocked,
 	MAX_STORY_IMAGE_BYTES,
@@ -97,7 +98,13 @@ async function findShownStoryImages(
 	if (shownByCode.length === requested.size) {
 		return shownByCode;
 	}
-	return findStoryImageSources(code, await loadQueries(), { isWanted });
+	const queries = await loadQueries();
+	const shownByRows = new Set(findStoryImageSources(code, queries, { isWanted }));
+	const templates = findStoryImageTemplates(code);
+	const computed = [...requested].filter(
+		(src) => !shownByRows.has(src) && isStoryImageFilledFromRows(src, templates, queries),
+	);
+	return [...shownByRows, ...computed];
 }
 
 /** A few images load at a time and the request stops once its budget is spent, so one call cannot fill the server's memory. */

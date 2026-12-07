@@ -98,6 +98,22 @@ export function findStoryImageTemplates(code: string[]): string[] {
 	return [...new Set([...direct, ...named])].filter((source) => source.includes('${'));
 }
 
+/**
+ * A template computing its link, like `${encodeURIComponent(row.key)}`, only resolves when the story runs, so a link
+ * counts when its fixed parts match and each filled part is a value of one row, as written or URL-decoded.
+ */
+export function isStoryImageFilledFromRows(
+	src: string,
+	templates: string[],
+	queries: Record<string, StoryQueryResult>,
+): boolean {
+	const rows = collectRows(queries);
+	return templates.some((template) => {
+		const filled = splitTemplateFill(src, templateLiterals(template));
+		return filled !== null && rows.some((row) => filled.every((part) => isRowValue(part, row)));
+	});
+}
+
 /** Blocked whatever its rows hold: no readable source sits inside or around the folder its fixed start names. */
 export function isStoryImageTemplateBlocked(template: string, readableSources: string[]): boolean {
 	const fixedStart = template.slice(0, template.indexOf('${'));
@@ -175,7 +191,7 @@ function fillTemplateFromRows(template: string, rows: StoryRow[]): string[] {
 	if (parts.length === 1) {
 		return [template];
 	}
-	const literals = parts.filter((_part, index) => index % 2 === 0);
+	const literals = templateLiterals(template);
 	const fields = parts.filter((_part, index) => index % 2 === 1).map(rowField);
 	if (!fields.every((field): field is string => field !== null)) {
 		return [];
@@ -187,6 +203,50 @@ function fillTemplateFromRows(template: string, rows: StoryRow[]): string[] {
 		}
 		return [literals.reduce((source, literal, index) => `${source}${values[index - 1]}${literal}`)];
 	});
+}
+
+function templateLiterals(template: string): string[] {
+	return template.split(TEMPLATE_EXPRESSION_PATTERN).filter((_part, index) => index % 2 === 0);
+}
+
+/** Each filled part ends at the next fixed part, and two expressions side by side cannot be told apart. */
+function splitTemplateFill(src: string, literals: string[]): string[] | null {
+	if (literals.length < 2 || !src.startsWith(literals[0])) {
+		return null;
+	}
+	const filled: string[] = [];
+	let start = literals[0].length;
+	for (const [index, literal] of literals.entries()) {
+		if (index === 0) {
+			continue;
+		}
+		const isLast = index === literals.length - 1;
+		if (!isLast && literal === '') {
+			return null;
+		}
+		const end = isLast ? src.length - literal.length : src.indexOf(literal, start + 1);
+		if (end <= start || (isLast && !src.endsWith(literal))) {
+			return null;
+		}
+		filled.push(src.slice(start, end));
+		start = end + literal.length;
+	}
+	return filled;
+}
+
+function isRowValue(part: string, row: StoryRow): boolean {
+	const decoded = decodeUriPart(part);
+	return Object.values(row).some(
+		(value) => isTemplateValue(value) && (String(value) === part || String(value) === decoded),
+	);
+}
+
+function decodeUriPart(part: string): string | null {
+	try {
+		return decodeURIComponent(part);
+	} catch {
+		return null;
+	}
 }
 
 function rowField(expression: string): string | null {

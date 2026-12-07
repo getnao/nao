@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { isReadableSource } from '../src/readable-source';
 import {
 	findStoryImageSources,
+	isStoryImageFilledFromRows,
 	isStoryImageTemplateBlocked,
 	MAX_STORY_EXPORT_IMAGE_BYTES,
 	readEmbeddableStoryImages,
@@ -89,6 +90,32 @@ describe('isStoryImageTemplateBlocked', () => {
 		['gs://${row.bucket}/${row.key}.png', false],
 	])('%s → %s', (template, blocked) => {
 		expect(isStoryImageTemplateBlocked(template, READABLE)).toBe(blocked);
+	});
+});
+
+describe('isStoryImageFilledFromRows', () => {
+	const templates = [
+		'gs://acme-assets/${encodeURIComponent(row.key)}.png',
+		'gs://acme-assets/${row.folder.trim()}/${row.key}.png',
+	];
+	const queries = {
+		products: {
+			columns: ['key', 'folder'],
+			data: [
+				{ key: 'Team photo', folder: 'team' },
+				{ key: 'logo', folder: 'brand' },
+			],
+		},
+	};
+
+	it.each([
+		['a URL-encoded row value', 'gs://acme-assets/Team%20photo.png', true],
+		['values of one row', 'gs://acme-assets/brand/logo.png', true],
+		['values taken from two rows', 'gs://acme-assets/team/logo.png', false],
+		['a value no row holds', 'gs://acme-assets/secret.png', false],
+		['another bucket', 'gs://other-bucket/logo.png', false],
+	])('%s → %s', (_label, src, expected) => {
+		expect(isStoryImageFilledFromRows(src, templates, queries)).toBe(expected);
 	});
 });
 
