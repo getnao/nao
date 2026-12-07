@@ -58,6 +58,7 @@ vi.mock('../../../src/services/user-group-feature-access.service', () => ({
 
 import { registerAutomationTools } from '../../../src/mcp/tools/automations';
 import { HandlerError } from '../../../src/utils/error';
+import { createMcpContext } from '../../helpers/fake-mcp-server';
 
 const SAVED_AUTOMATION = {
 	id: 'automation-1',
@@ -286,15 +287,7 @@ describe('MCP delete_automation', () => {
 
 async function connect(role: McpUserRole): Promise<Client> {
 	const server = new McpServer({ name: 'test', version: '0.0.0' });
-	registerAutomationTools(server, {
-		userId: 'user-1',
-		projectId: 'project-1',
-		role,
-		settings: { enabled: true, subAgentModeEnabled: false, contextLayerModeEnabled: false },
-		chartDataMode: false,
-		storyCreationEnabled: true,
-		customStoryCreationEnabled: false,
-	});
+	registerAutomationTools(server, createMcpContext({ role }));
 	const client = new Client({ name: 'test-client', version: '0.0.0' });
 	const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
 	await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
