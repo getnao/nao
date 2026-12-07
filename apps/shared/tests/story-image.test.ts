@@ -96,22 +96,23 @@ describe('isStoryImageTemplateBlocked', () => {
 describe('isStoryImageFilledFromRows', () => {
 	const templates = [
 		'gs://acme-assets/${encodeURIComponent(row.key)}.png',
-		'gs://acme-assets/${row.folder.trim()}/${row.key}.png',
+		'gs://acme-assets/${row.folder}/${row.key}.jpg',
 	];
 	const queries = {
 		products: {
-			columns: ['key', 'folder'],
+			columns: ['key', 'folder', 'customerId'],
 			data: [
-				{ key: 'Team photo', folder: 'team' },
-				{ key: 'logo', folder: 'brand' },
+				{ key: 'Team photo', folder: 'team', customerId: 'private' },
+				{ key: 'logo', folder: 'brand/2024', customerId: 'acme' },
 			],
 		},
 	};
 
 	it.each([
-		['a URL-encoded row value', 'gs://acme-assets/Team%20photo.png', true],
-		['values of one row', 'gs://acme-assets/brand/logo.png', true],
-		['values taken from two rows', 'gs://acme-assets/team/logo.png', false],
+		['a URL-encoded value of the named column', 'gs://acme-assets/Team%20photo.png', true],
+		['values of one row, a folder holding a slash', 'gs://acme-assets/brand/2024/logo.jpg', true],
+		['a value of a column the template does not name', 'gs://acme-assets/private.png', false],
+		['values taken from two rows', 'gs://acme-assets/team/logo.jpg', false],
 		['a value no row holds', 'gs://acme-assets/secret.png', false],
 		['another bucket', 'gs://other-bucket/logo.png', false],
 	])('%s → %s', (_label, src, expected) => {
