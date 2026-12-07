@@ -82,6 +82,7 @@ describe('MCP story tools on stories shared with the user', () => {
 
 		expect(result.isError).toBeUndefined();
 		expect(result.structuredContent).toMatchObject({ id: 'shared-story', code: '# shared-story', version: 1 });
+		expect(JSON.stringify(result)).not.toContain('<html');
 	});
 
 	it('refuses a story nobody shared with the user', async () => {

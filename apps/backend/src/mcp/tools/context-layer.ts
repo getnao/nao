@@ -30,7 +30,7 @@ import { pinQueryDataToChat, pinStoryMessageToChat } from '../../utils/chat-mess
 import type { ConfiguredDatabase } from '../../utils/nao-config';
 import { generateStorySlug } from '../../utils/story-mount';
 import { backfillMissingQueryData, type StoryQueryDataMap } from '../../utils/story-query-data';
-import { STORY_OUTPUT_SCHEMA, type StoryMcpToolPayload } from '../embed/embed-tool-result';
+import { buildStoryToolResult, STORY_OUTPUT_SCHEMA, type StoryMcpToolPayload } from '../embed/embed-tool-result';
 import { STORY_APP_URI, uiToolMeta } from '../embed/ui-resources';
 import type { McpContext, ToolResult } from '../logging';
 import { storyChatUrl, storyEmbedUrl, storyUrl } from '../urls';
@@ -44,7 +44,7 @@ import {
 	UPDATE_CUSTOM_STORY_INPUT,
 	updateCustomStoryForMcp,
 } from './custom-story-mcp';
-import { buildStoryMcpResultWithSandbox, fetchLatestStoryVersion, resolveChartChatId, resolveStory } from './helpers';
+import { fetchLatestStoryVersion, resolveChartChatId, resolveStory } from './helpers';
 import { jsonToolResult, READ_ONLY_TOOL, registerAgentToolAsMcp, registerMcpTool } from './register-mcp-tool';
 import { toFolderContext, withFolderChoice } from './story-folders';
 import { NOT_LIVE_SETTINGS, saveMcpLiveSettings, STORY_LIVE_INPUT, type StoryLiveInput } from './story-live-settings';
@@ -403,7 +403,7 @@ function registerContextStoryTools(server: McpServer, ctx: McpContext): void {
 					chatUrl: storyChatUrl(story),
 					...savedLive,
 				};
-				const result = await buildStoryMcpResultWithSandbox(output, ctx, code, story.chatId);
+				const result = await buildStoryToolResult(output);
 				return offerFolders ? withFolderChoice(result, ctx) : result;
 			},
 		});
@@ -512,7 +512,7 @@ function registerContextStoryTools(server: McpServer, ctx: McpContext): void {
 				chatUrl: storyChatUrl(story),
 				...savedLive,
 			};
-			return buildStoryMcpResultWithSandbox(output, ctx, newCode, effectiveChatId);
+			return buildStoryToolResult(output);
 		},
 	});
 }

@@ -2,12 +2,7 @@ import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport, McpServer } from '@modelcontextprotocol/server';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import {
-	chooseEmbedView,
-	type EmbedView,
-	registerNaoMcpApps,
-	STORY_APP_URI,
-} from '../../../src/mcp/embed/ui-resources';
+import { canFrameEmbed, registerNaoMcpApps, STORY_APP_URI } from '../../../src/mcp/embed/ui-resources';
 
 const EMBED_URL = 'https://app.getnao.io/embed/chart/1?token=t';
 
@@ -35,23 +30,22 @@ describe('registerNaoMcpApps', () => {
 		const html = 'text' in contents[0] ? contents[0].text : '';
 		const inlineScript = /<script>([\s\S]*)<\/script>/.exec(html)?.[1] ?? '';
 
-		expect(inlineScript).toContain('var chooseEmbedView =');
+		expect(inlineScript).toContain('var canFrameEmbed =');
 		expect(() => new Function(inlineScript)).not.toThrow();
 	});
 });
 
-describe('chooseEmbedView', () => {
-	it.each<[string, string[] | undefined, boolean, EmbedView]>([
-		['host allows the nao origin', ['https://app.getnao.io'], true, 'frame'],
-		['host allows a wildcard over nao', ['https://*.getnao.io'], true, 'frame'],
-		['host allows other origins only', ['https://other.example.com'], true, 'blob'],
-		['host allows other origins and there is no blob', ['https://other.example.com'], false, 'none'],
-		['host reports no frame domains', undefined, true, 'blob'],
-		['host reports no frame domains and there is no blob', undefined, false, 'frame'],
-	])('%s', (_case, frameDomains, hasBlob, expected) => {
+describe('canFrameEmbed', () => {
+	it.each<[string, string[] | undefined, boolean]>([
+		['host allows the nao origin', ['https://app.getnao.io'], true],
+		['host allows a wildcard over nao', ['https://*.getnao.io'], true],
+		['host allows other origins only', ['https://other.example.com'], false],
+		['host allows the nao host over http', ['http://app.getnao.io'], false],
+		['host reports no frame domains', undefined, false],
+	])('%s', (_case, frameDomains, expected) => {
 		const hostCapabilities = frameDomains ? { sandbox: { csp: { frameDomains } } } : {};
 
-		expect(chooseEmbedView(EMBED_URL, hasBlob, hostCapabilities)).toBe(expected);
+		expect(canFrameEmbed(EMBED_URL, hostCapabilities)).toBe(expected);
 	});
 });
 

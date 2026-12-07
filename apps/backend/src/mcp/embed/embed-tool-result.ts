@@ -6,13 +6,11 @@ import {
 	type McpMapAppPayload,
 	storyAppPayloadFrom,
 } from '@nao/shared';
-import type { McpEmbedKind } from '@nao/shared/types';
 import { z } from 'zod';
 
 import type { ToolResult } from '../logging';
 import type { StoryLiveOutput } from '../tools/story-live-settings';
 import { chatUrl } from '../urls';
-import { attachSandboxToAppPayload } from './embed-payload';
 
 export type StoryMcpToolPayload = Record<string, unknown> & { embedUrl: string };
 
@@ -60,10 +58,6 @@ export const STORY_OUTPUT_SCHEMA = {
 		.url()
 		.optional()
 		.describe('Sandboxed embed URL — render this in an iframe to show the story. Absent for custom stories.'),
-	sandboxStoryHtml: z
-		.string()
-		.optional()
-		.describe('Self-contained HTML for inline rendering when small enough; omitted for large stories.'),
 	live: z
 		.object({
 			enabled: z.boolean(),
@@ -75,10 +69,7 @@ export const STORY_OUTPUT_SCHEMA = {
 		.describe('The live settings of the story.'),
 };
 
-export function buildStoryToolResult(
-	output: StoryMcpToolPayload,
-	options?: { sandboxStoryHtml?: string | null },
-): ToolResult {
+export function buildStoryToolResult(output: StoryMcpToolPayload): ToolResult {
 	const title = typeof output.title === 'string' ? output.title : 'Story';
 	const naoUrl = typeof output.url === 'string' ? output.url : null;
 	const slimPayload = storyAppPayloadFrom({
@@ -90,13 +81,11 @@ export function buildStoryToolResult(
 	});
 
 	return buildEmbedToolResult({
-		kind: 'story',
 		title,
 		embedUrl: output.embedUrl,
 		naoUrl,
 		jsonPayload: output,
-		structuredBase: { ...slimPayload, ...(output.live !== undefined && { live: output.live }) },
-		sandboxHtml: options?.sandboxStoryHtml,
+		structuredContent: { ...slimPayload, ...(output.live !== undefined && { live: output.live }) },
 	});
 }
 
@@ -123,10 +112,7 @@ function describeCustomStoryResult(output: CustomStoryMcpToolPayload): string {
 	return `**${output.title}**\n\n[Open in nao](${output.url})`;
 }
 
-export function buildChartToolResult(
-	output: ChartToolPayload,
-	options: { sandboxChartHtml?: string | null },
-): ToolResult {
+export function buildChartToolResult(output: ChartToolPayload): ToolResult {
 	const title = typeof output.title === 'string' ? output.title : 'Chart';
 	const embedUrl = typeof output.embedUrl === 'string' && output.embedUrl.length > 0 ? output.embedUrl : null;
 	const chatId = typeof output.chatId === 'string' ? output.chatId : null;
@@ -134,13 +120,11 @@ export function buildChartToolResult(
 	const slimPayload = chartAppPayloadFrom(output);
 
 	return buildEmbedToolResult({
-		kind: 'chart',
 		title,
 		embedUrl,
 		naoUrl,
 		jsonPayload: slimPayload,
-		structuredBase: slimPayload,
-		sandboxHtml: options.sandboxChartHtml,
+		structuredContent: slimPayload,
 		missingQueryMessage:
 			embedUrl === null
 				? `_Query data for \`${output.queryId}\` not found — re-run \`execute_sql\` then \`display_chart\`. The JSON payload includes the \`<chart>\` block._`
@@ -148,7 +132,7 @@ export function buildChartToolResult(
 	});
 }
 
-export function buildMapToolResult(output: MapToolPayload, options: { sandboxMapHtml?: string | null }): ToolResult {
+export function buildMapToolResult(output: MapToolPayload): ToolResult {
 	const title = typeof output.title === 'string' ? output.title : 'Map';
 	const embedUrl = typeof output.embedUrl === 'string' && output.embedUrl.length > 0 ? output.embedUrl : null;
 	const chatId = typeof output.chatId === 'string' ? output.chatId : null;
@@ -156,13 +140,11 @@ export function buildMapToolResult(output: MapToolPayload, options: { sandboxMap
 	const slimPayload = mapAppPayloadFrom(output);
 
 	return buildEmbedToolResult({
-		kind: 'map',
 		title,
 		embedUrl,
 		naoUrl,
 		jsonPayload: slimPayload,
-		structuredBase: slimPayload,
-		sandboxHtml: options.sandboxMapHtml,
+		structuredContent: slimPayload,
 		missingQueryMessage:
 			embedUrl === null
 				? `_Query data for \`${output.queryId}\` not found — re-run \`execute_sql\` then \`display_map\`. The JSON payload includes the \`<map>\` block._`
@@ -171,13 +153,11 @@ export function buildMapToolResult(output: MapToolPayload, options: { sandboxMap
 }
 
 function buildEmbedToolResult(options: {
-	kind: McpEmbedKind;
 	title: string;
 	embedUrl: string | null;
 	naoUrl: string | null;
 	jsonPayload: Record<string, unknown>;
-	structuredBase: Record<string, unknown>;
-	sandboxHtml?: string | null;
+	structuredContent: Record<string, unknown>;
 	missingQueryMessage?: string;
 }): ToolResult {
 	const fallbackText = buildMcpEmbedMarkdownLinks({
@@ -187,13 +167,11 @@ function buildEmbedToolResult(options: {
 		missingQueryMessage: options.missingQueryMessage,
 	});
 
-	const structuredContent = attachSandboxToAppPayload(options.structuredBase, options.sandboxHtml, options.kind);
-
 	return {
 		content: [
 			{ type: 'text', text: JSON.stringify(options.jsonPayload) },
 			{ type: 'text', text: fallbackText },
 		],
-		structuredContent,
+		structuredContent: options.structuredContent,
 	};
 }

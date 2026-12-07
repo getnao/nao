@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import type { McpUiHostCapabilities } from '@modelcontextprotocol/ext-apps';
 import { registerAppResource, RESOURCE_MIME_TYPE } from '@modelcontextprotocol/ext-apps/server';
 import type { McpServer } from '@modelcontextprotocol/server';
+import type { McpEmbedKind } from '@nao/shared/types';
 
 import { env } from '../../env';
 import { mcpAppsScriptUrl } from './mcp-apps-bundle';
@@ -11,8 +12,10 @@ export const STORY_APP_URI = 'ui://nao/app/story.html';
 export const CHART_APP_URI = 'ui://nao/app/chart.html';
 export const MAP_APP_URI = 'ui://nao/app/map.html';
 
-/** The app-only tool the shell calls for a preview too large to ride in the tool result. */
+/** The app-only tool the shell calls for the self-contained preview when the host will not frame the nao page. */
 export const APP_PREVIEW_TOOL_NAME = 'get_app_preview';
+
+const PREVIEW_ID_FIELD: Record<McpEmbedKind, string> = { story: 'id', chart: 'chartEmbedId', map: 'mapEmbedId' };
 
 export function registerNaoMcpApps(server: McpServer, connectorUrl: string): void {
 	registerAppResource(
@@ -25,7 +28,7 @@ export function registerNaoMcpApps(server: McpServer, connectorUrl: string): voi
 				{
 					uri: STORY_APP_URI,
 					mimeType: RESOURCE_MIME_TYPE,
-					text: buildAppShellHtml('Nao Story'),
+					text: buildAppShellHtml('Nao Story', 'story'),
 					_meta: { ui: buildContentUiMeta(server, connectorUrl) },
 				},
 			],
@@ -42,7 +45,7 @@ export function registerNaoMcpApps(server: McpServer, connectorUrl: string): voi
 				{
 					uri: CHART_APP_URI,
 					mimeType: RESOURCE_MIME_TYPE,
-					text: buildAppShellHtml('Nao Chart'),
+					text: buildAppShellHtml('Nao Chart', 'chart'),
 					_meta: { ui: buildContentUiMeta(server, connectorUrl) },
 				},
 			],
@@ -59,7 +62,7 @@ export function registerNaoMcpApps(server: McpServer, connectorUrl: string): voi
 				{
 					uri: MAP_APP_URI,
 					mimeType: RESOURCE_MIME_TYPE,
-					text: buildAppShellHtml('Nao Map'),
+					text: buildAppShellHtml('Nao Map', 'map'),
 					_meta: { ui: buildContentUiMeta(server, connectorUrl) },
 				},
 			],
@@ -130,7 +133,7 @@ function computeClaudeSandboxDomain(mcpServerUrl: string): string {
 	return `${hash}.claudemcpcontent.com`;
 }
 
-function buildAppShellHtml(documentTitle: string): string {
+function buildAppShellHtml(documentTitle: string, kind: McpEmbedKind): string {
 	const mcpAppsUrl = mcpAppsScriptUrl(env.BETTER_AUTH_URL);
 	return `<!doctype html>
 <html lang="en">
@@ -163,10 +166,14 @@ body.is-fullscreen #nao-frame{flex:1 1 auto;min-height:0;height:auto !important}
 	var embedResizeListener = null;
 	var lastBlobUrl = null;
 	var hostCapabilities = null;
-	var chooseEmbedView = ${chooseEmbedView.toString()};
-	// Hosts that block the embed URL (strict CSP) only ever render the inline blob delivered with the
-	// tool result. That result is not replayed when the host re-mounts an earlier app iframe, so we
-	// cache it per tool call and restore it instead of falling back to a stuck "Waiting for result…".
+	var canFrameEmbed = ${canFrameEmbed.toString()};
+	var APP_KIND = ${JSON.stringify(kind)};
+	var APP_PREVIEW_TOOL = ${JSON.stringify(APP_PREVIEW_TOOL_NAME)};
+	var PREVIEW_ID_FIELD = ${JSON.stringify(PREVIEW_ID_FIELD[kind])};
+	var hostRequestCount = 0;
+	var lastRenderedKey = null;
+	// The tool result is not replayed when the host re-mounts an earlier app iframe, so we cache what it
+	// pointed at per tool call and restore it instead of falling back to a stuck "Waiting for result…".
 	var resultStorageKey = null;
 	var lastResolvedPayload = null;
 
@@ -283,13 +290,10 @@ body.is-fullscreen #nao-frame{flex:1 1 auto;min-height:0;height:auto !important}
 		}
 		var embedUrl =
 			typeof p.embedUrl === 'string' ? p.embedUrl : typeof p.embed_url === 'string' ? p.embed_url : '';
-		var chartBlob = typeof p.sandboxChartHtml === 'string' ? p.sandboxChartHtml : '';
-		var storyBlob = typeof p.sandboxStoryHtml === 'string' ? p.sandboxStoryHtml : '';
-		var mapBlob = typeof p.sandboxMapHtml === 'string' ? p.sandboxMapHtml : '';
-		var sandboxBlob = chartBlob || storyBlob || mapBlob;
 		var linkOnly = p.format === 'custom';
-		if (!embedUrl && !sandboxBlob && !linkOnly) return null;
-		return { embedUrl: embedUrl, sandboxChartHtml: sandboxBlob, linkOnly: linkOnly };
+		var previewId = typeof p[PREVIEW_ID_FIELD] === 'string' ? p[PREVIEW_ID_FIELD] : '';
+		if (!embedUrl && !linkOnly && !previewId) return null;
+		return { embedUrl: embedUrl, linkOnly: linkOnly, previewId: previewId };
 	}
 
 	function payloadFromContentBlocks(content) {
@@ -310,18 +314,10 @@ body.is-fullscreen #nao-frame{flex:1 1 auto;min-height:0;height:auto !important}
 		if (!primary && !secondary) return null;
 		if (!primary) return secondary;
 		if (!secondary) return primary;
-		var sandboxBlob =
-			primary.sandboxChartHtml ||
-			secondary.sandboxChartHtml ||
-			primary.sandboxStoryHtml ||
-			secondary.sandboxStoryHtml ||
-			primary.sandboxMapHtml ||
-			secondary.sandboxMapHtml ||
-			'';
 		return {
 			embedUrl: primary.embedUrl || secondary.embedUrl || '',
-			sandboxChartHtml: sandboxBlob,
 			linkOnly: Boolean(primary.linkOnly || secondary.linkOnly),
+			previewId: primary.previewId || secondary.previewId || '',
 		};
 	}
 
@@ -376,8 +372,8 @@ body.is-fullscreen #nao-frame{flex:1 1 auto;min-height:0;height:auto !important}
 				resultStorageKey,
 				JSON.stringify({
 					embedUrl: p.embedUrl || '',
-					sandboxChartHtml: p.sandboxChartHtml || '',
 					linkOnly: Boolean(p.linkOnly),
+					previewId: p.previewId || '',
 				}),
 			);
 		} catch (e) {}
@@ -392,8 +388,8 @@ body.is-fullscreen #nao-frame{flex:1 1 auto;min-height:0;height:auto !important}
 			if (!p || typeof p !== 'object') return null;
 			return {
 				embedUrl: typeof p.embedUrl === 'string' ? p.embedUrl : '',
-				sandboxChartHtml: typeof p.sandboxChartHtml === 'string' ? p.sandboxChartHtml : '',
 				linkOnly: p.linkOnly === true,
+				previewId: typeof p.previewId === 'string' ? p.previewId : '',
 			};
 		} catch (e) {
 			return null;
@@ -403,7 +399,7 @@ body.is-fullscreen #nao-frame{flex:1 1 auto;min-height:0;height:auto !important}
 	function restoreRenderedPayload() {
 		if (hasRenderedPreview) return true;
 		var p = readStoredPayload();
-		if (!p || (!p.embedUrl && !p.sandboxChartHtml && !p.linkOnly)) return false;
+		if (!p || (!p.embedUrl && !p.linkOnly && !p.previewId)) return false;
 		renderPayload(p);
 		return true;
 	}
@@ -419,18 +415,62 @@ body.is-fullscreen #nao-frame{flex:1 1 auto;min-height:0;height:auto !important}
 
 	function renderPayload(p) {
 		hasRenderedPreview = true;
+		var renderKey = JSON.stringify([p.embedUrl, p.previewId, p.linkOnly]);
+		if (renderKey === lastRenderedKey) return;
+		lastRenderedKey = renderKey;
 		if (p.linkOnly) {
 			collapse();
 			return;
 		}
-		var view = chooseEmbedView(p.embedUrl, p.sandboxChartHtml.length > 0, hostCapabilities);
-		if (view === 'frame') {
+		if (p.embedUrl && canFrameEmbed(p.embedUrl, hostCapabilities)) {
 			setSrc(p.embedUrl);
-		} else if (view === 'blob') {
-			setBlobHtml(p.sandboxChartHtml);
 		} else {
-			setStatus('This client does not allow the nao preview. Open the link from the tool reply.', true);
+			loadPreview(p.previewId);
 		}
+	}
+
+	function loadPreview(previewId) {
+		if (!previewId) {
+			showPreviewUnavailable();
+			return;
+		}
+		setStatus('Loading preview…');
+		callServerTool(APP_PREVIEW_TOOL, { kind: APP_KIND, id: previewId }).then(function (result) {
+			var html = result && !result.isError && result.structuredContent && result.structuredContent.html;
+			if (typeof html === 'string' && html.length > 0) {
+				setBlobHtml(html);
+			} else {
+				showPreviewUnavailable();
+			}
+		}, showPreviewUnavailable);
+	}
+
+	function showPreviewUnavailable() {
+		setStatus('The nao preview could not be loaded. Open the link from the tool reply.', true);
+	}
+
+	function callServerTool(name, args) {
+		if (mcpApp) {
+			return mcpApp.callServerTool({ name: name, arguments: args });
+		}
+		return new Promise(function (resolve, reject) {
+			var requestId = 'nao-shell-' + ++hostRequestCount;
+			function onReply(event) {
+				var msg = event.data;
+				if (event.source !== window.parent || !msg || msg.jsonrpc !== '2.0' || msg.id !== requestId) return;
+				window.removeEventListener('message', onReply);
+				if (msg.error) {
+					reject(msg.error);
+				} else {
+					resolve(msg.result);
+				}
+			}
+			window.addEventListener('message', onReply);
+			window.parent.postMessage(
+				{ jsonrpc: '2.0', id: requestId, method: 'tools/call', params: { name: name, arguments: args } },
+				'*',
+			);
+		});
 	}
 
 	function ingestToolResult(raw) {
@@ -647,25 +687,15 @@ body.is-fullscreen #nao-frame{flex:1 1 auto;min-height:0;height:auto !important}
 </html>`;
 }
 
-export type EmbedView = 'frame' | 'blob' | 'none';
-
 /**
- * Shows the real nao page only when the host lists its origin among the frame domains it allows, else the
- * self-contained blob. A host that reports no list gets the blob when there is one. Serialized into the
- * app shell, so it must not reference anything outside its own body.
+ * Whether the host lists the nao origin among the frame domains it allows, so the shell can show the real nao
+ * page instead of the self-contained preview. Serialized into the app shell, so it must not reference anything
+ * outside its own body.
  */
-export function chooseEmbedView(
-	embedUrl: string,
-	hasBlob: boolean,
-	hostCapabilities: McpUiHostCapabilities | null | undefined,
-): EmbedView {
-	const fallback = hasBlob ? 'blob' : 'none';
-	if (!embedUrl) {
-		return fallback;
-	}
+export function canFrameEmbed(embedUrl: string, hostCapabilities: McpUiHostCapabilities | null | undefined): boolean {
 	const frameDomains = hostCapabilities?.sandbox?.csp?.frameDomains;
 	if (!frameDomains) {
-		return hasBlob ? 'blob' : 'frame';
+		return false;
 	}
 	const { protocol, host } = new URL(embedUrl);
 	const isAllowed = frameDomains.some((domain) => {
@@ -676,7 +706,7 @@ export function chooseEmbedView(
 		}
 		return normalized === `${protocol}//${host}`;
 	});
-	return isAllowed ? 'frame' : fallback;
+	return isAllowed;
 }
 
 function escapeHtmlText(value: string): string {
