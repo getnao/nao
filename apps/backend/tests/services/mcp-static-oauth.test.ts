@@ -78,6 +78,7 @@ describe('static OAuth client', () => {
 
 		expect(result).toEqual({ status: 'redirect', url: 'https://provider.example/authorize' });
 		expect(sdk.registerClient).not.toHaveBeenCalled();
+		expect(sdk.providers[0].redirectUrl).toMatch(/\/api\/mcp-oauth\/callback$/);
 		await expect(sdk.providers[0].clientInformation()).resolves.toEqual({
 			client_id: 'meta-app-id',
 			client_secret: 'meta-app-secret',

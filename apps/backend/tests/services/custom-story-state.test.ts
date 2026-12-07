@@ -8,6 +8,7 @@ import { db } from '../../src/db/db';
 import { CustomStoryNotFoundError } from '../../src/services/custom-story';
 import {
 	getCustomStoryState,
+	getUnattendedCustomStoryStateByStoryId,
 	InvalidStoryStateError,
 	setCustomStoryState,
 } from '../../src/services/custom-story-state';
@@ -87,6 +88,13 @@ describe('custom story state', () => {
 		await expect(set(OWNER, 'one-more', 1)).rejects.toBeInstanceOf(InvalidStoryStateError);
 		await expect(set(OWNER, 'key-0', 'updated')).resolves.toBeUndefined();
 		await expect(set(VIEWER, 'one-more', 1)).resolves.toBeUndefined();
+	});
+
+	it("renders unattended exports with the shared state only, never someone's own", async () => {
+		await setShared(OWNER, 'round', 3);
+		await set(OWNER, 'churn', 70);
+
+		expect(await getUnattendedCustomStoryStateByStoryId('story-1')).toEqual({ shared: { round: 3 }, own: {} });
 	});
 
 	it('only applies to custom stories', async () => {
