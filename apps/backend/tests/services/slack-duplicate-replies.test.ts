@@ -7,8 +7,11 @@ import { createSlackConfig } from '../helpers/slack-config';
 
 const slackHarness = vi.hoisted(() => ({
 	authTest: vi.fn(),
+	chatPostMessage: vi.fn(),
 	conversationsReplies: vi.fn(),
+	slackUsersInfo: vi.fn(),
 	startedWorkflows: vi.fn(),
+	validateUserAccess: vi.fn(),
 	sharedClaims: new Set<string>(),
 	savedMessageTexts: [] as string[],
 }));
@@ -16,7 +19,9 @@ const slackHarness = vi.hoisted(() => ({
 vi.mock('@slack/web-api', async (importOriginal) => ({
 	...(await importOriginal<typeof import('@slack/web-api')>()),
 	WebClient: class {
+		chat = { postMessage: slackHarness.chatPostMessage };
 		conversations = { replies: slackHarness.conversationsReplies };
+		users = { info: slackHarness.slackUsersInfo };
 	},
 }));
 vi.mock('../../src/db/db', () => ({ db: {} }));
@@ -44,22 +49,39 @@ vi.mock('../../src/utils/keyed-lock', () => ({
 
 const SIGNING_SECRET = 'secret';
 const BOT_USER_ID = 'UBOT';
-const BOT_USER_NAME = 'nao_leonore';
+const BOT_AUTH_USER_NAME = 'nao-auth';
+const BOT_DISPLAY_NAME = 'nao';
 const MESSAGE_TS = '1760942786.000100';
 
 const config = createSlackConfig({ signingSecret: SIGNING_SECRET, transportMode: 'socket', appToken: 'xapp-test' });
 
-describe('Slack mention delivered as both `message` and `app_mention` events', () => {
+describe('ProjectSlackBot message handling', () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		slackHarness.sharedClaims.clear();
 		slackHarness.savedMessageTexts = [];
 		slackHarness.startedWorkflows.mockResolvedValue(undefined);
+		slackHarness.validateUserAccess.mockResolvedValue(undefined);
+		slackHarness.chatPostMessage.mockResolvedValue({
+			ok: true,
+			channel: 'C_CHANNEL',
+			ts: '1760942786.000300',
+			message: { text: 'error' },
+		});
 		slackHarness.authTest.mockResolvedValue({
 			ok: true,
 			user_id: BOT_USER_ID,
 			bot_id: 'B_BOT',
-			user: BOT_USER_NAME,
+			user: BOT_AUTH_USER_NAME,
+		});
+		slackHarness.slackUsersInfo.mockResolvedValue({
+			ok: true,
+			user: {
+				id: BOT_USER_ID,
+				name: BOT_AUTH_USER_NAME,
+				real_name: 'Nao Bot',
+				profile: { display_name: BOT_DISPLAY_NAME },
+			},
 		});
 		slackHarness.conversationsReplies.mockResolvedValue({ ok: true, messages: [{ ts: MESSAGE_TS }] });
 		stubWorkflowStepsAfterClaim();
@@ -94,6 +116,16 @@ describe('Slack mention delivered as both `message` and `app_mention` events', (
 		expect(slackHarness.startedWorkflows).toHaveBeenCalledTimes(2);
 	});
 
+	it('removes only the resolved bot mention from the saved question', async () => {
+		const pod = new ProjectSlackBot(config);
+
+		await deliver(pod, 'app_mention', {
+			text: `<@${BOT_USER_ID}> compare @start_date with @nao/shared`,
+		});
+
+		expect(slackHarness.savedMessageTexts).toEqual(['compare @start_date with @nao/shared']);
+	});
+
 	it('queues every thread reply in arrival order while an answer is running', async () => {
 		const firstWorkflowStarted = Promise.withResolvers<void>();
 		const releaseFirstWorkflow = Promise.withResolvers<void>();
@@ -123,6 +155,31 @@ describe('Slack mention delivered as both `message` and `app_mention` events', (
 		]);
 	});
 
+	it('continues processing queued messages after one fails access validation', async () => {
+		const firstWorkflowStarted = Promise.withResolvers<void>();
+		const releaseFirstWorkflow = Promise.withResolvers<void>();
+		slackHarness.startedWorkflows.mockImplementationOnce(async () => {
+			firstWorkflowStarted.resolve();
+			await releaseFirstWorkflow.promise;
+		});
+		slackHarness.validateUserAccess
+			.mockResolvedValueOnce(undefined)
+			.mockRejectedValueOnce(new Error('User does not have access'))
+			.mockResolvedValue(undefined);
+		const pod = new ProjectSlackBot(config);
+
+		const firstDelivery = deliver(pod, 'app_mention', { text: `<@${BOT_USER_ID}> create a customer chart` });
+		await firstWorkflowStarted.promise;
+		await deliverThreadReply(pod, '1760942787.000100', 'message without access');
+		await deliverThreadReply(pod, '1760942788.000100', 'make it a pie chart');
+
+		releaseFirstWorkflow.resolve();
+		await firstDelivery;
+
+		expect(slackHarness.startedWorkflows).toHaveBeenCalledTimes(3);
+		expect(slackHarness.savedMessageTexts).toEqual(['create a customer chart', 'make it a pie chart']);
+	});
+
 	it('keeps ignoring queued messages without a mention in mention-only mode', async () => {
 		const firstWorkflowStarted = Promise.withResolvers<void>();
 		const releaseFirstWorkflow = Promise.withResolvers<void>();
@@ -147,20 +204,33 @@ describe('Slack mention delivered as both `message` and `app_mention` events', (
 		expect(slackHarness.startedWorkflows).toHaveBeenCalledTimes(2);
 		expect(slackHarness.savedMessageTexts).toEqual(['create a customer chart', 'use percentages']);
 	});
+
+	it('shuts down the Chat SDK state when disposed', async () => {
+		const pod = new ProjectSlackBot(config);
+		const shutdown = vi.spyOn(pod['_bot'], 'shutdown').mockResolvedValue(undefined);
+
+		await pod.dispose();
+
+		expect(shutdown).toHaveBeenCalledOnce();
+	});
 });
 
 function stubWorkflowStepsAfterClaim(): void {
-	const prototype = ProjectSlackBot.prototype as unknown as Record<string, unknown>;
-	for (const step of ['_validateUserAccess', '_handleStreamAgent']) {
-		vi.spyOn(prototype as never, step as never).mockResolvedValue(undefined as never);
-	}
-	vi.spyOn(prototype as never, '_saveOrUpdateUserMessage' as never).mockImplementation(((ctx: {
-		userMessage: { text: string };
-	}) => {
+	const prototype = ProjectSlackBot.prototype as unknown as {
+		_validateUserAccess: (ctx: unknown) => Promise<void>;
+		_handleStreamAgent: (chat: unknown, ctx: unknown, activeStream: unknown) => Promise<void>;
+		_saveOrUpdateUserMessage: (
+			ctx: { userMessage: { text: string } },
+			fetchUnseenMessages: boolean,
+		) => Promise<void>;
+		_postSlackCard: (ctx: unknown, children: unknown[]) => Promise<string>;
+	};
+	vi.spyOn(prototype, '_validateUserAccess').mockImplementation(slackHarness.validateUserAccess);
+	vi.spyOn(prototype, '_handleStreamAgent').mockResolvedValue(undefined);
+	vi.spyOn(prototype, '_saveOrUpdateUserMessage').mockImplementation(async (ctx) => {
 		slackHarness.savedMessageTexts.push(ctx.userMessage.text);
-		return Promise.resolve();
-	}) as never);
-	vi.spyOn(prototype as never, '_postSlackCard' as never).mockResolvedValue('1760942786.000300' as never);
+	});
+	vi.spyOn(prototype, '_postSlackCard').mockResolvedValue('1760942786.000300');
 }
 
 function deliverThreadReply(bot: ProjectSlackBot, ts: string, text: string): Promise<void> {
@@ -175,16 +245,15 @@ async function deliver(
 	const adapter = bot['_bot'].getAdapter('slack') as unknown as {
 		_client: {
 			auth: { test: unknown };
+			chat: { postMessage: unknown };
 			conversations: { info: unknown; replies: unknown };
 			users: { info: unknown };
 		};
 		getClientForToken: () => unknown;
 	};
 	adapter._client.auth.test = slackHarness.authTest;
-	adapter._client.users.info = vi.fn().mockResolvedValue({
-		ok: true,
-		user: { id: BOT_USER_ID, name: BOT_USER_NAME, profile: { display_name: BOT_USER_NAME } },
-	});
+	adapter._client.chat.postMessage = slackHarness.chatPostMessage;
+	adapter._client.users.info = slackHarness.slackUsersInfo;
 	adapter._client.conversations.info = vi.fn().mockResolvedValue({
 		ok: true,
 		channel: { id: 'C_CHANNEL', name: 'channel' },

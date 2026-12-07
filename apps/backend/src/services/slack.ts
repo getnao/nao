@@ -82,7 +82,7 @@ import {
 import { shouldReplyToSlackThreadMessage } from '../utils/slack-reply-policy';
 import { isStoriesPath } from '../utils/story-mount';
 import { toStorageRelativePath } from '../utils/tools';
-import { isEmailDomainAllowed } from '../utils/utils';
+import { escapeRegExp, isEmailDomainAllowed } from '../utils/utils';
 import { agentService } from './agent';
 import { triggerChatFeedbackAutomations } from './automation-feedback-trigger.service';
 import { getAppName } from './branding.service';
@@ -95,7 +95,6 @@ const UPDATE_INTERVAL_MS = 200;
 /** Matches the Slack adapter's redelivery window: opt-in Delayed Events retry hourly for up to 24 hours. */
 const SLACK_MESSAGE_CLAIM_LEASE_MS = 24 * 60 * 60_000;
 
-const SLACK_MENTION_REGEX = /(?:<@[A-Z0-9]+(?:\|[^>]+)?>|(?<!\w)@[A-Z0-9._-]+)\s*/gi;
 const SLACK_USER_MENTION_REGEX = /(^|[^\w<])@([a-zA-Z0-9._-]+)/g;
 const CODE_SPAN_REGEX = /(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`)/;
 const RESERVED_SLACK_MENTIONS = new Set(['channel', 'everyone', 'here']);
@@ -165,6 +164,14 @@ function createSlackState(projectId: string) {
 	});
 }
 
+function stripSlackBotMentions(text: string, botUserId: string, botUserName?: string): string {
+	const mentions = [`<@!?${escapeRegExp(botUserId)}(?:\\|[^<>]*)?>`];
+	if (botUserName) {
+		mentions.push(`(?<!\\w)@${escapeRegExp(botUserName)}(?![\\w./-])`);
+	}
+	return text.replace(new RegExp(`(?:${mentions.join('|')})\\s*`, 'gi'), '').trim();
+}
+
 export class ProjectSlackBot {
 	public readonly projectId: string;
 	private _bot: Chat;
@@ -181,6 +188,7 @@ export class ProjectSlackBot {
 	private _channelMembershipAttempts: Set<string> = new Set();
 	private _activeStreamsByThread = new Map<string, SlackActiveStream>();
 	private _slackStreamStates = new WeakMap<ConversationContext, SlackStreamState>();
+	private _botMentionName: Promise<string> | null = null;
 
 	constructor(config: SlackConfig) {
 		this.projectId = config.projectId;
@@ -248,7 +256,11 @@ export class ProjectSlackBot {
 	}
 
 	public async dispose(): Promise<void> {
-		await this.stopSocketMode();
+		try {
+			await this.stopSocketMode();
+		} finally {
+			await this._bot.shutdown();
+		}
 	}
 
 	public async postMessage(channelId: string, text: string, threadTs?: string): Promise<SlackPostMessageResult> {
@@ -616,7 +628,16 @@ export class ProjectSlackBot {
 				continue;
 			}
 
-			await this._handleWorkFlow(thread, queuedMessage, options);
+			try {
+				await this._handleWorkFlow(thread, queuedMessage, options);
+			} catch (error) {
+				await thread.post(formatMessagingError(error)).catch((reportError) => {
+					logger.error(`Failed to report Slack message error: ${String(reportError)}`, {
+						source: 'system',
+						context: { projectId: this.projectId, messageId: queuedMessage.id },
+					});
+				});
+			}
 		}
 	}
 
@@ -650,7 +671,7 @@ export class ProjectSlackBot {
 		if (!(await this._claimMessage(thread, userMessage))) {
 			return;
 		}
-		userMessage.text = userMessage.text.replace(SLACK_MENTION_REGEX, '').trim();
+		userMessage.text = await this._stripBotMention(userMessage);
 
 		const ctx: ConversationContext = {
 			thread,
@@ -702,6 +723,48 @@ export class ProjectSlackBot {
 			if (this._activeStreamsByThread.get(ctx.thread.id) === activeStream) {
 				this._activeStreamsByThread.delete(ctx.thread.id);
 			}
+		}
+	}
+
+	private async _stripBotMention(message: Message): Promise<string> {
+		const adapter = this._bot.getAdapter('slack');
+		const botUserId = adapter.botUserId;
+		const rawText = (message.raw as { text?: unknown } | null)?.text;
+		if (
+			!botUserId ||
+			typeof rawText !== 'string' ||
+			!new RegExp(`<@!?${escapeRegExp(botUserId)}(?:\\|[^<>]*)?>`, 'i').test(rawText)
+		) {
+			return message.text.trim();
+		}
+		return stripSlackBotMentions(message.text, botUserId, await this._getBotMentionName());
+	}
+
+	private _getBotMentionName(): Promise<string> {
+		this._botMentionName ??= this._loadBotMentionName();
+		return this._botMentionName;
+	}
+
+	private async _loadBotMentionName(): Promise<string> {
+		const adapter = this._bot.getAdapter('slack');
+		if (!adapter.botUserId) {
+			return adapter.userName;
+		}
+		try {
+			const user = await this._getSlackUser(adapter.botUserId);
+			return (
+				user?.profile?.display_name ||
+				user?.profile?.real_name ||
+				user?.real_name ||
+				user?.name ||
+				adapter.userName
+			);
+		} catch (error) {
+			logger.warn(`Failed to resolve Slack bot mention name: ${String(error)}`, {
+				source: 'system',
+				context: { projectId: this.projectId },
+			});
+			return adapter.userName;
 		}
 	}
 
@@ -1235,10 +1298,11 @@ export class ProjectSlackBot {
 	}
 
 	private _formatThreadMessages(messages: SlackReplyMessage[], userNames: Map<string, string>): string {
+		const botUserId = this._bot.getAdapter('slack').botUserId;
 		return messages
 			.map((msg) => {
 				const name = msg.user ? userNames.get(msg.user) || msg.user : msg.bot_profile?.name || 'Bot';
-				const text = (msg.text || '').replace(SLACK_MENTION_REGEX, '').trim();
+				const text = botUserId ? stripSlackBotMentions(msg.text || '', botUserId) : (msg.text || '').trim();
 				return `${name}: ${text}`;
 			})
 			.join('\n');
