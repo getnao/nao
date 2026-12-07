@@ -27,6 +27,16 @@ const CATEGORY_WEIGHTS: Record<Category, number> = {
 const HEBREW_PREFIXES = [...'והבלשמכ'];
 const ELISION = /^(?:l|d|j|m|n|s|t|c|qu|jusqu|lorsqu|puisqu|dell|dall|nell|sull|all|un|quest|quell)'/;
 const REMOVED_FROM_PROMPT = /```[\s\S]*?```|`[^`]*`|https?:\/\/\S+|[@#/❝]\[[^\]]*\]/g;
+const PRAISE_OPENERS = 'top|super|nice|great|good|cool|tr[eè]s bien|trop fort|sympa|tr[eè]s clair|[cç]a marche|ya+y+';
+/**
+ * `top`, `super` or `nice` are praise only when they open the prompt as a reaction to the last answer: `top, add
+ * the chart` is praise, `top 5 customers` is not.
+ * ponytail: a bare opener needs punctuation or `et`/`mais` after it, so `top add the chart` scores neutral.
+ */
+const PRAISE_OPENER = new RegExp(
+	`^(?:(?:ok|okay|ah|oui|yes|yeah)[\\s,]+(?:${PRAISE_OPENERS})\\b(?!\\s*\\d)|(?:${PRAISE_OPENERS})(?=\\s*(?:$|[!,.:;\\n–—-])|\\s+(?:et|mais)\\b))`,
+	'iu',
+);
 const MACHINE_PROMPT_PREFIXES = ['[internal:', '[Automation run]', "I'm seeing errors loading story filter options:"];
 const SLACK_THREAD_PREFIX = '[Previous messages in this Slack thread]';
 const SLACK_OWN_MESSAGE_MARKER = '[Your message]\n';
@@ -58,9 +68,10 @@ const SIGNALS: Signal[] = [
 		category: 'warmth',
 		matches: (text) => /🙏|😊|🙂|❤|👍|👏|🎉|😍|🥰|:-?\)|:D\b/u.test(text),
 	},
+	{ name: 'praise opener', category: 'praise', matches: (text) => PRAISE_OPENER.test(text) },
 	{ name: 'negative emoji', category: 'frustration', matches: (text) => /😡|🤬|😤|🙄|💩|👎|🤦/u.test(text) },
 	{ name: 'shouting', category: 'frustration', matches: isShouting },
-	{ name: 'repeated question marks', category: 'frustration', matches: (text) => /\?\?|\?!|？？/.test(text) },
+	{ name: 'repeated question marks', category: 'frustration', matches: (text) => /\?\?|\?!|!\?|？？/.test(text) },
 ];
 
 export type PoliteKind = (typeof POLITE_KINDS)[number];
@@ -256,19 +267,24 @@ function compileLanguage({ language, ...categories }: LanguageLexicon): Compiled
 }
 
 /**
- * Entries match whole words, padded with spaces. A trailing `*` matches the start of a word.
+ * Entries match whole words, padded with spaces. A trailing `*` matches the start of a word, a leading `*` its end.
  * Chinese entries match whole segments, because the segmenter splits `傻逼` into `傻|逼`.
  */
 function compileEntry(language: string, category: Category, entry: string): CompiledEntry {
-	const isStem = entry.endsWith('*');
-	const word = entry.replace(/\*$/, '');
+	const start = entry.startsWith('*') ? '' : ' ';
+	const end = entry.endsWith('*') ? '' : ' ';
+	const word = entry.replace(/^\*|\*$/g, '');
 	if (language === 'Chinese') {
 		return { entry, category, patterns: [` ${segmentWords(word).join(' ')} `], isChinese: true };
 	}
 	const normalized = normalizeForMatching(word).trim();
 	const prefixes = language === 'Hebrew' ? ['', ...HEBREW_PREFIXES] : [''];
-	const end = isStem ? '' : ' ';
-	return { entry, category, patterns: prefixes.map((prefix) => ` ${prefix}${normalized}${end}`), isChinese: false };
+	return {
+		entry,
+		category,
+		patterns: prefixes.map((prefix) => `${start}${prefix}${normalized}${end}`),
+		isChinese: false,
+	};
 }
 
 function normalizeForMatching(text: string): string {
