@@ -70,6 +70,7 @@ import { assertStoryCanRefresh } from '../services/story-refresh.service';
 import {
 	assertCanManageStoryShare,
 	getStoryShareSettings,
+	reviewRowSecurityBypass,
 	saveStoryShareSettings,
 	type ShareActor,
 } from '../services/story-share-settings.service';
@@ -589,11 +590,19 @@ export const sharedStoryRoutes = {
 				groups: z.array(shareGrantInput).default([]),
 				notify: z.boolean().default(false),
 				folderId: z.string().nullable().optional(),
+				bypassRowSecurity: z.boolean().optional(),
 			}),
 		)
 		.mutation(async ({ input, ctx }) => {
 			const { story, actor } = await loadManagedStory(input.storyId, ctx);
 			await saveStoryShareSettings(story, actor, input);
+		}),
+
+	reviewRowSecurityBypass: adminProtectedProcedure
+		.input(z.object({ storyId: z.string(), isApproved: z.boolean() }))
+		.mutation(async ({ input, ctx }) => {
+			const { story, actor } = await loadManagedStory(input.storyId, ctx);
+			await reviewRowSecurityBypass(story, actor, input.isApproved);
 		}),
 
 	togglePin: adminProtectedProcedure.input(z.object({ storyId: z.string() })).mutation(async ({ input, ctx }) => {

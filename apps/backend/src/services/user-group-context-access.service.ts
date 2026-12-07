@@ -248,6 +248,14 @@ async function resolveMemberWarehouseAccess(projectId: string, userId: string) {
 	};
 }
 
+export async function hasProjectRowPolicies(projectId: string): Promise<boolean> {
+	const [rowSecurityLicensed, rowSecurity] = await Promise.all([
+		hasFeature(LICENSE_FEATURES.rowLevelSecurity, { projectId }),
+		getProjectRowSecurity(projectId),
+	]);
+	return rowSecurityLicensed && rowSecurity.tables.length > 0;
+}
+
 async function resolveSkillsAccess(projectId: string, access: SkillsAccess): Promise<ResolvedSkillsAccess> {
 	if (access.mode === 'all') {
 		return access;

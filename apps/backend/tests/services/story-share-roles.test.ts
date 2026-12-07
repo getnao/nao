@@ -15,15 +15,21 @@ import { getByStoryId } from '../../src/queries/story-delivery.queries';
 import { setStoryFolder } from '../../src/queries/story-folder.queries';
 import { getReferenceableStory } from '../../src/queries/story-reference.queries';
 import { ensureStoryChat } from '../../src/services/editable-story';
-import { notifySharedItem } from '../../src/services/notification.service';
+import {
+	notifyRowSecurityBypassDecided,
+	notifyRowSecurityBypassRequested,
+	notifySharedItem,
+} from '../../src/services/notification.service';
 import { assertCanShareWith } from '../../src/services/project-sharing.service';
 import {
 	assertCanManageStoryShare,
 	getStoryShareSettings,
+	reviewRowSecurityBypass,
 	saveStoryShareSettings,
 	type ShareActor,
 	type StoryShareChange,
 } from '../../src/services/story-share-settings.service';
+import { hasProjectRowPolicies } from '../../src/services/user-group-context-access.service';
 
 const mocks = vi.hoisted(() => ({
 	attachChatToStandaloneStory: vi.fn(),
@@ -36,7 +42,15 @@ vi.mock('../../src/db/db', async () => {
 	return { db: createInMemoryDbWithInlineTransactions() };
 });
 vi.mock('../../src/services/activity', () => ({ logActivity: vi.fn() }));
-vi.mock('../../src/services/notification.service', () => ({ notifySharedItem: vi.fn(async () => undefined) }));
+vi.mock('../../src/services/notification.service', () => ({
+	notifySharedItem: vi.fn(async () => undefined),
+	notifyRowSecurityBypassRequested: vi.fn(async () => undefined),
+	notifyRowSecurityBypassDecided: vi.fn(async () => undefined),
+}));
+vi.mock('../../src/services/user-group-context-access.service', async (importOriginal) => ({
+	...(await importOriginal<typeof import('../../src/services/user-group-context-access.service')>()),
+	hasProjectRowPolicies: vi.fn(async () => true),
+}));
 vi.mock('../../src/services/project-sharing.service', () => ({
 	assertCanShareToProject: vi.fn(),
 	assertCanShareWith: vi.fn(),
@@ -81,6 +95,7 @@ const PRIVATE_FOLDER_ID = 'roles-private-folder';
 const TEAM_FOLDER_ID = 'roles-team-folder';
 
 const OWNER: ShareActor = { id: OWNER_ID, name: 'Owner', role: 'user', projectId: PROJECT_ID };
+const ADMIN: ShareActor = { id: OUTSIDER_ID, name: 'Admin', role: 'admin', projectId: PROJECT_ID };
 
 describe('story edit rights shared through roles', () => {
 	beforeAll(seed);
@@ -346,6 +361,62 @@ describe('story edit rights shared through roles', () => {
 		expect(await getSharedStoryInfo(STORY_ID, PROJECT_ID)).toBeNull();
 	});
 
+	it("waits for an admin before viewers get the owner's data rights, unless an admin turns them on", async () => {
+		await save({ users: [viewer(VIEWER_ID)], bypassRowSecurity: true });
+
+		expect(await rowSecurityBypass()).toBe('pending');
+		expect(notifyRowSecurityBypassRequested).toHaveBeenCalledWith(
+			expect.objectContaining({ requesterId: OWNER_ID, storyId: STORY_ID }),
+		);
+
+		await save({ users: [viewer(VIEWER_ID)], bypassRowSecurity: true }, ADMIN);
+		expect(await rowSecurityBypass()).toBe('approved');
+	});
+
+	it.each([
+		{ name: 'keeps it when the save leaves the option out', change: {}, expected: 'approved' },
+		{ name: 'keeps it for the same people', change: { bypassRowSecurity: true }, expected: 'approved' },
+		{
+			name: 'asks again for new people',
+			change: { users: [viewer(VIEWER_ID), viewer(EDITOR_ID)], bypassRowSecurity: true },
+			expected: 'pending',
+		},
+		{
+			name: 'asks again for the whole project',
+			change: { visibility: 'project' as const, bypassRowSecurity: true },
+			expected: 'pending',
+		},
+		{ name: 'drops it once turned off', change: { bypassRowSecurity: false }, expected: null },
+	])("$name after an admin approved the owner's data rights", async ({ change, expected }) => {
+		await save({ users: [viewer(VIEWER_ID)], bypassRowSecurity: true }, ADMIN);
+
+		await save({ users: [viewer(VIEWER_ID)], ...change });
+
+		expect(await rowSecurityBypass()).toBe(expected);
+	});
+
+	it('lets an admin review a pending request only once, and tells the owner', async () => {
+		await save({ users: [viewer(VIEWER_ID)], bypassRowSecurity: true });
+
+		await reviewRowSecurityBypass(await story(), ADMIN, true);
+
+		expect(await rowSecurityBypass()).toBe('approved');
+		expect(notifyRowSecurityBypassDecided).toHaveBeenCalledWith(
+			expect.objectContaining({ ownerId: OWNER_ID, isApproved: true }),
+		);
+		await expect(reviewRowSecurityBypass(await story(), ADMIN, false)).rejects.toMatchObject({ code: 'CONFLICT' });
+		await expect(reviewRowSecurityBypass(await story(), OWNER, true)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+		expect(await rowSecurityBypass()).toBe('approved');
+	});
+
+	it("refuses the owner's data rights in a project without row-level security policies", async () => {
+		vi.mocked(hasProjectRowPolicies).mockResolvedValueOnce(false);
+
+		await expect(save({ users: [viewer(VIEWER_ID)], bypassRowSecurity: true })).rejects.toMatchObject({
+			code: 'BAD_REQUEST',
+		});
+	});
+
 	it('attaches the chat of a standalone story to its owner when an editor edits it first', async () => {
 		mocks.attachChatToStandaloneStory.mockResolvedValue({ chatId: 'attached-chat' });
 
@@ -379,6 +450,10 @@ function editor(id: string) {
 
 function viewer(id: string) {
 	return { id, role: 'viewer' as const };
+}
+
+async function rowSecurityBypass() {
+	return (await getSharedStoryInfo(STORY_ID, PROJECT_ID))?.rowSecurityBypass;
 }
 
 async function shareId(): Promise<string> {
