@@ -120,6 +120,14 @@ describe('ProjectRowSecurity', () => {
 		expect(screen.queryByRole('checkbox')).toBeNull();
 	});
 
+	it('lists protected tables without editing controls when groups.yaml manages them', () => {
+		mocks.rowSecurity = configuredRegistry();
+		render(<ProjectRowSecurity objects={objects} managedInCode />);
+
+		expect(screen.getByText('analytics/main/orders')).toBeTruthy();
+		expect(screen.queryByRole('button')).toBeNull();
+	});
+
 	it('leaves only the protected table list bordered', () => {
 		render(<ProjectRowSecurity objects={objects} />);
 

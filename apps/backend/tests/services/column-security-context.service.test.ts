@@ -43,6 +43,61 @@ describe('column security context', () => {
 		expect(content).not.toContain('sensitive description');
 	});
 
+	it('keeps the synced columns.md and only removes what names a denied column', () => {
+		const projectFolder = createProjectFolder();
+		const tableFolder = join(projectFolder, 'databases/type=duckdb/database=analytics/schema=main/table=orders');
+		mkdirSync(tableFolder, { recursive: true });
+		writeFileSync(
+			join(tableFolder, 'columns.md'),
+			[
+				'# orders',
+				'',
+				'**Dataset:** `main`',
+				'',
+				'## Description',
+				'',
+				'One row per order.',
+				'',
+				'## Columns (3)',
+				'',
+				'- id (INTEGER, "Order identifier")',
+				'- cost (DECIMAL, "Internal cost,',
+				'including supplier rebates")',
+				'- region (VARCHAR, "Sales region")',
+				'',
+				'## Partition columns',
+				'',
+				'- cost',
+				'',
+			].join('\n'),
+		);
+
+		const content = renderColumnSecurityTableFile(
+			projectFolder,
+			'/databases/type=duckdb/database=analytics/schema=main/table=orders/columns.md',
+			{
+				enforced: true,
+				tables: [
+					{
+						databaseType: 'duckdb',
+						database: 'analytics',
+						schema: 'main',
+						table: 'orders',
+						restrictedColumns: ['cost'],
+						access: 'restricted',
+						deniedColumns: ['cost'],
+					},
+				],
+			},
+		);
+
+		expect(content).toContain('One row per order.');
+		expect(content).toContain('## Columns (2)');
+		expect(content).toContain('- region (VARCHAR, "Sales region")');
+		expect(content).not.toContain('cost');
+		expect(content).not.toContain('rebates');
+	});
+
 	it('refreshes cached catalogs when their freshness signature changes', () => {
 		const projectFolder = createProjectFolder();
 		const virtualPath = '/databases/type=duckdb/database=analytics/schema=main/table=orders/columns.md';

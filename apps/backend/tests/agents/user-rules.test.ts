@@ -57,6 +57,10 @@ function setupDirStructure(root: string, structure: Record<string, string[]>) {
 	});
 }
 
+function countColumnsFileReads(): number {
+	return mockReadFileSync.mock.calls.filter(([path]) => String(path).endsWith('columns.md')).length;
+}
+
 function singleTableTree(
 	root: string,
 	type: string,
@@ -299,6 +303,28 @@ describe('getDatabaseContextCatalog', () => {
 		});
 	});
 
+	it('lists columns from the synced column catalog even when columns.md wraps their description', () => {
+		const root = '/project-catalog-wrapped';
+		setupDirStructure(root, singleTableTree(root, 'snowflake', 'analytics', 'finance', 'revenue'));
+		mockReadFileSync.mockImplementation((path) =>
+			(path as string).endsWith('columns.json')
+				? JSON.stringify({
+						version: 1,
+						schemas: {
+							finance: {
+								revenue: [
+									{ name: 'id', type: 'NUMBER' },
+									{ name: 'sensitive_column', type: 'NUMBER' },
+								],
+							},
+						},
+					})
+				: '- id (NUMBER)\n- sensitive_column (NUMBER, "Revenue recognised for the order,\nexcluding refunds.")\n',
+		);
+
+		expect(getDatabaseContextCatalog(root).objects[0].columns).toEqual(['id', 'sensitive_column']);
+	});
+
 	it('does not re-read the catalog within the cache TTL', () => {
 		const root = '/project-catalog-cached';
 		setupDirStructure(root, {
@@ -363,7 +389,7 @@ describe('getDatabaseContextCatalog', () => {
 				columns: ['new_name'],
 			},
 		]);
-		expect(mockReadFileSync).toHaveBeenCalledTimes(2);
+		expect(countColumnsFileReads()).toBe(2);
 	});
 
 	it('bypasses and updates the cache for a fresh read', () => {
@@ -377,7 +403,7 @@ describe('getDatabaseContextCatalog', () => {
 		expect(getDatabaseContextCatalog(root).objects[0].columns).toEqual(['new_column']);
 
 		expect(mockReaddirSync).toHaveBeenCalledTimes(14);
-		expect(mockReadFileSync).toHaveBeenCalledTimes(2);
+		expect(countColumnsFileReads()).toBe(2);
 	});
 
 	it('keys cached catalogs by project folder', () => {
@@ -394,7 +420,7 @@ describe('getDatabaseContextCatalog', () => {
 		expect(getDatabaseContextCatalog(firstRoot).objects[0].database).toBe('first');
 
 		expect(mockReaddirSync).toHaveBeenCalledTimes(14);
-		expect(mockReadFileSync).toHaveBeenCalledTimes(2);
+		expect(countColumnsFileReads()).toBe(2);
 	});
 
 	it('expires cached catalog entries', () => {
@@ -408,7 +434,7 @@ describe('getDatabaseContextCatalog', () => {
 		vi.setSystemTime(5 * 60 * 1000);
 
 		expect(getDatabaseContextCatalog(root)).not.toBe(first);
-		expect(mockReadFileSync).toHaveBeenCalledTimes(2);
+		expect(countColumnsFileReads()).toBe(2);
 	});
 
 	it('bounds cached catalog entries with deterministic FIFO eviction', () => {
@@ -429,7 +455,7 @@ describe('getDatabaseContextCatalog', () => {
 		getDatabaseContextCatalog('/project-catalog-bounded-100');
 
 		expect(getDatabaseContextCatalog('/project-catalog-bounded-0')).not.toBe(first);
-		expect(mockReadFileSync).toHaveBeenCalledTimes(102);
+		expect(countColumnsFileReads()).toBe(102);
 	});
 
 	it('resets same-root cached content for test isolation', () => {
