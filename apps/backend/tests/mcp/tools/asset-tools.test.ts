@@ -123,14 +123,15 @@ describe('MCP app preview', () => {
 		const expiresAt = new Date(Date.now() + 60_000);
 		await db.insert(s.mcpQueryData).values(
 			[
-				['query-own', 'log-1'],
-				['query-other', 'log-2'],
-			].map(([queryId, callLogId]) => ({
+				['query-own', 'log-1', 'Jan'],
+				['query-other', 'log-2', 'Jan'],
+				['query-huge', 'log-1', 'x'.repeat(5 * 1024 * 1024)],
+			].map(([queryId, callLogId, month]) => ({
 				queryId,
 				callLogId,
 				projectId: 'project-1',
 				columns: ['month', 'revenue'],
-				data: [{ month: 'Jan', revenue: 10 }],
+				data: [{ month, revenue: 10 }],
 				expiresAt,
 			})),
 		);
@@ -138,6 +139,7 @@ describe('MCP app preview', () => {
 			[
 				['chart-own', 'query-own'],
 				['chart-other', 'query-other'],
+				['chart-huge', 'query-huge'],
 			].map(([chartEmbedId, queryId]) => ({
 				chartEmbedId,
 				queryId,
@@ -166,6 +168,7 @@ describe('MCP app preview', () => {
 	it.each([
 		['a story nobody shared with the user', 'story', 'private-story'],
 		["a chart built on another member's query", 'chart', 'chart-other'],
+		['a chart too large to pass through the host', 'chart', 'chart-huge'],
 	])('refuses the preview of %s', async (_, kind, id) => {
 		const result = await server.call('get_app_preview', { kind, id });
 

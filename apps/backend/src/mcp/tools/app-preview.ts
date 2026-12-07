@@ -17,6 +17,9 @@ import { chatUrl, storyUrl } from '../urls';
 import { fetchLatestStoryVersion, resolveReadableStory } from './helpers';
 import { READ_ONLY_TOOL, registerMcpTool } from './register-mcp-tool';
 
+/** Past this, the preview is too heavy to pass through the host to the app view; nao shows it instead. */
+const MAX_APP_PREVIEW_BYTES = 5 * 1024 * 1024;
+
 /**
  * Lets the nao app view fetch the self-contained HTML of a story, chart or map when the client will not frame
  * the nao page and the preview was too large to ride in the tool result. Only the view should call it.
@@ -37,6 +40,9 @@ export function registerAppPreviewTool(server: McpServer, ctx: McpContext, custo
 		errorMessage: (error) => (error instanceof Error ? error.message : 'The preview could not be built.'),
 		handler: async ({ kind, id }: { kind: McpEmbedKind; id: string }): Promise<ToolResult> => {
 			const html = await buildPreviewHtml(kind, id, ctx, customBoundaries);
+			if (Buffer.byteLength(html, 'utf8') > MAX_APP_PREVIEW_BYTES) {
+				throw new Error('This preview is too large to show here. Open it in nao.');
+			}
 			return {
 				content: [{ type: 'text', text: 'The preview HTML is in structuredContent.html.' }],
 				structuredContent: { html },
