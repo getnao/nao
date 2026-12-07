@@ -22,6 +22,7 @@ import s, { type DBSharedStory } from '../db/abstractSchema';
 import { db, type DBExecutor, type DBTransaction } from '../db/db';
 import dbConfig, { Dialect } from '../db/dbConfig';
 import { rows, runStepsInTransaction, type Steps, write } from '../db/query-steps';
+import { databaseNow, databaseTimeIn } from './database-time';
 import * as executeSqlQueries from './execute-sql.queries';
 import { listLockedUserGroupIds, listLockedUserGroupIdsOfMember } from './locked-user-groups';
 
@@ -779,11 +780,15 @@ async function revokeGuests(executor: DBExecutor, ids: string[]): Promise<void> 
 		.execute();
 }
 
+/**
+ * Replaces the guest's code unless the current one is younger than `resendAfterMs`, judged on the database clock so
+ * every backend instance shares the wait. Tells whether a new code was stored.
+ */
 export async function replaceSharedStoryGuestChallenge(
 	guestId: string,
-	challenge: { codeHash: string; expiresAt: Date },
-): Promise<void> {
-	await db
+	challenge: { codeHash: string; expiresAt: Date; resendAfterMs: number },
+): Promise<boolean> {
+	const stored = await db
 		.insert(s.sharedStoryGuestChallenge)
 		.values({
 			guestId,
@@ -797,10 +802,13 @@ export async function replaceSharedStoryGuestChallenge(
 				codeHash: challenge.codeHash,
 				expiresAt: challenge.expiresAt,
 				attemptCount: 0,
-				createdAt: new Date(),
+				createdAt: databaseNow,
 			},
+			setWhere: sql`${s.sharedStoryGuestChallenge.createdAt} <= ${databaseTimeIn(-challenge.resendAfterMs)}`,
 		})
+		.returning({ guestId: s.sharedStoryGuestChallenge.guestId })
 		.execute();
+	return stored.length > 0;
 }
 
 /** Counts the attempt and reads the code it is checked against in one write, so two attempts never see the same count. */
