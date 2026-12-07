@@ -1,5 +1,4 @@
-import { storyAppCode } from '@nao/shared/story-image';
-import type { StoryQueryInputs, StoryQueryParams } from '@nao/shared/story-query-inputs';
+import type { StoryQueryInputs } from '@nao/shared/story-query-inputs';
 import type { StoryThemePair } from '@nao/shared/story-theme';
 import type { StoryFormat } from '@nao/shared/types';
 import { TRPCError } from '@trpc/server';
@@ -214,15 +213,15 @@ export async function getGuestCustomVersion(guest: VerifiedStoryGuest, versionNu
 
 /**
  * Reruns use the owner's access, as a guest has none in nao. Filters only narrow the rows the owner shared, but a
- * parameter can switch a semantic query to another metric, so a guest only sends the values the story names itself.
+ * parameter can switch a semantic query to another metric, so guests always get the story's own parameter values.
  */
 export async function getGuestCustomStoryQueryData(
 	guest: VerifiedStoryGuest,
 	queryId: string,
 	versionNumber?: number,
-	inputs?: StoryQueryInputs,
+	requestedInputs?: StoryQueryInputs,
 ) {
-	await assertStoryNamesParams(guest, versionNumber, inputs?.params);
+	const inputs = requestedInputs?.filters ? { filters: requestedInputs.filters } : undefined;
 	const target = await requireGuestCustomStory(guest.storyId);
 	if (target.chatId) {
 		return getSharedCustomStoryQueryData(
@@ -271,24 +270,6 @@ export async function getGuestCustomStoryState(guest: VerifiedStoryGuest) {
 
 function invalidCode(): TRPCError {
 	return new TRPCError({ code: 'UNAUTHORIZED', message: INVALID_CODE_MESSAGE });
-}
-
-/** A default or an option written in the story's code is a value the owner chose to show. */
-async function assertStoryNamesParams(
-	guest: VerifiedStoryGuest,
-	versionNumber: number | undefined,
-	params: StoryQueryParams | undefined,
-): Promise<void> {
-	const values = Object.values(params ?? {});
-	if (values.length === 0) {
-		return;
-	}
-	const { app } = await getGuestCustomVersion(guest, versionNumber);
-	const code = app ? storyAppCode(app).join('\n') : '';
-	const isNamed = (value: string) => ['"', "'", '`'].some((quote) => code.includes(`${quote}${value}${quote}`));
-	if (!values.every(isNamed)) {
-		throw new TRPCError({ code: 'FORBIDDEN', message: 'This story cannot change its parameters from this link.' });
-	}
 }
 
 async function loadGuestQueryData(guest: VerifiedStoryGuest, queryIds: string[]) {

@@ -319,6 +319,7 @@ export function stateOptions(dataSource: CustomStoryDataSource) {
 	return trpc.story.getCustomStoryState.queryOptions({ chatId, storySlug });
 }
 
+/** A guest has no nao account to keep choices on, so what a guest picks only lasts while the page stays open. */
 export async function saveStoryState(dataSource: CustomStoryDataSource, change: StoryStateChange): Promise<void> {
 	if (dataSource.kind === 'guest') {
 		return;
