@@ -7,6 +7,7 @@ import * as sharedStoryQueries from '../queries/shared-story.queries';
 import * as storyQueries from '../queries/story.queries';
 import * as storyFolderQueries from '../queries/story-folder.queries';
 import * as userGroupQueries from '../queries/user-group.queries';
+import { withKeyedLock } from '../utils/keyed-lock';
 import { logActivity } from './activity';
 import { notifySharedItem } from './notification.service';
 import { assertCanShareToProject, assertCanShareWith } from './project-sharing.service';
@@ -92,17 +93,20 @@ export async function getStoryShareSettings(story: DBStory, actor: ShareActor): 
 /**
  * Replaces who can access the story with the given state, sharing or unsharing it as needed. Folder changes wait,
  * so the folder checked against the share cannot change audience before the story is filed there. Guest invites are
- * emailed once the lock is released, so a slow mail server never holds up the project's folders.
+ * emailed once the folder lock is released, so a slow mail server never holds up the project's folders; the story's
+ * own lock stays held, so a second save of the story waits to see whether those invites went out.
  */
 export async function saveStoryShareSettings(
 	story: DBStory,
 	actor: ShareActor,
 	change: StoryShareChange,
 ): Promise<void> {
-	const addedGuests = await storyFolderQueries.withProjectFolderLock(actor.projectId, () =>
-		replaceStoryAccess(story, actor, change),
-	);
-	await inviteAddedGuests(story, actor, addedGuests);
+	await withKeyedLock(`story-share:${story.id}`, async () => {
+		const addedGuests = await storyFolderQueries.withProjectFolderLock(actor.projectId, () =>
+			replaceStoryAccess(story, actor, change),
+		);
+		await inviteAddedGuests(story, actor, addedGuests);
+	});
 }
 
 type AddedGuest = { id: string; email: string };
