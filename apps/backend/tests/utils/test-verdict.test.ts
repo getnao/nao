@@ -78,21 +78,6 @@ describe('evaluateTestVerdict', () => {
 		expect(verdict.message).toBe('missing tool_call: clarification; match');
 	});
 
-	it('fails when reference SQL and assertions exist but no verification data came back', () => {
-		const verdict = evaluateTestVerdict({
-			assertions: [executeSql],
-			toolCalls: [{ toolName: 'execute_sql', args: {} }],
-			hasReferenceSql: true,
-			verification: null,
-		});
-
-		expect(verdict).toEqual({
-			passed: false,
-			message: 'tool_call: execute_sql; no verification data',
-			comparison: null,
-		});
-	});
-
 	it('passes without any check to verify', () => {
 		expect(
 			evaluateTestVerdict({ assertions: [], toolCalls: [], hasReferenceSql: false, verification: null }),

@@ -23,12 +23,6 @@ export async function recordOrganizationSetupCandidate(projectId: string): Promi
 	);
 }
 
-export async function reconcileOrganizationSetupGrant(projectId: string): Promise<void> {
-	await runBestEffort('reconcile organization setup grant', { projectId }, () =>
-		reconcileOrganizationSetupGrantUnsafe(projectId),
-	);
-}
-
 export async function reconcileOrganizationSetupGrants(): Promise<void> {
 	await runBestEffort('reconcile organization setup grants', {}, reconcileOrganizationSetupGrantsUnsafe);
 }

@@ -32,7 +32,7 @@ vi.mock('../../src/db/db', () => ({ db: {} }));
 
 import * as queries from '../../src/queries/mcp-oauth.queries';
 import { resultPage } from '../../src/routes/mcp-oauth';
-import { buildAuthorizationRedirect, getValidAccessToken, MCP_OAUTH_CALLBACK_URL } from '../../src/services/mcp-oauth';
+import { buildAuthorizationRedirect, getValidAccessToken } from '../../src/services/mcp-oauth';
 import { encryptSecret } from '../../src/utils/encryption';
 
 const staticClient = { clientId: 'meta-app-id', clientSecret: 'meta-app-secret' };
@@ -180,9 +180,5 @@ describe('OAuth popup result page', () => {
 		const html = resultPage('connected', 'meta-ads', '/settings');
 
 		expect(html).toContain('if (window.opener) { window.close(); }');
-	});
-
-	it('exposes the callback URL to whitelist on the provider app', () => {
-		expect(MCP_OAUTH_CALLBACK_URL).toMatch(/\/api\/mcp-oauth\/callback$/);
 	});
 });

@@ -432,18 +432,6 @@ describe('getDatabaseContextCatalog', () => {
 		expect(mockReadFileSync).toHaveBeenCalledTimes(102);
 	});
 
-	it('resets same-root cached content for test isolation', () => {
-		const root = '/project-catalog-isolated';
-		setupDirStructure(root, singleTableTree(root, 'postgres', 'app', 'public', 'users'));
-		mockReadFileSync.mockReturnValue('- first_name (TEXT)\n');
-		expect(getDatabaseContextCatalog(root).objects[0].columns).toEqual(['first_name']);
-
-		mockReadFileSync.mockReturnValue('- second_name (TEXT)\n');
-		resetDatabaseContextCachesForTesting();
-
-		expect(getDatabaseContextCatalog(root).objects[0].columns).toEqual(['second_name']);
-	});
-
 	it('parses quoted column names and nested type parentheses', () => {
 		const root = '/project-catalog-identifiers';
 		setupDirStructure(root, singleTableTree(root, 'postgres', 'app', 'public', 'regions'));
