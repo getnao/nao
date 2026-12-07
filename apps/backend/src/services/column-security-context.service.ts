@@ -53,9 +53,14 @@ export function renderSafeTableColumns(
 	table: DatabaseContextTableIdentity,
 	deniedColumns: readonly string[],
 ): string | null {
+	const catalogColumns = readCatalogColumns(projectFolder, table);
+	if (!catalogColumns) {
+		return null;
+	}
+	const columnNames = catalogColumns.map((column) => column.name);
 	return (
-		filterColumnsFile(readColumnsFile(projectFolder, table), deniedColumns) ??
-		renderCatalogColumns(projectFolder, table, deniedColumns)
+		filterColumnsFile(readColumnsFile(projectFolder, table), columnNames, deniedColumns) ??
+		renderCatalogColumns(table, catalogColumns, deniedColumns)
 	);
 }
 
@@ -110,27 +115,34 @@ function readColumnsFile(projectFolder: string, table: DatabaseContextTableIdent
 
 /**
  * Drops the denied column bullets, with their wrapped lines and nested fields, and every other section naming
- * a denied column. Returns null when the result would still name one, so callers fall back to the catalog.
+ * a denied column. Returns null when the columns do not line up with the catalog or the result would still name
+ * a denied column, so callers fall back to the catalog.
  */
-function filterColumnsFile(source: string | null, deniedColumns: readonly string[]): string | null {
+function filterColumnsFile(
+	source: string | null,
+	catalogColumns: readonly string[],
+	deniedColumns: readonly string[],
+): string | null {
 	if (source === null) {
 		return null;
 	}
 	const sections = splitSections(source);
-	if (!sections.some(([heading]) => isColumnsHeading(heading))) {
+	const columnsIndex = sections.findIndex(([heading]) => isColumnsHeading(heading));
+	const columnLines =
+		columnsIndex === -1 ? null : removeColumnBullets(sections[columnsIndex], catalogColumns, deniedColumns);
+	if (!columnLines) {
 		return null;
 	}
 	const content = sections
 		.flatMap((lines, index) => {
 			if (index === 0) {
-				return [lines];
+				return lines;
 			}
-			if (isColumnsHeading(lines[0])) {
-				return [removeColumnBullets(lines, deniedColumns)];
+			if (index === columnsIndex) {
+				return columnLines;
 			}
-			return lines.some((line) => mentionsAnyColumn(line, deniedColumns)) ? [] : [lines];
+			return lines.some((line) => mentionsAnyColumn(line, deniedColumns)) ? [] : lines;
 		})
-		.flat()
 		.join('\n');
 	return mentionsAnyColumn(content, deniedColumns) ? null : content;
 }
@@ -150,20 +162,28 @@ function isColumnsHeading(line: string | undefined): boolean {
 	return line !== undefined && /^## Columns \(\d+\)\s*$/.test(line);
 }
 
-function removeColumnBullets(lines: string[], deniedColumns: readonly string[]): string[] {
-	const body = lines.slice(1);
+/** A column only ends at the bullet of the next catalog column, so wrapped descriptions can't end it early. */
+function removeColumnBullets(
+	lines: string[],
+	catalogColumns: readonly string[],
+	deniedColumns: readonly string[],
+): string[] | null {
 	const kept: string[] = [];
+	let nextColumn = 0;
 	let isDenied = false;
-	let columnCount = 0;
-	for (const line of body) {
-		if (line.startsWith('- ')) {
-			isDenied = deniedColumns.some((column) => isColumnBullet(line, column));
-			columnCount += isDenied ? 0 : 1;
+	for (const line of lines.slice(1)) {
+		if (nextColumn < catalogColumns.length && isColumnBullet(line, catalogColumns[nextColumn])) {
+			isDenied = deniedColumns.includes(catalogColumns[nextColumn]);
+			nextColumn++;
 		}
 		if (!isDenied) {
 			kept.push(line);
 		}
 	}
+	if (nextColumn !== catalogColumns.length) {
+		return null;
+	}
+	const columnCount = catalogColumns.filter((column) => !deniedColumns.includes(column)).length;
 	return [`## Columns (${columnCount})`, ...kept];
 }
 
@@ -191,14 +211,10 @@ function isWordCharacter(character: string | undefined): boolean {
 }
 
 function renderCatalogColumns(
-	projectFolder: string,
 	table: DatabaseContextTableIdentity,
+	columns: ReadonlyArray<{ name: string; type: string }>,
 	deniedColumns: readonly string[],
-): string | null {
-	const columns = readCatalogColumns(projectFolder, table);
-	if (!columns) {
-		return null;
-	}
+): string {
 	const denied = new Set(deniedColumns);
 	const allowed = columns.filter((column) => !denied.has(column.name));
 	return [

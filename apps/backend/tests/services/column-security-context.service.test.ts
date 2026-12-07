@@ -45,6 +45,11 @@ describe('column security context', () => {
 
 	it('keeps the synced columns.md and only removes what names a denied column', () => {
 		const projectFolder = createProjectFolder();
+		writeCatalog(projectFolder, [
+			{ name: 'id', type: 'INTEGER' },
+			{ name: 'cost', type: 'DECIMAL' },
+			{ name: 'region', type: 'VARCHAR' },
+		]);
 		const tableFolder = join(projectFolder, 'databases/type=duckdb/database=analytics/schema=main/table=orders');
 		mkdirSync(tableFolder, { recursive: true });
 		writeFileSync(
@@ -61,8 +66,8 @@ describe('column security context', () => {
 				'## Columns (3)',
 				'',
 				'- id (INTEGER, "Order identifier")',
-				'- cost (DECIMAL, "Internal cost,',
-				'including supplier rebates")',
+				'- cost (DECIMAL, "Internal cost, including supplier rebates. Examples:',
+				'- Example value: 12345")',
 				'- region (VARCHAR, "Sales region")',
 				'',
 				'## Partition columns',
@@ -96,6 +101,7 @@ describe('column security context', () => {
 		expect(content).toContain('- region (VARCHAR, "Sales region")');
 		expect(content).not.toContain('cost');
 		expect(content).not.toContain('rebates');
+		expect(content).not.toContain('12345');
 	});
 
 	it('refreshes cached catalogs when their freshness signature changes', () => {
