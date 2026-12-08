@@ -64,9 +64,8 @@ function prepareBase(directory: string, ref: string, testFiles: string[]): void 
 	run('git', ['worktree', 'add', '--detach', directory, ref], REPOSITORY_DIR);
 	for (const relative of NODE_MODULES_DIRS) {
 		const source = path.join(REPOSITORY_DIR, relative, 'node_modules');
-		const target = path.join(directory, relative, 'node_modules');
-		if (fs.existsSync(source) && !fs.existsSync(target)) {
-			fs.symlinkSync(source, target, 'dir');
+		if (fs.existsSync(source)) {
+			linkDependencies(source, path.join(directory, relative, 'node_modules'));
 		}
 	}
 	const needsFrontend = testFiles.some((file) =>
@@ -78,9 +77,28 @@ function prepareBase(directory: string, ref: string, testFiles: string[]): void 
 	}
 }
 
+/**
+ * Links each package of `source` into `target`. Workspace packages are relative links (`@nao/shared` ->
+ * `../../apps/shared`), copied as they are so that they resolve to the base's own code, not this checkout's.
+ */
+function linkDependencies(source: string, target: string): void {
+	fs.mkdirSync(target, { recursive: true });
+	for (const entry of fs.readdirSync(source, { withFileTypes: true })) {
+		const sourcePath = path.join(source, entry.name);
+		const targetPath = path.join(target, entry.name);
+		if (entry.isSymbolicLink()) {
+			fs.symlinkSync(fs.readlinkSync(sourcePath), targetPath);
+		} else if (entry.name.startsWith('@')) {
+			linkDependencies(sourcePath, targetPath);
+		} else {
+			fs.symlinkSync(sourcePath, targetPath, 'dir');
+		}
+	}
+}
+
 function runTests(testFiles: string[], env: Record<string, string>): Outcome {
 	const report = path.join(os.tmpdir(), `nao-e2e-prove-${process.pid}-${Date.now()}.json`);
-	spawnSync(
+	const { status } = spawnSync(
 		'npx',
 		[
 			'vitest',
@@ -96,7 +114,7 @@ function runTests(testFiles: string[], env: Record<string, string>): Outcome {
 	);
 	const outcome = readOutcome(report);
 	fs.rmSync(report, { force: true });
-	return outcome;
+	return outcome === 'passed' && status !== 0 ? 'not-run' : outcome;
 }
 
 /** A file that failed without a failed test failed in a hook or on import: its tests never ran. */

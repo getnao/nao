@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import puppeteer, { type Browser, type BrowserContext, type Page } from 'puppeteer-core';
 import { afterAll, afterEach, beforeAll, beforeEach } from 'vitest';
 
-import { findChromePath } from '../../src/utils/headless-browser';
+import { browserLaunchArgs, findChromePath } from '../../src/utils/headless-browser';
 import { APP_DIR } from './e2e-server';
 
 /** Where a failed browser test leaves a screenshot of its page. */
@@ -26,7 +26,11 @@ export function useE2eBrowser(): E2eBrowser {
 		if (!fs.existsSync(frontend)) {
 			throw new Error(`No built frontend at ${frontend}. Run \`npm run -w @nao/frontend build\` first.`);
 		}
-		chrome = await puppeteer.launch({ executablePath: findChromePath(), headless: true });
+		chrome = await puppeteer.launch({
+			executablePath: findChromePath(),
+			headless: true,
+			args: browserLaunchArgs(),
+		});
 	});
 
 	beforeEach(async () => {

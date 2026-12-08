@@ -81,7 +81,7 @@ Keep the suite from growing out of control:
 
 Run them with `npm run -w @nao/backend test`, `npm run -w @nao/frontend test`, `npm run -w @nao/shared test`, or `cd cli && uv run pytest`.
 
-End-to-end tests live in `apps/backend/tests/e2e/` and run with `npm run -w @nao/backend test:e2e` (set `E2E_POSTGRES_URL` to run them on Postgres; browser tests need `npm run -w @nao/frontend build` first). `useE2eStack` boots the real server with its migrations and FastAPI sidecar on a copy of `example/`, `useE2eBrowser` drives the built frontend in headless Chrome, and a fake OpenAI-compatible LLM plays the recorded conversations of `tests/e2e/recordings/`, so they need no key and give the same result every run. Prove a fix with `npm run -w @nao/backend e2e:prove -- <test file> [--base <ref>]`: the test must fail on the base and pass on the branch.
+End-to-end tests live in `apps/backend/tests/e2e/` and run with `npm run -w @nao/backend test:e2e` (set `E2E_POSTGRES_URL` to run them on Postgres; browser tests need `npm run -w @nao/frontend build` first). `useE2eStack` boots the real server with its migrations and FastAPI sidecar on a copy of `example/`, `useE2eBrowser` drives the built frontend in headless Chrome, and a fake OpenAI-compatible LLM plays the recorded conversations of `apps/backend/tests/e2e/recordings/`, so they need no key and give the same result every run. Prove a fix with `npm run -w @nao/backend e2e:prove -- <test file> [--base <ref>]`: the test must fail on the base and pass on the branch.
 
 ### Linting
 

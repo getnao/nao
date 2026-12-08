@@ -8,7 +8,11 @@ on:
             - 'apps/shared/**'
             - 'cli/**'
             - 'example/**'
+            - 'package.json'
             - 'package-lock.json'
+            - '.nvmrc'
+            - '.npmrc'
+            - 'scripts/use-pinned-npm.sh'
             - '.github/workflows/e2e.yml'
     pull_request:
         paths:
@@ -17,7 +21,11 @@ on:
             - 'apps/shared/**'
             - 'cli/**'
             - 'example/**'
+            - 'package.json'
             - 'package-lock.json'
+            - '.nvmrc'
+            - '.npmrc'
+            - 'scripts/use-pinned-npm.sh'
             - '.github/workflows/e2e.yml'
 
 jobs:
@@ -78,6 +86,8 @@ jobs:
             - name: Test end to end
               run: npm run -w @nao/backend test:e2e
               env:
+                  # The runner's AppArmor policy blocks Chrome's sandbox.
+                  PUPPETEER_DISABLE_SANDBOX: '1'
                   E2E_POSTGRES_URL: ${{ matrix.database == 'postgres' && 'postgres://nao:nao@127.0.0.1:5432/nao' || '' }}
 
             - name: Upload screenshots of failed browser tests

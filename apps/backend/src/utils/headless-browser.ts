@@ -73,7 +73,7 @@ async function launchBrowser(): Promise<Browser> {
 	}
 }
 
-function browserLaunchArgs(): string[] {
+export function browserLaunchArgs(): string[] {
 	const args = ['--disable-gpu', '--disable-dev-shm-usage', '--enable-unsafe-swiftshader'];
 	if (isSandboxDisabled()) {
 		args.unshift('--no-sandbox', '--disable-setuid-sandbox');

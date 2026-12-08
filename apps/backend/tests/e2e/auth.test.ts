@@ -20,7 +20,7 @@ describe('self-hosted signup', () => {
 			.client()
 			.signUp({ email: 'intruder@e2e.test', password: 'intruder-password-1234', name: 'Intruder' });
 
-		expect(response.status).not.toBe(200);
+		expect(response.status).toBe(400);
 		expect(
 			(await stack.client().signIn({ email: 'intruder@e2e.test', password: 'intruder-password-1234' })).ok,
 		).toBe(false);

@@ -17,6 +17,7 @@ messages:
                 query_id: '{{ last_query_id }}' # the id of the latest query result
                 chart_type: bar
                 x_axis_key: status
+                x_axis_type: category
                 series:
                     - data_key: orders
           - text: Most orders are completed. # the final answer ends the turn
