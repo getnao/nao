@@ -92,7 +92,7 @@ describe('storyFolder.bulkMove', () => {
 
 		expect(mocks.moveItemsToFolder).toHaveBeenCalledTimes(1);
 		expect(mocks.moveItemsToFolder).toHaveBeenCalledWith(
-			'user-id',
+			{ id: 'user-id', isAdmin: false },
 			'project-id',
 			{
 				folderIds: ['folder-a'],

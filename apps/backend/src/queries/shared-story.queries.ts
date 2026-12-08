@@ -427,38 +427,44 @@ export async function getSharedStoryRecipientUserIds(sharedStoryId: string): Pro
 	return [...new Set([...directUserIds, ...groupMembers.map((member) => member.userId)])];
 }
 
+/** Who changes a share: an admin's own change keeps an approval of the owner's row-level data rights. */
+export type ShareChangeActor = { id: string; isAdmin: boolean };
+
 /** New people on a share wait for an admin before they see the owner's rows, like in the share dialog. */
-export async function addSharedStoryAllowedUsers(sharedStoryId: string, userIds: string[]): Promise<boolean> {
+export async function addSharedStoryAllowedUsers(
+	share: { id: string; storyId: string; projectId: string },
+	userIds: string[],
+	actor: Pick<ShareChangeActor, 'isAdmin'>,
+): Promise<boolean> {
 	if (userIds.length === 0) {
 		return false;
 	}
 	return db.transaction(async (transaction) => {
 		const added = await transaction
 			.insert(s.sharedStoryAccess)
-			.values(userIds.map((userId) => ({ sharedStoryId, userId })))
+			.values(userIds.map((userId) => ({ sharedStoryId: share.id, userId })))
 			.onConflictDoNothing()
 			.returning({ userId: s.sharedStoryAccess.userId })
 			.execute();
 		if (added.length === 0) {
 			return false;
 		}
-		const reset = await transaction
-			.update(s.sharedStory)
-			.set({ rowSecurityBypass: 'pending' })
-			.where(and(eq(s.sharedStory.id, sharedStoryId), eq(s.sharedStory.rowSecurityBypass, 'approved')))
-			.returning({ id: s.sharedStory.id })
-			.execute();
+		const reset = await resetApprovedRowSecurityBypass([share.storyId], share.projectId, actor, transaction);
 		return reset.length > 0;
 	});
 }
 
-/** A share reaching new people outside the share dialog asks an admin again before they see the owner's rows. */
+/**
+ * A share reaching new people outside the share dialog asks an admin again before they see the owner's rows, unless
+ * an admin made the change.
+ */
 export async function resetApprovedRowSecurityBypass(
 	storyIds: string[],
 	projectId: string,
+	actor: Pick<ShareChangeActor, 'isAdmin'>,
 	executor: DBExecutor = db,
 ): Promise<string[]> {
-	if (storyIds.length === 0) {
+	if (storyIds.length === 0 || actor.isAdmin) {
 		return [];
 	}
 	const reset = await resetApprovedRowSecurityBypassQuery(storyIds, projectId, executor).execute();
@@ -468,9 +474,10 @@ export async function resetApprovedRowSecurityBypass(
 export function resetApprovedRowSecurityBypassSqlite(
 	storyIds: string[],
 	projectId: string,
+	actor: Pick<ShareChangeActor, 'isAdmin'>,
 	transaction: DBTransaction,
 ): string[] {
-	if (storyIds.length === 0) {
+	if (storyIds.length === 0 || actor.isAdmin) {
 		return [];
 	}
 	return resetApprovedRowSecurityBypassQuery(storyIds, projectId, transaction)
@@ -490,24 +497,6 @@ function resetApprovedRowSecurityBypassQuery(storyIds: string[], projectId: stri
 			),
 		)
 		.returning({ storyId: s.sharedStory.storyId });
-}
-
-/** Puts back an approval that a change made by an admin reset on the way. */
-export async function restoreApprovedRowSecurityBypass(storyIds: string[], projectId: string): Promise<void> {
-	if (storyIds.length === 0) {
-		return;
-	}
-	await db
-		.update(s.sharedStory)
-		.set({ rowSecurityBypass: 'approved' })
-		.where(
-			and(
-				inArray(s.sharedStory.storyId, storyIds),
-				eq(s.sharedStory.projectId, projectId),
-				eq(s.sharedStory.rowSecurityBypass, 'pending'),
-			),
-		)
-		.execute();
 }
 
 export type SharedStoryUserGrant = { id: string; name: string; email: string; role: ShareRole };

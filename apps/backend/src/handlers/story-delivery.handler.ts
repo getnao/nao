@@ -19,10 +19,10 @@ import * as userQueries from '../queries/user.queries';
 import { renderCustomStoryPdf } from '../services/custom-story-export';
 import { omitAccessDeniedQueries, refreshStoryById, refreshStoryForViewer } from '../services/live-story';
 import {
+	askAdminsToReviewRowSecurity,
 	NotificationChannelDeliveryError,
 	notifyStoryDeliveryFailed,
 	notifyUsers,
-	settleRowSecurityResets,
 } from '../services/notification.service';
 import type { JobScope } from '../services/scheduler.service';
 import { borrowsOwnerRows } from '../services/shared-story.service';
@@ -494,9 +494,13 @@ async function ensureRecipientsCanOpenStory(context: DeliveryContext, ownerId: s
 	}
 	const access = await sharedStoryQueries.getStoryShareAccess(storyId, projectId);
 	if (access) {
-		const isPendingReview = await grantShareAccessToRecipients(access, recipientUserIds);
+		const isPendingReview = await grantShareAccessToRecipients(
+			access,
+			{ storyId, projectId, ownerId },
+			recipientUserIds,
+		);
 		if (isPendingReview && ownerId) {
-			await settleRowSecurityResets({ projectId, actorId: ownerId, storyIds: [storyId] });
+			askAdminsToReviewRowSecurity({ projectId, requesterId: ownerId, storyIds: [storyId] });
 		}
 		return recipientUserIds;
 	}
@@ -528,15 +532,22 @@ async function listRecipientsWhoCanOpenStory(
 	return recipientUserIds.filter((_userId, index) => canOpen[index]);
 }
 
+/** The owner already opens their story, so naming them never counts as sharing it with someone new. */
 async function grantShareAccessToRecipients(
 	access: sharedStoryQueries.StoryShareAccess,
+	story: { storyId: string; projectId: string; ownerId: string | null },
 	recipientUserIds: string[],
 ): Promise<boolean> {
 	if (access.visibility !== 'specific') {
 		return false;
 	}
-	const missing = recipientUserIds.filter((id) => !access.recipientUserIds.includes(id));
-	return sharedStoryQueries.addSharedStoryAllowedUsers(access.shareId, missing);
+	const missing = recipientUserIds.filter((id) => id !== story.ownerId && !access.recipientUserIds.includes(id));
+	if (missing.length === 0) {
+		return false;
+	}
+	const ownerRole = story.ownerId ? await projectQueries.getUserRoleInProject(story.projectId, story.ownerId) : null;
+	const share = { id: access.shareId, storyId: story.storyId, projectId: story.projectId };
+	return sharedStoryQueries.addSharedStoryAllowedUsers(share, missing, { isAdmin: ownerRole === 'admin' });
 }
 
 function parseSkipDeliveries(skipDeliveries: ChannelDeliveryAttempt[] | undefined): ChannelDeliveryAttempt[] {

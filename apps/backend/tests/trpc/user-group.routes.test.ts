@@ -627,7 +627,10 @@ describe('user group routes', () => {
 		expect(mocks.updateUserGroup).not.toHaveBeenCalled();
 
 		await update(['board']);
-		expect(mocks.setGroupTeamFolders).toHaveBeenCalledWith('project-id', 'group-id', ['board'], expect.any(String));
+		expect(mocks.setGroupTeamFolders).toHaveBeenCalledWith('project-id', 'group-id', ['board'], {
+			id: expect.any(String),
+			isAdmin: true,
+		});
 	});
 
 	it.each([
@@ -1692,7 +1695,10 @@ describe('user group budget', () => {
 		await caller.updateLlmAccess({ groupId: 'group-id', llmConfigIds: ['credential-a'] });
 
 		expect(mocks.setGroupBudget).toHaveBeenCalledWith('project-id', 'group-id', 300);
-		expect(mocks.setGroupTeamFolders).toHaveBeenCalledWith('project-id', 'group-id', ['board'], 'user-id');
+		expect(mocks.setGroupTeamFolders).toHaveBeenCalledWith('project-id', 'group-id', ['board'], {
+			id: 'user-id',
+			isAdmin: true,
+		});
 		expect(mocks.updateUserGroupLlmAccess).toHaveBeenCalledWith('project-id', 'group-id', ['credential-a'], {});
 	});
 
