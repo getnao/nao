@@ -24,6 +24,8 @@ describe('withMcpPreviewHeightReporting', () => {
 
 		expect(html).toEqual(expect.stringContaining('data-nao-mcp-preview-height'));
 		expect(html).toEqual(expect.stringContaining('html,body,#root{height:auto!important;min-height:0!important}'));
+		expect(html).not.toEqual(expect.stringContaining('.nao-slides'));
+		expect(html).not.toEqual(expect.stringContaining('.nao-canvas'));
 		expect(html).toEqual(expect.stringContaining('if (window.innerWidth === lastWidth) return'));
 		expect(html).toEqual(expect.stringContaining('<body><div id="root"></div>'));
 		expect(html).not.toEqual(expect.stringContaining('nao-mcp-story-measure'));

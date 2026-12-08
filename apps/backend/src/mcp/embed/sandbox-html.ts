@@ -309,7 +309,6 @@ export function withMcpPreviewHeightReporting(html: string): string {
 
 const MCP_PREVIEW_HEIGHT_STYLES = `<style data-nao-mcp-preview-height>
 html,body,#root{height:auto!important;min-height:0!important}
-.nao-slides,.nao-canvas{height:auto!important;min-height:0!important}
 </style>`;
 
 const MCP_PREVIEW_HEIGHT_SCRIPT = `
