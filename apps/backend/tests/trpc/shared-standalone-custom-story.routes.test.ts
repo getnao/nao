@@ -36,8 +36,8 @@ vi.mock('../../src/queries/shared-story.queries', () => ({
 }));
 vi.mock('../../src/queries/story.queries', () => ({
 	getStoryDataCacheByStoryId: mocks.getStoryDataCacheByStoryId,
-	getStoryQueryDataByStoryIds: vi.fn(async () => new Map()),
 	getVersionByStoryIdAndNumber: mocks.getVersionByStoryIdAndNumber,
+	getStoryQueryDataByStoryIds: vi.fn(async () => new Map()),
 }));
 vi.mock('../../src/queries/story-folder.queries', () => ({}));
 vi.mock('../../src/services/activity', () => ({ logActivity: vi.fn() }));

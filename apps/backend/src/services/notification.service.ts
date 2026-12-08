@@ -215,8 +215,8 @@ export async function notifyRowSecurityBypassDecided(params: {
 		projectId: params.projectId,
 		category: 'shared',
 		title: params.isApproved
-			? `${params.reviewerName} approved sharing a story with your data rights`
-			: `${params.reviewerName} declined sharing a story with your data rights`,
+			? `${params.reviewerName} approved sharing a story with your row-level data rights`
+			: `${params.reviewerName} declined sharing a story with your row-level data rights`,
 		body: params.isApproved
 			? `Viewers of "${params.storyTitle}" now see your rows.`
 			: `Viewers of "${params.storyTitle}" keep seeing their own rows.`,

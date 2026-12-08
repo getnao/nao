@@ -424,7 +424,7 @@ describe('story edit rights shared through roles', () => {
 		expect(await rowSecurityBypass()).toBe('approved');
 	});
 
-	it("refuses the owner's data rights in a project without row-level security policies", async () => {
+	it("refuses the owner's row-level data rights in a project without row-level security policies", async () => {
 		vi.mocked(hasProjectRowPolicies).mockResolvedValueOnce(false);
 
 		await expect(save({ users: [viewer(VIEWER_ID)], bypassRowSecurity: true })).rejects.toMatchObject({

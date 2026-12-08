@@ -578,13 +578,13 @@ function RowSecurityBypassOption({
 					onCheckedChange={(value) => onCheckedChange(value === true)}
 				/>
 				<label htmlFor='bypass-row-security' className='text-sm font-medium'>
-					Share with {isOwner ? 'my' : "the owner's"} data rights (bypass RLS policies)
+					Share with {isOwner ? 'my' : "the owner's"} row-level data rights
 				</label>
 			</div>
 			{checked && (
 				<Callout variant='warning' className='text-xs'>
-					Viewers will see {isOwner ? 'your' : "the owner's"} data, not their own.{' '}
-					{describeRowSecurityBypassStatus(rowSecurity)}
+					Viewers will see {isOwner ? 'your' : "the owner's"} rows, in the tables and columns they can already
+					access. {describeRowSecurityBypassStatus(rowSecurity)}
 				</Callout>
 			)}
 			{canReview && <RowSecurityReviewActions storyId={storyId} onReviewed={onReviewed} />}
