@@ -137,13 +137,14 @@ async function replaceStoryAccess(story: DBStory, actor: ShareActor, change: Sto
 	const previousProjectRole = share.projectRole;
 	const affectedUserIds = await listAffectedUserIds(share.id, users, groups);
 	const previousRoles = await effectiveRoles(story.id, affectedUserIds);
-	await sharedStoryQueries.replaceSharedStoryAccess(share.id, {
-		visibility: change.visibility,
-		projectRole: change.projectRole,
-		rowSecurityBypass,
-		users,
-		groups,
-	});
+	const isSaved = await sharedStoryQueries.replaceSharedStoryAccess(
+		share.id,
+		{ visibility: change.visibility, projectRole: change.projectRole, rowSecurityBypass, users, groups },
+		{ userId: share.userId, rowSecurityBypass: share.rowSecurityBypass },
+	);
+	if (!isSaved) {
+		throw new TRPCError({ code: 'CONFLICT', message: "This story's sharing changed meanwhile. Try again." });
+	}
 	if (change.folderId !== undefined) {
 		await storyFolderQueries.setStoryFolder(story.id, change.folderId);
 	} else {

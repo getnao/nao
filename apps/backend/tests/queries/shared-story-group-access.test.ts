@@ -131,12 +131,17 @@ describe('sharing a story with user groups', () => {
 		onTestFinished(failInsertsInto(db, 'shared_story_access'));
 
 		await expect(
-			replaceSharedStoryAccess(shared.id, {
-				visibility: 'project',
-				projectRole: 'editor',
-				users: [{ id: OUTSIDER_ID, role: 'viewer' }],
-				groups: [],
-			}),
+			replaceSharedStoryAccess(
+				shared.id,
+				{
+					visibility: 'project',
+					projectRole: 'editor',
+					rowSecurityBypass: null,
+					users: [{ id: OUTSIDER_ID, role: 'viewer' }],
+					groups: [],
+				},
+				{ userId: OWNER_ID, rowSecurityBypass: null },
+			),
 		).rejects.toThrow('disk full');
 
 		expect(await getStoryShareAccess(STORY_ID, PROJECT_ID)).toEqual(before);

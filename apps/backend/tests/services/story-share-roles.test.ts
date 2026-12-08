@@ -447,6 +447,20 @@ describe('story edit rights shared through roles', () => {
 		expect(await rowSecurityBypass()).toBe('approved');
 	});
 
+	it('refuses a save made over a review an admin made meanwhile, without undoing it', async () => {
+		await save({ users: [viewer(VIEWER_ID)], bypassRowSecurity: true });
+		vi.mocked(assertCanShareWith).mockImplementationOnce(async () => {
+			await db.update(s.sharedStory).set({ rowSecurityBypass: null });
+		});
+
+		await expect(
+			save({ users: [viewer(VIEWER_ID), viewer(EDITOR_ID)], bypassRowSecurity: true }),
+		).rejects.toMatchObject({ code: 'CONFLICT' });
+
+		expect(await rowSecurityBypass()).toBeNull();
+		expect(await getStoryShareRole(STORY_ID, EDITOR_ID)).toBeNull();
+	});
+
 	it("refuses the owner's row-level data rights in a project without row-level security policies", async () => {
 		vi.mocked(hasProjectRowPolicies).mockResolvedValueOnce(false);
 
