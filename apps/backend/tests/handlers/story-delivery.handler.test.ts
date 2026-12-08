@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
 	refreshStoryById: vi.fn(),
 	refreshStoryForViewer: vi.fn(),
 	hasRowSecurity: vi.fn(),
+	restrictsTablesOrColumns: vi.fn(),
 	getUserRoleInProject: vi.fn(),
 	resolveDeliveryRecipientUserIds: vi.fn(),
 	buildStoryEmailHtml: vi.fn(),
@@ -21,6 +22,8 @@ const mocks = vi.hoisted(() => ({
 	updateJobPayload: vi.fn(),
 	getStoryShareAccess: vi.fn(),
 	addSharedStoryAllowedUsers: vi.fn(),
+	getSharedStoryInfo: vi.fn(),
+	askAdminsToReviewRowSecurity: vi.fn(),
 	getStoryShareRole: vi.fn(),
 	getStoryFolderItem: vi.fn(),
 	findTeamFolderOf: vi.fn(),
@@ -45,6 +48,7 @@ vi.mock('../../src/queries/shared-story.queries', () => ({
 	getStoryShareAccess: mocks.getStoryShareAccess,
 	addSharedStoryAllowedUsers: mocks.addSharedStoryAllowedUsers,
 	getStoryShareRole: mocks.getStoryShareRole,
+	getSharedStoryInfo: mocks.getSharedStoryInfo,
 }));
 vi.mock('../../src/queries/story-folder.queries', () => ({
 	getStoryFolderItem: mocks.getStoryFolderItem,
@@ -87,8 +91,13 @@ vi.mock('../../src/services/notification.service', () => ({
 vi.mock('../../src/services/story-recipients', () => ({
 	resolveDeliveryRecipientUserIds: mocks.resolveDeliveryRecipientUserIds,
 }));
-vi.mock('../../src/services/user-group-context-access.service', () => ({
-	hasEffectiveWarehouseRestrictions: mocks.hasRowSecurity,
+vi.mock('../../src/services/user-group-context-access.service', async (importOriginal) => ({
+	readsOwnerCopy: (await importOriginal<typeof import('../../src/services/user-group-context-access.service')>())
+		.readsOwnerCopy,
+	getWarehouseRestrictions: async (projectId: string, userId: string) => ({
+		tablesOrColumns: (await mocks.restrictsTablesOrColumns(userId)) === true,
+		rows: await mocks.hasRowSecurity(projectId, userId),
+	}),
 }));
 vi.mock('../../src/utils/keyed-lock', () => ({
 	withKeyedLock: vi.fn(async (_key: string, callback: () => Promise<void>) => callback()),
@@ -134,8 +143,11 @@ beforeEach(() => {
 		failed: [],
 	}));
 	mocks.getStoryShareAccess.mockResolvedValue({ shareId: 'share-id', visibility: 'organization' });
+	mocks.getSharedStoryInfo.mockResolvedValue({ rowSecurityBypass: null });
+	mocks.addSharedStoryAllowedUsers.mockResolvedValue(false);
 	mocks.getStoryFolderItem.mockResolvedValue(null);
 	mocks.hasRowSecurity.mockResolvedValue(false);
+	mocks.restrictsTablesOrColumns.mockResolvedValue(false);
 	mocks.getUserRoleInProject.mockResolvedValue('viewer');
 	mocks.resolveDeliveryRecipientUserIds.mockResolvedValue(['recipient-user-id']);
 	mocks.refreshStoryById.mockResolvedValue({ queryData: {}, queriesRefreshed: 0 });
@@ -190,6 +202,20 @@ it('shares the owner refresh with unrestricted recipients and rebuilds the story
 		['restricted-1'],
 		['restricted-2'],
 	]);
+});
+
+it("sends the owner's rows once an admin approved them, rebuilt only for a recipient with fewer tables", async () => {
+	mockRestrictedRecipients(['rows-only', 'fewer-tables']);
+	mocks.restrictsTablesOrColumns.mockImplementation(async (userId: string) => userId === 'fewer-tables');
+	mocks.getSharedStoryInfo.mockResolvedValue({ rowSecurityBypass: 'approved' });
+	mocks.resolveDeliveryRecipientUserIds.mockResolvedValue(['rows-only', 'fewer-tables']);
+
+	await runScheduledStoryDelivery('story-id');
+
+	expect(mocks.refreshStoryForViewer.mock.calls).toEqual([
+		[STORY, 'fewer-tables', { billingAccessVerifiedProjectId: 'project-id', rowSecurityUserId: STORY.userId }],
+	]);
+	expect(mocks.notifyUsers.mock.calls.map(([recipients]) => recipients)).toEqual([['rows-only'], ['fewer-tables']]);
 });
 
 it('grants direct access only to recipients the share does not already reach', async () => {
