@@ -361,7 +361,7 @@ describe('story edit rights shared through roles', () => {
 		expect(await getSharedStoryInfo(STORY_ID, PROJECT_ID)).toBeNull();
 	});
 
-	it("waits for an admin before viewers get the owner's data rights, unless an admin turns them on", async () => {
+	it("waits for an admin's review before viewers get the owner's row-level data rights", async () => {
 		await save({ users: [viewer(VIEWER_ID)], bypassRowSecurity: true });
 
 		expect(await rowSecurityBypass()).toBe('pending');
@@ -371,8 +371,15 @@ describe('story edit rights shared through roles', () => {
 			storyIds: [STORY_ID],
 		});
 
+		await save({ users: [viewer(VIEWER_ID), viewer(EDITOR_ID)], bypassRowSecurity: true }, ADMIN);
+		expect(await rowSecurityBypass()).toBe('pending');
+	});
+
+	it("approves the owner's row-level data rights at once when an admin turns them on", async () => {
 		await save({ users: [viewer(VIEWER_ID)], bypassRowSecurity: true }, ADMIN);
+
 		expect(await rowSecurityBypass()).toBe('approved');
+		expect(askAdminsToReviewRowSecurity).not.toHaveBeenCalled();
 	});
 
 	it.each([
@@ -388,11 +395,17 @@ describe('story edit rights shared through roles', () => {
 			change: { visibility: 'project' as const, bypassRowSecurity: true },
 			expected: 'pending',
 		},
+		{
+			name: 'keeps it when an admin shares with new people',
+			change: { users: [viewer(VIEWER_ID), viewer(EDITOR_ID)], bypassRowSecurity: true },
+			actor: ADMIN,
+			expected: 'approved',
+		},
 		{ name: 'drops it once turned off', change: { bypassRowSecurity: false }, expected: null },
-	])("$name after an admin approved the owner's data rights", async ({ change, expected }) => {
+	])("$name after an admin approved the owner's row-level data rights", async ({ change, actor, expected }) => {
 		await save({ users: [viewer(VIEWER_ID)], bypassRowSecurity: true }, ADMIN);
 
-		await save({ users: [viewer(VIEWER_ID)], ...change });
+		await save({ users: [viewer(VIEWER_ID)], ...change }, actor);
 
 		expect(await rowSecurityBypass()).toBe(expected);
 	});

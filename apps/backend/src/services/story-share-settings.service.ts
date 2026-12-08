@@ -274,7 +274,10 @@ async function listNewRecipients(
 	};
 }
 
-/** An admin's own choice applies at once; anyone else's waits for an admin, again whenever the share reaches new people. */
+/**
+ * An admin turning it on approves it at once; anyone else waits for an admin, again whenever they reach new people.
+ * Only an admin's review settles a pending request, so saving other settings never approves it on the way.
+ */
 async function resolveRowSecurityBypass(
 	current: RowSecurityBypassStatus | null,
 	change: StoryShareChange,
@@ -284,13 +287,16 @@ async function resolveRowSecurityBypass(
 	if (!(change.bypassRowSecurity ?? current !== null)) {
 		return null;
 	}
-	if (current === null && !(await hasProjectRowPolicies(actor.projectId))) {
+	if (current === 'pending') {
+		return 'pending';
+	}
+	if (current === 'approved') {
+		return reachesNewPeople && actor.role !== 'admin' ? 'pending' : 'approved';
+	}
+	if (!(await hasProjectRowPolicies(actor.projectId))) {
 		throw new TRPCError({ code: 'BAD_REQUEST', message: 'This project has no row-level security policies.' });
 	}
-	if (actor.role === 'admin') {
-		return 'approved';
-	}
-	return current === 'approved' && !reachesNewPeople ? 'approved' : 'pending';
+	return actor.role === 'admin' ? 'approved' : 'pending';
 }
 
 /** In a project-wide share, people named on it only get another role: they already had access. */
