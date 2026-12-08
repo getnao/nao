@@ -266,7 +266,11 @@ export const sharedStoryRoutes = {
 					);
 				}
 				return getStandaloneCustomStoryQueryData(shared.storyId, input.queryId, input.versionNumber, {
-					rerun: { inputs: input.inputs, viewerId: ctx.user.id },
+					rerun: {
+						inputs: input.inputs,
+						viewerId: ctx.user.id,
+						rowSecurityUserId: (await storyViewerOf(shared, ctx.user.id)).rowSecurityUserId,
+					},
 				});
 			} catch (error) {
 				throw toCustomStoryQueryTrpcError(error);
