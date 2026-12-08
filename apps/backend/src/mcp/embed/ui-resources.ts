@@ -420,7 +420,13 @@ body.is-fullscreen #nao-frame{flex:1 1 auto;min-height:0;height:auto !important}
 	function applyToolPayload(raw) {
 		var p = resolveToolPayload(raw);
 		if (!p) return false;
-		if (lastResolvedPayload && lastResolvedPayload.previewId === p.previewId && lastResolvedPayload.previewHtml) {
+		if (
+			lastResolvedPayload &&
+			lastResolvedPayload.previewId &&
+			lastResolvedPayload.previewId === p.previewId &&
+			lastResolvedPayload.chatId === p.chatId &&
+			lastResolvedPayload.previewHtml
+		) {
 			p.previewHtml = p.previewHtml || lastResolvedPayload.previewHtml;
 		}
 		lastResolvedPayload = p;
@@ -465,7 +471,11 @@ body.is-fullscreen #nao-frame{flex:1 1 auto;min-height:0;height:auto !important}
 			if (generation !== previewGeneration) return;
 			var html = result && !result.isError && result.structuredContent && result.structuredContent.html;
 			if (typeof html === 'string' && html.length > 0) {
-				if (lastResolvedPayload && lastResolvedPayload.previewId === previewId) {
+				if (
+					lastResolvedPayload &&
+					lastResolvedPayload.previewId === previewId &&
+					lastResolvedPayload.chatId === (chatId || '')
+				) {
 					lastResolvedPayload.previewHtml = html;
 					writeStoredPayload(lastResolvedPayload);
 				}

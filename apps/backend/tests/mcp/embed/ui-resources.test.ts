@@ -35,6 +35,8 @@ describe('registerNaoMcpApps', () => {
 		expect(inlineScript).toContain('generation !== previewGeneration');
 		expect(inlineScript).toContain('args.chatId = chatId');
 		expect(inlineScript).toContain('previewHtml');
+		expect(inlineScript).toContain('lastResolvedPayload.chatId === p.chatId');
+		expect(inlineScript).toContain("lastResolvedPayload.chatId === (chatId || '')");
 		expect(() => new Function(inlineScript)).not.toThrow();
 	});
 });
