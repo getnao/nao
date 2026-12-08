@@ -302,14 +302,13 @@ function finalizeSandboxHtml(html: string, footerScript: string): string {
 
 /** Lets a self-contained preview tell the nao app shell its height, including custom stories that mount after load. */
 export function withMcpPreviewHeightReporting(html: string): string {
-	const wrapped = wrapStoryBodyForMcpHeightMeasure(html);
-	const withStyles = injectPreviewHeightStyles(wrapped);
+	const withStyles = injectPreviewHeightStyles(html);
 	const withFooter = finalizeSandboxHtml(withStyles, MCP_PREVIEW_HEIGHT_SCRIPT);
 	return withFooter === withStyles ? `${withStyles}${MCP_PREVIEW_HEIGHT_SCRIPT}` : withFooter;
 }
 
 const MCP_PREVIEW_HEIGHT_STYLES = `<style data-nao-mcp-preview-height>
-html,body,#root,#nao-mcp-story-measure{height:auto!important;min-height:0!important}
+html,body,#root{height:auto!important;min-height:0!important}
 .nao-slides,.nao-canvas{height:auto!important;min-height:0!important}
 </style>`;
 
@@ -336,7 +335,7 @@ const MCP_PREVIEW_HEIGHT_SCRIPT = `
 		return bottom;
 	}
 	function measureHeight() {
-		var m = document.getElementById('nao-mcp-story-measure') || document.getElementById('root') || document.body;
+		var m = document.getElementById('root') || document.body;
 		return Math.ceil(Math.max(80, contentBottom(m) + (window.scrollY || document.documentElement.scrollTop || 0)) + 6);
 	}
 	function reportSize() {
@@ -366,11 +365,8 @@ const MCP_PREVIEW_HEIGHT_SCRIPT = `
 	if (typeof ResizeObserver !== 'undefined') {
 		try {
 			var ro = new ResizeObserver(reportSize);
-			var mEl = document.getElementById('nao-mcp-story-measure');
 			var rootEl = document.getElementById('root');
-			if (mEl) {
-				ro.observe(mEl);
-			} else if (rootEl) {
+			if (rootEl) {
 				ro.observe(rootEl);
 			} else {
 				ro.observe(document.body);
