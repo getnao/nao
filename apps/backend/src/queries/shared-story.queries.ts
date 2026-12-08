@@ -696,16 +696,6 @@ export async function decidePendingRowSecurityBypass(sharedStoryId: string, isAp
 	return updated.length > 0;
 }
 
-export async function hasApprovedRowSecurityBypass(storyId: string): Promise<boolean> {
-	const [row] = await db
-		.select({ id: s.sharedStory.id })
-		.from(s.sharedStory)
-		.where(and(eq(s.sharedStory.storyId, storyId), eq(s.sharedStory.rowSecurityBypass, 'approved')))
-		.limit(1)
-		.execute();
-	return row !== undefined;
-}
-
 export async function deleteSharedStoryRecipients(sharedStoryId: string): Promise<void> {
 	await db.delete(s.sharedStoryAccess).where(eq(s.sharedStoryAccess.sharedStoryId, sharedStoryId)).execute();
 	await db

@@ -35,6 +35,7 @@ import {
 	runBy,
 	type StoryExecutionContext,
 	type StoryQueryScope,
+	type StoryViewerOptions,
 } from './live-story';
 import { compileSemanticQuery, describeSemanticLayerCached, type SemanticQuery } from './semantic-layer.service';
 import { canFilterMetrics, dimensionExpression, semanticBindingsFromCode } from './semantic-story-bindings';
@@ -71,9 +72,8 @@ export interface FilterOptionsResult {
 	isComplete: boolean;
 }
 
-interface FilterOptionsExecutionOptions {
+interface FilterOptionsExecutionOptions extends StoryViewerOptions {
 	billingAccessVerifiedProjectId?: string;
-	viewerUserId?: string;
 }
 
 interface StoryFilterContext {
@@ -83,7 +83,7 @@ interface StoryFilterContext {
 	filters: ParsedFilterBlock[];
 	sqlQueries: Record<string, StoredSqlQuery>;
 	/** Option queries run with the access of the story owner. */
-	createExecutionContext: (viewerUserId?: string) => Promise<StoryExecutionContext>;
+	createExecutionContext: (viewerUserId?: string, rowSecurityUserId?: string) => Promise<StoryExecutionContext>;
 	resolveScope: () => Promise<StoryQueryScope>;
 }
 
@@ -151,9 +151,7 @@ async function getFilterOptions(
 		throw new TRPCError({ code: 'NOT_FOUND', message: `Filter "${filterId}" not found in story.` });
 	}
 
-	const viewerUserId = context.chatId
-		? await resolveRestrictedViewerId(context.chatId, requestOptions.viewerUserId)
-		: undefined;
+	const viewerUserId = context.chatId ? await resolveRestrictedViewerId(context.chatId, requestOptions) : undefined;
 	const executionOptions = { ...requestOptions, viewerUserId };
 	if (filter.options?.length && !viewerUserId && !filter.optionsQueryId) {
 		return { options: [...new Set(filter.options)], isComplete: true };
@@ -166,7 +164,7 @@ async function getFilterOptions(
 	const searchText = request.search?.trim().toLocaleLowerCase();
 	const searchPattern = normalizeSearchTerm(request.search);
 	if (viewerUserId) {
-		const executionContext = await context.createExecutionContext(viewerUserId);
+		const executionContext = await context.createExecutionContext(viewerUserId, requestOptions.rowSecurityUserId);
 		const result = await queryFilterOptions(
 			context,
 			filter.id,
@@ -641,7 +639,8 @@ async function loadStoryFilterContext(chatId: string, storySlug: string): Promis
 		code: version.code,
 		filters: getStoryFiltersFromCode(version.code),
 		sqlQueries: await storyQueries.getSqlQueriesFromCode(chatId, version.code),
-		createExecutionContext: (viewerUserId) => createStoryExecutionContext(chatId, viewerUserId),
+		createExecutionContext: (viewerUserId, rowSecurityUserId) =>
+			createStoryExecutionContext(chatId, viewerUserId, rowSecurityUserId),
 		resolveScope: () => resolveChatQueryScope(chatId),
 	};
 }

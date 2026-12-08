@@ -20,7 +20,7 @@ import { isViewableStoryFile } from '../utils/story-file-path';
 import { extractCustomStoryQueryIds } from '../utils/story-query-data';
 import { storyHasLocalState, storyUsesState } from '../utils/story-state-usage';
 import { CustomStoryQueryNotAllowedError, listCustomStoryQueryIds } from './custom-story-query-access';
-import type { RefreshResult, ViewerStoryRequest } from './live-story';
+import type { RefreshResult, StoryViewerOptions, ViewerStoryRequest } from './live-story';
 import {
 	blankViewerNarratives,
 	createOwnerExecutionContext,
@@ -58,12 +58,11 @@ export interface CustomStoryVersionView {
 	hasLocalState: boolean;
 }
 
-interface CustomStoryDataOptions {
+interface CustomStoryDataOptions extends StoryViewerOptions {
 	/** Serve the stored data of a story awaiting its background refresh, instead of refreshing inline. */
 	deferRefresh?: boolean;
 	rerun?: StoryQueryRerun;
 	storyVersionId?: string;
-	viewerUserId?: string;
 }
 
 /** Filters and parameters a viewer chose: the query re-runs with them, as that viewer, instead of reading stored rows. */
@@ -230,13 +229,14 @@ export async function getCustomStoryQueryData(
 		assertStoryFiltersEnabled();
 		return runStoryQueryWithInputs({ id: story.id, chatId }, queryId, options.rerun.inputs, options.rerun.viewerId);
 	}
-	const viewerUserId = await resolveRestrictedViewerId(chatId, options.viewerUserId);
+	const viewerUserId = await resolveRestrictedViewerId(chatId, options);
 	if (viewerUserId) {
 		return getViewerCustomStoryQueryData(story, queryId, {
 			chatId,
 			slug: storySlug,
 			storyVersionId: options.storyVersionId,
 			viewerUserId,
+			rowSecurityUserId: options.rowSecurityUserId,
 		});
 	}
 	if (!story.isLive) {
@@ -381,13 +381,14 @@ export async function getCustomStoryNarratives(
 	options: CustomStoryDataOptions = {},
 ): Promise<StoryNarratives> {
 	const story = await getCustomStory(chatId, storySlug);
-	const viewerUserId = await resolveRestrictedViewerId(chatId, options.viewerUserId);
+	const viewerUserId = await resolveRestrictedViewerId(chatId, options);
 	if (viewerUserId) {
 		return getViewerCustomStoryNarratives(story, {
 			chatId,
 			slug: storySlug,
 			storyVersionId: options.storyVersionId,
 			viewerUserId,
+			rowSecurityUserId: options.rowSecurityUserId,
 		});
 	}
 	if (!story.isLive) {
@@ -485,23 +486,24 @@ export async function getSharedCustomStoryQueryData(
 	versionNumber: number | undefined,
 	viewerUserId: string,
 	inputs?: StoryQueryInputs,
-	dataRightsUserId: string | undefined = viewerUserId,
+	rowSecurityUserId?: string,
 ): Promise<StoryQueryResult> {
 	const version = await getCustomStoryVersionRow(chatId, storySlug, versionNumber);
 	await assertQueryReferencedByVersion(version.id, queryId);
 	return getCustomStoryQueryData(chatId, storySlug, queryId, {
 		rerun: { inputs, viewerId: viewerUserId },
 		storyVersionId: version.id,
-		viewerUserId: dataRightsUserId,
+		viewerUserId,
+		rowSecurityUserId,
 	});
 }
 
 export function getSharedCustomStoryNarratives(
 	chatId: string,
 	storySlug: string,
-	viewerUserId: string | undefined,
+	viewer: StoryViewerOptions,
 ): Promise<StoryNarratives> {
-	return getCustomStoryNarratives(chatId, storySlug, { viewerUserId });
+	return getCustomStoryNarratives(chatId, storySlug, viewer);
 }
 
 export async function getCustomStoryQuerySql(chatId: string, storySlug: string, queryId: string): Promise<string> {

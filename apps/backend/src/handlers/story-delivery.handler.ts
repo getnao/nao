@@ -3,6 +3,7 @@ import { prepareRestrictedStoryCode } from '@nao/shared/story-viewer-restriction
 import {
 	NOTIFICATION_CHANNELS,
 	type NotificationChannel,
+	type RowSecurityBypassStatus,
 	type StoryRefreshNotificationPayload,
 } from '@nao/shared/types';
 
@@ -25,7 +26,7 @@ import {
 } from '../services/notification.service';
 import type { JobScope } from '../services/scheduler.service';
 import { resolveDeliveryRecipientUserIds } from '../services/story-recipients';
-import { hasEffectiveWarehouseRestrictions } from '../services/user-group-context-access.service';
+import { getWarehouseRestrictions, readsOwnerCopy } from '../services/user-group-context-access.service';
 import type { EmailAttachment } from '../types/email';
 import type { ChannelDeliveryAttempt } from '../types/notification';
 import type { StoryDeliveryActivityPayload } from '../types/story-monitoring';
@@ -279,24 +280,28 @@ async function loadDeliveryContext(storyId: string): Promise<DeliveryContext | n
 
 /**
  * Recipients who read the story with its owner's access share the copy that was just refreshed. One whose warehouse
- * access is restricted gets a copy rebuilt with their own, and a failure for one recipient does not hold back the rest.
+ * access is restricted gets a copy rebuilt with their own, with the owner's rows once an admin approved sharing them,
+ * and a failure for one recipient does not hold back the rest.
  */
 async function deliverToRecipients(
 	context: DeliveryContext,
 	queryData: StoryQueryData,
 	skipDeliveries: ChannelDeliveryAttempt[] = [],
 ): Promise<DeliveryOutcome> {
-	const restrictedUserIds = await listRestrictedRecipientIds(context);
+	const ownerId = context.story.userId ?? (await storyQueries.getStoryOwnerId(context.story.id)) ?? null;
+	const share = await sharedStoryQueries.getSharedStoryInfo(context.story.id, context.projectId);
+	const restrictedUserIds = await listRestrictedRecipientIds(context, ownerId, share?.rowSecurityBypass);
 	if (restrictedUserIds.length === 0) {
 		return deliver(context, { queryData }, skipDeliveries);
 	}
 
+	const rowSecurityUserId = share?.rowSecurityBypass === 'approved' && ownerId ? ownerId : undefined;
 	const unrestrictedUserIds = context.recipientUserIds.filter((userId) => !restrictedUserIds.includes(userId));
 	const outcomes = [await attemptDelivery(context, unrestrictedUserIds, skipDeliveries, async () => ({ queryData }))];
 	for (const userId of restrictedUserIds) {
 		outcomes.push(
 			await attemptDelivery(context, [userId], skipDeliveries, () =>
-				buildRestrictedRecipientContent(context, userId),
+				buildRestrictedRecipientContent(context, userId, rowSecurityUserId),
 			),
 		);
 	}
@@ -309,20 +314,29 @@ async function deliverToRecipients(
 	return { succeeded, failed };
 }
 
-async function listRestrictedRecipientIds(context: DeliveryContext): Promise<string[]> {
-	const ownerId = context.story.userId ?? (await storyQueries.getStoryOwnerId(context.story.id));
+async function listRestrictedRecipientIds(
+	context: DeliveryContext,
+	ownerId: string | null,
+	rowSecurityBypass: RowSecurityBypassStatus | null | undefined,
+): Promise<string[]> {
 	const isRestricted = await Promise.all(
 		context.recipientUserIds.map(
 			async (userId) =>
-				userId !== ownerId && (await hasEffectiveWarehouseRestrictions(context.projectId, userId)),
+				userId !== ownerId &&
+				!readsOwnerCopy(await getWarehouseRestrictions(context.projectId, userId), rowSecurityBypass),
 		),
 	);
 	return context.recipientUserIds.filter((_userId, index) => isRestricted[index]);
 }
 
-async function buildRestrictedRecipientContent(context: DeliveryContext, userId: string): Promise<DeliveryContent> {
+async function buildRestrictedRecipientContent(
+	context: DeliveryContext,
+	userId: string,
+	rowSecurityUserId: string | undefined,
+): Promise<DeliveryContent> {
 	const snapshot = await refreshStoryForViewer(context.story, userId, {
 		billingAccessVerifiedProjectId: context.projectId,
+		rowSecurityUserId,
 	});
 	return {
 		queryData: omitAccessDeniedQueries(snapshot.queryData),
