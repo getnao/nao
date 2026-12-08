@@ -29,6 +29,7 @@ export type CustomStoryMcpToolPayload = {
 	chatUrl: string | null;
 	version?: number;
 	buildErrors?: string[];
+	renderErrors?: string[];
 	sourceFiles?: CustomStorySourceFile[];
 	live?: StoryLiveOutput;
 };
@@ -55,6 +56,12 @@ export const STORY_OUTPUT_SCHEMA = {
 		.optional()
 		.describe('Set for a custom story: an interactive app that only renders in nao, so share `url` with the user.'),
 	...CUSTOM_STORY_FIELDS,
+	renderErrors: z
+		.array(z.string())
+		.optional()
+		.describe(
+			'Errors readers will see in the saved story: runtime and data-block errors of a custom story, or charts and maps using columns their query does not return. Fix them with `update_story`.',
+		),
 	code: z.string().nullable().optional().describe('`get_story` only: the markdown of the latest version.'),
 	embedUrl: z
 		.url()
@@ -89,15 +96,24 @@ export function buildStoryToolResult(
 		chatUrl: output.chatUrl,
 	});
 
-	return buildEmbedToolResult({
+	const renderErrors = Array.isArray(output.renderErrors) ? (output.renderErrors as string[]) : [];
+	const result = buildEmbedToolResult({
 		kind: 'story',
 		title,
 		embedUrl: output.embedUrl,
 		naoUrl,
 		jsonPayload: output,
-		structuredBase: { ...slimPayload, ...(output.live !== undefined && { live: output.live }) },
+		structuredBase: {
+			...slimPayload,
+			...(output.live !== undefined && { live: output.live }),
+			...(renderErrors.length > 0 && { renderErrors }),
+		},
 		sandboxHtml: options?.sandboxStoryHtml,
 	});
+	if (renderErrors.length > 0) {
+		result.content.push({ type: 'text', text: describeRenderErrors(title, String(output.id), renderErrors) });
+	}
+	return result;
 }
 
 /** A custom story is a React app that only renders inside nao, so its result carries the link instead of an embed. */
@@ -120,7 +136,15 @@ function describeCustomStoryResult(output: CustomStoryMcpToolPayload): string {
 	if (output.version === 0) {
 		return `**${output.title}** is a draft and is not published yet. Edit its \`sourceFiles\`, then send them to \`update_story\` with story_id "${output.id}" to publish it.`;
 	}
+	if (output.renderErrors?.length) {
+		return describeRenderErrors(output.title, output.id, output.renderErrors);
+	}
 	return `**${output.title}**\n\n[Open in nao](${output.url})`;
+}
+
+function describeRenderErrors(title: string, storyId: string, renderErrors: string[]): string {
+	const errors = renderErrors.map((error) => `- ${error}`).join('\n');
+	return `**${title}** is saved, but readers will see these errors:\n${errors}\n\nFix them and call \`update_story\` with story_id "${storyId}".`;
 }
 
 export function buildChartToolResult(

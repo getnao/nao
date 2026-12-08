@@ -24,6 +24,7 @@ import {
 	isWarehouseSqlEnabled,
 	SemanticQueryCompileError,
 } from '../../services/semantic-layer.service';
+import { checkClassicStoryData } from '../../services/story-errors';
 import { assertCanFileStoryIn, fileNewStoryInFolder } from '../../services/story-folder-move.service';
 import { copyMcpQueriesToStory } from '../../services/story-sql-queries';
 import { pinQueryDataToChat, pinStoryMessageToChat } from '../../utils/chat-message-story';
@@ -402,6 +403,7 @@ function registerContextStoryTools(server: McpServer, ctx: McpContext): void {
 					url: storyUrl(story.id),
 					chatUrl: storyChatUrl(story),
 					...savedLive,
+					...(await savedStoryRenderErrors(story.id, code)),
 				};
 				const result = await buildStoryMcpResultWithSandbox(output, ctx, code, story.chatId);
 				return offerFolders ? withFolderChoice(result, ctx) : result;
@@ -511,10 +513,21 @@ function registerContextStoryTools(server: McpServer, ctx: McpContext): void {
 				url: storyUrl(story.id),
 				chatUrl: storyChatUrl(story),
 				...savedLive,
+				...(await savedStoryRenderErrors(story.id, newCode)),
 			};
 			return buildStoryMcpResultWithSandbox(output, ctx, newCode, effectiveChatId);
 		},
 	});
+}
+
+/** Read back after the live settings are saved, so the check reads the rows the story's readers get. */
+async function savedStoryRenderErrors(storyId: string, code: string): Promise<{ renderErrors?: string[] }> {
+	const story = await storyQueries.getStoryById(storyId);
+	if (!story) {
+		return {};
+	}
+	const renderErrors = await checkClassicStoryData(story, code);
+	return renderErrors.length > 0 ? { renderErrors } : {};
 }
 
 function isLiveOnlyUpdate(input: Record<string, unknown>): boolean {
