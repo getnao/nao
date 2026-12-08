@@ -23,7 +23,7 @@ const mocks = vi.hoisted(() => ({
 	getStoryShareAccess: vi.fn(),
 	addSharedStoryAllowedUsers: vi.fn(),
 	getSharedStoryInfo: vi.fn(),
-	askAdminsToReviewRowSecurity: vi.fn(),
+	settleRowSecurityResets: vi.fn(),
 	getStoryShareRole: vi.fn(),
 	getStoryFolderItem: vi.fn(),
 	findTeamFolderOf: vi.fn(),
@@ -87,7 +87,7 @@ vi.mock('../../src/services/notification.service', () => ({
 	},
 	notifyUsers: mocks.notifyUsers,
 	notifyStoryDeliveryFailed: mocks.notifyStoryDeliveryFailed,
-	askAdminsToReviewRowSecurity: mocks.askAdminsToReviewRowSecurity,
+	settleRowSecurityResets: mocks.settleRowSecurityResets,
 }));
 vi.mock('../../src/services/story-recipients', () => ({
 	resolveDeliveryRecipientUserIds: mocks.resolveDeliveryRecipientUserIds,
@@ -225,9 +225,9 @@ it('asks an admin again when a delivery shares the story with new people', async
 
 	await runScheduledStoryDelivery('story-id');
 
-	expect(mocks.askAdminsToReviewRowSecurity).toHaveBeenCalledWith({
+	expect(mocks.settleRowSecurityResets).toHaveBeenCalledWith({
 		projectId: 'project-id',
-		requesterId: STORY.userId,
+		actorId: STORY.userId,
 		storyIds: ['story-id'],
 	});
 });

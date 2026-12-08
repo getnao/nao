@@ -491,6 +491,24 @@ function resetApprovedRowSecurityBypassQuery(storyIds: string[], projectId: stri
 		.returning({ storyId: s.sharedStory.storyId });
 }
 
+/** Puts back an approval that a change made by an admin reset on the way. */
+export async function restoreApprovedRowSecurityBypass(storyIds: string[], projectId: string): Promise<void> {
+	if (storyIds.length === 0) {
+		return;
+	}
+	await db
+		.update(s.sharedStory)
+		.set({ rowSecurityBypass: 'approved' })
+		.where(
+			and(
+				inArray(s.sharedStory.storyId, storyIds),
+				eq(s.sharedStory.projectId, projectId),
+				eq(s.sharedStory.rowSecurityBypass, 'pending'),
+			),
+		)
+		.execute();
+}
+
 export type SharedStoryUserGrant = { id: string; name: string; email: string; role: ShareRole };
 export type SharedStoryGroupGrant = { id: string; name: string; memberCount: number; role: ShareRole };
 

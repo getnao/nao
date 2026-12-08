@@ -12,7 +12,7 @@ import * as storyQueries from '../queries/story.queries';
 import * as storyDeliveryQueries from '../queries/story-delivery.queries';
 import * as storyFolderQueries from '../queries/story-folder.queries';
 import { logger } from '../utils/logger';
-import { askAdminsToReviewRowSecurity, notifyStorySubscriptionAdded } from './notification.service';
+import { notifyStorySubscriptionAdded, settleRowSecurityResets } from './notification.service';
 import {
 	assertAudienceIncludes,
 	assertAudienceIncludesProject,
@@ -262,7 +262,7 @@ async function notifyStorySubscribers(
 		return;
 	}
 	if (await grantSpecificShareAccess(storyId, projectId, addedUserIds)) {
-		askAdminsToReviewRowSecurity({ projectId, requesterId: owner.id, storyIds: [storyId] });
+		await settleRowSecurityResets({ projectId, actorId: owner.id, storyIds: [storyId] });
 	}
 	await notifyStorySubscriptionAdded({
 		projectId,
