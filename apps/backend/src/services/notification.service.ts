@@ -171,7 +171,7 @@ export async function notifyRowSecurityBypassRequested(params: {
 	await notifyUsers(adminIds, {
 		category: 'shared',
 		title: `${params.requesterName} asks to share a story with their data rights`,
-		body: `Viewers of "${params.storyTitle}" would see ${params.requesterName}'s rows instead of their own. Approve or decline it from the story's sharing settings.`,
+		body: `Viewers of "${params.storyTitle}" would see ${params.requesterName}'s rows instead of their own. Open the story to approve or decline it.`,
 		linkUrl: storyPath(params.storyId),
 		ctaLabel: 'Review sharing',
 		projectId: params.projectId,

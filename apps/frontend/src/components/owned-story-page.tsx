@@ -20,6 +20,7 @@ import { useStoryViewerLiveSettings } from '@/components/side-panel/hooks/use-st
 import { ShareDialog } from '@/components/share-dialog';
 import { StoryPageBody } from '@/components/story-page-body';
 import { StoryAskBar } from '@/components/story-ask-bar';
+import { RowSecurityReviewBanner } from '@/components/row-security-review-banner';
 import { StoryEditPresenceBanner } from '@/components/story-edit-presence-banner';
 import { StoryPageHeader } from '@/components/story-page-header';
 import { useCloseWhenUneditable, useStoryEditSession } from '@/hooks/use-story-edit-session';
@@ -192,6 +193,7 @@ export function OwnedStoryPage({
 			/>
 
 			<StoryEditPresenceBanner presence={presence} />
+			<RowSecurityReviewBanner target={{ kind: 'story', chatId, storySlug }} />
 
 			{story.archivedAt && isOwner && (
 				<div className='flex items-center justify-between gap-3 border-b bg-muted/50 px-4 py-2 md:px-6'>
