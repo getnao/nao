@@ -74,7 +74,9 @@ export const OutputSchema = z.object({
 	render_errors: z
 		.array(z.string())
 		.optional()
-		.describe('Runtime or data-block errors found while rendering the published custom story.'),
+		.describe(
+			'Errors found while rendering the published story: runtime and data-block errors of a custom story, or charts and maps of a classic story that use columns their query does not return.',
+		),
 	refresh_errors: z.array(z.string()).optional().describe("Errors from the story's latest failed data refresh."),
 	message: z.string().optional().describe('What the action did to a custom story draft, and what to do next.'),
 	story_chat_id: z

@@ -10,6 +10,7 @@ import { db } from '../../src/db/db';
 import { renderToMarkdown } from '../../src/lib/markdown';
 import { getStoryByChatAndSlug } from '../../src/queries/story.queries';
 import * as dbtCharts from '../../src/services/dbt-charts.service';
+import type { ToolContext } from '../../src/types/tools';
 import { createToolContext, executeTool } from '../helpers/tool-context';
 
 vi.mock('../../src/db/db', async () => {
@@ -86,6 +87,28 @@ describe('story create', () => {
 		});
 	});
 
+	it('reports a chart that uses a column its query does not return', async () => {
+		const queryResults = new Map([
+			[
+				'query_rev',
+				{ columns: ['month', 'revenue'], data: [{ month: 'Jan', revenue: 10 }], sqlQuery: 'select 1' },
+			],
+		]);
+
+		const output = await createStory(
+			'Monthly revenue',
+			'<chart query_id="query_rev" chart_type="bar" x_axis_key="month" data_key="revnue" title="Revenue" />',
+			queryResults,
+		);
+
+		expect(output).toMatchObject({
+			success: true,
+			render_errors: [
+				'Chart "Revenue" uses "revnue", which query "query_rev" does not return. Its columns: month, revenue.',
+			],
+		});
+	});
+
 	it('reports the latest refresh failure with secrets redacted', async () => {
 		const created = await createStory('Broken refresh');
 		await db.insert(s.activity).values({
@@ -112,7 +135,7 @@ describe('story create', () => {
 	});
 });
 
-function createStory(title: string, code = `# ${title}\n`) {
+function createStory(title: string, code = `# ${title}\n`, queryResults: ToolContext['queryResults'] = new Map()) {
 	const tool = storyTool as Tool<{ action: 'create'; title: string; code: string }, Record<string, unknown>>;
 	return executeTool(
 		tool,
@@ -122,6 +145,7 @@ function createStory(title: string, code = `# ${title}\n`) {
 			userId: USER_ID,
 			projectId: PROJECT_ID,
 			userGroupFeatures: ['storyCreation'],
+			queryResults,
 		}),
 	);
 }

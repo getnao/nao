@@ -26,7 +26,12 @@ import { ensureStoryChat, findEditableStory } from '../../services/editable-stor
 import { getQueryResult } from '../../services/query-result.service';
 import { describeSemanticLayerCached } from '../../services/semantic-layer.service';
 import { acquireStoryEditLock, StoryEditLockedError } from '../../services/story-edit-lock.service';
-import { checkCustomStoryRender, getStoryRefreshErrors } from '../../services/story-errors';
+import {
+	checkClassicStoryData,
+	checkCustomStoryRender,
+	type ClassicStoryDataSource,
+	getStoryRefreshErrors,
+} from '../../services/story-errors';
 import { describeBlockedStoryImages, findBlockedStoryImageSources } from '../../services/story-image';
 import { customStoryAuthoringError, isCustomStoriesEnabled } from '../../services/story-mount';
 import { copyQueriesToStoryChat } from '../../services/story-question';
@@ -190,6 +195,7 @@ async function checkStory(existingStory: DBStory, context: ToolContext): Promise
 	}
 	const refreshErrors = await getStoryRefreshErrors(existingStory.id);
 	if (existingStory.format !== 'custom') {
+		const renderErrors = await checkClassicStoryData(existingStory, latest.code);
 		return {
 			_version: '1',
 			success: true,
@@ -198,6 +204,7 @@ async function checkStory(existingStory: DBStory, context: ToolContext): Promise
 			code: latest.code,
 			title: existingStory.title,
 			...(await storyTemplateWarnings(context, latest.code, existingStory.chatId ?? context.chatId)),
+			...(renderErrors.length > 0 && { render_errors: renderErrors }),
 			...(refreshErrors.length > 0 && { refresh_errors: refreshErrors }),
 		};
 	}
@@ -267,7 +274,8 @@ async function createClassicStory(input: story.Input, slug: string, context: Too
 		await storyFolderQueries.saveStoryInPrivateRoot(userId, projectId, created.storyId, tx);
 		return created;
 	});
-	return { ...(await classicResult(slug, version, context)), story_id: version.storyId };
+	const created = { id: version.storyId, chatId, slug, isLive: false, cacheSchedule: null };
+	return { ...(await classicResult(created, version, context)), story_id: version.storyId };
 }
 
 function alreadyExistsError(existingStory: DBStory): string {
@@ -334,7 +342,7 @@ async function saveClassicVersion(
 			basedOnVersion: latest.version,
 			...agentProvenance(context),
 		});
-		return classicResult(slug, version, context, chatId);
+		return classicResult({ ...existingStory, chatId }, version, context);
 	} catch (error) {
 		if (error instanceof storyQueries.StoryVersionConflictError) {
 			return fail(
@@ -348,12 +356,18 @@ async function saveClassicVersion(
 }
 
 async function classicResult(
-	id: string,
+	savedStory: ClassicStoryDataSource & { chatId: string },
 	version: { version: number; code: string; title: string },
 	context: ToolContext,
-	storyChatId = context.chatId,
 ): Promise<story.Output> {
-	await rememberEditedStory(context, storyChatId, id, version.title, extractQueryIds(version.code));
+	const { slug: id, chatId: storyChatId } = savedStory;
+	const queryIds = extractQueryIds(version.code);
+	await rememberEditedStory(context, storyChatId, id, version.title, queryIds);
+	const renderErrors = await checkClassicStoryData(
+		savedStory,
+		version.code,
+		sameTurnQueryData(context.queryResults, queryIds),
+	);
 	return {
 		_version: '1',
 		success: true,
@@ -363,7 +377,20 @@ async function classicResult(
 		title: version.title,
 		...(await storyTemplateWarnings(context, version.code, storyChatId)),
 		...(await storyBoardReports(context, version.code)),
+		...(renderErrors.length > 0 && { render_errors: renderErrors }),
 	};
+}
+
+function sameTurnQueryData(
+	queryResults: ReadonlyMap<string, QueryResult>,
+	queryIds: Set<string>,
+): Record<string, QueryResult> {
+	return Object.fromEntries(
+		[...queryIds].flatMap((queryId) => {
+			const result = queryResults.get(queryId);
+			return result ? [[queryId, result]] : [];
+		}),
+	);
 }
 
 /**
