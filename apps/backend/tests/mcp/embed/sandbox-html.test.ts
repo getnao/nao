@@ -7,7 +7,7 @@ vi.mock('../../../src/db/db', async () => {
 	return { db: createInMemoryDb() };
 });
 
-import { withMcpPreviewHeightReporting } from '../../../src/mcp/embed/sandbox-html';
+import { shouldPostPreviewHeight, withMcpPreviewHeightReporting } from '../../../src/mcp/embed/sandbox-html';
 
 describe('withMcpPreviewHeightReporting', () => {
 	it.each([
@@ -32,5 +32,36 @@ describe('withMcpPreviewHeightReporting', () => {
 		expect(html).not.toEqual(expect.stringContaining('ro.observe(document.documentElement)'));
 		expect(html).not.toEqual(expect.stringContaining('e.scrollHeight'));
 		expect(html).not.toEqual(expect.stringContaining('b.scrollHeight'));
+		expect(html).toEqual(expect.stringContaining('shouldPostPreviewHeight'));
+	});
+});
+
+describe('shouldPostPreviewHeight', () => {
+	it.each([
+		['posts the first measurement', 630, 640, 0, 0, true],
+		['ignores iframe-driven growth from shell slack', 652, 662, 630, 640, false],
+		['posts when content grows inside a stable iframe', 730, 640, 630, 640, true],
+	])('%s', (_case, measured, viewport, lastPosted, viewportAtPost, expected) => {
+		expect(shouldPostPreviewHeight(measured, viewport, lastPosted, viewportAtPost)).toBe(expected);
+	});
+
+	it('settles while a 100vh slide stage ratchets with the iframe', () => {
+		const posted: number[] = [];
+		let lastPosted = 0;
+		let viewportAtPost = 0;
+		let viewport = 640;
+
+		for (let round = 0; round < 8; round++) {
+			const measured = viewport - 16 + 6;
+			if (shouldPostPreviewHeight(measured, viewport, lastPosted, viewportAtPost)) {
+				posted.push(measured);
+				lastPosted = measured;
+				viewportAtPost = viewport;
+				viewport = Math.min(Math.ceil(measured) + 32, 8000);
+			}
+		}
+
+		expect(posted).toEqual([630]);
+		expect(viewport).toBe(662);
 	});
 });

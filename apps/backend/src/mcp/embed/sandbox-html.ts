@@ -300,6 +300,21 @@ function finalizeSandboxHtml(html: string, footerScript: string): string {
 	return html.replace(/<\/body>\s*<\/html>\s*$/i, `${footerScript}</body></html>`);
 }
 
+export function shouldPostPreviewHeight(
+	measured: number,
+	viewport: number,
+	lastPosted: number,
+	viewportAtPost: number,
+): boolean {
+	if (lastPosted <= 0) {
+		return true;
+	}
+	if (measured === lastPosted) {
+		return false;
+	}
+	return Math.abs(measured - (lastPosted + (viewport - viewportAtPost))) > 8;
+}
+
 /** Lets a self-contained preview tell the nao app shell its height, including custom stories that mount after load. */
 export function withMcpPreviewHeightReporting(html: string): string {
 	const withStyles = injectPreviewHeightStyles(html);
@@ -315,7 +330,9 @@ const MCP_PREVIEW_HEIGHT_SCRIPT = `
 <script>
 (function () {
 	var lastWidth = window.innerWidth;
-	var lastReported = 0;
+	var lastPosted = 0;
+	var viewportAtPost = 0;
+	var shouldPostPreviewHeight = ${shouldPostPreviewHeight.toString()};
 	function contentBottom(el) {
 		var kids = el.children;
 		if (!kids || kids.length === 0) {
@@ -339,8 +356,10 @@ const MCP_PREVIEW_HEIGHT_SCRIPT = `
 	}
 	function reportSize() {
 		var h = Math.min(Math.max(measureHeight(), 80), 8000);
-		if (h === lastReported) return;
-		lastReported = h;
+		var viewport = window.innerHeight;
+		if (!shouldPostPreviewHeight(h, viewport, lastPosted, viewportAtPost)) return;
+		lastPosted = h;
+		viewportAtPost = viewport;
 		if (typeof parent !== 'undefined' && parent !== window) {
 			parent.postMessage({ type: 'nao-embed-size', height: h }, '*');
 		}
