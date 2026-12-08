@@ -1,3 +1,4 @@
+import { LocalizedText, useLocale } from '@/contexts/locale.provider';
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { FilePen } from 'lucide-react';
@@ -39,7 +40,7 @@ export function ContextFileDiff({ path, range }: ContextFileDiffProps) {
 	if (fileDiff.isError && fileDiff.error.data?.code === 'BAD_REQUEST') {
 		return (
 			<div className='flex h-full items-center justify-center text-sm text-muted-foreground'>
-				<p>{range ? 'This historical change is unavailable.' : 'This file no longer has changes.'}</p>
+				<p>{range ? <LocalizedText text={"This historical change is unavailable."} /> : <LocalizedText text={"This file no longer has changes."} />}</p>
 			</div>
 		);
 	}
@@ -47,10 +48,8 @@ export function ContextFileDiff({ path, range }: ContextFileDiffProps) {
 	if (fileDiff.isError || !fileDiff.data || !diff) {
 		return (
 			<div className='flex h-full flex-col items-center justify-center gap-2 text-sm text-muted-foreground'>
-				<p>Failed to load changes</p>
-				<Button variant='outline' size='sm' onClick={() => fileDiff.refetch()}>
-					Retry
-				</Button>
+				<p><LocalizedText text={"Failed to load changes"} /></p>
+				<Button variant='outline' size='sm' onClick={() => fileDiff.refetch()}><LocalizedText text={"Retry"} /></Button>
 			</div>
 		);
 	}
@@ -87,6 +86,7 @@ export function FileDiffPanel({
 	diff: LineDiff;
 	contents?: { old: string; new: string };
 }) {
+	const { t } = useLocale();
 	const markdown = contents && isMarkdownPath(path) ? splitMarkdownFrontmatter(contents) : null;
 	const [view, setView] = useState<DiffView>(markdown?.hasFrontmatterChange ? 'lines' : 'rendered');
 
@@ -101,16 +101,14 @@ export function FileDiffPanel({
 				<span className='font-mono text-xs text-emerald-600 dark:text-emerald-400'>+{diff.additions}</span>
 				<span className='font-mono text-xs text-red-600 dark:text-red-400'>-{diff.deletions}</span>
 				{markdown && (
-					<SegmentedControl label='Diff view' options={DIFF_VIEWS} value={view} onChange={setView} />
+					<SegmentedControl label={t("Diff view")} options={DIFF_VIEWS} value={view} onChange={setView} />
 				)}
 			</div>
 			<div className='min-h-0 flex-1 overflow-auto py-2'>
 				{markdown && view === 'rendered' ? (
 					<>
 						{markdown.hasFrontmatterChange && (
-							<p className='mx-auto max-w-3xl px-8 pt-2 text-xs text-muted-foreground'>
-								The frontmatter changed too, which only Lines shows.
-							</p>
+							<p className='mx-auto max-w-3xl px-8 pt-2 text-xs text-muted-foreground'><LocalizedText text={"The frontmatter changed too, which only Lines shows."} /></p>
 						)}
 						<MarkdownRenderedDiff oldMarkdown={markdown.oldBody} newMarkdown={markdown.newBody} />
 					</>

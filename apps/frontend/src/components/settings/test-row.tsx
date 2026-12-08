@@ -1,3 +1,4 @@
+import { useLocale } from '@/contexts/locale.provider';
 import { TESTS_FOLDER, toExplorerTestPath } from '@nao/shared/test-paths';
 
 import type { ReactNode } from 'react';
@@ -20,6 +21,7 @@ export function TestRow({
 	detail: ReactNode;
 	onOpen: (explorerPath: string) => void;
 }) {
+	const { t: translateSettingsText } = useLocale();
 	return (
 		<li className='flex items-center border-b transition-colors hover:bg-accent/50'>
 			{leading && <span className='flex shrink-0 items-center pl-3'>{leading}</span>}
@@ -27,7 +29,7 @@ export function TestRow({
 				type='button'
 				onClick={() => onOpen(toExplorerTestPath(path))}
 				className='flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 px-3 py-1.5 text-left'
-				title='Open this test'
+				title={translateSettingsText("Open this test")}
 			>
 				{icon}
 				<span className='flex min-w-0 flex-1 flex-col'>

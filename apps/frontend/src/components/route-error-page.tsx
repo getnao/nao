@@ -6,6 +6,7 @@ import type { ErrorComponentProps } from '@tanstack/react-router';
 import SlackIcon from '@/components/icons/slack.svg';
 import { Button } from '@/components/ui/button';
 import { SimpleTooltip } from '@/components/ui/tooltip';
+import { useLocale } from '@/contexts/locale.provider';
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
 import { cn } from '@/lib/utils';
 
@@ -37,6 +38,7 @@ export function RouteErrorPage({
 	const pageUrl = `${window.location.origin}${window.location.pathname}`;
 	const errorReport = getErrorReport(error, componentStack);
 	const errorDetails = getErrorDetails(errorReport, pageUrl);
+	const { t } = useLocale();
 	const { copy: copyForSlack } = useCopyToClipboard();
 	const { isCopied, copy: copyErrorDetails } = useCopyToClipboard();
 	const [sendStatus, setSendStatus] = useState<'idle' | 'sending' | 'sent' | 'failed'>('idle');
@@ -98,29 +100,29 @@ export function RouteErrorPage({
 			<div className='flex max-w-sm flex-col items-center gap-6 text-center'>
 				<TriangleAlert className='size-10 stroke-[1.25] text-primary' aria-hidden />
 				<div className='space-y-2'>
-					<h1 className='text-lg font-medium tracking-tight'>Something went wrong</h1>
+					<h1 className='text-lg font-medium tracking-tight'>{t('Something went wrong')}</h1>
 					<p className='text-sm text-muted-foreground'>
-						We couldn't load this page.{' '}
-						{isHomePage ? 'Reload the app and try again.' : 'Return home and try again.'}
+						{t("We couldn't load this page.")}{' '}
+						{t(isHomePage ? 'Reload the app and try again.' : 'Return home and try again.')}
 					</p>
 				</div>
 				<div className='flex flex-col items-center'>
 					{isHomePage ? (
-						<Button onClick={() => window.location.reload()}>Reload app</Button>
+						<Button onClick={() => window.location.reload()}>{t('Reload app')}</Button>
 					) : (
 						<Button asChild className='rounded-full'>
-							{fullScreen ? <a href='/'>Return to home</a> : <Link to='/'>Return to home</Link>}
+							{fullScreen ? <a href='/'>{t('Return to home')}</a> : <Link to='/'>{t('Return to home')}</Link>}
 						</Button>
 					)}
 					<div className='mt-6 w-full space-y-2 border-t pt-4'>
-						<p className='text-xs text-muted-foreground'>Still having trouble?</p>
+						<p className='text-xs text-muted-foreground'>{t('Still having trouble?')}</p>
 						<div className='flex flex-col items-center justify-center gap-2'>
 							{errorReport && (
-								<SimpleTooltip content={getSendStatusLabel(sendStatus)}>
+								<SimpleTooltip content={t(getSendStatusLabel(sendStatus))}>
 									<Button
 										variant='ghost'
 										size='sm'
-										aria-label={getSendStatusLabel(sendStatus)}
+										aria-label={t(getSendStatusLabel(sendStatus))}
 										disabled={sendStatus === 'sending'}
 										onClick={() => void handleSendError()}
 									>
@@ -133,15 +135,15 @@ export function RouteErrorPage({
 										) : (
 											<Send className='size-3.5' />
 										)}
-										<span>{getSendStatusButtonLabel(sendStatus)}</span>
+										<span>{t(getSendStatusButtonLabel(sendStatus))}</span>
 									</Button>
 								</SimpleTooltip>
 							)}
-							<SimpleTooltip content={getSlackStatusLabel(copyStatus)}>
+							<SimpleTooltip content={t(getSlackStatusLabel(copyStatus))}>
 								<Button
 									variant='ghost'
 									size='sm'
-									aria-label={getSlackStatusLabel(copyStatus)}
+									aria-label={t(getSlackStatusLabel(copyStatus))}
 									disabled={copyStatus === 'copying'}
 									onClick={() => void handleSlack()}
 								>
@@ -152,15 +154,15 @@ export function RouteErrorPage({
 									) : (
 										<SlackIcon className='size-3.5 [&_path]:fill-current' />
 									)}
-									<span>{copyStatus === 'failed' ? 'Try again' : 'Get help on Slack'}</span>
+									<span>{t(copyStatus === 'failed' ? 'Try again' : 'Get help on Slack')}</span>
 								</Button>
 							</SimpleTooltip>
 							{errorDetails && (
-								<SimpleTooltip content={isCopied ? 'Error message copied' : 'Copy error message'}>
+								<SimpleTooltip content={t(isCopied ? 'Error message copied' : 'Copy error message')}>
 									<Button
 										variant='ghost'
 										size='sm'
-										aria-label={isCopied ? 'Error message copied' : 'Copy error message'}
+										aria-label={t(isCopied ? 'Error message copied' : 'Copy error message')}
 										onClick={() => void copyErrorDetails(errorDetails)}
 									>
 										{isCopied ? (
@@ -168,7 +170,7 @@ export function RouteErrorPage({
 										) : (
 											<Copy className='size-3.5' />
 										)}
-										<span>{isCopied ? 'Copied' : 'Copy error message'}</span>
+										<span>{t(isCopied ? 'Copied' : 'Copy error message')}</span>
 									</Button>
 								</SimpleTooltip>
 							)}
@@ -176,14 +178,14 @@ export function RouteErrorPage({
 						{copyStatus === 'failed' && errorDetails && (
 							<div className='space-y-2 rounded-lg border p-3 text-left'>
 								<p className='text-xs text-muted-foreground'>
-									Couldn't copy automatically. Copy these details manually, then open Slack.
+									{t("Couldn't copy automatically. Copy these details manually, then open Slack.")}
 								</p>
 								<pre className='max-h-32 overflow-auto whitespace-pre-wrap break-all rounded-md bg-muted p-2 text-xs'>
 									{errorDetails}
 								</pre>
 								<Button asChild variant='outline' size='sm'>
 									<a href={slackChannelUrl} target='_blank' rel='noopener noreferrer'>
-										Open Slack anyway
+										{t('Open Slack anyway')}
 									</a>
 								</Button>
 							</div>

@@ -9,6 +9,7 @@ import { buildEmailVerificationCallbackUrl } from '@/lib/email-verification';
 import { rememberSignInMethod } from '@/lib/last-sign-in-method';
 import { getSafeRedirectPath } from '@/lib/safe-redirect';
 import { trpc } from '@/main';
+import { useLocale } from '@/contexts/locale.provider';
 
 export const Route = createFileRoute('/signup')({
 	validateSearch: (search: Record<string, unknown>) => ({
@@ -19,6 +20,7 @@ export const Route = createFileRoute('/signup')({
 });
 
 export function SignUp() {
+	const { t } = useLocale();
 	const navigate = useNavigate();
 	const router = useRouter();
 	const { error: oauthError, redirect } = Route.useSearch();
@@ -94,27 +96,27 @@ export function SignUp() {
 			}
 			footer={
 				<>
-					Already have an account?{' '}
+					{t('Already have an account?')}{' '}
 					<Link
 						to='/login'
 						search={{ error: undefined, redirect: safeRedirect ?? undefined }}
 						className='text-violet underline underline-offset-2'
 					>
-						Log in
+						{t('Log in')}
 					</Link>
 				</>
 			}
 		>
-			<FormTextField form={form} name='name' title='Name' placeholder='Joe' className='mb-6' />
+			<FormTextField form={form} name='name' title={t("Name")} placeholder={t("Joe")} className='mb-6' />
 			<FormTextField
 				form={form}
 				name='email'
 				type='email'
-				title='Email'
-				placeholder='joe@gmail.com'
+				title={t("Email")}
+				placeholder={t("joe@gmail.com")}
 				className='mb-6'
 			/>
-			<FormTextField form={form} name='password' type='password' title='Password' className='mb-10' />
+			<FormTextField form={form} name='password' type='password' title={t("Password")} className='mb-10' />
 		</AuthForm>
 	);
 }

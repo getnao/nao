@@ -1,3 +1,5 @@
+import { formatLocaleText } from '@/contexts/locale.provider';
+import { useLocale } from '@/contexts/locale.provider';
 import { toExplorerTestPath } from '@nao/shared/test-paths';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -65,6 +67,8 @@ export function TestDrawerLayout({
 	onSelectRun,
 	onOpenTest,
 }: TestDrawerLayoutProps) {
+	const { t: translateSettingsText } = useLocale();
+	const { t } = useLocale();
 	const panelRef = usePanelRef();
 	const [isOpen, setIsOpen] = useState(false);
 	const { groupElementRef, isAnimating, animate } = useDrawerAnimation();
@@ -221,9 +225,9 @@ export function TestDrawerLayout({
 				defaultSize={TAB_BAR_HEIGHT}
 				onResize={handleResize}
 			>
-				<section className='flex h-full flex-col bg-background' aria-label='Tests'>
+				<section className='flex h-full flex-col bg-background' aria-label={translateSettingsText("Tests")}>
 					<TabBar
-						label='Tests'
+						label={translateSettingsText("Tests")}
 						isBordered={isOpen}
 						leading={
 							<SimpleTooltip
@@ -236,7 +240,7 @@ export function TestDrawerLayout({
 									variant='ghost'
 									className='size-7 shrink-0'
 									onClick={toggle}
-									aria-label={isOpen ? 'Hide the tests' : 'Show the tests'}
+									aria-label={isOpen ? t("Hide the tests") : t("Show the tests")}
 									aria-expanded={isOpen}
 								>
 									{isOpen ? <ChevronDown className='size-3.5' /> : <ChevronUp className='size-3.5' />}
@@ -271,7 +275,7 @@ export function TestDrawerLayout({
 						}
 					>
 						<EditorTab
-							label={tests ? `All tests (${tests.length})` : 'All tests'}
+							label={tests ? formatLocaleText(translateSettingsText, "All tests ({0})", [tests.length]) : t("All tests")}
 							isActive={isOpen && activeTestPath === null}
 							onSelect={() => selectTab(null)}
 						/>

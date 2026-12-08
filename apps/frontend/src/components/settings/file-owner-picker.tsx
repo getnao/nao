@@ -1,3 +1,5 @@
+import { formatLocaleText } from '@/contexts/locale.provider';
+import { LocalizedText, useLocale } from '@/contexts/locale.provider';
 import { useState } from 'react';
 import { Check, TriangleAlert, UserRoundX } from 'lucide-react';
 import type { ContextFileOwner } from '@nao/shared/context-file-header';
@@ -28,6 +30,8 @@ export function FileOwnerPicker({
 	isEditable,
 	onChange,
 }: FileOwnerPickerProps) {
+	const { t: translateSettingsTemplate } = useLocale();
+	const { t } = useLocale();
 	const [isOpen, setIsOpen] = useState(false);
 	const ownerUser = findOwner(owners, owner);
 
@@ -46,7 +50,7 @@ export function FileOwnerPicker({
 			<PopoverTrigger asChild>
 				<button
 					type='button'
-					aria-label={owner ? `Change owner, currently ${ownerUser?.name || owner}` : 'Change owner'}
+					aria-label={owner ? formatLocaleText(translateSettingsTemplate, "Change owner, currently {0}", [ownerUser?.name || owner]) : t("Change owner")}
 					className='flex h-7 max-w-full min-w-0 cursor-pointer items-center rounded-md px-1.5 outline-none hover:bg-accent focus-visible:bg-accent'
 				>
 					{display}
@@ -57,9 +61,9 @@ export function FileOwnerPicker({
 					<OwnersError onRetry={onRetryOwners} />
 				) : (
 					<Command>
-						<CommandInput placeholder='Search users…' />
+						<CommandInput placeholder={t("Search users…")} />
 						<CommandList>
-							<CommandEmpty>{owners ? 'No user found.' : 'Loading users…'}</CommandEmpty>
+							<CommandEmpty>{owners ? <LocalizedText text={"No user found."} /> : <LocalizedText text={"Loading users…"} />}</CommandEmpty>
 							<CommandGroup>
 								{(owners ?? []).map((user) => (
 									<CommandItem
@@ -79,9 +83,7 @@ export function FileOwnerPicker({
 							{owner && (
 								<CommandGroup>
 									<CommandItem value='remove owner' onSelect={() => selectOwner(null)}>
-										<UserRoundX className='size-4 text-muted-foreground' />
-										Remove owner
-									</CommandItem>
+										<UserRoundX className='size-4 text-muted-foreground' /><LocalizedText text={"Remove owner"} /></CommandItem>
 								</CommandGroup>
 							)}
 						</CommandList>
@@ -95,10 +97,8 @@ export function FileOwnerPicker({
 function OwnersError({ onRetry }: { onRetry: () => void }) {
 	return (
 		<div role='alert' className='flex flex-col items-start gap-2 p-3 text-sm'>
-			<span className='text-muted-foreground'>The users of this project could not be loaded.</span>
-			<Button type='button' size='sm' variant='outline' onClick={onRetry}>
-				Retry
-			</Button>
+			<span className='text-muted-foreground'><LocalizedText text={"The users of this project could not be loaded."} /></span>
+			<Button type='button' size='sm' variant='outline' onClick={onRetry}><LocalizedText text={"Retry"} /></Button>
 		</div>
 	);
 }
@@ -113,7 +113,7 @@ function OwnerDisplay({
 	isUnknown: boolean;
 }) {
 	if (!owner) {
-		return <span className='text-sm text-muted-foreground'>Empty</span>;
+		return <span className='text-sm text-muted-foreground'><LocalizedText text={"Empty"} /></span>;
 	}
 	if (isUnknown) {
 		return (

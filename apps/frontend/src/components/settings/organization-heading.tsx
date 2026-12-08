@@ -1,3 +1,5 @@
+import { formatLocaleText } from '@/contexts/locale.provider';
+import { LocalizedText, useLocale } from '@/contexts/locale.provider';
 import { USER_ROLE_LABELS } from '@nao/shared/types';
 import { Check, ChevronsUpDown } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -24,6 +26,8 @@ type OrganizationHeadingProps = {
 };
 
 export function OrganizationHeading({ organization, organizations, canEdit }: OrganizationHeadingProps) {
+	const { t: translateSettingsTemplate } = useLocale();
+	const { t } = useLocale();
 	const queryClient = useQueryClient();
 	const router = useRouter();
 	const [open, setOpen] = useState(false);
@@ -54,7 +58,7 @@ export function OrganizationHeading({ organization, organizations, canEdit }: Or
 						<PopoverTrigger asChild>
 							<button
 								type='button'
-								aria-label={`Switch organization. Current organization: ${organization.name}`}
+								aria-label={formatLocaleText(translateSettingsTemplate, "Switch organization. Current organization: {0}", [organization.name])}
 								aria-expanded={open}
 								className='flex h-8 min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-lg px-1.5 text-lg font-semibold text-foreground transition-colors hover:bg-accent'
 							>
@@ -65,9 +69,9 @@ export function OrganizationHeading({ organization, organizations, canEdit }: Or
 					</h1>
 					<PopoverContent align='start' className='w-64 p-0'>
 						<Command loop>
-							{organizations.length > 5 && <CommandInput placeholder='Search organizations...' />}
+							{organizations.length > 5 && <CommandInput placeholder={t("Search organizations...")} />}
 							<CommandList className='max-h-72'>
-								<CommandEmpty>No organizations found.</CommandEmpty>
+								<CommandEmpty><LocalizedText text={"No organizations found."} /></CommandEmpty>
 								<CommandGroup>
 									{organizations.map((option) => (
 										<CommandItem

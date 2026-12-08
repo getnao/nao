@@ -1,3 +1,6 @@
+import { formatLocaleText } from '@/contexts/locale.provider';
+import { useLocale } from '@/contexts/locale.provider';
+import { LocalizedText } from '@/contexts/locale.provider';
 import { PROVIDER_META } from '@nao/backend/provider-meta';
 import { formatMicroUsd } from '@nao/shared/billing';
 import { providerLabel, providerLabels } from '@nao/shared/types';
@@ -23,6 +26,7 @@ interface LlmProvidersSectionProps {
 const managedModelIds = PROVIDER_META.nao.models.map((model) => model.id);
 
 export function LlmProvidersSection({ isAdmin, providerToEdit, onProviderToEditOpened }: LlmProvidersSectionProps) {
+	const { t: translateSettingsTemplate } = useLocale();
 	const { isOrgAdmin } = usePermissions();
 	const managedCreditStatus = useQuery(trpc.account.getManagedCreditStatus.queryOptions());
 	const managedCreditSummary = useQuery({
@@ -123,7 +127,7 @@ export function LlmProvidersSection({ isAdmin, providerToEdit, onProviderToEditO
 							onCancel={handleCancel}
 							isPending={upsertPending}
 							error={upsertError}
-							title={`Configure ${providerLabel(provider)}`}
+							title={formatLocaleText(translateSettingsTemplate, "Configure {0}", [providerLabel(provider)])}
 						/>
 					);
 				}
@@ -158,7 +162,7 @@ export function LlmProvidersSection({ isAdmin, providerToEdit, onProviderToEditO
 							onCancel={handleCancel}
 							isPending={upsertPending}
 							error={upsertError}
-							title={`Override ${providerLabel(configProvider.provider)}`}
+							title={formatLocaleText(translateSettingsTemplate, "Override {0}", [providerLabel(configProvider.provider)])}
 						/>
 					);
 				}
@@ -200,7 +204,7 @@ export function LlmProvidersSection({ isAdmin, providerToEdit, onProviderToEditO
 							onCancel={handleCancel}
 							isPending={upsertPending}
 							error={upsertError}
-							title={`Edit ${configName}`}
+							title={formatLocaleText(translateSettingsTemplate, "Edit {0}", [configName])}
 						/>
 					);
 				}
@@ -231,7 +235,7 @@ export function LlmProvidersSection({ isAdmin, providerToEdit, onProviderToEditO
 				<div className='flex flex-col gap-3 p-4 rounded-lg border border-dashed border-border'>
 					{!editingState && availableProvidersToAdd.length > 0 && (
 						<div className='grid gap-2'>
-							<label className='text-sm font-medium text-foreground'>Add Provider</label>
+							<label className='text-sm font-medium text-foreground'><LocalizedText text={"Add Provider"} /></label>
 							<div className='flex flex-wrap gap-2'>
 								{availableProvidersToAdd.map((provider) => (
 									<button
@@ -259,7 +263,7 @@ export function LlmProvidersSection({ isAdmin, providerToEdit, onProviderToEditO
 							onCancel={handleCancel}
 							isPending={upsertPending}
 							error={upsertError}
-							title={`Add ${providerLabel(editingState.provider)}`}
+							title={formatLocaleText(translateSettingsTemplate, "Add {0}", [providerLabel(editingState.provider)])}
 							showPlusIcon
 							noWrapper
 						/>
@@ -273,8 +277,8 @@ export function LlmProvidersSection({ isAdmin, providerToEdit, onProviderToEditO
 				availableProvidersToAdd.length === 0 && (
 					<p className='text-sm text-muted-foreground'>
 						{isAdmin
-							? 'No providers configured. Add an API key above.'
-							: 'No providers configured. Contact an admin to set up LLM providers.'}
+							? <LocalizedText text={"No providers configured. Add an API key above."} />
+							: <LocalizedText text={"No providers configured. Contact an admin to set up LLM providers."} />}
 					</p>
 				)}
 		</div>

@@ -32,6 +32,7 @@ import {
 	isCustomStoryViewMode,
 } from '@/components/custom-story/custom-story-view-mode';
 import { useMentionedStoriesContext } from '@/contexts/mentioned-stories';
+import { useLocale } from '@/contexts/locale.provider';
 import { useEffectiveUserGroupFeatures } from '@/hooks/use-effective-user-group-features';
 import { useIsMobile } from '@/hooks/use-is-mobile';
 import { useLiveStoryHint } from '@/hooks/use-live-story-hint';
@@ -166,6 +167,7 @@ export const StoryHeader = memo(function StoryHeader({
 	onDownload,
 	...viewModeControls
 }: StoryHeaderProps) {
+	const { t } = useLocale();
 	const { viewMode } = viewModeControls;
 	const isMobile = useIsMobile();
 	const [isFolderPickerOpen, setIsFolderPickerOpen] = useState(false);
@@ -288,7 +290,7 @@ export const StoryHeader = memo(function StoryHeader({
 								)}
 							>
 								<Activity className='size-3.5 text-foreground' strokeWidth={2.25} />
-								<span className='text-xs font-medium whitespace-nowrap'>Live story</span>
+								<span className='text-xs font-medium whitespace-nowrap'>{t('Live story')}</span>
 								{isLiveUpdating ? (
 									<Loader2 className='size-3.5 animate-spin' strokeWidth={2.25} />
 								) : (
@@ -298,7 +300,7 @@ export const StoryHeader = memo(function StoryHeader({
 						</span>
 					</TooltipTrigger>
 					<TooltipContent>
-						{isLiveUpdating
+						{t(isLiveUpdating
 							? 'Updating...'
 							: isReadonlyMode
 								? isLive
@@ -306,7 +308,7 @@ export const StoryHeader = memo(function StoryHeader({
 									: 'Live mode off'
 								: isLive
 									? 'Live story settings'
-									: 'Enable live mode'}
+									: 'Enable live mode')}
 					</TooltipContent>
 				</Tooltip>
 			</LiveStoryHint>

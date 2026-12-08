@@ -1,3 +1,4 @@
+import { LocalizedText } from '@/contexts/locale.provider';
 import { EllipsisVertical } from 'lucide-react';
 
 import { USER_ROLE_LABELS } from '@nao/shared/types';
@@ -32,7 +33,7 @@ export function TeamMembersList({
 	extraActions,
 }: TeamMembersListProps) {
 	if (members.length === 0) {
-		return <div className='p-4 text-sm text-muted-foreground'>No members found.</div>;
+		return <div className='p-4 text-sm text-muted-foreground'><LocalizedText text={"No members found."} /></div>;
 	}
 
 	const hasActions = isAdmin && (onEdit || onRemove || extraActions);
@@ -41,9 +42,9 @@ export function TeamMembersList({
 		<Table>
 			<TableHeader>
 				<TableRow>
-					<TableHead>Name</TableHead>
-					<TableHead>Email</TableHead>
-					<TableHead>Role</TableHead>
+					<TableHead><LocalizedText text={"Name"} /></TableHead>
+					<TableHead><LocalizedText text={"Email"} /></TableHead>
+					<TableHead><LocalizedText text={"Role"} /></TableHead>
 					{hasActions && <TableHead className='w-0' />}
 				</TableRow>
 			</TableHeader>
@@ -54,11 +55,9 @@ export function TeamMembersList({
 						<TableRow key={member.id}>
 							<TableCell className='font-medium'>
 								{member.name}
-								{isCurrentUser && <span className='text-muted-foreground ml-1'>(you)</span>}
+								{isCurrentUser && <span className='text-muted-foreground ml-1'><LocalizedText text={"(you)"} /></span>}
 								{member.status === 'invited' && (
-									<Badge variant='outline' className='ml-2'>
-										Invited
-									</Badge>
+									<Badge variant='outline' className='ml-2'><LocalizedText text={"Invited"} /></Badge>
 								)}
 								{member.twoFactorEnabled && (
 									<Badge variant='success' className='ml-2'>
@@ -110,12 +109,10 @@ function MemberActions({
 			</DropdownMenuTrigger>
 			<DropdownMenuContent onClick={(e) => e.stopPropagation()}>
 				<DropdownMenuGroup>
-					{onEdit && <DropdownMenuItem onSelect={() => onEdit(member)}>Edit user</DropdownMenuItem>}
+					{onEdit && <DropdownMenuItem onSelect={() => onEdit(member)}><LocalizedText text={"Edit user"} /></DropdownMenuItem>}
 					{extraActions?.(member)}
 					{onRemove && (
-						<DropdownMenuItem className='text-destructive' onSelect={() => onRemove(member)}>
-							Remove
-						</DropdownMenuItem>
+						<DropdownMenuItem className='text-destructive' onSelect={() => onRemove(member)}><LocalizedText text={"Remove"} /></DropdownMenuItem>
 					)}
 				</DropdownMenuGroup>
 			</DropdownMenuContent>

@@ -1,3 +1,4 @@
+import { LocalizedText, useLocale } from '@/contexts/locale.provider';
 import { lazy, Suspense, useEffect, useState } from 'react';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -44,6 +45,7 @@ interface PickedBoundaryFile {
 const GEOJSON_FILE_TYPES = '.geojson,.json,application/geo+json,application/json';
 
 export function SettingsDisplayMap({ isAdmin }: SettingsDisplayMapProps) {
+	const { t } = useLocale();
 	const queryClient = useQueryClient();
 	const agentSettings = useQuery(trpc.project.getAgentSettings.queryOptions());
 
@@ -63,13 +65,13 @@ export function SettingsDisplayMap({ isAdmin }: SettingsDisplayMapProps) {
 
 	return (
 		<SettingsCard
-			title='Maps'
-			description='Allow the agent to render query results on an interactive map (web chat only).'
+			title={t("Maps")}
+			description={t("Allow the agent to render query results on an interactive map (web chat only).")}
 		>
 			<SettingsControlRow
 				id='display-map'
-				label='Enable maps'
-				description='Enables "points", "scatter_bubble" and "choropleth" map types for the agent.'
+				label={t("Enable maps")}
+				description={t("Enables \"points\", \"scatter_bubble\" and \"choropleth\" map types for the agent.")}
 				control={
 					<Switch
 						id='display-map'
@@ -85,6 +87,7 @@ export function SettingsDisplayMap({ isAdmin }: SettingsDisplayMapProps) {
 }
 
 function MapBoundariesLibrary({ isAdmin }: { isAdmin: boolean }) {
+	const { t } = useLocale();
 	const [expandedKey, setExpandedKey] = useState<string | null>(null);
 	const [deleteTarget, setDeleteTarget] = useState<CustomBoundarySet | null>(null);
 
@@ -110,24 +113,22 @@ function MapBoundariesLibrary({ isAdmin }: { isAdmin: boolean }) {
 	return (
 		<div className='flex flex-col gap-3'>
 			<SettingsControlRow
-				label='GeoJSON Boundary Library'
-				description='Custom boundary sets the agent can use for choropleth maps.'
+				label={t("GeoJSON Boundary Library")}
+				description={t("Custom boundary sets the agent can use for choropleth maps.")}
 				control={
 					isAdmin ? (
 						<Button variant='secondary' size='sm' onClick={() => toggleExpanded('__new__')}>
-							<Plus className='size-4' />
-							Add
-						</Button>
+							<Plus className='size-4' /><LocalizedText text={"Add"} /></Button>
 					) : null
 				}
 			/>
 
 			{isLoading ? (
-				<div className='text-sm text-muted-foreground py-1'>Loading…</div>
+				<div className='text-sm text-muted-foreground py-1'><LocalizedText text={"Loading…"} /></div>
 			) : (
 				<div className='flex flex-col gap-1'>
 					{boundaries.length === 0 && expandedKey !== '__new__' && (
-						<Empty>No custom boundary sets yet.</Empty>
+						<Empty><LocalizedText text={"No custom boundary sets yet."} /></Empty>
 					)}
 					{boundaries.map((set) => (
 						<BoundarySetItem
@@ -153,20 +154,15 @@ function MapBoundariesLibrary({ isAdmin }: { isAdmin: boolean }) {
 			<AlertDialog open={!!deleteTarget} onOpenChange={(open) => !open && setDeleteTarget(null)}>
 				<AlertDialogContent>
 					<AlertDialogHeader>
-						<AlertDialogTitle>Delete boundary set</AlertDialogTitle>
-						<AlertDialogDescription>
-							Remove <strong>{deleteTarget?.label}</strong> ({deleteTarget?.key}) from the library? Maps
-							using this set will no longer display regions.
-						</AlertDialogDescription>
+						<AlertDialogTitle><LocalizedText text={"Delete boundary set"} /></AlertDialogTitle>
+						<AlertDialogDescription><LocalizedText text={"Remove "} /><strong>{deleteTarget?.label}</strong> ({deleteTarget?.key}<LocalizedText text={") from the library? Maps using this set will no longer display regions."} /></AlertDialogDescription>
 					</AlertDialogHeader>
 					<AlertDialogFooter>
-						<AlertDialogCancel>Cancel</AlertDialogCancel>
+						<AlertDialogCancel><LocalizedText text={"Cancel"} /></AlertDialogCancel>
 						<AlertDialogAction
 							className='bg-destructive text-destructive-foreground hover:bg-destructive/90'
 							onClick={confirmDelete}
-						>
-							Delete
-						</AlertDialogAction>
+						><LocalizedText text={"Delete"} /></AlertDialogAction>
 					</AlertDialogFooter>
 				</AlertDialogContent>
 			</AlertDialog>
@@ -247,6 +243,7 @@ function BoundaryEditPanel({
 	onClose: () => void;
 	onSaved: () => void;
 }) {
+	const { t } = useLocale();
 	const isEdit = editTarget !== null;
 
 	const [url, setUrl] = useState('');
@@ -438,8 +435,7 @@ function BoundaryEditPanel({
 		: storedFile && `${storedFile.name} · ${formatBytes(storedFile.size)}`;
 	const previewSummary = featureCount != null && propertyKeys.length > 1 && (
 		<p className='text-xs text-muted-foreground'>
-			{featureCount} features · {propertyKeys.length} properties
-		</p>
+			{featureCount}<LocalizedText text={" features · "} />{propertyKeys.length}<LocalizedText text={" properties"} /></p>
 	);
 
 	return (
@@ -450,7 +446,7 @@ function BoundaryEditPanel({
 			)}
 		>
 			<Field
-				label='GeoJSON source'
+				label={t("GeoJSON source")}
 				hint={
 					canUpload
 						? `Upload a .geojson or .json file up to ${formatBytes(MAX_BOUNDARY_FILE_BYTES)}, kept in permanent storage, or paste a public URL.`
@@ -468,7 +464,7 @@ function BoundaryEditPanel({
 								)}
 							>
 								<Upload className='size-4' />
-								{fileSummary ? 'Replace file' : 'Upload file'}
+								{fileSummary ? <LocalizedText text={"Replace file"} /> : <LocalizedText text={"Upload file"} />}
 								<input
 									type='file'
 									accept={GEOJSON_FILE_TYPES}
@@ -493,14 +489,13 @@ function BoundaryEditPanel({
 								<span
 									className={cn('text-xs text-muted-foreground shrink-0', !canUpload && 'opacity-50')}
 								>
-									or
-								</span>
+									<LocalizedText text={"or "} /></span>
 							)}
 							<Input
 								value={url}
 								onChange={(e) => changeUrl(e.target.value)}
 								onBlur={() => loadPreview(url)}
-								placeholder='https://example.com/regions.geojson'
+								placeholder={t("https://example.com/regions.geojson")}
 								disabled={validateMutation.isPending}
 							/>
 						</>
@@ -513,57 +508,52 @@ function BoundaryEditPanel({
 							onClick={fileSummary ? removeFile : () => changeUrl('')}
 							disabled={isReadingFile || validateMutation.isPending}
 						>
-							<X className='size-3.5' />
-							Remove
-						</Button>
+							<X className='size-3.5' /><LocalizedText text={"Remove"} /></Button>
 					)}
 				</div>
 				{loadError && <p className='text-xs text-destructive'>{loadError}</p>}
-				{isLoadingPreview && <p className='text-xs text-muted-foreground'>Loading…</p>}
+				{isLoadingPreview && <p className='text-xs text-muted-foreground'><LocalizedText text={"Loading…"} /></p>}
 				{previewSummary}
 			</Field>
 
 			{previewGeojson && (
-				<Field label='Preview'>
+				<Field label={t("Preview")}>
 					<Suspense fallback={<div className='h-48 w-full rounded-md border' />}>
 						<BoundaryPreviewMap geojson={previewGeojson} />
 					</Suspense>
 				</Field>
 			)}
 
-			<Field label='Label'>
-				<Input value={label} onChange={(e) => setLabel(e.target.value)} placeholder='French postal codes' />
+			<Field label={t("Label")}>
+				<Input value={label} onChange={(e) => setLabel(e.target.value)} placeholder={t("French postal codes")} />
 			</Field>
 
 			<Field
-				label='Key'
+				label={t("Key")}
 				hint={
-					<>
-						Lowercase letters, digits and underscores only. This is the value the agent passes in{' '}
-						<code className='font-mono'>region_boundaries</code>.
+					<><LocalizedText text={"Lowercase letters, digits and underscores only. This is the value the agent passes in"} />{' '}
+						<code className='font-mono'><LocalizedText text={"region_boundaries"} /></code>.
 					</>
 				}
 			>
 				<Input
 					value={key}
 					onChange={(e) => setKey(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '_'))}
-					placeholder='french_postal_codes'
+					placeholder={t("french_postal_codes")}
 					className='font-mono'
 				/>
 			</Field>
 
 			<Field
-				label='Join property'
+				label={t("Join property")}
 				hint={
-					<>
-						The GeoJSON feature property whose value must match the SQL{' '}
-						<code className='font-mono'>region_key</code> column.
-					</>
+					<><LocalizedText text={"The GeoJSON feature property whose value must match the SQL"} />{' '}
+						<code className='font-mono'><LocalizedText text={"region_key"} /></code><LocalizedText text={" column."} /></>
 				}
 			>
 				<Select value={joinProperty} onValueChange={setJoinProperty} disabled={propertyKeys.length === 0}>
 					<SelectTrigger>
-						<SelectValue placeholder='Load the GeoJSON to see available properties…' />
+						<SelectValue placeholder={t("Load the GeoJSON to see available properties…")} />
 					</SelectTrigger>
 					<SelectContent>
 						{propertyKeys.map((prop) => (
@@ -576,18 +566,16 @@ function BoundaryEditPanel({
 			</Field>
 
 			<Field
-				label='Region key hint'
+				label={t("Region key hint")}
 				hint={
-					<>
-						Explains to the agent what values to produce in the{' '}
-						<code className='font-mono'>region_key</code> column, so it writes the right SQL.
-					</>
+					<><LocalizedText text={"Explains to the agent what values to produce in the"} />{' '}
+						<code className='font-mono'><LocalizedText text={"region_key"} /></code><LocalizedText text={" column, so it writes the right SQL."} /></>
 				}
 			>
 				<Textarea
 					value={regionKeyHint}
 					onChange={(e) => setRegionKeyHint(e.target.value)}
-					placeholder='5-digit French postal code (e.g. 75001 for Paris 1st)'
+					placeholder={t("5-digit French postal code (e.g. 75001 for Paris 1st)")}
 					rows={2}
 				/>
 			</Field>
@@ -595,11 +583,9 @@ function BoundaryEditPanel({
 			{saveError && <p className='text-xs text-destructive'>{saveError}</p>}
 
 			<div className='flex justify-end gap-2'>
-				<Button variant='ghost' size='sm' onClick={onClose} disabled={isSaving}>
-					Cancel
-				</Button>
+				<Button variant='ghost' size='sm' onClick={onClose} disabled={isSaving}><LocalizedText text={"Cancel"} /></Button>
 				<Button size='sm' onClick={handleSave} disabled={!canSave || isSaving}>
-					{isSaving ? 'Saving…' : isEdit ? 'Save changes' : 'Add to library'}
+					{isSaving ? <LocalizedText text={"Saving…"} /> : isEdit ? <LocalizedText text={"Save changes"} /> : <LocalizedText text={"Add to library"} />}
 				</Button>
 			</div>
 		</div>

@@ -1,4 +1,5 @@
 import { cn } from '@/lib/utils';
+import { useLocale } from '@/contexts/locale.provider';
 
 export interface SegmentedControlOption<Value extends string> {
 	value: Value;
@@ -22,6 +23,7 @@ export function SegmentedControl<Value extends string>({
 	onChange: (value: Value) => void;
 	className?: string;
 }) {
+	const { t } = useLocale();
 	const selectedIndex = Math.max(
 		0,
 		options.findIndex((option) => option.value === value),
@@ -30,7 +32,7 @@ export function SegmentedControl<Value extends string>({
 	return (
 		<div
 			role='group'
-			aria-label={label}
+			aria-label={t(label)}
 			className={cn('relative grid shrink-0 auto-cols-fr grid-flow-col', className)}
 		>
 			<span
@@ -49,7 +51,7 @@ export function SegmentedControl<Value extends string>({
 						option.value === value ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
 					)}
 				>
-					{option.label}
+					{t(option.label)}
 				</button>
 			))}
 		</div>

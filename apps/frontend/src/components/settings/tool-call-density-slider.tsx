@@ -2,6 +2,7 @@ import { Slider } from 'radix-ui';
 import { TOOL_CALL_DENSITIES, TOOL_CALL_DENSITY_LABELS } from '@nao/shared/types';
 import type { ToolCallDensity } from '@nao/shared/types';
 import { cn } from '@/lib/utils';
+import { useLocale } from '@/contexts/locale.provider';
 
 const THUMB_SIZE_PX = 16;
 
@@ -16,6 +17,7 @@ export const ToolCallDensitySlider = ({
 	onValueChange: (value: ToolCallDensity) => void;
 	disabled?: boolean;
 }) => {
+	const { t } = useLocale();
 	const selectedIndex = densityOptions.findIndex((option) => option.value === value);
 
 	return (
@@ -45,7 +47,7 @@ export const ToolCallDensitySlider = ({
 					))}
 				</Slider.Track>
 				<Slider.Thumb
-					aria-label='Tool call density'
+					aria-label={t('Tool call density')}
 					className={cn(
 						'block size-4 rounded-full border border-transparent bg-brand-gradient shadow-md transition-colors',
 						disabled ? 'cursor-default' : 'cursor-pointer',
@@ -66,7 +68,7 @@ export const ToolCallDensitySlider = ({
 							option.value === value ? 'font-medium text-foreground' : 'text-muted-foreground',
 						)}
 					>
-						{option.label}
+						{t(option.label)}
 					</button>
 				))}
 			</div>

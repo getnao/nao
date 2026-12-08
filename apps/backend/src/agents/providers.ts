@@ -358,7 +358,10 @@ function resolveInferenceOptions(
 	const capabilities = getModelCapabilities(provider, modelId);
 	const thinking = resolveThinking(provider, modelId, capabilities, settings);
 	const extraOverrides = resolveExtraOptions(provider, modelId, capabilities, settings);
-	const providerOverrides = mergeProviderOverrides(thinking.providerOverrides, extraOverrides);
+	const providerOverrides = mergeProviderOverrides(
+		mergeProviderOverrides(thinking.providerOverrides, extraOverrides),
+		providerKind(provider) === 'openaiCompatible' ? settings.openaiCompatibleOptions : undefined,
+	);
 	const thinkingActive = thinking.thinkingActive;
 
 	const callSettings: ModelCallSettings = {};

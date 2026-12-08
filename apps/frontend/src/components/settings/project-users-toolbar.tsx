@@ -1,3 +1,4 @@
+import { LocalizedText, useLocale } from '@/contexts/locale.provider';
 import { ChevronDown, Search, X } from 'lucide-react';
 
 import type { AssignableUserGroup } from '@/components/settings/project-users-table';
@@ -36,6 +37,7 @@ export function ProjectUsersToolbar({
 	onBulkMembershipChange,
 	onClearSelection,
 }: ProjectUsersToolbarProps) {
+	const { t } = useLocale();
 	return (
 		<div className='flex flex-col gap-2 border-b px-4 py-3'>
 			<div className='flex flex-wrap items-center gap-2'>
@@ -45,8 +47,8 @@ export function ProjectUsersToolbar({
 						type='search'
 						value={filters.search}
 						onChange={(event) => onFiltersChange({ ...filters, search: event.target.value })}
-						placeholder='Search by name or email…'
-						aria-label='Search users'
+						placeholder={t("Search by name or email…")}
+						aria-label={t("Search users")}
 						className='h-8 pl-8 text-sm'
 					/>
 				</div>
@@ -80,14 +82,15 @@ function GroupFilter({
 	customGroups: AssignableUserGroup[];
 	onChange: (value: string) => void;
 }) {
+	const { t } = useLocale();
 	return (
 		<Select value={value} onValueChange={onChange}>
-			<SelectTrigger aria-label='Filter by group' className='min-w-40 rounded-md font-normal'>
+			<SelectTrigger aria-label={t("Filter by group")} className='min-w-40 rounded-md font-normal'>
 				<SelectValue />
 			</SelectTrigger>
 			<SelectContent>
-				<SelectItem value={ALL_GROUPS_FILTER}>All groups</SelectItem>
-				<SelectItem value={NO_CUSTOM_GROUP_FILTER}>No custom group</SelectItem>
+				<SelectItem value={ALL_GROUPS_FILTER}><LocalizedText text={"All groups"} /></SelectItem>
+				<SelectItem value={NO_CUSTOM_GROUP_FILTER}><LocalizedText text={"No custom group"} /></SelectItem>
 				{customGroups.length > 0 && <SelectSeparator />}
 				{customGroups.map((group) => (
 					<SelectItem key={group.id} value={group.id}>
@@ -114,35 +117,33 @@ function BulkGroupActions({
 	onMembershipChange: (groupId: string, isMember: boolean) => void;
 	onClearSelection: () => void;
 }) {
+	const { t } = useLocale();
 	const isDisabled = isPending || customGroups.length === 0;
 
 	return (
 		<div
 			role='toolbar'
-			aria-label='Bulk group actions'
+			aria-label={t("Bulk group actions")}
 			className='flex flex-wrap items-center gap-2 rounded-md bg-muted/40 px-3 py-2'
 		>
 			<span className='text-sm font-medium'>
-				{selectedCount} {selectedCount === 1 ? 'user' : 'users'} selected
-			</span>
+				{selectedCount} {selectedCount === 1 ? <LocalizedText text={"user"} /> : <LocalizedText text={"users"} />}<LocalizedText text={" selected"} /></span>
 			<BulkGroupMenu
-				label='Add to group'
+				label={t("Add to group")}
 				groups={customGroups}
 				disabled={isDisabled}
 				onSelectGroup={(groupId) => onMembershipChange(groupId, true)}
 			/>
 			<BulkGroupMenu
-				label='Remove from group'
+				label={t("Remove from group")}
 				groups={customGroups}
 				disabled={isDisabled}
 				onSelectGroup={(groupId) => onMembershipChange(groupId, false)}
 			/>
 			<Button variant='ghost' size='sm' onClick={onClearSelection} disabled={isPending}>
-				<X />
-				Clear selection
-			</Button>
+				<X /><LocalizedText text={"Clear selection"} /></Button>
 			{customGroups.length === 0 && (
-				<span className='text-xs text-muted-foreground'>Create a group to assign users in bulk.</span>
+				<span className='text-xs text-muted-foreground'><LocalizedText text={"Create a group to assign users in bulk."} /></span>
 			)}
 			{error && <span className='text-xs text-destructive'>{error}</span>}
 		</div>

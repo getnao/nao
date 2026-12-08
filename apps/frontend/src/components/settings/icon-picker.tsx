@@ -1,3 +1,5 @@
+import { formatLocaleText } from '@/contexts/locale.provider';
+import { LocalizedText, useLocale } from '@/contexts/locale.provider';
 import { lazy, Suspense, useState } from 'react';
 import type { LucideIcon } from 'lucide-react';
 
@@ -21,6 +23,8 @@ export function IconPicker({
 	label: string;
 	onChange: (name: string | null) => void;
 }) {
+	const { t: translateSettingsTemplate } = useLocale();
+	const { t } = useLocale();
 	const [open, setOpen] = useState(false);
 	const [query, setQuery] = useState('');
 
@@ -33,7 +37,7 @@ export function IconPicker({
 	return (
 		<Popover open={open} onOpenChange={setOpen}>
 			<PopoverTrigger asChild>
-				<Button variant='ghost' size='icon-sm' aria-label={`Change icon for ${label}`} title='Change icon'>
+				<Button variant='ghost' size='icon-sm' aria-label={formatLocaleText(translateSettingsTemplate, "Change icon for {0}", [label])} title={t("Change icon")}>
 					<LucideIconByName name={value} fallback={DefaultIcon} className='size-4' />
 				</Button>
 			</PopoverTrigger>
@@ -42,7 +46,7 @@ export function IconPicker({
 					<Input
 						autoFocus
 						value={query}
-						placeholder='Search icons…'
+						placeholder={t("Search icons…")}
 						className='h-8'
 						onChange={(event) => setQuery(event.target.value)}
 					/>
@@ -51,11 +55,9 @@ export function IconPicker({
 						size='sm'
 						disabled={value === null}
 						onClick={() => select(null)}
-						title='Use the default icon'
+						title={t("Use the default icon")}
 					>
-						<DefaultIcon className='size-4' />
-						Default
-					</Button>
+						<DefaultIcon className='size-4' /><LocalizedText text={"Default"} /></Button>
 				</div>
 				<Suspense fallback={<IconGridLoading />}>
 					<IconPickerGrid query={query} selectedName={value} onSelect={select} />

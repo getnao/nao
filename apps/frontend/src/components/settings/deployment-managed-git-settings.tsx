@@ -3,6 +3,7 @@ import { GitBranch } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ErrorMessage } from '@/components/ui/error-message';
 import { SettingsCard } from '@/components/ui/settings-card';
+import { useLocale } from '@/contexts/locale.provider';
 
 interface DeploymentContextSource {
 	repositoryUrl: string | null;
@@ -31,19 +32,20 @@ export function DeploymentManagedGitSettings({
 	recommendedSetupVisible,
 	onToggleRecommendedSetup,
 }: DeploymentManagedGitSettingsProps) {
+	const { t } = useLocale();
 	const repositoryUrl = contextSource?.repositoryUrl ?? null;
-	const secondaryFacts = contextSource ? getSecondaryFacts(contextSource) : [];
+	const secondaryFacts = contextSource ? getSecondaryFacts(contextSource, t) : [];
 
 	return (
 		<SettingsCard
-			title='Deployment repository'
+			title={t('Deployment repository')}
 			icon={<GitBranch className='size-4' />}
-			description={getDescription(contextSource?.authMethod)}
+			description={t(getDescription(contextSource?.authMethod))}
 			action={
 				repositoryUrl && isHttpUrl(repositoryUrl) ? (
 					<Button size='sm' variant='primary-gradient' asChild>
 						<a href={repositoryUrl} target='_blank' rel='noreferrer'>
-							Open repository
+							{t('Open repository')}
 						</a>
 					</Button>
 				) : undefined
@@ -52,26 +54,24 @@ export function DeploymentManagedGitSettings({
 		>
 			<div className='min-w-0'>
 				<div className='truncate font-mono text-base font-medium text-foreground'>
-					{repositoryUrl ? getRepositoryName(repositoryUrl) : 'Repository unavailable'}
+					{repositoryUrl ? getRepositoryName(repositoryUrl) : t('Repository unavailable')}
 				</div>
-				{secondaryFacts.length > 0 && (
-					<div className='mt-1 truncate text-sm text-muted-foreground'>{secondaryFacts.join(' · ')}</div>
-				)}
+				{secondaryFacts.length > 0 && <div className='mt-1 truncate text-sm text-muted-foreground'>{secondaryFacts.map(t).join(' · ')}</div>}
 				{configurationError && (
 					<div className='mt-3'>
-						<ErrorMessage message={configurationError} />
+						<ErrorMessage message={t(configurationError)} />
 					</div>
 				)}
 				{contextSource?.authMethod === 'public' && (
 					<p className='mt-2 text-xs text-muted-foreground'>
-						Context files are read-only because no access token or SSH deploy key is configured.
+						{t('Context files are read-only because no access token or SSH deploy key is configured.')}
 					</p>
 				)}
 			</div>
 
 			<div className='flex flex-wrap items-center justify-between gap-3 border-t border-border pt-6'>
 				<p className='max-w-2xl text-sm text-muted-foreground'>
-					{getRecommendedSetupMessage(contextSource?.authMethod)}
+					{t(getRecommendedSetupMessage(contextSource?.authMethod))}
 				</p>
 				<Button
 					size='sm'
@@ -80,7 +80,7 @@ export function DeploymentManagedGitSettings({
 					aria-controls={recommendedSetupVisible ? 'recommended-git-setup' : undefined}
 					onClick={onToggleRecommendedSetup}
 				>
-					{recommendedSetupVisible ? 'Hide OAuth setup' : 'Set up Git OAuth'}
+					{t(recommendedSetupVisible ? 'Hide OAuth setup' : 'Set up Git OAuth')}
 				</Button>
 			</div>
 		</SettingsCard>
@@ -104,11 +104,11 @@ function getDescription(authMethod: DeploymentContextSource['authMethod'] | unde
 	return "File Explorer commits and review requests use this repository with the deployment's shared credential.";
 }
 
-function getSecondaryFacts(contextSource: DeploymentContextSource): string[] {
+function getSecondaryFacts(contextSource: DeploymentContextSource, t: (text: string) => string): string[] {
 	return [
-		contextSource.branch ? `Branch ${contextSource.branch}` : null,
-		AUTH_METHOD_LABELS[contextSource.authMethod],
-		contextSource.subpath ? `Subpath ${contextSource.subpath}` : null,
+		contextSource.branch ? `${t('Branch')} ${contextSource.branch}` : null,
+		t(AUTH_METHOD_LABELS[contextSource.authMethod]),
+		contextSource.subpath ? `${t('Subpath')} ${contextSource.subpath}` : null,
 	].filter((fact): fact is string => fact !== null);
 }
 

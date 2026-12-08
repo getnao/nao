@@ -11,7 +11,7 @@ import type { SemanticLayerMode } from '@nao/shared/types';
 
 import type { InternalSkill } from '../../agents/skills';
 import { dbtChartsSkill, listInternalSkills, storyKitSkill } from '../../agents/skills';
-import { Block, Bold, Br, Link, List, ListItem, Location, Span, Title } from '../../lib/markdown';
+import { Block, Bold, Br, Code, Link, List, ListItem, Location, Span, Title } from '../../lib/markdown';
 import { NAO_INTERNAL_MCP_DESCRIPTION } from '../../services/nao-internal-mcp';
 import type { SandboxSecretDefinition } from '../../services/sandbox-secret.service';
 import type { PreloadedSkill, Skill } from '../../services/skill';
@@ -150,9 +150,10 @@ export function SystemPrompt({
 				<Br />
 				Today's date is <Bold>{formatCurrentDate(timezone)}</Bold>.
 				<Br />
-				The user's context, database content included, is defined as files in the project folder: search them
-				for information about a database instead of querying it directly (it's faster and avoids leaking
-				sensitive information).
+				The project folder contains synced context files and database documentation; these may be stale or describe
+				a different source. Search them for notes, but for questions about current database contents use{' '}
+				<Code>execute_sql</Code> with the exact live <Code>database_id</Code> listed under Databases. Do not infer the
+				active warehouse from documentation for another database, a dbt repository, or a semantic-layer source.
 				<Br />
 				Tables and whole schemas from databases {hasStoryLibrary && 'and existing stories or story folders '}
 				can be mentioned using the @ trigger.

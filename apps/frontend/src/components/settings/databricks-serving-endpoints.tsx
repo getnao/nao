@@ -1,3 +1,4 @@
+import { LocalizedText } from '@/contexts/locale.provider';
 import { useMutation } from '@tanstack/react-query';
 import { Loader2, Plus, RefreshCw } from 'lucide-react';
 import { useEffect } from 'react';
@@ -50,7 +51,7 @@ export function DatabricksServingEndpoints({
 	return (
 		<div className='grid gap-2'>
 			<div className='flex items-center justify-between gap-2'>
-				<span className='text-xs text-muted-foreground'>Chat serving endpoints of the workspace</span>
+				<span className='text-xs text-muted-foreground'><LocalizedText text={"Chat serving endpoints of the workspace"} /></span>
 				<Button
 					type='button'
 					variant='outline'
@@ -63,7 +64,7 @@ export function DatabricksServingEndpoints({
 					) : (
 						<RefreshCw className='size-3.5' />
 					)}
-					{listEndpoints.data ? 'Reload endpoints' : 'Load endpoints'}
+					{listEndpoints.data ? <LocalizedText text={"Reload endpoints"} /> : <LocalizedText text={"Load endpoints"} />}
 				</Button>
 			</div>
 
@@ -86,8 +87,8 @@ export function DatabricksServingEndpoints({
 			{endpointsToAdd?.length === 0 && (
 				<p className='text-xs text-muted-foreground'>
 					{listEndpoints.data?.length
-						? 'Every chat serving endpoint is enabled.'
-						: 'This workspace has no chat serving endpoint.'}
+						? <LocalizedText text={"Every chat serving endpoint is enabled."} />
+						: <LocalizedText text={"This workspace has no chat serving endpoint."} />}
 				</p>
 			)}
 

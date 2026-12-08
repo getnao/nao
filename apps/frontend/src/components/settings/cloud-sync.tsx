@@ -1,3 +1,4 @@
+import { formatLocaleText, LocalizedText, useLocale } from '@/contexts/locale.provider';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, CircleAlert, CircleDot, Terminal, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -8,6 +9,7 @@ import { getTimeAgo } from '@/lib/time-ago';
 import { trpc } from '@/main';
 
 export function CloudSyncPanel({ isAdmin }: { isAdmin: boolean }) {
+	const { t } = useLocale();
 	const queryClient = useQueryClient();
 	const refreshedRunId = useRef<string | null>(null);
 	const terminalRef = useRef<HTMLPreElement | null>(null);
@@ -47,6 +49,20 @@ export function CloudSyncPanel({ isAdmin }: { isAdmin: boolean }) {
 	const isCancelling = cancellingRunId === run?.id && (run?.status === 'queued' || run?.status === 'running');
 	const isCompletedWithErrors = run?.status === 'completed_with_errors';
 	const error = startSync.error?.message ?? cancelSync.error?.message ?? run?.error ?? syncState.error?.message;
+	const activityLabel =
+		isSyncing
+			? null
+			: syncingBy
+				? formatLocaleText(t, 'Project is currently being synced by {0}', [syncingBy])
+				: lastSyncedAt
+					? formatLocaleText(
+						t,
+						lastSyncedBy ? 'Last synced {0} by {1}' : 'Last synced {0}',
+						lastSyncedBy
+							? [formatSyncTimeAgo(getTimeAgo(lastSyncedAt.getTime()).humanReadable, t), lastSyncedBy]
+							: [formatSyncTimeAgo(getTimeAgo(lastSyncedAt.getTime()).humanReadable, t)],
+					)
+					: null;
 
 	useEffect(() => {
 		if (
@@ -90,26 +106,24 @@ export function CloudSyncPanel({ isAdmin }: { isAdmin: boolean }) {
 		<div className='flex min-w-0 flex-col gap-3 px-2 py-3'>
 			<p className='break-words pr-2 pl-[13px] text-[11px] text-muted-foreground'>
 				{isAdmin
-					? "Refresh this project's configured databases, repositories, and documentation."
-					: 'Only project admins can start or stop a sync. You can view its status here.'}
+					? <LocalizedText text={"Refresh this project's configured databases, repositories, and documentation."} />
+					: <LocalizedText text={"Only project admins can start or stop a sync. You can view its status here."} />}
 			</p>
 			{run && syncState.data?.available && isAdmin && (
 				<div className='mx-2 min-w-0 overflow-hidden rounded-md border border-white/10 bg-zinc-950 shadow-sm'>
 					<div className='flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-white/10 px-2.5 py-1.5'>
 						<div className='flex min-w-0 items-center gap-1.5 text-[10px] text-zinc-400'>
-							<Terminal className='size-3' />
-							nao sync
-						</div>
+							<Terminal className='size-3' /><LocalizedText text={"nao sync"} /></div>
 						<div className='flex shrink-0 items-center gap-1.5 text-[10px]'>
 							{isCancelling ? (
 								<>
 									<span className='size-1.5 animate-pulse rounded-full bg-violet' />
-									<span className='text-zinc-400'>Cancelling</span>
+									<span className='text-zinc-400'><LocalizedText text={"Cancelling"} /></span>
 								</>
 							) : isSyncing ? (
 								<>
 									<span className='size-1.5 animate-pulse rounded-full bg-violet' />
-									<span className='text-zinc-400'>Running</span>
+									<span className='text-zinc-400'><LocalizedText text={"Running"} /></span>
 									<button
 										type='button'
 										className='ml-1 text-zinc-500 hover:text-zinc-200'
@@ -118,29 +132,27 @@ export function CloudSyncPanel({ isAdmin }: { isAdmin: boolean }) {
 											setCancellingRunId(run.id);
 											cancelSync.mutate();
 										}}
-									>
-										Stop
-									</button>
+									><LocalizedText text={"Stop"} /></button>
 								</>
 							) : isCompletedWithErrors ? (
 								<>
 									<CircleDot className='size-3 text-amber-400' />
-									<span className='text-amber-400'>Completed with errors</span>
+									<span className='text-amber-400'><LocalizedText text={"Completed with errors"} /></span>
 								</>
 							) : isFailed ? (
 								<>
 									<CircleAlert className='size-3 text-red-400' />
-									<span className='text-red-400'>Failed</span>
+									<span className='text-red-400'><LocalizedText text={"Failed"} /></span>
 								</>
 							) : isCancelled ? (
 								<>
 									<X className='size-3' />
-									<span>Cancelled</span>
+									<span><LocalizedText text={"Cancelled"} /></span>
 								</>
 							) : (
 								<>
 									<CheckCircle2 className='size-3 text-emerald-400' />
-									<span className='text-emerald-400'>Complete</span>
+									<span className='text-emerald-400'><LocalizedText text={"Complete"} /></span>
 								</>
 							)}
 						</div>
@@ -155,9 +167,16 @@ export function CloudSyncPanel({ isAdmin }: { isAdmin: boolean }) {
 								terminal.scrollHeight - terminal.scrollTop - terminal.clientHeight < 8;
 						}}
 					>
-						{isCancelling
-							? `${run.logs ? `${run.logs}\n` : ''}Cancelling sync... This may take a minute.`
-							: run.logs || (isSyncing ? 'Waiting for sync to start...' : 'No logs available.')}
+						{isCancelling ? (
+							<>
+								{run.logs ? `${run.logs}\n` : ''}
+								<LocalizedText text={'Cancelling sync... This may take a minute.'} />
+							</>
+						) : run.logs || (
+							isSyncing
+								? <LocalizedText text={'Waiting for sync to start...'} />
+								: <LocalizedText text={'No logs available.'} />
+							)}
 					</pre>
 				</div>
 			)}
@@ -167,18 +186,12 @@ export function CloudSyncPanel({ isAdmin }: { isAdmin: boolean }) {
 						isCompletedWithErrors ? 'text-amber-400' : 'text-destructive'
 					}`}
 				>
-					{error}
+					{t(error)}
 				</p>
 			)}
 			<div className='flex flex-wrap items-center justify-end gap-2 px-2'>
 				<span className='min-w-0 flex-1 break-words text-[10px] text-muted-foreground'>
-					{isSyncing
-						? null
-						: syncingBy
-							? `Project is currently being synced by ${syncingBy}`
-							: lastSyncedAt
-								? `Last synced ${getTimeAgo(lastSyncedAt.getTime()).humanReadable.toLowerCase()}${lastSyncedBy ? ` by ${lastSyncedBy}` : ''}`
-								: null}
+					{activityLabel}
 				</span>
 				{isAdmin && (
 					<Button
@@ -194,10 +207,18 @@ export function CloudSyncPanel({ isAdmin }: { isAdmin: boolean }) {
 							startSync.mutate();
 						}}
 					>
-						{isComplete ? 'Sync again' : isFailed || isCompletedWithErrors ? 'Retry sync' : 'Sync project'}
+						{isComplete ? <LocalizedText text={"Sync again"} /> : isFailed || isCompletedWithErrors ? <LocalizedText text={"Retry sync"} /> : <LocalizedText text={"Sync project"} />}
 					</Button>
 				)}
 			</div>
 		</div>
 	);
+}
+
+function formatSyncTimeAgo(text: string, t: (text: string) => string): string {
+	if (text === 'Just now') {
+		return t(text);
+	}
+	const match = text.match(/^(\d+)(m|h|d|w|mo|y) ago$/);
+	return match ? formatLocaleText(t, `{0}${match[2]} ago`, [match[1]]) : t(text.toLowerCase());
 }

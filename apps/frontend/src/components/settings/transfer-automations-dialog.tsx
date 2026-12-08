@@ -1,3 +1,5 @@
+import { formatLocaleText } from '@/contexts/locale.provider';
+import { useLocale } from '@/contexts/locale.provider';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import type { TransferRecipient } from '@/components/transfer-ownership-dialog';
@@ -11,6 +13,8 @@ interface TransferAutomationsDialogProps {
 
 /** Hands every automation a member owns in the project to another member, e.g. when they leave or are away for long. */
 export function TransferAutomationsDialog({ member, onOpenChange }: TransferAutomationsDialogProps) {
+	const { t: translateSettingsTemplate } = useLocale();
+	const { t } = useLocale();
 	const queryClient = useQueryClient();
 	const ownedAutomations = useQuery({
 		...trpc.automation.countOwnedByUser.queryOptions({ userId: member?.id ?? '' }),
@@ -37,10 +41,10 @@ export function TransferAutomationsDialog({ member, onOpenChange }: TransferAuto
 				transfer.reset();
 				onOpenChange(nextOpen);
 			}}
-			title={`Transfer ${member?.name ?? ''}'s automations`}
+			title={formatLocaleText(translateSettingsTemplate, "Transfer {0}'s automations", [member?.name ?? ''])}
 			description={
 				ownedAutomations.isError
-					? 'Their automations could not be counted. Close this dialog and try again.'
+					? t("Their automations could not be counted. Close this dialog and try again.")
 					: describeOwnedAutomations(member?.name ?? '', automationCount)
 			}
 			recipients={recipients.data}

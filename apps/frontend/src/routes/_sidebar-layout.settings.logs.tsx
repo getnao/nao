@@ -12,6 +12,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { SettingsCard, SettingsPageWrapper } from '@/components/ui/settings-card';
 import { TextShimmer } from '@/components/ui/text-shimmer';
 import { LogsDateRangeFilter } from '@/components/settings/logs-date-range-filter';
+import { useLocale } from '@/contexts/locale.provider';
 import { cn } from '@/lib/utils';
 import { trpc, trpcClient } from '@/main';
 
@@ -53,6 +54,7 @@ type LogEntry = {
 };
 
 function LogsPage() {
+	const { locale, t } = useLocale();
 	const [level, setLevel] = useState<LogLevel | 'all'>('all');
 	const [source, setSource] = useState<LogSource | 'all'>('all');
 	const [range, setRange] = useState<LogsDateRange | undefined>(() => ({
@@ -232,7 +234,7 @@ function LogsPage() {
 
 	const formatTimestamp = (ts: string | Date) => {
 		const d = new Date(ts);
-		return d.toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+		return d.toLocaleTimeString(locale, { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
 	};
 
 	const isRefreshing = showRefresh;
@@ -241,8 +243,8 @@ function LogsPage() {
 		<SettingsPageWrapper>
 			<div className='flex flex-col gap-5'>
 				<div>
-					<h1 className='text-lg font-semibold text-foreground'>Server logs</h1>
-					<p className='text-sm text-muted-foreground'>Real-time backend logs with auto-refresh.</p>
+					<h1 className='text-lg font-semibold text-foreground'>{t('Server logs')}</h1>
+					<p className='text-sm text-muted-foreground'>{t('Real-time backend logs with auto-refresh.')}</p>
 				</div>
 				<div className='flex flex-col gap-12'>
 					<SettingsCard>
@@ -252,11 +254,11 @@ function LogsPage() {
 									<SelectValue />
 								</SelectTrigger>
 								<SelectContent>
-									<SelectItem value='all'>All levels</SelectItem>
-									<SelectItem value='error'>Error</SelectItem>
-									<SelectItem value='warn'>Warn</SelectItem>
-									<SelectItem value='info'>Info</SelectItem>
-									<SelectItem value='debug'>Debug</SelectItem>
+									<SelectItem value='all'>{t('All levels')}</SelectItem>
+									<SelectItem value='error'>{t('Error')}</SelectItem>
+									<SelectItem value='warn'>{t('Warn')}</SelectItem>
+									<SelectItem value='info'>{t('Info')}</SelectItem>
+									<SelectItem value='debug'>{t('Debug')}</SelectItem>
 								</SelectContent>
 							</Select>
 
@@ -265,12 +267,12 @@ function LogsPage() {
 									<SelectValue />
 								</SelectTrigger>
 								<SelectContent>
-									<SelectItem value='all'>All sources</SelectItem>
-									<SelectItem value='http'>HTTP</SelectItem>
-									<SelectItem value='agent'>Agent</SelectItem>
-									<SelectItem value='tool'>Tool</SelectItem>
-									<SelectItem value='system'>System</SelectItem>
-									<SelectItem value='security'>Security</SelectItem>
+									<SelectItem value='all'>{t('All sources')}</SelectItem>
+									<SelectItem value='http'>{t('HTTP')}</SelectItem>
+									<SelectItem value='agent'>{t('Agent')}</SelectItem>
+									<SelectItem value='tool'>{t('Tool')}</SelectItem>
+									<SelectItem value='system'>{t('System log source')}</SelectItem>
+									<SelectItem value='security'>{t('Security')}</SelectItem>
 								</SelectContent>
 							</Select>
 
@@ -282,22 +284,22 @@ function LogsPage() {
 								{copied ? (
 									<>
 										<Copy className='size-3.5' />
-										Copied
+										{t('Copied')}
 									</>
 								) : (
 									<>
 										<Copy className='size-3.5' />
-										Copy
+										{t('Copy')}
 									</>
 								)}
 							</Button>
 							<Button variant='outline' size='sm' onClick={handleRefresh} disabled={isRefreshing}>
 								{isRefreshing ? (
-									<TextShimmer text='Refreshing...' />
+									<TextShimmer text={t('Refreshing...')} />
 								) : (
 									<>
 										<RefreshCw className='size-3.5' />
-										Refresh
+										{t('Refresh')}
 									</>
 								)}
 							</Button>
@@ -310,20 +312,20 @@ function LogsPage() {
 						>
 							{logs.isLoading ? (
 								<div className='flex items-center justify-center h-[280px]'>
-									<TextShimmer text='Loading logs...' />
+								<TextShimmer text={t('Loading logs...')} />
 								</div>
 							) : logs.isError ? (
 								<div className='flex flex-col items-center justify-center h-[280px] gap-2 text-muted-foreground'>
 									<Terminal className='size-8 opacity-30' />
-									<span className='text-sm'>Failed to load logs.</span>
+									<span className='text-sm'>{t('Failed to load logs.')}</span>
 									<Button variant='outline' size='sm' onClick={handleRefresh}>
-										Retry
+										{t('Retry')}
 									</Button>
 								</div>
 							) : !sortedEntries.length ? (
 								<div className='flex flex-col items-center justify-center h-[280px] gap-2 text-muted-foreground'>
 									<Terminal className='size-8 opacity-30' />
-									<span className='text-sm'>No logs yet.</span>
+									<span className='text-sm'>{t('No logs yet.')}</span>
 								</div>
 							) : (
 								<div className='flex flex-col p-1'>
@@ -358,10 +360,11 @@ type LoadMoreHeaderProps = {
 };
 
 function LoadMoreHeader({ isLoading, hasMore, onClick }: LoadMoreHeaderProps) {
+	const { t } = useLocale();
 	if (!hasMore) {
 		return (
 			<div className='flex items-center justify-center gap-2 py-2 text-[11px] text-muted-foreground'>
-				No more older logs
+				{t('No more older logs')}
 			</div>
 		);
 	}
@@ -375,10 +378,10 @@ function LoadMoreHeader({ isLoading, hasMore, onClick }: LoadMoreHeaderProps) {
 			{isLoading ? (
 				<>
 					<Loader2 className='size-3 animate-spin' />
-					Loading older logs…
+					{t('Loading older logs…')}
 				</>
 			) : (
-				<>Pull down or click to load older logs</>
+				<>{t('Pull down or click to load older logs')}</>
 			)}
 		</button>
 	);
@@ -392,6 +395,7 @@ type LogRowProps = {
 };
 
 function LogRow({ entry, expanded, onToggle, formatTimestamp }: LogRowProps) {
+	const { t } = useLocale();
 	const messageRef = useRef<HTMLSpanElement>(null);
 	const [isTruncated, setIsTruncated] = useState(false);
 	const hasContext = Boolean(entry.context && Object.keys(entry.context).length);
@@ -451,7 +455,7 @@ function LogRow({ entry, expanded, onToggle, formatTimestamp }: LogRowProps) {
 						LEVEL_STYLES[entry.level],
 					)}
 				>
-					{entry.level}
+					{t(entry.level.charAt(0).toUpperCase() + entry.level.slice(1))}
 				</Badge>
 				<span
 					className={cn(
@@ -459,7 +463,11 @@ function LogRow({ entry, expanded, onToggle, formatTimestamp }: LogRowProps) {
 						SOURCE_STYLES[entry.source] ?? 'text-muted-foreground',
 					)}
 				>
-					{entry.source}
+					{entry.source === 'http'
+						? t('HTTP')
+						: entry.source === 'system'
+							? t('System log source')
+							: t(entry.source.charAt(0).toUpperCase() + entry.source.slice(1))}
 				</span>
 				<span
 					ref={messageRef}

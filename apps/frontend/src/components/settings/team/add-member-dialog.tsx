@@ -1,3 +1,4 @@
+import { LocalizedText, useLocale } from '@/contexts/locale.provider';
 import { useState } from 'react';
 import { Check, Copy, X } from 'lucide-react';
 import { EMPTY_EMAIL_LIST, EmailListInput, isValidEmail, listEmails } from './email-list-input';
@@ -49,6 +50,7 @@ export function AddMemberDialog({
 	onRetryGroups,
 	onSubmit,
 }: AddMemberDialogProps) {
+	const { t } = useLocale();
 	const [step, setStep] = useState<Step>('emails');
 	const [emailList, setEmailList] = useState<EmailListValue>(EMPTY_EMAIL_LIST);
 	const [selectedGroupIds, setSelectedGroupIds] = useState<string[]>([]);
@@ -140,7 +142,7 @@ export function AddMemberDialog({
 				{step === 'emails' && (
 					<StepForm
 						title={title}
-						description='Paste or type one or more emails, separated by commas, spaces or new lines.'
+						description={t("Paste or type one or more emails, separated by commas, spaces or new lines.")}
 						error={error}
 						onSubmit={submitEmails}
 						submitLabel={emails.length > 1 ? `Add ${emails.length} members` : 'Add member'}
@@ -148,9 +150,7 @@ export function AddMemberDialog({
 						isSubmitting={isSubmitting}
 					>
 						<div className='flex flex-col gap-2'>
-							<label htmlFor='member-emails' className='text-sm font-medium'>
-								Emails
-							</label>
+							<label htmlFor='member-emails' className='text-sm font-medium'><LocalizedText text={"Emails"} /></label>
 							<EmailListInput id='member-emails' value={emailList} onChange={setEmailList} />
 						</div>
 						{groupOptions && !groupsError && (
@@ -167,8 +167,8 @@ export function AddMemberDialog({
 
 				{step === 'names' && (
 					<StepForm
-						title={emailsNeedingName.length > 1 ? 'Create new accounts' : 'Create a new account'}
-						description='No account exists for these emails yet. Check the names we guessed, then create the accounts.'
+						title={emailsNeedingName.length > 1 ? t("Create new accounts") : t("Create a new account")}
+						description={t("No account exists for these emails yet. Check the names we guessed, then create the accounts.")}
 						error={error}
 						onSubmit={submitNames}
 						submitLabel={
@@ -248,11 +248,9 @@ function StepForm({
 function GroupsLoadError({ onRetry }: { onRetry?: () => void }) {
 	return (
 		<div className='flex items-center justify-between gap-3 rounded-lg border p-3'>
-			<p className='text-sm text-destructive'>Failed to load groups.</p>
+			<p className='text-sm text-destructive'><LocalizedText text={"Failed to load groups."} /></p>
 			{onRetry && (
-				<Button type='button' variant='outline' size='sm' onClick={onRetry}>
-					Retry
-				</Button>
+				<Button type='button' variant='outline' size='sm' onClick={onRetry}><LocalizedText text={"Retry"} /></Button>
 			)}
 		</div>
 	);
@@ -276,8 +274,8 @@ function NewAccountNames({
 			<Table>
 				<TableHeader>
 					<TableRow>
-						<TableHead>Email</TableHead>
-						<TableHead>Name</TableHead>
+						<TableHead><LocalizedText text={"Email"} /></TableHead>
+						<TableHead><LocalizedText text={"Name"} /></TableHead>
 						<TableHead className='w-10' />
 					</TableRow>
 				</TableHeader>
@@ -329,21 +327,19 @@ function AddMemberResults({ outcomes, onDone }: { outcomes: AddMemberOutcome[]; 
 	return (
 		<>
 			<DialogHeader>
-				<DialogTitle>{addedCount === 1 ? '1 member added' : `${addedCount} members added`}</DialogTitle>
-				<DialogDescription>Each person added received an email with access.</DialogDescription>
+				<DialogTitle>{addedCount === 1 ? <LocalizedText text={"1 member added"} /> : `${addedCount} members added`}</DialogTitle>
+				<DialogDescription><LocalizedText text={"Each person added received an email with access."} /></DialogDescription>
 			</DialogHeader>
 			{credentials.length > 0 && (
-				<Callout variant='warning' className='text-sm'>
-					Save these temporary passwords now: you won't see them again after closing this dialog.
-				</Callout>
+				<Callout variant='warning' className='text-sm'><LocalizedText text={"Save these temporary passwords now: you won't see them again after closing this dialog."} /></Callout>
 			)}
 			<div className='max-h-80 overflow-y-auto rounded-lg border'>
 				<Table>
 					<TableHeader>
 						<TableRow>
-							<TableHead>Email</TableHead>
-							<TableHead>Details</TableHead>
-							<TableHead>Result</TableHead>
+							<TableHead><LocalizedText text={"Email"} /></TableHead>
+							<TableHead><LocalizedText text={"Details"} /></TableHead>
+							<TableHead><LocalizedText text={"Result"} /></TableHead>
 						</TableRow>
 					</TableHeader>
 					<TableBody>
@@ -362,15 +358,11 @@ function AddMemberResults({ outcomes, onDone }: { outcomes: AddMemberOutcome[]; 
 			<DialogFooter className='sm:justify-between'>
 				{credentials.length > 0 ? (
 					<Button type='button' variant='outline' className='rounded-full' onClick={copyCredentials}>
-						{copied ? <Check className='text-green-500' /> : <Copy />}
-						Copy passwords as CSV
-					</Button>
+						{copied ? <Check className='text-green-500' /> : <Copy />}<LocalizedText text={"Copy passwords as CSV"} /></Button>
 				) : (
 					<span />
 				)}
-				<Button type='button' variant='primary-gradient' className='rounded-full' onClick={onDone}>
-					Done
-				</Button>
+				<Button type='button' variant='primary-gradient' className='rounded-full' onClick={onDone}><LocalizedText text={"Done"} /></Button>
 			</DialogFooter>
 		</>
 	);
@@ -389,13 +381,13 @@ function OutcomeDetails({ outcome }: { outcome: AddMemberOutcome }) {
 function OutcomeBadge({ outcome }: { outcome: AddMemberOutcome }) {
 	switch (outcome.status) {
 		case 'added':
-			return <Badge variant='success'>Added</Badge>;
+			return <Badge variant='success'><LocalizedText text={"Added"} /></Badge>;
 		case 'alreadyMember':
-			return <Badge variant='viewer'>Already a member</Badge>;
+			return <Badge variant='viewer'><LocalizedText text={"Already a member"} /></Badge>;
 		case 'failed':
-			return <Badge variant='error'>Failed</Badge>;
+			return <Badge variant='error'><LocalizedText text={"Failed"} /></Badge>;
 		case 'needsName':
-			return <Badge variant='viewer'>Skipped</Badge>;
+			return <Badge variant='viewer'><LocalizedText text={"Skipped"} /></Badge>;
 	}
 }
 

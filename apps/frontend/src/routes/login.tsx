@@ -18,6 +18,7 @@ import {
 import { rememberSignInMethod } from '@/lib/last-sign-in-method';
 import { getSafeRedirectPath } from '@/lib/safe-redirect';
 import { trpc } from '@/main';
+import { useLocale } from '@/contexts/locale.provider';
 
 export const Route = createFileRoute('/login')({
 	validateSearch: (search: Record<string, unknown>) => ({
@@ -36,6 +37,7 @@ function buildOAuthAuthorizeUrl() {
 }
 
 export function Login() {
+	const { t } = useLocale();
 	const navigate = useNavigate();
 	const router = useRouter();
 	const { error: oauthError, redirect } = Route.useSearch();
@@ -160,7 +162,7 @@ export function Login() {
 							}}
 							className='mb-3 block w-full underline underline-offset-2'
 						>
-							{isSsoMode ? 'Use another sign-in method' : 'Log in with SSO'}
+							{t(isSsoMode ? 'Use another sign-in method' : 'Log in with SSO')}
 						</button>
 						{isUserSignupEnabled && <SignupLink redirect={safeRedirect} />}
 					</>
@@ -171,15 +173,15 @@ export function Login() {
 				form={form}
 				name='email'
 				type='email'
-				title='Email'
-				placeholder='joe@gmail.com'
+				title={t("Email")}
+				placeholder={t("joe@gmail.com")}
 				className='mb-4'
 			/>
 			<FormTextField
 				form={form}
 				name='password'
 				type='password'
-				title='Password'
+				title={t("Password")}
 				className={isUserLoginEnabled && isSmtpSetup.data ? 'mb-2' : 'mb-8'}
 			/>
 			{isUserLoginEnabled && isSmtpSetup.data && (
@@ -188,7 +190,7 @@ export function Login() {
 						to='/forgot-password'
 						className='text-xs text-foreground font-medium underline underline-offset-2'
 					>
-						Forgot password
+						{t('Forgot password')}
 					</Link>
 				</div>
 			)}
@@ -203,21 +205,23 @@ function readChallengeMethod(challenge: object): ChallengeMethod {
 }
 
 function SignupLink({ redirect }: { redirect: string | null }) {
+	const { t } = useLocale();
 	return (
 		<>
-			Don&apos;t have an account?{' '}
+			{t("Don't have an account?")}{' '}
 			<Link
 				to='/signup'
 				search={{ error: undefined, redirect: redirect ?? undefined }}
 				className='text-violet underline underline-offset-2'
 			>
-				Create an account
+				{t('Create an account')}
 			</Link>
 		</>
 	);
 }
 
 function SsoSignInForm({ callbackURL, onError }: { callbackURL: string; onError: (error?: string) => void }) {
+	const { t } = useLocale();
 	const [email, setEmail] = useState('');
 	const [isPending, setIsPending] = useState(false);
 
@@ -239,12 +243,12 @@ function SsoSignInForm({ callbackURL, onError }: { callbackURL: string; onError:
 				type='email'
 				required
 				autoFocus
-				placeholder='you@company.com'
+				placeholder={t("you@company.com")}
 				value={email}
 				onChange={(event) => setEmail(event.target.value)}
 			/>
 			<Button type='submit' variant='primary-gradient' className='h-11 w-full rounded-full' isLoading={isPending}>
-				Continue with SSO
+				{t('Continue with SSO')}
 			</Button>
 		</form>
 	);

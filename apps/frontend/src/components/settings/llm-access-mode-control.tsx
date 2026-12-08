@@ -1,3 +1,5 @@
+import { formatLocaleText } from '@/contexts/locale.provider';
+import { LocalizedText, useLocale } from '@/contexts/locale.provider';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { useState } from 'react';
@@ -11,6 +13,8 @@ import { useLicenseFeatures } from '@/hooks/use-license';
 import { trpc } from '@/main';
 
 export function LlmAccessModeControl() {
+	const { t: translateSettingsText } = useLocale();
+	const { t } = useLocale();
 	const queryClient = useQueryClient();
 	const [confirmActivation, setConfirmActivation] = useState(false);
 	const license = useLicenseFeatures();
@@ -42,15 +46,13 @@ export function LlmAccessModeControl() {
 			<div className='flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between'>
 				<div className='min-w-0'>
 					<div className='flex flex-wrap items-center gap-2'>
-						<label htmlFor='restrict-models-by-user-group' className='text-sm font-medium'>
-							Restrict models by user group
-						</label>
+						<label htmlFor='restrict-models-by-user-group' className='text-sm font-medium'><LocalizedText text={"Restrict models by user group"} /></label>
 						{!license.isLoading && !isLicensed && <UpgradeToEnterprise />}
 					</div>
 					<p className='mt-1 text-xs text-muted-foreground'>
 						{isRestricted
-							? 'Members only see models from credentials assigned to their groups. Applies to every group.'
-							: 'Off: every member can use every model. Turn on to choose models per group.'}
+							? <LocalizedText text={"Members only see models from credentials assigned to their groups. Applies to every group."} />
+							: <LocalizedText text={"Off: every member can use every model. Turn on to choose models per group."} />}
 					</p>
 				</div>
 				<Switch
@@ -67,20 +69,20 @@ export function LlmAccessModeControl() {
 				/>
 			</div>
 			{readiness.isError && (
-				<Callout variant='destructive'>Failed to load the model access configuration.</Callout>
+				<Callout variant='destructive'><LocalizedText text={"Failed to load the model access configuration."} /></Callout>
 			)}
 			{showWarning && <Callout variant='warning'>{warning}</Callout>}
 			{updateMode.error && <Callout variant='destructive'>{updateMode.error.message}</Callout>}
 			<ConfirmationDialog
 				open={confirmActivation}
 				onOpenChange={setConfirmActivation}
-				title='Restrict model access by user group?'
+				title={t("Restrict model access by user group?")}
 				description={
 					readiness.data?.assignedConfigCount === 0
 						? describeAllUsersSeeding(readiness.data.ignoredProviderIds.length)
-						: `${warning ? `${warning} ` : ''}Each user will only be able to run models assigned through their groups.`
+						: formatLocaleText(translateSettingsText, "{0}Each user will only be able to run models assigned through their groups.", [warning ? formatLocaleText(translateSettingsText, "{0}", [warning]) : ''])
 				}
-				confirmLabel='Enable restrictions'
+				confirmLabel={translateSettingsText("Enable restrictions")}
 				confirmVariant='default'
 				isPending={updateMode.isPending}
 				error={updateMode.error?.message}
@@ -99,15 +101,13 @@ export function LlmAccessModeSummary() {
 	return (
 		<section className='flex flex-col gap-1 rounded-lg border p-3 text-sm sm:flex-row sm:items-center sm:justify-between sm:p-4'>
 			<span>
-				<span className='font-medium'>Model access: </span>
+				<span className='font-medium'><LocalizedText text={"Model access: "} /></span>
 				<span className='text-muted-foreground'>
-					{readiness.data.mode === 'user_group' ? 'restricted by user group' : 'every member, every model'}
+					{readiness.data.mode === 'user_group' ? <LocalizedText text={"restricted by user group"} /> : <LocalizedText text={"every member, every model"} />}
 				</span>
 			</span>
 			<Button variant='secondary' size='sm' className='w-fit' asChild>
-				<Link to='/settings/project/user-groups' search={{ tab: 'groups' }}>
-					Manage in Users & Groups
-				</Link>
+				<Link to='/settings/project/user-groups' search={{ tab: 'groups' }}><LocalizedText text={"Manage in Users & Groups"} /></Link>
 			</Button>
 		</section>
 	);

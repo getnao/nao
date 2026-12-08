@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import type { UIMessage } from '@nao/backend/chat';
+import { formatLocaleText, useLocale } from '@/contexts/locale.provider';
 import type { UsageLevel } from '@/components/ui/usage-bar';
 import { cn } from '@/lib/utils';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -34,13 +35,19 @@ function buildTooltipText({
 	percent,
 	tokensUsed,
 	contextWindow,
+	t,
 }: {
 	percent: number;
 	tokensUsed: number;
 	contextWindow: number;
+	t: (text: string) => string;
 }): string {
 	const percentLabel = percent.toFixed(1);
-	return `${percentLabel}% · ${formatTokens(tokensUsed)}/${formatTokens(contextWindow)} context used`;
+	return formatLocaleText(t, '{0}% · {1}/{2} context used', [
+		percentLabel,
+		formatTokens(tokensUsed),
+		formatTokens(contextWindow),
+	]);
 }
 
 const RING_COLORS: Record<UsageLevel, string> = {
@@ -62,9 +69,10 @@ export function ContextWindowRingView({
 	contextWindow: number;
 	className?: string;
 }) {
+	const { t } = useLocale();
 	const clamped = toPercent(tokensUsed, contextWindow);
 	const offset = CIRCUMFERENCE * (1 - clamped / 100);
-	const tooltipText = buildTooltipText({ percent: clamped, tokensUsed, contextWindow });
+	const tooltipText = buildTooltipText({ percent: clamped, tokensUsed, contextWindow, t });
 
 	return (
 		<Tooltip delayDuration={200}>
@@ -125,10 +133,11 @@ export function ContextWindowRing({ className }: { className?: string }) {
 
 /** A labelled bar of how much of the model's context window the conversation fills. */
 export function ContextWindowBar({ tokensUsed, contextWindow }: { tokensUsed: number; contextWindow: number }) {
+	const { t } = useLocale();
 	const percent = toPercent(tokensUsed, contextWindow);
 	return (
 		<UsageBar
-			label='Context'
+			label={t('Context')}
 			detail={`${percent.toFixed(1)}% · ${formatTokens(tokensUsed)}/${formatTokens(contextWindow)}`}
 			percent={percent}
 		/>

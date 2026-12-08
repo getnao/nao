@@ -1,3 +1,5 @@
+import { formatLocaleText } from '@/contexts/locale.provider';
+import { LocalizedText, useLocale } from '@/contexts/locale.provider';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Info, Plus } from 'lucide-react';
 import { useCallback, useState } from 'react';
@@ -24,6 +26,8 @@ import { useSession } from '@/lib/auth-client';
 import { trpc } from '@/main';
 
 export function OrgMembers() {
+	const { t: translateSettingsText } = useLocale();
+	const { t } = useLocale();
 	const { data: session } = useSession();
 	const queryClient = useQueryClient();
 	const membersQuery = useQuery(trpc.organization.getMembers.queryOptions());
@@ -155,16 +159,16 @@ export function OrgMembers() {
 		<>
 			<div className='flex flex-col gap-5'>
 				<div className='flex flex-wrap gap-x-10 gap-y-4 rounded-xl border border-border bg-background p-4'>
-					<OrgUserStat label='Organization members' value={membersQuery.data?.length} />
+					<OrgUserStat label={t("Organization members")} value={membersQuery.data?.length} />
 					<OrgUserStat
-						label='People with access'
+						label={t("People with access")}
 						value={userCountsQuery.data?.totalUsers}
-						hint="Organization members plus people added directly to a project from its Users & Groups page, or created automatically by Slack. They aren't in the list below; see each project's user list."
+						hint={t("Organization members plus people added directly to a project from its Users & Groups page, or created automatically by Slack. They aren't in the list below; see each project's user list.")}
 					/>
 					<OrgUserStat
-						label='Active in the last 90 days'
+						label={t("Active in the last 90 days")}
 						value={userCountsQuery.data?.activeUsers}
-						hint='Distinct people who sent at least one message on any channel.'
+						hint={t("Distinct people who sent at least one message on any channel.")}
 					/>
 				</div>
 				<SettingsCard
@@ -172,20 +176,16 @@ export function OrgMembers() {
 					action={
 						isOrgAdmin ? (
 							<Button variant='secondary' size='sm' onClick={() => setIsAddOpen(true)}>
-								<Plus />
-								Add Member
-							</Button>
+								<Plus /><LocalizedText text={"Add Member"} /></Button>
 						) : undefined
 					}
 				>
 					{membersQuery.isLoading ? (
-						<div className='p-4 text-sm text-muted-foreground'>Loading members...</div>
+						<div className='p-4 text-sm text-muted-foreground'><LocalizedText text={"Loading members..."} /></div>
 					) : membersQuery.isError ? (
 						<div className='p-4 text-sm text-destructive'>
-							<p>Failed to load members.</p>
-							<Button variant='ghost' size='sm' className='mt-2' onClick={() => membersQuery.refetch()}>
-								Retry
-							</Button>
+							<p><LocalizedText text={"Failed to load members."} /></p>
+							<Button variant='ghost' size='sm' className='mt-2' onClick={() => membersQuery.refetch()}><LocalizedText text={"Retry"} /></Button>
 						</div>
 					) : (
 						<TeamMembersList
@@ -200,9 +200,7 @@ export function OrgMembers() {
 										<ResetPasswordAction onClick={() => openResetPasswordDialog(member)} />
 									)}
 									{member.twoFactorEnabled && (
-										<DropdownMenuItem onSelect={() => setResetTwoFactorMember(member)}>
-											Reset two-factor authentication
-										</DropdownMenuItem>
+										<DropdownMenuItem onSelect={() => setResetTwoFactorMember(member)}><LocalizedText text={"Reset two-factor authentication"} /></DropdownMenuItem>
 									)}
 								</>
 							)}
@@ -214,7 +212,7 @@ export function OrgMembers() {
 			<AddMemberDialog
 				open={isAddOpen}
 				onOpenChange={setIsAddOpen}
-				title='Add Members to Organization'
+				title={t("Add Members to Organization")}
 				onSubmit={handleAdd}
 			/>
 
@@ -232,16 +230,16 @@ export function OrgMembers() {
 				open={!!removeMember}
 				onOpenChange={(open) => !open && setRemoveMember(null)}
 				memberName={removeMember?.name ?? ''}
-				description='This will remove the user from the organization. They will lose access to all projects within it.'
+				description={t("This will remove the user from the organization. They will lose access to all projects within it.")}
 				onConfirm={handleRemove}
 			/>
 
 			<ConfirmationDialog
 				open={!!resetTwoFactorMember}
 				onOpenChange={(open) => !open && closeResetTwoFactorDialog()}
-				title={`Reset ${resetTwoFactorMember?.name}'s two-factor authentication?`}
-				description='They will log in with their password only, until they set up two-factor authentication again.'
-				confirmLabel='Reset'
+				title={formatLocaleText(translateSettingsText, "Reset {0}'s two-factor authentication?", [resetTwoFactorMember?.name])}
+				description={t("They will log in with their password only, until they set up two-factor authentication again.")}
+				confirmLabel={translateSettingsText("Reset")}
 				onConfirm={handleResetTwoFactor}
 				isPending={resetTwoFactor.isPending}
 				preventCloseWhilePending
@@ -251,21 +249,19 @@ export function OrgMembers() {
 			<Dialog open={!!resetPasswordMember} onOpenChange={(open) => !open && closeResetPasswordDialog()}>
 				<DialogContent>
 					<DialogHeader>
-						<DialogTitle>Reset {resetPasswordMember?.name}'s password?</DialogTitle>
+						<DialogTitle><LocalizedText text={"Reset "} />{resetPasswordMember?.name}<LocalizedText text={"'s password?"} /></DialogTitle>
 					</DialogHeader>
-					<p className='text-sm text-muted-foreground'>Are you sure you want to do this?</p>
+					<p className='text-sm text-muted-foreground'><LocalizedText text={"Are you sure you want to do this?"} /></p>
 					{resetPasswordError && <p className='text-sm text-destructive'>{resetPasswordError}</p>}
 					<div className='flex justify-end gap-2'>
-						<Button variant='outline' className='rounded-full' onClick={closeResetPasswordDialog}>
-							Cancel
-						</Button>
+						<Button variant='outline' className='rounded-full' onClick={closeResetPasswordDialog}><LocalizedText text={"Cancel"} /></Button>
 						<Button
 							variant='destructive'
 							className='rounded-full'
 							onClick={handleResetPassword}
 							disabled={resetPassword.isPending}
 						>
-							{resetPassword.isPending ? 'Resetting…' : 'Reset password'}
+							{resetPassword.isPending ? <LocalizedText text={"Resetting…"} /> : <LocalizedText text={"Reset password"} />}
 						</Button>
 					</div>
 				</DialogContent>
@@ -280,8 +276,8 @@ export function OrgMembers() {
 			<CloudBillingChangeDialog
 				open={!!seatOffer}
 				onOpenChange={(open) => !open && setSeatOffer(null)}
-				title={`Add a seat for ${seatOffer?.name}`}
-				description={`${seatOffer?.name} has read-only access because every seat is in use. Add a paid seat to give them full access.`}
+				title={formatLocaleText(translateSettingsText, "Add a seat for {0}", [seatOffer?.name])}
+				description={formatLocaleText(translateSettingsText, "{0} has read-only access because every seat is in use. Add a paid seat to give them full access.", [seatOffer?.name])}
 				plan={seatOffer?.plan ?? null}
 				current={
 					seatOffer && {
@@ -319,5 +315,5 @@ function OrgUserStat({ label, value, hint }: { label: string; value?: number; hi
 }
 
 function ResetPasswordAction({ onClick }: { onClick: () => void }) {
-	return <DropdownMenuItem onSelect={onClick}>Reset password</DropdownMenuItem>;
+	return <DropdownMenuItem onSelect={onClick}><LocalizedText text={"Reset password"} /></DropdownMenuItem>;
 }

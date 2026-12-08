@@ -1,3 +1,4 @@
+import { useLocale } from '@/contexts/locale.provider';
 import { Badge } from '@/components/ui/badge';
 import { SettingsCard } from '@/components/ui/settings-card';
 import { cn } from '@/lib/utils';
@@ -137,10 +138,11 @@ const MCP_TOOL_GROUPS: McpToolGroup[] = [
 ];
 
 export function McpToolsCard(modes: McpModes) {
+	const { t } = useLocale();
 	return (
 		<SettingsCard
-			title='Tools'
-			description='Every tool the endpoint ships, and who gets it. Greyed-out groups are off with the current modes.'
+			title={t("Tools")}
+			description={t("Every tool the endpoint ships, and who gets it. Greyed-out groups are off with the current modes.")}
 			className='gap-3'
 			unstyled
 		>
@@ -152,13 +154,14 @@ export function McpToolsCard(modes: McpModes) {
 }
 
 function McpToolGroupSection({ group, active }: { group: McpToolGroup; active: boolean }) {
+	const { t } = useLocale();
 	return (
 		<section className='rounded-lg border border-border overflow-hidden'>
 			<header className='flex items-center gap-2 bg-muted/50 px-3 py-2 border-b border-border'>
-				<h3 className='text-sm font-medium text-foreground'>{group.title}</h3>
+				<h3 className='text-sm font-medium text-foreground'>{t(group.title)}</h3>
 				{group.condition && <ConditionBadge label={group.condition} />}
 				<Badge variant={active ? 'outline' : 'viewer'} className='ml-auto bg-background'>
-					{active ? group.availability : 'Off'}
+					{active ? t(group.availability) : t('Off')}
 				</Badge>
 			</header>
 			<ul className={cn('divide-y divide-border', !active && 'opacity-50')}>
@@ -171,11 +174,12 @@ function McpToolGroupSection({ group, active }: { group: McpToolGroup; active: b
 }
 
 function McpToolRow({ tool }: { tool: McpTool }) {
+	const { t } = useLocale();
 	return (
 		<li className='grid gap-x-4 gap-y-0.5 px-3 py-2 sm:grid-cols-[13rem_1fr] text-xs'>
 			<span className='font-mono font-medium text-foreground truncate'>{tool.name}</span>
 			<span className='text-muted-foreground'>
-				{tool.description}
+				{t(tool.description)}
 				{tool.condition && <ConditionBadge label={tool.condition} className='ml-2 align-middle' />}
 			</span>
 		</li>
@@ -183,9 +187,10 @@ function McpToolRow({ tool }: { tool: McpTool }) {
 }
 
 function ConditionBadge({ label, className }: { label: string; className?: string }) {
+	const { t } = useLocale();
 	return (
 		<Badge variant='context_admin' className={cn('px-1.5 py-0 text-[0.65rem]', className)}>
-			{label}
+			{t(label)}
 		</Badge>
 	);
 }

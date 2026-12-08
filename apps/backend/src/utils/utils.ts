@@ -1,5 +1,7 @@
 import { IncomingHttpHeaders } from 'node:http';
 
+import { APICallError, RetryError } from 'ai';
+
 import { getDeploymentEnvVar } from './deployment-env';
 import { ManagedCreditsExhaustedError } from './error';
 
@@ -36,6 +38,10 @@ export const formatErrorMessageForUI = (error: unknown): string => {
 			requiredBalanceMicroUsd: error.requiredBalanceMicroUsd,
 		});
 	}
+	const rateLimitMessage = getProviderRateLimitMessage(error);
+	if (rateLimitMessage) {
+		return rateLimitMessage;
+	}
 	if (isTypeValidationError(error)) {
 		const payload = error.value;
 		if (isProviderErrorPayload(payload)) {
@@ -53,6 +59,23 @@ export const formatErrorMessageForUI = (error: unknown): string => {
 	const message = error instanceof Error ? error.message.trim() : '';
 	return message || 'An error occurred.';
 };
+
+/** 将模型服务的 TPM 或 HTTP 429 限流错误转换为用户可采取行动的提示。 */
+function getProviderRateLimitMessage(error: unknown): string | null {
+	const providerError = RetryError.isInstance(error) ? error.lastError : error;
+	if (!APICallError.isInstance(providerError)) {
+		return null;
+	}
+
+	const providerDetails = `${providerError.message} ${providerError.responseBody ?? ''}`;
+	if (/instance\s+tpm\s+exhausted|quota[_\s-]*exceeded/i.test(providerDetails)) {
+		return '模型服务在多次等待重试后仍未恢复 TPM（每分钟令牌数）额度。稍后可以重试，或在设置中切换到其他模型。';
+	}
+	if (providerError.statusCode === 429) {
+		return '模型服务在等待重试后仍处于限流状态。稍后可以重试，或切换到其他模型。';
+	}
+	return null;
+}
 
 function isTypeValidationError(error: unknown): error is Error & { value: unknown } {
 	return error instanceof Error && error.name === 'AI_TypeValidationError' && 'value' in error;

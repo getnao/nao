@@ -1,3 +1,4 @@
+import { useLocale } from '@/contexts/locale.provider';
 import { ArrowDown, ArrowUp } from 'lucide-react';
 import { useState } from 'react';
 import type { ReactNode } from 'react';
@@ -97,6 +98,7 @@ const LEADERBOARD_COLUMNS: LeaderboardColumn[] = [
  * highlighted, under the chart of their accuracy against their cost.
  */
 export function ModelLeaderboard({ run }: { run: TestRunWithResults }) {
+	const { t: translateSettingsText } = useLocale();
 	const [sort, setSort] = useState<LeaderboardSort | null>(null);
 	const summaries = run.modelSummaries;
 	const mostAccurate = summaries.at(0);
@@ -130,14 +132,14 @@ export function ModelLeaderboard({ run }: { run: TestRunWithResults }) {
 									<ModelName models={run.models} model={summary} isBold />
 									{summary === mostAccurate && summaries.length > 1 && (
 										<LeaderboardBadge
-											label='Most accurate'
+											label={translateSettingsText("Most accurate")}
 											className='bg-green-600/10 text-green-700 dark:text-green-400'
 										>
 											MA
 										</LeaderboardBadge>
 									)}
 									{summary === bestValue && summary !== mostAccurate && (
-										<LeaderboardBadge label='Best value' className='bg-primary/10 text-primary'>
+										<LeaderboardBadge label={translateSettingsText("Best value")} className='bg-primary/10 text-primary'>
 											BV
 										</LeaderboardBadge>
 									)}

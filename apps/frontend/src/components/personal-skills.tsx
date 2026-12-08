@@ -6,6 +6,7 @@ import type { inferRouterOutputs } from '@trpc/server';
 import type { ReactNode } from 'react';
 
 import { ContextHubSectionIcon } from '@/components/context-hub/context-hub-section-icon';
+import { LocalizedText, useLocale } from '@/contexts/locale.provider';
 import { Avatar } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -297,11 +298,12 @@ export function NewSkillButton({
 	onScopeChange: (scope: NewSkillScope) => void;
 	onCreate: () => void;
 }) {
+	const { t } = useLocale();
 	if (!canCreateTeamSkill) {
 		return (
 			<Button variant='primary-gradient' onClick={onCreate}>
 				<Plus className='size-4' />
-				New personal skill
+				<LocalizedText text='New personal skill' />
 			</Button>
 		);
 	}
@@ -310,7 +312,7 @@ export function NewSkillButton({
 		<div className='flex items-center'>
 			<Button variant='primary-gradient' className='rounded-r-none' onClick={onCreate}>
 				<Plus className='size-4' />
-				New {getScopeOption(scope).word} skill
+				<LocalizedText text='New {0} skill' values={[t(getScopeOption(scope).word)]} />
 			</Button>
 			<DropdownMenu>
 				<DropdownMenuTrigger asChild>
@@ -318,7 +320,7 @@ export function NewSkillButton({
 						variant='primary-gradient'
 						size='icon'
 						className='rounded-l-none border-l border-white/30'
-						aria-label='Choose the kind of skill'
+						aria-label={t('Choose the kind of skill')}
 					>
 						<ChevronDown className='size-4' />
 					</Button>
@@ -348,6 +350,7 @@ export function NewSkillDialog({
 	/** Saves the draft and opens it in the editor, to keep writing it with nao's chat beside it. */
 	onOpenInEditor?: (skill: CreatedSkill) => void;
 }) {
+	const { t } = useLocale();
 	const scope = canCreateTeamSkill ? pickedScope : 'personal';
 	const [title, setTitle] = useState('');
 	const [description, setDescription] = useState('');
@@ -405,39 +408,45 @@ export function NewSkillDialog({
 				>
 					<DialogHeader>
 						<DialogTitle className='flex items-center gap-1.5'>
-							New
-							{canCreateTeamSkill ? (
-								<DropdownMenu>
-									<DropdownMenuTrigger
-										className={cn(
-											'inline-flex cursor-pointer items-center gap-0.5 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring',
-											selected.colorClassName,
-										)}
-									>
-										{selected.word}
-										<ChevronDown className='size-3.5 opacity-60' />
-									</DropdownMenuTrigger>
-									<NewSkillScopeItems scope={scope} onScopeChange={onScopeChange} />
-								</DropdownMenu>
-							) : (
-								<span className={selected.colorClassName}>{selected.word}</span>
-							)}
-							skill
+							<LocalizedText
+								text='New {0} skill'
+								values={[
+									canCreateTeamSkill ? (
+										<DropdownMenu>
+											<DropdownMenuTrigger
+												className={cn(
+													'inline-flex cursor-pointer items-center gap-0.5 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring',
+													selected.colorClassName,
+												)}
+											>
+												{t(selected.word)}
+												<ChevronDown className='size-3.5 opacity-60' />
+											</DropdownMenuTrigger>
+											<NewSkillScopeItems scope={scope} onScopeChange={onScopeChange} />
+										</DropdownMenu>
+									) : (
+										<span className={selected.colorClassName}>{t(selected.word)}</span>
+									),
+								]}
+							/>
 						</DialogTitle>
-						<DialogDescription>{selected.description}</DialogDescription>
+						<DialogDescription>{t(selected.description)}</DialogDescription>
 					</DialogHeader>
 					<label className='flex flex-col gap-1.5 text-sm font-medium'>
-						Name
+						<LocalizedText text='Skill name' />
 						<Input
 							ref={nameInputRef}
 							value={title}
-							placeholder='Weekly orders by store'
+							placeholder={t('Weekly orders by store')}
 							onChange={(event) => setTitle(event.target.value)}
 						/>
 						{name && (
 							<span className='text-xs font-normal text-muted-foreground'>
-								Use it with <span className='font-mono'>/{name}</span>
-								{scope === 'project' && <> · saved as agent/skills/{name}.md</>}
+								<LocalizedText
+									text='Use it with /{0}'
+									values={[<span className='font-mono'>/{name}</span>]}
+								/>
+								{scope === 'project' && <LocalizedText text=' · saved as agent/skills/{0}.md' values={[name]} />}
 							</span>
 						)}
 					</label>
@@ -458,14 +467,14 @@ export function NewSkillDialog({
 								onClick={() => void create(onOpenInEditor).catch(() => undefined)}
 							>
 								<SquarePen className='size-4' />
-								Open in editor
+								{t('Open in editor')}
 							</Button>
 						)}
 						<Button type='button' variant='outline' onClick={close}>
-							Cancel
+							{t('Cancel')}
 						</Button>
 						<Button type='submit' disabled={!name || !body.trim()} isLoading={isCreating}>
-							Create skill
+							{t('Create skill')}
 						</Button>
 					</DialogFooter>
 				</form>
@@ -514,7 +523,7 @@ function NewSkillScopeItems({
 			<DropdownMenuRadioGroup value={scope} onValueChange={(value) => onScopeChange(value as NewSkillScope)}>
 				{NEW_SKILL_SCOPES.map((option) => (
 					<DropdownMenuRadioItem key={option.value} value={option.value} indicator='check'>
-						{option.label}
+						<LocalizedText text={option.label} />
 					</DropdownMenuRadioItem>
 				))}
 			</DropdownMenuRadioGroup>
@@ -677,26 +686,27 @@ function SkillContentFields({
 	onDescriptionChange: (description: string) => void;
 	onBodyChange: (body: string) => void;
 }) {
+	const { t } = useLocale();
 	return (
 		<>
 			<label className='flex flex-col gap-1.5 text-sm font-medium'>
-				When should nao use it?
+				<LocalizedText text='When should nao use it?' />
 				<Textarea
 					className='min-h-16 font-normal'
 					value={description}
-					placeholder='When I ask for last week’s orders by store.'
+					placeholder={t('When I ask for last week’s orders by store.')}
 					onChange={(event) => onDescriptionChange(event.target.value)}
 				/>
 				<span className='text-xs font-normal text-muted-foreground'>
-					nao reads this to pick the skill on its own, without the / command.
+					<LocalizedText text='nao reads this to pick the skill on its own, without the / command.' />
 				</span>
 			</label>
 			<label className='flex flex-col gap-1.5 text-sm font-medium'>
-				Instructions
+				<LocalizedText text='Skill instructions' />
 				<Textarea
 					className='min-h-56 font-mono text-xs leading-relaxed font-normal'
 					value={body}
-					placeholder={'Revenue counts completed orders only.\nShow revenue and order count by store.'}
+					placeholder={t('Revenue counts completed orders only.\nShow revenue and order count by store.')}
 					onChange={(event) => onBodyChange(event.target.value)}
 				/>
 			</label>

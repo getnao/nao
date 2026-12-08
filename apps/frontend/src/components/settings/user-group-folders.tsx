@@ -1,3 +1,6 @@
+import { formatLocaleText } from '@/contexts/locale.provider';
+import { useLocale } from '@/contexts/locale.provider';
+import { LocalizedText } from '@/contexts/locale.provider';
 import { useQuery } from '@tanstack/react-query';
 import { ChevronRight, Folder, FolderPlus, TriangleAlert } from 'lucide-react';
 import { useMemo, useState } from 'react';
@@ -55,11 +58,8 @@ export function UserGroupFolders({
 		<section className='flex min-h-64 flex-col gap-4'>
 			<div className='flex items-start justify-between gap-3'>
 				<div>
-					<h3 className='text-sm font-medium'>Team folders</h3>
-					<p className='mt-1 text-xs text-muted-foreground'>
-						Only members of this group and admins see these story folders and can add stories to them.
-						Stories filed there are shared with the group.
-					</p>
+					<h3 className='text-sm font-medium'><LocalizedText text={"Team folders"} /></h3>
+					<p className='mt-1 text-xs text-muted-foreground'><LocalizedText text={"Only members of this group and admins see these story folders and can add stories to them. Stories filed there are shared with the group."} /></p>
 				</div>
 				{!isLicensed && <UpgradeToEnterprise />}
 				{isLicensed && groupId && (
@@ -69,22 +69,20 @@ export function UserGroupFolders({
 						className='shrink-0 gap-1.5 rounded-full'
 						onClick={() => setIsCreateOpen(true)}
 					>
-						<FolderPlus className='size-3.5' />
-						New folder
-					</Button>
+						<FolderPlus className='size-3.5' /><LocalizedText text={"New folder"} /></Button>
 				)}
 			</div>
 			{openedFolderNames.length > 0 && (
 				<p className='flex items-center gap-1.5 text-xs text-amber-600'>
 					<TriangleAlert className='size-3.5 shrink-0' />
-					{`Saving will make ${openedFolderNames.join(', ')} visible to everyone in the project.`}
+					{<LocalizedText text={"Saving will make {0} visible to everyone in the project."} values={[openedFolderNames.join(', ')]} />}
 				</p>
 			)}
 			<div className='max-h-96 overflow-auto rounded-lg border'>
 				{tree.isLoading ? (
-					<p className='p-3 text-sm text-muted-foreground'>Loading folders...</p>
+					<p className='p-3 text-sm text-muted-foreground'><LocalizedText text={"Loading folders..."} /></p>
 				) : publicFolderRows.length === 0 ? (
-					<p className='p-3 text-sm text-muted-foreground'>No public story folders yet.</p>
+					<p className='p-3 text-sm text-muted-foreground'><LocalizedText text={"No public story folders yet."} /></p>
 				) : (
 					<ul className='divide-y'>
 						{publicFolderRows.map(({ folder, depth }) => (
@@ -140,12 +138,13 @@ function UserGroupFolderRow({
 	blockedReason: string | null;
 	onCheckedChange: (checked: boolean) => void;
 }) {
+	const { t: translateSettingsTemplate } = useLocale();
 	const isDisabled = !isSelected && blockedReason !== null;
 	return (
 		<li className={cn('flex items-center gap-3 p-3', isSelected && 'bg-primary/5')}>
 			<Checkbox
 				checked={isSelected}
-				aria-label={`${path} folder access`}
+				aria-label={formatLocaleText(translateSettingsTemplate, "{0} folder access", [path])}
 				disabled={isDisabled}
 				className='disabled:cursor-default'
 				onCheckedChange={(checked) => onCheckedChange(checked === true)}

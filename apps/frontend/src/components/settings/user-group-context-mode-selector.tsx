@@ -1,3 +1,4 @@
+import { useLocale } from '@/contexts/locale.provider';
 import { cn } from '@/lib/utils';
 
 export function UserGroupContextModeSelector({
@@ -13,16 +14,17 @@ export function UserGroupContextModeSelector({
 	onEverything: () => void;
 	onSpecific: () => void;
 }) {
+	const { t } = useLocale();
 	return (
 		<div className='grid grid-cols-1 gap-2 sm:grid-cols-2'>
 			<ModeButton
-				title='Everything'
+				title={t("Everything")}
 				description={everythingDescription}
 				selected={mode === 'all'}
 				onClick={onEverything}
 			/>
 			<ModeButton
-				title='Specific selection'
+				title={t("Specific selection")}
 				description={specificDescription}
 				selected={mode === 'restricted'}
 				onClick={onSpecific}

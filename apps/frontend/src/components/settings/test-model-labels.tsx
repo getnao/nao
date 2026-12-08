@@ -1,3 +1,5 @@
+import { formatLocaleText } from '@/contexts/locale.provider';
+import { useLocale } from '@/contexts/locale.provider';
 import type { TestModel } from '@nao/backend/test-run';
 
 import type { TestModelColor, TestRunResult } from '@/components/settings/test-run-types';
@@ -32,9 +34,10 @@ export function AttemptDots({
 	results: Pick<TestRunResult, 'id' | 'passed'>[];
 	expected: number;
 }) {
+	const { t: translateSettingsTemplate } = useLocale();
 	const passed = results.filter((result) => result.passed).length;
 	return (
-		<span className='flex items-center gap-1' aria-label={`${passed} of ${results.length} answers passed`}>
+		<span className='flex items-center gap-1' aria-label={formatLocaleText(translateSettingsTemplate, "{0} of {1} answers passed", [passed, results.length])}>
 			<span className='flex gap-0.5'>
 				{results.map((result) => (
 					<span

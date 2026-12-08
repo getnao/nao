@@ -1,4 +1,5 @@
 import { memo, useState } from 'react';
+import { formatLocaleText, LocalizedText, useLocale } from '@/contexts/locale.provider';
 import {
 	ThumbsUp,
 	ThumbsDown,
@@ -48,6 +49,7 @@ export const AssistantMessageActions = memo(function AssistantMessageActions({
 	className?: string;
 	chatId: string;
 }) {
+	const { t } = useLocale();
 	const [feedbackDialogVote, setFeedbackDialogVote] = useState<FeedbackVote>('down');
 	const [feedbackDialogOpen, setFeedbackDialogOpen] = useState(false);
 	const [feedbackCelebration, setFeedbackCelebration] = useState<FeedbackCelebration | null>(null);
@@ -92,7 +94,7 @@ export const AssistantMessageActions = memo(function AssistantMessageActions({
 			const result = await trpcClient.chat.download.query({ chatId, format: 'pdf', ...exportOptions });
 			downloadBase64File(result.filename, result.data, result.mimeType);
 		} catch (error) {
-			setExportError(error instanceof Error ? error.message : 'Export failed');
+			setExportError(error instanceof Error ? error.message : t('Export failed'));
 			console.error('Chat PDF export failed:', error);
 		} finally {
 			setIsExportingPdf(false);
@@ -142,7 +144,7 @@ export const AssistantMessageActions = memo(function AssistantMessageActions({
 					size='icon-sm'
 					onClick={() => copy(getMessageMarkdown(message, exportOptions))}
 					className='relative opacity-50 hover:opacity-100 hover:rounded-full'
-					aria-label='Copy message'
+					aria-label={t('Copy message')}
 				>
 					{isCopied ? <Check className='size-4' /> : <Copy className='size-4' />}
 				</Button>
@@ -153,7 +155,7 @@ export const AssistantMessageActions = memo(function AssistantMessageActions({
 							variant='ghost'
 							size='icon-sm'
 							className='relative opacity-50 hover:opacity-100 hover:rounded-full'
-							aria-label='More actions'
+							aria-label={t('More actions')}
 						>
 							<Ellipsis className='size-4' />
 						</Button>
@@ -163,31 +165,31 @@ export const AssistantMessageActions = memo(function AssistantMessageActions({
 							className='flex items-center justify-between gap-4 px-2 py-1.5 text-xs font-medium cursor-pointer select-none'
 							onClick={(e) => e.stopPropagation()}
 						>
-							<span>Include errors</span>
+							<span><LocalizedText text='Include errors' /></span>
 							<Switch checked={includeErrors} onCheckedChange={setIncludeErrors} />
 						</label>
 						<label
 							className='flex items-center justify-between gap-4 px-2 py-1.5 text-xs font-medium cursor-pointer select-none'
 							onClick={(e) => e.stopPropagation()}
 						>
-							<span>Include SQL</span>
+							<span><LocalizedText text='Include SQL' /></span>
 							<Switch checked={includeSql} onCheckedChange={setIncludeSql} />
 						</label>
 						<label
 							className='flex items-center justify-between gap-4 px-2 py-1.5 text-xs font-medium cursor-pointer select-none'
 							onClick={(e) => e.stopPropagation()}
 						>
-							<span>Include scripts</span>
+							<span><LocalizedText text='Include scripts' /></span>
 							<Switch checked={includeCode} onCheckedChange={setIncludeCode} />
 						</label>
 						<DropdownMenuSeparator />
 						<DropdownMenuItem onSelect={handleCopyChat}>
 							<ClipboardCopy />
-							<span>Copy chat to Markdown</span>
+							<span><LocalizedText text='Copy chat to Markdown' /></span>
 						</DropdownMenuItem>
 						<DropdownMenuItem onSelect={handleExportMarkdown}>
 							<FileText />
-							<span>Export chat to Markdown</span>
+							<span><LocalizedText text='Export chat to Markdown' /></span>
 						</DropdownMenuItem>
 						<DropdownMenuItem
 							disabled={isExportingPdf}
@@ -197,14 +199,14 @@ export const AssistantMessageActions = memo(function AssistantMessageActions({
 							}}
 						>
 							{isExportingPdf ? <Loader2 className='animate-spin' /> : <FileDown />}
-							<span>{isExportingPdf ? 'Generating PDF…' : 'Export chat to PDF'}</span>
+							<span>{isExportingPdf ? t('Generating PDF…') : t('Export chat to PDF')}</span>
 						</DropdownMenuItem>
 						{isSaveAsTestAvailable && (
 							<>
 								<DropdownMenuSeparator />
 								<DropdownMenuItem onSelect={handleSaveAsTest}>
 									<FlaskConical />
-									<span>Save as test</span>
+									<span><LocalizedText text='Save as test' /></span>
 								</DropdownMenuItem>
 							</>
 						)}
@@ -250,6 +252,7 @@ export function FeedbackButton({
 	subject?: string;
 	size?: 'sm' | 'md';
 }) {
+	const { t } = useLocale();
 	const { Icon, label, selectedClassName, iconAnimationClassName, confettiColors } = FEEDBACK_BUTTON_CONFIG[vote];
 	const isCelebrating = celebrationKey !== undefined;
 
@@ -263,7 +266,7 @@ export function FeedbackButton({
 				'relative hover:rounded-full',
 				isSelected ? cn(selectedClassName, 'rounded-full transition-colors') : 'opacity-50 hover:opacity-100',
 			)}
-			aria-label={`${label} ${subject}`}
+			aria-label={`${t(label)} ${t(subject)}`}
 			aria-pressed={isSelected}
 		>
 			<Icon
@@ -349,10 +352,11 @@ export function FeedbackDialog({ open, onOpenChange, ...formProps }: FeedbackDia
 }
 
 function FeedbackForm({ onSubmit, isPending, defaultVote, subject = 'response', onSkip, error }: FeedbackFormProps) {
+	const { t } = useLocale();
 	const [explanation, setExplanation] = useState('');
 	const [vote, setVote] = useState(defaultVote);
 	const [celebrationKey, setCelebrationKey] = useState<number>();
-	const copy = getFeedbackCopy(vote, subject);
+	const copy = getFeedbackCopy(vote, subject, t);
 
 	const pickVote = (nextVote: FeedbackVote) => {
 		setVote(nextVote);
@@ -383,7 +387,7 @@ function FeedbackForm({ onSubmit, isPending, defaultVote, subject = 'response', 
 					</DialogDescription>
 				</DialogHeader>
 
-				<div role='group' aria-label={`Rate this ${subject}`} className='-mt-2 flex shrink-0 gap-1'>
+				<div role='group' aria-label={formatLocaleText(t, 'Rate this {0}', [t(subject)])} className='-mt-2 flex shrink-0 gap-1'>
 					{FEEDBACK_VOTES.map((option) => (
 						<FeedbackButton
 							key={option}
@@ -424,7 +428,7 @@ function FeedbackForm({ onSubmit, isPending, defaultVote, subject = 'response', 
 							onClick={onSkip}
 							disabled={isPending}
 						>
-							Skip
+							{t('Skip')}
 						</Button>
 					)}
 					<Button
@@ -434,7 +438,7 @@ function FeedbackForm({ onSubmit, isPending, defaultVote, subject = 'response', 
 						isLoading={isPending}
 						disabled={isPending || !vote}
 					>
-						Submit
+						{t('Submit')}
 					</Button>
 				</div>
 			</form>
@@ -442,24 +446,25 @@ function FeedbackForm({ onSubmit, isPending, defaultVote, subject = 'response', 
 	);
 }
 
-function getFeedbackCopy(vote: FeedbackVote | undefined, subject: string) {
+function getFeedbackCopy(vote: FeedbackVote | undefined, subject: string, t: (text: string) => string) {
+	const translatedSubject = t(subject);
 	if (vote === 'up') {
 		return {
-			title: 'What went well?',
-			description: `Help us improve by explaining what worked well with this ${subject}.`,
-			placeholder: 'Tell us what worked well (optional)',
+			title: t('What went well?'),
+			description: formatLocaleText(t, 'Help us improve by explaining what worked well with this {0}.', [translatedSubject]),
+			placeholder: t('Tell us what worked well (optional)'),
 		};
 	}
 	if (vote === 'down') {
 		return {
-			title: 'What went wrong?',
-			description: `Help us improve by explaining what was wrong with this ${subject}.`,
-			placeholder: 'Tell us what could be better (optional)',
+			title: t('What went wrong?'),
+			description: formatLocaleText(t, 'Help us improve by explaining what was wrong with this {0}.', [translatedSubject]),
+			placeholder: t('Tell us what could be better (optional)'),
 		};
 	}
 	return {
-		title: `How did this ${subject} go?`,
-		description: `Rate this ${subject} and tell us more to help us improve.`,
-		placeholder: 'Tell us more (optional)',
+		title: formatLocaleText(t, 'How did this {0} go?', [translatedSubject]),
+		description: formatLocaleText(t, 'Rate this {0} and tell us more to help us improve.', [translatedSubject]),
+		placeholder: t('Tell us more (optional)'),
 	};
 }

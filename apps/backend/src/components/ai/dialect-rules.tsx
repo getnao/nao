@@ -173,6 +173,14 @@ export const DIALECT_GUIDANCE: DialectGuidance[] = [
 			<>
 				Use <Code>IFNULL()</Code> instead of <Code>COALESCE()</Code> when there are only two arguments.
 			</>,
+			<>
+				When inspecting the current database through <Code>information_schema</Code>, filter{' '}
+				<Code>table_schema = DATABASE()</Code> so the result does not include sibling databases.
+			</>,
+			<>
+				Exclude the MySQL system schemas <Code>mysql</Code>, <Code>information_schema</Code>,{' '}
+				<Code>performance_schema</Code> and <Code>sys</Code> unless the user explicitly asks about them.
+			</>,
 		],
 	},
 	{

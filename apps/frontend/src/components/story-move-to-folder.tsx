@@ -6,9 +6,11 @@ import { FolderPickerDialog } from '@/components/stories-folder-picker-dialog';
 import { Button } from '@/components/ui/button';
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { SimpleTooltip } from '@/components/ui/tooltip';
+import { useLocale } from '@/contexts/locale.provider';
 import { useMovableStory } from '@/hooks/use-movable-story';
 
 export function StoryMoveToFolderButton({ storyId }: { storyId: string }) {
+	const { t } = useLocale();
 	const [isPickerOpen, setIsPickerOpen] = useState(false);
 	const story = useMovableStory(storyId);
 
@@ -18,12 +20,12 @@ export function StoryMoveToFolderButton({ storyId }: { storyId: string }) {
 
 	return (
 		<>
-			<SimpleTooltip content='Move to folder'>
+			<SimpleTooltip content={t('Move to folder')}>
 				<Button
 					variant='ghost-muted'
 					size='icon-xs'
 					className='hover:bg-transparent'
-					aria-label='Move to folder'
+					aria-label={t('Move to folder')}
 					onClick={() => setIsPickerOpen(true)}
 				>
 					<FolderInput className='size-3.5' />
@@ -35,10 +37,11 @@ export function StoryMoveToFolderButton({ storyId }: { storyId: string }) {
 }
 
 export function StoryMoveToFolderMenuItem({ onSelect }: { onSelect: () => void }) {
+	const { t } = useLocale();
 	return (
 		<DropdownMenuItem onSelect={onSelect}>
 			<FolderInput strokeWidth={2.25} />
-			<span>Move to folder</span>
+			<span>{t('Move to folder')}</span>
 		</DropdownMenuItem>
 	);
 }

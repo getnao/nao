@@ -1,3 +1,4 @@
+import { LocalizedText, useLocale } from '@/contexts/locale.provider';
 import { useCallback, useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Pencil, Trash2 } from 'lucide-react';
@@ -16,6 +17,7 @@ interface TelegramConfigSectionProps {
 }
 
 export function TelegramConfigSection({ isAdmin, onCancelSetup }: TelegramConfigSectionProps) {
+	const { t } = useLocale();
 	const queryClient = useQueryClient();
 	const telegramConfig = useQuery(trpc.project.getTelegramConfig.queryOptions());
 	const { data: availableModels } = useQuery(trpc.project.listAvailableTranscribeModels.queryOptions());
@@ -117,18 +119,15 @@ export function TelegramConfigSection({ isAdmin, onCancelSetup }: TelegramConfig
 
 	if (!isAdmin) {
 		return (
-			<SettingsCard title='Connection' description='Your Telegram bot credentials'>
+			<SettingsCard title={t("Connection")} description={t("Your Telegram bot credentials")}>
 				{projectConfig ? (
 					<div className='grid gap-1'>
-						<span className='text-sm font-medium text-foreground'>Telegram Bot</span>
-						<span className='text-xs font-mono text-muted-foreground'>
-							Bot Token: {projectConfig.botTokenPreview}
+						<span className='text-sm font-medium text-foreground'><LocalizedText text={"Telegram Bot"} /></span>
+						<span className='text-xs font-mono text-muted-foreground'><LocalizedText text={"Bot Token: "} />{projectConfig.botTokenPreview}
 						</span>
 					</div>
 				) : (
-					<p className='text-sm text-muted-foreground'>
-						No Telegram integration configured. Contact an admin to set it up.
-					</p>
+					<p className='text-sm text-muted-foreground'><LocalizedText text={"No Telegram integration configured. Contact an admin to set it up."} /></p>
 				)}
 			</SettingsCard>
 		);
@@ -149,12 +148,11 @@ export function TelegramConfigSection({ isAdmin, onCancelSetup }: TelegramConfig
 
 	return (
 		<div className='flex flex-col gap-6'>
-			<SettingsCard title='Connection' description='Your Telegram bot credentials'>
+			<SettingsCard title={t("Connection")} description={t("Your Telegram bot credentials")}>
 				<div className='flex items-center gap-4'>
 					<div className='flex-1 grid gap-1'>
-						<span className='text-sm font-medium text-foreground'>Telegram Bot</span>
-						<span className='text-xs font-mono text-muted-foreground'>
-							Bot Token: {projectConfig.botTokenPreview}
+						<span className='text-sm font-medium text-foreground'><LocalizedText text={"Telegram Bot"} /></span>
+						<span className='text-xs font-mono text-muted-foreground'><LocalizedText text={"Bot Token: "} />{projectConfig.botTokenPreview}
 						</span>
 					</div>
 					<div className='flex gap-1'>
@@ -174,17 +172,15 @@ export function TelegramConfigSection({ isAdmin, onCancelSetup }: TelegramConfig
 			</SettingsCard>
 
 			{webhookUrl && (
-				<SettingsCard title='Webhook' description='Register this URL in your Telegram bot settings'>
+				<SettingsCard title={t("Webhook")} description={t("Register this URL in your Telegram bot settings")}>
 					<CopyableUrl url={webhookUrl} />
 				</SettingsCard>
 			)}
 
-			<SettingsCard title='Settings' description='Configure how the Telegram bot behaves'>
+			<SettingsCard title={t("Settings")} description={t("Configure how the Telegram bot behaves")}>
 				<div className='grid gap-2'>
-					<label className='text-sm font-medium text-foreground'>Model</label>
-					<p className='text-xs text-muted-foreground'>
-						The model used to answer questions asked in Telegram.
-					</p>
+					<label className='text-sm font-medium text-foreground'><LocalizedText text={"Model"} /></label>
+					<p className='text-xs text-muted-foreground'><LocalizedText text={"The model used to answer questions asked in Telegram."} /></p>
 					{hasMultipleModels ? (
 						<Select
 							value={selectedModel ? llmModelValue(selectedModel) : undefined}

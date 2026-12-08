@@ -197,6 +197,8 @@ class SemanticLayerCatalogResponse(BaseModel):
 class PrepareWarehouseRequest(BaseModel):
     provider: str
     credentials: dict[str, object]
+    # 指定连接名称以便项目设置生成独立的数据库配置与密钥变量。
+    connection_name: str | None = None
 
 
 class PrepareWarehouseResponse(BaseModel):
@@ -1056,6 +1058,7 @@ async def prepare_warehouse(request: PrepareWarehouseRequest):
         database_config, env_vars = prepare_warehouse_config(
             request.provider,
             request.credentials,
+            request.connection_name,
         )
         return PrepareWarehouseResponse(
             database_config=database_config,

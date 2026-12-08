@@ -1,4 +1,6 @@
-import { pluralize } from '@nao/shared';
+import { formatLocaleText } from '@/contexts/locale.provider';
+import { LocalizedText } from '@/contexts/locale.provider';
+import { useLocale } from '@/contexts/locale.provider';
 import { flexRender, getCoreRowModel, getSortedRowModel, useReactTable } from '@tanstack/react-table';
 import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react';
 import { useMemo, useState } from 'react';
@@ -41,8 +43,9 @@ const MISSING_COLUMN_PREFIX = '− ';
  * that sums up the differences. A changed cell shows the second side's value next to the first one's, named.
  */
 export function TestDataDiffView({ diff, sides }: { diff: TestDataDiff; sides: DiffSides }) {
+	const { t } = useLocale();
 	const rows = useMemo(() => diff.rows.map((row) => ({ kind: rowKind(row), row })), [diff.rows]);
-	const notes = listDiffNotes(diff, sides);
+	const notes = listDiffNotes(diff, sides, t);
 
 	return (
 		<div className='flex min-h-0 min-w-0 flex-1 flex-col text-xs'>
@@ -60,17 +63,18 @@ export function TestDataDiffView({ diff, sides }: { diff: TestDataDiff; sides: D
 }
 
 function DiffSummary({ diff, rows, sides }: { diff: TestDataDiff; rows: GridRow[]; sides: DiffSides }) {
-	const differences = summarizeDifferences(diff, rows, sides);
+	const { t } = useLocale();
+	const differences = summarizeDifferences(diff, rows, sides, t);
 	return (
 		<p className='shrink-0 border-b px-3 py-1.5 text-muted-foreground'>
-			{diff.isTruncated && `In the first ${rows.length} ${pluralize('row', rows.length)}: `}
-			{differences.length > 0 ? differences.join(' · ') : describeMatch(rows.length, diff.isTruncated)}
+			{diff.isTruncated && formatLocaleText(t, 'In the first {0} rows: ', [rows.length])}
+			{differences.length > 0 ? differences.join(' · ') : describeMatch(rows.length, diff.isTruncated, t)}
 		</p>
 	);
 }
 
-function describeMatch(rowCount: number, isTruncated: boolean): string {
-	return isTruncated ? 'everything matches.' : `All ${rowCount} ${pluralize('row', rowCount)} match.`;
+function describeMatch(rowCount: number, isTruncated: boolean, t: (text: string) => string): string {
+	return isTruncated ? t('everything matches.') : formatLocaleText(t, 'All {0} rows match.', [rowCount]);
 }
 
 function DiffGrid({ diff, rows, sides }: { diff: TestDataDiff; rows: GridRow[]; sides: DiffSides }) {
@@ -120,8 +124,7 @@ function DiffGrid({ diff, rows, sides }: { diff: TestDataDiff; rows: GridRow[]; 
 								colSpan={columns.length + 1}
 								className='px-2 py-3 text-center font-sans text-muted-foreground'
 							>
-								No rows on either side.
-							</td>
+								<LocalizedText text={"No rows on either side. "} /></td>
 						</tr>
 					)}
 				</tbody>
@@ -139,6 +142,7 @@ function DiffGridHeader({
 	isMissing: boolean;
 	sides: DiffSides;
 }) {
+	const { t: translateSettingsTemplate } = useLocale();
 	const { column } = header;
 	const sorted = column.getIsSorted();
 	const SortIcon = sorted === 'asc' ? ArrowUp : sorted === 'desc' ? ArrowDown : ArrowUpDown;
@@ -155,7 +159,7 @@ function DiffGridHeader({
 					type='button'
 					onClick={column.getToggleSortingHandler()}
 					className='flex h-7 w-full cursor-pointer items-center gap-1 px-2 text-left hover:text-foreground'
-					title={isMissing ? `Missing from ${sides.added}` : `Sort by ${column.id}`}
+					title={isMissing ? formatLocaleText(translateSettingsTemplate, "Missing from {0}", [sides.added]) : formatLocaleText(translateSettingsTemplate, "Sort by {0}", [column.id])}
 				>
 					<span className='min-w-0 flex-1 truncate'>
 						{isMissing && MISSING_COLUMN_PREFIX}
@@ -172,7 +176,7 @@ function DiffGridHeader({
 			{column.getCanResize() && (
 				<div
 					role='separator'
-					aria-label={`Resize ${column.id}`}
+					aria-label={formatLocaleText(translateSettingsTemplate, "Resize {0}", [column.id])}
 					onMouseDown={header.getResizeHandler()}
 					onTouchStart={header.getResizeHandler()}
 					onDoubleClick={() => column.resetSize()}
@@ -302,6 +306,7 @@ function DiffCell({
 	isMissingColumn: boolean;
 	sides: DiffSides;
 }) {
+	const { t: translateSettingsText } = useLocale();
 	const actual = row.actual?.[index] ?? null;
 	const expected = row.expected?.[index] ?? null;
 	const status: CellStatus | null = row.statuses?.[index] ?? null;
@@ -317,7 +322,7 @@ function DiffCell({
 		return (
 			<span
 				className={cn('-mx-2 block bg-amber-500/10 px-2 leading-[26px]', alignment)}
-				title='Close enough to pass'
+				title={translateSettingsText("Close enough to pass")}
 			>
 				<CellValue value={actual} />
 				<sup className='ml-1 text-[10px] text-amber-700 dark:text-amber-400'>
@@ -340,10 +345,11 @@ function ChangedCell({
 	sides: DiffSides;
 	className?: string;
 }) {
+	const { t: translateSettingsTemplate } = useLocale();
 	return (
 		<span
 			className={cn('-mx-2 block bg-destructive/[0.08] px-2 leading-[26px]', className)}
-			title={`${sides.added}: ${formatCell(actual)}, ${sides.removed}: ${formatCell(expected)}`}
+			title={formatLocaleText(translateSettingsTemplate, "{0}: {1}, {2}: {3}", [sides.added, formatCell(actual), sides.removed, formatCell(expected)])}
 		>
 			<CellValue value={actual} className='font-medium text-destructive' />
 			<span className='ml-2 font-sans text-muted-foreground'>
@@ -406,18 +412,23 @@ function describeRow(kind: RowKind, sides: DiffSides): string | null {
 	}
 }
 
-function summarizeDifferences(diff: TestDataDiff, rows: GridRow[], sides: DiffSides): string[] {
+function summarizeDifferences(
+	diff: TestDataDiff,
+	rows: GridRow[],
+	sides: DiffSides,
+	t: (text: string) => string,
+): string[] {
 	const changedCellCount = rows.reduce((total, row) => total + countChangedCells(row.row, diff), 0);
 	const missingRowCount = rows.filter((row) => row.kind === 'missing').length;
 	const extraRowCount = rows.filter((row) => row.kind === 'extra').length;
 	const missingColumnCount = diff.missingColumns.length;
 	return [
 		changedCellCount > 0 &&
-			`${changedCellCount} ${pluralize('value', changedCellCount)} ${changedCellCount === 1 ? 'differs' : 'differ'}`,
-		missingRowCount > 0 && `${missingRowCount} ${pluralize('row', missingRowCount)} missing from ${sides.added}`,
-		extraRowCount > 0 && `${extraRowCount} ${pluralize('row', extraRowCount)} not in ${sides.removed}`,
+			formatLocaleText(t, '{0} values differ', [changedCellCount]),
+		missingRowCount > 0 && formatLocaleText(t, '{0} rows missing from {1}', [missingRowCount, t(sides.added)]),
+		extraRowCount > 0 && formatLocaleText(t, '{0} rows not in {1}', [extraRowCount, t(sides.removed)]),
 		missingColumnCount > 0 &&
-			`${missingColumnCount} ${pluralize('column', missingColumnCount)} missing from ${sides.added}`,
+			formatLocaleText(t, '{0} columns missing from {1}', [missingColumnCount, t(sides.added)]),
 	].filter((difference): difference is string => Boolean(difference));
 }
 
@@ -431,14 +442,19 @@ function countChangedCells(row: TestDataDiffRow, diff: TestDataDiff): number {
 }
 
 /** What the grid does not show: columns left out of the comparison, and rows past the stored ones. */
-function listDiffNotes(diff: TestDataDiff, sides: DiffSides): string[] {
+function listDiffNotes(diff: TestDataDiff, sides: DiffSides, t: (text: string) => string): string[] {
 	const notes: string[] = [];
 	if (diff.extraColumns.length > 0) {
-		notes.push(`Not compared: ${diff.extraColumns.join(', ')}, only in ${sides.added}.`);
+		notes.push(formatLocaleText(t, 'Not compared: {0}, only in {1}.', [diff.extraColumns.join(', '), sides.added]));
 	}
 	if (diff.isTruncated) {
 		notes.push(
-			`First rows only, out of ${diff.expectedRowCount} in ${sides.removed} and ${diff.actualRowCount} in ${sides.added}.`,
+			formatLocaleText(t, 'First rows only, out of {0} in {1} and {2} in {3}.', [
+				diff.expectedRowCount,
+				sides.removed,
+				diff.actualRowCount,
+				sides.added,
+			]),
 		);
 	}
 	return notes;

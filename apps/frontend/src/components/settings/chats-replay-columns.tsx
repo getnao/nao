@@ -1,3 +1,4 @@
+import { LocalizedText, useLocale } from '@/contexts/locale.provider';
 import {
 	Bot,
 	CircleAlert,
@@ -46,20 +47,20 @@ const sourceConfig = {
 	test: { label: 'Tests', icon: <FlaskConical className='size-3.5' /> },
 } as const;
 
-export function getChatsReplayColumns(): ColumnDef<ProjectChatListItem>[] {
+export function getChatsReplayColumns(t: (text: string) => string, locale: string): ColumnDef<ProjectChatListItem>[] {
 	return [
 		{
 			accessorKey: 'updatedAt',
-			header: 'Last update',
+			header: t('Last update'),
 			cell: ({ getValue }) => {
 				const value = getValue<number>();
-				const formatted = value ? formatLastUpdate(value) : '—';
+				const formatted = value ? formatLastUpdate(value, t, locale) : '—';
 				return <span className='text-muted-foreground text-xs whitespace-nowrap'>{formatted}</span>;
 			},
 		},
 		{
 			accessorKey: 'title',
-			header: 'Title',
+			header: t('Title'),
 			cell: ({ getValue }) => {
 				const value = getValue<string>() ?? '';
 				return (
@@ -71,7 +72,7 @@ export function getChatsReplayColumns(): ColumnDef<ProjectChatListItem>[] {
 		},
 		{
 			accessorKey: 'userName',
-			header: 'User',
+			header: t('User'),
 			cell: ({ getValue }) => {
 				const userName = getValue<string>();
 				return (
@@ -84,7 +85,7 @@ export function getChatsReplayColumns(): ColumnDef<ProjectChatListItem>[] {
 		},
 		{
 			accessorKey: 'source',
-			header: 'Source',
+			header: t('Source'),
 			enableSorting: false,
 			cell: ({ getValue }) => {
 				const source = getValue<string | null>();
@@ -96,20 +97,20 @@ export function getChatsReplayColumns(): ColumnDef<ProjectChatListItem>[] {
 				return (
 					<span className='flex items-center gap-1.5 text-xs text-muted-foreground'>
 						<span className='opacity-60'>{config?.icon ?? <CircleHelp className='size-3.5' />}</span>
-						{config?.label ?? source}
+						{config ? t(config.label) : source}
 					</span>
 				);
 			},
 		},
-		{ accessorKey: 'numberOfMessages', header: 'Messages' },
+		{ accessorKey: 'numberOfMessages', header: t('Messages') },
 		{
 			accessorKey: 'totalTokens',
-			header: 'Tokens',
+			header: t('Tokens'),
 			cell: ({ row }) => <TokenUsageCell chat={row.original} showCachedLegend={row.index === 0} />,
 		},
 		{
 			accessorKey: 'totalCost',
-			header: 'Cost',
+			header: t('Cost'),
 			cell: ({ getValue }) => (
 				<span className='whitespace-nowrap text-xs tabular-nums'>{formatCost(getValue<number>())}</span>
 			),
@@ -120,7 +121,7 @@ export function getChatsReplayColumns(): ColumnDef<ProjectChatListItem>[] {
 				up: row.upvotes ?? 0,
 				down: row.downvotes ?? 0,
 			}),
-			header: 'Votes',
+			header: t('Votes'),
 			cell: ({ row }) => {
 				const up = row.original.upvotes ?? 0;
 				const down = row.original.downvotes ?? 0;
@@ -147,7 +148,7 @@ export function getChatsReplayColumns(): ColumnDef<ProjectChatListItem>[] {
 		},
 		{
 			id: 'toolState',
-			header: 'Tool State',
+			header: t('Tool state'),
 			accessorFn: (row) => ({
 				errors: row.toolErrorCount ?? 0,
 				available: row.toolAvailableCount ?? 0,
@@ -172,6 +173,7 @@ export function getChatsReplayColumns(): ColumnDef<ProjectChatListItem>[] {
 }
 
 function TokenUsageCell({ chat, showCachedLegend }: { chat: ProjectChatListItem; showCachedLegend: boolean }) {
+	const { t } = useLocale();
 	const cacheReadTokens = Math.max(0, chat.cacheReadTokens);
 	const uncachedTokens = Math.max(0, chat.totalTokens - cacheReadTokens);
 	const representedTokens = uncachedTokens + cacheReadTokens;
@@ -182,24 +184,26 @@ function TokenUsageCell({ chat, showCachedLegend }: { chat: ProjectChatListItem;
 		<SimpleTooltip
 			content={
 				<div className='grid grid-cols-[auto_auto] gap-x-3 tabular-nums'>
-					<span>Total</span>
+					<span><LocalizedText text={"Total"} /></span>
 					<span className='text-right'>{formatExactTokens(chat.totalTokens)}</span>
-					<span>Uncached</span>
+					<span><LocalizedText text={"Uncached"} /></span>
 					<span className='text-right'>{formatExactTokens(uncachedTokens)}</span>
-					<span>Cache read</span>
+					<span><LocalizedText text={"Cache read"} /></span>
 					<span className='text-right'>{formatExactTokens(cacheReadTokens)}</span>
 				</div>
 			}
 		>
 			<div
 				className='w-28 space-y-1'
-				aria-label={`${formatExactTokens(uncachedTokens)} uncached tokens and ${formatExactTokens(cacheReadTokens)} cache-read tokens`}
+				aria-label={t('Uncached: {uncached} tokens; cache read: {cached} tokens')
+					.replace("{uncached}", formatExactTokens(uncachedTokens))
+					.replace("{cached}", formatExactTokens(cacheReadTokens))}
 			>
 				<div className='flex items-center justify-between gap-2 text-xs tabular-nums'>
 					<span>{formatCompactTokens(uncachedTokens)}</span>
 					<span className='text-muted-foreground'>
 						{formatCompactTokens(cacheReadTokens)}
-						{showCachedLegend && ' cached'}
+						{showCachedLegend && ` ${t('cached')}`}
 					</span>
 				</div>
 				<div className='flex h-1 overflow-hidden rounded-full bg-muted'>
@@ -237,17 +241,18 @@ function formatCost(value: number): string {
 	return costFormatter.format(value);
 }
 
-export function formatLastUpdate(value: number): string {
+export function formatLastUpdate(value: number, t: (text: string) => string, locale: string): string {
 	const date = new Date(value);
 	if (isToday(date)) {
-		return 'Today ' + format(date, 'HH:mm');
+		return `${t('Today')} ${format(date, 'HH:mm')}`;
 	}
 	if (isYesterday(date)) {
-		return 'Yesterday ' + format(date, 'HH:mm');
+		return `${t('Yesterday')} ${format(date, 'HH:mm')}`;
 	}
 	const daysAgo = differenceInDays(Date.now(), date);
 	if (daysAgo >= 0 && daysAgo < 7) {
-		return format(date, 'EEE HH:mm');
+		const weekday = new Intl.DateTimeFormat(locale, { weekday: 'short' }).format(date);
+		return `${weekday} ${format(date, 'HH:mm')}`;
 	}
 	return format(date, 'dd/MM/yyyy');
 }

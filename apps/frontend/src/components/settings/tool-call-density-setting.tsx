@@ -2,6 +2,7 @@ import type { ToolCallDensity } from '@nao/shared/types';
 
 import { ToolCallDensitySlider } from '@/components/settings/tool-call-density-slider';
 import { SettingsControlRow } from '@/components/ui/settings-toggle-row';
+import { useLocale } from '@/contexts/locale.provider';
 
 export function ToolCallDensitySetting({
 	value,
@@ -14,15 +15,16 @@ export function ToolCallDensitySetting({
 	canChange: boolean;
 	isLoading: boolean;
 }) {
+	const { t } = useLocale();
 	return (
 		<SettingsControlRow
-			label='Tool Call Density'
+			label={t('Tool Call Density')}
 			description={
 				isLoading
-					? 'Loading setting...'
+					? t('Loading setting...')
 					: canChange
-						? 'Adjust how much detail is shown for tool calls.'
-						: 'Managed by your user group.'
+						? t('Adjust how much detail is shown for tool calls.')
+						: t('Managed by your user group.')
 			}
 			control={
 				<ToolCallDensitySlider value={value} onValueChange={onValueChange} disabled={!canChange || isLoading} />

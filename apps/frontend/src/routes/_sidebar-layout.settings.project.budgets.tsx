@@ -8,6 +8,7 @@ import { UpgradeToEnterprise } from '@/components/settings/upgrade-to-enterprise
 import { TabBar, TabPanel } from '@/components/ui/tab-bar';
 import { useLicenseFeatures } from '@/hooks/use-license';
 import { usePermissions } from '@/hooks/use-permissions';
+import { useLocale } from '@/contexts/locale.provider';
 
 type BudgetPageTab = 'general' | 'advanced';
 
@@ -29,6 +30,7 @@ function resolveBudgetPageTab(value: unknown): BudgetPageTab {
 }
 
 function BudgetPage() {
+	const { t } = useLocale();
 	const { tab } = Route.useSearch();
 	const navigate = useNavigate({ from: Route.fullPath });
 	const { isAdmin } = usePermissions();
@@ -38,14 +40,14 @@ function BudgetPage() {
 	const canSeeAdvanced = isAdmin || hasMemberBudget;
 	const activeTab: BudgetPageTab = canSeeAdvanced ? tab : 'general';
 	const tabs = [
-		{ id: 'general' as const, label: 'General' },
+		{ id: 'general' as const, label: t('General') },
 		...(canSeeAdvanced
 			? [
 					{
 						id: 'advanced' as const,
 						label: (
 							<span className='flex items-center gap-1.5'>
-								Advanced
+								{t('Advanced')}
 								{isAdmin && !hasMemberBudget && <UpgradeToEnterprise iconOnly />}
 							</span>
 						),

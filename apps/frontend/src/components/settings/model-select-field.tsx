@@ -4,6 +4,7 @@ import { useId } from 'react';
 import type { ReactNode } from 'react';
 import type { LlmProvider, LlmSelectedModel } from '@nao/shared/types';
 
+import { useLocale } from '@/contexts/locale.provider';
 import { LlmProviderIcon } from '@/components/ui/llm-provider-icon';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { SimpleTooltip } from '@/components/ui/tooltip';
@@ -53,6 +54,7 @@ export function ModelSelectField({
 	disabled: boolean;
 	onChange: (selection: LlmSelectedModel | null) => void;
 }) {
+	const { t } = useLocale();
 	const labelId = useId();
 	const descriptionId = useId();
 	const selected = value ? findModel(availableModels, value) : null;
@@ -74,16 +76,16 @@ export function ModelSelectField({
 			<div className='flex items-center gap-2'>
 				{icon}
 				<label id={labelId} className='text-sm font-medium text-foreground'>
-					{label}
+					{typeof label === 'string' ? t(label) : label}
 				</label>
 				{isUnavailable && (
-					<SimpleTooltip content={unavailableWarning}>
+						<SimpleTooltip content={t(unavailableWarning)}>
 						<AlertTriangle className='size-3.5 text-amber-500' />
 					</SimpleTooltip>
 				)}
 			</div>
 			<p id={descriptionId} className='text-xs text-muted-foreground'>
-				{description}
+				{typeof description === 'string' ? t(description) : description}
 			</p>
 			<Select
 				value={selected ? llmModelValue(selected) : value ? llmModelValue(value) : DEFAULT_VALUE}
@@ -134,6 +136,7 @@ function DefaultOptionContent({
 	option: DefaultModelOption;
 	availableModels: AvailableModel[];
 }) {
+	const { t } = useLocale();
 	const { label, model, hint } = option;
 	const detail = model ? model.name : hint;
 
@@ -147,8 +150,8 @@ function DefaultOptionContent({
 				/>
 			)}
 			<span className='text-muted-foreground'>
-				{label}
-				{detail && <span> · {detail}</span>}
+				{t(label)}
+				{detail && <span> · {hint ? t(detail) : detail}</span>}
 			</span>
 		</div>
 	);

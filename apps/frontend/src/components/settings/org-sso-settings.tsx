@@ -1,3 +1,4 @@
+import { LocalizedText, useLocale } from '@/contexts/locale.provider';
 import { useForm } from '@tanstack/react-form';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
@@ -10,6 +11,7 @@ import { trpc } from '@/main';
 
 /** Shown once nao has activated SSO for the organization: the admin connects their own Okta (or any OIDC IdP). */
 export function OrgSsoSettings() {
+	const { t } = useLocale();
 	const sso = useQuery(trpc.organization.getSso.queryOptions());
 	if (!sso.data) {
 		return null;
@@ -18,11 +20,11 @@ export function OrgSsoSettings() {
 	const isConnected = !!sso.data.issuer;
 	return (
 		<SettingsCard
-			title='Single sign-on (Okta)'
-			description='Members with one of these email domains sign in through your identity provider and join this organization.'
+			title={t("Single sign-on (Okta)")}
+			description={t("Members with one of these email domains sign in through your identity provider and join this organization.")}
 			action={
 				<Badge variant={isConnected ? 'success' : 'outline'}>
-					{isConnected ? 'Connected' : 'Not connected'}
+					{isConnected ? <LocalizedText text={"Connected"} /> : <LocalizedText text={"Not connected"} />}
 				</Badge>
 			}
 		>
@@ -34,11 +36,9 @@ export function OrgSsoSettings() {
 						</Badge>
 					))}
 				</div>
-				<CopyableUrl label='Sign-in redirect URI to add to your Okta app' url={sso.data.redirectUri} />
+				<CopyableUrl label={t("Sign-in redirect URI to add to your Okta app")} url={sso.data.redirectUri} />
 				{!sso.data.ssoLicensed && (
-					<p className='text-sm text-muted-foreground'>
-						Sign-in through your identity provider starts once your license includes SSO.
-					</p>
+					<p className='text-sm text-muted-foreground'><LocalizedText text={"Sign-in through your identity provider starts once your license includes SSO."} /></p>
 				)}
 				<OrgSsoForm
 					key={sso.data.updatedAt.toString()}
@@ -63,6 +63,7 @@ function OrgSsoForm({
 	hasClientSecret: boolean;
 	additionalScopes: string[];
 }) {
+	const { t } = useLocale();
 	const queryClient = useQueryClient();
 	const configure = useMutation(
 		trpc.organization.configureSso.mutationOptions({
@@ -88,12 +89,12 @@ function OrgSsoForm({
 				form.handleSubmit();
 			}}
 		>
-			<TextField form={form} name='issuer' label='Issuer URL' placeholder='https://acme.okta.com' required />
-			<TextField form={form} name='clientId' label='Client ID' placeholder='0oa1b2c3d4e5f6g7h8i9' required />
+			<TextField form={form} name='issuer' label={t("Issuer URL")} placeholder={t("https://acme.okta.com")} required />
+			<TextField form={form} name='clientId' label={t("Client ID")} placeholder={t("0oa1b2c3d4e5f6g7h8i9")} required />
 			<PasswordField
 				form={form}
 				name='clientSecret'
-				label='Client secret'
+				label={t("Client secret")}
 				hint={
 					hasClientSecret
 						? '(leave empty to keep current, unless the issuer or client ID changes)'
@@ -104,13 +105,13 @@ function OrgSsoForm({
 			<TextField
 				form={form}
 				name='additionalScopes'
-				label='Additional scopes'
-				placeholder='offline_access session:role-any'
+				label={t("Additional scopes")}
+				placeholder={t("offline_access session:role-any")}
 			/>
 			{configure.error && <FormError error={configure.error.message} />}
 			<div className='flex justify-end'>
 				<Button type='submit' isLoading={configure.isPending}>
-					{issuer ? 'Save' : 'Connect'}
+					{issuer ? <LocalizedText text={"Save"} /> : <LocalizedText text={"Connect"} />}
 				</Button>
 			</div>
 		</form>

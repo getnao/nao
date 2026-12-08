@@ -1,3 +1,4 @@
+import { LocalizedText } from '@/contexts/locale.provider';
 import { useQuery } from '@tanstack/react-query';
 
 import type { TestRunResult } from '@/components/settings/test-run-types';
@@ -17,7 +18,7 @@ export function AttemptAnswer({ result }: { result: TestRunResult }) {
 		<div className='flex min-h-0 flex-1 flex-col'>
 			{result.errorMessage && (
 				<p className='shrink-0 border-b bg-destructive/5 px-3 py-1.5 text-destructive'>
-					The attempt failed before it could answer: {result.errorMessage}
+					<LocalizedText text={"The attempt failed before it could answer: "} />{result.errorMessage}
 				</p>
 			)}
 			{result.chatId ? (
@@ -65,7 +66,7 @@ function RecordedAnswer({ result }: { result: TestRunResult }) {
 			{answer ? (
 				<StreamingMarkdown text={answer} />
 			) : (
-				<p className='text-xs text-muted-foreground'>No answer recorded.</p>
+				<p className='text-xs text-muted-foreground'><LocalizedText text={"No answer recorded."} /></p>
 			)}
 		</div>
 	);

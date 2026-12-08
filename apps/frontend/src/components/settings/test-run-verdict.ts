@@ -1,3 +1,4 @@
+import { formatLocaleText } from '@/contexts/locale.provider';
 import { isSameTestModel, testResultModel } from '@nao/backend/test-run';
 
 import type {
@@ -9,6 +10,125 @@ import type {
 import { formatTestModel, isActiveRun } from '@/components/settings/test-run-types';
 
 export type Tone = 'pass' | 'fail' | 'mixed' | 'pending' | 'neutral' | 'cancelled' | 'error';
+
+/** 将测试运行列表和结果摘要中的动态英文状态转换为当前界面语言。 */
+export function translateTestRunText(text: string, t: (text: string) => string): string {
+	let match = text.match(/^Running (\d+)\/(\d+)$/);
+	if (match) {
+		return formatLocaleText(t, 'Running {0}/{1}', [match[1], match[2]]);
+	}
+	match = text.match(/^Run (.+)$/);
+	if (match) {
+		const status = `${match[1].charAt(0).toUpperCase()}${match[1].slice(1)}`;
+		return formatLocaleText(t, 'Run {0}', [t(status)]);
+	}
+	match = text.match(/^queued #(\d+)$/);
+	if (match) {
+		return formatLocaleText(t, 'Queued #{0}', [match[1]]);
+	}
+	match = text.match(/^(\d+) tests$/);
+	if (match) {
+		return formatLocaleText(t, '{0} tests', [match[1]]);
+	}
+	match = text.match(/^(\d+) models$/);
+	if (match) {
+		return formatLocaleText(t, '{0} models', [match[1]]);
+	}
+	match = text.match(/^(\d+) efforts$/);
+	if (match) {
+		return formatLocaleText(t, '{0} efforts', [match[1]]);
+	}
+	match = text.match(/^(\d+)\/(\d+) models$/);
+	if (match) {
+		return formatLocaleText(t, '{0}/{1} models', [match[1], match[2]]);
+	}
+	match = text.match(/^(\d+)\/(\d+) efforts$/);
+	if (match) {
+		return formatLocaleText(t, '{0}/{1} efforts', [match[1], match[2]]);
+	}
+	match = text.match(/^best (.+)$/);
+	if (match) {
+		return formatLocaleText(t, 'best {0}', [match[1]]);
+	}
+	match = text.match(/^(\d+) of (\d+) answers checked$/);
+	if (match) {
+		return formatLocaleText(t, '{0} of {1} answers checked', [match[1], match[2]]);
+	}
+	match = text.match(/^New test, not on (.+)$/);
+	if (match) {
+		return formatLocaleText(t, 'New test, not on {0}', [match[1]]);
+	}
+	match = text.match(/^Test deleted by your changes$/);
+	if (match) {
+		return t(text);
+	}
+	match = text.match(/^Passed on (.+), fails with your changes$/);
+	if (match) {
+		return formatLocaleText(t, 'Passed on {0}, fails with your changes', [match[1]]);
+	}
+	match = text.match(/^Failed on (.+), passes with your changes$/);
+	if (match) {
+		return formatLocaleText(t, 'Failed on {0}, passes with your changes', [match[1]]);
+	}
+	match = text.match(/^(Passes|Fails) on (.+) and with your changes$/);
+	if (match) {
+		return formatLocaleText(t, '{0} on {1} and with your changes', [t(match[1]), match[2]]);
+	}
+	match = text.match(/^(\d+) of (\d+) tests pass on (.+), (\d+) of (\d+) with your changes$/);
+	if (match) {
+		return formatLocaleText(t, '{0} of {1} tests pass on {2}, {3} of {4} with your changes', match.slice(1));
+	}
+	match = text.match(/^(\d+) of (\d+) tests pass on (.+), (\d+) with your changes$/);
+	if (match) {
+		return formatLocaleText(t, '{0} of {1} tests pass on {2}, {3} with your changes', match.slice(1));
+	}
+	match = text.match(/^Passes on (\d+) of (\d+) models$/);
+	if (match) {
+		return formatLocaleText(t, 'Passes on {0} of {1} models', [match[1], match[2]]);
+	}
+	match = text.match(/^Passes on (\d+) of (\d+) efforts$/);
+	if (match) {
+		return formatLocaleText(t, 'Passes on {0} of {1} efforts', [match[1], match[2]]);
+	}
+	match = text.match(/^Passes on all (\d+) models$/);
+	if (match) {
+		return formatLocaleText(t, 'Passes on all {0} models', [match[1]]);
+	}
+	match = text.match(/^Fails on all (\d+) models$/);
+	if (match) {
+		return formatLocaleText(t, 'Fails on all {0} models', [match[1]]);
+	}
+	match = text.match(/^Best of (.+): (.+) passed (\d+) of (\d+) tests$/);
+	if (match) {
+		return formatLocaleText(t, 'Best of {0}: {1} passed {2} of {3} tests', [
+			translateTestRunText(match[1], t),
+			match[2],
+			match[3],
+			match[4],
+		]);
+	}
+	match = text.match(/^Passed (\d+) of (\d+) times$/);
+	if (match) {
+		return formatLocaleText(t, 'Passed {0} of {1} times', [match[1], match[2]]);
+	}
+	match = text.match(/^(\d+) of (\d+) tests passed$/);
+	if (match) {
+		return formatLocaleText(t, '{0} of {1} tests passed', [match[1], match[2]]);
+	}
+	match = text.match(/^Starts after (\d+) other queued runs?$/);
+	if (match) {
+		return formatLocaleText(t, 'Starts after {0} other queued runs', [match[1]]);
+	}
+	match = text.match(/^Error: (.+)$/);
+	if (match) {
+		return formatLocaleText(t, 'Error: {0}', [match[1]]);
+	}
+	match = text.match(/^(.+) fails? some answers\.$/);
+	if (match) {
+		return formatLocaleText(t, '{0}: some answers failed.', [match[1]]);
+	}
+	return t(text);
+}
 
 interface RunVerdict {
 	tone: Tone;

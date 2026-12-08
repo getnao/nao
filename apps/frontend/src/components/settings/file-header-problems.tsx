@@ -1,3 +1,4 @@
+import { LocalizedText, useLocale } from '@/contexts/locale.provider';
 import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ChevronRight, TriangleAlert } from 'lucide-react';
@@ -19,6 +20,7 @@ export function FileHeaderProblems({
 	selectedPath: string | null;
 	onOpenFile: (path: string) => void;
 }) {
+	const { t } = useLocale();
 	const [isOpen, setIsOpen] = useState(false);
 	const problems = useFileHeaderProblems();
 	if (problems.length === 0) {
@@ -27,7 +29,7 @@ export function FileHeaderProblems({
 
 	return (
 		<section
-			aria-label='File header problems'
+			aria-label={t("File header problems")}
 			className='flex max-h-[40%] shrink-0 flex-col border-t bg-amber-500/5'
 		>
 			<button
@@ -42,8 +44,7 @@ export function FileHeaderProblems({
 				/>
 				<TriangleAlert aria-hidden='true' className='size-3.5 shrink-0' />
 				<span className='truncate'>
-					{problems.length} {problems.length === 1 ? 'file has' : 'files have'} header problems
-				</span>
+					{problems.length} {problems.length === 1 ? <LocalizedText text={"file has"} /> : <LocalizedText text={"files have"} />}<LocalizedText text={" header problems"} /></span>
 			</button>
 			{isOpen && (
 				<ul className='min-h-0 overflow-auto pb-1.5'>

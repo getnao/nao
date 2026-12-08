@@ -1,3 +1,4 @@
+import { LocalizedText } from '@/contexts/locale.provider';
 import { ModelParametersFields } from './model-parameters-fields';
 import { useModelParameters } from './use-model-parameters';
 import type { ModelInferenceSettings } from '@nao/backend/llm';
@@ -41,19 +42,15 @@ export function ModelParametersDialog({
 		<Dialog open={open} onOpenChange={onOpenChange}>
 			<DialogContent className='sm:max-w-md'>
 				<DialogHeader>
-					<DialogTitle>Model parameters</DialogTitle>
+					<DialogTitle><LocalizedText text={"Model parameters"} /></DialogTitle>
 					<DialogDescription className='font-mono text-xs break-all'>{model.name}</DialogDescription>
 				</DialogHeader>
 
 				<ModelParametersFields controls={controls} values={values} errors={errors} onValueChange={setValue} />
 
 				<div className='flex justify-end gap-2 pt-2'>
-					<Button variant='ghost' size='sm' onClick={() => onOpenChange(false)} type='button'>
-						Cancel
-					</Button>
-					<Button size='sm' onClick={handleSave} type='button' disabled={hasErrors}>
-						Save
-					</Button>
+					<Button variant='ghost' size='sm' onClick={() => onOpenChange(false)} type='button'><LocalizedText text={"Cancel"} /></Button>
+					<Button size='sm' onClick={handleSave} type='button' disabled={hasErrors}><LocalizedText text={"Save"} /></Button>
 				</div>
 			</DialogContent>
 		</Dialog>

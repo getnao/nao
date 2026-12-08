@@ -1,3 +1,4 @@
+import { useLocale } from '@/contexts/locale.provider';
 import { CircleCheck, CircleDashed, CircleMinus, CircleStop, CircleX, GitBranch, TriangleAlert } from 'lucide-react';
 
 import type { ReactNode } from 'react';
@@ -101,13 +102,14 @@ export function ToneIcon({
 	isLabelled?: boolean;
 	className?: string;
 }) {
+	const { t } = useLocale();
 	if (tone === 'pending') {
 		return <Spinner className={cn('size-3.5 shrink-0', className)} />;
 	}
 	const Icon = TONE_ICONS[tone];
 	return (
 		<Icon
-			aria-label={isLabelled ? TONE_LABELS[tone] : undefined}
+			aria-label={isLabelled ? t(TONE_LABELS[tone]) : undefined}
 			className={cn('size-3.5 shrink-0', TONE_COLORS[tone], className)}
 		/>
 	);

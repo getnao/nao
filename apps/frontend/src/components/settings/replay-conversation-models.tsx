@@ -1,3 +1,4 @@
+import { LocalizedText } from '@/contexts/locale.provider';
 import { useMemo } from 'react';
 import type { MessageModel } from '@nao/backend/chat';
 import type { MessageModelMap } from '@/components/chat-messages/chat-messages-readonly';
@@ -36,7 +37,7 @@ function ModelUsageList({ usages }: { usages: ModelUsage[] }) {
 				<div key={modelKey(usage.model)} className='flex items-center justify-between gap-4'>
 					<MessageModelDetails model={usage.model} />
 					<span className='tabular-nums opacity-70'>
-						{usage.messageCount} {usage.messageCount === 1 ? 'message' : 'messages'}
+						{usage.messageCount} {usage.messageCount === 1 ? <LocalizedText text={"message"} /> : <LocalizedText text={"messages"} />}
 					</span>
 				</div>
 			))}

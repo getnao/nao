@@ -1,3 +1,4 @@
+import { LocalizedText } from '@/contexts/locale.provider';
 import { isSkillGranted } from '@nao/shared';
 import { MAX_PRELOADED_SKILLS } from '@nao/shared/types';
 import { useQuery } from '@tanstack/react-query';
@@ -23,20 +24,16 @@ export function UserGroupEffectiveSkills({
 	return (
 		<div className='flex flex-col gap-4'>
 			<div>
-				<h4 className='text-sm font-medium'>Effective skills</h4>
-				<p className='text-xs text-muted-foreground'>
-					Project skills this user can use, combined from all applicable groups. Preloaded skills load in full
-					at the start of every chat.
-				</p>
+				<h4 className='text-sm font-medium'><LocalizedText text={"Effective skills"} /></h4>
+				<p className='text-xs text-muted-foreground'><LocalizedText text={"Project skills this user can use, combined from all applicable groups. Preloaded skills load in full at the start of every chat."} /></p>
 			</div>
 			<div className='flex flex-wrap items-center gap-2'>
-				<Badge variant='secondary'>{skillsAccess.mode === 'all' ? 'Everything' : 'Specific selection'}</Badge>
+				<Badge variant='secondary'>{skillsAccess.mode === 'all' ? <LocalizedText text={"Everything"} /> : <LocalizedText text={"Specific selection"} />}</Badge>
 				{skills.isSuccess && (
 					<span className='text-xs text-muted-foreground'>
-						{grantedSkills.length} of {discoveredSkills.length}{' '}
-						{discoveredSkills.length === 1 ? 'skill' : 'skills'} · {preloadedCount} of{' '}
-						{MAX_PRELOADED_SKILLS} preloaded
-					</span>
+						{grantedSkills.length} <LocalizedText text={"of "} />{discoveredSkills.length}{' '}
+						{discoveredSkills.length === 1 ? <LocalizedText text={"skill"} /> : <LocalizedText text={"skills"} />} · {preloadedCount} <LocalizedText text={"of"} />{' '}
+						{MAX_PRELOADED_SKILLS}<LocalizedText text={" preloaded"} /></span>
 				)}
 			</div>
 			<ul className='divide-y rounded-lg border'>
@@ -58,9 +55,7 @@ export function UserGroupEffectiveSkills({
 								</p>
 							</div>
 							{preloadedSkillNames.has(skill.name) && (
-								<Badge variant='secondary' className='shrink-0'>
-									Preloaded
-								</Badge>
+								<Badge variant='secondary' className='shrink-0'><LocalizedText text={"Preloaded"} /></Badge>
 							)}
 						</li>
 					))

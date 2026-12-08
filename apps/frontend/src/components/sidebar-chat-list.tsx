@@ -2,6 +2,7 @@ import { ChatListItem } from './sidebar-chat-list-item';
 import type { ComponentProps } from 'react';
 
 import type { GroupedChatItem } from '@nao/shared/types';
+import { LocalizedText } from '@/contexts/locale.provider';
 import { cn } from '@/lib/utils';
 
 export interface Props extends Omit<ComponentProps<'div'>, 'children'> {
@@ -13,9 +14,9 @@ export function ChatList({ chats, className, ...props }: Props) {
 		return (
 			<div className={cn('flex-1 flex items-center justify-center p-4', className)} {...props}>
 				<p className='text-sm text-muted-foreground text-center'>
-					No chats yet.
+					<LocalizedText text='No chats yet.' />
 					<br />
-					Start a new chat!
+					<LocalizedText text='Start a new chat!' />
 				</p>
 			</div>
 		);

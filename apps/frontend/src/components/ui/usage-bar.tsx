@@ -1,4 +1,5 @@
 import { cn } from '@/lib/utils';
+import { formatLocaleText, useLocale } from '@/contexts/locale.provider';
 
 export type UsageLevel = 'low' | 'high' | 'critical';
 
@@ -17,6 +18,7 @@ interface UsageBarProps {
 
 /** A labelled bar of how much of a limit is used, turning amber then red as it fills. */
 export function UsageBar({ label, detail, percent, hint }: UsageBarProps) {
+	const { t } = useLocale();
 	const width = Math.min(100, Math.max(0, percent));
 	return (
 		<div className='flex flex-col gap-1.5 px-2 py-1'>
@@ -26,7 +28,7 @@ export function UsageBar({ label, detail, percent, hint }: UsageBarProps) {
 			</div>
 			<div
 				role='progressbar'
-				aria-label={`${label} used`}
+				aria-label={formatLocaleText(t, '{0} used', [label])}
 				aria-valuenow={Math.round(width)}
 				aria-valuemin={0}
 				aria-valuemax={100}

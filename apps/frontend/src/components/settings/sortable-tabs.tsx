@@ -1,3 +1,5 @@
+import { formatLocaleText } from '@/contexts/locale.provider';
+import { LocalizedText, useLocale } from '@/contexts/locale.provider';
 import { closestCenter, DndContext, PointerSensor, useSensor, useSensors } from '@dnd-kit/core';
 import { horizontalListSortingStrategy, SortableContext, useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
@@ -155,6 +157,8 @@ export function EditorTab({
 	onClose?: () => void;
 	drag?: EditorTabDrag;
 }) {
+	const { t: translateSettingsTemplate } = useLocale();
+	const { t } = useLocale();
 	const tabRef = useRef<HTMLDivElement>(null);
 	const setTabRef = useMergedTabRef(tabRef, drag?.nodeRef);
 
@@ -188,7 +192,7 @@ export function EditorTab({
 				type='button'
 				role='tab'
 				aria-selected={isActive}
-				aria-label={description ? `${label}, ${description}` : undefined}
+				aria-label={description ? formatLocaleText(translateSettingsTemplate, "{0}, {1}", [label, description]) : undefined}
 				title={title ?? label}
 				onClick={onSelect}
 				className={cn(
@@ -201,7 +205,7 @@ export function EditorTab({
 				{isUnsaved && !onClose && (
 					<span
 						role='img'
-						aria-label='Unsaved changes'
+						aria-label={t("Unsaved changes")}
 						className='size-1.5 shrink-0 rounded-full bg-foreground/70'
 					/>
 				)}
@@ -243,10 +247,11 @@ function TabCloseButton({
 	isUnsaved: boolean;
 	onClose: () => void;
 }) {
+	const { t: translateSettingsTemplate } = useLocale();
 	return (
 		<button
 			type='button'
-			aria-label={`Close ${title}`}
+			aria-label={formatLocaleText(translateSettingsTemplate, "Close {0}", [title])}
 			onClick={onClose}
 			className={cn(
 				'mr-2 flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:opacity-100',
@@ -272,19 +277,15 @@ function TabMenuItems({
 
 	return (
 		<>
-			<ContextMenuItem onSelect={() => onCloseTabs([path])}>Close</ContextMenuItem>
+			<ContextMenuItem onSelect={() => onCloseTabs([path])}><LocalizedText text={"Close"} /></ContextMenuItem>
 			<ContextMenuItem
 				disabled={paths.length === 1}
 				onSelect={() => onCloseTabs(paths.filter((openedPath) => openedPath !== path))}
-			>
-				Close others
-			</ContextMenuItem>
-			<ContextMenuItem disabled={index === paths.length - 1} onSelect={() => onCloseTabs(paths.slice(index + 1))}>
-				Close to the right
-			</ContextMenuItem>
-			<ContextMenuItem onSelect={() => onCloseTabs(paths)}>Close all</ContextMenuItem>
+			><LocalizedText text={"Close others"} /></ContextMenuItem>
+			<ContextMenuItem disabled={index === paths.length - 1} onSelect={() => onCloseTabs(paths.slice(index + 1))}><LocalizedText text={"Close to the right"} /></ContextMenuItem>
+			<ContextMenuItem onSelect={() => onCloseTabs(paths)}><LocalizedText text={"Close all"} /></ContextMenuItem>
 			<ContextMenuSeparator />
-			<ContextMenuItem onSelect={() => void navigator.clipboard.writeText(path)}>Copy path</ContextMenuItem>
+			<ContextMenuItem onSelect={() => void navigator.clipboard.writeText(path)}><LocalizedText text={"Copy path"} /></ContextMenuItem>
 		</>
 	);
 }

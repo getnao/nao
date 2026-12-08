@@ -1,5 +1,6 @@
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { useLocale } from '@/contexts/locale.provider';
 
 export const DIRTY_WORKTREE_CONFLICT_MESSAGE = 'Commit or discard changes before switching branches.';
 
@@ -24,6 +25,7 @@ export function ContextWorktreeUpdateDialog({
 	onConfirm,
 	onBlockedAction,
 }: ContextWorktreeUpdateDialogProps) {
+	const { t } = useLocale();
 	const handleOpenChange = (nextOpen: boolean) => {
 		if (!nextOpen && isPending) {
 			return;
@@ -40,14 +42,14 @@ export function ContextWorktreeUpdateDialog({
 		<Dialog open={open} onOpenChange={handleOpenChange}>
 			<DialogContent>
 				<DialogHeader>
-					<DialogTitle>Update File Explorer?</DialogTitle>
+					<DialogTitle>{t('Update File Explorer?')}</DialogTitle>
 				</DialogHeader>
 				<DialogDescription className='text-sm text-muted-foreground'>
-					{`This will switch File Explorer to ${branch} and load the latest live context. Your branches and commits stay unchanged.`}
+					{t('This will switch File Explorer to {branch} and load the latest live context. Your branches and commits stay unchanged.').replace('{branch}', branch)}
 				</DialogDescription>
 				{isBlocked ? (
 					<p className='text-sm font-semibold text-muted-foreground'>
-						File Explorer has uncommitted changes. Commit or discard them before updating.
+						{t('File Explorer has uncommitted changes. Commit or discard them before updating.')}
 					</p>
 				) : (
 					error && <p className='text-red-500 text-center text-sm'>{error}</p>
@@ -59,7 +61,7 @@ export function ContextWorktreeUpdateDialog({
 							className='rounded-full'
 							onClick={() => void handleBlockedAction()}
 						>
-							Finish your changes
+							{t('Finish your changes')}
 						</Button>
 					) : (
 						<>
@@ -69,7 +71,7 @@ export function ContextWorktreeUpdateDialog({
 								disabled={isPending}
 								onClick={() => handleOpenChange(false)}
 							>
-								Cancel
+								{t('Cancel')}
 							</Button>
 							<Button
 								variant='primary-gradient'
@@ -78,7 +80,7 @@ export function ContextWorktreeUpdateDialog({
 								isLoading={isPending}
 								onClick={onConfirm}
 							>
-								Update File Explorer
+								{t('Update File Explorer')}
 							</Button>
 						</>
 					)}

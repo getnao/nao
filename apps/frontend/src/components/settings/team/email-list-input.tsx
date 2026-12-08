@@ -1,3 +1,4 @@
+import { useLocale } from '@/contexts/locale.provider';
 import { X } from 'lucide-react';
 import type { ClipboardEvent, KeyboardEvent } from 'react';
 
@@ -72,7 +73,7 @@ export function EmailListInput({
 				onPaste={handlePaste}
 				onKeyDown={handleKeyDown}
 				onBlur={() => value.draft && onChange({ emails: mergeEmails(value.emails, value.draft), draft: '' })}
-				placeholder={value.emails.length === 0 ? 'jane@acme.com, marc@acme.com…' : undefined}
+				placeholder={value.emails.length === 0 ? t("jane@acme.com, marc@acme.com…") : undefined}
 				className='placeholder:text-muted-foreground h-6 min-w-40 flex-1 bg-transparent px-1.5 text-sm outline-none'
 			/>
 		</div>
@@ -88,6 +89,7 @@ export function isValidEmail(email: string): boolean {
 }
 
 function EmailChip({ email, onRemove }: { email: string; onRemove: () => void }) {
+	const { t } = useLocale();
 	const valid = isValidEmail(email);
 	return (
 		<span
@@ -95,7 +97,7 @@ function EmailChip({ email, onRemove }: { email: string; onRemove: () => void })
 				'inline-flex h-6 items-center gap-1 rounded-full pr-1 pl-2.5 text-xs',
 				valid ? 'bg-muted' : 'bg-destructive/10 text-destructive',
 			)}
-			title={valid ? undefined : 'Invalid email'}
+			title={valid ? undefined : t("Invalid email")}
 		>
 			{email}
 			<button

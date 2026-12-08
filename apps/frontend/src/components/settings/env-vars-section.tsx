@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/input';
 import { SettingsCard } from '@/components/ui/settings-card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { trpc } from '@/main';
+import { useLocale } from '@/contexts/locale.provider';
 
 interface EnvVarsSectionProps {
 	isAdmin: boolean;
@@ -16,6 +17,7 @@ interface EnvVarsSectionProps {
 }
 
 export function EnvVarsSection({ isAdmin, unstyled = false, onSaved }: EnvVarsSectionProps) {
+	const { t } = useLocale();
 	const queryClient = useQueryClient();
 	const envVarsQuery = useQuery(trpc.project.getEnvVars.queryOptions());
 	const [localValues, setLocalValues] = useState<Record<string, string>>({});
@@ -43,7 +45,7 @@ export function EnvVarsSection({ isAdmin, unstyled = false, onSaved }: EnvVarsSe
 
 	if (envVarsQuery.isLoading) {
 		return (
-			<SettingsCard title='Environment Variables'>
+			<SettingsCard title={t('Environment Variables')}>
 				<div className='space-y-3'>
 					<Skeleton className='h-4 w-48' />
 					<Skeleton className='h-9 w-full' />
@@ -77,8 +79,8 @@ export function EnvVarsSection({ isAdmin, unstyled = false, onSaved }: EnvVarsSe
 
 	return (
 		<SettingsCard
-			title='Environment Variables'
-			description='Variables referenced in nao_config.yaml via {{ env("...") }} or in agent/mcps/mcp.json via ${...}.'
+			title={t('Environment Variables')}
+			description={t('Variables referenced in nao_config.yaml via {{ env("...") }} or in agent/mcps/mcp.json via ${...}.')}
 			unstyled={unstyled}
 			action={
 				isAdmin && hasChanges ? (
@@ -88,7 +90,7 @@ export function EnvVarsSection({ isAdmin, unstyled = false, onSaved }: EnvVarsSe
 						) : (
 							<Check className='size-3.5' />
 						)}
-						Save
+						{t('Save')}
 					</Button>
 				) : undefined
 			}
@@ -109,7 +111,7 @@ export function EnvVarsSection({ isAdmin, unstyled = false, onSaved }: EnvVarsSe
 								</label>
 								{!isEditable && (
 									<span className='text-xs text-muted-foreground'>
-										{getStatusLabel(isFromProcessEnv, isSet)}
+										{t(getStatusLabel(isFromProcessEnv, isSet))}
 									</span>
 								)}
 							</div>
@@ -120,7 +122,7 @@ export function EnvVarsSection({ isAdmin, unstyled = false, onSaved }: EnvVarsSe
 									autoComplete='new-password'
 									value={value}
 									onChange={(e) => handleChange(key, e.target.value)}
-									placeholder='Enter value...'
+					placeholder={t('Enter value...')}
 									className='font-mono'
 								/>
 							) : (
@@ -129,14 +131,14 @@ export function EnvVarsSection({ isAdmin, unstyled = false, onSaved }: EnvVarsSe
 									value={isSet ? '••••••••' : ''}
 									readOnly
 									className='bg-muted/50 font-mono'
-									placeholder='Not configured'
+					placeholder={t('Not configured')}
 								/>
 							)}
 						</div>
 					);
 				})}
 			</div>
-			{updateMutation.error && <ErrorMessage message={updateMutation.error.message} />}
+			{updateMutation.error && <ErrorMessage message={t(updateMutation.error.message)} />}
 		</SettingsCard>
 	);
 }

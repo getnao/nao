@@ -1,3 +1,5 @@
+import { formatLocaleText } from '@/contexts/locale.provider';
+import { LocalizedText, useLocale } from '@/contexts/locale.provider';
 import { ArrowRightIcon, Check } from 'lucide-react';
 import { CLOUD_BILLING_CURRENCIES, CLOUD_BILLING_PLANS, findCloudBillingPlan } from '@nao/shared/billing';
 import type {
@@ -44,16 +46,15 @@ export function CloudBillingPlans({
 	onChoosePlan: (plan: CloudPlanOffer) => void;
 	onSwitchToFree: () => void;
 }) {
+	const { t } = useLocale();
 	const disabled = billingState.isCommandPending || billingState.isCheckoutPending;
 	return (
 		<>
 			{data.trialAvailable ? (
-				<SettingsCard title='Plan overview'>
+				<SettingsCard title={t("Plan overview")}>
 					<div className='py-4 text-center'>
-						<p className='font-medium text-foreground'>
-							Deploy a project and start your trial to choose a plan.
-						</p>
-						<p className='mt-1 text-sm text-muted-foreground'>You can review the available plans below.</p>
+						<p className='font-medium text-foreground'><LocalizedText text={"Deploy a project and start your trial to choose a plan."} /></p>
+						<p className='mt-1 text-sm text-muted-foreground'><LocalizedText text={"You can review the available plans below."} /></p>
 					</div>
 				</SettingsCard>
 			) : (
@@ -73,17 +74,13 @@ export function CloudBillingPlans({
 				onKeepPlan={billingState.keepPlan}
 			/>
 			{!data.plan && !data.trialAvailable && (
-				<p className='text-xs text-muted-foreground'>
-					To create your organization&apos;s Stripe billing profile, nao shares an organization admin&apos;s
-					email address with Stripe.{' '}
+				<p className='text-xs text-muted-foreground'><LocalizedText text={"To create your organization's Stripe billing profile, nao shares an organization admin's email address with Stripe."} />{' '}
 					<a
 						href='https://getnao.io/privacy'
 						target='_blank'
 						rel='noreferrer'
 						className='underline underline-offset-2'
-					>
-						Privacy policy
-					</a>
+					><LocalizedText text={"Privacy policy"} /></a>
 					.
 				</p>
 			)}
@@ -127,6 +124,7 @@ function PlanOverview({
 	billingState: OrganizationBillingState;
 	disabled: boolean;
 }) {
+	const { t } = useLocale();
 	const nextPlan = getNextPlanOverview(data);
 	const estimate =
 		billingState.canLoadUpcomingInvoice && !billingState.upcomingInvoice.isError
@@ -134,7 +132,7 @@ function PlanOverview({
 			: null;
 
 	return (
-		<SettingsCard title='Plan overview'>
+		<SettingsCard title={t("Plan overview")}>
 			<div className='grid sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] sm:gap-x-4'>
 				<PlanOverviewColumn plan={getCurrentPlanOverview(data)} />
 				<div className='my-4 flex justify-center sm:my-0 sm:self-center'>
@@ -152,9 +150,7 @@ function PlanOverview({
 								size='sm'
 								disabled={disabled}
 								onClick={billingState.cancelPendingChange}
-							>
-								Cancel change
-							</Button>
+							><LocalizedText text={"Cancel change"} /></Button>
 						)
 					}
 				/>
@@ -189,17 +185,18 @@ function PlanOverviewColumn({
 	promotions?: string[];
 	action?: ReactNode;
 }) {
+	const { t } = useLocale();
 	return (
 		<div>
-			<Badge variant='secondary'>{plan.badge}</Badge>
+			<Badge variant='secondary'>{t(plan.badge)}</Badge>
 			<p className='mt-2 flex flex-wrap items-center gap-x-2 text-2xl font-semibold leading-none text-foreground'>
-				<span>{plan.name}</span>
+				<span>{t(plan.name)}</span>
 				{plan.status && (
 					<Badge
 						variant='outline'
 						className='border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400'
 					>
-						{plan.status}
+						{t(plan.status)}
 					</Badge>
 				)}
 				{price && <span className='text-base font-medium leading-none text-muted-foreground'>{price}</span>}
@@ -209,11 +206,11 @@ function PlanOverviewColumn({
 					</Badge>
 				))}
 			</p>
-			<p className='mt-1 text-sm text-muted-foreground'>{plan.description}</p>
-			{plan.note && <p className='mt-1 text-xs text-muted-foreground'>{plan.note}</p>}
+			<p className='mt-1 text-sm text-muted-foreground'>{translateBillingText(plan.description, t)}</p>
+			{plan.note && <p className='mt-1 text-xs text-muted-foreground'>{t(plan.note)}</p>}
 			{plan.dateLabel && plan.date && (
 				<p className='mt-3 text-sm text-muted-foreground'>
-					{plan.dateLabel} <span className='font-medium text-foreground'>{formatBillingDate(plan.date)}</span>
+					{translateBillingText(plan.dateLabel, t)} <span className='font-medium text-foreground'>{formatBillingDate(plan.date)}</span>
 				</p>
 			)}
 			{action}
@@ -242,6 +239,7 @@ function PlanComparison({
 	onChooseFree?: () => void;
 	onKeepPlan: () => void;
 }) {
+	const { t } = useLocale();
 	const offers = getCloudPlanOffers(currency);
 	const offer = (tier: CloudPlanOffer['tier'], planInterval = interval) =>
 		offers.find((plan) => plan.tier === tier && plan.interval === planInterval)!;
@@ -294,13 +292,13 @@ function PlanComparison({
 
 	return (
 		<SettingsCard
-			title='Compare plans'
-			description='All plans include every nao feature. Choose how much full-access capacity you need.'
+			title={t("Compare plans")}
+			description={t("All plans include every nao feature. Choose how much full-access capacity you need.")}
 			action={
 				<div className='flex flex-wrap gap-2'>
 					{onCurrencyChange && (
 						<BillingToggle
-							label='Billing currency'
+							label={t("Billing currency")}
 							options={CLOUD_BILLING_CURRENCIES.map((value) => ({ value, label: value.toUpperCase() }))}
 							value={currency}
 							disabled={disabled}
@@ -308,7 +306,7 @@ function PlanComparison({
 						/>
 					)}
 					<BillingToggle
-						label='Billing interval'
+						label={t("Billing interval")}
 						options={[
 							{ value: 'monthly', label: 'Monthly' },
 							{ value: 'yearly', label: 'Yearly' },
@@ -405,8 +403,9 @@ function BillingToggle<Value extends string>({
 	disabled: boolean;
 	onChange: (value: Value) => void;
 }) {
+	const { t } = useLocale();
 	return (
-		<div className='inline-flex shrink-0 rounded-lg bg-muted p-1' role='group' aria-label={label}>
+		<div className='inline-flex shrink-0 rounded-lg bg-muted p-1' role='group' aria-label={t(label)}>
 			{options.map((option) => (
 				<Button
 					key={option.value}
@@ -416,7 +415,7 @@ function BillingToggle<Value extends string>({
 					onClick={() => onChange(option.value)}
 					disabled={disabled}
 				>
-					{option.label}
+					{t(option.label)}
 				</Button>
 			))}
 		</div>
@@ -450,6 +449,8 @@ function PlanCard({
 	actionDisabled?: boolean;
 	onAction?: () => void;
 }) {
+	const { t: translateSettingsTemplate } = useLocale();
+	const { t } = useLocale();
 	return (
 		<section
 			className={cn(
@@ -458,33 +459,33 @@ function PlanCard({
 				status && status !== 'current' && 'border-dashed border-primary/50',
 				!status && 'border-border',
 			)}
-			aria-label={`${name} plan`}
+			aria-label={formatLocaleText(translateSettingsTemplate, "{0} {1}", [t(name), t('plan')])}
 		>
 			<div className='flex flex-wrap items-center gap-2'>
-				<h3 className='font-semibold'>{name}</h3>
-				{status && <Badge variant={planStatusBadge[status].variant}>{planStatusBadge[status].label}</Badge>}
-				{recommended && !status && <Badge>Recommended</Badge>}
-				{discount && <Badge>{discount} off</Badge>}
+				<h3 className='font-semibold'>{t(name)}</h3>
+				{status && <Badge variant={planStatusBadge[status].variant}>{t(planStatusBadge[status].label)}</Badge>}
+				{recommended && !status && <Badge><LocalizedText text={"Recommended"} /></Badge>}
+				{discount && <Badge>{discount}<LocalizedText text={" off"} /></Badge>}
 			</div>
 			<div>
 				<p className='flex flex-wrap items-baseline gap-x-1.5'>
 					<span className='text-2xl font-semibold text-foreground'>{price}</span>
-					<span className='text-sm text-muted-foreground'>{priceSuffix}</span>
+					<span className='text-sm text-muted-foreground'>{t(priceSuffix)}</span>
 				</p>
-				<p className='mt-1 text-xs text-muted-foreground'>{supportingText}</p>
+				<p className='mt-1 text-xs text-muted-foreground'>{translateBillingText(supportingText, t)}</p>
 			</div>
 			<ul className='flex-1 space-y-2.5 text-sm text-muted-foreground'>
 				{features.map((feature) => (
 					<li key={feature} className='flex gap-2'>
 						<Check className='mt-0.5 size-4 shrink-0 text-primary' aria-hidden='true' />
-						<span>{feature}</span>
+						<span>{translateBillingText(feature, t)}</span>
 					</li>
 				))}
 			</ul>
-			{notice && <p className='rounded-lg bg-muted/60 px-3 py-2 text-xs text-muted-foreground'>{notice}</p>}
+			{notice && <p className='rounded-lg bg-muted/60 px-3 py-2 text-xs text-muted-foreground'>{translateBillingText(notice, t)}</p>}
 			{actionLabel && (
 				<Button variant='secondary' disabled={actionDisabled} onClick={onAction}>
-					{actionLabel}
+					{t(actionLabel)}
 				</Button>
 			)}
 		</section>
@@ -574,6 +575,50 @@ function getCloudPlanDescription(tier: CloudBillingTier, seats: number | null, f
 		return `${freeSeatLimit} full-access seats and unlimited viewers. Everyone else keeps read-only access.`;
 	}
 	return 'Full access for everyone in your organization.';
+}
+
+function translateBillingText(text: string, t: (text: string) => string): string {
+	let match = text.match(/^Full access for up to (\d+) people$/);
+	if (match) {
+		return formatLocaleText(t, 'Full access for up to {0} people', [match[1]]);
+	}
+	match = text.match(/^Choose (\d+)–(\d+) paid seats$/);
+	if (match) {
+		return formatLocaleText(t, 'Choose {0}–{1} paid seats', [match[1], match[2]]);
+	}
+	match = text.match(/^Full access for (\d+)–(\d+) people$/);
+	if (match) {
+		return formatLocaleText(t, 'Full access for {0}–{1} people', [match[1], match[2]]);
+	}
+	match = text.match(/^(\d+) seated · (\d+|—) purchased · (\d+) need full access$/);
+	if (match) {
+		return formatLocaleText(t, '{0} seated · {1} purchased · {2} need full access', [match[1], match[2], match[3]]);
+	}
+	match = text.match(/^Renews with (\d+) seats$/);
+	if (match) {
+		return formatLocaleText(t, 'Renews with {0} seats', [match[1]]);
+	}
+	match = text.match(/^(.+) for (\d+|—) seats$/);
+	if (match) {
+		return formatLocaleText(t, '{0} for {1} seats', [match[1], match[2]]);
+	}
+	match = text.match(/^(\d+|—) seats for people who need full access\. Viewers are free\.$/);
+	if (match) {
+		return formatLocaleText(t, '{0} seats for people who need full access. Viewers are free.', [match[1]]);
+	}
+	match = text.match(/^(\d+) full-access seats and unlimited viewers\. Everyone else keeps read-only access\.$/);
+	if (match) {
+		return formatLocaleText(t, '{0} full-access seats and unlimited viewers. Everyone else keeps read-only access.', [match[1]]);
+	}
+	match = text.match(/^per seat \/ (.+)$/);
+	if (match) {
+		return formatLocaleText(t, 'per seat / {0}', [t(match[1])]);
+	}
+	match = text.match(/^per (.+)$/);
+	if (match) {
+		return formatLocaleText(t, 'per {0}', [t(match[1])]);
+	}
+	return t(text);
 }
 
 function getYearlyDiscount(monthly: CloudPlanOffer, yearly: CloudPlanOffer): string | null {

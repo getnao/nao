@@ -1,3 +1,4 @@
+import { useLocale } from '@/contexts/locale.provider';
 import { Undo2 } from 'lucide-react';
 import type { ContextCommit } from '@nao/shared/types';
 
@@ -16,21 +17,22 @@ export function OutgoingCommits({
 	disabled: boolean;
 	onUndo: () => void;
 }) {
+	const { t } = useLocale();
 	if (commits.length === 0) {
 		return null;
 	}
 
 	return (
 		<ChangesSection
-			title='Outgoing'
+			title={t("Outgoing")}
 			count={commits.length}
 			actions={
 				<Button
 					variant='ghost-muted'
 					size='icon-xs'
 					className='size-5'
-					aria-label='Undo last commit'
-					title='Undo last commit, keeping its changes'
+					aria-label={t("Undo last commit")}
+					title={t("Undo last commit, keeping its changes")}
 					disabled={disabled}
 					isLoading={isUndoing}
 					onClick={onUndo}

@@ -9,6 +9,7 @@ import {
 	DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { useChatPanelSections } from '@/hooks/use-user-preferences';
+import { useLocale } from '@/contexts/locale.provider';
 
 const SECTION_LABELS: Record<ChatPanelSection, string> = {
 	stories: 'Stories',
@@ -19,6 +20,7 @@ const SECTION_LABELS: Record<ChatPanelSection, string> = {
 };
 
 export function ChatPanelSectionsSelector() {
+	const { t } = useLocale();
 	const [sections, setSections] = useChatPanelSections();
 
 	const toggleSection = (section: ChatPanelSection, isShown: boolean) => {
@@ -29,7 +31,7 @@ export function ChatPanelSectionsSelector() {
 		<DropdownMenu>
 			<DropdownMenuTrigger asChild>
 				<Button variant='outline' size='sm' className='max-w-56 justify-between gap-2'>
-					<span className='truncate'>{describeSections(sections)}</span>
+					<span className='truncate'>{describeSections(sections, t)}</span>
 					<ChevronDown className='size-3.5 shrink-0' />
 				</Button>
 			</DropdownMenuTrigger>
@@ -41,7 +43,7 @@ export function ChatPanelSectionsSelector() {
 						onCheckedChange={(isShown) => toggleSection(section, isShown)}
 						onSelect={(event) => event.preventDefault()}
 					>
-						{SECTION_LABELS[section]}
+						{t(SECTION_LABELS[section])}
 					</DropdownMenuCheckboxItem>
 				))}
 			</DropdownMenuContent>
@@ -49,9 +51,9 @@ export function ChatPanelSectionsSelector() {
 	);
 }
 
-function describeSections(sections: readonly ChatPanelSection[]): string {
+function describeSections(sections: readonly ChatPanelSection[], t: (text: string) => string): string {
 	if (sections.length === 0) {
-		return 'Hidden';
+		return t('Hidden');
 	}
-	return sections.map((section) => SECTION_LABELS[section]).join(', ');
+	return sections.map((section) => t(SECTION_LABELS[section])).join(', ');
 }

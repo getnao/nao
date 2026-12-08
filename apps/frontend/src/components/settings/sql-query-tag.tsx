@@ -1,3 +1,4 @@
+import { LocalizedText, useLocale } from '@/contexts/locale.provider';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
 	DEFAULT_SQL_QUERY_TAG_POSITION,
@@ -42,6 +43,7 @@ const POSITION_LABELS: Record<SqlQueryTagPosition, string> = {
 const PREVIEW_QUERY = 'SELECT status, COUNT(*) AS orders\nFROM orders\nGROUP BY status';
 
 export function SettingsSqlQueryTag() {
+	const { t } = useLocale();
 	const queryClient = useQueryClient();
 	const agentSettings = useQuery(trpc.project.getAgentSettings.queryOptions());
 	const tagSettings = useQuery(trpc.project.getSqlQueryTagSettings.queryOptions());
@@ -81,24 +83,20 @@ export function SettingsSqlQueryTag() {
 
 	return (
 		<SettingsCard
-			title='Query tagging'
+			title={t("Query tagging")}
 			description={
-				<>
-					Add a comment to every SQL query nao sends to your warehouse, to find and attribute them in its
-					query history. Declare it as <code>query_tag</code> in <code>nao_config.yaml</code> to manage it
-					from the repository instead.
-				</>
+				<><LocalizedText text={"Add a comment to every SQL query nao sends to your warehouse, to find and attribute them in its query history. Declare it as "} /><code><LocalizedText text={"query_tag"} /></code> <LocalizedText text={"in "} /><code><LocalizedText text={"nao_config.yaml"} /></code><LocalizedText text={" to manage it from the repository instead."} /></>
 			}
-			action={configFile ? <Badge variant='secondary'>Set in nao_config.yaml</Badge> : undefined}
+			action={configFile ? <Badge variant='secondary'><LocalizedText text={"Set in nao_config.yaml"} /></Badge> : undefined}
 			divide
 		>
 			<SettingsControlRow
 				id={ENABLED_SWITCH_ID}
-				label='Tag SQL queries'
+				label={t("Tag SQL queries")}
 				description={
 					configFile
-						? 'Declared in nao_config.yaml: edit the query_tag section there to change it.'
-						: 'Queries on the warehouse are tagged, whether they come from a chat, a story, an automation or the MCP.'
+						? t("Declared in nao_config.yaml: edit the query_tag section there to change it.")
+						: t("Queries on the warehouse are tagged, whether they come from a chat, a story, an automation or the MCP.")
 				}
 				control={
 					<Switch
@@ -111,9 +109,7 @@ export function SettingsSqlQueryTag() {
 			/>
 
 			<div className='flex flex-col gap-2'>
-				<label htmlFor={TEMPLATE_INPUT_ID} className='text-sm font-medium text-foreground'>
-					Comment
-				</label>
+				<label htmlFor={TEMPLATE_INPUT_ID} className='text-sm font-medium text-foreground'><LocalizedText text={"Comment"} /></label>
 				<Textarea
 					id={TEMPLATE_INPUT_ID}
 					ref={templateInput}
@@ -125,9 +121,7 @@ export function SettingsSqlQueryTag() {
 					spellCheck={false}
 					className='min-h-16 font-mono text-xs md:text-xs'
 				/>
-				<div className='flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground'>
-					Variables
-					{Object.entries(SQL_QUERY_TAG_VARIABLES).map(([name, description]) => (
+				<div className='flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground'><LocalizedText text={"Variables"} />{Object.entries(SQL_QUERY_TAG_VARIABLES).map(([name, description]) => (
 						<SimpleTooltip key={name} content={description}>
 							<button
 								type='button'
@@ -141,16 +135,15 @@ export function SettingsSqlQueryTag() {
 					))}
 				</div>
 				{unknownVariables.length > 0 && (
-					<p className='text-xs text-amber-600 dark:text-amber-500'>
-						Unknown variables are kept as written: {unknownVariables.join(', ')}.
+					<p className='text-xs text-amber-600 dark:text-amber-500'><LocalizedText text={"Unknown variables are kept as written: "} />{unknownVariables.join(', ')}.
 					</p>
 				)}
 			</div>
 
 			<SettingsControlRow
 				id={POSITION_SELECT_ID}
-				label='Position'
-				description='Snowflake drops the comments placed before a query: put it at the end there.'
+				label={t("Position")}
+				description={t("Snowflake drops the comments placed before a query: put it at the end there.")}
 				control={
 					<Select
 						value={settings.position}
@@ -180,17 +173,13 @@ export function SettingsSqlQueryTag() {
 						size='sm'
 						onClick={() => setDraft(null)}
 						disabled={!draft || updateAgentSettings.isPending}
-					>
-						Discard
-					</Button>
+					><LocalizedText text={"Discard"} /></Button>
 					<Button
 						size='sm'
 						onClick={() => draft && updateAgentSettings.mutate({ sql: { queryTag: draft } })}
 						disabled={!draft || isTemplateMissing}
 						isLoading={updateAgentSettings.isPending}
-					>
-						Save
-					</Button>
+					><LocalizedText text={"Save"} /></Button>
 				</div>
 			)}
 		</SettingsCard>
@@ -206,7 +195,7 @@ function QueryTagPreview({ settings, variables }: { settings: QueryTagSettings; 
 
 	return (
 		<div className='flex flex-col gap-2'>
-			<p className='text-sm font-medium text-foreground'>Preview</p>
+			<p className='text-sm font-medium text-foreground'><LocalizedText text={"Preview"} /></p>
 			<pre className='overflow-x-auto rounded-md border border-border bg-muted/50 p-3 font-mono text-xs whitespace-pre-wrap wrap-anywhere text-muted-foreground'>
 				{settings.position === 'start' && (
 					<>
@@ -222,7 +211,7 @@ function QueryTagPreview({ settings, variables }: { settings: QueryTagSettings; 
 					</>
 				)}
 			</pre>
-			<p className='text-xs text-muted-foreground'>What a query of yours looks like once in the warehouse.</p>
+			<p className='text-xs text-muted-foreground'><LocalizedText text={"What a query of yours looks like once in the warehouse."} /></p>
 		</div>
 	);
 }

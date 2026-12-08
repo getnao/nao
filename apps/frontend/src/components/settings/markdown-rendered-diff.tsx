@@ -1,3 +1,4 @@
+import { useLocale } from '@/contexts/locale.provider';
 import { Extension } from '@tiptap/core';
 import { TableKit } from '@tiptap/extension-table';
 import { Markdown } from '@tiptap/markdown';
@@ -11,6 +12,7 @@ import StarterKit from '@tiptap/starter-kit';
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 
 export function MarkdownRenderedDiff({ oldMarkdown, newMarkdown }: { oldMarkdown: string; newMarkdown: string }) {
+	const { t } = useLocale();
 	const editor = useEditor(
 		{
 			editable: false,
@@ -29,7 +31,7 @@ export function MarkdownRenderedDiff({ oldMarkdown, newMarkdown }: { oldMarkdown
 	return (
 		<EditorContent
 			editor={editor}
-			aria-label='Rendered changes'
+			aria-label={t("Rendered changes")}
 			className='markdown-file-editor markdown-rendered-diff mx-auto max-w-3xl px-8 py-6'
 		/>
 	);

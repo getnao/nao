@@ -55,6 +55,14 @@ import { discordService } from '../services/discord';
 import { canUseDiscordInProject, DiscordConnectionError, validateDiscordConnection } from '../services/discord-helpers';
 import { hasFeature, LICENSE_FEATURES } from '../services/license.service';
 import { deleteBoundaryFile, saveBoundaryFile } from '../services/map-boundary-files';
+import {
+	databaseConnectionInputSchema,
+	deleteDatabaseConnectionInputSchema,
+	deleteProjectDatabaseConnection,
+	getProjectDatabaseConnections,
+	saveProjectDatabaseConnection,
+	testProjectDatabaseConnection,
+} from '../services/database-connections.service';
 import { mattermostService } from '../services/mattermost';
 import { MattermostConnectionError, validateMattermostConnection } from '../services/mattermost-helpers';
 import { mcpService } from '../services/mcp';
@@ -1697,6 +1705,35 @@ export const projectRoutes = {
 
 	getMissingEnvVars: projectProtectedProcedure.query(({ ctx }) => getMissingProjectEnvVars(ctx.project)),
 
+	// 项目数据库配置仅由管理员读取和维护。
+	getDatabaseConnections: adminProtectedProcedure.query(({ ctx }) =>
+		getProjectDatabaseConnections(ctx.project.id, ctx.project.path),
+	),
+
+	testDatabaseConnection: adminProtectedProcedure
+		.input(databaseConnectionInputSchema)
+		.mutation(({ ctx, input }) =>
+			testProjectDatabaseConnection(ctx.user.id, ctx.project.id, ctx.project.path, input),
+		),
+
+	saveDatabaseConnection: adminProtectedProcedure
+		.input(databaseConnectionInputSchema)
+		.mutation(async ({ ctx, input }) => {
+			const result = await saveProjectDatabaseConnection(ctx.user.id, ctx.project.id, ctx.project.path, input);
+			await reconcileProjectReadiness(ctx.project.id);
+			void mcpService.refreshProjectConfig(ctx.project.id);
+			return result;
+		}),
+
+	deleteDatabaseConnection: adminProtectedProcedure
+		.input(deleteDatabaseConnectionInputSchema)
+		.mutation(async ({ ctx, input }) => {
+			const result = await deleteProjectDatabaseConnection(ctx.project.id, ctx.project.path, input.name);
+			await reconcileProjectReadiness(ctx.project.id);
+			void mcpService.refreshProjectConfig(ctx.project.id);
+			return result;
+		}),
+
 	getEnvVars: adminProtectedProcedure.query(async ({ ctx }) => {
 		const [storedVars, warehouseCredentials] = await Promise.all([
 			projectQueries.getEnvVars(ctx.project.id),
@@ -1704,12 +1741,15 @@ export const projectRoutes = {
 		]);
 		const warehouseCredentialNames = new Set(warehouseCredentials?.fields.map((field) => field.name));
 		const requiredVars = (ctx.project.path ? extractRequiredEnvVars(ctx.project.path) : []).filter(
-			(name) => !warehouseCredentialNames.has(name),
+			(name) => !warehouseCredentialNames.has(name) && !name.startsWith('NAO_DATABASE_'),
+		);
+		const visibleVars = Object.fromEntries(
+			Object.entries(storedVars).filter(([name]) => !name.startsWith('NAO_DATABASE_')),
 		);
 		return {
 			required: requiredVars,
-			values: storedVars,
-			setFromProcessEnv: getProcessEnvSourcedVarNames(requiredVars, storedVars),
+			values: visibleVars,
+			setFromProcessEnv: getProcessEnvSourcedVarNames(requiredVars, visibleVars),
 			warehouseCredentials,
 		};
 	}),
@@ -1733,7 +1773,14 @@ export const projectRoutes = {
 	updateEnvVars: adminProtectedProcedure
 		.input(z.object({ envVars: z.record(z.string(), z.string()) }))
 		.mutation(async ({ ctx, input }) => {
-			await updateProjectEnvVars(ctx.project.id, input.envVars);
+			const storedEnvVars = await projectQueries.getEnvVars(ctx.project.id);
+			const databaseEnvVars = Object.fromEntries(
+				Object.entries(storedEnvVars).filter(([name]) => name.startsWith('NAO_DATABASE_')),
+			);
+			const editableEnvVars = Object.fromEntries(
+				Object.entries(input.envVars).filter(([name]) => !name.startsWith('NAO_DATABASE_')),
+			);
+			await updateProjectEnvVars(ctx.project.id, { ...databaseEnvVars, ...editableEnvVars });
 			void mcpService.refreshProjectConfig(ctx.project.id);
 		}),
 

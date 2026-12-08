@@ -1,6 +1,7 @@
 import { useRef } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 
+import { useLocale } from '@/contexts/locale.provider';
 import { cn } from '@/lib/utils';
 
 export interface TabBarItem<Id extends string> {
@@ -42,6 +43,7 @@ export function TabBar<Id extends string>({
 	label,
 }: TabBarProps<Id>) {
 	const buttonsRef = useRef<(HTMLButtonElement | null)[]>([]);
+	const { t } = useLocale();
 
 	const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
 		if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') {
@@ -59,7 +61,7 @@ export function TabBar<Id extends string>({
 	};
 
 	return (
-		<div role='tablist' aria-label={label} className={cn('flex', className)} onKeyDown={handleKeyDown}>
+		<div role='tablist' aria-label={label ? t(label) : undefined} className={cn('flex', className)} onKeyDown={handleKeyDown}>
 			{tabs.map((tab, index) => {
 				const isActive = activeTab === tab.id;
 				return (
@@ -76,7 +78,7 @@ export function TabBar<Id extends string>({
 						aria-disabled={tab.disabled ? true : undefined}
 						tabIndex={isActive ? 0 : -1}
 						disabled={tab.disabled}
-						title={tab.disabledReason}
+						title={tab.disabledReason ? t(tab.disabledReason) : undefined}
 						onClick={() => onTabChange(tab.id)}
 						className={cn(
 							'-mb-px flex cursor-pointer items-center gap-1.5 border-b-2 font-medium transition-colors',
@@ -90,7 +92,7 @@ export function TabBar<Id extends string>({
 						)}
 					>
 						{tab.icon}
-						<span>{tab.label}</span>
+						<span>{typeof tab.label === 'string' ? t(tab.label) : tab.label}</span>
 						{tab.count !== undefined && (
 							<span
 								aria-label={`${tab.count} items`}

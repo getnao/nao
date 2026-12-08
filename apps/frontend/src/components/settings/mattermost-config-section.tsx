@@ -1,3 +1,4 @@
+import { LocalizedText, useLocale } from '@/contexts/locale.provider';
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Pencil, Trash2 } from 'lucide-react';
@@ -16,6 +17,7 @@ interface MattermostConfigSectionProps {
 }
 
 export function MattermostConfigSection({ isAdmin, onCancelSetup }: MattermostConfigSectionProps) {
+	const { t } = useLocale();
 	const queryClient = useQueryClient();
 	const mattermostConfig = useQuery(trpc.project.getMattermostConfig.queryOptions());
 	const { data: availableModels } = useQuery(trpc.project.listAvailableTranscribeModels.queryOptions());
@@ -100,7 +102,7 @@ export function MattermostConfigSection({ isAdmin, onCancelSetup }: MattermostCo
 
 	if (!isAdmin) {
 		return (
-			<SettingsCard title='Connection' description='Your Mattermost bot credentials'>
+			<SettingsCard title={t("Connection")} description={t("Your Mattermost bot credentials")}>
 				{projectConfig ? (
 					<MattermostConnectionDetails
 						baseUrl={projectConfig.baseUrl}
@@ -108,9 +110,7 @@ export function MattermostConfigSection({ isAdmin, onCancelSetup }: MattermostCo
 						interactiveButtonsEnabled={projectConfig.interactiveButtonsEnabled}
 					/>
 				) : (
-					<p className='text-sm text-muted-foreground'>
-						No Mattermost integration configured. Contact an admin to set it up.
-					</p>
+					<p className='text-sm text-muted-foreground'><LocalizedText text={"No Mattermost integration configured. Contact an admin to set it up."} /></p>
 				)}
 			</SettingsCard>
 		);
@@ -134,7 +134,7 @@ export function MattermostConfigSection({ isAdmin, onCancelSetup }: MattermostCo
 
 	return (
 		<div className='flex flex-col gap-6'>
-			<SettingsCard title='Connection' description='Your Mattermost bot credentials'>
+			<SettingsCard title={t("Connection")} description={t("Your Mattermost bot credentials")}>
 				<div className='flex items-center gap-4'>
 					<div className='flex-1'>
 						<MattermostConnectionDetails
@@ -159,12 +159,10 @@ export function MattermostConfigSection({ isAdmin, onCancelSetup }: MattermostCo
 				</div>
 			</SettingsCard>
 
-			<SettingsCard title='Settings' description='Configure how the Mattermost bot behaves'>
+			<SettingsCard title={t("Settings")} description={t("Configure how the Mattermost bot behaves")}>
 				<div className='grid gap-2'>
-					<label className='text-sm font-medium text-foreground'>Model</label>
-					<p className='text-xs text-muted-foreground'>
-						The model used to answer questions asked in Mattermost.
-					</p>
+					<label className='text-sm font-medium text-foreground'><LocalizedText text={"Model"} /></label>
+					<p className='text-xs text-muted-foreground'><LocalizedText text={"The model used to answer questions asked in Mattermost."} /></p>
 					{hasMultipleModels ? (
 						<Select
 							value={selectedModel ? llmModelValue(selectedModel) : undefined}
@@ -236,11 +234,10 @@ function MattermostConnectionDetails({
 }) {
 	return (
 		<div className='grid gap-1'>
-			<span className='text-sm font-medium text-foreground'>Mattermost Bot</span>
-			<span className='text-xs font-mono text-muted-foreground'>Server URL: {baseUrl}</span>
-			<span className='text-xs font-mono text-muted-foreground'>Bot Token: {botTokenPreview}</span>
-			<span className='text-xs text-muted-foreground'>
-				Interactive buttons: {interactiveButtonsEnabled ? 'Enabled' : 'Disabled'}
+			<span className='text-sm font-medium text-foreground'><LocalizedText text={"Mattermost Bot"} /></span>
+			<span className='text-xs font-mono text-muted-foreground'><LocalizedText text={"Server URL: "} />{baseUrl}</span>
+			<span className='text-xs font-mono text-muted-foreground'><LocalizedText text={"Bot Token: "} />{botTokenPreview}</span>
+			<span className='text-xs text-muted-foreground'><LocalizedText text={"Interactive buttons: "} />{interactiveButtonsEnabled ? <LocalizedText text={"Enabled"} /> : <LocalizedText text={"Disabled"} />}
 			</span>
 		</div>
 	);

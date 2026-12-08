@@ -1,3 +1,4 @@
+import { LocalizedText, useLocale } from '@/contexts/locale.provider';
 import { ChevronDown } from 'lucide-react';
 
 import type { UserGroupToken } from '@/components/settings/user-group-token-field';
@@ -32,6 +33,7 @@ export function UserGroupPicker({
 	compact = false,
 	onSelectedGroupIdsChange,
 }: UserGroupPickerProps) {
+	const { t } = useLocale();
 	const defaultGroupName = groups.find((group) => group.isDefault)?.name ?? 'All Users';
 	const selectableGroups = groups.filter((group) => !group.isDefault);
 	const selectedGroups = selectableGroups.filter((group) => selectedGroupIds.includes(group.id));
@@ -85,17 +87,17 @@ export function UserGroupPicker({
 
 	return (
 		<div className='flex flex-col gap-2'>
-			<label className='text-sm font-medium'>Groups</label>
+			<label className='text-sm font-medium'><LocalizedText text={"Groups"} /></label>
 			<UserGroupTokenField
 				tokens={tokens}
 				triggerLabel={triggerLabel}
-				placeholder={selectedGroups.length < selectableGroups.length ? 'Add groups' : ''}
+				placeholder={selectedGroups.length < selectableGroups.length ? t("Add groups") : ''}
 				disabled={loading}
 			>
 				{menuContent}
 			</UserGroupTokenField>
 			<p className='px-4 text-xs text-muted-foreground'>
-				{loading ? 'Loading groups...' : `${defaultGroupName} is added automatically.`}
+				{loading ? <LocalizedText text={"Loading groups..."} /> : `${defaultGroupName} is added automatically.`}
 			</p>
 		</div>
 	);
@@ -115,8 +117,7 @@ function GroupMenuContent({
 	return (
 		<DropdownMenuContent align='start' className='max-h-64 min-w-56'>
 			<DropdownMenuCheckboxItem checked disabled>
-				{defaultGroupName} (automatic)
-			</DropdownMenuCheckboxItem>
+				{defaultGroupName}<LocalizedText text={" (automatic)"} /></DropdownMenuCheckboxItem>
 			{selectableGroups.map((group) => (
 				<DropdownMenuCheckboxItem
 					key={group.id}

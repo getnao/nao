@@ -1,3 +1,5 @@
+import { formatLocaleText } from '@/contexts/locale.provider';
+import { LocalizedText, useLocale } from '@/contexts/locale.provider';
 import { AppWindow, ArrowRight, Check, Clock3, FileText, Hammer, Play, User, Zap } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { UserGroupFeature } from '@nao/shared';
@@ -29,16 +31,18 @@ export function UserGroupFeatureCard({
 	onSelectedChange,
 	disabledReason,
 }: UserGroupFeatureCardProps) {
+	const { t: translateSettingsTemplate } = useLocale();
+	const { t } = useLocale();
 	const inheritedOnly = inherited && !selected;
 	const inheritanceLabel = inherited ? (selected ? 'Also from All Users' : 'From All Users') : null;
 	const disabled = inheritedOnly || disabledReason !== undefined;
 	return (
 		<button
 			type='button'
-			aria-label={`${feature.label}. ${feature.description}${inheritanceLabel ? `. ${inheritanceLabel}` : ''}`}
+			aria-label={formatLocaleText(translateSettingsTemplate, "{0}. {1}{2}", [feature.label, feature.description, inheritanceLabel ? formatLocaleText(translateSettingsTemplate, ". {0}", [inheritanceLabel]) : ''])}
 			aria-pressed={effectiveSelected}
 			disabled={disabled}
-			title={inheritedOnly ? 'Granted by All Users' : disabledReason}
+			title={inheritedOnly ? t("Granted by All Users") : disabledReason}
 			onClick={() => onSelectedChange(!selected)}
 			className={cn(
 				GRID_CARD_CLASS,
@@ -85,11 +89,12 @@ export function UserGroupFeatureSummaryCard({
 	feature: UserGroupFeatureDefinition;
 	allowed: boolean;
 }) {
+	const { t: translateSettingsTemplate } = useLocale();
 	const status = allowed ? 'Allowed' : 'Not allowed';
 
 	return (
 		<article
-			aria-label={`${feature.label}. ${feature.description}. ${status}.`}
+			aria-label={formatLocaleText(translateSettingsTemplate, "{0}. {1}. {2}.", [feature.label, feature.description, status])}
 			className={cn(
 				GRID_CARD_CLASS,
 				'h-[120px] w-full text-left',
@@ -236,11 +241,11 @@ function SqlEditorPreview() {
 			aria-hidden='true'
 		>
 			<div className='flex items-center gap-1'>
-				<span className='text-primary'>SELECT</span>
+				<span className='text-primary'><LocalizedText text={"SELECT"} /></span>
 				<div className='h-1 w-6 rounded-full bg-foreground/15' />
 			</div>
 			<div className='flex items-center gap-1'>
-				<span className='text-primary'>FROM</span>
+				<span className='text-primary'><LocalizedText text={"FROM"} /></span>
 				<div className='h-1 w-9 rounded-full bg-foreground/15' />
 			</div>
 			<div className='mt-auto flex items-center justify-between'>

@@ -1,4 +1,4 @@
-import { getMenuEntryLabel } from '@nao/shared/sidebar-menu';
+import { BUILT_IN_MENU_ENTRY_LABELS, getMenuEntryLabel } from '@nao/shared/sidebar-menu';
 import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import {
@@ -25,6 +25,7 @@ import { useSidebarMenu } from '@/hooks/use-sidebar-menu';
 import { getShortcutLabel } from '@/lib/keyboard-shortcuts';
 import { invalidateStoriesCaches } from '@/lib/stories-cache';
 import { cn, hideIf } from '@/lib/utils';
+import { useLocale } from '@/contexts/locale.provider';
 
 export const STORY_MENU_ICON = StoryIcon as unknown as LucideIcon;
 
@@ -130,6 +131,7 @@ function BuiltInMenuButton({
 	isPreview: boolean;
 	onClick: () => void;
 }) {
+	const { t } = useLocale();
 	if (entry.hidden || !canSeeBuiltInEntry(entry.id, access)) {
 		return null;
 	}
@@ -139,7 +141,11 @@ function BuiltInMenuButton({
 		<SidebarMenuButton
 			icon={BUILT_IN_MENU_ICONS[entry.id]}
 			iconName={entry.icon}
-			label={getMenuEntryLabel(entry)}
+			label={
+				entry.label == null || entry.label === BUILT_IN_MENU_ENTRY_LABELS[entry.id]
+					? t(getMenuEntryLabel(entry))
+					: getMenuEntryLabel(entry)
+			}
 			shortcut={shortcut ? getShortcutLabel(shortcut) : ''}
 			isCollapsed={isCollapsed}
 			onClick={onClick}

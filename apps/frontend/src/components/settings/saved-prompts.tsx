@@ -1,3 +1,4 @@
+import { LocalizedText, useLocale } from '@/contexts/locale.provider';
 import { Plus } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useForm } from '@tanstack/react-form';
@@ -27,6 +28,7 @@ interface SavedPromptsSectionProps {
 }
 
 export function SavedPrompts({ isAdmin }: SavedPromptsSectionProps) {
+	const { t } = useLocale();
 	const [showDialogPrompt, setShowDialogPrompt] = useState(false);
 	const [dialogPrompt, setDialogPrompt] = useState<SavedPrompt>(); // Current prompt being edited or created
 	const [showDeleteAlert, setShowDeleteAlert] = useState(false);
@@ -90,14 +92,12 @@ export function SavedPrompts({ isAdmin }: SavedPromptsSectionProps) {
 	return (
 		<>
 			<SettingsCard
-				title='Saved Prompts'
-				description='Save repeatable, customizable prompts for the agent to follow.'
+				title={t("Saved Prompts")}
+				description={t("Save repeatable, customizable prompts for the agent to follow.")}
 				action={
 					isAdmin && (
 						<Button variant='secondary' size='sm' className='ml-auto' onClick={handleNewPrompt}>
-							<Plus className='size-4' />
-							New Prompt
-						</Button>
+							<Plus className='size-4' /><LocalizedText text={"New Prompt"} /></Button>
 					)
 				}
 				divide
@@ -109,7 +109,7 @@ export function SavedPrompts({ isAdmin }: SavedPromptsSectionProps) {
 						<SavedPromptSkeleton className='pb-0' />
 					</>
 				) : savedPrompts.length === 0 ? (
-					<Empty>No saved prompts yet.</Empty>
+					<Empty><LocalizedText text={"No saved prompts yet."} /></Empty>
 				) : (
 					<>
 						{savedPrompts.map((prompt) => (
@@ -162,6 +162,7 @@ const PromptDialog = ({
 	open: boolean;
 	error?: string;
 }) => {
+	const { t } = useLocale();
 	const form = useForm({
 		defaultValues: {
 			title: prompt.title,
@@ -217,7 +218,7 @@ const PromptDialog = ({
 										autoFocus={true}
 										value={field.state.value}
 										onChange={(e) => field.handleChange(e.target.value)}
-										placeholder='Prompt title (used for UI display)'
+										placeholder={t("Prompt title (used for UI display)")}
 										className='w-full '
 									/>
 								)}
@@ -230,7 +231,7 @@ const PromptDialog = ({
 							<Textarea
 								value={field.state.value}
 								onChange={(e) => field.handleChange(e.target.value)}
-								placeholder='Describe what the agent should do...'
+								placeholder={t("Describe what the agent should do...")}
 								className='w-full border-none bg-transparent shadow-none focus-visible:ring-0 focus-visible:ring-offset-0 p-0 rounded-none placeholder:font-normal field-sizing-fixed pt-4'
 								rows={5}
 							/>
@@ -248,9 +249,7 @@ const PromptDialog = ({
 									size='sm'
 									onClick={onClose}
 									disabled={isSubmitting}
-								>
-									Cancel
-								</Button>
+								><LocalizedText text={"Cancel"} /></Button>
 
 								<Button
 									type='submit'
@@ -258,9 +257,7 @@ const PromptDialog = ({
 									size='sm'
 									disabled={!canSubmit || isDefaultValue || isSubmitting}
 									isLoading={isSubmitting}
-								>
-									Save
-								</Button>
+								><LocalizedText text={"Save"} /></Button>
 							</DialogFooter>
 						)}
 					</form.Subscribe>
@@ -289,18 +286,14 @@ const DeletePromptDialog = ({
 		<AlertDialog open={open} onOpenChange={onOpenChange}>
 			<AlertDialogContent size='sm' closeOnOutsideClick onCloseOnOutsideClick={() => onOpenChange(false)}>
 				<AlertDialogHeader className='p-2'>
-					<AlertDialogTitle className='text-md'>Delete "{promptToDelete?.title}"?</AlertDialogTitle>
-					<AlertDialogDescription>This will be permanently deleted.</AlertDialogDescription>
+					<AlertDialogTitle className='text-md'><LocalizedText text={"Delete \""} />{promptToDelete?.title}"?</AlertDialogTitle>
+					<AlertDialogDescription><LocalizedText text={"This will be permanently deleted."} /></AlertDialogDescription>
 					{error && <ErrorMessage message={error} />}
 				</AlertDialogHeader>
 
 				<AlertDialogFooter>
-					<AlertDialogCancel variant='outline' size='sm'>
-						Cancel
-					</AlertDialogCancel>
-					<AlertDialogAction variant='destructive' size='sm' onClick={onDelete} isLoading={isLoading}>
-						Delete
-					</AlertDialogAction>
+					<AlertDialogCancel variant='outline' size='sm'><LocalizedText text={"Cancel"} /></AlertDialogCancel>
+					<AlertDialogAction variant='destructive' size='sm' onClick={onDelete} isLoading={isLoading}><LocalizedText text={"Delete"} /></AlertDialogAction>
 				</AlertDialogFooter>
 			</AlertDialogContent>
 		</AlertDialog>

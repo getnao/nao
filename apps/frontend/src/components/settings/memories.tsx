@@ -22,8 +22,10 @@ import { Textarea } from '@/components/ui/textarea';
 import { SettingsMemoryItem, SettingsMemorySkeleton } from '@/components/settings/memory-item';
 import { useMemoriesQuery, useMemoryMutations, useMemorySettingsQuery } from '@/queries/use-memories';
 import { trpc } from '@/main';
+import { useLocale } from '@/contexts/locale.provider';
 
 export function SettingsMemories({ isAdmin }: { isAdmin: boolean }) {
+	const { t } = useLocale();
 	const projectMemorySettings = useQuery(trpc.project.getMemorySettings.queryOptions());
 	const memorySettings = useMemorySettingsQuery();
 
@@ -96,16 +98,16 @@ export function SettingsMemories({ isAdmin }: { isAdmin: boolean }) {
 
 	return (
 		<SettingsCard
-			title='Your memory'
-			description='What nao remembers about you. Only you can see and manage these.'
+			title={t('Your memory')}
+			description={t('What nao remembers about you. Only you can see and manage these.')}
 			divide
 		>
 			<SettingsControlRow
 				id='user-memory'
-				label='Enable memory for me'
-				description={
-					isProjectDisabled ? memoryStatusMessage?.toggle : 'Allow nao to save and use memories about you.'
-				}
+				label={t('Enable memory for me')}
+				description={t(
+					isProjectDisabled ? (memoryStatusMessage?.toggle ?? '') : 'Allow nao to save and use memories about you.',
+				)}
 				control={
 					<Switch
 						id='user-memory'
@@ -117,7 +119,7 @@ export function SettingsMemories({ isAdmin }: { isAdmin: boolean }) {
 			/>
 			{memoryStatusMessage ? (
 				<div className='space-y-1'>
-					<Empty>{memoryStatusMessage.empty}</Empty>
+					<Empty>{t(memoryStatusMessage.empty)}</Empty>
 				</div>
 			) : isMemoriesLoading ? (
 				<div className='flex flex-col divide-y'>
@@ -126,7 +128,7 @@ export function SettingsMemories({ isAdmin }: { isAdmin: boolean }) {
 					<SettingsMemorySkeleton className='pb-0' />
 				</div>
 			) : !memories?.length ? (
-				<Empty>No memories saved yet.</Empty>
+				<Empty>{t('No memories saved yet.')}</Empty>
 			) : (
 				<div className='flex flex-col divide-y'>
 					{memories.map((memory) => (
@@ -144,7 +146,7 @@ export function SettingsMemories({ isAdmin }: { isAdmin: boolean }) {
 			<Dialog open={!!editMemory} onOpenChange={() => setEditMemory(null)}>
 				<DialogContent className='p-6' showCloseButton={false}>
 					<DialogHeader>
-						<DialogTitle>Edit memory</DialogTitle>
+						<DialogTitle>{t('Edit memory')}</DialogTitle>
 					</DialogHeader>
 					<div className='space-y-4'>
 						<Textarea
@@ -152,17 +154,17 @@ export function SettingsMemories({ isAdmin }: { isAdmin: boolean }) {
 							onChange={(event) => setEditContent(event.target.value)}
 							rows={4}
 						/>
-						{updateMutation.error?.message && <ErrorMessage message={updateMutation.error.message} />}
+						{updateMutation.error?.message && <ErrorMessage message={t(updateMutation.error.message)} />}
 					</div>
 					<DialogFooter>
 						<Button variant='ghost' onClick={() => setEditMemory(null)} disabled={updateMutation.isPending}>
-							Cancel
+							{t('Cancel')}
 						</Button>
 						<Button
 							onClick={handleSaveEdit}
 							disabled={updateMutation.isPending || editContent.trim().length === 0}
 						>
-							Save
+							{t('Save')}
 						</Button>
 					</DialogFooter>
 				</DialogContent>
@@ -171,15 +173,15 @@ export function SettingsMemories({ isAdmin }: { isAdmin: boolean }) {
 			<AlertDialog open={!!deleteMemory} onOpenChange={() => setDeleteMemory(null)}>
 				<AlertDialogContent>
 					<AlertDialogHeader>
-						<AlertDialogTitle>Delete memory?</AlertDialogTitle>
+						<AlertDialogTitle>{t('Delete memory?')}</AlertDialogTitle>
 						<AlertDialogDescription>
-							This memory will be removed and forgotten by the agent.
+							{t('This memory will be removed and forgotten by the agent.')}
 						</AlertDialogDescription>
 					</AlertDialogHeader>
-					{deleteMutation.error?.message && <ErrorMessage message={deleteMutation.error.message} />}
+					{deleteMutation.error?.message && <ErrorMessage message={t(deleteMutation.error.message)} />}
 					<AlertDialogFooter>
 						<AlertDialogCancel variant='outline' size='sm' disabled={deleteMutation.isPending}>
-							Cancel
+							{t('Cancel')}
 						</AlertDialogCancel>
 						<AlertDialogAction
 							variant='destructive'
@@ -187,7 +189,7 @@ export function SettingsMemories({ isAdmin }: { isAdmin: boolean }) {
 							onClick={handleConfirmDelete}
 							disabled={deleteMutation.isPending}
 						>
-							Delete
+							{t('Delete')}
 						</AlertDialogAction>
 					</AlertDialogFooter>
 				</AlertDialogContent>

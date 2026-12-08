@@ -1,3 +1,4 @@
+import { useLocale } from '@/contexts/locale.provider';
 import { cn } from '@/lib/utils';
 
 export type TestResultFilter = 'all' | 'passed' | 'failed' | 'disagree';
@@ -35,9 +36,10 @@ export function TestResultFilterPills({
 	onChange: (filter: TestResultFilter) => void;
 	hasSeveralModels?: boolean;
 }) {
+	const { t: translateSettingsText } = useLocale();
 	const filters = FILTERS.filter((option) => option.id !== 'disagree' || hasSeveralModels);
 	return (
-		<div role='radiogroup' aria-label='Filter the tests' className='flex shrink-0 items-center gap-1'>
+		<div role='radiogroup' aria-label={translateSettingsText("Filter the tests")} className='flex shrink-0 items-center gap-1'>
 			{filters.map((option) => (
 				<button
 					key={option.id}

@@ -5,6 +5,7 @@ import { StreamingMarkdown } from '@/components/chat-messages/streaming-markdown
 import { Expandable } from '@/components/ui/expandable';
 import { markdownPlugins } from '@/lib/markdown';
 import { markdownLinkSafety } from '@/components/external-link-dialog';
+import { useLocale } from '@/contexts/locale.provider';
 
 interface AssistantReasoningProps {
 	text: string;
@@ -12,6 +13,7 @@ interface AssistantReasoningProps {
 }
 
 export const AssistantReasoning = memo(({ text, isStreaming }: AssistantReasoningProps) => {
+	const { t } = useLocale();
 	const [isExpanded, setIsExpanded] = useState(isStreaming);
 	const wasStreamingRef = useRef(isStreaming);
 
@@ -31,7 +33,7 @@ export const AssistantReasoning = memo(({ text, isStreaming }: AssistantReasonin
 
 	return (
 		<Expandable
-			title={isStreaming ? 'Thinking' : 'Thought'}
+			title={t(isStreaming ? 'Thinking' : 'Thought')}
 			expanded={isExpanded && hasText}
 			onExpandedChange={setIsExpanded}
 			disabled={!hasText}

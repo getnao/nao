@@ -1,5 +1,7 @@
 /* @license Enterprise */
 
+import { formatLocaleText } from '@/contexts/locale.provider';
+import { LocalizedText, useLocale } from '@/contexts/locale.provider';
 import { useMemo, useState } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, Download, Info, Search } from 'lucide-react';
@@ -91,6 +93,8 @@ interface MemberBudgetSettingsProps {
 }
 
 export function MemberBudgetSettings({ isLicensed }: MemberBudgetSettingsProps) {
+	const { t: translateSettingsTemplate } = useLocale();
+	const { t } = useLocale();
 	const { data: session } = useSession();
 	const queryClient = useQueryClient();
 	const overview = useMemberBudgetOverview(isLicensed);
@@ -164,29 +168,24 @@ export function MemberBudgetSettings({ isLicensed }: MemberBudgetSettingsProps) 
 	return (
 		<>
 			<LockedFieldset disabled={isLocked} className='grid gap-3 sm:grid-cols-2'>
-				<KpiCard value={formatUsd(allocatedUsd)} label='Allocated across all members' />
+				<KpiCard value={formatUsd(allocatedUsd)} label={t("Allocated across all members")} />
 				<KpiCard
 					value={<PeriodPicker period={draft.period} disabled={!overview.data} onChange={updatePeriod} />}
-					label={`Budget period · resets on ${toUtcDateString(getNextPeriodStart(draft.period))}`}
+					label={formatLocaleText(translateSettingsTemplate, "Budget period · resets on {0}", [toUtcDateString(getNextPeriodStart(draft.period))])}
 					hint={PERIOD_RANGE_HINTS[draft.period]}
 				/>
 			</LockedFieldset>
 
 			<SettingsCard
-				title='Group budgets'
+				title={t("Group budgets")}
 				description={
 					<span className='flex flex-col gap-1'>
-						<span>Set how much members can spend each {PERIOD_LABELS[draft.period].toLowerCase()}.</span>
+						<span><LocalizedText text={"Set how much members can spend each {0}."} values={[t(PERIOD_LABELS[draft.period]).toLowerCase()]} /></span>
 						<span>
-							<span className='font-medium text-foreground'>Per member</span>: each member&apos;s own cap.{' '}
-							{defaultGroupName} sets the default, other groups replace it. A personal budget always wins,
-							and members in several groups get the most generous one.
-						</span>
+							<span className='font-medium text-foreground'><LocalizedText text={"Per member"} /></span><LocalizedText text={": each member's own cap."} />{' '}
+							{defaultGroupName}<LocalizedText text={" sets the default, other groups replace it. A personal budget always wins, and members in several groups get the most generous one."} /></span>
 						<span>
-							<span className='font-medium text-foreground'>Shared budget</span>: one cap on the
-							group&apos;s combined spend. Once it&apos;s used up, every member is blocked, whatever their
-							own budget. On {defaultGroupName}, it caps the whole project.
-						</span>
+							<span className='font-medium text-foreground'><LocalizedText text={"Shared budget"} /></span><LocalizedText text={": one cap on the group's combined spend. Once it's used up, every member is blocked, whatever their own budget. On "} />{defaultGroupName}<LocalizedText text={", it caps the whole project."} /></span>
 					</span>
 				}
 				action={lockedAction}
@@ -252,6 +251,8 @@ function MemberBudgetsCard({
 	isError: boolean;
 	onPersonalBudgetChange: (userId: string, limitUsd: number | null) => void;
 }) {
+	const { t: translateSettingsTemplate } = useLocale();
+	const { t } = useLocale();
 	const [search, setSearch] = useState('');
 	const [groupFilter, setGroupFilter] = useState(ALL_FILTER_VALUE);
 	const [usageFilter, setUsageFilter] = useState(ALL_FILTER_VALUE);
@@ -288,8 +289,8 @@ function MemberBudgetsCard({
 
 	return (
 		<SettingsCard
-			title='Members'
-			description='Click a budget to type a value, or use the arrow to pick a preset or go back to the inherited one.'
+			title={t("Members")}
+			description={t("Click a budget to type a value, or use the arrow to pick a preset or go back to the inherited one.")}
 			action={isLocked ? <UpgradeToEnterprise /> : <ExportUsageButton hasUnsavedChanges={hasUnsavedChanges} />}
 			flush
 		>
@@ -300,13 +301,13 @@ function MemberBudgetsCard({
 						<Input
 							value={search}
 							onChange={(event) => setSearch(event.target.value)}
-							placeholder='Filter by member…'
+							placeholder={t("Filter by member…")}
 							className='h-8 pl-8 text-sm'
 						/>
 					</div>
 					{customGroups.length > 0 && (
 						<OptionFilter
-							label='Filter by group'
+							label={t("Filter by group")}
 							options={[
 								{ value: ALL_FILTER_VALUE, label: 'All groups' },
 								...customGroups.map((group) => ({ value: group.id, label: group.name })),
@@ -316,7 +317,7 @@ function MemberBudgetsCard({
 						/>
 					)}
 					<OptionFilter
-						label='Filter by usage'
+						label={t("Filter by usage")}
 						options={USAGE_FILTER_OPTIONS}
 						value={usageFilter}
 						onChange={setUsageFilter}
@@ -327,22 +328,22 @@ function MemberBudgetsCard({
 					<TableHeader>
 						<TableRow className='[&_th]:h-12'>
 							<SortableHead
-								label='Member'
+								label={t("Member")}
 								sortKey='name'
 								activeKey={sortKey}
 								direction={sortDirection}
 								onSort={toggleSort}
 							/>
-							<TableHead>Groups</TableHead>
+							<TableHead><LocalizedText text={"Groups"} /></TableHead>
 							<SortableHead
-								label={`Usage (${PERIOD_LABELS[draft.period].toLowerCase()} to date)`}
+								label={formatLocaleText(translateSettingsTemplate, "Usage ({0} to date)", [t(PERIOD_LABELS[draft.period]).toLowerCase()])}
 								sortKey='spend'
 								activeKey={sortKey}
 								direction={sortDirection}
 								onSort={toggleSort}
 							/>
 							<SortableHead
-								label='Budget'
+								label={t("Budget")}
 								sortKey='limit'
 								activeKey={sortKey}
 								direction={sortDirection}
@@ -353,21 +354,15 @@ function MemberBudgetsCard({
 					<TableBody>
 						{isLoading ? (
 							<TableRow>
-								<TableCell colSpan={4} className='text-center text-sm text-muted-foreground h-16'>
-									Loading members…
-								</TableCell>
+								<TableCell colSpan={4} className='text-center text-sm text-muted-foreground h-16'><LocalizedText text={"Loading members…"} /></TableCell>
 							</TableRow>
 						) : isError ? (
 							<TableRow>
-								<TableCell colSpan={4} className='text-center text-sm text-destructive h-16'>
-									Failed to load member budgets.
-								</TableCell>
+								<TableCell colSpan={4} className='text-center text-sm text-destructive h-16'><LocalizedText text={"Failed to load member budgets."} /></TableCell>
 							</TableRow>
 						) : visibleMembers.length === 0 ? (
 							<TableRow>
-								<TableCell colSpan={4} className='text-center text-sm text-muted-foreground h-16'>
-									No members match these filters.
-								</TableCell>
+								<TableCell colSpan={4} className='text-center text-sm text-muted-foreground h-16'><LocalizedText text={"No members match these filters."} /></TableCell>
 							</TableRow>
 						) : (
 							visibleMembers.map((member) => {
@@ -380,9 +375,7 @@ function MemberBudgetsCard({
 												<span className='font-medium truncate'>
 													{member.name}
 													{member.id === currentUserId && (
-														<span className='text-muted-foreground ml-1 font-normal'>
-															(you)
-														</span>
+														<span className='text-muted-foreground ml-1 font-normal'><LocalizedText text={"(you)"} /></span>
 													)}
 												</span>
 												<span className='text-xs text-muted-foreground truncate'>
@@ -439,14 +432,12 @@ function ExportUsageButton({ hasUnsavedChanges }: { hasUnsavedChanges: boolean }
 			disabled={hasUnsavedChanges}
 			onClick={() => exportMutation.mutate()}
 		>
-			{!exportMutation.isPending && <Download />}
-			Export CSV
-		</Button>
+			{!exportMutation.isPending && <Download />}<LocalizedText text={"Export CSV"} /></Button>
 	);
 
 	return (
 		<div className='flex items-center gap-2'>
-			{exportMutation.isError && <span className='text-xs text-destructive'>Export failed</span>}
+			{exportMutation.isError && <span className='text-xs text-destructive'><LocalizedText text={"Export failed"} /></span>}
 			{hasUnsavedChanges ? (
 				<SimpleTooltip content='Save or cancel your changes to export.'>
 					<span>{button}</span>
@@ -489,16 +480,17 @@ function PeriodPicker({
 	disabled: boolean;
 	onChange: (period: MemberBudgetPeriod) => void;
 }) {
+	const { t } = useLocale();
 	return (
 		<DropdownMenu>
 			<DropdownMenuTrigger asChild>
 				<button
 					type='button'
-					aria-label='Budget period'
+					aria-label={t("Budget period")}
 					disabled={disabled}
 					className='-mx-1.5 flex items-center gap-1 rounded-md px-1.5 transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-60'
 				>
-					{PERIOD_LABELS[period]}
+					{t(PERIOD_LABELS[period])}
 					<ChevronDown className='size-4 text-muted-foreground' />
 				</button>
 			</DropdownMenuTrigger>
@@ -506,7 +498,7 @@ function PeriodPicker({
 				<DropdownMenuRadioGroup value={period} onValueChange={(value) => onChange(value as MemberBudgetPeriod)}>
 					{MEMBER_BUDGET_PERIODS.map((option) => (
 						<DropdownMenuRadioItem key={option} value={option} indicator='check'>
-							{PERIOD_LABELS[option]}
+							{t(PERIOD_LABELS[option])}
 						</DropdownMenuRadioItem>
 					))}
 				</DropdownMenuRadioGroup>
@@ -603,11 +595,11 @@ function GroupBudgetsTable({
 		<Table className={TABLE_EDGE_PADDING}>
 			<TableHeader>
 				<TableRow className='[&_th]:h-12'>
-					<TableHead>Group</TableHead>
-					<TableHead>Members</TableHead>
-					<TableHead>Per member</TableHead>
-					<TableHead>Shared budget</TableHead>
-					<TableHead>Group spend</TableHead>
+					<TableHead><LocalizedText text={"Group"} /></TableHead>
+					<TableHead><LocalizedText text={"Members"} /></TableHead>
+					<TableHead><LocalizedText text={"Per member"} /></TableHead>
+					<TableHead><LocalizedText text={"Shared budget"} /></TableHead>
+					<TableHead><LocalizedText text={"Group spend"} /></TableHead>
 				</TableRow>
 			</TableHeader>
 			<TableBody>
@@ -616,7 +608,7 @@ function GroupBudgetsTable({
 						<TableCell>
 							<div className='flex items-center gap-2'>
 								<span className='font-medium'>{group.name}</span>
-								{group.isDefault && <InlineBadge>Default</InlineBadge>}
+								{group.isDefault && <InlineBadge><LocalizedText text={"Default"} /></InlineBadge>}
 							</div>
 						</TableCell>
 						<TableCell className='tabular-nums'>

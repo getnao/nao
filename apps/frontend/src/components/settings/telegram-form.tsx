@@ -1,3 +1,4 @@
+import { LocalizedText, useLocale } from '@/contexts/locale.provider';
 import { useState } from 'react';
 import { useForm } from '@tanstack/react-form';
 import { ExternalLink } from 'lucide-react';
@@ -13,6 +14,7 @@ export interface TelegramFormProps {
 }
 
 export function TelegramForm({ hasProjectConfig, onSubmit, onCancel, isPending }: TelegramFormProps) {
+	const { t } = useLocale();
 	const [submitError, setSubmitError] = useState<string>();
 	const form = useForm({
 		defaultValues: { botToken: '' },
@@ -41,7 +43,7 @@ export function TelegramForm({ hasProjectConfig, onSubmit, onCancel, isPending }
 				}}
 				className='flex flex-col gap-4'
 			>
-				<span className='text-sm font-medium text-foreground'>Telegram</span>
+				<span className='text-sm font-medium text-foreground'><LocalizedText text={"Telegram"} /></span>
 
 				<div className='grid gap-3'>
 					<p className='text-[11px] text-muted-foreground leading-relaxed'>
@@ -50,16 +52,14 @@ export function TelegramForm({ hasProjectConfig, onSubmit, onCancel, isPending }
 							target='_blank'
 							rel='noopener noreferrer'
 							className='inline-flex items-center gap-1 underline hover:text-foreground'
-						>
-							See how to set up the Telegram integration
-							<ExternalLink className='size-3' />
+						><LocalizedText text={"See how to set up the Telegram integration"} /><ExternalLink className='size-3' />
 						</a>
 					</p>
 					<PasswordField
 						form={form}
 						name='botToken'
-						label='Bot Token'
-						placeholder='Enter your Telegram bot token'
+						label={t("Bot Token")}
+						placeholder={t("Enter your Telegram bot token")}
 						required
 					/>
 				</div>
@@ -67,9 +67,7 @@ export function TelegramForm({ hasProjectConfig, onSubmit, onCancel, isPending }
 				{submitError && <ErrorMessage message={submitError} />}
 
 				<div className='flex justify-end gap-2 pt-2'>
-					<Button variant='ghost' size='sm' type='button' onClick={handleCancel}>
-						Cancel
-					</Button>
+					<Button variant='ghost' size='sm' type='button' onClick={handleCancel}><LocalizedText text={"Cancel"} /></Button>
 					<form.Subscribe selector={(state) => [state.canSubmit, state.values.botToken] as const}>
 						{([canSubmit, botToken]) => (
 							<Button
@@ -78,7 +76,7 @@ export function TelegramForm({ hasProjectConfig, onSubmit, onCancel, isPending }
 								variant='primary-gradient'
 								disabled={!canSubmit || !botToken.trim() || isPending}
 							>
-								{hasProjectConfig ? 'Update' : 'Save'}
+								{hasProjectConfig ? <LocalizedText text={"Update"} /> : <LocalizedText text={"Save"} />}
 							</Button>
 						)}
 					</form.Subscribe>

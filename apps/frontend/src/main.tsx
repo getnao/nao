@@ -9,6 +9,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import superjson from 'superjson';
 import { PostHogProvider } from './contexts/posthog.provider';
 import { ThemeProvider } from './contexts/theme.provider';
+import { LocaleProvider } from './contexts/locale.provider';
 import { McpProvider } from './contexts/mcp';
 import { AppErrorBoundary } from './components/app-error-boundary';
 import { RouterErrorPage } from './components/route-error-page';
@@ -111,17 +112,19 @@ if (!rootElement.innerHTML) {
 	root.render(
 		<StrictMode>
 			<AppErrorBoundary>
-				<ThemeProvider>
-					<QueryClientProvider client={queryClient}>
-						<McpProvider>
-							<PostHogProvider>
-								<TooltipProvider>
-									<RouterProvider router={router} />
-								</TooltipProvider>
-							</PostHogProvider>
-						</McpProvider>
-					</QueryClientProvider>
-				</ThemeProvider>
+				<LocaleProvider>
+					<ThemeProvider>
+						<QueryClientProvider client={queryClient}>
+							<McpProvider>
+								<PostHogProvider>
+									<TooltipProvider>
+										<RouterProvider router={router} />
+									</TooltipProvider>
+								</PostHogProvider>
+							</McpProvider>
+						</QueryClientProvider>
+					</ThemeProvider>
+				</LocaleProvider>
 			</AppErrorBoundary>
 		</StrictMode>,
 	);

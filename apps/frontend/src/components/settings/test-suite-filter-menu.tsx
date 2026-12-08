@@ -1,3 +1,6 @@
+import { formatLocaleText } from '@/contexts/locale.provider';
+import { LocalizedText } from '@/contexts/locale.provider';
+import { useLocale } from '@/contexts/locale.provider';
 import { pluralize } from '@nao/shared';
 import { ListFilter, Tag, User } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
@@ -38,6 +41,7 @@ interface ChipLayout {
 }
 
 export function TestSuiteFilterMenu({ tests, filters, onChange }: TestFiltersProps & { tests: TestDefinition[] }) {
+	const { t: translateSettingsText } = useLocale();
 	const tags = listTags(tests);
 	const owners = listOwners(tests);
 	if (tags.length === 0 && owners.length === 0) {
@@ -49,7 +53,7 @@ export function TestSuiteFilterMenu({ tests, filters, onChange }: TestFiltersPro
 				<Button
 					variant='ghost'
 					size='icon-xs'
-					aria-label='Filter the tests'
+					aria-label={translateSettingsText("Filter the tests")}
 					className={cn(
 						'shrink-0 text-muted-foreground hover:text-foreground',
 						hasTestFilters(filters) && 'bg-accent text-foreground',
@@ -60,14 +64,14 @@ export function TestSuiteFilterMenu({ tests, filters, onChange }: TestFiltersPro
 			</DropdownMenuTrigger>
 			<DropdownMenuContent align='start' className='max-h-80 w-56 overflow-y-auto'>
 				<FilterGroup
-					label='Tags'
+					label={translateSettingsText("Tags")}
 					values={tags}
 					picked={filters.tags}
 					onChange={(picked) => onChange({ ...filters, tags: picked })}
 				/>
 				{tags.length > 0 && owners.length > 0 && <DropdownMenuSeparator />}
 				<FilterGroup
-					label='Owners'
+					label={translateSettingsText("Owners")}
 					values={owners}
 					picked={filters.owners}
 					onChange={(picked) => onChange({ ...filters, owners: picked })}
@@ -75,7 +79,7 @@ export function TestSuiteFilterMenu({ tests, filters, onChange }: TestFiltersPro
 				{hasTestFilters(filters) && (
 					<>
 						<DropdownMenuSeparator />
-						<DropdownMenuItem onSelect={() => onChange(NO_TEST_FILTERS)}>Clear filters</DropdownMenuItem>
+						<DropdownMenuItem onSelect={() => onChange(NO_TEST_FILTERS)}><LocalizedText text={"Clear filters"} /></DropdownMenuItem>
 					</>
 				)}
 			</DropdownMenuContent>
@@ -100,6 +104,7 @@ export function hasTestFilters(filters: TestFilters): boolean {
  * the one with the most picks first, so the header never grows.
  */
 function ActiveTestFilterChips({ filters, onChange }: TestFiltersProps) {
+	const { t: translateSettingsText } = useLocale();
 	const containerRef = useRef<HTMLDivElement>(null);
 	const layouts = listChipLayouts(filters);
 	const [layoutIndex, setLayoutIndex] = useState(0);
@@ -125,7 +130,7 @@ function ActiveTestFilterChips({ filters, onChange }: TestFiltersProps) {
 		<div
 			ref={containerRef}
 			className='flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden'
-			aria-label='Active filters'
+			aria-label={translateSettingsText("Active filters")}
 		>
 			<GroupChips
 				noun='tag'
@@ -191,11 +196,12 @@ function GroupChips({
 	isCollapsed: boolean;
 	onChange: (values: string[]) => void;
 }) {
+	const { t: translateSettingsTemplate } = useLocale();
 	if (isCollapsed && values.length > 0) {
 		return (
 			<FilterChip
 				icon={icon}
-				label={`${values.length} ${pluralize(noun, values.length)}`}
+				label={formatLocaleText(translateSettingsTemplate, "{0} {1}", [values.length, translateSettingsTemplate(pluralize(noun, values.length))])}
 				title={values.join(', ')}
 				onRemove={() => onChange([])}
 			/>

@@ -575,6 +575,9 @@ export class AgentService {
 
 export const MAX_OUTPUT_TOKENS = 16_000;
 
+/** 给 TPM 限流等可重试错误留出指数退避时间，最多等待约两分钟再结束本轮生成。 */
+const AGENT_MAX_RETRIES = 6;
+
 export class AgentManager {
 	private readonly _agent: ToolLoopAgent<never, AgentTools, OutputInterface>;
 	private readonly _finished: Promise<void>;
@@ -607,6 +610,7 @@ export class AgentManager {
 		const providerParams = Object.values(providerOptions)[0];
 		this._agent = new ToolLoopAgent({
 			model: this._modelConfig.model,
+			maxRetries: AGENT_MAX_RETRIES,
 			providerOptions,
 			tools: this._agentTools,
 			maxOutputTokens: this._maxOutputTokens,

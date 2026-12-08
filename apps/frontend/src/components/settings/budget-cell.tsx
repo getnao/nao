@@ -1,5 +1,6 @@
 /* @license Enterprise */
 
+import { LocalizedText, useLocale } from '@/contexts/locale.provider';
 import { useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { MEMBER_BUDGET_STEP_USD } from '@nao/shared/member-budget';
@@ -34,6 +35,7 @@ interface BudgetCellProps {
 }
 
 export function BudgetCell({ limitUsd, inherited, isInherited = false, onChange, className }: BudgetCellProps) {
+	const { t } = useLocale();
 	const [isEditing, setIsEditing] = useState(false);
 
 	return (
@@ -54,7 +56,7 @@ export function BudgetCell({ limitUsd, inherited, isInherited = false, onChange,
 						onClick={() => setIsEditing(true)}
 						className='flex-1 justify-start h-6 px-1.5 gap-1.5 rounded-sm font-normal tabular-nums select-none'
 					>
-						{limitUsd > 0 ? formatUsd(limitUsd) : <span className='text-muted-foreground'>No limit</span>}
+						{limitUsd > 0 ? formatUsd(limitUsd) : <span className='text-muted-foreground'><LocalizedText text={"No limit"} /></span>}
 						{isInherited && inherited && (
 							<InlineBadge>{INHERITED_SOURCE_LABELS[inherited.source].badge}</InlineBadge>
 						)}
@@ -63,7 +65,7 @@ export function BudgetCell({ limitUsd, inherited, isInherited = false, onChange,
 			)}
 			<DropdownMenu>
 				<DropdownMenuTrigger asChild>
-					<Button variant='ghost-muted' size='icon-xs' aria-label='Pick a budget' className='rounded-sm'>
+					<Button variant='ghost-muted' size='icon-xs' aria-label={t("Pick a budget")} className='rounded-sm'>
 						<ChevronDown />
 					</Button>
 				</DropdownMenuTrigger>
@@ -85,7 +87,7 @@ export function BudgetCell({ limitUsd, inherited, isInherited = false, onChange,
 							onSelect={() => onChange(preset)}
 							className={cn('tabular-nums', !isInherited && preset === limitUsd && 'font-medium')}
 						>
-							{preset === 0 ? 'No limit' : formatUsd(preset)}
+							{preset === 0 ? <LocalizedText text={"No limit"} /> : formatUsd(preset)}
 						</DropdownMenuItem>
 					))}
 				</DropdownMenuContent>
@@ -107,12 +109,13 @@ function LimitInput({
 	autoFocus?: boolean;
 	className?: string;
 }) {
+	const { t } = useLocale();
 	return (
 		<div className='flex flex-1 items-center gap-1'>
 			<span className='text-muted-foreground text-sm'>$</span>
 			<Input
 				type='number'
-				aria-label='Budget in USD'
+				aria-label={t("Budget in USD")}
 				min={0}
 				max={MAX_BUDGET_LIMIT_USD}
 				step={MEMBER_BUDGET_STEP_USD}

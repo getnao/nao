@@ -1,3 +1,4 @@
+import { formatLocaleText, useLocale } from '@/contexts/locale.provider';
 import { FlaskConical } from 'lucide-react';
 
 import type { ChangesRunResult } from '@/hooks/use-latest-changes-run';
@@ -15,6 +16,7 @@ export function TestStatusButton({
 	disabled?: boolean;
 	onClick: () => void;
 }) {
+	const { t } = useLocale();
 	if (!result) {
 		return (
 			<Button
@@ -35,7 +37,7 @@ export function TestStatusButton({
 		<button
 			type='button'
 			aria-label={label}
-			title={getResultTitle(result)}
+			title={getResultTitle(result, t)}
 			disabled={disabled}
 			onClick={onClick}
 			className={cn(
@@ -61,7 +63,8 @@ function getResultMark(result: ChangesRunResult): string {
 	return result.passedTests === result.testCount ? '✓' : '!';
 }
 
-function getResultTitle(result: ChangesRunResult): string {
-	const passed = `${result.passedTests} of ${result.testCount} tests passed`;
-	return result.isOutdated ? `${passed} before the latest changes. Test again` : `${passed} on the latest run`;
+function getResultTitle(result: ChangesRunResult, t: (text: string) => string): string {
+	return result.isOutdated
+		? formatLocaleText(t, '{0} of {1} tests passed before the latest changes. Test again', [result.passedTests, result.testCount])
+		: formatLocaleText(t, '{0} of {1} tests passed on the latest run', [result.passedTests, result.testCount]);
 }

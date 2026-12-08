@@ -9,12 +9,18 @@ import { ErrorMessage } from '@/components/ui/error-message';
 import { Input } from '@/components/ui/input';
 import { SettingsCard } from '@/components/ui/settings-card';
 import { trpc } from '@/main';
+import { useLocale } from '@/contexts/locale.provider';
 
 const STORED_VALUE_MASK = '••••••••';
 
 export function WarehouseCredentialsSection({ isAdmin }: { isAdmin: boolean }) {
+	const { locale, t } = useLocale();
 	const queryClient = useQueryClient();
 	const envVarsQuery = useQuery(trpc.project.getEnvVars.queryOptions());
+	const databaseConnectionsQuery = useQuery({
+		...trpc.project.getDatabaseConnections.queryOptions(),
+		enabled: isAdmin,
+	});
 	const [replacements, setReplacements] = useState<Record<string, string>>({});
 	const [githubToken, setGithubToken] = useState('');
 
@@ -38,16 +44,30 @@ export function WarehouseCredentialsSection({ isAdmin }: { isAdmin: boolean }) {
 		return null;
 	}
 
+	const alreadyManagedInSettings = databaseConnectionsQuery.data?.some(
+		(connection) => connection.provider === credentials.provider,
+	);
+	const showLegacyCredentials = !alreadyManagedInSettings;
+	if (!showLegacyCredentials && !credentials.githubConnection) {
+		return null;
+	}
+
 	const providerLabel = requestWarehouseCredentials.WAREHOUSE_PROVIDER_LABELS[credentials.provider];
 	const changedValues = Object.fromEntries(Object.entries(replacements).filter(([, value]) => value.length > 0));
 	const hasChanges = Object.keys(changedValues).length > 0;
 
 	return (
 		<SettingsCard
-			title='Warehouse credentials'
-			description={`Your ${providerLabel} connection details are stored encrypted in nao. Enter a new value to replace one.`}
+			title={t(showLegacyCredentials ? 'Warehouse credentials' : 'GitHub context source')}
+			description={
+				showLegacyCredentials
+					? t(
+							'Your {provider} connection details are stored encrypted in nao. Enter a new value to replace one.',
+						).replace('{provider}', providerLabel)
+					: t('Manage the GitHub repository used as project context.')
+			}
 			action={
-				isAdmin && hasChanges ? (
+				showLegacyCredentials && isAdmin && hasChanges ? (
 					<Button
 						size='sm'
 						onClick={() => updateMutation.mutate({ values: changedValues })}
@@ -58,55 +78,64 @@ export function WarehouseCredentialsSection({ isAdmin }: { isAdmin: boolean }) {
 						) : (
 							<Check className='size-3.5' />
 						)}
-						Save
+						{t('Save')}
 					</Button>
 				) : undefined
 			}
 		>
-			<div className='flex items-center gap-2 text-sm text-muted-foreground'>
-				<DatabaseIcon dialect={credentials.provider} className='size-4 shrink-0' />
-				<span className='text-foreground'>{providerLabel}</span>
-				<LockKeyhole className='ml-auto size-3.5 shrink-0' />
-				<span className='text-xs'>Updated {new Date(credentials.updatedAt).toLocaleDateString()}</span>
-			</div>
-			<div className='grid gap-4'>
-				{credentials.fields.map((field) => {
-					const inputId = `warehouse-credential-${field.name}`;
-					return (
-						<div key={field.name} className='grid gap-1.5'>
-							<label htmlFor={inputId} className='text-sm font-medium text-foreground'>
-								{field.label}
-							</label>
-							<Input
-								id={inputId}
-								type='password'
-								autoComplete='new-password'
-								value={replacements[field.name] ?? ''}
-								onChange={(event) =>
-									setReplacements((previous) => ({ ...previous, [field.name]: event.target.value }))
-								}
-								readOnly={!isAdmin}
-								placeholder={STORED_VALUE_MASK}
-								className={isAdmin ? 'font-mono' : 'bg-muted/50 font-mono'}
-							/>
-						</div>
-					);
-				})}
-			</div>
+			{showLegacyCredentials && (
+				<>
+					<div className='flex items-center gap-2 text-sm text-muted-foreground'>
+						<DatabaseIcon dialect={credentials.provider} className='size-4 shrink-0' />
+						<span className='text-foreground'>{providerLabel}</span>
+						<LockKeyhole className='ml-auto size-3.5 shrink-0' />
+						<span className='text-xs'>
+							{t('Updated')} {new Date(credentials.updatedAt).toLocaleDateString(locale)}
+						</span>
+					</div>
+					<div className='grid gap-4'>
+						{credentials.fields.map((field) => {
+							const inputId = `warehouse-credential-${field.name}`;
+							return (
+								<div key={field.name} className='grid gap-1.5'>
+									<label htmlFor={inputId} className='text-sm font-medium text-foreground'>
+										{t(field.label)}
+									</label>
+									<Input
+										id={inputId}
+										type='password'
+										autoComplete='new-password'
+										value={replacements[field.name] ?? ''}
+										onChange={(event) =>
+											setReplacements((previous) => ({
+												...previous,
+												[field.name]: event.target.value,
+											}))
+										}
+										readOnly={!isAdmin}
+										placeholder={STORED_VALUE_MASK}
+										className={isAdmin ? 'font-mono' : 'bg-muted/50 font-mono'}
+									/>
+								</div>
+							);
+						})}
+					</div>
+				</>
+			)}
 			{credentials.githubConnection && (
-				<div className='grid gap-2 border-t pt-4'>
+				<div className={showLegacyCredentials ? 'grid gap-2 border-t pt-4' : 'grid gap-2'}>
 					<div>
-						<p className='text-sm font-medium text-foreground'>GitHub context token</p>
+						<p className='text-sm font-medium text-foreground'>{t('GitHub context token')}</p>
 						<p className='text-xs text-muted-foreground'>
 							{credentials.githubConnection.repoFullName} ·{' '}
-							{credentials.githubConnection.connected ? 'Connected' : 'Reconnect required'}
+							{t(credentials.githubConnection.connected ? 'Connected' : 'Reconnect required')}
 						</p>
 					</div>
 					<Input
 						type='password'
 						autoComplete='new-password'
-						aria-label='Fine-grained GitHub access token'
-						placeholder='github_pat_...'
+						aria-label={t('Fine-grained GitHub access token')}
+						placeholder={t('github_pat_...')}
 						value={githubToken}
 						onChange={(event) => setGithubToken(event.target.value)}
 						readOnly={!isAdmin}
@@ -122,7 +151,7 @@ export function WarehouseCredentialsSection({ isAdmin }: { isAdmin: boolean }) {
 									!githubToken.trim().startsWith('github_pat_') || githubTokenMutation.isPending
 								}
 							>
-								{credentials.githubConnection.connected ? 'Replace token' : 'Reconnect'}
+								{t(credentials.githubConnection.connected ? 'Replace token' : 'Reconnect')}
 							</Button>
 							{credentials.githubConnection.connected && (
 								<Button
@@ -132,15 +161,17 @@ export function WarehouseCredentialsSection({ isAdmin }: { isAdmin: boolean }) {
 									onClick={() => githubTokenMutation.mutate({ accessToken: null })}
 									disabled={githubTokenMutation.isPending}
 								>
-									Remove token
+									{t('Remove token')}
 								</Button>
 							)}
 						</div>
 					)}
 				</div>
 			)}
-			{updateMutation.error && <ErrorMessage message={updateMutation.error.message} />}
-			{githubTokenMutation.error && <ErrorMessage message={githubTokenMutation.error.message} />}
+			{showLegacyCredentials && updateMutation.error && (
+				<ErrorMessage message={t(updateMutation.error.message)} />
+			)}
+			{githubTokenMutation.error && <ErrorMessage message={t(githubTokenMutation.error.message)} />}
 		</SettingsCard>
 	);
 }

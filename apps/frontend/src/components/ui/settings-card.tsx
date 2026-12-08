@@ -1,4 +1,5 @@
 import { cn } from '@/lib/utils';
+import { useLocale } from '@/contexts/locale.provider';
 
 export function SettingsPageWrapper({ children, wide }: { children: React.ReactNode; wide?: boolean }) {
 	return (
@@ -42,6 +43,7 @@ export function SettingsCard({
 	flush = false,
 	unstyled = false,
 }: SettingsCardProps) {
+	const { t } = useLocale();
 	return (
 		<div
 			className={cn(
@@ -65,7 +67,7 @@ export function SettingsCard({
 											titleSize === 'md' && 'text-base',
 										)}
 									>
-										{title}
+										{typeof title === 'string' ? t(title) : title}
 									</div>
 								)}
 							</div>
@@ -78,7 +80,7 @@ export function SettingsCard({
 									titleSize === 'md' && 'text-xs',
 								)}
 							>
-								{description}
+								{typeof description === 'string' ? t(description) : description}
 							</p>
 						)}
 					</div>

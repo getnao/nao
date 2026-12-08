@@ -1,3 +1,4 @@
+import { LocalizedText } from '@/contexts/locale.provider';
 import { Link } from '@tanstack/react-router';
 import type { ComponentType } from 'react';
 
@@ -30,7 +31,7 @@ export function IntegrationCard({ id, name, icon: Icon, connected, summary }: In
 				<p className='mt-1 truncate text-sm text-muted-foreground'>{summary}</p>
 			</div>
 			<span className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'pointer-events-none')}>
-				{connected ? 'Manage' : 'Connect'}
+				{connected ? <LocalizedText text={"Manage"} /> : <LocalizedText text={"Connect"} />}
 			</span>
 		</Link>
 	);
@@ -38,8 +39,8 @@ export function IntegrationCard({ id, name, icon: Icon, connected, summary }: In
 
 export function IntegrationStatusBadge({ connected }: { connected: boolean }) {
 	if (connected) {
-		return <Badge variant='success'>Connected</Badge>;
+		return <Badge variant='success'><LocalizedText text={"Connected"} /></Badge>;
 	}
 
-	return <Badge variant='secondary'>Not set up</Badge>;
+	return <Badge variant='secondary'><LocalizedText text={"Not set up"} /></Badge>;
 }

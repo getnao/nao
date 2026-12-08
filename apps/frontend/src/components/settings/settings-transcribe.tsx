@@ -1,3 +1,4 @@
+import { LocalizedText, useLocale } from '@/contexts/locale.provider';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Loader2, Mic, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -16,6 +17,7 @@ interface SettingsTranscribeProps {
 }
 
 export function SettingsTranscribe({ isAdmin }: SettingsTranscribeProps) {
+	const { t } = useLocale();
 	const queryClient = useQueryClient();
 	const agentSettings = useQuery(trpc.project.getAgentSettings.queryOptions());
 	const knownModels = useQuery(trpc.project.getKnownTranscribeModels.queryOptions());
@@ -69,25 +71,20 @@ export function SettingsTranscribe({ isAdmin }: SettingsTranscribeProps) {
 
 	return (
 		<SettingsCard
-			title='Transcription'
+			title={t("Transcription")}
 			action={<Switch checked={isEnabled} onCheckedChange={handleToggle} disabled={!isAdmin} />}
 		>
 			{isEnabled && (
 				<div className='space-y-4'>
-					<p className='text-sm text-muted-foreground'>
-						Configure the speech-to-text provider and model used for voice input in the chat.
-					</p>
+					<p className='text-sm text-muted-foreground'><LocalizedText text={"Configure the speech-to-text provider and model used for voice input in the chat."} /></p>
 
 					{hasNoProviders ? (
-						<p className='text-sm text-muted-foreground'>
-							Transcription compatible provider API key (
-							{allProviders.map(([name]) => capitalize(name)).join(', ')}) must be configured in the{' '}
-							<span className='font-medium text-foreground'>LLM Configuration</span> section above.
-						</p>
+						<p className='text-sm text-muted-foreground'><LocalizedText text={"Transcription compatible provider API key ("} />{allProviders.map(([name]) => capitalize(name)).join(', ')}<LocalizedText text={") must be configured in the"} />{' '}
+							<span className='font-medium text-foreground'><LocalizedText text={"LLM Configuration"} /></span><LocalizedText text={" section above."} /></p>
 					) : (
 						<>
 							<div className='grid gap-2'>
-								<label className='text-sm font-medium text-foreground'>Provider</label>
+								<label className='text-sm font-medium text-foreground'><LocalizedText text={"Provider"} /></label>
 								<Select
 									value={currentProvider}
 									onValueChange={handleProviderChange}
@@ -107,7 +104,7 @@ export function SettingsTranscribe({ isAdmin }: SettingsTranscribeProps) {
 							</div>
 
 							<div className='grid gap-2'>
-								<label className='text-sm font-medium text-foreground'>Model</label>
+								<label className='text-sm font-medium text-foreground'><LocalizedText text={"Model"} /></label>
 								<Select
 									value={currentModelId}
 									onValueChange={handleModelChange}
@@ -122,8 +119,7 @@ export function SettingsTranscribe({ isAdmin }: SettingsTranscribeProps) {
 												{model.name}
 												{model.pricePerMinute != null && (
 													<span className='text-muted-foreground'>
-														${model.pricePerMinute}/min
-													</span>
+														${model.pricePerMinute}<LocalizedText text={"/min"} /></span>
 												)}
 											</SelectItem>
 										))}
@@ -141,25 +137,18 @@ export function SettingsTranscribe({ isAdmin }: SettingsTranscribeProps) {
 									>
 										{testState === 'recording' ? (
 											<>
-												<Mic className='size-3.5 text-red-500 animate-pulse' />
-												Recording… {countdown}s
+												<Mic className='size-3.5 text-red-500 animate-pulse' /><LocalizedText text={"Recording… "} />{countdown}s
 											</>
 										) : testState === 'transcribing' ? (
 											<>
-												<Loader2 className='size-3.5 animate-spin' />
-												Transcribing…
-											</>
+												<Loader2 className='size-3.5 animate-spin' /><LocalizedText text={"Transcribing…"} /></>
 										) : (
 											<>
-												<Mic className='size-3.5' />
-												Test
-											</>
+												<Mic className='size-3.5' /><LocalizedText text={"Test"} /></>
 										)}
 									</Button>
 									{testState === 'idle' && testResult === null && (
-										<span className='text-xs text-muted-foreground'>
-											Records 5s of audio to verify transcription
-										</span>
+										<span className='text-xs text-muted-foreground'><LocalizedText text={"Records 5s of audio to verify transcription"} /></span>
 									)}
 								</div>
 
@@ -173,11 +162,9 @@ export function SettingsTranscribe({ isAdmin }: SettingsTranscribeProps) {
 									>
 										{testResult.success ? (
 											<p>
-												<span className='font-medium'>Transcript: </span>
+												<span className='font-medium'><LocalizedText text={"Transcript: "} /></span>
 												{testResult.text || (
-													<span className='italic text-muted-foreground'>
-														(no speech detected)
-													</span>
+													<span className='italic text-muted-foreground'><LocalizedText text={"(no speech detected)"} /></span>
 												)}
 											</p>
 										) : (
@@ -196,9 +183,7 @@ export function SettingsTranscribe({ isAdmin }: SettingsTranscribeProps) {
 
 			{!isEnabled && (
 				<div className='space-y-2'>
-					<p className='text-sm text-muted-foreground'>
-						Transcription is disabled. Enable it to use voice input in the chat.
-					</p>
+					<p className='text-sm text-muted-foreground'><LocalizedText text={"Transcription is disabled. Enable it to use voice input in the chat."} /></p>
 				</div>
 			)}
 		</SettingsCard>

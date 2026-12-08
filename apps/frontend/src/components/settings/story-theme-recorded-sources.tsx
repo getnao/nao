@@ -1,3 +1,4 @@
+import { LocalizedText, useLocale } from '@/contexts/locale.provider';
 import {
 	BadgeCheck,
 	ChevronDown,
@@ -66,16 +67,11 @@ export function RecordedSources({ version, onLeave }: { version: ViewedThemeVers
 			))}
 			{sources.length === 0 && (
 				<p className='rounded-md border border-dashed px-3 py-4 text-center text-sm text-muted-foreground'>
-					{version.label} was set by hand, or saved before sources were recorded.
-				</p>
+					{version.label}<LocalizedText text={" was set by hand, or saved before sources were recorded."} /></p>
 			)}
 			<div className='flex items-center justify-between gap-3'>
-				<p className='text-xs text-muted-foreground'>
-					Files are not kept: their names and sizes are, so a good theme can be traced back to its inputs.
-				</p>
-				<Button variant='outline' className='rounded-full' onClick={onLeave}>
-					Back to the latest
-				</Button>
+				<p className='text-xs text-muted-foreground'><LocalizedText text={"Files are not kept: their names and sizes are, so a good theme can be traced back to its inputs."} /></p>
+				<Button variant='outline' className='rounded-full' onClick={onLeave}><LocalizedText text={"Back to the latest"} /></Button>
 			</div>
 		</div>
 	);
@@ -112,6 +108,7 @@ interface GenerationSummaryProps {
 
 /** The bottom line of the card, with a chevron unfolding what the generation kept and why. */
 export function GenerationSummary({ sentence, generation, onDismiss }: GenerationSummaryProps) {
+	const { t } = useLocale();
 	const [expanded, setExpanded] = useState(false);
 	const hasDetails = Boolean(generation && (generation.rationale || generation.notes.length > 0));
 
@@ -126,7 +123,7 @@ export function GenerationSummary({ sentence, generation, onDismiss }: Generatio
 						className='-mt-1 size-7 shrink-0'
 						onClick={() => setExpanded((current) => !current)}
 						aria-expanded={expanded}
-						aria-label={expanded ? 'Hide what the generation kept' : 'Show what the generation kept'}
+						aria-label={expanded ? t("Hide what the generation kept") : t("Show what the generation kept")}
 					>
 						<ChevronDown className={cn('size-3.5 transition-transform', expanded && 'rotate-180')} />
 					</Button>
@@ -137,7 +134,7 @@ export function GenerationSummary({ sentence, generation, onDismiss }: Generatio
 						size='icon'
 						className='-mr-1 -mt-1 size-7 shrink-0'
 						onClick={onDismiss}
-						aria-label='Dismiss'
+						aria-label={t("Dismiss")}
 					>
 						<X className='size-3.5' />
 					</Button>
@@ -165,7 +162,7 @@ function GenerationDetails({ generation }: { generation: StoryThemeGeneration })
 					))}
 				</ul>
 			)}
-			{generation.editedByHand && <p>Settings were then edited by hand before saving.</p>}
+			{generation.editedByHand && <p><LocalizedText text={"Settings were then edited by hand before saving."} /></p>}
 		</div>
 	);
 }

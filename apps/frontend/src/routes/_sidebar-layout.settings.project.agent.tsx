@@ -29,6 +29,7 @@ import { TabBar, TabPanel } from '@/components/ui/tab-bar';
 import { useCustomStoriesEnabled } from '@/hooks/use-custom-stories-enabled';
 import { usePermissions } from '@/hooks/use-permissions';
 import { trpc } from '@/main';
+import { useLocale } from '@/contexts/locale.provider';
 
 type AgentTab = 'models' | 'decision-models' | 'tools' | 'sql' | 'mcp-servers';
 
@@ -61,6 +62,7 @@ export const Route = createFileRoute('/_sidebar-layout/settings/project/agent')(
 });
 
 function ProjectAgentPage() {
+	const { t } = useLocale();
 	const { tab, provider, model } = Route.useSearch();
 	const navigate = useNavigate({ from: Route.fullPath });
 	const { isAdmin } = usePermissions();
@@ -69,7 +71,7 @@ function ProjectAgentPage() {
 	return (
 		<>
 			<TabBar
-				tabs={tabs}
+				tabs={tabs.map((item) => ({ ...item, label: t(item.label) }))}
 				activeTab={tab}
 				onTabChange={(nextTab) => {
 					navigate({
@@ -106,14 +108,15 @@ function ModelsSettings({
 	providerToEdit?: ProviderToEdit;
 	onProviderToEditOpened: () => void;
 }) {
+	const { t } = useLocale();
 	const config = useQuery(trpc.system.getPublicConfig.queryOptions());
 	const subagentsEnabled = config.data?.betaSubagentsEnabled === true;
 
 	return (
 		<>
 			<SettingsCard
-				title='LLM Configuration'
-				description='Configure the LLM providers for the agent in this project.'
+				title={t('LLM Configuration')}
+				description={t('Configure the LLM providers for the agent in this project.')}
 			>
 				<LlmProvidersSection
 					isAdmin={isAdmin}

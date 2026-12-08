@@ -1,3 +1,4 @@
+import { useLocale } from '@/contexts/locale.provider';
 import { ChevronRight } from 'lucide-react';
 import { Fragment } from 'react';
 
@@ -10,8 +11,9 @@ export type ReplayCrumb = {
 
 /** Where the admin is inside a replay; every crumb but the last navigates back up. */
 export function ReplayBreadcrumb({ crumbs }: { crumbs: ReplayCrumb[] }) {
+	const { t } = useLocale();
 	return (
-		<nav aria-label='Replay navigation' className='flex items-center gap-1 min-w-0 text-sm'>
+		<nav aria-label={t("Replay navigation")} className='flex items-center gap-1 min-w-0 text-sm'>
 			{crumbs.map((crumb, index) => {
 				const isLast = index === crumbs.length - 1;
 				return (

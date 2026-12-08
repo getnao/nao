@@ -1,3 +1,5 @@
+import { LocalizedText } from '@/contexts/locale.provider';
+import { useLocale } from '@/contexts/locale.provider';
 import { fromExplorerTestPath } from '@nao/shared/test-paths';
 import { CircleAlert, Play } from 'lucide-react';
 import { useState } from 'react';
@@ -66,7 +68,7 @@ export function TestWorkbench({
 					<Spinner />
 				</div>
 			) : history.error ? (
-				<Empty className='flex-1'>Could not load the runs of this test: {history.error.message}</Empty>
+				<Empty className='flex-1'><LocalizedText text={"Could not load the runs of this test: "} />{history.error.message}</Empty>
 			) : runs.length === 0 || !selectedRun ? (
 				<NeverRunState
 					testFile={testFile}
@@ -111,15 +113,16 @@ function RunList({
 	runListContext: RunListContext;
 	onSelect: (runId: string) => void;
 }) {
+	const { t: translateSettingsText } = useLocale();
 	const [filters, setFilters] = useState<RunFilters>(ALL_RUNS);
 	const listedRuns = runs.filter((run) => matchesRunFilters(run, filters));
 	return (
 		<RunsColumn>
 			<RecentRunsHeader filters={filters} onChange={setFilters} />
 			{listedRuns.length === 0 && (
-				<span className='px-3 py-2 text-muted-foreground'>No run matches the filter.</span>
+				<span className='px-3 py-2 text-muted-foreground'><LocalizedText text={"No run matches the filter."} /></span>
 			)}
-			<div className='flex flex-col gap-0.5 p-1' role='listbox' aria-label='Runs'>
+			<div className='flex flex-col gap-0.5 p-1' role='listbox' aria-label={translateSettingsText("Runs")}>
 				{listedRuns.map((run) => (
 					<RunListItem
 						key={run.id}
@@ -165,7 +168,7 @@ function NeverRunState({
 
 	return (
 		<div className='flex flex-1 flex-col items-center justify-center gap-1 p-4 text-center text-sm'>
-			<span className='font-medium text-foreground'>This test has not run yet.</span>
+			<span className='font-medium text-foreground'><LocalizedText text={"This test has not run yet."} /></span>
 			<span className='text-muted-foreground'>{invitation.sentence}</span>
 			<Button
 				type='button'
@@ -206,12 +209,11 @@ function describeRunInvitation(
 			return {
 				sentence: (
 					<>
-						Compare it with <BranchName name={branches.main} /> to see how your changes affect it.
-					</>
+						<LocalizedText text={"Compare it with "} /><BranchName name={branches.main} /> <LocalizedText text={"to see how your changes affect it. "} /></>
 				),
 				button: (
 					<>
-						Compare with <BranchCode name={branches.main} />
+						<LocalizedText text={"Compare with "} /><BranchCode name={branches.main} />
 					</>
 				),
 			};

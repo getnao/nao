@@ -1,11 +1,15 @@
+import { formatLocaleText, LocalizedText, useLocale } from '@/contexts/locale.provider';
 import { useEffect, useRef, useState } from 'react';
 import { ModelParametersFields } from './model-parameters-fields';
 import { useModelParameters } from './use-model-parameters';
+import { OPENAI_COMPATIBLE_MANAGED_REQUEST_FIELDS } from '@nao/backend/llm';
 import type { CustomModelMetadata, ModelInferenceSettings } from '@nao/backend/llm';
+import { providerKind } from '@nao/shared/types';
 import type { LlmProvider } from '@nao/shared/types';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
 
 interface CustomModelDialogProps {
 	open: boolean;
@@ -37,6 +41,8 @@ export function CustomModelDialog({
 	parametersValue,
 	onSaveParameters,
 }: CustomModelDialogProps) {
+	const { t } = useLocale();
+	const isOpenAICompatible = providerKind(provider) === 'openaiCompatible';
 	const parameters = useModelParameters({ provider, modelId, open, value: parametersValue });
 	const supportsModelParameters = parameters.controls.length > 0;
 	const [displayName, setDisplayName] = useState('');
@@ -47,7 +53,12 @@ export function CustomModelDialog({
 		output: '',
 	});
 	const [contextWindow, setContextWindow] = useState('');
+	const [customOptionsText, setCustomOptionsText] = useState('');
 	const wasOpenRef = useRef(false);
+	const customOptionsResult = isOpenAICompatible
+		? parseOpenAICompatibleOptions(customOptionsText, t)
+		: { options: undefined, error: undefined };
+	const hasErrors = parameters.hasErrors || customOptionsResult.error !== undefined;
 
 	useEffect(() => {
 		const justOpened = open && !wasOpenRef.current;
@@ -63,10 +74,11 @@ export function CustomModelDialog({
 			output: formatCost(value?.costPerM?.output),
 		});
 		setContextWindow(String(value?.contextWindow ?? ''));
-	}, [open, value]);
+		setCustomOptionsText(formatOpenAICompatibleOptions(parametersValue?.openaiCompatibleOptions));
+	}, [open, value, parametersValue]);
 
 	const handleSave = () => {
-		if (parameters.hasErrors) {
+		if (hasErrors) {
 			return;
 		}
 		const costPerM = buildCostPerM(costs);
@@ -77,8 +89,14 @@ export function CustomModelDialog({
 			costPerM,
 			contextWindow: parseContextWindow(contextWindow),
 		});
-		if (supportsModelParameters) {
-			onSaveParameters?.(parameters.buildSettings());
+		if (onSaveParameters && (supportsModelParameters || isOpenAICompatible)) {
+			const settings = parameters.buildSettings();
+			if (isOpenAICompatible && customOptionsResult.options) {
+				settings.openaiCompatibleOptions = customOptionsResult.options;
+			} else {
+				delete settings.openaiCompatibleOptions;
+			}
+			onSaveParameters(settings);
 		}
 		onOpenChange(false);
 	};
@@ -87,15 +105,13 @@ export function CustomModelDialog({
 		<Dialog open={open} onOpenChange={onOpenChange}>
 			<DialogContent className='sm:max-w-md'>
 				<DialogHeader>
-					<DialogTitle>Custom model settings</DialogTitle>
+					<DialogTitle><LocalizedText text={"Custom model settings"} /></DialogTitle>
 					<DialogDescription className='font-mono text-xs break-all'>{modelId}</DialogDescription>
 				</DialogHeader>
 
 				<div className='grid gap-4'>
 					<div className='grid gap-2'>
-						<label htmlFor='custom-model-display-name' className='text-sm font-medium text-foreground'>
-							Display name
-							<span className='text-muted-foreground font-normal ml-1'>(optional)</span>
+						<label htmlFor='custom-model-display-name' className='text-sm font-medium text-foreground'><LocalizedText text={"Display name"} /><span className='text-muted-foreground font-normal ml-1'><LocalizedText text={"(optional)"} /></span>
 						</label>
 						<Input
 							id='custom-model-display-name'
@@ -107,8 +123,8 @@ export function CustomModelDialog({
 
 					<div className='grid gap-2'>
 						<div className='flex items-baseline justify-between'>
-							<span className='text-sm font-medium text-foreground'>Token cost</span>
-							<span className='text-xs text-muted-foreground'>USD / 1M tokens</span>
+							<span className='text-sm font-medium text-foreground'><LocalizedText text={"Token cost"} /></span>
+							<span className='text-xs text-muted-foreground'><LocalizedText text={"USD / 1M tokens"} /></span>
 						</div>
 						<div className='grid grid-cols-2 gap-3'>
 							{COST_FIELDS.map((field) => (
@@ -129,7 +145,7 @@ export function CustomModelDialog({
 											inputMode='decimal'
 											step='0.01'
 											min='0'
-											placeholder='0'
+											placeholder={t("0")}
 											className='pl-6'
 											value={costs[field.key]}
 											onChange={(e) =>
@@ -140,9 +156,7 @@ export function CustomModelDialog({
 								</div>
 							))}
 						</div>
-						<p className='text-xs text-muted-foreground'>
-							Leave a field empty to skip cost tracking for that token type.
-						</p>
+						<p className='text-xs text-muted-foreground'><LocalizedText text={"Leave a field empty to skip cost tracking for that token type."} /></p>
 					</div>
 
 					<div className='grid gap-2'>
@@ -150,11 +164,9 @@ export function CustomModelDialog({
 							<label
 								htmlFor='custom-model-context-window'
 								className='text-sm font-medium text-foreground'
-							>
-								Context window
-								<span className='text-muted-foreground font-normal ml-1'>(optional)</span>
+							><LocalizedText text={"Context window"} /><span className='text-muted-foreground font-normal ml-1'><LocalizedText text={"(optional)"} /></span>
 							</label>
-							<span className='text-xs text-muted-foreground'>Tokens</span>
+							<span className='text-xs text-muted-foreground'><LocalizedText text={"Tokens"} /></span>
 						</div>
 						<Input
 							id='custom-model-context-window'
@@ -162,19 +174,16 @@ export function CustomModelDialog({
 							inputMode='numeric'
 							step='1000'
 							min='1'
-							placeholder='200000'
+							placeholder={t("200000")}
 							value={contextWindow}
 							onChange={(e) => setContextWindow(e.target.value)}
 						/>
-						<p className='text-xs text-muted-foreground'>
-							Set it for a model nao does not know, such as one routed through a gateway. It decides when
-							a chat is compacted.
-						</p>
+						<p className='text-xs text-muted-foreground'><LocalizedText text={"Set it for a model nao does not know, such as one routed through a gateway. It decides when a chat is compacted."} /></p>
 					</div>
 
 					{supportsModelParameters && (
 						<div className='grid gap-2 border-t border-border pt-4'>
-							<span className='text-sm font-medium text-foreground'>Model parameters</span>
+							<span className='text-sm font-medium text-foreground'><LocalizedText text={"Model parameters"} /></span>
 							<ModelParametersFields
 								controls={parameters.controls}
 								values={parameters.values}
@@ -183,19 +192,79 @@ export function CustomModelDialog({
 							/>
 						</div>
 					)}
+					{isOpenAICompatible && (
+						<div className='grid gap-2 border-t border-border pt-4'>
+							<label htmlFor='custom-model-request-options' className='text-sm font-medium text-foreground'>
+								<LocalizedText text={"Additional request body fields (JSON)"} />
+							</label>
+							<Textarea
+								id='custom-model-request-options'
+								value={customOptionsText}
+								onChange={(event) => setCustomOptionsText(event.target.value)}
+								placeholder={'{\n  "enable_thinking": true\n}'}
+								rows={6}
+								spellCheck={false}
+								aria-invalid={customOptionsResult.error !== undefined}
+								className='font-mono text-xs'
+							/>
+							{customOptionsResult.error ? (
+								<p role='alert' className='text-xs text-destructive'>{customOptionsResult.error}</p>
+							) : (
+								<p className='text-xs text-muted-foreground'>
+									<LocalizedText text={"Add provider-specific fields to the OpenAI-compatible request body. nao keeps control of the model, messages, tools, streaming and response format."} />
+								</p>
+							)}
+						</div>
+					)}
 				</div>
 
 				<div className='flex justify-end gap-2 pt-2'>
-					<Button variant='ghost' size='sm' onClick={() => onOpenChange(false)} type='button'>
-						Cancel
-					</Button>
-					<Button size='sm' onClick={handleSave} type='button' disabled={parameters.hasErrors}>
-						Save
-					</Button>
+					<Button variant='ghost' size='sm' onClick={() => onOpenChange(false)} type='button'><LocalizedText text={"Cancel"} /></Button>
+					<Button size='sm' onClick={handleSave} type='button' disabled={hasErrors}><LocalizedText text={"Save"} /></Button>
 				</div>
 			</DialogContent>
 		</Dialog>
 	);
+}
+
+type OpenAICompatibleOptions = NonNullable<ModelInferenceSettings['openaiCompatibleOptions']>;
+
+function parseOpenAICompatibleOptions(
+	text: string,
+	t: (text: string) => string,
+): { options: OpenAICompatibleOptions | undefined; error: string | undefined } {
+	if (!text.trim()) {
+		return { options: undefined, error: undefined };
+	}
+
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(text);
+	} catch {
+		return { options: undefined, error: t('Enter valid JSON.') };
+	}
+
+	if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+		return { options: undefined, error: t('Enter a JSON object.') };
+	}
+
+	const reservedFields = Object.keys(parsed).filter((key) =>
+		OPENAI_COMPATIBLE_MANAGED_REQUEST_FIELDS.includes(
+			key.toLowerCase() as (typeof OPENAI_COMPATIBLE_MANAGED_REQUEST_FIELDS)[number],
+		),
+	);
+	if (reservedFields.length > 0) {
+		return {
+			options: undefined,
+			error: formatLocaleText(t, 'Remove nao-managed fields from the JSON: {0}', [reservedFields.join(', ')]),
+		};
+	}
+
+	return { options: parsed as OpenAICompatibleOptions, error: undefined };
+}
+
+function formatOpenAICompatibleOptions(options: OpenAICompatibleOptions | undefined): string {
+	return options && Object.keys(options).length > 0 ? JSON.stringify(options, null, 2) : '';
 }
 
 function formatCost(value: number | undefined): string {

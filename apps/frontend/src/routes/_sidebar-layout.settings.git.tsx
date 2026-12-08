@@ -1,4 +1,4 @@
-import { joinWithAnd } from '@nao/shared';
+import { formatLocaleText } from '@/contexts/locale.provider';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createFileRoute } from '@tanstack/react-router';
 import { useState } from 'react';
@@ -38,6 +38,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { usePermissions } from '@/hooks/use-permissions';
 import { requireContextAdminOrAdmin } from '@/lib/route-guards';
 import { trpc } from '@/main';
+import { useLocale } from '@/contexts/locale.provider';
 
 export const Route = createFileRoute('/_sidebar-layout/settings/git')({
 	beforeLoad: requireContextAdminOrAdmin,
@@ -115,6 +116,8 @@ const PROVIDER_CONFIGS: Record<GitProvider, ProviderConfig> = {
 };
 
 function GitSettingsPage() {
+	const { t: translateSettingsText } = useLocale();
+	const { t } = useLocale();
 	const queryClient = useQueryClient();
 	const { isAdmin } = usePermissions();
 	const [selectedProviderOverride, setSelectedProviderOverride] = useState<GitProvider | null>(null);
@@ -234,7 +237,7 @@ function GitSettingsPage() {
 	const repositoryReady = connectedRepositoryProvider !== null;
 	const showDeploymentPanel = status?.managedByContextSource === true && !repositoryReady;
 	const canConnectRepository = instanceReady && accountReady && !repositoryReady;
-	const repositoryDisconnectBlockedReason = getRepositoryDisconnectBlockedReason(isAdmin);
+	const repositoryDisconnectBlockedReason = getRepositoryDisconnectBlockedReason(isAdmin, t);
 	const selectedAccountStatus = selectedProvider === 'github' ? githubStatus : gitlabStatus;
 	const isLoading =
 		repositoryStatus.isLoading ||
@@ -322,9 +325,9 @@ function GitSettingsPage() {
 		<SettingsPageWrapper>
 			<div className='flex flex-col gap-5'>
 				<div>
-					<h1 className='text-lg font-semibold text-foreground'>Git</h1>
+					<h1 className='text-lg font-semibold text-foreground'>{t('Git')}</h1>
 					<p className='text-sm text-muted-foreground'>
-						Manage the repository and accounts used to edit context files and open review requests.
+						{t('Manage the repository and accounts used to edit context files and open review requests.')}
 					</p>
 				</div>
 				<div className='flex flex-col gap-12'>
@@ -337,7 +340,7 @@ function GitSettingsPage() {
 							</div>
 						) : loadError ? (
 							<div className='flex flex-col items-start gap-2'>
-								<ErrorMessage message={loadError.message} />
+								<ErrorMessage message={t(loadError.message)} />
 								<Button
 									size='sm'
 									variant='outline'
@@ -351,7 +354,7 @@ function GitSettingsPage() {
 										}
 									}}
 								>
-									Retry
+									{t('Retry')}
 								</Button>
 							</div>
 						) : (
@@ -372,8 +375,8 @@ function GitSettingsPage() {
 											number={1}
 											title={
 												usesSharedToken
-													? 'GitHub access token'
-													: `${provider.label} server keys`
+													? t("GitHub access token")
+													: formatLocaleText(translateSettingsText, "{0} server keys", [provider.label])
 											}
 											ownership={
 												usesSharedToken
@@ -406,6 +409,7 @@ function GitSettingsPage() {
 															switchBlockedReason={getAccessMethodSwitchBlockedReason(
 																sharedTokenConfigured,
 																sharedTokenSource,
+										t,
 															)}
 															onSelect={selectGithubAccessMethod}
 														/>
@@ -431,30 +435,26 @@ function GitSettingsPage() {
 											{!instanceReady && !usesSharedToken && (
 												<div className='space-y-2 text-sm text-muted-foreground'>
 													<p>
-														Create a {provider.oauthAppName} in {provider.oauthAppLocation},
-														then set{' '}
+										{t('Create a')} {t(provider.oauthAppName)} {t('in')} {t(provider.oauthAppLocation)}
+										{t('then set')}{' '}
 														<code className='rounded bg-muted px-1 py-0.5 font-mono text-xs text-foreground'>
 															{provider.clientIdEnvVar}
 														</code>{' '}
-														and{' '}
+										{t('and')}{' '}
 														<code className='rounded bg-muted px-1 py-0.5 font-mono text-xs text-foreground'>
 															{provider.clientSecretEnvVar}
 														</code>{' '}
-														on the server. If you run this instance, you can set them now.
-														Otherwise ask your admin.
+										{t('on the server. If you run this instance, you can set them now. Otherwise ask your admin.')}
 													</p>
-													<p>
-														After setting the server keys, redeploy or restart nao for them
-														to take effect.
-													</p>
-													<p>Documentation link coming soon.</p>
+									<p>{t('After setting the server keys, redeploy or restart nao for them to take effect.')}</p>
+									<p>{t('Documentation link coming soon.')}</p>
 												</div>
 											)}
 										</NumberedSetupSection>
 
 										<NumberedSetupSection
 											number={2}
-											title='Connect your context files repository'
+											title={t("Connect your context files repository")}
 											ownership='Done by any context admin, once for everyone.'
 											isDone={repositoryReady}
 											completedContent={
@@ -473,32 +473,31 @@ function GitSettingsPage() {
 												/>
 											}
 										>
-											<p className='text-sm text-muted-foreground'>
-												Connect the repository that stores context files for this project.
-											</p>
+							<p className='text-sm text-muted-foreground'>
+								{t('Connect the repository that stores context files for this project.')}
+							</p>
 
 											{!accountReady && usesSharedToken ? (
 												<DisabledAction
-													label='Connect repository'
+													label={t("Connect repository")}
 													reason='Save the GitHub access token in step 1 first.'
 												/>
 											) : !accountReady ? (
 												<div className='flex flex-col items-start gap-2'>
 													<p className='text-sm text-muted-foreground'>
-														Connect the {provider.label} account that has access to the
-														context files repository. nao uses this account to find and
-														connect that repository.
+										{t('Connect the')} {provider.label}{' '}
+										{t('account that has access to the context files repository. nao uses this account to find and connect that repository.')}
 													</p>
 													{instanceReady ? (
 														<Button size='sm' variant='secondary' asChild>
 															<a href={provider.connectHref}>
 																<ProviderIcon className='size-3.5' />
-																Connect {provider.label} account
+												{t(`Connect ${provider.label} account`)}
 															</a>
 														</Button>
 													) : (
 														<DisabledAction
-															label={`Connect ${provider.label} account`}
+															label={formatLocaleText(translateSettingsText, "Connect {0} account", [provider.label])}
 															reason={`The nao admin must set the ${provider.label} server keys and redeploy or restart nao first.`}
 															icon={provider.icon}
 														/>
@@ -512,7 +511,7 @@ function GitSettingsPage() {
 																providerLabel={provider.label}
 																icon={provider.icon}
 																connectHref={provider.connectHref}
-																description='This account is used to find repositories.'
+											description={t('This account is used to find repositories.')}
 																connected
 																username={provider.account?.username}
 																avatarUrl={provider.account?.avatarUrl}
@@ -521,7 +520,7 @@ function GitSettingsPage() {
 															/>
 															{provider.disconnectError && (
 																<ErrorMessage
-																	message={provider.disconnectError.message}
+																message={t(provider.disconnectError.message)}
 																/>
 															)}
 														</div>
@@ -548,21 +547,22 @@ function GitSettingsPage() {
 																	setIsConfirmingRepository(true);
 																}}
 															>
-																Review connection
+											{t('Review connection')}
 															</Button>
 															{!selectedRepository && (
 																<p className='text-xs text-muted-foreground'>
-																	Choose a repository to continue.
+												{t('Choose a repository to continue.')}
 																</p>
 															)}
 														</div>
 													) : (
 														<DisabledAction
-															label='Connect repository'
+															label={t("Connect repository")}
 															reason={getRepositoryConnectBlockedReason(
 																instanceReady,
 																accountReady,
 																provider.label,
+										t,
 															)}
 														/>
 													)}
@@ -574,7 +574,7 @@ function GitSettingsPage() {
 												status.gitUnavailableReason !== 'no-token' &&
 												status.gitUnavailableReason !== 'no-repo' && (
 													<p className='text-xs text-muted-foreground'>
-														{status.gitUnavailableMessage}
+														{t(status.gitUnavailableMessage)}
 													</p>
 												)}
 										</NumberedSetupSection>
@@ -582,7 +582,7 @@ function GitSettingsPage() {
 										{!usesSharedToken && (
 											<NumberedSetupSection
 												number={3}
-												title={`Connect your personal ${provider.label} account`}
+												title={formatLocaleText(translateSettingsText, "Connect your personal {0} account", [provider.label])}
 												ownership='Done by every context admin, for themselves.'
 												isDone={accountReady}
 												completedContent={
@@ -606,15 +606,19 @@ function GitSettingsPage() {
 												{repositoryReady ? (
 													<>
 														<p className='text-sm text-muted-foreground'>
-															Connect your own {provider.label} account because{' '}
-															{provider.reviewRequestNamePlural} are opened as you. Your
-															connection does not connect anyone else.
+										{t('Connect your own')} {provider.label} {t('account because')}{' '}
+										{t(provider.reviewRequestNamePlural)}{' '}
+										{t('are opened as you. Your connection does not connect anyone else.')}
 														</p>
 														<ProviderConnectionCard
 															providerLabel={provider.label}
 															icon={provider.icon}
 															connectHref={provider.connectHref}
-															description={`This account is used to open ${provider.reviewRequestNamePlural} as you.`}
+													description={
+													provider.reviewRequestNamePlural === translateSettingsText("pull requests")
+														? t('This account is used to open pull requests as you.')
+														: t('This account is used to open merge requests as you.')
+												}
 															connected={false}
 															onDisconnect={provider.disconnect}
 															disconnectPending={provider.disconnectPending}
@@ -626,10 +630,9 @@ function GitSettingsPage() {
 														/>
 													</>
 												) : (
-													<p className='text-sm text-muted-foreground'>
-														Connect the context files repository in step 2 before each
-														person can connect their own account.
-													</p>
+								<p className='text-sm text-muted-foreground'>
+									{t('Connect the context files repository in step 2 before each person can connect their own account.')}
+								</p>
 												)}
 											</NumberedSetupSection>
 										)}
@@ -657,21 +660,21 @@ function GitSettingsPage() {
 						<AlertDialogContent>
 							<AlertDialogHeader>
 								<AlertDialogTitle>
-									Switch to{' '}
+									{t('Switch to')}{' '}
 									{providerSwitchRequest
 										? PROVIDER_CONFIGS[providerSwitchRequest.targetProvider].label
-										: 'another provider'}
+										: t('another provider')}
 									?
 								</AlertDialogTitle>
 								<AlertDialogDescription>
 									{providerSwitchRequest
-										? getProviderSwitchDescription(providerSwitchRequest)
-										: 'This will disconnect the current Git setup.'}
+										? getProviderSwitchDescription(providerSwitchRequest, t)
+										: t('This will disconnect the current Git setup.')}
 								</AlertDialogDescription>
 							</AlertDialogHeader>
-							{providerSwitchError && <ErrorMessage message={providerSwitchError.message} />}
+							{providerSwitchError && <ErrorMessage message={t(providerSwitchError.message)} />}
 							<AlertDialogFooter>
-								<AlertDialogCancel disabled={isSwitchingProvider}>Cancel</AlertDialogCancel>
+								<AlertDialogCancel disabled={isSwitchingProvider}>{t('Cancel')}</AlertDialogCancel>
 								<AlertDialogAction
 									variant='destructive'
 									isLoading={isSwitchingProvider}
@@ -681,7 +684,7 @@ function GitSettingsPage() {
 										void handleConfirmProviderSwitch();
 									}}
 								>
-									Switch provider
+									{t('Switch provider')}
 								</AlertDialogAction>
 							</AlertDialogFooter>
 						</AlertDialogContent>
@@ -697,15 +700,14 @@ function GitSettingsPage() {
 					>
 						<AlertDialogContent>
 							<AlertDialogHeader>
-								<AlertDialogTitle>Connect {selectedRepository}?</AlertDialogTitle>
+								<AlertDialogTitle>{t('Connect')} {selectedRepository}?</AlertDialogTitle>
 								<AlertDialogDescription>
-									Connecting this repository will not overwrite or replace files in the live project.
-									Context edits will be made in the shared review workspace.
+									{t('Connecting this repository will not overwrite or replace files in the live project. Context edits will be made in the shared review workspace.')}
 								</AlertDialogDescription>
 							</AlertDialogHeader>
-							{connectRepository.error && <ErrorMessage message={connectRepository.error.message} />}
+							{connectRepository.error && <ErrorMessage message={t(connectRepository.error.message)} />}
 							<AlertDialogFooter>
-								<AlertDialogCancel disabled={connectRepository.isPending}>Cancel</AlertDialogCancel>
+								<AlertDialogCancel disabled={connectRepository.isPending}>{t('Cancel')}</AlertDialogCancel>
 								<AlertDialogAction
 									isLoading={connectRepository.isPending}
 									disabled={!selectedRepository || connectRepository.isPending}
@@ -719,7 +721,7 @@ function GitSettingsPage() {
 										}
 									}}
 								>
-									Connect repository
+									{t('Connect repository')}
 								</AlertDialogAction>
 							</AlertDialogFooter>
 						</AlertDialogContent>
@@ -735,17 +737,16 @@ function GitSettingsPage() {
 					>
 						<AlertDialogContent>
 							<AlertDialogHeader>
-								<AlertDialogTitle>Disconnect {status?.repo?.repoFullName}?</AlertDialogTitle>
+								<AlertDialogTitle>{t('Disconnect')} {status?.repo?.repoFullName}?</AlertDialogTitle>
 								<AlertDialogDescription>
-									This removes the context repository connection from this project. It does not delete
-									the repository or its files.
+									{t('This removes the context repository connection from this project. It does not delete the repository or its files.')}
 								</AlertDialogDescription>
 							</AlertDialogHeader>
 							{disconnectRepository.error && (
-								<ErrorMessage message={disconnectRepository.error.message} />
+									<ErrorMessage message={t(disconnectRepository.error.message)} />
 							)}
 							<AlertDialogFooter>
-								<AlertDialogCancel disabled={disconnectRepository.isPending}>Cancel</AlertDialogCancel>
+									<AlertDialogCancel disabled={disconnectRepository.isPending}>{t('Cancel')}</AlertDialogCancel>
 								<AlertDialogAction
 									variant='destructive'
 									isLoading={disconnectRepository.isPending}
@@ -755,7 +756,7 @@ function GitSettingsPage() {
 										disconnectRepository.mutate();
 									}}
 								>
-									Disconnect repository
+									{t('Disconnect repository')}
 								</AlertDialogAction>
 							</AlertDialogFooter>
 						</AlertDialogContent>
@@ -777,6 +778,7 @@ function ConnectedRepositorySummary({
 	disconnectBlockedReason: string | null;
 	onDisconnect: () => void;
 }) {
+	const { t } = useLocale();
 	return (
 		<div className='flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-1'>
 			<p className='truncate text-sm text-foreground'>
@@ -784,9 +786,9 @@ function ConnectedRepositorySummary({
 				<span className='font-mono'>{repositoryName}</span>
 			</p>
 			<Button size='sm' variant='secondary' disabled={disconnectBlockedReason !== null} onClick={onDisconnect}>
-				Disconnect
+				{t('Disconnect')}
 			</Button>
-			{disconnectBlockedReason && <p className='text-xs text-muted-foreground'>{disconnectBlockedReason}</p>}
+			{disconnectBlockedReason && <p className='text-xs text-muted-foreground'>{t(disconnectBlockedReason)}</p>}
 		</div>
 	);
 }
@@ -800,9 +802,10 @@ function ProviderSelector({
 	switchBlockedReason: string | null;
 	onSelect: (provider: GitProvider) => void;
 }) {
+	const { t } = useLocale();
 	return (
 		<div className='space-y-1 pl-9'>
-			<div className='flex items-center gap-2' aria-label='Git provider'>
+			<div className='flex items-center gap-2' aria-label={t('Git provider')}>
 				{(Object.keys(PROVIDER_CONFIGS) as GitProvider[]).map((providerId) => {
 					const provider = PROVIDER_CONFIGS[providerId];
 					const Icon = provider.icon;
@@ -825,7 +828,7 @@ function ProviderSelector({
 					);
 				})}
 			</div>
-			{switchBlockedReason && <p className='text-xs text-muted-foreground'>{switchBlockedReason}</p>}
+			{switchBlockedReason && <p className='text-xs text-muted-foreground'>{t(switchBlockedReason)}</p>}
 		</div>
 	);
 }
@@ -839,9 +842,10 @@ function GithubAccessMethodSelector({
 	switchBlockedReason: string | null;
 	onSelect: (method: GithubAccessMethod) => void;
 }) {
+	const { t } = useLocale();
 	return (
 		<div className='space-y-1 pl-9'>
-			<div className='flex items-center gap-2' aria-label='GitHub access'>
+			<div className='flex items-center gap-2' aria-label={t('GitHub access')}>
 				{GITHUB_ACCESS_METHODS.map((method) => {
 					const isSelected = method.id === selectedMethod;
 					return (
@@ -856,14 +860,17 @@ function GithubAccessMethodSelector({
 								onSelect(method.id);
 							}}
 						>
-							{method.label}
+							{t(method.label)}
 						</Button>
 					);
 				})}
 			</div>
 			<p className='text-xs text-muted-foreground'>
-				{switchBlockedReason ??
-					GITHUB_ACCESS_METHODS.find((method) => method.id === selectedMethod)?.description}
+				{t(
+					switchBlockedReason ??
+						GITHUB_ACCESS_METHODS.find((method) => method.id === selectedMethod)?.description ??
+						'',
+				)}
 			</p>
 		</div>
 	);
@@ -886,6 +893,7 @@ function NumberedSetupSection({
 	persistentContent?: ReactNode;
 	children: ReactNode;
 }) {
+	const { t } = useLocale();
 	const headingId = `git-setup-section-${number}`;
 	return (
 		<section aria-labelledby={headingId} className={isDone && !persistentContent ? undefined : 'space-y-5'}>
@@ -899,15 +907,15 @@ function NumberedSetupSection({
 					</span>
 					<div className='space-y-0.5'>
 						<h2 id={headingId} className='text-base font-semibold'>
-							{title}
+							{t(title)}
 						</h2>
-						{!isDone && <p className='text-xs text-muted-foreground'>{ownership}</p>}
+						{!isDone && <p className='text-xs text-muted-foreground'>{t(ownership)}</p>}
 					</div>
 				</div>
 				<div className='flex min-w-0 flex-wrap items-center justify-end gap-3'>
 					{isDone !== undefined && (
 						<Badge variant={isDone ? 'default' : 'outline'} className='shrink-0'>
-							{isDone ? 'Done' : 'Not yet'}
+							{t(isDone ? 'Done' : 'Not yet')}
 						</Badge>
 					)}
 					{isDone && completedContent}
@@ -928,13 +936,14 @@ function DisabledAction({
 	reason: string;
 	icon?: ComponentType<{ className?: string }>;
 }) {
+	const { t } = useLocale();
 	return (
 		<div className='flex flex-col items-start gap-1'>
 			<Button size='sm' variant='secondary' disabled>
 				{Icon && <Icon className='size-3.5' />}
-				{label}
+				{t(label)}
 			</Button>
-			<p className='text-xs text-muted-foreground'>{reason}</p>
+			<p className='text-xs text-muted-foreground'>{t(reason)}</p>
 		</div>
 	);
 }
@@ -943,32 +952,36 @@ function getRepositoryConnectBlockedReason(
 	instanceReady: boolean,
 	accountReady: boolean,
 	providerLabel: string,
+	t: (text: string) => string,
 ): string {
 	if (!instanceReady) {
-		return `Set the ${providerLabel} server keys and redeploy or restart nao first.`;
+		return t(`Set the ${providerLabel} server keys and redeploy or restart nao first.`);
 	}
 	if (!accountReady) {
-		return `Connect the ${providerLabel} account that can access the repository first.`;
+		return t(`Connect the ${providerLabel} account that can access the repository first.`);
 	}
-	return 'Repository setup is unavailable.';
+	return t('Repository setup is unavailable.');
 }
 
-function getRepositoryDisconnectBlockedReason(isAdmin: boolean): string | null {
+function getRepositoryDisconnectBlockedReason(isAdmin: boolean, t: (text: string) => string): string | null {
 	if (!isAdmin) {
-		return 'Only a project admin can disconnect the context repository.';
+		return t('Only a project admin can disconnect the context repository.');
 	}
 	return null;
 }
 
-function getProviderSwitchDescription(request: ProviderSwitchRequest): string {
+function getProviderSwitchDescription(request: ProviderSwitchRequest, t: (text: string) => string): string {
 	const targetProviderLabel = PROVIDER_CONFIGS[request.targetProvider].label;
 	const sourceProviderLabel = PROVIDER_CONFIGS[request.sourceProvider].label;
-	const disconnectedItems = [
-		request.repositoryName ? `the context repository "${request.repositoryName}"` : null,
-		request.disconnectAccount ? `the connected ${sourceProviderLabel} account` : null,
-	].filter((item): item is string => item !== null);
-	const disconnected = disconnectedItems.length > 0 ? joinWithAnd(disconnectedItems) : 'the current Git setup';
-	return `Switching to ${targetProviderLabel} will disconnect ${disconnected}.`;
+	const disconnectedItems: string[] = [];
+	if (request.repositoryName) {
+		disconnectedItems.push(`${t('the context repository')} “${request.repositoryName}”`);
+	}
+	if (request.disconnectAccount) {
+		disconnectedItems.push(`${t('the connected')} ${sourceProviderLabel} ${t('account')}`);
+	}
+	const disconnected = disconnectedItems.length > 0 ? disconnectedItems.join(' 和 ') : t('the current Git setup');
+	return `${t('Switching to')} ${targetProviderLabel} ${t('will disconnect')} ${disconnected}.`;
 }
 
 async function invalidateRepositoryQueries(queryClient: QueryClient): Promise<void> {
@@ -1000,13 +1013,14 @@ async function invalidateProviderAccountQueries(queryClient: QueryClient, provid
 function getAccessMethodSwitchBlockedReason(
 	sharedTokenConfigured: boolean,
 	sharedTokenSource: SharedTokenSource,
+	t: (text: string) => string,
 ): string | null {
 	if (!sharedTokenConfigured) {
 		return null;
 	}
 	return sharedTokenSource === 'environment'
-		? `Unset ${ENVIRONMENT_TOKEN_VARIABLE} on the server to use personal accounts instead.`
-		: 'Remove the access token to use personal accounts instead.';
+		? `${t('Unset')} ${ENVIRONMENT_TOKEN_VARIABLE} ${t('on the server to use personal accounts instead.')}`
+		: t('Remove the access token to use personal accounts instead.');
 }
 
 function getDefaultGithubAccessMethod(oauthAvailable: boolean): GithubAccessMethod {

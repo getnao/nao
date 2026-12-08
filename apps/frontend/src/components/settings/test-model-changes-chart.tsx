@@ -1,3 +1,4 @@
+import { formatLocaleText, LocalizedText, useLocale } from '@/contexts/locale.provider';
 import { isSameTestModel } from '@nao/backend/test-run';
 import { useState } from 'react';
 
@@ -58,8 +59,11 @@ const CHART_METRICS: {
 ];
 
 export function ModelChangesChart({ run, mainBranch }: { run: TestRunWithResults; mainBranch: string }) {
+	const { t } = useLocale();
 	const [metricId, setMetricId] = useState<ChartMetric>('cost');
 	const metric = CHART_METRICS.find((candidate) => candidate.id === metricId) ?? CHART_METRICS[0];
+	const metricLabel = t(metric.label).toLowerCase();
+	const axisLabel = t(metric.axisLabel);
 	const pairs = pairVariantSummaries(run);
 	const series = pairs.flatMap(({ model, production, draft }): TradeoffSeries[] => {
 		const before = production && toPoint(production, metric.value);
@@ -76,9 +80,9 @@ export function ModelChangesChart({ run, mainBranch }: { run: TestRunWithResults
 				after,
 				change: before ? describeShift(before.y, after.y) : null,
 				details: [
-					`${mainBranch}: ${formatAccuracy(production)} · ${production ? formatMetric(metric, production) : '—'}`,
-					`Your changes: ${formatAccuracy(draft)} · ${formatMetric(metric, draft)}`,
-					`${draft.attempts} answers per side`,
+					formatLocaleText(t, '{0} branch: {1} accuracy · {2}', [mainBranch, formatAccuracy(production), production ? formatMetric(metric, production) : '—']),
+					formatLocaleText(t, 'Your changes: {0} accuracy · {1}', [formatAccuracy(draft), formatMetric(metric, draft)]),
+					formatLocaleText(t, '{0} answers per side', [draft.attempts]),
 				],
 			},
 		];
@@ -88,20 +92,19 @@ export function ModelChangesChart({ run, mainBranch }: { run: TestRunWithResults
 		<div className='flex border-b'>
 			<div className='min-w-0 flex-[3] border-r px-1 pt-2'>
 				<div className='flex items-center justify-between px-2 pb-1'>
-					<span className='text-xs font-medium'>Accuracy vs. {metric.label.toLowerCase()}</span>
+					<span className='text-xs font-medium'><LocalizedText text={"Accuracy vs. "} />{metricLabel}</span>
 					<MetricToggle metric={metricId} onChange={setMetricId} />
 				</div>
 				{series.length > 0 ? (
 					<TestTradeoffChart
 						series={series}
-						xLabel={metric.axisLabel}
+						xLabel={axisLabel}
 						formatX={metric.format}
-						ariaLabel={`Accuracy against ${metric.axisLabel.toLowerCase()} of each model, on ${mainBranch} and with your changes`}
+						ariaLabel={formatLocaleText(t, 'Accuracy against {0} of each model, on {1} and with your changes', [axisLabel.toLowerCase(), mainBranch])}
 					/>
 				) : (
 					<p className='px-2 py-8 text-center text-xs text-muted-foreground'>
-						The chart shows once a model has {metric.label.toLowerCase()} for both sides.
-					</p>
+						<LocalizedText text={"The chart shows once a model has "} />{metricLabel} <LocalizedText text={"for both sides. "} /></p>
 				)}
 				<ChartLegend run={run} mainBranch={mainBranch} />
 			</div>
@@ -109,9 +112,9 @@ export function ModelChangesChart({ run, mainBranch }: { run: TestRunWithResults
 				<table className='w-full text-xs'>
 					<thead>
 						<tr className='border-b text-left text-[11px] text-muted-foreground'>
-							<th className='px-3 py-1.5 font-medium'>Model</th>
-							<th className='px-3 py-1.5 text-right font-medium'>Accuracy</th>
-							<th className='px-3 py-1.5 text-right font-medium'>{metric.label}</th>
+							<th className='px-3 py-1.5 font-medium'><LocalizedText text={"Model"} /></th>
+							<th className='px-3 py-1.5 text-right font-medium'><LocalizedText text={"Accuracy"} /></th>
+							<th className='px-3 py-1.5 text-right font-medium'>{metricLabel}</th>
 						</tr>
 					</thead>
 					<tbody>
@@ -137,8 +140,9 @@ export function ModelChangesChart({ run, mainBranch }: { run: TestRunWithResults
 }
 
 function MetricToggle({ metric, onChange }: { metric: ChartMetric; onChange: (metric: ChartMetric) => void }) {
+	const { t: translateSettingsText } = useLocale();
 	return (
-		<div role='radiogroup' aria-label='Compare accuracy with' className='flex rounded-md border p-0.5 text-[11px]'>
+		<div role='radiogroup' aria-label={translateSettingsText("Compare accuracy with")} className='flex rounded-md border p-0.5 text-[11px]'>
 			{CHART_METRICS.map((option) => (
 				<button
 					key={option.id}
@@ -153,7 +157,7 @@ function MetricToggle({ metric, onChange }: { metric: ChartMetric; onChange: (me
 							: 'text-muted-foreground hover:text-foreground',
 					)}
 				>
-					{option.label}
+					{translateSettingsText(option.label)}
 				</button>
 			))}
 		</div>
@@ -168,8 +172,7 @@ function ChartLegend({ run, mainBranch }: { run: TestRunWithResults; mainBranch:
 				<BranchName name={mainBranch} />
 			</span>
 			<span className='flex items-center gap-1'>
-				<span className='size-2 rounded-full bg-muted-foreground' /> Your changes
-			</span>
+				<span className='size-2 rounded-full bg-muted-foreground' /> <LocalizedText text={"Your changes "} /></span>
 			{run.models.map((model) => (
 				<span key={testModelKey(model)} className='flex items-center gap-1'>
 					<ModelDot color={getTestModelColor(run.models, model)} />

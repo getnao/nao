@@ -2,6 +2,7 @@ import { Sun, Moon, Monitor } from 'lucide-react';
 import { Button } from '../ui/button';
 import { useTheme } from '@/contexts/theme.provider';
 import { cn } from '@/lib/utils';
+import { useLocale } from '@/contexts/locale.provider';
 
 const themeOptions = [
 	{ value: 'light', label: 'Light', icon: Sun },
@@ -10,6 +11,7 @@ const themeOptions = [
 ] as const;
 
 export const ThemeSelector = () => {
+	const { t } = useLocale();
 	const { theme, setTheme } = useTheme();
 
 	return (
@@ -34,7 +36,7 @@ export const ThemeSelector = () => {
 						)}
 					>
 						<Icon className='size-3.5' />
-						{option.label}
+						{t(option.label)}
 					</Button>
 				);
 			})}

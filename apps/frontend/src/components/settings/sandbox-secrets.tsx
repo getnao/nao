@@ -1,3 +1,5 @@
+import { formatLocaleText } from '@/contexts/locale.provider';
+import { LocalizedText, useLocale } from '@/contexts/locale.provider';
 import {
 	isReservedSandboxSecretName,
 	SANDBOX_SECRET_DESCRIPTION_MAX_LENGTH,
@@ -35,6 +37,8 @@ type SandboxSecret = NonNullable<ReturnType<typeof useSandboxSecretsQuery>['data
 type DialogState = { mode: 'create' } | { mode: 'edit'; secret: SandboxSecret } | null;
 
 export function SettingsSandboxSecrets() {
+	const { t: translateSettingsText } = useLocale();
+	const { t } = useLocale();
 	const secrets = useSandboxSecretsQuery();
 	const agentSettings = useQuery(trpc.project.getAgentSettings.queryOptions());
 	const { setMutation, updateDescriptionMutation, deleteMutation } = useSandboxSecretMutations();
@@ -69,22 +73,17 @@ export function SettingsSandboxSecrets() {
 
 	return (
 		<SettingsCard
-			title='Sandbox secrets'
-			description='API keys and other credentials the code running in a sandbox can read as environment variables. They are yours alone: encrypted, never shown again, and never sent to the model.'
+			title={t("Sandbox secrets")}
+			description={t("API keys and other credentials the code running in a sandbox can read as environment variables. They are yours alone: encrypted, never shown again, and never sent to the model.")}
 			action={
 				<Button size='sm' onClick={() => openDialog({ mode: 'create' })}>
-					<Plus />
-					Add secret
-				</Button>
+					<Plus /><LocalizedText text={"Add secret"} /></Button>
 			}
 			divide
 		>
 			{sandboxesDisabled && (
-				<p className='text-xs text-muted-foreground'>
-					Sandboxes are off for this project, so these secrets are not used yet. Turn on{' '}
-					<span className='font-medium text-foreground'>Sandboxes</span> in Experimental above to let the
-					agent run code that reads them.
-				</p>
+				<p className='text-xs text-muted-foreground'><LocalizedText text={"Sandboxes are off for this project, so these secrets are not used yet. Turn on"} />{' '}
+					<span className='font-medium text-foreground'><LocalizedText text={"Sandboxes"} /></span><LocalizedText text={" in Experimental above to let the agent run code that reads them."} /></p>
 			)}
 			{secrets.isLoading ? (
 				<div className='flex flex-col divide-y'>
@@ -94,7 +93,7 @@ export function SettingsSandboxSecrets() {
 			) : secrets.isError ? (
 				<ErrorMessage message={secrets.error.message} />
 			) : !secrets.data?.length ? (
-				<Empty>No secrets yet. Add one to make it available to the agent's sandboxes.</Empty>
+				<Empty><LocalizedText text={"No secrets yet. Add one to make it available to the agent's sandboxes."} /></Empty>
 			) : (
 				<div className='flex flex-col divide-y'>
 					{secrets.data.map((secret) => (
@@ -127,9 +126,9 @@ export function SettingsSandboxSecrets() {
 			<ConfirmationDialog
 				open={!!secretToDelete}
 				onOpenChange={(open) => !open && setSecretToDelete(null)}
-				title='Delete secret?'
-				description={`${secretToDelete?.name ?? 'This secret'} will no longer be available in sandboxes. Code that reads it will fail until you add it again.`}
-				confirmLabel='Delete'
+				title={t("Delete secret?")}
+				description={formatLocaleText(translateSettingsText, "{0} will no longer be available in sandboxes. Code that reads it will fail until you add it again.", [secretToDelete?.name ?? translateSettingsText("This secret")])}
+				confirmLabel={translateSettingsText("Delete")}
 				onConfirm={handleConfirmDelete}
 				isPending={deleteMutation.isPending}
 				error={deleteMutation.error?.message}
@@ -149,6 +148,7 @@ function SandboxSecretItem({
 	onDelete: () => void;
 	className?: string;
 }) {
+	const { t: translateSettingsTemplate } = useLocale();
 	return (
 		<div className={cn('flex items-center gap-4 py-2 group', className)}>
 			<div className='flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground'>
@@ -157,17 +157,16 @@ function SandboxSecretItem({
 			<div className='flex-1 min-w-0'>
 				<div className='flex items-baseline gap-2 min-w-0'>
 					<span className='text-sm font-medium font-mono text-foreground truncate'>{secret.name}</span>
-					<span className='text-xs text-muted-foreground shrink-0'>
-						Updated {getTimeAgo(new Date(secret.updatedAt).getTime()).humanReadable}
+					<span className='text-xs text-muted-foreground shrink-0'><LocalizedText text={"Updated "} />{getTimeAgo(new Date(secret.updatedAt).getTime()).humanReadable}
 					</span>
 				</div>
 				{secret.description && <p className='text-xs text-muted-foreground truncate'>{secret.description}</p>}
 			</div>
 			<div className='flex items-center gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity'>
-				<Button variant='ghost-muted' size='icon-sm' onClick={onEdit} aria-label={`Edit ${secret.name}`}>
+				<Button variant='ghost-muted' size='icon-sm' onClick={onEdit} aria-label={formatLocaleText(translateSettingsTemplate, "Edit {0}", [secret.name])}>
 					<Pencil />
 				</Button>
-				<Button variant='ghost-muted' size='icon-sm' onClick={onDelete} aria-label={`Delete ${secret.name}`}>
+				<Button variant='ghost-muted' size='icon-sm' onClick={onDelete} aria-label={formatLocaleText(translateSettingsTemplate, "Delete {0}", [secret.name])}>
 					<Trash2 />
 				</Button>
 			</div>
@@ -247,6 +246,7 @@ function SandboxSecretForm({
 	isPending: boolean;
 	error?: string;
 }) {
+	const { t } = useLocale();
 	const [values, setValues] = useState(initialValues);
 	const normalizedName = values.name.trim().toUpperCase();
 	const nameError = getNameError(normalizedName);
@@ -264,27 +264,25 @@ function SandboxSecretForm({
 	return (
 		<form onSubmit={handleSubmit} className='flex flex-col gap-5'>
 			<DialogHeader>
-				<DialogTitle>{isEdit ? `Edit ${initialValues.name}` : 'Add secret'}</DialogTitle>
+				<DialogTitle>{isEdit ? `Edit ${initialValues.name}` : <LocalizedText text={"Add secret"} />}</DialogTitle>
 				<DialogDescription>
 					{isEdit
-						? 'Enter a new value to replace the current one, or leave it empty to only change the description.'
-						: 'The secret becomes an environment variable of the same name inside every sandbox the agent runs for you.'}
+						? <LocalizedText text={"Enter a new value to replace the current one, or leave it empty to only change the description."} />
+						: <LocalizedText text={"The secret becomes an environment variable of the same name inside every sandbox the agent runs for you."} />}
 				</DialogDescription>
 			</DialogHeader>
 
 			<div className='flex flex-col gap-4'>
 				{!isEdit && (
 					<div className='grid gap-1.5'>
-						<label htmlFor='sandbox-secret-name' className='text-sm font-medium text-foreground'>
-							Name
-						</label>
+						<label htmlFor='sandbox-secret-name' className='text-sm font-medium text-foreground'><LocalizedText text={"Name"} /></label>
 						<Input
 							id='sandbox-secret-name'
 							autoFocus
 							autoComplete='off'
 							spellCheck={false}
 							maxLength={SANDBOX_SECRET_NAME_MAX_LENGTH}
-							placeholder='OPENWEATHER_API_KEY'
+							placeholder={t("OPENWEATHER_API_KEY")}
 							className='font-mono uppercase'
 							value={values.name}
 							onChange={(event) => setValues((prev) => ({ ...prev, name: event.target.value }))}
@@ -297,15 +295,13 @@ function SandboxSecretForm({
 						>
 							{nameError && values.name
 								? nameError
-								: 'Uppercase letters, digits and underscores, like an environment variable.'}
+								: <LocalizedText text={"Uppercase letters, digits and underscores, like an environment variable."} />}
 						</p>
 					</div>
 				)}
 
 				<div className='grid gap-1.5'>
-					<label htmlFor='sandbox-secret-value' className='text-sm font-medium text-foreground'>
-						Value
-						{isEdit && <span className='text-muted-foreground font-normal ml-1'>(optional)</span>}
+					<label htmlFor='sandbox-secret-value' className='text-sm font-medium text-foreground'><LocalizedText text={"Value"} />{isEdit && <span className='text-muted-foreground font-normal ml-1'><LocalizedText text={"(optional)"} /></span>}
 					</label>
 					<Input
 						id='sandbox-secret-value'
@@ -313,7 +309,7 @@ function SandboxSecretForm({
 						autoFocus={isEdit}
 						autoComplete='new-password'
 						maxLength={SANDBOX_SECRET_VALUE_MAX_LENGTH}
-						placeholder={isEdit ? 'Leave empty to keep the current value' : 'Paste the secret value'}
+						placeholder={isEdit ? t("Leave empty to keep the current value") : t("Paste the secret value")}
 						className='font-mono'
 						value={values.value}
 						onChange={(event) => setValues((prev) => ({ ...prev, value: event.target.value }))}
@@ -322,31 +318,25 @@ function SandboxSecretForm({
 				</div>
 
 				<div className='grid gap-1.5'>
-					<label htmlFor='sandbox-secret-description' className='text-sm font-medium text-foreground'>
-						Description
-						<span className='text-muted-foreground font-normal ml-1'>(optional)</span>
+					<label htmlFor='sandbox-secret-description' className='text-sm font-medium text-foreground'><LocalizedText text={"Description"} /><span className='text-muted-foreground font-normal ml-1'><LocalizedText text={"(optional)"} /></span>
 					</label>
 					<Input
 						id='sandbox-secret-description'
 						maxLength={SANDBOX_SECRET_DESCRIPTION_MAX_LENGTH}
-						placeholder='API key for the OpenWeather REST API'
+						placeholder={t("API key for the OpenWeather REST API")}
 						value={values.description}
 						onChange={(event) => setValues((prev) => ({ ...prev, description: event.target.value }))}
 					/>
-					<p className='text-xs text-muted-foreground'>
-						Shown to the agent so it knows what the secret is for. Never put the value here.
-					</p>
+					<p className='text-xs text-muted-foreground'><LocalizedText text={"Shown to the agent so it knows what the secret is for. Never put the value here."} /></p>
 				</div>
 
 				{error && <ErrorMessage message={error} />}
 			</div>
 
 			<DialogFooter>
-				<Button type='button' variant='ghost' onClick={onCancel} disabled={isPending}>
-					Cancel
-				</Button>
+				<Button type='button' variant='ghost' onClick={onCancel} disabled={isPending}><LocalizedText text={"Cancel"} /></Button>
 				<Button type='submit' disabled={!canSubmit} isLoading={isPending}>
-					{isEdit ? 'Save' : 'Add secret'}
+					{isEdit ? <LocalizedText text={"Save"} /> : <LocalizedText text={"Add secret"} />}
 				</Button>
 			</DialogFooter>
 		</form>

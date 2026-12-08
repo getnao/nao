@@ -1,3 +1,4 @@
+import { LocalizedText, useLocale } from '@/contexts/locale.provider';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { GitBranch } from 'lucide-react';
@@ -12,6 +13,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { trpc } from '@/main';
 
 export function RecommendationRepoCard() {
+	const { t } = useLocale();
 	const repo = useQuery({
 		...trpc.contextRecommendation.getRepo.queryOptions(),
 		staleTime: 30_000,
@@ -23,7 +25,7 @@ export function RecommendationRepoCard() {
 
 	if (repo.isLoading) {
 		return (
-			<SettingsCard title='Repository' icon={<GithubIcon className='size-4' />}>
+			<SettingsCard title={t("Repository")} icon={<GithubIcon className='size-4' />}>
 				<Skeleton className='h-4 w-48' />
 			</SettingsCard>
 		);
@@ -32,10 +34,10 @@ export function RecommendationRepoCard() {
 	if (!repo.data) {
 		return (
 			<SettingsCard
-				title='Repository'
+				title={t("Repository")}
 				icon={<GithubIcon className='size-4' />}
-				description='Connect a context repository on the Git settings page so recommendations can include proposed changes.'
-				action={<GitSettingsLink label='Open Git settings' />}
+				description={t("Connect a context repository on the Git settings page so recommendations can include proposed changes.")}
+				action={<GitSettingsLink label={t("Open Git settings")} />}
 			>
 				<LinkedReposList repos={linkedRepos.data ?? []} />
 			</SettingsCard>
@@ -47,10 +49,10 @@ export function RecommendationRepoCard() {
 
 	return (
 		<SettingsCard
-			title='Repository'
+			title={t("Repository")}
 			icon={<ProviderIcon className='size-4' />}
-			description='Pull requests with drafted context changes are opened against this repository.'
-			action={<GitSettingsLink label='Manage in Git settings' />}
+			description={t("Pull requests with drafted context changes are opened against this repository.")}
+			action={<GitSettingsLink label={t("Manage in Git settings")} />}
 		>
 			<div className='flex flex-wrap items-center gap-2 text-sm'>
 				<a
@@ -97,7 +99,7 @@ function LinkedReposList({ repos }: { repos: LinkedRepo[] }) {
 	}
 	return (
 		<div className='flex flex-col gap-1.5 rounded-md border border-dashed bg-muted/30 p-2 text-xs'>
-			<div className='font-medium text-muted-foreground'>Linked repos from nao_config.yaml</div>
+			<div className='font-medium text-muted-foreground'><LocalizedText text={"Linked repos from nao_config.yaml"} /></div>
 			<div className='flex flex-col gap-1'>
 				{repos.map((repo) => (
 					<div key={repo.name} className='flex flex-wrap items-center gap-x-1.5 gap-y-1'>

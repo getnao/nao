@@ -3,6 +3,7 @@ import { Lock, SearchX, TriangleAlert, WifiOff } from 'lucide-react';
 
 import { MobileHeader } from '@/components/mobile-header';
 import { Button } from '@/components/ui/button';
+import { useLocale } from '@/contexts/locale.provider';
 import { getSafeRedirectPath } from '@/lib/safe-redirect';
 import { isForbiddenError, isInternalServerError, isNotFoundError, isUnauthorizedError } from '@/lib/trpc-error';
 
@@ -15,15 +16,17 @@ export function ChatAccessError({
 	onRetry?: () => void;
 	chatId?: string;
 }) {
+	const { t } = useLocale();
+
 	if (isNotFoundError(error)) {
 		return (
 			<ChatErrorLayout
 				icon={<SearchX className='size-4' aria-hidden />}
-				title='Chat not found'
-				description='This chat may have been deleted, moved, or you may not have access to it.'
+				title={t('Chat not found')}
+				description={t('This chat may have been deleted, moved, or you may not have access to it.')}
 			>
 				<Button asChild variant='secondary'>
-					<Link to='/'>Start a new chat</Link>
+					<Link to='/'>{t('Start a new chat')}</Link>
 				</Button>
 			</ChatErrorLayout>
 		);
@@ -34,12 +37,12 @@ export function ChatAccessError({
 		return (
 			<ChatErrorLayout
 				icon={<Lock className='size-4' aria-hidden />}
-				title='Session expired'
-				description='Sign in again to continue where you left off.'
+				title={t('Session expired')}
+				description={t('Sign in again to continue where you left off.')}
 			>
 				<Button asChild>
 					<Link to='/login' search={{ error: undefined, redirect }}>
-						Sign in
+						{t('Sign in')}
 					</Link>
 				</Button>
 			</ChatErrorLayout>
@@ -50,11 +53,11 @@ export function ChatAccessError({
 		return (
 			<ChatErrorLayout
 				icon={<Lock className='size-4' aria-hidden />}
-				title="You don't have access to this chat"
-				description='Ask the owner to share it with you if you need access.'
+				title={t("You don't have access to this chat")}
+				description={t('Ask the owner to share it with you if you need access.')}
 			>
 				<Button asChild variant='secondary'>
-					<Link to='/'>Go home</Link>
+					<Link to='/'>{t('Go home')}</Link>
 				</Button>
 			</ChatErrorLayout>
 		);
@@ -64,10 +67,10 @@ export function ChatAccessError({
 		return (
 			<ChatErrorLayout
 				icon={<TriangleAlert className='size-4' aria-hidden />}
-				title='Something went wrong'
-				description="We couldn't load this chat. This is likely a temporary problem, so please try again."
+				title={t('Something went wrong')}
+				description={t("We couldn't load this chat. This is likely a temporary problem, so please try again.")}
 			>
-				{onRetry ? <Button onClick={onRetry}>Retry</Button> : null}
+				{onRetry ? <Button onClick={onRetry}>{t('Retry')}</Button> : null}
 			</ChatErrorLayout>
 		);
 	}
@@ -75,10 +78,10 @@ export function ChatAccessError({
 	return (
 		<ChatErrorLayout
 			icon={<WifiOff className='size-4' aria-hidden />}
-			title="Can't reach nao"
-			description='Check your connection and try again.'
+			title={t("Can't reach nao")}
+			description={t('Check your connection and try again.')}
 		>
-			{onRetry ? <Button onClick={onRetry}>Retry</Button> : null}
+			{onRetry ? <Button onClick={onRetry}>{t('Retry')}</Button> : null}
 		</ChatErrorLayout>
 	);
 }

@@ -1,3 +1,4 @@
+import { formatLocaleText, LocalizedText, useLocale } from '@/contexts/locale.provider';
 import { DynamicIcon, iconNames } from 'lucide-react/dynamic';
 import { useMemo } from 'react';
 
@@ -14,11 +15,12 @@ export default function IconPickerGrid({
 	selectedName: string | null;
 	onSelect: (name: string) => void;
 }) {
+	const { t } = useLocale();
 	const matchingNames = useMemo(() => filterIconNames(query), [query]);
 	const visibleNames = matchingNames.slice(0, MAX_VISIBLE_ICONS);
 
 	if (matchingNames.length === 0) {
-		return <p className='py-6 text-center text-xs text-muted-foreground'>No icon matches “{query}”.</p>;
+		return <p className='py-6 text-center text-xs text-muted-foreground'><LocalizedText text={"No icon matches “"} />{query}”.</p>;
 	}
 
 	return (
@@ -47,8 +49,8 @@ export default function IconPickerGrid({
 			</div>
 			<p className='text-[11px] text-muted-foreground'>
 				{matchingNames.length > MAX_VISIBLE_ICONS
-					? `Showing ${MAX_VISIBLE_ICONS} of ${matchingNames.length} icons. Search to narrow down.`
-					: `${matchingNames.length} icons`}
+					? formatLocaleText(t, 'Showing {0} of {1} icons. Search to narrow down.', [MAX_VISIBLE_ICONS, matchingNames.length])
+					: formatLocaleText(t, '{0} icons', [matchingNames.length])}
 			</p>
 		</div>
 	);

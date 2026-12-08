@@ -1,3 +1,6 @@
+import { formatLocaleText } from '@/contexts/locale.provider';
+import { useLocale } from '@/contexts/locale.provider';
+import { LocalizedText } from '@/contexts/locale.provider';
 import { ChevronDown } from 'lucide-react';
 import { flexRender } from '@tanstack/react-table';
 import type { Table } from '@tanstack/react-table';
@@ -14,6 +17,7 @@ type ChatsReplayTableProps = {
 };
 
 export function ChatsReplayTable({ table, onRowClick }: ChatsReplayTableProps) {
+	const { t: translateSettingsText } = useLocale();
 	const colSpan = table.getVisibleLeafColumns().length;
 	const edgeCellClassName = 'first:pl-4 first:md:pl-8 last:pr-4 last:md:pr-8';
 
@@ -66,9 +70,7 @@ export function ChatsReplayTable({ table, onRowClick }: ChatsReplayTableProps) {
 								<TableCell
 									colSpan={colSpan}
 									className='text-center py-10 text-muted-foreground text-sm'
-								>
-									No chats match your filters.
-								</TableCell>
+								><LocalizedText text={"No chats match your filters."} /></TableCell>
 							</TableRow>
 						) : (
 							table.getRowModel().rows.map((row) => (
@@ -77,7 +79,7 @@ export function ChatsReplayTable({ table, onRowClick }: ChatsReplayTableProps) {
 									onClick={() => onRowClick(row.original)}
 									onKeyDown={(event) => handleRowKeyDown(event, row.original, onRowClick)}
 									tabIndex={0}
-									aria-label={`Open chat: ${row.original.title || 'Untitled'}`}
+									aria-label={formatLocaleText(translateSettingsText, "Open chat: {0}", [row.original.title || translateSettingsText("Untitled")])}
 									className='!border-0 cursor-pointer hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
 								>
 									{row.getVisibleCells().map((cell) => (

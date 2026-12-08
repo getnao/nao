@@ -1,3 +1,4 @@
+import { useLocale } from '@/contexts/locale.provider';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { LockedFieldset } from '@/components/settings/locked-fieldset';
 import { UpgradeToEnterprise } from '@/components/settings/upgrade-to-enterprise';
@@ -13,6 +14,7 @@ interface SettingsRequiredConversationFeedbackProps {
 }
 
 export function SettingsRequiredConversationFeedback({ isAdmin }: SettingsRequiredConversationFeedbackProps) {
+	const { t } = useLocale();
 	const queryClient = useQueryClient();
 	const agentSettings = useQuery(trpc.project.getAgentSettings.queryOptions());
 	const features = useLicenseFeatures();
@@ -36,15 +38,15 @@ export function SettingsRequiredConversationFeedback({ isAdmin }: SettingsRequir
 
 	return (
 		<SettingsCard
-			title='Conversation feedback'
-			description='Collect a thumbs up or down rating on the latest answer in each conversation.'
+			title={t("Conversation feedback")}
+			description={t("Collect a thumbs up or down rating on the latest answer in each conversation.")}
 			action={!isLicensed ? <UpgradeToEnterprise /> : undefined}
 		>
 			<LockedFieldset disabled={!isLicensed}>
 				<SettingsControlRow
 					id='require-conversation-feedback'
-					label='Collect conversation feedback'
-					description='Show persistent rating controls and prompt users when they leave an unrated chat.'
+					label={t("Collect conversation feedback")}
+					description={t("Show persistent rating controls and prompt users when they leave an unrated chat.")}
 					control={
 						<Switch
 							id='require-conversation-feedback'

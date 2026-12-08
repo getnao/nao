@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { SYSTEM_EXAMPLE_PROJECT_ID } from '@nao/shared';
 import type { UIMessage } from '@nao/backend/chat';
 import type { StoryItem } from '@/lib/stories-page';
+import { formatLocaleText, useLocale } from '@/contexts/locale.provider';
 
 import { ChatInput } from '@/components/chat-input';
 import { ChatMessages } from '@/components/chat-messages/chat-messages';
@@ -45,6 +46,7 @@ function RouteComponent() {
 }
 
 function HomePage() {
+	const { t } = useLocale();
 	const { data: session } = useSession();
 	const username = session?.user?.name;
 	const { setAdminMode } = useAgentContext();
@@ -69,7 +71,10 @@ function HomePage() {
 	const showProjectSetupCue = project.isSuccess && project.data === null;
 	const showExampleProject = isCloud && (showProjectSetupCue || exampleSearch === true || limbo || resolving);
 	const storiesProjectId = showExampleProject ? SYSTEM_EXAMPLE_PROJECT_ID : project.data?.id;
-	const stateTitle = `${username ? capitalize(username) : ''}, what do you want to analyze?`;
+	const displayName = username ? capitalize(username) : undefined;
+	const stateTitle = displayName
+		? formatLocaleText(t, '{0}, what do you want to analyze?', [displayName])
+		: t('What do you want to analyze?');
 	const isDark = useIsDarkMode();
 	const hasProject = !!project.data?.id;
 	const stories = useQuery({

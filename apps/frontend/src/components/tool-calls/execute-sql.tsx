@@ -12,6 +12,7 @@ import type { ToolCallComponentProps } from '.';
 import type { ColumnConditionalFormats } from '@nao/shared/conditional-formatting';
 import type { DataExportFormat } from '@/components/export-data-menu';
 import { useOptionalAgentContext } from '@/contexts/agent.provider';
+import { useLocale } from '@/contexts/locale.provider';
 import { useSidePanelActions } from '@/contexts/side-panel';
 import { useLoadAllQueryRows, useQueryRowsSource } from '@/hooks/use-query-rows';
 import { useToolCallContext } from '@/contexts/tool-call';
@@ -26,6 +27,7 @@ export const ExecuteSqlToolCall = ({
 	const [viewMode, setViewMode] = useState<ViewMode>('results');
 	const [conditionalFormats, setConditionalFormats] = useState<ColumnConditionalFormats>({});
 	const [isFormatOpen, setIsFormatOpen] = useState(false);
+	const { t } = useLocale();
 	const { isSettled } = useToolCallContext();
 	const { open: openSidePanel } = useSidePanelActions();
 	const agent = useOptionalAgentContext();
@@ -55,7 +57,7 @@ export const ExecuteSqlToolCall = ({
 			expandOnClick: true,
 			isActive: viewMode === 'results',
 			onClick: () => setViewMode('results'),
-			title: 'View results',
+			title: t('View results'),
 		},
 		{
 			id: 'query',
@@ -63,7 +65,7 @@ export const ExecuteSqlToolCall = ({
 			expandOnClick: true,
 			isActive: viewMode === 'query',
 			onClick: () => setViewMode('query'),
-			title: 'View query',
+			title: t('View query'),
 		},
 		{
 			id: 'format',
@@ -75,7 +77,7 @@ export const ExecuteSqlToolCall = ({
 				setViewMode('results');
 				setIsFormatOpen(true);
 			},
-			title: 'Conditional formatting',
+			title: t('Conditional formatting'),
 		},
 		{
 			id: 'copy',
@@ -83,14 +85,14 @@ export const ExecuteSqlToolCall = ({
 			onClick: () => {
 				navigator.clipboard.writeText(input?.sql_query ?? '');
 			},
-			title: 'Copy query',
+			title: t('Copy query'),
 		},
 		...(output
 			? [
 					{
 						id: 'download',
 						label: <Download className='size-3 text-muted-foreground/70' strokeWidth={2.25} />,
-						title: 'Export results',
+						title: t('Export results'),
 						export: {
 							columns: output.columns,
 							data: output.data as Record<string, unknown>[],
@@ -105,7 +107,7 @@ export const ExecuteSqlToolCall = ({
 			id: 'edit',
 			label: <Pencil className='size-3 text-muted-foreground/70' strokeWidth={2.25} />,
 			onClick: () => openEditor(isEditable),
-			title: isEditable ? 'Edit in side panel' : 'Open in side panel',
+			title: t(isEditable ? 'Edit in side panel' : 'Open in side panel'),
 		},
 	];
 

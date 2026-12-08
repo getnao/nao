@@ -1,3 +1,4 @@
+import { LocalizedText, useLocale } from '@/contexts/locale.provider';
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, Copy, Loader2, RefreshCcw, Unlink } from 'lucide-react';
@@ -38,6 +39,7 @@ const PROVIDER_LABELS: Record<MessagingProvider, { name: string; loginHint: stri
 };
 
 export function LinkingCodesCard({ provider }: LinkingCodesCardProps) {
+	const { t } = useLocale();
 	const queryClient = useQueryClient();
 	const { data: session } = useSession();
 	const user = session?.user;
@@ -114,7 +116,7 @@ export function LinkingCodesCard({ provider }: LinkingCodesCardProps) {
 
 	return (
 		<SettingsCard
-			title='Linking Code'
+			title={t("Linking Code")}
 			description={labels.loginHint}
 			action={
 				<Button
@@ -123,19 +125,17 @@ export function LinkingCodesCard({ provider }: LinkingCodesCardProps) {
 					onClick={() => handleRegenerate().catch(console.error)}
 					disabled={regenerateCode.isPending}
 				>
-					<RefreshCcw className='size-3.5' />
-					Refresh code
-				</Button>
+					<RefreshCcw className='size-3.5' /><LocalizedText text={"Refresh code"} /></Button>
 			}
 		>
 			<div className='grid gap-3'>
 				<div className='grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center'>
 					<div className='min-w-0'>
-						<p className='text-xs text-muted-foreground'>Email</p>
-						<p className='text-sm font-medium text-foreground truncate'>{user?.email ?? 'Loading...'}</p>
+						<p className='text-xs text-muted-foreground'><LocalizedText text={"Email"} /></p>
+						<p className='text-sm font-medium text-foreground truncate'>{user?.email ?? <LocalizedText text={"Loading..."} />}</p>
 					</div>
 					<div className='min-w-0 sm:justify-self-end'>
-						<p className='text-xs text-muted-foreground'>Code</p>
+						<p className='text-xs text-muted-foreground'><LocalizedText text={"Code"} /></p>
 						{code ? (
 							<div className='flex items-center gap-2'>
 								<code className='min-w-0 rounded border border-border bg-muted/50 px-2 py-1.5 text-xs font-mono text-foreground'>
@@ -155,9 +155,7 @@ export function LinkingCodesCard({ provider }: LinkingCodesCardProps) {
 							</div>
 						) : (
 							<div className='flex items-center gap-2 text-xs text-muted-foreground'>
-								<Loader2 className='size-3.5 animate-spin' />
-								Preparing code...
-							</div>
+								<Loader2 className='size-3.5 animate-spin' /><LocalizedText text={"Preparing code..."} /></div>
 						)}
 					</div>
 				</div>
@@ -170,14 +168,12 @@ export function LinkingCodesCard({ provider }: LinkingCodesCardProps) {
 					<div className='grid gap-2 border-t border-border pt-3'>
 						<p className='text-sm font-medium text-foreground'>
 							{linkedAccounts.data && linkedAccounts.data.length > 1
-								? 'Linked WhatsApp accounts'
-								: 'Linked WhatsApp account'}
+								? <LocalizedText text={"Linked WhatsApp accounts"} />
+								: <LocalizedText text={"Linked WhatsApp account"} />}
 						</p>
 						{linkedAccounts.isLoading ? (
 							<div className='flex items-center gap-2 text-xs text-muted-foreground'>
-								<Loader2 className='size-3.5 animate-spin' />
-								Checking link...
-							</div>
+								<Loader2 className='size-3.5 animate-spin' /><LocalizedText text={"Checking link..."} /></div>
 						) : linkedAccounts.data?.length ? (
 							linkedAccounts.data.map((link) => (
 								<div
@@ -185,7 +181,7 @@ export function LinkingCodesCard({ provider }: LinkingCodesCardProps) {
 									className='flex flex-col gap-3 rounded-lg border border-border bg-muted/30 p-3 sm:flex-row sm:items-center sm:justify-between'
 								>
 									<div className='min-w-0'>
-										<p className='text-xs text-muted-foreground'>Currently linked</p>
+										<p className='text-xs text-muted-foreground'><LocalizedText text={"Currently linked"} /></p>
 										<code className='block truncate rounded bg-background px-2 py-1.5 font-mono text-xs text-foreground'>
 											{link.whatsappUserId}
 										</code>
@@ -196,13 +192,11 @@ export function LinkingCodesCard({ provider }: LinkingCodesCardProps) {
 										onClick={() => handleUnlink(link.whatsappUserId).catch(console.error)}
 										disabled={unlinkWhatsapp.isPending}
 									>
-										<Unlink className='size-3.5' />
-										Unlink
-									</Button>
+										<Unlink className='size-3.5' /><LocalizedText text={"Unlink"} /></Button>
 								</div>
 							))
 						) : (
-							<p className='text-xs text-muted-foreground'>No WhatsApp account linked yet.</p>
+							<p className='text-xs text-muted-foreground'><LocalizedText text={"No WhatsApp account linked yet."} /></p>
 						)}
 					</div>
 				)}

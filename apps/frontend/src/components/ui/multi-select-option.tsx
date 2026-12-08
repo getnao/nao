@@ -1,5 +1,6 @@
 import { Check } from 'lucide-react';
 import type { MouseEvent } from 'react';
+import { useLocale } from '@/contexts/locale.provider';
 import { Badge } from '@/components/ui/badge';
 import { CommandItem } from '@/components/ui/command';
 import { cn } from '@/lib/utils';
@@ -13,10 +14,11 @@ export function MultiSelectActions({
 	onDeselectAll: () => void;
 	canSelectAll?: boolean;
 }) {
+	const { t } = useLocale();
 	return (
 		<div className='flex items-center justify-between px-3 pt-2 pb-1'>
-			<SelectionActionButton label='Select all' disabled={!canSelectAll} onClick={onSelectAll} />
-			<SelectionActionButton label='Deselect all' onClick={onDeselectAll} />
+			<SelectionActionButton label={t('Select all')} disabled={!canSelectAll} onClick={onSelectAll} />
+			<SelectionActionButton label={t('Deselect all')} onClick={onDeselectAll} />
 		</div>
 	);
 }
@@ -37,23 +39,24 @@ export function MultiSelectOption({
 	onToggle: () => void;
 	onSelectOnly?: () => void;
 }) {
+	const { t } = useLocale();
 	const handleSelectOnly = (event: MouseEvent) => {
 		event.stopPropagation();
 		onSelectOnly?.();
 	};
 
 	return (
-		<CommandItem value={value} aria-label={label} onSelect={onToggle} className='group cursor-pointer'>
-			<span className='flex-1 truncate'>{label}</span>
+		<CommandItem value={value} aria-label={t(label)} onSelect={onToggle} className='group cursor-pointer'>
+			<span className='flex-1 truncate'>{t(label)}</span>
 			{onSelectOnly && (
 				<button
 					type='button'
 					tabIndex={-1}
-					aria-label={`Only ${label}`}
+					aria-label={`${t('Only')} ${t(label)}`}
 					onClick={handleSelectOnly}
 					className='shrink-0 cursor-pointer text-xs text-muted-foreground opacity-0 group-hover:opacity-100 group-data-[selected=true]:opacity-100 hover:text-foreground hover:underline'
 				>
-					Only
+					{t('Only')}
 				</button>
 			)}
 			{typeof count === 'number' && (

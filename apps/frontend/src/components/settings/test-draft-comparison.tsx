@@ -1,3 +1,6 @@
+import { formatLocaleText } from '@/contexts/locale.provider';
+import { useLocale } from '@/contexts/locale.provider';
+import { LocalizedText } from '@/contexts/locale.provider';
 import { CircleDashed } from 'lucide-react';
 
 import type { ComponentProps } from 'react';
@@ -39,10 +42,11 @@ export function VariantOutcomeCell({
 	outcome: VariantOutcome;
 	attemptsPerVariant: number;
 }) {
+	const { t: translateSettingsTemplate } = useLocale();
 	if (outcome.totalAttempts === 0) {
 		return (
 			<CircleDashed
-				aria-label={`${side}: waiting`}
+				aria-label={formatLocaleText(translateSettingsTemplate, "{0}: waiting", [side])}
 				className='inline size-3.5 align-middle text-muted-foreground'
 			/>
 		);
@@ -73,18 +77,15 @@ export function DraftContextWarnings({ draft }: { draft: DraftContext }) {
 		<>
 			{draft.outdatedPaths.length > 0 && (
 				<Callout variant='warning'>
-					Production changed {draft.outdatedPaths.join(', ')} since your changes started, so the comparison
-					would also undo those updates.{' '}
+					<LocalizedText text={"Production changed "} />{draft.outdatedPaths.join(', ')} <LocalizedText text={"since your changes started, so the comparison would also undo those updates."} />{' '}
 					{draft.storage === 'git'
-						? 'Update the File Explorer first for a fair comparison.'
-						: 'Discard your draft of these files and redo the edits on the latest version for a fair comparison.'}
+						? <LocalizedText text={"Update the File Explorer first for a fair comparison."} />
+						: <LocalizedText text={"Discard your draft of these files and redo the edits on the latest version for a fair comparison."} />}
 				</Callout>
 			)}
 			{draft.excludedChanges.length > 0 && (
 				<Callout>
-					Changes to {draft.excludedChanges.map((change) => change.path).join(', ')} are not tested:
-					connections, MCP servers and skills always come from production.
-				</Callout>
+					<LocalizedText text={"Changes to "} />{draft.excludedChanges.map((change) => change.path).join(', ')} <LocalizedText text={"are not tested: connections, MCP servers and skills always come from production. "} /></Callout>
 			)}
 		</>
 	);

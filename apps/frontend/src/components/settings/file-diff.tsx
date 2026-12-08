@@ -1,3 +1,4 @@
+import { LocalizedText } from '@/contexts/locale.provider';
 import { Fragment, useMemo, useState } from 'react';
 import { UnfoldVertical } from 'lucide-react';
 
@@ -38,8 +39,7 @@ export function FileDiffBody({ lines }: { lines: DiffLine[] }) {
 						className='flex w-full select-none items-center gap-2 border-y bg-muted/40 px-2 py-1 text-[11px] text-muted-foreground hover:bg-muted/70'
 					>
 						<UnfoldVertical className='size-3.5 shrink-0' />
-						<span>
-							Show {row.lines.length} unchanged {row.lines.length === 1 ? 'line' : 'lines'}
+						<span><LocalizedText text={"Show "} />{row.lines.length}<LocalizedText text={" unchanged "} />{row.lines.length === 1 ? <LocalizedText text={"line"} /> : <LocalizedText text={"lines"} />}
 						</span>
 					</button>
 				);

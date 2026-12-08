@@ -15,6 +15,7 @@ import {
 	DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { useSsoRoleMapping } from '@/hooks/use-sso-role-mapping';
+import { useLocale } from '@/contexts/locale.provider';
 
 interface EditMemberDialogProps {
 	open: boolean;
@@ -35,6 +36,7 @@ export function EditMemberDialog({
 	availableRoles = USER_ROLES,
 	onSubmit,
 }: EditMemberDialogProps) {
+	const { t } = useLocale();
 	const [error, setError] = useState('');
 	const { organizationRolesManagedByIdp, providerName, isLoading } = useSsoRoleMapping();
 	const isOrganizationRole = roleScope === 'organization';
@@ -75,7 +77,7 @@ export function EditMemberDialog({
 		<Dialog open={open} onOpenChange={onOpenChange}>
 			<DialogContent>
 				<DialogHeader>
-					<DialogTitle>Edit Profile</DialogTitle>
+					<DialogTitle>{t('Edit Profile')}</DialogTitle>
 				</DialogHeader>
 				<form
 					onSubmit={(e) => {
@@ -89,12 +91,12 @@ export function EditMemberDialog({
 						{(field) => (
 							<div className='flex flex-col gap-2'>
 								<label htmlFor='edit-member-name' className='text-sm font-medium'>
-									Name
+									{t('Name')}
 								</label>
 								<Input
 									id='edit-member-name'
 									type='text'
-									placeholder='Name'
+									placeholder={t('Name')}
 									value={field.state.value}
 									onChange={(e) => field.handleChange(e.target.value)}
 								/>
@@ -107,7 +109,7 @@ export function EditMemberDialog({
 							{(field) => (
 								<div className='flex flex-col gap-2'>
 									<label htmlFor='edit-member-role' className='text-sm font-medium'>
-										Role
+										{t('Role')}
 									</label>
 									<DropdownMenu>
 										<DropdownMenuTrigger asChild disabled={isRoleEditingDisabled}>
@@ -116,7 +118,7 @@ export function EditMemberDialog({
 												className='w-full justify-between'
 												disabled={isRoleEditingDisabled}
 											>
-												<span>{USER_ROLE_LABELS[field.state.value]}</span>
+											<span>{t(USER_ROLE_LABELS[field.state.value])}</span>
 												<ChevronDown className='h-4 w-4 opacity-50' />
 											</Button>
 										</DropdownMenuTrigger>
@@ -127,15 +129,15 @@ export function EditMemberDialog({
 													onClick={() => field.handleChange(role)}
 													className={field.state.value === role ? 'bg-accent' : ''}
 												>
-													<span>{USER_ROLE_LABELS[role]}</span>
+													<span>{t(USER_ROLE_LABELS[role])}</span>
 												</DropdownMenuItem>
 											))}
 										</DropdownMenuContent>
 									</DropdownMenu>
 									{isOrganizationRole && organizationRolesManagedByIdp && (
 										<p className='text-xs text-muted-foreground'>
-											Organization roles are assigned from {providerName} groups and refresh when
-											the user signs in again.
+											{t('Organization roles are assigned from')} {providerName}{' '}
+											{t('groups and refresh when the user signs in again.')}
 										</p>
 									)}
 								</div>
@@ -143,10 +145,10 @@ export function EditMemberDialog({
 						</form.Field>
 					)}
 
-					{error && <p className='text-red-500 text-center text-sm'>{error}</p>}
+					{error && <p className='text-red-500 text-center text-sm'>{t(error)}</p>}
 					<div className='flex justify-end'>
 						<Button type='submit' variant='primary-gradient' className='rounded-full'>
-							Validate changes
+							{t('Validate changes')}
 						</Button>
 					</div>
 				</form>

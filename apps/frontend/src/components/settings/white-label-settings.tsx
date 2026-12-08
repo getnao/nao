@@ -13,6 +13,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { SettingsCard } from '@/components/ui/settings-card';
 import { useTheme } from '@/contexts/theme.provider';
+import { useLocale } from '@/contexts/locale.provider';
 import { brandingAssetUrl, DEFAULT_BRAND_COLOR, useBranding } from '@/hooks/use-branding';
 import { useLicenseFeatures } from '@/hooks/use-license';
 import { cn } from '@/lib/utils';
@@ -50,6 +51,7 @@ interface WhiteLabelSettingsProps {
 }
 
 export function WhiteLabelSettings({ isAdmin }: WhiteLabelSettingsProps) {
+	const { t } = useLocale();
 	const queryClient = useQueryClient();
 	const features = useLicenseFeatures();
 	const branding = useBranding();
@@ -149,22 +151,22 @@ export function WhiteLabelSettings({ isAdmin }: WhiteLabelSettingsProps) {
 	return (
 		<div className='flex flex-col gap-6'>
 			<SettingsCard
-				title='Names'
-				description='Replace the nao name and browser tab title across this instance.'
+				title={t('Names')}
+				description={t('Replace the nao name and browser tab title across this instance.')}
 				action={!isWhiteLabelEnabled ? <UpgradeToEnterprise /> : undefined}
 			>
 				<LockedFieldset disabled={isReadOnly}>
 					<LabeledInput
-						label='App name'
-						placeholder='Acme Analytics'
+						label={t('App name')}
+						placeholder={t('Acme Analytics')}
 						value={appName}
 						onChange={setAppName}
 						disabled={isReadOnly}
-						helper='Used as fallback text when a logo is missing.'
+						helper={t('Used as fallback text when a logo is missing.')}
 					/>
 					<LabeledInput
-						label='Browser tab title'
-						placeholder='Acme — Chat with your data'
+						label={t('Browser tab title')}
+						placeholder={t('Acme — Chat with your data')}
 						value={tabTitle}
 						onChange={setTabTitle}
 						disabled={isReadOnly}
@@ -173,14 +175,14 @@ export function WhiteLabelSettings({ isAdmin }: WhiteLabelSettingsProps) {
 			</SettingsCard>
 
 			<SettingsCard
-				title='Logos & favicon'
-				description='PNG, JPG, SVG, WebP or ICO up to 512KB.'
+				title={t('Logos & favicon')}
+				description={t('PNG, JPG, SVG, WebP or ICO up to 512KB.')}
 				action={!isWhiteLabelEnabled ? <UpgradeToEnterprise /> : undefined}
 			>
 				<LockedFieldset disabled={isReadOnly}>
 					<AssetUpload
-						label='Logo'
-						helper='Shown in the sidebar and on the login and sign-up pages.'
+						label={t('Logo')}
+						helper={t('Shown in the sidebar and on the login and sign-up pages.')}
 						accept={ACCEPTED_TYPES}
 						current={branding.hasLogo ? brandingAssetUrl('logo', branding.updatedAt) : null}
 						pending={pending.logo ?? null}
@@ -192,8 +194,8 @@ export function WhiteLabelSettings({ isAdmin }: WhiteLabelSettingsProps) {
 						disabled={isReadOnly}
 					/>
 					<AssetUpload
-						label='Favicon'
-						helper='Shown in the browser tab.'
+						label={t('Favicon')}
+						helper={t('Shown in the browser tab.')}
 						accept={ACCEPTED_TYPES}
 						current={branding.hasFavicon ? brandingAssetUrl('favicon', branding.updatedAt) : null}
 						pending={pending.favicon ?? null}
@@ -208,8 +210,8 @@ export function WhiteLabelSettings({ isAdmin }: WhiteLabelSettingsProps) {
 			</SettingsCard>
 
 			<SettingsCard
-				title='Brand color'
-				description='Applied to buttons, links and accents across the app. Leave empty to keep the default nao purple.'
+				title={t('Brand color')}
+				description={t('Applied to buttons, links and accents across the app. Leave empty to keep the default nao purple.')}
 				action={!isWhiteLabelEnabled ? <UpgradeToEnterprise /> : undefined}
 			>
 				<LockedFieldset disabled={isReadOnly}>
@@ -229,7 +231,7 @@ export function WhiteLabelSettings({ isAdmin }: WhiteLabelSettingsProps) {
 						isReadOnly && 'pointer-events-none opacity-60',
 					)}
 				>
-					{error}
+					{t(error)}
 				</div>
 			)}
 			{success && (
@@ -239,7 +241,7 @@ export function WhiteLabelSettings({ isAdmin }: WhiteLabelSettingsProps) {
 						isReadOnly && 'pointer-events-none opacity-60',
 					)}
 				>
-					Branding saved.
+					{t('Branding saved.')}
 				</div>
 			)}
 
@@ -259,7 +261,7 @@ export function WhiteLabelSettings({ isAdmin }: WhiteLabelSettingsProps) {
 							setPending({});
 						}}
 					>
-						Discard
+						{t('Discard')}
 					</Button>
 					<Button
 						size='sm'
@@ -267,7 +269,7 @@ export function WhiteLabelSettings({ isAdmin }: WhiteLabelSettingsProps) {
 						disabled={isReadOnly || !hasChanges || updateMutation.isPending}
 						onClick={handleSave}
 					>
-						{updateMutation.isPending ? 'Saving…' : 'Save changes'}
+						{t(updateMutation.isPending ? 'Saving…' : 'Save changes')}
 					</Button>
 				</div>
 			)}
@@ -326,6 +328,7 @@ function BrandColorPicker({
 	isAdmin: boolean;
 	disabled?: boolean;
 }) {
+	const { t } = useLocale();
 	const [draft, setDraft] = useState(value ?? '');
 	const effectiveColor = value ?? DEFAULT_BRAND_COLOR;
 
@@ -348,7 +351,7 @@ function BrandColorPicker({
 			<div className='min-w-0 flex flex-1 items-center gap-3'>
 				<input
 					type='color'
-					aria-label='Brand color'
+					aria-label={t('Brand color')}
 					value={effectiveColor}
 					onChange={(event) => onChange(event.target.value)}
 					disabled={disabled}
@@ -373,7 +376,7 @@ function BrandColorPicker({
 						onClick={() => onChange(null)}
 						disabled={disabled}
 					>
-						Reset
+						{t('Reset')}
 					</Button>
 				)}
 			</div>
@@ -382,6 +385,7 @@ function BrandColorPicker({
 }
 
 function BrandColorPreview({ color, disabled }: { color: string; disabled?: boolean }) {
+	const { t } = useLocale();
 	const ref = useRef<HTMLDivElement>(null);
 	const { theme } = useTheme();
 	const [runId, setRunId] = useState(0);
@@ -416,12 +420,12 @@ function BrandColorPreview({ color, disabled }: { color: string; disabled?: bool
 			<ArrowRight className='size-4' />
 			<div ref={ref} className='flex flex-wrap items-center gap-4 bg-background'>
 				<Button size='sm' variant='primary-gradient' disabled={disabled}>
-					Button
+					{t('Button')}
 				</Button>
 				<Button size='sm' variant='link' className='px-0' disabled={disabled}>
-					Link
+					{t('Link')}
 				</Button>
-				<Badge variant='admin'>Badge</Badge>
+				<Badge variant='admin'>{t('Badge')}</Badge>
 				<NaoLogoAnimated key={runId} loop={animating} className='size-5' color={color} />
 			</div>
 		</div>
@@ -441,6 +445,7 @@ function AssetUpload({
 	onReset,
 	disabled,
 }: AssetUploadProps) {
+	const { t } = useLocale();
 	const previewUrl = pendingSet ? (pending?.previewUrl ?? null) : current;
 
 	return (
@@ -454,7 +459,7 @@ function AssetUpload({
 				{previewUrl ? (
 					<img src={previewUrl} alt={label} className='max-w-full max-h-full object-contain' />
 				) : (
-					<span className='text-[10px] text-muted-foreground uppercase'>None</span>
+					<span className='text-[10px] text-muted-foreground uppercase'>{t('None')}</span>
 				)}
 			</div>
 			<div className='flex flex-col gap-1 flex-1 min-w-0'>
@@ -462,7 +467,7 @@ function AssetUpload({
 				<span className='text-xs text-muted-foreground'>{helper}</span>
 				{pendingSet && (
 					<span className='text-xs text-primary'>
-						{pending ? 'New image selected — save to apply.' : 'Marked for removal — save to apply.'}
+						{t(pending ? 'New image selected — save to apply.' : 'Marked for removal — save to apply.')}
 					</span>
 				)}
 			</div>
@@ -475,7 +480,7 @@ function AssetUpload({
 					)}
 				>
 					<Upload className='size-3.5' />
-					Upload
+					{t('Upload')}
 					<input
 						type='file'
 						accept={accept}
@@ -494,11 +499,11 @@ function AssetUpload({
 					(pendingSet ? (
 						<Button variant='ghost' size='sm' onClick={onClearPending} disabled={disabled}>
 							<X className='size-3.5' />
-							Undo
+							{t('Undo')}
 						</Button>
 					) : current ? (
 						<Button variant='ghost' size='sm' onClick={onReset} disabled={disabled}>
-							Remove
+							{t('Remove')}
 						</Button>
 					) : null)}
 			</div>

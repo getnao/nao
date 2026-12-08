@@ -1,9 +1,11 @@
+import { formatLocaleText } from '@/contexts/locale.provider';
 import { useState } from 'react';
 import type { ComponentType, CSSProperties } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { SettingsCard } from '@/components/ui/settings-card';
 import { cn } from '@/lib/utils';
+import { useLocale } from '@/contexts/locale.provider';
 
 interface ImportProviderCardProps {
 	providerLabel: string;
@@ -52,6 +54,8 @@ export function ImportProviderCard({
 	Picker,
 	onImported,
 }: ImportProviderCardProps) {
+	const { t: translateSettingsTemplate } = useLocale();
+	const { t } = useLocale();
 	const [pickerOpen, setPickerOpen] = useState(false);
 	const picker = (
 		<Picker
@@ -77,23 +81,23 @@ export function ImportProviderCard({
 						</div>
 						<div className='min-w-0'>
 							<p className='font-medium text-foreground'>
-								{connected ? `Choose a ${resourceNounSingular}` : 'Add an existing project'}
+								{connected ? t(`Choose a ${resourceNounSingular}`) : t('Add an existing project')}
 							</p>
 							<p className='text-xs text-muted-foreground'>
 								{connected
-									? 'Import it as your nao project.'
-									: `Connect ${providerLabel} and choose a ${resourceNounSingular}.`}
+									? t('Import it as your nao project.')
+									: t(`Connect ${providerLabel} and choose a ${resourceNounSingular}.`)}
 							</p>
 						</div>
 					</div>
 					{connected ? (
 						<Button size='sm' onClick={() => setPickerOpen(true)}>
-							Browse
+							{t('Browse')}
 						</Button>
 					) : (
 						<Button size='sm' asChild>
 							<a href={connectHref} target={connectTarget}>
-								Connect
+								{t('Connect')}
 							</a>
 						</Button>
 					)}
@@ -106,11 +110,11 @@ export function ImportProviderCard({
 	return (
 		<>
 			<SettingsCard
-				title={`Import from ${providerLabel}`}
+				title={t(formatLocaleText(translateSettingsTemplate, "Import from {0}", [providerLabel]))}
 				description={
 					connected
-						? `Select a ${resourceNounSingular} to import as a nao project.`
-						: `Connect your ${providerLabel} account to browse and import ${resourceNounPlural}.`
+						? t(formatLocaleText(translateSettingsTemplate, "Select a {0} to import as a nao project.", [resourceNounSingular]))
+						: t(formatLocaleText(translateSettingsTemplate, "Connect your {0} account to browse and import {1}.", [providerLabel, resourceNounPlural]))
 				}
 				icon={<Icon className='size-4' />}
 				className={className}
@@ -118,20 +122,20 @@ export function ImportProviderCard({
 				{connected ? (
 					<div className='flex items-center justify-between'>
 						<p className='text-sm text-muted-foreground'>
-							Browse your {resourceNounPlural} and import one as a project.
+							{t(`Browse your ${resourceNounPlural} and import one as a project.`)}
 						</p>
 						<Button variant='secondary' size='sm' onClick={() => setPickerOpen(true)}>
 							<Icon className='size-3.5' />
-							Browse {resourceNounPlural}
+							{t(`Browse ${resourceNounPlural}`)}
 						</Button>
 					</div>
 				) : (
 					<div className='flex items-center justify-between'>
-						<p className='text-sm text-muted-foreground'>{providerLabel} is not connected yet.</p>
+						<p className='text-sm text-muted-foreground'>{t(`${providerLabel} is not connected yet.`)}</p>
 						<Button variant='secondary' size='sm' asChild>
 							<a href={connectHref} target={connectTarget}>
 								<Icon className='size-3.5' />
-								Connect {providerLabel}
+								{t(`Connect ${providerLabel}`)}
 							</a>
 						</Button>
 					</div>

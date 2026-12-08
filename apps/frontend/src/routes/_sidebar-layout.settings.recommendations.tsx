@@ -54,6 +54,7 @@ import { TabBar, TabPanel } from '@/components/ui/tab-bar';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { validateRecommendationsSearch } from '@/components/settings/recommendations-route-search';
+import { useLocale , LocalizedText} from '@/contexts/locale.provider';
 import { SidePanelProvider } from '@/contexts/side-panel';
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
 import { useRecommendationsViewState } from '@/hooks/use-recommendations-view-state';
@@ -155,6 +156,7 @@ function prRank(rec: Recommendation): number {
 }
 
 function RecommendationsPage() {
+	const { t } = useLocale();
 	const queryClient = useQueryClient();
 	const search = Route.useSearch();
 	const navigate = useNavigate();
@@ -482,17 +484,15 @@ function RecommendationsPage() {
 			<SettingsPageWrapper>
 				<div className='flex flex-col gap-5'>
 					<div>
-						<h1 className='text-lg font-semibold text-foreground'>Context Recommendations</h1>
-						<p className='text-sm text-muted-foreground'>{PAGE_DESCRIPTION}</p>
+						<h1 className='text-lg font-semibold text-foreground'>{t('Context Recommendations')}</h1>
+						<p className='text-sm text-muted-foreground'>{t(PAGE_DESCRIPTION)}</p>
 					</div>
 					<div className='flex flex-col gap-12'>
 						<SettingsCard>
 							<Empty className='whitespace-normal'>
-								This feature is disabled on this instance. To enable it, set the environment variable{' '}
-								<code className='rounded bg-muted px-1 py-0.5 font-mono text-xs'>
-									BETA_CONTEXT_RECOMMENDATIONS_ENABLED=true
-								</code>{' '}
-								on your nao instance and restart it.
+								{t('This feature is disabled on this instance. To enable it, set the environment variable')}{' '}
+								<code className='rounded bg-muted px-1 py-0.5 font-mono text-xs'><LocalizedText text={"BETA_CONTEXT_RECOMMENDATIONS_ENABLED=true"} /></code>{' '}
+								{t('on your nao instance and restart it.')}
 							</Empty>
 						</SettingsCard>
 					</div>
@@ -502,10 +502,10 @@ function RecommendationsPage() {
 	}
 
 	const topTabs: TabBarItem<TopTab>[] = [
-		{ id: 'config', label: 'Config' },
-		{ id: 'recommendations', label: 'Recommendations', count: activeRecommendations.length },
-		{ id: 'applied', label: 'Applied', count: appliedRecommendations.length },
-		{ id: 'dismissed', label: 'Dismissed', count: dismissedRecommendations.length },
+		{ id: 'config', label: t('Config') },
+		{ id: 'recommendations', label: t('Recommendations'), count: activeRecommendations.length },
+		{ id: 'applied', label: t('Applied'), count: appliedRecommendations.length },
+		{ id: 'dismissed', label: t('Dismissed'), count: dismissedRecommendations.length },
 	];
 
 	return (
@@ -524,8 +524,8 @@ function RecommendationsPage() {
 					<div className='flex flex-col gap-5'>
 						<div className='flex items-start justify-between gap-4'>
 							<div>
-								<h1 className='text-lg font-semibold text-foreground'>Context Recommendations</h1>
-								<p className='text-sm text-muted-foreground'>{PAGE_DESCRIPTION}</p>
+								<h1 className='text-lg font-semibold text-foreground'>{t('Context Recommendations')}</h1>
+								<p className='text-sm text-muted-foreground'>{t(PAGE_DESCRIPTION)}</p>
 							</div>
 							<div className='flex flex-col items-end gap-1'>
 								<div className='flex items-center gap-2'>
@@ -542,27 +542,27 @@ function RecommendationsPage() {
 											) : (
 												<X className='size-4' />
 											)}
-											{cancelRun.isPending ? 'Cancelling…' : 'Cancel'}
+										{t(cancelRun.isPending ? 'Cancelling…' : 'Cancel')}
 										</Button>
 									)}
 									<Button size='sm' onClick={handleRun} disabled={isRunning}>
 										{isRunning && <Spinner className='size-4' />}
-										{isRunning ? 'Running…' : 'Run now'}
+									{t(isRunning ? 'Running…' : 'Run now')}
 									</Button>
 								</div>
 								{latestSuccessfulRun.data ? (
 									<span className='text-xs text-muted-foreground italic'>
-										Latest{' '}
+									{t('Latest')}{' '}
 										{new Date(
 											latestSuccessfulRun.data.completedAt ?? latestSuccessfulRun.data.startedAt,
 										).toLocaleString()}
 									</span>
 								) : (
-									<span className='text-xs text-muted-foreground italic'>Never run</span>
+								<span className='text-xs text-muted-foreground italic'>{t('Never run')}</span>
 								)}
 								{latestRun.data?.status === 'failed' && (
 									<span className='text-xs text-destructive italic'>
-										Last run failed
+									{t('Last run failed')}
 										{latestRun.data.errorMessage ? `: ${latestRun.data.errorMessage}` : ''}
 									</span>
 								)}
@@ -639,7 +639,7 @@ function RecommendationsPage() {
 									hasAny={baseList.length > 0}
 									onChangeStatus={changeStatus}
 									isPending={setStatus.isPending}
-									emptyLabel='Nothing applied yet. Recommendations you mark as applied land here.'
+									emptyLabel={t("Nothing applied yet. Recommendations you mark as applied land here.")}
 									openChatsRecId={search.openChats}
 								/>
 							</TabPanel>
@@ -655,7 +655,7 @@ function RecommendationsPage() {
 									hasAny={baseList.length > 0}
 									onChangeStatus={changeStatus}
 									isPending={setStatus.isPending}
-									emptyLabel='Nothing dismissed yet. Recommendations you dismiss land here.'
+									emptyLabel={t("Nothing dismissed yet. Recommendations you dismiss land here.")}
 									openChatsRecId={search.openChats}
 								/>
 							</TabPanel>
@@ -715,6 +715,7 @@ function RecommendationsTab({
 	onSelectAll,
 	onClearSelection,
 }: RecommendationsTabProps) {
+	const { t } = useLocale();
 	if (isLoading) {
 		return (
 			<div className='flex justify-center p-6'>
@@ -723,10 +724,10 @@ function RecommendationsTab({
 		);
 	}
 	if (isError) {
-		return <Empty>Failed to load recommendations: {errorMessage ?? 'unknown error'}</Empty>;
+		return <Empty>{t('Failed to load recommendations:')} {t(errorMessage ?? 'unknown error')}</Empty>;
 	}
 	if (!hasAny) {
-		return <Empty>No recommendations yet. They appear after the next analysis run.</Empty>;
+		return <Empty>{t('No recommendations yet. They appear after the next analysis run.')}</Empty>;
 	}
 
 	return (
@@ -768,6 +769,7 @@ function ArchiveTab({
 	emptyLabel,
 	openChatsRecId,
 }: ArchiveTabProps) {
+	const { t } = useLocale();
 	if (isLoading) {
 		return (
 			<div className='flex justify-center p-6'>
@@ -776,10 +778,10 @@ function ArchiveTab({
 		);
 	}
 	if (isError) {
-		return <Empty>Failed to load recommendations: {errorMessage ?? 'unknown error'}</Empty>;
+		return <Empty>{t('Failed to load recommendations:')} {t(errorMessage ?? 'unknown error')}</Empty>;
 	}
 	if (!hasAny) {
-		return <Empty>{emptyLabel}</Empty>;
+		return <Empty>{t(emptyLabel)}</Empty>;
 	}
 	return (
 		<RecommendationList
@@ -823,8 +825,9 @@ function RecommendationList({
 	onSelectAll,
 	onClearSelection,
 }: RecommendationListProps) {
+	const { t } = useLocale();
 	if (recommendations.length === 0) {
-		return <Empty>{emptyLabel}</Empty>;
+		return <Empty>{t(emptyLabel)}</Empty>;
 	}
 
 	return (
@@ -863,6 +866,7 @@ interface BatchActionBarProps {
 }
 
 function BatchActionBar({ selectedIds, recommendations, onSelectAll, onClear }: BatchActionBarProps) {
+	const { t } = useLocale();
 	const queryClient = useQueryClient();
 	const { isCopied, copy } = useCopyToClipboard();
 	const [isFetchingPrompt, setIsFetchingPrompt] = useState(false);
@@ -936,7 +940,7 @@ function BatchActionBar({ selectedIds, recommendations, onSelectAll, onClear }: 
 			)}
 		>
 			<span className='text-sm font-medium text-foreground tabular-nums'>
-				{eligibleIds.length} commit{eligibleIds.length === 1 ? '' : 's'}
+				{eligibleIds.length} {t(eligibleIds.length === 1 ? 'commit' : 'commits')}
 			</span>
 			<div className='h-4 w-px bg-border' />
 			<Button
@@ -946,7 +950,7 @@ function BatchActionBar({ selectedIds, recommendations, onSelectAll, onClear }: 
 				className='h-7 gap-1.5 rounded-full text-xs'
 			>
 				<ListChecks className='size-3.5' />
-				{allSelected ? 'Deselect all' : 'Select all'}
+				{t(allSelected ? 'Deselect all' : 'Select all')}
 			</Button>
 			<div className='h-4 w-px bg-border' />
 			{eligibleIds.length > 0 && (
@@ -961,7 +965,7 @@ function BatchActionBar({ selectedIds, recommendations, onSelectAll, onClear }: 
 					) : (
 						<GitPullRequest className='size-3.5' />
 					)}
-					Open 1 PR
+					{t('Open 1 PR')}
 				</Button>
 			)}
 			<Button
@@ -978,26 +982,26 @@ function BatchActionBar({ selectedIds, recommendations, onSelectAll, onClear }: 
 				) : (
 					<Copy className='size-3.5' />
 				)}
-				{isCopied ? 'Copied' : 'Copy prompts'}
+				{t(isCopied ? 'Copied' : 'Copy prompts')}
 			</Button>
 			<Button
 				size='icon-xs'
 				variant='ghost'
 				onClick={onClear}
-				aria-label='Cancel selection'
+				aria-label={t('Cancel selection')}
 				className='rounded-full hover:rounded-full'
 			>
 				<X className='size-3.5' />
 			</Button>
 			{atSelectionLimit && (
 				<span className='basis-full text-center text-xs text-muted-foreground'>
-					Up to {MAX_BATCH_SELECTION} can be actioned at once
+					{t('Up to {maximum} can be actioned at once').replace('{maximum}', String(MAX_BATCH_SELECTION))}
 				</span>
 			)}
 			{createBatchPr.error && (
-				<span className='basis-full text-center text-xs text-destructive'>{createBatchPr.error.message}</span>
+				<span className='basis-full text-center text-xs text-destructive'>{t(createBatchPr.error.message)}</span>
 			)}
-			{copyError && <span className='basis-full text-center text-xs text-destructive'>{copyError}</span>}
+			{copyError && <span className='basis-full text-center text-xs text-destructive'>{t(copyError)}</span>}
 		</div>
 	);
 }
@@ -1025,11 +1029,12 @@ interface RecommendationsToolbarProps {
 }
 
 function SelectionToggle({ active, onToggle }: { active: boolean; onToggle: () => void }) {
+	const { t } = useLocale();
 	return (
 		<Button
 			variant='ghost'
 			className={cn('relative h-8 px-2', active ? 'text-foreground' : 'text-muted-foreground')}
-			aria-label='Selection'
+			aria-label={t('Selection')}
 			aria-pressed={active}
 			onClick={onToggle}
 		>
@@ -1087,12 +1092,13 @@ function RecommendationsToolbar({
 	selectionActive,
 	onToggleSelection,
 }: RecommendationsToolbarProps) {
+	const { t } = useLocale();
 	return (
 		<div className='ml-auto flex items-center gap-1'>
 			{showSelectionToggle && <SelectionToggle active={selectionActive} onToggle={onToggleSelection} />}
 			<DropdownMenu>
 				<DropdownMenuTrigger asChild>
-					<Button variant='ghost' className='relative h-8 px-2 text-muted-foreground' aria-label='Filter'>
+					<Button variant='ghost' className='relative h-8 px-2 text-muted-foreground' aria-label={t('Filter')}>
 						<span className='relative'>
 							<ListFilter className='size-4' />
 							{hasActiveFilters && (
@@ -1102,7 +1108,7 @@ function RecommendationsToolbar({
 					</Button>
 				</DropdownMenuTrigger>
 				<DropdownMenuContent align='end' className='w-56'>
-					<DropdownMenuLabel>Category</DropdownMenuLabel>
+					<DropdownMenuLabel>{t('Category')}</DropdownMenuLabel>
 					{CONTEXT_RECOMMENDATION_CATEGORIES.map((category) => (
 						<ToolbarOption
 							key={category}
@@ -1110,13 +1116,13 @@ function RecommendationsToolbar({
 							onSelect={() => onCategoryFilterChange(categoryFilter === category ? ALL_FILTER : category)}
 							count={categoryCounts.get(category) ?? 0}
 						>
-							{CONTEXT_RECOMMENDATION_CATEGORY_LABELS[category]}
+							{t(CONTEXT_RECOMMENDATION_CATEGORY_LABELS[category])}
 						</ToolbarOption>
 					))}
 					{userOptions.length > 0 && (
 						<>
 							<DropdownMenuSeparator />
-							<DropdownMenuLabel>User</DropdownMenuLabel>
+							<DropdownMenuLabel>{t('User')}</DropdownMenuLabel>
 							{userOptions.map((user) => (
 								<ToolbarOption
 									key={user.userId}
@@ -1133,7 +1139,7 @@ function RecommendationsToolbar({
 					{feedbackOptions.length > 0 && (
 						<>
 							<DropdownMenuSeparator />
-							<DropdownMenuLabel>Feedback</DropdownMenuLabel>
+							<DropdownMenuLabel>{t('Feedback')}</DropdownMenuLabel>
 							{feedbackOptions.map((filter) => (
 								<ToolbarOption
 									key={filter}
@@ -1143,7 +1149,7 @@ function RecommendationsToolbar({
 									}
 									count={feedbackCounts.get(filter) ?? 0}
 								>
-									{FEEDBACK_FILTER_LABELS[filter]}
+								{t(FEEDBACK_FILTER_LABELS[filter])}
 								</ToolbarOption>
 							))}
 						</>
@@ -1153,7 +1159,7 @@ function RecommendationsToolbar({
 							<DropdownMenuSeparator />
 							<DropdownMenuItem onSelect={onClearFilters}>
 								<X className='size-3.5' />
-								Clear filters
+								{t('Clear filters')}
 							</DropdownMenuItem>
 						</>
 					)}
@@ -1162,12 +1168,12 @@ function RecommendationsToolbar({
 
 			<DropdownMenu>
 				<DropdownMenuTrigger asChild>
-					<Button variant='ghost' className='h-8 gap-1.5 px-2 text-muted-foreground' aria-label='Sort'>
+					<Button variant='ghost' className='h-8 gap-1.5 px-2 text-muted-foreground' aria-label={t('Sort')}>
 						<ArrowDownUp className='size-4' />
 					</Button>
 				</DropdownMenuTrigger>
 				<DropdownMenuContent align='end' className='w-56'>
-					<DropdownMenuLabel>Sort by</DropdownMenuLabel>
+					<DropdownMenuLabel>{t('Sort by')}</DropdownMenuLabel>
 					{SORT_OPTIONS.map((option) => {
 						const isActive = sortKey === option.value;
 						const previewOrder: SortOrder = isActive ? sortOrder : 'asc';
@@ -1185,7 +1191,7 @@ function RecommendationsToolbar({
 									}
 								}}
 								className='justify-between gap-4 pr-2'
-								title={sortDirectionLabel(option.value, previewOrder)}
+								title={t(sortDirectionLabel(option.value, previewOrder))}
 							>
 								<span>{option.label}</span>
 								<Icon
@@ -1204,6 +1210,7 @@ function RecommendationsToolbar({
 }
 
 function ConfigTab({ enabled }: { enabled: boolean }) {
+	const { t } = useLocale();
 	const queryClient = useQueryClient();
 	const [customSystemPromptInstructions, setCustomSystemPromptInstructions] = useState('');
 	const [customSystemPromptInstructionsEnabled, setCustomSystemPromptInstructionsEnabled] = useState(false);
@@ -1301,7 +1308,7 @@ function ConfigTab({ enabled }: { enabled: boolean }) {
 			<SettingsCard>
 				<div className='flex flex-col gap-4'>
 					<div className='flex items-center justify-between gap-4'>
-						<div className='text-sm'>Analysis model</div>
+						<div className='text-sm'>{t('Analysis model')}</div>
 						<div className='w-72'>
 							<Select
 								value={selectedModelValue}
@@ -1309,7 +1316,7 @@ function ConfigTab({ enabled }: { enabled: boolean }) {
 								disabled={setConfig.isPending}
 							>
 								<SelectTrigger className='w-full'>
-									<SelectValue placeholder='Project default'>
+									<SelectValue placeholder={t('Project default')}>
 										{selectedModel && (
 											<div className='flex items-center gap-2'>
 												<LlmProviderIcon
@@ -1333,7 +1340,7 @@ function ConfigTab({ enabled }: { enabled: boolean }) {
 												{selectedModelUnavailable && (
 													<AlertTriangle
 														className='size-3.5 text-amber-500'
-														aria-label='Selected model is unavailable; nao will use an available fallback'
+													aria-label={t('Selected model is unavailable; nao will use an available fallback')}
 													/>
 												)}
 											</div>
@@ -1349,7 +1356,7 @@ function ConfigTab({ enabled }: { enabled: boolean }) {
 													baseUrl={null}
 													className='size-4'
 												/>
-												{selectedModel.modelId} (unavailable)
+												{selectedModel.modelId} ({t('unavailable')})
 											</div>
 										</SelectItem>
 									)}
@@ -1375,8 +1382,10 @@ function ConfigTab({ enabled }: { enabled: boolean }) {
 
 					<div className='flex items-center justify-between gap-4'>
 						<div>
-							<div className='text-sm'>Run frequency</div>
-							<div className='text-xs text-muted-foreground'>Runs at {localRunTime()} your time</div>
+							<div className='text-sm'>{t('Run frequency')}</div>
+							<div className='text-xs text-muted-foreground'>
+								{t('Runs at {time} your time').replace('{time}', localRunTime())}
+							</div>
 						</div>
 						<div className='w-72'>
 							<Select
@@ -1390,7 +1399,7 @@ function ConfigTab({ enabled }: { enabled: boolean }) {
 								<SelectContent>
 									{FREQUENCY_OPTIONS.map((f) => (
 										<SelectItem key={f.value} value={f.value}>
-											{f.label}
+											{t(f.label)}
 										</SelectItem>
 									))}
 								</SelectContent>
@@ -1401,9 +1410,9 @@ function ConfigTab({ enabled }: { enabled: boolean }) {
 					<div className='flex flex-col gap-2'>
 						<div className='flex items-center justify-between gap-4'>
 							<div>
-								<div className='text-sm'>Custom system prompt instructions</div>
+								<div className='text-sm'>{t('Custom system prompt instructions')}</div>
 								<div className='text-xs text-muted-foreground'>
-									Added to every context recommendations run after the built-in audit instructions.
+									{t('Added to every context recommendations run after the built-in audit instructions.')}
 								</div>
 							</div>
 							<Switch
@@ -1417,7 +1426,7 @@ function ConfigTab({ enabled }: { enabled: boolean }) {
 								<Textarea
 									value={customSystemPromptInstructions}
 									onChange={(event) => setCustomSystemPromptInstructions(event.target.value)}
-									placeholder='Example: Prioritize recommendations that improve revenue metric definitions.'
+								placeholder={t('Example: Prioritize recommendations that improve revenue metric definitions.')}
 									maxLength={MAX_CUSTOM_SYSTEM_PROMPT_INSTRUCTIONS_LENGTH}
 									disabled={setConfig.isPending}
 									className='min-h-28 resize-y'
@@ -1425,7 +1434,7 @@ function ConfigTab({ enabled }: { enabled: boolean }) {
 								<div className='flex items-center justify-between gap-4'>
 									<div className='text-xs text-muted-foreground'>
 										{customSystemPromptInstructions.length}/
-										{MAX_CUSTOM_SYSTEM_PROMPT_INSTRUCTIONS_LENGTH} characters
+										{MAX_CUSTOM_SYSTEM_PROMPT_INSTRUCTIONS_LENGTH} {t('characters')}
 									</div>
 									<Button
 										size='sm'
@@ -1433,7 +1442,7 @@ function ConfigTab({ enabled }: { enabled: boolean }) {
 										onClick={handleCustomSystemPromptInstructionsSave}
 										disabled={setConfig.isPending || !hasCustomSystemPromptInstructionsChanges}
 									>
-										Save
+										{t('Save')}
 									</Button>
 								</div>
 							</>
@@ -1442,10 +1451,9 @@ function ConfigTab({ enabled }: { enabled: boolean }) {
 
 					<div className='flex items-center justify-between gap-4'>
 						<div>
-							<div className='text-sm'>YOLO mode</div>
+							<div className='text-sm'>{t('YOLO mode')}</div>
 							<div className='text-xs text-muted-foreground'>
-								Open pull requests automatically after each run, without human review. Recommendations
-								with a PR are marked as applied.
+								{t('Open pull requests automatically after each run, without human review. Recommendations with a PR are marked as applied.')}
 							</div>
 						</div>
 						<Switch
@@ -1458,9 +1466,9 @@ function ConfigTab({ enabled }: { enabled: boolean }) {
 					{yoloEnabled && (
 						<div className='flex items-center justify-between gap-4'>
 							<div>
-								<div className='text-sm'>Max pull requests per run</div>
+								<div className='text-sm'>{t('Max pull requests per run')}</div>
 								<div className='text-xs text-muted-foreground'>
-									Highest-impact recommendations go first
+									{t('Highest-impact recommendations go first')}
 								</div>
 							</div>
 							<div className='w-72'>
@@ -1475,7 +1483,7 @@ function ConfigTab({ enabled }: { enabled: boolean }) {
 									<SelectContent>
 										{MAX_AUTO_PR_OPTIONS.map((n) => (
 											<SelectItem key={n} value={String(n)}>
-												{n === 1 ? '1 pull request' : `${n} pull requests`}
+											{n === 1 ? t('1 pull request') : t('{count} pull requests').replace('{count}', String(n))}
 											</SelectItem>
 										))}
 									</SelectContent>

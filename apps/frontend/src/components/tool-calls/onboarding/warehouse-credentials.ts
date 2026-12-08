@@ -130,7 +130,7 @@ export function buildWarehouseCredentials(
 				schemaName: database,
 				awsAccessKeyId: values.awsAccessKeyId,
 				awsSecretAccessKey: values.awsSecretAccessKey,
-				awsSessionToken: values.awsSessionToken || undefined,
+				awsSessionToken: values.awsSessionToken,
 			};
 		case 'bigquery':
 			return {
@@ -170,7 +170,7 @@ export function buildWarehouseCredentials(
 		case 'motherduck':
 			return {
 				database,
-				token: values.accessToken || undefined,
+				token: values.accessToken,
 			};
 		case 'mssql':
 			return {
@@ -188,7 +188,7 @@ export function buildWarehouseCredentials(
 								sshPort: Number(values.sshPort),
 								sshUsername: values.sshUsername,
 								sshPrivateKey: values.sshPrivateKey,
-								sshPrivateKeyPassphrase: values.sshPrivateKeyPassphrase || undefined,
+								sshPrivateKeyPassphrase: values.sshPrivateKeyPassphrase,
 								sshHostKey: values.sshHostKey || undefined,
 							},
 						}
@@ -209,7 +209,7 @@ export function buildWarehouseCredentials(
 								sshPort: Number(values.sshPort),
 								sshUsername: values.sshUsername,
 								sshPrivateKey: values.sshPrivateKey,
-								sshPrivateKeyPassphrase: values.sshPrivateKeyPassphrase || undefined,
+								sshPrivateKeyPassphrase: values.sshPrivateKeyPassphrase,
 								sshHostKey: values.sshHostKey || undefined,
 							},
 						}
@@ -230,7 +230,7 @@ export function buildWarehouseCredentials(
 								sshPort: Number(values.sshPort),
 								sshUsername: values.sshUsername,
 								sshPrivateKey: values.sshPrivateKey,
-								sshPrivateKeyPassphrase: values.sshPrivateKeyPassphrase || undefined,
+								sshPrivateKeyPassphrase: values.sshPrivateKeyPassphrase,
 								sshHostKey: values.sshHostKey || undefined,
 							},
 						}
@@ -253,7 +253,7 @@ export function buildWarehouseCredentials(
 								sshPort: Number(values.sshPort),
 								sshUsername: values.sshUsername,
 								sshPrivateKey: values.sshPrivateKey,
-								sshPrivateKeyPassphrase: values.sshPrivateKeyPassphrase || undefined,
+								sshPrivateKeyPassphrase: values.sshPrivateKeyPassphrase,
 								sshHostKey: values.sshHostKey || undefined,
 							},
 						}
@@ -307,7 +307,7 @@ function buildSnowflakeAuthentication(values: WarehouseCredentialsFormValues): R
 		case 'private_key':
 			return {
 				privateKey: values.privateKey,
-				passphrase: values.privateKeyPassphrase || undefined,
+				passphrase: values.privateKeyPassphrase,
 			};
 		case 'programmatic_access_token':
 			return { token: values.accessToken };

@@ -1,3 +1,4 @@
+import { LocalizedText, useLocale } from '@/contexts/locale.provider';
 import { useEffect } from 'react';
 import { createFileRoute, Outlet, useRouterState } from '@tanstack/react-router';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
@@ -141,6 +142,7 @@ function UsageOverview({
 	canViewChatReplay: boolean;
 	canViewUsage: boolean;
 }) {
+	const { t } = useLocale();
 	const { provider, users, credentials, feedback, tools, sources, search, splitByUser, tokenView, expandReplay } =
 		usageSearch;
 	const periodState = useUsagePeriodSettings({ canViewUsage, usageSearch, onUpdateSearch });
@@ -260,7 +262,7 @@ function UsageOverview({
 							<div className='grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-[1fr_3fr_3fr] gap-2'>
 								<div className='lg:col-span-2 xl:col-span-1'>
 									<UsageChartCard
-										title='Messages'
+										title={t("Messages")}
 										isLoading={periodState.isLoading || totalUsage.isLoading}
 										isFetching={totalUsage.isFetching}
 										isError={totalUsage.isError}
@@ -269,14 +271,14 @@ function UsageOverview({
 										series={[
 											{
 												data_key: 'totalMessages',
-												label: 'Total messages',
+													label: t('Total messages'),
 												color: 'var(--chart-1)',
 											},
 											...(canViewAllUsage
 												? [
 														{
 															data_key: 'uniqueUsers',
-															label: 'Unique users',
+															label: t('Unique users'),
 															color: 'var(--chart-2)',
 														},
 													]
@@ -286,7 +288,7 @@ function UsageOverview({
 								</div>
 
 								<UsageChartCard
-									title='Messages'
+									title={t("Messages")}
 									isLoading={periodState.isLoading || chartQuery.isLoading}
 									isFetching={chartQuery.isFetching}
 									isError={chartQuery.isError}
@@ -296,16 +298,16 @@ function UsageOverview({
 									titleAccessory={
 										<span className='text-xs text-muted-foreground'>
 											{splitUsageByUser
-												? 'Number of messages by user'
-												: 'Number of messages by source'}
+												? t('Number of messages by user')
+												: t('Number of messages by source')}
 										</span>
 									}
-									series={messagesChart.series}
+									series={messagesChart.series.map((series) => ({ ...series, label: t(series.label) }))}
 									showLegend={messagesChart.showLegend}
 								/>
 
 								<UsageChartCard
-									title={showCost ? 'Cost' : 'Tokens'}
+									title={t(showCost ? 'Cost' : 'Tokens')}
 									isLoading={periodState.isLoading || chartQuery.isLoading}
 									isFetching={chartQuery.isFetching}
 									isError={chartQuery.isError}
@@ -313,7 +315,7 @@ function UsageOverview({
 									chartType='stacked_bar'
 									xAxisLabelFormatter={(value) => formatUsageBucketLabel(value, granularity)}
 									valueFormatter={showCost ? formatUsd : undefined}
-									series={tokensChart.series}
+									series={tokensChart.series.map((series) => ({ ...series, label: t(series.label) }))}
 									showLegend={tokensChart.showLegend}
 									titleAccessory={
 										<Select
@@ -348,7 +350,7 @@ function UsageOverview({
 								isReplayExpanded && 'pt-4 md:pt-8',
 							)}
 						>
-							<h2 className='text-sm font-semibold'>Chats replay</h2>
+							<h2 className='text-sm font-semibold'><LocalizedText text={"Chats replay"} /></h2>
 							<div className='flex flex-wrap items-center gap-2'>
 								<ChatsReplaySearchBar
 									value={search}

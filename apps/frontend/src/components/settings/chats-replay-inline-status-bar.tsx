@@ -1,3 +1,5 @@
+import { formatLocaleText } from '@/contexts/locale.provider';
+import { useLocale } from '@/contexts/locale.provider';
 import { ChevronUp, ChevronDown } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -18,6 +20,7 @@ const DOT_COLORS: Record<NavSegmentProps['color'], string> = {
 };
 
 function NavSegment({ label, current, total, color, onPrev, onNext }: NavSegmentProps) {
+	const { t: translateSettingsTemplate } = useLocale();
 	const isSingle = total === 1;
 	return (
 		<div className='flex h-6.5 items-center gap-1.5 pl-2.5 pr-0.5 border-r border-border last:border-r-0'>
@@ -34,7 +37,7 @@ function NavSegment({ label, current, total, color, onPrev, onNext }: NavSegment
 					className='rounded-full hover:rounded-full'
 					onClick={onPrev}
 					disabled={!isSingle && current <= 1}
-					aria-label={`Previous ${label}`}
+					aria-label={formatLocaleText(translateSettingsTemplate, "Previous {0}", [label])}
 				>
 					<ChevronUp className='size-3.5' />
 				</Button>
@@ -44,7 +47,7 @@ function NavSegment({ label, current, total, color, onPrev, onNext }: NavSegment
 					className='rounded-full hover:rounded-full'
 					onClick={onNext}
 					disabled={!isSingle && current >= total}
-					aria-label={`Next ${label}`}
+					aria-label={formatLocaleText(translateSettingsTemplate, "Next {0}", [label])}
 				>
 					<ChevronDown className='size-3.5' />
 				</Button>
@@ -88,6 +91,8 @@ export function InlineStatusBar({
 	onNextError,
 	className,
 }: InlineStatusBarProps) {
+	const { t: translateSettingsText } = useLocale();
+	const { t } = useLocale();
 	if (feedbackTotal === 0 && errorTotal === 0) {
 		return null;
 	}
@@ -102,7 +107,7 @@ export function InlineStatusBar({
 		>
 			{feedbackTotal > 0 && (
 				<NavSegment
-					label={feedbackTotal > 1 ? 'feedbacks' : 'feedback'}
+					label={feedbackTotal > 1 ? t("feedbacks") : t("feedback")}
 					current={feedbackCurrent}
 					total={feedbackTotal}
 					color={feedbackColor(feedbackVote)}
@@ -112,7 +117,7 @@ export function InlineStatusBar({
 			)}
 			{errorTotal > 0 && (
 				<NavSegment
-					label={errorTotal > 1 ? 'errors' : 'error'}
+					label={errorTotal > 1 ? t("errors") : translateSettingsText("error")}
 					current={errorCurrent}
 					total={errorTotal}
 					color='red'

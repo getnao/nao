@@ -20,6 +20,7 @@ import { getShortcutLabel } from '@/lib/keyboard-shortcuts';
 import { createLocalStorage } from '@/lib/local-storage';
 import { cn } from '@/lib/utils';
 import { canSteer, messageQueueStore } from '@/stores/chat-message-queue';
+import { formatLocaleText, useLocale } from '@/contexts/locale.provider';
 
 /** While the agent runs, Enter queues the message and the swap shortcut steers, unless the user swapped them. */
 export const steerOnEnterStorage = createLocalStorage<boolean>('nao-steer-on-enter', false);
@@ -31,6 +32,7 @@ interface ChatInputMessageQueueProps {
 }
 
 export const ChatInputMessageQueue = ({ onEditMessage, onSubmitNow, onSteer }: ChatInputMessageQueueProps) => {
+	const { t } = useLocale();
 	const chatId = useChatId();
 	const { queuedMessages } = useMessageQueueStore(chatId);
 	const [isExpanded, setIsExpanded] = useState(true);
@@ -64,7 +66,7 @@ export const ChatInputMessageQueue = ({ onEditMessage, onSubmitNow, onSteer }: C
 				className='flex items-center gap-1.5 px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors cursor-pointer select-none'
 			>
 				<ChevronDown className={cn('size-3 transition-transform duration-200', !isExpanded && '-rotate-90')} />
-				<span>{describeQueue(queuedMessages)}</span>
+				<span>{describeQueue(queuedMessages, t)}</span>
 			</button>
 
 			{isExpanded && (
@@ -108,6 +110,7 @@ function SortableQueuedMessageRow({
 	onSubmitNow?: (messageId: string) => Promise<void>;
 	onSteer?: (messageId: string) => Promise<void>;
 }) {
+	const { t } = useLocale();
 	const { id: messageId, text, steer } = message;
 	const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({
 		id: messageId,
@@ -138,6 +141,7 @@ function SortableQueuedMessageRow({
 					className='shrink-0 cursor-grab active:cursor-grabbing text-muted-foreground/40 hover:text-muted-foreground touch-none'
 					{...attributes}
 					{...listeners}
+					aria-label={t('Reorder queued message')}
 				>
 					<GripVertical className={cn('size-3.5', isFirst && 'text-primary')} />
 				</button>
@@ -147,7 +151,7 @@ function SortableQueuedMessageRow({
 
 			{steer ? (
 				<span className='shrink-0 text-xs text-muted-foreground/50'>
-					Steering · read after the running tools
+					{t('Steering · read after the running tools')}
 				</span>
 			) : (
 				<QueuedMessageActions
@@ -178,12 +182,13 @@ function QueuedMessageActions({
 	onEdit: () => void;
 	onRemove: () => void;
 }) {
+	const { t } = useLocale();
 	return (
 		<div className='flex items-center shrink-0'>
 			{isFirst && (
 				<span className='group-hover:hidden flex items-center gap-1 text-xs text-muted-foreground/50'>
 					<CornerDownLeft className='size-3' />
-					<span>to submit</span>
+					<span>{t('to submit')}</span>
 				</span>
 			)}
 
@@ -196,13 +201,13 @@ function QueuedMessageActions({
 								size='icon-xs'
 								className='rounded-full'
 								type='button'
-								aria-label='Steer now'
+								aria-label={t('Steer now')}
 								onClick={onSteer}
 							>
 								<Navigation className='size-3' />
 							</Button>
 						</TooltipTrigger>
-						<TooltipContent side='top'>Steer now: read after the running tools</TooltipContent>
+						<TooltipContent side='top'>{t('Steer now: read after the running tools')}</TooltipContent>
 					</Tooltip>
 				)}
 				<Button
@@ -210,11 +215,19 @@ function QueuedMessageActions({
 					size='icon-xs'
 					className='rounded-full'
 					type='button'
+					aria-label={t('Send now')}
 					onClick={onSubmitNow}
 				>
 					<CornerDownLeft className='size-3' />
 				</Button>
-				<Button variant='ghost-muted' size='icon-xs' className='rounded-full' type='button' onClick={onEdit}>
+				<Button
+					variant='ghost-muted'
+					size='icon-xs'
+					className='rounded-full'
+					type='button'
+					aria-label={t('Edit queued message')}
+					onClick={onEdit}
+				>
 					<Pencil className='size-3' />
 				</Button>
 				<Button
@@ -222,6 +235,7 @@ function QueuedMessageActions({
 					size='icon-xs'
 					className='hover:text-destructive rounded-full'
 					type='button'
+					aria-label={t('Remove queued message')}
 					onClick={onRemove}
 				>
 					<Trash2 className='size-3' />
@@ -242,6 +256,7 @@ export function SteerOrQueueButton({
 	isDraftSteerable: boolean;
 	onSend: (event: React.MouseEvent<HTMLButtonElement>) => void;
 }) {
+	const { t } = useLocale();
 	const [steerOnEnter] = useLocalStorage(steerOnEnterStorage);
 	const isModifierHeld = useIsModifierHeld();
 	const steers = isDraftSteerable && steerOnEnter !== isModifierHeld;
@@ -254,25 +269,30 @@ export function SteerOrQueueButton({
 					disabled={disabled}
 					onClick={onSend}
 					type='button'
-					aria-label={steers ? 'Steer' : 'Queue'}
+					aria-label={t(steers ? 'Steer' : 'Queue')}
 					icon={steers ? <Navigation className='size-3.5' /> : undefined}
 				/>
 			</TooltipTrigger>
 			<TooltipContent side='top' className='max-w-60'>
 				{!isDraftSteerable
-					? 'Queue: sent after the answer. Only text messages can steer the running agent.'
+					? t('Queue: sent after the answer. Only text messages can steer the running agent.')
 					: steerOnEnter
-						? `Steer: read after the running tools. ${swapShortcut} to queue it for after the answer.`
-						: `Queue: sent after the answer. ${swapShortcut} to steer, read after the running tools.`}
+						? formatLocaleText(t, 'Steer: read after the running tools. {0} to queue it for after the answer.', [swapShortcut])
+						: formatLocaleText(t, 'Queue: sent after the answer. {0} to steer, read after the running tools.', [swapShortcut])}
 			</TooltipContent>
 		</Tooltip>
 	);
 }
 
-function describeQueue(messages: QueuedMessage[]): string {
+function describeQueue(messages: QueuedMessage[], t: (text: string) => string): string {
 	const steeringCount = messages.filter((message) => message.steer).length;
 	const queuedCount = messages.length - steeringCount;
-	return [steeringCount && `${steeringCount} steering`, queuedCount && `${queuedCount} queued`]
-		.filter(Boolean)
-		.join(' · ');
+	const descriptions: string[] = [];
+	if (steeringCount > 0) {
+		descriptions.push(formatLocaleText(t, '{0} steering', [steeringCount]));
+	}
+	if (queuedCount > 0) {
+		descriptions.push(formatLocaleText(t, '{0} queued', [queuedCount]));
+	}
+	return descriptions.join(' · ');
 }

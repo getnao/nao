@@ -2,6 +2,7 @@ import type { LucideIcon } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { SimpleTooltip } from '@/components/ui/tooltip';
+import { useLocale } from '@/contexts/locale.provider';
 import { cn } from '@/lib/utils';
 
 export interface IconSegmentedToggleOption<Value extends string> {
@@ -29,6 +30,7 @@ export function IconSegmentedToggle<Value extends string>({
 	showLabels = false,
 	showIcons = true,
 }: IconSegmentedToggleProps<Value>) {
+	const { t } = useLocale();
 	return (
 		<div className={cn('flex items-center gap-1.5 rounded-full border p-0.5', className)}>
 			{options.map(({ value: option, label, icon: Icon }) => {
@@ -44,17 +46,17 @@ export function IconSegmentedToggle<Value extends string>({
 						)}
 						onClick={() => onValueChange(option)}
 						disabled={disabled}
-						aria-label={label}
+						aria-label={t(label)}
 						aria-pressed={value === option}
 					>
 						{showIcons && Icon && <Icon className='size-3' strokeWidth={2.25} />}
-						{showLabels && <span className='truncate'>{label}</span>}
+						{showLabels && <span className='truncate'>{t(label)}</span>}
 					</Button>
 				);
 				return showLabels ? (
 					button
 				) : (
-					<SimpleTooltip key={option} content={label}>
+					<SimpleTooltip key={option} content={t(label)}>
 						{button}
 					</SimpleTooltip>
 				);

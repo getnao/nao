@@ -1,3 +1,5 @@
+import { formatLocaleText } from '@/contexts/locale.provider';
+import { useLocale, LocalizedText } from '@/contexts/locale.provider';
 import { columnSecurityTableKey, normalizeUserGroupColumnPolicies } from '@nao/shared';
 import { LockKeyhole } from 'lucide-react';
 import type { SensitiveColumnDefinition, UserGroupColumnPolicies } from '@nao/shared';
@@ -18,6 +20,8 @@ export function UserGroupColumnRows({
 	isLicensed: boolean;
 	onChange: (policies: UserGroupColumnPolicies) => void;
 }) {
+	const { t: translateSettingsTemplate } = useLocale();
+	const { t } = useLocale();
 	const policy = policies.policies.find(
 		(candidate) => columnSecurityTableKey(candidate) === columnSecurityTableKey(table),
 	);
@@ -35,8 +39,8 @@ export function UserGroupColumnRows({
 					<Checkbox
 						checked={granted.has(column)}
 						disabled={!isLicensed}
-						title={!isLicensed ? 'Sensitive-field access requires an Enterprise license.' : undefined}
-						aria-label={`Make ${column} visible on ${table.table}`}
+						title={!isLicensed ? t("Sensitive-field access requires an Enterprise license.") : undefined}
+						aria-label={formatLocaleText(translateSettingsTemplate, "Make {0} visible on {1}", [column, table.table])}
 						onCheckedChange={(checked) => onChange(updatePolicy(policies, table, column, checked === true))}
 					/>
 					<LockKeyhole aria-hidden='true' className='size-4 shrink-0 text-amber-600 dark:text-amber-400' />
@@ -44,7 +48,7 @@ export function UserGroupColumnRows({
 						{column}
 					</span>
 					<span className='shrink-0 text-[10px] text-muted-foreground'>
-						{granted.has(column) ? 'Visible' : 'Hidden'}
+						{granted.has(column) ? <LocalizedText text={"Visible"} /> : <LocalizedText text={"Hidden"} />}
 					</span>
 				</li>
 			))}

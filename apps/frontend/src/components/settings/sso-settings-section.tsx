@@ -1,3 +1,4 @@
+import { LocalizedText, useLocale } from '@/contexts/locale.provider';
 import { useQuery } from '@tanstack/react-query';
 
 import { LockedFieldset } from '@/components/settings/locked-fieldset';
@@ -24,6 +25,7 @@ const SSO_OPTIONS = [
 ] as const;
 
 export function SsoSettingsSection() {
+	const { t } = useLocale();
 	const features = useLicenseFeatures();
 	const isSsoEnabled = features.data?.sso === true;
 	const oidcConfig = useQuery({
@@ -41,8 +43,8 @@ export function SsoSettingsSection() {
 
 	return (
 		<SettingsCard
-			title='Company sign-in (SSO)'
-			description='Let people sign in with their existing work account. Configured with environment variables on the server.'
+			title={t("Company sign-in (SSO)")}
+			description={t("Let people sign in with their existing work account. Configured with environment variables on the server.")}
 			action={!isSsoEnabled ? <UpgradeToEnterprise /> : undefined}
 		>
 			<LockedFieldset disabled={!isSsoEnabled}>
@@ -55,7 +57,7 @@ export function SsoSettingsSection() {
 								oidcConfig.data ? (
 									<div className='flex items-center gap-2'>
 										<span className='text-sm text-foreground'>{oidcConfig.data.providerName}</span>
-										<Badge variant='success'>Active</Badge>
+										<Badge variant='success'><LocalizedText text={"Active"} /></Badge>
 									</div>
 								) : (
 									<QueryStatusBadge
@@ -120,12 +122,12 @@ function QueryStatusBadge({
 	inactiveLabel: string;
 }) {
 	if (isLoading) {
-		return <Badge variant='secondary'>Checking…</Badge>;
+		return <Badge variant='secondary'><LocalizedText text={"Checking…"} /></Badge>;
 	}
 
 	if (isError) {
-		return <Badge variant='secondary'>Unavailable</Badge>;
+		return <Badge variant='secondary'><LocalizedText text={"Unavailable"} /></Badge>;
 	}
 
-	return <Badge variant={active ? 'success' : 'secondary'}>{active ? 'Active' : inactiveLabel}</Badge>;
+	return <Badge variant={active ? 'success' : 'secondary'}>{active ? <LocalizedText text={"Active"} /> : inactiveLabel}</Badge>;
 }

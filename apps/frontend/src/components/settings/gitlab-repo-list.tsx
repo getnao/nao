@@ -1,3 +1,4 @@
+import { useLocale } from '@/contexts/locale.provider';
 import { useQuery } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import type { inferRouterOutputs } from '@trpc/server';
@@ -17,10 +18,11 @@ interface GitlabRepoListProps {
 
 /** Searchable, paginated list of the connected user's GitLab projects. */
 export function GitlabRepoList(props: GitlabRepoListProps) {
+	const { t } = useLocale();
 	return (
 		<RepoList<GitlabProject>
 			{...props}
-			searchPlaceholder='Search projects...'
+			searchPlaceholder={t("Search projects...")}
 			resourceNounPlural='projects'
 			useItems={({ page, search }) => {
 				const projects = useQuery({

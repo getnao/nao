@@ -1,3 +1,5 @@
+import { formatLocaleText } from '@/contexts/locale.provider';
+import { LocalizedText, useLocale } from '@/contexts/locale.provider';
 import {
 	BACKGROUND_MODEL_CATEGORIES,
 	BACKGROUND_MODEL_CATEGORY_DESCRIPTIONS,
@@ -33,6 +35,8 @@ interface DefaultModelsSectionProps {
 }
 
 export function DefaultModelsSection({ isAdmin }: DefaultModelsSectionProps) {
+	const { t: translateSettingsText } = useLocale();
+	const { t } = useLocale();
 	const queryClient = useQueryClient();
 	const { data } = useQuery(trpc.project.getDefaultModels.queryOptions());
 	const invalidate = () =>
@@ -73,23 +77,21 @@ export function DefaultModelsSection({ isAdmin }: DefaultModelsSectionProps) {
 
 	return (
 		<SettingsCard
-			title='Default models'
-			description='Pick which models nao uses when nothing selects one explicitly. Every "nao default" shows the model it currently resolves to, so you can see what changes when you pick another one.'
+			title={t("Default models")}
+			description={t("Pick which models nao uses when nothing selects one explicitly. Every \"nao default\" shows the model it currently resolves to, so you can see what changes when you pick another one.")}
 		>
 			{!hasModels ? (
-				<p className='text-sm text-muted-foreground'>
-					No models are available yet. Configure an LLM provider in the{' '}
-					<span className='font-medium text-foreground'>LLM Configuration</span> section above.
-				</p>
+				<p className='text-sm text-muted-foreground'><LocalizedText text={"No models are available yet. Configure an LLM provider in the"} />{' '}
+					<span className='font-medium text-foreground'><LocalizedText text={"LLM Configuration"} /></span><LocalizedText text={" section above."} /></p>
 			) : (
 				<div className='flex flex-col gap-8'>
 					<SettingsGroup
-						title='Chat & integrations'
-						description='The model that answers users, in the chat and in every connected messaging tool.'
+						title={t("Chat & integrations")}
+						description={t("The model that answers users, in the chat and in every connected messaging tool.")}
 					>
 						<ModelSelectField
-							label='New chats'
-							description='The model the chat picker starts on. Users can still switch models while chatting.'
+							label={t("New chats")}
+							description={t("The model the chat picker starts on. Users can still switch models while chatting.")}
 							value={settings?.chat}
 							defaultOption={{ label: 'nao default', model: builtInDefaults?.chat }}
 							availableModels={availableModels}
@@ -116,12 +118,10 @@ export function DefaultModelsSection({ isAdmin }: DefaultModelsSectionProps) {
 										to='/settings/project/integrations'
 										search={{ tab: 'nao-mcp' }}
 										className={SETTINGS_LINK_CLASS}
-									>
-										nao MCP · ask_nao
-										<SettingsLinkArrow />
+									><LocalizedText text={translateSettingsText("nao MCP · ask_nao")} /><SettingsLinkArrow />
 									</Link>
 								}
-								description='The model nao answers with when external AI clients ask through the nao MCP endpoint.'
+								description={t("The model nao answers with when external AI clients ask through the nao MCP endpoint.")}
 								value={data.mcpSubAgentModel}
 								unavailableWarning='The selected model is no longer offered to users. ask_nao falls back to another available model until you pick a new one.'
 								defaultOption={{ label: 'Default chat model', model: chatDefault }}
@@ -133,16 +133,16 @@ export function DefaultModelsSection({ isAdmin }: DefaultModelsSectionProps) {
 					</SettingsGroup>
 
 					<SettingsGroup
-						title='Background tasks'
-						description='Helpers that run without a user picking a model.'
+						title={t("Background tasks")}
+						description={t("Helpers that run without a user picking a model.")}
 					>
 						<ModeToggle mode={mode} onChange={handleModeChange} disabled={disabled} />
 
 						{mode === 'single' ? (
 							<>
 								<ModelSelectField
-									label='Default for background tasks'
-									description='Used for every background task listed below.'
+									label={t("Default for background tasks")}
+									description={t("Used for every background task listed below.")}
 									value={settings?.single}
 									defaultOption={{ label: 'nao default', hint: 'a model per task' }}
 									availableModels={availableModels}
@@ -211,6 +211,7 @@ function ModeToggle({
 	onChange: (mode: BackgroundModelMode) => void;
 	disabled: boolean;
 }) {
+	const { t } = useLocale();
 	const options: { value: BackgroundModelMode; label: string }[] = [
 		{ value: 'single', label: 'One default for everything' },
 		{ value: 'perCategory', label: 'A model per task' },
@@ -232,7 +233,7 @@ function ModeToggle({
 						disabled && 'cursor-not-allowed opacity-60',
 					)}
 				>
-					{option.label}
+					{t(option.label)}
 				</button>
 			))}
 		</div>
@@ -252,6 +253,7 @@ function IntegrationModelField({
 	disabled: boolean;
 	onChange: (selection: LlmSelectedModel | null) => void;
 }) {
+	const { t: translateSettingsTemplate } = useLocale();
 	const integration = integrations.find((candidate) => candidate.id === integrationModel.integration);
 	if (!integration) {
 		return null;
@@ -271,7 +273,7 @@ function IntegrationModelField({
 					<SettingsLinkArrow />
 				</Link>
 			}
-			description={`The model used to answer questions asked in ${integration.name}.`}
+			description={formatLocaleText(translateSettingsTemplate, "The model used to answer questions asked in {0}.", [integration.name])}
 			value={integrationModel.modelSelection}
 			unavailableWarning={`The selected model is no longer offered to users. ${integration.name} keeps requesting it, so pick another model to keep answers reliable.`}
 			defaultOption={{ label: 'Default chat model', model: chatDefault }}
@@ -289,13 +291,14 @@ function BuiltInTaskModels({
 	categories: Partial<Record<BackgroundModelCategory, ResolvedModel>>;
 	availableModels: AvailableModel[];
 }) {
+	const { t } = useLocale();
 	return (
 		<dl className='grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 rounded-md border border-border bg-muted/30 px-3 py-2.5 text-xs'>
 			{BACKGROUND_MODEL_CATEGORIES.map((category) => {
 				const model = categories[category];
 				return (
 					<div key={category} className='contents'>
-						<dt className='text-muted-foreground'>{BACKGROUND_MODEL_CATEGORY_LABELS[category]}</dt>
+						<dt className='text-muted-foreground'>{t(BACKGROUND_MODEL_CATEGORY_LABELS[category])}</dt>
 						<dd className='flex items-center gap-1.5 text-foreground'>
 							{model ? (
 								<>
@@ -307,7 +310,7 @@ function BuiltInTaskModels({
 									{model.name}
 								</>
 							) : (
-								<span className='text-muted-foreground'>No model available</span>
+								<span className='text-muted-foreground'><LocalizedText text={"No model available"} /></span>
 							)}
 						</dd>
 					</div>

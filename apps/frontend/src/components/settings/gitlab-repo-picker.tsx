@@ -25,6 +25,7 @@ import GitlabIcon from '@/components/icons/gitlab-icon.svg';
 import { GitlabRepoList } from '@/components/settings/gitlab-repo-list';
 import { setActiveProjectId } from '@/lib/active-project';
 import { trpc } from '@/main';
+import { useLocale } from '@/contexts/locale.provider';
 
 interface GitLabRepoPickerProps {
 	open: boolean;
@@ -32,6 +33,7 @@ interface GitLabRepoPickerProps {
 }
 
 export function GitLabRepoPicker({ open, onOpenChange }: GitLabRepoPickerProps) {
+	const { t } = useLocale();
 	const queryClient = useQueryClient();
 	const [selected, setSelected] = useState<string | null>(null);
 	const [projectToReplace, setProjectToReplace] = useState<{
@@ -110,9 +112,9 @@ export function GitLabRepoPicker({ open, onOpenChange }: GitLabRepoPickerProps) 
 					<DialogHeader>
 						<DialogTitle className='flex items-center gap-2'>
 							<GitlabIcon className='size-5' />
-							Import from GitLab
+							{t('Import from GitLab')}
 						</DialogTitle>
-						<DialogDescription>Select a project to import as a nao project.</DialogDescription>
+						<DialogDescription>{t('Select a project to import as a nao project.')}</DialogDescription>
 					</DialogHeader>
 
 					<GitlabRepoList
@@ -129,21 +131,21 @@ export function GitLabRepoPicker({ open, onOpenChange }: GitLabRepoPickerProps) 
 							}
 							return (
 								<div className='text-xs text-amber-600 dark:text-amber-400 mt-1'>
-									Will replace existing project "{existingProject.name}".
+									{t('Will replace existing project "{projectName}".').replace('{projectName}', existingProject.name)}
 								</div>
 							);
 						}}
 					/>
 
-					{createProject.error && <p className='text-sm text-destructive'>{createProject.error.message}</p>}
+					{createProject.error && <p className='text-sm text-destructive'>{t(createProject.error.message)}</p>}
 
 					<DialogFooter>
 						<Button variant='outline' onClick={() => handleOpenChange(false)}>
-							Cancel
+							{t('Cancel')}
 						</Button>
 						<Button onClick={handleImport} disabled={isImportDisabled}>
 							{createProject.isPending && <Loader2 className='size-4 animate-spin' />}
-							{selectedReplacementProjectName ? 'Replace project' : 'Import project'}
+							{t(selectedReplacementProjectName ? 'Replace project' : 'Import project')}
 						</Button>
 					</DialogFooter>
 				</DialogContent>
@@ -152,20 +154,19 @@ export function GitLabRepoPicker({ open, onOpenChange }: GitLabRepoPickerProps) 
 			<AlertDialog open={!!projectToReplace} onOpenChange={(nextOpen) => !nextOpen && setProjectToReplace(null)}>
 				<AlertDialogContent>
 					<AlertDialogHeader>
-						<AlertDialogTitle>Replace existing project?</AlertDialogTitle>
+						<AlertDialogTitle>{t('Replace existing project?')}</AlertDialogTitle>
 						<AlertDialogDescription>
-							This will replace the files for "{projectToReplace?.projectName}" with the selected GitLab
-							project. Existing chats, members, and settings stay attached to the project.
+							{t('This will replace the files for "{projectName}" with the selected GitLab project. Existing chats, members, and settings stay attached to the project.').replace('{projectName}', projectToReplace?.projectName ?? '')}
 						</AlertDialogDescription>
 					</AlertDialogHeader>
 					<AlertDialogFooter>
-						<AlertDialogCancel disabled={createProject.isPending}>Cancel</AlertDialogCancel>
+						<AlertDialogCancel disabled={createProject.isPending}>{t('Cancel')}</AlertDialogCancel>
 						<AlertDialogAction
 							variant='destructive'
 							onClick={handleConfirmReplace}
 							disabled={createProject.isPending}
 						>
-							Replace project
+							{t('Replace project')}
 						</AlertDialogAction>
 					</AlertDialogFooter>
 				</AlertDialogContent>

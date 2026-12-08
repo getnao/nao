@@ -44,6 +44,7 @@ import { StoryMonitoringMenuItem } from '@/components/story-monitoring-dialog';
 import { StoryFolderPickerDialog, StoryMoveToFolderMenuItem } from '@/components/story-move-to-folder';
 import { describeViewedVersion, StoryVersionNav } from '@/components/story-version-nav';
 import { Button } from '@/components/ui/button';
+import { useLocale } from '@/contexts/locale.provider';
 import {
 	DropdownMenu,
 	DropdownMenuContent,
@@ -436,6 +437,7 @@ function isCustomStoryViewModeControls(controls: ViewModeControls): controls is 
 }
 
 function LiveStoryControls({ live }: { live: LiveControls }) {
+	const { t } = useLocale();
 	const {
 		isLive,
 		cachedAt,
@@ -456,11 +458,11 @@ function LiveStoryControls({ live }: { live: LiveControls }) {
 					<TooltipTrigger asChild>
 						<div className='flex items-center gap-2 border rounded-full px-2 py-0.75'>
 							<Activity className='size-3.5 text-foreground' strokeWidth={2.25} />
-							<span className='text-xs font-medium'>Live story</span>
+							<span className='text-xs font-medium'>{t('Live story')}</span>
 							<SwitchIndicator checked={isLive} />
 						</div>
 					</TooltipTrigger>
-					<TooltipContent>Live story</TooltipContent>
+					<TooltipContent>{t('Live story')}</TooltipContent>
 				</Tooltip>
 				{cachedAt && <LiveStoryTimestamp cachedAt={cachedAt} />}
 				{canRefresh && onRefresh && <StoryRefreshButton isRefreshing={isRefreshing} onRefresh={onRefresh} />}
@@ -484,7 +486,7 @@ function LiveStoryControls({ live }: { live: LiveControls }) {
 						>
 							<>
 								<Activity className='size-3.5 text-foreground' strokeWidth={2.25} />
-								<span className='text-xs font-medium'>Live story</span>
+								<span className='text-xs font-medium'>{t('Live story')}</span>
 								{isUpdating ? (
 									<Loader2 className='size-3.5 animate-spin' strokeWidth={2.25} />
 								) : (
@@ -495,7 +497,7 @@ function LiveStoryControls({ live }: { live: LiveControls }) {
 					</span>
 				</TooltipTrigger>
 				<TooltipContent>
-					{isLive ? (isUpdating ? 'Updating...' : 'Live story settings') : 'Enable live mode'}
+					{t(isLive ? (isUpdating ? 'Updating...' : 'Live story settings') : 'Enable live mode')}
 				</TooltipContent>
 			</Tooltip>
 			{isLive && cachedAt && <LiveStoryTimestamp cachedAt={cachedAt} />}

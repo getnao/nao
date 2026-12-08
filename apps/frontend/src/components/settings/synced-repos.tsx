@@ -1,3 +1,5 @@
+import { formatLocaleText } from '@/contexts/locale.provider';
+import { LocalizedText, useLocale } from '@/contexts/locale.provider';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ChevronDown, FolderGit2, GitBranch, GitPullRequest, Lock, RefreshCw } from 'lucide-react';
@@ -33,6 +35,7 @@ const UNSAVED_EDITS_REASON = 'Save or discard your edits before picking another 
  * against production and makes it the branch the tests run against.
  */
 export function SyncedRepos({ selectedPath, hasUnsavedFileChanges, onViewDiff, onOpenTests }: SyncedReposProps) {
+	const { t } = useLocale();
 	const repos = useQuery(trpc.testRun.listUpstreamRepos.queryOptions());
 	const [source, setSource] = useUpstreamTestSource();
 	const refreshBranch = useRefreshUpstreamBranch();
@@ -42,13 +45,13 @@ export function SyncedRepos({ selectedPath, hasUnsavedFileChanges, onViewDiff, o
 
 	return (
 		<ChangesSection
-			title='Synced repos'
+			title={t("Synced repos")}
 			count={repos.data.length}
 			isDefaultOpen={source !== null}
 			actions={
-				<span title='Read-only here: change them in their repository' className='px-1 text-muted-foreground'>
+				<span title={t("Read-only here: change them in their repository")} className='px-1 text-muted-foreground'>
 					<Lock className='size-3' />
-					<span className='sr-only'>Read-only</span>
+					<span className='sr-only'><LocalizedText text={"Read-only"} /></span>
 				</span>
 			}
 		>
@@ -102,11 +105,12 @@ function SyncedRepoRow({
 	onPickBranch: (branch: string | null) => void;
 	onOpenTests: () => void;
 }) {
+	const { t: translateSettingsTemplate } = useLocale();
 	return (
 		<>
 			<div className='flex h-7 min-w-0 items-center gap-1 pr-2 pl-1.5 text-xs'>
 				<FolderGit2 aria-hidden='true' className='size-3.5 shrink-0 text-muted-foreground' />
-				<span className='min-w-0 flex-1 truncate font-medium' title={`repos/${name}`}>
+				<span className='min-w-0 flex-1 truncate font-medium' title={formatLocaleText(translateSettingsTemplate, "repos/{0}", [name])}>
 					{name}
 				</span>
 				{pickedBranch && (
@@ -139,6 +143,7 @@ function RepoBranchPicker({
 	disabledReason: string | null;
 	onPick: (branch: string | null) => void;
 }) {
+	const { t: translateSettingsText } = useLocale();
 	const [isOpen, setIsOpen] = useState(false);
 	return (
 		<Popover open={isOpen} onOpenChange={setIsOpen}>
@@ -151,13 +156,13 @@ function RepoBranchPicker({
 						'h-6 max-w-full min-w-0 shrink gap-1 px-1.5 text-[11px] font-normal text-muted-foreground hover:text-foreground',
 						pickedBranch && 'text-foreground',
 					)}
-					aria-label={`Branch of ${repo}: ${pickedBranch ?? productionBranch ?? 'default'}`}
+					aria-label={formatLocaleText(translateSettingsText, "Branch of {0}: {1}", [repo, pickedBranch ?? productionBranch ?? translateSettingsText("default")])}
 					disabled={disabledReason !== null}
 					title={
 						disabledReason ??
 						(pickedBranch
-							? `Compared with ${productionBranch ?? 'the default branch'} in production`
-							: 'Production')
+							? formatLocaleText(translateSettingsText, "Compared with {0} in production", [productionBranch ?? translateSettingsText("the default branch")])
+							: translateSettingsText("Production"))
 					}
 				>
 					<GitBranch className='size-3 shrink-0' />
@@ -181,6 +186,7 @@ function RepoBranchPicker({
 }
 
 function PickedBranchActions({ source, onOpenTests }: { source: UpstreamTestSource; onOpenTests: () => void }) {
+	const { t } = useLocale();
 	const upstreamChanges = useUpstreamChanges(source);
 	const latestRun = useLatestChangesRun({
 		kind: 'upstream',
@@ -198,7 +204,7 @@ function PickedBranchActions({ source, onOpenTests }: { source: UpstreamTestSour
 			<Button
 				variant='ghost-muted'
 				size='icon-xs'
-				aria-label='Pull the latest commit'
+				aria-label={t("Pull the latest commit")}
 				title={describePullButton(source.branch, upstreamChanges.data?.commit)}
 				disabled={upstreamChanges.isFetching}
 				onClick={() => void refreshBranch(source)}
@@ -206,7 +212,7 @@ function PickedBranchActions({ source, onOpenTests }: { source: UpstreamTestSour
 				<RefreshCw className={cn(upstreamChanges.isFetching && 'animate-spin')} />
 			</Button>
 			<TestStatusButton
-				label='Test this branch'
+				label={t("Test this branch")}
 				result={latestRun}
 				disabled={!upstreamChanges.data?.changes.length}
 				onClick={onOpenTests}
@@ -216,7 +222,7 @@ function PickedBranchActions({ source, onOpenTests }: { source: UpstreamTestSour
 					href={reviewRequest.url}
 					target='_blank'
 					rel='noopener noreferrer'
-					title='Open the pull request of this branch'
+					title={t("Open the pull request of this branch")}
 					className='flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] transition-colors hover:bg-muted'
 				>
 					<GitPullRequest className='size-3 text-emerald-600 dark:text-emerald-400' />
@@ -238,7 +244,7 @@ function UpstreamBranchChanges({
 }) {
 	const upstreamChanges = useUpstreamChanges(source);
 	if (upstreamChanges.isLoading) {
-		return <SectionNote>Syncing the branch…</SectionNote>;
+		return <SectionNote><LocalizedText text={"Syncing the branch…"} /></SectionNote>;
 	}
 	if (upstreamChanges.isError) {
 		return (
@@ -248,16 +254,14 @@ function UpstreamBranchChanges({
 					type='button'
 					className='cursor-pointer text-foreground hover:underline'
 					onClick={() => upstreamChanges.refetch()}
-				>
-					Retry
-				</button>
+				><LocalizedText text={"Retry"} /></button>
 			</SectionNote>
 		);
 	}
 
 	const changes = upstreamChanges.data?.changes ?? [];
 	if (changes.length === 0) {
-		return <SectionNote>No changes vs production</SectionNote>;
+		return <SectionNote><LocalizedText text={"No changes vs production"} /></SectionNote>;
 	}
 	return (
 		<div className='flex flex-col'>

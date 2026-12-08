@@ -1,3 +1,4 @@
+import { useLocale } from '@/contexts/locale.provider';
 import { useEffect, useState } from 'react';
 
 import { SearchBar } from '@/components/search-bar';
@@ -9,6 +10,7 @@ type ChatsReplaySearchBarProps = {
 };
 
 export function ChatsReplaySearchBar({ value, onChange }: ChatsReplaySearchBarProps) {
+	const { t } = useLocale();
 	const [draft, setDraft] = useState(value ?? '');
 	const debouncedDraft = useDebouncedValue(draft, 300);
 
@@ -23,7 +25,7 @@ export function ChatsReplaySearchBar({ value, onChange }: ChatsReplaySearchBarPr
 		<SearchBar
 			value={draft}
 			onChange={setDraft}
-			placeholder='Search conversations...'
+			placeholder={t("Search conversations...")}
 			ariaLabel='Search conversations'
 			className='sm:w-72'
 		/>

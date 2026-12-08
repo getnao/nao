@@ -1,3 +1,6 @@
+import { formatLocaleText } from '@/contexts/locale.provider';
+import { useLocale } from '@/contexts/locale.provider';
+import { LocalizedText } from '@/contexts/locale.provider';
 import { useQuery } from '@tanstack/react-query';
 import { isSkillGranted, normalizeSkillsAccess } from '@nao/shared';
 import { MAX_PRELOADED_SKILLS } from '@nao/shared/types';
@@ -102,10 +105,8 @@ export function UserGroupSkills({
 			<div className='flex items-start justify-between gap-3'>
 				<p className='text-sm text-muted-foreground'>
 					{isDefaultGroup
-						? 'Choose which project skills every project member can use, and which ones load in full at the start of every chat.'
-						: 'Choose which project skills this group can use on top of All Users, and which ones load in full at the start of every chat.'}{' '}
-					Access from groups is combined.
-				</p>
+						? <LocalizedText text={"Choose which project skills every project member can use, and which ones load in full at the start of every chat."} />
+						: <LocalizedText text={"Choose which project skills this group can use on top of All Users, and which ones load in full at the start of every chat."} />}{' '}<LocalizedText text={"Access from groups is combined."} /></p>
 				{!isLicensed && <UpgradeToEnterprise />}
 			</div>
 			<UserGroupContextModeSelector
@@ -118,17 +119,15 @@ export function UserGroupSkills({
 			<div className='flex flex-wrap items-center gap-2'>
 				<Badge variant='secondary' className='w-fit whitespace-nowrap'>
 					{skillsAccess.mode === 'all'
-						? 'All skills'
+						? <LocalizedText text={"All skills"} />
 						: `${grantedSkillCount} of ${discoveredSkills.length} ${discoveredSkills.length === 1 ? 'skill' : 'skills'}`}
 				</Badge>
 				<Badge variant='secondary' className='w-fit whitespace-nowrap'>
-					{`${effectivePreloadCount} of ${MAX_PRELOADED_SKILLS} preloaded`}
+					{<LocalizedText text={"{0} of {1} preloaded"} values={[effectivePreloadCount, MAX_PRELOADED_SKILLS]} />}
 				</Badge>
 			</div>
 			{allUsersGrantsEverything && (
-				<p className='rounded-lg border bg-muted/40 p-3 text-xs text-muted-foreground'>
-					All Users already grants every skill, so this selection only matters once All Users is restricted.
-				</p>
+				<p className='rounded-lg border bg-muted/40 p-3 text-xs text-muted-foreground'><LocalizedText text={"All Users already grants every skill, so this selection only matters once All Users is restricted."} /></p>
 			)}
 			<div className='max-h-96 overflow-auto rounded-lg border'>
 				<ul className='divide-y'>
@@ -155,10 +154,7 @@ export function UserGroupSkills({
 					<SkillLoadErrorRows loadErrors={skillLoadErrors.data ?? []} />
 				</ul>
 			</div>
-			<p className='text-xs text-muted-foreground'>
-				Preloaded skills are sent with every message, which increases token usage and cost. Long skills are
-				truncated and skills over the total budget are skipped.
-			</p>
+			<p className='text-xs text-muted-foreground'><LocalizedText text={"Preloaded skills are sent with every message, which increases token usage and cost. Long skills are truncated and skills over the total budget are skipped."} /></p>
 		</div>
 	);
 }
@@ -189,26 +185,21 @@ function SkillRows({
 	onPreloadChange,
 }: SkillRowsProps) {
 	if (isLoading) {
-		return <StatusRow>Loading skills...</StatusRow>;
+		return <StatusRow><LocalizedText text={"Loading skills..."} /></StatusRow>;
 	}
 
 	if (isError) {
 		return (
 			<StatusRow>
-				<span className='text-destructive'>Failed to load skills.</span>{' '}
-				<button type='button' className='underline' onClick={onRetry}>
-					Retry
-				</button>
+				<span className='text-destructive'><LocalizedText text={"Failed to load skills."} /></span>{' '}
+				<button type='button' className='underline' onClick={onRetry}><LocalizedText text={"Retry"} /></button>
 			</StatusRow>
 		);
 	}
 
 	if (skills.length === 0 && !hasOtherRows) {
 		return (
-			<StatusRow>
-				No skills found. Add Markdown files under <code className='font-mono'>agent/skills/</code> in the
-				project context.
-			</StatusRow>
+			<StatusRow><LocalizedText text={"No skills found. Add Markdown files under "} /><code className='font-mono'><LocalizedText text={"agent/skills/"} /></code><LocalizedText text={" in the project context."} /></StatusRow>
 		);
 	}
 
@@ -243,6 +234,7 @@ function SkillRow({
 	onAccessChange: (granted: boolean) => void;
 	onPreloadChange: (preloaded: boolean) => void;
 }) {
+	const { t: translateSettingsTemplate } = useLocale();
 	const canUse = state.isGranted || state.isGrantedByAllUsers;
 	const preloadBlockedReason = describePreloadBlock(state, canUse, isAtPreloadLimit);
 
@@ -251,7 +243,7 @@ function SkillRow({
 			<Checkbox
 				id={`${idBase}-access`}
 				checked={state.isGranted}
-				aria-label={`${skill.name} skill access`}
+				aria-label={formatLocaleText(translateSettingsTemplate, "{0} skill access", [skill.name])}
 				disabled={readOnly}
 				className='disabled:cursor-default'
 				onCheckedChange={(checked) => onAccessChange(checked === true)}
@@ -265,16 +257,14 @@ function SkillRow({
 				</p>
 			</div>
 			<div className='flex shrink-0 items-center gap-2'>
-				{state.showsAccessFromAllUsers && <Badge variant='secondary'>Access from All Users</Badge>}
-				{state.isPreloaded && !canUse && <Badge variant='error'>No access</Badge>}
-				{state.isPreloadedByAllUsers && <Badge variant='secondary'>Preloaded by All Users</Badge>}
+				{state.showsAccessFromAllUsers && <Badge variant='secondary'><LocalizedText text={"Access from All Users"} /></Badge>}
+				{state.isPreloaded && !canUse && <Badge variant='error'><LocalizedText text={"No access"} /></Badge>}
+				{state.isPreloadedByAllUsers && <Badge variant='secondary'><LocalizedText text={"Preloaded by All Users"} /></Badge>}
 				<span className='flex items-center gap-2' title={preloadBlockedReason}>
-					<label htmlFor={`${idBase}-preload`} className='cursor-pointer text-xs text-muted-foreground'>
-						Preload
-					</label>
+					<label htmlFor={`${idBase}-preload`} className='cursor-pointer text-xs text-muted-foreground'><LocalizedText text={"Preload"} /></label>
 					<Switch
 						id={`${idBase}-preload`}
-						aria-label={`Preload ${skill.name}`}
+						aria-label={formatLocaleText(translateSettingsTemplate, "Preload {0}", [skill.name])}
 						checked={state.isPreloadedByAllUsers || state.isPreloaded}
 						onCheckedChange={onPreloadChange}
 						disabled={
@@ -296,11 +286,12 @@ function MissingSkillRow({
 	readOnly: boolean;
 	onRemove: () => void;
 }) {
+	const { t: translateSettingsTemplate } = useLocale();
 	return (
 		<li className='flex items-center gap-3 p-3'>
 			<Checkbox
 				checked
-				aria-label={`${skillName} skill access`}
+				aria-label={formatLocaleText(translateSettingsTemplate, "{0} skill access", [skillName])}
 				disabled={readOnly}
 				className='disabled:cursor-default'
 				onCheckedChange={onRemove}
@@ -308,7 +299,7 @@ function MissingSkillRow({
 			<span className='min-w-0 flex-1 truncate text-sm font-medium text-muted-foreground' title={skillName}>
 				{skillName}
 			</span>
-			<span className='shrink-0 text-xs text-muted-foreground'>Not found</span>
+			<span className='shrink-0 text-xs text-muted-foreground'><LocalizedText text={"Not found"} /></span>
 		</li>
 	);
 }
@@ -323,9 +314,7 @@ function SkillLoadErrorRows({ loadErrors }: { loadErrors: SkillLoadError[] }) {
 				</p>
 			</div>
 			<Badge variant='error' title={loadError.location} className='shrink-0'>
-				<TriangleAlert />
-				Failed to load
-			</Badge>
+				<TriangleAlert /><LocalizedText text={"Failed to load"} /></Badge>
 		</li>
 	));
 }

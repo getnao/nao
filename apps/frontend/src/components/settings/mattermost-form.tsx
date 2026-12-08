@@ -1,3 +1,4 @@
+import { LocalizedText, useLocale } from '@/contexts/locale.provider';
 import { useState } from 'react';
 import { useForm } from '@tanstack/react-form';
 import { ExternalLink } from 'lucide-react';
@@ -34,6 +35,7 @@ export function MattermostForm({
 	onCancel,
 	isPending,
 }: MattermostFormProps) {
+	const { t } = useLocale();
 	const [submitError, setSubmitError] = useState<string>();
 	const form = useForm({
 		defaultValues: {
@@ -67,7 +69,7 @@ export function MattermostForm({
 				}}
 				className='flex flex-col gap-4'
 			>
-				<span className='text-sm font-medium text-foreground'>Mattermost</span>
+				<span className='text-sm font-medium text-foreground'><LocalizedText text={"Mattermost"} /></span>
 
 				<div className='grid gap-3'>
 					<p className='text-[11px] text-muted-foreground leading-relaxed'>
@@ -76,11 +78,9 @@ export function MattermostForm({
 							target='_blank'
 							rel='noopener noreferrer'
 							className='inline-flex items-center gap-1 underline hover:text-foreground'
-						>
-							See how to create a Mattermost bot account
-							<ExternalLink className='size-3' />
+						><LocalizedText text={"See how to create a Mattermost bot account"} /><ExternalLink className='size-3' />
 						</a>
-						<span> People are linked automatically using their Mattermost email.</span>
+						<span><LocalizedText text={" People are linked automatically using their Mattermost email."} /></span>
 					</p>
 					<form.Field
 						name='baseUrl'
@@ -91,14 +91,12 @@ export function MattermostForm({
 					>
 						{(field) => (
 							<div className='grid gap-2'>
-								<label htmlFor='baseUrl' className='text-sm font-medium text-foreground'>
-									Server URL
-								</label>
+								<label htmlFor='baseUrl' className='text-sm font-medium text-foreground'><LocalizedText text={"Server URL"} /></label>
 								<Input
 									id='baseUrl'
 									name='baseUrl'
 									type='url'
-									placeholder='https://mattermost.example.com'
+									placeholder={t("https://mattermost.example.com")}
 									value={field.state.value}
 									onChange={(event) => field.handleChange(event.target.value)}
 									onBlur={field.handleBlur}
@@ -113,16 +111,16 @@ export function MattermostForm({
 					<PasswordField
 						form={form}
 						name='botToken'
-						label='Bot Token'
-						placeholder='Enter your Mattermost bot token'
+						label={t("Bot Token")}
+						placeholder={t("Enter your Mattermost bot token")}
 						required
 					/>
 					<form.Field name='interactiveButtonsEnabled'>
 						{(field) => (
 							<SettingsControlRow
 								id='interactiveButtonsEnabled'
-								label='Enable interactive buttons'
-								description='Adds a Stop button while nao is answering. This requires your Mattermost server to reach nao.'
+								label={t("Enable interactive buttons")}
+								description={t("Adds a Stop button while nao is answering. This requires your Mattermost server to reach nao.")}
 								control={
 									<Switch
 										id='interactiveButtonsEnabled'
@@ -148,23 +146,17 @@ export function MattermostForm({
 											<label
 												htmlFor='callbackUrl'
 												className='text-sm font-medium text-foreground'
-											>
-												Callback URL
-											</label>
+											><LocalizedText text={"Callback URL"} /></label>
 											<Input
 												id='callbackUrl'
 												name='callbackUrl'
 												type='url'
-												placeholder='https://nao.example.com'
+												placeholder={t("https://nao.example.com")}
 												value={field.state.value}
 												onChange={(event) => field.handleChange(event.target.value)}
 												onBlur={field.handleBlur}
 											/>
-											<p className='text-xs text-muted-foreground'>
-												The address your Mattermost server uses to reach nao can differ from the
-												address people use in their browser. Leave this blank unless buttons are
-												not working.
-											</p>
+											<p className='text-xs text-muted-foreground'><LocalizedText text={"The address your Mattermost server uses to reach nao can differ from the address people use in their browser. Leave this blank unless buttons are not working."} /></p>
 											{field.state.meta.errors.length > 0 && (
 												<p className='text-xs text-destructive'>{field.state.meta.errors[0]}</p>
 											)}
@@ -179,9 +171,7 @@ export function MattermostForm({
 				{submitError && <ErrorMessage message={submitError} />}
 
 				<div className='flex justify-end gap-2 pt-2'>
-					<Button variant='ghost' size='sm' type='button' onClick={handleCancel}>
-						Cancel
-					</Button>
+					<Button variant='ghost' size='sm' type='button' onClick={handleCancel}><LocalizedText text={"Cancel"} /></Button>
 					<form.Subscribe selector={(state) => [state.canSubmit, state.values] as const}>
 						{([canSubmit, values]) => (
 							<Button
@@ -190,7 +180,7 @@ export function MattermostForm({
 								variant='primary-gradient'
 								disabled={!canSubmit || !hasRequiredMattermostValues(values) || isPending}
 							>
-								{hasProjectConfig ? 'Update' : 'Save'}
+								{hasProjectConfig ? <LocalizedText text={"Update"} /> : <LocalizedText text={"Save"} />}
 							</Button>
 						)}
 					</form.Subscribe>

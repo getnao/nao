@@ -1,3 +1,4 @@
+import { LocalizedText, useLocale } from '@/contexts/locale.provider';
 import { useState } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
@@ -51,6 +52,7 @@ export function OrganizationCreditsContent({
 	activeTab?: OrganizationCreditsTab;
 	onTabChange?: (tab: OrganizationCreditsTab) => void;
 }) {
+	const { t } = useLocale();
 	const summary = useQuery(trpc.account.getCreditSummary.queryOptions());
 	const topUp = useCreditTopUp(canTopUp ? creditCheckout : undefined);
 	const [topUpAmount, setTopUpAmount] = useState('20');
@@ -65,11 +67,9 @@ export function OrganizationCreditsContent({
 		<div className='flex flex-col gap-4'>
 			{summary.data?.enabled && (
 				<>
-					<SettingsCard title='Balance'>
+					<SettingsCard title={t("Balance")}>
 						<div className='mb-3 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between'>
-							<p className='text-sm text-muted-foreground'>
-								Shared nao credits available across every project in this organization.
-							</p>
+							<p className='text-sm text-muted-foreground'><LocalizedText text={"Shared nao credits available across every project in this organization."} /></p>
 							{canTopUp && (
 								<CreditTopUpDialog
 									topUp={topUp}
@@ -85,16 +85,14 @@ export function OrganizationCreditsContent({
 									{topUp.feedback}
 								</p>
 								{topUp.showRetry && (
-									<Button variant='outline' size='sm' onClick={topUp.retryConfirmation}>
-										Check again
-									</Button>
+									<Button variant='outline' size='sm' onClick={topUp.retryConfirmation}><LocalizedText text={"Check again"} /></Button>
 								)}
 							</div>
 						)}
 						<div className='grid gap-3 sm:grid-cols-3'>
-							<CreditMetric label='Available' value={summary.data.balanceMicroUsd} />
-							<CreditMetric label='Credited' value={summary.data.lifetimeCreditedMicroUsd} />
-							<CreditMetric label='Debited' value={summary.data.lifetimeDebitedMicroUsd} />
+							<CreditMetric label={t("Available")} value={summary.data.balanceMicroUsd} />
+							<CreditMetric label={t("Credited")} value={summary.data.lifetimeCreditedMicroUsd} />
+							<CreditMetric label={t("Debited")} value={summary.data.lifetimeDebitedMicroUsd} />
 						</div>
 					</SettingsCard>
 
@@ -143,10 +141,10 @@ function CreditHistoryContent() {
 				<table className='w-full text-sm'>
 					<thead className='text-left text-muted-foreground'>
 						<tr>
-							<th className='py-2 font-medium'>Date</th>
-							<th className='py-2 font-medium'>Description</th>
-							<th className='py-2 text-right font-medium'>Change</th>
-							<th className='py-2 text-right font-medium'>Balance</th>
+							<th className='py-2 font-medium'><LocalizedText text={"Date"} /></th>
+							<th className='py-2 font-medium'><LocalizedText text={"Description"} /></th>
+							<th className='py-2 text-right font-medium'><LocalizedText text={"Change"} /></th>
+							<th className='py-2 text-right font-medium'><LocalizedText text={"Balance"} /></th>
 						</tr>
 					</thead>
 					<tbody>
@@ -161,13 +159,13 @@ function CreditHistoryContent() {
 										{entry.entryType === 'gift' && grantType === 'user_join' && (
 											<span className='ml-2 text-muted-foreground'>
 												{' '}
-												{group.grantedForUserName ?? 'Former user'}
+												{group.grantedForUserName ?? <LocalizedText text={"Former user"} />}
 											</span>
 										)}
 										{entry.entryType === 'usage' && (
 											<span className='ml-2 text-muted-foreground'>
 												{' '}
-												{group.entries.length} {group.entries.length === 1 ? 'call' : 'calls'}
+												{group.entries.length} {group.entries.length === 1 ? <LocalizedText text={"call"} /> : <LocalizedText text={"calls"} />}
 											</span>
 										)}
 									</td>
@@ -211,6 +209,7 @@ export function ManagedAiChargesContent({
 	organizationWide?: boolean;
 	showTitle?: boolean;
 }) {
+	const { t } = useLocale();
 	const pagination = useCursorPagination<ManagedAiUsageCursor>();
 	const usage = useQuery({
 		...trpc.account.listManagedAiUsage.queryOptions({
@@ -222,11 +221,11 @@ export function ManagedAiChargesContent({
 
 	return (
 		<div className='flex flex-col gap-4'>
-			<SettingsCard title={showTitle ? 'nao AI usage' : undefined}>
+			<SettingsCard title={showTitle ? t("nao AI usage") : undefined}>
 				<p className='mb-3 text-sm text-muted-foreground'>
 					{organizationWide
-						? 'Organization-wide model calls paid with nao credits.'
-						: 'Your model calls paid with nao credits.'}
+						? <LocalizedText text={"Organization-wide model calls paid with nao credits."} />
+						: <LocalizedText text={"Your model calls paid with nao credits."} />}
 				</p>
 				<div className='flex flex-col gap-2'>
 					{usage.data?.runs.map((run) => (
@@ -270,21 +269,17 @@ function CreditTopUpDialog({
 	return (
 		<Dialog>
 			<DialogTrigger asChild>
-				<Button size='sm'>Add credits</Button>
+				<Button size='sm'><LocalizedText text={"Add credits"} /></Button>
 			</DialogTrigger>
 			<DialogContent className='sm:max-w-2xl'>
 				<DialogHeader>
-					<DialogTitle>Add nao credits</DialogTitle>
-					<DialogDescription>
-						Credits are sold in US dollars and shared across every project in the organization.
-					</DialogDescription>
+					<DialogTitle><LocalizedText text={"Add nao credits"} /></DialogTitle>
+					<DialogDescription><LocalizedText text={"Credits are sold in US dollars and shared across every project in the organization."} /></DialogDescription>
 				</DialogHeader>
 
 				<div className='grid gap-5 sm:grid-cols-[minmax(0,1fr)_minmax(260px,0.8fr)]'>
 					<div className='space-y-2'>
-						<label className='block text-sm font-medium' htmlFor='credit-top-up-amount'>
-							Credit amount
-						</label>
+						<label className='block text-sm font-medium' htmlFor='credit-top-up-amount'><LocalizedText text={"Credit amount"} /></label>
 						<div className='flex items-center gap-2'>
 							<Input
 								id='credit-top-up-amount'
@@ -293,37 +288,33 @@ function CreditTopUpDialog({
 								value={topUpAmount}
 								onChange={(event) => onTopUpAmountChange(event.target.value)}
 							/>
-							<span className='text-sm text-muted-foreground'>USD</span>
+							<span className='text-sm text-muted-foreground'><LocalizedText text={"USD"} /></span>
 						</div>
-						<p className='text-xs text-muted-foreground'>Choose an amount {amountRange}.</p>
+						<p className='text-xs text-muted-foreground'><LocalizedText text={"Choose an amount "} />{amountRange}.</p>
 					</div>
 
 					<div className='rounded-md border border-border bg-muted/30 p-4'>
-						<p className='mb-3 text-sm font-medium'>Purchase summary</p>
+						<p className='mb-3 text-sm font-medium'><LocalizedText text={"Purchase summary"} /></p>
 						{topUpBreakdown ? (
 							<div className='space-y-2 text-sm'>
 								<div className='flex justify-between gap-4'>
-									<span className='text-muted-foreground'>Credits added</span>
+									<span className='text-muted-foreground'><LocalizedText text={"Credits added"} /></span>
 									<span>{formatUsdCents(topUpBreakdown.creditAmountCents)}</span>
 								</div>
 								<div className='flex justify-between gap-4'>
-									<span className='text-muted-foreground'>
-										nao platform fee ({policy.platformFeeBasisPoints / 100}%)
+									<span className='text-muted-foreground'><LocalizedText text={"nao platform fee ("} />{policy.platformFeeBasisPoints / 100}%)
 									</span>
 									<span>{formatUsdCents(topUpBreakdown.platformFeeCents)}</span>
 								</div>
 								<div className='flex justify-between gap-4 border-t border-border pt-2 font-medium'>
-									<span>Subtotal</span>
+									<span><LocalizedText text={"Subtotal"} /></span>
 									<span>{formatUsdCents(topUpBreakdown.totalAmountCents)}</span>
 								</div>
 							</div>
 						) : (
-							<p className='text-sm text-destructive'>Enter an amount {amountRange}.</p>
+							<p className='text-sm text-destructive'><LocalizedText text={"Enter an amount "} />{amountRange}.</p>
 						)}
-						<p className='mt-3 text-xs text-muted-foreground'>
-							Applicable tax is calculated by Stripe. Your card issuer may convert this USD payment and
-							charge conversion fees.
-						</p>
+						<p className='mt-3 text-xs text-muted-foreground'><LocalizedText text={"Applicable tax is calculated by Stripe. Your card issuer may convert this USD payment and charge conversion fees."} /></p>
 					</div>
 				</div>
 
@@ -333,7 +324,7 @@ function CreditTopUpDialog({
 						disabled={!topUpBreakdown || topUp.isPending}
 						onClick={() => topUpBreakdown && topUp.startCheckout(topUpBreakdown.creditAmountCents)}
 					>
-						{topUp.isPending ? 'Opening Checkout…' : 'Continue to Stripe'}
+						{topUp.isPending ? <LocalizedText text={"Opening Checkout…"} /> : <LocalizedText text={"Continue to Stripe"} />}
 					</Button>
 				</DialogFooter>
 			</DialogContent>
@@ -361,6 +352,7 @@ function summarizeLedgerGroup(group: CreditLedgerGroup) {
 }
 
 function UsageRun({ run, canViewReplay }: { run: UsageRunData; canViewReplay: boolean }) {
+	const { t } = useLocale();
 	const summary = summarizeRun(run);
 	return (
 		<details className='rounded-md border border-border'>
@@ -375,8 +367,8 @@ function UsageRun({ run, canViewReplay }: { run: UsageRunData; canViewReplay: bo
 									params={{ chatId: summary.chatId }}
 									search={{ ...DEFAULT_USAGE_SEARCH, tab: 'usage' }}
 									onClick={(event) => event.stopPropagation()}
-									aria-label='Open chat replay'
-									title='Open chat replay'
+									aria-label={t("Open chat replay")}
+									title={t("Open chat replay")}
 								>
 									<ArrowUpRight />
 								</Link>
@@ -384,13 +376,13 @@ function UsageRun({ run, canViewReplay }: { run: UsageRunData; canViewReplay: bo
 						)}
 					</div>
 					<div className='text-xs text-muted-foreground'>
-						{run.userName ?? 'Former user'} · {formatDate(run.startedAt)} · {summary.models}
+						{run.userName ?? <LocalizedText text={"Former user"} />} · {formatDate(run.startedAt)} · {summary.models}
 					</div>
 				</div>
 				<div className='text-muted-foreground'>
-					{run.events.length} {run.events.length === 1 ? 'call' : 'calls'}
+					{run.events.length} {run.events.length === 1 ? <LocalizedText text={"call"} /> : <LocalizedText text={"calls"} />}
 				</div>
-				<div className='font-mono'>{formatTokens(summary.totalTokens)} tokens</div>
+				<div className='font-mono'>{formatTokens(summary.totalTokens)}<LocalizedText text={" tokens"} /></div>
 				<div className='text-right font-mono'>
 					{summary.charge > 0 ? formatMicroUsd(summary.charge) : summary.cost}
 				</div>
@@ -399,21 +391,21 @@ function UsageRun({ run, canViewReplay }: { run: UsageRunData; canViewReplay: bo
 				<div className='mb-3 text-xs text-muted-foreground'>
 					<span>
 						{summary.status}
-						{summary.estimated ? ' · includes estimated usage' : ''}
+						{summary.estimated ? <LocalizedText text={" · includes estimated usage"} /> : ''}
 					</span>
 				</div>
 				<div className='overflow-x-auto'>
 					<table className='w-full text-sm'>
 						<thead className='text-left text-muted-foreground'>
 							<tr>
-								<th className='py-2 font-medium'>Model</th>
-								<th className='py-2 font-medium'>Type</th>
-								<th className='py-2 text-right font-medium'>Input</th>
-								<th className='py-2 text-right font-medium'>Cache read</th>
-								<th className='py-2 text-right font-medium'>Cache write</th>
-								<th className='py-2 text-right font-medium'>Output</th>
-								<th className='py-2 text-right font-medium'>Reasoning</th>
-								<th className='py-2 text-right font-medium'>Upstream cost</th>
+								<th className='py-2 font-medium'><LocalizedText text={"Model"} /></th>
+								<th className='py-2 font-medium'><LocalizedText text={"Type"} /></th>
+								<th className='py-2 text-right font-medium'><LocalizedText text={"Input"} /></th>
+								<th className='py-2 text-right font-medium'><LocalizedText text={"Cache read"} /></th>
+								<th className='py-2 text-right font-medium'><LocalizedText text={"Cache write"} /></th>
+								<th className='py-2 text-right font-medium'><LocalizedText text={"Output"} /></th>
+								<th className='py-2 text-right font-medium'><LocalizedText text={"Reasoning"} /></th>
+								<th className='py-2 text-right font-medium'><LocalizedText text={"Upstream cost"} /></th>
 							</tr>
 						</thead>
 						<tbody>
@@ -427,7 +419,7 @@ function UsageRun({ run, canViewReplay }: { run: UsageRunData; canViewReplay: bo
 										<div>{event.category}</div>
 										<div className='text-xs text-muted-foreground'>
 											{event.status}
-											{event.costSource === 'estimated' ? ' · estimated' : ''}
+											{event.costSource === 'estimated' ? <LocalizedText text={" · estimated"} /> : ''}
 										</div>
 									</td>
 									<td className='py-2 text-right font-mono'>{event.inputNoCacheTokens}</td>
@@ -437,7 +429,7 @@ function UsageRun({ run, canViewReplay }: { run: UsageRunData; canViewReplay: bo
 									<td className='py-2 text-right font-mono'>{event.outputReasoningTokens}</td>
 									<td className='py-2 text-right font-mono'>
 										{event.upstreamCostMicroUsd === null
-											? 'Unknown'
+											? <LocalizedText text={"Unknown"} />
 											: formatMicroUsd(event.upstreamCostMicroUsd)}
 									</td>
 								</tr>
@@ -543,12 +535,13 @@ function PageControls({
 	onPrevious: () => void;
 	onNext: () => void;
 }) {
+	const { t } = useLocale();
 	return (
 		<div className='mt-3 flex flex-wrap items-center justify-between gap-3'>
 			<div className='flex items-center gap-2 text-sm text-muted-foreground'>
-				<span>Rows</span>
+				<span><LocalizedText text={"Rows"} /></span>
 				<Select value={String(pageSize)} onValueChange={(value) => onPageSizeChange(Number(value) as PageSize)}>
-					<SelectTrigger size='sm' aria-label='Rows per page'>
+					<SelectTrigger size='sm' aria-label={t("Rows per page")}>
 						<SelectValue />
 					</SelectTrigger>
 					<SelectContent>
@@ -561,18 +554,14 @@ function PageControls({
 				</Select>
 			</div>
 			<div className='flex gap-2'>
-				<Button variant='outline' size='sm' disabled={!hasPrevious || isFetching} onClick={onPrevious}>
-					Previous
-				</Button>
+				<Button variant='outline' size='sm' disabled={!hasPrevious || isFetching} onClick={onPrevious}><LocalizedText text={"Previous"} /></Button>
 				<span
 					className='flex min-w-16 items-center justify-center text-sm text-muted-foreground'
 					aria-current='page'
 				>
 					{pageNumber}/{totalPages}
 				</span>
-				<Button variant='outline' size='sm' disabled={!hasNext || isFetching} onClick={onNext}>
-					Next
-				</Button>
+				<Button variant='outline' size='sm' disabled={!hasNext || isFetching} onClick={onNext}><LocalizedText text={"Next"} /></Button>
 			</div>
 		</div>
 	);

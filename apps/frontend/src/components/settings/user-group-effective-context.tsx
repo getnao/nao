@@ -1,3 +1,5 @@
+import { formatLocaleText } from '@/contexts/locale.provider';
+import { LocalizedText, useLocale } from '@/contexts/locale.provider';
 import { isDatabaseContextTableGranted, isFileTreeFileGranted, matchesDatabaseContextPattern } from '@nao/shared';
 import { ChevronRight } from 'lucide-react';
 import { useMemo, useState } from 'react';
@@ -73,6 +75,7 @@ export function UserGroupEffectiveContext({
 	onRetryDocsCatalog,
 	onRetryFilesCatalog,
 }: UserGroupEffectiveContextProps) {
+	const { t } = useLocale();
 	const [search, setSearch] = useState('');
 	const [expandedDatabaseKeys, setExpandedDatabaseKeys] = useState<Set<string>>(new Set());
 	const [expandedDocsPaths, setExpandedDocsPaths] = useState<Set<string>>(new Set());
@@ -188,7 +191,7 @@ export function UserGroupEffectiveContext({
 		<div className='flex flex-col gap-4'>
 			<div className='flex flex-wrap items-center gap-2'>
 				<Badge variant='secondary'>{mode}</Badge>
-				<Badge variant='outline'>{databaseAccess.strict ? 'Strict' : 'Not strict'}</Badge>
+				<Badge variant='outline'>{databaseAccess.strict ? <LocalizedText text={"Strict"} /> : <LocalizedText text={"Not strict"} />}</Badge>
 				<span className='text-xs text-muted-foreground'>
 					{formatCatalogCount(databaseCatalogState, allowedTables.length, 'table')} ·{' '}
 					{formatCatalogCount(docsCatalogState, allowedDocsFiles.length, 'doc')} ·{' '}
@@ -199,8 +202,8 @@ export function UserGroupEffectiveContext({
 				<Input
 					value={search}
 					onChange={(event) => setSearch(event.target.value)}
-					placeholder='Search available tables, docs, and files'
-					aria-label='Search effective context'
+					placeholder={t("Search available tables, docs, and files")}
+					aria-label={t("Search effective context")}
 				/>
 			)}
 			<div data-testid='effective-context-tree' className='h-80 overflow-auto rounded-lg border'>
@@ -218,8 +221,8 @@ export function UserGroupEffectiveContext({
 					)}
 					{showDocsTree && (
 						<ContextAccessTree
-							label='docs'
-							statusLabel='Docs'
+							label={t("docs")}
+							statusLabel={t("Docs")}
 							panelId='effective-docs-root'
 							nodes={docsNodes}
 							catalogState={docsCatalogState}
@@ -234,8 +237,8 @@ export function UserGroupEffectiveContext({
 					)}
 					{showFilesTree && (
 						<ContextAccessTree
-							label='files'
-							statusLabel='Files'
+							label={t("files")}
+							statusLabel={t("Files")}
 							panelId='effective-files-root'
 							nodes={filesNodes}
 							catalogState={filesCatalogState}
@@ -276,11 +279,13 @@ function DatabaseAccessTree({
 	onToggle: (key: string) => void;
 	onRetry?: () => void;
 }) {
+	const { t: translateSettingsTemplate } = useLocale();
+	const { t } = useLocale();
 	const status = getCatalogIssueStatus(catalogState, syncState);
 	if (status) {
 		return (
 			<ContextStatusRow
-				label='Database tables'
+				label={t("Database tables")}
 				status={status}
 				onRetry={catalogState === 'error' ? onRetry : undefined}
 			/>
@@ -297,7 +302,7 @@ function DatabaseAccessTree({
 					<DatabaseSchemaNode
 						key={group.schemas[0].key}
 						schema={group.schemas[0]}
-						label={`${group.database}/${group.schemas[0].schema}`}
+						label={formatLocaleText(translateSettingsTemplate, "{0}/{1}", [group.database, group.schemas[0].schema])}
 						databaseType={group.databaseType}
 						depth={0}
 						searching={searching}
@@ -551,12 +556,13 @@ function FolderButton({
 	badge?: string;
 	onClick: () => void;
 }) {
+	const { t: translateSettingsText } = useLocale();
 	return (
 		<button
 			type='button'
 			className='flex h-8 w-full cursor-pointer items-center gap-1 pr-2 text-left text-sm transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring'
 			style={{ paddingLeft: `${getTreeNodePadding(depth)}px` }}
-			aria-label={`${open ? 'Collapse' : 'Expand'} ${label} folder`}
+			aria-label={formatLocaleText(translateSettingsText, "{0} {1} folder", [open ? translateSettingsText("Collapse") : translateSettingsText("Expand"), label])}
 			aria-expanded={open}
 			aria-controls={panelId}
 			onClick={onClick}
@@ -578,6 +584,7 @@ function FolderButton({
 }
 
 function ContextStatusRow({ label, status, onRetry }: { label: string; status: string; onRetry?: () => void }) {
+	const { t: translateSettingsTemplate } = useLocale();
 	return (
 		<li className='flex h-9 items-center gap-2 border-b px-3 text-sm last:border-b-0'>
 			<span className='min-w-0 flex-1 truncate font-medium'>{label}</span>
@@ -590,11 +597,9 @@ function ContextStatusRow({ label, status, onRetry }: { label: string; status: s
 					size='sm'
 					variant='ghost'
 					className='h-6 px-2 text-xs'
-					aria-label={`Retry ${label.toLocaleLowerCase()}`}
+					aria-label={formatLocaleText(translateSettingsTemplate, "Retry {0}", [label.toLocaleLowerCase()])}
 					onClick={onRetry}
-				>
-					Retry
-				</Button>
+				><LocalizedText text={"Retry"} /></Button>
 			)}
 		</li>
 	);
@@ -612,8 +617,8 @@ function DynamicPatternSummary({ patterns, objects }: { patterns: string[]; obje
 	return (
 		<div className='flex flex-col gap-2 border-t pt-4'>
 			<div>
-				<h4 className='text-sm font-medium'>Dynamic table patterns</h4>
-				<p className='text-xs text-muted-foreground'>Future matching tables will also be available.</p>
+				<h4 className='text-sm font-medium'><LocalizedText text={"Dynamic table patterns"} /></h4>
+				<p className='text-xs text-muted-foreground'><LocalizedText text={"Future matching tables will also be available."} /></p>
 			</div>
 			<ul className='flex flex-wrap gap-2'>
 				{patterns.map((pattern) => {
@@ -623,7 +628,7 @@ function DynamicPatternSummary({ patterns, objects }: { patterns: string[]; obje
 							<Badge variant='secondary' className='gap-1.5 font-normal'>
 								<span className='font-mono'>{pattern}</span>
 								<span className='text-muted-foreground'>
-									{matchCount} {matchCount === 1 ? 'match' : 'matches'}
+									{matchCount} {matchCount === 1 ? <LocalizedText text={"match"} /> : <LocalizedText text={"matches"} />}
 								</span>
 							</Badge>
 						</li>

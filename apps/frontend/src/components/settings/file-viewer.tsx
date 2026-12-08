@@ -1,3 +1,4 @@
+import { LocalizedText, useLocale } from '@/contexts/locale.provider';
 import {
 	addContextFileHeader,
 	findContextTableFolder,
@@ -137,7 +138,7 @@ export function FileViewer({
 		return (
 			<div className='flex flex-col items-center justify-center h-full text-muted-foreground gap-2'>
 				<File className='size-10 opacity-20' />
-				<p className='text-sm'>Select a file to view its contents</p>
+				<p className='text-sm'><LocalizedText text={"Select a file to view its contents"} /></p>
 			</div>
 		);
 	}
@@ -153,7 +154,7 @@ export function FileViewer({
 	if (isError || content === undefined || hash === undefined) {
 		return (
 			<div className='flex flex-col items-center justify-center h-full text-muted-foreground gap-2'>
-				<p className='text-sm'>Failed to load file</p>
+				<p className='text-sm'><LocalizedText text={"Failed to load file"} /></p>
 			</div>
 		);
 	}
@@ -215,6 +216,7 @@ function EditableFileViewer({
 	content: string;
 	hash: string;
 }) {
+	const { t } = useLocale();
 	const queryClient = useQueryClient();
 	const openReferencedFile = useCallback((path: string) => onOpenGuidancePath(path, 'file'), [onOpenGuidancePath]);
 	const [markdownViewPreference, setMarkdownViewPreference] = useLocalStorage(markdownViewStorage);
@@ -486,7 +488,7 @@ function EditableFileViewer({
 					<FileSaveStatus
 						isDirty={isDirty}
 						isSaving={saveMutation.isPending}
-						disabledReason={isSyncWritingFiles ? 'Saving is paused until the project sync finishes.' : null}
+						disabledReason={isSyncWritingFiles ? t("Saving is paused until the project sync finishes.") : null}
 						savedAt={savedAt}
 						onSave={handleSave}
 					/>
@@ -497,7 +499,7 @@ function EditableFileViewer({
 				)}
 				{isMarkdown && hasMarkdownSourceViews && (
 					<SegmentedControl
-						label='Markdown view'
+						label={t("Markdown view")}
 						options={MARKDOWN_VIEWS}
 						value={markdownView}
 						onChange={handleMarkdownViewChange}
@@ -505,9 +507,7 @@ function EditableFileViewer({
 				)}
 				{!isEditable && (
 					<span className='flex shrink-0 items-center gap-1.5'>
-						<Lock className='size-3' />
-						Read-only
-					</span>
+						<Lock className='size-3' /><LocalizedText text={"Read-only"} /></span>
 				)}
 			</div>
 			{showRulesPreviewToolbar && (
@@ -526,9 +526,7 @@ function EditableFileViewer({
 						<ErrorMessage message={saveError.message} />
 					</div>
 					{saveError.isConflict && (
-						<Button type='button' variant='outline' size='sm' onClick={() => setIsReloadDialogOpen(true)}>
-							Reload file
-						</Button>
+						<Button type='button' variant='outline' size='sm' onClick={() => setIsReloadDialogOpen(true)}><LocalizedText text={"Reload file"} /></Button>
 					)}
 				</div>
 			)}
@@ -569,13 +567,11 @@ function EditableFileViewer({
 			<AlertDialog open={isReloadDialogOpen} onOpenChange={setIsReloadDialogOpen}>
 				<AlertDialogContent>
 					<AlertDialogHeader>
-						<AlertDialogTitle>Reload this file?</AlertDialogTitle>
-						<AlertDialogDescription>
-							The file changed on disk. Reloading it will discard your unsaved changes.
-						</AlertDialogDescription>
+						<AlertDialogTitle><LocalizedText text={"Reload this file?"} /></AlertDialogTitle>
+						<AlertDialogDescription><LocalizedText text={"The file changed on disk. Reloading it will discard your unsaved changes."} /></AlertDialogDescription>
 					</AlertDialogHeader>
 					<AlertDialogFooter>
-						<AlertDialogCancel disabled={isReloading}>Keep editing</AlertDialogCancel>
+						<AlertDialogCancel disabled={isReloading}><LocalizedText text={"Keep editing"} /></AlertDialogCancel>
 						<AlertDialogAction
 							variant='destructive'
 							isLoading={isReloading}
@@ -584,9 +580,7 @@ function EditableFileViewer({
 								event.preventDefault();
 								void handleReload();
 							}}
-						>
-							Discard and reload
-						</AlertDialogAction>
+						><LocalizedText text={"Discard and reload"} /></AlertDialogAction>
 					</AlertDialogFooter>
 				</AlertDialogContent>
 			</AlertDialog>
@@ -629,7 +623,7 @@ function ReadOnlyNote({
 					className='ml-1 text-primary underline-offset-4 hover:underline'
 					onClick={handleOpenPath}
 				>
-					{guidance.actionLabel ?? 'Open file'}
+					{guidance.actionLabel ?? <LocalizedText text={"Open file"} />}
 				</button>
 			)}
 		</div>
@@ -653,6 +647,7 @@ function MarkdownPreview({
 	status?: 'loading' | 'error';
 	header?: ReactNode;
 }) {
+	const { t } = useLocale();
 	const containerRef = useRef<HTMLDivElement>(null);
 	const markdownRef = useRef<HTMLDivElement>(null);
 	const parsedMarkdown = useMemo(() => parseMarkdownFrontmatter(content), [content]);
@@ -668,13 +663,13 @@ function MarkdownPreview({
 	});
 
 	return (
-		<section aria-label='Markdown preview' className='flex h-full min-h-0 flex-col'>
+		<section aria-label={t("Markdown preview")} className='flex h-full min-h-0 flex-col'>
 			<div ref={containerRef} className='relative min-h-0 flex-1 overflow-auto'>
 				{linesHighlight}
 				<div className='max-w-3xl mx-auto px-8 py-6'>
 					{header}
 					{status === 'loading' ? (
-						<p className='text-sm text-muted-foreground'>Loading RULES.md preview access...</p>
+						<p className='text-sm text-muted-foreground'><LocalizedText text={"Loading RULES.md preview access..."} /></p>
 					) : status === 'error' ? (
 						<ErrorMessage message='Failed to load RULES.md preview access.' />
 					) : error ? (
@@ -706,13 +701,14 @@ function RulesPreviewToolbar({
 	selectedGroupIds: string[];
 	onSelectedGroupIdsChange: (groupIds: string[]) => void;
 }) {
+	const { t } = useLocale();
 	return (
 		<div
 			role='toolbar'
-			aria-label='Rules preview options'
+			aria-label={t("Rules preview options")}
 			className='flex w-full shrink-0 items-center gap-2 border-b border-border bg-muted/20 px-4 py-1'
 		>
-			<span className='shrink-0 text-xs font-medium text-muted-foreground'>Preview as</span>
+			<span className='shrink-0 text-xs font-medium text-muted-foreground'><LocalizedText text={"Preview as"} /></span>
 			<UserGroupPicker
 				groups={groups}
 				selectedGroupIds={selectedGroupIds}
@@ -725,11 +721,12 @@ function RulesPreviewToolbar({
 
 /** The path of the file as folders leading to it; folders shrink first when space runs out, so its name stays readable. */
 function FilePathBreadcrumb({ filePath }: { filePath: string }) {
+	const { t } = useLocale();
 	const segments = filePath.replaceAll('\\', '/').split('/').filter(Boolean);
 	const fileName = segments.pop() ?? filePath;
 
 	return (
-		<nav aria-label='File path' title={filePath} className='flex min-w-0 flex-1 items-center gap-1 text-xs'>
+		<nav aria-label={t("File path")} title={filePath} className='flex min-w-0 flex-1 items-center gap-1 text-xs'>
 			<FileExplorerIcon name={fileName} type='file' path={filePath} className='mr-1 size-3 shrink-0' />
 			{segments.map((segment, index) => (
 				<span key={index} className='flex min-w-0 items-center gap-1'>
@@ -746,8 +743,7 @@ function TokenEstimate({ count }: { count: number }) {
 	return (
 		<SimpleTooltip content="Estimated tokens this file uses in the agent's context. It is approximated from the character count, not counted exactly.">
 			<span className='shrink-0 whitespace-nowrap text-muted-foreground tabular-nums'>
-				{formatTokenCount(count)} tokens
-			</span>
+				{formatTokenCount(count)}<LocalizedText text={" tokens"} /></span>
 		</SimpleTooltip>
 	);
 }

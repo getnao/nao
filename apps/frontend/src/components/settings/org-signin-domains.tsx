@@ -1,3 +1,5 @@
+import { formatLocaleText } from '@/contexts/locale.provider';
+import { LocalizedText, useLocale } from '@/contexts/locale.provider';
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, X } from 'lucide-react';
@@ -12,6 +14,8 @@ interface OrgSignInDomainsProps {
 }
 
 export function OrgSignInDomains({ isAdmin }: OrgSignInDomainsProps) {
+	const { t: translateSettingsTemplate } = useLocale();
+	const { t } = useLocale();
 	const queryClient = useQueryClient();
 	const signInDomains = useQuery(trpc.organization.getSignInDomains.queryOptions());
 	const updateDomains = useMutation(trpc.organization.updateSignInDomains.mutationOptions());
@@ -52,11 +56,11 @@ export function OrgSignInDomains({ isAdmin }: OrgSignInDomainsProps) {
 
 	return (
 		<SettingsCard
-			title='Sign-in domains'
-			description='Anyone who signs in with Google using one of these email domains automatically joins this organization. You can only add a domain once this organization has a verified member using it, and each domain can belong to a single organization.'
+			title={t("Sign-in domains")}
+			description={t("Anyone who signs in with Google using one of these email domains automatically joins this organization. You can only add a domain once this organization has a verified member using it, and each domain can belong to a single organization.")}
 		>
 			{!isAdmin ? (
-				<p className='text-sm text-muted-foreground'>Contact your admin to manage sign-in domains.</p>
+				<p className='text-sm text-muted-foreground'><LocalizedText text={"Contact your admin to manage sign-in domains."} /></p>
 			) : (
 				<div className='flex flex-col gap-4'>
 					{updateDomains.error ? (
@@ -72,7 +76,7 @@ export function OrgSignInDomains({ isAdmin }: OrgSignInDomainsProps) {
 									addDraft();
 								}
 							}}
-							placeholder='company.com'
+							placeholder={t("company.com")}
 							className='flex-1'
 							disabled={updateDomains.isPending}
 						/>
@@ -82,14 +86,12 @@ export function OrgSignInDomains({ isAdmin }: OrgSignInDomainsProps) {
 							onClick={addDraft}
 							disabled={!draft.trim() || updateDomains.isPending}
 						>
-							<Plus className='size-4' />
-							Add
-						</Button>
+							<Plus className='size-4' /><LocalizedText text={"Add"} /></Button>
 					</div>
 
 					<div className='flex flex-wrap gap-2'>
 						{domains.length === 0 ? (
-							<p className='text-sm text-muted-foreground'>No sign-in domains configured yet.</p>
+							<p className='text-sm text-muted-foreground'><LocalizedText text={"No sign-in domains configured yet."} /></p>
 						) : (
 							domains.map((domain) => (
 								<span
@@ -102,7 +104,7 @@ export function OrgSignInDomains({ isAdmin }: OrgSignInDomainsProps) {
 										onClick={() => removeDomain(domain)}
 										disabled={updateDomains.isPending}
 										className='rounded-full p-0.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50'
-										aria-label={`Remove ${domain}`}
+										aria-label={formatLocaleText(translateSettingsTemplate, "Remove {0}", [domain])}
 									>
 										<X className='size-3.5' />
 									</button>

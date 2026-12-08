@@ -1,3 +1,4 @@
+import { LocalizedText, useLocale } from '@/contexts/locale.provider';
 import { useState } from 'react';
 import { useForm } from '@tanstack/react-form';
 import { ExternalLink } from 'lucide-react';
@@ -86,6 +87,7 @@ export async function downloadTeamsManifestZip(appId: string, redirectUrl: strin
 }
 
 export function TeamsForm({ hasProjectConfig, onSubmit, onCancel, isPending, teamsRedirectUrl }: TeamsFormProps) {
+	const { t } = useLocale();
 	const [submitError, setSubmitError] = useState<string>();
 	const form = useForm({
 		defaultValues: { appId: '', appPassword: '', tenantId: '' },
@@ -117,7 +119,7 @@ export function TeamsForm({ hasProjectConfig, onSubmit, onCancel, isPending, tea
 				}}
 				className='flex flex-col gap-4'
 			>
-				<span className='text-sm font-medium text-foreground'>Microsoft Teams</span>
+				<span className='text-sm font-medium text-foreground'><LocalizedText text={"Microsoft Teams"} /></span>
 
 				<div className='grid gap-3'>
 					<p className='text-[11px] text-muted-foreground leading-relaxed'>
@@ -126,30 +128,28 @@ export function TeamsForm({ hasProjectConfig, onSubmit, onCancel, isPending, tea
 							target='_blank'
 							rel='noopener noreferrer'
 							className='inline-flex items-center gap-1 underline hover:text-foreground'
-						>
-							See how to set up the Teams integration
-							<ExternalLink className='size-3' />
+						><LocalizedText text={"See how to set up the Teams integration"} /><ExternalLink className='size-3' />
 						</a>
 					</p>
 					<PasswordField
 						form={form}
 						name='appId'
-						label='App ID'
-						placeholder='Enter your Teams App ID'
+						label={t("App ID")}
+						placeholder={t("Enter your Teams App ID")}
 						required
 					/>
 					<PasswordField
 						form={form}
 						name='appPassword'
-						label='App Password'
-						placeholder='Enter your Teams App Password'
+						label={t("App Password")}
+						placeholder={t("Enter your Teams App Password")}
 						required
 					/>
 					<PasswordField
 						form={form}
 						name='tenantId'
-						label='Tenant ID'
-						placeholder='Enter your Azure Tenant ID'
+						label={t("Tenant ID")}
+						placeholder={t("Enter your Azure Tenant ID")}
 						required
 					/>
 				</div>
@@ -157,9 +157,7 @@ export function TeamsForm({ hasProjectConfig, onSubmit, onCancel, isPending, tea
 				{submitError && <ErrorMessage message={submitError} />}
 
 				<div className='flex justify-end gap-2 pt-2'>
-					<Button variant='ghost' size='sm' type='button' onClick={handleCancel}>
-						Cancel
-					</Button>
+					<Button variant='ghost' size='sm' type='button' onClick={handleCancel}><LocalizedText text={"Cancel"} /></Button>
 					<form.Subscribe selector={(state) => [state.canSubmit, state.values] as const}>
 						{([canSubmit, values]) => (
 							<Button
@@ -168,7 +166,7 @@ export function TeamsForm({ hasProjectConfig, onSubmit, onCancel, isPending, tea
 								variant='primary-gradient'
 								disabled={!canSubmit || !hasRequiredTeamsValues(values) || isPending}
 							>
-								{hasProjectConfig ? 'Update' : 'Save'}
+								{hasProjectConfig ? <LocalizedText text={"Update"} /> : <LocalizedText text={"Save"} />}
 							</Button>
 						)}
 					</form.Subscribe>

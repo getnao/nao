@@ -3,6 +3,7 @@ import { Link, useRouter } from '@tanstack/react-router';
 import { ArrowRightLeft, Lock, SearchX, TriangleAlert } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
+import { formatLocaleText, useLocale } from '@/contexts/locale.provider';
 import { isForbiddenError, isNotFoundError } from '@/lib/trpc-error';
 
 export function StoryRouteError({ error }: { error?: unknown }) {
@@ -20,6 +21,7 @@ export function StoryRouteError({ error }: { error?: unknown }) {
 }
 
 export function StoryAccessError({ error, onRetry }: { error?: unknown; onRetry?: () => void }) {
+	const { t } = useLocale();
 	const forbidden = isForbiddenError(error);
 	const notFound = isNotFoundError(error);
 
@@ -27,21 +29,21 @@ export function StoryAccessError({ error, onRetry }: { error?: unknown; onRetry?
 		return (
 			<StoryErrorLayout
 				icon={<TriangleAlert className='size-4' aria-hidden />}
-				title='Something went wrong'
-				description="We couldn't load this story. This is likely a temporary problem, so please try again."
+				title={t('Something went wrong')}
+				description={t("We couldn't load this story. This is likely a temporary problem, so please try again.")}
 			>
-				{onRetry ? <Button onClick={onRetry}>Try again</Button> : null}
+				{onRetry ? <Button onClick={onRetry}>{t('Try again')}</Button> : null}
 				<Button asChild variant='secondary'>
-					<Link to='/'>Go home</Link>
+					<Link to='/'>{t('Go home')}</Link>
 				</Button>
 			</StoryErrorLayout>
 		);
 	}
 
-	const title = forbidden ? "You don't have access to this story" : 'Story not found';
-	const description = forbidden
+	const title = t(forbidden ? "You don't have access to this story" : 'Story not found');
+	const description = t(forbidden
 		? 'This story has not been shared with you or is unavailable with your current data access.'
-		: 'This story may have been deleted or moved.';
+		: 'This story may have been deleted or moved.');
 
 	return (
 		<StoryErrorLayout
@@ -50,7 +52,7 @@ export function StoryAccessError({ error, onRetry }: { error?: unknown; onRetry?
 			description={description}
 		>
 			<Button asChild variant='secondary'>
-				<Link to='/'>Go home</Link>
+				<Link to='/'>{t('Go home')}</Link>
 			</Button>
 		</StoryErrorLayout>
 	);
@@ -58,20 +60,21 @@ export function StoryAccessError({ error, onRetry }: { error?: unknown; onRetry?
 
 /** A story that left the chat it is opened from, e.g. after its ownership was transferred. */
 export function StoryMovedNotice({ ownerName, storyId }: { ownerName: string; storyId: string | null }) {
+	const { t } = useLocale();
 	return (
 		<StoryErrorLayout
 			icon={<ArrowRightLeft className='size-4' aria-hidden />}
-			title='This story is no longer in this chat'
+			title={t('This story is no longer in this chat')}
 			description={
 				storyId
-					? `It now belongs to ${ownerName}.`
-					: `It now belongs to ${ownerName}. Ask them to share it if you need access.`
+					? formatLocaleText(t, 'It now belongs to {0}.', [ownerName])
+					: formatLocaleText(t, 'It now belongs to {0}. Ask them to share it if you need access.', [ownerName])
 			}
 		>
 			{storyId && (
 				<Button asChild variant='secondary'>
 					<Link to='/stories/$storyId' params={{ storyId }}>
-						Open story
+						{t('Open story')}
 					</Link>
 				</Button>
 			)}

@@ -2,6 +2,7 @@ import { ArrowLeft } from 'lucide-react';
 import { useState } from 'react';
 
 import { Button } from '@/components/ui/button';
+import { useLocale } from '@/contexts/locale.provider';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useBackToApp } from '@/hooks/use-last-app-location';
 import { cn, hideIf } from '@/lib/utils';
@@ -9,6 +10,8 @@ import { cn, hideIf } from '@/lib/utils';
 const BACK_TO_APP_LABEL = 'Back to app';
 
 export function SidebarBackToApp({ isCollapsed }: { isCollapsed: boolean }) {
+	const { t } = useLocale();
+	const label = t(BACK_TO_APP_LABEL);
 	const { href, goBack } = useBackToApp();
 	const [isTooltipOpen, setIsTooltipOpen] = useState(false);
 
@@ -31,15 +34,15 @@ export function SidebarBackToApp({ isCollapsed }: { isCollapsed: boolean }) {
 						isCollapsed ? 'h-9' : '',
 					)}
 				>
-					<a href={href} onClick={handleClick} aria-label={BACK_TO_APP_LABEL}>
+					<a href={href} onClick={handleClick} aria-label={label}>
 						<ArrowLeft className='size-4 transition-transform will-change-transform group-hover:-translate-x-0.5' />
 						<span className={cn('transition-[opacity,visibility] duration-300', hideIf(isCollapsed))}>
-							{BACK_TO_APP_LABEL}
+							{label}
 						</span>
 					</a>
 				</Button>
 			</TooltipTrigger>
-			<TooltipContent side='right'>{BACK_TO_APP_LABEL}</TooltipContent>
+			<TooltipContent side='right'>{label}</TooltipContent>
 		</Tooltip>
 	);
 }

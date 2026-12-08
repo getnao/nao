@@ -1,3 +1,5 @@
+import { formatLocaleText } from '@/contexts/locale.provider';
+import { LocalizedText, useLocale } from '@/contexts/locale.provider';
 import { useForm } from '@tanstack/react-form';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Loader2, Pencil, Play, Trash2, X } from 'lucide-react';
@@ -35,6 +37,7 @@ const INHERITED_KEY_HINTS: Record<KeySource, string> = {
 };
 
 export function SettingsDecisionModels({ isAdmin }: { isAdmin: boolean }) {
+	const { t } = useLocale();
 	const settings = useQuery(trpc.decision.getSettings.queryOptions());
 	const providers = settings.data?.providers ?? [];
 	const connectedProviders = providers.filter((provider) => provider.source !== null);
@@ -43,14 +46,14 @@ export function SettingsDecisionModels({ isAdmin }: { isAdmin: boolean }) {
 	return (
 		<>
 			<SettingsCard
-				title='Decision providers'
-				description='Decision models (System 1) answer yes/no, pick-one and scoring questions in milliseconds, with a probability instead of text. A provider also set up as an LLM provider uses the same API key.'
+				title={t("Decision providers")}
+				description={t("Decision models (System 1) answer yes/no, pick-one and scoring questions in milliseconds, with a probability instead of text. A provider also set up as an LLM provider uses the same API key.")}
 			>
 				<DecisionProviders providers={providers} isAdmin={isAdmin} isLoaded={settings.isSuccess} />
 			</SettingsCard>
 
 			{connectedProviders.length > 0 && (
-				<SettingsCard title='Decision model' description='The model decisions run on.'>
+				<SettingsCard title={t("Decision model")} description={t("The model decisions run on.")}>
 					<DecisionModelPicker
 						key={`${model?.provider}/${model?.modelId}`}
 						providers={connectedProviders}
@@ -77,15 +80,16 @@ function useInvalidateDecisionSettings() {
 }
 
 function QuickEditsToggle({ isEnabled, isAdmin }: { isEnabled: boolean; isAdmin: boolean }) {
+	const { t } = useLocale();
 	const invalidate = useInvalidateDecisionSettings();
 	const setQuickEdits = useMutation(trpc.decision.setQuickEdits.mutationOptions({ onSuccess: invalidate }));
 
 	return (
-		<SettingsCard title='Quick edits' description='Changes the decision model makes without an agent run.' divide>
+		<SettingsCard title={t("Quick edits")} description={t("Changes the decision model makes without an agent run.")} divide>
 			<SettingsControlRow
 				id='decision-quick-edits'
-				label='Quick chart edits'
-				description='When a chat message only restyles a story chart (its type, legend, values, Y-axis), the decision model edits the chart in milliseconds instead of the agent.'
+				label={t("Quick chart edits")}
+				description={t("When a chat message only restyles a story chart (its type, legend, values, Y-axis), the decision model edits the chart in milliseconds instead of the agent.")}
 				control={
 					<Switch
 						id='decision-quick-edits'
@@ -139,7 +143,7 @@ function DecisionProviders({
 
 			{isAdmin && !editedProvider && available.length > 0 && (
 				<div className='grid gap-2 p-4 rounded-lg border border-dashed border-border'>
-					<label className='text-sm font-medium text-foreground'>Add Provider</label>
+					<label className='text-sm font-medium text-foreground'><LocalizedText text={"Add Provider"} /></label>
 					<div className='flex flex-wrap gap-2'>
 						{available.map((provider) => (
 							<button
@@ -156,9 +160,7 @@ function DecisionProviders({
 			)}
 
 			{isLoaded && !isAdmin && connected.length === 0 && (
-				<p className='text-sm text-muted-foreground'>
-					No decision provider is connected. Contact an admin to set one up.
-				</p>
+				<p className='text-sm text-muted-foreground'><LocalizedText text={"No decision provider is connected. Contact an admin to set one up."} /></p>
 			)}
 		</div>
 	);
@@ -236,6 +238,8 @@ function describeInheritedAccess(provider: DecisionProviderView): string {
 }
 
 function ProviderForm({ provider, onClose }: { provider: DecisionProviderView; onClose: () => void }) {
+	const { t: translateSettingsTemplate } = useLocale();
+	const { t } = useLocale();
 	const invalidate = useInvalidateDecisionSettings();
 	const upsertProvider = useMutation(trpc.decision.upsertProvider.mutationOptions());
 	const keepsSavedValues = provider.isSaved;
@@ -270,7 +274,7 @@ function ProviderForm({ provider, onClose }: { provider: DecisionProviderView; o
 		>
 			<div className='flex items-center justify-between'>
 				<span className='text-sm font-medium text-foreground'>
-					{provider.source ? 'Edit' : 'Add'} {provider.label}
+					{provider.source ? <LocalizedText text={"Edit"} /> : <LocalizedText text={"Add"} />} {provider.label}
 				</span>
 				<Button variant='ghost' size='icon-sm' onClick={onClose} type='button'>
 					<X className='size-4' />
@@ -280,9 +284,9 @@ function ProviderForm({ provider, onClose }: { provider: DecisionProviderView; o
 			<PasswordField
 				form={form}
 				name='apiKey'
-				label='API Key'
+				label={t("API Key")}
 				hint={provider.source ? INHERITED_KEY_HINTS[provider.source] : optionalKeyHint}
-				placeholder={`Enter your ${provider.label} API key`}
+				placeholder={formatLocaleText(translateSettingsTemplate, "Enter your {0} API key", [provider.label])}
 				required={provider.apiKey === 'required' && !keepsSavedValues}
 			/>
 
@@ -293,7 +297,7 @@ function ProviderForm({ provider, onClose }: { provider: DecisionProviderView; o
 					name={`credentials.${field.name}`}
 					label={field.label}
 					hint={keptValueHint}
-					placeholder={`Enter ${field.label}`}
+					placeholder={formatLocaleText(translateSettingsTemplate, "Enter {0}", [field.label])}
 					required={!keepsSavedValues}
 				/>
 			))}
@@ -301,9 +305,9 @@ function ProviderForm({ provider, onClose }: { provider: DecisionProviderView; o
 			<TextField
 				form={form}
 				name='baseUrl'
-				label='Base URL'
+				label={t("Base URL")}
 				hint={provider.requiresBaseUrl ? undefined : '(optional)'}
-				placeholder='https://…'
+				placeholder={t("https://…")}
 				required={provider.requiresBaseUrl}
 			/>
 
@@ -323,6 +327,7 @@ function DecisionModelPicker({
 	model: DecisionModel | null;
 	isAdmin: boolean;
 }) {
+	const { t } = useLocale();
 	const invalidate = useInvalidateDecisionSettings();
 	const setModel = useMutation(trpc.decision.setModel.mutationOptions({ onSuccess: invalidate }));
 	const [draft, setDraft] = useState({
@@ -348,7 +353,7 @@ function DecisionModelPicker({
 	return (
 		<div className='grid gap-4 sm:grid-cols-2'>
 			<div className='grid gap-2'>
-				<label className='text-sm font-medium text-foreground'>Provider</label>
+				<label className='text-sm font-medium text-foreground'><LocalizedText text={"Provider"} /></label>
 				<Select value={provider.provider} onValueChange={changeProvider} disabled={isDisabled}>
 					<SelectTrigger className='w-full'>
 						<SelectValue />
@@ -364,15 +369,13 @@ function DecisionModelPicker({
 			</div>
 
 			<div className='grid gap-2'>
-				<label htmlFor='decision-model-id' className='text-sm font-medium text-foreground'>
-					Model
-				</label>
+				<label htmlFor='decision-model-id' className='text-sm font-medium text-foreground'><LocalizedText text={"Model"} /></label>
 				{provider.customModels ? (
 					<>
 						<Input
 							id='decision-model-id'
 							list='decision-model-ids'
-							placeholder='Model ID'
+							placeholder={t("Model ID")}
 							value={draft.modelId}
 							disabled={isDisabled}
 							onChange={(event) => setDraft({ ...draft, modelId: event.target.value })}
@@ -411,14 +414,16 @@ function DecisionModelPicker({
 }
 
 function DecisionModelTest({ model }: { model: DecisionModel }) {
+	const { t: translateSettingsTemplate } = useLocale();
+	const { t } = useLocale();
 	const [state, setState] = useState('Checkout has been failing for every customer for the last hour.');
 	const [question, setQuestion] = useState('Is this request urgent?');
 	const test = useMutation(trpc.decision.test.mutationOptions());
 
 	return (
 		<SettingsCard
-			title='Test'
-			description={`Ask ${model.modelId} a yes/no question about a text to check that it answers.`}
+			title={t("Test")}
+			description={formatLocaleText(translateSettingsTemplate, "Ask {0} a yes/no question about a text to check that it answers.", [model.modelId])}
 		>
 			<div className='grid gap-3'>
 				<Textarea value={state} onChange={(event) => setState(event.target.value)} rows={3} />
@@ -429,17 +434,15 @@ function DecisionModelTest({ model }: { model: DecisionModel }) {
 						onClick={() => test.mutate({ model, state, question })}
 						disabled={test.isPending || !state.trim() || !question.trim()}
 					>
-						{test.isPending ? <Loader2 className='size-3.5 animate-spin' /> : <Play className='size-3.5' />}
-						Ask
-					</Button>
+						{test.isPending ? <Loader2 className='size-3.5 animate-spin' /> : <Play className='size-3.5' />}<LocalizedText text={"Ask"} /></Button>
 				</div>
 
 				{test.data && (
 					<p className='rounded-md border px-3 py-2 text-sm'>
-						<span className='font-medium'>{test.data.value ? 'Yes' : 'No'}</span>
+						<span className='font-medium'>{test.data.value ? <LocalizedText text={"Yes"} /> : <LocalizedText text={"No"} />}</span>
 						<span className='text-muted-foreground'>
 							{' '}
-							· {Math.round(test.data.probability * 100)}% probability of yes · {test.data.durationMs} ms
+							· {Math.round(test.data.probability * 100)}<LocalizedText text={"% probability of yes · "} />{test.data.durationMs} ms
 							{test.data.model && ` · ${test.data.model}`}
 						</span>
 					</p>

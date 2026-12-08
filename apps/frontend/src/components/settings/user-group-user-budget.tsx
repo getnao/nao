@@ -1,5 +1,6 @@
 /* @license Enterprise */
 
+import { LocalizedText, useLocale } from '@/contexts/locale.provider';
 import { useState } from 'react';
 import { getNextPeriodStart } from '@nao/shared/date';
 import { DEFAULT_MEMBER_BUDGET_PERIOD, MEMBER_BUDGET_SOURCE_LABELS } from '@nao/shared/member-budget';
@@ -20,10 +21,8 @@ export function UserGroupUserBudget({ userId, isLicensed }: { userId: string; is
 		<div className='flex min-w-0 flex-col gap-4'>
 			<div className='flex items-start justify-between gap-3'>
 				<div>
-					<h4 className='text-sm font-medium'>Budget</h4>
-					<p className='text-xs text-muted-foreground'>
-						Resolved from this user&apos;s personal budget, their groups and the project default.
-					</p>
+					<h4 className='text-sm font-medium'><LocalizedText text={"Budget"} /></h4>
+					<p className='text-xs text-muted-foreground'><LocalizedText text={"Resolved from this user's personal budget, their groups and the project default."} /></p>
 				</div>
 				<div className='flex shrink-0 items-center gap-2'>
 					{!isLicensed && <UpgradeToEnterprise />}
@@ -31,9 +30,7 @@ export function UserGroupUserBudget({ userId, isLicensed }: { userId: string; is
 						to='/settings/project/budgets'
 						search={{ tab: 'advanced' }}
 						className='text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground'
-					>
-						Manage all member budgets
-					</Link>
+					><LocalizedText text={"Manage all member budgets"} /></Link>
 				</div>
 			</div>
 			<LockedFieldset disabled={!isLicensed}>
@@ -44,6 +41,7 @@ export function UserGroupUserBudget({ userId, isLicensed }: { userId: string; is
 }
 
 function PersonalBudgetEditor({ userId, isLicensed }: { userId: string; isLicensed: boolean }) {
+	const { t } = useLocale();
 	const queryClient = useQueryClient();
 	const budget = useQuery({
 		...trpc.memberBudget.getForMember.queryOptions({ userId }),
@@ -84,7 +82,7 @@ function PersonalBudgetEditor({ userId, isLicensed }: { userId: string; isLicens
 	return (
 		<>
 			<BudgetLimitRow
-				description='A personal budget replaces the group and default budgets for this user.'
+				description={t("A personal budget replaces the group and default budgets for this user.")}
 				unitLabel={`per ${periodLabel}`}
 			>
 				<fieldset disabled={saveMutation.isPending} className='contents'>

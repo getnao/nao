@@ -26,6 +26,7 @@ import { areChatArtifactsEqual, collectChatArtifacts, countChatArtifacts } from 
 import { formatUsd } from '@/lib/member-budget';
 import { revealToolCall } from '@/lib/tool-call-reveal';
 import { cn } from '@/lib/utils';
+import { formatLocaleText, useLocale } from '@/contexts/locale.provider';
 
 /** Mirrors `max-w-3xl` on the conversation column. */
 const CHAT_COLUMN_MAX_WIDTH = 768;
@@ -50,6 +51,7 @@ interface ChatArtifactsMenuProps {
  * The panel is absolutely positioned, so the header rendering the menu must be positioned.
  */
 export function ChatArtifactsMenu({ chatId, chatColumnRef, panelClassName, labelClassName }: ChatArtifactsMenuProps) {
+	const { t } = useLocale();
 	const sections = useVisibleSections();
 	const { open: openSidePanel } = useSidePanelActions();
 	const artifacts = useAgentMessagesSelector(collectChatArtifacts, areChatArtifactsEqual);
@@ -105,10 +107,10 @@ export function ChatArtifactsMenu({ chatId, chatColumnRef, panelClassName, label
 					className='w-auto gap-1.5 rounded-full border px-2 hover:rounded-full'
 					onClick={toggle}
 					aria-expanded={isOpen}
-					aria-label={`Overview (${count})`}
+					aria-label={formatLocaleText(t, 'Overview ({0})', [count])}
 				>
 					<Layers className='size-3' strokeWidth={2.25} />
-					<span className={cn('text-xs', labelClassName)}>Overview</span>
+					<span className={cn('text-xs', labelClassName)}>{t('Overview')}</span>
 					{count > 0 && <ItemCount count={count} />}
 					<ChevronDown className={cn('size-3 transition-transform', isOpen && 'rotate-180')} />
 				</Button>
@@ -155,21 +157,23 @@ function useVisibleSections(): ChatPanelSection[] {
 }
 
 function BudgetBar({ budget }: { budget: TightestBudget }) {
+	const { t } = useLocale();
 	return (
 		<UsageBar
-			label='Budget'
+			label={t('Budget')}
 			detail={`${formatUsd(budget.spendUsd, 2)}/${formatUsd(budget.limitUsd)}`}
 			percent={(budget.spendUsd / budget.limitUsd) * 100}
-			hint={`${budget.label} · resets ${budget.resetLabel}`}
+			hint={formatLocaleText(t, '{0} · resets {1}', [budget.label, budget.resetLabel])}
 		/>
 	);
 }
 
 function PanelHeading({ count }: { count: number }) {
+	const { t } = useLocale();
 	return (
 		<div className='flex items-center gap-1.5 px-2 pt-1 text-xs font-medium'>
 			<Layers className='size-3.5' strokeWidth={2.25} />
-			<span>Overview</span>
+			<span>{t('Overview')}</span>
 			{count > 0 && <ItemCount count={count} />}
 		</div>
 	);
@@ -198,12 +202,13 @@ export function ChatArtifactsList({
 	onOpenFile,
 	onRevealQuery,
 }: ChatArtifactsListProps) {
+	const { t } = useLocale();
 	const storyCount = artifacts.stories.length + mentionedStories.length;
 
 	return (
 		<div className='flex max-h-96 flex-col gap-3 overflow-y-auto empty:hidden'>
 			{sections.includes('stories') && storyCount > 0 && (
-				<ArtifactSection title='Stories' count={storyCount}>
+				<ArtifactSection title={t('Stories')} count={storyCount}>
 					{artifacts.stories.map((story) => (
 						<ArtifactItem
 							key={story.id}
@@ -217,7 +222,7 @@ export function ChatArtifactsList({
 							key={story.storyId}
 							icon={<MentionedStoryIcon />}
 							label={story.title}
-							title='Mentioned in this chat'
+							title={t('Mentioned in this chat')}
 							onClick={() => onOpenMentionedStory(story)}
 						/>
 					))}
@@ -227,7 +232,7 @@ export function ChatArtifactsList({
 				<QueriesSection queries={artifacts.queries} onRevealQuery={onRevealQuery} />
 			)}
 			{sections.includes('files') && artifacts.files.length > 0 && (
-				<ArtifactSection title='Files' count={artifacts.files.length}>
+				<ArtifactSection title={t('Files')} count={artifacts.files.length}>
 					{artifacts.files.map((file) => (
 						<ArtifactItem
 							key={file.path}
@@ -250,26 +255,27 @@ function QueriesSection({
 	queries: QueryArtifact[];
 	onRevealQuery: (query: QueryArtifact) => void;
 }) {
+	const { t } = useLocale();
 	const [search, setSearch] = useState('');
 	const isLong = queries.length > QUERY_SEARCH_THRESHOLD;
 	const matchingQueries = queries.filter((query) => matchesQuerySearch(query, search));
 
 	return (
-		<ArtifactSection title='Queries' count={queries.length} defaultCollapsed={isLong}>
+		<ArtifactSection title={t('Queries')} count={queries.length} defaultCollapsed={isLong}>
 			{isLong && (
-				<SearchField value={search} onChange={setSearch} placeholder='Search queries' className='mx-1 mb-1' />
+				<SearchField value={search} onChange={setSearch} placeholder={t('Search queries')} className='mx-1 mb-1' />
 			)}
 			{matchingQueries.map((query) => (
 				<ArtifactItem
 					key={query.id}
 					icon={<Table2 className='size-3.5 text-muted-foreground' strokeWidth={2.25} />}
 					label={query.title || query.id}
-					detail={describeQuery(query)}
+					detail={describeQuery(query, t)}
 					title={query.id}
 					onClick={() => onRevealQuery(query)}
 				/>
 			))}
-			{matchingQueries.length === 0 && <p className='px-2 py-1.5 text-xs text-muted-foreground'>No match</p>}
+			{matchingQueries.length === 0 && <p className='px-2 py-1.5 text-xs text-muted-foreground'>{t('No match')}</p>}
 		</ArtifactSection>
 	);
 }
@@ -399,8 +405,8 @@ function matchesQuerySearch(query: QueryArtifact, search: string): boolean {
 	return [query.title ?? '', query.id, ...query.columns].some((text) => text.toLowerCase().includes(needle));
 }
 
-function describeQuery(query: QueryArtifact): string {
-	const rows = `${query.rowCount} ${query.rowCount === 1 ? 'row' : 'rows'}`;
-	const columns = `${query.columns.length} ${query.columns.length === 1 ? 'col' : 'cols'}`;
+function describeQuery(query: QueryArtifact, t: (text: string) => string): string {
+	const rows = `${query.rowCount} ${t(query.rowCount === 1 ? 'row' : 'rows')}`;
+	const columns = `${query.columns.length} ${t(query.columns.length === 1 ? 'col' : 'cols')}`;
 	return `${rows} · ${columns}`;
 }

@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
+import { useLocale } from '@/contexts/locale.provider';
 
 const NEWSLETTER_SUBSCRIBE_URL = 'https://licenses.getnao.io/newsletter/subscribe';
 
@@ -24,13 +25,14 @@ interface NewsletterSubscribeFormProps {
 }
 
 export function NewsletterSubscribeDialog({ open, onOpenChange }: NewsletterSubscribeDialogProps) {
+	const { t } = useLocale();
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
 			<DialogContent>
 				<DialogHeader>
-					<DialogTitle>Subscribe to the nao newsletter</DialogTitle>
+					<DialogTitle>{t('Subscribe to the nao newsletter')}</DialogTitle>
 					<DialogDescription>
-						Get product updates, release notes, and practical analytics agent tips in your inbox.
+						{t('Get product updates, release notes, and practical analytics agent tips in your inbox.')}
 					</DialogDescription>
 				</DialogHeader>
 				<NewsletterSubscribeForm />
@@ -44,6 +46,7 @@ export function NewsletterSubscribeInlineForm({ initialEmail }: NewsletterSubscr
 }
 
 function NewsletterSubscribeForm({ initialEmail = '', variant = 'dialog' }: NewsletterSubscribeFormProps) {
+	const { t } = useLocale();
 	const inputId = useId();
 	const isInline = variant === 'inline';
 	const [email, setEmail] = useState(initialEmail);
@@ -63,10 +66,10 @@ function NewsletterSubscribeForm({ initialEmail = '', variant = 'dialog' }: News
 
 		try {
 			await subscribeToNewsletter(email);
-			setMessage("You're subscribed. Thanks for following nao.");
+			setMessage(t("You're subscribed. Thanks for following nao."));
 		} catch (error) {
 			setHasError(true);
-			setMessage(error instanceof Error ? error.message : 'Could not subscribe right now.');
+			setMessage(t(error instanceof Error ? error.message : 'Could not subscribe right now.'));
 		} finally {
 			setIsSubmitting(false);
 		}
@@ -79,14 +82,14 @@ function NewsletterSubscribeForm({ initialEmail = '', variant = 'dialog' }: News
 				onSubmit={handleSubmit}
 			>
 				<label htmlFor={inputId} className='sr-only'>
-					Email address
+					{t('Email address')}
 				</label>
 				<Input
 					id={inputId}
 					type='email'
 					value={email}
 					onChange={(event) => setEmail(event.target.value)}
-					placeholder='you@example.com'
+					placeholder={t('you@example.com')}
 					required
 					className={cn(isInline ? 'h-8 w-52' : 'sm:flex-1')}
 					disabled={isSubmitting}
@@ -97,7 +100,7 @@ function NewsletterSubscribeForm({ initialEmail = '', variant = 'dialog' }: News
 					size={isInline ? 'sm' : 'default'}
 					isLoading={isSubmitting}
 				>
-					Subscribe
+					{t('Subscribe')}
 				</Button>
 			</form>
 			{message && (

@@ -1,3 +1,4 @@
+import { useLocale } from '@/contexts/locale.provider';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Pencil } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -14,6 +15,7 @@ interface EditableOrganizationNameProps {
 }
 
 export function EditableOrganizationName({ name, canEdit, children }: EditableOrganizationNameProps) {
+	const { t } = useLocale();
 	const queryClient = useQueryClient();
 	const inputRef = useRef<HTMLInputElement>(null);
 	const [isEditing, setIsEditing] = useState(false);
@@ -65,7 +67,7 @@ export function EditableOrganizationName({ name, canEdit, children }: EditableOr
 				ref={inputRef}
 				value={draft}
 				maxLength={100}
-				aria-label='Organization name'
+				aria-label={t("Organization name")}
 				onChange={(event) => setDraft(event.target.value)}
 				onBlur={submit}
 				onKeyDown={handleKeyDown}
@@ -82,7 +84,7 @@ export function EditableOrganizationName({ name, canEdit, children }: EditableOr
 				<Button
 					variant='ghost'
 					size='icon-sm'
-					aria-label='Rename organization'
+					aria-label={t("Rename organization")}
 					onClick={startEditing}
 					disabled={rename.isPending}
 				>

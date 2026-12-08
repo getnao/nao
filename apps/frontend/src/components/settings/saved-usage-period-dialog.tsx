@@ -1,3 +1,4 @@
+import { LocalizedText } from '@/contexts/locale.provider';
 import { useEffect, useRef, useState } from 'react';
 import {
 	getUsageChartBucketCount,
@@ -77,8 +78,8 @@ export function SavedUsagePeriodDialog({ open, onOpenChange, savedPeriod, onSave
 		<Dialog open={open} onOpenChange={handleOpenChange}>
 			<DialogContent className='sm:max-w-md'>
 				<DialogHeader>
-					<DialogTitle>{savedPeriod ? 'Edit period filter' : 'Create period filter'}</DialogTitle>
-					<DialogDescription>Choose the date range and grouping used by the usage charts.</DialogDescription>
+					<DialogTitle>{savedPeriod ? <LocalizedText text={"Edit period filter"} /> : <LocalizedText text={"Create period filter"} />}</DialogTitle>
+					<DialogDescription><LocalizedText text={"Choose the date range and grouping used by the usage charts."} /></DialogDescription>
 				</DialogHeader>
 				<form
 					className='grid gap-4'
@@ -89,9 +90,7 @@ export function SavedUsagePeriodDialog({ open, onOpenChange, savedPeriod, onSave
 				>
 					<div className='grid grid-cols-2 gap-3'>
 						<div className='grid gap-2'>
-							<label htmlFor='saved-usage-period-days' className='text-sm font-medium'>
-								Days
-							</label>
+							<label htmlFor='saved-usage-period-days' className='text-sm font-medium'><LocalizedText text={"Days"} /></label>
 							<Input
 								id='saved-usage-period-days'
 								type='number'
@@ -105,9 +104,7 @@ export function SavedUsagePeriodDialog({ open, onOpenChange, savedPeriod, onSave
 							/>
 						</div>
 						<div className='grid gap-2'>
-							<label htmlFor='saved-usage-period-granularity' className='text-sm font-medium'>
-								Granularity
-							</label>
+							<label htmlFor='saved-usage-period-granularity' className='text-sm font-medium'><LocalizedText text={"Granularity"} /></label>
 							<Select value={granularity} onValueChange={(value) => setGranularity(value as Granularity)}>
 								<SelectTrigger
 									id='saved-usage-period-granularity'
@@ -118,9 +115,9 @@ export function SavedUsagePeriodDialog({ open, onOpenChange, savedPeriod, onSave
 									<SelectValue />
 								</SelectTrigger>
 								<SelectContent>
-									<SelectItem value='hour'>Hourly</SelectItem>
-									<SelectItem value='day'>Daily</SelectItem>
-									<SelectItem value='month'>Monthly</SelectItem>
+									<SelectItem value='hour'><LocalizedText text={"Hourly"} /></SelectItem>
+									<SelectItem value='day'><LocalizedText text={"Daily"} /></SelectItem>
+									<SelectItem value='month'><LocalizedText text={"Monthly"} /></SelectItem>
 								</SelectContent>
 							</Select>
 						</div>
@@ -142,11 +139,9 @@ export function SavedUsagePeriodDialog({ open, onOpenChange, savedPeriod, onSave
 							size='sm'
 							disabled={isPending}
 							onClick={() => handleOpenChange(false)}
-						>
-							Cancel
-						</Button>
+						><LocalizedText text={"Cancel"} /></Button>
 						<Button type='submit' size='sm' disabled={!isValid || isPending} isLoading={isPending}>
-							{savedPeriod ? 'Save' : 'Create'}
+							{savedPeriod ? <LocalizedText text={"Save"} /> : <LocalizedText text={"Create"} />}
 						</Button>
 					</div>
 				</form>

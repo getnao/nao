@@ -23,6 +23,7 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { trpc } from '@/main';
+import { useLocale } from '@/contexts/locale.provider';
 
 type CustomEntryType = CustomMenuEntry['type'];
 
@@ -53,12 +54,13 @@ export function SidebarMenuEntryDialog({
 	onOpenChange: (open: boolean) => void;
 	onSave: (entry: CustomMenuEntry) => void;
 }) {
+	const { t } = useLocale();
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
 			<DialogContent className='sm:max-w-lg'>
 				<DialogHeader>
-					<DialogTitle>{entry ? 'Edit menu entry' : 'Add menu entry'}</DialogTitle>
-					<DialogDescription>Entries show in the sidebar for everyone in this project.</DialogDescription>
+					<DialogTitle>{t(entry ? 'Edit menu entry' : 'Add menu entry')}</DialogTitle>
+					<DialogDescription>{t('Entries show in the sidebar for everyone in this project.')}</DialogDescription>
 				</DialogHeader>
 				{open && (
 					<EntryForm
@@ -82,6 +84,7 @@ function EntryForm({
 	onCancel: () => void;
 	onSave: (entry: CustomMenuEntry) => void;
 }) {
+	const { t } = useLocale();
 	const [draft, setDraft] = useState<EntryDraft>(() => toDraft(entry));
 	const [error, setError] = useState<string | null>(null);
 	const labelId = useId();
@@ -96,7 +99,7 @@ function EntryForm({
 		event.preventDefault();
 		const parsed = sidebarMenuEntrySchema.safeParse(toEntry(draft, entry?.id ?? randomUUID(), entry?.icon ?? null));
 		if (!parsed.success || parsed.data.type === 'built-in') {
-			setError(getDraftError(draft));
+			setError(t(getDraftError(draft)));
 			return;
 		}
 		onSave(parsed.data);
@@ -104,16 +107,16 @@ function EntryForm({
 
 	return (
 		<form onSubmit={handleSubmit} className='flex flex-col gap-4'>
-			<Field label='Name' htmlFor={labelId}>
+			<Field label={t('Menu entry name')} htmlFor={labelId}>
 				<Input
 					id={labelId}
 					value={draft.label}
 					maxLength={MAX_MENU_ENTRY_LABEL_LENGTH}
-					placeholder='Apps'
+					placeholder={t('Apps')}
 					onChange={(event) => updateDraft({ label: event.target.value })}
 				/>
 			</Field>
-			<Field label='Opens' hint={typeDescription}>
+			<Field label={t('Opens')} hint={typeDescription ? t(typeDescription) : undefined}>
 				<Select value={draft.type} onValueChange={(type) => updateDraft({ type: type as CustomEntryType })}>
 					<SelectTrigger className='w-full'>
 						<SelectValue />
@@ -121,7 +124,7 @@ function EntryForm({
 					<SelectContent>
 						{ENTRY_TYPE_OPTIONS.map((option) => (
 							<SelectItem key={option.value} value={option.value}>
-								{option.label}
+								{t(option.label)}
 							</SelectItem>
 						))}
 					</SelectContent>
@@ -137,22 +140,23 @@ function EntryForm({
 			{error && <p className='text-sm text-destructive'>{error}</p>}
 			<DialogFooter>
 				<Button type='button' variant='ghost' onClick={onCancel}>
-					Cancel
+					{t('Cancel')}
 				</Button>
-				<Button type='submit'>{entry ? 'Save entry' : 'Add entry'}</Button>
+				<Button type='submit'>{t(entry ? 'Save entry' : 'Add entry')}</Button>
 			</DialogFooter>
 		</form>
 	);
 }
 
 function StoryPicker({ storyId, onChange }: { storyId: string; onChange: (storyId: string) => void }) {
+	const { t } = useLocale();
 	const stories = useQuery(trpc.story.listReferenceable.queryOptions());
 
 	return (
-		<Field label='Story'>
+		<Field label={t('Story')}>
 			<Select value={storyId || undefined} onValueChange={onChange} disabled={stories.isLoading}>
 				<SelectTrigger className='w-full'>
-					<SelectValue placeholder={stories.isLoading ? 'Loading stories…' : 'Pick a story'} />
+					<SelectValue placeholder={t(stories.isLoading ? 'Loading stories…' : 'Pick a story')} />
 				</SelectTrigger>
 				<SelectContent>
 					{(stories.data ?? []).map((story) => (
@@ -173,6 +177,7 @@ function StoriesFiltersFields({
 	filters: StoriesPageFilters;
 	onChange: (filters: StoriesPageFilters) => void;
 }) {
+	const { t } = useLocale();
 	const folders = useSharedFolderOptions();
 
 	function update(patch: Partial<StoriesPageFilters>) {
@@ -181,7 +186,7 @@ function StoriesFiltersFields({
 
 	return (
 		<div className='flex flex-col gap-4 rounded-lg border p-4'>
-			<Field label='Format'>
+			<Field label={t('Format')}>
 				<Select
 					value={filters.format}
 					onValueChange={(format) => update({ format: format as StoriesPageFilters['format'] })}
@@ -190,13 +195,13 @@ function StoriesFiltersFields({
 						<SelectValue />
 					</SelectTrigger>
 					<SelectContent>
-						<SelectItem value='any'>Any format</SelectItem>
-						<SelectItem value='classic'>Classic stories</SelectItem>
-						<SelectItem value='custom'>Custom stories (apps)</SelectItem>
+						<SelectItem value='any'>{t('Any format')}</SelectItem>
+						<SelectItem value='classic'>{t('Classic stories')}</SelectItem>
+						<SelectItem value='custom'>{t('Custom stories (apps)')}</SelectItem>
 					</SelectContent>
 				</Select>
 			</Field>
-			<Field label='Owner'>
+			<Field label={t('Owner')}>
 				<Select
 					value={filters.owner}
 					onValueChange={(owner) => update({ owner: owner as StoriesPageFilters['owner'] })}
@@ -205,13 +210,13 @@ function StoriesFiltersFields({
 						<SelectValue />
 					</SelectTrigger>
 					<SelectContent>
-						<SelectItem value='anyone'>Anyone</SelectItem>
-						<SelectItem value='me'>The person viewing</SelectItem>
-						<SelectItem value='others'>Other people</SelectItem>
+						<SelectItem value='anyone'>{t('Anyone')}</SelectItem>
+						<SelectItem value='me'>{t('The person viewing')}</SelectItem>
+						<SelectItem value='others'>{t('Other people')}</SelectItem>
 					</SelectContent>
 				</Select>
 			</Field>
-			<Field label='Start in folder'>
+			<Field label={t('Start in folder')}>
 				<Select
 					value={filters.folderId ?? ANY_FOLDER}
 					onValueChange={(folderId) => update({ folderId: folderId === ANY_FOLDER ? null : folderId })}
@@ -220,7 +225,7 @@ function StoriesFiltersFields({
 						<SelectValue />
 					</SelectTrigger>
 					<SelectContent>
-						<SelectItem value={ANY_FOLDER}>All stories</SelectItem>
+						<SelectItem value={ANY_FOLDER}>{t('All stories')}</SelectItem>
 						{folders.map((folder) => (
 							<SelectItem key={folder.id} value={folder.id}>
 								{folder.path}
@@ -230,25 +235,26 @@ function StoriesFiltersFields({
 				</Select>
 			</Field>
 			<ToggleRow
-				label='Certified only'
+				label={t('Certified only')}
 				checked={filters.certifiedOnly}
 				onChange={(certifiedOnly) => update({ certifiedOnly })}
 			/>
-			<ToggleRow label='Live only' checked={filters.liveOnly} onChange={(liveOnly) => update({ liveOnly })} />
+			<ToggleRow label={t('Live only')} checked={filters.liveOnly} onChange={(liveOnly) => update({ liveOnly })} />
 		</div>
 	);
 }
 
 function LinkField({ url, onChange }: { url: string; onChange: (url: string) => void }) {
+	const { t } = useLocale();
 	const urlId = useId();
 
 	return (
-		<Field label='URL' htmlFor={urlId}>
+		<Field label={t('URL')} htmlFor={urlId}>
 			<Input
 				id={urlId}
 				type='url'
 				value={url}
-				placeholder='https://intranet.example.com'
+				placeholder={t('https://intranet.example.com')}
 				onChange={(event) => onChange(event.target.value)}
 			/>
 		</Field>
@@ -294,7 +300,7 @@ function ToggleRow({
 	);
 }
 
-/** Only shared folders, since everyone in the project sees the entry. */
+/** 仅使用共享文件夹，因为项目中的所有人都会看到此菜单项。 */
 export function useSharedFolderOptions(): { id: string; path: string }[] {
 	const tree = useQuery(trpc.storyFolder.listTree.queryOptions({ archived: false }));
 	const folders = tree.data ?? [];

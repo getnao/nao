@@ -1,3 +1,5 @@
+import { formatLocaleText } from '@/contexts/locale.provider';
+import { LocalizedText, useLocale } from '@/contexts/locale.provider';
 import { getDefaultModelId, getModelParameterSpec, getProviderAuth, PROVIDER_META } from '@nao/backend/provider-meta';
 import { providerKind, providerLabels } from '@nao/shared/types';
 import { useForm } from '@tanstack/react-form';
@@ -74,6 +76,8 @@ export function LlmProviderForm({
 	showPlusIcon = false,
 	noWrapper = false,
 }: LlmProviderFormProps) {
+	const { t: translateSettingsText } = useLocale();
+	const { t } = useLocale();
 	const [showAdvanced, setShowAdvanced] = useState(!!initialValues?.baseUrl);
 	const [customModelInput, setCustomModelInput] = useState('');
 	const isCustomModel = (modelId: string) => !currentModels.some((m) => m.id === modelId);
@@ -201,8 +205,7 @@ export function LlmProviderForm({
 				const invalid = nameError(field.state.value);
 				return (
 					<div className='grid gap-2'>
-						<label htmlFor='provider-name' className='text-sm font-medium text-foreground'>
-							Credential name <span className='text-muted-foreground font-normal'>(required)</span>
+						<label htmlFor='provider-name' className='text-sm font-medium text-foreground'><LocalizedText text={"Credential name "} /><span className='text-muted-foreground font-normal'><LocalizedText text={"(required)"} /></span>
 						</label>
 						<Input
 							id='provider-name'
@@ -213,10 +216,10 @@ export function LlmProviderForm({
 							onBlur={field.handleBlur}
 							required
 							maxLength={80}
-							placeholder={`e.g., ${providerLabel} production`}
+							placeholder={formatLocaleText(translateSettingsText, "e.g., {0} production", [providerLabel])}
 						/>
 						<p className={`text-xs ${invalid ? 'text-destructive' : 'text-muted-foreground'}`}>
-							{invalid ?? 'Shown in model selectors and user-group access settings.'}
+							{invalid ?? <LocalizedText text={"Shown in model selectors and user-group access settings."} />}
 						</p>
 					</div>
 				);
@@ -231,9 +234,9 @@ export function LlmProviderForm({
 					className={providerMeta.requiresBaseUrl ? 'grid gap-2' : 'grid gap-2 pl-4 border-l-2 border-border'}
 				>
 					<label htmlFor='base-url' className='text-sm font-medium text-foreground'>
-						{providerMeta.baseUrlField?.label ?? 'Base URL'}{' '}
+						{providerMeta.baseUrlField?.label ?? <LocalizedText text={"Base URL"} />}{' '}
 						<span className='text-muted-foreground font-normal'>
-							{providerMeta.requiresBaseUrl ? '(required)' : '(optional)'}
+							{providerMeta.requiresBaseUrl ? <LocalizedText text={"(required)"} /> : <LocalizedText text={"(optional)"} />}
 						</span>
 					</label>
 					<Input
@@ -244,7 +247,7 @@ export function LlmProviderForm({
 						onChange={(e) => field.handleChange(e.target.value)}
 						onBlur={field.handleBlur}
 						required={providerMeta.requiresBaseUrl}
-						placeholder={`e.g., ${providerMeta.baseUrlField?.placeholder ?? providerMeta.defaultBaseUrl ?? 'http://localhost:8000/v1'}`}
+						placeholder={formatLocaleText(translateSettingsText, "e.g., {0}", [providerMeta.baseUrlField?.placeholder ?? providerMeta.defaultBaseUrl ?? translateSettingsText("http://localhost:8000/v1")])}
 					/>
 					<p className='text-xs text-muted-foreground'>
 						{providerMeta.baseUrlField?.description ??
@@ -271,9 +274,7 @@ export function LlmProviderForm({
 				<span className='text-sm font-medium text-foreground'>
 					{title}
 					{inheritedKeyLabel && (
-						<span className='text-muted-foreground font-normal ml-1'>
-							(using {inheritedKeyLabel} API key)
-						</span>
+						<span className='text-muted-foreground font-normal ml-1'><LocalizedText text={"(using "} />{inheritedKeyLabel}<LocalizedText text={" API key)"} /></span>
 					)}
 				</span>
 				<Button variant='ghost' size='icon-sm' onClick={onCancel} type='button'>
@@ -284,12 +285,8 @@ export function LlmProviderForm({
 			{inheritedKeySource === 'config' && (
 				<div className='flex items-start gap-3 p-3 rounded-lg bg-amber-500/10 border border-amber-500/20'>
 					<TriangleAlert className='size-4 shrink-0 mt-0.5 text-amber-500' />
-					<p className='text-xs text-amber-700 dark:text-amber-400'>
-						This provider is defined in <span className='font-mono'>nao_config.yaml</span>. Settings saved
-						here are stored in the project and take precedence over the file, so later edits to{' '}
-						<span className='font-mono'>nao_config.yaml</span> are ignored until you delete this provider
-						here.
-					</p>
+					<p className='text-xs text-amber-700 dark:text-amber-400'><LocalizedText text={"This provider is defined in "} /><span className='font-mono'><LocalizedText text={"nao_config.yaml"} /></span><LocalizedText text={". Settings saved here are stored in the project and take precedence over the file, so later edits to"} />{' '}
+						<span className='font-mono'><LocalizedText text={"nao_config.yaml"} /></span><LocalizedText text={" are ignored until you delete this provider here."} /></p>
 				</div>
 			)}
 
@@ -299,7 +296,7 @@ export function LlmProviderForm({
 				<PasswordField
 					form={form}
 					name='apiKey'
-					label='API Key'
+					label={t("API Key")}
 					hint={getApiKeyHint()}
 					placeholder={getApiKeyPlaceholder()}
 					required={providerAuth.apiKey === 'required' && !isEditing && !inheritedKeySource}
@@ -318,7 +315,7 @@ export function LlmProviderForm({
 						name={`credentials.${field.name}`}
 						label={field.label}
 						hint={hint}
-						placeholder={field.placeholder ?? `Enter ${field.label}`}
+						placeholder={field.placeholder ?? formatLocaleText(translateSettingsText, "Enter {0}", [field.label])}
 					/>
 				);
 			})}
@@ -348,12 +345,10 @@ export function LlmProviderForm({
 
 					return (
 						<div className='grid gap-2'>
-							<label className='text-sm font-medium text-foreground'>
-								Enabled Models
-								<span className='text-muted-foreground font-normal ml-1'>
+							<label className='text-sm font-medium text-foreground'><LocalizedText text={"Enabled Models"} /><span className='text-muted-foreground font-normal ml-1'>
 									{defaultModelId
 										? `(leave empty for default ${defaultModelId})`
-										: '(add the model IDs your endpoint serves)'}
+										: <LocalizedText text={"(add the model IDs your endpoint serves)"} />}
 								</span>
 							</label>
 							<div className='flex flex-wrap gap-2'>
@@ -380,7 +375,7 @@ export function LlmProviderForm({
 													type='button'
 													onClick={() => setEditingModelParamsId(model.id)}
 													className='ml-1 p-0.5 rounded hover:bg-primary-foreground/20 transition-colors cursor-pointer'
-													aria-label={`Edit ${model.name} parameters`}
+													aria-label={formatLocaleText(translateSettingsText, "Edit {0} parameters", [model.name])}
 												>
 													<MoreHorizontal className='size-3.5' />
 												</button>
@@ -420,7 +415,7 @@ export function LlmProviderForm({
 																type='button'
 																onClick={() => toggleModel(modelId)}
 																className='cursor-pointer hover:opacity-80 transition-opacity'
-																aria-label={`Remove ${modelId}`}
+																aria-label={formatLocaleText(translateSettingsText, "Remove {0}", [modelId])}
 															>
 																<X className='size-2.5' />
 															</button>
@@ -429,7 +424,7 @@ export function LlmProviderForm({
 																type='button'
 																onClick={() => setEditingCustomModelId(modelId)}
 																className='ml-1 p-0.5 rounded hover:bg-primary-foreground/20 transition-colors cursor-pointer'
-																aria-label={`Edit ${modelId}`}
+																aria-label={formatLocaleText(translateSettingsText, "Edit {0}", [modelId])}
 															>
 																<MoreHorizontal className='size-3.5' />
 															</button>
@@ -452,7 +447,7 @@ export function LlmProviderForm({
 											addCustomModel();
 										}
 									}}
-									placeholder='Add custom model ID...'
+									placeholder={t("Add custom model ID...")}
 									className='flex-1'
 								/>
 								<Button
@@ -490,9 +485,7 @@ export function LlmProviderForm({
 						onClick={() => setShowAdvanced(!showAdvanced)}
 						className='flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors'
 					>
-						<ChevronDown className={`size-3 transition-transform ${showAdvanced ? 'rotate-180' : ''}`} />
-						Advanced settings
-					</button>
+						<ChevronDown className={`size-3 transition-transform ${showAdvanced ? 'rotate-180' : ''}`} /><LocalizedText text={"Advanced settings"} /></button>
 					{showAdvanced && baseUrlField}
 				</>
 			)}
@@ -502,14 +495,12 @@ export function LlmProviderForm({
 
 			{/* Action buttons */}
 			<div className='flex justify-end gap-2 pt-2'>
-				<Button variant='ghost' size='sm' onClick={onCancel} type='button'>
-					Cancel
-				</Button>
+				<Button variant='ghost' size='sm' onClick={onCancel} type='button'><LocalizedText text={"Cancel"} /></Button>
 				<form.Subscribe selector={(state: { canSubmit: boolean }) => state.canSubmit}>
 					{(canSubmit: boolean) => (
 						<Button size='sm' type='submit' disabled={!canSubmit || isPending}>
 							{showPlusIcon && <Plus className='size-4 mr-1' />}
-							{isEditing ? 'Save Changes' : 'Save'}
+							{isEditing ? <LocalizedText text={"Save Changes"} /> : <LocalizedText text={"Save"} />}
 						</Button>
 					)}
 				</form.Subscribe>

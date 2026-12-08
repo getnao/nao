@@ -14,6 +14,8 @@ import GitlabIcon from '@/components/icons/gitlab-icon.svg';
 import GoogleIcon from '@/components/icons/google-icon.svg';
 import NaoLogo from '@/components/icons/nao-full-logo.svg';
 import { BrandGradientBackdrop } from '@/components/brand-gradient-backdrop';
+import { LocaleSwitcher } from '@/components/locale-switcher';
+import { useLocale } from '@/contexts/locale.provider';
 import { useIsDarkMode } from '@/contexts/theme.provider';
 import { brandingAssetUrl, DEFAULT_BRAND_COLOR, useBranding } from '@/hooks/use-branding';
 import { handleGithubSignIn, handleGitlabSignIn, handleGoogleSignIn } from '@/lib/auth-client';
@@ -55,6 +57,7 @@ export function AuthForm({
 	footer,
 	content,
 }: AuthFormProps) {
+	const { t } = useLocale();
 	const isGoogleSetup = useQuery(trpc.authConfig.google.isSetup.queryOptions());
 	const isGithubSetup = useQuery(trpc.authConfig.github.isSetup.queryOptions());
 	const isGitlabSetup = useQuery(trpc.authConfig.gitlab.isSetup.queryOptions());
@@ -76,7 +79,7 @@ export function AuthForm({
 			<AuthSocialButton
 				key='google'
 				icon={GoogleIcon}
-				label='Continue with Google'
+				label={t('Continue with Google')}
 				onClick={() => {
 					rememberSignInMethod('google');
 					handleGoogleSignIn(socialCallbackUrl);
@@ -88,7 +91,7 @@ export function AuthForm({
 			<AuthSocialButton
 				key='github'
 				icon={GithubIcon}
-				label='Continue with GitHub'
+				label={t('Continue with GitHub')}
 				onClick={() => {
 					rememberSignInMethod('github');
 					handleGithubSignIn(socialCallbackUrl);
@@ -100,7 +103,7 @@ export function AuthForm({
 			<AuthSocialButton
 				key='gitlab'
 				icon={GitlabIcon}
-				label='Continue with GitLab'
+				label={t('Continue with GitLab')}
 				onClick={() => {
 					rememberSignInMethod('gitlab');
 					handleGitlabSignIn(socialCallbackUrl);
@@ -140,7 +143,10 @@ export function AuthForm({
 		!areSocialProvidersPending && displayEmailPasswordForm && (!showsProviders || isEmailFormExpanded);
 
 	return (
-		<div className='flex min-h-screen w-full' style={lastUsedPillVars}>
+		<div className='relative flex min-h-screen w-full' style={lastUsedPillVars}>
+			<div className='absolute right-5 top-5 z-20'>
+				<LocaleSwitcher />
+			</div>
 			<div className='flex w-full items-center justify-center lg:w-1/2'>
 				<div className='mx-auto w-full max-w-md p-8 my-auto gap-4'>
 					<div
@@ -163,7 +169,7 @@ export function AuthForm({
 								}
 							/>
 						)}
-						<h1 className={cn('font-borna text-2xl font-medium text-center', titleClassName)}>{title}</h1>
+						<h1 className={cn('font-borna text-2xl font-medium text-center', titleClassName)}>{t(title)}</h1>
 					</div>
 
 					{showsProviders && (
@@ -176,7 +182,7 @@ export function AuthForm({
 										<div className='w-full border-t' />
 									</div>
 									<div className='relative flex justify-center text-xs uppercase'>
-										<span className='px-2 bg-background text-foreground font-medium'>Or</span>
+										<span className='px-2 bg-background text-foreground font-medium'>{t('Or')}</span>
 									</div>
 								</div>
 							)}
@@ -187,13 +193,13 @@ export function AuthForm({
 									onClick={() => setIsEmailFormExpanded(true)}
 									className='mt-6 flex w-full cursor-pointer items-center justify-center gap-2 text-sm font-medium text-foreground'
 								>
-									<span className='underline underline-offset-2'>Use email and password</span>
+									<span className='underline underline-offset-2'>{t('Use email and password')}</span>
 								</button>
 							)}
 						</div>
 					)}
 
-					{serverError && <p className='text-red-500 text-center text-sm mb-4'>{serverError}</p>}
+					{serverError && <p className='text-red-500 text-center text-sm mb-4'>{t(serverError)}</p>}
 
 					{content ? (
 						content
@@ -225,7 +231,7 @@ export function AuthForm({
 											style={canSubmit ? brandVars : undefined}
 											disabled={!canSubmit}
 										>
-											{submitText}
+											{t(submitText)}
 										</Button>
 									)}
 								</form.Subscribe>
@@ -234,7 +240,7 @@ export function AuthForm({
 					) : (
 						!displayEmailPasswordForm &&
 						emailPasswordDisabledMessage && (
-							<p className='text-center text-sm text-muted-foreground'>{emailPasswordDisabledMessage}</p>
+							<p className='text-center text-sm text-muted-foreground'>{t(emailPasswordDisabledMessage)}</p>
 						)
 					)}
 
@@ -248,6 +254,7 @@ export function AuthForm({
 
 function AuthSidePanel() {
 	const [value, setValue] = useState('');
+	const { t } = useLocale();
 	const branding = useBranding();
 	const isDark = useIsDarkMode();
 	const customColor = branding.enabled ? branding.brandColor : null;
@@ -297,7 +304,7 @@ function AuthSidePanel() {
 						id='chat-input'
 						value={value}
 						onChange={(e) => setValue(e.target.value)}
-						placeholder='Ask anything about your data...'
+						placeholder={t('Ask anything about your data...')}
 						className='flex-1 text-sm font-normal caret-primary placeholder:font-medium placeholder:text-muted-foreground'
 					/>
 					<ChatButton showStop={false} type='button' />
@@ -318,6 +325,7 @@ interface FormTextFieldProps {
 
 export function FormTextField({ form, name, type = 'text', title, placeholder, className }: FormTextFieldProps) {
 	const [showPassword, setShowPassword] = useState(false);
+	const { t } = useLocale();
 	const { compact, emailLastUsed } = useContext(CompactFieldsContext);
 	const isPassword = type === 'password';
 	const inputType = isPassword && showPassword ? 'text' : type;
@@ -328,8 +336,8 @@ export function FormTextField({ form, name, type = 'text', title, placeholder, c
 		<form.Field
 			name={name}
 			validators={{
-				onMount: ({ value }: { value: string }) => (!value ? 'Required' : undefined),
-				onChange: ({ value }: { value: string }) => (!value ? 'Required' : undefined),
+				onMount: ({ value }: { value: string }) => (!value ? t('Required') : undefined),
+				onChange: ({ value }: { value: string }) => (!value ? t('Required') : undefined),
 			}}
 		>
 			{(field: { state: { value: string }; handleChange: (v: string) => void; handleBlur: () => void }) => (
@@ -338,7 +346,7 @@ export function FormTextField({ form, name, type = 'text', title, placeholder, c
 						htmlFor={name}
 						className={cn('font-medium text-foreground', compact ? 'text-xs' : 'text-sm')}
 					>
-						{title ?? name.charAt(0).toUpperCase() + name.slice(1)}
+						{t(title ?? name.charAt(0).toUpperCase() + name.slice(1))}
 					</label>
 					<div className='relative'>
 						<NakedInput
@@ -364,7 +372,7 @@ export function FormTextField({ form, name, type = 'text', title, placeholder, c
 									compact ? 'right-3' : 'right-4',
 								)}
 								tabIndex={-1}
-								aria-label={showPassword ? 'Hide password' : 'Show password'}
+								aria-label={t(showPassword ? 'Hide password' : 'Show password')}
 							>
 								{showPassword ? (
 									<EyeOff size={eyeIconSize} />

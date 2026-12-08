@@ -22,6 +22,7 @@ import { SettingsCard, SettingsPageWrapper } from '@/components/ui/settings-card
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useIsCloud } from '@/hooks/use-nao-mode';
 import { usePermissions } from '@/hooks/use-permissions';
+import { useLocale } from '@/contexts/locale.provider';
 import { trpc } from '@/main';
 
 export const Route = createFileRoute('/_sidebar-layout/settings/organization/')({
@@ -29,6 +30,7 @@ export const Route = createFileRoute('/_sidebar-layout/settings/organization/')(
 });
 
 function OrganizationSettingsPage() {
+	const { t } = useLocale();
 	const org = useQuery(trpc.organization.get.queryOptions());
 	const organizations = useQuery(trpc.organization.listForCurrentUser.queryOptions());
 	const projectsQuery = useQuery(trpc.organization.getProjects.queryOptions());
@@ -62,13 +64,13 @@ function OrganizationSettingsPage() {
 					(isGithubConnected ? (
 						<Button variant='secondary' size='sm' onClick={() => setRepoPickerOpen(true)}>
 							<GithubIcon className='size-3.5' />
-							Import from GitHub
+							{t('Import from GitHub')}
 						</Button>
 					) : (
 						<Button variant='secondary' size='sm' asChild>
 							<a href='/api/github/connect'>
 								<GithubIcon className='size-3.5' />
-								Import from GitHub
+								{t('Import from GitHub')}
 							</a>
 						</Button>
 					))}
@@ -76,13 +78,13 @@ function OrganizationSettingsPage() {
 					(isGitlabConnected ? (
 						<Button variant='secondary' size='sm' onClick={() => setGitlabPickerOpen(true)}>
 							<GitlabIcon className='size-3.5' />
-							Import from GitLab
+							{t('Import from GitLab')}
 						</Button>
 					) : (
 						<Button variant='secondary' size='sm' asChild>
 							<a href='/api/gitlab/connect'>
 								<GitlabIcon className='size-3.5' />
-								Import from GitLab
+								{t('Import from GitLab')}
 							</a>
 						</Button>
 					))}
@@ -99,18 +101,18 @@ function OrganizationSettingsPage() {
 						canEdit={isOrgAdmin}
 					/>
 				) : (
-					<EditableOrganizationName name='Organization' canEdit={false} />
+					<EditableOrganizationName name={t('Organization')} canEdit={false} />
 				)}
 				<div className='flex flex-col gap-12'>
-					<SettingsCard title='Projects' action={projectsAction} flush>
+					<SettingsCard title={t('Projects')} action={projectsAction} flush>
 						{projectsQuery.isLoading ? (
-							<div className='p-4 text-sm text-muted-foreground'>Loading projects...</div>
+							<div className='p-4 text-sm text-muted-foreground'>{t('Loading projects...')}</div>
 						) : projectsQuery.data?.length ? (
 							<Table>
 								<TableHeader>
 									<TableRow>
-										<TableHead>Name</TableHead>
-										<TableHead>Access</TableHead>
+										<TableHead>{t('Name')}</TableHead>
+										<TableHead>{t('Access')}</TableHead>
 									</TableRow>
 								</TableHeader>
 								<TableBody>
@@ -121,7 +123,7 @@ function OrganizationSettingsPage() {
 												<ProjectIdentifier project={project} isCloud={isCloud} />
 											</TableCell>
 											<TableCell>
-												<Badge variant={project.role}>{USER_ROLE_LABELS[project.role]}</Badge>
+											<Badge variant={project.role}>{t(USER_ROLE_LABELS[project.role])}</Badge>
 											</TableCell>
 										</TableRow>
 									))}
@@ -129,9 +131,9 @@ function OrganizationSettingsPage() {
 							</Table>
 						) : (
 							<div className='p-4 text-sm text-muted-foreground'>
-								No projects found.{' '}
+								{t('No projects found.')}{' '}
 								<Link to='/settings/project' className='text-primary hover:underline'>
-									Add a first project.
+									{t('Add a first project.')}
 								</Link>
 							</div>
 						)}
@@ -141,7 +143,7 @@ function OrganizationSettingsPage() {
 					{!isCloud && <SsoSettingsSection />}
 					{!isCloud && isOrgAdmin && <SsoTokenInspector />}
 					{!isCloud && (
-						<SettingsCard title='Google sign-in'>
+						<SettingsCard title={t('Google sign-in')}>
 							<GoogleConfigSection isAdmin={isOrgAdmin} />
 						</SettingsCard>
 					)}

@@ -1,4 +1,4 @@
-import { pluralize } from '@nao/shared';
+import { formatLocaleText, LocalizedText, useLocale } from '@/contexts/locale.provider';
 import { toExplorerTestPath } from '@nao/shared/test-paths';
 import { useQuery } from '@tanstack/react-query';
 import { CircleDashed } from 'lucide-react';
@@ -70,7 +70,7 @@ export function TestRunResults({
 		);
 	}
 	if (!openedRun.data) {
-		return <Empty className='h-full'>Could not open this run: {openedRun.error?.message}</Empty>;
+		return <Empty className='h-full'><LocalizedText text={"Could not open this run: "} />{openedRun.error?.message}</Empty>;
 	}
 	return <RunResults run={openedRun.data} mainBranch={mainBranch} onOpenTest={onOpenTest} />;
 }
@@ -121,9 +121,9 @@ function RunResults({
 				<RunTestList run={run} tests={visibleTests} mainBranch={mainBranch} onOpenTest={onOpenTest} />
 			)}
 			{tests.length === 0 ? (
-				<Empty className='py-6'>{isActive ? 'Waiting for the first results…' : 'No results recorded.'}</Empty>
+				<Empty className='py-6'>{isActive ? <LocalizedText text={"Waiting for the first results…"} /> : <LocalizedText text={"No results recorded."} />}</Empty>
 			) : (
-				visibleTests.length === 0 && <Empty className='py-6'>No test matches this filter.</Empty>
+				visibleTests.length === 0 && <Empty className='py-6'><LocalizedText text={"No test matches this filter."} /></Empty>
 			)}
 		</div>
 	);
@@ -134,6 +134,7 @@ function RunResults({
  * each model for a comparison of several models, else the stat strip of the single model.
  */
 function RunModelsOverview({ run, mainBranch }: { run: TestRunWithResults; mainBranch: string }) {
+	const { t } = useLocale();
 	if (run.modelSummaries.length === 0) {
 		return null;
 	}
@@ -156,7 +157,10 @@ function RunModelsOverview({ run, mainBranch }: { run: TestRunWithResults; mainB
 			baseline={previous?.summary ?? null}
 			baselineLabel={
 				previous
-					? `Compared with the previous run of ${summary.modelId} on these tests, ${getTimeAgo(new Date(previous.runCreatedAt).getTime()).humanReadable}`
+					? formatLocaleText(t, 'Compared with the previous run of {0} on these tests, {1}', [
+							summary.modelId,
+							translateRunTimeAgo(getTimeAgo(new Date(previous.runCreatedAt).getTime()).humanReadable, t),
+						])
 					: null
 			}
 		/>
@@ -201,7 +205,7 @@ function RunTestList({
 					path={test.testPath}
 					detail={
 						test.isQueued ? (
-							<span className='text-muted-foreground'>{isActive ? 'Queued' : 'Not run'}</span>
+							<span className='text-muted-foreground'>{isActive ? <LocalizedText text={"Queued"} /> : <LocalizedText text={"Not run"} />}</span>
 						) : test.comparison ? (
 							<ComparisonDetail
 								comparison={test.comparison}
@@ -255,11 +259,11 @@ function RunContextChanges({ run }: { run: TestRunWithResults }) {
 	return (
 		<div className='flex flex-wrap items-center gap-x-2 gap-y-0.5 border-b px-3 py-1.5 text-muted-foreground'>
 			<span>
-				Tested {changes.length} changed {pluralize('file', changes.length)}
+				<LocalizedText text={'Tested {0} changed files'} values={[changes.length]} />
 				{run.contextRef && (
 					<>
 						{' '}
-						of <BranchName name={run.contextRef} />
+						<LocalizedText text={"of "} /><BranchName name={run.contextRef} />
 					</>
 				)}
 				:
@@ -269,23 +273,43 @@ function RunContextChanges({ run }: { run: TestRunWithResults }) {
 					{change.path}
 				</span>
 			))}
-			{hiddenCount > 0 && <span>and {hiddenCount} more</span>}
+			{hiddenCount > 0 && <span><LocalizedText text={"and "} />{hiddenCount} <LocalizedText text={"more"} /></span>}
 		</div>
 	);
 }
 
 function RunDescription({ run, mainBranch }: { run: TestRunWithResults; mainBranch: string }) {
-	const models = describeTestModels(run.models);
+	const { t } = useLocale();
+	const models = describeTestModels(run.models)
+		.replace(/^(\d+) models(?= ·|$)/, (_, count: string) => formatLocaleText(t, '{0} models', [count]))
+		.replace(/(\d+) efforts?$/, (_, count: string) => formatLocaleText(t, '{0} efforts', [count]))
+		.replace(/ · (minimal|low|medium|high|xhigh) effort$/i, (_, effort: string) => ` · ${t(`${effort.toLowerCase()} effort`)}`);
 	return (
 		<span className='min-w-0 flex-1 truncate text-right'>
-			{isActiveRun(run) && `Running ${run.completedAttempts}/${run.totalAttempts} · `}
-			{run.comparison &&
-				`${mainBranch} ${formatPassRate(run.comparison.production.passedAttempts, run.comparison.production.totalAttempts)} → ${run.contextRef ?? CHANGES_FALLBACK} ${formatPassRate(run.comparison.draft.passedAttempts, run.comparison.draft.totalAttempts)} · `}
+			{isActiveRun(run) && <>{formatLocaleText(t, 'Running {0}/{1}', [run.completedAttempts, run.totalAttempts])} · </>}
+			{run.comparison && (
+				<>
+					{formatLocaleText(t, '{0} passed {1}; your changes ({3}) passed {2}', [
+						mainBranch,
+						formatPassRate(run.comparison.production.passedAttempts, run.comparison.production.totalAttempts),
+						formatPassRate(run.comparison.draft.passedAttempts, run.comparison.draft.totalAttempts),
+						t(run.contextRef ?? CHANGES_FALLBACK),
+					])} ·
+				</>
+			)}
 			{models}
-			{run.attempts > 1 && ` · ${run.attempts} answers per test`}
+			{run.attempts > 1 && <> · {formatLocaleText(t, '{0} answers per test', [run.attempts])}</>}
 			{run.errorMessage && <span className='text-destructive'> · {run.errorMessage}</span>}
 		</span>
 	);
+}
+
+function translateRunTimeAgo(text: string, t: (text: string) => string): string {
+	if (text === 'Just now') {
+		return t(text);
+	}
+	const match = text.match(/^(\d+)(m|h|d|w|mo|y) ago$/);
+	return match ? formatLocaleText(t, `{0}${match[2]} ago`, [match[1]]) : t(text);
 }
 
 function ComparisonDetail({
@@ -299,11 +323,12 @@ function ComparisonDetail({
 	attemptsPerVariant: number;
 	isActive: boolean;
 }) {
+	const { t } = useLocale();
 	return (
 		<ComparisonColumns
 			production={
 				comparison.change === 'new' ? (
-					<MissingVariant title={`Not on ${mainBranch}`} />
+					<MissingVariant title={formatLocaleText(t, 'Not on {0}', [mainBranch])} />
 				) : (
 					<VariantOutcomeCell
 						side={mainBranch}
@@ -314,7 +339,7 @@ function ComparisonDetail({
 			}
 			draft={
 				comparison.change === 'removed' ? (
-					<MissingVariant title='Deleted by your changes' />
+					<MissingVariant title={t('Deleted by your changes')} />
 				) : (
 					<VariantOutcomeCell
 						side='Yours'
@@ -372,7 +397,7 @@ function AttemptsDetail({
 		<span className='flex min-w-0 items-center gap-1 text-muted-foreground'>
 			{totalAttempts > 1 && (
 				<span className='shrink-0'>
-					{passedAttempts}/{totalAttempts} passed{reason && ' ·'}
+					{passedAttempts}/{totalAttempts} <LocalizedText text={"passed"} />{reason && ' ·'}
 				</span>
 			)}
 			{reason && (
@@ -385,9 +410,10 @@ function AttemptsDetail({
 }
 
 function QueuedIcon({ isActive }: { isActive: boolean }) {
+	const { t } = useLocale();
 	return (
 		<CircleDashed
-			aria-label={isActive ? 'Queued' : 'Not run'}
+			aria-label={isActive ? t("Queued") : t("Not run")}
 			className='size-3.5 shrink-0 text-muted-foreground/60'
 		/>
 	);

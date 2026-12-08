@@ -1,3 +1,4 @@
+import { formatLocaleText } from '@/contexts/locale.provider';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { RefreshCw } from 'lucide-react';
@@ -22,6 +23,7 @@ import {
 } from '@/lib/live-context-history';
 import { buildCommitUrl } from '@/lib/live-context-links';
 import { trpc } from '@/main';
+import { useLocale } from '@/contexts/locale.provider';
 
 interface LiveContextUpdateStatus {
 	enabled: boolean;
@@ -54,6 +56,8 @@ interface PullHistoryEntry {
 type HistoricalDiffAction = 'open' | 'switch' | 'update' | 'blocked';
 
 export function LiveContextUpdateSettings({ status, repository, isAdmin }: LiveContextUpdateSettingsProps) {
+	const { t: translateSettingsTemplate } = useLocale();
+	const { locale, t } = useLocale();
 	const queryClient = useQueryClient();
 	const navigate = useNavigate();
 	const [pendingHistoricalDiff, setPendingHistoricalDiff] = useState<{
@@ -100,7 +104,7 @@ export function LiveContextUpdateSettings({ status, repository, isAdmin }: LiveC
 				staleTime: 0,
 			});
 		} catch (error) {
-			setHistoricalDiffError(error instanceof Error ? error.message : 'This historical change is unavailable.');
+			setHistoricalDiffError(t(error instanceof Error ? error.message : 'This historical change is unavailable.'));
 			setIsCheckingHistoricalDiff(false);
 			return;
 		}
@@ -129,7 +133,7 @@ export function LiveContextUpdateSettings({ status, repository, isAdmin }: LiveC
 				setIsDirtyWorktreeDialogOpen(true);
 				return;
 			}
-			setHistoricalDiffError(error instanceof Error ? error.message : 'Unable to open this historical change.');
+			setHistoricalDiffError(t(error instanceof Error ? error.message : 'Unable to open this historical change.'));
 		}
 	};
 
@@ -156,9 +160,9 @@ export function LiveContextUpdateSettings({ status, repository, isAdmin }: LiveC
 
 	return (
 		<SettingsCard
-			title='Update context files'
+			title={t('Update context files')}
 			icon={<RefreshCw className='size-4' />}
-			description={`Pull the latest changes from ${status.configuredBranch}`}
+			description={formatLocaleText(translateSettingsTemplate, "{0} {1}", [t('Pull the latest changes from'), status.configuredBranch])}
 			rootClassName='mt-5'
 			action={
 				<Button
@@ -171,28 +175,28 @@ export function LiveContextUpdateSettings({ status, repository, isAdmin }: LiveC
 						pullContext.mutate();
 					}}
 				>
-					Pull latest
+					{t('Pull latest')}
 				</Button>
 			}
 			className='gap-4'
 		>
 			{!isAdmin && (
-				<p className='text-sm text-muted-foreground'>Only a project admin can update live context files.</p>
+				<p className='text-sm text-muted-foreground'>{t('Only a project admin can update live context files.')}</p>
 			)}
 			{isAdmin && !status.available && status.unavailableReason && (
-				<p className='text-sm text-muted-foreground'>{status.unavailableReason}</p>
+				<p className='text-sm text-muted-foreground'>{t(status.unavailableReason)}</p>
 			)}
 			{pullContext.error && latestRecordedError !== pullContext.error.message && (
-				<ErrorMessage message={pullContext.error.message} />
+				<ErrorMessage message={t(pullContext.error.message)} />
 			)}
-			{historicalDiffError && <ErrorMessage message={historicalDiffError} />}
+			{historicalDiffError && <ErrorMessage message={t(historicalDiffError)} />}
 			{history.isLoading ? (
-				<p className='text-sm text-muted-foreground'>Loading pull history…</p>
+				<p className='text-sm text-muted-foreground'>{t('Loading pull history…')}</p>
 			) : history.error ? (
-				<ErrorMessage message={history.error.message} />
+				<ErrorMessage message={t(history.error.message)} />
 			) : history.data?.length === 0 ? (
 				<p className='text-sm text-muted-foreground'>
-					No pulls yet. Pull the latest version to check for updates.
+					{t('No pulls yet. Pull the latest version to check for updates.')}
 				</p>
 			) : (
 				<div className='divide-y divide-border'>
@@ -217,7 +221,7 @@ export function LiveContextUpdateSettings({ status, repository, isAdmin }: LiveC
 				branch={status.configuredBranch}
 				isPending={updateWorktree.isPending}
 				isBlocked={isWorktreeUpdateBlocked}
-				error={updateWorktree.error?.message}
+				error={updateWorktree.error?.message ? t(updateWorktree.error.message) : undefined}
 				onOpenChange={(open) => {
 					if (!open && !updateWorktree.isPending) {
 						setPendingHistoricalDiff(null);
@@ -230,9 +234,9 @@ export function LiveContextUpdateSettings({ status, repository, isAdmin }: LiveC
 			/>
 			<ConfirmationDialog
 				open={isDirtyWorktreeDialogOpen}
-				title='Finish your changes first'
-				description='File Explorer has uncommitted changes. Commit or discard them before viewing these changes.'
-				confirmLabel='Open File Explorer'
+				title={t('Finish your changes first')}
+				description={t('File Explorer has uncommitted changes. Commit or discard them before viewing these changes.')}
+				confirmLabel={t('Open File Explorer')}
 				confirmVariant='primary-gradient'
 				onOpenChange={setIsDirtyWorktreeDialogOpen}
 				onConfirm={() => {
@@ -255,6 +259,7 @@ function HistoryEntry({
 	isOpeningHistoricalDiff: boolean;
 	onOpenHistoricalDiff: (input: { path: string; from: string; to: string }) => Promise<void>;
 }) {
+	const { locale, t } = useLocale();
 	const [isExpanded, setIsExpanded] = useState(false);
 	const timestamp = activity.completedAt ?? activity.startedAt;
 	const hasCompletedDiff = activity.status === 'completed' && activity.changed !== null;
@@ -263,22 +268,24 @@ function HistoryEntry({
 		<div className='py-3 first:pt-0 last:pb-0'>
 			<div className='flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1'>
 				<div className='flex min-w-0 items-center gap-1.5 text-sm font-medium'>
-					<span>{getStatusText(activity)}</span>
+					<span>{getStatusText(activity, t)}</span>
 					{hasCompletedDiff && activity.newCommit && (
 						<CommitReference repository={repository} commit={activity.newCommit} />
 					)}
 				</div>
 				<time dateTime={new Date(timestamp).toISOString()} className='text-xs text-muted-foreground'>
-					{new Date(timestamp).toLocaleString()}
+					{new Date(timestamp).toLocaleString(locale)}
 				</time>
 			</div>
 			{hasCompletedDiff && activity.fileCount > 0 ? (
-				<p className='mt-2 text-xs text-muted-foreground'>{formatChangedFileCount(activity.fileCount)}</p>
+				<p className='mt-2 text-xs text-muted-foreground'>
+					{locale === 'zh-CN' ? `${activity.fileCount} 个文件已更改` : formatChangedFileCount(activity.fileCount)}
+				</p>
 			) : hasCompletedDiff ? (
 				<div className='mt-2 h-4' aria-hidden='true' />
 			) : null}
 			{activity.status === 'failed' && activity.errorMessage && (
-				<p className='mt-2 text-sm text-destructive'>{activity.errorMessage}</p>
+				<p className='mt-2 text-sm text-destructive'>{t(activity.errorMessage)}</p>
 			)}
 			{hasCompletedDiff && activity.files.length > 0 && (
 				<PullFileList
@@ -295,23 +302,25 @@ function HistoryEntry({
 	);
 }
 
-function getStatusText(activity: PullHistoryEntry): string {
+function getStatusText(activity: PullHistoryEntry, t: (text: string) => string): string {
 	if (activity.status === 'failed') {
-		return 'Pull failed';
+		return t('Pull failed');
 	}
 	if (activity.status === 'running') {
-		return 'Pull in progress';
+		return t('Pull in progress');
 	}
 	if (activity.status === 'cancelled') {
-		return 'Pull cancelled';
+		return t('Pull cancelled');
 	}
 	if (activity.changed === null) {
-		return 'Pull completed';
+		return t('Pull completed');
 	}
-	return activity.changed ? 'Pulled latest commit' : 'Already up to date';
+	return t(activity.changed ? 'Pulled latest commit' : 'Already up to date');
 }
 
 function CommitReference({ repository, commit }: { repository: LiveContextRepository | null; commit: string }) {
+	const { t: translateSettingsTemplate } = useLocale();
+	const { t } = useLocale();
 	const shortCommit = commit.slice(0, 7);
 	const url = repository ? buildCommitUrl(repository, commit) : null;
 	const className = 'rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] font-medium leading-none text-foreground';
@@ -324,7 +333,7 @@ function CommitReference({ repository, commit }: { repository: LiveContextReposi
 			target='_blank'
 			rel='noreferrer'
 			className={`${className} hover:underline`}
-			aria-label={`View commit ${shortCommit}`}
+			aria-label={formatLocaleText(translateSettingsTemplate, "{0} {1}", [t('View commit'), shortCommit])}
 		>
 			{shortCommit}
 		</a>
@@ -348,6 +357,8 @@ function PullFileList({
 	isOpeningHistoricalDiff: boolean;
 	onOpenHistoricalDiff: (input: { path: string; from: string; to: string }) => Promise<void>;
 }) {
+	const { t: translateSettingsTemplate } = useLocale();
+	const { locale, t } = useLocale();
 	const visibleFiles = getVisiblePullFiles(files, isExpanded);
 	const hiddenFileCount = getHiddenPullFileCount(files.length);
 
@@ -360,7 +371,7 @@ function PullFileList({
 							<button
 								type='button'
 								className='min-w-0 truncate font-mono text-xs text-muted-foreground hover:text-foreground hover:underline'
-								aria-label={`Open ${file.path} in File Explorer`}
+								aria-label={formatLocaleText(translateSettingsTemplate, "Open file {0} in {1}", [file.path, t('File Explorer')])}
 								disabled={isOpeningHistoricalDiff}
 								onClick={() => {
 									void onOpenHistoricalDiff({ path: file.path, from, to });
@@ -375,7 +386,7 @@ function PullFileList({
 						)}
 						<span className='shrink-0 font-mono text-xs'>
 							{file.additions === null || file.deletions === null ? (
-								<span className='text-muted-foreground'>binary</span>
+								<span className='text-muted-foreground'>{t('binary')}</span>
 							) : (
 								<>
 									<span className='text-emerald-600'>+{file.additions}</span>{' '}
@@ -395,7 +406,7 @@ function PullFileList({
 						onExpandedChange(!isExpanded);
 					}}
 				>
-					{isExpanded ? 'Show less' : `Show ${hiddenFileCount} more`}
+					{isExpanded ? t('Show less') : t('Show {count} more').replace('{count}', String(hiddenFileCount))}
 				</button>
 			)}
 		</div>

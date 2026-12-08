@@ -29,6 +29,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { SettingsCard, SettingsPageWrapper } from '@/components/ui/settings-card';
 import { useLicenseFeatures } from '@/hooks/use-license';
+import { useLocale , LocalizedText} from '@/contexts/locale.provider';
 import { requireNonViewerNonCloud } from '@/lib/route-guards';
 import { cn } from '@/lib/utils';
 import { trpc } from '@/main';
@@ -42,13 +43,14 @@ export const Route = createFileRoute('/_sidebar-layout/settings/enterprise')({
 });
 
 function EnterprisePage() {
+	const { t } = useLocale();
 	return (
 		<SettingsPageWrapper>
 			<div className='flex flex-col gap-5'>
 				<div>
-					<h1 className='text-lg font-semibold text-foreground'>Enterprise</h1>
+					<h1 className='text-lg font-semibold text-foreground'>{t('Enterprise')}</h1>
 					<p className='text-sm text-muted-foreground'>
-						Advanced capabilities for teams running nao across a company.
+						{t('Advanced capabilities for teams running nao across a company.')}
 					</p>
 				</div>
 				<div className='flex flex-col gap-12'>
@@ -60,6 +62,7 @@ function EnterprisePage() {
 }
 
 function LicenseSettings() {
+	const { t } = useLocale();
 	const license = useQuery(trpc.license.getStatus.queryOptions());
 	const status = license.data?.status;
 	const hasVerifiedLicense = status === 'active' || status === 'expired';
@@ -69,20 +72,20 @@ function LicenseSettings() {
 	});
 
 	if (license.isLoading) {
-		return <div className='text-sm text-muted-foreground'>Loading license…</div>;
+		return <div className='text-sm text-muted-foreground'>{t('Loading license…')}</div>;
 	}
 	if (license.isError || !license.data) {
-		return <div className='text-sm text-destructive'>Failed to load license status.</div>;
+		return <div className='text-sm text-destructive'>{t('Failed to load license status.')}</div>;
 	}
 
 	return (
 		<div className='flex flex-col gap-12'>
-			<SettingsCard title='Setup'>
+			<SettingsCard title={t('Setup')}>
 				<StatusCard status={license.data.status} />
 				{license.data.status === 'unlicensed' && (
 					<p className='text-xs text-muted-foreground'>
-						Set a license key with the <code className='font-mono'>NAO_LICENSE</code> environment variable
-						on the server. It takes effect after the server restarts.
+						{t('Set a license key with the')} <code className='font-mono'><LocalizedText text={"NAO_LICENSE"} /></code>{' '}
+						{t('environment variable on the server. It takes effect after the server restarts.')}
 					</p>
 				)}
 				{hasVerifiedLicense && details.data && (
@@ -101,7 +104,7 @@ function LicenseSettings() {
 				<div>
 					<Button asChild>
 						<a href='https://getnao.io/pricing/' target='_blank' rel='noreferrer'>
-							Upgrade to Enterprise
+							{t('Upgrade to Enterprise')}
 						</a>
 					</Button>
 				</div>
@@ -111,6 +114,7 @@ function LicenseSettings() {
 }
 
 function StatusCard({ status }: { status: LicenseStatus }) {
+	const { t } = useLocale();
 	const config = STATUS_CONFIG[status];
 	const Icon = config.icon;
 
@@ -121,12 +125,12 @@ function StatusCard({ status }: { status: LicenseStatus }) {
 			</div>
 			<div className='flex flex-col gap-1 min-w-0'>
 				<div className='flex items-center gap-2'>
-					<span className='font-semibold text-foreground'>{config.title}</span>
+					<span className='font-semibold text-foreground'>{t(config.title)}</span>
 					<Badge variant='ghost' className={cn('uppercase text-[10px] font-semibold', config.badge)}>
-						{status}
+						{t(status)}
 					</Badge>
 				</div>
-				<p className='text-sm text-muted-foreground'>{config.description}</p>
+				<p className='text-sm text-muted-foreground'>{t(config.description)}</p>
 			</div>
 		</div>
 	);
@@ -192,38 +196,39 @@ function LicenseDetails({
 	expiresAt: string | Date;
 	status: LicenseStatus;
 }) {
+	const { locale, t } = useLocale();
 	const expiry = new Date(expiresAt);
 	const now = Date.now();
 	const daysLeft = Math.floor((expiry.getTime() - now) / (24 * 60 * 60 * 1000));
 
 	return (
 		<>
-			<DetailRow label='Company' value={companyName} />
-			<DetailRow label='Subscription ID' value={<code className='font-mono text-xs'>{subscriptionId}</code>} />
+			<DetailRow label={t('Company')} value={companyName} />
+			<DetailRow label={t('Subscription ID')} value={<code className='font-mono text-xs'>{subscriptionId}</code>} />
 			<DetailRow
-				label='Mode'
+				label={t('Mode')}
 				value={
 					<Badge variant='ghost' className={isOffline ? 'bg-violet/10 text-violet' : 'bg-muted'}>
-						{isOffline ? 'Offline' : 'Online'}
+						{t(isOffline ? 'Offline' : 'Online')}
 					</Badge>
 				}
 			/>
 			<DetailRow
-				label='Expires'
+				label={t('Expires')}
 				value={
 					<div className='flex items-center gap-2'>
 						<span>
-							{expiry.toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' })}
+							{expiry.toLocaleDateString(locale, { year: 'numeric', month: 'long', day: 'numeric' })}
 						</span>
 						{status === 'active' && daysLeft <= 30 && (
 							<Badge variant='ghost' className='bg-yellow-500/10 text-yellow-500'>
 								<TriangleAlert className='size-3' />
-								{daysLeft} day{daysLeft === 1 ? '' : 's'} left
+								{locale === 'zh-CN' ? `${daysLeft} 天后到期` : `${daysLeft} ${t(daysLeft === 1 ? 'day' : 'days')} ${t('left')}`}
 							</Badge>
 						)}
 						{status === 'expired' && (
 							<Badge variant='ghost' className='bg-red-500/10 text-red-500'>
-								Expired
+							{t('Expired')}
 							</Badge>
 						)}
 					</div>
@@ -319,10 +324,11 @@ export const ENTERPRISE_FEATURES = [
 ] as const;
 
 function WhatsIncludedCard({ isLicenseActive }: { isLicenseActive: boolean }) {
+	const { t } = useLocale();
 	const features = useLicenseFeatures();
 
 	return (
-		<SettingsCard title='What’s included'>
+		<SettingsCard title={t('What’s included')}>
 			<div className='grid gap-4 sm:grid-cols-2'>
 				{ENTERPRISE_FEATURES.map((feature) => {
 					const Icon = feature.icon;
@@ -339,10 +345,10 @@ function WhatsIncludedCard({ isLicenseActive }: { isLicenseActive: boolean }) {
 							</div>
 							<div className='flex min-w-0 flex-1 flex-col gap-1'>
 								<div className='flex items-start justify-between gap-2'>
-									<span className='text-sm font-medium'>{feature.label}</span>
+									<span className='text-sm font-medium'>{t(feature.label)}</span>
 									{isLicenseActive && canShowMarker && <FeatureMarker isIncluded={isIncluded} />}
 								</div>
-								<span className='text-xs text-muted-foreground'>{feature.description}</span>
+								<span className='text-xs text-muted-foreground'>{t(feature.description)}</span>
 							</div>
 						</div>
 					);
@@ -353,22 +359,24 @@ function WhatsIncludedCard({ isLicenseActive }: { isLicenseActive: boolean }) {
 }
 
 function FeatureMarker({ isIncluded }: { isIncluded: boolean }) {
+	const { t } = useLocale();
 	if (isIncluded) {
 		return (
 			<span className='flex shrink-0 items-center gap-1 text-xs text-emerald-500'>
 				<Check className='size-3' />
-				Included
+				{t('Included')}
 			</span>
 		);
 	}
 
-	return <span className='shrink-0 text-xs text-muted-foreground'>Not in your plan</span>;
+	return <span className='shrink-0 text-xs text-muted-foreground'>{t('Not in your plan')}</span>;
 }
 
 function DetailRow({ label, value }: { label: string; value: React.ReactNode }) {
+	const { t } = useLocale();
 	return (
 		<div className='flex items-center justify-between gap-4 py-1'>
-			<span className='text-sm text-muted-foreground'>{label}</span>
+			<span className='text-sm text-muted-foreground'>{t(label)}</span>
 			<div className='text-sm text-foreground text-right'>{value}</div>
 		</div>
 	);

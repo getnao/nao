@@ -1,5 +1,6 @@
 /* @license Enterprise */
 
+import { LocalizedText } from '@/contexts/locale.provider';
 import { getMemberBudgetStatus } from '@nao/shared/member-budget';
 import type { MemberBudgetPeriod } from '@nao/shared/types';
 
@@ -57,7 +58,7 @@ export function MemberBudgetUsage({
 			</div>
 			<div className='flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground'>
 				<span>{sourceLabel}</span>
-				<span>Resets on {toUtcDateString(new Date(nextPeriodStart))}</span>
+				<span><LocalizedText text={"Resets on "} />{toUtcDateString(new Date(nextPeriodStart))}</span>
 			</div>
 		</div>
 	);

@@ -1,3 +1,4 @@
+import { LocalizedText } from '@/contexts/locale.provider';
 import {
 	EMPTY_PROJECT_COLUMN_SECURITY,
 	EMPTY_PROJECT_ROW_SECURITY,
@@ -152,9 +153,7 @@ export function UserGroupUserDetail({
 			? {
 					...tab,
 					label: memberBudgetTabUnavailable ? (
-						<span className='flex items-center gap-1.5'>
-							Budget
-							<span
+						<span className='flex items-center gap-1.5'><LocalizedText text={"Budget"} /><span
 								aria-hidden='true'
 								className='inline-flex size-5 items-center justify-center rounded-full bg-primary/10 text-primary'
 							>
@@ -175,7 +174,7 @@ export function UserGroupUserDetail({
 				<div className='flex flex-wrap items-center gap-2'>
 					<span className='text-sm text-muted-foreground'>{user.email}</span>
 					<Badge variant={user.status === 'active' ? 'success' : 'secondary'}>
-						{user.status === 'active' ? 'Active' : 'Invited'}
+						{user.status === 'active' ? <LocalizedText text={"Active"} /> : <LocalizedText text={"Invited"} />}
 					</Badge>
 					<Badge variant={user.role}>{USER_ROLE_LABELS[user.role]}</Badge>
 				</div>
@@ -183,8 +182,8 @@ export function UserGroupUserDetail({
 
 			<section className='flex min-w-0 flex-col gap-3'>
 				<div>
-					<h3 className='text-sm font-medium'>Groups</h3>
-					<p className='text-xs text-muted-foreground'>Groups that contribute to this user&apos;s access.</p>
+					<h3 className='text-sm font-medium'><LocalizedText text={"Groups"} /></h3>
+					<p className='text-xs text-muted-foreground'><LocalizedText text={"Groups that contribute to this user's access."} /></p>
 				</div>
 				<div className='flex min-w-0 flex-col gap-2'>
 					<ResponsiveGroupChips names={applicableGroupNames} />
@@ -194,8 +193,8 @@ export function UserGroupUserDetail({
 
 			<section>
 				<div className='mb-3'>
-					<h3 className='text-sm font-medium'>Combined access</h3>
-					<p className='text-xs text-muted-foreground'>Effective access from all applicable groups.</p>
+					<h3 className='text-sm font-medium'><LocalizedText text={"Combined access"} /></h3>
+					<p className='text-xs text-muted-foreground'><LocalizedText text={"Effective access from all applicable groups."} /></p>
 				</div>
 				<TabBar
 					tabs={detailTabs}
@@ -266,8 +265,8 @@ function EffectiveSemanticLayerAccess({ mode }: { mode: SemanticLayerMode | null
 	if (mode === null) {
 		return (
 			<div>
-				<h4 className='text-sm font-medium'>Effective semantic access</h4>
-				<p className='text-xs text-muted-foreground'>No semantic layer is configured for this project.</p>
+				<h4 className='text-sm font-medium'><LocalizedText text={"Effective semantic access"} /></h4>
+				<p className='text-xs text-muted-foreground'><LocalizedText text={"No semantic layer is configured for this project."} /></p>
 			</div>
 		);
 	}
@@ -276,10 +275,8 @@ function EffectiveSemanticLayerAccess({ mode }: { mode: SemanticLayerMode | null
 	return (
 		<div className='flex flex-col gap-3'>
 			<div>
-				<h4 className='text-sm font-medium'>Effective semantic access</h4>
-				<p className='text-xs text-muted-foreground'>
-					Combined from All Users and every other applicable group.
-				</p>
+				<h4 className='text-sm font-medium'><LocalizedText text={"Effective semantic access"} /></h4>
+				<p className='text-xs text-muted-foreground'><LocalizedText text={"Combined from All Users and every other applicable group."} /></p>
 			</div>
 			<div className='flex flex-col gap-3 rounded-lg border p-3 sm:flex-row sm:items-center sm:justify-between'>
 				<div className='min-w-0'>
@@ -287,11 +284,9 @@ function EffectiveSemanticLayerAccess({ mode }: { mode: SemanticLayerMode | null
 					<p className='text-xs text-muted-foreground'>{SEMANTIC_LAYER_MODE_DETAILS[mode].description}</p>
 				</div>
 				<div className='flex shrink-0 flex-wrap gap-2'>
-					<Badge variant={capabilities.semanticQueries ? 'success' : 'error'}>
-						Semantic queries {capabilities.semanticQueries ? 'allowed' : 'blocked'}
+					<Badge variant={capabilities.semanticQueries ? 'success' : 'error'}><LocalizedText text={"Semantic queries "} />{capabilities.semanticQueries ? <LocalizedText text={"allowed"} /> : <LocalizedText text={"blocked"} />}
 					</Badge>
-					<Badge variant={capabilities.warehouseSql ? 'success' : 'error'}>
-						Warehouse SQL {capabilities.warehouseSql ? 'allowed' : 'blocked'}
+					<Badge variant={capabilities.warehouseSql ? 'success' : 'error'}><LocalizedText text={"Warehouse SQL "} />{capabilities.warehouseSql ? <LocalizedText text={"allowed"} /> : <LocalizedText text={"blocked"} />}
 					</Badge>
 				</div>
 			</div>
@@ -305,10 +300,8 @@ function EffectiveFeatures({ access }: { access: EffectiveUserGroupAccess }) {
 		<div className='flex flex-col gap-5'>
 			<div className='flex flex-col gap-3'>
 				<div>
-					<h4 className='text-sm font-medium'>Allowed features</h4>
-					<p className='text-xs text-muted-foreground'>
-						Effective feature access from all applicable groups.
-					</p>
+					<h4 className='text-sm font-medium'><LocalizedText text={"Allowed features"} /></h4>
+					<p className='text-xs text-muted-foreground'><LocalizedText text={"Effective feature access from all applicable groups."} /></p>
 				</div>
 				<div className='grid grid-cols-1 gap-3 sm:grid-cols-2'>
 					{offeredFeatures.map((feature) => (
@@ -323,12 +316,12 @@ function EffectiveFeatures({ access }: { access: EffectiveUserGroupAccess }) {
 
 			<div className='flex flex-col gap-3 border-t pt-5'>
 				<div>
-					<h4 className='text-sm font-medium'>Tool call density</h4>
-					<p className='text-xs text-muted-foreground'>Resolved from this user&apos;s applicable groups.</p>
+					<h4 className='text-sm font-medium'><LocalizedText text={"Tool call density"} /></h4>
+					<p className='text-xs text-muted-foreground'><LocalizedText text={"Resolved from this user's applicable groups."} /></p>
 				</div>
 				<dl className='rounded-lg border'>
 					<div className='flex min-h-11 items-center justify-between gap-4 border-b px-3 py-2 last:border-b-0'>
-						<dt className='text-sm text-muted-foreground'>Default density</dt>
+						<dt className='text-sm text-muted-foreground'><LocalizedText text={"Default density"} /></dt>
 						<dd>
 							<Badge variant='secondary'>
 								{TOOL_CALL_DENSITY_LABELS[access.toolCallDensityPolicy.defaultDensity]}
@@ -336,9 +329,9 @@ function EffectiveFeatures({ access }: { access: EffectiveUserGroupAccess }) {
 						</dd>
 					</div>
 					<div className='flex min-h-11 items-center justify-between gap-4 px-3 py-2'>
-						<dt className='text-sm text-muted-foreground'>Member may change it</dt>
+						<dt className='text-sm text-muted-foreground'><LocalizedText text={"Member may change it"} /></dt>
 						<dd>
-							<Badge variant='secondary'>{access.toolCallDensityPolicy.canChange ? 'Yes' : 'No'}</Badge>
+							<Badge variant='secondary'>{access.toolCallDensityPolicy.canChange ? <LocalizedText text={"Yes"} /> : <LocalizedText text={"No"} />}</Badge>
 						</dd>
 					</div>
 				</dl>
@@ -367,10 +360,8 @@ function EffectiveRowSecurity({
 	return (
 		<div className='flex min-w-0 flex-col gap-4'>
 			<div>
-				<h4 className='text-sm font-medium'>Records this user can access</h4>
-				<p className='text-xs text-muted-foreground'>
-					Combined from all applicable groups. Matching-record rules are joined with OR.
-				</p>
+				<h4 className='text-sm font-medium'><LocalizedText text={"Records this user can access"} /></h4>
+				<p className='text-xs text-muted-foreground'><LocalizedText text={"Combined from all applicable groups. Matching-record rules are joined with OR."} /></p>
 			</div>
 			{license.isLoading ? (
 				<SecurityStatus message='Checking record access license...' />
@@ -379,8 +370,8 @@ function EffectiveRowSecurity({
 			) : !isLicensed ? (
 				<div className='flex items-start justify-between gap-4 rounded-lg border px-3 py-3'>
 					<div className='min-w-0'>
-						<p className='text-sm font-medium'>Enterprise feature inactive</p>
-						<p className='text-xs text-muted-foreground'>Record access rules are not currently enforced.</p>
+						<p className='text-sm font-medium'><LocalizedText text={"Enterprise feature inactive"} /></p>
+						<p className='text-xs text-muted-foreground'><LocalizedText text={"Record access rules are not currently enforced."} /></p>
 					</div>
 					<UpgradeToEnterprise />
 				</div>
@@ -419,8 +410,8 @@ function EffectiveColumnSecurity({
 	return (
 		<div className='flex min-w-0 flex-col gap-4'>
 			<div>
-				<h4 className='text-sm font-medium'>Sensitive fields this user can access</h4>
-				<p className='text-xs text-muted-foreground'>Visible fields are combined from all applicable groups.</p>
+				<h4 className='text-sm font-medium'><LocalizedText text={"Sensitive fields this user can access"} /></h4>
+				<p className='text-xs text-muted-foreground'><LocalizedText text={"Visible fields are combined from all applicable groups."} /></p>
 			</div>
 			{license.isLoading ? (
 				<SecurityStatus message='Checking sensitive-field access license...' />
@@ -428,7 +419,7 @@ function EffectiveColumnSecurity({
 				<SecurityStatus message='Unable to verify sensitive-field access.' />
 			) : !isLicensed ? (
 				<div className='flex items-start justify-between gap-4 rounded-lg border px-3 py-3'>
-					<p className='text-sm font-medium'>Enterprise feature inactive</p>
+					<p className='text-sm font-medium'><LocalizedText text={"Enterprise feature inactive"} /></p>
 					<UpgradeToEnterprise />
 				</div>
 			) : state === 'loading' ? (
@@ -460,11 +451,11 @@ function ResolvedColumnSecurity({ security }: { security: WarehouseColumnSecurit
 							{table.database}/{table.schema}/{table.table}
 						</p>
 						<Badge variant={table.access === 'full' ? 'success' : 'secondary'}>
-							{table.access === 'full' ? 'All sensitive fields visible' : 'Some fields hidden'}
+							{table.access === 'full' ? <LocalizedText text={"All sensitive fields visible"} /> : <LocalizedText text={"Some fields hidden"} />}
 						</Badge>
 					</div>
 					{table.access === 'restricted' && (
-						<p className='text-xs text-muted-foreground'>Hidden: {table.deniedColumns.join(', ')}</p>
+						<p className='text-xs text-muted-foreground'><LocalizedText text={"Hidden: "} />{table.deniedColumns.join(', ')}</p>
 					)}
 				</div>
 			))}
@@ -477,9 +468,7 @@ function SecurityStatus({ message, onRetry }: { message: string; onRetry?: () =>
 		<div className='flex min-h-11 items-center justify-between gap-3 rounded-lg border px-3 py-2'>
 			<p className='text-sm text-muted-foreground'>{message}</p>
 			{onRetry && (
-				<Button type='button' size='sm' variant='outline' className='rounded-full' onClick={onRetry}>
-					Retry
-				</Button>
+				<Button type='button' size='sm' variant='outline' className='rounded-full' onClick={onRetry}><LocalizedText text={"Retry"} /></Button>
 			)}
 		</div>
 	);
@@ -504,8 +493,7 @@ function ResolvedRowSecurity({ security }: { security: WarehouseRowSecurity }) {
 						<RowSecurityStatusBadge access={table.access} />
 					</div>
 					{table.access === 'predicate' && (
-						<pre className='max-w-full overflow-x-auto whitespace-pre-wrap rounded-md bg-muted px-3 py-2 font-mono text-xs text-foreground'>
-							WHERE {table.predicate}
+						<pre className='max-w-full overflow-x-auto whitespace-pre-wrap rounded-md bg-muted px-3 py-2 font-mono text-xs text-foreground'><LocalizedText text={"WHERE "} />{table.predicate}
 						</pre>
 					)}
 				</div>
@@ -524,10 +512,10 @@ function RowSecurityStatusBadge({
 	access: Extract<WarehouseRowSecurity, { enforced: true }>['tables'][number]['access'];
 }) {
 	if (access === 'predicate') {
-		return <Badge variant='success'>Only matching records</Badge>;
+		return <Badge variant='success'><LocalizedText text={"Only matching records"} /></Badge>;
 	}
 	if (access === 'full') {
-		return <Badge variant='secondary'>All records</Badge>;
+		return <Badge variant='secondary'><LocalizedText text={"All records"} /></Badge>;
 	}
-	return <Badge className='bg-accent text-accent-foreground'>No records</Badge>;
+	return <Badge className='bg-accent text-accent-foreground'><LocalizedText text={"No records"} /></Badge>;
 }

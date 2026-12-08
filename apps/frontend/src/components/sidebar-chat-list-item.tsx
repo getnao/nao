@@ -16,6 +16,7 @@ import { Spinner } from './ui/spinner';
 import type { ComponentProps } from 'react';
 
 import type { GroupedChatItem } from '@nao/shared/types';
+import { LocalizedText, useLocale } from '@/contexts/locale.provider';
 import { Button } from '@/components/ui/button';
 import { getOnboardingChatIdStorage } from '@/hooks/use-agent';
 import { useChatActivity } from '@/hooks/use-chat-activity';
@@ -33,6 +34,7 @@ export interface Props extends Omit<ComponentProps<'div'>, 'children'> {
 }
 
 export function ChatListItem({ chat, needsAttention = false, resumeOnboarding = false }: Props) {
+	const { t } = useLocale();
 	const navigate = useNavigate();
 	const { data: session } = useSession();
 	const timeAgo = useTimeAgo(chat.updatedAt);
@@ -148,10 +150,12 @@ export function ChatListItem({ chat, needsAttention = false, resumeOnboarding = 
 					<>
 						{activity.unread && <span className='size-1.5 shrink-0 rounded-full bg-primary' />}
 						<div className='truncate text-sm mr-auto'>
-							{chat.isOnboarding ? 'Project setup' : chat.title}
+							{chat.isOnboarding ? t('Project setup') : chat.title}
 						</div>
 						{needsAttention ? (
-							<div className='whitespace-nowrap text-xs font-medium text-violet'>Almost there!</div>
+							<div className='whitespace-nowrap text-xs font-medium text-violet'>
+								<LocalizedText text='Almost there!' />
+							</div>
 						) : activity.running ? (
 							<Spinner className='size-3.5 shrink-0' />
 						) : (
@@ -176,21 +180,21 @@ export function ChatListItem({ chat, needsAttention = false, resumeOnboarding = 
 								<DropdownMenuGroup>
 									<DropdownMenuItem onSelect={handleStarSelect}>
 										{chat.isStarred ? <StarOffIcon /> : <StarIcon />}
-										{chat.isStarred ? 'Unstar' : 'Star'}
+										{t(chat.isStarred ? 'Unstar' : 'Star')}
 									</DropdownMenuItem>
 									{!chat.isOnboarding && (
 										<DropdownMenuItem onSelect={handleRenameSelect}>
 											<Pencil />
-											Rename
+											{t('Rename')}
 										</DropdownMenuItem>
 									)}
 									<DropdownMenuItem onSelect={() => setIsShareDialogOpen(true)}>
 										<Upload />
-										Share
+										{t('Share')}
 									</DropdownMenuItem>
 									<DropdownMenuItem variant='destructive' onSelect={handleDeleteSelect}>
 										<TrashIcon />
-										Delete
+										{t('Delete')}
 									</DropdownMenuItem>
 								</DropdownMenuGroup>
 							</DropdownMenuContent>

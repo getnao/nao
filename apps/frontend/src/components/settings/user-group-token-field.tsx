@@ -1,3 +1,5 @@
+import { formatLocaleText } from '@/contexts/locale.provider';
+import { useLocale } from '@/contexts/locale.provider';
 import { ChevronDown, X } from 'lucide-react';
 import type { ReactNode } from 'react';
 
@@ -59,9 +61,10 @@ export function UserGroupTokenField({
 }
 
 function GroupToken({ token, isRemoveDisabled }: { token: UserGroupToken; isRemoveDisabled: boolean }) {
+	const { t: translateSettingsTemplate } = useLocale();
 	return (
 		<span
-			title={token.title ? `${token.name}: ${token.title}` : token.name}
+			title={token.title ? formatLocaleText(translateSettingsTemplate, "{0}: {1}", [token.name, token.title]) : token.name}
 			className={cn(
 				'inline-flex h-6 max-w-full items-center gap-1 rounded-md border border-border bg-muted/60 pl-1.5 text-xs text-foreground',
 				token.onRemove ? 'pr-0.5' : 'pr-1.5',
@@ -73,7 +76,7 @@ function GroupToken({ token, isRemoveDisabled }: { token: UserGroupToken; isRemo
 					type='button'
 					onClick={token.onRemove}
 					disabled={isRemoveDisabled}
-					aria-label={`Remove group ${token.name}`}
+					aria-label={formatLocaleText(translateSettingsTemplate, "Remove group {0}", [token.name])}
 					className='inline-flex size-4 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-background/60 hover:text-foreground disabled:pointer-events-none disabled:opacity-30'
 				>
 					<X className='size-3' />

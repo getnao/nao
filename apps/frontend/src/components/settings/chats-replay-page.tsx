@@ -8,6 +8,7 @@ import type { UsageSource } from '@nao/backend/usage';
 import type { ChatReplayFeedbackState, ChatReplayToolState } from '@nao/shared/types';
 import { getChatsReplayColumns } from '@/components/settings/chats-replay-columns';
 import { ChatsReplayTable } from '@/components/settings/chats-replay-table';
+import { useLocale } from '@/contexts/locale.provider';
 import { trpc } from '@/main';
 
 type ChatsReplayPageProps = {
@@ -32,12 +33,13 @@ export function ChatsReplayPage({
 	selectedSources,
 	onOpenChat,
 }: ChatsReplayPageProps) {
+	const { t, locale } = useLocale();
 	const [sorting, setSorting] = useState<SortingState>([]);
 	const [pagination, setPagination] = useState<PaginationState>({
 		pageIndex: 0,
 		pageSize: 20,
 	});
-	const columns = useMemo(() => getChatsReplayColumns(), []);
+	const columns = useMemo(() => getChatsReplayColumns(t, locale), [locale, t]);
 
 	useEffect(() => {
 		setPagination((current) => ({ ...current, pageIndex: 0 }));

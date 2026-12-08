@@ -1,3 +1,4 @@
+import { LocalizedText, useLocale } from '@/contexts/locale.provider';
 import { Link } from '@tanstack/react-router';
 import { Check, EyeOff } from 'lucide-react';
 
@@ -65,22 +66,20 @@ function ContextEditingSettings({
 	isDefaultGroup: boolean;
 	coveringAllUsersGroupId: string | null;
 }) {
+	const { t } = useLocale();
 	return (
 		<div className='flex flex-col gap-5'>
 			<div>
-				<h3 className='text-sm font-medium'>Context editing</h3>
-				<p className='text-xs text-muted-foreground'>
-					Choose how members with the Context Admin role see the Context Hub. The doc view shows the tables,
-					docs and skills only, for people who do not work with files and branches.
-				</p>
+				<h3 className='text-sm font-medium'><LocalizedText text={"Context editing"} /></h3>
+				<p className='text-xs text-muted-foreground'><LocalizedText text={"Choose how members with the Context Admin role see the Context Hub. The doc view shows the tables, docs and skills only, for people who do not work with files and branches."} /></p>
 			</div>
 			<UserGroupSwitchRow
 				id='user-group-advanced-context-explorer'
-				label='Allow the file tree view'
+				label={t("Allow the file tree view")}
 				description={
 					isDefaultGroup
-						? 'Applies to every context admin in the project. When off, they only get the doc view unless another of their groups turns this on.'
-						: 'Context admins in this group can switch the Context Hub to the file tree, with every file, branches and tests.'
+						? t("Applies to every context admin in the project. When off, they only get the doc view unless another of their groups turns this on.")
+						: t("Context admins in this group can switch the Context Hub to the file tree, with every file, branches and tests.")
 				}
 				checked={advancedContextExplorer}
 				onCheckedChange={onAdvancedContextExplorerChange}
@@ -91,7 +90,7 @@ function ContextEditingSettings({
 					coveredSetting='gives the file tree view to every context admin'
 				/>
 			)}
-			<p className='text-xs text-muted-foreground'>Admins can always switch to the file tree.</p>
+			<p className='text-xs text-muted-foreground'><LocalizedText text={"Admins can always switch to the file tree."} /></p>
 		</div>
 	);
 }
@@ -111,22 +110,20 @@ function SettingsVisibility({
 	summaryRows: AccessSummaryRow[];
 	membersSeeAllSettings: boolean;
 }) {
+	const { t } = useLocale();
 	return (
 		<div className='flex flex-col gap-5'>
 			<div>
-				<h3 className='text-sm font-medium'>Settings visibility</h3>
-				<p className='text-xs text-muted-foreground'>
-					Choose whether members with the User role see project and organization settings, or only their
-					account.
-				</p>
+				<h3 className='text-sm font-medium'><LocalizedText text={"Settings visibility"} /></h3>
+				<p className='text-xs text-muted-foreground'><LocalizedText text={"Choose whether members with the User role see project and organization settings, or only their account."} /></p>
 			</div>
 			<UserGroupSwitchRow
 				id='user-group-show-all-settings'
-				label='Show all settings to users'
+				label={t("Show all settings to users")}
 				description={
 					isDefaultGroup
-						? 'Applies to everyone in the project, including new users.'
-						: 'Members of this group see every settings page their role allows.'
+						? t("Applies to everyone in the project, including new users.")
+						: t("Members of this group see every settings page their role allows.")
 				}
 				checked={showAllSettings}
 				onCheckedChange={onShowAllSettingsChange}
@@ -143,26 +140,27 @@ function SettingsVisibility({
 }
 
 function AccessSummary({ rows, showAllSettings }: { rows: AccessSummaryRow[]; showAllSettings: boolean }) {
+	const { t } = useLocale();
 	return (
 		<section className='flex flex-col gap-3'>
 			<div className='flex items-center justify-between gap-3'>
-				<h3 className='text-sm font-medium'>What members with the User role see</h3>
+				<h3 className='text-sm font-medium'><LocalizedText text={"What members with the User role see"} /></h3>
 				<span
 					className={cn(
 						'rounded-full px-2 py-0.5 text-xs font-medium',
 						showAllSettings ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground',
 					)}
 				>
-					{showAllSettings ? 'All settings' : 'Account only'}
+					{showAllSettings ? <LocalizedText text={"All settings"} /> : <LocalizedText text={"Account only"} />}
 				</span>
 			</div>
 			<ul className='divide-y rounded-lg border'>
 				{rows.map((row) => (
 					<li key={row.label} className='flex items-start gap-3 px-3 py-2.5'>
 						{row.visible ? (
-							<Check className='mt-0.5 size-4 shrink-0 text-primary' aria-label='Visible' />
+							<Check className='mt-0.5 size-4 shrink-0 text-primary' aria-label={t("Visible")} />
 						) : (
-							<EyeOff className='mt-0.5 size-4 shrink-0 text-muted-foreground' aria-label='Hidden' />
+							<EyeOff className='mt-0.5 size-4 shrink-0 text-muted-foreground' aria-label={t("Hidden")} />
 						)}
 						<div className={cn('min-w-0', !row.visible && 'text-muted-foreground')}>
 							<p className='text-sm font-medium'>{row.label}</p>
@@ -171,10 +169,7 @@ function AccessSummary({ rows, showAllSettings }: { rows: AccessSummaryRow[]; sh
 					</li>
 				))}
 			</ul>
-			<p className='text-xs text-muted-foreground'>
-				Admins and context admins always keep their settings, and viewers only see their account. Hidden pages
-				redirect to Account.
-			</p>
+			<p className='text-xs text-muted-foreground'><LocalizedText text={"Admins and context admins always keep their settings, and viewers only see their account. Hidden pages redirect to Account."} /></p>
 		</section>
 	);
 }
@@ -187,16 +182,13 @@ function CoveredByAllUsersNotice({
 	coveredSetting: string;
 }) {
 	return (
-		<p className='rounded-lg border bg-muted/40 p-3 text-xs text-muted-foreground'>
-			All Users {coveredSetting}, so this toggle only takes effect once it is turned off for{' '}
+		<p className='rounded-lg border bg-muted/40 p-3 text-xs text-muted-foreground'><LocalizedText text={"All Users "} />{coveredSetting}<LocalizedText text={", so this toggle only takes effect once it is turned off for"} />{' '}
 			<Link
 				to='/settings/project/user-groups/$groupId'
 				params={{ groupId: allUsersGroupId }}
 				search={{ tab: 'advanced' }}
 				className='font-medium text-foreground underline underline-offset-2'
-			>
-				All Users
-			</Link>
+			><LocalizedText text={"All Users"} /></Link>
 			.
 		</p>
 	);

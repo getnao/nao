@@ -3,6 +3,7 @@ import type { UserMemoryRecord } from '@nao/backend/memory';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
+import { useLocale } from '@/contexts/locale.provider';
 
 interface SettingsMemoryItemProps {
 	memory: UserMemoryRecord;
@@ -12,6 +13,7 @@ interface SettingsMemoryItemProps {
 }
 
 export function SettingsMemoryItem({ memory, onEdit, onDelete, className }: SettingsMemoryItemProps) {
+	const { t } = useLocale();
 	const handleDelete = (e: React.MouseEvent) => {
 		e.stopPropagation();
 		onDelete(memory);
@@ -27,10 +29,10 @@ export function SettingsMemoryItem({ memory, onEdit, onDelete, className }: Sett
 			<div className='flex-1 min-w-0 space-y-1 text-sm text-foreground line-clamp-2'>{memory.content}</div>
 
 			<div className='flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity'>
-				<Button variant='ghost-muted' size='icon-sm' onClick={handleEdit}>
+				<Button variant='ghost-muted' size='icon-sm' onClick={handleEdit} aria-label={t('Edit memory')}>
 					<Pencil />
 				</Button>
-				<Button variant='ghost-muted' size='icon-sm' onClick={handleDelete}>
+				<Button variant='ghost-muted' size='icon-sm' onClick={handleDelete} aria-label={t('Delete memory')}>
 					<Trash2 />
 				</Button>
 			</div>

@@ -1,3 +1,5 @@
+import { LocalizedText } from '@/contexts/locale.provider';
+import { useLocale } from '@/contexts/locale.provider';
 import { ListFilter } from 'lucide-react';
 
 import type { TestRunSummary } from '@/components/settings/test-run-types';
@@ -40,6 +42,7 @@ const OUTCOME_OPTIONS: { value: RunOutcomeFilter; label: string }[] = [
 ];
 
 export function RunFilterMenu({ filters, onChange }: { filters: RunFilters; onChange: (filters: RunFilters) => void }) {
+	const { t: translateSettingsText } = useLocale();
 	const isFiltered = filters.kind !== 'all' || filters.outcome !== 'all';
 	return (
 		<DropdownMenu>
@@ -47,7 +50,7 @@ export function RunFilterMenu({ filters, onChange }: { filters: RunFilters; onCh
 				<Button
 					variant='ghost'
 					size='icon-xs'
-					aria-label='Filter the runs'
+					aria-label={translateSettingsText("Filter the runs")}
 					className={cn(
 						'-mr-1.5 ml-auto text-muted-foreground hover:text-foreground',
 						isFiltered && 'bg-accent text-foreground',
@@ -57,7 +60,7 @@ export function RunFilterMenu({ filters, onChange }: { filters: RunFilters; onCh
 				</Button>
 			</DropdownMenuTrigger>
 			<DropdownMenuContent align='start' className='w-40'>
-				<DropdownMenuLabel className='text-xs'>Type</DropdownMenuLabel>
+				<DropdownMenuLabel className='text-xs'><LocalizedText text={"Type"} /></DropdownMenuLabel>
 				<DropdownMenuRadioGroup
 					value={filters.kind}
 					onValueChange={(kind) => onChange({ ...filters, kind: kind as RunKindFilter })}
@@ -69,7 +72,7 @@ export function RunFilterMenu({ filters, onChange }: { filters: RunFilters; onCh
 					))}
 				</DropdownMenuRadioGroup>
 				<DropdownMenuSeparator />
-				<DropdownMenuLabel className='text-xs'>Outcome</DropdownMenuLabel>
+				<DropdownMenuLabel className='text-xs'><LocalizedText text={"Outcome"} /></DropdownMenuLabel>
 				<DropdownMenuRadioGroup
 					value={filters.outcome}
 					onValueChange={(outcome) => onChange({ ...filters, outcome: outcome as RunOutcomeFilter })}

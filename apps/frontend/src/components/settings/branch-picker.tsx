@@ -1,3 +1,5 @@
+import { formatLocaleText } from '@/contexts/locale.provider';
+import { LocalizedText, useLocale } from '@/contexts/locale.provider';
 import { useMemo, useState } from 'react';
 import { Check, UserRound } from 'lucide-react';
 import type { KeyboardEvent, ReactNode } from 'react';
@@ -47,6 +49,7 @@ export function BranchPicker({
 	onSelect,
 	footer,
 }: BranchPickerProps) {
+	const { t } = useLocale();
 	const [search, setSearch] = useState('');
 	const [isMineOnly, setIsMineOnly] = useState(false);
 	const matchingBranches = useMemo(
@@ -62,11 +65,11 @@ export function BranchPicker({
 
 	return (
 		<div className='flex flex-col' onKeyDown={keepTypingInPicker}>
-			<Command shouldFilter={false} label='Search branches' className='bg-transparent'>
+			<Command shouldFilter={false} label={t("Search branches")} className='bg-transparent'>
 				<CommandInput
 					value={search}
 					onValueChange={setSearch}
-					placeholder='Search branches or @author'
+					placeholder={t("Search branches or @author")}
 					className='h-9 text-xs'
 					autoFocus
 				/>
@@ -78,12 +81,12 @@ export function BranchPicker({
 					/>
 					{branches && (
 						<span className='ml-auto text-[10.5px] text-muted-foreground'>
-							{formatBranchCount(matchingBranches.length, shownBranches.length)}
+							{formatBranchCount(matchingBranches.length, shownBranches.length, t)}
 						</span>
 					)}
 				</div>
 				{disabledReason && (
-					<p className='border-b px-2.5 py-1.5 text-[11px] text-muted-foreground'>{disabledReason}</p>
+					<p className='border-b px-2.5 py-1.5 text-[11px] text-muted-foreground'>{t(disabledReason)}</p>
 				)}
 				<CommandList className='max-h-72'>
 					<BranchPickerStatus
@@ -127,6 +130,7 @@ function MineToggle({
 	isAvailable: boolean;
 	onToggle: () => void;
 }) {
+	const { t } = useLocale();
 	return (
 		<button
 			type='button'
@@ -134,8 +138,8 @@ function MineToggle({
 			disabled={!isAvailable}
 			title={
 				isAvailable
-					? 'Only the branches you last committed to'
-					: 'Connect your own GitHub or GitLab account with access to this repository to find your branches'
+					? t("Only the branches you last committed to")
+					: t("Connect your own GitHub or GitLab account with access to this repository to find your branches")
 			}
 			onClick={onToggle}
 			className={cn(
@@ -145,9 +149,7 @@ function MineToggle({
 					: 'text-muted-foreground enabled:hover:text-foreground',
 			)}
 		>
-			<UserRound className='size-3' />
-			Mine
-		</button>
+			<UserRound className='size-3' /><LocalizedText text={"Mine"} /></button>
 	);
 }
 
@@ -165,21 +167,18 @@ function BranchPickerStatus({
 	if (isLoading) {
 		return (
 			<div className='flex items-center gap-1.5 px-2.5 py-2 text-[11px] text-muted-foreground'>
-				<Spinner className='size-3' /> Loading branches…
-			</div>
+				<Spinner className='size-3' /><LocalizedText text={" Loading branches…"} /></div>
 		);
 	}
 	if (error) {
 		return (
 			<div className='px-2.5 py-2 text-[11px]'>
 				<span className='text-destructive'>{error}</span>{' '}
-				<button type='button' className='cursor-pointer hover:underline' onClick={onRetry}>
-					Retry
-				</button>
+				<button type='button' className='cursor-pointer hover:underline' onClick={onRetry}><LocalizedText text={"Retry"} /></button>
 			</div>
 		);
 	}
-	return isEmpty ? <p className='px-2.5 py-2 text-[11px] text-muted-foreground'>No branch matches</p> : null;
+	return isEmpty ? <p className='px-2.5 py-2 text-[11px] text-muted-foreground'><LocalizedText text={"No branch matches"} /></p> : null;
 }
 
 function BranchRow({
@@ -197,7 +196,8 @@ function BranchRow({
 	disabled: boolean;
 	onSelect: () => void;
 }) {
-	const details = formatBranchDetails(branch);
+	const { t: translateSettingsTemplate } = useLocale();
+	const details = formatBranchDetails(branch, translateSettingsTemplate);
 	return (
 		<CommandItem
 			value={branch.name}
@@ -218,7 +218,7 @@ function BranchRow({
 				{details && <span className='truncate text-[10.5px] text-muted-foreground'>{details}</span>}
 			</div>
 			{isPending ? (
-				<Spinner aria-label={`Switching to ${branch.name}`} className='mt-0.5 size-3.5 opacity-100' />
+				<Spinner aria-label={formatLocaleText(translateSettingsTemplate, "Switching to {0}", [branch.name])} className='mt-0.5 size-3.5 opacity-100' />
 			) : (
 				<Check className={cn('mt-0.5 size-3.5', !isSelected && 'invisible')} />
 			)}
@@ -233,15 +233,23 @@ function keepTypingInPicker(event: KeyboardEvent) {
 	}
 }
 
-function formatBranchDetails(branch: RepoBranch): string | null {
-	const author = branch.isMine ? 'You' : (branch.author?.login ?? branch.author?.name);
-	const date = branch.committedAt ? getTimeAgo(Date.parse(branch.committedAt)).humanReadable : null;
+function formatBranchDetails(branch: RepoBranch, t: (text: string) => string): string | null {
+	const author = branch.isMine ? t('You') : (branch.author?.login ?? branch.author?.name);
+	const date = branch.committedAt ? formatBranchTimeAgo(getTimeAgo(Date.parse(branch.committedAt)).humanReadable, t) : null;
 	return [author, date].filter(Boolean).join(' · ') || null;
 }
 
-function formatBranchCount(matchingCount: number, shownCount: number): string {
-	if (shownCount < matchingCount) {
-		return `${shownCount} of ${matchingCount}, search to narrow`;
+function formatBranchTimeAgo(text: string, t: (text: string) => string): string {
+	if (text === 'Just now') {
+		return t(text);
 	}
-	return `${matchingCount} ${matchingCount === 1 ? 'branch' : 'branches'}`;
+	const match = text.match(/^(\d+)(m|h|d|w|mo|y) ago$/);
+	return match ? formatLocaleText(t, `{0}${match[2]} ago`, [match[1]]) : t(text);
+}
+
+function formatBranchCount(matchingCount: number, shownCount: number, t: (text: string) => string): string {
+	if (shownCount < matchingCount) {
+		return formatLocaleText(t, '{0} of {1}, search to narrow', [shownCount, matchingCount]);
+	}
+	return formatLocaleText(t, matchingCount === 1 ? '1 branch' : '{0} branches', [matchingCount]);
 }

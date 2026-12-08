@@ -1,3 +1,4 @@
+import { useLocale } from '@/contexts/locale.provider';
 import { useEditorState } from '@tiptap/react';
 import { useCallback, useEffect, useState } from 'react';
 import type { Editor } from '@tiptap/core';
@@ -29,6 +30,7 @@ interface MarkdownOutlineProps {
  * and reveals the heading titles, and picking one scrolls the editor to it.
  */
 export function MarkdownOutline({ editor, scrollContainerRef }: MarkdownOutlineProps) {
+	const { t } = useLocale();
 	const headings = useEditorState({
 		editor,
 		selector: ({ editor: currentEditor }) => {
@@ -58,7 +60,7 @@ export function MarkdownOutline({ editor, scrollContainerRef }: MarkdownOutlineP
 
 	return (
 		<nav
-			aria-label='Outline'
+			aria-label={t("Outline")}
 			className='group pointer-events-none absolute top-6 right-4 bottom-6 z-10 flex flex-col items-end'
 		>
 			<div className='relative flex min-h-0 flex-col'>

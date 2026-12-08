@@ -1,3 +1,4 @@
+import { useLocale } from '@/contexts/locale.provider';
 import { describeStoryThemeSources } from '@nao/shared/story-theme-generation';
 import type { StoryThemeGeneration } from '@nao/shared/story-theme-generation';
 
@@ -26,6 +27,7 @@ interface StoryThemeVersionMenuProps {
 const DATE_FORMAT: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' };
 
 export function StoryThemeVersionMenu({ entries, currentIndex, onSelect }: StoryThemeVersionMenuProps) {
+	const { t } = useLocale();
 	const newestFirst = entries.map((entry, index) => ({ entry, index })).reverse();
 
 	return (
@@ -35,7 +37,7 @@ export function StoryThemeVersionMenu({ entries, currentIndex, onSelect }: Story
 					variant='ghost-muted'
 					size='sm'
 					className='h-6 shrink-0 gap-1 rounded-full px-2 text-xs font-normal tabular-nums text-foreground'
-					aria-label='Select theme version'
+					aria-label={t("Select theme version")}
 				>
 					<RotateCwFadingClock className='size-3.5' strokeWidth={2.25} />
 				</Button>

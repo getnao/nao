@@ -1,10 +1,12 @@
+import { formatLocaleText, useLocale } from '@/contexts/locale.provider';
+import { LocalizedText } from '@/contexts/locale.provider';
 import { pluralize } from '@nao/shared';
 import { isTestFileName } from '@nao/shared/test-paths';
 import { CalendarClock, Clock, GitBranch, History } from 'lucide-react';
 import type { TestModel } from '@nao/backend/test-run';
 
 import type { TestRunSummary } from '@/components/settings/test-run-types';
-import type { Tone } from '@/components/settings/test-run-verdict';
+import { translateTestRunText, type Tone } from '@/components/settings/test-run-verdict';
 import { CHANGES_FALLBACK, TONE_LABELS, ToneIcon } from '@/components/settings/test-run-labels';
 import {
 	countDistinctModels,
@@ -87,6 +89,8 @@ export function RunListItem({
 	isOption?: boolean;
 	onSelect: () => void;
 }) {
+	const { t: translateSettingsText } = useLocale();
+	const translateRunText = (text: string) => translateTestRunText(text, translateSettingsText);
 	return (
 		<button
 			type='button'
@@ -103,8 +107,13 @@ export function RunListItem({
 				side='right'
 				content={
 					<span className='flex flex-col'>
-						<span>{view.statusTooltip.status}</span>
-						<span className='opacity-70'>{view.statusTooltip.startedBy}</span>
+						<span>{translateRunText(view.statusTooltip.status)}</span>
+						<span className='opacity-70'>
+							{view.statusTooltip.startedBy
+								.split(' · ')
+								.map((part) => translateTestRunTimeAgo(part, translateSettingsText))
+								.join(' · ')}
+						</span>
 					</span>
 				}
 			>
@@ -112,29 +121,29 @@ export function RunListItem({
 					{view.queuePosition === null ? (
 						<ToneIcon tone={view.tone} isLabelled />
 					) : (
-						<Clock className='size-3.5 shrink-0 text-muted-foreground' aria-label='Queued' />
+						<Clock className='size-3.5 shrink-0 text-muted-foreground' aria-label={translateSettingsText("Queued")} />
 					)}
 				</span>
 			</SimpleTooltip>
 			<span className='flex min-w-0 flex-1 flex-col gap-1'>
 				<span className='flex min-w-0 items-center gap-2'>
-					<span className='truncate font-medium text-foreground'>{view.scope}</span>
+					<span className='truncate font-medium text-foreground'>{translateRunText(view.scope)}</span>
 					{view.result && (
-						<SimpleTooltip content={view.result.tooltip}>
+						<SimpleTooltip content={translateRunText(view.result.tooltip)}>
 							<span
 								className={cn(
 									'ml-auto shrink-0 tabular-nums',
 									view.tone === 'pending' ? 'text-muted-foreground' : 'text-foreground',
 								)}
 							>
-								{view.result.label}
+								{translateRunText(view.result.label)}
 							</span>
 						</SimpleTooltip>
 					)}
 				</span>
 				<span className='flex min-w-0 gap-1 overflow-hidden'>
 					{view.chips.map((chip) => (
-						<RunChip key={chip.label} chip={chip} />
+						<RunChip key={chip.label} chip={{ ...chip, label: chip.isBranch ? chip.label : translateRunText(chip.label) }} />
 					))}
 					{view.activeStarter && (
 						<span className='truncate text-[11px] leading-4 text-muted-foreground'>
@@ -142,11 +151,10 @@ export function RunListItem({
 						</span>
 					)}
 					{isOutdated && (
-						<SimpleTooltip content='This run tested an older version of the test'>
+						<SimpleTooltip content={translateSettingsText('This run tested an older version of the test')}>
 							<span className='inline-flex shrink-0 items-center gap-1 rounded-full border px-1.5 text-[10.5px] leading-4 text-muted-foreground'>
 								<History className='size-2.5' />
-								older version
-							</span>
+								<LocalizedText text={"older version "} /></span>
 						</SimpleTooltip>
 					)}
 				</span>
@@ -210,7 +218,7 @@ export function getRunListTone(run: RunListSource): Tone {
 function RunChip({ chip }: { chip: RunListChip }) {
 	return (
 		<span className='inline-flex shrink-0 items-center gap-1 rounded-full border px-1.5 text-[10.5px] leading-4 text-muted-foreground'>
-			{chip.isComparedBranch && 'vs'}
+			{chip.isComparedBranch && <LocalizedText text={"vs"} />}
 			{chip.isBranch && <GitBranch className='size-2.5' />}
 			{chip.isSchedule && <CalendarClock className='size-2.5' />}
 			<span className={cn(chip.isBranch && 'font-mono text-[10px] text-foreground')}>{chip.label}</span>
@@ -389,6 +397,17 @@ export function describeRunTests(selection: string[], suiteTestPaths: string[] |
 
 function describeTestPath(testPath: string): string {
 	return isTestFileName(testPath) ? testPath.slice(0, testPath.lastIndexOf('.')) : testPath;
+}
+
+function translateTestRunTimeAgo(text: string, t: (text: string) => string): string {
+	if (text === 'Just now') {
+		return t(text);
+	}
+	const match = text.match(/^(\d+)(m|h|d|w|mo|y) ago$/);
+	if (!match) {
+		return translateTestRunText(text, t);
+	}
+	return formatLocaleText(t, `{0}${match[2]} ago`, [match[1]]);
 }
 
 /** The user's changes for a comparison, the best model when several ran, else the tests over all their attempts. */

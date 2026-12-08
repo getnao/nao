@@ -48,6 +48,7 @@ import { usePermissions } from '@/hooks/use-permissions';
 import { useCanSeeAdvancedSettings } from '@/hooks/use-can-see-advanced-settings';
 import { useUnreadAutomationRunCount, useUnreadCount } from '@/queries/use-notifications';
 import { useSession } from '@/lib/auth-client';
+import { useLocale } from '@/contexts/locale.provider';
 
 const SIDEBAR_TRANSITION_STYLE: React.CSSProperties = {
 	transitionDuration: `${SIDE_PANEL_ANIMATION_DURATION}ms`,
@@ -55,6 +56,7 @@ const SIDEBAR_TRANSITION_STYLE: React.CSSProperties = {
 };
 
 export function Sidebar() {
+	const { t } = useLocale();
 	const navigate = useNavigate();
 	const matchRoute = useMatchRoute();
 	const {
@@ -163,7 +165,7 @@ export function Sidebar() {
 					<button
 						type='button'
 						onClick={handleNavigateHome}
-						aria-label={isViewer ? 'View shared items' : 'New chat'}
+						aria-label={t(isViewer ? 'View shared items' : 'New chat')}
 						className={cn(
 							'flex items-center justify-center mr-auto absolute left-0 z-0 rounded-md cursor-pointer hover:bg-sidebar-accent transition-[opacity,visibility,background-color] duration-300',
 							branding.enabled && branding.hasLogo ? 'p-1' : 'p-2',
@@ -204,14 +206,14 @@ export function Sidebar() {
 										size='icon-md'
 										onClick={() => toggleSidebar()}
 										className='text-muted-foreground'
-										aria-label='Toggle sidebar'
+										aria-label={t('Toggle sidebar')}
 									>
 										<PanelLeft className='size-4' />
 									</Button>
 								</TooltipTrigger>
 								<TooltipContent side='right'>
 									<span className='flex items-center gap-2'>
-										Toggle sidebar
+										{t('Toggle sidebar')}
 										<kbd className='text-[10px] opacity-60 font-sans'>
 											{getShortcutLabel('toggle-sidebar')}
 										</kbd>
@@ -342,6 +344,7 @@ function SidebarChatHeader({
 	onGroupByChange: (groupBy: ChatGroupBy) => void;
 	onFilterToggle: (filter: ChatFilterType) => void;
 }) {
+	const { t } = useLocale();
 	return (
 		<div className='px-2'>
 			<div
@@ -351,7 +354,7 @@ function SidebarChatHeader({
 				)}
 			>
 				<div className={cn('transition-[opacity,visibility] duration-300', hideIf(isCollapsed))}>
-					<span className='text-md font-medium'>Chats</span>
+					<span className='text-md font-medium'>{t('Chats')}</span>
 				</div>
 				<ChatFilterMenu
 					groupBy={groupBy}
@@ -379,6 +382,7 @@ function SidebarNav({
 	isTrial: boolean;
 	resumeOnboarding: boolean;
 }) {
+	const { t } = useLocale();
 	const groupedChats = useGroupedChats(groupBy, filters);
 	const unfilteredChats = useQuery(trpc.chat.listGrouped.queryOptions({ groupBy: 'none', filters: ['all'] }));
 	const onboardingChat = unfilteredChats.data?.groups
@@ -434,21 +438,21 @@ function SidebarNav({
 			{isEmpty && (
 				<div className='p-4 text-center text-sm text-muted-foreground'>
 					{isViewer ? (
-						'No chats shared with you.'
+						t('No chats shared with you.')
 					) : isTrial ? (
 						<>
 							{username && <span className='mb-3 block'>Welcome to nao, {capitalize(username)}!</span>}
 							<span className='block'>
-								Your chat history will appear here.
+								{t('Your chat history will appear here.')}
 								<br />
-								Start a new chat!
+								{t('Start a new chat!')}
 							</span>
 						</>
 					) : (
 						<>
-							No chats yet.
+							{t('No chats yet.')}
 							<br />
-							Start a new chat!
+							{t('Start a new chat!')}
 						</>
 					)}
 				</div>
@@ -488,6 +492,7 @@ function AutomationsSection({
 		updatedAt: Date;
 	}>;
 }) {
+	const { t } = useLocale();
 	const { isOpen, toggle } = useSidebarSectionOpen('section:automations');
 
 	if (items.length === 0) {
@@ -502,7 +507,7 @@ function AutomationsSection({
 					onClick={toggle}
 					className='group flex items-center gap-2 w-full text-left pt-[10px] pb-1.5 pl-2 cursor-pointer'
 				>
-					<span className='text-md font-medium'>Automations</span>
+					<span className='text-md font-medium'>{t('Automations')}</span>
 					<ChevronRight
 						className={cn(
 							'size-4 shrink-0 transition-[transform,opacity,rotate] duration-200 group-hover:opacity-100',
@@ -573,6 +578,7 @@ function GroupSection({
 	attentionChatId?: string;
 	resumeOnboardingChatId?: string;
 }) {
+	const { t } = useLocale();
 	const { isOpen, toggle } = useSidebarSectionOpen(`section:chat-group:${group.label}`);
 	const [expanded, setExpanded] = useState(false);
 	const hasMore = group.chats.length > GROUP_INITIAL_COUNT;
@@ -613,7 +619,7 @@ function GroupSection({
 							onClick={() => setExpanded((p) => !p)}
 							className='px-2 py-1 text-xs text-muted-foreground cursor-pointer transition-colors hover:text-foreground'
 						>
-							{expanded ? 'Show less' : 'Show more'}
+							{t(expanded ? 'Show less' : 'Show more')}
 						</button>
 					)}
 				</div>

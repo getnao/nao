@@ -81,6 +81,59 @@ export const mediaResolutionSchema = z.enum([
 	'MEDIA_RESOLUTION_HIGH',
 ]);
 
+export const OPENAI_COMPATIBLE_MANAGED_REQUEST_FIELDS = [
+	'model',
+	'messages',
+	'stream',
+	'stream_options',
+	'tools',
+	'tool_choice',
+	'response_format',
+] as const;
+
+const openaiCompatibleOptionsSchema = z
+	.custom<Record<string, unknown>>(isJsonObject, {
+		message: 'Additional OpenAI-compatible options must be a JSON object.',
+	})
+	.refine(
+		(options) =>
+			Object.keys(options).every(
+				(key) =>
+					!OPENAI_COMPATIBLE_MANAGED_REQUEST_FIELDS.includes(
+						key.toLowerCase() as (typeof OPENAI_COMPATIBLE_MANAGED_REQUEST_FIELDS)[number],
+					),
+			),
+		{ message: 'Additional OpenAI-compatible options cannot override request fields managed by nao.' },
+	);
+
+// 限制自定义参数只能包含 JSON 可表达的值，并避免异常的深层嵌套。
+function isJsonObject(value: unknown): value is Record<string, unknown> {
+	return typeof value === 'object' && value !== null && !Array.isArray(value) && isJsonValue(value, 0);
+}
+
+function isJsonValue(value: unknown, depth: number): boolean {
+	if (depth > 64) {
+		return false;
+	}
+	if (value === null || typeof value === 'string' || typeof value === 'boolean') {
+		return true;
+	}
+	if (typeof value === 'number') {
+		return Number.isFinite(value);
+	}
+	if (Array.isArray(value)) {
+		return value.every((item) => isJsonValue(item, depth + 1));
+	}
+	if (typeof value !== 'object') {
+		return false;
+	}
+	const prototype = Object.getPrototypeOf(value);
+	return (
+		(prototype === Object.prototype || prototype === null) &&
+		Object.values(value).every((item) => isJsonValue(item, depth + 1))
+	);
+}
+
 /**
  * Superset of every per-model inference parameter an admin can tune, keyed by model id in
  * `modelSettings`. A given model only exposes/uses the subset described by its capabilities
@@ -108,6 +161,7 @@ export const modelInferenceSettingsSchema = z.object({
 	safePrompt: z.boolean().optional(),
 	documentImageLimit: z.number().int().min(1).optional(),
 	documentPageLimit: z.number().int().min(1).optional(),
+	openaiCompatibleOptions: openaiCompatibleOptionsSchema.optional(),
 });
 export type ModelInferenceSettings = z.infer<typeof modelInferenceSettingsSchema>;
 
@@ -155,7 +209,7 @@ export type ModelRequest = {
 export type ModelThinkingMode = 'adaptive' | 'budget' | 'none';
 
 /** Keys of `ModelInferenceSettings` that can be surfaced as an editable control. */
-export type ParamKey = keyof ModelInferenceSettings;
+export type ParamKey = Exclude<keyof ModelInferenceSettings, 'openaiCompatibleOptions'>;
 
 /** Keys rendered as a numeric input. */
 export type NumberParamKey = {

@@ -9,6 +9,7 @@ import type { ShareDraft, ShareSavedState } from '@/lib/share-draft';
 import type { TransferCandidate } from '@/components/transfer-ownership-dialog';
 import type { FolderItem, FolderShareAudience } from '@/lib/stories-page';
 import { ShareAccessPanel } from '@/components/share-access-panel';
+import { useLocale } from '@/contexts/locale.provider';
 import { FolderTreeSelect } from '@/components/stories-folder-tree-select';
 import { Avatar } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
@@ -70,9 +71,10 @@ interface ShareDialogProps {
 }
 
 export function ShareDialog({ open, onOpenChange, target, onStoryTransferred }: ShareDialogProps) {
+	const { t } = useLocale();
 	const share = useShareTarget(target, open);
 	const audience = useShareAudience();
-	const title = SHARE_DIALOG_TITLES[target.kind];
+	const title = t(SHARE_DIALOG_TITLES[target.kind]);
 
 	if (share.isLoading || audience.isLoading) {
 		return <ShareLoadingDialog open={open} onOpenChange={onOpenChange} title={title} className='sm:max-w-lg' />;

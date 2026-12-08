@@ -18,11 +18,11 @@ import { ALLOWED_IMAGE_MEDIA_TYPES, ATTACHMENT_ACCEPT } from '@nao/shared/attach
 import { toStoryReferenceMentionId } from '@nao/shared';
 import { story } from '@nao/shared/tools';
 import { isModifierPressed } from '@nao/shared/keyboard-shortcut';
+import { formatLocaleText, useLocale } from '@/contexts/locale.provider';
 import { Button, ChatButton, MicButton } from './ui/button';
 import { SlidingWaveform } from './chat-input-sliding-waveform';
 import {
 	ChatPrompt,
-	DATABASE_MENTION_TRIGGER,
 	openMentionMenuAtEnd,
 	openReferenceMenuAtEnd,
 	SKILL_MENTION_TRIGGER,
@@ -210,6 +210,7 @@ function ChatInputBase({
 	adminModeAvailable = true,
 	showsContextWindow = true,
 }: ChatInputBaseProps) {
+	const { locale, t } = useLocale();
 	const [inputText, setInputText] = useState('');
 	const [managedCreditDialogOpen, setManagedCreditDialogOpen] = useState(false);
 	const [verifiedManagedCreditError, setVerifiedManagedCreditError] = useState<Error>();
@@ -691,12 +692,14 @@ function ChatInputBase({
 		hasContext: hasDatabases || storyReferenceOptions.length > 0,
 		hasSkills,
 		hasStoryMode: storyMentionOptions.length > 0,
+		locale,
+		t,
 	});
 	const effectivePlaceholder =
 		isRunning && allowQueueing
-			? 'Queue a follow-up, or steer the answer...'
+			? t('Queue a follow-up, or steer the answer...')
 			: variant === 'onboarding'
-				? 'Tell me where you are starting from...'
+				? t('Tell me where you are starting from...')
 				: (placeholder ?? shortcutPlaceholder);
 
 	const handleEditQueuedMessage = useCallback(
@@ -1061,6 +1064,7 @@ function ChatInputPlusMenu({
 	onOpenReferenceMenu: (rootId: string) => void;
 	onFocusPrompt: () => void;
 }) {
+	const { t } = useLocale();
 	const pendingActionRef = useRef<(() => void) | null>(null);
 
 	/** The menu takes focus back while closing, so what an item opens is opened once the menu has closed. */
@@ -1083,7 +1087,7 @@ function ChatInputPlusMenu({
 			<DropdownMenuTrigger asChild>
 				<button
 					type='button'
-					aria-label='Add context'
+					aria-label={t('Add context')}
 					className='inline-flex items-center justify-center rounded-full size-7 text-foreground hover:text-foreground hover:bg-accent transition-colors cursor-pointer'
 				>
 					<Plus className='size-4 transition-transform duration-200 [[data-state=open]_&]:rotate-45' />
@@ -1139,7 +1143,7 @@ function ChatInputPlusMenu({
 						<DropdownMenuItem
 							onSelect={onSelectAdminMode}
 							disabled={adminModeLocked && isAdminMode}
-							title={adminModeLocked && !isAdminMode ? 'Start a new chat in admin mode' : undefined}
+							title={adminModeLocked && !isAdminMode ? t('Start a new chat in admin mode') : undefined}
 						>
 							<Shield className='size-4' />
 							<span>Admin mode</span>
@@ -1156,18 +1160,25 @@ function buildShortcutPlaceholder({
 	hasContext,
 	hasSkills,
 	hasStoryMode,
+	locale,
+	t,
 }: {
 	hasContext: boolean;
 	hasSkills: boolean;
 	hasStoryMode: boolean;
+	locale: 'en-US' | 'zh-CN';
+	t: (text: string) => string;
 }): string {
 	const shortcuts = [
-		hasContext && `${DATABASE_MENTION_TRIGGER} context`,
-		hasSkills && `${SKILL_MENTION_TRIGGER} skills`,
-		hasStoryMode && `${story.MENTION_TRIGGER} story mode`,
+		hasContext && t('@ context'),
+		hasSkills && t('/ skills'),
+		hasStoryMode && t('# story mode'),
 	].filter(Boolean);
-	const base = 'Ask anything about your data';
-	return shortcuts.length > 0 ? `${base}, ${shortcuts.join(', ')}` : `${base}...`;
+	return shortcuts.length > 0
+		? formatLocaleText(t, 'Ask anything about your data, {0}', [
+				shortcuts.join(locale === 'zh-CN' ? '、' : ', '),
+			])
+		: t('Ask anything about your data...');
 }
 
 function RecordingTimer() {

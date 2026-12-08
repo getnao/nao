@@ -1,3 +1,4 @@
+import { useLocale, LocalizedText } from '@/contexts/locale.provider';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, ChevronDown, FilePen, FolderGit2, GitBranch } from 'lucide-react';
@@ -30,6 +31,7 @@ import { trpc } from '@/main';
  * context repository the File Explorer shows, or a branch of a repository that `nao sync` copies into the context.
  */
 export function TestUpstreamPicker() {
+	const { t: translateSettingsText } = useLocale();
 	const repos = useQuery(trpc.testRun.listUpstreamRepos.queryOptions());
 	const [source, setSource] = useUpstreamTestSource();
 	const [isOpen, setIsOpen] = useState(false);
@@ -55,11 +57,11 @@ export function TestUpstreamPicker() {
 					size='pill'
 					variant='secondary'
 					className='max-w-56'
-					aria-label='Changes to test against production'
+					aria-label={translateSettingsText("Changes to test against production")}
 				>
 					{source ? <GitBranch className='size-3.5' /> : <FilePen className='size-3.5' />}
 					<span className='truncate'>
-						{source ? <BranchCode name={formatUpstreamRef(source)} /> : 'Your changes'}
+						{source ? <BranchCode name={formatUpstreamRef(source)} /> : <LocalizedText text={"Your changes"} />}
 					</span>
 					<ChevronDown className='size-3.5 text-muted-foreground' />
 				</Button>
@@ -67,7 +69,7 @@ export function TestUpstreamPicker() {
 			<DropdownMenuContent align='end' className='w-64 text-xs'>
 				<DropdownMenuItem onSelect={() => setSource(null)}>
 					<FilePen className='size-3.5' />
-					<span className='flex-1'>Your File Explorer changes</span>
+					<span className='flex-1'><LocalizedText text={"Your File Explorer changes"} /></span>
 					{!source && <Check className='size-3.5' />}
 				</DropdownMenuItem>
 				{worktree && contextBranches && (
@@ -84,7 +86,7 @@ export function TestUpstreamPicker() {
 				{hasSyncedRepos && (
 					<>
 						<DropdownMenuSeparator />
-						<DropdownMenuLabel className='text-[11px]'>A branch of a synced repo</DropdownMenuLabel>
+						<DropdownMenuLabel className='text-[11px]'><LocalizedText text={"A branch of a synced repo"} /></DropdownMenuLabel>
 					</>
 				)}
 				{repos.data?.map((repo) => {
@@ -134,6 +136,7 @@ function FileExplorerBranchSub({
 	defaultBranch: string;
 	onSwitched: () => void;
 }) {
+	const { t } = useLocale();
 	const queryClient = useQueryClient();
 	const { changedFiles } = useContextChanges();
 	const switchBranch = useMutation(
@@ -156,16 +159,16 @@ function FileExplorerBranchSub({
 		<DropdownMenuSub>
 			<DropdownMenuSubTrigger className='font-normal'>
 				{switchBranch.isPending ? <Spinner className='size-3.5' /> : <GitBranch className='size-3.5' />}
-				<span className='flex-1'>File Explorer branch</span>
+				<span className='flex-1'><LocalizedText text={"File Explorer branch"} /></span>
 				<span className='max-w-24 truncate font-mono text-[10.5px] text-muted-foreground'>
-					{currentBranch ?? 'detached'}
+					{currentBranch ?? <LocalizedText text={"detached"} />}
 				</span>
 			</DropdownMenuSubTrigger>
 			<DropdownMenuSubContent className='w-80 max-w-[calc(100vw-2rem)] p-0'>
 				<RepositoryBranchList
 					currentBranch={currentBranch}
 					defaultBranch={defaultBranch}
-					disabledReason={switchBranch.isPending ? 'Switching the File Explorer…' : blockedReason}
+					disabledReason={switchBranch.isPending ? t("Switching the File Explorer…") : blockedReason}
 					pendingBranch={switchBranch.isPending ? switchBranch.variables.branch : null}
 					switchError={switchBranch.error?.message}
 					onSwitch={(branch) => {

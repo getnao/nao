@@ -43,6 +43,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import StoryIcon from '@/components/ui/story-icon';
 import { SimpleTooltip } from '@/components/ui/tooltip';
+import { useLocale } from '@/contexts/locale.provider';
 import { useToggleFavorite } from '@/hooks/use-toggle-favorite';
 import { useToggleStoryCertification } from '@/hooks/use-toggle-story-certification';
 import { useActiveStoryTheme } from '@/hooks/use-active-story-theme';
@@ -390,6 +391,7 @@ function StoryActionsMenu({
 	showArchived: boolean;
 	onMoveToFolder?: (item: StoryItem) => void;
 }) {
+	const { t } = useLocale();
 	const { isAdmin, isViewer } = usePermissions();
 	const { storyCreationEnabled, customStoryCreationEnabled } = useEffectiveUserGroupFeatures();
 	const favorite = useToggleFavorite('story');
@@ -460,7 +462,7 @@ function StoryActionsMenu({
 				{!showArchived && onMoveToFolder && (
 					<DropdownMenuItem onSelect={() => onMoveToFolder(item)}>
 						<FolderInput />
-						Move to folder
+						{t('Move to folder')}
 					</DropdownMenuItem>
 				)}
 				{canDuplicate && <StoryDuplicateMenuItem storyId={item.storyId} />}
@@ -484,6 +486,7 @@ function StoryActions({
 	showArchived: boolean;
 	onMoveToFolder?: (item: StoryItem) => void;
 }) {
+	const { t } = useLocale();
 	const { isAdmin } = usePermissions();
 	const certification = useToggleStoryCertification();
 	const pin = useStoryPinToggle(item);
@@ -515,7 +518,7 @@ function StoryActions({
 						interactive
 						pending={false}
 						onClick={() => onMoveToFolder(item)}
-						tooltip='Move to folder'
+						tooltip={t('Move to folder')}
 						fillOnHover={false}
 					>
 						<FolderInput className='size-3' />

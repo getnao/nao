@@ -12,6 +12,7 @@ import type { ToolCallComponentProps } from '.';
 import type { ColumnConditionalFormats } from '@nao/shared/conditional-formatting';
 import type { DataExportFormat } from '@/components/export-data-menu';
 import { useOptionalAgentContext } from '@/contexts/agent.provider';
+import { useLocale } from '@/contexts/locale.provider';
 import { useSidePanelActions } from '@/contexts/side-panel';
 import { useLoadAllQueryRows, useQueryRowsSource } from '@/hooks/use-query-rows';
 import { useToolCallContext } from '@/contexts/tool-call';
@@ -28,6 +29,7 @@ export const ExecuteSemanticQueryToolCall = ({
 	const [viewMode, setViewMode] = useState<ViewMode>('results');
 	const [conditionalFormats, setConditionalFormats] = useState<ColumnConditionalFormats>({});
 	const [isFormatOpen, setIsFormatOpen] = useState(false);
+	const { t } = useLocale();
 	const { isSettled } = useToolCallContext();
 	const { open: openSidePanel } = useSidePanelActions();
 	const agent = useOptionalAgentContext();
@@ -64,7 +66,7 @@ export const ExecuteSemanticQueryToolCall = ({
 			expandOnClick: true,
 			isActive: viewMode === 'results',
 			onClick: () => setViewMode('results'),
-			title: 'View results',
+			title: t('View results'),
 		},
 		{
 			id: 'definition',
@@ -72,7 +74,7 @@ export const ExecuteSemanticQueryToolCall = ({
 			expandOnClick: true,
 			isActive: viewMode === 'definition',
 			onClick: () => setViewMode('definition'),
-			title: 'View semantic query',
+			title: t('View semantic query'),
 		},
 		{
 			id: 'sql',
@@ -80,7 +82,7 @@ export const ExecuteSemanticQueryToolCall = ({
 			expandOnClick: true,
 			isActive: viewMode === 'sql',
 			onClick: () => setViewMode('sql'),
-			title: 'View compiled SQL',
+			title: t('View compiled SQL'),
 		},
 		{
 			id: 'format',
@@ -92,7 +94,7 @@ export const ExecuteSemanticQueryToolCall = ({
 				setViewMode('results');
 				setIsFormatOpen(true);
 			},
-			title: 'Conditional formatting',
+			title: t('Conditional formatting'),
 		},
 		{
 			id: 'copy',
@@ -100,14 +102,14 @@ export const ExecuteSemanticQueryToolCall = ({
 			onClick: () => {
 				navigator.clipboard.writeText(output?.compiled_sql ?? '');
 			},
-			title: 'Copy compiled SQL',
+			title: t('Copy compiled SQL'),
 		},
 		...(output
 			? [
 					{
 						id: 'download',
 						label: <Download className='size-3 text-muted-foreground/70' strokeWidth={2.25} />,
-						title: 'Export results',
+						title: t('Export results'),
 						export: {
 							columns: output.columns,
 							data: output.data as Record<string, unknown>[],
@@ -122,7 +124,7 @@ export const ExecuteSemanticQueryToolCall = ({
 			id: 'open',
 			label: <PanelRight className='size-3 text-muted-foreground/70' strokeWidth={2.25} />,
 			onClick: openEditor,
-			title: isEditable ? 'Edit in side panel' : 'Open in side panel',
+			title: t(isEditable ? 'Edit in side panel' : 'Open in side panel'),
 		},
 	];
 

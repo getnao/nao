@@ -4,6 +4,7 @@ import { LockKeyhole, Settings, TriangleAlert } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 
+import { formatLocaleText, LocalizedText, useLocale } from '@/contexts/locale.provider';
 import type { LlmModelOption } from '@/lib/llm-model';
 import { LlmProviderIcon } from '@/components/ui/llm-provider-icon';
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -32,6 +33,7 @@ export function ChatInputModelSelect({
 	isExample?: boolean;
 	managedCreditsExhausted?: boolean;
 }) {
+	const { t } = useLocale();
 	const navigate = useNavigate();
 	const { isAdmin } = usePermissions();
 	const {
@@ -100,7 +102,7 @@ export function ChatInputModelSelect({
 		: undefined;
 	const isDefaultManagedModel = defaultModel?.provider === 'nao';
 	const resolvedModelName = selectedAvailableModel?.name ?? selectedModel?.modelId;
-	const selectedModelName = usesDefaultModel ? NAO_DEFAULT_LABEL : (resolvedModelName ?? 'Select model');
+	const selectedModelName = usesDefaultModel ? t(NAO_DEFAULT_LABEL) : (resolvedModelName ?? t('Select model'));
 	const selectValue = usesDefaultModel ? NAO_DEFAULT_VALUE : selectedModel ? llmModelValue(selectedModel) : undefined;
 
 	if (isExample) {
@@ -121,7 +123,7 @@ export function ChatInputModelSelect({
 				className='flex min-w-0 items-center gap-1.5 text-sm text-amber-500 hover:text-amber-600 dark:text-amber-400 dark:hover:text-amber-300 transition-colors'
 			>
 				<TriangleAlert className='size-3.5 shrink-0' />
-				<span className='truncate'>Configure a model</span>
+				<span className='truncate'><LocalizedText text='Configure a model' /></span>
 			</Link>
 		);
 	}
@@ -196,7 +198,9 @@ export function ChatInputModelSelect({
 						</SelectValue>
 					</SelectTrigger>
 				</TooltipTrigger>
-				<TooltipContent side='top'>Cycle models with {getShortcutLabel('cycle-model')}</TooltipContent>
+				<TooltipContent side='top'>
+					{formatLocaleText(t, 'Cycle models with {0}', [getShortcutLabel('cycle-model')])}
+				</TooltipContent>
 			</Tooltip>
 
 			<SelectContent align='center' position='popper' side='top' collisionPadding={12}>
@@ -208,7 +212,7 @@ export function ChatInputModelSelect({
 							className='size-4 opacity-100'
 						/>
 					)}
-					{NAO_DEFAULT_LABEL}
+					{t(NAO_DEFAULT_LABEL)}
 					{defaultAvailableModel && (
 						<span className='text-muted-foreground'>{defaultAvailableModel.name}</span>
 					)}
@@ -238,7 +242,7 @@ export function ChatInputModelSelect({
 						<SelectSeparator />
 						<SelectItem value={MANAGE_MODELS_VALUE} className='text-muted-foreground'>
 							<Settings className='size-4' />
-							Manage models
+							<LocalizedText text='Manage models' />
 						</SelectItem>
 					</>
 				)}
@@ -248,9 +252,10 @@ export function ChatInputModelSelect({
 }
 
 function ExampleModel() {
+	const { t } = useLocale();
 	return (
 		<Select value={EXAMPLE_MODEL_VALUE}>
-			<SelectTrigger variant='ghost' className='p-0 gap-1 text-sm min-w-0' size='sm' aria-label='Model'>
+			<SelectTrigger variant='ghost' className='p-0 gap-1 text-sm min-w-0' size='sm' aria-label={t('Model')}>
 				<SelectValue>
 					<div className='flex items-center gap-2'>
 						<LlmProviderIcon provider='nao' className='size-4' />
@@ -266,7 +271,7 @@ function ExampleModel() {
 				<SelectSeparator />
 				<SelectItem value={PROJECT_SETUP_VALUE} disabled className='text-muted-foreground'>
 					<Settings className='size-4' />
-					Set up a project to switch models
+					<LocalizedText text='Set up a project to switch models' />
 				</SelectItem>
 			</SelectContent>
 		</Select>
@@ -309,5 +314,6 @@ function ModelSourceHint({ model }: { model: LlmModelOption }) {
 }
 
 function ManagedCreditsLock() {
-	return <LockKeyhole className='size-3.5' aria-label='Unavailable: nao credits exhausted' />;
+	const { t } = useLocale();
+	return <LockKeyhole className='size-3.5' aria-label={t('Unavailable: nao credits exhausted')} />;
 }

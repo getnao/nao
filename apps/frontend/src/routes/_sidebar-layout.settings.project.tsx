@@ -11,6 +11,7 @@ import { usePermissions } from '@/hooks/use-permissions';
 import { queryClient, trpc } from '@/main';
 import { SettingsCard, SettingsPageWrapper } from '@/components/ui/settings-card';
 import { Empty } from '@/components/ui/empty';
+import { useLocale , LocalizedText} from '@/contexts/locale.provider';
 
 declare module '@tanstack/react-router' {
 	interface StaticDataRouteOption {
@@ -30,6 +31,7 @@ export const Route = createFileRoute('/_sidebar-layout/settings/project')({
 });
 
 function ProjectPage() {
+	const { t } = useLocale();
 	const project = useQuery(trpc.project.getCurrent.queryOptions());
 	const { isOrgAdmin } = usePermissions();
 	const pageHeader = useMatches().at(-1)?.staticData;
@@ -37,17 +39,17 @@ function ProjectPage() {
 	const isProjectlessCloud = !project.data && isCloud;
 
 	const emptyMessage = isCloud
-		? 'No project found. Create a project or ask your organization admin to add you to one.'
-		: 'No project configured. Set NAO_DEFAULT_PROJECT_PATH environment variable.';
+		? t('No project found. Create a project or ask your organization admin to add you to one.')
+	: t('No project configured. Set NAO_DEFAULT_PROJECT_PATH environment variable.');
 
 	return (
 		<SettingsPageWrapper>
 			<div className='flex flex-col gap-5'>
 				{pageHeader?.title && (
 					<div>
-						<h1 className='text-lg font-semibold text-foreground'>{pageHeader.title}</h1>
+						<h1 className='text-lg font-semibold text-foreground'>{t(pageHeader.title)}</h1>
 						{pageHeader.description && (
-							<p className='text-sm text-muted-foreground'>{pageHeader.description}</p>
+							<p className='text-sm text-muted-foreground'>{t(pageHeader.description)}</p>
 						)}
 					</div>
 				)}
@@ -68,6 +70,7 @@ function ProjectPage() {
 }
 
 function NoProjectCloudState({ isAdmin }: { isAdmin: boolean }) {
+	const { t } = useLocale();
 	const deployUrl = typeof window === 'undefined' ? '' : window.location.origin;
 
 	const githubAvailable = useQuery(trpc.github.isAvailable.queryOptions());
@@ -114,14 +117,14 @@ function NoProjectCloudState({ isAdmin }: { isAdmin: boolean }) {
 
 			{isAdmin && (
 				<>
-					<SettingsCard title='Deploy your first project'>
+					<SettingsCard title={t('Deploy your first project')}>
 						<div className='space-y-3 text-sm text-muted-foreground'>
 							<p>
-								Use <code>nao deploy</code> to send a local project context to this nao instance.
+								{t('Use')} <code><LocalizedText text={"nao deploy"} /></code> {t('to send a local project context to this nao instance.')}
 							</p>
 							<p>
-								Run it from the directory that contains <code>nao_config.yaml</code>, or add{' '}
-								<code>--path /path/to/project</code> if you want to deploy from somewhere else.
+								{t('Run it from the directory that contains')} <code><LocalizedText text={"nao_config.yaml"} /></code>{t(', or add')}{' '}
+								<code><LocalizedText text={"--path /path/to/project"} /></code> {t('if you want to deploy from somewhere else.')}
 							</p>
 						</div>
 					</SettingsCard>
@@ -129,8 +132,8 @@ function NoProjectCloudState({ isAdmin }: { isAdmin: boolean }) {
 					<OrgApiKeys
 						isAdmin
 						deployUrl={deployUrl}
-						title='Generate a deploy key'
-						description='Create an organization API key and copy the exact command you can run to deploy your first project.'
+					title={t('Generate a deploy key')}
+					description={t('Create an organization API key and copy the exact command you can run to deploy your first project.')}
 					/>
 				</>
 			)}

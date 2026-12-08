@@ -1,3 +1,4 @@
+import { LocalizedText, useLocale } from '@/contexts/locale.provider';
 import { isSameModel } from '@nao/shared/types';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle } from 'lucide-react';
@@ -28,6 +29,7 @@ interface SubagentModelSectionProps {
 }
 
 export function SubagentModelSection({ isAdmin }: SubagentModelSectionProps) {
+	const { t } = useLocale();
 	const queryClient = useQueryClient();
 	const agentSettings = useQuery(trpc.project.getAgentSettings.queryOptions());
 	const defaultModels = useQuery(trpc.project.getDefaultModels.queryOptions());
@@ -48,14 +50,12 @@ export function SubagentModelSection({ isAdmin }: SubagentModelSectionProps) {
 
 	return (
 		<SettingsCard
-			title='Subagent model'
-			description='Subagents run focused side tasks (such as searching the project context) in their own loop. A smaller model here saves cost; the agent can still pick another model when a user explicitly asks for one.'
+			title={t("Subagent model")}
+			description={t("Subagents run focused side tasks (such as searching the project context) in their own loop. A smaller model here saves cost; the agent can still pick another model when a user explicitly asks for one.")}
 		>
 			{availableModels.length === 0 ? (
-				<p className='text-sm text-muted-foreground'>
-					No models are available yet. Configure an LLM provider in the{' '}
-					<span className='font-medium text-foreground'>LLM Configuration</span> section above.
-				</p>
+				<p className='text-sm text-muted-foreground'><LocalizedText text={"No models are available yet. Configure an LLM provider in the"} />{' '}
+					<span className='font-medium text-foreground'><LocalizedText text={"LLM Configuration"} /></span><LocalizedText text={" section above."} /></p>
 			) : (
 				<ModelField
 					value={value}
@@ -97,9 +97,7 @@ function ModelField({
 	return (
 		<div className='grid gap-1.5'>
 			<div className='flex items-center gap-2'>
-				<label id={labelId} className='text-sm font-medium text-foreground'>
-					Default model for subagents
-				</label>
+				<label id={labelId} className='text-sm font-medium text-foreground'><LocalizedText text={"Default model for subagents"} /></label>
 				{isUnavailable && (
 					<SimpleTooltip content='The selected model is no longer available. Subagents use the chat model until you pick a new one.'>
 						<AlertTriangle className='size-3.5 text-amber-500' />
@@ -128,12 +126,12 @@ function ModelField({
 								)}
 							</div>
 						) : (
-							<span className='text-muted-foreground'>Same model as the chat</span>
+							<span className='text-muted-foreground'><LocalizedText text={"Same model as the chat"} /></span>
 						)}
 					</SelectValue>
 				</SelectTrigger>
 				<SelectContent>
-					<SelectItem value={INHERIT_VALUE}>Same model as the chat</SelectItem>
+					<SelectItem value={INHERIT_VALUE}><LocalizedText text={"Same model as the chat"} /></SelectItem>
 					{availableModels.map((model) => (
 						<SelectItem key={llmModelValue(model)} value={llmModelValue(model)}>
 							<LlmProviderIcon provider={model.provider} baseUrl={model.baseUrl} className='size-4' />

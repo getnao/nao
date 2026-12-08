@@ -1,3 +1,4 @@
+import hashlib
 import json
 import re
 
@@ -482,6 +483,7 @@ def get_auth_fields(
 def prepare_warehouse_config(
     provider: str,
     credentials: dict[str, object],
+    connection_name: str | None = None,
 ) -> tuple[dict[str, object], dict[str, str]]:
     config = parse_database_config(
         {
@@ -493,10 +495,18 @@ def prepare_warehouse_config(
 
     database_config = {
         "type": provider,
-        "name": provider,
+        "name": connection_name or provider,
     }
     env_vars: dict[str, str] = {}
     values = config.model_dump(include=config.model_fields_set, mode="json")
+    # 引导配置沿用原命名空间，设置页按连接名称的 SHA-256 哈希隔离环境变量。
+    env_prefix = "NAO_DATABASE_" if connection_name else "NAO_ONBOARDING_"
+    env_key = (
+        hashlib.sha256(connection_name.encode("utf-8")).hexdigest().upper()
+        if connection_name
+        else provider
+    )
+    env_path = [env_key]
 
     for field_name in sorted(config.model_fields_set - {"type", "name"}):
         value = values[field_name]
@@ -505,8 +515,9 @@ def prepare_warehouse_config(
 
         database_config[field_name] = replace_with_env_references(
             value,
-            [provider, field_name],
+            [*env_path, field_name],
             env_vars,
+            env_prefix,
         )
 
     return database_config, env_vars
@@ -516,6 +527,7 @@ def replace_with_env_references(
     value: object,
     path: list[str],
     env_vars: dict[str, str],
+    env_prefix: str = "NAO_ONBOARDING_",
 ) -> object:
     if isinstance(value, dict):
         return {
@@ -523,6 +535,7 @@ def replace_with_env_references(
                 nested_value,
                 [*path, str(key)],
                 env_vars,
+                env_prefix,
             )
             for key, nested_value in value.items()
         }
@@ -533,6 +546,7 @@ def replace_with_env_references(
                 nested_value,
                 [*path, str(index)],
                 env_vars,
+                env_prefix,
             )
             for index, nested_value in enumerate(value)
         ]
@@ -540,11 +554,11 @@ def replace_with_env_references(
     if value is None:
         return None
 
-    env_name = "NAO_ONBOARDING_" + "_".join(
+    env_name = env_prefix + "_".join(
         part.upper().replace("-", "_") for part in path
     )
     if env_name in env_vars:
-        raise ValueError(f"Conflicting onboarding environment variable: {env_name}")
+        raise ValueError(f"Conflicting database environment variable: {env_name}")
     env_vars[env_name] = json.dumps(value)
 
     return f"${{{{ env('{env_name}') }}}}"

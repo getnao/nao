@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowRight, Folder, GitFork, Info, TimerIcon, Upload } from 'lucide-react';
 import { SYSTEM_EXAMPLE_PROJECT_ID } from '@nao/shared';
 import type { ForkMetadata, UIMessage } from '@nao/backend/chat';
+import { useLocale } from '@/contexts/locale.provider';
 import type { SelectionData } from '@/components/highlight-bubble';
 import type { Chat } from '@/queries/use-chat-query';
 import { NEW_CHAT_ID } from '@/lib/ai';
@@ -69,6 +70,7 @@ function RouteComponent() {
 }
 
 function ChatPage() {
+	const { t } = useLocale();
 	const { isLoadingMessages, isRunning } = useAgentContext();
 	const router = useRouter();
 	const { chatId } = Route.useParams();
@@ -218,7 +220,7 @@ function ChatPage() {
 									<Badge variant='outline' className='gap-1 text-muted-foreground w-fit' asChild>
 										<Link to='/automations/$automationId' params={{ automationId }}>
 											<TimerIcon />
-											<span>Automation config</span>
+											<span>{t('Automation config')}</span>
 										</Link>
 									</Badge>
 								)}
@@ -256,7 +258,7 @@ function ChatPage() {
 									className='hover:rounded-full'
 									onClick={() => setIsAnalyticsOpen(true)}
 									disabled={isRunning}
-									aria-label='Analytics'
+									aria-label={t('Analytics')}
 								>
 									<Info className='size-3.5' />
 								</Button>
@@ -266,14 +268,14 @@ function ChatPage() {
 									className='rounded-full hover:rounded-full border w-auto px-2'
 									onClick={() => setIsShareDialogOpen(true)}
 									disabled={isRunning}
-									aria-label='Share Chat'
+									aria-label={t('Share chat')}
 								>
 									<Upload
 										className={cn('size-3', isChatShared && 'text-primary')}
 										strokeWidth={2.25}
 									/>
 									<span className='text-xs @max-md/chat-header:hidden'>
-										{isChatShared ? 'Chat shared' : 'Share chat'}
+										{isChatShared ? t('Chat shared') : t('Share chat')}
 									</span>
 								</Button>
 								<ChatArtifactsMenu
@@ -318,7 +320,7 @@ function ChatPage() {
 												className='rounded-full bg-violet text-white shadow-sm hover:bg-violet/90'
 											>
 												<Link to='/'>
-													Start chatting
+													{t('Start chatting')}
 													<ArrowRight className='size-4' />
 												</Link>
 											</Button>

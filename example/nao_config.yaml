@@ -1,20 +1,19 @@
 project_name: example
 databases:
-- name: duckdb-jaffle-shop
-  templates:
-  - columns
-  - preview
-  profiling:
-    refresh_policy: interval
-    interval_days: 1
-  include: []
-  exclude: []
-  type: duckdb
-  path: ./jaffle_shop.duckdb
+  - templates:
+      - columns
+      - preview
+    type: mysql
+    name: 数据平台
+    database: ${{ env('NAO_DATABASE_468F5253F11CC68826B4F35F6E355110775995AD4B70B4A959906C649EB8CB78_DATABASE') }}
+    host: ${{ env('NAO_DATABASE_468F5253F11CC68826B4F35F6E355110775995AD4B70B4A959906C649EB8CB78_HOST') }}
+    password: ${{ env('NAO_DATABASE_468F5253F11CC68826B4F35F6E355110775995AD4B70B4A959906C649EB8CB78_PASSWORD') }}
+    port: ${{ env('NAO_DATABASE_468F5253F11CC68826B4F35F6E355110775995AD4B70B4A959906C649EB8CB78_PORT') }}
+    user: ${{ env('NAO_DATABASE_468F5253F11CC68826B4F35F6E355110775995AD4B70B4A959906C649EB8CB78_USER') }}
 repos:
-- name: dbt
-  url: https://github.com/getnao/jaffle_shop_duckdb.git
-  branch: null
+  - name: dbt
+    url: https://github.com/getnao/jaffle_shop_duckdb.git
+    branch: null
 semantic_layer:
   type: metricflow
   manifest_path: ./repos/dbt/target/semantic_manifest.json

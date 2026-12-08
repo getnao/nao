@@ -14,6 +14,7 @@ import type { UserGroupUserDetailTab } from '@/components/settings/user-group-us
 import { UserGroupUserDetail } from '@/components/settings/user-group-user-detail';
 import { requireAdmin } from '@/lib/route-guards';
 import { trpc } from '@/main';
+import { useLocale } from '@/contexts/locale.provider';
 
 export const Route = createFileRoute('/_sidebar-layout/settings/project/user-groups/users/$userId')({
 	beforeLoad: requireAdmin,
@@ -24,6 +25,7 @@ export const Route = createFileRoute('/_sidebar-layout/settings/project/user-gro
 });
 
 function UserGroupUserDetailPage() {
+	const { t } = useLocale();
 	const { userId } = Route.useParams();
 	const { tab } = Route.useSearch();
 	const navigate = Route.useNavigate();
@@ -50,10 +52,10 @@ function UserGroupUserDetailPage() {
 	}, [navigate, overviewData, targetUserMissing, user]);
 
 	if (overview.isLoading || effectiveAccess.isLoading || agentSettings.isLoading) {
-		return <div className='text-sm text-muted-foreground'>Loading user access...</div>;
+		return <div className='text-sm text-muted-foreground'>{t('Loading user access...')}</div>;
 	}
 	if (overview.isError || effectiveAccess.isError || agentSettings.isError) {
-		return <div className='text-sm text-destructive'>Failed to load user access.</div>;
+		return <div className='text-sm text-destructive'>{t('Failed to load user access.')}</div>;
 	}
 	if (!overviewData || !user || !effectiveAccess.data || !agentSettings.data) {
 		return null;
@@ -73,7 +75,7 @@ function UserGroupUserDetailPage() {
 				className='inline-flex w-fit items-center gap-1 text-sm text-muted-foreground transition-colors hover:text-foreground'
 			>
 				<ChevronLeft className='size-3.5' />
-				User Groups
+				{t('User Groups')}
 			</Link>
 			<UserGroupUserDetail
 				user={user}

@@ -1,3 +1,4 @@
+import { useLocale } from '@/contexts/locale.provider';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { SettingsCard } from '@/components/ui/settings-card';
 import { SettingsControlRow } from '@/components/ui/settings-toggle-row';
@@ -9,6 +10,7 @@ interface SettingsWebSearchProps {
 }
 
 export function SettingsWebSearch({ isAdmin }: SettingsWebSearchProps) {
+	const { t } = useLocale();
 	const queryClient = useQueryClient();
 	const agentSettings = useQuery(trpc.project.getAgentSettings.queryOptions());
 
@@ -32,13 +34,13 @@ export function SettingsWebSearch({ isAdmin }: SettingsWebSearchProps) {
 
 	return (
 		<SettingsCard
-			title='Web search'
-			description='Allow the agent to search the web for up-to-date information when answering questions.'
+			title={t("Web search")}
+			description={t("Allow the agent to search the web for up-to-date information when answering questions.")}
 		>
 			<SettingsControlRow
 				id='web-search'
-				label='Enable web search'
-				description="Uses the model provider's built-in web search and fetch when available (OpenAI, Anthropic, Google)."
+				label={t("Enable web search")}
+				description={t("Uses the model provider's built-in web search and fetch when available (OpenAI, Anthropic, Google).")}
 				control={
 					<Switch
 						id='web-search'

@@ -1,3 +1,5 @@
+import { formatLocaleText } from '@/contexts/locale.provider';
+import { LocalizedText, useLocale } from '@/contexts/locale.provider';
 import { useRef, useState } from 'react';
 import { CheckIcon, ChevronDownIcon, PencilIcon, PlusIcon, Trash2Icon } from 'lucide-react';
 import { MAX_SAVED_USAGE_PERIODS } from '@nao/backend/usage';
@@ -48,6 +50,8 @@ export function UsagePeriodFilter({
 	onUpdateSavedPeriod,
 	onDeleteSavedPeriod,
 }: UsagePeriodFilterProps) {
+	const { t: translateSettingsText } = useLocale();
+	const { t } = useLocale();
 	const [isOpen, setIsOpen] = useState(false);
 	const [editingSavedPeriod, setEditingSavedPeriod] = useState<SavedUsagePeriod>();
 	const [isSavedPeriodDialogOpen, setIsSavedPeriodDialogOpen] = useState(false);
@@ -103,7 +107,7 @@ export function UsagePeriodFilter({
 					>
 						<span>
 							{isLoading && value.mode === 'saved'
-								? 'Loading…'
+								? <LocalizedText text={"Loading…"} />
 								: formatPeriodSelection(value, savedPeriods)}
 						</span>
 						<ChevronDownIcon className='size-4 shrink-0 text-muted-foreground' />
@@ -148,7 +152,7 @@ export function UsagePeriodFilter({
 									<button
 										type='button'
 										className='flex size-7 shrink-0 cursor-pointer items-center justify-center text-muted-foreground hover:text-foreground'
-										aria-label={`Edit ${formatSavedPeriod(savedPeriod)}`}
+										aria-label={formatLocaleText(translateSettingsText, "Edit {0}", [formatSavedPeriod(savedPeriod)])}
 										onClick={() => openSavedPeriodDialog(savedPeriod)}
 									>
 										<PencilIcon className='size-3.5' />
@@ -156,7 +160,7 @@ export function UsagePeriodFilter({
 									<button
 										type='button'
 										className='flex size-7 shrink-0 cursor-pointer items-center justify-center text-muted-foreground hover:text-destructive'
-										aria-label={`Delete ${formatSavedPeriod(savedPeriod)}`}
+										aria-label={formatLocaleText(translateSettingsText, "Delete {0}", [formatSavedPeriod(savedPeriod)])}
 										onClick={() => {
 											setIsOpen(false);
 											setDeleteError(undefined);
@@ -177,8 +181,8 @@ export function UsagePeriodFilter({
 							>
 								<PlusIcon className='size-4' />
 								{isSavedPeriodLimitReached
-									? `Saved period limit reached (${MAX_SAVED_USAGE_PERIODS})`
-									: 'Create filter'}
+										? formatLocaleText(t, 'Saved period limit reached ({0})', [MAX_SAVED_USAGE_PERIODS])
+									: <LocalizedText text={"Create filter"} />}
 							</button>
 						</div>
 					</div>
@@ -188,9 +192,7 @@ export function UsagePeriodFilter({
 				<span className='flex items-center gap-1 text-xs text-destructive' role='alert'>
 					{error}
 					{onRetry && (
-						<button type='button' className='underline' onClick={onRetry}>
-							Retry
-						</button>
+						<button type='button' className='underline' onClick={onRetry}><LocalizedText text={"Retry"} /></button>
 					)}
 				</span>
 			)}
@@ -212,9 +214,9 @@ export function UsagePeriodFilter({
 						setDeleteError(undefined);
 					}
 				}}
-				title='Remove filter?'
-				description={`“${savedPeriodToDelete ? formatSavedPeriod(savedPeriodToDelete) : ''}” will no longer be available in the period menu.`}
-				confirmLabel='Remove'
+				title={t("Remove filter?")}
+				description={formatLocaleText(translateSettingsText, "“{0}” will no longer be available in the period menu.", [savedPeriodToDelete ? formatSavedPeriod(savedPeriodToDelete) : ''])}
+				confirmLabel={translateSettingsText("Remove")}
 				onConfirm={deleteSavedPeriod}
 				isPending={isDeleting}
 				error={deleteError}

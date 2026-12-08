@@ -1,3 +1,4 @@
+import { LocalizedText, useLocale } from '@/contexts/locale.provider';
 import { useState } from 'react';
 import { useForm } from '@tanstack/react-form';
 import { ExternalLink } from 'lucide-react';
@@ -18,6 +19,7 @@ export interface WhatsappFormProps {
 }
 
 export function WhatsappForm({ hasProjectConfig, onSubmit, onCancel, isPending }: WhatsappFormProps) {
+	const { t } = useLocale();
 	const [submitError, setSubmitError] = useState<string>();
 	const form = useForm({
 		defaultValues: { accessToken: '', appSecret: '', phoneNumberId: '', verifyToken: '' },
@@ -46,7 +48,7 @@ export function WhatsappForm({ hasProjectConfig, onSubmit, onCancel, isPending }
 				}}
 				className='flex flex-col gap-4'
 			>
-				<span className='text-sm font-medium text-foreground'>WhatsApp</span>
+				<span className='text-sm font-medium text-foreground'><LocalizedText text={"WhatsApp"} /></span>
 
 				<div className='grid gap-3'>
 					<p className='text-[11px] text-muted-foreground leading-relaxed'>
@@ -55,37 +57,35 @@ export function WhatsappForm({ hasProjectConfig, onSubmit, onCancel, isPending }
 							target='_blank'
 							rel='noopener noreferrer'
 							className='inline-flex items-center gap-1 underline hover:text-foreground'
-						>
-							See how to set up the WhatsApp integration
-							<ExternalLink className='size-3' />
+						><LocalizedText text={"See how to set up the WhatsApp integration"} /><ExternalLink className='size-3' />
 						</a>
 					</p>
 					<PasswordField
 						form={form}
 						name='accessToken'
-						label='Access Token'
-						placeholder='Enter your WhatsApp access token'
+						label={t("Access Token")}
+						placeholder={t("Enter your WhatsApp access token")}
 						required
 					/>
 					<PasswordField
 						form={form}
 						name='appSecret'
-						label='App Secret'
-						placeholder='Enter your Meta app secret'
+						label={t("App Secret")}
+						placeholder={t("Enter your Meta app secret")}
 						required
 					/>
 					<TextField
 						form={form}
 						name='phoneNumberId'
-						label='Phone Number ID'
-						placeholder='Enter your WhatsApp phone number ID'
+						label={t("Phone Number ID")}
+						placeholder={t("Enter your WhatsApp phone number ID")}
 						required
 					/>
 					<TextField
 						form={form}
 						name='verifyToken'
-						label='Verify Token'
-						placeholder='A secret string you choose for webhook verification'
+						label={t("Verify Token")}
+						placeholder={t("A secret string you choose for webhook verification")}
 						required
 					/>
 				</div>
@@ -93,9 +93,7 @@ export function WhatsappForm({ hasProjectConfig, onSubmit, onCancel, isPending }
 				{submitError && <ErrorMessage message={submitError} />}
 
 				<div className='flex justify-end gap-2 pt-2'>
-					<Button variant='ghost' size='sm' type='button' onClick={handleCancel}>
-						Cancel
-					</Button>
+					<Button variant='ghost' size='sm' type='button' onClick={handleCancel}><LocalizedText text={"Cancel"} /></Button>
 					<form.Subscribe selector={(state) => [state.canSubmit, state.values] as const}>
 						{([canSubmit, values]) => (
 							<Button
@@ -104,7 +102,7 @@ export function WhatsappForm({ hasProjectConfig, onSubmit, onCancel, isPending }
 								variant='primary-gradient'
 								disabled={!canSubmit || !hasRequiredWhatsappValues(values) || isPending}
 							>
-								{hasProjectConfig ? 'Update' : 'Save'}
+								{hasProjectConfig ? <LocalizedText text={"Update"} /> : <LocalizedText text={"Save"} />}
 							</Button>
 						)}
 					</form.Subscribe>

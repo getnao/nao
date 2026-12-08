@@ -1,3 +1,4 @@
+import { LocalizedText } from '@/contexts/locale.provider';
 import type { ReactNode } from 'react';
 import type { displayChart } from '@nao/shared/tools';
 import type { TotalUsageRecord, UsageRecord } from '@nao/backend/usage';
@@ -36,15 +37,15 @@ export function UsageChartCard({
 		<div className='h-full min-w-0 rounded-xl p-4'>
 			{isError ? (
 				<div className='flex items-center justify-center py-12'>
-					<p className='text-muted-foreground'>Error loading usage data.</p>
+					<p className='text-muted-foreground'><LocalizedText text={"Error loading usage data."} /></p>
 				</div>
 			) : isLoading && data.length === 0 ? (
 				<div className='flex items-center justify-center py-12'>
-					<p className='text-muted-foreground'>Loading usage data...</p>
+					<p className='text-muted-foreground'><LocalizedText text={"Loading usage data..."} /></p>
 				</div>
 			) : data.length === 0 ? (
 				<div className='flex items-center justify-center py-12'>
-					<p className='text-muted-foreground'>No usage data available yet.</p>
+					<p className='text-muted-foreground'><LocalizedText text={"No usage data available yet."} /></p>
 				</div>
 			) : (
 				<div className={isFetching ? 'opacity-50' : ''}>

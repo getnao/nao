@@ -7,6 +7,7 @@ import type { UserGroupEditorTab } from '@/components/settings/user-group-editor
 import { resolveUserGroupEditorTab, UserGroupEditor } from '@/components/settings/user-group-editor';
 import { requireAdmin } from '@/lib/route-guards';
 import { trpc } from '@/main';
+import { useLocale } from '@/contexts/locale.provider';
 
 export const Route = createFileRoute('/_sidebar-layout/settings/project/user-groups/$groupId')({
 	beforeLoad: requireAdmin,
@@ -17,6 +18,7 @@ export const Route = createFileRoute('/_sidebar-layout/settings/project/user-gro
 });
 
 function UserGroupDetailPage() {
+	const { t } = useLocale();
 	const { groupId } = Route.useParams();
 	const { tab } = Route.useSearch();
 	const navigate = Route.useNavigate();
@@ -39,10 +41,10 @@ function UserGroupDetailPage() {
 	}, [group, groupId, navigate, overview.data, readOnly]);
 
 	if (overview.isLoading || configStatus.isLoading) {
-		return <div className='text-sm text-muted-foreground'>Loading group...</div>;
+		return <div className='text-sm text-muted-foreground'>{t('Loading group...')}</div>;
 	}
 	if (overview.isError || configStatus.isError) {
-		return <div className='text-sm text-destructive'>Failed to load User Groups.</div>;
+		return <div className='text-sm text-destructive'>{t('Failed to load User Groups.')}</div>;
 	}
 	if (!group || (group !== 'new' && group.isLocked)) {
 		return null;
@@ -63,13 +65,12 @@ function UserGroupDetailPage() {
 				className='inline-flex w-fit items-center gap-1 text-sm text-muted-foreground transition-colors hover:text-foreground'
 			>
 				<ChevronLeft className='size-3.5' />
-				User Groups
+				{t('User Groups')}
 			</Link>
-			<h2 className='text-lg font-semibold text-foreground'>{group === 'new' ? 'New group' : group.name}</h2>
+			<h2 className='text-lg font-semibold text-foreground'>{group === 'new' ? t('New group') : group.name}</h2>
 			{readOnly && (
 				<p className='rounded-lg border bg-muted/30 p-3 text-sm text-muted-foreground'>
-					This group is managed by groups.yaml. Edit and deploy that file to make changes. LLM access, team
-					folders and budgets stay editable here.
+					{t('This group is managed by groups.yaml. Edit and deploy that file to make changes. LLM access, team folders and budgets stay editable here.')}
 				</p>
 			)}
 			<UserGroupEditor

@@ -6,6 +6,7 @@ import type { KeyboardEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { trpc } from '@/main';
+import { useLocale } from '@/contexts/locale.provider';
 
 interface EditableProjectNameProps {
 	projectId: string;
@@ -14,6 +15,7 @@ interface EditableProjectNameProps {
 }
 
 export function EditableProjectName({ projectId, name, canEdit }: EditableProjectNameProps) {
+	const { t } = useLocale();
 	const queryClient = useQueryClient();
 	const inputRef = useRef<HTMLInputElement>(null);
 	const [isEditing, setIsEditing] = useState(false);
@@ -66,7 +68,7 @@ export function EditableProjectName({ projectId, name, canEdit }: EditableProjec
 				ref={inputRef}
 				value={draft}
 				maxLength={100}
-				aria-label='Project name'
+				aria-label={t('Project name')}
 				onChange={(event) => setDraft(event.target.value)}
 				onBlur={submit}
 				onKeyDown={handleKeyDown}
@@ -84,7 +86,7 @@ export function EditableProjectName({ projectId, name, canEdit }: EditableProjec
 					<Button
 						variant='ghost'
 						size='icon-sm'
-						aria-label='Rename project'
+						aria-label={t('Rename project')}
 						onClick={startEditing}
 						disabled={rename.isPending}
 					>
@@ -92,7 +94,7 @@ export function EditableProjectName({ projectId, name, canEdit }: EditableProjec
 					</Button>
 				)}
 			</div>
-			{rename.isError && <span className='text-xs text-destructive'>{rename.error.message}</span>}
+			{rename.isError && <span className='text-xs text-destructive'>{t(rename.error.message)}</span>}
 		</div>
 	);
 }

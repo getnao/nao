@@ -8,6 +8,7 @@ import { ErrorMessage } from '@/components/ui/error-message';
 import { SettingsCard, SettingsPageWrapper } from '@/components/ui/settings-card';
 import { usePermissions } from '@/hooks/use-permissions';
 import { useStorageConfig, useStorageHealth, useStorageUploadLimits, useStorageUsage } from '@/hooks/use-storage';
+import { useLocale , LocalizedText} from '@/contexts/locale.provider';
 import { requireNonViewerNonCloud } from '@/lib/route-guards';
 
 export const Route = createFileRoute('/_sidebar-layout/settings/storage')({
@@ -24,11 +25,12 @@ function StoragePage() {
 }
 
 function StoragePageLayout({ description, children }: { description: React.ReactNode; children: React.ReactNode }) {
+	const { t } = useLocale();
 	return (
 		<SettingsPageWrapper>
 			<div className='flex flex-col gap-5'>
 				<div>
-					<h1 className='text-lg font-semibold text-foreground'>Storage</h1>
+					<h1 className='text-lg font-semibold text-foreground'>{t('Storage')}</h1>
 					<p className='text-sm text-muted-foreground'>{description}</p>
 				</div>
 				<div className='flex flex-col gap-12'>{children}</div>
@@ -38,21 +40,22 @@ function StoragePageLayout({ description, children }: { description: React.React
 }
 
 function AdminStoragePage() {
+	const { t } = useLocale();
 	const config = useStorageConfig();
 	const isEnabled = config.data ? config.data.backend !== 'none' : false;
 	const health = useStorageHealth({ enabled: isEnabled });
 	const usage = useStorageUsage({ enabled: isEnabled });
 	const description = (
 		<>
-			Permanent storage is where the agent keeps files that outlive a chat. It appears to the agent as the{' '}
-			<Mono>/home</Mono> folder for each user, alongside the project context.
+			{t('Permanent storage is where the agent keeps files that outlive a chat. It appears to the agent as the')}{' '}
+			<Mono><LocalizedText text={"/home"} /></Mono> {t('folder for each user, alongside the project context.')}
 		</>
 	);
 
 	if (config.isLoading) {
 		return (
 			<StoragePageLayout description={description}>
-				<div className='text-sm text-muted-foreground'>Loading storage configuration…</div>
+				<div className='text-sm text-muted-foreground'>{t('Loading storage configuration…')}</div>
 			</StoragePageLayout>
 		);
 	}
@@ -60,7 +63,7 @@ function AdminStoragePage() {
 	if (config.isError || !config.data) {
 		return (
 			<StoragePageLayout description={description}>
-				<div className='text-sm text-destructive'>Failed to load storage configuration.</div>
+				<div className='text-sm text-destructive'>{t('Failed to load storage configuration.')}</div>
 			</StoragePageLayout>
 		);
 	}
@@ -71,61 +74,61 @@ function AdminStoragePage() {
 		<StoragePageLayout description={description}>
 			{backend === 'none' ? (
 				<DisabledNotice>
-					The agent cannot save files, and files saved earlier are not reachable. Set{' '}
-					<Mono>NAO_STORAGE_BACKEND</Mono> to <Mono>local</Mono> or <Mono>s3</Mono> to turn it on.
+					{t('The agent cannot save files, and files saved earlier are not reachable. Set')}{' '}
+					<Mono><LocalizedText text={"NAO_STORAGE_BACKEND"} /></Mono> {t('to')} <Mono><LocalizedText text={"local"} /></Mono> {t('or')} <Mono>s3</Mono> {t('to turn it on.')}
 				</DisabledNotice>
 			) : (
 				<>
 					{!health.isLoading && health.data?.ok === false && (
-						<ErrorMessage message={health.data.error ?? 'The storage location could not be reached.'} />
+						<ErrorMessage message={t(health.data.error ?? 'The storage location could not be reached.')} />
 					)}
 					<ProjectUsageCard usage={usage} />
 				</>
 			)}
 
-			<SettingsCard title='Configuration' description='Read-only — set through environment variables.'>
+			<SettingsCard title={t('Configuration')} description={t('Read-only — set through environment variables.')}>
 				{backend !== 'none' && (
 					<DetailRow
-						label='Status'
+						label={t("Status")}
 						value={
 							health.isLoading ? (
-								<Muted>Checking…</Muted>
+								<Muted><LocalizedText text={"Checking…"} /></Muted>
 							) : health.data?.ok ? (
-								'Reachable'
+								t('Reachable')
 							) : (
-								<span className='text-destructive'>Unreachable</span>
+								<span className='text-destructive'>{t('Unreachable')}</span>
 							)
 						}
 					/>
 				)}
 				<DetailRow
-					label='Backend'
+					label={t("Backend")}
 					value={
 						<div className='flex items-center gap-2'>
 							<BackendIcon backend={backend} />
-							<span>{BACKEND_LABELS[backend]}</span>
+							<span>{t(BACKEND_LABELS[backend])}</span>
 							<EnvBadge />
 						</div>
 					}
 				/>
 
-				{local && <DetailRow label='Path' value={<Mono>{local.path}</Mono>} />}
+				{local && <DetailRow label={t("Path")} value={<Mono>{local.path}</Mono>} />}
 
 				{s3 && (
 					<>
-						<DetailRow label='Bucket' value={<Mono>{s3.bucket}</Mono>} />
-						<DetailRow label='Region' value={s3.region ? <Mono>{s3.region}</Mono> : <NotSet />} />
+						<DetailRow label={t("Bucket")} value={<Mono>{s3.bucket}</Mono>} />
+						<DetailRow label={t("Region")} value={s3.region ? <Mono>{s3.region}</Mono> : <NotSet />} />
 						<DetailRow
-							label='Endpoint'
-							value={s3.endpoint ? <Mono>{s3.endpoint}</Mono> : <Muted>AWS S3</Muted>}
+							label={t("Endpoint")}
+							value={s3.endpoint ? <Mono>{s3.endpoint}</Mono> : <Muted>{t('AWS S3')}</Muted>}
 						/>
 						<DetailRow
-							label='Key prefix'
-							value={s3.prefix ? <Mono>{s3.prefix}/</Mono> : <Muted>bucket root</Muted>}
+							label={t("Key prefix")}
+							value={s3.prefix ? <Mono>{s3.prefix}/</Mono> : <Muted>{t('bucket root')}</Muted>}
 						/>
-						<DetailRow label='Path-style addressing' value={s3.forcePathStyle ? 'Enabled' : 'Disabled'} />
+						<DetailRow label={t('Path-style addressing')} value={t(s3.forcePathStyle ? 'Enabled' : 'Disabled')} />
 						<DetailRow
-							label='Credentials'
+							label={t("Credentials")}
 							value={
 								s3.credentialSource === 'explicit' ? (
 									<div className='flex items-center gap-2'>
@@ -133,7 +136,7 @@ function AdminStoragePage() {
 										<EnvBadge />
 									</div>
 								) : (
-									<Muted>Default AWS credential chain</Muted>
+									<Muted>{t('Default AWS credential chain')}</Muted>
 								)
 							}
 						/>
@@ -143,7 +146,7 @@ function AdminStoragePage() {
 				{backend !== 'none' && (
 					<>
 						<DetailRow
-							label='Max file size'
+							label={t("Max file size")}
 							value={
 								<div className='flex items-center gap-2'>
 									<span>{maxFileSizeMb} MB</span>
@@ -152,8 +155,8 @@ function AdminStoragePage() {
 							}
 						/>
 						<DetailRow
-							label='File layout'
-							value={<Mono>projects/&lt;project&gt;/users/&lt;user&gt;/…</Mono>}
+							label={t("File layout")}
+							value={<Mono><LocalizedText text={"projects/<project>/users/<user>/…"} /></Mono>}
 						/>
 					</>
 				)}
@@ -165,26 +168,26 @@ function AdminStoragePage() {
 }
 
 function MyStoragePage() {
+	const { t } = useLocale();
 	const limits = useStorageUploadLimits();
 	const isEnabled = limits.data?.enabled === true;
 	const usage = useStorageUsage({ enabled: isEnabled });
-	const limitsError = limits.error instanceof Error ? limits.error.message : 'Failed to load storage configuration.';
+	const limitsError = t(limits.error instanceof Error ? limits.error.message : 'Failed to load storage configuration.');
 	const description =
-		'Permanent storage is where the agent keeps files that outlive a chat: the exports it writes, the spreadsheets it builds, and the files you attach to a message. You get your own space in every project you belong to, and nobody else can read it.';
+		t('Permanent storage is where the agent keeps files that outlive a chat: the exports it writes, the spreadsheets it builds, and the files you attach to a message. You get your own space in every project you belong to, and nobody else can read it.');
 
 	return (
 		<StoragePageLayout description={description}>
 			{limits.isError ? (
 				<ErrorMessage message={limitsError} />
 			) : limits.isPending ? (
-				<div className='text-sm text-muted-foreground'>Loading storage configuration…</div>
+				<div className='text-sm text-muted-foreground'>{t('Loading storage configuration…')}</div>
 			) : !isEnabled ? (
 				<DisabledNotice>
-					You have no space on this nao instance, and the agent cannot save files for you. Ask an admin to
-					turn permanent storage on.
+					{t('You have no space on this nao instance, and the agent cannot save files for you. Ask an admin to turn permanent storage on.')}
 				</DisabledNotice>
 			) : (
-				<SettingsCard title='Your space' description='Files stored for you in this project.'>
+				<SettingsCard title={t('Your space')} description={t('Files stored for you in this project.')}>
 					<OwnUsageKpis usage={usage} />
 				</SettingsCard>
 			)}
@@ -201,6 +204,7 @@ const BYTES_VALUE_FORMAT = {
 const COUNT_VALUE_FORMAT = { d3_format: ',.0f' } satisfies displayChart.ValueFormat;
 
 function ProjectUsageCard({ usage }: { usage: StorageUsageQuery }) {
+	const { t } = useLocale();
 	const byUser = usage.data?.byUser ?? [];
 	const totals = byUser.reduce(
 		(total, user) => ({
@@ -216,12 +220,12 @@ function ProjectUsageCard({ usage }: { usage: StorageUsageQuery }) {
 	}));
 
 	return (
-		<SettingsCard title='Usage' description='Files kept by everyone in this project.'>
+		<SettingsCard title={t('Usage')} description={t('Files kept by everyone in this project.')}>
 			<UsageState query={usage} isEmpty={byUser.length === 0}>
 				<ChartDisplay
 					data={[
 						{
-							scope: 'project',
+												scope: t('Project'),
 							fileCount: totals.fileCount,
 							totalBytes: totals.totalBytes,
 							userCount: byUser.length,
@@ -233,19 +237,19 @@ function ProjectUsageCard({ usage }: { usage: StorageUsageQuery }) {
 					series={[
 						{
 							data_key: 'fileCount',
-							label: 'Files',
+							label: t('File count'),
 							color: 'var(--chart-1)',
 							value_format: COUNT_VALUE_FORMAT,
 						},
 						{
 							data_key: 'totalBytes',
-							label: 'Size occupied',
+							label: t('Size occupied'),
 							color: 'var(--chart-2)',
 							value_format: BYTES_VALUE_FORMAT,
 						},
 						{
 							data_key: 'userCount',
-							label: 'Users with files',
+							label: t('Users with files'),
 							color: 'var(--chart-3)',
 							value_format: COUNT_VALUE_FORMAT,
 						},
@@ -253,18 +257,18 @@ function ProjectUsageCard({ usage }: { usage: StorageUsageQuery }) {
 				/>
 
 				<ChartDisplay
-					title='Usage by user'
+					title={t('Usage by user')}
 					titleStyle='left'
 					data={perUserData}
 					chartType='mixed'
 					xAxisKey='user'
 					xAxisType='category'
-					yAxisLabel='Size occupied'
-					yAxisRightLabel='Files'
+					yAxisLabel={t('Size occupied')}
+						yAxisRightLabel={t('File count')}
 					series={[
 						{
 							data_key: 'totalBytes',
-							label: 'Size occupied',
+							label: t('Size occupied'),
 							color: 'var(--chart-2)',
 							series_type: 'bar',
 							y_axis: 'left',
@@ -272,7 +276,7 @@ function ProjectUsageCard({ usage }: { usage: StorageUsageQuery }) {
 						},
 						{
 							data_key: 'fileCount',
-							label: 'Files',
+							label: t('File count'),
 							color: 'var(--chart-1)',
 							series_type: 'bar',
 							y_axis: 'right',
@@ -287,6 +291,7 @@ function ProjectUsageCard({ usage }: { usage: StorageUsageQuery }) {
 }
 
 function OwnUsageKpis({ usage }: { usage: StorageUsageQuery }) {
+	const { t } = useLocale();
 	const own = usage.data?.own;
 
 	return (
@@ -294,7 +299,7 @@ function OwnUsageKpis({ usage }: { usage: StorageUsageQuery }) {
 			<ChartDisplay
 				data={[
 					{
-						scope: 'own',
+										scope: t('Your space'),
 						fileCount: own?.fileCount ?? 0,
 						totalBytes: own?.totalBytes ?? 0,
 					},
@@ -305,13 +310,13 @@ function OwnUsageKpis({ usage }: { usage: StorageUsageQuery }) {
 				series={[
 					{
 						data_key: 'fileCount',
-						label: 'Files',
+						label: t('File count'),
 						color: 'var(--chart-1)',
 						value_format: COUNT_VALUE_FORMAT,
 					},
 					{
 						data_key: 'totalBytes',
-						label: 'Size occupied',
+						label: t('Size occupied'),
 						color: 'var(--chart-2)',
 						value_format: BYTES_VALUE_FORMAT,
 					},
@@ -330,23 +335,24 @@ function UsageState({
 	isEmpty: boolean;
 	children: React.ReactNode;
 }) {
+	const { t } = useLocale();
 	if (query.isError) {
-		return <p className='py-6 text-center text-sm text-destructive'>Failed to load storage usage.</p>;
+		return <p className='py-6 text-center text-sm text-destructive'>{t('Failed to load storage usage.')}</p>;
 	}
 
 	if (query.isPending) {
-		return <p className='py-6 text-center text-sm text-muted-foreground'>Measuring storage usage…</p>;
+		return <p className='py-6 text-center text-sm text-muted-foreground'>{t('Measuring storage usage…')}</p>;
 	}
 
 	if (isEmpty) {
-		return <p className='py-6 text-center text-sm text-muted-foreground'>No files stored yet.</p>;
+		return <p className='py-6 text-center text-sm text-muted-foreground'>{t('No files stored yet.')}</p>;
 	}
 
 	return <>{children}</>;
 }
 
 const BACKEND_LABELS: Record<StorageBackend, string> = {
-	none: 'Disabled',
+	none: 'Storage disabled',
 	local: 'Local directory',
 	s3: 'S3-compatible bucket',
 };
@@ -359,13 +365,14 @@ function BackendIcon({ backend }: { backend: StorageBackend }) {
 }
 
 function DisabledNotice({ children }: { children: React.ReactNode }) {
+	const { t } = useLocale();
 	return (
 		<div className='flex items-start gap-3 p-4 rounded-xl border border-border bg-muted/30'>
 			<div className='shrink-0 rounded-full p-2 bg-muted text-muted-foreground'>
 				<Ban className='size-4' />
 			</div>
 			<div className='flex flex-col gap-1 min-w-0'>
-				<span className='font-semibold text-foreground'>Permanent storage is off</span>
+				<span className='font-semibold text-foreground'>{t('Permanent storage is off')}</span>
 				<p className='text-sm text-muted-foreground'>{children}</p>
 			</div>
 		</div>
@@ -373,18 +380,17 @@ function DisabledNotice({ children }: { children: React.ReactNode }) {
 }
 
 function SharedVolumeNotice() {
+	const { t } = useLocale();
 	return (
 		<div className='flex items-start gap-3 p-4 rounded-xl border border-border bg-muted/30'>
 			<div className='shrink-0 rounded-full p-2 bg-muted text-muted-foreground'>
 				<TriangleAlert className='size-4' />
 			</div>
 			<div className='flex flex-col gap-1 min-w-0'>
-				<span className='font-semibold text-foreground'>Running more than one replica?</span>
+				<span className='font-semibold text-foreground'>{t('Running more than one replica?')}</span>
 				<p className='text-sm text-muted-foreground'>
-					A local directory is only shared between replicas if you make it so. Mount the same read-write-many
-					volume at this path on every replica — NFS, Amazon EFS, Google Filestore or a RWX
-					PersistentVolumeClaim — otherwise each replica sees a different set of files. Switching to the{' '}
-					<Mono>s3</Mono> backend avoids the problem entirely.
+					{t('A local directory is only shared between replicas if you make it so. Mount the same read-write-many volume at this path on every replica — NFS, Amazon EFS, Google Filestore or a RWX PersistentVolumeClaim — otherwise each replica sees a different set of files. Switching to the')}{' '}
+					<Mono>s3</Mono> {t('backend avoids the problem entirely.')}
 				</p>
 			</div>
 		</div>
@@ -392,16 +398,17 @@ function SharedVolumeNotice() {
 }
 
 function DetailRow({ label, value }: { label: string; value: React.ReactNode }) {
+	const { t } = useLocale();
 	return (
 		<div className='flex items-center justify-between gap-4 py-1'>
-			<span className='text-sm text-muted-foreground shrink-0'>{label}</span>
+			<span className='text-sm text-muted-foreground shrink-0'>{t(label)}</span>
 			<div className='text-sm text-foreground text-right min-w-0 break-all'>{value}</div>
 		</div>
 	);
 }
 
 function EnvBadge() {
-	return <span className='px-1.5 py-0.5 text-[10px] font-medium rounded bg-muted text-muted-foreground'>ENV</span>;
+	return <span className='px-1.5 py-0.5 text-[10px] font-medium rounded bg-muted text-muted-foreground'><LocalizedText text={"ENV"} /></span>;
 }
 
 function Mono({ children }: { children: React.ReactNode }) {
@@ -409,10 +416,11 @@ function Mono({ children }: { children: React.ReactNode }) {
 }
 
 function NotSet() {
+	const { t } = useLocale();
 	return (
 		<div className='flex items-center gap-1.5 text-muted-foreground'>
 			<Info className='size-3.5' />
-			<span className='text-xs'>Not set</span>
+			<span className='text-xs'>{t('Not set')}</span>
 		</div>
 	);
 }

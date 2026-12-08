@@ -1,3 +1,4 @@
+import { formatLocaleText } from '@/contexts/locale.provider';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -29,12 +30,15 @@ import { SettingsControlRow, SettingsToggleRow } from '@/components/ui/settings-
 import { clearRequestAnswers } from '@/components/custom-story/story-request-answers';
 import { getShortcutLabel } from '@/lib/keyboard-shortcuts';
 import { trpc } from '@/main';
+import { useLocale } from '@/contexts/locale.provider';
 
 export const Route = createFileRoute('/_sidebar-layout/settings/account')({
 	component: GeneralPage,
 });
 
 function GeneralPage() {
+	const { t: translateSettingsTemplate } = useLocale();
+	const { t } = useLocale();
 	const navigate = useNavigate();
 	const { data: session, refetch } = useSession();
 	const user = session?.user;
@@ -88,8 +92,8 @@ function GeneralPage() {
 		<SettingsPageWrapper>
 			<div className='flex flex-col gap-5'>
 				<div>
-					<h1 className='text-lg font-semibold text-foreground'>Account</h1>
-					<p className='text-sm text-muted-foreground'>Manage your account and session.</p>
+					<h1 className='text-lg font-semibold text-foreground'>{t('Account')}</h1>
+					<p className='text-sm text-muted-foreground'>{t('Manage your account and session.')}</p>
 				</div>
 				<div className='flex flex-col gap-12'>
 					<UserProfileCard
@@ -108,18 +112,18 @@ function GeneralPage() {
 						onSubmit={handleEdit}
 					/>
 
-					<SettingsCard title='General Settings' divide>
+					<SettingsCard title={t('General Settings')} divide>
 						<SettingsToggleRow
 							id='sound-notification'
-							label='Sound notification'
-							description='Play a sound when the agent finishes responding.'
+							label={t('Sound notification')}
+							description={t('Play a sound when the agent finishes responding.')}
 							checked={soundEnabled}
 							onCheckedChange={setSoundEnabled}
 						/>
 						<SettingsToggleRow
 							id='steer-on-enter'
-							label='Enter steers the running agent'
-							description={`While the agent runs, Enter steers it and ${getShortcutLabel('swap-steer-queue')} queues. Off: Enter queues and ${getShortcutLabel('swap-steer-queue')} steers.`}
+							label={t('Enter steers the running agent')}
+							description={formatLocaleText(translateSettingsTemplate, "{0} {1} {2} {3} {4}", [t('While the agent runs, Enter steers it and'), getShortcutLabel("swap-steer-queue"), t('queues. Off: Enter queues and'), getShortcutLabel("swap-steer-queue"), t('steers.')])}
 							checked={steerOnEnter}
 							onCheckedChange={setSteerOnEnter}
 						/>
@@ -130,23 +134,25 @@ function GeneralPage() {
 							isLoading={toolCallDensityState.isLoading}
 						/>
 						<SettingsControlRow
-							label='Chat overview'
-							description='What the panel beside a conversation shows.'
+							label={t('Chat overview')}
+							description={t('What the panel beside a conversation shows.')}
 							control={<ChatPanelSectionsSelector />}
 						/>
 						<SettingsControlRow
-							label='Sidebar'
-							description='Classic lists your chats. Zen sorts chats, shared chats and automation runs by what needs you.'
+							label={t('Sidebar')}
+							description={t(
+								'Classic lists your chats. Zen sorts chats, shared chats and automation runs by what needs you.',
+							)}
 							control={<SidebarModeSelector />}
 						/>
 						<SettingsControlRow
-							label='Theme'
-							description='Choose how nao looks.'
+							label={t('Theme')}
+							description={t('Choose how nao looks.')}
 							control={<ThemeSelector />}
 						/>
 						<SettingsControlRow
-							label='Newsletter'
-							description='Get product updates, release notes, and analytics agent tips.'
+							label={t('Newsletter')}
+							description={t('Get product updates, release notes, and analytics agent tips.')}
 							control={<NewsletterSubscribeInlineForm initialEmail={user?.email} />}
 						/>
 					</SettingsCard>

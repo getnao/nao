@@ -12,6 +12,7 @@ import type { DateFormatPreset } from '@nao/shared/date';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { SettingsCard } from '@/components/ui/settings-card';
+import { useLocale , LocalizedText} from '@/contexts/locale.provider';
 import { trpc } from '@/main';
 
 interface DateFormatSectionProps {
@@ -27,17 +28,17 @@ interface PresetOption {
 const PRESET_OPTIONS: PresetOption[] = [
 	{
 		value: 'european',
-		label: `European (${DATE_FORMAT_PRESET_PATTERNS.european})`,
+		label: 'European',
 		description: 'Day before month, slash-separated.',
 	},
 	{
 		value: 'american',
-		label: `American (${DATE_FORMAT_PRESET_PATTERNS.american})`,
+		label: 'American',
 		description: 'Month before day, slash-separated.',
 	},
 	{
 		value: 'iso',
-		label: `ISO 8601 (${DATE_FORMAT_PRESET_PATTERNS.iso})`,
+		label: 'ISO 8601',
 		description: 'Sortable, year-first format.',
 	},
 	{
@@ -51,6 +52,7 @@ const PRESET_SELECT_ID = 'date-format-preset';
 const SAMPLE_DATE = '2024-03-15';
 
 export function DateFormatSection({ isAdmin }: DateFormatSectionProps) {
+	const { t } = useLocale();
 	const queryClient = useQueryClient();
 	const displaySettings = useQuery(trpc.project.getDisplaySettings.queryOptions());
 
@@ -111,19 +113,20 @@ export function DateFormatSection({ isAdmin }: DateFormatSectionProps) {
 	const effectiveSettings =
 		preset === 'custom' ? { preset, customFormat: customDraft.trim() || undefined } : { preset };
 	const preview = formatDateValue(SAMPLE_DATE, effectiveSettings);
-	const presetLabel = PRESET_OPTIONS.find((o) => o.value === preset)?.label ?? '';
+	const selectedPreset = PRESET_OPTIONS.find((o) => o.value === preset);
+	const presetLabel = selectedPreset ? formatPresetLabel(selectedPreset, t) : '';
 
 	const isMutating = updateDisplaySettings.isPending;
 	const isDisabled = !isAdmin || isMutating;
 
 	return (
 		<SettingsCard
-			title='Date format'
-			description='Choose how dates are displayed in charts, tooltips and query result tables for this project.'
+			title={t('Date format')}
+			description={t('Choose how dates are displayed in charts, tooltips and query result tables for this project.')}
 		>
 			<div className='grid gap-2'>
 				<label htmlFor={PRESET_SELECT_ID} className='text-sm font-medium text-foreground'>
-					Format
+					{t('Format')}
 				</label>
 				<Select value={preset} onValueChange={handlePresetChange} disabled={isDisabled}>
 					<SelectTrigger id={PRESET_SELECT_ID} className='w-full'>
@@ -133,8 +136,8 @@ export function DateFormatSection({ isAdmin }: DateFormatSectionProps) {
 						{PRESET_OPTIONS.map((option) => (
 							<SelectItem key={option.value} value={option.value} className='h-auto items-start py-1.5'>
 								<div className='flex flex-col gap-0.5'>
-									<span>{option.label}</span>
-									<span className='text-xs text-muted-foreground'>{option.description}</span>
+									<span>{formatPresetLabel(option, t)}</span>
+									<span className='text-xs text-muted-foreground'>{t(option.description)}</span>
 								</div>
 							</SelectItem>
 						))}
@@ -145,12 +148,12 @@ export function DateFormatSection({ isAdmin }: DateFormatSectionProps) {
 			{preset === 'custom' && (
 				<div className='grid gap-2'>
 					<label htmlFor='date-format-custom' className='text-sm font-medium text-foreground'>
-						Custom pattern
+						{t('Custom pattern')}
 					</label>
 					<Input
 						id='date-format-custom'
 						value={customDraft}
-						placeholder='e.g. DD MMM YYYY'
+						placeholder={t('e.g. DD MMM YYYY')}
 						onChange={(event) => setCustomDraft(event.target.value)}
 						onBlur={handleCustomBlur}
 						onKeyDown={(event) => {
@@ -164,14 +167,17 @@ export function DateFormatSection({ isAdmin }: DateFormatSectionProps) {
 					/>
 					<div className='space-y-1 text-xs text-muted-foreground'>
 						<p>
-							Wrap literal text in square brackets (e.g.{' '}
-							<code className='font-mono'>[on] DD/MM/YYYY</code>). Supported tokens:
+							{t('Wrap literal text in square brackets (e.g.')}
+							{' '}
+							<code className='font-mono'><LocalizedText text={"[on] DD/MM/YYYY"} /></code>).
+							{' '}
+							{t('Supported tokens:')}
 						</p>
 						<ul className='grid grid-cols-1 gap-x-3 gap-y-0.5 sm:grid-cols-2'>
 							{SUPPORTED_DATE_FORMAT_TOKENS.map((token) => (
 								<li key={token.token}>
 									<code className='font-mono text-foreground'>{token.token}</code>{' '}
-									<span>{token.description}</span>
+									<span>{t(token.description)}</span>
 								</li>
 							))}
 						</ul>
@@ -181,10 +187,15 @@ export function DateFormatSection({ isAdmin }: DateFormatSectionProps) {
 
 			<div className='flex items-center justify-between rounded-md border bg-muted/40 px-3 py-2'>
 				<span className='text-xs text-muted-foreground'>
-					Preview for <code className='font-mono'>{SAMPLE_DATE}</code>
+					{t('Preview for')} <code className='font-mono'>{SAMPLE_DATE}</code>
 				</span>
 				<span className='font-mono text-sm font-medium'>{preview}</span>
 			</div>
 		</SettingsCard>
 	);
+}
+
+function formatPresetLabel(option: PresetOption, t: (text: string) => string) {
+	const label = t(option.label);
+	return option.value === 'custom' ? label : `${label} (${DATE_FORMAT_PRESET_PATTERNS[option.value]})`;
 }

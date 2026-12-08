@@ -1,3 +1,4 @@
+import { LocalizedText, useLocale } from '@/contexts/locale.provider';
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, Copy, KeyRound, Trash2 } from 'lucide-react';
@@ -54,9 +55,9 @@ export function OrgApiKeys({
 			/>
 
 			<div className='space-y-3'>
-				<div className='text-sm font-medium text-foreground'>Existing keys</div>
+				<div className='text-sm font-medium text-foreground'><LocalizedText text={"Existing keys"} /></div>
 				{apiKeys.isLoading ? (
-					<div className='text-sm text-muted-foreground'>Loading API keys...</div>
+					<div className='text-sm text-muted-foreground'><LocalizedText text={"Loading API keys..."} /></div>
 				) : apiKeys.data?.length ? (
 					<div className='space-y-2'>
 						{apiKeys.data.map((apiKey) => (
@@ -71,11 +72,10 @@ export function OrgApiKeys({
 											{apiKey.keyPrefix}...
 										</span>
 									</div>
-									<div className='text-xs text-muted-foreground'>
-										Created {formatDate(apiKey.createdAt)}
+									<div className='text-xs text-muted-foreground'><LocalizedText text={"Created "} />{formatDate(apiKey.createdAt)}
 										{apiKey.lastUsedAt
 											? ` • Last used ${formatDate(apiKey.lastUsedAt)}`
-											: ' • Never used'}
+											: <LocalizedText text={" • Never used"} />}
 									</div>
 								</div>
 								<Button
@@ -84,14 +84,12 @@ export function OrgApiKeys({
 									onClick={() => revokeApiKey.mutate({ id: apiKey.id })}
 									disabled={revokeApiKey.isPending}
 								>
-									<Trash2 className='size-3.5' />
-									Revoke
-								</Button>
+									<Trash2 className='size-3.5' /><LocalizedText text={"Revoke"} /></Button>
 							</div>
 						))}
 					</div>
 				) : (
-					<div className='text-sm text-muted-foreground'>No API keys created yet.</div>
+					<div className='text-sm text-muted-foreground'><LocalizedText text={"No API keys created yet."} /></div>
 				)}
 			</div>
 		</SettingsCard>
@@ -105,6 +103,7 @@ interface DeployKeyGeneratorProps {
 }
 
 export function DeployKeyGenerator({ deployUrl, latestPlaintextKey, onPlaintextKeyCreated }: DeployKeyGeneratorProps) {
+	const { t } = useLocale();
 	const queryClient = useQueryClient();
 	const [name, setName] = useState('Deploy key');
 	const { isCopied: isKeyCopied, copy: copyKey } = useCopyToClipboard();
@@ -143,11 +142,9 @@ export function DeployKeyGenerator({ deployUrl, latestPlaintextKey, onPlaintextK
 						<KeyRound className='size-4' />
 					</div>
 					<div className='min-w-0 flex-1 space-y-1'>
-						<div className='text-sm font-medium text-foreground'>Generate a deploy key</div>
-						<p className='text-sm text-muted-foreground'>
-							Create an API key for your organization, then use it with{' '}
-							<code className='dollar'>nao deploy</code> to upload a project context.
-						</p>
+						<div className='text-sm font-medium text-foreground'><LocalizedText text={"Generate a deploy key"} /></div>
+						<p className='text-sm text-muted-foreground'><LocalizedText text={"Create an API key for your organization, then use it with"} />{' '}
+							<code className='dollar'><LocalizedText text={"nao deploy"} /></code><LocalizedText text={" to upload a project context."} /></p>
 					</div>
 				</div>
 
@@ -155,17 +152,15 @@ export function DeployKeyGenerator({ deployUrl, latestPlaintextKey, onPlaintextK
 					<Input
 						value={name}
 						onChange={(event) => setName(event.target.value)}
-						placeholder='Deploy key'
-						aria-label='API key name'
+						placeholder={t("Deploy key")}
+						aria-label={t("API key name")}
 					/>
 					<Button
 						variant='primary-gradient'
 						onClick={() => handleCreate().catch(console.error)}
 						disabled={!name.trim()}
 						isLoading={createApiKey.isPending}
-					>
-						Generate API key
-					</Button>
+					><LocalizedText text={"Generate API key"} /></Button>
 				</div>
 			</div>
 
@@ -173,10 +168,8 @@ export function DeployKeyGenerator({ deployUrl, latestPlaintextKey, onPlaintextK
 				<div className='flex flex-col gap-3 rounded-lg border border-amber-200 bg-amber-50/60 p-4 dark:border-amber-900 dark:bg-amber-950/20'>
 					<div className='flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between'>
 						<div className='space-y-1'>
-							<div className='text-sm font-medium text-foreground'>New API key</div>
-							<p className='text-sm text-muted-foreground'>
-								Copy it now. This is the only time the full key will be shown.
-							</p>
+							<div className='text-sm font-medium text-foreground'><LocalizedText text={"New API key"} /></div>
+							<p className='text-sm text-muted-foreground'><LocalizedText text={"Copy it now. This is the only time the full key will be shown."} /></p>
 						</div>
 						<Button
 							variant='outline'
@@ -188,7 +181,7 @@ export function DeployKeyGenerator({ deployUrl, latestPlaintextKey, onPlaintextK
 							) : (
 								<Copy className='size-3.5' />
 							)}
-							{isKeyCopied ? 'Copied' : 'Copy key'}
+							{isKeyCopied ? <LocalizedText text={"Copied"} /> : <LocalizedText text={"Copy key"} />}
 						</Button>
 					</div>
 
@@ -202,9 +195,8 @@ export function DeployKeyGenerator({ deployUrl, latestPlaintextKey, onPlaintextK
 				<div className='flex flex-col gap-3 rounded-lg border border-border/60 bg-muted/30 p-4'>
 					<div className='flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between'>
 						<div className='space-y-1'>
-							<div className='text-sm font-medium text-foreground'>Deploy command</div>
-							<p className='text-sm text-muted-foreground'>
-								Run this from the folder that contains <code>nao_config.yaml</code>.
+							<div className='text-sm font-medium text-foreground'><LocalizedText text={"Deploy command"} /></div>
+							<p className='text-sm text-muted-foreground'><LocalizedText text={"Run this from the folder that contains "} /><code><LocalizedText text={"nao_config.yaml"} /></code>.
 							</p>
 						</div>
 						<Button
@@ -217,7 +209,7 @@ export function DeployKeyGenerator({ deployUrl, latestPlaintextKey, onPlaintextK
 							) : (
 								<Copy className='size-3.5' />
 							)}
-							{isCommandCopied ? 'Copied' : 'Copy command'}
+							{isCommandCopied ? <LocalizedText text={"Copied"} /> : <LocalizedText text={"Copy command"} />}
 						</Button>
 					</div>
 

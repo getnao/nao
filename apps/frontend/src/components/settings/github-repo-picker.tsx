@@ -27,6 +27,7 @@ import {
 import { GithubRepoList } from '@/components/settings/github-repo-list';
 import { setActiveProjectId } from '@/lib/active-project';
 import { trpc } from '@/main';
+import { useLocale } from '@/contexts/locale.provider';
 
 interface GitHubRepoPickerProps {
 	open: boolean;
@@ -36,6 +37,7 @@ interface GitHubRepoPickerProps {
 }
 
 export function GitHubRepoPicker({ open, onOpenChange, onImported, dialogStyle }: GitHubRepoPickerProps) {
+	const { t } = useLocale();
 	const queryClient = useQueryClient();
 	const [selected, setSelected] = useState<string | null>(null);
 	const [repoToReplace, setRepoToReplace] = useState<{ repoFullName: string; projectName: string } | null>(null);
@@ -115,9 +117,9 @@ export function GitHubRepoPicker({ open, onOpenChange, onImported, dialogStyle }
 					<DialogHeader>
 						<DialogTitle className='flex items-center gap-2'>
 							<GithubIcon className='size-5' />
-							Import from GitHub
+							{t('Import from GitHub')}
 						</DialogTitle>
-						<DialogDescription>Select a repository to import as a nao project.</DialogDescription>
+						<DialogDescription>{t('Select a repository to import as a nao project.')}</DialogDescription>
 					</DialogHeader>
 
 					<GithubRepoList
@@ -131,21 +133,21 @@ export function GitHubRepoPicker({ open, onOpenChange, onImported, dialogStyle }
 							}
 							return (
 								<div className='text-xs text-amber-600 dark:text-amber-400 mt-1'>
-									Will replace existing project "{existingProject.name}".
+									{t('Will replace existing project "{projectName}".').replace('{projectName}', existingProject.name)}
 								</div>
 							);
 						}}
 					/>
 
-					{createProject.error && <p className='text-sm text-destructive'>{createProject.error.message}</p>}
+					{createProject.error && <p className='text-sm text-destructive'>{t(createProject.error.message)}</p>}
 
 					<DialogFooter>
 						<Button variant='outline' onClick={() => handleOpenChange(false)}>
-							Cancel
+							{t('Cancel')}
 						</Button>
 						<Button onClick={handleImport} disabled={isImportDisabled}>
 							{createProject.isPending && <Loader2 className='size-4 animate-spin' />}
-							{selectedReplacementProjectName ? 'Replace project' : 'Import repository'}
+							{t(selectedReplacementProjectName ? 'Replace project' : 'Import repository')}
 						</Button>
 					</DialogFooter>
 				</DialogContent>
@@ -154,20 +156,19 @@ export function GitHubRepoPicker({ open, onOpenChange, onImported, dialogStyle }
 			<AlertDialog open={!!repoToReplace} onOpenChange={(nextOpen) => !nextOpen && setRepoToReplace(null)}>
 				<AlertDialogContent>
 					<AlertDialogHeader>
-						<AlertDialogTitle>Replace existing project?</AlertDialogTitle>
+						<AlertDialogTitle>{t('Replace existing project?')}</AlertDialogTitle>
 						<AlertDialogDescription>
-							This will replace the files for "{repoToReplace?.projectName}" with the selected GitHub
-							repository. Existing chats, members, and settings stay attached to the project.
+							{t('This will replace the files for "{projectName}" with the selected GitHub repository. Existing chats, members, and settings stay attached to the project.').replace('{projectName}', repoToReplace?.projectName ?? '')}
 						</AlertDialogDescription>
 					</AlertDialogHeader>
 					<AlertDialogFooter>
-						<AlertDialogCancel disabled={createProject.isPending}>Cancel</AlertDialogCancel>
+						<AlertDialogCancel disabled={createProject.isPending}>{t('Cancel')}</AlertDialogCancel>
 						<AlertDialogAction
 							variant='destructive'
 							onClick={handleConfirmReplace}
 							disabled={createProject.isPending}
 						>
-							Replace project
+							{t('Replace project')}
 						</AlertDialogAction>
 					</AlertDialogFooter>
 				</AlertDialogContent>

@@ -1,3 +1,5 @@
+import { LocalizedText } from '@/contexts/locale.provider';
+import { useLocale } from '@/contexts/locale.provider';
 import { createContext, useContext, useRef } from 'react';
 import type { KeyboardEvent, PointerEvent, ReactNode } from 'react';
 
@@ -68,7 +70,7 @@ export function RecentRunsHeader({
 }) {
 	return (
 		<PanelHeader>
-			<span className='text-[10px] font-medium tracking-wide uppercase'>Recent runs</span>
+			<span className='text-[10px] font-medium tracking-wide uppercase'><LocalizedText text={"Recent runs"} /></span>
 			<RunFilterMenu filters={filters} onChange={onChange} />
 		</PanelHeader>
 	);
@@ -78,11 +80,10 @@ export function RecentRunsHeader({
 export function InProgressRunsHeader({ queue }: { queue: RunQueue }) {
 	return (
 		<PanelHeader className='justify-between'>
-			<span className='text-[10px] font-medium tracking-wide uppercase'>In progress</span>
+			<span className='text-[10px] font-medium tracking-wide uppercase'><LocalizedText text={"In progress"} /></span>
 			{queue.maxConcurrentThreads !== null && (
 				<span className='text-[10px] tabular-nums'>
-					{countThreadsInUse(queue)}/{queue.maxConcurrentThreads} threads
-				</span>
+					{countThreadsInUse(queue)}/{queue.maxConcurrentThreads} <LocalizedText text={"threads "} /></span>
 			)}
 		</PanelHeader>
 	);
@@ -93,6 +94,7 @@ export function InProgressRunsHeader({ queue }: { queue: RunQueue }) {
  * Enter brings back its default width.
  */
 function RunsColumnResizeHandle() {
+	const { t: translateSettingsText } = useLocale();
 	const { width, setWidth } = useContext(RunsColumnWidthContext);
 	const dragRef = useRef<{ startX: number; startWidth: number; width: number } | null>(null);
 
@@ -130,7 +132,7 @@ function RunsColumnResizeHandle() {
 		<div
 			role='separator'
 			aria-orientation='vertical'
-			aria-label='Resize the runs column'
+			aria-label={translateSettingsText("Resize the runs column")}
 			aria-valuenow={width}
 			aria-valuemin={MIN_RUNS_COLUMN_WIDTH}
 			aria-valuemax={MAX_RUNS_COLUMN_WIDTH}

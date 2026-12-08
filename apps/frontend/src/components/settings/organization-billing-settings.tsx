@@ -1,3 +1,4 @@
+import { LocalizedText, useLocale } from '@/contexts/locale.provider';
 import { RefreshCwIcon } from 'lucide-react';
 import { useState } from 'react';
 
@@ -51,6 +52,7 @@ export function OrganizationBillingSettings({
 	onTabChange?: (tab: OrganizationBillingTab) => void;
 	onCreditsTabChange?: (tab: OrganizationCreditsTab) => void;
 }) {
+	const { t } = useLocale();
 	const billingState = useOrganizationBilling(search);
 	const { canViewChatReplay } = usePermissions();
 	const [dialog, setDialog] = useState<BillingDialog | null>(null);
@@ -82,7 +84,7 @@ export function OrganizationBillingSettings({
 					activeTab={activeTab}
 					onTabChange={(tab) => onTabChange?.(tab)}
 					idBase={TAB_ID_BASE}
-					label='Billing sections'
+					label={t("Billing sections")}
 					className='border-b'
 				/>
 				<BillingFeedback billingState={billingState} />
@@ -104,8 +106,8 @@ export function OrganizationBillingSettings({
 							role={billingState.billing.isError ? 'alert' : 'status'}
 						>
 							{billingState.billing.isError
-								? 'Unable to load billing details.'
-								: 'Loading billing details…'}
+								? <LocalizedText text={"Unable to load billing details."} />
+								: <LocalizedText text={"Loading billing details…"} />}
 						</p>
 					) : activeTab === 'seats' ? (
 						<CloudBillingSeats
@@ -238,10 +240,7 @@ function BillingActivationState({ plan }: { plan: OrganizationBillingSearch['che
 					<Spinner className='size-7 text-primary opacity-100' aria-label={title} />
 					<div>
 						<h1 className='text-lg font-semibold text-foreground'>{title}</h1>
-						<p className='mt-1 text-sm text-muted-foreground'>
-							We&apos;re securely confirming your subscription with Stripe. This usually takes only a
-							moment.
-						</p>
+						<p className='mt-1 text-sm text-muted-foreground'><LocalizedText text={"We're securely confirming your subscription with Stripe. This usually takes only a moment."} /></p>
 					</div>
 				</div>
 			</div>
@@ -250,13 +249,12 @@ function BillingActivationState({ plan }: { plan: OrganizationBillingSearch['che
 }
 
 function BillingHeader({ billingState }: { billingState: OrganizationBillingState }) {
+	const { t } = useLocale();
 	return (
 		<div className='flex items-start justify-between gap-3'>
 			<div>
-				<h1 className='text-lg font-semibold text-foreground'>Billing & Credits</h1>
-				<p className='text-sm text-muted-foreground'>
-					Manage plans, seats, invoices, and your organization&apos;s nao credits.
-				</p>
+				<h1 className='text-lg font-semibold text-foreground'><LocalizedText text={"Billing & Credits"} /></h1>
+				<p className='text-sm text-muted-foreground'><LocalizedText text={"Manage plans, seats, invoices, and your organization's nao credits."} /></p>
 				{billingState.syncError && (
 					<p className='mt-1 text-sm text-destructive' role='alert'>
 						{billingState.syncError}
@@ -268,8 +266,8 @@ function BillingHeader({ billingState }: { billingState: OrganizationBillingStat
 				size='icon'
 				onClick={billingState.syncBilling}
 				isLoading={billingState.isBillingSyncPending}
-				aria-label='Refresh billing details'
-				title='Refresh billing details'
+				aria-label={t("Refresh billing details")}
+				title={t("Refresh billing details")}
 			>
 				{!billingState.isBillingSyncPending && <RefreshCwIcon />}
 			</Button>
@@ -291,30 +289,25 @@ function BillingFeedback({ billingState }: { billingState: OrganizationBillingSt
 			{billingState.checkoutFeedback && <p>{billingState.checkoutFeedback}</p>}
 			{billingState.portalFeedback && <p>{billingState.portalFeedback}</p>}
 			{billingState.isCheckoutConfirmationDelayed && (
-				<Button variant='secondary' size='sm' onClick={billingState.retryCheckoutConfirmation}>
-					Refresh status
-				</Button>
+				<Button variant='secondary' size='sm' onClick={billingState.retryCheckoutConfirmation}><LocalizedText text={"Refresh status"} /></Button>
 			)}
 		</div>
 	);
 }
 
 function InvoicesCard({ billingState }: { billingState: OrganizationBillingState }) {
+	const { t } = useLocale();
 	const { billing, invoices } = billingState;
 	if (!billing.data?.invoiceHistoryAvailable) {
 		return null;
 	}
 
 	return (
-		<SettingsCard title='Invoices'>
+		<SettingsCard title={t("Invoices")}>
 			{invoices.isLoading ? (
-				<p className='text-sm text-muted-foreground' role='status' aria-live='polite'>
-					Loading invoices…
-				</p>
+				<p className='text-sm text-muted-foreground' role='status' aria-live='polite'><LocalizedText text={"Loading invoices…"} /></p>
 			) : invoices.isError ? (
-				<p className='text-sm text-destructive' role='alert'>
-					Unable to load invoices.
-				</p>
+				<p className='text-sm text-destructive' role='alert'><LocalizedText text={"Unable to load invoices."} /></p>
 			) : invoices.data?.length ? (
 				<div className='flex flex-col divide-y divide-border'>
 					{invoices.data.map((invoice) => (
@@ -329,21 +322,20 @@ function InvoicesCard({ billingState }: { billingState: OrganizationBillingState
 									</p>
 									<Badge variant='secondary'>
 										{invoice.invoiceKind === 'trial'
-											? 'Trial'
+											? <LocalizedText text={"Trial"} />
 											: invoice.invoiceKind === 'no_charge'
-												? 'No charge'
+												? <LocalizedText text={"No charge"} />
 												: invoice.invoiceKind === 'credit_top_up'
-													? 'Nao credits'
+													? <LocalizedText text={"Nao credits"} />
 													: invoice.planTier === 'team'
-														? 'Team'
+														? <LocalizedText text={"Team"} />
 														: invoice.planTier === 'unlimited'
-															? 'Unlimited'
-															: 'Subscription'}
+															? <LocalizedText text={"Unlimited"} />
+															: <LocalizedText text={"Subscription"} />}
 									</Badge>
 									{invoice.invoiceKind === 'subscription' &&
 										invoice.promotionCodes.map((code) => (
-											<Badge key={code} variant='outline'>
-												Code {code}
+											<Badge key={code} variant='outline'><LocalizedText text={"Code "} />{code}
 											</Badge>
 										))}
 								</div>
@@ -359,16 +351,12 @@ function InvoicesCard({ billingState }: { billingState: OrganizationBillingState
 							<div className='flex flex-wrap gap-2'>
 								{invoice.hostedInvoiceUrl && (
 									<Button variant='secondary' size='sm' asChild>
-										<a href={invoice.hostedInvoiceUrl} target='_blank' rel='noreferrer'>
-											View invoice
-										</a>
+										<a href={invoice.hostedInvoiceUrl} target='_blank' rel='noreferrer'><LocalizedText text={"View invoice"} /></a>
 									</Button>
 								)}
 								{invoice.invoicePdf && (
 									<Button variant='secondary' size='sm' asChild>
-										<a href={invoice.invoicePdf} target='_blank' rel='noreferrer'>
-											Download PDF
-										</a>
+										<a href={invoice.invoicePdf} target='_blank' rel='noreferrer'><LocalizedText text={"Download PDF"} /></a>
 									</Button>
 								)}
 							</div>
@@ -376,20 +364,21 @@ function InvoicesCard({ billingState }: { billingState: OrganizationBillingState
 					))}
 				</div>
 			) : (
-				<p className='text-sm text-muted-foreground'>No invoices yet.</p>
+				<p className='text-sm text-muted-foreground'><LocalizedText text={"No invoices yet."} /></p>
 			)}
 		</SettingsCard>
 	);
 }
 
 function BillingManagementCard({ billingState }: { billingState: OrganizationBillingState }) {
+	const { t } = useLocale();
 	const { billing, paidPlanSelected, status } = billingState;
 	if (!billing.data || !paidPlanSelected) {
 		return null;
 	}
 
 	return (
-		<SettingsCard title='Billing management'>
+		<SettingsCard title={t("Billing management")}>
 			<div className='flex flex-col items-start gap-3'>
 				{billing.data.portalAvailable || billing.data.paymentMethodManagementAvailable ? (
 					<>
@@ -401,9 +390,7 @@ function BillingManagementCard({ billingState }: { billingState: OrganizationBil
 								<Button
 									onClick={billingState.openPaymentMethodPortal}
 									isLoading={billingState.isPaymentMethodPortalPending}
-								>
-									Manage payment method
-								</Button>
+								><LocalizedText text={"Manage payment method"} /></Button>
 							)}
 							{billing.data.portalAvailable && (
 								<Button
@@ -419,21 +406,15 @@ function BillingManagementCard({ billingState }: { billingState: OrganizationBil
 									variant='secondary'
 									onClick={billingState.resume}
 									isLoading={billingState.isResumePending}
-								>
-									Resume subscription
-								</Button>
+								><LocalizedText text={"Resume subscription"} /></Button>
 							)}
 						</div>
 						{status === 'trialing' && (
-							<p className='text-xs text-muted-foreground'>
-								Without a payment method, Stripe pauses the subscription when the trial ends.
-							</p>
+							<p className='text-xs text-muted-foreground'><LocalizedText text={"Without a payment method, Stripe pauses the subscription when the trial ends."} /></p>
 						)}
 					</>
 				) : (
-					<p className='text-sm text-muted-foreground'>
-						Billing management is not available for this subscription.
-					</p>
+					<p className='text-sm text-muted-foreground'><LocalizedText text={"Billing management is not available for this subscription."} /></p>
 				)}
 				{billingState.managementError && (
 					<p className='text-sm text-destructive' role='alert'>

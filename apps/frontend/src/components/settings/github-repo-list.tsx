@@ -1,3 +1,4 @@
+import { useLocale } from '@/contexts/locale.provider';
 import { useQuery } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import type { inferRouterOutputs } from '@trpc/server';
@@ -18,10 +19,11 @@ interface GithubRepoListProps {
 
 /** Searchable, paginated list of the GitHub repositories the user's account, or the project's shared token, can see. */
 export function GithubRepoList({ useSharedToken = false, ...props }: GithubRepoListProps) {
+	const { t } = useLocale();
 	return (
 		<RepoList<GithubRepo>
 			{...props}
-			searchPlaceholder='Search repositories...'
+			searchPlaceholder={t("Search repositories...")}
 			resourceNounPlural='repositories'
 			useItems={({ page, search }) => {
 				const repos = useQuery({

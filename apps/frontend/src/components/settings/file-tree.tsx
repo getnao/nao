@@ -1,3 +1,5 @@
+import { formatLocaleText } from '@/contexts/locale.provider';
+import { LocalizedText, useLocale } from '@/contexts/locale.provider';
 import { useEffect, useMemo, useState } from 'react';
 import { ChevronRight, Lock, Search, TextSearch, X } from 'lucide-react';
 import type { FileTreeEntry } from '@nao/shared/types';
@@ -144,6 +146,7 @@ function FileTreeSearch({
 	FileTreeProps,
 	'search' | 'isContentSearchEnabled' | 'isContentSearchPending' | 'onSearchChange' | 'onContentSearchEnabledChange'
 >) {
+	const { t } = useLocale();
 	return (
 		<div className='flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-full bg-muted/60 pr-1 pl-2.5 text-muted-foreground transition-colors focus-within:bg-background focus-within:ring-1 focus-within:ring-ring'>
 			{isContentSearchPending ? <Spinner className='size-3.5' /> : <Search className='size-3.5 shrink-0' />}
@@ -157,14 +160,14 @@ function FileTreeSearch({
 						onSearchChange('');
 					}
 				}}
-				placeholder='Search files'
-				aria-label='Search files'
+				placeholder={t("Search files")}
+				aria-label={t("Search files")}
 				className='h-full min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground'
 			/>
 			{search && (
 				<button
 					type='button'
-					aria-label='Clear search'
+					aria-label={t("Clear search")}
 					onClick={() => onSearchChange('')}
 					className='flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-full hover:bg-muted hover:text-foreground'
 				>
@@ -174,8 +177,8 @@ function FileTreeSearch({
 			<SimpleTooltip
 				content={
 					<div className='flex flex-col'>
-						<span>{isContentSearchEnabled ? 'Searching inside files' : 'Search inside files'}</span>
-						<span>Turn off if your project is very large.</span>
+						<span>{isContentSearchEnabled ? <LocalizedText text={"Searching inside files"} /> : <LocalizedText text={"Search inside files"} />}</span>
+						<span><LocalizedText text={"Turn off if your project is very large."} /></span>
 					</div>
 				}
 			>
@@ -183,7 +186,7 @@ function FileTreeSearch({
 					type='button'
 					onClick={() => onContentSearchEnabledChange(!isContentSearchEnabled)}
 					aria-pressed={isContentSearchEnabled}
-					aria-label='Search inside files'
+					aria-label={t("Search inside files")}
 					className={cn(
 						'flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring',
 						isContentSearchEnabled
@@ -214,7 +217,7 @@ function TreeEmptyState({
 
 	return (
 		<div className='px-3 py-4 text-xs text-muted-foreground text-center'>
-			{isContentSearchPending ? 'Searching…' : 'No files found'}
+			{isContentSearchPending ? <LocalizedText text={"Searching…"} /> : <LocalizedText text={"No files found"} />}
 		</div>
 	);
 }
@@ -253,6 +256,8 @@ function FileTreeNode({
 	expandedPaths,
 	onToggleDirectory,
 }: FileTreeNodeProps) {
+	const { t: translateSettingsTemplate } = useLocale();
+	const { t } = useLocale();
 	const changeMark = treeChanges.files.get(entry.path);
 	const folderChange = treeChanges.folders.get(entry.path);
 	const isDirectory = entry.type === 'directory';
@@ -272,7 +277,7 @@ function FileTreeNode({
 		<div>
 			<button
 				onClick={handleClick}
-				title={contentMatch ? `Line ${contentMatch.line}: ${contentMatch.text}` : undefined}
+				title={contentMatch ? formatLocaleText(translateSettingsTemplate, "Line {0}: {1}", [contentMatch.line, contentMatch.text]) : undefined}
 				className={cn(
 					'flex h-7 w-full cursor-pointer items-center gap-2 rounded-md pr-2 text-left text-[13px] transition-colors',
 					isSelected
@@ -300,12 +305,12 @@ function FileTreeNode({
 				<span className={cn('truncate', changeMark && getChangeMarkColor(changeMark))}>{entry.name}</span>
 				{entry.readOnly && (
 					<SimpleTooltip content='Read-only'>
-						<Lock className='size-3 shrink-0 text-muted-foreground/70' aria-label='Read-only' />
+						<Lock className='size-3 shrink-0 text-muted-foreground/70' aria-label={t("Read-only")} />
 					</SimpleTooltip>
 				)}
 				{folderChange && (
 					<span
-						aria-label='Holds changed files'
+						aria-label={t("Holds changed files")}
 						className={cn(
 							'ml-auto size-1.5 shrink-0 rounded-full',
 							folderChange === 'upstream' ? 'bg-primary' : 'bg-amber-500',

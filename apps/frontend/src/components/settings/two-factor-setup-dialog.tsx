@@ -8,6 +8,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from '@/components/ui/input';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { useBranding } from '@/hooks/use-branding';
+import { useLocale } from '@/contexts/locale.provider';
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
 import { twoFactor, unwrapAuthResult } from '@/lib/auth-client';
 import { trpc } from '@/main';
@@ -33,6 +34,7 @@ interface TwoFactorSetupDialogProps {
 
 /** Mounted only while open, so every setup starts from a clean state. */
 export function TwoFactorSetupDialog({ emailCodesAllowed, onClose }: TwoFactorSetupDialogProps) {
+	const { t } = useLocale();
 	const queryClient = useQueryClient();
 	const branding = useBranding();
 	const [method, setMethod] = useState<SetupMethod>('totp');
@@ -87,16 +89,16 @@ export function TwoFactorSetupDialog({ emailCodesAllowed, onClose }: TwoFactorSe
 		<Dialog open onOpenChange={handleOpenChange}>
 			<DialogContent className='max-w-md' showCloseButton={step !== 'done'}>
 				<DialogHeader>
-					<DialogTitle>Set up two-factor authentication</DialogTitle>
-					<DialogDescription>{STEP_DESCRIPTIONS[step]}</DialogDescription>
+					<DialogTitle>{t('Set up two-factor authentication')}</DialogTitle>
+					<DialogDescription>{t(STEP_DESCRIPTIONS[step])}</DialogDescription>
 				</DialogHeader>
 
 				{step === 'password' && (
 					<>
 						{emailCodesAllowed && (
 							<SegmentedControl
-								label='Two-factor method'
-								options={METHOD_OPTIONS}
+								label={t('Two-factor method')}
+								options={METHOD_OPTIONS.map((option) => ({ ...option, label: t(option.label) }))}
 								value={method}
 								onChange={setMethod}
 								className='justify-self-start'
@@ -111,8 +113,8 @@ export function TwoFactorSetupDialog({ emailCodesAllowed, onClose }: TwoFactorSe
 						autoFocus
 						autoComplete='one-time-code'
 						inputMode='numeric'
-						placeholder='123456'
-						aria-label='Verification code'
+						placeholder={t('Verification code placeholder')}
+						aria-label={t('Verification code')}
 						value={code}
 						onChange={(event) => {
 							setCode(event.target.value);
@@ -122,7 +124,7 @@ export function TwoFactorSetupDialog({ emailCodesAllowed, onClose }: TwoFactorSe
 				)}
 				{step === 'done' && start.data && <TwoFactorBackupCodes codes={start.data.backupCodes} />}
 
-				{error && <p className='text-sm text-destructive'>{error.message}</p>}
+				{error && <p className='text-sm text-destructive'>{t(error.message)}</p>}
 
 				<div className='flex justify-end gap-2'>
 					{step === 'email' && (
@@ -134,7 +136,7 @@ export function TwoFactorSetupDialog({ emailCodesAllowed, onClose }: TwoFactorSe
 								sendEmailCode.mutate();
 							}}
 						>
-							Resend code
+							{t('Resend code')}
 						</Button>
 					)}
 					<Button
@@ -145,7 +147,7 @@ export function TwoFactorSetupDialog({ emailCodesAllowed, onClose }: TwoFactorSe
 							primaryAction.run();
 						}}
 					>
-						{primaryAction.label}
+						{t(primaryAction.label)}
 					</Button>
 				</div>
 			</DialogContent>
@@ -154,9 +156,10 @@ export function TwoFactorSetupDialog({ emailCodesAllowed, onClose }: TwoFactorSe
 }
 
 export function PasswordField({ value, onChange }: { value: string; onChange: (password: string) => void }) {
+	const { t } = useLocale();
 	return (
 		<label className='grid gap-1.5 text-sm font-medium'>
-			Confirm your password
+			{t('Confirm your password')}
 			<Input
 				type='password'
 				autoComplete='current-password'
@@ -170,6 +173,7 @@ export function PasswordField({ value, onChange }: { value: string; onChange: (p
 }
 
 export function TwoFactorBackupCodes({ codes }: { codes: string[] }) {
+	const { t } = useLocale();
 	const { isCopied, copy } = useCopyToClipboard();
 	return (
 		<div className='flex flex-col gap-3'>
@@ -187,20 +191,21 @@ export function TwoFactorBackupCodes({ codes }: { codes: string[] }) {
 				}}
 			>
 				{isCopied ? <Check className='size-3.5' /> : <Copy className='size-3.5' />}
-				{isCopied ? 'Copied' : 'Copy codes'}
+				{t(isCopied ? 'Copied' : 'Copy codes')}
 			</Button>
 		</div>
 	);
 }
 
 function TotpQrCode({ uri }: { uri: string }) {
+	const { t } = useLocale();
 	return (
 		<div className='flex flex-col items-center gap-2'>
 			<div className='rounded-lg bg-white p-3'>
 				<QRCodeSVG value={uri} size={168} />
 			</div>
 			<p className='text-center text-xs text-muted-foreground'>
-				Can&apos;t scan it? Enter this key manually:
+				{t("Can't scan it? Enter this key manually:")}
 				<code className='mt-1 block select-all break-all font-mono text-foreground'>
 					{new URL(uri).searchParams.get('secret')}
 				</code>

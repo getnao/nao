@@ -1,3 +1,4 @@
+import { LocalizedText, useLocale } from '@/contexts/locale.provider';
 import { useCallback, useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Pencil, Trash2 } from 'lucide-react';
@@ -16,6 +17,7 @@ interface WhatsappConfigSectionProps {
 }
 
 export function WhatsappConfigSection({ isAdmin, onCancelSetup }: WhatsappConfigSectionProps) {
+	const { t } = useLocale();
 	const queryClient = useQueryClient();
 	const whatsappConfig = useQuery(trpc.project.getWhatsappConfig.queryOptions());
 	const { data: availableModels } = useQuery(trpc.project.listAvailableTranscribeModels.queryOptions());
@@ -109,21 +111,17 @@ export function WhatsappConfigSection({ isAdmin, onCancelSetup }: WhatsappConfig
 
 	if (!isAdmin) {
 		return (
-			<SettingsCard title='Connection' description='Your WhatsApp app credentials'>
+			<SettingsCard title={t("Connection")} description={t("Your WhatsApp app credentials")}>
 				{projectConfig ? (
 					<div className='grid gap-1'>
-						<span className='text-sm font-medium text-foreground'>WhatsApp App</span>
-						<span className='text-xs font-mono text-muted-foreground'>
-							Access Token: {projectConfig.accessTokenPreview}
+						<span className='text-sm font-medium text-foreground'><LocalizedText text={"WhatsApp App"} /></span>
+						<span className='text-xs font-mono text-muted-foreground'><LocalizedText text={"Access Token: "} />{projectConfig.accessTokenPreview}
 						</span>
-						<span className='text-xs font-mono text-muted-foreground'>
-							Phone Number ID: {projectConfig.phoneNumberIdPreview}
+						<span className='text-xs font-mono text-muted-foreground'><LocalizedText text={"Phone Number ID: "} />{projectConfig.phoneNumberIdPreview}
 						</span>
 					</div>
 				) : (
-					<p className='text-sm text-muted-foreground'>
-						No WhatsApp integration configured. Contact an admin to set it up.
-					</p>
+					<p className='text-sm text-muted-foreground'><LocalizedText text={"No WhatsApp integration configured. Contact an admin to set it up."} /></p>
 				)}
 			</SettingsCard>
 		);
@@ -144,21 +142,17 @@ export function WhatsappConfigSection({ isAdmin, onCancelSetup }: WhatsappConfig
 
 	return (
 		<div className='flex flex-col gap-6'>
-			<SettingsCard title='Connection' description='Your WhatsApp app credentials'>
+			<SettingsCard title={t("Connection")} description={t("Your WhatsApp app credentials")}>
 				<div className='flex items-center gap-4'>
 					<div className='flex-1 grid gap-1'>
-						<span className='text-sm font-medium text-foreground'>WhatsApp App</span>
-						<span className='text-xs font-mono text-muted-foreground'>
-							Access Token: {projectConfig.accessTokenPreview}
+						<span className='text-sm font-medium text-foreground'><LocalizedText text={"WhatsApp App"} /></span>
+						<span className='text-xs font-mono text-muted-foreground'><LocalizedText text={"Access Token: "} />{projectConfig.accessTokenPreview}
 						</span>
-						<span className='text-xs font-mono text-muted-foreground'>
-							App Secret: {projectConfig.appSecretPreview}
+						<span className='text-xs font-mono text-muted-foreground'><LocalizedText text={"App Secret: "} />{projectConfig.appSecretPreview}
 						</span>
-						<span className='text-xs font-mono text-muted-foreground'>
-							Phone Number ID: {projectConfig.phoneNumberIdPreview}
+						<span className='text-xs font-mono text-muted-foreground'><LocalizedText text={"Phone Number ID: "} />{projectConfig.phoneNumberIdPreview}
 						</span>
-						<span className='text-xs font-mono text-muted-foreground'>
-							Verify Token: {projectConfig.verifyTokenPreview}
+						<span className='text-xs font-mono text-muted-foreground'><LocalizedText text={"Verify Token: "} />{projectConfig.verifyTokenPreview}
 						</span>
 					</div>
 					<div className='flex gap-1'>
@@ -178,17 +172,15 @@ export function WhatsappConfigSection({ isAdmin, onCancelSetup }: WhatsappConfig
 			</SettingsCard>
 
 			{webhookUrl && (
-				<SettingsCard title='Webhook' description='Register this URL in your WhatsApp app settings'>
+				<SettingsCard title={t("Webhook")} description={t("Register this URL in your WhatsApp app settings")}>
 					<CopyableUrl url={webhookUrl} />
 				</SettingsCard>
 			)}
 
-			<SettingsCard title='Settings' description='Configure how the WhatsApp bot behaves'>
+			<SettingsCard title={t("Settings")} description={t("Configure how the WhatsApp bot behaves")}>
 				<div className='grid gap-2'>
-					<label className='text-sm font-medium text-foreground'>Model</label>
-					<p className='text-xs text-muted-foreground'>
-						The model used to answer questions asked via WhatsApp.
-					</p>
+					<label className='text-sm font-medium text-foreground'><LocalizedText text={"Model"} /></label>
+					<p className='text-xs text-muted-foreground'><LocalizedText text={"The model used to answer questions asked via WhatsApp."} /></p>
 					{hasMultipleModels ? (
 						<Select
 							value={selectedModel ? llmModelValue(selectedModel) : undefined}

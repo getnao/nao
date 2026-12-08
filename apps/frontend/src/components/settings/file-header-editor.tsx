@@ -1,3 +1,5 @@
+import { formatLocaleText } from '@/contexts/locale.provider';
+import { LocalizedText, useLocale } from '@/contexts/locale.provider';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { FilePlus2, Tag, TriangleAlert, UserRound, X } from 'lucide-react';
 import { isContextFileHeaderEditable, normalizeContextFileTags } from '@nao/shared/context-file-header';
@@ -21,6 +23,7 @@ interface FileHeaderEditorProps {
 
 /** The frontmatter of a Markdown file as editable properties, like the header of a document. */
 export function FileHeaderEditor({ state, isEditable, onChange, onSave, children }: FileHeaderEditorProps) {
+	const { t } = useLocale();
 	const { reading, problems, owners, isOwnersError, retryOwners, defaults } = state;
 	const descriptionRef = useRef<HTMLTextAreaElement>(null);
 	const canEdit = isEditable && isContextFileHeaderEditable(reading);
@@ -34,7 +37,7 @@ export function FileHeaderEditor({ state, isEditable, onChange, onSave, children
 	};
 
 	return (
-		<header aria-label='File properties' className='mb-2 flex flex-col border-b pb-3' onKeyDown={handleKeyDown}>
+		<header aria-label={t("File properties")} className='mb-2 flex flex-col border-b pb-3' onKeyDown={handleKeyDown}>
 			{problems
 				.filter((problem) => problem.kind !== 'unknown-owner')
 				.map((problem) => (
@@ -43,8 +46,8 @@ export function FileHeaderEditor({ state, isEditable, onChange, onSave, children
 					</HeaderWarning>
 				))}
 			<HeaderTextInput
-				label='Title'
-				placeholder='Untitled'
+				label={t("Title")}
+				placeholder={t("Untitled")}
 				value={header.title}
 				fallback={defaults.title}
 				isEditable={canEdit}
@@ -54,8 +57,8 @@ export function FileHeaderEditor({ state, isEditable, onChange, onSave, children
 			/>
 			<HeaderTextInput
 				textareaRef={descriptionRef}
-				label='Description'
-				placeholder='Add a description'
+				label={t("Description")}
+				placeholder={t("Add a description")}
 				value={header.description}
 				fallback={defaults.description}
 				isEditable={canEdit}
@@ -64,7 +67,7 @@ export function FileHeaderEditor({ state, isEditable, onChange, onSave, children
 				onChange={(description) => onChange({ description })}
 			/>
 			<dl className='mt-2 grid grid-cols-[6.5rem_minmax(0,1fr)] items-center gap-y-0.5'>
-				<PropertyRow icon={UserRound} label='Owner'>
+				<PropertyRow icon={UserRound} label={t("Owner")}>
 					<FileOwnerPicker
 						owner={header.owner}
 						owners={owners}
@@ -74,7 +77,7 @@ export function FileHeaderEditor({ state, isEditable, onChange, onSave, children
 						onChange={(owner) => onChange({ owner })}
 					/>
 				</PropertyRow>
-				<PropertyRow icon={Tag} label='Tags'>
+				<PropertyRow icon={Tag} label={t("Tags")}>
 					<TagsInput tags={header.tags} isEditable={canEdit} onChange={(tags) => onChange({ tags })} />
 				</PropertyRow>
 			</dl>
@@ -93,16 +96,17 @@ export function FileHeaderSourceBar({
 	isEditable: boolean;
 	onAddHeader: () => void;
 }) {
+	const { t } = useLocale();
 	const canAddHeader = isEditable && !state.reading.hasHeader;
 	if (!canAddHeader && state.problems.length === 0) {
 		return null;
 	}
 
 	return (
-		<div aria-label='Header checks' className='flex shrink-0 flex-col gap-1 border-b px-3 py-1.5'>
+		<div aria-label={t("Header checks")} className='flex shrink-0 flex-col gap-1 border-b px-3 py-1.5'>
 			{canAddHeader && (
 				<div className='flex items-center gap-2 text-xs text-muted-foreground'>
-					<span>This file has no header to describe it.</span>
+					<span><LocalizedText text={"This file has no header to describe it."} /></span>
 					<Button
 						type='button'
 						variant='outline'
@@ -110,9 +114,7 @@ export function FileHeaderSourceBar({
 						className='h-6 px-2 text-xs'
 						onClick={onAddHeader}
 					>
-						<FilePlus2 />
-						Add header
-					</Button>
+						<FilePlus2 /><LocalizedText text={"Add header"} /></Button>
 				</div>
 			)}
 			{state.problems.map((problem) => (
@@ -246,6 +248,8 @@ function TagsInput({
 	isEditable: boolean;
 	onChange: (tags: string[]) => void;
 }) {
+	const { t: translateSettingsTemplate } = useLocale();
+	const { t } = useLocale();
 	const [input, setInput] = useState('');
 
 	const addTags = (text: string) => {
@@ -270,7 +274,7 @@ function TagsInput({
 	};
 
 	if (!isEditable && tags.length === 0) {
-		return <span className='flex h-7 items-center px-1.5 text-sm text-muted-foreground'>Empty</span>;
+		return <span className='flex h-7 items-center px-1.5 text-sm text-muted-foreground'><LocalizedText text={"Empty"} /></span>;
 	}
 
 	return (
@@ -284,7 +288,7 @@ function TagsInput({
 					{isEditable && (
 						<button
 							type='button'
-							aria-label={`Remove tag ${tag}`}
+							aria-label={formatLocaleText(translateSettingsTemplate, "Remove tag {0}", [tag])}
 							onClick={() => removeTag(tag)}
 							className='-mr-0.5 cursor-pointer rounded-sm opacity-60 hover:opacity-100'
 						>
@@ -295,9 +299,9 @@ function TagsInput({
 			))}
 			{isEditable && (
 				<input
-					aria-label='Add a tag'
+					aria-label={t("Add a tag")}
 					value={input}
-					placeholder={tags.length === 0 ? 'Empty' : 'Add a tag'}
+					placeholder={tags.length === 0 ? t("Empty") : t("Add a tag")}
 					onChange={(event) => setInput(event.target.value)}
 					onKeyDown={handleKeyDown}
 					onBlur={() => addTags(input)}

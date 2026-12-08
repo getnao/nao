@@ -1,3 +1,5 @@
+import { formatLocaleText } from '@/contexts/locale.provider';
+import { useLocale, LocalizedText } from '@/contexts/locale.provider';
 import { isSameTestModel, testResultModel } from '@nao/backend/test-run';
 import { Tag, X } from 'lucide-react';
 import { useState } from 'react';
@@ -59,6 +61,7 @@ export function TestTagBreakdown({
 	selectedTag: string | null;
 	onSelectTag: (tag: string | null) => void;
 }) {
+	const { t: translateSettingsText } = useLocale();
 	const [isExpanded, setIsExpanded] = useState(false);
 	const summaries = summarizeRunByTag(run);
 	if (!summaries.some((summary) => summary.tag !== UNTAGGED)) {
@@ -73,18 +76,17 @@ export function TestTagBreakdown({
 			<table className='w-full text-xs'>
 				<thead>
 					<tr className='text-left text-[11px] text-muted-foreground shadow-[inset_0_-1px_0_var(--border)]'>
-						<th className='px-3 py-1.5 font-medium'>Tag</th>
-						<th className='px-3 py-1.5 text-right font-medium'>Tests</th>
-						<th className='px-3 py-1.5 text-right font-medium' title='Tests where every answer passed'>
-							Passed
-						</th>
+						<th className='px-3 py-1.5 font-medium'><LocalizedText text={"Tag"} /></th>
+						<th className='px-3 py-1.5 text-right font-medium'><LocalizedText text={"Tests"} /></th>
+						<th className='px-3 py-1.5 text-right font-medium' title={translateSettingsText("Tests where every answer passed")}>
+							<LocalizedText text={"Passed "} /></th>
 						{run.comparison && (
 							<th className='px-3 py-1.5 font-medium'>
 								<BranchName name={mainBranch} />
 							</th>
 						)}
-						<th className='px-3 py-1.5 font-medium' title='Share of the answers that passed'>
-							{run.comparison ? 'Yours' : 'Accuracy'}
+						<th className='px-3 py-1.5 font-medium' title={translateSettingsText("Share of the answers that passed")}>
+							{run.comparison ? <LocalizedText text={"Yours"} /> : <LocalizedText text={"Accuracy"} />}
 						</th>
 						{hasSeveralModels &&
 							modelColumns.map((model) => (
@@ -92,8 +94,8 @@ export function TestTagBreakdown({
 									<ModelName models={run.models} model={model} />
 								</th>
 							))}
-						<th className='px-3 py-1.5 text-right font-medium'>$ / question</th>
-						<th className='px-3 py-1.5 text-right font-medium'>Time</th>
+						<th className='px-3 py-1.5 text-right font-medium'><LocalizedText text={"$ / question"} /></th>
+						<th className='px-3 py-1.5 text-right font-medium'><LocalizedText text={"Time"} /></th>
 					</tr>
 				</thead>
 				<tbody>
@@ -114,7 +116,7 @@ export function TestTagBreakdown({
 					onClick={() => setIsExpanded((expanded) => !expanded)}
 					className='w-full cursor-pointer border-t px-3 py-1 text-left text-[11px] text-muted-foreground hover:text-foreground'
 				>
-					{isExpanded ? 'Show fewer tags' : `Show all ${summaries.length} tags`}
+					{isExpanded ? <LocalizedText text={"Show fewer tags"} /> : `Show all ${summaries.length} tags`}
 				</button>
 			)}
 		</div>
@@ -123,11 +125,12 @@ export function TestTagBreakdown({
 
 /** The tag a run's tests are filtered on, which clears it. */
 export function SelectedTagChip({ tag, onClear }: { tag: string; onClear: () => void }) {
+	const { t: translateSettingsText } = useLocale();
 	return (
 		<button
 			type='button'
 			onClick={onClear}
-			title='Show the tests of every tag'
+			title={translateSettingsText("Show the tests of every tag")}
 			className='flex shrink-0 cursor-pointer items-center gap-1 rounded-md bg-accent py-0.5 pr-1 pl-1.5 text-foreground'
 		>
 			<Tag className='size-3 text-muted-foreground' />
@@ -188,12 +191,14 @@ function TagRow({
 	isSelected: boolean;
 	onToggle: () => void;
 }) {
+	const { t: translateSettingsTemplate } = useLocale();
+	const { t } = useLocale();
 	const bestModel = pickBestModel(summary);
 	return (
 		<tr
 			tabIndex={0}
 			aria-pressed={isSelected}
-			title={isSelected ? 'Show the tests of every tag' : `Show only the tests tagged ${formatTag(summary.tag)}`}
+			title={isSelected ? t("Show the tests of every tag") : formatLocaleText(translateSettingsTemplate, "Show only the tests tagged {0}", [formatTag(summary.tag)])}
 			onClick={onToggle}
 			onKeyDown={onEnterOrSpace(onToggle)}
 			className={cn(
@@ -258,6 +263,7 @@ function AccuracyCell({ passedAttempts, totalAttempts, change }: AttemptCount & 
 }
 
 function ModelAccuracy({ summary, model, isBest }: { summary: TagSummary; model: TestModel; isBest: boolean }) {
+	const { t: translateSettingsTemplate } = useLocale();
 	const modelCount = summary.models.find((entry) => isSameTestModel(entry.model, model));
 	if (!modelCount || modelCount.totalAttempts === 0) {
 		return <span className='text-muted-foreground'>—</span>;
@@ -265,7 +271,7 @@ function ModelAccuracy({ summary, model, isBest }: { summary: TagSummary; model:
 	return (
 		<span
 			className={cn(isBest && 'font-semibold text-green-700 dark:text-green-400')}
-			title={`${modelCount.passedAttempts} of ${modelCount.totalAttempts} answers passed`}
+			title={formatLocaleText(translateSettingsTemplate, "{0} of {1} answers passed", [modelCount.passedAttempts, modelCount.totalAttempts])}
 		>
 			{formatPassRate(modelCount.passedAttempts, modelCount.totalAttempts)}
 		</span>
@@ -287,8 +293,7 @@ function describeChange(summary: TagSummary): ReactNode {
 	return (
 		<span className={cn('font-medium', points > 0 ? 'text-green-700 dark:text-green-400' : 'text-destructive')}>
 			{points > 0 ? '+' : ''}
-			{points} pts
-		</span>
+			{points} <LocalizedText text={"pts "} /></span>
 	);
 }
 

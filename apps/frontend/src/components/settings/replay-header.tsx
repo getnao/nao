@@ -1,3 +1,4 @@
+import { useLocale } from '@/contexts/locale.provider';
 import { Check, Link } from 'lucide-react';
 import type { ReactNode } from 'react';
 
@@ -45,10 +46,11 @@ export function ReplayIconButton({
 }
 
 export function CopyReplayLinkButton() {
+	const { t } = useLocale();
 	const { isCopied, copy } = useCopyToClipboard();
 	return (
 		<ReplayIconButton
-			label={isCopied ? 'Copied!' : 'Copy link'}
+			label={isCopied ? t("Copied!") : t("Copy link")}
 			onClick={() => copy(window.location.href).catch(console.error)}
 		>
 			{isCopied ? <Check className='size-3.5' /> : <Link className='size-3.5' />}

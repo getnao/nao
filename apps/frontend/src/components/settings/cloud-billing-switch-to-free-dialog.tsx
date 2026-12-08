@@ -1,3 +1,6 @@
+import { formatLocaleText } from '@/contexts/locale.provider';
+import { useLocale } from '@/contexts/locale.provider';
+import { LocalizedText } from '@/contexts/locale.provider';
 import { useEffect, useState } from 'react';
 
 import type { CloudBillingStatus } from '@/hooks/use-organization-billing';
@@ -24,6 +27,7 @@ export function CloudBillingSwitchToFreeDialog({
 	data: CloudBillingStatus;
 	onConfirm: (selectedUserIds?: string[]) => Promise<unknown>;
 }) {
+	const { locale, t: translateSettingsTemplate } = useLocale();
 	const [selectedIds, setSelectedIds] = useState<string[]>([]);
 	const [error, setError] = useState<string | null>(null);
 	const [isPending, setIsPending] = useState(false);
@@ -67,17 +71,17 @@ export function CloudBillingSwitchToFreeDialog({
 		<Dialog open={open} onOpenChange={onOpenChange}>
 			<DialogContent className='max-h-[calc(100vh-2rem)] overflow-y-auto'>
 				<DialogHeader>
-					<DialogTitle>{trialing ? 'Use Free after trial' : 'Switch to Free'}</DialogTitle>
+					<DialogTitle>{trialing ? <LocalizedText text={"Use Free after trial"} /> : <LocalizedText text={"Switch to Free"} />}</DialogTitle>
 					<DialogDescription>
 						{trialing
-							? `Your trial remains active through ${formatBillingDate(effectiveAt)}. Free capacity applies afterward.`
-							: `Your current plan and capacity remain active through ${formatBillingDate(effectiveAt)}. There is no refund.`}
+							? formatLocaleText(translateSettingsTemplate, 'Your trial remains active through {0}. Free capacity applies afterward.', [formatBillingDate(effectiveAt)])
+							: formatLocaleText(translateSettingsTemplate, 'Your current plan and capacity remain active through {0}. There is no refund.', [formatBillingDate(effectiveAt)])}
 					</DialogDescription>
 				</DialogHeader>
 				{!trialing && (
 					<>
 						<div className='space-y-2'>
-							<p className='text-sm font-medium'>Choose who keeps full access</p>
+							<p className='text-sm font-medium'><LocalizedText text={"Choose who keeps full access"} /></p>
 							{data.members.map((member) => {
 								const admin = adminIds.includes(member.id);
 								const checked = admin || selectedIds.includes(member.id);
@@ -93,7 +97,7 @@ export function CloudBillingSwitchToFreeDialog({
 												(!checked && selectedIds.length >= selectableLimit) ||
 												isPending
 											}
-											aria-label={`Keep ${member.name} seated on Free`}
+											aria-label={formatLocaleText(translateSettingsTemplate, "Keep {0} seated on Free", [member.name])}
 											onCheckedChange={(nextChecked) => {
 												setSelectedIds((current) =>
 													nextChecked
@@ -104,7 +108,7 @@ export function CloudBillingSwitchToFreeDialog({
 										/>
 										<span>{member.name}</span>
 										{admin && (
-											<span className='text-xs text-muted-foreground'>Organization admin</span>
+											<span className='text-xs text-muted-foreground'><LocalizedText text={"Organization admin"} /></span>
 										)}
 									</label>
 								);
@@ -112,23 +116,25 @@ export function CloudBillingSwitchToFreeDialog({
 						</div>
 						{readOnlyNames.length > 0 && (
 							<p className='text-sm text-muted-foreground'>
-								{readOnlyNames.join(', ')} will have read-only access. No memberships or data will be
-								removed.
+								<LocalizedText
+									text={'{0} will have read-only access. No memberships or data will be removed.'}
+									values={[readOnlyNames.join(locale === 'zh-CN' ? '、' : ', ')]}
+								/>
 							</p>
 						)}
 					</>
 				)}
 				{error && (
 					<p className='text-sm text-destructive' role='alert'>
-						{error}
+						{translateSettingsTemplate(error)}
 					</p>
 				)}
 				<DialogFooter>
 					<Button variant='secondary' disabled={isPending} onClick={() => onOpenChange(false)}>
-						{trialing ? 'Cancel' : 'Keep current plan'}
+						{trialing ? <LocalizedText text={"Cancel"} /> : <LocalizedText text={"Keep current plan"} />}
 					</Button>
 					<Button isLoading={isPending} onClick={() => void confirm()}>
-						{trialing ? 'Confirm Free after trial' : 'Confirm switch to Free'}
+						{trialing ? <LocalizedText text={"Confirm Free after trial"} /> : <LocalizedText text={"Confirm switch to Free"} />}
 					</Button>
 				</DialogFooter>
 			</DialogContent>

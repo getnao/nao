@@ -12,6 +12,7 @@ import { useThrottledValue } from '@/hooks/use-throttled-value';
 import { useAppName } from '@/hooks/use-branding';
 import { MIN_TITLE_DISPLAY_MS } from '@/hooks/use-tool-group-summary-title';
 import { getToolCallIds, useExpandOnToolCallReveal } from '@/hooks/use-tool-call-reveal';
+import { formatLocaleText, useLocale } from '@/contexts/locale.provider';
 
 interface Props {
 	parts: GroupablePart[];
@@ -20,6 +21,7 @@ interface Props {
 
 /** A run of queries folded into one inline step while preserving each query card's own display. */
 export const QueryGroup = memo(({ parts, isSettled }: Props) => {
+	const { t } = useLocale();
 	const isLoading = !isSettled;
 	const hasError = parts.some(isFailedQueryItem);
 	const { expandOnError } = useChatView();
@@ -37,8 +39,8 @@ export const QueryGroup = memo(({ parts, isSettled }: Props) => {
 	}, [parts]);
 	const title = useQueryGroupTitle({ parts, queryParts, isLoading, isExpanded });
 	const badge = useMemo(() => {
-		return formatTotalRows(queryParts);
-	}, [queryParts]);
+		return formatTotalRows(queryParts, t);
+	}, [queryParts, t]);
 
 	return (
 		<Expandable
@@ -70,18 +72,22 @@ const useQueryGroupTitle = (opts: {
 	isExpanded: boolean;
 }): string => {
 	const { parts, queryParts, isLoading, isExpanded } = opts;
+	const { t } = useLocale();
 	const appName = useAppName();
 
 	const title = useMemo(() => {
 		const activeLabel = isLoading && !isExpanded ? getLatestToolActivityLabel(parts, appName) : null;
 		const count = queryParts.length;
-		const fullTitle = activeLabel ?? `${isLoading ? 'Running' : 'Ran'} ${count} ${pluralize('query', count)}`;
+		const fullTitle = activeLabel
+			? t(activeLabel)
+			: formatLocaleText(t, `${isLoading ? 'Running' : 'Ran'} {0} ${pluralize('query', count)}`, [count]);
 		const errorCount = queryParts.filter(hasErrorText).length;
 		if (!errorCount) {
 			return fullTitle;
 		}
-		return `${fullTitle} (${errorCount} ${pluralize('error', errorCount)})`;
-	}, [parts, queryParts, isLoading, isExpanded, appName]);
+		const errorSummary = formatLocaleText(t, `{0} ${pluralize('error', errorCount)}`, [errorCount]);
+		return formatLocaleText(t, '{0} ({1})', [fullTitle, errorSummary]);
+	}, [parts, queryParts, isLoading, isExpanded, appName, t]);
 
 	return useThrottledValue(title, MIN_TITLE_DISPLAY_MS, isLoading);
 };
@@ -94,7 +100,7 @@ const hasErrorText = (part: UIToolPart): boolean => {
 	return !!part.errorText;
 };
 
-const formatTotalRows = (queryParts: UIToolPart[]): string | undefined => {
+const formatTotalRows = (queryParts: UIToolPart[], t: (text: string) => string): string | undefined => {
 	let total = 0;
 	let hasOutput = false;
 	for (const part of queryParts) {
@@ -104,5 +110,6 @@ const formatTotalRows = (queryParts: UIToolPart[]): string | undefined => {
 			hasOutput = true;
 		}
 	}
-	return hasOutput ? formatCount(total, 'row') : undefined;
+	const formattedCount = formatCount(total, 'row').replace(/\s+rows?$/, '');
+	return hasOutput ? formatLocaleText(t, `{0} ${pluralize('row', total)}`, [formattedCount]) : undefined;
 };

@@ -1,3 +1,4 @@
+import { useLocale } from '@/contexts/locale.provider';
 import { Extension } from '@tiptap/core';
 import { TableKit } from '@tiptap/extension-table';
 import { Markdown } from '@tiptap/markdown';
@@ -54,6 +55,7 @@ export function MarkdownFileEditor({
 	fallbackHint = SOURCE_VIEW_FALLBACK_HINT,
 	header,
 }: MarkdownFileEditorProps) {
+	const { t } = useLocale();
 	const containerRef = useRef<HTMLDivElement>(null);
 	const onChangeRef = useLatestRef(onChange);
 	const onSaveRef = useLatestRef(onSave);
@@ -120,14 +122,14 @@ export function MarkdownFileEditor({
 	}
 
 	return (
-		<section aria-label='Markdown preview' className='relative flex h-full min-h-0 flex-col'>
+		<section aria-label={t("Markdown preview")} className='relative flex h-full min-h-0 flex-col'>
 			<MarkdownOutline editor={editor} scrollContainerRef={containerRef} />
 			<div ref={containerRef} className='relative min-h-0 flex-1 overflow-auto'>
 				{linesHighlight}
 				{header && <div className='mx-auto max-w-3xl px-8 pt-6'>{header}</div>}
 				<EditorContent
 					editor={editor}
-					aria-label='Markdown editor'
+					aria-label={t("Markdown editor")}
 					className={cn('markdown-file-editor mx-auto max-w-3xl px-8 py-6', header && 'pt-2')}
 				/>
 			</div>

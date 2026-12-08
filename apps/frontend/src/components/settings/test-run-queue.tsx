@@ -1,3 +1,5 @@
+import { LocalizedText } from '@/contexts/locale.provider';
+import { useLocale } from '@/contexts/locale.provider';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Clock, X } from 'lucide-react';
 
@@ -33,7 +35,7 @@ export function RunQueueStatus({ queue }: { queue: RunQueue }) {
 				))}
 				{queue.maxConcurrentThreads !== null && (
 					<div className='mt-1 flex justify-between border-t px-2 pt-1.5 pb-1 text-muted-foreground'>
-						<span>Threads in use</span>
+						<span><LocalizedText text={"Threads in use"} /></span>
 						<span className='tabular-nums'>
 							{countThreadsInUse(queue)} / {queue.maxConcurrentThreads}
 						</span>
@@ -66,6 +68,7 @@ function QueueRow({ run, position }: { run: TestRunSummary; position: number }) 
 }
 
 function CancelRunButton({ run }: { run: TestRunSummary }) {
+	const { t: translateSettingsText } = useLocale();
 	const queryClient = useQueryClient();
 	const cancelRun = useMutation(
 		trpc.testRun.cancelRun.mutationOptions({
@@ -78,8 +81,8 @@ function CancelRunButton({ run }: { run: TestRunSummary }) {
 			size='icon-sm'
 			variant='ghost'
 			className='size-5 shrink-0'
-			aria-label='Cancel the run'
-			title='Cancel the run'
+			aria-label={translateSettingsText("Cancel the run")}
+			title={translateSettingsText("Cancel the run")}
 			disabled={cancelRun.isPending}
 			onClick={() => cancelRun.mutate({ runId: run.id })}
 		>

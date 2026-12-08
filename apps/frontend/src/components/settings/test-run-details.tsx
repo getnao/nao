@@ -1,3 +1,5 @@
+import { useLocale } from '@/contexts/locale.provider';
+import { LocalizedText } from '@/contexts/locale.provider';
 import { isSameTestModel, testResultModel } from '@nao/backend/test-run';
 import { History, ListTree } from 'lucide-react';
 import { useState } from 'react';
@@ -21,7 +23,7 @@ import {
 	onEnterOrSpace,
 	testModelKey,
 } from '@/components/settings/test-run-types';
-import { describeRun, variantTone } from '@/components/settings/test-run-verdict';
+import { describeRun, translateTestRunText, variantTone } from '@/components/settings/test-run-verdict';
 import { Empty } from '@/components/ui/empty';
 import { cn } from '@/lib/utils';
 
@@ -76,8 +78,7 @@ export function RunDetails({
 					{isOutdated && (
 						<span className='flex items-center gap-1 text-muted-foreground'>
 							<History className='size-3' />
-							Ran an older version of this test
-						</span>
+							<LocalizedText text={"Ran an older version of this test "} /></span>
 					)}
 				</div>
 			)}
@@ -89,7 +90,7 @@ export function RunDetails({
 				/>
 			) : (
 				<Empty className='flex-1'>
-					{isActiveRun(run) ? 'Waiting for the first answer…' : 'No answer recorded.'}
+					{isActiveRun(run) ? <LocalizedText text={"Waiting for the first answer…"} /> : <LocalizedText text={"No answer recorded."} />}
 				</Empty>
 			)}
 		</div>
@@ -105,14 +106,16 @@ function RunHeader({
 	branches: RunBranches;
 	onOpenSuiteRun: (runId: string) => void;
 }) {
+	const { t: translateSettingsText } = useLocale();
 	const verdict = describeRun(run);
+	const translateVerdict = (text: string) => translateTestRunText(text, translateSettingsText);
 	const runTestCount = run.selection?.length ?? 0;
 	return (
 		<PanelHeader className={cn('gap-2 text-xs', LIGHT_HEADER_BORDER_CLASS)}>
 			<ToneIcon tone={verdict.tone} />
-			<p className='min-w-0 flex-1 truncate' title={verdict.detail ?? undefined}>
-				<span className='font-medium text-foreground'>{verdict.title}</span>
-				{verdict.detail && <span> — {verdict.detail}</span>}
+			<p className='min-w-0 flex-1 truncate' title={verdict.detail ? translateVerdict(verdict.detail) : undefined}>
+				<span className='font-medium text-foreground'>{translateVerdict(verdict.title)}</span>
+				{verdict.detail && <span> — {translateVerdict(verdict.detail)}</span>}
 			</p>
 			{run.trigger === 'comparison' && (
 				<span className='flex shrink-0 items-center gap-1.5'>
@@ -125,12 +128,11 @@ function RunHeader({
 				<button
 					type='button'
 					onClick={() => onOpenSuiteRun(run.id)}
-					title='Open this run with all its tests'
+					title={translateSettingsText("Open this run with all its tests")}
 					className='flex shrink-0 cursor-pointer items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
 				>
 					<ListTree className='size-3' />
-					All {runTestCount} tests of the run
-				</button>
+					<LocalizedText text={"All "} />{runTestCount} <LocalizedText text={"tests of the run "} /></button>
 			)}
 		</PanelHeader>
 	);
@@ -162,8 +164,9 @@ function AttemptPicker({
 	selectedAttempt: number | undefined;
 	onSelect: (attempt: number) => void;
 }) {
+	const { t: translateSettingsText } = useLocale();
 	return (
-		<div role='radiogroup' aria-label='Answer' className='flex flex-wrap items-center gap-1'>
+		<div role='radiogroup' aria-label={translateSettingsText("Answer")} className='flex flex-wrap items-center gap-1'>
 			{attempts.map((attempt) => (
 				<button
 					key={attempt.attempt}
@@ -179,7 +182,7 @@ function AttemptPicker({
 					)}
 				>
 					<ToneIcon tone={attemptTone(run, attempt)} />
-					Answer {attempt.attempt}
+					<LocalizedText text={"Answer "} />{attempt.attempt}
 				</button>
 			))}
 		</div>
@@ -198,13 +201,14 @@ function TestModelStrip({
 	selectedModel: TestModel;
 	onSelect: (model: TestModel) => void;
 }) {
+	const { t: translateSettingsText } = useLocale();
 	const isComparison = run.trigger === 'comparison';
 	return (
-		<div className='max-h-[45%] shrink-0 overflow-y-auto border-b' role='radiogroup' aria-label='Model'>
+		<div className='max-h-[45%] shrink-0 overflow-y-auto border-b' role='radiogroup' aria-label={translateSettingsText("Model")}>
 			<table className='w-full text-xs'>
 				<thead className='sticky top-0 z-10 bg-background shadow-[0_1px_0_var(--border)]'>
 					<tr className='text-left text-[11px] text-muted-foreground'>
-						<th className='px-3 py-1 font-medium'>Model</th>
+						<th className='px-3 py-1 font-medium'><LocalizedText text={"Model"} /></th>
 						{isComparison ? (
 							<>
 								<th className='px-3 py-1 font-medium'>
@@ -215,11 +219,11 @@ function TestModelStrip({
 								</th>
 							</>
 						) : (
-							<th className='px-3 py-1 font-medium'>Answers</th>
+							<th className='px-3 py-1 font-medium'><LocalizedText text={"Answers"} /></th>
 						)}
-						<th className='px-3 py-1 text-right font-medium'>$ / question</th>
-						<th className='px-3 py-1 text-right font-medium'>Tool calls</th>
-						<th className='px-3 py-1 text-right font-medium'>Time</th>
+						<th className='px-3 py-1 text-right font-medium'><LocalizedText text={"$ / question"} /></th>
+						<th className='px-3 py-1 text-right font-medium'><LocalizedText text={"Tool calls"} /></th>
+						<th className='px-3 py-1 text-right font-medium'><LocalizedText text={"Time"} /></th>
 					</tr>
 				</thead>
 				<tbody>

@@ -1,3 +1,4 @@
+import { LocalizedText, useLocale } from '@/contexts/locale.provider';
 import { useMemo, useState } from 'react';
 import { useMatchRoute, useNavigate } from '@tanstack/react-router';
 import type { FileTreeEntry } from '@nao/shared/types';
@@ -22,6 +23,7 @@ const MAX_SHOWN_FILES = 50;
 
 /** Finds any file of the context by name and opens it in the File Explorer, from every settings page. */
 export function GoToFileDialog() {
+	const { t } = useLocale();
 	const [isOpen, setIsOpen] = useState(false);
 	const [query, setQuery] = useState('');
 	const openFile = useOpenFileInExplorer();
@@ -41,8 +43,8 @@ export function GoToFileDialog() {
 	}
 
 	return (
-		<CommandDialog open={isOpen} onOpenChange={handleOpenChange} shouldFilter={false} loop title='Go to file'>
-			<CommandInput placeholder='Search files by name...' value={query} onValueChange={setQuery} />
+		<CommandDialog open={isOpen} onOpenChange={handleOpenChange} shouldFilter={false} loop title={t("Go to file")}>
+			<CommandInput placeholder={t("Search files by name...")} value={query} onValueChange={setQuery} />
 			{isOpen && <MatchingFiles query={query} onSelect={handleSelect} />}
 		</CommandDialog>
 	);
@@ -61,12 +63,12 @@ function MatchingFiles({ query, onSelect }: { query: string; onSelect: (path: st
 		);
 	}
 	if (fileTree.isError) {
-		return <p className='py-6 text-center text-sm text-muted-foreground'>Failed to load files.</p>;
+		return <p className='py-6 text-center text-sm text-muted-foreground'><LocalizedText text={"Failed to load files."} /></p>;
 	}
 
 	return (
 		<CommandList>
-			<CommandEmpty>No matching files.</CommandEmpty>
+			<CommandEmpty><LocalizedText text={"No matching files."} /></CommandEmpty>
 			{shownPaths.length > 0 && (
 				<CommandGroup>
 					{shownPaths.map((path) => (

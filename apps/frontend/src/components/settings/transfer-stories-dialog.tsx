@@ -1,3 +1,5 @@
+import { formatLocaleText } from '@/contexts/locale.provider';
+import { useLocale } from '@/contexts/locale.provider';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import type { TransferRecipient } from '@/components/transfer-ownership-dialog';
@@ -12,6 +14,8 @@ interface TransferStoriesDialogProps {
 
 /** Hands every story a member owns in the project to another member, e.g. when they leave or are away for long. */
 export function TransferStoriesDialog({ member, onOpenChange }: TransferStoriesDialogProps) {
+	const { t: translateSettingsTemplate } = useLocale();
+	const { t } = useLocale();
 	const queryClient = useQueryClient();
 	const ownedStories = useQuery({
 		...trpc.story.countOwnedStories.queryOptions({ userId: member?.id ?? '' }),
@@ -41,10 +45,10 @@ export function TransferStoriesDialog({ member, onOpenChange }: TransferStoriesD
 				transfer.reset();
 				onOpenChange(nextOpen);
 			}}
-			title={`Transfer ${member?.name ?? ''}'s stories`}
+			title={formatLocaleText(translateSettingsTemplate, "Transfer {0}'s stories", [member?.name ?? ''])}
 			description={
 				ownedStories.isError
-					? 'Their stories could not be counted. Close this dialog and try again.'
+					? t("Their stories could not be counted. Close this dialog and try again.")
 					: describeOwnedStories(member?.name ?? '', storyCount)
 			}
 			recipients={recipients.data}

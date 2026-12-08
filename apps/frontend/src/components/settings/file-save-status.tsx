@@ -1,3 +1,4 @@
+import { LocalizedText } from '@/contexts/locale.provider';
 import { Check } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
@@ -31,18 +32,14 @@ export function FileSaveStatus({
 	if (isSaving) {
 		return (
 			<span role='status' className='flex shrink-0 items-center gap-1.5'>
-				<Spinner className='size-3' />
-				Saving…
-			</span>
+				<Spinner className='size-3' /><LocalizedText text={"Saving…"} /></span>
 		);
 	}
 	if (isDirty) {
 		return (
 			<span role='status' className='flex shrink-0 items-center gap-2'>
 				<span className='flex items-center gap-1.5 text-foreground/80'>
-					<span aria-hidden='true' className='size-1.5 rounded-full bg-amber-500' />
-					Unsaved changes
-				</span>
+					<span aria-hidden='true' className='size-1.5 rounded-full bg-amber-500' /><LocalizedText text={"Unsaved changes"} /></span>
 				<Button
 					type='button'
 					variant='outline'
@@ -50,9 +47,7 @@ export function FileSaveStatus({
 					title={disabledReason ?? undefined}
 					disabled={disabledReason !== null}
 					onClick={onSave}
-				>
-					Save
-					<kbd className='font-sans text-muted-foreground'>{SAVE_SHORTCUT_LABEL}</kbd>
+				><LocalizedText text={"Save"} /><kbd className='font-sans text-muted-foreground'>{SAVE_SHORTCUT_LABEL}</kbd>
 				</Button>
 			</span>
 		);
@@ -60,9 +55,7 @@ export function FileSaveStatus({
 	if (isSavedNoticeShown) {
 		return (
 			<span role='status' className='flex shrink-0 items-center gap-1'>
-				<Check className='size-3' />
-				Saved
-			</span>
+				<Check className='size-3' /><LocalizedText text={"Saved"} /></span>
 		);
 	}
 	return null;

@@ -1,3 +1,4 @@
+import { useLocale } from '@/contexts/locale.provider';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { LockedFieldset } from '@/components/settings/locked-fieldset';
 import { UpgradeToEnterprise } from '@/components/settings/upgrade-to-enterprise';
@@ -12,6 +13,7 @@ interface SettingsExcludeColumnsProps {
 }
 
 export function SettingsExcludeColumns({ isAdmin }: SettingsExcludeColumnsProps) {
+	const { t } = useLocale();
 	const queryClient = useQueryClient();
 	const agentSettings = useQuery(trpc.project.getAgentSettings.queryOptions());
 	const features = useLicenseFeatures();
@@ -37,15 +39,15 @@ export function SettingsExcludeColumns({ isAdmin }: SettingsExcludeColumnsProps)
 
 	return (
 		<SettingsCard
-			title='Exclude columns'
-			description='Enabling this prevents the agent from querying columns listed in exclude_columns.'
+			title={t("Exclude columns")}
+			description={t("Enabling this prevents the agent from querying columns listed in exclude_columns.")}
 			action={!isLicensed ? <UpgradeToEnterprise /> : undefined}
 		>
 			<LockedFieldset disabled={!isLicensed}>
 				<SettingsControlRow
 					id='enforce-excluded-columns'
-					label='Enforce excluded columns'
-					description='Block SQL queries that access configured excluded columns.'
+					label={t("Enforce excluded columns")}
+					description={t("Block SQL queries that access configured excluded columns.")}
 					control={
 						<Switch
 							id='enforce-excluded-columns'

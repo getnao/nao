@@ -1,3 +1,4 @@
+import { LocalizedText, useLocale } from '@/contexts/locale.provider';
 import { useForm } from '@tanstack/react-form';
 import { X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -20,6 +21,7 @@ export function GoogleForm({
 	isPending,
 	error,
 }: GoogleFormProps) {
+	const { t } = useLocale();
 	const form = useForm({
 		defaultValues: {
 			clientId: '',
@@ -44,7 +46,7 @@ export function GoogleForm({
 				className='flex flex-col gap-3'
 			>
 				<div className='flex items-center justify-between'>
-					<span className='text-sm font-medium text-foreground'>Google SSO</span>
+					<span className='text-sm font-medium text-foreground'><LocalizedText text={"Google SSO"} /></span>
 					<Button variant='ghost' size='icon-sm' type='button' onClick={onCancel}>
 						<X className='size-4' />
 					</Button>
@@ -52,9 +54,9 @@ export function GoogleForm({
 				<TextField
 					form={form}
 					name='clientId'
-					label='Client ID'
+					label={t("Client ID")}
 					placeholder={
-						hasExistingCredentials ? 'Enter new Client ID to update' : 'Enter your Google Client ID'
+						hasExistingCredentials ? t("Enter new Client ID to update") : t("Enter your Google Client ID")
 					}
 					hint={clientIdHint}
 					required={!hasExistingCredentials}
@@ -62,9 +64,9 @@ export function GoogleForm({
 				<PasswordField
 					form={form}
 					name='clientSecret'
-					label='Client Secret'
+					label={t("Client Secret")}
 					placeholder={
-						hasExistingCredentials ? 'Enter new Client Secret to update' : 'Enter your Google Client Secret'
+						hasExistingCredentials ? t("Enter new Client Secret to update") : t("Enter your Google Client Secret")
 					}
 					hint={clientSecretHint}
 					required={!hasExistingCredentials}
@@ -72,19 +74,17 @@ export function GoogleForm({
 				<TextField
 					form={form}
 					name='authDomains'
-					label='Auth Domains'
-					hint='(optional, comma-separated)'
-					placeholder='example.com, company.org'
+					label={t("Auth Domains")}
+					hint={t("(optional, comma-separated)")}
+					placeholder={t("example.com, company.org")}
 				/>
 				{error && <FormError error={error.message} />}
 				<div className='flex justify-end gap-2 pt-2'>
-					<Button variant='ghost' size='sm' type='button' onClick={onCancel}>
-						Cancel
-					</Button>
+					<Button variant='ghost' size='sm' type='button' onClick={onCancel}><LocalizedText text={"Cancel"} /></Button>
 					<form.Subscribe selector={(state: { canSubmit: boolean }) => state.canSubmit}>
 						{(canSubmit: boolean) => (
 							<Button size='sm' type='submit' disabled={!canSubmit || isPending}>
-								{isPending ? 'Saving…' : 'Save'}
+								{isPending ? <LocalizedText text={"Saving…"} /> : <LocalizedText text={"Save"} />}
 							</Button>
 						)}
 					</form.Subscribe>

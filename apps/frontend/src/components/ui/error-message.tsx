@@ -1,3 +1,6 @@
+import { useLocale } from '@/contexts/locale.provider';
+
 export function ErrorMessage({ message }: { message: string }) {
-	return <div className='text-sm text-destructive p-3 bg-destructive/10 rounded-md'>{message}</div>;
+	const { t } = useLocale();
+	return <div className='text-sm text-destructive p-3 bg-destructive/10 rounded-md'>{t(message)}</div>;
 }

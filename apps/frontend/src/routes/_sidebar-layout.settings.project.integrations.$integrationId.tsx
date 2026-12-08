@@ -1,3 +1,4 @@
+import { LocalizedText } from '@/contexts/locale.provider';
 import { createFileRoute, Link, redirect } from '@tanstack/react-router';
 import { ChevronLeft } from 'lucide-react';
 
@@ -65,9 +66,7 @@ function IntegrationDetailPage() {
 				search={{ tab: 'integrations' }}
 				className='inline-flex w-fit items-center gap-1 text-sm text-muted-foreground transition-colors hover:text-foreground'
 			>
-				<ChevronLeft className='size-3.5' />
-				Integrations & MCP
-			</Link>
+				<ChevronLeft className='size-3.5' /><LocalizedText text={"Integrations & MCP"} /></Link>
 			<div className='flex items-center gap-3'>
 				<Icon className='size-8 shrink-0' />
 				<div className='flex flex-wrap items-center gap-2'>

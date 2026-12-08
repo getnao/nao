@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { ErrorMessage } from '@/components/ui/error-message';
 import { Input } from '@/components/ui/input';
 import { trpc } from '@/main';
+import { useLocale } from '@/contexts/locale.provider';
 
 const FINE_GRAINED_TOKEN_URL = 'https://github.com/settings/personal-access-tokens/new';
 
@@ -21,6 +22,7 @@ export type SharedTokenSource = 'project' | 'environment';
 export const ENVIRONMENT_TOKEN_VARIABLE = 'GITHUB_ACCESS_TOKEN';
 
 export function GithubSharedTokenForm({ canEdit }: { canEdit: boolean }) {
+	const { t } = useLocale();
 	const queryClient = useQueryClient();
 	const [token, setToken] = useState('');
 	const saveToken = useMutation(
@@ -40,17 +42,16 @@ export function GithubSharedTokenForm({ canEdit }: { canEdit: boolean }) {
 	return (
 		<div className='space-y-3 text-sm text-muted-foreground'>
 			<p>
-				Create a{' '}
+				{t('Create a')}{' '}
 				<a href={FINE_GRAINED_TOKEN_URL} target='_blank' rel='noreferrer' className='text-foreground underline'>
-					fine-grained personal access token
+					{t('fine-grained personal access token')}
 				</a>{' '}
-				on the GitHub account nao should act as, ideally a dedicated bot account. Give it access to the context
-				files repository with <span className='text-foreground'>Contents</span> and{' '}
-				<span className='text-foreground'>Pull requests</span> set to read and write.
+				{t('on the GitHub account nao should act as, ideally a dedicated bot account. Give it access to the context')}{' '}
+				{t('files repository with')} <span className='text-foreground'>{t('Contents')}</span> {t('and')}{' '}
+				<span className='text-foreground'>{t('Pull requests')}</span> {t('set to read and write.')}
 			</p>
 			<p>
-				nao commits and opens pull requests as this account, and adds the person who made each change as a
-				co-author.
+				{t('nao commits and opens pull requests as this account, and adds the person who made each change as a co-author.')}
 			</p>
 			{canEdit ? (
 				<form className='flex max-w-xl flex-col gap-2' onSubmit={handleSubmit}>
@@ -59,8 +60,8 @@ export function GithubSharedTokenForm({ canEdit }: { canEdit: boolean }) {
 							<Input
 								type='password'
 								autoComplete='off'
-								aria-label='GitHub access token'
-								placeholder='github_pat_...'
+								aria-label={t('GitHub access token')}
+								placeholder={t("github_pat_...")}
 								value={token}
 								onChange={(event) => {
 									setToken(event.target.value);
@@ -74,13 +75,13 @@ export function GithubSharedTokenForm({ canEdit }: { canEdit: boolean }) {
 							disabled={!token.trim()}
 							isLoading={saveToken.isPending}
 						>
-							Save token
+							{t('Save token')}
 						</Button>
 					</div>
-					{saveToken.error && <ErrorMessage message={saveToken.error.message} />}
+					{saveToken.error && <ErrorMessage message={t(saveToken.error.message)} />}
 				</form>
 			) : (
-				<p>Ask a project admin to save the access token.</p>
+				<p>{t('Ask a project admin to save the access token.')}</p>
 			)}
 		</div>
 	);
@@ -97,6 +98,7 @@ export function GithubSharedTokenSummary({
 	error: string | null;
 	canEdit: boolean;
 }) {
+	const { t } = useLocale();
 	const queryClient = useQueryClient();
 	const removeToken = useMutation(
 		trpc.github.removeSharedAccessToken.mutationOptions({
@@ -122,21 +124,21 @@ export function GithubSharedTokenSummary({
 							removeToken.mutate();
 						}}
 					>
-						Remove token
+						{t('Remove token')}
 					</Button>
 				)}
 			</div>
 			{source === 'environment' && (
 				<p className='text-xs text-muted-foreground'>
-					Set with{' '}
+					{t('Set with')}{' '}
 					<code className='rounded bg-muted px-1 py-0.5 font-mono text-foreground'>
 						{ENVIRONMENT_TOKEN_VARIABLE}
 					</code>{' '}
-					on the server.
+					{t('on the server.')}
 				</p>
 			)}
-			{error && <p className='text-xs text-destructive'>{error}</p>}
-			{removeToken.error && <ErrorMessage message={removeToken.error.message} />}
+			{error && <p className='text-xs text-destructive'>{t(error)}</p>}
+			{removeToken.error && <ErrorMessage message={t(removeToken.error.message)} />}
 		</div>
 	);
 }

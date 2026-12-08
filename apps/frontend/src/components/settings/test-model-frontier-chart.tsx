@@ -1,3 +1,4 @@
+import { LocalizedText } from '@/contexts/locale.provider';
 import { ChevronRight } from 'lucide-react';
 
 import type { TestModelSummary, TestRunWithResults } from '@/components/settings/test-run-types';
@@ -44,8 +45,7 @@ export function ModelFrontierChart({ run }: { run: TestRunWithResults }) {
 				<ChevronRight
 					className={cn('size-3 text-muted-foreground transition-transform', isExpanded && 'rotate-90')}
 				/>
-				Accuracy vs. cost
-			</button>
+				<LocalizedText text={"Accuracy vs. cost "} /></button>
 			{isExpanded && (
 				<TestTradeoffChart
 					series={series}

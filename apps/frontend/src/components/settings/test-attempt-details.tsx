@@ -1,4 +1,5 @@
-import { pluralize } from '@nao/shared';
+import { formatLocaleText, LocalizedText } from '@/contexts/locale.provider';
+import { useLocale } from '@/contexts/locale.provider';
 import { Link } from '@tanstack/react-router';
 import { MessageSquare } from 'lucide-react';
 import { useId, useState } from 'react';
@@ -30,6 +31,7 @@ const ATTEMPT_TABS: TabBarItem<AttemptTab>[] = [
 const REFERENCE_SIDES = { removed: 'expected', added: 'agent' };
 
 export function TestAttemptDetails({ shownAttempt, branches }: { shownAttempt: ShownAttempt; branches: RunBranches }) {
+	const { t: translateSettingsText } = useLocale();
 	const idBase = useId();
 	const [tab, setTab] = useState<AttemptTab>(() =>
 		listAttemptResults(shownAttempt).some((result) => result.details?.referenceSql) ? 'data' : 'answer',
@@ -43,7 +45,7 @@ export function TestAttemptDetails({ shownAttempt, branches }: { shownAttempt: S
 					activeTab={tab}
 					onTabChange={setTab}
 					idBase={idBase}
-					label='Answer details'
+					label={translateSettingsText("Answer details")}
 					size='sm'
 					className='shrink-0 items-center'
 				/>
@@ -93,6 +95,7 @@ export function TestAttemptDetails({ shownAttempt, branches }: { shownAttempt: S
 }
 
 function AttemptChatLink({ result }: { result: TestRunResult }) {
+	const { t: translateSettingsText } = useLocale();
 	if (!result.chatId) {
 		return null;
 	}
@@ -102,7 +105,7 @@ function AttemptChatLink({ result }: { result: TestRunResult }) {
 				to='/settings/usage/replay/$chatId'
 				params={{ chatId: result.chatId }}
 				search={{ ...DEFAULT_USAGE_SEARCH, origin: 'tests', testRunId: result.runId }}
-				aria-label='Open the chat of this answer'
+				aria-label={translateSettingsText("Open the chat of this answer")}
 			>
 				<MessageSquare className='size-3.5' />
 			</Link>
@@ -111,17 +114,18 @@ function AttemptChatLink({ result }: { result: TestRunResult }) {
 }
 
 function AttemptMetrics({ shownAttempt }: { shownAttempt: ShownAttempt }) {
+	const { t } = useLocale();
 	if (shownAttempt.kind === 'single') {
 		return (
 			<span className='ml-auto flex min-w-0 items-center gap-2 text-xs text-muted-foreground'>
-				<span className='truncate tabular-nums'>{describeAttemptMetrics(shownAttempt.result)}</span>
+				<span className='truncate tabular-nums'>{describeAttemptMetrics(shownAttempt.result, t)}</span>
 				<AttemptChatLink result={shownAttempt.result} />
 			</span>
 		);
 	}
 	return (
 		<span className='ml-auto min-w-0 truncate py-1.5 text-xs text-muted-foreground tabular-nums'>
-			{describeComparedMetrics(shownAttempt.production, shownAttempt.draft)}
+			{describeComparedMetrics(shownAttempt.production, shownAttempt.draft, t)}
 		</span>
 	);
 }
@@ -129,28 +133,26 @@ function AttemptMetrics({ shownAttempt }: { shownAttempt: ShownAttempt }) {
 function AttemptData({ result }: { result: TestRunResult }) {
 	const details = result.details;
 	if (result.errorMessage) {
-		return <p className='p-3 text-destructive'>The agent failed before it could answer: {result.errorMessage}</p>;
+		return <p className='p-3 text-destructive'><LocalizedText text={"The agent failed before it could answer: "} />{result.errorMessage}</p>;
 	}
 	if (!details?.referenceSql) {
 		return (
 			<p className='p-3 text-muted-foreground'>
-				This test has no reference <code className='font-mono'>sql</code>, so there is no data to compare. Only
-				its assertions are checked.
-			</p>
+				<LocalizedText text={"This test has no reference "} /><code className='font-mono'>sql</code><LocalizedText text={", so there is no data to compare. Only its assertions are checked. "} /></p>
 		);
 	}
 	if (result.dataDiff) {
 		return <TestDataDiffView diff={result.dataDiff} sides={REFERENCE_SIDES} />;
 	}
 	if (!details.actualData) {
-		return <p className='p-3 text-muted-foreground'>The agent returned no data to compare: {result.message}.</p>;
+		return <p className='p-3 text-muted-foreground'><LocalizedText text={"The agent returned no data to compare: "} />{result.message}.</p>;
 	}
 	const differences = details.comparison ?? result.message;
 	return (
 		<div className='p-3'>
 			{differences && (
 				<div className='flex flex-col gap-1'>
-					<span className='font-medium text-foreground'>Differences</span>
+					<span className='font-medium text-foreground'><LocalizedText text={"Differences"} /></span>
 					<pre className='max-h-60 overflow-auto rounded-md bg-background p-2 font-mono whitespace-pre-wrap'>
 						{differences}
 					</pre>
@@ -169,6 +171,7 @@ function ComparedAttemptData({
 	draft: TestRunResult | null;
 	branches: RunBranches;
 }) {
+	const { t } = useLocale();
 	if (draft?.variantDiff) {
 		return (
 			<TestDataDiffView diff={draft.variantDiff} sides={{ removed: branches.main, added: branches.changes }} />
@@ -182,7 +185,7 @@ function ComparedAttemptData({
 		<div className='flex flex-col gap-1.5 p-3 text-muted-foreground'>
 			{sides.map((side) => (
 				<p key={side.branch}>
-					<BranchName name={side.branch} />: {describeMissingData(side.result)}
+					<BranchName name={side.branch} />: {describeMissingData(side.result, t)}
 				</p>
 			))}
 		</div>
@@ -214,7 +217,7 @@ function ComparedAnswers({
 					{side.result ? (
 						<AttemptAnswer result={side.result} />
 					) : (
-						<p className='p-3 text-muted-foreground'>No answer recorded on this branch.</p>
+						<p className='p-3 text-muted-foreground'><LocalizedText text={"No answer recorded on this branch."} /></p>
 					)}
 				</div>
 			))}
@@ -229,30 +232,30 @@ function listAttemptResults(shownAttempt: ShownAttempt): TestRunResult[] {
 	return [shownAttempt.production, shownAttempt.draft].filter((result): result is TestRunResult => !!result);
 }
 
-function describeMissingData(result: TestRunResult | null): string {
+function describeMissingData(result: TestRunResult | null, t: (text: string) => string): string {
 	if (!result) {
-		return 'no answer recorded yet.';
+		return t('no answer recorded yet.');
 	}
 	if (result.errorMessage) {
-		return `the agent failed before it could answer: ${result.errorMessage}`;
+		return formatLocaleText(t, 'the agent failed before it could answer: {0}', [result.errorMessage]);
 	}
 	if (!result.details?.referenceSql) {
-		return 'this test has no reference SQL, so no data was kept.';
+		return t('this test has no reference SQL, so no data was kept.');
 	}
 	if (!result.details.actualData) {
-		return `the agent returned no data: ${result.message}`;
+		return formatLocaleText(t, 'the agent returned no data: {0}', [result.message]);
 	}
-	return 'the data of the other branch is missing.';
+	return t('the data of the other branch is missing.');
 }
 
-function describeAttemptMetrics(result: TestRunResult): string {
+function describeAttemptMetrics(result: TestRunResult, t: (text: string) => string): string {
 	return [
 		result.llmModelId,
 		result.durationMs ? formatDuration(result.durationMs) : null,
 		result.toolCallCount !== null
-			? `${result.toolCallCount} ${pluralize('tool call', result.toolCallCount)}`
+			? formatLocaleText(t, '{0} tool calls', [result.toolCallCount])
 			: null,
-		result.totalTokens !== null ? `${formatCount(result.totalTokens)} tokens` : null,
+		result.totalTokens !== null ? formatLocaleText(t, '{0} tokens', [formatCount(result.totalTokens)]) : null,
 		result.totalCost !== null ? formatCost(result.totalCost) : null,
 	]
 		.filter((part) => part !== null)
@@ -260,15 +263,22 @@ function describeAttemptMetrics(result: TestRunResult): string {
 }
 
 /** The metrics of both branches of an attempt, as "before → after" when they differ. */
-function describeComparedMetrics(production: TestRunResult | null, draft: TestRunResult | null): string {
+function describeComparedMetrics(
+	production: TestRunResult | null,
+	draft: TestRunResult | null,
+	t: (text: string) => string,
+): string {
 	const compare = (value: (result: TestRunResult) => number | null, format: (value: number) => string) =>
 		compareMetric(production && value(production), draft && value(draft), format);
-	const lastToolCallCount = draft?.toolCallCount ?? production?.toolCallCount ?? 0;
 	return [
 		(draft ?? production)?.llmModelId ?? null,
 		compare((result) => result.durationMs || null, formatDuration),
-		compare((result) => result.toolCallCount, formatCount)?.concat(` ${pluralize('tool call', lastToolCallCount)}`),
-		compare((result) => result.totalTokens, formatCount)?.concat(' tokens'),
+		compare((result) => result.toolCallCount, formatCount) !== null
+			? formatLocaleText(t, '{0} tool calls', [compare((result) => result.toolCallCount, formatCount)])
+			: null,
+		compare((result) => result.totalTokens, formatCount) !== null
+			? formatLocaleText(t, '{0} tokens', [compare((result) => result.totalTokens, formatCount)])
+			: null,
 		compare((result) => result.totalCost, formatCost),
 	]
 		.filter((part) => part !== null && part !== undefined)

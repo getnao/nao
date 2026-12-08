@@ -37,23 +37,24 @@ export function getTimeAgo(timestamp: number): TimeAgo {
 	return { value: seconds, unit: 'second', humanReadable: 'Just now' };
 }
 
-export function formatRelativeDate(date: Date): string {
+export function formatRelativeDate(date: Date, locale: string = 'en-US'): string {
 	const now = new Date();
 	const diffMs = now.getTime() - date.getTime();
 	const diffDays = Math.floor(diffMs / 86_400_000);
+	const isChinese = locale === 'zh-CN';
 
 	if (diffDays === 0) {
-		return 'Today';
+		return isChinese ? '今天' : 'Today';
 	}
 	if (diffDays === 1) {
-		return 'Yesterday';
+		return isChinese ? '昨天' : 'Yesterday';
 	}
 	if (diffDays < 7) {
-		return `${diffDays}d ago`;
+		return isChinese ? `${diffDays} 天前` : `${diffDays}d ago`;
 	}
 	if (diffDays < 30) {
-		return `${Math.floor(diffDays / 7)}w ago`;
+		return isChinese ? `${Math.floor(diffDays / 7)} 周前` : `${Math.floor(diffDays / 7)}w ago`;
 	}
 
-	return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+	return date.toLocaleDateString(locale, { month: 'short', day: 'numeric' });
 }

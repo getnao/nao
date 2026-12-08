@@ -3,6 +3,7 @@ import * as SelectPrimitive from '@radix-ui/react-select';
 import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from 'lucide-react';
 
 import { usePortalContainer } from '@/contexts/portal-container';
+import { useLocale } from '@/contexts/locale.provider';
 import { cn } from '@/lib/utils';
 
 function Select({ ...props }: React.ComponentProps<typeof SelectPrimitive.Root>) {
@@ -155,6 +156,7 @@ function SelectLabel({ className, ...props }: React.ComponentProps<typeof Select
 }
 
 function SelectItem({ className, children, ...props }: React.ComponentProps<typeof SelectPrimitive.Item>) {
+	const { t } = useLocale();
 	return (
 		<SelectPrimitive.Item
 			data-slot='select-item'
@@ -191,7 +193,7 @@ function SelectItem({ className, children, ...props }: React.ComponentProps<type
 					<CheckIcon className='size-4' />
 				</SelectPrimitive.ItemIndicator>
 			</span>
-			<SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
+			<SelectPrimitive.ItemText>{typeof children === 'string' ? t(children) : children}</SelectPrimitive.ItemText>
 		</SelectPrimitive.Item>
 	);
 }

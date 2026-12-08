@@ -6,6 +6,7 @@ import { cn } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { useLocale } from '@/contexts/locale.provider';
 
 import 'react-datepicker/dist/react-datepicker.css';
 
@@ -32,8 +33,8 @@ type LogsDateRangeFilterProps = {
 	onChange: (value: LogsDateRange | undefined) => void;
 };
 
-function formatDateTime(d: Date): string {
-	return d.toLocaleString(undefined, {
+function formatDateTime(d: Date, locale: string): string {
+	return d.toLocaleString(locale, {
 		month: 'short',
 		day: 'numeric',
 		hour: '2-digit',
@@ -53,6 +54,7 @@ function rangesEqual(a: LogsDateRange | undefined, b: LogsDateRange | undefined)
 }
 
 export function LogsDateRangeFilter({ value, onChange }: LogsDateRangeFilterProps) {
+	const { locale, t } = useLocale();
 	const [open, setOpen] = useState(false);
 	const [customMode, setCustomMode] = useState(false);
 	const [customStart, setCustomStart] = useState<Date | null>(value?.from ?? null);
@@ -84,13 +86,13 @@ export function LogsDateRangeFilter({ value, onChange }: LogsDateRangeFilterProp
 
 	const label = (() => {
 		if (!hasActiveFilter || !value) {
-			return 'All time';
+			return t('All time');
 		}
 		if (activePresetId) {
-			return PRESETS.find((p) => p.id === activePresetId)?.label ?? 'Custom';
+			return t(PRESETS.find((p) => p.id === activePresetId)?.label ?? 'Custom');
 		}
-		const fromStr = value.from ? formatDateTime(value.from) : '…';
-		const toStr = value.to ? formatDateTime(value.to) : 'now';
+		const fromStr = value.from ? formatDateTime(value.from, locale) : '…';
+		const toStr = value.to ? formatDateTime(value.to, locale) : t('now');
 		return `${fromStr} → ${toStr}`;
 	})();
 
@@ -137,7 +139,7 @@ export function LogsDateRangeFilter({ value, onChange }: LogsDateRangeFilterProp
 			</DropdownMenuTrigger>
 			<DropdownMenuContent align='end' className='w-auto p-0'>
 				<div className='px-2 pt-2 pb-1 text-xs font-semibold text-muted-foreground uppercase tracking-wide border-b border-border'>
-					Time range
+						{t('Time range')}
 				</div>
 				{!customMode ? (
 					<div className='flex flex-col py-1 min-w-[200px]'>
@@ -151,7 +153,7 @@ export function LogsDateRangeFilter({ value, onChange }: LogsDateRangeFilterProp
 									activePresetId === preset.id && 'text-primary',
 								)}
 							>
-								{preset.label}
+								{t(preset.label)}
 							</button>
 						))}
 						<button
@@ -159,7 +161,7 @@ export function LogsDateRangeFilter({ value, onChange }: LogsDateRangeFilterProp
 							onClick={() => setCustomMode(true)}
 							className='flex items-center justify-between gap-2 px-3 py-1.5 text-sm text-left hover:bg-accent hover:text-accent-foreground'
 						>
-							Custom range…
+							{t('Custom range…')}
 						</button>
 					</div>
 				) : (
@@ -171,7 +173,7 @@ export function LogsDateRangeFilter({ value, onChange }: LogsDateRangeFilterProp
 							selectsRange
 							showTimeSelect
 							timeIntervals={15}
-							dateFormat='MMM d, HH:mm'
+							dateFormat={locale === 'zh-CN' ? 'yyyy年MM月dd日 HH:mm' : 'MMM d, HH:mm'}
 							onChange={(range: [Date | null, Date | null]) => {
 								const [start, end] = range ?? [null, null];
 								applyCustom(start, end);
@@ -188,14 +190,14 @@ export function LogsDateRangeFilter({ value, onChange }: LogsDateRangeFilterProp
 						onClick={() => setCustomMode((m) => !m)}
 						className='text-xs text-muted-foreground hover:text-foreground'
 					>
-						{customMode ? 'Back to presets' : 'Custom range'}
+						{t(customMode ? 'Back to presets' : 'Custom range')}
 					</button>
 					<button
 						type='button'
 						className='text-right px-2 py-1.5 text-xs text-muted-foreground hover:text-foreground'
 						onClick={clearFilter}
 					>
-						Show all
+						{t('Show all')}
 					</button>
 				</div>
 			</DropdownMenuContent>

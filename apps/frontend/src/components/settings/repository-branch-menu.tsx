@@ -1,3 +1,5 @@
+import { formatLocaleText } from '@/contexts/locale.provider';
+import { LocalizedText, useLocale } from '@/contexts/locale.provider';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ChevronDown, Eye, GitBranch, Plus } from 'lucide-react';
@@ -32,6 +34,8 @@ export function RepositoryBranchMenu({
 	onSwitch,
 	onCreate,
 }: RepositoryBranchMenuProps) {
+	const { t: translateSettingsTemplate } = useLocale();
+	const { t } = useLocale();
 	const [isOpen, setIsOpen] = useState(false);
 	return (
 		<Popover open={isOpen} onOpenChange={setIsOpen}>
@@ -40,24 +44,24 @@ export function RepositoryBranchMenu({
 					variant='ghost'
 					size='sm'
 					className='mr-auto h-6 min-w-0 gap-1 px-1.5 text-[11.5px] font-normal'
-					aria-label='Current repository branch'
-					title={switchingBranch ? `Switching the File Explorer to ${switchingBranch}…` : undefined}
+					aria-label={t("Current repository branch")}
+					title={switchingBranch ? formatLocaleText(translateSettingsTemplate, "Switching the File Explorer to {0}…", [switchingBranch]) : undefined}
 					disabled={switchingBranch !== null}
 				>
 					{switchingBranch ? (
 						<>
-							<Spinner aria-label='Switching branch' className='size-3 shrink-0' />
-							<span className='shrink-0 text-muted-foreground'>Switching to</span>
+							<Spinner aria-label={t("Switching branch")} className='size-3 shrink-0' />
+							<span className='shrink-0 text-muted-foreground'><LocalizedText text={"Switching to"} /></span>
 							<span className='truncate font-mono'>{switchingBranch}</span>
 						</>
 					) : (
 						<>
 							<GitBranch className='size-3 shrink-0 text-muted-foreground' />
-							<span className='truncate font-mono'>{currentBranch ?? 'Choose branch'}</span>
+							<span className='truncate font-mono'>{currentBranch ?? <LocalizedText text={"Choose branch"} />}</span>
 						</>
 					)}
 					{!switchingBranch && !isCurrentBranchOwned && (
-						<span title='Branch of another user: read-only here' className='shrink-0'>
+						<span title={t("Branch of another user: read-only here")} className='shrink-0'>
 							<Eye aria-hidden='true' className='size-3 text-muted-foreground' />
 						</span>
 					)}
@@ -127,9 +131,7 @@ export function RepositoryBranchList({
 								disabled={disabledReason !== null}
 								onClick={onCreate}
 							>
-								<Plus className='size-3.5' />
-								New branch…
-							</Button>
+								<Plus className='size-3.5' /><LocalizedText text={"New branch…"} /></Button>
 						)}
 					</>
 				)

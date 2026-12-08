@@ -3,6 +3,7 @@ import { Button } from '../ui/button';
 import type { SidebarMode } from '@nao/shared/types';
 import { useSidebarMode } from '@/hooks/use-sidebar-mode';
 import { cn } from '@/lib/utils';
+import { useLocale } from '@/contexts/locale.provider';
 
 const SIDEBAR_MODE_OPTIONS: { value: SidebarMode; label: string; icon: typeof Leaf }[] = [
 	{ value: 'classic', label: 'Classic', icon: MessagesSquare },
@@ -10,6 +11,7 @@ const SIDEBAR_MODE_OPTIONS: { value: SidebarMode; label: string; icon: typeof Le
 ];
 
 export const SidebarModeSelector = () => {
+	const { t } = useLocale();
 	const [sidebarMode, setSidebarMode] = useSidebarMode();
 
 	return (
@@ -31,7 +33,7 @@ export const SidebarModeSelector = () => {
 						)}
 					>
 						<Icon className='size-3.5' />
-						{option.label}
+						{t(option.label)}
 					</Button>
 				);
 			})}

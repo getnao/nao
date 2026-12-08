@@ -22,6 +22,7 @@ import {
 } from '@/components/ui/form-fields';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
+import { useLocale } from '@/contexts/locale.provider';
 
 interface WarehouseCredentialsFormProps {
 	provider: SqlProvider;
@@ -32,6 +33,11 @@ interface WarehouseCredentialsFormProps {
 	error: { message: string } | null;
 	initialValues?: WarehouseCredentialsFormValues;
 	onValuesChange?: (values: WarehouseCredentialsFormValues) => void;
+	schemaOptions?: string[];
+	submitLabel?: string;
+	pendingLabel?: string;
+	allowStoredSecrets?: boolean;
+	allowInvalidSubmit?: boolean;
 }
 
 export function WarehouseCredentialsForm({
@@ -43,7 +49,13 @@ export function WarehouseCredentialsForm({
 	error,
 	initialValues,
 	onValuesChange,
+	schemaOptions = [],
+	submitLabel,
+	pendingLabel,
+	allowStoredSecrets = false,
+	allowInvalidSubmit = false,
 }: WarehouseCredentialsFormProps) {
+	const { t } = useLocale();
 	const settings = SQL_PROVIDER_SETTINGS[provider];
 	const hasField = (field: WarehouseCredentialField) => providerHasField(provider, field);
 	const form = useForm({
@@ -60,6 +72,7 @@ export function WarehouseCredentialsForm({
 
 	return (
 		<form
+			noValidate={allowInvalidSubmit}
 			onSubmit={(event) => {
 				event.preventDefault();
 				form.handleSubmit();
@@ -94,7 +107,8 @@ export function WarehouseCredentialsForm({
 									name='serviceAccountJson'
 									label='Service Account JSON'
 									placeholder='Enter your service account JSON'
-									required={true}
+									required={!allowStoredSecrets}
+									preserveExistingSecret={allowStoredSecrets}
 									rows={6}
 								/>
 							</div>
@@ -132,7 +146,8 @@ export function WarehouseCredentialsForm({
 							name='accessToken'
 							label='Access Token'
 							placeholder='Enter your access token'
-							required={true}
+							required={!allowStoredSecrets}
+							preserveExistingSecret={allowStoredSecrets}
 						/>
 					)}
 					{hasField('catalog') && (
@@ -162,7 +177,7 @@ export function WarehouseCredentialsForm({
 							{(field) => (
 								<div className='grid gap-2'>
 									<label htmlFor='warehouse-http-scheme' className='text-sm font-medium'>
-										HTTP Scheme
+										{t('HTTP Scheme')}
 									</label>
 									<Select
 										value={field.state.value}
@@ -187,15 +202,46 @@ export function WarehouseCredentialsForm({
 							)}
 						</form.Field>
 					)}
-					{hasField('database') && (
-						<TextField
-							form={form}
-							name='database'
-							label={provider === 'athena' ? 'Athena Database / Glue Schema' : 'Database Name'}
-							placeholder='Enter your database name'
-							required={provider !== 'athena' && provider !== 'motherduck' && provider !== 'starrocks'}
-						/>
-					)}
+					{hasField('database') &&
+						(provider === 'athena' && schemaOptions.length > 0 ? (
+							<form.Field name='database'>
+								{(field) => (
+									<div className='grid gap-2'>
+										<label htmlFor='warehouse-athena-database' className='text-sm font-medium'>
+											{t('Athena Database / Glue Schema')}
+										</label>
+										<Select
+											value={field.state.value || '__all__'}
+											onValueChange={(value) =>
+												field.handleChange(value === '__all__' ? '' : value)
+											}
+										>
+											<SelectTrigger id='warehouse-athena-database'>
+												<SelectValue />
+											</SelectTrigger>
+											<SelectContent>
+												<SelectItem value='__all__'>{t('All schemas')}</SelectItem>
+												{schemaOptions.map((schema) => (
+													<SelectItem key={schema} value={schema}>
+														{schema}
+													</SelectItem>
+												))}
+											</SelectContent>
+										</Select>
+									</div>
+								)}
+							</form.Field>
+						) : (
+							<TextField
+								form={form}
+								name='database'
+								label={provider === 'athena' ? 'Athena Database / Glue Schema' : 'Database Name'}
+								placeholder='Enter your database name'
+								required={
+									provider !== 'athena' && provider !== 'motherduck' && provider !== 'starrocks'
+								}
+							/>
+						))}
 					{hasField('user') && (
 						<TextField
 							form={form}
@@ -211,7 +257,13 @@ export function WarehouseCredentialsForm({
 							name='password'
 							label='Password'
 							placeholder='Enter your password'
-							required={provider !== 'clickhouse' && provider !== 'starrocks' && provider !== 'trino'}
+							required={
+								!allowStoredSecrets &&
+								provider !== 'clickhouse' &&
+								provider !== 'starrocks' &&
+								provider !== 'trino'
+							}
+							preserveExistingSecret={allowStoredSecrets}
 						/>
 					)}
 					{provider === 'snowflake' && (
@@ -220,7 +272,7 @@ export function WarehouseCredentialsForm({
 								{(field) => (
 									<div className='grid gap-2'>
 										<label htmlFor='warehouse-auth-mode' className='text-sm font-medium'>
-											Authentication
+											{t('Authentication')}
 										</label>
 										<Select value={field.state.value} onValueChange={field.handleChange}>
 											<SelectTrigger id='warehouse-auth-mode' className='w-full'>
@@ -229,7 +281,7 @@ export function WarehouseCredentialsForm({
 											<SelectContent>
 												{SNOWFLAKE_AUTH_MODES.map((mode) => (
 													<SelectItem key={mode.value} value={mode.value}>
-														{mode.label}
+														{t(mode.label)}
 													</SelectItem>
 												))}
 											</SelectContent>
@@ -246,7 +298,8 @@ export function WarehouseCredentialsForm({
 												name='password'
 												label='Password'
 												placeholder='Enter your password'
-												required={true}
+												required={!allowStoredSecrets}
+												preserveExistingSecret={allowStoredSecrets}
 											/>
 										)}
 										{authMode === 'private_key' && (
@@ -257,6 +310,7 @@ export function WarehouseCredentialsForm({
 													label='Private Key Passphrase'
 													hint='(optional)'
 													placeholder='Enter your key passphrase'
+													preserveExistingSecret={allowStoredSecrets}
 												/>
 												<div className='sm:col-span-2 [&_textarea]:max-h-40 [&_textarea]:field-sizing-fixed [&_textarea]:overflow-y-auto'>
 													<TextareaField
@@ -266,7 +320,8 @@ export function WarehouseCredentialsForm({
 														placeholder={
 															'-----BEGIN PRIVATE KEY-----\n…\n-----END PRIVATE KEY-----'
 														}
-														required={true}
+														required={!allowStoredSecrets}
+														preserveExistingSecret={allowStoredSecrets}
 														rows={6}
 													/>
 												</div>
@@ -278,7 +333,8 @@ export function WarehouseCredentialsForm({
 												name='accessToken'
 												label='Programmatic Access Token'
 												placeholder='Enter your access token'
-												required={true}
+												required={!allowStoredSecrets}
+												preserveExistingSecret={allowStoredSecrets}
 											/>
 										)}
 									</>
@@ -296,15 +352,47 @@ export function WarehouseCredentialsForm({
 							required={false}
 						/>
 					)}
-					{hasField('schemaName') && (
-						<TextField
-							form={form}
-							name='schemaName'
-							label='Default Schema'
-							hint={settings.schemaHint}
-							placeholder='public'
-						/>
-					)}
+					{hasField('schemaName') &&
+						(schemaOptions.length > 0 ? (
+							<form.Field name='schemaName'>
+								{(field) => (
+									<div className='grid gap-2'>
+										<label htmlFor='warehouse-default-schema' className='text-sm font-medium'>
+											{t('Default Schema')}
+										</label>
+										<Select
+											value={field.state.value || '__all__'}
+											onValueChange={(value) =>
+												field.handleChange(value === '__all__' ? '' : value)
+											}
+										>
+											<SelectTrigger id='warehouse-default-schema'>
+												<SelectValue />
+											</SelectTrigger>
+											<SelectContent>
+												<SelectItem value='__all__'>{t('All schemas')}</SelectItem>
+												{schemaOptions.map((schema) => (
+													<SelectItem key={schema} value={schema}>
+														{schema}
+													</SelectItem>
+												))}
+											</SelectContent>
+										</Select>
+										{settings.schemaHint && (
+											<p className='text-xs text-muted-foreground'>{t(settings.schemaHint)}</p>
+										)}
+									</div>
+								)}
+							</form.Field>
+						) : (
+							<TextField
+								form={form}
+								name='schemaName'
+								label='Default Schema'
+								hint={settings.schemaHint}
+								placeholder='public'
+							/>
+						))}
 					{(provider === 'redshift' ||
 						provider === 'postgres' ||
 						provider === 'mysql' ||
@@ -319,7 +407,7 @@ export function WarehouseCredentialsForm({
 											onCheckedChange={field.handleChange}
 										/>
 										<label htmlFor='warehouse-use-ssh-tunnel' className='text-sm font-medium'>
-											Connect through an SSH bastion
+											{t('Connect through an SSH bastion')}
 										</label>
 									</div>
 								)}
@@ -356,6 +444,7 @@ export function WarehouseCredentialsForm({
 												label='Private Key Passphrase'
 												hint='(optional)'
 												placeholder='Enter your key passphrase'
+												preserveExistingSecret={allowStoredSecrets}
 											/>
 											<div className='sm:col-span-2 [&_textarea]:max-h-40 [&_textarea]:field-sizing-fixed [&_textarea]:overflow-y-auto'>
 												<TextareaField
@@ -365,7 +454,8 @@ export function WarehouseCredentialsForm({
 													placeholder={
 														'-----BEGIN OPENSSH PRIVATE KEY-----\n…\n-----END OPENSSH PRIVATE KEY-----'
 													}
-													required={true}
+													required={!allowStoredSecrets}
+													preserveExistingSecret={allowStoredSecrets}
 													rows={6}
 												/>
 											</div>
@@ -391,7 +481,7 @@ export function WarehouseCredentialsForm({
 								{(field) => (
 									<div className='grid gap-2'>
 										<label htmlFor='warehouse-protocol' className='text-sm font-medium'>
-											Protocol
+											{t('Protocol')}
 										</label>
 										<Select
 											value={field.state.value}
@@ -410,7 +500,7 @@ export function WarehouseCredentialsForm({
 											</SelectTrigger>
 											<SelectContent>
 												<SelectItem value='http'>HTTP</SelectItem>
-												<SelectItem value='native'>Native TCP</SelectItem>
+												<SelectItem value='native'>{t('Native TCP')}</SelectItem>
 											</SelectContent>
 										</Select>
 									</div>
@@ -431,7 +521,7 @@ export function WarehouseCredentialsForm({
 												field.handleChange(nextSecure);
 											}}
 										/>
-										Use secure connection
+										{t('Use secure connection')}
 									</label>
 								)}
 							</form.Field>
@@ -469,7 +559,8 @@ export function WarehouseCredentialsForm({
 								name='clientSecret'
 								label='Client Secret'
 								placeholder='Enter your client secret'
-								required={true}
+								required={!allowStoredSecrets}
+								preserveExistingSecret={allowStoredSecrets}
 							/>
 							<TextField
 								form={form}
@@ -512,19 +603,21 @@ export function WarehouseCredentialsForm({
 								placeholder='Enter your workgroup name'
 								required={false}
 							/>
-							<TextField
+							<PasswordField
 								form={form}
 								name='awsAccessKeyId'
 								label='AWS Access Key ID'
 								placeholder='Enter your AWS access key ID'
-								required={true}
+								required={!allowStoredSecrets}
+								preserveExistingSecret={allowStoredSecrets}
 							/>
 							<PasswordField
 								form={form}
 								name='awsSecretAccessKey'
 								label='AWS Secret Access Key'
 								placeholder='Enter your AWS secret access key'
-								required={true}
+								required={!allowStoredSecrets}
+								preserveExistingSecret={allowStoredSecrets}
 							/>
 							<PasswordField
 								form={form}
@@ -532,6 +625,7 @@ export function WarehouseCredentialsForm({
 								label='AWS Session Token'
 								placeholder='Enter your AWS session token'
 								required={false}
+								preserveExistingSecret={allowStoredSecrets}
 							/>
 						</>
 					)}
@@ -549,6 +643,11 @@ export function WarehouseCredentialsForm({
 			<form.Subscribe selector={(state) => state.canSubmit}>
 				{(canSubmit) => (
 					<div className='flex justify-end gap-2'>
+						{allowInvalidSubmit && !canSubmit && (
+							<p className='mr-auto self-center text-xs text-muted-foreground' role='status'>
+								{t('Complete the required fields before testing.')}
+							</p>
+						)}
 						{onCancel && (
 							<Button variant='ghost' size='sm' type='button' className='rounded-full' onClick={onCancel}>
 								Cancel
@@ -558,10 +657,14 @@ export function WarehouseCredentialsForm({
 							size='sm'
 							type='submit'
 							className='rounded-full'
-							disabled={!canSubmit || isValidating || isPending}
+							disabled={(!canSubmit && !allowInvalidSubmit) || isValidating || isPending}
 							isLoading={isValidating || isPending}
 						>
-							{isValidating ? 'Checking connection…' : isPending ? 'Starting setup…' : 'Connect'}
+							{isValidating
+								? t('Checking connection…')
+								: isPending
+									? t(pendingLabel ?? 'Starting setup…')
+									: t(submitLabel ?? 'Connect')}
 						</Button>
 					</div>
 				)}
@@ -584,13 +687,60 @@ function FormValuesObserver({
 }
 
 function TextField(props: ComponentProps<typeof BaseTextField>) {
-	return <BaseTextField {...props} errorPlacement='label' />;
+	const { t } = useLocale();
+	return (
+		<BaseTextField
+			{...props}
+			label={typeof props.label === 'string' ? t(props.label) : props.label}
+			placeholder={typeof props.placeholder === 'string' ? t(props.placeholder) : props.placeholder}
+			hint={typeof props.hint === 'string' ? t(props.hint) : props.hint}
+			errorPlacement='label'
+		/>
+	);
 }
 
-function PasswordField(props: ComponentProps<typeof BasePasswordField>) {
-	return <BasePasswordField {...props} errorPlacement='label' />;
+type StoredSecretFieldProps = { preserveExistingSecret?: boolean };
+
+function PasswordField({
+	preserveExistingSecret = false,
+	...props
+}: ComponentProps<typeof BasePasswordField> & StoredSecretFieldProps) {
+	const { t } = useLocale();
+	return (
+		<BasePasswordField
+			{...props}
+			label={typeof props.label === 'string' ? t(props.label) : props.label}
+			placeholder={
+				preserveExistingSecret
+					? t('Leave blank to keep the saved value')
+					: typeof props.placeholder === 'string'
+						? t(props.placeholder)
+						: props.placeholder
+			}
+			hint={typeof props.hint === 'string' ? t(props.hint) : props.hint}
+			errorPlacement='label'
+		/>
+	);
 }
 
-function TextareaField(props: ComponentProps<typeof BaseTextareaField>) {
-	return <BaseTextareaField {...props} errorPlacement='label' />;
+function TextareaField({
+	preserveExistingSecret = false,
+	...props
+}: ComponentProps<typeof BaseTextareaField> & StoredSecretFieldProps) {
+	const { t } = useLocale();
+	return (
+		<BaseTextareaField
+			{...props}
+			label={typeof props.label === 'string' ? t(props.label) : props.label}
+			placeholder={
+				preserveExistingSecret
+					? t('Leave blank to keep the saved value')
+					: typeof props.placeholder === 'string'
+						? t(props.placeholder)
+						: props.placeholder
+			}
+			hint={typeof props.hint === 'string' ? t(props.hint) : props.hint}
+			errorPlacement='label'
+		/>
+	);
 }

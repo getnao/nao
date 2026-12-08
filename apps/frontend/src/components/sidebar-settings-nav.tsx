@@ -3,6 +3,7 @@ import { ArrowUpRight, Search, X } from 'lucide-react';
 import { Fragment, useEffect, useRef, useState } from 'react';
 
 import { Badge } from '@/components/ui/badge';
+import { useLocale } from '@/contexts/locale.provider';
 import { useSettingsSearch } from '@/hooks/use-settings-search';
 import { cn, hideIf } from '@/lib/utils';
 
@@ -209,6 +210,7 @@ export function SidebarSettingsNav({
 	isOrgAdmin,
 	isTrial,
 }: SidebarSettingsNavProps) {
+	const { t } = useLocale();
 	const navigate = useNavigate();
 	const inputRef = useRef<HTMLInputElement>(null);
 	const [query, setQuery] = useState('');
@@ -276,7 +278,7 @@ export function SidebarSettingsNav({
 							type='text'
 							name='settings-search'
 							autoComplete='off'
-							placeholder='Search settings...'
+							placeholder={t('Search settings...')}
 							value={query}
 							readOnly={!isSearchFocused}
 							onPointerDown={handlePointerDown}
@@ -314,7 +316,7 @@ export function SidebarSettingsNav({
 				{isSearching && !isViewer ? (
 					<div className='flex flex-col gap-px px-2 pt-1'>
 						{results.length === 0 ? (
-							<div className='px-2 py-4 text-xs text-muted-foreground text-center'>No results found</div>
+							<div className='px-2 py-4 text-xs text-muted-foreground text-center'>{t('No results found')}</div>
 						) : (
 							results.map((result) => (
 								<Link
@@ -327,10 +329,10 @@ export function SidebarSettingsNav({
 										'hover:bg-sidebar-accent hover:text-foreground',
 									)}
 								>
-									<span className='font-medium truncate'>{result.title}</span>
+									<span className='font-medium truncate'>{t(result.title)}</span>
 									<span className='text-[11px] leading-4 text-muted-foreground truncate'>
-										{result.pageLabel}
-										{result.section ? ` · ${result.section}` : ''}
+										{t(result.pageLabel)}
+										{result.section ? ` · ${t(result.section)}` : ''}
 									</span>
 								</Link>
 							))
@@ -341,7 +343,7 @@ export function SidebarSettingsNav({
 						{navGroups.map((group) => (
 							<Fragment key={group.label}>
 								<div className='px-2 pt-4 pb-0.5 text-[11px] leading-4 font-medium uppercase tracking-wide text-muted-foreground'>
-									{group.label}
+									{t(group.label)}
 								</div>
 								{group.items.map((item) => {
 									const badge = item.badge ? (
@@ -363,7 +365,7 @@ export function SidebarSettingsNav({
 												aria-hidden='true'
 												className={cn('size-3.5 text-muted-foreground', !badge && 'ml-auto')}
 											/>
-											<span className='sr-only'>Opens a chat outside settings</span>
+												<span className='sr-only'>{t('Opens a chat outside settings')}</span>
 										</>
 									) : null;
 
@@ -382,7 +384,7 @@ export function SidebarSettingsNav({
 														className: cn('hover:bg-sidebar-accent hover:text-foreground'),
 													}}
 												>
-													{item.label}
+													{t(item.label)}
 													{badge}
 													{leavesSettingsIndicator}
 												</Link>
@@ -398,7 +400,7 @@ export function SidebarSettingsNav({
 														className: cn('hover:bg-sidebar-accent hover:text-foreground'),
 													}}
 												>
-													{item.label}
+													{t(item.label)}
 													{badge}
 													{leavesSettingsIndicator}
 												</Link>
