@@ -10,22 +10,25 @@ import { withKpiPreviewData } from '../utils/story-query-data';
 import { buildViewerSafeStorySource } from '../utils/story-structure';
 import { extractStorySummary } from '../utils/story-summary';
 import { teardownStoryDelivery } from './story-delivery.service';
-import { hasEffectiveWarehouseRestrictions } from './user-group-context-access.service';
+import {
+	getWarehouseRestrictions,
+	hasEffectiveWarehouseRestrictions,
+	readsOwnerCopy,
+} from './user-group-context-access.service';
 
 type StoryShare = Pick<DBSharedStory, 'id' | 'storyId' | 'projectId' | 'userId'>;
 
 /**
  * Shared stories as `userId` gets them listed. Code, summary, KPI preview and stored thumbnail all come from the
  * owner's rows, so a viewer with restricted warehouse access gets none of them for someone else's story, and does
- * not see standalone stories, which cannot be rebuilt with their access, unless an admin approved sharing the
- * story with its owner's data rights.
+ * not see standalone stories, which cannot be rebuilt with their access.
  */
 export async function listSharedStoriesForViewer(stories: SharedStoryWithLatest[], projectId: string, userId: string) {
-	const isRestricted = await hasEffectiveWarehouseRestrictions(projectId, userId);
+	const restrictions = await getWarehouseRestrictions(projectId, userId);
 	const items = stories
 		.map(({ ownerUserId, ...story }) => ({
 			...story,
-			canShowThumbnail: !isRestricted || ownerUserId === userId || story.rowSecurityBypass === 'approved',
+			canShowThumbnail: ownerUserId === userId || readsOwnerCopy(restrictions, story.rowSecurityBypass),
 		}))
 		.filter((story) => story.chatId || story.canShowThumbnail)
 		.map((story) => {
@@ -85,10 +88,7 @@ export async function findReadableSharedStory(
 	return readsAsOwner ? share : null;
 }
 
-/**
- * Standalone stories cannot be rebuilt with restricted warehouse access, so only their owner opens them then,
- * unless an admin approved sharing the story with its owner's data rights.
- */
+/** Standalone stories cannot be rebuilt with restricted warehouse access, so only their owner opens them then. */
 export async function canUserAccessShare(
 	share: {
 		id: string;
@@ -105,10 +105,10 @@ export async function canUserAccessShare(
 		share.visibility !== 'specific' ||
 		share.userId === userId ||
 		(await sharedStoryQueries.canUserAccessSharedStory(share.id, userId));
-	if (!canAccessShare || share.chatId || share.ownerUserId === userId || share.rowSecurityBypass === 'approved') {
+	if (!canAccessShare || share.chatId || share.ownerUserId === userId) {
 		return canAccessShare;
 	}
-	return !(await hasEffectiveWarehouseRestrictions(share.projectId, userId));
+	return readsOwnerCopy(await getWarehouseRestrictions(share.projectId, userId), share.rowSecurityBypass);
 }
 
 function withoutOwnerCopy(code: string): string {

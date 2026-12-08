@@ -21,7 +21,7 @@ vi.mock('../../src/services/live-story', () => ({
 	createStoryExecutionContext: mocks.createStoryExecutionContext,
 	createViewerExecutionContext: mocks.createViewerExecutionContext,
 	executeStoryQueries: mocks.executeStoryQueries,
-	resolveRestrictedViewerId: async (chatId: string, viewerUserId?: string) =>
+	resolveRestrictedViewerId: async (chatId: string, { viewerUserId }: { viewerUserId?: string }) =>
 		viewerUserId && (await mocks.hasRowSecurity(chatId, viewerUserId)) ? viewerUserId : undefined,
 	runBy: (scope: object, userId: string) => ({ ...scope, ownerId: userId }),
 	resolveChatQueryScope: mocks.resolveChatQueryScope,
@@ -126,6 +126,7 @@ describe('getFilteredStoryQueryData', () => {
 		expect(mocks.createViewerExecutionContext).toHaveBeenCalledWith(
 			{ chatId: 'chat-1', ownerId: 'viewer-1', projectId: 'project-1' },
 			'viewer-1',
+			undefined,
 		);
 		expect(mocks.executeStoryQueries).toHaveBeenCalledWith(
 			{ chatId: 'chat-1', ownerId: 'viewer-1', projectId: 'project-1' },

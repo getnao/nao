@@ -94,7 +94,7 @@ describe('custom story background refresh', () => {
 
 		await expect(getViewerOrdersQueryData()).resolves.toEqual(CACHED_ORDERS);
 
-		expect(mocks.resolveRestrictedViewerId).toHaveBeenCalledWith('chat-1', 'viewer-1');
+		expect(mocks.resolveRestrictedViewerId).toHaveBeenCalledWith('chat-1', { viewerUserId: 'viewer-1' });
 		expect(mocks.loadViewerStorySnapshot).toHaveBeenCalledWith(VIEWER_REQUEST, expect.any(Function));
 		expect(mocks.getLatestSqlQueryDataByIds).not.toHaveBeenCalled();
 		expect(mocks.refreshStoryData).not.toHaveBeenCalled();

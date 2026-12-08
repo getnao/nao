@@ -124,9 +124,11 @@ vi.mock('../../src/services/user-group-availability.service', () => ({
 	getActiveGroupImpersonation: vi.fn(async () => null),
 }));
 
-vi.mock('../../src/services/user-group-context-access.service', () => ({
-	hasEffectiveWarehouseRestrictions: mocks.hasEffectiveWarehouseRestrictions,
-}));
+vi.mock('../../src/services/user-group-context-access.service', async () =>
+	(await import('../helpers/warehouse-restrictions')).warehouseRestrictionsMock(
+		mocks.hasEffectiveWarehouseRestrictions,
+	),
+);
 
 vi.mock('../../src/services/user-group-llm-access.service', () => ({
 	resolveUserBackgroundModelSelection: mocks.resolveUserBackgroundModelSelection,
@@ -171,6 +173,7 @@ import {
 	refreshStoryData,
 	refreshStoryForViewer,
 } from '../../src/services/live-story';
+import { resolveMemberRowSecurity } from '../../src/services/user-group-context-access.service';
 import { logger } from '../../src/utils/logger';
 
 const WAREHOUSE_STORY_CODE = '<table query_id="query_warehouse" />';
@@ -359,6 +362,23 @@ describe('live story SQL execution', () => {
 			{ projectId: 'project-1', chatId: 'chat-1' },
 			'viewer-1',
 		);
+		expect(permissionRevision).not.toBe(VIEWER_PERMISSION_REVISION);
+	});
+
+	it("lends a viewer only the owner's rows, keeping their own tables and columns", async () => {
+		const ownerRows = { enforced: true as const, tables: [] };
+		vi.mocked(resolveMemberRowSecurity).mockResolvedValueOnce(ownerRows);
+
+		const { toolContext, permissionRevision } = await createViewerExecutionContext(
+			{ projectId: 'project-1', chatId: 'chat-1' },
+			'viewer-1',
+			'owner-1',
+		);
+
+		expect(resolveMemberRowSecurity).toHaveBeenCalledWith('project-1', 'owner-1');
+		expect(mocks.buildToolContext).toHaveBeenCalledWith(expect.objectContaining({ userId: 'viewer-1' }));
+		expect(toolContext.warehouseTableAccess).toEqual({ enforced: true, strict: true, tables: [] });
+		expect(toolContext.warehouseRowSecurity).toBe(ownerRows);
 		expect(permissionRevision).not.toBe(VIEWER_PERMISSION_REVISION);
 	});
 
@@ -1030,6 +1050,26 @@ describe('live story SQL execution', () => {
 		expect(mocks.getStoryViewerDataCache).not.toHaveBeenCalled();
 		expect(mocks.getQueryDataFromCode).toHaveBeenCalledWith('chat-1', code);
 	});
+
+	it.each([
+		{ rowSecurityUserId: 'owner-1', readsOwnerCopy: true },
+		{ rowSecurityUserId: 'someone-else', readsOwnerCopy: false },
+	])(
+		"returns the owner's data to a row-restricted viewer only with the owner's rows ($rowSecurityUserId)",
+		async ({ rowSecurityUserId, readsOwnerCopy }) => {
+			const code = '<table query_id="query_warehouse" />';
+			mocks.getProjectRowSecurity.mockResolvedValue({ version: 1, tables: [{ table: 'orders' }] });
+			mocks.getQueryDataFromCode.mockResolvedValue({ query_warehouse: { columns: ['region'], data: [] } });
+
+			await getStoryQueryData('chat-1', 'orders', code, false, null, {
+				viewerUserId: 'viewer-1',
+				rowSecurityUserId,
+			}).catch(() => undefined);
+
+			expect(mocks.getQueryDataFromCode).toHaveBeenCalledTimes(readsOwnerCopy ? 1 : 0);
+			expect(mocks.getStoryViewerDataCache).toHaveBeenCalledTimes(readsOwnerCopy ? 0 : 1);
+		},
+	);
 
 	it('renders a safe story shell when every viewer query is access denied', async () => {
 		const ownerCode = 'Owner-only customer narrative.\n<table query_id="query_customers" />';

@@ -21,6 +21,7 @@ import {
 	type WarehouseRowSecurity,
 } from '@nao/shared';
 import type { UserRulesGroupAccess } from '@nao/shared/rules-template';
+import type { RowSecurityBypassStatus } from '@nao/shared/types';
 
 import { getDatabaseContextCatalog } from '../agents/user-rules';
 import { getProjectById, getUserRoleInProject } from '../queries/project.queries';
@@ -46,6 +47,7 @@ export type ResolvedDocsContextAccess = ResolvedFileTreeAccess;
 export type ResolvedFilesContextAccess = ResolvedFileTreeAccess;
 /** A restricted run also carries the project-relative files of its granted skills, since file tools see paths, not names. */
 export type ResolvedSkillsAccess = { mode: 'all' } | { mode: 'restricted'; skills: string[]; grantedFiles: string[] };
+export type WarehouseRestrictions = { tablesOrColumns: boolean; rows: boolean };
 
 export async function resolveProjectContextAccess(
 	projectId: string,
@@ -135,14 +137,32 @@ export async function resolveWarehouseTableAccess(
 
 /** Whether the member reads less of the warehouse than someone with every table, column and row. */
 export async function hasEffectiveWarehouseRestrictions(projectId: string, userId: string): Promise<boolean> {
+	const restrictions = await getWarehouseRestrictions(projectId, userId);
+	return restrictions.tablesOrColumns || restrictions.rows;
+}
+
+export async function getWarehouseRestrictions(projectId: string, userId: string): Promise<WarehouseRestrictions> {
 	const access = await resolveMemberWarehouseAccess(projectId, userId);
 	const { databaseAccess } = access.effectiveAccess;
-	return (
-		databaseAccess.mode !== 'all' ||
-		databaseAccess.strict ||
-		hasRestrictedTable(access.warehouseColumnSecurity) ||
-		hasRestrictedTable(access.warehouseRowSecurity)
-	);
+	return {
+		tablesOrColumns:
+			databaseAccess.mode !== 'all' ||
+			databaseAccess.strict ||
+			hasRestrictedTable(access.warehouseColumnSecurity),
+		rows: hasRestrictedTable(access.warehouseRowSecurity),
+	};
+}
+
+/** An admin's approval only lends the owner's rows: narrower table or column access still keeps the owner's copy out. */
+export function readsOwnerCopy(
+	restrictions: WarehouseRestrictions,
+	rowSecurityBypass: RowSecurityBypassStatus | null | undefined,
+): boolean {
+	return !restrictions.tablesOrColumns && (!restrictions.rows || rowSecurityBypass === 'approved');
+}
+
+export async function resolveMemberRowSecurity(projectId: string, userId: string): Promise<WarehouseRowSecurity> {
+	return (await resolveMemberWarehouseAccess(projectId, userId)).warehouseRowSecurity;
 }
 
 export async function hasTableAccessOf(

@@ -57,9 +57,11 @@ vi.mock('../../src/services/custom-story-state', () => ({
 	setCustomStoryState: mocks.setCustomStoryState,
 	setCustomStoryStateByStoryId: mocks.setCustomStoryStateByStoryId,
 }));
-vi.mock('../../src/services/user-group-context-access.service', () => ({
-	hasEffectiveWarehouseRestrictions: mocks.hasEffectiveWarehouseRestrictions,
-}));
+vi.mock('../../src/services/user-group-context-access.service', async () =>
+	(await import('../helpers/warehouse-restrictions')).warehouseRestrictionsMock(
+		mocks.hasEffectiveWarehouseRestrictions,
+	),
+);
 vi.mock('../../src/utils/analytics-event', () => ({ logAnalyticsEvent: vi.fn() }));
 
 import { sharedStoryRoutes } from '../../src/trpc/shared-story.routes';
@@ -227,18 +229,21 @@ describe('storyShare custom story readers', () => {
 			undefined,
 			'viewer-1',
 			undefined,
-			'viewer-1',
+			undefined,
 		);
-		expect(mocks.getSharedCustomStoryNarratives).toHaveBeenCalledWith('chat-1', 'revenue', 'viewer-1');
+		expect(mocks.getSharedCustomStoryNarratives).toHaveBeenCalledWith('chat-1', 'revenue', {
+			viewerUserId: 'viewer-1',
+			rowSecurityUserId: undefined,
+		});
 		expect(mocks.getStandaloneCustomStoryVersion).not.toHaveBeenCalled();
 	});
 
 	it.each([
-		{ rowSecurityBypass: 'pending' as const, dataRightsUserId: 'viewer-1' },
-		{ rowSecurityBypass: 'approved' as const, dataRightsUserId: undefined },
+		{ rowSecurityBypass: 'pending' as const, rowSecurityUserId: undefined },
+		{ rowSecurityBypass: 'approved' as const, rowSecurityUserId: 'owner-1' },
 	])(
-		"reads a chat story with the owner's rights only once an admin approved it ($rowSecurityBypass)",
-		async ({ rowSecurityBypass, dataRightsUserId }) => {
+		"reads a chat story with the owner's rows only once an admin approved it ($rowSecurityBypass)",
+		async ({ rowSecurityBypass, rowSecurityUserId }) => {
 			mockShare({ chatId: 'chat-1', rowSecurityBypass });
 
 			await createCaller().storyShare.getCustomStoryQueryData({ ...STORY_INPUT, queryId: 'q_revenue' });
@@ -251,9 +256,12 @@ describe('storyShare custom story readers', () => {
 				undefined,
 				'viewer-1',
 				undefined,
-				dataRightsUserId,
+				rowSecurityUserId,
 			);
-			expect(mocks.getSharedCustomStoryNarratives).toHaveBeenCalledWith('chat-1', 'revenue', dataRightsUserId);
+			expect(mocks.getSharedCustomStoryNarratives).toHaveBeenCalledWith('chat-1', 'revenue', {
+				viewerUserId: 'viewer-1',
+				rowSecurityUserId,
+			});
 		},
 	);
 

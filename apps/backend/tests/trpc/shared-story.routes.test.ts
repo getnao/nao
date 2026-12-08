@@ -74,9 +74,9 @@ vi.mock('../../src/services/story-filters', () => ({
 	getStoryFilterOptions: vi.fn(),
 	getStoryQuerySql: vi.fn(),
 }));
-vi.mock('../../src/services/user-group-context-access.service', () => ({
-	hasEffectiveWarehouseRestrictions: vi.fn(async () => false),
-}));
+vi.mock('../../src/services/user-group-context-access.service', async () =>
+	(await import('../helpers/warehouse-restrictions')).warehouseRestrictionsMock(async () => false),
+);
 vi.mock('../../src/services/user-group-availability.service', () => ({
 	resolveAvailableUserGroupAccess: mocks.resolveUserGroupAccess,
 }));
