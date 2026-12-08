@@ -674,7 +674,6 @@ function* detachFolder(folderId: string, parentId: string | null): Steps<void> {
 	}
 }
 
-/** Returns the stories whose approved row-level data rights wait for an admin again. */
 export async function moveFolder(
 	userId: string,
 	projectId: string,
@@ -693,8 +692,7 @@ export async function moveFolder(
 }
 
 /**
- * All-or-nothing, so a failing item never leaves part of the selection moved. Returns the stories whose approved
- * row-level data rights wait for an admin again.
+ * All-or-nothing, so a failing item never leaves part of the selection moved.
  */
 export async function moveItemsToFolder(
 	userId: string,
@@ -807,7 +805,6 @@ export async function ensureStoryPrivate(
 	});
 }
 
-/** Returns the stories whose approved row-level data rights wait for an admin again. */
 export async function moveStoryToFolder(
 	storyId: string,
 	folderId: string | null,
@@ -863,8 +860,8 @@ function insertStoryFolderItem(storyId: string, folderId: string, executor: DBEx
 
 /**
  * A story losing its share also loses its delivery, which would otherwise reach every project member. A narrower
- * share keeps the delivery for the recipients it still reaches. Returns the stories whose approved row-level data
- * rights wait for an admin again because the folder reaches new people.
+ * share keeps the delivery for the recipients it still reaches. A folder reaching new people sends a story shared
+ * with its owner's row-level data rights back to the admins, like the share dialog.
  */
 function* propagateShareChange(
 	storyIds: string[],
@@ -1218,8 +1215,7 @@ export async function getLastUsedFolderId(userId: string, projectId: string): Pr
 
 /**
  * Makes the given public folders the team folders of a group, then reshares the stories of every folder whose
- * audience changed. A team folder cannot sit inside, or contain, another one. Returns the stories whose approved
- * row-level data rights wait for an admin again.
+ * audience changed. A team folder cannot sit inside, or contain, another one.
  */
 export async function setGroupTeamFolders(
 	projectId: string,
