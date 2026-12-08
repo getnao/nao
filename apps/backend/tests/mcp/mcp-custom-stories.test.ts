@@ -92,6 +92,19 @@ describe('MCP custom stories through create_story and update_story', () => {
 		});
 	});
 
+	it('returns the query ids of a standalone classic story that no query returned', async () => {
+		const result = await server.call('create_story', {
+			title: 'Standalone Revenue',
+			content: '<chart query_id="query_unknown" chart_type="bar" x_axis_key="month" data_key="revenue" />',
+		});
+
+		expect(result.structuredContent).toMatchObject({
+			renderErrors: [
+				'Story references query_id "query_unknown", which is not the query_id of any execute_sql or ask_nao result. Use the exact query_id one of them returned; a chart/table/map block with an unknown query_id renders empty.',
+			],
+		});
+	});
+
 	it('creates and publishes a custom story, returning only its link', async () => {
 		const result = await server.call('create_story', {
 			format: 'custom',

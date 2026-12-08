@@ -15,6 +15,7 @@ import type { QueryResult } from '../types/tools';
 import type { SemanticQuery } from './semantic-layer.service';
 import type { CatalogLoader } from './semantic-story-bindings';
 import { getSemanticStoryWarnings } from './story-semantic-validation';
+import { loadStorySqlQueries, type StoryQueryOrigin } from './story-sql-queries';
 
 export type SqlQueryMap = Record<string, { sqlQuery: string; databaseId?: string; semanticQuery?: SemanticQuery }>;
 
@@ -28,20 +29,48 @@ export async function getStoryTemplateWarnings(
 	sameTurnQueries: SqlQueryMap = {},
 	loadCatalog?: CatalogLoader,
 ): Promise<string[]> {
+	return collectStoryTemplateWarnings(code, (queryIds) => resolveSqlQueries(chatId, queryIds, sameTurnQueries), {
+		loadCatalog,
+		missingQueryReason:
+			'was not produced by any execute_sql call in this chat. Run execute_sql first and use the exact id returned in its output (the "id" field)',
+	});
+}
+
+/**
+ * For a story saved outside an agent run, which may have no chat: its SQL is read from its chat, then from the story.
+ * Queries whose rows were passed without their SQL, like `ask_nao` results, still count as known.
+ */
+export async function getSavedStoryTemplateWarnings(
+	story: StoryQueryOrigin,
+	code: string,
+	queryIdsWithRows: Iterable<string>,
+): Promise<string[]> {
+	return collectStoryTemplateWarnings(code, (queryIds) => loadStorySqlQueries(story, queryIds), {
+		knownQueryIds: new Set(queryIdsWithRows),
+		missingQueryReason:
+			'is not the query_id of any execute_sql or ask_nao result. Use the exact query_id one of them returned',
+	});
+}
+
+async function collectStoryTemplateWarnings(
+	code: string,
+	loadSqlQueries: (queryIds: Set<string>) => Promise<SqlQueryMap>,
+	options: { missingQueryReason: string; knownQueryIds?: Set<string>; loadCatalog?: CatalogLoader },
+): Promise<string[]> {
 	const warnings: string[] = [];
 	const { wellFormedIds, malformedWarnings } = partitionReferencedQueryIds(code);
 	warnings.push(...malformedWarnings);
 
-	const sqlQueries = await resolveSqlQueries(chatId, wellFormedIds, sameTurnQueries);
+	const sqlQueries = await loadSqlQueries(wellFormedIds);
 
-	warnings.push(...getMissingQueryWarnings(wellFormedIds, sqlQueries));
+	warnings.push(...getMissingQueryWarnings(wellFormedIds, sqlQueries, options));
 	warnings.push(...getIncompleteMapWarnings(code));
 
 	if (env.BETA_STORY_FILTERS_ENABLED) {
 		warnings.push(...getFilterWarnings(code, sqlQueries));
 		warnings.push(
 			...(await getSemanticStoryWarnings(code, collectSemanticQueries(sqlQueries), {
-				loadCatalog,
+				loadCatalog: options.loadCatalog,
 				sqlFilterIds: collectSqlFilterIds(sqlQueries),
 			})),
 		);
@@ -99,12 +128,16 @@ function partitionReferencedQueryIds(code: string): { wellFormedIds: Set<string>
 	return { wellFormedIds, malformedWarnings };
 }
 
-function getMissingQueryWarnings(wellFormedIds: Set<string>, sqlQueries: SqlQueryMap): string[] {
+function getMissingQueryWarnings(
+	wellFormedIds: Set<string>,
+	sqlQueries: SqlQueryMap,
+	{ missingQueryReason, knownQueryIds }: { missingQueryReason: string; knownQueryIds?: Set<string> },
+): string[] {
 	const warnings: string[] = [];
 	for (const queryId of wellFormedIds) {
-		if (!sqlQueries[queryId]) {
+		if (!sqlQueries[queryId] && !knownQueryIds?.has(queryId)) {
 			warnings.push(
-				`Story references query_id "${queryId}", which was not produced by any execute_sql call in this chat. Run execute_sql first and use the exact id returned in its output (the "id" field); a chart/table/map block with an unknown query_id renders empty.`,
+				`Story references query_id "${queryId}", which ${missingQueryReason}; a chart/table/map block with an unknown query_id renders empty.`,
 			);
 		}
 	}

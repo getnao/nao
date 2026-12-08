@@ -60,7 +60,7 @@ export const STORY_OUTPUT_SCHEMA = {
 		.array(z.string())
 		.optional()
 		.describe(
-			'Errors readers will see in the saved story: runtime and data-block errors of a custom story, or charts and maps using columns their query does not return. Fix them with `update_story`.',
+			'Problems in the saved story: runtime and data-block errors of a custom story; for a classic story, charts and maps using columns their query does not return, unknown query ids and invalid filters. Fix them with `update_story`.',
 		),
 	code: z.string().nullable().optional().describe('`get_story` only: the markdown of the latest version.'),
 	embedUrl: z
@@ -144,7 +144,7 @@ function describeCustomStoryResult(output: CustomStoryMcpToolPayload): string {
 
 function describeRenderErrors(title: string, storyId: string, renderErrors: string[]): string {
 	const errors = renderErrors.map((error) => `- ${error}`).join('\n');
-	return `**${title}** is saved, but readers will see these errors:\n${errors}\n\nFix them and call \`update_story\` with story_id "${storyId}".`;
+	return `**${title}** is saved, but has these problems:\n${errors}\n\nFix them and call \`update_story\` with story_id "${storyId}".`;
 }
 
 export function buildChartToolResult(
