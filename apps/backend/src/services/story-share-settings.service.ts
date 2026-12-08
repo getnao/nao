@@ -155,6 +155,9 @@ async function replaceStoryAccess(story: DBStory, actor: ShareActor, change: Sto
 	if (rowSecurityBypass === 'pending' && previousRowSecurityBypass !== 'pending') {
 		askAdminsToReviewRowSecurity({ projectId: actor.projectId, requesterId: actor.id, storyIds: [story.id] });
 	}
+	if (actor.role === 'admin' && rowSecurityBypass !== previousRowSecurityBypass && rowSecurityBypass !== 'pending') {
+		tellOwnerOfRowSecurityDecision(story, actor, ownerId, rowSecurityBypass === 'approved');
+	}
 
 	const currentRoles = await effectiveRoles(story.id, affectedUserIds);
 	const changes = diffRecipientRoles(previousRoles, currentRoles, actor.id);
@@ -187,7 +190,16 @@ export async function reviewRowSecurityBypass(story: DBStory, actor: ShareActor,
 	if (!share || !(await sharedStoryQueries.decidePendingRowSecurityBypass(share.id, isApproved))) {
 		throw new TRPCError({ code: 'CONFLICT', message: 'This request was already reviewed or withdrawn.' });
 	}
-	const ownerId = await storyQueries.getStoryOwnerId(story.id);
+	tellOwnerOfRowSecurityDecision(story, actor, await storyQueries.getStoryOwnerId(story.id), isApproved);
+}
+
+/** Whether an admin approves from the banner or by ticking or clearing the option in the share dialog, the owner hears it. */
+function tellOwnerOfRowSecurityDecision(
+	story: DBStory,
+	actor: ShareActor,
+	ownerId: string | undefined,
+	isApproved: boolean,
+): void {
 	if (!ownerId || ownerId === actor.id) {
 		return;
 	}
