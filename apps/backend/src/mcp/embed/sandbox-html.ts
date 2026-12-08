@@ -307,7 +307,7 @@ export function shouldPostPreviewHeight(measured: number, viewport: number, last
 	if (measured === lastPosted) {
 		return false;
 	}
-	return Math.abs(measured - viewport) > 32;
+	return measured > viewport + 6 || measured < viewport - 32;
 }
 
 /** Lets a self-contained preview tell the nao app shell its height, including custom stories that mount after load. */

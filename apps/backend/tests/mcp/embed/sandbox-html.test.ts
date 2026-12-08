@@ -42,6 +42,8 @@ describe('shouldPostPreviewHeight', () => {
 		['ignores a 100vh stage that still fills the iframe', 652, 662, 630, false],
 		['posts when content grows inside a stable iframe', 730, 640, 630, true],
 		['posts content growth that only coincidentally matches the iframe delta', 1392, 1032, 1000, true],
+		['posts when content is taller than the iframe beyond measurement padding', 1070, 1032, 1000, true],
+		['ignores overflow that is only the 6px measurement padding', 1038, 1032, 1000, false],
 	])('%s', (_case, measured, viewport, lastPosted, expected) => {
 		expect(shouldPostPreviewHeight(measured, viewport, lastPosted)).toBe(expected);
 	});
