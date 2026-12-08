@@ -92,7 +92,7 @@ export async function startE2eServer(options: E2eServerOptions): Promise<E2eServ
 	const output: string[] = [];
 	const sidecar = spawnLogged('uv', ['run', '--project', CLI_DIR, path.join(BACKEND_DIR, 'fastapi', 'main.py')], {
 		cwd: CLI_DIR,
-		env: { ...env, PORT: String(fastapiPort) },
+		env: { ...env, PORT: String(fastapiPort), PYTHON_DOTENV_DISABLED: '1' },
 		output,
 	});
 	const server = spawnLogged(
