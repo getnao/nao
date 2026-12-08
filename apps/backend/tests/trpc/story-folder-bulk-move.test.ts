@@ -78,6 +78,7 @@ describe('storyFolder.bulkMove', () => {
 			async (_userId, _projectId, _items, _targetId, assertAllowed: () => Promise<void>) => {
 				await assertAllowed();
 				mocks.writeMove();
+				return [];
 			},
 		);
 	});

@@ -1,17 +1,28 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ deliver: vi.fn(), getUser: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+	deliver: vi.fn(),
+	getUser: vi.fn(),
+	getUserRoleInProject: vi.fn(),
+	listUsersWithProjectAccess: vi.fn(),
+	restoreApprovedRowSecurityBypass: vi.fn(),
+}));
 
 vi.mock('../../src/queries/user.queries', () => ({ getUser: mocks.getUser }));
-vi.mock('../../src/queries/project.queries', () => ({}));
+vi.mock('../../src/queries/project.queries', () => ({
+	getUserRoleInProject: mocks.getUserRoleInProject,
+	listUsersWithProjectAccess: mocks.listUsersWithProjectAccess,
+}));
 vi.mock('../../src/queries/shared-chat.queries', () => ({}));
-vi.mock('../../src/queries/shared-story.queries', () => ({}));
+vi.mock('../../src/queries/shared-story.queries', () => ({
+	restoreApprovedRowSecurityBypass: mocks.restoreApprovedRowSecurityBypass,
+}));
 vi.mock('../../src/services/story-recipients', () => ({}));
 vi.mock('../../src/services/notification-channels', () => ({
 	notificationChannels: [{ id: 'in_app', isEnabled: () => true, deliver: mocks.deliver }],
 }));
 
-import { notifyScheduledTestsFailed } from '../../src/services/notification.service';
+import { notifyScheduledTestsFailed, settleRowSecurityResets } from '../../src/services/notification.service';
 
 const RUN = {
 	id: 'run-1',
@@ -153,4 +164,26 @@ describe('notifyScheduledTestsFailed', () => {
 
 		expect(mocks.deliver).not.toHaveBeenCalled();
 	});
+});
+
+describe('settleRowSecurityResets', () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		mocks.listUsersWithProjectAccess.mockResolvedValue([]);
+	});
+
+	it.each([
+		{ role: 'admin', restoresApproval: true, asksAdmins: false },
+		{ role: 'user', restoresApproval: false, asksAdmins: true },
+	])(
+		'lets an $role keep or lose the approval their folder change reset',
+		async ({ role, restoresApproval, asksAdmins }) => {
+			mocks.getUserRoleInProject.mockResolvedValue(role);
+
+			await settleRowSecurityResets({ projectId: 'project-1', actorId: 'actor-1', storyIds: ['story-1'] });
+
+			expect(mocks.restoreApprovedRowSecurityBypass.mock.calls.length > 0).toBe(restoresApproval);
+			await vi.waitFor(() => expect(mocks.listUsersWithProjectAccess.mock.calls.length > 0).toBe(asksAdmins));
+		},
+	);
 });

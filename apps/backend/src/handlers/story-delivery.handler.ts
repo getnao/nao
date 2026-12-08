@@ -19,10 +19,10 @@ import * as userQueries from '../queries/user.queries';
 import { renderCustomStoryPdf } from '../services/custom-story-export';
 import { omitAccessDeniedQueries, refreshStoryById, refreshStoryForViewer } from '../services/live-story';
 import {
-	askAdminsToReviewRowSecurity,
 	NotificationChannelDeliveryError,
 	notifyStoryDeliveryFailed,
 	notifyUsers,
+	settleRowSecurityResets,
 } from '../services/notification.service';
 import type { JobScope } from '../services/scheduler.service';
 import { borrowsOwnerRows } from '../services/shared-story.service';
@@ -496,7 +496,7 @@ async function ensureRecipientsCanOpenStory(context: DeliveryContext, ownerId: s
 	if (access) {
 		const isPendingReview = await grantShareAccessToRecipients(access, recipientUserIds);
 		if (isPendingReview && ownerId) {
-			askAdminsToReviewRowSecurity({ projectId, requesterId: ownerId, storyIds: [storyId] });
+			await settleRowSecurityResets({ projectId, actorId: ownerId, storyIds: [storyId] });
 		}
 		return recipientUserIds;
 	}

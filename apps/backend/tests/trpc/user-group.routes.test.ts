@@ -41,7 +41,7 @@ const mocks = vi.hoisted(() => ({
 	role: 'admin' as 'admin' | 'user' | 'viewer',
 	setGroupBudget: vi.fn(),
 	setGroupSharedBudget: vi.fn(),
-	setGroupTeamFolders: vi.fn(),
+	setGroupTeamFolders: vi.fn(async () => []),
 	setUserGroupMembership: vi.fn(),
 	setUserGroupMemberships: vi.fn(),
 	updateUserGroup: vi.fn(),

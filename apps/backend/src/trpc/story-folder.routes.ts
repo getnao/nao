@@ -6,7 +6,7 @@ import { z } from 'zod/v4';
 import type { DBStoryFolder } from '../db/abstractSchema';
 import * as storyFolderQueries from '../queries/story-folder.queries';
 import { hasFeature, LICENSE_FEATURES } from '../services/license.service';
-import { askAdminsToReviewRowSecurity } from '../services/notification.service';
+import { settleRowSecurityResets } from '../services/notification.service';
 import { assertCanShareWith } from '../services/project-sharing.service';
 import { assertShareableUserGroupIds } from '../services/shareable-user-groups.service';
 import { getFolderAccess } from '../services/story-folder-access.service';
@@ -239,9 +239,9 @@ export const storyFolderRoutes = {
 					await assertCanShareMovedFolder(input.id, input.newParentId, ctx);
 				}),
 			);
-			askAdminsToReviewRowSecurity({
+			await settleRowSecurityResets({
 				projectId: ctx.project.id,
-				requesterId: ctx.user.id,
+				actorId: ctx.user.id,
 				storyIds: pendingReviewStoryIds,
 			});
 		}),
@@ -276,9 +276,9 @@ export const storyFolderRoutes = {
 					() => assertCanBulkMove(input, ctx),
 				),
 			);
-			askAdminsToReviewRowSecurity({
+			await settleRowSecurityResets({
 				projectId: ctx.project.id,
-				requesterId: ctx.user.id,
+				actorId: ctx.user.id,
 				storyIds: pendingReviewStoryIds,
 			});
 		}),
