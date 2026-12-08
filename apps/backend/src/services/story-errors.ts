@@ -3,8 +3,10 @@ import { type Segment, splitCodeIntoSegments } from '@nao/shared/story-segments'
 
 import type { DBStory } from '../db/abstractSchema';
 import * as activityQueries from '../queries/activity.queries';
+import * as storyQueries from '../queries/story.queries';
 import { describeError } from '../utils/logger';
 import { themeFontStylesheets } from '../utils/story-headless-page';
+import { backfillMissingQueryData } from '../utils/story-query-data';
 import { renderStoryScreenshot } from '../utils/story-screenshot';
 import { getLatestCustomStoryVersionByStoryId } from './custom-story';
 import { buildCustomStoryDocumentByStoryId } from './custom-story-export';
@@ -78,10 +80,22 @@ export async function getStoryRefreshErrors(storyId: string): Promise<string[]> 
 
 async function loadStoredStoryQueryData(story: ClassicStoryDataSource, code: string): Promise<StoryQueryData> {
 	const options = { deferRefresh: true };
-	const { queryData } = story.chatId
-		? await getStoryQueryData(story.chatId, story.slug, code, story.isLive, story.cacheSchedule, options)
-		: await getStandaloneStoryLiveQueryData(story.id, code, story.isLive, story.cacheSchedule, options);
-	return queryData ?? {};
+	if (!story.chatId) {
+		const { queryData } = await getStandaloneStoryLiveQueryData(
+			story.id,
+			code,
+			story.isLive,
+			story.cacheSchedule,
+			options,
+		);
+		return queryData ?? {};
+	}
+	const result = await getStoryQueryData(story.chatId, story.slug, code, story.isLive, story.cacheSchedule, options);
+	if (!result.allowsPersistedFallback) {
+		return result.queryData ?? {};
+	}
+	const cache = await storyQueries.getStoryDataCacheByStoryId(story.id);
+	return (await backfillMissingQueryData(code, cache?.queryData ?? null, { chatId: story.chatId })) ?? {};
 }
 
 function findStoryDataErrors(code: string, queryData: StoryQueryData): string[] {

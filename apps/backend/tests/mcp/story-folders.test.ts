@@ -18,6 +18,10 @@ vi.mock('../../src/db/db', async () => {
 	return { db: createInMemoryDbWithInlineTransactions() };
 });
 vi.mock('../../src/services/agent', () => ({ agentService: { get: vi.fn() } }));
+vi.mock('../../src/services/story-errors', async (importOriginal) => ({
+	...(await importOriginal<typeof import('../../src/services/story-errors')>()),
+	checkCustomStoryRender: async () => [],
+}));
 
 const PROJECT_ID = 'mcp-folders-project';
 const OWNER_ID = 'mcp-folders-owner';
