@@ -32,6 +32,7 @@ import { useStoryViewerSharing } from '@/components/side-panel/hooks/use-story-v
 import { LiveStorySettingsDialog } from '@/components/side-panel/live-story-settings-dialog';
 import { ArchivedBanner } from '@/components/side-panel/story-archived-banner';
 import { STORY_ASK_BAR_INSET, StoryAskBar } from '@/components/story-ask-bar';
+import { RowSecurityReviewBanner } from '@/components/row-security-review-banner';
 import { StoryEditPresenceBanner } from '@/components/story-edit-presence-banner';
 import { StoryMonitoringDialog } from '@/components/story-monitoring-dialog';
 import { StoryPageHeader } from '@/components/story-page-header';
@@ -174,6 +175,7 @@ export function CustomStoryPreviewPage({ chatId, storySlug, authorName, isOwner 
 			/>
 
 			<StoryEditPresenceBanner presence={presence} />
+			<RowSecurityReviewBanner target={{ kind: 'story', chatId, storySlug }} />
 			{story.isArchived && isOwner && <ArchivedBanner chatId={chatId} storySlug={storySlug} />}
 			{story.restoreError && <ActionErrorBanner message={story.restoreError.message} />}
 			{fileEdits.buildErrors.length > 0 && (
@@ -483,6 +485,7 @@ export function SharedCustomStoryPage({
 				}
 			/>
 			<StoryEditPresenceBanner presence={presence} />
+			<RowSecurityReviewBanner target={{ kind: 'standalone-story', storyId }} />
 			<div className='relative flex min-h-0 flex-1 flex-col'>
 				<CustomStoryBody
 					bottomInset={canAsk ? STORY_ASK_BAR_INSET : undefined}

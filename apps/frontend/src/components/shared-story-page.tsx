@@ -25,6 +25,7 @@ import { useStoryPageEditor } from '@/hooks/use-story-page-editor';
 import { useStoryVersionQueryData } from '@/hooks/use-story-version-query-data';
 import { useTrackViewDuration } from '@/hooks/use-track-view-duration';
 import { useElementSelectionMode } from '@/hooks/use-element-selection-mode';
+import { RowSecurityReviewBanner } from '@/components/row-security-review-banner';
 import { StoryEditPresenceBanner } from '@/components/story-edit-presence-banner';
 import { useStoryEditSession } from '@/hooks/use-story-edit-session';
 import { useSession } from '@/lib/auth-client';
@@ -170,6 +171,7 @@ function SharedClassicStoryPage({ storyId }: { storyId: string }) {
 					}
 				/>
 				<StoryEditPresenceBanner presence={presence} />
+				<RowSecurityReviewBanner target={{ kind: 'standalone-story', storyId }} />
 
 				<SelectionProvider key={storyId}>
 					{canAsk && <HighlightBubble onAsk={requestAskAboutSelection} />}
