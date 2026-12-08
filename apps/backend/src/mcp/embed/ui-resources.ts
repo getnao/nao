@@ -295,7 +295,7 @@ body.is-fullscreen #nao-frame{flex:1 1 auto;min-height:0;height:auto !important}
 		}
 		var embedUrl =
 			typeof p.embedUrl === 'string' ? p.embedUrl : typeof p.embed_url === 'string' ? p.embed_url : '';
-		var linkOnly = p.format === 'custom';
+		var linkOnly = p.format === 'custom' && !isPublishedCustomStory(p);
 		var previewId = typeof p[PREVIEW_ID_FIELD] === 'string' ? p[PREVIEW_ID_FIELD] : '';
 		if (!embedUrl && !linkOnly && !previewId) return null;
 		return { embedUrl: embedUrl, linkOnly: linkOnly, previewId: previewId };
@@ -416,6 +416,10 @@ body.is-fullscreen #nao-frame{flex:1 1 auto;min-height:0;height:auto !important}
 		writeStoredPayload(p);
 		renderPayload(p);
 		return true;
+	}
+
+	function isPublishedCustomStory(p) {
+		return typeof p.version === 'number' && p.version > 0 && !(Array.isArray(p.buildErrors) && p.buildErrors.length > 0);
 	}
 
 	function renderPayload(p) {

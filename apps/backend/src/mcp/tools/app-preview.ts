@@ -10,6 +10,12 @@ import { z } from 'zod';
 
 import { getMcpChartEmbedById, getMcpMapEmbedById } from '../../queries/mcp-embed.queries';
 import { getMcpQueryData } from '../../queries/mcp-query-data.queries';
+import {
+	getLatestCustomStoryVersionByStoryId,
+	getStoredCustomStoryQueryDataByStoryId,
+} from '../../services/custom-story';
+import { buildCustomStoryDocumentByStoryId } from '../../services/custom-story-export';
+import { getCustomStoryStateByStoryId } from '../../services/custom-story-state';
 import { buildChartSandboxHtml, buildMapSandboxHtml, buildStorySandboxHtml } from '../embed/sandbox-html';
 import { APP_PREVIEW_TOOL_NAME } from '../embed/ui-resources';
 import type { McpContext, ToolResult } from '../logging';
@@ -68,8 +74,11 @@ function buildPreviewHtml(
 
 async function buildStoryPreviewHtml(storyId: string, ctx: McpContext): Promise<string> {
 	const story = await resolveReadableStory(storyId, ctx);
+	if (story.format === 'custom') {
+		return buildCustomStoryPreviewHtml(story.id, ctx.userId);
+	}
 	const version = await fetchLatestStoryVersion(story);
-	if (story.format === 'custom' || !version?.code?.trim()) {
+	if (!version?.code?.trim()) {
 		throw new Error(`Story ${storyId} has no preview.`);
 	}
 	return buildStorySandboxHtml({
@@ -81,6 +90,16 @@ async function buildStoryPreviewHtml(storyId: string, ctx: McpContext): Promise<
 		chatId: story.chatId,
 		userId: ctx.userId,
 	});
+}
+
+/** `resolveReadableStory` only returns stories the user reads as their owner, so the stored rows are theirs to see. */
+async function buildCustomStoryPreviewHtml(storyId: string, userId: string): Promise<string> {
+	const version = await getLatestCustomStoryVersionByStoryId(storyId);
+	const [queryData, state] = await Promise.all([
+		getStoredCustomStoryQueryDataByStoryId(storyId, version.queryIds),
+		getCustomStoryStateByStoryId(storyId, userId),
+	]);
+	return buildCustomStoryDocumentByStoryId(storyId, version, queryData, 'light', { state });
 }
 
 async function buildChartPreviewHtml(chartEmbedId: string, ctx: McpContext): Promise<string> {

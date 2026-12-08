@@ -51,7 +51,9 @@ export const STORY_OUTPUT_SCHEMA = {
 	format: z
 		.literal('custom')
 		.optional()
-		.describe('Set for a custom story: an interactive app that only renders in nao, so share `url` with the user.'),
+		.describe(
+			'Set for a custom story: an interactive app. Clients that show apps get a static preview, so share `url` too.',
+		),
 	...CUSTOM_STORY_FIELDS,
 	code: z.string().nullable().optional().describe('`get_story` only: the markdown of the latest version.'),
 	embedUrl: z
@@ -89,7 +91,7 @@ export function buildStoryToolResult(output: StoryMcpToolPayload): ToolResult {
 	});
 }
 
-/** A custom story is a React app that only renders inside nao, so its result carries the link instead of an embed. */
+/** A custom story is a React app that only runs inside nao: the app view shows a static preview and the result carries the link. */
 export function buildCustomStoryToolResult(output: CustomStoryMcpToolPayload): ToolResult {
 	const structuredContent = { ...output, format: 'custom' as const };
 	return {

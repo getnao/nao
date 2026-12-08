@@ -19,6 +19,20 @@ vi.mock('../../../src/services/user-group-context-access.service', async (import
 	hasEffectiveWarehouseRestrictions: async () => warehouseAccess.isRestricted,
 }));
 
+const customStory = vi.hoisted(() => ({
+	version: { storyId: 'custom-story', title: 'Custom', queryIds: ['query-a'] },
+	storedRows: { 'query-a': { columns: ['month'], data: [{ month: 'Jan' }] } },
+	buildDocument: vi.fn(async () => '<html>Custom story preview</html>'),
+}));
+vi.mock('../../../src/services/custom-story', async (importOriginal) => ({
+	...(await importOriginal<object>()),
+	getLatestCustomStoryVersionByStoryId: async () => customStory.version,
+	getStoredCustomStoryQueryDataByStoryId: async () => customStory.storedRows,
+}));
+vi.mock('../../../src/services/custom-story-export', () => ({
+	buildCustomStoryDocumentByStoryId: customStory.buildDocument,
+}));
+
 const server = new FakeMcpServer();
 registerAssetTools(server.asMcpServer(), createMcpContext());
 
@@ -116,6 +130,21 @@ describe('MCP story tools on stories shared with the user', () => {
 
 describe('MCP app preview', () => {
 	beforeAll(async () => {
+		await db.insert(s.story).values({
+			id: 'custom-story',
+			projectId: 'project-1',
+			userId: 'user-1',
+			slug: 'custom',
+			title: 'Custom',
+			format: 'custom',
+		});
+		await db.insert(s.storyVersion).values({
+			storyId: 'custom-story',
+			version: 1,
+			code: '',
+			action: 'create',
+			source: 'user',
+		});
 		await db.insert(s.mcpCallLog).values([
 			{ id: 'log-1', projectId: 'project-1', userId: 'user-1', toolName: 'execute_sql', success: true },
 			{ id: 'log-2', projectId: 'project-1', userId: 'user-2', toolName: 'execute_sql', success: true },
@@ -163,6 +192,19 @@ describe('MCP app preview', () => {
 
 		expect(result.isError).toBeUndefined();
 		expect(result.structuredContent?.html).toEqual(expect.stringContaining(title));
+	});
+
+	it("builds a custom story preview from the stored rows and the user's own state", async () => {
+		const result = await server.call('get_app_preview', { kind: 'story', id: 'custom-story' });
+
+		expect(result.structuredContent?.html).toBe('<html>Custom story preview</html>');
+		expect(customStory.buildDocument).toHaveBeenCalledWith(
+			'custom-story',
+			customStory.version,
+			customStory.storedRows,
+			'light',
+			{ state: { shared: {}, own: {} } },
+		);
 	});
 
 	it.each([
