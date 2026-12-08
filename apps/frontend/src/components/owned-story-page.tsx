@@ -18,6 +18,7 @@ import { useStoryViewerLiveSettings } from '@/components/side-panel/hooks/use-st
 import { ShareDialog } from '@/components/share-dialog';
 import { StoryPageBody } from '@/components/story-page-body';
 import { StoryAskBar } from '@/components/story-ask-bar';
+import { RowSecurityReviewBanner } from '@/components/row-security-review-banner';
 import { StoryEditPresenceBanner } from '@/components/story-edit-presence-banner';
 import { ArchivedBanner } from '@/components/side-panel/story-archived-banner';
 import { StoryPageHeader } from '@/components/story-page-header';
@@ -183,6 +184,7 @@ export function OwnedStoryPage({
 			/>
 
 			<StoryEditPresenceBanner presence={presence} />
+			<RowSecurityReviewBanner target={{ kind: 'story', chatId, storySlug }} />
 
 			{story.archivedAt && isOwner && (
 				<ArchivedBanner chatId={chatId} storySlug={storySlug} className='md:px-6' />

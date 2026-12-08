@@ -8,6 +8,7 @@ import type { ShareCandidate, ShareOwner } from '@/lib/share-access';
 import type { ShareDraft, ShareSavedState } from '@/lib/share-draft';
 import type { TransferCandidate } from '@/components/transfer-ownership-dialog';
 import type { FolderItem, FolderShareAudience } from '@/lib/stories-page';
+import { RowSecurityReviewActions } from '@/components/row-security-review-banner';
 import { ShareAccessPanel } from '@/components/share-access-panel';
 import { FolderTreeSelect } from '@/components/stories-folder-tree-select';
 import { Avatar } from '@/components/ui/avatar';
@@ -566,7 +567,6 @@ function RowSecurityBypassOption({
 	onCheckedChange: (checked: boolean) => void;
 	onReviewed: () => Promise<unknown>;
 }) {
-	const review = useMutation(trpc.storyShare.reviewRowSecurityBypass.mutationOptions({ onSuccess: onReviewed }));
 	const canReview = checked && rowSecurity.bypass === 'pending' && rowSecurity.canApprove;
 	return (
 		<div className='flex flex-col gap-2 rounded-lg border p-3'>
@@ -587,28 +587,7 @@ function RowSecurityBypassOption({
 					{describeRowSecurityBypassStatus(rowSecurity)}
 				</Callout>
 			)}
-			{canReview && (
-				<div className='flex items-center justify-end gap-2'>
-					{review.error && <span className='flex-1 text-xs text-destructive'>{review.error.message}</span>}
-					<Button
-						variant='outline'
-						size='sm'
-						className='rounded-full'
-						disabled={review.isPending}
-						onClick={() => review.mutate({ storyId, isApproved: false })}
-					>
-						Decline
-					</Button>
-					<Button
-						size='sm'
-						className='rounded-full'
-						disabled={review.isPending}
-						onClick={() => review.mutate({ storyId, isApproved: true })}
-					>
-						Approve
-					</Button>
-				</div>
-			)}
+			{canReview && <RowSecurityReviewActions storyId={storyId} onReviewed={onReviewed} />}
 		</div>
 	);
 }
