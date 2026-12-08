@@ -42,6 +42,16 @@ function writePart(path: string, type = 'tool-write', toolCallId = `call_write_$
 	} as unknown as UIMessagePart;
 }
 
+function sandboxPart(toolCallId: string, savedFiles: string[]): UIMessagePart {
+	return {
+		type: 'tool-execute_sandboxed_code',
+		toolCallId,
+		state: 'output-available',
+		input: { code: 'print(1)' },
+		output: { saved_files: savedFiles },
+	} as unknown as UIMessagePart;
+}
+
 function message(id: string, role: 'user' | 'assistant', ...parts: UIMessagePart[]): UIMessage {
 	return { id, role, parts };
 }
@@ -95,10 +105,13 @@ describe('collectChatArtifacts', () => {
 	it('gathers the files the agent saved to storage, once per path', () => {
 		const messages = [
 			message('a1', 'assistant', writePart('/home/notes.txt'), writePart('/stories/revenue/app.jsx')),
-			message('a2', 'assistant', writePart('/home/notes.txt')),
+			message('a2', 'assistant', sandboxPart('run_1', ['/home/chart.png', '/home/notes.txt'])),
 		];
 
-		expect(collectChatArtifacts(messages).files).toEqual([{ path: '/home/notes.txt', filename: 'notes.txt' }]);
+		expect(collectChatArtifacts(messages).files).toEqual([
+			{ path: '/home/notes.txt', filename: 'notes.txt' },
+			{ path: '/home/chart.png', filename: 'chart.png' },
+		]);
 	});
 
 	it('ignores assistant file parts, writes and queries still running', () => {
@@ -183,7 +196,7 @@ describe('findQueryToolCallId', () => {
 });
 
 describe('findLatestFileEditId', () => {
-	it('points a path at its latest finished write or replacement', () => {
+	it('points a path at its latest finished write, replacement or sandbox save', () => {
 		const pendingEdit = { ...writePart('/home/notes.txt', 'tool-str_replace', 'edit_3'), state: 'input-available' };
 		const messages = [
 			message('a1', 'assistant', writePart('/home/notes.txt', 'tool-write', 'write_1')),
@@ -194,9 +207,11 @@ describe('findLatestFileEditId', () => {
 				writePart('/home/other.txt', 'tool-write', 'write_other'),
 				pendingEdit as UIMessagePart,
 			),
+			message('a3', 'assistant', sandboxPart('run_1', ['/home/chart.png'])),
 		];
 
 		expect(findLatestFileEditId(messages, '/home/notes.txt')).toBe('edit_2');
+		expect(findLatestFileEditId(messages, '/home/chart.png')).toBe('run_1');
 		expect(findLatestFileEditId(messages, '/home/uploads/sales.csv')).toBeUndefined();
 	});
 });

@@ -1,6 +1,6 @@
 import { extractStoryReferenceIds, extractStoryReferenceTags } from '@nao/shared';
 import { isQueryResultPart } from '@nao/shared/execute-sql-parts';
-import { getMessageDocuments } from './ai';
+import { getMessageDocuments, isToolUIPart } from './ai';
 import { areStoriesEqual, findStories } from './story.utils';
 import type { UIMessage, UIMessagePart } from '@nao/backend/chat';
 import type { ChatPanelSection } from '@nao/shared/types';
@@ -34,7 +34,7 @@ export interface ChatArtifacts {
 
 type MessageArtifacts = Omit<ChatArtifacts, 'stories'>;
 
-/** Where the `write` tool saves the user's files; it also writes story files, which the stories section covers. */
+/** Where the agent saves the user's files; it also writes story files, which the stories section covers. */
 const STORAGE_PATH_PREFIX = '/home/';
 
 const artifactsByMessages = new WeakMap<UIMessage[], ChatArtifacts>();
@@ -77,7 +77,7 @@ export function findLatestFileEditId(messages: UIMessage[], path: string): strin
 	let latestEditId: string | undefined;
 	for (const message of messages) {
 		for (const part of message.parts) {
-			if (isFileEditPart(part) && part.state === 'output-available' && part.output?.path === path) {
+			if (isToolUIPart(part) && listSavedPaths(part).includes(path)) {
 				latestEditId = part.toolCallId;
 			}
 		}
@@ -141,13 +141,21 @@ function listUploadedFiles(message: UIMessage): FileArtifact[] {
 }
 
 function listWrittenFiles(message: UIMessage): FileArtifact[] {
-	return message.parts.flatMap((part): FileArtifact[] => {
-		if (part.type !== 'tool-write' || part.state !== 'output-available' || !part.output) {
-			return [];
-		}
-		const { path } = part.output;
-		return path.startsWith(STORAGE_PATH_PREFIX) ? [{ path, filename: path.split('/').pop() ?? path }] : [];
-	});
+	return message.parts
+		.flatMap(listSavedPaths)
+		.filter((path) => path.startsWith(STORAGE_PATH_PREFIX))
+		.map((path) => ({ path, filename: path.split('/').pop() ?? path }));
+}
+
+/** The files a finished tool call created or changed. */
+function listSavedPaths(part: UIMessagePart): string[] {
+	if (part.type === 'tool-write' || part.type === 'tool-str_replace') {
+		return part.state === 'output-available' && part.output ? [part.output.path] : [];
+	}
+	if (part.type === 'tool-execute_sandboxed_code') {
+		return part.state === 'output-available' ? (part.output?.saved_files ?? []) : [];
+	}
+	return [];
 }
 
 /** In order of first reference; the agent's title wins over a mention, which has none. */
@@ -183,12 +191,6 @@ function toQueryArtifact(part: UIMessagePart): QueryArtifact | undefined {
 		rowCount: part.output.row_count,
 		toolCallId: part.toolCallId,
 	};
-}
-
-function isFileEditPart(
-	part: UIMessagePart,
-): part is Extract<UIMessagePart, { type: 'tool-write' | 'tool-str_replace' }> {
-	return part.type === 'tool-write' || part.type === 'tool-str_replace';
 }
 
 function areQueryArtifactsEqual(left: QueryArtifact, right: QueryArtifact): boolean {
