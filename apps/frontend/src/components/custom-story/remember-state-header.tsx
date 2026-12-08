@@ -20,7 +20,7 @@ export function rememberStatePrompt(title: string, storySlug: string): string {
 		`Make the custom story "${title}" (id "${storySlug}") remember its state between visits: switch the ` +
 		'useState calls holding what a viewer would otherwise redo on every visit to useStoryState, or to ' +
 		'useSharedStoryState where everyone should see the same value, keep transient UI in useState, then publish. ' +
-		'If every useState only holds transient UI, change no component and instead add "rememberState": false to ' +
-		'nao.json, then publish.'
+		'If all state held in useState and useReducer only holds transient UI, change no component and instead add ' +
+		'"rememberState": false to nao.json, then publish.'
 	);
 }
