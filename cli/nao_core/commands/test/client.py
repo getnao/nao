@@ -87,6 +87,7 @@ class TestResult:
     duration_ms: int
     verification: VerificationResult | None = None
     verdict: TestVerdict | None = None
+    model: str | None = None
 
 
 class AgentClientError(Exception):
@@ -162,29 +163,24 @@ class AgentClient:
     def run_test(
         self,
         test_case: TestCase,
-        provider: str = "openai",
-        model_id: str = "gpt-4.1",
+        provider: str | None = None,
+        model_id: str | None = None,
         llm_config_id: str | None = None,
         costs: ModelCosts | None = None,
         comparison: ComparisonConfig | None = None,
         retry_auth: bool = True,
         reasoning_effort: str | None = None,
     ) -> TestResult:
-        """Run a test prompt and return the result."""
+        """Run a test prompt and return the result, on the default chat model of the app without a provider."""
         session, auth_generation = self._get_session()
-        payload: dict[str, Any] = {
-            "model": {
-                "provider": provider,
-                "modelId": model_id,
-            },
-            "prompt": test_case.prompt,
-        }
+        payload: dict[str, Any] = {"prompt": test_case.prompt}
 
-        if llm_config_id:
-            payload["model"]["llmConfigId"] = llm_config_id
-
-        if reasoning_effort:
-            payload["model"]["reasoningEffort"] = reasoning_effort
+        if provider and model_id:
+            payload["model"] = {"provider": provider, "modelId": model_id}
+            if llm_config_id:
+                payload["model"]["llmConfigId"] = llm_config_id
+            if reasoning_effort:
+                payload["model"]["reasoningEffort"] = reasoning_effort
 
         payload["checks"] = test_case.checks
 
@@ -230,6 +226,7 @@ class AgentClient:
             if data.get("verification")
             else None,
             verdict=from_known_fields(TestVerdict, data["verdict"]) if data.get("verdict") else None,
+            model=f"{data['model']['provider']}:{data['model']['modelId']}" if data.get("model") else None,
         )
 
     def get_reasoning_efforts(self, provider: str, model_id: str, retry_auth: bool = True) -> list[str]:

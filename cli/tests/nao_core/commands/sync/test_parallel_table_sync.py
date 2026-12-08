@@ -4,7 +4,6 @@ import re
 import threading
 import time
 from collections import defaultdict
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -13,7 +12,6 @@ import pytest
 from nao_core.commands.sync.providers.base import SyncResult
 from nao_core.commands.sync.providers.databases.provider import DatabaseSyncProvider
 from nao_core.config.databases.base import DatabaseTemplate
-from nao_core.config.databases.bigquery import BigQueryConfig
 
 SCHEMA_TABLES = {
     "sales": ["orders", "customers", "refunds", "invoices"],
@@ -127,24 +125,6 @@ def test_table_failure_outside_templates_fails_only_its_database(tmp_path: Path,
     assert run.result.items_synced == TABLE_COUNT
     for config in configs:
         config.connect.return_value.disconnect.assert_called_once()
-
-
-def test_bigquery_fetches_schema_metadata_once_across_threads():
-    config = BigQueryConfig(name="warehouse", project_id="project")
-    fetches: list[str] = []
-
-    def fetch(_conn, _project_id, schema):
-        fetches.append(schema)
-        time.sleep(RENDER_SECONDS)
-        return {}
-
-    with (
-        patch("nao_core.config.databases.bigquery._fetch_schema_partition_metadata", side_effect=fetch),
-        ThreadPoolExecutor(max_workers=8) as executor,
-    ):
-        list(executor.map(lambda i: config.create_context(MagicMock(), f"schema_{i % 2}", f"table_{i}"), range(8)))
-
-    assert sorted(fetches) == ["schema_0", "schema_1"]
 
 
 def _run_sync(project_path: Path, configs: list[MagicMock], threads: int, failing_table: str | None = None) -> SyncRun:

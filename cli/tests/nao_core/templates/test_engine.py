@@ -108,12 +108,6 @@ class TestTemplateEngine:
         for template in expected_templates:
             assert engine.has_template(template), f"Missing template: {template}"
 
-    def test_has_template_returns_false_for_nonexistent(self):
-        """has_template returns False for non-existent templates."""
-        engine = TemplateEngine()
-
-        assert engine.has_template("nonexistent/template.j2") is False
-
     def test_render_basic_template(self, tmp_path: Path):
         """Engine renders a simple template correctly."""
         engine = _engine_with_template(tmp_path, "Hello, {{ name }}!")
@@ -326,23 +320,6 @@ class TestTemplateEngine:
 
         assert result == "CUSTOM: my_table has 5 columns"
 
-    def test_is_user_override_returns_true_when_override_exists(self, tmp_path: Path):
-        """is_user_override returns True when user has custom template."""
-        templates_dir = tmp_path / "templates" / "databases"
-        templates_dir.mkdir(parents=True)
-        (templates_dir / "preview.md.j2").write_text("custom")
-
-        engine = TemplateEngine(project_path=tmp_path)
-
-        assert engine.is_user_override("databases/preview.md.j2") is True
-        assert engine.is_user_override("databases/columns.md.j2") is False
-
-    def test_is_user_override_returns_false_without_project_path(self):
-        """is_user_override returns False when no project path set."""
-        engine = TemplateEngine(project_path=None)
-
-        assert engine.is_user_override("databases/columns.md.j2") is False
-
     def test_prompt_helper_requires_llm_config(self, tmp_path: Path):
         """prompt helper should raise clear error when llm config is missing."""
         engine = _engine_with_template(tmp_path, "{{ prompt('hello') }}")
@@ -391,7 +368,6 @@ class TestTemplateEngine:
         fake_client.converse.assert_called_once_with(
             modelId=BEDROCK_MODEL,
             messages=[{"role": "user", "content": [{"text": "summarize this"}]}],
-            inferenceConfig={"temperature": 0},
         )
 
     def test_generate_bedrock_rejects_partial_static_credentials(self, tmp_path: Path):

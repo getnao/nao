@@ -66,12 +66,19 @@ describe('mcpOAuthClients router', () => {
 
 	it('lists clients without exposing secrets', async () => {
 		testState.rows = [
-			{ clientId: 'c1', name: 'dust', redirectUris: ['https://x/cb'], isPublic: false, createdAt: new Date() },
+			{
+				clientId: 'c1',
+				clientSecret: 'stored-client-secret',
+				name: 'dust',
+				redirectUris: ['https://x/cb'],
+				isPublic: false,
+				createdAt: new Date(),
+			},
 		];
 		const result = await caller.mcpOAuthClients.list();
 		expect(result).toHaveLength(1);
 		expect(result[0]).toMatchObject({ clientId: 'c1', name: 'dust', isPublic: false });
-		expect(JSON.stringify(result)).not.toContain('secret');
+		expect(JSON.stringify(result)).not.toContain('stored-client-secret');
 	});
 
 	it('creates a confidential client and returns the secret once', async () => {

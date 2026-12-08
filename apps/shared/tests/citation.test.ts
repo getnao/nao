@@ -27,6 +27,19 @@ describe('normalizeCitationMarkers', () => {
 		expect(normalizeCitationMarkers(`Total: ${citation('99')}\uE201`)).toBe(`Total: ${citation('99')}`);
 	});
 
+	it.each([
+		['an Armenian letter', '<ցitation-number id="query_ce907dd3" column="stars">42</citation-number>'],
+		['a Cyrillic letter', '<citation-number id="query_ce907dd3" column="stars">42</сitation-number>'],
+		['a math letter', '<citation-𝗇umber id="query_ce907dd3" column="stars">42</citation-number>'],
+	])('repairs a tag name with %s in place of an ASCII one', (_, text) => {
+		expect(normalizeCitationMarkers(text)).toBe(citation('42'));
+	});
+
+	it('leaves other tags with non-ASCII names alone', () => {
+		const text = '<ցitation-numbers>42</ցitation> <→itation-number>42</citation-number>';
+		expect(normalizeCitationMarkers(text)).toBe(text);
+	});
+
 	it('leaves text without markers alone', () => {
 		const text = `Omsætningen steg med ${citation('49,9')} % — fra januar til marts.`;
 		expect(normalizeCitationMarkers(text)).toBe(text);

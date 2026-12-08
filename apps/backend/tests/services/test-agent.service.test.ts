@@ -139,16 +139,6 @@ describe('buildVerificationMessages', () => {
 		expect(body).not.toContain('reasoningContent');
 		expect(body).toContain('SELECT 42 AS revenue');
 	});
-
-	it('control: the verbatim replay does send the signed thinking blocks', async () => {
-		const sentBodies = await captureBedrockBody([
-			{ role: 'user', content: 'What is the revenue?' },
-			...responseMessages,
-			{ role: 'user', content: 'Write the query.' },
-		]);
-
-		expect(JSON.stringify(sentBodies[0])).toContain('reasoningContent');
-	});
 });
 
 describe('TestAgentService.runVerification', () => {

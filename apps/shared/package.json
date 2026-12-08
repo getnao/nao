@@ -39,9 +39,11 @@
 		"./table-display": "./src/table-display.tsx",
 		"./story-tabs": "./src/story-tabs.ts",
 		"./story-parts": "./src/story-parts.ts",
+		"./readable-source": "./src/readable-source.ts",
 		"./story-app": "./src/story-app.ts",
 		"./story-brand-mark": "./src/story-brand-mark.tsx",
 		"./story-document": "./src/story-document.ts",
+		"./story-image": "./src/story-image.ts",
 		"./story-kit-styles": "./src/story-kit-styles.ts",
 		"./story-map-tiles": "./src/story-map-tiles.ts",
 		"./story-theme": "./src/story-theme.ts",
@@ -61,7 +63,7 @@
 	},
 	"scripts": {
 		"test": "vitest run",
-		"lint": "tsc --noEmit && eslint",
+		"lint": "node ../../node_modules/typescript-native/bin/tsc --noEmit && eslint --cache --cache-strategy content --cache-location node_modules/.cache/eslint/",
 		"lint:fix": "eslint --fix",
 		"format": "prettier --write ."
 	},

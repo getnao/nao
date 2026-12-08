@@ -4,10 +4,10 @@
 	"type": "module",
 	"scripts": {
 		"dev": "vite --port 3000",
-		"build": "vite build && tsc",
+		"build": "vite build && node ../../node_modules/typescript-native/bin/tsc",
 		"preview": "vite preview",
 		"test": "vitest run",
-		"lint": "tsc --noEmit && eslint",
+		"lint": "node ../../node_modules/typescript-native/bin/tsc --noEmit && eslint --cache --cache-strategy content --cache-location node_modules/.cache/eslint/",
 		"lint:fix": "eslint --fix",
 		"format": "prettier --write ."
 	},
@@ -57,6 +57,7 @@
 		"clsx": "^2.1.1",
 		"cmdk": "^1.1.1",
 		"culori": "^4.0.2",
+		"d3-force": "^3.0.0",
 		"date-fns": "^4.1.0",
 		"fflate": "^0.8.3",
 		"fuse.js": "^7.3.0",
@@ -98,6 +99,7 @@
 		"@testing-library/react": "^16.2.0",
 		"@types/bun": "^1.3.5",
 		"@types/culori": "^4.0.1",
+		"@types/d3-force": "^3.0.10",
 		"@types/leaflet": "^1.9.22",
 		"@types/node": "^22.10.2",
 		"@types/react": "^19.2.0",

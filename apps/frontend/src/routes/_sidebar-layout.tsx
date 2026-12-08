@@ -1,8 +1,9 @@
-import { useCallback, useState } from 'react';
 import { createFileRoute, Outlet, useNavigate } from '@tanstack/react-router';
+import { useCallback, useState } from 'react';
 
-import { CommandMenu } from '@/components/command-menu';
+import { ChartSeriesPalette } from '@/components/chart-series-palette';
 import { CloudBillingAccessBanner } from '@/components/cloud-billing-access-banner';
+import { CommandMenu } from '@/components/command-menu';
 import { GithubStarPrompt } from '@/components/github-star-prompt';
 import { GroupImpersonationBanner } from '@/components/group-impersonation';
 import { KeyboardShortcutsDialog } from '@/components/keyboard-shortcuts-dialog';
@@ -56,6 +57,7 @@ function SidebarLayoutContent() {
 
 	return (
 		<>
+			<ChartSeriesPalette />
 			<GlobalShortcuts onOpenKeyboardShortcuts={() => setKeyboardShortcutsOpen(true)} />
 			<Sidebar />
 			<CommandMenu onOpenKeyboardShortcuts={() => setKeyboardShortcutsOpen(true)} />

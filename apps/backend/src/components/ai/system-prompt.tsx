@@ -10,7 +10,7 @@ import { LOCAL_DATABASE_ID } from '@nao/shared/tools';
 import type { SemanticLayerMode } from '@nao/shared/types';
 
 import type { InternalSkill } from '../../agents/skills';
-import { listInternalSkills, storyKitSkill } from '../../agents/skills';
+import { dbtChartsSkill, listInternalSkills, storyKitSkill } from '../../agents/skills';
 import { Block, Bold, Br, Link, List, ListItem, Location, Span, Title } from '../../lib/markdown';
 import { NAO_INTERNAL_MCP_DESCRIPTION } from '../../services/nao-internal-mcp';
 import type { SandboxSecretDefinition } from '../../services/sandbox-secret.service';
@@ -53,6 +53,8 @@ type SystemPromptProps = {
 	customCharts?: ChartPluginManifestEntry[];
 	/** GeoJSON boundary sets the project admin added; only their description is listed, never the geometry. */
 	mapBoundaries?: CustomBoundarySet[];
+	/** Sources nao can read in this project, which custom stories show images from. */
+	readableSources?: string[];
 	/** Names of MCP servers the agent is allowed to call (tools discovered as on-disk specs). */
 	mcpServers?: string[];
 	/** Secrets the user made available to sandboxes as environment variables — names and purposes only, never values. */
@@ -80,6 +82,10 @@ type SystemPromptOptions = {
 	canGrepSavedFiles?: boolean;
 	/** True when the instance exposes source-based custom stories under `/stories`. */
 	customStoriesEnabled?: boolean;
+	/** True when a board can render in this run, so the agent may write boards. */
+	dbtChartsEnabled?: boolean;
+	/** True when the agent can turn the user's stories live through nao's internal MCP server. */
+	canMakeStoriesLive?: boolean;
 };
 
 export const MEMORY_TOKEN_LIMIT = 1000;
@@ -97,6 +103,7 @@ export function SystemPrompt({
 	internalSkills = listInternalSkills(),
 	customCharts = [],
 	mapBoundaries = [],
+	readableSources = [],
 	mcpServers = [],
 	sandboxSecrets = [],
 	trustedStories = [],
@@ -109,7 +116,13 @@ export function SystemPrompt({
 	toolNames,
 	options = {},
 }: SystemPromptProps) {
-	const { canGrepSavedFiles = true, savedFilesEnabled = true, customStoriesEnabled = false } = options;
+	const {
+		canGrepSavedFiles = true,
+		savedFilesEnabled = true,
+		customStoriesEnabled = false,
+		dbtChartsEnabled = false,
+		canMakeStoriesLive = false,
+	} = options;
 	const hasTool = (name: string) => !toolNames || toolNames.includes(name);
 	const hasStoryLibrary = hasTool('list') && hasTool('read');
 	const queryToolLabel = hasTool('execute_semantic_query') ? 'execute_sql or execute_semantic_query' : 'execute_sql';
@@ -123,7 +136,9 @@ export function SystemPrompt({
 		...skills,
 		...preloadedSkills,
 		...personalSkills,
-	]).filter((skill) => skill.name !== storyKitSkill.name || canAuthorCustomStories);
+	])
+		.filter((skill) => skill.name !== storyKitSkill.name || canAuthorCustomStories)
+		.filter((skill) => skill.name !== dbtChartsSkill.name || dbtChartsEnabled);
 
 	return (
 		<Block>
@@ -223,6 +238,14 @@ export function SystemPrompt({
 							announce them in the visible answer.
 						</ListItem>
 					),
+					hasTool('suggest_follow_ups') && hasTool('story') && canMakeStoriesLive && (
+						<ListItem>
+							When the <Bold>story</Bold> tool created a story in this turn and the user did not ask for
+							it to be live, make one follow-up an offer to keep it up to date on a schedule that fits its
+							data, e.g. "Refresh this story every Monday at 9am". When the user picks it, turn the story
+							live with set_story_live from nao's internal MCP server.
+						</ListItem>
+					),
 					...dialectToolCallRules,
 				]}
 			</List>
@@ -234,7 +257,11 @@ export function SystemPrompt({
 				/>
 			)}
 			{canAuthorCustomStories && (
-				<CustomStoriesBlock canReplace={hasTool('str_replace')} canLoadSkill={hasTool('load_skill')} />
+				<CustomStoriesBlock
+					canReplace={hasTool('str_replace')}
+					readableSources={readableSources}
+					canLoadSkill={hasTool('load_skill')}
+				/>
 			)}
 			{hasStoryLibrary && <ExistingStoriesBlock trustedStories={trustedStories} canGrep={hasTool('grep')} />}
 			{hasTool('execute_sql') && (
@@ -274,7 +301,7 @@ export function SystemPrompt({
 					absolute totals.
 				</ListItem>
 				<ListItem>
-					Use "horizontal_bar" for sideways tracked bars comparing one or more metrics across a handful of
+					Use "horizontal_bar" for horizontal bars comparing one or more metrics across a handful of
 					categories; multiple series stack within each row. Use "horizontal_bar_100" when each row's
 					composition should sum to 100%, and sort and limit the rows in SQL.
 				</ListItem>
@@ -624,7 +651,15 @@ function PermanentStorageBlock({
 }
 
 /** The story-kit guide is long, so it is loaded as a skill whenever the run can load one. */
-function CustomStoriesBlock({ canReplace, canLoadSkill }: { canReplace: boolean; canLoadSkill: boolean }) {
+function CustomStoriesBlock({
+	canReplace,
+	readableSources,
+	canLoadSkill,
+}: {
+	canReplace: boolean;
+	readableSources: string[];
+	canLoadSkill: boolean;
+}) {
 	return (
 		<Block>
 			<Title level={2}>Custom Stories</Title>
@@ -683,9 +718,41 @@ function CustomStoriesBlock({ canReplace, canLoadSkill }: { canReplace: boolean;
 								</ListItem>,
 							]
 						: storyKitGuideItems()),
+					<ReadableSourcesItem key='readable-sources' sources={readableSources} />,
 				]}
 			</List>
 		</Block>
+	);
+}
+
+/** Without the list the agent guesses an image host, sees it blocked and drops the images instead of asking. */
+function ReadableSourcesItem({ sources }: { sources: string[] }) {
+	if (sources.length === 0) {
+		return (
+			<ListItem>
+				There is no source nao can read in this project, so <Bold>Image</Bold> cannot show anything yet. When
+				the user wants pictures, <BlockedImagesInstruction />
+			</ListItem>
+		);
+	}
+	return (
+		<ListItem>
+			<Bold>Image</Bold> only loads files under the sources nao can read: {sources.join(', ')}. Use the direct
+			link to the file itself, never a page that shows it. When a picture the user wants is not under them,{' '}
+			<BlockedImagesInstruction />
+		</ListItem>
+	);
+}
+
+/** Left to itself, the agent publishes a placeholder for a blocked image and reports it afterwards. */
+function BlockedImagesInstruction() {
+	return (
+		<>
+			<Bold>stop before writing or publishing the story</Bold>: tell the user in the chat that an admin must add
+			its source in Settings › Agent › Readable sources, and ask whether to go on without it. If they agree, leave
+			that picture out entirely, along with what only exists to show it (like its card): no placeholder, no "image
+			unavailable" text and no note about it in the story. Never swap pictures for drawings without asking.
+		</>
 	);
 }
 
@@ -715,8 +782,9 @@ function ExistingStoriesBlock({ trustedStories, canGrep }: { trustedStories: Sto
 				<ListItem>
 					If a story already answers the request, whatever its format, do not rebuild it: summarize it and
 					hand it over with {`<${STORY_REFERENCE_TAG} id="<story id>">Title</${STORY_REFERENCE_TAG}>`} on its
-					own line (it renders as a card; never use a URL). Offer a new version only if the user wants it
-					changed.
+					own line (it renders as a card; never use a URL). This tag is only for stories found under {library}
+					: never write it for a story the story tool created or edited in this conversation, whose card
+					already shows. Offer a new version only if the user wants it changed.
 				</ListItem>
 				<ListItem>
 					To show or build on its data, re-run its SQL with execute_sql and say which story you built on.

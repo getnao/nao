@@ -127,7 +127,6 @@ const HORIZONTAL_BAR_SIZE = 10;
 const HORIZONTAL_BAR_MAX_SIZE = 28;
 const HORIZONTAL_BAR_CATEGORY_GAP = '20%';
 const HORIZONTAL_BAR_RADIUS = 999;
-const HORIZONTAL_BAR_TRACK_COLOR = 'var(--muted, #e5e7eb)';
 const HORIZONTAL_BAR_BASELINE_COLOR = 'var(--muted-foreground, #6b7280)';
 const HORIZONTAL_BAR_ORIGINAL_VALUE_KEY = '__naoHorizontalBarValue';
 const HORIZONTAL_BAR_VALUE_LABEL_RIGHT_PADDING = 4;
@@ -696,7 +695,6 @@ function buildHorizontalBarChart(props: ResolvedProps) {
 	const signedRowTotals = data.map((row) => sumStackValue(row, renderedSeries) ?? 0);
 	const maximum = clampedRowTotals.reduce((current, value) => Math.max(current, value), 0) || 1;
 	const hiddenValueAxisDomain: [number, number] = isPercent ? [0, 1] : [0, maximum];
-	const showValueAxis = hasMultipleSeries || isDiverging;
 	const visibleValueAxisDomainProps = resolveHorizontalBarValueAxisDomainProps(
 		data,
 		seriesKeys,
@@ -745,7 +743,7 @@ function buildHorizontalBarChart(props: ResolvedProps) {
 		>
 			{props.hideAxes ? (
 				<XAxis type='number' hide domain={hiddenValueAxisDomain} />
-			) : showValueAxis ? (
+			) : (
 				<XAxis
 					type='number'
 					{...visibleValueAxisDomainProps}
@@ -757,8 +755,6 @@ function buildHorizontalBarChart(props: ResolvedProps) {
 						isPercent ? formatPercentAxisTick : (value: number) => formatValueYAxisTick(value, valueFormat)
 					}
 				/>
-			) : (
-				<XAxis type='number' hide domain={hiddenValueAxisDomain} />
 			)}
 			{props.hideAxes ? (
 				<YAxis type='category' dataKey={xAxisKey} hide />
@@ -790,7 +786,6 @@ function buildHorizontalBarChart(props: ResolvedProps) {
 						dataKey={item.data_key}
 						fill={colorFor(item.data_key, index)}
 						stackId='stack'
-						background={index === 0 && !isDiverging ? renderHorizontalBarBackground : undefined}
 						shape={renderHorizontalStackedBarShape(seriesKeys, item.data_key, separatorColor)}
 						maxBarSize={HORIZONTAL_BAR_MAX_SIZE}
 						isAnimationActive={Boolean(props.animate)}
@@ -809,7 +804,6 @@ function buildHorizontalBarChart(props: ResolvedProps) {
 						HORIZONTAL_BAR_RADIUS,
 						HORIZONTAL_BAR_RADIUS,
 					]}
-					background={isDiverging ? undefined : renderHorizontalBarBackground}
 					barSize={HORIZONTAL_BAR_SIZE}
 					isAnimationActive={Boolean(props.animate)}
 					animationDuration={CHART_ANIMATION_DURATION_MS}
@@ -1032,21 +1026,6 @@ function selectHorizontalBarValueLabels(
 		labels.push({ key: `${y}-${value}`, text: valueFormatter(value), x: labelX, y: y + height / 2 });
 	});
 	return labels;
-}
-
-function renderHorizontalBarBackground(backgroundProps: unknown) {
-	const rectProps = withoutPartAttributes(backgroundProps as RectangleProps);
-	return (
-		<Rectangle
-			{...rectProps}
-			fill={HORIZONTAL_BAR_TRACK_COLOR}
-			radius={[HORIZONTAL_BAR_RADIUS, HORIZONTAL_BAR_RADIUS, HORIZONTAL_BAR_RADIUS, HORIZONTAL_BAR_RADIUS]}
-		/>
-	);
-}
-
-function withoutPartAttributes<Props extends object>(props: Props): Props {
-	return Object.fromEntries(Object.entries(props).filter(([key]) => !key.startsWith('data-nao-part'))) as Props;
 }
 
 function buildBarChart(props: ResolvedProps) {

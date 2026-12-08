@@ -249,16 +249,17 @@ describe('extractConfiguredTestSettings', () => {
 			models: null,
 			attempts: 1,
 			threads: null,
+			maxConcurrentThreads: null,
 			tolerances: { rtol: 1e-5, atol: 1e-8 },
 			schedules: [],
 			errors: [],
 		});
 	});
 
-	it('reads models, k, threads and comparison tolerances', () => {
+	it('reads models, k, threads, max concurrent threads and comparison tolerances', () => {
 		fs.writeFileSync(
 			path.join(projectFolder, 'nao_config.yaml'),
-			'test:\n  models: [openai:gpt-4.1, anthropic:claude-sonnet-4-5]\n  k: 3\n  threads: 8\n  comparison:\n    decimals: 4',
+			'test:\n  models: [openai:gpt-4.1, anthropic:claude-sonnet-4-5]\n  k: 3\n  threads: 8\n  max_concurrent_threads: 16\n  comparison:\n    decimals: 4',
 		);
 
 		expect(extractConfiguredTestSettings(projectFolder)).toEqual({
@@ -268,6 +269,7 @@ describe('extractConfiguredTestSettings', () => {
 			],
 			attempts: 3,
 			threads: 8,
+			maxConcurrentThreads: 16,
 			tolerances: { rtol: 1e-5, atol: 1e-8, decimals: 4 },
 			schedules: [],
 			errors: [],
@@ -277,7 +279,7 @@ describe('extractConfiguredTestSettings', () => {
 	it('reports invalid values instead of falling back to the defaults', () => {
 		fs.writeFileSync(
 			path.join(projectFolder, 'nao_config.yaml'),
-			'test:\n  models: [openai:gpt-4.1, unknown:model, nocolon]\n  k: 0\n  threads: 0\n  comparison:\n    decimals: -1',
+			'test:\n  models: [openai:gpt-4.1, unknown:model, nocolon]\n  k: 0\n  threads: 0\n  max_concurrent_threads: 0\n  comparison:\n    decimals: -1',
 		);
 
 		const settings = extractConfiguredTestSettings(projectFolder);
@@ -288,6 +290,7 @@ describe('extractConfiguredTestSettings', () => {
 			'test.models has an invalid entry "nocolon", expected \'provider:model_id\'.',
 			'test.k must be an integer of at least 1, got 0.',
 			'test.threads must be an integer of at least 1, got 0.',
+			'test.max_concurrent_threads must be an integer of at least 1, got 0.',
 			expect.stringContaining('test.comparison is invalid'),
 		]);
 	});

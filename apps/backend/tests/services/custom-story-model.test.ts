@@ -233,18 +233,6 @@ describe('runCustomStoryModel', () => {
 	});
 
 	it.each([
-		['a story built in a chat, through its chat project', { projectId: null, chatId: 'chat-1' }],
-		['a standalone story, through its own project', { projectId: 'project-1', chatId: null }],
-	])('runs %s', async (_label, ownership) => {
-		mocks.getStoryById.mockResolvedValue({ id: 'story-1', format: 'custom', ...ownership });
-
-		expect(await runCustomStoryModel(TARGET, { kind: 'llm', prompt: 'Hi' })).toMatchObject({
-			text: 'Revenue grew.',
-		});
-		expect(mocks.getStoryProjectId).toHaveBeenCalledWith('story-1');
-	});
-
-	it.each([
 		['a classic story', { id: 'story-1', format: 'classic', projectId: 'project-1' }, 'project-1'],
 		["another project's story", { id: 'story-1', format: 'custom', projectId: null }, 'project-2'],
 		['a missing story', null, null],

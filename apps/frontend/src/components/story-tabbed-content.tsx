@@ -139,6 +139,7 @@ export function StoryTabbedContent({
 				<div className='flex-1 overflow-auto'>
 					<div className={contentClassName}>
 						<StoryFilterBar
+							className='story-filter-bar-sticky'
 							filters={storyFilters.filters}
 							parameters={storyFilters.parameters}
 							skippedFilters={storyFilters.skippedFilters}
@@ -155,7 +156,7 @@ export function StoryTabbedContent({
 							renderMap={renderMapBlock}
 						/>
 					</div>
-					<div aria-hidden className='h-[var(--story-bottom-inset,0px)] shrink-0' />
+					<div aria-hidden className='h-[var(--ask-bar-inset,0px)] shrink-0' />
 				</div>
 			</StoryThemeProvider>
 		</StoryQuerySqlProvider>

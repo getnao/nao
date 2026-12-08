@@ -159,17 +159,46 @@ export async function listUserSharedStories(
 	options: { archived?: boolean } = {},
 ): Promise<SharedStoryWithLatest[]> {
 	const lockedGroupIds = await listLockedUserGroupIds(projectId);
-	return querySharedStories(
-		and(
-			eq(s.sharedStory.projectId, projectId),
-			options.archived ? isNotNull(s.story.archivedAt) : isNull(s.story.archivedAt),
-			or(
-				eq(s.sharedStory.visibility, 'project'),
-				eq(s.sharedStory.userId, userId),
-				sharedStoryGrantsUser(userId, lockedGroupIds),
+	return querySharedStories(userSharedStoriesCondition(projectId, userId, lockedGroupIds, options));
+}
+
+/** Ids of the stories shared with `userId` that someone else owns, without reading their content. */
+export async function listStoryIdsSharedWithUser(
+	projectId: string,
+	userId: string,
+	options: { archived?: boolean } = {},
+): Promise<string[]> {
+	const lockedGroupIds = await listLockedUserGroupIds(projectId);
+	const rows = await db
+		.select({ storyId: s.sharedStory.storyId })
+		.from(s.sharedStory)
+		.innerJoin(s.story, eq(s.sharedStory.storyId, s.story.id))
+		.leftJoin(s.chat, eq(s.story.chatId, s.chat.id))
+		.where(
+			and(
+				userSharedStoriesCondition(projectId, userId, lockedGroupIds, options),
+				sql`coalesce(${s.chat.userId}, ${s.story.userId}) <> ${userId}`,
 			),
-		)!,
-	);
+		)
+		.execute();
+	return rows.map((row) => row.storyId);
+}
+
+function userSharedStoriesCondition(
+	projectId: string,
+	userId: string,
+	lockedGroupIds: readonly string[],
+	options: { archived?: boolean },
+): SQL {
+	return and(
+		eq(s.sharedStory.projectId, projectId),
+		options.archived ? isNotNull(s.story.archivedAt) : isNull(s.story.archivedAt),
+		or(
+			eq(s.sharedStory.visibility, 'project'),
+			eq(s.sharedStory.userId, userId),
+			sharedStoryGrantsUser(userId, lockedGroupIds),
+		),
+	)!;
 }
 
 /** Makes `userId` the sharer of the story, giving it a private share if it had none. */
@@ -335,11 +364,6 @@ export async function getSharedStoryRecipientUserIds(sharedStoryId: string): Pro
 	]);
 
 	return [...new Set([...directUserIds, ...groupMembers.map((member) => member.userId)])];
-}
-
-export async function updateSharedStoryRecipients(sharedStoryId: string, recipients: ShareRecipients): Promise<void> {
-	await deleteSharedStoryRecipients(sharedStoryId);
-	await insertSharedStoryRecipients(sharedStoryId, recipients);
 }
 
 export async function addSharedStoryAllowedUsers(sharedStoryId: string, userIds: string[]): Promise<void> {

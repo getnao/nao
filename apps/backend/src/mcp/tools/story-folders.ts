@@ -1,4 +1,4 @@
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { McpServer } from '@modelcontextprotocol/server';
 import { SHARED_WITH_ME_FOLDER_ID } from '@nao/shared';
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';

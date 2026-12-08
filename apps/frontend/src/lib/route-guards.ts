@@ -74,6 +74,18 @@ export async function requireContextHubOrPersonalSkillsAccess() {
 	}
 }
 
+/** The SQL editor opens to the non-viewers whose groups grant it. */
+export async function requireSqlEditorAccess() {
+	const project = await queryClient.ensureQueryData(trpc.project.getCurrent.queryOptions());
+	if (!project || project.userRole === 'viewer') {
+		throw redirect({ to: '/' });
+	}
+	const access = await queryClient.ensureQueryData(trpc.userGroup.effectiveAccess.queryOptions());
+	if (!access.features.sqlEditor) {
+		throw redirect({ to: '/' });
+	}
+}
+
 /** Loads whether the file tree is granted before the Context Hub renders, so it opens in the right view. */
 export async function requireContextHubAccess() {
 	await requireContextAdminOrAdmin();

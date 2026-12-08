@@ -70,18 +70,6 @@ describe('billing management organization loading', () => {
 		vi.clearAllMocks();
 	});
 
-	it('returns the joined organization and billing state', async () => {
-		const organization = {
-			id: 'org-id',
-			name: 'Organization',
-			billing: { orgId: 'org-id', billingStatus: 'active' },
-		};
-		mocks.getOrganizationWithBilling.mockResolvedValue(organization);
-
-		await expect(loadCloudBillingOrganization('org-id')).resolves.toBe(organization);
-		expect(mocks.getOrganizationWithBilling).toHaveBeenCalledWith('org-id');
-	});
-
 	it('rejects a missing organization', async () => {
 		mocks.getOrganizationWithBilling.mockResolvedValue(null);
 

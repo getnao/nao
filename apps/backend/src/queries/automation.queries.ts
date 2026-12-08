@@ -1,7 +1,7 @@
 import { isQueryResultPartType } from '@nao/shared/execute-sql-parts';
 import { displayChart, executeSql } from '@nao/shared/tools';
 import type { NaoEventType } from '@nao/shared/types';
-import { and, asc, count, desc, eq, inArray, isNotNull, isNull, lte, max, ne, type SQL } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, lte, max, ne, type SQL } from 'drizzle-orm';
 
 import s, {
 	type DBAutomation,
@@ -88,7 +88,7 @@ type LatestRunSummary = Pick<AutomationListItem, 'lastRunStatus' | 'lastRunStart
 
 export type ProjectAutomationSummary = Pick<
 	DBAutomation,
-	'id' | 'title' | 'scheduleDescription' | 'webhookEnabled' | 'eventTriggers'
+	'id' | 'userId' | 'title' | 'scheduleDescription' | 'webhookEnabled' | 'eventTriggers'
 > &
 	Pick<AutomationWithSchedule, 'cron' | 'enabled'> &
 	LatestRunSummary & {
@@ -100,6 +100,7 @@ export const listProjectAutomations = async (projectId: string): Promise<Project
 	const rows = await db
 		.select({
 			id: s.automation.id,
+			userId: s.automation.userId,
 			title: s.automation.title,
 			scheduleDescription: s.automation.scheduleDescription,
 			webhookEnabled: s.automation.webhookEnabled,
@@ -467,6 +468,28 @@ export const countUnreadAutomationRuns = async (projectId: string, userId: strin
 		)
 		.execute();
 	return row?.value ?? 0;
+};
+
+/** The runs that carry a live chat, across every project of the automations the user owns. */
+export const listRecentAutomationRunsOfUser = async (userId: string, since: Date, limit: number) => {
+	await failStaleAutomationRuns();
+	return db
+		.select({
+			chatId: s.automationRun.chatId,
+			status: s.automationRun.status,
+			errorMessage: s.automationRun.errorMessage,
+			integrationResults: s.automationRun.integrationResults,
+			startedAt: s.automationRun.startedAt,
+			completedAt: s.automationRun.completedAt,
+			automationTitle: s.automation.title,
+		})
+		.from(s.automationRun)
+		.innerJoin(s.automation, eq(s.automation.id, s.automationRun.automationId))
+		.innerJoin(s.chat, eq(s.chat.id, s.automationRun.chatId))
+		.where(and(eq(s.automation.userId, userId), isNull(s.chat.deletedAt), gte(s.automationRun.startedAt, since)))
+		.orderBy(desc(s.automationRun.startedAt))
+		.limit(limit)
+		.execute();
 };
 
 export const markAllAutomationRunsRead = async (projectId: string, userId: string): Promise<void> => {

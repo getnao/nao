@@ -23,30 +23,36 @@ export function ChatsReplayTable({ table, onRowClick }: ChatsReplayTableProps) {
 				<table className='w-full min-w-[1000px] caption-bottom text-sm'>
 					<TableHeader className='sticky top-0 z-10 bg-background shadow-[inset_0_1px_0_var(--border),inset_0_-1px_0_var(--border)] [&_tr]:border-b-0'>
 						{table.getHeaderGroups().map((headerGroup) => (
-							<TableRow key={headerGroup.id}>
+							<TableRow key={headerGroup.id} className='hover:bg-transparent'>
 								{headerGroup.headers.map((header) => (
 									<TableHead
 										key={header.id}
 										onClick={header.column.getToggleSortingHandler()}
 										className={cn(
+											'group',
 											edgeCellClassName,
 											header.column.getCanSort() && 'cursor-pointer select-none',
 										)}
 									>
-										<div className='flex items-center space-x-1 text-muted-foreground'>
+										<div
+											className={cn(
+												'flex items-center gap-1 text-xs font-medium text-muted-foreground',
+												header.column.getCanSort() && 'group-hover:text-foreground',
+												header.column.getIsSorted() && 'text-foreground',
+											)}
+										>
 											<span>
 												{flexRender(header.column.columnDef.header, header.getContext())}
 											</span>
-											<ChevronDown
-												size={14}
-												className={cn(
-													'transition-transform text-muted-foreground',
-													header.column.getIsSorted() === 'asc' &&
-														'rotate-180 text-foreground',
-													header.column.getIsSorted() === 'desc' && 'text-foreground',
-													header.column.getIsSorted() === false && 'opacity-30',
-												)}
-											/>
+											{header.column.getCanSort() && (
+												<ChevronDown
+													className={cn(
+														'size-3 transition-transform',
+														header.column.getIsSorted() === 'asc' && 'rotate-180',
+														header.column.getIsSorted() === false && 'opacity-50',
+													)}
+												/>
+											)}
 										</div>
 									</TableHead>
 								))}

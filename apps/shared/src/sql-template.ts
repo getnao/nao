@@ -27,6 +27,7 @@ const FILTER_PLACEHOLDER_REGEX = /\{\{\s*filters\.([A-Za-z_][A-Za-z0-9_]*)\.sql\
 const ANY_FILTER_PLACEHOLDER_REGEX = /\{\{\s*filters\.([^\s.{}]+)(?:\.([^\s{}]*))?\s*\}\}/g;
 const FILTER_OPEN_REGEX = /\{%\s*filter\b[^%}]*%\}/g;
 const FILTER_CLOSE_REGEX = /\{%\s*endfilter\s*%\}/g;
+const BACKSLASH_BEFORE_QUOTE_OR_END_REGEX = /\\(?='|$)/;
 const FILTER_DELIMITER_REGEX = /\{%\s*(?:filter\b([^%}]*)|(endfilter))\s*%\}/g;
 const LIKE_OPERATOR_REGEX = /\bI?LIKE\b/i;
 const FILTER_NUMBER_REGEX = /^-?\d+(\.\d+)?(e[+-]?\d+)?$/i;
@@ -352,9 +353,16 @@ export function isValidFilterTextValue(value: string, valueType: StoryFilterValu
 	}
 }
 
+/**
+ * Doubling quotes is the one escape every dialect shares. MySQL, BigQuery, Snowflake, Databricks and ClickHouse
+ * also read a backslash as an escape, so one before a quote or at the end would let the value close the literal.
+ */
 export function quoteSqlString(value: string): string {
 	if (value.includes('\0')) {
 		throw new Error('Filter values cannot contain null bytes.');
+	}
+	if (BACKSLASH_BEFORE_QUOTE_OR_END_REGEX.test(value)) {
+		throw new Error('Filter values cannot end with a backslash or contain one before a quote.');
 	}
 	return `'${value.replace(/'/g, "''")}'`;
 }

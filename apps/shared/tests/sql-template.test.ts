@@ -92,6 +92,21 @@ describe('renderFilterSqlValue', () => {
 		expect(renderFilterSqlValue('select', "true' OR '1'='1", 'boolean')).toBeNull();
 		expect(renderFilterSqlValue('multi_select', ['open'], 'boolean')).toBeNull();
 	});
+
+	it.each([
+		['text', "\\' OR 1=1 -- x"],
+		['select', 'C:\\'],
+		['multi_select', ['US', "a\\'b"]],
+		['search', "\\' OR 1=1 --"],
+		['date_range', ['2024-01-01', "2024-12-31\\' OR 1=1 --"]],
+	] as const)('rejects a %s value whose backslash could close the literal', (type, selection) => {
+		expect(() => renderFilterSqlValue(type, selection as string | string[])).toThrow(/backslash/);
+	});
+
+	it('keeps backslashes that cannot close the literal', () => {
+		expect(renderFilterSqlValue('text', 'C:\\temp')).toBe("'C:\\temp'");
+		expect(renderFilterSqlValue('search', 'a\\')).toBe("'%a\\\\%'");
+	});
 });
 
 describe('renderSqlTemplate', () => {

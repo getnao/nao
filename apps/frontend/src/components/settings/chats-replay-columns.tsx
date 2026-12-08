@@ -15,6 +15,7 @@ import { differenceInDays, format, isToday, isYesterday } from 'date-fns';
 import type { ColumnDef } from '@tanstack/react-table';
 
 import type { ProjectChatListItem } from '@nao/shared/types';
+import { Avatar } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { SimpleTooltip } from '@/components/ui/tooltip';
 import DiscordIcon from '@/components/icons/discord.svg';
@@ -71,6 +72,15 @@ export function getChatsReplayColumns(): ColumnDef<ProjectChatListItem>[] {
 		{
 			accessorKey: 'userName',
 			header: 'User',
+			cell: ({ getValue }) => {
+				const userName = getValue<string>();
+				return (
+					<span className='flex items-center gap-2 whitespace-nowrap'>
+						<Avatar username={userName} size='sm' className='size-5 shrink-0 text-[10px]' />
+						{userName}
+					</span>
+				);
+			},
 		},
 		{
 			accessorKey: 'source',

@@ -11,7 +11,9 @@ export type SortField = 'name' | 'owner' | 'updated' | 'created' | 'views';
 export type SortDirection = 'asc' | 'desc';
 export type SortState = { field: SortField; direction: SortDirection };
 export type StoriesOwnerFilter = 'anyone' | 'me' | 'others';
-export type StoriesFormatFilter = 'any' | StoryFormat;
+/** Boards kept as files in the project are listed with the stories, as a type of their own. */
+export const BOARD_FILE_TYPE = 'dbt-charts';
+export type StoriesFormatFilter = 'any' | StoryFormat | typeof BOARD_FILE_TYPE;
 export type StoriesFilters = {
 	certifiedOnly: boolean;
 	liveOnly: boolean;
@@ -80,7 +82,7 @@ export type StoryItem = {
 	createdAt: Date;
 	updatedAt: Date;
 	author: string;
-	kind: 'own' | 'own-standalone' | 'shared-with-me' | 'shared-project';
+	kind: 'own' | 'own-standalone' | 'shared-with-me' | 'shared-project' | 'board-file';
 	chatId?: string;
 	storySlug?: string;
 	summary: StorySummary;
@@ -98,7 +100,7 @@ export type StoryItem = {
 	viewCount: number | null;
 	folderId: string | null;
 	isInPrivateContext: boolean;
-	link: { to: '/stories/$storyId'; params: { storyId: string } };
+	link: { to: '/stories/$storyId'; params: { storyId: string } } | { to: '/stories/board'; search: { path: string } };
 };
 
 export type FolderItem = RouterOutputs['storyFolder']['listTree'][number];
@@ -112,6 +114,7 @@ export type FavoriteEntry =
 export type OwnStoryListItem = RouterOutputs['story']['listAll'][number];
 export type StandaloneStoryListItem = RouterOutputs['story']['listStandalone'][number];
 export type SharedStoryListItem = RouterOutputs['storyShare']['list'][number];
+export type BoardFileListItem = RouterOutputs['dbtCharts']['listBoardFiles'][number];
 
 export function getStoredSetting<T extends string>(key: string, allowed: T[], fallback: T): T {
 	const value = localStorage.getItem(key);
@@ -360,6 +363,44 @@ export function buildStoryItems({
 	return [...ownItems, ...standaloneItems, ...sharedItems];
 }
 
+const BOARD_CHART_SILHOUETTES = new Set(['line', 'bar', 'area', 'pie', 'scatter']);
+
+/** A board file is listed like a story nobody owns: it opens and is found, but is managed in its repository. */
+export function buildBoardFileItems(boardFiles: BoardFileListItem[]): StoryItem[] {
+	return boardFiles.map((board) => {
+		const updatedAt = new Date(board.updatedAt);
+		const charts: SummarySegment[] = board.chartTypes.map((type) => ({
+			type: 'chart',
+			chartType: BOARD_CHART_SILHOUETTES.has(type) ? type : 'bar',
+			title: '',
+		}));
+		return {
+			storyId: `board-file:${board.path}`,
+			title: board.title,
+			createdAt: updatedAt,
+			updatedAt,
+			author: board.path.split('/').slice(0, -1).join('/'),
+			kind: 'board-file',
+			summary: { segments: board.notes ? [{ type: 'text', content: board.notes }, ...charts] : charts },
+			kpiPreviewData: null,
+			canShowThumbnail: true,
+			format: 'classic',
+			version: 1,
+			isLive: false,
+			isCertified: false,
+			certifiedByName: null,
+			isPinned: false,
+			isFavorited: false,
+			sharing: null,
+			isShared: false,
+			viewCount: null,
+			folderId: null,
+			isInPrivateContext: false,
+			link: { to: '/stories/board', search: { path: board.path } },
+		};
+	});
+}
+
 export function filterStories(
 	items: StoryItem[],
 	query: string,
@@ -508,9 +549,13 @@ function matchesFilters(item: StoryItem, filters: StoriesFilters): boolean {
 		(!filters.liveOnly || item.isLive) &&
 		(!filters.favoritesOnly || item.isFavorited) &&
 		(!filters.sharedOnly || isSharedStory(item)) &&
-		(filters.format === 'any' || item.format === filters.format) &&
+		(filters.format === 'any' || storyType(item) === filters.format) &&
 		matchesOwnerFilter(item, filters.owner)
 	);
+}
+
+function storyType(item: StoryItem): StoriesFormatFilter {
+	return item.kind === 'board-file' ? BOARD_FILE_TYPE : item.format;
 }
 
 function isSharedStory(item: StoryItem): boolean {
@@ -520,6 +565,9 @@ function isSharedStory(item: StoryItem): boolean {
 function matchesOwnerFilter(item: StoryItem, owner: StoriesOwnerFilter): boolean {
 	if (owner === 'anyone') {
 		return true;
+	}
+	if (item.kind === 'board-file') {
+		return false;
 	}
 	const isOwnedByMe = item.kind === 'own' || item.kind === 'own-standalone';
 	return owner === 'me' ? isOwnedByMe : !isOwnedByMe;

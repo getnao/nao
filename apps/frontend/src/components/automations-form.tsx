@@ -745,7 +745,8 @@ function TriggersSection({
 	hasError: boolean;
 	disabled: boolean;
 }) {
-	const canAddTrigger = !hasSchedule || !webhookEnabled || canAddNaoEventTrigger(eventTriggers);
+	const canAddTrigger =
+		!hasSchedule || !webhookEnabled || canAddNaoEventTrigger(eventTriggers, { canUseChatFeedback });
 
 	return (
 		<section className='grid gap-1.5'>
@@ -780,6 +781,7 @@ function TriggersSection({
 						scheduleAdded={hasSchedule}
 						webhookAdded={webhookEnabled}
 						eventTriggers={eventTriggers}
+						canUseChatFeedback={canUseChatFeedback}
 						onAddSchedule={onAddSchedule}
 						onAddWebhook={onAddWebhook}
 						onAddEventTrigger={onAddEventTrigger}
@@ -958,6 +960,7 @@ function AddTriggerMenu({
 	scheduleAdded,
 	webhookAdded,
 	eventTriggers,
+	canUseChatFeedback,
 	onAddSchedule,
 	onAddWebhook,
 	onAddEventTrigger,
@@ -966,6 +969,7 @@ function AddTriggerMenu({
 	scheduleAdded: boolean;
 	webhookAdded: boolean;
 	eventTriggers: AutomationEventTriggers;
+	canUseChatFeedback: boolean;
 	onAddSchedule: () => void;
 	onAddWebhook: () => void;
 	onAddEventTrigger: (eventType: NaoEventType) => void;
@@ -995,7 +999,11 @@ function AddTriggerMenu({
 					{webhookAdded && <span className='ml-auto text-xs text-muted-foreground'>Added</span>}
 				</DropdownMenuItem>
 				<DropdownMenuSeparator />
-				<NaoEventsSubmenu eventTriggers={eventTriggers} onAdd={onAddEventTrigger} />
+				<NaoEventsSubmenu
+					eventTriggers={eventTriggers}
+					context={{ canUseChatFeedback }}
+					onAdd={onAddEventTrigger}
+				/>
 			</DropdownMenuContent>
 		</DropdownMenu>
 	);
@@ -2076,15 +2084,21 @@ function normalizeAutomationValue(value: AutomationFormValue): AutomationFormVal
 	};
 }
 
-function normalizeEventTriggers({ feedback }: AutomationEventTriggers): AutomationEventTriggers {
-	if (!feedback) {
-		return {};
-	}
+function normalizeEventTriggers({
+	feedback,
+	test_run,
+	recommendation_run,
+}: AutomationEventTriggers): AutomationEventTriggers {
 	return {
-		feedback: {
+		feedback: feedback && {
 			enabled: feedback.enabled,
 			votes: [...feedback.votes].sort(),
 			sources: [...feedback.sources].sort(),
+		},
+		test_run: test_run && { enabled: test_run.enabled, outcomes: [...test_run.outcomes].sort() },
+		recommendation_run: recommendation_run && {
+			enabled: recommendation_run.enabled,
+			outcomes: [...recommendation_run.outcomes].sort(),
 		},
 	};
 }

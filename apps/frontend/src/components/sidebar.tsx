@@ -9,6 +9,7 @@ import { SidebarBackToApp } from './sidebar-back-to-app';
 import { SidebarCommunity } from './sidebar-community';
 import { SidebarMenuNav } from './sidebar-menu-nav';
 import { SidebarSettingsNav } from './sidebar-settings-nav';
+import { SidebarTasks } from './sidebar-tasks';
 import { SidebarUserMenu } from './sidebar-user-menu';
 import { SidebarVersionNotice } from './sidebar-version-notice';
 import { Spinner } from './ui/spinner';
@@ -25,6 +26,7 @@ import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { TrialOnboardingBanner } from '@/components/onboarding/trial-onboarding-banner';
 import { useSidebar } from '@/contexts/sidebar';
+import { useCanUseSqlEditor } from '@/hooks/use-sql-assist';
 import { useCanManagePersonalSkills } from '@/hooks/use-can-manage-personal-skills';
 import { brandingAssetUrl, useBranding } from '@/hooks/use-branding';
 import { useChatViewPreferences } from '@/hooks/use-chat-view-preferences';
@@ -33,6 +35,7 @@ import { useCloudSetupState } from '@/hooks/use-cloud-setup-state';
 import { resetLastAppLocation, useTrackLastAppLocation } from '@/hooks/use-last-app-location';
 import { useIsCloud } from '@/hooks/use-nao-mode';
 import { useProjectSwitch } from '@/hooks/use-project-switch';
+import { useSidebarMode } from '@/hooks/use-sidebar-mode';
 import { useSidebarSectionOpen } from '@/hooks/use-sidebar-section-open';
 import { useTimeAgo } from '@/hooks/use-time-ago';
 import { getActiveProjectId, setActiveProjectId } from '@/lib/active-project';
@@ -72,6 +75,7 @@ export function Sidebar() {
 	const { isAdmin, isContextAdmin, isOrgAdmin, isViewer } = usePermissions();
 	const canSeeAdvancedSettings = useCanSeeAdvancedSettings();
 	const canManagePersonalSkills = useCanManagePersonalSkills();
+	const canUseSqlEditor = useCanUseSqlEditor();
 	const showContextHub = isAdmin || isContextAdmin || canManagePersonalSkills;
 	const isCloud = useIsCloud();
 	const betaAutomationsEnabled = config.data?.betaAutomationsEnabled === true;
@@ -80,6 +84,7 @@ export function Sidebar() {
 	const unreadAutomationRunCount = useUnreadAutomationRunCount(showAutomations, project.data?.id).data ?? 0;
 	const hasInboxActivity = unreadCount > 0 || unreadAutomationRunCount > 0;
 	const { groupBy, filters, setGroupBy, toggleFilter } = useChatViewPreferences();
+	const [sidebarMode] = useSidebarMode();
 
 	const locationPath = useRouterState({ select: (s) => s.location.pathname });
 	const isSettingsRoute = matchRoute({ to: '/settings', fuzzy: true });
@@ -243,6 +248,7 @@ export function Sidebar() {
 								canCreateChat: !isViewer,
 								canSeeAutomations: showAutomations,
 								canSeeContextHub: showContextHub,
+								canSeeSqlEditor: canUseSqlEditor,
 								hasInboxActivity,
 							}}
 						/>
@@ -262,6 +268,12 @@ export function Sidebar() {
 					isCloudBillingEnabled={config.data?.cloudBillingEnabled === true}
 					isOrgAdmin={isOrgAdmin}
 					isTrial={project.data === null}
+				/>
+			) : sidebarMode === 'tasks' ? (
+				<SidebarTasks
+					isCollapsed={effectiveIsCollapsed}
+					isViewer={isViewer}
+					resumeOnboarding={(project.isSuccess && project.data === null) || limbo}
 				/>
 			) : (
 				<>
@@ -384,7 +396,9 @@ function SidebarNav({
 		},
 		refetchOnWindowFocus: 'always',
 	});
-	const onboardingNeedsAttention = activeOnboardingJob.data?.status === 'awaiting_context';
+	const onboardingNeedsAttention =
+		activeOnboardingJob.data?.status === 'awaiting_sources' ||
+		activeOnboardingJob.data?.status === 'awaiting_context';
 
 	const groups = groupedChats?.groups.map((group) => ({
 		...group,

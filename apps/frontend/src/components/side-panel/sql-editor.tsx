@@ -1,25 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Editor, useMonaco } from '@monaco-editor/react';
 import { validateSqlFilterTemplate } from '@nao/shared/sql-template';
 import { useMutation } from '@tanstack/react-query';
 import { AlertTriangle, Loader2, Play, Save } from 'lucide-react';
 import { usePanelRef } from 'react-resizable-panels';
 import { ResizableSeparator, ResizablePanel, ResizablePanelGroup } from '../ui/resizable';
-import type { Monaco } from '@monaco-editor/react';
 import type { executeSql } from '@nao/shared/tools';
 import type { editor } from 'monaco-editor';
 
 import { useOptionalAgentContext } from '@/contexts/agent.provider';
-import { useEditorTheme } from '@/hooks/use-editor-theme';
 import { usePublishSavedQuery } from '@/hooks/use-publish-saved-query';
 import { useQueryRowsSource, useServerPaginatedRows } from '@/hooks/use-query-rows';
+import { useSqlAssist } from '@/hooks/use-sql-assist';
 import { FixInChatButton } from '@/components/fix-in-chat-button';
 import { SidePanelHeader } from '@/components/side-panel/side-panel-header';
+import { SqlCodeEditor } from '@/components/sql-editor/sql-code-editor';
 import { TableDisplay } from '@/components/tool-calls/display-table';
 import { Button } from '@/components/ui/button';
 import { applyExecuteSqlResultToMessages } from '@/lib/execute-sql-messages';
 import { formatSQL } from '@/lib/sql-formatter';
-import { SQL_SHIKI_THEME, setupSqlHighlighting } from '@/lib/sql-shiki-theme';
 import { trpc } from '@/main';
 
 const RESULTS_MIN_HEIGHT = 240;
@@ -50,9 +48,6 @@ interface SqlQueryEditorProps extends SqlEditorProps {
 
 /** SQL editor with run / save & run actions and the result table underneath. */
 export function SqlQueryEditor({ input, output, toolCallId, editable = false, onOutputChange }: SqlQueryEditorProps) {
-	const monaco = useMonaco();
-	const editorTheme = useEditorTheme();
-	const [shikiReady, setShikiReady] = useState(false);
 	const agent = useOptionalAgentContext();
 	const publishSavedQuery = usePublishSavedQuery();
 	const queryId = output.id;
@@ -76,27 +71,6 @@ export function SqlQueryEditor({ input, output, toolCallId, editable = false, on
 	onOutputChangeRef.current = onOutputChange;
 
 	useEffect(() => {
-		if (!monaco) {
-			return;
-		}
-		let active = true;
-		setupSqlHighlighting(monaco).then(() => {
-			if (active) {
-				setShikiReady(true);
-			}
-		});
-		return () => {
-			active = false;
-		};
-	}, [monaco]);
-
-	const themeName = shikiReady
-		? editorTheme === 'vs-dark'
-			? SQL_SHIKI_THEME.dark
-			: SQL_SHIKI_THEME.light
-		: editorTheme;
-
-	useEffect(() => {
 		setSqlQuery(input.sql_query);
 		setSavedSql(input.sql_query);
 		setPreviewOutput(output);
@@ -105,6 +79,7 @@ export function SqlQueryEditor({ input, output, toolCallId, editable = false, on
 
 	const canEdit = Boolean(editable && queryId && !agent?.isReadonly);
 	const isDirty = sqlQuery !== savedSql;
+	const assist = useSqlAssist(input.database_id ?? undefined, canEdit);
 	const validationIssues = useMemo(() => (canEdit ? validateSqlFilterTemplate(sqlQuery) : []), [canEdit, sqlQuery]);
 
 	const previewMutation = useMutation(trpc.sql.previewQuery.mutationOptions());
@@ -217,7 +192,7 @@ export function SqlQueryEditor({ input, output, toolCallId, editable = false, on
 	);
 
 	const handleEditorMount = useCallback(
-		(instance: editor.IStandaloneCodeEditor, _monaco: Monaco) => {
+		(instance: editor.IStandaloneCodeEditor) => {
 			editorRef.current = instance;
 
 			let fitted = false;
@@ -290,28 +265,15 @@ export function SqlQueryEditor({ input, output, toolCallId, editable = false, on
 					className='relative w-full group'
 				>
 					<div className='w-full h-full overflow-auto [&_span]:font-mono pl-2'>
-						<Editor
+						<SqlCodeEditor
 							value={canEdit ? sqlQuery : formatSQL(input.sql_query, output.dialect)}
-							onChange={canEdit ? (value) => setSqlQuery(value ?? '') : undefined}
+							onChange={canEdit ? setSqlQuery : undefined}
 							onMount={handleEditorMount}
-							language='sql'
-							theme={themeName}
+							readOnly={!canEdit}
+							assist={assist}
 							options={{
-								readOnly: !canEdit,
-								minimap: {
-									enabled: false,
-								},
-								folding: false,
 								lineNumbers: canEdit ? 'on' : 'off',
-								scrollbar: {
-									horizontal: 'hidden',
-									vertical: 'hidden',
-								},
-								scrollBeyondLastLine: false,
-								padding: {
-									top: 16,
-									bottom: 16,
-								},
+								scrollbar: { horizontal: 'hidden', vertical: 'hidden' },
 								wordWrap: 'on',
 							}}
 						/>

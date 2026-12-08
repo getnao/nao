@@ -336,7 +336,6 @@ class TemplateEngine:
         response = client.converse(
             modelId=model,
             messages=[{"role": "user", "content": [{"text": prompt_text}]}],
-            inferenceConfig={"temperature": 0},
         )
 
         content_blocks = response.get("output", {}).get("message", {}).get("content", [])
@@ -483,20 +482,6 @@ class TemplateEngine:
                     templates.add(f"{prefix}/{path.relative_to(user_dir)}")
 
         return sorted(templates)
-
-    def is_user_override(self, template_name: str) -> bool:
-        """Check if a template is a user override.
-
-        Args:
-            template_name: Name of the template to check
-
-        Returns:
-            True if the user has provided a custom template
-        """
-        if not self.user_templates_dir:
-            return False
-        user_template = self.user_templates_dir / template_name
-        return user_template.exists()
 
 
 # Global template engine instance (lazily initialized)

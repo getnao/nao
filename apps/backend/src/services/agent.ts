@@ -29,7 +29,6 @@ import {
 	ModelMessage,
 	type OutputInterface,
 	type PrepareStepResult,
-	pruneMessages,
 	stepCountIs,
 	type StepResult,
 	type StopCondition,
@@ -79,7 +78,13 @@ import {
 import type { ModelCosts, ModelInferenceSettings } from '../types/llm';
 import { Provider } from '../types/messaging-provider';
 import { ChatlessToolContext, McpToolContext, QueryResult, ToolContext } from '../types/tools';
-import { convertToTokenUsage, findLastUserMessage, getLastUserMessageText, settleToolParts } from '../utils/ai';
+import {
+	convertToTokenUsage,
+	excludeFailedRequests,
+	findLastUserMessage,
+	getLastUserMessageText,
+	settleToolParts,
+} from '../utils/ai';
 import { assertBudgetNotExceeded } from '../utils/budget';
 import { normalizeCitationMarkersStream } from '../utils/citation-markers-stream';
 import { drainUIMessageStream } from '../utils/drain-ui-message-stream';
@@ -103,6 +108,7 @@ import { scheduleSaveLlmInferenceRecord } from '../utils/schedule-task';
 import { AnchoredSteer, insertSteerMessages, splitSteeredMessages } from '../utils/steering';
 import { STORY_LIBRARY_MOUNT } from '../utils/story-library';
 import { sanitizeTitle, TITLE_MAX_OUTPUT_TOKENS, titleFromPrompt, titleGenerationUserMessage } from '../utils/title';
+import { collectToolErrors } from '../utils/tool-errors-stream';
 import { isStoragePath } from '../utils/tools';
 import { formatErrorMessageForUI, truncateMiddle } from '../utils/utils';
 import { replaceForeignWebToolParts } from '../utils/web-tool-parts';
@@ -113,6 +119,7 @@ import { appendChatArtifacts, collapseStoryToolOutputs, safeGetChatArtifacts } f
 import { assertProjectCloudBillingAccess, assertProjectUserHasSeat } from './cloud-billing-access.service';
 import { compactionService, RunCompaction } from './compaction';
 import { assertManagedAiCreditsAvailable } from './credit-wallet.service';
+import { canDrawBoards } from './dbt-charts.service';
 import { mcpService } from './mcp';
 import { memoryService } from './memory';
 import { hasNaoInternalMcpTools } from './nao-internal-mcp';
@@ -122,6 +129,7 @@ import { answerWithoutAgent } from './quick-answer';
 import { sandboxSecretService } from './sandbox-secret.service';
 import { resolveSemanticLayerMode } from './semantic-layer.service';
 import { skillService } from './skill';
+import { readableSourcesFromSettings } from './source-reader';
 import { buildRunSqlQueryTag, type SqlQuerySource } from './sql-query-tag.service';
 import { isStorageEnabled } from './storage';
 import { canGrepUserFiles } from './storage/user-files';
@@ -305,7 +313,11 @@ async function _buildContextBase(opts: {
 		projectId: opts.projectId,
 		supportsCustomCharts: opts.supportsCustomCharts !== false,
 		agentSettings,
-		semanticLayerMode: resolveSemanticLayerMode(projectFolder, agentSettings),
+		semanticLayerMode: resolveSemanticLayerMode(
+			projectFolder,
+			agentSettings,
+			contextAccess.semanticLayerModeOverride,
+		),
 		sqlQueryTag,
 		envVars,
 		warehouseTableAccess: contextAccess.warehouseTableAccess,
@@ -428,6 +440,7 @@ export class AgentService {
 			contextFolder: options.contextFolder,
 		});
 		toolContext.linkedStory = await resolveLinkedStory(chat);
+		toolContext.readsPastChats = !profile.excludesMemories;
 		const webTools = await this._resolveWebTools(chat.projectId, resolvedLlmSelectedModel, agentSettings);
 		const agentTools = await profile.tools({ chat, agentSettings, toolContext, webTools, customBoundaries });
 		const userGroupAccess = resolveAgentUserGroupAccess(toolContext.userGroupFeatures, agentTools);
@@ -674,7 +687,7 @@ export class AgentManager {
 			),
 			this._steers,
 		);
-		const stepMessages = this._addCache(this._pruneFollowUpCalls(conversationMessages));
+		const stepMessages = this._addCache(conversationMessages);
 		return {
 			...this._profile.stepTools?.(steps),
 			messages: stepMessages,
@@ -733,6 +746,7 @@ export class AgentManager {
 		let result: StreamTextResult<AgentTools, OutputInterface> | undefined;
 		const assistantMessageId = crypto.randomUUID();
 		this._usageContext.messageId = assistantMessageId;
+		const toolErrors = new Set<unknown>();
 		const handleError = (err: unknown): string => {
 			error = err;
 			logger.error(`Agent stream error: ${String(err)}`, {
@@ -741,6 +755,9 @@ export class AgentManager {
 				context: { chatId: this.chat.id, modelId: this._modelSelection.modelId },
 			});
 			return formatErrorMessageForUI(err);
+		};
+		const handleStreamPartError = (err: unknown): string => {
+			return toolErrors.has(err) ? formatErrorMessageForUI(err) : handleError(err);
 		};
 
 		return createUIMessageStream<UIMessage>({
@@ -777,7 +794,7 @@ export class AgentManager {
 				result = await this._agent.stream({
 					messages,
 					abortSignal: this._abortController.signal,
-					experimental_transform: normalizeCitationMarkersStream(),
+					experimental_transform: [normalizeCitationMarkersStream(), collectToolErrors(toolErrors)],
 				});
 				this._streamResult = result;
 
@@ -793,7 +810,7 @@ export class AgentManager {
 				writer.merge(
 					result.toUIMessageStream({
 						sendStart: false,
-						onError: handleError,
+						onError: handleStreamPartError,
 					}),
 				);
 			},
@@ -852,7 +869,7 @@ export class AgentManager {
 		chatUrl?: string,
 		storyFilters?: ShownStoryFilters,
 	): Promise<ModelMessage[]> {
-		const settledUiMessages = await settleToolParts(uiMessages);
+		const settledUiMessages = await settleToolParts(excludeFailedRequests(uiMessages));
 		const artifacts = await safeGetChatArtifacts(this.chat.id, settledUiMessages, this.chat.projectId);
 		const uiMessagesWithPortableWebTools = replaceForeignWebToolParts(
 			settledUiMessages,
@@ -962,6 +979,7 @@ export class AgentManager {
 				personalSkills: this._toolContext.personalSkills,
 				customCharts,
 				mapBoundaries,
+				readableSources: readableSourcesFromSettings(this._toolContext.agentSettings),
 				mcpServers,
 				sandboxSecrets,
 				trustedStories,
@@ -976,6 +994,10 @@ export class AgentManager {
 					savedFilesEnabled: isStorageEnabled(),
 					canGrepSavedFiles: canGrepUserFiles(),
 					customStoriesEnabled: customStoryAuthoringError(this._toolContext.userGroupFeatures) === null,
+					dbtChartsEnabled: canDrawBoards(this._toolContext),
+					canMakeStoriesLive:
+						mcpServers.includes(NAO_INTERNAL_MCP_SERVER) &&
+						this._toolContext.userGroupFeatures.includes('storyCreation'),
 				},
 			}),
 		);
@@ -1402,15 +1424,6 @@ export class AgentManager {
 	 */
 	private _addCache(messages: ModelMessage[]): ModelMessage[] {
 		return addPromptCache(messages, this._modelSelection);
-	}
-
-	/** Keeps only the latest `suggest_follow_ups` call, which asks the model for its answer. */
-	private _pruneFollowUpCalls(messages: ModelMessage[]): ModelMessage[] {
-		return pruneMessages({
-			messages,
-			toolCalls: [{ tools: ['suggest_follow_ups'], type: 'before-last-message' }],
-			emptyMessages: 'remove',
-		});
 	}
 
 	getModelId(): string {

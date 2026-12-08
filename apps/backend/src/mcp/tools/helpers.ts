@@ -8,6 +8,7 @@ import { insertMcpChartEmbed, insertMcpMapEmbed } from '../../queries/mcp-embed.
 import { getMcpQueryData, upsertMcpQueryData } from '../../queries/mcp-query-data.queries';
 import type { UserStoryRow } from '../../queries/story.queries';
 import * as storyQueries from '../../queries/story.queries';
+import { findReadableSharedStory } from '../../services/shared-story.service';
 import { validateMapConfig } from '../../utils/display-map-validate';
 import { logger } from '../../utils/logger';
 import {
@@ -50,6 +51,23 @@ export async function resolveStory(
 		throw new Error(`Story not found: ${storyId}`);
 	}
 	return story;
+}
+
+/** Resolves a story the user owns or that is shared with them; `storyId` may also be its legacy share id. */
+export async function resolveReadableStory(
+	storyId: string,
+	ctx: Pick<McpContext, 'projectId' | 'userId'>,
+): Promise<UserStoryRow> {
+	const ownStory = await storyQueries.getStoryByIdForUser(storyId, ctx.userId);
+	if (ownStory?.projectId === ctx.projectId) {
+		return ownStory;
+	}
+	const share = await findReadableSharedStory(storyId, ctx.projectId, ctx.userId);
+	const sharedStory = share ? await storyQueries.getStoryWithLatestVersion(share.storyId) : null;
+	if (!sharedStory) {
+		throw new Error(`Story not found: ${storyId}`);
+	}
+	return sharedStory;
 }
 
 export async function fetchLatestStoryVersion(story: Pick<UserStoryRow, 'chatId' | 'id' | 'slug'>) {
