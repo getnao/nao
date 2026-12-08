@@ -271,7 +271,7 @@ describe('ShareDialog', () => {
 		fireEvent.click(screen.getByRole('checkbox', { name: 'Share with my row-level data rights' }));
 		expect(
 			screen.getByText(
-				/Viewers will see your rows, in the tables and columns they can already access\. An admin must approve it first/,
+				/Viewers will see your rows, in the tables and columns they can already access\. Editors keep their own rows, since they can change the story.s queries\. An admin must approve it first/,
 			),
 		).toBeTruthy();
 		await act(async () => {
