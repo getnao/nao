@@ -59,7 +59,8 @@ export function GuestCodeForm({
 		<div className='mx-auto flex w-full max-w-sm flex-col gap-4 px-4 py-16'>
 			<h1 className='text-lg font-medium'>Enter your one-time code</h1>
 			<p className='text-sm text-muted-foreground'>
-				We sent a 6-digit code to the invited email. It expires in 10 minutes.
+				We sent a 6-digit code to the invited email. It expires in 10 minutes, and asking again within 30
+				seconds keeps the same code.
 			</p>
 			<form
 				className='flex flex-col gap-3'
