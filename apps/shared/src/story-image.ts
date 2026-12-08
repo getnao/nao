@@ -45,7 +45,6 @@ const IMAGE_CALL_PATTERN = /\bImage\b|\.image\(/;
 const TEMPLATE_EXPRESSION_PATTERN = /\$\{([^}]*)\}/;
 const ROW_FIELD_PATTERN = /^\s*[A-Za-z_$][\w$]*(?:\??\.[A-Za-z_$][\w$]*)*\s*$/;
 const ROW_FIELD_SEPARATOR = /\??\./;
-const IDENTIFIER_PATTERN = /^[A-Za-z_$][\w$]*$/;
 const PROPERTY_ACCESS_PATTERN = /\??\.\s*([A-Za-z_$][\w$]*)/g;
 
 type StoryRow = Record<string, unknown>;
@@ -226,19 +225,19 @@ function templateExpressions(template: string): string[] {
 	return template.split(TEMPLATE_EXPRESSION_PATTERN).filter((_part, index) => index % 2 === 1);
 }
 
-/** The columns an expression reads: `row.key` and `encodeURIComponent(row.key)` read `key`, a bare `key` reads `key`. */
+/** The columns an expression reads, like `key` in `encodeURIComponent(row.key)`; a bare variable names no column. */
 function expressionFields(expression: string): string[] {
-	const trimmed = expression.trim();
-	if (IDENTIFIER_PATTERN.test(trimmed)) {
-		return [trimmed];
-	}
-	return [...trimmed.matchAll(PROPERTY_ACCESS_PATTERN)].map((match) => match[1]);
+	return [...expression.matchAll(PROPERTY_ACCESS_PATTERN)].map((match) => match[1]);
 }
 
 function fieldValues(row: StoryRow, fields: string[]): string[] {
 	return fields.flatMap((field) => {
 		const value = Object.hasOwn(row, field) ? row[field] : undefined;
-		return isTemplateValue(value) ? [String(value), encodeURIComponent(String(value))] : [];
+		if (!isTemplateValue(value)) {
+			return [];
+		}
+		const text = String(value);
+		return [text, encodeURIComponent(text), encodeURI(text)];
 	});
 }
 

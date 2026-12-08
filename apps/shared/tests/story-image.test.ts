@@ -97,6 +97,7 @@ describe('isStoryImageFilledFromRows', () => {
 	const templates = [
 		'gs://acme-assets/${encodeURIComponent(row.key)}.png',
 		'gs://acme-assets/${row.folder}/${row.key}.jpg',
+		'gs://acme-assets/${customerId}.gif',
 	];
 	const queries = {
 		products: {
@@ -112,6 +113,7 @@ describe('isStoryImageFilledFromRows', () => {
 		['a URL-encoded value of the named column', 'gs://acme-assets/Team%20photo.png', true],
 		['values of one row, a folder holding a slash', 'gs://acme-assets/brand/2024/logo.jpg', true],
 		['a value of a column the template does not name', 'gs://acme-assets/private.png', false],
+		['a bare variable, which names no column', 'gs://acme-assets/private.gif', false],
 		['values taken from two rows', 'gs://acme-assets/team/logo.jpg', false],
 		['a value no row holds', 'gs://acme-assets/secret.png', false],
 		['another bucket', 'gs://other-bucket/logo.png', false],
