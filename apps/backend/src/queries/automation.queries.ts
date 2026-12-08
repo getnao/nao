@@ -813,7 +813,10 @@ function parseChartPart(
 	};
 }
 
-/** The new owner also gets the chats of past runs, so they can read them. */
+/**
+ * The new owner also gets the chats of past runs, so they can read them. Their stories stop sharing with the owner's
+ * row-level data rights: an admin approved the previous owner's rows, not the new owner's.
+ */
 async function moveAutomationsToOwner(tx: DBTransaction, where: SQL | undefined, newOwnerId: string): Promise<number> {
 	const moved = await tx
 		.update(s.automation)
@@ -838,5 +841,11 @@ async function moveAutomationsToOwner(tx: DBTransaction, where: SQL | undefined,
 			),
 		);
 	await tx.update(s.chat).set({ userId: newOwnerId }).where(inArray(s.chat.id, runChatIds)).execute();
+	const runStoryIds = tx.select({ id: s.story.id }).from(s.story).where(inArray(s.story.chatId, runChatIds));
+	await tx
+		.update(s.sharedStory)
+		.set({ rowSecurityBypass: null })
+		.where(inArray(s.sharedStory.storyId, runStoryIds))
+		.execute();
 	return moved.length;
 }
