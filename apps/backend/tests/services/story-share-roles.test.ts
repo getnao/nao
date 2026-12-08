@@ -375,11 +375,34 @@ describe('story edit rights shared through roles', () => {
 		expect(await rowSecurityBypass()).toBe('pending');
 	});
 
-	it("approves the owner's row-level data rights at once when an admin turns them on", async () => {
+	it("approves the owner's row-level data rights at once when an admin turns them on, and tells the owner", async () => {
 		await save({ users: [viewer(VIEWER_ID)], bypassRowSecurity: true }, ADMIN);
 
 		expect(await rowSecurityBypass()).toBe('approved');
 		expect(askAdminsToReviewRowSecurity).not.toHaveBeenCalled();
+		expect(notifyRowSecurityBypassDecided).toHaveBeenCalledWith(
+			expect.objectContaining({ ownerId: OWNER_ID, isApproved: true }),
+		);
+	});
+
+	it.each([
+		{
+			name: 'keeps a pending request when an admin saves without deciding',
+			bypassRowSecurity: true,
+			expected: 'pending',
+		},
+		{
+			name: 'declines a pending request an admin turns off, and tells the owner',
+			bypassRowSecurity: false,
+			expected: null,
+		},
+	])('$name', async ({ bypassRowSecurity, expected }) => {
+		await save({ users: [viewer(VIEWER_ID)], bypassRowSecurity: true });
+
+		await save({ users: [viewer(VIEWER_ID), viewer(EDITOR_ID)], bypassRowSecurity }, ADMIN);
+
+		expect(await rowSecurityBypass()).toBe(expected);
+		expect(vi.mocked(notifyRowSecurityBypassDecided).mock.calls.length).toBe(expected === null ? 1 : 0);
 	});
 
 	it.each([

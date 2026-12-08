@@ -595,7 +595,7 @@ function RowSecurityBypassOption({
 
 function describeRowSecurityBypassStatus(rowSecurity: NonNullable<ShareModel['rowSecurity']>): string {
 	if (rowSecurity.bypass === 'approved') {
-		return 'An admin approved it. Sharing with new people needs a new approval.';
+		return 'An admin approved it. If someone other than an admin adds people or groups, it needs approval again.';
 	}
 	if (rowSecurity.bypass === 'pending') {
 		return 'Waiting for an admin to approve it: until then, viewers see their own rows.';
