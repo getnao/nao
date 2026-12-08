@@ -187,6 +187,41 @@ export async function notifyStoryRefreshFailed(params: {
 	});
 }
 
+/** Tells the owner what an automatic fix found and did, and whether the story refreshes again. */
+export async function notifyStoryAutoFix(params: {
+	projectId: string;
+	ownerId: string;
+	storyId: string;
+	storyTitle: string;
+	errorMessage: string;
+	outcome: 'fixed' | 'still_failing' | 'not_fixed';
+	summary: string;
+}): Promise<void> {
+	const payload: StoryRefreshNotificationPayload = {
+		kind: 'story_refresh',
+		storyId: params.storyId,
+		status: params.outcome === 'fixed' ? 'refreshed' : 'failed',
+		trigger: 'schedule',
+		storyTitle: params.storyTitle,
+	};
+	const titles: Record<typeof params.outcome, string> = {
+		fixed: `nao fixed ${params.storyTitle}`,
+		still_failing: `nao changed ${params.storyTitle}, but its refresh still fails`,
+		not_fixed: `nao could not fix ${params.storyTitle}`,
+	};
+	await notify({
+		userId: params.ownerId,
+		projectId: params.projectId,
+		category: 'story_refresh',
+		title: titles[params.outcome],
+		body: `The scheduled refresh failed: ${params.errorMessage}\n\n${params.summary}`,
+		linkUrl: storyPath(params.storyId),
+		ctaLabel: 'Open story',
+		payload,
+		channels: ['in_app', 'email'],
+	});
+}
+
 /** Tells the story owner, once a day at most, that the story's model calls went over its daily cost limit. */
 export async function notifyStoryCostOverLimit(params: {
 	projectId: string;

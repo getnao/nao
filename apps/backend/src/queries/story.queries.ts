@@ -730,6 +730,13 @@ export async function updateStoryLiveSettings(
 	await db.update(s.story).set(settings).where(eq(s.story.id, storyId)).execute();
 }
 
+export async function updateStoryAutoFix(
+	storyId: string,
+	values: Partial<Pick<DBStory, 'autoFixRefreshFailures' | 'autoFixAttemptedAt'>>,
+): Promise<void> {
+	await db.update(s.story).set(values).where(eq(s.story.id, storyId)).execute();
+}
+
 type StoryVersionWithStory = DBStoryVersion &
 	Pick<
 		DBStory,

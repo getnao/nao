@@ -32,6 +32,8 @@ interface ManualRefreshOptions {
 	/** Recorded as the one who refreshed; the queries still run as the story owner. */
 	actorUserId: string;
 	billingAccessVerifiedProjectId?: string;
+	/** Off when the caller reports the failure to the owner itself. */
+	notifyFailure?: boolean;
 }
 
 export async function updateStoryLiveSettings(storyId: string, settings: StoryLiveSettings): Promise<void> {
@@ -123,6 +125,9 @@ export async function refreshStoryManually(
 			return { queryData, cachedAt: new Date() };
 		});
 	} catch (err) {
+		if (options.notifyFailure === false) {
+			throw err;
+		}
 		const message = err instanceof Error ? err.message : String(err);
 		await notifyStoryRefreshFailed({
 			projectId,

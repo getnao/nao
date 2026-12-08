@@ -911,6 +911,13 @@
       "when": 1796900904916,
       "tag": "0129_added_connection_name_to_project_credentials",
       "breakpoints": true
+    },
+    {
+      "idx": 130,
+      "version": "7",
+      "when": 1796981967822,
+      "tag": "0130_story_auto_fix",
+      "breakpoints": true
     }
   ]
 }

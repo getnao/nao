@@ -1545,6 +1545,9 @@ export const story = pgTable(
 		cacheScheduleDescription: text('cache_schedule_description'),
 		/** Null keeps the default limit; going over it sends the owner a story_health alert once a day. */
 		dailyCostLimitUsd: doublePrecision('daily_cost_limit_usd'),
+		autoFixRefreshFailures: boolean('auto_fix_refresh_failures').default(false).notNull(),
+		/** One automatic fix per failure streak: none until a refresh succeeds after this. */
+		autoFixAttemptedAt: timestamp('auto_fix_attempted_at'),
 		scheduledJobId: text('scheduled_job_id').references(() => scheduledJob.id, { onDelete: 'set null' }),
 		archivedAt: timestamp('archived_at'),
 		certifiedAt: timestamp('certified_at'),
