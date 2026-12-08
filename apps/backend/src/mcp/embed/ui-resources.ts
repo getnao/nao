@@ -528,15 +528,7 @@ body.is-fullscreen #nao-frame{flex:1 1 auto;min-height:0;height:auto !important}
 	}
 
 	function handleHostToolResult(params) {
-		if (ingestToolResult(params)) {
-			if (!hasErrorRendered()) {
-				hideStatus();
-			}
-		}
-	}
-
-	function hasErrorRendered() {
-		return statusEl && statusEl.className === 'error' && !statusEl.hidden;
+		ingestToolResult(params);
 	}
 
 	function wireHostToolBridge() {
