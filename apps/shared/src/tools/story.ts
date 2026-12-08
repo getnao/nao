@@ -14,9 +14,9 @@ export const FileSchema = z.object({
 
 export const InputSchema = z.object({
 	action: z
-		.enum(['create', 'update', 'replace', 'publish', 'delete_files', 'revert'])
+		.enum(['create', 'update', 'replace', 'publish', 'delete_files', 'revert', 'check'])
 		.describe(
-			'The operation. Custom stories only: "publish" builds the draft files under /stories/<id>/ and, if they compile, snapshots them into a new version (build errors come back in build_errors and nothing is published); "delete_files" removes "paths" from the draft; "revert" resets the whole draft to the latest published version, or to "version" — publish afterwards to make an older version live again.',
+			'The operation. "check" reports the latest published story runtime, data-block and refresh errors; use it when the user says a story is broken. Custom stories only: "publish" builds the draft files under /stories/<id>/ and, if they compile, snapshots them into a new version (build errors come back in build_errors and nothing is published); "delete_files" removes "paths" from the draft; "revert" resets the whole draft to the latest published version, or to "version" — publish afterwards to make an older version live again.',
 		),
 	id: z
 		.string()
@@ -71,6 +71,11 @@ export const OutputSchema = z.object({
 		.optional()
 		.describe('What each dbt Charts board of the story draws, or why it cannot be drawn.'),
 	build_errors: z.array(z.string()).optional().describe('Why a custom story failed to build; nothing was published.'),
+	render_errors: z
+		.array(z.string())
+		.optional()
+		.describe('Runtime or data-block errors found while rendering the published custom story.'),
+	refresh_errors: z.array(z.string()).optional().describe("Errors from the story's latest failed data refresh."),
 	message: z.string().optional().describe('What the action did to a custom story draft, and what to do next.'),
 	story_chat_id: z
 		.string()

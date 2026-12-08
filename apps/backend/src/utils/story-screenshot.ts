@@ -47,7 +47,7 @@ export async function renderStoryScreenshot(
 		return {
 			ready,
 			blank: content.blank,
-			runtimeErrors: [...new Set([...pageErrors, ...content.storyErrors])].slice(0, MAX_REPORTED_ERRORS),
+			runtimeErrors: compactErrors([...pageErrors, ...content.storyErrors]).slice(0, MAX_REPORTED_ERRORS),
 			blockErrors: content.blockErrors,
 			image: Buffer.from(await page.screenshot({ type: 'png' })),
 		};
@@ -64,6 +64,11 @@ export function isBrokenRender(screenshot: Omit<StoryScreenshot, 'image'>): bool
 		screenshot.runtimeErrors.length > 0 ||
 		screenshot.blockErrors.length > 0
 	);
+}
+
+function compactErrors(errors: string[]): string[] {
+	const unique = [...new Set(errors)];
+	return unique.filter((error) => !unique.some((other) => other !== error && other.startsWith(`${error}\n`)));
 }
 
 function collectPageErrors(page: Page): string[] {

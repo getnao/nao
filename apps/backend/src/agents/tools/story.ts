@@ -1,3 +1,4 @@
+import { redactSecrets } from '@nao/shared/secret-redaction';
 import type { StoryQueryResult } from '@nao/shared/story-app';
 import { extractQueryIds, injectTableFormatting } from '@nao/shared/story-segments';
 import { story } from '@nao/shared/tools';
@@ -11,7 +12,10 @@ import * as storyQueries from '../../queries/story.queries';
 import type { StoryFileInput } from '../../queries/story-file.queries';
 import * as storyFileQueries from '../../queries/story-file.queries';
 import * as storyFolderQueries from '../../queries/story-folder.queries';
-import { getStoredCustomStoryQueryDataByStoryId } from '../../services/custom-story';
+import {
+	getLatestCustomStoryVersionByStoryId,
+	getStoredCustomStoryQueryDataByStoryId,
+} from '../../services/custom-story';
 import {
 	applyCustomStoryDraftChanges,
 	createCustomStoryDraft,
@@ -22,6 +26,7 @@ import { ensureStoryChat, findEditableStory } from '../../services/editable-stor
 import { getQueryResult } from '../../services/query-result.service';
 import { describeSemanticLayerCached } from '../../services/semantic-layer.service';
 import { acquireStoryEditLock, StoryEditLockedError } from '../../services/story-edit-lock.service';
+import { checkCustomStoryRender, getStoryRefreshErrors } from '../../services/story-errors';
 import { describeBlockedStoryImages, findBlockedStoryImageSources } from '../../services/story-image';
 import { customStoryAuthoringError, isCustomStoriesEnabled } from '../../services/story-mount';
 import { copyQueriesToStoryChat } from '../../services/story-question';
@@ -115,6 +120,10 @@ export default createTool<story.Input, story.Output>({
 		if ('error' in found) {
 			return fail(input.id, found.error);
 		}
+		if (input.action === 'check') {
+			const output = await checkStory(found.story, context);
+			return withStoryLocation(output, found.story, context);
+		}
 		const output = await runStoryAction(input, found.story, context);
 		return withStoryLocation(output, found.story, context);
 	},
@@ -174,6 +183,43 @@ async function runStoryAction(input: story.Input, existingStory: DBStory, contex
 		: replaceClassicStory(input, existingStory, latest, context);
 }
 
+async function checkStory(existingStory: DBStory, context: ToolContext): Promise<story.Output> {
+	const latest = await storyQueries.getLatestVersionByStoryId(existingStory.id);
+	if (!latest) {
+		return fail(existingStory.slug, `Story "${existingStory.title}" has no published version to check.`);
+	}
+	const refreshErrors = await getStoryRefreshErrors(existingStory.id);
+	if (existingStory.format !== 'custom') {
+		return {
+			_version: '1',
+			success: true,
+			id: existingStory.slug,
+			version: latest.version,
+			code: latest.code,
+			title: existingStory.title,
+			...(await storyTemplateWarnings(context, latest.code, existingStory.chatId ?? context.chatId)),
+			...(refreshErrors.length > 0 && { refresh_errors: refreshErrors }),
+		};
+	}
+	try {
+		const version = await getLatestCustomStoryVersionByStoryId(existingStory.id);
+		const queryData = await getStoredCustomStoryQueryDataByStoryId(existingStory.id, version.queryIds);
+		const renderErrors = await checkCustomStoryRender(existingStory.id, queryData);
+		const files = await storyFileQueries.listDraftFiles(existingStory.id);
+		return {
+			...customResult(
+				existingStory.slug,
+				{ title: existingStory.title, version: latest.version },
+				files.map((file) => file.path),
+			),
+			...(renderErrors.length > 0 && { render_errors: renderErrors }),
+			...(refreshErrors.length > 0 && { refresh_errors: refreshErrors }),
+		};
+	} catch (error) {
+		return fail(existingStory.slug, `Could not check story "${existingStory.title}": ${(error as Error).message}`);
+	}
+}
+
 async function lockStoryForAgent(existingStory: DBStory, context: ToolContext): Promise<string | null> {
 	try {
 		await acquireStoryEditLock(existingStory.id, { userId: context.userId, chatId: context.chatId });
@@ -194,7 +240,7 @@ function fail(id: string, error: string, existing?: ExistingStory): story.Output
 		version: existing?.version ?? 0,
 		code: existing?.code ?? '',
 		title: existing?.title ?? '',
-		error,
+		error: redactSecrets(error),
 	};
 }
 
@@ -469,10 +515,11 @@ async function publishCustomStory(existingStory: DBStory, context: ToolContext):
 			);
 		}
 
+		const queryData = await draftQueryResults(existingStory.id, draft, context);
 		const blockedImages = await findBlockedStoryImageSources(
 			context.projectId,
 			draft.map((file) => file.content),
-			await draftQueryResults(existingStory.id, draft, context),
+			queryData,
 		);
 		if (blockedImages.length > 0) {
 			return fail(existingStory.slug, blockedImagesError(existingStory.slug, blockedImages), published);
@@ -492,7 +539,7 @@ async function publishCustomStory(existingStory: DBStory, context: ToolContext):
 				),
 				format: 'custom',
 				files: result.files,
-				build_errors: result.buildErrors,
+				build_errors: result.buildErrors.map(redactSecrets),
 			};
 		}
 		await rememberEditedStory(
@@ -502,7 +549,11 @@ async function publishCustomStory(existingStory: DBStory, context: ToolContext):
 			existingStory.title,
 			extractCustomStoryQueryIds(draft),
 		);
-		return customResult(existingStory.slug, { title: existingStory.title, version: result.version }, result.files);
+		const renderErrors = await checkCustomStoryRender(existingStory.id, queryData);
+		return {
+			...customResult(existingStory.slug, { title: existingStory.title, version: result.version }, result.files),
+			...(renderErrors.length > 0 && { render_errors: renderErrors }),
+		};
 	} catch (error) {
 		return fail(
 			existingStory.slug,
@@ -581,7 +632,7 @@ async function storyTemplateWarnings(
 			sqlQueriesFromResults(context.queryResults),
 			() => describeSemanticLayerCached(context).catch(() => null),
 		);
-		return warnings.length > 0 ? { template_warnings: warnings } : {};
+		return warnings.length > 0 ? { template_warnings: warnings.map(redactSecrets) } : {};
 	} catch (error) {
 		console.error('Failed to compute story template warnings', error);
 		return {};
@@ -595,7 +646,11 @@ async function storyBoardReports(context: ToolContext, code: string): Promise<{ 
 	} catch (error) {
 		console.error('Failed to render the dbt Charts boards of a story', error);
 		const reason = error instanceof Error ? error.message : String(error);
-		return { board_reports: [`The story is saved, but its dbt Charts boards could not be checked: ${reason}`] };
+		return {
+			board_reports: [
+				redactSecrets(`The story is saved, but its dbt Charts boards could not be checked: ${reason}`),
+			],
+		};
 	}
 }
 

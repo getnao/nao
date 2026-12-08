@@ -31,13 +31,14 @@ describe.skipIf(!isChromeAvailable)('rendering a story screenshot', () => {
 			readyPage(
 				'<p>content</p>',
 				`window.postMessage({ type: 'nao-story:error', message: 'boundary error' }, '*');
+				window.postMessage({ type: 'nao-story:error', message: 'boundary error\\n    at Component' }, '*');
 				setTimeout(() => { throw new Error('thrown error'); });`,
 			),
 			VIEWPORT,
 			[],
 		);
 
-		expect(screenshot.runtimeErrors).toEqual(expect.arrayContaining(['boundary error', 'thrown error']));
+		expect(screenshot.runtimeErrors).toEqual(['thrown error', 'boundary error\n    at Component']);
 		expect(isBrokenRender(screenshot)).toBe(true);
 	});
 

@@ -290,7 +290,7 @@ export type StoryFrameMessage =
 	| { type: 'nao-story:models'; requestId: string }
 	| { type: 'nao-story:model'; requestId: string; request: StoryModelRequest; fresh?: boolean }
 	| { type: 'nao-story:narratives'; requestId: string }
-	| { type: 'nao-story:error'; message: string; stack?: string }
+	| { type: 'nao-story:error'; message: string; stack?: string; source?: 'runtime' | 'console' }
 	| { type: 'nao-story:copy-table'; columns: string[]; rows: Record<string, unknown>[] }
 	| {
 			type: 'nao-story:export-table';
