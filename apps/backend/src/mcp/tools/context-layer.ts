@@ -1,4 +1,5 @@
 import type { McpServer } from '@modelcontextprotocol/server';
+import { redactSecrets } from '@nao/shared/secret-redaction';
 import { extractQueryIds } from '@nao/shared/story-segments';
 import { executeSemanticQuery, executeSql, grep, list, LOCAL_DATABASE_ID, readFile } from '@nao/shared/tools';
 import type { SemanticLayerMode } from '@nao/shared/types';
@@ -11,6 +12,7 @@ import executeSqlTool, { localOnlyExecuteSql } from '../../agents/tools/execute-
 import grepTool from '../../agents/tools/grep';
 import listTool from '../../agents/tools/list';
 import readTool from '../../agents/tools/read';
+import type { DBStory } from '../../db/abstractSchema';
 import * as chatQueries from '../../queries/chat.queries';
 import { upsertMcpQueryData } from '../../queries/mcp-query-data.queries';
 import * as storyQueries from '../../queries/story.queries';
@@ -27,7 +29,9 @@ import {
 import { checkClassicStoryData } from '../../services/story-errors';
 import { assertCanFileStoryIn, fileNewStoryInFolder } from '../../services/story-folder-move.service';
 import { copyMcpQueriesToStory } from '../../services/story-sql-queries';
+import { getSavedStoryTemplateWarnings } from '../../services/story-template-validation';
 import { pinQueryDataToChat, pinStoryMessageToChat } from '../../utils/chat-message-story';
+import { describeError } from '../../utils/logger';
 import type { ConfiguredDatabase } from '../../utils/nao-config';
 import { generateStorySlug } from '../../utils/story-mount';
 import { backfillMissingQueryData, type StoryQueryDataMap } from '../../utils/story-query-data';
@@ -526,8 +530,21 @@ async function savedStoryRenderErrors(storyId: string, code: string): Promise<{ 
 	if (!story) {
 		return {};
 	}
-	const renderErrors = await checkClassicStoryData(story, code);
+	const renderErrors = [
+		...(await checkClassicStoryData(story, code)),
+		...(await savedStoryTemplateWarnings(story, code)),
+	];
 	return renderErrors.length > 0 ? { renderErrors } : {};
+}
+
+async function savedStoryTemplateWarnings(story: DBStory, code: string): Promise<string[]> {
+	try {
+		const cache = await storyQueries.getStoryDataCacheByStoryId(story.id);
+		const warnings = await getSavedStoryTemplateWarnings(story, code, Object.keys(cache?.queryData ?? {}));
+		return warnings.map(redactSecrets);
+	} catch (error) {
+		return [`Story template check failed: ${redactSecrets(describeError(error))}`];
+	}
 }
 
 function isLiveOnlyUpdate(input: Record<string, unknown>): boolean {
