@@ -93,7 +93,9 @@ describe('describeError', () => {
 		['pwd: hunter2', 'pwd: ***'],
 		['secret="top secret"', 'secret="***"'],
 		["token='abc123'", "token='***'"],
+		['request failed {"password":"hun\\"ter2","user":"ana"}', 'request failed {"password":"***","user":"ana"}'],
 		['api_key=sk-test', 'api_key=***'],
+		['access_token=abc client_secret=xyz max_tokens=10', 'access_token=*** client_secret=*** max_tokens=10'],
 		['private-key: key-data', 'private-key: ***'],
 		['Authorization: Bearer abc.def.ghi', 'Authorization: Bearer ***'],
 	])('redacts secret in %s', (message, expected) => {

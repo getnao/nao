@@ -27,6 +27,15 @@ describe('story host error reporting', () => {
 			);
 
 			postMessage.mockClear();
+			console.error('Failed to load', new Error('Query timed out'), { cause: new TypeError('bad row') });
+			expect(postMessage).toHaveBeenLastCalledWith(
+				expect.objectContaining({
+					message: 'Failed to load Error: Query timed out {"cause":"TypeError: bad row"}',
+				}),
+				'*',
+			);
+
+			postMessage.mockClear();
 			window.reportError(new Error('runtime boom'));
 			expect(postMessage).toHaveBeenCalledOnce();
 			expect(postMessage).toHaveBeenLastCalledWith(

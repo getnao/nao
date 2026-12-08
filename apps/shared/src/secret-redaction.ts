@@ -1,7 +1,7 @@
 const CREDENTIALED_URL_PATTERN = /:\/\/[^/\s@]+@/g;
 const BEARER_TOKEN_PATTERN = /\b(Bearer\s+)[^\s,;]+/gi;
 const SECRET_ASSIGNMENT_PATTERN =
-	/\b(password|pwd|secret|token|api[_-]?key|private[_-]?key)(\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;]+)/gi;
+	/\b([\w-]*?(?:password|pwd|secret|token|api[_-]?key|private[_-]?key))(["']?\s*[:=]\s*)("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s,;]+)/gi;
 
 export function redactCredentialedUrls(value: string): string {
 	return value.replace(CREDENTIALED_URL_PATTERN, '://***@');

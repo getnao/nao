@@ -16,7 +16,7 @@ export const InputSchema = z.object({
 	action: z
 		.enum(['create', 'update', 'replace', 'publish', 'delete_files', 'revert', 'check'])
 		.describe(
-			'The operation. "check" reports the latest published story runtime, data-block and refresh errors; use it when the user says a story is broken. Custom stories only: "publish" builds the draft files under /stories/<id>/ and, if they compile, snapshots them into a new version (build errors come back in build_errors and nothing is published); "delete_files" removes "paths" from the draft; "revert" resets the whole draft to the latest published version, or to "version" — publish afterwards to make an older version live again.',
+			'The operation. "check" reports the latest data refresh errors of the published story, plus runtime and data-block errors for custom stories; use it when the user says a story is broken. Custom stories only: "publish" builds the draft files under /stories/<id>/ and, if they compile, snapshots them into a new version (build errors come back in build_errors and nothing is published); "delete_files" removes "paths" from the draft; "revert" resets the whole draft to the latest published version, or to "version" — publish afterwards to make an older version live again.',
 		),
 	id: z
 		.string()

@@ -3,6 +3,7 @@ import {
 	isStoryConnectMessage,
 	isStoryHostMessage,
 	STORY_HTML_API_GLOBAL,
+	STORY_OFFLINE_QUERY_MESSAGE,
 	STORY_PRINT_FLAG,
 	STORY_QUERY_ACCESS_DENIED_MESSAGE,
 } from '@nao/shared/story-app';
@@ -58,9 +59,6 @@ interface PendingRequest<T> {
 
 const HOST_REPLY_TIMEOUT_MS = 120_000;
 const OFFLINE_MODEL_MESSAGE = 'This copy of the story cannot call models: open it in nao to ask them.';
-const OFFLINE_QUERY_MESSAGE =
-	'This copy of the story only holds the rows it was saved with: open it in nao to filter or query them.';
-
 const pendingQueries = new Map<string, PendingRequest<StoryQueryResult>>();
 const pendingQuerySql = new Map<string, PendingRequest<string>>();
 const pendingChartPlugins = new Map<string, PendingRequest<string>>();
@@ -554,7 +552,7 @@ function readExportedQuery(data: StoryExportData, queryId: string): Promise<Stor
 
 function readExportedRequest(data: StoryExportData, requestKey: string): Promise<StoryQueryResult> {
 	const result = data.requests?.[requestKey];
-	return result ? Promise.resolve(result) : Promise.reject(new Error(OFFLINE_QUERY_MESSAGE));
+	return result ? Promise.resolve(result) : Promise.reject(new Error(STORY_OFFLINE_QUERY_MESSAGE));
 }
 
 function readExportedChartPlugin(data: StoryExportData, chartType: string): Promise<string> {
@@ -643,20 +641,18 @@ function formatConsoleError(values: unknown[]): Error {
 	if (values.length === 1 && values[0] instanceof Error) {
 		return values[0];
 	}
-	return new Error(
-		values
-			.map((value) => {
-				if (typeof value === 'string') {
-					return value;
-				}
-				try {
-					return JSON.stringify(value);
-				} catch {
-					return String(value);
-				}
-			})
-			.join(' '),
-	);
+	return new Error(values.map(formatConsoleValue).join(' '));
+}
+
+function formatConsoleValue(value: unknown): string {
+	if (typeof value === 'string' || value instanceof Error) {
+		return String(value);
+	}
+	try {
+		return JSON.stringify(value, (_key, nested: unknown) => (nested instanceof Error ? String(nested) : nested));
+	} catch {
+		return String(value);
+	}
 }
 
 function reportError(error: unknown, source: 'runtime' | 'console' = 'runtime'): void {

@@ -1,4 +1,4 @@
-import type { StoryQueryResult } from '@nao/shared/story-app';
+import { STORY_OFFLINE_QUERY_MESSAGE, type StoryQueryResult } from '@nao/shared/story-app';
 
 import * as activityQueries from '../queries/activity.queries';
 import { describeError } from '../utils/logger';
@@ -24,8 +24,8 @@ export async function checkCustomStoryRender(
 		return [
 			...(!ready ? ['The story did not finish loading.'] : []),
 			...(blank ? ['The story rendered a blank first screen.'] : []),
-			...runtimeErrors.map((error) => `Runtime error: ${error}`),
-			...blockErrors.map((error) => `Data block error: ${error}`),
+			...runtimeErrors.filter(isStoryError).map((error) => `Runtime error: ${error}`),
+			...blockErrors.filter(isStoryError).map((error) => `Data block error: ${error}`),
 		].map(describeStoryError);
 	} catch (error) {
 		const message = describeError(error);
@@ -47,6 +47,14 @@ export async function getStoryRefreshErrors(storyId: string): Promise<string[]> 
 			step.status === 'failed' ? [`${step.kind} "${step.id}": ${step.error ?? 'failed'}`] : [],
 		) ?? [];
 	return [failure.errorMessage, ...failedSteps].map(describeStoryError).filter(unique);
+}
+
+/**
+ * The check renders an offline export, which cannot run story SQL or filtered queries.
+ * ponytail: those blocks go unchecked; rendering through the live data path would cover them.
+ */
+function isStoryError(error: string): boolean {
+	return !error.includes(STORY_OFFLINE_QUERY_MESSAGE);
 }
 
 function describeStoryError(error: string): string {
