@@ -203,7 +203,7 @@ function userSharedStoriesCondition(
 }
 
 /**
- * Makes `userId` the sharer of the story, giving it a private share if it had none.
+ * A story without a share gets a private one.
  * Sharing with the owner's row-level data rights is dropped: an admin approved the previous owner's rows, not the new owner's.
  */
 export async function setSharedStorySharer(
@@ -426,7 +426,7 @@ export async function getSharedStoryRecipientUserIds(sharedStoryId: string): Pro
 	return [...new Set([...directUserIds, ...groupMembers.map((member) => member.userId)])];
 }
 
-/** Returns whether the new people sent the owner's approved row-level data rights back to an admin. */
+/** New people on a share wait for an admin before they see the owner's rows, like in the share dialog. */
 export async function addSharedStoryAllowedUsers(sharedStoryId: string, userIds: string[]): Promise<boolean> {
 	if (userIds.length === 0) {
 		return false;

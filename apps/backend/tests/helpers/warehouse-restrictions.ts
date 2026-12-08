@@ -5,8 +5,8 @@ import type { WarehouseRestrictions } from '../../src/services/user-group-contex
 type AccessModule = typeof import('../../src/services/user-group-context-access.service');
 
 /**
- * Module stand-in for `src/services/user-group-context-access.service`. `isRestricted` names the users that row-level
- * security policies restrict: they keep every table and column.
+ * Module stand-in for `src/services/user-group-context-access.service`, where restricted users only face row-level
+ * security policies: they keep every table and column.
  */
 export async function warehouseRestrictionsMock(
 	isRestricted: (projectId: string, userId: string) => Promise<boolean>,
