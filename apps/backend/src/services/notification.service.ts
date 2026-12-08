@@ -14,6 +14,7 @@ import { env } from '../env';
 import * as projectQueries from '../queries/project.queries';
 import * as sharedChatQueries from '../queries/shared-chat.queries';
 import * as sharedStoryQueries from '../queries/shared-story.queries';
+import * as storyQueries from '../queries/story.queries';
 import * as userQueries from '../queries/user.queries';
 import type { ChannelDeliveryAttempt, NotificationRecipient, NotifyInput } from '../types/notification';
 import { buildSharedItemEmail } from '../utils/email-builders';
@@ -157,26 +158,48 @@ export async function notifyStoryTransfer(params: {
 	});
 }
 
-export async function notifyRowSecurityBypassRequested(params: {
-	projectId: string;
-	requesterId: string;
-	requesterName: string;
-	storyId: string;
-	storyTitle: string;
-}): Promise<void> {
-	const members = await projectQueries.listUsersWithProjectAccess(params.projectId);
+/** A failed notification never undoes the share change that asked for the review. */
+export function askAdminsToReviewRowSecurity(params: RowSecurityReviewRequest): void {
+	notifyRowSecurityBypassRequested(params).catch((error) => {
+		logger.error(`Failed to notify admins of a row-level data rights request: ${String(error)}`, {
+			source: 'system',
+			projectId: params.projectId,
+		});
+	});
+}
+
+type RowSecurityReviewRequest = { projectId: string; requesterId: string; storyIds: string[] };
+
+export async function notifyRowSecurityBypassRequested(params: RowSecurityReviewRequest): Promise<void> {
+	if (params.storyIds.length === 0) {
+		return;
+	}
+	const [members, requesterName] = await Promise.all([
+		projectQueries.listUsersWithProjectAccess(params.projectId),
+		userQueries.getUserName(params.requesterId),
+	]);
 	const adminIds = members
 		.filter((member) => member.role === 'admin' && member.id !== params.requesterId)
 		.map((member) => member.id);
-	await notifyUsers(adminIds, {
-		category: 'shared',
-		title: `${params.requesterName} asks to share a story with their data rights`,
-		body: `Viewers of "${params.storyTitle}" would see ${params.requesterName}'s rows instead of their own. Open the story to approve or decline it.`,
-		linkUrl: storyPath(params.storyId),
-		ctaLabel: 'Review sharing',
-		projectId: params.projectId,
-		channels: ['in_app', 'email'],
-	});
+	for (const storyId of params.storyIds) {
+		const [story, owner] = await Promise.all([
+			storyQueries.getStoryById(storyId),
+			storyQueries.getStoryOwner(storyId),
+		]);
+		if (!story || !owner) {
+			continue;
+		}
+		const ownerRights = owner.id === params.requesterId ? 'their' : `${owner.name}'s`;
+		await notifyUsers(adminIds, {
+			category: 'shared',
+			title: `${requesterName ?? owner.name} asks to share a story with ${ownerRights} row-level data rights`,
+			body: `Viewers of "${story.title}" would see ${owner.name}'s rows instead of their own. Open the story to approve or decline it.`,
+			linkUrl: storyPath(storyId),
+			ctaLabel: 'Review sharing',
+			projectId: params.projectId,
+			channels: ['in_app', 'email'],
+		});
+	}
 }
 
 export async function notifyRowSecurityBypassDecided(params: {

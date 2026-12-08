@@ -87,6 +87,7 @@ vi.mock('../../src/services/notification.service', () => ({
 	},
 	notifyUsers: mocks.notifyUsers,
 	notifyStoryDeliveryFailed: mocks.notifyStoryDeliveryFailed,
+	askAdminsToReviewRowSecurity: mocks.askAdminsToReviewRowSecurity,
 }));
 vi.mock('../../src/services/story-recipients', () => ({
 	resolveDeliveryRecipientUserIds: mocks.resolveDeliveryRecipientUserIds,
@@ -216,6 +217,19 @@ it("sends the owner's rows once an admin approved them, rebuilt only for a recip
 		[STORY, 'fewer-tables', { billingAccessVerifiedProjectId: 'project-id', rowSecurityUserId: STORY.userId }],
 	]);
 	expect(mocks.notifyUsers.mock.calls.map(([recipients]) => recipients)).toEqual([['rows-only'], ['fewer-tables']]);
+});
+
+it('asks an admin again when a delivery shares the story with new people', async () => {
+	mocks.getStoryShareAccess.mockResolvedValue({ shareId: 'share-id', visibility: 'specific', recipientUserIds: [] });
+	mocks.addSharedStoryAllowedUsers.mockResolvedValue(true);
+
+	await runScheduledStoryDelivery('story-id');
+
+	expect(mocks.askAdminsToReviewRowSecurity).toHaveBeenCalledWith({
+		projectId: 'project-id',
+		requesterId: STORY.userId,
+		storyIds: ['story-id'],
+	});
 });
 
 it('grants direct access only to recipients the share does not already reach', async () => {

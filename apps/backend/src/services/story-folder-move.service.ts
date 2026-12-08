@@ -4,6 +4,7 @@ import { TRPCError } from '@trpc/server';
 import type { DBStoryFolder } from '../db/abstractSchema';
 import * as storyQueries from '../queries/story.queries';
 import * as storyFolderQueries from '../queries/story-folder.queries';
+import { askAdminsToReviewRowSecurity } from './notification.service';
 import { assertCanShareToProject, assertCanShareWith } from './project-sharing.service';
 import { assertStoryNotBeingEdited } from './story-folder-access.service';
 import { getFolderViewer } from './story-folder-viewer.service';
@@ -13,10 +14,15 @@ export type FolderContext = { user: { id: string }; project: { id: string }; use
 /** Filing a story in a folder shares it with the folder's audience, so nao and MCP clients must move it the same way. */
 export async function moveStoryForUser(storyId: string, folderId: string | null, ctx: FolderContext): Promise<void> {
 	const storyOwnerId = await assertCanMoveStory(storyId, ctx);
-	await storyFolderQueries.moveStoryToFolder(storyId, folderId, {
+	const pendingReviewStoryIds = await storyFolderQueries.moveStoryToFolder(storyId, folderId, {
 		storyOwnerId,
 		projectId: ctx.project.id,
 		assertAllowed: () => assertCanFileStoryIn(folderId, ctx),
+	});
+	askAdminsToReviewRowSecurity({
+		projectId: ctx.project.id,
+		requesterId: ctx.user.id,
+		storyIds: pendingReviewStoryIds,
 	});
 }
 
