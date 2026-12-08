@@ -16,4 +16,20 @@ describe('withMcpPreviewHeightReporting', () => {
 	])('adds height reporting to %s', (_case, html) => {
 		expect(withMcpPreviewHeightReporting(html)).toEqual(expect.stringContaining('nao-embed-size'));
 	});
+
+	it('neutralizes viewport minimums and ignores iframe-height-only resizes', () => {
+		const html = withMcpPreviewHeightReporting(
+			'<!doctype html><html><head><title>Custom</title></head><body><div id="root"></div></body></html>',
+		);
+
+		expect(html).toEqual(expect.stringContaining('data-nao-mcp-preview-height'));
+		expect(html).toEqual(
+			expect.stringContaining(
+				'html,body,#root,#nao-mcp-story-measure{height:auto!important;min-height:0!important}',
+			),
+		);
+		expect(html).toEqual(expect.stringContaining('if (window.innerWidth === lastWidth) return'));
+		expect(html).not.toEqual(expect.stringContaining('ro.observe(document.documentElement)'));
+		expect(html).not.toEqual(expect.stringContaining('e.scrollHeight'));
+	});
 });

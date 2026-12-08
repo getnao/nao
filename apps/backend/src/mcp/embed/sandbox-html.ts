@@ -178,7 +178,12 @@ function buildSandboxEmbedFooterScript(config: StorySandboxHeaderConfig | ChartS
 		document.body.insertBefore(chrome, document.body.firstChild);
 	}
 	window.addEventListener('load', scheduleReports);
-	window.addEventListener('resize', reportSize);
+	var lastWidth = window.innerWidth;
+	window.addEventListener('resize', function () {
+		if (window.innerWidth === lastWidth) return;
+		lastWidth = window.innerWidth;
+		reportSize();
+	});
 	if (typeof ResizeObserver !== 'undefined') {
 		try {
 			var mEl = document.getElementById('nao-mcp-story-measure');
@@ -298,30 +303,48 @@ function finalizeSandboxHtml(html: string, footerScript: string): string {
 /** Lets a self-contained preview tell the nao app shell its height, including custom stories that mount after load. */
 export function withMcpPreviewHeightReporting(html: string): string {
 	const wrapped = wrapStoryBodyForMcpHeightMeasure(html);
-	const withFooter = finalizeSandboxHtml(wrapped, MCP_PREVIEW_HEIGHT_SCRIPT);
-	return withFooter === wrapped ? `${wrapped}${MCP_PREVIEW_HEIGHT_SCRIPT}` : withFooter;
+	const withStyles = injectPreviewHeightStyles(wrapped);
+	const withFooter = finalizeSandboxHtml(withStyles, MCP_PREVIEW_HEIGHT_SCRIPT);
+	return withFooter === withStyles ? `${withStyles}${MCP_PREVIEW_HEIGHT_SCRIPT}` : withFooter;
 }
+
+const MCP_PREVIEW_HEIGHT_STYLES = `<style data-nao-mcp-preview-height>
+html,body,#root,#nao-mcp-story-measure{height:auto!important;min-height:0!important}
+.nao-slides,.nao-canvas{height:auto!important;min-height:0!important}
+</style>`;
 
 const MCP_PREVIEW_HEIGHT_SCRIPT = `
 <script>
 (function () {
+	var lastWidth = window.innerWidth;
+	var lastReported = 0;
+	function contentBottom(el) {
+		var kids = el.children;
+		if (!kids || kids.length === 0) {
+			return el.getBoundingClientRect().bottom;
+		}
+		var bottom = 0;
+		for (var i = 0; i < kids.length; i++) {
+			var child = kids[i];
+			var rect = child.getBoundingClientRect();
+			if (child.children.length > 0 && rect.height >= window.innerHeight - 1) {
+				bottom = Math.max(bottom, contentBottom(child));
+			} else {
+				bottom = Math.max(bottom, rect.bottom);
+			}
+		}
+		return bottom;
+	}
 	function measureHeight() {
-		var m = document.getElementById('nao-mcp-story-measure');
-		var root = document.getElementById('root');
-		var e = document.documentElement;
-		var b = document.body;
-		return Math.ceil(Math.max(
-			80,
-			m ? Math.max(m.scrollHeight, m.offsetHeight) : 0,
-			root ? Math.max(root.scrollHeight, root.offsetHeight) : 0,
-			e.scrollHeight,
-			b.scrollHeight
-		) + 6);
+		var m = document.getElementById('nao-mcp-story-measure') || document.getElementById('root') || document.body;
+		return Math.ceil(Math.max(80, contentBottom(m) + (window.scrollY || document.documentElement.scrollTop || 0)) + 6);
 	}
 	function reportSize() {
-		var h = measureHeight();
+		var h = Math.min(Math.max(measureHeight(), 80), 8000);
+		if (h === lastReported) return;
+		lastReported = h;
 		if (typeof parent !== 'undefined' && parent !== window) {
-			parent.postMessage({ type: 'nao-embed-size', height: Math.min(Math.max(h, 80), 8000) }, '*');
+			parent.postMessage({ type: 'nao-embed-size', height: h }, '*');
 		}
 	}
 	function scheduleReports() {
@@ -335,16 +358,23 @@ const MCP_PREVIEW_HEIGHT_SCRIPT = `
 		});
 	}
 	window.addEventListener('load', scheduleReports);
-	window.addEventListener('resize', reportSize);
+	window.addEventListener('resize', function () {
+		if (window.innerWidth === lastWidth) return;
+		lastWidth = window.innerWidth;
+		reportSize();
+	});
 	if (typeof ResizeObserver !== 'undefined') {
 		try {
 			var ro = new ResizeObserver(reportSize);
 			var mEl = document.getElementById('nao-mcp-story-measure');
 			var rootEl = document.getElementById('root');
-			if (mEl) ro.observe(mEl);
-			if (rootEl) ro.observe(rootEl);
-			ro.observe(document.documentElement);
-			ro.observe(document.body);
+			if (mEl) {
+				ro.observe(mEl);
+			} else if (rootEl) {
+				ro.observe(rootEl);
+			} else {
+				ro.observe(document.body);
+			}
 		} catch (err) {}
 	}
 	if (document.fonts && document.fonts.ready) {
@@ -354,6 +384,19 @@ const MCP_PREVIEW_HEIGHT_SCRIPT = `
 })();
 </script>
 `;
+
+function injectPreviewHeightStyles(html: string): string {
+	if (html.includes('data-nao-mcp-preview-height')) {
+		return html;
+	}
+	if (html.includes('</head>')) {
+		return html.replace(/<\/head>/i, `${MCP_PREVIEW_HEIGHT_STYLES}</head>`);
+	}
+	if (/<body(\s[^>]*)?>/i.test(html)) {
+		return html.replace(/<body(\s[^>]*)?>/i, `${MCP_PREVIEW_HEIGHT_STYLES}<body$1>`);
+	}
+	return `${MCP_PREVIEW_HEIGHT_STYLES}${html}`;
+}
 
 function injectMcpEmbedRootStyles(html: string): string {
 	return html.includes('</title>')

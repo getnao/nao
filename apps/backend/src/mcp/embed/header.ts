@@ -123,6 +123,7 @@ body{
 export const SANDBOX_EMBED_ROOT_STYLES = `<style data-nao-mcp-embed>
 html{height:auto!important;min-height:0!important;overflow-x:hidden}
 body{height:auto!important;min-height:0!important;overflow-x:hidden;overflow-y:visible}
+#root{height:auto!important;min-height:0!important}
 ${SANDBOX_APP_HEADER_CSS}
 ${SANDBOX_EMBED_PANEL_BODY_CSS}
 </style>`;
