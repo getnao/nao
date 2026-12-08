@@ -55,7 +55,7 @@ import {
 import { exportGroupsConfig } from '../services/groups-config-export.service';
 import { hasFeature, LICENSE_FEATURES } from '../services/license.service';
 import { setGroupBudget, setGroupSharedBudget } from '../services/member-budget.service';
-import { settleRowSecurityResets } from '../services/notification.service';
+import { askAdminsToReviewRowSecurity } from '../services/notification.service';
 import {
 	getShareAudience,
 	previewProjectWideShareRevocation,
@@ -66,6 +66,7 @@ import {
 	listEffectiveEntraUserGroupMappings,
 	listEffectiveOidcUserGroupMappings,
 } from '../services/sso-user-group-mapping.service';
+import { type FolderContext, getShareChangeActor } from '../services/story-folder-move.service';
 import {
 	assertUserGroupManageable,
 	getActiveGroupImpersonation,
@@ -625,7 +626,7 @@ export const userGroupRoutes = {
 };
 
 async function saveGroupTeamFolders(
-	ctx: { project: { id: string }; user: { id: string } },
+	ctx: FolderContext,
 	groupId: string,
 	storyFolderIds: string[] | undefined,
 ): Promise<void> {
@@ -637,11 +638,11 @@ async function saveGroupTeamFolders(
 			ctx.project.id,
 			groupId,
 			storyFolderIds,
-			ctx.user.id,
+			getShareChangeActor(ctx),
 		);
-		await settleRowSecurityResets({
+		askAdminsToReviewRowSecurity({
 			projectId: ctx.project.id,
-			actorId: ctx.user.id,
+			requesterId: ctx.user.id,
 			storyIds: pendingReviewStoryIds,
 		});
 	} catch (error) {
@@ -654,7 +655,7 @@ async function saveGroupTeamFolders(
 
 /** A new group whose folders cannot be saved is removed again, so creating it again does not hit its own name. */
 async function saveNewGroupTeamFolders(
-	ctx: { project: { id: string }; user: { id: string } },
+	ctx: FolderContext,
 	groupId: string,
 	storyFolderIds: string[] | undefined,
 ): Promise<void> {

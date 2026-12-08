@@ -158,26 +158,6 @@ export async function notifyStoryTransfer(params: {
 	});
 }
 
-/**
- * Folder moves and deliveries that reach new people send an approval back to the admins, like the share dialog: an
- * admin's own change keeps it, anyone else's asks them again.
- */
-export async function settleRowSecurityResets(params: {
-	projectId: string;
-	actorId: string;
-	storyIds: string[];
-}): Promise<void> {
-	const { projectId, actorId, storyIds } = params;
-	if (storyIds.length === 0) {
-		return;
-	}
-	if ((await projectQueries.getUserRoleInProject(projectId, actorId)) === 'admin') {
-		await sharedStoryQueries.restoreApprovedRowSecurityBypass(storyIds, projectId);
-		return;
-	}
-	askAdminsToReviewRowSecurity({ projectId, requesterId: actorId, storyIds });
-}
-
 /** A failed notification never undoes the share change that asked for the review. */
 export function askAdminsToReviewRowSecurity(params: RowSecurityReviewRequest): void {
 	notifyRowSecurityBypassRequested(params).catch((error) => {

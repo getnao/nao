@@ -120,24 +120,30 @@ describe('team folders', () => {
 		expect(await visibleFolderNames(viewerOf(OUTSIDER_ID))).toEqual([]);
 	});
 
-	it("asks an admin again for the owner's row-level data rights only when a move reaches new people", async () => {
-		const open = await createFolder({ ownerId: OWNER_ID, projectId: PROJECT_ID, name: 'Open' });
-		const sales = await createFolder({
-			ownerId: OWNER_ID,
-			projectId: PROJECT_ID,
-			name: 'Sales',
-			groupIds: [GROUP_ID],
-		});
-		const options = { storyOwnerId: OWNER_ID, projectId: PROJECT_ID };
-		await moveStoryToFolder(STORY_ID, open.id, options);
-		await db.update(s.sharedStory).set({ rowSecurityBypass: 'approved' });
+	it.each([
+		{ isAdmin: false, pendingReviewStoryIds: [STORY_ID], afterWiderMove: 'pending' },
+		{ isAdmin: true, pendingReviewStoryIds: [], afterWiderMove: 'approved' },
+	])(
+		"asks an admin again for the owner's row-level data rights only when a move reaches new people (admin: $isAdmin)",
+		async ({ isAdmin, pendingReviewStoryIds, afterWiderMove }) => {
+			const open = await createFolder({ ownerId: OWNER_ID, projectId: PROJECT_ID, name: 'Open' });
+			const sales = await createFolder({
+				ownerId: OWNER_ID,
+				projectId: PROJECT_ID,
+				name: 'Sales',
+				groupIds: [GROUP_ID],
+			});
+			const options = { storyOwnerId: OWNER_ID, projectId: PROJECT_ID, actor: { id: OWNER_ID, isAdmin } };
+			await moveStoryToFolder(STORY_ID, open.id, options);
+			await db.update(s.sharedStory).set({ rowSecurityBypass: 'approved' });
 
-		expect(await moveStoryToFolder(STORY_ID, sales.id, options)).toEqual([]);
-		expect(await rowSecurityBypass()).toBe('approved');
+			expect(await moveStoryToFolder(STORY_ID, sales.id, options)).toEqual([]);
+			expect(await rowSecurityBypass()).toBe('approved');
 
-		expect(await moveStoryToFolder(STORY_ID, open.id, options)).toEqual([STORY_ID]);
-		expect(await rowSecurityBypass()).toBe('pending');
-	});
+			expect(await moveStoryToFolder(STORY_ID, open.id, options)).toEqual(pendingReviewStoryIds);
+			expect(await rowSecurityBypass()).toBe(afterWiderMove);
+		},
+	);
 
 	it('keeps an archived team folder with its group when the group saves its folders', async () => {
 		const sales = await createFolder({
@@ -148,7 +154,7 @@ describe('team folders', () => {
 		});
 		await archiveFolders(PROJECT_ID, [sales.id]);
 
-		await setGroupTeamFolders(PROJECT_ID, GROUP_ID, [], ADMIN_ID);
+		await setGroupTeamFolders(PROJECT_ID, GROUP_ID, [], { id: ADMIN_ID, isAdmin: true });
 		await unarchiveFolders(OWNER_ID, PROJECT_ID, [sales.id]);
 
 		expect(await visibleFolderNames(viewerOf(OUTSIDER_ID))).toEqual([]);
@@ -312,7 +318,7 @@ describe('team folders', () => {
 			change: 'move',
 			run: async (parentId: string) => {
 				const emea = await createFolder({ ownerId: OWNER_ID, projectId: PROJECT_ID, name: 'EMEA' });
-				await moveFolder(OWNER_ID, PROJECT_ID, emea.id, parentId);
+				await moveFolder({ id: OWNER_ID, isAdmin: false }, PROJECT_ID, emea.id, parentId);
 			},
 		},
 	])('refuses to $change a folder into a team folder archived while waiting', async ({ run }) => {
@@ -346,9 +352,9 @@ describe('team folders', () => {
 			parentId: parent.id,
 		});
 
-		await expect(setGroupTeamFolders(PROJECT_ID, GROUP_ID, [parent.id, child.id], ADMIN_ID)).rejects.toThrow(
-			TeamFolderError,
-		);
+		await expect(
+			setGroupTeamFolders(PROJECT_ID, GROUP_ID, [parent.id, child.id], { id: ADMIN_ID, isAdmin: true }),
+		).rejects.toThrow(TeamFolderError);
 	});
 
 	it('refuses to move a folder holding a team folder out of the open folders, and the team folder keeps its groups', async () => {
@@ -362,7 +368,7 @@ describe('team folders', () => {
 		});
 		const privateRoot = await ensurePrivateRoot(MEMBER_ID, PROJECT_ID);
 
-		await expect(moveFolder(MEMBER_ID, PROJECT_ID, parent.id, privateRoot)).rejects.toThrow(
+		await expect(moveFolder({ id: MEMBER_ID, isAdmin: false }, PROJECT_ID, parent.id, privateRoot)).rejects.toThrow(
 			'contains a team folder',
 		);
 		expect(await visibleFolderNames(viewerOf(OUTSIDER_ID))).toEqual(['Parent']);
