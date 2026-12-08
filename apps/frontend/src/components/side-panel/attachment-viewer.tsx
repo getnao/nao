@@ -30,7 +30,8 @@ export function AttachmentViewer({ path, fileName }: AttachmentViewerProps) {
 	const preview = useQuery({
 		queryKey: ['attachment-preview', path],
 		queryFn: () => loadAttachmentPreview(path),
-		staleTime: Infinity,
+		staleTime: 0,
+		refetchOnWindowFocus: false,
 		retry: false,
 	});
 	const download = useAttachmentDownload(path);
