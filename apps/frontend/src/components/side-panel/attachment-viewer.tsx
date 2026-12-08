@@ -12,8 +12,10 @@ import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { TabBar } from '@/components/ui/tab-bar';
 import { SimpleTooltip } from '@/components/ui/tooltip';
+import { useAgentMessagesSelector } from '@/contexts/agent.provider';
 import { useAttachmentDownload } from '@/hooks/use-attachment-download';
 import { loadAttachmentPreview, MAX_PREVIEW_ROWS, MAX_TABULAR_PREVIEW_SIZE_MB } from '@/lib/attachment-preview';
+import { findLatestFileEditId } from '@/lib/chat-artifacts';
 import { markdownPlugins } from '@/lib/markdown';
 import { markdownLinkSafety } from '@/components/external-link-dialog';
 
@@ -27,11 +29,11 @@ interface AttachmentViewerProps {
 
 /** A file in permanent storage, shown as its own side panel. */
 export function AttachmentViewer({ path, fileName }: AttachmentViewerProps) {
+	const latestEditId = useAgentMessagesSelector((messages) => findLatestFileEditId(messages, path));
 	const preview = useQuery({
-		queryKey: ['attachment-preview', path],
+		queryKey: ['attachment-preview', path, latestEditId],
 		queryFn: () => loadAttachmentPreview(path),
-		staleTime: 0,
-		refetchOnWindowFocus: false,
+		staleTime: Infinity,
 		retry: false,
 	});
 	const download = useAttachmentDownload(path);

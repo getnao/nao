@@ -72,6 +72,19 @@ export function findQueryToolCallId(messages: UIMessage[], queryId: string): str
 	return collectChatArtifacts(messages).queries.find((query) => query.id === queryId)?.toolCallId;
 }
 
+/** The latest agent edit of a file, which changes whenever its contents do. */
+export function findLatestFileEditId(messages: UIMessage[], path: string): string | undefined {
+	let latestEditId: string | undefined;
+	for (const message of messages) {
+		for (const part of message.parts) {
+			if (isFileEditPart(part) && part.state === 'output-available' && part.output?.path === path) {
+				latestEditId = part.toolCallId;
+			}
+		}
+	}
+	return latestEditId;
+}
+
 export function countChatArtifacts(artifacts: ChatArtifacts, sections: readonly ChatPanelSection[]): number {
 	const counts: Record<ChatPanelSection, number> = {
 		stories: artifacts.stories.length,
@@ -170,6 +183,12 @@ function toQueryArtifact(part: UIMessagePart): QueryArtifact | undefined {
 		rowCount: part.output.row_count,
 		toolCallId: part.toolCallId,
 	};
+}
+
+function isFileEditPart(
+	part: UIMessagePart,
+): part is Extract<UIMessagePart, { type: 'tool-write' | 'tool-str_replace' }> {
+	return part.type === 'tool-write' || part.type === 'tool-str_replace';
 }
 
 function areQueryArtifactsEqual(left: QueryArtifact, right: QueryArtifact): boolean {

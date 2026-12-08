@@ -4,6 +4,7 @@ import {
 	areChatArtifactsEqual,
 	collectChatArtifacts,
 	countChatArtifacts,
+	findLatestFileEditId,
 	findQueryToolCallId,
 } from '@/lib/chat-artifacts';
 
@@ -31,10 +32,10 @@ function filePart(path: string, filename: string, mediaType = 'text/csv'): UIMes
 	return { type: 'file', url: path, filename, mediaType } as UIMessagePart;
 }
 
-function writePart(path: string): UIMessagePart {
+function writePart(path: string, type = 'tool-write', toolCallId = `call_write_${path}`): UIMessagePart {
 	return {
-		type: 'tool-write',
-		toolCallId: `call_write_${path}`,
+		type,
+		toolCallId,
 		state: 'output-available',
 		input: { file_path: path, content: 'hello' },
 		output: { _version: '1', path, size: 5 },
@@ -178,5 +179,24 @@ describe('findQueryToolCallId', () => {
 
 		expect(findQueryToolCallId(messages, 'query_revenue')).toBe('call_query_revenue_5');
 		expect(findQueryToolCallId(messages, 'query_unknown')).toBeUndefined();
+	});
+});
+
+describe('findLatestFileEditId', () => {
+	it('points a path at its latest finished write or replacement', () => {
+		const pendingEdit = { ...writePart('/home/notes.txt', 'tool-str_replace', 'edit_3'), state: 'input-available' };
+		const messages = [
+			message('a1', 'assistant', writePart('/home/notes.txt', 'tool-write', 'write_1')),
+			message(
+				'a2',
+				'assistant',
+				writePart('/home/notes.txt', 'tool-str_replace', 'edit_2'),
+				writePart('/home/other.txt', 'tool-write', 'write_other'),
+				pendingEdit as UIMessagePart,
+			),
+		];
+
+		expect(findLatestFileEditId(messages, '/home/notes.txt')).toBe('edit_2');
+		expect(findLatestFileEditId(messages, '/home/uploads/sales.csv')).toBeUndefined();
 	});
 });
