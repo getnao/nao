@@ -584,7 +584,8 @@ function RowSecurityBypassOption({
 			{checked && (
 				<Callout variant='warning' className='text-xs'>
 					Viewers will see {isOwner ? 'your' : "the owner's"} rows, in the tables and columns they can already
-					access. {describeRowSecurityBypassStatus(rowSecurity)}
+					access. Editors keep their own rows, since they can change the story's queries.{' '}
+					{describeRowSecurityBypassStatus(rowSecurity)}
 				</Callout>
 			)}
 			{canReview && <RowSecurityReviewActions storyId={storyId} onReviewed={onReviewed} />}

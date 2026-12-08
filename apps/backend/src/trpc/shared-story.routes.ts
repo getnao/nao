@@ -51,7 +51,12 @@ import {
 } from '../services/live-story';
 import { listShareableGroups } from '../services/project-sharing.service';
 import { filterShareableUserGroupIds } from '../services/shareable-user-groups.service';
-import { canUserAccessShare, listSharedStoriesForViewer, unshareStory } from '../services/shared-story.service';
+import {
+	borrowsOwnerRows,
+	canUserAccessShare,
+	listSharedStoriesForViewer,
+	unshareStory,
+} from '../services/shared-story.service';
 import {
 	filterOptionsRequestSchema,
 	getStoryFilterOptions,
@@ -166,7 +171,7 @@ export const sharedStoryRoutes = {
 							deferRefresh: canRefresh && lastRefreshFailure !== null,
 							deferFirstRefresh: canRefresh,
 							storyVersionId: shared.storyVersionId,
-							...storyViewerOf(ctx.resource, ctx.user.id),
+							...(await storyViewerOf(ctx.resource, ctx.user.id)),
 						})
 					: await getStandaloneStoryLiveQueryData(shared.storyId, shared.code, isLive, cacheSchedule, {
 							deferRefresh: canRefresh && lastRefreshFailure !== null,
@@ -257,7 +262,7 @@ export const sharedStoryRoutes = {
 						input.versionNumber,
 						ctx.user.id,
 						input.inputs,
-						storyViewerOf(shared, ctx.user.id).rowSecurityUserId,
+						(await storyViewerOf(shared, ctx.user.id)).rowSecurityUserId,
 					);
 				}
 				return getStandaloneCustomStoryQueryData(shared.storyId, input.queryId, input.versionNumber, {
@@ -318,7 +323,11 @@ export const sharedStoryRoutes = {
 		const shared = ctx.resource;
 		try {
 			return shared.chatId
-				? await getSharedCustomStoryNarratives(shared.chatId, shared.slug, storyViewerOf(shared, ctx.user.id))
+				? await getSharedCustomStoryNarratives(
+						shared.chatId,
+						shared.slug,
+						await storyViewerOf(shared, ctx.user.id),
+					)
 				: await getStandaloneCustomStoryNarratives(shared.storyId);
 		} catch (error) {
 			throw toCustomStoryTrpcError(error);
@@ -403,7 +412,7 @@ export const sharedStoryRoutes = {
 			if (!shared.chatId) {
 				return { queryData: (await getStandaloneStoryQueryData(shared.storyId, version.code)).queryData };
 			}
-			const viewer = storyViewerOf(shared, ctx.user.id);
+			const viewer = await storyViewerOf(shared, ctx.user.id);
 			if (!(await resolveRestrictedViewerId(shared.chatId, viewer))) {
 				return { queryData: await sharedStoryQueries.getQueryDataFromCode(shared.chatId, version.code) };
 			}
@@ -427,7 +436,10 @@ export const sharedStoryRoutes = {
 			}
 			const options = { billingAccessVerifiedProjectId: shared.projectId, storyCode: shared.code };
 			return shared.chatId
-				? executeLiveQuery(shared.chatId, input.queryId, { ...options, ...storyViewerOf(shared, ctx.user.id) })
+				? executeLiveQuery(shared.chatId, input.queryId, {
+						...options,
+						...(await storyViewerOf(shared, ctx.user.id)),
+					})
 				: executeStoryLiveQuery({ id: shared.storyId, chatId: null }, input.queryId, options);
 		}),
 
@@ -442,7 +454,7 @@ export const sharedStoryRoutes = {
 			return shared.chatId
 				? getStoryFilterOptions(shared.chatId, shared.slug, filterId, request, {
 						...options,
-						...storyViewerOf(shared, ctx.user.id),
+						...(await storyViewerOf(shared, ctx.user.id)),
 					})
 				: getStoryFilterOptionsByStoryId(shared.storyId, filterId, request, options);
 		}),
@@ -461,7 +473,7 @@ export const sharedStoryRoutes = {
 			return shared.chatId
 				? getFilteredStoryQueryData(shared.chatId, shared.slug, input.selections, {
 						...options,
-						...storyViewerOf(shared, ctx.user.id),
+						...(await storyViewerOf(shared, ctx.user.id)),
 					})
 				: getFilteredStoryQueryDataByStoryId(shared.storyId, input.selections, options);
 		}),
@@ -663,7 +675,7 @@ export const sharedStoryRoutes = {
 						version.code,
 						version.isLive,
 						version.cacheSchedule,
-						{ storyVersionId: version.id, ...storyViewerOf(shared, ctx.user.id) },
+						{ storyVersionId: version.id, ...(await storyViewerOf(shared, ctx.user.id)) },
 					)
 				: await getStandaloneDownloadData(shared.storyId, version, input.versionNumber !== undefined);
 
@@ -709,13 +721,13 @@ function findStoryToShare(input: StoryToShare): Promise<DBStory | null> {
 }
 
 /** Once an admin approves sharing with the owner's row-level data rights, viewers read the owner's rows within their own tables and columns. */
-function storyViewerOf(
-	share: { rowSecurityBypass: RowSecurityBypassStatus | null; ownerUserId: string },
+async function storyViewerOf(
+	share: { storyId: string; rowSecurityBypass: RowSecurityBypassStatus | null; ownerUserId: string },
 	userId: string,
-): StoryViewerOptions {
+): Promise<StoryViewerOptions> {
 	return {
 		viewerUserId: userId,
-		rowSecurityUserId: share.rowSecurityBypass === 'approved' ? share.ownerUserId : undefined,
+		rowSecurityUserId: (await borrowsOwnerRows(share, userId)) ? share.ownerUserId : undefined,
 	};
 }
 

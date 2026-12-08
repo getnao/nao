@@ -25,10 +25,11 @@ type StoryShare = Pick<DBSharedStory, 'id' | 'storyId' | 'projectId' | 'userId'>
  */
 export async function listSharedStoriesForViewer(stories: SharedStoryWithLatest[], projectId: string, userId: string) {
 	const restrictions = await getWarehouseRestrictions(projectId, userId);
+	const borrowsRows = await Promise.all(stories.map((story) => borrowsOwnerRows(story, userId)));
 	const items = stories
-		.map(({ ownerUserId, ...story }) => ({
+		.map(({ ownerUserId, ...story }, index) => ({
 			...story,
-			canShowThumbnail: ownerUserId === userId || readsOwnerCopy(restrictions, story.rowSecurityBypass),
+			canShowThumbnail: ownerUserId === userId || readsOwnerCopy(restrictions, borrowsRows[index]),
 		}))
 		.filter((story) => story.chatId || story.canShowThumbnail)
 		.map((story) => {
@@ -92,6 +93,7 @@ export async function findReadableSharedStory(
 export async function canUserAccessShare(
 	share: {
 		id: string;
+		storyId: string;
 		visibility: string;
 		userId: string;
 		ownerUserId?: string | null;
@@ -108,7 +110,22 @@ export async function canUserAccessShare(
 	if (!canAccessShare || share.chatId || share.ownerUserId === userId) {
 		return canAccessShare;
 	}
-	return readsOwnerCopy(await getWarehouseRestrictions(share.projectId, userId), share.rowSecurityBypass);
+	const [restrictions, borrowsRows] = await Promise.all([
+		getWarehouseRestrictions(share.projectId, userId),
+		borrowsOwnerRows(share, userId),
+	]);
+	return readsOwnerCopy(restrictions, borrowsRows);
+}
+
+/** Editors can change a story's SQL, so once an admin approves, only its viewers borrow the owner's row-level rights. */
+export async function borrowsOwnerRows(
+	share: { storyId: string; rowSecurityBypass?: RowSecurityBypassStatus | null; ownerUserId?: string | null },
+	userId: string,
+): Promise<boolean> {
+	if (share.rowSecurityBypass !== 'approved' || !share.ownerUserId || share.ownerUserId === userId) {
+		return false;
+	}
+	return (await sharedStoryQueries.getStoryShareRole(share.storyId, userId)) !== 'editor';
 }
 
 function withoutOwnerCopy(code: string): string {

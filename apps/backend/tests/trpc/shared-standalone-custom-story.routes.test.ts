@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => ({
 	getSharedStoryByStoryId: vi.fn(),
 	listUserSharedStories: vi.fn(),
 	canUserAccessSharedStory: vi.fn(),
+	getStoryShareRole: vi.fn(),
 	getUserRoleInProject: vi.fn(),
 	getProjectRowSecurity: vi.fn(),
 	hasEffectiveWarehouseRestrictions: vi.fn(),
@@ -33,6 +34,7 @@ vi.mock('../../src/queries/shared-story.queries', () => ({
 	getSharedStoryByStoryId: mocks.getSharedStoryByStoryId,
 	listUserSharedStories: mocks.listUserSharedStories,
 	canUserAccessSharedStory: mocks.canUserAccessSharedStory,
+	getStoryShareRole: mocks.getStoryShareRole,
 }));
 vi.mock('../../src/queries/story.queries', () => ({
 	getStoryDataCacheByStoryId: mocks.getStoryDataCacheByStoryId,
@@ -81,6 +83,7 @@ describe('storyShare standalone classic story', () => {
 		mockShare({ chatId: null, format: 'classic' });
 		mocks.getUserRoleInProject.mockResolvedValue('user');
 		mocks.canUserAccessSharedStory.mockResolvedValue(true);
+		mocks.getStoryShareRole.mockResolvedValue('viewer');
 		mocks.listUserSharedStories.mockResolvedValue([]);
 		mocks.getProjectRowSecurity.mockResolvedValue({ version: 1, tables: [] });
 		mocks.hasEffectiveWarehouseRestrictions.mockImplementation(
@@ -107,6 +110,7 @@ describe('storyShare custom story readers', () => {
 		mockShare({ chatId: null });
 		mocks.getUserRoleInProject.mockResolvedValue('user');
 		mocks.canUserAccessSharedStory.mockResolvedValue(true);
+		mocks.getStoryShareRole.mockResolvedValue('viewer');
 		mocks.getProjectRowSecurity.mockResolvedValue({ version: 1, tables: [] });
 		mocks.hasEffectiveWarehouseRestrictions.mockImplementation(
 			async () => (await mocks.getProjectRowSecurity()).tables.length > 0,
@@ -239,12 +243,14 @@ describe('storyShare custom story readers', () => {
 	});
 
 	it.each([
-		{ rowSecurityBypass: 'pending' as const, rowSecurityUserId: undefined },
-		{ rowSecurityBypass: 'approved' as const, rowSecurityUserId: 'owner-1' },
+		{ rowSecurityBypass: 'pending' as const, role: 'viewer' as const, rowSecurityUserId: undefined },
+		{ rowSecurityBypass: 'approved' as const, role: 'viewer' as const, rowSecurityUserId: 'owner-1' },
+		{ rowSecurityBypass: 'approved' as const, role: 'editor' as const, rowSecurityUserId: undefined },
 	])(
-		"reads a chat story with the owner's rows only once an admin approved it ($rowSecurityBypass)",
-		async ({ rowSecurityBypass, rowSecurityUserId }) => {
+		"reads a chat story with the owner's rows only as a viewer once an admin approved it ($rowSecurityBypass, $role)",
+		async ({ rowSecurityBypass, role, rowSecurityUserId }) => {
 			mockShare({ chatId: 'chat-1', rowSecurityBypass });
+			mocks.getStoryShareRole.mockResolvedValue(role);
 
 			await createCaller().storyShare.getCustomStoryQueryData({ ...STORY_INPUT, queryId: 'q_revenue' });
 			await createCaller().storyShare.getCustomStoryNarratives(STORY_INPUT);

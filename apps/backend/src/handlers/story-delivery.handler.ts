@@ -3,7 +3,6 @@ import { prepareRestrictedStoryCode } from '@nao/shared/story-viewer-restriction
 import {
 	NOTIFICATION_CHANNELS,
 	type NotificationChannel,
-	type RowSecurityBypassStatus,
 	type StoryRefreshNotificationPayload,
 } from '@nao/shared/types';
 
@@ -26,6 +25,7 @@ import {
 	notifyUsers,
 } from '../services/notification.service';
 import type { JobScope } from '../services/scheduler.service';
+import { borrowsOwnerRows } from '../services/shared-story.service';
 import { resolveDeliveryRecipientUserIds } from '../services/story-recipients';
 import { getWarehouseRestrictions, readsOwnerCopy } from '../services/user-group-context-access.service';
 import type { EmailAttachment } from '../types/email';
@@ -296,12 +296,14 @@ async function deliverToRecipients(
 	}
 	const openingContext = { ...context, recipientUserIds: openingRecipientUserIds };
 	const share = await sharedStoryQueries.getSharedStoryInfo(context.story.id, context.projectId);
-	const restrictedUserIds = await listRestrictedRecipientIds(openingContext, ownerId, share?.rowSecurityBypass);
+	const access = { storyId: context.story.id, rowSecurityBypass: share?.rowSecurityBypass, ownerUserId: ownerId };
+	const borrowsRows = await Promise.all(openingRecipientUserIds.map((userId) => borrowsOwnerRows(access, userId)));
+	const borrowingUserIds = openingRecipientUserIds.filter((_userId, index) => borrowsRows[index]);
+	const restrictedUserIds = await listRestrictedRecipientIds(openingContext, ownerId, borrowingUserIds);
 	if (restrictedUserIds.length === 0) {
 		return deliver(openingContext, { queryData }, skipDeliveries);
 	}
 
-	const rowSecurityUserId = share?.rowSecurityBypass === 'approved' && ownerId ? ownerId : undefined;
 	const unrestrictedUserIds = openingRecipientUserIds.filter((userId) => !restrictedUserIds.includes(userId));
 	const outcomes = [
 		await attemptDelivery(openingContext, unrestrictedUserIds, skipDeliveries, async () => ({ queryData })),
@@ -309,7 +311,11 @@ async function deliverToRecipients(
 	for (const userId of restrictedUserIds) {
 		outcomes.push(
 			await attemptDelivery(openingContext, [userId], skipDeliveries, () =>
-				buildRestrictedRecipientContent(openingContext, userId, rowSecurityUserId),
+				buildRestrictedRecipientContent(
+					openingContext,
+					userId,
+					borrowingUserIds.includes(userId) ? (ownerId ?? undefined) : undefined,
+				),
 			),
 		);
 	}
@@ -325,13 +331,16 @@ async function deliverToRecipients(
 async function listRestrictedRecipientIds(
 	context: DeliveryContext,
 	ownerId: string | null,
-	rowSecurityBypass: RowSecurityBypassStatus | null | undefined,
+	borrowingUserIds: string[],
 ): Promise<string[]> {
 	const isRestricted = await Promise.all(
 		context.recipientUserIds.map(
 			async (userId) =>
 				userId !== ownerId &&
-				!readsOwnerCopy(await getWarehouseRestrictions(context.projectId, userId), rowSecurityBypass),
+				!readsOwnerCopy(
+					await getWarehouseRestrictions(context.projectId, userId),
+					borrowingUserIds.includes(userId),
+				),
 		),
 	);
 	return context.recipientUserIds.filter((_userId, index) => isRestricted[index]);

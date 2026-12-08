@@ -21,7 +21,6 @@ import {
 	type WarehouseRowSecurity,
 } from '@nao/shared';
 import type { UserRulesGroupAccess } from '@nao/shared/rules-template';
-import type { RowSecurityBypassStatus } from '@nao/shared/types';
 
 import { getDatabaseContextCatalog } from '../agents/user-rules';
 import { getProjectById, getUserRoleInProject } from '../queries/project.queries';
@@ -154,11 +153,8 @@ export async function getWarehouseRestrictions(projectId: string, userId: string
 }
 
 /** An admin's approval only lends the owner's rows: narrower table or column access still keeps the owner's copy out. */
-export function readsOwnerCopy(
-	restrictions: WarehouseRestrictions,
-	rowSecurityBypass: RowSecurityBypassStatus | null | undefined,
-): boolean {
-	return !restrictions.tablesOrColumns && (!restrictions.rows || rowSecurityBypass === 'approved');
+export function readsOwnerCopy(restrictions: WarehouseRestrictions, borrowsOwnerRows: boolean): boolean {
+	return !restrictions.tablesOrColumns && (!restrictions.rows || borrowsOwnerRows);
 }
 
 export async function resolveMemberRowSecurity(projectId: string, userId: string): Promise<WarehouseRowSecurity> {

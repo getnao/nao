@@ -30,6 +30,7 @@ import {
 	type ViewerStoryRequest,
 	type ViewerStorySnapshot,
 } from './live-story';
+import { borrowsOwnerRows } from './shared-story.service';
 import { getReadableSources } from './source-reader';
 import { getWarehouseRestrictions, readsOwnerCopy } from './user-group-context-access.service';
 
@@ -94,7 +95,8 @@ export interface CustomStoryThumbnail {
 }
 
 export async function canShowStoredCustomStoryThumbnail(storyId: string, userId: string): Promise<boolean> {
-	if ((await storyQueries.getStoryOwnerId(storyId)) === userId) {
+	const ownerUserId = await storyQueries.getStoryOwnerId(storyId);
+	if (ownerUserId === userId) {
 		return true;
 	}
 	const projectId = await storyQueries.getStoryProjectId(storyId);
@@ -102,7 +104,11 @@ export async function canShowStoredCustomStoryThumbnail(storyId: string, userId:
 		return false;
 	}
 	const share = await sharedStoryQueries.getSharedStoryInfo(storyId, projectId);
-	return readsOwnerCopy(await getWarehouseRestrictions(projectId, userId), share?.rowSecurityBypass);
+	const [restrictions, borrowsRows] = await Promise.all([
+		getWarehouseRestrictions(projectId, userId),
+		borrowsOwnerRows({ storyId, rowSecurityBypass: share?.rowSecurityBypass, ownerUserId }, userId),
+	]);
+	return readsOwnerCopy(restrictions, borrowsRows);
 }
 
 /** Reads the latest version's WebP thumbnail without waiting on a render, queueing stale or missing images in the background. */
@@ -151,7 +157,7 @@ export async function getViewerCustomStoryThumbnail(
 		}
 		throw error;
 	}
-	const rowSecurityUserId = await approvedRowSecurityUserId(story);
+	const rowSecurityUserId = await borrowedRowSecurityUserId(story, viewerUserId);
 	const request = {
 		chatId: story.chatId,
 		slug: story.slug,
@@ -171,10 +177,12 @@ export async function getViewerCustomStoryThumbnail(
 	return rendering;
 }
 
-async function approvedRowSecurityUserId(story: DBStory): Promise<string | undefined> {
+async function borrowedRowSecurityUserId(story: DBStory, viewerUserId: string): Promise<string | undefined> {
 	const projectId = story.projectId ?? (await storyQueries.getStoryProjectId(story.id));
 	const share = projectId ? await sharedStoryQueries.getSharedStoryInfo(story.id, projectId) : null;
-	return share?.rowSecurityBypass === 'approved' ? await storyQueries.getStoryOwnerId(story.id) : undefined;
+	const ownerUserId = await storyQueries.getStoryOwnerId(story.id);
+	const access = { storyId: story.id, rowSecurityBypass: share?.rowSecurityBypass, ownerUserId };
+	return ownerUserId && (await borrowsOwnerRows(access, viewerUserId)) ? ownerUserId : undefined;
 }
 
 /** Keyed by the viewer's access, so a render started under narrower or wider access is never handed out after a change. */
