@@ -295,6 +295,66 @@ function finalizeSandboxHtml(html: string, footerScript: string): string {
 	return html.replace(/<\/body>\s*<\/html>\s*$/i, `${footerScript}</body></html>`);
 }
 
+/** Lets a self-contained preview tell the nao app shell its height, including custom stories that mount after load. */
+export function withMcpPreviewHeightReporting(html: string): string {
+	const wrapped = wrapStoryBodyForMcpHeightMeasure(html);
+	const withFooter = finalizeSandboxHtml(wrapped, MCP_PREVIEW_HEIGHT_SCRIPT);
+	return withFooter === wrapped ? `${wrapped}${MCP_PREVIEW_HEIGHT_SCRIPT}` : withFooter;
+}
+
+const MCP_PREVIEW_HEIGHT_SCRIPT = `
+<script>
+(function () {
+	function measureHeight() {
+		var m = document.getElementById('nao-mcp-story-measure');
+		var root = document.getElementById('root');
+		var e = document.documentElement;
+		var b = document.body;
+		return Math.ceil(Math.max(
+			80,
+			m ? Math.max(m.scrollHeight, m.offsetHeight) : 0,
+			root ? Math.max(root.scrollHeight, root.offsetHeight) : 0,
+			e.scrollHeight,
+			b.scrollHeight
+		) + 6);
+	}
+	function reportSize() {
+		var h = measureHeight();
+		if (typeof parent !== 'undefined' && parent !== window) {
+			parent.postMessage({ type: 'nao-embed-size', height: Math.min(Math.max(h, 80), 8000) }, '*');
+		}
+	}
+	function scheduleReports() {
+		reportSize();
+		requestAnimationFrame(function () {
+			reportSize();
+			requestAnimationFrame(reportSize);
+		});
+		[50, 150, 400, 900, 2000, 3500].forEach(function (ms) {
+			setTimeout(reportSize, ms);
+		});
+	}
+	window.addEventListener('load', scheduleReports);
+	window.addEventListener('resize', reportSize);
+	if (typeof ResizeObserver !== 'undefined') {
+		try {
+			var ro = new ResizeObserver(reportSize);
+			var mEl = document.getElementById('nao-mcp-story-measure');
+			var rootEl = document.getElementById('root');
+			if (mEl) ro.observe(mEl);
+			if (rootEl) ro.observe(rootEl);
+			ro.observe(document.documentElement);
+			ro.observe(document.body);
+		} catch (err) {}
+	}
+	if (document.fonts && document.fonts.ready) {
+		document.fonts.ready.then(reportSize).catch(function () {});
+	}
+	reportSize();
+})();
+</script>
+`;
+
 function injectMcpEmbedRootStyles(html: string): string {
 	return html.includes('</title>')
 		? html.replace(/<\/title>/i, `</title>${SANDBOX_EMBED_ROOT_STYLES}`)

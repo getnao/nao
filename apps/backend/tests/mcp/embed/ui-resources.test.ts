@@ -31,6 +31,10 @@ describe('registerNaoMcpApps', () => {
 		const inlineScript = /<script>([\s\S]*)<\/script>/.exec(html)?.[1] ?? '';
 
 		expect(inlineScript).toContain('var canFrameEmbed =');
+		expect(inlineScript).toContain('previewGeneration');
+		expect(inlineScript).toContain('generation !== previewGeneration');
+		expect(inlineScript).toContain('args.chatId = chatId');
+		expect(inlineScript).toContain('previewHtml');
 		expect(() => new Function(inlineScript)).not.toThrow();
 	});
 });

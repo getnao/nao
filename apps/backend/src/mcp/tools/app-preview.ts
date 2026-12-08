@@ -16,11 +16,16 @@ import {
 } from '../../services/custom-story';
 import { buildCustomStoryDocumentByStoryId } from '../../services/custom-story-export';
 import { getCustomStoryStateByStoryId } from '../../services/custom-story-state';
-import { buildChartSandboxHtml, buildMapSandboxHtml, buildStorySandboxHtml } from '../embed/sandbox-html';
+import {
+	buildChartSandboxHtml,
+	buildMapSandboxHtml,
+	buildStorySandboxHtml,
+	withMcpPreviewHeightReporting,
+} from '../embed/sandbox-html';
 import { APP_PREVIEW_TOOL_NAME } from '../embed/ui-resources';
 import type { McpContext, ToolResult } from '../logging';
 import { chatUrl, storyUrl } from '../urls';
-import { fetchLatestStoryVersion, resolveReadableStory } from './helpers';
+import { fetchLatestStoryVersion, resolveChartChatId, resolveReadableStory } from './helpers';
 import { READ_ONLY_TOOL, registerMcpTool } from './register-mcp-tool';
 
 /** Past this, the preview is too heavy to pass through the host to the app view; nao shows it instead. */
@@ -40,12 +45,21 @@ export function registerAppPreviewTool(server: McpServer, ctx: McpContext, custo
 		inputSchema: {
 			kind: z.enum(MCP_EMBED_KINDS).describe('What the app shows.'),
 			id: z.string().describe('The story id, `chartEmbedId` or `mapEmbedId`.'),
+			chatId: z.string().optional().describe('Chat whose query rows to use when the story is standalone.'),
 		},
 		outputSchema: { html: z.string().describe('Self-contained HTML of the preview.') },
 		_meta: { ui: { visibility: ['app'] } },
 		errorMessage: (error) => (error instanceof Error ? error.message : 'The preview could not be built.'),
-		handler: async ({ kind, id }: { kind: McpEmbedKind; id: string }): Promise<ToolResult> => {
-			const html = await buildPreviewHtml(kind, id, ctx, customBoundaries);
+		handler: async ({
+			kind,
+			id,
+			chatId,
+		}: {
+			kind: McpEmbedKind;
+			id: string;
+			chatId?: string;
+		}): Promise<ToolResult> => {
+			const html = await buildPreviewHtml(kind, id, ctx, customBoundaries, chatId);
 			if (Buffer.byteLength(html, 'utf8') > MAX_APP_PREVIEW_BYTES) {
 				throw new Error('This preview is too large to show here. Open it in nao.');
 			}
@@ -62,9 +76,10 @@ function buildPreviewHtml(
 	id: string,
 	ctx: McpContext,
 	customBoundaries: CustomBoundarySet[],
+	chatId?: string,
 ): Promise<string> {
 	if (kind === 'story') {
-		return buildStoryPreviewHtml(id, ctx);
+		return buildStoryPreviewHtml(id, ctx, chatId);
 	}
 	if (kind === 'chart') {
 		return buildChartPreviewHtml(id, ctx);
@@ -72,7 +87,7 @@ function buildPreviewHtml(
 	return buildMapPreviewHtml(id, ctx, customBoundaries);
 }
 
-async function buildStoryPreviewHtml(storyId: string, ctx: McpContext): Promise<string> {
+async function buildStoryPreviewHtml(storyId: string, ctx: McpContext, chatId?: string): Promise<string> {
 	const story = await resolveReadableStory(storyId, ctx);
 	if (story.format === 'custom') {
 		return buildCustomStoryPreviewHtml(story.id, ctx.userId);
@@ -87,7 +102,7 @@ async function buildStoryPreviewHtml(storyId: string, ctx: McpContext): Promise<
 		storyId: story.id,
 		projectId: ctx.projectId,
 		openInNaoUrl: storyUrl(story.id),
-		chatId: story.chatId,
+		chatId: (await resolveChartChatId(chatId, ctx)) ?? story.chatId,
 		userId: ctx.userId,
 	});
 }
@@ -99,7 +114,9 @@ async function buildCustomStoryPreviewHtml(storyId: string, userId: string): Pro
 		getStoredCustomStoryQueryDataByStoryId(storyId, version.queryIds),
 		getCustomStoryStateByStoryId(storyId, userId),
 	]);
-	return buildCustomStoryDocumentByStoryId(storyId, version, queryData, 'light', { state });
+	return withMcpPreviewHeightReporting(
+		await buildCustomStoryDocumentByStoryId(storyId, version, queryData, 'light', { state }),
+	);
 }
 
 async function buildChartPreviewHtml(chartEmbedId: string, ctx: McpContext): Promise<string> {
@@ -141,7 +158,7 @@ async function buildMapPreviewHtml(
 
 /** Only rows the user's own MCP calls stored, so an embed id never exposes another member's query results. */
 function getOwnQueryData(queryId: string, ctx: McpContext) {
-	return getMcpQueryData(queryId, ctx.projectId, { userId: ctx.userId });
+	return getMcpQueryData(queryId, ctx.projectId, { userId: ctx.userId, includeExpired: true });
 }
 
 function chartBlockFromEmbed(queryId: string, config: McpChartEmbedStoredConfig): string {

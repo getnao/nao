@@ -130,6 +130,20 @@ describe('MCP live story settings', () => {
 		expect(savedQueries).toMatchObject([{ queryId: 'query_mcp', sqlQuery: 'SELECT 1 AS value' }]);
 	});
 
+	it('tells the app which ask_nao chat holds the rows of a standalone story', async () => {
+		const created = await server.call('create_story', { title: 'Standalone', content: '# Standalone' });
+		const storyId = created.structuredContent?.id as string;
+
+		const updated = await server.call('update_story', {
+			story_id: storyId,
+			content: '# Standalone\n\n<table query_id="query_mcp" />',
+			chat_id: 'chat-1',
+		});
+
+		expect(created.structuredContent).toMatchObject({ chatId: null });
+		expect(updated.structuredContent).toMatchObject({ id: storyId, chatId: 'chat-1' });
+	});
+
 	it("lets nao's own agent make a story live through its internal server, for story creators only", async () => {
 		const created = await server.call('create_story', { chat_id: 'chat-1', title: 'Sales', content: '# Sales' });
 		const storyCreator = {

@@ -48,6 +48,11 @@ export const STORY_OUTPUT_SCHEMA = {
 	title: z.string().describe('Story title.'),
 	url: z.url().describe('URL to open the story in the nao UI.'),
 	chatUrl: z.url().nullable().describe('Source chat URL, or null for standalone stories.'),
+	chatId: z
+		.string()
+		.nullable()
+		.optional()
+		.describe('Chat whose query rows the app preview uses when the story is not attached to that chat.'),
 	format: z
 		.literal('custom')
 		.optional()
@@ -80,6 +85,7 @@ export function buildStoryToolResult(output: StoryMcpToolPayload): ToolResult {
 		title: output.title,
 		url: output.url,
 		chatUrl: output.chatUrl,
+		chatId: output.chatId,
 	});
 
 	return buildEmbedToolResult({

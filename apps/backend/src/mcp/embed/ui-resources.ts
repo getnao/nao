@@ -172,6 +172,7 @@ body.is-fullscreen #nao-frame{flex:1 1 auto;min-height:0;height:auto !important}
 	var PREVIEW_ID_FIELD = ${JSON.stringify(PREVIEW_ID_FIELD[kind])};
 	var hostRequestCount = 0;
 	var lastRenderedKey = null;
+	var previewGeneration = 0;
 	// The tool result is not replayed when the host re-mounts an earlier app iframe, so we cache what it
 	// pointed at per tool call and restore it instead of falling back to a stuck "Waiting for result…".
 	var resultStorageKey = null;
@@ -244,7 +245,6 @@ body.is-fullscreen #nao-frame{flex:1 1 auto;min-height:0;height:auto !important}
 		frame.hidden = false;
 	}
 
-	// Custom stories only render inside nao: the tool reply already carries their link, so the app stays empty.
 	function collapse() {
 		detachEmbedResizeListener();
 		frame.hidden = true;
@@ -297,8 +297,10 @@ body.is-fullscreen #nao-frame{flex:1 1 auto;min-height:0;height:auto !important}
 			typeof p.embedUrl === 'string' ? p.embedUrl : typeof p.embed_url === 'string' ? p.embed_url : '';
 		var linkOnly = p.format === 'custom' && !isPublishedCustomStory(p);
 		var previewId = typeof p[PREVIEW_ID_FIELD] === 'string' ? p[PREVIEW_ID_FIELD] : '';
-		if (!embedUrl && !linkOnly && !previewId) return null;
-		return { embedUrl: embedUrl, linkOnly: linkOnly, previewId: previewId };
+		var chatId = typeof p.chatId === 'string' ? p.chatId : typeof p.chat_id === 'string' ? p.chat_id : '';
+		var previewHtml = typeof p.previewHtml === 'string' ? p.previewHtml : '';
+		if (!embedUrl && !linkOnly && !previewId && !previewHtml) return null;
+		return { embedUrl: embedUrl, linkOnly: linkOnly, previewId: previewId, chatId: chatId, previewHtml: previewHtml };
 	}
 
 	function payloadFromContentBlocks(content) {
@@ -323,6 +325,8 @@ body.is-fullscreen #nao-frame{flex:1 1 auto;min-height:0;height:auto !important}
 			embedUrl: primary.embedUrl || secondary.embedUrl || '',
 			linkOnly: Boolean(primary.linkOnly || secondary.linkOnly),
 			previewId: primary.previewId || secondary.previewId || '',
+			chatId: primary.chatId || secondary.chatId || '',
+			previewHtml: primary.previewHtml || secondary.previewHtml || '',
 		};
 	}
 
@@ -379,6 +383,8 @@ body.is-fullscreen #nao-frame{flex:1 1 auto;min-height:0;height:auto !important}
 					embedUrl: p.embedUrl || '',
 					linkOnly: Boolean(p.linkOnly),
 					previewId: p.previewId || '',
+					chatId: p.chatId || '',
+					previewHtml: p.previewHtml || '',
 				}),
 			);
 		} catch (e) {}
@@ -395,6 +401,8 @@ body.is-fullscreen #nao-frame{flex:1 1 auto;min-height:0;height:auto !important}
 				embedUrl: typeof p.embedUrl === 'string' ? p.embedUrl : '',
 				linkOnly: p.linkOnly === true,
 				previewId: typeof p.previewId === 'string' ? p.previewId : '',
+				chatId: typeof p.chatId === 'string' ? p.chatId : '',
+				previewHtml: typeof p.previewHtml === 'string' ? p.previewHtml : '',
 			};
 		} catch (e) {
 			return null;
@@ -404,7 +412,7 @@ body.is-fullscreen #nao-frame{flex:1 1 auto;min-height:0;height:auto !important}
 	function restoreRenderedPayload() {
 		if (hasRenderedPreview) return true;
 		var p = readStoredPayload();
-		if (!p || (!p.embedUrl && !p.linkOnly && !p.previewId)) return false;
+		if (!p || (!p.embedUrl && !p.linkOnly && !p.previewId && !p.previewHtml)) return false;
 		renderPayload(p);
 		return true;
 	}
@@ -412,6 +420,9 @@ body.is-fullscreen #nao-frame{flex:1 1 auto;min-height:0;height:auto !important}
 	function applyToolPayload(raw) {
 		var p = resolveToolPayload(raw);
 		if (!p) return false;
+		if (lastResolvedPayload && lastResolvedPayload.previewId === p.previewId && lastResolvedPayload.previewHtml) {
+			p.previewHtml = p.previewHtml || lastResolvedPayload.previewHtml;
+		}
 		lastResolvedPayload = p;
 		writeStoredPayload(p);
 		renderPayload(p);
@@ -424,34 +435,57 @@ body.is-fullscreen #nao-frame{flex:1 1 auto;min-height:0;height:auto !important}
 
 	function renderPayload(p) {
 		hasRenderedPreview = true;
-		var renderKey = JSON.stringify([p.embedUrl, p.previewId, p.linkOnly]);
+		var renderKey = JSON.stringify([p.embedUrl, p.previewId, p.linkOnly, p.chatId]);
 		if (renderKey === lastRenderedKey) return;
 		lastRenderedKey = renderKey;
+		previewGeneration++;
 		if (p.linkOnly) {
 			collapse();
 			return;
 		}
 		if (p.embedUrl && canFrameEmbed(p.embedUrl, hostCapabilities)) {
 			setSrc(p.embedUrl);
+		} else if (p.previewHtml) {
+			setBlobHtml(p.previewHtml);
 		} else {
-			loadPreview(p.previewId);
+			loadPreview(p.previewId, p.chatId);
 		}
 	}
 
-	function loadPreview(previewId) {
+	function loadPreview(previewId, chatId) {
 		if (!previewId) {
 			showPreviewUnavailable();
 			return;
 		}
+		var generation = previewGeneration;
 		setStatus('Loading preview…');
-		callServerTool(APP_PREVIEW_TOOL, { kind: APP_KIND, id: previewId }).then(function (result) {
+		var args = { kind: APP_KIND, id: previewId };
+		if (chatId) args.chatId = chatId;
+		callServerTool(APP_PREVIEW_TOOL, args).then(function (result) {
+			if (generation !== previewGeneration) return;
 			var html = result && !result.isError && result.structuredContent && result.structuredContent.html;
 			if (typeof html === 'string' && html.length > 0) {
+				if (lastResolvedPayload && lastResolvedPayload.previewId === previewId) {
+					lastResolvedPayload.previewHtml = html;
+					writeStoredPayload(lastResolvedPayload);
+				}
 				setBlobHtml(html);
 			} else {
 				showPreviewUnavailable();
 			}
-		}, showPreviewUnavailable);
+		}, function () {
+			if (generation !== previewGeneration) return;
+			showPreviewUnavailable();
+		});
+	}
+
+	function applyHostCapabilities(caps) {
+		var hadCapabilities = hostCapabilities != null;
+		hostCapabilities = caps || null;
+		if (!hadCapabilities && hostCapabilities && lastResolvedPayload) {
+			lastRenderedKey = null;
+			renderPayload(lastResolvedPayload);
+		}
 	}
 
 	function showPreviewUnavailable() {
@@ -577,7 +611,7 @@ body.is-fullscreen #nao-frame{flex:1 1 auto;min-height:0;height:auto !important}
 			var msg = event.data;
 			if (!msg || msg.jsonrpc !== '2.0') return;
 			if (msg.id === initId && msg.result) {
-				hostCapabilities = msg.result.hostCapabilities || null;
+				applyHostCapabilities(msg.result.hostCapabilities || null);
 				applyHostContext(msg.result.hostContext);
 				setResultStorageKeyFromContext(msg.result.hostContext);
 				finish();
@@ -619,7 +653,7 @@ body.is-fullscreen #nao-frame{flex:1 1 auto;min-height:0;height:auto !important}
 				.connect(new globalThis.PostMessageTransport(window.parent, window.parent))
 				.then(function () {
 					try {
-						hostCapabilities = mcpApp.getHostCapabilities() || null;
+						applyHostCapabilities(mcpApp.getHostCapabilities() || null);
 						applyHostContext(mcpApp.getHostContext());
 						setResultStorageKeyFromContext(mcpApp.getHostContext());
 					} catch (e) {}

@@ -39,6 +39,7 @@ export type McpStoryAppPayload = {
 	title: string;
 	url: string;
 	chatUrl: string | null;
+	chatId: string | null;
 };
 
 export function storyAppPayloadFrom(output: {
@@ -47,6 +48,7 @@ export function storyAppPayloadFrom(output: {
 	title: unknown;
 	url: unknown;
 	chatUrl?: unknown;
+	chatId?: unknown;
 }): McpStoryAppPayload {
 	return {
 		embedUrl: output.embedUrl,
@@ -54,6 +56,7 @@ export function storyAppPayloadFrom(output: {
 		title: typeof output.title === 'string' ? output.title : 'Story',
 		url: typeof output.url === 'string' ? output.url : '',
 		chatUrl: typeof output.chatUrl === 'string' ? output.chatUrl : null,
+		chatId: typeof output.chatId === 'string' ? output.chatId : null,
 	};
 }
 

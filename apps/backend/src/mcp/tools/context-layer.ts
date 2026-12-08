@@ -13,6 +13,7 @@ import listTool from '../../agents/tools/list';
 import readTool from '../../agents/tools/read';
 import * as chatQueries from '../../queries/chat.queries';
 import { upsertMcpQueryData } from '../../queries/mcp-query-data.queries';
+import { getQueryDataFromCode } from '../../queries/shared-story.queries';
 import * as storyQueries from '../../queries/story.queries';
 import * as storyFolderQueries from '../../queries/story-folder.queries';
 import {
@@ -401,6 +402,7 @@ function registerContextStoryTools(server: McpServer, ctx: McpContext): void {
 					createdAt: story.createdAt,
 					url: storyUrl(story.id),
 					chatUrl: storyChatUrl(story),
+					chatId: story.chatId,
 					...savedLive,
 				};
 				const result = await buildStoryToolResult(output);
@@ -510,6 +512,7 @@ function registerContextStoryTools(server: McpServer, ctx: McpContext): void {
 				...updated,
 				url: storyUrl(story.id),
 				chatUrl: storyChatUrl(story),
+				chatId: effectiveChatId ?? null,
 				...savedLive,
 			};
 			return buildStoryToolResult(output);
@@ -559,8 +562,10 @@ async function cacheStoryQueryData(
 ): Promise<void> {
 	const storyId = story.id;
 	const existingCache = await storyQueries.getStoryDataCacheByStoryId(storyId);
+	const fromChat = chatId ? ((await getQueryDataFromCode(chatId, code)) ?? {}) : {};
 	const seededQueryData: StoryQueryDataMap = {
 		...((existingCache?.queryData as StoryQueryDataMap | null) ?? {}),
+		...fromChat,
 		...(queryData ?? {}),
 	};
 	const resolvedQueryData = await backfillMissingQueryData(
