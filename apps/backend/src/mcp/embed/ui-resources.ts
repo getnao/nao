@@ -220,6 +220,9 @@ body.is-fullscreen #nao-frame{flex:1 1 auto;min-height:0;height:auto !important}
 
 	function setSrc(url) {
 		if (!url || frame.src === url) return;
+		if (url.indexOf('blob:') !== 0) {
+			frame.removeAttribute('sandbox');
+		}
 		detachEmbedResizeListener();
 		var prevBlob = lastBlobUrl;
 		lastBlobUrl = null;
@@ -265,6 +268,8 @@ body.is-fullscreen #nao-frame{flex:1 1 auto;min-height:0;height:auto !important}
 			setStatus('Preview could not be loaded.', true);
 			return;
 		}
+		// A preview can run code its story's author wrote, so it gets an opaque origin, away from this shell and its tools.
+		frame.setAttribute('sandbox', 'allow-scripts');
 		setSrc(u);
 	}
 
@@ -534,6 +539,7 @@ body.is-fullscreen #nao-frame{flex:1 1 auto;min-height:0;height:auto !important}
 		window.addEventListener(
 			'message',
 			function (event) {
+				if (event.source !== window.parent) return;
 				var msg = event.data;
 				if (!msg || typeof msg !== 'object') return;
 				if (msg.jsonrpc === '2.0' && typeof msg.method === 'string') {
@@ -571,6 +577,7 @@ body.is-fullscreen #nao-frame{flex:1 1 auto;min-height:0;height:auto !important}
 			markHostReady();
 		}
 		function onInitReply(event) {
+			if (event.source !== window.parent) return;
 			var msg = event.data;
 			if (!msg || msg.jsonrpc !== '2.0') return;
 			if (msg.id === initId && msg.result) {
@@ -673,6 +680,7 @@ body.is-fullscreen #nao-frame{flex:1 1 auto;min-height:0;height:auto !important}
 	};
 
 	window.addEventListener('message', function (event) {
+		if (event.source !== frame.contentWindow) return;
 		var msg = event.data;
 		if (!msg || typeof msg !== 'object') return;
 		if (msg.type === 'nao-open-link' && typeof msg.url === 'string') {
