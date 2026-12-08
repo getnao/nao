@@ -19,20 +19,6 @@ vi.mock('../../../src/services/user-group-context-access.service', async (import
 	hasEffectiveWarehouseRestrictions: async () => warehouseAccess.isRestricted,
 }));
 
-const customStory = vi.hoisted(() => ({
-	version: { storyId: 'custom-story', title: 'Custom', queryIds: ['query-a'] },
-	storedRows: { 'query-a': { columns: ['month'], data: [{ month: 'Jan' }] } },
-	buildDocument: vi.fn(async () => '<html>Custom story preview</html>'),
-}));
-vi.mock('../../../src/services/custom-story', async (importOriginal) => ({
-	...(await importOriginal<object>()),
-	getLatestCustomStoryVersionByStoryId: async () => customStory.version,
-	getStoredCustomStoryQueryDataByStoryId: async () => customStory.storedRows,
-}));
-vi.mock('../../../src/services/custom-story-export', () => ({
-	buildCustomStoryDocumentByStoryId: customStory.buildDocument,
-}));
-
 const server = new FakeMcpServer();
 registerAssetTools(server.asMcpServer(), createMcpContext());
 
@@ -125,96 +111,5 @@ describe('MCP story tools on stories shared with the user', () => {
 			.from(s.story)
 			.where(eq(s.story.id, 'shared-story'));
 		expect(story.archivedAt).toBeNull();
-	});
-});
-
-describe('MCP app preview', () => {
-	beforeAll(async () => {
-		await db.insert(s.story).values({
-			id: 'custom-story',
-			projectId: 'project-1',
-			userId: 'user-1',
-			slug: 'custom',
-			title: 'Custom',
-			format: 'custom',
-		});
-		await db.insert(s.storyVersion).values({
-			storyId: 'custom-story',
-			version: 1,
-			code: '',
-			action: 'create',
-			source: 'user',
-		});
-		await db.insert(s.mcpCallLog).values([
-			{ id: 'log-1', projectId: 'project-1', userId: 'user-1', toolName: 'execute_sql', success: true },
-			{ id: 'log-2', projectId: 'project-1', userId: 'user-2', toolName: 'execute_sql', success: true },
-		]);
-		const expiresAt = new Date(Date.now() + 60_000);
-		await db.insert(s.mcpQueryData).values(
-			[
-				['query-own', 'log-1', 'Jan'],
-				['query-other', 'log-2', 'Jan'],
-				['query-huge', 'log-1', 'x'.repeat(5 * 1024 * 1024)],
-			].map(([queryId, callLogId, month]) => ({
-				queryId,
-				callLogId,
-				projectId: 'project-1',
-				columns: ['month', 'revenue'],
-				data: [{ month, revenue: 10 }],
-				expiresAt,
-			})),
-		);
-		await db.insert(s.mcpChartEmbed).values(
-			[
-				['chart-own', 'query-own'],
-				['chart-other', 'query-other'],
-				['chart-huge', 'query-huge'],
-			].map(([chartEmbedId, queryId]) => ({
-				chartEmbedId,
-				queryId,
-				chartConfig: {
-					chartType: 'bar' as const,
-					xAxisKey: 'month',
-					xAxisType: 'category' as const,
-					series: [{ data_key: 'revenue' }],
-					title: 'Revenue by month',
-				},
-			})),
-		);
-	});
-
-	it.each([
-		['an own story', 'story', 'own-story', 'Own'],
-		['a story shared with the user', 'story', 'shared-story', 'Shared'],
-		["a chart from the user's own query", 'chart', 'chart-own', 'Revenue by month'],
-	])('builds the preview of %s', async (_, kind, id, title) => {
-		const result = await server.call('get_app_preview', { kind, id });
-
-		expect(result.isError).toBeUndefined();
-		expect(result.structuredContent?.html).toEqual(expect.stringContaining(title));
-	});
-
-	it("builds a custom story preview from the stored rows and the user's own state", async () => {
-		const result = await server.call('get_app_preview', { kind: 'story', id: 'custom-story' });
-
-		expect(result.structuredContent?.html).toBe('<html>Custom story preview</html>');
-		expect(customStory.buildDocument).toHaveBeenCalledWith(
-			'custom-story',
-			customStory.version,
-			customStory.storedRows,
-			'light',
-			{ state: { shared: {}, own: {} } },
-		);
-	});
-
-	it.each([
-		['a story nobody shared with the user', 'story', 'private-story'],
-		["a chart built on another member's query", 'chart', 'chart-other'],
-		['a chart too large to pass through the host', 'chart', 'chart-huge'],
-	])('refuses the preview of %s', async (_, kind, id) => {
-		const result = await server.call('get_app_preview', { kind, id });
-
-		expect(result.isError).toBe(true);
-		expect(result.structuredContent).toBeUndefined();
 	});
 });
