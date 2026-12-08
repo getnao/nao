@@ -68,6 +68,7 @@ interface CustomStoryDataOptions extends StoryViewerOptions {
 export interface StoryQueryRerun {
 	inputs?: StoryQueryInputs;
 	viewerId: string;
+	rowSecurityUserId?: string;
 }
 
 export interface CustomStoryFileSummary {
@@ -149,7 +150,7 @@ export async function getStandaloneCustomStoryQueryData(
 	const version = await getStandaloneVersionRow(storyId, versionNumber);
 	await assertQueryReferencedByVersion(version.id, queryId);
 	if (options.rerun && hasStoryQueryInputs(options.rerun.inputs)) {
-		return runSavedStoryQueryWithInputs(story, queryId, options.rerun.inputs, options.rerun.viewerId);
+		return runSavedStoryQueryWithInputs(story, queryId, options.rerun.inputs, options.rerun);
 	}
 	if (!story.isLive) {
 		return requireCachedQueryData(await storyQueries.getStoryDataCacheByStoryId(storyId), queryId);
@@ -224,7 +225,7 @@ export async function getCustomStoryQueryData(
 ): Promise<StoryQueryResult> {
 	const story = await getCustomStory(chatId, storySlug);
 	if (options.rerun && hasStoryQueryInputs(options.rerun.inputs)) {
-		return runStoryQueryWithInputs({ id: story.id, chatId }, queryId, options.rerun.inputs, options.rerun.viewerId);
+		return runStoryQueryWithInputs({ id: story.id, chatId }, queryId, options.rerun.inputs, options.rerun);
 	}
 	const viewerUserId = await resolveRestrictedViewerId(chatId, options);
 	if (viewerUserId) {
@@ -331,11 +332,11 @@ async function runSavedStoryQueryWithInputs(
 	story: DBStory,
 	queryId: string,
 	inputs: StoryQueryInputs,
-	viewerId: string,
+	{ viewerId, rowSecurityUserId }: StoryQueryRerun,
 ): Promise<StoryQueryResult> {
 	let result: Awaited<ReturnType<typeof executeSavedStoryQueryWithInputs>>;
 	try {
-		result = await executeSavedStoryQueryWithInputs(story, queryId, inputs, { viewerId });
+		result = await executeSavedStoryQueryWithInputs(story, queryId, inputs, { viewerId, rowSecurityUserId });
 	} catch (error) {
 		throw toQueryExecutionError(error);
 	}
@@ -358,10 +359,13 @@ async function runStoryQueryWithInputs(
 	story: { id: string; chatId: string },
 	queryId: string,
 	inputs: StoryQueryInputs,
-	viewerId: string,
+	{ viewerId, rowSecurityUserId }: StoryQueryRerun,
 ): Promise<StoryQueryResult> {
 	try {
-		const { data, columns } = await executeStoryQueryWithInputs(story, queryId, inputs, { viewerId });
+		const { data, columns } = await executeStoryQueryWithInputs(story, queryId, inputs, {
+			viewerId,
+			rowSecurityUserId,
+		});
 		return { data, columns };
 	} catch (error) {
 		throw toQueryExecutionError(error);
@@ -488,7 +492,7 @@ export async function getSharedCustomStoryQueryData(
 	const version = await getCustomStoryVersionRow(chatId, storySlug, versionNumber);
 	await assertQueryReferencedByVersion(version.id, queryId);
 	return getCustomStoryQueryData(chatId, storySlug, queryId, {
-		rerun: { inputs, viewerId: viewerUserId },
+		rerun: { inputs, viewerId: viewerUserId, rowSecurityUserId },
 		storyVersionId: version.id,
 		viewerUserId,
 		rowSecurityUserId,

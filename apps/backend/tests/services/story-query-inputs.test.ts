@@ -37,19 +37,22 @@ describe('executeStoryQueryWithInputs', () => {
 		mocks.executeStoryQueries.mockResolvedValue({ query_1: { columns: ['revenue'], data: [{ revenue: 10 }] } });
 	});
 
-	it('re-runs the saved query as the viewer, never with the story owner’s access', async () => {
-		await executeStoryQueryWithInputs(
-			STORY,
-			'query_1',
-			{ filters: { status: 'completed' } },
-			{ viewerId: 'viewer-1' },
-		);
+	it.each([{ rowSecurityUserId: undefined }, { rowSecurityUserId: 'owner-1' }])(
+		're-runs the saved query as the viewer, with rows lent by $rowSecurityUserId',
+		async ({ rowSecurityUserId }) => {
+			await executeStoryQueryWithInputs(
+				STORY,
+				'query_1',
+				{ filters: { status: 'completed' } },
+				{ viewerId: 'viewer-1', rowSecurityUserId },
+			);
 
 		expect(mocks.loadStorySqlQueries).toHaveBeenCalledWith(STORY, ['query_1']);
-		expect(mocks.createStoryExecutionContext).toHaveBeenCalledWith('chat-1', 'viewer-1');
-		expect(mocks.executeStoryQueries.mock.calls[0][2].executionContext).toBe(VIEWER_CONTEXT);
-		expect(mocks.executeStoryQueries.mock.calls[0][0]).toMatchObject({ ownerId: 'viewer-1' });
-	});
+			expect(mocks.createStoryExecutionContext).toHaveBeenCalledWith('chat-1', 'viewer-1', rowSecurityUserId);
+			expect(mocks.executeStoryQueries.mock.calls[0][2].executionContext).toBe(VIEWER_CONTEXT);
+			expect(mocks.executeStoryQueries.mock.calls[0][0]).toMatchObject({ ownerId: 'viewer-1' });
+		},
+	);
 
 	it('finds the upstream queries of a local query among the queries saved with the story too', async () => {
 		await executeStoryQueryWithInputs(
