@@ -41,6 +41,7 @@ import {
 	type StoryQueryResult,
 	type ViewerStoryRequest,
 } from './live-story';
+import { borrowsOwnerRows } from './shared-story.service';
 import { getFolderViewer } from './story-folder-viewer.service';
 
 export type StoryReferenceScope = { userId: string; projectId: string };
@@ -397,8 +398,13 @@ async function loadOwnerRowOutputs(
 	scope: StoryReferenceScope,
 	stories: storyReferenceQueries.ReferenceableStory[],
 ): Promise<Map<string, StoryQueryData>> {
-	const approvedStories = stories.flatMap(({ storyId, chatId, ownerId, slug, versionId, rowSecurityBypass }) =>
-		rowSecurityBypass === 'approved' && chatId && ownerId && ownerId !== scope.userId
+	const borrowsRows = await Promise.all(
+		stories.map(({ storyId, ownerId, rowSecurityBypass }) =>
+			borrowsOwnerRows({ storyId, rowSecurityBypass, ownerUserId: ownerId }, scope.userId),
+		),
+	);
+	const approvedStories = stories.flatMap(({ storyId, chatId, ownerId, slug, versionId }, index) =>
+		borrowsRows[index] && chatId && ownerId
 			? [{ storyId, chatId, slug, storyVersionId: versionId, rowSecurityUserId: ownerId }]
 			: [],
 	);
