@@ -14,6 +14,7 @@ import { invalidateProjectViewerCaches } from '../../src/queries/story-viewer-da
 import {
 	canShowStoredCustomStoryThumbnail,
 	getCustomStoryThumbnail,
+	getOrRenderCustomStoryThumbnail,
 	getViewerCustomStoryThumbnail,
 	queueCustomStoryThumbnail,
 } from '../../src/services/custom-story-thumbnail';
@@ -197,6 +198,17 @@ describe('custom story thumbnails', () => {
 		expect(thumbnail.versionId).toBe(versionIds.current);
 		expect((await sharp(thumbnail.image).metadata()).format).toBe('webp');
 		expect(documents.modes).toEqual(['light', 'dark']);
+	});
+
+	it('waits for a missing thumbnail to finish rendering', async () => {
+		screenshots.delayMs = 25;
+		const story = await storyQueries.getStoryById(STORY_ID);
+
+		const thumbnail = await getOrRenderCustomStoryThumbnail(story!);
+
+		expect(thumbnail).not.toBeNull();
+		expect(thumbnail?.isCurrent).toBe(true);
+		expect(screenshots.calls).toBe(2);
 	});
 
 	it('renders restricted thumbnails from the viewer snapshot of the story', async () => {

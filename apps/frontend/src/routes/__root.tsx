@@ -19,7 +19,7 @@ export const Route = createRootRoute({
 function RootComponent() {
 	const pathname = useRouterState({ select: (s) => s.location.pathname });
 
-	if (pathname.startsWith('/embed')) {
+	if (pathname.startsWith('/embed') || pathname === '/slack-story-preview-image') {
 		return <Outlet />;
 	}
 

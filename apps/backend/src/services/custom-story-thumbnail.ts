@@ -64,7 +64,7 @@ interface ViewerThumbnail {
 	failedAt?: number;
 }
 
-const queuedVersionIds = new Set<string>();
+const pendingThumbnailRenders = new Map<string, Promise<void>>();
 const failuresByStoryId = new Map<string, RenderFailure>();
 const viewerThumbnails = new Map<string, ViewerThumbnail>();
 const pendingViewerThumbnails = new Map<string, Promise<Buffer | null>>();
@@ -126,6 +126,23 @@ export async function getCustomStoryThumbnail(
 		isCurrent,
 		image: Buffer.from(image, 'base64'),
 	};
+}
+
+/** Waits for the latest version's queued render when its current thumbnail is not ready yet. */
+export async function getOrRenderCustomStoryThumbnail(
+	story: DBStory,
+	mode: StoryThemeMode = 'light',
+): Promise<CustomStoryThumbnail | null> {
+	const existing = await getCustomStoryThumbnail(story, mode);
+	if (existing?.isCurrent) {
+		return existing;
+	}
+	const version = await storyQueries.getLatestVersionByStoryId(story.id);
+	if (!version) {
+		return existing;
+	}
+	await queueCustomStoryThumbnail(story.id, version.id);
+	return (await getCustomStoryThumbnail(story, mode)) ?? existing;
 }
 
 /** Rendered from the viewer's own snapshot of the story, since the stored image shows the owner's rows. */
@@ -233,14 +250,20 @@ function rememberViewerThumbnail(key: string, thumbnail: ViewerThumbnail): void 
 }
 
 /** Renders thumbnails in the background one at a time so they do not compete with viewers. */
-export function queueCustomStoryThumbnail(storyId: string, versionId: string): void {
-	if (queuedVersionIds.has(versionId) || isCoolingDown(storyId, versionId)) {
-		return;
+export function queueCustomStoryThumbnail(storyId: string, versionId: string): Promise<void> {
+	const pending = pendingThumbnailRenders.get(versionId);
+	if (pending) {
+		return pending;
 	}
-	queuedVersionIds.add(versionId);
-	renderQueue = renderQueue
+	if (isCoolingDown(storyId, versionId)) {
+		return Promise.resolve();
+	}
+	const rendering = renderQueue
 		.then(() => renderAndRecord(storyId, versionId))
-		.finally(() => queuedVersionIds.delete(versionId));
+		.finally(() => pendingThumbnailRenders.delete(versionId));
+	pendingThumbnailRenders.set(versionId, rendering);
+	renderQueue = rendering;
+	return rendering;
 }
 
 async function renderAndRecord(storyId: string, versionId: string): Promise<void> {

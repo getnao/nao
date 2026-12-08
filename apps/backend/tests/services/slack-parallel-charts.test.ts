@@ -1,17 +1,45 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../src/db/db', () => ({ db: {} }));
 vi.mock('@slack/web-api', () => ({ WebClient: class {} }));
 vi.mock('../../src/queries/project.queries', () => ({ getDisplaySettings: vi.fn(async () => ({ dateFormat: null })) }));
 vi.mock('../../src/components/generate-chart', () => ({ generateChartImage: vi.fn(() => Buffer.from('png')) }));
 vi.mock('../../src/queries/chart-image', () => ({ saveChart: vi.fn(async () => 'chart-1') }));
+vi.mock('../../src/queries/story.queries', () => ({
+	getStoryById: vi.fn(async (id: string) => ({
+		id,
+		chatId: 'story-chat',
+		format: id.startsWith('custom') ? 'custom' : 'classic',
+		slug: 'story-slug',
+	})),
+}));
+vi.mock('../../src/services/custom-story-thumbnail', () => ({
+	canShowStoredCustomStoryThumbnail: vi.fn(async () => true),
+	getOrRenderCustomStoryThumbnail: vi.fn(async () => ({ image: Buffer.from('stored-preview') })),
+	getViewerCustomStoryThumbnail: vi.fn(async () => Buffer.from('custom-preview')),
+}));
+vi.mock('../../src/utils/slack-story-preview', () => ({
+	renderSlackStoryPreview: vi.fn(async (input: { thumbnail?: Buffer }) =>
+		Buffer.from(input.thumbnail ? 'custom-preview-png' : 'classic-preview'),
+	),
+}));
 vi.mock('../../src/utils/logger', () => ({
 	logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
 }));
 
+import {
+	canShowStoredCustomStoryThumbnail,
+	getOrRenderCustomStoryThumbnail,
+	getViewerCustomStoryThumbnail,
+} from '../../src/services/custom-story-thumbnail';
 import { ProjectSlackBot } from '../../src/services/slack';
 import type { UIMessagePart } from '../../src/types/chat';
 import type { ConversationContext, StreamState } from '../../src/types/messaging-provider';
+import { renderSlackStoryPreview } from '../../src/utils/slack-story-preview';
+
+beforeEach(() => {
+	vi.clearAllMocks();
+});
 
 function createBot(): ProjectSlackBot {
 	const bot = new ProjectSlackBot({
@@ -27,7 +55,18 @@ function createBot(): ProjectSlackBot {
 		dmScopeMissing: false,
 		dmThreadsEnabled: false,
 	});
+	Object.assign(bot['_slackClient'], {
+		filesUploadV2: vi.fn(async () => ({
+			ok: true,
+			files: [{ ok: true, files: [{ id: 'F-STORY-PREVIEW' }] }],
+		})),
+		chat: {
+			postMessage: vi.fn(async () => ({ ok: true, ts: '1700000000.000300' })),
+		},
+	});
 	bot['_editConversationCard'] = vi.fn(async () => true);
+	bot['_postSlackCard'] = vi.fn(async () => '1700000000.000200');
+	bot['_uploadFileToThread'] = vi.fn(async () => {});
 	return bot;
 }
 
@@ -77,18 +116,29 @@ function chartPart(toolCallId: string, state: 'input-available' | 'output-availa
 	} as unknown as UIMessagePart;
 }
 
-function storyPart(toolCallId: string, output: { success: boolean; storyId?: string; title: string }): UIMessagePart {
+function storyPart(
+	toolCallId: string,
+	output: {
+		success: boolean;
+		storyId?: string;
+		title: string;
+		action?: 'create' | 'publish';
+		format?: 'classic' | 'custom';
+		version?: number;
+	},
+): UIMessagePart {
 	return {
 		type: 'tool-story',
 		toolCallId,
 		state: 'output-available',
-		input: { action: 'create', title: output.title, code: `# ${output.title}` },
+		input: { action: output.action ?? 'create', title: output.title, code: `# ${output.title}` },
 		output: {
 			id: 'story-slug',
-			version: 1,
+			version: output.version ?? 1,
 			code: `# ${output.title}`,
 			title: output.title,
 			success: output.success,
+			...(output.format ? { format: output.format } : {}),
 			...(output.storyId ? { story_id: output.storyId } : {}),
 		},
 	} as unknown as UIMessagePart;
@@ -209,7 +259,9 @@ describe('ProjectSlackBot native chart delivery', () => {
 describe('ProjectSlackBot native table delivery', () => {
 	it('posts display_chart table results as a separate Slack card', async () => {
 		const bot = createBot();
-		const postSlackCard = vi.fn(async () => '1700000000.000200');
+		const postSlackCard = vi.fn(
+			async (_ctx: ConversationContext, _children: ConversationContext['blocks']) => '1700000000.000200',
+		);
 		bot['_postSlackCard'] = postSlackCard;
 		const state = createState();
 		const ctx = createContext();
@@ -239,7 +291,9 @@ describe('ProjectSlackBot native table delivery', () => {
 
 	it('posts an explicit message when the query returned no tabular data', async () => {
 		const bot = createBot();
-		const postSlackCard = vi.fn(async () => '1700000000.000200');
+		const postSlackCard = vi.fn(
+			async (_ctx: ConversationContext, _children: ConversationContext['blocks']) => '1700000000.000200',
+		);
 		bot['_postSlackCard'] = postSlackCard;
 		const state = createState();
 		const ctx = createContext();
@@ -269,10 +323,12 @@ describe('ProjectSlackBot native table delivery', () => {
 });
 
 describe('ProjectSlackBot story delivery', () => {
-	it('adds a link to a successfully created story', async () => {
+	it('posts the story preview and link in one message', async () => {
 		const bot = createBot();
-		const editConversationCard = vi.fn(async () => true);
-		bot['_editConversationCard'] = editConversationCard;
+		const postSlackCard = vi.mocked(bot['_postSlackCard']);
+		const filesUploadV2 = vi.mocked(bot['_slackClient'].filesUploadV2);
+		const postMessage = vi.mocked(bot['_slackClient'].chat.postMessage);
+		postMessage.mockRejectedValueOnce(new Error('invalid_blocks'));
 		const state = createState();
 		const ctx = createContext();
 
@@ -289,27 +345,71 @@ describe('ProjectSlackBot story delivery', () => {
 			ctx,
 		);
 
-		expect(ctx.blocks).toEqual([
-			expect.objectContaining({ type: 'text', content: '*Customer Breakdown*' }),
+		expect(ctx.blocks).toEqual([]);
+		expect(postSlackCard).not.toHaveBeenCalled();
+		expect(renderSlackStoryPreview).toHaveBeenCalledWith({
+			title: 'Customer Breakdown',
+			code: '# Customer Breakdown',
+			frontendUrl: 'https://nao.example.com/',
+		});
+		expect(filesUploadV2).toHaveBeenCalledWith({
+			filename: 'story-preview.png',
+			title: 'Customer Breakdown',
+			file: Buffer.from('classic-preview'),
+		});
+		expect(postMessage).toHaveBeenCalledTimes(2);
+		const postedBlocks = (postMessage.mock.calls[0]?.[0] as { blocks?: Record<string, unknown>[] }).blocks;
+		expect(postedBlocks?.[0]).toEqual({
+			type: 'image',
+			slack_file: { id: 'F-STORY-PREVIEW' },
+			alt_text: 'Customer Breakdown',
+		});
+		expect(postedBlocks).toContainEqual(
 			expect.objectContaining({
 				type: 'actions',
-				children: [
+				elements: [
 					expect.objectContaining({
-						type: 'link-button',
+						type: 'button',
 						url: 'https://nao.example.com/stories/database-story-id',
-						label: 'View story in nao',
+						text: expect.objectContaining({ text: '📖 View story in nao' }),
 					}),
 				],
 			}),
-		]);
-		expect(editConversationCard).toHaveBeenCalledWith(ctx, ctx.blocks);
+		);
 		expect(state.renderedToolCallIds.has('story-1')).toBe(true);
+	});
+
+	it('keeps the story link when preview rendering fails', async () => {
+		vi.mocked(renderSlackStoryPreview).mockRejectedValueOnce(new Error('preview failed'));
+		const bot = createBot();
+		const postSlackCard = vi.mocked(bot['_postSlackCard']);
+		const state = createState();
+		const ctx = createContext();
+
+		await bot['_handleNewToolResults'](
+			[
+				storyPart('story-preview-failed', {
+					success: true,
+					storyId: 'database-story-id',
+					title: 'Customer Breakdown',
+				}),
+			],
+			new Set(),
+			state,
+			ctx,
+		);
+
+		expect(postSlackCard).toHaveBeenCalledWith(
+			ctx,
+			expect.arrayContaining([expect.objectContaining({ type: 'actions' })]),
+		);
+		expect(bot['_slackClient'].filesUploadV2).not.toHaveBeenCalled();
+		expect(state.renderedToolCallIds.has('story-preview-failed')).toBe(true);
 	});
 
 	it('does not render a card when story creation failed', async () => {
 		const bot = createBot();
-		const editConversationCard = vi.fn(async () => true);
-		bot['_editConversationCard'] = editConversationCard;
+		const postSlackCard = vi.mocked(bot['_postSlackCard']);
 		const state = createState();
 		const ctx = createContext();
 
@@ -321,14 +421,101 @@ describe('ProjectSlackBot story delivery', () => {
 		);
 
 		expect(ctx.blocks).toEqual([]);
-		expect(editConversationCard).not.toHaveBeenCalled();
+		expect(postSlackCard).not.toHaveBeenCalled();
 		expect(state.renderedToolCallIds.has('story-failed')).toBe(false);
+	});
+
+	it('uploads the stored thumbnail only after an owner-safe custom story is published', async () => {
+		const bot = createBot();
+		const filesUploadV2 = vi.mocked(bot['_slackClient'].filesUploadV2);
+		const state = createState();
+		const ctx = createContext();
+		ctx.user = { id: 'user-1' } as ConversationContext['user'];
+
+		await bot['_handleNewToolResults'](
+			[
+				storyPart('custom-create', {
+					success: true,
+					storyId: 'custom-story-id',
+					title: 'Custom Story',
+					action: 'create',
+					version: 0,
+				}),
+				storyPart('custom-publish', {
+					success: true,
+					storyId: 'custom-story-id',
+					title: 'Custom Story',
+					action: 'publish',
+					version: 1,
+				}),
+			],
+			new Set(),
+			state,
+			ctx,
+		);
+
+		expect(canShowStoredCustomStoryThumbnail).toHaveBeenCalledWith('custom-story-id', 'user-1');
+		expect(getOrRenderCustomStoryThumbnail).toHaveBeenCalledWith(
+			expect.objectContaining({ id: 'custom-story-id', format: 'custom' }),
+			'light',
+		);
+		expect(getViewerCustomStoryThumbnail).not.toHaveBeenCalled();
+		expect(renderSlackStoryPreview).toHaveBeenCalledWith({
+			title: 'Custom Story',
+			thumbnail: Buffer.from('stored-preview'),
+			frontendUrl: 'https://nao.example.com/',
+		});
+		expect(filesUploadV2).toHaveBeenCalledOnce();
+		expect(filesUploadV2).toHaveBeenCalledWith({
+			filename: 'story-preview.png',
+			title: 'Custom Story',
+			file: Buffer.from('custom-preview-png'),
+		});
+		expect(bot['_slackClient'].chat.postMessage).toHaveBeenCalledOnce();
+		expect(bot['_postSlackCard']).not.toHaveBeenCalled();
+	});
+
+	it('uploads the viewer-safe thumbnail for a restricted custom story viewer', async () => {
+		vi.mocked(canShowStoredCustomStoryThumbnail).mockResolvedValueOnce(false);
+		const bot = createBot();
+		const ctx = createContext();
+		ctx.user = { id: 'user-2' } as ConversationContext['user'];
+
+		await bot['_handleNewToolResults'](
+			[
+				storyPart('custom-publish', {
+					success: true,
+					storyId: 'custom-story-id',
+					title: 'Custom Story',
+					action: 'publish',
+					format: 'custom',
+					version: 1,
+				}),
+			],
+			new Set(),
+			createState(),
+			ctx,
+		);
+
+		expect(getOrRenderCustomStoryThumbnail).not.toHaveBeenCalled();
+		expect(getViewerCustomStoryThumbnail).toHaveBeenCalledWith(
+			expect.objectContaining({ id: 'custom-story-id', format: 'custom' }),
+			'user-2',
+			'light',
+		);
+		expect(renderSlackStoryPreview).toHaveBeenCalledWith({
+			title: 'Custom Story',
+			thumbnail: Buffer.from('custom-preview'),
+			frontendUrl: 'https://nao.example.com/',
+		});
+		expect(bot['_slackClient'].filesUploadV2).toHaveBeenCalledWith(
+			expect.objectContaining({ file: Buffer.from('custom-preview-png') }),
+		);
 	});
 
 	it('renders one card per story in each assistant response', async () => {
 		const bot = createBot();
-		const editConversationCard = vi.fn(async () => true);
-		bot['_editConversationCard'] = editConversationCard;
+		const postMessage = vi.mocked(bot['_slackClient'].chat.postMessage);
 		const firstState = createState();
 		const firstContext = createContext();
 
@@ -350,8 +537,7 @@ describe('ProjectSlackBot story delivery', () => {
 			firstContext,
 		);
 
-		expect(firstContext.blocks.filter((block) => block.type === 'actions')).toHaveLength(1);
-		expect(editConversationCard).toHaveBeenCalledTimes(1);
+		expect(postMessage).toHaveBeenCalledTimes(1);
 
 		const secondContext = createContext();
 		await bot['_handleNewToolResults'](
@@ -367,7 +553,6 @@ describe('ProjectSlackBot story delivery', () => {
 			secondContext,
 		);
 
-		expect(secondContext.blocks.filter((block) => block.type === 'actions')).toHaveLength(1);
-		expect(editConversationCard).toHaveBeenCalledTimes(2);
+		expect(postMessage).toHaveBeenCalledTimes(2);
 	});
 });

@@ -15,10 +15,11 @@ import {
 } from '@slack/web-api';
 import { InferUIMessageChunk, readUIMessageStream } from 'ai';
 import { Chat, deriveChannelId, Message, parseMarkdown, SlashCommandEvent, Thread, ThreadImpl } from 'chat';
+import { Effect, Schedule } from 'effect';
 
 import { messagingAgent } from '../agents/profiles/messaging';
 import { generateChartImage } from '../components/generate-chart';
-import type { User } from '../db/abstractSchema';
+import type { DBStory, User } from '../db/abstractSchema';
 import * as chartImageQueries from '../queries/chart-image';
 import * as chatQueries from '../queries/chat.queries';
 import * as feedbackQueries from '../queries/feedback.queries';
@@ -29,10 +30,12 @@ import {
 	setSlackDmScopeMissing,
 	SlackConfig,
 } from '../queries/project-slack-config.queries';
+import * as storyQueries from '../queries/story.queries';
 import { getUser } from '../queries/user.queries';
 import { UIChat, UIMessage, UIMessagePart } from '../types/chat';
 import { ConversationContext, SqlOutput, StreamState, ToolCallEntry } from '../types/messaging-provider';
 import { createChatTitle } from '../utils/ai';
+import { fromPromise, runEffect } from '../utils/effect-runtime';
 import { buildUserAddedEmail } from '../utils/email-builders';
 import { claimOnce } from '../utils/keyed-lock';
 import { logger } from '../utils/logger';
@@ -70,6 +73,7 @@ import {
 	type SlackNativeChartInput,
 } from '../utils/slack-native-chart';
 import { shouldReplyToSlackThreadMessage } from '../utils/slack-reply-policy';
+import { renderSlackStoryPreview } from '../utils/slack-story-preview';
 import { storyPath } from '../utils/story-links';
 import { isStoriesPath } from '../utils/story-mount';
 import { toStorageRelativePath } from '../utils/tools';
@@ -78,6 +82,11 @@ import { agentService } from './agent';
 import { triggerChatFeedbackAutomations } from './automation-feedback-trigger.service';
 import { getAppName } from './branding.service';
 import { assertProjectCloudBillingAccess } from './cloud-billing-access.service';
+import {
+	canShowStoredCustomStoryThumbnail,
+	getOrRenderCustomStoryThumbnail,
+	getViewerCustomStoryThumbnail,
+} from './custom-story-thumbnail';
 import { SlackSocketBridge } from './slack-socket-bridge';
 import { readUserFileBytes } from './storage/user-files';
 import { ensureMessagingProviderUser } from './team-member';
@@ -85,6 +94,8 @@ import { ensureMessagingProviderUser } from './team-member';
 const UPDATE_INTERVAL_MS = 200;
 /** Matches the Slack adapter's redelivery window: opt-in Delayed Events retry hourly for up to 24 hours. */
 const SLACK_MESSAGE_CLAIM_LEASE_MS = 24 * 60 * 60_000;
+const SLACK_FILE_POST_RETRY_MS = 250;
+const SLACK_FILE_POST_TIMEOUT_MS = 10_000;
 
 const SLACK_MENTION_REGEX = /(?:<@|@)([A-Z0-9]+)(?:\|[^>]+)?>?\s*/g;
 const SLACK_USER_MENTION_REGEX = /(^|[^\w<])@([a-zA-Z0-9._-]+)/g;
@@ -1480,16 +1491,28 @@ export class ProjectSlackBot {
 		}
 
 		try {
+			const story = await storyQueries.getStoryById(storyId);
+			const customStory = story?.format === 'custom' ? story : null;
+			if ((part.output.format === 'custom' || customStory) && part.input.action !== 'publish') {
+				return;
+			}
 			const appName = await getAppName();
 			const storyUrl = new URL(storyPath(storyId), this._redirectUrl).toString();
 			const card = createNotificationCard(
 				`**${part.output.title}**`,
-				[{ url: storyUrl, label: `View story in ${appName}` }],
+				[{ url: storyUrl, label: `📖 View story in ${appName}` }],
 				appName,
 			);
-			this._closeCurrentTextRun(ctx);
-			ctx.blocks.push(...card.children);
-			await this._editConversationCard(ctx, ctx.blocks);
+			const preview = await this._renderStoryPreview(
+				{
+					title: part.output.title,
+					code: part.output.code,
+					customStory,
+					toolCallId: part.toolCallId,
+				},
+				ctx,
+			);
+			await this._postStoryCard(ctx, card.children, preview);
 			slackState.renderedStoryIds.add(storyId);
 			state.renderedToolCallIds.add(part.toolCallId);
 		} catch (error) {
@@ -1497,6 +1520,109 @@ export class ProjectSlackBot {
 				source: 'system',
 				context: { chatId: ctx.chatId, toolCallId: part.toolCallId },
 			});
+		}
+	}
+
+	private async _postStoryCard(
+		ctx: ConversationContext,
+		children: ConversationContext['blocks'],
+		preview: SlackFileUpload | null,
+	): Promise<void> {
+		if (!preview) {
+			await this._postSlackCard(ctx, children);
+			return;
+		}
+		try {
+			const upload = await this._slackClient.filesUploadV2({
+				filename: preview.filename,
+				title: preview.title,
+				file: preview.content,
+			});
+			const fileId = upload.files.flatMap((result) => result.files ?? []).find((file) => file.id)?.id;
+			if (!fileId) {
+				throw new Error('Slack did not return an ID for the uploaded Story preview.');
+			}
+			const { channelId, threadTs } = this._getSlackMessageDestination(ctx);
+			const args: ChatPostMessageArguments = {
+				channel: channelId,
+				...(threadTs ? { thread_ts: threadTs } : {}),
+				text: buildSlackCardNotificationText(children, await getAppName()),
+				blocks: [
+					{
+						type: 'image',
+						slack_file: { id: fileId },
+						alt_text: preview.title ?? 'Story preview',
+					},
+					...toSlackBlocks(children),
+				],
+			};
+			const result = await runEffect(
+				fromPromise(() => this._slackClient.chat.postMessage(args)).pipe(
+					Effect.retry({
+						schedule: Schedule.spaced(SLACK_FILE_POST_RETRY_MS).pipe(
+							Schedule.upTo({ duration: SLACK_FILE_POST_TIMEOUT_MS }),
+						),
+						while: isRecoverableSlackPayloadError,
+					}),
+				),
+			);
+			if (!result.ok || !result.ts) {
+				throw new Error(result.error ?? 'Slack did not return a timestamp for the Story card.');
+			}
+		} catch (error) {
+			logger.error(`Story preview upload failed: ${String(error)}`, {
+				source: 'system',
+				context: { chatId: ctx.chatId },
+			});
+			await this._postSlackCard(ctx, children);
+		}
+	}
+
+	private async _renderStoryPreview(
+		previewInput: {
+			title: string;
+			code: string;
+			customStory: DBStory | null;
+			toolCallId: string;
+		},
+		ctx: ConversationContext,
+	): Promise<SlackFileUpload | null> {
+		try {
+			let content: Buffer | null;
+			let filename: string;
+			if (previewInput.customStory) {
+				if (!ctx.user) {
+					return null;
+				}
+				const thumbnail = (await canShowStoredCustomStoryThumbnail(previewInput.customStory.id, ctx.user.id))
+					? ((await getOrRenderCustomStoryThumbnail(previewInput.customStory, 'light'))?.image ?? null)
+					: await getViewerCustomStoryThumbnail(previewInput.customStory, ctx.user.id, 'light');
+				content = thumbnail
+					? await renderSlackStoryPreview({
+							title: previewInput.title,
+							thumbnail,
+							frontendUrl: this._redirectUrl,
+						})
+					: null;
+				filename = 'story-preview.png';
+			} else {
+				content = await renderSlackStoryPreview({
+					title: previewInput.title,
+					code: previewInput.code,
+					frontendUrl: this._redirectUrl,
+				});
+				filename = 'story-preview.png';
+			}
+			if (!content) {
+				return null;
+			}
+			return { filename, title: previewInput.title, content };
+		} catch (error) {
+			logger.error(`Story preview rendering failed: ${String(error)}`, {
+				source: 'system',
+				context: { chatId: ctx.chatId, toolCallId: previewInput.toolCallId },
+			});
+			return null;
 		}
 	}
 
