@@ -1,11 +1,18 @@
 import type { StoryQueryResult } from '@nao/shared/story-app';
+import { type Segment, splitCodeIntoSegments } from '@nao/shared/story-segments';
 
+import type { DBStory } from '../db/abstractSchema';
 import * as activityQueries from '../queries/activity.queries';
 import { describeError } from '../utils/logger';
 import { themeFontStylesheets } from '../utils/story-headless-page';
 import { renderStoryScreenshot } from '../utils/story-screenshot';
 import { getLatestCustomStoryVersionByStoryId } from './custom-story';
 import { buildCustomStoryDocumentByStoryId } from './custom-story-export';
+import { getStandaloneStoryLiveQueryData, getStoryQueryData, type StoryQueryData } from './live-story';
+
+export type ClassicStoryDataSource = Pick<DBStory, 'id' | 'chatId' | 'slug' | 'isLive' | 'cacheSchedule'>;
+
+type DataBlock = { label: string; queryId: string; columns: string[] };
 
 const STORY_CHECK_VIEWPORT = { width: 1280, height: 980 };
 
@@ -37,6 +44,26 @@ export async function checkCustomStoryRender(
 	}
 }
 
+/**
+ * Checks each chart and map of a classic story against the rows its readers get, without refreshing them.
+ * A query without rows is left to the template warnings and the next refresh, so only errors that are sure to show
+ * are reported.
+ */
+export async function checkClassicStoryData(
+	story: ClassicStoryDataSource,
+	code: string,
+	sameTurnQueryData: StoryQueryData = {},
+): Promise<string[]> {
+	try {
+		const stored = await loadStoredStoryQueryData(story, code);
+		return findStoryDataErrors(code, { ...stored, ...sameTurnQueryData })
+			.map(describeStoryError)
+			.filter(unique);
+	} catch (error) {
+		return [`Story data check failed: ${describeError(error)}`];
+	}
+}
+
 export async function getStoryRefreshErrors(storyId: string): Promise<string[]> {
 	const failure = await activityQueries.getLatestStoryRefreshFailure(storyId);
 	if (!failure) {
@@ -47,6 +74,77 @@ export async function getStoryRefreshErrors(storyId: string): Promise<string[]> 
 			step.status === 'failed' ? [`${step.kind} "${step.id}": ${step.error ?? 'failed'}`] : [],
 		) ?? [];
 	return [failure.errorMessage, ...failedSteps].map(describeStoryError).filter(unique);
+}
+
+async function loadStoredStoryQueryData(story: ClassicStoryDataSource, code: string): Promise<StoryQueryData> {
+	const options = { deferRefresh: true };
+	const { queryData } = story.chatId
+		? await getStoryQueryData(story.chatId, story.slug, code, story.isLive, story.cacheSchedule, options)
+		: await getStandaloneStoryLiveQueryData(story.id, code, story.isLive, story.cacheSchedule, options);
+	return queryData ?? {};
+}
+
+function findStoryDataErrors(code: string, queryData: StoryQueryData): string[] {
+	return collectDataBlocks(splitCodeIntoSegments(code)).flatMap(({ label, queryId, columns }) => {
+		const result = queryData[queryId];
+		if (!result || result.accessDenied) {
+			return [];
+		}
+		if (result.error) {
+			return [`${label} query "${queryId}" failed: ${result.error}`];
+		}
+		const missing = columns.filter((column) => !result.columns.includes(column));
+		if (missing.length === 0) {
+			return [];
+		}
+		return [
+			`${label} uses ${missing.map((column) => `"${column}"`).join(', ')}, which query "${queryId}" does not return. Its columns: ${result.columns.join(', ')}.`,
+		];
+	});
+}
+
+function collectDataBlocks(segments: Segment[]): DataBlock[] {
+	return segments.flatMap((segment): DataBlock[] => {
+		switch (segment.type) {
+			case 'grid':
+				return collectDataBlocks(segment.children);
+			case 'chart': {
+				const { chart } = segment;
+				return [
+					dataBlock('Chart', chart.title, chart.queryId, [
+						chart.xAxisKey,
+						chart.breakdownKey,
+						...chart.series.map((series) => series.data_key),
+					]),
+				];
+			}
+			case 'map': {
+				const { map } = segment;
+				return [
+					dataBlock('Map', map.title, map.queryId, [
+						map.latitudeKey,
+						map.longitudeKey,
+						map.labelKey,
+						...(map.tooltipKeys ?? []),
+						map.sizeKey,
+						map.valueKey,
+						map.regionKey,
+						map.geometryKey,
+					]),
+				];
+			}
+			default:
+				return [];
+		}
+	});
+}
+
+function dataBlock(kind: string, title: string, queryId: string, columns: (string | undefined)[]): DataBlock {
+	return {
+		label: title ? `${kind} "${title}"` : kind,
+		queryId,
+		columns: columns.filter((column): column is string => Boolean(column)),
+	};
 }
 
 function describeStoryError(error: string): string {
