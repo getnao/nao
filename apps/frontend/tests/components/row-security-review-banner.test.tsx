@@ -41,7 +41,9 @@ describe('RowSecurityReviewBanner', () => {
 	it('lets an admin approve a pending request from the story', () => {
 		renderBanner();
 
-		expect(screen.getByText('Ada asks to share this story with their data rights.')).toBeTruthy();
+		expect(
+			screen.getByText("Sharing this story with Ada's row-level data rights needs your approval."),
+		).toBeTruthy();
 		fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
 
 		expect(mocks.review).toHaveBeenCalledWith({ storyId: 'story-1', isApproved: true });

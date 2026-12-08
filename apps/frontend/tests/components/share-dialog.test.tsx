@@ -260,7 +260,7 @@ describe('ShareDialog', () => {
 		expect(mocks.transfer).not.toHaveBeenCalled();
 	});
 
-	it("warns that viewers will see the owner's data and saves the request for an admin", async () => {
+	it("warns that viewers will see the owner's rows and saves the request for an admin", async () => {
 		mocks.model = storyModel({
 			isShared: true,
 			grants: [ADA_GRANT],
@@ -268,9 +268,11 @@ describe('ShareDialog', () => {
 		});
 		renderDialog();
 
-		fireEvent.click(screen.getByRole('checkbox', { name: 'Share with my data rights (bypass RLS policies)' }));
+		fireEvent.click(screen.getByRole('checkbox', { name: 'Share with my row-level data rights' }));
 		expect(
-			screen.getByText(/Viewers will see your data, not their own\. An admin must approve it first/),
+			screen.getByText(
+				/Viewers will see your rows, in the tables and columns they can already access\. An admin must approve it first/,
+			),
 		).toBeTruthy();
 		await act(async () => {
 			fireEvent.click(screen.getByRole('button', { name: 'Save' }));
