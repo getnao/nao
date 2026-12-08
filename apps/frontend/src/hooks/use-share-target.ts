@@ -31,7 +31,6 @@ export interface ShareModel {
 	withGroups: boolean;
 	shareUrl: string | null;
 	placement: SharePlacement | null;
-	/** Set when the project has row-level security policies, or the story already shares its owner's data rights. */
 	rowSecurity: { bypass: RowSecurityBypassStatus | null; canApprove: boolean } | null;
 }
 

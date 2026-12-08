@@ -204,7 +204,7 @@ function userSharedStoriesCondition(
 
 /**
  * Makes `userId` the sharer of the story, giving it a private share if it had none.
- * Sharing with the owner's data rights is dropped: an admin approved the previous owner's rows, not the new owner's.
+ * Sharing with the owner's row-level data rights is dropped: an admin approved the previous owner's rows, not the new owner's.
  */
 export async function setSharedStorySharer(
 	storyId: string,

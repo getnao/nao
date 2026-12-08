@@ -8,7 +8,7 @@ import { usePermissions } from '@/hooks/use-permissions';
 import { useShareTarget } from '@/hooks/use-share-target';
 import { trpc } from '@/main';
 
-/** Lets an admin approve or decline, from the story itself, its owner's request to share it with their data rights. */
+/** Lets an admin approve or decline, from the story itself, sharing it with its owner's row-level data rights. */
 export function RowSecurityReviewBanner({ target }: { target: ShareTarget }) {
 	const { isAdmin } = usePermissions();
 	const { model, commands } = useShareTarget(target, isAdmin);
@@ -26,7 +26,7 @@ export function RowSecurityReviewBanner({ target }: { target: ShareTarget }) {
 			<div className='flex min-h-8 flex-wrap items-center gap-3'>
 				<div className='min-w-0 flex-1'>
 					<span className='font-medium text-foreground'>
-						{ownerName} asks to share this story with their data rights.
+						Sharing this story with {ownerName}'s row-level data rights needs your approval.
 					</span>{' '}
 					<span className='text-muted-foreground'>
 						Viewers would see {ownerName}'s rows, not their own. Until you approve, they see their own.

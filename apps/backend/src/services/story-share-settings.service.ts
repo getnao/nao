@@ -51,7 +51,6 @@ export type StoryShareChange = {
 	groups: ShareGrantChange[];
 	notify: boolean;
 	folderId?: string | null;
-	/** Left out, the share keeps sharing with its owner's data rights or not, as it did. */
 	bypassRowSecurity?: boolean;
 };
 
@@ -200,7 +199,7 @@ export async function reviewRowSecurityBypass(story: DBStory, actor: ShareActor,
 		storyTitle: story.title,
 		isApproved,
 	}).catch((error) => {
-		console.error('Failed to notify the owner of a data rights review', error);
+		console.error('Failed to notify the owner of a row-level data rights review', error);
 	});
 }
 
