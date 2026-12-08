@@ -606,18 +606,62 @@ async function importStoryModule(source: string): Promise<{ default?: unknown }>
  * React hands event-handler errors to `window.reportError`; the sandboxed frame's opaque origin would mute them
  * to "Script error." on the way to the `error` event, so they are reported before that happens.
  */
-function installGlobalErrorReporting(): void {
+export function installGlobalErrorReporting(): () => void {
+	const originalConsoleError = console.error;
+	const originalReportError = window.reportError;
+	const handleError = (event: ErrorEvent) => reportError(event.error ?? event.message);
+	const handleUnhandledRejection = (event: PromiseRejectionEvent) => reportError(event.reason);
+	console.error = (...values: unknown[]) => {
+		originalConsoleError.call(console, ...values);
+		if (!isReactCaughtError(values)) {
+			reportError(formatConsoleError(values), 'console');
+		}
+	};
 	window.reportError = (error: unknown) => {
-		console.error(error);
+		originalConsoleError.call(console, error);
 		reportError(error);
 	};
-	window.addEventListener('error', (event) => reportError(event.error ?? event.message));
-	window.addEventListener('unhandledrejection', (event) => reportError(event.reason));
+	window.addEventListener('error', handleError);
+	window.addEventListener('unhandledrejection', handleUnhandledRejection);
+	return () => {
+		console.error = originalConsoleError;
+		window.reportError = originalReportError;
+		window.removeEventListener('error', handleError);
+		window.removeEventListener('unhandledrejection', handleUnhandledRejection);
+	};
 }
 
-function reportError(error: unknown): void {
+function isReactCaughtError(values: unknown[]): boolean {
+	return (
+		typeof values[0] === 'string' &&
+		values[0].includes('%o') &&
+		values.some((value) => typeof value === 'string' && value.includes('The above error occurred in the <'))
+	);
+}
+
+function formatConsoleError(values: unknown[]): Error {
+	if (values.length === 1 && values[0] instanceof Error) {
+		return values[0];
+	}
+	return new Error(
+		values
+			.map((value) => {
+				if (typeof value === 'string') {
+					return value;
+				}
+				try {
+					return JSON.stringify(value);
+				} catch {
+					return String(value);
+				}
+			})
+			.join(' '),
+	);
+}
+
+function reportError(error: unknown, source: 'runtime' | 'console' = 'runtime'): void {
 	const normalized = error instanceof Error ? error : new Error(String(error));
-	send({ type: 'nao-story:error', message: normalized.message, stack: normalized.stack });
+	send({ type: 'nao-story:error', message: normalized.message, stack: normalized.stack, source });
 }
 
 function showCrash(error: unknown): void {

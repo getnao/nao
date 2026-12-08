@@ -75,6 +75,7 @@ export function StoryOutput({ output }: { output: StoryModelOutput }) {
 					<Block>{report}</Block>
 				</Block>
 			))}
+			<StoryChecks output={output} />
 			<Block>{output.code}</Block>
 		</Block>
 	);
@@ -110,6 +111,36 @@ function CustomStoryOutput({ output, storyId }: { output: StoryModelOutput; stor
 				</List>
 			)}
 			{output.story_chat_id && <Span>{ANOTHER_CHAT_STORY_NOTE}</Span>}
+			<StoryChecks output={output} />
 		</Block>
+	);
+}
+
+function StoryChecks({ output }: { output: StoryModelOutput }) {
+	return (
+		<>
+			{output.render_errors && output.render_errors.length > 0 && (
+				<Block>
+					<Span>Published story render errors — fix these before considering the story complete:</Span>
+					<List>
+						{output.render_errors.map((error) => (
+							<ListItem key={error}>{error}</ListItem>
+						))}
+					</List>
+				</Block>
+			)}
+			{output.refresh_errors && output.refresh_errors.length > 0 && (
+				<Block>
+					<Span>
+						Latest story refresh errors — fix the referenced queries before considering the story complete:
+					</Span>
+					<List>
+						{output.refresh_errors.map((error) => (
+							<ListItem key={error}>{error}</ListItem>
+						))}
+					</List>
+				</Block>
+			)}
+		</>
 	);
 }

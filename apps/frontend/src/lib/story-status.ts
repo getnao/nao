@@ -51,6 +51,12 @@ const STORY_STATUS_LABELS: Record<StoryAction, StoryStatusLabels> = {
 		failed: 'Could not revert draft',
 		interrupted: 'Stopped reverting draft',
 	},
+	check: {
+		pending: 'Checking story',
+		done: 'Checked story',
+		failed: 'Could not check story',
+		interrupted: 'Stopped checking story',
+	},
 };
 
 /** Used while the action has not streamed in yet, so the line never names the wrong action. */

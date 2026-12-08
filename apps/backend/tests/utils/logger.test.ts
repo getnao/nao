@@ -87,4 +87,16 @@ describe('describeError', () => {
 		const error = new Error('clone failed', { cause: new Error('at https://oauth2:secret@gitlab.com/repo.git') });
 		expect(describeError(error)).toBe('clone failed | caused by: at https://***@gitlab.com/repo.git');
 	});
+
+	it.each([
+		['password=hunter2', 'password=***'],
+		['pwd: hunter2', 'pwd: ***'],
+		['secret="top secret"', 'secret="***"'],
+		["token='abc123'", "token='***'"],
+		['api_key=sk-test', 'api_key=***'],
+		['private-key: key-data', 'private-key: ***'],
+		['Authorization: Bearer abc.def.ghi', 'Authorization: Bearer ***'],
+	])('redacts secret in %s', (message, expected) => {
+		expect(describeError(new Error(message))).toBe(expected);
+	});
 });

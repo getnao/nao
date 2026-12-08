@@ -6,7 +6,12 @@ import { AskBar } from '@/components/ask-bar';
 import { useAgentContext, useAgentMessagesGetter, useAgentMessagesSelector } from '@/contexts/agent.provider';
 import { hasStoryEdit, isOutdatedByEdit, readStoryEdit } from '@/lib/story-edit-refresh';
 import { trpc } from '@/main';
-import { forgetHandedOverQuestion, getHandedOverQuestion, handOverQuestion } from '@/stores/ask-bar';
+import {
+	forgetHandedOverQuestion,
+	getHandedOverQuestion,
+	handOverQuestion,
+	registerEditableAskBar,
+} from '@/stores/ask-bar';
 import { getShownStoryFiltersRequestBody } from '@/stores/shown-story-filters';
 
 export const STORY_ASK_BAR_INSET = '6rem';
@@ -34,6 +39,8 @@ export function StoryAskBar({
 	useEffect(() => {
 		forgetHandedOverQuestion(storyId);
 	}, [storyId]);
+
+	useEffect(() => (canEdit ? registerEditableAskBar() : undefined), [canEdit]);
 
 	const [hasAttachedStoryChat, setHasAttachedStoryChat] = useState(false);
 	const refreshStoryPage = () =>

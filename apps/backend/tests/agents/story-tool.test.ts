@@ -85,6 +85,31 @@ describe('story create', () => {
 			board_reports: [expect.stringContaining('could not be checked: fetch failed')],
 		});
 	});
+
+	it('reports the latest refresh failure with secrets redacted', async () => {
+		const created = await createStory('Broken refresh');
+		await db.insert(s.activity).values({
+			projectId: PROJECT_ID,
+			storyId: created.story_id as string,
+			type: 'story.refreshed',
+			status: 'failed',
+			errorMessage: 'password=hunter2',
+			payload: {
+				queriesRefreshed: 0,
+				steps: [{ id: 'query_orders', kind: 'query', status: 'failed', durationMs: 10, error: 'token=abc123' }],
+			},
+		});
+
+		const output = await checkStory(created.story_id as string);
+
+		expect(output).toMatchObject({
+			success: true,
+			refresh_errors: ['password=***', 'query "query_orders": token=***'],
+		});
+		expect(renderToMarkdown(StoryOutput({ output: output as StoryModelOutput }))).toContain(
+			'Latest story refresh errors — fix the referenced queries before considering the story complete',
+		);
+	});
 });
 
 function createStory(title: string, code = `# ${title}\n`) {
@@ -92,6 +117,20 @@ function createStory(title: string, code = `# ${title}\n`) {
 	return executeTool(
 		tool,
 		{ action: 'create', title, code },
+		createToolContext({
+			chatId: CHAT_ID,
+			userId: USER_ID,
+			projectId: PROJECT_ID,
+			userGroupFeatures: ['storyCreation'],
+		}),
+	);
+}
+
+function checkStory(id: string) {
+	const tool = storyTool as Tool<{ action: 'check'; id: string }, Record<string, unknown>>;
+	return executeTool(
+		tool,
+		{ action: 'check', id },
 		createToolContext({
 			chatId: CHAT_ID,
 			userId: USER_ID,

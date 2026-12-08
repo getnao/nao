@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { ArrowUp, ChevronDown, ChevronUp, Loader2, Maximize2, MessageCircle, Square, X } from 'lucide-react';
 import { MAX_CITATIONS_PER_MESSAGE } from '@nao/shared/types';
@@ -91,13 +91,32 @@ export function AskBar({
 	const isFocusRequested = useRef(false);
 	const [highlightId, setHighlightId] = useState<number>();
 
+	const sendMessage = useEffectEvent((text: string) => {
+		const message: AskMessage = { text, citations: [], mentions: [] };
+		if (session.chatId) {
+			setSession((current) => ({ ...current, pendingMessage: message, isPanelOpen: true }));
+			return;
+		}
+		if (isAsking) {
+			return;
+		}
+		onAsk([]).then(
+			(chatId) => setSession((current) => ({ ...current, chatId, pendingMessage: message, isPanelOpen: true })),
+			() => undefined,
+		);
+	});
+
 	const cite = (selection: AskSelection) => setSession((current) => withCitation(current, toAskCitation(selection)));
 
 	useEffect(() => {
 		if (!request || request.id === requestIdAtMount.current) {
 			return;
 		}
-		const { chatId, selection } = request;
+		const { chatId, selection, message } = request;
+		if (message) {
+			sendMessage(message);
+			return;
+		}
 		if (chatId) {
 			setSession({ chatId, citations: [], isPanelOpen: true });
 		} else if (selection) {

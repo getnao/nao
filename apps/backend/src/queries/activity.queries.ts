@@ -9,6 +9,7 @@ import s, {
 	type StoryVisibility,
 } from '../db/abstractSchema';
 import { db } from '../db/db';
+import type { StoryRefreshActivityPayload } from '../types/story-monitoring';
 import { databaseNow } from './database-time';
 import { listLockedUserGroupIds } from './locked-user-groups';
 
@@ -251,11 +252,12 @@ export const failActivity = async (
 
 export const getLatestStoryRefreshFailure = async (
 	storyId: string,
-): Promise<{ errorMessage: string; failedAt: Date } | null> => {
+): Promise<{ errorMessage: string; failedAt: Date; payload: StoryRefreshActivityPayload | null } | null> => {
 	const [latestRefresh] = await db
 		.select({
 			status: s.activity.status,
 			errorMessage: s.activity.errorMessage,
+			payload: s.activity.payload,
 			startedAt: s.activity.startedAt,
 			completedAt: s.activity.completedAt,
 		})
@@ -272,6 +274,7 @@ export const getLatestStoryRefreshFailure = async (
 	return {
 		errorMessage: latestRefresh.errorMessage ?? 'Story refresh failed.',
 		failedAt: latestRefresh.completedAt ?? latestRefresh.startedAt,
+		payload: latestRefresh.payload as StoryRefreshActivityPayload | null,
 	};
 };
 
