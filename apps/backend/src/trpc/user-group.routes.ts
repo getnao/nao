@@ -55,7 +55,7 @@ import {
 import { exportGroupsConfig } from '../services/groups-config-export.service';
 import { hasFeature, LICENSE_FEATURES } from '../services/license.service';
 import { setGroupBudget, setGroupSharedBudget } from '../services/member-budget.service';
-import { askAdminsToReviewRowSecurity } from '../services/notification.service';
+import { settleRowSecurityResets } from '../services/notification.service';
 import {
 	getShareAudience,
 	previewProjectWideShareRevocation,
@@ -639,9 +639,9 @@ async function saveGroupTeamFolders(
 			storyFolderIds,
 			ctx.user.id,
 		);
-		askAdminsToReviewRowSecurity({
+		await settleRowSecurityResets({
 			projectId: ctx.project.id,
-			requesterId: ctx.user.id,
+			actorId: ctx.user.id,
 			storyIds: pendingReviewStoryIds,
 		});
 	} catch (error) {
