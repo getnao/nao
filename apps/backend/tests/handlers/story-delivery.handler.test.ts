@@ -23,7 +23,7 @@ const mocks = vi.hoisted(() => ({
 	getStoryShareAccess: vi.fn(),
 	addSharedStoryAllowedUsers: vi.fn(),
 	getSharedStoryInfo: vi.fn(),
-	settleRowSecurityResets: vi.fn(),
+	askAdminsToReviewRowSecurity: vi.fn(),
 	getStoryShareRole: vi.fn(),
 	getStoryFolderItem: vi.fn(),
 	findTeamFolderOf: vi.fn(),
@@ -87,7 +87,7 @@ vi.mock('../../src/services/notification.service', () => ({
 	},
 	notifyUsers: mocks.notifyUsers,
 	notifyStoryDeliveryFailed: mocks.notifyStoryDeliveryFailed,
-	settleRowSecurityResets: mocks.settleRowSecurityResets,
+	askAdminsToReviewRowSecurity: mocks.askAdminsToReviewRowSecurity,
 }));
 vi.mock('../../src/services/story-recipients', () => ({
 	resolveDeliveryRecipientUserIds: mocks.resolveDeliveryRecipientUserIds,
@@ -225,27 +225,45 @@ it('asks an admin again when a delivery shares the story with new people', async
 
 	await runScheduledStoryDelivery('story-id');
 
-	expect(mocks.settleRowSecurityResets).toHaveBeenCalledWith({
+	expect(mocks.askAdminsToReviewRowSecurity).toHaveBeenCalledWith({
 		projectId: 'project-id',
-		actorId: STORY.userId,
+		requesterId: STORY.userId,
 		storyIds: ['story-id'],
 	});
 });
 
-it('grants direct access only to recipients the share does not already reach', async () => {
-	mocks.getStoryShareAccess.mockResolvedValue({
-		shareId: 'share-id',
-		visibility: 'specific',
-		allowedUserIds: ['direct-user'],
-		allowedGroupIds: ['team-group'],
-		recipientUserIds: ['direct-user', 'group-member'],
-	});
-	mocks.resolveDeliveryRecipientUserIds.mockResolvedValue(['direct-user', 'group-member', 'outside-user']);
+it.each([
+	{ ownerRole: 'user', isAdmin: false },
+	{ ownerRole: 'admin', isAdmin: true },
+])(
+	'grants direct access only to recipients the share does not already reach ($ownerRole owner)',
+	async ({ ownerRole, isAdmin }) => {
+		mocks.getUserRoleInProject.mockImplementation(async (_projectId: string, userId: string) =>
+			userId === STORY.userId ? ownerRole : 'viewer',
+		);
+		mocks.getStoryShareAccess.mockResolvedValue({
+			shareId: 'share-id',
+			visibility: 'specific',
+			allowedUserIds: ['direct-user'],
+			allowedGroupIds: ['team-group'],
+			recipientUserIds: ['direct-user', 'group-member'],
+		});
+		mocks.resolveDeliveryRecipientUserIds.mockResolvedValue([
+			STORY.userId,
+			'direct-user',
+			'group-member',
+			'outside-user',
+		]);
 
-	await runScheduledStoryDelivery('story-id');
+		await runScheduledStoryDelivery('story-id');
 
-	expect(mocks.addSharedStoryAllowedUsers).toHaveBeenCalledWith('share-id', ['outside-user']);
-});
+		expect(mocks.addSharedStoryAllowedUsers).toHaveBeenCalledWith(
+			{ id: 'share-id', storyId: 'story-id', projectId: 'project-id' },
+			['outside-user'],
+			{ isAdmin },
+		);
+	},
+);
 
 it('sends a team folder story only to recipients who can already open it, without granting access', async () => {
 	mocks.getStoryFolderItem.mockResolvedValue({ folderId: 'team-folder-id' });

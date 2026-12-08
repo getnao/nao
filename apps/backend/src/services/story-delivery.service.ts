@@ -12,7 +12,7 @@ import * as storyQueries from '../queries/story.queries';
 import * as storyDeliveryQueries from '../queries/story-delivery.queries';
 import * as storyFolderQueries from '../queries/story-folder.queries';
 import { logger } from '../utils/logger';
-import { notifyStorySubscriptionAdded, settleRowSecurityResets } from './notification.service';
+import { askAdminsToReviewRowSecurity, notifyStorySubscriptionAdded } from './notification.service';
 import {
 	assertAudienceIncludes,
 	assertAudienceIncludesProject,
@@ -261,8 +261,8 @@ async function notifyStorySubscribers(
 	if (!version) {
 		return;
 	}
-	if (await grantSpecificShareAccess(storyId, projectId, addedUserIds)) {
-		await settleRowSecurityResets({ projectId, actorId: owner.id, storyIds: [storyId] });
+	if (await grantSpecificShareAccess(storyId, projectId, addedUserIds, owner.id)) {
+		askAdminsToReviewRowSecurity({ projectId, requesterId: owner.id, storyIds: [storyId] });
 	}
 	await notifyStorySubscriptionAdded({
 		projectId,
@@ -273,13 +273,23 @@ async function notifyStorySubscribers(
 	});
 }
 
-async function grantSpecificShareAccess(storyId: string, projectId: string, userIds: string[]): Promise<boolean> {
+async function grantSpecificShareAccess(
+	storyId: string,
+	projectId: string,
+	userIds: string[],
+	actorId: string,
+): Promise<boolean> {
 	const access = await sharedStoryQueries.getStoryShareAccess(storyId, projectId);
 	if (access?.visibility !== 'specific') {
 		return false;
 	}
 	const missing = userIds.filter((id) => !access.recipientUserIds.includes(id));
-	return sharedStoryQueries.addSharedStoryAllowedUsers(access.shareId, missing);
+	if (missing.length === 0) {
+		return false;
+	}
+	const actorRole = await projectQueries.getUserRoleInProject(projectId, actorId);
+	const share = { id: access.shareId, storyId, projectId };
+	return sharedStoryQueries.addSharedStoryAllowedUsers(share, missing, { isAdmin: actorRole === 'admin' });
 }
 
 /**

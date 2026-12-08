@@ -2,9 +2,10 @@ import type { UserRole } from '@nao/shared/types';
 import { TRPCError } from '@trpc/server';
 
 import type { DBStoryFolder } from '../db/abstractSchema';
+import type { ShareChangeActor } from '../queries/shared-story.queries';
 import * as storyQueries from '../queries/story.queries';
 import * as storyFolderQueries from '../queries/story-folder.queries';
-import { settleRowSecurityResets } from './notification.service';
+import { askAdminsToReviewRowSecurity } from './notification.service';
 import { assertCanShareToProject, assertCanShareWith } from './project-sharing.service';
 import { assertStoryNotBeingEdited } from './story-folder-access.service';
 import { getFolderViewer } from './story-folder-viewer.service';
@@ -17,11 +18,12 @@ export async function moveStoryForUser(storyId: string, folderId: string | null,
 	const pendingReviewStoryIds = await storyFolderQueries.moveStoryToFolder(storyId, folderId, {
 		storyOwnerId,
 		projectId: ctx.project.id,
+		actor: getShareChangeActor(ctx),
 		assertAllowed: () => assertCanFileStoryIn(folderId, ctx),
 	});
-	await settleRowSecurityResets({
+	askAdminsToReviewRowSecurity({
 		projectId: ctx.project.id,
-		actorId: ctx.user.id,
+		requesterId: ctx.user.id,
 		storyIds: pendingReviewStoryIds,
 	});
 }
@@ -65,6 +67,10 @@ export async function assertFolderInProject(folderId: string, ctx: FolderContext
 
 export function getViewer(ctx: FolderContext) {
 	return getFolderViewer(ctx.project.id, ctx.user.id, ctx.userRole);
+}
+
+export function getShareChangeActor(ctx: FolderContext): ShareChangeActor {
+	return { id: ctx.user.id, isAdmin: ctx.userRole === 'admin' };
 }
 
 /** Private folders of other users and team folders of other groups do not exist for the user. */
