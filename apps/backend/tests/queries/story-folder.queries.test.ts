@@ -5,7 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, 
 
 import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
-import { getStoryShareAccess, listUserSharedStories } from '../../src/queries/shared-story.queries';
+import { getSharedStoryInfo, getStoryShareAccess, listUserSharedStories } from '../../src/queries/shared-story.queries';
 import { canUserAccessStory } from '../../src/queries/story.queries';
 import { getByStoryId } from '../../src/queries/story-delivery.queries';
 import type { FolderAudience, FolderViewer } from '../../src/queries/story-folder.queries';
@@ -118,6 +118,25 @@ describe('team folders', () => {
 		expect(await getByStoryId(STORY_ID)).toMatchObject({ enabled: false, recipientMode: 'specific' });
 		expect(await visibleFolderNames(viewerOf(MEMBER_ID, [GROUP_ID]))).toEqual(['EMEA']);
 		expect(await visibleFolderNames(viewerOf(OUTSIDER_ID))).toEqual([]);
+	});
+
+	it("asks an admin again for the owner's row-level data rights only when a move reaches new people", async () => {
+		const open = await createFolder({ ownerId: OWNER_ID, projectId: PROJECT_ID, name: 'Open' });
+		const sales = await createFolder({
+			ownerId: OWNER_ID,
+			projectId: PROJECT_ID,
+			name: 'Sales',
+			groupIds: [GROUP_ID],
+		});
+		const options = { storyOwnerId: OWNER_ID, projectId: PROJECT_ID };
+		await moveStoryToFolder(STORY_ID, open.id, options);
+		await db.update(s.sharedStory).set({ rowSecurityBypass: 'approved' });
+
+		expect(await moveStoryToFolder(STORY_ID, sales.id, options)).toEqual([]);
+		expect(await rowSecurityBypass()).toBe('approved');
+
+		expect(await moveStoryToFolder(STORY_ID, open.id, options)).toEqual([STORY_ID]);
+		expect(await rowSecurityBypass()).toBe('pending');
 	});
 
 	it('keeps an archived team folder with its group when the group saves its folders', async () => {
@@ -394,6 +413,10 @@ async function folderAndShareState() {
 		share: await getStoryShareAccess(STORY_ID, PROJECT_ID),
 		teamFolderIds: await listGroupFolderIds(GROUP_ID),
 	};
+}
+
+async function rowSecurityBypass() {
+	return (await getSharedStoryInfo(STORY_ID, PROJECT_ID))?.rowSecurityBypass;
 }
 
 async function archivedSharedStoryIds(userId: string): Promise<string[]> {

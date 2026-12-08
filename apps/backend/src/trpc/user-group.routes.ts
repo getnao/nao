@@ -55,6 +55,7 @@ import {
 import { exportGroupsConfig } from '../services/groups-config-export.service';
 import { hasFeature, LICENSE_FEATURES } from '../services/license.service';
 import { setGroupBudget, setGroupSharedBudget } from '../services/member-budget.service';
+import { askAdminsToReviewRowSecurity } from '../services/notification.service';
 import {
 	getShareAudience,
 	previewProjectWideShareRevocation,
@@ -632,7 +633,17 @@ async function saveGroupTeamFolders(
 		return;
 	}
 	try {
-		await storyFolderQueries.setGroupTeamFolders(ctx.project.id, groupId, storyFolderIds, ctx.user.id);
+		const pendingReviewStoryIds = await storyFolderQueries.setGroupTeamFolders(
+			ctx.project.id,
+			groupId,
+			storyFolderIds,
+			ctx.user.id,
+		);
+		askAdminsToReviewRowSecurity({
+			projectId: ctx.project.id,
+			requesterId: ctx.user.id,
+			storyIds: pendingReviewStoryIds,
+		});
 	} catch (error) {
 		if (error instanceof storyFolderQueries.TeamFolderError) {
 			throw new TRPCError({ code: 'BAD_REQUEST', message: error.message });

@@ -426,15 +426,69 @@ export async function getSharedStoryRecipientUserIds(sharedStoryId: string): Pro
 	return [...new Set([...directUserIds, ...groupMembers.map((member) => member.userId)])];
 }
 
-export async function addSharedStoryAllowedUsers(sharedStoryId: string, userIds: string[]): Promise<void> {
+/** Returns whether the new people sent the owner's approved row-level data rights back to an admin. */
+export async function addSharedStoryAllowedUsers(sharedStoryId: string, userIds: string[]): Promise<boolean> {
 	if (userIds.length === 0) {
-		return;
+		return false;
 	}
-	await db
-		.insert(s.sharedStoryAccess)
-		.values(userIds.map((userId) => ({ sharedStoryId, userId })))
-		.onConflictDoNothing()
-		.execute();
+	return db.transaction(async (transaction) => {
+		const added = await transaction
+			.insert(s.sharedStoryAccess)
+			.values(userIds.map((userId) => ({ sharedStoryId, userId })))
+			.onConflictDoNothing()
+			.returning({ userId: s.sharedStoryAccess.userId })
+			.execute();
+		if (added.length === 0) {
+			return false;
+		}
+		const reset = await transaction
+			.update(s.sharedStory)
+			.set({ rowSecurityBypass: 'pending' })
+			.where(and(eq(s.sharedStory.id, sharedStoryId), eq(s.sharedStory.rowSecurityBypass, 'approved')))
+			.returning({ id: s.sharedStory.id })
+			.execute();
+		return reset.length > 0;
+	});
+}
+
+/** A share reaching new people outside the share dialog asks an admin again before they see the owner's rows. */
+export async function resetApprovedRowSecurityBypass(
+	storyIds: string[],
+	projectId: string,
+	executor: DBExecutor = db,
+): Promise<string[]> {
+	if (storyIds.length === 0) {
+		return [];
+	}
+	const reset = await resetApprovedRowSecurityBypassQuery(storyIds, projectId, executor).execute();
+	return reset.map((row) => row.storyId);
+}
+
+export function resetApprovedRowSecurityBypassSqlite(
+	storyIds: string[],
+	projectId: string,
+	transaction: DBTransaction,
+): string[] {
+	if (storyIds.length === 0) {
+		return [];
+	}
+	return resetApprovedRowSecurityBypassQuery(storyIds, projectId, transaction)
+		.all()
+		.map((row) => row.storyId);
+}
+
+function resetApprovedRowSecurityBypassQuery(storyIds: string[], projectId: string, executor: DBExecutor) {
+	return executor
+		.update(s.sharedStory)
+		.set({ rowSecurityBypass: 'pending' })
+		.where(
+			and(
+				inArray(s.sharedStory.storyId, storyIds),
+				eq(s.sharedStory.projectId, projectId),
+				eq(s.sharedStory.rowSecurityBypass, 'approved'),
+			),
+		)
+		.returning({ storyId: s.sharedStory.storyId });
 }
 
 export type SharedStoryUserGrant = { id: string; name: string; email: string; role: ShareRole };
