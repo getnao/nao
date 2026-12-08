@@ -38,25 +38,24 @@ describe('withMcpPreviewHeightReporting', () => {
 
 describe('shouldPostPreviewHeight', () => {
 	it.each([
-		['posts the first measurement', 630, 640, 0, 0, true],
-		['ignores iframe-driven growth from shell slack', 652, 662, 630, 640, false],
-		['posts when content grows inside a stable iframe', 730, 640, 630, 640, true],
-	])('%s', (_case, measured, viewport, lastPosted, viewportAtPost, expected) => {
-		expect(shouldPostPreviewHeight(measured, viewport, lastPosted, viewportAtPost)).toBe(expected);
+		['posts the first measurement', 630, 640, 0, true],
+		['ignores a 100vh stage that still fills the iframe', 652, 662, 630, false],
+		['posts when content grows inside a stable iframe', 730, 640, 630, true],
+		['posts content growth that only coincidentally matches the iframe delta', 1392, 1032, 1000, true],
+	])('%s', (_case, measured, viewport, lastPosted, expected) => {
+		expect(shouldPostPreviewHeight(measured, viewport, lastPosted)).toBe(expected);
 	});
 
 	it('settles while a 100vh slide stage ratchets with the iframe', () => {
 		const posted: number[] = [];
 		let lastPosted = 0;
-		let viewportAtPost = 0;
 		let viewport = 640;
 
 		for (let round = 0; round < 8; round++) {
 			const measured = viewport - 16 + 6;
-			if (shouldPostPreviewHeight(measured, viewport, lastPosted, viewportAtPost)) {
+			if (shouldPostPreviewHeight(measured, viewport, lastPosted)) {
 				posted.push(measured);
 				lastPosted = measured;
-				viewportAtPost = viewport;
 				viewport = Math.min(Math.ceil(measured) + 32, 8000);
 			}
 		}
