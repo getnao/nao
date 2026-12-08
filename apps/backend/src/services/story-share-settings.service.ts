@@ -14,11 +14,7 @@ import * as storyQueries from '../queries/story.queries';
 import * as storyFolderQueries from '../queries/story-folder.queries';
 import * as userGroupQueries from '../queries/user-group.queries';
 import { logActivity } from './activity';
-import {
-	notifyRowSecurityBypassDecided,
-	notifyRowSecurityBypassRequested,
-	notifySharedItem,
-} from './notification.service';
+import { askAdminsToReviewRowSecurity, notifyRowSecurityBypassDecided, notifySharedItem } from './notification.service';
 import { assertCanShareToProject, assertCanShareWith } from './project-sharing.service';
 import { assertShareableUserGroupIds } from './shareable-user-groups.service';
 import { unshareStory } from './shared-story.service';
@@ -158,7 +154,7 @@ async function replaceStoryAccess(story: DBStory, actor: ShareActor, change: Sto
 		await storyFolderQueries.keepDeliveryRecipientsWithinShare([story.id], actor.projectId);
 	}
 	if (rowSecurityBypass === 'pending' && previousRowSecurityBypass !== 'pending') {
-		notifyAdminsOfRowSecurityBypass(story, actor);
+		askAdminsToReviewRowSecurity({ projectId: actor.projectId, requesterId: actor.id, storyIds: [story.id] });
 	}
 
 	const currentRoles = await effectiveRoles(story.id, affectedUserIds);
@@ -307,18 +303,6 @@ function reachesNewPeople(
 		return existingShare?.visibility !== 'project';
 	}
 	return newRecipients.userIds.length > 0 || newRecipients.groupIds.length > 0;
-}
-
-function notifyAdminsOfRowSecurityBypass(story: DBStory, actor: ShareActor): void {
-	notifyRowSecurityBypassRequested({
-		projectId: actor.projectId,
-		requesterId: actor.id,
-		requesterName: actor.name,
-		storyId: story.id,
-		storyTitle: story.title,
-	}).catch((error) => {
-		console.error('Failed to notify admins of a data rights request', error);
-	});
 }
 
 /** The share dialog follows the same rule as every other move: a story stays put while the agent edits it. */

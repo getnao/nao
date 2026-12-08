@@ -16,8 +16,8 @@ import { setStoryFolder } from '../../src/queries/story-folder.queries';
 import { getReferenceableStory } from '../../src/queries/story-reference.queries';
 import { ensureStoryChat } from '../../src/services/editable-story';
 import {
+	askAdminsToReviewRowSecurity,
 	notifyRowSecurityBypassDecided,
-	notifyRowSecurityBypassRequested,
 	notifySharedItem,
 } from '../../src/services/notification.service';
 import { assertCanShareWith } from '../../src/services/project-sharing.service';
@@ -44,7 +44,7 @@ vi.mock('../../src/db/db', async () => {
 vi.mock('../../src/services/activity', () => ({ logActivity: vi.fn() }));
 vi.mock('../../src/services/notification.service', () => ({
 	notifySharedItem: vi.fn(async () => undefined),
-	notifyRowSecurityBypassRequested: vi.fn(async () => undefined),
+	askAdminsToReviewRowSecurity: vi.fn(),
 	notifyRowSecurityBypassDecided: vi.fn(async () => undefined),
 }));
 vi.mock('../../src/services/user-group-context-access.service', async (importOriginal) => ({
@@ -365,9 +365,11 @@ describe('story edit rights shared through roles', () => {
 		await save({ users: [viewer(VIEWER_ID)], bypassRowSecurity: true });
 
 		expect(await rowSecurityBypass()).toBe('pending');
-		expect(notifyRowSecurityBypassRequested).toHaveBeenCalledWith(
-			expect.objectContaining({ requesterId: OWNER_ID, storyId: STORY_ID }),
-		);
+		expect(askAdminsToReviewRowSecurity).toHaveBeenCalledWith({
+			projectId: PROJECT_ID,
+			requesterId: OWNER_ID,
+			storyIds: [STORY_ID],
+		});
 
 		await save({ users: [viewer(VIEWER_ID)], bypassRowSecurity: true }, ADMIN);
 		expect(await rowSecurityBypass()).toBe('approved');
