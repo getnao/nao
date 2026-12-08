@@ -23,12 +23,14 @@ export type MapToolPayload = McpMapAppPayload & Record<string, unknown>;
 export type CustomStorySourceFile = { path: string; content: string };
 
 export type CustomStoryMcpToolPayload = {
-	id: string;
+	id?: string;
 	title: string;
-	url: string;
-	chatUrl: string | null;
+	url?: string;
+	chatUrl?: string | null;
 	version?: number;
 	buildErrors?: string[];
+	queryIdWarnings?: string[];
+	dryRun?: boolean;
 	sourceFiles?: CustomStorySourceFile[];
 	live?: StoryLiveOutput;
 };
@@ -39,6 +41,13 @@ const CUSTOM_STORY_FIELDS = {
 		.array(z.string())
 		.optional()
 		.describe('Custom stories only: why the draft does not build. Nothing was published.'),
+	queryIdWarnings: z
+		.array(z.string())
+		.optional()
+		.describe(
+			'Custom stories only: visuals that are not tied to a queryId, so users cannot view SQL, edit or ask.',
+		),
+	dryRun: z.boolean().optional().describe('True when this call only built the files and saved nothing.'),
 	sourceFiles: z
 		.array(z.object({ path: z.string(), content: z.string() }))
 		.optional()
@@ -46,10 +55,14 @@ const CUSTOM_STORY_FIELDS = {
 };
 
 export const STORY_OUTPUT_SCHEMA = {
-	id: z.string().describe('Story UUID.'),
+	id: z.string().optional().describe('Story UUID. Absent on a create_story dry run, which saves nothing.'),
 	title: z.string().describe('Story title.'),
-	url: z.url().describe('URL to open the story in the nao UI.'),
-	chatUrl: z.url().nullable().describe('Source chat URL, or null for standalone stories.'),
+	url: z.url().optional().describe('URL to open the story in the nao UI. Absent on a create_story dry run.'),
+	chatUrl: z
+		.url()
+		.nullable()
+		.optional()
+		.describe('Source chat URL, or null for standalone stories. Absent on a create_story dry run.'),
 	format: z
 		.literal('custom')
 		.optional()
@@ -113,14 +126,36 @@ export function buildCustomStoryToolResult(output: CustomStoryMcpToolPayload): T
 }
 
 function describeCustomStoryResult(output: CustomStoryMcpToolPayload): string {
+	const warnings = describeQueryIdWarnings(output.queryIdWarnings);
+	if (output.dryRun) {
+		return describeDryRunResult(output, warnings);
+	}
 	if (output.buildErrors?.length) {
 		const errors = output.buildErrors.map((error) => `- ${error}`).join('\n');
-		return `**${output.title}** does not build, so nothing was published:\n${errors}\n\nFix the files and call \`update_story\` with story_id "${output.id}".`;
+		return `**${output.title}** does not build, so nothing was published:\n${errors}\n\nFix the files and call \`update_story\` with story_id "${output.id}".${warnings}`;
 	}
 	if (output.version === 0) {
-		return `**${output.title}** is a draft and is not published yet. Edit its \`sourceFiles\`, then send them to \`update_story\` with story_id "${output.id}" to publish it.`;
+		return `**${output.title}** is a draft and is not published yet. Edit its \`sourceFiles\`, then send them to \`update_story\` with story_id "${output.id}" to publish it.${warnings}`;
 	}
-	return `**${output.title}**\n\n[Open in nao](${output.url})`;
+	return `**${output.title}**\n\n[Open in nao](${output.url})${warnings}`;
+}
+
+function describeDryRunResult(output: CustomStoryMcpToolPayload, warnings: string): string {
+	const publishHint = output.id
+		? `Call \`update_story\` with story_id "${output.id}" without \`dry_run\` to publish.`
+		: 'Call `create_story` without `dry_run` to publish.';
+	if (output.buildErrors?.length) {
+		const errors = output.buildErrors.map((error) => `- ${error}`).join('\n');
+		return `Dry run: **${output.title}** does not build, and nothing was saved:\n${errors}\n\nFix the files and call again.${warnings}`;
+	}
+	return `Dry run: **${output.title}** builds. Nothing was saved.\n\n${publishHint}${warnings}`;
+}
+
+function describeQueryIdWarnings(warnings: string[] | undefined): string {
+	if (!warnings?.length) {
+		return '';
+	}
+	return `\n\nVisuals not tied to a queryId (users cannot view SQL, edit or ask):\n${warnings.map((warning) => `- ${warning}`).join('\n')}`;
 }
 
 export function buildChartToolResult(

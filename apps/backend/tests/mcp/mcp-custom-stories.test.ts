@@ -163,6 +163,12 @@ describe('MCP custom stories through create_story and update_story', () => {
 		expect(second.isError).toBe(true);
 	});
 
+	it('refuses dry_run on a classic story', async () => {
+		const result = await server.call('create_story', { title: 'Classic', content: '# Hi', dry_run: true });
+		expect(result.isError).toBe(true);
+		expect(await db.select().from(s.story)).toHaveLength(0);
+	});
+
 	it('keeps classic and custom inputs apart', async () => {
 		const customWithContent = await server.call('create_story', {
 			format: 'custom',
@@ -225,6 +231,83 @@ describe('MCP custom stories through create_story and update_story', () => {
 		expect(result.isError).toBe(true);
 		expect(await db.select({ code: s.storyVersion.code }).from(s.storyVersion)).toEqual([{ code: '# First' }]);
 		expect(await db.select({ title: s.story.title }).from(s.story)).toEqual([{ title: 'Classic' }]);
+	});
+
+	it('warns when a published visual is not tied to a queryId', async () => {
+		const result = await server.call('create_story', {
+			format: 'custom',
+			title: 'No SQL',
+			files: [
+				{ path: 'nao.json', content: '{ "entry": "app.jsx" }' },
+				{
+					path: 'app.jsx',
+					content:
+						'import { BarChart } from "@nao/story-kit"; export default function App() { return <BarChart title="Revenue" />; }',
+				},
+			],
+		});
+
+		expect(result.structuredContent).toMatchObject({ version: 1, format: 'custom' });
+		expect(result.structuredContent?.queryIdWarnings).toEqual([
+			'app.jsx: <BarChart> has no queryId. Pass queryId on the kit block (one query per visual), or wrap it in <Block kind="chart|table|kpi" queryId={…} title description>, so users can view its SQL.',
+		]);
+	});
+
+	it('builds a custom story on dry_run without saving it', async () => {
+		const result = await server.call('create_story', {
+			format: 'custom',
+			title: 'Preview',
+			files: APP_FILES,
+			dry_run: true,
+		});
+
+		expect(result.isError).toBeUndefined();
+		expect(result.structuredContent).toMatchObject({ title: 'Preview', format: 'custom', dryRun: true });
+		expect(result.structuredContent).not.toHaveProperty('id');
+		expect(await db.select().from(s.story)).toHaveLength(0);
+	});
+
+	it('returns build errors on dry_run without creating a draft', async () => {
+		buildErrors.current = ['app.jsx: Unexpected token'];
+		const result = await server.call('create_story', {
+			format: 'custom',
+			title: 'Broken preview',
+			files: APP_FILES,
+			dry_run: true,
+		});
+
+		expect(result.structuredContent).toMatchObject({
+			dryRun: true,
+			buildErrors: ['app.jsx: Unexpected token'],
+		});
+		expect(await db.select().from(s.story)).toHaveLength(0);
+		expect(await db.select().from(s.storyVersion)).toHaveLength(0);
+	});
+
+	it('validates an update on dry_run without writing the draft', async () => {
+		const created = await server.call('create_story', {
+			format: 'custom',
+			title: 'Live preview',
+			files: APP_FILES,
+		});
+		const storyId = created.structuredContent?.id as string;
+		buildErrors.current = ['app.jsx: Unexpected token'];
+
+		const result = await server.call('update_story', {
+			story_id: storyId,
+			files: [{ path: 'app.jsx', content: 'export default function App() { return "broken"; }' }],
+			dry_run: true,
+		});
+
+		expect(result.structuredContent).toMatchObject({
+			id: storyId,
+			dryRun: true,
+			buildErrors: ['app.jsx: Unexpected token'],
+		});
+		const draft = await storyFileQueries.listDraftFiles(storyId);
+		expect(draft.find((file) => file.path === 'app.jsx')?.content).toContain('return null');
+		expect(draft.find((file) => file.path === 'app.jsx')?.content).not.toContain('broken');
+		expect(await db.select().from(s.storyVersion)).toHaveLength(1);
 	});
 
 	it('refuses `query_data` for a custom story attached to a chat', async () => {

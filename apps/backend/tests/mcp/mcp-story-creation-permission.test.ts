@@ -86,4 +86,23 @@ describe('MCP Story creation permission', () => {
 		expect(Object.keys(denied.tools.get('create_story')?.inputSchema?.shape ?? {})).not.toContain('format');
 		expect(Object.keys(denied.tools.get('update_story')?.inputSchema?.shape ?? {})).not.toContain('files');
 	});
+
+	it('steers custom story tools to Block + queryId and a dry run', () => {
+		const server = new FakeMcpServer();
+		registerContextLayerTools(
+			server.asMcpServer(),
+			createMcpContext({ storyCreationEnabled: true, customStoryCreationEnabled: true }),
+			[],
+		);
+
+		const create = server.tools.get('create_story')?.description ?? '';
+		const update = server.tools.get('update_story')?.description ?? '';
+		expect(create).toContain('<Block kind="chart|table|kpi" queryId={…} title description>');
+		expect(create).toContain('Every visual needs its own queryId');
+		expect(create).toContain('dry_run');
+		expect(update).toContain('<Block kind="chart|table|kpi" queryId={…} title description>');
+		expect(update).toContain('dry_run');
+		expect(Object.keys(server.tools.get('create_story')?.inputSchema?.shape ?? {})).toContain('dry_run');
+		expect(Object.keys(server.tools.get('update_story')?.inputSchema?.shape ?? {})).toContain('dry_run');
+	});
 });

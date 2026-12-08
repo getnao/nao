@@ -38,6 +38,26 @@ export async function createCustomStoryDraft({
 	});
 }
 
+export function mergeCustomStoryDraftFiles(
+	current: StoryFileInput[],
+	changes: { files: StoryFileInput[]; deletePaths: string[] },
+): StoryFileInput[] {
+	const deletePaths = changes.deletePaths.map(normalizeStoryFilePath);
+	const byPath = new Map(current.map((file) => [file.path, { path: file.path, content: file.content }]));
+	const missing = deletePaths.filter((path) => !byPath.has(path));
+	if (missing.length > 0) {
+		throw new Error(`Not in the draft: ${missing.join(', ')}. Nothing was changed.`);
+	}
+	for (const path of deletePaths) {
+		byPath.delete(path);
+	}
+	for (const file of changes.files) {
+		const path = normalizeStoryFilePath(file.path);
+		byPath.set(path, { path, content: file.content });
+	}
+	return [...byPath.values()];
+}
+
 export async function applyCustomStoryDraftChanges(
 	storyId: string,
 	changes: { files: StoryFileInput[]; deletePaths: string[] },

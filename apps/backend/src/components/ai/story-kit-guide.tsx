@@ -16,6 +16,14 @@ export function renderStoryKitGuide(): string {
 /** How to write a custom story with @nao/story-kit, shared by the agent prompt and the MCP authoring tools. */
 export function storyKitGuideItems(): ReactElement[] {
 	return [
+		<ListItem key='query-traceability'>
+			<Bold>Every visual needs its own queryId.</Bold> Wrap each chart, table and KPI in a kit block —
+			<Bold>KpiCard</Bold>, <Bold>BarChart</Bold>, <Bold>LineChart</Bold>, <Bold>{'<Chart type="...">'}</Bold>,{' '}
+			<Bold>DataTable</Bold> — or in <Bold>{'<Block kind="chart|table|kpi" queryId={…} title description>'}</Bold>{' '}
+			so users get View SQL, Edit and Ask. One query per visual, not one query for the whole app. Put{' '}
+			<Bold>title</Bold> and <Bold>description</Bold> on the Block. For a view computed in the browser, still pass
+			the <Bold>source</Bold> queryId to the Block. Never ship a plain Recharts chart.
+		</ListItem>,
 		<ListItem key='imports'>
 			Imports are limited to {STORY_APP_ALLOWED_IMPORTS.join(', ')} and relative paths.
 		</ListItem>,
@@ -28,19 +36,20 @@ export function storyKitGuideItems(): ReactElement[] {
 			Build with <Bold>@nao/story-kit</Bold> blocks — <Bold>KpiCard</Bold>, <Bold>BarChart</Bold>,{' '}
 			<Bold>LineChart</Bold>, <Bold>{'<Chart type="...">'}</Bold> for every other display_chart type (mixed, pie,
 			donut, scatter, radar) and the project's custom chart types, <Bold>DataTable</Bold>, <Bold>PointMap</Bold> —
-			which match display_chart and display_map and handle loading and errors themselves. Blocks draw their own
-			card, so place them directly in the layout rather than inside a panel of your own. Every block takes{' '}
-			<Bold>queryId</Bold> (or <Bold>data</Bold>) and <Bold>title</Bold>; KpiCard and charts also take{' '}
-			<Bold>format</Bold> ("number" | "compact" | "percent" with fractions | "currency"), <Bold>currency</Bold>,{' '}
-			<Bold>decimals</Bold>. Charts: <Bold>xKey</Bold>, <Bold>series</Bold> (names or{' '}
-			{'{ key, label?, type?, axis? }'}), <Bold>height</Bold>, <Bold>stacked</Bold>, <Bold>percent</Bold>,{' '}
-			<Bold>horizontal</Bold> (bar), <Bold>area</Bold> (line), <Bold>showDataLabels</Bold>,{' '}
-			<Bold>showLegend</Bold> (defaults to shown for pies and multi-series charts), <Bold>breakdownKey</Bold> and{' '}
-			<Bold>breakdownLimit</Bold> (display_chart's breakdown_key and breakdown_limit). KpiCard:{' '}
-			<Bold>valueKey</Bold>, <Bold>comparison</Bold> against the previous row. DataTable: <Bold>columns</Bold>,{' '}
-			<Bold>maxRows</Bold> (caps the rows shown; tables already paginate, starting at 10 rows per page and showing
-			more when their grid row leaves room, with a rows-per-page picker), <Bold>conditionalFormats</Bold> (column
-			→ the same rule display_chart's conditional_formats takes) to colour cells.
+			which match display_chart and display_map and handle loading and errors themselves. They already wrap
+			themselves in <Bold>Block</Bold> when given <Bold>queryId</Bold>. Blocks draw their own card, so place them
+			directly in the layout rather than inside a panel of your own. Every block takes <Bold>queryId</Bold> (or{' '}
+			<Bold>data</Bold>) and <Bold>title</Bold>; KpiCard and charts also take <Bold>format</Bold> ("number" |
+			"compact" | "percent" with fractions | "currency"), <Bold>currency</Bold>, <Bold>decimals</Bold>. Charts:{' '}
+			<Bold>xKey</Bold>, <Bold>series</Bold> (names or {'{ key, label?, type?, axis? }'}), <Bold>height</Bold>,{' '}
+			<Bold>stacked</Bold>, <Bold>percent</Bold>, <Bold>horizontal</Bold> (bar), <Bold>area</Bold> (line),{' '}
+			<Bold>showDataLabels</Bold>, <Bold>showLegend</Bold> (defaults to shown for pies and multi-series charts),{' '}
+			<Bold>breakdownKey</Bold> and <Bold>breakdownLimit</Bold> (display_chart's breakdown_key and
+			breakdown_limit). KpiCard: <Bold>valueKey</Bold>, <Bold>comparison</Bold> against the previous row.
+			DataTable: <Bold>columns</Bold>, <Bold>maxRows</Bold> (caps the rows shown; tables already paginate,
+			starting at 10 rows per page and showing more when their grid row leaves room, with a rows-per-page picker),{' '}
+			<Bold>conditionalFormats</Bold> (column → the same rule display_chart's conditional_formats takes) to colour
+			cells.
 		</ListItem>,
 		<ListItem key='title'>
 			Title a story with your own <Bold>{'<h1>'}</Bold> and, if useful, a short lead <Bold>{'<p>'}</Bold>: they
@@ -127,13 +136,13 @@ export function storyKitGuideItems(): ReactElement[] {
 			<Bold>{`${STORY_HTML_API_GLOBAL}.sharedState`}</Bold> for shared state.
 		</ListItem>,
 		<ListItem key='bespoke-visuals'>
-			For bespoke visuals the kit has no block for, wrap Recharts or your own markup in{' '}
-			<Bold>{'<Block kind="..." queryId="...">'}</Bold> (the queryId it reads, so users can view its SQL) with{' '}
-			<Bold>{'<div className="nao-chart">'}</Bold>, <Bold>seriesColor(i)</Bold> and a plain Recharts{' '}
-			<Bold>{'<Tooltip />'}</Bold> (already themed; format values with{' '}
-			<Bold>{'formatter={(value) => formatNumber(value, { format })}'}</Bold>). <Bold>useQueryData(queryId)</Bold>{' '}
-			returns <Bold>data: null</Bold> until <Bold>status</Bold> is "success", then the array of rows — guard
-			before reading it.
+			Only when the kit has no block for a visual, wrap Recharts or your own markup in{' '}
+			<Bold>{'<Block kind="chart|table|kpi" queryId="..." title description>'}</Bold> (the source queryId it
+			reads, so users can view its SQL) with <Bold>{'<div className="nao-chart">'}</Bold>,{' '}
+			<Bold>seriesColor(i)</Bold> and a plain Recharts <Bold>{'<Tooltip />'}</Bold> (already themed; format values
+			with <Bold>{'formatter={(value) => formatNumber(value, { format })}'}</Bold>).{' '}
+			<Bold>useQueryData(queryId)</Bold> returns <Bold>data: null</Bold> until <Bold>status</Bold> is "success",
+			then the array of rows — guard before reading it.
 		</ListItem>,
 		<ListItem key='filters'>
 			<Bold>Filters: pick where they apply.</Bold> Filter rows already loaded in the browser (useMemo over{' '}

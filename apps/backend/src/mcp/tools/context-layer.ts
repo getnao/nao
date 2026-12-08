@@ -357,7 +357,10 @@ function registerContextStoryTools(server: McpServer, ctx: McpContext): void {
 			_meta: uiToolMeta(STORY_APP_URI),
 			errorMessage: (error) =>
 				error instanceof TRPCError ? error.message : 'create_story failed. Please try again.',
-			handler: async ({ title, content, query_data, chat_id, folder_id, live, format, files }) => {
+			handler: async ({ title, content, query_data, chat_id, folder_id, live, format, files, dry_run }) => {
+				if (dry_run && format !== 'custom') {
+					return errorResult('`dry_run` only applies to custom stories.');
+				}
 				if (folder_id !== undefined) {
 					await assertCanFileStoryIn(folder_id, toFolderContext(ctx));
 				}
@@ -366,10 +369,18 @@ function registerContextStoryTools(server: McpServer, ctx: McpContext): void {
 						return errorResult('A custom story takes `files`, not `content`.');
 					}
 					const result = await createCustomStoryForMcp(
-						{ chatId: chat_id, title, files, queryData: query_data, folderId: folder_id, live },
+						{
+							chatId: chat_id,
+							title,
+							files,
+							queryData: query_data,
+							folderId: folder_id,
+							live,
+							dryRun: dry_run,
+						},
 						ctx,
 					);
-					return folder_id === undefined ? withFolderChoice(result, ctx) : result;
+					return folder_id === undefined && !dry_run ? withFolderChoice(result, ctx) : result;
 				}
 				if (files !== undefined) {
 					return errorResult('`files` only applies to `format: "custom"`.');
@@ -452,7 +463,7 @@ function registerContextStoryTools(server: McpServer, ctx: McpContext): void {
 		outputSchema: STORY_OUTPUT_SCHEMA,
 		_meta: uiToolMeta(STORY_APP_URI),
 		handler: async (input) => {
-			const { story_id, title, content, query_data, chat_id, live, files, delete_paths } = input;
+			const { story_id, title, content, query_data, chat_id, live, files, delete_paths, dry_run } = input;
 			if (live && isLiveOnlyUpdate(input)) {
 				return updateLiveSettingsOnly(story_id, live, ctx);
 			}
@@ -463,13 +474,23 @@ function registerContextStoryTools(server: McpServer, ctx: McpContext): void {
 				}
 				return updateCustomStoryForMcp(
 					customStory,
-					{ title, files: files ?? [], deletePaths: delete_paths ?? [], queryData: query_data, live },
+					{
+						title,
+						files: files ?? [],
+						deletePaths: delete_paths ?? [],
+						queryData: query_data,
+						live,
+						dryRun: dry_run,
+					},
 					ctx,
 				);
 			}
 			const story = await resolveStory(story_id, ctx);
 			if (story.format === 'custom') {
 				return customStoryUpdateRefusal(story);
+			}
+			if (dry_run) {
+				return errorResult('`dry_run` only applies to custom stories.');
 			}
 			if (files !== undefined || delete_paths !== undefined) {
 				return errorResult('`files` and `delete_paths` only apply to custom stories.');
@@ -518,7 +539,10 @@ function registerContextStoryTools(server: McpServer, ctx: McpContext): void {
 }
 
 function isLiveOnlyUpdate(input: Record<string, unknown>): boolean {
-	return Object.entries(input).every(([key, value]) => key === 'story_id' || key === 'live' || value === undefined);
+	return Object.entries(input).every(
+		([key, value]) =>
+			key === 'story_id' || key === 'live' || value === undefined || (key === 'dry_run' && value !== true),
+	);
 }
 
 /** Live settings belong to the story, not to a version, so changing only them leaves its history untouched. */

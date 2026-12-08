@@ -10,12 +10,14 @@ import { getStoredCustomStoryQueryDataByStoryId } from '../../services/custom-st
 import {
 	applyCustomStoryDraftChanges,
 	createCustomStoryDraft,
+	mergeCustomStoryDraftFiles,
 	publishCustomStoryDraft,
 } from '../../services/custom-story-authoring';
 import {
 	assertWriterAddsNoChatQueries,
 	CustomStoryQueryNotAllowedError,
 } from '../../services/custom-story-query-access';
+import { buildStoryApp } from '../../services/story-app-build';
 import {
 	acquireStoryEditLock,
 	assertStoryEditable,
@@ -26,8 +28,11 @@ import {
 } from '../../services/story-edit-lock.service';
 import { fileNewStoryInFolder } from '../../services/story-folder-move.service';
 import { describeBlockedStoryImages, findBlockedStoryImageSources } from '../../services/story-image';
+import { scaffoldCustomStoryFiles } from '../../services/story-scaffold';
 import { copyMcpQueriesToStory } from '../../services/story-sql-queries';
 import type { StoryQuerySources } from '../../types/story-cache';
+import { formatStoryFiles } from '../../utils/story-file-format';
+import { visualQueryIdWarnings } from '../../utils/story-kit-query-id';
 import { generateStorySlug, isValidStorySlug, STORY_SLUG_RULE } from '../../utils/story-mount';
 import {
 	backfillMissingQueryDataByIds,
@@ -46,10 +51,17 @@ const CUSTOM_STORY_DATA_RULES =
 	'run in that chat: use the ids from its `queries`. Without `chat_id` it is a standalone story that reads the ' +
 	'rows saved with it: use `query_id`s from `execute_sql`, or pass the rows of other queries in `query_data`.';
 
+const CUSTOM_STORY_BLOCK_RULES =
+	'By default wrap every chart, table and KPI in a kit block or ' +
+	'`<Block kind="chart|table|kpi" queryId={…} title description>` with one query per visual ' +
+	'(the source queryId when the view is computed in the browser), so users get View SQL, Edit and Ask. ' +
+	'The result includes `queryIdWarnings` when a visual has none. ' +
+	'Pass `dry_run: true` to build the files and get `buildErrors` without saving or publishing.';
+
 export const CREATE_CUSTOM_STORY_DESCRIPTION =
 	'\n\nCUSTOM STORIES: pass `format: "custom"` to create an interactive React app built with @nao/story-kit ' +
 	'instead (slides, simulator, what-if sliders, drill-downs, bespoke layouts). It only renders in nao, so the ' +
-	`result is the link to share, never an embed. ${CUSTOM_STORY_DATA_RULES} ` +
+	`result is the link to share, never an embed. ${CUSTOM_STORY_BLOCK_RULES} ${CUSTOM_STORY_DATA_RULES} ` +
 	`Pass the whole app in \`files\` — \`${STORY_APP_MANIFEST_PATH}\` (\`{ "entry": "app.jsx" }\`), the entry and its ` +
 	'imports — instead of `content`: it is built then published. On `buildErrors` nothing is published; fix the ' +
 	'files with `update_story`. Omit `files` to get the story-kit starter app back in `sourceFiles` as an ' +
@@ -59,7 +71,7 @@ export const UPDATE_CUSTOM_STORY_DESCRIPTION =
 	'\n\nCUSTOM STORIES: send `files` (whole files to add or overwrite) and `delete_paths` instead of `content`; ' +
 	'files you leave out are kept. Read the current ones from `get_story` (`sourceFiles`) first. The app is ' +
 	'built then published as a new version; on `buildErrors` nothing is published, so fix the files and call ' +
-	`\`update_story\` again. ${CUSTOM_STORY_DATA_RULES}`;
+	`\`update_story\` again. ${CUSTOM_STORY_BLOCK_RULES} ${CUSTOM_STORY_DATA_RULES}`;
 
 const CHAT_QUERY_DATA_REFUSAL =
 	'`query_data` only applies to a standalone custom story: one attached to a chat reads the queries run in it.';
@@ -76,17 +88,26 @@ const STORY_FILES_INPUT = z
 	)
 	.optional();
 
+const DRY_RUN_INPUT = z
+	.boolean()
+	.optional()
+	.describe(
+		'Custom stories only: build the files and return `buildErrors` without saving or publishing. Defaults to false.',
+	);
+
 export const CREATE_CUSTOM_STORY_INPUT = {
 	format: z
 		.enum(['classic', 'custom'])
 		.optional()
 		.describe('"classic" (default) is a markdown story; "custom" is an interactive app.'),
 	files: STORY_FILES_INPUT.describe('Custom stories only: the app source files. Omit for the starter app.'),
+	dry_run: DRY_RUN_INPUT,
 };
 
 export const UPDATE_CUSTOM_STORY_INPUT = {
 	files: STORY_FILES_INPUT.describe('Custom stories only: files to add or overwrite.'),
 	delete_paths: z.array(z.string()).optional().describe('Custom stories only: paths of files to remove.'),
+	dry_run: DRY_RUN_INPUT,
 };
 
 export async function createCustomStoryForMcp(
@@ -97,9 +118,13 @@ export async function createCustomStoryForMcp(
 		queryData: StoryQueryDataMap | undefined;
 		folderId?: string | null;
 		live: StoryLiveInput | undefined;
+		dryRun?: boolean;
 	},
 	ctx: McpContext,
 ): Promise<ToolResult> {
+	if (input.dryRun) {
+		return dryRunCreateResult(input.title, input.files ?? []);
+	}
 	const chatId = input.chatId ? await resolveChartChatId(input.chatId, ctx) : undefined;
 	if (input.chatId && !chatId) {
 		return errorResult(`Chat not found: ${input.chatId}`);
@@ -146,11 +171,15 @@ export async function updateCustomStoryForMcp(
 		deletePaths: string[];
 		queryData: StoryQueryDataMap | undefined;
 		live: StoryLiveInput | undefined;
+		dryRun?: boolean;
 	},
 	ctx: McpContext,
 ): Promise<ToolResult> {
 	if (story.chatId && input.queryData) {
 		return errorResult(CHAT_QUERY_DATA_REFUSAL);
+	}
+	if (input.dryRun) {
+		return dryRunUpdateResult(story, input, ctx.userId);
 	}
 	return withMcpStoryEditLock(story.id, ctx.userId, async () => {
 		const queryRefusal = await chatQueryRefusal(story, ctx.userId, input.files);
@@ -286,7 +315,12 @@ async function publishResult(
 		return errorResult(live.error);
 	}
 	if (result.ok) {
-		return buildCustomStoryToolResult({ ...storyLinks(story), version: result.version, ...live });
+		return buildCustomStoryToolResult({
+			...storyLinks(story),
+			version: result.version,
+			...live,
+			...queryIdWarningFields(draft),
+		});
 	}
 	const latest = await storyQueries.getLatestVersionByStoryId(story.id);
 	return buildCustomStoryToolResult({
@@ -294,6 +328,7 @@ async function publishResult(
 		version: latest?.version ?? 0,
 		buildErrors: result.buildErrors,
 		...live,
+		...queryIdWarningFields(draft),
 	});
 }
 
@@ -308,7 +343,62 @@ async function draftResult(story: DBStory, liveInput: StoryLiveInput | undefined
 		version: 0,
 		sourceFiles: draft.map((file) => ({ path: file.path, content: file.content })),
 		...live,
+		...queryIdWarningFields(draft),
 	});
+}
+
+async function dryRunCreateResult(title: string, files: StoryFileInput[]): Promise<ToolResult> {
+	const draft = scaffoldCustomStoryFiles(title, await formatStoryFiles(files));
+	const checked = await validateCustomStoryFiles(draft);
+	if ('error' in checked) {
+		return errorResult(checked.error);
+	}
+	return buildCustomStoryToolResult({ title, dryRun: true, ...checked });
+}
+
+async function dryRunUpdateResult(
+	story: DBStory,
+	input: { files: StoryFileInput[]; deletePaths: string[] },
+	userId: string,
+): Promise<ToolResult> {
+	const queryRefusal = await chatQueryRefusal(story, userId, input.files);
+	if (queryRefusal) {
+		return errorResult(queryRefusal);
+	}
+	const draft = await storyFileQueries.listDraftFiles(story.id);
+	let merged: StoryFileInput[];
+	try {
+		merged = mergeCustomStoryDraftFiles(draft, {
+			files: await formatStoryFiles(input.files),
+			deletePaths: input.deletePaths,
+		});
+	} catch (error) {
+		return errorResult(error instanceof Error ? error.message : String(error));
+	}
+	const checked = await validateCustomStoryFiles(merged);
+	if ('error' in checked) {
+		return errorResult(checked.error);
+	}
+	return buildCustomStoryToolResult({ ...storyLinks(story), dryRun: true, ...checked });
+}
+
+async function validateCustomStoryFiles(
+	files: StoryFileInput[],
+): Promise<{ buildErrors?: string[]; queryIdWarnings?: string[] } | { error: string }> {
+	try {
+		const build = await buildStoryApp(files);
+		return {
+			...(build.ok ? {} : { buildErrors: build.errors }),
+			...queryIdWarningFields(files),
+		};
+	} catch (error) {
+		return { error: error instanceof Error ? error.message : String(error) };
+	}
+}
+
+function queryIdWarningFields(files: { path: string; content: string }[]): { queryIdWarnings?: string[] } {
+	const queryIdWarnings = visualQueryIdWarnings(files);
+	return queryIdWarnings.length > 0 ? { queryIdWarnings } : {};
 }
 
 /**
