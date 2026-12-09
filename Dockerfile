@@ -168,6 +168,13 @@ COPY --chown=nao:nao skills/write-context-rules ./skills/write-context-rules
 RUN --mount=type=bind,source=docker/lock-license-key.mjs,target=/tmp/lock-license-key.mjs \
     node /tmp/lock-license-key.mjs apps/backend/src/services/license-public-key.ts
 
+# Fail the build when the backend imports a package that the pruned node_modules no longer holds,
+# including the ones it only loads after startup. The bundle itself is thrown away.
+RUN bun build apps/backend/src/cli.ts apps/backend/src/services/codemode/worker.mjs apps/backend/scripts/db.seed.ts \
+    --target=bun --outdir=/tmp/import-check --external '@duckdb/node-bindings-*' --external playwright-core \
+    > /dev/null \
+    && rm -rf /tmp/import-check
+
 # Copy frontend build output
 COPY --from=frontend-builder --chown=nao:nao /app/apps/frontend/dist ./apps/frontend/dist
 
