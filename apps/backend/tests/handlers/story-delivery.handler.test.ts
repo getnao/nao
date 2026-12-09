@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => ({
 	addSharedStoryAllowedUsers: vi.fn(),
 	getSharedStoryInfo: vi.fn(),
 	askAdminsToReviewRowSecurity: vi.fn(),
+	hasProjectRowPolicies: vi.fn(),
 	getStoryShareRole: vi.fn(),
 	getStoryFolderItem: vi.fn(),
 	findTeamFolderOf: vi.fn(),
@@ -93,8 +94,8 @@ vi.mock('../../src/services/story-recipients', () => ({
 	resolveDeliveryRecipientUserIds: mocks.resolveDeliveryRecipientUserIds,
 }));
 vi.mock('../../src/services/user-group-context-access.service', async (importOriginal) => ({
-	readsOwnerCopy: (await importOriginal<typeof import('../../src/services/user-group-context-access.service')>())
-		.readsOwnerCopy,
+	...(await importOriginal<typeof import('../../src/services/user-group-context-access.service')>()),
+	hasProjectRowPolicies: mocks.hasProjectRowPolicies,
 	getWarehouseRestrictions: async (projectId: string, userId: string) => ({
 		tablesOrColumns: (await mocks.restrictsTablesOrColumns(userId)) === true,
 		rows: await mocks.hasRowSecurity(projectId, userId),
@@ -148,6 +149,7 @@ beforeEach(() => {
 	mocks.addSharedStoryAllowedUsers.mockResolvedValue(false);
 	mocks.getStoryFolderItem.mockResolvedValue(null);
 	mocks.hasRowSecurity.mockResolvedValue(false);
+	mocks.hasProjectRowPolicies.mockResolvedValue(true);
 	mocks.restrictsTablesOrColumns.mockResolvedValue(false);
 	mocks.getUserRoleInProject.mockResolvedValue('viewer');
 	mocks.resolveDeliveryRecipientUserIds.mockResolvedValue(['recipient-user-id']);
@@ -217,6 +219,19 @@ it("sends the owner's rows once an admin approved them, rebuilt only for a recip
 		[STORY, 'fewer-tables', { billingAccessVerifiedProjectId: 'project-id', rowSecurityUserId: STORY.userId }],
 	]);
 	expect(mocks.notifyUsers.mock.calls.map(([recipients]) => recipients)).toEqual([['rows-only'], ['fewer-tables']]);
+});
+
+it("stops sending the owner's rows once the project loses its row-level security policies", async () => {
+	mockRestrictedRecipients(['rows-only']);
+	mocks.hasProjectRowPolicies.mockResolvedValue(false);
+	mocks.getSharedStoryInfo.mockResolvedValue({ rowSecurityBypass: 'approved' });
+	mocks.resolveDeliveryRecipientUserIds.mockResolvedValue(['rows-only']);
+
+	await runScheduledStoryDelivery('story-id');
+
+	expect(mocks.refreshStoryForViewer.mock.calls).toEqual([
+		[STORY, 'rows-only', { billingAccessVerifiedProjectId: 'project-id' }],
+	]);
 });
 
 it('asks an admin again when a delivery shares the story with new people', async () => {
