@@ -17,7 +17,12 @@ import { type LoggedToolHandler, type McpContext, type ToolHandler, type ToolRes
 import { runAgentTool } from './run-agent-tool';
 
 /** Lets MCP clients skip the approval prompt for tools that only read. */
-export const READ_ONLY_TOOL: ToolAnnotations = { readOnlyHint: true };
+export const READ_ONLY_CLOSED_WORLD_TOOL: ToolAnnotations = {
+	readOnlyHint: true,
+	destructiveHint: false,
+	idempotentHint: true,
+	openWorldHint: false,
+};
 
 export interface RegisterMcpToolOptions {
 	name: string;

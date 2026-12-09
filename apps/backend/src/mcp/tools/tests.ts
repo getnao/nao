@@ -13,7 +13,7 @@ import { MAX_TEST_RUN_ATTEMPTS, TEST_RUN_STATUSES, TEST_RUN_TRIGGERS } from '../
 import { compareContextVariants, listOneSidedTests } from '../../utils/test-comparison';
 import { countAttemptsByTest, toAttemptCounts } from '../../utils/test-run-totals';
 import type { McpContext } from '../logging';
-import { jsonToolResult, READ_ONLY_TOOL, registerMcpTool } from './register-mcp-tool';
+import { jsonToolResult, READ_ONLY_CLOSED_WORLD_TOOL, registerMcpTool } from './register-mcp-tool';
 
 const TEST_RUN_MODES = ['production', 'changes', 'compare'] as const satisfies readonly TestRunMode[];
 
@@ -76,7 +76,7 @@ export function registerTestTools(server: McpServer, ctx: McpContext): void {
 function registerListTests(server: McpServer, ctx: McpContext): void {
 	registerMcpTool(server, ctx, {
 		name: 'list_tests',
-		annotations: READ_ONLY_TOOL,
+		annotations: READ_ONLY_CLOSED_WORLD_TOOL,
 		title: 'List Tests',
 		description: LIST_TESTS_DESCRIPTION,
 		inputSchema: {},
@@ -131,6 +131,12 @@ function registerRunTests(server: McpServer, ctx: McpContext): void {
 	registerMcpTool(server, ctx, {
 		name: 'run_tests',
 		title: 'Run Tests',
+		annotations: {
+			readOnlyHint: false,
+			destructiveHint: false,
+			idempotentHint: false,
+			openWorldHint: true,
+		},
 		description: RUN_TESTS_DESCRIPTION,
 		inputSchema: {
 			mode: z.enum(TEST_RUN_MODES).default('production'),
@@ -172,7 +178,7 @@ function registerRunTests(server: McpServer, ctx: McpContext): void {
 function registerListTestRuns(server: McpServer, ctx: McpContext): void {
 	registerMcpTool(server, ctx, {
 		name: 'list_test_runs',
-		annotations: READ_ONLY_TOOL,
+		annotations: READ_ONLY_CLOSED_WORLD_TOOL,
 		title: 'List Test Runs',
 		description: LIST_TEST_RUNS_DESCRIPTION,
 		inputSchema: {},
@@ -211,7 +217,7 @@ function registerListTestRuns(server: McpServer, ctx: McpContext): void {
 function registerGetTestRun(server: McpServer, ctx: McpContext): void {
 	registerMcpTool(server, ctx, {
 		name: 'get_test_run',
-		annotations: READ_ONLY_TOOL,
+		annotations: READ_ONLY_CLOSED_WORLD_TOOL,
 		title: 'Get Test Run',
 		description: GET_TEST_RUN_DESCRIPTION,
 		inputSchema: { run_id: RUN_ID_INPUT },
@@ -257,6 +263,12 @@ function registerCancelTestRun(server: McpServer, ctx: McpContext): void {
 	registerMcpTool(server, ctx, {
 		name: 'cancel_test_run',
 		title: 'Cancel Test Run',
+		annotations: {
+			readOnlyHint: false,
+			destructiveHint: true,
+			idempotentHint: true,
+			openWorldHint: true,
+		},
 		description: CANCEL_TEST_RUN_DESCRIPTION,
 		inputSchema: { run_id: RUN_ID_INPUT },
 		outputSchema: { cancelled: z.boolean().describe('False when the run had already finished.') },

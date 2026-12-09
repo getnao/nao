@@ -73,6 +73,12 @@ export function setStoryLiveMcpTool(owner: Pick<McpContext, 'projectId' | 'userI
 	return {
 		name: 'set_story_live',
 		title: 'Set Story Live',
+		annotations: {
+			readOnlyHint: false,
+			destructiveHint: true,
+			idempotentHint: true,
+			openWorldHint: true,
+		},
 		description: SET_STORY_LIVE_DESCRIPTION,
 		inputSchema: {
 			story_id: z.string().describe('Story UUID, the `story_id` the story tool returns. Not the slug.'),

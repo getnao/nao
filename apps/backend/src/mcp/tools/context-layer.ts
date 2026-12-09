@@ -45,7 +45,12 @@ import {
 	updateCustomStoryForMcp,
 } from './custom-story-mcp';
 import { buildStoryMcpResultWithSandbox, fetchLatestStoryVersion, resolveChartChatId, resolveStory } from './helpers';
-import { jsonToolResult, READ_ONLY_TOOL, registerAgentToolAsMcp, registerMcpTool } from './register-mcp-tool';
+import {
+	jsonToolResult,
+	READ_ONLY_CLOSED_WORLD_TOOL,
+	registerAgentToolAsMcp,
+	registerMcpTool,
+} from './register-mcp-tool';
 import { toFolderContext, withFolderChoice } from './story-folders';
 import { NOT_LIVE_SETTINGS, saveMcpLiveSettings, STORY_LIVE_INPUT, type StoryLiveInput } from './story-live-settings';
 
@@ -156,7 +161,7 @@ export function registerContextLayerTools(
 function registerFileTools(server: McpServer, ctx: McpContext): void {
 	registerAgentToolAsMcp(server, ctx, {
 		name: 'ls_nao_context',
-		annotations: READ_ONLY_TOOL,
+		annotations: READ_ONLY_CLOSED_WORLD_TOOL,
 		agentTool: listTool,
 		title: 'List Files',
 		description: LS_DESCRIPTION,
@@ -166,7 +171,7 @@ function registerFileTools(server: McpServer, ctx: McpContext): void {
 
 	registerAgentToolAsMcp(server, ctx, {
 		name: 'grep_nao_context',
-		annotations: READ_ONLY_TOOL,
+		annotations: READ_ONLY_CLOSED_WORLD_TOOL,
 		agentTool: grepTool,
 		title: 'Search Files',
 		description: GREP_DESCRIPTION,
@@ -176,7 +181,7 @@ function registerFileTools(server: McpServer, ctx: McpContext): void {
 
 	registerAgentToolAsMcp(server, ctx, {
 		name: 'read_nao_context',
-		annotations: READ_ONLY_TOOL,
+		annotations: READ_ONLY_CLOSED_WORLD_TOOL,
 		agentTool: readTool,
 		title: 'Read File',
 		description: READ_DESCRIPTION,
@@ -196,6 +201,12 @@ function registerExecuteSql(
 		name: 'execute_sql',
 		agentTool: warehouseSqlEnabled ? executeSqlTool : localOnlyExecuteSql,
 		title: 'Execute SQL',
+		annotations: {
+			readOnlyHint: false,
+			destructiveHint: true,
+			idempotentHint: false,
+			openWorldHint: warehouseSqlEnabled,
+		},
 		description: warehouseSqlEnabled
 			? buildExecuteSqlDescription(warehouseDatabaseIds)
 			: localOnlyExecuteSql.description,
@@ -220,6 +231,12 @@ function registerExecuteSemanticQuery(server: McpServer, ctx: McpContext): void 
 			name: 'execute_semantic_query',
 			agentTool: executeSemanticQueryTool,
 			title: 'Execute Semantic Query',
+			annotations: {
+				readOnlyHint: true,
+				destructiveHint: false,
+				idempotentHint: true,
+				openWorldHint: true,
+			},
 			description: EXECUTE_SEMANTIC_QUERY_DESCRIPTION,
 			inputSchema: executeSemanticQuery.InputSchema.extend({ chat_id: CHAT_ID_INPUT_SCHEMA }),
 			outputSchema: executeSemanticQuery.OutputSchema.omit({ compiled_sql: true }).extend({
@@ -317,6 +334,12 @@ function registerContextStoryTools(server: McpServer, ctx: McpContext): void {
 		registerMcpTool(server, ctx, {
 			name: 'create_story',
 			title: 'Create Story',
+			annotations: {
+				readOnlyHint: false,
+				destructiveHint: false,
+				idempotentHint: false,
+				openWorldHint: true,
+			},
 			description:
 				CREATE_STORY_DESCRIPTION + (ctx.customStoryCreationEnabled ? CREATE_CUSTOM_STORY_DESCRIPTION : ''),
 			inputSchema: {
@@ -412,6 +435,12 @@ function registerContextStoryTools(server: McpServer, ctx: McpContext): void {
 	registerMcpTool(server, ctx, {
 		name: 'update_story',
 		title: 'Update Story',
+		annotations: {
+			readOnlyHint: false,
+			destructiveHint: true,
+			idempotentHint: false,
+			openWorldHint: true,
+		},
 		description: ctx.customStoryCreationEnabled
 			? UPDATE_STORY_DESCRIPTION + UPDATE_CUSTOM_STORY_DESCRIPTION
 			: UPDATE_STORY_DESCRIPTION,

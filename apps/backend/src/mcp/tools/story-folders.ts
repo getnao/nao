@@ -52,6 +52,12 @@ export function registerStoryFolderTools(server: McpServer, ctx: McpContext): vo
 	registerMcpTool(server, ctx, {
 		name: 'list_story_folders',
 		title: 'List Story Folders',
+		annotations: {
+			readOnlyHint: false,
+			destructiveHint: false,
+			idempotentHint: true,
+			openWorldHint: false,
+		},
 		description: LIST_STORY_FOLDERS_DESCRIPTION,
 		inputSchema: {},
 		outputSchema: {
@@ -66,6 +72,12 @@ export function registerStoryFolderTools(server: McpServer, ctx: McpContext): vo
 	registerMcpTool(server, ctx, {
 		name: 'move_story',
 		title: 'Move Story',
+		annotations: {
+			readOnlyHint: false,
+			destructiveHint: true,
+			idempotentHint: true,
+			openWorldHint: false,
+		},
 		description: MOVE_STORY_DESCRIPTION,
 		inputSchema: {
 			story_id: z

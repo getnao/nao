@@ -8,7 +8,7 @@ vi.mock('../../../src/queries/mcp-endpoint.queries', () => ({
 	insertMcpCallLog: vi.fn().mockResolvedValue(undefined),
 }));
 
-import { jsonToolResult, READ_ONLY_TOOL, registerMcpTool } from '../../../src/mcp/tools/register-mcp-tool';
+import { jsonToolResult, READ_ONLY_CLOSED_WORLD_TOOL, registerMcpTool } from '../../../src/mcp/tools/register-mcp-tool';
 import { createMcpContext } from '../../helpers/fake-mcp-server';
 
 const DRAFT_2020_12 = 'https://json-schema.org/draft/2020-12/schema';
@@ -61,7 +61,11 @@ describe('registerMcpTool', () => {
 	});
 
 	it.each([
-		{ label: 'its annotations', annotations: READ_ONLY_TOOL, expected: { readOnlyHint: true } },
+		{
+			label: 'its annotations',
+			annotations: READ_ONLY_CLOSED_WORLD_TOOL,
+			expected: READ_ONLY_CLOSED_WORLD_TOOL,
+		},
 		{ label: 'no annotations', annotations: undefined, expected: undefined },
 	])('lists a tool with $label', async ({ annotations, expected }) => {
 		const server = new McpServer({ name: 'test', version: '0.0.0' });

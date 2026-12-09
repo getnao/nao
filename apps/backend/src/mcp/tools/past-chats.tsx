@@ -9,6 +9,7 @@ import { joinAllTextParts } from '../../utils/ai';
 import { truncateMiddle } from '../../utils/utils';
 import { chatUrl, sharedChatUrl } from '../urls';
 import type { RegisterMcpToolOptions } from './register-mcp-tool';
+import { READ_ONLY_CLOSED_WORLD_TOOL } from './register-mcp-tool';
 
 const MAX_KEYWORDS = 8;
 const MAX_MESSAGES = 20;
@@ -70,6 +71,7 @@ function searchPastChatsMcpTool(context: PastChatsContext): RegisterMcpToolOptio
 	return {
 		name: 'search_past_chats',
 		title: 'Search Past Chats',
+		annotations: READ_ONLY_CLOSED_WORLD_TOOL,
 		description: SEARCH_PAST_CHATS_DESCRIPTION,
 		inputSchema: {
 			query: z
@@ -109,6 +111,7 @@ function readPastChatMcpTool(context: PastChatsContext): RegisterMcpToolOptions 
 	return {
 		name: 'read_past_chat',
 		title: 'Read Past Chat',
+		annotations: READ_ONLY_CLOSED_WORLD_TOOL,
 		description: READ_PAST_CHAT_DESCRIPTION,
 		inputSchema: {
 			chat_id: z.string().describe('The `chat_id` of a chat returned by search_past_chats.'),
