@@ -87,6 +87,7 @@ import { hasAnyStoryReference, mayCarryStories, readDroppedReferences } from '@/
 import { takePendingStoryReferences, usePendingStoryReferences } from '@/stores/story-references';
 import { messageQueueStore } from '@/stores/chat-message-queue';
 import { chatInputRestoreStore, useChatInputRestore } from '@/stores/chat-input-restore';
+import { useChatInputFocusRequest } from '@/stores/chat-input-focus';
 import { EMPTY_CHAT_DRAFT } from '@/stores/chat-drafts';
 import { ChatPendingCitationStore, chatPendingCitationStore, toMessageCitations } from '@/stores/chat-pending-citation';
 import { useChatPendingCitations } from '@/hooks/use-chat-pending-citation';
@@ -357,7 +358,8 @@ function ChatInputBase({
 	const dropZoneRef = useRef<HTMLDivElement>(null);
 	const [isDragging, setIsDragging] = useState(false);
 
-	useEffect(() => promptRef.current?.focus(), [chatId, promptRef]);
+	const focusRequest = useChatInputFocusRequest();
+	useEffect(() => promptRef.current?.focus(), [chatId, promptRef, focusRequest]);
 
 	/** Writes a sent message back into the prompt, its `❝[1]` and `@[id]` tokens turned back into pills. */
 	const fillPrompt = useCallback(
