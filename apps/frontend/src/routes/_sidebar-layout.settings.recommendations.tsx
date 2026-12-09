@@ -171,7 +171,7 @@ function RecommendationsPage() {
 	}, [search.tab]);
 	const handleTabChange = (tab: TopTab) => {
 		setActiveTab(tab);
-		navigate({ to: '/settings/recommendations', search: { ...search, tab }, replace: true });
+		navigate({ to: '/settings/recommendations', search: { tab, openChats: undefined }, replace: true });
 	};
 	const sidePanel = useSidePanel({
 		containerRef,
