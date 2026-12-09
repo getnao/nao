@@ -26,20 +26,20 @@ export function AppIssueReporter() {
 	const report = useReportAppIssue();
 	const enabled = config.data?.appIssueReporterEnabled === true;
 
-	const openReporter = () => {
-		if (!report.isPending) {
+	const changeOpen = (nextOpen: boolean) => {
+		if (!nextOpen && !report.isPending) {
 			report.reset();
 		}
-		setOpen(true);
+		setOpen(nextOpen);
 	};
 
-	useKeyboardShortcuts({ 'report-issue': enabled ? openReporter : undefined });
+	useKeyboardShortcuts({ 'report-issue': enabled ? () => setOpen(true) : undefined });
 
 	if (!enabled) {
 		return null;
 	}
 	return (
-		<Dialog open={open} onOpenChange={setOpen}>
+		<Dialog open={open} onOpenChange={changeOpen}>
 			<DialogContent className='sm:max-w-lg'>{open && <AppIssueForm report={report} />}</DialogContent>
 		</Dialog>
 	);
