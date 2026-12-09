@@ -11,6 +11,7 @@ jobs:
         permissions:
             contents: write
             issues: write
+            pull-requests: write
         steps:
             - name: Checkout
               uses: actions/checkout@v4
@@ -135,14 +136,30 @@ jobs:
                       core.setOutput('capability', targetCapability);
                       console.log(`Set ${issueAuthor} capability to ${targetCapability}`);
 
-            - name: Commit and push
+            - name: Open approval pull request
+              id: pull_request
               if: steps.update.outputs.status == 'added' || steps.update.outputs.status == 'updated'
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  CONTRIBUTOR: ${{ github.event.issue.user.login }}
+                  CAPABILITY: ${{ steps.update.outputs.capability }}
+                  ISSUE_URL: ${{ github.event.issue.html_url }}
+                  BASE_BRANCH: ${{ github.event.repository.default_branch }}
               run: |
+                  branch="approve-contributor/${CONTRIBUTOR}"
                   git config user.name "github-actions[bot]"
                   git config user.email "github-actions[bot]@users.noreply.github.com"
+                  git switch -c "$branch"
                   git add .github/APPROVED_CONTRIBUTORS
-                  git diff --staged --quiet || git commit -m "chore: approve contributor ${{ github.event.issue.user.login }}"
-                  git push
+                  git commit -m "chore: approve contributor ${CONTRIBUTOR}"
+                  git push --force origin "$branch"
+                  url=$(gh pr list --head "$branch" --state open --json url --jq '.[0].url // empty')
+                  if [ -z "$url" ]; then
+                      url=$(gh pr create --base "$BASE_BRANCH" --head "$branch" \
+                          --title "chore: approve contributor ${CONTRIBUTOR}" \
+                          --body "Approves ${CONTRIBUTOR} for ${CAPABILITY}, requested in ${ISSUE_URL}.")
+                  fi
+                  echo "url=$url" >> "$GITHUB_OUTPUT"
 
             - name: Comment on issue
               if: steps.update.outputs.status == 'added' || steps.update.outputs.status == 'updated' || steps.update.outputs.status == 'already'
@@ -151,6 +168,7 @@ jobs:
                   script: |
                       const issueAuthor = context.payload.issue.user.login;
                       const capability = '${{ steps.update.outputs.capability }}';
+                      const pullRequestUrl = '${{ steps.pull_request.outputs.url }}';
                       const defaultBranch = context.payload.repository.default_branch;
                       let body;
 
@@ -158,13 +176,13 @@ jobs:
                         body = `@${issueAuthor} is already approved.`;
                       } else if (capability === 'issue') {
                         body = [
-                          `@${issueAuthor} approved for issues. Your future issues will not be auto-closed. PRs still require \`lgtm\`.`,
+                          `@${issueAuthor} will be approved for issues once ${pullRequestUrl} is merged. Your future issues will then not be auto-closed. PRs still require \`lgtm\`.`,
                           '',
                           `See [CONTRIBUTING.md](https://github.com/${context.repo.owner}/${context.repo.repo}/blob/${defaultBranch}/CONTRIBUTING.md).`,
                         ].join('\n');
                       } else {
                         body = [
-                          `@${issueAuthor} approved for issues and PRs. Your future issues and PRs will not be auto-closed.`,
+                          `@${issueAuthor} will be approved for issues and PRs once ${pullRequestUrl} is merged. Your future issues and PRs will then not be auto-closed.`,
                           '',
                           `See [CONTRIBUTING.md](https://github.com/${context.repo.owner}/${context.repo.repo}/blob/${defaultBranch}/CONTRIBUTING.md).`,
                         ].join('\n');
