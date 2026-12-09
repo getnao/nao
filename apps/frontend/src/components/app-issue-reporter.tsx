@@ -40,16 +40,48 @@ export function AppIssueReporter() {
 	}
 	return (
 		<Dialog open={open} onOpenChange={changeOpen}>
-			<DialogContent className='sm:max-w-lg'>{open && <AppIssueForm report={report} />}</DialogContent>
+			<DialogContent className='sm:max-w-lg'>{open && <AppIssueDialogBody report={report} />}</DialogContent>
 		</Dialog>
 	);
 }
+
+type ReportAppIssue = ReturnType<typeof useReportAppIssue>;
 
 function useReportAppIssue() {
 	return useMutation(trpc.system.reportAppIssue.mutationOptions());
 }
 
-function AppIssueForm({ report }: { report: ReturnType<typeof useReportAppIssue> }) {
+function AppIssueDialogBody({ report }: { report: ReportAppIssue }) {
+	const githubStatus = useQuery(trpc.github.getStatus.queryOptions());
+
+	if (githubStatus.isPending) {
+		return null;
+	}
+	if (!githubStatus.data?.connected) {
+		return <ConnectGithubPrompt />;
+	}
+	return <AppIssueForm report={report} />;
+}
+
+function ConnectGithubPrompt() {
+	return (
+		<>
+			<DialogHeader>
+				<DialogTitle>Connect GitHub to report issues</DialogTitle>
+				<DialogDescription>Issues are filed as you, with your GitHub account.</DialogDescription>
+			</DialogHeader>
+			<DialogFooter>
+				<Button asChild>
+					<a href={`/api/github/connect?returnTo=${encodeURIComponent('/settings/account')}`}>
+						Connect GitHub
+					</a>
+				</Button>
+			</DialogFooter>
+		</>
+	);
+}
+
+function AppIssueForm({ report }: { report: ReportAppIssue }) {
 	const [title, setTitle] = useState('');
 	const [description, setDescription] = useState('');
 	const [fixAutoTicked, setFixAutoTicked] = useState(false);
@@ -94,8 +126,8 @@ function AppIssueForm({ report }: { report: ReturnType<typeof useReportAppIssue>
 			<DialogHeader>
 				<DialogTitle>Report an issue</DialogTitle>
 				<DialogDescription>
-					Opens a GitHub issue labelled from-app. Only the page route ({context.route}), version, viewport and
-					theme are attached, never the URL or what is on screen.
+					Opens a GitHub issue as you, labelled from-app. Only the page route ({context.route}), version,
+					viewport and theme are attached, never the URL or what is on screen.
 				</DialogDescription>
 			</DialogHeader>
 			<Input autoFocus placeholder='Title' value={title} onChange={(event) => setTitle(event.target.value)} />

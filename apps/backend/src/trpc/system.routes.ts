@@ -44,7 +44,7 @@ export const systemRoutes = {
 				}),
 			}),
 		)
-		.mutation(({ input }) => createAppIssue(input)),
+		.mutation(({ ctx, input }) => createAppIssue(ctx.user.id, input)),
 
 	version: adminProtectedProcedure.query(() => ({
 		version: env.APP_VERSION,

@@ -621,12 +621,11 @@ const baseRawEnvSchema = z.object({
 		.default('false')
 		.transform((val) => val === 'true'),
 
-	/** Internal Cmd+I issue reporter. Defaults to on in dev builds; it also needs NAO_APP_ISSUES_GITHUB_TOKEN. */
+	/** Internal Cmd+I issue reporter. Defaults to on in dev builds; it also needs the GitHub OAuth app. */
 	NAO_APP_ISSUES_ENABLED: z
 		.enum(['true', 'false'])
 		.optional()
 		.transform((val) => (val === undefined ? undefined : val === 'true')),
-	NAO_APP_ISSUES_GITHUB_TOKEN: optionalNonEmptyString,
 	NAO_APP_ISSUES_REPO: z.string().trim().min(1).default('getnao/nao'),
 });
 
