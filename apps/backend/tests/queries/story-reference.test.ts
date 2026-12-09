@@ -29,7 +29,7 @@ import {
 import type { UIMessage } from '../../src/types/chat';
 import { storyIdOfLibraryPattern } from '../../src/utils/story-library';
 
-const mocks = vi.hoisted(() => ({ loadViewerStorySnapshot: vi.fn(), hasProjectRowPolicies: vi.fn(async () => true) }));
+const mocks = vi.hoisted(() => ({ getStoryQueryData: vi.fn(), hasProjectRowPolicies: vi.fn() }));
 
 vi.mock('../../src/db/db', async () => {
 	const { createInMemoryDb } = await import('../helpers/in-memory-db');
@@ -38,7 +38,7 @@ vi.mock('../../src/db/db', async () => {
 
 vi.mock('../../src/services/live-story', async (importOriginal) => ({
 	...(await importOriginal<typeof import('../../src/services/live-story')>()),
-	loadViewerStorySnapshot: mocks.loadViewerStorySnapshot,
+	getStoryQueryData: mocks.getStoryQueryData,
 }));
 
 vi.mock('../../src/services/user-group-context-access.service', async (importOriginal) => ({
@@ -148,34 +148,54 @@ describe('referencing other stories', () => {
 		expect(textOf(last)).toBe('Compare @"Monthly revenue" with @(a story that is no longer available)');
 	});
 
-	it("gives the agent the rows a viewer sees once an admin approved the owner's row-level data rights", async () => {
-		const rows = [{ month: '2026-01', amount: 42 }];
-		mocks.loadViewerStorySnapshot.mockResolvedValue({
-			queryData: { query_revenue: { columns: ['month', 'amount'], data: rows } },
-		});
-		const messages = [userMessage(`Explain @[story:${CERTIFIED_STORY}]`)];
-		await db
-			.update(s.sharedStory)
-			.set({ rowSecurityBypass: 'approved' })
-			.where(inArray(s.sharedStory.storyId, [CERTIFIED_STORY]));
-
-		try {
-			const [viewerMessage] = await expandStoryReferences(messages, MEMBER_SCOPE);
-			const [ownerMessage] = await expandStoryReferences(messages, { userId: OWNER_ID, projectId: PROJECT_ID });
-
-			expect(mocks.loadViewerStorySnapshot).toHaveBeenCalledExactlyOnceWith(
-				expect.objectContaining({ chatId: CHAT_ID, viewerUserId: MEMBER_ID, rowSecurityUserId: OWNER_ID }),
-				expect.any(Function),
-			);
-			expect(textOf(viewerMessage)).toContain(JSON.stringify(rows));
-			expect(textOf(ownerMessage)).not.toContain(JSON.stringify(rows));
-		} finally {
+	it.each([
+		{ hasRowPolicies: true, seesOwnerRows: true },
+		{ hasRowPolicies: false, seesOwnerRows: false },
+	])(
+		"gives the agent the rows a viewer sees once an admin approved the owner's row-level data rights (policies: $hasRowPolicies)",
+		async ({ hasRowPolicies, seesOwnerRows }) => {
+			const rows = [{ month: '2026-01', amount: 42 }];
+			mocks.hasProjectRowPolicies.mockResolvedValue(hasRowPolicies);
+			mocks.getStoryQueryData.mockClear().mockResolvedValue({
+				queryData: { query_revenue: { columns: ['month', 'amount'], data: rows } },
+			});
+			const messages = [userMessage(`Explain @[story:${CERTIFIED_STORY}]`)];
 			await db
 				.update(s.sharedStory)
-				.set({ rowSecurityBypass: null })
+				.set({ rowSecurityBypass: 'approved' })
 				.where(inArray(s.sharedStory.storyId, [CERTIFIED_STORY]));
-		}
-	});
+
+			try {
+				const [viewerMessage] = await expandStoryReferences(messages, MEMBER_SCOPE);
+				const [ownerMessage] = await expandStoryReferences(messages, {
+					userId: OWNER_ID,
+					projectId: PROJECT_ID,
+				});
+
+				expect(mocks.getStoryQueryData.mock.calls).toEqual(
+					seesOwnerRows
+						? [
+								[
+									CHAT_ID,
+									expect.any(String),
+									REVENUE_CODE,
+									expect.any(Boolean),
+									null,
+									expect.objectContaining({ viewerUserId: MEMBER_ID, rowSecurityUserId: OWNER_ID }),
+								],
+							]
+						: [],
+				);
+				expect(textOf(viewerMessage).includes(JSON.stringify(rows))).toBe(seesOwnerRows);
+				expect(textOf(ownerMessage)).not.toContain(JSON.stringify(rows));
+			} finally {
+				await db
+					.update(s.sharedStory)
+					.set({ rowSecurityBypass: null })
+					.where(inArray(s.sharedStory.storyId, [CERTIFIED_STORY]));
+			}
+		},
+	);
 
 	it('ranks the stories the user can see by how many people viewed them over the last week', async () => {
 		const lastWeek = new Date(Date.now() - 2 * 24 * 60 * 60 * 1_000);

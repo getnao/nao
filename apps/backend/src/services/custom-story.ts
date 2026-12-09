@@ -293,7 +293,7 @@ async function getViewerCustomStoryQueryData(
 			? null
 			: await loadViewerStorySnapshot(request, (cache) => isCacheFresh(story, cache)).catch(() => null);
 	const result = snapshot?.queryData[queryId];
-	return result ? requireAccessibleStoryQuery(result) : runStoryQuery(story, queryId, request.viewerUserId);
+	return result ? requireAccessibleStoryQuery(result) : runStoryQuery(story, queryId, request);
 }
 
 function requireAccessibleStoryQuery(result: StoryQueryResult & { accessDenied?: true }): StoryQueryResult {
@@ -309,9 +309,13 @@ async function getChatQueryData(chatId: string, queryId: string): Promise<StoryQ
 }
 
 /** A chat story reads its query from its chat, or else from the SQL saved with it, like its live refresh. */
-async function runStoryQuery(story: DBStory, queryId: string, viewerUserId?: string): Promise<StoryQueryResult> {
+async function runStoryQuery(
+	story: DBStory,
+	queryId: string,
+	{ viewerUserId, rowSecurityUserId }: StoryViewerOptions = {},
+): Promise<StoryQueryResult> {
 	try {
-		return await executeStoryLiveQuery(story, queryId, viewerUserId ? { viewerUserId } : {});
+		return await executeStoryLiveQuery(story, queryId, { viewerUserId, rowSecurityUserId });
 	} catch (error) {
 		throw toQueryExecutionError(error);
 	}
