@@ -311,7 +311,7 @@ const MCP_PREVIEW_HEIGHT_SCRIPT = `
 		st.textContent = '#root{min-height:0 !important}';
 		(document.head || document.documentElement).appendChild(st);
 	} catch (e0) {}
-	function nodeHeight(el, vh) {
+	function nodeBottom(el, vh) {
 		if (!el || el.nodeType !== 1) return 0;
 		var tag = el.tagName;
 		if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'LINK') return 0;
@@ -320,11 +320,12 @@ const MCP_PREVIEW_HEIGHT_SCRIPT = `
 			var nested = 0;
 			var nestedKids = el.children;
 			for (var n = 0; n < nestedKids.length; n++) {
-				nested = Math.max(nested, nodeHeight(nestedKids[n], vh));
+				nested = Math.max(nested, nodeBottom(nestedKids[n], vh));
 			}
 			return nested;
 		}
-		return h;
+		if (h === 0) return 0;
+		return el.getBoundingClientRect().top + (window.scrollY || 0) + h;
 	}
 	function measureHeight() {
 		var source = document.getElementById('root') || document.body;
@@ -333,7 +334,7 @@ const MCP_PREVIEW_HEIGHT_SCRIPT = `
 		var max = 0;
 		var kids = source.children;
 		for (var i = 0; i < kids.length; i++) {
-			max = Math.max(max, nodeHeight(kids[i], vh));
+			max = Math.max(max, nodeBottom(kids[i], vh));
 		}
 		if (max === 0) return 0;
 		return Math.ceil(max + 6);
