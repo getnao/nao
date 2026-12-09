@@ -1052,22 +1052,28 @@ describe('live story SQL execution', () => {
 	});
 
 	it.each([
-		{ rowSecurityUserId: 'owner-1', readsOwnerCopy: true },
-		{ rowSecurityUserId: 'someone-else', readsOwnerCopy: false },
+		{ rowSecurityUserId: 'owner-1', region: 'owner-region' },
+		{ rowSecurityUserId: 'someone-else', region: 'viewer-region' },
 	])(
 		"returns the owner's data to a row-restricted viewer only with the owner's rows ($rowSecurityUserId)",
-		async ({ rowSecurityUserId, readsOwnerCopy }) => {
+		async ({ rowSecurityUserId, region }) => {
 			const code = '<table query_id="query_warehouse" />';
+			const rowsOf = (name: string) => ({ query_warehouse: { columns: ['region'], data: [{ region: name }] } });
 			mocks.getProjectRowSecurity.mockResolvedValue({ version: 1, tables: [{ table: 'orders' }] });
-			mocks.getQueryDataFromCode.mockResolvedValue({ query_warehouse: { columns: ['region'], data: [] } });
+			mocks.getQueryDataFromCode.mockResolvedValue(rowsOf('owner-region'));
+			mocks.getStoryViewerDataCache.mockResolvedValue({
+				queryData: rowsOf('viewer-region'),
+				cachedAt: new Date(0),
+				code,
+				analysisResults: null,
+			});
 
-			await getStoryQueryData('chat-1', 'orders', code, false, null, {
-				viewerUserId: 'viewer-1',
-				rowSecurityUserId,
-			}).catch(() => undefined);
-
-			expect(mocks.getQueryDataFromCode).toHaveBeenCalledTimes(readsOwnerCopy ? 1 : 0);
-			expect(mocks.getStoryViewerDataCache).toHaveBeenCalledTimes(readsOwnerCopy ? 0 : 1);
+			await expect(
+				getStoryQueryData('chat-1', 'orders', code, false, null, {
+					viewerUserId: 'viewer-1',
+					rowSecurityUserId,
+				}),
+			).resolves.toMatchObject({ queryData: rowsOf(region) });
 		},
 	);
 

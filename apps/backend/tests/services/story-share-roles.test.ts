@@ -390,19 +390,23 @@ describe('story edit rights shared through roles', () => {
 			name: 'keeps a pending request when an admin saves without deciding',
 			bypassRowSecurity: true,
 			expected: 'pending',
+			decisions: [],
 		},
 		{
 			name: 'declines a pending request an admin turns off, and tells the owner',
 			bypassRowSecurity: false,
 			expected: null,
+			decisions: [false],
 		},
-	])('$name', async ({ bypassRowSecurity, expected }) => {
+	])('$name', async ({ bypassRowSecurity, expected, decisions }) => {
 		await save({ users: [viewer(VIEWER_ID)], bypassRowSecurity: true });
 
 		await save({ users: [viewer(VIEWER_ID), viewer(EDITOR_ID)], bypassRowSecurity }, ADMIN);
 
 		expect(await rowSecurityBypass()).toBe(expected);
-		expect(vi.mocked(notifyRowSecurityBypassDecided).mock.calls.length).toBe(expected === null ? 1 : 0);
+		expect(vi.mocked(notifyRowSecurityBypassDecided).mock.calls.map(([decision]) => decision.isApproved)).toEqual(
+			decisions,
+		);
 	});
 
 	it.each([
