@@ -63,7 +63,7 @@ describe('app issue service', () => {
 
 		const [url, init] = fetchMock.mock.calls[0];
 		const body = JSON.parse(init.body);
-		expect(url).toBe('https://api.github.com/repos/getnao/nao/issues');
+		expect(url).toBe(`https://api.github.com/repos/${env.NAO_APP_ISSUES_REPO}/issues`);
 		expect(init.headers.Authorization).toBe('Bearer github-token');
 		expect(body.labels).toEqual(labels);
 		expect(body.body).toContain('The legend covers the last bar.');

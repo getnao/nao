@@ -23,26 +23,37 @@ const FIX_AUTO_MENTION = /\bfix[\s-]?auto\b/i;
 export function AppIssueReporter() {
 	const config = useQuery(trpc.system.getPublicConfig.queryOptions());
 	const [open, setOpen] = useState(false);
+	const report = useReportAppIssue();
 	const enabled = config.data?.appIssueReporterEnabled === true;
 
-	useKeyboardShortcuts({ 'report-issue': enabled ? () => setOpen(true) : undefined });
+	const openReporter = () => {
+		if (!report.isPending) {
+			report.reset();
+		}
+		setOpen(true);
+	};
+
+	useKeyboardShortcuts({ 'report-issue': enabled ? openReporter : undefined });
 
 	if (!enabled) {
 		return null;
 	}
 	return (
 		<Dialog open={open} onOpenChange={setOpen}>
-			<DialogContent className='sm:max-w-lg'>{open && <AppIssueForm />}</DialogContent>
+			<DialogContent className='sm:max-w-lg'>{open && <AppIssueForm report={report} />}</DialogContent>
 		</Dialog>
 	);
 }
 
-function AppIssueForm() {
+function useReportAppIssue() {
+	return useMutation(trpc.system.reportAppIssue.mutationOptions());
+}
+
+function AppIssueForm({ report }: { report: ReturnType<typeof useReportAppIssue> }) {
 	const [title, setTitle] = useState('');
 	const [description, setDescription] = useState('');
 	const [fixAutoTicked, setFixAutoTicked] = useState(false);
 	const context = usePageContext();
-	const report = useMutation(trpc.system.reportAppIssue.mutationOptions());
 
 	const fixAuto = fixAutoTicked || FIX_AUTO_MENTION.test(`${title} ${description}`);
 	const canSubmit = title.trim().length > 0 && !report.isPending;
@@ -109,7 +120,7 @@ function AppIssueForm() {
 }
 
 function usePageContext() {
-	const route = useMatches({ select: (matches) => matches.at(-1)?.routeId ?? '' });
+	const route = useMatches({ select: (matches) => matches.at(-1)?.routeId ?? '__root__' });
 	const isDarkMode = useIsDarkMode();
 	return {
 		route,

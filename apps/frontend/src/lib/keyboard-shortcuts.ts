@@ -160,9 +160,9 @@ export function getShortcutTokens(id: ShortcutId): string[] {
 }
 
 export function getAppWideShortcuts(): Shortcut[] {
-	return SHORTCUTS.filter((entry) => entry.shortcut.mod && !entry.isHandledInStory && !entry.isSettingsOnly).flatMap(
-		(entry) => [entry.shortcut, ...(entry.alternateShortcuts ?? [])],
-	);
+	return SHORTCUTS.filter(
+		(entry) => entry.shortcut.mod && !entry.isHandledInStory && !entry.isSettingsOnly && !entry.isInternal,
+	).flatMap((entry) => [entry.shortcut, ...(entry.alternateShortcuts ?? [])]);
 }
 
 export function getShortcutLabel(id: ShortcutId): string {

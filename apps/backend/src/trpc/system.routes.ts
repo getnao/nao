@@ -36,6 +36,7 @@ export const systemRoutes = {
 				context: z.object({
 					route: z
 						.string()
+						.min(1)
 						.max(200)
 						.regex(/^[\w$/.-]*$/),
 					viewport: z.string().regex(/^\d{1,5}x\d{1,5}$/),

@@ -627,7 +627,7 @@ const baseRawEnvSchema = z.object({
 		.optional()
 		.transform((val) => (val === undefined ? undefined : val === 'true')),
 	NAO_APP_ISSUES_GITHUB_TOKEN: optionalNonEmptyString,
-	NAO_APP_ISSUES_REPO: z.string().default('getnao/nao'),
+	NAO_APP_ISSUES_REPO: z.string().trim().min(1).default('getnao/nao'),
 });
 
 const rawEnvSchema = z.preprocess(resolveDeprecatedEnvAliases, baseRawEnvSchema);
