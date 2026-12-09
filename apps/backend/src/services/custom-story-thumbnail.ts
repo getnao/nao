@@ -106,7 +106,7 @@ export async function canShowStoredCustomStoryThumbnail(storyId: string, userId:
 	const share = await sharedStoryQueries.getSharedStoryInfo(storyId, projectId);
 	const [restrictions, borrowsRows] = await Promise.all([
 		getWarehouseRestrictions(projectId, userId),
-		borrowsOwnerRows({ storyId, rowSecurityBypass: share?.rowSecurityBypass, ownerUserId }, userId),
+		borrowsOwnerRows({ storyId, projectId, rowSecurityBypass: share?.rowSecurityBypass, ownerUserId }, userId),
 	]);
 	return readsOwnerCopy(restrictions, borrowsRows);
 }
@@ -179,9 +179,12 @@ export async function getViewerCustomStoryThumbnail(
 
 async function borrowedRowSecurityUserId(story: DBStory, viewerUserId: string): Promise<string | undefined> {
 	const projectId = story.projectId ?? (await storyQueries.getStoryProjectId(story.id));
-	const share = projectId ? await sharedStoryQueries.getSharedStoryInfo(story.id, projectId) : null;
+	if (!projectId) {
+		return undefined;
+	}
+	const share = await sharedStoryQueries.getSharedStoryInfo(story.id, projectId);
 	const ownerUserId = await storyQueries.getStoryOwnerId(story.id);
-	const access = { storyId: story.id, rowSecurityBypass: share?.rowSecurityBypass, ownerUserId };
+	const access = { storyId: story.id, projectId, rowSecurityBypass: share?.rowSecurityBypass, ownerUserId };
 	return ownerUserId && (await borrowsOwnerRows(access, viewerUserId)) ? ownerUserId : undefined;
 }
 

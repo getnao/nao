@@ -400,7 +400,10 @@ async function loadOwnerRowOutputs(
 ): Promise<Map<string, StoryQueryData>> {
 	const borrowsRows = await Promise.all(
 		stories.map(({ storyId, ownerId, rowSecurityBypass }) =>
-			borrowsOwnerRows({ storyId, rowSecurityBypass, ownerUserId: ownerId }, scope.userId),
+			borrowsOwnerRows(
+				{ storyId, projectId: scope.projectId, rowSecurityBypass, ownerUserId: ownerId },
+				scope.userId,
+			),
 		),
 	);
 	const approvedStories = stories.flatMap(({ storyId, chatId, ownerId, slug, versionId }, index) =>

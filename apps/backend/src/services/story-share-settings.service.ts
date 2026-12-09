@@ -187,6 +187,9 @@ export async function reviewRowSecurityBypass(story: DBStory, actor: ShareActor,
 	if (actor.role !== 'admin') {
 		throw new TRPCError({ code: 'FORBIDDEN', message: 'Only an admin can review this request.' });
 	}
+	if (isApproved) {
+		await assertProjectHasRowPolicies(actor.projectId);
+	}
 	const share = await sharedStoryQueries.getSharedStoryInfo(story.id, actor.projectId);
 	if (!share || !(await sharedStoryQueries.decidePendingRowSecurityBypass(share.id, isApproved))) {
 		throw new TRPCError({ code: 'CONFLICT', message: 'This request was already reviewed or withdrawn.' });
@@ -305,10 +308,14 @@ async function resolveRowSecurityBypass(
 	if (current === 'approved') {
 		return reachesNewPeople && actor.role !== 'admin' ? 'pending' : 'approved';
 	}
-	if (!(await hasProjectRowPolicies(actor.projectId))) {
+	await assertProjectHasRowPolicies(actor.projectId);
+	return actor.role === 'admin' ? 'approved' : 'pending';
+}
+
+async function assertProjectHasRowPolicies(projectId: string): Promise<void> {
+	if (!(await hasProjectRowPolicies(projectId))) {
 		throw new TRPCError({ code: 'BAD_REQUEST', message: 'This project has no row-level security policies.' });
 	}
-	return actor.role === 'admin' ? 'approved' : 'pending';
 }
 
 /** In a project-wide share, people named on it only get another role: they already had access. */

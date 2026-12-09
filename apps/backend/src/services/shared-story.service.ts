@@ -13,6 +13,7 @@ import { teardownStoryDelivery } from './story-delivery.service';
 import {
 	getWarehouseRestrictions,
 	hasEffectiveWarehouseRestrictions,
+	hasProjectRowPolicies,
 	readsOwnerCopy,
 } from './user-group-context-access.service';
 
@@ -57,7 +58,8 @@ export async function listSharedStoriesForViewer(stories: SharedStoryWithLatest[
 
 /**
  * Ids of other people's stories shared with `userId`, read as their owner wrote them. A viewer with restricted
- * warehouse access only sees copies rebuilt with their own access, so they get none.
+ * warehouse access only sees copies rebuilt with their own access, so they get none: an admin's approval to share
+ * the owner's rows covers the story in nao, never MCP clients.
  */
 export async function listStoryIdsSharedWithUser(
 	projectId: string,
@@ -117,15 +119,27 @@ export async function canUserAccessShare(
 	return readsOwnerCopy(restrictions, borrowsRows);
 }
 
-/** Editors can change a story's SQL, so once an admin approves, only its viewers borrow the owner's row-level rights. */
+/**
+ * Editors can change a story's SQL, so once an admin approves, only its viewers borrow the owner's row-level rights.
+ * The approval lapses with the row-level security license or policies, which then block every row again.
+ */
 export async function borrowsOwnerRows(
-	share: { storyId: string; rowSecurityBypass?: RowSecurityBypassStatus | null; ownerUserId?: string | null },
+	share: {
+		storyId: string;
+		projectId: string;
+		rowSecurityBypass?: RowSecurityBypassStatus | null;
+		ownerUserId?: string | null;
+	},
 	userId: string,
 ): Promise<boolean> {
 	if (share.rowSecurityBypass !== 'approved' || !share.ownerUserId || share.ownerUserId === userId) {
 		return false;
 	}
-	return (await sharedStoryQueries.getStoryShareRole(share.storyId, userId)) !== 'editor';
+	const [role, hasRowPolicies] = await Promise.all([
+		sharedStoryQueries.getStoryShareRole(share.storyId, userId, share.projectId),
+		hasProjectRowPolicies(share.projectId),
+	]);
+	return role !== 'editor' && hasRowPolicies;
 }
 
 function withoutOwnerCopy(code: string): string {

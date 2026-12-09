@@ -29,7 +29,7 @@ import {
 import type { UIMessage } from '../../src/types/chat';
 import { storyIdOfLibraryPattern } from '../../src/utils/story-library';
 
-const mocks = vi.hoisted(() => ({ loadViewerStorySnapshot: vi.fn() }));
+const mocks = vi.hoisted(() => ({ loadViewerStorySnapshot: vi.fn(), hasProjectRowPolicies: vi.fn(async () => true) }));
 
 vi.mock('../../src/db/db', async () => {
 	const { createInMemoryDb } = await import('../helpers/in-memory-db');
@@ -39,6 +39,11 @@ vi.mock('../../src/db/db', async () => {
 vi.mock('../../src/services/live-story', async (importOriginal) => ({
 	...(await importOriginal<typeof import('../../src/services/live-story')>()),
 	loadViewerStorySnapshot: mocks.loadViewerStorySnapshot,
+}));
+
+vi.mock('../../src/services/user-group-context-access.service', async (importOriginal) => ({
+	...(await importOriginal<typeof import('../../src/services/user-group-context-access.service')>()),
+	hasProjectRowPolicies: mocks.hasProjectRowPolicies,
 }));
 
 vi.mock('../../src/queries/execute-sql.queries', () => ({

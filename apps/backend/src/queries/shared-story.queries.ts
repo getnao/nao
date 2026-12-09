@@ -133,7 +133,11 @@ export function sharedStoryGrantsEditor(userId: string, lockedGroupIds: readonly
 	return sql`(${grantsEditorRole} and ${canWriteInStoryProject(userId)})`;
 }
 
-export async function getStoryShareRole(storyId: string, userId: string): Promise<ShareRole | null> {
+export async function getStoryShareRole(
+	storyId: string,
+	userId: string,
+	projectId?: string,
+): Promise<ShareRole | null> {
 	const lockedGroupIds = await listLockedUserGroupIdsOfMember(userId);
 	const [row] = await db
 		.select({
@@ -143,6 +147,7 @@ export async function getStoryShareRole(storyId: string, userId: string): Promis
 		.where(
 			and(
 				eq(s.sharedStory.storyId, storyId),
+				projectId ? eq(s.sharedStory.projectId, projectId) : undefined,
 				or(eq(s.sharedStory.visibility, 'project'), sharedStoryGrantsUser(userId, lockedGroupIds)),
 			),
 		)

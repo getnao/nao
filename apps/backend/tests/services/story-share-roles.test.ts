@@ -461,6 +461,17 @@ describe('story edit rights shared through roles', () => {
 		expect(await getStoryShareRole(STORY_ID, EDITOR_ID)).toBeNull();
 	});
 
+	it('refuses to approve a pending request once the project has no row-level security policies', async () => {
+		await save({ users: [viewer(VIEWER_ID)], bypassRowSecurity: true });
+		vi.mocked(hasProjectRowPolicies).mockResolvedValueOnce(false);
+
+		await expect(reviewRowSecurityBypass(await story(), ADMIN, true)).rejects.toMatchObject({
+			code: 'BAD_REQUEST',
+		});
+
+		expect(await rowSecurityBypass()).toBe('pending');
+	});
+
 	it("refuses the owner's row-level data rights in a project without row-level security policies", async () => {
 		vi.mocked(hasProjectRowPolicies).mockResolvedValueOnce(false);
 

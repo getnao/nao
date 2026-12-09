@@ -296,7 +296,12 @@ async function deliverToRecipients(
 	}
 	const openingContext = { ...context, recipientUserIds: openingRecipientUserIds };
 	const share = await sharedStoryQueries.getSharedStoryInfo(context.story.id, context.projectId);
-	const access = { storyId: context.story.id, rowSecurityBypass: share?.rowSecurityBypass, ownerUserId: ownerId };
+	const access = {
+		storyId: context.story.id,
+		projectId: context.projectId,
+		rowSecurityBypass: share?.rowSecurityBypass,
+		ownerUserId: ownerId,
+	};
 	const borrowsRows = await Promise.all(openingRecipientUserIds.map((userId) => borrowsOwnerRows(access, userId)));
 	const borrowingUserIds = openingRecipientUserIds.filter((_userId, index) => borrowsRows[index]);
 	const restrictedUserIds = await listRestrictedRecipientIds(openingContext, ownerId, borrowingUserIds);
