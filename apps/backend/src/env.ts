@@ -620,6 +620,14 @@ const baseRawEnvSchema = z.object({
 		.optional()
 		.default('false')
 		.transform((val) => val === 'true'),
+
+	/** Internal Cmd+I issue reporter. Defaults to on in dev builds; it also needs NAO_APP_ISSUES_GITHUB_TOKEN. */
+	NAO_APP_ISSUES_ENABLED: z
+		.enum(['true', 'false'])
+		.optional()
+		.transform((val) => (val === undefined ? undefined : val === 'true')),
+	NAO_APP_ISSUES_GITHUB_TOKEN: optionalNonEmptyString,
+	NAO_APP_ISSUES_REPO: z.string().default('getnao/nao'),
 });
 
 const rawEnvSchema = z.preprocess(resolveDeprecatedEnvAliases, baseRawEnvSchema);

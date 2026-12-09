@@ -18,7 +18,8 @@ export type ShortcutId =
 	| 'toggle-test-drawer'
 	| 'run-tests'
 	| 'add-selection-to-chat'
-	| 'add-block-to-chat';
+	| 'add-block-to-chat'
+	| 'report-issue';
 export type ShortcutGroup = 'General' | 'Navigation' | 'Chat' | 'File Explorer';
 
 export type ShortcutDefinition = {
@@ -30,6 +31,7 @@ export type ShortcutDefinition = {
 	allowInInput?: boolean;
 	isHandledInStory?: boolean;
 	isSettingsOnly?: boolean;
+	isInternal?: boolean;
 };
 
 export const SHORTCUTS: readonly ShortcutDefinition[] = [
@@ -135,6 +137,13 @@ export const SHORTCUTS: readonly ShortcutDefinition[] = [
 		group: 'Chat',
 		shortcut: { mod: true, key: 'Click' },
 		isHandledInStory: true,
+	},
+	{
+		id: 'report-issue',
+		label: 'Report an issue on GitHub',
+		group: 'General',
+		shortcut: { mod: true, key: 'i' },
+		isInternal: true,
 	},
 ];
 
