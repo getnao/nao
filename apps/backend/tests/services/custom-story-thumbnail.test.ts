@@ -211,6 +211,25 @@ describe('custom story thumbnails', () => {
 		expect(screenshots.calls).toBe(2);
 	});
 
+	it('returns the stale thumbnail when the queued render exceeds the wait', async () => {
+		const story = await storyQueries.getStoryById(STORY_ID);
+		const before = await vi.waitUntil(async () => {
+			const thumbnail = await getCustomStoryThumbnail(story!);
+			return thumbnail?.isCurrent ? thumbnail : undefined;
+		});
+		themes.active = {
+			light: { ...DEFAULT_STORY_THEME, accent: { ...DEFAULT_STORY_THEME.accent, color: '#ff0000' } },
+			dark: DEFAULT_DARK_STORY_THEME,
+		};
+		screenshots.delayMs = 25;
+
+		const stale = await getOrRenderCustomStoryThumbnail(story!, 'light', 1);
+
+		expect(stale).toMatchObject({ isCurrent: false, renderKey: before.renderKey });
+		expect(stale?.image).toEqual(before.image);
+		await vi.waitUntil(async () => (await getCustomStoryThumbnail(story!))?.isCurrent);
+	});
+
 	it('renders restricted thumbnails from the viewer snapshot of the story', async () => {
 		queries.ids = ['orders'];
 		viewer.snapshot = {

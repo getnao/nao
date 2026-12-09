@@ -345,6 +345,7 @@ describe('ProjectSlackBot story delivery', () => {
 		postMessage.mockRejectedValueOnce(new Error('invalid_blocks'));
 		const state = createState();
 		const ctx = createContext();
+		ctx.user = { id: 'user-1' } as ConversationContext['user'];
 
 		await bot['_handleNewToolResults'](
 			[
@@ -361,6 +362,7 @@ describe('ProjectSlackBot story delivery', () => {
 
 		expect(ctx.blocks).toEqual([]);
 		expect(postSlackCard).not.toHaveBeenCalled();
+		expect(canShowStoredCustomStoryThumbnail).toHaveBeenCalledWith('database-story-id', 'user-1');
 		expect(withKpiPreviewData).toHaveBeenCalledWith(
 			[
 				expect.objectContaining({
@@ -406,6 +408,34 @@ describe('ProjectSlackBot story delivery', () => {
 			}),
 		);
 		expect(state.renderedToolCallIds.has('story-1')).toBe(true);
+	});
+
+	it("does not put the owner's KPI values in a restricted editor's preview", async () => {
+		vi.mocked(canShowStoredCustomStoryThumbnail).mockResolvedValueOnce(false);
+		const bot = createBot();
+		const ctx = createContext();
+		ctx.user = { id: 'restricted-editor' } as ConversationContext['user'];
+
+		await bot['_handleNewToolResults'](
+			[
+				storyPart('story-restricted', {
+					success: true,
+					storyId: 'database-story-id',
+					title: 'Customer Breakdown',
+				}),
+			],
+			new Set(),
+			createState(),
+			ctx,
+		);
+
+		expect(withKpiPreviewData).not.toHaveBeenCalled();
+		expect(renderSlackStoryPreview).toHaveBeenCalledWith({
+			title: 'Customer Breakdown',
+			summary: { segments: [{ type: 'text', content: '# Customer Breakdown' }] },
+			queryData: null,
+			frontendUrl: 'https://nao.example.com/',
+		});
 	});
 
 	it('keeps the story link when preview rendering fails', async () => {

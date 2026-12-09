@@ -2,12 +2,14 @@ import type { ChartPluginManifestEntry } from '@nao/shared';
 import type { StoryQueryResult } from '@nao/shared/story-app';
 import { STORY_THEME_MODES, type StoryThemeMode, type StoryThemePair } from '@nao/shared/story-theme';
 import { createHash } from 'crypto';
+import { Effect, Option } from 'effect';
 
 import type { DBStory, DBStoryAppState } from '../db/abstractSchema';
 import * as projectQueries from '../queries/project.queries';
 import * as storyQueries from '../queries/story.queries';
 import * as storyAppStateQueries from '../queries/story-app-state.queries';
 import * as storyFileQueries from '../queries/story-file.queries';
+import { fromPromise, runEffect } from '../utils/effect-runtime';
 import { logger } from '../utils/logger';
 import { themeFontStylesheets } from '../utils/story-headless-page';
 import { isBrokenRender, renderStoryScreenshot } from '../utils/story-screenshot';
@@ -37,6 +39,7 @@ const THUMBNAIL_WIDTH = 640;
 const THUMBNAIL_QUALITY = 80;
 const RETRY_AFTER_MS = 2 * 60 * 1000;
 const MISSING_DATA_RETRY_AFTER_MS = 15 * 1000;
+const THUMBNAIL_WAIT_MS = 30_000;
 const MAX_BROKEN_RENDERS = 3;
 const MAX_VIEWER_THUMBNAILS = 100;
 /** Stored in place of a mode's image when the version has no app or that mode kept rendering broken: never retried. */
@@ -128,10 +131,11 @@ export async function getCustomStoryThumbnail(
 	};
 }
 
-/** Waits for the latest version's queued render when its current thumbnail is not ready yet. */
+/** Waits briefly for the latest version's queued render, then falls back to the current thumbnail. */
 export async function getOrRenderCustomStoryThumbnail(
 	story: DBStory,
 	mode: StoryThemeMode = 'light',
+	waitMs = THUMBNAIL_WAIT_MS,
 ): Promise<CustomStoryThumbnail | null> {
 	const existing = await getCustomStoryThumbnail(story, mode);
 	if (existing?.isCurrent) {
@@ -141,7 +145,12 @@ export async function getOrRenderCustomStoryThumbnail(
 	if (!version) {
 		return existing;
 	}
-	await queueCustomStoryThumbnail(story.id, version.id);
+	const completed = await runEffect(
+		fromPromise(() => queueCustomStoryThumbnail(story.id, version.id)).pipe(Effect.timeoutOption(waitMs)),
+	);
+	if (Option.isNone(completed)) {
+		return existing;
+	}
 	return (await getCustomStoryThumbnail(story, mode)) ?? existing;
 }
 

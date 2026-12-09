@@ -1609,9 +1609,14 @@ export class ProjectSlackBot {
 				filename = 'story-preview.png';
 			} else {
 				const summary = extractStorySummary(previewInput.code);
-				const [storyWithPreview] = previewInput.story
-					? await withKpiPreviewData([{ ...previewInput.story, summary }], (story) => story.id)
-					: [];
+				const canShowStoredData =
+					previewInput.story &&
+					ctx.user &&
+					(await canShowStoredCustomStoryThumbnail(previewInput.story.id, ctx.user.id));
+				const [storyWithPreview] =
+					canShowStoredData && previewInput.story
+						? await withKpiPreviewData([{ ...previewInput.story, summary }], (story) => story.id)
+						: [];
 				content = await renderSlackStoryPreview({
 					title: previewInput.title,
 					summary,
