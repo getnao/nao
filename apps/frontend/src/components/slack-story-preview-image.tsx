@@ -2,11 +2,13 @@ import { useEffect, useRef } from 'react';
 
 import type { StorySummary } from '@nao/shared/types';
 
+import type { QueryDataMap } from '@/components/story-embeds';
 import { StoryThumbnail } from '@/components/story-thumbnail';
 
 type StoryPreviewPayload = {
 	title: string;
 	summary: StorySummary | null;
+	queryData: QueryDataMap | null;
 	imageDataUrl: string | null;
 };
 
@@ -25,10 +27,16 @@ export function SlackStoryPreviewImage() {
 			return;
 		}
 
-		const imageReady = imageRef.current?.decode() ?? Promise.resolve();
-		void Promise.all([document.fonts.ready, imageReady]).then(() => {
+		const markReady = async () => {
+			await Promise.all([document.fonts.ready, imageRef.current?.decode() ?? Promise.resolve()]);
+			await new Promise<void>((resolve) => {
+				requestAnimationFrame(() => {
+					requestAnimationFrame(() => resolve());
+				});
+			});
 			document.documentElement.dataset.naoStoryPreviewReady = 'true';
-		});
+		};
+		void markReady();
 	}, [preview]);
 
 	if (!preview) {
@@ -36,7 +44,7 @@ export function SlackStoryPreviewImage() {
 	}
 
 	return (
-		<div data-slack-story-preview className='relative h-[260px] w-[520px] overflow-hidden bg-background'>
+		<div data-slack-story-preview className='relative h-[200px] w-[400px] overflow-hidden bg-background'>
 			{preview.imageDataUrl ? (
 				<img
 					ref={imageRef}
@@ -49,7 +57,11 @@ export function SlackStoryPreviewImage() {
 					className='absolute top-0 left-0 h-[93%] w-[93%] origin-top-left'
 					style={{ transform: 'scale(1.075)' }}
 				>
-					<StoryThumbnail summary={preview.summary!} className='absolute inset-0' />
+					<StoryThumbnail
+						summary={preview.summary!}
+						queryData={preview.queryData}
+						className='absolute inset-0'
+					/>
 				</div>
 			)}
 

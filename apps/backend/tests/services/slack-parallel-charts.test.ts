@@ -18,6 +18,19 @@ vi.mock('../../src/services/custom-story-thumbnail', () => ({
 	getOrRenderCustomStoryThumbnail: vi.fn(async () => ({ image: Buffer.from('stored-preview') })),
 	getViewerCustomStoryThumbnail: vi.fn(async () => Buffer.from('custom-preview')),
 }));
+vi.mock('../../src/utils/story-query-data', () => ({
+	withKpiPreviewData: vi.fn(async (stories: object[]) =>
+		stories.map((story) => ({
+			...story,
+			kpiPreviewData: {
+				query_revenue: {
+					columns: ['revenue'],
+					data: [{ revenue: 42 }],
+				},
+			},
+		})),
+	),
+}));
 vi.mock('../../src/utils/slack-story-preview', () => ({
 	renderSlackStoryPreview: vi.fn(async (input: { thumbnail?: Buffer }) =>
 		Buffer.from(input.thumbnail ? 'custom-preview-png' : 'classic-preview'),
@@ -36,6 +49,7 @@ import { ProjectSlackBot } from '../../src/services/slack';
 import type { UIMessagePart } from '../../src/types/chat';
 import type { ConversationContext, StreamState } from '../../src/types/messaging-provider';
 import { renderSlackStoryPreview } from '../../src/utils/slack-story-preview';
+import { withKpiPreviewData } from '../../src/utils/story-query-data';
 
 beforeEach(() => {
 	vi.clearAllMocks();
@@ -347,9 +361,24 @@ describe('ProjectSlackBot story delivery', () => {
 
 		expect(ctx.blocks).toEqual([]);
 		expect(postSlackCard).not.toHaveBeenCalled();
+		expect(withKpiPreviewData).toHaveBeenCalledWith(
+			[
+				expect.objectContaining({
+					id: 'database-story-id',
+					summary: { segments: [{ type: 'text', content: '# Customer Breakdown' }] },
+				}),
+			],
+			expect.any(Function),
+		);
 		expect(renderSlackStoryPreview).toHaveBeenCalledWith({
 			title: 'Customer Breakdown',
-			code: '# Customer Breakdown',
+			summary: { segments: [{ type: 'text', content: '# Customer Breakdown' }] },
+			queryData: {
+				query_revenue: {
+					columns: ['revenue'],
+					data: [{ revenue: 42 }],
+				},
+			},
 			frontendUrl: 'https://nao.example.com/',
 		});
 		expect(filesUploadV2).toHaveBeenCalledWith({

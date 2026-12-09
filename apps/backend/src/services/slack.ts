@@ -76,6 +76,8 @@ import { shouldReplyToSlackThreadMessage } from '../utils/slack-reply-policy';
 import { renderSlackStoryPreview } from '../utils/slack-story-preview';
 import { storyPath } from '../utils/story-links';
 import { isStoriesPath } from '../utils/story-mount';
+import { withKpiPreviewData } from '../utils/story-query-data';
+import { extractStorySummary } from '../utils/story-summary';
 import { toStorageRelativePath } from '../utils/tools';
 import { isEmailDomainAllowed } from '../utils/utils';
 import { agentService } from './agent';
@@ -1507,7 +1509,7 @@ export class ProjectSlackBot {
 				{
 					title: part.output.title,
 					code: part.output.code,
-					customStory,
+					story,
 					toolCallId: part.toolCallId,
 				},
 				ctx,
@@ -1582,7 +1584,7 @@ export class ProjectSlackBot {
 		previewInput: {
 			title: string;
 			code: string;
-			customStory: DBStory | null;
+			story: DBStory | null;
 			toolCallId: string;
 		},
 		ctx: ConversationContext,
@@ -1590,13 +1592,13 @@ export class ProjectSlackBot {
 		try {
 			let content: Buffer | null;
 			let filename: string;
-			if (previewInput.customStory) {
+			if (previewInput.story?.format === 'custom') {
 				if (!ctx.user) {
 					return null;
 				}
-				const thumbnail = (await canShowStoredCustomStoryThumbnail(previewInput.customStory.id, ctx.user.id))
-					? ((await getOrRenderCustomStoryThumbnail(previewInput.customStory, 'light'))?.image ?? null)
-					: await getViewerCustomStoryThumbnail(previewInput.customStory, ctx.user.id, 'light');
+				const thumbnail = (await canShowStoredCustomStoryThumbnail(previewInput.story.id, ctx.user.id))
+					? ((await getOrRenderCustomStoryThumbnail(previewInput.story, 'light'))?.image ?? null)
+					: await getViewerCustomStoryThumbnail(previewInput.story, ctx.user.id, 'light');
 				content = thumbnail
 					? await renderSlackStoryPreview({
 							title: previewInput.title,
@@ -1606,9 +1608,14 @@ export class ProjectSlackBot {
 					: null;
 				filename = 'story-preview.png';
 			} else {
+				const summary = extractStorySummary(previewInput.code);
+				const [storyWithPreview] = previewInput.story
+					? await withKpiPreviewData([{ ...previewInput.story, summary }], (story) => story.id)
+					: [];
 				content = await renderSlackStoryPreview({
 					title: previewInput.title,
-					code: previewInput.code,
+					summary,
+					queryData: storyWithPreview?.kpiPreviewData ?? null,
 					frontendUrl: this._redirectUrl,
 				});
 				filename = 'story-preview.png';

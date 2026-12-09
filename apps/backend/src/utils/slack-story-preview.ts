@@ -1,18 +1,22 @@
-import { getBrowser } from './headless-browser';
-import { extractStorySummary } from './story-summary';
+import type { StorySummary } from '@nao/shared/types';
 
-const PREVIEW_WIDTH = 520;
-const PREVIEW_HEIGHT = 260;
+import { getBrowser } from './headless-browser';
+import type { StoryQueryDataMap } from './story-query-data';
+
+const PREVIEW_WIDTH = 400;
+const PREVIEW_HEIGHT = 200;
 const PREVIEW_READY_TIMEOUT_MS = 20_000;
 
 export async function renderSlackStoryPreview({
 	title,
-	code,
+	summary,
+	queryData,
 	thumbnail,
 	frontendUrl,
 }: {
 	title: string;
-	code?: string;
+	summary?: StorySummary;
+	queryData?: StoryQueryDataMap | null;
 	thumbnail?: Buffer;
 	frontendUrl: string;
 }): Promise<Buffer> {
@@ -33,7 +37,8 @@ export async function renderSlackStoryPreview({
 			},
 			{
 				title,
-				summary: thumbnail ? null : extractStorySummary(code ?? ''),
+				summary: thumbnail ? null : (summary ?? { segments: [] }),
+				queryData: thumbnail ? null : (queryData ?? null),
 				imageDataUrl: thumbnail ? `data:image/webp;base64,${thumbnail.toString('base64')}` : null,
 			},
 		);

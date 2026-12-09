@@ -17,15 +17,11 @@ const mocks = vi.hoisted(() => {
 		previewElement,
 		screenshot,
 		newPage: vi.fn(async () => page),
-		extractStorySummary: vi.fn(() => ({ segments: [{ type: 'text', content: 'Summary' }] })),
 	};
 });
 
 vi.mock('../../src/utils/headless-browser', () => ({
 	getBrowser: vi.fn(async () => ({ newPage: mocks.newPage })),
-}));
-vi.mock('../../src/utils/story-summary', () => ({
-	extractStorySummary: mocks.extractStorySummary,
 }));
 
 import { renderSlackStoryPreview } from '../../src/utils/slack-story-preview';
@@ -39,18 +35,30 @@ describe('renderSlackStoryPreview', () => {
 	it('injects the Story summary before loading and screenshots the preview element', async () => {
 		const image = await renderSlackStoryPreview({
 			title: 'Customer Breakdown',
-			code: '# Customer Breakdown',
+			summary: { segments: [{ type: 'text', content: 'Summary' }] },
+			queryData: {
+				query_revenue: {
+					columns: ['revenue'],
+					data: [{ revenue: 42 }],
+				},
+			},
 			frontendUrl: 'https://nao.example.com/chat/',
 		});
 
 		expect(mocks.page.setViewport).toHaveBeenCalledWith({
-			width: 520,
-			height: 260,
+			width: 400,
+			height: 200,
 			deviceScaleFactor: 2,
 		});
 		expect(mocks.page.evaluateOnNewDocument).toHaveBeenCalledWith(expect.any(Function), {
 			title: 'Customer Breakdown',
 			summary: { segments: [{ type: 'text', content: 'Summary' }] },
+			queryData: {
+				query_revenue: {
+					columns: ['revenue'],
+					data: [{ revenue: 42 }],
+				},
+			},
 			imageDataUrl: null,
 		});
 		expect(mocks.page.goto).toHaveBeenCalledWith('https://nao.example.com/slack-story-preview-image', {
@@ -73,6 +81,7 @@ describe('renderSlackStoryPreview', () => {
 		expect(mocks.page.evaluateOnNewDocument).toHaveBeenCalledWith(expect.any(Function), {
 			title: 'Custom Story',
 			summary: null,
+			queryData: null,
 			imageDataUrl: `data:image/webp;base64,${Buffer.from('custom-preview').toString('base64')}`,
 		});
 	});
@@ -83,7 +92,7 @@ describe('renderSlackStoryPreview', () => {
 		await expect(
 			renderSlackStoryPreview({
 				title: 'Customer Breakdown',
-				code: '# Customer Breakdown',
+				summary: { segments: [] },
 				frontendUrl: 'https://nao.example.com/',
 			}),
 		).rejects.toThrow('Slack Story preview did not render');
