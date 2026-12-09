@@ -47,8 +47,17 @@ vi.mock('@tanstack/react-query', () => ({
 		data: { transferRecipients: [], folderTree: FOLDER_TREE }[options.queryKey?.[0] ?? ''] ?? false,
 	}),
 	useQueryClient: () => ({}),
-	useMutation: (options?: { mutationKey?: string[] }) => ({
-		mutate: options?.mutationKey?.[0] === 'reviewRowSecurityBypass' ? mocks.review : mocks.transfer,
+	useMutation: (options?: {
+		mutationKey?: string[];
+		onSuccess?: (data: undefined, variables: { isApproved: boolean }) => unknown;
+	}) => ({
+		mutate:
+			options?.mutationKey?.[0] === 'reviewRowSecurityBypass'
+				? (variables: { isApproved: boolean }) => {
+						mocks.review(variables);
+						return options.onSuccess?.(undefined, variables);
+					}
+				: mocks.transfer,
 		reset: vi.fn(),
 		isPending: false,
 		error: null,
@@ -63,7 +72,9 @@ vi.mock('@/main', () => ({
 			transferOwnership: { mutationOptions: () => ({}) },
 		},
 		storyShare: {
-			reviewRowSecurityBypass: { mutationOptions: () => ({ mutationKey: ['reviewRowSecurityBypass'] }) },
+			reviewRowSecurityBypass: {
+				mutationOptions: (options: object) => ({ ...options, mutationKey: ['reviewRowSecurityBypass'] }),
+			},
 		},
 	},
 }));
@@ -295,6 +306,36 @@ describe('ShareDialog', () => {
 		fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
 
 		expect(mocks.review).toHaveBeenCalledWith({ storyId: 'story-1', isApproved: true });
+	});
+
+	it('keeps a declined request declined when the admin then saves their other edits', async () => {
+		mocks.model = storyModel({
+			isShared: true,
+			grants: [ADA_GRANT],
+			rowSecurity: { bypass: 'pending', canApprove: true },
+		});
+		renderDialog();
+		const graceGrant = { ...ADA_GRANT, key: 'user:grace', id: 'grace', name: 'Grace' };
+		act(() =>
+			mocks.editDraft?.({
+				visibility: 'specific',
+				projectRole: 'viewer',
+				grants: [ADA_GRANT, graceGrant],
+				bypassRowSecurity: true,
+			}),
+		);
+
+		await act(async () => {
+			fireEvent.click(screen.getByRole('button', { name: 'Decline' }));
+		});
+		await act(async () => {
+			fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		});
+
+		expect(mocks.save).toHaveBeenCalledWith(
+			expect.objectContaining({ grants: [ADA_GRANT, graceGrant], bypassRowSecurity: false }),
+			expect.anything(),
+		);
 	});
 });
 

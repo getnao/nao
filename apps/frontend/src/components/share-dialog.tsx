@@ -221,7 +221,10 @@ function ShareDialogBody({
 					checked={Boolean(draft.bypassRowSecurity)}
 					disabled={!model.canManage}
 					onCheckedChange={(checked) => setEditedDraft({ ...draft, bypassRowSecurity: checked })}
-					onReviewed={commands.invalidate}
+					onReviewed={(isApproved) => {
+						setEditedDraft((edited) => edited && { ...edited, bypassRowSecurity: isApproved });
+						return commands.invalidate();
+					}}
 				/>
 			)}
 			{storyId && (
@@ -565,7 +568,7 @@ function RowSecurityBypassOption({
 	checked: boolean;
 	disabled: boolean;
 	onCheckedChange: (checked: boolean) => void;
-	onReviewed: () => Promise<unknown>;
+	onReviewed: (isApproved: boolean) => Promise<unknown>;
 }) {
 	const canReview = checked && rowSecurity.bypass === 'pending' && rowSecurity.canApprove;
 	return (

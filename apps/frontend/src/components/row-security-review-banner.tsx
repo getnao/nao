@@ -43,9 +43,13 @@ export function RowSecurityReviewActions({
 	onReviewed,
 }: {
 	storyId: string;
-	onReviewed: () => Promise<unknown>;
+	onReviewed: (isApproved: boolean) => Promise<unknown>;
 }) {
-	const review = useMutation(trpc.storyShare.reviewRowSecurityBypass.mutationOptions({ onSuccess: onReviewed }));
+	const review = useMutation(
+		trpc.storyShare.reviewRowSecurityBypass.mutationOptions({
+			onSuccess: (_data, { isApproved }) => onReviewed(isApproved),
+		}),
+	);
 	return (
 		<div className='flex items-center justify-end gap-2'>
 			{review.error && <span className='flex-1 text-xs text-destructive'>{review.error.message}</span>}
