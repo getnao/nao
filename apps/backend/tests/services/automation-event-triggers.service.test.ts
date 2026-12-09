@@ -108,8 +108,30 @@ describe('run outcome automation triggers', () => {
 		const startedAt = new Date('2026-12-01T10:00:00Z');
 		mocks.getRunById.mockResolvedValue({ status: 'completed', errorMessage: null, startedAt });
 		mocks.listRunRecommendations.mockResolvedValue([
-			{ title: 'Document churn', summary: 'Churn is unclear', impactScore: 40, firstSeenAt: startedAt },
-			{ title: 'Older one', summary: 'Seen before', impactScore: 10, firstSeenAt: new Date('2026-11-01') },
+			{
+				id: 'rec-1',
+				status: 'open',
+				title: 'Document churn',
+				summary: 'Churn is unclear',
+				impactScore: 40,
+				firstSeenAt: startedAt,
+			},
+			{
+				id: 'rec-2',
+				status: 'applied',
+				title: 'Define ARR',
+				summary: 'ARR is missing',
+				impactScore: 30,
+				firstSeenAt: startedAt,
+			},
+			{
+				id: 'rec-3',
+				status: 'open',
+				title: 'Older one',
+				summary: 'Seen before',
+				impactScore: 10,
+				firstSeenAt: new Date('2026-11-01'),
+			},
 		]);
 		mocks.listEventTriggeredAutomations.mockResolvedValue([
 			buildAutomation('admin-owned', 'recommendation_run', ['succeeded']),
@@ -127,7 +149,20 @@ describe('run outcome automation triggers', () => {
 					kind: 'recommendation_run',
 					outcome: 'succeeded',
 					errorMessage: null,
-					newRecommendations: [{ title: 'Document churn', summary: 'Churn is unclear', impactScore: 40 }],
+					newRecommendations: [
+						{
+							title: 'Document churn',
+							summary: 'Churn is unclear',
+							impactScore: 40,
+							url: 'https://nao.test/settings/recommendations?tab=recommendations&openChats=rec-1',
+						},
+						{
+							title: 'Define ARR',
+							summary: 'ARR is missing',
+							impactScore: 30,
+							url: 'https://nao.test/settings/recommendations?tab=applied&openChats=rec-2',
+						},
+					],
 					updatedCount: 1,
 					resolvedCount: 1,
 					url: 'https://nao.test/settings/recommendations',
