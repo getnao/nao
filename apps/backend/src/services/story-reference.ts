@@ -24,6 +24,7 @@ import { renderToMarkdown } from '../lib/markdown';
 import * as analyticsEventQueries from '../queries/analytics-event.queries';
 import type { StoredSqlQuery } from '../queries/execute-sql.queries';
 import * as executeSqlQueries from '../queries/execute-sql.queries';
+import * as storyQueries from '../queries/story.queries';
 import * as storyFileQueries from '../queries/story-file.queries';
 import * as storyFolderQueries from '../queries/story-folder.queries';
 import * as storyReferenceQueries from '../queries/story-reference.queries';
@@ -34,13 +35,8 @@ import { isViewableStoryFile } from '../utils/story-file-path';
 import { toStoryLibraryVirtualPath } from '../utils/story-library';
 import { extractCustomStoryQueryIds } from '../utils/story-query-data';
 import { truncateMiddle } from '../utils/utils';
-import {
-	loadViewerStorySnapshot,
-	omitAccessDeniedQueries,
-	type StoryQueryData,
-	type StoryQueryResult,
-	type ViewerStoryRequest,
-} from './live-story';
+import { getCustomStoryQueryData } from './custom-story';
+import { getStoryQueryData, type StoryQueryData, type StoryQueryResult, type StoryViewerOptions } from './live-story';
 import { borrowsOwnerRows } from './shared-story.service';
 import { getFolderViewer } from './story-folder-viewer.service';
 
@@ -69,6 +65,7 @@ const MAX_TRUSTED_STORIES_IN_PROMPT = 20;
 const MAX_STORIES_PER_FOLDER_REFERENCE = 20;
 const MAX_OUTPUT_ROWS = 50;
 const MAX_OUTPUT_LENGTH = 5_000;
+const MAX_CONCURRENT_OUTPUT_LOADS = 4;
 const MOST_VIEWED_PERIOD_MS = 7 * 24 * 60 * 60 * 1_000;
 const MAX_MOST_VIEWED_PAGES = 3;
 
@@ -378,10 +375,8 @@ async function loadReferences(scope: StoryReferenceScope, storyIds: string[]): P
 		storyIds,
 		limit: storyIds.length,
 	});
-	const [references, outputsByStoryId] = await Promise.all([
-		loadStoriesDetails(stories),
-		loadOwnerRowOutputs(scope, stories),
-	]);
+	const references = await loadStoriesDetails(stories);
+	const outputsByStoryId = await loadOwnerRowOutputs(scope, stories, references);
 	return new Map(
 		references.map((reference) => [
 			reference.id,
@@ -390,13 +385,17 @@ async function loadReferences(scope: StoryReferenceScope, storyIds: string[]): P
 	);
 }
 
+type OwnerRowStory = storyReferenceQueries.ReferenceableStory & { chatId: string; ownerId: string };
+
 /**
  * Once an admin approves sharing a story with its owner's row-level data rights, its viewers see the owner's rows,
  * which its SQL run with their own rights would not return: the agent gets these rows as the viewer sees them.
+ * A stale copy reruns the story's queries, so only a few stories load at once.
  */
 async function loadOwnerRowOutputs(
 	scope: StoryReferenceScope,
 	stories: storyReferenceQueries.ReferenceableStory[],
+	references: StoryDetails[],
 ): Promise<Map<string, StoryQueryData>> {
 	const borrowsRows = await Promise.all(
 		stories.map(({ storyId, ownerId, rowSecurityBypass }) =>
@@ -406,33 +405,68 @@ async function loadOwnerRowOutputs(
 			),
 		),
 	);
-	const approvedStories = stories.flatMap(({ storyId, chatId, ownerId, slug, versionId }, index) =>
-		borrowsRows[index] && chatId && ownerId
-			? [{ storyId, chatId, slug, storyVersionId: versionId, rowSecurityUserId: ownerId }]
-			: [],
+	const approvedStories = stories.flatMap(({ chatId, ownerId, ...story }, index): OwnerRowStory[] =>
+		borrowsRows[index] && chatId && ownerId ? [{ ...story, chatId, ownerId }] : [],
 	);
-	const outputs = await Promise.all(
-		approvedStories.map(async (story) => [story.storyId, await loadViewerOutputs(scope, story)] as const),
+	const queryIdsByStoryId = new Map(
+		references.map((reference) => [reference.id, reference.queries.map((query) => query.queryId)]),
 	);
-	return new Map(outputs);
+	const outputs = new Map<string, StoryQueryData>();
+	for (let index = 0; index < approvedStories.length; index += MAX_CONCURRENT_OUTPUT_LOADS) {
+		const batch = approvedStories.slice(index, index + MAX_CONCURRENT_OUTPUT_LOADS);
+		const loaded = await Promise.all(
+			batch.map((story) => loadShownOutputs(scope, story, queryIdsByStoryId.get(story.storyId) ?? [])),
+		);
+		batch.forEach((story, batchIndex) => outputs.set(story.storyId, loaded[batchIndex]));
+	}
+	return outputs;
 }
 
-/** The viewer's cached copy is read as it is, so an agent turn only runs the story's queries when the viewer has none. */
-async function loadViewerOutputs(
+/** Read like the story page does, so the agent gets the copy the viewer sees, refreshed when the page would refresh it. */
+async function loadShownOutputs(
 	scope: StoryReferenceScope,
-	{ storyId, ...story }: Omit<ViewerStoryRequest, 'viewerUserId'> & { storyId: string },
+	story: OwnerRowStory,
+	queryIds: string[],
 ): Promise<StoryQueryData> {
+	const viewer = { storyVersionId: story.versionId, viewerUserId: scope.userId, rowSecurityUserId: story.ownerId };
 	try {
-		const snapshot = await loadViewerStorySnapshot({ ...story, viewerUserId: scope.userId }, () => true);
-		return omitAccessDeniedQueries(snapshot.queryData);
+		if (story.format === 'custom') {
+			return await loadCustomStoryOutputs(story, queryIds, viewer);
+		}
+		const storyRow = await storyQueries.getStoryById(story.storyId);
+		const { queryData } = await getStoryQueryData(
+			story.chatId,
+			story.slug,
+			story.code,
+			storyRow?.isLive ?? false,
+			storyRow?.cacheSchedule ?? null,
+			viewer,
+		);
+		return queryData ?? {};
 	} catch (error) {
 		logger.error(`Failed to load the outputs of a referenced story: ${String(error)}`, {
 			source: 'agent',
 			projectId: scope.projectId,
-			context: { storyId },
+			context: { storyId: story.storyId },
 		});
 		return {};
 	}
+}
+
+/** A query the viewer cannot read is left out, without holding back the others. */
+async function loadCustomStoryOutputs(
+	story: OwnerRowStory,
+	queryIds: string[],
+	viewer: StoryViewerOptions & { storyVersionId: string },
+): Promise<StoryQueryData> {
+	const results = await Promise.all(
+		queryIds.map((queryId) =>
+			getCustomStoryQueryData(story.chatId, story.slug, queryId, viewer).catch(() => undefined),
+		),
+	);
+	return Object.fromEntries(
+		queryIds.flatMap((queryId, index) => (results[index] ? [[queryId, results[index]]] : [])),
+	);
 }
 
 function withOutputs(details: StoryDetails, outputs: StoryQueryData | undefined): StoryDetails {
