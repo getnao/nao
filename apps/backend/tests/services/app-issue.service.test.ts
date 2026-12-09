@@ -1,0 +1,108 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => ({ getGithubToken: vi.fn() }));
+
+vi.mock('../../src/queries/user.queries', () => ({ getGithubToken: mocks.getGithubToken }));
+
+import { env } from '../../src/env';
+import type { AppIssueReport } from '../../src/services/app-issue.service';
+import { createAppIssue, isAppIssueReporterEnabled } from '../../src/services/app-issue.service';
+
+const initialEnv = {
+	enabled: env.NAO_APP_ISSUES_ENABLED,
+	version: env.APP_VERSION,
+	clientId: env.GITHUB_CLIENT_ID,
+	clientSecret: env.GITHUB_CLIENT_SECRET,
+};
+
+const report: AppIssueReport = {
+	title: 'Chart legend overlaps',
+	description: 'The legend covers the last bar.',
+	fixAuto: false,
+	context: { route: '/_sidebar-layout/_chat-layout/$chatId', viewport: '1440x900', theme: 'dark' },
+};
+
+describe('app issue service', () => {
+	let fetchMock: ReturnType<typeof vi.fn>;
+
+	beforeEach(() => {
+		env.NAO_APP_ISSUES_ENABLED = true;
+		env.GITHUB_CLIENT_ID = 'client-id';
+		env.GITHUB_CLIENT_SECRET = 'client-secret';
+		mocks.getGithubToken.mockResolvedValue('user-github-token');
+		fetchMock = vi
+			.fn()
+			.mockResolvedValue(
+				Response.json({ number: 42, html_url: 'https://github.com/getnao/nao/issues/42' }, { status: 201 }),
+			);
+		vi.stubGlobal('fetch', fetchMock);
+	});
+
+	afterEach(() => {
+		env.NAO_APP_ISSUES_ENABLED = initialEnv.enabled;
+		env.APP_VERSION = initialEnv.version;
+		env.GITHUB_CLIENT_ID = initialEnv.clientId;
+		env.GITHUB_CLIENT_SECRET = initialEnv.clientSecret;
+		vi.unstubAllGlobals();
+		vi.clearAllMocks();
+	});
+
+	it.each([
+		{ enabled: undefined, version: 'dev', clientId: 'client-id', expected: true },
+		{ enabled: undefined, version: '1.4.0', clientId: 'client-id', expected: false },
+		{ enabled: true, version: '1.4.0', clientId: 'client-id', expected: true },
+		{ enabled: false, version: 'dev', clientId: 'client-id', expected: false },
+		{ enabled: true, version: 'dev', clientId: undefined, expected: false },
+	])(
+		'is enabled=$expected when the flag is $enabled on $version with OAuth app $clientId',
+		({ enabled, version, clientId, expected }) => {
+			env.NAO_APP_ISSUES_ENABLED = enabled;
+			env.APP_VERSION = version;
+			env.GITHUB_CLIENT_ID = clientId;
+
+			expect(isAppIssueReporterEnabled()).toBe(expected);
+		},
+	);
+
+	it.each([
+		{ fixAuto: false, labels: ['from-app'] },
+		{ fixAuto: true, labels: ['from-app', 'fix-auto'] },
+	])('creates the issue as the user with labels $labels', async ({ fixAuto, labels }) => {
+		await expect(createAppIssue('user-id', { ...report, fixAuto })).resolves.toEqual({
+			number: 42,
+			url: 'https://github.com/getnao/nao/issues/42',
+		});
+
+		const [url, init] = fetchMock.mock.calls[0];
+		const body = JSON.parse(init.body);
+		expect(mocks.getGithubToken).toHaveBeenCalledWith('user-id');
+		expect(url).toBe(`https://api.github.com/repos/${env.NAO_APP_ISSUES_REPO}/issues`);
+		expect(init.headers.Authorization).toBe('Bearer user-github-token');
+		expect(body.labels).toEqual(labels);
+		expect(body.body).toContain('The legend covers the last bar.');
+		expect(body.body).toContain('- Page: `/_sidebar-layout/_chat-layout/$chatId`');
+	});
+
+	it.each([
+		{ name: 'the reporter is disabled', setup: () => (env.NAO_APP_ISSUES_ENABLED = false), error: 'disabled' },
+		{
+			name: 'the user has not connected GitHub',
+			setup: () => mocks.getGithubToken.mockResolvedValue(null),
+			error: 'Connect your GitHub account',
+		},
+	])('refuses to create an issue when $name', async ({ setup, error }) => {
+		setup();
+
+		await expect(createAppIssue('user-id', report)).rejects.toThrow(error);
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		{ status: 401, error: 'Reconnect GitHub' },
+		{ status: 404, error: 'HTTP 404' },
+	])('surfaces a GitHub $status', async ({ status, error }) => {
+		fetchMock.mockResolvedValue(new Response('', { status }));
+
+		await expect(createAppIssue('user-id', report)).rejects.toThrow(error);
+	});
+});

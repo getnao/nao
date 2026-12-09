@@ -1,6 +1,7 @@
 import { createFileRoute, Outlet, useNavigate } from '@tanstack/react-router';
 import { useCallback, useState } from 'react';
 
+import { AppIssueReporter } from '@/components/app-issue-reporter';
 import { ChartSeriesPalette } from '@/components/chart-series-palette';
 import { CloudBillingAccessBanner } from '@/components/cloud-billing-access-banner';
 import { CommandMenu } from '@/components/command-menu';
@@ -65,6 +66,7 @@ function SidebarLayoutContent() {
 			<KeyboardShortcutsDialog open={keyboardShortcutsOpen} onOpenChange={setKeyboardShortcutsOpen} />
 			<TrialStartedDialogController />
 			<GithubStarPrompt />
+			<AppIssueReporter />
 			<div className='flex min-h-0 min-w-0 flex-1 flex-col'>
 				<GroupImpersonationBanner />
 				<CloudBillingAccessBanner />
