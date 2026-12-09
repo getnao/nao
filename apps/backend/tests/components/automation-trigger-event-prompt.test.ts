@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { renderAutomationRunPrompt } from '../../src/components/ai/automation-run-prompt';
-import type { ChatFeedbackTriggerEvent } from '../../src/types/automation';
+import type { AutomationTriggerEvent, ChatFeedbackTriggerEvent } from '../../src/types/automation';
 
 const EVENT: ChatFeedbackTriggerEvent = {
 	kind: 'feedback',
@@ -15,7 +15,7 @@ const EVENT: ChatFeedbackTriggerEvent = {
 	answer: 'Revenue was 42.',
 };
 
-function renderPrompt(event: ChatFeedbackTriggerEvent): string {
+function renderPrompt(event: AutomationTriggerEvent): string {
 	return renderAutomationRunPrompt({
 		prompt: 'Post bad answers to Slack',
 		integrations: {},
@@ -51,5 +51,30 @@ describe('automation run prompt with a feedback trigger event', () => {
 
 		expect(prompt).toContain('**Submitted by:** not identified');
 		expect(prompt).not.toContain('jane@example.com');
+	});
+});
+
+describe('automation run prompt with a recommendation run trigger event', () => {
+	it('links each new recommendation to its own card', () => {
+		const prompt = renderPrompt({
+			kind: 'recommendation_run',
+			outcome: 'succeeded',
+			errorMessage: null,
+			newRecommendations: [
+				{
+					title: 'Document churn',
+					summary: 'Churn is unclear',
+					impactScore: 40,
+					url: 'https://nao.test/settings/recommendations?tab=recommendations&openChats=rec-1',
+				},
+			],
+			updatedCount: 0,
+			resolvedCount: 0,
+			url: 'https://nao.test/settings/recommendations',
+		});
+
+		expect(prompt).toContain(
+			'- Document churn (impact 40): Churn is unclear\n\t  Link: https://nao.test/settings/recommendations?tab=recommendations&openChats=rec-1',
+		);
 	});
 });
