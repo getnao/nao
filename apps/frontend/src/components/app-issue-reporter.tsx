@@ -55,9 +55,14 @@ function AppIssueDialogBody({ report }: { report: ReportAppIssue }) {
 	const githubStatus = useQuery(trpc.github.getStatus.queryOptions());
 
 	if (githubStatus.isPending) {
-		return null;
+		return (
+			<DialogHeader>
+				<DialogTitle>Report an issue</DialogTitle>
+				<DialogDescription>Checking your GitHub account…</DialogDescription>
+			</DialogHeader>
+		);
 	}
-	if (!githubStatus.data?.connected) {
+	if (githubStatus.data?.connected === false) {
 		return <ConnectGithubPrompt />;
 	}
 	return <AppIssueForm report={report} />;
