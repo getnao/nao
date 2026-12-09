@@ -53,7 +53,10 @@ import { Spinner } from '@/components/ui/spinner';
 import { TabBar, TabPanel } from '@/components/ui/tab-bar';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
-import { validateRecommendationsSearch } from '@/components/settings/recommendations-route-search';
+import {
+	recommendationTabForStatus,
+	validateRecommendationsSearch,
+} from '@/components/settings/recommendations-route-search';
 import { SidePanelProvider } from '@/contexts/side-panel';
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
 import { useRecommendationsViewState } from '@/hooks/use-recommendations-view-state';
@@ -339,6 +342,17 @@ function RecommendationsPage() {
 		setSelectionMode(false);
 		lastSelectedIdRef.current = null;
 	}, [activeTab, setView]);
+
+	const linkedRecommendation = recommendations.data?.find((rec) => rec.id === search.openChats);
+	const revealedRecommendationId = useRef<string | null>(null);
+	useEffect(() => {
+		if (!linkedRecommendation || revealedRecommendationId.current === linkedRecommendation.id) {
+			return;
+		}
+		revealedRecommendationId.current = linkedRecommendation.id;
+		setActiveTab(recommendationTabForStatus(linkedRecommendation.status));
+		setView({ categoryFilter: ALL_FILTER, userFilter: ALL_FILTER, feedbackFilter: ALL_FILTER });
+	}, [linkedRecommendation, setView]);
 
 	const triggerChatIdChunks = useMemo(() => {
 		const ids = new Set<string>();

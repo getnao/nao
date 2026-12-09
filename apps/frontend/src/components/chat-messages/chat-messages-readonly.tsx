@@ -24,19 +24,10 @@ import { MessageParts } from '@/components/chat-messages/assistant-message';
 import { useToolCallDensity } from '@/hooks/use-tool-call-density';
 import { useRecentMessageGroups } from '@/hooks/use-recent-message-groups';
 import { getAnswerDurationMs, getOriginalTimestamp } from '@/hooks/use-answer-duration';
+import { recommendationTabForStatus } from '@/components/settings/recommendations-route-search';
 
 export type FeedbackRecommendationMap = Record<string, { id: string; title: string; status: string }>;
 export type MessageModelMap = Record<string, MessageModel>;
-
-function recommendationTabForStatus(status: string): 'recommendations' | 'applied' | 'dismissed' {
-	if (status === 'applied') {
-		return 'applied';
-	}
-	if (status === 'dismissed') {
-		return 'dismissed';
-	}
-	return 'recommendations';
-}
 
 export function ChatMessagesReadonly({
 	messages,
