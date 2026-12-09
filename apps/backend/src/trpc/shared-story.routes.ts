@@ -726,7 +726,12 @@ function findStoryToShare(input: StoryToShare): Promise<DBStory | null> {
 
 /** Once an admin approves sharing with the owner's row-level data rights, viewers read the owner's rows within their own tables and columns. */
 async function storyViewerOf(
-	share: { storyId: string; rowSecurityBypass: RowSecurityBypassStatus | null; ownerUserId: string },
+	share: {
+		storyId: string;
+		projectId: string;
+		rowSecurityBypass: RowSecurityBypassStatus | null;
+		ownerUserId: string;
+	},
 	userId: string,
 ): Promise<StoryViewerOptions> {
 	return {

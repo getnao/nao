@@ -10,10 +10,16 @@ type AccessModule = typeof import('../../src/services/user-group-context-access.
  */
 export async function warehouseRestrictionsMock(
 	isRestricted: (projectId: string, userId: string) => Promise<boolean>,
-): Promise<Pick<AccessModule, 'getWarehouseRestrictions' | 'readsOwnerCopy' | 'resolveMemberRowSecurity'>> {
+): Promise<
+	Pick<
+		AccessModule,
+		'getWarehouseRestrictions' | 'hasProjectRowPolicies' | 'readsOwnerCopy' | 'resolveMemberRowSecurity'
+	>
+> {
 	const actual = await vi.importActual<AccessModule>('../../src/services/user-group-context-access.service');
 	return {
 		readsOwnerCopy: actual.readsOwnerCopy,
+		hasProjectRowPolicies: vi.fn(async () => true),
 		resolveMemberRowSecurity: vi.fn(async () => ({ enforced: false as const })),
 		getWarehouseRestrictions: async (projectId: string, userId: string): Promise<WarehouseRestrictions> => ({
 			tablesOrColumns: false,
