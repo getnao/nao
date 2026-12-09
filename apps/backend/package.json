@@ -115,6 +115,7 @@
 		"gray-matter": "^4.0.3",
 		"jose": "^6.2.2",
 		"js-yaml": "^4.1.1",
+		"marked": "^17.0.6",
 		"mcporter": "^0.7.3",
 		"minimatch": "^10.1.1",
 		"node-sql-parser": "^5.4.0",

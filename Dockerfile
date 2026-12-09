@@ -7,7 +7,7 @@ WORKDIR /app
 RUN npm install -g bun
 
 # =============================================================================
-# STAGE 2: JS dependency installer (shared across frontend and backend)
+# STAGE 2: JS dependency installer for the frontend build
 # =============================================================================
 FROM base AS deps
 WORKDIR /app
@@ -24,7 +24,24 @@ RUN --mount=type=cache,target=/root/.bun/install/cache \
     bun install --ignore-scripts
 
 # =============================================================================
-# STAGE 3: Frontend builder
+# STAGE 3: Backend runtime dependencies, from the npm lockfile, without the build and test tools
+# =============================================================================
+FROM base AS runtime-deps
+WORKDIR /app
+
+COPY package.json package-lock.json ./
+COPY apps/frontend/package.json ./apps/frontend/
+COPY apps/backend/package.json ./apps/backend/
+COPY apps/shared/package.json ./apps/shared/
+
+RUN --mount=type=cache,target=/root/.npm \
+    --mount=type=bind,source=docker/prune-unreachable-packages.mjs,target=/tmp/prune-unreachable-packages.mjs \
+    npm ci --omit=dev --ignore-scripts --workspace=@nao/backend --include-workspace-root \
+    && node /tmp/prune-unreachable-packages.mjs . apps/backend apps/shared \
+    && mkdir -p apps/backend/node_modules apps/shared/node_modules
+
+# =============================================================================
+# STAGE 4: Frontend builder
 # =============================================================================
 FROM deps AS frontend-builder
 
@@ -36,7 +53,7 @@ WORKDIR /app/apps/frontend
 RUN npx vite build
 
 # =============================================================================
-# STAGE 4: Python/FastAPI dependencies, then the nao-core package on top
+# STAGE 5: Python/FastAPI dependencies, then the nao-core package on top
 # =============================================================================
 FROM python:3.12-slim AS python-deps
 
@@ -85,7 +102,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     && cp -r /usr/local/lib/python3.12/site-packages/nao_core /usr/local/lib/python3.12/site-packages/nao_core-*.dist-info /opt/nao-core/
 
 # =============================================================================
-# STAGE 5: Runtime image
+# STAGE 6: Runtime image
 # =============================================================================
 FROM python:3.12-slim AS runtime
 
@@ -124,8 +141,10 @@ WORKDIR /app
 # Copy all artifacts with --chown to avoid expensive recursive `chown -R`.
 # The large dependency layers come first: any layer that changes rebuilds every layer after it.
 COPY --from=python-deps --chown=nao:nao /usr/local/lib/python3.12/site-packages /usr/local/lib/python3.12/site-packages
-COPY --from=deps --chown=nao:nao /app/package.json ./
-COPY --from=deps --chown=nao:nao /app/node_modules ./node_modules
+COPY --from=runtime-deps --chown=nao:nao /app/package.json ./
+COPY --from=runtime-deps --chown=nao:nao /app/node_modules ./node_modules
+COPY --from=runtime-deps --chown=nao:nao /app/apps/backend/node_modules ./apps/backend/node_modules
+COPY --from=runtime-deps --chown=nao:nao /app/apps/shared/node_modules ./apps/shared/node_modules
 
 # Queries against the local DuckDB run with external access off, so extensions have to be on disk
 # before the first query rather than fetched on demand.
