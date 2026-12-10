@@ -9,7 +9,8 @@ import s, {
 	type DBStoryFile,
 	type DBStoryVersion,
 } from '../db/abstractSchema';
-import { db, type DBExecutor, type DBTransaction } from '../db/db';
+import { db, type DBExecutor } from '../db/db';
+import { rows, runSteps, runStepsInTransaction, type Steps, write } from '../db/query-steps';
 import { normalizeStoryFilePath } from '../utils/story-file-path';
 import type { VersionProvenance } from './story.queries';
 
@@ -26,12 +27,19 @@ export const MAX_STORY_FILES = 60;
 export class StoryFileLimitError extends Error {}
 
 export function listDraftFiles(storyId: string, executor: DBExecutor = db): Promise<DBStoryDraftFile[]> {
+	return selectDraftFiles(storyId, executor).execute();
+}
+
+export function listDraftFilesSteps(storyId: string): Steps<DBStoryDraftFile[]> {
+	return rows((executor) => selectDraftFiles(storyId, executor));
+}
+
+function selectDraftFiles(storyId: string, executor: DBExecutor) {
 	return executor
 		.select()
 		.from(s.storyDraftFile)
 		.where(eq(s.storyDraftFile.storyId, storyId))
-		.orderBy(asc(s.storyDraftFile.path))
-		.execute();
+		.orderBy(asc(s.storyDraftFile.path));
 }
 
 export async function getDraftFile(
@@ -52,45 +60,52 @@ export async function writeDraftFile(
 	file: StoryFileInput,
 	executor: DBExecutor = db,
 ): Promise<DBStoryDraftFile> {
+	return runSteps(writeDraftFileSteps(storyId, file), executor);
+}
+
+export function* writeDraftFileSteps(storyId: string, file: StoryFileInput): Steps<DBStoryDraftFile> {
 	const path = normalizeStoryFilePath(file.path);
 	assertFileSize(path, file.content);
-	await assertFileCount(storyId, path, executor);
+	yield* assertFileCount(storyId, path);
 	assertNoFolderCollision(
 		path,
-		(await listDraftFiles(storyId, executor)).map((draft) => draft.path),
+		(yield* listDraftFilesSteps(storyId)).map((draft) => draft.path),
 	);
 
-	const [row] = await executor
-		.insert(s.storyDraftFile)
-		.values({ storyId, path, content: file.content })
-		.onConflictDoUpdate({
-			target: [s.storyDraftFile.storyId, s.storyDraftFile.path],
-			set: { content: file.content, updatedAt: new Date() },
-		})
-		.returning()
-		.execute();
+	const [row] = yield* rows((executor) =>
+		executor
+			.insert(s.storyDraftFile)
+			.values({ storyId, path, content: file.content })
+			.onConflictDoUpdate({
+				target: [s.storyDraftFile.storyId, s.storyDraftFile.path],
+				set: { content: file.content, updatedAt: new Date() },
+			})
+			.returning(),
+	);
 	return row;
 }
 
 export async function deleteDraftFile(storyId: string, path: string, executor: DBExecutor = db): Promise<boolean> {
-	const deleted = await executor
-		.delete(s.storyDraftFile)
-		.where(and(eq(s.storyDraftFile.storyId, storyId), eq(s.storyDraftFile.path, normalizeStoryFilePath(path))))
-		.returning({ id: s.storyDraftFile.id })
-		.execute();
+	return runSteps(deleteDraftFileSteps(storyId, path), executor);
+}
+
+export function* deleteDraftFileSteps(storyId: string, path: string): Steps<boolean> {
+	const deleted = yield* rows((executor) =>
+		executor
+			.delete(s.storyDraftFile)
+			.where(and(eq(s.storyDraftFile.storyId, storyId), eq(s.storyDraftFile.path, normalizeStoryFilePath(path))))
+			.returning({ id: s.storyDraftFile.id }),
+	);
 	return deleted.length > 0;
 }
 
-export async function replaceDraftFiles(
-	storyId: string,
-	files: StoryFileInput[],
-	transaction?: DBTransaction,
-): Promise<DBStoryDraftFile[]> {
-	const replace = async (tx: DBTransaction) => {
-		await tx.delete(s.storyDraftFile).where(eq(s.storyDraftFile.storyId, storyId)).execute();
-		return seedDraftFiles(storyId, files, tx);
-	};
-	return transaction ? replace(transaction) : db.transaction(replace);
+export async function replaceDraftFiles(storyId: string, files: StoryFileInput[]): Promise<DBStoryDraftFile[]> {
+	return runStepsInTransaction(() => replaceDraftFilesSteps(storyId, files));
+}
+
+export function* replaceDraftFilesSteps(storyId: string, files: StoryFileInput[]): Steps<DBStoryDraftFile[]> {
+	yield* write((executor) => executor.delete(s.storyDraftFile).where(eq(s.storyDraftFile.storyId, storyId)));
+	return yield* seedDraftFilesSteps(storyId, files);
 }
 
 export async function seedDraftFiles(
@@ -98,15 +113,20 @@ export async function seedDraftFiles(
 	files: StoryFileInput[],
 	executor: DBExecutor = db,
 ): Promise<DBStoryDraftFile[]> {
+	return runSteps(seedDraftFilesSteps(storyId, files), executor);
+}
+
+export function* seedDraftFilesSteps(storyId: string, files: StoryFileInput[]): Steps<DBStoryDraftFile[]> {
 	const normalized = normalizeFileSet(files);
 	if (normalized.length === 0) {
 		return [];
 	}
-	return executor
-		.insert(s.storyDraftFile)
-		.values(normalized.map((file) => ({ storyId, ...file })))
-		.returning()
-		.execute();
+	return yield* rows((executor) =>
+		executor
+			.insert(s.storyDraftFile)
+			.values(normalized.map((file) => ({ storyId, ...file })))
+			.returning(),
+	);
 }
 
 export function listVersionFiles(storyVersionId: string, executor: DBExecutor = db): Promise<StoryFileWithContent[]> {
@@ -150,59 +170,54 @@ type CutVersionInput = {
 	versionNumber?: number;
 } & VersionProvenance;
 
-/** Runs inside the caller's transaction when given one, so a draft write and its version land together. */
 export async function cutVersionFromDraft(
 	data: CutVersionInput,
-	transaction?: DBTransaction,
 ): Promise<{ version: DBStoryVersion; files: DBStoryFile[] }> {
-	return transaction ? cutVersion(data, transaction) : db.transaction((tx) => cutVersion(data, tx));
+	return runStepsInTransaction(() => cutVersionFromDraftSteps(data));
 }
 
-async function cutVersion(
+export function* cutVersionFromDraftSteps(
 	data: CutVersionInput,
-	tx: DBTransaction,
-): Promise<{ version: DBStoryVersion; files: DBStoryFile[] }> {
-	const draft = await listDraftFiles(data.storyId, tx);
+): Steps<{ version: DBStoryVersion; files: DBStoryFile[] }> {
+	const draft = yield* listDraftFilesSteps(data.storyId);
 	if (draft.length === 0) {
 		throw new StoryFileLimitError('The story has no draft files to publish.');
 	}
 
-	await upsertFileBlobs(
-		draft.map((file) => file.content),
-		tx,
+	yield* upsertFileBlobs(draft.map((file) => file.content));
+
+	const [version] = yield* rows((executor) => {
+		const nextVersion = executor
+			.select({ v: sql<number>`coalesce(max(${s.storyVersion.version}), 0) + 1` })
+			.from(s.storyVersion)
+			.where(eq(s.storyVersion.storyId, data.storyId));
+		return executor
+			.insert(s.storyVersion)
+			.values({
+				storyId: data.storyId,
+				code: '',
+				action: data.action,
+				source: data.source,
+				origin: data.origin,
+				authorId: data.authorId,
+				sourceChatId: data.sourceChatId,
+				version: data.versionNumber ?? sql`(${nextVersion})`,
+			})
+			.returning();
+	});
+
+	const files = yield* rows((executor) =>
+		executor
+			.insert(s.storyFile)
+			.values(
+				draft.map((file) => ({
+					storyVersionId: version.id,
+					path: file.path,
+					contentHash: hashContent(file.content),
+				})),
+			)
+			.returning(),
 	);
-
-	const nextVersion = tx
-		.select({ v: sql<number>`coalesce(max(${s.storyVersion.version}), 0) + 1` })
-		.from(s.storyVersion)
-		.where(eq(s.storyVersion.storyId, data.storyId));
-
-	const [version] = await tx
-		.insert(s.storyVersion)
-		.values({
-			storyId: data.storyId,
-			code: '',
-			action: data.action,
-			source: data.source,
-			origin: data.origin,
-			authorId: data.authorId,
-			sourceChatId: data.sourceChatId,
-			version: data.versionNumber ?? sql`(${nextVersion})`,
-		})
-		.returning()
-		.execute();
-
-	const files = await tx
-		.insert(s.storyFile)
-		.values(
-			draft.map((file) => ({
-				storyVersionId: version.id,
-				path: file.path,
-				contentHash: hashContent(file.content),
-			})),
-		)
-		.returning()
-		.execute();
 
 	return { version, files };
 }
@@ -231,7 +246,7 @@ export async function deleteUnreferencedFileBlobs(createdBefore: Date): Promise<
 }
 
 /** Reusing an existing blob refreshes its age, so the cleanup of old unreferenced blobs cannot take it mid-publish. */
-async function upsertFileBlobs(contents: string[], executor: DBExecutor): Promise<void> {
+function* upsertFileBlobs(contents: string[]): Steps<void> {
 	const unique = new Map(contents.map((content) => [hashContent(content), content]));
 	const values = [...unique.entries()].map(([contentHash, content]) => ({
 		contentHash,
@@ -241,11 +256,12 @@ async function upsertFileBlobs(contents: string[], executor: DBExecutor): Promis
 	if (values.length === 0) {
 		return;
 	}
-	await executor
-		.insert(s.storyFileBlob)
-		.values(values)
-		.onConflictDoUpdate({ target: s.storyFileBlob.contentHash, set: { createdAt: new Date() } })
-		.execute();
+	yield* write((executor) =>
+		executor
+			.insert(s.storyFileBlob)
+			.values(values)
+			.onConflictDoUpdate({ target: s.storyFileBlob.contentHash, set: { createdAt: new Date() } }),
+	);
 }
 
 export async function restoreDraftFromVersion(storyId: string, storyVersionId: string): Promise<DBStoryDraftFile[]> {
@@ -278,20 +294,25 @@ export async function setVersionBundle(
 	app: StoryApp,
 	executor: DBExecutor = db,
 ): Promise<void> {
+	await runSteps(setVersionBundleSteps(storyVersionId, app), executor);
+}
+
+export function* setVersionBundleSteps(storyVersionId: string, app: StoryApp): Steps<void> {
 	const row = {
 		kind: app.kind,
 		bundle: app.bundle,
 		pageShell: app.kind === 'html' ? app.pageShell : null,
 		bundleError: null,
 	};
-	await executor
-		.insert(s.storyBundle)
-		.values({ storyVersionId, ...row })
-		.onConflictDoUpdate({
-			target: s.storyBundle.storyVersionId,
-			set: { ...row, thumbnail: null, thumbnailTheme: null, builtAt: new Date() },
-		})
-		.execute();
+	yield* write((executor) =>
+		executor
+			.insert(s.storyBundle)
+			.values({ storyVersionId, ...row })
+			.onConflictDoUpdate({
+				target: s.storyBundle.storyVersionId,
+				set: { ...row, thumbnail: null, thumbnailTheme: null, builtAt: new Date() },
+			}),
+	);
 }
 
 export async function getVersionThumbnail(storyVersionId: string): Promise<VersionThumbnail | null> {
@@ -371,12 +392,13 @@ function assertNoFolderCollision(path: string, otherPaths: string[]): void {
 	}
 }
 
-async function assertFileCount(storyId: string, path: string, executor: DBExecutor) {
-	const [row] = await executor
-		.select({ count: sql<number>`count(*)` })
-		.from(s.storyDraftFile)
-		.where(and(eq(s.storyDraftFile.storyId, storyId), sql`${s.storyDraftFile.path} <> ${path}`))
-		.execute();
+function* assertFileCount(storyId: string, path: string): Steps<void> {
+	const [row] = yield* rows((executor) =>
+		executor
+			.select({ count: sql<number>`count(*)` })
+			.from(s.storyDraftFile)
+			.where(and(eq(s.storyDraftFile.storyId, storyId), sql`${s.storyDraftFile.path} <> ${path}`)),
+	);
 	if (Number(row?.count ?? 0) >= MAX_STORY_FILES) {
 		throw new StoryFileLimitError(`A story can hold at most ${MAX_STORY_FILES} files.`);
 	}
