@@ -47,3 +47,28 @@ def test_connect_uses_tunnel_host_and_port():
         password="secret",
     )
     assert result is backend
+
+
+def test_prepare_sync_metadata_preloads_tables_and_columns():
+    config = MysqlConfig(name="mysql", host="localhost", database="analytics", user="nao", password="secret")
+    conn = MagicMock()
+    table_cursor = MagicMock()
+    table_cursor.fetchall.return_value = [("orders", "Order facts")]
+    col_cursor = MagicMock()
+    col_cursor.fetchall.return_value = [
+        ("orders", "id", "bigint", "bigint", "NO", "Order ID"),
+        ("orders", "amount", "decimal(10,2)", "decimal", "YES", ""),
+    ]
+    conn.raw_sql.side_effect = [table_cursor, col_cursor]
+
+    config.prepare_sync_metadata(conn, {"analytics": ["orders"]})
+    ctx = config.create_context(conn, "analytics", "orders")
+
+    assert conn.raw_sql.call_count == 2
+    assert ctx.description() == "Order facts"
+    cols = ctx.columns()
+    assert [(c["name"], c["nullable"], c["description"]) for c in cols] == [
+        ("id", False, "Order ID"),
+        ("amount", True, None),
+    ]
+    assert conn.raw_sql.call_count == 2

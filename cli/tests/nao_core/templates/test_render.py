@@ -4,7 +4,35 @@ import json
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from nao_core.templates.render import render_template
+from nao_core.templates.render import discover_templates, render_all_templates, render_template
+
+
+class TestDiscoverAndBatchRender:
+    def test_discover_templates_prunes_excluded_directories(self, tmp_path: Path):
+        (tmp_path / "docs").mkdir()
+        (tmp_path / "docs" / "summary.md.j2").write_text("hi")
+        for excluded in ("databases", ".git", "templates", "node_modules"):
+            excluded_dir = tmp_path / excluded / "nested"
+            excluded_dir.mkdir(parents=True)
+            (excluded_dir / "ignored.md.j2").write_text("skip")
+
+        found = discover_templates(tmp_path)
+
+        assert found == [Path("docs/summary.md.j2")]
+
+    def test_render_all_templates_reuses_single_nao_context(self, tmp_path: Path):
+        (tmp_path / "one.md.j2").write_text("A: {{ nao.label }}")
+        (tmp_path / "two.md.j2").write_text("B: {{ nao.label }}")
+        nao = MagicMock(label="shared")
+
+        with patch("nao_core.templates.render.create_nao_context", return_value=nao) as mock_ctx:
+            result = render_all_templates(tmp_path, config=None, console=MagicMock())  # type: ignore[arg-type]
+
+        assert result.templates_rendered == 2
+        assert result.templates_failed == 0
+        mock_ctx.assert_called_once()
+        assert (tmp_path / "one.md").read_text() == "A: shared"
+        assert (tmp_path / "two.md").read_text() == "B: shared"
 
 
 class TestRenderTemplateToJsonFilter:

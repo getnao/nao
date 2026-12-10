@@ -7,7 +7,6 @@ from abc import ABC, abstractmethod
 from enum import Enum
 from typing import TYPE_CHECKING, cast
 
-import questionary
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from nao_core.config.databases.context import DEFAULT_PREVIEW_MAX_VALUE_LENGTH, MIN_PREVIEW_MAX_VALUE_LENGTH
@@ -16,6 +15,7 @@ if TYPE_CHECKING:
     from concurrent.futures import Executor
 
     import pandas as pd
+    import questionary
     from ibis import BaseBackend
 
 
@@ -55,6 +55,8 @@ class DatabaseType(str, Enum):
     @classmethod
     def choices(cls) -> list[questionary.Choice]:
         """Get questionary choices for all database types."""
+        import questionary
+
         return [questionary.Choice(cls._label(db), value=db.value) for db in cls]
 
 

@@ -9,9 +9,11 @@ For example: `docs/report.md.j2` → `docs/report.md`
 
 from __future__ import annotations
 
+import json
+import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from jinja2 import Environment, FileSystemLoader, TemplateError
 
@@ -21,6 +23,19 @@ if TYPE_CHECKING:
     from rich.console import Console
 
     from nao_core.config.base import NaoConfig
+
+DEFAULT_EXCLUDE_DIRS = frozenset(
+    {
+        "templates",
+        "databases",
+        ".git",
+        ".venv",
+        "venv",
+        "node_modules",
+        "__pycache__",
+        ".nao",
+    }
+)
 
 
 @dataclass
@@ -49,59 +64,22 @@ def discover_templates(
     project_path: Path,
     exclude_dirs: set[str] | None = None,
 ) -> list[Path]:
-    """Discover all `.j2` template files in the project.
-
-    Args:
-        project_path: Path to the nao project root.
-        exclude_dirs: Directory names to exclude (default: templates, .git, node_modules, etc.)
-
-    Returns:
-        List of paths to `.j2` files relative to project_path.
-    """
-    if exclude_dirs is None:
-        exclude_dirs = {
-            "templates",  # Don't process database template overrides
-            ".git",
-            ".venv",
-            "venv",
-            "node_modules",
-            "__pycache__",
-            ".nao",
-        }
-
+    """Discover all `.j2` template files in the project, pruning excluded subtrees in-place."""
+    excluded = DEFAULT_EXCLUDE_DIRS if exclude_dirs is None else exclude_dirs
     templates: list[Path] = []
+    root_str = str(project_path)
 
-    for path in project_path.rglob("*.j2"):
-        # Skip excluded directories
-        if any(excluded in path.parts for excluded in exclude_dirs):
-            continue
-
-        # Store relative path
-        templates.append(path.relative_to(project_path))
+    for dirpath, dirnames, filenames in os.walk(root_str):
+        dirnames[:] = [name for name in dirnames if name not in excluded]
+        rel_dir = os.path.relpath(dirpath, root_str)
+        for filename in filenames:
+            if filename.endswith(".j2"):
+                templates.append(Path(filename) if rel_dir == "." else Path(rel_dir, filename))
 
     return sorted(templates)
 
 
-def render_template(
-    template_path: Path,
-    project_path: Path,
-    config: NaoConfig,
-) -> Path:
-    """Render a single template file.
-
-    Args:
-        template_path: Path to the template file (relative to project_path).
-        project_path: Path to the nao project root.
-        config: The nao configuration.
-
-    Returns:
-        Path to the rendered output file.
-
-    Raises:
-        TemplateError: If template rendering fails.
-    """
-    import json
-
+def _create_render_environment(project_path: Path, config: NaoConfig) -> tuple[Environment, Any]:
     env = Environment(
         loader=FileSystemLoader(str(project_path)),
         autoescape=False,
@@ -109,10 +87,23 @@ def render_template(
         lstrip_blocks=True,
         keep_trailing_newline=True,
     )
-
     nao = create_nao_context(config, project_path=project_path)
     env.filters["to_json"] = lambda v, indent=None: json.dumps(v, indent=indent, default=str, ensure_ascii=False)
     nao.file.register_filters(env)
+    return env, nao
+
+
+def render_template(
+    template_path: Path,
+    project_path: Path,
+    config: NaoConfig,
+    *,
+    env: Environment | None = None,
+    nao: Any | None = None,
+) -> Path:
+    """Render a single template file."""
+    if env is None or nao is None:
+        env, nao = _create_render_environment(project_path, config)
 
     template = env.get_template(str(template_path))
     rendered = template.render(nao=nao)
@@ -129,16 +120,7 @@ def render_all_templates(
     config: NaoConfig,
     console: "Console | None" = None,
 ) -> TemplateRenderResult:
-    """Discover and render all user templates in the project.
-
-    Args:
-        project_path: Path to the nao project root.
-        config: The nao configuration.
-        console: Optional Rich console for output.
-
-    Returns:
-        TemplateRenderResult with statistics about what was rendered.
-    """
+    """Discover and render all user templates in the project."""
     from rich.console import Console
 
     if console is None:
@@ -154,12 +136,13 @@ def render_all_templates(
             errors=[],
         )
 
+    env, nao = _create_render_environment(project_path, config)
     rendered_files: list[str] = []
     errors: list[str] = []
 
     for template_path in templates:
         try:
-            output_path = render_template(template_path, project_path, config)
+            output_path = render_template(template_path, project_path, config, env=env, nao=nao)
             rendered_files.append(str(output_path.relative_to(project_path)))
             console.print(f"  [dim]→[/dim] {template_path} [dim]→[/dim] {output_path.name}")
         except TemplateError as e:

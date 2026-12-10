@@ -387,3 +387,65 @@ def test_sync_places_a_blogpost_under_blog(tmp_path: Path):
         provider.sync([cloud_config(pages=["100"])], tmp_path)
 
     assert (tmp_path / "space=ENG" / "blog" / "release-100.md").exists()
+
+
+def test_get_pages_batches_ids_in_single_cql_request():
+    requests: list[httpx.Request] = []
+    payload = {
+        "results": [search_result("42"), search_result("99"), search_result("777")],
+        "_links": {"base": SITE_URL},
+    }
+
+    with client_serving(payload, requests) as client:
+        fetched = client.get_pages(["42", "99", "42"])
+
+    assert len(requests) == 1
+    assert requests[0].url.params["cql"] == "id in (42,99)"
+    assert set(fetched) == {"42", "99"}
+
+
+def test_get_pages_rejects_non_numeric_id_before_requesting():
+    requests: list[httpx.Request] = []
+
+    with (
+        client_serving({"results": []}, requests) as client,
+        pytest.raises(ValueError, match="not a Confluence page ID"),
+    ):
+        client.get_pages(["42", "bad-id"])
+
+    assert requests == []
+
+
+def test_fetch_pages_batches_and_falls_back_for_missing_ids():
+    from typing import Any, cast
+
+    from nao_core.commands.sync.providers.confluence.provider import fetch_pages
+
+    class BatchClient(FakeClient):
+        def __init__(self, pages_map: dict[str, ConfluencePage]):
+            super().__init__(pages_map)
+            self.batches: list[list[str]] = []
+
+        def get_pages(self, page_ids: list[str]) -> dict[str, ConfluencePage]:
+            self.batches.append(list(page_ids))
+            return {pid: self._pages[pid] for pid in page_ids if pid == "100" and pid in self._pages}
+
+    client = BatchClient({"100": page("100", title="First"), "200": page("200", title="Second")})
+
+    fetched, failed = fetch_pages(cast(Any, client), ["100", "200", "404"], threads=1)
+
+    assert client.batches == [["100", "200", "404"]]
+    assert client.fetched == ["200", "404"]
+    assert [p.id for p in fetched] == ["100", "200"]
+    assert failed == 1
+
+
+def test_read_frontmatter_reads_only_header_without_loading_large_body(tmp_path: Path):
+    file_path = tmp_path / "large.md"
+    doc = render_document(page("100", title="Big Doc", version=12)) + ("x" * 200_000)
+    file_path.write_text(doc, encoding="utf-8")
+
+    meta = read_frontmatter(file_path)
+
+    assert meta["id"] == "100"
+    assert meta["version"] == 12

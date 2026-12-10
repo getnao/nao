@@ -31,7 +31,7 @@ class AthenaDatabaseContext(DatabaseContext):
     def _fetch_top_values(self, col: dict) -> list[dict]:
         col_sql = self._quote(col["name"])
         table_sql = f"{self._quote(self._schema)}.{self._quote(self._table_name)}"
-        partition_filter = self._partition_filter()
+        partition_filter = self._cached_partition_filter()
         where_clause = f"WHERE {partition_filter}" if partition_filter else ""
 
         query = f"""

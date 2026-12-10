@@ -537,6 +537,49 @@ def test_query_history_fields_loaded_from_yaml_dict():
     assert db.get_query_history_sql(7) == "SELECT q AS query_text FROM log WHERE ts > now() - interval '7 days'"
 
 
+def test_postgres_prepare_sync_metadata_preloads_schema_in_bulk():
+    from unittest.mock import MagicMock
+
+    from nao_core.config.databases.postgres import PostgresConfig
+
+    config = PostgresConfig(
+        name="pg",
+        host="localhost",
+        database="analytics",
+        user="nao",
+        password="secret",
+    )
+    conn = MagicMock()
+    table_cursor = MagicMock()
+    table_cursor.fetchall.return_value = [
+        ("users", "User table", 5000),
+        ("empty_unanalyzed", None, None),
+    ]
+    col_cursor = MagicMock()
+    col_cursor.fetchall.return_value = [
+        ("users", "id", "integer", True, "Primary key"),
+        ("users", "email", "text", False, None),
+        ("empty_unanalyzed", "id", "integer", True, None),
+    ]
+    conn.table.return_value.count.return_value.execute.return_value = 0
+    conn.raw_sql.side_effect = [table_cursor, col_cursor]
+
+    config.prepare_sync_metadata(conn, {"public": ["users", "empty_unanalyzed"]})
+    users_ctx = config.create_context(conn, "public", "users")
+    empty_ctx = config.create_context(conn, "public", "empty_unanalyzed")
+
+    assert conn.raw_sql.call_count == 2
+    assert users_ctx.description() == "User table"
+    assert users_ctx.row_count() == 5000
+    assert users_ctx.columns() == [
+        {"name": "id", "type": "int32 NOT NULL", "nullable": False, "description": "Primary key"},
+        {"name": "email", "type": "string", "nullable": True, "description": None},
+    ]
+    assert conn.raw_sql.call_count == 2
+    assert empty_ctx.row_count() == 0
+    conn.table.return_value.count.return_value.execute.assert_called_once()
+
+
 def _duckdb(**fields) -> DuckDBConfig:
     return DuckDBConfig(name="test-db", path=":memory:", **fields)
 

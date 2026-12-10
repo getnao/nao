@@ -696,3 +696,12 @@ class TestDefaultTemplatesDir:
             template_path = databases_dir / filename
             assert template_path.exists(), f"Missing default template: {filename}"
             assert template_path.stat().st_size > 0, f"Empty template: {filename}"
+
+    def test_engine_caches_llm_client_across_prompt_calls(self, tmp_path: Path, monkeypatch):
+        fake_anthropic = _install_fake_anthropic(monkeypatch, text="ok")
+        engine = _engine_with_template(tmp_path, "{{ prompt(msg) }}", llm_config=_anthropic_llm())
+
+        assert engine.render("test.j2", msg="first") == "ok"
+        assert engine.render("test.j2", msg="second") == "ok"
+        assert fake_anthropic.Anthropic.call_count == 1
+        assert fake_anthropic.Anthropic.return_value.messages.create.call_count == 2

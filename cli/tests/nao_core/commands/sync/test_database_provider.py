@@ -304,6 +304,48 @@ class TestFetchQueryHistoryFiltering:
         conn.raw_sql.assert_not_called()
 
 
+class TestSyncConcurrencyAndPooling:
+    def test_parallel_list_tables_and_per_thread_connections_for_db_api_backends(self, tmp_path: Path):
+        from nao_core.commands.sync.providers.databases.provider import sync_database
+        from nao_core.config.databases.base import DatabaseTemplate
+
+        connections: list[MagicMock] = []
+
+        def make_conn():
+            conn = MagicMock()
+            conn.list_tables.side_effect = lambda database: [f"{database}_t1"]
+            connections.append(conn)
+            return conn
+
+        config = _database("pg", "analytics", type="postgres", templates=[DatabaseTemplate.COLUMNS])
+        config.connect.side_effect = make_conn
+        config.get_schemas.return_value = ["s1", "s2", "s3"]
+        config.matches_pattern.return_value = True
+        config.get_semantic_views.return_value = []
+        config.exclude_columns = []
+        config.query_history_days = None
+
+        engine = MagicMock()
+        engine.list_templates.return_value = ["databases/columns.md.j2"]
+        engine.render.return_value = "# rendered"
+
+        progress = MagicMock()
+        progress.add_task.return_value = "task"
+
+        with (
+            patch(f"{PROVIDER_MODULE}.get_template_engine", return_value=engine),
+            patch(f"{PROVIDER_MODULE}.UI._console"),
+        ):
+            from concurrent.futures import ThreadPoolExecutor
+
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                state = sync_database(config, tmp_path, progress, pool=pool)
+
+        assert state.tables_synced == 3
+        assert len(connections) >= 2
+        assert all(conn.disconnect.call_count == 1 for conn in connections)
+
+
 def _database(name: str, database_name: str | None = None, **attributes) -> MagicMock:
     database = MagicMock(**attributes)
     database.name = name

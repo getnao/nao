@@ -115,6 +115,25 @@ def test_neither_template_due_skips_profiling_compute(tmp_path):
     engine.render.assert_not_called()
 
 
+def test_ai_summary_without_profiling_template_skips_profiling_compute(tmp_path):
+    config, context, engine, _ = create_sync_setup(
+        ProfilingRefreshPolicy.ALWAYS,
+        ProfilingRefreshPolicy.ALWAYS,
+    )
+    config.templates = [DatabaseTemplate.COLUMNS, DatabaseTemplate.AI_SUMMARY]
+    engine.list_templates.return_value = [
+        "databases/columns.md.j2",
+        "databases/ai_summary.md.j2",
+    ]
+
+    run_sync(config, engine, tmp_path)
+
+    context.profiling.assert_not_called()
+    summary_calls = [call for call in engine.render.call_args_list if "ai_summary" in call.args[0]]
+    assert len(summary_calls) == 1
+    assert summary_calls[0].kwargs["profiling"] is None
+
+
 def test_failed_render_keeps_previous_file(tmp_path):
     config, _, engine, _ = create_sync_setup(
         ProfilingRefreshPolicy.ALWAYS,

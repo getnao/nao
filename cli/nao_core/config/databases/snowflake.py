@@ -6,17 +6,27 @@ import re
 from enum import Enum
 from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import Field
+from pydantic import Field, PrivateAttr
 
 from nao_core.config.exceptions import InitError
 from nao_core.ui import UI, ask_confirm, ask_text
 
 if TYPE_CHECKING:
+    from concurrent.futures import Executor
+
     import pandas as pd
     from ibis import BaseBackend
 
 from .base import DatabaseConfig
-from .context import DatabaseContext
+from .context import (
+    METADATA_IN_CLAUSE_BATCH_SIZE,
+    DatabaseContext,
+    TableSyncMetadata,
+    chunked,
+    format_ibis_type,
+    preload_schema_metadata,
+    sql_string_literal,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -27,25 +37,38 @@ class SnowflakeAuthMode(str, Enum):
 
 
 class SnowflakeDatabaseContext(DatabaseContext):
-    """Snowflake context with clustering key and description discovery."""
+    """Snowflake context with clustering key, description discovery, and bulk metadata support."""
 
-    def partition_columns(self) -> list[str]:
+    def __init__(
+        self,
+        conn: BaseBackend,
+        schema: str,
+        table_name: str,
+        metadata: TableSyncMetadata | None = None,
+    ):
+        super().__init__(conn, schema, table_name)
+        self._metadata = metadata
+
+    def _fetch_partition_columns(self) -> list[str]:
         return []
 
-    def clustering_columns(self) -> list[str]:
+    def _fetch_clustering_columns(self) -> list[str]:
+        if self._metadata is not None and self._metadata.clustering_columns is not None:
+            return list(self._metadata.clustering_columns)
         try:
-            return self._filter_excluded_names(
-                _get_snowflake_clustering_columns(self._conn, self._schema, self._table_name)
-            )
+            return _get_snowflake_clustering_columns(self._conn, self._schema, self._table_name)
         except Exception:
             logger.debug("Failed to fetch clustering keys for %s.%s", self._schema, self._table_name)
             return []
 
-    def description(self) -> str | None:
+    def _fetch_description(self) -> str | None:
+        if self._metadata is not None:
+            return self._metadata.description
         try:
             query = f"""
                 SELECT COMMENT FROM INFORMATION_SCHEMA.TABLES
-                WHERE TABLE_SCHEMA = '{self._schema}' AND TABLE_NAME = '{self._table_name}'
+                WHERE TABLE_SCHEMA = {sql_string_literal(self._schema)}
+                  AND TABLE_NAME = {sql_string_literal(self._table_name)}
             """
             row = self._conn.raw_sql(query).fetchone()  # type: ignore[union-attr]
             if row and row[0]:
@@ -54,8 +77,10 @@ class SnowflakeDatabaseContext(DatabaseContext):
             pass
         return None
 
-    def columns(self) -> list[dict[str, Any]]:
-        cols = super().columns()
+    def _load_columns(self) -> list[dict[str, Any]]:
+        if self._metadata is not None and self._metadata.columns is not None:
+            return [dict(col) for col in self._metadata.columns]
+        cols = self._load_base_columns()
         try:
             col_descs = self._fetch_column_descriptions()
             for col in cols:
@@ -65,10 +90,16 @@ class SnowflakeDatabaseContext(DatabaseContext):
             pass
         return cols
 
+    def row_count(self) -> int:
+        if self._row_count_cache is None and self._metadata is not None and self._metadata.row_count is not None:
+            self._row_count_cache = self._metadata.row_count
+        return super().row_count()
+
     def _fetch_column_descriptions(self) -> dict[str, str]:
         query = f"""
             SELECT COLUMN_NAME, COMMENT FROM INFORMATION_SCHEMA.COLUMNS
-            WHERE TABLE_SCHEMA = '{self._schema}' AND TABLE_NAME = '{self._table_name}'
+            WHERE TABLE_SCHEMA = {sql_string_literal(self._schema)}
+              AND TABLE_NAME = {sql_string_literal(self._table_name)}
               AND COMMENT IS NOT NULL AND COMMENT != ''
         """
         rows = self._conn.raw_sql(query).fetchall()  # type: ignore[union-attr]
@@ -85,6 +116,81 @@ class SnowflakeDatabaseContext(DatabaseContext):
         if cols:
             return f'"{cols[0]}" >= DATEADD(day, -30, CURRENT_DATE())'
         return ""
+
+
+def _format_snowflake_type(raw_type: str, precision: Any, scale: Any, *, nullable: bool) -> str:
+    type_spec = raw_type
+    if raw_type.upper() == "NUMBER" and precision is not None and scale is not None:
+        type_spec = f"NUMBER({int(precision)}, {int(scale)})"
+    return format_ibis_type("SnowflakeType", type_spec, nullable=nullable)
+
+
+def _fetch_snowflake_schema_metadata(
+    conn: BaseBackend,
+    schema: str,
+    table_names: list[str],
+) -> dict[str, TableSyncMetadata]:
+    """Fetch table comments, clustering keys, row counts, and columns per Snowflake schema."""
+    schema_lit = sql_string_literal(schema)
+    descriptions: dict[str, str | None] = {}
+    clustering_map: dict[str, list[str]] = {}
+    row_counts: dict[str, int | None] = {}
+    columns_map: dict[str, list[dict[str, Any]]] = {}
+
+    for batch in chunked(sorted(table_names), METADATA_IN_CLAUSE_BATCH_SIZE):
+        values = ", ".join(sql_string_literal(t) for t in batch)
+        try:
+            table_query = f"""
+                SELECT TABLE_NAME, COMMENT, CLUSTERING_KEY, ROW_COUNT
+                FROM INFORMATION_SCHEMA.TABLES
+                WHERE TABLE_SCHEMA = {schema_lit}
+                  AND TABLE_NAME IN ({values})
+            """
+            for row in conn.raw_sql(table_query).fetchall():  # type: ignore[union-attr]
+                table_name = str(row[0])
+                descriptions[table_name] = str(row[1]).strip() or None if row[1] else None
+                clustering_map[table_name] = _parse_clustering_key(str(row[2])) if row[2] else []
+                row_counts[table_name] = int(row[3]) if row[3] is not None else None
+        except Exception:
+            logger.debug("Failed to bulk-fetch Snowflake table metadata for schema %s", schema)
+            return {}
+
+        try:
+            col_query = f"""
+                SELECT TABLE_NAME, COLUMN_NAME, DATA_TYPE, IS_NULLABLE, NUMERIC_PRECISION, NUMERIC_SCALE, COMMENT
+                FROM INFORMATION_SCHEMA.COLUMNS
+                WHERE TABLE_SCHEMA = {schema_lit}
+                  AND TABLE_NAME IN ({values})
+                ORDER BY TABLE_NAME, ORDINAL_POSITION
+            """
+            for row in conn.raw_sql(col_query).fetchall():  # type: ignore[union-attr]
+                table_name = str(row[0])
+                col_name = str(row[1])
+                raw_type = str(row[2])
+                nullable = str(row[3]).upper() == "YES"
+                col_desc = str(row[6]).strip() or None if row[6] else None
+                columns_map.setdefault(table_name, []).append(
+                    {
+                        "name": col_name,
+                        "type": _format_snowflake_type(raw_type, row[4], row[5], nullable=nullable),
+                        "nullable": nullable,
+                        "description": col_desc,
+                    }
+                )
+        except Exception:
+            logger.debug("Failed to bulk-fetch Snowflake column metadata for schema %s", schema)
+            return {}
+
+    result: dict[str, TableSyncMetadata] = {}
+    for table_name in table_names:
+        if table_name in columns_map:
+            result[table_name] = TableSyncMetadata(
+                columns=columns_map[table_name],
+                description=descriptions.get(table_name),
+                row_count=row_counts.get(table_name),
+                clustering_columns=clustering_map.get(table_name, []),
+            )
+    return result
 
 
 def _get_snowflake_clustering_columns(conn: BaseBackend, schema: str, table: str) -> list[str]:
@@ -174,6 +280,8 @@ class SnowflakeConfig(DatabaseConfig):
             "e.g. Okta or Microsoft Entra ID); the configured account then only serves nao sync and SQL validation."
         ),
     )
+
+    _schema_metadata: dict[str, dict[str, TableSyncMetadata]] = PrivateAttr(default_factory=dict)
 
     @classmethod
     def promptConfig(cls) -> "SnowflakeConfig":
@@ -375,8 +483,24 @@ class SnowflakeConfig(DatabaseConfig):
         schemas = [s for s in schemas if s != "INFORMATION_SCHEMA"]
         return [s for s in schemas if self._schema_matches(s)]
 
+    def prepare_sync_metadata(
+        self,
+        conn: BaseBackend,
+        schema_tables: dict[str, list[str]],
+        pool: Executor | None = None,
+    ) -> None:
+        self._schema_metadata = preload_schema_metadata(
+            schema_tables,
+            None,
+            lambda schema, tables: _fetch_snowflake_schema_metadata(conn, schema, tables),
+        )
+
+    def clear_sync_metadata(self) -> None:
+        self._schema_metadata = {}
+
     def create_context(self, conn: BaseBackend, schema: str, table_name: str) -> SnowflakeDatabaseContext:
-        return SnowflakeDatabaseContext(conn, schema, table_name)
+        metadata = self._schema_metadata.get(schema, {}).get(table_name)
+        return SnowflakeDatabaseContext(conn, schema, table_name, metadata=metadata)
 
     def get_semantic_views(self, conn: BaseBackend, schema: str) -> list[dict[str, str]]:
         """Fetch semantic views from a Snowflake schema."""

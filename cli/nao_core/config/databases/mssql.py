@@ -75,14 +75,14 @@ class MssqlDatabaseContext(DatabaseContext):
 
     def _distinct_count_sql(self, col_sql: str) -> str:
         table_sql = f"{self._quote(self._schema)}.{self._quote(self._table_name)}"
-        partition_filter = self._partition_filter()
+        partition_filter = self._cached_partition_filter()
         where_clause = f"WHERE {partition_filter}" if partition_filter else ""
         return f"(SELECT COUNT(DISTINCT {col_sql}) FROM {table_sql} {where_clause})"
 
     def _build_top_values_query(self, col: dict) -> str:
         col_sql = self._quote(col["name"])
         table_sql = f"{self._quote(self._schema)}.{self._quote(self._table_name)}"
-        partition_filter = self._partition_filter()
+        partition_filter = self._cached_partition_filter()
         where_clause = f"WHERE {partition_filter}" if partition_filter else ""
         return f"""
             SELECT TOP 10 {col_sql} AS value, COUNT(*) AS cnt

@@ -95,6 +95,33 @@ def test_disconnect_releases_the_file_for_other_writers(duckdb_config: DuckDBCon
     writer.close()
 
 
+def test_prepare_sync_metadata_preloads_columns_and_comments(tmp_path: Path) -> None:
+    db_path = tmp_path / "meta.duckdb"
+    _seed_database(
+        db_path,
+        """
+        CREATE TABLE orders (id INTEGER NOT NULL, total DOUBLE);
+        COMMENT ON TABLE orders IS 'Customer orders';
+        COMMENT ON COLUMN orders.total IS 'Order total in USD';
+        INSERT INTO orders VALUES (1, 10.5), (2, 20.0);
+        """,
+    )
+    config = DuckDBConfig(name="duck", path=str(db_path))
+    conn = cast(Any, config.connect())
+    try:
+        config.prepare_sync_metadata(conn, {"main": ["orders"]})
+        ctx = config.create_context(conn, "main", "orders")
+        assert ctx.description() == "Customer orders"
+        assert ctx.columns() == [
+            {"name": "id", "type": "int32 NOT NULL", "nullable": False, "description": None},
+            {"name": "total", "type": "float64", "nullable": True, "description": "Order total in USD"},
+        ]
+        assert ctx.row_count() == 2
+        assert len(ctx.preview(5)) == 2
+    finally:
+        conn.disconnect()
+
+
 def _seed_database(path: Path, statement: str) -> None:
     seed = duckdb.connect(str(path))
     seed.execute(statement)

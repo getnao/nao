@@ -358,6 +358,38 @@ class TestColumnMetadata:
         opted_in = _base_config(tolerate_unreadable_system_tables=True)
         assert opted_in.create_context(conn, "analytics", "users")._describe_fallback is True
 
+    def test_prepare_sync_metadata_preloads_system_tables_in_bulk(self) -> None:
+        config = _base_config()
+        conn = MagicMock(name="conn")
+
+        def query_result(cols: list[str], rows: list[tuple[Any, ...]]) -> MagicMock:
+            result = MagicMock()
+            result.column_names = cols
+            result.result_rows = rows
+            return result
+
+        table_cur = query_result(
+            ["name", "comment", "engine", "partition_key", "primary_key", "sorting_key", "sampling_key", "total_rows"],
+            [("events", "Event stream", "MergeTree", "toYYYYMM(ts)", "id", "id", "", 900)],
+        )
+        col_cur = query_result(
+            ["table", "name", "type", "default_kind", "default_expression", "comment"],
+            [("events", "id", "UInt64", "", "", "Event ID")],
+        )
+        empty_cur = query_result(["name"], [])
+        conn.raw_sql.side_effect = [table_cur, col_cur, empty_cur, empty_cur, empty_cur]
+
+        config.prepare_sync_metadata(conn, {"default": ["events"]})
+        ctx = config.create_context(conn, "default", "events")
+
+        assert conn.raw_sql.call_count == 5
+        assert ctx.description() == "Event stream"
+        assert ctx.row_count() == 900
+        assert ctx.columns()[0]["name"] == "id"
+        indexes = ctx.indexes()
+        assert indexes is not None and "MergeTree" in indexes
+        assert conn.raw_sql.call_count == 5
+
 
 @contextmanager
 def _stubbed_http_client(raise_on: str) -> Iterator[type[_FakeHttpClient]]:

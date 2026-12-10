@@ -8,16 +8,24 @@ import threading
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import Field
+from pydantic import Field, PrivateAttr
 
 from nao_core.config.exceptions import InitError
 from nao_core.ui import ask_text
 
 if TYPE_CHECKING:
+    from concurrent.futures import Executor
+
     from ibis import BaseBackend
 
 from .base import DatabaseAccessor, DatabaseConfig
-from .context import DatabaseContext
+from .context import (
+    METADATA_IN_CLAUSE_BATCH_SIZE,
+    DatabaseContext,
+    TableSyncMetadata,
+    chunked,
+    preload_schema_metadata,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -540,13 +548,23 @@ class ClickHouseDatabaseContext(DatabaseContext):
     use the no-SELECT path (SHOW CREATE TABLE + system.columns) for all later operations on that table.
     """
 
-    def __init__(self, conn: BaseBackend, schema: str, table_name: str, describe_fallback: bool = False):
+    def __init__(
+        self,
+        conn: BaseBackend,
+        schema: str,
+        table_name: str,
+        describe_fallback: bool = False,
+        metadata: TableSyncMetadata | None = None,
+    ):
         super().__init__(conn, schema, table_name)
         self._direct_select_disallowed: bool = False
-        self._is_dictionary_obj: bool | None = None
+        self._is_dictionary_obj: bool | None = metadata.is_dictionary if metadata is not None else None
         self._describe_fallback = describe_fallback
+        self._metadata = metadata
 
     def _column_metadata(self) -> list[dict[str, Any]] | None:
+        if self._metadata is not None and self._metadata.columns is not None:
+            return [dict(col) for col in self._metadata.columns]
         return _column_metadata(self._conn, self._schema, self._table_name, self._describe_fallback)
 
     @staticmethod
@@ -560,11 +578,15 @@ class ClickHouseDatabaseContext(DatabaseContext):
             self._is_dictionary_obj = _is_dictionary(self._conn, self._schema, self._table_name)
         return self._is_dictionary_obj
 
-    def description(self) -> str | None:
+    def _fetch_description(self) -> str | None:
+        if self._metadata is not None:
+            return self._metadata.description
         return _get_table_comment(self._conn, self._schema, self._table_name)
 
-    def indexes(self) -> str | None:
+    def _fetch_indexes(self) -> str | None:
         """Return concise index/storage metadata, preferring system tables over DDL parsing."""
+        if self._metadata is not None and self._metadata.indexes is not None:
+            return self._metadata.indexes
         if self.is_dictionary:
             system_summary = _dictionary_indexes_from_system(self._conn, self._schema, self._table_name)
             if system_summary:
@@ -579,11 +601,17 @@ class ClickHouseDatabaseContext(DatabaseContext):
 
     def row_count(self) -> int:
         """Return row count; for stream-like engines (Kafka/RabbitMQ/FileLog) direct SELECT is disallowed, return 0."""
+        if self._row_count_cache is not None:
+            return self._row_count_cache
+        if self._metadata is not None and self._metadata.row_count is not None:
+            self._row_count_cache = self._metadata.row_count
+            return self._row_count_cache
         if self.is_dictionary:
             # Dictionary reads can fail when SOURCE credentials differ from sync credentials.
             # Try a normal count first, then degrade gracefully.
             try:
-                return self.table.count().execute()
+                self._row_count_cache = self.table.count().execute()
+                return self._row_count_cache
             except Exception as e:
                 logger.debug(
                     "ClickHouse dictionary row_count failed for %s.%s: %s; returning 0",
@@ -591,11 +619,13 @@ class ClickHouseDatabaseContext(DatabaseContext):
                     self._table_name,
                     e,
                 )
+                self._row_count_cache = 0
                 return 0
         if self._direct_select_disallowed:
             return 0
         try:
-            return self.table.count().execute()
+            self._row_count_cache = self.table.count().execute()
+            return self._row_count_cache
         except Exception as e:
             if _is_direct_select_disallowed(e):
                 self._direct_select_disallowed = True
@@ -604,11 +634,16 @@ class ClickHouseDatabaseContext(DatabaseContext):
                     self._schema,
                     self._table_name,
                 )
+                self._row_count_cache = 0
                 return 0
             raise
 
     def column_count(self) -> int:
         """Return column count; for stream-like engines use system.columns if table.schema() is disallowed."""
+        if self._columns_cache is not None:
+            return len(self._filter_excluded_columns(self._columns_cache))
+        if self._metadata is not None and self._metadata.columns is not None:
+            return len(self.columns())
         if self._direct_select_disallowed:
             return len(self._column_metadata() or [])
         try:
@@ -628,6 +663,8 @@ class ClickHouseDatabaseContext(DatabaseContext):
         return self._filter_excluded_columns(self._columns_cache)
 
     def _load_columns(self) -> list[dict[str, Any]] | None:
+        if self._metadata is not None and self._metadata.columns is not None:
+            return [dict(col) for col in self._metadata.columns]
         if self._direct_select_disallowed:
             return self._column_metadata()
         try:
@@ -691,7 +728,7 @@ class ClickHouseDatabaseContext(DatabaseContext):
             return [tuple(row) for row in result.result_rows]
         return super()._fetchall(result)
 
-    def preview(self, limit: int = 10) -> list[dict[str, Any]]:
+    def _fetch_preview(self, limit: int = 10) -> list[dict[str, Any]]:
         """Return preview rows by building SELECT from table definition.
 
         Uses the table schema (same info as SHOW CREATE TABLE) to figure out
@@ -704,7 +741,11 @@ class ClickHouseDatabaseContext(DatabaseContext):
         # Aggregating engines can require FINAL or custom aggregation and can be
         # expensive to query for preview. Skip preview entirely for them.
         try:
-            engine = _get_table_engine(self._conn, self._schema, self._table_name)
+            engine = (
+                self._metadata.engine
+                if self._metadata is not None and self._metadata.engine is not None
+                else _get_table_engine(self._conn, self._schema, self._table_name)
+            )
             if engine and "aggregatingmergetree" in engine.lower():
                 logger.debug(
                     "ClickHouse preview skipped for AggregatingMergeTree engine on %s.%s",
@@ -715,21 +756,26 @@ class ClickHouseDatabaseContext(DatabaseContext):
         except Exception:
             pass
 
-        schema = self.table.schema()
+        if self._metadata is not None and self._metadata.columns is not None:
+            if any(_aggregate_function_name(col.get("type", "")) for col in self._metadata.columns):
+                logger.debug(
+                    "ClickHouse preview skipped for AggregateFunction table %s.%s",
+                    self._schema,
+                    self._table_name,
+                )
+                return []
+            select_parts = [f"`{col['name']}`" for col in self._metadata.columns]
+        else:
+            schema = self.table.schema()
+            if any(_aggregate_function_name(dtype) for dtype in schema.values()):
+                logger.debug(
+                    "ClickHouse preview skipped for AggregateFunction table %s.%s",
+                    self._schema,
+                    self._table_name,
+                )
+                return []
+            select_parts = [f"`{name}`" for name in schema]
 
-        # For tables defined with AggregateFunction columns, preview queries can be
-        # both expensive and tricky to express correctly. In this case we skip the
-        # preview entirely and return an empty list.
-        if any(_aggregate_function_name(dtype) for dtype in schema.values()):
-            logger.debug(
-                "ClickHouse preview skipped for AggregateFunction table %s.%s",
-                self._schema,
-                self._table_name,
-            )
-            return []
-
-        # AggregateFunction tables are skipped above; plain column selection is sufficient here.
-        select_parts = [f"`{name}`" for name in schema]
         quoted_table = f"`{self._schema}`.`{self._table_name}`"
         sql = f"SELECT {', '.join(select_parts)} FROM {quoted_table} LIMIT {limit}"
 
@@ -751,6 +797,175 @@ class ClickHouseDatabaseContext(DatabaseContext):
 
     def _cast_complex_to_string(self, col_sql: str) -> str:
         return f"toString({col_sql})"
+
+
+def _ch_escape(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("'", "''")
+
+
+def _format_clickhouse_table_index(
+    database: str,
+    table_name: str,
+    table_row: dict[str, Any],
+    projections: list[dict[str, Any]],
+    indices: list[dict[str, Any]],
+) -> str:
+    lines = [f"CREATE TABLE `{database}`.`{table_name}`"]
+    for label, key in (
+        ("ENGINE =", "engine"),
+        ("PARTITION BY", "partition_key"),
+        ("PRIMARY KEY", "primary_key"),
+        ("ORDER BY", "sorting_key"),
+        ("SAMPLE BY", "sampling_key"),
+    ):
+        value = _format_key_expr(table_row.get(key))
+        if value:
+            lines.append(f"{label} {value}")
+    if projections:
+        lines.append("PROJECTIONS:")
+        for proj in projections:
+            name = str(proj.get("name", "")).strip()
+            proj_type = str(proj.get("type", "")).strip()
+            p_sort = proj.get("sorting_key")
+            p_sort_str = ", ".join(map(str, p_sort)) if isinstance(p_sort, list) else str(p_sort or "").strip()
+            suffix = f" ORDER BY {p_sort_str}" if p_sort_str else ""
+            type_suffix = f" ({proj_type})" if proj_type else ""
+            lines.append(f"  PROJECTION {name}{type_suffix}{suffix}")
+    if indices:
+        lines.append("DATA SKIPPING INDICES:")
+        for idx in indices:
+            name = str(idx.get("name", "")).strip()
+            idx_type = str(idx.get("type_full", "")).strip()
+            expr = str(idx.get("expr", "")).strip()
+            granularity = idx.get("granularity")
+            granularity_str = f" GRANULARITY {granularity}" if granularity is not None else ""
+            expr_str = f" expr={expr}" if expr else ""
+            lines.append(f"  INDEX {name} {idx_type}{expr_str}{granularity_str}".strip())
+    return "\n".join(lines)
+
+
+def _fetch_clickhouse_schema_metadata(
+    conn: BaseBackend,
+    database: str,
+    table_names: list[str],
+) -> dict[str, TableSyncMetadata]:
+    """Bulk-fetch ClickHouse table, column, projection, index, and dictionary metadata per database."""
+    db_lit = _ch_escape(database)
+    table_rows_map: dict[str, dict[str, Any]] = {}
+    columns_map: dict[str, list[dict[str, Any]]] = {}
+    projections_map: dict[str, list[dict[str, Any]]] = {}
+    indices_map: dict[str, list[dict[str, Any]]] = {}
+    dictionaries: set[str] = set()
+
+    for batch in chunked(sorted(table_names), METADATA_IN_CLAUSE_BATCH_SIZE):
+        values = ", ".join(f"'{_ch_escape(t)}'" for t in batch)
+        try:
+            tables_sql = (
+                "SELECT name, comment, engine, partition_key, primary_key, sorting_key, sampling_key, total_rows "
+                f"FROM system.tables WHERE database = '{db_lit}' AND name IN ({values})"
+            )
+            for row in _raw_sql_to_rows(conn.raw_sql(tables_sql)):  # type: ignore[union-attr]
+                name = str(row.get("name") or "")
+                if name:
+                    table_rows_map[name] = row
+        except Exception:
+            logger.debug("Failed to bulk-fetch ClickHouse system.tables for %s", database)
+            return {}
+
+        try:
+            cols_sql = (
+                "SELECT table, name, type, default_kind, default_expression, comment "
+                f"FROM system.columns WHERE database = '{db_lit}' AND table IN ({values}) "
+                "ORDER BY table, position"
+            )
+            for row in _raw_sql_to_rows(conn.raw_sql(cols_sql)):  # type: ignore[union-attr]
+                tbl = str(row.get("table") or "")
+                if not tbl:
+                    continue
+                col_type = str(row.get("type", ""))
+                nullable = "Nullable(" in col_type
+                formatted_type = col_type if nullable else f"{col_type} NOT NULL"
+                columns_map.setdefault(tbl, []).append(
+                    {
+                        "name": row["name"],
+                        "type": formatted_type,
+                        "nullable": nullable,
+                        "description": str(row.get("comment", "")).strip() or None,
+                        "default_kind": str(row.get("default_kind", "")).strip() or None,
+                        "default_expression": str(row.get("default_expression", "")).strip() or None,
+                    }
+                )
+        except Exception:
+            logger.debug("Failed to bulk-fetch ClickHouse system.columns for %s", database)
+            return {}
+
+        try:
+            proj_sql = (
+                "SELECT table, name, type, sorting_key "
+                f"FROM system.projections WHERE database = '{db_lit}' AND table IN ({values}) "
+                "ORDER BY table, name"
+            )
+            for row in _raw_sql_to_rows(conn.raw_sql(proj_sql)):  # type: ignore[union-attr]
+                tbl = str(row.get("table") or "")
+                if tbl:
+                    projections_map.setdefault(tbl, []).append(row)
+        except Exception:
+            pass
+
+        try:
+            idx_sql = (
+                "SELECT table, name, type_full, expr, granularity "
+                f"FROM system.data_skipping_indices WHERE database = '{db_lit}' AND table IN ({values}) "
+                "ORDER BY table, name"
+            )
+            for row in _raw_sql_to_rows(conn.raw_sql(idx_sql)):  # type: ignore[union-attr]
+                tbl = str(row.get("table") or "")
+                if tbl:
+                    indices_map.setdefault(tbl, []).append(row)
+        except Exception:
+            pass
+
+        try:
+            dict_sql = f"SELECT name FROM system.dictionaries WHERE database = '{db_lit}' AND name IN ({values})"
+            for row in _raw_sql_to_rows(conn.raw_sql(dict_sql)):  # type: ignore[union-attr]
+                name = str(row.get("name") or "")
+                if name:
+                    dictionaries.add(name)
+        except Exception:
+            pass
+
+    result: dict[str, TableSyncMetadata] = {}
+    for table_name in table_names:
+        if table_name not in columns_map:
+            continue
+        t_row = table_rows_map.get(table_name)
+        is_dict = table_name in dictionaries
+        engine = _format_key_expr(t_row.get("engine")) if t_row else None
+        desc = str(t_row.get("comment") or "").strip() or None if t_row else None
+        indexes = (
+            None
+            if is_dict or t_row is None
+            else _format_clickhouse_table_index(
+                database,
+                table_name,
+                t_row,
+                projections_map.get(table_name, []),
+                indices_map.get(table_name, []),
+            )
+        )
+        raw_total = t_row.get("total_rows") if t_row else None
+        row_count = (
+            int(raw_total) if raw_total is not None and not is_dict and engine and "MergeTree" in engine else None
+        )
+        result[table_name] = TableSyncMetadata(
+            columns=columns_map[table_name],
+            description=desc,
+            row_count=row_count,
+            indexes=indexes,
+            engine=engine,
+            is_dictionary=is_dict,
+        )
+    return result
 
 
 class ClickHouseConfig(DatabaseConfig):
@@ -808,6 +1023,8 @@ class ClickHouseConfig(DatabaseConfig):
         default_factory=lambda: list(DatabaseAccessor),
         description="Which default templates to render per table. Defaults to all.",
     )
+
+    _schema_metadata: dict[str, dict[str, TableSyncMetadata]] = PrivateAttr(default_factory=dict)
 
     @classmethod
     def promptConfig(cls) -> "ClickHouseConfig":
@@ -971,10 +1188,33 @@ class ClickHouseConfig(DatabaseConfig):
 
         return schemas
 
+    def prepare_sync_metadata(
+        self,
+        conn: BaseBackend,
+        schema_tables: dict[str, list[str]],
+        pool: Executor | None = None,
+    ) -> None:
+        if self.tolerate_unreadable_system_tables:
+            self._schema_metadata = {}
+            return
+        self._schema_metadata = preload_schema_metadata(
+            schema_tables,
+            None,
+            lambda schema, tables: _fetch_clickhouse_schema_metadata(conn, schema, tables),
+        )
+
+    def clear_sync_metadata(self) -> None:
+        self._schema_metadata = {}
+
     def create_context(self, conn: BaseBackend, schema: str, table_name: str) -> ClickHouseDatabaseContext:
         """Use ClickHouse-specific context for resilient preview."""
+        metadata = self._schema_metadata.get(schema, {}).get(table_name)
         return ClickHouseDatabaseContext(
-            conn, schema, table_name, describe_fallback=self.tolerate_unreadable_system_tables
+            conn,
+            schema,
+            table_name,
+            describe_fallback=self.tolerate_unreadable_system_tables,
+            metadata=metadata,
         )
 
     def _connection_error_message(self, error: Exception) -> str:

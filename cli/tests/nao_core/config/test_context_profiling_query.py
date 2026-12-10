@@ -722,3 +722,71 @@ class TestProfilingScope:
             350_000 / TABLE_ROW_COUNT * 100, 2
         )
         assert not any(query.startswith("SELECT COUNT(*) FROM") for query in executed_queries(ctx))
+
+
+class TestBatchedProfilingAndMemoization:
+    def test_batches_standard_columns_into_single_query_and_caches_partition_filter(self):
+        ctx = make_context(DatabaseContext)
+        ctx._load_columns = MagicMock(return_value=[INT_COL, STR_COL, DATE_COL])
+        ctx.row_count = MagicMock(return_value=100)
+        ctx._partition_filter = MagicMock(return_value="")
+        ctx._fetchone = MagicMock(return_value=(1, 99, 1, 100, 50.5, 10.0, 2, 5, 0, 10, "2025-01-01", "2025-12-31"))
+        ctx._fetchall = MagicMock(return_value=[("open", 60), ("closed", 38)])
+
+        result = ctx.profiling()
+
+        assert result is not None
+        assert ctx._fetchone.call_count == 1
+        assert ctx._partition_filter.call_count == 1
+        profiles = {col["column"]: col for col in result["columns"]}
+        assert profiles["id"]["mean"] == 50.5
+        assert profiles["status"]["distinct_count"] == 5
+        assert profiles["created_at"]["min"].startswith("2025-01-01")
+        assert ctx.profiling() is result
+
+    def test_batched_profiling_falls_back_per_column_on_batch_error(self):
+        ctx = make_context(DatabaseContext)
+        ctx._load_columns = MagicMock(return_value=[INT_COL, STR_COL])
+        ctx.row_count = MagicMock(return_value=100)
+        ctx._fetchone = MagicMock(
+            side_effect=[
+                RuntimeError("batch unsupported"),
+                (0, 100, 1, 100, 50.0, 28.8),
+                (5, 3),
+            ]
+        )
+        ctx._fetchall = MagicMock(return_value=[("a", 50), ("b", 45)])
+
+        result = ctx.profiling()
+
+        assert result is not None
+        assert ctx._fetchone.call_count == 3
+        profiles = {col["column"]: col for col in result["columns"]}
+        assert profiles["id"]["distinct_count"] == 100
+        assert profiles["status"]["null_count"] == 5
+
+    def test_context_memoizes_columns_description_preview_and_row_count(self):
+        from unittest.mock import patch
+
+        conn = MagicMock()
+        conn.table.return_value.count.return_value.execute.return_value = 42
+        ctx = DatabaseContext(conn, "my_schema", "my_table")
+
+        with (
+            patch.object(ctx, "_load_columns", return_value=[INT_COL, STR_COL]) as load_cols,
+            patch.object(ctx, "_fetch_description", return_value="Table doc") as fetch_desc,
+            patch.object(ctx, "_fetch_preview", return_value=[{"id": 1, "status": "ok"}]) as fetch_preview,
+        ):
+            assert ctx.columns() == [INT_COL, STR_COL]
+            assert ctx.columns() == [INT_COL, STR_COL]
+            assert ctx.description() == "Table doc"
+            assert ctx.description() == "Table doc"
+            assert ctx.preview(10) == [{"id": 1, "status": "ok"}]
+            assert ctx.preview(10) == [{"id": 1, "status": "ok"}]
+            assert ctx.row_count() == 42
+            assert ctx.row_count() == 42
+
+            load_cols.assert_called_once()
+            fetch_desc.assert_called_once()
+            fetch_preview.assert_called_once_with(10)
+            conn.table.return_value.count.return_value.execute.assert_called_once()
