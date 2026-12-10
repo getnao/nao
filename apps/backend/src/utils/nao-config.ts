@@ -113,6 +113,7 @@ const NON_EDITABLE_DATABASE_FIELDS = new Set([
 ]);
 const ENV_REFERENCE_PATTERN = /\$?\{\{\s*env\(\s*['"][^'"]+['"]\s*\)\s*\}\}/;
 const EXACT_ENV_REFERENCE_PATTERN = /^\$?\{\{\s*env\(\s*['"]([^'"]+)['"]\s*\)\s*\}\}$/;
+const EDITOR_ENV_VAR_SUFFIX_PATTERN = /^[0-9A-F]{16}$/;
 const RULES_FILE_CACHE_MAX_ENTRIES = 100;
 const rulesFileCache = new Map<
 	string,
@@ -164,6 +165,12 @@ export type WarehouseConfigRewrite = {
 	yaml: string;
 	envVarNames: Record<string, string>;
 	supersededEnvVarNames: string[];
+};
+
+type StoredEnvVarOwner = {
+	connectionName: string;
+	provider: string;
+	fieldPath: string[];
 };
 
 type WarehouseConfigRewriteOptions = {
@@ -693,6 +700,7 @@ export function extractWarehouseConfigSummaryFromYaml(
 	content: string,
 	displayPath = 'nao_config.yaml',
 	envVars: Record<string, string> = {},
+	storedEnvVars: Record<string, string> = {},
 ): WarehouseConfigSummary | null {
 	try {
 		const document = parseDocument(content);
@@ -703,7 +711,9 @@ export function extractWarehouseConfigSummaryFromYaml(
 		const databases = isRecord(config) && Array.isArray(config.databases) ? config.databases : [];
 		return {
 			configHash: createHash('sha256').update(content).digest('hex'),
-			connections: databases.flatMap((database) => toWarehouseConfigConnectionSummary(database, envVars)),
+			connections: databases.flatMap((database) =>
+				toWarehouseConfigConnectionSummary(database, envVars, storedEnvVars),
+			),
 		};
 	} catch (error) {
 		logger.warn(`Failed to summarize ${displayPath}: ${error instanceof Error ? error.message : String(error)}`, {
@@ -910,7 +920,7 @@ export function rewriteWarehouseConfigYaml(
 		const envVarName = toFreshWarehouseEnvVarName(baseName, usedEnvVarNames);
 		envVarNames[fieldName] = envVarName;
 		usedEnvVarNames.add(envVarName);
-		document.setIn(['databases', index, fieldName], `\${{ env('${envVarName}') }}`);
+		setEnvReference(document, ['databases', index, fieldName], envVarName);
 	}
 
 	const yaml = document.toString();
@@ -920,6 +930,29 @@ export function rewriteWarehouseConfigYaml(
 		envVarNames,
 		supersededEnvVarNames: [...previousEnvVarNames].filter((name) => !currentEnvVarNames.has(name)),
 	};
+}
+
+export function toWarehouseEnvVarName(connectionName: string, fieldName: string): string {
+	const connection = normalizeWarehouseEnvSegment(connectionName);
+	const field = normalizeWarehouseEnvSegment(fieldName);
+
+	if (!connection || !field) {
+		throw new Error('Warehouse connection and field names must contain letters or numbers.');
+	}
+
+	return `NAO_WAREHOUSE_${connection}_${field}`;
+}
+
+export function assertUniqueWarehouseEnvPrefixes(connectionNames: string[]): void {
+	const prefixes = new Set<string>();
+
+	for (const name of connectionNames) {
+		const prefix = normalizeWarehouseEnvSegment(name);
+		if (prefixes.has(prefix)) {
+			throw new Error(`Warehouse connection name "${name}" conflicts with another connection.`);
+		}
+		prefixes.add(prefix);
+	}
 }
 
 function applyWarehouseSshTunnelOperation(
@@ -966,8 +999,13 @@ function applyWarehouseSshTunnelOperation(
 		);
 		envVarNames[`ssh_tunnel.${definition.yamlKey}`] = envVarName;
 		usedEnvVarNames.add(envVarName);
-		document.setIn(path, `\${{ env('${envVarName}') }}`);
+		setEnvReference(document, path, envVarName);
 	}
+}
+
+/** Writes a fresh plain scalar, because a quoted one breaks the text substitution of env references. */
+function setEnvReference(document: ReturnType<typeof parseDocument>, path: unknown[], envVarName: string): void {
+	document.setIn(path, document.createNode(`\${{ env('${envVarName}') }}`));
 }
 
 function applySnowflakeAuthenticationMethod(
@@ -1097,20 +1135,10 @@ function decodeWarehouseEnvValue(value: string, coerce: boolean): unknown {
 	}
 }
 
-export function toWarehouseEnvVarName(connectionName: string, fieldName: string): string {
-	const connection = normalizeWarehouseEnvSegment(connectionName);
-	const field = normalizeWarehouseEnvSegment(fieldName);
-
-	if (!connection || !field) {
-		throw new Error('Warehouse connection and field names must contain letters or numbers.');
-	}
-
-	return `NAO_WAREHOUSE_${connection}_${field}`;
-}
-
 function toWarehouseConfigConnectionSummary(
 	database: unknown,
 	envVars: Record<string, string>,
+	storedEnvVars: Record<string, string>,
 ): WarehouseConfigSummary['connections'] {
 	if (!isRecord(database)) {
 		return [];
@@ -1126,9 +1154,9 @@ function toWarehouseConfigConnectionSummary(
 			name,
 			provider,
 			database: getWarehouseConnectionIdentifier(database, provider),
-			fields: summarizeWarehouseConfigFields(database, provider, envVars),
+			fields: summarizeWarehouseConfigFields(database, name, provider, envVars, storedEnvVars),
 			authenticationMethod: getAuthenticationMethod(database, provider),
-			sshTunnel: summarizeSshTunnel(database, provider, envVars),
+			sshTunnel: summarizeSshTunnel(database, name, provider, envVars, storedEnvVars),
 		},
 	];
 }
@@ -1154,8 +1182,10 @@ function getAuthenticationMethod(
 
 function summarizeSshTunnel(
 	database: Record<string, unknown>,
+	connectionName: string,
 	provider: string | null,
 	envVars: Record<string, string>,
+	storedEnvVars: Record<string, string>,
 ): WarehouseConfigSummary['connections'][number]['sshTunnel'] {
 	if (!provider || !isWarehouseProvider(provider) || !WAREHOUSE_SSH_TUNNEL_PROVIDERS.has(provider)) {
 		return undefined;
@@ -1176,7 +1206,12 @@ function summarizeSshTunnel(
 
 	const resolveField = (yamlKey: string): unknown => {
 		const definition = WAREHOUSE_SSH_TUNNEL_FIELDS.find((field) => field.yamlKey === yamlKey);
-		return resolveWarehouseConfigValue(tunnel[yamlKey], envVars, definition);
+		const fieldEnvVars = withStoredEnvVarsOf(envVars, storedEnvVars, {
+			connectionName,
+			provider,
+			fieldPath: ['ssh_tunnel', yamlKey],
+		});
+		return resolveWarehouseConfigValue(tunnel[yamlKey], fieldEnvVars, definition);
 	};
 
 	const sshHost = resolveField('ssh_host');
@@ -1203,8 +1238,10 @@ function getWarehouseConnectionIdentifier(database: Record<string, unknown>, pro
 
 function summarizeWarehouseConfigFields(
 	database: Record<string, unknown>,
+	connectionName: string,
 	provider: string | null,
 	envVars: Record<string, string>,
+	storedEnvVars: Record<string, string>,
 ): WarehouseConfigSummary['connections'][number]['fields'] {
 	if (!provider || !isWarehouseProvider(provider)) {
 		return [];
@@ -1220,10 +1257,39 @@ function summarizeWarehouseConfigFields(
 				configured,
 				source: configured ? getConfigFieldSource(database[definition.yamlKey]) : null,
 				value: configured
-					? getWarehouseConfigFormValue(database[definition.yamlKey], definition, envVars)
+					? getWarehouseConfigFormValue(
+							database[definition.yamlKey],
+							definition,
+							withStoredEnvVarsOf(envVars, storedEnvVars, {
+								connectionName,
+								provider,
+								fieldPath: [definition.yamlKey],
+							}),
+						)
 					: null,
 			};
 		});
+}
+
+/** A stored variable resolves only in the field it was created for, so a secret never shows up in a plain field. */
+function withStoredEnvVarsOf(
+	envVars: Record<string, string>,
+	storedEnvVars: Record<string, string>,
+	owner: StoredEnvVarOwner,
+): Record<string, string> {
+	const ownedEnvVars = Object.entries(storedEnvVars).filter(([name]) => isStoredEnvVarOf(name, owner));
+	return { ...envVars, ...Object.fromEntries(ownedEnvVars) };
+}
+
+/** Matches the names onboarding and the credentials editor give to the variable of one field. */
+function isStoredEnvVarOf(name: string, { connectionName, provider, fieldPath }: StoredEnvVarOwner): boolean {
+	const fieldSegments = fieldPath.map(normalizeWarehouseEnvSegment);
+	const onboardingName = ['NAO_ONBOARDING', normalizeWarehouseEnvSegment(provider), ...fieldSegments].join('_');
+	const editorPrefix = `NAO_WAREHOUSE_${normalizeWarehouseEnvSegment(connectionName)}_${fieldSegments.at(-1)}_`;
+	return (
+		name === onboardingName ||
+		(name.startsWith(editorPrefix) && EDITOR_ENV_VAR_SUFFIX_PATTERN.test(name.slice(editorPrefix.length)))
+	);
 }
 
 function getWarehouseConfigFormValue(
@@ -1264,18 +1330,6 @@ function normalizeWarehouseEnvSegment(value: string): string {
 		.toUpperCase()
 		.replace(/[^A-Z0-9]+/g, '_')
 		.replace(/^_+|_+$/g, '');
-}
-
-export function assertUniqueWarehouseEnvPrefixes(connectionNames: string[]): void {
-	const prefixes = new Set<string>();
-
-	for (const name of connectionNames) {
-		const prefix = normalizeWarehouseEnvSegment(name);
-		if (prefixes.has(prefix)) {
-			throw new Error(`Warehouse connection name "${name}" conflicts with another connection.`);
-		}
-		prefixes.add(prefix);
-	}
 }
 
 /** Whether every database of nao_config.yaml sets `allow_listed_only`, so SQL can read only its synced tables. */

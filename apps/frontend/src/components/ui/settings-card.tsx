@@ -1,3 +1,5 @@
+import { Children } from 'react';
+
 import { cn } from '@/lib/utils';
 
 export function SettingsPageWrapper({ children, wide }: { children: React.ReactNode; wide?: boolean }) {
@@ -86,18 +88,20 @@ export function SettingsCard({
 				</div>
 			)}
 
-			<div
-				className={cn(
-					'flex flex-col gap-4',
-					!unstyled && 'p-4 rounded-xl border border-border bg-background',
-					flush && 'overflow-hidden [&_th]:px-4 [&_td]:px-4',
-					!unstyled && flush && 'p-0',
-					divide && 'gap-2 divide-y divide-border *:not-last:pb-2',
-					className,
-				)}
-			>
-				{children}
-			</div>
+			{Children.toArray(children).length > 0 && (
+				<div
+					className={cn(
+						'flex flex-col gap-4',
+						!unstyled && 'p-4 rounded-xl border border-border bg-background',
+						flush && 'overflow-hidden [&_th]:px-4 [&_td]:px-4',
+						!unstyled && flush && 'p-0',
+						divide && 'gap-2 divide-y divide-border *:not-last:pb-2',
+						className,
+					)}
+				>
+					{children}
+				</div>
+			)}
 		</div>
 	);
 }

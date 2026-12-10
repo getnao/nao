@@ -1,12 +1,16 @@
 import { USER_GROUP_FEATURE_DEFINITIONS } from '@nao/shared';
-import type { UserGroupFeatureDefinition } from '@nao/shared';
+import { useQuery } from '@tanstack/react-query';
+import type { UserGroupFeature, UserGroupFeatureDefinition } from '@nao/shared';
 
 import { useCustomStoriesEnabled } from '@/hooks/use-custom-stories-enabled';
+import { trpc } from '@/main';
 
-/** The features this instance offers: custom stories only appear while the instance has them enabled. */
+/** The features this instance offers: the beta ones only appear while the instance has them enabled. */
 export function useOfferedUserGroupFeatures(): ReadonlyArray<UserGroupFeatureDefinition> {
-	const customStoriesEnabled = useCustomStoriesEnabled();
-	return customStoriesEnabled
-		? USER_GROUP_FEATURE_DEFINITIONS
-		: USER_GROUP_FEATURE_DEFINITIONS.filter((feature) => feature.key !== 'customStoryCreation');
+	const config = useQuery(trpc.system.getPublicConfig.queryOptions());
+	const isOffered: Partial<Record<UserGroupFeature, boolean>> = {
+		customStoryCreation: useCustomStoriesEnabled(),
+		sqlEditor: config.data?.betaSqlEditorEnabled === true,
+	};
+	return USER_GROUP_FEATURE_DEFINITIONS.filter((feature) => isOffered[feature.key] ?? true);
 }

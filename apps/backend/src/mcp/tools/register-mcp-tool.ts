@@ -1,6 +1,12 @@
 import { randomUUID } from 'node:crypto';
 
-import type { McpServer, StandardSchemaV1, StandardSchemaWithJSON, ToolCallback } from '@modelcontextprotocol/server';
+import type {
+	McpServer,
+	StandardSchemaV1,
+	StandardSchemaWithJSON,
+	ToolAnnotations,
+	ToolCallback,
+} from '@modelcontextprotocol/server';
 import type { Tool } from 'ai';
 import { z } from 'zod';
 import zodV3, { type ZodTypeAny } from 'zod/v3';
@@ -10,6 +16,9 @@ import { logger } from '../../utils/logger';
 import { type LoggedToolHandler, type McpContext, type ToolHandler, type ToolResult, withLogging } from '../logging';
 import { runAgentTool } from './run-agent-tool';
 
+/** Lets MCP clients skip the approval prompt for tools that only read. */
+export const READ_ONLY_TOOL: ToolAnnotations = { readOnlyHint: true };
+
 export interface RegisterMcpToolOptions {
 	name: string;
 	title?: string;
@@ -17,6 +26,7 @@ export interface RegisterMcpToolOptions {
 	inputSchema?: unknown;
 	outputSchema?: unknown;
 	_meta?: Record<string, unknown>;
+	annotations?: ToolAnnotations;
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
 	handler: LoggedToolHandler<any>;
 	errorMessage?: (error: unknown) => string;
@@ -30,6 +40,7 @@ export interface WrapAgentToolOptions<TAgentInput, TOutput, TMcpInput = TAgentIn
 	inputSchema?: unknown;
 	outputSchema?: unknown;
 	_meta?: Record<string, unknown>;
+	annotations?: ToolAnnotations;
 	mapInput?: (input: TMcpInput) => TAgentInput;
 	resolveChatId?: (input: TMcpInput) => string | null;
 	formatResult?: (args: { input: TMcpInput; output: TOutput; callLogId: string }) => Promise<ToolResult> | ToolResult;
@@ -62,6 +73,11 @@ export function jsonToolResult<T extends Record<string, unknown>>(output: T): To
 	};
 }
 
+/** For tools whose errors are written for the user, such as a selection matching nothing. */
+export function errorMessageOf(toolName: string): (error: unknown) => string {
+	return (error) => (error instanceof Error ? error.message : `${toolName} failed.`);
+}
+
 export function registerAgentToolAsMcp<TAgentInput, TOutput, TMcpInput = TAgentInput>(
 	server: McpServer,
 	ctx: McpContext,
@@ -74,6 +90,7 @@ export function registerAgentToolAsMcp<TAgentInput, TOutput, TMcpInput = TAgentI
 		inputSchema: options.inputSchema ?? options.agentTool.inputSchema,
 		outputSchema: options.outputSchema,
 		_meta: options._meta,
+		annotations: options.annotations,
 		errorMessage: options.errorMessage,
 		handler: async (input, _extra, callLogId) => {
 			const agentInput = options.mapInput ? options.mapInput(input) : (input as unknown as TAgentInput);
@@ -116,6 +133,7 @@ function toToolConfig(opts: RegisterMcpToolOptions) {
 		inputSchema: toMcpSchema(opts.inputSchema) ?? z.object({}),
 		outputSchema: toMcpSchema(opts.outputSchema),
 		_meta: opts._meta,
+		annotations: opts.annotations,
 	};
 }
 

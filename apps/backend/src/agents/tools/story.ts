@@ -1,3 +1,4 @@
+import type { StoryQueryResult } from '@nao/shared/story-app';
 import { extractQueryIds, injectTableFormatting } from '@nao/shared/story-segments';
 import { story } from '@nao/shared/tools';
 
@@ -10,6 +11,7 @@ import * as storyQueries from '../../queries/story.queries';
 import type { StoryFileInput } from '../../queries/story-file.queries';
 import * as storyFileQueries from '../../queries/story-file.queries';
 import * as storyFolderQueries from '../../queries/story-folder.queries';
+import { getStoredCustomStoryQueryDataByStoryId } from '../../services/custom-story';
 import {
 	applyCustomStoryDraftChanges,
 	createCustomStoryDraft,
@@ -17,12 +19,14 @@ import {
 } from '../../services/custom-story-authoring';
 import { reportStoryBoards } from '../../services/dbt-charts.service';
 import { ensureStoryChat, findEditableStory } from '../../services/editable-story';
+import { getQueryResult } from '../../services/query-result.service';
 import { describeSemanticLayerCached } from '../../services/semantic-layer.service';
 import { acquireStoryEditLock, StoryEditLockedError } from '../../services/story-edit-lock.service';
+import { describeBlockedStoryImages, findBlockedStoryImageSources } from '../../services/story-image';
 import { customStoryAuthoringError, isCustomStoriesEnabled } from '../../services/story-mount';
 import { copyQueriesToStoryChat } from '../../services/story-question';
 import { getStoryTemplateWarnings, sqlQueriesFromResults } from '../../services/story-template-validation';
-import type { ToolContext } from '../../types/tools';
+import type { QueryResult, ToolContext } from '../../types/tools';
 import { normalizeStoryFilePath } from '../../utils/story-file-path';
 import { injectDataTableFormats } from '../../utils/story-kit-jsx';
 import { generateStorySlug, isValidStorySlug, STORIES_MOUNT } from '../../utils/story-mount';
@@ -464,6 +468,15 @@ async function publishCustomStory(existingStory: DBStory, context: ToolContext):
 			);
 		}
 
+		const blockedImages = await findBlockedStoryImageSources(
+			context.projectId,
+			draft.map((file) => file.content),
+			await draftQueryResults(existingStory.id, draft, context),
+		);
+		if (blockedImages.length > 0) {
+			return fail(existingStory.slug, blockedImagesError(existingStory.slug, blockedImages), published);
+		}
+
 		await carryOverDataTableFormatting(existingStory.id, draft, context.chatId);
 		const result = await publishCustomStoryDraft(existingStory, context, {
 			source: 'assistant',
@@ -496,6 +509,33 @@ async function publishCustomStory(existingStory: DBStory, context: ToolContext):
 			published,
 		);
 	}
+}
+
+/** Queries this chat ran replace the story's rows when it publishes; the others keep the rows the story already reads. */
+async function draftQueryResults(
+	storyId: string,
+	draft: { content: string }[],
+	context: ToolContext,
+): Promise<Record<string, StoryQueryResult>> {
+	const queryIds = [...extractCustomStoryQueryIds(draft)];
+	const results = await Promise.all(queryIds.map((queryId) => getQueryResult(context, queryId)));
+	const fromChat: Record<string, QueryResult> = Object.fromEntries(
+		queryIds.flatMap((queryId, index) => {
+			const result = results[index];
+			return result ? [[queryId, result]] : [];
+		}),
+	);
+	const missingIds = queryIds.filter((queryId) => !fromChat[queryId]);
+	const fromStory = missingIds.length > 0 ? await getStoredCustomStoryQueryDataByStoryId(storyId, missingIds) : {};
+	return { ...fromStory, ...fromChat };
+}
+
+function blockedImagesError(slug: string, sources: string[]): string {
+	return [
+		`Story "${slug}" was not published. ${describeBlockedStoryImages(sources)}`,
+		'If they agree, remove those images and what only exists to show them, from the code or by rerunning the query with execute_sql (same query_id) without their rows.',
+		'Never add a placeholder or note, copy the allowed sources into the code, or swap the images for drawings without asking.',
+	].join(' ');
 }
 
 function customResult(id: string, story: { title: string; version: number }, files: string[]): story.Output {

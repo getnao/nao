@@ -18,7 +18,7 @@ import type {
 	StoryRefreshRun,
 } from '../types/story-monitoring';
 import { DEFAULT_STORY_DAILY_COST_LIMIT_USD } from '../types/story-monitoring';
-import { durationBetween, percentile, ratio } from '../utils/monitoring-stats';
+import { durationBetween, listUtcDays, percentile, ratio, startOfUtcDay } from '../utils/monitoring-stats';
 import { notifyStoryCostOverLimit } from './notification.service';
 import { nextCronTick } from './scheduler.service';
 import { syncStoryScheduledJobs, unscheduleStoryRefreshJob, updateStoryLiveSettings } from './story-refresh.service';
@@ -204,7 +204,7 @@ export async function getStoriesMonitoring(projectId: string, now = new Date()):
 		monitoringQueries.countStoryViewsByDay(projectId, previousSince),
 		monitoringQueries.getLastStoryViews(projectId),
 	]);
-	const days = listDays(previousSince, now);
+	const days = listUtcDays(previousSince, now);
 	const currentDays = new Set(days.slice(PERIOD_DAYS));
 	const daily = days.map((day) => ({ day, views: 0, readers: 0, refreshes: 0, failedRefreshes: 0, costUsd: 0 }));
 	const dailyByDay = new Map(daily.map((entry) => [entry.day, entry]));
@@ -423,7 +423,7 @@ function buildDays(
 	costs: monitoringQueries.StoryCostRow[],
 ): StoryMonitoringDay[] {
 	const costByDay = new Map(costs.map((row) => [row.day, row]));
-	return listDays(since, now).map((day) => {
+	return listUtcDays(since, now).map((day) => {
 		const dayRuns = refreshes.filter((run) => run.startedAt.toISOString().startsWith(day));
 		const durations = dayRuns.flatMap((run) => durationBetween(run.startedAt, run.completedAt) ?? []);
 		return {
@@ -457,16 +457,4 @@ function runWindowDays(runsPerDay: number): number {
 		return 1;
 	}
 	return runsPerDay >= 2 || runsPerDay === 0 ? PERIOD_DAYS : 56;
-}
-
-function listDays(since: Date, until: Date): string[] {
-	const days: string[] = [];
-	for (let time = startOfUtcDay(since.getTime()).getTime(); time <= until.getTime(); time += DAY_MS) {
-		days.push(new Date(time).toISOString().slice(0, 10));
-	}
-	return days;
-}
-
-function startOfUtcDay(time: number): Date {
-	return new Date(Math.floor(time / DAY_MS) * DAY_MS);
 }

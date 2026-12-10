@@ -13,7 +13,7 @@ import { resolveExcludedColumnEnforcement } from '../../services/excluded-column
 import { runQueryOnLocalFiles } from '../../services/local-query.service';
 import { isWarehouseSqlEnabled, type SemanticQuery } from '../../services/semantic-layer.service';
 import { executeWarehouseSql } from '../../services/warehouse-sql.service';
-import { ToolContext } from '../../types/tools';
+import type { ChatlessToolContext, ToolContext } from '../../types/tools';
 import {
 	containsBlockedPassthroughCall,
 	detectQueryRowLimit,
@@ -36,7 +36,7 @@ type ExecuteQueryOptions = {
 
 export async function executeQuery(
 	{ sql_query, database_id, query_id, save_to }: executeSql.Input,
-	context: ToolContext,
+	context: ToolContext | ChatlessToolContext,
 	options: ExecuteQueryOptions = {},
 ): Promise<executeSql.Output> {
 	if (!options.semanticQuery) {
@@ -126,7 +126,7 @@ export async function executeQuery(
 /** Files and earlier results, in nao's own DuckDB. No warehouse is involved. */
 async function executeLocalQuery(
 	effectiveSql: string,
-	context: ToolContext,
+	context: ToolContext | ChatlessToolContext,
 	{ queryId, sqlQuery, saveTo }: SameTurnQueryOptions & { saveTo?: executeSql.SaveTo },
 ): Promise<executeSql.Output> {
 	const {
@@ -151,7 +151,7 @@ async function executeLocalQuery(
 
 async function executeAppDbQuery(
 	effectiveSql: string,
-	context: ToolContext,
+	context: ToolContext | ChatlessToolContext,
 	{ queryId, sqlQuery }: SameTurnQueryOptions,
 ): Promise<executeSql.Output> {
 	const { columns, rows } = await queryAppDb(context.projectId, effectiveSql);
@@ -228,7 +228,7 @@ function semanticQueryNotEditableError(queryId: string): Error {
 }
 
 /** Semantics-only mode: the warehouse is reached through the layer, raw SQL stays for the local database. */
-function assertWarehouseSqlAllowed(databaseId: string | undefined, context: ToolContext): void {
+function assertWarehouseSqlAllowed(databaseId: string | undefined, context: ToolContext | ChatlessToolContext): void {
 	if (context.adminMode || isWarehouseSqlEnabled(context.semanticLayerMode) || databaseId === LOCAL_DATABASE_ID) {
 		return;
 	}

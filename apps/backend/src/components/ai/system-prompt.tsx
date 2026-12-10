@@ -53,6 +53,8 @@ type SystemPromptProps = {
 	customCharts?: ChartPluginManifestEntry[];
 	/** GeoJSON boundary sets the project admin added; only their description is listed, never the geometry. */
 	mapBoundaries?: CustomBoundarySet[];
+	/** Sources nao can read in this project, which custom stories show images from. */
+	readableSources?: string[];
 	/** Names of MCP servers the agent is allowed to call (tools discovered as on-disk specs). */
 	mcpServers?: string[];
 	/** Secrets the user made available to sandboxes as environment variables — names and purposes only, never values. */
@@ -101,6 +103,7 @@ export function SystemPrompt({
 	internalSkills = listInternalSkills(),
 	customCharts = [],
 	mapBoundaries = [],
+	readableSources = [],
 	mcpServers = [],
 	sandboxSecrets = [],
 	trustedStories = [],
@@ -254,7 +257,11 @@ export function SystemPrompt({
 				/>
 			)}
 			{canAuthorCustomStories && (
-				<CustomStoriesBlock canReplace={hasTool('str_replace')} canLoadSkill={hasTool('load_skill')} />
+				<CustomStoriesBlock
+					canReplace={hasTool('str_replace')}
+					readableSources={readableSources}
+					canLoadSkill={hasTool('load_skill')}
+				/>
 			)}
 			{hasStoryLibrary && <ExistingStoriesBlock trustedStories={trustedStories} canGrep={hasTool('grep')} />}
 			{hasTool('execute_sql') && (
@@ -294,7 +301,7 @@ export function SystemPrompt({
 					absolute totals.
 				</ListItem>
 				<ListItem>
-					Use "horizontal_bar" for sideways tracked bars comparing one or more metrics across a handful of
+					Use "horizontal_bar" for horizontal bars comparing one or more metrics across a handful of
 					categories; multiple series stack within each row. Use "horizontal_bar_100" when each row's
 					composition should sum to 100%, and sort and limit the rows in SQL.
 				</ListItem>
@@ -644,7 +651,15 @@ function PermanentStorageBlock({
 }
 
 /** The story-kit guide is long, so it is loaded as a skill whenever the run can load one. */
-function CustomStoriesBlock({ canReplace, canLoadSkill }: { canReplace: boolean; canLoadSkill: boolean }) {
+function CustomStoriesBlock({
+	canReplace,
+	readableSources,
+	canLoadSkill,
+}: {
+	canReplace: boolean;
+	readableSources: string[];
+	canLoadSkill: boolean;
+}) {
 	return (
 		<Block>
 			<Title level={2}>Custom Stories</Title>
@@ -703,9 +718,41 @@ function CustomStoriesBlock({ canReplace, canLoadSkill }: { canReplace: boolean;
 								</ListItem>,
 							]
 						: storyKitGuideItems()),
+					<ReadableSourcesItem key='readable-sources' sources={readableSources} />,
 				]}
 			</List>
 		</Block>
+	);
+}
+
+/** Without the list the agent guesses an image host, sees it blocked and drops the images instead of asking. */
+function ReadableSourcesItem({ sources }: { sources: string[] }) {
+	if (sources.length === 0) {
+		return (
+			<ListItem>
+				There is no source nao can read in this project, so <Bold>Image</Bold> cannot show anything yet. When
+				the user wants pictures, <BlockedImagesInstruction />
+			</ListItem>
+		);
+	}
+	return (
+		<ListItem>
+			<Bold>Image</Bold> only loads files under the sources nao can read: {sources.join(', ')}. Use the direct
+			link to the file itself, never a page that shows it. When a picture the user wants is not under them,{' '}
+			<BlockedImagesInstruction />
+		</ListItem>
+	);
+}
+
+/** Left to itself, the agent publishes a placeholder for a blocked image and reports it afterwards. */
+function BlockedImagesInstruction() {
+	return (
+		<>
+			<Bold>stop before writing or publishing the story</Bold>: tell the user in the chat that an admin must add
+			its source in Settings › Agent › Readable sources, and ask whether to go on without it. If they agree, leave
+			that picture out entirely, along with what only exists to show it (like its card): no placeholder, no "image
+			unavailable" text and no note about it in the story. Never swap pictures for drawings without asking.
+		</>
 	);
 }
 

@@ -625,6 +625,26 @@ export const chat = sqliteTable(
 	],
 );
 
+/** Per-user triage of a chat in the tasks sidebar: own chats, chats shared with the user and automation runs. */
+export const chatTaskState = sqliteTable(
+	'chat_task_state',
+	{
+		userId: text('user_id')
+			.notNull()
+			.references(() => user.id, { onDelete: 'cascade' }),
+		chatId: text('chat_id')
+			.notNull()
+			.references(() => chat.id, { onDelete: 'cascade' }),
+		settledAt: integer('settled_at', { mode: 'timestamp_ms' }),
+		snoozedUntil: integer('snoozed_until', { mode: 'timestamp_ms' }),
+		updatedAt: integer('updated_at', { mode: 'timestamp_ms' })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.$onUpdate(() => new Date())
+			.notNull(),
+	},
+	(t) => [primaryKey({ columns: [t.userId, t.chatId] }), index('chat_task_state_chatId_idx').on(t.chatId)],
+);
+
 export const chatMessage = sqliteTable(
 	'chat_message',
 	{
@@ -1271,6 +1291,7 @@ export const automation = sqliteTable(
 		integrations: text('integrations', { mode: 'json' }).$type<AutomationIntegrationConfig>().notNull().default({}),
 		webhookEnabled: integer('webhook_enabled', { mode: 'boolean' }).default(false).notNull(),
 		eventTriggers: text('event_triggers', { mode: 'json' }).$type<AutomationEventTriggers>().notNull().default({}),
+		paused: integer('paused', { mode: 'boolean' }).default(false).notNull(),
 		createdAt: integer('created_at', { mode: 'timestamp_ms' })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),

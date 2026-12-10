@@ -81,6 +81,7 @@ import { ChatlessToolContext, McpToolContext, QueryResult, ToolContext } from '.
 import {
 	convertToCost,
 	convertToTokenUsage,
+	excludeFailedRequests,
 	findLastUserMessage,
 	getLastUserMessageText,
 	settleToolParts,
@@ -129,6 +130,7 @@ import { answerWithoutAgent } from './quick-answer';
 import { sandboxSecretService } from './sandbox-secret.service';
 import { resolveSemanticLayerMode } from './semantic-layer.service';
 import { skillService } from './skill';
+import { readableSourcesFromSettings } from './source-reader';
 import { buildRunSqlQueryTag, type SqlQuerySource } from './sql-query-tag.service';
 import { isStorageEnabled } from './storage';
 import { canGrepUserFiles } from './storage/user-files';
@@ -868,7 +870,7 @@ export class AgentManager {
 		chatUrl?: string,
 		storyFilters?: ShownStoryFilters,
 	): Promise<ModelMessage[]> {
-		const settledUiMessages = await settleToolParts(uiMessages);
+		const settledUiMessages = await settleToolParts(excludeFailedRequests(uiMessages));
 		const artifacts = await safeGetChatArtifacts(this.chat.id, settledUiMessages, this.chat.projectId);
 		const uiMessagesWithPortableWebTools = replaceForeignWebToolParts(
 			settledUiMessages,
@@ -978,6 +980,7 @@ export class AgentManager {
 				personalSkills: this._toolContext.personalSkills,
 				customCharts,
 				mapBoundaries,
+				readableSources: readableSourcesFromSettings(this._toolContext.agentSettings),
 				mcpServers,
 				sandboxSecrets,
 				trustedStories,

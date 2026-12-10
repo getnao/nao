@@ -720,7 +720,16 @@ function ChartLegend({ series }: { series: ParsedChartBlock['series'] }) {
 	const dateFormat = useContext(DateFormatContext);
 	const palette = useContext(PaletteContext);
 	return (
-		<div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 16, paddingTop: 12 }}>
+		<div
+			style={{
+				display: 'flex',
+				flexWrap: 'wrap',
+				alignItems: 'center',
+				justifyContent: 'center',
+				gap: '6px 16px',
+				padding: '12px 16px 0',
+			}}
+		>
 			{series.map((s, i) => {
 				const color = s.color || exportSeriesColor(palette, i);
 				return (
@@ -729,7 +738,7 @@ function ChartLegend({ series }: { series: ParsedChartBlock['series'] }) {
 						style={{ display: 'flex', alignItems: 'center', gap: 6, color: palette.muted, fontSize: 12 }}
 					>
 						<div style={{ width: 8, height: 8, borderRadius: 2, flexShrink: 0, background: color }} />
-						{s.label || labelize(s.data_key, dateFormat)}
+						<span style={{ overflowWrap: 'anywhere' }}>{s.label || labelize(s.data_key, dateFormat)}</span>
 					</div>
 				);
 			})}

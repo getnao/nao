@@ -208,6 +208,7 @@ export const useAgent = ({
 					}
 				}
 				queryClient.invalidateQueries({ queryKey: [['chat', 'listGrouped']] });
+				queryClient.invalidateQueries({ queryKey: [['chat', 'listTasks']] });
 				queryClient.invalidateQueries({ queryKey: [['user', 'getGithubStarPrompt']] });
 				return;
 			}
@@ -216,6 +217,7 @@ export const useAgent = ({
 				const { title } = dataPart.data;
 				setChat({ chatId: agentId }, (prev) => (prev ? { ...prev, title } : prev));
 				queryClient.invalidateQueries({ queryKey: [['chat', 'listGrouped']] });
+				queryClient.invalidateQueries({ queryKey: [['chat', 'listTasks']] });
 				return;
 			}
 

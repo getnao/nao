@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { buildMemberBudgetReportCsv, getMemberBudgetReport } from '../../services/member-budget-report.service';
 import { isMemberBudgetLicensed } from '../../utils/member-budget';
 import type { McpContext } from '../logging';
-import { jsonToolResult, registerMcpTool } from './register-mcp-tool';
+import { jsonToolResult, READ_ONLY_TOOL, registerMcpTool } from './register-mcp-tool';
 
 const EXPORT_MEMBER_BUDGETS_DESCRIPTION =
 	'Export the AI usage and budget of every member of the nao project over the current budget period ' +
@@ -34,6 +34,7 @@ export async function registerMemberBudgetTools(server: McpServer, ctx: McpConte
 	}
 	registerMcpTool(server, ctx, {
 		name: 'export_member_budgets',
+		annotations: READ_ONLY_TOOL,
 		title: 'Export Member Budgets',
 		description: EXPORT_MEMBER_BUDGETS_DESCRIPTION,
 		inputSchema: {},

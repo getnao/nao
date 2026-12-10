@@ -2,9 +2,9 @@
 
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-
 import { openDropdownMenu } from '../helpers/dropdown-menu';
 import type { ComponentProps } from 'react';
+
 import { StoryPageHeader } from '@/components/story-page-header';
 import { TooltipProvider } from '@/components/ui/tooltip';
 
@@ -257,6 +257,68 @@ describe('StoryPageHeader story origin', () => {
 		});
 
 		expect(Boolean(screen.queryByText('origin of story-1'))).toBe(hasVersions);
+	});
+});
+
+describe('StoryPageHeader editing subheader', () => {
+	it('hides save controls in Preview when the story is clean', () => {
+		renderPageHeader({
+			title: 'Revenue',
+			viewModeControls: { viewMode: 'preview', onViewModeChange: vi.fn() },
+		});
+
+		expect(screen.queryByText('Unsaved changes')).toBeNull();
+		expect(screen.queryByRole('button', { name: /save/i })).toBeNull();
+	});
+
+	it('keeps save controls in Preview when the code draft is dirty', () => {
+		renderPageHeader({
+			title: 'Revenue',
+			viewModeControls: {
+				viewMode: 'preview',
+				onViewModeChange: vi.fn(),
+				isCodeDirty: true,
+				onSave: vi.fn(),
+				onCancel: vi.fn(),
+			},
+		});
+
+		expect(screen.getByText('Unsaved changes')).toBeDefined();
+		expect(screen.getByRole('button', { name: /save/i })).toBeDefined();
+		expect(screen.getByRole('button', { name: /cancel/i })).toBeDefined();
+	});
+
+	it('keeps save controls on App when custom files are unsaved', () => {
+		const onSave = vi.fn();
+		const onDiscard = vi.fn();
+		renderPageHeader({
+			title: 'Revenue',
+			viewModeControls: {
+				viewMode: 'app',
+				onViewModeChange: vi.fn(),
+				unsavedFiles: { count: 1, onSave, onDiscard },
+			},
+		});
+
+		expect(screen.getByText('1 unsaved file')).toBeDefined();
+		fireEvent.click(screen.getByRole('button', { name: /save & publish/i }));
+		fireEvent.click(screen.getByRole('button', { name: /discard/i }));
+
+		expect(onSave).toHaveBeenCalledOnce();
+		expect(onDiscard).toHaveBeenCalledOnce();
+	});
+
+	it('disables save when no custom files remain', () => {
+		renderPageHeader({
+			title: 'Revenue',
+			viewModeControls: {
+				viewMode: 'app',
+				onViewModeChange: vi.fn(),
+				unsavedFiles: { count: 0, onSave: vi.fn(), onDiscard: vi.fn() },
+			},
+		});
+
+		expect(screen.getByRole('button', { name: /save & publish/i }).hasAttribute('disabled')).toBe(true);
 	});
 });
 

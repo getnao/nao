@@ -30,7 +30,7 @@ const GROUP_ID = 'group-share-group';
 const SHARE_ID = 'group-share-share';
 
 beforeAll(seed);
-beforeAll(loadLockedGroupAvailability);
+beforeAll(loadLockedGroupAvailability, 30_000);
 
 afterAll(() => {
 	db.$client.close();

@@ -38,9 +38,9 @@ describe('groups config', () => {
 			'name "Team" is already used',
 		],
 		[
-			'rejects protected_tables',
-			'groups:\n  - id: all_users\nprotected_tables: {}\n',
-			'Protected tables are not managed by groups.yaml',
+			'rejects hidden columns on a row-protected table',
+			'groups:\n  - id: all_users\nprotected_tables:\n  rows:\n    - { database_type: postgres, database: warehouse, schema: finance, table: invoices, hidden_columns: [amount] }\n',
+			'protected_tables.rows.0',
 		],
 		[
 			'rejects budget until groups.yaml manages it',
@@ -170,6 +170,50 @@ groups:
 		expect(() => lintGroupsConfig(projectPath, withGrants('[{ kind: server, server: crm }]'))).toThrowError(
 			'unknown MCP server crm',
 		);
+	});
+
+	it.each([
+		['accepts policies on declared protected tables', 'region', 'amount', '{ mode: all }', null],
+		[
+			'rejects a protected column that was never synced',
+			'country',
+			'amount',
+			'{ mode: all }',
+			'unknown column country',
+		],
+		['rejects a grant outside hidden_columns', 'region', 'region', '{ mode: all }', 'granted column region'],
+		['rejects a column grant without table access', 'region', 'amount', '{ mode: restricted }', 'needs that table'],
+	])('%s', (_label, constraintColumn, grantedColumn, databaseAccess, message) => {
+		const projectPath = createTemporaryFolder('groups-config-protected-');
+		const tableFolder = path.join(
+			projectPath,
+			'databases/type=postgres/database=warehouse/schema=finance/table=invoices',
+		);
+		fs.mkdirSync(tableFolder, { recursive: true });
+		fs.writeFileSync(path.join(tableFolder, 'columns.md'), '- region (string)\n- amount (int)\n');
+		const table = 'database_type: postgres, database: warehouse, schema: finance, table: invoices';
+		const config = parseGroupsConfig(`
+groups:
+    - id: all_users
+      access:
+          databases: ${databaseAccess}
+      policies:
+          rows:
+              - { ${table}, access: predicate, mode: guided, conditions: [{ column: region, operator: equals, value: EMEA }] }
+          columns:
+              - { ${table}, granted_columns: [${grantedColumn}] }
+protected_tables:
+    rows:
+        - { ${table}, filter_columns: [${constraintColumn}] }
+    columns:
+        - { ${table}, hidden_columns: [amount] }
+`);
+
+		if (message === null) {
+			expect(() => lintGroupsConfig(projectPath, config)).not.toThrow();
+		} else {
+			expect(() => lintGroupsConfig(projectPath, config)).toThrowError(message);
+		}
 	});
 
 	it('reports configuration failures with the dedicated error type', () => {

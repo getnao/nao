@@ -32,7 +32,7 @@ import {
 	resolveReadableStory,
 	resolveStory,
 } from './helpers';
-import { registerAgentToolAsMcp, registerMcpTool } from './register-mcp-tool';
+import { READ_ONLY_TOOL, registerAgentToolAsMcp, registerMcpTool } from './register-mcp-tool';
 import { registerStoryFolderTools } from './story-folders';
 import { STORY_LIST_ITEM_SCHEMA, type StoryAccess, type StoryListItem, toStoryListItem } from './story-list-item';
 import { toStoryLiveOutput } from './story-live-settings';
@@ -289,6 +289,7 @@ function buildMapInvalidKeysResult(error: { invalidKeys: string[]; availableColu
 function registerStoryManagementTools(server: McpServer, ctx: McpContext): void {
 	registerMcpTool(server, ctx, {
 		name: 'list_stories',
+		annotations: READ_ONLY_TOOL,
 		title: 'List Stories',
 		description: LIST_STORIES_DESCRIPTION,
 		inputSchema: {
@@ -318,6 +319,7 @@ function registerStoryManagementTools(server: McpServer, ctx: McpContext): void 
 
 	registerMcpTool(server, ctx, {
 		name: 'get_story',
+		annotations: READ_ONLY_TOOL,
 		title: 'Get Story',
 		description: GET_STORY_DESCRIPTION,
 		inputSchema: { story_id: STORY_ID_INPUT },

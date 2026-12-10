@@ -20,7 +20,11 @@ import dbConfig, { Dialect } from './db/dbConfig';
 import { runMigrations } from './db/migrate';
 import * as accountQueries from './queries/account.queries';
 import * as userQueries from './queries/user.queries';
-import { GROUPS_CONFIG_FILENAME, lintGroupsFile } from './services/groups-config.service';
+import {
+	GROUPS_CONFIG_FILENAME,
+	lintGroupsFile,
+	type NormalizedUserGroupsConfig,
+} from './services/groups-config.service';
 import { formatGroupsConfig } from './services/groups-config-cli.service';
 
 const SECRET_FILE_NAME = '.nao-secret';
@@ -278,10 +282,16 @@ function runGroupsCommand(args: string[]): void {
 	const [subcommand] = args;
 	const filename = path.join(process.cwd(), GROUPS_CONFIG_FILENAME);
 	switch (subcommand) {
-		case 'lint':
-			lintGroupsFile(process.cwd());
+		case 'lint': {
+			const config = lintGroupsFile(process.cwd());
 			console.log(`${GROUPS_CONFIG_FILENAME} is valid.`);
+			if (!config.protectedTables && hasSecurityPolicies(config)) {
+				console.log(
+					'Row and column policies are checked against the protected tables saved on the server when you deploy. Declare protected_tables to check them here.',
+				);
+			}
 			return;
+		}
 		case 'format': {
 			const formatted = formatGroupsConfig(fs.readFileSync(filename, 'utf8'));
 			fs.writeFileSync(filename, formatted);
@@ -291,6 +301,12 @@ function runGroupsCommand(args: string[]): void {
 		default:
 			throw new Error('Usage: nao-chat-server groups lint|format');
 	}
+}
+
+function hasSecurityPolicies(config: NormalizedUserGroupsConfig): boolean {
+	return [config.allUsers, ...config.groups].some(
+		(settings) => settings.rowPolicies.policies.length > 0 || settings.columnPolicies.policies.length > 0,
+	);
 }
 
 async function main(): Promise<void> {

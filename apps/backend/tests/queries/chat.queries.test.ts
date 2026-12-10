@@ -7,6 +7,7 @@ import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
 import { queryAllProvidersCostsSince } from '../../src/queries/budget.queries';
 import {
+	createForkedChat,
 	getChat,
 	getChatMessages,
 	getLatestContextEditChatId,
@@ -102,6 +103,117 @@ describe('large query results', () => {
 
 		expect(queryRows(chat?.messages[0].parts[0])).toHaveLength(rowCount);
 		expect(result?.data).toHaveLength(rowCount);
+	});
+});
+
+describe('a chat of several turns', () => {
+	const chatId = 'several-turns-chat';
+
+	beforeAll(async () => {
+		await db.insert(s.user).values({ id: 'several-turns-user', name: 'User', email: 'several-turns@example.com' });
+		await db.insert(s.project).values({ id: 'several-turns-project', name: 'Sales', type: 'local', path: '/tmp' });
+		await db
+			.insert(s.chat)
+			.values({ id: chatId, userId: 'several-turns-user', projectId: 'several-turns-project', title: 'Sales' });
+		const turns = [
+			{ id: 'question', role: 'user', texts: ['How did sales do?'] },
+			{ id: 'replaced-answer', role: 'assistant', texts: ['Replaced'] },
+			{ id: 'answer', role: 'assistant', texts: ['Sales grew', 'by 4%'] },
+		] as const;
+		for (const [index, turn] of turns.entries()) {
+			await upsertMessage({
+				id: turn.id,
+				chatId,
+				role: turn.role,
+				parts: turn.texts.map((text) => ({ type: 'text', text })),
+			});
+			await db
+				.update(s.chatMessage)
+				.set({ createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, index)) })
+				.where(eq(s.chatMessage.id, turn.id));
+		}
+		await db.update(s.chatMessage).set({ supersededAt: new Date() }).where(eq(s.chatMessage.id, 'replaced-answer'));
+		await db.insert(s.messageFeedback).values({ messageId: 'answer', vote: 'up' });
+	});
+
+	it('loads the active messages in order with their parts in order', async () => {
+		const [chat] = await getChat(chatId, { includeFeedback: true });
+		const messages = await getChatMessages(chatId);
+
+		for (const loaded of [chat?.messages, messages]) {
+			expect(loaded?.map((message) => [message.id, message.parts.map(textOf)])).toEqual([
+				['question', ['How did sales do?']],
+				['answer', ['Sales grew', 'by 4%']],
+			]);
+		}
+		expect(chat?.messages[1].feedback).toMatchObject({ vote: 'up' });
+	});
+
+	it('leaves the feedback out unless asked for', async () => {
+		const [chat] = await getChat(chatId);
+
+		expect(chat?.messages[1].feedback).toBeUndefined();
+	});
+});
+
+describe('a request that failed before any answer', () => {
+	const chatId = 'failed-request-chat';
+
+	beforeAll(async () => {
+		await db
+			.insert(s.user)
+			.values({ id: 'failed-request-user', name: 'User', email: 'failed-request@example.com' });
+		await db.insert(s.project).values({ id: 'failed-request-project', name: 'Sales', type: 'local', path: '/tmp' });
+		await db
+			.insert(s.chat)
+			.values({ id: chatId, userId: 'failed-request-user', projectId: 'failed-request-project', title: 'Sales' });
+		const turns = [
+			{ id: 'image-question', role: 'user', parts: [{ type: 'text', text: 'whats this' }] },
+			{ id: 'rejected', role: 'assistant', parts: [{ type: 'step-start' }], error: 'No image input' },
+			{ id: 'tool-question', role: 'user', parts: [{ type: 'text', text: 'Sales?' }] },
+			{ id: 'partial', role: 'assistant', parts: [{ type: 'text', text: 'Looking' }], error: 'Timed out' },
+		] as const;
+		for (const [index, turn] of turns.entries()) {
+			await upsertMessage({
+				id: turn.id,
+				chatId,
+				role: turn.role,
+				parts: [...turn.parts],
+				error: 'error' in turn ? turn.error : undefined,
+			});
+			await db
+				.update(s.chatMessage)
+				.set({ createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, index)) })
+				.where(eq(s.chatMessage.id, turn.id));
+		}
+	});
+
+	it('flags the user message that started it, not one whose answer had begun', async () => {
+		const [chat] = await getChat(chatId);
+		const messages = await getChatMessages(chatId);
+
+		for (const loaded of [chat?.messages, messages]) {
+			expect(loaded?.filter((message) => message.failedRequestError).map((message) => message.id)).toEqual([
+				'image-question',
+			]);
+			expect(loaded?.[0].failedRequestError).toBe('No image input');
+		}
+	});
+
+	it('stays flagged in a fork of the chat', async () => {
+		const fork = await createForkedChat(
+			{ userId: 'failed-request-user', projectId: 'failed-request-project', title: 'Fork' },
+			await getChatMessages(chatId),
+		);
+
+		const forkedMessages = await getChatMessages(fork.id);
+
+		expect(forkedMessages.map((message) => message.failedRequestError)).toEqual([
+			'No image input',
+			undefined,
+			undefined,
+			undefined,
+		]);
 	});
 });
 
@@ -400,4 +512,8 @@ async function seed() {
 		{ id: 'regular-chat-message', chatId: 'regular-chat', role: 'user', source: 'web' },
 		{ id: 'latest-context-chat-message', chatId: 'latest-context-chat', role: 'user', source: 'web' },
 	]);
+}
+
+function textOf(part: UIMessagePart): string | undefined {
+	return part.type === 'text' ? part.text : undefined;
 }
