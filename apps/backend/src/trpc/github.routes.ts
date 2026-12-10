@@ -5,6 +5,7 @@ import { z } from 'zod/v4';
 
 import * as projectQueries from '../queries/project.queries';
 import * as userQueries from '../queries/user.queries';
+import { sanitizeGitError } from '../services/context-explorer-git/git-guards';
 import * as githubService from '../services/github';
 import {
 	createNewProject,
@@ -104,7 +105,7 @@ export const githubRoutes = {
 				} catch (err) {
 					throw new TRPCError({
 						code: 'INTERNAL_SERVER_ERROR',
-						message: err instanceof Error ? err.message : 'Failed to clone repository',
+						message: sanitizeGitError(err, token).message,
 					});
 				}
 

@@ -7,9 +7,11 @@ import { scheduleTask } from './schedule-task';
 const LOG_BATCH_SIZE = 50;
 const LOG_FLUSH_INTERVAL_MS = 500;
 const MAX_PENDING_LOGS = 2_000;
+const MAX_PENDING_PRIORITY_LOGS = 20_000;
 
 let pendingLogs: NewLog[] = [];
 let persistingLogCount = 0;
+let droppedLogCount = 0;
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
 let flushChain: Promise<void> = Promise.resolve();
 
@@ -96,9 +98,14 @@ function writeLog(level: LogLevel, message: string, opts: LogOptions): void {
 	});
 }
 
-/** Drops new records while the database lags behind by `MAX_PENDING_LOGS`, so a slow database cannot grow memory. */
+/**
+ * While the database lags behind by `MAX_PENDING_LOGS`, routine records are dropped so a slow database cannot grow
+ * memory. Errors and security signals are kept up to a far higher ceiling, so flooding requests cannot hide them.
+ */
 function enqueueLog(record: NewLog): void {
-	if (pendingLogs.length + persistingLogCount >= MAX_PENDING_LOGS) {
+	const backlog = pendingLogs.length + persistingLogCount;
+	if (backlog >= (isPriorityLog(record) ? MAX_PENDING_PRIORITY_LOGS : MAX_PENDING_LOGS)) {
+		droppedLogCount += 1;
 		return;
 	}
 	pendingLogs.push(record);
@@ -125,13 +132,28 @@ function clearFlushTimer(): void {
 	}
 }
 
+function isPriorityLog(record: NewLog): boolean {
+	return record.level === 'error' || record.source === 'security';
+}
+
 function takePendingBatch(): NewLog[] {
 	if (pendingLogs.length === 0) {
 		return [];
 	}
 	const batch = pendingLogs;
 	pendingLogs = [];
+	if (droppedLogCount > 0) {
+		batch.push(createDroppedLogsWarning(droppedLogCount));
+		droppedLogCount = 0;
+	}
+	persistingLogCount += batch.length;
 	return batch;
+}
+
+function createDroppedLogsWarning(count: number): NewLog {
+	const message = `Dropped ${count} log records while the database was behind.`;
+	console.warn(`[WARN] [system] ${message}`);
+	return { level: 'warn', message, source: 'system', createdAt: new Date() };
 }
 
 function scheduleFlush(): void {
@@ -142,8 +164,8 @@ function scheduleFlush(): void {
 	scheduleTask(() => enqueuePersistBatch(batch));
 }
 
+/** `persistingLogCount` already counts the batch since it left `pendingLogs`. */
 function enqueuePersistBatch(batch: NewLog[]): Promise<void> {
-	persistingLogCount += batch.length;
 	const next = flushChain
 		.then(() => persistLogBatch(batch))
 		.finally(() => {

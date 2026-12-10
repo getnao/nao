@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 
 import { logger } from '../utils/logger';
 
-const STATIC_ASSET_PREFIXES = ['/assets/', '/fonts/', '/i/', '/branding/', '/story-runtime/'] as const;
+const STATIC_ASSET_PREFIXES = ['/assets/', '/fonts/', '/branding/', '/story-runtime/'] as const;
 const STATIC_ASSET_PATHS = new Set([
 	'/favicon.ico',
 	'/favicon.svg',

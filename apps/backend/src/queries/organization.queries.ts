@@ -11,7 +11,6 @@ import { getConfiguredProjectPaths, getProjectNameFromPath } from '../utils/proj
 import { isDomainCoveredBy } from '../utils/utils';
 import * as projectQueries from './project.queries';
 import * as ssoProviderQueries from './sso-provider.queries';
-import { invalidateTwoFactorPolicyCache } from './two-factor.queries';
 import * as userQueries from './user.queries';
 
 export const getOrganizationById = async (id: string): Promise<DBOrganization | null> => {
@@ -62,13 +61,11 @@ export const getOrgMember = async (orgId: string, userId: string): Promise<DBOrg
 
 export const addOrgMember = async (member: NewOrgMember): Promise<DBOrgMember> => {
 	const [created] = await db.insert(s.orgMember).values(member).returning().execute();
-	invalidateTwoFactorPolicyCache(member.userId);
 	return created;
 };
 
 export const addOrgMemberIfMissing = async (member: NewOrgMember): Promise<void> => {
 	await db.insert(s.orgMember).values(member).onConflictDoNothing().execute();
-	invalidateTwoFactorPolicyCache(member.userId);
 };
 
 type UserOrgMembership = DBOrgMember & { organization: DBOrganization };
@@ -225,7 +222,6 @@ export const isOrganizationDeactivated = async (orgId: string): Promise<boolean>
 export const deleteOrganization = async (orgId: string): Promise<void> => {
 	await db.delete(s.organization).where(eq(s.organization.id, orgId)).execute();
 	invalidateOrganizationLicenseCache();
-	invalidateTwoFactorPolicyCache();
 };
 
 export const updateOrganizationLicense = async (orgId: string, license: string | null): Promise<void> => {
@@ -611,7 +607,6 @@ export const removeOrgMember = async (orgId: string, userId: string): Promise<vo
 		.delete(s.orgMember)
 		.where(and(eq(s.orgMember.orgId, orgId), eq(s.orgMember.userId, userId)))
 		.execute();
-	invalidateTwoFactorPolicyCache(userId);
 };
 
 export const removeOrgMemberFromProjects = async (orgId: string, userId: string): Promise<void> => {

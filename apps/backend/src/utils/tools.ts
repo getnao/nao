@@ -233,13 +233,10 @@ export const isIgnoredByNaoignore = (
 	projectFolder: string,
 	options: NaoignoreOptions = {},
 ): boolean => {
-	return matchesNaoignore(relativePath, projectFolder, options, true);
+	return matchesNaoignore(relativePath, projectFolder, options, !options.bypassNaoignoreCache);
 };
 
-/**
- * Listings may reuse patterns checked within the last second; access checks pass `useStatTtl: false`
- * so a rule added to `.naoignore` applies to the very next read or write.
- */
+/** Access checks pass `useStatTtl: false` so a rule added to `.naoignore` applies to the very next read or write. */
 const matchesNaoignore = (
 	relativePath: string,
 	projectFolder: string,
@@ -383,6 +380,8 @@ export const isWithinProjectFolder = (
 export type NaoignoreOptions = {
 	/** Top-level folders admin tools show despite .naoignore. Agent tools never set it. */
 	naoignoreExemptFolders?: readonly string[];
+	/** Access gates set it so a rule added to `.naoignore` applies at once; listings reuse patterns checked within a second. */
+	bypassNaoignoreCache?: boolean;
 };
 
 type ToRealPathOptions = NaoignoreOptions & {

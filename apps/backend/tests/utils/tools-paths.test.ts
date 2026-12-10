@@ -4,6 +4,8 @@ const POSIX_PROJECT = '/home/user/project';
 const WIN32_PROJECT = 'C:\\Users\\user\\project';
 const WIN32_FORWARD_SLASH_PROJECT = 'C:/Users/user/project';
 
+type Tools = typeof import('../../src/utils/tools');
+
 afterEach(() => {
 	vi.restoreAllMocks();
 	vi.resetModules();
@@ -338,16 +340,26 @@ describe('loadNaoignorePatterns cache invalidation', () => {
 		expect(loadNaoignorePatterns('/project')).toEqual(['tests/']);
 	});
 
-	it('applies a new rule to access checks within the listing cache window', async () => {
-		const { isIgnoredByNaoignore, isIgnoredPath } = await loadToolsWithNaoignoreFiles([
+	it.each([
+		{
+			check: 'isIgnoredPath',
+			isDenied: (tools: Tools) => tools.isIgnoredPath('/project/tests/a.md', '/project'),
+		},
+		{
+			check: 'shouldExcludeEntry with bypassNaoignoreCache',
+			isDenied: (tools: Tools) =>
+				tools.shouldExcludeEntry('a.md', 'tests', '/project', { bypassNaoignoreCache: true }),
+		},
+	])('$check applies a new rule within the listing cache window', async ({ isDenied }) => {
+		const tools = await loadToolsWithNaoignoreFiles([
 			{ content: 'templates/\n', mtimeMs: 1000 },
 			{ content: 'templates/\n', mtimeMs: 1000 },
 			{ content: 'tests/\n', mtimeMs: 2000 },
 			{ content: 'tests/\n', mtimeMs: 2000 },
 		]);
 
-		expect(isIgnoredByNaoignore('tests/a.md', '/project')).toBe(false);
-		expect(isIgnoredPath('/project/tests/a.md', '/project')).toBe(true);
+		expect(tools.isIgnoredByNaoignore('tests/a.md', '/project')).toBe(false);
+		expect(isDenied(tools)).toBe(true);
 	});
 });
 

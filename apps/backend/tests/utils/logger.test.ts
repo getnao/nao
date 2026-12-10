@@ -40,6 +40,32 @@ describe('logger', () => {
 		expect(vi.mocked(insertLogs).mock.calls[0]?.[0]).toHaveLength(3);
 	});
 
+	it('keeps errors and security signals once routine records fill the backlog, and reports the drops', async () => {
+		vi.spyOn(console, 'warn').mockImplementation(() => {});
+		let releaseFirstBatch = () => {};
+		vi.mocked(insertLogs).mockImplementationOnce(
+			() =>
+				new Promise<void>((resolve) => {
+					releaseFirstBatch = resolve;
+				}),
+		);
+
+		for (let index = 0; index < 2_050; index += 1) {
+			logger.info('flood', { source: 'http', logToConsole: false });
+		}
+		logger.warn('probe', { source: 'security', logToConsole: false });
+		logger.error('boom', { source: 'system', logToConsole: false });
+		await vi.waitFor(() => expect(insertLogs).toHaveBeenCalled());
+		releaseFirstBatch();
+		await flushLogs();
+
+		const messages = vi.mocked(insertLogs).mock.calls.flatMap(([batch]) => batch.map((record) => record.message));
+		expect(messages.filter((message) => message === 'flood')).toHaveLength(2_000);
+		expect(messages).toEqual(
+			expect.arrayContaining(['probe', 'boom', 'Dropped 50 log records while the database was behind.']),
+		);
+	});
+
 	it('inserts records one by one when their batch is rejected, so one bad row does not drop the others', async () => {
 		vi.spyOn(console, 'log').mockImplementation(() => {});
 		vi.spyOn(console, 'error').mockImplementation(() => {});

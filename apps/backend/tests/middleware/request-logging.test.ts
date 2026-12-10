@@ -72,6 +72,7 @@ describe('request logging', () => {
 			'/api/trpc/:path',
 			'/assets/:file',
 			'/favicon.ico',
+			'/i/:imageId',
 		]) {
 			app.get(route, async () => {
 				return { ok: true };
@@ -169,6 +170,13 @@ describe('request logging', () => {
 		await flushLogs();
 
 		expect(response.statusCode).toBe(500);
+		expect(insertLogs).toHaveBeenCalledOnce();
+	});
+
+	it('logs authenticated image requests, which are not static assets', async () => {
+		await app.inject({ url: '/i/image-1' });
+		await flushLogs();
+
 		expect(insertLogs).toHaveBeenCalledOnce();
 	});
 

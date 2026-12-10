@@ -115,6 +115,7 @@ async function collectExactProjectFiles(
 					path.basename(filePath),
 					relativeDirectory === '.' ? '' : relativeDirectory,
 					context.projectFolder,
+					{ bypassNaoignoreCache: true },
 				) ||
 				!isProjectContextPathAllowed(context, virtualPath, canonical.virtualPath, 'file')
 			) {
@@ -155,7 +156,10 @@ async function walkAllowedProjectDirectory(
 	}
 
 	for (const entry of entries) {
-		if (shouldExcludeEntry(entry.name, relativeDirectory, context.projectFolder) || entry.isSymbolicLink()) {
+		if (
+			shouldExcludeEntry(entry.name, relativeDirectory, context.projectFolder, { bypassNaoignoreCache: true }) ||
+			entry.isSymbolicLink()
+		) {
 			continue;
 		}
 

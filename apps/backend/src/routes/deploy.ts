@@ -24,6 +24,7 @@ import { createProject, recordProjectDeployment } from '../services/project.serv
 import { projectFolderLockKey, withKeyedLock } from '../utils/keyed-lock';
 import { logger, serializeError } from '../utils/logger';
 import { listEscapingFileReferences } from '../utils/nao-config-references';
+import { getDeployScratchFolder } from '../utils/project-paths';
 import { consumeRateLimit } from '../utils/rate-limiter';
 import { reportSecuritySignal } from '../utils/security-signal';
 
@@ -187,7 +188,7 @@ function isGitDirectoryLayout(entries: fs.Dirent[]): boolean {
 
 /** Copies the archive next to the project folder, then swaps it in, so readers never see a partial folder. */
 async function replaceProjectFolder(sourceDir: string, projectDir: string): Promise<void> {
-	const stagingDir = path.join(path.dirname(projectDir), `.deploy-staging-${crypto.randomUUID()}`);
+	const stagingDir = getDeployScratchFolder(projectDir, 'staging');
 	try {
 		await fs.promises.mkdir(stagingDir, { recursive: true });
 		await copyDirectoryContents(sourceDir, stagingDir);
@@ -199,7 +200,7 @@ async function replaceProjectFolder(sourceDir: string, projectDir: string): Prom
 
 /** Puts the previous folder back when the replacement cannot be renamed into place. */
 async function swapDirectory(replacementDir: string, targetDir: string): Promise<void> {
-	const previousDir = path.join(path.dirname(targetDir), `.deploy-previous-${crypto.randomUUID()}`);
+	const previousDir = getDeployScratchFolder(targetDir, 'previous');
 	const hadPrevious = await renameIfPresent(targetDir, previousDir);
 	try {
 		await fs.promises.rename(replacementDir, targetDir);

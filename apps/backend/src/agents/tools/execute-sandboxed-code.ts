@@ -185,7 +185,7 @@ async function copyProjectToSandbox(box: ContextSandbox, context: ToolContext, t
 	const walkDir = (dir: string, relativeDir: string): void => {
 		const entries = fs.readdirSync(dir, { withFileTypes: true });
 		for (const entry of entries) {
-			if (shouldExcludeEntry(entry.name, relativeDir, projectFolder)) {
+			if (shouldExcludeEntry(entry.name, relativeDir, projectFolder, { bypassNaoignoreCache: true })) {
 				continue;
 			}
 			const fullPath = path.join(dir, entry.name);
