@@ -64,6 +64,7 @@ _UNVALIDATED_DATA_FUNCTIONS = frozenset(
 
 
 _DEFAULT_SCHEMA_CACHE_TTL_SECONDS = 60.0
+_MAX_CACHED_SCHEMA_TABLE_LISTS = 256
 
 
 def _schema_cache_ttl() -> float:
@@ -132,10 +133,18 @@ class LiveSchemaMetadataCache:
             raise blocked(f"tables could not be listed for schema {schema}: {error}") from error
 
         if ttl > 0:
-            expires_at = time.monotonic() + ttl
+            now = time.monotonic()
             with self._lock:
-                self._tables_by_schema[schema] = (list(tables), expires_at)
+                self._tables_by_schema.pop(schema, None)
+                self._prune_table_lists(now)
+                self._tables_by_schema[schema] = (list(tables), now + ttl)
         return tables, False
+
+    def _prune_table_lists(self, now: float) -> None:
+        for schema in [schema for schema, (_, expires_at) in self._tables_by_schema.items() if expires_at <= now]:
+            del self._tables_by_schema[schema]
+        while len(self._tables_by_schema) >= _MAX_CACHED_SCHEMA_TABLE_LISTS:
+            del self._tables_by_schema[next(iter(self._tables_by_schema))]
 
     def clear(self) -> None:
         with self._lock:

@@ -13,7 +13,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, TypeVar
 
 import numpy as np
 import orjson
@@ -39,7 +39,6 @@ from api_models import (  # noqa: E402
     BlockedRowAccessTable,
     ColumnSecurity,
     EnforcedRowSecurity,
-    ExecuteSemanticQueryRequest,
     ExecuteSQLRequest,
     ExecuteSQLResponse,
     HealthResponse,
@@ -121,6 +120,7 @@ scheduler = None
 async def lifespan(app: FastAPI):
     """Manage application lifespan - setup scheduler on startup."""
     global scheduler
+    stop_pool_sweep = _start_idle_connection_sweep()
 
     # Setup periodic refresh if configured
     refresh_schedule = os.environ.get("NAO_REFRESH_SCHEDULE")
@@ -148,6 +148,7 @@ async def lifespan(app: FastAPI):
     # Shutdown scheduler and pooled warehouse connections
     if scheduler:
         scheduler.shutdown(wait=False)
+    stop_pool_sweep()
     _CONNECTION_POOL.close_all()
     _CONFIG_CACHE.clear()
 
@@ -272,7 +273,10 @@ _POOL_MAX_IDLE_PER_KEY = 4
 _POOL_MAX_KEYS = 64
 _POOL_IDLE_TTL_SECONDS = 300.0
 _POOL_MAX_AGE_SECONDS = 1800.0
+_POOL_SWEEP_INTERVAL_SECONDS = 60.0
+_RACY_FILE_WINDOW_NS = 2_000_000_000
 
+_RunResult = TypeVar("_RunResult")
 _GUARD_ERRORS = (AllowListedOnlyGuardError, ColumnAccessError, RowSecurityGuardError)
 _CONNECTION_ERROR_SUBSTRINGS = (
     "closed",
@@ -302,6 +306,16 @@ def _stat_file(path: Path) -> _FileSig | None:
     except OSError:
         return None
     return (st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size)
+
+
+def _changed_since(file_sigs: tuple[tuple[Path, _FileSig | None], ...], started_ns: int) -> bool:
+    """A `from_file` is only known once loaded, so its signature is taken after the load read it.
+
+    One changed around the load, allowing for coarse filesystem timestamps, may hold other content than the
+    one loaded, so the config is not cached then.
+    """
+    threshold_ns = started_ns - _RACY_FILE_WINDOW_NS
+    return any(sig is not None and max(sig[1], sig[2]) >= threshold_ns for _, sig in file_sigs)
 
 
 def _safe_disconnect(conn: Any) -> None:
@@ -374,6 +388,10 @@ class _ProjectConfigCache:
             raw_content = config_file.read_text(encoding="utf-8-sig")
         except OSError:
             pass
+        env_snapshot: tuple[tuple[str, str | None], ...] = ()
+        if raw_content is not None and process_env:
+            env_snapshot = tuple((var, os.environ.get(var)) for var in sorted(extract_env_references(raw_content)))
+        load_started_ns = time.time_ns()
 
         config = NaoConfig.try_load(
             project_path,
@@ -389,15 +407,11 @@ class _ProjectConfigCache:
                 (ref_path, _stat_file(ref_path))
                 for ref_path in ((project_root / rel).resolve() for rel in config.file_references)
             )
-            env_snapshot: tuple[tuple[str, str | None], ...] = ()
             expires_at: float | None = None
-            if raw_content is not None:
-                if process_env:
-                    env_snapshot = tuple((var, os.environ.get(var)) for var in sorted(extract_env_references(raw_content)))
-                if has_remote_secret_reference(raw_content):
-                    ttl = remote_secret_cache_ttl()
-                    expires_at = (time.monotonic() + ttl) if ttl > 0 else 0.0
-            if expires_at != 0.0:
+            if raw_content is not None and has_remote_secret_reference(raw_content):
+                ttl = remote_secret_cache_ttl()
+                expires_at = (time.monotonic() + ttl) if ttl > 0 else 0.0
+            if expires_at != 0.0 and not _changed_since(file_ref_sigs, load_started_ns):
                 entry = _CachedProjectConfig(
                     config=config,
                     config_sig=config_sig,
@@ -444,7 +458,6 @@ class _PooledConnection:
 @dataclass
 class _PoolBucket:
     idle: deque[_PooledConnection] = field(default_factory=deque)
-    schema_cache: LiveSchemaMetadataCache = field(default_factory=LiveSchemaMetadataCache)
     last_used: float = field(default_factory=time.monotonic)
 
 
@@ -495,15 +508,9 @@ class _WarehouseConnectionPool:
 
     def checkout(
         self, db_config: Any, *, for_validation: bool = False
-    ) -> tuple[Any, bool, float, LiveSchemaMetadataCache, tuple[Any, ...] | None]:
+    ) -> tuple[Any, bool, float, tuple[Any, ...] | None]:
         if not self.is_poolable(db_config, for_validation=for_validation):
-            return (
-                db_config.connect(),
-                False,
-                time.monotonic(),
-                LiveSchemaMetadataCache(ttl_seconds=60.0),
-                None,
-            )
+            return db_config.connect(), False, time.monotonic(), None
 
         pool_key = self._pool_key(db_config)
         now = time.monotonic()
@@ -524,20 +531,19 @@ class _WarehouseConnectionPool:
                 bucket.last_used = now
                 while bucket.idle:
                     candidate = bucket.idle.pop()
-                    if (now - candidate.last_used) <= self._idle_ttl and (now - candidate.created_at) <= self._max_age:
+                    if self._is_fresh(candidate, now):
                         reused_entry = candidate
                         break
                     expired.append(candidate.conn)
-            schema_cache = bucket.schema_cache
 
         for stale in expired:
             _safe_disconnect(stale)
 
         if reused_entry is not None:
-            return reused_entry.conn, True, reused_entry.created_at, schema_cache, pool_key
+            return reused_entry.conn, True, reused_entry.created_at, pool_key
 
         conn = db_config.connect()
-        return conn, False, time.monotonic(), schema_cache, pool_key
+        return conn, False, time.monotonic(), pool_key
 
     def checkin(
         self,
@@ -547,12 +553,8 @@ class _WarehouseConnectionPool:
         created_at: float,
         healthy: bool,
     ) -> None:
-        if pool_key is None or not healthy:
-            _safe_disconnect(conn)
-            return
-
         now = time.monotonic()
-        if (now - created_at) > self._max_age:
+        if pool_key is None or not healthy or (now - created_at) > self._max_age or not _end_transaction(conn):
             _safe_disconnect(conn)
             return
 
@@ -568,16 +570,59 @@ class _WarehouseConnectionPool:
         if not returned:
             _safe_disconnect(conn)
 
+    def close_idle(self) -> None:
+        """Close the connections idle past their TTL, so none holds a warehouse session while the pool is unused."""
+        now = time.monotonic()
+        to_close: list[Any] = []
+        with self._lock:
+            for bucket in self._buckets.values():
+                fresh = [item for item in bucket.idle if self._is_fresh(item, now)]
+                to_close.extend(item.conn for item in bucket.idle if not self._is_fresh(item, now))
+                bucket.idle = deque(fresh)
+        for conn in to_close:
+            _safe_disconnect(conn)
+
     def close_all(self) -> None:
         to_close: list[Any] = []
         with self._lock:
             for bucket in self._buckets.values():
                 to_close.extend(item.conn for item in bucket.idle)
                 bucket.idle.clear()
-                bucket.schema_cache.clear()
             self._buckets.clear()
         for conn in to_close:
             _safe_disconnect(conn)
+
+    def _is_fresh(self, entry: _PooledConnection, now: float) -> bool:
+        return (now - entry.last_used) <= self._idle_ttl and (now - entry.created_at) <= self._max_age
+
+
+def _end_transaction(conn: Any) -> bool:
+    """Roll back the transaction a driver without autocommit (pyodbc for MSSQL and Fabric, oracledb) leaves open.
+
+    Each query otherwise keeps its transaction, and its locks, while the connection waits in the pool.
+    """
+    driver_connection = getattr(conn, "con", conn)
+    if getattr(driver_connection, "autocommit", None) is not False:
+        return True
+    try:
+        driver_connection.rollback()
+        return True
+    except Exception:
+        return False
+
+
+def _start_idle_connection_sweep(every_seconds: float = _POOL_SWEEP_INTERVAL_SECONDS) -> Callable[[], None]:
+    stop = threading.Event()
+
+    def sweep() -> None:
+        while not stop.wait(every_seconds):
+            try:
+                _CONNECTION_POOL.close_idle()
+            except Exception as error:
+                print(f"[Pool] Idle connection sweep failed: {error}")
+
+    threading.Thread(target=sweep, name="warehouse-pool-sweep", daemon=True).start()
+    return stop.set
 
 
 _CONFIG_CACHE = _ProjectConfigCache()
@@ -612,8 +657,6 @@ def _validate_sql(
     column_security_policies: dict[tuple[str, str], dict[str, Any]] | None = None,
     row_security_policies: dict[tuple[str, str], RowSecurityPolicy] | None = None,
     database_folder: str | None = None,
-    *,
-    schema_cache: LiveSchemaMetadataCache | None = None,
 ) -> str:
     needs_allow_listed = db_config.allow_listed_only or group_allowed_tables is not None
     needs_column_access = enforce_excluded_columns or bool(column_security_policies)
@@ -622,7 +665,7 @@ def _validate_sql(
         return sql
 
     shared_expression = _parse_shared_query(sql, db_config)
-    effective_schema_cache = _guard_schema_cache(schema_cache, needs_allow_listed, needs_row_security)
+    schema_cache = _request_schema_cache(needs_allow_listed, needs_row_security)
 
     validated_sql = enforce_allow_listed_only(
         sql,
@@ -632,7 +675,7 @@ def _validate_sql(
         group_allowed_tables=group_allowed_tables,
         database_folder=database_folder,
         parsed_expression=shared_expression,
-        schema_cache=effective_schema_cache,
+        schema_cache=schema_cache,
     )
     if needs_column_access:
         validated_sql = validate_column_access(
@@ -650,21 +693,17 @@ def _validate_sql(
         row_security_policies,
         conn=conn,
         parsed_expression=shared_expression,
-        schema_cache=effective_schema_cache,
+        schema_cache=schema_cache,
     )
     return validated_sql
 
 
-def _guard_schema_cache(
-    pooled_cache: LiveSchemaMetadataCache | None, needs_allow_listed: bool, needs_row_security: bool
-) -> LiveSchemaMetadataCache | None:
-    """Row security resolves tables on live metadata so a newly protected table is never missed.
+def _request_schema_cache(needs_allow_listed: bool, needs_row_security: bool) -> LiveSchemaMetadataCache | None:
+    """Guards resolve tables on live metadata so a newly created or protected table is never missed.
 
-    Its per-request cache only shares one lookup between the two guards.
+    This per-request cache only shares one lookup between the two guards.
     """
-    if needs_row_security:
-        return LiveSchemaMetadataCache(ttl_seconds=60.0) if needs_allow_listed else None
-    return pooled_cache
+    return LiveSchemaMetadataCache(ttl_seconds=60.0) if needs_allow_listed and needs_row_security else None
 
 
 def _can_use_tabular_execution(db_config: Any) -> bool:
@@ -700,7 +739,7 @@ def _execute_sql_with_guards(
     *,
     prefer_tabular: bool = False,
 ) -> TabularResult | pd.DataFrame:
-    def validate_and_execute(conn: Any, schema_cache: LiveSchemaMetadataCache) -> TabularResult | pd.DataFrame:
+    def validate_and_execute(conn: Any) -> TabularResult | pd.DataFrame:
         validated_sql = _validate_sql(
             sql,
             db_config,
@@ -711,7 +750,6 @@ def _execute_sql_with_guards(
             column_security_policies=column_security_policies,
             row_security_policies=row_security_policies,
             database_folder=database_folder,
-            schema_cache=schema_cache,
         )
         return _execute_on_connection(
             db_config, _tag_sql(validated_sql, query_tag), conn, prefer_tabular=prefer_tabular
@@ -731,7 +769,7 @@ def _execute_sql_unguarded_pooled(
             return db_config.execute_sql_tabular(tagged_sql)
         return db_config.execute_sql(tagged_sql)
 
-    def execute(conn: Any, _schema_cache: LiveSchemaMetadataCache) -> TabularResult | pd.DataFrame:
+    def execute(conn: Any) -> TabularResult | pd.DataFrame:
         return _execute_on_connection(db_config, tagged_sql, conn, prefer_tabular=prefer_tabular)
 
     return _run_on_pooled_connection(db_config, tagged_sql, execute)
@@ -740,35 +778,37 @@ def _execute_sql_unguarded_pooled(
 def _run_on_pooled_connection(
     db_config: Any,
     sql: str,
-    run: Callable[[Any, LiveSchemaMetadataCache], TabularResult | pd.DataFrame],
-) -> TabularResult | pd.DataFrame:
+    run: Callable[[Any], _RunResult],
+    *,
+    for_validation: bool = False,
+) -> _RunResult:
     """Run on a pooled connection and replace a dead reused one once.
 
     Only a stateless read goes back to the pool, so session changes never reach a later request, and the
     statement is replayed only when it is such a read or when a guard failed on the dead connection before it ran.
+    A validation never runs the statement itself, so its connection always goes back.
     """
-    stateless_read = _is_stateless_read(sql, db_config)
-    conn, was_reused, created_at, schema_cache, pool_key = _CONNECTION_POOL.checkout(db_config)
+    stateless_read = for_validation or _is_stateless_read(sql, db_config)
+    conn, was_reused, created_at, pool_key = _CONNECTION_POOL.checkout(db_config, for_validation=for_validation)
     try:
-        return _run_and_checkin(run, conn, created_at, schema_cache, pool_key, stateless_read)
+        return _run_and_checkin(run, conn, created_at, pool_key, stateless_read)
     except Exception as error:
         if not (was_reused and pool_key is not None and _is_safe_to_replay(error, stateless_read)):
             raise
     fresh_conn = db_config.connect()
-    return _run_and_checkin(run, fresh_conn, time.monotonic(), schema_cache, pool_key, stateless_read)
+    return _run_and_checkin(run, fresh_conn, time.monotonic(), pool_key, stateless_read)
 
 
 def _run_and_checkin(
-    run: Callable[[Any, LiveSchemaMetadataCache], TabularResult | pd.DataFrame],
+    run: Callable[[Any], _RunResult],
     conn: Any,
     created_at: float,
-    schema_cache: LiveSchemaMetadataCache,
     pool_key: tuple[Any, ...] | None,
     stateless_read: bool,
-) -> TabularResult | pd.DataFrame:
+) -> _RunResult:
     healthy = False
     try:
-        result = run(conn, schema_cache)
+        result = run(conn)
         healthy = stateless_read
         return result
     except _GUARD_ERRORS as error:
@@ -793,12 +833,30 @@ def _is_stateless_read(sql: str, db_config: Any) -> bool:
     """A single query whose every function SQLGlot knows as a pure one, so it can be replayed and its session reused.
 
     A function SQLGlot does not know (nextval, set_config, pg_advisory_lock, a UDF) may write or change the session,
-    and so may Oracle and Snowflake `sequence.NEXTVAL`, which parses as a column.
+    and so may Oracle and Snowflake `sequence.NEXTVAL`, which parses as a column. Locks and table hints hold the
+    session's locks, `@v := ...` and `@@x` read or set session variables, and a MySQL `/*! ... */` comment runs
+    code that SQLGlot drops as a comment.
     """
+    if "/*!" in sql:
+        return False
     expression = _parse_shared_query(sql, db_config)
-    if expression is None or any(expression.find_all(exp.Into, exp.DML, exp.DDL, exp.Anonymous, exp.NextValueFor)):
+    if expression is None or any(expression.find_all(*_SESSION_STATE_EXPRESSIONS)):
         return False
     return not any(column.name.casefold() == "nextval" for column in expression.find_all(exp.Column))
+
+
+_SESSION_STATE_EXPRESSIONS = (
+    exp.Into,
+    exp.DML,
+    exp.DDL,
+    exp.Anonymous,
+    exp.NextValueFor,
+    exp.Lock,
+    exp.WithTableHint,
+    exp.PropertyEQ,
+    exp.Parameter,
+    exp.SessionParameter,
+)
 
 
 def _tag_sql(sql: str, query_tag: QueryTag | None) -> str:
@@ -1177,13 +1235,8 @@ def _validate_request(
             database_folder=database_folder,
         )
 
-    conn, was_reused, created_at, schema_cache, pool_key = _CONNECTION_POOL.checkout(
-        db_config, for_validation=True
-    )
-    healthy = False
-    discarded_on_retry = False
-    try:
-        validated = _validate_sql(
+    def validate(conn: Any) -> str:
+        return _validate_sql(
             request.sql,
             db_config,
             project_path,
@@ -1193,44 +1246,9 @@ def _validate_request(
             column_security_policies=column_security_policies,
             row_security_policies=row_security_policies,
             database_folder=database_folder,
-            schema_cache=schema_cache,
         )
-        healthy = True
-        return validated
-    except (AllowListedOnlyGuardError, ColumnAccessError, RowSecurityGuardError):
-        healthy = True
-        raise
-    except Exception as error:
-        if was_reused and pool_key is not None and _is_connection_error(error):
-            discarded_on_retry = True
-            _CONNECTION_POOL.checkin(pool_key, conn, created_at=created_at, healthy=False)
-            fresh_conn = db_config.connect()
-            fresh_created_at = time.monotonic()
-            fresh_healthy = False
-            try:
-                validated = _validate_sql(
-                    request.sql,
-                    db_config,
-                    project_path,
-                    request.enforce_excluded_columns,
-                    conn=fresh_conn,
-                    group_allowed_tables=group_allowed_tables,
-                    column_security_policies=column_security_policies,
-                    row_security_policies=row_security_policies,
-                    database_folder=database_folder,
-                    schema_cache=schema_cache,
-                )
-                fresh_healthy = True
-                return validated
-            except (AllowListedOnlyGuardError, ColumnAccessError, RowSecurityGuardError):
-                fresh_healthy = True
-                raise
-            finally:
-                _CONNECTION_POOL.checkin(pool_key, fresh_conn, created_at=fresh_created_at, healthy=fresh_healthy)
-        raise
-    finally:
-        if not discarded_on_retry:
-            _CONNECTION_POOL.checkin(pool_key, conn, created_at=created_at, healthy=healthy)
+
+    return _run_on_pooled_connection(db_config, request.sql, validate, for_validation=True)
 
 
 # =============================================================================
@@ -1518,78 +1536,6 @@ def compile_semantic_query(request: CompileSemanticQueryRequest):
         raise HTTPException(status_code=503, detail=str(e))
     except SemanticQueryError as e:
         raise HTTPException(status_code=422, detail=str(e))
-    except (NaoConfigError, SemanticLayerError) as e:
-        raise HTTPException(status_code=400, detail=str(e))
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-@app.post(
-    "/semantic_layer/execute",
-    dependencies=internal_only,
-)
-def execute_semantic_query(request: ExecuteSemanticQueryRequest):
-    """Compile and execute a semantic query in a single FastAPI request under all SQL guards."""
-    try:
-        project_path = Path(request.nao_project_folder)
-        engine, db_config, config = _load_semantic_layer(
-            request.nao_project_folder, request.env_vars
-        )
-        compiled_sql = engine.compile(
-            SemanticQuery(
-                metrics=request.metrics,
-                group_by=request.group_by,
-                where=request.where,
-                order_by=request.order_by,
-                limit=request.limit,
-                start_time=request.start_time,
-                end_time=request.end_time,
-            )
-        )
-        resolved_db, database_folder = _resolve_database(config, db_config.name)
-        if isinstance(resolved_db, BigQueryConfig):
-            resolved_db.ensure_explicit_credentials_on_cloud()
-        sql_request = ExecuteSQLRequest.model_construct(
-            sql=compiled_sql,
-            nao_project_folder=request.nao_project_folder,
-            database_id=resolved_db.name,
-            table_access=request.table_access,
-            column_security=request.column_security,
-            row_security=request.row_security,
-            env_vars=request.env_vars,
-            user_access_token=request.user_access_token,
-            enforce_excluded_columns=request.enforce_excluded_columns,
-            query_tag=request.query_tag,
-        )
-        result, dialect = _run_sql_for_database(
-            sql_request,
-            project_path,
-            resolved_db,
-            database_folder,
-            prefer_tabular=True,
-        )
-        return _query_result_response(
-            result,
-            dialect,
-            extra_fields={
-                "compiled_sql": compiled_sql,
-                "database_id": resolved_db.name,
-            },
-        )
-    except HTTPException:
-        raise
-    except SemanticLayerUnavailableError as e:
-        raise HTTPException(status_code=503, detail=str(e))
-    except SemanticQueryError as e:
-        raise HTTPException(status_code=422, detail=str(e))
-    except (
-        AllowListedOnlyGuardError,
-        ColumnAccessError,
-        RowSecurityGuardError,
-    ) as error:
-        raise HTTPException(status_code=403, detail=str(error)) from error
-    except BigQueryServiceAccountRequired as e:
-        raise HTTPException(status_code=403, detail=str(e))
     except (NaoConfigError, SemanticLayerError) as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:

@@ -252,20 +252,22 @@ async function copyCollectedContextToSandbox(
 	}
 	const contextTmpDir = path.join(tmpDir, 'context');
 	fs.rmSync(contextTmpDir, { recursive: true, force: true });
+	const realProjectFolder = fs.realpathSync(context.projectFolder);
 	let stagedAny = false;
 
 	for (const file of files) {
+		const content = readCollectedFile(file, realProjectFolder);
+		if (content === undefined) {
+			continue;
+		}
 		const tmpPath = path.join(contextTmpDir, file.relativePath);
 		fs.mkdirSync(path.dirname(tmpPath), { recursive: true });
 		if (!file.isRules) {
-			fs.copyFileSync(file.fullPath, tmpPath);
+			fs.writeFileSync(tmpPath, content);
 			stagedAny = true;
 			continue;
 		}
-		const rulesView = renderRootRulesForAgent(
-			fs.readFileSync(file.fullPath, 'utf-8'),
-			context.userRulesGroupAccess,
-		);
+		const rulesView = renderRootRulesForAgent(content.toString('utf-8'), context.userRulesGroupAccess);
 		if (rulesView) {
 			fs.writeFileSync(tmpPath, rulesView.content, 'utf-8');
 			stagedAny = true;
@@ -282,6 +284,36 @@ async function copyCollectedContextToSandbox(
 		followSymlinks: false,
 		includeParent: false,
 	});
+}
+
+/**
+ * A file collected earlier may since have been swapped for a symlink, itself or one of its folders,
+ * so it is read without following links and only while it still sits at its place in the project.
+ */
+function readCollectedFile(file: CollectedContextFile, realProjectFolder: string): Buffer | undefined {
+	const expectedFolder = path.join(realProjectFolder, path.dirname(file.relativePath));
+	let fd: number | undefined;
+	try {
+		if (fs.realpathSync(path.dirname(file.fullPath)) !== expectedFolder) {
+			return undefined;
+		}
+		fd = fs.openSync(file.fullPath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+		return fs.fstatSync(fd).isFile() ? fs.readFileSync(fd) : undefined;
+	} catch (error) {
+		if (isVanishedOrLinkedPathError(error)) {
+			return undefined;
+		}
+		throw error;
+	} finally {
+		if (fd !== undefined) {
+			fs.closeSync(fd);
+		}
+	}
+}
+
+function isVanishedOrLinkedPathError(error: unknown): boolean {
+	const code = (error as NodeJS.ErrnoException | undefined)?.code;
+	return code === 'ENOENT' || code === 'ENOTDIR' || code === 'ELOOP';
 }
 
 export async function refreshProjectContextInSandbox(

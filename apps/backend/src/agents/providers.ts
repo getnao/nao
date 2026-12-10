@@ -346,10 +346,12 @@ function resolveDefaultOptions(provider: LlmProvider, modelId: string, defaultOp
 		: { ...defaultOptions, ...extendedCache };
 }
 
-/** GPT-5.6 and later replace `prompt_cache_retention` with `prompt_cache_options.ttl`, which the SDK cannot send yet. */
+/**
+ * Only nao-managed keys keep prompts for 24h: an organization's own OpenAI key may be under zero data retention.
+ * GPT-5.6 and later replace `prompt_cache_retention` with `prompt_cache_options.ttl`, which the SDK cannot send yet.
+ */
 function supportsOpenAiExtendedPromptCache(provider: LlmProvider, modelId: string): boolean {
-	const kind = providerKind(provider);
-	if (kind !== 'nao' && kind !== 'openai') {
+	if (providerKind(provider) !== 'nao') {
 		return false;
 	}
 	const normalized = modelId.toLowerCase();

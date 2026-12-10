@@ -9,7 +9,6 @@ const mocks = vi.hoisted(() => ({
 	compileSemanticQuery: vi.fn(),
 	describeSemanticLayer: vi.fn(),
 	executeQuery: vi.fn(),
-	executeSemanticWarehouseQuery: vi.fn(),
 	getLatestExecuteSqlByQueryId: vi.fn(),
 	getProjectByUserId: vi.fn(),
 	getSqlEditorCatalog: vi.fn(),
@@ -47,7 +46,6 @@ vi.mock('../../src/services/semantic-layer.service', async (importOriginal) => (
 	...(await importOriginal<typeof import('../../src/services/semantic-layer.service')>()),
 	compileSemanticQuery: mocks.compileSemanticQuery,
 	describeSemanticLayer: mocks.describeSemanticLayer,
-	executeSemanticWarehouseQuery: mocks.executeSemanticWarehouseQuery,
 }));
 vi.mock('../../src/services/sql-editor.service', () => ({
 	getSqlEditorCatalog: mocks.getSqlEditorCatalog,
@@ -159,42 +157,25 @@ const routeService = {
 } as const;
 
 describe('semantic query edit routes', () => {
-	const toolContext = () => ({
-		projectId: 'project-id',
-		projectFolder: '/project',
-		agentSettings: null,
-		warehouseTableAccess: { enforced: false as const },
-		warehouseColumnSecurity: { enforced: false as const },
-		warehouseRowSecurity: { enforced: false as const },
-		queryResults: new Map(),
-	});
-
 	beforeEach(() => {
 		vi.clearAllMocks();
 		mocks.getLatestExecuteSqlByQueryId.mockResolvedValue(existingSemanticQuery);
-		mocks.buildToolContext.mockResolvedValue(toolContext());
+		mocks.buildToolContext.mockResolvedValue({});
 		mocks.compileSemanticQuery.mockResolvedValue(compiled);
-		mocks.executeSemanticWarehouseQuery.mockResolvedValue({
-			compiled_sql: compiled.sql,
-			database_id: compiled.database_id,
-			dialect: compiled.dialect,
-			columns: ['revenue'],
-			data: [{ revenue: 90 }],
-			row_count: 1,
-		});
 		mocks.executeQuery.mockResolvedValue({ id: 'query_1', columns: ['revenue'], data: [{ revenue: 90 }] });
 	});
 
-	it('compiles and runs the edited definition in one hop under the same id and saves the semantic part', async () => {
+	it('compiles the edited definition again, runs it under the same id and saves the semantic part', async () => {
 		const query = { metrics: ['revenue'], group_by: ['metric_time__month'] };
 
 		const result = await caller.sql.updateSemanticQuery({ queryId: 'query_1', query });
 
-		expect(mocks.executeSemanticWarehouseQuery).toHaveBeenCalledWith(
-			query,
-			expect.objectContaining({ projectFolder: '/project', tableAccess: { enforced: false } }),
+		expect(mocks.compileSemanticQuery).toHaveBeenCalledWith(query, {});
+		expect(mocks.executeQuery).toHaveBeenCalledWith(
+			expect.objectContaining({ sql_query: compiled.sql, database_id: 'warehouse', query_id: 'query_1' }),
+			{},
+			{ semanticQuery: query },
 		);
-		expect(mocks.compileSemanticQuery).not.toHaveBeenCalled();
 		expect(mocks.updateSemanticQueryPart).toHaveBeenCalledWith(
 			'tool-call-id',
 			{ ...query, name: 'Revenue' },
@@ -207,8 +188,7 @@ describe('semantic query edit routes', () => {
 	it('previews without saving', async () => {
 		await caller.sql.previewSemanticQuery({ queryId: 'query_1', query: { metrics: ['revenue'] } });
 
-		expect(mocks.executeSemanticWarehouseQuery).toHaveBeenCalledOnce();
-		expect(mocks.compileSemanticQuery).not.toHaveBeenCalled();
+		expect(mocks.executeQuery).toHaveBeenCalledOnce();
 		expect(mocks.updateSemanticQueryPart).not.toHaveBeenCalled();
 	});
 

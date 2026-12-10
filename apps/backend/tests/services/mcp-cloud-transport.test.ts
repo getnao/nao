@@ -147,9 +147,16 @@ describe('MCP transports in cloud mode', () => {
 		expect(allowed.every((status) => status.connectionOk && status.toolCount === 1)).toBe(true);
 	});
 
-	it('reuses pooled HTTP clients across consecutive tool calls and isolates state across projects', async () => {
+	it('reuses pooled HTTP clients across consecutive tool calls of a user, never across users or projects', async () => {
 		const service = await createInitializedService();
-		const countAfterInit = builtHttpTransports.length;
+		await service.callTool({
+			projectId: 'project-1',
+			userId: 'user-1',
+			server: 'remote',
+			tool: 'http_tool',
+			args: {},
+		});
+		const countAfterFirstCall = builtHttpTransports.length;
 
 		await service.callTool({
 			projectId: 'project-1',
@@ -158,18 +165,22 @@ describe('MCP transports in cloud mode', () => {
 			tool: 'http_tool',
 			args: {},
 		});
+
+		expect(builtHttpTransports.length).toBe(countAfterFirstCall);
+
 		await service.callTool({
 			projectId: 'project-1',
-			userId: 'user-1',
+			userId: 'user-2',
 			server: 'remote',
 			tool: 'http_tool',
 			args: {},
 		});
 
-		expect(builtHttpTransports.length).toBe(countAfterInit);
+		expect(builtHttpTransports.length).toBe(countAfterFirstCall + 1);
 
 		await createMcpProject({ remote: MCP_SERVERS.remote });
 		await service.initializeMcpState('project-2');
+		const countBeforeOtherProjectCall = builtHttpTransports.length;
 		await service.callTool({
 			projectId: 'project-2',
 			userId: 'user-1',
@@ -178,7 +189,7 @@ describe('MCP transports in cloud mode', () => {
 			args: {},
 		});
 
-		expect(builtHttpTransports.length).toBe(countAfterInit + 1);
+		expect(builtHttpTransports.length).toBe(countBeforeOtherProjectCall + 1);
 		expect(service.getConfiguredServerNames('project-1').sort()).toEqual(HTTP_SERVERS.sort());
 		expect(service.getConfiguredServerNames('project-2')).toEqual(['remote']);
 	});

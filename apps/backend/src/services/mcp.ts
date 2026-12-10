@@ -58,6 +58,8 @@ type RuntimeSession = { runtime: Runtime; registered: Set<string> };
 type PreferredHttpTransport = 'streamable-http' | 'sse';
 
 interface HttpClientCallOptions {
+	/** A server can keep state per session, so a pooled session is never shared between users. */
+	userId?: string;
 	signal?: AbortSignal;
 	retryAnyNonAuthError?: boolean;
 	/** The call may change remote state, so it is only sent again when the first attempt never reached the server. */
@@ -209,10 +211,13 @@ function buildHttpPoolKey(
 	url: string,
 	transport: string | undefined,
 	headers: Record<string, string>,
+	userId: string | undefined,
 ): string {
 	const sortedHeaders = Object.entries(headers).sort(([a], [b]) => a.localeCompare(b));
 	return createHash('sha256')
-		.update(JSON.stringify({ server, url, transport: transport ?? '', headers: sortedHeaders }))
+		.update(
+			JSON.stringify({ server, url, transport: transport ?? '', headers: sortedHeaders, userId: userId ?? '' }),
+		)
 		.digest('hex');
 }
 
@@ -712,7 +717,7 @@ export class McpService {
 					config,
 					(client) => client.callTool({ name: tool, arguments: args }, undefined, { signal }),
 					state,
-					{ signal, hasSideEffects: true },
+					{ userId, signal, hasSideEffects: true },
 				);
 			}
 			return await this._callToolMcporter(server, tool, args, signal, state);
@@ -867,7 +872,7 @@ export class McpService {
 				this._httpHeaders(config, token),
 				(client) => client.callTool({ name: tool, arguments: args }, undefined, { signal }),
 				state,
-				{ signal, hasSideEffects: true },
+				{ userId, signal, hasSideEffects: true },
 			);
 		} catch (error) {
 			if (isUnauthorizedError(error)) {
@@ -1159,7 +1164,7 @@ export class McpService {
 					}));
 				},
 				state,
-				{ retryAnyNonAuthError: true },
+				{ userId: discoveryUserId, retryAnyNonAuthError: true },
 			);
 		}
 
@@ -1176,7 +1181,7 @@ export class McpService {
 					}));
 				},
 				state,
-				{ retryAnyNonAuthError: true },
+				{ userId: discoveryUserId, retryAnyNonAuthError: true },
 			);
 		}
 		const runtime = await this._ensureRegistered(name, state);
@@ -1277,7 +1282,7 @@ export class McpService {
 		state: ProjectMcpState,
 		options: HttpClientCallOptions = {},
 	): Promise<T> {
-		const poolKey = buildHttpPoolKey(server, config.url!.toString(), config.transport, headers);
+		const poolKey = buildHttpPoolKey(server, config.url!.toString(), config.transport, headers, options.userId);
 		const pooled = this._checkoutHttpClient(state, poolKey);
 		if (pooled) {
 			try {

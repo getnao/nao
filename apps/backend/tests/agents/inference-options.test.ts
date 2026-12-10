@@ -884,12 +884,12 @@ describe('extra provider options', () => {
 	});
 
 	it.each([
-		{ provider: 'openai' as const, modelId: 'gpt-5.2', retention: '24h' },
 		{ provider: 'nao' as const, modelId: 'gpt-5.2', retention: '24h' },
-		{ provider: 'openai' as const, modelId: 'gpt-4.1', retention: '24h' },
-		{ provider: 'openai' as const, modelId: 'gpt-5-mini', retention: undefined },
-		{ provider: 'openai' as const, modelId: 'gpt-5.6', retention: undefined },
-		{ provider: 'openai' as const, modelId: 'gpt-6', retention: undefined },
+		{ provider: 'nao' as const, modelId: 'gpt-4.1', retention: '24h' },
+		{ provider: 'nao' as const, modelId: 'gpt-5-mini', retention: undefined },
+		{ provider: 'nao' as const, modelId: 'gpt-5.6', retention: undefined },
+		{ provider: 'nao' as const, modelId: 'gpt-6', retention: undefined },
+		{ provider: 'openai' as const, modelId: 'gpt-5.2', retention: undefined },
 	])('sets promptCacheRetention to $retention for $provider $modelId', ({ provider, modelId, retention }) => {
 		const { providerOptions } = createProviderModel(provider, SETTINGS, modelId);
 

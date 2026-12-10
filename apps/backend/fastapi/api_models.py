@@ -231,45 +231,6 @@ class ExecuteSQLResponse(BaseModel):
     dialect: str | None = None
 
 
-class ExecuteSemanticQueryRequest(StrictRequestModel):
-    nao_project_folder: str
-    metrics: list[str]
-    group_by: list[str] = []
-    where: list[str] = []
-    order_by: list[str] = []
-    limit: int | None = Field(default=None, gt=0)
-    start_time: str | None = None
-    end_time: str | None = None
-    table_access: TableAccess
-    column_security: ColumnSecurity
-    row_security: RowSecurity
-    env_vars: dict[str, str] | None = None
-    user_access_token: str | None = None
-    enforce_excluded_columns: bool = False
-    query_tag: QueryTag | None = None
-
-    @field_validator("table_access", mode="before")
-    @classmethod
-    def validate_table_access_discriminant(cls, value):
-        if not isinstance(value, dict) or not isinstance(value.get("enforced"), bool):
-            raise ValueError("table_access.enforced must be a boolean")
-        return value
-
-    @field_validator("column_security", mode="before")
-    @classmethod
-    def validate_column_security_discriminant(cls, value):
-        if not isinstance(value, dict) or not isinstance(value.get("enforced"), bool):
-            raise ValueError("column_security.enforced must be a boolean")
-        return value
-
-    @field_validator("row_security", mode="before")
-    @classmethod
-    def validate_row_security_discriminant(cls, value):
-        if not isinstance(value, dict) or not isinstance(value.get("enforced"), bool):
-            raise ValueError("row_security.enforced must be a boolean")
-        return value
-
-
 class ValidateSQLResponse(BaseModel):
     valid: Literal[True]
     dialect: str
