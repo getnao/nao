@@ -50,6 +50,9 @@ describe('story create', () => {
 		const created = await getStoryByChatAndSlug(CHAT_ID, 'weekly-trips');
 		expect(created).not.toBeNull();
 		expect(output).toMatchObject({ success: true, id: 'weekly-trips', story_id: created!.id });
+		expect(renderToMarkdown(StoryOutput({ output: output as StoryModelOutput }))).toContain(
+			'Story version saved. Visual rendering has not been verified by this tool.',
+		);
 	});
 
 	it('points a second story with the same title to the existing one by its id', async () => {

@@ -53,6 +53,7 @@ export function StoryOutput({ output }: { output: StoryModelOutput }) {
 	return (
 		<Block>
 			Story "{output.title}" (v{output.version}) — {storyId}
+			<Block>Story version saved. Visual rendering has not been verified by this tool.</Block>
 			{output.story_chat_id && <Span>{ANOTHER_CHAT_STORY_NOTE}</Span>}
 			{templateWarnings.length > 0 && (
 				<Block>
