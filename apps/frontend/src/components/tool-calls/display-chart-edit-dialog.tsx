@@ -25,6 +25,7 @@ import { ChartEditorDataPanel, ChartEditorDataRail } from './chart-editor-data-p
 import { ChartEditorPreview } from './chart-editor-preview';
 import { ChartEditorQueryPane } from './chart-editor-query-pane';
 import { ChartTypePicker, chartTypeLabel } from './chart-type-picker';
+import { SeriesColorPicker } from './series-color-picker';
 import type { ChartEditorQuerySource } from './chart-editor-data-panel';
 import type { ColumnValueKind } from '@/lib/chart-selection-summary';
 import type { SourceQuery } from '@/lib/execute-sql-messages';
@@ -678,12 +679,10 @@ function ChartConfigEditForm({
 									/>
 								)}
 								<ValueFormatToggle unit={unit} open={isOpen} onClick={() => toggleValueFormat(index)} />
-								<input
-									type='color'
-									aria-label='Series color'
+								<SeriesColorPicker
 									value={normalizeHexColor(series.color, paletteHexes[index % paletteHexes.length])}
-									onChange={(e) => updateSeriesAt(index, { color: e.target.value })}
-									className='h-8 w-8 cursor-pointer overflow-hidden rounded-lg border-none bg-transparent p-0 [&::-moz-color-swatch]:rounded-lg [&::-moz-color-swatch]:border-none [&::-webkit-color-swatch-wrapper]:p-0 [&::-webkit-color-swatch]:rounded-lg [&::-webkit-color-swatch]:border-none'
+									palette={paletteHexes}
+									onChange={(color) => updateSeriesAt(index, { color })}
 								/>
 								<Button
 									type='button'
