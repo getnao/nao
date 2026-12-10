@@ -18,6 +18,7 @@ from nao_core.templates.engine import (
 )
 
 BEDROCK_MODEL = "anthropic.claude-3-5-sonnet-20241022-v2:0"
+DATABRICKS_URL = "https://dbc-123.cloud.databricks.com"
 
 
 def _engine_with_template(tmp_path: Path, source: str, llm_config: LLMConfig | None = None) -> TemplateEngine:
@@ -477,6 +478,33 @@ class TestTemplateEngine:
             result = engine._prompt("summarize this")
 
         assert result == "5"
+
+    @pytest.mark.parametrize(
+        ("provider", "expected_clients"),
+        [
+            (ProviderConfig(provider=LLMProvider.DATABRICKS, base_url=DATABRICKS_URL, api_key="token"), 1),
+            (
+                ProviderConfig(
+                    provider=LLMProvider.DATABRICKS, base_url=DATABRICKS_URL, client_id="sp", client_secret="secret"
+                ),
+                2,
+            ),
+        ],
+        ids=["personal-access-token-reused", "service-principal-recreated"],
+    )
+    def test_databricks_client_is_reused_only_for_a_static_token(
+        self, tmp_path: Path, provider: ProviderConfig, expected_clients: int
+    ):
+        llm_config = LLMConfig(providers=[provider], annotation_model="qwen-endpoint")
+        engine = TemplateEngine(project_path=tmp_path, llm_config=llm_config)
+        choice = MagicMock(finish_reason="stop", message=MagicMock(content="ok"))
+
+        with patch("nao_core.config.llm.databricks.openai_client") as fake_client:
+            fake_client.return_value.chat.completions.create.return_value = MagicMock(choices=[choice])
+            engine._prompt("first")
+            engine._prompt("second")
+
+        assert fake_client.call_count == expected_clients
 
     def test_generate_mistral_warns_on_length_finish_reason(self, tmp_path: Path, caplog):
         llm_config = LLMConfig(

@@ -37,8 +37,14 @@ class TableSyncMetadata:
     is_dictionary: bool | None = None
 
 
-def sql_string_literal(value: str) -> str:
-    """Escape a string value as a single-quoted SQL literal."""
+def sql_string_literal(value: str, *, escape_backslashes: bool = False) -> str:
+    """Escape a string value as a single-quoted SQL literal.
+
+    Dialects that read backslashes as escapes in string literals (MySQL, Snowflake, Databricks)
+    need them doubled, otherwise a trailing backslash in a name escapes the closing quote.
+    """
+    if escape_backslashes:
+        value = value.replace("\\", "\\\\")
     return "'" + value.replace("'", "''") + "'"
 
 

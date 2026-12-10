@@ -551,32 +551,26 @@ def test_postgres_prepare_sync_metadata_preloads_schema_in_bulk():
     )
     conn = MagicMock()
     table_cursor = MagicMock()
-    table_cursor.fetchall.return_value = [
-        ("users", "User table", 5000),
-        ("empty_unanalyzed", None, None),
-    ]
+    table_cursor.fetchall.return_value = [("users", "User table")]
     col_cursor = MagicMock()
     col_cursor.fetchall.return_value = [
         ("users", "id", "integer", True, "Primary key"),
         ("users", "email", "text", False, None),
-        ("empty_unanalyzed", "id", "integer", True, None),
     ]
-    conn.table.return_value.count.return_value.execute.return_value = 0
+    conn.table.return_value.count.return_value.execute.return_value = 5000
     conn.raw_sql.side_effect = [table_cursor, col_cursor]
 
-    config.prepare_sync_metadata(conn, {"public": ["users", "empty_unanalyzed"]})
+    config.prepare_sync_metadata(conn, {"public": ["users"]})
     users_ctx = config.create_context(conn, "public", "users")
-    empty_ctx = config.create_context(conn, "public", "empty_unanalyzed")
 
     assert conn.raw_sql.call_count == 2
     assert users_ctx.description() == "User table"
-    assert users_ctx.row_count() == 5000
     assert users_ctx.columns() == [
         {"name": "id", "type": "int32 NOT NULL", "nullable": False, "description": "Primary key"},
         {"name": "email", "type": "string", "nullable": True, "description": None},
     ]
     assert conn.raw_sql.call_count == 2
-    assert empty_ctx.row_count() == 0
+    assert users_ctx.row_count() == 5000
     conn.table.return_value.count.return_value.execute.assert_called_once()
 
 

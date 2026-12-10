@@ -53,8 +53,8 @@ class MysqlDatabaseContext(DatabaseContext):
             query = f"""
                 SELECT TABLE_COMMENT
                 FROM information_schema.TABLES
-                WHERE TABLE_SCHEMA = {sql_string_literal(self._schema)}
-                  AND TABLE_NAME = {sql_string_literal(self._table_name)}
+                WHERE TABLE_SCHEMA = {sql_string_literal(self._schema, escape_backslashes=True)}
+                  AND TABLE_NAME = {sql_string_literal(self._table_name, escape_backslashes=True)}
             """
             row = self._conn.raw_sql(query).fetchone()  # type: ignore[union-attr]
             if row and row[0]:
@@ -80,8 +80,8 @@ class MysqlDatabaseContext(DatabaseContext):
         query = f"""
             SELECT COLUMN_NAME, COLUMN_COMMENT
             FROM information_schema.COLUMNS
-            WHERE TABLE_SCHEMA = {sql_string_literal(self._schema)}
-              AND TABLE_NAME = {sql_string_literal(self._table_name)}
+            WHERE TABLE_SCHEMA = {sql_string_literal(self._schema, escape_backslashes=True)}
+              AND TABLE_NAME = {sql_string_literal(self._table_name, escape_backslashes=True)}
         """
         rows = self._conn.raw_sql(query).fetchall()  # type: ignore[union-attr]
         return {row[0]: str(row[1]) for row in rows if row[1]}
@@ -93,12 +93,12 @@ def _fetch_mysql_schema_metadata(
     table_names: list[str],
 ) -> dict[str, TableSyncMetadata]:
     """Fetch table comments and column metadata for a MySQL schema in bulk."""
-    schema_lit = sql_string_literal(schema)
+    schema_lit = sql_string_literal(schema, escape_backslashes=True)
     descriptions: dict[str, str | None] = {}
     columns_map: dict[str, list[dict[str, Any]]] = {}
 
     for batch in chunked(sorted(table_names), METADATA_IN_CLAUSE_BATCH_SIZE):
-        values = ", ".join(sql_string_literal(t) for t in batch)
+        values = ", ".join(sql_string_literal(t, escape_backslashes=True) for t in batch)
         try:
             table_query = f"""
                 SELECT TABLE_NAME, TABLE_COMMENT

@@ -149,8 +149,7 @@ class TemplateEngine:
         llm_config = self.llm_config
         try:
             if llm_config.provider == LLMProvider.DATABRICKS:
-                client = self._get_or_create_client(("databricks",), lambda: databricks.openai_client(llm_config))
-                return self._complete_openai_chat(client, model, prompt_text)
+                return self._complete_openai_chat(self._databricks_client(), model, prompt_text)
             if self.llm_config.provider in OPENAI_COMPATIBLE_PROVIDERS:
                 return self._generate_openai_compatible(model, prompt_text)
             if self.llm_config.provider == LLMProvider.ANTHROPIC:
@@ -175,6 +174,14 @@ class TemplateEngine:
             ) from e
 
         raise RuntimeError(f"Unsupported LLM provider '{self.llm_config.provider.value}' for ai_summary generation.")
+
+    def _databricks_client(self) -> Any:
+        """Reuse the client for a personal access token; a service-principal token expires within the hour."""
+        llm_config = self.llm_config
+        assert llm_config is not None
+        if not llm_config.api_key:
+            return databricks.openai_client(llm_config)
+        return self._get_or_create_client(("databricks",), lambda: databricks.openai_client(llm_config))
 
     def _get_or_create_client(self, key: tuple[Any, ...], factory: Callable[[], Any]) -> Any:
         with self._client_lock:

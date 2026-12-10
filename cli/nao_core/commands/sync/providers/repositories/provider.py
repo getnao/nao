@@ -266,6 +266,8 @@ def sync_local_repo(repo: RepoConfig, base_path: Path) -> bool:
                 prefix = "" if rel_dir == "." else rel_dir.replace(os.sep, "/") + "/"
 
                 for filename in filenames:
+                    if filename == ".git":
+                        continue
                     src_file = os.path.join(dirpath, filename)
                     if not os.path.isfile(src_file):
                         continue

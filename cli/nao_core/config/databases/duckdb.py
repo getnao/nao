@@ -26,6 +26,8 @@ from .context import (
 
 logger = logging.getLogger(__name__)
 
+CURRENT_DATABASE_FILTER = "database_name = current_database()"
+
 
 class DuckDBDatabaseContext(DatabaseContext):
     """DuckDB context with table/column comment discovery via duckdb metadata functions."""
@@ -130,11 +132,11 @@ def _fetch_duckdb_schema_metadata(
         values = ", ".join(sql_string_literal(t) for t in batch)
         try:
             table_query = (
-                f"SELECT table_name, comment FROM duckdb_tables() "
-                f"WHERE schema_name = {schema_lit} AND table_name IN ({values}) "
-                f"UNION ALL "
-                f"SELECT view_name, comment FROM duckdb_views() "
-                f"WHERE schema_name = {schema_lit} AND view_name IN ({values})"
+                "SELECT table_name, comment FROM duckdb_tables() "
+                f"WHERE {CURRENT_DATABASE_FILTER} AND schema_name = {schema_lit} AND table_name IN ({values}) "
+                "UNION ALL "
+                "SELECT view_name, comment FROM duckdb_views() "
+                f"WHERE {CURRENT_DATABASE_FILTER} AND schema_name = {schema_lit} AND view_name IN ({values})"
             )
             for row in conn.raw_sql(table_query).fetchall():  # type: ignore[union-attr]
                 table_name = str(row[0])
@@ -147,7 +149,7 @@ def _fetch_duckdb_schema_metadata(
             col_query = (
                 "SELECT table_name, column_name, data_type, is_nullable, comment "
                 "FROM duckdb_columns() "
-                f"WHERE schema_name = {schema_lit} AND table_name IN ({values}) "
+                f"WHERE {CURRENT_DATABASE_FILTER} AND schema_name = {schema_lit} AND table_name IN ({values}) "
                 "ORDER BY table_name, column_index"
             )
             for row in conn.raw_sql(col_query).fetchall():  # type: ignore[union-attr]

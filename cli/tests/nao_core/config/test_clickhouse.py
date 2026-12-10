@@ -361,23 +361,7 @@ class TestColumnMetadata:
     def test_prepare_sync_metadata_preloads_system_tables_in_bulk(self) -> None:
         config = _base_config()
         conn = MagicMock(name="conn")
-
-        def query_result(cols: list[str], rows: list[tuple[Any, ...]]) -> MagicMock:
-            result = MagicMock()
-            result.column_names = cols
-            result.result_rows = rows
-            return result
-
-        table_cur = query_result(
-            ["name", "comment", "engine", "partition_key", "primary_key", "sorting_key", "sampling_key", "total_rows"],
-            [("events", "Event stream", "MergeTree", "toYYYYMM(ts)", "id", "id", "", 900)],
-        )
-        col_cur = query_result(
-            ["table", "name", "type", "default_kind", "default_expression", "comment"],
-            [("events", "id", "UInt64", "", "", "Event ID")],
-        )
-        empty_cur = query_result(["name"], [])
-        conn.raw_sql.side_effect = [table_cur, col_cur, empty_cur, empty_cur, empty_cur]
+        conn.raw_sql.side_effect = [*_bulk_table_and_column_results(), *[_query_result(["name"], [])] * 3]
 
         config.prepare_sync_metadata(conn, {"default": ["events"]})
         ctx = config.create_context(conn, "default", "events")
@@ -389,6 +373,44 @@ class TestColumnMetadata:
         indexes = ctx.indexes()
         assert indexes is not None and "MergeTree" in indexes
         assert conn.raw_sql.call_count == 5
+
+    @pytest.mark.parametrize("failing_query", ["projections", "data_skipping_indices"])
+    def test_prepare_sync_metadata_leaves_indexes_to_the_fallback_when_an_index_query_fails(
+        self, failing_query: str
+    ) -> None:
+        config = _base_config()
+        conn = MagicMock(name="conn")
+        empty = _query_result(["name"], [])
+        index_results: list[Any] = [empty, empty]
+        index_results[["projections", "data_skipping_indices"].index(failing_query)] = RuntimeError("denied")
+        conn.raw_sql.side_effect = [*_bulk_table_and_column_results(), *index_results, empty]
+
+        config.prepare_sync_metadata(conn, {"default": ["events"]})
+        ctx = config.create_context(conn, "default", "events")
+
+        with patch(f"{CLICKHOUSE_MODULE}._table_indexes_from_system", return_value="ENGINE = MergeTree") as fallback:
+            assert ctx.indexes() == "ENGINE = MergeTree"
+        fallback.assert_called_once_with(conn, "default", "events")
+
+
+def _query_result(columns: list[str], rows: list[tuple[Any, ...]]) -> MagicMock:
+    result = MagicMock()
+    result.column_names = columns
+    result.result_rows = rows
+    return result
+
+
+def _bulk_table_and_column_results() -> list[MagicMock]:
+    return [
+        _query_result(
+            ["name", "comment", "engine", "partition_key", "primary_key", "sorting_key", "sampling_key", "total_rows"],
+            [("events", "Event stream", "MergeTree", "toYYYYMM(ts)", "id", "id", "", 900)],
+        ),
+        _query_result(
+            ["table", "name", "type", "default_kind", "default_expression", "comment"],
+            [("events", "id", "UInt64", "", "", "Event ID")],
+        ),
+    ]
 
 
 @contextmanager

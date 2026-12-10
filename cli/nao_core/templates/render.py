@@ -141,6 +141,7 @@ def render_all_templates(
     errors: list[str] = []
 
     for template_path in templates:
+        nao.file.clear_cache()
         try:
             output_path = render_template(template_path, project_path, config, env=env, nao=nao)
             rendered_files.append(str(output_path.relative_to(project_path)))

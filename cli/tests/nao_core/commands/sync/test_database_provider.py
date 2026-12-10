@@ -1,5 +1,6 @@
 """Unit tests for the database sync provider."""
 
+import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from io import StringIO
@@ -310,10 +311,15 @@ class TestSyncConcurrencyAndPooling:
         from nao_core.config.databases.base import DatabaseTemplate
 
         connections: list[MagicMock] = []
+        all_schemas_listing = threading.Barrier(3, timeout=5)
+
+        def list_tables_together(database: str) -> list[str]:
+            all_schemas_listing.wait()
+            return [f"{database}_t1"]
 
         def make_conn():
             conn = MagicMock()
-            conn.list_tables.side_effect = lambda database: [f"{database}_t1"]
+            conn.list_tables.side_effect = list_tables_together
             connections.append(conn)
             return conn
 
@@ -341,8 +347,11 @@ class TestSyncConcurrencyAndPooling:
             with ThreadPoolExecutor(max_workers=3) as pool:
                 state = sync_database(config, tmp_path, progress, pool=pool)
 
+        main_connection, *worker_connections = connections
         assert state.tables_synced == 3
-        assert len(connections) >= 2
+        assert len(worker_connections) == 3
+        assert all(conn.list_tables.call_count == 1 for conn in worker_connections)
+        main_connection.list_tables.assert_not_called()
         assert all(conn.disconnect.call_count == 1 for conn in connections)
 
 

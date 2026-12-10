@@ -74,11 +74,6 @@ class PostgresDatabaseContext(DatabaseContext):
             pass
         return cols
 
-    def row_count(self) -> int:
-        if self._row_count_cache is None and self._metadata is not None and self._metadata.row_count is not None:
-            self._row_count_cache = self._metadata.row_count
-        return super().row_count()
-
     def _fetch_column_descriptions(self) -> dict[str, str]:
         query = f"""
             SELECT a.attname, d.description
@@ -105,20 +100,16 @@ def _fetch_postgres_schema_metadata(
     schema: str,
     table_names: list[str],
 ) -> dict[str, TableSyncMetadata]:
-    """Fetch columns, comments, and approximate row counts for a Postgres schema in bulk."""
+    """Fetch columns and comments for a Postgres schema in bulk."""
     schema_lit = sql_string_literal(schema)
     descriptions: dict[str, str | None] = {}
-    row_counts: dict[str, int | None] = {}
     columns_map: dict[str, list[dict[str, Any]]] = {}
 
     for batch in chunked(sorted(table_names), METADATA_IN_CLAUSE_BATCH_SIZE):
         values = ", ".join(sql_string_literal(t) for t in batch)
         try:
             table_query = f"""
-                SELECT
-                    c.relname,
-                    d.description,
-                    CASE WHEN c.reltuples > 0 THEN c.reltuples::bigint ELSE NULL END AS approx_rows
+                SELECT c.relname, d.description
                 FROM pg_catalog.pg_class c
                 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
                 LEFT JOIN pg_catalog.pg_description d ON d.objoid = c.oid AND d.objsubid = 0
@@ -128,7 +119,6 @@ def _fetch_postgres_schema_metadata(
             for row in conn.raw_sql(table_query).fetchall():  # type: ignore[union-attr]
                 table_name = str(row[0])
                 descriptions[table_name] = str(row[1]).strip() or None if row[1] else None
-                row_counts[table_name] = int(row[2]) if row[2] is not None else None
         except Exception:
             logger.debug("Failed to bulk-fetch Postgres table metadata for schema %s", schema)
             return {}
@@ -175,7 +165,6 @@ def _fetch_postgres_schema_metadata(
             result[table_name] = TableSyncMetadata(
                 columns=columns_map[table_name],
                 description=descriptions.get(table_name),
-                row_count=row_counts.get(table_name),
             )
     return result
 

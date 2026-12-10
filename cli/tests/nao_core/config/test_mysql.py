@@ -1,6 +1,8 @@
 from types import ModuleType, SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from nao_core.config.databases import mysql
 from nao_core.config.databases.mysql import MysqlConfig
 from nao_core.config.databases.ssh_tunnel import SSHTunnelConfig
@@ -72,3 +74,19 @@ def test_prepare_sync_metadata_preloads_tables_and_columns():
         ("amount", True, None),
     ]
     assert conn.raw_sql.call_count == 2
+
+
+@pytest.mark.parametrize(
+    ("table_name", "expected_literal"),
+    [
+        ("it's", "'it''s'"),
+        ("trailing\\", "'trailing\\\\'"),
+    ],
+)
+def test_metadata_queries_escape_quotes_and_backslashes_in_names(table_name: str, expected_literal: str):
+    conn = MagicMock()
+    conn.raw_sql.return_value.fetchone.return_value = None
+
+    mysql.MysqlDatabaseContext(conn, "analytics", table_name).description()
+
+    assert f"TABLE_NAME = {expected_literal}" in conn.raw_sql.call_args.args[0]

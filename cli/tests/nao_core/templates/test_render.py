@@ -34,6 +34,18 @@ class TestDiscoverAndBatchRender:
         assert (tmp_path / "one.md").read_text() == "A: shared"
         assert (tmp_path / "two.md").read_text() == "B: shared"
 
+    def test_render_all_templates_sees_files_written_by_earlier_templates(self, tmp_path: Path):
+        (tmp_path / "docs").mkdir()
+        (tmp_path / "a.md.j2").write_text("{{ nao.file.glob('docs/*.md') | length }}")
+        (tmp_path / "docs" / "report.md.j2").write_text("report")
+        (tmp_path / "z.md.j2").write_text("{{ nao.file.glob('docs/*.md') | length }}")
+
+        result = render_all_templates(tmp_path, config=None, console=MagicMock())  # type: ignore[arg-type]
+
+        assert result.templates_failed == 0
+        assert (tmp_path / "a.md").read_text() == "0"
+        assert (tmp_path / "z.md").read_text() == "1"
+
 
 class TestRenderTemplateToJsonFilter:
     def test_to_json_preserves_non_ascii(self, tmp_path: Path):

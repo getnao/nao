@@ -856,6 +856,7 @@ def _fetch_clickhouse_schema_metadata(
     projections_map: dict[str, list[dict[str, Any]]] = {}
     indices_map: dict[str, list[dict[str, Any]]] = {}
     dictionaries: set[str] = set()
+    index_metadata_complete = True
 
     for batch in chunked(sorted(table_names), METADATA_IN_CLAUSE_BATCH_SIZE):
         values = ", ".join(f"'{_ch_escape(t)}'" for t in batch)
@@ -910,7 +911,7 @@ def _fetch_clickhouse_schema_metadata(
                 if tbl:
                     projections_map.setdefault(tbl, []).append(row)
         except Exception:
-            pass
+            index_metadata_complete = False
 
         try:
             idx_sql = (
@@ -923,7 +924,7 @@ def _fetch_clickhouse_schema_metadata(
                 if tbl:
                     indices_map.setdefault(tbl, []).append(row)
         except Exception:
-            pass
+            index_metadata_complete = False
 
         try:
             dict_sql = f"SELECT name FROM system.dictionaries WHERE database = '{db_lit}' AND name IN ({values})"
@@ -944,7 +945,7 @@ def _fetch_clickhouse_schema_metadata(
         desc = str(t_row.get("comment") or "").strip() or None if t_row else None
         indexes = (
             None
-            if is_dict or t_row is None
+            if is_dict or t_row is None or not index_metadata_complete
             else _format_clickhouse_table_index(
                 database,
                 table_name,

@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import duckdb
+import ibis
 import pytest
 
 from nao_core.config.databases.duckdb import DuckDBConfig
@@ -95,21 +96,22 @@ def test_disconnect_releases_the_file_for_other_writers(duckdb_config: DuckDBCon
     writer.close()
 
 
-def test_prepare_sync_metadata_preloads_columns_and_comments(tmp_path: Path) -> None:
-    db_path = tmp_path / "meta.duckdb"
-    _seed_database(
-        db_path,
+def test_prepare_sync_metadata_preloads_columns_and_comments_of_the_current_database() -> None:
+    conn = ibis.duckdb.connect()
+    conn.raw_sql(
         """
         CREATE TABLE orders (id INTEGER NOT NULL, total DOUBLE);
         COMMENT ON TABLE orders IS 'Customer orders';
         COMMENT ON COLUMN orders.total IS 'Order total in USD';
         INSERT INTO orders VALUES (1, 10.5), (2, 20.0);
-        """,
+        ATTACH ':memory:' AS other;
+        CREATE TABLE other.main.orders (shadow VARCHAR);
+        """
     )
-    config = DuckDBConfig(name="duck", path=str(db_path))
-    conn = cast(Any, config.connect())
+    config = DuckDBConfig(name="duck", path=":memory:")
     try:
         config.prepare_sync_metadata(conn, {"main": ["orders"]})
+        conn.raw_sql("COMMENT ON TABLE orders IS 'Changed after preload'")
         ctx = config.create_context(conn, "main", "orders")
         assert ctx.description() == "Customer orders"
         assert ctx.columns() == [
@@ -117,7 +119,7 @@ def test_prepare_sync_metadata_preloads_columns_and_comments(tmp_path: Path) -> 
             {"name": "total", "type": "float64", "nullable": True, "description": "Order total in USD"},
         ]
         assert ctx.row_count() == 2
-        assert len(ctx.preview(5)) == 2
+        assert ctx.preview(5)[0] == {"id": 1, "total": 10.5}
     finally:
         conn.disconnect()
 
