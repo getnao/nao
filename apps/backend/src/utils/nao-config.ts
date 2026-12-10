@@ -910,7 +910,7 @@ export function rewriteWarehouseConfigYaml(
 		const envVarName = toFreshWarehouseEnvVarName(baseName, usedEnvVarNames);
 		envVarNames[fieldName] = envVarName;
 		usedEnvVarNames.add(envVarName);
-		document.setIn(['databases', index, fieldName], `\${{ env('${envVarName}') }}`);
+		setEnvReference(document, ['databases', index, fieldName], envVarName);
 	}
 
 	const yaml = document.toString();
@@ -966,8 +966,13 @@ function applyWarehouseSshTunnelOperation(
 		);
 		envVarNames[`ssh_tunnel.${definition.yamlKey}`] = envVarName;
 		usedEnvVarNames.add(envVarName);
-		document.setIn(path, `\${{ env('${envVarName}') }}`);
+		setEnvReference(document, path, envVarName);
 	}
+}
+
+/** Writes a fresh plain scalar, because a quoted one breaks the text substitution of env references. */
+function setEnvReference(document: ReturnType<typeof parseDocument>, path: unknown[], envVarName: string): void {
+	document.setIn(path, document.createNode(`\${{ env('${envVarName}') }}`));
 }
 
 function applySnowflakeAuthenticationMethod(

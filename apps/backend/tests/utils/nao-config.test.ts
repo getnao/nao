@@ -387,6 +387,20 @@ describe('rewriteWarehouseConfig', () => {
 		});
 	});
 
+	it.each(['"old-secret"', "'old-secret'", '|\n      old-secret'])(
+		'writes an unquoted environment reference over a %s value',
+		(oldValue) => {
+			const dir = createProject({
+				naoConfig: ['databases:', '  - name: analytics', '    type: postgres', `    password: ${oldValue}`],
+			});
+			const configHash = extractWarehouseConfigSummary(dir)!.configHash;
+
+			const result = rewriteWarehouseConfig(dir, 'analytics', configHash, { password: 'new-secret' });
+
+			expect(result.yaml).toContain(`password: \${{ env('${result.envVarNames.password}') }}\n`);
+		},
+	);
+
 	it('reports environment variables no longer referenced after a rewrite', () => {
 		const oldPassword = 'OLD_PASSWORD';
 		const sharedHost = 'SHARED_HOST';
