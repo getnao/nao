@@ -22,6 +22,13 @@ describe('matchesShortcut', () => {
 		expect(matchesShortcut(createModEvent('k', true), { mod: true, key: 'k' })).toBe(false);
 	});
 
+	it('rejects shift for a plain space', () => {
+		const shortcut = { key: ' ' };
+
+		expect(matchesShortcut(createKeyboardEvent(' '), shortcut)).toBe(true);
+		expect(matchesShortcut(createKeyboardEvent(' ', { shiftKey: true }), shortcut)).toBe(false);
+	});
+
 	it('requires shift for mod+shift+o', () => {
 		const shortcut = { mod: true, shift: true, key: 'o' };
 
