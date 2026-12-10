@@ -99,12 +99,22 @@ export function getLiveContextUpdateStatus(projectFolder: string): LiveContextUp
 	return availableLiveContextStatus(configuredBranch, repository.lastCheckedAt);
 }
 
-/** Pulls of one project run one at a time, so their fetch, merge and folder swap never interleave. */
-export async function pullLiveContext(input: string | ContextExplorerGitContext): Promise<LiveContextPullResult> {
+/**
+ * Pulls and deploys of one project folder run one at a time, so their fetch, merge and folder swap never
+ * interleave. `afterPull` runs before the folder is released, so it reads the files this pull wrote.
+ */
+export async function pullLiveContext(
+	input: string | ContextExplorerGitContext,
+	afterPull?: () => Promise<void>,
+): Promise<LiveContextPullResult> {
 	const projectFolder = typeof input === 'string' ? input : input.projectFolder;
-	return withKeyedLock(projectFolderLockKey(projectFolder), () =>
-		typeof input === 'string' ? pullDeploymentLiveContext(input) : pullConnectedLiveContext(input),
-	);
+	return withKeyedLock(projectFolderLockKey(projectFolder), async () => {
+		const result = await (typeof input === 'string'
+			? pullDeploymentLiveContext(input)
+			: pullConnectedLiveContext(input));
+		await afterPull?.();
+		return result;
+	});
 }
 
 export function getDeploymentContextSource(): DeploymentContextSource | null {

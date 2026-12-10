@@ -51,7 +51,14 @@ import type {
 import { COMMIT_PATTERN, GIT_OPERATION_TIMEOUT_MS } from './types';
 
 const REPOSITORY_MISMATCH_MESSAGE = "The selected repository does not match the live project's Git repository.";
-const worktreeProvisioning = new Map<string, Promise<void>>();
+const worktreeProvisioning = new Map<string, { inputs: WorktreeProvisioningInputs; done: Promise<void> }>();
+
+interface WorktreeProvisioningInputs {
+	repo: Pick<UnresolvedContextRepo, 'provider' | 'repoFullName'>;
+	provider: ContextRepositoryProvider;
+	token: string;
+	matchingClone: string | null;
+}
 
 export async function resolveContextExplorerGit(
 	context: ContextExplorerGitContext,
@@ -200,8 +207,10 @@ export async function ensureContextWorktree(
 		unresolved.provider === 'generic'
 			? null
 			: findMatchingLocalClone(context.projectFolder, unresolved.repoFullName, provider);
-	await provisionWorktreeSerially(unresolved.worktreeRoot, () =>
-		provisionUnhealthyWorktree(unresolved, context, provider, matchingClone),
+	await provisionWorktreeSerially(
+		unresolved.worktreeRoot,
+		{ repo: unresolved, provider, token: context.token, matchingClone },
+		() => provisionUnhealthyWorktree(unresolved, context, provider, matchingClone),
 	);
 	return resolveContextProject(unresolved, context.projectFolder, matchingClone);
 }
@@ -409,18 +418,37 @@ function provisionFromLocalClone(repo: UnresolvedContextRepo, projectFolder: str
 }
 
 /**
- * Callers of one worktree provision it one after the other, so none deletes a clone another request is still
- * writing, and each runs its own health check once the previous one settles.
+ * Callers of one worktree never provision it at the same time, so none deletes a clone another request is still
+ * writing. A caller with the same inputs as the latest provisioning shares its outcome, failure included; a caller
+ * with other inputs waits for it, then runs its own health check.
  */
-function provisionWorktreeSerially(worktreeRoot: string, provision: () => Promise<void>): Promise<void> {
-	const previous = worktreeProvisioning.get(worktreeRoot) ?? Promise.resolve();
-	const current = previous.catch(() => undefined).then(provision);
-	worktreeProvisioning.set(worktreeRoot, current);
-	return current.finally(() => {
-		if (worktreeProvisioning.get(worktreeRoot) === current) {
+function provisionWorktreeSerially(
+	worktreeRoot: string,
+	inputs: WorktreeProvisioningInputs,
+	provision: () => Promise<void>,
+): Promise<void> {
+	const latest = worktreeProvisioning.get(worktreeRoot);
+	if (latest && haveSameProvisioningInputs(latest.inputs, inputs)) {
+		return latest.done;
+	}
+	const done = (latest?.done ?? Promise.resolve()).catch(() => undefined).then(provision);
+	const entry = { inputs, done };
+	worktreeProvisioning.set(worktreeRoot, entry);
+	return done.finally(() => {
+		if (worktreeProvisioning.get(worktreeRoot) === entry) {
 			worktreeProvisioning.delete(worktreeRoot);
 		}
 	});
+}
+
+function haveSameProvisioningInputs(left: WorktreeProvisioningInputs, right: WorktreeProvisioningInputs): boolean {
+	return (
+		left.repo.provider === right.repo.provider &&
+		left.repo.repoFullName === right.repo.repoFullName &&
+		left.provider === right.provider &&
+		left.token === right.token &&
+		left.matchingClone === right.matchingClone
+	);
 }
 
 async function provisionUnhealthyWorktree(

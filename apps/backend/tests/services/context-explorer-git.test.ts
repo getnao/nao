@@ -150,6 +150,7 @@ import {
 	validateDeploymentContextSubpath,
 } from '../../src/utils/context-repo';
 import { getGitOAuthCredential, runGitFetchWithCredentials, runGitWithOAuth } from '../../src/utils/git-oauth';
+import { projectFolderLockKey, withKeyedLock } from '../../src/utils/keyed-lock';
 import {
 	baseContext,
 	commitAll,
@@ -1056,6 +1057,56 @@ exec '${realGit.replaceAll("'", "'\\''")}' "$@"
 	});
 
 	it('shares one clone between concurrent requests for the same checkout', async () => {
+		const { fixture, configuredRepo } = await createStandaloneDeploymentWorktree();
+
+		const [first, second] = await Promise.all([
+			ensureContextWorktree(fixture.context, configuredRepo),
+			ensureContextWorktree(fixture.context, configuredRepo),
+		]);
+
+		expect(second.worktreeRoot).toBe(first.worktreeRoot);
+		expect(headCommit(first.worktreeRoot)).toBe(headCommit(fixture.live));
+	});
+
+	it('shares a failing clone with the requests waiting on it instead of retrying it', async () => {
+		const { fixture, configuredRepo } = await createStandaloneDeploymentWorktree();
+		const cloneLog = path.join(temporaryRoot(), 'clones.log');
+		const realGit = execFileSync('which', ['git']).toString().trim();
+		installFakeGit(
+			temporaryRoot(),
+			`#!/bin/sh
+if [ "$1" = clone ]; then echo clone >> "${cloneLog}"; echo "fatal: repository not found" >&2; exit 128; fi
+exec "${realGit}" "$@"
+`,
+		);
+
+		const results = await Promise.allSettled([
+			ensureContextWorktree(fixture.context, configuredRepo),
+			ensureContextWorktree(fixture.context, configuredRepo),
+		]);
+
+		expect(results.map((result) => result.status)).toEqual(['rejected', 'rejected']);
+		expect(fs.readFileSync(cloneLog, 'utf8')).toBe('clone\n');
+	});
+
+	it('runs the follow-up of a pull before a deploy can replace the project folder', async () => {
+		const fixture = createBareOriginCloneFixture();
+		setProjectDeploymentEnv(fixture);
+		const events: string[] = [];
+
+		await Promise.all([
+			pullLiveContext(fixture.live, async () => {
+				events.push('after pull');
+			}),
+			withKeyedLock(projectFolderLockKey(fixture.live), async () => {
+				events.push('deploy');
+			}),
+		]);
+
+		expect(events).toEqual(['after pull', 'deploy']);
+	});
+
+	async function createStandaloneDeploymentWorktree() {
 		const fixture = createBareOriginCloneFixture();
 		setProjectDeploymentEnv(fixture);
 		fixture.context = {
@@ -1064,18 +1115,13 @@ exec '${realGit.replaceAll("'", "'\\''")}' "$@"
 			token: '',
 			providerOverride: localProvider(fixture.bare, fixture.bare),
 		};
-
 		const { projectId, projectFolder, userId } = fixture.context;
 		const configuredRepo = await resolveContextRepo(projectId, projectFolder, userId);
-
-		const [first, second] = await Promise.all([
-			ensureContextWorktree(fixture.context, configuredRepo!),
-			ensureContextWorktree(fixture.context, configuredRepo!),
-		]);
-
-		expect(second.worktreeRoot).toBe(first.worktreeRoot);
-		expect(headCommit(first.worktreeRoot)).toBe(headCommit(fixture.live));
-	});
+		if (!configuredRepo) {
+			throw new Error('Expected the deployment repository to resolve.');
+		}
+		return { fixture, configuredRepo };
+	}
 });
 
 describe('OAuth live context updates', { timeout: 15_000 }, () => {
