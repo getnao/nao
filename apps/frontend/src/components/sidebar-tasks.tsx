@@ -1,5 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useNavigate, useParams } from '@tanstack/react-router';
+import { useMatch, useNavigate, useParams } from '@tanstack/react-router';
 import { AlarmClock, BotIcon, Check, ChevronRight, EllipsisVertical, Trash2, Undo2, UsersIcon } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from './ui/button';
@@ -51,15 +51,7 @@ export function SidebarTasks({
 	isViewer: boolean;
 	resumeOnboarding: boolean;
 }) {
-	const tasks = useChatTasks();
-	const openTask = useOpenTask(tasks);
-	const resumeOnboardingChatId = resumeOnboarding ? findOnboardingChatId(tasks) : undefined;
-	const rowContext = {
-		onAction: useTaskActionWithNextTask(tasks, openTask?.chatId, resumeOnboardingChatId),
-		resumeOnboardingChatId,
-		openChatId: openTask?.chatId,
-	};
-	useRegisterOpenChatSettle(openTask, rowContext.onAction);
+	const { tasks, rowContext } = useSidebarTasks(resumeOnboarding);
 	const groups = groupTasksByStatus(tasks);
 	const hasTopTasks = TOP_TASK_SECTIONS.some(({ status }) => groups[status].length > 0);
 
@@ -83,6 +75,21 @@ export function SidebarTasks({
 			</div>
 		</div>
 	);
+}
+
+/** Keeps the settle shortcut working while the mobile drawer, and with it the task list, is closed. */
+export function SidebarTasksShortcut({ resumeOnboarding }: { resumeOnboarding: boolean }) {
+	useSidebarTasks(resumeOnboarding);
+	return null;
+}
+
+function useSidebarTasks(resumeOnboarding: boolean): { tasks: SidebarTask[]; rowContext: TaskRowContext } {
+	const tasks = useChatTasks();
+	const openTask = useOpenTask(tasks);
+	const resumeOnboardingChatId = resumeOnboarding ? findOnboardingChatId(tasks) : undefined;
+	const onAction = useTaskActionWithNextTask(tasks, openTask?.chatId, resumeOnboardingChatId);
+	useRegisterOpenChatSettle(openTask, onAction);
+	return { tasks, rowContext: { onAction, resumeOnboardingChatId, openChatId: openTask?.chatId } };
 }
 
 function TaskSections({
@@ -144,7 +151,11 @@ function useRefetchOnRunChange(runningIds: Set<string>, refetch: () => unknown) 
 
 function useOpenTask(tasks: SidebarTask[]): SidebarTask | undefined {
 	const { chatId, shareId } = useParams({ strict: false });
-	return tasks.find((task) => (chatId ? task.chatId === chatId : Boolean(shareId) && task.shareId === shareId));
+	const onboardingChatId = useMatch({ from: '/_sidebar-layout/onboarding', shouldThrow: false })?.search.chatId;
+	const openChatId = chatId ?? onboardingChatId;
+	return tasks.find((task) =>
+		openChatId ? task.chatId === openChatId : Boolean(shareId) && task.shareId === shareId,
+	);
 }
 
 /** Settling the open chat moves on to the next chat that is still open or running. */
@@ -171,20 +182,15 @@ function useTaskActionWithNextTask(
 function useRegisterOpenChatSettle(openTask: SidebarTask | undefined, onAction: TaskActionHandler) {
 	const onActionRef = useRef(onAction);
 	onActionRef.current = onAction;
-	const openChatId = openTask?.chatId;
-	const canSettle = openTask ? canSettleTask(openTask) : false;
+	const settleChatId = openTask && canSettleTask(openTask) ? openTask.chatId : undefined;
 
 	useEffect(() => {
-		if (!openChatId) {
+		if (!settleChatId) {
 			return;
 		}
-		setOpenChatSettle(() => {
-			if (canSettle) {
-				onActionRef.current(openChatId, 'settle');
-			}
-		});
+		setOpenChatSettle(() => onActionRef.current(settleChatId, 'settle'));
 		return () => setOpenChatSettle(null);
-	}, [openChatId, canSettle]);
+	}, [settleChatId]);
 }
 
 function useTaskAction(): TaskActionHandler {
