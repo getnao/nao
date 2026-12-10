@@ -1,6 +1,10 @@
 import { bucketPieData, buildChart, labelize, resolveDataKey, sortByDateKey } from '@nao/shared';
 import { applyBreakdown } from '@nao/shared/chart-series';
-import { isBuiltinChartType } from '@nao/shared/chart-types';
+import {
+	HORIZONTAL_BAR_ROW_HEIGHT,
+	isBuiltinChartType,
+	resolveHorizontalBarHeightLayout,
+} from '@nao/shared/chart-types';
 import type { DateFormatSettings } from '@nao/shared/date';
 import { displayChart } from '@nao/shared/tools';
 import React from 'react';
@@ -68,8 +72,17 @@ export function renderChartToSvg(input: RenderChartInput): string {
 	}
 	const chartType = config.chart_type;
 	const width = input.width ?? 800;
-	const requestedHeight = input.height ?? config.height;
-	const height = requestedHeight === undefined ? 500 : displayChart.clampChartHeight(requestedHeight);
+	const explicitHeight = input.height ?? config.height;
+	const autoHorizontalHeight =
+		explicitHeight === undefined
+			? resolveHorizontalBarHeightLayout({
+					chartType,
+					rowCount: data.length,
+					defaultHeight: DEFAULT_EXPORT_CHART_HEIGHT,
+					maxViewportHeight: null,
+				})?.contentHeight
+			: undefined;
+	const height = displayChart.clampChartHeight(explicitHeight ?? autoHorizontalHeight ?? DEFAULT_EXPORT_CHART_HEIGHT);
 	const margin = input.margin ?? { top: 10, right: 20, bottom: 5, left: 0 };
 	const includeLegend = input.includeLegend !== false && config.show_legend !== false;
 	// Query data may come from a re-execution whose column-name casing differs
@@ -123,7 +136,7 @@ export function renderChartToSvg(input: RenderChartInput): string {
 		margin,
 		title: config.title,
 		maxXAxisTicks: isHorizontalBar
-			? Math.floor(plotHeight / HORIZONTAL_BAR_LABEL_ROW_PX)
+			? Math.floor(plotHeight / HORIZONTAL_BAR_ROW_HEIGHT)
 			: Math.floor(chartWidth / maxLabelWidth),
 		backgroundColor: palette.page,
 		chartStyle: { barRadius: palette.barRadius },
@@ -153,10 +166,10 @@ function buildPieLegendEntries(
 	});
 }
 
+const DEFAULT_EXPORT_CHART_HEIGHT = 500;
 const CHAR_WIDTH_PX = 7;
 const TICK_PADDING_PX = 16;
 const MIN_TICK_WIDTH_PX = 40;
-const HORIZONTAL_BAR_LABEL_ROW_PX = 18;
 
 function estimateMaxLabelWidth(
 	data: Record<string, unknown>[],

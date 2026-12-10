@@ -1,4 +1,6 @@
 import { resolveDataKey } from '@nao/shared';
+import { countPlottedRows } from '@nao/shared/chart-series';
+import { DEFAULT_CHAT_CHART_HEIGHT, usesDefaultChartAspect } from '@nao/shared/chart-types';
 import { ChartNoAxesColumn, Rows2, TableIcon, TriangleAlert } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
@@ -125,10 +127,15 @@ function LiveChart({ draft, data, hasSeries }: LiveChartProps) {
 		);
 	}
 
-	const isKpi = draft.chart_type === 'kpi_card';
-	const hasFixedHeight = !isKpi && draft.height !== undefined;
+	const rowCount = countPlottedRows(chartData, draft.x_axis_key, draft.breakdown_key);
+	const usesDefaultSize = usesDefaultChartAspect({
+		chartType: draft.chart_type,
+		rowCount,
+		requestedHeight: draft.height,
+		defaultHeight: DEFAULT_CHAT_CHART_HEIGHT,
+	});
 	return (
-		<div className={cn('min-h-0 px-4 pb-4', isKpi || hasFixedHeight ? 'shrink-0' : 'h-full flex-1')}>
+		<div className={cn('min-h-0 px-4 pb-4', usesDefaultSize ? 'h-full flex-1' : 'shrink-0')}>
 			<ChartDisplay
 				data={chartData}
 				chartType={draft.chart_type}
@@ -150,6 +157,8 @@ function LiveChart({ draft, data, hasSeries }: LiveChartProps) {
 				breakdownKey={draft.breakdown_key}
 				breakdownLimit={draft.breakdown_limit}
 				height={draft.height}
+				defaultHeight={DEFAULT_CHAT_CHART_HEIGHT}
+				maxAutoViewportHeight={null}
 				normalSize
 			/>
 		</div>

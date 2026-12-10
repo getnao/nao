@@ -344,6 +344,7 @@ export interface BuildChartProps {
 	xAxisTickFontSize?: number;
 	xAxisMaxLabelChars?: number;
 	xAxisLabel?: string;
+	xAxisOrientation?: 'top' | 'bottom';
 	yAxisMin?: number;
 	yAxisMax?: number;
 	yAxisLabel?: string;
@@ -747,6 +748,7 @@ function buildHorizontalBarChart(props: ResolvedProps) {
 				<XAxis
 					type='number'
 					{...visibleValueAxisDomainProps}
+					{...(props.xAxisOrientation ? { orientation: props.xAxisOrientation } : {})}
 					tick={SELECTABLE_AXIS_TICK}
 					tickLine={false}
 					axisLine={false}

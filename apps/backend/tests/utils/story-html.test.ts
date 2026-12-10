@@ -117,6 +117,27 @@ describe('generateStoryHtml chart height', () => {
 
 		expect(html).toContain('viewBox="0 0 852 700"');
 	});
+
+	it('expands dense horizontal bar charts automatically without growing small ones', async () => {
+		const denseRows = Array.from({ length: 60 }, (_, index) => ({
+			customer: `Customer ${index + 1}`,
+			orders: index + 1,
+		}));
+		const smallRows = denseRows.slice(0, 6);
+		const code = `<chart query_id="q2" chart_type="horizontal_bar" x_axis_key="customer" series='[{"data_key":"orders"}]' title="Orders" show_legend="false" />`;
+
+		const denseHtml = await generateStoryHtml(
+			{ title: 'Story', code },
+			{ q2: { data: denseRows, columns: ['customer', 'orders'] } },
+		);
+		const smallHtml = await generateStoryHtml(
+			{ title: 'Story', code },
+			{ q2: { data: smallRows, columns: ['customer', 'orders'] } },
+		);
+
+		expect(denseHtml).toContain('viewBox="0 0 852 1160"');
+		expect(smallHtml).toContain('viewBox="0 0 852 479"');
+	});
 });
 
 describe('generateStoryHtml tabs', () => {
