@@ -22,7 +22,16 @@ from .base import DatabaseConfig
 from .context import DatabaseContext
 
 logger = logging.getLogger(__name__)
-_HAS_BQSTORAGE = importlib.util.find_spec("google.cloud.bigquery_storage") is not None
+
+
+def _has_bigquery_storage() -> bool:
+    try:
+        return importlib.util.find_spec("google.cloud.bigquery_storage") is not None
+    except ModuleNotFoundError:
+        return False
+
+
+_HAS_BQSTORAGE = _has_bigquery_storage()
 
 
 class BigQueryServiceAccountRequired(PermissionError):

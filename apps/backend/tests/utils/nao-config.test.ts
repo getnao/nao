@@ -956,9 +956,18 @@ describe('resolveEnvReferences', () => {
 });
 
 describe('extractConfiguredRepos', () => {
-	it('reads the repos that nao_config.yaml takes from another file through from_file', () => {
+	it.each([
+		{ change: 'an edit to', initial: '- name: old-docs\n  local_path: ../docs\n', initialRepos: ['old-docs'] },
+		{ change: 'the creation of', initial: null, initialRepos: [] },
+	])('picks up $change the file nao_config.yaml takes its repos from', ({ initial, initialRepos }) => {
 		const dir = createProject({ naoConfig: ['project_name: demo', 'repos:', '  from_file: repos.yml'] });
-		fs.writeFileSync(path.join(dir, 'repos.yml'), '- name: local-docs\n  local_path: ../docs\n');
+		const reposPath = path.join(dir, 'repos.yml');
+		if (initial) {
+			fs.writeFileSync(reposPath, initial);
+		}
+		expect(extractConfiguredRepos(dir).map((repo) => repo.name)).toEqual(initialRepos);
+
+		fs.writeFileSync(reposPath, '- name: local-docs\n  local_path: ../docs\n');
 
 		expect(extractConfiguredRepos(dir).map((repo) => repo.name)).toEqual(['local-docs']);
 	});

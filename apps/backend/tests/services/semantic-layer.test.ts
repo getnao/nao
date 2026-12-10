@@ -7,7 +7,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { SystemPrompt } from '../../src/components/ai/system-prompt';
 import { renderToMarkdown } from '../../src/lib/markdown';
-import { isSemanticQueryToolEnabled, resolveSemanticLayerMode } from '../../src/services/semantic-layer.service';
+import {
+	executeSemanticWarehouseQuery,
+	isSemanticQueryToolEnabled,
+	resolveSemanticLayerMode,
+} from '../../src/services/semantic-layer.service';
 import { extractConfiguredSemanticLayer } from '../../src/utils/nao-config';
 
 vi.mock('../../src/utils/logger', () => ({
@@ -75,6 +79,53 @@ describe('extractConfiguredSemanticLayer', () => {
 	it('ignores a section without a manifest path', () => {
 		const project = writeProject(['project_name: demo', 'semantic_layer:', '  type: metricflow']);
 		expect(extractConfiguredSemanticLayer(project)).toBeNull();
+	});
+});
+
+describe('executeSemanticWarehouseQuery', () => {
+	it('tags the query with the database that runs semantic queries', async () => {
+		const project = writeProject([
+			'project_name: demo',
+			'databases:',
+			'  - name: lake',
+			'    type: duckdb',
+			'    path: ./lake.duckdb',
+			'  - name: warehouse',
+			'    type: duckdb',
+			'    path: ./warehouse.duckdb',
+			'semantic_layer:',
+			'  manifest_path: dbt/target/semantic_manifest.json',
+			'  database: warehouse',
+		]);
+		const fetchMock = vi.fn(async () => Response.json({ data: [], row_count: 0, columns: [] }));
+		vi.stubGlobal('fetch', fetchMock);
+
+		await executeSemanticWarehouseQuery(
+			{ metrics: ['revenue'] },
+			{
+				projectFolder: project,
+				enforceExcludedColumns: false,
+				tableAccess: { enforced: false },
+				columnSecurity: { enforced: false },
+				rowSecurity: { enforced: false },
+				queryTag: {
+					config: { template: 'db={{ database_id }}', position: 'start' },
+					variables: {
+						user_id: '',
+						user_email: '',
+						user_groups: '',
+						project_id: '',
+						chat_id: '',
+						source: 'web',
+					},
+					defaultDatabaseId: '',
+				},
+			},
+		);
+		vi.unstubAllGlobals();
+
+		const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+		expect(JSON.parse(init.body as string).query_tag).toEqual({ comment: 'db=warehouse', position: 'start' });
 	});
 });
 

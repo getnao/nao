@@ -6,6 +6,7 @@ import { env } from '../env';
 import type { AgentSettings } from '../types/agent-settings';
 import type { ToolContext } from '../types/tools';
 import { extractConfiguredSemanticLayer } from '../utils/nao-config';
+import { serializeRunSqlQueryTag } from './sql-query-tag.service';
 import {
 	requestWarehouseSql,
 	WarehouseSqlError,
@@ -87,6 +88,7 @@ export async function executeSemanticWarehouseQuery(
 	parameterValues: Record<string, string> = {},
 ): Promise<ExecutedSemanticQuery> {
 	const resolved = resolveParameters(query, parameterValues);
+	const semanticDatabaseId = extractConfiguredSemanticLayer(options.projectFolder)?.database ?? undefined;
 	try {
 		return await requestWarehouseSql<ExecutedSemanticQuery>(
 			'/semantic_layer/execute',
@@ -98,8 +100,9 @@ export async function executeSemanticWarehouseQuery(
 				...(resolved.limit !== undefined && { limit: resolved.limit }),
 				...(resolved.start_time !== undefined && { start_time: resolved.start_time }),
 				...(resolved.end_time !== undefined && { end_time: resolved.end_time }),
+				...(options.queryTag && { query_tag: serializeRunSqlQueryTag(options.queryTag, semanticDatabaseId) }),
 			},
-			options,
+			{ ...options, queryTag: null },
 		);
 	} catch (error) {
 		if (error instanceof WarehouseSqlError && error.status === 422) {

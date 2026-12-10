@@ -7,6 +7,7 @@ import sys
 import threading
 import time
 from collections import OrderedDict, deque
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime
@@ -23,6 +24,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, ValidationError
 from pydantic_core import to_jsonable_python
+from sqlglot import exp
 
 __all__ = ["BlockedRowAccessTable", "EnforcedRowSecurity", "PredicateRowAccessTable"]
 
@@ -271,6 +273,8 @@ _POOL_MAX_KEYS = 64
 _POOL_IDLE_TTL_SECONDS = 300.0
 _POOL_MAX_AGE_SECONDS = 1800.0
 
+_GUARD_ERRORS = (AllowListedOnlyGuardError, ColumnAccessError, RowSecurityGuardError)
+_SESSION_STATE_FUNCTIONS = frozenset({"set_config"})
 _CONNECTION_ERROR_SUBSTRINGS = (
     "closed",
     "broken pipe",
@@ -619,11 +623,7 @@ def _validate_sql(
         return sql
 
     shared_expression = _parse_shared_query(sql, db_config)
-    effective_schema_cache = (
-        schema_cache
-        if schema_cache is not None
-        else (LiveSchemaMetadataCache(ttl_seconds=60.0) if (needs_allow_listed and needs_row_security) else None)
-    )
+    effective_schema_cache = _guard_schema_cache(schema_cache, needs_allow_listed, needs_row_security)
 
     validated_sql = enforce_allow_listed_only(
         sql,
@@ -654,6 +654,18 @@ def _validate_sql(
         schema_cache=effective_schema_cache,
     )
     return validated_sql
+
+
+def _guard_schema_cache(
+    pooled_cache: LiveSchemaMetadataCache | None, needs_allow_listed: bool, needs_row_security: bool
+) -> LiveSchemaMetadataCache | None:
+    """Row security resolves tables on live metadata so a newly protected table is never missed.
+
+    Its per-request cache only shares one lookup between the two guards.
+    """
+    if needs_row_security:
+        return LiveSchemaMetadataCache(ttl_seconds=60.0) if needs_allow_listed else None
+    return pooled_cache
 
 
 def _can_use_tabular_execution(db_config: Any) -> bool:
@@ -689,10 +701,7 @@ def _execute_sql_with_guards(
     *,
     prefer_tabular: bool = False,
 ) -> TabularResult | pd.DataFrame:
-    conn, was_reused, created_at, schema_cache, pool_key = _CONNECTION_POOL.checkout(db_config)
-    healthy = False
-    discarded_on_retry = False
-    try:
+    def validate_and_execute(conn: Any, schema_cache: LiveSchemaMetadataCache) -> TabularResult | pd.DataFrame:
         validated_sql = _validate_sql(
             sql,
             db_config,
@@ -705,54 +714,11 @@ def _execute_sql_with_guards(
             database_folder=database_folder,
             schema_cache=schema_cache,
         )
-        result = _execute_on_connection(
-            db_config,
-            _tag_sql(validated_sql, query_tag),
-            conn,
-            prefer_tabular=prefer_tabular,
+        return _execute_on_connection(
+            db_config, _tag_sql(validated_sql, query_tag), conn, prefer_tabular=prefer_tabular
         )
-        healthy = True
-        return result
-    except (AllowListedOnlyGuardError, ColumnAccessError, RowSecurityGuardError):
-        healthy = True
-        raise
-    except Exception as error:
-        if was_reused and pool_key is not None and _is_connection_error(error):
-            discarded_on_retry = True
-            _CONNECTION_POOL.checkin(pool_key, conn, created_at=created_at, healthy=False)
-            fresh_conn = db_config.connect()
-            fresh_created_at = time.monotonic()
-            fresh_healthy = False
-            try:
-                validated_sql = _validate_sql(
-                    sql,
-                    db_config,
-                    project_path,
-                    enforce_excluded_columns,
-                    conn=fresh_conn,
-                    group_allowed_tables=group_allowed_tables,
-                    column_security_policies=column_security_policies,
-                    row_security_policies=row_security_policies,
-                    database_folder=database_folder,
-                    schema_cache=schema_cache,
-                )
-                result = _execute_on_connection(
-                    db_config,
-                    _tag_sql(validated_sql, query_tag),
-                    fresh_conn,
-                    prefer_tabular=prefer_tabular,
-                )
-                fresh_healthy = True
-                return result
-            except (AllowListedOnlyGuardError, ColumnAccessError, RowSecurityGuardError):
-                fresh_healthy = True
-                raise
-            finally:
-                _CONNECTION_POOL.checkin(pool_key, fresh_conn, created_at=fresh_created_at, healthy=fresh_healthy)
-        raise
-    finally:
-        if not discarded_on_retry:
-            _CONNECTION_POOL.checkin(pool_key, conn, created_at=created_at, healthy=healthy)
+
+    return _run_on_pooled_connection(db_config, sql, validate_and_execute)
 
 
 def _execute_sql_unguarded_pooled(
@@ -766,30 +732,72 @@ def _execute_sql_unguarded_pooled(
             return db_config.execute_sql_tabular(tagged_sql)
         return db_config.execute_sql(tagged_sql)
 
-    conn, was_reused, created_at, _, pool_key = _CONNECTION_POOL.checkout(db_config)
-    healthy = False
-    discarded_on_retry = False
+    def execute(conn: Any, _schema_cache: LiveSchemaMetadataCache) -> TabularResult | pd.DataFrame:
+        return _execute_on_connection(db_config, tagged_sql, conn, prefer_tabular=prefer_tabular)
+
+    return _run_on_pooled_connection(db_config, tagged_sql, execute)
+
+
+def _run_on_pooled_connection(
+    db_config: Any,
+    sql: str,
+    run: Callable[[Any, LiveSchemaMetadataCache], TabularResult | pd.DataFrame],
+) -> TabularResult | pd.DataFrame:
+    """Run on a pooled connection and replace a dead reused one once.
+
+    Only a stateless read goes back to the pool, so session changes never reach a later request, and the
+    statement is replayed only when it is such a read or when a guard failed on the dead connection before it ran.
+    """
+    stateless_read = _is_stateless_read(sql, db_config)
+    conn, was_reused, created_at, schema_cache, pool_key = _CONNECTION_POOL.checkout(db_config)
     try:
-        result = _execute_on_connection(db_config, tagged_sql, conn, prefer_tabular=prefer_tabular)
-        healthy = True
-        return result
+        return _run_and_checkin(run, conn, created_at, schema_cache, pool_key, stateless_read)
     except Exception as error:
-        if was_reused and pool_key is not None and _is_connection_error(error):
-            discarded_on_retry = True
-            _CONNECTION_POOL.checkin(pool_key, conn, created_at=created_at, healthy=False)
-            fresh_conn = db_config.connect()
-            fresh_created_at = time.monotonic()
-            fresh_healthy = False
-            try:
-                result = _execute_on_connection(db_config, tagged_sql, fresh_conn, prefer_tabular=prefer_tabular)
-                fresh_healthy = True
-                return result
-            finally:
-                _CONNECTION_POOL.checkin(pool_key, fresh_conn, created_at=fresh_created_at, healthy=fresh_healthy)
+        if not (was_reused and pool_key is not None and _is_safe_to_replay(error, stateless_read)):
+            raise
+    fresh_conn = db_config.connect()
+    return _run_and_checkin(run, fresh_conn, time.monotonic(), schema_cache, pool_key, stateless_read)
+
+
+def _run_and_checkin(
+    run: Callable[[Any, LiveSchemaMetadataCache], TabularResult | pd.DataFrame],
+    conn: Any,
+    created_at: float,
+    schema_cache: LiveSchemaMetadataCache,
+    pool_key: tuple[Any, ...] | None,
+    stateless_read: bool,
+) -> TabularResult | pd.DataFrame:
+    healthy = False
+    try:
+        result = run(conn, schema_cache)
+        healthy = stateless_read
+        return result
+    except _GUARD_ERRORS as error:
+        healthy = not _is_guard_connection_failure(error)
         raise
     finally:
-        if not discarded_on_retry:
-            _CONNECTION_POOL.checkin(pool_key, conn, created_at=created_at, healthy=healthy)
+        _CONNECTION_POOL.checkin(pool_key, conn, created_at=created_at, healthy=healthy)
+
+
+def _is_safe_to_replay(error: Exception, stateless_read: bool) -> bool:
+    if isinstance(error, _GUARD_ERRORS):
+        return _is_guard_connection_failure(error)
+    return stateless_read and _is_connection_error(error)
+
+
+def _is_guard_connection_failure(error: Exception) -> bool:
+    cause = error.__cause__
+    return isinstance(cause, Exception) and _is_connection_error(cause)
+
+
+def _is_stateless_read(sql: str, db_config: Any) -> bool:
+    """A single query that cannot leave settings or tables behind in the warehouse session."""
+    expression = _parse_shared_query(sql, db_config)
+    if expression is None or any(expression.find_all(exp.Into, exp.DML, exp.DDL)):
+        return False
+    return not any(
+        function.name.casefold() in _SESSION_STATE_FUNCTIONS for function in expression.find_all(exp.Anonymous)
+    )
 
 
 def _tag_sql(sql: str, query_tag: QueryTag | None) -> str:

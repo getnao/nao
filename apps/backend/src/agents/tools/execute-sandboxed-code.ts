@@ -478,7 +478,10 @@ async function executeSandboxedCodeLocked(
 	const [secrets, chatImages] = await Promise.all([
 		sandboxSecretService.resolve(userId, projectId),
 		getImagesByChatId(chatId),
-	]);
+	]).catch((error: unknown) => {
+		releaseSandbox(id, box);
+		throw error;
+	});
 
 	try {
 		if (packages?.length) {
@@ -586,10 +589,15 @@ async function executeSandboxedCodeLocked(
 		if (tmpDir) {
 			fs.rmSync(tmpDir, { recursive: true, force: true });
 		}
-		const entry = sandboxPool.get(id);
-		if (entry?.box === box) {
-			resetSandboxTTL(id, entry);
-		}
+		releaseSandbox(id, box);
+	}
+}
+
+/** Restarts the idle countdown of a sandbox that is still pooled, so it expires unless the next call reuses it. */
+function releaseSandbox(id: string, box: CodeBox): void {
+	const entry = sandboxPool.get(id);
+	if (entry?.box === box) {
+		resetSandboxTTL(id, entry);
 	}
 }
 

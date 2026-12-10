@@ -60,6 +60,7 @@ vi.mock('../../src/services/query-result.service', () => ({ getQueryResult: vi.f
 vi.mock('../../src/services/storage/user-files', () => ({ readUserFileBytes: vi.fn(), writeUserFileBytes: vi.fn() }));
 
 import sandboxTool from '../../src/agents/tools/execute-sandboxed-code';
+import { getImagesByChatId } from '../../src/queries/image.queries';
 
 const SECRET_VALUE = 'sk-live-0123456789abcdef';
 
@@ -217,6 +218,18 @@ describe('execute sandboxed code pooling', () => {
 
 		const afterExpiry = await runSandbox({ sandbox_id: first.sandbox_id, code: 'print(2)' });
 		expect(afterExpiry.sandbox_id).not.toBe(first.sandbox_id);
+		expect(afterExpiry.stderr).toContain('expired');
+	});
+
+	it('still expires a reused sandbox whose chat images failed to load', async () => {
+		const first = await runSandbox({ code: 'print(1)' });
+		vi.mocked(getImagesByChatId).mockRejectedValueOnce(new Error('database unavailable'));
+		await expect(runSandbox({ sandbox_id: first.sandbox_id, code: 'print(2)' })).rejects.toThrow(
+			'database unavailable',
+		);
+		vi.advanceTimersByTime(5 * 60 * 1000 + 1);
+
+		const afterExpiry = await runSandbox({ sandbox_id: first.sandbox_id, code: 'print(3)' });
 		expect(afterExpiry.stderr).toContain('expired');
 	});
 });

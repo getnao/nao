@@ -14,6 +14,7 @@ import { ALL_MCP_ACCESS, debounce, isMcpServerGranted, isMcpToolGranted, mcpJson
 import type { ErrorObject, ValidateFunction } from 'ajv';
 import Ajv2020 from 'ajv/dist/2020';
 import { createHash } from 'crypto';
+import { Effect } from 'effect';
 import { existsSync, watch } from 'fs';
 import { mkdir, readdir, readFile, unlink, writeFile } from 'fs/promises';
 import { createRuntime, type Runtime, ServerDefinition } from 'mcporter';
@@ -32,6 +33,7 @@ import {
 	getEnvVars,
 	retrieveProjectById,
 } from '../queries/project.queries';
+import { repeatInBackground } from '../utils/effect-runtime';
 import { logger } from '../utils/logger';
 import { replaceEnvVars } from '../utils/utils';
 import { getValidAccessToken, isOAuthServer, isUnauthorizedError, McpAuthRequiredError, mcpFetch } from './mcp-oauth';
@@ -55,10 +57,18 @@ type RuntimeSession = { runtime: Runtime; registered: Set<string> };
 
 type PreferredHttpTransport = 'streamable-http' | 'sse';
 
+interface HttpClientCallOptions {
+	signal?: AbortSignal;
+	retryAnyNonAuthError?: boolean;
+	/** The call may change remote state, so it is only sent again when the first attempt never reached the server. */
+	hasSideEffects?: boolean;
+}
+
 interface PooledHttpClient {
 	client: Client;
 	createdAt: number;
 	lastUsedAt: number;
+	poolGeneration: number;
 }
 
 interface ProjectMcpState {
@@ -77,6 +87,8 @@ interface ProjectMcpState {
 	initPromise: Promise<void> | null;
 	preferredTransport: Map<string, PreferredHttpTransport>;
 	httpPool: Map<string, PooledHttpClient[]>;
+	/** Bumped whenever the pool is cleared, so a client checked out before that is closed instead of returned. */
+	httpPoolGeneration: number;
 }
 
 /** Thrown when `mcp_call` arguments do not match the target tool's discovered input schema. */
@@ -208,9 +220,7 @@ function isReconnectableTransportError(error: unknown): boolean {
 	if (isUnauthorizedError(error) || !(error instanceof Error)) {
 		return false;
 	}
-	const code =
-		(error as { code?: string; cause?: { code?: string } }).code ??
-		(error as { cause?: { code?: string } }).cause?.code;
+	const code = transportErrorCode(error);
 	if (
 		code === 'ECONNRESET' ||
 		code === 'ECONNREFUSED' ||
@@ -222,6 +232,37 @@ function isReconnectableTransportError(error: unknown): boolean {
 	}
 	return /not connected|connection closed|transport.*closed|socket hang up|fetch failed|broken pipe|session.*(expired|not found|invalid)/i.test(
 		error.message,
+	);
+}
+
+function isPooledClientFresh(entry: PooledHttpClient, now: number): boolean {
+	return now - entry.lastUsedAt <= HTTP_POOL_IDLE_TTL_MS && now - entry.createdAt <= HTTP_POOL_MAX_AGE_MS;
+}
+
+function canRetryOnFreshClient(error: unknown, options: HttpClientCallOptions): boolean {
+	if (options.hasSideEffects) {
+		return isUnsentRequestError(error);
+	}
+	return options.retryAnyNonAuthError === true || isReconnectableTransportError(error);
+}
+
+/** Failures that prove the server never ran the request, so even a call with side effects can be sent again. */
+function isUnsentRequestError(error: unknown): boolean {
+	if (isUnauthorizedError(error) || !(error instanceof Error)) {
+		return false;
+	}
+	const code = transportErrorCode(error);
+	return (
+		code === 'ECONNREFUSED' ||
+		code === 'UND_ERR_CLOSED' ||
+		/not connected|session.*(expired|not found|invalid)/i.test(error.message)
+	);
+}
+
+function transportErrorCode(error: Error): string | undefined {
+	return (
+		(error as { code?: string; cause?: { code?: string } }).code ??
+		(error as { cause?: { code?: string } }).cause?.code
 	);
 }
 
@@ -238,6 +279,7 @@ export class McpService {
 	private _activeProjectId: string | null = null;
 	private _defaultState: ProjectMcpState;
 	private _ajv: Ajv2020 | null = null;
+	private _stopHttpPoolSweep: (() => Promise<void>) | null = null;
 
 	constructor() {
 		this._defaultState = this._createProjectState(null);
@@ -345,12 +387,18 @@ export class McpService {
 	}
 
 	public async initializeMcpState(projectId: string, knownProjectPath?: string | null): Promise<void> {
+		await this._initializedState(projectId, knownProjectPath);
+	}
+
+	/** The project's own state once initialized, held by the caller so an eviction never swaps in another project. */
+	private async _initializedState(projectId: string, knownProjectPath?: string | null): Promise<ProjectMcpState> {
 		let state = this._projects.get(projectId);
 		if (state) {
 			this._touchProject(projectId, state);
 			this._activeProjectId = projectId;
 			if (state.initPromise) {
-				return state.initPromise;
+				await state.initPromise;
+				return state;
 			}
 		} else {
 			state = this._createProjectState(projectId);
@@ -370,7 +418,8 @@ export class McpService {
 			throw err;
 		});
 		state.initPromise = initPromise;
-		return initPromise;
+		await initPromise;
+		return state;
 	}
 
 	public async refreshProjectConfig(projectId: string): Promise<void> {
@@ -400,28 +449,16 @@ export class McpService {
 	/** Configured servers whose transport this deployment is allowed to run. */
 	public getConfiguredServerNames(projectId?: string): string[] {
 		const state = projectId ? this._projects.get(projectId) : this._currentState();
-		if (!state) {
-			return [];
-		}
-		return Object.entries(state.mcpServers)
-			.filter(([, config]) => this._isTransportAllowed(config))
-			.map(([name]) => name);
+		return state ? this._configuredServerNames(state) : [];
 	}
 
 	public async getConfigError(projectId: string): Promise<string | null> {
-		await this.initializeMcpState(projectId);
-		return this._getProjectState(projectId).configError;
+		return (await this._initializedState(projectId)).configError;
 	}
 
 	/** Configured servers the agent is currently allowed to call (not disabled by admin, granted by the user's groups). */
 	public async getEnabledServers(projectId: string, access: McpAccess = ALL_MCP_ACCESS): Promise<string[]> {
-		await this.initializeMcpState(projectId);
-		const configured = this.getConfiguredServerNames(projectId).filter((name) => isMcpServerGranted(access, name));
-		if (configured.length === 0) {
-			return [];
-		}
-		const disabled = new Set(await getDisabledMcpServers(projectId));
-		return configured.filter((name) => !disabled.has(name));
+		return this._enabledServers(projectId, await this._initializedState(projectId), access);
 	}
 
 	/**
@@ -433,10 +470,10 @@ export class McpService {
 		allowedServers: string[] | null,
 		access: McpAccess = ALL_MCP_ACCESS,
 	): Promise<{ server: string; tools: string[] }[]> {
-		const servers = (await this.getEnabledServers(projectId, access)).filter(
+		const state = await this._initializedState(projectId);
+		const servers = (await this._enabledServers(projectId, state, access)).filter(
 			(server) => !allowedServers || allowedServers.includes(server),
 		);
-		const state = this._getProjectState(projectId);
 		const disabled = await this._loadDisabled(state);
 		return Promise.all(
 			servers.map(async (server) => {
@@ -451,8 +488,7 @@ export class McpService {
 
 	/** The configured URL for an HTTP server, or null if not an HTTP server. */
 	public async getServerUrl(projectId: string, server: string): Promise<string | null> {
-		await this.initializeMcpState(projectId);
-		const config = this._getProjectState(projectId).mcpServers[server];
+		const config = (await this._initializedState(projectId)).mcpServers[server];
 		if (!config || this._transportOf(config) !== 'http' || !config.url) {
 			return null;
 		}
@@ -461,8 +497,7 @@ export class McpService {
 
 	/** The pre-registered OAuth client declared for a server in `mcp.json`, if any. */
 	public async getServerOAuthClient(projectId: string, server: string): Promise<McpOAuthClientConfig | undefined> {
-		await this.initializeMcpState(projectId);
-		const config = this._getProjectState(projectId).mcpServers[server];
+		const config = (await this._initializedState(projectId)).mcpServers[server];
 		return config ? this._staticOAuthClient(server, config) : undefined;
 	}
 
@@ -471,8 +506,7 @@ export class McpService {
 		userId?: string,
 		access: McpAccess = ALL_MCP_ACCESS,
 	): Promise<McpServerStatus[]> {
-		await this.initializeMcpState(projectId);
-		const state = this._getProjectState(projectId);
+		const state = await this._initializedState(projectId);
 		const disabled = await this._loadDisabled(state);
 		const grantedServers = Object.entries(state.mcpServers).filter(([name]) => isMcpServerGranted(access, name));
 
@@ -527,8 +561,7 @@ export class McpService {
 
 	/** Whether the server exposes at least one known tool, from this session or an on-disk spec. */
 	public async hasDiscoveredTools(projectId: string, server: string): Promise<boolean> {
-		await this.initializeMcpState(projectId);
-		const state = this._getProjectState(projectId);
+		const state = await this._initializedState(projectId);
 		const discovered = state.discovered[server];
 		if (discovered) {
 			return discovered.length > 0;
@@ -539,24 +572,19 @@ export class McpService {
 
 	/** (Re)connects every configured server and rewrites the enabled per-tool specs. */
 	public async discover(projectId?: string): Promise<void> {
-		if (projectId) {
-			await this.initializeMcpState(projectId);
-		}
-		await this._discoverAll(projectId ? this._getProjectState(projectId) : this._currentState());
+		await this._discoverAll(projectId ? await this._initializedState(projectId) : this._currentState());
 	}
 
 	/** Re-discovers a single server (used after an admin connects an OAuth server). */
 	public async discoverServer(projectId: string, server: string): Promise<void> {
-		await this.initializeMcpState(projectId);
-		const state = this._getProjectState(projectId);
+		const state = await this._initializedState(projectId);
 		const disabled = await this._loadDisabled(state);
 		await this._discoverServer(server, disabled, undefined, state);
 	}
 
 	/** Rewrites the on-disk specs to reflect the current enablement (after an admin toggle). */
 	public async applyEnablement(projectId: string, serverName?: string): Promise<void> {
-		await this.initializeMcpState(projectId);
-		const state = this._getProjectState(projectId);
+		const state = await this._initializedState(projectId);
 		const disabled = await this._loadDisabled(state);
 		const servers = serverName ? [serverName] : Object.keys(state.mcpServers);
 		for (const name of servers) {
@@ -580,12 +608,11 @@ export class McpService {
 		access?: McpAccess;
 	}): Promise<string[]> {
 		const { projectId, userId, server, access = ALL_MCP_ACCESS } = opts;
-		await this.initializeMcpState(projectId);
-		const state = this._getProjectState(projectId);
+		const state = await this._initializedState(projectId);
 
 		const config = state.mcpServers[server];
 		if (!config) {
-			const configured = this.getConfiguredServerNames(projectId).join(', ') || '(none)';
+			const configured = this._configuredServerNames(state).join(', ') || '(none)';
 			throw new Error(`MCP server "${server}" is not configured. Configured servers: ${configured}.`);
 		}
 		this._assertTransportAllowed(server, config);
@@ -648,12 +675,11 @@ export class McpService {
 		signal?: AbortSignal;
 	}): Promise<unknown> {
 		const { projectId, userId, server, tool, args, allowedServers, access = ALL_MCP_ACCESS, signal } = opts;
-		await this.initializeMcpState(projectId);
-		const state = this._getProjectState(projectId);
+		const state = await this._initializedState(projectId);
 
 		const config = state.mcpServers[server];
 		if (!config) {
-			const configured = this.getConfiguredServerNames(projectId).join(', ') || '(none)';
+			const configured = this._configuredServerNames(state).join(', ') || '(none)';
 			throw new Error(`MCP server "${server}" is not configured. Configured servers: ${configured}.`);
 		}
 		this._assertTransportAllowed(server, config);
@@ -686,7 +712,7 @@ export class McpService {
 					config,
 					(client) => client.callTool({ name: tool, arguments: args }, undefined, { signal }),
 					state,
-					{ signal },
+					{ signal, hasSideEffects: true },
 				);
 			}
 			return await this._callToolMcporter(server, tool, args, signal, state);
@@ -720,6 +746,7 @@ export class McpService {
 			initPromise: null,
 			preferredTransport: new Map(),
 			httpPool: new Map(),
+			httpPoolGeneration: 0,
 		};
 		state.debouncedReload = debounce(() => {
 			void this._reloadAndDiscover(state);
@@ -737,12 +764,19 @@ export class McpService {
 		return this._defaultState;
 	}
 
-	private _getProjectState(projectId: string): ProjectMcpState {
-		const state = this._projects.get(projectId);
-		if (state) {
-			return state;
+	private _configuredServerNames(state: ProjectMcpState): string[] {
+		return Object.entries(state.mcpServers)
+			.filter(([, config]) => this._isTransportAllowed(config))
+			.map(([name]) => name);
+	}
+
+	private async _enabledServers(projectId: string, state: ProjectMcpState, access: McpAccess): Promise<string[]> {
+		const configured = this._configuredServerNames(state).filter((name) => isMcpServerGranted(access, name));
+		if (configured.length === 0) {
+			return [];
 		}
-		return this._currentState();
+		const disabled = new Set(await getDisabledMcpServers(projectId));
+		return configured.filter((name) => !disabled.has(name));
 	}
 
 	private _touchProject(projectId: string, state: ProjectMcpState): void {
@@ -780,6 +814,7 @@ export class McpService {
 			}
 		}
 		state.httpPool.clear();
+		state.httpPoolGeneration += 1;
 		state.preferredTransport.clear();
 	}
 
@@ -825,7 +860,7 @@ export class McpService {
 				this._httpHeaders(config, token),
 				(client) => client.callTool({ name: tool, arguments: args }, undefined, { signal }),
 				state,
-				{ signal },
+				{ signal, hasSideEffects: true },
 			);
 		} catch (error) {
 			if (isUnauthorizedError(error)) {
@@ -953,7 +988,7 @@ export class McpService {
 
 	private async _initialize(
 		projectId: string,
-		state: ProjectMcpState = this._getProjectState(projectId),
+		state: ProjectMcpState,
 		knownProjectPath?: string | null,
 	): Promise<void> {
 		if (knownProjectPath !== undefined && knownProjectPath !== null) {
@@ -1220,7 +1255,7 @@ export class McpService {
 		config: McpServerConfig,
 		fn: (client: Client) => Promise<T>,
 		state: ProjectMcpState,
-		options?: { signal?: AbortSignal; retryAnyNonAuthError?: boolean },
+		options?: HttpClientCallOptions,
 	) {
 		this._assertTransportAllowed(name, config);
 		this._assertHeadersResolved(name, config);
@@ -1233,7 +1268,7 @@ export class McpService {
 		headers: Record<string, string>,
 		fn: (client: Client) => Promise<T>,
 		state: ProjectMcpState,
-		options: { signal?: AbortSignal; retryAnyNonAuthError?: boolean } = {},
+		options: HttpClientCallOptions = {},
 	): Promise<T> {
 		const poolKey = buildHttpPoolKey(server, config.url!.toString(), config.transport, headers);
 		const pooled = this._checkoutHttpClient(state, poolKey);
@@ -1244,18 +1279,19 @@ export class McpService {
 				return result;
 			} catch (error) {
 				void pooled.client.close().catch(() => undefined);
-				if (
-					isUnauthorizedError(error) ||
-					options.signal?.aborted ||
-					(!options.retryAnyNonAuthError && !isReconnectableTransportError(error))
-				) {
+				if (isUnauthorizedError(error) || options.signal?.aborted || !canRetryOnFreshClient(error, options)) {
 					throw error;
 				}
 			}
 		}
 
 		const client = await this._connectHttpClient(state, server, config, { headers });
-		const entry: PooledHttpClient = { client, createdAt: Date.now(), lastUsedAt: Date.now() };
+		const entry: PooledHttpClient = {
+			client,
+			createdAt: Date.now(),
+			lastUsedAt: Date.now(),
+			poolGeneration: state.httpPoolGeneration,
+		};
 		try {
 			const result = await fn(client);
 			this._checkinHttpClient(state, poolKey, entry, options.signal);
@@ -1274,7 +1310,7 @@ export class McpService {
 		const now = Date.now();
 		while (bucket.length > 0) {
 			const entry = bucket.pop()!;
-			if (now - entry.lastUsedAt <= HTTP_POOL_IDLE_TTL_MS && now - entry.createdAt <= HTTP_POOL_MAX_AGE_MS) {
+			if (isPooledClientFresh(entry, now)) {
 				if (bucket.length === 0) {
 					state.httpPool.delete(poolKey);
 				}
@@ -1293,7 +1329,11 @@ export class McpService {
 		signal?: AbortSignal,
 	): void {
 		const now = Date.now();
-		if (signal?.aborted || now - entry.createdAt > HTTP_POOL_MAX_AGE_MS) {
+		if (
+			signal?.aborted ||
+			now - entry.createdAt > HTTP_POOL_MAX_AGE_MS ||
+			entry.poolGeneration !== state.httpPoolGeneration
+		) {
 			void entry.client.close().catch(() => undefined);
 			return;
 		}
@@ -1319,6 +1359,30 @@ export class McpService {
 			return;
 		}
 		bucket.push(entry);
+		this._stopHttpPoolSweep ??= repeatInBackground(
+			'MCP HTTP client pool sweep',
+			Effect.sync(() => this._closeIdleHttpClients()),
+			HTTP_POOL_IDLE_TTL_MS,
+		);
+	}
+
+	private _closeIdleHttpClients(): void {
+		const now = Date.now();
+		for (const state of [this._defaultState, ...this._projects.values()]) {
+			for (const [poolKey, bucket] of state.httpPool) {
+				const fresh = bucket.filter((entry) => isPooledClientFresh(entry, now));
+				for (const entry of bucket) {
+					if (!fresh.includes(entry)) {
+						void entry.client.close().catch(() => undefined);
+					}
+				}
+				if (fresh.length === 0) {
+					state.httpPool.delete(poolKey);
+				} else {
+					state.httpPool.set(poolKey, fresh);
+				}
+			}
+		}
 	}
 
 	/** Like mcporter, falls back to SSE when a server refuses streamable HTTP for a reason other than auth. */

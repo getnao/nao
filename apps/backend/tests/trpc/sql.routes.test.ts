@@ -194,6 +194,7 @@ describe('semantic query edit routes', () => {
 			query,
 			expect.objectContaining({ projectFolder: '/project', tableAccess: { enforced: false } }),
 		);
+		expect(mocks.compileSemanticQuery).not.toHaveBeenCalled();
 		expect(mocks.updateSemanticQueryPart).toHaveBeenCalledWith(
 			'tool-call-id',
 			{ ...query, name: 'Revenue' },
@@ -207,6 +208,7 @@ describe('semantic query edit routes', () => {
 		await caller.sql.previewSemanticQuery({ queryId: 'query_1', query: { metrics: ['revenue'] } });
 
 		expect(mocks.executeSemanticWarehouseQuery).toHaveBeenCalledOnce();
+		expect(mocks.compileSemanticQuery).not.toHaveBeenCalled();
 		expect(mocks.updateSemanticQueryPart).not.toHaveBeenCalled();
 	});
 

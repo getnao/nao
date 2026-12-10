@@ -9,6 +9,8 @@ from typing import Any, Collection
 
 import orjson
 
+from nao_core.text_files import read_text
+
 COLUMN_CATALOG_VERSION = 1
 _MAX_CATALOG_CACHE_ENTRIES = 128
 _CATALOG_CACHE_LOCK = threading.Lock()
@@ -48,11 +50,8 @@ def load_column_catalog(path: Path) -> Schemas:
             return cached[1]
 
     try:
-        raw = path.read_bytes()
-        if raw.startswith(b"\xef\xbb\xbf"):
-            raw = raw[3:]
-        document = orjson.loads(raw)
-    except (OSError, UnicodeDecodeError, orjson.JSONDecodeError):
+        document = _read_catalog_document(path)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return {}
     if not isinstance(document, dict):
         return {}
@@ -65,6 +64,14 @@ def load_column_catalog(path: Path) -> Schemas:
         while len(_CATALOG_CACHE) > _MAX_CATALOG_CACHE_ENTRIES:
             _CATALOG_CACHE.popitem(last=False)
     return parsed
+
+
+def _read_catalog_document(path: Path) -> Any:
+    """Parse UTF-8 quickly, falling back to the locale encoding of catalogs older versions wrote on Windows."""
+    try:
+        return orjson.loads(path.read_bytes().removeprefix(b"\xef\xbb\xbf"))
+    except orjson.JSONDecodeError:
+        return json.loads(read_text(path))
 
 
 def write_column_catalog(path: Path, schemas: Schemas) -> None:

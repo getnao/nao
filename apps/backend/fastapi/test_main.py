@@ -1981,3 +1981,113 @@ def test_semantic_layer_execute_compiles_and_runs_in_one_hop(monkeypatch: pytest
     assert body["database_id"] == "wh"
     assert body["data"] == [{"revenue": 35.0}]
 
+
+
+def _pooled_fake_db(executed: list[tuple[int, str]], failures: set[int]):
+    from typing import Literal
+
+    from nao_core.config.databases.base import DatabaseConfig, TabularResult
+
+    connections = iter(range(1, 100))
+
+    class PooledFakeDb(DatabaseConfig):
+        type: Literal["postgres"] = "postgres"
+        host: str = "db.internal"
+
+        @classmethod
+        def promptConfig(cls):
+            raise NotImplementedError
+
+        def get_database_name(self) -> str:
+            return "analytics"
+
+        def connect(self):
+            return SimpleNamespace(id=next(connections), disconnect=lambda: None)
+
+        def execute_sql_tabular(self, sql: str, conn=None):
+            executed.append((conn.id, sql))
+            if conn.id in failures:
+                failures.discard(conn.id)
+                raise ConnectionError("server closed the connection unexpectedly")
+            return TabularResult(columns=["conn_id"], rows=[(conn.id,)])
+
+    return PooledFakeDb(name="remote_pg")
+
+
+def _seed_pool(db_config) -> None:
+    conn, _, created_at, _, pool_key = main._CONNECTION_POOL.checkout(db_config)
+    main._CONNECTION_POOL.checkin(pool_key, conn, created_at=created_at, healthy=True)
+
+
+@pytest.mark.parametrize(
+    ("sql", "second_connection_id"),
+    [
+        ("SELECT 1", 1),
+        ("SELECT set_config('search_path', 'other', false)", 2),
+        ("INSERT INTO events VALUES (1)", 2),
+    ],
+)
+def test_pool_reuses_only_connections_that_ran_a_stateless_read(sql: str, second_connection_id: int):
+    executed: list[tuple[int, str]] = []
+    db_config = _pooled_fake_db(executed, failures=set())
+    main.clear_runtime_caches()
+    try:
+        main._execute_sql_unguarded_pooled(db_config, sql, prefer_tabular=True)
+        main._execute_sql_unguarded_pooled(db_config, "SELECT 2", prefer_tabular=True)
+    finally:
+        main.clear_runtime_caches()
+
+    assert [connection_id for connection_id, _ in executed] == [1, second_connection_id]
+
+
+@pytest.mark.parametrize(("sql", "replayed"), [("SELECT 2", True), ("INSERT INTO events VALUES (1)", False)])
+def test_pool_replays_only_stateless_reads_after_a_dead_connection(sql: str, replayed: bool):
+    executed: list[tuple[int, str]] = []
+    db_config = _pooled_fake_db(executed, failures={1})
+    main.clear_runtime_caches()
+    try:
+        _seed_pool(db_config)
+        if replayed:
+            main._execute_sql_unguarded_pooled(db_config, sql, prefer_tabular=True)
+        else:
+            with pytest.raises(ConnectionError):
+                main._execute_sql_unguarded_pooled(db_config, sql, prefer_tabular=True)
+    finally:
+        main.clear_runtime_caches()
+
+    assert executed == ([(1, sql), (2, sql)] if replayed else [(1, sql)])
+
+
+def test_pool_reconnects_when_a_guard_fails_on_a_dead_connection():
+    from nao_core.config.databases.allow_listed_only_guard import AllowListedOnlyGuardError
+
+    executed: list[tuple[int, str]] = []
+    db_config = _pooled_fake_db(executed, failures=set())
+    main.clear_runtime_caches()
+
+    def validate_then_execute(conn, _schema_cache):
+        if conn.id == 1:
+            raise AllowListedOnlyGuardError("live schemas could not be listed") from ConnectionError("closed")
+        return db_config.execute_sql_tabular("INSERT INTO events VALUES (1)", conn=conn)
+
+    try:
+        _seed_pool(db_config)
+        result = main._run_on_pooled_connection(db_config, "INSERT INTO events VALUES (1)", validate_then_execute)
+    finally:
+        main.clear_runtime_caches()
+
+    assert result.rows == [(2,)]
+
+
+@pytest.mark.parametrize(
+    ("needs_allow_listed", "needs_row_security", "uses_pooled_cache"),
+    [(True, False, True), (True, True, False), (False, True, False)],
+)
+def test_row_security_never_resolves_tables_from_the_pooled_schema_cache(
+    needs_allow_listed: bool, needs_row_security: bool, uses_pooled_cache: bool
+):
+    pooled_cache = main.LiveSchemaMetadataCache()
+
+    cache = main._guard_schema_cache(pooled_cache, needs_allow_listed, needs_row_security)
+
+    assert (cache is pooled_cache) == uses_pooled_cache

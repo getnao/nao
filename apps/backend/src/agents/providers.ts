@@ -346,6 +346,7 @@ function resolveDefaultOptions(provider: LlmProvider, modelId: string, defaultOp
 		: { ...defaultOptions, ...extendedCache };
 }
 
+/** GPT-5.6 and later replace `prompt_cache_retention` with `prompt_cache_options.ttl`, which the SDK cannot send yet. */
 function supportsOpenAiExtendedPromptCache(provider: LlmProvider, modelId: string): boolean {
 	const kind = providerKind(provider);
 	if (kind !== 'nao' && kind !== 'openai') {
@@ -355,7 +356,7 @@ function supportsOpenAiExtendedPromptCache(provider: LlmProvider, modelId: strin
 	if (normalized.includes('mini') || normalized.includes('nano')) {
 		return false;
 	}
-	return /(?:^|[/-])gpt-(?:4\.1|5|6)(?:$|[.-])/.test(normalized);
+	return /(?:^|[/-])gpt-(?:4\.1|5(?:\.[0-5])?)(?:$|-)/.test(normalized);
 }
 
 const MAX_PROMPT_CACHE_KEY_LENGTH = 64;

@@ -459,7 +459,7 @@ export class AgentService {
 				]);
 		const [modelConfig, , toolContext, linkedStory, webTools] = await Promise.all([
 			this._getModelConfig(chat.projectId, resolvedLlmSelectedModel, usageContext, options.inferenceOverrides),
-			safeInitializeSkills(chat.projectId, project?.path),
+			safeInitializeProjectState(chat.projectId, project?.path),
 			this._getToolContext({
 				projectId: chat.projectId,
 				chatId: chat.id,
@@ -1687,12 +1687,15 @@ function describePart({ kind, label, series, category, value }: StoryBlockPart):
 }
 
 /** Messaging and automation entry points may be the first to reach a project after a restart. */
-async function safeInitializeSkills(projectId: string, knownProjectPath?: string | null): Promise<void> {
-	try {
-		await skillService.initializeSkills(projectId, knownProjectPath);
-	} catch (error) {
-		logger.warn(`Failed to initialize skills for project ${projectId}: ${String(error)}`, { source: 'agent' });
-	}
+async function safeInitializeProjectState(projectId: string, knownProjectPath?: string | null): Promise<void> {
+	await Promise.all([
+		skillService.initializeSkills(projectId, knownProjectPath).catch((error) => {
+			logger.warn(`Failed to initialize skills for project ${projectId}: ${String(error)}`, { source: 'agent' });
+		}),
+		mcpService.initializeMcpState(projectId, knownProjectPath).catch((error) => {
+			logger.warn(`Failed to initialize MCP for project ${projectId}: ${String(error)}`, { source: 'agent' });
+		}),
+	]);
 }
 
 function isTableMentionId(mentionId: string): boolean {

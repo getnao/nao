@@ -153,7 +153,7 @@ export async function getAvailableModelsForUser(
 	userId: string,
 	knownProject?: DBProject | null,
 ): Promise<ProjectAvailableModel[]> {
-	const project = knownProject !== undefined ? knownProject : await projectQueries.getProjectById(projectId);
+	const project = knownProject ?? (await projectQueries.getProjectById(projectId));
 	const mode: LlmAccessMode = project?.llmAccessMode ?? 'project';
 	if (mode === 'project') {
 		return getProjectAvailableModels(projectId, project);
@@ -192,18 +192,14 @@ export async function resolveUserModelSelection(
 	requested?: LlmSelectedModel,
 	knownProject?: DBProject | null,
 ): Promise<LlmSelectedModel> {
-	const project = knownProject !== undefined ? knownProject : await projectQueries.getProjectById(projectId);
+	const project = knownProject ?? (await projectQueries.getProjectById(projectId));
 	const mode: LlmAccessMode = project?.llmAccessMode ?? 'project';
 	const available =
 		mode === 'project'
 			? await getProjectAvailableModels(projectId, project)
 			: await getAvailableModelsForGroupUser(projectId, userId);
 	if (!requested) {
-		const defaultSettings =
-			knownProject !== undefined
-				? (knownProject?.defaultModels ?? null)
-				: await projectQueries.getDefaultModelSettings(projectId);
-		const selected = selectDefaultChatModel(defaultSettings, available);
+		const selected = selectDefaultChatModel(project?.defaultModels ?? null, available);
 		if (selected) {
 			return selected;
 		}

@@ -237,7 +237,7 @@ class ExecuteSemanticQueryRequest(StrictRequestModel):
     group_by: list[str] = []
     where: list[str] = []
     order_by: list[str] = []
-    limit: int | None = None
+    limit: int | None = Field(default=None, gt=0)
     start_time: str | None = None
     end_time: str | None = None
     table_access: TableAccess

@@ -50,6 +50,7 @@ _K8S_NAMESPACE_FILE = "/var/run/secrets/kubernetes.io/serviceaccount/namespace"
 _SCALAR_TYPES = (str, int, float, bool)
 
 _DEFAULT_REMOTE_SECRET_TTL_SECONDS = 300.0
+_MAX_REMOTE_SECRET_CACHE_ENTRIES = 256
 _REMOTE_SECRET_CACHE_LOCK = threading.Lock()
 _REMOTE_SECRET_CACHE: dict[tuple[str, str], tuple[float, Any]] = {}
 
@@ -201,9 +202,14 @@ def _store_cached_remote_secret(key: tuple[str, str], payload: Any) -> None:
     ttl = remote_secret_cache_ttl()
     if ttl <= 0:
         return
-    expires_at = time.monotonic() + ttl
+    now = time.monotonic()
     with _REMOTE_SECRET_CACHE_LOCK:
-        _REMOTE_SECRET_CACHE[key] = (expires_at, payload)
+        for expired_key in [cached for cached, (expires_at, _) in _REMOTE_SECRET_CACHE.items() if now >= expires_at]:
+            del _REMOTE_SECRET_CACHE[expired_key]
+        _REMOTE_SECRET_CACHE.pop(key, None)
+        _REMOTE_SECRET_CACHE[key] = (now + ttl, payload)
+        while len(_REMOTE_SECRET_CACHE) > _MAX_REMOTE_SECRET_CACHE_ENTRIES:
+            del _REMOTE_SECRET_CACHE[next(iter(_REMOTE_SECRET_CACHE))]
 
 
 def _load_aws_payload(secret_name: str, cache: SecretCache | None) -> dict[str, Any]:

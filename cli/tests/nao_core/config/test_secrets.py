@@ -374,17 +374,38 @@ def test_resolve_k8s_caches_repeated_requests_to_same_secret(monkeypatch):
     mocks.v1.read_namespaced_secret.assert_called_once_with(name="db", namespace="default")
 
 
-def test_resolve_k8s_reuses_process_ttl_cache_across_calls_until_cleared(monkeypatch):
+def test_resolve_k8s_reuses_process_cache_until_expiry_or_clear(monkeypatch):
     mocks = _install_fake_kubernetes(monkeypatch, {"password": _base64("secret-v1")})
+    monkeypatch.setenv("NAO_SECRET_CACHE_TTL_SECONDS", "10")
+    now = [0.0]
+    monkeypatch.setattr(secrets.time, "monotonic", lambda: now[0])
     secrets.clear_secret_cache()
 
     assert secrets.resolve_k8s("default/db/password") == "secret-v1"
     assert secrets.resolve_k8s("default/db/password") == "secret-v1"
     mocks.v1.read_namespaced_secret.assert_called_once_with(name="db", namespace="default")
 
-    secrets.clear_secret_cache()
+    now[0] = 11.0
     assert secrets.resolve_k8s("default/db/password") == "secret-v1"
     assert mocks.v1.read_namespaced_secret.call_count == 2
+
+    secrets.clear_secret_cache()
+    assert secrets.resolve_k8s("default/db/password") == "secret-v1"
+    assert mocks.v1.read_namespaced_secret.call_count == 3
+
+
+def test_remote_secret_cache_keeps_only_the_most_recent_entries(monkeypatch):
+    monkeypatch.setattr(secrets, "_MAX_REMOTE_SECRET_CACHE_ENTRIES", 2)
+    secrets.clear_secret_cache()
+
+    for name in ("first", "second", "third"):
+        secrets._store_cached_remote_secret(("k8s", name), {"name": name})
+
+    assert [secrets._get_cached_remote_secret(("k8s", name))[0] for name in ("first", "second", "third")] == [
+        False,
+        True,
+        True,
+    ]
 
 
 def _base64(value: str) -> str:

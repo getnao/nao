@@ -883,15 +883,21 @@ describe('extra provider options', () => {
 		expect(options).not.toHaveProperty('parallelToolCalls');
 	});
 
-	it('sets 24h promptCacheRetention for supported OpenAI and nao models and attaches promptCacheKey', () => {
+	it.each([
+		{ provider: 'openai' as const, modelId: 'gpt-5.2', retention: '24h' },
+		{ provider: 'nao' as const, modelId: 'gpt-5.2', retention: '24h' },
+		{ provider: 'openai' as const, modelId: 'gpt-4.1', retention: '24h' },
+		{ provider: 'openai' as const, modelId: 'gpt-5-mini', retention: undefined },
+		{ provider: 'openai' as const, modelId: 'gpt-5.6', retention: undefined },
+		{ provider: 'openai' as const, modelId: 'gpt-6', retention: undefined },
+	])('sets promptCacheRetention to $retention for $provider $modelId', ({ provider, modelId, retention }) => {
+		const { providerOptions } = createProviderModel(provider, SETTINGS, modelId);
+
+		expect((providerOptions.openai as Record<string, unknown>)?.promptCacheRetention).toBe(retention);
+	});
+
+	it('attaches promptCacheKey only for OpenAI-compatible providers', () => {
 		const openaiFull = createProviderModel('openai', SETTINGS, 'gpt-5.2').providerOptions;
-		const naoFull = createProviderModel('nao', SETTINGS, 'gpt-5.2').providerOptions;
-		const openaiMini = createProviderModel('openai', SETTINGS, 'gpt-5-mini').providerOptions;
-
-		expect((openaiFull.openai as Record<string, unknown>)?.promptCacheRetention).toBe('24h');
-		expect((naoFull.openai as Record<string, unknown>)?.promptCacheRetention).toBe('24h');
-		expect((openaiMini.openai as Record<string, unknown>)?.promptCacheRetention).toBeUndefined();
-
 		const keyed = withPromptCacheKey(openaiFull, 'openai', 'nao:proj-1:web');
 		expect((keyed.openai as Record<string, unknown>)?.promptCacheKey).toBe('nao:proj-1:web');
 		expect(withPromptCacheKey({}, 'anthropic', 'nao:proj-1:web')).toEqual({});

@@ -127,10 +127,9 @@ function countWalkedNodes(node: unknown, counted: Map<unknown, number>): number 
 }
 
 function readReferencedFile(file: string, resolution: Resolution): unknown {
+	resolution.referencedFiles.add(path.resolve(resolution.projectFolder, file.trim()));
 	try {
-		const resolvedPath = resolveProjectFile(file, resolution.projectFolder);
-		resolution.referencedFiles.add(resolvedPath);
-		const value = yaml.load(fs.readFileSync(resolvedPath, 'utf-8'));
+		const value = yaml.load(fs.readFileSync(resolveProjectFile(file, resolution.projectFolder), 'utf-8'));
 		if (someNode(value, isSecretReference)) {
 			throw new Error('it holds a secret reference, which only nao_config.yaml itself can use');
 		}
