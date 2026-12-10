@@ -12,7 +12,7 @@ import {
 	getTrinoDefaultPort,
 	getWarehouseCredentialsDefaults,
 } from './warehouse-credentials';
-import { providerHasField, SQL_PROVIDER_SETTINGS } from './warehouse-provider-config';
+import { getDatabaseFieldDefinition, providerHasField, SQL_PROVIDER_SETTINGS } from './warehouse-provider-config';
 import type { WarehouseCredentialsFormValues } from './warehouse-credentials';
 import type { SqlProvider, WarehouseCredentialField } from './warehouse-provider-config';
 import type { ComponentProps } from 'react';
@@ -63,6 +63,7 @@ export function WarehouseCredentialsForm({
 }: WarehouseCredentialsFormProps) {
 	const settings = SQL_PROVIDER_SETTINGS[provider];
 	const hasField = (field: WarehouseCredentialField) => providerHasField(provider, field);
+	const databaseField = getDatabaseFieldDefinition(provider);
 	const form = useForm({
 		defaultValues: initialValues ?? getWarehouseCredentialsDefaults(provider),
 		onSubmit: async ({ value }) => {
@@ -210,8 +211,8 @@ export function WarehouseCredentialsForm({
 						<TextField
 							form={form}
 							name='database'
-							label={provider === 'athena' ? 'Athena Database / Glue Schema' : 'Database Name'}
-							placeholder='Enter your database name'
+							label={databaseField?.label ?? 'Database Name'}
+							placeholder={databaseField?.placeholder ?? 'Enter your database name'}
 							required={provider !== 'athena' && provider !== 'motherduck' && provider !== 'starrocks'}
 						/>
 					)}

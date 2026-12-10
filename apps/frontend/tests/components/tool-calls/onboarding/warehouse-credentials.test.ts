@@ -143,6 +143,17 @@ const providerCases: Array<{
 		},
 	},
 	{
+		provider: 'oracle',
+		expected: {
+			host: 'warehouse.example.com',
+			port: 9999,
+			user: 'nao',
+			serviceName: 'analytics',
+			password: 'secret',
+			schemaName: 'reporting',
+		},
+	},
+	{
 		provider: 'postgres',
 		expected: {
 			host: 'warehouse.example.com',

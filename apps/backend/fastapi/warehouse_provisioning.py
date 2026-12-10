@@ -83,6 +83,7 @@ ALLOWED_FIELDS = {
         "schema_name",
         "ssh_tunnel",
     },
+    "oracle": {"host", "port", "user", "password", "service_name", "schema_name"},
     "redshift": {
         "host",
         "port",
@@ -163,6 +164,7 @@ AUTH_FIELDS = {
     "motherduck": ["token"],
     "mssql": ["user", "password"],
     "mysql": ["user", "password"],
+    "oracle": ["user", "password"],
     "postgres": ["user", "password"],
     "redshift": ["user", "password"],
     "snowflake": ["username", "password", "private_key", "passphrase", "token"],
@@ -179,6 +181,7 @@ ENDPOINT_FIELDS = {
     "motherduck": ["database"],
     "mssql": ["host", "port"],
     "mysql": ["host", "port"],
+    "oracle": ["host", "port", "service_name"],
     "postgres": ["host", "port"],
     "redshift": ["host", "port"],
     "snowflake": ["account_id"],

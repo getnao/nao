@@ -48,6 +48,7 @@ export interface WarehouseCredentialFieldDefinition {
 	yamlKey: string;
 	formKey?: WarehouseCredentialFormKey;
 	label: string;
+	placeholder?: string;
 	input: WarehouseCredentialInputType;
 	required: boolean | 'conditional';
 	secret: boolean;
@@ -271,6 +272,23 @@ export const WAREHOUSE_PROVIDER_CATALOG = {
 		defaultPort: 3306,
 		schemaHint: '(optional)',
 		fields: standardSqlFields(),
+	},
+	oracle: {
+		label: 'Oracle',
+		defaultPort: 1521,
+		schemaHint: '(optional, defaults to username)',
+		identifierField: 'service_name',
+		fields: [
+			requiredTextField('host', 'host', 'Host'),
+			requiredNumberField('port', 'port', 'Port'),
+			{
+				...requiredTextField('service_name', 'database', 'Service Name'),
+				placeholder: 'Enter your service name',
+			},
+			requiredTextField('user', 'user', 'Username'),
+			requiredSecretField('password', 'password', 'Password'),
+			optionalTextField('schema_name', 'schemaName', 'Default Schema'),
+		],
 	},
 	postgres: {
 		label: 'Postgres',

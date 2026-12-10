@@ -114,6 +114,17 @@ SCALAR_WAREHOUSE_CASES = [
         id="mysql",
     ),
     pytest.param(
+        "oracle",
+        {
+            "host": "oracle.example.com",
+            "port": 1521,
+            "service_name": "reporting",
+            "user": "nao",
+            "password": "secret",
+        },
+        id="oracle",
+    ),
+    pytest.param(
         "redshift",
         {
             "host": "cluster.redshift.amazonaws.com",

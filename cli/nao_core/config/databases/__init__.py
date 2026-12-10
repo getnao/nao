@@ -13,6 +13,7 @@ from .fabric import FabricConfig
 from .motherduck import MotherDuckConfig
 from .mssql import MssqlConfig
 from .mysql import MysqlConfig
+from .oracle import OracleConfig
 from .postgres import PostgresConfig
 from .redshift import RedshiftConfig
 from .snowflake import SnowflakeConfig
@@ -36,6 +37,7 @@ AnyDatabaseConfig = Annotated[
         Annotated[MotherDuckConfig, Tag("motherduck")],
         Annotated[MysqlConfig, Tag("mysql")],
         Annotated[MssqlConfig, Tag("mssql")],
+        Annotated[OracleConfig, Tag("oracle")],
         Annotated[PostgresConfig, Tag("postgres")],
         Annotated[RedshiftConfig, Tag("redshift")],
         Annotated[StarRocksConfig, Tag("starrocks")],
@@ -57,6 +59,7 @@ DATABASE_CONFIG_CLASSES: Dict[DatabaseType, Type[object]] = {
     DatabaseType.FABRIC: FabricConfig,
     DatabaseType.MSSQL: MssqlConfig,
     DatabaseType.MYSQL: MysqlConfig,
+    DatabaseType.ORACLE: OracleConfig,
     DatabaseType.SNOWFLAKE: SnowflakeConfig,
     DatabaseType.POSTGRES: PostgresConfig,
     DatabaseType.REDSHIFT: RedshiftConfig,
@@ -96,6 +99,7 @@ __all__ = [
     "MotherDuckConfig",
     "MssqlConfig",
     "MysqlConfig",
+    "OracleConfig",
     "SnowflakeConfig",
     "StarRocksConfig",
     "PostgresConfig",
