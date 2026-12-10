@@ -3,8 +3,12 @@ import { describe, expect, it } from 'vitest';
 import { formatShortcut, isMac, matchesShortcut } from '@/lib/platform';
 
 describe('formatShortcut', () => {
-	it('names the space key', () => {
-		expect(formatShortcut({ key: ' ' })).toEqual(['Space']);
+	it.each([
+		[' ', 'Space'],
+		['ArrowUp', '↑'],
+		['ArrowDown', '↓'],
+	])('names the %j key %s', (key, label) => {
+		expect(formatShortcut({ key })).toEqual([label]);
 	});
 });
 

@@ -15,6 +15,7 @@ export type ShortcutId =
 	| 'focus-chat-input'
 	| 'cycle-model'
 	| 'swap-steer-queue'
+	| 'select-follow-up'
 	| 'go-to-file'
 	| 'close-file-tab'
 	| 'toggle-test-drawer'
@@ -112,6 +113,14 @@ export const SHORTCUTS: readonly ShortcutDefinition[] = [
 		label: 'Steer the running agent instead of queuing',
 		group: 'Chat',
 		shortcut: { mod: true, key: 'Enter' },
+	},
+	// Handled by the chat input alone, while its prompt is empty or holds a suggestion.
+	{
+		id: 'select-follow-up',
+		label: 'Select a follow-up suggestion',
+		group: 'Chat',
+		shortcut: { key: 'ArrowUp' },
+		alternateShortcuts: [{ key: 'ArrowDown' }],
 	},
 	{
 		id: 'go-to-file',

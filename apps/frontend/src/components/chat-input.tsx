@@ -75,6 +75,7 @@ import { useChatDraft } from '@/hooks/use-chat-draft';
 import { useCanManagePersonalSkills } from '@/hooks/use-can-manage-personal-skills';
 import { useModelSelection } from '@/hooks/use-model-selection';
 import { useKeyboardShortcuts } from '@/hooks/use-keyboard-shortcuts';
+import { useFollowUpNavigation } from '@/hooks/use-follow-up-navigation';
 import { usePermissions } from '@/hooks/use-permissions';
 import { getShortcut } from '@/lib/keyboard-shortcuts';
 import { matchesShortcut } from '@/lib/platform';
@@ -751,16 +752,27 @@ function ChatInputBase({
 		isSwapShortcutRef.current = matchesShortcut(event.nativeEvent, swapSteerQueueShortcut);
 	};
 
+	const selectFollowUp = useFollowUpNavigation({
+		chatId,
+		prompt: inputText,
+		enabled: fillsFromFollowUps,
+		onSelect: fillFromFollowUp,
+	});
+
 	const handleKeyDown = useCallback(
 		(event: React.KeyboardEvent) => {
 			const isTypingInPrompt = event.target instanceof HTMLElement && event.target.isContentEditable;
-			if (!isTypingInPrompt || !canCycleModels || !matchesShortcut(event.nativeEvent, cycleModelShortcut)) {
+			if (!isTypingInPrompt) {
 				return;
 			}
-			event.preventDefault();
-			cycleModel();
+			if (canCycleModels && matchesShortcut(event.nativeEvent, cycleModelShortcut)) {
+				event.preventDefault();
+				cycleModel();
+				return;
+			}
+			selectFollowUp(event);
 		},
-		[canCycleModels, cycleModel],
+		[canCycleModels, cycleModel, selectFollowUp],
 	);
 
 	return (
