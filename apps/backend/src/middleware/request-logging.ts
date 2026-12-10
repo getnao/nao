@@ -1,11 +1,8 @@
-import { type FastifyInstance, type FastifyRequest, LogController } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 
 import { logger } from '../utils/logger';
 
-export const requestLoggingOptions = {
-	logController: new LogController({ disableRequestLogging: true }),
-	requestIdHeader: false,
-} as const;
+export const requestLoggingOptions = { disableRequestLogging: true, requestIdHeader: false } as const;
 
 export function registerRequestLogging(app: FastifyInstance, databaseExcludedRoutes: readonly string[]): void {
 	const failedRequests = new WeakSet<FastifyRequest>();
