@@ -25,7 +25,7 @@ describe('useFollowUpNavigation', () => {
 
 		const event = pressKey(keyEvent);
 
-		expect(onSelect.mock.calls[0]?.[0]).toBe(expected);
+		expect(onSelect.mock.calls).toEqual(expected === undefined ? [] : [[expected]]);
 		expect(event.defaultPrevented).toBe(expected !== undefined);
 	});
 
