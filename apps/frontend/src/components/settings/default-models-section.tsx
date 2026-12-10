@@ -9,7 +9,8 @@ import {
 } from '@nao/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { ArrowUpRight } from 'lucide-react';
+import { ArrowUpRight, Users } from 'lucide-react';
+import { useState } from 'react';
 import type { TrpcRouter } from '@nao/backend/trpc';
 import type { BackgroundModelCategory, BackgroundModelMode, DefaultModelSettings } from '@nao/shared';
 import type { LlmSelectedModel } from '@nao/shared/types';
@@ -21,6 +22,8 @@ import McpIcon from '@/components/icons/model-context-protocol.svg';
 import { integrations } from '@/components/settings/integrations';
 import { findModel, ModelSelectField } from '@/components/settings/model-select-field';
 import { LlmProviderIcon } from '@/components/ui/llm-provider-icon';
+import { Button } from '@/components/ui/button';
+import { ConfirmationDialog } from '@/components/ui/confirmation-dialog';
 import { SettingsCard } from '@/components/ui/settings-card';
 import { cn } from '@/lib/utils';
 import { trpc } from '@/main';
@@ -40,19 +43,27 @@ export function DefaultModelsSection({ isAdmin }: DefaultModelsSectionProps) {
 			queryClient.invalidateQueries({ queryKey: trpc.project.getDefaultModels.queryOptions().queryKey }),
 			queryClient.invalidateQueries({ queryKey: trpc.project.getDefaultChatModel.queryOptions().queryKey }),
 			queryClient.invalidateQueries({ queryKey: trpc.mcpEndpoint.getSettings.queryOptions().queryKey }),
+			queryClient.invalidateQueries({ queryKey: trpc.project.getCurrent.queryOptions().queryKey }),
 		]);
 	const updateMutation = useMutation(trpc.project.updateDefaultModels.mutationOptions({ onSuccess: invalidate }));
 	const updateIntegrationMutation = useMutation(
 		trpc.project.updateIntegrationModel.mutationOptions({ onSuccess: invalidate }),
 	);
 	const updateMcpMutation = useMutation(trpc.mcpEndpoint.updateSettings.mutationOptions({ onSuccess: invalidate }));
+	const resetPinsMutation = useMutation(
+		trpc.project.resetPinnedChatModels.mutationOptions({ onSuccess: invalidate }),
+	);
 
 	const availableModels = (data?.availableModels ?? []) as AvailableModel[];
 	const settings = data?.settings ?? null;
 	const builtInDefaults = data?.builtInDefaults;
 	const mode: BackgroundModelMode = settings?.mode ?? 'single';
 	const disabled =
-		!isAdmin || updateMutation.isPending || updateIntegrationMutation.isPending || updateMcpMutation.isPending;
+		!isAdmin ||
+		updateMutation.isPending ||
+		updateIntegrationMutation.isPending ||
+		updateMcpMutation.isPending ||
+		resetPinsMutation.isPending;
 	const hasModels = availableModels.length > 0;
 	const chatDefault = data?.chatModel ?? null;
 
@@ -96,6 +107,14 @@ export function DefaultModelsSection({ isAdmin }: DefaultModelsSectionProps) {
 							disabled={disabled}
 							onChange={(selection) => save(setDefaultChatModel(settings, selection))}
 						/>
+						{chatDefault && (
+							<ResetPinnedModels
+								chatDefault={chatDefault}
+								pinsResetAt={settings?.pinsResetAt}
+								disabled={disabled}
+								onReset={() => resetPinsMutation.mutateAsync()}
+							/>
+						)}
 						{data?.integrations.map((integrationModel) => (
 							<IntegrationModelField
 								key={integrationModel.integration}
@@ -181,6 +200,60 @@ export function DefaultModelsSection({ isAdmin }: DefaultModelsSectionProps) {
 				</div>
 			)}
 		</SettingsCard>
+	);
+}
+
+function ResetPinnedModels({
+	chatDefault,
+	pinsResetAt,
+	disabled,
+	onReset,
+}: {
+	chatDefault: ResolvedModel;
+	pinsResetAt: string | undefined;
+	disabled: boolean;
+	onReset: () => Promise<unknown>;
+}) {
+	const [isConfirmOpen, setIsConfirmOpen] = useState(false);
+
+	const handleConfirm = async () => {
+		await onReset();
+		setIsConfirmOpen(false);
+	};
+
+	return (
+		<div className='flex items-center justify-between gap-4 rounded-md border border-border bg-muted/30 px-3 py-2.5'>
+			<div className='flex items-start gap-2.5'>
+				<Users className='mt-0.5 size-4 shrink-0 text-muted-foreground' />
+				<div className='grid gap-0.5'>
+					<p className='text-sm text-foreground'>Users who picked a model by hand keep it</p>
+					<p className='text-xs text-muted-foreground'>
+						{pinsResetAt
+							? `Everyone was last reset to Auto on ${new Date(pinsResetAt).toLocaleDateString()}.`
+							: 'Reset them to Auto so they follow the default again.'}
+					</p>
+				</div>
+			</div>
+			<Button
+				variant='outline'
+				size='sm'
+				className='shrink-0'
+				disabled={disabled}
+				onClick={() => setIsConfirmOpen(true)}
+			>
+				Reset everyone to Auto
+			</Button>
+			<ConfirmationDialog
+				open={isConfirmOpen}
+				onOpenChange={setIsConfirmOpen}
+				title='Reset everyone to Auto?'
+				description={`Users who picked a model by hand go back to Auto, which currently uses ${chatDefault.name}, and will follow future default changes. They can still pick another model afterwards.`}
+				confirmLabel='Reset everyone'
+				confirmVariant='default'
+				onConfirm={handleConfirm}
+				isPending={disabled}
+			/>
+		</div>
 	);
 }
 
