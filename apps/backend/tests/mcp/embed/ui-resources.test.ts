@@ -23,6 +23,14 @@ describe('registerNaoMcpApps', () => {
 		});
 	});
 
+	it('asks the host to open the app beside the chat', async () => {
+		const client = await connectClient('claude-ai', 'https://example.com/mcp');
+
+		const { contents } = await client.readResource({ uri: STORY_APP_URI });
+
+		expect(contents[0]._meta?.ui).toMatchObject({ preferredDisplayMode: 'fullscreen' });
+	});
+
 	it('serves an app shell whose inline script parses', async () => {
 		const client = await connectClient('claude-ai', 'https://example.com/mcp');
 

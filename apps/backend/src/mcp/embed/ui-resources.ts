@@ -89,6 +89,7 @@ function buildContentUiMeta(server: McpServer, connectorUrl: string): Record<str
 	const meta: Record<string, unknown> = {
 		csp: buildCsp(naoOrigin),
 		permissions: { clipboardWrite: {} },
+		preferredDisplayMode: 'fullscreen',
 	};
 	const domain = resolveSandboxDomain(server, naoOrigin, connectorUrl);
 	if (domain) {
