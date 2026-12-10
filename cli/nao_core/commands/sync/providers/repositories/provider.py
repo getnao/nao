@@ -1,10 +1,12 @@
 """Repository sync provider implementation."""
 
+import os
 import re
 import shutil
 import subprocess
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from pathlib import Path, PurePosixPath
+from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
 from rich.console import Console
@@ -112,6 +114,7 @@ def _remove_path(path: Path) -> None:
         shutil.rmtree(path)
 
 
+@lru_cache(maxsize=256)
 def _glob_to_regex(pattern: str) -> re.Pattern[str]:
     """Convert a path-aware glob pattern to a compiled regex.
 
@@ -143,6 +146,27 @@ def _glob_to_regex(pattern: str) -> re.Pattern[str]:
     return re.compile("^" + "".join(regex_parts) + "$")
 
 
+def _compile_patterns(patterns: list[str]) -> list[tuple[bool, re.Pattern[str]]]:
+    return [("/" in pattern, _glob_to_regex(pattern)) for pattern in patterns]
+
+
+def _matches_compiled(
+    relative_path: str,
+    include: list[tuple[bool, re.Pattern[str]]],
+    exclude: list[tuple[bool, re.Pattern[str]]],
+) -> bool:
+    filename = relative_path.rsplit("/", 1)[-1] if "/" in relative_path else relative_path
+    if include:
+        if not any(regex.match(relative_path if has_slash else filename) is not None for has_slash, regex in include):
+            return False
+
+    if exclude:
+        if any(regex.match(relative_path if has_slash else filename) is not None for has_slash, regex in exclude):
+            return False
+
+    return True
+
+
 def _matches_single_pattern(relative_path: str, pattern: str) -> bool:
     """Match a single glob pattern against a relative file path.
 
@@ -157,36 +181,33 @@ def _matches_single_pattern(relative_path: str, pattern: str) -> bool:
 
 def _matches_patterns(relative_path: str, include: list[str], exclude: list[str]) -> bool:
     """Check if a relative file path matches include/exclude glob patterns."""
-    if include:
-        if not any(_matches_single_pattern(relative_path, p) for p in include):
-            return False
-
-    if exclude:
-        if any(_matches_single_pattern(relative_path, p) for p in exclude):
-            return False
-
-    return True
+    return _matches_compiled(relative_path, _compile_patterns(include), _compile_patterns(exclude))
 
 
 def _filter_repo_files(repo_dir: Path, include: list[str], exclude: list[str]) -> None:
-    """Remove files under repo_dir that do not match the include/exclude globs.
-
-    No-op when no filters are set. Empty directories left behind are pruned so
-    the synced tree mirrors the local-path filtering semantics.
-    """
+    """Remove files under repo_dir that do not match the include/exclude globs."""
     if not include and not exclude:
         return
 
-    for entry in repo_dir.rglob("*"):
-        # Match symlinks against the link itself; never follow them.
-        if not entry.is_symlink() and not entry.is_file():
-            continue
+    compiled_include = _compile_patterns(include)
+    compiled_exclude = _compile_patterns(exclude)
+    root_str = str(repo_dir)
 
-        relative = PurePosixPath(entry.relative_to(repo_dir)).as_posix()
-        if not _matches_patterns(relative, include, exclude):
-            entry.unlink()
+    for dirpath, dirnames, filenames in os.walk(root_str, topdown=False, followlinks=False):
+        rel_dir = os.path.relpath(dirpath, root_str)
+        prefix = "" if rel_dir == "." else rel_dir.replace(os.sep, "/") + "/"
 
-    _prune_empty_dirs(repo_dir)
+        for filename in filenames:
+            if not _matches_compiled(prefix + filename, compiled_include, compiled_exclude):
+                os.unlink(os.path.join(dirpath, filename))
+
+        for dirname in dirnames:
+            full_dir = os.path.join(dirpath, dirname)
+            if os.path.islink(full_dir) and not _matches_compiled(prefix + dirname, compiled_include, compiled_exclude):
+                os.unlink(full_dir)
+
+        if dirpath != root_str and not os.listdir(dirpath):
+            os.rmdir(dirpath)
 
 
 def _prune_empty_dirs(root: Path) -> None:
@@ -233,20 +254,30 @@ def sync_local_repo(repo: RepoConfig, base_path: Path) -> bool:
                 ignore=shutil.ignore_patterns(".git"),
             )
         else:
+            compiled_include = _compile_patterns(repo.include)
+            compiled_exclude = _compile_patterns(repo.exclude)
             repo_path.mkdir(parents=True, exist_ok=True)
-            for file_path in source_path.rglob("*"):
-                if not file_path.is_file():
-                    continue
+            source_str = str(source_path)
 
-                relative = PurePosixPath(file_path.relative_to(source_path)).as_posix()
-                if relative == ".git" or relative.startswith(".git/"):
-                    continue
-                if not _matches_patterns(relative, repo.include, repo.exclude):
-                    continue
+            for dirpath, dirnames, filenames in os.walk(source_str):
+                if ".git" in dirnames:
+                    dirnames.remove(".git")
+                rel_dir = os.path.relpath(dirpath, source_str)
+                prefix = "" if rel_dir == "." else rel_dir.replace(os.sep, "/") + "/"
 
-                dest = repo_path / relative
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(file_path, dest)
+                for filename in filenames:
+                    if filename == ".git":
+                        continue
+                    src_file = os.path.join(dirpath, filename)
+                    if not os.path.isfile(src_file):
+                        continue
+                    relative = prefix + filename
+                    if not _matches_compiled(relative, compiled_include, compiled_exclude):
+                        continue
+
+                    dest = repo_path / relative
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(src_file, dest)
 
         _move_targets(repo, repo_path, base_path.parent)
         return True

@@ -5,14 +5,30 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 from nao_core import __version__
 from nao_core.text_files import read_text
-from nao_core.ui import UI
 
 CACHE_FILE = Path.home() / ".nao" / "version_check.json"
 PYPI_URL = "https://pypi.org/pypi/nao-core/json"
 CHECK_INTERVAL = 24 * 60 * 60
+
+
+def _get_ui() -> Any:
+    ui = globals().get("UI")
+    if ui is None:
+        from nao_core.ui import UI as ui_cls
+
+        globals()["UI"] = ui_cls
+        return ui_cls
+    return ui
+
+
+def __getattr__(name: str) -> Any:
+    if name == "UI":
+        return _get_ui()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def parse_version(v: str) -> tuple[int, ...]:
@@ -34,7 +50,7 @@ def check_for_updates() -> None:
         cached = _read_cache()
         if cached is not None:
             if parse_version(cached) > parse_version(__version__):
-                UI.warn(f"Update available: {__version__} → {cached}. Run: nao upgrade")
+                _get_ui().warn(f"Update available: {__version__} → {cached}. Run: nao upgrade")
             return
 
         _spawn_background_refresh()

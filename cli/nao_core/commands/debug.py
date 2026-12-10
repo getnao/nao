@@ -1,4 +1,5 @@
 import os
+from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Any, Tuple
 
 from rich.console import Console
@@ -231,6 +232,28 @@ def check_llm_connection(llm_config: ProviderConfig) -> tuple[bool, str]:
         return False, error_msg
 
 
+def _run_connection_checks(
+    databases: list[Any],
+    providers: list[ProviderConfig],
+) -> tuple[list[tuple[bool, str]], list[tuple[bool, str]]]:
+    total = len(databases) + len(providers)
+    if total <= 1:
+        return (
+            [db.check_connection() for db in databases],
+            [check_llm_connection(provider) for provider in providers],
+        )
+
+    with ThreadPoolExecutor(max_workers=min(total, 8)) as executor:
+        db_futures: list[Future[tuple[bool, str]]] = [executor.submit(db.check_connection) for db in databases]
+        llm_futures: list[Future[tuple[bool, str]]] = [
+            executor.submit(check_llm_connection, provider) for provider in providers
+        ]
+        return (
+            [future.result() for future in db_futures],
+            [future.result() for future in llm_futures],
+        )
+
+
 @track_command("debug")
 def debug():
     """Test connectivity to configured databases and LLMs.
@@ -240,13 +263,14 @@ def debug():
     """
     console.print("\n[bold cyan]🔍 nao debug - Testing connections...[/bold cyan]\n")
 
-    # Load config
     config = NaoConfig.try_load(resolve_project_path(), exit_on_error=True)
     assert config is not None  # Help type checker after exit_on_error=True
 
     console.print(f"[bold green]✓[/bold green] Loaded config: [cyan]{config.project_name}[/cyan]\n")
 
-    # Test databases
+    llm_providers = config.llm.providers if config.llm else []
+    db_results, llm_results = _run_connection_checks(config.databases, llm_providers)
+
     if config.databases:
         console.print("[bold]Databases:[/bold]")
         db_table = Table(show_header=True, header_style="bold")
@@ -255,9 +279,8 @@ def debug():
         db_table.add_column("Status")
         db_table.add_column("Details")
 
-        for db in config.databases:
+        for db, (success, message) in zip(config.databases, db_results, strict=True):
             console.print(f"  Testing [cyan]{db.name}[/cyan]...", end=" ")
-            success, message = db.check_connection()
 
             if success:
                 console.print("[bold green]✓[/bold green]")
@@ -283,7 +306,6 @@ def debug():
 
     console.print()
 
-    # Test LLM
     if config.llm:
         console.print("[bold]LLM Providers:[/bold]")
         llm_table = Table(show_header=True, header_style="bold")
@@ -293,10 +315,9 @@ def debug():
         llm_table.add_column("Details")
         model_warnings: list[str] = []
 
-        for provider_config in config.llm.providers:
+        for provider_config, (success, message) in zip(llm_providers, llm_results, strict=True):
             provider_name = provider_config.id
             console.print(f"  Testing [cyan]{provider_name}[/cyan]...", end=" ")
-            success, message = check_llm_connection(provider_config)
             models = ", ".join(model.id for model in provider_config.models) or "[dim]provider default[/dim]"
             has_model_warning = "Warning: configured model(s) not in provider list" in message
 

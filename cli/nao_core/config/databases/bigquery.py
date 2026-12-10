@@ -83,35 +83,31 @@ class BigQueryDatabaseContext(DatabaseContext):
         self._partition_metadata = partition_metadata
         self._custom_partition_filter = custom_partition_filter
 
-    def partition_columns(self) -> list[str]:
+    def _fetch_partition_columns(self) -> list[str]:
         if self._partition_metadata is not None:
             if self._partition_metadata.partition_column is not None:
-                return self._filter_excluded_names([self._partition_metadata.partition_column])
+                return [self._partition_metadata.partition_column]
             if self._partition_metadata.columns is not None:
                 return []
         try:
-            return self._filter_excluded_names(
-                _get_bq_partition_only_columns(self._conn, self._project_id, self._schema, self._table_name)
-            )
+            return _get_bq_partition_only_columns(self._conn, self._project_id, self._schema, self._table_name)
         except Exception:
             logger.debug("Failed to fetch partition columns for %s.%s", self._schema, self._table_name)
             return []
 
-    def clustering_columns(self) -> list[str]:
+    def _fetch_clustering_columns(self) -> list[str]:
         if self._partition_metadata is not None:
             if self._partition_metadata.clustering_columns:
-                return self._filter_excluded_names(list(self._partition_metadata.clustering_columns))
+                return list(self._partition_metadata.clustering_columns)
             if self._partition_metadata.columns is not None:
                 return []
         try:
-            return self._filter_excluded_names(
-                _get_bq_clustering_only_columns(self._conn, self._project_id, self._schema, self._table_name)
-            )
+            return _get_bq_clustering_only_columns(self._conn, self._project_id, self._schema, self._table_name)
         except Exception:
             logger.debug("Failed to fetch clustering columns for %s.%s", self._schema, self._table_name)
             return []
 
-    def description(self) -> str | None:
+    def _fetch_description(self) -> str | None:
         if self._partition_metadata is not None and self._partition_metadata.columns is not None:
             return self._partition_metadata.description
         try:
@@ -129,13 +125,11 @@ class BigQueryDatabaseContext(DatabaseContext):
             pass
         return None
 
-    def columns(self) -> list[dict[str, Any]]:
+    def _load_columns(self) -> list[dict[str, Any]]:
         if self._partition_metadata is not None and self._partition_metadata.columns is not None:
-            if self._columns_cache is None:
-                self._columns_cache = [dict(column) for column in self._partition_metadata.columns]
-            return self._filter_excluded_columns(self._columns_cache)
+            return [dict(column) for column in self._partition_metadata.columns]
 
-        cols = super().columns()
+        cols = self._load_base_columns()
         try:
             native_types, descriptions, nested_fields = self._fetch_column_metadata()
             for col in cols:
@@ -152,7 +146,7 @@ class BigQueryDatabaseContext(DatabaseContext):
             )
         return cols
 
-    def preview(self, limit: int = 10) -> list[dict[str, Any]]:
+    def _fetch_preview(self, limit: int = 10) -> list[dict[str, Any]]:
         """Return the first N rows, applying a partition filter proactively when required."""
         if self._custom_partition_filter:
             return self._run_filtered_preview(self._custom_partition_filter, limit)
@@ -168,7 +162,7 @@ class BigQueryDatabaseContext(DatabaseContext):
 
         # Reactive fallback: try unfiltered, retry with filter on partition error
         try:
-            return super().preview(limit)
+            return super()._fetch_preview(limit)
         except Exception as e:
             if not _is_partition_filter_error(e):
                 raise
@@ -189,12 +183,16 @@ class BigQueryDatabaseContext(DatabaseContext):
 
         For non-partitioned tables: uses standard ibis COUNT(*).
         """
+        if self._row_count_cache is not None:
+            return self._row_count_cache
+
         if (
             self._partition_metadata is not None
             and self._partition_metadata.columns is not None
             and self._partition_metadata.total_rows is not None
         ):
-            return self._partition_metadata.total_rows
+            self._row_count_cache = self._partition_metadata.total_rows
+            return self._row_count_cache
 
         if not self.is_partitioned():
             try:
@@ -212,9 +210,11 @@ class BigQueryDatabaseContext(DatabaseContext):
             """
             row = next(iter(self._conn.raw_sql(query)), None)  # type: ignore[union-attr]
             if row is not None and row[0] is not None:
-                return int(row[0])
+                self._row_count_cache = int(row[0])
+                return self._row_count_cache
         except Exception:
             logger.debug("row_count failed for %s.%s", self._schema, self._table_name)
+        self._row_count_cache = 0
         return 0
 
     def _run_filtered_preview(self, filter_expr: str, limit: int) -> list[dict[str, Any]]:
@@ -351,7 +351,8 @@ class BigQueryDatabaseContext(DatabaseContext):
         return native_types, descriptions, nested_fields
 
     def _quote(self, name: str) -> str:
-        return f"`{name}`"
+        escaped = name.replace("\\", "\\\\").replace("`", "\\`")
+        return f"`{escaped}`"
 
     def _cast_float(self, expr: str) -> str:
         return f"CAST({expr} AS FLOAT64)"

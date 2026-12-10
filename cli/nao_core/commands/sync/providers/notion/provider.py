@@ -3,6 +3,7 @@ import re
 from collections import deque
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextvars import copy_context
 from pathlib import Path
 from typing import Any, cast
 
@@ -16,7 +17,15 @@ from nao_core.config.notion import NotionConfig
 from nao_core.ui import UI
 
 from ..base import SyncProvider, SyncResult
-from .database import fetch_rows, get_database_as_markdown, inject_child_databases, list_children
+from .database import (
+    NotionSyncSession,
+    current_session,
+    fetch_rows,
+    get_database_as_markdown,
+    inject_child_databases,
+    list_children,
+    notion_sync_session,
+)
 
 console = Console()
 
@@ -146,7 +155,8 @@ def discover_documents(config: NotionConfig) -> tuple[list[str], dict[str, str],
     if config.max_depth == 0:
         return references, {}, False, 0
 
-    client = create_client(config.api_key)
+    session = current_session()
+    client = session.get_client() if session is not None else create_client(config.api_key)
     output_ids = extract_reference_ids(references)
     visited: set[tuple[str, str | None]] = set()
     parent_references: dict[str, str] = {}
@@ -191,8 +201,17 @@ def discover_documents(config: NotionConfig) -> tuple[list[str], dict[str, str],
             if page is None:
                 if depth > 0:
                     continue
-                database = cast(dict[str, Any], client.databases.retrieve(database_id=object_id))
-                database_rows = fetch_rows(client, database, extract_view_id(reference))
+                database = (
+                    session.get_or_fetch_database(client, object_id)
+                    if session is not None
+                    else cast(dict[str, Any], client.databases.retrieve(database_id=object_id))
+                )
+                view_id = extract_view_id(reference)
+                database_rows = (
+                    session.get_or_fetch_database_rows(client, database, view_id, fetch_rows)
+                    if session is not None
+                    else fetch_rows(client, database, view_id)
+                )
                 truncated = truncated or not database_rows.complete or database_rows.unmatched > 0
                 child_ids = []
                 remaining_pages = max(config.max_pages - discovered, 0)
@@ -294,7 +313,10 @@ def fetch_documents(page_urls: list[str], api_key: str, threads: int) -> tuple[l
                 record(page_url, lambda url=page_url: get_content_as_markdown(url, api_key))
         else:
             with ThreadPoolExecutor(max_workers=min(threads, len(page_urls))) as executor:
-                futures = {executor.submit(get_content_as_markdown, url, api_key): url for url in page_urls}
+                futures = {}
+                for url in page_urls:
+                    ctx = copy_context()
+                    futures[executor.submit(lambda c=ctx, u=url: c.run(get_content_as_markdown, u, api_key))] = url
                 for future in as_completed(futures):
                     record(futures[future], future.result)
 
@@ -430,16 +452,24 @@ def extract_page_title(page: dict[str, Any], page_id: str) -> str:
     return page_id
 
 
-def fetch_as_markdown(url: str, api_key: str) -> tuple[str, str, str]:
-    """Fetch a Notion page or database and convert it to markdown.
+class _Notion2MdClientAdapter:
+    """Client adapter for notion2md that shares the sync HTTP client and block cache."""
 
-    Databases are rendered as markdown tables. Pages keep their block content, with any
-    inline database rendered in place of the marker notion2md leaves behind.
+    def __init__(self, api_key: str, session: NotionSyncSession | None):
+        self._api_key = api_key
+        self._session = session
+        self._fallback_client: Any | None = None
 
-    Returns:
-        Tuple of (object_id, title, markdown_body)
-    """
-    client = create_client(api_key)
+    def get_children(self, parent_id: str) -> list[dict[str, Any]]:
+        if self._session is not None:
+            return list_children(self._session.get_client(), parent_id, session=self._session)
+        if self._fallback_client is None:
+            self._fallback_client = create_client(self._api_key)
+        return list_children(self._fallback_client, parent_id)
+
+
+def _fetch_as_markdown_with_session(url: str, api_key: str, session: NotionSyncSession) -> tuple[str, str, str]:
+    client = session.get_client()
     object_id = extract_notion_id(url)
     page = retrieve_page(client, object_id)
 
@@ -455,8 +485,25 @@ def fetch_as_markdown(url: str, api_key: str) -> tuple[str, str, str]:
     return object_id, title, markdown
 
 
+def fetch_as_markdown(url: str, api_key: str) -> tuple[str, str, str]:
+    """Fetch a Notion page or database and convert it to markdown.
+
+    Databases are rendered as markdown tables. Pages keep their block content, with any
+    inline database rendered in place of the marker notion2md leaves behind.
+
+    Returns:
+        Tuple of (object_id, title, markdown_body)
+    """
+    session = current_session()
+    if session is not None:
+        return _fetch_as_markdown_with_session(url, api_key, session)
+    with notion_sync_session(api_key, create_client) as local_session:
+        return _fetch_as_markdown_with_session(url, api_key, local_session)
+
+
 def export_page_as_markdown(object_id: str, api_key: str) -> str:
     """Export page blocks without dropping content whose optional icon is null."""
+    from notion2md.config import Config
     from notion2md.convertor.block import BlockConvertor
     from notion2md.exporter.block import StringExporter
 
@@ -467,9 +514,24 @@ def export_page_as_markdown(object_id: str, api_key: str) -> str:
                 payload = {**payload, "icon": {"emoji": ""}}
             return cast(dict[str, Any], super().collect_info(payload))
 
-    exporter = StringExporter(block_id=object_id, token=api_key)
-    exporter._block_convertor = NotionBlockConvertor(exporter.config, exporter._client, exporter.io)
+    cached_client = _Notion2MdClientAdapter(api_key=api_key, session=current_session())
+    exporter = StringExporter.__new__(StringExporter)
+    exporter._config = Config(block_id=object_id)
+    exporter._client = cached_client
+    exporter._io = None
+    exporter._block_convertor = NotionBlockConvertor(exporter.config, cached_client, exporter.io)  # type: ignore[arg-type]
     return cast(str, exporter.export())
+
+
+def _retrieve_page_uncached(client: Any, object_id: str) -> dict[str, Any] | None:
+    from notion_client.errors import APIErrorCode, APIResponseError
+
+    try:
+        return cast(dict[str, Any], client.pages.retrieve(page_id=object_id))
+    except APIResponseError as error:
+        if error.code != APIErrorCode.ValidationError:
+            raise
+        return None
 
 
 def retrieve_page(client: Any, object_id: str) -> dict[str, Any] | None:
@@ -481,14 +543,10 @@ def retrieve_page(client: Any, object_id: str) -> dict[str, Any] | None:
     a database that cannot be found. Unlike the database calls this one is not retried on
     purpose: a throttled page fails its own sync, which leaves its previous file untouched.
     """
-    from notion_client.errors import APIErrorCode, APIResponseError
-
-    try:
-        return cast(dict[str, Any], client.pages.retrieve(page_id=object_id))
-    except APIResponseError as error:
-        if error.code != APIErrorCode.ValidationError:
-            raise
-        return None
+    session = current_session()
+    if session is not None:
+        return session.get_or_fetch_page(client, object_id, _retrieve_page_uncached)
+    return _retrieve_page_uncached(client, object_id)
 
 
 def get_content_as_markdown(page_url: str, api_key: str) -> tuple[str, str]:
@@ -566,30 +624,31 @@ class NotionSyncProvider(SyncProvider):
         UI.print(f"\n[bold cyan]{self.emoji}  Syncing {self.name}[/bold cyan]")
         UI.print(f"[dim]Location:[/dim] {output_path.absolute()}\n")
 
-        try:
-            references, parent_references, truncated, discovery_failures = discover_documents(notion_config)
-        except Exception as error:  # noqa: BLE001 - incomplete discovery must not delete existing context
-            message = f"Failed to discover Notion pages: {error}"
-            UI.print(f"[bold red]✗[/bold red] {escape(message)}")
-            return SyncResult(
-                provider_name=self.name,
-                items_synced=0,
-                details={"pages": [], "removed": 0},
-                summary="No pages synced",
-                error=message,
-            )
+        with notion_sync_session(notion_config.api_key, create_client):
+            try:
+                references, parent_references, truncated, discovery_failures = discover_documents(notion_config)
+            except Exception as error:  # noqa: BLE001 - incomplete discovery must not delete existing context
+                message = f"Failed to discover Notion pages: {error}"
+                UI.print(f"[bold red]✗[/bold red] {escape(message)}")
+                return SyncResult(
+                    provider_name=self.name,
+                    items_synced=0,
+                    details={"pages": [], "removed": 0},
+                    summary="No pages synced",
+                    error=message,
+                )
 
-        if truncated:
-            UI.print(
-                f"[yellow]⚠[/yellow]  Recursive Notion sync stopped at the configured limit of "
-                f"{notion_config.max_pages} objects"
-            )
-        if threads > 1 and len(references) > 1:
-            UI.print(f"[dim]Threads:[/dim] {threads}\n")
+            if truncated:
+                UI.print(
+                    f"[yellow]⚠[/yellow]  Recursive Notion sync stopped at the configured limit of "
+                    f"{notion_config.max_pages} objects"
+                )
+            if threads > 1 and len(references) > 1:
+                UI.print(f"[dim]Threads:[/dim] {threads}\n")
 
-        api_key = notion_config.api_key
+            api_key = notion_config.api_key
 
-        documents, failed_pages = fetch_documents(references, api_key, threads)
+            documents, failed_pages = fetch_documents(references, api_key, threads)
         synced_files, synced_pages, write_failures = write_documents(documents, output_path, parent_references)
         pages_synced = len(synced_pages)
         failed_pages += write_failures

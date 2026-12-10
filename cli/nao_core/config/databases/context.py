@@ -4,14 +4,92 @@ from __future__ import annotations
 
 import fnmatch
 import json
+from collections.abc import Callable, Iterator, Sequence
+from dataclasses import dataclass
 from datetime import date, datetime, timezone
-from typing import TYPE_CHECKING, Any
+from functools import lru_cache
+from typing import TYPE_CHECKING, Any, TypeVar
 
 if TYPE_CHECKING:
+    from concurrent.futures import Executor
+
     from ibis import BaseBackend
 
 DEFAULT_PREVIEW_MAX_VALUE_LENGTH = 1000
 MIN_PREVIEW_MAX_VALUE_LENGTH = 100
+PROFILING_BATCH_SIZE = 25
+METADATA_IN_CLAUSE_BATCH_SIZE = 500
+
+T = TypeVar("T")
+
+
+@dataclass
+class TableSyncMetadata:
+    """Preloaded per-table metadata fetched in bulk per schema during sync."""
+
+    columns: list[dict[str, Any]] | None = None
+    description: str | None = None
+    row_count: int | None = None
+    partition_columns: list[str] | None = None
+    clustering_columns: list[str] | None = None
+    indexes: str | None = None
+    engine: str | None = None
+    is_dictionary: bool | None = None
+
+
+def sql_string_literal(value: str, *, escape_backslashes: bool = False) -> str:
+    """Escape a string value as a single-quoted SQL literal.
+
+    Dialects that read backslashes as escapes in string literals (MySQL, Snowflake, Databricks)
+    need them doubled, otherwise a trailing backslash in a name escapes the closing quote.
+    """
+    if escape_backslashes:
+        value = value.replace("\\", "\\\\")
+    return "'" + value.replace("'", "''") + "'"
+
+
+def quote_identifier(name: str, quote: str = '"') -> str:
+    """Quote an identifier, doubling the quote character so a name cannot close it early."""
+    return quote + name.replace(quote, quote * 2) + quote
+
+
+def chunked(items: Sequence[T], size: int) -> Iterator[Sequence[T]]:
+    """Yield consecutive slices of ``items`` of length up to ``size``."""
+    for start in range(0, len(items), size):
+        yield items[start : start + size]
+
+
+def preload_schema_metadata(
+    schema_tables: dict[str, list[str]],
+    pool: Executor | None,
+    fetch_schema: Callable[[str, list[str]], dict[str, TableSyncMetadata]],
+) -> dict[str, dict[str, TableSyncMetadata]]:
+    """Preload per-schema metadata sequentially or across a shared thread pool."""
+    selected_schemas = [(schema, tables) for schema, tables in schema_tables.items() if tables]
+    if not selected_schemas:
+        return {}
+    if pool is None or len(selected_schemas) == 1:
+        return {schema: fetch_schema(schema, tables) for schema, tables in selected_schemas}
+
+    futures = {schema: pool.submit(fetch_schema, schema, tables) for schema, tables in selected_schemas}
+    return {schema: future.result() for schema, future in futures.items()}
+
+
+@lru_cache(maxsize=1024)
+def format_ibis_type(mapper_name: str, raw_type: str, *, nullable: bool) -> str:
+    """Map a native warehouse SQL type string to Ibis's canonical type format."""
+    base_type = raw_type
+    try:
+        from ibis.backends.sql import datatypes as sql_datatypes
+
+        mapper = getattr(sql_datatypes, mapper_name, None)
+        if mapper is not None:
+            dtype = mapper.from_string(raw_type)
+            rendered = str(dtype)
+            base_type = rendered[1:] if rendered.startswith("!") else rendered
+    except Exception:
+        base_type = raw_type
+    return base_type if nullable else f"{base_type} NOT NULL"
 
 
 def truncate_middle_with_length(text: str, max_length: int) -> str:
@@ -50,6 +128,16 @@ class DatabaseContext:
         self._columns_cache: list[dict[str, Any]] | None = None
         self._columns_load_failed = False
         self._row_count_cache: int | None = None
+        self._description_loaded = False
+        self._description_cache: str | None = None
+        self._preview_cache: dict[tuple[int, int, tuple[str, ...]], list[dict[str, Any]]] = {}
+        self._partition_columns_cache: list[str] | None = None
+        self._clustering_columns_cache: list[str] | None = None
+        self._indexes_loaded = False
+        self._indexes_cache: str | None = None
+        self._partition_filter_cache: str | None = None
+        self._profiling_loaded = False
+        self._profiling_cache: dict[str, Any] | None = None
 
     def set_exclude_columns(self, patterns: list[str] | None) -> None:
         """Set the list of glob patterns used to hide columns from the agent.
@@ -94,18 +182,29 @@ class DatabaseContext:
             self._table_ref = self._conn.table(self._table_name, database=self._schema)
         return self._table_ref
 
+    def _load_base_columns(self) -> list[dict[str, Any]]:
+        schema = self.table.schema()
+        return [
+            {
+                "name": name,
+                "type": (raw[1:] + " NOT NULL" if (raw := str(dtype)).startswith("!") else raw),
+                "nullable": dtype.nullable if hasattr(dtype, "nullable") else True,
+                "description": None,
+            }
+            for name, dtype in schema.items()
+        ]
+
+    def _load_columns(self) -> list[dict[str, Any]] | None:
+        return self._load_base_columns()
+
     def columns(self) -> list[dict[str, Any]]:
         if self._columns_cache is None:
-            schema = self.table.schema()
-            self._columns_cache = [
-                {
-                    "name": name,
-                    "type": (raw[1:] + " NOT NULL" if (raw := str(dtype)).startswith("!") else raw),
-                    "nullable": dtype.nullable if hasattr(dtype, "nullable") else True,
-                    "description": None,
-                }
-                for name, dtype in schema.items()
-            ]
+            loaded = self._load_columns()
+            if loaded is None:
+                self._columns_load_failed = True
+                return []
+            self._columns_load_failed = False
+            self._columns_cache = loaded
         return self._filter_excluded_columns(self._columns_cache)
 
     def all_columns(self) -> list[dict[str, Any]] | None:
@@ -128,8 +227,7 @@ class DatabaseContext:
     def column_count(self) -> int:
         return len(self.columns())
 
-    def preview(self, limit: int = 10) -> list[dict[str, Any]]:
-        """Return the first N rows as a list of dictionaries."""
+    def _fetch_preview(self, limit: int = 10) -> list[dict[str, Any]]:
         df = self.table.limit(limit).execute()
         rows = []
         for _, row in df.iterrows():
@@ -139,6 +237,13 @@ class DatabaseContext:
                     row_dict[key] = str(val)
             rows.append(self._prepare_preview_row(row_dict))
         return rows
+
+    def preview(self, limit: int = 10) -> list[dict[str, Any]]:
+        """Return the first N rows as a list of dictionaries (memoized per context)."""
+        cache_key = (int(limit), self._preview_max_value_length, tuple(self._exclude_columns))
+        if cache_key not in self._preview_cache:
+            self._preview_cache[cache_key] = self._fetch_preview(limit)
+        return self._preview_cache[cache_key]
 
     def _prepare_preview_row(self, row: dict[str, Any]) -> dict[str, Any]:
         """Apply ``exclude_columns`` and the per-value length cap to a raw preview row."""
@@ -161,13 +266,23 @@ class DatabaseContext:
             return row
         return {key: val for key, val in row.items() if not self._is_column_excluded(str(key))}
 
+    def _fetch_partition_columns(self) -> list[str]:
+        return []
+
     def partition_columns(self) -> list[str]:
         """Return partition column names if available."""
+        if self._partition_columns_cache is None:
+            self._partition_columns_cache = self._fetch_partition_columns()
+        return self._filter_excluded_names(self._partition_columns_cache)
+
+    def _fetch_clustering_columns(self) -> list[str]:
         return []
 
     def clustering_columns(self) -> list[str]:
         """Return clustering column names if available."""
-        return []
+        if self._clustering_columns_cache is None:
+            self._clustering_columns_cache = self._fetch_clustering_columns()
+        return self._filter_excluded_names(self._clustering_columns_cache)
 
     def is_partitioned(self) -> bool:
         """Return True if this table has a partition column."""
@@ -181,15 +296,27 @@ class DatabaseContext:
         """Return the partition filter expression for this table, if any."""
         return None
 
+    def _fetch_description(self) -> str | None:
+        return None
+
     def description(self) -> str | None:
-        """Return the table description if available."""
+        """Return the table description if available (memoized per context)."""
+        if not self._description_loaded:
+            self._description_cache = self._fetch_description()
+            self._description_loaded = True
+        return self._description_cache
+
+    def _fetch_indexes(self) -> str | None:
         return None
 
     def indexes(self) -> str | None:
         """Return index/ordering key information if available (e.g. ORDER BY, PRIMARY KEY, indexes).
         Used by table metadata templates so the agent knows how the table is indexed for querying.
         """
-        return None
+        if not self._indexes_loaded:
+            self._indexes_cache = self._fetch_indexes()
+            self._indexes_loaded = True
+        return self._indexes_cache
 
     def profiling(self) -> dict[str, Any] | None:
         """Return profiling data for the table.
@@ -198,26 +325,45 @@ class DatabaseContext:
         ``_partition_filter()`` when one applies, the full table otherwise. A
         ``scope`` entry is added only when the stats cover a filtered subset.
         """
+        if self._profiling_loaded:
+            return self._profiling_cache
+
+        self._profiling_cache = self._compute_profiling()
+        self._profiling_loaded = True
+        return self._profiling_cache
+
+    def _compute_profiling(self) -> dict[str, Any] | None:
         try:
             cols = self.columns()
             if not cols:
                 return None
-            partition_filter = self._partition_filter()
+            partition_filter = self._cached_partition_filter()
             total_count = self._profiled_row_count(partition_filter)
         except Exception:
             return None
 
-        profiles = []
-        for col in cols:
+        profiles_by_index: dict[int, dict[str, Any]] = {}
+        standard_entries: list[tuple[int, dict[str, Any]]] = []
+        complex_entries: list[tuple[int, dict[str, Any]]] = []
+
+        for index, col in enumerate(cols):
+            if self._is_complex_type_column(col):
+                complex_entries.append((index, col))
+            else:
+                standard_entries.append((index, col))
+
+        for batch in chunked(standard_entries, PROFILING_BATCH_SIZE):
+            self._profile_standard_batch(batch, total_count, profiles_by_index)
+
+        for index, col in complex_entries:
             try:
-                if self._is_complex_type_column(col):
-                    profile = self._profile_complex_type_column(col, total_count)
-                else:
-                    profile = self._profile_standard_column(col, total_count)
+                profile = self._profile_complex_type_column(col, total_count)
                 if profile:
-                    profiles.append(profile)
+                    profiles_by_index[index] = profile
             except Exception:
                 continue
+
+        profiles = [profiles_by_index[i] for i in range(len(cols)) if i in profiles_by_index]
 
         clustering_columns = []
         try:
@@ -233,6 +379,48 @@ class DatabaseContext:
         if partition_filter:
             result["scope"] = self._profiling_scope(partition_filter, total_count)
         return result
+
+    def _profile_standard_batch(
+        self,
+        batch: Sequence[tuple[int, dict[str, Any]]],
+        total_count: int,
+        profiles_by_index: dict[int, dict[str, Any]],
+    ) -> None:
+        if len(batch) == 1:
+            index, col = batch[0]
+            try:
+                profile = self._profile_standard_column(col, total_count)
+                if profile:
+                    profiles_by_index[index] = profile
+            except Exception:
+                pass
+            return
+
+        cols = [col for _, col in batch]
+        try:
+            query, widths = self._build_batched_profiling_query(cols)
+            row = self._fetchone(self._conn.raw_sql(query))  # type: ignore[union-attr]
+            if row is None or len(row) != sum(widths):
+                raise ValueError("Unexpected batched profiling row width")
+        except Exception:
+            for index, col in batch:
+                try:
+                    profile = self._profile_standard_column(col, total_count)
+                    if profile:
+                        profiles_by_index[index] = profile
+                except Exception:
+                    continue
+            return
+
+        offset = 0
+        for (index, col), width in zip(batch, widths, strict=True):
+            sub_row = row[offset : offset + width]
+            offset += width
+            try:
+                profile = self._finalize_standard_profile(sub_row, col, total_count)
+                profiles_by_index[index] = profile
+            except Exception:
+                continue
 
     def _profiled_row_count(self, partition_filter: str) -> int:
         """Count the rows the column stats are computed over."""
@@ -254,14 +442,16 @@ class DatabaseContext:
         }
 
     def _profile_standard_column(self, col: dict, total_count: int) -> dict[str, Any] | None:
-        col_type = self._normalize_type(col["type"])
-        is_numeric = self._is_numeric_stats_column(col)
-        is_date = any(t in col_type.lower() for t in ("date", "timestamp", "time"))
-
         query = self._build_profiling_query(col)
         row = self._fetchone(self._conn.raw_sql(query))  # type: ignore[union-attr]
         if not row:
             return None
+        return self._finalize_standard_profile(row, col, total_count)
+
+    def _finalize_standard_profile(self, row: Any, col: dict, total_count: int) -> dict[str, Any]:
+        col_type = self._normalize_type(col["type"])
+        is_numeric = self._is_numeric_stats_column(col)
+        is_date = any(t in col_type.lower() for t in ("date", "timestamp", "time"))
 
         profile = self._parse_profiling_row(row, col, total_count)
 
@@ -285,7 +475,7 @@ class DatabaseContext:
         col_sql = self._quote(col["name"])
         col_type = col["type"].lower()
         table_sql = self._qualified_table_sql()
-        partition_filter = self._partition_filter()
+        partition_filter = self._cached_partition_filter()
         where_clause = f"WHERE {partition_filter}" if partition_filter else ""
 
         query = f"SELECT {self._null_count_sql(col_sql)} AS null_count FROM {table_sql} {where_clause}".strip()
@@ -371,7 +561,7 @@ class DatabaseContext:
     # ─── SQL primitives ───────────────────────────────────────────────────────
 
     def _quote(self, name: str) -> str:
-        return f'"{name}"'
+        return quote_identifier(name)
 
     def _cast_float(self, expr: str) -> str:
         return f"CAST({expr} AS DOUBLE)"
@@ -381,6 +571,11 @@ class DatabaseContext:
 
     def _partition_filter(self) -> str:
         return ""
+
+    def _cached_partition_filter(self) -> str:
+        if self._partition_filter_cache is None:
+            self._partition_filter_cache = self._partition_filter() or ""
+        return self._partition_filter_cache
 
     def _distinct_count_sql(self, col_sql: str) -> str:
         """How to express COUNT(DISTINCT col) — overridable for MSSQL."""
@@ -427,7 +622,7 @@ class DatabaseContext:
         col_sql = self._quote(col["name"])
         table_sql = self._qualified_table_sql()
 
-        partition_filter = self._partition_filter()
+        partition_filter = self._cached_partition_filter()
         where_clause = f"WHERE {partition_filter}" if partition_filter else ""
 
         frags = self._numeric_agg_fragments(col_sql, col)
@@ -441,10 +636,36 @@ class DatabaseContext:
             {where_clause}
         """.strip()
 
+    def _build_batched_profiling_query(self, cols: Sequence[dict[str, Any]]) -> tuple[str, list[int]]:
+        """Build a single SELECT query aggregating scalar profiling stats for multiple columns."""
+        table_sql = self._qualified_table_sql()
+        partition_filter = self._cached_partition_filter()
+        where_clause = f"WHERE {partition_filter}" if partition_filter else ""
+
+        select_exprs: list[str] = []
+        widths: list[int] = []
+        for idx, col in enumerate(cols):
+            col_sql = self._quote(col["name"])
+            select_exprs.append(f"{self._null_count_sql(col_sql)} AS c{idx}_null_count")
+            select_exprs.append(f"{self._distinct_count_sql(col_sql)} AS c{idx}_distinct_count")
+            frags = self._numeric_agg_fragments(col_sql, col)
+            for alias, expr in frags:
+                select_exprs.append(f"{expr} AS c{idx}_{alias}")
+            widths.append(2 + len(frags))
+
+        select_clause = ",\n                ".join(select_exprs)
+        query = f"""
+            SELECT
+                {select_clause}
+            FROM {table_sql}
+            {where_clause}
+        """.strip()
+        return query, widths
+
     def _build_top_values_query(self, col: dict) -> str:
         col_sql = self._quote(col["name"])
         table_sql = self._qualified_table_sql()
-        partition_filter = self._partition_filter()
+        partition_filter = self._cached_partition_filter()
         where_clause = f"WHERE {partition_filter}" if partition_filter else ""
         return f"""
             SELECT {col_sql} AS value, COUNT(*) AS cnt

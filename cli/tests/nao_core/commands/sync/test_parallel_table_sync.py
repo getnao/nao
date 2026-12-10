@@ -164,6 +164,7 @@ def _database_config(name: str, database_type: str) -> MagicMock:
     config = MagicMock()
     config.name = name
     config.type = database_type
+    config.signs_in_interactively.return_value = False
     config.templates = [DatabaseTemplate.COLUMNS, DatabaseTemplate.PREVIEW]
     config.exclude_columns = []
     config.preview_max_value_length = 100

@@ -66,6 +66,35 @@ def test_execute_sql_with_token_connects_as_the_token_user(monkeypatch: pytest.M
     connect.return_value.disconnect.assert_called_once()
 
 
+def test_prepare_sync_metadata_preloads_schema_in_bulk():
+    config = _snowflake_config()
+    conn = MagicMock()
+    table_cursor = MagicMock()
+    table_cursor.fetchall.return_value = [
+        ("USERS", "User profiles", "LINEAR(CREATED_AT, ID)", 1200),
+    ]
+    col_cursor = MagicMock()
+    col_cursor.fetchall.return_value = [
+        ("USERS", "ID", "NUMBER", "NO", 38, 0, "Primary key"),
+        ("USERS", "CREATED_AT", "TIMESTAMP_NTZ", "YES", None, None, None),
+    ]
+    conn.raw_sql.side_effect = [table_cursor, col_cursor]
+
+    config.prepare_sync_metadata(conn, {"PUBLIC": ["USERS"]})
+    ctx = config.create_context(conn, "PUBLIC", "USERS")
+
+    assert conn.raw_sql.call_count == 2
+    assert ctx.description() == "User profiles"
+    assert ctx.clustering_columns() == ["CREATED_AT", "ID"]
+    assert ctx.row_count() == 1200
+    cols = ctx.columns()
+    assert [(c["name"], c["nullable"], c["description"]) for c in cols] == [
+        ("ID", False, "Primary key"),
+        ("CREATED_AT", True, None),
+    ]
+    assert conn.raw_sql.call_count == 2
+
+
 def _mock_snowflake_connect(monkeypatch: pytest.MonkeyPatch, result: pd.DataFrame) -> MagicMock:
     import ibis
 

@@ -1,7 +1,11 @@
-import re
-from typing import Any
+from __future__ import annotations
 
-import pandas as pd
+import math
+import re
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 _CURRENCY_PREFIX = re.compile(r"^[\$€£¥₹]")
 _US_NUMBER = re.compile(r"^-?[\d,]+(\.\d+)?$")
@@ -12,7 +16,7 @@ _EU_THOUSANDS = re.compile(r"^-?\d{1,3}(\.\d{3})+$")
 
 def normalize_formatted_number(value: Any) -> Any:
     """Parse locale-formatted number strings so they compare equal to raw numerics."""
-    if value is None or (isinstance(value, float) and pd.isna(value)):
+    if value is None or (isinstance(value, float) and math.isnan(value)):
         return value
     if isinstance(value, bool):
         return value
