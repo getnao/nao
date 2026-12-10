@@ -16,11 +16,15 @@ export function getProjectNameFromPath(projectPath: string): string {
 	return projectPath.replace(/\/+$/, '').split('/').pop() || 'Default Project';
 }
 
+const UUID_PATTERN = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+
 /** A deploy copies next to the project folder, then swaps; these sibling folders are left behind only on failure. */
 export function getDeployScratchFolder(projectDir: string, kind: 'staging' | 'previous'): string {
-	return path.join(path.dirname(projectDir), `${getDeployScratchPrefix(projectDir)}${kind}-${crypto.randomUUID()}`);
+	return path.join(path.dirname(projectDir), `.${path.basename(projectDir)}.deploy-${kind}-${crypto.randomUUID()}`);
 }
 
-export function getDeployScratchPrefix(projectDir: string): string {
-	return `.${path.basename(projectDir)}.deploy-`;
+/** Matches only the exact names `getDeployScratchFolder` creates for this project folder. */
+export function isDeployScratchFolderOf(entryName: string, projectDir: string): boolean {
+	const projectName = path.basename(projectDir).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+	return new RegExp(`^\\.${projectName}\\.deploy-(staging|previous)-${UUID_PATTERN}$`).test(entryName);
 }

@@ -11,7 +11,7 @@ import * as projectQueries from '../queries/project.queries';
 import * as scheduledJobQueries from '../queries/scheduled-job.queries';
 import { HandlerError } from '../utils/error';
 import { logger } from '../utils/logger';
-import { getDeployScratchPrefix } from '../utils/project-paths';
+import { isDeployScratchFolderOf } from '../utils/project-paths';
 import { getStorage, isStorageEnabled } from './storage';
 import { projectRoot } from './storage/keys';
 import { cancelOrganizationCloudSubscriptions } from './stripe.service';
@@ -94,7 +94,8 @@ async function removeManagedProjectFolders(projectId: string, projectPath: strin
 }
 
 async function listDeployScratchFolders(projectsDirectory: string, projectPath: string): Promise<string[]> {
-	const prefix = getDeployScratchPrefix(projectPath);
 	const entries = await fs.readdir(projectsDirectory).catch(() => []);
-	return entries.filter((entry) => entry.startsWith(prefix)).map((entry) => path.join(projectsDirectory, entry));
+	return entries
+		.filter((entry) => isDeployScratchFolderOf(entry, projectPath))
+		.map((entry) => path.join(projectsDirectory, entry));
 }

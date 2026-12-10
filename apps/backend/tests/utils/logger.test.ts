@@ -66,6 +66,33 @@ describe('logger', () => {
 		);
 	});
 
+	it('reports dropped records even when no other record follows them', async () => {
+		vi.spyOn(console, 'warn').mockImplementation(() => {});
+		let releaseFirstBatch = () => {};
+		vi.mocked(insertLogs).mockImplementationOnce(
+			() =>
+				new Promise<void>((resolve) => {
+					releaseFirstBatch = resolve;
+				}),
+		);
+
+		for (let index = 0; index < 2_050; index += 1) {
+			logger.info('flood', { source: 'http', logToConsole: false });
+		}
+		await vi.waitFor(() => expect(insertLogs).toHaveBeenCalled());
+		releaseFirstBatch();
+
+		await vi.waitFor(
+			() => {
+				const messages = vi
+					.mocked(insertLogs)
+					.mock.calls.flatMap(([batch]) => batch.map((record) => record.message));
+				expect(messages).toContain('Dropped 50 log records while the database was behind.');
+			},
+			{ timeout: 3_000 },
+		);
+	});
+
 	it('inserts records one by one when their batch is rejected, so one bad row does not drop the others', async () => {
 		vi.spyOn(console, 'log').mockImplementation(() => {});
 		vi.spyOn(console, 'error').mockImplementation(() => {});

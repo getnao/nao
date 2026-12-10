@@ -106,6 +106,7 @@ function enqueueLog(record: NewLog): void {
 	const backlog = pendingLogs.length + persistingLogCount;
 	if (backlog >= (isPriorityLog(record) ? MAX_PENDING_PRIORITY_LOGS : MAX_PENDING_LOGS)) {
 		droppedLogCount += 1;
+		startFlushTimer();
 		return;
 	}
 	pendingLogs.push(record);
@@ -116,13 +117,19 @@ function enqueueLog(record: NewLog): void {
 		return;
 	}
 
-	if (!flushTimer) {
-		flushTimer = setTimeout(() => {
-			flushTimer = null;
-			scheduleFlush();
-		}, LOG_FLUSH_INTERVAL_MS);
-		flushTimer.unref?.();
+	startFlushTimer();
+}
+
+/** Also armed by a dropped record, so the warning that counts the drops is written even if traffic stops. */
+function startFlushTimer(): void {
+	if (flushTimer) {
+		return;
 	}
+	flushTimer = setTimeout(() => {
+		flushTimer = null;
+		scheduleFlush();
+	}, LOG_FLUSH_INTERVAL_MS);
+	flushTimer.unref?.();
 }
 
 function clearFlushTimer(): void {
@@ -137,7 +144,7 @@ function isPriorityLog(record: NewLog): boolean {
 }
 
 function takePendingBatch(): NewLog[] {
-	if (pendingLogs.length === 0) {
+	if (!hasPendingLogs()) {
 		return [];
 	}
 	const batch = pendingLogs;
@@ -148,6 +155,10 @@ function takePendingBatch(): NewLog[] {
 	}
 	persistingLogCount += batch.length;
 	return batch;
+}
+
+function hasPendingLogs(): boolean {
+	return pendingLogs.length > 0 || droppedLogCount > 0;
 }
 
 function createDroppedLogsWarning(count: number): NewLog {
@@ -197,7 +208,7 @@ async function insertLogSafely(record: NewLog): Promise<void> {
 /** Flushes all buffered database log records and waits for any in-flight batch write to settle. */
 export async function flushLogs(): Promise<void> {
 	clearFlushTimer();
-	while (pendingLogs.length > 0) {
+	while (hasPendingLogs()) {
 		const batch = takePendingBatch();
 		try {
 			await enqueuePersistBatch(batch);
