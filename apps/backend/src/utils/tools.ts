@@ -233,13 +233,26 @@ export const isIgnoredByNaoignore = (
 	projectFolder: string,
 	options: NaoignoreOptions = {},
 ): boolean => {
+	return matchesNaoignore(relativePath, projectFolder, options, true);
+};
+
+/**
+ * Listings may reuse patterns checked within the last second; access checks pass `useStatTtl: false`
+ * so a rule added to `.naoignore` applies to the very next read or write.
+ */
+const matchesNaoignore = (
+	relativePath: string,
+	projectFolder: string,
+	options: NaoignoreOptions,
+	useStatTtl: boolean,
+): boolean => {
 	// Normalize the path (remove leading slash if present)
 	const normalizedPath = relativePath.startsWith('/') ? relativePath.slice(1) : relativePath;
 	if (isInNaoignoreExemptFolder(normalizedPath, options)) {
 		return false;
 	}
 
-	const { compiled } = getNaoignoreCacheEntry(projectFolder, true);
+	const { compiled } = getNaoignoreCacheEntry(projectFolder, useStatTtl);
 
 	for (const entry of compiled) {
 		if (entry.kind === 'dir') {
@@ -285,7 +298,7 @@ export const isIgnoredPath = (realPath: string, projectFolder: string, options: 
 		return false;
 	}
 
-	return isIgnoredByNaoignore(relativePath, normalizedFolder, options);
+	return matchesNaoignore(relativePath, normalizedFolder, options, false);
 };
 
 /**

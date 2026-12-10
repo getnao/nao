@@ -9,6 +9,7 @@ const LOG_FLUSH_INTERVAL_MS = 500;
 const MAX_PENDING_LOGS = 2_000;
 
 let pendingLogs: NewLog[] = [];
+let persistingLogCount = 0;
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
 let flushChain: Promise<void> = Promise.resolve();
 
@@ -91,12 +92,14 @@ function writeLog(level: LogLevel, message: string, opts: LogOptions): void {
 		projectId: opts.projectId,
 		userId: opts.userId,
 		context,
+		createdAt: new Date(),
 	});
 }
 
+/** Drops new records while the database lags behind by `MAX_PENDING_LOGS`, so a slow database cannot grow memory. */
 function enqueueLog(record: NewLog): void {
-	if (pendingLogs.length >= MAX_PENDING_LOGS) {
-		pendingLogs.shift();
+	if (pendingLogs.length + persistingLogCount >= MAX_PENDING_LOGS) {
+		return;
 	}
 	pendingLogs.push(record);
 
@@ -140,21 +143,32 @@ function scheduleFlush(): void {
 }
 
 function enqueuePersistBatch(batch: NewLog[]): Promise<void> {
-	const next = flushChain.then(() => persistLogBatch(batch));
+	persistingLogCount += batch.length;
+	const next = flushChain
+		.then(() => persistLogBatch(batch))
+		.finally(() => {
+			persistingLogCount -= batch.length;
+		});
 	flushChain = next.catch(() => {});
 	return next;
 }
 
+/** Falls back to one insert per record so a single rejected row does not drop the rest of its batch. */
 async function persistLogBatch(batch: NewLog[]): Promise<void> {
-	if (batch.length === 0) {
-		return;
-	}
-	if (Object.prototype.hasOwnProperty.call(logQueries, 'insertLogs') && typeof logQueries.insertLogs === 'function') {
+	try {
 		await logQueries.insertLogs(batch);
-		return;
+	} catch {
+		for (const record of batch) {
+			await insertLogSafely(record);
+		}
 	}
-	for (const record of batch) {
+}
+
+async function insertLogSafely(record: NewLog): Promise<void> {
+	try {
 		await logQueries.insertLog(record);
+	} catch (error) {
+		console.error('[logger] insert failed:', error);
 	}
 }
 

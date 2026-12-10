@@ -228,49 +228,65 @@ function isReadForGraph(file: string, size: number): boolean {
 	);
 }
 
-/** Lists the files the Context Explorer shows, with what the change hash needs. */
-async function listContextFiles(projectFolder: string, folder = ''): Promise<ContextFileStat[]> {
-	const entries = await fs.readdir(path.join(projectFolder, folder), { withFileTypes: true });
-	const subDirs: string[] = [];
+/**
+ * Lists the files the Context Explorer shows, with what the change hash needs. The walk goes one depth at a time
+ * so a single `CONTEXT_IO_CONCURRENCY` bounds every `readdir` and `stat` of the tree.
+ */
+async function listContextFiles(projectFolder: string): Promise<ContextFileStat[]> {
 	const filePaths: string[] = [];
+	let folders = [''];
+	while (folders.length > 0) {
+		const listings = await mapWithConcurrency(folders, CONTEXT_IO_CONCURRENCY, (folder) =>
+			listFolder(projectFolder, folder),
+		);
+		filePaths.push(...listings.flatMap((listing) => listing.files));
+		folders = listings.flatMap((listing) => listing.subFolders);
+	}
+	return mapWithConcurrency(filePaths, CONTEXT_IO_CONCURRENCY, async (file) => {
+		const stats = await fs.stat(path.join(projectFolder, file));
+		return { file, size: stats.size, mtimeMs: stats.mtimeMs };
+	});
+}
+
+async function listFolder(projectFolder: string, folder: string): Promise<{ files: string[]; subFolders: string[] }> {
+	const entries = await fs.readdir(path.join(projectFolder, folder), { withFileTypes: true });
+	const files: string[] = [];
+	const subFolders: string[] = [];
 	for (const entry of entries) {
 		if (shouldExcludeEntry(entry.name, folder, projectFolder, EXPLORER_NAOIGNORE_OPTIONS)) {
 			continue;
 		}
 		const file = folder ? `${folder}/${entry.name}` : entry.name;
 		if (entry.isDirectory()) {
-			subDirs.push(file);
+			subFolders.push(file);
 		} else if (entry.isFile()) {
-			filePaths.push(file);
+			files.push(file);
 		}
 	}
-	const [fileStats, nestedFiles] = await Promise.all([
-		mapWithConcurrency(filePaths, CONTEXT_IO_CONCURRENCY, async (file) => {
-			const stats = await fs.stat(path.join(projectFolder, file));
-			return { file, size: stats.size, mtimeMs: stats.mtimeMs };
-		}),
-		mapWithConcurrency(subDirs, CONTEXT_IO_CONCURRENCY, (subDir) => listContextFiles(projectFolder, subDir)),
-	]);
-	return [...fileStats, ...nestedFiles.flat()];
+	return { files, subFolders };
 }
 
+/** Stops handing out items once one fails, since the caller has already rejected. */
 async function mapWithConcurrency<T, R>(
 	items: readonly T[],
 	concurrency: number,
 	worker: (item: T) => Promise<R>,
 ): Promise<R[]> {
-	if (items.length === 0) {
-		return [];
-	}
 	const results = new Array<R>(items.length);
 	let nextIndex = 0;
+	let failed = false;
 	const workerCount = Math.min(concurrency, items.length);
 	await Promise.all(
 		Array.from({ length: workerCount }, async () => {
-			while (nextIndex < items.length) {
+			while (!failed && nextIndex < items.length) {
 				const index = nextIndex;
 				nextIndex += 1;
-				results[index] = await worker(items[index]);
+				try {
+					results[index] = await worker(items[index]);
+				} catch (error) {
+					failed = true;
+					throw error;
+				}
 			}
 		}),
 	);

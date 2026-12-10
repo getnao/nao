@@ -584,8 +584,6 @@ export const chat = pgTable(
 			.notNull(),
 	},
 	(table) => [
-		index('chat_userId_idx').on(table.userId),
-		index('chat_projectId_idx').on(table.projectId),
 		index('chat_project_deleted_updated_idx').on(table.projectId, table.deletedAt, table.updatedAt),
 		index('chat_user_deleted_updated_idx').on(table.userId, table.deletedAt, table.updatedAt),
 		index('chat_slack_thread_idx').on(table.slackThreadId),
@@ -1877,7 +1875,6 @@ export const activity = pgTable(
 		completedAt: timestamp('completed_at'),
 	},
 	(t) => [
-		index('activity_projectId_idx').on(t.projectId),
 		index('activity_projectId_startedAt_idx').on(t.projectId, t.startedAt),
 		index('activity_status_startedAt_idx').on(t.status, t.startedAt),
 		index('activity_userId_idx').on(t.userId),
@@ -2050,7 +2047,6 @@ export const llmInference = pgTable(
 		createdAt: timestamp('created_at').defaultNow().notNull(),
 	},
 	(t) => [
-		index('llm_inference_projectId_idx').on(t.projectId),
 		index('llm_inference_projectId_createdAt_idx').on(t.projectId, t.createdAt),
 		index('llm_inference_chatId_idx').on(t.chatId),
 		index('llm_inference_userId_idx').on(t.userId),
@@ -2279,7 +2275,6 @@ export const log = pgTable(
 	(t) => [
 		index('log_createdAt_idx').on(t.createdAt),
 		index('log_level_idx').on(t.level),
-		index('log_projectId_idx').on(t.projectId),
 		index('log_projectId_createdAt_idx').on(t.projectId, t.createdAt),
 	],
 );

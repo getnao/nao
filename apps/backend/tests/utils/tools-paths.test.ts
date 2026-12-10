@@ -337,6 +337,18 @@ describe('loadNaoignorePatterns cache invalidation', () => {
 		expect(loadNaoignorePatterns('/project')).toEqual(['templates/']);
 		expect(loadNaoignorePatterns('/project')).toEqual(['tests/']);
 	});
+
+	it('applies a new rule to access checks within the listing cache window', async () => {
+		const { isIgnoredByNaoignore, isIgnoredPath } = await loadToolsWithNaoignoreFiles([
+			{ content: 'templates/\n', mtimeMs: 1000 },
+			{ content: 'templates/\n', mtimeMs: 1000 },
+			{ content: 'tests/\n', mtimeMs: 2000 },
+			{ content: 'tests/\n', mtimeMs: 2000 },
+		]);
+
+		expect(isIgnoredByNaoignore('tests/a.md', '/project')).toBe(false);
+		expect(isIgnoredPath('/project/tests/a.md', '/project')).toBe(true);
+	});
 });
 
 /** Imports the tools module with the posix or win32 `path` implementation and an empty `fs` (no .naoignore). */

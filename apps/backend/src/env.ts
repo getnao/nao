@@ -190,7 +190,7 @@ const baseRawEnvSchema = z.object({
 		.enum(['true', 'false'])
 		.optional()
 		.transform((val) => val === 'true'),
-	DB_POOL_MAX: z.preprocess(blankToUndefined, z.coerce.number().int().positive().default(25)),
+	DB_POOL_MAX: z.preprocess(blankToUndefined, z.coerce.number().int().positive().default(10)),
 	DB_POOL_IDLE_TIMEOUT: z.preprocess(blankToUndefined, z.coerce.number().int().nonnegative().default(20)),
 	DB_POOL_MAX_LIFETIME: z.preprocess(
 		blankToUndefined,

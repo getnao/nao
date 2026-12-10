@@ -145,6 +145,7 @@ import {
 import { withSharedAccessToken } from '../../src/services/review-request-provider';
 import {
 	getContextWorktreePath,
+	resolveContextRepo,
 	resolveContextRepository,
 	validateDeploymentContextSubpath,
 } from '../../src/utils/context-repo';
@@ -212,6 +213,20 @@ printf '%s|%s' "$user" "$GIT_ASKPASS"
 			expect(fs.existsSync(helperPath)).toBe(false);
 		},
 	);
+
+	it('keeps the push URL token out of the error when git is killed by a signal', async () => {
+		const root = temporaryRoot();
+		installFakeGit(root, '#!/bin/sh\nkill -TERM $$\n');
+
+		const push = GENERIC_GIT_PROVIDER.pushBranch({
+			token: 'push-secret',
+			repoFullName: 'https://example.com/nao/context.git',
+			dir: root,
+			branch: 'nao/edit',
+		});
+
+		await expect(push).rejects.toThrow('Git did not respond before the operation timed out.');
+	});
 
 	it('resets configured credential helpers so a stored token cannot replace the askpass token', async () => {
 		const root = temporaryRoot();
@@ -1036,6 +1051,28 @@ exec '${realGit.replaceAll("'", "'\\''")}' "$@"
 		await updateContextWorktree(fixture.context);
 
 		expect(headCommit(repo.worktreeRoot)).toBe(pull.newCommit);
+	});
+
+	it('shares one clone between concurrent requests for the same checkout', async () => {
+		const fixture = createBareOriginCloneFixture();
+		setProjectDeploymentEnv(fixture);
+		fixture.context = {
+			...baseContext(fixture.live),
+			configOverride: undefined,
+			token: '',
+			providerOverride: localProvider(fixture.bare, fixture.bare),
+		};
+
+		const { projectId, projectFolder, userId } = fixture.context;
+		const configuredRepo = await resolveContextRepo(projectId, projectFolder, userId);
+
+		const [first, second] = await Promise.all([
+			ensureContextWorktree(fixture.context, configuredRepo!),
+			ensureContextWorktree(fixture.context, configuredRepo!),
+		]);
+
+		expect(second.worktreeRoot).toBe(first.worktreeRoot);
+		expect(headCommit(first.worktreeRoot)).toBe(headCommit(fixture.live));
 	});
 });
 

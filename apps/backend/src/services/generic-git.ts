@@ -140,8 +140,19 @@ async function pushBranch(args: { token: string; repoFullName: string; dir: stri
 		);
 		return `${stdout.toString('utf8')}\n${stderr.toString('utf8')}`;
 	} catch (error) {
-		throw toGitError(error);
+		throw toPushError(error);
 	}
+}
+
+/** The process error message holds the push URL and its token, so only git's own stderr is reported. */
+function toPushError(error: unknown): Error {
+	const processError = error as NodeJS.ErrnoException & { stderr?: Buffer; killed?: boolean; signal?: string | null };
+	return toGitError({
+		message: 'Git push failed.',
+		code: typeof processError.code === 'string' ? processError.code : undefined,
+		stderr: processError.stderr,
+		killed: Boolean(processError.killed || processError.signal),
+	});
 }
 
 async function findOpenReviewRequest(args: {

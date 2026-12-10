@@ -1204,7 +1204,6 @@ export const searchUserChats = async (userId: string, query: string, limit = 10)
 	}
 
 	const titleMatchIds = new Set(titleMatches.map((m) => m.id));
-	const remaining = limit - results.length;
 
 	// Search in message content
 	const contentMatches = await db
@@ -1228,11 +1227,12 @@ export const searchUserChats = async (userId: string, query: string, limit = 10)
 				isNotOnboardingChat(),
 				isNotPageScopedChat(),
 				isNotTestChat(),
+				titleMatchIds.size > 0 ? notInArray(s.chat.id, [...titleMatchIds]) : undefined,
 				caseInsensitiveLike(s.messagePart.text, searchPattern),
 			),
 		)
 		.orderBy(desc(s.chat.updatedAt))
-		.limit(remaining * 2) // Fetch more to account for duplicates
+		.limit(limit * 2) // Fetch more to account for duplicates
 		.execute();
 
 	const seenIds = new Set(titleMatchIds);

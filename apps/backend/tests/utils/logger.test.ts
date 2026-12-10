@@ -20,7 +20,11 @@ describe('logger', () => {
 
 		expect(insertLogs).toHaveBeenCalledOnce();
 		expect(insertLogs).toHaveBeenCalledWith([
-			expect.objectContaining({ userId: 'user-1', context: { token: '[REDACTED]' } }),
+			expect.objectContaining({
+				userId: 'user-1',
+				context: { token: '[REDACTED]' },
+				createdAt: expect.any(Date),
+			}),
 		]);
 	});
 
@@ -34,6 +38,20 @@ describe('logger', () => {
 
 		expect(insertLogs).toHaveBeenCalledOnce();
 		expect(vi.mocked(insertLogs).mock.calls[0]?.[0]).toHaveLength(3);
+	});
+
+	it('inserts records one by one when their batch is rejected, so one bad row does not drop the others', async () => {
+		vi.spyOn(console, 'log').mockImplementation(() => {});
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		vi.mocked(insertLogs).mockRejectedValueOnce(new Error('invalid byte sequence'));
+		vi.mocked(insertLog).mockRejectedValueOnce(new Error('invalid byte sequence'));
+
+		logger.info('bad', { source: 'http' });
+		logger.info('good', { source: 'http' });
+		await flushLogs();
+
+		expect(insertLog).toHaveBeenCalledTimes(2);
+		expect(insertLog).toHaveBeenLastCalledWith(expect.objectContaining({ message: 'good' }));
 	});
 });
 

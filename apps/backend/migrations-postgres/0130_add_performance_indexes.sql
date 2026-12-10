@@ -1,3 +1,8 @@
+DROP INDEX "activity_projectId_idx";--> statement-breakpoint
+DROP INDEX "chat_userId_idx";--> statement-breakpoint
+DROP INDEX "chat_projectId_idx";--> statement-breakpoint
+DROP INDEX "llm_inference_projectId_idx";--> statement-breakpoint
+DROP INDEX "log_projectId_idx";--> statement-breakpoint
 CREATE INDEX "activity_projectId_startedAt_idx" ON "activity" USING btree ("project_id","started_at");--> statement-breakpoint
 CREATE INDEX "activity_status_startedAt_idx" ON "activity" USING btree ("status","started_at");--> statement-breakpoint
 CREATE INDEX "agent_stream_run_streamId_idx" ON "agent_stream_run" USING btree ("stream_id");--> statement-breakpoint

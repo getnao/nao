@@ -21,6 +21,7 @@ import {
 	validateProjectGroupsFile,
 } from '../services/groups-config-apply.service';
 import { createProject, recordProjectDeployment } from '../services/project.service';
+import { withKeyedLock } from '../utils/keyed-lock';
 import { listEscapingFileReferences } from '../utils/nao-config-references';
 import { consumeRateLimit } from '../utils/rate-limiter';
 import { reportSecuritySignal } from '../utils/security-signal';
@@ -92,13 +93,12 @@ export const deployRoutes = async (app: App) => {
 				projectId = existing.id;
 				status = 'updated';
 
-				if (existing.path) {
-					await fs.promises.rm(existing.path, { recursive: true, force: true });
-				}
-				await fs.promises.mkdir(existing.path!, { recursive: true });
-				await copyDirectoryContents(extractDir, existing.path!);
-				await recordProjectDeployment(projectId);
-				await applyProjectGroupsFile(projectId, existing.path!, apiKey.createdBy);
+				const projectDir = existing.path!;
+				await withKeyedLock(`project-deploy:${projectId}`, async () => {
+					await replaceProjectFolder(extractDir, projectDir);
+					await recordProjectDeployment(existing.id);
+					await applyProjectGroupsFile(existing.id, projectDir, apiKey.createdBy);
+				});
 			} else {
 				const groupsConfig = await validateNewProjectGroupsFile(org.id, extractDir);
 				const projectId_ = crypto.randomUUID();
@@ -184,6 +184,45 @@ function isGitDirectoryLayout(entries: fs.Dirent[]): boolean {
 	return names.has('head') && (names.has('commondir') || (names.has('objects') && names.has('refs')));
 }
 
+/** Copies the archive next to the project folder, then swaps it in, so readers never see a partial folder. */
+async function replaceProjectFolder(sourceDir: string, projectDir: string): Promise<void> {
+	const stagingDir = path.join(path.dirname(projectDir), `.deploy-staging-${crypto.randomUUID()}`);
+	try {
+		await fs.promises.mkdir(stagingDir, { recursive: true });
+		await copyDirectoryContents(sourceDir, stagingDir);
+		await swapDirectory(stagingDir, projectDir);
+	} finally {
+		await fs.promises.rm(stagingDir, { recursive: true, force: true });
+	}
+}
+
+/** Puts the previous folder back when the replacement cannot be renamed into place. */
+async function swapDirectory(replacementDir: string, targetDir: string): Promise<void> {
+	const previousDir = path.join(path.dirname(targetDir), `.deploy-previous-${crypto.randomUUID()}`);
+	const hadPrevious = await renameIfPresent(targetDir, previousDir);
+	try {
+		await fs.promises.rename(replacementDir, targetDir);
+	} catch (error) {
+		if (hadPrevious) {
+			await fs.promises.rename(previousDir, targetDir);
+		}
+		throw error;
+	}
+	await fs.promises.rm(previousDir, { recursive: true, force: true });
+}
+
+async function renameIfPresent(from: string, to: string): Promise<boolean> {
+	try {
+		await fs.promises.rename(from, to);
+		return true;
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+			return false;
+		}
+		throw error;
+	}
+}
+
 async function copyDirectoryContents(src: string, dest: string): Promise<void> {
 	const entries = await fs.promises.readdir(src, { withFileTypes: true });
 	const files: { srcPath: string; destPath: string }[] = [];
@@ -201,14 +240,21 @@ async function copyDirectoryContents(src: string, dest: string): Promise<void> {
 	}
 
 	for (let i = 0; i < files.length; i += DEPLOY_COPY_CONCURRENCY) {
-		await Promise.all(
-			files
-				.slice(i, i + DEPLOY_COPY_CONCURRENCY)
-				.map(({ srcPath, destPath }) => fs.promises.copyFile(srcPath, destPath)),
-		);
+		await copyFilesSettled(files.slice(i, i + DEPLOY_COPY_CONCURRENCY));
 	}
 	for (const { srcPath, destPath } of dirs) {
 		await fs.promises.mkdir(destPath, { recursive: true });
 		await copyDirectoryContents(srcPath, destPath);
+	}
+}
+
+/** Waits for every copy of the batch, so none still writes after a failed deployment is cleaned up. */
+async function copyFilesSettled(files: { srcPath: string; destPath: string }[]): Promise<void> {
+	const results = await Promise.allSettled(
+		files.map(({ srcPath, destPath }) => fs.promises.copyFile(srcPath, destPath)),
+	);
+	const failure = results.find((result): result is PromiseRejectedResult => result.status === 'rejected');
+	if (failure) {
+		throw failure.reason;
 	}
 }

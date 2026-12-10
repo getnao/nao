@@ -51,6 +51,7 @@ import type {
 import { COMMIT_PATTERN, GIT_OPERATION_TIMEOUT_MS } from './types';
 
 const REPOSITORY_MISMATCH_MESSAGE = "The selected repository does not match the live project's Git repository.";
+const worktreeProvisioning = new Map<string, Promise<void>>();
 
 export async function resolveContextExplorerGit(
 	context: ContextExplorerGitContext,
@@ -199,32 +200,9 @@ export async function ensureContextWorktree(
 		unresolved.provider === 'generic'
 			? null
 			: findMatchingLocalClone(context.projectFolder, unresolved.repoFullName, provider);
-	let provisioned = false;
-	if (!isHealthyWorktree(unresolved, provider)) {
-		removeBrokenWorktree(unresolved, context.projectFolder, matchingClone);
-		fs.mkdirSync(path.dirname(unresolved.worktreeRoot), { recursive: true });
-		try {
-			if (matchingClone) {
-				provisionFromLocalClone(unresolved, context.projectFolder, matchingClone);
-			} else {
-				await provisionByClone(unresolved, context.projectFolder, provider, context.token);
-			}
-		} catch (error) {
-			removeWorktreeDirectory(unresolved.worktreeRoot, context.projectFolder);
-			throw sanitizeGitError(error, context.token);
-		}
-		invalidateContextProjectPrefix(unresolved.worktreeRoot);
-		provisioned = true;
-	}
-	if (provisioned) {
-		await synchronizeDefaultContextWorktree(
-			unresolved,
-			context.projectFolder,
-			matchingClone,
-			provider,
-			context.token,
-		);
-	}
+	await provisionWorktreeOnce(unresolved.worktreeRoot, () =>
+		provisionUnhealthyWorktree(unresolved, context, provider, matchingClone),
+	);
 	return resolveContextProject(unresolved, context.projectFolder, matchingClone);
 }
 
@@ -428,6 +406,42 @@ function provisionFromLocalClone(repo: UnresolvedContextRepo, projectFolder: str
 		repo.worktreeRoot,
 		ref,
 	]);
+}
+
+/** Concurrent callers share one provisioning, so none deletes a clone another request is still writing. */
+function provisionWorktreeOnce(worktreeRoot: string, provision: () => Promise<void>): Promise<void> {
+	const inFlight = worktreeProvisioning.get(worktreeRoot);
+	if (inFlight) {
+		return inFlight;
+	}
+	const pending = provision().finally(() => worktreeProvisioning.delete(worktreeRoot));
+	worktreeProvisioning.set(worktreeRoot, pending);
+	return pending;
+}
+
+async function provisionUnhealthyWorktree(
+	repo: UnresolvedContextRepo,
+	context: ContextExplorerGitContext & { token: string },
+	provider: ContextRepositoryProvider,
+	matchingClone: string | null,
+): Promise<void> {
+	if (isHealthyWorktree(repo, provider)) {
+		return;
+	}
+	removeBrokenWorktree(repo, context.projectFolder, matchingClone);
+	fs.mkdirSync(path.dirname(repo.worktreeRoot), { recursive: true });
+	try {
+		if (matchingClone) {
+			provisionFromLocalClone(repo, context.projectFolder, matchingClone);
+		} else {
+			await provisionByClone(repo, context.projectFolder, provider, context.token);
+		}
+	} catch (error) {
+		removeWorktreeDirectory(repo.worktreeRoot, context.projectFolder);
+		throw sanitizeGitError(error, context.token);
+	}
+	invalidateContextProjectPrefix(repo.worktreeRoot);
+	await synchronizeDefaultContextWorktree(repo, context.projectFolder, matchingClone, provider, context.token);
 }
 
 async function provisionByClone(

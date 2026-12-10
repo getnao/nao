@@ -116,6 +116,7 @@ describe('request logging', () => {
 				projectId: undefined,
 				message,
 				context,
+				createdAt: expect.any(Date),
 			},
 		]);
 		expect(JSON.parse(fastifyOutput)).toMatchObject({ ...context, msg: message });

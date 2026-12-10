@@ -1,5 +1,5 @@
 {
-  "id": "454843e6-b53e-41ed-8a64-831fe05df563",
+  "id": "f9c025ba-eeb8-4c29-bf86-30dbdf900ba9",
   "prevId": "37b4cb53-ca41-45ab-891a-211eb7e2286f",
   "version": "7",
   "dialect": "postgresql",
@@ -219,21 +219,6 @@
         }
       },
       "indexes": {
-        "activity_projectId_idx": {
-          "name": "activity_projectId_idx",
-          "columns": [
-            {
-              "expression": "project_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
         "activity_projectId_startedAt_idx": {
           "name": "activity_projectId_startedAt_idx",
           "columns": [
@@ -1785,36 +1770,6 @@
         }
       },
       "indexes": {
-        "chat_userId_idx": {
-          "name": "chat_userId_idx",
-          "columns": [
-            {
-              "expression": "user_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "chat_projectId_idx": {
-          "name": "chat_projectId_idx",
-          "columns": [
-            {
-              "expression": "project_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
         "chat_project_deleted_updated_idx": {
           "name": "chat_project_deleted_updated_idx",
           "columns": [
@@ -4416,21 +4371,6 @@
         }
       },
       "indexes": {
-        "llm_inference_projectId_idx": {
-          "name": "llm_inference_projectId_idx",
-          "columns": [
-            {
-              "expression": "project_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
         "llm_inference_projectId_createdAt_idx": {
           "name": "llm_inference_projectId_createdAt_idx",
           "columns": [
@@ -4697,21 +4637,6 @@
           "columns": [
             {
               "expression": "level",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "log_projectId_idx": {
-          "name": "log_projectId_idx",
-          "columns": [
-            {
-              "expression": "project_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"

@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "639029e2-39b9-4844-a52e-b212028797b4",
+  "id": "739eab3b-19f4-4d30-bb74-99cf52aa0d7f",
   "prevId": "f9780916-2e9c-4fd4-ad53-ef2fb057aab4",
   "tables": {
     "account": {
@@ -234,13 +234,6 @@
         }
       },
       "indexes": {
-        "activity_projectId_idx": {
-          "name": "activity_projectId_idx",
-          "columns": [
-            "project_id"
-          ],
-          "isUnique": false
-        },
         "activity_projectId_startedAt_idx": {
           "name": "activity_projectId_startedAt_idx",
           "columns": [
@@ -1582,20 +1575,6 @@
         }
       },
       "indexes": {
-        "chat_userId_idx": {
-          "name": "chat_userId_idx",
-          "columns": [
-            "user_id"
-          ],
-          "isUnique": false
-        },
-        "chat_projectId_idx": {
-          "name": "chat_projectId_idx",
-          "columns": [
-            "project_id"
-          ],
-          "isUnique": false
-        },
         "chat_project_deleted_updated_idx": {
           "name": "chat_project_deleted_updated_idx",
           "columns": [
@@ -3962,13 +3941,6 @@
         }
       },
       "indexes": {
-        "llm_inference_projectId_idx": {
-          "name": "llm_inference_projectId_idx",
-          "columns": [
-            "project_id"
-          ],
-          "isUnique": false
-        },
         "llm_inference_projectId_createdAt_idx": {
           "name": "llm_inference_projectId_createdAt_idx",
           "columns": [
@@ -4165,13 +4137,6 @@
           "name": "log_level_idx",
           "columns": [
             "level"
-          ],
-          "isUnique": false
-        },
-        "log_projectId_idx": {
-          "name": "log_projectId_idx",
-          "columns": [
-            "project_id"
           ],
           "isUnique": false
         },
