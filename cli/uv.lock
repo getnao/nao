@@ -2098,6 +2098,15 @@ mysql = [
     { name = "pyarrow-hotfix" },
     { name = "rich" },
 ]
+oracle = [
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "numpy", version = "2.4.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "oracledb" },
+    { name = "pandas" },
+    { name = "pyarrow" },
+    { name = "pyarrow-hotfix" },
+    { name = "rich" },
+]
 postgres = [
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "numpy", version = "2.4.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
@@ -3228,7 +3237,7 @@ all = [
     { name = "glom" },
     { name = "google-cloud" },
     { name = "google-genai" },
-    { name = "ibis-framework", extra = ["athena", "bigquery", "clickhouse", "databricks", "duckdb", "mssql", "mysql", "postgres", "snowflake", "trino"] },
+    { name = "ibis-framework", extra = ["athena", "bigquery", "clickhouse", "databricks", "duckdb", "mssql", "mysql", "oracle", "postgres", "snowflake", "trino"] },
     { name = "kubernetes" },
     { name = "markdownify" },
     { name = "metricflow" },
@@ -3250,7 +3259,7 @@ all-databases = [
     { name = "clickhouse-driver" },
     { name = "duckdb" },
     { name = "google-cloud" },
-    { name = "ibis-framework", extra = ["athena", "bigquery", "clickhouse", "databricks", "duckdb", "mssql", "mysql", "postgres", "snowflake", "trino"] },
+    { name = "ibis-framework", extra = ["athena", "bigquery", "clickhouse", "databricks", "duckdb", "mssql", "mysql", "oracle", "postgres", "snowflake", "trino"] },
     { name = "mysql-connector-python" },
     { name = "paramiko" },
     { name = "redshift-connector" },
@@ -3336,6 +3345,9 @@ ollama = [
 openai = [
     { name = "openai" },
 ]
+oracle = [
+    { name = "ibis-framework", extra = ["oracle"] },
+]
 postgres = [
     { name = "ibis-framework", extra = ["postgres"] },
     { name = "paramiko" },
@@ -3399,6 +3411,7 @@ requires-dist = [
     { name = "ibis-framework", extras = ["mssql"], marker = "extra == 'fabric'", specifier = ">=9.0.0" },
     { name = "ibis-framework", extras = ["mssql"], marker = "extra == 'mssql'", specifier = ">=9.0.0" },
     { name = "ibis-framework", extras = ["mysql"], marker = "extra == 'mysql'", specifier = ">=9.0.0" },
+    { name = "ibis-framework", extras = ["oracle"], marker = "extra == 'oracle'", specifier = ">=12.0.0" },
     { name = "ibis-framework", extras = ["postgres"], marker = "extra == 'postgres'", specifier = ">=9.0.0" },
     { name = "ibis-framework", extras = ["postgres"], marker = "extra == 'redshift'", specifier = ">=9.0.0" },
     { name = "ibis-framework", extras = ["snowflake"], marker = "extra == 'snowflake'", specifier = ">=9.0.0" },
@@ -3411,7 +3424,7 @@ requires-dist = [
     { name = "mysql-connector-python", marker = "extra == 'starrocks'", specifier = "==9.5.0" },
     { name = "nao-core", extras = ["all-databases", "all-llms", "notion", "confluence", "semantic-layer", "aws-secrets", "k8s-secrets", "dbt-charts"], marker = "extra == 'all'" },
     { name = "nao-core", extras = ["openai", "anthropic", "mistral", "gemini", "ollama"], marker = "extra == 'all-llms'" },
-    { name = "nao-core", extras = ["postgres", "bigquery", "snowflake", "duckdb", "clickhouse", "databricks", "mysql", "mssql", "athena", "trino", "redshift", "fabric", "starrocks"], marker = "extra == 'all-databases'" },
+    { name = "nao-core", extras = ["postgres", "bigquery", "snowflake", "duckdb", "clickhouse", "databricks", "mysql", "oracle", "mssql", "athena", "trino", "redshift", "fabric", "starrocks"], marker = "extra == 'all-databases'" },
     { name = "notion-client", marker = "extra == 'notion'", specifier = ">=3.1.0,<4" },
     { name = "notion2md", marker = "extra == 'notion'", specifier = ">=2.9.0,<3" },
     { name = "numpy", specifier = ">=1.26.0" },
@@ -3445,7 +3458,7 @@ requires-dist = [
     { name = "sshtunnel", marker = "extra == 'redshift'", specifier = ">=0.4.0" },
     { name = "uvicorn", specifier = ">=0.40.0" },
 ]
-provides-extras = ["postgres", "bigquery", "snowflake", "duckdb", "clickhouse", "databricks", "mysql", "mssql", "athena", "trino", "redshift", "fabric", "starrocks", "openai", "anthropic", "mistral", "gemini", "ollama", "notion", "confluence", "semantic-layer", "dbt-charts", "aws-secrets", "k8s-secrets", "all-databases", "all-llms", "all", "dev"]
+provides-extras = ["postgres", "bigquery", "snowflake", "duckdb", "clickhouse", "databricks", "mysql", "oracle", "mssql", "athena", "trino", "redshift", "fabric", "starrocks", "openai", "anthropic", "mistral", "gemini", "ollama", "notion", "confluence", "semantic-layer", "dbt-charts", "aws-secrets", "k8s-secrets", "all-databases", "all-llms", "all", "dev"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -3865,6 +3878,71 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/6d/c0/4ae7973f3c2cfd2b6e321f1675626f0dab0a97027cc7a297474c9c8f3d04/opentelemetry_semantic_conventions-0.61b0.tar.gz", hash = "sha256:072f65473c5d7c6dc0355b27d6c9d1a679d63b6d4b4b16a9773062cb7e31192a", size = 145755, upload-time = "2026-03-04T14:17:32.664Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/b2/37/cc6a55e448deaa9b27377d087da8615a3416d8ad523d5960b78dbeadd02a/opentelemetry_semantic_conventions-0.61b0-py3-none-any.whl", hash = "sha256:fa530a96be229795f8cef353739b618148b0fe2b4b3f005e60e262926c4d38e2", size = 231621, upload-time = "2026-03-04T14:17:19.33Z" },
+]
+
+[[package]]
+name = "oracledb"
+version = "26.2.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "cryptography" },
+    { name = "typing-extensions" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/89/26/65a7033ab1231dc48a08374dbce6b0c8dd5620b1928d038137172a3a0e04/oracledb-26.2.0.tar.gz", hash = "sha256:de58e608b342b2ca20998904b00e14fb3149ef3b925cefac5f252541868085d4", size = 958947, upload-time = "2026-11-24T17:55:14.01Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/bd/29/a8764fcc46e49e4b8f3b7562c0b53129ac91c4a5f32d4e7b290503137126/oracledb-26.2.0-cp310-cp310-macosx_10_9_universal2.whl", hash = "sha256:43cf33f7125ef4dc8e9acd224fbc8426a22536b2b886650acd33554a4a2e8aa4", size = 4983842, upload-time = "2026-11-24T17:55:19.615Z" },
+    { url = "https://files.pythonhosted.org/packages/05/b4/aca37cf779664a8f71d976975cfaf84f89b0727005ab88ec0d0b7dc66a35/oracledb-26.2.0-cp310-cp310-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:98fb33806eee345fcbdc24aaedb5127962e110ad32f7775248890482db599d9c", size = 2724770, upload-time = "2026-11-24T17:55:21.11Z" },
+    { url = "https://files.pythonhosted.org/packages/fb/71/74636172b404773b5af6dbe762b96d96eaccbad62875727ce1cb08880841/oracledb-26.2.0-cp310-cp310-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:ca0c421f3744becba660adf789a971def6393dbc015988509cb084aec212b077", size = 2924118, upload-time = "2026-11-24T17:55:22.47Z" },
+    { url = "https://files.pythonhosted.org/packages/27/5a/ce8d5f04e313d3b2f95df53c50e53af77c5777dc279c874bad6f935f24b1/oracledb-26.2.0-cp310-cp310-musllinux_1_2_aarch64.whl", hash = "sha256:7055fbfc21dc41dcb9f13f664c4980a27a03e36bc67169944ab4721700e2c10a", size = 2778511, upload-time = "2026-11-24T17:55:23.646Z" },
+    { url = "https://files.pythonhosted.org/packages/7f/9d/dc79d8c1a56d9a63ebdcb66507c4a4f1ad5e336b7e5ba499a4afce359565/oracledb-26.2.0-cp310-cp310-musllinux_1_2_x86_64.whl", hash = "sha256:17cc8c7ae77a6570a03886cc73d7a35286ad94149a664fc083c9ae8b4fa1d4eb", size = 2952529, upload-time = "2026-11-24T17:55:24.836Z" },
+    { url = "https://files.pythonhosted.org/packages/1b/12/4e585c5b5bbd9d7dc2220934840a104c8c4f23831737bd360902cdecb293/oracledb-26.2.0-cp310-cp310-win32.whl", hash = "sha256:fdded139dc1bb26c872bf7f5adc0eac9e886a18214e70ba4a098e37c115df0d8", size = 1676492, upload-time = "2026-11-24T17:55:26.246Z" },
+    { url = "https://files.pythonhosted.org/packages/16/6e/36fa71de0599053b649d18d6d51b5c58d46fe8afd08ed75f18bf30be3ec4/oracledb-26.2.0-cp310-cp310-win_amd64.whl", hash = "sha256:077a12a67ef33c0ed127205bda73a3c0eae3d65ef5a99fc89e8e2a5a84103847", size = 2107629, upload-time = "2026-11-24T17:55:27.316Z" },
+    { url = "https://files.pythonhosted.org/packages/c1/ce/833fd64837e5d0311881696c9f0435b93c094b0d968e10936042b0613b0c/oracledb-26.2.0-cp311-cp311-macosx_10_9_universal2.whl", hash = "sha256:b497dd972926727879ec5aba8e1f54c97f423df07520de7f29b8e7d102df86a2", size = 4931547, upload-time = "2026-11-24T17:55:28.542Z" },
+    { url = "https://files.pythonhosted.org/packages/7a/f2/f753b171a0fa76e6b19e0eae6e7771309ec80b4e55c195068ba1f07a42c6/oracledb-26.2.0-cp311-cp311-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:37c849507a507acd36a3e2c6e17662b7f42d8afa77974a6f4f769d758c35c381", size = 2716885, upload-time = "2026-11-24T17:55:30.652Z" },
+    { url = "https://files.pythonhosted.org/packages/e5/9d/34fc999efaf3c41cd42fbe6a4939ed2e5af0cecceddfef3c91664b12df4f/oracledb-26.2.0-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:3ff0602fb3cd9de606d76b6f8c2c47c028b48d8045ee6782dd682ab4d8db341d", size = 2920695, upload-time = "2026-11-24T17:55:32.093Z" },
+    { url = "https://files.pythonhosted.org/packages/80/05/ed17c4dd70f43ddeae7cb6a0b2cbf607c03c1707da8b6080bf484ed1b6fa/oracledb-26.2.0-cp311-cp311-musllinux_1_2_aarch64.whl", hash = "sha256:e6235b81246fb59aca5f8fa2e6d69b3df0ff0a9cc9ce3bba8f2c4da16e1ccaf9", size = 2771872, upload-time = "2026-11-24T17:55:33.298Z" },
+    { url = "https://files.pythonhosted.org/packages/cd/c4/3d0f898e2c9bb6ca8a915989b74848f61ef9f1f1efd3c8b41e6604ce790f/oracledb-26.2.0-cp311-cp311-musllinux_1_2_x86_64.whl", hash = "sha256:5013f910ef2bc411dee225992570544f50f29b552e0e6d22a312bb0c10958765", size = 2950920, upload-time = "2026-11-24T17:55:34.576Z" },
+    { url = "https://files.pythonhosted.org/packages/39/d5/791d0846feb21025b1955f44897c6530af1f283b0e96f2b7570ade9e92b5/oracledb-26.2.0-cp311-cp311-win32.whl", hash = "sha256:0273c79e51d06c4029a109ad7c6e4de0c08774befb89c70330dba41eef42388c", size = 1673595, upload-time = "2026-11-24T17:55:37.415Z" },
+    { url = "https://files.pythonhosted.org/packages/fd/44/056c92206ed700ca40963dfcd6e090d4ba57ba15d023c52306b6b4c6d7d3/oracledb-26.2.0-cp311-cp311-win_amd64.whl", hash = "sha256:a5529f15b53118fe8ff3b27d0c54d65c1edc88a6fb70b4aa4ffd37844e4a7eee", size = 2113359, upload-time = "2026-11-24T17:55:38.513Z" },
+    { url = "https://files.pythonhosted.org/packages/70/95/8122c90803545a115a8ab87aeeb30c054862c5a9be7a91bd0101499e3d6e/oracledb-26.2.0-cp311-cp311-win_arm64.whl", hash = "sha256:044f9438ac991431416dbd2cc953ddd663f656ea6ad05cc696d089a182921cfc", size = 1839839, upload-time = "2026-11-24T17:55:39.771Z" },
+    { url = "https://files.pythonhosted.org/packages/eb/09/5939dd2233be15741eb301be52b56b4ad14e8e11bc7c1df08182fb614b7a/oracledb-26.2.0-cp312-cp312-macosx_10_13_universal2.whl", hash = "sha256:6820c169968b0f4dcbc3ed57fff66a80c1382005d55bc8caeec8ea9c59f18146", size = 5041484, upload-time = "2026-11-24T17:55:40.975Z" },
+    { url = "https://files.pythonhosted.org/packages/cb/75/75bbb24da7709fb6cffc114c984cd12b944f3b75526f51fbeecc3d72a827/oracledb-26.2.0-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:50c85b20df8a701b54c1d1be0af645b24a1ba59ffb7a1544d26155663565ac4f", size = 2534830, upload-time = "2026-11-24T17:55:42.515Z" },
+    { url = "https://files.pythonhosted.org/packages/c2/dd/fd63805e7475c6994a390f35114800410155be9295a54f7de4f367b544d2/oracledb-26.2.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:ac30488b86619b5a54e6276fd60e38f9bc07439c4a75c79f862a008623e471e1", size = 2757353, upload-time = "2026-11-24T17:55:43.771Z" },
+    { url = "https://files.pythonhosted.org/packages/c9/24/f2a29725af53c14b44bca2a78c674454f368833d1f60b95b0783cce4a80a/oracledb-26.2.0-cp312-cp312-musllinux_1_2_aarch64.whl", hash = "sha256:44e7fc01e0c6fe43eb78d91486264ea194f666d3fb8c16f898985dd3cb876846", size = 2581335, upload-time = "2026-11-24T17:55:44.958Z" },
+    { url = "https://files.pythonhosted.org/packages/97/5f/72481928d1402d9476bc6aea681c44c440c6a93fde659fbb31d52c2d9a36/oracledb-26.2.0-cp312-cp312-musllinux_1_2_x86_64.whl", hash = "sha256:984fb1864a1c291a7285a97916c0fe7b594c749a7626e07e153f733c9184b146", size = 2782967, upload-time = "2026-11-24T17:55:46.511Z" },
+    { url = "https://files.pythonhosted.org/packages/7b/d4/454d1d1cf0b001ba3361ac46e6b9ce594db4bcb47b1fa7f2c451ccd10b80/oracledb-26.2.0-cp312-cp312-win32.whl", hash = "sha256:94ce7fbb42e8b3e48fc7cd69db03af0a1e9ff3e6c16b4bd9f686094b5c45d104", size = 1636982, upload-time = "2026-11-24T17:55:47.963Z" },
+    { url = "https://files.pythonhosted.org/packages/ff/ab/f17e37352e5a62955ad2d7aa8df44d41872bfea4e25d3c66197f173ab158/oracledb-26.2.0-cp312-cp312-win_amd64.whl", hash = "sha256:87361bf03069f3f510aab86d57bdae9db3039c53ab89e617ee5f062b2e367189", size = 2027332, upload-time = "2026-11-24T17:55:49.33Z" },
+    { url = "https://files.pythonhosted.org/packages/10/8c/80542f99e2bbef1fa68925c6e6c8713aade75483c446f038223dd0eb4033/oracledb-26.2.0-cp312-cp312-win_arm64.whl", hash = "sha256:bed408d3fd02ce7343db06d4bb83e6799e360dba2ccb2de19f989f71cbe6238d", size = 1736591, upload-time = "2026-11-24T17:55:50.505Z" },
+    { url = "https://files.pythonhosted.org/packages/3a/65/824cd6ded7e2f626f82b1b3b045dd72c2f159c7cfee6671225bc8c7e3f1a/oracledb-26.2.0-cp313-cp313-macosx_10_13_universal2.whl", hash = "sha256:c38e4b5c6042adb3f8270ccc0e2403c2f321cad8d7205adc24db8480f2effcf0", size = 5040694, upload-time = "2026-11-24T17:55:51.649Z" },
+    { url = "https://files.pythonhosted.org/packages/48/b4/313cc7a7764d7824dc6a36e30339253ae4fa550023df010ea8b9165eb9e0/oracledb-26.2.0-cp313-cp313-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:f859e15d99442fa32dfe1a8c07600b7952fa1dfad8c3b23cf7d8752703886182", size = 2529868, upload-time = "2026-11-24T17:55:52.982Z" },
+    { url = "https://files.pythonhosted.org/packages/24/23/0eb9a5705e5b672de614144d62508cae6b7d77e9c9c155db1b925e07029b/oracledb-26.2.0-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:aecaf563460e7a93dbf8f0257d831e765eff5f4af7b8c97b27fce1d69d19b948", size = 2734255, upload-time = "2026-11-24T17:55:54.164Z" },
+    { url = "https://files.pythonhosted.org/packages/5a/38/5b7c824120c27d7d40c4159bcd0063880f0794c33e5317555d87cfe617a7/oracledb-26.2.0-cp313-cp313-musllinux_1_2_aarch64.whl", hash = "sha256:bd1d1e49cf793daaaaa8e4d1e537cbbc9141740d75cc6ab6cfab39ed75d299f5", size = 2584486, upload-time = "2026-11-24T17:55:55.663Z" },
+    { url = "https://files.pythonhosted.org/packages/c6/d9/764bcc064b69e4f1ad95ec3731fc42c09562b2782d13464ac84405e82860/oracledb-26.2.0-cp313-cp313-musllinux_1_2_x86_64.whl", hash = "sha256:3dc30848b0ede62cd103c1e456f125ae94489889e529d0fe193e5772239609e9", size = 2763102, upload-time = "2026-11-24T17:55:56.99Z" },
+    { url = "https://files.pythonhosted.org/packages/55/de/39c1a4286105c53de9ae16e1403a6a3242404ffe7aa2fecf472b59384096/oracledb-26.2.0-cp313-cp313-win32.whl", hash = "sha256:0f51fca81fa27b8c5c4171d8f6809f7c6ae73246d2af8777060e1156a9191b2a", size = 1635053, upload-time = "2026-11-24T17:55:58.185Z" },
+    { url = "https://files.pythonhosted.org/packages/b4/e9/46b8b510c0d96fb65cd0e044f063458469151fa6ff8b91b44b92a3d4e060/oracledb-26.2.0-cp313-cp313-win_amd64.whl", hash = "sha256:4bb4e2d9834832bc2b905801440c15c1ec7256bdec4fc8ecbbd0407baec88102", size = 2024403, upload-time = "2026-11-24T17:55:59.275Z" },
+    { url = "https://files.pythonhosted.org/packages/2b/34/6cef1e46419740d44b0a231881c63e7ca0998072957509181ee007a61f3a/oracledb-26.2.0-cp313-cp313-win_arm64.whl", hash = "sha256:2e1cc5105b46e19b33f4a10e63a19e83a061b47adf57d064fb5bb2261ef05e2d", size = 1735949, upload-time = "2026-11-24T17:56:00.824Z" },
+    { url = "https://files.pythonhosted.org/packages/d8/78/d39dc44d783dcf8318721ccadae4e70e2628f01e02633997a48666623c7b/oracledb-26.2.0-cp314-cp314-macosx_10_15_universal2.whl", hash = "sha256:79a05cdf76de3a2551b07df63b88fc52acd4ff82022958edd6863b2a8e543e6b", size = 5088742, upload-time = "2026-11-24T17:56:01.992Z" },
+    { url = "https://files.pythonhosted.org/packages/03/04/25476d355a715831b42032531bf3c8e8b31b3ba54f0ce6faf5ea36139cee/oracledb-26.2.0-cp314-cp314-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:4479a3dbd77275b0870c974c0f07424f67e0c1a449fafc5194109eaf1ca104b3", size = 2572997, upload-time = "2026-11-24T17:56:03.428Z" },
+    { url = "https://files.pythonhosted.org/packages/a4/64/e88c3bf48ef9839eaab0581b745281c7ac543821ecc3ed310681a13f36f6/oracledb-26.2.0-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:1d36a446fdde74fa6fc884c32acd9ecc29346d23c3e786069a788bc8a3d4b131", size = 2752993, upload-time = "2026-11-24T17:56:04.724Z" },
+    { url = "https://files.pythonhosted.org/packages/2b/62/a9f99fea1b1a88004d86f10933f2a9305cd473de0731f22fa08c43806940/oracledb-26.2.0-cp314-cp314-musllinux_1_2_aarch64.whl", hash = "sha256:0f574c896b0fbf378058515e330b3a89e660c462c63ef74fa487ddd492ebdd42", size = 2630123, upload-time = "2026-11-24T17:56:06.145Z" },
+    { url = "https://files.pythonhosted.org/packages/ec/1a/f726c0bb514ecafa4c2e8ab4b57b83bbdd2243be81cbf823755880eb776f/oracledb-26.2.0-cp314-cp314-musllinux_1_2_x86_64.whl", hash = "sha256:3bd5621098143319db7111c0c678b344069215ddc84a540bbe0dd211e45c3b2c", size = 2782800, upload-time = "2026-11-24T17:56:07.516Z" },
+    { url = "https://files.pythonhosted.org/packages/b9/af/46c384e12f4484f9c4f5d9cadfc8f7ffc73fc40643db88c31efb508e12c1/oracledb-26.2.0-cp314-cp314-win32.whl", hash = "sha256:1b39b487e463f4c5b5d90c840fe081c6db0fc3990a0dfbf94dcf79685ef5046c", size = 1659598, upload-time = "2026-11-24T17:56:08.801Z" },
+    { url = "https://files.pythonhosted.org/packages/44/51/df7716fac600c86eed6ad415fc2875331f78d55a865a54c1b0b6a66002cb/oracledb-26.2.0-cp314-cp314-win_amd64.whl", hash = "sha256:9ac8300c69cc0f18bf496e0ad43eb0b655d60337d49eada5ab6933a0cea0fb74", size = 2084775, upload-time = "2026-11-24T17:56:10.428Z" },
+    { url = "https://files.pythonhosted.org/packages/cd/b4/723b73afef9a0f68738cb68c7b2ab980967f418efa8c482208c1d24305b2/oracledb-26.2.0-cp314-cp314-win_arm64.whl", hash = "sha256:f40ec2ba80217e1902b0dec8de76a7c3f9801325efbca7192fa7897bfadad468", size = 1794114, upload-time = "2026-11-24T17:56:11.603Z" },
+    { url = "https://files.pythonhosted.org/packages/a3/e2/9c591c966a9a79576917bda3d4c8c6d5abf15781d8de9589cb20306a80ff/oracledb-26.2.0-cp315-cp315-macosx_10_15_universal2.whl", hash = "sha256:d4c1232cca3489c46d96e425637cc1adb1c5af5790850c6d02214f1d7181cf07", size = 5087448, upload-time = "2026-11-24T17:56:12.817Z" },
+    { url = "https://files.pythonhosted.org/packages/be/a4/f5ec771cd0ca93392ba0557750e70fa3864a4cb065bb893ec7f4972b70ec/oracledb-26.2.0-cp315-cp315-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:1b039ef77ff6bd2e282d507789f977d82848ede66ade73d38a45e88bb5b48a49", size = 2574082, upload-time = "2026-11-24T17:56:14.073Z" },
+    { url = "https://files.pythonhosted.org/packages/fb/c2/1e9daf87c28cdd7ac35681239a9e4a54b34ed5e2084518526dd79b17ce8a/oracledb-26.2.0-cp315-cp315-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:7b8488be95770b43f9a572fe82aa4f55c2e18cee82cd093f0439e68786135c96", size = 2772640, upload-time = "2026-11-24T17:56:15.385Z" },
+    { url = "https://files.pythonhosted.org/packages/21/d9/da8531e26285beda6e939333f469ce7407f56c3687d2d170deb95221349e/oracledb-26.2.0-cp315-cp315-musllinux_1_2_aarch64.whl", hash = "sha256:6ac66528dc5a4d64fd9d5bb7a56439de15335f80b993f6eeda08e74cef051669", size = 2631747, upload-time = "2026-11-24T17:56:16.547Z" },
+    { url = "https://files.pythonhosted.org/packages/7e/b3/b92d76a25e7ef4a0c2630f5e03779215b6130bc3ba2553f23528736f7ec3/oracledb-26.2.0-cp315-cp315-musllinux_1_2_x86_64.whl", hash = "sha256:888c979a4a5b6015220ea85cade665804f70776cc38f311e0fd91e8a3c2fccf0", size = 2801063, upload-time = "2026-11-24T17:56:18.374Z" },
+    { url = "https://files.pythonhosted.org/packages/ef/69/a43aab7c496b66ddb8e22c994f1069ba5fdf80edab9ed246084fe122dbd1/oracledb-26.2.0-cp315-cp315-win32.whl", hash = "sha256:21ca563866e2c8d074894707b82da4412bb6af6525c08af411e7e713473a8b03", size = 1656695, upload-time = "2026-11-24T17:56:19.666Z" },
+    { url = "https://files.pythonhosted.org/packages/43/b5/ccf7df3f697d55bfbe9de2cb34895ef9077fd47979f942d157f2d9a91268/oracledb-26.2.0-cp315-cp315-win_amd64.whl", hash = "sha256:4dbdda93a9f68084302b8497961970b8a34fc122a04b157a04612f3d2e630453", size = 2084508, upload-time = "2026-11-24T17:56:20.824Z" },
+    { url = "https://files.pythonhosted.org/packages/62/e2/62c64e9ffa64f7ed8d97b61d3043be63f22e7a7318335bb462a6326bb6ac/oracledb-26.2.0-cp315-cp315-win_arm64.whl", hash = "sha256:afd902b4eebe5520013489cf6749b029c86d81401745e789ad40e0a3ebb6406d", size = 1795593, upload-time = "2026-11-24T17:56:22.06Z" },
+    { url = "https://files.pythonhosted.org/packages/06/c3/b78975b2aa92ecccca1440babd07e987127b6e713fa39d8c1fac7348fb33/oracledb-26.2.0-graalpy312-graalpy250_312_native-macosx_11_0_arm64.whl", hash = "sha256:c3cc04955bfb70c3c5bfe3c1111fb6b9d836f8636e722238b984c23a2e9541b7", size = 2484852, upload-time = "2026-11-24T17:56:23.297Z" },
+    { url = "https://files.pythonhosted.org/packages/7b/db/1e09b009d4b7e182ebb6c38184c1b7ee4a1de2fce4b924548505db63a2cc/oracledb-26.2.0-graalpy312-graalpy250_312_native-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:fa7281713cb4ac93e579b7cf456301f4727526e4caca2344213499c26ea67976", size = 2465688, upload-time = "2026-11-24T17:56:24.735Z" },
+    { url = "https://files.pythonhosted.org/packages/e3/16/9857cca20455355b1ea65a5827e49b2993593a0ac34d575036ca0ede801d/oracledb-26.2.0-graalpy312-graalpy250_312_native-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:633d57353ff32ef566625ed6cf540eadf23201a0b1bba0a368579838aa39d5f5", size = 2724835, upload-time = "2026-11-24T17:56:25.845Z" },
+    { url = "https://files.pythonhosted.org/packages/00/61/a8b91047e9307b5f8bb86391c416c12067b997950017767b71e92f6e54c3/oracledb-26.2.0-graalpy313-graalpy253_313_native-macosx_11_0_arm64.whl", hash = "sha256:df47d59bb83f36ba0233d50938955a6f99b56b28e5a89aa755c47ddcba564cc0", size = 2480227, upload-time = "2026-11-24T17:56:27.166Z" },
+    { url = "https://files.pythonhosted.org/packages/35/b2/991bcf47bed995597c4e5e1fcba4fd5f759462a841542ad05b439fe7146b/oracledb-26.2.0-graalpy313-graalpy253_313_native-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:f8c455046d81517a3846a8b4362105fc06e50da3dc096da7fea554c551f4dd13", size = 2449995, upload-time = "2026-11-24T17:56:28.497Z" },
+    { url = "https://files.pythonhosted.org/packages/df/55/2c8032cc645e07a8ff607a0b50d7324d3464a6d7e57a09981e814198986c/oracledb-26.2.0-graalpy313-graalpy253_313_native-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:3bf287c13bfe3979ba80716a69b1c1a576d76952361267053db27f969e51f694", size = 2706145, upload-time = "2026-11-24T17:56:30.042Z" },
 ]
 
 [[package]]

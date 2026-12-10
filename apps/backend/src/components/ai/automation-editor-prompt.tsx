@@ -31,10 +31,19 @@ function AutomationEditorPrompt({ isSaved }: { isSaved: boolean }) {
 					<Code>specFolder</Code> to name the tool and its inputs precisely, and warn the user about a server
 					that is not ready.
 				</ListItem>
-				<ListItem>
-					Change it with <Code>update_automation</Code>, passing only the fields to change. Changes appear in
-					the form right away, but nothing is saved until the user saves it: say so once you are done.
-				</ListItem>
+				{isSaved ? (
+					<ListItem>
+						Change it with <Code>update_automation</Code>, passing only the fields to change. Changes appear
+						in the form right away, unsaved. Once the requested changes are made, save them with{' '}
+						<Code>save_automation</Code> so they take effect, rather than asking the user to save. Leave
+						them unsaved only when the user wants to review them first.
+					</ListItem>
+				) : (
+					<ListItem>
+						Change it with <Code>update_automation</Code>, passing only the fields to change. Changes appear
+						in the form right away, but nothing is saved until the user saves it: say so once you are done.
+					</ListItem>
+				)}
 				<ListItem>
 					Act on clear requests without asking for confirmation, and briefly sum up what you changed. Ask
 					first when a change would drop what the user wrote, like most of the prompt or its recipients.

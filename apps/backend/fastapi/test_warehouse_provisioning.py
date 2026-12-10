@@ -1,5 +1,6 @@
 import importlib
 import json
+import socket
 from unittest.mock import MagicMock, Mock
 
 import pytest
@@ -111,6 +112,17 @@ SCALAR_WAREHOUSE_CASES = [
             "password": "secret",
         },
         id="mysql",
+    ),
+    pytest.param(
+        "oracle",
+        {
+            "host": "oracle.example.com",
+            "port": 1521,
+            "service_name": "reporting",
+            "user": "nao",
+            "password": "secret",
+        },
+        id="oracle",
     ),
     pytest.param(
         "redshift",
@@ -328,6 +340,7 @@ def test_infer_warehouse_error_fields(provider, message, expected):
 
 
 def test_validate_warehouse_credentials_returns_sorted_inventory(monkeypatch):
+    monkeypatch.delenv("NAO_MODE", raising=False)
     connection = Mock()
     connection.list_tables.side_effect = lambda database: {
         "sales": ["orders", "customers"],
@@ -352,6 +365,8 @@ def test_validate_warehouse_credentials_returns_sorted_inventory(monkeypatch):
 
 
 def test_validate_warehouse_credentials_skips_inaccessible_schemas(monkeypatch):
+    monkeypatch.delenv("NAO_MODE", raising=False)
+
     def list_tables(database):
         if database == "restricted":
             raise RuntimeError("table discovery failed")
@@ -370,6 +385,91 @@ def test_validate_warehouse_credentials_skips_inaccessible_schemas(monkeypatch):
     ) == [{"schema": "public", "tables": ["users"]}]
 
     connection.disconnect.assert_called_once_with()
+
+
+def test_cloud_validation_rechecks_public_host_before_connecting(monkeypatch):
+    connection = Mock()
+    config = Mock()
+    config.connect.return_value = connection
+    config.get_schemas.return_value = []
+    getaddrinfo = Mock(return_value=[(None, None, None, "", ("52.10.20.30", 0))])
+    monkeypatch.setenv("NAO_MODE", "cloud")
+    monkeypatch.setattr(
+        "warehouse_provisioning.parse_database_config", lambda _: config
+    )
+    monkeypatch.setattr("warehouse_provisioning.socket.getaddrinfo", getaddrinfo)
+
+    assert (
+        validate_warehouse_credentials(
+            "postgres",
+            {**POSTGRES_REQUEST["credentials"], "host": "db.example.com"},
+        )
+        == []
+    )
+
+    getaddrinfo.assert_called_once_with("db.example.com", None, type=socket.SOCK_STREAM)
+    config.connect.assert_called_once_with()
+    connection.disconnect.assert_called_once_with()
+
+
+def test_cloud_validation_rejects_rebound_private_host(monkeypatch):
+    config = Mock()
+    monkeypatch.setenv("NAO_MODE", "cloud")
+    monkeypatch.setattr(
+        "warehouse_provisioning.parse_database_config", lambda _: config
+    )
+    monkeypatch.setattr(
+        "warehouse_provisioning.socket.getaddrinfo",
+        lambda *_args, **_kwargs: [(None, None, None, "", ("169.254.169.254", 0))],
+    )
+
+    with pytest.raises(ValueError, match="use a public address"):
+        validate_warehouse_credentials(
+            "postgres",
+            {**POSTGRES_REQUEST["credentials"], "host": "db.example.com"},
+        )
+
+    config.connect.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("token_uri", "is_allowed"),
+    [
+        ("https://oauth2.googleapis.com/token", True),
+        ("http://10.0.0.8/internal/action", False),
+    ],
+)
+def test_cloud_validation_requires_canonical_bigquery_token_uri(
+    monkeypatch, token_uri, is_allowed
+):
+    connection = Mock()
+    config = Mock()
+    config.connect.return_value = connection
+    config.get_schemas.return_value = []
+    monkeypatch.setenv("NAO_MODE", "cloud")
+    monkeypatch.setattr(
+        "warehouse_provisioning.parse_database_config", lambda _: config
+    )
+
+    credentials = {
+        "project_id": "nao-analytics",
+        "credentials_json": json.dumps(
+            {
+                **BIGQUERY_CREDENTIALS_JSON,
+                "token_uri": token_uri,
+            }
+        ),
+    }
+    if is_allowed:
+        assert validate_warehouse_credentials("bigquery", credentials) == []
+        config.connect.assert_called_once_with()
+        connection.disconnect.assert_called_once_with()
+        return
+
+    with pytest.raises(ValueError, match="credentials_json.token_uri"):
+        validate_warehouse_credentials("bigquery", credentials)
+
+    config.connect.assert_not_called()
 
 
 def test_validate_notion_context_returns_accessible_pages(monkeypatch):

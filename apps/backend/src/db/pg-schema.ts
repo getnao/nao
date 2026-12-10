@@ -473,19 +473,23 @@ export const projectDiscordLink = pgTable(
 	],
 );
 
-export const projectWarehouseCredentials = pgTable('project_warehouse_credentials', {
-	projectId: text('project_id')
-		.notNull()
-		.primaryKey()
-		.references(() => project.id, { onDelete: 'cascade' }),
-	provider: text('provider').$type<WarehouseProvider>().notNull(),
-	encryptedCredentials: text('encrypted_credentials').notNull(),
-	createdAt: timestamp('created_at').defaultNow().notNull(),
-	updatedAt: timestamp('updated_at')
-		.defaultNow()
-		.$onUpdate(() => new Date())
-		.notNull(),
-});
+export const projectWarehouseCredentials = pgTable(
+	'project_warehouse_credentials',
+	{
+		projectId: text('project_id')
+			.notNull()
+			.references(() => project.id, { onDelete: 'cascade' }),
+		connectionName: text('connection_name').notNull(),
+		provider: text('provider').$type<WarehouseProvider>().notNull(),
+		encryptedCredentials: text('encrypted_credentials').notNull(),
+		createdAt: timestamp('created_at').defaultNow().notNull(),
+		updatedAt: timestamp('updated_at')
+			.defaultNow()
+			.$onUpdate(() => new Date())
+			.notNull(),
+	},
+	(t) => [primaryKey({ columns: [t.projectId, t.connectionName] })],
+);
 
 export const warehouseProvisioningJob = pgTable(
 	'warehouse_provisioning_job',

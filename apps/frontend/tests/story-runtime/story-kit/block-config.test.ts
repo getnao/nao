@@ -59,6 +59,17 @@ describe('story-kit chart legend config', () => {
 	});
 });
 
+describe('story-kit chart height config', () => {
+	it('preserves height through rendering and visual edits', () => {
+		const original = chartBlockConfig('bar', 'q1', 'Inspections', RESOLVED, {});
+		const resized = chartBlockConfig('bar', 'q1', 'Inspections', RESOLVED, { height: 500 });
+		const block = { component: 'BarChart' as const, props: {} };
+
+		expect(kitBlockFromConfig(resized).props.height).toBe(500);
+		expect(diffKitBlock(block, original, resized)).toEqual({ set: { height: 500 }, unset: [] });
+	});
+});
+
 describe('resolveChart', () => {
 	it('leaves the breakdown column out of the series it picks on its own', () => {
 		const rows = [{ month: 'jan', country_id: 33, revenue: 120 }];

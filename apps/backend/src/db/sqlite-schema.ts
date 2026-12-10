@@ -495,21 +495,25 @@ export const projectDiscordLink = sqliteTable(
 	],
 );
 
-export const projectWarehouseCredentials = sqliteTable('project_warehouse_credentials', {
-	projectId: text('project_id')
-		.notNull()
-		.primaryKey()
-		.references(() => project.id, { onDelete: 'cascade' }),
-	provider: text('provider').$type<WarehouseProvider>().notNull(),
-	encryptedCredentials: text('encrypted_credentials').notNull(),
-	createdAt: integer('created_at', { mode: 'timestamp_ms' })
-		.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
-		.notNull(),
-	updatedAt: integer('updated_at', { mode: 'timestamp_ms' })
-		.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
-		.$onUpdate(() => new Date())
-		.notNull(),
-});
+export const projectWarehouseCredentials = sqliteTable(
+	'project_warehouse_credentials',
+	{
+		projectId: text('project_id')
+			.notNull()
+			.references(() => project.id, { onDelete: 'cascade' }),
+		connectionName: text('connection_name').notNull(),
+		provider: text('provider').$type<WarehouseProvider>().notNull(),
+		encryptedCredentials: text('encrypted_credentials').notNull(),
+		createdAt: integer('created_at', { mode: 'timestamp_ms' })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+		updatedAt: integer('updated_at', { mode: 'timestamp_ms' })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.$onUpdate(() => new Date())
+			.notNull(),
+	},
+	(t) => [primaryKey({ columns: [t.projectId, t.connectionName] })],
+);
 
 export const warehouseProvisioningJob = sqliteTable(
 	'warehouse_provisioning_job',

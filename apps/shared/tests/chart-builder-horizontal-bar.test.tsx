@@ -2,6 +2,7 @@ import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
 import { buildChart, type BuildChartProps } from '../src/chart-builder';
+import { MAX_CHART_HEIGHT, resolveHorizontalBarHeightLayout } from '../src/chart-types';
 import { findChartElement, findChartElements, renderChart } from './helpers/chart-elements';
 
 const DENSE_CUSTOMERS = Array.from({ length: 60 }, (_, index) => ({
@@ -331,6 +332,53 @@ describe('buildChart horizontal bars', () => {
 			Array.from({ length: rowCount }, (_, index) => `User ${index + 1}`),
 		);
 		expect(readHorizontalBarValueLabels(html)).toHaveLength(rowCount);
+	});
+
+	it('allocates enough automatic height to label every row and supports top x-axis orientation', () => {
+		const layout = resolveHorizontalBarHeightLayout({
+			chartType: 'horizontal_bar',
+			rowCount: DENSE_CUSTOMERS.length,
+			defaultHeight: 400,
+		});
+		const chart = buildHorizontalBarChart({ data: DENSE_CUSTOMERS, xAxisOrientation: 'top' });
+		const html = renderChart(chart, 760, layout?.contentHeight ?? 0);
+
+		expect(layout).toEqual({ contentHeight: 1160, viewportHeight: 800, scrolls: true });
+		expect(findChartElement(chart, 'XAxis')?.props.orientation).toBe('top');
+		expect(readHorizontalBarCategoryTicks(html)).toHaveLength(DENSE_CUSTOMERS.length);
+		expect(readHorizontalBarValueLabels(html)).toHaveLength(DENSE_CUSTOMERS.length);
+	});
+
+	it.each([
+		['few rows inside default height', { chartType: 'horizontal_bar', rowCount: 6, defaultHeight: 288 }, undefined],
+		[
+			'explicit short height becomes a scroll viewport',
+			{ chartType: 'horizontal_bar', rowCount: 60, requestedHeight: 250, defaultHeight: 400 },
+			{ contentHeight: 1160, viewportHeight: 250, scrolls: true },
+		],
+		[
+			'huge row count caps content height at MAX_CHART_HEIGHT',
+			{ chartType: 'horizontal_bar', rowCount: 1000, defaultHeight: 400 },
+			{ contentHeight: MAX_CHART_HEIGHT, viewportHeight: 800, scrolls: true },
+		],
+		[
+			'disabled viewport cap avoids auto-scroll when height is unset',
+			{ chartType: 'horizontal_bar', rowCount: 60, defaultHeight: 400, maxViewportHeight: null },
+			{ contentHeight: 1160, viewportHeight: 1160, scrolls: false },
+		],
+		[
+			'disabled auto viewport cap still respects explicit height',
+			{
+				chartType: 'horizontal_bar',
+				rowCount: 60,
+				requestedHeight: 300,
+				defaultHeight: 400,
+				maxViewportHeight: null,
+			},
+			{ contentHeight: 1160, viewportHeight: 300, scrolls: true },
+		],
+	])('computes horizontal bar layout for %s', (_label, options, expected) => {
+		expect(resolveHorizontalBarHeightLayout(options)).toEqual(expected);
 	});
 
 	it('keeps value labels inside a dense horizontal bar chart', () => {

@@ -250,6 +250,7 @@ function AutomationDetailPage() {
 						enabled: automation.enabled,
 						scheduleDescription: automation.scheduleDescription,
 						cron: automation.cron,
+						timezone: automation.timezone,
 						webhookEnabled: automation.webhookEnabled,
 						eventTriggers: automation.eventTriggers,
 						nextRunAt: automation.scheduledJob?.runAt,
@@ -420,7 +421,11 @@ function PreviousRunRow({
 					</Badge>
 				</div>
 			</div>
-			{run.errorMessage && <p className='mt-2 text-xs text-destructive'>{run.errorMessage}</p>}
+			{run.errorMessage && (
+				<p className='mt-2 line-clamp-3 text-xs text-destructive wrap-anywhere' title={run.errorMessage}>
+					{run.errorMessage}
+				</p>
+			)}
 			{run.integrationResults.length > 0 && (
 				<IntegrationResultIcons runId={run.id} results={run.integrationResults} />
 			)}

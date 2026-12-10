@@ -3,10 +3,18 @@ import {
 	applyBreakdown,
 	buildSeriesChartConfig,
 	buildSeriesLegendPayload,
+	countPlottedRows,
 	seriesColorAt,
 	useSeriesVisibility,
 } from '@nao/shared/chart-series';
-import { isBuiltinChartType, isComboChart, isPercentStackedChartType, isPieChart } from '@nao/shared/chart-types';
+import {
+	DEFAULT_CHAT_CHART_HEIGHT,
+	isBuiltinChartType,
+	isComboChart,
+	isPercentStackedChartType,
+	isPieChart,
+	resolveHorizontalBarHeightLayout,
+} from '@nao/shared/chart-types';
 import { partAttributes } from '@nao/shared/story-parts';
 import { appendBlockToStoryCode } from '@nao/shared/story-tabs';
 import { displayChart } from '@nao/shared/tools';
@@ -84,6 +92,10 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 	const [viewMode, setViewMode] = useState<ViewMode>('chart');
 	const storyIds = useStoryIds();
 	const normalSize = useMemo(() => (document.querySelector('[data-selection-container]') ? true : false), []);
+	const chartHeight =
+		chartConfig?.chart_type === 'kpi_card' || chartConfig?.height === undefined
+			? undefined
+			: displayChart.clampChartHeight(chartConfig.height);
 	const { mutate: logDownload } = useMutation(trpc.analyticsEvent.logChatDownload.mutationOptions());
 
 	const { mutate: addToStory } = useMutation(
@@ -292,7 +304,15 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 	};
 
 	const isKpiChartView = viewMode === 'chart' && chartConfig.chart_type === 'kpi_card';
-	const hasFixedHeight = chartConfig.chart_type !== 'kpi_card' && !normalSize;
+	const plottedRowCount = countPlottedRows(filteredData, chartConfig.x_axis_key, chartConfig.breakdown_key);
+	const horizontalBarLayout = resolveHorizontalBarHeightLayout({
+		chartType: chartConfig.chart_type,
+		rowCount: plottedRowCount,
+		requestedHeight: chartHeight,
+		defaultHeight: DEFAULT_CHAT_CHART_HEIGHT,
+	});
+	const resolvedCardHeight = horizontalBarLayout?.viewportHeight ?? chartHeight;
+	const hasFixedAspect = chartConfig.chart_type !== 'kpi_card' && !normalSize && resolvedCardHeight === undefined;
 
 	return (
 		<div
@@ -302,7 +322,7 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 				viewMode === 'chart' ? 'border-transparent hover:border-border' : 'border-border',
 				viewMode === 'chart' ? 'gap-2 px-3' : 'gap-0',
 				isKpiChartView ? 'py-3' : '',
-				hasFixedHeight ? 'aspect-3/2' : '',
+				hasFixedAspect ? 'aspect-3/2' : '',
 			)}
 		>
 			<div
@@ -444,11 +464,23 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 			)}
 
 			{viewMode === 'data' ? (
-				<div className='min-h-0 flex-1 overflow-auto'>
+				<div
+					className={cn('min-h-0 overflow-auto', hasFixedAspect && 'flex-1')}
+					style={resolvedCardHeight !== undefined ? { height: resolvedCardHeight } : undefined}
+				>
 					<SqlResultDisplay output={sourceData} />
 				</div>
 			) : viewMode === 'query' && sqlQuery ? (
-				<SqlQueryDisplay query={sqlQuery} className={cn('min-h-0 flex-1', hasFixedHeight && 'max-h-none')} />
+				resolvedCardHeight !== undefined ? (
+					<div className='flex min-h-0 flex-col' style={{ height: resolvedCardHeight }}>
+						<SqlQueryDisplay query={sqlQuery} className='min-h-0 flex-1 max-h-none' />
+					</div>
+				) : (
+					<SqlQueryDisplay
+						query={sqlQuery}
+						className={cn('min-h-0 flex-1', hasFixedAspect && 'max-h-none')}
+					/>
+				)
 			) : !isBuiltinChartType(chartConfig.chart_type) ? (
 				<CustomChart config={customChartConfig} data={filteredData} />
 			) : (
@@ -472,8 +504,12 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 					hideTotal={chartConfig.hide_total}
 					breakdownKey={chartConfig.breakdown_key}
 					breakdownLimit={chartConfig.breakdown_limit}
+					height={chartHeight}
+					defaultHeight={DEFAULT_CHAT_CHART_HEIGHT}
 					className={isPieChart(chartConfig.chart_type) ? 'flex-1 justify-center' : undefined}
-					chartContentClassName={isPieChart(chartConfig.chart_type) ? 'aspect-4/3' : undefined}
+					chartContentClassName={
+						isPieChart(chartConfig.chart_type) && chartHeight === undefined ? 'aspect-4/3' : undefined
+					}
 				/>
 			)}
 		</div>
@@ -510,6 +546,9 @@ export interface ChartDisplayProps {
 	hideTotal?: boolean;
 	breakdownKey?: string;
 	breakdownLimit?: number;
+	height?: number;
+	defaultHeight?: number;
+	maxAutoViewportHeight?: number | null;
 	kpiLeadingSlot?: React.ReactNode;
 	disableTooltip?: boolean;
 }
@@ -544,6 +583,9 @@ export const ChartDisplay = memo(function ChartDisplay({
 	hideTotal,
 	breakdownKey,
 	breakdownLimit,
+	height: requestedHeight,
+	defaultHeight,
+	maxAutoViewportHeight,
 	kpiLeadingSlot,
 	disableTooltip = false,
 }: ChartDisplayProps) {
@@ -572,6 +614,20 @@ export const ChartDisplay = memo(function ChartDisplay({
 		[dataProp, chartType, xAxisKeyProp, seriesProp, breakdownKey, breakdownLimit],
 	);
 	const data = brokenDown.rows;
+	const horizontalBarLayout = resolveHorizontalBarHeightLayout({
+		chartType,
+		rowCount: data.length,
+		requestedHeight,
+		defaultHeight,
+		maxViewportHeight: maxAutoViewportHeight,
+	});
+	const scrollsVertically = Boolean(horizontalBarLayout?.scrolls);
+	const height =
+		horizontalBarLayout?.viewportHeight ??
+		(chartType === 'kpi_card' || requestedHeight === undefined
+			? undefined
+			: displayChart.clampChartHeight(requestedHeight));
+	const fillsAvailableHeight = normalSize || height !== undefined;
 	const xAxisKey = useMemo(() => resolveDataKey(data, xAxisKeyProp), [data, xAxisKeyProp]);
 	const series = useMemo(
 		() => brokenDown.series.map((s) => ({ ...s, data_key: resolveDataKey(data, s.data_key) })),
@@ -676,6 +732,7 @@ export const ChartDisplay = memo(function ChartDisplay({
 				xAxisKey,
 				xAxisType,
 				xAxisLabel,
+				xAxisOrientation: scrollsVertically ? 'top' : undefined,
 				series: visibleSeries,
 				colorFor,
 				labelFormatter,
@@ -721,7 +778,7 @@ export const ChartDisplay = memo(function ChartDisplay({
 							component={<ChartPlotWidthObserver onWidthChange={handlePlotWidthChange} />}
 						/>
 					),
-					showLegend && chartType !== 'kpi_card' && !useInlineHeader && (
+					showLegend && chartType !== 'kpi_card' && !useInlineHeader && !scrollsVertically && (
 						<ChartLegend
 							key='legend'
 							payload={legendPayload}
@@ -752,6 +809,7 @@ export const ChartDisplay = memo(function ChartDisplay({
 			pieValueKey,
 			xAxisType,
 			xAxisLabel,
+			scrollsVertically,
 			visibleSeries,
 			colorFor,
 			labelFormatter,
@@ -834,14 +892,26 @@ export const ChartDisplay = memo(function ChartDisplay({
 		</div>
 	) : undefined;
 
+	const pinnedLegend =
+		scrollsVertically && showLegend && chartType !== 'kpi_card' && !useInlineHeader ? (
+			<div className='shrink-0 text-xs'>
+				<ChartLegendContent
+					payload={legendPayload}
+					onItemClick={isPie ? undefined : handleToggleSeriesVisibility}
+					onItemDoubleClick={isPie ? undefined : handleIsolateSeries}
+				/>
+			</div>
+		) : undefined;
+
 	return (
 		<div
 			ref={containerRef}
 			className={cn(
 				'flex flex-col items-stretch gap-2 w-full',
-				chartType !== 'kpi_card' && normalSize ? 'h-full' : '',
+				chartType !== 'kpi_card' && fillsAvailableHeight ? 'h-full' : '',
 				className,
 			)}
+			style={height === undefined ? undefined : { height }}
 		>
 			{chartType === 'kpi_card' ? (
 				<>
@@ -851,9 +921,18 @@ export const ChartDisplay = memo(function ChartDisplay({
 			) : (
 				<ChartContainer
 					config={chartConfig}
-					className={cn(normalSize ? 'h-full w-full' : 'w-full', pieCenteringClass, chartContainerClassName)}
-					contentClassName={cn(normalSize ? 'aspect-auto flex-1 min-h-0' : undefined, chartContentClassName)}
+					className={cn(
+						fillsAvailableHeight ? 'h-full w-full' : 'w-full',
+						pieCenteringClass,
+						chartContainerClassName,
+					)}
+					contentClassName={cn(
+						chartContentClassName,
+						fillsAvailableHeight ? 'aspect-auto flex-1 min-h-0' : undefined,
+					)}
 					header={inlineHeader}
+					footer={pinnedLegend}
+					scrollContentHeight={scrollsVertically ? horizontalBarLayout?.contentHeight : undefined}
 				>
 					{chartElement}
 				</ChartContainer>

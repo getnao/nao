@@ -527,12 +527,22 @@ export const getDefaultModelSettings = async (projectId: string): Promise<Defaul
 	return project?.defaultModels ?? null;
 };
 
+/** Keeps the last reset of the users' picked models, which only `resetPinnedChatModels` changes. */
 export const updateDefaultModelSettings = async (
 	projectId: string,
 	settings: DefaultModelSettings,
 ): Promise<DefaultModelSettings> => {
-	await db.update(s.project).set({ defaultModels: settings }).where(eq(s.project.id, projectId)).execute();
-	return settings;
+	const current = await getDefaultModelSettings(projectId);
+	const next: DefaultModelSettings = { ...settings, pinsResetAt: current?.pinsResetAt };
+	await db.update(s.project).set({ defaultModels: next }).where(eq(s.project.id, projectId)).execute();
+	return next;
+};
+
+export const resetPinnedChatModels = async (projectId: string): Promise<DefaultModelSettings> => {
+	const current = await getDefaultModelSettings(projectId);
+	const next: DefaultModelSettings = { mode: 'single', ...current, pinsResetAt: new Date().toISOString() };
+	await db.update(s.project).set({ defaultModels: next }).where(eq(s.project.id, projectId)).execute();
+	return next;
 };
 
 export const updateLlmAccessMode = async (projectId: string, llmAccessMode: LlmAccessMode): Promise<LlmAccessMode> => {
