@@ -431,8 +431,12 @@ export async function saveStoryInPrivateRoot(
 	storyId: string,
 	executor: DBExecutor = db,
 ): Promise<void> {
-	const folderId = await ensurePrivateRoot(userId, projectId, executor);
-	await executor.insert(s.storyFolderItem).values({ storyId, folderId }).onConflictDoNothing().execute();
+	await runSteps(saveStoryInPrivateRootSteps(userId, projectId, storyId), executor);
+}
+
+export function* saveStoryInPrivateRootSteps(userId: string, projectId: string, storyId: string): Steps<void> {
+	const folderId = yield* ensurePrivateRootSteps(userId, projectId);
+	yield* write((executor) => executor.insert(s.storyFolderItem).values({ storyId, folderId }).onConflictDoNothing());
 }
 
 export async function rehomeUnarchivedStory(userId: string, projectId: string, storyId: string): Promise<void> {

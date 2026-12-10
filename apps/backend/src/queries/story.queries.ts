@@ -18,6 +18,7 @@ import {
 
 import s, { type DBStory, type DBStoryDataCache, type DBStoryVersion } from '../db/abstractSchema';
 import { db, type DBExecutor, type DBTransaction } from '../db/db';
+import { rows, runSteps, runStepsInTransaction, type Steps, write } from '../db/query-steps';
 import type { StoryQuerySources } from '../types/story-cache';
 import { getOpenProjectIds } from '../utils/open-projects';
 import { isQuickQuestionForkType } from './chat.queries';
@@ -57,14 +58,22 @@ export async function getStoryByChatAndSlug(
 	slug: string,
 	executor: DBExecutor = db,
 ): Promise<DBStory | null> {
-	const [row] = await executor
+	const [row] = await selectStoryByChatAndSlug(chatId, slug, executor).execute();
+
+	return row ?? null;
+}
+
+function* getStoryByChatAndSlugSteps(chatId: string, slug: string): Steps<DBStory | null> {
+	const [story] = yield* rows((executor) => selectStoryByChatAndSlug(chatId, slug, executor));
+	return story ?? null;
+}
+
+function selectStoryByChatAndSlug(chatId: string, slug: string, executor: DBExecutor) {
+	return executor
 		.select()
 		.from(s.story)
 		.where(and(eq(s.story.chatId, chatId), eq(s.story.slug, slug)))
-		.limit(1)
-		.execute();
-
-	return row ?? null;
+		.limit(1);
 }
 
 export function listCustomStoriesInChat(chatId: string, executor: DBExecutor = db): Promise<DBStory[]> {
@@ -83,12 +92,17 @@ export async function createCustomStory(
 	data: StoryOwnership & { slug: string; title: string },
 	executor: DBExecutor = db,
 ): Promise<DBStory> {
-	const [row] = await executor
-		.insert(s.story)
-		.values({ ...data, format: 'custom' })
-		.returning()
-		.execute();
-	return row;
+	return runSteps(createCustomStorySteps(data), executor);
+}
+
+export function* createCustomStorySteps(data: StoryOwnership & { slug: string; title: string }): Steps<DBStory> {
+	const [story] = yield* rows((executor) =>
+		executor
+			.insert(s.story)
+			.values({ ...data, format: 'custom' })
+			.returning(),
+	);
+	return story;
 }
 
 export async function getStoryById(storyId: string): Promise<DBStory | null> {
@@ -374,43 +388,49 @@ export function isStoryVersionUniqueViolation(error: unknown): boolean {
 	);
 }
 
+type StoryVersionInput = {
+	chatId: string;
+	slug: string;
+	title: string;
+	code: string;
+	action: 'create' | 'update' | 'replace';
+	source: 'assistant' | 'user';
+	basedOnVersion?: number;
+} & VersionProvenance;
+
 export async function createStoryVersion(
-	data: {
-		chatId: string;
-		slug: string;
-		title: string;
-		code: string;
-		action: 'create' | 'update' | 'replace';
-		source: 'assistant' | 'user';
-		basedOnVersion?: number;
-	} & VersionProvenance,
+	data: StoryVersionInput,
 	executor: DBExecutor = db,
 ): Promise<DBStoryVersion & { title: string }> {
-	const story = await getOrCreateStory({ chatId: data.chatId, slug: data.slug, title: data.title }, executor);
+	return runSteps(createStoryVersionSteps(data), executor);
+}
 
-	const nextVersion = executor
-		.select({ v: sql<number>`coalesce(max(${s.storyVersion.version}), 0) + 1` })
-		.from(s.storyVersion)
-		.where(eq(s.storyVersion.storyId, story.id));
+export function* createStoryVersionSteps(data: StoryVersionInput): Steps<DBStoryVersion & { title: string }> {
+	const story = yield* getOrCreateStory({ chatId: data.chatId, slug: data.slug, title: data.title });
 
 	if (data.basedOnVersion !== undefined) {
-		await assertBasedOnLatestVersion(story.id, data.basedOnVersion, executor);
+		yield* assertBasedOnLatestVersion(story.id, data.basedOnVersion);
 	}
 	try {
-		const [created] = await executor
-			.insert(s.storyVersion)
-			.values({
-				storyId: story.id,
-				code: data.code,
-				action: data.action,
-				source: data.source,
-				origin: data.origin,
-				authorId: data.authorId,
-				sourceChatId: data.sourceChatId,
-				version: data.basedOnVersion === undefined ? sql`(${nextVersion})` : data.basedOnVersion + 1,
-			})
-			.returning()
-			.execute();
+		const [created] = yield* rows((executor) => {
+			const nextVersion = executor
+				.select({ v: sql<number>`coalesce(max(${s.storyVersion.version}), 0) + 1` })
+				.from(s.storyVersion)
+				.where(eq(s.storyVersion.storyId, story.id));
+			return executor
+				.insert(s.storyVersion)
+				.values({
+					storyId: story.id,
+					code: data.code,
+					action: data.action,
+					source: data.source,
+					origin: data.origin,
+					authorId: data.authorId,
+					sourceChatId: data.sourceChatId,
+					version: data.basedOnVersion === undefined ? sql`(${nextVersion})` : data.basedOnVersion + 1,
+				})
+				.returning();
+		});
 		return { ...created, title: story.title };
 	} catch (error) {
 		if (data.basedOnVersion !== undefined && isStoryVersionUniqueViolation(error)) {
@@ -444,7 +464,7 @@ export async function createStandaloneVersion(data: {
 		.where(eq(s.storyVersion.storyId, story.id));
 
 	if (data.basedOnVersion !== undefined) {
-		await assertBasedOnLatestVersion(story.id, data.basedOnVersion, db);
+		await runSteps(assertBasedOnLatestVersion(story.id, data.basedOnVersion));
 	}
 	try {
 		const [created] = await db
@@ -478,36 +498,38 @@ export async function createStandaloneStory(data: {
 	source: 'assistant' | 'user';
 	origin: StoryVersionOrigin;
 }): Promise<{ id: string; slug: string; title: string; createdAt: Date; version: number } | null> {
-	return db.transaction(async (tx) => {
-		const [story] = await tx
-			.insert(s.story)
-			.values({
-				projectId: data.projectId,
-				userId: data.userId,
-				slug: data.slug,
-				title: data.title,
-			})
-			.onConflictDoNothing()
-			.returning()
-			.execute();
+	return runStepsInTransaction(function* () {
+		const [story] = yield* rows((executor) =>
+			executor
+				.insert(s.story)
+				.values({
+					projectId: data.projectId,
+					userId: data.userId,
+					slug: data.slug,
+					title: data.title,
+				})
+				.onConflictDoNothing()
+				.returning(),
+		);
 
 		if (!story) {
 			return null;
 		}
 
-		const [version] = await tx
-			.insert(s.storyVersion)
-			.values({
-				storyId: story.id,
-				code: data.code,
-				action: 'create',
-				source: data.source,
-				origin: data.origin,
-				authorId: data.userId,
-				version: 1,
-			})
-			.returning()
-			.execute();
+		const [version] = yield* rows((executor) =>
+			executor
+				.insert(s.storyVersion)
+				.values({
+					storyId: story.id,
+					code: data.code,
+					action: 'create',
+					source: data.source,
+					origin: data.origin,
+					authorId: data.userId,
+					version: 1,
+				})
+				.returning(),
+		);
 
 		return {
 			id: story.id,
@@ -1126,43 +1148,38 @@ async function queryStoriesWithLatestVersion(
 	return query.execute();
 }
 
-async function assertBasedOnLatestVersion(
-	storyId: string,
-	basedOnVersion: number,
-	executor: DBExecutor,
-): Promise<void> {
-	const [latest] = await executor
-		.select({ version: s.storyVersion.version })
-		.from(s.storyVersion)
-		.where(eq(s.storyVersion.storyId, storyId))
-		.orderBy(desc(s.storyVersion.version))
-		.limit(1)
-		.execute();
+function* assertBasedOnLatestVersion(storyId: string, basedOnVersion: number): Steps<void> {
+	const [latest] = yield* rows((executor) =>
+		executor
+			.select({ version: s.storyVersion.version })
+			.from(s.storyVersion)
+			.where(eq(s.storyVersion.storyId, storyId))
+			.orderBy(desc(s.storyVersion.version))
+			.limit(1),
+	);
 	if ((latest?.version ?? 0) !== basedOnVersion) {
 		throw new StoryVersionConflictError();
 	}
 }
 
-async function getOrCreateStory(
-	data: { chatId: string; slug: string; title: string },
-	executor: DBExecutor = db,
-): Promise<DBStory> {
-	const existing = await getStoryByChatAndSlug(data.chatId, data.slug, executor);
+function* getOrCreateStory(data: { chatId: string; slug: string; title: string }): Steps<DBStory> {
+	const existing = yield* getStoryByChatAndSlugSteps(data.chatId, data.slug);
 	if (existing) {
 		return existing;
 	}
 
-	await executor
-		.insert(s.story)
-		.values({ chatId: data.chatId, slug: data.slug, title: data.title })
-		.onConflictDoNothing({ target: [s.story.chatId, s.story.slug] })
-		.execute();
+	yield* write((executor) =>
+		executor
+			.insert(s.story)
+			.values({ chatId: data.chatId, slug: data.slug, title: data.title })
+			.onConflictDoNothing({ target: [s.story.chatId, s.story.slug] }),
+	);
 
-	const row = await getStoryByChatAndSlug(data.chatId, data.slug, executor);
-	if (!row) {
+	const story = yield* getStoryByChatAndSlugSteps(data.chatId, data.slug);
+	if (!story) {
 		throw new Error(`Failed to create or retrieve story: ${data.chatId}/${data.slug}`);
 	}
-	return row;
+	return story;
 }
 
 async function getOrCreateStandaloneStory(data: {
