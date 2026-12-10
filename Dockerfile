@@ -4,7 +4,7 @@
 FROM node:24-slim AS base
 WORKDIR /app
 
-RUN npm install -g bun
+RUN npm install -g bun@1.4.5
 
 # =============================================================================
 # STAGE 2: JS dependency installer (shared across frontend and backend)
