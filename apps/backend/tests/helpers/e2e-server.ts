@@ -11,6 +11,7 @@ import superjson, { type SuperJSONResult } from 'superjson';
 import { afterAll, beforeAll } from 'vitest';
 
 import { type FakeLlmServer, startFakeLlmServer } from './fake-llm-server';
+import { type FakeSmtpServer, startFakeSmtpServer } from './fake-smtp-server';
 
 /** The checkout whose app runs: this one, or the one `e2e:prove` points it at to run the tests on a base branch. */
 export const APP_DIR = process.env.E2E_APP_DIR ?? fileURLToPath(new URL('../../../..', import.meta.url));
@@ -38,15 +39,17 @@ export interface E2eServerOptions {
 
 export interface E2eStack {
 	llm: FakeLlmServer;
+	/** Every email the server sent, when the stack was started with `mail: true`. */
+	mail: FakeSmtpServer;
 	server: E2eServer;
 	client(): E2eClient;
 }
 
 /**
  * Starts a fake LLM and a server for the file, on a fresh SQLite file, or on a fresh database of the Postgres server
- * named by `E2E_POSTGRES_URL` when it is set.
+ * named by `E2E_POSTGRES_URL` when it is set. With `mail`, the server sends its emails to a fake SMTP server.
  */
-export function useE2eStack(options: { env?: Record<string, string> } = {}): E2eStack {
+export function useE2eStack(options: { env?: Record<string, string>; mail?: boolean } = {}): E2eStack {
 	const stack = { client: () => new E2eClient(stack.server.baseUrl) } as E2eStack;
 	let postgres: Awaited<ReturnType<typeof createPostgresDatabase>> | undefined;
 
@@ -54,12 +57,20 @@ export function useE2eStack(options: { env?: Record<string, string> } = {}): E2e
 		const postgresServerUrl = process.env.E2E_POSTGRES_URL;
 		postgres = postgresServerUrl ? await createPostgresDatabase(postgresServerUrl) : undefined;
 		stack.llm = await startFakeLlmServer();
-		stack.server = await startE2eServer({ ...options, llmBaseUrl: stack.llm.baseUrl, databaseUrl: postgres?.url });
+		if (options.mail) {
+			stack.mail = await startFakeSmtpServer();
+		}
+		stack.server = await startE2eServer({
+			llmBaseUrl: stack.llm.baseUrl,
+			databaseUrl: postgres?.url,
+			env: { ...(stack.mail && smtpEnv(stack.mail.port)), ...options.env },
+		});
 	});
 
 	afterAll(async () => {
 		await stack.server?.stop();
 		await stack.llm?.close();
+		await stack.mail?.close();
 		await postgres?.drop();
 	});
 
@@ -128,6 +139,15 @@ export async function createPostgresDatabase(serverUrl: string): Promise<{ url: 
 	return {
 		url: url.toString(),
 		drop: () => runOnPostgres(serverUrl, `DROP DATABASE IF EXISTS ${name} WITH (FORCE)`),
+	};
+}
+
+function smtpEnv(port: number): Record<string, string> {
+	return {
+		SMTP_HOST: '127.0.0.1',
+		SMTP_PORT: String(port),
+		SMTP_MAIL_FROM: 'nao@e2e.test',
+		SMTP_PASSWORD: 'e2e',
 	};
 }
 

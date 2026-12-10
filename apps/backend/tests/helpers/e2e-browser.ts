@@ -61,10 +61,19 @@ export async function signInThroughLoginPage(
 	user: { email: string; password: string },
 ): Promise<void> {
 	await page.goto(`${baseUrl}/login`);
-	await page.locator('input[name=email]').fill(user.email);
-	await page.locator('input[name=password]').fill(user.password);
-	await page.locator('button[type=submit]').click();
+	await submitAuthForm(page, { email: user.email, password: user.password });
 	await page.waitForSelector('.prompt-input');
+}
+
+export async function submitAuthForm(page: Page, fields: Record<string, string>): Promise<void> {
+	for (const [name, value] of Object.entries(fields)) {
+		await page.locator(`input[name=${name}]`).fill(value);
+	}
+	await page.locator('button[type=submit]').click();
+}
+
+export async function waitForPath(page: Page, pathname: string): Promise<void> {
+	await page.waitForFunction((expected) => window.location.pathname === expected, {}, pathname);
 }
 
 export async function sendChatMessage(page: Page, text: string): Promise<void> {
