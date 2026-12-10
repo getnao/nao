@@ -186,6 +186,9 @@ class MssqlConfig(DatabaseConfig):
             schema_name=schema_name,
         )
 
+    def signs_in_interactively(self) -> bool:
+        return self.auth_mode == MssqlAuthMode.AZURE_INTERACTIVE
+
     def connect(self) -> BaseBackend:
         """Create an Ibis MSSQL connection."""
         from nao_core.deps import require_database_backend, require_dependency

@@ -351,7 +351,8 @@ class BigQueryDatabaseContext(DatabaseContext):
         return native_types, descriptions, nested_fields
 
     def _quote(self, name: str) -> str:
-        return f"`{name}`"
+        escaped = name.replace("\\", "\\\\").replace("`", "\\`")
+        return f"`{escaped}`"
 
     def _cast_float(self, expr: str) -> str:
         return f"CAST({expr} AS FLOAT64)"

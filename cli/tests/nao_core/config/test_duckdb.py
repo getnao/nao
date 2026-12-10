@@ -8,6 +8,7 @@ import duckdb
 import ibis
 import pytest
 
+from nao_core.config.databases.context import quote_identifier
 from nao_core.config.databases.duckdb import DuckDBConfig
 
 
@@ -128,3 +129,23 @@ def _seed_database(path: Path, statement: str) -> None:
     seed = duckdb.connect(str(path))
     seed.execute(statement)
     seed.close()
+
+
+def test_preloaded_row_count_and_preview_treat_a_hostile_table_name_as_one_identifier() -> None:
+    table = 't"; create table pwned as select 42 as x; select * from s."t'
+    conn = ibis.duckdb.connect()
+    quoted_table = quote_identifier(table)
+    conn.raw_sql(
+        f"CREATE TABLE {quoted_table} AS SELECT 1 AS id; "
+        "CREATE TABLE t (id INTEGER); CREATE SCHEMA s; CREATE TABLE s.t AS SELECT 7 AS id, 'swapped' AS name"
+    )
+    config = DuckDBConfig(name="duck", path=":memory:")
+    try:
+        config.prepare_sync_metadata(conn, {"main": [table]})
+        ctx = config.create_context(conn, "main", table)
+
+        assert ctx.row_count() == 1
+        assert ctx.preview(5) == [{"id": 1}]
+        assert "pwned" not in conn.list_tables()
+    finally:
+        conn.disconnect()

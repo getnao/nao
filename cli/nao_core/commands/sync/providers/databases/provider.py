@@ -65,8 +65,10 @@ TEMPLATE_PREFIX = "databases"
 
 # Backends whose client is either internally HTTP-pooled and thread-safe (BigQuery) or
 # intentionally serialized on a single handle (DuckDB). Other DB-API backends get one
-# dedicated connection per worker thread during parallel sync.
+# dedicated connection per worker thread during parallel sync, unless signing in is interactive.
 _SHARED_CONNECTION_TYPES = frozenset({"bigquery", "duckdb"})
+# Backends whose single connection cannot run queries from several threads at once.
+_SERIAL_CONNECTION_TYPES = frozenset({"duckdb", "mssql", "fabric"})
 
 
 class _SyncConnectionPool:
@@ -76,7 +78,7 @@ class _SyncConnectionPool:
         self._db_config = db_config
         self._main_conn = main_conn
         self._main_thread_id = threading.get_ident()
-        self._share_single = db_config.type in _SHARED_CONNECTION_TYPES
+        self._share_single = _shares_one_connection(db_config)
         self._local = threading.local()
         self._lock = threading.Lock()
         self._opened: dict[int, BaseBackend] = {id(main_conn): main_conn}
@@ -147,9 +149,18 @@ def _database_folders_for(items: list[Any], configured_databases: list[Any]) -> 
     return [folders[configured_databases.index(db)] for db in items]
 
 
+def _shares_one_connection(db_config: AnyDatabaseConfig) -> bool:
+    """Reuse the main connection so an interactive sign-in prompts the user once per sync."""
+    return db_config.type in _SHARED_CONNECTION_TYPES or db_config.signs_in_interactively()
+
+
+def _syncs_tables_sequentially(db_config: AnyDatabaseConfig) -> bool:
+    return _shares_one_connection(db_config) and db_config.type in _SERIAL_CONNECTION_TYPES
+
+
 def _table_pool_for(db_config: AnyDatabaseConfig, pool: Executor) -> Executor | None:
-    """Keep DuckDB tables sequential because one Ibis backend exposes one mutable cursor."""
-    return None if db_config.type == "duckdb" else pool
+    """Keep tables sequential when their one shared connection cannot serve concurrent queries."""
+    return None if _syncs_tables_sequentially(db_config) else pool
 
 
 def _database_executor_for(
@@ -157,8 +168,8 @@ def _database_executor_for(
     pool: Executor,
     coordinator_pool: Executor,
 ) -> Executor:
-    """Count a sequential DuckDB database as one worker while other databases coordinate table tasks separately."""
-    return pool if db_config.type == "duckdb" else coordinator_pool
+    """Count a sequential database as one worker while other databases coordinate table tasks separately."""
+    return pool if _syncs_tables_sequentially(db_config) else coordinator_pool
 
 
 def _fmt_duration(seconds: float) -> str:

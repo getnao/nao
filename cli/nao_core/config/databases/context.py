@@ -48,6 +48,11 @@ def sql_string_literal(value: str, *, escape_backslashes: bool = False) -> str:
     return "'" + value.replace("'", "''") + "'"
 
 
+def quote_identifier(name: str, quote: str = '"') -> str:
+    """Quote an identifier, doubling the quote character so a name cannot close it early."""
+    return quote + name.replace(quote, quote * 2) + quote
+
+
 def chunked(items: Sequence[T], size: int) -> Iterator[Sequence[T]]:
     """Yield consecutive slices of ``items`` of length up to ``size``."""
     for start in range(0, len(items), size):
@@ -556,7 +561,7 @@ class DatabaseContext:
     # ─── SQL primitives ───────────────────────────────────────────────────────
 
     def _quote(self, name: str) -> str:
-        return f'"{name}"'
+        return quote_identifier(name)
 
     def _cast_float(self, expr: str) -> str:
         return f"CAST({expr} AS DOUBLE)"

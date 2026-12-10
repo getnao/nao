@@ -7,6 +7,7 @@ from io import StringIO
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
 from rich.console import Console
 
 from nao_core.commands.sync.cleanup import DatabaseSyncState
@@ -306,7 +307,18 @@ class TestFetchQueryHistoryFiltering:
 
 
 class TestSyncConcurrencyAndPooling:
-    def test_parallel_list_tables_and_per_thread_connections_for_db_api_backends(self, tmp_path: Path):
+    @pytest.mark.parametrize(
+        ("database_type", "signs_in_interactively", "expected_worker_connections"),
+        [("postgres", False, 3), ("snowflake", True, 0)],
+        ids=["connection-per-worker", "interactive-sign-in-shares-one-connection"],
+    )
+    def test_lists_schemas_in_parallel_on_the_expected_connections(
+        self,
+        tmp_path: Path,
+        database_type: str,
+        signs_in_interactively: bool,
+        expected_worker_connections: int,
+    ):
         from nao_core.commands.sync.providers.databases.provider import sync_database
         from nao_core.config.databases.base import DatabaseTemplate
 
@@ -323,7 +335,8 @@ class TestSyncConcurrencyAndPooling:
             connections.append(conn)
             return conn
 
-        config = _database("pg", "analytics", type="postgres", templates=[DatabaseTemplate.COLUMNS])
+        config = _database("db", "analytics", type=database_type, templates=[DatabaseTemplate.COLUMNS])
+        config.signs_in_interactively.return_value = signs_in_interactively
         config.connect.side_effect = make_conn
         config.get_schemas.return_value = ["s1", "s2", "s3"]
         config.matches_pattern.return_value = True
@@ -349,15 +362,37 @@ class TestSyncConcurrencyAndPooling:
 
         main_connection, *worker_connections = connections
         assert state.tables_synced == 3
-        assert len(worker_connections) == 3
+        assert len(worker_connections) == expected_worker_connections
         assert all(conn.list_tables.call_count == 1 for conn in worker_connections)
-        main_connection.list_tables.assert_not_called()
+        assert main_connection.list_tables.call_count == 3 - expected_worker_connections
         assert all(conn.disconnect.call_count == 1 for conn in connections)
+
+    @pytest.mark.parametrize(
+        ("database_type", "signs_in_interactively", "runs_in_parallel"),
+        [
+            ("postgres", False, True),
+            ("snowflake", True, True),
+            ("mssql", False, True),
+            ("mssql", True, False),
+            ("duckdb", False, False),
+        ],
+    )
+    def test_tables_run_sequentially_only_on_a_shared_connection_that_cannot_run_concurrent_queries(
+        self, database_type: str, signs_in_interactively: bool, runs_in_parallel: bool
+    ):
+        from nao_core.commands.sync.providers.databases.provider import _table_pool_for
+
+        config = _database("db", type=database_type)
+        config.signs_in_interactively.return_value = signs_in_interactively
+        pool = MagicMock()
+
+        assert (_table_pool_for(config, pool) is pool) is runs_in_parallel
 
 
 def _database(name: str, database_name: str | None = None, **attributes) -> MagicMock:
     database = MagicMock(**attributes)
     database.name = name
+    database.signs_in_interactively.return_value = False
     if database_name is not None:
         database.get_database_name.return_value = database_name
     return database

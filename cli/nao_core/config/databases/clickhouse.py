@@ -204,12 +204,12 @@ def _show_create(conn: BaseBackend, sql: str) -> str | None:
 
 def _show_create_table(conn: BaseBackend, database: str, table_name: str) -> str | None:
     """Execute a SHOW CREATE TABLE query and return the DDL string, or None on error."""
-    return _show_create(conn, f"SHOW CREATE TABLE `{database}`.`{table_name}`")
+    return _show_create(conn, f"SHOW CREATE TABLE {_quote_identifier(database)}.{_quote_identifier(table_name)}")
 
 
 def _show_create_dictionary(conn: BaseBackend, database: str, table_name: str) -> str | None:
     """Execute a SHOW CREATE DICTIONARY query and return the DDL string, or None on error."""
-    return _show_create(conn, f"SHOW CREATE DICTIONARY `{database}`.`{table_name}`")
+    return _show_create(conn, f"SHOW CREATE DICTIONARY {_quote_identifier(database)}.{_quote_identifier(table_name)}")
 
 
 def _is_dictionary(conn: BaseBackend, database: str, table_name: str) -> bool:
@@ -481,7 +481,7 @@ def _columns_from_system(conn: BaseBackend, database: str, table_name: str) -> l
 
 def _quote_identifier(name: str) -> str:
     """Backtick-quote an identifier, doubling any backtick it contains."""
-    escaped = name.replace("`", "``")
+    escaped = name.replace("\\", "\\\\").replace("`", "``")
     return f"`{escaped}`"
 
 
@@ -571,6 +571,9 @@ class ClickHouseDatabaseContext(DatabaseContext):
     def _format_type(dtype: Any) -> str:
         raw = str(dtype)
         return raw[1:] + " NOT NULL" if raw.startswith("!") else raw
+
+    def _quote(self, name: str) -> str:
+        return _quote_identifier(name)
 
     @property
     def is_dictionary(self) -> bool:
@@ -774,9 +777,9 @@ class ClickHouseDatabaseContext(DatabaseContext):
                     self._table_name,
                 )
                 return []
-            select_parts = [f"`{name}`" for name in schema]
+            select_parts = [_quote_identifier(name) for name in schema]
 
-        quoted_table = f"`{self._schema}`.`{self._table_name}`"
+        quoted_table = self._qualified_table_sql()
         sql = f"SELECT {', '.join(select_parts)} FROM {quoted_table} LIMIT {limit}"
 
         try:

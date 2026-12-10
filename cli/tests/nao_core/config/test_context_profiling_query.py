@@ -6,9 +6,11 @@ import pytest
 
 from nao_core.config.databases.athena import AthenaDatabaseContext
 from nao_core.config.databases.bigquery import BigQueryDatabaseContext, TablePartitionMetadata
+from nao_core.config.databases.clickhouse import ClickHouseDatabaseContext
 from nao_core.config.databases.context import DatabaseContext
 from nao_core.config.databases.databricks import DatabricksDatabaseContext
 from nao_core.config.databases.mssql import MssqlDatabaseContext
+from nao_core.config.databases.mysql import MysqlDatabaseContext
 from nao_core.config.databases.redshift import RedshiftDatabaseContext
 from nao_core.config.databases.snowflake import SnowflakeDatabaseContext
 from nao_core.config.databases.trino import TrinoDatabaseContext
@@ -790,3 +792,29 @@ class TestBatchedProfilingAndMemoization:
             fetch_desc.assert_called_once()
             fetch_preview.assert_called_once_with(10)
             conn.table.return_value.count.return_value.execute.assert_called_once()
+
+
+INJECTION_TABLE = 't"; create table pwned as select 42 as x; select * from s."t'
+
+
+@pytest.mark.parametrize(
+    ("cls", "table", "expected"),
+    [
+        (
+            DatabaseContext,
+            INJECTION_TABLE,
+            '"my_schema"."t""; create table pwned as select 42 as x; select * from s.""t"',
+        ),
+        (SnowflakeDatabaseContext, 'a"b', '"my_schema"."a""b"'),
+        (RedshiftDatabaseContext, 'a"b', '"my_schema"."a""b"'),
+        (TrinoDatabaseContext, 'a"b', '"my_schema"."a""b"'),
+        (AthenaDatabaseContext, 'a"b', '"my_schema"."a""b"'),
+        (MysqlDatabaseContext, "a`b", "`my_schema`.`a``b`"),
+        (DatabricksDatabaseContext, "a`b", "`my_schema`.`a``b`"),
+        (ClickHouseDatabaseContext, "a\\`b", "`my_schema`.`a\\\\``b`"),
+        (BigQueryDatabaseContext, "a\\`b", "`my_schema`.`a\\\\\\`b`"),
+        (MssqlDatabaseContext, "a]b", "[my_schema].[a]]b]"),
+    ],
+)
+def test_qualified_table_sql_escapes_the_quote_character_in_names(cls, table: str, expected: str):
+    assert make_context(cls, table=table)._qualified_table_sql() == expected

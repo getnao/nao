@@ -21,6 +21,7 @@ from .context import (
     chunked,
     format_ibis_type,
     preload_schema_metadata,
+    quote_identifier,
     sql_string_literal,
 )
 from .ssh_tunnel import SSHTunnelConfig, connect_through_ssh_tunnel
@@ -44,7 +45,7 @@ class MysqlDatabaseContext(DatabaseContext):
         self._metadata = metadata
 
     def _quote(self, name: str) -> str:
-        return f"`{name}`"
+        return quote_identifier(name, "`")
 
     def _fetch_description(self) -> str | None:
         if self._metadata is not None:

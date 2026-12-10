@@ -333,6 +333,10 @@ class DatabaseConfig(BaseModel, ABC):
     def get_catalog_names(self) -> list[str]:
         return [self.get_database_name()]
 
+    def signs_in_interactively(self) -> bool:
+        """Whether each new connection prompts the user (browser sign-in, MFA push)."""
+        return False
+
     def get_default_schema(self) -> str | None:
         """Schema the session resolves unqualified table names in, when the connector controls it."""
         return None

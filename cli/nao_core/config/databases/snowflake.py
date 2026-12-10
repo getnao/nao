@@ -483,6 +483,9 @@ class SnowflakeConfig(DatabaseConfig):
         schemas = [s for s in schemas if s != "INFORMATION_SCHEMA"]
         return [s for s in schemas if self._schema_matches(s)]
 
+    def signs_in_interactively(self) -> bool:
+        return self.authenticator in ("externalbrowser", "username_password_mfa")
+
     def prepare_sync_metadata(
         self,
         conn: BaseBackend,

@@ -102,7 +102,7 @@ class DatabricksDatabaseContext(DatabaseContext):
         return {row[0]: str(row[1]) for row in rows if row[1]}
 
     def _quote(self, name: str) -> str:
-        return f"`{name}`"
+        return _quote_ident(name)
 
     def _cast_float(self, expr: str) -> str:
         return f"CAST({expr} AS DOUBLE)"

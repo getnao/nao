@@ -22,9 +22,6 @@ class AthenaDatabaseContext(DatabaseContext):
     def _cast_complex_to_string(self, col_sql: str) -> str:
         return f"CAST({col_sql} AS VARCHAR)"
 
-    def _quote(self, name: str) -> str:
-        return f'"{name}"'
-
     def _cast_float(self, expr: str) -> str:
         return f"CAST({expr} AS DOUBLE)"
 
