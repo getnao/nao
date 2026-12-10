@@ -1,9 +1,12 @@
+import socket
+import threading
 from io import StringIO
 from types import ModuleType
 from unittest.mock import MagicMock, patch
 
+import paramiko
 import pytest
-from paramiko import RSAKey
+from paramiko import RSAKey, ServerInterface
 from pydantic import ValidationError
 
 from nao_core.config.databases import ssh_tunnel
@@ -164,7 +167,62 @@ def test_creates_forwarder_with_bastion_and_warehouse_addresses():
         ssh_host_key=host_key,
         remote_bind_address=("redshift.internal", 5439),
         local_bind_address=("127.0.0.1", 0),
+        disabled_algorithms=ssh_tunnel._SSH_KEX_DISABLED_ALGORITHMS,
     )
+
+
+def test_forwarder_offers_hybrid_kex_then_nistp384(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    private_key = RSAKey.generate(1024)
+    private_key_file = StringIO()
+    private_key.write_private_key(private_key_file)
+    key_path = tmp_path / "id_rsa"
+    key_path.write_text(private_key_file.getvalue())
+    client_socket, server_socket = socket.socketpair()
+    transport_cls = paramiko.Transport
+
+    def transport_over_socketpair(_sock, *args, **kwargs):
+        return transport_cls(client_socket, *args, **kwargs)
+
+    monkeypatch.setattr(paramiko, "Transport", transport_over_socketpair)
+    monkeypatch.delenv("SSH_AUTH_SOCK", raising=False)
+    transport = None
+    try:
+        forwarder = ssh_tunnel._create_ssh_tunnel(
+            _tunnel_config(ssh_private_key_path=str(key_path)),
+            "redshift.internal",
+            5439,
+            "redshift",
+        )
+        transport = forwarder._get_transport()
+        assert transport.disabled_algorithms == ssh_tunnel._SSH_KEX_DISABLED_ALGORITHMS
+        assert transport.preferred_kex == ("mlkem768x25519-sha256", "ecdh-sha2-nistp384")
+    finally:
+        if transport is not None:
+            transport.close()
+        client_socket.close()
+        server_socket.close()
+
+
+def test_bastion_negotiates_hybrid_kex(caplog: pytest.LogCaptureFixture):
+    host_key = RSAKey.generate(1024)
+    client_socket, server_socket = socket.socketpair()
+    server = paramiko.Transport(server_socket)
+    client = paramiko.Transport(
+        client_socket,
+        disabled_algorithms=ssh_tunnel._SSH_KEX_DISABLED_ALGORITHMS,
+    )
+    try:
+        server.add_server_key(host_key)
+        with caplog.at_level("DEBUG", logger="paramiko.transport"):
+            server.start_server(event=threading.Event(), server=_AcceptPublicKey())
+            client.connect(username="nao", pkey=host_key)
+        assert client.is_authenticated()
+        assert client.preferred_kex == ("mlkem768x25519-sha256", "ecdh-sha2-nistp384")
+        assert "Kex: mlkem768x25519-sha256" in caplog.text
+        assert "Kex: ecdh-sha2-nistp384" not in caplog.text
+    finally:
+        client.close()
+        server.close()
 
 
 def test_rejects_pasted_private_key_without_bastion_host_key():
@@ -318,6 +376,14 @@ def test_parses_one_known_hosts_line():
 def test_rejects_invalid_or_multiple_host_key_lines(host_key: str):
     with pytest.raises(ValueError, match="SSH bastion host key|required"):
         ssh_tunnel._parse_ssh_host_key(host_key, "redshift")
+
+
+class _AcceptPublicKey(ServerInterface):
+    def get_allowed_auths(self, username: str) -> str:
+        return "publickey"
+
+    def check_auth_publickey(self, username: str, key: paramiko.PKey) -> int:
+        return paramiko.AUTH_SUCCESSFUL
 
 
 def _tunnel_config(**overrides: object) -> SSHTunnelConfig:
