@@ -483,6 +483,21 @@ describe('choroplethOpacityExpression with a color scale', () => {
 });
 
 describe('buildChoroplethLegend', () => {
+	it.each([
+		{ locale: 'en-US', max: '12.5K', full: '12,460' },
+		{ locale: 'fr-FR', max: '12,5K', full: '12 460' },
+		{ locale: 'de-DE', max: '12,5K', full: '12.460' },
+	])('formats gradient and class labels for $locale', ({ locale, max, full }) => {
+		const gradient = buildChoroplethLegend({ min: 3, max: 12_500 }, locale);
+		const gradientLabels = gradient.kind === 'gradient' ? gradient.ticks.map((tick) => tick.label) : [];
+		expect(gradientLabels).toEqual(['3', max]);
+
+		const scale = buildChoroplethScale(entries(12_460, 12_470, 12_480, 12_490, 12_500), 'quantile');
+		const classes = scale && buildChoroplethLegend(scale, locale);
+		const classLabels = classes?.kind === 'classes' ? classes.classes.map((item) => item.label) : [];
+		expect(classLabels[0].replace(/\s/g, ' ')).toBe(full);
+	});
+
 	it('labels a linear gradient with its min and max', () => {
 		expect(buildChoroplethLegend({ min: 3, max: 12_500 })).toEqual({
 			kind: 'gradient',

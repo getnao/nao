@@ -2,7 +2,11 @@ import { eq, inArray } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../src/env', () => ({
-	env: { BETTER_AUTH_URL: 'http://localhost:5005/', DB_QUERY_LOGGING: false },
+	env: {
+		BETTER_AUTH_URL: 'http://localhost:5005/',
+		DB_QUERY_LOGGING: false,
+		NAO_DEFAULT_NUMBER_LOCALE: undefined as string | undefined,
+	},
 	isCloud: true,
 }));
 
@@ -13,7 +17,8 @@ vi.mock('../../src/db/db', async () => {
 
 import { db } from '../../src/db/db';
 import { organization, project } from '../../src/db/sqlite-schema';
-import { renameProject } from '../../src/queries/project.queries';
+import { env } from '../../src/env';
+import { getDisplaySettings, renameProject, updateDisplaySettings } from '../../src/queries/project.queries';
 
 const ORGANIZATION_A_ID = 'project-rename-org-a';
 const ORGANIZATION_B_ID = 'project-rename-org-b';
@@ -76,3 +81,65 @@ async function cleanup() {
 	await db.delete(project).where(inArray(project.id, PROJECT_IDS));
 	await db.delete(organization).where(inArray(organization.id, [ORGANIZATION_A_ID, ORGANIZATION_B_ID]));
 }
+
+describe('display settings', () => {
+	const DISPLAY_PROJECT_ID = 'project-display-settings';
+
+	beforeEach(async () => {
+		await db.insert(project).values({
+			id: DISPLAY_PROJECT_ID,
+			name: 'Display',
+			type: 'local',
+			path: '/tmp/display-settings',
+		});
+	});
+
+	afterEach(async () => {
+		env.NAO_DEFAULT_NUMBER_LOCALE = undefined;
+		await db.delete(project).where(eq(project.id, DISPLAY_PROJECT_ID));
+	});
+
+	it.each([
+		{ instanceDefault: undefined, expected: 'en-US' },
+		{ instanceDefault: 'fr-FR', expected: 'fr-FR' },
+	])('resolves the number locale to $expected when the instance default is $instanceDefault', async (testCase) => {
+		env.NAO_DEFAULT_NUMBER_LOCALE = testCase.instanceDefault;
+
+		const settings = await getDisplaySettings(DISPLAY_PROJECT_ID);
+
+		expect(settings.numberFormat).toEqual({ locale: testCase.expected });
+	});
+
+	it('prefers the project number locale over the instance default', async () => {
+		env.NAO_DEFAULT_NUMBER_LOCALE = 'fr-FR';
+		await updateDisplaySettings(DISPLAY_PROJECT_ID, { numberFormat: { locale: 'de-DE' } });
+
+		const settings = await getDisplaySettings(DISPLAY_PROJECT_ID);
+
+		expect(settings.numberFormat).toEqual({ locale: 'de-DE' });
+	});
+
+	it('keeps following the instance default after an unrelated display setting is saved', async () => {
+		await updateDisplaySettings(DISPLAY_PROJECT_ID, { dateFormat: { preset: 'iso' } });
+		env.NAO_DEFAULT_NUMBER_LOCALE = 'fr-FR';
+
+		const settings = await getDisplaySettings(DISPLAY_PROJECT_ID);
+
+		expect(settings.numberFormat).toEqual({ locale: 'fr-FR' });
+	});
+
+	it('keeps the date format when only the number format changes, and the reverse', async () => {
+		await updateDisplaySettings(DISPLAY_PROJECT_ID, { dateFormat: { preset: 'iso' } });
+		await updateDisplaySettings(DISPLAY_PROJECT_ID, { numberFormat: { locale: 'fr-FR' } });
+		expect(await getDisplaySettings(DISPLAY_PROJECT_ID)).toEqual({
+			dateFormat: { preset: 'iso' },
+			numberFormat: { locale: 'fr-FR' },
+		});
+
+		await updateDisplaySettings(DISPLAY_PROJECT_ID, { dateFormat: { preset: 'american' } });
+		expect(await getDisplaySettings(DISPLAY_PROJECT_ID)).toEqual({
+			dateFormat: { preset: 'american' },
+			numberFormat: { locale: 'fr-FR' },
+		});
+	});
+});

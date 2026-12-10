@@ -689,3 +689,22 @@ describe('SystemPrompt personal skills', () => {
 		expect(markdown).not.toContain('Personal Skills');
 	});
 });
+
+describe('SystemPrompt number locale rendering', () => {
+	it.each([
+		{ numberLocale: 'fr-FR', expected: true },
+		{ numberLocale: 'de-DE', expected: true },
+		{ numberLocale: 'en-US', expected: false },
+		{ numberLocale: undefined, expected: false },
+	])('asks for localized numbers only when the locale is $numberLocale', ({ numberLocale, expected }) => {
+		const markdown = renderToMarkdown(SystemPrompt({ numberLocale }));
+
+		expect(markdown.includes('Write every number in your replies')).toBe(expected);
+	});
+
+	it('shows an example formatted with the project locale', () => {
+		const markdown = renderToMarkdown(SystemPrompt({ numberLocale: 'de-DE' }));
+
+		expect(markdown).toContain('1.234.567,89');
+	});
+});

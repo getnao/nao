@@ -419,6 +419,7 @@ class TelegramService {
 				config: part.input,
 				data: sqlOutput.rows,
 				dateFormat: displaySettings.dateFormat,
+				numberLocale: displaySettings.numberFormat?.locale,
 			});
 			state.renderedToolCallIds.add(part.toolCallId);
 			ctx.textBlockIndex = -1;

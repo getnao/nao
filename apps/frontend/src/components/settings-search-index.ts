@@ -490,8 +490,8 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 		pageLabel: 'Appearance',
 		search: { tab: 'general' },
 		title: 'Appearance',
-		description: 'Control how nao formats dates and displays map boundaries.',
-		keywords: ['look', 'format', 'display', 'date', 'map', 'geojson'],
+		description: 'Control how nao formats dates and numbers and displays map boundaries.',
+		keywords: ['look', 'format', 'display', 'date', 'number', 'map', 'geojson'],
 	},
 	{
 		page: '/settings/appearance',
@@ -510,6 +510,26 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 			'mm/dd/yyyy',
 			'custom',
 			'pattern',
+		],
+	},
+	{
+		page: '/settings/appearance',
+		pageLabel: 'Appearance',
+		search: { tab: 'general' },
+		title: 'Number format',
+		description:
+			'Choose the decimal and thousands separators used for numbers in charts, tooltips and story exports.',
+		keywords: [
+			'number',
+			'format',
+			'locale',
+			'decimal',
+			'thousands',
+			'separator',
+			'comma',
+			'french',
+			'fr-FR',
+			'en-US',
 		],
 	},
 	// ── Project > Agent > Models ─────────────────────────────

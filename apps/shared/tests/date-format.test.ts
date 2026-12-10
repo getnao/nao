@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { labelize } from '../src/chart-builder';
-import { formatDateValue, isIsoDateLike, resolveDateFormatPattern } from '../src/date';
+import { formatDateValue, isIsoDateLike, isSupportedNumberLocale, resolveDateFormatPattern } from '../src/date';
 import { formatCellValue } from '../src/story-table-utils';
 
 describe('isIsoDateLike', () => {
@@ -115,6 +115,28 @@ describe('labelize', () => {
 });
 
 describe('formatCellValue', () => {
+	it.each([
+		{ value: 850000, locale: undefined, expected: '850000' },
+		{ value: 66666.66, locale: undefined, expected: '66666.66' },
+		{ value: 850000, locale: 'en-US', expected: '850,000' },
+		{ value: 850000, locale: 'fr-FR', expected: '850 000' },
+		{ value: 66666.66, locale: 'fr-FR', expected: '66 666,66' },
+		{ value: 2.912345678, locale: 'fr-FR', expected: '2,912345678' },
+		{ value: -1234.5, locale: 'de-DE', expected: '-1.234,5' },
+		{ value: 0.1 + 0.2, locale: 'en-US', expected: '0.30000000000000004' },
+		{ value: 1e-21, locale: 'fr-FR', expected: '1e-21' },
+		{ value: -1.5e-25, locale: 'de-DE', expected: '-1.5e-25' },
+		{ value: 0, locale: 'fr-FR', expected: '0' },
+	])('formats the number $value as $expected for locale $locale', ({ value, locale, expected }) => {
+		expect(formatCellValue(value, null, locale).replace(/\s/g, ' ')).toBe(expected);
+	});
+
+	it('keeps non-finite numbers as NULL and leaves other types alone when a locale is set', () => {
+		expect(formatCellValue(Number.NaN, null, 'fr-FR')).toBe('NULL');
+		expect(formatCellValue('1234', null, 'fr-FR')).toBe('1234');
+		expect(formatCellValue(true, null, 'fr-FR')).toBe('TRUE');
+	});
+
 	it('formats ISO date strings with the provided settings', () => {
 		expect(formatCellValue('2024-03-15', { preset: 'american' })).toBe('03/15/2024');
 	});
@@ -127,5 +149,20 @@ describe('formatCellValue', () => {
 		expect(formatCellValue(42)).toBe('42');
 		expect(formatCellValue(true)).toBe('TRUE');
 		expect(formatCellValue(null)).toBe('NULL');
+	});
+});
+
+describe('isSupportedNumberLocale', () => {
+	it.each([
+		['en-US', true],
+		['fr-FR', true],
+		['de-CH', true],
+		['en-IN', false],
+		['ar-EG', false],
+		['fr-fr', false],
+		['not a locale!', false],
+		['', false],
+	])('%s -> %s', (locale, expected) => {
+		expect(isSupportedNumberLocale(locale)).toBe(expected);
 	});
 });

@@ -2,7 +2,7 @@ import { computeKpiComparison, KpiCard as ChartKpiCard, sortByDateKey } from '@n
 import { Block, BlockState } from './block';
 import { blockRef, kpiBlockConfig, resolveXKey } from './block-config';
 import { isNumericColumn, withNumericValues } from './columns';
-import { toChartValueFormat } from './format';
+import { getStoryNumberLocale, toChartValueFormat } from './format';
 import { useBlockData } from './use-block-data';
 import type { displayChart } from '@nao/shared/tools';
 import type { BlockProps } from './block';
@@ -36,6 +36,7 @@ export function KpiCard(props: KpiCardProps) {
 		...block
 	} = props;
 	const source = useBlockData({ queryId, data, sql, databaseId, filters, params });
+	const numberLocale = getStoryNumberLocale();
 	const resolvedFormat = valueFormat ?? toChartValueFormat({ format, currency, decimals });
 	const resolved = source.status === 'ready' ? resolveKeys(source.rows, source.columns, valueKey, xKey) : null;
 	const edit =
@@ -74,8 +75,10 @@ export function KpiCard(props: KpiCardProps) {
 								resolved.xAxisKey,
 								resolved.valueKey,
 								comparison,
+								numberLocale,
 							)}
 							valueFormat={resolvedFormat}
+							numberLocale={numberLocale}
 						/>
 					);
 				}}

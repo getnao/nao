@@ -9,6 +9,8 @@ vi.mock('../../src/utils/logger', () => ({
 	logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
 }));
 
+import { generateChartImage } from '../../src/components/generate-chart';
+import { getDisplaySettings } from '../../src/queries/project.queries';
 import { ProjectSlackBot } from '../../src/services/slack';
 import type { UIMessagePart } from '../../src/types/chat';
 import type { ConversationContext, StreamState } from '../../src/types/messaging-provider';
@@ -162,6 +164,24 @@ describe('ProjectSlackBot native chart delivery', () => {
 		expect(ctx.blocks.some((block) => block.type === 'chart')).toBe(false);
 		expect(uploadChartImage).toHaveBeenCalledTimes(1);
 		expect(state.renderedToolCallIds.has('c1')).toBe(true);
+	});
+
+	it('sends the PNG with the project number locale instead of a native chart', async () => {
+		vi.mocked(getDisplaySettings).mockResolvedValueOnce({ numberFormat: { locale: 'fr-FR' } });
+		const bot = createBot();
+		bot['_uploadChartImageFile'] = vi.fn(async () => {});
+		const ctx = createContext();
+
+		await bot['_handleNewToolResults'](
+			[...queries, chartPart('c1', 'output-available', lineChart)],
+			new Set(),
+			createState(),
+			ctx,
+		);
+
+		expect(ctx.blocks.some((block) => block.type === 'chart')).toBe(false);
+		expect(bot['_uploadChartImageFile']).toHaveBeenCalledTimes(1);
+		expect(generateChartImage).toHaveBeenLastCalledWith(expect.objectContaining({ numberLocale: 'fr-FR' }));
 	});
 
 	it('skips the native chart once Slack has rejected the answer payload', async () => {

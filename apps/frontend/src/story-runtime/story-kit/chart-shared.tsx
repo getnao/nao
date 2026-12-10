@@ -16,6 +16,7 @@ import { Block, BlockState } from './block';
 import { chartBlockConfig, resolveChart, resolveShowLegend, toSeriesConfigs } from './block-config';
 import { withNumericValues } from './columns';
 import { useStoryTheme } from './hooks';
+import { getStoryNumberLocale } from './format';
 import { piePresentation, pieTooltipLabel } from './pie';
 import { useBlockData } from './use-block-data';
 import type { BlockDataSource, Row } from './use-block-data';
@@ -123,6 +124,7 @@ function ChartBody({ chartType, xAxisKey, height, showLegend, showGrid, options,
 		breakdownLimit: options.breakdownLimit,
 	});
 	const theme = useStoryTheme();
+	const numberLocale = getStoryNumberLocale();
 	const gradientIdPrefix = useId();
 	const { visibleSeries, hiddenSeriesKeys, handleToggleSeriesVisibility, handleIsolateSeries } =
 		useSeriesVisibility(series);
@@ -146,6 +148,7 @@ function ChartBody({ chartType, xAxisKey, height, showLegend, showGrid, options,
 		yAxisRightMax: options.yAxisRightMax,
 		yAxisRightLabel: options.yAxisRightLabel,
 		showDataLabels: options.showDataLabels,
+		numberLocale,
 		series: visibleSeries,
 		colorFor: pie?.colorFor ?? seriesColorLookup(series),
 		showGrid,
@@ -165,6 +168,7 @@ function ChartBody({ chartType, xAxisKey, height, showLegend, showGrid, options,
 						percent={isPercentStackedChartType(chartType)}
 						isDualAxis={isDualAxis}
 						hideTotal={options.hideTotal}
+						numberLocale={numberLocale}
 						nameKey={pie ? series[0]?.data_key : undefined}
 						labelFormatter={(value, items) => (pie ? pieTooltipLabel(items) : labelize(value))}
 					/>

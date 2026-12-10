@@ -33,6 +33,7 @@ export const embedStoryDownloadRoutes = async (app: App) => {
 				story.queryData,
 				story.dateFormat,
 				story.theme,
+				story.numberLocale,
 			);
 
 			const safeName = filename.replace(/[^\x20-\x7E]+/g, '_');

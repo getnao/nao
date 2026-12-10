@@ -45,6 +45,7 @@ import type { StoryTheme } from '@nao/shared/story-theme';
 import type { CustomStoryDataSource } from './story-data-options';
 import type { StoryRuntimeLocation } from './story-frame-document';
 import { useDateFormat } from '@/hooks/use-date-format';
+import { useNumberLocaleState } from '@/hooks/use-number-locale';
 import { useSession } from '@/lib/auth-client';
 import { getAppWideShortcuts, isTypingTarget } from '@/lib/keyboard-shortcuts';
 import { readBlockAsk, readStoryElementAsk } from '@/lib/story-element-ask';
@@ -121,7 +122,8 @@ export function CustomStoryFrame({
 	const dateFormat = useDateFormat();
 	const usesState = stateControls?.usesState ?? false;
 	const isAskable = onAsk !== undefined;
-	const frameDocument = useStoryFrameDocument(app, styles, theme, dataSource, usesState, onError);
+	const numberLocale = useNumberLocaleState();
+	const frameDocument = useStoryFrameDocument(app, styles, theme, numberLocale, dataSource, usesState, onError);
 	const srcDoc = frameDocument?.html ?? null;
 	const channel = frameDocument?.channel;
 	const bootTheme = frameDocument?.theme;
@@ -533,6 +535,7 @@ function useStoryFrameDocument(
 	app: StoryApp,
 	styles: string[],
 	theme: StoryTheme,
+	{ numberLocale, isReady }: { numberLocale: string; isReady: boolean },
 	dataSource: CustomStoryDataSource,
 	usesState: boolean,
 	onError?: (error: CustomStoryRuntimeError) => void,
@@ -551,6 +554,9 @@ function useStoryFrameDocument(
 			.catch(() => queryClient.getQueryData(options.queryKey) ?? EMPTY_STORY_STATE_SNAPSHOT);
 	});
 	useEffect(() => {
+		if (!isReady) {
+			return;
+		}
 		let cancelled = false;
 		setFrameDocument(null);
 		const channel = randomUUID();
@@ -561,6 +567,7 @@ function useStoryFrameDocument(
 					app,
 					styles,
 					theme: bootTheme,
+					numberLocale,
 					state,
 					runtime: storyRuntimeLocation(),
 					channel,
@@ -581,7 +588,7 @@ function useStoryFrameDocument(
 		return () => {
 			cancelled = true;
 		};
-	}, [app, styles]);
+	}, [app, styles, numberLocale, isReady]);
 	return frameDocument;
 }
 

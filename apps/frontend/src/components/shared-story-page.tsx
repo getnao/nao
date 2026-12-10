@@ -22,6 +22,7 @@ import { useRetryStaleStoryRefresh } from '@/hooks/use-retry-stale-story-refresh
 import { useResolvedStory } from '@/hooks/use-mentioned-stories';
 import { useSidePanel } from '@/hooks/use-side-panel';
 import { useStoryPageEditor } from '@/hooks/use-story-page-editor';
+import { NumberLocaleContext } from '@/hooks/use-number-locale';
 import { useStoryVersionQueryData } from '@/hooks/use-story-version-query-data';
 import { useTrackViewDuration } from '@/hooks/use-track-view-duration';
 import { useElementSelectionMode } from '@/hooks/use-element-selection-mode';
@@ -36,10 +37,15 @@ const RESTRICTED_DATA_MESSAGE = 'Data unavailable with your current access.';
 
 export function SharedStoryPage({ storyId }: { storyId: string }) {
 	const { data: story } = useSuspenseQuery(trpc.storyShare.get.queryOptions({ storyId }));
-	if (story.format === 'custom') {
-		return <SharedCustomStory storyId={storyId} />;
-	}
-	return <SharedClassicStoryPage storyId={storyId} />;
+	return (
+		<NumberLocaleContext.Provider value={story.numberLocale}>
+			{story.format === 'custom' ? (
+				<SharedCustomStory storyId={storyId} />
+			) : (
+				<SharedClassicStoryPage storyId={storyId} />
+			)}
+		</NumberLocaleContext.Provider>
+	);
 }
 
 function SharedCustomStory({ storyId }: { storyId: string }) {

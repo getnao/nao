@@ -1,6 +1,7 @@
 import { type DateFormatSettings, formatDateValue, isIsoDateLike } from './date';
 
-export function formatCellValue(value: unknown, dateFormat?: DateFormatSettings | null): string {
+/** Without a locale a number is shown as is, which keeps CSV and XLSX exports raw. */
+export function formatCellValue(value: unknown, dateFormat?: DateFormatSettings | null, numberLocale?: string): string {
 	if (typeof value === 'string') {
 		if (isIsoDateLike(value)) {
 			return formatDateValue(value, dateFormat);
@@ -8,7 +9,7 @@ export function formatCellValue(value: unknown, dateFormat?: DateFormatSettings 
 		return value;
 	}
 	if (typeof value === 'number') {
-		return Number.isFinite(value) ? String(value) : 'NULL';
+		return Number.isFinite(value) ? formatNumberCell(value, numberLocale) : 'NULL';
 	}
 	if (typeof value === 'boolean') {
 		return value ? 'TRUE' : 'FALSE';
@@ -24,6 +25,31 @@ export function formatCellValue(value: unknown, dateFormat?: DateFormatSettings 
 		}
 	}
 	return String(value);
+}
+
+const MAX_FRACTION_DIGITS = 20;
+const SMALLEST_FORMATTABLE_MAGNITUDE = 10 ** -MAX_FRACTION_DIGITS;
+const numberFormatters = new Map<string, Intl.NumberFormat>();
+
+/** Intl cannot print more than 20 fraction digits, so smaller non-zero values keep their exponent notation instead of showing as 0. */
+export function formatNumberCell(value: number, numberLocale?: string): string {
+	if (!numberLocale || isBelowFractionPrecision(value)) {
+		return String(value);
+	}
+	return getNumberFormatter(numberLocale).format(value);
+}
+
+function isBelowFractionPrecision(value: number): boolean {
+	return value !== 0 && Math.abs(value) < SMALLEST_FORMATTABLE_MAGNITUDE;
+}
+
+function getNumberFormatter(locale: string): Intl.NumberFormat {
+	let formatter = numberFormatters.get(locale);
+	if (!formatter) {
+		formatter = new Intl.NumberFormat(locale, { maximumFractionDigits: MAX_FRACTION_DIGITS });
+		numberFormatters.set(locale, formatter);
+	}
+	return formatter;
 }
 
 export type SortDirection = 'asc' | 'desc';

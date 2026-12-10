@@ -49,6 +49,7 @@ describe('public embedded Story routes', () => {
 			chatId: 'chat-1',
 			queryData: { query_orders: { columns: ['id'], data: [{ id: 1 }] } },
 			dateFormat: null,
+			numberLocale: 'fr-FR',
 			theme: null,
 		});
 		mocks.buildDownloadResponse.mockReturnValue({ filename: 'orders.pdf' });
@@ -58,8 +59,27 @@ describe('public embedded Story routes', () => {
 		await expect(caller.getStory({ storyId: 'story-1', token: 'token' })).resolves.toMatchObject({
 			id: 'story-1',
 			queryData: { query_orders: { columns: ['id'], data: [{ id: 1 }] } },
+			numberLocale: 'fr-FR',
 		});
 		expect(mocks.loadEmbedStoryContent).toHaveBeenCalledWith('story-1', 'token', undefined);
+	});
+
+	it('falls back to en-US when the project has no number locale', async () => {
+		mocks.loadEmbedStoryContent.mockResolvedValueOnce({
+			storyId: 'story-1',
+			projectId: 'project-1',
+			title: 'Orders',
+			code: '',
+			slug: 'orders',
+			chatId: 'chat-1',
+			queryData: null,
+			dateFormat: null,
+			theme: null,
+		});
+
+		await expect(caller.getStory({ storyId: 'story-1', token: 'token' })).resolves.toMatchObject({
+			numberLocale: 'en-US',
+		});
 	});
 
 	it('loads public downloads through the guarded utility', async () => {
@@ -74,6 +94,7 @@ describe('public embedded Story routes', () => {
 			{ query_orders: { columns: ['id'], data: [{ id: 1 }] } },
 			null,
 			null,
+			'fr-FR',
 		);
 	});
 

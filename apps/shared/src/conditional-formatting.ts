@@ -9,7 +9,14 @@ import { interpolate, type Rgb } from 'culori';
 
 import { cssColorToHex, parseCssColor } from './color';
 
-export interface ColorScaleRule {
+/** `none` shows a column's numbers unformatted; unset follows the project's number locale. */
+export type ColumnNumberFormat = 'none';
+
+interface NumberFormatOption {
+	number_format?: ColumnNumberFormat;
+}
+
+export interface ColorScaleRule extends NumberFormatOption {
 	type: 'color-scale';
 	/**
 	 * Main/base color of the scale. The gradient runs from a light tint of this
@@ -26,14 +33,14 @@ export interface ColorScaleRule {
 
 export type ThresholdOperator = '>=' | '>' | '<=' | '<' | '=';
 
-export interface ThresholdRule {
+export interface ThresholdRule extends NumberFormatOption {
 	type: 'threshold';
 	operator: ThresholdOperator;
 	value: number;
 	color: string;
 }
 
-export interface BooleanRule {
+export interface BooleanRule extends NumberFormatOption {
 	type: 'boolean';
 	/** Background for truthy cells; unset means no background for true. */
 	trueColor?: string;
@@ -43,7 +50,7 @@ export interface BooleanRule {
 
 export type StringOperator = 'equals' | 'in' | 'like';
 
-export interface StringRule {
+export interface StringRule extends NumberFormatOption {
 	type: 'string';
 	operator: StringOperator;
 	/** A single value for `equals`/`like`, or a list of values for `in`. */
@@ -51,7 +58,12 @@ export interface StringRule {
 	color: string;
 }
 
-export type ConditionalFormatRule = ColorScaleRule | ThresholdRule | BooleanRule | StringRule;
+/** Colours nothing: carries a column's number format alone. */
+export interface PlainRule extends NumberFormatOption {
+	type: 'plain';
+}
+
+export type ConditionalFormatRule = ColorScaleRule | ThresholdRule | BooleanRule | StringRule | PlainRule;
 
 export type ColumnConditionalFormats = Record<string, ConditionalFormatRule>;
 
@@ -76,6 +88,12 @@ export function isConditionalFormatRule(value: unknown): value is ConditionalFor
 		return false;
 	}
 	const rule = value as Record<string, unknown>;
+	if (rule.number_format !== undefined && rule.number_format !== 'none') {
+		return false;
+	}
+	if (rule.type === 'plain') {
+		return true;
+	}
 	if (rule.type === 'color-scale') {
 		return (
 			isOptionalString(rule.color) &&
@@ -131,6 +149,14 @@ export function sanitizeConditionalFormats(input: unknown): ColumnConditionalFor
 		}
 	}
 	return Object.keys(result).length > 0 ? result : undefined;
+}
+
+/** Columns whose numbers are shown as stored, without the project's number locale. */
+export function rawNumberColumns(conditionalFormats?: ColumnConditionalFormats): ReadonlySet<string> {
+	const columns = Object.entries(conditionalFormats ?? {})
+		.filter(([, rule]) => isConditionalFormatRule(rule) && rule.number_format === 'none')
+		.map(([column]) => column);
+	return new Set(columns);
 }
 
 export function computeColumnRange(rows: Record<string, unknown>[], column: string): ColumnRange | null {
@@ -194,6 +220,8 @@ export function resolveCellBackground(
 			return resolveBoolean(rule, value);
 		case 'string':
 			return resolveString(rule, value);
+		case 'plain':
+			return undefined;
 	}
 }
 

@@ -14,8 +14,9 @@ export async function generateStoryPdf(
 	queryData: QueryDataMap | null,
 	dateFormat?: DateFormatSettings | null,
 	theme?: StoryThemePair | null,
+	numberLocale?: string,
 ): Promise<Buffer> {
-	const html = await generateStoryHtml(story, queryData, dateFormat, undefined, { theme });
+	const html = await generateStoryHtml(story, queryData, dateFormat, undefined, { theme, numberLocale });
 	const hasMaps = html.includes('class="nao-map"');
 	const loadsFonts = (theme?.light.text.fontStylesheets.length ?? 0) > 0;
 	const browser = await getBrowser();

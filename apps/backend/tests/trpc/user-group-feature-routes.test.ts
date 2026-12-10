@@ -216,7 +216,10 @@ describe('user group feature route enforcement', () => {
 		mocks.listUserChatStories.mockResolvedValue([
 			{ id: 'story-id', projectId: 'project-id', slug: 'existing-story', code: '# Existing' },
 		]);
-		mocks.getDisplaySettings.mockResolvedValue({ dateFormat: 'MM/dd/yyyy' });
+		mocks.getDisplaySettings.mockResolvedValue({
+			dateFormat: 'MM/dd/yyyy',
+			numberFormat: { locale: 'fr-FR' },
+		});
 		mocks.buildDownloadResponse.mockReturnValue({ body: 'download' });
 		mocks.createSharedStory.mockResolvedValue({ id: 'shared-story-id' });
 		mockEffectiveFeatures(['storyCreation', 'automationCreation']);
@@ -396,6 +399,7 @@ describe('user group feature route enforcement', () => {
 			queryData,
 			'MM/dd/yyyy',
 			null,
+			'fr-FR',
 		);
 	});
 
@@ -438,6 +442,7 @@ describe('user group feature route enforcement', () => {
 			queryData,
 			'MM/dd/yyyy',
 			null,
+			'fr-FR',
 		);
 	});
 

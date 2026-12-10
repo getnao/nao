@@ -67,6 +67,10 @@ vi.mock('@/lib/maplibre', () => ({
 	maplibregl: { Map: FakeMap, NavigationControl: class {}, Popup: class {} },
 }));
 
+vi.mock('@/hooks/use-number-locale', () => ({
+	useNumberLocale: () => 'en-US',
+}));
+
 vi.mock('@/main', () => ({
 	trpc: {
 		project: {

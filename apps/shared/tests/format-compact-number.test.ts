@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
-import { formatCompactNumber } from '../src/chart-values';
+import { formatChartValue, formatCompactNumber } from '../src/chart-values';
+
+const normalizeSpaces = (text: string) => text.replace(/\s/g, ' ');
 
 describe('formatCompactNumber', () => {
 	describe('billions', () => {
@@ -49,5 +51,37 @@ describe('formatCompactNumber', () => {
 			expect(formatCompactNumber(999_000)).toBe('999K');
 		});
 		it('formats plain trillions', () => expect(formatCompactNumber(1_500_000_000_000)).toBe('1.5T'));
+	});
+});
+
+describe('number locale', () => {
+	it.each([
+		['en-US', 12_345_678, '12.3M'],
+		['fr-FR', 12_345_678, '12,3M'],
+		['de-DE', 12_345_678, '12,3M'],
+		['fr-FR', 5_000_000, '5M'],
+		['fr-FR', 9_999, '9 999'],
+		['de-DE', 9_999, '9.999'],
+	])('formatCompactNumber in %s formats %d as %s', (locale, value, expected) => {
+		expect(normalizeSpaces(formatCompactNumber(value, locale))).toBe(expected);
+	});
+
+	it.each([
+		['en-US', undefined, 11_218_029.91, '11,218,029.91'],
+		['fr-FR', undefined, 11_218_029.91, '11 218 029,91'],
+		['de-DE', undefined, 11_218_029.91, '11.218.029,91'],
+		['en-US', { d3_format: ',.2f' }, 11_218_029.91, '11,218,029.91'],
+		['fr-FR', { d3_format: ',.2f' }, 11_218_029.91, '11 218 029,91'],
+		['de-DE', { d3_format: ',.2f' }, 11_218_029.91, '11.218.029,91'],
+		['fr-FR', { d3_format: ',' }, 1_234_567, '1 234 567'],
+		['fr-FR', { d3_format: '.2s' }, 1_500_000, '1,5M'],
+		['fr-FR', { d3_format: ',.1f', prefix: '$' }, 1234.5, '$1 234,5'],
+	])('formatChartValue in %s with %j formats %d as %s', (locale, valueFormat, value, expected) => {
+		expect(normalizeSpaces(formatChartValue(value, valueFormat, { locale }))).toBe(expected);
+	});
+
+	it('defaults to en-US', () => {
+		expect(formatChartValue(11_218_029.91, { d3_format: ',.2f' })).toBe('11,218,029.91');
+		expect(formatChartValue(1234.5)).toBe('1,234.5');
 	});
 });
