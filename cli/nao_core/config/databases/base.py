@@ -36,6 +36,7 @@ class DatabaseType(str, Enum):
     ORACLE = "oracle"
     POSTGRES = "postgres"
     REDSHIFT = "redshift"
+    STARBURST = "starburst"
     STARROCKS = "starrocks"
     TRINO = "trino"
 

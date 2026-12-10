@@ -161,7 +161,7 @@ export function WarehouseCredentialsForm({
 							name='catalog'
 							label='Catalog'
 							placeholder='Enter your catalog'
-							required={provider === 'trino'}
+							required={provider === 'trino' || provider === 'starburst'}
 						/>
 					)}
 					{hasField('host') && (

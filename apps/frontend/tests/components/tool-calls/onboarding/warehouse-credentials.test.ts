@@ -190,6 +190,17 @@ const providerCases: Array<{
 		},
 	},
 	{
+		provider: 'starburst',
+		expected: {
+			host: 'warehouse.example.com',
+			port: 9999,
+			user: 'nao',
+			catalog: 'main',
+			password: 'secret',
+			schemaName: 'reporting',
+		},
+	},
+	{
 		provider: 'starrocks',
 		expected: {
 			host: 'warehouse.example.com',

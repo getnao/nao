@@ -362,6 +362,19 @@ export const WAREHOUSE_PROVIDER_CATALOG = {
 			},
 		],
 	},
+	starburst: {
+		label: 'Starburst',
+		defaultPort: 443,
+		identifierField: 'catalog',
+		fields: [
+			requiredTextField('catalog', 'catalog', 'Catalog'),
+			requiredTextField('host', 'host', 'Host'),
+			requiredNumberField('port', 'port', 'Port'),
+			requiredTextField('user', 'user', 'Username'),
+			requiredSecretField('password', 'password', 'Password'),
+			optionalTextField('schema_name', 'schemaName', 'Default Schema'),
+		],
+	},
 	starrocks: {
 		label: 'StarRocks',
 		defaultPort: 9030,
