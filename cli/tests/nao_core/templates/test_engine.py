@@ -122,7 +122,7 @@ class TestTemplateEngine:
         mock_db = MagicMock()
         mock_db.columns.return_value = [
             {"name": "id", "type": "int64", "nullable": False, "description": None},
-            {"name": "email", "type": "string", "nullable": True, "description": "User email"},
+            {"name": "email", "type": "string", "nullable": True, "description": "User email,\nlowercased"},
             {
                 "name": "items",
                 "type": "ARRAY<STRUCT<amount NUMERIC>>",
@@ -148,7 +148,7 @@ class TestTemplateEngine:
         assert "**Dataset:** `main`" in result
         assert "## Columns (3)" in result
         assert "- id (int64)\n" in result
-        assert "- email (string" in result
+        assert '- email (string, "User email, lowercased")\n' in result
         assert '- items (ARRAY<STRUCT<amount NUMERIC>>)\n  - items.amount (NUMERIC, "Original currency")\n' in result
 
     def test_render_preview_template(self):
