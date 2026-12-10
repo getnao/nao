@@ -31,6 +31,7 @@ import {
 	useStoryReferenceOptions,
 } from './chat-input-prompt';
 import { ChatInputAnimatedBorder } from './chat-input-animated-border';
+import { ConversationCostWarning } from './chat-input-conversation-cost-warning';
 import { ChatInputModelSelect } from './chat-input-model-select';
 import { ChatInputMessageQueue, SteerOrQueueButton, steerOnEnterStorage } from './chat-input-message-queue';
 import { ChatInputAttachmentPreview } from './chat-input-attachment-preview';
@@ -129,6 +130,8 @@ type ChatInputBaseProps = {
 	fillsFromFollowUps?: boolean;
 	acceptsPendingStoryReferences?: boolean;
 	adminModeAvailable?: boolean;
+	/** Shown in place of the budget banner when no budget limit is near. */
+	conversationCostWarning?: React.ReactNode;
 	showsContextWindow?: boolean;
 };
 
@@ -146,7 +149,9 @@ export function ChatInput({
 	acceptsPendingStoryReferences = false,
 	adminModeAvailable = true,
 	showsContextWindow = true,
+	showsConversationCostWarning = true,
 	onSubmitMessage,
+	onNewConversation,
 }: {
 	variant?: ChatInputVariant;
 	placeholder?: string;
@@ -155,8 +160,12 @@ export function ChatInput({
 	adminModeAvailable?: boolean;
 	/** False when the chat overview already shows the context window usage. */
 	showsContextWindow?: boolean;
+	/** False when the docked chat overview already shows the conversation cost warning. */
+	showsConversationCostWarning?: boolean;
 	/** Takes the message in place of the agent, for a conversation that has to be created first. */
 	onSubmitMessage?: SubmitChatMessage;
+	/** Starts over a conversation that lives outside the chat routes, such as an editor panel. */
+	onNewConversation?: () => void;
 }) {
 	const promptRef = useRef<PromptHandle>(null);
 	const { queueOrSendMessage } = useAgentContext();
@@ -172,6 +181,9 @@ export function ChatInput({
 			fillsFromFollowUps
 			acceptsPendingStoryReferences={acceptsPendingStoryReferences}
 			adminModeAvailable={adminModeAvailable}
+			conversationCostWarning={
+				showsConversationCostWarning ? <ConversationCostWarning onNewConversation={onNewConversation} /> : null
+			}
 			showsContextWindow={showsContextWindow}
 		/>
 	);
@@ -211,6 +223,7 @@ function ChatInputBase({
 	fillsFromFollowUps = false,
 	acceptsPendingStoryReferences = false,
 	adminModeAvailable = true,
+	conversationCostWarning,
 	showsContextWindow = true,
 }: ChatInputBaseProps) {
 	const [inputText, setInputText] = useState('');
@@ -761,7 +774,7 @@ function ChatInputBase({
 						onSubmitNow={submitQueuedMessageWithGuard}
 						onSteer={steerQueuedMessage}
 					/>
-					<BudgetBanner />
+					<BudgetBanner fallback={conversationCostWarning} />
 					{allowQueueing && !isAdminMode && (
 						<ChatInputSuggestions
 							storyCreationEnabled={storyCreationEnabled}
@@ -991,7 +1004,7 @@ function ChatInputAdminBadge() {
 	);
 }
 
-function BudgetBanner() {
+export function BudgetBanner({ fallback }: { fallback?: React.ReactNode }) {
 	const { error, clearError, selectedModel } = useAgentContext();
 	const project = useQuery(trpc.project.getCurrent.queryOptions());
 	const hasProject = project.data != null;
@@ -1018,7 +1031,7 @@ function BudgetBanner() {
 	const budgetMessage = budgetError ?? (budgetLevel !== 'ok' ? budgetStatus.data?.message : null);
 
 	if (!budgetMessage) {
-		return null;
+		return fallback ?? null;
 	}
 
 	const isExceeded = budgetLevel === 'exceeded';

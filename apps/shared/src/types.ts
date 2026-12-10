@@ -528,6 +528,10 @@ export type ContextFileDiff = ContextChangedFile & {
 export const WARNING_BUDGET_THRESHOLD = 0.8;
 export const MAX_BUDGET_LIMIT_USD = 200_000;
 
+/** Multiples of the conversation cost warning at which a chat warns its user again. */
+export const CONVERSATION_COST_TIER_FACTORS = [1, 2, 4] as const;
+export type ConversationCostTier = 0 | 1 | 2 | 3;
+
 export const BUDGET_PERIODS = ['day', 'week', 'month'] as const;
 export type BudgetPeriod = (typeof BUDGET_PERIODS)[number];
 
