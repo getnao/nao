@@ -28,6 +28,10 @@ on:
             - '.npmrc'
             - 'scripts/use-pinned-npm.sh'
             - '.github/workflows/e2e.yml'
+    # Nightly run on main, so drift in dependencies or Chrome shows up even on quiet days.
+    schedule:
+        - cron: '0 3 * * *'
+    workflow_dispatch:
 
 jobs:
     e2e:
