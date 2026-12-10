@@ -11,6 +11,7 @@ const FILE_REFERENCE_KEY = 'from_file';
 const SECRET_REFERENCE_PATTERN = /\{\{\s*(?:env|aws|k8s)\(/;
 const HIDDEN_PATH_ERROR = 'it is a dotfile or sits in a dot folder, which cannot be read';
 const UNRESOLVED = Symbol('unresolved file reference');
+const MAX_TRACKED_LINK_HOPS = 8;
 
 type FileReference = { [FILE_REFERENCE_KEY]: string };
 type Resolution = { projectFolder: string; remainingNodes: number; referencedFiles: Set<string> };
@@ -144,9 +145,9 @@ function readReferencedFile(file: string, resolution: Resolution): unknown {
 }
 
 /**
- * Records what the config cache watches for a reference, never reading outside the project: the entries of the
- * written path up to the first symlink or missing one (by their own metadata, not a target), so retargeting or
- * creating them is noticed even while the reference is refused, then the resolved file once it is accepted.
+ * Records what the config cache watches for a reference, never reading outside the project: every symlink of the
+ * written path, followed hop by hop while it stays a visible project path, then the plain or missing entry it reaches
+ * (all by their own metadata), so retargeting or creating any of them is noticed even while the reference is refused.
  */
 function resolveTrackedProjectFile(file: string, resolution: Resolution): string {
 	trackWrittenPath(file, resolution);
@@ -160,21 +161,51 @@ function trackWrittenPath(file: string, resolution: Resolution): void {
 	if (relativeFile === '' || relativeFile.includes('\\') || escapesProject(relativeFile)) {
 		return;
 	}
-	let entryPath = resolution.projectFolder;
-	for (const segment of relativeFile.split('/')) {
-		entryPath = path.join(entryPath, segment);
-		if (!isPlainEntry(entryPath)) {
-			break;
+	const projectRoot = realProjectRoot(resolution.projectFolder);
+	let pendingSegments = relativeFile.split('/');
+	let entryPath = projectRoot;
+	let hops = 0;
+	while (pendingSegments.length > 0) {
+		entryPath = path.join(entryPath, pendingSegments.shift()!);
+		const kind = entryKind(entryPath);
+		if (kind === 'plain') {
+			continue;
 		}
+		resolution.referencedFiles.add(entryPath);
+		const target =
+			kind === 'link' && hops++ < MAX_TRACKED_LINK_HOPS ? linkTargetInProject(entryPath, projectRoot) : null;
+		if (target === null) {
+			return;
+		}
+		entryPath = projectRoot;
+		pendingSegments = [...target, ...pendingSegments];
 	}
 	resolution.referencedFiles.add(entryPath);
 }
 
-function isPlainEntry(entryPath: string): boolean {
+function entryKind(entryPath: string): 'plain' | 'link' | 'missing' {
 	try {
-		return !fs.lstatSync(entryPath).isSymbolicLink();
+		return fs.lstatSync(entryPath).isSymbolicLink() ? 'link' : 'plain';
 	} catch {
-		return false;
+		return 'missing';
+	}
+}
+
+/** The segments of a link's target within the project, or null when it leaves the project or reaches a dotfile. */
+function linkTargetInProject(linkPath: string, projectRoot: string): string[] | null {
+	const relativeTarget = path.relative(projectRoot, path.resolve(path.dirname(linkPath), fs.readlinkSync(linkPath)));
+	if (relativeTarget === '' || relativeTarget.startsWith('..') || path.isAbsolute(relativeTarget)) {
+		return null;
+	}
+	const segments = relativeTarget.split(path.sep);
+	return hasHiddenSegment(segments) ? null : segments;
+}
+
+function realProjectRoot(projectFolder: string): string {
+	try {
+		return fs.realpathSync(projectFolder);
+	} catch {
+		return projectFolder;
 	}
 }
 
