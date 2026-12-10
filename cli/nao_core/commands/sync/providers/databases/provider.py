@@ -47,6 +47,7 @@ from nao_core.config.databases.column_catalog import (
     merge_column_catalog,
     write_column_catalog,
 )
+from nao_core.config.databases.query_guard import SQLGLOT_DIALECTS
 from nao_core.config.llm import LLMConfig
 from nao_core.templates.context import NaoContext, create_nao_context
 from nao_core.templates.engine import TemplateEngine, get_template_engine
@@ -153,6 +154,12 @@ def _is_failed_render_placeholder(output_file: Path) -> bool:
         return _failed_render_notice(output_file.stem) in read_text(output_file)
     except (OSError, UnicodeError):
         return False
+
+
+def _query_history_dialect(database_type: str) -> str | None:
+    if database_type == "duckdb":
+        return None
+    return SQLGLOT_DIALECTS.get(database_type, database_type)
 
 
 def _fetch_query_history(db_config: DatabaseConfig, conn: BaseBackend) -> list[str]:
@@ -373,8 +380,9 @@ def sync_database(
 
         usage_stats: dict[str, TableUsageStats] = {}
         if has_query_history and raw_queries and selected_tables:
-            dialect = db_config.type if db_config.type != "duckdb" else None
-            usage_stats = compute_table_usage(raw_queries, selected_tables, dialect=dialect)
+            usage_stats = compute_table_usage(
+                raw_queries, selected_tables, dialect=_query_history_dialect(db_config.type)
+            )
 
         render = partial(render_table, db_config, conn, engine, templates, nao_ctx, db_path, usage_stats)
         if pool is not None:

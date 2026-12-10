@@ -29,13 +29,16 @@ class StarburstConfig(TrinoConfig):
         """Interactively prompt the user for Starburst configuration."""
         name = ask_text("Connection name:", default="starburst") or "starburst"
         host = ask_text("Host (e.g. my-cluster.trino.galaxy.starburst.io):", required_field=True)
-        port_str = ask_text("Port:", default="443") or "443"
+        use_https = (ask_text("Use HTTPS (y/n):", default="y") or "y").strip().lower().startswith("y")
+        http_scheme: Literal["http", "https"] = "https" if use_https else "http"
+        default_port = "443" if use_https else "8080"
+        port_str = ask_text("Port:", default=default_port) or default_port
         if not port_str.isdigit():
             raise InitError("Port must be a valid integer.")
 
         catalog = ask_text("Catalog name:", required_field=True)
         user = ask_text("Username (Galaxy: email/role):", required_field=True)
-        password = ask_text("Password:", password=True, required_field=True)
+        password = ask_text("Password (optional for unsecured clusters):", password=True) or None
         schema_name = ask_text("Default schema (optional):")
 
         return StarburstConfig(
@@ -46,6 +49,7 @@ class StarburstConfig(TrinoConfig):
             user=user,  # type: ignore[arg-type]
             password=password,
             schema_name=schema_name,
+            http_scheme=http_scheme,
         )
 
     def check_connection(self) -> tuple[bool, str]:

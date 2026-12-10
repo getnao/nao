@@ -235,7 +235,7 @@ export function buildWarehouseCredentials(
 				port,
 				user: values.user,
 				catalog: values.catalog,
-				password: values.password,
+				password: values.password || undefined,
 				schemaName,
 			};
 		case 'starrocks':

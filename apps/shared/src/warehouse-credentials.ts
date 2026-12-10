@@ -371,7 +371,7 @@ export const WAREHOUSE_PROVIDER_CATALOG = {
 			requiredTextField('host', 'host', 'Host'),
 			requiredNumberField('port', 'port', 'Port'),
 			requiredTextField('user', 'user', 'Username'),
-			requiredSecretField('password', 'password', 'Password'),
+			optionalSecretField('password', 'password', 'Password'),
 			optionalTextField('schema_name', 'schemaName', 'Default Schema'),
 		],
 	},

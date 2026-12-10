@@ -231,7 +231,12 @@ export function WarehouseCredentialsForm({
 							name='password'
 							label='Password'
 							placeholder='Enter your password'
-							required={provider !== 'clickhouse' && provider !== 'starrocks' && provider !== 'trino'}
+							required={
+								provider !== 'clickhouse' &&
+								provider !== 'starrocks' &&
+								provider !== 'trino' &&
+								provider !== 'starburst'
+							}
 						/>
 					)}
 					{provider === 'snowflake' && (
