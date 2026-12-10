@@ -112,6 +112,7 @@ async function resolveMemberAgentProfile(
 			draft: body.automationDraft,
 			automationId,
 			canUseChatFeedback: canRoleReceiveChatFeedback(userRole),
+			userRole,
 		});
 	}
 	if (body.contextHub) {

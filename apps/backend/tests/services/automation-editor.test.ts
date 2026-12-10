@@ -8,7 +8,9 @@ const mocks = vi.hoisted(() => ({
 	assertProjectCloudBillingAccess: vi.fn(),
 	assertUserGroupFeature: vi.fn(),
 	getAutomation: vi.fn(),
+	getAutomationById: vi.fn(),
 	getAutomationRunHistory: vi.fn(),
+	updateAutomation: vi.fn(),
 	getChatProjectId: vi.fn(),
 	getForkMetadata: vi.fn(),
 	getServersStatus: vi.fn(),
@@ -31,7 +33,9 @@ vi.mock('../../src/services/user-group-feature-access.service', async (importOri
 vi.mock('../../src/services/mcp', () => ({ mcpService: { getServersStatus: mocks.getServersStatus } }));
 vi.mock('../../src/queries/automation.queries', () => ({
 	getAutomation: mocks.getAutomation,
+	getAutomationById: mocks.getAutomationById,
 	getAutomationRunHistory: mocks.getAutomationRunHistory,
+	updateAutomation: mocks.updateAutomation,
 }));
 vi.mock('../../src/queries/chat.queries', async (importOriginal) => ({
 	...(await importOriginal<typeof ChatQueriesModule>()),
@@ -129,7 +133,12 @@ describe('createAutomationEditorTools', () => {
 	});
 
 	it('reads the automation as changed earlier in the same run', async () => {
-		const tools = createAutomationEditorTools({ draft: DRAFT, automationId: null, canUseChatFeedback: true });
+		const tools = createAutomationEditorTools({
+			draft: DRAFT,
+			automationId: null,
+			canUseChatFeedback: true,
+			userRole: 'admin',
+		});
 
 		const before = await runTool(tools, 'get_automation');
 		expect(before.missingBeforeSave).toEqual([
@@ -150,7 +159,12 @@ describe('createAutomationEditorTools', () => {
 	});
 
 	it('sets the feedback trigger, counting it as a trigger before saving', async () => {
-		const tools = createAutomationEditorTools({ draft: DRAFT, automationId: null, canUseChatFeedback: true });
+		const tools = createAutomationEditorTools({
+			draft: DRAFT,
+			automationId: null,
+			canUseChatFeedback: true,
+			userRole: 'admin',
+		});
 
 		const result = await runTool(tools, 'update_automation', { feedback_trigger: { enabled: true } });
 		expect(result.changedFields).toEqual(['events']);
@@ -188,7 +202,12 @@ describe('createAutomationEditorTools', () => {
 				eventTriggers: { feedback: { enabled: true, votes: ['down'], sources: ['story'] } },
 			};
 			const { feedback } = draft.eventTriggers;
-			const tools = createAutomationEditorTools({ draft, automationId: null, canUseChatFeedback: true });
+			const tools = createAutomationEditorTools({
+				draft,
+				automationId: null,
+				canUseChatFeedback: true,
+				userRole: 'admin',
+			});
 
 			const result = await runTool(tools, 'update_automation', { [`${eventType}_trigger`]: { enabled: true } });
 			expect(result.update).toEqual({
@@ -234,7 +253,12 @@ describe('createAutomationEditorTools', () => {
 			},
 		]);
 		const draft = { ...DRAFT, mcpEnabled: true, mcpServers: ['monday', 'notion'] };
-		const tools = createAutomationEditorTools({ draft, automationId: null, canUseChatFeedback: true });
+		const tools = createAutomationEditorTools({
+			draft,
+			automationId: null,
+			canUseChatFeedback: true,
+			userRole: 'admin',
+		});
 
 		const automation = await tools.get_automation.execute(
 			{},
@@ -259,16 +283,99 @@ describe('createAutomationEditorTools', () => {
 
 	it('only looks up past runs of a saved automation', async () => {
 		expect(
-			createAutomationEditorTools({ draft: DRAFT, automationId: null, canUseChatFeedback: true }),
+			createAutomationEditorTools({
+				draft: DRAFT,
+				automationId: null,
+				canUseChatFeedback: true,
+				userRole: 'admin',
+			}),
 		).not.toHaveProperty('get_automation_run_history');
 
 		const tools = createAutomationEditorTools({
 			draft: DRAFT,
 			automationId: 'automation-1',
 			canUseChatFeedback: true,
+			userRole: 'admin',
 		});
 		await runTool(tools, 'get_automation_run_history', { limit: 3 });
 		expect(mocks.getAutomationRunHistory).toHaveBeenCalledWith('automation-1', { limit: 3 });
+	});
+});
+
+describe('save_automation', () => {
+	const SAVED_AUTOMATION = {
+		id: 'automation-1',
+		userId: 'user-1',
+		title: 'Weekly revenue',
+		prompt: DRAFT.prompt,
+		cron: '',
+		scheduleDescription: null,
+		modelProvider: null,
+		modelId: null,
+		llmConfigId: null,
+		enabled: false,
+		mcpEnabled: false,
+		mcpServers: null,
+		integrations: DRAFT.integrations,
+		webhookEnabled: false,
+		eventTriggers: {},
+	};
+	const CONTEXT = { experimental_context: { projectId: 'project-1', userId: 'user-1' } };
+
+	beforeEach(() => {
+		mocks.assertProjectCloudBillingAccess.mockReset().mockResolvedValue(undefined);
+		mocks.getAutomation.mockReset().mockResolvedValue(SAVED_AUTOMATION);
+		mocks.getUserRoleInProject.mockReset().mockResolvedValue('user');
+		mocks.updateAutomation.mockReset().mockResolvedValue({ id: 'automation-1' });
+		mocks.getAutomationById.mockReset().mockResolvedValue({ ...SAVED_AUTOMATION, webhookEnabled: true });
+	});
+
+	function createTools(draft: AutomationDraft, automationId: string | null = 'automation-1') {
+		return createAutomationEditorTools({ draft, automationId, canUseChatFeedback: false, userRole: 'user' });
+	}
+
+	it('is only offered once the automation is saved', () => {
+		expect(createTools(DRAFT, null)).not.toHaveProperty('save_automation');
+		expect(createTools(DRAFT)).toHaveProperty('save_automation');
+	});
+
+	it('saves the draft with the changes made in the chat, leaving the automation paused', async () => {
+		const tools = createTools(DRAFT);
+		await tools.update_automation.execute({ webhook_enabled: true }, CONTEXT);
+
+		const result = await tools.save_automation.execute({}, CONTEXT);
+
+		expect(mocks.updateAutomation).toHaveBeenCalledWith(
+			'project-1',
+			'automation-1',
+			expect.objectContaining({
+				title: 'Weekly revenue',
+				prompt: DRAFT.prompt,
+				webhookEnabled: true,
+				integrations: DRAFT.integrations,
+				paused: true,
+			}),
+		);
+		expect(result.automation.webhookEnabled).toBe(true);
+	});
+
+	it.each([
+		{ draft: DRAFT, error: 'Add a trigger' },
+		{
+			draft: { ...DRAFT, webhookEnabled: true, integrations: { email: { enabled: true, recipients: ['nope'] } } },
+			error: 'Invalid email recipients: nope.',
+		},
+		{
+			draft: {
+				...DRAFT,
+				webhookEnabled: true,
+				integrations: { slack: { enabled: true, channelId: 'sales team' } },
+			},
+			error: 'malformed Slack channel',
+		},
+	])('refuses to save a draft the editor could not save: $error', async ({ draft, error }) => {
+		await expect(createTools(draft).save_automation.execute({}, CONTEXT)).rejects.toThrow(error);
+		expect(mocks.updateAutomation).not.toHaveBeenCalled();
 	});
 });
 

@@ -1,7 +1,12 @@
+import type { AutomationDraft } from '@nao/shared/automation-draft';
+import { isLlmProvider } from '@nao/shared/types';
+
 import { env } from '../env';
+import type { AutomationWithSchedule } from '../queries/automation.queries';
 import * as automationQueries from '../queries/automation.queries';
 import * as chatQueries from '../queries/chat.queries';
 import { HandlerError } from '../utils/error';
+import { type AutomationActor, type AutomationSettings, updateAutomation } from './automation.service';
 import { assertUserGroupFeature } from './user-group-feature-access.service';
 
 const NEW_AUTOMATION_CHAT_TITLE = 'New automation';
@@ -47,6 +52,23 @@ export async function resolveEditedAutomationId({
 	return automationId;
 }
 
+/** Saves the editor's draft like its save button does: the automation stays enabled or paused as it is. */
+export async function saveAutomationDraft(
+	actor: AutomationActor,
+	automationId: string,
+	draft: AutomationDraft,
+): Promise<AutomationWithSchedule> {
+	const current = await automationQueries.getAutomation(actor.projectId, actor.userId, automationId, 'editor');
+	if (!current) {
+		throw new HandlerError('NOT_FOUND', `Automation not found: ${automationId}`);
+	}
+	const saved = await updateAutomation(actor, automationId, toAutomationSettings(draft, current));
+	if (!saved) {
+		throw new HandlerError('NOT_FOUND', `Automation not found: ${automationId}`);
+	}
+	return saved;
+}
+
 async function getEditedAutomationId(chatId: string | undefined): Promise<string | null> {
 	const forkMetadata = chatId ? await chatQueries.getForkMetadata(chatId) : null;
 	if (forkMetadata?.type !== chatQueries.AUTOMATION_EDIT_FORK_TYPE) {
@@ -73,4 +95,38 @@ async function assertCanEditAutomation({
 		throw new HandlerError('NOT_FOUND', `Automation not found: ${automationId}`);
 	}
 	return automation;
+}
+
+function toAutomationSettings(
+	draft: AutomationDraft,
+	current: Pick<AutomationWithSchedule, 'title' | 'enabled'>,
+): AutomationSettings {
+	return {
+		title: draft.title.trim() || current.title,
+		prompt: draft.prompt.trim(),
+		cron: draft.cron.trim(),
+		scheduleDescription: draft.scheduleDescription?.trim() || undefined,
+		...toModelSelection(draft),
+		enabled: current.enabled,
+		mcpEnabled: draft.mcpEnabled,
+		mcpServers: draft.mcpServers,
+		integrations: draft.integrations,
+		webhookEnabled: draft.webhookEnabled,
+		eventTriggers: draft.eventTriggers,
+	};
+}
+
+/** Without a provider and model the automation runs on the project's default model. */
+function toModelSelection({
+	modelProvider,
+	modelId,
+	llmConfigId,
+}: AutomationDraft): Pick<AutomationSettings, 'modelProvider' | 'modelId' | 'llmConfigId'> {
+	if (!modelProvider || !modelId) {
+		return {};
+	}
+	if (!isLlmProvider(modelProvider)) {
+		throw new HandlerError('BAD_REQUEST', `Unknown LLM provider: ${modelProvider}`);
+	}
+	return { modelProvider, modelId, llmConfigId };
 }
