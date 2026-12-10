@@ -68,8 +68,9 @@ describe('publishing a custom story', () => {
 	it('publishes no version when saving its bundle fails', async () => {
 		onTestFinished(failInsertsInto(db, 'story_bundle'));
 
-		await publish().catch(() => undefined);
+		const output = await publish();
 
+		expect(output).toMatchObject({ success: false, error: expect.stringContaining('disk full') });
 		expect(await db.select().from(s.storyVersion)).toEqual([]);
 		expect(await db.select().from(s.storyFile)).toEqual([]);
 	});
