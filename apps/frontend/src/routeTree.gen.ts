@@ -9,6 +9,7 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
+import { Route as SlackStoryPreviewImageRouteImport } from './routes/slack-story-preview-image'
 import { Route as SignupRouteImport } from './routes/signup'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as LoginRouteImport } from './routes/login'
@@ -89,6 +90,11 @@ import { Route as SidebarLayoutChatLayoutChatIdSubagentToolCallIdRouteImport } f
 import { Route as SidebarLayoutSettingsProjectUserGroupsUsersUserIdRouteImport } from './routes/_sidebar-layout.settings.project.user-groups.users.$userId'
 import { Route as SidebarLayoutSettingsUsageReplayChatIdSubagentToolCallIdRouteImport } from './routes/_sidebar-layout.settings.usage.replay.$chatId_.subagent.$toolCallId'
 
+const SlackStoryPreviewImageRoute = SlackStoryPreviewImageRouteImport.update({
+  id: '/slack-story-preview-image',
+  path: '/slack-story-preview-image',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SignupRoute = SignupRouteImport.update({
   id: '/signup',
   path: '/signup',
@@ -553,6 +559,7 @@ export interface FileRoutesByFullPath {
   '/login': typeof LoginRoute
   '/reset-password': typeof ResetPasswordRoute
   '/signup': typeof SignupRoute
+  '/slack-story-preview-image': typeof SlackStoryPreviewImageRoute
   '/context-hub': typeof SidebarLayoutContextHubRoute
   '/onboarding': typeof SidebarLayoutOnboardingRoute
   '/settings': typeof SidebarLayoutSettingsRouteWithChildren
@@ -632,6 +639,7 @@ export interface FileRoutesByTo {
   '/login': typeof LoginRoute
   '/reset-password': typeof ResetPasswordRoute
   '/signup': typeof SignupRoute
+  '/slack-story-preview-image': typeof SlackStoryPreviewImageRoute
   '/context-hub': typeof SidebarLayoutContextHubRoute
   '/onboarding': typeof SidebarLayoutOnboardingRoute
   '/sql-editor': typeof SidebarLayoutSqlEditorRoute
@@ -706,6 +714,7 @@ export interface FileRoutesById {
   '/login': typeof LoginRoute
   '/reset-password': typeof ResetPasswordRoute
   '/signup': typeof SignupRoute
+  '/slack-story-preview-image': typeof SlackStoryPreviewImageRoute
   '/_sidebar-layout/_chat-layout': typeof SidebarLayoutChatLayoutRouteWithChildren
   '/_sidebar-layout/context-hub': typeof SidebarLayoutContextHubRoute
   '/_sidebar-layout/onboarding': typeof SidebarLayoutOnboardingRoute
@@ -789,6 +798,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/reset-password'
     | '/signup'
+    | '/slack-story-preview-image'
     | '/context-hub'
     | '/onboarding'
     | '/settings'
@@ -868,6 +878,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/reset-password'
     | '/signup'
+    | '/slack-story-preview-image'
     | '/context-hub'
     | '/onboarding'
     | '/sql-editor'
@@ -941,6 +952,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/reset-password'
     | '/signup'
+    | '/slack-story-preview-image'
     | '/_sidebar-layout/_chat-layout'
     | '/_sidebar-layout/context-hub'
     | '/_sidebar-layout/onboarding'
@@ -1023,10 +1035,18 @@ export interface RootRouteChildren {
   LoginRoute: typeof LoginRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
   SignupRoute: typeof SignupRoute
+  SlackStoryPreviewImageRoute: typeof SlackStoryPreviewImageRoute
 }
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
+    '/slack-story-preview-image': {
+      id: '/slack-story-preview-image'
+      path: '/slack-story-preview-image'
+      fullPath: '/slack-story-preview-image'
+      preLoaderRoute: typeof SlackStoryPreviewImageRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/signup': {
       id: '/signup'
       path: '/signup'
@@ -1884,6 +1904,7 @@ const rootRouteChildren: RootRouteChildren = {
   LoginRoute: LoginRoute,
   ResetPasswordRoute: ResetPasswordRoute,
   SignupRoute: SignupRoute,
+  SlackStoryPreviewImageRoute: SlackStoryPreviewImageRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

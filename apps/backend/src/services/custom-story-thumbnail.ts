@@ -2,12 +2,14 @@ import type { ChartPluginManifestEntry } from '@nao/shared';
 import type { StoryQueryResult } from '@nao/shared/story-app';
 import { STORY_THEME_MODES, type StoryThemeMode, type StoryThemePair } from '@nao/shared/story-theme';
 import { createHash } from 'crypto';
+import { Effect, Option } from 'effect';
 
 import type { DBStory, DBStoryAppState } from '../db/abstractSchema';
 import * as projectQueries from '../queries/project.queries';
 import * as storyQueries from '../queries/story.queries';
 import * as storyAppStateQueries from '../queries/story-app-state.queries';
 import * as storyFileQueries from '../queries/story-file.queries';
+import { fromPromise, runEffect } from '../utils/effect-runtime';
 import { logger } from '../utils/logger';
 import { themeFontStylesheets } from '../utils/story-headless-page';
 import { isBrokenRender, renderStoryScreenshot } from '../utils/story-screenshot';
@@ -37,6 +39,7 @@ const THUMBNAIL_WIDTH = 640;
 const THUMBNAIL_QUALITY = 80;
 const RETRY_AFTER_MS = 2 * 60 * 1000;
 const MISSING_DATA_RETRY_AFTER_MS = 15 * 1000;
+const THUMBNAIL_WAIT_MS = 30_000;
 const MAX_BROKEN_RENDERS = 3;
 const MAX_VIEWER_THUMBNAILS = 100;
 /** Stored in place of a mode's image when the version has no app or that mode kept rendering broken: never retried. */
@@ -64,7 +67,7 @@ interface ViewerThumbnail {
 	failedAt?: number;
 }
 
-const queuedVersionIds = new Set<string>();
+const pendingThumbnailRenders = new Map<string, Promise<void>>();
 const failuresByStoryId = new Map<string, RenderFailure>();
 const viewerThumbnails = new Map<string, ViewerThumbnail>();
 const pendingViewerThumbnails = new Map<string, Promise<Buffer | null>>();
@@ -126,6 +129,29 @@ export async function getCustomStoryThumbnail(
 		isCurrent,
 		image: Buffer.from(image, 'base64'),
 	};
+}
+
+/** Waits briefly for the latest version's queued render, then falls back to the current thumbnail. */
+export async function getOrRenderCustomStoryThumbnail(
+	story: DBStory,
+	mode: StoryThemeMode = 'light',
+	waitMs = THUMBNAIL_WAIT_MS,
+): Promise<CustomStoryThumbnail | null> {
+	const existing = await getCustomStoryThumbnail(story, mode);
+	if (existing?.isCurrent) {
+		return existing;
+	}
+	const version = await storyQueries.getLatestVersionByStoryId(story.id);
+	if (!version) {
+		return existing;
+	}
+	const completed = await runEffect(
+		fromPromise(() => queueCustomStoryThumbnail(story.id, version.id)).pipe(Effect.timeoutOption(waitMs)),
+	);
+	if (Option.isNone(completed)) {
+		return existing;
+	}
+	return (await getCustomStoryThumbnail(story, mode)) ?? existing;
 }
 
 /** Rendered from the viewer's own snapshot of the story, since the stored image shows the owner's rows. */
@@ -233,14 +259,20 @@ function rememberViewerThumbnail(key: string, thumbnail: ViewerThumbnail): void 
 }
 
 /** Renders thumbnails in the background one at a time so they do not compete with viewers. */
-export function queueCustomStoryThumbnail(storyId: string, versionId: string): void {
-	if (queuedVersionIds.has(versionId) || isCoolingDown(storyId, versionId)) {
-		return;
+export function queueCustomStoryThumbnail(storyId: string, versionId: string): Promise<void> {
+	const pending = pendingThumbnailRenders.get(versionId);
+	if (pending) {
+		return pending;
 	}
-	queuedVersionIds.add(versionId);
-	renderQueue = renderQueue
+	if (isCoolingDown(storyId, versionId)) {
+		return Promise.resolve();
+	}
+	const rendering = renderQueue
 		.then(() => renderAndRecord(storyId, versionId))
-		.finally(() => queuedVersionIds.delete(versionId));
+		.finally(() => pendingThumbnailRenders.delete(versionId));
+	pendingThumbnailRenders.set(versionId, rendering);
+	renderQueue = rendering;
+	return rendering;
 }
 
 async function renderAndRecord(storyId: string, versionId: string): Promise<void> {

@@ -148,7 +148,7 @@ function formatCell(value: unknown): string {
 	return truncated.replace(/\|/g, '\\|');
 }
 
-function stringifyCell(value: unknown): string {
+export function stringifyCell(value: unknown): string {
 	if (value === null || value === undefined) {
 		return '';
 	}
