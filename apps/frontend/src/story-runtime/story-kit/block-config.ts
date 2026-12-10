@@ -47,6 +47,7 @@ export interface ChartOptions extends ChartAxisProps, FormatOptions {
 	hideTotal?: boolean;
 	breakdownKey?: string;
 	breakdownLimit?: number;
+	height?: number;
 }
 
 export interface ResolvedChart {
@@ -147,6 +148,7 @@ export function chartBlockConfig(
 		hide_total: options.hideTotal,
 		breakdown_key: options.breakdownKey,
 		breakdown_limit: options.breakdownLimit,
+		height: options.height,
 	});
 }
 
@@ -204,6 +206,7 @@ export function kitBlockFromConfig(config: KitBlockSourceConfig): KitBlockElemen
 			hideTotal: config.hide_total,
 			breakdownKey: config.breakdown_key,
 			breakdownLimit: config.breakdown_limit,
+			height: config.height,
 		}),
 	};
 }

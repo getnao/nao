@@ -84,6 +84,10 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 	const [viewMode, setViewMode] = useState<ViewMode>('chart');
 	const storyIds = useStoryIds();
 	const normalSize = useMemo(() => (document.querySelector('[data-selection-container]') ? true : false), []);
+	const chartHeight =
+		chartConfig?.chart_type === 'kpi_card' || chartConfig?.height === undefined
+			? undefined
+			: displayChart.clampChartHeight(chartConfig.height);
 	const { mutate: logDownload } = useMutation(trpc.analyticsEvent.logChatDownload.mutationOptions());
 
 	const { mutate: addToStory } = useMutation(
@@ -292,7 +296,7 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 	};
 
 	const isKpiChartView = viewMode === 'chart' && chartConfig.chart_type === 'kpi_card';
-	const hasFixedHeight = chartConfig.chart_type !== 'kpi_card' && !normalSize;
+	const hasFixedAspect = chartConfig.chart_type !== 'kpi_card' && !normalSize && chartHeight === undefined;
 
 	return (
 		<div
@@ -302,7 +306,7 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 				viewMode === 'chart' ? 'border-transparent hover:border-border' : 'border-border',
 				viewMode === 'chart' ? 'gap-2 px-3' : 'gap-0',
 				isKpiChartView ? 'py-3' : '',
-				hasFixedHeight ? 'aspect-3/2' : '',
+				hasFixedAspect ? 'aspect-3/2' : '',
 			)}
 		>
 			<div
@@ -444,11 +448,23 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 			)}
 
 			{viewMode === 'data' ? (
-				<div className='min-h-0 flex-1 overflow-auto'>
+				<div
+					className={cn('min-h-0 overflow-auto', hasFixedAspect && 'flex-1')}
+					style={chartHeight !== undefined ? { height: chartHeight } : undefined}
+				>
 					<SqlResultDisplay output={sourceData} />
 				</div>
 			) : viewMode === 'query' && sqlQuery ? (
-				<SqlQueryDisplay query={sqlQuery} className={cn('min-h-0 flex-1', hasFixedHeight && 'max-h-none')} />
+				chartHeight !== undefined ? (
+					<div className='flex min-h-0 flex-col' style={{ height: chartHeight }}>
+						<SqlQueryDisplay query={sqlQuery} className='min-h-0 flex-1 max-h-none' />
+					</div>
+				) : (
+					<SqlQueryDisplay
+						query={sqlQuery}
+						className={cn('min-h-0 flex-1', hasFixedAspect && 'max-h-none')}
+					/>
+				)
 			) : !isBuiltinChartType(chartConfig.chart_type) ? (
 				<CustomChart config={customChartConfig} data={filteredData} />
 			) : (
@@ -472,8 +488,11 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 					hideTotal={chartConfig.hide_total}
 					breakdownKey={chartConfig.breakdown_key}
 					breakdownLimit={chartConfig.breakdown_limit}
+					height={chartHeight}
 					className={isPieChart(chartConfig.chart_type) ? 'flex-1 justify-center' : undefined}
-					chartContentClassName={isPieChart(chartConfig.chart_type) ? 'aspect-4/3' : undefined}
+					chartContentClassName={
+						isPieChart(chartConfig.chart_type) && chartHeight === undefined ? 'aspect-4/3' : undefined
+					}
 				/>
 			)}
 		</div>
@@ -510,6 +529,7 @@ export interface ChartDisplayProps {
 	hideTotal?: boolean;
 	breakdownKey?: string;
 	breakdownLimit?: number;
+	height?: number;
 	kpiLeadingSlot?: React.ReactNode;
 	disableTooltip?: boolean;
 }
@@ -544,10 +564,16 @@ export const ChartDisplay = memo(function ChartDisplay({
 	hideTotal,
 	breakdownKey,
 	breakdownLimit,
+	height: requestedHeight,
 	kpiLeadingSlot,
 	disableTooltip = false,
 }: ChartDisplayProps) {
 	const dateFormat = useDateFormat();
+	const height =
+		chartType === 'kpi_card' || requestedHeight === undefined
+			? undefined
+			: displayChart.clampChartHeight(requestedHeight);
+	const fillsAvailableHeight = normalSize || height !== undefined;
 	const containerRef = useRef<HTMLDivElement>(null);
 	const [width, setWidth] = useState(0);
 	const [plotWidth, setPlotWidth] = useState(0);
@@ -839,9 +865,10 @@ export const ChartDisplay = memo(function ChartDisplay({
 			ref={containerRef}
 			className={cn(
 				'flex flex-col items-stretch gap-2 w-full',
-				chartType !== 'kpi_card' && normalSize ? 'h-full' : '',
+				chartType !== 'kpi_card' && fillsAvailableHeight ? 'h-full' : '',
 				className,
 			)}
+			style={height === undefined ? undefined : { height }}
 		>
 			{chartType === 'kpi_card' ? (
 				<>
@@ -851,8 +878,15 @@ export const ChartDisplay = memo(function ChartDisplay({
 			) : (
 				<ChartContainer
 					config={chartConfig}
-					className={cn(normalSize ? 'h-full w-full' : 'w-full', pieCenteringClass, chartContainerClassName)}
-					contentClassName={cn(normalSize ? 'aspect-auto flex-1 min-h-0' : undefined, chartContentClassName)}
+					className={cn(
+						fillsAvailableHeight ? 'h-full w-full' : 'w-full',
+						pieCenteringClass,
+						chartContainerClassName,
+					)}
+					contentClassName={cn(
+						chartContentClassName,
+						fillsAvailableHeight ? 'aspect-auto flex-1 min-h-0' : undefined,
+					)}
 					header={inlineHeader}
 				>
 					{chartElement}

@@ -100,6 +100,16 @@ describe('renderChartToSvg legend visibility', () => {
 	});
 });
 
+describe('renderChartToSvg height', () => {
+	it.each([
+		[720, 720],
+		[100, 200],
+		[9999, 2000],
+	])('renders config height %s clamped to %s', (height, expected) => {
+		expect(render({ height }, { includeLegend: false })).toContain(`viewBox="0 0 800 ${expected}"`);
+	});
+});
+
 function render(
 	config: Partial<ChartConfig>,
 	{ data = MONTHLY_ROWS, includeLegend }: { data?: Record<string, unknown>[]; includeLegend?: boolean } = {},
