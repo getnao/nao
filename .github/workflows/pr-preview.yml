@@ -31,8 +31,8 @@ env:
 # this repository (see PR #849). Fork PRs are skipped: actions/checkout refuses
 # to check out fork code from pull_request_target anyway.
 #
-# ON HOLD since 2026-11-29: deploys are off until previews sit behind an access check. Sign-in is
-# GitHub only, limited to the allowlist, and previews get no shared LLM key. Cleanup still runs.
+# The load balancer only lets getnao.io Google accounts through to previews. Inside, sign-in is
+# GitHub only, limited to the allowlist, and previews get no shared LLM key.
 jobs:
     deploy:
         name: Deploy Preview
@@ -41,7 +41,6 @@ jobs:
             group: pr-preview-${{ github.event.pull_request.number }}
             cancel-in-progress: true
         if: >-
-            false &&
             contains(github.event.pull_request.labels.*.name, 'needs-preview') &&
             (github.event.action == 'synchronize' || github.event.action == 'reopened' ||
             (github.event.action == 'labeled' && github.event.label.name == 'needs-preview')) &&
@@ -164,6 +163,7 @@ jobs:
                       | **URL** | ${previewUrl} |
                       | **Commit** | \`${sha}\` |
 
+                      > 🔒 Sign in with your getnao.io Google account, then with GitHub.
                       > ⚠️ No LLM API keys configured - you'll see the API key setup flow when trying to chat.
 
                       ---
