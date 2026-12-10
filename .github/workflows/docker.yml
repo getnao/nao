@@ -5,7 +5,7 @@ on:
         branches:
             - main
             - '**docker'
-            - '**cloud'
+            - cloud
         tags:
             - 'v*'
 
@@ -42,6 +42,17 @@ jobs:
                   fetch-tags: true
                   fetch-depth: 0
 
+            # The image installs its Python dependencies without a lock file, so a release of one of them
+            # can break the sidecar with no change here. Nothing is built unless the sidecar answers on
+            # the versions this job resolves, and the image below installs those same versions.
+            # The cut-off is the day the cooldown of cli/pyproject.toml reaches back to, so that the
+            # Python layers stay cached for the whole day.
+            - name: Freeze the package index
+              id: cutoff
+              run: |
+                  cooldown=$(sed -n 's/^exclude-newer = "\(.*\)"/\1/p' cli/pyproject.toml | head -n 1)
+                  echo "value=$(date -u -d "${cooldown:-0 days} ago" +%Y-%m-%dT00:00:00Z)" >> $GITHUB_OUTPUT
+
             - name: Get short SHA
               id: sha
               run: echo "short_sha=${GITHUB_SHA::7}" >> $GITHUB_OUTPUT
@@ -72,8 +83,11 @@ jobs:
                   echo "version=$VERSION" >> $GITHUB_OUTPUT
                   echo "Computed nao-core CLI version: $VERSION"
 
+            # Runners are thrown away after the job, and removing the builder took up to 105s.
             - name: Set up Docker Buildx
               uses: docker/setup-buildx-action@v3
+              with:
+                  cleanup: false
 
             - name: Log in to Docker Hub
               uses: docker/login-action@v3
@@ -87,6 +101,25 @@ jobs:
                   registry: ${{ env.CACHE_REGISTRY }}
                   username: ${{ github.actor }}
                   password: ${{ secrets.GITHUB_TOKEN }}
+
+            # Built by the same builder and cache as the image, so the build below reuses these layers.
+            - name: Install the image's Python packages
+              uses: docker/build-push-action@v6
+              env:
+                  DOCKER_BUILD_SUMMARY: false
+                  DOCKER_BUILD_RECORD_UPLOAD: false
+              with:
+                  context: .
+                  target: python-builder
+                  platforms: ${{ matrix.platform }}
+                  load: true
+                  tags: nao-python
+                  cache-from: type=registry,ref=${{ env.CACHE_REGISTRY }}/${{ env.CACHE_IMAGE }}:${{ matrix.platform == 'linux/amd64' && 'amd64' || 'arm64' }}
+                  build-args: |
+                      PYTHON_INDEX_CUTOFF=${{ steps.cutoff.outputs.value }}
+
+            - name: Check the Python sidecar answers
+              run: docker run --rm -v "$PWD:/repo" -w /repo nao-python python docker/sidecar-smoke-test.py
 
             - name: Extract metadata (tags, labels)
               id: meta
@@ -110,6 +143,7 @@ jobs:
                       APP_COMMIT=${{ steps.sha.outputs.short_sha }}
                       APP_BUILD_DATE=${{ steps.build_date.outputs.value }}
                       NAO_CLI_VERSION=${{ steps.cli_version.outputs.version }}
+                      PYTHON_INDEX_CUTOFF=${{ steps.cutoff.outputs.value }}
 
             - name: Export digest
               run: |
@@ -224,7 +258,7 @@ jobs:
                       docker run -p "127.0.0.1:$NEW_PORT:5005" \
                         --restart unless-stopped \
                         --stop-timeout 150 \
-                        --memory 2g \
+                        --memory 4g \
                         -v nao-chat-storage:/app/storage \
                         -e "NAO_STORAGE_LOCAL_PATH=/app/storage" \
                         -e "SHUTDOWN_DRAIN_DELAY_MS=10000" \
@@ -238,9 +272,6 @@ jobs:
                         -e GOOGLE_APPLICATION_CREDENTIALS_JSON='${{ secrets.GOOGLE_APPLICATION_CREDENTIALS_JSON }}' \
                         -e "OPENAI_API_KEY=${{ secrets.OPENAI_API_KEY }}" \
                         -e "ANTHROPIC_API_KEY=${{ secrets.ANTHROPIC_API_KEY }}" \
-                        -e "LANGFUSE_PUBLIC_KEY=${{ secrets.MOON_LANGFUSE_PUBLIC_KEY }}" \
-                        -e "LANGFUSE_SECRET_KEY=${{ secrets.MOON_LANGFUSE_SECRET_KEY }}" \
-                        -e "LANGFUSE_BASE_URL=${{ secrets.MOON_LANGFUSE_BASE_URL }}" \
                         -e "OTEL_EXPORTER_OTLP_ENDPOINT=${{ secrets.SIGNOZ_INGESTION_ENDPOINT }}" \
                         -e "OTEL_EXPORTER_OTLP_HEADERS=signoz-ingestion-key=${{ secrets.SIGNOZ_INGESTION_KEY }}" \
                         -e "OTEL_SERVICE_NAME=moon" \
@@ -252,6 +283,9 @@ jobs:
                         -e "BETA_STORY_FILTERS_ENABLED=true" \
                         -e "BETA_SUBAGENTS_ENABLED=true" \
                         -e "BETA_CUSTOM_STORIES_ENABLED=true" \
+                        -e "BETA_CONTEXT_GRAPH_ENABLED=true" \
+                        -e "BETA_SQL_EDITOR_ENABLED=true" \
+                        -e "NAO_APP_ISSUES_ENABLED=true" \
                         -e "SMTP_PASSWORD=${{ secrets.SMTP_PASSWORD }}" \
                         -e "SMTP_HOST=${{ secrets.SMTP_HOST }}" \
                         -e "SMTP_PORT=${{ secrets.SMTP_PORT }}" \
@@ -289,7 +323,7 @@ jobs:
         name: Deploy Cloud
         runs-on: ubuntu-latest
         needs: merge
-        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/cloud' || endsWith(github.ref, 'cloud'))
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/cloud')
         concurrency:
             group: deploy-cloud
             cancel-in-progress: false
@@ -345,9 +379,6 @@ jobs:
                           -e "NAO_MODE=cloud" \
                           -e "GITHUB_CLIENT_ID=${{ secrets.CLOUD_GITHUB_CLIENT_ID }}" \
                           -e "GITHUB_CLIENT_SECRET=${{ secrets.CLOUD_GITHUB_CLIENT_SECRET }}" \
-                          -e "LANGFUSE_PUBLIC_KEY=${{ secrets.CLOUD_LANGFUSE_PUBLIC_KEY }}" \
-                          -e "LANGFUSE_SECRET_KEY=${{ secrets.CLOUD_LANGFUSE_SECRET_KEY }}" \
-                          -e "LANGFUSE_BASE_URL=${{ secrets.CLOUD_LANGFUSE_BASE_URL }}" \
                           -e "OTEL_EXPORTER_OTLP_ENDPOINT=${{ secrets.SIGNOZ_INGESTION_ENDPOINT }}" \
                           -e "OTEL_EXPORTER_OTLP_HEADERS=signoz-ingestion-key=${{ secrets.SIGNOZ_INGESTION_KEY }}" \
                           -e "OTEL_SERVICE_NAME=$APP" \

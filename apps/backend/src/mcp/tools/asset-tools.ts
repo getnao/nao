@@ -6,6 +6,7 @@ import zodV3 from 'zod/v3';
 
 import displayChartTool from '../../agents/tools/display-chart';
 import * as storyQueries from '../../queries/story.queries';
+import { listStoryIdsSharedWithUser } from '../../services/shared-story.service';
 import { unscheduleStoryRefreshJob } from '../../services/story-refresh.service';
 import {
 	buildAgentRenderedChartText,
@@ -21,18 +22,19 @@ import {
 import { CHART_APP_URI, MAP_APP_URI, STORY_APP_URI, uiToolMeta } from '../embed/ui-resources';
 import type { McpContext, ToolResult } from '../logging';
 import { storyChatUrl, storyEmbedUrl, storyUrl } from '../urls';
-import { getCustomStoryForMcp } from './custom-story-mcp';
+import { getCustomStoryForMcp, getSharedCustomStoryForMcp } from './custom-story-mcp';
 import {
 	buildChartEmbedFromArtifact,
 	buildMapEmbedFromArtifact,
 	buildStoryMcpResultWithSandbox,
 	fetchLatestStoryVersion,
 	resolveChartChatId,
+	resolveReadableStory,
 	resolveStory,
 } from './helpers';
-import { registerAgentToolAsMcp, registerMcpTool } from './register-mcp-tool';
+import { READ_ONLY_TOOL, registerAgentToolAsMcp, registerMcpTool } from './register-mcp-tool';
 import { registerStoryFolderTools } from './story-folders';
-import { STORY_LIST_ITEM_SCHEMA, toStoryListItem } from './story-list-item';
+import { STORY_LIST_ITEM_SCHEMA, type StoryAccess, type StoryListItem, toStoryListItem } from './story-list-item';
 import { toStoryLiveOutput } from './story-live-settings';
 
 const DISPLAY_CHART_DESCRIPTION =
@@ -47,15 +49,18 @@ const DISPLAY_CHART_DESCRIPTION =
 
 const DISPLAY_CHART_DATA_MODE_DESCRIPTION = DISPLAY_CHART_DESCRIPTION + CHART_DATA_MODE_DISPLAY_CHART_ADDENDUM;
 
-const LIST_STORIES_DESCRIPTION = 'List nao stories.';
+const LIST_STORIES_DESCRIPTION =
+	'List nao stories: your own (`access: "own"`) and the ones shared with you (`access: "shared"`), newest first.';
 
 const GET_STORY_DESCRIPTION =
 	'Fetch a single story with its latest content (`code`), version metadata, live settings (`live`), `url`, `chatUrl`, ' +
 	'and a rendered HTML embed.\n\n' +
-	"Useful when you need the actual markdown of a story to get it's latest content and metadata.\n\n" +
+	"Useful when you need the actual markdown of a story to get it's latest content and metadata. Works on your " +
+	'own stories and on the ones shared with you, which are read-only.\n\n' +
 	'A custom story (`format: "custom"`) is an interactive app that only renders in nao: it returns its `url` ' +
 	'(share that link with the user, there is no embed) and its source files in `sourceFiles`.\n\n' +
-	'`story_id` must be the UUID (returned by `list_stories.id` or `ask_nao.stories[].id`), not the kebab-case slug.';
+	'`story_id` must be the UUID (returned by `list_stories.id` or `ask_nao.stories[].id`, or the last part of a ' +
+	'`/stories/<id>` or `/stories/shared/<id>` URL), not the kebab-case slug.';
 
 const ARCHIVE_STORY_DESCRIPTION =
 	'Archive (soft-delete) a story: it stops appearing in `list_stories` and `ask_nao` results, but ' +
@@ -284,6 +289,7 @@ function buildMapInvalidKeysResult(error: { invalidKeys: string[]; availableColu
 function registerStoryManagementTools(server: McpServer, ctx: McpContext): void {
 	registerMcpTool(server, ctx, {
 		name: 'list_stories',
+		annotations: READ_ONLY_TOOL,
 		title: 'List Stories',
 		description: LIST_STORIES_DESCRIPTION,
 		inputSchema: {
@@ -303,14 +309,7 @@ function registerStoryManagementTools(server: McpServer, ctx: McpContext): void 
 				.describe('Stories visible to the current user in this project, newest first.'),
 		},
 		handler: async ({ limit, archived }) => {
-			const stories = await storyQueries.listAllUserStoriesInProject(ctx.userId, ctx.projectId, {
-				archived,
-				limit,
-			});
-			const result = stories.map((story) =>
-				toStoryListItem(story, { url: storyUrl(story.id), chatUrl: storyChatUrl(story) }),
-			);
-			const output = { stories: result };
+			const output = { stories: await listReadableStories(ctx, { archived, limit }) };
 			return {
 				content: [{ type: 'text' as const, text: JSON.stringify(output) }],
 				structuredContent: output,
@@ -320,6 +319,7 @@ function registerStoryManagementTools(server: McpServer, ctx: McpContext): void 
 
 	registerMcpTool(server, ctx, {
 		name: 'get_story',
+		annotations: READ_ONLY_TOOL,
 		title: 'Get Story',
 		description: GET_STORY_DESCRIPTION,
 		inputSchema: { story_id: STORY_ID_INPUT },
@@ -331,7 +331,10 @@ function registerStoryManagementTools(server: McpServer, ctx: McpContext): void 
 			if (customStoryResult) {
 				return customStoryResult;
 			}
-			const story = await resolveStory(story_id, ctx);
+			const story = await resolveReadableStory(story_id, ctx);
+			if (story.format === 'custom') {
+				return getSharedCustomStoryForMcp(story);
+			}
 			const version = await fetchLatestStoryVersion(story);
 
 			const embedUrl = storyEmbedUrl(story.id, ctx.projectId);
@@ -351,7 +354,11 @@ function registerStoryManagementTools(server: McpServer, ctx: McpContext): void 
 				url: storyUrl(story.id),
 				chatUrl: storyChatUrl(story),
 			};
-			return buildStoryMcpResultWithSandbox(output, ctx, version?.code ?? null, story.chatId);
+			const result = await buildStoryMcpResultWithSandbox(output, ctx, version?.code ?? null, story.chatId);
+			return {
+				...result,
+				structuredContent: { ...result.structuredContent, code: output.code, version: output.version },
+			};
 		},
 	});
 
@@ -396,4 +403,25 @@ function registerStoryManagementTools(server: McpServer, ctx: McpContext): void 
 			};
 		},
 	});
+}
+
+/** The user's own stories and the ones shared with them, newest first, as one list capped at `limit`. */
+async function listReadableStories(
+	ctx: McpContext,
+	options: { archived: boolean; limit: number },
+): Promise<StoryListItem[]> {
+	const [ownStories, sharedStoryIds] = await Promise.all([
+		storyQueries.listAllUserStoriesInProject(ctx.userId, ctx.projectId, options),
+		listStoryIdsSharedWithUser(ctx.projectId, ctx.userId, { archived: options.archived }),
+	]);
+	const sharedStories = await storyQueries.listStoriesWithLatestVersion(sharedStoryIds, options);
+	const items = [
+		...ownStories.map((story) => toMcpStoryListItem(story, 'own')),
+		...sharedStories.map((story) => toMcpStoryListItem(story, 'shared')),
+	];
+	return items.sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, options.limit);
+}
+
+function toMcpStoryListItem(story: storyQueries.UserStoryRow, access: StoryAccess): StoryListItem {
+	return toStoryListItem(story, { url: storyUrl(story.id), chatUrl: storyChatUrl(story), access });
 }

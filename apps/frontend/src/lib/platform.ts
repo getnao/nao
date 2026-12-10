@@ -47,5 +47,8 @@ function formatKey(key: string): string {
 	if (key.toLowerCase() === 'escape') {
 		return 'Esc';
 	}
+	if (key === ' ') {
+		return 'Space';
+	}
 	return key.length === 1 ? key.toUpperCase() : key;
 }

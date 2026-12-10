@@ -52,6 +52,7 @@ import { emailService } from './services/email';
 import { githubApiUrl, githubNoreplyEmail, githubOAuthConfig } from './services/github';
 import { augmentPluginsWithGithubEnterprise } from './services/github-enterprise-auth.service';
 import * as gitlabService from './services/gitlab';
+import { tryReconcileGroupsMembershipsForUser } from './services/groups-config-apply.service';
 import { hasFeature, LICENSE_FEATURES } from './services/license.service';
 import { addOrganizationMemberIfMissing } from './services/membership.service';
 import {
@@ -469,6 +470,11 @@ async function createAuthInstance(baseURL: string) {
 						}
 					},
 				},
+				update: {
+					after: async (user) => {
+						await tryReconcileGroupsMembershipsForUser(user.id);
+					},
+				},
 				delete: {
 					before: async (user) => {
 						try {
@@ -499,6 +505,7 @@ async function createAuthInstance(baseURL: string) {
 					},
 					async after(session, ctx) {
 						await syncSsoLoginGroups(session.userId, resolveProviderId(ctx));
+						await tryReconcileGroupsMembershipsForUser(session.userId);
 						await activateUserJoinCandidates(session.userId);
 					},
 				},

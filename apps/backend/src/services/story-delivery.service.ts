@@ -61,7 +61,7 @@ export async function listStoryDeliveryRecipients(storyId: string, ownerId: stri
 	}
 	const [access, projectMembers, audience] = await Promise.all([
 		sharedStoryQueries.getStoryShareAccess(storyId, projectId),
-		projectQueries.listProjectMembersWithRoles(projectId),
+		projectQueries.listUsersWithProjectAccess(projectId),
 		getShareAudience(projectId, ownerId),
 	]);
 	const members = projectMembers.filter((member) => audience.memberIds.has(member.id));

@@ -8,7 +8,10 @@ export type WebSearchMode = 'provider';
 export interface AgentSettings {
 	memoryEnabled?: boolean;
 	mapEnabled?: boolean;
+	/** Lets boards render and lists the board files of the project with its stories. Off unless an admin turns it on. */
+	dbtChartsEnabled?: boolean;
 	requireConversationFeedback?: boolean;
+	readableSources?: string[];
 	experimental?: {
 		codemode?: boolean;
 		sandboxes?: boolean;
@@ -38,5 +41,9 @@ export interface AgentSettings {
 	subagent?: {
 		/** Model subagents run on; null or absent means the model of the chat that spawned them. */
 		model?: LlmSelectedModel | null;
+	};
+	conversationCost?: {
+		/** Dollars from which a chat warns its user, then again at each of `CONVERSATION_COST_TIER_FACTORS`; absent or null is off. */
+		warningUsd?: number | null;
 	};
 }

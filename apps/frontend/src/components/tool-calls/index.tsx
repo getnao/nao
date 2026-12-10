@@ -2,6 +2,7 @@ import { memo } from 'react';
 import { StoryToolCall } from './story';
 import { AutomationRunHistoryToolCall, GetAutomationToolCall, UpdateAutomationToolCall } from './automation-editor';
 import { ClarificationToolCall } from './clarification';
+import { GetGraphNodeToolCall, ListGraphNodesToolCall, ShowInGraphToolCall } from './context-graph';
 import { CodemodeToolCall } from './codemode';
 import {
 	ApplyRecommendationToolCall,
@@ -75,6 +76,9 @@ export const dynamicToolComponents = {
 	get_recommendation: GetRecommendationToolCall,
 	apply_recommendation: ApplyRecommendationToolCall,
 	set_recommendation_status: SetRecommendationStatusToolCall,
+	list_graph_nodes: ListGraphNodesToolCall,
+	get_graph_node: GetGraphNodeToolCall,
+	show_in_graph: ShowInGraphToolCall,
 } satisfies Record<string, React.ComponentType<ToolCallComponentProps>>;
 
 export type DynamicToolName = keyof typeof dynamicToolComponents;

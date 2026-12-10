@@ -74,7 +74,12 @@ import {
 } from './story-sql-queries';
 import { getActiveGroupImpersonation } from './user-group-availability.service';
 import { hasEffectiveWarehouseRestrictions } from './user-group-context-access.service';
-import { executeWarehouseSql, validateWarehouseSql, WarehouseSqlError } from './warehouse-sql.service';
+import {
+	buildWarehouseSqlOptions,
+	executeWarehouseSql,
+	validateWarehouseSql,
+	WarehouseSqlError,
+} from './warehouse-sql.service';
 
 const MAX_RENDERED_ROWS = 60;
 
@@ -1054,24 +1059,6 @@ export async function resolveRawSqlDatabaseType(
 	}
 	const { dialect } = await validateWarehouseSql('SELECT 1', buildWarehouseSqlOptions(executionContext, databaseId));
 	return dialect.toLowerCase();
-}
-
-function buildWarehouseSqlOptions(
-	executionContext: RawSqlExecutionOptions['executionContext'],
-	databaseId: string | undefined,
-) {
-	const context = executionContext.toolContext;
-	return {
-		projectFolder: context.projectFolder,
-		databaseId,
-		envVars: context.envVars,
-		warehouseAccessToken: context.warehouseAccessToken,
-		enforceExcludedColumns: executionContext.enforceExcludedColumns,
-		tableAccess: context.warehouseTableAccess,
-		columnSecurity: context.warehouseColumnSecurity,
-		rowSecurity: context.warehouseRowSecurity ?? { enforced: false },
-		queryTag: context.sqlQueryTag,
-	};
 }
 
 function memoizeCatalog(executionContext: StoryExecutionContext): CatalogLoader {

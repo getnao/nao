@@ -1,94 +1,39 @@
 import { DOCUMENT_EXTENSIONS } from '@nao/shared/attachments';
-import type { AnalyticsAssetType } from '@nao/shared/types';
-import { ANALYTICS_ASSET_TYPES, CHAT_DOWNLOAD_FORMATS } from '@nao/shared/types';
+import { CHAT_DOWNLOAD_FORMATS } from '@nao/shared/types';
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod/v4';
 
 import * as analyticsEventQueries from '../queries/analytics-event.queries';
 import * as chatQueries from '../queries/chat.queries';
-import * as storyQueries from '../queries/story.queries';
+import { getAssetAudience } from '../services/asset-audience.service';
 import { logAnalyticsEvent } from '../utils/analytics-event';
 import { projectProtectedProcedure } from './trpc';
 
-async function assertAssetOwnerOrAdmin(
-	assetType: AnalyticsAssetType,
-	chatId: string | null | undefined,
-	storyId: string | null | undefined,
+async function assertChatOwnerOrAdmin(
+	chatId: string,
 	projectId: string,
 	userId: string,
 	userRole: string | null,
 ): Promise<void> {
-	if (assetType === 'chat' && chatId) {
-		const assetProjectId = await chatQueries.getChatProjectId(chatId);
-		if (assetProjectId !== projectId) {
-			throw new TRPCError({ code: 'NOT_FOUND', message: 'Chat not found.' });
-		}
-		if (userRole === 'admin' || userRole === 'context_admin') {
-			return;
-		}
-		const ownerId = await chatQueries.getChatOwnerId(chatId);
-		if (ownerId !== userId) {
-			throw new TRPCError({ code: 'FORBIDDEN', message: 'You are not authorized to view these analytics.' });
-		}
+	const chatProjectId = await chatQueries.getChatProjectId(chatId);
+	if (chatProjectId !== projectId) {
+		throw new TRPCError({ code: 'NOT_FOUND', message: 'Chat not found.' });
+	}
+	if (userRole === 'admin' || userRole === 'context_admin') {
 		return;
 	}
-
-	if (assetType === 'story' && storyId) {
-		const assetProjectId = await storyQueries.getStoryProjectId(storyId);
-		if (assetProjectId !== projectId) {
-			throw new TRPCError({ code: 'NOT_FOUND', message: 'Story not found.' });
-		}
-		if (userRole === 'admin' || userRole === 'context_admin') {
-			return;
-		}
-		const ownerId = await storyQueries.getStoryOwnerId(storyId);
-		if (ownerId !== userId) {
-			throw new TRPCError({ code: 'FORBIDDEN', message: 'You are not authorized to view these analytics.' });
-		}
-		return;
+	const ownerId = await chatQueries.getChatOwnerId(chatId);
+	if (ownerId !== userId) {
+		throw new TRPCError({ code: 'FORBIDDEN', message: 'You are not authorized to view these analytics.' });
 	}
-
-	throw new TRPCError({ code: 'BAD_REQUEST', message: 'chatId or storyId is required.' });
 }
 
 export const analyticsEventRoutes = {
-	listForAsset: projectProtectedProcedure
-		.input(
-			z.object({
-				assetType: z.enum(ANALYTICS_ASSET_TYPES),
-				chatId: z.string().optional(),
-				storyId: z.string().optional(),
-				storySlug: z.string().optional(),
-				limit: z.number().int().min(1).max(200).default(100),
-			}),
-		)
-		.query(async ({ input, ctx }) => {
-			let storyId = input.storyId;
-			if (input.assetType === 'story' && !storyId && input.chatId && input.storySlug) {
-				const story = await storyQueries.getStoryByChatAndSlug(input.chatId, input.storySlug);
-				if (!story) {
-					throw new TRPCError({ code: 'NOT_FOUND', message: 'Story not found.' });
-				}
-				storyId = story.id;
-			}
-
-			await assertAssetOwnerOrAdmin(
-				input.assetType,
-				input.chatId,
-				storyId,
-				ctx.project.id,
-				ctx.user.id,
-				ctx.userRole,
-			);
-			const rows = await analyticsEventQueries.listEventsForAsset({
-				assetType: input.assetType,
-				chatId: input.chatId,
-				storyId,
-				limit: input.limit,
-			});
-
-			return rows;
-		}),
+	/** Stories have theirs in `monitoring.getStoryAudience`, open to their editors too. */
+	getChatAudience: projectProtectedProcedure.input(z.object({ chatId: z.string() })).query(async ({ input, ctx }) => {
+		await assertChatOwnerOrAdmin(input.chatId, ctx.project.id, ctx.user.id, ctx.userRole);
+		return getAssetAudience({ assetType: 'chat', chatId: input.chatId });
+	}),
 
 	/** Page view counts of the stories the user can see, without viewer identities, for the stories library. */
 	storyViewCounts: projectProtectedProcedure.query(async ({ ctx }) => {

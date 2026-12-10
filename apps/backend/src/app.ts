@@ -59,6 +59,7 @@ import {
 import { STRIPE_WEBHOOK_PROCESS_JOB_NAME, stripeWebhookProcessHandler } from './handlers/stripe-webhook.handler';
 import { flushTelemetry, requestTracingEnabled } from './instrumentation';
 import { mcpServerRoutes } from './mcp/routes';
+import { registerRequestLogging, requestLoggingOptions } from './middleware/request-logging';
 import { registerRequestTracing } from './middleware/request-tracing';
 import { failInterruptedProjectSyncActivities } from './queries/activity.queries';
 import { ensureCloudBillingPolicy } from './queries/billing.queries';
@@ -85,6 +86,7 @@ import { mapBoundariesRoutes } from './routes/map-boundaries';
 import { mattermostRoutes } from './routes/mattermost';
 import { mcpOAuthRoutes } from './routes/mcp-oauth';
 import { notificationUnsubscribeRoutes } from './routes/notification-unsubscribe';
+import { onboardingContextFileRoutes } from './routes/onboarding-context-files';
 import { slackRoutes } from './routes/slack';
 import { ssoRoutes } from './routes/sso';
 import { storyThumbnailRoutes } from './routes/story-thumbnail';
@@ -98,6 +100,7 @@ import { validateCreditTopUpConfiguration } from './services/credit-top-up.servi
 import { discordService } from './services/discord';
 import { registerEnvLlmConfigsForAllProjects } from './services/env-llm-config.service';
 import { ensureSystemExampleProject } from './services/example-project';
+import { applyAllProjectGroupsFiles } from './services/groups-config-apply.service';
 import { startLicenseHeartbeat } from './services/license.service';
 import { logLicenseStatus } from './services/license-startup';
 import { reportManagedGithubConfiguration } from './services/managed-github-repository';
@@ -136,12 +139,12 @@ import { FRONTEND_DEV_ORIGIN, staticRoot } from './utils/static-root';
 const isDev = env.MODE !== 'prod';
 const HEALTH_PATH = '/api/health';
 const HEALTH_DATABASE_TIMEOUT_MS = 2_000;
-const BACKOFFICE_LOGS_PATH = '/api/backoffice/logs';
 // pino-pretty transport uses worker threads and can't be resolved inside a Bun-compiled binary.
 // Unix path: /$bunfs/root/..., Windows path: B:/~BUN/root/...
 const isCompiled = typeof Bun !== 'undefined' && /(\$bunfs|~BUN)/.test(Bun.main);
 
 const app = fastify({
+	...requestLoggingOptions,
 	logger:
 		isDev && !isCompiled
 			? {
@@ -169,15 +172,6 @@ trackInFlightRequests(app);
 
 // Map HandlerError to HTTP status code
 app.setErrorHandler((error, request, reply) => {
-	const statusCode =
-		typeof (error as Record<string, unknown>).statusCode === 'number'
-			? (error as Record<string, unknown>).statusCode
-			: undefined;
-	logger.error(describeError(error), {
-		source: 'http',
-		userId: request.actorUserId,
-		context: { method: request.method, url: request.url, statusCode },
-	});
 	reportSecuritySignalOfError(error, { userId: request.actorUserId });
 	if (error instanceof BudgetExceededError) {
 		return reply.status(error.code).send({ error: error.message, code: 'BUDGET_EXCEEDED' });
@@ -208,27 +202,7 @@ if (requestTracingEnabled) {
 	registerRequestTracing(app, [HEALTH_PATH]);
 }
 
-// Log HTTP requests to the database (skip log-polling to avoid self-referential noise)
-app.addHook('onResponse', (request, reply, done) => {
-	if (
-		request.url.includes('log.listLogs') ||
-		request.url.startsWith(BACKOFFICE_LOGS_PATH) ||
-		request.url === HEALTH_PATH
-	) {
-		done();
-		return;
-	}
-	if (reply.statusCode >= 400) {
-		done();
-		return;
-	}
-	logger.info(`${request.method} ${request.url} ${reply.statusCode}`, {
-		source: 'http',
-		userId: request.actorUserId,
-		context: { method: request.method, url: request.url, statusCode: reply.statusCode, elapsed: reply.elapsedTime },
-	});
-	done();
-});
+registerRequestLogging(app, [HEALTH_PATH, '/api/backoffice/logs']);
 
 // Register raw body plugin for Slack signature verification
 app.register(fastifyRawBody, {
@@ -266,6 +240,10 @@ app.register(agentRoutes, {
 
 app.register(attachmentRoutes, {
 	prefix: '/api/attachments',
+});
+
+app.register(onboardingContextFileRoutes, {
+	prefix: '/api/onboarding/context-files',
 });
 
 app.register(analyticsRoutes, {
@@ -504,6 +482,8 @@ const isReservedBackendPath = (url: string) => {
 
 /** Hashed build chunks must 404 when missing (e.g. after a deploy) rather than fall back to index.html. */
 const isBuiltAssetPath = (url: string) => url.startsWith('/assets/');
+/** Vite names every built asset after its content hash, so a cached copy never goes stale. */
+const BUILT_ASSET_CACHE_CONTROL = 'public, max-age=31536000, immutable';
 
 console.log('Static root:', staticRoot || 'Not found (API-only mode)');
 
@@ -526,6 +506,11 @@ if (staticRoot) {
 		root: staticRoot,
 		prefix: '/',
 		wildcard: false,
+		setHeaders: (reply) => {
+			if (isBuiltAssetPath(reply.request.url)) {
+				reply.header('cache-control', BUILT_ASSET_CACHE_CONTROL);
+			}
+		},
 	});
 }
 
@@ -569,6 +554,7 @@ export const startServer = async (opts: { port: number; host: string }) => {
 		});
 	}
 	await logLicenseStatus();
+	await applyAllProjectGroupsFiles();
 	await reconcileOrganizationSetupGrants();
 
 	void runLogCleanup().catch((err) => {

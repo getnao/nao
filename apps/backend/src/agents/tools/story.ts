@@ -1,3 +1,4 @@
+import type { StoryQueryResult } from '@nao/shared/story-app';
 import { extractQueryIds, injectTableFormatting } from '@nao/shared/story-segments';
 import { story } from '@nao/shared/tools';
 
@@ -10,18 +11,22 @@ import * as storyQueries from '../../queries/story.queries';
 import type { StoryFileInput } from '../../queries/story-file.queries';
 import * as storyFileQueries from '../../queries/story-file.queries';
 import * as storyFolderQueries from '../../queries/story-folder.queries';
+import { getStoredCustomStoryQueryDataByStoryId } from '../../services/custom-story';
 import {
 	applyCustomStoryDraftChanges,
 	createCustomStoryDraft,
 	publishCustomStoryDraft,
 } from '../../services/custom-story-authoring';
+import { reportStoryBoards } from '../../services/dbt-charts.service';
 import { ensureStoryChat, findEditableStory } from '../../services/editable-story';
+import { getQueryResult } from '../../services/query-result.service';
 import { describeSemanticLayerCached } from '../../services/semantic-layer.service';
 import { acquireStoryEditLock, StoryEditLockedError } from '../../services/story-edit-lock.service';
+import { describeBlockedStoryImages, findBlockedStoryImageSources } from '../../services/story-image';
 import { customStoryAuthoringError, isCustomStoriesEnabled } from '../../services/story-mount';
 import { copyQueriesToStoryChat } from '../../services/story-question';
 import { getStoryTemplateWarnings, sqlQueriesFromResults } from '../../services/story-template-validation';
-import type { ToolContext } from '../../types/tools';
+import type { QueryResult, ToolContext } from '../../types/tools';
 import { normalizeStoryFilePath } from '../../utils/story-file-path';
 import { injectDataTableFormats } from '../../utils/story-kit-jsx';
 import { generateStorySlug, isValidStorySlug, STORIES_MOUNT } from '../../utils/story-mount';
@@ -58,7 +63,7 @@ export function buildStoryToolDescription({
 		'Use "create" to initialize a new story, "update" to search-and-replace within it (producing a new version),',
 		'or "replace" to overwrite the entire content (producing a new version). Every action but "create" takes the story id, which "create" returns.',
 		'For classic stories, change part of an existing story with "update" on just that part rather than "replace".',
-		'Charts are embedded via <chart query_id="..." chart_type="..." x_axis_key="..." series=\'[...]\' title="..." />.',
+		'Charts are embedded via <chart query_id="..." chart_type="..." x_axis_key="..." series=\'[...]\' title="..." /> (add height="200..2000" in px only when the user explicitly asks for a custom height).',
 		'For kpi_card charts you may add comparison_mode="percentage|variation|absolute" to show a period-over-period change pill; this requires the query to return at least two time-ordered rows (one per period) for the metric, and kpi_card does not need x_axis_key.',
 		'SQL result tables are embedded via <table query_id="..." title="..." />. Story tables keep the conditional formatting of the display_chart table with the same query_id, so they can be colored like in the chat.',
 		...(mapsEnabled
@@ -310,6 +315,7 @@ async function classicResult(
 		code: version.code,
 		title: version.title,
 		...(await storyTemplateWarnings(context, version.code, storyChatId)),
+		...(await storyBoardReports(context, version.code)),
 	};
 }
 
@@ -462,6 +468,15 @@ async function publishCustomStory(existingStory: DBStory, context: ToolContext):
 			);
 		}
 
+		const blockedImages = await findBlockedStoryImageSources(
+			context.projectId,
+			draft.map((file) => file.content),
+			await draftQueryResults(existingStory.id, draft, context),
+		);
+		if (blockedImages.length > 0) {
+			return fail(existingStory.slug, blockedImagesError(existingStory.slug, blockedImages), published);
+		}
+
 		await carryOverDataTableFormatting(existingStory.id, draft, context.chatId);
 		const result = await publishCustomStoryDraft(existingStory, context, {
 			source: 'assistant',
@@ -494,6 +509,33 @@ async function publishCustomStory(existingStory: DBStory, context: ToolContext):
 			published,
 		);
 	}
+}
+
+/** Queries this chat ran replace the story's rows when it publishes; the others keep the rows the story already reads. */
+async function draftQueryResults(
+	storyId: string,
+	draft: { content: string }[],
+	context: ToolContext,
+): Promise<Record<string, StoryQueryResult>> {
+	const queryIds = [...extractCustomStoryQueryIds(draft)];
+	const results = await Promise.all(queryIds.map((queryId) => getQueryResult(context, queryId)));
+	const fromChat: Record<string, QueryResult> = Object.fromEntries(
+		queryIds.flatMap((queryId, index) => {
+			const result = results[index];
+			return result ? [[queryId, result]] : [];
+		}),
+	);
+	const missingIds = queryIds.filter((queryId) => !fromChat[queryId]);
+	const fromStory = missingIds.length > 0 ? await getStoredCustomStoryQueryDataByStoryId(storyId, missingIds) : {};
+	return { ...fromStory, ...fromChat };
+}
+
+function blockedImagesError(slug: string, sources: string[]): string {
+	return [
+		`Story "${slug}" was not published. ${describeBlockedStoryImages(sources)}`,
+		'If they agree, remove those images and what only exists to show them, from the code or by rerunning the query with execute_sql (same query_id) without their rows.',
+		'Never add a placeholder or note, copy the allowed sources into the code, or swap the images for drawings without asking.',
+	].join(' ');
 }
 
 function customResult(id: string, story: { title: string; version: number }, files: string[]): story.Output {
@@ -542,6 +584,17 @@ async function storyTemplateWarnings(
 	} catch (error) {
 		console.error('Failed to compute story template warnings', error);
 		return {};
+	}
+}
+
+async function storyBoardReports(context: ToolContext, code: string): Promise<{ board_reports?: string[] }> {
+	try {
+		const reports = await reportStoryBoards(context, code);
+		return reports.length > 0 ? { board_reports: reports } : {};
+	} catch (error) {
+		console.error('Failed to render the dbt Charts boards of a story', error);
+		const reason = error instanceof Error ? error.message : String(error);
+		return { board_reports: [`The story is saved, but its dbt Charts boards could not be checked: ${reason}`] };
 	}
 }
 

@@ -12,21 +12,23 @@ import type { SearchPaginationInput } from '../types/backoffice';
 import type { OrgRole } from '../types/organization';
 import { HandlerError } from '../utils/error';
 import { extractConfiguredDatabases } from '../utils/nao-config';
-import { toBillingSummary } from './backoffice-billing.service';
+import { loadBillingSummaryContext, toBillingSummary } from './backoffice-billing.service';
 import { deleteOrganizationPermanently, deleteProjectPermanently } from './backoffice-deletion.service';
+import { reconcileGroupsMembershipsForUser } from './groups-config-apply.service';
 import { isLicenseExpired, verifyOrganizationLicense } from './license.service';
 import * as membershipService from './membership.service';
 import { assessProjectReadiness } from './project-readiness.service';
 
 export async function listOrganizations(input: SearchPaginationInput) {
 	const page = await backofficeQueries.listOrganizations(input);
+	const summaryContext = await loadBillingSummaryContext(page.items.map(({ id }) => id));
 	return {
 		...page,
 		items: await Promise.all(
 			page.items.map(async ({ billing, license, ...organization }) => ({
 				...organization,
 				license: await toOrganizationLicenseSummary(organization.id, license),
-				billing: toBillingSummary(organization.bypassBilling, billing),
+				billing: toBillingSummary({ ...organization, billing }, summaryContext),
 			})),
 		),
 	};
@@ -165,6 +167,9 @@ export async function updateUser(
 	}
 	const changes = { ...values, ...resolveUserDeactivationChange(user, deactivated) };
 	const updated = Object.keys(changes).length ? await userQueries.updateUserForBackoffice(userId, changes) : user;
+	if (values.email !== undefined && values.email !== user.email) {
+		await reconcileGroupsMembershipsForUser(userId);
+	}
 	if (deactivated) {
 		await userQueries.revokeUserCredentials(userId);
 	}
@@ -258,7 +263,7 @@ async function toOrganizationSummary(organization: Awaited<ReturnType<typeof req
 		bypassBilling: organization.bypassBilling,
 		deactivatedAt: organization.deactivatedAt,
 		license: await toOrganizationLicenseSummary(organization.id, organization.license),
-		billing: toBillingSummary(organization.bypassBilling, organization.billing),
+		billing: toBillingSummary(organization, await loadBillingSummaryContext([organization.id])),
 		createdAt: organization.createdAt,
 		updatedAt: organization.updatedAt,
 	};

@@ -37,7 +37,7 @@ import {
 	withOpacity,
 } from '@nao/shared';
 import { applyBreakdown } from '@nao/shared/chart-series';
-import type { ChartType } from '@nao/shared/chart-types';
+import { type ChartType, resolveHorizontalBarHeightLayout } from '@nao/shared/chart-types';
 import { createCellBackgroundResolver } from '@nao/shared/conditional-formatting';
 import {
 	type DateFormatSettings,
@@ -227,7 +227,7 @@ export async function renderStoryVisualImage(
 		config: toChartConfig(chart),
 		data: rows,
 		width: CHART_WIDTH,
-		height: CHART_HEIGHT,
+		height: resolveStoryChartHeight(chart, rows.length),
 		margin: { top: 0, right: 0, bottom: 0, left: 0 },
 		includeLegend: true,
 		dateFormat: dateFormat ?? { ...DEFAULT_DATE_FORMAT_SETTINGS },
@@ -622,7 +622,7 @@ function ChartBlock({ chart: rawChart, queryData }: { chart: ParsedChartBlock; q
 			config: toChartConfig(chart),
 			data: rows,
 			width: CHART_WIDTH,
-			height: CHART_HEIGHT,
+			height: resolveStoryChartHeight(chart, rows.length),
 			margin: { top: 0, right: 0, bottom: 0, left: 0 },
 			includeLegend: isPie,
 			dateFormat,
@@ -694,7 +694,7 @@ function EmailChart({
 			config: toChartConfig(chart),
 			data: rows,
 			width: CHART_WIDTH,
-			height: CHART_HEIGHT,
+			height: resolveStoryChartHeight(chart, rows.length),
 			margin: { top: 0, right: 0, bottom: 0, left: 0 },
 			includeLegend: isPie,
 			dateFormat,
@@ -720,7 +720,16 @@ function ChartLegend({ series }: { series: ParsedChartBlock['series'] }) {
 	const dateFormat = useContext(DateFormatContext);
 	const palette = useContext(PaletteContext);
 	return (
-		<div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 16, paddingTop: 12 }}>
+		<div
+			style={{
+				display: 'flex',
+				flexWrap: 'wrap',
+				alignItems: 'center',
+				justifyContent: 'center',
+				gap: '6px 16px',
+				padding: '12px 16px 0',
+			}}
+		>
 			{series.map((s, i) => {
 				const color = s.color || exportSeriesColor(palette, i);
 				return (
@@ -729,7 +738,7 @@ function ChartLegend({ series }: { series: ParsedChartBlock['series'] }) {
 						style={{ display: 'flex', alignItems: 'center', gap: 6, color: palette.muted, fontSize: 12 }}
 					>
 						<div style={{ width: 8, height: 8, borderRadius: 2, flexShrink: 0, background: color }} />
-						{s.label || labelize(s.data_key, dateFormat)}
+						<span style={{ overflowWrap: 'anywhere' }}>{s.label || labelize(s.data_key, dateFormat)}</span>
 					</div>
 				);
 			})}
@@ -1608,6 +1617,20 @@ function Placeholder({ label, message }: { label: string; message: string }) {
 	);
 }
 
+function resolveStoryChartHeight(chart: ParsedChartBlock, rowCount: number): number {
+	if (chart.height !== undefined) {
+		return chart.height;
+	}
+	return (
+		resolveHorizontalBarHeightLayout({
+			chartType: chart.chartType,
+			rowCount,
+			defaultHeight: CHART_HEIGHT,
+			maxViewportHeight: null,
+		})?.contentHeight ?? CHART_HEIGHT
+	);
+}
+
 function toChartConfig(chart: ParsedChartBlock) {
 	return {
 		chart_type: chart.chartType as ChartType,
@@ -1624,6 +1647,7 @@ function toChartConfig(chart: ParsedChartBlock) {
 		title: chart.title,
 		show_data_labels: chart.showDataLabels,
 		show_legend: chart.showLegend,
+		height: chart.height,
 	};
 }
 

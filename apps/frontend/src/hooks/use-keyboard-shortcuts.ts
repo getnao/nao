@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 
 import type { ShortcutDefinition, ShortcutId } from '@/lib/keyboard-shortcuts';
+import type { Shortcut } from '@/lib/platform';
 import { isTypingTarget, SHORTCUTS } from '@/lib/keyboard-shortcuts';
 import { matchesShortcut } from '@/lib/platform';
 
@@ -20,6 +21,9 @@ export function useKeyboardShortcuts(handlers: ShortcutHandlers) {
 				if (isTypingTarget(event) && !isAllowedWhileTyping(entry)) {
 					continue;
 				}
+				if (!hasModifierKey(entry.shortcut) && !isNothingFocused(event)) {
+					continue;
+				}
 				const shortcuts = [entry.shortcut, ...(entry.alternateShortcuts ?? [])];
 				if (shortcuts.some((shortcut) => matchesShortcut(event, shortcut))) {
 					event.preventDefault();
@@ -37,5 +41,14 @@ export function useKeyboardShortcuts(handlers: ShortcutHandlers) {
 }
 
 function isAllowedWhileTyping(entry: ShortcutDefinition): boolean {
-	return Boolean(entry.allowInInput || entry.shortcut.mod || entry.shortcut.ctrl || entry.shortcut.alt);
+	return Boolean(entry.allowInInput || hasModifierKey(entry.shortcut));
+}
+
+function hasModifierKey(shortcut: Shortcut): boolean {
+	return Boolean(shortcut.mod || shortcut.ctrl || shortcut.alt);
+}
+
+/** Keeps plain keys like Space for the focused button, link, menu or dialog. */
+function isNothingFocused(event: KeyboardEvent): boolean {
+	return event.target === document.body || event.target === document.documentElement;
 }

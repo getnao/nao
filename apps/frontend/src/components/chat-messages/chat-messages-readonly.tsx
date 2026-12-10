@@ -6,6 +6,7 @@ import { UserMessageBubble } from './user-message';
 import type { StickToBottomContext } from 'use-stick-to-bottom';
 import type { ForkMetadata, MessageModel, UIMessage } from '@nao/backend/chat';
 import type { CitationData } from '@nao/shared/types';
+import type { MessageGroup } from '@/types/ai';
 import { CitationPill } from '@/components/citation-pill';
 import { MessageModelLabel } from '@/components/chat-messages/message-model-label';
 import { AnswerDuration, MessageDateTime } from '@/components/chat-messages/message-timing';
@@ -21,20 +22,12 @@ import { AssistantCompaction } from '@/components/chat-messages/assistant-compac
 import { AssistantMessageProvider } from '@/contexts/assistant-message';
 import { MessageParts } from '@/components/chat-messages/assistant-message';
 import { useToolCallDensity } from '@/hooks/use-tool-call-density';
+import { useRecentMessageGroups } from '@/hooks/use-recent-message-groups';
 import { getAnswerDurationMs, getOriginalTimestamp } from '@/hooks/use-answer-duration';
+import { recommendationTabForStatus } from '@/components/settings/recommendations-route-search';
 
 export type FeedbackRecommendationMap = Record<string, { id: string; title: string; status: string }>;
 export type MessageModelMap = Record<string, MessageModel>;
-
-function recommendationTabForStatus(status: string): 'recommendations' | 'applied' | 'dismissed' {
-	if (status === 'applied') {
-		return 'applied';
-	}
-	if (status === 'dismissed') {
-		return 'dismissed';
-	}
-	return 'recommendations';
-}
 
 export function ChatMessagesReadonly({
 	messages,
@@ -45,6 +38,7 @@ export function ChatMessagesReadonly({
 	feedbackRecommendations,
 	messageModels,
 	showTimestamps = false,
+	renderAllMessages = false,
 }: {
 	messages: UIMessage[];
 	className?: string;
@@ -54,6 +48,8 @@ export function ChatMessagesReadonly({
 	feedbackRecommendations?: FeedbackRecommendationMap;
 	messageModels?: MessageModelMap;
 	showTimestamps?: boolean;
+	/** Mounts every turn up front, for views that look up their elements across the whole chat. */
+	renderAllMessages?: boolean;
 }) {
 	const messageGroups = useMemo(() => groupMessages(filterSupersededExecuteSqlParts(messages)), [messages]);
 
@@ -83,17 +79,14 @@ export function ChatMessagesReadonly({
 					{messageGroups.length === 0 ? (
 						<ConversationEmptyState title='No messages' description='' />
 					) : (
-						messageGroups.map((group) => (
-							<MessageGroupReadonly
-								key={group.userMessage?.id ?? group.assistantMessages[0]?.id}
-								userMessage={group.userMessage}
-								assistantMessages={group.assistantMessages}
-								citation={citation}
-								feedbackRecommendations={feedbackRecommendations}
-								messageModels={messageModels}
-								showTimestamps={showTimestamps}
-							/>
-						))
+						<MessageGroupsReadonly
+							groups={messageGroups}
+							renderAllMessages={renderAllMessages}
+							citation={citation}
+							feedbackRecommendations={feedbackRecommendations}
+							messageModels={messageModels}
+							showTimestamps={showTimestamps}
+						/>
 					)}
 				</ConversationContent>
 
@@ -102,6 +95,36 @@ export function ChatMessagesReadonly({
 		</div>
 	);
 }
+
+const MessageGroupsReadonly = ({
+	groups,
+	renderAllMessages,
+	...groupProps
+}: {
+	groups: MessageGroup[];
+	renderAllMessages: boolean;
+	citation: ForkCitation | null;
+	feedbackRecommendations?: FeedbackRecommendationMap;
+	messageModels?: MessageModelMap;
+	showTimestamps: boolean;
+}) => {
+	const { shownGroups, hasOlderGroups, olderGroupsSentinelRef } = useRecentMessageGroups(groups, !renderAllMessages);
+	return (
+		<>
+			{hasOlderGroups && (
+				<div ref={olderGroupsSentinelRef} className='h-px shrink-0 [overflow-anchor:none]' aria-hidden />
+			)}
+			{shownGroups.map((group) => (
+				<MessageGroupReadonly
+					key={group.userMessage?.id ?? group.assistantMessages[0]?.id}
+					userMessage={group.userMessage}
+					assistantMessages={group.assistantMessages}
+					{...groupProps}
+				/>
+			))}
+		</>
+	);
+};
 
 const MessageGroupReadonly = ({
 	userMessage,

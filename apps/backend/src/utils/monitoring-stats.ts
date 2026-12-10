@@ -64,6 +64,19 @@ export function durationBetween(startedAt: Date, finishedAt: Date | null): numbe
 	return finishedAt ? Math.max(finishedAt.getTime() - startedAt.getTime(), 0) : null;
 }
 
+/** Every UTC day (`YYYY-MM-DD`) from the one holding `since` to the one holding `until`. */
+export function listUtcDays(since: Date, until: Date): string[] {
+	const days: string[] = [];
+	for (let time = startOfUtcDay(since.getTime()).getTime(); time <= until.getTime(); time += DAY_MS) {
+		days.push(new Date(time).toISOString().slice(0, 10));
+	}
+	return days;
+}
+
+export function startOfUtcDay(time: number): Date {
+	return new Date(floorTo(time, DAY_MS));
+}
+
 function floorTo(time: number, stepMs: number): number {
 	return Math.floor(time / stepMs) * stepMs;
 }

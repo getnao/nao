@@ -31,6 +31,7 @@ import {
 	useStoryReferenceOptions,
 } from './chat-input-prompt';
 import { ChatInputAnimatedBorder } from './chat-input-animated-border';
+import { ConversationCostWarning } from './chat-input-conversation-cost-warning';
 import { ChatInputModelSelect } from './chat-input-model-select';
 import { ChatInputMessageQueue, SteerOrQueueButton, steerOnEnterStorage } from './chat-input-message-queue';
 import { ChatInputAttachmentPreview } from './chat-input-attachment-preview';
@@ -70,8 +71,10 @@ import {
 } from '@/lib/ai';
 import { cn } from '@/lib/utils';
 import { useChatId } from '@/hooks/use-chat-id';
+import { useChatDraft } from '@/hooks/use-chat-draft';
 import { useCanManagePersonalSkills } from '@/hooks/use-can-manage-personal-skills';
 import { useModelSelection } from '@/hooks/use-model-selection';
+import { useKeyboardShortcuts } from '@/hooks/use-keyboard-shortcuts';
 import { usePermissions } from '@/hooks/use-permissions';
 import { getShortcut } from '@/lib/keyboard-shortcuts';
 import { matchesShortcut } from '@/lib/platform';
@@ -86,6 +89,8 @@ import { hasAnyStoryReference, mayCarryStories, readDroppedReferences } from '@/
 import { takePendingStoryReferences, usePendingStoryReferences } from '@/stores/story-references';
 import { messageQueueStore } from '@/stores/chat-message-queue';
 import { chatInputRestoreStore, useChatInputRestore } from '@/stores/chat-input-restore';
+import { useChatInputFocusRequest } from '@/stores/chat-input-focus';
+import { EMPTY_CHAT_DRAFT } from '@/stores/chat-drafts';
 import { ChatPendingCitationStore, chatPendingCitationStore, toMessageCitations } from '@/stores/chat-pending-citation';
 import { useChatPendingCitations } from '@/hooks/use-chat-pending-citation';
 import {
@@ -125,6 +130,9 @@ type ChatInputBaseProps = {
 	fillsFromFollowUps?: boolean;
 	acceptsPendingStoryReferences?: boolean;
 	adminModeAvailable?: boolean;
+	/** Shown in place of the budget banner when no budget limit is near. */
+	conversationCostWarning?: React.ReactNode;
+	showsContextWindow?: boolean;
 };
 
 type ChatInputInlineProps = {
@@ -140,18 +148,28 @@ export function ChatInput({
 	placeholder,
 	acceptsPendingStoryReferences = false,
 	adminModeAvailable = true,
+	showsContextWindow = true,
+	showsConversationCostWarning = true,
 	onSubmitMessage,
+	onNewConversation,
 }: {
 	variant?: ChatInputVariant;
 	placeholder?: string;
 	acceptsPendingStoryReferences?: boolean;
 	/** False for conversations with a dedicated agent, which admin mode would replace. */
 	adminModeAvailable?: boolean;
+	/** False when the chat overview already shows the context window usage. */
+	showsContextWindow?: boolean;
+	/** False when the docked chat overview already shows the conversation cost warning. */
+	showsConversationCostWarning?: boolean;
 	/** Takes the message in place of the agent, for a conversation that has to be created first. */
 	onSubmitMessage?: SubmitChatMessage;
+	/** Starts over a conversation that lives outside the chat routes, such as an editor panel. */
+	onNewConversation?: () => void;
 }) {
 	const promptRef = useRef<PromptHandle>(null);
 	const { queueOrSendMessage } = useAgentContext();
+	useKeyboardShortcuts({ 'focus-chat-input': () => promptRef.current?.focus() });
 
 	return (
 		<ChatInputBase
@@ -163,6 +181,10 @@ export function ChatInput({
 			fillsFromFollowUps
 			acceptsPendingStoryReferences={acceptsPendingStoryReferences}
 			adminModeAvailable={adminModeAvailable}
+			conversationCostWarning={
+				showsConversationCostWarning ? <ConversationCostWarning onNewConversation={onNewConversation} /> : null
+			}
+			showsContextWindow={showsContextWindow}
 		/>
 	);
 }
@@ -201,6 +223,8 @@ function ChatInputBase({
 	fillsFromFollowUps = false,
 	acceptsPendingStoryReferences = false,
 	adminModeAvailable = true,
+	conversationCostWarning,
+	showsContextWindow = true,
 }: ChatInputBaseProps) {
 	const [inputText, setInputText] = useState('');
 	const [managedCreditDialogOpen, setManagedCreditDialogOpen] = useState(false);
@@ -349,7 +373,8 @@ function ChatInputBase({
 	const dropZoneRef = useRef<HTMLDivElement>(null);
 	const [isDragging, setIsDragging] = useState(false);
 
-	useEffect(() => promptRef.current?.focus(), [chatId, promptRef]);
+	const focusRequest = useChatInputFocusRequest();
+	useEffect(() => promptRef.current?.focus(), [chatId, promptRef, focusRequest]);
 
 	/** Writes a sent message back into the prompt, its `❝[1]` and `@[id]` tokens turned back into pills. */
 	const fillPrompt = useCallback(
@@ -363,6 +388,24 @@ function ChatInputBase({
 		},
 		[citationScope, citationStore, promptRef],
 	);
+
+	const saveDraft = useChatDraft({
+		chatId,
+		enabled: !!allowQueueing && variant === 'default',
+		onRestore: (draft) => {
+			if (draft) {
+				setInputText(fillPrompt(draft.text, draft.citations, draft.mentions));
+				return;
+			}
+			promptRef.current?.clear();
+			setInputText('');
+		},
+	});
+	const saveDraftOf = (text: string) => {
+		const snapshot = citationStore.getSnapshot();
+		const pendingCitations = snapshot?.chatId === citationScope ? snapshot.citations : [];
+		saveDraft({ ...toMessageCitations(pendingCitations, text), mentions: promptRef.current?.getMentions() ?? [] });
+	};
 
 	const queryClient = useQueryClient();
 	const currentProjectId = project.data?.id;
@@ -572,6 +615,7 @@ function ChatInputBase({
 				setMentions(mentions);
 				promptRef.current?.clear();
 				setInputText('');
+				saveDraft(EMPTY_CHAT_DRAFT);
 
 				const { images, documents } = attachmentUpload.getPayload();
 				attachmentUpload.clearAttachments();
@@ -595,6 +639,7 @@ function ChatInputBase({
 			runGuardedAgentSend,
 			submitQueuedMessageWithGuard,
 			steerOnEnter,
+			saveDraft,
 		],
 	);
 
@@ -729,7 +774,7 @@ function ChatInputBase({
 						onSubmitNow={submitQueuedMessageWithGuard}
 						onSteer={steerQueuedMessage}
 					/>
-					<BudgetBanner />
+					<BudgetBanner fallback={conversationCostWarning} />
 					{allowQueueing && !isAdminMode && (
 						<ChatInputSuggestions
 							storyCreationEnabled={storyCreationEnabled}
@@ -785,7 +830,10 @@ function ChatInputBase({
 						placeholder={effectivePlaceholder}
 						storyCreationEnabled={storyCreationEnabled}
 						citationOptions={citationPills.options}
-						onChange={(value) => setInputText(value)}
+						onChange={(value) => {
+							setInputText(value);
+							saveDraftOf(value);
+						}}
 						onEnter={(value, mentions) => submitMessage(value, mentions)}
 						onMentionDeleted={citationPills.handleMentionDeleted}
 						newSkillDialog={{ isOpen: isNewSkillOpen, onOpenChange: setIsNewSkillOpen }}
@@ -839,7 +887,7 @@ function ChatInputBase({
 								</Button>
 							)}
 
-							<ContextWindowRing className='@max-xs:hidden' />
+							{showsContextWindow && <ContextWindowRing className='@max-xs:hidden' />}
 
 							{isTranscribeReady && isRecording && <RecordingTimer />}
 							{hasTranscribeProvider && (
@@ -956,7 +1004,7 @@ function ChatInputAdminBadge() {
 	);
 }
 
-function BudgetBanner() {
+export function BudgetBanner({ fallback }: { fallback?: React.ReactNode }) {
 	const { error, clearError, selectedModel } = useAgentContext();
 	const project = useQuery(trpc.project.getCurrent.queryOptions());
 	const hasProject = project.data != null;
@@ -983,7 +1031,7 @@ function BudgetBanner() {
 	const budgetMessage = budgetError ?? (budgetLevel !== 'ok' ? budgetStatus.data?.message : null);
 
 	if (!budgetMessage) {
-		return null;
+		return fallback ?? null;
 	}
 
 	const isExceeded = budgetLevel === 'exceeded';

@@ -31,6 +31,28 @@ export function stubResizeObserver() {
 	};
 }
 
+/** jsdom does not implement IntersectionObserver; the returned function reports every observed element as visible. */
+export function stubIntersectionObserver() {
+	const callbacks = new Set<IntersectionObserverCallback>();
+	vi.stubGlobal(
+		'IntersectionObserver',
+		class {
+			constructor(private readonly callback: IntersectionObserverCallback) {}
+			observe() {
+				callbacks.add(this.callback);
+			}
+			disconnect() {
+				callbacks.delete(this.callback);
+			}
+		},
+	);
+	return () => {
+		for (const callback of [...callbacks]) {
+			callback([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver);
+		}
+	};
+}
+
 /** jsdom does not implement scrollIntoView; it stays writable so later test files on the same worker can replace it. */
 export function stubScrollIntoView(scrollIntoView = vi.fn()) {
 	Object.defineProperty(Element.prototype, 'scrollIntoView', {

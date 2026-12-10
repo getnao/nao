@@ -1,0 +1,220 @@
+import fs from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import yaml from 'js-yaml';
+import { z } from 'zod/v4';
+
+export const RECORDINGS_DIR = fileURLToPath(new URL('../e2e/recordings', import.meta.url));
+
+export interface ChatCompletionRequest {
+	model: string;
+	stream?: boolean;
+	messages: ChatCompletionMessage[];
+	tools?: { type: 'function'; function: { name: string } }[];
+}
+
+export interface ChatCompletionMessage {
+	role: 'system' | 'user' | 'assistant' | 'tool';
+	content?: string | { type: string; text?: string }[] | null;
+	tool_call_id?: string;
+	tool_calls?: { id: string; function: { name: string; arguments: string } }[];
+}
+
+const turnSchema = z.union([
+	z.strictObject({ text: z.string() }),
+	z.strictObject({ tool: z.string(), input: z.record(z.string(), z.unknown()) }),
+	z.strictObject({ error: z.number().int() }),
+]);
+
+const recordingSchema = z.strictObject({
+	description: z.string(),
+	messages: z.array(z.strictObject({ user: z.string().min(1), turns: z.array(turnSchema).min(1) })).min(1),
+});
+
+export type Turn = z.infer<typeof turnSchema>;
+
+export interface RecordedMessage {
+	recording: string;
+	user: string;
+	turns: Turn[];
+}
+
+export interface FakeLlmServer {
+	baseUrl: string;
+	/** The agent requests received so far: the ones whose tools include `execute_sql`. */
+	agentRequests: ChatCompletionRequest[];
+	close(): Promise<void>;
+}
+
+/**
+ * An OpenAI-compatible Chat Completions endpoint that plays the recordings of `tests/e2e/recordings`. The latest user
+ * message picks the recorded message it contains, and the assistant steps since then pick its turn, so the server
+ * keeps no state and picks up edited recordings. Background requests (titles, memory, follow-ups) carry no agent tools and get a fixed answer.
+ */
+export async function startFakeLlmServer(options: { port?: number } = {}): Promise<FakeLlmServer> {
+	loadRecordings();
+	const agentRequests: ChatCompletionRequest[] = [];
+
+	const server = http.createServer(async (request, response) => {
+		if (request.method !== 'POST' || !request.url?.endsWith('/chat/completions')) {
+			response.writeHead(200, { 'content-type': 'application/json' });
+			response.end(JSON.stringify({ object: 'list', data: [] }));
+			return;
+		}
+		const body = JSON.parse(await readBody(request)) as ChatCompletionRequest;
+		if (!isAgentRequest(body)) {
+			return respond(response, body, { text: BACKGROUND_REPLY });
+		}
+		agentRequests.push(body);
+		try {
+			respond(response, body, nextTurn(loadRecordings(), body));
+		} catch (error) {
+			respond(response, body, { text: error instanceof Error ? error.message : String(error) });
+		}
+	});
+
+	await new Promise<void>((resolve) => server.listen(options.port ?? 0, '127.0.0.1', resolve));
+	const { port } = server.address() as AddressInfo;
+
+	return {
+		baseUrl: `http://127.0.0.1:${port}/v1`,
+		agentRequests,
+		close: () => new Promise((resolve) => server.close(() => resolve())),
+	};
+}
+
+export function loadRecordings(directory = RECORDINGS_DIR): RecordedMessage[] {
+	const recordedMessages: RecordedMessage[] = [];
+	for (const file of fs.readdirSync(directory).filter((name) => name.endsWith('.yaml'))) {
+		const recording = path.basename(file, '.yaml');
+		const parsed = recordingSchema.safeParse(yaml.load(fs.readFileSync(path.join(directory, file), 'utf8')));
+		if (!parsed.success) {
+			throw new Error(`Recording ${file} is invalid: ${z.prettifyError(parsed.error)}`);
+		}
+		for (const message of parsed.data.messages) {
+			const duplicate = recordedMessages.find((recorded) => recorded.user === message.user);
+			if (duplicate) {
+				throw new Error(`"${message.user}" is recorded in both ${duplicate.recording} and ${recording}`);
+			}
+			recordedMessages.push({ recording, ...message });
+		}
+	}
+	return recordedMessages;
+}
+
+/** The outputs the agent's tool returned for each call of `toolName`, in call order, as the model reads them. */
+export function readToolResults(request: ChatCompletionRequest, toolName: string): string[] {
+	const callIds = request.messages
+		.flatMap((message) => message.tool_calls ?? [])
+		.filter((toolCall) => toolCall.function.name === toolName)
+		.map((toolCall) => toolCall.id);
+	return callIds.flatMap((callId) =>
+		request.messages
+			.filter((message) => message.role === 'tool' && message.tool_call_id === callId)
+			.map(messageText),
+	);
+}
+
+const BACKGROUND_REPLY = 'E2E background answer';
+
+function nextTurn(recordedMessages: RecordedMessage[], request: ChatCompletionRequest): Turn {
+	const lastUserIndex = request.messages.findLastIndex((message) => message.role === 'user');
+	const userText = messageText(request.messages[lastUserIndex]);
+	const recorded = recordedMessages
+		.filter((candidate) => userText.includes(candidate.user))
+		.sort((left, right) => right.user.length - left.user.length)[0];
+	if (!recorded) {
+		return { text: `No recording matches this message. Add one in ${RECORDINGS_DIR}.` };
+	}
+	const step = request.messages.slice(lastUserIndex).filter((message) => message.role === 'assistant').length;
+	const turn = recorded.turns[step];
+	if (!turn) {
+		return { text: `The recording ${recorded.recording} has no turn ${step + 1} for "${recorded.user}".` };
+	}
+	return 'tool' in turn ? { tool: turn.tool, input: fillPlaceholders(turn.input, request) } : turn;
+}
+
+/** Replaces `{{ last_query_id }}` with the id of the latest query result the model received. */
+function fillPlaceholders(input: Record<string, unknown>, request: ChatCompletionRequest): Record<string, unknown> {
+	const serialized = JSON.stringify(input);
+	if (!serialized.includes('{{ last_query_id }}')) {
+		return input;
+	}
+	const queryId = readToolResults(request, 'execute_sql')
+		.map((result) => /query_[a-z0-9]+/.exec(result)?.[0])
+		.findLast(Boolean);
+	if (!queryId) {
+		throw new Error('A recorded turn uses {{ last_query_id }} before any query returned');
+	}
+	return JSON.parse(serialized.replaceAll('{{ last_query_id }}', queryId)) as Record<string, unknown>;
+}
+
+function messageText(message: ChatCompletionMessage | undefined): string {
+	if (typeof message?.content === 'string') {
+		return message.content;
+	}
+	return (message?.content ?? []).map((part) => part.text ?? '').join('');
+}
+
+function isAgentRequest(body: ChatCompletionRequest): boolean {
+	return body.tools?.some((tool) => tool.function.name === 'execute_sql') ?? false;
+}
+
+function respond(response: http.ServerResponse, request: ChatCompletionRequest, turn: Turn): void {
+	if ('error' in turn) {
+		response.writeHead(turn.error, { 'content-type': 'application/json' });
+		response.end(JSON.stringify({ error: { message: 'Recorded failure', type: 'server_error' } }));
+		return;
+	}
+	const message =
+		'text' in turn
+			? { role: 'assistant', content: turn.text }
+			: { role: 'assistant', content: null, tool_calls: [toolCallOf(turn)] };
+	const finishReason = 'text' in turn ? 'stop' : 'tool_calls';
+	if (!request.stream) {
+		response.writeHead(200, { 'content-type': 'application/json' });
+		response.end(JSON.stringify(completion(request.model, 'chat.completion', { message }, finishReason)));
+		return;
+	}
+	const delta = 'text' in turn ? message : { ...message, tool_calls: [{ index: 0, ...toolCallOf(turn) }] };
+	response.writeHead(200, { 'content-type': 'text/event-stream' });
+	response.write(`data: ${JSON.stringify(completion(request.model, 'chat.completion.chunk', { delta }, null))}\n\n`);
+	response.write(
+		`data: ${JSON.stringify(completion(request.model, 'chat.completion.chunk', { delta: {} }, finishReason))}\n\n`,
+	);
+	response.end('data: [DONE]\n\n');
+}
+
+function completion(model: string, object: string, content: object, finishReason: string | null) {
+	return {
+		id: 'chatcmpl-e2e',
+		object,
+		created: 0,
+		model,
+		choices: [{ index: 0, ...content, finish_reason: finishReason }],
+		usage: { prompt_tokens: 100, completion_tokens: 10, total_tokens: 110 },
+	};
+}
+
+let toolCallCount = 0;
+
+function toolCallOf(turn: { tool: string; input: unknown }) {
+	toolCallCount += 1;
+	return {
+		id: `call_e2e_${toolCallCount}`,
+		type: 'function',
+		function: { name: turn.tool, arguments: JSON.stringify(turn.input) },
+	};
+}
+
+function readBody(request: http.IncomingMessage): Promise<string> {
+	return new Promise((resolve, reject) => {
+		const chunks: Buffer[] = [];
+		request.on('data', (chunk: Buffer) => chunks.push(chunk));
+		request.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+		request.on('error', reject);
+	});
+}

@@ -1,4 +1,4 @@
-import { NoObjectGeneratedError } from 'ai';
+import { APICallError, NoObjectGeneratedError, RetryError } from 'ai';
 import { z } from 'zod/v4';
 
 import { getModelReasoningEfforts } from '../agents/provider-meta';
@@ -8,13 +8,19 @@ import { sessionOrApiKeyAuthMiddleware } from '../middleware/auth';
 import { getUserRoleInProject } from '../queries/project.queries';
 import { testAgentService } from '../services/test-agent.service';
 import { evaluateTestAttempt, type TestAttemptEvaluation } from '../services/test-evaluation.service';
+import { getDefaultChatModelForUser } from '../services/user-group-llm-access.service';
 import { activeEffortSchema, customModelCostSchema, llmSelectedModelSchema } from '../types/llm';
 import { testAssertionSchema, testComparisonTolerancesSchema, type TestModel } from '../types/test-run';
 import { truncateMiddle } from '../utils/utils';
 
 const describeRunError = (err: unknown): string => {
+	const message = err instanceof Error ? err.message : 'Unknown error';
+	const providerError = RetryError.isInstance(err) ? err.lastError : err;
+	if (APICallError.isInstance(providerError) && providerError.responseBody) {
+		return `${message} (${providerError.statusCode ?? 'no status'} ${truncateMiddle(providerError.responseBody, 500)})`;
+	}
 	if (!NoObjectGeneratedError.isInstance(err)) {
-		return err instanceof Error ? err.message : 'Unknown error';
+		return message;
 	}
 
 	const details = [
@@ -30,7 +36,7 @@ export const testRoutes = async (app: App) => {
 	app.addHook('preHandler', sessionOrApiKeyAuthMiddleware);
 
 	/**
-	 * Run a single prompt without persisting to a chat.
+	 * Run a single prompt without persisting to a chat, on the user's default chat model when none is given.
 	 * Used for testing/evaluation purposes from the CLI.
 	 */
 	app.post(
@@ -39,7 +45,7 @@ export const testRoutes = async (app: App) => {
 			schema: {
 				body: z.object({
 					prompt: z.string(),
-					model: llmSelectedModelSchema.extend({ reasoningEffort: activeEffortSchema.optional() }),
+					model: llmSelectedModelSchema.extend({ reasoningEffort: activeEffortSchema.optional() }).optional(),
 					sql: z.string().optional(),
 					databaseId: z.string().optional(),
 					assertions: z.array(testAssertionSchema).default([]),
@@ -55,7 +61,7 @@ export const testRoutes = async (app: App) => {
 		async (request, reply) => {
 			const projectId = request.project?.id;
 			const userId = request.user.id;
-			const { prompt, model, sql, databaseId, assertions, comparison, meta } = request.body;
+			const { prompt, sql, databaseId, assertions, comparison, meta } = request.body;
 
 			const costs = meta?.costs;
 
@@ -65,6 +71,10 @@ export const testRoutes = async (app: App) => {
 			const userRole = await getUserRoleInProject(projectId, userId);
 			if (!userRole || userRole === 'viewer') {
 				return reply.status(403).send({ error: 'Viewers cannot run tests' });
+			}
+			const model = request.body.model ?? (await getDefaultChatModelForUser(projectId, userId));
+			if (!model) {
+				return reply.status(400).send({ error: 'No model is available for this user, pass one with -m.' });
 			}
 			const unsupportedEffortError = describeUnsupportedEffort(model);
 			if (unsupportedEffortError) {
@@ -82,6 +92,7 @@ export const testRoutes = async (app: App) => {
 				});
 
 				return reply.send({
+					model,
 					text: result.text,
 					toolCalls,
 					usage: result.usage,

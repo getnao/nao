@@ -22,6 +22,7 @@ import { SimpleTooltip } from '@/components/ui/tooltip';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { useFilterRowOverflow } from '@/hooks/use-filter-row-overflow';
 import { useStoryFilterOptions } from '@/hooks/use-story-filter-options';
+import { cn } from '@/lib/utils';
 
 const PARENT_SELECTION_DEBOUNCE_MS = 300;
 const FILTER_HOVER_INTENT_MS = 250;
@@ -36,6 +37,7 @@ export function StoryFilterBar({
 	onSelectionChange,
 	onClear,
 	api,
+	className,
 }: {
 	filters: ParsedFilterBlock[];
 	parameters?: ParsedParameterBlock[];
@@ -45,6 +47,7 @@ export function StoryFilterBar({
 	onSelectionChange: (filterId: string, selection: StoryFilterSelection) => void;
 	onClear: () => void;
 	api?: StoryFilterApi | null;
+	className?: string;
 }) {
 	const [optionErrors, setOptionErrors] = useState<Record<string, string>>({});
 	const slots = useMemo(() => getFilterSlots(filters, parameters, selections), [filters, parameters, selections]);
@@ -113,7 +116,7 @@ export function StoryFilterBar({
 	const foldedOptionFilters = filters.filter((filter) => !overflow.isVisible(filter.id) && hasOptionsList(filter));
 
 	return (
-		<div className='flex flex-col gap-2'>
+		<div className={cn('flex flex-col gap-2', className)}>
 			<div ref={overflow.containerRef} className='nao-filter-bar relative rounded-lg border bg-muted/20 p-3'>
 				<div data-filter-row className='flex flex-wrap items-end gap-3'>
 					{rowControls.map((control) => (

@@ -28,6 +28,7 @@ import { StoryQuerySqlProvider } from '@/contexts/story-query-sql';
 import { useStoryFilters, useStreamingStoryFilterLabels } from '@/hooks/use-story-filters';
 import { stabilizeStorySegments } from '@/lib/story-segment-stability';
 import { holdBackIncompleteStoryBlock } from '@/lib/story.utils';
+import { cn } from '@/lib/utils';
 import { trpc } from '@/main';
 import { useShowStoryFilters } from '@/stores/shown-story-filters';
 
@@ -240,7 +241,11 @@ export const StoryPreview = memo(function StoryPreview({
 /** Opens the filter bar smoothly when it first appears mid-stream, instead of pushing the story down at once. */
 function StoryFilterBarReveal({ isStreaming, children }: { isStreaming: boolean; children: React.ReactNode }) {
 	const [isRevealedMidStream] = useState(isStreaming);
-	return <div className={isRevealedMidStream ? 'story-filter-bar-reveal' : undefined}>{children}</div>;
+	return (
+		<div className={cn('story-filter-bar-sticky', isRevealedMidStream && 'story-filter-bar-reveal')}>
+			{children}
+		</div>
+	);
 }
 
 function PendingStoryBlockSkeleton({ block }: { block: PendingStoryBlock }) {
