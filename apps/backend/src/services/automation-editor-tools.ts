@@ -26,7 +26,7 @@ import * as automationQueries from '../queries/automation.queries';
 import type { ToolContext } from '../types/tools';
 import { createTool } from '../utils/tools';
 import { toAutomationSettings } from './automation.service';
-import { saveAutomationDraft } from './automation-editor.service';
+import { type EditedAutomation, saveAutomationDraft } from './automation-editor.service';
 import { mcpService } from './mcp';
 
 const UPCOMING_RUN_COUNT = 3;
@@ -190,18 +190,18 @@ type UpdateAutomationInput = z.infer<typeof updateAutomationInputSchema>;
  */
 export function createAutomationEditorTools({
 	draft: initialDraft,
-	automationId,
+	automation,
 	canUseChatFeedback,
 	userRole,
 }: {
 	draft: AutomationDraft;
-	automationId: string | null;
+	automation: EditedAutomation | null;
 	canUseChatFeedback: boolean;
 	userRole: UserRole;
 }): Record<string, unknown> {
 	let draft = initialDraft;
 	const summarize = async (context: ToolContext) => ({
-		...summarizeAutomation(draft, automationId !== null),
+		...summarizeAutomation(draft, automation !== null),
 		mcp: await describeAutomationMcp(draft, context),
 	});
 
@@ -226,9 +226,9 @@ export function createAutomationEditorTools({
 				};
 			},
 		}),
-		...(automationId && {
-			get_automation_run_history: createRunHistoryTool(automationId),
-			[SAVE_AUTOMATION_TOOL_NAME]: createSaveTool(automationId, userRole, () => draft),
+		...(automation && {
+			get_automation_run_history: createRunHistoryTool(automation.id),
+			[SAVE_AUTOMATION_TOOL_NAME]: createSaveTool(automation, userRole, () => draft),
 		}),
 	};
 }
@@ -279,7 +279,7 @@ function createRunHistoryTool(automationId: string) {
 	});
 }
 
-function createSaveTool(automationId: string, userRole: UserRole, getDraft: () => AutomationDraft) {
+function createSaveTool(automation: EditedAutomation, userRole: UserRole, getDraft: () => AutomationDraft) {
 	return createTool<Record<string, never>, SaveAutomationOutput>({
 		description:
 			'Save the automation as it stands in the editor, with the changes made in this chat and those the user has not saved yet, so they take effect on the next runs.',
@@ -288,7 +288,7 @@ function createSaveTool(automationId: string, userRole: UserRole, getDraft: () =
 			const draft = getDraft();
 			assertCanBeSaved(draft);
 			const actor = { userId: context.userId, projectId: context.projectId, role: userRole };
-			const saved = await saveAutomationDraft(actor, automationId, draft);
+			const saved = await saveAutomationDraft(actor, automation, draft);
 			return { automation: describeAutomation(toAutomationSettings(saved)) };
 		},
 	});

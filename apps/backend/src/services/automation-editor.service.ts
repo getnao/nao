@@ -6,14 +6,40 @@ import type { AutomationWithSchedule } from '../queries/automation.queries';
 import * as automationQueries from '../queries/automation.queries';
 import * as chatQueries from '../queries/chat.queries';
 import { HandlerError } from '../utils/error';
-import { type AutomationActor, type AutomationSettings, updateAutomation } from './automation.service';
+import {
+	type AutomationActor,
+	type AutomationSettings,
+	toAutomationSettings,
+	updateAutomation,
+} from './automation.service';
 import { assertUserGroupFeature } from './user-group-feature-access.service';
 
 const NEW_AUTOMATION_CHAT_TITLE = 'New automation';
 
+type DraftField = Exclude<keyof AutomationSettings, 'enabled' | 'integrations'>;
+
+/** Fields saved together, like a model and its config. */
+const DRAFT_FIELD_GROUPS: DraftField[][] = [
+	['title'],
+	['prompt'],
+	['cron', 'scheduleDescription'],
+	['modelProvider', 'modelId', 'llmConfigId'],
+	['mcpEnabled', 'mcpServers'],
+	['webhookEnabled'],
+	['eventTriggers'],
+];
+
+const INTEGRATION_FIELD_GROUPS: (keyof AutomationSettings['integrations'])[][] = [['email'], ['slack'], ['github']];
+
 interface AutomationEditorRequest {
 	userId: string;
 	projectId: string;
+}
+
+/** The automation an editing chat works on, as it was saved when the message was sent. */
+export interface EditedAutomation {
+	id: string;
+	settings: AutomationSettings;
 }
 
 /** Opens the chat beside the form of an automation, or of a new one when there is no id. */
@@ -42,29 +68,38 @@ export async function startAutomationEditChat({
 }
 
 /** The automation a message from an editing chat works on, or null for a new one, once the user may edit it. */
-export async function resolveEditedAutomationId({
+export async function resolveEditedAutomation({
 	userId,
 	projectId,
 	chatId,
-}: AutomationEditorRequest & { chatId: string | undefined }): Promise<string | null> {
+}: AutomationEditorRequest & { chatId: string | undefined }): Promise<EditedAutomation | null> {
 	const automationId = await getEditedAutomationId(chatId);
-	await assertCanEditAutomation({ userId, projectId, automationId });
-	return automationId;
+	const automation = await assertCanEditAutomation({ userId, projectId, automationId });
+	return automation && { id: automation.id, settings: toAutomationSettings(automation) };
 }
 
-/** Saves the editor's draft like its save button does: the automation stays enabled or paused as it is. */
+/**
+ * Saves the editor's draft like its save button does, leaving the automation enabled or paused as it is.
+ * Only what the draft changed is written: what was saved while the agent worked, like a control the user
+ * changed in the form, is kept.
+ */
 export async function saveAutomationDraft(
 	actor: AutomationActor,
-	automationId: string,
+	automation: EditedAutomation,
 	draft: AutomationDraft,
 ): Promise<AutomationWithSchedule> {
-	const current = await automationQueries.getAutomation(actor.projectId, actor.userId, automationId, 'editor');
+	const current = await automationQueries.getAutomation(actor.projectId, actor.userId, automation.id, 'editor');
 	if (!current) {
-		throw new HandlerError('NOT_FOUND', `Automation not found: ${automationId}`);
+		throw new HandlerError('NOT_FOUND', `Automation not found: ${automation.id}`);
 	}
-	const saved = await updateAutomation(actor, automationId, toAutomationSettings(draft, current));
+	const settings = mergeDraftChanges(
+		toDraftSettings(draft, current.title),
+		automation.settings,
+		toAutomationSettings(current),
+	);
+	const saved = await updateAutomation(actor, automation.id, settings);
 	if (!saved) {
-		throw new HandlerError('NOT_FOUND', `Automation not found: ${automationId}`);
+		throw new HandlerError('NOT_FOUND', `Automation not found: ${automation.id}`);
 	}
 	return saved;
 }
@@ -97,17 +132,48 @@ async function assertCanEditAutomation({
 	return automation;
 }
 
-function toAutomationSettings(
-	draft: AutomationDraft,
-	current: Pick<AutomationWithSchedule, 'title' | 'enabled'>,
+function mergeDraftChanges(
+	draft: Omit<AutomationSettings, 'enabled'>,
+	sent: AutomationSettings,
+	current: AutomationSettings,
 ): AutomationSettings {
 	return {
-		title: draft.title.trim() || current.title,
-		prompt: draft.prompt.trim(),
-		cron: draft.cron.trim(),
-		scheduleDescription: draft.scheduleDescription?.trim() || undefined,
-		...toModelSelection(draft),
+		...mergeChangedFields(draft, sent, current, DRAFT_FIELD_GROUPS),
+		integrations: mergeChangedFields(
+			draft.integrations,
+			sent.integrations,
+			current.integrations,
+			INTEGRATION_FIELD_GROUPS,
+		),
 		enabled: current.enabled,
+	};
+}
+
+function mergeChangedFields<T extends object, K extends keyof T>(
+	draft: Pick<T, K>,
+	sent: T,
+	current: T,
+	fieldGroups: K[][],
+): T {
+	const merged = { ...current };
+	for (const fields of fieldGroups) {
+		if (fields.some((field) => JSON.stringify(draft[field]) !== JSON.stringify(sent[field]))) {
+			fields.forEach((field) => {
+				merged[field] = draft[field];
+			});
+		}
+	}
+	return merged;
+}
+
+/** Text is saved as written in the form, so the form matches the saved automation once it is refreshed. */
+function toDraftSettings(draft: AutomationDraft, currentTitle: string): Omit<AutomationSettings, 'enabled'> {
+	return {
+		title: draft.title.trim() ? draft.title : currentTitle,
+		prompt: draft.prompt,
+		cron: draft.cron,
+		scheduleDescription: draft.scheduleDescription || undefined,
+		...toModelSelection(draft),
 		mcpEnabled: draft.mcpEnabled,
 		mcpServers: draft.mcpServers,
 		integrations: draft.integrations,
