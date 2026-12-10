@@ -61,7 +61,7 @@ html:has(.nao-slides) .nao-brand-header{display:none}
 .nao-slide__title{margin:0;max-width:980px;font-family:var(--font-heading);font-size:52px;line-height:1;letter-spacing:-.04em;color:var(--foreground)}
 .nao-slide .nao-block{min-height:0;max-height:100%}
 .nao-slide .nao-block__body{display:flex;flex-direction:column;min-height:0}
-.nao-slide .nao-chart{flex:0 1 auto;min-height:0}
+.nao-slide .nao-chart,.nao-slide .nao-chart-scroll{flex:0 1 auto;min-height:0}
 .nao-slides--fullscreen{position:fixed;inset:0;z-index:50;gap:0;padding:0;background:transparent}
 .nao-slides--fullscreen::backdrop{background:transparent}
 html:has(.nao-slides--fullscreen) body{background:transparent}
@@ -124,7 +124,7 @@ html[${STORY_PRINT_SLIDES_ATTRIBUTE}] #root{display:none}
 .nao-chart-tooltip__value{font-family:ui-monospace,monospace;font-weight:500;font-variant-numeric:tabular-nums;color:var(--foreground)}
 .nao-chart-tooltip__total{display:flex;width:100%;align-items:center;gap:8px;margin-top:2px;padding-top:6px;border-top:1px solid color-mix(in srgb, var(--border) 50%, transparent)}
 .nao-chart-tooltip__total .nao-chart-tooltip__name{font-weight:500}
-.nao-chart-legend{display:flex;flex-wrap:wrap;width:100%;align-items:center;justify-content:center;gap:6px 16px;padding:12px 16px 0}
+.nao-chart-legend{display:flex;flex-wrap:wrap;width:100%;align-items:center;justify-content:center;gap:6px 16px;padding:12px 16px 0;font-size:12px}
 .nao-chart-legend__item{display:flex;flex:none;align-items:center;gap:6px;white-space:nowrap;color:var(--muted-foreground);user-select:none}
 .nao-chart-legend__item--clickable{cursor:pointer}
 .nao-chart-legend__item--clickable:hover{color:var(--foreground)}

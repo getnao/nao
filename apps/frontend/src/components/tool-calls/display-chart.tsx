@@ -3,10 +3,18 @@ import {
 	applyBreakdown,
 	buildSeriesChartConfig,
 	buildSeriesLegendPayload,
+	countPlottedRows,
 	seriesColorAt,
 	useSeriesVisibility,
 } from '@nao/shared/chart-series';
-import { isBuiltinChartType, isComboChart, isPercentStackedChartType, isPieChart } from '@nao/shared/chart-types';
+import {
+	DEFAULT_CHAT_CHART_HEIGHT,
+	isBuiltinChartType,
+	isComboChart,
+	isPercentStackedChartType,
+	isPieChart,
+	resolveHorizontalBarHeightLayout,
+} from '@nao/shared/chart-types';
 import { partAttributes } from '@nao/shared/story-parts';
 import { appendBlockToStoryCode } from '@nao/shared/story-tabs';
 import { displayChart } from '@nao/shared/tools';
@@ -296,7 +304,15 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 	};
 
 	const isKpiChartView = viewMode === 'chart' && chartConfig.chart_type === 'kpi_card';
-	const hasFixedAspect = chartConfig.chart_type !== 'kpi_card' && !normalSize && chartHeight === undefined;
+	const plottedRowCount = countPlottedRows(filteredData, chartConfig.x_axis_key, chartConfig.breakdown_key);
+	const horizontalBarLayout = resolveHorizontalBarHeightLayout({
+		chartType: chartConfig.chart_type,
+		rowCount: plottedRowCount,
+		requestedHeight: chartHeight,
+		defaultHeight: DEFAULT_CHAT_CHART_HEIGHT,
+	});
+	const resolvedCardHeight = horizontalBarLayout?.viewportHeight ?? chartHeight;
+	const hasFixedAspect = chartConfig.chart_type !== 'kpi_card' && !normalSize && resolvedCardHeight === undefined;
 
 	return (
 		<div
@@ -450,13 +466,13 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 			{viewMode === 'data' ? (
 				<div
 					className={cn('min-h-0 overflow-auto', hasFixedAspect && 'flex-1')}
-					style={chartHeight !== undefined ? { height: chartHeight } : undefined}
+					style={resolvedCardHeight !== undefined ? { height: resolvedCardHeight } : undefined}
 				>
 					<SqlResultDisplay output={sourceData} />
 				</div>
 			) : viewMode === 'query' && sqlQuery ? (
-				chartHeight !== undefined ? (
-					<div className='flex min-h-0 flex-col' style={{ height: chartHeight }}>
+				resolvedCardHeight !== undefined ? (
+					<div className='flex min-h-0 flex-col' style={{ height: resolvedCardHeight }}>
 						<SqlQueryDisplay query={sqlQuery} className='min-h-0 flex-1 max-h-none' />
 					</div>
 				) : (
@@ -489,6 +505,7 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 					breakdownKey={chartConfig.breakdown_key}
 					breakdownLimit={chartConfig.breakdown_limit}
 					height={chartHeight}
+					defaultHeight={DEFAULT_CHAT_CHART_HEIGHT}
 					className={isPieChart(chartConfig.chart_type) ? 'flex-1 justify-center' : undefined}
 					chartContentClassName={
 						isPieChart(chartConfig.chart_type) && chartHeight === undefined ? 'aspect-4/3' : undefined
@@ -530,6 +547,8 @@ export interface ChartDisplayProps {
 	breakdownKey?: string;
 	breakdownLimit?: number;
 	height?: number;
+	defaultHeight?: number;
+	maxAutoViewportHeight?: number | null;
 	kpiLeadingSlot?: React.ReactNode;
 	disableTooltip?: boolean;
 }
@@ -565,15 +584,12 @@ export const ChartDisplay = memo(function ChartDisplay({
 	breakdownKey,
 	breakdownLimit,
 	height: requestedHeight,
+	defaultHeight,
+	maxAutoViewportHeight,
 	kpiLeadingSlot,
 	disableTooltip = false,
 }: ChartDisplayProps) {
 	const dateFormat = useDateFormat();
-	const height =
-		chartType === 'kpi_card' || requestedHeight === undefined
-			? undefined
-			: displayChart.clampChartHeight(requestedHeight);
-	const fillsAvailableHeight = normalSize || height !== undefined;
 	const containerRef = useRef<HTMLDivElement>(null);
 	const [width, setWidth] = useState(0);
 	const [plotWidth, setPlotWidth] = useState(0);
@@ -598,6 +614,20 @@ export const ChartDisplay = memo(function ChartDisplay({
 		[dataProp, chartType, xAxisKeyProp, seriesProp, breakdownKey, breakdownLimit],
 	);
 	const data = brokenDown.rows;
+	const horizontalBarLayout = resolveHorizontalBarHeightLayout({
+		chartType,
+		rowCount: data.length,
+		requestedHeight,
+		defaultHeight,
+		maxViewportHeight: maxAutoViewportHeight,
+	});
+	const scrollsVertically = Boolean(horizontalBarLayout?.scrolls);
+	const height =
+		horizontalBarLayout?.viewportHeight ??
+		(chartType === 'kpi_card' || requestedHeight === undefined
+			? undefined
+			: displayChart.clampChartHeight(requestedHeight));
+	const fillsAvailableHeight = normalSize || height !== undefined;
 	const xAxisKey = useMemo(() => resolveDataKey(data, xAxisKeyProp), [data, xAxisKeyProp]);
 	const series = useMemo(
 		() => brokenDown.series.map((s) => ({ ...s, data_key: resolveDataKey(data, s.data_key) })),
@@ -702,6 +732,7 @@ export const ChartDisplay = memo(function ChartDisplay({
 				xAxisKey,
 				xAxisType,
 				xAxisLabel,
+				xAxisOrientation: scrollsVertically ? 'top' : undefined,
 				series: visibleSeries,
 				colorFor,
 				labelFormatter,
@@ -747,7 +778,7 @@ export const ChartDisplay = memo(function ChartDisplay({
 							component={<ChartPlotWidthObserver onWidthChange={handlePlotWidthChange} />}
 						/>
 					),
-					showLegend && chartType !== 'kpi_card' && !useInlineHeader && (
+					showLegend && chartType !== 'kpi_card' && !useInlineHeader && !scrollsVertically && (
 						<ChartLegend
 							key='legend'
 							payload={legendPayload}
@@ -778,6 +809,7 @@ export const ChartDisplay = memo(function ChartDisplay({
 			pieValueKey,
 			xAxisType,
 			xAxisLabel,
+			scrollsVertically,
 			visibleSeries,
 			colorFor,
 			labelFormatter,
@@ -860,6 +892,17 @@ export const ChartDisplay = memo(function ChartDisplay({
 		</div>
 	) : undefined;
 
+	const pinnedLegend =
+		scrollsVertically && showLegend && chartType !== 'kpi_card' && !useInlineHeader ? (
+			<div className='shrink-0 text-xs'>
+				<ChartLegendContent
+					payload={legendPayload}
+					onItemClick={isPie ? undefined : handleToggleSeriesVisibility}
+					onItemDoubleClick={isPie ? undefined : handleIsolateSeries}
+				/>
+			</div>
+		) : undefined;
+
 	return (
 		<div
 			ref={containerRef}
@@ -888,6 +931,8 @@ export const ChartDisplay = memo(function ChartDisplay({
 						fillsAvailableHeight ? 'aspect-auto flex-1 min-h-0' : undefined,
 					)}
 					header={inlineHeader}
+					footer={pinnedLegend}
+					scrollContentHeight={scrollsVertically ? horizontalBarLayout?.contentHeight : undefined}
 				>
 					{chartElement}
 				</ChartContainer>

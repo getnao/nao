@@ -37,7 +37,7 @@ import {
 	withOpacity,
 } from '@nao/shared';
 import { applyBreakdown } from '@nao/shared/chart-series';
-import type { ChartType } from '@nao/shared/chart-types';
+import { type ChartType, resolveHorizontalBarHeightLayout } from '@nao/shared/chart-types';
 import { createCellBackgroundResolver } from '@nao/shared/conditional-formatting';
 import {
 	type DateFormatSettings,
@@ -227,7 +227,7 @@ export async function renderStoryVisualImage(
 		config: toChartConfig(chart),
 		data: rows,
 		width: CHART_WIDTH,
-		height: chart.height ?? CHART_HEIGHT,
+		height: resolveStoryChartHeight(chart, rows.length),
 		margin: { top: 0, right: 0, bottom: 0, left: 0 },
 		includeLegend: true,
 		dateFormat: dateFormat ?? { ...DEFAULT_DATE_FORMAT_SETTINGS },
@@ -622,7 +622,7 @@ function ChartBlock({ chart: rawChart, queryData }: { chart: ParsedChartBlock; q
 			config: toChartConfig(chart),
 			data: rows,
 			width: CHART_WIDTH,
-			height: chart.height ?? CHART_HEIGHT,
+			height: resolveStoryChartHeight(chart, rows.length),
 			margin: { top: 0, right: 0, bottom: 0, left: 0 },
 			includeLegend: isPie,
 			dateFormat,
@@ -694,7 +694,7 @@ function EmailChart({
 			config: toChartConfig(chart),
 			data: rows,
 			width: CHART_WIDTH,
-			height: chart.height ?? CHART_HEIGHT,
+			height: resolveStoryChartHeight(chart, rows.length),
 			margin: { top: 0, right: 0, bottom: 0, left: 0 },
 			includeLegend: isPie,
 			dateFormat,
@@ -1614,6 +1614,20 @@ function Placeholder({ label, message }: { label: string; message: string }) {
 			<div style={{ fontWeight: 500, marginBottom: 4 }}>{label}</div>
 			{message}
 		</div>
+	);
+}
+
+function resolveStoryChartHeight(chart: ParsedChartBlock, rowCount: number): number {
+	if (chart.height !== undefined) {
+		return chart.height;
+	}
+	return (
+		resolveHorizontalBarHeightLayout({
+			chartType: chart.chartType,
+			rowCount,
+			defaultHeight: CHART_HEIGHT,
+			maxViewportHeight: null,
+		})?.contentHeight ?? CHART_HEIGHT
 	);
 }
 

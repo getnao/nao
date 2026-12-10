@@ -1,3 +1,5 @@
+import { countPlottedRows } from '@nao/shared/chart-series';
+import { DEFAULT_CHAT_CHART_HEIGHT, usesDefaultChartAspect } from '@nao/shared/chart-types';
 import { parseChartBlock } from '@nao/shared/story-segments';
 import { Streamdown } from 'streamdown';
 import { ChartDisplay } from './display-chart';
@@ -77,14 +79,20 @@ const McpChartOutput = ({ chartBlock }: { chartBlock: string }) => {
 		);
 	}
 
+	const rowCount = countPlottedRows(data, chart.xAxisKey, chart.breakdownKey);
+	const usesAspectRatio = usesDefaultChartAspect({
+		chartType: chart.chartType,
+		rowCount,
+		requestedHeight: chart.height,
+		defaultHeight: DEFAULT_CHAT_CHART_HEIGHT,
+	});
+
 	return (
 		<div className='my-4 flex w-full flex-col gap-1.5'>
 			{chart.chartType !== 'kpi_card' && chart.title && (
 				<span className='text-sm font-medium text-foreground'>{chart.title}</span>
 			)}
-			<div
-				className={`w-full ${chart.chartType !== 'kpi_card' && chart.height === undefined ? 'aspect-3/2' : ''}`}
-			>
+			<div className={`w-full ${usesAspectRatio ? 'aspect-3/2' : ''}`}>
 				<ChartDisplay
 					data={data}
 					chartType={chart.chartType as ChartType}
@@ -103,6 +111,7 @@ const McpChartOutput = ({ chartBlock }: { chartBlock: string }) => {
 					breakdownKey={chart.breakdownKey}
 					breakdownLimit={chart.breakdownLimit}
 					height={chart.height}
+					defaultHeight={DEFAULT_CHAT_CHART_HEIGHT}
 				/>
 			</div>
 		</div>
