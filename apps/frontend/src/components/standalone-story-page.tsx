@@ -18,7 +18,7 @@ import { StoryElementPicker } from '@/components/story-element-picker';
 import { StoryPageBody } from '@/components/story-page-body';
 import { StoryTabbedContent } from '@/components/story-tabbed-content';
 import { useStoryThemeForCurrentMode } from '@/components/story-theme-provider';
-import { STORY_ASK_BAR_INSET_STYLE, StoryAskBar } from '@/components/story-ask-bar';
+import { StoryAskBar } from '@/components/story-ask-bar';
 import { StoryPageHeader } from '@/components/story-page-header';
 import { Spinner } from '@/components/ui/spinner';
 import { StoryMonitoringDialog } from '@/components/story-monitoring-dialog';
@@ -115,10 +115,7 @@ function StandaloneStoryView({ storyId, story }: { storyId: string; story: Stand
 	});
 
 	return (
-		<div
-			className='relative flex flex-col flex-1 h-full overflow-hidden bg-background min-w-0'
-			style={!isArchived && !isAskInputHidden ? STORY_ASK_BAR_INSET_STYLE : undefined}
-		>
+		<div className='relative flex flex-col flex-1 h-full overflow-hidden bg-background min-w-0'>
 			<StoryPageHeader
 				title={story.title}
 				storyChat={{
@@ -201,7 +198,7 @@ function StandaloneStoryView({ storyId, story }: { storyId: string; story: Stand
 									onPick={(ask) => requestAskAboutElement(ask, story.slug)}
 								>
 									<StandaloneStoryContent
-										code={editor.code}
+										code={editor.codeDraft}
 										queryData={queryData}
 										theme={storyTheme}
 										storyId={storyId}

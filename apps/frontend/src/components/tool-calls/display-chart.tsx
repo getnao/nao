@@ -43,6 +43,7 @@ import { trpc } from '@/main';
 import {
 	DATE_RANGE_OPTIONS,
 	filterByDateRange,
+	resolveCategoryAxisLayout,
 	resolvePieTooltipLabel,
 	sortByDateKey,
 	toKey,
@@ -61,14 +62,6 @@ import { useAppendCustomStoryBlock } from '@/hooks/use-append-custom-story-block
 import { kitBlockFromConfig } from '@/story-runtime/story-kit/block-config';
 
 const LEGEND_SCROLL_OFFSET = 120;
-const HORIZONTAL_LABEL_GAP = 12;
-const DIAGONAL_LABEL_GAP = 8;
-const CHAR_WIDTH_RATIO = 0.6;
-const ANGLE_COS = Math.cos((35 * Math.PI) / 180);
-const ANGLE_SIN = Math.sin((35 * Math.PI) / 180);
-const MIN_TICK_FONT = 9;
-const MAX_TICK_FONT = 12;
-const MAX_TICK_LABEL_HEIGHT = 44;
 
 type ViewMode = 'chart' | 'data' | 'query';
 
@@ -83,6 +76,9 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 	const chartConfig = config && displayChart.isChartInput(config) ? config : undefined;
 	const tableConfig = config && displayChart.isTableInput(config) ? config : undefined;
 	const isTableVariant = input?.chart_type === 'table';
+	const hasInvalidInput = Boolean(
+		config && (!displayChart.isValidDisplayType(config.chart_type) || (chartConfig && !chartConfig.series)),
+	);
 	const isBuiltinChart = chartConfig ? isBuiltinChartType(chartConfig.chart_type) : false;
 	const [dataRange, setDataRange] = useState<DateRange>('all');
 	const [viewMode, setViewMode] = useState<ViewMode>('chart');
@@ -175,6 +171,16 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 		[chartConfig],
 	);
 
+	if (state === 'output-error' || hasInvalidInput) {
+		return (
+			<ToolCallWrapper defaultExpanded title='Chart unavailable'>
+				<div className='p-4 text-red-400 text-sm'>
+					{toolPart.errorText ?? 'The chart configuration is invalid.'}
+				</div>
+			</ToolCallWrapper>
+		);
+	}
+
 	if (isTableVariant) {
 		return <DisplayChartTable config={tableConfig} outputError={output?.error} toolCallId={toolCallId} />;
 	}
@@ -197,7 +203,7 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 		return <VisualizationSkeleton label='Loading chart' />;
 	}
 
-	if (chartConfig.series.length === 0) {
+	if (!chartConfig.series?.length) {
 		return (
 			<div className='my-2 text-foreground/50 text-sm'>
 				Could not display the chart because no series are configured.
@@ -286,6 +292,7 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 	};
 
 	const isKpiChartView = viewMode === 'chart' && chartConfig.chart_type === 'kpi_card';
+	const hasFixedHeight = chartConfig.chart_type !== 'kpi_card' && !normalSize;
 
 	return (
 		<div
@@ -295,7 +302,7 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 				viewMode === 'chart' ? 'border-transparent hover:border-border' : 'border-border',
 				viewMode === 'chart' ? 'gap-2 px-3' : 'gap-0',
 				isKpiChartView ? 'py-3' : '',
-				viewMode === 'chart' && chartConfig.chart_type !== 'kpi_card' && !normalSize ? 'aspect-3/2' : '',
+				hasFixedHeight ? 'aspect-3/2' : '',
 			)}
 		>
 			<div
@@ -437,9 +444,11 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 			)}
 
 			{viewMode === 'data' ? (
-				<SqlResultDisplay output={sourceData} />
+				<div className='min-h-0 flex-1 overflow-auto'>
+					<SqlResultDisplay output={sourceData} />
+				</div>
 			) : viewMode === 'query' && sqlQuery ? (
-				<SqlQueryDisplay query={sqlQuery} />
+				<SqlQueryDisplay query={sqlQuery} className={cn('min-h-0 flex-1', hasFixedHeight && 'max-h-none')} />
 			) : !isBuiltinChartType(chartConfig.chart_type) ? (
 				<CustomChart config={customChartConfig} data={filteredData} />
 			) : (
@@ -637,37 +646,15 @@ export const ChartDisplay = memo(function ChartDisplay({
 		[xAxisLabelFormatter, dateFormat],
 	);
 	const xAxisWidth = plotWidth > 0 ? plotWidth : width;
-	const perCategoryPx = xAxisWidth > 0 ? xAxisWidth / Math.max(data.length, 1) : 0;
-	const longestLabelLen = Math.max(1, ...data.map((row) => labelFormatter(String(row[xAxisKey])).length));
-	// Keep labels horizontal while they fit side by side (label width plus a small gap);
-	// only once they would actually collide do we shrink + rotate, and then discard.
-	const horizontalLabelPx = longestLabelLen * MAX_TICK_FONT * CHAR_WIDTH_RATIO + HORIZONTAL_LABEL_GAP;
-	const compactXAxis = !isPie && xAxisType === 'category' && xAxisWidth > 0 && perCategoryPx < horizontalLabelPx;
-
-	let xAxisTickFontSize: number | undefined;
-	let xAxisMaxLabelChars: number | undefined;
-	let compactXAxisInterval: number | undefined;
-	if (compactXAxis) {
-		const neededFont = perCategoryPx / (longestLabelLen * CHAR_WIDTH_RATIO * ANGLE_COS);
-		xAxisTickFontSize = Math.round(Math.max(MIN_TICK_FONT, Math.min(MAX_TICK_FONT, neededFont)));
-
-		const charPx = xAxisTickFontSize * CHAR_WIDTH_RATIO;
-		// A rotated label can't be taller than the axis band, so cap its length first, then
-		// reserve slots from the length we actually draw (not the full label) — otherwise we
-		// discard more labels than the space truly needs.
-		const verticalCharCap = Math.floor(MAX_TICK_LABEL_HEIGHT / (charPx * ANGLE_SIN));
-		if (longestLabelLen > verticalCharCap) {
-			xAxisMaxLabelChars = verticalCharCap;
-		}
-		const drawnLabelLen = Math.min(longestLabelLen, verticalCharCap);
-		const labelSlotPx = drawnLabelLen * charPx * ANGLE_COS + DIAGONAL_LABEL_GAP;
-		if (perCategoryPx < labelSlotPx) {
-			// N labels need only N-1 gaps between them, so credit one gap back before dividing;
-			// otherwise a label is discarded a full slot early, before the labels actually touch.
-			const maxVisible = Math.max(1, Math.floor((xAxisWidth + DIAGONAL_LABEL_GAP) / labelSlotPx));
-			compactXAxisInterval = Math.max(0, Math.ceil(data.length / maxVisible) - 1);
-		}
-	}
+	const longestLabelLength = Math.max(1, ...data.map((row) => labelFormatter(String(row[xAxisKey])).length));
+	const categoryAxisLayout =
+		!isPie && xAxisType === 'category'
+			? resolveCategoryAxisLayout(xAxisWidth, data.length, longestLabelLength)
+			: { compact: false };
+	const compactXAxis = categoryAxisLayout.compact;
+	const xAxisTickFontSize = categoryAxisLayout.fontSize;
+	const xAxisMaxLabelChars = categoryAxisLayout.maxLabelChars;
+	const compactXAxisInterval = categoryAxisLayout.interval;
 
 	const tooltipLabelFormatter = useMemo(
 		() => (value: unknown, items: unknown) =>
@@ -743,7 +730,6 @@ export const ChartDisplay = memo(function ChartDisplay({
 							verticalAlign='bottom'
 							content={
 								<ChartLegendContent
-									className={isPie ? 'flex-wrap' : undefined}
 									onItemClick={isPie ? undefined : handleToggleSeriesVisibility}
 									onItemDoubleClick={isPie ? undefined : handleIsolateSeries}
 								/>

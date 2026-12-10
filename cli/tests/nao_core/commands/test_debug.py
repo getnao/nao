@@ -451,17 +451,6 @@ class TestLLMConnection:
         assert success is False
         assert "gcp_project is not set" in message
 
-    def test_unknown_provider_returns_failure(self):
-        """Unknown provider should return False with error message."""
-        config = MagicMock()
-        config.provider.value = "super big model"
-
-        success, message = check_llm_connection(config)
-
-        assert success is False
-        assert "Unknown provider" in message
-        assert "super big model" in message
-
 
 class TestDatabaseConnection:
     """Tests for check_connection method on database configs."""

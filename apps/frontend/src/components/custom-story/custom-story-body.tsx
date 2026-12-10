@@ -1,15 +1,17 @@
-import { AlertTriangle } from 'lucide-react';
 import { DEFAULT_STORY_THEME_PAIR } from '@nao/shared/story-theme';
+import { AlertTriangle } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { inferRouterOutputs } from '@trpc/server';
 import type { TrpcRouter } from '@nao/backend/trpc';
-import type { StoryBlockEditPayload, StoryTableFormatEditRequest, StoryElementCitation } from '@nao/shared/story-app';
+import type { StoryBlockEditPayload, StoryElementCitation, StoryTableFormatEditRequest } from '@nao/shared/story-app';
 import type { StoryTheme, StoryThemePair } from '@nao/shared/story-theme';
+import type { inferRouterOutputs } from '@trpc/server';
 
 import type { CustomStoryRuntimeError } from '@/components/custom-story/custom-story-frame';
 import type { CustomStoryDataSource } from '@/components/custom-story/story-data-options';
+import type { CustomStoryDraftPreview } from '@/components/custom-story/use-custom-story-file-edits';
 import { CustomStoryFrame } from '@/components/custom-story/custom-story-frame';
 import NaoLogoAnimated from '@/components/icons/nao-logo-animated';
+import { Spinner } from '@/components/ui/spinner';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useIsDarkMode } from '@/contexts/theme.provider';
 
@@ -30,6 +32,9 @@ interface CustomStoryBodyProps {
 	onRememberState?: () => void;
 	/** Room left under the story for an overlay such as the ask bar, filled with the story's own background. */
 	bottomInset?: string;
+	draftPreview?: CustomStoryDraftPreview | null;
+	isDraftPreviewPending?: boolean;
+	draftPreviewKey?: string;
 }
 
 const MAX_RUNTIME_ERRORS = 5;
@@ -61,50 +66,77 @@ export function CustomStoryBody({
 	isSelectingElements,
 	onRememberState,
 	bottomInset,
+	draftPreview,
+	isDraftPreviewPending = false,
+	draftPreviewKey,
 }: CustomStoryBodyProps) {
-	const { runtimeErrors, runtimeErrorCount, handleRuntimeError } = useRuntimeErrors(content?.version.id);
+	const displayed = displayedCustomStoryContent(content, draftPreview);
+	const { runtimeErrors, runtimeErrorCount, handleRuntimeError } = useRuntimeErrors(
+		draftPreviewKey ?? displayed?.version.id,
+	);
 	const styles = useMemo(
 		() => [
-			...(content?.styles.map((style) => style.content) ?? []),
+			...(displayed?.styles.map((style) => style.content) ?? []),
 			...(bottomInset ? [`body{padding-bottom:${bottomInset}}`] : []),
 		],
-		[content?.styles, bottomInset],
+		[displayed?.styles, bottomInset],
 	);
-	const theme = useActiveStoryTheme(content?.theme);
+	const theme = useActiveStoryTheme(displayed?.theme);
 
 	return (
 		<>
 			{runtimeErrors.length > 0 && <RuntimeErrorBanner errors={runtimeErrors} count={runtimeErrorCount} />}
-			<div className='min-h-0 flex-1'>
+			<div className='relative min-h-0 flex-1'>
 				{isLoading || !hasPublishedVersion ? (
 					<StoryBuilding />
 				) : error ? (
 					<Centered>{error.message}</Centered>
-				) : content?.app ? (
-					<CustomStoryFrame
-						key={`${content.version.id}:${String(content.cachedAt)}`}
-						dataSource={dataSource}
-						app={content.app}
-						styles={styles}
-						theme={theme}
-						editable={editable}
-						onEditBlock={onEditBlock}
-						onEditTableFormat={onEditTableFormat}
-						onAsk={onAsk}
-						isSelectingElements={isSelectingElements}
-						onRememberState={onRememberState}
-						onError={handleRuntimeError}
-						stateControls={{
-							usesState: content.usesState,
-							hasLocalState: content.hasLocalState,
-						}}
-					/>
+				) : displayed?.app ? (
+					<>
+						{isDraftPreviewPending && <DraftPreviewPendingMark />}
+						<CustomStoryFrame
+							key={draftPreviewKey ?? `${displayed.version.id}:${String(displayed.cachedAt)}`}
+							dataSource={dataSource}
+							app={displayed.app}
+							styles={styles}
+							theme={theme}
+							editable={editable && !draftPreview}
+							onEditBlock={onEditBlock}
+							onEditTableFormat={onEditTableFormat}
+							onAsk={onAsk}
+							isSelectingElements={isSelectingElements}
+							onRememberState={draftPreview ? undefined : onRememberState}
+							persistState={!draftPreview}
+							onError={handleRuntimeError}
+							stateControls={{
+								usesState: displayed.usesState,
+								hasLocalState: displayed.hasLocalState,
+							}}
+						/>
+					</>
 				) : (
-					<BuildFailure message={content?.bundleError ?? 'This version has no build output.'} />
+					<BuildFailure message={displayed?.bundleError ?? 'This version has no build output.'} />
 				)}
 			</div>
 		</>
 	);
+}
+
+function displayedCustomStoryContent(
+	content: CustomStoryContent | undefined,
+	draftPreview: CustomStoryDraftPreview | null | undefined,
+): CustomStoryContent | undefined {
+	if (!content || !draftPreview) {
+		return content;
+	}
+	return {
+		...content,
+		app: draftPreview.app,
+		styles: draftPreview.styles,
+		usesState: draftPreview.usesState,
+		hasLocalState: draftPreview.hasLocalState,
+		bundleError: null,
+	};
 }
 
 export function useActiveStoryTheme(pair: StoryThemePair | null | undefined): StoryTheme {
@@ -175,6 +207,15 @@ function RuntimeErrorBanner({ errors, count }: { errors: CustomStoryRuntimeError
 					{latest.stack ?? latest.message}
 				</TooltipContent>
 			</Tooltip>
+		</div>
+	);
+}
+
+function DraftPreviewPendingMark() {
+	return (
+		<div className='pointer-events-none absolute right-3 top-3 z-10 flex items-center gap-2 rounded-full bg-background/80 px-2 py-1 text-xs text-muted-foreground shadow-sm'>
+			<Spinner className='size-3' />
+			Updating preview
 		</div>
 	);
 }

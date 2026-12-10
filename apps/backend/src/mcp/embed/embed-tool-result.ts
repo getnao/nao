@@ -34,7 +34,7 @@ export type CustomStoryMcpToolPayload = {
 };
 
 const CUSTOM_STORY_FIELDS = {
-	version: z.number().optional().describe('Custom stories only: latest published version, 0 while still a draft.'),
+	version: z.number().nullable().optional().describe('Latest published version; 0 while a custom story is a draft.'),
 	buildErrors: z
 		.array(z.string())
 		.optional()
@@ -55,6 +55,7 @@ export const STORY_OUTPUT_SCHEMA = {
 		.optional()
 		.describe('Set for a custom story: an interactive app that only renders in nao, so share `url` with the user.'),
 	...CUSTOM_STORY_FIELDS,
+	code: z.string().nullable().optional().describe('`get_story` only: the markdown of the latest version.'),
 	embedUrl: z
 		.url()
 		.optional()

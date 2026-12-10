@@ -46,8 +46,11 @@ import {
 } from '../utils/story-query-data';
 import {
 	buildViewerSafeStorySource,
+	extractProseBlocks,
+	extractStoryLayout,
 	extractStructureTokens,
 	markViewerRestricted,
+	type ProseBlock,
 	stripHardcodedFilterOptions,
 	stripViewerSensitiveTagCopy,
 } from '../utils/story-structure';
@@ -71,7 +74,12 @@ import {
 } from './story-sql-queries';
 import { getActiveGroupImpersonation } from './user-group-availability.service';
 import { hasEffectiveWarehouseRestrictions } from './user-group-context-access.service';
-import { executeWarehouseSql, validateWarehouseSql, WarehouseSqlError } from './warehouse-sql.service';
+import {
+	buildWarehouseSqlOptions,
+	executeWarehouseSql,
+	validateWarehouseSql,
+	WarehouseSqlError,
+} from './warehouse-sql.service';
 
 const MAX_RENDERED_ROWS = 60;
 
@@ -1053,24 +1061,6 @@ export async function resolveRawSqlDatabaseType(
 	return dialect.toLowerCase();
 }
 
-function buildWarehouseSqlOptions(
-	executionContext: RawSqlExecutionOptions['executionContext'],
-	databaseId: string | undefined,
-) {
-	const context = executionContext.toolContext;
-	return {
-		projectFolder: context.projectFolder,
-		databaseId,
-		envVars: context.envVars,
-		warehouseAccessToken: context.warehouseAccessToken,
-		enforceExcludedColumns: executionContext.enforceExcludedColumns,
-		tableAccess: context.warehouseTableAccess,
-		columnSecurity: context.warehouseColumnSecurity,
-		rowSecurity: context.warehouseRowSecurity ?? { enforced: false },
-		queryTag: context.sqlQueryTag,
-	};
-}
-
 function memoizeCatalog(executionContext: StoryExecutionContext): CatalogLoader {
 	let catalog: ReturnType<CatalogLoader> | null = null;
 	return () => {
@@ -1457,8 +1447,29 @@ function preservesStoryStructure(
 		: extractHeadingTokens(candidateCode);
 	return (
 		JSON.stringify(originalStructure) === JSON.stringify(candidateStructure) &&
-		JSON.stringify(originalHeadings) === JSON.stringify(candidateHeadings)
+		JSON.stringify(originalHeadings) === JSON.stringify(candidateHeadings) &&
+		(allowDisplayCopyChanges || keepsOwnerProse(originalCode, candidateCode))
 	);
+}
+
+/**
+ * The owner's text was written or approved by a person: a refresh may update its figures, but not add paragraphs,
+ * move them, or put figures into a paragraph that had none. Any other rewrite keeps the current text.
+ */
+function keepsOwnerProse(originalCode: string, candidateCode: string): boolean {
+	if (JSON.stringify(extractStoryLayout(originalCode)) !== JSON.stringify(extractStoryLayout(candidateCode))) {
+		return false;
+	}
+	const candidateBlocks = extractProseBlocks(candidateCode);
+	return extractProseBlocks(originalCode).every((block, index) => !addsFigures(block, candidateBlocks[index]));
+}
+
+function addsFigures(original: ProseBlock, candidate: ProseBlock): boolean {
+	return !containsDigit(original.text) && containsDigit(candidate.text);
+}
+
+function containsDigit(text: string): boolean {
+	return /\d/.test(text);
 }
 
 function extractHeadingTokens(code: string): string[] {

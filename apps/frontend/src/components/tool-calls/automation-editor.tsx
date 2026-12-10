@@ -3,14 +3,14 @@ import { ToolCallWrapper } from './tool-call-wrapper';
 import type { AutomationDraftField, AutomationDraftUpdateResult } from '@nao/shared/automation-draft';
 import type { ToolCallComponentProps } from '.';
 import { useToolCallContext } from '@/contexts/tool-call';
-import { describeNaoEventTrigger } from '@/lib/automation-triggers';
+import { describeNaoEventTriggers } from '@/lib/automation-triggers';
 
 const FIELD_LABELS: Record<AutomationDraftField, string> = {
 	title: 'title',
 	prompt: 'instructions',
 	schedule: 'schedule',
 	webhook: 'webhook',
-	feedback: 'feedback trigger',
+	events: 'nao event triggers',
 	email: 'email delivery',
 	slack: 'Slack delivery',
 };
@@ -39,16 +39,22 @@ export const UpdateAutomationToolCall = ({ toolPart }: ToolCallComponentProps) =
 		return <ToolCallWrapper title={isSettled ? 'Could not update the automation' : 'Updating the automation...'} />;
 	}
 
+	const changedFields = output.changedFields.map(toCurrentField);
 	return (
-		<ToolCallWrapper title={`Updated the ${formatFieldList(output.changedFields)}`}>
+		<ToolCallWrapper title={`Updated the ${formatFieldList(changedFields)}`}>
 			<dl className='grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1.5 p-3 text-xs'>
-				{output.changedFields.map((field) => (
+				{changedFields.map((field) => (
 					<UpdatedField key={field} field={field} result={output} />
 				))}
 			</dl>
 		</ToolCallWrapper>
 	);
 };
+
+/** Chats saved before nao events were grouped report the feedback trigger as its own field. */
+function toCurrentField(field: AutomationDraftField | 'feedback'): AutomationDraftField {
+	return field === 'feedback' ? 'events' : field;
+}
 
 function UpdatedField({ field, result }: { field: AutomationDraftField; result: AutomationDraftUpdateResult }) {
 	return (
@@ -75,8 +81,8 @@ function describeUpdatedField(field: AutomationDraftField, { update }: Automatio
 			return update.cron ? `${update.scheduleDescription} (${update.cron})` : 'Removed';
 		case 'webhook':
 			return update.webhookEnabled ? 'On' : 'Off';
-		case 'feedback':
-			return describeNaoEventTrigger('feedback', update.eventTriggers ?? {});
+		case 'events':
+			return describeNaoEventTriggers(update.eventTriggers ?? {});
 		case 'email': {
 			const email = update.integrations?.email;
 			return email?.enabled ? email.recipients.join(', ') : 'Off';

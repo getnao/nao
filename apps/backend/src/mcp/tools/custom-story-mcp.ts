@@ -6,6 +6,7 @@ import type { DBStory, DBStoryDataCache } from '../../db/abstractSchema';
 import * as storyQueries from '../../queries/story.queries';
 import type { StoryFileInput } from '../../queries/story-file.queries';
 import * as storyFileQueries from '../../queries/story-file.queries';
+import { getStoredCustomStoryQueryDataByStoryId } from '../../services/custom-story';
 import {
 	applyCustomStoryDraftChanges,
 	createCustomStoryDraft,
@@ -23,6 +24,8 @@ import {
 	releaseStoryEditLock,
 	StoryEditLockedError,
 } from '../../services/story-edit-lock.service';
+import { fileNewStoryInFolder } from '../../services/story-folder-move.service';
+import { describeBlockedStoryImages, findBlockedStoryImageSources } from '../../services/story-image';
 import { copyMcpQueriesToStory } from '../../services/story-sql-queries';
 import type { StoryQuerySources } from '../../types/story-cache';
 import { generateStorySlug, isValidStorySlug, STORY_SLUG_RULE } from '../../utils/story-mount';
@@ -35,6 +38,7 @@ import { buildCustomStoryToolResult } from '../embed/embed-tool-result';
 import type { McpContext, ToolResult } from '../logging';
 import { storyChatUrl, storyUrl } from '../urls';
 import { fetchLatestStoryVersion, resolveChartChatId } from './helpers';
+import { toFolderContext, withFolderChoice } from './story-folders';
 import { saveMcpLiveSettings, type StoryLiveInput, toStoryLiveOutput } from './story-live-settings';
 
 const CUSTOM_STORY_DATA_RULES =
@@ -91,6 +95,7 @@ export async function createCustomStoryForMcp(
 		title: string;
 		files: StoryFileInput[] | undefined;
 		queryData: StoryQueryDataMap | undefined;
+		folderId?: string | null;
 		live: StoryLiveInput | undefined;
 	},
 	ctx: McpContext,
@@ -122,13 +127,15 @@ export async function createCustomStoryForMcp(
 		title: input.title,
 		files: input.files ?? [],
 	});
+	const keptPrivate =
+		input.folderId !== undefined && !(await fileNewStoryInFolder(story.id, input.folderId, toFolderContext(ctx)));
 	if (!story.chatId) {
 		await saveStandaloneQueryData(story, input.queryData, ctx);
 	}
-	if (!input.files?.length) {
-		return draftResult(story, input.live);
-	}
-	return publishResult(story, ctx, input.live);
+	const result = input.files?.length
+		? await publishResult(story, ctx, input.live)
+		: await draftResult(story, input.live);
+	return keptPrivate ? withFolderChoice(result, ctx) : result;
 }
 
 export async function updateCustomStoryForMcp(
@@ -236,6 +243,11 @@ export async function getCustomStoryForMcp(storyId: string, ctx: McpContext): Pr
 	});
 }
 
+/** A viewer of a shared custom story gets its link only: the draft files are its editors' unpublished work. */
+export function getSharedCustomStoryForMcp(story: storyQueries.UserStoryRow): ToolResult {
+	return buildCustomStoryToolResult({ ...storyLinks(story), version: story.version, live: toStoryLiveOutput(story) });
+}
+
 export async function resolveCustomStory(storyId: string, ctx: McpContext): Promise<DBStory | null> {
 	const story = await storyQueries.getStoryById(storyId);
 	if (!story || story.format !== 'custom') {
@@ -253,6 +265,16 @@ async function publishResult(
 	ctx: McpContext,
 	liveInput: StoryLiveInput | undefined,
 ): Promise<ToolResult> {
+	const draft = await storyFileQueries.listDraftFiles(story.id);
+	const queryData = await getStoredCustomStoryQueryDataByStoryId(story.id, [...extractCustomStoryQueryIds(draft)]);
+	const blockedImages = await findBlockedStoryImageSources(
+		ctx.projectId,
+		draft.map((file) => file.content),
+		queryData,
+	);
+	if (blockedImages.length > 0) {
+		return errorResult(`"${story.title}" was not published. ${describeBlockedStoryImages(blockedImages)}`);
+	}
 	const result = await publishCustomStoryDraft(story, ctx, {
 		source: 'user',
 		origin: 'mcp',
@@ -320,7 +342,7 @@ function keptQuerySources(story: Pick<DBStory, 'isLive'>, cache: DBStoryDataCach
 	return story.isLive ? (cache?.querySources ?? null) : null;
 }
 
-function storyLinks(story: DBStory) {
+function storyLinks(story: Pick<DBStory, 'id' | 'title' | 'chatId'>) {
 	return { id: story.id, title: story.title, url: storyUrl(story.id), chatUrl: storyChatUrl(story) };
 }
 

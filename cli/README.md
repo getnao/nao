@@ -268,7 +268,7 @@ assertions:
 
 Options:
 
-- `--model` / `-m`: Models to test against (default: `openai:gpt-4.1`). Can be specified multiple times.
+- `--model` / `-m`: Models to test against (default: `test.models`, else the default chat model of the app). Can be specified multiple times.
 - `--threads` / `-t`: Number of parallel threads (default: `1`)
 - `--k` / `-k`: Number of times to run each test case, used to compute pass@k and pass^k (default: `1`)
 - `--select` / `-s`: Run only selected tests by name, yaml stem, or subfolder. Comma-separated.

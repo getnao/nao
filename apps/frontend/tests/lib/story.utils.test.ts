@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
-import type { UIMessage } from '@nao/backend/chat';
-import { findStoryDraft, holdBackIncompleteStoryBlock } from '@/lib/story.utils';
+import { story as storyTool } from '@nao/shared/tools';
+import type { UIMessage, UIToolPart } from '@nao/backend/chat';
+import {
+	findStoryDraft,
+	findStoryIdBySlug,
+	getStoryToolPartSlug,
+	holdBackIncompleteStoryBlock,
+} from '@/lib/story.utils';
 
 describe('holdBackIncompleteStoryBlock', () => {
 	const chart = '<chart query_id="q1" chart_type="bar" x_axis_key="month" />';
@@ -134,14 +140,11 @@ describe('findStoryDraft', () => {
 		expect(findStoryDraft(messages, 'sales')).toBeNull();
 	});
 
-	it('prefers the streaming input of an in-progress call', () => {
-		const messages = [
-			createStoryMessage({
-				messageId: 'message-1',
-				state: 'input-streaming',
-				input: { id: 'sales', action: 'create', title: 'Sales', code: '# streaming' },
-			}),
-		];
+	it.each([
+		{ name: 'its slug', input: { id: 'sales', action: 'create', title: 'Sales', code: '# streaming' } },
+		{ name: 'its title', input: { action: 'create', title: 'Sales', code: '# streaming' } },
+	])('prefers the streaming input of an in-progress create named by $name', ({ input }) => {
+		const messages = [createStoryMessage({ messageId: 'message-1', state: 'input-streaming', input })];
 
 		expect(findStoryDraft(messages, 'sales')).toEqual({
 			id: 'sales',
@@ -149,6 +152,45 @@ describe('findStoryDraft', () => {
 			code: '# streaming',
 			isStreaming: true,
 		});
+	});
+});
+
+describe('getStoryToolPartSlug', () => {
+	it.each([
+		{ name: 'its title is still streaming', state: 'input-streaming', input: { title: '売' }, slug: undefined },
+		{ name: 'its content started', state: 'input-streaming', input: { title: '売上', code: '#' }, slug: '売上' },
+		{ name: 'its input is complete', state: 'input-available', input: { title: '売上' }, slug: '売上' },
+	])('names a create once $name', ({ state, input, slug }) => {
+		const part = {
+			type: 'tool-story',
+			state,
+			input: { action: 'create', ...input },
+		} as unknown as UIToolPart<'story'>;
+
+		expect(getStoryToolPartSlug(part)).toBe(slug && storyTool.toStorySlug(slug));
+	});
+});
+
+describe('findStoryIdBySlug', () => {
+	it('finds the id of a story of the conversation from its slug', () => {
+		const messages = [
+			createStoryMessage({
+				messageId: 'message-1',
+				state: 'output-available',
+				input: { action: 'create', title: 'Sales', code: '# v1' },
+				output: {
+					success: true,
+					id: 'sales',
+					story_id: 'story-uuid',
+					title: 'Sales',
+					code: '# v1',
+					version: 1,
+				},
+			}),
+		];
+
+		expect(findStoryIdBySlug(messages, 'sales')).toBe('story-uuid');
+		expect(findStoryIdBySlug(messages, 'story-uuid')).toBeUndefined();
 	});
 });
 

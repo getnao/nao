@@ -6,7 +6,6 @@ vi.mock('../../src/db/db', () => ({ db: {} }));
 
 import { createProviderModel } from '../../src/agents/providers';
 import {
-	CLEARABLE_TOOLS,
 	disableToolResultClearing,
 	protectInternalToolResults,
 	TOOL_RESULT_CLEARING_EDIT,
@@ -57,10 +56,6 @@ describe('protectInternalToolResults', () => {
 		const excludeTools = clearingEdit(['execute_sql', 'mcp_call'], history).excludeTools;
 
 		expect(excludeTools).toEqual(['execute_sql', 'codemode', 'request_warehouse_credentials']);
-	});
-
-	it('only lets MCP results be cleared', () => {
-		expect([...CLEARABLE_TOOLS]).toEqual(['mcp_call']);
 	});
 
 	it('clears in batches rather than one tool result per step', () => {

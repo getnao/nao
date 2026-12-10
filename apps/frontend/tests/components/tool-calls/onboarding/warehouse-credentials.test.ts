@@ -8,6 +8,7 @@ import {
 	getTrinoDefaultPort,
 	getWarehouseCredentialsDefaults,
 } from '@/components/tool-calls/onboarding/warehouse-credentials';
+import { providerHasField } from '@/components/tool-calls/onboarding/warehouse-provider-config';
 
 const values: WarehouseCredentialsFormValues = {
 	host: 'warehouse.example.com',
@@ -42,6 +43,14 @@ const values: WarehouseCredentialsFormValues = {
 	awsAccessKeyId: 'access-key',
 	awsSecretAccessKey: 'secret-key',
 	awsSessionToken: 'session-token',
+	role: 'ANALYTICS_READER',
+	useSshTunnel: false,
+	sshHost: 'bastion.example.com',
+	sshPort: '22',
+	sshUsername: 'nao-ssh',
+	sshPrivateKey: '-----BEGIN OPENSSH PRIVATE KEY-----',
+	sshPrivateKeyPassphrase: 'ssh-key-passphrase',
+	sshHostKey: 'ssh-ed25519 host-key',
 };
 
 const providerCases: Array<{
@@ -177,6 +186,7 @@ const providerCases: Array<{
 			warehouse: 'compute',
 			accountId: 'account',
 			username: 'nao',
+			role: 'ANALYTICS_READER',
 		},
 	},
 	{
@@ -209,6 +219,24 @@ describe('buildWarehouseCredentials', () => {
 	it.each(providerCases)('builds the $provider backend payload', ({ provider, expected }) => {
 		expect(buildWarehouseCredentials(provider, values)).toEqual(expected);
 	});
+
+	it.each(['mssql', 'mysql', 'postgres', 'redshift'] as const)(
+		'adds SSH tunnel credentials to %s only when enabled',
+		(provider) => {
+			const credentials = buildWarehouseCredentials(provider, { ...values, useSshTunnel: true });
+
+			expect(credentials).toMatchObject({
+				sshTunnel: {
+					sshHost: 'bastion.example.com',
+					sshPort: 22,
+					sshUsername: 'nao-ssh',
+					sshPrivateKey: '-----BEGIN OPENSSH PRIVATE KEY-----',
+					sshPrivateKeyPassphrase: 'ssh-key-passphrase',
+					sshHostKey: 'ssh-ed25519 host-key',
+				},
+			});
+		},
+	);
 
 	it('omits empty optional Athena values over the wire', () => {
 		const credentials = buildWarehouseCredentials('athena', getWarehouseCredentialsDefaults('athena'));
@@ -295,5 +323,9 @@ describe('warehouse port defaults', () => {
 		['https', 8443],
 	] as const)('uses Trino %s port %s', (httpScheme, expected) => {
 		expect(getTrinoDefaultPort(httpScheme)).toBe(expected);
+	});
+
+	it('shows the Trino HTTP scheme selector during onboarding', () => {
+		expect(providerHasField('trino', 'httpScheme')).toBe(true);
 	});
 });

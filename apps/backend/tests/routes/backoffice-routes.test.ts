@@ -319,11 +319,20 @@ describe('cloud backoffice routes', () => {
 	});
 
 	it('serves organization billing state and the billing overview', async () => {
+		await db
+			.insert(s.organizationSeatState)
+			.values({ orgId: ORG_ID, userId: MEMBER_ID, isReadOnly: true, selectionExplicit: true, selectedAt: null });
 		const organizations = await get('/organizations');
 		expect(organizations.json().items[0].billing).toMatchObject({
 			state: 'trialing',
+			tier: 'bypass',
 			status: 'trialing',
+			planTier: 'unlimited',
+			legacyPlan: true,
 			interval: 'monthly',
+			seatLimit: null,
+			seatUserCount: 2,
+			readOnlyUserCount: 0,
 			hasAccess: true,
 			hasDefaultPaymentMethod: true,
 			stripeCustomerId: 'cus_test',
@@ -555,6 +564,15 @@ describe('cloud backoffice routes', () => {
 		const reactivated = await request('PATCH', `/users/${MEMBER_ID}`, { deactivated: false });
 		expect(reactivated.statusCode).toBe(200);
 		expect(reactivated.json().deactivatedAt).toBeNull();
+	});
+
+	it('dates the deactivation of a signup held by screening, so approving the signup no longer releases it', async () => {
+		const [member] = await db.select().from(s.user).where(eq(s.user.id, MEMBER_ID));
+		await db.update(s.user).set({ deactivatedAt: member!.createdAt }).where(eq(s.user.id, MEMBER_ID));
+
+		const deactivated = await request('PATCH', `/users/${MEMBER_ID}`, { deactivated: true });
+
+		expect(new Date(deactivated.json().deactivatedAt).getTime()).toBeGreaterThan(member!.createdAt.getTime());
 	});
 
 	it('deactivates a project, hiding it and blocking its runs until it is reactivated', async () => {

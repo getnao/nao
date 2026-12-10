@@ -1,5 +1,6 @@
 import type { InferUIMessageChunk } from 'ai';
 import { getToolName, isToolUIPart, readUIMessageStream } from 'ai';
+import { DrizzleQueryError } from 'drizzle-orm';
 
 import { automationAgent } from '../agents/profiles/automation';
 import { renderAutomationRunPrompt } from '../components/ai/automation-run-prompt';
@@ -18,10 +19,12 @@ import {
 	type SlackChannelDelivery,
 } from '../services/automation-tools';
 import { mcpService } from '../services/mcp';
+import type { JobScope } from '../services/scheduler.service';
 import { skillService } from '../services/skill';
 import type { AutomationIntegrationResult, AutomationRunTrigger, AutomationTriggerEvent } from '../types/automation';
 import type { UIMessage, UIMessagePart } from '../types/chat';
 import { logger } from '../utils/logger';
+import { getErrorMessage } from '../utils/utils';
 
 export const AUTOMATION_JOB_NAME = 'automation.run';
 const STREAM_PERSIST_INTERVAL_MS = 1_000;
@@ -62,6 +65,9 @@ export async function automationHandler(payload: AutomationJobPayload, _job?: DB
 	if (!automation) {
 		throw new Error(`Automation not found: ${automationId}`);
 	}
+	if (!automation.enabled) {
+		return;
+	}
 	await runAutomation(automationId, {
 		billingAccessVerifiedProjectId: automation.projectId,
 		requireEnabled: true,
@@ -69,7 +75,7 @@ export async function automationHandler(payload: AutomationJobPayload, _job?: DB
 	});
 }
 
-export async function resolveAutomationProjectId(payload: AutomationJobPayload): Promise<string> {
+export async function resolveAutomationScope(payload: AutomationJobPayload): Promise<JobScope> {
 	const automationId = payload.automationId;
 	if (!automationId) {
 		throw new Error('automationId is required.');
@@ -78,7 +84,7 @@ export async function resolveAutomationProjectId(payload: AutomationJobPayload):
 	if (!automation) {
 		throw new Error(`Automation not found: ${automationId}`);
 	}
-	return automation.projectId;
+	return { projectId: automation.projectId, ownerId: automation.userId };
 }
 
 /** Fails the automation runs of this instance and stops their agents, so a restart never leaves a run going. */
@@ -247,7 +253,7 @@ async function finishAutomationRun(
 		await automationQueries.completeAutomationRun(run.id, integrationResults);
 		return { ...run, chatId: chat.id, status: 'completed', completedAt: new Date() };
 	} catch (err) {
-		const message = err instanceof Error ? err.message : String(err);
+		const message = getRunErrorMessage(err);
 		logger.error(`Automation run failed: ${message}`, {
 			source: 'system',
 			projectId: automation.projectId,
@@ -267,6 +273,14 @@ async function finishAutomationRun(
 	} finally {
 		runningAutomations.delete(run.id);
 	}
+}
+
+/** Database errors spell out their whole query and parameters, so the run keeps only the driver's reason. */
+function getRunErrorMessage(error: unknown): string {
+	if (error instanceof DrizzleQueryError) {
+		return `Database error: ${getErrorMessage(error.cause) ?? 'the query failed.'}`;
+	}
+	return error instanceof Error ? error.message : String(error);
 }
 
 /**

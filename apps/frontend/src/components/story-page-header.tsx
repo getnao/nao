@@ -22,12 +22,14 @@ import type {
 import type { StoryChatControls } from '@/components/story-chat-button';
 import type { StoryVersionEntry } from '@/components/story-version-nav';
 import {
-	ElementSelectionToggle,
+	CustomStoryUnsavedFilesBar,
 	CustomStoryViewModeToggle,
+	ElementSelectionToggle,
 	isCustomStoryViewMode,
 } from '@/components/custom-story/custom-story-view-mode';
 import { EditableStoryTitle } from '@/components/editable-story-title';
 import { StoryChatButton } from '@/components/story-chat-button';
+import { StoryOriginLabel } from '@/components/story-origin-label';
 import { StoryDownloadMenu, canDownloadStory } from '@/components/story-download';
 import {
 	ShareButton,
@@ -141,22 +143,19 @@ export function StoryPageHeader({
 	const [isFolderPickerOpen, setIsFolderPickerOpen] = useState(false);
 	const movableStory = useMovableStory(storyId);
 	const liveMenu = live?.isLive && live.isInActionsMenu ? live : undefined;
+	const originStoryId = versionControls ? (storyId ?? storyChat?.storyId) : null;
 	const showActionsMenu = (download && canDownloadStory(download)) || !!storyId || !!onOpenAnalytics || !!liveMenu;
 
 	return (
 		<div className='shrink-0'>
 			<header className='flex items-center gap-2 border-b bg-background px-4 py-2.5 md:px-6'>
-				<EditableStoryTitle
-					storyId={storyId}
+				<StoryTitleRow
 					title={title}
-					canEdit={canRename}
-					heading='h1'
-					className='min-w-20 max-w-full truncate text-base font-medium'
-					inputClassName='text-base font-medium'
+					storyId={storyId}
+					canRename={canRename}
+					authorName={authorName}
+					originStoryId={originStoryId}
 				/>
-				{authorName && (
-					<span className='hidden shrink-0 text-sm text-muted-foreground sm:inline'>by {authorName}</span>
-				)}
 
 				<div className='ml-auto flex shrink-0 items-center gap-2'>
 					{versionControls && (
@@ -227,6 +226,49 @@ export function StoryPageHeader({
 	);
 }
 
+/**
+ * Keeps the title, author and origin on one line: what doesn't fit wraps onto a hidden second line.
+ * The title gives way first, and an origin pushed out of view shows in a tooltip over the title.
+ */
+function StoryTitleRow({
+	title,
+	storyId,
+	canRename,
+	authorName,
+	originStoryId,
+}: {
+	title: string;
+	storyId?: string | null;
+	canRename: boolean;
+	authorName?: string;
+	originStoryId?: string | null;
+}) {
+	const [hiddenOrigin, setHiddenOrigin] = useState<string | null>(null);
+	const [isTooltipOpen, setIsTooltipOpen] = useState(false);
+
+	return (
+		<Tooltip open={isTooltipOpen && !!hiddenOrigin} onOpenChange={setIsTooltipOpen}>
+			<TooltipTrigger asChild>
+				<div className='-ml-1 flex h-6 min-w-0 flex-1 flex-wrap items-center gap-x-2 overflow-hidden pl-1'>
+					<EditableStoryTitle
+						storyId={storyId}
+						title={title}
+						canEdit={canRename}
+						heading='h1'
+						className='min-w-20 max-w-max grow-[1000] basis-20 truncate text-base font-medium'
+						inputClassName='text-base font-medium'
+					/>
+					{authorName && (
+						<span className='hidden shrink-0 text-sm text-muted-foreground sm:inline'>by {authorName}</span>
+					)}
+					{originStoryId && <StoryOriginLabel storyId={originStoryId} onHiddenChange={setHiddenOrigin} />}
+				</div>
+			</TooltipTrigger>
+			<TooltipContent align='start'>{hiddenOrigin}</TooltipContent>
+		</Tooltip>
+	);
+}
+
 function ViewModeToggle({ controls }: { controls: ViewModeControls }) {
 	if (isCustomStoryViewModeControls(controls)) {
 		return <CustomStoryViewModeToggle {...controls} />;
@@ -293,24 +335,25 @@ function StorySubHeader({
 }) {
 	const classicControls =
 		viewModeControls && !isCustomStoryViewModeControls(viewModeControls) ? viewModeControls : undefined;
+	const customUnsaved =
+		viewModeControls && isCustomStoryViewModeControls(viewModeControls) ? viewModeControls.unsavedFiles : undefined;
 	const viewMode = classicControls?.viewMode ?? 'preview';
 	const isCodeDirty = classicControls?.isCodeDirty ?? false;
-	const isEditing = viewMode === 'edit' || (viewMode === 'code' && isCodeDirty);
+	const isEditing = viewMode === 'edit' || isCodeDirty;
+
+	if (customUnsaved) {
+		return <CustomStoryUnsavedFilesBar unsavedFiles={customUnsaved} />;
+	}
 
 	if (classicControls && isEditing) {
 		const { onViewModeChange, onCancel, isCodeValid = true, onSave, isSaving = false, saveError } = classicControls;
-		const isEditingCode = viewMode === 'code' && isCodeDirty;
 		return (
 			<div className='flex items-center justify-between gap-3 border-b bg-muted/40 px-4 py-2 md:px-6'>
 				{saveError ? (
 					<SaveErrorAlert message={saveError} />
 				) : (
 					<span className='text-xs text-muted-foreground'>
-						{viewMode === 'edit'
-							? 'Editing'
-							: isCodeValid
-								? 'Editing code'
-								: 'Fix validation errors to save'}
+						{unsavedStoryBannerLabel(viewMode, isCodeValid)}
 					</span>
 				)}
 				<div className='flex items-center gap-2'>
@@ -326,7 +369,7 @@ function StorySubHeader({
 						variant='primary-gradient'
 						size='sm'
 						onClick={onSave}
-						disabled={isSaving || (isEditingCode && !isCodeValid)}
+						disabled={isSaving || (viewMode === 'code' && !isCodeValid)}
 						isLoading={isSaving}
 						className='gap-1.5'
 					>
@@ -367,6 +410,16 @@ function StorySubHeader({
 	}
 
 	return null;
+}
+
+function unsavedStoryBannerLabel(viewMode: string, isCodeValid: boolean) {
+	if (viewMode === 'edit') {
+		return 'Editing';
+	}
+	if (viewMode === 'code') {
+		return isCodeValid ? 'Editing code' : 'Fix validation errors to save';
+	}
+	return 'Unsaved changes';
 }
 
 function SaveErrorAlert({ message }: { message: string }) {

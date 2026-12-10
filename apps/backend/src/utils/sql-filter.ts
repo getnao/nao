@@ -28,12 +28,22 @@ const BLOCKED_PASSTHROUGH_FUNCTIONS = [
 
 const BLOCKED_PASSTHROUGH_RE = new RegExp(`(?<![\\w"])"?(${BLOCKED_PASSTHROUGH_FUNCTIONS.join('|')})"?\\s*\\(`, 'i');
 
+const QUOTES = new Set(["'", '"', '`']);
+const QUOTED_TEXT_MARK = '?';
+const DOLLAR_QUOTE_RE = /\$(?:[A-Za-z_\P{ASCII}][\w\P{ASCII}]*)?\$/uy;
+const NAME_START_RE = /[A-Za-z_\P{ASCII}]/u;
+const NAME_RUN_RE = /[\w$\P{ASCII}]*/uy;
+const LINE_END_RE = /[\r\n]/g;
+
+type SqlSegment = { kind: 'code' | 'comment' | 'string' | 'quoted-identifier'; text: string };
+type SqlScan = { segments: SqlSegment[] } | { ambiguity: string };
+
 export async function isReadOnlySqlQuery(sql: string): Promise<boolean> {
-	const cleaned = stripComments(sql);
-	if (containsBlockedPassthroughCall(cleaned)) {
+	const scan = scanSql(sql);
+	if ('ambiguity' in scan || hasBlockedPassthroughCall(scan.segments)) {
 		return false;
 	}
-	const statements = splitStatements(cleaned);
+	const statements = splitStatements(scan.segments);
 	if (statements.length === 0) {
 		return false;
 	}
@@ -49,9 +59,20 @@ export async function isReadOnlySqlQuery(sql: string): Promise<boolean> {
  * internally (e.g. DuckLake's Postgres metadata store) and never intends to
  * expose. Allowing writes to a user's own data was never meant to also grant
  * a passthrough into unrelated servers, so this check applies unconditionally.
+ * SQL that cannot be scanned unambiguously counts as a call.
  */
 export function containsBlockedPassthroughCall(sql: string): boolean {
-	return BLOCKED_PASSTHROUGH_RE.test(maskSingleQuotedStrings(stripComments(sql)));
+	const scan = scanSql(sql);
+	return 'ambiguity' in scan || hasBlockedPassthroughCall(scan.segments);
+}
+
+/**
+ * Why the checks above cannot tell where this SQL's strings and comments end, or null when they can.
+ * Both checks fail closed on such SQL, so callers surface this reason instead of a misleading one.
+ */
+export function findAmbiguousSqlSyntax(sql: string): string | null {
+	const scan = scanSql(sql);
+	return 'ambiguity' in scan ? scan.ambiguity : null;
 }
 
 function isStatementReadOnly(statement: string): boolean {
@@ -73,40 +94,15 @@ function isStatementReadOnly(statement: string): boolean {
 }
 
 /**
- * Replace the contents of single-quoted string literals with spaces, leaving
- * double-quoted identifiers intact — DuckDB accepts a double-quoted function
- * name (e.g. `"postgres_query"(...)`) as a call, so those must stay visible
- * to the passthrough-function check above.
+ * Blanks comments and single-quoted strings, leaving double-quoted identifiers
+ * intact: DuckDB accepts a double-quoted function name (e.g. `"postgres_query"(...)`)
+ * as a call, so those must stay visible to the passthrough-function check.
  */
-function maskSingleQuotedStrings(sql: string): string {
-	let result = '';
-	let inString = false;
-
-	for (let i = 0; i < sql.length; i++) {
-		const ch = sql[i];
-
-		if (inString) {
-			if (ch === "'" && sql[i + 1] === "'") {
-				result += '  ';
-				i++;
-				continue;
-			}
-			if (ch === "'") {
-				inString = false;
-			}
-			result += ' ';
-			continue;
-		}
-
-		if (ch === "'") {
-			inString = true;
-			result += ' ';
-		} else {
-			result += ch;
-		}
-	}
-
-	return result;
+function hasBlockedPassthroughCall(segments: SqlSegment[]): boolean {
+	const visible = segments.map((segment) =>
+		segment.kind === 'comment' || segment.kind === 'string' ? blank(segment.text) : segment.text,
+	);
+	return BLOCKED_PASSTHROUGH_RE.test(visible.join(''));
 }
 
 /**
@@ -118,7 +114,10 @@ function maskSingleQuotedStrings(sql: string): string {
  * by its own SQL — it deliberately ignores limits inside subqueries/CTEs.
  */
 export function detectQueryRowLimit(sql: string): number | null {
-	const masked = maskQuotedStrings(stripComments(sql));
+	const masked = maskNonCode(sql);
+	if (masked === null) {
+		return null;
+	}
 	const topLevel = extractTopLevelSql(masked);
 
 	const limitOffsetComma = /\bLIMIT\s+\d+\s*,\s*(\d+)/i.exec(topLevel);
@@ -147,31 +146,49 @@ export function detectQueryRowLimit(sql: string): number | null {
 	return null;
 }
 
-/** Replace the contents of string literals (and their quotes) with spaces. */
-function maskQuotedStrings(sql: string): string {
-	let result = '';
-	let quote: string | null = null;
-
-	for (let i = 0; i < sql.length; i++) {
-		const ch = sql[i];
-
-		if (quote) {
-			if (ch === quote && sql[i - 1] !== '\\') {
-				quote = null;
-			}
-			result += ' ';
-			continue;
-		}
-
-		if (ch === "'" || ch === '"' || ch === '`') {
-			quote = ch;
-			result += ' ';
-		} else {
-			result += ch;
-		}
+/**
+ * `sql` with `LIMIT limit` added to its query, or null when the query is left as written: it is not a single
+ * SELECT, it has a limit clause of its own (`LIMIT ALL` included), or its quoting cannot be read.
+ * The limit goes before the terminator and the trailing comments, so `SELECT 1; -- note` stays one statement.
+ */
+export function addRowLimit(sql: string, limit: number): string | null {
+	const masked = maskNonCode(sql, QUOTED_TEXT_MARK);
+	if (masked === null) {
+		return null;
 	}
+	const end = masked.replace(/[;\s]+$/, '').length;
+	const query = masked.slice(0, end);
+	const isUnlimitedQuery =
+		/^\s*(?:SELECT|WITH)\b/i.test(query) &&
+		!query.includes(';') &&
+		!/\b(?:LIMIT|FETCH\s+(?:FIRST|NEXT))\b/i.test(extractTopLevelSql(query)) &&
+		!/\bTOP\s*\(?\s*\d/i.test(query);
+	return isUnlimitedQuery ? `${sql.slice(0, end)}\nLIMIT ${limit}${sql.slice(end)}` : null;
+}
 
-	return result;
+/** How many statements `sql` holds, empty ones aside. Null when its quoting cannot be read. */
+export function countSqlStatements(sql: string): number | null {
+	const scan = scanSql(sql);
+	return 'ambiguity' in scan ? null : splitStatements(scan.segments).length;
+}
+
+/**
+ * `sql` with its comments blanked out and its strings and quoted identifiers filled with `quotedFill`: a space
+ * hides them, a mark keeps them part of the query when its end is looked for. Null when the quoting cannot be read.
+ */
+function maskNonCode(sql: string, quotedFill = ' '): string | null {
+	const scan = scanSql(sql);
+	if ('ambiguity' in scan) {
+		return null;
+	}
+	return scan.segments
+		.map((segment) => {
+			if (segment.kind === 'code') {
+				return segment.text;
+			}
+			return segment.kind === 'comment' ? blank(segment.text) : segment.text.replace(/[^\r\n]/g, quotedFill);
+		})
+		.join('');
 }
 
 /**
@@ -200,44 +217,121 @@ function extractTopLevelSql(sql: string): string {
 	return result;
 }
 
-function stripComments(sql: string): string {
-	return sql.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/--[^\n]*/g, ' ');
+function splitStatements(segments: SqlSegment[]): string[] {
+	const statements = [''];
+	for (const segment of segments) {
+		if (segment.kind === 'code') {
+			const [first, ...rest] = segment.text.split(';');
+			statements[statements.length - 1] += first;
+			statements.push(...rest);
+		} else {
+			statements[statements.length - 1] += segment.kind === 'comment' ? ' ' : segment.text;
+		}
+	}
+	return statements.filter((statement) => statement.trim());
 }
 
 /**
- * Split SQL on semicolons, respecting quoted strings.
+ * Splits SQL into code, comments and quoted text in one pass, so a comment marker inside a string stays text
+ * and a quote inside a comment stays a comment. Syntax that SQL dialects read differently is reported as an
+ * ambiguity rather than guessed, since a wrong guess about where a string ends hides the statements after it.
  */
-function splitStatements(sql: string): string[] {
-	const statements: string[] = [];
-	let current = '';
-	let quote: string | null = null;
-
-	for (let i = 0; i < sql.length; i++) {
-		const ch = sql[i];
-
-		if (quote) {
-			current += ch;
-			if (ch === quote && sql[i - 1] !== '\\') {
-				quote = null;
-			}
+function scanSql(sql: string): SqlScan {
+	const segments: SqlSegment[] = [];
+	let codeStart = 0;
+	let position = 0;
+	while (position < sql.length) {
+		const segment = readNonCodeSegment(sql, position);
+		if (!segment) {
+			position = endOfCodeToken(sql, position);
 			continue;
 		}
-
-		if (ch === "'" || ch === '"' || ch === '`') {
-			quote = ch;
-			current += ch;
-		} else if (ch === ';') {
-			statements.push(current);
-			current = '';
-		} else {
-			current += ch;
+		if ('ambiguity' in segment) {
+			return segment;
 		}
+		segments.push({ kind: 'code', text: sql.slice(codeStart, position) }, segment);
+		position += segment.text.length;
+		codeStart = position;
 	}
+	segments.push({ kind: 'code', text: sql.slice(codeStart) });
+	return { segments };
+}
 
-	if (current.trim()) {
-		statements.push(current);
+function readNonCodeSegment(sql: string, start: number): SqlSegment | { ambiguity: string } | null {
+	const opener = sql.slice(start, start + 2);
+	if (opener === '--') {
+		return readLineComment(sql, start);
 	}
-	return statements;
+	if (opener === '/*') {
+		return readBlockComment(sql, start);
+	}
+	if (QUOTES.has(sql[start])) {
+		return readQuoted(sql, start);
+	}
+	DOLLAR_QUOTE_RE.lastIndex = start;
+	if (sql[start] === '$' && DOLLAR_QUOTE_RE.test(sql)) {
+		return { ambiguity: 'Dollar-quoted strings ($$...$$) are not supported. Use single-quoted strings.' };
+	}
+	return null;
+}
+
+/**
+ * PostgreSQL lets names contain `$` (`amount$usd$`), where it opens no dollar quote, so a whole name is skipped
+ * at once. A digit is not a name start, so a dollar quote right after a number (`1$$...$$`) is still read.
+ */
+function endOfCodeToken(sql: string, start: number): number {
+	if (!NAME_START_RE.test(sql[start])) {
+		return start + 1;
+	}
+	NAME_RUN_RE.lastIndex = start;
+	NAME_RUN_RE.test(sql);
+	return NAME_RUN_RE.lastIndex;
+}
+
+function readLineComment(sql: string, start: number): SqlSegment {
+	LINE_END_RE.lastIndex = start;
+	const end = LINE_END_RE.exec(sql)?.index ?? sql.length;
+	return { kind: 'comment', text: sql.slice(start, end) };
+}
+
+/** PostgreSQL nests block comments and DuckDB does not, so a nested opener is ambiguous. */
+function readBlockComment(sql: string, start: number): SqlSegment | { ambiguity: string } {
+	const end = sql.indexOf('*/', start + 2);
+	if (end === -1) {
+		return { ambiguity: 'The query has an unterminated block comment.' };
+	}
+	if (sql.slice(start + 1, end + 1).includes('/*')) {
+		return { ambiguity: 'Nested block comments are not supported.' };
+	}
+	return { kind: 'comment', text: sql.slice(start, end + 2) };
+}
+
+/**
+ * A backslash before a quote escapes it in MySQL, BigQuery and Snowflake but is a plain character in
+ * PostgreSQL and DuckDB, where `'C:\'` is a complete string. Either reading can hide a statement.
+ */
+function readQuoted(sql: string, start: number): SqlSegment | { ambiguity: string } {
+	const quote = sql[start];
+	let position = start + 1;
+	while (position < sql.length) {
+		if (sql[position] === '\\' && sql[position + 1] === quote) {
+			return {
+				ambiguity: `A backslash before a ${quote} is read differently across SQL dialects. Remove the backslash; to put a quote inside a string, double it or use the other quote style.`,
+			};
+		}
+		if (sql[position] === quote) {
+			if (sql[position + 1] !== quote) {
+				return { kind: quote === "'" ? 'string' : 'quoted-identifier', text: sql.slice(start, position + 1) };
+			}
+			position++;
+		}
+		position++;
+	}
+	return { ambiguity: `The query has an unterminated ${quote} quote.` };
+}
+
+function blank(text: string): string {
+	return text.replace(/[^\r\n]/g, ' ');
 }
 
 /**

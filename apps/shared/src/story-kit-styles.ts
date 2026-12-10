@@ -31,6 +31,8 @@ export const KIT_STYLES = `
 .nao-block__state button{margin-left:8px;padding:2px 8px;font:inherit;color:inherit;background:transparent;border:1px solid currentColor;border-radius:var(--radius-sm);cursor:pointer}
 .nao-skeleton{width:100%;height:100%;min-height:96px;border-radius:var(--radius-sm);background:linear-gradient(90deg,var(--muted) 25%,var(--card) 50%,var(--muted) 75%);background-size:200% 100%;animation:nao-shimmer 1.4s ease-in-out infinite}
 @keyframes nao-shimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}
+.nao-image{display:block;max-width:100%;height:auto}
+.nao-image--error{background:color-mix(in srgb, var(--muted) 50%, transparent);border:1px dashed var(--border);border-radius:var(--radius-sm)}
 .nao-narrative--loading{color:transparent;border-radius:var(--radius-sm);-webkit-box-decoration-break:clone;box-decoration-break:clone;background:linear-gradient(90deg,var(--muted) 25%,var(--card) 50%,var(--muted) 75%);background-size:200% 100%;animation:nao-shimmer 1.4s ease-in-out infinite}
 
 .nao-block{break-inside:avoid}
@@ -122,7 +124,7 @@ html[${STORY_PRINT_SLIDES_ATTRIBUTE}] #root{display:none}
 .nao-chart-tooltip__value{font-family:ui-monospace,monospace;font-weight:500;font-variant-numeric:tabular-nums;color:var(--foreground)}
 .nao-chart-tooltip__total{display:flex;width:100%;align-items:center;gap:8px;margin-top:2px;padding-top:6px;border-top:1px solid color-mix(in srgb, var(--border) 50%, transparent)}
 .nao-chart-tooltip__total .nao-chart-tooltip__name{font-weight:500}
-.nao-chart-legend{display:flex;flex-wrap:wrap;width:100%;align-items:center;justify-content:center;gap:6px 16px;padding-top:12px}
+.nao-chart-legend{display:flex;flex-wrap:wrap;width:100%;align-items:center;justify-content:center;gap:6px 16px;padding:12px 16px 0}
 .nao-chart-legend__item{display:flex;flex:none;align-items:center;gap:6px;white-space:nowrap;color:var(--muted-foreground);user-select:none}
 .nao-chart-legend__item--clickable{cursor:pointer}
 .nao-chart-legend__item--clickable:hover{color:var(--foreground)}

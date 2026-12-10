@@ -1,23 +1,10 @@
 import z from 'zod/v3';
 
-export const WAREHOUSE_PROVIDER_LABELS = {
-	athena: 'Amazon Athena',
-	bigquery: 'BigQuery',
-	clickhouse: 'ClickHouse',
-	databricks: 'Databricks',
-	fabric: 'Microsoft Fabric',
-	motherduck: 'MotherDuck',
-	mssql: 'Microsoft SQL Server / Azure SQL',
-	mysql: 'MySQL',
-	oracle: 'Oracle',
-	postgres: 'Postgres',
-	redshift: 'Amazon Redshift',
-	snowflake: 'Snowflake',
-	starrocks: 'StarRocks',
-	trino: 'Trino',
-} as const;
+import { WAREHOUSE_PROVIDER_LABELS, WAREHOUSE_PROVIDERS, type WarehouseProvider } from '../../warehouse-credentials';
 
-export type Provider = keyof typeof WAREHOUSE_PROVIDER_LABELS;
+export { WAREHOUSE_PROVIDER_LABELS };
+
+export type Provider = WarehouseProvider;
 
 export const WAREHOUSE_PROVIDER_ALIASES: Partial<Record<Provider, readonly string[]>> = {
 	athena: ['Athena'],
@@ -27,7 +14,7 @@ export const WAREHOUSE_PROVIDER_ALIASES: Partial<Record<Provider, readonly strin
 	redshift: ['Redshift'],
 };
 
-export const PROVIDERS = Object.keys(WAREHOUSE_PROVIDER_LABELS) as [Provider, ...Provider[]];
+export const PROVIDERS = WAREHOUSE_PROVIDERS;
 
 export const ProviderSchema = z.enum(PROVIDERS);
 

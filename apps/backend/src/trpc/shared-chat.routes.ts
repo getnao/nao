@@ -16,7 +16,7 @@ import { getStoryQueryData } from '../services/live-story';
 import type { ShareActor } from '../services/story-share-settings.service';
 import { type UIChat } from '../types/chat';
 import { logAnalyticsEvent } from '../utils/analytics-event';
-import { withQueryResultPreviewsInChat } from '../utils/query-result-preview';
+import { toChatPreview } from '../utils/query-result-preview';
 import { buildDownloadResponse } from '../utils/story-download';
 import { canSendProcedure, protectedProcedure, resourceProjectProcedure } from './trpc';
 
@@ -69,7 +69,7 @@ export const sharedChatRoutes = {
 				});
 			}
 
-			return { share: ctx.resource, chat: withQueryResultPreviewsInChat(chat), userRole: ctx.userRole };
+			return { share: ctx.resource, chat: toChatPreview(chat), userRole: ctx.userRole };
 		},
 	),
 

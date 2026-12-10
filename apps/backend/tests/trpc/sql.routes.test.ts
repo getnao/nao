@@ -4,13 +4,19 @@ import { createTestCaller } from '../helpers/trpc-caller';
 
 const mocks = vi.hoisted(() => ({
 	assertProjectCloudBillingAccess: vi.fn(),
+	assertUserGroupFeature: vi.fn(),
 	buildToolContext: vi.fn(),
 	compileSemanticQuery: vi.fn(),
 	describeSemanticLayer: vi.fn(),
 	executeQuery: vi.fn(),
 	getLatestExecuteSqlByQueryId: vi.fn(),
+	getProjectByUserId: vi.fn(),
+	getSqlEditorCatalog: vi.fn(),
+	getUserRoleInProject: vi.fn(),
+	runSqlEditorQuery: vi.fn(),
 	updateExecuteSqlPart: vi.fn(),
 	updateSemanticQueryPart: vi.fn(),
+	writeSqlEditorQuery: vi.fn(),
 }));
 
 vi.mock('../../src/auth', () => ({ getSession: vi.fn() }));
@@ -22,22 +28,36 @@ vi.mock('../../src/queries/execute-sql.queries', () => ({
 	updateSemanticQueryPart: mocks.updateSemanticQueryPart,
 }));
 vi.mock('../../src/queries/organization.queries', () => ({}));
-vi.mock('../../src/queries/project.queries', () => ({}));
+vi.mock('../../src/queries/project.queries', () => ({
+	getProjectByUserId: mocks.getProjectByUserId,
+	getUserRoleInProject: mocks.getUserRoleInProject,
+}));
 vi.mock('../../src/services/agent', () => ({ buildToolContext: mocks.buildToolContext }));
 vi.mock('../../src/services/cloud-billing-access.service', () => ({
+	resolveSeatedProjectRole: async (_project: unknown, _userId: string, role: unknown) => role,
 	assertOrganizationCloudBillingAccess: vi.fn(),
 	assertProjectCloudBillingAccess: mocks.assertProjectCloudBillingAccess,
+}));
+vi.mock('../../src/services/user-group-feature-access.service', () => ({
+	assertUserGroupFeature: mocks.assertUserGroupFeature,
+	UserGroupFeatureAccessError: class UserGroupFeatureAccessError extends Error {},
 }));
 vi.mock('../../src/services/semantic-layer.service', async (importOriginal) => ({
 	...(await importOriginal<typeof import('../../src/services/semantic-layer.service')>()),
 	compileSemanticQuery: mocks.compileSemanticQuery,
 	describeSemanticLayer: mocks.describeSemanticLayer,
 }));
+vi.mock('../../src/services/sql-editor.service', () => ({
+	getSqlEditorCatalog: mocks.getSqlEditorCatalog,
+	runSqlEditorQuery: mocks.runSqlEditorQuery,
+	writeSqlEditorQuery: mocks.writeSqlEditorQuery,
+}));
 vi.mock('../../src/services/sso-group-mapping.service', () => ({
 	isOrganizationRoleMappingActive: vi.fn(async () => false),
 }));
 
 import { SemanticQueryCompileError } from '../../src/services/semantic-layer.service';
+import * as userGroupFeatureAccess from '../../src/services/user-group-feature-access.service';
 import { sqlRoutes } from '../../src/trpc/sql.routes';
 import { router } from '../../src/trpc/trpc';
 
@@ -78,9 +98,63 @@ describe('SQL edit routes', () => {
 
 		expect(mocks.getLatestExecuteSqlByQueryId).toHaveBeenCalledTimes(1);
 		expect(mocks.getLatestExecuteSqlByQueryId).toHaveBeenCalledWith('query_1');
-		expect(mocks.assertProjectCloudBillingAccess).toHaveBeenCalledWith('project-id');
+		expect(mocks.assertProjectCloudBillingAccess).toHaveBeenCalledWith('project-id', 'user-id');
 	});
 });
+
+describe('SQL editor routes', () => {
+	const member = { projectId: 'project-id', projectFolder: '/project', userId: 'user-id' };
+	const editorCalls = {
+		editorCatalog: () => caller.sql.editorCatalog(),
+		runEditorQuery: () => caller.sql.runEditorQuery({ sql: 'select 1', databaseId: 'warehouse' }),
+		writeEditorQuery: () => caller.sql.writeEditorQuery({ prompt: 'count orders' }),
+	};
+
+	beforeEach(() => {
+		vi.clearAllMocks();
+		mocks.getProjectByUserId.mockResolvedValue({ id: 'project-id', orgId: null, path: '/project' });
+		mocks.getUserRoleInProject.mockResolvedValue('user');
+		mocks.assertUserGroupFeature.mockResolvedValue(undefined);
+		mocks.runSqlEditorQuery.mockResolvedValue({ columns: [], rows: [], rowCount: 0 });
+		mocks.writeSqlEditorQuery.mockResolvedValue('select count(*) from orders');
+	});
+
+	it('runs a query for a member whose groups grant the SQL editor', async () => {
+		await editorCalls.runEditorQuery();
+
+		expect(mocks.assertUserGroupFeature).toHaveBeenCalledWith('project-id', 'user-id', 'sqlEditor');
+		expect(mocks.runSqlEditorQuery).toHaveBeenCalledWith(member, { sql: 'select 1', databaseId: 'warehouse' });
+	});
+
+	it('returns the SQL the model wrote', async () => {
+		await expect(editorCalls.writeEditorQuery()).resolves.toEqual({ sql: 'select count(*) from orders' });
+	});
+
+	it.each(Object.keys(editorCalls) as (keyof typeof editorCalls)[])(
+		'refuses %s to a member whose groups do not grant the SQL editor',
+		async (route) => {
+			mocks.assertUserGroupFeature.mockRejectedValue(
+				new userGroupFeatureAccess.UserGroupFeatureAccessError('sqlEditor'),
+			);
+
+			await expect(editorCalls[route]()).rejects.toMatchObject({ code: 'FORBIDDEN' });
+			expect(mocks[routeService[route]]).not.toHaveBeenCalled();
+		},
+	);
+
+	it('refuses the SQL editor to viewers whatever their groups grant', async () => {
+		mocks.getUserRoleInProject.mockResolvedValue('viewer');
+
+		await expect(editorCalls.editorCatalog()).rejects.toMatchObject({ code: 'FORBIDDEN' });
+		expect(mocks.getSqlEditorCatalog).not.toHaveBeenCalled();
+	});
+});
+
+const routeService = {
+	editorCatalog: 'getSqlEditorCatalog',
+	runEditorQuery: 'runSqlEditorQuery',
+	writeEditorQuery: 'writeSqlEditorQuery',
+} as const;
 
 describe('semantic query edit routes', () => {
 	beforeEach(() => {
@@ -108,7 +182,7 @@ describe('semantic query edit routes', () => {
 			expect.objectContaining({ id: 'query_1', compiled_sql: compiled.sql, database_id: 'warehouse' }),
 		);
 		expect(result.output.compiled_sql).toBe(compiled.sql);
-		expect(mocks.assertProjectCloudBillingAccess).toHaveBeenCalledWith('project-id');
+		expect(mocks.assertProjectCloudBillingAccess).toHaveBeenCalledWith('project-id', 'user-id');
 	});
 
 	it('previews without saving', async () => {

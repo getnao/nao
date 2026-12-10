@@ -1,6 +1,12 @@
 import { BACKGROUND_MODEL_CATEGORIES, type CustomBoundarySet } from '@nao/shared';
 import { DATE_FORMAT_PRESETS } from '@nao/shared/date';
 import {
+	MAX_READABLE_SOURCES,
+	MAX_SOURCE_LENGTH,
+	normalizeReadableSource,
+	READABLE_SOURCE_FORMAT_MESSAGE,
+} from '@nao/shared/readable-source';
+import {
 	SQL_QUERY_TAG_POSITIONS,
 	SQL_QUERY_TAG_TEMPLATE_MAX_LENGTH,
 	type SqlQueryTagVariables,
@@ -22,6 +28,7 @@ import { env, isCloud } from '../env';
 import * as chatQueries from '../queries/chat.queries';
 import * as crQueries from '../queries/context-recommendation.queries';
 import * as mcpEndpointQueries from '../queries/mcp-endpoint.queries';
+import * as warehouseProvisioningJobQueries from '../queries/onboarding/warehouse-provisioning-job.queries';
 import * as projectQueries from '../queries/project.queries';
 import * as discordConfigQueries from '../queries/project-discord-config.queries';
 import * as discordLinkQueries from '../queries/project-discord-link.queries';
@@ -35,6 +42,12 @@ import * as whatsappConfigQueries from '../queries/project-whatsapp-config.queri
 import * as projectWhatsappLinkQueries from '../queries/project-whatsapp-link.queries';
 import * as storyQueries from '../queries/story.queries';
 import * as userQueries from '../queries/user.queries';
+import { resolveSeatedProjectRole } from '../services/cloud-billing-access.service';
+import {
+	createGitContext,
+	createSafeFileAccess,
+	createStrictFileAccess,
+} from '../services/context-explorer-access.service';
 import { getDecisionKeysByLlmProvider } from '../services/decision.service';
 import {
 	type DefaultModelsOverview,
@@ -56,7 +69,9 @@ import { posthog, PostHogEvent } from '../services/posthog';
 import { getMissingProjectEnvVars, reconcileProjectReadiness, updateProjectEnvVars } from '../services/project.service';
 import { isProjectSetupComplete } from '../services/project-readiness.service';
 import { listShareableMembers } from '../services/project-sharing.service';
+import { assertNoProjectSyncWritingFiles, startProjectSync } from '../services/project-sync.service';
 import { slackService } from '../services/slack';
+import { isSourceAllowedByOperator, readableSourcesFromSettings } from '../services/source-reader';
 import { resolveDefaultDatabaseId } from '../services/sql-query-tag.service';
 import { listAvailableTranscribeModels as getAvailableTranscribeModels } from '../services/transcribe.service';
 import { resolveAvailableUserGroupAccess } from '../services/user-group-availability.service';
@@ -72,7 +87,13 @@ import {
 	seedAllUsersLlmAccess,
 } from '../services/user-group-llm-access.service';
 import {
-	getProjectWarehouseCredentialsSummary,
+	createWarehouseConnection,
+	getWarehouseConfigSummary,
+	saveWarehouseConnectionCredentials,
+} from '../services/warehouse-connection-credentials';
+import {
+	getProjectWarehouseCredentialsSummaries,
+	updateProjectGithubContextToken,
 	updateProjectWarehouseCredentials,
 } from '../services/warehouse-credentials';
 import { AgentSettings } from '../types/agent-settings';
@@ -86,6 +107,8 @@ import {
 	modelSettingsMapSchema,
 	type ProviderSettings,
 } from '../types/llm';
+import { githubFineGrainedAccessTokenSchema } from '../types/onboarding/warehouse-provisioning';
+import { warehouseConnectionCredentialsUpdateSchema, warehouseCredentialsSchema } from '../types/warehouse';
 import { getChatContextUsage } from '../utils/chat-context-usage';
 import { isValidIsoDateString } from '../utils/date';
 import {
@@ -100,19 +123,21 @@ import {
 	projectEndpointSettings,
 	resolveProviderSettings,
 } from '../utils/llm';
+import { logger, serializeError } from '../utils/logger';
 import {
 	extractConfiguredSemanticLayer,
 	extractConfiguredSqlQueryTag,
 	extractRequiredEnvVars,
 } from '../utils/nao-config';
 import { findConfigLlmProvider } from '../utils/nao-config-llm';
-import { withQueryResultPreviewsInChat } from '../utils/query-result-preview';
+import { toChatPreview } from '../utils/query-result-preview';
 import { assertSafeHost, parseAndValidateGeoJson, safeFetch } from '../utils/safe-fetch';
 import { buildCredentialPreviews, getProcessEnvSourcedVarNames, previewApiKey } from '../utils/utils';
 import {
 	adminProtectedProcedure,
 	advancedSettingsProtectedProcedure,
 	assertCanManageUserAccount,
+	cloudBillingAdminProcedure,
 	contextAdminProtectedProcedure,
 	projectProtectedProcedure,
 	protectedProcedure,
@@ -123,6 +148,11 @@ import {
 const isoDateString = z.string().refine(isValidIsoDateString, {
 	message: 'Must be a valid YYYY-MM-DD date',
 });
+
+const readableSourcesSchema = z
+	.array(z.string().max(MAX_SOURCE_LENGTH).transform(normalizeReadableSourceInput))
+	.max(MAX_READABLE_SOURCES)
+	.transform((sources) => [...new Set(sources)]);
 
 const backgroundModelSelectionSchema = z.object({
 	provider: llmProviderSchema,
@@ -299,6 +329,22 @@ async function storeBoundarySource(
 	return { url, featureCount: await validateBoundarySource(url) };
 }
 
+function normalizeReadableSourceInput(source: string, ctx: z.RefinementCtx): string {
+	const normalized = normalizeReadableSource(source);
+	if (!normalized) {
+		ctx.addIssue({ code: 'custom', message: READABLE_SOURCE_FORMAT_MESSAGE });
+		return z.NEVER;
+	}
+	if (!isSourceAllowedByOperator(normalized)) {
+		ctx.addIssue({
+			code: 'custom',
+			message: `${normalized} is outside the buckets this nao instance may read (NAO_READABLE_BUCKETS).`,
+		});
+		return z.NEVER;
+	}
+	return normalized;
+}
+
 async function validateBoundarySource(url: string): Promise<number> {
 	try {
 		const text = await safeFetch(url);
@@ -308,6 +354,24 @@ async function validateBoundarySource(url: string): Promise<number> {
 			code: 'BAD_REQUEST',
 			message: `Could not load boundaries from URL: ${error instanceof Error ? error.message : String(error)}`,
 			cause: error,
+		});
+	}
+}
+
+function assertCloudWarehouseCredentialEditing(): void {
+	if (!isCloud) {
+		throw new TRPCError({
+			code: 'FORBIDDEN',
+			message: 'Warehouse credential editing is only available on nao Cloud.',
+		});
+	}
+}
+
+async function assertConnectMyDataProject(projectId: string): Promise<void> {
+	if (!(await warehouseProvisioningJobQueries.isConnectMyDataProject(projectId))) {
+		throw new TRPCError({
+			code: 'FORBIDDEN',
+			message: 'Adding warehouse connections is only available for Connect My Data projects.',
 		});
 	}
 }
@@ -333,7 +397,8 @@ export const projectRoutes = {
 		if (!project) {
 			return null;
 		}
-		const userRole = await projectQueries.getUserRoleInProject(project.id, ctx.user.id);
+		const storedRole = await projectQueries.getUserRoleInProject(project.id, ctx.user.id);
+		const userRole = await resolveSeatedProjectRole(project, ctx.user.id, storedRole);
 		return { id: project.id, name: project.name, path: project.path, userRole };
 	}),
 
@@ -1358,6 +1423,7 @@ export const projectRoutes = {
 
 		return {
 			...settings,
+			readableSources: settings?.readableSources && readableSourcesFromSettings(settings),
 			capabilities: {
 				sandbox: isSandboxAvailable,
 				semanticLayer: ctx.project.path ? extractConfiguredSemanticLayer(ctx.project.path) !== null : false,
@@ -1394,7 +1460,9 @@ export const projectRoutes = {
 					})
 					.optional(),
 				mapEnabled: z.boolean().optional(),
+				dbtChartsEnabled: z.boolean().optional(),
 				requireConversationFeedback: z.boolean().optional(),
+				readableSources: readableSourcesSchema.optional(),
 				transcribe: z
 					.object({
 						enabled: z.boolean().optional(),
@@ -1442,7 +1510,9 @@ export const projectRoutes = {
 			const merged: AgentSettings = {
 				memoryEnabled: input.memoryEnabled ?? existing.memoryEnabled,
 				mapEnabled: input.mapEnabled ?? existing.mapEnabled,
+				dbtChartsEnabled: input.dbtChartsEnabled ?? existing.dbtChartsEnabled,
 				requireConversationFeedback: input.requireConversationFeedback ?? existing.requireConversationFeedback,
+				readableSources: input.readableSources ?? existing.readableSources,
 				experimental: { ...existing.experimental, ...input.experimental },
 				transcribe: { ...existing.transcribe, ...input.transcribe },
 				sql: { ...existing.sql, ...input.sql },
@@ -1460,6 +1530,7 @@ export const projectRoutes = {
 				sql_query_tag_enabled: merged.sql?.queryTag?.enabled,
 				codemode_enabled: merged.experimental?.codemode,
 				map_enabled: merged.mapEnabled,
+				dbt_charts_enabled: merged.dbtChartsEnabled,
 				memory_enabled: merged.memoryEnabled,
 				require_conversation_feedback: merged.requireConversationFeedback,
 				web_search_enabled: merged.webSearch?.enabled,
@@ -1624,7 +1695,7 @@ export const projectRoutes = {
 			}
 
 			return {
-				...withQueryResultPreviewsInChat(chat),
+				...toChatPreview(chat),
 				ownerId: ownerId ?? null,
 				ownerName,
 				chatOwnerId: ownerId ?? null,
@@ -1662,9 +1733,11 @@ export const projectRoutes = {
 	getEnvVars: adminProtectedProcedure.query(async ({ ctx }) => {
 		const [storedVars, warehouseCredentials] = await Promise.all([
 			projectQueries.getEnvVars(ctx.project.id),
-			getProjectWarehouseCredentialsSummary(ctx.project.id),
+			getProjectWarehouseCredentialsSummaries(ctx.project.id),
 		]);
-		const warehouseCredentialNames = new Set(warehouseCredentials?.fields.map((field) => field.name));
+		const warehouseCredentialNames = new Set(
+			warehouseCredentials.flatMap((credentials) => credentials.fields.map((field) => field.name)),
+		);
 		const requiredVars = (ctx.project.path ? extractRequiredEnvVars(ctx.project.path) : []).filter(
 			(name) => !warehouseCredentialNames.has(name),
 		);
@@ -1676,12 +1749,130 @@ export const projectRoutes = {
 		};
 	}),
 
+	getWarehouseConfigSummaries: adminProtectedProcedure.query(async ({ ctx }) => {
+		assertCloudWarehouseCredentialEditing();
+		if (!ctx.project.path) {
+			return [];
+		}
+
+		const access = await createSafeFileAccess(ctx.project.id, ctx.project.path, ctx.user);
+		if (!access.managedRepository) {
+			return [];
+		}
+		const summary = await getWarehouseConfigSummary(ctx.project.id, access);
+		if (!summary) {
+			return [];
+		}
+
+		return summary.connections.map((connection) => ({
+			...connection,
+			configHash: summary.configHash,
+		}));
+	}),
+
+	getWarehouseConnectionCapabilities: adminProtectedProcedure.query(async ({ ctx }) => ({
+		canCreate: isCloud && (await warehouseProvisioningJobQueries.isConnectMyDataProject(ctx.project.id)),
+	})),
+
 	updateWarehouseCredentials: adminProtectedProcedure
-		.input(z.object({ values: z.record(z.string(), z.string().min(1)) }))
+		.input(
+			z.object({
+				connectionName: z.string().trim().min(1).max(200),
+				values: z.record(z.string(), z.string().min(1)),
+			}),
+		)
 		.mutation(async ({ ctx, input }) => {
-			await updateProjectWarehouseCredentials(ctx.project.id, input.values);
+			await updateProjectWarehouseCredentials(ctx.project.id, input.connectionName, input.values);
 			await reconcileProjectReadiness(ctx.project.id);
 			void mcpService.refreshProjectConfig(ctx.project.id);
+		}),
+
+	updateGithubContextToken: adminProtectedProcedure
+		.input(
+			z.object({
+				connectionName: z.string().trim().min(1).max(200),
+				accessToken: githubFineGrainedAccessTokenSchema.nullable(),
+			}),
+		)
+		.mutation(async ({ ctx, input }) => {
+			await updateProjectGithubContextToken(ctx.project.id, input.connectionName, input.accessToken);
+			await reconcileProjectReadiness(ctx.project.id);
+			void mcpService.refreshProjectConfig(ctx.project.id);
+		}),
+
+	updateWarehouseConnectionCredentials: adminProtectedProcedure
+		.input(warehouseConnectionCredentialsUpdateSchema)
+		.mutation(async ({ ctx, input }) => {
+			assertCloudWarehouseCredentialEditing();
+			if (!ctx.project.path) {
+				throw new TRPCError({ code: 'BAD_REQUEST', message: 'Project has no configured folder.' });
+			}
+
+			const access = await createStrictFileAccess(ctx.project.id, ctx.project.path, ctx.user);
+			if (!access.managedRepository) {
+				throw new TRPCError({
+					code: 'FORBIDDEN',
+					message: 'Warehouse credentials can only be edited for projects connected through nao.',
+				});
+			}
+			await assertNoProjectSyncWritingFiles(ctx.project.id, ctx.user.id, true);
+			await saveWarehouseConnectionCredentials({
+				projectId: ctx.project.id,
+				access,
+				...input,
+			});
+
+			if (access.git.status === 'unavailable') {
+				await reconcileProjectReadiness(ctx.project.id);
+				void mcpService.refreshProjectConfig(ctx.project.id);
+			}
+		}),
+
+	createWarehouseConnection: cloudBillingAdminProcedure
+		.input(
+			warehouseCredentialsSchema.extend({
+				configHash: z.string().regex(/^[a-f0-9]{64}$/),
+			}),
+		)
+		.mutation(async ({ ctx, input }) => {
+			assertCloudWarehouseCredentialEditing();
+			await assertConnectMyDataProject(ctx.project.id);
+
+			if (!ctx.project.path) {
+				throw new TRPCError({ code: 'BAD_REQUEST', message: 'Project has no configured folder.' });
+			}
+
+			const gitContext = await createGitContext(ctx.project.id, ctx.project.path, ctx.user);
+			const access = await createStrictFileAccess(ctx.project.id, ctx.project.path, ctx.user);
+			await assertNoProjectSyncWritingFiles(ctx.project.id, ctx.user.id, Boolean(access.managedRepository));
+
+			const connectionName = await createWarehouseConnection({
+				projectId: ctx.project.id,
+				userId: ctx.user.id,
+				access,
+				...input,
+			});
+			try {
+				const syncRun = await startProjectSync(ctx.project, gitContext);
+
+				return {
+					connectionName,
+					syncRun: {
+						id: syncRun.id,
+						status: syncRun.status,
+					},
+				};
+			} catch (error) {
+				logger.error('Failed to start project sync after creating warehouse connection', {
+					source: 'system',
+					context: {
+						projectId: ctx.project.id,
+						connectionName,
+						error: serializeError(error),
+					},
+				});
+				return { connectionName, syncRun: null };
+			}
 		}),
 
 	updateEnvVars: adminProtectedProcedure

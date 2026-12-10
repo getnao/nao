@@ -3,6 +3,7 @@ import path from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { commitAll, initRepository } from '../helpers/context-git-fixture';
 import { restoreProcessEnvAfterEach } from '../helpers/process-env-snapshot';
 import { useTemporaryFolders } from '../helpers/temporary-folders';
 import { createTestCaller } from '../helpers/trpc-caller';
@@ -20,6 +21,13 @@ const mocks = vi.hoisted(() => ({
 	renameProject: vi.fn(),
 	canUserAccessStory: vi.fn(),
 	listShareableMembers: vi.fn(),
+	createFileAccess: vi.fn(),
+	createGitContext: vi.fn(),
+	assertNoProjectSyncWritingFiles: vi.fn(),
+	startProjectSync: vi.fn(),
+	isConnectMyDataProject: vi.fn(),
+	createWarehouseConnection: vi.fn(),
+	loggerError: vi.fn(),
 }));
 
 vi.mock('../../src/env', async (importOriginal) => ({
@@ -29,11 +37,15 @@ vi.mock('../../src/env', async (importOriginal) => ({
 	},
 }));
 vi.mock('../../src/queries/project.queries', () => ({
+	getEnvVars: vi.fn(async () => ({})),
 	getProjectById: vi.fn(async () => project()),
 	getProjectByUserId: vi.fn(async () => project()),
 	getUserRoleInProject: mocks.getUserRoleInProject,
 	listProjectMembersWithRoles: mocks.listProjectMembersWithRoles,
 	renameProject: mocks.renameProject,
+}));
+vi.mock('../../src/queries/onboarding/warehouse-provisioning-job.queries', () => ({
+	isConnectMyDataProject: mocks.isConnectMyDataProject,
 }));
 vi.mock('../../src/queries/user.queries', () => ({
 	regenerateMessagingProviderCode: mocks.regenerateMessagingProviderCode,
@@ -52,6 +64,28 @@ vi.mock('../../src/queries/story.queries', () => ({
 	canUserAccessStory: mocks.canUserAccessStory,
 }));
 vi.mock('../../src/services/project-sharing.service', () => ({ listShareableMembers: mocks.listShareableMembers }));
+vi.mock('../../src/services/context-explorer-access.service', () => ({
+	createGitContext: mocks.createGitContext,
+	createSafeFileAccess: mocks.createFileAccess,
+	createStrictFileAccess: mocks.createFileAccess,
+}));
+vi.mock('../../src/services/project-sync.service', () => ({
+	assertNoProjectSyncWritingFiles: mocks.assertNoProjectSyncWritingFiles,
+	startProjectSync: mocks.startProjectSync,
+}));
+vi.mock('../../src/services/warehouse-connection-credentials', async (importOriginal) => ({
+	...(await importOriginal<typeof import('../../src/services/warehouse-connection-credentials')>()),
+	createWarehouseConnection: mocks.createWarehouseConnection,
+}));
+vi.mock('../../src/services/cloud-billing-access.service', () => ({
+	assertOrganizationCloudBillingAccess: vi.fn(),
+	assertProjectCloudBillingAccess: vi.fn(),
+	resolveSeatedProjectRole: vi.fn(async (_project: unknown, _userId: string, role: string) => role),
+}));
+vi.mock('../../src/services/project-runtime-env', () => ({
+	getProjectRuntimeEnvVars: vi.fn(async () => ({})),
+	getProjectEnvVarsBySource: vi.fn(async () => ({ projectEnvVars: {}, warehouseEnvVars: {} })),
+}));
 vi.mock('../../src/queries/project-saved-prompt.queries', () => ({}));
 vi.mock('../../src/queries/project-slack-config.queries', () => ({}));
 vi.mock('../../src/queries/project-teams-config.queries', () => ({}));
@@ -64,7 +98,8 @@ vi.mock('../../src/services/posthog', () => ({ posthog: {}, PostHogEvent: {} }))
 vi.mock('../../src/services/slack', () => ({ slackService: {} }));
 vi.mock('../../src/services/transcribe.service', () => ({ listAvailableTranscribeModels: vi.fn() }));
 vi.mock('../../src/utils/logger', () => ({
-	logger: { error: vi.fn(), info: vi.fn(), warn: vi.fn(), debug: vi.fn() },
+	logger: { error: mocks.loggerError, info: vi.fn(), warn: vi.fn(), debug: vi.fn() },
+	serializeError: (error: unknown) => String(error),
 }));
 
 import { projectRoutes } from '../../src/trpc/project.routes';
@@ -77,6 +112,19 @@ const createTemporaryFolder = useTemporaryFolders();
 
 beforeEach(() => {
 	mocks.getUserRoleInProject.mockResolvedValue('admin');
+	mocks.createFileAccess.mockImplementation(
+		async (projectId: string, projectFolder: string, user: { id: string }) => ({
+			projectFolder,
+			git: {
+				status: 'unavailable',
+				reason: 'no-repo',
+				message: 'No context repository is connected.',
+				repo: null,
+			},
+			draftOwner: { projectId, userId: user.id },
+		}),
+	);
+	mocks.createGitContext.mockResolvedValue({ projectId: 'project-id', userId: CALLER_ID });
 });
 
 describe('project.regenerateMessagingProviderCode', () => {
@@ -392,6 +440,194 @@ describe('project.getProjectMembersByStoryId', () => {
 			code: 'FORBIDDEN',
 		});
 		expect(mocks.listShareableMembers).not.toHaveBeenCalled();
+	});
+});
+
+describe('project.getWarehouseConfigSummaries', () => {
+	beforeEach(() => {
+		mocks.isCloud = true;
+		mocks.createFileAccess.mockImplementation(
+			async (projectId: string, projectFolder: string, user: { id: string; name: string; email: string }) => ({
+				projectFolder,
+				git: {
+					status: 'unavailable',
+					reason: 'no-repo',
+					message: 'No context repository is connected.',
+					repo: null,
+				},
+				draftOwner: { projectId, userId: user.id },
+				managedRepository: {
+					repoFullName: 'nao-projects/example',
+					author: { name: user.name, email: user.email },
+				},
+			}),
+		);
+	});
+
+	it('returns non-secret warehouse values without exposing credentials', async () => {
+		writeConfig([
+			'project_name: demo',
+			'databases:',
+			'  - name: analytics',
+			'    type: snowflake',
+			'    database: ANALYTICS',
+			'    token: literal-private-token',
+			`    password: "\${{ env('SNOWFLAKE_PASSWORD') }}"`,
+			'    templates: [columns, preview]',
+		]);
+		initRepository(mocks.projectPath);
+		commitAll(mocks.projectPath, 'Initial config');
+
+		const summaries = await caller.getWarehouseConfigSummaries();
+
+		expect(summaries).toEqual([
+			{
+				name: 'analytics',
+				provider: 'snowflake',
+				database: 'ANALYTICS',
+				authenticationMethod: 'programmatic_access_token',
+				sshTunnel: undefined,
+				configHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+				fields: [
+					{
+						name: 'database',
+						label: 'Database Name',
+						configured: true,
+						source: 'literal',
+						value: 'ANALYTICS',
+					},
+					{ name: 'username', label: 'Username', configured: false, source: null, value: null },
+					{ name: 'schema_name', label: 'Default Schema', configured: false, source: null, value: null },
+					{ name: 'warehouse', label: 'Warehouse', configured: false, source: null, value: null },
+					{ name: 'account_id', label: 'Account Identifier', configured: false, source: null, value: null },
+					{ name: 'role', label: 'Role', configured: false, source: null, value: null },
+					{ name: 'password', label: 'Password', configured: true, source: 'env', value: null },
+					{ name: 'private_key', label: 'Private Key', configured: false, source: null, value: null },
+					{
+						name: 'passphrase',
+						label: 'Private Key Passphrase',
+						configured: false,
+						source: null,
+						value: null,
+					},
+					{
+						name: 'token',
+						label: 'Programmatic Access Token',
+						configured: true,
+						source: 'literal',
+						value: null,
+					},
+				],
+			},
+		]);
+		expect(JSON.stringify(summaries)).toContain('ANALYTICS');
+		expect(JSON.stringify(summaries)).not.toContain('literal-private-token');
+		expect(JSON.stringify(summaries)).not.toContain('SNOWFLAKE_PASSWORD');
+	});
+
+	it('hides credential editing for projects without a nao-managed repository', async () => {
+		writeConfig([]);
+		const access = {
+			projectFolder: mocks.projectPath,
+			git: {
+				status: 'unavailable',
+				reason: 'no-repo',
+				message: 'No context repository is connected.',
+				repo: null,
+			},
+			draftOwner: { projectId: 'project-id', userId: CALLER_ID },
+		};
+		mocks.createFileAccess.mockResolvedValueOnce(access);
+
+		await expect(caller.getWarehouseConfigSummaries()).resolves.toEqual([]);
+
+		mocks.createFileAccess.mockResolvedValueOnce(access);
+		await expect(
+			caller.updateWarehouseConnectionCredentials({
+				connectionName: 'analytics',
+				configHash: 'a'.repeat(64),
+				values: { password: 'secret' },
+			}),
+		).rejects.toMatchObject({ code: 'FORBIDDEN' });
+	});
+
+	it('rejects warehouse credential access on self-hosted deployments', async () => {
+		mocks.isCloud = false;
+
+		await expect(caller.getWarehouseConfigSummaries()).rejects.toMatchObject({ code: 'FORBIDDEN' });
+		await expect(
+			caller.updateWarehouseConnectionCredentials({
+				connectionName: 'analytics',
+				configHash: 'a'.repeat(64),
+				values: { password: 'secret' },
+			}),
+		).rejects.toMatchObject({ code: 'FORBIDDEN' });
+	});
+});
+
+describe('project.createWarehouseConnection', () => {
+	const input = {
+		provider: 'postgres' as const,
+		credentials: { host: 'db.example.com' },
+		configHash: 'a'.repeat(64),
+	};
+
+	beforeEach(() => {
+		vi.clearAllMocks();
+		mocks.isCloud = true;
+		mocks.getUserRoleInProject.mockResolvedValue('admin');
+		mocks.isConnectMyDataProject.mockResolvedValue(true);
+		mocks.createWarehouseConnection.mockResolvedValue('postgres-2');
+		mocks.startProjectSync.mockResolvedValue({ id: 'sync-id', status: 'queued' });
+		writeConfig(['project_name: demo']);
+	});
+
+	it('creates the connection and queues a project sync', async () => {
+		const result = await caller.createWarehouseConnection(input);
+
+		expect(mocks.loggerError).not.toHaveBeenCalled();
+		expect(result).toEqual({
+			connectionName: 'postgres-2',
+			syncRun: { id: 'sync-id', status: 'queued' },
+		});
+
+		expect(mocks.createWarehouseConnection).toHaveBeenCalledWith({
+			projectId: 'project-id',
+			userId: CALLER_ID,
+			access: expect.objectContaining({ projectFolder: mocks.projectPath }),
+			...input,
+		});
+		expect(mocks.startProjectSync).toHaveBeenCalledWith(
+			expect.objectContaining({ id: 'project-id' }),
+			expect.objectContaining({ projectId: 'project-id', userId: CALLER_ID }),
+		);
+	});
+
+	it('keeps the created connection when starting the sync fails', async () => {
+		mocks.startProjectSync.mockRejectedValue(new Error('Sync unavailable'));
+
+		await expect(caller.createWarehouseConnection(input)).resolves.toEqual({
+			connectionName: 'postgres-2',
+			syncRun: null,
+		});
+		expect(mocks.createWarehouseConnection).toHaveBeenCalledOnce();
+		expect(mocks.loggerError).toHaveBeenCalledWith(
+			'Failed to start project sync after creating warehouse connection',
+			expect.objectContaining({
+				context: expect.objectContaining({
+					projectId: 'project-id',
+					connectionName: 'postgres-2',
+				}),
+			}),
+		);
+	});
+
+	it('rejects projects that were not created through Connect My Data', async () => {
+		mocks.isConnectMyDataProject.mockResolvedValue(false);
+
+		await expect(caller.createWarehouseConnection(input)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+		expect(mocks.createWarehouseConnection).not.toHaveBeenCalled();
+		expect(mocks.startProjectSync).not.toHaveBeenCalled();
 	});
 });
 

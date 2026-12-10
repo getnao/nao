@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
 
+import { normalizeReadableSource } from '@nao/shared/readable-source';
 import { isLlmProvider, LLM_PROVIDERS, NAMED_PROVIDER_KIND } from '@nao/shared/types';
 import dotenv from 'dotenv';
 import { z } from 'zod/v4';
@@ -60,9 +61,45 @@ function parseCommaSeparatedList(value: string | undefined): string[] {
 		.filter(Boolean);
 }
 
+function parseReadableBuckets(value: string | undefined, ctx: z.RefinementCtx): string[] {
+	return parseCommaSeparatedList(value).map((entry) => {
+		const bucket = /^(gs|s3):\/\//i.test(entry) ? normalizeReadableSource(entry) : null;
+		if (!bucket) {
+			ctx.addIssue({
+				code: 'custom',
+				message: `NAO_READABLE_BUCKETS entries must be gs://bucket or s3://bucket prefixes, got "${entry}"`,
+			});
+		}
+		return bucket ?? entry;
+	});
+}
+
 function blankToUndefined(value: unknown): unknown {
 	return typeof value === 'string' && value.trim() === '' ? undefined : value;
 }
+
+const stripeIdentifier = z.string().trim().min(1);
+
+const stripeConfigSchema = z.object({
+	products: z.object({
+		legacyUnlimited: stripeIdentifier,
+		trial: stripeIdentifier,
+		team: stripeIdentifier,
+		unlimited: stripeIdentifier,
+		credit: stripeIdentifier,
+		platformFee: stripeIdentifier,
+	}),
+	prices: z.object({
+		trial: stripeIdentifier,
+		cloud_team_monthly_v1: stripeIdentifier,
+		cloud_team_yearly_v1: stripeIdentifier,
+		cloud_unlimited_monthly_v1: stripeIdentifier,
+		cloud_unlimited_yearly_v1: stripeIdentifier,
+	}),
+	portalConfigurationId: stripeIdentifier.optional(),
+});
+
+export type StripeConfig = z.output<typeof stripeConfigSchema>;
 
 const emittedDeprecationWarnings = new Set<string>();
 
@@ -248,6 +285,11 @@ const baseRawEnvSchema = z.object({
 		.optional()
 		.default('false')
 		.transform((val) => val === 'true'),
+	ENABLE_CONVERSATION_FEEDBACK_PROMPT: z
+		.enum(['true', 'false'])
+		.optional()
+		.default('true')
+		.transform((val) => val === 'true'),
 
 	DEFAULT_USER_ROLE: z.enum(['admin', 'user', 'viewer']).default('user'),
 
@@ -326,6 +368,11 @@ const baseRawEnvSchema = z.object({
 		.string()
 		.optional()
 		.transform((val) => parseCommaSeparatedList(val)),
+	/**
+	 * Comma-separated gs:// and s3:// prefixes nao may read with its own cloud credentials, whatever the file is.
+	 * A project admin can only add buckets inside them to its readable sources; https sources need no operator setting.
+	 */
+	NAO_READABLE_BUCKETS: z.string().optional().transform(parseReadableBuckets),
 	NAO_MODE: z.enum(['self-hosted', 'cloud']).default('self-hosted'),
 	/** `shadow` reports excess calls as security signals without refusing them. Defaults to `shadow` on cloud, `off` elsewhere. */
 	NAO_RATE_LIMIT_MODE: z.enum(['off', 'shadow', 'enforce']).optional(),
@@ -342,7 +389,9 @@ const baseRawEnvSchema = z.object({
 		.transform((val) => val?.trim() || undefined)
 		.pipe(z.string().min(32).optional()),
 	NAO_MANAGED_OPENAI_API_KEY: optionalNonEmptyString,
-
+	/** Base URL of the optional private service that allows, blocks or holds nao cloud signups; needs the token, unreachable means allowed. */
+	SIGNUP_SCREENING_URL: optionalNonEmptyString.pipe(z.url().optional()),
+	SIGNUP_SCREENING_TOKEN: optionalNonEmptyString,
 	NAO_CORE_VERSION: z.string().optional(),
 	NAO_CONTEXT_SOURCE: z.enum(['local', 'git', 'api']).optional(),
 	NAO_CONTEXT_GIT_URL: z.string().optional(),
@@ -374,38 +423,21 @@ const baseRawEnvSchema = z.object({
 		.string()
 		.optional()
 		.transform((val) => val?.trim() || undefined),
-	STRIPE_CLOUD_PRODUCT_ID: z
-		.string()
-		.optional()
-		.transform((val) => val?.trim() || undefined),
-	STRIPE_CLOUD_TRIAL_PRODUCT_ID: z
-		.string()
-		.optional()
-		.transform((val) => val?.trim() || undefined),
-	STRIPE_CLOUD_TRIAL_PRICE_LOOKUP_KEY: z
-		.string()
-		.optional()
-		.transform((val) => val?.trim() || undefined),
-	STRIPE_CLOUD_MONTHLY_PRICE_LOOKUP_KEY: z
-		.string()
-		.optional()
-		.transform((val) => val?.trim() || undefined),
-	STRIPE_CLOUD_YEARLY_PRICE_LOOKUP_KEY: z
-		.string()
-		.optional()
-		.transform((val) => val?.trim() || undefined),
-	STRIPE_CREDIT_PRODUCT_ID: z
-		.string()
-		.optional()
-		.transform((val) => val?.trim() || undefined),
-	STRIPE_CREDIT_PLATFORM_FEE_PRODUCT_ID: z
-		.string()
-		.optional()
-		.transform((val) => val?.trim() || undefined),
-	STRIPE_PORTAL_CONFIGURATION_ID: z
-		.string()
-		.optional()
-		.transform((val) => val?.trim() || undefined),
+	STRIPE_CONFIG: z.preprocess(
+		blankToUndefined,
+		z
+			.string()
+			.transform((value, ctx) => {
+				try {
+					return JSON.parse(value) as unknown;
+				} catch {
+					ctx.addIssue({ code: 'custom', message: 'STRIPE_CONFIG must be valid JSON' });
+					return z.NEVER;
+				}
+			})
+			.pipe(stripeConfigSchema)
+			.optional(),
+	),
 
 	NAO_STORAGE_BACKEND: z.enum(['none', 'local', 's3']).default('local'),
 	NAO_STORAGE_LOCAL_PATH: z.string().default('./storage'),
@@ -576,23 +608,32 @@ const baseRawEnvSchema = z.object({
 		.optional()
 		.default('false')
 		.transform((val) => val === 'true'),
+
+	BETA_CONTEXT_GRAPH_ENABLED: z
+		.enum(['true', 'false'])
+		.optional()
+		.default('false')
+		.transform((val) => val === 'true'),
+
+	BETA_SQL_EDITOR_ENABLED: z
+		.enum(['true', 'false'])
+		.optional()
+		.default('false')
+		.transform((val) => val === 'true'),
+
+	/** Internal Cmd+I issue reporter. Defaults to on in dev builds; it also needs the GitHub OAuth app. */
+	NAO_APP_ISSUES_ENABLED: z
+		.enum(['true', 'false'])
+		.optional()
+		.transform((val) => (val === undefined ? undefined : val === 'true')),
+	NAO_APP_ISSUES_REPO: z.string().trim().min(1).default('getnao/nao'),
 });
 
 const rawEnvSchema = z.preprocess(resolveDeprecatedEnvAliases, baseRawEnvSchema);
 const envSchema = rawEnvSchema
 	.superRefine((data, ctx) => {
 		if (isCloudBillingEnabled(data)) {
-			for (const variable of [
-				'STRIPE_SECRET_KEY',
-				'STRIPE_WEBHOOK_SECRET',
-				'STRIPE_CLOUD_PRODUCT_ID',
-				'STRIPE_CLOUD_TRIAL_PRODUCT_ID',
-				'STRIPE_CLOUD_TRIAL_PRICE_LOOKUP_KEY',
-				'STRIPE_CLOUD_MONTHLY_PRICE_LOOKUP_KEY',
-				'STRIPE_CLOUD_YEARLY_PRICE_LOOKUP_KEY',
-				'STRIPE_CREDIT_PRODUCT_ID',
-				'STRIPE_CREDIT_PLATFORM_FEE_PRODUCT_ID',
-			] as const) {
+			for (const variable of ['STRIPE_SECRET_KEY', 'STRIPE_WEBHOOK_SECRET', 'STRIPE_CONFIG'] as const) {
 				if (!data[variable]) {
 					ctx.addIssue({
 						code: 'custom',

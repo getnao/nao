@@ -219,10 +219,6 @@ export function buildChoroplethEntries(rows: Record<string, unknown>[], config: 
 	}));
 }
 
-export function choroplethValueDomain(entries: ChoroplethEntry[]): NumericDomain | null {
-	return numericDomain(choroplethValues(entries));
-}
-
 /** Lowercased, trimmed region identifier, or null when empty — used on both sides of the boundary join. */
 export function normalizeRegionId(value: unknown): string | null {
 	if (value === null || value === undefined) {

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ChevronDown, RotateCw } from 'lucide-react';
+import { RotateCw } from 'lucide-react';
 
 import { DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
 import { getTimeAgo } from '@/lib/time-ago';
@@ -30,7 +30,7 @@ export function ChatListSection({
 	}
 
 	const listedChats = isExpanded ? chats : chats.slice(0, MAX_COLLAPSED_CHATS);
-	const hiddenCount = chats.length - listedChats.length;
+	const hasMore = chats.length > MAX_COLLAPSED_CHATS;
 
 	return (
 		<>
@@ -63,16 +63,15 @@ export function ChatListSection({
 					</span>
 				</DropdownMenuItem>
 			))}
-			{hiddenCount > 0 && (
+			{hasMore && (
 				<DropdownMenuItem
 					onSelect={(event) => {
 						event.preventDefault();
-						setIsExpanded(true);
+						setIsExpanded((expanded) => !expanded);
 					}}
-					className='font-normal text-muted-foreground'
+					className='w-fit py-1 pr-2 font-normal text-muted-foreground transition-colors focus:bg-transparent focus:text-foreground'
 				>
-					<ChevronDown strokeWidth={2.25} />
-					<span>Show {hiddenCount} older</span>
+					{isExpanded ? 'Show less' : 'Show more'}
 				</DropdownMenuItem>
 			)}
 		</>

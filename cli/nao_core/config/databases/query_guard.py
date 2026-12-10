@@ -6,7 +6,11 @@ import sqlglot
 from sqlglot import Dialect, exp
 from sqlglot.dialects.dialect import NormalizationStrategy
 from sqlglot.errors import ParseError
-from sqlglot.optimizer.scope import traverse_scope
+from sqlglot.optimizer.qualify import qualify
+from sqlglot.optimizer.qualify_columns import validate_qualify_columns
+from sqlglot.optimizer.resolver import Resolver
+from sqlglot.optimizer.scope import Scope, traverse_scope
+from sqlglot.schema import Schema, ensure_schema
 
 
 class DatabaseConfigLike(Protocol):
@@ -92,6 +96,27 @@ def base_table_expressions(expression: exp.Query, blocked: BlockedFactory) -> li
     if not tables and any(expression.find_all(exp.Table)):
         raise blocked("the query's table references could not be resolved")
     return tables
+
+
+def qualify_columns(expression: exp.Query, dialect: str, schema: dict[str, Any], validate: bool) -> exp.Expr:
+    """Qualify every column with its source, leaving stars unexpanded.
+
+    A column sqlglot cannot find in the schema, such as one read from a `SELECT *` CTE, belongs to the
+    only source of its scope whose columns are unknown. sqlglot inferred this itself until 30.22.
+    """
+    qualified = qualify(
+        expression,
+        dialect=dialect,
+        schema=schema,
+        expand_stars=False,
+        quote_identifiers=False,
+        identify=False,
+        validate_qualify_columns=False,
+    )
+    known_columns = ensure_schema(schema, dialect=dialect)
+    for scope in traverse_scope(qualified):
+        _qualify_columns_of_the_unknown_source(scope, known_columns)
+    return validate_qualify_columns(qualified) if validate else qualified
 
 
 def load_schemas(
@@ -249,6 +274,20 @@ def match_schema_identifier(
         )
     ]
     return matches[0] if len(matches) == 1 else None
+
+
+def _qualify_columns_of_the_unknown_source(scope: Scope, schema: Schema) -> None:
+    unqualified_columns = scope.unqualified_columns
+    if not unqualified_columns:
+        return
+    resolver = Resolver(scope, schema)
+    unknown_sources = [
+        name for name in scope.selected_sources if not (columns := resolver.get_source_columns(name)) or "*" in columns
+    ]
+    if len(unknown_sources) != 1:
+        return
+    for column in unqualified_columns:
+        column.set("table", exp.to_identifier(unknown_sources[0]))
 
 
 def _find_table(
