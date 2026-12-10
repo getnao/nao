@@ -1,0 +1,36 @@
+{
+	"$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+	"name": "nao",
+	"version": "0.1.0",
+	"description": "Ask questions and get reliable analyses and visualizations grounded in your nao project's data, metadata, business rules, semantic models, and documentation.",
+	"author": {
+		"name": "nao Lbas",
+		"url": "https://getnao.io"
+	},
+	"homepage": "https://getnao.io",
+	"repository": "https://github.com/getnao/nao",
+	"license": "Apache-2.0",
+	"extensions": {
+		"com.openai": {
+			"interface": {
+				"displayName": "nao",
+				"shortDescription": "Analyze data with context",
+				"longDescription": "Connect ChatGPT and Codex to your nao analytics agent. Ask questions, run governed analyses, create visualizations, and manage stories using your project's data, metadata, business rules, semantic models, documentation, and tools. Available actions depend on your project configuration and account permissions.",
+				"developerName": "nao Labs",
+				"category": "Data & Analytics",
+				"capabilities": [
+					"Ask analytics questions",
+					"Run governed data analysis",
+					"Create visualizations",
+					"Manage stories"
+				],
+				"websiteURL": "https://getnao.io",
+				"supportURL": "https://getnao.io/contact/",
+				"privacyPolicyURL": "https://getnao.io/security/privacy-policy/",
+				"termsOfServiceURL": "https://getnao.io/security/terms-and-conditions/",
+				"logo": "./assets/logo.svg",
+				"composerIcon": "./assets/logo.svg"
+			}
+		}
+	}
+}
