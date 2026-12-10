@@ -65,6 +65,7 @@ vi.mock('../../src/services/project-sync.service', () => ({
 }));
 vi.mock('../../src/services/project-runtime-env', () => ({
 	getProjectRuntimeEnvVars: vi.fn(async () => ({})),
+	getProjectEnvVarsBySource: vi.fn(async () => ({ projectEnvVars: {}, warehouseEnvVars: {} })),
 }));
 vi.mock('../../src/queries/project-saved-prompt.queries', () => ({}));
 vi.mock('../../src/queries/project-slack-config.queries', () => ({}));

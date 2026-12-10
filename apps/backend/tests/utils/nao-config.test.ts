@@ -172,6 +172,42 @@ describe('extractWarehouseConfigSummary', () => {
 		expect(summary?.connections[0]?.authenticationMethod).toBe(expected);
 	});
 
+	it('resolves a stored variable only in the field it was created for', () => {
+		const summary = extractWarehouseConfigSummaryFromYaml(
+			[
+				'databases:',
+				'  - name: analytics',
+				'    type: postgres',
+				`    host: "\${{ env('NAO_WAREHOUSE_ANALYTICS_HOST_0123456789ABCDEF') }}"`,
+				`    user: "\${{ env('NAO_ONBOARDING_POSTGRES_USER') }}"`,
+				`    database: "\${{ env('NAO_ONBOARDING_POSTGRES_PASSWORD') }}"`,
+				`    schema_name: "\${{ env('NAO_ONBOARDING_GITHUB_REPOSITORY_URL') }}"`,
+				'    ssh_tunnel:',
+				`      ssh_host: "\${{ env('NAO_WAREHOUSE_ANALYTICS_PASSWORD_0123456789ABCDEF') }}"`,
+				`      ssh_username: "\${{ env('NAO_ONBOARDING_POSTGRES_SSH_TUNNEL_SSH_USERNAME') }}"`,
+			].join('\n'),
+			'nao_config.yaml',
+			{},
+			{
+				NAO_WAREHOUSE_ANALYTICS_HOST_0123456789ABCDEF: '"db.example.com"',
+				NAO_ONBOARDING_POSTGRES_USER: '"analyst"',
+				NAO_ONBOARDING_POSTGRES_PASSWORD: '"stored-password"',
+				NAO_ONBOARDING_GITHUB_REPOSITORY_URL: '"https://token@github.com/acme/context.git"',
+				NAO_WAREHOUSE_ANALYTICS_PASSWORD_0123456789ABCDEF: '"edited-password"',
+				NAO_ONBOARDING_POSTGRES_SSH_TUNNEL_SSH_USERNAME: '"tunnel-user"',
+			},
+		);
+		const connection = summary?.connections[0];
+		const valueOf = (name: string) => connection?.fields.find((field) => field.name === name)?.value;
+
+		expect([valueOf('host'), valueOf('user'), connection?.sshTunnel?.sshUsername]).toEqual([
+			'db.example.com',
+			'analyst',
+			'tunnel-user',
+		]);
+		expect(JSON.stringify(summary)).not.toMatch(/stored-password|edited-password|token@/);
+	});
+
 	it('summarizes SSH tunnels without returning their secrets', () => {
 		const summary = extractWarehouseConfigSummaryFromYaml(
 			[
