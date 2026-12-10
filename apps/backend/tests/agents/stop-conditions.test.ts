@@ -9,6 +9,7 @@ import {
 	hasRepeatedInvalidToolCalls,
 	hasRepeatedSteps,
 	hasRepeatedToolErrors,
+	hasValidClarification,
 	interactiveStopConditions,
 	MAX_CONSECUTIVE_IDENTICAL_STEPS,
 	MAX_CONSECUTIVE_INVALID_STEPS,
@@ -24,11 +25,11 @@ const createStep = (text: string, toolNames: string[]): StepResult<AgentTools> =
 		toolCalls: toolNames.map((toolName) => ({ toolName, toolCallId: `${toolName}-call`, input: {} })),
 	}) as unknown as StepResult<AgentTools>;
 
-const createInvalidStep = (invalid: boolean): StepResult<AgentTools> =>
+const createInvalidStep = (invalid: boolean, toolName = 'list'): StepResult<AgentTools> =>
 	({
 		text: '',
 		content: [],
-		toolCalls: [{ toolName: 'list', toolCallId: 'list-call', input: {}, invalid }],
+		toolCalls: [{ toolName, toolCallId: `${toolName}-call`, input: {}, invalid }],
 	}) as unknown as StepResult<AgentTools>;
 
 const createCallStep = (toolName: string, input: unknown, providerExecuted?: boolean): StepResult<AgentTools> =>
@@ -99,6 +100,16 @@ describe('hasFollowUpsWithText', () => {
 		const steps = [createStep('Let me check.', ['execute_sql']), createStep('', ['suggest_follow_ups'])];
 
 		expect(await hasFollowUpsWithText({ steps })).toBe(false);
+	});
+});
+
+describe('hasValidClarification', () => {
+	it.each([
+		{ name: 'a valid clarification', step: createInvalidStep(false, 'clarification'), expected: true },
+		{ name: 'an invalid clarification', step: createInvalidStep(true, 'clarification'), expected: false },
+		{ name: 'another tool', step: createInvalidStep(false, 'execute_sql'), expected: false },
+	])('returns $expected after $name', ({ step, expected }) => {
+		expect(hasValidClarification({ steps: [step] })).toBe(expected);
 	});
 });
 
