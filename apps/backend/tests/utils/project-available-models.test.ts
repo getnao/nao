@@ -412,12 +412,34 @@ describe('resolveProviderModel with a project base URL pointing at a private add
 		expect(captured).toEqual([]);
 	});
 
-	it('never sends a key read from the environment to the project base URL', async () => {
+	it.each([
+		{
+			source: 'an ENV-backed project credential',
+			setup: async () =>
+				mocks.getProjectLlmConfigByProvider.mockResolvedValue({
+					...(await mocks.getProjectLlmConfigByProvider()),
+					credentialSource: 'env',
+				}),
+		},
+		{
+			source: 'nao_config.yaml without an api_key',
+			setup: async () => {
+				const { baseUrl } = await mocks.getProjectLlmConfigByProvider();
+				mocks.getProjectLlmConfigByProvider.mockResolvedValue(null);
+				const dir = writeConfig([
+					'llm:',
+					'  providers:',
+					'  - provider: openai-compatible',
+					`    base_url: ${baseUrl}`,
+					'    models:',
+					'    - id: internal-model',
+				]);
+				mocks.getProjectById.mockResolvedValue({ path: dir, envVars: {} });
+			},
+		},
+	])('never sends a key read from the environment to the base URL of $source', async ({ setup }) => {
 		vi.stubEnv('OPENAI_COMPATIBLE_API_KEY', 'env-key');
-		mocks.getProjectLlmConfigByProvider.mockResolvedValue({
-			...(await mocks.getProjectLlmConfigByProvider()),
-			credentialSource: 'env',
-		});
+		await setup();
 
 		await generateWithProjectModel().catch(() => undefined);
 		expect(captured).toEqual([]);

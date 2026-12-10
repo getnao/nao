@@ -238,15 +238,19 @@ export async function getProjectConfigLlm(projectId: string): Promise<ConfigLlm 
 	return readProjectConfigLlm(project.path, (project.envVars as Record<string, string>) ?? {});
 }
 
-/** Credentials from nao_config.yaml, topped up from the environment for whatever it leaves out. */
+/**
+ * Credentials from nao_config.yaml, topped up from the environment for whatever it leaves out.
+ * A key topped up from the environment only goes to the environment's endpoint.
+ */
 function toProviderSettings(configured: ConfigLlmProvider): ProviderSettings {
 	const apiKey = configured.apiKey ?? getEnvApiKey(configured.provider) ?? '';
 	const envBaseURL = getEnvBaseUrl(configured.provider);
+	const usesEnvKey = !configured.apiKey && Boolean(getEnvApiKey(configured.provider));
 
 	return {
 		apiKey,
 		...(envBaseURL && { baseURL: envBaseURL }),
-		...projectEndpointSettings(configured.baseUrl),
+		...(!usesEnvKey && projectEndpointSettings(configured.baseUrl)),
 		...(configured.credentials && { credentials: configured.credentials }),
 	};
 }
