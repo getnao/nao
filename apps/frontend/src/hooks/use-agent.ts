@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useChatId } from './use-chat-id';
 import { useLocalStorage } from './use-local-storage';
 import { usePrevRef } from './use-prev';
+import { reuseUnchangedMessages } from './use-visible-messages';
 import { useMemoObject } from './useMemoObject';
 import type { UseChatHelpers } from '@ai-sdk/react';
 import type { UIMessage } from '@nao/backend/chat';
@@ -709,7 +710,10 @@ export const useSyncMessages = ({ agent }: { agent: AgentState }) => {
 
 	useEffect(() => {
 		if (chat.data?.messages && !agent.isRunning && chat.data.messages !== agentMessagesRef.current) {
-			agent.setMessages(chat.data.messages);
+			const reconciled = reuseUnchangedMessages(agentMessagesRef.current, chat.data.messages);
+			if (reconciled !== agentMessagesRef.current) {
+				agent.setMessages(reconciled);
+			}
 		}
 	}, [chat.data?.messages]); // eslint-disable-line react-hooks/exhaustive-deps
 

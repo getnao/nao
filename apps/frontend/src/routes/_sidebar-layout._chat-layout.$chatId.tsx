@@ -8,7 +8,7 @@ import type { SelectionData } from '@/components/highlight-bubble';
 import type { Chat } from '@/queries/use-chat-query';
 import { NEW_CHAT_ID } from '@/lib/ai';
 import { ChatStoryShortcut } from '@/components/chat-story-shortcut';
-import { StoryViewer } from '@/components/side-panel/story-viewer';
+import { LazyStoryViewer } from '@/components/side-panel/lazy-story-viewer';
 import { DEFAULT_USAGE_SEARCH } from '@/components/settings/usage-route-search';
 import { ChatAccessError } from '@/components/chat-access-error';
 import { ChatArtifactsMenu } from '@/components/chat-artifacts-menu';
@@ -35,7 +35,7 @@ import { useHeight } from '@/hooks/use-height';
 import { ChatMonitoringDialog } from '@/components/chat-monitoring-dialog';
 import { ShareDialog } from '@/components/share-dialog';
 import { usePermissions } from '@/hooks/use-permissions';
-import { trpc } from '@/main';
+import { queryClient, trpc } from '@/main';
 import { SelectionProvider } from '@/contexts/text-selection';
 import { chatPendingCitationStore } from '@/stores/chat-pending-citation';
 import { useTrackViewDuration } from '@/hooks/use-track-view-duration';
@@ -47,6 +47,13 @@ import { cn } from '@/lib/utils';
 const SELECTION_FORK_TYPES: ForkMetadata['type'][] = ['chat_selection', 'chat_question', 'story_selection'];
 
 export const Route = createFileRoute('/_sidebar-layout/_chat-layout/$chatId')({
+	loader: ({ params: { chatId } }) => {
+		if (!chatId || chatId === NEW_CHAT_ID) {
+			return;
+		}
+		void queryClient.prefetchQuery(trpc.chat.get.queryOptions({ chatId }));
+		void queryClient.prefetchQuery(trpc.sharedChat.getShareSettings.queryOptions({ chatId }));
+	},
 	component: RouteComponent,
 });
 
@@ -97,7 +104,7 @@ function ChatPage() {
 	const isOnboardingChat = chat.data?.isOnboarding === true;
 	const shareQuery = useQuery({
 		...trpc.sharedChat.getShareSettings.queryOptions({ chatId }),
-		enabled: !!chat.data && !shouldShowChatError && !isOnboardingChat,
+		enabled: Boolean(chatId) && chatId !== NEW_CHAT_ID && !shouldShowChatError && !isOnboardingChat,
 	});
 	const isChatShared = !isRunning && !!shareQuery.data?.shareId;
 	const currentProject = useQuery(trpc.project.getCurrent.queryOptions());
@@ -147,7 +154,7 @@ function ChatPage() {
 			return;
 		}
 
-		sidePanel.open(<StoryViewer chatId={chatId} storySlug={openStorySlug} />, openStorySlug);
+		sidePanel.open(<LazyStoryViewer chatId={chatId} storySlug={openStorySlug} />, openStorySlug);
 
 		const timer = setTimeout(() => {
 			router.history.replace(router.state.location.href, {

@@ -21,12 +21,11 @@ import {
 	Pencil,
 	Table as TableIcon,
 } from 'lucide-react';
-import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { lazy, memo, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Customized } from 'recharts';
-import { useOptionalAgentContext } from '../../contexts/agent.provider';
+import { useOptionalAgentActions, useAgentRunning } from '../../contexts/agent.provider';
 import { Button } from '../ui/button';
 import { ChartContainer, ChartLegend, ChartLegendContent, ChartTooltip, ChartTooltipContent } from '../ui/chart';
-import { DisplayChartEditDialog } from './display-chart-edit-dialog';
 import { DisplayChartTable } from './display-chart-table';
 import { ChartRangeSelector } from './display-chart-range-selector';
 import { CustomChart } from './custom-chart';
@@ -54,12 +53,16 @@ import { useResizeObserver } from '@/hooks/use-resize-observer';
 import { useStoryIds } from '@/hooks/use-story-ids';
 import { useSidePanelActions } from '@/contexts/side-panel';
 import { useToolCallContext } from '@/contexts/tool-call';
-import { StoryViewer } from '@/components/side-panel/story-viewer';
+import { LazyStoryViewer } from '@/components/side-panel/lazy-story-viewer';
 import { cn } from '@/lib/utils';
 import { ExportDataMenu } from '@/components/export-data-menu';
 import { useSourceQuery } from '@/hooks/use-source-query';
 import { useAppendCustomStoryBlock } from '@/hooks/use-append-custom-story-block';
 import { kitBlockFromConfig } from '@/story-runtime/story-kit/block-config';
+
+const DisplayChartEditDialog = lazy(() =>
+	import('./display-chart-edit-dialog').then((module) => ({ default: module.DisplayChartEditDialog })),
+);
 
 const LEGEND_SCROLL_OFFSET = 120;
 
@@ -67,7 +70,8 @@ type ViewMode = 'chart' | 'data' | 'query';
 
 export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'display_chart'>) => {
 	const { state, input, output, toolCallId } = toolPart;
-	const agent = useOptionalAgentContext();
+	const agent = useOptionalAgentActions();
+	const isAgentRunning = useAgentRunning();
 	const chatId = useChatId();
 	const queryClient = useQueryClient();
 	const { open: openSidePanel, getState: getSidePanelState } = useSidePanelActions();
@@ -111,7 +115,7 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 	const [isDownloading, setIsDownloading] = useState(false);
 	const [classicStoryError, setClassicStoryError] = useState<string | null>(null);
 	const [isEditOpen, setIsEditOpen] = useState(false);
-	const isEditable = Boolean(agent && !agent.isReadonly && !agent.isRunning && isBuiltinChart);
+	const isEditable = Boolean(agent && !agent.isReadonly && !isAgentRunning && isBuiltinChart);
 
 	const { sourceQuery, sourceData, isLoadingRows } = useSourceQuery(chartConfig?.query_id);
 	const sqlQuery = sourceQuery?.input?.sql_query;
@@ -259,7 +263,7 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 				block: { component, props: { queryId: chartConfig.query_id, ...props } },
 			});
 			if (!usingVisibleStory) {
-				openSidePanel(<StoryViewer chatId={chatId} storySlug={targetId} />, targetId);
+				openSidePanel(<LazyStoryViewer chatId={chatId} storySlug={targetId} />, targetId);
 			}
 			return;
 		}
@@ -285,7 +289,7 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 
 		if (!usingVisibleStory) {
 			openSidePanel(
-				<StoryViewer chatId={chatId} storySlug={targetId} initialTabIndex={openTabIndex} />,
+				<LazyStoryViewer chatId={chatId} storySlug={targetId} initialTabIndex={openTabIndex} />,
 				targetId,
 			);
 		}
@@ -432,15 +436,17 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 			)}
 
 			{isEditable && isEditOpen && editableChartConfig && (
-				<DisplayChartEditDialog
-					open={isEditOpen}
-					onOpenChange={setIsEditOpen}
-					toolCallId={toolCallId}
-					config={editableChartConfig}
-					availableColumns={sourceData.columns ?? []}
-					data={sourceData.data ?? []}
-					sourceQuery={sourceQuery ?? undefined}
-				/>
+				<Suspense fallback={null}>
+					<DisplayChartEditDialog
+						open={isEditOpen}
+						onOpenChange={setIsEditOpen}
+						toolCallId={toolCallId}
+						config={editableChartConfig}
+						availableColumns={sourceData.columns ?? []}
+						data={sourceData.data ?? []}
+						sourceQuery={sourceQuery ?? undefined}
+					/>
+				</Suspense>
 			)}
 
 			{viewMode === 'data' ? (
@@ -646,7 +652,16 @@ export const ChartDisplay = memo(function ChartDisplay({
 		[xAxisLabelFormatter, dateFormat],
 	);
 	const xAxisWidth = plotWidth > 0 ? plotWidth : width;
-	const longestLabelLength = Math.max(1, ...data.map((row) => labelFormatter(String(row[xAxisKey])).length));
+	const longestLabelLength = useMemo(() => {
+		let maxLength = 1;
+		for (const row of data) {
+			const length = labelFormatter(String(row[xAxisKey])).length;
+			if (length > maxLength) {
+				maxLength = length;
+			}
+		}
+		return maxLength;
+	}, [data, xAxisKey, labelFormatter]);
 	const categoryAxisLayout =
 		!isPie && xAxisType === 'category'
 			? resolveCategoryAxisLayout(xAxisWidth, data.length, longestLabelLength)

@@ -4,7 +4,7 @@ import { ChevronLeft } from 'lucide-react';
 import type { IntegrationId } from '@/components/settings/integrations';
 
 import { IntegrationStatusBadge } from '@/components/settings/integration-card';
-import { integrations, isIntegrationId, useIntegrationStatuses } from '@/components/settings/integrations';
+import { integrations, useIntegrationStatuses } from '@/components/settings/integrations';
 import { LinkingCodesCard } from '@/components/settings/linking-code-section';
 import { DiscordConfigSection } from '@/components/settings/discord-config-section';
 import { MattermostConfigSection } from '@/components/settings/mattermost-config-section';
@@ -23,7 +23,7 @@ export const Route = createFileRoute('/_sidebar-layout/settings/project/integrat
 			});
 		}
 
-		if (!isIntegrationId(params.integrationId)) {
+		if (!isValidIntegrationId(params.integrationId)) {
 			throw redirect({
 				to: '/settings/project/integrations',
 				search: { tab: 'integrations' },
@@ -32,6 +32,17 @@ export const Route = createFileRoute('/_sidebar-layout/settings/project/integrat
 	},
 	component: IntegrationDetailPage,
 });
+
+function isValidIntegrationId(value: string): value is IntegrationId {
+	return (
+		value === 'slack' ||
+		value === 'teams' ||
+		value === 'telegram' ||
+		value === 'whatsapp' ||
+		value === 'mattermost' ||
+		value === 'discord'
+	);
+}
 
 function IntegrationDetailPage() {
 	const { integrationId } = Route.useParams();
@@ -46,7 +57,7 @@ function IntegrationDetailPage() {
 		});
 	};
 
-	if (!isIntegrationId(integrationId)) {
+	if (!isValidIntegrationId(integrationId)) {
 		return null;
 	}
 

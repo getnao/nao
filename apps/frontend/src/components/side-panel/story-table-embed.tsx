@@ -5,7 +5,7 @@ import { StoryEmbedFallback } from './story-embed-fallback';
 import type { ParsedTableBlock } from '@nao/shared/story-segments';
 
 import { DataTableCard } from '@/components/data-table-card';
-import { TableFormatEditDialog } from '@/components/tool-calls/display-table-edit-dialog';
+import { LazyTableFormatEditDialog } from '@/components/tool-calls/lazy-table-format-edit-dialog';
 import { Button } from '@/components/ui/button';
 import { useStoryEmbedData } from '@/contexts/story-embed-data';
 import { useStoryTableEdit } from '@/contexts/story-table-edit';
@@ -88,7 +88,7 @@ export function StoryTableEditControls({
 			>
 				<Pencil className='size-3 text-muted-foreground/70' />
 			</Button>
-			<TableFormatEditDialog
+			<LazyTableFormatEditDialog
 				open={isEditOpen}
 				onOpenChange={setIsEditOpen}
 				columns={columns}

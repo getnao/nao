@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -211,11 +211,20 @@ function ChatInputBase({
 	adminModeAvailable = true,
 	showsContextWindow = true,
 }: ChatInputBaseProps) {
-	const [inputText, setInputText] = useState('');
+	const inputTextRef = useRef('');
+	const [hasInputText, setHasInputText] = useState(false);
+	const [mentionsActivated, setMentionsActivated] = useState(() => Boolean(initialText));
 	const [managedCreditDialogOpen, setManagedCreditDialogOpen] = useState(false);
 	const [verifiedManagedCreditError, setVerifiedManagedCreditError] = useState<Error>();
 	const [ownCitationStore] = useState(() => new ChatPendingCitationStore());
 	const citationStore = allowQueueing ? chatPendingCitationStore : ownCitationStore;
+	const updateInputText = useCallback((value: string) => {
+		inputTextRef.current = value;
+		setHasInputText(value.trim().length > 0);
+	}, []);
+	const activateMentions = useCallback(() => {
+		setMentionsActivated(true);
+	}, []);
 	const {
 		isRunning,
 		cancelAgent,
@@ -236,8 +245,12 @@ function ChatInputBase({
 	const { canChatWithNaoData, isAdmin, isOrgAdmin } = usePermissions();
 	const { storyCreationEnabled } = useEffectiveUserGroupFeatures();
 	const storyMentionOptions = useStoryMentionOptions(storyCreationEnabled);
+	const pendingStoryReferences = usePendingStoryReferences();
+	const [isDragging, setIsDragging] = useState(false);
+	const mentionsEnabled = mentionsActivated || hasAnyStoryReference(pendingStoryReferences) || isDragging;
 	const { options: storyReferenceOptions, isLoaded: areReferenceableStoriesLoaded } = useStoryReferenceOptions({
 		excludeCurrentChat: true,
+		enabled: mentionsEnabled,
 	});
 	const chatId = useChatId();
 	const citationScope = chatId ?? NEW_CHAT_ID;
@@ -356,7 +369,6 @@ function ChatInputBase({
 	const [micWarning, setMicWarning] = useState(false);
 	const micWarningTimer = useRef(0);
 	const dropZoneRef = useRef<HTMLDivElement>(null);
-	const [isDragging, setIsDragging] = useState(false);
 
 	const focusRequest = useChatInputFocusRequest();
 	useEffect(() => promptRef.current?.focus(), [chatId, promptRef, focusRequest]);
@@ -379,18 +391,29 @@ function ChatInputBase({
 		enabled: !!allowQueueing && variant === 'default',
 		onRestore: (draft) => {
 			if (draft) {
-				setInputText(fillPrompt(draft.text, draft.citations, draft.mentions));
+				if (draft.mentions.length > 0) {
+					setMentionsActivated(true);
+				}
+				updateInputText(fillPrompt(draft.text, draft.citations, draft.mentions));
 				return;
 			}
 			promptRef.current?.clear();
-			setInputText('');
+			updateInputText('');
 		},
 	});
-	const saveDraftOf = (text: string) => {
-		const snapshot = citationStore.getSnapshot();
-		const pendingCitations = snapshot?.chatId === citationScope ? snapshot.citations : [];
-		saveDraft({ ...toMessageCitations(pendingCitations, text), mentions: promptRef.current?.getMentions() ?? [] });
-	};
+	const saveDraftRef = useRef(saveDraft);
+	saveDraftRef.current = saveDraft;
+	const saveDraftOf = useCallback(
+		(text: string) => {
+			const snapshot = citationStore.getSnapshot();
+			const pendingCitations = snapshot?.chatId === citationScope ? snapshot.citations : [];
+			saveDraftRef.current({
+				...toMessageCitations(pendingCitations, text),
+				mentions: promptRef.current?.getMentions() ?? [],
+			});
+		},
+		[citationStore, citationScope, promptRef],
+	);
 
 	const queryClient = useQueryClient();
 	const currentProjectId = project.data?.id;
@@ -417,7 +440,10 @@ function ChatInputBase({
 		[storyReferenceOptions, queryClient, chatId, currentProjectId],
 	);
 
-	const storyFolders = useQuery(trpc.storyFolder.listTree.queryOptions({ archived: false }));
+	const storyFolders = useQuery({
+		...trpc.storyFolder.listTree.queryOptions({ archived: false }),
+		enabled: hasProject && mentionsEnabled,
+	});
 
 	const findFolderReferenceOption = useCallback(
 		(folderId: string): MentionOption | null => {
@@ -440,8 +466,6 @@ function ChatInputBase({
 		[findStoryReferenceOption, findFolderReferenceOption, promptRef],
 	);
 
-	const pendingStoryReferences = usePendingStoryReferences();
-
 	const areReferencesLoaded = areReferenceableStoriesLoaded && storyFolders.isSuccess;
 
 	useEffect(() => {
@@ -460,7 +484,7 @@ function ChatInputBase({
 		}
 
 		chatInputRestoreStore.clear();
-		setInputText(fillPrompt(chatInputRestore.text, chatInputRestore.citations, chatInputRestore.mentions));
+		updateInputText(fillPrompt(chatInputRestore.text, chatInputRestore.citations, chatInputRestore.mentions));
 		attachmentUpload.clearAttachments();
 		attachmentUpload.restoreDocuments(chatInputRestore.documents);
 
@@ -599,7 +623,7 @@ function ChatInputBase({
 				const mentions = toContextMentions(currentMentions);
 				setMentions(mentions);
 				promptRef.current?.clear();
-				setInputText('');
+				updateInputText('');
 				saveDraft(EMPTY_CHAT_DRAFT);
 
 				const { images, documents } = attachmentUpload.getPayload();
@@ -624,6 +648,7 @@ function ChatInputBase({
 			runGuardedAgentSend,
 			submitQueuedMessageWithGuard,
 			steerOnEnter,
+			updateInputText,
 			saveDraft,
 		],
 	);
@@ -645,14 +670,14 @@ function ChatInputBase({
 		if (typeof initialText !== 'string') {
 			return;
 		}
-		setInputText(fillPrompt(initialText, initialCitations));
+		updateInputText(fillPrompt(initialText, initialCitations));
 		promptRef.current?.focus();
-	}, [initialText, initialCitations, fillPrompt, promptRef]);
+	}, [initialText, initialCitations, fillPrompt, promptRef, updateInputText]);
 
 	const handleSubmitMessage = async (e: FormEvent) => {
 		e.preventDefault();
 		const mentions = promptRef.current?.getMentions() ?? [];
-		await submitMessage(inputText, mentions);
+		await submitMessage(promptRef.current?.getValue() ?? inputTextRef.current, mentions);
 	};
 	const pendingCitations = useChatPendingCitations(citationStore, citationScope);
 	const removePendingCitation = useCallback(
@@ -680,11 +705,14 @@ function ChatInputBase({
 		[pendingCitations],
 	);
 	const openCitation = useOpenCitation();
-	const isInputEmpty = !inputText.trim() && !attachmentUpload.hasAttachments;
+	const isInputEmpty = !hasInputText && !attachmentUpload.hasAttachments;
 
-	const skills = useQuery({ ...trpc.skill.list.queryOptions(), enabled: hasProject });
+	const skills = useQuery({ ...trpc.skill.list.queryOptions(), enabled: hasProject && mentionsEnabled });
 	const canManagePersonalSkills = useCanManagePersonalSkills();
-	const databaseObjects = useQuery({ ...trpc.project.getDatabaseObjects.queryOptions(), enabled: hasProject });
+	const databaseObjects = useQuery({
+		...trpc.project.getDatabaseObjects.queryOptions(),
+		enabled: hasProject && mentionsEnabled,
+	});
 	const hasSkills = hasProject && Boolean(skills.data?.length);
 	const canCreateSkill = hasProject && canManagePersonalSkills;
 	const [isNewSkillOpen, setIsNewSkillOpen] = useState(false);
@@ -703,28 +731,46 @@ function ChatInputBase({
 
 	const handleEditQueuedMessage = useCallback(
 		({ text, citations }: QueuedMessage) => {
-			setInputText(fillPrompt(text, citations));
+			updateInputText(fillPrompt(text, citations));
 			promptRef.current?.focus();
 		},
-		[fillPrompt, promptRef],
+		[fillPrompt, promptRef, updateInputText],
 	);
 
 	const openMentionMenu = useCallback(
 		(trigger: string) => {
+			activateMentions();
 			if (promptRef.current) {
 				openMentionMenuAtEnd(promptRef.current, trigger);
 			}
 		},
-		[promptRef],
+		[promptRef, activateMentions],
 	);
 
 	const openReferenceMenu = useCallback(
 		(rootId: string) => {
+			activateMentions();
 			if (promptRef.current) {
 				openReferenceMenuAtEnd(promptRef.current, rootId);
 			}
 		},
-		[promptRef],
+		[promptRef, activateMentions],
+	);
+
+	const handlePromptChange = useCallback(
+		(value: string) => {
+			if (value.length > 0) {
+				setMentionsActivated(true);
+			}
+			updateInputText(value);
+			saveDraftOf(value);
+		},
+		[updateInputText, saveDraftOf],
+	);
+
+	const newSkillDialog = useMemo(
+		() => ({ isOpen: isNewSkillOpen, onOpenChange: setIsNewSkillOpen }),
+		[isNewSkillOpen],
 	);
 
 	const sendWithClickModifier = (event: React.MouseEvent<HTMLButtonElement>) => {
@@ -761,10 +807,7 @@ function ChatInputBase({
 					/>
 					<BudgetBanner />
 					{allowQueueing && !isAdminMode && (
-						<ChatInputSuggestions
-							storyCreationEnabled={storyCreationEnabled}
-							isHidden={inputText.trim().length > 0}
-						/>
+						<ChatInputSuggestions storyCreationEnabled={storyCreationEnabled} isHidden={hasInputText} />
 					)}
 				</>
 			)}
@@ -814,14 +857,12 @@ function ChatInputBase({
 						promptRef={promptRef}
 						placeholder={effectivePlaceholder}
 						storyCreationEnabled={storyCreationEnabled}
+						mentionsEnabled={mentionsEnabled}
 						citationOptions={citationPills.options}
-						onChange={(value) => {
-							setInputText(value);
-							saveDraftOf(value);
-						}}
-						onEnter={(value, mentions) => submitMessage(value, mentions)}
+						onChange={handlePromptChange}
+						onEnter={submitMessage}
 						onMentionDeleted={citationPills.handleMentionDeleted}
-						newSkillDialog={{ isOpen: isNewSkillOpen, onOpenChange: setIsNewSkillOpen }}
+						newSkillDialog={newSkillDialog}
 					/>
 
 					<input
@@ -863,6 +904,7 @@ function ChatInputBase({
 									onOpenMentionMenu={openMentionMenu}
 									onOpenReferenceMenu={openReferenceMenu}
 									onFocusPrompt={() => promptRef.current?.focus()}
+									onMenuOpen={activateMentions}
 								/>
 							)}
 
@@ -1045,6 +1087,7 @@ function ChatInputPlusMenu({
 	onOpenMentionMenu,
 	onOpenReferenceMenu,
 	onFocusPrompt,
+	onMenuOpen,
 }: {
 	hasDatabases: boolean;
 	hasStoryReferences: boolean;
@@ -1062,6 +1105,7 @@ function ChatInputPlusMenu({
 	onOpenMentionMenu: (trigger: string) => void;
 	onOpenReferenceMenu: (rootId: string) => void;
 	onFocusPrompt: () => void;
+	onMenuOpen: () => void;
 }) {
 	const pendingActionRef = useRef<(() => void) | null>(null);
 
@@ -1081,7 +1125,13 @@ function ChatInputPlusMenu({
 	};
 
 	return (
-		<DropdownMenu>
+		<DropdownMenu
+			onOpenChange={(open) => {
+				if (open) {
+					onMenuOpen();
+				}
+			}}
+		>
 			<DropdownMenuTrigger asChild>
 				<button
 					type='button'

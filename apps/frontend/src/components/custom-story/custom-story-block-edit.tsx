@@ -1,11 +1,10 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useMemo } from 'react';
+import { lazy, Suspense, useMemo } from 'react';
 import type { ColumnConditionalFormats } from '@nao/shared/conditional-formatting';
 import type { StoryBlockChartConfig, StoryBlockEditPayload, StoryTableFormatEditRequest } from '@nao/shared/story-app';
 import type { StoryTheme } from '@nao/shared/story-theme';
 
-import { ChartConfigEditDialog } from '@/components/tool-calls/display-chart-edit-dialog';
-import { TableFormatEditDialog } from '@/components/tool-calls/display-table-edit-dialog';
+import { LazyTableFormatEditDialog } from '@/components/tool-calls/lazy-table-format-edit-dialog';
 import {
 	diffKitBlock,
 	fromDialogConfig,
@@ -14,6 +13,12 @@ import {
 	toHexColors,
 } from '@/lib/story-kit-block-edit';
 import { trpc } from '@/main';
+
+const ChartConfigEditDialog = lazy(() =>
+	import('@/components/tool-calls/display-chart-edit-dialog').then((module) => ({
+		default: module.ChartConfigEditDialog,
+	})),
+);
 
 const BLOCK_EDIT_DESCRIPTION = 'Changes are saved to the story as a new version.';
 const TABLE_FORMAT_EDIT_DESCRIPTION = `Apply conditional formatting to columns. ${BLOCK_EDIT_DESCRIPTION}`;
@@ -44,13 +49,15 @@ export function CustomStoryBlockEditDialog({ target, theme, onClose }: CustomSto
 		return null;
 	}
 	return (
-		<ChartConfigEditDialog
-			{...edit}
-			open
-			onOpenChange={closeOnDismiss(onClose)}
-			description={BLOCK_EDIT_DESCRIPTION}
-			previewTheme={theme}
-		/>
+		<Suspense fallback={null}>
+			<ChartConfigEditDialog
+				{...edit}
+				open
+				onOpenChange={closeOnDismiss(onClose)}
+				description={BLOCK_EDIT_DESCRIPTION}
+				previewTheme={theme}
+			/>
+		</Suspense>
 	);
 }
 
@@ -65,7 +72,7 @@ export function CustomStoryTableFormatDialog({ target, onClose }: CustomStoryTab
 		return null;
 	}
 	return (
-		<TableFormatEditDialog
+		<LazyTableFormatEditDialog
 			{...edit}
 			open
 			onOpenChange={closeOnDismiss(onClose)}

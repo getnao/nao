@@ -4,19 +4,18 @@ import { useMutation } from '@tanstack/react-query';
 import { Code, Copy, Download, Layers, Palette, PanelRight, Table as TableIcon } from 'lucide-react';
 import { ToolCallWrapper } from './tool-call-wrapper';
 import { ToolOutputFallback } from './tool-output-fallback';
-import { TableFormatEditDialog } from './display-table-edit-dialog';
+import { LazyTableFormatEditDialog } from './lazy-table-format-edit-dialog';
 import { SqlQueryDisplay } from './sql-query-display';
 import { SqlResultDisplay } from './sql-result-display';
 import type { ActionButton } from './tool-call-wrapper';
 import type { ToolCallComponentProps } from '.';
 import type { ColumnConditionalFormats } from '@nao/shared/conditional-formatting';
 import type { DataExportFormat } from '@/components/export-data-menu';
-import { useOptionalAgentContext } from '@/contexts/agent.provider';
+import { useAgentRunning, useOptionalAgentActions } from '@/contexts/agent.provider';
 import { useSidePanelActions } from '@/contexts/side-panel';
 import { useLoadAllQueryRows, useQueryRowsSource } from '@/hooks/use-query-rows';
 import { useToolCallContext } from '@/contexts/tool-call';
-import { SemanticQuerySidePanelContent } from '@/components/side-panel/semantic-query-editor';
-import { SidePanelContent } from '@/components/side-panel/sql-editor';
+import { LazySemanticQueryPanel, LazySqlEditorPanel } from '@/components/side-panel/lazy-sql-editor';
 import { isSemanticSourceQuery, semanticQueryAsSql } from '@/lib/execute-sql-messages';
 import { trpc } from '@/main';
 
@@ -30,9 +29,10 @@ export const ExecuteSemanticQueryToolCall = ({
 	const [isFormatOpen, setIsFormatOpen] = useState(false);
 	const { isSettled } = useToolCallContext();
 	const { open: openSidePanel } = useSidePanelActions();
-	const agent = useOptionalAgentContext();
+	const agent = useOptionalAgentActions();
+	const isAgentRunning = useAgentRunning();
 	const chatId = agent?.chatId;
-	const isEditable = Boolean(agent && !agent.isReadonly && !agent.isRunning && output?.id);
+	const isEditable = Boolean(agent && !agent.isReadonly && !isAgentRunning && output?.id);
 	const logDownload = useMutation(trpc.analyticsEvent.logChatDownload.mutationOptions());
 	const rowsSource = useQueryRowsSource(toolCallId, output);
 	const loadAllRows = useLoadAllQueryRows(rowsSource);
@@ -44,9 +44,14 @@ export const ExecuteSemanticQueryToolCall = ({
 		const sourceQuery = { ...semanticQueryAsSql(input, output), toolCallId };
 		openSidePanel(
 			isSemanticSourceQuery(sourceQuery) ? (
-				<SemanticQuerySidePanelContent sourceQuery={sourceQuery} editable={isEditable} />
+				<LazySemanticQueryPanel sourceQuery={sourceQuery} editable={isEditable} />
 			) : (
-				<SidePanelContent input={sourceQuery.input!} output={output} toolCallId={toolCallId} editable={false} />
+				<LazySqlEditorPanel
+					input={sourceQuery.input!}
+					output={output}
+					toolCallId={toolCallId}
+					editable={false}
+				/>
 			),
 		);
 	};
@@ -148,7 +153,7 @@ export const ExecuteSemanticQueryToolCall = ({
 			) : output ? (
 				<>
 					<SqlResultDisplay output={output} rowsSource={rowsSource} conditionalFormats={conditionalFormats} />
-					<TableFormatEditDialog
+					<LazyTableFormatEditDialog
 						open={isFormatOpen}
 						onOpenChange={setIsFormatOpen}
 						columns={output.columns}

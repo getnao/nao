@@ -1,7 +1,7 @@
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 
 import type { UserGroupsPageTab } from '@/components/settings/user-groups-table';
-import { resolveUserGroupsPageTab, UserGroupsTable } from '@/components/settings/user-groups-table';
+import { UserGroupsTable } from '@/components/settings/user-groups-table';
 import { ReadOnlyProjectUsers } from '@/components/settings/project-users-table';
 import { usePermissions } from '@/hooks/use-permissions';
 
@@ -10,10 +10,14 @@ export const Route = createFileRoute('/_sidebar-layout/settings/project/user-gro
 		title: 'Users & Groups',
 	},
 	validateSearch: (search: Record<string, unknown>): { tab: UserGroupsPageTab } => ({
-		tab: resolveUserGroupsPageTab(search.tab),
+		tab: resolvePageTab(search.tab),
 	}),
 	component: UserGroupsPage,
 });
+
+function resolvePageTab(value: unknown): UserGroupsPageTab {
+	return value === 'groups' || value === 'security' || value === 'users' ? value : 'users';
+}
 
 function UserGroupsPage() {
 	const { isAdmin } = usePermissions();
