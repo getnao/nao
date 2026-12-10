@@ -3,13 +3,14 @@ import { MockLanguageModelV3 } from 'ai/test';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
+import clarification from '../../src/agents/tools/clarification';
+
 import {
 	hasFollowUpsWithText,
 	hasRepeatedIdenticalToolCalls,
 	hasRepeatedInvalidToolCalls,
 	hasRepeatedSteps,
 	hasRepeatedToolErrors,
-	hasValidClarification,
 	interactiveStopConditions,
 	MAX_CONSECUTIVE_IDENTICAL_STEPS,
 	MAX_CONSECUTIVE_INVALID_STEPS,
@@ -25,11 +26,11 @@ const createStep = (text: string, toolNames: string[]): StepResult<AgentTools> =
 		toolCalls: toolNames.map((toolName) => ({ toolName, toolCallId: `${toolName}-call`, input: {} })),
 	}) as unknown as StepResult<AgentTools>;
 
-const createInvalidStep = (invalid: boolean, toolName = 'list'): StepResult<AgentTools> =>
+const createInvalidStep = (invalid: boolean): StepResult<AgentTools> =>
 	({
 		text: '',
 		content: [],
-		toolCalls: [{ toolName, toolCallId: `${toolName}-call`, input: {}, invalid }],
+		toolCalls: [{ toolName: 'list', toolCallId: 'list-call', input: {}, invalid }],
 	}) as unknown as StepResult<AgentTools>;
 
 const createCallStep = (toolName: string, input: unknown, providerExecuted?: boolean): StepResult<AgentTools> =>
@@ -60,7 +61,10 @@ describe('interactiveStopConditions', () => {
 			},
 		});
 		const result = streamText({
-			model: alwaysQueryingModel(),
+			model: toolCallingModel((callIndex) => ({
+				toolName: 'execute_sql',
+				input: JSON.stringify({ sql_query: `SELECT ${callIndex}` }),
+			})),
 			tools: { execute_sql: failingSql },
 			stopWhen: interactiveStopConditions,
 			prompt: 'go',
@@ -68,6 +72,36 @@ describe('interactiveStopConditions', () => {
 		await result.consumeStream();
 
 		expect((await result.steps).length).toBe(MAX_TOOL_ERRORS_PER_TURN);
+	});
+
+	it('lets the model retry a clarification whose arguments fail to parse, then ends the turn', async () => {
+		const model = toolCallingModel((callIndex) => ({
+			toolName: 'clarification',
+			input: callIndex === 1 ? MALFORMED_CLARIFICATION_INPUT : JSON.stringify({ question: 'Which churn?' }),
+		}));
+		const result = streamText({
+			model,
+			tools: { clarification },
+			stopWhen: interactiveStopConditions,
+			prompt: 'go',
+		});
+		await result.consumeStream();
+
+		expect((await result.steps).length).toBe(2);
+		expect(JSON.stringify(model.doStreamCalls[1].prompt)).toContain('Invalid input for tool clarification');
+	});
+
+	it('ends the turn when every clarification fails to parse', async () => {
+		const model = toolCallingModel(() => ({ toolName: 'clarification', input: MALFORMED_CLARIFICATION_INPUT }));
+		const result = streamText({
+			model,
+			tools: { clarification },
+			stopWhen: interactiveStopConditions,
+			prompt: 'go',
+		});
+		await result.consumeStream();
+
+		expect((await result.steps).length).toBe(MAX_CONSECUTIVE_INVALID_STEPS);
 	});
 });
 
@@ -100,16 +134,6 @@ describe('hasFollowUpsWithText', () => {
 		const steps = [createStep('Let me check.', ['execute_sql']), createStep('', ['suggest_follow_ups'])];
 
 		expect(await hasFollowUpsWithText({ steps })).toBe(false);
-	});
-});
-
-describe('hasValidClarification', () => {
-	it.each([
-		{ name: 'a valid clarification', step: createInvalidStep(false, 'clarification'), expected: true },
-		{ name: 'an invalid clarification', step: createInvalidStep(true, 'clarification'), expected: false },
-		{ name: 'another tool', step: createInvalidStep(false, 'execute_sql'), expected: false },
-	])('returns $expected after $name', ({ step, expected }) => {
-		expect(hasValidClarification({ steps: [step] })).toBe(expected);
 	});
 });
 
@@ -240,8 +264,12 @@ describe('hasRepeatedSteps', () => {
 	});
 });
 
-/** A model that answers every step with a new `execute_sql` call, like one retrying failing queries forever. */
-function alwaysQueryingModel() {
+/** What Claude Sonnet 5 sends when it mixes XML parameter tags into the JSON of `options`. */
+const MALFORMED_CLARIFICATION_INPUT =
+	'{"question": "Which churn?", "options": \n<parameter name="option">Lapsed customers, "option": "Repeat rate"}';
+
+/** A model that answers every step with a new tool call, like one that never stops on its own. */
+function toolCallingModel(nextCall: (callIndex: number) => { toolName: string; input: string }) {
 	let callIndex = 0;
 	return new MockLanguageModelV3({
 		doStream: async () => {
@@ -251,12 +279,7 @@ function alwaysQueryingModel() {
 				stream: new ReadableStream({
 					start(controller) {
 						controller.enqueue({ type: 'stream-start', warnings: [] });
-						controller.enqueue({
-							type: 'tool-call',
-							toolCallId,
-							toolName: 'execute_sql',
-							input: JSON.stringify({ sql_query: `SELECT ${callIndex}` }),
-						});
+						controller.enqueue({ type: 'tool-call', toolCallId, ...nextCall(callIndex) });
 						controller.enqueue({
 							type: 'finish',
 							finishReason: { unified: 'tool-calls', raw: 'tool_use' },
