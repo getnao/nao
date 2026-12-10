@@ -63,6 +63,14 @@ describe('FollowUpSuggestions', () => {
 		expect(highlight?.style.top).toBe('72px');
 	});
 
+	it('shows a repeated suggestion once, so the arrow keys can reach the ones after it', () => {
+		renderSuggestions({ ...TOOL_PART, input: { suggestions: ['By region', 'By region', 'By month'] } });
+		act(() => followUpSuggestionsStore.setPrompt('chat-1', 'By region'));
+
+		expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['By region', 'By month']);
+		expect(followUpSuggestionsStore.getNext('chat-1', 1)).toBe('By month');
+	});
+
 	it('stops offering its suggestions to the chat input once it unmounts', () => {
 		const { unmount } = renderSuggestions();
 		expect(followUpSuggestionsStore.getNext('chat-1', 1)).toBe('By region');
@@ -72,10 +80,10 @@ describe('FollowUpSuggestions', () => {
 	});
 });
 
-function renderSuggestions() {
+function renderSuggestions(toolPart = TOOL_PART) {
 	return render(
 		<SetChatInputCallbackProvider>
-			<FollowUpSuggestions toolPart={TOOL_PART} />
+			<FollowUpSuggestions toolPart={toolPart} />
 		</SetChatInputCallbackProvider>,
 	);
 }

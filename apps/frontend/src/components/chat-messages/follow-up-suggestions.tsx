@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from 'react';
+import { useLayoutEffect, useMemo, useRef } from 'react';
 import { CornerDownRight } from 'lucide-react';
 import { Button } from '../ui/button';
 import type { UIToolPart } from '@nao/backend/chat';
@@ -15,7 +15,8 @@ export const FollowUpSuggestions = ({ toolPart }: { toolPart: UIToolPart<'sugges
 	return <FollowUpSuggestionList suggestions={toolPart.input.suggestions} />;
 };
 
-function FollowUpSuggestionList({ suggestions }: { suggestions: string[] }) {
+function FollowUpSuggestionList({ suggestions: allSuggestions }: { suggestions: string[] }) {
+	const suggestions = useMemo(() => [...new Set(allSuggestions)], [allSuggestions]);
 	const setPromptCallback = useSetChatInputCallback();
 	const chatId = useChatId();
 	const highlightedIndex = useHighlightedFollowUpIndex(chatId);
