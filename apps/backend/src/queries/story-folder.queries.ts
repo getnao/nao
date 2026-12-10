@@ -2,22 +2,26 @@ import { SHARED_WITH_ME_FOLDER_ID } from '@nao/shared';
 import type { FolderVisibility } from '@nao/shared/types';
 import { and, asc, count, desc, eq, inArray, isNotNull, isNull, not, or, type SQL, sql } from 'drizzle-orm';
 
-import s, { type DBStoryFolder } from '../db/abstractSchema';
+import s, { type DBStoryDelivery, type DBStoryFolder } from '../db/abstractSchema';
 import { db, type DBExecutor, type DBTransaction } from '../db/db';
 import dbConfig, { Dialect } from '../db/dbConfig';
 import { withKeyedLock } from '../utils/keyed-lock';
 import { listLockedUserGroupIds } from './locked-user-groups';
 import {
 	getSharedStoryAllowedGroupIds,
+	getSharedStoryAllowedGroupIdsSqlite,
 	getSharedStoryAllowedUserIds,
+	getSharedStoryAllowedUserIdsSqlite,
 	getSharedStoryInfo,
+	getSharedStoryInfoSqlite,
 	listAdminsSeeingSharedStory,
+	listAdminsSeeingSharedStorySqlite,
 	sharedStoryGrantsUser,
 } from './shared-story.queries';
-import { getStoryOwnerId } from './story.queries';
+import { getStoryOwnerId, getStoryOwnerIdSqlite } from './story.queries';
 import * as storyDeliveryQueries from './story-delivery.queries';
 import type { ReferenceableStoryFilters } from './story-reference.queries';
-import { listUserIdsInGroups } from './user-group.queries';
+import { listUserIdsInGroups, listUserIdsInGroupsSqlite } from './user-group.queries';
 
 type FolderStoryFilters = Pick<ReferenceableStoryFilters, 'folderIds' | 'excludedFolderIds' | 'sharedWithMeOnly'>;
 
@@ -371,12 +375,30 @@ function audienceGroupIds(audience: FolderAudience): string[] {
 }
 
 export async function getFolderById(id: string, executor: DBExecutor = db): Promise<DBStoryFolder | null> {
-	const [row] = await executor.select().from(s.storyFolder).where(eq(s.storyFolder.id, id)).limit(1).execute();
+	const [row] = await selectFolder(id, executor).execute();
 	return row ?? null;
 }
 
+export function getFolderByIdSqlite(id: string, transaction: DBTransaction): DBStoryFolder | null {
+	return selectFolder(id, transaction).get() ?? null;
+}
+
+function selectFolder(id: string, executor: DBExecutor) {
+	return executor.select().from(s.storyFolder).where(eq(s.storyFolder.id, id)).limit(1);
+}
+
 export async function ensurePrivateRoot(userId: string, projectId: string, executor: DBExecutor = db): Promise<string> {
-	const [folder] = await executor
+	const [folder] = await upsertPrivateRoot(userId, projectId, executor).execute();
+
+	return folder!.id;
+}
+
+export function ensurePrivateRootSqlite(userId: string, projectId: string, transaction: DBTransaction): string {
+	return upsertPrivateRoot(userId, projectId, transaction).get()!.id;
+}
+
+function upsertPrivateRoot(userId: string, projectId: string, executor: DBExecutor) {
+	return executor
 		.insert(s.storyFolder)
 		.values({
 			ownerId: userId,
@@ -391,10 +413,7 @@ export async function ensurePrivateRoot(userId: string, projectId: string, execu
 			targetWhere: sql`${s.storyFolder.systemType} = 'private_folder'`,
 			set: { ownerId: userId },
 		})
-		.returning({ id: s.storyFolder.id })
-		.execute();
-
-	return folder!.id;
+		.returning({ id: s.storyFolder.id });
 }
 
 export async function saveStoryInPrivateRoot(
@@ -798,16 +817,48 @@ async function placeStoryInFolder(
 	);
 }
 
+/**
+ * Same as `moveStoryToFolder` between two private folders, inside the caller's SQLite transaction: the story stays
+ * private, so it only loses a project-wide share and its delivery keeps to whom the share still reaches.
+ */
+export function moveStoryBetweenPrivateFoldersSqlite(
+	storyId: string,
+	folderId: string,
+	projectId: string,
+	transaction: DBTransaction,
+): void {
+	setStoryFolderSqlite(storyId, folderId, transaction);
+	const unshared = deleteProjectWideShares([storyId], transaction).all();
+	storyDeliveryQueries.disableAndResetRecipientsSqlite(
+		unshared.map((share) => share.storyId),
+		transaction,
+	);
+	keepDeliveryRecipientsWithinShareSqlite([storyId], projectId, transaction);
+}
+
 /** Files the story without touching who it is shared with, for callers that already set that access. */
 export async function setStoryFolder(
 	storyId: string,
 	folderId: string | null,
 	executor: DBExecutor = db,
 ): Promise<void> {
-	await executor.delete(s.storyFolderItem).where(eq(s.storyFolderItem.storyId, storyId)).execute();
+	await deleteStoryFolderItem(storyId, executor).execute();
 	if (folderId) {
-		await executor.insert(s.storyFolderItem).values({ storyId, folderId }).execute();
+		await insertStoryFolderItem(storyId, folderId, executor).execute();
 	}
+}
+
+function setStoryFolderSqlite(storyId: string, folderId: string, transaction: DBTransaction): void {
+	deleteStoryFolderItem(storyId, transaction).run();
+	insertStoryFolderItem(storyId, folderId, transaction).run();
+}
+
+function deleteStoryFolderItem(storyId: string, executor: DBExecutor) {
+	return executor.delete(s.storyFolderItem).where(eq(s.storyFolderItem.storyId, storyId));
+}
+
+function insertStoryFolderItem(storyId: string, folderId: string, executor: DBExecutor) {
+	return executor.insert(s.storyFolderItem).values({ storyId, folderId });
 }
 
 /**
@@ -871,11 +922,7 @@ async function propagateShareChange(
 			}
 		}
 	} else {
-		const unsharedProjectWide = await executor
-			.delete(s.sharedStory)
-			.where(and(inArray(s.sharedStory.storyId, storyIds), eq(s.sharedStory.visibility, 'project')))
-			.returning({ storyId: s.sharedStory.storyId })
-			.execute();
+		const unsharedProjectWide = await deleteProjectWideShares(storyIds, executor).execute();
 		const unsharedFromGroups = await revokeTeamGroups(storyIds, projectId, removedGroupIds, executor);
 		await storyDeliveryQueries.disableAndResetRecipients(
 			[...unsharedProjectWide.map((share) => share.storyId), ...unsharedFromGroups],
@@ -906,22 +953,70 @@ export async function keepDeliveryRecipientsWithinShare(
 		]);
 		const unreachedUserIds = delivery.recipientUserIds.filter((userId) => !reachedUserIds.has(userId));
 		const adminIds = share ? await listAdminsSeeingSharedStory(share.id, unreachedUserIds, executor) : [];
-		const userIds = delivery.recipientUserIds.filter(
-			(userId) => reachedUserIds.has(userId) || adminIds.includes(userId),
-		);
-		const groupIds = delivery.recipientGroupIds.filter((groupId) => allowedGroupIds.includes(groupId));
-		if (
-			userIds.length === delivery.recipientUserIds.length &&
-			groupIds.length === delivery.recipientGroupIds.length
-		) {
+		const recipients = deliveryRecipientsWithinShare(delivery, { reachedUserIds, adminIds, allowedGroupIds });
+		if (!recipients) {
 			continue;
 		}
-		if (userIds.length === 0 && groupIds.length === 0) {
+		if (recipients.userIds.length === 0 && recipients.groupIds.length === 0) {
 			await storyDeliveryQueries.disableAndResetRecipients([storyId], executor);
 		} else {
-			await storyDeliveryQueries.setRecipients(storyId, { userIds, groupIds }, executor);
+			await storyDeliveryQueries.setRecipients(storyId, recipients, executor);
 		}
 	}
+}
+
+function keepDeliveryRecipientsWithinShareSqlite(
+	storyIds: string[],
+	projectId: string,
+	transaction: DBTransaction,
+): void {
+	for (const storyId of storyIds) {
+		const delivery = storyDeliveryQueries.getByStoryIdSqlite(storyId, transaction);
+		if (delivery?.recipientMode !== 'specific') {
+			continue;
+		}
+		const share = getSharedStoryInfoSqlite(storyId, projectId, transaction);
+		const allowedUserIds = share ? getSharedStoryAllowedUserIdsSqlite(share.id, transaction) : [];
+		const allowedGroupIds = share ? getSharedStoryAllowedGroupIdsSqlite(share.id, transaction) : [];
+		const reachedUserIds = new Set([
+			...allowedUserIds,
+			...listUserIdsInGroupsSqlite(allowedGroupIds, transaction),
+			getStoryOwnerIdSqlite(storyId, transaction),
+		]);
+		const unreachedUserIds = delivery.recipientUserIds.filter((userId) => !reachedUserIds.has(userId));
+		const adminIds = share ? listAdminsSeeingSharedStorySqlite(share.id, unreachedUserIds, transaction) : [];
+		const recipients = deliveryRecipientsWithinShare(delivery, { reachedUserIds, adminIds, allowedGroupIds });
+		if (!recipients) {
+			continue;
+		}
+		if (recipients.userIds.length === 0 && recipients.groupIds.length === 0) {
+			storyDeliveryQueries.disableAndResetRecipientsSqlite([storyId], transaction);
+		} else {
+			storyDeliveryQueries.setRecipientsSqlite(storyId, recipients, transaction);
+		}
+	}
+}
+
+/** The delivery's recipients the share still reaches, or `null` when it reaches them all. */
+function deliveryRecipientsWithinShare(
+	delivery: Pick<DBStoryDelivery, 'recipientUserIds' | 'recipientGroupIds'>,
+	reach: { reachedUserIds: Set<string | undefined>; adminIds: string[]; allowedGroupIds: string[] },
+): { userIds: string[]; groupIds: string[] } | null {
+	const userIds = delivery.recipientUserIds.filter(
+		(userId) => reach.reachedUserIds.has(userId) || reach.adminIds.includes(userId),
+	);
+	const groupIds = delivery.recipientGroupIds.filter((groupId) => reach.allowedGroupIds.includes(groupId));
+	if (userIds.length === delivery.recipientUserIds.length && groupIds.length === delivery.recipientGroupIds.length) {
+		return null;
+	}
+	return { userIds, groupIds };
+}
+
+function deleteProjectWideShares(storyIds: string[], executor: DBExecutor) {
+	return executor
+		.delete(s.sharedStory)
+		.where(and(inArray(s.sharedStory.storyId, storyIds), eq(s.sharedStory.visibility, 'project')))
+		.returning({ storyId: s.sharedStory.storyId });
 }
 
 /** A team folder shares its stories with its groups only, keeping the people they were already shared with. */
@@ -1023,13 +1118,20 @@ export async function getStoryFolderItem(
 	storyId: string,
 	executor: DBExecutor = db,
 ): Promise<{ folderId: string } | null> {
-	const [row] = await executor
+	const [row] = await selectStoryFolderItem(storyId, executor).execute();
+	return row ?? null;
+}
+
+export function getStoryFolderItemSqlite(storyId: string, transaction: DBTransaction): { folderId: string } | null {
+	return selectStoryFolderItem(storyId, transaction).get() ?? null;
+}
+
+function selectStoryFolderItem(storyId: string, executor: DBExecutor) {
+	return executor
 		.select({ folderId: s.storyFolderItem.folderId })
 		.from(s.storyFolderItem)
 		.where(eq(s.storyFolderItem.storyId, storyId))
-		.limit(1)
-		.execute();
-	return row ?? null;
+		.limit(1);
 }
 
 export async function listFolderItemsForProject(
