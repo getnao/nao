@@ -155,13 +155,14 @@ describe('WarehouseConnectionCredentials', () => {
 		password = screen.getByLabelText('Password');
 		expect((user as HTMLInputElement).value).toBe('analytics-user');
 		expect((user as HTMLInputElement).type).toBe('text');
-		expect((schema as HTMLInputElement).placeholder).toBe('Not configured');
+		expect((schema as HTMLInputElement).placeholder).toBe('All accessible schemas');
+		expect((schema as HTMLInputElement).readOnly).toBe(true);
+		expect(schema.getAttribute('title')).toBe('This setting affects synced tables and isn’t editable here.');
 		pasteText(password, 'new•secret');
 		password = screen.getByLabelText('Password');
 		const revealPassword = screen.getByRole('button', { name: 'Show password' });
 		fireEvent.click(revealPassword);
 		expect((password as HTMLInputElement).type).toBe('text');
-		fireEvent.change(schema, { target: { value: 'private' } });
 		await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(true));
 		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
@@ -169,7 +170,7 @@ describe('WarehouseConnectionCredentials', () => {
 			expect(mocks.updateCredentials.mock.calls[0]?.[0]).toEqual({
 				connectionName: 'analytics',
 				configHash: 'a'.repeat(64),
-				values: { password: 'new•secret', schema_name: 'private' },
+				values: { password: 'new•secret' },
 			}),
 		);
 		await screen.findByRole('button', { name: 'Saved!' });
@@ -192,20 +193,19 @@ describe('WarehouseConnectionCredentials', () => {
 		expect(screen.queryByRole('button', { name: 'Replace Password' })).toBeNull();
 		expect((user as HTMLInputElement).value).toBe('analytics-user');
 		expect((schema as HTMLInputElement).value).toBe('');
-		expect((schema as HTMLInputElement).placeholder).toBe('Not configured');
+		expect((schema as HTMLInputElement).placeholder).toBe('All accessible schemas');
 		expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ['warehouse-config-summaries'] });
 		expect(mocks.invalidateExplorerQueries).toHaveBeenCalledWith(queryClient);
 		expect(onDirtyChange).toHaveBeenLastCalledWith(false);
 	});
 
-	it('marks configured optional fields for removal and allows undo', async () => {
+	it('marks configured optional credential fields for removal and allows undo', async () => {
 		const summary: WarehouseConfigSummary = {
-			...SUMMARY,
-			fields: SUMMARY.fields.map((field) =>
-				field.name === 'schema_name'
-					? { ...field, configured: true, source: 'literal', value: 'private' }
-					: field,
-			),
+			name: 'analytics',
+			provider: 'bigquery',
+			database: 'analytics-project',
+			configHash: 'a'.repeat(64),
+			fields: [{ name: 'location', label: 'Location', configured: true, source: 'literal', value: 'EU' }],
 		};
 		render(
 			<QueryClientProvider client={createTestQueryClient()}>
@@ -213,17 +213,17 @@ describe('WarehouseConnectionCredentials', () => {
 			</QueryClientProvider>,
 		);
 
-		const schema = await screen.findByLabelText('Default Schema');
-		fireEvent.change(schema, { target: { value: '' } });
+		const location = await screen.findByLabelText('Location');
+		fireEvent.change(location, { target: { value: '' } });
 		expect(screen.getByText('Removed on save')).toBeDefined();
 		expect(screen.getByRole('button', { name: 'Save' }).hasAttribute('disabled')).toBe(false);
 
 		fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
-		expect((schema as HTMLInputElement).value).toBe('private');
+		expect((location as HTMLInputElement).value).toBe('EU');
 		expect(screen.queryByText('Removed on save')).toBeNull();
 		expect(screen.getByRole('button', { name: 'Save' }).hasAttribute('disabled')).toBe(true);
 
-		fireEvent.change(schema, { target: { value: '' } });
+		fireEvent.change(location, { target: { value: '' } });
 		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
 		await waitFor(() =>
@@ -231,7 +231,7 @@ describe('WarehouseConnectionCredentials', () => {
 				connectionName: 'analytics',
 				configHash: 'a'.repeat(64),
 				values: {},
-				removeFields: ['schema_name'],
+				removeFields: ['location'],
 			}),
 		);
 	});
@@ -264,6 +264,7 @@ describe('WarehouseConnectionCredentials', () => {
 		expect(password.hasAttribute('disabled')).toBe(false);
 		expect(user.hasAttribute('disabled')).toBe(false);
 		expect(schema.hasAttribute('disabled')).toBe(false);
+		expect((schema as HTMLInputElement).readOnly).toBe(true);
 	});
 
 	it('shows save errors beside the save button', async () => {
@@ -512,7 +513,7 @@ describe('WarehouseConnectionCredentials', () => {
 		);
 	});
 
-	it('hides BigQuery settings that are not credential fields', async () => {
+	it('distinguishes read-only BigQuery data scope while keeping it selectable', async () => {
 		const summary: WarehouseConfigSummary = {
 			name: 'analytics',
 			provider: 'bigquery',
@@ -525,6 +526,13 @@ describe('WarehouseConnectionCredentials', () => {
 					configured: true,
 					source: 'literal',
 					value: 'analytics-project',
+				},
+				{
+					name: 'dataset_id',
+					label: 'Dataset ID',
+					configured: false,
+					source: null,
+					value: null,
 				},
 				{ name: 'sso', label: 'Sso', configured: true, source: 'literal', value: null },
 				{
@@ -543,9 +551,41 @@ describe('WarehouseConnectionCredentials', () => {
 			</QueryClientProvider>,
 		);
 
-		expect(await screen.findByLabelText('GCP Project ID')).toBeDefined();
+		const projectId = (await screen.findByLabelText('GCP Project ID')) as HTMLInputElement;
+		const datasetId = screen.getByLabelText('Dataset ID') as HTMLInputElement;
+		expect(projectId.readOnly).toBe(true);
+		expect(projectId.disabled).toBe(false);
+		expect(projectId.classList.contains('cursor-not-allowed')).toBe(true);
+		expect(projectId.getAttribute('title')).toBe('This setting affects synced tables and isn’t editable here.');
+		projectId.select();
+		expect(projectId.selectionStart).toBe(0);
+		expect(projectId.selectionEnd).toBe(projectId.value.length);
+		expect(datasetId.readOnly).toBe(true);
+		expect(datasetId.classList.contains('bg-muted/50')).toBe(true);
+		expect(datasetId.placeholder).toBe('All accessible datasets');
+		expect(screen.getAllByText('This setting affects synced tables and isn’t editable here.')).toHaveLength(2);
 		expect(screen.queryByLabelText('Sso')).toBeNull();
 		expect(screen.queryByLabelText('Partition filters')).toBeNull();
+	});
+
+	it('shows that an unconfigured StarRocks catalog includes every accessible catalog', async () => {
+		const summary: WarehouseConfigSummary = {
+			name: 'analytics',
+			provider: 'starrocks',
+			database: null,
+			configHash: 'a'.repeat(64),
+			fields: [{ name: 'catalog', label: 'Catalog', configured: false, source: null, value: null }],
+		};
+
+		render(
+			<QueryClientProvider client={createTestQueryClient()}>
+				<WarehouseConnectionCredentials summary={summary} onDirtyChange={vi.fn()} />
+			</QueryClientProvider>,
+		);
+
+		const catalog = (await screen.findByLabelText('Catalog')) as HTMLInputElement;
+		expect(catalog.readOnly).toBe(true);
+		expect(catalog.placeholder).toBe('All accessible catalogs');
 	});
 
 	it('hides configured and unconfigured provider fields marked as hidden', async () => {

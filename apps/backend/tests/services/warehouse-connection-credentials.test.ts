@@ -171,8 +171,7 @@ describe('saveWarehouseConnectionCredentials', () => {
 		expect(fs.readFileSync(configPath, 'utf8')).toContain(`env('${oldPassphrase}')`);
 	});
 
-	it('removes optional connection and SSH tunnel fields with their superseded secrets', async () => {
-		const schemaEnvVar = 'OLD_SCHEMA';
+	it('removes an optional SSH tunnel field with its superseded secret', async () => {
 		const passphraseEnvVar = 'OLD_PASSPHRASE';
 		const projectFolder = createProjectWithDatabase([
 			'  - name: analytics',
@@ -180,7 +179,6 @@ describe('saveWarehouseConnectionCredentials', () => {
 			'    host: private-db.internal',
 			'    user: analytics',
 			'    password: old-secret',
-			`    schema_name: "\${{ env('${schemaEnvVar}') }}"`,
 			'    ssh_tunnel:',
 			'      ssh_host: bastion.example.com',
 			'      ssh_port: 22',
@@ -192,7 +190,6 @@ describe('saveWarehouseConnectionCredentials', () => {
 		const configPath = path.join(projectFolder, 'nao_config.yaml');
 		const originalYaml = fs.readFileSync(configPath, 'utf8');
 		mocks.getProjectEnvVars.mockResolvedValue({
-			[schemaEnvVar]: '"private"',
 			[passphraseEnvVar]: '"old-passphrase"',
 		});
 
@@ -203,7 +200,6 @@ describe('saveWarehouseConnectionCredentials', () => {
 			connectionName: 'analytics',
 			configHash: hash(originalYaml),
 			values: {},
-			removeFields: ['schema_name'],
 			sshTunnel: {
 				action: 'update',
 				values: {},
@@ -227,12 +223,56 @@ describe('saveWarehouseConnectionCredentials', () => {
 			},
 		});
 		expect(mocks.mergeWarehouseEnvVars).toHaveBeenLastCalledWith('project-1', 'analytics', 'postgres', {}, [
-			schemaEnvVar,
 			passphraseEnvVar,
 		]);
 		const updatedYaml = fs.readFileSync(configPath, 'utf8');
-		expect(updatedYaml).not.toContain('schema_name:');
 		expect(updatedYaml).not.toContain('ssh_private_key_passphrase:');
+	});
+
+	it.each([
+		{ provider: 'bigquery', field: 'dataset_id', value: 'finance', label: 'Dataset ID' },
+		{ provider: 'postgres', field: 'schema_name', value: 'private', label: 'Default Schema' },
+	])('rejects updating the $label data scope', async ({ provider, field, value, label }) => {
+		const projectFolder = createProjectWithDatabase([
+			'  - name: analytics',
+			`    type: ${provider}`,
+			`    ${field}: analytics`,
+		]);
+		const originalYaml = fs.readFileSync(path.join(projectFolder, 'nao_config.yaml'), 'utf8');
+
+		await expect(
+			saveWarehouseConnectionCredentials({
+				projectId: 'project-1',
+				access: localAccess(projectFolder),
+				userId: 'user-1',
+				connectionName: 'analytics',
+				configHash: hash(originalYaml),
+				values: { [field]: value },
+			}),
+		).rejects.toThrow(`${label} is data scope and cannot be edited as a credential`);
+		expect(mocks.validateWarehouseCredentials).not.toHaveBeenCalled();
+	});
+
+	it('rejects removing data scope', async () => {
+		const projectFolder = createProjectWithDatabase([
+			'  - name: analytics',
+			'    type: postgres',
+			'    schema_name: private',
+		]);
+		const originalYaml = fs.readFileSync(path.join(projectFolder, 'nao_config.yaml'), 'utf8');
+
+		await expect(
+			saveWarehouseConnectionCredentials({
+				projectId: 'project-1',
+				access: localAccess(projectFolder),
+				userId: 'user-1',
+				connectionName: 'analytics',
+				configHash: hash(originalYaml),
+				values: {},
+				removeFields: ['schema_name'],
+			}),
+		).rejects.toThrow('Default Schema is data scope and cannot be edited as a credential');
+		expect(mocks.validateWarehouseCredentials).not.toHaveBeenCalled();
 	});
 
 	it('rejects removing required warehouse fields', async () => {
