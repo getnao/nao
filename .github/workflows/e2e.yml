@@ -1,0 +1,100 @@
+name: E2E Tests
+
+on:
+    push:
+        branches: [main]
+        paths:
+            - 'apps/backend/**'
+            - 'apps/frontend/**'
+            - 'apps/shared/**'
+            - 'cli/**'
+            - 'example/**'
+            - 'package.json'
+            - 'package-lock.json'
+            - '.nvmrc'
+            - '.npmrc'
+            - 'scripts/use-pinned-npm.sh'
+            - '.github/workflows/e2e.yml'
+    pull_request:
+        paths:
+            - 'apps/backend/**'
+            - 'apps/frontend/**'
+            - 'apps/shared/**'
+            - 'cli/**'
+            - 'example/**'
+            - 'package.json'
+            - 'package-lock.json'
+            - '.nvmrc'
+            - '.npmrc'
+            - 'scripts/use-pinned-npm.sh'
+            - '.github/workflows/e2e.yml'
+
+jobs:
+    e2e:
+        name: E2E (${{ matrix.database }})
+        runs-on: ubuntu-latest
+
+        strategy:
+            fail-fast: false
+            matrix:
+                database: [sqlite, postgres]
+
+        services:
+            postgres:
+                image: postgres:16-alpine
+                env:
+                    POSTGRES_USER: nao
+                    POSTGRES_PASSWORD: nao
+                    POSTGRES_DB: nao
+                ports:
+                    - 5432:5432
+                options: >-
+                    --health-cmd "pg_isready -U nao -d nao"
+                    --health-interval 5s
+                    --health-timeout 5s
+                    --health-retries 10
+
+        steps:
+            - uses: actions/checkout@v4
+
+            - name: Setup Node.js
+              uses: actions/setup-node@v4
+              with:
+                  node-version-file: '.nvmrc'
+                  cache: 'npm'
+
+            - name: Setup Bun
+              uses: oven-sh/setup-bun@v2
+
+            - name: Install uv
+              uses: astral-sh/setup-uv@v4
+
+            - name: Use the pinned npm
+              run: ./scripts/use-pinned-npm.sh
+
+            - name: Install dependencies
+              run: npm ci
+              env:
+                  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+            - name: Install the FastAPI sidecar dependencies
+              working-directory: cli
+              run: uv sync
+
+            - name: Build the frontend
+              run: npm run -w @nao/frontend build
+
+            - name: Test end to end
+              run: npm run -w @nao/backend test:e2e
+              env:
+                  # The runner's AppArmor policy blocks Chrome's sandbox.
+                  PUPPETEER_DISABLE_SANDBOX: '1'
+                  E2E_POSTGRES_URL: ${{ matrix.database == 'postgres' && 'postgres://nao:nao@127.0.0.1:5432/nao' || '' }}
+
+            - name: Upload screenshots of failed browser tests
+              if: failure()
+              uses: actions/upload-artifact@v4
+              with:
+                  name: e2e-screenshots-${{ matrix.database }}
+                  path: apps/backend/.e2e-artifacts/
+                  if-no-files-found: ignore
