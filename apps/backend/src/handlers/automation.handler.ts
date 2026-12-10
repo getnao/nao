@@ -63,6 +63,9 @@ export async function automationHandler(payload: AutomationJobPayload, _job?: DB
 	if (!automation) {
 		throw new Error(`Automation not found: ${automationId}`);
 	}
+	if (!automation.enabled) {
+		return;
+	}
 	await runAutomation(automationId, {
 		billingAccessVerifiedProjectId: automation.projectId,
 		requireEnabled: true,
