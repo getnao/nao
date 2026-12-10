@@ -80,28 +80,25 @@ export async function resolveEditedAutomation({
 
 /**
  * Saves the editor's draft like its save button does, leaving the automation enabled or paused as it is.
- * Only what the draft changed is written: what was saved while the agent worked, like a control the user
- * changed in the form, is kept.
+ * Only what the draft changed since `automation` is written: what was saved while the agent worked, like a
+ * control the user changed in the form, is kept. Returns the draft as saved, which the next save compares against.
  */
 export async function saveAutomationDraft(
 	actor: AutomationActor,
 	automation: EditedAutomation,
 	draft: AutomationDraft,
-): Promise<AutomationWithSchedule> {
+): Promise<{ saved: AutomationWithSchedule; savedDraft: EditedAutomation }> {
 	const current = await automationQueries.getAutomation(actor.projectId, actor.userId, automation.id, 'editor');
 	if (!current) {
 		throw new HandlerError('NOT_FOUND', `Automation not found: ${automation.id}`);
 	}
-	const settings = mergeDraftChanges(
-		toDraftSettings(draft, current.title),
-		automation.settings,
-		toAutomationSettings(current),
-	);
+	const draftSettings = toDraftSettings(draft, current.title);
+	const settings = mergeDraftChanges(draftSettings, automation.settings, toAutomationSettings(current));
 	const saved = await updateAutomation(actor, automation.id, settings);
 	if (!saved) {
 		throw new HandlerError('NOT_FOUND', `Automation not found: ${automation.id}`);
 	}
-	return saved;
+	return { saved, savedDraft: { id: automation.id, settings: { ...draftSettings, enabled: saved.enabled } } };
 }
 
 async function getEditedAutomationId(chatId: string | undefined): Promise<string | null> {

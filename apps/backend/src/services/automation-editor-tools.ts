@@ -280,6 +280,7 @@ function createRunHistoryTool(automationId: string) {
 }
 
 function createSaveTool(automation: EditedAutomation, userRole: UserRole, getDraft: () => AutomationDraft) {
+	let lastSaved = automation;
 	return createTool<Record<string, never>, SaveAutomationOutput>({
 		description:
 			'Save the automation as it stands in the editor, with the changes made in this chat and those the user has not saved yet, so they take effect on the next runs.',
@@ -288,7 +289,8 @@ function createSaveTool(automation: EditedAutomation, userRole: UserRole, getDra
 			const draft = getDraft();
 			assertCanBeSaved(draft);
 			const actor = { userId: context.userId, projectId: context.projectId, role: userRole };
-			const saved = await saveAutomationDraft(actor, automation, draft);
+			const { saved, savedDraft } = await saveAutomationDraft(actor, lastSaved, draft);
+			lastSaved = savedDraft;
 			return { automation: describeAutomation(toAutomationSettings(saved)) };
 		},
 	});

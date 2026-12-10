@@ -2056,6 +2056,7 @@ function deserializeAutomationValue(value: string): AutomationFormValue {
 function normalizeAutomationValue(value: AutomationFormValue): AutomationFormValue {
 	return {
 		...value,
+		cron: value.cron.trim(),
 		scheduleDescription: value.scheduleDescription ?? '',
 		mcpServers: value.mcpServers ? [...value.mcpServers].sort() : undefined,
 		eventTriggers: normalizeEventTriggers(value.eventTriggers),

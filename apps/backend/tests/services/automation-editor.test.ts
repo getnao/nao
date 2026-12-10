@@ -394,6 +394,28 @@ describe('save_automation', () => {
 		);
 	});
 
+	it('saves a field changed back after an earlier save of the run', async () => {
+		const tools = createTools({ ...DRAFT, webhookEnabled: true });
+		await tools.update_automation.execute({ title: 'Daily revenue' }, CONTEXT);
+		await tools.save_automation.execute({}, CONTEXT);
+		mocks.getAutomation.mockResolvedValue({
+			...SAVED_AUTOMATION,
+			title: 'Daily revenue',
+			webhookEnabled: true,
+			modelProvider: 'anthropic',
+			modelId: 'claude',
+		});
+
+		await tools.update_automation.execute({ title: 'Weekly revenue' }, CONTEXT);
+		await tools.save_automation.execute({}, CONTEXT);
+
+		expect(mocks.updateAutomation).toHaveBeenLastCalledWith(
+			'project-1',
+			'automation-1',
+			expect.objectContaining({ title: 'Weekly revenue', modelProvider: 'anthropic', modelId: 'claude' }),
+		);
+	});
+
 	it.each([
 		{ draft: DRAFT, error: 'Add a trigger' },
 		{
