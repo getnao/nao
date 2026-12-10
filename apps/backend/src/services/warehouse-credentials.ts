@@ -90,6 +90,15 @@ export async function getProjectWarehouseEnvVars(projectId: string): Promise<Rec
 	return mergeStoredConnectionEnvVars(storedConnections);
 }
 
+export async function getStoredWarehouseConnectionNames(projectId: string): Promise<string[]> {
+	const storedConnections = await credentialsQueries.listProjectWarehouseCredentials(projectId);
+	return storedConnections.map(({ connectionName }) => connectionName);
+}
+
+export async function deleteProjectWarehouseCredentials(projectId: string, connectionName: string): Promise<void> {
+	await credentialsQueries.deleteProjectWarehouseCredentials(projectId, connectionName);
+}
+
 export async function getProjectWarehouseEnvVarsByIdentity(
 	projectId: string,
 	orgId: string | null,

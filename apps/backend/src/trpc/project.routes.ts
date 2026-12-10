@@ -28,6 +28,7 @@ import { env, isCloud } from '../env';
 import * as chatQueries from '../queries/chat.queries';
 import * as crQueries from '../queries/context-recommendation.queries';
 import * as mcpEndpointQueries from '../queries/mcp-endpoint.queries';
+import * as warehouseProvisioningJobQueries from '../queries/onboarding/warehouse-provisioning-job.queries';
 import * as projectQueries from '../queries/project.queries';
 import * as discordConfigQueries from '../queries/project-discord-config.queries';
 import * as discordLinkQueries from '../queries/project-discord-link.queries';
@@ -42,7 +43,11 @@ import * as projectWhatsappLinkQueries from '../queries/project-whatsapp-link.qu
 import * as storyQueries from '../queries/story.queries';
 import * as userQueries from '../queries/user.queries';
 import { resolveSeatedProjectRole } from '../services/cloud-billing-access.service';
-import { createSafeFileAccess, createStrictFileAccess } from '../services/context-explorer-access.service';
+import {
+	createGitContext,
+	createSafeFileAccess,
+	createStrictFileAccess,
+} from '../services/context-explorer-access.service';
 import { getDecisionKeysByLlmProvider } from '../services/decision.service';
 import {
 	type DefaultModelsOverview,
@@ -64,7 +69,7 @@ import { posthog, PostHogEvent } from '../services/posthog';
 import { getMissingProjectEnvVars, reconcileProjectReadiness, updateProjectEnvVars } from '../services/project.service';
 import { isProjectSetupComplete } from '../services/project-readiness.service';
 import { listShareableMembers } from '../services/project-sharing.service';
-import { assertNoProjectSyncWritingFiles } from '../services/project-sync.service';
+import { assertNoProjectSyncWritingFiles, startProjectSync } from '../services/project-sync.service';
 import { slackService } from '../services/slack';
 import { isSourceAllowedByOperator, readableSourcesFromSettings } from '../services/source-reader';
 import { resolveDefaultDatabaseId } from '../services/sql-query-tag.service';
@@ -82,6 +87,7 @@ import {
 	seedAllUsersLlmAccess,
 } from '../services/user-group-llm-access.service';
 import {
+	createWarehouseConnection,
 	getWarehouseConfigSummary,
 	saveWarehouseConnectionCredentials,
 } from '../services/warehouse-connection-credentials';
@@ -102,7 +108,7 @@ import {
 	type ProviderSettings,
 } from '../types/llm';
 import { githubFineGrainedAccessTokenSchema } from '../types/onboarding/warehouse-provisioning';
-import { warehouseConnectionCredentialsUpdateSchema } from '../types/warehouse';
+import { warehouseConnectionCredentialsUpdateSchema, warehouseCredentialsSchema } from '../types/warehouse';
 import { getChatContextUsage } from '../utils/chat-context-usage';
 import { isValidIsoDateString } from '../utils/date';
 import {
@@ -117,6 +123,7 @@ import {
 	projectEndpointSettings,
 	resolveProviderSettings,
 } from '../utils/llm';
+import { logger, serializeError } from '../utils/logger';
 import {
 	extractConfiguredSemanticLayer,
 	extractConfiguredSqlQueryTag,
@@ -130,6 +137,7 @@ import {
 	adminProtectedProcedure,
 	advancedSettingsProtectedProcedure,
 	assertCanManageUserAccount,
+	cloudBillingAdminProcedure,
 	contextAdminProtectedProcedure,
 	projectProtectedProcedure,
 	protectedProcedure,
@@ -355,6 +363,15 @@ function assertCloudWarehouseCredentialEditing(): void {
 		throw new TRPCError({
 			code: 'FORBIDDEN',
 			message: 'Warehouse credential editing is only available on nao Cloud.',
+		});
+	}
+}
+
+async function assertConnectMyDataProject(projectId: string): Promise<void> {
+	if (!(await warehouseProvisioningJobQueries.isConnectMyDataProject(projectId))) {
+		throw new TRPCError({
+			code: 'FORBIDDEN',
+			message: 'Adding warehouse connections is only available for Connect My Data projects.',
 		});
 	}
 }
@@ -1753,6 +1770,10 @@ export const projectRoutes = {
 		}));
 	}),
 
+	getWarehouseConnectionCapabilities: adminProtectedProcedure.query(async ({ ctx }) => ({
+		canCreate: isCloud && (await warehouseProvisioningJobQueries.isConnectMyDataProject(ctx.project.id)),
+	})),
+
 	updateWarehouseCredentials: adminProtectedProcedure
 		.input(
 			z.object({
@@ -1798,13 +1819,59 @@ export const projectRoutes = {
 			await saveWarehouseConnectionCredentials({
 				projectId: ctx.project.id,
 				access,
-				userId: ctx.user.id,
 				...input,
 			});
 
 			if (access.git.status === 'unavailable') {
 				await reconcileProjectReadiness(ctx.project.id);
 				void mcpService.refreshProjectConfig(ctx.project.id);
+			}
+		}),
+
+	createWarehouseConnection: cloudBillingAdminProcedure
+		.input(
+			warehouseCredentialsSchema.extend({
+				configHash: z.string().regex(/^[a-f0-9]{64}$/),
+			}),
+		)
+		.mutation(async ({ ctx, input }) => {
+			assertCloudWarehouseCredentialEditing();
+			await assertConnectMyDataProject(ctx.project.id);
+
+			if (!ctx.project.path) {
+				throw new TRPCError({ code: 'BAD_REQUEST', message: 'Project has no configured folder.' });
+			}
+
+			const gitContext = await createGitContext(ctx.project.id, ctx.project.path, ctx.user);
+			const access = await createStrictFileAccess(ctx.project.id, ctx.project.path, ctx.user);
+			await assertNoProjectSyncWritingFiles(ctx.project.id, ctx.user.id, Boolean(access.managedRepository));
+
+			const connectionName = await createWarehouseConnection({
+				projectId: ctx.project.id,
+				userId: ctx.user.id,
+				access,
+				...input,
+			});
+			try {
+				const syncRun = await startProjectSync(ctx.project, gitContext);
+
+				return {
+					connectionName,
+					syncRun: {
+						id: syncRun.id,
+						status: syncRun.status,
+					},
+				};
+			} catch (error) {
+				logger.error('Failed to start project sync after creating warehouse connection', {
+					source: 'system',
+					context: {
+						projectId: ctx.project.id,
+						connectionName,
+						error: serializeError(error),
+					},
+				});
+				return { connectionName, syncRun: null };
 			}
 		}),
 

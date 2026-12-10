@@ -10,8 +10,12 @@ import { useTemporaryFolders } from '../helpers/temporary-folders';
 const mocks = vi.hoisted(() => ({
 	getProjectEnvVars: vi.fn(),
 	getWarehouseEnvVars: vi.fn(),
+	getStoredWarehouseConnectionNames: vi.fn(),
 	mergeWarehouseEnvVars: vi.fn(),
-	validateWarehouseCredentials: vi.fn(),
+	saveProjectWarehouseEnvVars: vi.fn(),
+	deleteProjectWarehouseCredentials: vi.fn(),
+	prepareWarehouseConnection: vi.fn(),
+	validateWarehouseConnection: vi.fn(),
 	readFileContent: vi.fn(),
 	writeFileContent: vi.fn(),
 }));
@@ -19,12 +23,16 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../../src/queries/project.queries', () => ({
 	getEnvVars: mocks.getProjectEnvVars,
 }));
-vi.mock('../../src/services/onboarding/warehouse-provisioning', () => ({
-	validateWarehouseCredentials: mocks.validateWarehouseCredentials,
+vi.mock('../../src/services/warehouse-connection-preparation', () => ({
+	prepareWarehouseConnection: mocks.prepareWarehouseConnection,
+	validateWarehouseConnection: mocks.validateWarehouseConnection,
 }));
 vi.mock('../../src/services/warehouse-credentials', () => ({
+	deleteProjectWarehouseCredentials: mocks.deleteProjectWarehouseCredentials,
 	getProjectWarehouseEnvVars: mocks.getWarehouseEnvVars,
+	getStoredWarehouseConnectionNames: mocks.getStoredWarehouseConnectionNames,
 	mergeProjectWarehouseEnvVars: mocks.mergeWarehouseEnvVars,
+	saveProjectWarehouseEnvVars: mocks.saveProjectWarehouseEnvVars,
 	withProjectWarehouseCredentialsLock: async (_projectId: string, task: () => Promise<unknown>) => task(),
 }));
 vi.mock('../../src/services/context-explorer.service', async (importOriginal) => ({
@@ -34,6 +42,7 @@ vi.mock('../../src/services/context-explorer.service', async (importOriginal) =>
 }));
 
 import {
+	createWarehouseConnection,
 	getWarehouseConfigSummary,
 	saveWarehouseConnectionCredentials,
 } from '../../src/services/warehouse-connection-credentials';
@@ -44,8 +53,19 @@ beforeEach(() => {
 	vi.clearAllMocks();
 	mocks.getProjectEnvVars.mockResolvedValue({});
 	mocks.getWarehouseEnvVars.mockResolvedValue({});
-	mocks.validateWarehouseCredentials.mockResolvedValue({ valid: true });
+	mocks.getStoredWarehouseConnectionNames.mockResolvedValue([]);
+	mocks.validateWarehouseConnection.mockResolvedValue(undefined);
+	mocks.prepareWarehouseConnection.mockResolvedValue({
+		databaseConfig: {
+			type: 'postgres',
+			name: 'postgres',
+			host: "${{ env('NAO_ONBOARDING_POSTGRES_HOST') }}",
+		},
+		envVars: { NAO_ONBOARDING_POSTGRES_HOST: '"db.example.com"' },
+	});
 	mocks.mergeWarehouseEnvVars.mockResolvedValue(undefined);
+	mocks.saveProjectWarehouseEnvVars.mockResolvedValue(undefined);
+	mocks.deleteProjectWarehouseCredentials.mockResolvedValue(undefined);
 	mocks.readFileContent.mockImplementation(async (_filePath: string, access: ContextExplorerFileAccess) => {
 		const content = fs.readFileSync(path.join(access.projectFolder, 'nao_config.yaml'), 'utf8');
 		return { content, hash: hash(content), isEditable: true, reason: null };
@@ -67,7 +87,6 @@ describe('saveWarehouseConnectionCredentials', () => {
 		await saveWarehouseConnectionCredentials({
 			projectId: 'project-1',
 			access: localAccess(projectFolder),
-			userId: 'user-1',
 			connectionName: 'analytics',
 			configHash: hash(originalYaml),
 			values: {},
@@ -84,7 +103,7 @@ describe('saveWarehouseConnectionCredentials', () => {
 			},
 		});
 
-		expect(mocks.validateWarehouseCredentials).toHaveBeenCalledWith('user-1', {
+		expect(mocks.validateWarehouseConnection).toHaveBeenCalledWith({
 			provider: 'postgres',
 			credentials: {
 				host: 'db.example.com',
@@ -137,7 +156,6 @@ describe('saveWarehouseConnectionCredentials', () => {
 		await saveWarehouseConnectionCredentials({
 			projectId: 'project-1',
 			access: localAccess(projectFolder),
-			userId: 'user-1',
 			connectionName: 'analytics',
 			configHash: hash(originalYaml),
 			values: {},
@@ -150,8 +168,7 @@ describe('saveWarehouseConnectionCredentials', () => {
 			},
 		});
 
-		expect(mocks.validateWarehouseCredentials).toHaveBeenCalledWith(
-			'user-1',
+		expect(mocks.validateWarehouseConnection).toHaveBeenCalledWith(
 			expect.objectContaining({
 				credentials: expect.objectContaining({
 					ssh_tunnel: {
@@ -196,7 +213,6 @@ describe('saveWarehouseConnectionCredentials', () => {
 		await saveWarehouseConnectionCredentials({
 			projectId: 'project-1',
 			access: localAccess(projectFolder),
-			userId: 'user-1',
 			connectionName: 'analytics',
 			configHash: hash(originalYaml),
 			values: {},
@@ -207,7 +223,7 @@ describe('saveWarehouseConnectionCredentials', () => {
 			},
 		});
 
-		expect(mocks.validateWarehouseCredentials).toHaveBeenCalledWith('user-1', {
+		expect(mocks.validateWarehouseConnection).toHaveBeenCalledWith({
 			provider: 'postgres',
 			credentials: {
 				host: 'private-db.internal',
@@ -244,13 +260,12 @@ describe('saveWarehouseConnectionCredentials', () => {
 			saveWarehouseConnectionCredentials({
 				projectId: 'project-1',
 				access: localAccess(projectFolder),
-				userId: 'user-1',
 				connectionName: 'analytics',
 				configHash: hash(originalYaml),
 				values: { [field]: value },
 			}),
 		).rejects.toThrow(`${label} is data scope and cannot be edited as a credential`);
-		expect(mocks.validateWarehouseCredentials).not.toHaveBeenCalled();
+		expect(mocks.validateWarehouseConnection).not.toHaveBeenCalled();
 	});
 
 	it('rejects removing data scope', async () => {
@@ -265,14 +280,13 @@ describe('saveWarehouseConnectionCredentials', () => {
 			saveWarehouseConnectionCredentials({
 				projectId: 'project-1',
 				access: localAccess(projectFolder),
-				userId: 'user-1',
 				connectionName: 'analytics',
 				configHash: hash(originalYaml),
 				values: {},
 				removeFields: ['schema_name'],
 			}),
 		).rejects.toThrow('Default Schema is data scope and cannot be edited as a credential');
-		expect(mocks.validateWarehouseCredentials).not.toHaveBeenCalled();
+		expect(mocks.validateWarehouseConnection).not.toHaveBeenCalled();
 	});
 
 	it('rejects removing required warehouse fields', async () => {
@@ -283,14 +297,13 @@ describe('saveWarehouseConnectionCredentials', () => {
 			saveWarehouseConnectionCredentials({
 				projectId: 'project-1',
 				access: localAccess(projectFolder),
-				userId: 'user-1',
 				connectionName: 'analytics',
 				configHash: hash(originalYaml),
 				values: {},
 				removeFields: ['host'],
 			}),
 		).rejects.toThrow('Host cannot be removed');
-		expect(mocks.validateWarehouseCredentials).not.toHaveBeenCalled();
+		expect(mocks.validateWarehouseConnection).not.toHaveBeenCalled();
 	});
 
 	it('removes an SSH tunnel and its superseded secrets', async () => {
@@ -314,14 +327,13 @@ describe('saveWarehouseConnectionCredentials', () => {
 		await saveWarehouseConnectionCredentials({
 			projectId: 'project-1',
 			access: localAccess(projectFolder),
-			userId: 'user-1',
 			connectionName: 'analytics',
 			configHash: hash(originalYaml),
 			values: {},
 			sshTunnel: { action: 'remove' },
 		});
 
-		expect(mocks.validateWarehouseCredentials).toHaveBeenCalledWith('user-1', {
+		expect(mocks.validateWarehouseConnection).toHaveBeenCalledWith({
 			provider: 'postgres',
 			credentials: {
 				host: 'db.example.com',
@@ -343,7 +355,6 @@ describe('saveWarehouseConnectionCredentials', () => {
 			saveWarehouseConnectionCredentials({
 				projectId: 'project-1',
 				access: localAccess(postgresFolder),
-				userId: 'user-1',
 				connectionName: 'analytics',
 				configHash: hash(postgresYaml),
 				values: {},
@@ -361,14 +372,13 @@ describe('saveWarehouseConnectionCredentials', () => {
 			saveWarehouseConnectionCredentials({
 				projectId: 'project-1',
 				access: localAccess(bigQueryFolder),
-				userId: 'user-1',
 				connectionName: 'analytics',
 				configHash: hash(bigQueryYaml),
 				values: {},
 				sshTunnel: { action: 'remove' },
 			}),
 		).rejects.toThrow('SSH tunnels are not supported by bigquery');
-		expect(mocks.validateWarehouseCredentials).not.toHaveBeenCalled();
+		expect(mocks.validateWarehouseConnection).not.toHaveBeenCalled();
 	});
 
 	it('switches Snowflake from password to key-pair authentication', async () => {
@@ -388,7 +398,6 @@ describe('saveWarehouseConnectionCredentials', () => {
 		await saveWarehouseConnectionCredentials({
 			projectId: 'project-1',
 			access: localAccess(projectFolder),
-			userId: 'user-1',
 			connectionName: 'snowflake-prod',
 			configHash: hash(originalYaml),
 			values: {
@@ -398,7 +407,7 @@ describe('saveWarehouseConnectionCredentials', () => {
 			authenticationMethod: 'private_key',
 		});
 
-		expect(mocks.validateWarehouseCredentials).toHaveBeenCalledWith('user-1', {
+		expect(mocks.validateWarehouseConnection).toHaveBeenCalledWith({
 			provider: 'snowflake',
 			credentials: {
 				account_id: 'org-account',
@@ -434,7 +443,6 @@ describe('saveWarehouseConnectionCredentials', () => {
 		await saveWarehouseConnectionCredentials({
 			projectId: 'project-1',
 			access: localAccess(projectFolder),
-			userId: 'user-1',
 			connectionName: 'snowflake-prod',
 			configHash: hash(originalYaml),
 			values: { token: 'new-token' },
@@ -465,7 +473,6 @@ describe('saveWarehouseConnectionCredentials', () => {
 		await saveWarehouseConnectionCredentials({
 			projectId: 'project-1',
 			access: localAccess(projectFolder),
-			userId: 'user-1',
 			connectionName: 'snowflake-prod',
 			configHash: hash(originalYaml),
 			values: { password: 'new-password' },
@@ -493,14 +500,13 @@ describe('saveWarehouseConnectionCredentials', () => {
 			saveWarehouseConnectionCredentials({
 				projectId: 'project-1',
 				access: localAccess(projectFolder),
-				userId: 'user-1',
 				connectionName: 'snowflake-prod',
 				configHash: hash(originalYaml),
 				values: {},
 				authenticationMethod: 'private_key',
 			}),
 		).rejects.toThrow('private_key is required for Key pair authentication');
-		expect(mocks.validateWarehouseCredentials).not.toHaveBeenCalled();
+		expect(mocks.validateWarehouseConnection).not.toHaveBeenCalled();
 	});
 
 	it('validates and stores the complete connection before atomically rewriting YAML', async () => {
@@ -528,13 +534,12 @@ describe('saveWarehouseConnectionCredentials', () => {
 		await saveWarehouseConnectionCredentials({
 			projectId: 'project-1',
 			access: localAccess(projectFolder),
-			userId: 'user-1',
 			connectionName: 'analytics',
 			configHash: hash(originalYaml),
 			values: { password: 'new-secret', port: '5433' },
 		});
 
-		expect(mocks.validateWarehouseCredentials).toHaveBeenCalledWith('user-1', {
+		expect(mocks.validateWarehouseConnection).toHaveBeenCalledWith({
 			provider: 'postgres',
 			credentials: {
 				host: 'private-db.internal',
@@ -581,7 +586,6 @@ describe('saveWarehouseConnectionCredentials', () => {
 		await saveWarehouseConnectionCredentials({
 			projectId: 'project-1',
 			access,
-			userId: 'user-1',
 			connectionName: 'analytics',
 			configHash: hash(originalYaml),
 			values: { password: 'new-secret' },
@@ -633,13 +637,12 @@ describe('saveWarehouseConnectionCredentials', () => {
 		await saveWarehouseConnectionCredentials({
 			projectId: 'project-1',
 			access: localAccess(projectFolder),
-			userId: 'user-1',
 			connectionName: 'analytics',
 			configHash: hash(originalYaml),
 			values: { port: '9440', secure: 'false' },
 		});
 
-		expect(mocks.validateWarehouseCredentials).toHaveBeenCalledWith('user-1', {
+		expect(mocks.validateWarehouseConnection).toHaveBeenCalledWith({
 			provider: 'clickhouse',
 			credentials: {
 				host: 'db.example.com',
@@ -662,13 +665,12 @@ describe('saveWarehouseConnectionCredentials', () => {
 		await saveWarehouseConnectionCredentials({
 			projectId: 'project-1',
 			access: localAccess(projectFolder),
-			userId: 'user-1',
 			connectionName: 'analytics',
 			configHash: hash(originalYaml),
 			values: { credentials_json: '{"type":"service_account"}' },
 		});
 
-		expect(mocks.validateWarehouseCredentials).toHaveBeenCalledWith('user-1', {
+		expect(mocks.validateWarehouseConnection).toHaveBeenCalledWith({
 			provider: 'bigquery',
 			credentials: {
 				project_id: 'analytics-project',
@@ -698,13 +700,12 @@ describe('saveWarehouseConnectionCredentials', () => {
 		await saveWarehouseConnectionCredentials({
 			projectId: 'project-1',
 			access: localAccess(projectFolder),
-			userId: 'user-1',
 			connectionName: 'analytics',
 			configHash: hash(originalYaml),
 			values: { location: 'EU' },
 		});
 
-		expect(mocks.validateWarehouseCredentials).toHaveBeenCalledWith('user-1', {
+		expect(mocks.validateWarehouseConnection).toHaveBeenCalledWith({
 			provider: 'bigquery',
 			credentials: {
 				project_id: 'analytics-project',
@@ -734,13 +735,12 @@ describe('saveWarehouseConnectionCredentials', () => {
 		await saveWarehouseConnectionCredentials({
 			projectId: 'project-1',
 			access: localAccess(projectFolder),
-			userId: 'user-1',
 			connectionName: 'snowflake-prod',
 			configHash: hash(originalYaml),
 			values: { token: 'new-token' },
 		});
 
-		expect(mocks.validateWarehouseCredentials).toHaveBeenCalledWith('user-1', {
+		expect(mocks.validateWarehouseConnection).toHaveBeenCalledWith({
 			provider: 'snowflake',
 			credentials: {
 				account_id: 'org-account',
@@ -771,13 +771,12 @@ describe('saveWarehouseConnectionCredentials', () => {
 		await saveWarehouseConnectionCredentials({
 			projectId: 'project-1',
 			access: localAccess(projectFolder),
-			userId: 'user-1',
 			connectionName: 'analytics',
 			configHash: hash(originalYaml),
 			values: { password: 'new-secret' },
 		});
 
-		expect(mocks.validateWarehouseCredentials).toHaveBeenCalledWith('user-1', {
+		expect(mocks.validateWarehouseConnection).toHaveBeenCalledWith({
 			provider: 'postgres',
 			credentials: {
 				host: 'db.example.com',
@@ -816,7 +815,6 @@ describe('saveWarehouseConnectionCredentials', () => {
 				saveWarehouseConnectionCredentials({
 					projectId: 'project-1',
 					access: localAccess(projectFolder),
-					userId: 'user-1',
 					connectionName: 'analytics',
 					configHash: hash(originalYaml),
 					values,
@@ -831,7 +829,7 @@ describe('saveWarehouseConnectionCredentials', () => {
 		const configPath = path.join(projectFolder, 'nao_config.yaml');
 		const originalYaml = fs.readFileSync(configPath, 'utf8');
 		const concurrentYaml = originalYaml.replace('db.example.com', 'changed.example.com');
-		mocks.validateWarehouseCredentials.mockImplementationOnce(async () => {
+		mocks.validateWarehouseConnection.mockImplementationOnce(async () => {
 			fs.writeFileSync(configPath, concurrentYaml);
 			return { valid: true };
 		});
@@ -840,7 +838,6 @@ describe('saveWarehouseConnectionCredentials', () => {
 			saveWarehouseConnectionCredentials({
 				projectId: 'project-1',
 				access: localAccess(projectFolder),
-				userId: 'user-1',
 				connectionName: 'analytics',
 				configHash: hash(originalYaml),
 				values: { password: 'new-secret' },
@@ -862,7 +859,6 @@ describe('saveWarehouseConnectionCredentials', () => {
 		await saveWarehouseConnectionCredentials({
 			projectId: 'project-1',
 			access: localAccess(projectFolder),
-			userId: 'user-1',
 			connectionName: 'analytics',
 			configHash,
 			values: { password: 'new-secret' },
@@ -896,7 +892,6 @@ describe('saveWarehouseConnectionCredentials', () => {
 			saveWarehouseConnectionCredentials({
 				projectId: 'project-1',
 				access,
-				userId: 'user-1',
 				connectionName: 'analytics',
 				configHash: hash(content),
 				values: { password: 'new-secret' },
@@ -910,6 +905,35 @@ describe('saveWarehouseConnectionCredentials', () => {
 		expect(mocks.mergeWarehouseEnvVars).toHaveBeenNthCalledWith(2, 'project-1', 'analytics', 'postgres', {}, [
 			newEnvVar,
 		]);
+	});
+
+	it('removes the generated variable when a concurrent config replaces the failed rewrite', async () => {
+		const currentEnvVar = 'NAO_WAREHOUSE_ANALYTICS_PASSWORD';
+		const projectFolder = createProject(`"\${{ env('${currentEnvVar}') }}"`);
+		const configPath = path.join(projectFolder, 'nao_config.yaml');
+		const content = fs.readFileSync(configPath, 'utf8');
+		const access = managedAccess(projectFolder);
+		mocks.getWarehouseEnvVars.mockResolvedValue({ [currentEnvVar]: '"old-secret"' });
+		mocks.writeFileContent.mockImplementationOnce(async () => {
+			fs.writeFileSync(configPath, content.replace('project_name: demo', 'project_name: concurrent'));
+			throw new Error('write conflict');
+		});
+
+		await expect(
+			saveWarehouseConnectionCredentials({
+				projectId: 'project-1',
+				access,
+				connectionName: 'analytics',
+				configHash: hash(content),
+				values: { password: 'new-secret' },
+			}),
+		).rejects.toThrow('write conflict');
+
+		const newEnvVar = findEnvVar(getMergedEnvVars(0), currentEnvVar);
+		expect(mocks.mergeWarehouseEnvVars).toHaveBeenNthCalledWith(2, 'project-1', 'analytics', 'postgres', {}, [
+			newEnvVar,
+		]);
+		expect(fs.readFileSync(configPath, 'utf8')).toContain('project_name: concurrent');
 	});
 
 	it('assigns distinct environment variables to saves from the same stale managed checkout', async () => {
@@ -927,7 +951,6 @@ describe('saveWarehouseConnectionCredentials', () => {
 			await saveWarehouseConnectionCredentials({
 				projectId: 'project-1',
 				access,
-				userId: 'user-1',
 				connectionName: 'analytics',
 				configHash: hash(originalYaml),
 				values: { password },
@@ -937,6 +960,156 @@ describe('saveWarehouseConnectionCredentials', () => {
 		const firstEnvVar = findEnvVar(getMergedEnvVars(0), 'NAO_WAREHOUSE_ANALYTICS_PASSWORD');
 		const secondEnvVar = findEnvVar(getMergedEnvVars(1), 'NAO_WAREHOUSE_ANALYTICS_PASSWORD');
 		expect(firstEnvVar).not.toBe(secondEnvVar);
+	});
+});
+
+describe('createWarehouseConnection', () => {
+	it('validates, prepares and appends a uniquely named connection', async () => {
+		const projectFolder = createProject();
+		const configPath = path.join(projectFolder, 'nao_config.yaml');
+		const originalYaml = fs.readFileSync(configPath, 'utf8');
+		mocks.getStoredWarehouseConnectionNames.mockResolvedValue(['postgres']);
+		mocks.saveProjectWarehouseEnvVars.mockImplementationOnce(async () => {
+			expect(fs.readFileSync(configPath, 'utf8')).toBe(originalYaml);
+		});
+
+		const connectionName = await createWarehouseConnection({
+			projectId: 'project-1',
+			userId: 'user-1',
+			access: localAccess(projectFolder),
+			configHash: hash(originalYaml),
+			provider: 'postgres',
+			credentials: { host: 'db.example.com' },
+		});
+
+		expect(connectionName).toBe('postgres-2');
+		expect(mocks.validateWarehouseConnection).toHaveBeenCalledWith({
+			provider: 'postgres',
+			credentials: { host: 'db.example.com' },
+		});
+		expect(mocks.prepareWarehouseConnection).toHaveBeenCalledWith({
+			provider: 'postgres',
+			credentials: { host: 'db.example.com' },
+		});
+		const storedEnvVars = mocks.saveProjectWarehouseEnvVars.mock.calls[0]?.[3] as Record<string, string>;
+		const hostEnvVar = findEnvVar(storedEnvVars, 'NAO_WAREHOUSE_POSTGRES_2_HOST');
+		expect(storedEnvVars[hostEnvVar]).toBe('"db.example.com"');
+		expect(fs.readFileSync(configPath, 'utf8')).toContain('name: postgres-2');
+		expect(fs.readFileSync(configPath, 'utf8')).toContain(`env('${hostEnvVar}')`);
+	});
+
+	it('does not prepare or write anything when validation fails', async () => {
+		const projectFolder = createProject();
+		const configPath = path.join(projectFolder, 'nao_config.yaml');
+		const originalYaml = fs.readFileSync(configPath, 'utf8');
+		const validationError = new Error('Invalid credentials');
+		mocks.validateWarehouseConnection.mockRejectedValueOnce(validationError);
+
+		await expect(
+			createWarehouseConnection({
+				projectId: 'project-1',
+				userId: 'user-1',
+				access: localAccess(projectFolder),
+				configHash: hash(originalYaml),
+				provider: 'postgres',
+				credentials: { host: 'db.example.com' },
+			}),
+		).rejects.toBe(validationError);
+
+		expect(mocks.prepareWarehouseConnection).not.toHaveBeenCalled();
+		expect(mocks.saveProjectWarehouseEnvVars).not.toHaveBeenCalled();
+		expect(fs.readFileSync(configPath, 'utf8')).toBe(originalYaml);
+	});
+
+	it('deletes newly stored credentials when writing YAML fails', async () => {
+		const projectFolder = createProject();
+		const currentYaml = fs.readFileSync(path.join(projectFolder, 'nao_config.yaml'), 'utf8');
+		const access = managedAccess(projectFolder);
+		const writeError = new Error('Repository write failed');
+		mocks.readFileContent.mockResolvedValue({
+			content: currentYaml,
+			hash: hash(currentYaml),
+			isEditable: true,
+			reason: null,
+		});
+		mocks.writeFileContent.mockRejectedValueOnce(writeError);
+
+		await expect(
+			createWarehouseConnection({
+				projectId: 'project-1',
+				userId: 'user-1',
+				access,
+				configHash: hash(currentYaml),
+				provider: 'postgres',
+				credentials: { host: 'db.example.com' },
+			}),
+		).rejects.toBe(writeError);
+
+		expect(mocks.saveProjectWarehouseEnvVars).toHaveBeenCalledWith(
+			'project-1',
+			'postgres',
+			'postgres',
+			expect.any(Object),
+		);
+		expect(mocks.deleteProjectWarehouseCredentials).toHaveBeenCalledWith('project-1', 'postgres');
+	});
+
+	it('deletes newly stored credentials when a concurrent config replaces the failed rewrite', async () => {
+		const projectFolder = createProject();
+		const configPath = path.join(projectFolder, 'nao_config.yaml');
+		const currentYaml = fs.readFileSync(configPath, 'utf8');
+		const access = managedAccess(projectFolder);
+		mocks.writeFileContent.mockImplementationOnce(async () => {
+			fs.writeFileSync(configPath, currentYaml.replace('project_name: demo', 'project_name: concurrent'));
+			throw new Error('write conflict');
+		});
+
+		await expect(
+			createWarehouseConnection({
+				projectId: 'project-1',
+				userId: 'user-1',
+				access,
+				configHash: hash(currentYaml),
+				provider: 'postgres',
+				credentials: { host: 'db.example.com' },
+			}),
+		).rejects.toThrow('write conflict');
+
+		expect(mocks.deleteProjectWarehouseCredentials).toHaveBeenCalledWith('project-1', 'postgres');
+		expect(fs.readFileSync(configPath, 'utf8')).toContain('project_name: concurrent');
+	});
+
+	it('keeps newly stored credentials when a write error leaves the new YAML in place', async () => {
+		const projectFolder = createProject();
+		const configPath = path.join(projectFolder, 'nao_config.yaml');
+		const currentYaml = fs.readFileSync(configPath, 'utf8');
+		const access = managedAccess(projectFolder);
+		const writeError = new Error('GitHub did not confirm the publish');
+		mocks.writeFileContent.mockImplementationOnce(
+			async (
+				_filePath: string,
+				content: string,
+				_expectedHash: string,
+				fileAccess: ContextExplorerFileAccess,
+			) => {
+				fs.writeFileSync(path.join(fileAccess.projectFolder, 'nao_config.yaml'), content);
+				throw writeError;
+			},
+		);
+
+		await expect(
+			createWarehouseConnection({
+				projectId: 'project-1',
+				userId: 'user-1',
+				access,
+				configHash: hash(currentYaml),
+				provider: 'postgres',
+				credentials: { host: 'db.example.com' },
+			}),
+		).rejects.toBe(writeError);
+
+		expect(fs.readFileSync(configPath, 'utf8')).toContain('name: postgres');
+		expect(mocks.deleteProjectWarehouseCredentials).not.toHaveBeenCalled();
 	});
 });
 

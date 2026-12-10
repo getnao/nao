@@ -16,20 +16,37 @@ import {
 	warehouseProviderSchema,
 } from '../types/warehouse';
 import { HandlerError } from '../utils/error';
+import { logger, serializeError } from '../utils/logger';
 import {
+	appendWarehouseConnectionToYaml,
+	createNewConnectionName,
 	extractWarehouseConfigSummaryFromYaml,
 	extractWarehouseConnectionFromYaml,
 	rewriteWarehouseConfigYaml,
 } from '../utils/nao-config';
 import { type ContextExplorerFileAccess, readFileContent, writeFileContent } from './context-explorer.service';
-import { validateWarehouseCredentials } from './onboarding/warehouse-provisioning';
 import { getProjectEnvVarsBySource, getProjectRuntimeEnvVars } from './project-runtime-env';
-import { mergeProjectWarehouseEnvVars, withProjectWarehouseCredentialsLock } from './warehouse-credentials';
+import { prepareWarehouseConnection, validateWarehouseConnection } from './warehouse-connection-preparation';
+import {
+	deleteProjectWarehouseCredentials,
+	getStoredWarehouseConnectionNames,
+	mergeProjectWarehouseEnvVars,
+	saveProjectWarehouseEnvVars,
+	withProjectWarehouseCredentialsLock,
+} from './warehouse-credentials';
 
 type SaveWarehouseConnectionCredentialsInput = WarehouseConnectionCredentialsUpdate & {
 	projectId: string;
 	access: ContextExplorerFileAccess;
+};
+
+type CreateWarehouseConnectionInput = {
+	projectId: string;
 	userId: string;
+	access: ContextExplorerFileAccess;
+	configHash: string;
+	provider: WarehouseProvider;
+	credentials: Record<string, unknown>;
 };
 
 const CONFIG_PATH = '/nao_config.yaml';
@@ -54,7 +71,6 @@ export async function saveWarehouseConnectionCredentials({
 async function saveWarehouseConnectionCredentialsLocked({
 	projectId,
 	access,
-	userId,
 	connectionName,
 	configHash,
 	values,
@@ -107,7 +123,7 @@ async function saveWarehouseConnectionCredentialsLocked({
 		...generatedEnvVars,
 	});
 
-	await validateWarehouseCredentials(userId, { provider, credentials: connection.credentials });
+	await validateWarehouseConnection({ provider, credentials: connection.credentials });
 	const latestYaml = await readWarehouseConfig(access);
 	if (!latestYaml) {
 		throw new HandlerError('CONFLICT', 'nao_config.yaml changed while credentials were being saved.');
@@ -117,10 +133,7 @@ async function saveWarehouseConnectionCredentialsLocked({
 	try {
 		await writeWarehouseConfig(access, rewrite.yaml, configHash);
 	} catch (writeError) {
-		const yamlAfterFailure = await readWarehouseConfig(access).catch(() => null);
-		const yamlWasNotWritten =
-			yamlAfterFailure !== null && createHash('sha256').update(yamlAfterFailure).digest('hex') === configHash;
-		if (yamlWasNotWritten) {
+		if (!(await warehouseConfigMatchesContent(access, rewrite.yaml))) {
 			try {
 				await mergeProjectWarehouseEnvVars(
 					projectId,
@@ -232,6 +245,63 @@ function assertSnowflakeAuthenticationMethod(
 	}
 }
 
+export async function createWarehouseConnection(input: CreateWarehouseConnectionInput): Promise<string> {
+	const connection = {
+		provider: input.provider,
+		credentials: input.credentials,
+	};
+
+	await validateWarehouseConnection(connection);
+	const prepared = await prepareWarehouseConnection(connection);
+
+	return withProjectWarehouseCredentialsLock(input.projectId, async () => {
+		const currentYaml = await readWarehouseConfig(input.access);
+		if (!currentYaml) {
+			throw new HandlerError('BAD_REQUEST', 'Project has no nao_config.yaml file.');
+		}
+		assertConfigHash(currentYaml, input.configHash);
+
+		const [envVars, storedConnectionNames] = await Promise.all([
+			getProjectRuntimeEnvVars(input.projectId),
+			getStoredWarehouseConnectionNames(input.projectId),
+		]);
+		const newName = createNewConnectionName(currentYaml, input.provider, storedConnectionNames);
+
+		const rewrite = appendWarehouseConnectionToYaml({
+			content: currentYaml,
+			configHash: input.configHash,
+			connectionName: newName,
+			provider: input.provider,
+			databaseConfig: prepared.databaseConfig,
+			envVars: prepared.envVars,
+			reservedEnvVarNames: Object.keys(envVars),
+		});
+
+		await saveProjectWarehouseEnvVars(input.projectId, newName, input.provider, rewrite.envVars);
+		try {
+			await writeWarehouseConfig(input.access, rewrite.yaml, input.configHash);
+		} catch (error) {
+			if (!(await warehouseConfigMatchesContent(input.access, rewrite.yaml))) {
+				try {
+					await deleteProjectWarehouseCredentials(input.projectId, newName);
+				} catch (cleanupError) {
+					logger.error('Could not delete warehouse credentials after config write failed', {
+						source: 'system',
+						context: {
+							projectId: input.projectId,
+							connectionName: newName,
+							error: serializeError(cleanupError),
+						},
+					});
+				}
+			}
+			throw error;
+		}
+
+		return newName;
+	});
+}
+
 async function readWarehouseConfig(access: ContextExplorerFileAccess): Promise<string | null> {
 	return (await readFileContent(CONFIG_PATH, access)).content;
 }
@@ -242,6 +312,14 @@ async function writeWarehouseConfig(
 	expectedHash: string,
 ): Promise<void> {
 	await writeFileContent(CONFIG_PATH, content, expectedHash, access);
+}
+
+async function warehouseConfigMatchesContent(
+	access: ContextExplorerFileAccess,
+	expectedContent: string,
+): Promise<boolean> {
+	const content = await readWarehouseConfig(access).catch(() => null);
+	return content === expectedContent;
 }
 
 function parseReplacementValue(

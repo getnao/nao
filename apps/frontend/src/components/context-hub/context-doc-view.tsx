@@ -2,25 +2,34 @@ import { TESTS_FOLDER } from '@nao/shared/test-paths';
 import { requestWarehouseCredentials } from '@nao/shared/tools';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useBlocker, useNavigate } from '@tanstack/react-router';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { CircleAlert, Plus } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useDefaultLayout } from 'react-resizable-panels';
-
+import { SimpleTooltip } from '../ui/tooltip';
+import { AddWarehouseConnection } from './add-warehouse-connection';
 import type { ShownContextHubPage } from '@nao/backend/chat';
+import type { Dispatch, SetStateAction } from 'react';
 import type { ContextGraphViewState } from '@nao/shared/context-editor';
+
 import type { SkillPage } from '@/components/context-hub/context-hub-skill-page';
 import type { WarehouseConfigSummary } from '@/components/context-hub/warehouse-connection-credentials';
 import type { ContextHubView } from '@/hooks/use-context-hub-view';
 import type { ContextExplorerSearch, DocViewTestsPage } from '@/lib/context-explorer-search';
 import type { ContextHubContent } from '@/lib/context-hub';
+import type {
+	PendingWarehouseConnectionDraft,
+	WarehouseConnectionDraft,
+	WarehouseConnectionSyncRun,
+} from './add-warehouse-connection';
 import { ContextGraphView } from '@/components/context-hub/context-graph-view';
 import { ContextHubChatPanel, useContextHubChatPanelOpen } from '@/components/context-hub/context-hub-chat-panel';
 import { ContextHubNavigator } from '@/components/context-hub/context-hub-navigator';
 import { ContextHubOverview } from '@/components/context-hub/context-hub-overview';
-import { DiscardChangesDialog } from '@/components/context-hub/discard-changes-dialog';
 import { ContextHubSkillPage, isSameSkillPage } from '@/components/context-hub/context-hub-skill-page';
 import { ContextHubTestPage, ContextHubTestSuite } from '@/components/context-hub/context-hub-tests';
 import { ContextHubViewMenu } from '@/components/context-hub/context-hub-view-menu';
 import { ContextHubViewer } from '@/components/context-hub/context-hub-viewer';
+import { DiscardChangesDialog } from '@/components/context-hub/discard-changes-dialog';
 import { WarehouseConnectionCredentials } from '@/components/context-hub/warehouse-connection-credentials';
 import { OpenEditorChatButton } from '@/components/editor-chat-panel';
 import { NewSkillButton, NewSkillDialog, useNewSkillScope } from '@/components/personal-skills';
@@ -60,6 +69,8 @@ type ViewerTarget =
 	| { type: 'tests'; runId?: string }
 	| { type: 'test'; path: string; runId?: string }
 	| { type: 'credentials'; connectionName: string }
+	| { type: 'new-warehouse-connection' }
+	| { type: 'close-new-warehouse-connection' }
 	| { type: 'graph' };
 
 /** A diff stays shown only while the URL points at the file it was opened over, so Back and Forward replace it. */
@@ -67,6 +78,8 @@ interface ShownDiff {
 	path: string;
 	requestedPath: string | null;
 }
+
+const PENDING_WAREHOUSE_CONNECTION_KEY_PREFIX = 'nao:pending-warehouse-connection:';
 
 /**
  * The doc view of the Context Hub: the tables and docs the agent knows, by section, with a chat to edit them and the
@@ -88,12 +101,48 @@ export function ContextDocView({
 	const requestedPath = testsPage || isGraphOpen ? null : (contextSearch.path ?? null);
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
+	const currentProject = useQuery(trpc.project.getCurrent.queryOptions());
 	const [search, setSearch] = useState('');
 	const [isDirty, setIsDirty] = useState(false);
 	const [shownDiff, setShownDiff] = useState<ShownDiff | null>(null);
 	const diffPath = shownDiff?.requestedPath === requestedPath ? shownDiff.path : null;
 	const [pendingTarget, setPendingTarget] = useState<ViewerTarget | null>(null);
-	const [selectedWarehouseConnectionName, setSelectedWarehouseConnectionName] = useState<string | null>(null);
+	const [isAddingWarehouseConnection, setIsAddingWarehouseConnection] = useState(false);
+	const [warehouseConnectionDraft, setWarehouseConnectionDraftState] = useState<WarehouseConnectionDraft | null>(
+		null,
+	);
+	const warehouseConnectionDraftProjectId = useRef<string | null>(null);
+	const currentProjectId = currentProject.data?.id ?? null;
+	useEffect(() => {
+		if (!currentProjectId || warehouseConnectionDraftProjectId.current === currentProjectId) {
+			return;
+		}
+		warehouseConnectionDraftProjectId.current = currentProjectId;
+		setWarehouseConnectionDraftState(readPendingWarehouseConnection(currentProjectId));
+	}, [currentProjectId]);
+	useEffect(() => {
+		if (!currentProjectId) {
+			return;
+		}
+		const key = `${PENDING_WAREHOUSE_CONNECTION_KEY_PREFIX}${currentProjectId}`;
+		const handleStorage = (event: StorageEvent) => {
+			if (event.storageArea === localStorage && event.key === key) {
+				setWarehouseConnectionDraftState(readPendingWarehouseConnection(currentProjectId));
+			}
+		};
+		window.addEventListener('storage', handleStorage);
+		return () => window.removeEventListener('storage', handleStorage);
+	}, [currentProjectId]);
+	const setWarehouseConnectionDraft = useCallback<Dispatch<SetStateAction<WarehouseConnectionDraft | null>>>(
+		(update) => {
+			setWarehouseConnectionDraftState((current) => {
+				const next = typeof update === 'function' ? update(current) : update;
+				writePendingWarehouseConnection(currentProjectId, next);
+				return next;
+			});
+		},
+		[currentProjectId],
+	);
 	const [isNewSkillOpen, setIsNewSkillOpen] = useState(false);
 	const [newSkillScope, setNewSkillScope] = useNewSkillScope();
 	const isSkillsLinkOpen = contextSearch.skills === 'open';
@@ -117,7 +166,7 @@ export function ContextDocView({
 		[warehouseConnections, content.tables],
 	);
 	const selectedWarehouseConnection =
-		warehouseConnections.find((connection) => connection.name === selectedWarehouseConnectionName) ?? null;
+		warehouseConnections.find((connection) => connection.name === contextSearch.connection) ?? null;
 	const tables = useMemo(
 		() => content.tables.filter((table) => matchesContextHubTable(table, search)),
 		[content.tables, search],
@@ -138,25 +187,49 @@ export function ContextDocView({
 		withResolver: true,
 	});
 
+	const clearConnectionSearch = () => {
+		if (!contextSearch.connection) {
+			return;
+		}
+		isShowingTargetRef.current = true;
+		void navigate({
+			to: '.',
+			search: ({ connection: _, ...remainingSearch }: ContextExplorerSearch) => remainingSearch,
+		}).finally(() => {
+			isShowingTargetRef.current = false;
+		});
+	};
 	const showTarget = (target: ViewerTarget) => {
 		setIsDirty(false);
-		setSelectedWarehouseConnectionName(target.type === 'credentials' ? target.connectionName : null);
+		if (target.type === 'new-warehouse-connection') {
+			setWarehouseConnectionDraft((current) => current ?? { status: 'editing', provider: null });
+			setIsAddingWarehouseConnection(true);
+			return;
+		}
+		if (target.type === 'close-new-warehouse-connection') {
+			setWarehouseConnectionDraft(null);
+			setIsAddingWarehouseConnection(false);
+			return;
+		}
+		setIsAddingWarehouseConnection(false);
 		if (target.type === 'credentials') {
 			setSkillPage(null);
 			setShownDiff(null);
 			isShowingTargetRef.current = true;
-			void navigate({ to: '.', search: {} }).finally(() => {
+			void navigate({ to: '.', search: { connection: target.connectionName } }).finally(() => {
 				isShowingTargetRef.current = false;
 			});
 			return;
 		}
 		if (target.type === 'skill') {
 			setSkillPage(target.page);
+			clearConnectionSearch();
 			return;
 		}
 		setSkillPage(null);
 		if (target.type === 'diff') {
 			setShownDiff({ path: target.path, requestedPath });
+			clearConnectionSearch();
 			return;
 		}
 		setShownDiff(null);
@@ -179,6 +252,20 @@ export function ContextDocView({
 	const openTests = (runId?: string) => requestTarget({ type: 'tests', runId });
 	const openTest = (path: string, runId?: string) => requestTarget({ type: 'test', path, runId });
 	const openWarehouseConnection = (connectionName: string) => requestTarget({ type: 'credentials', connectionName });
+	const openNewWarehouseConnection = () => requestTarget({ type: 'new-warehouse-connection' });
+
+	useEffect(() => {
+		if (warehouseConnectionDraft?.status === 'syncing') {
+			setIsAddingWarehouseConnection(true);
+		}
+	}, [warehouseConnectionDraft]);
+	const previousConnectionSearchRef = useRef(contextSearch.connection);
+	useEffect(() => {
+		if (previousConnectionSearchRef.current !== contextSearch.connection) {
+			setIsAddingWarehouseConnection(false);
+			previousConnectionSearchRef.current = contextSearch.connection;
+		}
+	}, [contextSearch.connection]);
 	const isGraphShown = isGraphOpen && !skillPage && diffPath === null;
 	const graphView = useContextGraphView();
 	const openGraph = () => requestTarget({ type: 'graph' });
@@ -213,7 +300,6 @@ export function ContextDocView({
 
 	useEffect(() => {
 		if (requestedPath || contextSearch.test || contextSearch.testRun || contextSearch.tests) {
-			setSelectedWarehouseConnectionName(null);
 			setIsDirty(false);
 		}
 	}, [requestedPath, contextSearch.test, contextSearch.testRun, contextSearch.tests]);
@@ -321,7 +407,14 @@ export function ContextDocView({
 									connections={warehouseConnections}
 									connectionLabels={warehouseConnectionLabels}
 									selectedConnection={selectedWarehouseConnection}
+									draft={warehouseConnectionDraft}
+									isAddingConnection={isAddingWarehouseConnection}
 									onSelectConnection={openWarehouseConnection}
+									onSelectNewConnection={openNewWarehouseConnection}
+									onCloseNewConnection={() =>
+										requestTarget({ type: 'close-new-warehouse-connection' })
+									}
+									onDraftChange={setWarehouseConnectionDraft}
 									onDirtyChange={setIsDirty}
 								/>
 							) : skillPage ? (
@@ -434,31 +527,153 @@ function WarehouseConnectionPage({
 	connections,
 	connectionLabels,
 	selectedConnection,
+	draft,
+	isAddingConnection,
 	onSelectConnection,
+	onSelectNewConnection,
+	onCloseNewConnection,
+	onDraftChange,
 	onDirtyChange,
 }: {
 	connections: WarehouseConfigSummary[];
 	connectionLabels: ReadonlyMap<string, string>;
 	selectedConnection: WarehouseConfigSummary;
+	draft: WarehouseConnectionDraft | null;
+	isAddingConnection: boolean;
 	onSelectConnection: (connectionName: string) => void;
+	onSelectNewConnection: () => void;
+	onCloseNewConnection: () => void;
+	onDraftChange: Dispatch<SetStateAction<WarehouseConnectionDraft | null>>;
 	onDirtyChange: (isDirty: boolean) => void;
 }) {
+	const queryClient = useQueryClient();
+	const pendingConnection = draft?.status === 'syncing' ? draft : null;
+	const syncState = useQuery({
+		...trpc.projectSync.getStatus.queryOptions(),
+		enabled: pendingConnection !== null && pendingConnection.syncRunId !== null,
+		refetchInterval: (query) => {
+			const run = query.state.data?.run;
+			return pendingConnection &&
+				pendingConnection.syncRunId !== null &&
+				(run?.id !== pendingConnection.syncRunId || run.status === 'queued' || run.status === 'running')
+				? 1000
+				: false;
+		},
+	});
+	const syncRun =
+		pendingConnection && syncState.data?.run?.id === pendingConnection.syncRunId
+			? (syncState.data.run as WarehouseConnectionSyncRun)
+			: null;
+	const completedRunId = useRef<string | null>(null);
+	useEffect(() => {
+		if (!pendingConnection || pendingConnection.syncRunId === null) {
+			return;
+		}
+		const runId = pendingConnection.syncRunId;
+		const latestRun = syncState.data?.run;
+		const runSucceeded = latestRun?.id === runId && latestRun.status === 'succeeded';
+		const runWasSuperseded =
+			syncState.isSuccess && syncState.isFetchedAfterMount && !syncState.isFetching && latestRun?.id !== runId;
+		if ((!runSucceeded && !runWasSuperseded) || completedRunId.current === runId) {
+			return;
+		}
+		completedRunId.current = runId;
+		const shouldOpenConnection = isAddingConnection;
+		void invalidateExplorerQueries(queryClient).finally(() => {
+			onDraftChange(null);
+			if (shouldOpenConnection) {
+				onSelectConnection(pendingConnection.connectionName);
+			}
+		});
+	}, [
+		isAddingConnection,
+		onDraftChange,
+		onSelectConnection,
+		pendingConnection,
+		queryClient,
+		syncState.data?.run,
+		syncState.isFetchedAfterMount,
+		syncState.isFetching,
+		syncState.isSuccess,
+	]);
+
+	const visibleConnections = pendingConnection
+		? connections.filter((connection) => connection.name !== pendingConnection.connectionName)
+		: connections;
+	const pendingStatus =
+		pendingConnection?.syncRunId === null
+			? 'Sync failed'
+			: syncRun?.status === 'failed'
+				? 'Sync failed'
+				: syncRun?.status === 'cancelled'
+					? 'Sync cancelled'
+					: syncRun?.status === 'completed_with_errors'
+						? 'Sync completed with errors'
+						: 'Syncing';
+	const pendingFailed =
+		pendingConnection?.syncRunId === null ||
+		syncRun?.status === 'failed' ||
+		syncRun?.status === 'cancelled' ||
+		syncRun?.status === 'completed_with_errors';
+
 	return (
 		<div className='flex h-full flex-col'>
 			<TabBar label='Warehouse connections'>
-				{connections.map((connection) => (
+				{visibleConnections.map((connection) => (
 					<EditorTab
 						key={connection.name}
 						label={connectionLabels.get(connection.name) ?? connection.name}
 						description={getWarehouseProviderLabel(connection.provider)}
-						isActive={connection.name === selectedConnection.name}
+						isActive={!isAddingConnection && connection.name === selectedConnection.name}
 						onSelect={() => onSelectConnection(connection.name)}
 					/>
 				))}
+				{draft && (
+					<EditorTab
+						label={draft.status === 'syncing' ? draft.connectionName : 'New connection'}
+						description={draft.status === 'syncing' ? pendingStatus : undefined}
+						leading={
+							draft.status === 'syncing' ? (
+								pendingFailed ? (
+									<CircleAlert className='size-3.5 text-destructive' />
+								) : (
+									<Spinner className='size-3.5 text-violet opacity-100' />
+								)
+							) : undefined
+						}
+						isActive={isAddingConnection}
+						onSelect={onSelectNewConnection}
+						onClose={draft.status === 'editing' ? onCloseNewConnection : undefined}
+					/>
+				)}
+				{draft === null && (
+					<SimpleTooltip content='Add warehouse connection'>
+						<Button
+							type='button'
+							variant='ghost'
+							size='icon-xs'
+							aria-label='Add warehouse connection'
+							onClick={onSelectNewConnection}
+						>
+							<Plus />
+						</Button>
+					</SimpleTooltip>
+				)}
 			</TabBar>
 			<div className='min-h-0 flex-1 overflow-y-auto'>
 				<div className='w-full max-w-4xl px-8 py-8'>
-					<WarehouseConnectionCredentials summary={selectedConnection} onDirtyChange={onDirtyChange} />
+					{isAddingConnection && draft ? (
+						<AddWarehouseConnection
+							configHash={selectedConnection.configHash}
+							draft={draft}
+							syncRun={syncRun}
+							syncError={syncState.error?.message ?? null}
+							onDraftChange={onDraftChange}
+							onDirtyChange={onDirtyChange}
+						/>
+					) : (
+						<WarehouseConnectionCredentials summary={selectedConnection} onDirtyChange={onDirtyChange} />
+					)}
 				</div>
 			</div>
 		</div>
@@ -473,8 +688,64 @@ function getWarehouseProviderLabel(provider: string | null): string {
 	return labels[provider] ?? provider;
 }
 
+function readPendingWarehouseConnection(projectId: string): PendingWarehouseConnectionDraft | null {
+	try {
+		const stored = localStorage.getItem(`${PENDING_WAREHOUSE_CONNECTION_KEY_PREFIX}${projectId}`);
+		if (!stored) {
+			return null;
+		}
+		const value: unknown = JSON.parse(stored);
+		return isPendingWarehouseConnection(value) ? value : null;
+	} catch {
+		return null;
+	}
+}
+
+function writePendingWarehouseConnection(projectId: string | null, draft: WarehouseConnectionDraft | null): void {
+	if (!projectId) {
+		return;
+	}
+	const key = `${PENDING_WAREHOUSE_CONNECTION_KEY_PREFIX}${projectId}`;
+	try {
+		if (draft?.status === 'syncing') {
+			localStorage.setItem(
+				key,
+				JSON.stringify({
+					status: draft.status,
+					provider: draft.provider,
+					connectionName: draft.connectionName,
+					syncRunId: draft.syncRunId,
+				}),
+			);
+		} else {
+			localStorage.removeItem(key);
+		}
+	} catch {
+		return;
+	}
+}
+
+function isPendingWarehouseConnection(value: unknown): value is PendingWarehouseConnectionDraft {
+	if (typeof value !== 'object' || value === null) {
+		return false;
+	}
+	const pending = value as Record<string, unknown>;
+	return (
+		pending.status === 'syncing' &&
+		typeof pending.provider === 'string' &&
+		(requestWarehouseCredentials.PROVIDERS as readonly string[]).includes(pending.provider) &&
+		typeof pending.connectionName === 'string' &&
+		(pending.syncRunId === null || typeof pending.syncRunId === 'string')
+	);
+}
+
 function toTargetSearch(
-	target: Exclude<ViewerTarget, { type: 'credentials' | 'diff' | 'skill' }>,
+	target: Exclude<
+		ViewerTarget,
+		{
+			type: 'close-new-warehouse-connection' | 'credentials' | 'diff' | 'new-warehouse-connection' | 'skill';
+		}
+	>,
 ): ContextExplorerSearch {
 	switch (target.type) {
 		case 'file':
@@ -537,16 +808,24 @@ function getTestsPagePath(testsPage: DocViewTestsPage): string {
 	return testsPage.type === 'test' ? testsPage.path : `/${TESTS_FOLDER}`;
 }
 
-/** Back and Forward move between files through the search, which would replace the edited file. */
+/** Back and Forward move between editable targets through the search. */
 function leavesOpenFile(
 	current: { pathname: string; search: object },
 	next: { pathname: string; search: object },
 ): boolean {
-	return current.pathname !== next.pathname || getSearchPath(current.search) !== getSearchPath(next.search);
+	return (
+		current.pathname !== next.pathname ||
+		getSearchPath(current.search) !== getSearchPath(next.search) ||
+		getSearchConnection(current.search) !== getSearchConnection(next.search)
+	);
 }
 
 function getSearchPath(search: object): unknown {
 	return 'path' in search ? search.path : undefined;
+}
+
+function getSearchConnection(search: object): unknown {
+	return 'connection' in search ? search.connection : undefined;
 }
 
 /** Only the tables and docs the hub lists open in it, so a link to another context file shows nothing. */
