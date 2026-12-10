@@ -1850,7 +1850,7 @@ function ScheduleDetailRow({
 }) {
 	const [isServerTime, setIsServerTime] = useState(false);
 	const serverTimeValue = description || cron;
-	const utcCron = timezone ? convertCronToUtc(cron, timezone, nextRunAt ? new Date(nextRunAt) : new Date()) : null;
+	const utcCron = timezone ? convertCronToUtc(cron, timezone, getUpcomingDate(nextRunAt)) : null;
 
 	if (!timezone || !utcCron) {
 		return <DetailRow label='Schedule (server time)' value={serverTimeValue} />;
@@ -1876,6 +1876,13 @@ function ScheduleDetailRow({
 			</SimpleTooltip>
 		</div>
 	);
+}
+
+/** A paused automation keeps the next run it had when paused, which can be long past. */
+function getUpcomingDate(nextRunAt: Date | string | null | undefined): Date {
+	const now = new Date();
+	const nextRun = nextRunAt ? new Date(nextRunAt) : now;
+	return nextRun > now ? nextRun : now;
 }
 
 function DetailRow({ label, value }: { label: string; value: string }) {
