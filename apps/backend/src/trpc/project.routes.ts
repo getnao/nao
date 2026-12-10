@@ -218,6 +218,16 @@ function toDiscordConfigResponse(config: discordConfigQueries.DiscordConfig) {
 	};
 }
 
+/** The server's own API key only ever goes to the server's own endpoint. */
+function assertEnvKeyKeepsEnvBaseUrl(provider: LlmProvider, baseUrl: string | undefined): void {
+	if (baseUrl && baseUrl !== getEnvBaseUrl(provider)) {
+		throw new TRPCError({
+			code: 'BAD_REQUEST',
+			message: 'Enter an API key to use a custom base URL. The server key only goes to its own endpoint.',
+		});
+	}
+}
+
 /** Refused up front so the admin hears why, before a chat would fail on the same check. */
 async function assertPublicBaseUrl(baseUrl: string): Promise<void> {
 	const { protocol, hostname } = new URL(baseUrl);
@@ -615,6 +625,9 @@ export const projectRoutes = {
 					(!existingConfig && !inheritedConfig && hasEnvApiKey(input.provider)))
 					? 'env'
 					: 'database';
+			if (credentialSource === 'env') {
+				assertEnvKeyKeepsEnvBaseUrl(input.provider, input.baseUrl);
+			}
 			const credentials = hasNewCredentials
 				? {
 						...(existingConfig?.credentials ?? inheritedConfig?.credentials),
@@ -664,10 +677,7 @@ export const projectRoutes = {
 				enabledModels,
 				customModels,
 				modelSettings,
-				baseUrl:
-					credentialSource === 'env' && input.baseUrl === getEnvBaseUrl(input.provider)
-						? null
-						: input.baseUrl || null,
+				baseUrl: credentialSource === 'env' ? null : input.baseUrl || null,
 			};
 			const config = await handleLlmConfigQuery(values.name, () =>
 				input.configId || input.name

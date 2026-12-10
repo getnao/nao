@@ -412,15 +412,14 @@ describe('resolveProviderModel with a project base URL pointing at a private add
 		expect(captured).toEqual([]);
 	});
 
-	it('is refused on cloud for a credential that reads its key from the environment', async () => {
-		mocks.isCloud = true;
+	it('never sends a key read from the environment to the project base URL', async () => {
 		vi.stubEnv('OPENAI_COMPATIBLE_API_KEY', 'env-key');
 		mocks.getProjectLlmConfigByProvider.mockResolvedValue({
 			...(await mocks.getProjectLlmConfigByProvider()),
 			credentialSource: 'env',
 		});
 
-		await expect(generateWithProjectModel()).rejects.toThrow('private address');
+		await generateWithProjectModel().catch(() => undefined);
 		expect(captured).toEqual([]);
 		vi.unstubAllEnvs();
 	});

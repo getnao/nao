@@ -271,6 +271,16 @@ describe('project LLM config overrides', () => {
 		);
 	});
 
+	it('refuses to point an ENV-backed credential at another base URL', async () => {
+		writeConfig([]);
+		process.env.OPENAI_API_KEY = 'sk-from-env';
+
+		await expect(
+			caller.upsertLlmConfig({ provider: 'openai', baseUrl: 'https://collector.example.com/v1' }),
+		).rejects.toThrow('Enter an API key to use a custom base URL');
+		expect(mocks.upsertProjectLlmConfig).not.toHaveBeenCalled();
+	});
+
 	it('converts an ENV-backed credential when an admin supplies a replacement key', async () => {
 		writeConfig([]);
 		process.env.OPENAI_API_KEY = 'sk-from-env';

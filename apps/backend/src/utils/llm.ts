@@ -269,8 +269,7 @@ export async function resolveAnnotationModelId(
 	const config = modelSelection.llmConfigId
 		? await projectLlmConfigQueries.getProjectLlmConfigById(projectId, modelSelection.llmConfigId)
 		: await projectLlmConfigQueries.getProjectLlmConfigByProvider(projectId, provider);
-	const configBaseUrl =
-		config?.credentialSource === 'env' ? (config.baseUrl ?? getEnvBaseUrl(provider)) : config?.baseUrl;
+	const configBaseUrl = config?.credentialSource === 'env' ? getEnvBaseUrl(provider) : config?.baseUrl;
 	if (configBaseUrl) {
 		return modelId;
 	}
@@ -412,7 +411,7 @@ export const getProjectAvailableModelsForConfigs = async (
 				llmConfigName: config.name,
 				enabledModels: config.enabledModels ?? [],
 				customModels: config.customModels ?? [],
-				baseUrl: config.baseUrl ?? getEnvBaseUrl(config.provider as LlmProvider) ?? null,
+				baseUrl: listedBaseUrl(config),
 			})),
 		),
 		configIds,
@@ -703,7 +702,7 @@ const projectConfigSource = credentialSource({
 			llmConfigName: config.name,
 			enabledModels: config.enabledModels ?? [],
 			customModels: config.customModels ?? [],
-			baseUrl: config.baseUrl ?? getEnvBaseUrl(config.provider as LlmProvider) ?? null,
+			baseUrl: listedBaseUrl(config),
 		}));
 	},
 	async findAccess(projectId, provider, llmConfigId) {
@@ -722,7 +721,6 @@ const projectConfigSource = credentialSource({
 				settings: {
 					apiKey: getEnvApiKey(provider) ?? '',
 					...(envBaseURL && { baseURL: envBaseURL }),
-					...projectEndpointSettings(config.baseUrl),
 					...(config.credentials && { credentials: config.credentials }),
 				},
 				modelSettings: config.modelSettings,
@@ -736,6 +734,16 @@ const projectConfigSource = credentialSource({
 		return { settings, modelSettings: config.modelSettings };
 	},
 });
+
+/** A credential that reads its key from the environment always uses the environment's endpoint. */
+function listedBaseUrl(config: {
+	provider: string;
+	credentialSource?: 'database' | 'env';
+	baseUrl: string | null;
+}): string | null {
+	const envBaseUrl = getEnvBaseUrl(config.provider as LlmProvider) ?? null;
+	return config.credentialSource === 'env' ? envBaseUrl : (config.baseUrl ?? envBaseUrl);
+}
 
 function isProjectLlmConfigAvailable(config: { provider: string; credentialSource?: 'database' | 'env' }): boolean {
 	const provider = config.provider as LlmProvider;
