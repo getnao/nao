@@ -567,32 +567,15 @@ export const getChatOwnerId = async (chatId: string): Promise<string | undefined
 	return result?.userId;
 };
 
-/** Marks all messages from a given message id onwards as superseeded (won't be used in the conversation anymore). */
-export const supersedeMessagesFrom = async (chatId: string, fromMessageId: string): Promise<void> => {
-	await runStepsInTransaction(function* () {
-		const [fromMessage] = yield* rows((executor) =>
-			executor
-				.select({ createdAt: s.chatMessage.createdAt })
-				.from(s.chatMessage)
-				.where(and(eq(s.chatMessage.id, fromMessageId), eq(s.chatMessage.chatId, chatId))),
-		);
-
-		if (!fromMessage) {
-			return;
-		}
-
-		yield* write((executor) =>
-			executor
-				.update(s.chatMessage)
-				.set({ supersededAt: new Date() })
-				.where(
-					and(
-						eq(s.chatMessage.chatId, chatId),
-						gte(s.chatMessage.createdAt, fromMessage.createdAt),
-						isNull(s.chatMessage.supersededAt),
-					),
-				),
-		);
+/** Saves an edited or resent message as a new version of its turn, superseding that turn and everything after it. */
+export const saveEditedMessage = async (
+	messageToEditId: string,
+	message: UpsertedMessage,
+): Promise<{ messageId: string }> => {
+	return runStepsInTransaction(function* () {
+		const versionGroupId = yield* resolveVersionGroupIdForEdit(message.chatId, messageToEditId);
+		yield* supersedeMessagesFrom(message.chatId, messageToEditId);
+		return yield* upsertMessageSteps({ ...message, versionGroupId });
 	});
 };
 
@@ -601,15 +584,13 @@ export const supersedeMessagesFrom = async (chatId: string, fromMessageId: strin
  * new message is grouped with the message it supersedes. Backfills the group id
  * on the edited message when it predates version tracking.
  */
-export const resolveVersionGroupIdForEdit = async (
-	chatId: string,
-	messageToEditId: string,
-): Promise<string | undefined> => {
-	const [editedMessage] = await db
-		.select({ id: s.chatMessage.id, versionGroupId: s.chatMessage.versionGroupId })
-		.from(s.chatMessage)
-		.where(and(eq(s.chatMessage.id, messageToEditId), eq(s.chatMessage.chatId, chatId)))
-		.execute();
+function* resolveVersionGroupIdForEdit(chatId: string, messageToEditId: string): Steps<string | undefined> {
+	const [editedMessage] = yield* rows((executor) =>
+		executor
+			.select({ id: s.chatMessage.id, versionGroupId: s.chatMessage.versionGroupId })
+			.from(s.chatMessage)
+			.where(and(eq(s.chatMessage.id, messageToEditId), eq(s.chatMessage.chatId, chatId))),
+	);
 
 	if (!editedMessage) {
 		return undefined;
@@ -618,13 +599,41 @@ export const resolveVersionGroupIdForEdit = async (
 		return editedMessage.versionGroupId;
 	}
 
-	await db
-		.update(s.chatMessage)
-		.set({ versionGroupId: editedMessage.id })
-		.where(eq(s.chatMessage.id, editedMessage.id))
-		.execute();
+	yield* write((executor) =>
+		executor
+			.update(s.chatMessage)
+			.set({ versionGroupId: editedMessage.id })
+			.where(eq(s.chatMessage.id, editedMessage.id)),
+	);
 	return editedMessage.id;
-};
+}
+
+/** Marks all messages from a given message id onwards as superseeded (won't be used in the conversation anymore). */
+function* supersedeMessagesFrom(chatId: string, fromMessageId: string): Steps<void> {
+	const [fromMessage] = yield* rows((executor) =>
+		executor
+			.select({ createdAt: s.chatMessage.createdAt })
+			.from(s.chatMessage)
+			.where(and(eq(s.chatMessage.id, fromMessageId), eq(s.chatMessage.chatId, chatId))),
+	);
+
+	if (!fromMessage) {
+		return;
+	}
+
+	yield* write((executor) =>
+		executor
+			.update(s.chatMessage)
+			.set({ supersededAt: new Date() })
+			.where(
+				and(
+					eq(s.chatMessage.chatId, chatId),
+					gte(s.chatMessage.createdAt, fromMessage.createdAt),
+					isNull(s.chatMessage.supersededAt),
+				),
+			),
+	);
+}
 
 /**
  * Restores a previously superseded version of a message turn as the active
@@ -781,72 +790,81 @@ const remapToolCallIds = (parts: NewMessagePart[]): NewMessagePart[] => {
 	});
 };
 
-export const upsertMessage = async (
-	message: Omit<UIMessage, 'id'> & {
-		id?: string;
-		chatId: string;
-		senderUserId?: string;
-		stopReason?: StopReason;
-		error?: unknown;
-		tokenUsage?: TokenUsage;
-		llmProvider?: LlmProvider;
-		llmModelId?: string;
-		llmConfigId?: string;
-		versionGroupId?: string;
-	},
-	options: { updateMetadata?: boolean } = {},
-): Promise<{ messageId: string }> => {
-	return runStepsInTransaction(function* () {
-		const messageId = message.id ?? crypto.randomUUID();
-		const messageValues = {
-			id: messageId,
-			chatId: message.chatId,
-			senderUserId: message.senderUserId,
-			role: message.role,
-			stopReason: message.stopReason,
-			errorMessage: getErrorMessage(message.error),
-			llmProvider: message.llmProvider,
-			llmModelId: message.llmModelId,
-			llmConfigId: message.llmConfigId,
-			source: message.source,
-			isForked: message.isForked,
-			citations: message.citations ?? null,
-			versionGroupId: message.versionGroupId ?? (message.role === 'user' ? messageId : undefined),
-			...message.tokenUsage,
-		};
-		if (options.updateMetadata === false) {
-			yield* write((executor) =>
-				executor.insert(s.chatMessage).values(messageValues).onConflictDoNothing({ target: s.chatMessage.id }),
-			);
-		} else {
-			const { id, versionGroupId, ...updateValues } = messageValues;
-			void id;
-			void versionGroupId;
-			yield* write((executor) =>
-				executor
-					.insert(s.chatMessage)
-					.values(messageValues)
-					.onConflictDoUpdate({
-						target: s.chatMessage.id,
-						set: stripUndefined(updateValues),
-					}),
-			);
-		}
-
-		yield* write((executor) => executor.delete(s.messagePart).where(eq(s.messagePart.messageId, messageId)));
-		const dbParts = mapUIPartsToDBParts(message.parts, messageId);
-		if (dbParts.length) {
-			const partsToInsert = yield* remapToolCallIdsCollidingWithOtherMessages(dbParts, messageId);
-			yield* write((executor) => executor.insert(s.messagePart).values(partsToInsert));
-		}
-
-		yield* write((executor) =>
-			executor.update(s.chat).set({ updatedAt: new Date() }).where(eq(s.chat.id, message.chatId)),
-		);
-
-		return { messageId };
-	});
+type UpsertedMessage = Omit<UIMessage, 'id'> & {
+	id?: string;
+	chatId: string;
+	senderUserId?: string;
+	stopReason?: StopReason;
+	error?: unknown;
+	tokenUsage?: TokenUsage;
+	llmProvider?: LlmProvider;
+	llmModelId?: string;
+	llmConfigId?: string;
+	versionGroupId?: string;
 };
+
+type UpsertMessageOptions = { updateMetadata?: boolean };
+
+export const upsertMessage = async (
+	message: UpsertedMessage,
+	options: UpsertMessageOptions = {},
+): Promise<{ messageId: string }> => {
+	return runStepsInTransaction(() => upsertMessageSteps(message, options));
+};
+
+function* upsertMessageSteps(
+	message: UpsertedMessage,
+	options: UpsertMessageOptions = {},
+): Steps<{ messageId: string }> {
+	const messageId = message.id ?? crypto.randomUUID();
+	const messageValues = {
+		id: messageId,
+		chatId: message.chatId,
+		senderUserId: message.senderUserId,
+		role: message.role,
+		stopReason: message.stopReason,
+		errorMessage: getErrorMessage(message.error),
+		llmProvider: message.llmProvider,
+		llmModelId: message.llmModelId,
+		llmConfigId: message.llmConfigId,
+		source: message.source,
+		isForked: message.isForked,
+		citations: message.citations ?? null,
+		versionGroupId: message.versionGroupId ?? (message.role === 'user' ? messageId : undefined),
+		...message.tokenUsage,
+	};
+	if (options.updateMetadata === false) {
+		yield* write((executor) =>
+			executor.insert(s.chatMessage).values(messageValues).onConflictDoNothing({ target: s.chatMessage.id }),
+		);
+	} else {
+		const { id, versionGroupId, ...updateValues } = messageValues;
+		void id;
+		void versionGroupId;
+		yield* write((executor) =>
+			executor
+				.insert(s.chatMessage)
+				.values(messageValues)
+				.onConflictDoUpdate({
+					target: s.chatMessage.id,
+					set: stripUndefined(updateValues),
+				}),
+		);
+	}
+
+	yield* write((executor) => executor.delete(s.messagePart).where(eq(s.messagePart.messageId, messageId)));
+	const dbParts = mapUIPartsToDBParts(message.parts, messageId);
+	if (dbParts.length) {
+		const partsToInsert = yield* remapToolCallIdsCollidingWithOtherMessages(dbParts, messageId);
+		yield* write((executor) => executor.insert(s.messagePart).values(partsToInsert));
+	}
+
+	yield* write((executor) =>
+		executor.update(s.chat).set({ updatedAt: new Date() }).where(eq(s.chat.id, message.chatId)),
+	);
+
+	return { messageId };
+}
 
 /**
  * Some providers return tool call ids that are only unique within a single request (e.g. `functions.execute_sql:0`),

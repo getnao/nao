@@ -16,6 +16,7 @@ import {
 	getQueryResultByQueryId,
 	listGroupedChats,
 	type PastChatFilters,
+	saveEditedMessage,
 	searchPastChats,
 	softDeleteChat,
 	upsertMessage,
@@ -337,6 +338,15 @@ describe('a chat change that fails partway', () => {
 					chatId,
 					role: 'user',
 					parts: [{ type: 'text', text: 'Q2' }],
+				}),
+		},
+		{
+			action: 'editing a message',
+			run: () =>
+				saveEditedMessage('failing-change-question', {
+					chatId,
+					role: 'user',
+					parts: [{ type: 'text', text: 'Q edited' }],
 				}),
 		},
 		{
