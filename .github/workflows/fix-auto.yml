@@ -94,7 +94,10 @@ jobs:
                 (github.event.action == 'labeled' && github.event.label.name == 'fix-auto-review')
             )
         runs-on: ubuntu-latest
-        permissions: {}
+        timeout-minutes: 45
+        permissions:
+            actions: read
+            pull-requests: read
         steps:
             - name: Post the PR to Slack #tech with its screenshots in the thread
               uses: actions/github-script@v7
@@ -115,7 +118,9 @@ jobs:
                         : `:eyes: Cursor fixed ${link}, ready for review`;
                       const announcement = await postToSlack({ text });
 
-                      const screenshots = readScreenshots(pr.body ?? '');
+                      await waitForScreenshotRuns();
+                      const { data: currentPullRequest } = await github.rest.pulls.get({ ...context.repo, pull_number: pr.number });
+                      const screenshots = readScreenshots(currentPullRequest.body ?? '');
                       if (screenshots.length === 0) {
                         return;
                       }
@@ -123,6 +128,22 @@ jobs:
                         await postToSlack({ thread_ts: announcement.ts, text: 'UI screenshots', blocks: screenshots.map(toImageBlock) });
                       } catch (error) {
                         core.warning(`Could not post the screenshots: ${error.message}`);
+                      }
+
+                      /** The screenshots are added to the PR description at the end of their run, which can still be going. */
+                      async function waitForScreenshotRuns() {
+                        for (let attempt = 0; attempt < 120; attempt++) {
+                          const { data } = await github.rest.actions.listWorkflowRuns({
+                            ...context.repo,
+                            workflow_id: 'pr-screenshots.yml',
+                            head_sha: pr.head.sha,
+                          });
+                          if (data.workflow_runs.every((run) => run.status === 'completed')) {
+                            return;
+                          }
+                          await new Promise((resolve) => setTimeout(resolve, 15_000));
+                        }
+                        core.warning('The screenshot run did not finish in time, posting the screenshots found so far');
                       }
 
                       /** The after images the pr-screenshots workflow embedded in the PR description. */
