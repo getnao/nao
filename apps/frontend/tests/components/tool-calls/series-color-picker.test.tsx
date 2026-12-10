@@ -16,6 +16,7 @@ describe('SeriesColorPicker', () => {
 	afterEach(() => {
 		cleanup();
 		vi.unstubAllGlobals();
+		vi.restoreAllMocks();
 	});
 
 	it('lists the chart palette first, deduplicated, and keeps its colours out of the basic colours', () => {
@@ -66,6 +67,31 @@ describe('SeriesColorPicker', () => {
 
 		expect(onChange).not.toHaveBeenCalled();
 	});
+
+	it.each([
+		['a press in the middle of the area', () => pressArea(50, 25), '#bf6060'],
+		['ArrowDown', () => fireEvent.keyDown(colorArea(), { key: 'ArrowDown' }), '#fc0000'],
+		['ArrowLeft', () => fireEvent.keyDown(colorArea(), { key: 'ArrowLeft' }), '#ff0303'],
+		['the hue slider', () => fireEvent.change(hueSlider(), { target: { value: '120' } }), '#00ff00'],
+	])('picks a custom colour visually with %s', (_, pick, expected) => {
+		const onChange = openPicker('#ff0000');
+
+		pick();
+
+		expect(onChange).toHaveBeenLastCalledWith(expected);
+	});
+
+	it('keeps the hue after the colour is dragged to white', () => {
+		const onChange = vi.fn();
+		const { rerender } = render(<SeriesColorPicker value='#00ff00' palette={BRAND_PALETTE} onChange={onChange} />);
+		fireEvent.click(screen.getByRole('button', { name: 'Series color' }));
+
+		pressArea(0, 0);
+		rerender(<SeriesColorPicker value='#ffffff' palette={BRAND_PALETTE} onChange={onChange} />);
+
+		expect(onChange).toHaveBeenLastCalledWith('#ffffff');
+		expect(hueSlider().value).toBe('120');
+	});
 });
 
 function openPicker(value: string) {
@@ -73,6 +99,21 @@ function openPicker(value: string) {
 	render(<SeriesColorPicker value={value} palette={BRAND_PALETTE} onChange={onChange} />);
 	fireEvent.click(screen.getByRole('button', { name: 'Series color' }));
 	return onChange;
+}
+
+function colorArea(): HTMLElement {
+	return screen.getByRole('slider', { name: 'Saturation and brightness' });
+}
+
+function hueSlider(): HTMLInputElement {
+	return screen.getByRole('slider', { name: 'Hue' }) as HTMLInputElement;
+}
+
+function pressArea(clientX: number, clientY: number) {
+	const area = colorArea();
+	vi.spyOn(area, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 100, 100));
+	area.setPointerCapture = vi.fn();
+	fireEvent.pointerDown(area, { clientX, clientY, pointerId: 1 });
 }
 
 function swatchColors(group: string): string[] {
