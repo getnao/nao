@@ -9,6 +9,7 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 
 const mocks = vi.hoisted(() => ({
 	sections: [] as ChatPanelSection[],
+	setSections: vi.fn(),
 	density: 'detailed' as 'detailed' | 'hidden',
 	contextUsage: undefined as
 		| {
@@ -41,7 +42,7 @@ vi.mock('@/components/side-panel/open-story-in-side-panel', () => ({
 }));
 
 vi.mock('@/hooks/use-user-preferences', () => ({
-	useChatPanelSections: () => [mocks.sections, vi.fn()],
+	useChatPanelSections: () => [mocks.sections, mocks.setSections],
 }));
 
 vi.mock('@/hooks/use-tool-call-density', () => ({
@@ -149,6 +150,7 @@ describe('ChatArtifactsMenu', () => {
 		mocks.budget = null;
 		mocks.messages = [user('u1', filePart), assistant('a1', storyPart, queryPart)];
 		mocks.openSidePanel.mockReset();
+		mocks.setSections.mockReset();
 	});
 	afterEach(() => {
 		cleanup();
@@ -296,6 +298,47 @@ describe('ChatArtifactsMenu', () => {
 		renderMenu(WIDE_COLUMN);
 
 		expect(screen.queryByText('Chat cost')).toBeNull();
+	});
+
+	it('lays the sections out in the order the user picked', () => {
+		mocks.sections = ['contextWindow', 'files', 'stories'];
+		renderMenu(WIDE_COLUMN);
+
+		const contextBar = screen.getByText('Context bar');
+		const files = screen.getByText('Files');
+		const stories = screen.getByText('Stories');
+		expect(contextBar.compareDocumentPosition(files) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(files.compareDocumentPosition(stories) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	});
+
+	it('picks the sections from a right-click on the overview, keeping their order', () => {
+		mocks.sections = ['files', 'stories'];
+		renderMenu(WIDE_COLUMN);
+
+		fireEvent.contextMenu(screen.getByText('sales.csv'));
+		const items = screen.getAllByRole('menuitemcheckbox');
+		expect(items.map((item) => [item.textContent, item.getAttribute('aria-checked')])).toEqual([
+			['Files', 'true'],
+			['Stories', 'true'],
+			['Queries', 'false'],
+			['Context', 'false'],
+			['Budget', 'false'],
+		]);
+		expect(screen.getByRole('button', { name: 'Reorder Budget' })).toBeDefined();
+
+		fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Context' }));
+		expect(mocks.setSections).toHaveBeenCalledWith(['files', 'stories', 'contextWindow']);
+		expect(screen.getByRole('menu')).toBeDefined();
+	});
+
+	it('keeps the expanded panel open while its section menu is used', () => {
+		renderMenu(NARROW_COLUMN);
+
+		fireEvent.click(screen.getByRole('button', { name: 'Overview (3)' }));
+		fireEvent.contextMenu(screen.getByText('Stories'));
+		fireEvent.pointerDown(screen.getByRole('menuitemcheckbox', { name: 'Files' }));
+
+		expect(screen.getByText('Revenue')).toBeDefined();
 	});
 
 	it('renders nothing when the picked sections have nothing to show', () => {
