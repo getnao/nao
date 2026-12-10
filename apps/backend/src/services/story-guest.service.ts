@@ -1,5 +1,5 @@
 import { type DateFormatSettings, DEFAULT_DATE_FORMAT_SETTINGS } from '@nao/shared/date';
-import type { StoryQueryInputs } from '@nao/shared/story-query-inputs';
+import { hasStoryQueryInputs, type StoryQueryInputs } from '@nao/shared/story-query-inputs';
 import type { StoryThemePair } from '@nao/shared/story-theme';
 import type { StoryFormat } from '@nao/shared/types';
 import { TRPCError } from '@trpc/server';
@@ -42,6 +42,7 @@ import { readStoryMapBoundary } from './story-map-boundary';
 import { hasUserGroupFeature } from './user-group-feature-access.service';
 
 const INVALID_CODE_MESSAGE = 'That code is not valid. Ask for a new one if it has expired.';
+const GUEST_FILTERS_MESSAGE = "This link shows the story as it was shared with you: filters can't be changed here.";
 
 export type GuestStoryView = {
 	verified: true;
@@ -222,8 +223,8 @@ export async function getGuestCustomVersion(guest: VerifiedStoryGuest, versionNu
 }
 
 /**
- * Reruns use the owner's access, as a guest has none in nao. Filters only narrow the rows the owner shared, but a
- * parameter can switch a semantic query to another metric, so guests always get the story's own parameter values.
+ * A guest sees the rows the owner saved. A rerun would use the owner's access, as a guest has none in nao, and even a
+ * narrowing filter can single out one customer, so filters are refused and parameters keep the story's own values.
  */
 export async function getGuestCustomStoryQueryData(
 	guest: VerifiedStoryGuest,
@@ -231,21 +232,13 @@ export async function getGuestCustomStoryQueryData(
 	versionNumber?: number,
 	requestedInputs?: StoryQueryInputs,
 ) {
-	const inputs = requestedInputs?.filters ? { filters: requestedInputs.filters } : undefined;
-	const target = await requireGuestCustomStory(guest.storyId);
-	if (target.chatId) {
-		return getSharedCustomStoryQueryData(
-			target.chatId,
-			target.slug,
-			queryId,
-			versionNumber,
-			target.ownerId,
-			inputs,
-		);
+	if (hasStoryQueryInputs({ filters: requestedInputs?.filters })) {
+		throw new TRPCError({ code: 'BAD_REQUEST', message: GUEST_FILTERS_MESSAGE });
 	}
-	return getStandaloneCustomStoryQueryData(target.storyId, queryId, versionNumber, {
-		rerun: { inputs, viewerId: target.ownerId },
-	});
+	const target = await requireGuestCustomStory(guest.storyId);
+	return target.chatId
+		? getSharedCustomStoryQueryData(target.chatId, target.slug, queryId, versionNumber, target.ownerId)
+		: getStandaloneCustomStoryQueryData(target.storyId, queryId, versionNumber);
 }
 
 export async function getGuestCustomStoryNarratives(guest: VerifiedStoryGuest) {

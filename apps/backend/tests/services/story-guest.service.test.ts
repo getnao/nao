@@ -328,7 +328,6 @@ describe('story guests', () => {
 			'q_revenue',
 			undefined,
 			'owner-1',
-			undefined,
 		);
 	});
 
@@ -350,15 +349,26 @@ describe('story guests', () => {
 		await getGuestCustomStoryQueryData(guest, 'q_revenue', 2);
 
 		expect(mocks.getStandaloneCustomStoryVersion).toHaveBeenCalledWith('story-1', 2);
-		expect(mocks.getStandaloneCustomStoryQueryData).toHaveBeenCalledWith('story-1', 'q_revenue', 2, {
-			rerun: { inputs: undefined, viewerId: 'owner-1' },
+		expect(mocks.getStandaloneCustomStoryQueryData).toHaveBeenCalledWith('story-1', 'q_revenue', 2);
+	});
+
+	it('refuses the filters a guest picks instead of rerunning with the owner access', async () => {
+		const token = generateStoryGuestToken(GUEST_ID);
+		const guest = await requireVerifiedStoryGuest(GUEST_ID, { [storyGuestCookieName(GUEST_ID)]: token });
+
+		await expect(
+			getGuestCustomStoryQueryData(guest, 'q_revenue', undefined, { filters: { region: 'EU' } }),
+		).rejects.toMatchObject({
+			code: 'BAD_REQUEST',
+			message: "This link shows the story as it was shared with you: filters can't be changed here.",
 		});
+		expect(mocks.getSharedCustomStoryQueryData).not.toHaveBeenCalled();
 	});
 
 	it.each([
-		['keeps the filters a guest picks', { filters: { region: 'EU' } }, { filters: { region: 'EU' } }],
-		['drops the parameters a guest sends', { params: { metric: 'salary' } }, undefined],
-	])('%s on a rerun', async (_label, requested, rerun) => {
+		['parameters a guest sends', { params: { metric: 'salary' } }],
+		['filters left empty', { filters: { region: null } }],
+	])('serves the saved rows for %s', async (_label, requested) => {
 		mocks.getStoryById.mockResolvedValue({ id: 'story-1', format: 'custom', chatId: 'chat-1', slug: 'app' });
 		mocks.getStoryOwnerId.mockResolvedValue('owner-1');
 		mocks.getSharedCustomStoryQueryData.mockResolvedValue({ data: [], columns: [] });
@@ -373,7 +383,6 @@ describe('story guests', () => {
 			'q_revenue',
 			undefined,
 			'owner-1',
-			rerun,
 		);
 	});
 
