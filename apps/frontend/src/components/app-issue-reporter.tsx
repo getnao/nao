@@ -127,6 +127,7 @@ function AppIssueForm({ report, screenshot }: { report: ReportAppIssue; screensh
 	const [title, setTitle] = useState('');
 	const [description, setDescription] = useState('');
 	const [fixAutoTicked, setFixAutoTicked] = useState(false);
+	const [needsPreview, setNeedsPreview] = useState(false);
 	const [attachScreenshot, setAttachScreenshot] = useState(true);
 	const context = usePageContext();
 
@@ -137,7 +138,14 @@ function AppIssueForm({ report, screenshot }: { report: ReportAppIssue; screensh
 	const submit = () => {
 		if (canSubmit) {
 			const attachedScreenshot = attachScreenshot && screenshot ? toBase64(screenshot) : undefined;
-			report.mutate({ title, description, fixAuto, context, screenshot: attachedScreenshot });
+			report.mutate({
+				title,
+				description,
+				fixAuto,
+				needsPreview: fixAuto && needsPreview,
+				context,
+				screenshot: attachedScreenshot,
+			});
 		}
 	};
 
@@ -187,6 +195,12 @@ function AppIssueForm({ report, screenshot }: { report: ReportAppIssue; screensh
 				<Checkbox checked={fixAuto} onCheckedChange={(checked) => setFixAutoTicked(checked === true)} />
 				Fix auto: let an agent pick it up and open a fix
 			</label>
+			{fixAuto && (
+				<label className='flex items-center gap-2 pl-6 text-sm'>
+					<Checkbox checked={needsPreview} onCheckedChange={(checked) => setNeedsPreview(checked === true)} />
+					Deploy a preview of the fix's PR
+				</label>
+			)}
 			{report.error && <p className='text-sm text-destructive'>{report.error.message}</p>}
 			<DialogFooter>
 				<Button type='submit' disabled={!canSubmit}>
