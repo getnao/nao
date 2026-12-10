@@ -73,6 +73,7 @@ import { useChatId } from '@/hooks/use-chat-id';
 import { useChatDraft } from '@/hooks/use-chat-draft';
 import { useCanManagePersonalSkills } from '@/hooks/use-can-manage-personal-skills';
 import { useModelSelection } from '@/hooks/use-model-selection';
+import { useKeyboardShortcuts } from '@/hooks/use-keyboard-shortcuts';
 import { usePermissions } from '@/hooks/use-permissions';
 import { getShortcut } from '@/lib/keyboard-shortcuts';
 import { matchesShortcut } from '@/lib/platform';
@@ -159,6 +160,7 @@ export function ChatInput({
 }) {
 	const promptRef = useRef<PromptHandle>(null);
 	const { queueOrSendMessage } = useAgentContext();
+	useKeyboardShortcuts({ 'focus-chat-input': () => promptRef.current?.focus() });
 
 	return (
 		<ChatInputBase
