@@ -17,6 +17,11 @@ import {
 	DEFAULT_MARKER_RADIUS,
 	formatCompactNumber,
 	indexBoundaries,
+	labelize,
+	LINE_ARROW_HALO_WIDTH,
+	LINE_CASING_EXTRA_WIDTH,
+	LINE_CASING_OPACITY,
+	LINE_ENDPOINT_STROKE_WIDTH,
 	LINE_MAX_WIDTH,
 	LINE_OPACITY,
 	lineWidthLegend,
@@ -215,25 +220,68 @@ async function renderLinesSvg(config: displayMap.Input, rows: Record<string, unk
 	}
 
 	const legendItems = lineWidthLegend(lines);
+	const legendTitle = config.width_key ? labelize(config.width_key) : undefined;
 	return renderSvgMarkup({
 		basemap,
 		backdrop: svg.backdrop,
 		title: config.title,
-		legend: legendItems.length > 0 ? <LineWidthLegend color={color} items={legendItems} /> : null,
-		children: svg.lines.map((line, index) => (
-			<g key={index}>
-				<path
-					d={line.d}
-					fill='none'
-					stroke={color}
-					strokeWidth={line.width}
-					strokeOpacity={LINE_OPACITY}
-					strokeLinecap='round'
-					strokeLinejoin='round'
-				/>
-				{line.arrows && <path d={line.arrows} fill={color} />}
-			</g>
-		)),
+		legend:
+			legendItems.length > 0 ? <LineWidthLegend color={color} items={legendItems} title={legendTitle} /> : null,
+		children: (
+			<>
+				{svg.lines.map((line, index) => (
+					<path
+						key={`casing-${index}`}
+						d={line.d}
+						fill='none'
+						stroke='#ffffff'
+						strokeWidth={line.width + LINE_CASING_EXTRA_WIDTH}
+						strokeOpacity={LINE_CASING_OPACITY}
+						strokeLinecap='round'
+						strokeLinejoin='round'
+					/>
+				))}
+				{svg.lines.map((line, index) => (
+					<path
+						key={`line-${index}`}
+						d={line.d}
+						fill='none'
+						stroke={color}
+						strokeWidth={line.width}
+						strokeOpacity={LINE_OPACITY}
+						strokeLinecap='round'
+						strokeLinejoin='round'
+					/>
+				))}
+				{svg.endpoints.map((endpoint, index) => (
+					<circle
+						key={`endpoint-${index}`}
+						cx={endpoint.cx}
+						cy={endpoint.cy}
+						r={endpoint.r}
+						fill='#ffffff'
+						stroke={color}
+						strokeWidth={LINE_ENDPOINT_STROKE_WIDTH}
+					/>
+				))}
+				{svg.lines.map(
+					(line, index) =>
+						line.arrows && (
+							<g key={`arrow-${index}`}>
+								<path
+									d={line.arrows}
+									fill='none'
+									stroke='#ffffff'
+									strokeWidth={LINE_ARROW_HALO_WIDTH * 2}
+									strokeOpacity={LINE_CASING_OPACITY}
+									strokeLinejoin='round'
+								/>
+								<path d={line.arrows} fill={color} fillOpacity={LINE_OPACITY} />
+							</g>
+						),
+				)}
+			</>
+		),
 	});
 }
 
@@ -455,14 +503,17 @@ function BubbleLegend({ color, domain, maxRadius }: { color: string; domain: Num
 	);
 }
 
-function LineWidthLegend({ color, items }: { color: string; items: LineWidthLegendItem[] }) {
+function LineWidthLegend({ color, items, title }: { color: string; items: LineWidthLegendItem[]; title?: string }) {
 	const padding = 8;
 	const sampleLength = 24;
 	const labelGap = 6;
 	const rowHeight = 14;
+	const titleBlockHeight = title ? 16 : 0;
 	const longestLabel = Math.max(...items.map((item) => item.label.length));
-	const boxWidth = padding * 2 + sampleLength + labelGap + longestLabel * LEGEND_CHAR_WIDTH;
-	const boxHeight = padding * 2 + items.length * rowHeight - (rowHeight - LINE_MAX_WIDTH);
+	const rowsWidth = sampleLength + labelGap + longestLabel * LEGEND_CHAR_WIDTH;
+	const titleWidth = title ? title.length * LEGEND_CHAR_WIDTH : 0;
+	const boxWidth = padding * 2 + Math.max(rowsWidth, titleWidth);
+	const boxHeight = padding * 2 + titleBlockHeight + items.length * rowHeight - (rowHeight - LINE_MAX_WIDTH);
 	const boxX = 12;
 	const boxY = VIEW_HEIGHT - 12 - boxHeight;
 	return (
@@ -476,8 +527,21 @@ function LineWidthLegend({ color, items }: { color: string; items: LineWidthLege
 				fill='rgba(255,255,255,0.9)'
 				stroke='rgba(0,0,0,0.08)'
 			/>
+			{title && (
+				<text
+					x={boxX + padding}
+					y={boxY + padding + 6}
+					fontSize={10}
+					fontWeight={500}
+					fontFamily={CHART_FONT_STACK}
+					fill='#111827'
+					dominantBaseline='central'
+				>
+					{title}
+				</text>
+			)}
 			{items.map((item, index) => {
-				const centerY = boxY + padding + LINE_MAX_WIDTH / 2 + index * rowHeight;
+				const centerY = boxY + padding + titleBlockHeight + LINE_MAX_WIDTH / 2 + index * rowHeight;
 				return (
 					<g key={item.label}>
 						<line

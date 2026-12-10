@@ -63,24 +63,35 @@ describe('generateStoryHtml lines maps', () => {
 		},
 	};
 
-	it('hands the MapLibre script the lines, lightest first, with their widths and popups', async () => {
+	it('hands the MapLibre script the lines, lightest first, with their widths, endpoints, legend title, and popups', async () => {
 		const html = await generateStoryHtml({ title: 'Story', code: LINES_BLOCK }, flowData);
 
 		const payload = JSON.parse(decodeAttribute(html.match(/data-map="([^"]*)"/)![1]));
 		expect(payload.type).toBe('lines');
+		expect(payload.legendTitle).toBe('Trips');
+		expect(payload.legend.map((item: { label: string }) => item.label)).toEqual(['4', '5', '8']);
+		expect(payload.endpoints).toHaveLength(3);
 		expect(payload.lines.map((line: { width: number; label: string }) => [line.label, line.width])).toEqual([
 			['Lyon → Annecy', LINE_MIN_WIDTH],
 			['Lyon → Grenoble', LINE_MAX_WIDTH],
 		]);
 	});
 
-	it('draws one stroked path per line in the static SVG', async () => {
+	it('draws cased lines and deduplicated endpoint markers in the static SVG', async () => {
 		const html = await generateStoryHtml({ title: 'Story', code: LINES_BLOCK }, flowData, null, [], {
 			staticMaps: true,
 		});
 
-		const strokeWidths = [...html.matchAll(/<path d="[^"]+" fill="none" stroke="[^"]+" stroke-width="([\d.]+)"/g)];
+		const casingWidths = [
+			...html.matchAll(/<path d="[^"]+" fill="none" stroke="#ffffff" stroke-width="([\d.]+)"/g),
+		];
+		const strokeWidths = [
+			...html.matchAll(/<path d="[^"]+" fill="none" stroke="(?!#ffffff)[^"]+" stroke-width="([\d.]+)"/g),
+		];
+		const endpoints = [...html.matchAll(/<circle cx="[\d.]+" cy="[\d.]+" r="[\d.]+" fill="#ffffff"/g)];
+		expect(casingWidths).toHaveLength(2);
 		expect(strokeWidths.map((match) => Number(match[1]))).toEqual([LINE_MIN_WIDTH, LINE_MAX_WIDTH]);
+		expect(endpoints).toHaveLength(3);
 		expect(html).toContain('data-leaflet=');
 	});
 
@@ -100,7 +111,7 @@ describe('generateStoryHtml lines maps', () => {
 			});
 
 			expect(payload.lines.flatMap((line: { arrows: unknown[] }) => line.arrows)).toHaveLength(arrowCount);
-			expect(staticHtml.match(/<path d="M[^"]+ Z" fill="[^"]+"/g) ?? []).toHaveLength(arrowCount);
+			expect(staticHtml.match(/<path d="M[^"]+ Z" fill="(?!none)[^"]+"/g) ?? []).toHaveLength(arrowCount);
 		},
 	);
 });
@@ -126,7 +137,7 @@ describe('generateStoryHtml lines spanning more than half the globe', () => {
 		const [, width] = html.match(/viewBox="0 0 ([\d.]+) [\d.]+"/)!.map(Number);
 		const shapes = [...html.matchAll(/<path d="(M[^"]+)" fill="(?:none|[^"]+)"/g)].map((match) => match[1]);
 		const xs = shapes.flatMap((d) => [...d.matchAll(/[ML]([-\d.]+),/g)].map((match) => Number(match[1])));
-		expect(shapes).toHaveLength(6);
+		expect(shapes).toHaveLength(12);
 		expect(Math.min(...xs)).toBeGreaterThanOrEqual(0);
 		expect(Math.max(...xs)).toBeLessThanOrEqual(width);
 	});

@@ -1,4 +1,11 @@
-import { computeMapBounds, type LineArrow, type MapGeometry, MERCATOR_MAX_LATITUDE } from '@nao/shared';
+import {
+	computeMapBounds,
+	LINE_ARROW_UNIT_SHAPE,
+	type LineArrow,
+	lineEndpoints,
+	type MapGeometry,
+	MERCATOR_MAX_LATITUDE,
+} from '@nao/shared';
 
 export const VIEW_WIDTH = 852;
 export const VIEW_HEIGHT = 568;
@@ -51,6 +58,7 @@ export interface StaticLinesSvg {
 	viewBox: string;
 	backdrop: string[];
 	lines: StaticMapLine[];
+	endpoints: StaticMapCircle[];
 }
 
 /** Builds inline-SVG geometry for a choropleth: a light backdrop plus one shaded path per region. */
@@ -117,7 +125,11 @@ export function buildLinesSvg(args: {
 	if (lines.length === 0) {
 		return null;
 	}
-	return { viewBox: viewBox(), backdrop: backdropPaths(args.backdrop, fit), lines };
+	const endpoints = lineEndpoints(args.lines).map((endpoint) => {
+		const [cx, cy] = toSvg(projectPosition(endpoint.position), fit);
+		return { cx: round(cx), cy: round(cy), r: round(endpoint.radius) };
+	});
+	return { viewBox: viewBox(), backdrop: backdropPaths(args.backdrop, fit), lines, endpoints };
 }
 
 /** Same fit as {@link buildLinesSvg}, so that basemap tiles line up with the paths. Like mapLinesBounds, it keeps longitudes as given. */
@@ -299,16 +311,16 @@ function polylineToPath(points: Point[]): string {
 	return commands.length >= 2 ? commands.join(' ') : '';
 }
 
-/** Triangle centred on the point, pointing along the angle (degrees clockwise from east, as SVG's y axis points down). */
+/** Notched dart centred on the point, pointing along the angle (degrees clockwise from east, as SVG's y axis points down). */
 function arrowToPath([centerX, centerY]: Point, angle: number, size: number): string {
 	const radians = (angle * Math.PI) / 180;
-	const alongX = (Math.cos(radians) * size) / 2;
-	const alongY = (Math.sin(radians) * size) / 2;
-	const corners: Point[] = [
-		[centerX + alongX, centerY + alongY],
-		[centerX - alongX - alongY, centerY - alongY + alongX],
-		[centerX - alongX + alongY, centerY - alongY - alongX],
-	];
+	const cos = Math.cos(radians);
+	const sin = Math.sin(radians);
+	const corners = LINE_ARROW_UNIT_SHAPE.map(([unitX, unitY]): Point => {
+		const scaledX = unitX * size;
+		const scaledY = unitY * size;
+		return [centerX + scaledX * cos - scaledY * sin, centerY + scaledX * sin + scaledY * cos];
+	});
 	return `M${corners.map(([x, y]) => `${round(x)},${round(y)}`).join(' L')} Z`;
 }
 

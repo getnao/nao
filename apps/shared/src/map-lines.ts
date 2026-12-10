@@ -1,9 +1,9 @@
 import { formatCompactNumber } from './chart-values';
 import {
-	bubbleLegendValues,
 	isPlottableCoordinate,
 	type MapBounds,
 	type MapGeometry,
+	MERCATOR_MAX_LATITUDE,
 	type NumericDomain,
 	numericDomain,
 	parseGeoJson,
@@ -28,6 +28,12 @@ export interface LineArrow {
 	size: number;
 }
 
+/** Deduplicated route endpoint positioned at a line start or end, sized gently by its heaviest incident line. */
+export interface LineEndpoint {
+	position: LngLat;
+	radius: number;
+}
+
 export type LineDropReason = 'same_origin_destination' | 'invalid_coordinates' | 'invalid_geometry';
 
 export type LineDropCounts = Partial<Record<LineDropReason, number>>;
@@ -44,28 +50,45 @@ export interface ArrowImage {
 }
 
 export const MAX_MAP_LINES = 1000;
-export const LINE_MIN_WIDTH = 1;
+export const LINE_MIN_WIDTH = 1.5;
 export const LINE_MAX_WIDTH = 8;
-export const DEFAULT_LINE_WIDTH = 2;
-export const LINE_OPACITY = 0.8;
+export const DEFAULT_LINE_WIDTH = 2.5;
+export const LINE_OPACITY = 0.85;
+export const LINE_DIM_OPACITY = 0.2;
+export const LINE_CASING_EXTRA_WIDTH = 2.5;
+export const LINE_CASING_OPACITY = 0.85;
+export const LINE_HOVER_EXTRA_WIDTH = 1.5;
+export const LINE_ENDPOINT_MIN_RADIUS = 2.75;
+export const LINE_ENDPOINT_MAX_RADIUS = 4.5;
+export const LINE_ENDPOINT_STROKE_WIDTH = 1.75;
 export const LINE_ARROW_MIN_SIZE = 8;
+export const LINE_ARROW_HALO_WIDTH = 1.5;
 export const LINE_ARROW_IMAGE_PIXEL_RATIO = 2;
-/** Length in pixels of the triangle drawn by {@link lineArrowImage}, once divided by its pixel ratio. */
-export const LINE_ARROW_IMAGE_LENGTH = 11;
+/** Length in pixels of the dart drawn by {@link lineArrowImage}, once divided by its pixel ratio. */
+export const LINE_ARROW_IMAGE_LENGTH = 9;
+/** Unit east-pointing notched dart centred at [0, 0] with length 1 in screen coordinates (+y south), shared across renderers. */
+export const LINE_ARROW_UNIT_SHAPE: readonly LngLat[] = [
+	[0.5, 0],
+	[-0.5, 0.42],
+	[-0.25, 0],
+	[-0.5, -0.42],
+];
 
 const ARC_SEGMENTS = 32;
-const ARC_BEND = 0.2;
-const ARROW_WIDTH_RATIO = 2.2;
+const ARC_BEND = 0.16;
+const ARROW_WIDTH_RATIO = 1.65;
+const ARROW_TANGENT_WINDOW = 0.03;
 const ARROW_IMAGE_SIZE = 32;
-const ARROW_IMAGE_TRIANGLE: LngLat[] = [
-	[28, 16],
-	[6, 27],
-	[6, 5],
-];
-const SDF_RADIUS = 4;
+const ARROW_IMAGE_PIXELS = LINE_ARROW_IMAGE_LENGTH * LINE_ARROW_IMAGE_PIXEL_RATIO;
+const ARROW_IMAGE_POLYGON: LngLat[] = LINE_ARROW_UNIT_SHAPE.map(([x, y]) => [
+	ARROW_IMAGE_SIZE / 2 + x * ARROW_IMAGE_PIXELS,
+	ARROW_IMAGE_SIZE / 2 + y * ARROW_IMAGE_PIXELS,
+]);
+const SDF_RADIUS = 6;
 const SDF_EDGE = 0.75;
 const POSITION_DECIMALS = 5;
 const DIRECTION_SEPARATOR = '>';
+const MAX_MERCATOR_Y = Math.abs(projectMercator([0, MERCATOR_MAX_LATITUDE])[1]);
 
 type LineSourceConfig = Pick<
 	displayMap.Input,
@@ -150,15 +173,15 @@ export function lineArrowSize(width: number): number {
 	return Math.max(LINE_ARROW_MIN_SIZE, width * ARROW_WIDTH_RATIO);
 }
 
-/** White east-pointing triangle encoded as a signed distance field, so that MapLibre can tint it with `icon-color`. */
+/** White east-pointing notched dart encoded as an exact signed distance field, so MapLibre can tint it and draw a crisp halo. */
 export function lineArrowImage(): ArrowImage {
 	const data = new Uint8Array(ARROW_IMAGE_SIZE * ARROW_IMAGE_SIZE * 4);
 	for (let y = 0; y < ARROW_IMAGE_SIZE; y++) {
 		for (let x = 0; x < ARROW_IMAGE_SIZE; x++) {
 			const offset = (y * ARROW_IMAGE_SIZE + x) * 4;
-			const outside = distanceOutsidePolygon([x + 0.5, y + 0.5], ARROW_IMAGE_TRIANGLE);
+			const signedDistance = signedDistanceToPolygon([x + 0.5, y + 0.5], ARROW_IMAGE_POLYGON);
 			data.fill(255, offset, offset + 3);
-			data[offset + 3] = Math.round(255 * Math.min(1, Math.max(0, SDF_EDGE - outside / SDF_RADIUS)));
+			data[offset + 3] = Math.round(255 * Math.min(1, Math.max(0, SDF_EDGE - signedDistance / SDF_RADIUS)));
 		}
 	}
 	return { width: ARROW_IMAGE_SIZE, height: ARROW_IMAGE_SIZE, data };
@@ -169,27 +192,65 @@ export function lineWidthLegend(lines: MapLine[]): LineWidthLegendItem[] {
 	if (!domain) {
 		return [];
 	}
-	return bubbleLegendValues(domain).map((value) => ({
-		label: formatCompactNumber(value),
-		width: scaleLineWidth(value, domain),
-	}));
+	const items: LineWidthLegendItem[] = [];
+	const seen = new Set<string>();
+	for (const value of lineLegendValues(domain)) {
+		const label = formatCompactNumber(value);
+		if (seen.has(label)) {
+			continue;
+		}
+		seen.add(label);
+		items.push({ label, width: scaleLineWidth(value, domain) });
+	}
+	return items;
 }
 
-/** Quadratic curve that bends to the right of the travel direction, so A→B and B→A arcs never overlap. */
+/** Deduplicated start and end nodes across all lines, ordered smallest-first so major hubs render cleanly on top. */
+export function lineEndpoints(lines: Pick<MapLine, 'paths' | 'width'>[]): LineEndpoint[] {
+	const nodes = new Map<string, { position: LngLat; maxWidth: number }>();
+	for (const line of lines) {
+		for (const path of line.paths) {
+			if (path.length < 2) {
+				continue;
+			}
+			for (const position of [path[0], path[path.length - 1]]) {
+				const key = roundedPosition(position);
+				const existing = nodes.get(key);
+				if (!existing) {
+					nodes.set(key, { position, maxWidth: line.width });
+				} else if (line.width > existing.maxWidth) {
+					existing.maxWidth = line.width;
+				}
+			}
+		}
+	}
+	return [...nodes.values()]
+		.map(({ position, maxWidth }) => ({ position, radius: lineEndpointRadius(maxWidth) }))
+		.sort((first, second) => first.radius - second.radius);
+}
+
+/** Quadratic curve in Web Mercator space bending to the right of travel, so A→B and B→A never overlap and every direction curves evenly. */
 export function arcPath(origin: LngLat, destination: LngLat): LngLat[] {
-	const [originLng, originLat] = origin;
-	const [destinationLng, destinationLat] = destination;
-	const controlLng = (originLng + destinationLng) / 2 + ARC_BEND * (destinationLat - originLat);
-	const controlLat = (originLat + destinationLat) / 2 - ARC_BEND * (destinationLng - originLng);
+	const [originX, originY] = projectMercator(origin);
+	const [destinationX, destinationY] = projectMercator(destination);
+	const deltaX = destinationX - originX;
+	const deltaY = destinationY - originY;
+	const controlX = (originX + destinationX) / 2 - ARC_BEND * deltaY;
+	const controlY = (originY + destinationY) / 2 + ARC_BEND * deltaX;
 	return Array.from({ length: ARC_SEGMENTS + 1 }, (_, index) => {
+		if (index === 0) {
+			return origin;
+		}
+		if (index === ARC_SEGMENTS) {
+			return destination;
+		}
 		const t = index / ARC_SEGMENTS;
 		const originWeight = (1 - t) ** 2;
 		const controlWeight = 2 * (1 - t) * t;
 		const destinationWeight = t ** 2;
-		return [
-			originWeight * originLng + controlWeight * controlLng + destinationWeight * destinationLng,
-			originWeight * originLat + controlWeight * controlLat + destinationWeight * destinationLat,
-		];
+		const x = originWeight * originX + controlWeight * controlX + destinationWeight * destinationX;
+		const y = clampMercatorY(originWeight * originY + controlWeight * controlY + destinationWeight * destinationY);
+		return [x * 360, mercatorLatitude(y)];
 	});
 }
 
@@ -280,39 +341,62 @@ function toPlottablePath(positions: unknown[]): LngLat[] {
 	});
 }
 
-/** Places the arrow halfway along the path as drawn on a Web Mercator map, pointing along the segment it falls on. */
+/** Places the arrow halfway along the path on a Web Mercator map, smoothing its angle over a small window so road kinks do not skew it. */
 function pathArrow(path: LngLat[], width: number): LineArrow[] {
 	const projected = path.map(projectMercator);
 	const lengths = projected.slice(1).map((point, index) => distance(projected[index], point));
-	let remaining = lengths.reduce((total, length) => total + length, 0) / 2;
-	const segment = lengths.findIndex((length) => {
-		if (length > 0 && remaining <= length) {
-			return true;
-		}
-		remaining -= length;
-		return false;
-	});
-	if (segment < 0) {
+	const totalLength = lengths.reduce((total, length) => total + length, 0);
+	if (totalLength === 0) {
 		return [];
 	}
-	const [startX, startY] = projected[segment];
-	const [endX, endY] = projected[segment + 1];
-	const ratio = remaining / lengths[segment];
-	const longitude = path[segment][0] + (path[segment + 1][0] - path[segment][0]) * ratio;
-	const latitude = mercatorLatitude(startY + (endY - startY) * ratio);
+	const midDistance = totalLength / 2;
+	const mid = pointAtMercatorDistance(projected, lengths, midDistance);
+	const window = totalLength * ARROW_TANGENT_WINDOW;
+	const before = pointAtMercatorDistance(projected, lengths, Math.max(0, midDistance - window));
+	const after = pointAtMercatorDistance(projected, lengths, Math.min(totalLength, midDistance + window));
+	const tangentStart = distance(before.point, after.point) > 0 ? before.point : projected[mid.segment];
+	const tangentEnd = distance(before.point, after.point) > 0 ? after.point : projected[mid.segment + 1];
 	return [
 		{
-			position: [longitude, latitude],
-			angle: (Math.atan2(endY - startY, endX - startX) * 180) / Math.PI,
+			position: [mid.point[0] * 360, mercatorLatitude(mid.point[1])],
+			angle: (Math.atan2(tangentEnd[1] - tangentStart[1], tangentEnd[0] - tangentStart[0]) * 180) / Math.PI,
 			size: lineArrowSize(width),
 		},
 	];
 }
 
+function pointAtMercatorDistance(
+	projected: LngLat[],
+	lengths: number[],
+	target: number,
+): { point: LngLat; segment: number } {
+	let remaining = target;
+	for (let index = 0; index < lengths.length; index++) {
+		const length = lengths[index];
+		if (length > 0 && remaining <= length) {
+			const ratio = remaining / length;
+			const [startX, startY] = projected[index];
+			const [endX, endY] = projected[index + 1];
+			return {
+				point: [startX + (endX - startX) * ratio, startY + (endY - startY) * ratio],
+				segment: index,
+			};
+		}
+		remaining -= length;
+	}
+	const lastSegment = Math.max(0, lengths.length - 1);
+	return { point: projected[projected.length - 1], segment: lastSegment };
+}
+
 /** Web Mercator with y growing southwards, like screen pixels, on the same scale as x. */
 function projectMercator([longitude, latitude]: LngLat): LngLat {
-	const sin = Math.sin((latitude * Math.PI) / 180);
+	const clampedLat = Math.max(-MERCATOR_MAX_LATITUDE, Math.min(MERCATOR_MAX_LATITUDE, latitude));
+	const sin = Math.sin((clampedLat * Math.PI) / 180);
 	return [longitude / 360, -Math.log((1 + sin) / (1 - sin)) / (4 * Math.PI)];
+}
+
+function clampMercatorY(y: number): number {
+	return Math.max(-MAX_MERCATOR_Y, Math.min(MAX_MERCATOR_Y, y));
 }
 
 function mercatorLatitude(y: number): number {
@@ -323,17 +407,56 @@ function distance([firstX, firstY]: LngLat, [secondX, secondY]: LngLat): number 
 	return Math.hypot(secondX - firstX, secondY - firstY);
 }
 
-/** Signed distance to a convex polygon listed clockwise in screen space: negative inside, exact outside except near corners. */
-function distanceOutsidePolygon(point: LngLat, corners: LngLat[]): number {
-	return Math.max(
-		...corners.map((corner, index) => {
-			const next = corners[(index + 1) % corners.length];
-			const length = distance(corner, next);
-			const normalX = (next[1] - corner[1]) / length;
-			const normalY = (corner[0] - next[0]) / length;
-			return normalX * (point[0] - corner[0]) + normalY * (point[1] - corner[1]);
-		}),
-	);
+/** Exact Euclidean signed distance to a simple polygon: negative inside, positive outside. */
+function signedDistanceToPolygon(point: LngLat, corners: LngLat[]): number {
+	let minDistance = Infinity;
+	for (let index = 0; index < corners.length; index++) {
+		const next = corners[(index + 1) % corners.length];
+		minDistance = Math.min(minDistance, distanceToSegment(point, corners[index], next));
+	}
+	return isInsidePolygon(point, corners) ? -minDistance : minDistance;
+}
+
+function distanceToSegment([px, py]: LngLat, [ax, ay]: LngLat, [bx, by]: LngLat): number {
+	const dx = bx - ax;
+	const dy = by - ay;
+	const lengthSquared = dx * dx + dy * dy;
+	const t = lengthSquared === 0 ? 0 : Math.min(1, Math.max(0, ((px - ax) * dx + (py - ay) * dy) / lengthSquared));
+	return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+}
+
+function isInsidePolygon([px, py]: LngLat, corners: LngLat[]): boolean {
+	let inside = false;
+	for (let i = 0, j = corners.length - 1; i < corners.length; j = i++) {
+		const [xi, yi] = corners[i];
+		const [xj, yj] = corners[j];
+		if (yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) {
+			inside = !inside;
+		}
+	}
+	return inside;
+}
+
+/** Values for the 3-stop square-root legend: min, the value near the visual width midpoint (25% of span), and max. */
+function lineLegendValues(domain: NumericDomain): number[] {
+	if (domain.min === domain.max) {
+		return [domain.max];
+	}
+	const rawMid = domain.min + (domain.max - domain.min) * 0.25;
+	const mid =
+		Number.isInteger(domain.min) && Number.isInteger(domain.max)
+			? Math.round(rawMid)
+			: Number(rawMid.toPrecision(2));
+	if (mid <= domain.min || mid >= domain.max) {
+		return [domain.min, domain.max];
+	}
+	return [domain.min, mid, domain.max];
+}
+
+function lineEndpointRadius(maxLineWidth: number): number {
+	const ratio = (maxLineWidth - LINE_MIN_WIDTH) / (LINE_MAX_WIDTH - LINE_MIN_WIDTH);
+	const clamped = Math.min(1, Math.max(0, ratio));
+	return LINE_ENDPOINT_MIN_RADIUS + (LINE_ENDPOINT_MAX_RADIUS - LINE_ENDPOINT_MIN_RADIUS) * clamped;
 }
 
 function readCoordinate(

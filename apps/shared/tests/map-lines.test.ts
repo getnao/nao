@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { MERCATOR_MAX_LATITUDE } from '../src/map';
 import {
 	arcPath,
 	buildMapLines,
@@ -7,10 +8,13 @@ import {
 	countReversedLinePairs,
 	DEFAULT_LINE_WIDTH,
 	LINE_ARROW_MIN_SIZE,
+	LINE_ENDPOINT_MAX_RADIUS,
+	LINE_ENDPOINT_MIN_RADIUS,
 	LINE_MAX_WIDTH,
 	LINE_MIN_WIDTH,
 	lineArrowImage,
 	lineArrowSize,
+	lineEndpoints,
 	lineTooltipKeys,
 	lineWidthLegend,
 	mapLinesBounds,
@@ -243,12 +247,42 @@ describe('arcPath', () => {
 	});
 
 	it.each([
-		{ direction: 'eastward', origin: [0, 0], destination: [10, 0], middle: [5, -1] },
-		{ direction: 'westward', origin: [10, 0], destination: [0, 0], middle: [5, 1] },
-	] as const)('bends a $direction line to its right', ({ origin, destination, middle }) => {
-		const path = arcPath([...origin], [...destination]);
+		{ direction: 'eastward', origin: [0, 0], destination: [10, 0], expectedLng: 5, latSign: -1 },
+		{ direction: 'westward', origin: [10, 0], destination: [0, 0], expectedLng: 5, latSign: 1 },
+	] as const)(
+		'bends a $direction line to its right in Mercator space',
+		({ origin, destination, expectedLng, latSign }) => {
+			const path = arcPath([...origin], [...destination]);
+			const mid = path[(path.length - 1) / 2];
 
-		expect(path[(path.length - 1) / 2]).toEqual(middle);
+			expect(mid[0]).toBeCloseTo(expectedLng, 4);
+			expect(mid[1]).toBeCloseTo(latSign * 0.8, 1);
+		},
+	);
+
+	it('gives east-west and north-south lines the same visual curvature at high latitude', () => {
+		const lat = 53;
+		const mercatorY = (deg: number) => -Math.log(Math.tan(Math.PI / 4 + (deg * Math.PI) / 360)) / (2 * Math.PI);
+		const eastWest = arcPath([0, lat], [10, lat]);
+		const ewMid = eastWest[(eastWest.length - 1) / 2];
+		const ewDeflection = Math.abs(mercatorY(ewMid[1]) - mercatorY(lat));
+
+		// Choose a north-south span with the same Mercator chord length as 10° of longitude (10/360)
+		const targetY = mercatorY(lat) - 10 / 360;
+		const northLat = (Math.atan(Math.sinh(-targetY * 2 * Math.PI)) * 180) / Math.PI;
+		const northSouth = arcPath([0, lat], [0, northLat]);
+		const nsMid = northSouth[(northSouth.length - 1) / 2];
+		const nsDeflection = Math.abs(nsMid[0]) / 360;
+
+		expect(ewDeflection).toBeCloseTo(nsDeflection, 6);
+	});
+
+	it('keeps extreme high-latitude arcs within Web Mercator latitude bounds', () => {
+		const path = arcPath([170, 70], [-170, 70]);
+
+		for (const [, latitude] of path) {
+			expect(Math.abs(latitude)).toBeLessThanOrEqual(MERCATOR_MAX_LATITUDE);
+		}
 	});
 });
 
@@ -294,8 +328,8 @@ describe('line arrows', () => {
 	});
 
 	it.each([
-		{ direction: 'outbound', origin: [0, 0], destination: [10, 0], position: [5, -1], angle: 0 },
-		{ direction: 'return', origin: [10, 0], destination: [0, 0], position: [5, 1], angle: 180 },
+		{ direction: 'outbound', origin: [0, 0], destination: [10, 0], position: [5, -0.8], angle: 0 },
+		{ direction: 'return', origin: [10, 0], destination: [0, 0], position: [5, 0.8], angle: 180 },
 	] as const)('puts the $direction arrow at the top of its own arc', ({ origin, destination, position, angle }) => {
 		const [line] = buildMapLines([segment([...origin], [...destination])], { ...segmentKeys, curved: true });
 		const [arrow] = line.arrows;
@@ -303,6 +337,23 @@ describe('line arrows', () => {
 		expect(arrow.position[0]).toBeCloseTo(position[0]);
 		expect(arrow.position[1]).toBeCloseTo(position[1], 1);
 		expect(Math.abs(Math.abs(arrow.angle) - angle)).toBeLessThan(3);
+	});
+
+	it('smooths arrow direction over a tiny midpoint road kink', () => {
+		const route = {
+			type: 'LineString',
+			coordinates: [
+				[0, 0],
+				[4.99, 0],
+				[5, 0.04],
+				[5.01, 0],
+				[10, 0],
+			],
+		};
+
+		const [line] = buildMapLines([{ route }], { geometry_key: 'route', arrows: true });
+
+		expect(Math.abs(line.arrows[0].angle)).toBeLessThan(5);
 	});
 
 	it('draws one arrow per path of a MultiLineString, in the direction of its positions', () => {
@@ -326,18 +377,20 @@ describe('line arrows', () => {
 	});
 
 	it.each([
-		{ width: 1, size: LINE_ARROW_MIN_SIZE },
-		{ width: 8, size: 17.6 },
+		{ width: 1.5, size: LINE_ARROW_MIN_SIZE },
+		{ width: 8, size: 13.2 },
 	])('sizes the arrow of a $width px line to $size px', ({ width, size }) => {
 		expect(lineArrowSize(width)).toBeCloseTo(size);
 	});
 
 	it.each([
-		{ variant: 'inside the wide base', x: 8, y: 7, inside: true },
-		{ variant: 'inside the tip', x: 26, y: 16, inside: true },
-		{ variant: 'beside the tip', x: 25, y: 7, inside: false },
-		{ variant: 'behind the base', x: 1, y: 16, inside: false },
-	])('draws the arrow image pointing east: $variant', ({ x, y, inside }) => {
+		{ variant: 'inside the upper wing', x: 9, y: 10, inside: true },
+		{ variant: 'inside the center body', x: 16, y: 16, inside: true },
+		{ variant: 'inside the tip', x: 23, y: 16, inside: true },
+		{ variant: 'inside the concave tail notch', x: 9, y: 16, inside: false },
+		{ variant: 'beside the tip', x: 23, y: 9, inside: false },
+		{ variant: 'behind the base', x: 3, y: 16, inside: false },
+	])('draws the notched dart image pointing east: $variant', ({ x, y, inside }) => {
 		const image = lineArrowImage();
 		const alpha = image.data[(y * image.width + x) * 4 + 3];
 
@@ -379,14 +432,24 @@ describe('lines spanning more than half the globe', () => {
 });
 
 describe('lineWidthLegend', () => {
-	it('shows the lightest and heaviest values at their drawn widths', () => {
+	it('shows lightest, visual midpoint, and heaviest values at their drawn widths', () => {
 		const lines = buildMapLines([flow({ trips: 2 }), flow({ trips: 10 })], { ...segmentKeys, width_key: 'trips' });
+		const middleWidth = (LINE_MIN_WIDTH + LINE_MAX_WIDTH) / 2;
 
 		expect(lineWidthLegend(lines)).toEqual([
 			{ label: '2', width: LINE_MIN_WIDTH },
+			{ label: '4', width: middleWidth },
 			{ label: '10', width: LINE_MAX_WIDTH },
 		]);
-		expect(lineWidthLegend(lines).map((item) => item.width)).toEqual(lines.map((line) => line.width));
+	});
+
+	it('omits a duplicate middle stop on tight integer ranges', () => {
+		const lines = buildMapLines([flow({ trips: 1 }), flow({ trips: 2 })], { ...segmentKeys, width_key: 'trips' });
+
+		expect(lineWidthLegend(lines)).toEqual([
+			{ label: '1', width: LINE_MIN_WIDTH },
+			{ label: '2', width: LINE_MAX_WIDTH },
+		]);
 	});
 
 	it('shows a single value at the middle width when every weight is equal', () => {
@@ -399,6 +462,24 @@ describe('lineWidthLegend', () => {
 
 	it('is empty when the lines have no weight', () => {
 		expect(lineWidthLegend(buildMapLines([flow()], segmentKeys))).toEqual([]);
+	});
+});
+
+describe('lineEndpoints', () => {
+	it('deduplicates shared hub coordinates and sizes each node from its heaviest incident line', () => {
+		const lines = buildMapLines(
+			[flow({ trips: 4, to_lat: 45.9, to_lng: 6.13 }), flow({ trips: 12, to_lat: 45.19, to_lng: 5.72 })],
+			{ ...segmentKeys, width_key: 'trips' },
+		);
+
+		const endpoints = lineEndpoints(lines);
+
+		expect(endpoints).toHaveLength(3);
+		expect(endpoints[0]).toEqual({ position: [6.13, 45.9], radius: LINE_ENDPOINT_MIN_RADIUS });
+		expect(endpoints.slice(1).map((endpoint) => endpoint.radius)).toEqual([
+			LINE_ENDPOINT_MAX_RADIUS,
+			LINE_ENDPOINT_MAX_RADIUS,
+		]);
 	});
 });
 

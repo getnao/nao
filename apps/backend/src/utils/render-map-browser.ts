@@ -101,7 +101,7 @@ function buildLinesMap(config: displayMap.Input, rows: Record<string, unknown>[]
 		return null;
 	}
 	const payload = buildLinePayload(lines, config, DEFAULT_DATE_FORMAT_SETTINGS);
-	return { dataMap: payload, legendHtml: lineLegendHtml(payload.color, payload.legend) };
+	return { dataMap: payload, legendHtml: lineLegendHtml(payload.color, payload.legend, payload.legendTitle) };
 }
 
 function buildPointsMap(config: displayMap.Input, rows: Record<string, unknown>[]): BuiltMap | null {
@@ -271,7 +271,8 @@ html,body{background:#ffffff}
 .nao-map-legend-bar{width:96px;height:8px;border-radius:4px}
 .nao-map-legend-scale-labels{position:relative;display:flex;justify-content:space-between}
 .nao-map-legend-tick{position:absolute;transform:translateX(-50%)}
-.nao-map-legend-classes{display:grid;gap:2px}
+.nao-map-legend-classes{display:grid;gap:3px}
+.nao-map-legend-title{font:500 10px/1.2 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#111827}
 .nao-map-legend-class{display:flex;align-items:center;gap:6px}
 .nao-map-legend-swatch{display:block;width:10px;height:10px;border-radius:2px}
 .nao-map-legend-line{display:block;width:24px;border-radius:9999px}
@@ -302,10 +303,11 @@ function bubbleLegendHtml(color: string, domain: NumericDomain, maxRadius: numbe
 	return `<div class="nao-map-legend">${items}</div>`;
 }
 
-function lineLegendHtml(color: string, items: LineWidthLegendItem[]): string {
+function lineLegendHtml(color: string, items: LineWidthLegendItem[], title?: string): string {
 	if (items.length === 0) {
 		return '';
 	}
+	const heading = title ? `<div class="nao-map-legend-title">${escapeHtml(title)}</div>` : '';
 	const rows = items
 		.map((item) => {
 			const sampleStyle = escapeAttribute(
@@ -314,7 +316,7 @@ function lineLegendHtml(color: string, items: LineWidthLegendItem[]): string {
 			return `<div class="nao-map-legend-class"><span class="nao-map-legend-line" style="${sampleStyle}"></span><span>${escapeHtml(item.label)}</span></div>`;
 		})
 		.join('');
-	return `<div class="nao-map-legend"><div class="nao-map-legend-classes">${rows}</div></div>`;
+	return `<div class="nao-map-legend"><div class="nao-map-legend-classes">${heading}${rows}</div></div>`;
 }
 
 function choroplethLegendHtml(color: string, legend: ChoroplethLegendModel): string {

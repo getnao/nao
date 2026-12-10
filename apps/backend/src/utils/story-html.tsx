@@ -21,11 +21,20 @@ import {
 	indexBoundaries,
 	type KpiComparison,
 	labelize,
+	LINE_ARROW_HALO_WIDTH,
 	LINE_ARROW_IMAGE_LENGTH,
 	LINE_ARROW_IMAGE_PIXEL_RATIO,
+	LINE_ARROW_UNIT_SHAPE,
+	LINE_CASING_EXTRA_WIDTH,
+	LINE_CASING_OPACITY,
+	LINE_DIM_OPACITY,
+	LINE_ENDPOINT_STROKE_WIDTH,
+	LINE_HOVER_EXTRA_WIDTH,
 	LINE_OPACITY,
 	type LineArrow,
 	lineArrowImage,
+	type LineEndpoint,
+	lineEndpoints,
 	lineTooltipKeys,
 	lineWidthLegend,
 	type LineWidthLegendItem,
@@ -964,7 +973,9 @@ function LineMapBlock({
 
 	const payload = buildLinePayload(lines, config, dateFormat);
 	const legend =
-		payload.legend.length > 0 ? <LineWidthLegendOverlay color={payload.color} items={payload.legend} /> : null;
+		payload.legend.length > 0 ? (
+			<LineWidthLegendOverlay color={payload.color} items={payload.legend} title={payload.legendTitle} />
+		) : null;
 	if (staticMaps) {
 		return <StaticLineMap map={map} payload={payload} inlinedBoundaries={inlinedBoundaries} legend={legend} />;
 	}
@@ -996,13 +1007,33 @@ function StaticLineMap({
 	}
 	if (emailSink) {
 		const stroke = escapeSvgAttr(payload.color);
-		const shapes = svg.lines
+		const casings = svg.lines
 			.map(
 				(line) =>
-					`<path d="${line.d}" fill="none" stroke="${stroke}" stroke-width="${line.width}" stroke-opacity="${payload.opacity}" stroke-linecap="round" stroke-linejoin="round"/>` +
-					(line.arrows ? `<path d="${line.arrows}" fill="${stroke}"/>` : ''),
+					`<path d="${line.d}" fill="none" stroke="#ffffff" stroke-width="${line.width + LINE_CASING_EXTRA_WIDTH}" stroke-opacity="${LINE_CASING_OPACITY}" stroke-linecap="round" stroke-linejoin="round"/>`,
 			)
 			.join('');
+		const strokes = svg.lines
+			.map(
+				(line) =>
+					`<path d="${line.d}" fill="none" stroke="${stroke}" stroke-width="${line.width}" stroke-opacity="${payload.opacity}" stroke-linecap="round" stroke-linejoin="round"/>`,
+			)
+			.join('');
+		const endpoints = svg.endpoints
+			.map(
+				(endpoint) =>
+					`<circle cx="${endpoint.cx}" cy="${endpoint.cy}" r="${endpoint.r}" fill="#ffffff" stroke="${stroke}" stroke-width="${LINE_ENDPOINT_STROKE_WIDTH}"/>`,
+			)
+			.join('');
+		const arrows = svg.lines
+			.map((line) =>
+				line.arrows
+					? `<path d="${line.arrows}" fill="none" stroke="#ffffff" stroke-width="${LINE_ARROW_HALO_WIDTH * 2}" stroke-opacity="${LINE_CASING_OPACITY}" stroke-linejoin="round"/>` +
+						`<path d="${line.arrows}" fill="${stroke}" fill-opacity="${payload.opacity}"/>`
+					: '',
+			)
+			.join('');
+		const shapes = `${casings}${strokes}${endpoints}${arrows}`;
 		return (
 			<EmailMapImage
 				title={map.title}
@@ -1016,6 +1047,7 @@ function StaticLineMap({
 		color: payload.color,
 		opacity: payload.opacity,
 		lines: payload.lines,
+		endpoints: payload.endpoints,
 	};
 	return (
 		<StaticMapShell
@@ -1027,7 +1059,20 @@ function StaticLineMap({
 			leafletPayload={leafletPayload}
 		>
 			{svg.lines.map((line, index) => (
-				<g key={index} data-tip={line.tip ? JSON.stringify(line.tip) : undefined}>
+				<path
+					key={`casing-${index}`}
+					d={line.d}
+					fill='none'
+					stroke='#ffffff'
+					strokeWidth={line.width + LINE_CASING_EXTRA_WIDTH}
+					strokeOpacity={LINE_CASING_OPACITY}
+					strokeLinecap='round'
+					strokeLinejoin='round'
+					pointerEvents='none'
+				/>
+			))}
+			{svg.lines.map((line, index) => (
+				<g key={`line-${index}`} data-tip={line.tip ? JSON.stringify(line.tip) : undefined}>
 					<path
 						d={line.d}
 						fill='none'
@@ -1037,9 +1082,36 @@ function StaticLineMap({
 						strokeLinecap='round'
 						strokeLinejoin='round'
 					/>
-					{line.arrows && <path d={line.arrows} fill={payload.color} />}
 				</g>
 			))}
+			{svg.endpoints.map((endpoint, index) => (
+				<circle
+					key={`endpoint-${index}`}
+					cx={endpoint.cx}
+					cy={endpoint.cy}
+					r={endpoint.r}
+					fill='#ffffff'
+					stroke={payload.color}
+					strokeWidth={LINE_ENDPOINT_STROKE_WIDTH}
+					pointerEvents='none'
+				/>
+			))}
+			{svg.lines.map(
+				(line, index) =>
+					line.arrows && (
+						<g key={`arrow-${index}`} pointerEvents='none'>
+							<path
+								d={line.arrows}
+								fill='none'
+								stroke='#ffffff'
+								strokeWidth={LINE_ARROW_HALO_WIDTH * 2}
+								strokeOpacity={LINE_CASING_OPACITY}
+								strokeLinejoin='round'
+							/>
+							<path d={line.arrows} fill={payload.color} fillOpacity={payload.opacity} />
+						</g>
+					),
+			)}
 		</StaticMapShell>
 	);
 }
@@ -1185,6 +1257,7 @@ interface LeafletPayload {
 	regions?: LeafletChoroplethRegion[];
 	points?: LeafletPoint[];
 	lines?: LinePayloadLine[];
+	endpoints?: LineEndpoint[];
 }
 
 function toMapTip(label?: string, rows?: [string, string][]): MapTip | undefined {
@@ -1500,8 +1573,10 @@ export interface LinePayload {
 	color: string;
 	opacity: number;
 	legend: LineWidthLegendItem[];
+	legendTitle?: string;
 	bounds: [[number, number], [number, number]] | null;
 	lines: LinePayloadLine[];
+	endpoints: LineEndpoint[];
 }
 
 /** The `data-map` payload `renderMapScript` draws for a lines map, also used by the headless PNG renderer. */
@@ -1512,11 +1587,13 @@ export function buildLinePayload(
 ): LinePayload {
 	const tooltipKeys = lineTooltipKeys(config);
 	const bounds = mapLinesBounds(lines);
+	const legendTitle = config.width_key ? labelize(config.width_key, dateFormat) : undefined;
 	return {
 		type: 'lines',
 		color: config.color?.trim() || DEFAULT_MARKER_COLOR,
 		opacity: LINE_OPACITY,
 		legend: lineWidthLegend(lines),
+		...(legendTitle && { legendTitle }),
 		bounds: bounds
 			? [
 					[bounds.west, bounds.south],
@@ -1529,6 +1606,7 @@ export function buildLinePayload(
 			arrows: line.arrows,
 			...lineTooltip(line.row, config.label_key, tooltipKeys, dateFormat),
 		})),
+		endpoints: lineEndpoints(lines),
 	};
 }
 
@@ -1754,9 +1832,29 @@ function BubbleLegendOverlay({
 	);
 }
 
-function LineWidthLegendOverlay({ color, items }: { color: string; items: LineWidthLegendItem[] }) {
+function LineWidthLegendOverlay({
+	color,
+	items,
+	title,
+}: {
+	color: string;
+	items: LineWidthLegendItem[];
+	title?: string;
+}) {
 	return (
 		<div style={{ ...LEGEND_BOX_STYLE, display: 'grid', gap: 4, color: '#6b7280' }}>
+			{title && (
+				<span
+					style={{
+						fontFamily: 'system-ui,-apple-system,"Segoe UI",Roboto,sans-serif',
+						fontWeight: 500,
+						color: '#111827',
+						lineHeight: 1.2,
+					}}
+				>
+					{title}
+				</span>
+			)}
 			{items.map((item) => (
 				<div key={item.label} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
 					<span
@@ -1939,7 +2037,21 @@ export function renderMapScript(): string {
 	return MAP_INIT_SCRIPT_TEMPLATE.replace('__MAP_STYLE_URL__', JSON.stringify(MAP_STYLE_URL))
 		.replace('__MAPLIBRE_ESM_URL__', JSON.stringify(MAPLIBRE_ESM_URL))
 		.replace('__MAPLIBRE_WORKER_URL__', JSON.stringify(MAPLIBRE_WORKER_URL))
-		.replace('__LINE_ARROW_IMAGE__', JSON.stringify(lineArrowScriptImage()));
+		.replace('__LINE_ARROW_IMAGE__', JSON.stringify(lineArrowScriptImage()))
+		.replace('__LINE_STYLE__', JSON.stringify(lineStyleScriptConstants()));
+}
+
+/** Shared line-rendering constants passed to the embedded MapLibre and Leaflet scripts so they stay in sync with the chat view. */
+function lineStyleScriptConstants() {
+	return {
+		casingExtra: LINE_CASING_EXTRA_WIDTH,
+		casingOpacity: LINE_CASING_OPACITY,
+		endpointStroke: LINE_ENDPOINT_STROKE_WIDTH,
+		arrowHalo: LINE_ARROW_HALO_WIDTH,
+		arrowShape: LINE_ARROW_UNIT_SHAPE,
+		dimOpacity: LINE_DIM_OPACITY,
+		hoverExtra: LINE_HOVER_EXTRA_WIDTH,
+	};
 }
 
 /** The SDF arrow as its alpha channel in base64: the script rebuilds the white RGBA image from it. */
@@ -1958,7 +2070,8 @@ function renderStaticMapScript(): string {
 	return LEAFLET_MAP_SCRIPT_TEMPLATE.replace('__TILE_URL__', JSON.stringify(RASTER_TILE_URL))
 		.replace('__TILE_ATTRIBUTION__', JSON.stringify(RASTER_TILE_ATTRIBUTION))
 		.replace('__TILE_SUBDOMAINS__', JSON.stringify(RASTER_TILE_SUBDOMAINS))
-		.replace('__TILE_MAX_ZOOM__', String(RASTER_TILE_MAX_ZOOM));
+		.replace('__TILE_MAX_ZOOM__', String(RASTER_TILE_MAX_ZOOM))
+		.replace('__LINE_STYLE__', JSON.stringify(lineStyleScriptConstants()));
 }
 
 /**
@@ -2043,7 +2156,7 @@ const STATIC_SVG_SCRIPT_TEMPLATE = `
 const LEAFLET_MAP_SCRIPT_TEMPLATE = `
 (function(){
 	if(typeof L==='undefined')return;
-	var TILE_URL=__TILE_URL__,TILE_ATTRIBUTION=__TILE_ATTRIBUTION__,TILE_SUBDOMAINS=__TILE_SUBDOMAINS__,TILE_MAX_ZOOM=__TILE_MAX_ZOOM__;
+	var TILE_URL=__TILE_URL__,TILE_ATTRIBUTION=__TILE_ATTRIBUTION__,TILE_SUBDOMAINS=__TILE_SUBDOMAINS__,TILE_MAX_ZOOM=__TILE_MAX_ZOOM__,LINE_STYLE=__LINE_STYLE__;
 	function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
 	function tooltipHtml(label,rows){
 		var parts=[];
@@ -2057,15 +2170,18 @@ const LEAFLET_MAP_SCRIPT_TEMPLATE = `
 		var html=tooltipHtml(label,rows);
 		if(html)layer.bindTooltip(html,{sticky:true,direction:'top',className:'nao-map-ltip',opacity:1});
 	}
-	function arrowIcon(arrow,color){
-		var ns='http://www.w3.org/2000/svg',size=arrow.size;
+	function arrowIcon(arrow,color,opacity){
+		var ns='http://www.w3.org/2000/svg',pad=LINE_STYLE.arrowHalo*2,size=arrow.size,box=size+pad*2,c=box/2;
 		var svg=document.createElementNS(ns,'svg');
-		svg.setAttribute('width',size);svg.setAttribute('height',size);svg.setAttribute('viewBox','0 0 '+size+' '+size);
+		svg.setAttribute('width',box);svg.setAttribute('height',box);svg.setAttribute('viewBox','0 0 '+box+' '+box);
 		svg.style.transform='rotate('+arrow.angle+'deg)';svg.style.display='block';
+		var d='M'+LINE_STYLE.arrowShape.map(function(pt){return (c+pt[0]*size)+','+(c+pt[1]*size);}).join(' L')+' Z';
+		var halo=document.createElementNS(ns,'path');
+		halo.setAttribute('d',d);halo.setAttribute('fill','none');halo.setAttribute('stroke','#ffffff');halo.setAttribute('stroke-width',String(LINE_STYLE.arrowHalo*2));halo.setAttribute('stroke-opacity',String(LINE_STYLE.casingOpacity));halo.setAttribute('stroke-linejoin','round');
 		var path=document.createElementNS(ns,'path');
-		path.setAttribute('d','M'+size+','+size/2+' L0,'+size+' L0,0 Z');path.setAttribute('fill',color);
-		svg.appendChild(path);
-		return L.divIcon({className:'',html:svg,iconSize:[size,size],iconAnchor:[size/2,size/2]});
+		path.setAttribute('d',d);path.setAttribute('fill',color);path.setAttribute('fill-opacity',String(opacity));
+		svg.appendChild(halo);svg.appendChild(path);
+		return L.divIcon({className:'',html:svg,iconSize:[box,box],iconAnchor:[c,c]});
 	}
 	document.querySelectorAll('.nao-map[data-leaflet]').forEach(function(container){
 		var cfg;try{cfg=JSON.parse(container.getAttribute('data-leaflet'));}catch(e){return;}
@@ -2086,13 +2202,20 @@ const LEAFLET_MAP_SCRIPT_TEMPLATE = `
 		}else if(cfg.type==='lines'){
 			(cfg.lines||[]).forEach(function(line){
 				var latLngs=line.paths.map(function(path){return path.map(function(p){return [p[1],p[0]];});});
+				L.polyline(latLngs,{color:'#ffffff',weight:line.width+LINE_STYLE.casingExtra,opacity:LINE_STYLE.casingOpacity,lineCap:'round',lineJoin:'round',interactive:false}).addTo(map);
+			});
+			(cfg.lines||[]).forEach(function(line){
+				var latLngs=line.paths.map(function(path){return path.map(function(p){return [p[1],p[0]];});});
 				var layer=L.polyline(latLngs,{color:cfg.color,weight:line.width,opacity:cfg.opacity,lineCap:'round',lineJoin:'round'});
 				bindTip(layer,line.label,line.rows);
 				layer.addTo(map);layers.push(layer);
 			});
+			(cfg.endpoints||[]).forEach(function(ep){
+				L.circleMarker([ep.position[1],ep.position[0]],{radius:ep.radius,fillColor:'#ffffff',fillOpacity:1,color:cfg.color,weight:LINE_STYLE.endpointStroke,interactive:false}).addTo(map);
+			});
 			(cfg.lines||[]).forEach(function(line){
 				(line.arrows||[]).forEach(function(arrow){
-					L.marker([arrow.position[1],arrow.position[0]],{icon:arrowIcon(arrow,cfg.color),interactive:false,keyboard:false}).addTo(map);
+					L.marker([arrow.position[1],arrow.position[0]],{icon:arrowIcon(arrow,cfg.color,cfg.opacity),interactive:false,keyboard:false}).addTo(map);
 				});
 			});
 		}else{
@@ -2335,6 +2458,7 @@ const MAP_INIT_SCRIPT_TEMPLATE = `
 function naoInitMaps(maplibregl){
 	var STYLE_URL=__MAP_STYLE_URL__;
 	var LINE_ARROW=__LINE_ARROW_IMAGE__;
+	var LINE_STYLE=__LINE_STYLE__;
 	var containers=document.querySelectorAll('.nao-map');
 	if(!containers.length){window.__naoMapsReady=true;window.__naoMapsRendered=0;return;}
 	var pending=containers.length;
@@ -2420,7 +2544,28 @@ function naoInitMaps(maplibregl){
 		map.on('mouseleave','query-regions-fill',function(){map.getCanvas().style.cursor='';popup.remove();});
 		return features.length;
 	}
-	function addLineArrows(map,cfg){
+	function firstSymbolLayerId(map){
+		var style=map.getStyle&&map.getStyle();
+		var layers=style&&style.layers;
+		if(!layers)return undefined;
+		for(var i=0;i<layers.length;i++){if(layers[i].type==='symbol')return layers[i].id;}
+		return undefined;
+	}
+	function setLineHover(map,cfg,hoveredIndex){
+		var active=hoveredIndex!==null;
+		if(map.getLayer('query-lines-line')){
+			map.setPaintProperty('query-lines-line','line-opacity',active?['case',['==',['get','index'],hoveredIndex],1,LINE_STYLE.dimOpacity]:cfg.opacity);
+			map.setPaintProperty('query-lines-line','line-width',active?['case',['==',['get','index'],hoveredIndex],['+',['get','width'],LINE_STYLE.hoverExtra],['get','width']]:['get','width']);
+		}
+		if(map.getLayer('query-lines-casing')){
+			map.setPaintProperty('query-lines-casing','line-opacity',active?['case',['==',['get','index'],hoveredIndex],0.95,LINE_STYLE.dimOpacity]:LINE_STYLE.casingOpacity);
+			map.setPaintProperty('query-lines-casing','line-width',active?['case',['==',['get','index'],hoveredIndex],['+',['get','width'],LINE_STYLE.casingExtra+LINE_STYLE.hoverExtra],['+',['get','width'],LINE_STYLE.casingExtra]]:['+',['get','width'],LINE_STYLE.casingExtra]);
+		}
+		if(map.getLayer('query-line-arrows')){
+			map.setPaintProperty('query-line-arrows','icon-opacity',active?['case',['==',['get','index'],hoveredIndex],1,LINE_STYLE.dimOpacity]:cfg.opacity);
+		}
+	}
+	function addLineArrows(map,cfg,beforeId){
 		var features=[];
 		cfg.lines.forEach(function(line,i){(line.arrows||[]).forEach(function(arrow){
 			features.push({type:'Feature',geometry:{type:'Point',coordinates:arrow.position},properties:{index:i,angle:arrow.angle,size:arrow.size}});
@@ -2432,30 +2577,43 @@ function naoInitMaps(maplibregl){
 			map.addImage('nao-line-arrow',{width:LINE_ARROW.size,height:LINE_ARROW.size,data:data},{sdf:true,pixelRatio:LINE_ARROW.pixelRatio});
 		}
 		map.addSource('query-line-arrows',{type:'geojson',data:{type:'FeatureCollection',features:features}});
-		map.addLayer({id:'query-line-arrows',type:'symbol',source:'query-line-arrows',layout:{'icon-image':'nao-line-arrow','icon-size':['/',['get','size'],LINE_ARROW.length],'icon-rotate':['get','angle'],'icon-rotation-alignment':'map','icon-allow-overlap':true,'icon-ignore-placement':true,'symbol-sort-key':['get','index']},paint:{'icon-color':cfg.color}});
+		map.addLayer({id:'query-line-arrows',type:'symbol',source:'query-line-arrows',layout:{'icon-image':'nao-line-arrow','icon-size':['/',['get','size'],LINE_ARROW.length],'icon-rotate':['get','angle'],'icon-rotation-alignment':'map','icon-allow-overlap':true,'icon-ignore-placement':true,'symbol-sort-key':['get','index']},paint:{'icon-color':cfg.color,'icon-opacity':cfg.opacity,'icon-halo-color':'#ffffff','icon-halo-width':LINE_STYLE.arrowHalo}},beforeId);
 	}
 	function renderLines(map,cfg){
+		var beforeId=firstSymbolLayerId(map);
 		var features=cfg.lines.map(function(line,i){
 			return {type:'Feature',geometry:{type:'MultiLineString',coordinates:line.paths},properties:{index:i,width:line.width}};
 		});
+		var endpointFeatures=(cfg.endpoints||[]).map(function(ep){
+			return {type:'Feature',geometry:{type:'Point',coordinates:ep.position},properties:{radius:ep.radius}};
+		});
 		map.addSource('query-lines',{type:'geojson',data:{type:'FeatureCollection',features:features}});
-		map.addLayer({id:'query-lines-line',type:'line',source:'query-lines',layout:{'line-cap':'round','line-join':'round','line-sort-key':['get','index']},paint:{'line-color':cfg.color,'line-width':['get','width'],'line-opacity':cfg.opacity}});
-		addLineArrows(map,cfg);
-		map.addLayer({id:'query-lines-hit',type:'line',source:'query-lines',paint:{'line-color':cfg.color,'line-width':['+',['get','width'],8],'line-opacity':0}});
+		map.addSource('query-line-endpoints',{type:'geojson',data:{type:'FeatureCollection',features:endpointFeatures}});
+		map.addLayer({id:'query-lines-casing',type:'line',source:'query-lines',layout:{'line-cap':'round','line-join':'round','line-sort-key':['get','index']},paint:{'line-color':'#ffffff','line-width':['+',['get','width'],LINE_STYLE.casingExtra],'line-opacity':LINE_STYLE.casingOpacity}},beforeId);
+		map.addLayer({id:'query-lines-line',type:'line',source:'query-lines',layout:{'line-cap':'round','line-join':'round','line-sort-key':['get','index']},paint:{'line-color':cfg.color,'line-width':['get','width'],'line-opacity':cfg.opacity}},beforeId);
+		map.addLayer({id:'query-line-endpoints',type:'circle',source:'query-line-endpoints',paint:{'circle-radius':['get','radius'],'circle-color':'#ffffff','circle-stroke-color':cfg.color,'circle-stroke-width':LINE_STYLE.endpointStroke}},beforeId);
+		map.addLayer({id:'query-lines-hit',type:'line',source:'query-lines',layout:{'line-sort-key':['get','index']},paint:{'line-color':cfg.color,'line-width':['+',['get','width'],8],'line-opacity':0}},beforeId);
+		addLineArrows(map,cfg,'query-lines-hit');
 		try{
 			if(cfg.bounds){map.fitBounds(cfg.bounds,{padding:40,maxZoom:14,duration:0});}
 			else{var bounds=new maplibregl.LngLatBounds();cfg.lines.forEach(function(line){extendBounds(bounds,line.paths);});if(!bounds.isEmpty())map.fitBounds(bounds,{padding:40,maxZoom:14,duration:0});}
 		}catch(e){}
 		var popup=new maplibregl.Popup({closeButton:false,closeOnClick:false,className:'map-tooltip',offset:12,maxWidth:'280px'});
+		var hoveredIndex=null;
 		map.on('mousemove','query-lines-hit',function(e){
 			var feature=e.features&&e.features[0];if(!feature)return;
-			var line=cfg.lines[feature.properties.index];if(!line)return;
+			var idx=feature.properties.index;
+			if(idx!==hoveredIndex){hoveredIndex=idx;setLineHover(map,cfg,idx);}
+			var line=cfg.lines[idx];if(!line)return;
 			var html=buildPopup(line,cfg.color);
-			if(!html){popup.remove();return;}
+			if(!html){popup.remove();map.getCanvas().style.cursor='pointer';return;}
 			map.getCanvas().style.cursor='pointer';
 			popup.setLngLat(e.lngLat).setHTML(html).addTo(map);
 		});
-		map.on('mouseleave','query-lines-hit',function(){map.getCanvas().style.cursor='';popup.remove();});
+		map.on('mouseleave','query-lines-hit',function(){
+			if(hoveredIndex!==null){hoveredIndex=null;setLineHover(map,cfg,null);}
+			map.getCanvas().style.cursor='';popup.remove();
+		});
 		return features.length;
 	}
 	containers.forEach(function(container){
