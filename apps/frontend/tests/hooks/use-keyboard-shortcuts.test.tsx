@@ -43,6 +43,25 @@ describe('useKeyboardShortcuts', () => {
 
 		expect(toggleSidebar).toHaveBeenCalledOnce();
 	});
+
+	it.each([
+		['settles the open chat instead of going to Stories', true, 1, 0],
+		['goes to Stories when no chat can be settled', false, 0, 1],
+	])('%s', (_label, canSettle, settleCalls, storiesCalls) => {
+		const settleChat = vi.fn();
+		const goToStories = vi.fn();
+		renderHook(() =>
+			useKeyboardShortcuts({
+				'settle-chat': canSettle ? settleChat : undefined,
+				'go-to-stories': goToStories,
+			}),
+		);
+
+		pressKey(document.body, 's', { metaKey: isMac, ctrlKey: !isMac, shiftKey: true });
+
+		expect(settleChat).toHaveBeenCalledTimes(settleCalls);
+		expect(goToStories).toHaveBeenCalledTimes(storiesCalls);
+	});
 });
 
 function pressKey(target: EventTarget, key: string, modifiers: KeyboardEventInit = {}): KeyboardEvent {

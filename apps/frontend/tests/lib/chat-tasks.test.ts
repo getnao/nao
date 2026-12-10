@@ -1,7 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatTask } from '@nao/shared/types';
 
-import { applyTaskAction, getSnoozeOptions, groupTasksByStatus, toSidebarTask } from '@/lib/chat-tasks';
+import type { SidebarTask } from '@/lib/chat-tasks';
+import {
+	applyTaskAction,
+	canSettleTask,
+	findNextOpenTask,
+	getSnoozeOptions,
+	getVisibleTasks,
+	groupTasksByStatus,
+	toSidebarTask,
+} from '@/lib/chat-tasks';
 
 const TASK: ChatTask = {
 	chatId: 'chat-1',
@@ -52,6 +61,57 @@ describe('groupTasksByStatus', () => {
 		expect(groups.draft.map((task) => task.chatId)).toEqual(['a']);
 		expect(groups.settled.map((task) => task.chatId)).toEqual(['b']);
 		expect(groups.waiting).toEqual([]);
+	});
+});
+
+describe('canSettleTask', () => {
+	it.each([
+		['waiting', true],
+		['snoozed', true],
+		['working', false],
+		['draft', false],
+		['settled', false],
+	] as const)('a %s task can be settled: %s', (status, expected) => {
+		expect(canSettleTask({ ...TASK, status })).toBe(expected);
+	});
+});
+
+describe('findNextOpenTask', () => {
+	const tasks: SidebarTask[] = [
+		{ ...TASK, chatId: 'working', status: 'working' },
+		{ ...TASK, chatId: 'waiting-1', status: 'waiting' },
+		{ ...TASK, chatId: 'settled', status: 'settled' },
+		{ ...TASK, chatId: 'draft', status: 'draft' },
+		{ ...TASK, chatId: 'snoozed', status: 'snoozed' },
+		{ ...TASK, chatId: 'waiting-2', status: 'waiting' },
+	];
+
+	it.each([
+		['the next waiting chat', 'waiting-1', 'waiting-2'],
+		['a draft after the last waiting chat', 'waiting-2', 'draft'],
+		['a running chat after the drafts', 'draft', 'working'],
+		['the first open chat after the last one', 'working', 'waiting-1'],
+		['the first open chat after a snoozed one', 'snoozed', 'waiting-1'],
+	])('moves on to %s', (_label, settledChatId, expected) => {
+		expect(findNextOpenTask(tasks, settledChatId)?.chatId).toBe(expected);
+	});
+
+	it('finds nothing when no other chat is open or running', () => {
+		expect(findNextOpenTask([{ ...TASK, chatId: 'only' }], 'only')).toBeUndefined();
+	});
+});
+
+describe('getVisibleTasks', () => {
+	const tasks: SidebarTask[] = ['a', 'b', 'c'].map((chatId) => ({ ...TASK, chatId, status: 'settled' }));
+
+	it.each([
+		['a collapsed section keeps only the open chat', { isOpen: false, openChatId: 'b' }, ['b']],
+		['a collapsed section hides the other chats', { isOpen: false, openChatId: 'other' }, []],
+		['a capped section keeps the open chat past the cap', { isOpen: true, limit: 1, openChatId: 'c' }, ['a', 'c']],
+		['a capped section stops at the cap', { isOpen: true, limit: 2, openChatId: 'a' }, ['a', 'b']],
+		['an open section shows every chat', { isOpen: true }, ['a', 'b', 'c']],
+	])('%s', (_label, options, expected) => {
+		expect(getVisibleTasks(tasks, options).map((task) => task.chatId)).toEqual(expected);
 	});
 });
 

@@ -7,6 +7,7 @@ export type ShortcutId =
 	| 'command-menu'
 	| 'toggle-theme'
 	| 'new-chat'
+	| 'settle-chat'
 	| 'go-to-stories'
 	| 'toggle-story-chat'
 	| 'keyboard-help'
@@ -72,6 +73,13 @@ export const SHORTCUTS: readonly ShortcutDefinition[] = [
 		label: 'New chat',
 		group: 'Navigation',
 		shortcut: { mod: true, shift: true, key: 'o' },
+	},
+	// Takes over Go to Stories while the open chat of the zen sidebar can be settled, so it must come first.
+	{
+		id: 'settle-chat',
+		label: 'Settle the open chat',
+		group: 'Chat',
+		shortcut: { mod: true, shift: true, key: 's' },
 	},
 	{
 		id: 'go-to-stories',
