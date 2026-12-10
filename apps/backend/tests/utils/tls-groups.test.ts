@@ -1,5 +1,5 @@
-import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { readFileSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import tls from 'node:tls';
@@ -12,14 +12,37 @@ const HYBRID_GROUP = 'X25519MLKEM768';
 const HYBRID_GROUP_ID = 0x11ec;
 const SERVER_GROUPS = 'X25519MLKEM768:X25519:P-256:P-384';
 
+const BUN_CLIENT = `import tls from 'node:tls';
+
+const port = Number(process.env.TLS_PORT);
+const ecdhCurve = process.env.TLS_GROUPS;
+const options = {
+	host: '127.0.0.1',
+	port,
+	servername: 'localhost',
+	rejectUnauthorized: false,
+	minVersion: 'TLSv1.3',
+};
+if (ecdhCurve) {
+	options.ecdhCurve = ecdhCurve;
+}
+const client = tls.connect(options, () => {
+	client.end();
+});
+client.on('error', (error) => {
+	console.error(error.message);
+	process.exitCode = 1;
+});
+`;
+
 describe('TLS key exchange', () => {
 	const temporaryFolder = useTemporaryFolders();
 
-	it('negotiates X25519MLKEM768 when the server offers it', async () => {
+	it('negotiates X25519MLKEM768 with the Bun client when the server offers it', async () => {
 		expect(await negotiatedGroup(temporaryFolder('nao-tls-'))).toBe(HYBRID_GROUP);
 	});
 
-	it('negotiates X25519MLKEM768 when the caller also keeps X25519 and P-256', async () => {
+	it('negotiates X25519MLKEM768 when the Bun client also keeps X25519 and P-256', async () => {
 		expect(await negotiatedGroup(temporaryFolder('nao-tls-'), 'X25519MLKEM768:X25519:P-256:P-384')).toBe(
 			HYBRID_GROUP,
 		);
@@ -28,13 +51,14 @@ describe('TLS key exchange', () => {
 	it.each(['X25519:P-256:P-384', 'X25519', 'P-256'])(
 		'fails if a caller passes a group list that drops the hybrid (%s)',
 		async (groupList) => {
-			await expect(negotiatedGroup(temporaryFolder('nao-tls-'), groupList)).rejects.toThrow(HYBRID_GROUP);
+			await expect(negotiatedGroup(temporaryFolder('nao-tls-'), groupList)).rejects.toThrow(
+				`is not ${HYBRID_GROUP}`,
+			);
 		},
 	);
 });
 
 async function negotiatedGroup(directory: string, groupList?: string): Promise<string> {
-	const ecdhCurve = clientGroupList(groupList);
 	const { key, cert } = writeCertificate(directory);
 	const server = tls.createServer(
 		{ key, cert, minVersion: 'TLSv1.3', maxVersion: 'TLSv1.3', ecdhCurve: SERVER_GROUPS },
@@ -69,7 +93,7 @@ async function negotiatedGroup(directory: string, groupList?: string): Promise<s
 			});
 		});
 		const proxyPort = await listen(proxy);
-		await connectTls(proxyPort, ecdhCurve);
+		await connectWithBun(proxyPort, directory, groupList);
 		return selectedGroup(Buffer.concat(serverRecords));
 	} finally {
 		if (proxy) {
@@ -77,16 +101,6 @@ async function negotiatedGroup(directory: string, groupList?: string): Promise<s
 		}
 		await closeServer(server);
 	}
-}
-
-function clientGroupList(groupList: string | undefined): string | undefined {
-	if (groupList === undefined) {
-		return undefined;
-	}
-	if (!groupList.split(':').includes(HYBRID_GROUP)) {
-		throw new Error(`group list drops ${HYBRID_GROUP}`);
-	}
-	return groupList;
 }
 
 function writeCertificate(directory: string): { key: Buffer; cert: Buffer } {
@@ -114,6 +128,38 @@ function writeCertificate(directory: string): { key: Buffer; cert: Buffer } {
 		{ stdio: 'ignore' },
 	);
 	return { key: readFileSync(keyPath), cert: readFileSync(certPath) };
+}
+
+function connectWithBun(port: number, directory: string, groupList: string | undefined): Promise<void> {
+	const scriptPath = path.join(directory, 'tls-client.mjs');
+	writeFileSync(scriptPath, BUN_CLIENT);
+	return new Promise((resolve, reject) => {
+		const child = spawn('bun', [scriptPath], {
+			env: { ...process.env, TLS_PORT: String(port), TLS_GROUPS: groupList ?? '' },
+			stdio: ['ignore', 'ignore', 'pipe'],
+		});
+		const stderr: Buffer[] = [];
+		const timer = setTimeout(() => {
+			child.kill();
+			reject(new Error('bun tls client timed out'));
+		}, 10_000);
+		child.stderr.on('data', (chunk: Buffer) => {
+			stderr.push(chunk);
+		});
+		child.on('error', (error) => {
+			clearTimeout(timer);
+			reject(error);
+		});
+		child.on('close', (code) => {
+			clearTimeout(timer);
+			if (code === 0) {
+				resolve();
+				return;
+			}
+			const message = Buffer.concat(stderr).toString().trim();
+			reject(new Error(message || `bun tls client exited ${code}`));
+		});
+	});
 }
 
 function listen(server: net.Server): Promise<number> {
@@ -145,29 +191,7 @@ function closeServer(server: net.Server): Promise<void> {
 	});
 }
 
-function connectTls(port: number, ecdhCurve: string | undefined): Promise<void> {
-	return new Promise((resolve, reject) => {
-		const options: tls.ConnectionOptions = {
-			host: '127.0.0.1',
-			port,
-			servername: 'localhost',
-			rejectUnauthorized: false,
-			minVersion: 'TLSv1.3',
-		};
-		if (ecdhCurve !== undefined) {
-			options.ecdhCurve = ecdhCurve;
-		}
-		const client = tls.connect(options, () => {
-			client.end();
-		});
-		client.on('error', reject);
-		client.on('close', () => {
-			resolve();
-		});
-	});
-}
-
-// Node 22 reports a hybrid group as {} from getEphemeralKeyInfo, so the name comes from the ServerHello key share.
+// Node 22 and Bun 1.4 report a hybrid group as {} from getEphemeralKeyInfo, so the name comes from the ServerHello key share.
 function selectedGroup(bytes: Buffer): string {
 	const group = serverHelloKeyShareGroup(bytes);
 	if (group !== HYBRID_GROUP_ID) {
