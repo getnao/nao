@@ -50,9 +50,18 @@ export function StoryFilterBar({
 	className?: string;
 }) {
 	const [optionErrors, setOptionErrors] = useState<Record<string, string>>({});
+	const [isFoldedMenuOpen, setIsFoldedMenuOpen] = useState(false);
 	const slots = useMemo(() => getFilterSlots(filters, parameters, selections), [filters, parameters, selections]);
 	const hasActiveFilters = slots.some((slot) => slot.isActive);
 	const overflow = useFilterRowOverflow({ slots, showClear: hasActiveFilters });
+	const hasFoldedControls = slots.some((slot) => !overflow.isVisible(slot.id));
+	const isMenuOpen = hasFoldedControls && isFoldedMenuOpen;
+
+	useEffect(() => {
+		if (!hasFoldedControls) {
+			setIsFoldedMenuOpen(false);
+		}
+	}, [hasFoldedControls]);
 
 	useEffect(() => {
 		const filterIds = new Set(filters.map((filter) => filter.id));
@@ -113,7 +122,9 @@ export function StoryFilterBar({
 	];
 	const rowControls = controls.filter((control) => overflow.isVisible(control.id));
 	const foldedControls = controls.filter((control) => !overflow.isVisible(control.id));
-	const foldedOptionFilters = filters.filter((filter) => !overflow.isVisible(filter.id) && hasOptionsList(filter));
+	const foldedOptionFilters = isMenuOpen
+		? []
+		: filters.filter((filter) => !overflow.isVisible(filter.id) && hasOptionsList(filter));
 
 	return (
 		<div className={cn('flex flex-col gap-2', className)}>
@@ -125,7 +136,11 @@ export function StoryFilterBar({
 						</div>
 					))}
 					{foldedControls.length > 0 && (
-						<FoldedFiltersMenu count={foldedControls.length}>
+						<FoldedFiltersMenu
+							count={foldedControls.length}
+							open={isMenuOpen}
+							onOpenChange={setIsFoldedMenuOpen}
+						>
 							{foldedControls.map((control) => (
 								<Fragment key={control.id}>{control.element}</Fragment>
 							))}
@@ -157,7 +172,7 @@ export function StoryFilterBarPlaceholder({ labels }: { labels: string[] }) {
 	return (
 		<div className='nao-filter-bar flex items-end gap-3 overflow-hidden rounded-lg border bg-muted/20 p-3'>
 			{labels.map((label, index) => (
-				<div key={index} className='nao-filter flex min-w-36 flex-col gap-1'>
+				<div key={index} className='nao-filter flex min-w-36 shrink-0 flex-col gap-1'>
 					<span className='nao-label text-xs font-medium text-muted-foreground'>{label}</span>
 					<Skeleton className='h-8 w-full' />
 				</div>
@@ -166,9 +181,19 @@ export function StoryFilterBarPlaceholder({ labels }: { labels: string[] }) {
 	);
 }
 
-function FoldedFiltersMenu({ count, children }: { count: number; children: ReactNode }) {
+function FoldedFiltersMenu({
+	count,
+	open,
+	onOpenChange,
+	children,
+}: {
+	count: number;
+	open: boolean;
+	onOpenChange: (open: boolean) => void;
+	children: ReactNode;
+}) {
 	return (
-		<Popover>
+		<Popover open={open} onOpenChange={onOpenChange}>
 			<PopoverTrigger asChild>
 				<FoldedFiltersButton count={count} />
 			</PopoverTrigger>

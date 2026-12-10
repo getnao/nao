@@ -15,9 +15,17 @@ vi.mock('@/main', () => ({
 	trpc: {
 		story: {
 			getFilterOptions: {
-				queryOptions: (request: { filterId: string }) => ({
+				queryOptions: (request: { filterId: string; search?: string }) => ({
 					queryKey: ['options', request],
-					queryFn: () => Promise.reject(new Error(`Unknown column ${request.filterId}_tier`)),
+					queryFn: () => {
+						if (request.search) {
+							return Promise.reject(new Error(`Search failed for ${request.filterId}`));
+						}
+						if (request.filterId === 'segment') {
+							return Promise.resolve({ options: ['Segment 1'], isComplete: false });
+						}
+						return Promise.reject(new Error(`Unknown column ${request.filterId}_tier`));
+					},
 				}),
 			},
 			getStandaloneFilterOptions: {
@@ -215,6 +223,85 @@ describe('StoryFilterBar with more filters than fit on one row', () => {
 
 		fireEvent.click(screen.getByRole('button', { name: '+3 filters' }));
 		expect(screen.getByTestId('hovered-filter').textContent).toBe('');
+	});
+
+	it('does not freeze folding after a right-click inside the bar', () => {
+		stubFilterRowLayout({ rowWidth: 1000, slotWidth: 150, buttonWidth: 80 });
+		renderBar({ selections: {}, filters: ROW_FILTERS, parameters: [] });
+
+		fireEvent.pointerDown(filterSlot('Region'), { button: 2 });
+
+		stubFilterRowLayout({ rowWidth: 500, slotWidth: 150, buttonWidth: 80 });
+		act(() => {
+			notifyResize();
+		});
+
+		expect(screen.queryByText('Status')).toBeNull();
+		expect(screen.getByRole('button', { name: '+3 filters' })).toBeTruthy();
+	});
+
+	it('cancels a deferred post-press measure when the click updates selections', async () => {
+		const scheduledFrames: FrameRequestCallback[] = [];
+		const cancelledFrames = new Set<number>();
+		vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+			scheduledFrames.push(callback);
+			return scheduledFrames.length;
+		});
+		vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((id) => {
+			cancelledFrames.add(id);
+		});
+
+		stubFilterRowLayout({ rowWidth: 500, slotWidth: 150, buttonWidth: 80 });
+		const { rerender } = renderBar({
+			selections: { region: 'Region 1' },
+			filters: ROW_FILTERS,
+			parameters: [],
+		});
+		fireEvent.click(screen.getByRole('button', { name: '+3 filters' }));
+		await waitForRadixOutsidePressListener();
+		rerender(
+			barElement({
+				selections: { region: 'Region 1', status: 'Status 1' },
+				filters: ROW_FILTERS,
+				parameters: [],
+			}),
+		);
+
+		const clearButton = screen.getByRole('button', { name: 'Clear' });
+		fireEvent.pointerDown(clearButton);
+		await act(async () => {});
+		fireEvent.pointerUp(clearButton);
+
+		rerender(barElement({ selections: {}, filters: ROW_FILTERS, parameters: [] }));
+		const countrySlot = filterSlot('Country');
+
+		act(() => {
+			scheduledFrames.forEach((callback, index) => {
+				if (!cancelledFrames.has(index + 1)) {
+					callback(0);
+				}
+			});
+		});
+
+		expect(filterSlot('Country')).toBe(countrySlot);
+		expect(screen.queryByText('Status')).toBeNull();
+	});
+
+	it('clears a folded filter search error when the menu closes', async () => {
+		stubFilterRowLayout({ rowWidth: 500, slotWidth: 150, buttonWidth: 80 });
+		const filters = ROW_FILTERS.map((filter) => (filter.id === 'segment' ? remoteFilter('Segment') : filter));
+		renderBar({ selections: {}, filters, parameters: [], api: OWNED_STORY_API });
+
+		fireEvent.click(screen.getByRole('button', { name: '+3 filters' }));
+		const menu = screen.getByRole('dialog');
+		const segmentButton = within(menu).getByText('Segment').closest('.nao-filter')!.querySelector('button')!;
+		fireEvent.click(segmentButton);
+		fireEvent.change(screen.getByPlaceholderText('Search Segment…'), { target: { value: 'enterprise' } });
+
+		expect(await screen.findByText('Search failed for segment')).toBeTruthy();
+
+		fireEvent.click(screen.getByRole('button', { name: '+3 filters' }));
+		await waitFor(() => expect(screen.queryByText('Failed to load filter options')).toBeNull());
 	});
 });
 

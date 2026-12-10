@@ -27,7 +27,9 @@ export function stubResizeObserver() {
 		},
 	);
 	return () => {
-		observingCallbacks.forEach((callback) => callback([], {} as ResizeObserver));
+		for (const callback of [...observingCallbacks]) {
+			callback([], {} as ResizeObserver);
+		}
 	};
 }
 
