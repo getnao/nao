@@ -4,6 +4,8 @@ import type { Shortcut } from '@nao/shared/keyboard-shortcut';
 export { isMac, matchesShortcut } from '@nao/shared/keyboard-shortcut';
 export type { Shortcut } from '@nao/shared/keyboard-shortcut';
 
+const ARROW_KEY_SYMBOLS: Record<string, string> = { ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→' };
+
 export function formatShortcut(shortcut: Shortcut): string[] {
 	const tokens: string[] = [];
 
@@ -50,5 +52,5 @@ function formatKey(key: string): string {
 	if (key === ' ') {
 		return 'Space';
 	}
-	return key.length === 1 ? key.toUpperCase() : key;
+	return ARROW_KEY_SYMBOLS[key] ?? (key.length === 1 ? key.toUpperCase() : key);
 }

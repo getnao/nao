@@ -1,31 +1,71 @@
+import { useLayoutEffect, useRef } from 'react';
 import { CornerDownRight } from 'lucide-react';
 import { Button } from '../ui/button';
 import type { UIToolPart } from '@nao/backend/chat';
 import { useSetChatInputCallback } from '@/contexts/set-chat-input-callback';
+import { useChatId } from '@/hooks/use-chat-id';
+import { cn } from '@/lib/utils';
+import { useHighlightedFollowUpIndex, useShowFollowUpSuggestions } from '@/stores/follow-up-suggestions';
 
 export const FollowUpSuggestions = ({ toolPart }: { toolPart: UIToolPart<'suggest_follow_ups'> }) => {
-	const setPromptCallback = useSetChatInputCallback();
-
 	if (toolPart.state === 'input-streaming' || !toolPart.input?.suggestions.length) {
 		return null;
 	}
 
+	return <FollowUpSuggestionList suggestions={toolPart.input.suggestions} />;
+};
+
+function FollowUpSuggestionList({ suggestions }: { suggestions: string[] }) {
+	const setPromptCallback = useSetChatInputCallback();
+	const chatId = useChatId();
+	const highlightedIndex = useHighlightedFollowUpIndex(chatId);
+	const buttonRefs = useRef<(HTMLButtonElement | null)[]>([]);
+	const highlightRef = useRef<HTMLDivElement>(null);
+	useShowFollowUpSuggestions(chatId, suggestions);
+
+	useLayoutEffect(() => {
+		const button = buttonRefs.current[highlightedIndex];
+		const highlight = highlightRef.current;
+		if (button && highlight) {
+			highlight.style.top = `${button.offsetTop}px`;
+			highlight.style.height = `${button.offsetHeight}px`;
+		}
+	}, [highlightedIndex]);
+
 	return (
-		<div key={'suggestions'} className='flex flex-col gap-1 stagger-children'>
-			<p className='px-3 pb-1 text-sm text-muted-foreground'>
-				Pick a suggestion below to keep going, or ask me anything else.
-			</p>
-			{toolPart.input.suggestions.map((suggestion, index) => (
-				<Button
-					key={index}
-					variant='ghost'
-					onClick={() => setPromptCallback.fire(suggestion)}
-					className='justify-start gap-2 px-3 py-2 text-left rounded-lg'
-				>
-					<CornerDownRight className='text-muted-foreground opacity-50' />
-					<span className='truncate'>{suggestion}</span>
-				</Button>
-			))}
+		<div className='relative isolate'>
+			<div
+				ref={highlightRef}
+				aria-hidden
+				className={cn(
+					'pointer-events-none absolute inset-x-0 -z-10 rounded-lg bg-accent dark:bg-accent/50',
+					'transition-[top,height,opacity] duration-200 ease-out',
+					highlightedIndex === -1 && 'opacity-0',
+				)}
+			/>
+			<div className='flex flex-col gap-1 stagger-children'>
+				<p className='px-3 pb-1 text-sm text-muted-foreground'>
+					Pick a suggestion below to keep going, or ask me anything else.
+				</p>
+				{suggestions.map((suggestion, index) => (
+					<Button
+						key={index}
+						ref={(button) => {
+							buttonRefs.current[index] = button;
+						}}
+						variant='ghost'
+						onClick={() => setPromptCallback.fire(suggestion)}
+						aria-current={index === highlightedIndex || undefined}
+						className={cn(
+							'justify-start gap-2 px-3 py-2 text-left rounded-lg',
+							index === highlightedIndex && 'text-accent-foreground',
+						)}
+					>
+						<CornerDownRight className='text-muted-foreground opacity-50' />
+						<span className='truncate'>{suggestion}</span>
+					</Button>
+				))}
+			</div>
 		</div>
 	);
-};
+}
