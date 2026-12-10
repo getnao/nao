@@ -112,6 +112,7 @@ export function DefaultModelsSection({ isAdmin }: DefaultModelsSectionProps) {
 								chatDefault={chatDefault}
 								pinsResetAt={settings?.pinsResetAt}
 								disabled={disabled}
+								error={resetPinsMutation.error?.message}
 								onReset={() => resetPinsMutation.mutateAsync()}
 							/>
 						)}
@@ -207,18 +208,24 @@ function ResetPinnedModels({
 	chatDefault,
 	pinsResetAt,
 	disabled,
+	error,
 	onReset,
 }: {
 	chatDefault: ResolvedModel;
 	pinsResetAt: string | undefined;
 	disabled: boolean;
+	error: string | undefined;
 	onReset: () => Promise<unknown>;
 }) {
 	const [isConfirmOpen, setIsConfirmOpen] = useState(false);
 
 	const handleConfirm = async () => {
-		await onReset();
-		setIsConfirmOpen(false);
+		try {
+			await onReset();
+			setIsConfirmOpen(false);
+		} catch {
+			// The dialog stays open and shows the mutation error.
+		}
 	};
 
 	return (
@@ -252,6 +259,7 @@ function ResetPinnedModels({
 				confirmVariant='default'
 				onConfirm={handleConfirm}
 				isPending={disabled}
+				error={error}
 			/>
 		</div>
 	);
