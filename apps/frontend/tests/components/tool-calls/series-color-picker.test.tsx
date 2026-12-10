@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { stubResizeObserver } from '../../helpers/browser-stubs';
@@ -16,6 +17,7 @@ describe('SeriesColorPicker', () => {
 	afterEach(() => {
 		cleanup();
 		vi.unstubAllGlobals();
+		vi.restoreAllMocks();
 	});
 
 	it('lists the chart palette first, deduplicated, and keeps its colours out of the basic colours', () => {
@@ -66,13 +68,78 @@ describe('SeriesColorPicker', () => {
 
 		expect(onChange).not.toHaveBeenCalled();
 	});
+
+	it.each([
+		['a press in the middle of the area', () => pressArea(50, 25), '#bf6060'],
+		['the brightness slider', () => changeSlider('Brightness', '99'), '#fc0000'],
+		['the saturation slider', () => changeSlider('Saturation', '99'), '#ff0303'],
+		['the hue slider', () => changeSlider('Hue', '120'), '#00ff00'],
+	])('picks a custom colour visually with %s', (_, pick, expected) => {
+		const onChange = openPicker('#ff0000');
+
+		pick();
+
+		expect(onChange).toHaveBeenLastCalledWith(expected);
+	});
+
+	it('follows a drag across the area only once it is pressed, keeping the hue through white', () => {
+		const onChange = vi.fn();
+		render(<ControlledPicker initialValue='#00ff00' onChange={onChange} />);
+		fireEvent.click(screen.getByRole('button', { name: 'Series color' }));
+		const area = stubColorArea();
+
+		fireEvent.pointerMove(area, { clientX: 0, clientY: 0, pointerId: 1 });
+		expect(onChange).not.toHaveBeenCalled();
+
+		fireEvent.pointerDown(area, { clientX: 50, clientY: 50, pointerId: 1 });
+		fireEvent.pointerMove(area, { clientX: 0, clientY: 0, pointerId: 1 });
+
+		expect(onChange).toHaveBeenLastCalledWith('#ffffff');
+		expect(slider('Hue').value).toBe('120');
+	});
 });
+
+function ControlledPicker({ initialValue, onChange }: { initialValue: string; onChange: (color: string) => void }) {
+	const [value, setValue] = useState(initialValue);
+	return (
+		<SeriesColorPicker
+			value={value}
+			palette={BRAND_PALETTE}
+			onChange={(color) => {
+				setValue(color);
+				onChange(color);
+			}}
+		/>
+	);
+}
 
 function openPicker(value: string) {
 	const onChange = vi.fn();
 	render(<SeriesColorPicker value={value} palette={BRAND_PALETTE} onChange={onChange} />);
 	fireEvent.click(screen.getByRole('button', { name: 'Series color' }));
 	return onChange;
+}
+
+function slider(name: string): HTMLInputElement {
+	return screen.getByRole('slider', { name }) as HTMLInputElement;
+}
+
+function changeSlider(name: string, value: string) {
+	fireEvent.change(slider(name), { target: { value } });
+}
+
+/** jsdom has neither layout nor pointer capture, so the area gets a 100px box and a capture that tracks presses. */
+function stubColorArea(): HTMLElement {
+	const area = slider('Saturation').parentElement as HTMLElement;
+	const captured = new Set<number>();
+	vi.spyOn(area, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 100, 100));
+	area.setPointerCapture = (pointerId) => captured.add(pointerId);
+	area.hasPointerCapture = (pointerId) => captured.has(pointerId);
+	return area;
+}
+
+function pressArea(clientX: number, clientY: number) {
+	fireEvent.pointerDown(stubColorArea(), { clientX, clientY, pointerId: 1 });
 }
 
 function swatchColors(group: string): string[] {

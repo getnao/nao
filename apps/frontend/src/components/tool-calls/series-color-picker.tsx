@@ -1,5 +1,6 @@
 import { HEX_COLOR } from '@nao/shared/story-theme';
 import { readableInkFor } from '@nao/shared/story-theme-contrast';
+import { formatHex, hsv } from 'culori';
 import { Check } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
@@ -38,13 +39,21 @@ const BASIC_COLORS = [
 	'#ffffff',
 ];
 
+const HUE_GRADIENT = 'linear-gradient(to right, #f00 0%, #ff0 17%, #0f0 33%, #0ff 50%, #00f 67%, #f0f 83%, #f00 100%)';
+
+interface HsvColor {
+	h: number;
+	s: number;
+	v: number;
+}
+
 interface SeriesColorPickerProps {
 	value: string;
 	palette: string[];
 	onChange: (color: string) => void;
 }
 
-/** Swatch picker for a chart series: the appearance chart palette first, then basic colours and a custom hex. */
+/** Swatch picker for a chart series: the appearance chart palette first, then basic colours and a custom colour picked visually or as a hex. */
 export function SeriesColorPicker({ value, palette, onChange }: SeriesColorPickerProps) {
 	const [open, setOpen] = useState(false);
 	const paletteColors = useMemo(() => uniqueColors(palette), [palette]);
@@ -141,15 +150,14 @@ function CustomColorField({ value, onChange }: { value: string; onChange: (color
 	};
 
 	return (
-		<div className='flex flex-col gap-1.5 border-t pt-3'>
+		<div className='flex flex-col gap-2 border-t pt-3'>
 			<span className='text-xs font-medium text-muted-foreground'>Custom</span>
+			<VisualColorPicker value={value} onChange={onChange} />
 			<div className='flex items-center gap-2'>
-				<input
-					type='color'
-					aria-label='Custom color'
-					value={value}
-					onChange={(event) => onChange(event.target.value)}
-					className='size-8 shrink-0 cursor-pointer overflow-hidden rounded-md border-none bg-transparent p-0 [&::-moz-color-swatch]:rounded-md [&::-moz-color-swatch]:border-none [&::-webkit-color-swatch-wrapper]:p-0 [&::-webkit-color-swatch]:rounded-md [&::-webkit-color-swatch]:border-none'
+				<span
+					aria-hidden
+					className='size-8 shrink-0 rounded-md border border-black/10 dark:border-white/15'
+					style={{ backgroundColor: value }}
 				/>
 				<Input
 					value={draft}
@@ -161,6 +169,97 @@ function CustomColorField({ value, onChange }: { value: string; onChange: (color
 				/>
 			</div>
 		</div>
+	);
+}
+
+/** Hue is kept in local state so it survives dragging through greys, where the hex no longer carries it. */
+function VisualColorPicker({ value, onChange }: { value: string; onChange: (color: string) => void }) {
+	const [color, setColor] = useState(() => toHsvColor(value));
+
+	useEffect(() => {
+		setColor((current) => (hsvToHex(current) === value.toLowerCase() ? current : toHsvColor(value, current.h)));
+	}, [value]);
+
+	const update = (next: HsvColor) => {
+		setColor(next);
+		onChange(hsvToHex(next));
+	};
+
+	return (
+		<>
+			<SaturationBrightnessArea color={color} onChange={update} />
+			<input
+				type='range'
+				aria-label='Hue'
+				min={0}
+				max={360}
+				value={Math.round(color.h)}
+				onChange={(event) => update({ ...color, h: Number(event.target.value) })}
+				className='h-3 w-full cursor-pointer appearance-none rounded-full [&::-moz-range-thumb]:size-4 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-2 [&::-moz-range-thumb]:border-white [&::-moz-range-thumb]:bg-transparent [&::-moz-range-thumb]:shadow-md [&::-moz-range-track]:bg-transparent [&::-webkit-slider-thumb]:size-4 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:border-white [&::-webkit-slider-thumb]:shadow-md'
+				style={{ background: HUE_GRADIENT }}
+			/>
+		</>
+	);
+}
+
+function SaturationBrightnessArea({ color, onChange }: { color: HsvColor; onChange: (color: HsvColor) => void }) {
+	const pickAt = (event: React.PointerEvent<HTMLDivElement>) => {
+		const rect = event.currentTarget.getBoundingClientRect();
+		onChange({
+			...color,
+			s: clampUnit((event.clientX - rect.left) / (rect.width || 1)),
+			v: 1 - clampUnit((event.clientY - rect.top) / (rect.height || 1)),
+		});
+	};
+
+	return (
+		<div
+			onPointerDown={(event) => {
+				event.currentTarget.setPointerCapture(event.pointerId);
+				pickAt(event);
+			}}
+			onPointerMove={(event) => {
+				if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+					pickAt(event);
+				}
+			}}
+			className='relative h-32 w-full cursor-crosshair touch-none rounded-md has-[input:focus-visible]:ring-2 has-[input:focus-visible]:ring-ring'
+			style={{
+				backgroundColor: `hsl(${color.h} 100% 50%)`,
+				backgroundImage:
+					'linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, transparent)',
+			}}
+		>
+			<span
+				className='pointer-events-none absolute size-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow-md'
+				style={{ left: `${color.s * 100}%`, top: `${(1 - color.v) * 100}%`, backgroundColor: hsvToHex(color) }}
+			/>
+			<PercentSlider label='Saturation' value={color.s} onChange={(s) => onChange({ ...color, s })} />
+			<PercentSlider label='Brightness' value={color.v} onChange={(v) => onChange({ ...color, v })} />
+		</div>
+	);
+}
+
+/** Visually hidden so keyboard and screen reader users can set each axis of the area on its own. */
+function PercentSlider({
+	label,
+	value,
+	onChange,
+}: {
+	label: string;
+	value: number;
+	onChange: (value: number) => void;
+}) {
+	return (
+		<input
+			type='range'
+			aria-label={label}
+			min={0}
+			max={100}
+			value={Math.round(value * 100)}
+			onChange={(event) => onChange(Number(event.target.value) / 100)}
+			className='sr-only'
+		/>
 	);
 }
 
@@ -181,4 +280,17 @@ function toHexColor(raw: string): string | null {
 	const trimmed = raw.trim();
 	const color = (trimmed.startsWith('#') ? trimmed : `#${trimmed}`).toLowerCase();
 	return HEX_COLOR.test(color) ? color : null;
+}
+
+function toHsvColor(hex: string, fallbackHue = 0): HsvColor {
+	const color = hsv(hex);
+	return { h: color?.h ?? fallbackHue, s: color?.s ?? 0, v: color?.v ?? 0 };
+}
+
+function hsvToHex(color: HsvColor): string {
+	return formatHex({ mode: 'hsv', ...color });
+}
+
+function clampUnit(value: number): number {
+	return Math.min(1, Math.max(0, value));
 }
