@@ -128,12 +128,13 @@ function renderMenu(columnWidth: number) {
 	const column = document.createElement('div');
 	Object.defineProperty(column, 'clientWidth', { value: columnWidth });
 	document.body.appendChild(column);
-	return render(
+	const renderElement = () => (
 		<TooltipProvider>
 			<ChatArtifactsMenu chatId='chat-1' chatColumn={column} />
-		</TooltipProvider>,
-		{ container: column },
+		</TooltipProvider>
 	);
+	const result = render(renderElement(), { container: column });
+	return { ...result, rerender: () => result.rerender(renderElement()) };
 }
 
 describe('ChatArtifactsMenu', () => {
@@ -329,6 +330,37 @@ describe('ChatArtifactsMenu', () => {
 		fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Context' }));
 		expect(mocks.setSections).toHaveBeenCalledWith(['files', 'stories', 'contextWindow']);
 		expect(screen.getByRole('menu')).toBeDefined();
+	});
+
+	it('moves the focused section with Alt and the arrow keys', () => {
+		mocks.sections = ['files', 'stories'];
+		renderMenu(WIDE_COLUMN);
+
+		fireEvent.contextMenu(screen.getByText('sales.csv'));
+		fireEvent.keyDown(screen.getByRole('menuitemcheckbox', { name: 'Stories' }), { key: 'ArrowUp', altKey: true });
+
+		expect(mocks.setSections).toHaveBeenCalledWith(['stories', 'files']);
+		expect(screen.getAllByRole('menuitemcheckbox').map((item) => item.textContent)).toEqual([
+			'Stories',
+			'Files',
+			'Queries',
+			'Context',
+			'Budget',
+		]);
+	});
+
+	it('keeps the section menu open after hiding the last section with content', () => {
+		mocks.sections = ['files'];
+		const { container, rerender } = renderMenu(WIDE_COLUMN);
+
+		fireEvent.contextMenu(screen.getByText('sales.csv'));
+		mocks.sections = [];
+		rerender();
+		expect(screen.queryByText('sales.csv')).toBeNull();
+		expect(screen.getByRole('menuitemcheckbox', { name: 'Stories' })).toBeDefined();
+
+		fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+		expect(container.innerHTML).toBe('');
 	});
 
 	it('keeps the expanded panel open while its section menu is used', () => {

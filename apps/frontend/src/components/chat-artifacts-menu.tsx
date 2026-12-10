@@ -79,6 +79,7 @@ export function ChatArtifactsMenu({ chatId, chatColumn, panelClassName, labelCla
 		contextUsage != null &&
 		contextUsage.cost.tier > 0 &&
 		contextUsage.cost.costUsd !== null;
+	const hasContent = count > 0 || !!shownContextUsage || !!shownBudget || showsCostWarning;
 	const [isExpanded, setIsExpanded] = useState(false);
 	const [isSectionsMenuOpen, setIsSectionsMenuOpen] = useState(false);
 	const rootRef = useRef<HTMLDivElement>(null);
@@ -88,10 +89,9 @@ export function ChatArtifactsMenu({ chatId, chatColumn, panelClassName, labelCla
 
 	useDismissOnOutsideInteraction(rootRef, isExpanded && !isDocked && !isSectionsMenuOpen, collapse);
 
-	if (count === 0 && !shownContextUsage && !shownBudget && !showsCostWarning) {
-		if (isExpanded || isSectionsMenuOpen) {
+	if (!hasContent && !isSectionsMenuOpen) {
+		if (isExpanded) {
 			setIsExpanded(false);
-			setIsSectionsMenuOpen(false);
 		}
 		return null;
 	}
@@ -119,7 +119,7 @@ export function ChatArtifactsMenu({ chatId, chatColumn, panelClassName, labelCla
 	return (
 		<ChatPanelSectionsMenu onOpenChange={setIsSectionsMenuOpen}>
 			<div ref={rootRef} className='contents'>
-				{!isDocked && (
+				{hasContent && !isDocked && (
 					<Button
 						variant='outline'
 						size='icon-sm'
@@ -134,7 +134,7 @@ export function ChatArtifactsMenu({ chatId, chatColumn, panelClassName, labelCla
 						<ChevronDown className={cn('size-3 transition-transform', isOpen && 'rotate-180')} />
 					</Button>
 				)}
-				{isOpen && (
+				{hasContent && isOpen && (
 					<div
 						className={cn(
 							'absolute top-full z-20 flex w-72 flex-col gap-2 rounded-lg border bg-popover p-2 text-popover-foreground animate-fade-in',
