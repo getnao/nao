@@ -225,7 +225,9 @@ printf '%s|%s' "$user" "$GIT_ASKPASS"
 			branch: 'nao/edit',
 		});
 
-		await expect(push).rejects.toThrow('Git did not respond before the operation timed out.');
+		const error = await push.catch((rejection: Error) => rejection);
+		expect(error.message).toBe('Git did not respond before the operation timed out.');
+		expect(error.message).not.toContain('push-secret');
 	});
 
 	it('resets configured credential helpers so a stored token cannot replace the askpass token', async () => {

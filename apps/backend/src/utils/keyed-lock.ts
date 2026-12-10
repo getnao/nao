@@ -1,3 +1,5 @@
+import path from 'node:path';
+
 import { Effect, Schedule } from 'effect';
 
 import dbConfig, { Dialect } from '../db/dbConfig';
@@ -16,6 +18,11 @@ let lastExpiredLocksCleanupAt = 0;
 
 export function contextWorktreeLockKey(projectId: string, userId: string): string {
 	return `context-worktree-write:${projectId}:${userId}`;
+}
+
+/** Deploys and live-context pulls both replace a project folder, so they share this key. */
+export function projectFolderLockKey(projectFolder: string): string {
+	return `project-folder:${path.resolve(projectFolder)}`;
 }
 
 export async function withKeyedLock<T>(key: string, fn: () => Promise<T>): Promise<T> {

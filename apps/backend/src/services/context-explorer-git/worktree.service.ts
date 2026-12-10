@@ -200,7 +200,7 @@ export async function ensureContextWorktree(
 		unresolved.provider === 'generic'
 			? null
 			: findMatchingLocalClone(context.projectFolder, unresolved.repoFullName, provider);
-	await provisionWorktreeOnce(unresolved.worktreeRoot, () =>
+	await provisionWorktreeSerially(unresolved.worktreeRoot, () =>
 		provisionUnhealthyWorktree(unresolved, context, provider, matchingClone),
 	);
 	return resolveContextProject(unresolved, context.projectFolder, matchingClone);
@@ -408,15 +408,19 @@ function provisionFromLocalClone(repo: UnresolvedContextRepo, projectFolder: str
 	]);
 }
 
-/** Concurrent callers share one provisioning, so none deletes a clone another request is still writing. */
-function provisionWorktreeOnce(worktreeRoot: string, provision: () => Promise<void>): Promise<void> {
-	const inFlight = worktreeProvisioning.get(worktreeRoot);
-	if (inFlight) {
-		return inFlight;
-	}
-	const pending = provision().finally(() => worktreeProvisioning.delete(worktreeRoot));
-	worktreeProvisioning.set(worktreeRoot, pending);
-	return pending;
+/**
+ * Callers of one worktree provision it one after the other, so none deletes a clone another request is still
+ * writing, and each runs its own health check once the previous one settles.
+ */
+function provisionWorktreeSerially(worktreeRoot: string, provision: () => Promise<void>): Promise<void> {
+	const previous = worktreeProvisioning.get(worktreeRoot) ?? Promise.resolve();
+	const current = previous.catch(() => undefined).then(provision);
+	worktreeProvisioning.set(worktreeRoot, current);
+	return current.finally(() => {
+		if (worktreeProvisioning.get(worktreeRoot) === current) {
+			worktreeProvisioning.delete(worktreeRoot);
+		}
+	});
 }
 
 async function provisionUnhealthyWorktree(

@@ -21,7 +21,8 @@ import {
 	validateProjectGroupsFile,
 } from '../services/groups-config-apply.service';
 import { createProject, recordProjectDeployment } from '../services/project.service';
-import { withKeyedLock } from '../utils/keyed-lock';
+import { projectFolderLockKey, withKeyedLock } from '../utils/keyed-lock';
+import { logger, serializeError } from '../utils/logger';
 import { listEscapingFileReferences } from '../utils/nao-config-references';
 import { consumeRateLimit } from '../utils/rate-limiter';
 import { reportSecuritySignal } from '../utils/security-signal';
@@ -94,7 +95,7 @@ export const deployRoutes = async (app: App) => {
 				status = 'updated';
 
 				const projectDir = existing.path!;
-				await withKeyedLock(`project-deploy:${projectId}`, async () => {
+				await withKeyedLock(projectFolderLockKey(projectDir), async () => {
 					await replaceProjectFolder(extractDir, projectDir);
 					await recordProjectDeployment(existing.id);
 					await applyProjectGroupsFile(existing.id, projectDir, apiKey.createdBy);
@@ -208,7 +209,19 @@ async function swapDirectory(replacementDir: string, targetDir: string): Promise
 		}
 		throw error;
 	}
-	await fs.promises.rm(previousDir, { recursive: true, force: true });
+	await removePreviousFolder(previousDir);
+}
+
+/** The new files are already live, so a leftover previous folder is logged instead of failing the deploy. */
+async function removePreviousFolder(previousDir: string): Promise<void> {
+	try {
+		await fs.promises.rm(previousDir, { recursive: true, force: true });
+	} catch (error) {
+		logger.warn(`Could not remove the previous project folder ${previousDir} after a deploy.`, {
+			source: 'system',
+			context: serializeError(error),
+		});
+	}
 }
 
 async function renameIfPresent(from: string, to: string): Promise<boolean> {

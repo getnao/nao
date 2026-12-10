@@ -25,7 +25,7 @@ import {
 	runGitWithOAuth,
 } from '../../utils/git-oauth';
 import { runGit, runGitAsync } from '../../utils/git-repo';
-import { withKeyedLock } from '../../utils/keyed-lock';
+import { projectFolderLockKey, withKeyedLock } from '../../utils/keyed-lock';
 import { getRepoProviderDisplayName, REVIEW_REQUEST_PROVIDERS } from '../review-request-provider';
 import {
 	assertAbsoluteProjectPath,
@@ -101,8 +101,8 @@ export function getLiveContextUpdateStatus(projectFolder: string): LiveContextUp
 
 /** Pulls of one project run one at a time, so their fetch, merge and folder swap never interleave. */
 export async function pullLiveContext(input: string | ContextExplorerGitContext): Promise<LiveContextPullResult> {
-	const projectFolder = path.resolve(typeof input === 'string' ? input : input.projectFolder);
-	return withKeyedLock(`live-context-pull:${projectFolder}`, () =>
+	const projectFolder = typeof input === 'string' ? input : input.projectFolder;
+	return withKeyedLock(projectFolderLockKey(projectFolder), () =>
 		typeof input === 'string' ? pullDeploymentLiveContext(input) : pullConnectedLiveContext(input),
 	);
 }
