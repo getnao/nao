@@ -31,7 +31,7 @@ class StarburstConfig(TrinoConfig):
         host = ask_text("Host (e.g. my-cluster.trino.galaxy.starburst.io):", required_field=True)
         use_https = (ask_text("Use HTTPS (y/n):", default="y") or "y").strip().lower().startswith("y")
         http_scheme: Literal["http", "https"] = "https" if use_https else "http"
-        default_port = "443" if use_https else "8080"
+        default_port = _default_port(host or "", use_https)
         port_str = ask_text("Port:", default=default_port) or default_port
         if not port_str.isdigit():
             raise InitError("Port must be a valid integer.")
@@ -64,3 +64,9 @@ class StarburstConfig(TrinoConfig):
 
     def _is_galaxy_user_missing_role(self) -> bool:
         return self.host.endswith(GALAXY_HOST_SUFFIX) and "/" not in self.user
+
+
+def _default_port(host: str, use_https: bool) -> str:
+    if not use_https:
+        return "8080"
+    return "443" if host.endswith(GALAXY_HOST_SUFFIX) else "8443"

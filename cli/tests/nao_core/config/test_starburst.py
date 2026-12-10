@@ -6,6 +6,7 @@ import pytest
 from trino.auth import BasicAuthentication
 
 from nao_core.config.databases import StarburstConfig, parse_database_config
+from nao_core.config.databases.starburst import _default_port
 from nao_core.config.databases.trino import TrinoDatabaseContext
 from nao_core.deps import get_required_extras
 
@@ -63,6 +64,14 @@ def test_check_connection_hints_at_galaxy_role(
         connected, message = config.check_connection()
     assert not connected
     assert ("email/role" in message) is expects_hint
+
+
+@pytest.mark.parametrize(
+    ("host", "use_https", "expected"),
+    [(GALAXY_HOST, True, "443"), ("starburst.internal", True, "8443"), ("starburst.internal", False, "8080")],
+)
+def test_prompt_default_port_follows_host_and_scheme(host: str, use_https: bool, expected: str) -> None:
+    assert _default_port(host, use_https) == expected
 
 
 def _connect_kwargs(config: StarburstConfig) -> dict:
