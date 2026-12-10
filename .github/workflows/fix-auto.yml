@@ -19,14 +19,11 @@ jobs:
                   script: |
                       const issue = context.payload.issue;
                       const repository = context.payload.repository;
-                      const { data: labeler } = await github.rest.repos.getCollaboratorPermissionLevel({
-                        owner: context.repo.owner,
-                        repo: context.repo.repo,
-                        username: context.payload.sender.login,
-                      });
-                      if (!['admin', 'maintain', 'write'].includes(labeler.permission)) {
-                        core.info(`${context.payload.sender.login} has ${labeler.permission} access, not launching an agent`);
-                        return;
+                      for (const username of [context.payload.sender.login, issue.user.login]) {
+                        if (!(await isCoreTeamMember(username))) {
+                          core.info(`${username} is not in the core team, not launching an agent`);
+                          return;
+                        }
                       }
 
                       const prompt = [
@@ -72,3 +69,16 @@ jobs:
                         issue_number: issue.number,
                         body: `Cursor agent started: ${agent.target?.url ?? agent.id}`,
                       });
+
+                      async function isCoreTeamMember(username) {
+                        try {
+                          const { data } = await github.rest.repos.getCollaboratorPermissionLevel({
+                            owner: context.repo.owner,
+                            repo: context.repo.repo,
+                            username,
+                          });
+                          return ['admin', 'maintain', 'write'].includes(data.permission);
+                        } catch {
+                          return false;
+                        }
+                      }
