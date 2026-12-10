@@ -35,6 +35,15 @@ export const createInMemoryDbWithInlineTransactions = () => {
 	});
 };
 
+/** Makes every insert into `table` fail as a full disk would, until the returned function is called. */
+export function failInsertsInto(database: { $client: { exec(sql: string): unknown } }, table: string): () => void {
+	const trigger = `fail_inserts_into_${table}`;
+	database.$client.exec(
+		`CREATE TRIGGER ${trigger} BEFORE INSERT ON ${table} BEGIN SELECT RAISE(ABORT, 'disk full'); END`,
+	);
+	return () => database.$client.exec(`DROP TRIGGER ${trigger}`);
+}
+
 let temporaryFileDb: { path: string; db: ReturnType<typeof openDatabase> } | undefined;
 
 /** The test file's own database file, for code that opens a connection from `dbConfig.dbUrl` instead of `db`. */
