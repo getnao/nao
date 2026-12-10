@@ -32,7 +32,7 @@ import s, {
 	NewChat,
 	NewMessagePart,
 } from '../db/abstractSchema';
-import { db, DBTransaction } from '../db/db';
+import { db } from '../db/db';
 import dbConfig, { Dialect } from '../db/dbConfig';
 import { rows, runStepsInTransaction, type Steps, write } from '../db/query-steps';
 import {
@@ -694,35 +694,36 @@ export const createChat = async (
 	},
 	additionalParts: UIMessagePart[] = [],
 ): Promise<[DBChat, DBChatMessage]> => {
-	return db.transaction(async (t): Promise<[DBChat, DBChatMessage]> => {
-		const [savedChat] = await t.insert(s.chat).values(newChat).returning().execute();
+	return runStepsInTransaction(function* (): Steps<[DBChat, DBChatMessage]> {
+		const [savedChat] = yield* rows((executor) => executor.insert(s.chat).values(newChat).returning());
 
 		const messageId = crypto.randomUUID();
-		const [savedMessage] = await t
-			.insert(s.chatMessage)
-			.values({
-				id: messageId,
-				chatId: savedChat.id,
-				senderUserId: savedChat.userId,
-				role: 'user',
-				source: newUserMessage.source,
-				citations: newUserMessage.citations ?? null,
-				versionGroupId: messageId,
-			})
-			.returning()
-			.execute();
+		const [savedMessage] = yield* rows((executor) =>
+			executor
+				.insert(s.chatMessage)
+				.values({
+					id: messageId,
+					chatId: savedChat.id,
+					senderUserId: savedChat.userId,
+					role: 'user',
+					source: newUserMessage.source,
+					citations: newUserMessage.citations ?? null,
+					versionGroupId: messageId,
+				})
+				.returning(),
+		);
 
 		const parts: UIMessagePart[] = [{ type: 'text', text: newUserMessage.text }, ...additionalParts];
 		const dbParts = mapUIPartsToDBParts(parts, savedMessage.id);
-		await t.insert(s.messagePart).values(dbParts).execute();
+		yield* write((executor) => executor.insert(s.messagePart).values(dbParts));
 
 		return [savedChat, savedMessage];
 	});
 };
 
 export const createForkedChat = async (newChat: NewChat, messages: Array<Omit<UIMessage, 'id'>>): Promise<DBChat> => {
-	return db.transaction(async (t) => {
-		const [savedChat] = await t.insert(s.chat).values(newChat).returning().execute();
+	return runStepsInTransaction(function* () {
+		const [savedChat] = yield* rows((executor) => executor.insert(s.chat).values(newChat).returning());
 
 		if (messages.length === 0) {
 			return savedChat;
@@ -752,17 +753,14 @@ export const createForkedChat = async (newChat: NewChat, messages: Array<Omit<UI
 				: [],
 		);
 
-		await t
-			.insert(s.chatMessage)
-			.values([...messageRows, ...failedReplyRows])
-			.execute();
+		yield* write((executor) => executor.insert(s.chatMessage).values([...messageRows, ...failedReplyRows]));
 
 		const allParts = messages.flatMap((message, i) =>
 			remapToolCallIds(mapUIPartsToDBParts(message.parts, messageRows[i].id)),
 		);
 
 		if (allParts.length > 0) {
-			await t.insert(s.messagePart).values(allParts).execute();
+			yield* write((executor) => executor.insert(s.messagePart).values(allParts));
 		}
 
 		return savedChat;
@@ -902,16 +900,17 @@ export const deleteChat = async (chatId: string): Promise<{ projectId: string }>
  * usage are summed from them, so erasing them would hand the money already spent back to the budget.
  */
 export const softDeleteChat = async (chatId: string): Promise<{ projectId: string }> => {
-	return db.transaction(async (t) => {
-		await releaseStandaloneStories(chatId, t);
-		await t.delete(s.story).where(eq(s.story.chatId, chatId)).execute();
-		await t.delete(s.sharedChat).where(eq(s.sharedChat.chatId, chatId)).execute();
-		const [result] = await t
-			.update(s.chat)
-			.set({ deletedAt: new Date() })
-			.where(eq(s.chat.id, chatId))
-			.returning({ projectId: s.chat.projectId })
-			.execute();
+	return runStepsInTransaction(function* () {
+		yield* releaseStandaloneStories(chatId);
+		yield* write((executor) => executor.delete(s.story).where(eq(s.story.chatId, chatId)));
+		yield* write((executor) => executor.delete(s.sharedChat).where(eq(s.sharedChat.chatId, chatId)));
+		const [result] = yield* rows((executor) =>
+			executor
+				.update(s.chat)
+				.set({ deletedAt: new Date() })
+				.where(eq(s.chat.id, chatId))
+				.returning({ projectId: s.chat.projectId }),
+		);
 		return result;
 	});
 };
@@ -920,29 +919,33 @@ export const softDeleteChat = async (chatId: string): Promise<{ projectId: strin
  * A story created outside any chat outlives the chat it was opened in. When another standalone story of its owner
  * took its slug meanwhile, its id makes the slug its own again.
  */
-async function releaseStandaloneStories(chatId: string, t: DBTransaction): Promise<void> {
-	const stories = await t
-		.select({ id: s.story.id, slug: s.story.slug, projectId: s.story.projectId, userId: s.story.userId })
-		.from(s.story)
-		.where(and(eq(s.story.chatId, chatId), isNotNull(s.story.projectId), isNotNull(s.story.userId)))
-		.execute();
+function* releaseStandaloneStories(chatId: string): Steps<void> {
+	const stories = yield* rows((executor) =>
+		executor
+			.select({ id: s.story.id, slug: s.story.slug, projectId: s.story.projectId, userId: s.story.userId })
+			.from(s.story)
+			.where(and(eq(s.story.chatId, chatId), isNotNull(s.story.projectId), isNotNull(s.story.userId))),
+	);
 
 	for (const story of stories) {
-		const [slugTaker] = await t
-			.select({ id: s.story.id })
-			.from(s.story)
-			.where(
-				and(
-					isNull(s.story.chatId),
-					eq(s.story.projectId, story.projectId!),
-					eq(s.story.userId, story.userId!),
-					eq(s.story.slug, story.slug),
-				),
-			)
-			.limit(1)
-			.execute();
+		const [slugTaker] = yield* rows((executor) =>
+			executor
+				.select({ id: s.story.id })
+				.from(s.story)
+				.where(
+					and(
+						isNull(s.story.chatId),
+						eq(s.story.projectId, story.projectId!),
+						eq(s.story.userId, story.userId!),
+						eq(s.story.slug, story.slug),
+					),
+				)
+				.limit(1),
+		);
 		const slug = slugTaker ? `${story.slug}-${story.id}` : story.slug;
-		await t.update(s.story).set({ chatId: null, slug }).where(eq(s.story.id, story.id)).execute();
+		yield* write((executor) =>
+			executor.update(s.story).set({ chatId: null, slug }).where(eq(s.story.id, story.id)),
+		);
 	}
 }
 
