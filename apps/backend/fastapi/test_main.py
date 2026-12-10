@@ -2024,6 +2024,8 @@ def _seed_pool(db_config) -> None:
     [
         ("SELECT 1", 1),
         ("SELECT set_config('search_path', 'other', false)", 2),
+        ("SELECT nextval('event_ids')", 2),
+        ("SELECT event_ids.nextval", 2),
         ("INSERT INTO events VALUES (1)", 2),
     ],
 )
@@ -2040,7 +2042,10 @@ def test_pool_reuses_only_connections_that_ran_a_stateless_read(sql: str, second
     assert [connection_id for connection_id, _ in executed] == [1, second_connection_id]
 
 
-@pytest.mark.parametrize(("sql", "replayed"), [("SELECT 2", True), ("INSERT INTO events VALUES (1)", False)])
+@pytest.mark.parametrize(
+    ("sql", "replayed"),
+    [("SELECT 2", True), ("SELECT nextval('event_ids')", False), ("INSERT INTO events VALUES (1)", False)],
+)
 def test_pool_replays_only_stateless_reads_after_a_dead_connection(sql: str, replayed: bool):
     executed: list[tuple[int, str]] = []
     db_config = _pooled_fake_db(executed, failures={1})

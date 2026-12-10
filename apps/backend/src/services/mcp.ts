@@ -764,6 +764,13 @@ export class McpService {
 		return this._defaultState;
 	}
 
+	/** An evicted state is never swept again, so nothing may be pooled on it. */
+	private _isLiveState(state: ProjectMcpState): boolean {
+		return (
+			state === this._defaultState || (state.projectId !== null && this._projects.get(state.projectId) === state)
+		);
+	}
+
 	private _configuredServerNames(state: ProjectMcpState): string[] {
 		return Object.entries(state.mcpServers)
 			.filter(([, config]) => this._isTransportAllowed(config))
@@ -1285,13 +1292,9 @@ export class McpService {
 			}
 		}
 
+		const poolGeneration = state.httpPoolGeneration;
 		const client = await this._connectHttpClient(state, server, config, { headers });
-		const entry: PooledHttpClient = {
-			client,
-			createdAt: Date.now(),
-			lastUsedAt: Date.now(),
-			poolGeneration: state.httpPoolGeneration,
-		};
+		const entry: PooledHttpClient = { client, createdAt: Date.now(), lastUsedAt: Date.now(), poolGeneration };
 		try {
 			const result = await fn(client);
 			this._checkinHttpClient(state, poolKey, entry, options.signal);
@@ -1332,7 +1335,8 @@ export class McpService {
 		if (
 			signal?.aborted ||
 			now - entry.createdAt > HTTP_POOL_MAX_AGE_MS ||
-			entry.poolGeneration !== state.httpPoolGeneration
+			entry.poolGeneration !== state.httpPoolGeneration ||
+			!this._isLiveState(state)
 		) {
 			void entry.client.close().catch(() => undefined);
 			return;

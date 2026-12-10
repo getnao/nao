@@ -127,9 +127,8 @@ function countWalkedNodes(node: unknown, counted: Map<unknown, number>): number 
 }
 
 function readReferencedFile(file: string, resolution: Resolution): unknown {
-	resolution.referencedFiles.add(path.resolve(resolution.projectFolder, file.trim()));
 	try {
-		const value = yaml.load(fs.readFileSync(resolveProjectFile(file, resolution.projectFolder), 'utf-8'));
+		const value = yaml.load(fs.readFileSync(resolveTrackedProjectFile(file, resolution), 'utf-8'));
 		if (someNode(value, isSecretReference)) {
 			throw new Error('it holds a secret reference, which only nao_config.yaml itself can use');
 		}
@@ -141,6 +140,25 @@ function readReferencedFile(file: string, resolution: Resolution): unknown {
 		const reason = err instanceof Error ? err.message : String(err);
 		logger.warn(`Ignoring ${FILE_REFERENCE_KEY} '${file}' of nao_config.yaml: ${reason}`, { source: 'system' });
 		return UNRESOLVED;
+	}
+}
+
+/**
+ * Records the path as written once it passed the project checks, or when it is only missing, so the config cache
+ * notices the file being edited, retargeted or created. A refused path is never recorded, so no file outside the
+ * project is watched.
+ */
+function resolveTrackedProjectFile(file: string, resolution: Resolution): string {
+	const trackedPath = path.resolve(resolution.projectFolder, file.trim());
+	try {
+		const filePath = resolveProjectFile(file, resolution.projectFolder);
+		resolution.referencedFiles.add(trackedPath);
+		return filePath;
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+			resolution.referencedFiles.add(trackedPath);
+		}
+		throw err;
 	}
 }
 

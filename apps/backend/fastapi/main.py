@@ -274,7 +274,6 @@ _POOL_IDLE_TTL_SECONDS = 300.0
 _POOL_MAX_AGE_SECONDS = 1800.0
 
 _GUARD_ERRORS = (AllowListedOnlyGuardError, ColumnAccessError, RowSecurityGuardError)
-_SESSION_STATE_FUNCTIONS = frozenset({"set_config"})
 _CONNECTION_ERROR_SUBSTRINGS = (
     "closed",
     "broken pipe",
@@ -791,13 +790,15 @@ def _is_guard_connection_failure(error: Exception) -> bool:
 
 
 def _is_stateless_read(sql: str, db_config: Any) -> bool:
-    """A single query that cannot leave settings or tables behind in the warehouse session."""
+    """A single query whose every function SQLGlot knows as a pure one, so it can be replayed and its session reused.
+
+    A function SQLGlot does not know (nextval, set_config, pg_advisory_lock, a UDF) may write or change the session,
+    and so may Oracle and Snowflake `sequence.NEXTVAL`, which parses as a column.
+    """
     expression = _parse_shared_query(sql, db_config)
-    if expression is None or any(expression.find_all(exp.Into, exp.DML, exp.DDL)):
+    if expression is None or any(expression.find_all(exp.Into, exp.DML, exp.DDL, exp.Anonymous, exp.NextValueFor)):
         return False
-    return not any(
-        function.name.casefold() in _SESSION_STATE_FUNCTIONS for function in expression.find_all(exp.Anonymous)
-    )
+    return not any(column.name.casefold() == "nextval" for column in expression.find_all(exp.Column))
 
 
 def _tag_sql(sql: str, query_tag: QueryTag | None) -> str:

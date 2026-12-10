@@ -8,6 +8,7 @@ import {
 	holdsFileReference,
 	listEscapingFileReferences,
 	resolveFileReferences,
+	resolveFileReferencesWithPaths,
 } from '../../src/utils/nao-config-references';
 import { logger } from '../helpers/logger-mock';
 import { useTemporaryFolders } from '../helpers/temporary-folders';
@@ -110,6 +111,23 @@ describe('resolveFileReferences', () => {
 
 		expect(resolved).toEqual({ name: 'warehouse' });
 		expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining(warning), { source: 'system' });
+	});
+});
+
+describe('resolveFileReferencesWithPaths', () => {
+	it.each([
+		{ file: 'tables.yml', tracked: true },
+		{ file: 'missing.yml', tracked: true },
+		{ file: '../outside.yml', tracked: false },
+		{ file: '/etc/hosts', tracked: false },
+		{ file: '.hidden.yml', tracked: false },
+	])('tracks $file for cache invalidation: $tracked', ({ file, tracked }) => {
+		const project = createProject({ 'tables.yml': '- analytics.orders\n', '.hidden.yml': '- x\n' });
+		fs.writeFileSync(path.join(project, '..', 'outside.yml'), '- secret\n');
+
+		const { referencedFiles } = resolveFileReferencesWithPaths({ include: { from_file: file } }, project);
+
+		expect(referencedFiles).toEqual(tracked ? [path.resolve(project, file)] : []);
 	});
 });
 

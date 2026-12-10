@@ -183,6 +183,29 @@ describe('MCP transports in cloud mode', () => {
 		expect(service.getConfiguredServerNames('project-2')).toEqual(['remote']);
 	});
 
+	it('closes a client returned to the pool of an evicted project', async () => {
+		const service = await createInitializedService();
+		const internals = service as unknown as {
+			_projects: Map<string, { httpPool: Map<string, unknown[]>; httpPoolGeneration: number }>;
+			_evictProject: (projectId: string) => void;
+			_checkinHttpClient: (state: unknown, poolKey: string, entry: unknown) => void;
+		};
+		const state = internals._projects.get('project-1')!;
+		internals._evictProject('project-1');
+		const close = vi.fn(async () => undefined);
+		const now = Date.now();
+
+		internals._checkinHttpClient(state, 'remote', {
+			client: { close },
+			createdAt: now,
+			lastUsedAt: now,
+			poolGeneration: state.httpPoolGeneration,
+		});
+
+		expect(close).toHaveBeenCalledOnce();
+		expect(state.httpPool.size).toBe(0);
+	});
+
 	it.each([
 		{ failure: 'a refused connection', code: 'ECONNREFUSED', message: 'connect ECONNREFUSED', calls: 2 },
 		{ failure: 'a reset after sending', code: 'ECONNRESET', message: 'socket hang up', calls: 1 },
