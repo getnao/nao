@@ -1,4 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useNavigate, useParams } from '@tanstack/react-router';
 import { AlarmClock, BotIcon, Check, ChevronRight, EllipsisVertical, Trash2, Undo2, UsersIcon } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from './ui/button';
@@ -20,8 +21,11 @@ import { useSidebarSectionOpen } from '@/hooks/use-sidebar-section-open';
 import { useTimeAgo } from '@/hooks/use-time-ago';
 import {
 	applyTaskAction,
+	canSettleTask,
+	findNextOpenTask,
 	formatSnoozedUntil,
 	getSnoozeOptions,
+	getVisibleTasks,
 	groupTasksByStatus,
 	BOTTOM_TASK_SECTIONS,
 	TOP_TASK_SECTIONS,
@@ -30,12 +34,13 @@ import {
 import { cn, hideIf } from '@/lib/utils';
 import { trpc } from '@/main';
 import { chatDraftStore, EMPTY_CHAT_DRAFT, useChatDrafts } from '@/stores/chat-drafts';
+import { setOpenChatSettle } from '@/stores/open-chat-settle';
 
 const TASKS_REFETCH_INTERVAL_MS = 30_000;
 const SETTLED_INITIAL_COUNT = 5;
 
 type TaskActionHandler = (chatId: string, action: ChatTaskAction, snoozeUntil?: number) => void;
-type TaskRowContext = { onAction: TaskActionHandler; resumeOnboardingChatId?: string };
+type TaskRowContext = { onAction: TaskActionHandler; resumeOnboardingChatId?: string; openChatId?: string };
 
 export function SidebarTasks({
 	isCollapsed,
@@ -47,10 +52,14 @@ export function SidebarTasks({
 	resumeOnboarding: boolean;
 }) {
 	const tasks = useChatTasks();
+	const openTask = useOpenTask(tasks);
+	const resumeOnboardingChatId = resumeOnboarding ? findOnboardingChatId(tasks) : undefined;
 	const rowContext = {
-		onAction: useTaskAction(),
-		resumeOnboardingChatId: resumeOnboarding ? findOnboardingChatId(tasks) : undefined,
+		onAction: useTaskActionWithNextTask(tasks, openTask?.chatId, resumeOnboardingChatId),
+		resumeOnboardingChatId,
+		openChatId: openTask?.chatId,
 	};
+	useRegisterOpenChatSettle(openTask, rowContext.onAction);
 	const groups = groupTasksByStatus(tasks);
 	const hasTopTasks = TOP_TASK_SECTIONS.some(({ status }) => groups[status].length > 0);
 
@@ -133,6 +142,51 @@ function useRefetchOnRunChange(runningIds: Set<string>, refetch: () => unknown) 
 	}, [runningIds, refetch]);
 }
 
+function useOpenTask(tasks: SidebarTask[]): SidebarTask | undefined {
+	const { chatId, shareId } = useParams({ strict: false });
+	return tasks.find((task) => (chatId ? task.chatId === chatId : Boolean(shareId) && task.shareId === shareId));
+}
+
+/** Settling the open chat moves on to the next chat that is still open or running. */
+function useTaskActionWithNextTask(
+	tasks: SidebarTask[],
+	openChatId: string | undefined,
+	resumeOnboardingChatId: string | undefined,
+): TaskActionHandler {
+	const runTaskAction = useTaskAction();
+	const navigate = useNavigate();
+
+	return (chatId, action, snoozeUntil) => {
+		runTaskAction(chatId, action, snoozeUntil);
+		if (action !== 'settle' || chatId !== openChatId) {
+			return;
+		}
+		const nextTask = findNextOpenTask(tasks, chatId);
+		if (nextTask) {
+			navigate(getTaskLink(nextTask, resumeOnboardingChatId));
+		}
+	};
+}
+
+function useRegisterOpenChatSettle(openTask: SidebarTask | undefined, onAction: TaskActionHandler) {
+	const onActionRef = useRef(onAction);
+	onActionRef.current = onAction;
+	const openChatId = openTask?.chatId;
+	const canSettle = openTask ? canSettleTask(openTask) : false;
+
+	useEffect(() => {
+		if (!openChatId) {
+			return;
+		}
+		setOpenChatSettle(() => {
+			if (canSettle) {
+				onActionRef.current(openChatId, 'settle');
+			}
+		});
+		return () => setOpenChatSettle(null);
+	}, [openChatId, canSettle]);
+}
+
 function useTaskAction(): TaskActionHandler {
 	const queryClient = useQueryClient();
 	const tasksQueryKey = trpc.chat.listTasks.queryKey();
@@ -176,29 +230,31 @@ function TaskSection({
 		return null;
 	}
 
-	const isCapped = status === 'settled' && !expanded;
-	const visibleTasks = isCapped ? tasks.slice(0, SETTLED_INITIAL_COUNT) : tasks;
 	const showTasks = label ? isOpen : true;
+	const isCapped = status === 'settled' && !expanded;
+	const visibleTasks = getVisibleTasks(tasks, {
+		isOpen: showTasks,
+		limit: isCapped ? SETTLED_INITIAL_COUNT : undefined,
+		openChatId: rowContext.openChatId,
+	});
 
 	return (
 		<div className='px-2'>
 			{label && <TaskSectionHeader label={label} count={tasks.length} isOpen={isOpen} onToggle={toggle} />}
-			{showTasks && (
-				<div className='space-y-1'>
-					{visibleTasks.map((task) => (
-						<TaskRow key={task.chatId} task={task} context={rowContext} />
-					))}
-					{status === 'settled' && tasks.length > SETTLED_INITIAL_COUNT && (
-						<button
-							type='button'
-							onClick={() => setExpanded((previous) => !previous)}
-							className='px-2 py-1 text-xs text-muted-foreground cursor-pointer transition-colors hover:text-foreground'
-						>
-							{expanded ? 'Show less' : 'Show more'}
-						</button>
-					)}
-				</div>
-			)}
+			<div className='space-y-1'>
+				{visibleTasks.map((task) => (
+					<TaskRow key={task.chatId} task={task} context={rowContext} />
+				))}
+				{showTasks && status === 'settled' && tasks.length > SETTLED_INITIAL_COUNT && (
+					<button
+						type='button'
+						onClick={() => setExpanded((previous) => !previous)}
+						className='px-2 py-1 text-xs text-muted-foreground cursor-pointer transition-colors hover:text-foreground'
+					>
+						{expanded ? 'Show less' : 'Show more'}
+					</button>
+				)}
+			</div>
 		</div>
 	);
 }
