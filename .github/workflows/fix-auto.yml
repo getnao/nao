@@ -3,10 +3,12 @@ name: Fix Auto
 on:
     issues:
         types: [labeled]
+    pull_request_target:
+        types: [closed, labeled]
 
 jobs:
     launch-cursor-agent:
-        if: github.event.label.name == 'fix-auto'
+        if: github.event_name == 'issues' && github.event.label.name == 'fix-auto'
         runs-on: ubuntu-latest
         permissions:
             issues: write
@@ -42,7 +44,7 @@ jobs:
                         `3. Open the PR yourself with gh (the GH_TOKEN env var authenticates it; install gh if it is missing): \`gh pr create --base main --label fix-auto --title "<short title>" --body "<what changed, short, ending with Fixes #${issue.number}>"\`. Never name customers, no AI attribution trailers.`,
                         '4. Wait for the reviews and checks: poll every 60 seconds, for up to 45 minutes, until greptile-apps[bot] (and cubic-dev-ai[bot] if it reviews) has reviewed the latest head commit and `gh pr checks` has nothing pending.',
                         `5. Triage the review comments (\`gh api repos/${repository.full_name}/pulls/<number>/comments\` and the review bodies; the bots tag severity P0 to P3). Fix the relevant ones (real bug, real risk, cheap clear improvement), push, and reply "Fixed in <sha>". Reply to the others with a one-line reason. Go back to step 4 until the bots report nothing new on the latest head, at most 3 rounds.`,
-                        '6. Auto-merge only when the PR is small (under 200 changed lines or under 3 changed files, not counting test files), every check is green and no P0/P1 comment is left open. Then run `gh pr merge <number> --squash --delete-branch` and announce it in Slack #tech by POSTing `{"text": ":robot_face: Cursor auto-merged <PR url|#number title>"}` to the SLACK_TECH_WEBHOOK_URL env var. Otherwise leave the PR open and comment on it why it was not auto-merged, naming any P0/P1 finding.',
+                        '6. Auto-merge only when the PR is small (under 200 changed lines or under 3 changed files, not counting test files), every check is green and no P0/P1 comment is left open. Then run `gh pr merge <number> --squash --delete-branch`. Otherwise leave the PR open, comment on it why it was not auto-merged, naming any P0/P1 finding, and run `gh pr edit <number> --add-label fix-auto-review`. Either way a workflow announces the PR in Slack #tech with its screenshots: do not post to Slack yourself.',
                       ].join('\n');
 
                       const response = await fetch('https://api.cursor.com/v0/agents', {
@@ -81,4 +83,78 @@ jobs:
                         } catch {
                           return false;
                         }
+                      }
+
+    announce-on-slack:
+        if: >-
+            github.event_name == 'pull_request_target' &&
+            contains(github.event.pull_request.labels.*.name, 'fix-auto') &&
+            (
+                (github.event.action == 'closed' && github.event.pull_request.merged && !contains(github.event.pull_request.labels.*.name, 'fix-auto-review')) ||
+                (github.event.action == 'labeled' && github.event.label.name == 'fix-auto-review')
+            )
+        runs-on: ubuntu-latest
+        permissions: {}
+        steps:
+            - name: Post the PR to Slack #tech with its screenshots in the thread
+              uses: actions/github-script@v7
+              env:
+                  SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
+                  SLACK_CHANNEL_ID: ${{ vars.SLACK_TECH_CHANNEL_ID }}
+              with:
+                  script: |
+                      if (!process.env.SLACK_BOT_TOKEN || !process.env.SLACK_CHANNEL_ID) {
+                        core.warning('SLACK_BOT_TOKEN or SLACK_TECH_CHANNEL_ID is not set, not posting to Slack');
+                        return;
+                      }
+
+                      const pr = context.payload.pull_request;
+                      const link = `<${pr.html_url}|#${pr.number} ${escapeSlackText(pr.title)}>`;
+                      const text = context.payload.action === 'closed'
+                        ? `:robot_face: Cursor auto-merged ${link}`
+                        : `:eyes: Cursor fixed ${link}, ready for review`;
+                      const announcement = await postToSlack({ text });
+
+                      const screenshots = readScreenshots(pr.body ?? '');
+                      if (screenshots.length === 0) {
+                        return;
+                      }
+                      try {
+                        await postToSlack({ thread_ts: announcement.ts, text: 'UI screenshots', blocks: screenshots.map(toImageBlock) });
+                      } catch (error) {
+                        core.warning(`Could not post the screenshots: ${error.message}`);
+                      }
+
+                      /** The after images the pr-screenshots workflow embedded in the PR description. */
+                      function readScreenshots(body) {
+                        const section = body.split('<!-- pr-screenshots:start -->')[1]?.split('<!-- pr-screenshots:end -->')[0] ?? '';
+                        const imagePrefix = `https://raw.githubusercontent.com/${context.repo.owner}/${context.repo.repo}/`;
+                        return [...section.matchAll(/!\[([^\]]*)\]\((\S+)\)/g)]
+                          .map(([, caption, url]) => ({ caption: caption.trim().slice(0, 140) || 'UI screenshot', url }))
+                          .filter(({ url }) => url.startsWith(imagePrefix) && url.includes('/after/'))
+                          .slice(0, 4);
+                      }
+
+                      function toImageBlock({ caption, url }) {
+                        return { type: 'image', image_url: url, alt_text: caption, title: { type: 'plain_text', text: caption } };
+                      }
+
+                      function escapeSlackText(value) {
+                        return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+                      }
+
+                      async function postToSlack(message) {
+                        const response = await fetch('https://slack.com/api/chat.postMessage', {
+                          method: 'POST',
+                          headers: {
+                            Authorization: `Bearer ${process.env.SLACK_BOT_TOKEN}`,
+                            'Content-Type': 'application/json; charset=utf-8',
+                          },
+                          body: JSON.stringify({ channel: process.env.SLACK_CHANNEL_ID, unfurl_links: false, ...message }),
+                        });
+                        const result = await response.json();
+                        if (!result.ok) {
+                          throw new Error(`Slack chat.postMessage failed: ${result.error}`);
+                        }
+                        return result;
                       }
