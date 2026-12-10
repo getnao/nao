@@ -35,7 +35,13 @@ const STORY_ACTION_LABELS = {
 } as const;
 
 export const StoryToolCall = ({ toolPart }: ToolCallComponentProps<'story'>) => {
-	const { open: openSidePanel, isVisible, currentStorySlug, chatId: sidePanelChatId } = useSidePanel();
+	const {
+		open: openSidePanel,
+		isVisible,
+		currentStorySlug,
+		chatId: sidePanelChatId,
+		isReadonlyMode,
+	} = useSidePanel();
 	const contextOrUrlChatId = useChatId();
 	const input = toolPart.input;
 	const isStreaming = toolPart.state === 'input-streaming';
@@ -58,7 +64,7 @@ export const StoryToolCall = ({ toolPart }: ToolCallComponentProps<'story'>) => 
 			chatId: chatId ?? '',
 			storySlug: finalStorySlug ?? '',
 		}),
-		enabled: !isStreaming && canOpen,
+		enabled: !isStreaming && canOpen && !isReadonlyMode,
 	});
 	const liveOffer = useMakeStoryLiveOffer({
 		toolCallId: toolPart.toolCallId,

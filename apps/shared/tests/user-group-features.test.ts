@@ -56,6 +56,7 @@ describe('user group configuration', () => {
 			'customStoryCreation',
 			'automationCreation',
 			'personalSkills',
+			'sqlEditor',
 		]);
 	});
 

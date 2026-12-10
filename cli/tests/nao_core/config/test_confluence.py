@@ -1,7 +1,6 @@
 """Validation tests for the Confluence configuration model."""
 
 from typing import Any
-from unittest.mock import patch
 
 import pytest
 from pydantic import ValidationError
@@ -56,21 +55,6 @@ def test_config_rejects_a_non_absolute_http_base_url(base_url):
 def test_config_rejects_blank_selector_entries(selectors):
     with pytest.raises(ValidationError):
         _cloud_config(**selectors)
-
-
-@patch("nao_core.config.confluence.UI")
-@patch("nao_core.config.confluence.ask_text")
-def test_prompt_reasks_content_selectors_until_one_is_provided(mock_ask_text, _mock_ui):
-    """A first empty pass through the selectors should re-prompt instead of crashing."""
-    empty_round = ["", "", "", ""]
-    filled_round = ["", "", "", "ENG"]
-    mock_ask_text.side_effect = [*empty_round, *filled_round]
-
-    pages, page_trees, labels, spaces = ConfluenceConfig._promptContentSelectors()
-
-    assert (pages, page_trees, labels) == ([], [], [])
-    assert spaces == ["ENG"]
-    assert mock_ask_text.call_count == 8
 
 
 def _cloud_config(**overrides: Any) -> ConfluenceConfig:

@@ -11,7 +11,6 @@ import type {
 } from '@nao/shared/types';
 import type { LucideIcon } from 'lucide-react';
 import { UsagePeriodFilter } from '@/components/settings/usage-period-filter';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Command, CommandEmpty, CommandInput, CommandList } from '@/components/ui/command';
 import { MultiSelectActions, MultiSelectOption } from '@/components/ui/multi-select-option';
@@ -77,7 +76,7 @@ export function UsageFilters({
 			{showUsageControls && (
 				<>
 					<Select value={provider} onValueChange={(v) => onProviderChange(v as LlmProvider | 'all')}>
-						<SelectTrigger className='w-36'>
+						<SelectTrigger className='w-36 text-xs'>
 							<SelectValue />
 						</SelectTrigger>
 						<SelectContent>
@@ -192,15 +191,23 @@ type ToggleFilterProps = {
 function ToggleFilter({ label, icon: Icon, pressed, onPressedChange }: ToggleFilterProps) {
 	return (
 		<Button
-			variant='ghost'
+			variant='ghost-no-hover'
 			size='sm'
 			aria-pressed={pressed}
-			className={cn(pressed && 'text-primary')}
+			className={filterButtonClassName(pressed)}
 			onClick={() => onPressedChange(!pressed)}
 		>
-			<Icon className='size-4' />
+			<Icon className='size-3.5' />
 			{label}
 		</Button>
+	);
+}
+
+/** Bordered filter button of the monitoring toolbars, highlighted while its filter is on. */
+export function filterButtonClassName(isActive = false): string {
+	return cn(
+		'h-8 gap-1.5 border px-2.5 text-xs font-normal',
+		isActive && 'bg-accent font-medium text-foreground hover:bg-accent dark:hover:bg-accent',
 	);
 }
 
@@ -333,18 +340,14 @@ function MultiSelectFilter<T extends string>({
 		<Popover open={open} onOpenChange={handleOpenChange}>
 			<PopoverTrigger asChild>
 				<Button
-					variant='ghost'
+					variant='ghost-no-hover'
 					size='sm'
 					disabled={options.length === 0}
-					className={cn(hasPartialSelection && 'text-primary')}
+					className={filterButtonClassName(hasPartialSelection)}
 				>
-					<Icon className='size-4' />
+					<Icon className='size-3.5' />
 					{label}
-					{hasPartialSelection && (
-						<Badge variant='secondary' className='h-4 px-1 text-xs'>
-							{committedValues.length}
-						</Badge>
-					)}
+					{hasPartialSelection && <span className='text-muted-foreground'>{committedValues.length}</span>}
 				</Button>
 			</PopoverTrigger>
 			<PopoverContent align='start' className='w-64 p-0'>

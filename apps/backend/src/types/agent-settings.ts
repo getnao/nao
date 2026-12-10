@@ -11,6 +11,7 @@ export interface AgentSettings {
 	/** Lets boards render and lists the board files of the project with its stories. Off unless an admin turns it on. */
 	dbtChartsEnabled?: boolean;
 	requireConversationFeedback?: boolean;
+	readableSources?: string[];
 	experimental?: {
 		codemode?: boolean;
 		sandboxes?: boolean;

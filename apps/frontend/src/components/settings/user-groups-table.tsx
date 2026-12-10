@@ -196,8 +196,13 @@ function UserGroupsContent({
 							objects={contextObjects}
 							catalogState={databaseCatalogState}
 							onRetryCatalog={() => void contextCatalog.refetch()}
+							managedInCode={codeManaged}
 						/>
-						<ProjectColumnSecurity objects={contextObjects} catalogState={databaseCatalogState} />
+						<ProjectColumnSecurity
+							objects={contextObjects}
+							catalogState={databaseCatalogState}
+							managedInCode={codeManaged}
+						/>
 					</div>
 				)}
 			</TabPanel>

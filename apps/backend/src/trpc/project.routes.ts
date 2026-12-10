@@ -1,6 +1,12 @@
 import { BACKGROUND_MODEL_CATEGORIES, type CustomBoundarySet } from '@nao/shared';
 import { DATE_FORMAT_PRESETS } from '@nao/shared/date';
 import {
+	MAX_READABLE_SOURCES,
+	MAX_SOURCE_LENGTH,
+	normalizeReadableSource,
+	READABLE_SOURCE_FORMAT_MESSAGE,
+} from '@nao/shared/readable-source';
+import {
 	SQL_QUERY_TAG_POSITIONS,
 	SQL_QUERY_TAG_TEMPLATE_MAX_LENGTH,
 	type SqlQueryTagVariables,
@@ -60,6 +66,7 @@ import { isProjectSetupComplete } from '../services/project-readiness.service';
 import { listShareableMembers } from '../services/project-sharing.service';
 import { assertNoProjectSyncWritingFiles } from '../services/project-sync.service';
 import { slackService } from '../services/slack';
+import { isSourceAllowedByOperator, readableSourcesFromSettings } from '../services/source-reader';
 import { resolveDefaultDatabaseId } from '../services/sql-query-tag.service';
 import { listAvailableTranscribeModels as getAvailableTranscribeModels } from '../services/transcribe.service';
 import { resolveAvailableUserGroupAccess } from '../services/user-group-availability.service';
@@ -116,7 +123,7 @@ import {
 	extractRequiredEnvVars,
 } from '../utils/nao-config';
 import { findConfigLlmProvider } from '../utils/nao-config-llm';
-import { withQueryResultPreviewsInChat } from '../utils/query-result-preview';
+import { toChatPreview } from '../utils/query-result-preview';
 import { assertSafeHost, parseAndValidateGeoJson, safeFetch } from '../utils/safe-fetch';
 import { buildCredentialPreviews, getProcessEnvSourcedVarNames, previewApiKey } from '../utils/utils';
 import {
@@ -133,6 +140,11 @@ import {
 const isoDateString = z.string().refine(isValidIsoDateString, {
 	message: 'Must be a valid YYYY-MM-DD date',
 });
+
+const readableSourcesSchema = z
+	.array(z.string().max(MAX_SOURCE_LENGTH).transform(normalizeReadableSourceInput))
+	.max(MAX_READABLE_SOURCES)
+	.transform((sources) => [...new Set(sources)]);
 
 const backgroundModelSelectionSchema = z.object({
 	provider: llmProviderSchema,
@@ -307,6 +319,22 @@ async function storeBoundarySource(
 	}
 	const url = input.url ?? '';
 	return { url, featureCount: await validateBoundarySource(url) };
+}
+
+function normalizeReadableSourceInput(source: string, ctx: z.RefinementCtx): string {
+	const normalized = normalizeReadableSource(source);
+	if (!normalized) {
+		ctx.addIssue({ code: 'custom', message: READABLE_SOURCE_FORMAT_MESSAGE });
+		return z.NEVER;
+	}
+	if (!isSourceAllowedByOperator(normalized)) {
+		ctx.addIssue({
+			code: 'custom',
+			message: `${normalized} is outside the buckets this nao instance may read (NAO_READABLE_BUCKETS).`,
+		});
+		return z.NEVER;
+	}
+	return normalized;
 }
 
 async function validateBoundarySource(url: string): Promise<number> {
@@ -1378,6 +1406,7 @@ export const projectRoutes = {
 
 		return {
 			...settings,
+			readableSources: settings?.readableSources && readableSourcesFromSettings(settings),
 			capabilities: {
 				sandbox: isSandboxAvailable,
 				semanticLayer: ctx.project.path ? extractConfiguredSemanticLayer(ctx.project.path) !== null : false,
@@ -1416,6 +1445,7 @@ export const projectRoutes = {
 				mapEnabled: z.boolean().optional(),
 				dbtChartsEnabled: z.boolean().optional(),
 				requireConversationFeedback: z.boolean().optional(),
+				readableSources: readableSourcesSchema.optional(),
 				transcribe: z
 					.object({
 						enabled: z.boolean().optional(),
@@ -1465,6 +1495,7 @@ export const projectRoutes = {
 				mapEnabled: input.mapEnabled ?? existing.mapEnabled,
 				dbtChartsEnabled: input.dbtChartsEnabled ?? existing.dbtChartsEnabled,
 				requireConversationFeedback: input.requireConversationFeedback ?? existing.requireConversationFeedback,
+				readableSources: input.readableSources ?? existing.readableSources,
 				experimental: { ...existing.experimental, ...input.experimental },
 				transcribe: { ...existing.transcribe, ...input.transcribe },
 				sql: { ...existing.sql, ...input.sql },
@@ -1647,7 +1678,7 @@ export const projectRoutes = {
 			}
 
 			return {
-				...withQueryResultPreviewsInChat(chat),
+				...toChatPreview(chat),
 				ownerId: ownerId ?? null,
 				ownerName,
 				chatOwnerId: ownerId ?? null,

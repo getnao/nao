@@ -8,16 +8,18 @@ import {
 	STORY_FORWARDED_KEYS,
 	STORY_RUNTIME_PATH,
 } from '@nao/shared/story-app';
-import { useQueryClient } from '@tanstack/react-query';
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 import { hasStoryQueryInputs, storyQueryRequestKey, storySqlRequestKey } from '@nao/shared/story-query-inputs';
 import { randomUUID } from '@nao/shared/utils';
+import { useQueryClient } from '@tanstack/react-query';
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
+import { RememberStateHeader } from './remember-state-header';
 import {
 	fetchChartPluginSource,
 	fetchMapBoundary,
+	fetchStoryImage,
+	modelsOptions,
 	narrativesOptions,
 	queryDataOptions,
-	modelsOptions,
 	querySqlOptions,
 	runStoryModel,
 	runStorySql,
@@ -25,10 +27,7 @@ import {
 } from './story-data-options';
 import { buildStoryFrameDocument } from './story-frame-document';
 import { rememberRequestAnswer } from './story-request-answers';
-import { RememberStateHeader } from './remember-state-header';
 import { useStoryStateRecorder } from './use-story-state-recorder';
-import type { StoryModelRequest } from '@nao/shared/story-models';
-import type { StoryQueryInputs } from '@nao/shared/story-query-inputs';
 import type {
 	StoryApp,
 	StoryBlockEditPayload,
@@ -39,14 +38,16 @@ import type {
 	StoryStateSnapshot,
 	StoryTableFormatEditRequest,
 } from '@nao/shared/story-app';
+import type { StoryModelRequest } from '@nao/shared/story-models';
+import type { StoryQueryInputs } from '@nao/shared/story-query-inputs';
 import type { StoryTheme } from '@nao/shared/story-theme';
 
 import type { CustomStoryDataSource } from './story-data-options';
 import type { StoryRuntimeLocation } from './story-frame-document';
 import { useDateFormat } from '@/hooks/use-date-format';
 import { useSession } from '@/lib/auth-client';
-import { readBlockAsk, readStoryElementAsk } from '@/lib/story-element-ask';
 import { getAppWideShortcuts, isTypingTarget } from '@/lib/keyboard-shortcuts';
+import { readBlockAsk, readStoryElementAsk } from '@/lib/story-element-ask';
 import { downloadCsv, downloadXlsx, tableToCsv, tableToTsv } from '@/lib/table-export';
 import { cn } from '@/lib/utils';
 import { isStoryRequestFresh, useStoryHighlightRequest } from '@/stores/story-highlight';
@@ -73,6 +74,8 @@ interface CustomStoryFrameProps {
 	stateControls?: StoryStateControls;
 	/** Offered on a story that saves no state yet, to have the agent add it. */
 	onRememberState?: () => void;
+	/** Unsaved file previews must not write the published story's shared state. */
+	persistState?: boolean;
 	className?: string;
 }
 
@@ -104,6 +107,7 @@ export function CustomStoryFrame({
 	onError,
 	stateControls,
 	onRememberState,
+	persistState = true,
 	className,
 }: CustomStoryFrameProps) {
 	const iframeRef = useRef<HTMLIFrameElement>(null);
@@ -269,6 +273,18 @@ export function CustomStoryFrame({
 		[dataSource, queryClient, reply],
 	);
 
+	const answerImage = useCallback(
+		async (requestId: string, src: string) => {
+			try {
+				const dataUri = await fetchStoryImage(queryClient, dataSource, src);
+				reply({ type: 'nao-story:image-result', requestId, dataUri });
+			} catch (error) {
+				reply({ type: 'nao-story:image-error', requestId, message: describeError(error) });
+			}
+		},
+		[dataSource, queryClient, reply],
+	);
+
 	const answerNarratives = useCallback(
 		async (requestId: string) => {
 			const narratives = await queryClient.fetchQuery(narrativesOptions(dataSource)).catch(() => ({}));
@@ -382,7 +398,13 @@ export function CustomStoryFrame({
 				case 'nao-story:map-boundary':
 					void answerMapBoundary(message.requestId, message.key);
 					break;
+				case 'nao-story:image':
+					void answerImage(message.requestId, message.src);
+					break;
 				case 'nao-story:set-state':
+					if (!persistState) {
+						break;
+					}
 					if (message.shared === true && hasReadViewerRowsRef.current) {
 						onError?.({ message: SHARED_STATE_AFTER_VIEWER_ROWS_MESSAGE });
 						break;
@@ -407,6 +429,7 @@ export function CustomStoryFrame({
 	}, [
 		answerChartPlugin,
 		answerMapBoundary,
+		answerImage,
 		answerModel,
 		answerModels,
 		answerNarratives,
@@ -424,6 +447,7 @@ export function CustomStoryFrame({
 		onEditTableFormat,
 		onError,
 		onReady,
+		persistState,
 		recordStateChange,
 		reply,
 	]);

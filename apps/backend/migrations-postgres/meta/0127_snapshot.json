@@ -1,5 +1,5 @@
 {
-  "id": "a46928fe-5688-460d-9fe6-dc548d1bfead",
+  "id": "4765033b-d22a-4b90-a26f-9651fa64a05f",
   "prevId": "2e1ea6e7-67e7-485b-958f-3b7f3f1025da",
   "version": "7",
   "dialect": "postgresql",
@@ -2152,6 +2152,101 @@
         }
       },
       "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.chat_task_state": {
+      "name": "chat_task_state",
+      "schema": "",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "chat_id": {
+          "name": "chat_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "settled_at": {
+          "name": "settled_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "snoozed_until": {
+          "name": "snoozed_until",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "chat_task_state_chatId_idx": {
+          "name": "chat_task_state_chatId_idx",
+          "columns": [
+            {
+              "expression": "chat_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "chat_task_state_user_id_user_id_fk": {
+          "name": "chat_task_state_user_id_user_id_fk",
+          "tableFrom": "chat_task_state",
+          "tableTo": "user",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "chat_task_state_chat_id_chat_id_fk": {
+          "name": "chat_task_state_chat_id_chat_id_fk",
+          "tableFrom": "chat_task_state",
+          "tableTo": "chat",
+          "columnsFrom": [
+            "chat_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "chat_task_state_user_id_chat_id_pk": {
+          "name": "chat_task_state_user_id_chat_id_pk",
+          "columns": [
+            "user_id",
+            "chat_id"
+          ]
+        }
+      },
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
@@ -8894,13 +8989,7 @@
         "project_id": {
           "name": "project_id",
           "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "connection_name": {
-          "name": "connection_name",
-          "type": "text",
-          "primaryKey": false,
+          "primaryKey": true,
           "notNull": true
         },
         "provider": {
@@ -8946,15 +9035,7 @@
           "onUpdate": "no action"
         }
       },
-      "compositePrimaryKeys": {
-        "project_warehouse_credentials_project_id_connection_name_pk": {
-          "name": "project_warehouse_credentials_project_id_connection_name_pk",
-          "columns": [
-            "project_id",
-            "connection_name"
-          ]
-        }
-      },
+      "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},

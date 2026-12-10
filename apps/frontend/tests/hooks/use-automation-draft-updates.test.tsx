@@ -66,6 +66,17 @@ describe('useAutomationDraftUpdates', () => {
 		expect(onUpdate).toHaveBeenCalledWith({ webhookEnabled: true });
 	});
 
+	it('hands over a change settled before a resumed conversation loaded its saved messages', () => {
+		const onUpdate = vi.fn();
+		const pastMessage = assistantMessage([updatePart('call-1', { title: 'Old' })]);
+		mocks.messages = [pastMessage, assistantMessage([updatePart('call-2', { title: 'New' })])];
+		mocks.savedMessages = [pastMessage];
+
+		renderHook(() => useAutomationDraftUpdates({ isResumed: true, handledUpdates: new Map(), onUpdate }));
+
+		expect(onUpdate).toHaveBeenCalledExactlyOnceWith({ title: 'New' });
+	});
+
 	it('does not hand a change over again when the chat is reopened', () => {
 		const onUpdate = vi.fn();
 		const handledUpdates = new Map();

@@ -93,8 +93,13 @@ class TemplateEngine:
             text = str(text)
             return text[:half] + "..." + text[-half:]
 
+        def one_line(text: str) -> str:
+            """Collapse line breaks and repeated whitespace into single spaces."""
+            return " ".join(str(text).split())
+
         self.env.filters["to_json"] = to_json
         self.env.filters["truncate_middle"] = truncate_middle
+        self.env.filters["one_line"] = one_line
 
         if self.project_path:
             from .context import FileProvider
@@ -482,20 +487,6 @@ class TemplateEngine:
                     templates.add(f"{prefix}/{path.relative_to(user_dir)}")
 
         return sorted(templates)
-
-    def is_user_override(self, template_name: str) -> bool:
-        """Check if a template is a user override.
-
-        Args:
-            template_name: Name of the template to check
-
-        Returns:
-            True if the user has provided a custom template
-        """
-        if not self.user_templates_dir:
-            return False
-        user_template = self.user_templates_dir / template_name
-        return user_template.exists()
 
 
 # Global template engine instance (lazily initialized)

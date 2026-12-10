@@ -178,21 +178,14 @@ export function getCompactWarehouseTableSelection(
 	schemas: WarehouseSchemaInventory[],
 	selectedTableKeys: Set<string>,
 ): { schemas: string[]; tables: Array<{ schema: string; table: string }> } {
-	const selectedSchemas: string[] = [];
-	const selectedTables: Array<{ schema: string; table: string }> = [];
-
-	for (const schema of schemas) {
-		const tables = schema.tables.filter((table) =>
-			selectedTableKeys.has(getWarehouseTableKey(schema.schema, table)),
-		);
-		if (schema.tables.length > 0 && tables.length === schema.tables.length) {
-			selectedSchemas.push(schema.schema);
-		} else {
-			selectedTables.push(...tables.map((table) => ({ schema: schema.schema, table })));
-		}
-	}
-
-	return { schemas: selectedSchemas, tables: selectedTables };
+	return {
+		schemas: [],
+		tables: schemas.flatMap(({ schema, tables }) =>
+			tables
+				.filter((table) => selectedTableKeys.has(getWarehouseTableKey(schema, table)))
+				.map((table) => ({ schema, table })),
+		),
+	};
 }
 
 function countTables(schemas: WarehouseSchemaInventory[]): number {

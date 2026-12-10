@@ -26,6 +26,7 @@ import type {
 import type { StoryVersionEntry } from '@/components/story-version-nav';
 import {
 	CustomStoryElementSelectionToggle,
+	CustomStoryUnsavedFilesBar,
 	CustomStoryViewModeToggle,
 	ElementSelectionToggle,
 	isCustomStoryViewMode,
@@ -178,8 +179,9 @@ export const StoryHeader = memo(function StoryHeader({
 		isReadonlyMode,
 	});
 	const hasMultiple = otherStories.length > 0 || mentionedStories.length > 0;
-	const isEditingCode = viewMode === 'code' && isCodeDirty && !isReadonlyMode;
-	const showSubHeader = viewMode === 'edit' || isEditingCode || !isViewingLatest;
+	const isEditing = !isReadonlyMode && (viewMode === 'edit' || isCodeDirty);
+	const customUnsaved = isCustomStoryViewModeControls(viewModeControls) ? viewModeControls.unsavedFiles : undefined;
+	const showSubHeader = isEditing || Boolean(customUnsaved) || !isViewingLatest;
 
 	const titleElement = hasMultiple ? (
 		<div className='flex min-w-20 flex-1 items-center gap-1'>
@@ -438,70 +440,53 @@ export const StoryHeader = memo(function StoryHeader({
 			)}
 
 			{lastRefreshFailure && <StoryRefreshFailureBanner failure={lastRefreshFailure} isRetrying={isRefreshing} />}
-			{showSubHeader && (
-				<div className='flex items-center justify-between border-b bg-muted/40 px-4 py-2'>
-					{viewMode === 'edit' ? (
-						<>
-							<span className='text-xs text-muted-foreground'>Editing</span>
-							<div className='flex items-center gap-2'>
-								<Button variant='outline' size='sm' onClick={onCancel} disabled={isSaving}>
-									Cancel
-								</Button>
+			{customUnsaved ? (
+				<CustomStoryUnsavedFilesBar unsavedFiles={customUnsaved} />
+			) : (
+				showSubHeader && (
+					<div className='flex items-center justify-between border-b bg-muted/40 px-4 py-2'>
+						{isEditing ? (
+							<>
+								<span className='text-xs text-muted-foreground'>
+									{unsavedStoryBannerLabel(viewMode, isCodeValid)}
+								</span>
+								<div className='flex items-center gap-2'>
+									<Button variant='outline' size='sm' onClick={onCancel} disabled={isSaving}>
+										Cancel
+									</Button>
+									<Button
+										variant='primary-gradient'
+										size='sm'
+										onClick={onSave}
+										disabled={isSaving || (viewMode === 'code' && !isCodeValid)}
+										isLoading={isSaving}
+										className='gap-1.5'
+									>
+										<Save className='size-3' strokeWidth={2.25} />
+										<span>Save</span>
+										<kbd className='text-[10px] opacity-60 font-sans'>⌘S</kbd>
+									</Button>
+								</div>
+							</>
+						) : (
+							<>
+								<span className='text-xs text-muted-foreground'>
+									{describeViewedVersion(versionDate, currentVersion)}
+								</span>
 								<Button
-									variant='primary-gradient'
+									variant='outline'
 									size='sm'
-									onClick={onSave}
-									disabled={isSaving}
-									isLoading={isSaving}
-									className='gap-1.5'
+									onClick={onRestore}
+									disabled={isSaving || isEditLocked}
+									className='gap-1.5 rounded-full'
 								>
-									<Save className='size-3' strokeWidth={2.25} />
-									<span>Save</span>
-									<kbd className='text-[10px] opacity-60 font-sans'>⌘S</kbd>
+									<RotateCcw className='size-3' strokeWidth={2.25} />
+									<span>Restore</span>
 								</Button>
-							</div>
-						</>
-					) : isEditingCode ? (
-						<>
-							<span className='text-xs text-muted-foreground'>
-								{isCodeValid ? 'Editing code' : 'Fix validation errors to save'}
-							</span>
-							<div className='flex items-center gap-2'>
-								<Button variant='outline' size='sm' onClick={onCancel} disabled={isSaving}>
-									Cancel
-								</Button>
-								<Button
-									variant='primary-gradient'
-									size='sm'
-									onClick={onSave}
-									disabled={isSaving || !isCodeValid}
-									isLoading={isSaving}
-									className='gap-1.5'
-								>
-									<Save className='size-3' strokeWidth={2.25} />
-									<span>Save</span>
-									<kbd className='text-[10px] opacity-60 font-sans'>⌘S</kbd>
-								</Button>
-							</div>
-						</>
-					) : (
-						<>
-							<span className='text-xs text-muted-foreground'>
-								{describeViewedVersion(versionDate, currentVersion)}
-							</span>
-							<Button
-								variant='outline'
-								size='sm'
-								onClick={onRestore}
-								disabled={isSaving || isEditLocked}
-								className='gap-1.5 rounded-full'
-							>
-								<RotateCcw className='size-3' strokeWidth={2.25} />
-								<span>Restore</span>
-							</Button>
-						</>
-					)}
-				</div>
+							</>
+						)}
+					</div>
+				)
 			)}
 			{movableStory && isFolderPickerOpen && (
 				<StoryFolderPickerDialog story={movableStory} onClose={() => setIsFolderPickerOpen(false)} />
@@ -549,6 +534,16 @@ function useSwitchableStories({
 		mentionedStories,
 		openMentionedStory: mentioned.open,
 	};
+}
+
+function unsavedStoryBannerLabel(viewMode: string, isCodeValid: boolean) {
+	if (viewMode === 'edit') {
+		return 'Editing';
+	}
+	if (viewMode === 'code') {
+		return isCodeValid ? 'Editing code' : 'Fix validation errors to save';
+	}
+	return 'Unsaved changes';
 }
 
 interface ViewModeToggleProps {

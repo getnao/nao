@@ -1,44 +1,51 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useMemo, useState } from 'react';
+import type { StoryBlockEditPayload, StoryElementCitation, StoryTableFormatEditRequest } from '@nao/shared/story-app';
 import type { DownloadFormat } from '@nao/shared/types';
-import type { StoryBlockEditPayload, StoryTableFormatEditRequest, StoryElementCitation } from '@nao/shared/story-app';
+
 import type {
 	StoryBlockEditTarget,
 	StoryTableFormatEditTarget,
 } from '@/components/custom-story/custom-story-block-edit';
-import type { CodeSelection } from '@/stores/ask-bar';
-
-import type { CustomStoryDataSource, CustomStoryFileSource } from '@/components/custom-story/story-data-options';
 import type { CustomStoryViewMode } from '@/components/custom-story/custom-story-view-mode';
+import type { CustomStoryDataSource, CustomStoryFileSource } from '@/components/custom-story/story-data-options';
 import type { StoryPageHeaderProps } from '@/components/story-page-header';
-import { STORY_ASK_BAR_INSET, StoryAskBar } from '@/components/story-ask-bar';
+import type { CodeSelection } from '@/stores/ask-bar';
 import {
 	CustomStoryBlockEditDialog,
 	CustomStoryTableFormatDialog,
 } from '@/components/custom-story/custom-story-block-edit';
 import { ActionErrorBanner, CustomStoryBody, useActiveStoryTheme } from '@/components/custom-story/custom-story-body';
-import { CustomStoryFiles } from '@/components/custom-story/custom-story-files';
+import { buildFixMessage, CustomStoryFiles, StoryBuildErrors } from '@/components/custom-story/custom-story-files';
 import { CustomStoryViewLayers } from '@/components/custom-story/custom-story-view-mode';
 import { useCustomStory, useStandaloneCustomStoryVersions } from '@/components/custom-story/use-custom-story';
 import { useCustomStoryDownload } from '@/components/custom-story/use-custom-story-download';
+import {
+	customStoryDraftPreviewKey,
+	customStoryUnsavedFiles,
+	useCustomStoryFileEdits,
+} from '@/components/custom-story/use-custom-story-file-edits';
 import { ShareDialog } from '@/components/share-dialog';
 import { SharedStoryHeader } from '@/components/shared-story-header';
 import { useStoryViewerLiveSettings } from '@/components/side-panel/hooks/use-story-viewer-live-settings';
 import { useStoryViewerSharing } from '@/components/side-panel/hooks/use-story-viewer-sharing';
 import { LiveStorySettingsDialog } from '@/components/side-panel/live-story-settings-dialog';
 import { ArchivedBanner } from '@/components/side-panel/story-archived-banner';
+import { STORY_ASK_BAR_INSET, StoryAskBar } from '@/components/story-ask-bar';
 import { StoryEditPresenceBanner } from '@/components/story-edit-presence-banner';
-import { StoryPageHeader } from '@/components/story-page-header';
 import { StoryMonitoringDialog } from '@/components/story-monitoring-dialog';
+import { StoryPageHeader } from '@/components/story-page-header';
+import { StoryUnsavedChangesDialog } from '@/components/story-unsaved-changes-dialog';
 import { useCitedElementFollower } from '@/hooks/use-cited-element-follower';
 import { useCodeRevealFollower } from '@/hooks/use-code-reveal';
-import { useCloseWhenUneditable, useStoryEditSession } from '@/hooks/use-story-edit-session';
 import { useEffectiveUserGroupFeatures } from '@/hooks/use-effective-user-group-features';
-import { useOnAskRequest } from '@/hooks/use-on-ask-request';
-import { useRetryStaleStoryRefresh } from '@/hooks/use-retry-stale-story-refresh';
-import { useTrackViewDuration } from '@/hooks/use-track-view-duration';
 import { useElementSelectionMode } from '@/hooks/use-element-selection-mode';
 import { useResolvedStory } from '@/hooks/use-mentioned-stories';
+import { useOnAskRequest } from '@/hooks/use-on-ask-request';
+import { useRetryStaleStoryRefresh } from '@/hooks/use-retry-stale-story-refresh';
+import { useCloseWhenUneditable, useStoryEditSession } from '@/hooks/use-story-edit-session';
+import { useStoryExitGuard } from '@/hooks/use-story-exit-guard';
+import { useTrackViewDuration } from '@/hooks/use-track-view-duration';
 import { trpc, trpcClient } from '@/main';
 import { requestAsk, requestAskAboutCode } from '@/stores/ask-bar';
 
@@ -72,14 +79,21 @@ export function CustomStoryPreviewPage({ chatId, storySlug, authorName, isOwner 
 	const [isLiveSettingsOpen, setIsLiveSettingsOpen] = useState(false);
 	const [editTarget, setEditTarget] = useState<StoryBlockEditTarget | null>(null);
 	const [tableFormatTarget, setTableFormatTarget] = useState<StoryTableFormatEditTarget | null>(null);
-	const [hasFileChanges, setHasFileChanges] = useState(false);
 	const [questionChatId, setQuestionChatId] = useState<string | null>(null);
+	const fileEdits = useCustomStoryFileEdits(story.dataSource, content?.version.number ?? 0);
 	const presence = useStoryEditSession({
 		target: storyId ? { storyId, chatId, storySlug } : null,
-		isEditing: editTarget !== null || tableFormatTarget !== null || hasFileChanges,
+		isEditing: editTarget !== null || tableFormatTarget !== null || fileEdits.hasChanges,
 		conversationChatId: questionChatId,
 	});
 	const canEditBlocks = story.isViewingLatest && !story.isAgentRunning && !story.isArchived && presence.canEdit;
+	const canSaveFiles = canEditBlocks && customStoryCreationEnabled;
+	const exitGuard = useStoryExitGuard({
+		isDirty: fileEdits.hasChanges,
+		canSave: canSaveFiles && fileEdits.isSavable,
+		save: fileEdits.save,
+		discard: fileEdits.discard,
+	});
 	useCloseWhenUneditable(canEditBlocks, () => {
 		setEditTarget(null);
 		setTableFormatTarget(null);
@@ -138,7 +152,11 @@ export function CustomStoryPreviewPage({ chatId, storySlug, authorName, isOwner 
 				isShared={sharing.isShared}
 				onShare={isOwner ? () => sharing.setIsShareDialogOpen(true) : undefined}
 				onOpenAnalytics={isOwner ? () => setIsAnalyticsOpen(true) : undefined}
-				viewModeControls={{ viewMode, onViewModeChange: setViewMode }}
+				viewModeControls={{
+					viewMode,
+					onViewModeChange: setViewMode,
+					unsavedFiles: customStoryUnsavedFiles(fileEdits, canSaveFiles),
+				}}
 				elementSelection={
 					showAskBar && viewMode === 'app'
 						? { isSelecting: isSelectingElements, onSelectingChange: setIsSelectingElements }
@@ -149,7 +167,7 @@ export function CustomStoryPreviewPage({ chatId, storySlug, authorName, isOwner 
 					versions: story.versions,
 					versionDate: story.viewedVersionDate,
 					isViewingLatest: story.isViewingLatest,
-					onSelectVersion: story.goToVersion,
+					onSelectVersion: (version) => exitGuard.requestExit(() => story.goToVersion(version)),
 					onRestore: story.restore,
 					isRestoreDisabled: story.isRestoring || !presence.canEdit,
 				}}
@@ -158,6 +176,14 @@ export function CustomStoryPreviewPage({ chatId, storySlug, authorName, isOwner 
 			<StoryEditPresenceBanner presence={presence} />
 			{story.isArchived && isOwner && <ArchivedBanner chatId={chatId} storySlug={storySlug} />}
 			{story.restoreError && <ActionErrorBanner message={story.restoreError.message} />}
+			{fileEdits.buildErrors.length > 0 && (
+				<div className='border-b px-4 py-2'>
+					<StoryBuildErrors
+						errors={fileEdits.buildErrors}
+						fixMessage={buildFixMessage(storySlug, fileEdits.buildErrors, fileEdits.drafts)}
+					/>
+				</div>
+			)}
 
 			<div className='relative flex min-h-0 flex-1 flex-col'>
 				<CustomStoryViewLayers
@@ -170,27 +196,27 @@ export function CustomStoryPreviewPage({ chatId, storySlug, authorName, isOwner 
 							isLoading={story.isLoading}
 							error={story.error}
 							hasPublishedVersion={story.hasPublishedVersion}
-							editable={canEditBlocks && viewMode === 'app'}
+							editable={canEditBlocks && viewMode === 'app' && !fileEdits.hasChanges}
 							onEditBlock={handleEditBlock}
 							onEditTableFormat={handleEditTableFormat}
 							onAsk={showAskBar ? handleAsk : undefined}
 							isSelectingElements={isSelectingElements && viewMode === 'app'}
+							draftPreview={fileEdits.preview}
+							isDraftPreviewPending={fileEdits.isPreviewPending}
+							draftPreviewKey={fileEdits.preview ? customStoryDraftPreviewKey(fileEdits) : undefined}
 						/>
 					}
 					files={
 						content && (
-							<div
-								className='h-full'
-								style={showAskBar ? { paddingBottom: STORY_ASK_BAR_INSET } : undefined}
-							>
+							<div className='h-full pb-[var(--ask-bar-inset,0px)]'>
 								<CustomStoryFiles
 									key={content.version.id}
 									source={story.dataSource}
 									versionNumber={content.version.number}
 									files={content.files}
+									edits={fileEdits}
 									editable={canEditBlocks && customStoryCreationEnabled}
 									onAskAboutCode={showAskBar ? handleAskAboutCode : undefined}
-									onHasChangesChange={setHasFileChanges}
 								/>
 							</div>
 						)
@@ -208,6 +234,7 @@ export function CustomStoryPreviewPage({ chatId, storySlug, authorName, isOwner 
 				target={canEditBlocks ? tableFormatTarget : null}
 				onClose={() => setTableFormatTarget(null)}
 			/>
+			<StoryUnsavedChangesDialog {...exitGuard.dialogProps} />
 			{isOwner && (
 				<>
 					<ShareDialog
@@ -219,7 +246,6 @@ export function CustomStoryPreviewPage({ chatId, storySlug, authorName, isOwner 
 						open={isAnalyticsOpen}
 						onOpenChange={setIsAnalyticsOpen}
 						storyId={storyId ?? undefined}
-						chatId={chatId}
 					/>
 					<LiveStorySettingsDialog
 						open={isLiveSettingsOpen}

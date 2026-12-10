@@ -182,6 +182,18 @@ describe('MCP execute_sql database selection', () => {
 		expect(testState.inputs).toEqual([{ sql_query: 'select * from query_test', database_id: 'duckdb_local' }]);
 	});
 
+	it('marks the context readers as read-only, but not execute_sql, which can save files', async () => {
+		const client = await connect([{ id: 'analytics' }]);
+
+		const { tools } = await client.listTools();
+		const readOnlyTools = tools.filter((tool) => tool.annotations?.readOnlyHint).map((tool) => tool.name);
+
+		expect(readOnlyTools).toEqual(
+			expect.arrayContaining(['ls_nao_context', 'grep_nao_context', 'read_nao_context']),
+		);
+		expect(readOnlyTools).not.toContain('execute_sql');
+	});
+
 	it('returns warehouse error details to the caller', async () => {
 		const client = await connect([{ id: 'analytics' }]);
 		testState.error = new Error('Query would process 12 GiB, which exceeds the configured limit of 10 GiB.');

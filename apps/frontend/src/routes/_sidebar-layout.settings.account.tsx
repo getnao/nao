@@ -10,6 +10,7 @@ import { signOut, useSession } from '@/lib/auth-client';
 import { SettingsVersionInfo } from '@/components/settings/version-info';
 import { useAuthRoute } from '@/hooks/use-auth-route';
 import { clearLastSeen } from '@/hooks/use-last-seen';
+import { chatDraftStore } from '@/stores/chat-drafts';
 import { usePermissions } from '@/hooks/use-permissions';
 import { UserProfileCard } from '@/components/settings/profile-card';
 import { useLocalStorage } from '@/hooks/use-local-storage';
@@ -17,6 +18,8 @@ import { soundNotificationStorage } from '@/hooks/use-stream-end-sound';
 import { steerOnEnterStorage } from '@/components/chat-input-message-queue';
 import { useToolCallDensity } from '@/hooks/use-tool-call-density';
 import { ThemeSelector } from '@/components/settings/theme-selector';
+import { SidebarModeSelector } from '@/components/settings/sidebar-mode-selector';
+import { ChatPanelSectionsSelector } from '@/components/settings/chat-panel-sections-selector';
 import { ToolCallDensitySetting } from '@/components/settings/tool-call-density-setting';
 import { DangerZone } from '@/components/settings/danger-zone';
 import { SettingsMemories } from '@/components/settings/memories';
@@ -70,6 +73,7 @@ function GeneralPage() {
 	const handleSignOut = async () => {
 		queryClient.clear();
 		clearLastSeen();
+		chatDraftStore.clear();
 		clearRequestAnswers();
 		await signOut({
 			fetchOptions: {
@@ -124,6 +128,16 @@ function GeneralPage() {
 							onValueChange={setToolCallDensity}
 							canChange={toolCallDensityState.canChange}
 							isLoading={toolCallDensityState.isLoading}
+						/>
+						<SettingsControlRow
+							label='Chat overview'
+							description='What the panel beside a conversation shows.'
+							control={<ChatPanelSectionsSelector />}
+						/>
+						<SettingsControlRow
+							label='Sidebar'
+							description='Classic lists your chats. Zen sorts chats, shared chats and automation runs by what needs you.'
+							control={<SidebarModeSelector />}
 						/>
 						<SettingsControlRow
 							label='Theme'
