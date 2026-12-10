@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useParams, useRouterState } from '@tanstack/react-router';
 import { Spinner } from '../ui/spinner';
 import { TextShimmer } from '../ui/text-shimmer';
+import { AutomationRunError } from './automation-run-error';
 import { ChatError } from './chat-error';
 import { FollowUpSuggestions } from './follow-up-suggestions';
 import { AssistantMessage } from './assistant-message';
@@ -111,6 +112,7 @@ export const ChatMessagesContent = memo(function ChatMessagesContent() {
 				)}
 
 				<ChatError className='mt-4' />
+				<AutomationRunError chatId={chatId} />
 			</div>
 		</div>
 	);

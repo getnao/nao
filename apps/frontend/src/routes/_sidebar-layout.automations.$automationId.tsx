@@ -420,7 +420,11 @@ function PreviousRunRow({
 					</Badge>
 				</div>
 			</div>
-			{run.errorMessage && <p className='mt-2 text-xs text-destructive'>{run.errorMessage}</p>}
+			{run.errorMessage && (
+				<p className='mt-2 line-clamp-3 text-xs text-destructive wrap-anywhere' title={run.errorMessage}>
+					{run.errorMessage}
+				</p>
+			)}
 			{run.integrationResults.length > 0 && (
 				<IntegrationResultIcons runId={run.id} results={run.integrationResults} />
 			)}
