@@ -56,7 +56,7 @@ describe('story create', () => {
 	it('creates no story when filing it in its private folder fails', async () => {
 		onTestFinished(failInsertsInto(db, 'story_folder_item'));
 
-		await createStory('Unfiled trips').catch(() => undefined);
+		await expect(createStory('Unfiled trips')).rejects.toThrow('disk full');
 
 		expect(await getStoryByChatAndSlug(CHAT_ID, 'unfiled-trips')).toBeNull();
 	});
