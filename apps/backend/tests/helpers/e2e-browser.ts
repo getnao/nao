@@ -65,7 +65,6 @@ export async function signInThroughLoginPage(
 	await page.waitForSelector('.prompt-input');
 }
 
-/** Fills the auth page's fields by input name, then submits it. */
 export async function submitAuthForm(page: Page, fields: Record<string, string>): Promise<void> {
 	for (const [name, value] of Object.entries(fields)) {
 		await page.locator(`input[name=${name}]`).fill(value);

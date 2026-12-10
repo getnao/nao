@@ -27,12 +27,15 @@ export async function startFakeSmtpServer(): Promise<FakeSmtpServer> {
 
 	return {
 		port,
-		nextEmail: (to, subject) => waitForEmail(received, to, subject),
+		nextEmail: (to, subject) => {
+			const email = waitForEmail(received, to, subject);
+			email.catch(() => undefined);
+			return email;
+		},
 		close: () => new Promise((resolve) => server.close(() => resolve())),
 	};
 }
 
-/** The email's link whose URL contains `fragment`. */
 export function findLink(email: ReceivedEmail, fragment: string): string {
 	const link = email.links.find((candidate) => candidate.includes(fragment));
 	if (!link) {

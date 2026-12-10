@@ -98,12 +98,13 @@ describe('password reset', () => {
 		const newPassword = 'new-admin-password-1234';
 		await page.goto(`${stack.server.baseUrl}/login`);
 		await page.locator('::-p-text(Forgot password)').click();
-		await waitForPath(page, '/forgot-password');
+		await page.waitForSelector('::-p-text(Send reset link)');
 
 		const email = stack.mail.nextEmail(admin.email, 'Reset your password');
 		await submitAuthForm(page, { email: admin.email });
 		await page.waitForSelector('::-p-text(Check your inbox)');
 		await page.goto(findLink(await email, '/reset-password'));
+		await page.waitForSelector('::-p-text(Set new password)');
 		await submitAuthForm(page, { newPassword, confirmPassword: newPassword });
 		await waitForPath(page, '/login');
 
