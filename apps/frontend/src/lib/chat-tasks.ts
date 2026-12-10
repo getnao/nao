@@ -2,13 +2,10 @@ import type { ChatTask, ChatTaskAction, ChatTaskStatus } from '@nao/shared/types
 
 export type SidebarTask = Omit<ChatTask, 'status'> & { status: ChatTaskStatus };
 
-type TaskSectionConfig = { status: ChatTaskStatus; label: string };
+export type TaskSectionConfig = { status: ChatTaskStatus; label?: string };
 
-/** What needs the user sits at the top of the sidebar. */
-export const TOP_TASK_SECTIONS: TaskSectionConfig[] = [
-	{ status: 'draft', label: 'Drafts' },
-	{ status: 'waiting', label: 'Waiting for you' },
-];
+/** What needs the user sits at the top of the sidebar, waiting chats first and without a header. */
+export const TOP_TASK_SECTIONS: TaskSectionConfig[] = [{ status: 'waiting' }, { status: 'draft', label: 'Drafts' }];
 
 /** What runs or rests without the user sticks to the bottom of the sidebar. */
 export const BOTTOM_TASK_SECTIONS: TaskSectionConfig[] = [

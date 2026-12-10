@@ -1,10 +1,14 @@
-import type {
-	DatabaseContextAccess,
-	FileTreeAccess,
-	McpAccess,
-	SkillsAccess,
-	UserGroupColumnPolicies,
-	UserGroupRowPolicies,
+import {
+	columnSecurityTableKey,
+	type DatabaseContextAccess,
+	type DatabaseContextTableIdentity,
+	type FileTreeAccess,
+	type McpAccess,
+	type ProjectColumnSecurity,
+	type ProjectRowSecurity,
+	type SkillsAccess,
+	type UserGroupColumnPolicies,
+	type UserGroupRowPolicies,
 } from '@nao/shared';
 import { stringify } from 'yaml';
 
@@ -15,11 +19,14 @@ import { ALL_USERS_GROUP_ID, assignConfigIds, toSnakeCase } from './groups-confi
 type ExportedSection = Record<string, unknown>;
 
 export async function exportGroupsConfig(projectId: string): Promise<string> {
-	const [groups, users, manualMemberships] = await Promise.all([
+	const [groups, users, manualMemberships, columnSecurity, rowSecurity] = await Promise.all([
 		userGroupQueries.listUserGroups(projectId),
 		projectQueries.listUsersWithProjectAccess(projectId),
 		userGroupQueries.listUserGroupMemberships(projectId),
+		userGroupQueries.getProjectColumnSecurity(projectId),
+		userGroupQueries.getProjectRowSecurity(projectId),
 	]);
+	const protectedTables = exportProtectedTables(columnSecurity, rowSecurity);
 	const allUsers = groups.find((group) => group.isDefault);
 	if (!allUsers) {
 		throw new userGroupQueries.UserGroupQueryError('NOT_FOUND', 'The All Users group is missing.');
@@ -53,9 +60,38 @@ export async function exportGroupsConfig(projectId: string): Promise<string> {
 					.map((group) => exportGroup(group, configIdsByGroupId.get(group.id)!))
 					.sort((left, right) => left.id.localeCompare(right.id)),
 			],
+			...(Object.keys(protectedTables).length > 0 ? { protected_tables: protectedTables } : {}),
 		},
 		{ indent: 4, lineWidth: 0 },
 	);
+}
+
+function exportProtectedTables(
+	columnSecurity: ProjectColumnSecurity,
+	rowSecurity: ProjectRowSecurity,
+): ExportedSection {
+	const rows = sortTables(rowSecurity.tables).map((table) => ({
+		...tableIdentity(table),
+		filter_columns: table.constraintColumns,
+	}));
+	const columns = sortTables(columnSecurity.tables).map((table) => ({
+		...tableIdentity(table),
+		hidden_columns: table.restrictedColumns,
+	}));
+	return { ...(rows.length > 0 ? { rows } : {}), ...(columns.length > 0 ? { columns } : {}) };
+}
+
+function sortTables<T extends DatabaseContextTableIdentity>(tables: T[]): T[] {
+	return [...tables].sort((left, right) => columnSecurityTableKey(left).localeCompare(columnSecurityTableKey(right)));
+}
+
+function tableIdentity(table: DatabaseContextTableIdentity): ExportedSection {
+	return {
+		database_type: table.databaseType,
+		database: table.database,
+		schema: table.schema,
+		table: table.table,
+	};
 }
 
 function membershipSection(group: userGroupQueries.UserGroup, memberEmails: string[]): ExportedSection {

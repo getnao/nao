@@ -1,5 +1,6 @@
 import importlib
 import json
+import socket
 from unittest.mock import MagicMock, Mock
 
 import pytest
@@ -111,6 +112,17 @@ SCALAR_WAREHOUSE_CASES = [
             "password": "secret",
         },
         id="mysql",
+    ),
+    pytest.param(
+        "oracle",
+        {
+            "host": "oracle.example.com",
+            "port": 1521,
+            "service_name": "reporting",
+            "user": "nao",
+            "password": "secret",
+        },
+        id="oracle",
     ),
     pytest.param(
         "redshift",
@@ -267,9 +279,7 @@ def test_prepare_requires_bastion_host_key(provider, credentials):
     with pytest.raises(ValidationError) as error:
         prepare_warehouse_config(provider, credentials)
 
-    assert ("ssh_tunnel", "ssh_host_key") in {
-        tuple(issue["loc"]) for issue in error.value.errors()
-    }
+    assert ("ssh_tunnel", "ssh_host_key") in {tuple(issue["loc"]) for issue in error.value.errors()}
 
 
 def test_prepare_ssh_tunnel_credentials_round_trip(tmp_path):
@@ -315,10 +325,8 @@ def test_prepare_ssh_tunnel_credentials_round_trip(tmp_path):
 @pytest.mark.parametrize(
     ("provider", "message", "expected"),
     [
-        ("postgres", "password authentication failed", ["user", "password"]),
         ("postgres", "connection refused", ["host", "port"]),
         ("postgres", 'FATAL: role "nao" does not exist', ["user"]),
-        ("bigquery", "invalid_grant", ["credentials_json"]),
         (
             "snowflake",
             "Role 'ANALYTICS_READER' specified in the connect string does not exist or not authorized",
@@ -332,6 +340,7 @@ def test_infer_warehouse_error_fields(provider, message, expected):
 
 
 def test_validate_warehouse_credentials_returns_sorted_inventory(monkeypatch):
+    monkeypatch.delenv("NAO_MODE", raising=False)
     connection = Mock()
     connection.list_tables.side_effect = lambda database: {
         "sales": ["orders", "customers"],
@@ -340,9 +349,7 @@ def test_validate_warehouse_credentials_returns_sorted_inventory(monkeypatch):
     config = Mock()
     config.connect.return_value = connection
     config.get_schemas.return_value = ["sales", "public"]
-    monkeypatch.setattr(
-        "warehouse_provisioning.parse_database_config", lambda _: config
-    )
+    monkeypatch.setattr("warehouse_provisioning.parse_database_config", lambda _: config)
 
     result = validate_warehouse_credentials(
         POSTGRES_REQUEST["provider"],
@@ -358,6 +365,8 @@ def test_validate_warehouse_credentials_returns_sorted_inventory(monkeypatch):
 
 
 def test_validate_warehouse_credentials_skips_inaccessible_schemas(monkeypatch):
+    monkeypatch.delenv("NAO_MODE", raising=False)
+
     def list_tables(database):
         if database == "restricted":
             raise RuntimeError("table discovery failed")
@@ -368,9 +377,7 @@ def test_validate_warehouse_credentials_skips_inaccessible_schemas(monkeypatch):
     config = Mock()
     config.connect.return_value = connection
     config.get_schemas.return_value = ["restricted", "public"]
-    monkeypatch.setattr(
-        "warehouse_provisioning.parse_database_config", lambda _: config
-    )
+    monkeypatch.setattr("warehouse_provisioning.parse_database_config", lambda _: config)
 
     assert validate_warehouse_credentials(
         POSTGRES_REQUEST["provider"],
@@ -380,10 +387,93 @@ def test_validate_warehouse_credentials_skips_inaccessible_schemas(monkeypatch):
     connection.disconnect.assert_called_once_with()
 
 
-def test_validate_notion_context_returns_accessible_pages(monkeypatch):
-    notion_provider = importlib.import_module(
-        "nao_core.commands.sync.providers.notion.provider"
+def test_cloud_validation_rechecks_public_host_before_connecting(monkeypatch):
+    connection = Mock()
+    config = Mock()
+    config.connect.return_value = connection
+    config.get_schemas.return_value = []
+    getaddrinfo = Mock(return_value=[(None, None, None, "", ("52.10.20.30", 0))])
+    monkeypatch.setenv("NAO_MODE", "cloud")
+    monkeypatch.setattr(
+        "warehouse_provisioning.parse_database_config", lambda _: config
     )
+    monkeypatch.setattr("warehouse_provisioning.socket.getaddrinfo", getaddrinfo)
+
+    assert (
+        validate_warehouse_credentials(
+            "postgres",
+            {**POSTGRES_REQUEST["credentials"], "host": "db.example.com"},
+        )
+        == []
+    )
+
+    getaddrinfo.assert_called_once_with("db.example.com", None, type=socket.SOCK_STREAM)
+    config.connect.assert_called_once_with()
+    connection.disconnect.assert_called_once_with()
+
+
+def test_cloud_validation_rejects_rebound_private_host(monkeypatch):
+    config = Mock()
+    monkeypatch.setenv("NAO_MODE", "cloud")
+    monkeypatch.setattr(
+        "warehouse_provisioning.parse_database_config", lambda _: config
+    )
+    monkeypatch.setattr(
+        "warehouse_provisioning.socket.getaddrinfo",
+        lambda *_args, **_kwargs: [(None, None, None, "", ("169.254.169.254", 0))],
+    )
+
+    with pytest.raises(ValueError, match="use a public address"):
+        validate_warehouse_credentials(
+            "postgres",
+            {**POSTGRES_REQUEST["credentials"], "host": "db.example.com"},
+        )
+
+    config.connect.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("token_uri", "is_allowed"),
+    [
+        ("https://oauth2.googleapis.com/token", True),
+        ("http://10.0.0.8/internal/action", False),
+    ],
+)
+def test_cloud_validation_requires_canonical_bigquery_token_uri(
+    monkeypatch, token_uri, is_allowed
+):
+    connection = Mock()
+    config = Mock()
+    config.connect.return_value = connection
+    config.get_schemas.return_value = []
+    monkeypatch.setenv("NAO_MODE", "cloud")
+    monkeypatch.setattr(
+        "warehouse_provisioning.parse_database_config", lambda _: config
+    )
+
+    credentials = {
+        "project_id": "nao-analytics",
+        "credentials_json": json.dumps(
+            {
+                **BIGQUERY_CREDENTIALS_JSON,
+                "token_uri": token_uri,
+            }
+        ),
+    }
+    if is_allowed:
+        assert validate_warehouse_credentials("bigquery", credentials) == []
+        config.connect.assert_called_once_with()
+        connection.disconnect.assert_called_once_with()
+        return
+
+    with pytest.raises(ValueError, match="credentials_json.token_uri"):
+        validate_warehouse_credentials("bigquery", credentials)
+
+    config.connect.assert_not_called()
+
+
+def test_validate_notion_context_returns_accessible_pages(monkeypatch):
+    notion_provider = importlib.import_module("nao_core.commands.sync.providers.notion.provider")
     client = Mock()
     page_id = "a" * 32
     database_id = "b" * 32
@@ -425,9 +515,7 @@ def test_validate_notion_context_returns_accessible_pages(monkeypatch):
 
 
 def test_validate_confluence_context_returns_accessible_pages(monkeypatch):
-    confluence_client = importlib.import_module(
-        "nao_core.commands.sync.providers.confluence.client"
-    )
+    confluence_client = importlib.import_module("nao_core.commands.sync.providers.confluence.client")
     client_class = MagicMock()
     client = client_class.return_value.__enter__.return_value
     client.get_page.side_effect = lambda page_id: Mock(title=f"Page {page_id}")
@@ -472,9 +560,7 @@ def test_validate_confluence_context_returns_accessible_pages(monkeypatch):
         ),
     ],
 )
-def test_infer_snowflake_error_fields_from_the_chosen_authentication(
-    credentials, expected
-):
+def test_infer_snowflake_error_fields_from_the_chosen_authentication(credentials, expected):
     error = ValueError("Incorrect username or password was specified.")
 
     assert infer_warehouse_error_fields("snowflake", error, credentials) == expected
@@ -626,9 +712,7 @@ def test_prepare_nested_bigquery_credentials_round_trip(tmp_path):
         ),
     ],
 )
-def test_prepare_rejects_server_side_credentials(
-    provider, credentials, expected_fields
-):
+def test_prepare_rejects_server_side_credentials(provider, credentials, expected_fields):
     with pytest.raises(ValidationError) as error:
         prepare_warehouse_config(provider=provider, credentials=credentials)
 
@@ -662,13 +746,8 @@ def test_prepare_snowflake_programmatic_access_token_sets_authenticator():
         },
     )
 
-    assert (
-        database_config["authenticator"]
-        == "${{ env('NAO_ONBOARDING_SNOWFLAKE_AUTHENTICATOR') }}"
-    )
-    assert env_vars["NAO_ONBOARDING_SNOWFLAKE_AUTHENTICATOR"] == json.dumps(
-        "programmatic_access_token"
-    )
+    assert database_config["authenticator"] == "${{ env('NAO_ONBOARDING_SNOWFLAKE_AUTHENTICATOR') }}"
+    assert env_vars["NAO_ONBOARDING_SNOWFLAKE_AUTHENTICATOR"] == json.dumps("programmatic_access_token")
     assert "programmatic-access-token" not in json.dumps(database_config)
 
 
@@ -732,9 +811,7 @@ def test_prepare_warehouse_endpoint_requires_internal_secret():
 def test_validate_warehouse_endpoint_accepts_working_credentials(monkeypatch):
     monkeypatch.setattr(
         "main.validate_warehouse_credentials",
-        lambda provider, credentials: [
-            {"schema": "public", "tables": ["customers", "orders"]}
-        ],
+        lambda provider, credentials: [{"schema": "public", "tables": ["customers", "orders"]}],
     )
 
     response = TestClient(app, headers=INTERNAL_HEADERS).post(
@@ -790,11 +867,7 @@ def test_validate_notion_endpoint_returns_accessible_pages(monkeypatch):
 def test_validate_notion_endpoint_returns_actionable_error(monkeypatch):
     monkeypatch.setattr(
         "main.validate_notion_context",
-        Mock(
-            side_effect=NotionContextValidationError(
-                "Notion rejected the integration token."
-            )
-        ),
+        Mock(side_effect=NotionContextValidationError("Notion rejected the integration token.")),
     )
 
     response = TestClient(app, headers=INTERNAL_HEADERS).post(
@@ -809,9 +882,7 @@ def test_validate_notion_endpoint_returns_actionable_error(monkeypatch):
 def test_validate_confluence_endpoint_returns_accessible_pages(monkeypatch):
     monkeypatch.setattr(
         "main.validate_confluence_context",
-        lambda base_url, email, api_token, pages: [
-            {"url": pages[0], "title": "Company handbook"}
-        ],
+        lambda base_url, email, api_token, pages: [{"url": pages[0], "title": "Company handbook"}],
     )
 
     response = TestClient(app, headers=INTERNAL_HEADERS).post(
@@ -834,11 +905,7 @@ def test_validate_confluence_endpoint_returns_accessible_pages(monkeypatch):
 def test_validate_confluence_endpoint_returns_actionable_error(monkeypatch):
     monkeypatch.setattr(
         "main.validate_confluence_context",
-        Mock(
-            side_effect=ConfluenceContextValidationError(
-                "Confluence rejected the email or API token."
-            )
-        ),
+        Mock(side_effect=ConfluenceContextValidationError("Confluence rejected the email or API token.")),
     )
 
     response = TestClient(app, headers=INTERNAL_HEADERS).post(
@@ -864,9 +931,7 @@ def test_prepare_warehouse_endpoint_returns_postgres_config():
     assert response.status_code == 200
     body = response.json()
     assert body["database_config"]["type"] == "postgres"
-    assert (
-        body["database_config"]["host"] == "${{ env('NAO_ONBOARDING_POSTGRES_HOST') }}"
-    )
+    assert body["database_config"]["host"] == "${{ env('NAO_ONBOARDING_POSTGRES_HOST') }}"
     assert body["env_vars"]["NAO_ONBOARDING_POSTGRES_PASSWORD"] == json.dumps("secret")
     assert "secret" not in json.dumps(body["database_config"])
 

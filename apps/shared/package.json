@@ -26,6 +26,7 @@
 		"./test-paths": "./src/test-paths.ts",
 		"./types": "./src/types.ts",
 		"./utils": "./src/utils.ts",
+		"./warehouse-credentials": "./src/warehouse-credentials.ts",
 		"./member-budget": "./src/member-budget.ts",
 		"./posthog": "./src/posthog.ts",
 		"./tools": "./src/tools/index.ts",
@@ -63,7 +64,7 @@
 	},
 	"scripts": {
 		"test": "vitest run",
-		"lint": "tsc --noEmit && eslint",
+		"lint": "node ../../node_modules/typescript-native/bin/tsc --noEmit && eslint --cache --cache-strategy content --cache-location node_modules/.cache/eslint/",
 		"lint:fix": "eslint --fix",
 		"format": "prettier --write ."
 	},

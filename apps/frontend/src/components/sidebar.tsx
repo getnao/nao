@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Link, useMatchRoute, useNavigate, useRouterState } from '@tanstack/react-router';
 import { ChevronRight, PanelLeft, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
+import { isAutomationActive } from '@nao/shared/types';
 import { ProjectSwitcher } from './project-selector';
 import { ChatFilterMenu } from './sidebar-chat-filter-menu';
 import { ChatListItem } from './sidebar-chat-list-item';
@@ -26,6 +27,7 @@ import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { TrialOnboardingBanner } from '@/components/onboarding/trial-onboarding-banner';
 import { useSidebar } from '@/contexts/sidebar';
+import { useCanUseSqlEditor } from '@/hooks/use-sql-assist';
 import { useCanManagePersonalSkills } from '@/hooks/use-can-manage-personal-skills';
 import { brandingAssetUrl, useBranding } from '@/hooks/use-branding';
 import { useChatViewPreferences } from '@/hooks/use-chat-view-preferences';
@@ -38,7 +40,7 @@ import { useSidebarMode } from '@/hooks/use-sidebar-mode';
 import { useSidebarSectionOpen } from '@/hooks/use-sidebar-section-open';
 import { useTimeAgo } from '@/hooks/use-time-ago';
 import { getActiveProjectId, setActiveProjectId } from '@/lib/active-project';
-import { getEnabledNaoEvents, isAutomationActive, NAO_EVENT_LABELS } from '@/lib/automation-triggers';
+import { getEnabledNaoEvents, NAO_EVENT_LABELS } from '@/lib/automation-triggers';
 import { getShortcutLabel } from '@/lib/keyboard-shortcuts';
 import { SIDE_PANEL_ANIMATION_DURATION, SIDE_PANEL_ANIMATION_EASING } from '@/lib/side-panel';
 import { capitalize, cn, hideIf } from '@/lib/utils';
@@ -74,6 +76,7 @@ export function Sidebar() {
 	const { isAdmin, isContextAdmin, isOrgAdmin, isViewer } = usePermissions();
 	const canSeeAdvancedSettings = useCanSeeAdvancedSettings();
 	const canManagePersonalSkills = useCanManagePersonalSkills();
+	const canUseSqlEditor = useCanUseSqlEditor();
 	const showContextHub = isAdmin || isContextAdmin || canManagePersonalSkills;
 	const isCloud = useIsCloud();
 	const betaAutomationsEnabled = config.data?.betaAutomationsEnabled === true;
@@ -246,6 +249,7 @@ export function Sidebar() {
 								canCreateChat: !isViewer,
 								canSeeAutomations: showAutomations,
 								canSeeContextHub: showContextHub,
+								canSeeSqlEditor: canUseSqlEditor,
 								hasInboxActivity,
 							}}
 						/>

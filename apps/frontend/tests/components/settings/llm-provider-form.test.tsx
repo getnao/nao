@@ -107,6 +107,27 @@ describe('LlmProviderForm', () => {
 		expect(screen.queryByText(/leave empty to use AWS credentials from environment/)).toBeNull();
 	});
 
+	it('keeps browser saved logins out of the credential name and API key', () => {
+		render(
+			<LlmProviderForm
+				provider='openai'
+				isEditing={true}
+				inheritedKeySource={null}
+				currentModels={[]}
+				onSubmit={vi.fn()}
+				onCancel={vi.fn()}
+				isPending={false}
+				error={null}
+				title='Edit OpenAI'
+			/>,
+		);
+
+		expect(screen.getByLabelText(/Credential name/).getAttribute('autocomplete')).toBe('off');
+		expect(screen.getByPlaceholderText('Enter new API key to update').getAttribute('autocomplete')).toBe(
+			'new-password',
+		);
+	});
+
 	it('opens the settings dialog of the model it is focused on, and follows a new focus', () => {
 		stubScrollIntoView();
 		const { rerender } = render(renderFocusedForm('acme/new-model'));

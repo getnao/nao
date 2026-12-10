@@ -1,15 +1,22 @@
 import { useQuery } from '@tanstack/react-query';
+import type { UsageLevel } from '@/components/ui/usage-bar';
 import { cn } from '@/lib/utils';
 import { formatUsd } from '@/lib/monitoring-format';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { UsageBar, usageLevel } from '@/components/ui/usage-bar';
 import { trpc } from '@/main';
 import { useChatContextUsage } from '@/hooks/use-chat-context-usage';
 
 const RADIUS = 8;
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 
-function clampPercent(percent: number): number {
-	return Math.max(0, Math.min(100, percent));
+/** At least 0.1% once any token is used, so a started conversation never reads as empty. */
+function toPercent(tokensUsed: number, contextWindow: number): number {
+	if (tokensUsed <= 0) {
+		return 0;
+	}
+	const percent = parseFloat(((tokensUsed / contextWindow) * 100).toFixed(1));
+	return Math.min(100, Math.max(0.1, percent));
 }
 
 function formatTokens(n: number): string {
@@ -39,14 +46,14 @@ function buildCostText(costUsd: number | null | undefined): string | null {
 	return costUsd == null ? null : `Conversation cost: ${formatUsd(costUsd)}`;
 }
 
-function ringColor(value: number): string {
-	if (value >= 85) {
-		return 'stroke-destructive';
-	}
-	if (value >= 65) {
-		return 'stroke-amber-500';
-	}
-	return 'stroke-primary';
+const RING_COLORS: Record<UsageLevel, string> = {
+	low: 'stroke-primary',
+	high: 'stroke-amber-500',
+	critical: 'stroke-destructive',
+};
+
+function ringColor(percent: number): string {
+	return RING_COLORS[usageLevel(percent)];
 }
 
 export function ContextWindowRingView({
@@ -60,9 +67,7 @@ export function ContextWindowRingView({
 	costUsd?: number | null;
 	className?: string;
 }) {
-	const percentRaw = tokensUsed > 0 ? (tokensUsed / contextWindow) * 100 : 0;
-	const percent = tokensUsed > 0 ? Math.min(100, Math.max(0.1, parseFloat(percentRaw.toFixed(1)))) : 0;
-	const clamped = clampPercent(percent);
+	const clamped = toPercent(tokensUsed, contextWindow);
 	const offset = CIRCUMFERENCE * (1 - clamped / 100);
 	const tooltipText = buildTooltipText({ percent: clamped, tokensUsed, contextWindow });
 	const costText = buildCostText(costUsd);
@@ -122,6 +127,18 @@ export function ContextWindowRing({ className }: { className?: string }) {
 			contextWindow={contextUsage.contextWindow}
 			costUsd={contextUsage.cost.costUsd}
 			className={className}
+		/>
+	);
+}
+
+/** A labelled bar of how much of the model's context window the conversation fills. */
+export function ContextWindowBar({ tokensUsed, contextWindow }: { tokensUsed: number; contextWindow: number }) {
+	const percent = toPercent(tokensUsed, contextWindow);
+	return (
+		<UsageBar
+			label='Context'
+			detail={`${percent.toFixed(1)}% · ${formatTokens(tokensUsed)}/${formatTokens(contextWindow)}`}
+			percent={percent}
 		/>
 	);
 }

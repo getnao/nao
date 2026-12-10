@@ -27,6 +27,7 @@ _EXTRAS: dict[str, list[str]] = {
     "clickhouse": ["ibis.backends.clickhouse"],
     "databricks": ["ibis.backends.databricks"],
     "mysql": ["ibis.backends.mysql"],
+    "oracle": ["ibis.backends.oracle"],
     "mssql": ["ibis.backends.mssql"],
     "athena": ["ibis.backends.athena"],
     "trino": ["ibis.backends.trino"],

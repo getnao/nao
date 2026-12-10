@@ -61,7 +61,11 @@ export const ChartAppView = memo(function ChartAppView({ config, data, theme, na
 		);
 	} else {
 		body = (
-			<div className={`min-h-[14rem] w-full ${config.chartType !== 'kpi_card' ? 'aspect-3/2' : ''}`}>
+			<div
+				className={`min-h-[14rem] w-full ${
+					config.chartType !== 'kpi_card' && config.height === undefined ? 'aspect-3/2' : ''
+				}`}
+			>
 				<ChartDisplay
 					data={chartData}
 					chartType={config.chartType}
@@ -79,6 +83,7 @@ export const ChartAppView = memo(function ChartAppView({ config, data, theme, na
 					showLegend={config.showLegend}
 					breakdownKey={config.breakdownKey}
 					breakdownLimit={config.breakdownLimit}
+					height={config.height}
 				/>
 			</div>
 		);

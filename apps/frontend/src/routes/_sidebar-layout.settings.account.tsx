@@ -19,6 +19,7 @@ import { steerOnEnterStorage } from '@/components/chat-input-message-queue';
 import { useToolCallDensity } from '@/hooks/use-tool-call-density';
 import { ThemeSelector } from '@/components/settings/theme-selector';
 import { SidebarModeSelector } from '@/components/settings/sidebar-mode-selector';
+import { ChatPanelSectionsSelector } from '@/components/settings/chat-panel-sections-selector';
 import { ToolCallDensitySetting } from '@/components/settings/tool-call-density-setting';
 import { DangerZone } from '@/components/settings/danger-zone';
 import { SettingsMemories } from '@/components/settings/memories';
@@ -129,8 +130,13 @@ function GeneralPage() {
 							isLoading={toolCallDensityState.isLoading}
 						/>
 						<SettingsControlRow
+							label='Chat overview'
+							description='What the panel beside a conversation shows.'
+							control={<ChatPanelSectionsSelector />}
+						/>
+						<SettingsControlRow
 							label='Sidebar'
-							description='Classic lists your chats. Tasks sorts chats, shared chats and automation runs by what needs you.'
+							description='Classic lists your chats. Zen sorts chats, shared chats and automation runs by what needs you.'
 							control={<SidebarModeSelector />}
 						/>
 						<SettingsControlRow

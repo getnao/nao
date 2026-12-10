@@ -100,15 +100,6 @@ export async function listMostViewedStories(
 	return stories.slice(0, limit);
 }
 
-/** Null when the story does not exist, is archived, or the user cannot see it. Long content is truncated. */
-export async function readReferencedStory(scope: StoryReferenceScope, storyId: string): Promise<StoryDetails | null> {
-	const story = await storyReferenceQueries.getReferenceableStory(scope.userId, scope.projectId, storyId);
-	if (!story) {
-		return null;
-	}
-	return truncateStoryContent(await loadStoryDetails(story));
-}
-
 export async function loadStoryDetails(story: storyReferenceQueries.ReferenceableStory): Promise<StoryDetails> {
 	const [details] = await loadStoriesDetails([story]);
 	return details;

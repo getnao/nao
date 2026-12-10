@@ -18,6 +18,10 @@ function sqlQueryRulesSection(markdown: string): string {
 }
 
 describe('dialect-aware system prompt', () => {
+	it('injects Oracle row limit guidance', () => {
+		const section = sqlQueryRulesSection(renderWith([{ type: 'oracle', database: 'db' }]));
+		expect(section).toContain('**Oracle dialect:** Use `FETCH FIRST N ROWS ONLY` instead of `LIMIT N`');
+	});
 	it('omits dialect rules when no matching connection is present', () => {
 		const markdown = renderWith([{ type: 'duckdb', database: 'analytics' }]);
 		expect(markdown).not.toContain('dialect:');

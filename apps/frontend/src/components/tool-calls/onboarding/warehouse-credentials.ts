@@ -1,13 +1,8 @@
+import { WAREHOUSE_SSH_TUNNEL_PROVIDERS } from '@nao/shared/warehouse-credentials';
+
 import { SQL_PROVIDER_SETTINGS } from './warehouse-provider-config';
+import type { SnowflakeAuthMode } from '@nao/shared/warehouse-credentials';
 import type { SqlProvider } from './warehouse-provider-config';
-
-export const SNOWFLAKE_AUTH_MODES = [
-	{ value: 'password', label: 'Password' },
-	{ value: 'private_key', label: 'Key pair' },
-	{ value: 'programmatic_access_token', label: 'Programmatic access token' },
-] as const;
-
-export type SnowflakeAuthMode = (typeof SNOWFLAKE_AUTH_MODES)[number]['value'];
 
 export interface WarehouseCredentialsFormValues {
 	host: string;
@@ -181,18 +176,7 @@ export function buildWarehouseCredentials(
 				password: values.password,
 				schemaName,
 				driver: values.driver || undefined,
-				...(values.useSshTunnel
-					? {
-							sshTunnel: {
-								sshHost: values.sshHost,
-								sshPort: Number(values.sshPort),
-								sshUsername: values.sshUsername,
-								sshPrivateKey: values.sshPrivateKey,
-								sshPrivateKeyPassphrase: values.sshPrivateKeyPassphrase || undefined,
-								sshHostKey: values.sshHostKey || undefined,
-							},
-						}
-					: {}),
+				...buildSshTunnelCredentials(provider, values),
 			};
 		case 'mysql':
 			return {
@@ -202,18 +186,7 @@ export function buildWarehouseCredentials(
 				database,
 				password: values.password,
 				schemaName,
-				...(values.useSshTunnel
-					? {
-							sshTunnel: {
-								sshHost: values.sshHost,
-								sshPort: Number(values.sshPort),
-								sshUsername: values.sshUsername,
-								sshPrivateKey: values.sshPrivateKey,
-								sshPrivateKeyPassphrase: values.sshPrivateKeyPassphrase || undefined,
-								sshHostKey: values.sshHostKey || undefined,
-							},
-						}
-					: {}),
+				...buildSshTunnelCredentials(provider, values),
 			};
 		case 'postgres':
 			return {
@@ -223,18 +196,16 @@ export function buildWarehouseCredentials(
 				database,
 				password: values.password,
 				schemaName,
-				...(values.useSshTunnel
-					? {
-							sshTunnel: {
-								sshHost: values.sshHost,
-								sshPort: Number(values.sshPort),
-								sshUsername: values.sshUsername,
-								sshPrivateKey: values.sshPrivateKey,
-								sshPrivateKeyPassphrase: values.sshPrivateKeyPassphrase || undefined,
-								sshHostKey: values.sshHostKey || undefined,
-							},
-						}
-					: {}),
+				...buildSshTunnelCredentials(provider, values),
+			};
+		case 'oracle':
+			return {
+				host: values.host,
+				port,
+				user: values.user,
+				serviceName: database,
+				password: values.password,
+				schemaName,
 			};
 		case 'redshift':
 			return {
@@ -246,18 +217,7 @@ export function buildWarehouseCredentials(
 				schemaName,
 				authMode: 'password',
 				sslmode: 'require',
-				...(values.useSshTunnel
-					? {
-							sshTunnel: {
-								sshHost: values.sshHost,
-								sshPort: Number(values.sshPort),
-								sshUsername: values.sshUsername,
-								sshPrivateKey: values.sshPrivateKey,
-								sshPrivateKeyPassphrase: values.sshPrivateKeyPassphrase || undefined,
-								sshHostKey: values.sshHostKey || undefined,
-							},
-						}
-					: {}),
+				...buildSshTunnelCredentials(provider, values),
 			};
 		case 'snowflake':
 			return {
@@ -314,4 +274,23 @@ function buildSnowflakeAuthentication(values: WarehouseCredentialsFormValues): R
 		default:
 			return { password: values.password };
 	}
+}
+
+function buildSshTunnelCredentials(
+	provider: SqlProvider,
+	values: WarehouseCredentialsFormValues,
+): Record<string, unknown> {
+	if (!WAREHOUSE_SSH_TUNNEL_PROVIDERS.has(provider) || !values.useSshTunnel) {
+		return {};
+	}
+	return {
+		sshTunnel: {
+			sshHost: values.sshHost,
+			sshPort: Number(values.sshPort),
+			sshUsername: values.sshUsername,
+			sshPrivateKey: values.sshPrivateKey,
+			sshPrivateKeyPassphrase: values.sshPrivateKeyPassphrase || undefined,
+			sshHostKey: values.sshHostKey || undefined,
+		},
+	};
 }

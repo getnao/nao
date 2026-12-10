@@ -25,6 +25,7 @@ import { ChartEditorDataPanel, ChartEditorDataRail } from './chart-editor-data-p
 import { ChartEditorPreview } from './chart-editor-preview';
 import { ChartEditorQueryPane } from './chart-editor-query-pane';
 import { ChartTypePicker, chartTypeLabel } from './chart-type-picker';
+import { SeriesColorPicker } from './series-color-picker';
 import type { ChartEditorQuerySource } from './chart-editor-data-panel';
 import type { ColumnValueKind } from '@/lib/chart-selection-summary';
 import type { SourceQuery } from '@/lib/execute-sql-messages';
@@ -349,6 +350,7 @@ function ChartConfigEditForm({
 	const [yAxisMaxText, setYAxisMaxText] = useState(toRangeString(config.y_axis_max));
 	const [yAxisRightMinText, setYAxisRightMinText] = useState(toRangeString(config.y_axis_right_min));
 	const [yAxisRightMaxText, setYAxisRightMaxText] = useState(toRangeString(config.y_axis_right_max));
+	const [heightText, setHeightText] = useState(toRangeString(config.height));
 	const [error, setError] = useState<string | null>(null);
 	const [openValueFormatIndexes, setOpenValueFormatIndexes] = useState<Set<number>>(new Set());
 	// Chart palette resolved to hex so a series without an explicit color shows
@@ -381,6 +383,7 @@ function ChartConfigEditForm({
 		setYAxisMaxText(toRangeString(config.y_axis_max));
 		setYAxisRightMinText(toRangeString(config.y_axis_right_min));
 		setYAxisRightMaxText(toRangeString(config.y_axis_right_max));
+		setHeightText(toRangeString(config.height));
 		setError(null);
 		setOpenValueFormatIndexes(new Set());
 	}, [config]);
@@ -407,10 +410,28 @@ function ChartConfigEditForm({
 			return;
 		}
 
+		const trimmedHeight = heightText.trim();
+		if (draft.chart_type !== 'kpi_card' && trimmedHeight !== '') {
+			const parsedHeight = Number(trimmedHeight);
+			if (
+				!Number.isInteger(parsedHeight) ||
+				parsedHeight < displayChart.MIN_CHART_HEIGHT ||
+				parsedHeight > displayChart.MAX_CHART_HEIGHT
+			) {
+				setError(
+					`Height must be a whole number between ${displayChart.MIN_CHART_HEIGHT}px and ${displayChart.MAX_CHART_HEIGHT}px.`,
+				);
+				return;
+			}
+		}
+
 		const normalized: EditableChartInput =
 			draft.chart_type === 'kpi_card'
 				? { ...draft, x_axis_key: draft.x_axis_key || '', x_axis_type: draft.x_axis_type ?? null }
 				: draft;
+		if (normalized.chart_type === 'kpi_card') {
+			delete normalized.height;
+		}
 		const parsed = displayChart.InputSchema.safeParse(normalized);
 		if (!parsed.success) {
 			setError(parsed.error.issues[0]?.message ?? 'Invalid chart configuration.');
@@ -506,6 +527,12 @@ function ChartConfigEditForm({
 		setYAxisRightMaxText(value);
 		const parsed = parseRangeInput(value);
 		setDraft((prev) => ({ ...prev, y_axis_right_max: parsed }));
+	};
+
+	const updateHeight = (value: string) => {
+		setHeightText(value);
+		const parsed = parseRangeInput(value);
+		setDraft((prev) => ({ ...prev, height: parsed }));
 	};
 
 	return (
@@ -678,12 +705,10 @@ function ChartConfigEditForm({
 									/>
 								)}
 								<ValueFormatToggle unit={unit} open={isOpen} onClick={() => toggleValueFormat(index)} />
-								<input
-									type='color'
-									aria-label='Series color'
+								<SeriesColorPicker
 									value={normalizeHexColor(series.color, paletteHexes[index % paletteHexes.length])}
-									onChange={(e) => updateSeriesAt(index, { color: e.target.value })}
-									className='h-8 w-8 cursor-pointer overflow-hidden rounded-lg border-none bg-transparent p-0 [&::-moz-color-swatch]:rounded-lg [&::-moz-color-swatch]:border-none [&::-webkit-color-swatch-wrapper]:p-0 [&::-webkit-color-swatch]:rounded-lg [&::-webkit-color-swatch]:border-none'
+									palette={paletteHexes}
+									onChange={(color) => updateSeriesAt(index, { color })}
 								/>
 								<Button
 									type='button'
@@ -820,6 +845,26 @@ function ChartConfigEditForm({
 
 			<div className='grid gap-2'>
 				<span className='text-sm font-semibold text-foreground'>Options</span>
+				{draft.chart_type !== 'kpi_card' && (
+					<div className='grid gap-1'>
+						<label htmlFor='chart-height' className='text-sm text-foreground'>
+							Height (px)
+						</label>
+						<Input
+							id='chart-height'
+							type='text'
+							inputMode='numeric'
+							className='h-8 bg-panel'
+							placeholder='Default'
+							value={heightText}
+							onChange={(event) => updateHeight(event.target.value)}
+						/>
+						<span className='text-xs text-muted-foreground'>
+							Between {displayChart.MIN_CHART_HEIGHT}px and {displayChart.MAX_CHART_HEIGHT}px. Leave blank
+							to use the default size.
+						</span>
+					</div>
+				)}
 				{canShowComparisonPill && (
 					<div className='grid gap-2'>
 						<span className='text-sm font-semibold text-foreground'>Comparison pill</span>

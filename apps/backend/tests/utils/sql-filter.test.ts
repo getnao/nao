@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+	addRowLimit,
 	containsBlockedPassthroughCall,
+	countSqlStatements,
 	detectQueryRowLimit,
 	findAmbiguousSqlSyntax,
 	isReadOnlySqlQuery,
@@ -185,5 +187,51 @@ describe('detectQueryRowLimit', () => {
 		['ignores the word LIMIT inside a comment', 'SELECT * FROM games -- LIMIT 5', null],
 	])('%s', (_name, sql, expected) => {
 		expect(detectQueryRowLimit(sql)).toBe(expected);
+	});
+});
+
+describe('addRowLimit', () => {
+	it.each([
+		['appends the limit to a query', 'SELECT * FROM games', 'SELECT * FROM games\nLIMIT 10'],
+		['keeps the terminator after the limit', 'SELECT * FROM games;\n', 'SELECT * FROM games\nLIMIT 10;\n'],
+		[
+			'puts the limit before a trailing comment',
+			'SELECT * FROM games; -- note',
+			'SELECT * FROM games\nLIMIT 10; -- note',
+		],
+		['limits a query that starts with a comment', '/* top */ WITH g AS (SELECT 1) SELECT * FROM g', undefined],
+		['limits a query whose subquery has a limit', 'SELECT * FROM (SELECT 1 LIMIT 5) g', undefined],
+		['ignores the word LIMIT in a quoted name', 'SELECT "limit" FROM games', undefined],
+		['keeps a quoted table name that ends the query', 'SELECT * FROM "games"', undefined],
+		[
+			'keeps a string that ends the query',
+			"SELECT * FROM games WHERE note = 'a; b' ; -- note",
+			"SELECT * FROM games WHERE note = 'a; b'\nLIMIT 10 ; -- note",
+		],
+	])('%s', (_name, sql, expected) => {
+		expect(addRowLimit(sql, 10)).toBe(expected ?? `${sql}\nLIMIT 10`);
+	});
+
+	it.each([
+		['a query with LIMIT ALL', 'SELECT * FROM games LIMIT ALL'],
+		['a query with a numeric limit', 'SELECT * FROM games LIMIT 5'],
+		['a query with FETCH FIRST', 'SELECT * FROM games FETCH FIRST 5 ROWS ONLY'],
+		['a query with TOP', 'SELECT TOP (5) * FROM games'],
+		['several statements', 'SELECT 1; SELECT 2'],
+		['a statement that is not a query', 'SHOW TABLES'],
+		['SQL whose quoting cannot be read', "SELECT 'open FROM games"],
+	])('leaves %s as written', (_name, sql) => {
+		expect(addRowLimit(sql, 10)).toBeNull();
+	});
+});
+
+describe('countSqlStatements', () => {
+	it.each([
+		['one statement with a terminator and a comment', 'SELECT 1; -- done', 1],
+		['a semicolon inside a string or a quoted name', `SELECT ';' AS "a;b" FROM games`, 1],
+		['two statements', 'SELECT 1;\nSELECT 2;', 2],
+		['SQL whose quoting cannot be read', "SELECT 'open", null],
+	])('counts %s', (_name, sql, expected) => {
+		expect(countSqlStatements(sql)).toBe(expected);
 	});
 });

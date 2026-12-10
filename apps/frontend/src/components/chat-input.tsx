@@ -74,6 +74,7 @@ import { useChatId } from '@/hooks/use-chat-id';
 import { useChatDraft } from '@/hooks/use-chat-draft';
 import { useCanManagePersonalSkills } from '@/hooks/use-can-manage-personal-skills';
 import { useModelSelection } from '@/hooks/use-model-selection';
+import { useKeyboardShortcuts } from '@/hooks/use-keyboard-shortcuts';
 import { usePermissions } from '@/hooks/use-permissions';
 import { getShortcut } from '@/lib/keyboard-shortcuts';
 import { matchesShortcut } from '@/lib/platform';
@@ -88,6 +89,7 @@ import { hasAnyStoryReference, mayCarryStories, readDroppedReferences } from '@/
 import { takePendingStoryReferences, usePendingStoryReferences } from '@/stores/story-references';
 import { messageQueueStore } from '@/stores/chat-message-queue';
 import { chatInputRestoreStore, useChatInputRestore } from '@/stores/chat-input-restore';
+import { useChatInputFocusRequest } from '@/stores/chat-input-focus';
 import { EMPTY_CHAT_DRAFT } from '@/stores/chat-drafts';
 import { ChatPendingCitationStore, chatPendingCitationStore, toMessageCitations } from '@/stores/chat-pending-citation';
 import { useChatPendingCitations } from '@/hooks/use-chat-pending-citation';
@@ -130,6 +132,7 @@ type ChatInputBaseProps = {
 	adminModeAvailable?: boolean;
 	/** Shown in place of the budget banner when no budget limit is near. */
 	conversationCostWarning?: React.ReactNode;
+	showsContextWindow?: boolean;
 };
 
 type ChatInputInlineProps = {
@@ -145,6 +148,7 @@ export function ChatInput({
 	placeholder,
 	acceptsPendingStoryReferences = false,
 	adminModeAvailable = true,
+	showsContextWindow = true,
 	onSubmitMessage,
 	onNewConversation,
 }: {
@@ -153,6 +157,8 @@ export function ChatInput({
 	acceptsPendingStoryReferences?: boolean;
 	/** False for conversations with a dedicated agent, which admin mode would replace. */
 	adminModeAvailable?: boolean;
+	/** False when the chat overview already shows the context window usage. */
+	showsContextWindow?: boolean;
 	/** Takes the message in place of the agent, for a conversation that has to be created first. */
 	onSubmitMessage?: SubmitChatMessage;
 	/** Starts over a conversation that lives outside the chat routes, such as an editor panel. */
@@ -160,6 +166,7 @@ export function ChatInput({
 }) {
 	const promptRef = useRef<PromptHandle>(null);
 	const { queueOrSendMessage } = useAgentContext();
+	useKeyboardShortcuts({ 'focus-chat-input': () => promptRef.current?.focus() });
 
 	return (
 		<ChatInputBase
@@ -172,6 +179,7 @@ export function ChatInput({
 			acceptsPendingStoryReferences={acceptsPendingStoryReferences}
 			adminModeAvailable={adminModeAvailable}
 			conversationCostWarning={<ConversationCostWarning onNewConversation={onNewConversation} />}
+			showsContextWindow={showsContextWindow}
 		/>
 	);
 }
@@ -211,6 +219,7 @@ function ChatInputBase({
 	acceptsPendingStoryReferences = false,
 	adminModeAvailable = true,
 	conversationCostWarning,
+	showsContextWindow = true,
 }: ChatInputBaseProps) {
 	const [inputText, setInputText] = useState('');
 	const [managedCreditDialogOpen, setManagedCreditDialogOpen] = useState(false);
@@ -359,7 +368,8 @@ function ChatInputBase({
 	const dropZoneRef = useRef<HTMLDivElement>(null);
 	const [isDragging, setIsDragging] = useState(false);
 
-	useEffect(() => promptRef.current?.focus(), [chatId, promptRef]);
+	const focusRequest = useChatInputFocusRequest();
+	useEffect(() => promptRef.current?.focus(), [chatId, promptRef, focusRequest]);
 
 	/** Writes a sent message back into the prompt, its `❝[1]` and `@[id]` tokens turned back into pills. */
 	const fillPrompt = useCallback(
@@ -872,7 +882,7 @@ function ChatInputBase({
 								</Button>
 							)}
 
-							<ContextWindowRing className='@max-xs:hidden' />
+							{showsContextWindow && <ContextWindowRing className='@max-xs:hidden' />}
 
 							{isTranscribeReady && isRecording && <RecordingTimer />}
 							{hasTranscribeProvider && (

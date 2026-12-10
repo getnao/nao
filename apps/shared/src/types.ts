@@ -105,6 +105,23 @@ export type AutomationEventTriggers = {
 	recommendation_run?: AutomationRunOutcomeTrigger;
 };
 
+/** `enabled` is false once paused. An automation without a schedule also needs a webhook or nao event to run. */
+export function isAutomationActive(automation: {
+	cron: string;
+	enabled: boolean;
+	webhookEnabled: boolean;
+	eventTriggers: AutomationEventTriggers;
+}): boolean {
+	if (!automation.enabled) {
+		return false;
+	}
+	return (
+		Boolean(automation.cron) ||
+		automation.webhookEnabled ||
+		NAO_EVENT_TYPES.some((eventType) => automation.eventTriggers[eventType]?.enabled)
+	);
+}
+
 export type SharedItemLabel = 'story' | 'chat';
 
 export type ShareSource = { type: 'chat'; shareId: string } | { type: 'story'; storyId: string };
@@ -213,9 +230,15 @@ export const DEFAULT_SEMANTIC_LAYER_MODE: SemanticLayerMode = 'prioritized';
 export const SIDEBAR_MODES = ['classic', 'tasks'] as const;
 export type SidebarMode = (typeof SIDEBAR_MODES)[number];
 
+export const CHAT_PANEL_SECTIONS = ['stories', 'queries', 'files', 'contextWindow', 'budget'] as const;
+export type ChatPanelSection = (typeof CHAT_PANEL_SECTIONS)[number];
+
+export const DEFAULT_CHAT_PANEL_SECTIONS: ChatPanelSection[] = ['stories', 'queries', 'contextWindow', 'budget'];
+
 export interface UserPreferences {
 	toolCallDensity?: ToolCallDensity;
 	sidebarMode?: SidebarMode;
+	chatPanelSections?: ChatPanelSection[];
 }
 
 export type UpdatedAtFilter = { mode: 'single'; value: string } | { mode: 'range'; start: string; end: string };
@@ -355,19 +378,6 @@ export function findSelectedModel<T extends LlmSelectedModel>(
 		(model) => model.provider === selection.provider && model.modelId === selection.modelId,
 	);
 	return sameModel.length === 1 ? sameModel[0] : undefined;
-}
-
-/** The model a stored result names in its own columns, under the shape of a selected model. */
-export function resultModel(result: {
-	llmProvider: LlmProvider;
-	llmModelId: string;
-	llmConfigId?: string | null;
-}): LlmSelectedModel {
-	return {
-		provider: result.llmProvider,
-		modelId: result.llmModelId,
-		...(result.llmConfigId && { llmConfigId: result.llmConfigId }),
-	};
 }
 
 export type SummarySegment =

@@ -5,7 +5,6 @@ import pytest
 from pydantic import ValidationError
 
 from nao_core.config.databases.fabric import (
-    FABRIC_SYSTEM_SCHEMAS,
     FabricAuthMode,
     FabricConfig,
     _encode_access_token,
@@ -252,12 +251,6 @@ def test_explicit_schema_name_bypasses_system_filter():
     config = _sql_config(schema_name="analytics")
     schemas = config.get_schemas(None)  # type: ignore
     assert schemas == ["analytics"]
-
-
-def test_fabric_system_schemas_constant_contains_expected_values():
-    assert "sys" in FABRIC_SYSTEM_SCHEMAS
-    assert "INFORMATION_SCHEMA" in FABRIC_SYSTEM_SCHEMAS
-    assert "guest" in FABRIC_SYSTEM_SCHEMAS
 
 
 # ---------------------------------------------------------------------------

@@ -1,45 +1,13 @@
 import { useCallback, useEffect } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { SidebarMode, UserPreferences } from '@nao/shared/types';
-import { useSession } from '@/lib/auth-client';
+import type { SidebarMode } from '@nao/shared/types';
+import { useUserPreferences } from '@/hooks/use-user-preferences';
 import { createLocalStorage } from '@/lib/local-storage';
-import { trpc } from '@/main';
-
-const PREFERENCES_STALE_TIME_MS = 5 * 60 * 1000;
 
 /** The last known mode, shown while the preferences load so the sidebar does not flash the other mode. */
 const lastSidebarModeStorage = createLocalStorage<SidebarMode>('nao-sidebar-mode', 'classic');
 
 export const useSidebarMode = () => {
-	const { data: session } = useSession();
-	const queryClient = useQueryClient();
-	const preferencesQueryKey = trpc.user.getPreferences.queryKey();
-
-	const preferences = useQuery({
-		...trpc.user.getPreferences.queryOptions(),
-		enabled: !!session?.user,
-		staleTime: PREFERENCES_STALE_TIME_MS,
-	});
-
-	const { mutate: updatePreferences } = useMutation(
-		trpc.user.updatePreferences.mutationOptions({
-			onMutate: async ({ sidebarMode }) => {
-				await queryClient.cancelQueries({ queryKey: preferencesQueryKey });
-				const previous = queryClient.getQueryData(preferencesQueryKey);
-				queryClient.setQueryData(
-					preferencesQueryKey,
-					(prev: UserPreferences | undefined): UserPreferences => ({ ...prev, sidebarMode }),
-				);
-				return { previous };
-			},
-			onError: (_error, _variables, context) => {
-				if (context) {
-					queryClient.setQueryData(preferencesQueryKey, context.previous);
-				}
-			},
-			onSettled: () => queryClient.invalidateQueries({ queryKey: preferencesQueryKey }),
-		}),
-	);
+	const { preferences, updatePreferences } = useUserPreferences();
 
 	const setSidebarMode = useCallback(
 		(sidebarMode: SidebarMode) => updatePreferences({ sidebarMode }),

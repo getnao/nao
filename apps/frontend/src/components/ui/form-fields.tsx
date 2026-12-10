@@ -8,6 +8,7 @@ interface TextFieldProps {
 	name: string;
 	label: string;
 	type?: string;
+	autoComplete?: string;
 	placeholder?: string;
 	hint?: string;
 	required?: boolean;
@@ -19,6 +20,7 @@ export function TextField({
 	name,
 	label,
 	type = 'text',
+	autoComplete,
 	placeholder,
 	hint,
 	required = false,
@@ -51,6 +53,7 @@ export function TextField({
 							id={name}
 							name={name}
 							type={type}
+							autoComplete={autoComplete}
 							placeholder={placeholder}
 							value={field.state.value ?? ''}
 							onChange={(e) => field.handleChange(e.target.value)}
@@ -96,6 +99,7 @@ export function PasswordField({
 			name={name}
 			label={label}
 			type='password'
+			autoComplete='new-password'
 			placeholder={placeholder}
 			hint={hint}
 			required={required}

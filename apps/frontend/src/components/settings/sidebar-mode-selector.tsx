@@ -1,12 +1,12 @@
-import { ListChecks, MessagesSquare } from 'lucide-react';
+import { Leaf, MessagesSquare } from 'lucide-react';
 import { Button } from '../ui/button';
 import type { SidebarMode } from '@nao/shared/types';
 import { useSidebarMode } from '@/hooks/use-sidebar-mode';
 import { cn } from '@/lib/utils';
 
-const SIDEBAR_MODE_OPTIONS: { value: SidebarMode; label: string; icon: typeof ListChecks }[] = [
+const SIDEBAR_MODE_OPTIONS: { value: SidebarMode; label: string; icon: typeof Leaf }[] = [
 	{ value: 'classic', label: 'Classic', icon: MessagesSquare },
-	{ value: 'tasks', label: 'Tasks', icon: ListChecks },
+	{ value: 'tasks', label: 'Zen', icon: Leaf },
 ];
 
 export const SidebarModeSelector = () => {

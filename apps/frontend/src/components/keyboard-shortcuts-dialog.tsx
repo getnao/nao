@@ -1,6 +1,8 @@
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Kbd } from '@/components/ui/kbd';
-import { SHORTCUTS } from '@/lib/keyboard-shortcuts';
+import { SHORTCUTS as ALL_SHORTCUTS } from '@/lib/keyboard-shortcuts';
+
+const SHORTCUTS = ALL_SHORTCUTS.filter((entry) => !entry.isInternal);
 
 type KeyboardShortcutsDialogProps = {
 	open: boolean;

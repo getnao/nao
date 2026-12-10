@@ -35,6 +35,7 @@ type MockWarehouseJob = {
 
 const warehouseJobs = vi.hoisted(() => new Map<string, MockWarehouseJob>());
 const controls = vi.hoisted(() => ({ failReadyUpdate: false, isCloud: false, lookup: vi.fn() }));
+const contextFileControls = vi.hoisted(() => ({ blockCleanup: null as Promise<void> | null }));
 
 vi.mock('dns/promises', () => ({ default: { lookup: controls.lookup } }));
 
@@ -48,6 +49,18 @@ vi.mock('../../../src/env', async (importOriginal) => ({
 vi.mock('../../../src/handlers/context-recommendations.handler', () => ({
 	contextRecommendationsJobUniqueKey: (projectId: string) => `context.recommendations:${projectId}`,
 }));
+vi.mock('../../../src/services/onboarding/warehouse-context-files', async (importOriginal) => {
+	const actual = await importOriginal<typeof import('../../../src/services/onboarding/warehouse-context-files')>();
+	return {
+		...actual,
+		cleanupWarehouseContextFiles: async (jobId: string, projectDirectory: string) => {
+			if (contextFileControls.blockCleanup) {
+				await contextFileControls.blockCleanup;
+			}
+			return actual.cleanupWarehouseContextFiles(jobId, projectDirectory);
+		},
+	};
+});
 vi.mock('../../../src/queries/project.queries', () => ({
 	deleteProject: vi.fn(),
 	getProjectById: vi.fn(),
@@ -300,6 +313,7 @@ const originalSkipPublishing = env.CLOUD_GITHUB_PROJECT_SKIP_PUBLISHING;
 beforeEach(() => {
 	vi.clearAllMocks();
 	warehouseJobs.clear();
+	contextFileControls.blockCleanup = null;
 	controls.failReadyUpdate = false;
 	env.CLOUD_GITHUB_PROJECT_SKIP_PUBLISHING = false;
 	controls.isCloud = false;
@@ -1022,6 +1036,9 @@ describe('warehouse provisioning', () => {
 			projectName: 'analytics',
 			projectDir: registeredProjectDirectory,
 		});
+		expect(saveProjectWarehouseEnvVars).toHaveBeenCalledWith('project-2', 'postgres', 'postgres', {
+			POSTGRES_PASSWORD: 'secret',
+		});
 		expect(reconcileProjectReadiness).toHaveBeenCalledWith('project-2');
 		fs.rmSync(registeredProjectDirectory, { recursive: true, force: true });
 	});
@@ -1329,6 +1346,7 @@ describe('warehouse provisioning', () => {
 		]);
 		expect(saveProjectWarehouseEnvVars).toHaveBeenCalledWith(
 			'project-safe-config',
+			'postgres',
 			'postgres',
 			expect.objectContaining({
 				NAO_ONBOARDING_NOTION_API_KEY: '"notion-secret"',
@@ -1700,8 +1718,8 @@ describe('warehouse provisioning', () => {
 			expect(saveProjectWarehouseEnvVars).toHaveBeenCalledWith(
 				'project-retried',
 				'postgres',
+				'postgres',
 				expect.objectContaining({ NAO_ONBOARDING_NOTION_API_KEY: '"notion-secret"' }),
-				{},
 			);
 		});
 		expect(warehouseJobs.get(retriedJob.id)?.businessContext).toEqual({
@@ -1864,7 +1882,10 @@ describe('warehouse provisioning', () => {
 		const registeredProjectDirectory = mockSuccessfulProvisioning('project-cancelled');
 		const { jobId } = await startOnboardingSetup();
 		await submitContextSources(jobId);
-		await vi.waitFor(() => expect(warehouseJobs.get(jobId)?.status).toBe('awaiting_context'));
+		await vi.waitFor(() => {
+			expect(warehouseJobs.get(jobId)?.status).toBe('awaiting_context');
+			expect(warehouseJobs.get(jobId)?.lockedBy).toBeNull();
+		});
 
 		await expect(cancelWarehouseProvisioning('user-1')).resolves.toBe(true);
 
@@ -1875,6 +1896,56 @@ describe('warehouse provisioning', () => {
 		});
 		expect(projectQueries.deleteProject).toHaveBeenCalledWith('project-cancelled');
 		await expect(startOnboardingSetup()).resolves.toMatchObject({ status: 'queued' });
+		fs.rmSync(registeredProjectDirectory, { recursive: true, force: true });
+	});
+
+	it('rolls back a setup cancelled while waiting for business context before its worker released the lock', async () => {
+		const registeredProjectDirectory = mockSuccessfulProvisioning('project-late-cancel');
+		let releaseCleanup!: () => void;
+		contextFileControls.blockCleanup = new Promise((resolve) => {
+			releaseCleanup = resolve;
+		});
+		const { jobId } = await startOnboardingSetup();
+		await submitContextSources(jobId);
+		await vi.waitFor(() => {
+			expect(warehouseJobs.get(jobId)?.status).toBe('awaiting_context');
+			expect(warehouseJobs.get(jobId)?.lockedBy).not.toBeNull();
+		});
+
+		await expect(cancelWarehouseProvisioning('user-1')).resolves.toBe(true);
+		expect(projectQueries.deleteProject).not.toHaveBeenCalled();
+
+		releaseCleanup();
+		await vi.waitFor(() => expect(projectQueries.deleteProject).toHaveBeenCalledWith('project-late-cancel'));
+		await vi.waitFor(() => expect(warehouseJobs.get(jobId)?.lockedBy).toBeNull());
+		fs.rmSync(registeredProjectDirectory, { recursive: true, force: true });
+	});
+
+	it('rolls back a setup cancelled right after its finalization claimed the lock', async () => {
+		const registeredProjectDirectory = mockSuccessfulProvisioning('project-cancelled-at-claim');
+		const { jobId } = await startOnboardingSetup();
+		await submitContextSources(jobId);
+		await vi.waitFor(() => {
+			expect(warehouseJobs.get(jobId)?.status).toBe('awaiting_context');
+			expect(warehouseJobs.get(jobId)?.lockedBy).toBeNull();
+		});
+		const claimMock = vi.mocked(warehouseProvisioningJobQueries.claimWarehouseProvisioningJob);
+		const claim = claimMock.getMockImplementation();
+		claimMock.mockImplementationOnce(async (...args) => {
+			const claimed = await claim?.(...args);
+			await cancelWarehouseProvisioning('user-1');
+			return claimed ?? null;
+		});
+
+		await expect(
+			submitWarehouseBusinessContext('user-1', 'chat-1', {
+				businessContext: { additionalContext: 'A bicycle rental company.' },
+				modelProjectId: 'example-project',
+			}),
+		).rejects.toThrow();
+
+		expect(projectQueries.deleteProject).toHaveBeenCalledWith('project-cancelled-at-claim');
+		expect(warehouseJobs.get(jobId)).toMatchObject({ status: 'cancelled', lockedBy: null });
 		fs.rmSync(registeredProjectDirectory, { recursive: true, force: true });
 	});
 
