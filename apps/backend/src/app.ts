@@ -130,7 +130,7 @@ import {
 	OnboardingChatAllowanceExhaustedError,
 } from './utils/error';
 import { closeBrowser } from './utils/headless-browser';
-import { describeError, logger } from './utils/logger';
+import { describeError, flushLogs, logger } from './utils/logger';
 import { RateLimitExceededError } from './utils/rate-limiter';
 import { drainInFlightRequests, isDraining, trackInFlightRequests } from './utils/request-drain';
 import { reportSecuritySignalOfError } from './utils/security-signal';
@@ -679,6 +679,7 @@ export const startServer = async (opts: { port: number; host: string }) => {
 	const handleShutdown = async () => {
 		await interruptRunningAutomations();
 		await closeBrowser();
+		await flushLogs();
 		await flushTelemetry();
 		await posthog.shutdown();
 		process.exit(0);

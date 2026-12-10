@@ -90,7 +90,15 @@ export async function isTwoFactorSetupRequired(user: SessionUser): Promise<boole
 		return false;
 	}
 	const policy = await twoFactorQueries.getUserTwoFactorPolicy(user.id);
-	return policy.required && (await getTwoFactorStatus(user.id)).setupRequired;
+	if (!policy.required) {
+		return false;
+	}
+	const account = await accountQueries.getAccountById(user.id);
+	if (!account?.password) {
+		return false;
+	}
+	const enrollment = await twoFactorQueries.getTwoFactorEnrollment(user.id);
+	return !enrollment?.enabled;
 }
 
 /**

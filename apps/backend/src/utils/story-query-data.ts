@@ -1,7 +1,7 @@
 import { extractQueryIds } from '@nao/shared/story-segments';
 import type { StorySummary, SummarySegment } from '@nao/shared/types';
 
-import { getLatestSqlQueryDataByChats, getLatestSqlQueryDataByIds } from '../queries/execute-sql.queries';
+import * as executeSqlQueries from '../queries/execute-sql.queries';
 import { getMcpQueryData } from '../queries/mcp-query-data.queries';
 import { getQueryDataFromCode } from '../queries/shared-story.queries';
 import * as storyQueries from '../queries/story.queries';
@@ -95,7 +95,12 @@ export async function withKpiPreviewData<T extends KpiPreviewSource>(
 		const fromCache = pickQueryData(cachedByStoryId.get(storyIdOf(story)) ?? {}, queryIds);
 		return { story, fromCache, idsFromChat: idsToReadFromChat(story, queryIds, fromCache) };
 	});
-	const chatResults = await getLatestSqlQueryDataByChats(groupIdsByChat(plans)).catch(() => new Map());
+	const loadPreviewRows =
+		Object.prototype.hasOwnProperty.call(executeSqlQueries, 'getLatestSqlQueryLastRowByChats') &&
+		typeof executeSqlQueries.getLatestSqlQueryLastRowByChats === 'function'
+			? executeSqlQueries.getLatestSqlQueryLastRowByChats
+			: executeSqlQueries.getLatestSqlQueryDataByChats;
+	const chatResults = await loadPreviewRows(groupIdsByChat(plans)).catch(() => new Map());
 	return plans.map(({ story, fromCache, idsFromChat }) => {
 		const fromChat = story.chatId ? pickQueryData(chatResults.get(story.chatId) ?? {}, idsFromChat) : {};
 		return { ...story, kpiPreviewData: latestRowOnly({ ...fromCache, ...fromChat }) };
@@ -157,7 +162,7 @@ function latestRowOnly(queryData: StoryQueryDataMap): StoryQueryDataMap | null {
 }
 
 function fetchFromChat(chatId: string, ids: string[]): Promise<StoryQueryDataMap> {
-	return getLatestSqlQueryDataByIds(chatId, new Set(ids)).catch(() => ({}));
+	return executeSqlQueries.getLatestSqlQueryDataByIds(chatId, new Set(ids)).catch(() => ({}));
 }
 
 async function fetchFromMcp(ids: string[], projectId: string, userId?: string): Promise<StoryQueryDataMap> {

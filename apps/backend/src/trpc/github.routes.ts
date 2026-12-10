@@ -100,7 +100,7 @@ export const githubRoutes = {
 			const cloneDir = createTempProjectDir('github-import');
 			try {
 				try {
-					githubService.cloneRepo(token, input.repoFullName, cloneDir);
+					await githubService.cloneRepo(token, input.repoFullName, cloneDir);
 				} catch (err) {
 					throw new TRPCError({
 						code: 'INTERNAL_SERVER_ERROR',
@@ -158,14 +158,14 @@ export const githubRoutes = {
 			throw new TRPCError({ code: 'BAD_REQUEST', message: 'Project path not configured' });
 		}
 
-		const gitInfo = githubService.getGitInfo(ctx.project.path);
+		const gitInfo = await githubService.getGitInfo(ctx.project.path);
 		if (!gitInfo.isGithub) {
 			throw new TRPCError({ code: 'BAD_REQUEST', message: 'This project is not linked to a GitHub repository' });
 		}
 
 		try {
-			githubService.removeOriginRemote(ctx.project.path);
-			return githubService.getGitInfo(ctx.project.path);
+			await githubService.removeOriginRemote(ctx.project.path);
+			return await githubService.getGitInfo(ctx.project.path);
 		} catch (err) {
 			throw new TRPCError({
 				code: 'INTERNAL_SERVER_ERROR',

@@ -29,6 +29,8 @@ const LICENSE_ALGORITHM = 'EdDSA';
 
 const ONLINE_CHECK_INTERVAL_MS = 12 * 60 * 60 * 1000;
 const ONLINE_CHECK_TIMEOUT_MS = 10_000;
+const ORG_LICENSE_TOKEN_CACHE_TTL_MS = 60_000;
+const ORG_LICENSE_TOKEN_CACHE_MAX_ENTRIES = 1_000;
 
 /**
  * Hard cutoff for enterprise features past the license's own `exp` claim.
@@ -43,6 +45,10 @@ type OnlineVerdict = 'active' | 'inactive';
 
 let licensePromise: Promise<NaoLicense | null> | null = null;
 const organizationLicenseVerifications = new Map<string, Promise<NaoLicense | null>>();
+const organizationLicenseTokenCache = new Map<
+	string,
+	{ expiresAt: number; token: Promise<OrganizationLicenseToken | null> }
+>();
 let publicKeyPromise: Promise<KeyObject | CryptoKey> | null = null;
 let publicKeyPem: string | null = null;
 let onlineVerdict: OnlineVerdict | null = null;
@@ -122,6 +128,11 @@ export function resetLicenseCache(): void {
 	licensePromise = null;
 	onlineVerdict = null;
 	organizationLicenseVerifications.clear();
+	organizationLicenseTokenCache.clear();
+}
+
+export function invalidateOrganizationLicenseCache(): void {
+	organizationLicenseTokenCache.clear();
 }
 
 /**
@@ -272,10 +283,33 @@ async function findActiveOrganizationLicense(scope: LicenseScope | undefined): P
 }
 
 function findOrganizationLicenseToken(scope: LicenseScope): Promise<OrganizationLicenseToken | null> {
-	if ('orgId' in scope) {
-		return getOrganizationLicenseToken(scope.orgId);
+	const cacheKey = 'orgId' in scope ? `org:${scope.orgId}` : `project:${scope.projectId}`;
+	const now = Date.now();
+	const cached = organizationLicenseTokenCache.get(cacheKey);
+	if (cached && cached.expiresAt > now) {
+		return cached.token;
 	}
-	return getProjectOrganizationLicenseToken(scope.projectId);
+	if (organizationLicenseTokenCache.size >= ORG_LICENSE_TOKEN_CACHE_MAX_ENTRIES) {
+		for (const [key, entry] of organizationLicenseTokenCache) {
+			if (entry.expiresAt <= now) {
+				organizationLicenseTokenCache.delete(key);
+			}
+		}
+		if (organizationLicenseTokenCache.size >= ORG_LICENSE_TOKEN_CACHE_MAX_ENTRIES) {
+			organizationLicenseTokenCache.clear();
+		}
+	}
+	const token =
+		'orgId' in scope
+			? getOrganizationLicenseToken(scope.orgId)
+			: getProjectOrganizationLicenseToken(scope.projectId);
+	organizationLicenseTokenCache.set(cacheKey, { expiresAt: now + ORG_LICENSE_TOKEN_CACHE_TTL_MS, token });
+	token.catch(() => {
+		if (organizationLicenseTokenCache.get(cacheKey)?.token === token) {
+			organizationLicenseTokenCache.delete(cacheKey);
+		}
+	});
+	return token;
 }
 
 async function loadAndVerifyLicense(): Promise<NaoLicense | null> {

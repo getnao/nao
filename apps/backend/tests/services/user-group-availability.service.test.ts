@@ -124,7 +124,14 @@ describe('user group availability service', () => {
 			'user-id',
 			new Set(['default', 'group-a', 'group-b', 'group-c']),
 			null,
+			expect.arrayContaining([
+				expect.objectContaining({ id: 'default', isLocked: false }),
+				expect.objectContaining({ id: 'group-a', isLocked: false }),
+				expect.objectContaining({ id: 'group-b', isLocked: false }),
+				expect.objectContaining({ id: 'group-c', isLocked: false }),
+			]),
 		);
+		expect(mocks.resolveUserGroupAccess.mock.calls[0]?.[4]).toHaveLength(4);
 	});
 
 	it('rejects management and assignment for locked groups', async () => {

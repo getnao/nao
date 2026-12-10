@@ -52,6 +52,7 @@ const WATCH_AFTER_REQUEST_MS = 30 * 60_000;
 const USAGE_WINDOW_DAYS = 30;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_READ_BYTES = 1024 * 1024;
+const CONTEXT_IO_CONCURRENCY = 16;
 const TEXT_EXTENSIONS = new Set(['.md', '.yml', '.yaml', '.sql', '.json', '.py', '.txt']);
 /** The explorer lists the tests even though `.naoignore` hides them from the agent, so the graph does too. */
 const EXPLORER_NAOIGNORE_OPTIONS = { naoignoreExemptFolders: [TESTS_FOLDER] };
@@ -192,13 +193,12 @@ async function readTexts(
 	files: ContextFileStat[],
 	isWanted: (file: string) => boolean,
 ): Promise<Map<string, string>> {
-	const texts = new Map<string, string>();
-	for (const { file, size } of files) {
-		if (isWanted(file) && isReadForGraph(file, size)) {
-			texts.set(file, await fs.readFile(path.join(projectFolder, file), 'utf-8'));
-		}
-	}
-	return texts;
+	const wantedFiles = files.filter(({ file, size }) => isWanted(file) && isReadForGraph(file, size));
+	const entries = await mapWithConcurrency(wantedFiles, CONTEXT_IO_CONCURRENCY, async ({ file }) => {
+		const content = await fs.readFile(path.join(projectFolder, file), 'utf-8');
+		return [file, content] as const;
+	});
+	return new Map(entries);
 }
 
 function buildGraphFromTexts(
@@ -231,20 +231,50 @@ function isReadForGraph(file: string, size: number): boolean {
 /** Lists the files the Context Explorer shows, with what the change hash needs. */
 async function listContextFiles(projectFolder: string, folder = ''): Promise<ContextFileStat[]> {
 	const entries = await fs.readdir(path.join(projectFolder, folder), { withFileTypes: true });
-	const files: ContextFileStat[] = [];
+	const subDirs: string[] = [];
+	const filePaths: string[] = [];
 	for (const entry of entries) {
 		if (shouldExcludeEntry(entry.name, folder, projectFolder, EXPLORER_NAOIGNORE_OPTIONS)) {
 			continue;
 		}
 		const file = folder ? `${folder}/${entry.name}` : entry.name;
 		if (entry.isDirectory()) {
-			files.push(...(await listContextFiles(projectFolder, file)));
+			subDirs.push(file);
 		} else if (entry.isFile()) {
-			const stats = await fs.stat(path.join(projectFolder, file));
-			files.push({ file, size: stats.size, mtimeMs: stats.mtimeMs });
+			filePaths.push(file);
 		}
 	}
-	return files;
+	const [fileStats, nestedFiles] = await Promise.all([
+		mapWithConcurrency(filePaths, CONTEXT_IO_CONCURRENCY, async (file) => {
+			const stats = await fs.stat(path.join(projectFolder, file));
+			return { file, size: stats.size, mtimeMs: stats.mtimeMs };
+		}),
+		mapWithConcurrency(subDirs, CONTEXT_IO_CONCURRENCY, (subDir) => listContextFiles(projectFolder, subDir)),
+	]);
+	return [...fileStats, ...nestedFiles.flat()];
+}
+
+async function mapWithConcurrency<T, R>(
+	items: readonly T[],
+	concurrency: number,
+	worker: (item: T) => Promise<R>,
+): Promise<R[]> {
+	if (items.length === 0) {
+		return [];
+	}
+	const results = new Array<R>(items.length);
+	let nextIndex = 0;
+	const workerCount = Math.min(concurrency, items.length);
+	await Promise.all(
+		Array.from({ length: workerCount }, async () => {
+			while (nextIndex < items.length) {
+				const index = nextIndex;
+				nextIndex += 1;
+				results[index] = await worker(items[index]);
+			}
+		}),
+	);
+	return results;
 }
 
 function toState(watched: WatchedGraph): ContextGraphState {

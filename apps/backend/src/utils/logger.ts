@@ -1,7 +1,16 @@
+import type { NewLog } from '../db/abstractSchema';
 import * as logQueries from '../queries/log.queries';
 import type { LogLevel, LogSource } from '../types/log';
 import { redactCredentialedUrls } from './credential-redaction';
 import { scheduleTask } from './schedule-task';
+
+const LOG_BATCH_SIZE = 50;
+const LOG_FLUSH_INTERVAL_MS = 500;
+const MAX_PENDING_LOGS = 2_000;
+
+let pendingLogs: NewLog[] = [];
+let flushTimer: ReturnType<typeof setTimeout> | null = null;
+let flushChain: Promise<void> = Promise.resolve();
 
 interface LogOptions {
 	source: LogSource;
@@ -75,16 +84,92 @@ function writeLog(level: LogLevel, message: string, opts: LogOptions): void {
 
 	const context = opts.context ? redactContext(opts.context) : undefined;
 
-	scheduleTask(() =>
-		logQueries.insertLog({
-			level,
-			message,
-			source: opts.source,
-			projectId: opts.projectId,
-			userId: opts.userId,
-			context,
-		}),
-	);
+	enqueueLog({
+		level,
+		message,
+		source: opts.source,
+		projectId: opts.projectId,
+		userId: opts.userId,
+		context,
+	});
+}
+
+function enqueueLog(record: NewLog): void {
+	if (pendingLogs.length >= MAX_PENDING_LOGS) {
+		pendingLogs.shift();
+	}
+	pendingLogs.push(record);
+
+	if (pendingLogs.length >= LOG_BATCH_SIZE) {
+		clearFlushTimer();
+		scheduleFlush();
+		return;
+	}
+
+	if (!flushTimer) {
+		flushTimer = setTimeout(() => {
+			flushTimer = null;
+			scheduleFlush();
+		}, LOG_FLUSH_INTERVAL_MS);
+		flushTimer.unref?.();
+	}
+}
+
+function clearFlushTimer(): void {
+	if (flushTimer) {
+		clearTimeout(flushTimer);
+		flushTimer = null;
+	}
+}
+
+function takePendingBatch(): NewLog[] {
+	if (pendingLogs.length === 0) {
+		return [];
+	}
+	const batch = pendingLogs;
+	pendingLogs = [];
+	return batch;
+}
+
+function scheduleFlush(): void {
+	const batch = takePendingBatch();
+	if (batch.length === 0) {
+		return;
+	}
+	scheduleTask(() => enqueuePersistBatch(batch));
+}
+
+function enqueuePersistBatch(batch: NewLog[]): Promise<void> {
+	const next = flushChain.then(() => persistLogBatch(batch));
+	flushChain = next.catch(() => {});
+	return next;
+}
+
+async function persistLogBatch(batch: NewLog[]): Promise<void> {
+	if (batch.length === 0) {
+		return;
+	}
+	if (Object.prototype.hasOwnProperty.call(logQueries, 'insertLogs') && typeof logQueries.insertLogs === 'function') {
+		await logQueries.insertLogs(batch);
+		return;
+	}
+	for (const record of batch) {
+		await logQueries.insertLog(record);
+	}
+}
+
+/** Flushes all buffered database log records and waits for any in-flight batch write to settle. */
+export async function flushLogs(): Promise<void> {
+	clearFlushTimer();
+	while (pendingLogs.length > 0) {
+		const batch = takePendingBatch();
+		try {
+			await enqueuePersistBatch(batch);
+		} catch (err) {
+			console.error('[logger] flush failed:', err);
+		}
+	}
+	await flushChain;
 }
 
 export const logger = {

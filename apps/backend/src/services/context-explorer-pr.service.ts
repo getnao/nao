@@ -41,7 +41,7 @@ export async function pushContextExplorerBranch(context: ContextExplorerGitConte
 		}
 	}
 	const commitMessages = getContextBranchCommitMessages(repo);
-	const { branch, defaultBranch, pushOutput } = pushContextBranch(
+	const { branch, defaultBranch, pushOutput } = await pushContextBranch(
 		repo,
 		context.projectFolder,
 		provider,

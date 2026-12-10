@@ -1,21 +1,39 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { insertLog } from '../../src/queries/log.queries';
-import { describeError, logger, serializeError } from '../../src/utils/logger';
+import { insertLog, insertLogs } from '../../src/queries/log.queries';
+import { describeError, flushLogs, logger, serializeError } from '../../src/utils/logger';
 
 vi.mock('../../src/db/db', () => ({ db: {} }));
-vi.mock('../../src/queries/log.queries', () => ({ insertLog: vi.fn() }));
+vi.mock('../../src/queries/log.queries', () => ({ insertLog: vi.fn(), insertLogs: vi.fn() }));
 
 describe('logger', () => {
+	beforeEach(() => {
+		vi.mocked(insertLog).mockClear();
+		vi.mocked(insertLogs).mockClear();
+	});
+
 	it('records who made the request next to the redacted context', async () => {
 		vi.spyOn(console, 'log').mockImplementation(() => {});
 
 		logger.info('POST /api/deploy 202', { source: 'http', userId: 'user-1', context: { token: 'nao_secret' } });
+		await flushLogs();
 
-		await vi.waitFor(() => expect(insertLog).toHaveBeenCalledOnce());
-		expect(insertLog).toHaveBeenCalledWith(
+		expect(insertLogs).toHaveBeenCalledOnce();
+		expect(insertLogs).toHaveBeenCalledWith([
 			expect.objectContaining({ userId: 'user-1', context: { token: '[REDACTED]' } }),
-		);
+		]);
+	});
+
+	it('batches multiple log records into a single insertLogs call on flush', async () => {
+		vi.spyOn(console, 'log').mockImplementation(() => {});
+
+		logger.info('first', { source: 'http' });
+		logger.info('second', { source: 'http' });
+		logger.info('third', { source: 'http' });
+		await flushLogs();
+
+		expect(insertLogs).toHaveBeenCalledOnce();
+		expect(vi.mocked(insertLogs).mock.calls[0]?.[0]).toHaveLength(3);
 	});
 });
 

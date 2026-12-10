@@ -1,8 +1,11 @@
+import type { UserRole } from '@nao/shared/types';
 import { initTRPC, TRPCError } from '@trpc/server';
 import type { CreateFastifyContextOptions } from '@trpc/server/adapters/fastify';
 import superjson from 'superjson';
 
 import { getSession } from '../auth';
+import type { DBProject } from '../db/abstractSchema';
+import { isCloudBillingEnabled } from '../env';
 import { traceProcedure } from '../middleware/request-tracing';
 import { getOrganizationBilling } from '../queries/billing.queries';
 import * as orgQueries from '../queries/organization.queries';
@@ -11,6 +14,7 @@ import * as userQueries from '../queries/user.queries';
 import {
 	assertOrganizationCloudBillingAccess,
 	assertProjectCloudBillingAccess,
+	assertProjectUserHasSeat,
 	resolveSeatedProjectRole,
 } from '../services/cloud-billing-access.service';
 import { isOrganizationRoleMappingActive } from '../services/sso-group-mapping.service';
@@ -20,6 +24,18 @@ import { HandlerError } from '../utils/error';
 import { consumeRateLimit, type RateLimitBucket, RateLimitExceededError } from '../utils/rate-limiter';
 import { convertHeaders } from '../utils/utils';
 
+type ResolvedProjectContext = {
+	project: DBProject;
+	userRole: UserRole | null;
+	projectActiveVerified: boolean;
+};
+
+interface TrpcRequestCache {
+	projectByWriteMode: Map<boolean, Promise<ResolvedProjectContext>>;
+	billingChecks: Map<string, Promise<void>>;
+	orgMembership?: Promise<Awaited<ReturnType<typeof resolveOrganizationMembership>>>;
+}
+
 export type Context = Awaited<ReturnType<typeof createContext>>;
 export type MiddlewareFunction = Parameters<typeof t.procedure.use>[0];
 
@@ -27,12 +43,17 @@ export const createContext = async (opts: CreateFastifyContextOptions) => {
 	const headers = convertHeaders(opts.req.headers);
 	const session = await getSession(headers);
 	opts.req.actorUserId = session?.user.id;
+	const requestCache: TrpcRequestCache = {
+		projectByWriteMode: new Map(),
+		billingChecks: new Map(),
+	};
 	return {
 		session,
 		selectedProjectId: headers.get('x-nao-project-id'),
 		selectedOrganizationId: headers.get('x-nao-organization-id'),
 		requestSpan: opts.req.requestSpan,
 		clientIp: opts.req.ip,
+		_requestCache: requestCache,
 	};
 };
 
@@ -61,6 +82,7 @@ export const router = t.router;
 type CloudBillingScope = {
 	projectId?: string;
 	organizationId?: string | null;
+	activeVerified?: boolean;
 };
 
 export function cloudBillingMiddleware<TContext, TInput = unknown>(
@@ -72,12 +94,34 @@ export function cloudBillingMiddleware<TContext, TInput = unknown>(
 			return next();
 		}
 		const userId = (ctx as Partial<Context>).session?.user.id;
-		if (scope.organizationId) {
-			await assertOrganizationCloudBillingAccess(scope.organizationId, userId);
-		} else if (scope.projectId) {
-			await assertProjectCloudBillingAccess(scope.projectId, userId);
+		const cache = (ctx as Partial<Context>)._requestCache?.billingChecks;
+		const cacheKey = `${scope.organizationId ?? ''}:${scope.projectId ?? ''}:${userId ?? ''}:${scope.activeVerified ? '1' : '0'}`;
+
+		const runCheck = async () => {
+			if (scope.activeVerified && scope.projectId && scope.organizationId) {
+				if (isCloudBillingEnabled() && userId) {
+					await assertProjectUserHasSeat({ id: scope.projectId, orgId: scope.organizationId }, userId);
+				}
+				return;
+			}
+			if (scope.organizationId) {
+				await assertOrganizationCloudBillingAccess(scope.organizationId, userId);
+			} else if (scope.projectId) {
+				await assertProjectCloudBillingAccess(scope.projectId, userId);
+			} else {
+				throw new TRPCError({ code: 'NOT_FOUND', message: 'Cloud billing organization was not found' });
+			}
+		};
+
+		if (cache) {
+			let pending = cache.get(cacheKey);
+			if (!pending) {
+				pending = runCheck();
+				cache.set(cacheKey, pending);
+			}
+			await pending;
 		} else {
-			throw new TRPCError({ code: 'NOT_FOUND', message: 'Cloud billing organization was not found' });
+			await runCheck();
 		}
 		return next({ ctx: { billingAccessVerifiedProjectId: scope.projectId } });
 	});
@@ -171,32 +215,79 @@ export async function resolveOrganizationMembership(
 	return membership;
 }
 
-export const projectProtectedProcedure = protectedProcedure.use(async ({ ctx, type, next }) => {
-	const isWrite = type === 'mutation';
-	const project = await projectQueries.getProjectByUserId(ctx.user.id, ctx.selectedProjectId, {
-		fallbackWhenInaccessible: !isWrite,
-	});
+async function loadProjectContextForRequest(
+	userId: string,
+	selectedProjectId: string | null,
+	isWrite: boolean,
+): Promise<ResolvedProjectContext> {
+	let project: DBProject | null;
+	let rawRole: UserRole | null;
+	let projectActiveVerified = false;
+
+	if (
+		Object.prototype.hasOwnProperty.call(projectQueries, 'getProjectWithRoleForUser') &&
+		typeof projectQueries.getProjectWithRoleForUser === 'function'
+	) {
+		const resolved = await projectQueries.getProjectWithRoleForUser(userId, selectedProjectId, {
+			fallbackWhenInaccessible: !isWrite,
+		});
+		project = resolved?.project ?? null;
+		rawRole = resolved?.userRole ?? null;
+		projectActiveVerified = resolved !== null;
+	} else {
+		project = await projectQueries.getProjectByUserId(userId, selectedProjectId, {
+			fallbackWhenInaccessible: !isWrite,
+		});
+		rawRole = project ? await projectQueries.getUserRoleInProject(project.id, userId) : null;
+	}
+
 	if (!project) {
 		throw new TRPCError({
 			code: 'BAD_REQUEST',
 			message:
-				isWrite && ctx.selectedProjectId
+				isWrite && selectedProjectId
 					? 'You no longer have access to the selected project. Reload the page and try again.'
 					: 'No project configured',
 		});
 	}
-	const userRole = await resolveSeatedProjectRole(
-		project,
-		ctx.user.id,
-		await projectQueries.getUserRoleInProject(project.id, ctx.user.id),
-	);
 
-	return next({ ctx: { project, userRole } });
+	const userRole = await resolveSeatedProjectRole(project, userId, rawRole);
+	return { project, userRole, projectActiveVerified };
+}
+
+export const projectProtectedProcedure = protectedProcedure.use(async ({ ctx, type, next }) => {
+	const isWrite = type === 'mutation';
+	const cache = (ctx as Partial<Context>)._requestCache?.projectByWriteMode;
+
+	let resolved: ResolvedProjectContext;
+	if (cache) {
+		let pending = cache.get(isWrite);
+		if (!pending) {
+			pending = loadProjectContextForRequest(ctx.user.id, ctx.selectedProjectId, isWrite);
+			cache.set(isWrite, pending);
+		}
+		resolved = await pending;
+	} else {
+		resolved = await loadProjectContextForRequest(ctx.user.id, ctx.selectedProjectId, isWrite);
+	}
+
+	return next({
+		ctx: {
+			project: resolved.project,
+			userRole: resolved.userRole,
+			projectActiveVerified: resolved.projectActiveVerified,
+		},
+	});
 });
 
 const selectedProjectBillingMiddleware = cloudBillingMiddleware<{
 	project: { id: string; orgId: string | null };
-}>(({ project }) => ({ projectId: project.id, organizationId: project.orgId }));
+	projectActiveVerified?: boolean;
+}>(({ project, projectActiveVerified }) => ({
+	projectId: project.id,
+	organizationId: project.orgId,
+	activeVerified: projectActiveVerified,
+}));
 
 export const cloudBillingProjectProcedure = projectProtectedProcedure.use(selectedProjectBillingMiddleware);
 
@@ -296,11 +387,14 @@ export const advancedSettingsProtectedProcedure = projectProtectedProcedure.use(
 });
 
 export const organizationProtectedProcedure = protectedProcedure.use(async ({ ctx, next }) => {
-	const membership = await resolveOrganizationMembership(
-		ctx.user.id,
-		ctx.selectedProjectId,
-		ctx.selectedOrganizationId,
-	);
+	const cache = (ctx as Partial<Context>)._requestCache;
+	const membership = cache
+		? await (cache.orgMembership ??= resolveOrganizationMembership(
+				ctx.user.id,
+				ctx.selectedProjectId,
+				ctx.selectedOrganizationId,
+			))
+		: await resolveOrganizationMembership(ctx.user.id, ctx.selectedProjectId, ctx.selectedOrganizationId);
 	return next({ ctx: { organization: membership.organization, orgRole: membership.role } });
 });
 

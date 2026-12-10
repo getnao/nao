@@ -2,6 +2,19 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 
 import { logger } from '../utils/logger';
 
+const STATIC_ASSET_PREFIXES = ['/assets/', '/fonts/', '/i/', '/branding/', '/story-runtime/'] as const;
+const STATIC_ASSET_PATHS = new Set([
+	'/favicon.ico',
+	'/favicon.svg',
+	'/favicon.png',
+	'/manifest.json',
+	'/manifest.webmanifest',
+	'/site.webmanifest',
+	'/apple-touch-icon.png',
+	'/apple-touch-icon-precomposed.png',
+	'/robots.txt',
+]);
+
 export const requestLoggingOptions = { disableRequestLogging: true, requestIdHeader: false } as const;
 
 export function registerRequestLogging(app: FastifyInstance, databaseExcludedRoutes: readonly string[]): void {
@@ -25,10 +38,21 @@ export function registerRequestLogging(app: FastifyInstance, databaseExcludedRou
 		const level = failed ? 'error' : 'info';
 
 		request.log[level](context, message);
-		if (failed || (reply.statusCode < 400 && !databaseExcludedRoutes.includes(route) && !isLogPoll(request))) {
+		if (
+			failed ||
+			(reply.statusCode < 400 &&
+				!databaseExcludedRoutes.includes(route) &&
+				!isLogPoll(request) &&
+				!isStaticAssetRequest(request))
+		) {
 			logger[level](message, { source: 'http', userId: request.actorUserId, context, logToConsole: false });
 		}
 	});
+}
+
+function isStaticAssetRequest(request: FastifyRequest): boolean {
+	const pathname = request.url.split('?', 1)[0];
+	return STATIC_ASSET_PATHS.has(pathname) || STATIC_ASSET_PREFIXES.some((prefix) => pathname.startsWith(prefix));
 }
 
 function isLogPoll(request: FastifyRequest): boolean {

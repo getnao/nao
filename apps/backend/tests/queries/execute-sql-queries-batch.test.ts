@@ -5,7 +5,11 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
-import { getLatestSqlQueriesByChats, updateExecuteSqlPart } from '../../src/queries/execute-sql.queries';
+import {
+	getLatestSqlQueriesByChats,
+	getLatestSqlQueryLastRowByChats,
+	updateExecuteSqlPart,
+} from '../../src/queries/execute-sql.queries';
 import { QUERY_RESULT_PREVIEW_ROWS } from '../../src/utils/query-result-preview';
 
 vi.mock('../../src/db/db', async () => {
@@ -47,6 +51,27 @@ describe('getLatestSqlQueriesByChats', () => {
 
 		expect(Object.keys(queriesByChat.get('batch-chat-a') ?? {})).toEqual(['batch-chat-a-q1']);
 		expect(Object.keys(queriesByChat.get('batch-chat-b') ?? {})).toEqual(['batch-chat-b-q2']);
+	});
+
+	it('reads last row and columns via getLatestSqlQueryLastRowByChats without loading intermediate rows', async () => {
+		const toolCallId = 'batch-chat-c-q1-call';
+		const data = Array.from({ length: QUERY_RESULT_PREVIEW_ROWS + 5 }, (_, index) => ({
+			id: index,
+			metric: index * 10,
+		}));
+		await updateExecuteSqlPart(
+			toolCallId,
+			{ sql_query: 'select id, metric from metrics' },
+			{ _version: '1', id: 'batch-chat-c-q1', columns: ['id', 'metric'], data, row_count: data.length },
+		);
+
+		const lastRowsByChat = await getLatestSqlQueryLastRowByChats(
+			new Map([['batch-chat-c', new Set(['batch-chat-c-q1'])]]),
+		);
+		expect(lastRowsByChat.get('batch-chat-c')?.['batch-chat-c-q1']).toEqual({
+			columns: ['id', 'metric'],
+			data: [{ id: QUERY_RESULT_PREVIEW_ROWS + 4, metric: (QUERY_RESULT_PREVIEW_ROWS + 4) * 10 }],
+		});
 	});
 });
 

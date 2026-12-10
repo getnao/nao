@@ -20,6 +20,31 @@ export const PROJECT_SYNC_LEASE_KEY_PREFIX = 'project-sync:activity:';
 const ACTIVITY_RUN_STALE_MS = 30 * 60 * 1_000;
 const ACTIVITY_RUN_STALE_MESSAGE = 'Activity did not finish before the timeout.';
 const CONTEXT_PULL_HISTORY_LIMIT = 100;
+const STALE_ACTIVITY_SWEEP_THROTTLE_MS = 60_000;
+
+let lastStaleActivitySweepAt = 0;
+let staleActivitySweepInFlight: Promise<void> | null = null;
+
+async function failStaleActivitiesIfDue(): Promise<void> {
+	const now = Date.now();
+	if (now - lastStaleActivitySweepAt < STALE_ACTIVITY_SWEEP_THROTTLE_MS) {
+		return;
+	}
+	if (staleActivitySweepInFlight) {
+		return staleActivitySweepInFlight;
+	}
+	lastStaleActivitySweepAt = now;
+	staleActivitySweepInFlight = failStaleActivities()
+		.then(() => undefined)
+		.catch((error) => {
+			lastStaleActivitySweepAt = 0;
+			throw error;
+		})
+		.finally(() => {
+			staleActivitySweepInFlight = null;
+		});
+	return staleActivitySweepInFlight;
+}
 
 export interface CreateActivityInput {
 	projectId: string;
@@ -177,7 +202,7 @@ export const cancelActivity = async (activityId: string, payload?: Record<string
 };
 
 export const listContextPullActivities = async (projectId: string): Promise<ContextPullActivityRow[]> => {
-	await failStaleActivities();
+	await failStaleActivitiesIfDue();
 
 	return db
 		.select({
@@ -386,7 +411,7 @@ export const listRecentActivities = async (
 	limit: number,
 	types?: readonly ActivityType[],
 ): Promise<ListActivityRow[]> => {
-	await failStaleActivities();
+	await failStaleActivitiesIfDue();
 
 	const lockedGroupIds = await listLockedUserGroupIds(projectId);
 	const filters = [eq(s.activity.projectId, projectId), visibleToUser(projectId, userId, lockedGroupIds)];

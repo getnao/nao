@@ -54,11 +54,9 @@ export async function writeDraftFile(
 ): Promise<DBStoryDraftFile> {
 	const path = normalizeStoryFilePath(file.path);
 	assertFileSize(path, file.content);
-	await assertFileCount(storyId, path, executor);
-	assertNoFolderCollision(
-		path,
-		(await listDraftFiles(storyId, executor)).map((draft) => draft.path),
-	);
+	const existingPaths = await listDraftFilePaths(storyId, executor);
+	assertFileCount(path, existingPaths);
+	assertNoFolderCollision(path, existingPaths);
 
 	const [row] = await executor
 		.insert(s.storyDraftFile)
@@ -70,6 +68,15 @@ export async function writeDraftFile(
 		.returning()
 		.execute();
 	return row;
+}
+
+async function listDraftFilePaths(storyId: string, executor: DBExecutor): Promise<string[]> {
+	const rows = await executor
+		.select({ path: s.storyDraftFile.path })
+		.from(s.storyDraftFile)
+		.where(eq(s.storyDraftFile.storyId, storyId))
+		.execute();
+	return rows.map((row) => row.path);
 }
 
 export async function deleteDraftFile(storyId: string, path: string, executor: DBExecutor = db): Promise<boolean> {
@@ -371,13 +378,9 @@ function assertNoFolderCollision(path: string, otherPaths: string[]): void {
 	}
 }
 
-async function assertFileCount(storyId: string, path: string, executor: DBExecutor) {
-	const [row] = await executor
-		.select({ count: sql<number>`count(*)` })
-		.from(s.storyDraftFile)
-		.where(and(eq(s.storyDraftFile.storyId, storyId), sql`${s.storyDraftFile.path} <> ${path}`))
-		.execute();
-	if (Number(row?.count ?? 0) >= MAX_STORY_FILES) {
+function assertFileCount(path: string, existingPaths: string[]): void {
+	const otherCount = existingPaths.filter((existing) => existing !== path).length;
+	if (otherCount >= MAX_STORY_FILES) {
 		throw new StoryFileLimitError(`A story can hold at most ${MAX_STORY_FILES} files.`);
 	}
 }

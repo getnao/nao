@@ -68,11 +68,15 @@ export async function resolveAvailableUserGroupAccess(
 		listUserGroupsWithAvailability(projectId),
 		getActiveGroupImpersonation(projectId, userId),
 	]);
+	const activeGroups = groups.filter(
+		(group): group is userGroupQueries.UserGroup & { isLocked: false } => !group.isLocked,
+	);
 	return userGroupQueries.resolveUserGroupAccess(
 		projectId,
 		userId,
-		getActiveUserGroupIds(groups),
+		new Set(activeGroups.map((group) => group.id)),
 		impersonatedGroupIds,
+		activeGroups,
 	);
 }
 

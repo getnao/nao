@@ -1,5 +1,3 @@
-import { execFileSync, spawnSync } from 'node:child_process';
-
 import { env } from '../env';
 import {
 	detectGitPlatform,
@@ -8,7 +6,7 @@ import {
 	sanitizeContextSourceRepositoryUrl,
 } from '../utils/context-repo';
 import { GitIdentity, NAO_CO_AUTHOR, withCoAuthors, withRequester } from '../utils/git-identity';
-import { toGitError } from '../utils/git-repo';
+import { execGitAsync, toGitError } from '../utils/git-repo';
 import * as github from './github';
 import * as gitlab from './gitlab';
 import type { OpenReviewRequestResult, ReviewRequestProvider } from './review-request-provider';
@@ -83,34 +81,30 @@ function authenticatedRepoUrl(token: string, repositoryUrl: string): string {
 	return parsed.toString();
 }
 
-function cloneRepo(token: string, repositoryUrl: string, targetDir: string): void {
-	execFileSync('git', ['clone', authenticatedRepoUrl(token, repositoryUrl), targetDir], {
+async function cloneRepo(token: string, repositoryUrl: string, targetDir: string): Promise<void> {
+	await execGitAsync(['clone', authenticatedRepoUrl(token, repositoryUrl), targetDir], {
 		timeout: 120_000,
-		stdio: 'pipe',
 	});
-	execFileSync('git', ['remote', 'set-url', 'origin', sanitizeContextSourceRepositoryUrl(repositoryUrl)], {
+	await execGitAsync(['remote', 'set-url', 'origin', sanitizeContextSourceRepositoryUrl(repositoryUrl)], {
 		cwd: targetDir,
 		timeout: 5_000,
-		stdio: 'pipe',
 	});
 }
 
-function getGitInfo(dir: string): { branch: string | null } {
+async function getGitInfo(dir: string): Promise<{ branch: string | null }> {
 	try {
-		const branch = execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], {
+		const { stdout } = await execGitAsync(['rev-parse', '--abbrev-ref', 'HEAD'], {
 			cwd: dir,
 			timeout: 5_000,
-			stdio: 'pipe',
-		})
-			.toString()
-			.trim();
+		});
+		const branch = stdout.toString().trim();
 		return { branch: branch && branch !== 'HEAD' ? branch : null };
 	} catch {
 		return { branch: null };
 	}
 }
 
-function commitAllAndPushBranch(args: {
+async function commitAllAndPushBranch(args: {
 	token: string;
 	repoFullName: string;
 	dir: string;
@@ -118,43 +112,36 @@ function commitAllAndPushBranch(args: {
 	message: string;
 	author: GitIdentity;
 	coAuthors?: GitIdentity[];
-}): string {
-	const options = { cwd: args.dir, stdio: 'pipe' as const, timeout: 120_000 };
+}): Promise<string> {
+	const options = { cwd: args.dir, timeout: 120_000 };
 	const identity = {
 		GIT_AUTHOR_NAME: args.author.name,
 		GIT_AUTHOR_EMAIL: args.author.email,
 		GIT_COMMITTER_NAME: args.author.name,
 		GIT_COMMITTER_EMAIL: args.author.email,
 	};
-	execFileSync('git', ['checkout', '-b', args.branch], options);
-	execFileSync('git', ['add', '-A'], options);
-	execFileSync('git', ['commit', '-m', withCoAuthors(args.message, args.coAuthors ?? [])], {
+	await execGitAsync(['checkout', '-b', args.branch], options);
+	await execGitAsync(['add', '-A'], options);
+	await execGitAsync(['commit', '-m', withCoAuthors(args.message, args.coAuthors ?? [])], {
 		...options,
 		env: { ...process.env, ...identity },
 	});
 	return pushBranch(args);
 }
 
-function pushBranch(args: { token: string; repoFullName: string; dir: string; branch: string }): string {
-	const result = spawnSync(
-		'git',
-		['push', authenticatedRepoUrl(args.token, args.repoFullName), `HEAD:refs/heads/${args.branch}`],
-		{
-			cwd: args.dir,
-			encoding: 'utf8',
-			timeout: 120_000,
-		},
-	);
-	if (result.error || result.status !== 0) {
-		const spawnError = result.error as NodeJS.ErrnoException | undefined;
-		throw toGitError({
-			message: spawnError?.message ?? 'Git push failed.',
-			code: spawnError?.code,
-			stderr: result.stderr,
-			killed: result.signal !== null,
-		});
+async function pushBranch(args: { token: string; repoFullName: string; dir: string; branch: string }): Promise<string> {
+	try {
+		const { stdout, stderr } = await execGitAsync(
+			['push', authenticatedRepoUrl(args.token, args.repoFullName), `HEAD:refs/heads/${args.branch}`],
+			{
+				cwd: args.dir,
+				timeout: 120_000,
+			},
+		);
+		return `${stdout.toString('utf8')}\n${stderr.toString('utf8')}`;
+	} catch (error) {
+		throw toGitError(error);
 	}
-	return `${result.stdout ?? ''}\n${result.stderr ?? ''}`;
 }
 
 async function findOpenReviewRequest(args: {

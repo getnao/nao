@@ -1,8 +1,9 @@
 import { executeSemanticQuery, executeSql } from '@nao/shared/tools';
-import { and, asc, desc, eq, inArray, isNull } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 
 import s from '../db/abstractSchema';
 import { db } from '../db/db';
+import dbConfig, { Dialect } from '../db/dbConfig';
 import { takeFirstOrThrow } from '../utils/queries';
 import { toQueryPartColumns } from '../utils/query-result-preview';
 import { chunk } from '../utils/utils';
@@ -267,14 +268,97 @@ export async function getLatestSqlQueryDataByChats(
 	return dataByChat;
 }
 
-async function loadLatestExecuteSqlParts(chatIds: string[], queryIds: Set<string>) {
+/**
+ * Extracts only `columns` and the final row of `data` in SQL so KPI card previews never transfer
+ * multi-MB query outputs over the wire.
+ */
+export async function getLatestSqlQueryLastRowByChats(
+	queryIdsByChat: Map<string, Set<string>>,
+): Promise<Map<string, Record<string, { data: unknown[]; columns: string[] }>>> {
+	const allQueryIds = new Set([...queryIdsByChat.values()].flatMap((ids) => [...ids]));
+	if (allQueryIds.size === 0) {
+		return new Map();
+	}
+	const isPg = dbConfig.dialect === Dialect.Postgres;
+	const columnsExpr = isPg
+		? sql<unknown>`CASE WHEN ${s.messagePart.toolOutputPreview} IS NOT NULL THEN ${s.messagePart.toolOutputPreview}->'columns' ELSE ${s.messagePart.toolOutput}->'columns' END`
+		: sql<unknown>`CASE WHEN ${s.messagePart.toolOutputPreview} IS NOT NULL THEN json_extract(${s.messagePart.toolOutputPreview}, '$.columns') ELSE json_extract(${s.messagePart.toolOutput}, '$.columns') END`;
+	const lastRowExpr = isPg
+		? sql<unknown>`(${s.messagePart.toolOutput}->'data')->-1`
+		: sql<unknown>`json_extract(${s.messagePart.toolOutput}, '$.data[#-1]')`;
+
+	const parts = await db
+		.select({
+			chatId: s.chatMessage.chatId,
+			outputId: outputJsonTextField('id'),
+			columns: columnsExpr,
+			lastRow: lastRowExpr,
+		})
+		.from(s.messagePart)
+		.innerJoin(s.chatMessage, eq(s.messagePart.messageId, s.chatMessage.id))
+		.where(
+			and(
+				inArray(s.chatMessage.chatId, [...queryIdsByChat.keys()]),
+				isNull(s.chatMessage.supersededAt),
+				isQueryToolPart(),
+				messagePartQueryIdIn(allQueryIds),
+			),
+		)
+		.orderBy(asc(s.chatMessage.createdAt), asc(s.messagePart.createdAt), asc(s.messagePart.order))
+		.execute();
+
+	const dataByChat = new Map<string, Record<string, { data: unknown[]; columns: string[] }>>();
+	for (const part of parts) {
+		if (!part.outputId || !queryIdsByChat.get(part.chatId)?.has(part.outputId)) {
+			continue;
+		}
+		const columns = parseJsonArray<string>(part.columns) ?? [];
+		const lastRow = parseJsonValue(part.lastRow);
+		const chatData = dataByChat.get(part.chatId) ?? {};
+		chatData[part.outputId] = { data: lastRow === undefined || lastRow === null ? [] : [lastRow], columns };
+		dataByChat.set(part.chatId, chatData);
+	}
+	return dataByChat;
+}
+
+function outputJsonTextField(field: 'id' | 'dialect' | 'compiled_sql' | 'database_id') {
+	if (dbConfig.dialect === Dialect.Postgres) {
+		return sql<
+			string | null
+		>`CASE WHEN ${s.messagePart.toolOutputPreview} IS NOT NULL THEN ${s.messagePart.toolOutputPreview}->>${sql.raw(`'${field}'`)} ELSE ${s.messagePart.toolOutput}->>${sql.raw(`'${field}'`)} END`;
+	}
+	return sql<
+		string | null
+	>`CASE WHEN ${s.messagePart.toolOutputPreview} IS NOT NULL THEN json_extract(${s.messagePart.toolOutputPreview}, ${sql.raw(`'$.${field}'`)}) ELSE json_extract(${s.messagePart.toolOutput}, ${sql.raw(`'$.${field}'`)}) END`;
+}
+
+function parseJsonValue(value: unknown): unknown {
+	if (typeof value !== 'string') {
+		return value;
+	}
+	try {
+		return JSON.parse(value);
+	} catch {
+		return value;
+	}
+}
+
+function parseJsonArray<T>(value: unknown): T[] | null {
+	const parsed = parseJsonValue(value);
+	return Array.isArray(parsed) ? (parsed as T[]) : null;
+}
+
+async function loadLatestExecuteSqlMetadata(chatIds: string[], queryIds: Set<string>) {
 	return db
 		.select({
 			chatId: s.chatMessage.chatId,
 			toolName: s.messagePart.toolName,
 			toolInput: s.messagePart.toolInput,
-			toolOutput: s.messagePart.toolOutput,
 			messageSource: s.chatMessage.source,
+			outputId: outputJsonTextField('id'),
+			dialect: outputJsonTextField('dialect'),
+			compiledSql: outputJsonTextField('compiled_sql'),
+			outputDatabaseId: outputJsonTextField('database_id'),
 		})
 		.from(s.messagePart)
 		.innerJoin(s.chatMessage, eq(s.messagePart.messageId, s.chatMessage.id))
@@ -298,31 +382,36 @@ export async function getLatestSqlQueriesByIds(
 	return queriesByChat.get(chatId) ?? {};
 }
 
-/** Load SQL templates for the given query ids from several chats at once. */
+/** Load SQL templates for the given query ids from several chats at once without fetching row payloads. */
 export async function getLatestSqlQueriesByChats(
 	queryIdsByChat: Map<string, Set<string>>,
 ): Promise<Map<string, Record<string, StoredSqlQuery>>> {
 	const chatIds = [...queryIdsByChat.keys()];
 	const allQueryIds = [...new Set([...queryIdsByChat.values()].flatMap((ids) => [...ids]))];
+	if (allQueryIds.length === 0) {
+		return new Map();
+	}
 	const partBatches = await Promise.all(
 		chunk(allQueryIds, MAX_QUERY_IDS_PER_LOOKUP).map((queryIds) =>
-			loadLatestExecuteSqlParts(chatIds, new Set(queryIds)),
+			loadLatestExecuteSqlMetadata(chatIds, new Set(queryIds)),
 		),
 	);
 
 	const queriesByChat = new Map<string, Record<string, StoredSqlQuery>>();
 	for (const part of partBatches.flat()) {
-		const output = part.toolOutput as { id?: string; dialect?: string } | null;
-		if (!output?.id || !queryIdsByChat.get(part.chatId)?.has(output.id) || !part.toolName) {
+		if (!part.outputId || !queryIdsByChat.get(part.chatId)?.has(part.outputId) || !part.toolName) {
 			continue;
 		}
-		const { sqlQuery, databaseId, semanticQuery } = readStoredSql(part.toolName, part.toolInput, part.toolOutput);
+		const { sqlQuery, databaseId, semanticQuery } = readStoredSql(part.toolName, part.toolInput, {
+			compiled_sql: part.compiledSql ?? undefined,
+			database_id: part.outputDatabaseId ?? undefined,
+		});
 		if (sqlQuery || semanticQuery) {
 			const chatQueries = queriesByChat.get(part.chatId) ?? {};
-			chatQueries[output.id] = {
+			chatQueries[part.outputId] = {
 				sqlQuery: sqlQuery ?? '',
 				...(databaseId && { databaseId }),
-				...(output.dialect && { dialect: output.dialect }),
+				...(part.dialect && { dialect: part.dialect }),
 				adminMode: part.messageSource === 'admin',
 				...(semanticQuery && { semanticQuery }),
 			};
@@ -362,17 +451,6 @@ export async function getLatestSqlQueryDataByIds(
 	if (queryIds.size === 0) {
 		return {};
 	}
-
-	const parts = await loadLatestExecuteSqlParts([chatId], queryIds);
-	const data: Record<string, { data: unknown[]; columns: string[] }> = {};
-	for (const part of parts) {
-		const output = part.toolOutput as { id?: string; data?: unknown[]; columns?: string[] } | null;
-		if (output?.id && queryIds.has(output.id)) {
-			data[output.id] = {
-				data: output.data ?? [],
-				columns: output.columns ?? [],
-			};
-		}
-	}
-	return data;
+	const dataByChat = await getLatestSqlQueryDataByChats(new Map([[chatId, queryIds]]));
+	return dataByChat.get(chatId) ?? {};
 }
