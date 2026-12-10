@@ -41,13 +41,6 @@ const BASIC_COLORS = [
 
 const HUE_GRADIENT = 'linear-gradient(to right, #f00 0%, #ff0 17%, #0f0 33%, #0ff 50%, #00f 67%, #f0f 83%, #f00 100%)';
 
-const ARROW_KEY_DELTAS: Record<string, { s: number; v: number }> = {
-	ArrowLeft: { s: -1, v: 0 },
-	ArrowRight: { s: 1, v: 0 },
-	ArrowUp: { s: 0, v: 1 },
-	ArrowDown: { s: 0, v: -1 },
-};
-
 interface HsvColor {
 	h: number;
 	s: number;
@@ -219,22 +212,8 @@ function SaturationBrightnessArea({ color, onChange }: { color: HsvColor; onChan
 		});
 	};
 
-	const moveWithKeys = (event: React.KeyboardEvent<HTMLDivElement>) => {
-		const step = event.shiftKey ? 0.1 : 0.01;
-		const delta = ARROW_KEY_DELTAS[event.key];
-		if (!delta) {
-			return;
-		}
-		event.preventDefault();
-		onChange({ ...color, s: clampUnit(color.s + delta.s * step), v: clampUnit(color.v + delta.v * step) });
-	};
-
 	return (
 		<div
-			role='slider'
-			tabIndex={0}
-			aria-label='Saturation and brightness'
-			aria-valuetext={`Saturation ${Math.round(color.s * 100)}%, brightness ${Math.round(color.v * 100)}%`}
 			onPointerDown={(event) => {
 				event.currentTarget.setPointerCapture(event.pointerId);
 				pickAt(event);
@@ -244,8 +223,7 @@ function SaturationBrightnessArea({ color, onChange }: { color: HsvColor; onChan
 					pickAt(event);
 				}
 			}}
-			onKeyDown={moveWithKeys}
-			className='relative h-32 w-full cursor-crosshair touch-none rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none'
+			className='relative h-32 w-full cursor-crosshair touch-none rounded-md has-[input:focus-visible]:ring-2 has-[input:focus-visible]:ring-ring'
 			style={{
 				backgroundColor: `hsl(${color.h} 100% 50%)`,
 				backgroundImage:
@@ -256,7 +234,32 @@ function SaturationBrightnessArea({ color, onChange }: { color: HsvColor; onChan
 				className='pointer-events-none absolute size-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow-md'
 				style={{ left: `${color.s * 100}%`, top: `${(1 - color.v) * 100}%`, backgroundColor: hsvToHex(color) }}
 			/>
+			<PercentSlider label='Saturation' value={color.s} onChange={(s) => onChange({ ...color, s })} />
+			<PercentSlider label='Brightness' value={color.v} onChange={(v) => onChange({ ...color, v })} />
 		</div>
+	);
+}
+
+/** Visually hidden so keyboard and screen reader users can set each axis of the area on its own. */
+function PercentSlider({
+	label,
+	value,
+	onChange,
+}: {
+	label: string;
+	value: number;
+	onChange: (value: number) => void;
+}) {
+	return (
+		<input
+			type='range'
+			aria-label={label}
+			min={0}
+			max={100}
+			value={Math.round(value * 100)}
+			onChange={(event) => onChange(Number(event.target.value) / 100)}
+			className='sr-only'
+		/>
 	);
 }
 
