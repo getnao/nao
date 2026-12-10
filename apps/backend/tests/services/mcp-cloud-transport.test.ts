@@ -145,6 +145,34 @@ describe('MCP transports in cloud mode', () => {
 		const allowed = statuses.filter((status) => HTTP_SERVERS.includes(status.name));
 		expect(allowed.every((status) => status.connectionOk && status.toolCount === 1)).toBe(true);
 	});
+
+	it('reuses pooled HTTP clients across consecutive tool calls and isolates state across projects', async () => {
+		const service = await createInitializedService();
+		const countAfterInit = builtHttpTransports.length;
+
+		await service.callTool({
+			projectId: 'project-1',
+			userId: 'user-1',
+			server: 'remote',
+			tool: 'http_tool',
+			args: {},
+		});
+		await service.callTool({
+			projectId: 'project-1',
+			userId: 'user-1',
+			server: 'remote',
+			tool: 'http_tool',
+			args: {},
+		});
+
+		expect(builtHttpTransports.length).toBe(countAfterInit);
+
+		await createMcpProject({ secondOnly: { transport: 'streamable-http', url: 'https://second.example.com/mcp' } });
+		await service.initializeMcpState('project-2');
+
+		expect(service.getConfiguredServerNames('project-1').sort()).toEqual(HTTP_SERVERS.sort());
+		expect(service.getConfiguredServerNames('project-2')).toEqual(['secondOnly']);
+	});
 });
 
 describe('MCP transports in self-hosted mode', () => {

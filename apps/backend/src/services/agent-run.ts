@@ -36,6 +36,8 @@ export interface AgentRun {
 	profile: AgentProfile;
 	model: LlmSelectedModel | undefined;
 	unbilledManagedAiUsage: boolean;
+	userRole?: UserRole;
+	seatVerified?: boolean;
 	/** Gives back what the run reserved when it fails before streaming. */
 	release?: () => Promise<void>;
 }
@@ -99,6 +101,8 @@ async function authorizeMemberAgentRun({ userId, body, projectId }: AuthorizedAg
 		profile: await resolveMemberAgentProfile({ userId, body, projectId }, userRole),
 		model: body.model,
 		unbilledManagedAiUsage: false,
+		userRole,
+		seatVerified: true,
 	};
 }
 

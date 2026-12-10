@@ -10,6 +10,7 @@ import * as projectQueries from '../queries/project.queries';
 import * as storyQueries from '../queries/story.queries';
 
 const PLUGIN_FILE_PATTERN = /^([a-z][a-z0-9_-]*)\.(js|mjs)$/;
+const CHART_PLUGIN_CACHE_MAX_ENTRIES = 64;
 const MetadataSchema = z.object({
 	name: z.string().trim().min(1).max(80).optional(),
 	description: z.string().trim().max(500).optional(),
@@ -19,6 +20,15 @@ interface DiscoveredChartPlugin {
 	entry: ChartPluginManifestEntry;
 	source: string;
 }
+
+interface ChartPluginCacheEntry {
+	chartsFolder: string;
+	dirSignature: string;
+	fileSignatures: Array<{ path: string; signature: string }>;
+	plugins: DiscoveredChartPlugin[];
+}
+
+const chartPluginCache = new Map<string, ChartPluginCacheEntry>();
 
 export function listChartPlugins(projectFolder: string): ChartPluginManifestEntry[] {
 	return discoverChartPlugins(projectFolder).map((plugin) => plugin.entry);
@@ -61,7 +71,21 @@ async function findStoryProjectFolder(storyId: string): Promise<string | null> {
 function discoverChartPlugins(projectFolder: string): DiscoveredChartPlugin[] {
 	const chartsFolder = resolveChartsFolder(projectFolder);
 	if (!chartsFolder) {
+		chartPluginCache.delete(projectFolder);
 		return [];
+	}
+
+	const dirSignature = getStatSignature(chartsFolder);
+	const cached = chartPluginCache.get(projectFolder);
+	if (
+		cached &&
+		cached.chartsFolder === chartsFolder &&
+		cached.dirSignature === dirSignature &&
+		cached.fileSignatures.every((file) => getStatSignature(file.path) === file.signature)
+	) {
+		chartPluginCache.delete(projectFolder);
+		chartPluginCache.set(projectFolder, cached);
+		return cached.plugins;
 	}
 
 	const filesByType = new Map<string, string>();
@@ -82,14 +106,21 @@ function discoverChartPlugins(projectFolder: string): DiscoveredChartPlugin[] {
 		filesByType.set(type, entry.name);
 	}
 
-	return [...filesByType.entries()]
+	const fileSignatures: Array<{ path: string; signature: string }> = [];
+	const plugins = [...filesByType.entries()]
 		.filter(([type]) => !duplicateTypes.has(type))
 		.flatMap(([type, fileName]) => {
-			const source = readContainedFile(chartsFolder, join(chartsFolder, fileName));
+			const pluginPath = join(chartsFolder, fileName);
+			const metadataPath = join(chartsFolder, `${type}.json`);
+			fileSignatures.push(
+				{ path: pluginPath, signature: getStatSignature(pluginPath) },
+				{ path: metadataPath, signature: getStatSignature(metadataPath) },
+			);
+			const source = readContainedFile(chartsFolder, pluginPath);
 			if (source === null) {
 				return [];
 			}
-			const metadataSource = readContainedFile(chartsFolder, join(chartsFolder, `${type}.json`));
+			const metadataSource = readContainedFile(chartsFolder, metadataPath);
 			const metadata = parseMetadata(metadataSource);
 			const version = createHash('sha256')
 				.update(source)
@@ -110,6 +141,22 @@ function discoverChartPlugins(projectFolder: string): DiscoveredChartPlugin[] {
 				},
 			];
 		});
+
+	chartPluginCache.delete(projectFolder);
+	if (chartPluginCache.size >= CHART_PLUGIN_CACHE_MAX_ENTRIES) {
+		chartPluginCache.delete(chartPluginCache.keys().next().value ?? projectFolder);
+	}
+	chartPluginCache.set(projectFolder, { chartsFolder, dirSignature, fileSignatures, plugins });
+	return plugins;
+}
+
+function getStatSignature(filePath: string): string {
+	try {
+		const stats = lstatSync(filePath);
+		return `${stats.ino}:${stats.mtimeMs}:${stats.ctimeMs}:${stats.size}:${stats.isSymbolicLink() ? 1 : 0}`;
+	} catch {
+		return 'missing';
+	}
 }
 
 function resolveChartsFolder(projectFolder: string): string | null {

@@ -119,9 +119,15 @@ class DuckLakeConfig(DatabaseConfig):
         catalog = self.catalog
         if catalog.type in _SERVER_CATALOGS:
             return f"{catalog.type}:"
+        resolved_path = self._resolve_project_relative_path(str(catalog.path))
         if catalog.type == "sqlite":
-            return f"sqlite:{catalog.path}"
-        return str(catalog.path)
+            return f"sqlite:{resolved_path}"
+        return resolved_path
+
+    def _resolved_data_path(self) -> str:
+        if self._needs_remote_storage():
+            return self.data_path
+        return self._resolve_project_relative_path(self.data_path)
 
     def get_database_name(self) -> str:
         """Get the database name for DuckLake."""
@@ -171,7 +177,7 @@ class DuckLakeConfig(DatabaseConfig):
 
         statements.append(self._attach_statement())
         statements += [
-            f"SET allowed_directories = [{_quote(self.data_path)}]",
+            f"SET allowed_directories = [{_quote(self._resolved_data_path())}]",
             "SET enable_external_access = false",
         ]
         return statements
@@ -307,7 +313,7 @@ class DuckLakeConfig(DatabaseConfig):
         would offer to create a fresh empty lake over the existing data path.
         """
         target = _quote(f"ducklake:{self.catalog_connection_string()}")
-        options = [f"DATA_PATH {_quote(self.data_path)}"]
+        options = [f"DATA_PATH {_quote(self._resolved_data_path())}"]
         if self.metadata_schema:
             options.append(f"METADATA_SCHEMA {_quote(self.metadata_schema)}")
         options.append("READ_ONLY")

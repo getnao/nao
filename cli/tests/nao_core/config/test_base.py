@@ -1,5 +1,6 @@
 import os
 import warnings
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -535,6 +536,22 @@ def test_query_history_fields_loaded_from_yaml_dict():
     assert db.query_history_days == 7
     assert db.query_history_exclude_patterns == [r"SYSTEM\$", r"CURRENT_SESSION"]
     assert db.get_query_history_sql(7) == "SELECT q AS query_text FROM log WHERE ts > now() - interval '7 days'"
+
+
+def test_try_load_does_not_mutate_cwd_and_resolves_relative_duckdb_path(tmp_path: Path):
+    db_file = tmp_path / "data" / "local.duckdb"
+    db_file.parent.mkdir(parents=True)
+    (tmp_path / "nao_config.yaml").write_text(
+        "project_name: relative-test\ndatabases:\n  - name: local\n    type: duckdb\n    path: data/local.duckdb\n"
+    )
+    cwd_before = os.getcwd()
+
+    config = NaoConfig.try_load(tmp_path, exit_on_error=False)
+
+    assert os.getcwd() == cwd_before
+    assert config is not None
+    assert len(config.databases) == 1
+    assert config.databases[0]._resolve_project_relative_path("data/local.duckdb") == str(db_file.resolve())
 
 
 def _duckdb(**fields) -> DuckDBConfig:

@@ -41,7 +41,7 @@ import { getTestScheduleCronError } from './cron';
 import { getDeploymentEnvVar } from './deployment-env';
 import { logger } from './logger';
 import { resolveSecrets } from './nao-config-llm';
-import { resolveFileReferences, resolveProjectFile } from './nao-config-references';
+import { resolveFileReferencesWithPaths, resolveProjectFile } from './nao-config-references';
 import { readProjectFile } from './project-file';
 import { escapeRegExp } from './utils';
 
@@ -118,6 +118,11 @@ const RULES_FILE_CACHE_MAX_ENTRIES = 100;
 const rulesFileCache = new Map<
 	string,
 	{ configSignature: string; configured: string | undefined; fileSignature: string; rulesFile: string }
+>();
+const CONFIG_CACHE_MAX_ENTRIES = 128;
+const parsedConfigCache = new Map<
+	string,
+	{ configSignature: string; referencedFiles: Array<{ path: string; signature: string }>; value: unknown }
 >();
 /** Top folders a repository target cannot write into, as other parts of `nao sync` replace them. */
 const RESERVED_TARGET_FOLDERS = ['repos', 'databases'];
@@ -1567,8 +1572,41 @@ function normalizeIdentifyingValue(value: unknown): string | null {
 }
 
 function loadConfig(configPath: string): unknown {
+	const configSignature = getStatSignature(configPath);
+	if (configSignature === 'missing') {
+		parsedConfigCache.delete(configPath);
+		return null;
+	}
+
+	const cached = parsedConfigCache.get(configPath);
+	if (
+		cached &&
+		cached.configSignature === configSignature &&
+		cached.referencedFiles.every((ref) => getStatSignature(ref.path) === ref.signature)
+	) {
+		parsedConfigCache.delete(configPath);
+		parsedConfigCache.set(configPath, cached);
+		return cached.value;
+	}
+
 	try {
-		return resolveFileReferences(yaml.load(fs.readFileSync(configPath, 'utf-8')), path.dirname(configPath));
+		const { resolved, referencedFiles } = resolveFileReferencesWithPaths(
+			yaml.load(fs.readFileSync(configPath, 'utf-8')),
+			path.dirname(configPath),
+		);
+		parsedConfigCache.delete(configPath);
+		if (parsedConfigCache.size >= CONFIG_CACHE_MAX_ENTRIES) {
+			parsedConfigCache.delete(parsedConfigCache.keys().next().value ?? configPath);
+		}
+		parsedConfigCache.set(configPath, {
+			configSignature,
+			referencedFiles: referencedFiles.map((refPath) => ({
+				path: refPath,
+				signature: getStatSignature(refPath),
+			})),
+			value: resolved,
+		});
+		return resolved;
 	} catch (err) {
 		logger.warn(`Failed to read or parse ${configPath}: ${err instanceof Error ? err.message : String(err)}`, {
 			source: 'system',

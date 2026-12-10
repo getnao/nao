@@ -18,6 +18,7 @@ import {
 	LLM_PROVIDERS,
 	type ProviderModelResult,
 } from '../agents/providers';
+import type { DBProject } from '../db/abstractSchema';
 import { env, isCloud } from '../env';
 import * as projectQueries from '../queries/project.queries';
 import * as projectLlmConfigQueries from '../queries/project-llm-config.queries';
@@ -230,8 +231,11 @@ export async function resolveModelInferenceSettings(
 }
 
 /** Read the `llm` block of the project's nao_config.yaml, if the project has one on disk. */
-export async function getProjectConfigLlm(projectId: string): Promise<ConfigLlm | null> {
-	const project = await projectQueries.getProjectById(projectId).catch(() => null);
+export async function getProjectConfigLlm(
+	projectId: string,
+	knownProject?: DBProject | null,
+): Promise<ConfigLlm | null> {
+	const project = knownProject ?? (await projectQueries.getProjectById(projectId).catch(() => null));
 	if (!project?.path) {
 		return null;
 	}
@@ -383,6 +387,7 @@ export function resolveAvailableModelSelection(
 
 export const getProjectAvailableModels = async (
 	projectId: string,
+	knownProject?: DBProject | null,
 ): Promise<
 	Array<
 		LlmSelectedModel & {
@@ -392,7 +397,7 @@ export const getProjectAvailableModels = async (
 		}
 	>
 > => {
-	return toAvailableModels(await getProjectModelSources(projectId));
+	return toAvailableModels(await getProjectModelSources(projectId, knownProject));
 };
 
 export const getProjectAvailableModelsForConfigs = async (
@@ -620,20 +625,27 @@ export const getProjectModelNameResolver = async (
  * The model list of every provider available to a project, taking each provider from the first
  * source that declares it.
  */
-async function getProjectModelSources(projectId: string): Promise<ProviderModelSource[]> {
+async function getProjectModelSources(
+	projectId: string,
+	knownProject?: DBProject | null,
+): Promise<ProviderModelSource[]> {
 	const [ownProviders, managedProviders] = await Promise.all([
-		collectProviders(projectId, { managed: false }),
-		collectProviders(projectId, { managed: true }),
+		collectProviders(projectId, { managed: false }, knownProject),
+		collectProviders(projectId, { managed: true }, knownProject),
 	]);
 	return [...ownProviders, ...managedProviders];
 }
 
-async function collectProviders(projectId: string, { managed }: { managed: boolean }): Promise<ProviderModelSource[]> {
+async function collectProviders(
+	projectId: string,
+	{ managed }: { managed: boolean },
+	knownProject?: DBProject | null,
+): Promise<ProviderModelSource[]> {
 	const collected: ProviderModelSource[] = [];
 	const declaredProviders = new Set<LlmProvider>();
 	for (const source of getModelSources().filter((candidate) => Boolean(candidate.managed) === managed)) {
 		const sourceProviders = new Set<LlmProvider>();
-		for (const entry of await source.listProviders(projectId)) {
+		for (const entry of await source.listProviders(projectId, knownProject)) {
 			sourceProviders.add(entry.provider);
 			if (
 				!declaredProviders.has(entry.provider) &&
@@ -665,7 +677,7 @@ const getModelName = (provider: LlmProvider, modelId: string): string =>
 type ProviderAccess = { settings: ProviderSettings; modelSettings?: ModelSettingsMap | null };
 
 type CredentialSource = {
-	listProviders(projectId: string): Promise<ProviderModelSource[]>;
+	listProviders(projectId: string, knownProject?: DBProject | null): Promise<ProviderModelSource[]>;
 	findAccess(projectId: string, provider: LlmProvider, llmConfigId?: string): Promise<ProviderAccess | null>;
 };
 
@@ -743,8 +755,8 @@ function isProjectLlmConfigAvailable(config: { provider: string; credentialSourc
 }
 
 const naoConfigFileSource = credentialSource({
-	async listProviders(projectId) {
-		const configLlm = await getProjectConfigLlm(projectId);
+	async listProviders(projectId, knownProject) {
+		const configLlm = await getProjectConfigLlm(projectId, knownProject);
 		return (configLlm?.providers ?? []).map((configured) => ({
 			provider: configured.provider,
 			enabledModels: configured.enabledModels,

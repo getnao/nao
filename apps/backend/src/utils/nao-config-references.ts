@@ -13,7 +13,7 @@ const HIDDEN_PATH_ERROR = 'it is a dotfile or sits in a dot folder, which cannot
 const UNRESOLVED = Symbol('unresolved file reference');
 
 type FileReference = { [FILE_REFERENCE_KEY]: string };
-type Resolution = { projectFolder: string; remainingNodes: number };
+type Resolution = { projectFolder: string; remainingNodes: number; referencedFiles: Set<string> };
 
 /**
  * Replaces each `{ from_file: <path> }` value of a parsed nao_config.yaml by the content of that file of the project,
@@ -21,10 +21,20 @@ type Resolution = { projectFolder: string; remainingNodes: number };
  * a warning, as the backend reads the config leniently. A config larger than MAX_CONFIG_NODES is refused whole.
  */
 export function resolveFileReferences(node: unknown, projectFolder: string): unknown {
-	const resolution = { projectFolder, remainingNodes: MAX_CONFIG_NODES };
+	return resolveFileReferencesWithPaths(node, projectFolder).resolved;
+}
+
+export function resolveFileReferencesWithPaths(
+	node: unknown,
+	projectFolder: string,
+): { resolved: unknown; referencedFiles: string[] } {
+	const resolution: Resolution = { projectFolder, remainingNodes: MAX_CONFIG_NODES, referencedFiles: new Set() };
 	spendNodes(node, resolution);
 	const resolved = resolveNode(node, resolution);
-	return resolved === UNRESOLVED ? null : resolved;
+	return {
+		resolved: resolved === UNRESOLVED ? null : resolved,
+		referencedFiles: [...resolution.referencedFiles],
+	};
 }
 
 export function holdsFileReference(node: unknown): boolean {
@@ -74,7 +84,7 @@ export function resolveProjectFile(file: string, projectFolder: string): string 
 
 function resolveNode(node: unknown, resolution: Resolution): unknown {
 	if (isFileReference(node)) {
-		const content = readReferencedFile(node[FILE_REFERENCE_KEY], resolution.projectFolder);
+		const content = readReferencedFile(node[FILE_REFERENCE_KEY], resolution);
 		spendNodes(content, resolution);
 		return content;
 	}
@@ -116,9 +126,11 @@ function countWalkedNodes(node: unknown, counted: Map<unknown, number>): number 
 	return count;
 }
 
-function readReferencedFile(file: string, projectFolder: string): unknown {
+function readReferencedFile(file: string, resolution: Resolution): unknown {
 	try {
-		const value = yaml.load(fs.readFileSync(resolveProjectFile(file, projectFolder), 'utf-8'));
+		const resolvedPath = resolveProjectFile(file, resolution.projectFolder);
+		resolution.referencedFiles.add(resolvedPath);
+		const value = yaml.load(fs.readFileSync(resolvedPath, 'utf-8'));
 		if (someNode(value, isSecretReference)) {
 			throw new Error('it holds a secret reference, which only nao_config.yaml itself can use');
 		}

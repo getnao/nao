@@ -4,11 +4,14 @@ import fnmatch
 import re
 import warnings
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
+from dataclasses import dataclass
 from enum import Enum
-from typing import TYPE_CHECKING, cast
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, cast
 
 import questionary
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
 
 from nao_core.config.databases.context import DEFAULT_PREVIEW_MAX_VALUE_LENGTH, MIN_PREVIEW_MAX_VALUE_LENGTH
 
@@ -102,10 +105,20 @@ class ProfilingConfig(RefreshConfig):
     """Configuration for profiling refresh policy."""
 
 
+@dataclass(slots=True)
+class TabularResult:
+    """Raw column names and row sequences returned directly from DB-API / ClickHouse cursors."""
+
+    columns: list[str]
+    rows: Sequence[Sequence[Any]]
+
+
 class DatabaseConfig(BaseModel, ABC):
     """Base configuration for all database backends."""
 
     model_config = ConfigDict(populate_by_name=True)
+
+    _project_path: Path | None = PrivateAttr(default=None)
 
     type: str  # Narrowed to Literal in each subclass for discriminated union
     name: str = Field(description="A friendly name for this connection")
@@ -236,10 +249,24 @@ class DatabaseConfig(BaseModel, ABC):
         """Create an Ibis connection for this database."""
         ...
 
+    def _resolve_project_relative_path(self, raw_path: str) -> str:
+        """Resolve a relative file path against the project directory without relying on process cwd."""
+        path = Path(raw_path)
+        if path.is_absolute() or self._project_path is None:
+            return raw_path
+        return str((self._project_path / path).resolve())
+
     def execute_sql(self, sql: str, conn: BaseBackend | None = None) -> pd.DataFrame:
         """Execute arbitrary SQL and return results as a DataFrame."""
         import pandas as pd  # noqa: F811
 
+        result = DatabaseConfig.execute_sql_tabular(self, sql, conn=conn)
+        if isinstance(result, TabularResult):
+            return pd.DataFrame([tuple(row) for row in result.rows], columns=result.columns)  # type: ignore[arg-type]
+        return result
+
+    def execute_sql_tabular(self, sql: str, conn: BaseBackend | None = None) -> TabularResult | pd.DataFrame:
+        """Execute SQL, returning a direct TabularResult for DB-API/ClickHouse cursors to avoid DataFrame overhead."""
         owns_connection = conn is None
         if conn is None:
             conn = self.connect()
@@ -253,14 +280,26 @@ class DatabaseConfig(BaseModel, ABC):
             if hasattr(cursor, "to_pandas"):
                 return cursor.to_pandas()
 
-            # ClickHouse (clickhouse_connect) returns QueryResult with result_rows + column_names
             if hasattr(cursor, "result_rows") and hasattr(cursor, "column_names"):
-                columns = list(cursor.column_names)
-                return pd.DataFrame(cursor.result_rows, columns=columns)  # type: ignore[arg-type]
+                return TabularResult(columns=list(cursor.column_names), rows=cursor.result_rows)
+
+            if self.type == "snowflake" and callable(getattr(cursor, "fetch_pandas_all", None)):
+                try:
+                    return cursor.fetch_pandas_all()
+                except Exception:
+                    pass
+
+            if self.type == "databricks" and callable(getattr(cursor, "fetchall_arrow", None)):
+                try:
+                    arrow_table = cursor.fetchall_arrow()
+                    if hasattr(arrow_table, "to_pandas"):
+                        return arrow_table.to_pandas()
+                except Exception:
+                    pass
 
             if hasattr(cursor, "description") and cursor.description is not None and hasattr(cursor, "fetchall"):
                 columns = [desc[0] for desc in cursor.description]
-                return pd.DataFrame([tuple(row) for row in cursor.fetchall()], columns=columns)  # type: ignore[arg-type]
+                return TabularResult(columns=columns, rows=cursor.fetchall())
 
             raise TypeError(
                 f"Unsupported raw_sql result type: {type(cursor).__name__}. "

@@ -23,8 +23,16 @@ import { posthog, PostHogEvent } from './posthog';
  */
 class MemoryService {
 	/** Safely gets active memories for a user to be injected into the system prompt. */
-	public async safeGetUserMemories(userId: string, projectId: string, excludeChatId?: string): Promise<UserMemory[]> {
+	public async safeGetUserMemories(
+		userId: string,
+		projectId: string,
+		excludeChatId?: string,
+		opts?: { projectMemoryEnabled?: boolean },
+	): Promise<UserMemory[]> {
 		try {
+			if (opts?.projectMemoryEnabled === false) {
+				return [];
+			}
 			const isEnabled = await this._isMemoryEnabled(userId, projectId);
 			if (!isEnabled) {
 				return [];

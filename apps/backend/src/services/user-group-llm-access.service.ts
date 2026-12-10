@@ -1,5 +1,6 @@
 import type { LlmAccessMode, LlmSelectedModel } from '@nao/shared/types';
 
+import type { DBProject } from '../db/abstractSchema';
 import * as automationQueries from '../queries/automation.queries';
 import * as projectQueries from '../queries/project.queries';
 import * as projectLlmConfigQueries from '../queries/project-llm-config.queries';
@@ -147,10 +148,15 @@ export async function seedAllUsersLlmAccess(projectId: string): Promise<void> {
 	}
 }
 
-export async function getAvailableModelsForUser(projectId: string, userId: string): Promise<ProjectAvailableModel[]> {
-	const mode = await getProjectLlmAccessMode(projectId);
+export async function getAvailableModelsForUser(
+	projectId: string,
+	userId: string,
+	knownProject?: DBProject | null,
+): Promise<ProjectAvailableModel[]> {
+	const project = knownProject !== undefined ? knownProject : await projectQueries.getProjectById(projectId);
+	const mode: LlmAccessMode = project?.llmAccessMode ?? 'project';
 	if (mode === 'project') {
-		return getProjectAvailableModels(projectId);
+		return getProjectAvailableModels(projectId, project);
 	}
 	const access = await resolveAvailableUserGroupAccess(projectId, userId);
 	return getProjectAvailableModelsForConfigs(projectId, access.llmConfigIds, access.llmModelIdsByConfig);
@@ -184,13 +190,20 @@ export async function resolveUserModelSelection(
 	projectId: string,
 	userId: string,
 	requested?: LlmSelectedModel,
+	knownProject?: DBProject | null,
 ): Promise<LlmSelectedModel> {
-	const [mode, available] = await Promise.all([
-		getProjectLlmAccessMode(projectId),
-		getAvailableModelsForUser(projectId, userId),
-	]);
+	const project = knownProject !== undefined ? knownProject : await projectQueries.getProjectById(projectId);
+	const mode: LlmAccessMode = project?.llmAccessMode ?? 'project';
+	const available =
+		mode === 'project'
+			? await getProjectAvailableModels(projectId, project)
+			: await getAvailableModelsForGroupUser(projectId, userId);
 	if (!requested) {
-		const selected = selectDefaultChatModel(await projectQueries.getDefaultModelSettings(projectId), available);
+		const defaultSettings =
+			knownProject !== undefined
+				? (knownProject?.defaultModels ?? null)
+				: await projectQueries.getDefaultModelSettings(projectId);
+		const selected = selectDefaultChatModel(defaultSettings, available);
 		if (selected) {
 			return selected;
 		}
@@ -258,6 +271,11 @@ export async function resolveUserBackgroundModelId(
 		}
 		return selection.modelId;
 	}
+}
+
+async function getAvailableModelsForGroupUser(projectId: string, userId: string): Promise<ProjectAvailableModel[]> {
+	const access = await resolveAvailableUserGroupAccess(projectId, userId);
+	return getProjectAvailableModelsForConfigs(projectId, access.llmConfigIds, access.llmModelIdsByConfig);
 }
 
 export async function getProjectLlmAccessMode(projectId: string): Promise<LlmAccessMode> {

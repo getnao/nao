@@ -6,6 +6,12 @@ import { env } from '../env';
 import type { AgentSettings } from '../types/agent-settings';
 import type { ToolContext } from '../types/tools';
 import { extractConfiguredSemanticLayer } from '../utils/nao-config';
+import {
+	requestWarehouseSql,
+	WarehouseSqlError,
+	type WarehouseSqlOptions,
+	type WarehouseSqlResult,
+} from './warehouse-sql.service';
 
 /** A metric query in semantic terms, mirroring the `/semantic_layer/compile` request body. */
 export type SemanticQuery = executeSemanticQuery.SemanticQuery;
@@ -17,6 +23,11 @@ export type CompiledSemanticQuery = {
 	sql: string;
 	database_id: string;
 	dialect: string;
+};
+
+export type ExecutedSemanticQuery = WarehouseSqlResult & {
+	compiled_sql: string;
+	database_id: string;
 };
 
 type SemanticLayerContext = Pick<ToolContext, 'projectFolder' | 'envVars'>;
@@ -68,6 +79,36 @@ export async function compileSemanticQuery(
 		throw response.status === 422 ? new SemanticQueryCompileError(message) : new Error(message);
 	}
 	return (await response.json()) as CompiledSemanticQuery;
+}
+
+export async function executeSemanticWarehouseQuery(
+	query: SemanticQuery,
+	options: WarehouseSqlOptions,
+	parameterValues: Record<string, string> = {},
+): Promise<ExecutedSemanticQuery> {
+	const resolved = resolveParameters(query, parameterValues);
+	try {
+		return await requestWarehouseSql<ExecutedSemanticQuery>(
+			'/semantic_layer/execute',
+			{
+				metrics: resolved.metrics,
+				group_by: resolved.group_by ?? [],
+				where: resolved.where ?? [],
+				order_by: resolved.order_by ?? [],
+				...(resolved.limit !== undefined && { limit: resolved.limit }),
+				...(resolved.start_time !== undefined && { start_time: resolved.start_time }),
+				...(resolved.end_time !== undefined && { end_time: resolved.end_time }),
+			},
+			options,
+		);
+	} catch (error) {
+		if (error instanceof WarehouseSqlError && error.status === 422) {
+			throw new SemanticQueryCompileError(
+				error.message.replace(/^Warehouse SQL request denied:\s*/, 'Error compiling semantic query: '),
+			);
+		}
+		throw error;
+	}
 }
 
 /** Lists the metrics and dimensions the project's semantic layer exposes. */

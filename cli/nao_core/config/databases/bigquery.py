@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib.util
 import json
 import logging
 import threading
@@ -21,6 +22,7 @@ from .base import DatabaseConfig
 from .context import DatabaseContext
 
 logger = logging.getLogger(__name__)
+_HAS_BQSTORAGE = importlib.util.find_spec("google.cloud.bigquery_storage") is not None
 
 
 class BigQueryServiceAccountRequired(PermissionError):
@@ -556,10 +558,18 @@ class BigQueryConfig(DatabaseConfig):
             if self.max_query_size and self.max_query_size > 0:
                 self._check_max_query_size(sql, conn)
             cursor = conn.raw_sql(sql, query_job_config=self._default_dataset_job_config())  # type: ignore[union-attr]
+            if _HAS_BQSTORAGE:
+                try:
+                    return cursor.to_dataframe(create_bqstorage_client=True)
+                except Exception as error:
+                    logger.debug("BigQuery Storage Read API unavailable, falling back to REST pagination: %s", error)
             return cursor.to_dataframe(create_bqstorage_client=False)
         finally:
             if owns_connection:
                 conn.disconnect()
+
+    def execute_sql_tabular(self, sql: str, conn: BaseBackend | None = None) -> pd.DataFrame:
+        return self.execute_sql(sql, conn=conn)
 
     def _default_dataset_job_config(self) -> Any:
         if not self.dataset_id:
@@ -620,7 +630,7 @@ class BigQueryConfig(DatabaseConfig):
             from google.oauth2 import service_account
 
             credentials = service_account.Credentials.from_service_account_file(
-                self.credentials_path,
+                self._resolve_project_relative_path(self.credentials_path),
                 scopes=["https://www.googleapis.com/auth/bigquery"],
             )
             kwargs["credentials"] = credentials

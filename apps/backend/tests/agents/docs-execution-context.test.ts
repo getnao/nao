@@ -91,7 +91,16 @@ class FakeContextSandbox {
 	}
 
 	async copyIn(source: string, destination: string): Promise<void> {
-		this.files.set(destination, fs.readFileSync(source, 'utf-8'));
+		const copyEntry = (hostPath: string, guestPath: string): void => {
+			if (fs.statSync(hostPath).isDirectory()) {
+				for (const entry of fs.readdirSync(hostPath, { withFileTypes: true })) {
+					copyEntry(path.join(hostPath, entry.name), `${guestPath}/${entry.name}`);
+				}
+				return;
+			}
+			this.files.set(guestPath, fs.readFileSync(hostPath, 'utf-8'));
+		};
+		copyEntry(source, destination);
 	}
 
 	paths(): string[] {

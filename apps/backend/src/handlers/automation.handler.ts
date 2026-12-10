@@ -172,7 +172,7 @@ async function finishAutomationRun(
 		);
 		await automationQueries.attachRunChat(run.id, chat.id);
 
-		const [uiChat] = await chatQueries.getChat(chat.id);
+		const [uiChat] = await chatQueries.getChat(chat.id, { queryResultPreviews: true });
 		if (!uiChat) {
 			throw new Error(`Automation chat not found after creation: ${chat.id}`);
 		}
@@ -221,7 +221,7 @@ async function finishAutomationRun(
 		const stream = agent.stream(uiChat.messages, { timezone: automation.timezone ?? undefined });
 		const streamError = await drainAndPersistStream(stream, chat.id, () => agent.isStopped);
 
-		const messages = await chatQueries.getChatMessages(chat.id);
+		const messages = await chatQueries.getChatMessages(chat.id, { queryResultPreviews: true });
 		const assistantMessage = [...messages].reverse().find((m) => m.role === 'assistant');
 		const integrationResults = extractIntegrationResults(assistantMessage?.parts ?? []);
 		const calledTools = new Set(integrationResults.map((entry) => entry.label));

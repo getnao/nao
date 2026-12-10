@@ -104,12 +104,15 @@ export const getTools = (
 		 * `/stories` when they can; omit to follow the instance flag alone.
 		 */
 		customStoryAuthoring?: boolean;
+		projectId?: string;
 	} = {},
 ) => {
 	const customStoryAuthoring = options.customStoryAuthoring ?? isCustomStoriesEnabled();
 	const mcpAccess = options.mcpAccess ?? ALL_MCP_ACCESS;
 	const reachableServers = new Set([
-		...mcpService.getConfiguredServerNames().filter((server) => isMcpServerGranted(mcpAccess, server)),
+		...mcpService
+			.getConfiguredServerNames(options.projectId)
+			.filter((server) => isMcpServerGranted(mcpAccess, server)),
 		...(options.naoInternalMcp ? [NAO_INTERNAL_MCP_SERVER] : []),
 	]);
 	const includeMcp =

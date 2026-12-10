@@ -374,5 +374,18 @@ def test_resolve_k8s_caches_repeated_requests_to_same_secret(monkeypatch):
     mocks.v1.read_namespaced_secret.assert_called_once_with(name="db", namespace="default")
 
 
+def test_resolve_k8s_reuses_process_ttl_cache_across_calls_until_cleared(monkeypatch):
+    mocks = _install_fake_kubernetes(monkeypatch, {"password": _base64("secret-v1")})
+    secrets.clear_secret_cache()
+
+    assert secrets.resolve_k8s("default/db/password") == "secret-v1"
+    assert secrets.resolve_k8s("default/db/password") == "secret-v1"
+    mocks.v1.read_namespaced_secret.assert_called_once_with(name="db", namespace="default")
+
+    secrets.clear_secret_cache()
+    assert secrets.resolve_k8s("default/db/password") == "secret-v1"
+    assert mocks.v1.read_namespaced_secret.call_count == 2
+
+
 def _base64(value: str) -> str:
     return base64.b64encode(value.encode()).decode()

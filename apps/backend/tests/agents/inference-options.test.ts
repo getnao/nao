@@ -6,6 +6,7 @@ import {
 	disableModelReasoning,
 	fitThinkingBudget,
 	getContextWindow,
+	withPromptCacheKey,
 } from '../../src/agents/providers';
 import type { ModelInferenceSettings, ProviderSettings } from '../../src/types/llm';
 import { BEDROCK_GPT6_MODEL_IDS } from '../helpers/bedrock-model-ids';
@@ -880,5 +881,19 @@ describe('extra provider options', () => {
 
 		expect(options.disableParallelToolUse).toBe(true);
 		expect(options).not.toHaveProperty('parallelToolCalls');
+	});
+
+	it('sets 24h promptCacheRetention for supported OpenAI and nao models and attaches promptCacheKey', () => {
+		const openaiFull = createProviderModel('openai', SETTINGS, 'gpt-5.2').providerOptions;
+		const naoFull = createProviderModel('nao', SETTINGS, 'gpt-5.2').providerOptions;
+		const openaiMini = createProviderModel('openai', SETTINGS, 'gpt-5-mini').providerOptions;
+
+		expect((openaiFull.openai as Record<string, unknown>)?.promptCacheRetention).toBe('24h');
+		expect((naoFull.openai as Record<string, unknown>)?.promptCacheRetention).toBe('24h');
+		expect((openaiMini.openai as Record<string, unknown>)?.promptCacheRetention).toBeUndefined();
+
+		const keyed = withPromptCacheKey(openaiFull, 'openai', 'nao:proj-1:web');
+		expect((keyed.openai as Record<string, unknown>)?.promptCacheKey).toBe('nao:proj-1:web');
+		expect(withPromptCacheKey({}, 'anthropic', 'nao:proj-1:web')).toEqual({});
 	});
 });

@@ -34,6 +34,8 @@ import base64
 import json
 import os
 import re
+import threading
+import time
 from typing import Any
 
 from nao_core.cloud import is_nao_cloud
@@ -47,7 +49,37 @@ _K8S_NAMESPACE_FILE = "/var/run/secrets/kubernetes.io/serviceaccount/namespace"
 
 _SCALAR_TYPES = (str, int, float, bool)
 
+_DEFAULT_REMOTE_SECRET_TTL_SECONDS = 300.0
+_REMOTE_SECRET_CACHE_LOCK = threading.Lock()
+_REMOTE_SECRET_CACHE: dict[tuple[str, str], tuple[float, Any]] = {}
+
 SecretCache = dict[tuple[str, str], Any]
+
+
+def clear_secret_cache() -> None:
+    """Clear the process-wide TTL cache for remote AWS/Kubernetes secrets."""
+    with _REMOTE_SECRET_CACHE_LOCK:
+        _REMOTE_SECRET_CACHE.clear()
+
+
+def remote_secret_cache_ttl() -> float:
+    raw = os.environ.get("NAO_SECRET_CACHE_TTL_SECONDS")
+    if raw is None:
+        return _DEFAULT_REMOTE_SECRET_TTL_SECONDS
+    try:
+        return max(0.0, float(raw))
+    except ValueError:
+        return _DEFAULT_REMOTE_SECRET_TTL_SECONDS
+
+
+def extract_env_references(content: str) -> frozenset[str]:
+    return frozenset(
+        match.group("identifier") for match in _TEMPLATE_REGEX.finditer(content) if match.group("protocol") == "env"
+    )
+
+
+def has_remote_secret_reference(content: str) -> bool:
+    return any(match.group("protocol") in ("aws", "k8s") for match in _TEMPLATE_REGEX.finditer(content))
 
 
 def process_secrets(
@@ -149,10 +181,40 @@ def resolve_k8s(identifier: str, cache: SecretCache | None = None) -> str:
     return base64.b64decode(data[field]).decode("utf-8")
 
 
+def _get_cached_remote_secret(key: tuple[str, str]) -> tuple[bool, Any]:
+    ttl = remote_secret_cache_ttl()
+    if ttl <= 0:
+        return False, None
+    now = time.monotonic()
+    with _REMOTE_SECRET_CACHE_LOCK:
+        entry = _REMOTE_SECRET_CACHE.get(key)
+        if entry is None:
+            return False, None
+        expires_at, payload = entry
+        if now >= expires_at:
+            _REMOTE_SECRET_CACHE.pop(key, None)
+            return False, None
+        return True, payload
+
+
+def _store_cached_remote_secret(key: tuple[str, str], payload: Any) -> None:
+    ttl = remote_secret_cache_ttl()
+    if ttl <= 0:
+        return
+    expires_at = time.monotonic() + ttl
+    with _REMOTE_SECRET_CACHE_LOCK:
+        _REMOTE_SECRET_CACHE[key] = (expires_at, payload)
+
+
 def _load_aws_payload(secret_name: str, cache: SecretCache | None) -> dict[str, Any]:
     key = ("aws", secret_name)
     if cache is not None and key in cache:
         return cache[key]
+    found, cached_payload = _get_cached_remote_secret(key)
+    if found:
+        if cache is not None:
+            cache[key] = cached_payload
+        return cached_payload
 
     require_dependency("boto3", "aws-secrets", "for AWS Secrets Manager resolution")
     import boto3
@@ -177,6 +239,7 @@ def _load_aws_payload(secret_name: str, cache: SecretCache | None) -> dict[str, 
     if not isinstance(payload, dict):
         raise ValueError(f"AWS secret '{secret_name}' payload is not a JSON object")
 
+    _store_cached_remote_secret(key, payload)
     if cache is not None:
         cache[key] = payload
     return payload
@@ -186,6 +249,11 @@ def _load_k8s_data(namespace: str, secret_name: str, cache: SecretCache | None) 
     key = ("k8s", f"{namespace}/{secret_name}")
     if cache is not None and key in cache:
         return cache[key]
+    found, cached_data = _get_cached_remote_secret(key)
+    if found:
+        if cache is not None:
+            cache[key] = cached_data
+        return cached_data
 
     require_dependency("kubernetes", "k8s-secrets", "for Kubernetes Secret resolution")
     from kubernetes import client as kube_client
@@ -197,6 +265,7 @@ def _load_k8s_data(namespace: str, secret_name: str, cache: SecretCache | None) 
         raise ValueError(f"Failed to load Kubernetes secret '{namespace}/{secret_name}': {e}") from e
 
     data = secret.data or {}
+    _store_cached_remote_secret(key, data)
     if cache is not None:
         cache[key] = data
     return data

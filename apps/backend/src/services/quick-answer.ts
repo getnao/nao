@@ -1,6 +1,7 @@
 import type { UIMessageStreamWriter } from 'ai';
 
 import * as projectQueries from '../queries/project.queries';
+import type { AgentSettings } from '../types/agent-settings';
 import type { AgentTools, UIMessage } from '../types/chat';
 import type { QuickAnswerGate, QuickAnswerRequest, QuickToolCall } from '../types/quick-answer';
 import type { ToolContext } from '../types/tools';
@@ -26,7 +27,14 @@ export async function answerWithoutAgent(
 		tools,
 		context,
 		abortSignal,
-	}: { messages: UIMessage[]; tools: AgentTools; context: ToolContext; abortSignal?: AbortSignal },
+		settings,
+	}: {
+		messages: UIMessage[];
+		tools: AgentTools;
+		context: ToolContext;
+		abortSignal?: AbortSignal;
+		settings?: AgentSettings;
+	},
 	gates: QuickAnswerGate[] = QUICK_ANSWER_GATES,
 ): Promise<boolean> {
 	const message = readPlainTextMessage(messages);
@@ -34,7 +42,7 @@ export async function answerWithoutAgent(
 		return false;
 	}
 
-	const call = await planQuickAnswer({ message, messages, context }, gates).catch((error) =>
+	const call = await planQuickAnswer({ message, messages, context, settings }, gates).catch((error) =>
 		logPlanningFailure(error, context),
 	);
 	if (!call || abortSignal?.aborted) {
@@ -51,10 +59,17 @@ export async function answerWithoutAgent(
 }
 
 async function planQuickAnswer(
-	{ message, messages, context }: Omit<QuickAnswerRequest, 'settings'>,
+	{
+		message,
+		messages,
+		context,
+		settings: knownSettings,
+	}: Omit<QuickAnswerRequest, 'settings'> & {
+		settings?: AgentSettings;
+	},
 	gates: QuickAnswerGate[],
 ): Promise<QuickToolCall | null> {
-	const settings = (await projectQueries.getAgentSettings(context.projectId)) ?? {};
+	const settings = knownSettings ?? (await projectQueries.getAgentSettings(context.projectId)) ?? {};
 	const request = { message, messages, context, settings };
 	const prepared = (
 		await Promise.all(gates.map(async (gate) => ({ gate, answer: await gate.prepare(request) })))

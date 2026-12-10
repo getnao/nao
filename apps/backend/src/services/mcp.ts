@@ -10,10 +10,10 @@ import type {
 	McpToolSummary,
 	McpTransport,
 } from '@nao/shared';
-import { ALL_MCP_ACCESS, debounce, isMcpServerGranted, isMcpToolGranted } from '@nao/shared';
-import { mcpJsonSchema } from '@nao/shared';
+import { ALL_MCP_ACCESS, debounce, isMcpServerGranted, isMcpToolGranted, mcpJsonSchema } from '@nao/shared';
 import type { ErrorObject, ValidateFunction } from 'ajv';
 import Ajv2020 from 'ajv/dist/2020';
+import { createHash } from 'crypto';
 import { existsSync, watch } from 'fs';
 import { mkdir, readdir, readFile, unlink, writeFile } from 'fs/promises';
 import { createRuntime, type Runtime, ServerDefinition } from 'mcporter';
@@ -42,11 +42,42 @@ const MCPS_DIR = ['agent', 'mcps'];
 const GITIGNORE_CONTENT = '# nao: discovered MCP tool specs (generated at runtime)\n*/\n';
 const RUNTIME_ENV_PLACEHOLDER = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
 const RUNTIME_ENV_DIRECT_PREFIX = '$env:';
+const MAX_CACHED_PROJECTS = 32;
+const HTTP_POOL_IDLE_TTL_MS = 2 * 60 * 1000;
+const HTTP_POOL_MAX_AGE_MS = 10 * 60 * 1000;
+const HTTP_POOL_MAX_IDLE_PER_KEY = 4;
+const HTTP_POOL_MAX_KEYS_PER_PROJECT = 32;
 
 type DisabledSets = { servers: Set<string>; tools: Set<string> };
 
 /** A runtime paired with the servers registered on it, so the two can never describe different instances. */
 type RuntimeSession = { runtime: Runtime; registered: Set<string> };
+
+type PreferredHttpTransport = 'streamable-http' | 'sse';
+
+interface PooledHttpClient {
+	client: Client;
+	createdAt: number;
+	lastUsedAt: number;
+}
+
+interface ProjectMcpState {
+	projectId: string | null;
+	projectPath: string;
+	mcpJsonFilePath: string;
+	mcpServers: Record<string, McpServerConfig>;
+	runtimePromise: Promise<RuntimeSession> | null;
+	discovered: Record<string, McpToolDefinition[]>;
+	oauth: Record<string, boolean>;
+	validators: Map<string, ValidateFunction>;
+	failedConnections: Record<string, string>;
+	configError: string | null;
+	fileWatcher: ReturnType<typeof watch> | null;
+	debouncedReload: () => void;
+	initPromise: Promise<void> | null;
+	preferredTransport: Map<string, PreferredHttpTransport>;
+	httpPool: Map<string, PooledHttpClient[]>;
+}
 
 /** Thrown when `mcp_call` arguments do not match the target tool's discovered input schema. */
 export class McpArgsValidationError extends Error {
@@ -161,6 +192,39 @@ function resolveConfigEnvVars(value: unknown, envVars: Record<string, string>): 
 	return value;
 }
 
+function buildHttpPoolKey(
+	server: string,
+	url: string,
+	transport: string | undefined,
+	headers: Record<string, string>,
+): string {
+	const sortedHeaders = Object.entries(headers).sort(([a], [b]) => a.localeCompare(b));
+	return createHash('sha256')
+		.update(JSON.stringify({ server, url, transport: transport ?? '', headers: sortedHeaders }))
+		.digest('hex');
+}
+
+function isReconnectableTransportError(error: unknown): boolean {
+	if (isUnauthorizedError(error) || !(error instanceof Error)) {
+		return false;
+	}
+	const code =
+		(error as { code?: string; cause?: { code?: string } }).code ??
+		(error as { cause?: { code?: string } }).cause?.code;
+	if (
+		code === 'ECONNRESET' ||
+		code === 'ECONNREFUSED' ||
+		code === 'EPIPE' ||
+		code === 'UND_ERR_SOCKET' ||
+		code === 'UND_ERR_CLOSED'
+	) {
+		return true;
+	}
+	return /not connected|connection closed|transport.*closed|socket hang up|fetch failed|broken pipe|session.*(expired|not found|invalid)/i.test(
+		error.message,
+	);
+}
+
 /**
  * Manages MCP servers declared in `agent/mcps/mcp.json`. Instead of loading every tool
  * into the agent context window, it discovers each server's tools and writes the enabled
@@ -170,68 +234,161 @@ function resolveConfigEnvVars(value: unknown, envVars: Record<string, string>): 
  * token and each runtime call uses the calling user's token.
  */
 export class McpService {
-	private _projectId: string | null = null;
-	private _projectPath = '';
-	private _mcpJsonFilePath = '';
-	private _mcpServers: Record<string, McpServerConfig> = {};
-	/** In-flight session shared by concurrent callers so they don't each build a runtime. */
-	private _runtimePromise: Promise<RuntimeSession> | null = null;
-	/** Full tool list per server from the last successful discovery this session. */
-	private _discovered: Record<string, McpToolDefinition[]> = {};
-	/** Cached per-server flag for whether the server is OAuth-protected. */
-	private _oauth: Record<string, boolean> = {};
-	/** Compiled argument validators keyed by `server/tool`, rebuilt when a server is rediscovered. */
-	private _validators = new Map<string, ValidateFunction>();
+	private _projects = new Map<string, ProjectMcpState>();
+	private _activeProjectId: string | null = null;
+	private _defaultState: ProjectMcpState;
 	private _ajv: Ajv2020 | null = null;
-	private _failedConnections: Record<string, string> = {};
-	/** Error from the last attempt to read/parse `agent/mcps/mcp.json`, if any. */
-	private _configError: string | null = null;
-	private _fileWatcher: ReturnType<typeof watch> | null = null;
-	private _debouncedReload: () => void;
-	private _initPromise: Promise<void> | null = null;
 
 	constructor() {
-		this._debouncedReload = debounce(() => {
-			void this._reloadAndDiscover();
-		}, 2000);
+		this._defaultState = this._createProjectState(null);
 	}
 
-	public async initializeMcpState(projectId: string): Promise<void> {
-		if (this._initPromise && this._projectId === projectId) {
-			return this._initPromise;
+	private get _projectId(): string | null {
+		return this._currentState().projectId;
+	}
+
+	private set _projectId(projectId: string | null) {
+		if (projectId === null) {
+			this._activeProjectId = null;
+			this._defaultState.projectId = null;
+			return;
+		}
+		const existing = this._projects.get(projectId);
+		if (existing) {
+			this._touchProject(projectId, existing);
+			this._activeProjectId = projectId;
+			return;
+		}
+		const base = this._activeProjectId === null ? this._defaultState : this._createProjectState(projectId);
+		base.projectId = projectId;
+		if (base === this._defaultState) {
+			this._defaultState = this._createProjectState(null);
+		}
+		this._touchProject(projectId, base);
+		this._activeProjectId = projectId;
+	}
+
+	private get _projectPath(): string {
+		return this._currentState().projectPath;
+	}
+
+	private set _projectPath(value: string) {
+		this._currentState().projectPath = value;
+	}
+
+	private get _mcpJsonFilePath(): string {
+		return this._currentState().mcpJsonFilePath;
+	}
+
+	private set _mcpJsonFilePath(value: string) {
+		this._currentState().mcpJsonFilePath = value;
+	}
+
+	private get _mcpServers(): Record<string, McpServerConfig> {
+		return this._currentState().mcpServers;
+	}
+
+	private set _mcpServers(value: Record<string, McpServerConfig>) {
+		this._currentState().mcpServers = value;
+	}
+
+	private get _runtimePromise(): Promise<RuntimeSession> | null {
+		return this._currentState().runtimePromise;
+	}
+
+	private set _runtimePromise(value: Promise<RuntimeSession> | null) {
+		this._currentState().runtimePromise = value;
+	}
+
+	private get _discovered(): Record<string, McpToolDefinition[]> {
+		return this._currentState().discovered;
+	}
+
+	private set _discovered(value: Record<string, McpToolDefinition[]>) {
+		this._currentState().discovered = value;
+	}
+
+	private get _oauth(): Record<string, boolean> {
+		return this._currentState().oauth;
+	}
+
+	private set _oauth(value: Record<string, boolean>) {
+		this._currentState().oauth = value;
+	}
+
+	private get _validators(): Map<string, ValidateFunction> {
+		return this._currentState().validators;
+	}
+
+	private get _failedConnections(): Record<string, string> {
+		return this._currentState().failedConnections;
+	}
+
+	private set _failedConnections(value: Record<string, string>) {
+		this._currentState().failedConnections = value;
+	}
+
+	private get _configError(): string | null {
+		return this._currentState().configError;
+	}
+
+	private set _configError(value: string | null) {
+		this._currentState().configError = value;
+	}
+
+	private get _initPromise(): Promise<void> | null {
+		return this._currentState().initPromise;
+	}
+
+	private set _initPromise(value: Promise<void> | null) {
+		this._currentState().initPromise = value;
+	}
+
+	public async initializeMcpState(projectId: string, knownProjectPath?: string | null): Promise<void> {
+		let state = this._projects.get(projectId);
+		if (state) {
+			this._touchProject(projectId, state);
+			this._activeProjectId = projectId;
+			if (state.initPromise) {
+				return state.initPromise;
+			}
+		} else {
+			state = this._createProjectState(projectId);
+			this._touchProject(projectId, state);
+			this._activeProjectId = projectId;
 		}
 
-		if (this._fileWatcher) {
-			this._fileWatcher.close();
-			this._fileWatcher = null;
-		}
-		if (this._projectId !== projectId) {
-			this._resetDiscovery();
+		if (state.fileWatcher) {
+			state.fileWatcher.close();
+			state.fileWatcher = null;
 		}
 
-		this._projectId = projectId;
-		this._initPromise = this._initialize(projectId).catch((err) => {
-			this._initPromise = null;
+		const initPromise = this._initialize(projectId, state, knownProjectPath).catch((err) => {
+			if (state.initPromise === initPromise) {
+				state.initPromise = null;
+			}
 			throw err;
 		});
-		return this._initPromise;
+		state.initPromise = initPromise;
+		return initPromise;
 	}
 
 	public async refreshProjectConfig(projectId: string): Promise<void> {
-		if (!this._initPromise || this._projectId !== projectId) {
+		const state = this._projects.get(projectId);
+		if (!state?.initPromise) {
 			return;
 		}
 
 		try {
-			await this._initPromise;
-			if (this._projectId !== projectId) {
+			await state.initPromise;
+			if (this._projects.get(projectId) !== state) {
 				return;
 			}
 
-			this._resetRuntime();
-			this._resetDiscovery();
-			await this._loadConfig();
-			await this._discoverAll();
+			this._resetRuntime(state);
+			this._resetDiscovery(state);
+			await this._loadConfig(state);
+			await this._discoverAll(state);
 		} catch (error) {
 			logger.error(`MCP config refresh failed: ${String(error)}`, {
 				source: 'tool',
@@ -241,24 +398,30 @@ export class McpService {
 	}
 
 	/** Configured servers whose transport this deployment is allowed to run. */
-	public getConfiguredServerNames(): string[] {
-		return Object.entries(this._mcpServers)
+	public getConfiguredServerNames(projectId?: string): string[] {
+		const state = projectId ? this._projects.get(projectId) : this._currentState();
+		if (!state) {
+			return [];
+		}
+		return Object.entries(state.mcpServers)
 			.filter(([, config]) => this._isTransportAllowed(config))
 			.map(([name]) => name);
 	}
 
 	public async getConfigError(projectId: string): Promise<string | null> {
 		await this.initializeMcpState(projectId);
-		return this._configError;
+		return this._getProjectState(projectId).configError;
 	}
 
 	/** Configured servers the agent is currently allowed to call (not disabled by admin, granted by the user's groups). */
 	public async getEnabledServers(projectId: string, access: McpAccess = ALL_MCP_ACCESS): Promise<string[]> {
 		await this.initializeMcpState(projectId);
+		const configured = this.getConfiguredServerNames(projectId).filter((name) => isMcpServerGranted(access, name));
+		if (configured.length === 0) {
+			return [];
+		}
 		const disabled = new Set(await getDisabledMcpServers(projectId));
-		return this.getConfiguredServerNames().filter(
-			(name) => !disabled.has(name) && isMcpServerGranted(access, name),
-		);
+		return configured.filter((name) => !disabled.has(name));
 	}
 
 	/**
@@ -273,10 +436,11 @@ export class McpService {
 		const servers = (await this.getEnabledServers(projectId, access)).filter(
 			(server) => !allowedServers || allowedServers.includes(server),
 		);
-		const disabled = await this._loadDisabled();
+		const state = this._getProjectState(projectId);
+		const disabled = await this._loadDisabled(state);
 		return Promise.all(
 			servers.map(async (server) => {
-				const summaries = await this._serverToolSummaries(server, disabled);
+				const summaries = await this._serverToolSummaries(server, disabled, state);
 				const tools = summaries
 					.filter((tool) => tool.enabled && isMcpToolGranted(access, server, tool.name))
 					.map((tool) => tool.name);
@@ -288,7 +452,7 @@ export class McpService {
 	/** The configured URL for an HTTP server, or null if not an HTTP server. */
 	public async getServerUrl(projectId: string, server: string): Promise<string | null> {
 		await this.initializeMcpState(projectId);
-		const config = this._mcpServers[server];
+		const config = this._getProjectState(projectId).mcpServers[server];
 		if (!config || this._transportOf(config) !== 'http' || !config.url) {
 			return null;
 		}
@@ -298,7 +462,7 @@ export class McpService {
 	/** The pre-registered OAuth client declared for a server in `mcp.json`, if any. */
 	public async getServerOAuthClient(projectId: string, server: string): Promise<McpOAuthClientConfig | undefined> {
 		await this.initializeMcpState(projectId);
-		const config = this._mcpServers[server];
+		const config = this._getProjectState(projectId).mcpServers[server];
 		return config ? this._staticOAuthClient(server, config) : undefined;
 	}
 
@@ -308,19 +472,20 @@ export class McpService {
 		access: McpAccess = ALL_MCP_ACCESS,
 	): Promise<McpServerStatus[]> {
 		await this.initializeMcpState(projectId);
-		const disabled = await this._loadDisabled();
-		const grantedServers = Object.entries(this._mcpServers).filter(([name]) => isMcpServerGranted(access, name));
+		const state = this._getProjectState(projectId);
+		const disabled = await this._loadDisabled(state);
+		const grantedServers = Object.entries(state.mcpServers).filter(([name]) => isMcpServerGranted(access, name));
 
 		return Promise.all(
 			grantedServers.map(async ([name, config]) => {
 				if (!this._isTransportAllowed(config)) {
 					return this._blockedServerStatus(name, config, disabled);
 				}
-				const tools = (await this._serverToolSummaries(name, disabled)).filter((tool) =>
+				const tools = (await this._serverToolSummaries(name, disabled, state)).filter((tool) =>
 					isMcpToolGranted(access, name, tool.name),
 				);
-				const discovered = this._discovered[name] !== undefined || existsSync(this._serverDir(name));
-				const oauth = await this._ensureOAuthFlag(name, config);
+				const discovered = state.discovered[name] !== undefined || existsSync(this._serverDir(name, state));
+				const oauth = await this._ensureOAuthFlag(name, config, state);
 				const oauthConnected = oauth && userId ? await hasMcpUserToken(userId, projectId, name) : false;
 				return {
 					name,
@@ -328,14 +493,14 @@ export class McpService {
 					url: this._serverOrigin(config),
 					enabled: !disabled.servers.has(name),
 					discovered,
-					connectionOk: this._discovered[name] !== undefined && !this._failedConnections[name],
+					connectionOk: state.discovered[name] !== undefined && !state.failedConnections[name],
 					oauth,
 					oauthConnected,
 					toolCount: tools.length,
 					enabledToolCount: tools.filter((tool) => tool.enabled).length,
 					tools,
 					specPath: this._virtualServerDir(name),
-					error: this._oauthConfigError(name, config)?.message ?? this._failedConnections[name],
+					error: this._oauthConfigError(name, config)?.message ?? state.failedConnections[name],
 				};
 			}),
 		);
@@ -363,11 +528,12 @@ export class McpService {
 	/** Whether the server exposes at least one known tool, from this session or an on-disk spec. */
 	public async hasDiscoveredTools(projectId: string, server: string): Promise<boolean> {
 		await this.initializeMcpState(projectId);
-		const discovered = this._discovered[server];
+		const state = this._getProjectState(projectId);
+		const discovered = state.discovered[server];
 		if (discovered) {
 			return discovered.length > 0;
 		}
-		const fromDisk = await this._readSpecTools(server);
+		const fromDisk = await this._readSpecTools(server, state);
 		return !!fromDisk?.length;
 	}
 
@@ -376,26 +542,28 @@ export class McpService {
 		if (projectId) {
 			await this.initializeMcpState(projectId);
 		}
-		await this._discoverAll();
+		await this._discoverAll(projectId ? this._getProjectState(projectId) : this._currentState());
 	}
 
 	/** Re-discovers a single server (used after an admin connects an OAuth server). */
 	public async discoverServer(projectId: string, server: string): Promise<void> {
 		await this.initializeMcpState(projectId);
-		const disabled = await this._loadDisabled();
-		await this._discoverServer(server, disabled);
+		const state = this._getProjectState(projectId);
+		const disabled = await this._loadDisabled(state);
+		await this._discoverServer(server, disabled, undefined, state);
 	}
 
 	/** Rewrites the on-disk specs to reflect the current enablement (after an admin toggle). */
 	public async applyEnablement(projectId: string, serverName?: string): Promise<void> {
 		await this.initializeMcpState(projectId);
-		const disabled = await this._loadDisabled();
-		const servers = serverName ? [serverName] : Object.keys(this._mcpServers);
+		const state = this._getProjectState(projectId);
+		const disabled = await this._loadDisabled(state);
+		const servers = serverName ? [serverName] : Object.keys(state.mcpServers);
 		for (const name of servers) {
-			if (this._discovered[name] === undefined) {
-				await this._discoverServer(name, disabled);
+			if (state.discovered[name] === undefined) {
+				await this._discoverServer(name, disabled, undefined, state);
 			} else {
-				await this._writeEnabledSpecs(name, disabled);
+				await this._writeEnabledSpecs(name, disabled, state);
 			}
 		}
 	}
@@ -413,31 +581,32 @@ export class McpService {
 	}): Promise<string[]> {
 		const { projectId, userId, server, access = ALL_MCP_ACCESS } = opts;
 		await this.initializeMcpState(projectId);
+		const state = this._getProjectState(projectId);
 
-		const config = this._mcpServers[server];
+		const config = state.mcpServers[server];
 		if (!config) {
-			const configured = this.getConfiguredServerNames().join(', ') || '(none)';
+			const configured = this.getConfiguredServerNames(projectId).join(', ') || '(none)';
 			throw new Error(`MCP server "${server}" is not configured. Configured servers: ${configured}.`);
 		}
 		this._assertTransportAllowed(server, config);
 		if (!isMcpServerGranted(access, server)) {
 			throw new Error(`MCP server "${server}" is not available for your user group.`);
 		}
-		const disabled = await this._loadDisabled();
+		const disabled = await this._loadDisabled(state);
 		if (disabled.servers.has(server)) {
 			throw new Error(`MCP server "${server}" is disabled by the project admin.`);
 		}
 
-		const discoveryUserId = (await this._ensureOAuthFlag(server, config))
+		const discoveryUserId = (await this._ensureOAuthFlag(server, config, state))
 			? await this._claimDiscoveryForUser(projectId, userId, server, config)
 			: undefined;
-		await this._discoverServer(server, disabled, discoveryUserId);
+		await this._discoverServer(server, disabled, discoveryUserId, state);
 
-		const error = this._failedConnections[server];
+		const error = state.failedConnections[server];
 		if (error) {
 			throw new Error(error);
 		}
-		return (this._discovered[server] ?? [])
+		return (state.discovered[server] ?? [])
 			.filter(
 				(tool) =>
 					!disabled.tools.has(this._toolKey(server, tool.name)) &&
@@ -480,10 +649,11 @@ export class McpService {
 	}): Promise<unknown> {
 		const { projectId, userId, server, tool, args, allowedServers, access = ALL_MCP_ACCESS, signal } = opts;
 		await this.initializeMcpState(projectId);
+		const state = this._getProjectState(projectId);
 
-		const config = this._mcpServers[server];
+		const config = state.mcpServers[server];
 		if (!config) {
-			const configured = this.getConfiguredServerNames().join(', ') || '(none)';
+			const configured = this.getConfiguredServerNames(projectId).join(', ') || '(none)';
 			throw new Error(`MCP server "${server}" is not configured. Configured servers: ${configured}.`);
 		}
 		this._assertTransportAllowed(server, config);
@@ -496,7 +666,7 @@ export class McpService {
 		if (!isMcpToolGranted(access, server, tool)) {
 			throw new Error(`MCP tool "${tool}" on server "${server}" is not available for your user group.`);
 		}
-		const disabled = await this._loadDisabled();
+		const disabled = await this._loadDisabled(state);
 		if (disabled.servers.has(server)) {
 			throw new Error(`MCP server "${server}" is disabled by the project admin.`);
 		}
@@ -504,18 +674,22 @@ export class McpService {
 			throw new Error(`MCP tool "${tool}" on server "${server}" is disabled by the project admin.`);
 		}
 
-		await this._validateArgs(server, tool, args);
+		await this._validateArgs(server, tool, args, state);
 
 		try {
-			if (await this._ensureOAuthFlag(server, config)) {
-				return await this._callToolOAuth({ projectId, userId, server, tool, args, config, signal });
+			if (await this._ensureOAuthFlag(server, config, state)) {
+				return await this._callToolOAuth({ projectId, userId, server, tool, args, config, signal, state });
 			}
 			if (isCloud) {
-				return await this._withPublicHttpClient(server, config, (client) =>
-					client.callTool({ name: tool, arguments: args }, undefined, { signal }),
+				return await this._withPublicHttpClient(
+					server,
+					config,
+					(client) => client.callTool({ name: tool, arguments: args }, undefined, { signal }),
+					state,
+					{ signal },
 				);
 			}
-			return await this._callToolMcporter(server, tool, args, signal);
+			return await this._callToolMcporter(server, tool, args, signal, state);
 		} catch (error) {
 			if (error instanceof McpAuthRequiredError || signal?.aborted) {
 				throw error;
@@ -529,13 +703,94 @@ export class McpService {
 		}
 	}
 
+	private _createProjectState(projectId: string | null): ProjectMcpState {
+		const state: ProjectMcpState = {
+			projectId,
+			projectPath: '',
+			mcpJsonFilePath: '',
+			mcpServers: {},
+			runtimePromise: null,
+			discovered: {},
+			oauth: {},
+			validators: new Map(),
+			failedConnections: {},
+			configError: null,
+			fileWatcher: null,
+			debouncedReload: () => {},
+			initPromise: null,
+			preferredTransport: new Map(),
+			httpPool: new Map(),
+		};
+		state.debouncedReload = debounce(() => {
+			void this._reloadAndDiscover(state);
+		}, 2000);
+		return state;
+	}
+
+	private _currentState(): ProjectMcpState {
+		if (this._activeProjectId) {
+			const state = this._projects.get(this._activeProjectId);
+			if (state) {
+				return state;
+			}
+		}
+		return this._defaultState;
+	}
+
+	private _getProjectState(projectId: string): ProjectMcpState {
+		const state = this._projects.get(projectId);
+		if (state) {
+			return state;
+		}
+		return this._currentState();
+	}
+
+	private _touchProject(projectId: string, state: ProjectMcpState): void {
+		this._projects.delete(projectId);
+		this._projects.set(projectId, state);
+		while (this._projects.size > MAX_CACHED_PROJECTS) {
+			const oldestKey = this._projects.keys().next().value;
+			if (oldestKey === undefined || oldestKey === projectId) {
+				break;
+			}
+			this._evictProject(oldestKey);
+		}
+	}
+
+	private _evictProject(projectId: string): void {
+		const state = this._projects.get(projectId);
+		if (!state) {
+			return;
+		}
+		this._projects.delete(projectId);
+		if (state.fileWatcher) {
+			state.fileWatcher.close();
+			state.fileWatcher = null;
+		}
+		this._closePooledHttpClients(state);
+		if (this._activeProjectId === projectId) {
+			this._activeProjectId = null;
+		}
+	}
+
+	private _closePooledHttpClients(state: ProjectMcpState): void {
+		for (const entries of state.httpPool.values()) {
+			for (const entry of entries) {
+				void entry.client.close().catch(() => undefined);
+			}
+		}
+		state.httpPool.clear();
+		state.preferredTransport.clear();
+	}
+
 	private async _callToolMcporter(
 		server: string,
 		tool: string,
 		args: Record<string, unknown>,
 		signal?: AbortSignal,
+		state: ProjectMcpState = this._currentState(),
 	): Promise<unknown> {
-		const runtime = await this._ensureRegistered(server);
+		const runtime = await this._ensureRegistered(server, state);
 		signal?.throwIfAborted();
 		return runtime.callTool(server, tool, { args });
 	}
@@ -548,8 +803,9 @@ export class McpService {
 		args: Record<string, unknown>;
 		config: McpServerConfig;
 		signal?: AbortSignal;
+		state: ProjectMcpState;
 	}): Promise<unknown> {
-		const { projectId, userId, server, tool, args, config, signal } = opts;
+		const { projectId, userId, server, tool, args, config, signal, state } = opts;
 		const url = config.url!.toString();
 		const token = await getValidAccessToken({
 			userId,
@@ -563,8 +819,13 @@ export class McpService {
 		}
 
 		try {
-			return await this._withHttpClient(config, this._httpHeaders(config, token), (client) =>
-				client.callTool({ name: tool, arguments: args }, undefined, { signal }),
+			return await this._withHttpClient(
+				server,
+				config,
+				this._httpHeaders(config, token),
+				(client) => client.callTool({ name: tool, arguments: args }, undefined, { signal }),
+				state,
+				{ signal },
 			);
 		} catch (error) {
 			if (isUnauthorizedError(error)) {
@@ -580,12 +841,17 @@ export class McpService {
 	 * When no schema is known (e.g. a server that failed discovery) the call proceeds unvalidated
 	 * so the remote server stays the ultimate authority.
 	 */
-	private async _validateArgs(server: string, tool: string, args: Record<string, unknown>): Promise<void> {
-		const schema = await this._toolInputSchema(server, tool);
+	private async _validateArgs(
+		server: string,
+		tool: string,
+		args: Record<string, unknown>,
+		state: ProjectMcpState = this._currentState(),
+	): Promise<void> {
+		const schema = await this._toolInputSchema(server, tool, state);
 		if (!schema) {
 			return;
 		}
-		const validate = this._getValidator(server, tool, schema);
+		const validate = this._getValidator(server, tool, schema, state);
 		if (!validate) {
 			return;
 		}
@@ -612,16 +878,24 @@ export class McpService {
 	}
 
 	/** Resolves a tool's input schema from this session's discovery, falling back to the on-disk spec. */
-	private async _toolInputSchema(server: string, tool: string): Promise<Record<string, unknown> | null> {
-		const discovered = this._discovered[server]?.find((entry) => entry.name === tool);
+	private async _toolInputSchema(
+		server: string,
+		tool: string,
+		state: ProjectMcpState,
+	): Promise<Record<string, unknown> | null> {
+		const discovered = state.discovered[server]?.find((entry) => entry.name === tool);
 		if (discovered?.inputSchema && typeof discovered.inputSchema === 'object') {
 			return discovered.inputSchema as Record<string, unknown>;
 		}
-		return this._readToolSchemaFromDisk(server, tool);
+		return this._readToolSchemaFromDisk(server, tool, state);
 	}
 
-	private async _readToolSchemaFromDisk(server: string, tool: string): Promise<Record<string, unknown> | null> {
-		const file = this._toolFilePath(server, tool);
+	private async _readToolSchemaFromDisk(
+		server: string,
+		tool: string,
+		state: ProjectMcpState,
+	): Promise<Record<string, unknown> | null> {
+		const file = this._toolFilePath(server, tool, state);
 		if (!existsSync(file)) {
 			return null;
 		}
@@ -635,21 +909,26 @@ export class McpService {
 	}
 
 	/** Compiles and caches a validator for a tool schema, or null if the schema cannot be compiled. */
-	private _getValidator(server: string, tool: string, schema: Record<string, unknown>): ValidateFunction | null {
+	private _getValidator(
+		server: string,
+		tool: string,
+		schema: Record<string, unknown>,
+		state: ProjectMcpState,
+	): ValidateFunction | null {
 		const key = this._toolKey(server, tool);
-		const cached = this._validators.get(key);
+		const cached = state.validators.get(key);
 		if (cached) {
 			return cached;
 		}
 		try {
 			const { $id: _id, ...schemaWithoutId } = schema;
 			const validate = this._getAjv().compile(schemaWithoutId);
-			this._validators.set(key, validate);
+			state.validators.set(key, validate);
 			return validate;
 		} catch (error) {
 			logger.warn(`MCP tool schema not validatable: ${server}/${tool}`, {
 				source: 'tool',
-				projectId: this._projectId ?? undefined,
+				projectId: state.projectId ?? undefined,
 				context: { server, tool, error: String(error) },
 			});
 			return null;
@@ -663,72 +942,84 @@ export class McpService {
 		return this._ajv;
 	}
 
-	private _clearValidators(server: string): void {
+	private _clearValidators(server: string, state: ProjectMcpState): void {
 		const prefix = `${server}/`;
-		for (const key of this._validators.keys()) {
+		for (const key of state.validators.keys()) {
 			if (key.startsWith(prefix)) {
-				this._validators.delete(key);
+				state.validators.delete(key);
 			}
 		}
 	}
 
-	private async _initialize(projectId: string): Promise<void> {
-		const project = await retrieveProjectById(projectId);
-		this._projectPath = project.path || '';
-		this._mcpJsonFilePath = join(this._projectPath, ...MCPS_DIR, 'mcp.json');
+	private async _initialize(
+		projectId: string,
+		state: ProjectMcpState = this._getProjectState(projectId),
+		knownProjectPath?: string | null,
+	): Promise<void> {
+		if (knownProjectPath !== undefined && knownProjectPath !== null) {
+			state.projectPath = knownProjectPath;
+		} else {
+			const project = await retrieveProjectById(projectId);
+			state.projectPath = project.path || '';
+		}
+		state.mcpJsonFilePath = join(state.projectPath, ...MCPS_DIR, 'mcp.json');
 
-		this._resetRuntime();
-		await this._loadConfig();
-		await this._ensureSpecs();
-		this._setupFileWatcher();
+		this._resetRuntime(state);
+		await this._loadConfig(state);
+		await this._ensureSpecs(state);
+		this._setupFileWatcher(state);
 	}
 
-	private async _reloadAndDiscover(): Promise<void> {
+	private async _reloadAndDiscover(state: ProjectMcpState): Promise<void> {
+		if (state.projectId && this._projects.get(state.projectId) !== state) {
+			return;
+		}
 		try {
-			this._resetRuntime();
-			await this._loadConfig();
-			await this._discoverAll();
+			this._resetRuntime(state);
+			await this._loadConfig(state);
+			await this._discoverAll(state);
 		} catch (error) {
 			logger.error(`MCP reload failed: ${String(error)}`, {
 				source: 'tool',
-				projectId: this._projectId ?? undefined,
+				projectId: state.projectId ?? undefined,
 			});
 		}
 	}
 
-	private _resetRuntime(): void {
-		this._runtimePromise = null;
-		this._oauth = {};
-		this._validators.clear();
+	private _resetRuntime(state: ProjectMcpState = this._currentState()): void {
+		state.runtimePromise = null;
+		state.oauth = {};
+		state.validators.clear();
+		this._closePooledHttpClients(state);
 	}
 
-	private _resetDiscovery(): void {
-		this._discovered = {};
-		this._failedConnections = {};
+	private _resetDiscovery(state: ProjectMcpState = this._currentState()): void {
+		state.discovered = {};
+		state.failedConnections = {};
 	}
 
-	private async _loadConfig(): Promise<void> {
-		if (!this._mcpJsonFilePath || !existsSync(this._mcpJsonFilePath)) {
-			this._mcpServers = {};
-			this._configError = null;
+	private async _loadConfig(state: ProjectMcpState = this._currentState()): Promise<void> {
+		if (!state.mcpJsonFilePath || !existsSync(state.mcpJsonFilePath)) {
+			state.mcpServers = {};
+			state.configError = null;
 			return;
 		}
 
 		try {
-			const fileContent = await readFile(this._mcpJsonFilePath, 'utf8');
-			const envVars = this._projectId ? await getEnvVars(this._projectId) : {};
+			const fileContent = await readFile(state.mcpJsonFilePath, 'utf8');
+			const envVars = state.projectId ? await getEnvVars(state.projectId) : {};
 			const resolved = resolveConfigEnvVars(JSON.parse(fileContent), envVars);
 			const parsed = mcpJsonSchema.parse(resolved);
-			this._mcpServers = parsed.mcpServers;
-			this._configError = null;
+			state.mcpServers = parsed.mcpServers;
+			state.configError = null;
 		} catch (error) {
-			this._configError = this._formatConfigError(error);
-			logger.error(`MCP config parse failed: ${this._mcpJsonFilePath}`, {
+			state.configError = this._formatConfigError(error);
+			logger.error(`MCP config parse failed: ${state.mcpJsonFilePath}`, {
 				source: 'tool',
-				projectId: this._projectId ?? undefined,
+				projectId: state.projectId ?? undefined,
 				context: { error: String(error) },
 			});
-			this._mcpServers = {};
+			state.mcpServers = {};
 		}
 	}
 
@@ -743,89 +1034,110 @@ export class McpService {
 	}
 
 	/** Discovers servers that don't yet have a specs folder on disk, leaving existing ones intact. */
-	private async _ensureSpecs(): Promise<void> {
-		await this._ensureGitignore();
-		const missing = Object.keys(this._mcpServers).filter((name) => !existsSync(this._serverDir(name)));
+	private async _ensureSpecs(state: ProjectMcpState): Promise<void> {
+		await this._ensureGitignore(state);
+		const missing = Object.keys(state.mcpServers).filter((name) => !existsSync(this._serverDir(name, state)));
 		if (missing.length === 0) {
 			return;
 		}
-		const disabled = await this._loadDisabled();
-		await Promise.all(missing.map((name) => this._discoverServer(name, disabled)));
+		const disabled = await this._loadDisabled(state);
+		await Promise.all(missing.map((name) => this._discoverServer(name, disabled, undefined, state)));
 	}
 
-	private async _discoverAll(): Promise<void> {
-		this._failedConnections = {};
-		await this._ensureGitignore();
-		const disabled = await this._loadDisabled();
-		await Promise.all(Object.keys(this._mcpServers).map((name) => this._discoverServer(name, disabled)));
+	private async _discoverAll(state: ProjectMcpState = this._currentState()): Promise<void> {
+		state.failedConnections = {};
+		await this._ensureGitignore(state);
+		const disabled = await this._loadDisabled(state);
+		await Promise.all(
+			Object.keys(state.mcpServers).map((name) => this._discoverServer(name, disabled, undefined, state)),
+		);
 	}
 
-	private async _discoverServer(name: string, disabled: DisabledSets, discoveryUserId?: string): Promise<void> {
-		const config = this._mcpServers[name];
+	private async _discoverServer(
+		name: string,
+		disabled: DisabledSets,
+		discoveryUserId: string | undefined,
+		state: ProjectMcpState,
+	): Promise<void> {
+		const config = state.mcpServers[name];
 		if (!config) {
 			return;
 		}
 
-		this._clearValidators(name);
+		this._clearValidators(name, state);
 
 		try {
-			this._discovered[name] = await this._listTools(name, config, discoveryUserId);
-			delete this._failedConnections[name];
+			state.discovered[name] = await this._listTools(name, config, discoveryUserId, state);
+			delete state.failedConnections[name];
 		} catch (error) {
 			if (error instanceof McpAuthRequiredError) {
-				this._failedConnections[name] =
+				state.failedConnections[name] =
 					'OAuth connection required — connect this server to discover its tools.';
 			} else if (isServerConfigError(error)) {
-				this._failedConnections[name] = error.message;
+				state.failedConnections[name] = error.message;
 			} else {
 				if (isUnauthorizedError(error) && !this._hasStaticAuth(config)) {
-					this._oauth[name] = true;
+					state.oauth[name] = true;
 				}
-				this._failedConnections[name] = (error as Error).message;
+				state.failedConnections[name] = (error as Error).message;
 				logger.error(`MCP discovery failed: ${name}`, {
 					source: 'tool',
-					projectId: this._projectId ?? undefined,
+					projectId: state.projectId ?? undefined,
 					context: { server: name, error: (error as Error).message },
 				});
 			}
-			this._discovered[name] = this._discovered[name] ?? [];
+			state.discovered[name] = state.discovered[name] ?? [];
 		}
 
-		await this._writeEnabledSpecs(name, disabled);
+		await this._writeEnabledSpecs(name, disabled, state);
 	}
 
 	/** Lists the tools of a server, using the discovery user's OAuth token for OAuth-protected servers. */
 	private async _listTools(
 		name: string,
 		config: McpServerConfig,
-		discoveryUserId?: string,
+		discoveryUserId: string | undefined,
+		state: ProjectMcpState,
 	): Promise<McpToolDefinition[]> {
-		if (await this._ensureOAuthFlag(name, config)) {
-			const token = await this._discoveryToken(name, config, discoveryUserId);
+		if (await this._ensureOAuthFlag(name, config, state)) {
+			const token = await this._discoveryToken(name, config, discoveryUserId, state);
 			if (!token) {
 				throw new McpAuthRequiredError(name);
 			}
-			return this._withHttpClient(config, this._httpHeaders(config, token), async (client) => {
-				const result = await client.listTools();
-				return result.tools.map((tool) => ({
-					name: tool.name,
-					description: tool.description,
-					inputSchema: tool.inputSchema,
-				}));
-			});
+			return this._withHttpClient(
+				name,
+				config,
+				this._httpHeaders(config, token),
+				async (client) => {
+					const result = await client.listTools();
+					return result.tools.map((tool) => ({
+						name: tool.name,
+						description: tool.description,
+						inputSchema: tool.inputSchema,
+					}));
+				},
+				state,
+				{ retryAnyNonAuthError: true },
+			);
 		}
 
 		if (isCloud) {
-			return this._withPublicHttpClient(name, config, async (client) => {
-				const result = await client.listTools();
-				return result.tools.map((tool) => ({
-					name: tool.name,
-					description: tool.description,
-					inputSchema: tool.inputSchema,
-				}));
-			});
+			return this._withPublicHttpClient(
+				name,
+				config,
+				async (client) => {
+					const result = await client.listTools();
+					return result.tools.map((tool) => ({
+						name: tool.name,
+						description: tool.description,
+						inputSchema: tool.inputSchema,
+					}));
+				},
+				state,
+				{ retryAnyNonAuthError: true },
+			);
 		}
-		const runtime = await this._ensureRegistered(name);
+		const runtime = await this._ensureRegistered(name, state);
 		const tools = await runtime.listTools(name, { includeSchema: true });
 		return tools.map((tool) => ({ name: tool.name, description: tool.description, inputSchema: tool.inputSchema }));
 	}
@@ -833,18 +1145,19 @@ export class McpService {
 	private async _discoveryToken(
 		server: string,
 		config: McpServerConfig,
-		preferredUserId?: string,
+		preferredUserId: string | undefined,
+		state: ProjectMcpState,
 	): Promise<string | null> {
-		if (!this._projectId) {
+		if (!state.projectId) {
 			return null;
 		}
-		const userId = preferredUserId ?? (await getMcpOAuthClient(this._projectId, server))?.discoveryUserId;
+		const userId = preferredUserId ?? (await getMcpOAuthClient(state.projectId, server))?.discoveryUserId;
 		if (!userId) {
 			return null;
 		}
 		return getValidAccessToken({
 			userId,
-			projectId: this._projectId,
+			projectId: state.projectId,
 			server,
 			serverUrl: config.url!.toString(),
 			staticClient: this._staticOAuthClient(server, config),
@@ -857,20 +1170,20 @@ export class McpService {
 	 * pre-authenticated for everyone — no per-user token is required even if it advertises OAuth.
 	 * A declared `oauth` block wins over static headers: the server is always OAuth, without probing metadata.
 	 */
-	private async _ensureOAuthFlag(name: string, config: McpServerConfig): Promise<boolean> {
-		if (this._oauth[name] !== undefined) {
-			return this._oauth[name];
+	private async _ensureOAuthFlag(name: string, config: McpServerConfig, state: ProjectMcpState): Promise<boolean> {
+		if (state.oauth[name] !== undefined) {
+			return state.oauth[name];
 		}
 		if (this._transportOf(config) !== 'http' || !config.url) {
-			this._oauth[name] = false;
+			state.oauth[name] = false;
 			return false;
 		}
 		if (config.oauth) {
-			this._oauth[name] = true;
+			state.oauth[name] = true;
 			return true;
 		}
-		this._oauth[name] = !this._hasStaticAuth(config) && (await isOAuthServer(config.url.toString()));
-		return this._oauth[name];
+		state.oauth[name] = !this._hasStaticAuth(config) && (await isOAuthServer(config.url.toString()));
+		return state.oauth[name];
 	}
 
 	/** The pre-registered OAuth client of a server, refusing one whose environment variables are not set. */
@@ -902,39 +1215,154 @@ export class McpService {
 	 * Cloud reaches HTTP servers through its own client rather than mcporter, which cannot be given
 	 * the public-only fetch, so a project cannot point a server at an internal address.
 	 */
-	private _withPublicHttpClient<T>(name: string, config: McpServerConfig, fn: (client: Client) => Promise<T>) {
+	private _withPublicHttpClient<T>(
+		name: string,
+		config: McpServerConfig,
+		fn: (client: Client) => Promise<T>,
+		state: ProjectMcpState,
+		options?: { signal?: AbortSignal; retryAnyNonAuthError?: boolean },
+	) {
 		this._assertTransportAllowed(name, config);
 		this._assertHeadersResolved(name, config);
-		return this._withHttpClient(config, config.headers ?? {}, fn);
+		return this._withHttpClient(name, config, config.headers ?? {}, fn, state, options);
 	}
 
 	private async _withHttpClient<T>(
+		server: string,
 		config: McpServerConfig,
 		headers: Record<string, string>,
 		fn: (client: Client) => Promise<T>,
+		state: ProjectMcpState,
+		options: { signal?: AbortSignal; retryAnyNonAuthError?: boolean } = {},
 	): Promise<T> {
-		const client = await this._connectHttpClient(config, { headers });
+		const poolKey = buildHttpPoolKey(server, config.url!.toString(), config.transport, headers);
+		const pooled = this._checkoutHttpClient(state, poolKey);
+		if (pooled) {
+			try {
+				const result = await fn(pooled.client);
+				this._checkinHttpClient(state, poolKey, pooled, options.signal);
+				return result;
+			} catch (error) {
+				void pooled.client.close().catch(() => undefined);
+				if (
+					isUnauthorizedError(error) ||
+					options.signal?.aborted ||
+					(!options.retryAnyNonAuthError && !isReconnectableTransportError(error))
+				) {
+					throw error;
+				}
+			}
+		}
+
+		const client = await this._connectHttpClient(state, server, config, { headers });
+		const entry: PooledHttpClient = { client, createdAt: Date.now(), lastUsedAt: Date.now() };
 		try {
-			return await fn(client);
-		} finally {
-			await client.close().catch(() => undefined);
+			const result = await fn(client);
+			this._checkinHttpClient(state, poolKey, entry, options.signal);
+			return result;
+		} catch (error) {
+			void client.close().catch(() => undefined);
+			throw error;
 		}
 	}
 
+	private _checkoutHttpClient(state: ProjectMcpState, poolKey: string): PooledHttpClient | undefined {
+		const bucket = state.httpPool.get(poolKey);
+		if (!bucket?.length) {
+			return undefined;
+		}
+		const now = Date.now();
+		while (bucket.length > 0) {
+			const entry = bucket.pop()!;
+			if (now - entry.lastUsedAt <= HTTP_POOL_IDLE_TTL_MS && now - entry.createdAt <= HTTP_POOL_MAX_AGE_MS) {
+				if (bucket.length === 0) {
+					state.httpPool.delete(poolKey);
+				}
+				return entry;
+			}
+			void entry.client.close().catch(() => undefined);
+		}
+		state.httpPool.delete(poolKey);
+		return undefined;
+	}
+
+	private _checkinHttpClient(
+		state: ProjectMcpState,
+		poolKey: string,
+		entry: PooledHttpClient,
+		signal?: AbortSignal,
+	): void {
+		const now = Date.now();
+		if (signal?.aborted || now - entry.createdAt > HTTP_POOL_MAX_AGE_MS) {
+			void entry.client.close().catch(() => undefined);
+			return;
+		}
+		entry.lastUsedAt = now;
+		let bucket = state.httpPool.get(poolKey);
+		if (!bucket) {
+			while (state.httpPool.size >= HTTP_POOL_MAX_KEYS_PER_PROJECT) {
+				const oldestKey = state.httpPool.keys().next().value;
+				if (oldestKey === undefined) {
+					break;
+				}
+				const evicted = state.httpPool.get(oldestKey) ?? [];
+				state.httpPool.delete(oldestKey);
+				for (const item of evicted) {
+					void item.client.close().catch(() => undefined);
+				}
+			}
+			bucket = [];
+			state.httpPool.set(poolKey, bucket);
+		}
+		if (bucket.length >= HTTP_POOL_MAX_IDLE_PER_KEY) {
+			void entry.client.close().catch(() => undefined);
+			return;
+		}
+		bucket.push(entry);
+	}
+
 	/** Like mcporter, falls back to SSE when a server refuses streamable HTTP for a reason other than auth. */
-	private async _connectHttpClient(config: McpServerConfig, requestInit: RequestInit): Promise<Client> {
+	private async _connectHttpClient(
+		state: ProjectMcpState,
+		server: string,
+		config: McpServerConfig,
+		requestInit: RequestInit,
+	): Promise<Client> {
 		const url = new URL(config.url!.toString());
 		const connectSse = () => connectClient(new SSEClientTransport(url, { requestInit, fetch: mcpFetch }));
+		const connectStreamable = () =>
+			connectClient(new StreamableHTTPClientTransport(url, { requestInit, fetch: mcpFetch }));
+
 		if (config.transport === 'sse') {
 			return connectSse();
 		}
+
+		const preferred = state.preferredTransport.get(server);
+		if (preferred === 'sse') {
+			try {
+				return await connectSse();
+			} catch (error) {
+				if (isUnauthorizedError(error)) {
+					throw error;
+				}
+				state.preferredTransport.delete(server);
+				const client = await connectStreamable();
+				state.preferredTransport.set(server, 'streamable-http');
+				return client;
+			}
+		}
+
 		try {
-			return await connectClient(new StreamableHTTPClientTransport(url, { requestInit, fetch: mcpFetch }));
+			const client = await connectStreamable();
+			state.preferredTransport.set(server, 'streamable-http');
+			return client;
 		} catch (error) {
 			if (isUnauthorizedError(error)) {
 				throw error;
 			}
-			return connectSse();
+			const client = await connectSse();
+			state.preferredTransport.set(server, 'sse');
+			return client;
 		}
 	}
 
@@ -946,27 +1374,32 @@ export class McpService {
 	 * Writes one OpenAPI spec file per enabled tool, removing any stale spec files.
 	 * A read-only project folder degrades the server to unusable rather than failing the caller.
 	 */
-	private async _writeEnabledSpecs(name: string, disabled: DisabledSets): Promise<void> {
-		const config = this._mcpServers[name];
+	private async _writeEnabledSpecs(name: string, disabled: DisabledSets, state: ProjectMcpState): Promise<void> {
+		const config = state.mcpServers[name];
 		if (!config) {
 			return;
 		}
 
 		try {
-			await this._writeSpecFiles(name, config, disabled);
+			await this._writeSpecFiles(name, config, disabled, state);
 		} catch (error) {
 			const message = (error as Error).message;
-			this._failedConnections[name] = `Cannot write tool specs to ${this._virtualServerDir(name)}: ${message}`;
+			state.failedConnections[name] = `Cannot write tool specs to ${this._virtualServerDir(name)}: ${message}`;
 			logger.error(`MCP spec write failed: ${name}`, {
 				source: 'tool',
-				projectId: this._projectId ?? undefined,
+				projectId: state.projectId ?? undefined,
 				context: { server: name, error: message },
 			});
 		}
 	}
 
-	private async _writeSpecFiles(name: string, config: McpServerConfig, disabled: DisabledSets): Promise<void> {
-		const dir = this._serverDir(name);
+	private async _writeSpecFiles(
+		name: string,
+		config: McpServerConfig,
+		disabled: DisabledSets,
+		state: ProjectMcpState,
+	): Promise<void> {
+		const dir = this._serverDir(name, state);
 		await mkdir(dir, { recursive: true });
 		await this._clearSpecFiles(dir);
 
@@ -975,13 +1408,13 @@ export class McpService {
 		}
 
 		const transport = this._transportOf(config);
-		const tools = this._discovered[name] ?? [];
+		const tools = state.discovered[name] ?? [];
 		await Promise.all(
 			tools
 				.filter((tool) => !disabled.tools.has(this._toolKey(name, tool.name)))
 				.map((tool) => {
 					const doc = buildMcpOpenApiDocument({ serverName: name, transport, tools: [tool] });
-					return writeFile(this._toolFilePath(name, tool.name), JSON.stringify(doc, null, 2), 'utf8');
+					return writeFile(this._toolFilePath(name, tool.name, state), JSON.stringify(doc, null, 2), 'utf8');
 				}),
 		);
 	}
@@ -995,8 +1428,12 @@ export class McpService {
 		}
 	}
 
-	private async _serverToolSummaries(name: string, disabled: DisabledSets): Promise<McpToolSummary[]> {
-		const tools = this._discovered[name] ?? (await this._readSpecTools(name)) ?? [];
+	private async _serverToolSummaries(
+		name: string,
+		disabled: DisabledSets,
+		state: ProjectMcpState,
+	): Promise<McpToolSummary[]> {
+		const tools = state.discovered[name] ?? (await this._readSpecTools(name, state)) ?? [];
 		return tools.map((tool) => ({
 			name: tool.name,
 			description: tool.description,
@@ -1004,8 +1441,11 @@ export class McpService {
 		}));
 	}
 
-	private async _readSpecTools(name: string): Promise<{ name: string; description?: string }[] | null> {
-		const dir = this._serverDir(name);
+	private async _readSpecTools(
+		name: string,
+		state: ProjectMcpState,
+	): Promise<{ name: string; description?: string }[] | null> {
+		const dir = this._serverDir(name, state);
 		if (!existsSync(dir)) {
 			return null;
 		}
@@ -1022,13 +1462,13 @@ export class McpService {
 		}
 	}
 
-	private async _loadDisabled(): Promise<DisabledSets> {
-		if (!this._projectId) {
+	private async _loadDisabled(state: ProjectMcpState): Promise<DisabledSets> {
+		if (!state.projectId) {
 			return { servers: new Set(), tools: new Set() };
 		}
 		const [servers, tools] = await Promise.all([
-			getDisabledMcpServers(this._projectId),
-			getDisabledMcpTools(this._projectId),
+			getDisabledMcpServers(state.projectId),
+			getDisabledMcpTools(state.projectId),
 		]);
 		return { servers: new Set(servers), tools: new Set(tools) };
 	}
@@ -1037,14 +1477,14 @@ export class McpService {
 	 * Registers a server on the current session and hands back the runtime it was registered on,
 	 * so callers act on that exact instance instead of re-reading a field a reload may have swapped.
 	 */
-	private async _ensureRegistered(name: string): Promise<Runtime> {
-		const config = this._mcpServers[name];
+	private async _ensureRegistered(name: string, state: ProjectMcpState = this._currentState()): Promise<Runtime> {
+		const config = state.mcpServers[name];
 		if (!config) {
 			throw new Error(`MCP server "${name}" is not configured.`);
 		}
 		this._assertTransportAllowed(name, config);
 		this._assertHeadersResolved(name, config);
-		const session = await this._session();
+		const session = await this._session(state);
 		if (!session.registered.has(name)) {
 			session.runtime.registerDefinition(this._toServerDefinition(name, config), { overwrite: true });
 			session.registered.add(name);
@@ -1053,19 +1493,19 @@ export class McpService {
 	}
 
 	/** Memoizes the in-flight session so concurrent callers share one runtime instead of each building their own. */
-	private _session(): Promise<RuntimeSession> {
-		if (!this._runtimePromise) {
+	private _session(state: ProjectMcpState): Promise<RuntimeSession> {
+		if (!state.runtimePromise) {
 			const creation = createRuntime()
 				.then((runtime) => ({ runtime, registered: new Set<string>() }))
 				.catch((error) => {
-					if (this._runtimePromise === creation) {
-						this._runtimePromise = null;
+					if (state.runtimePromise === creation) {
+						state.runtimePromise = null;
 					}
 					throw error;
 				});
-			this._runtimePromise = creation;
+			state.runtimePromise = creation;
 		}
-		return this._runtimePromise;
+		return state.runtimePromise;
 	}
 
 	private _toServerDefinition(name: string, config: McpServerConfig): ServerDefinition {
@@ -1130,20 +1570,20 @@ export class McpService {
 		return `${server}/${tool}`;
 	}
 
-	private _serverDir(name: string): string {
-		return this._containedPath(this._mcpsDir(), name);
+	private _serverDir(name: string, state: ProjectMcpState = this._currentState()): string {
+		return this._containedPath(this._mcpsDir(state), name);
 	}
 
-	private _toolFilePath(name: string, tool: string): string {
-		return this._containedPath(this._serverDir(name), `${this._toolSpecFileName(tool)}.json`);
+	private _toolFilePath(name: string, tool: string, state: ProjectMcpState = this._currentState()): string {
+		return this._containedPath(this._serverDir(name, state), `${this._toolSpecFileName(tool)}.json`);
 	}
 
 	private _virtualServerDir(name: string): string {
 		return `/${[...MCPS_DIR, name].join('/')}`;
 	}
 
-	private _mcpsDir(): string {
-		return join(this._projectPath, ...MCPS_DIR);
+	private _mcpsDir(state: ProjectMcpState): string {
+		return join(state.projectPath, ...MCPS_DIR);
 	}
 
 	private _toolSpecFileName(tool: string): string {
@@ -1164,8 +1604,8 @@ export class McpService {
 		return target;
 	}
 
-	private async _ensureGitignore(): Promise<void> {
-		const dir = join(this._projectPath, ...MCPS_DIR);
+	private async _ensureGitignore(state: ProjectMcpState): Promise<void> {
+		const dir = join(state.projectPath, ...MCPS_DIR);
 		if (!existsSync(dir)) {
 			return;
 		}
@@ -1180,22 +1620,22 @@ export class McpService {
 		}
 	}
 
-	private _setupFileWatcher(): void {
-		if (!this._mcpJsonFilePath || !existsSync(this._mcpJsonFilePath)) {
+	private _setupFileWatcher(state: ProjectMcpState): void {
+		if (!state.mcpJsonFilePath || !existsSync(state.mcpJsonFilePath)) {
 			return;
 		}
 
 		try {
-			this._fileWatcher = watch(this._mcpJsonFilePath, (eventType) => {
+			state.fileWatcher = watch(state.mcpJsonFilePath, (eventType) => {
 				if (eventType === 'change') {
-					this._debouncedReload();
+					state.debouncedReload();
 				}
 			});
 		} catch (error) {
 			logger.error(`MCP file watcher setup failed: ${String(error)}`, {
 				source: 'tool',
-				projectId: this._projectId ?? undefined,
-				context: { path: this._mcpJsonFilePath, error: String(error) },
+				projectId: state.projectId ?? undefined,
+				context: { path: state.mcpJsonFilePath, error: String(error) },
 			});
 		}
 	}

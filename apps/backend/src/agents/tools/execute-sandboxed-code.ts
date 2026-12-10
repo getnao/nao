@@ -16,8 +16,8 @@ import { redactSecretValues, toSandboxEnv } from '../../utils/sandbox-secrets';
 import {
 	createTool,
 	isStoragePath,
-	resolveCanonicalProjectPath,
-	shouldExcludeEntry,
+	loadNaoignorePatterns,
+	shouldExcludeEntryWithPatterns,
 	toStorageRelativePath,
 	toStorageScope,
 	toStorageVirtualPath,
@@ -33,15 +33,22 @@ const SANDBOX_TTL_MS = 5 * 60 * 1000;
 const PYTHON_BIN = '/usr/local/bin/python';
 
 type CodeBox = InstanceType<NonNullable<typeof boxliteModule>['CodeBox']>;
+interface CopyInOptions {
+	recursive?: boolean;
+	overwrite?: boolean;
+	followSymlinks?: boolean;
+	includeParent?: boolean;
+}
 interface ContextSandbox {
 	exec: (...args: string[]) => Promise<unknown>;
-	copyIn: (source: string, destination: string) => Promise<void>;
+	copyIn: (source: string, destination: string, options?: CopyInOptions) => Promise<void>;
 }
 
 interface PooledSandbox {
 	box: CodeBox;
 	/** The user and project the sandbox was created for; its secrets and files must never reach another. */
 	ownerKey: string;
+	contextFingerprint?: string;
 	timeout?: ReturnType<typeof setTimeout>;
 }
 
@@ -114,10 +121,11 @@ function getPooledSandbox(id: string, ownerKey: string): PooledSandbox | undefin
 	return entry;
 }
 
-function registerSandbox(box: CodeBox, ownerKey: string): string {
+function registerSandbox(box: CodeBox, ownerKey: string): { id: string; entry: PooledSandbox } {
 	const id = `sbx_${crypto.randomBytes(6).toString('hex')}`;
-	sandboxPool.set(id, { box, ownerKey });
-	return id;
+	const entry: PooledSandbox = { box, ownerKey };
+	sandboxPool.set(id, entry);
+	return { id, entry };
 }
 
 function sandboxOwnerKey({ userId, projectId }: ToolContext): string {
@@ -146,11 +154,11 @@ async function getOrCreateSandbox(
 	image: string,
 	vmSize: schemas.VmSize,
 	ownerKey: string,
-): Promise<{ id: string; box: CodeBox; reused: boolean }> {
+): Promise<{ id: string; box: CodeBox; entry: PooledSandbox; reused: boolean }> {
 	if (sandboxId) {
 		const existing = getPooledSandbox(sandboxId, ownerKey);
 		if (existing) {
-			return { id: sandboxId, box: existing.box, reused: true };
+			return { id: sandboxId, box: existing.box, entry: existing, reused: true };
 		}
 	}
 
@@ -168,8 +176,8 @@ async function getOrCreateSandbox(
 		},
 	});
 
-	const id = registerSandbox(box, ownerKey);
-	return { id, box, reused: false };
+	const { id, entry } = registerSandbox(box, ownerKey);
+	return { id, box, entry, reused: false };
 }
 
 const CONTEXT_DIR = `${WORKING_DIR}/context`;
@@ -177,81 +185,114 @@ const IMAGES_DIR = `${WORKING_DIR}/images`;
 const STORAGE_FILES_DIR = `${WORKING_DIR}/files`;
 const OUTPUT_DIR = `${WORKING_DIR}/${schemas.SANDBOX_OUTPUT_DIR}`;
 
-async function copyProjectToSandbox(box: ContextSandbox, context: ToolContext, tmpDir: string): Promise<void> {
+interface CollectedContextFile {
+	fullPath: string;
+	relativePath: string;
+	virtualPath: string;
+	isRules: boolean;
+}
+
+function collectProjectContextFiles(context: ToolContext): {
+	files: CollectedContextFile[];
+	fingerprint: string;
+} {
 	const projectFolder = context.projectFolder;
 	const isRulesPath = createRulesPathMatcher(projectFolder);
-	const contextTmpDir = path.join(tmpDir, 'context');
-	fs.rmSync(contextTmpDir, { recursive: true, force: true });
+	const naoignorePatterns = loadNaoignorePatterns(projectFolder);
+	const files: CollectedContextFile[] = [];
+	const hash = crypto.createHash('sha256');
+	hash.update(JSON.stringify(context.userRulesGroupAccess ?? null));
+
 	const walkDir = (dir: string, relativeDir: string): void => {
-		const entries = fs.readdirSync(dir, { withFileTypes: true });
+		const entries = fs
+			.readdirSync(dir, { withFileTypes: true })
+			.sort((left, right) => left.name.localeCompare(right.name));
 		for (const entry of entries) {
-			if (shouldExcludeEntry(entry.name, relativeDir, projectFolder)) {
+			if (shouldExcludeEntryWithPatterns(entry.name, relativeDir, naoignorePatterns)) {
+				continue;
+			}
+			if (entry.isSymbolicLink()) {
 				continue;
 			}
 			const fullPath = path.join(dir, entry.name);
 			const relativePath = relativeDir ? `${relativeDir}/${entry.name}` : entry.name;
 			const virtualPath = `/${relativePath}`;
-			if (entry.isSymbolicLink()) {
-				continue;
-			}
 			if (entry.isDirectory()) {
-				const canonical = resolveCanonicalProjectPath(virtualPath, projectFolder);
-				if (isProjectContextPathAllowed(context, virtualPath, canonical.virtualPath, 'directory')) {
+				if (isProjectContextPathAllowed(context, virtualPath, virtualPath, 'directory')) {
 					walkDir(fullPath, relativePath);
 				}
 			} else if (entry.isFile()) {
-				const canonical = resolveCanonicalProjectPath(virtualPath, projectFolder);
-				if (!isProjectContextPathAllowed(context, virtualPath, canonical.virtualPath, 'file')) {
+				if (!isProjectContextPathAllowed(context, virtualPath, virtualPath, 'file')) {
 					continue;
 				}
-				const tmpPath = path.join(tmpDir, 'context', relativePath);
-				fs.mkdirSync(path.dirname(tmpPath), { recursive: true });
-				if (!isRulesPath(canonical.virtualPath)) {
-					fs.copyFileSync(fullPath, tmpPath);
-					continue;
-				}
-				const rulesView = renderRootRulesForAgent(
-					fs.readFileSync(fullPath, 'utf-8'),
-					context.userRulesGroupAccess,
-				);
-				if (rulesView) {
-					fs.writeFileSync(tmpPath, rulesView.content, 'utf-8');
-				}
+				const stat = fs.statSync(fullPath);
+				hash.update(`\0${relativePath}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`);
+				files.push({
+					fullPath,
+					relativePath,
+					virtualPath,
+					isRules: isRulesPath(virtualPath),
+				});
 			}
 		}
 	};
 
 	walkDir(projectFolder, '');
+	return { files, fingerprint: hash.digest('hex') };
+}
 
-	if (!fs.existsSync(contextTmpDir)) {
+async function copyCollectedContextToSandbox(
+	box: ContextSandbox,
+	context: ToolContext,
+	files: CollectedContextFile[],
+	tmpDir: string,
+): Promise<void> {
+	if (files.length === 0) {
+		return;
+	}
+	const contextTmpDir = path.join(tmpDir, 'context');
+	fs.rmSync(contextTmpDir, { recursive: true, force: true });
+	let stagedAny = false;
+
+	for (const file of files) {
+		const tmpPath = path.join(contextTmpDir, file.relativePath);
+		fs.mkdirSync(path.dirname(tmpPath), { recursive: true });
+		if (!file.isRules) {
+			fs.copyFileSync(file.fullPath, tmpPath);
+			stagedAny = true;
+			continue;
+		}
+		const rulesView = renderRootRulesForAgent(
+			fs.readFileSync(file.fullPath, 'utf-8'),
+			context.userRulesGroupAccess,
+		);
+		if (rulesView) {
+			fs.writeFileSync(tmpPath, rulesView.content, 'utf-8');
+			stagedAny = true;
+		}
+	}
+
+	if (!stagedAny) {
 		return;
 	}
 
-	const copyFiles = (dir: string, sandboxDir: string): Promise<void>[] => {
-		const promises: Promise<void>[] = [];
-		const entries = fs.readdirSync(dir, { withFileTypes: true });
-		for (const entry of entries) {
-			const fullPath = path.join(dir, entry.name);
-			const sandboxPath = `${sandboxDir}/${entry.name}`;
-			if (entry.isDirectory()) {
-				promises.push(...copyFiles(fullPath, sandboxPath));
-			} else {
-				promises.push(box.copyIn(fullPath, sandboxPath));
-			}
-		}
-		return promises;
-	};
-
-	await Promise.all(copyFiles(contextTmpDir, CONTEXT_DIR));
+	await box.copyIn(contextTmpDir, CONTEXT_DIR, {
+		recursive: true,
+		overwrite: true,
+		followSymlinks: false,
+		includeParent: false,
+	});
 }
 
 export async function refreshProjectContextInSandbox(
 	box: ContextSandbox,
 	context: ToolContext,
 	tmpDir: string,
+	collectedFiles?: CollectedContextFile[],
 ): Promise<void> {
+	const files = collectedFiles ?? collectProjectContextFiles(context).files;
 	await box.exec('sh', '-c', `rm -rf ${CONTEXT_DIR} && mkdir -p ${CONTEXT_DIR}`);
-	await copyProjectToSandbox(box, context, tmpDir);
+	await copyCollectedContextToSandbox(box, context, files, tmpDir);
 }
 
 const MEDIA_TYPE_EXTENSIONS: Record<string, string> = {
@@ -292,9 +333,7 @@ async function copyStorageFilesToSandbox(
 	tmpDir: string,
 ): Promise<void> {
 	const scope = toStorageScope(context);
-	const promises: Promise<void>[] = [];
-
-	for (const virtualPath of virtualPaths) {
+	const resolvedPaths = virtualPaths.map((virtualPath) => {
 		if (!isStoragePath(virtualPath)) {
 			throw new Error(
 				`'${virtualPath}' is not a saved file. storage_files takes paths under /home; use data_files for query results and the context mount for project files.`,
@@ -305,15 +344,18 @@ async function copyStorageFilesToSandbox(
 		if (relativePath === '') {
 			throw new Error('storage_files needs the path of a file, not the /home root.');
 		}
+		return relativePath;
+	});
 
-		const data = await readUserFileBytes(scope, relativePath);
-		const hostPath = path.join(tmpDir, 'files', relativePath);
-		fs.mkdirSync(path.dirname(hostPath), { recursive: true });
-		fs.writeFileSync(hostPath, data);
-		promises.push(box.copyIn(hostPath, `${STORAGE_FILES_DIR}/${relativePath}`));
-	}
-
-	await Promise.all(promises);
+	await Promise.all(
+		resolvedPaths.map(async (relativePath) => {
+			const data = await readUserFileBytes(scope, relativePath);
+			const hostPath = path.join(tmpDir, 'files', relativePath);
+			fs.mkdirSync(path.dirname(hostPath), { recursive: true });
+			fs.writeFileSync(hostPath, data);
+			await box.copyIn(hostPath, `${STORAGE_FILES_DIR}/${relativePath}`);
+		}),
+	);
 }
 
 /**
@@ -419,7 +461,7 @@ async function executeSandboxedCodeLocked(
 
 	const { ExecError, TimeoutError } = boxliteModule;
 
-	const { id, box, reused } = await getOrCreateSandbox(
+	const { id, box, entry, reused } = await getOrCreateSandbox(
 		sandbox_id,
 		image ?? 'python:3.12-slim',
 		vm_size ?? 'xxs',
@@ -433,7 +475,10 @@ async function executeSandboxedCodeLocked(
 		stderrParts.push(`Sandbox "${sandbox_id}" expired — created a new one.`);
 	}
 
-	const secrets = await sandboxSecretService.resolve(userId, projectId);
+	const [secrets, chatImages] = await Promise.all([
+		sandboxSecretService.resolve(userId, projectId),
+		getImagesByChatId(chatId),
+	]);
 
 	try {
 		if (packages?.length) {
@@ -451,38 +496,62 @@ async function executeSandboxedCodeLocked(
 		}
 
 		tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nao-sandbox-'));
+		const resolvedTmpDir = tmpDir;
 
 		if (!reused) {
 			await box.exec('mkdir', '-p', OUTPUT_DIR);
 		}
-		await refreshProjectContextInSandbox(box, context, tmpDir);
 
-		const chatImages = await getImagesByChatId(chatId);
-		if (chatImages.length > 0) {
-			await copyChatImagesToSandbox(box, chatImages, tmpDir);
-		}
+		const collectedContext = collectProjectContextFiles(context);
+		const needsContextRefresh = !reused || entry.contextFingerprint !== collectedContext.fingerprint;
 
-		if (storage_files?.length) {
-			await copyStorageFilesToSandbox(box, storage_files, context, tmpDir);
-		}
-
-		if (data_files?.length) {
-			for (const { query_id, filename } of data_files) {
-				const result = await getQueryResult(context, query_id);
-				if (!result) {
-					return {
-						sandbox_id: id,
-						stdout: '',
-						stderr: `Query result not found for id "${query_id}". Make sure to run execute_sql first and use the returned id.`,
-						exitCode: 1,
-					};
-				}
-
-				const csvContent = queryResultToCsv(result);
-				const hostPath = path.join(tmpDir, filename);
-				fs.writeFileSync(hostPath, csvContent, 'utf-8');
-				await box.copyIn(hostPath, `${WORKING_DIR}/${filename}`);
+		let missingQueryId: string | undefined;
+		const resolvedDataFiles = data_files?.length
+			? await Promise.all(
+					data_files.map(async ({ query_id, filename }) => ({
+						query_id,
+						filename,
+						result: await getQueryResult(context, query_id),
+					})),
+				)
+			: [];
+		for (const item of resolvedDataFiles) {
+			if (!item.result) {
+				missingQueryId = item.query_id;
+				break;
 			}
+		}
+		if (missingQueryId) {
+			return {
+				sandbox_id: id,
+				stdout: '',
+				stderr: `Query result not found for id "${missingQueryId}". Make sure to run execute_sql first and use the returned id.`,
+				exitCode: 1,
+			};
+		}
+
+		const syncTasks: Promise<void>[] = [];
+		if (needsContextRefresh) {
+			syncTasks.push(
+				refreshProjectContextInSandbox(box, context, resolvedTmpDir, collectedContext.files).then(() => {
+					entry.contextFingerprint = collectedContext.fingerprint;
+				}),
+			);
+		}
+		if (chatImages.length > 0) {
+			syncTasks.push(copyChatImagesToSandbox(box, chatImages, resolvedTmpDir));
+		}
+		if (storage_files?.length) {
+			syncTasks.push(copyStorageFilesToSandbox(box, storage_files, context, resolvedTmpDir));
+		}
+		for (const item of resolvedDataFiles) {
+			const csvContent = queryResultToCsv(item.result!);
+			const hostPath = path.join(resolvedTmpDir, item.filename);
+			fs.writeFileSync(hostPath, csvContent, 'utf-8');
+			syncTasks.push(box.copyIn(hostPath, `${WORKING_DIR}/${item.filename}`));
+		}
+		if (syncTasks.length > 0) {
+			await Promise.all(syncTasks);
 		}
 
 		const result = await runWithSecrets(box, code, language, secrets);

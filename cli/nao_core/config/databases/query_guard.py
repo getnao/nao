@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import os
+import threading
+import time
 from typing import Any, Callable, Protocol
 
 import sqlglot
@@ -58,6 +61,86 @@ _UNVALIDATED_DATA_FUNCTIONS = frozenset(
         "query_history_by_warehouse",
     }
 )
+
+
+_DEFAULT_SCHEMA_CACHE_TTL_SECONDS = 60.0
+
+
+def _schema_cache_ttl() -> float:
+    raw = os.environ.get("NAO_SCHEMA_CACHE_TTL_SECONDS")
+    if raw is None:
+        return _DEFAULT_SCHEMA_CACHE_TTL_SECONDS
+    try:
+        return max(0.0, float(raw))
+    except ValueError:
+        return _DEFAULT_SCHEMA_CACHE_TTL_SECONDS
+
+
+class LiveSchemaMetadataCache:
+    """Thread-safe TTL cache for live warehouse schemas and per-schema table listings."""
+
+    def __init__(self, ttl_seconds: float | None = None) -> None:
+        self._ttl_seconds = ttl_seconds
+        self._lock = threading.Lock()
+        self._schemas: tuple[list[str], float] | None = None
+        self._tables_by_schema: dict[str, tuple[list[str], float]] = {}
+
+    def _effective_ttl(self) -> float:
+        return _schema_cache_ttl() if self._ttl_seconds is None else self._ttl_seconds
+
+    def get_schemas(
+        self,
+        conn: Any,
+        db_config: DatabaseConfigLike,
+        blocked: BlockedFactory,
+        *,
+        force_refresh: bool = False,
+    ) -> tuple[list[str], bool]:
+        ttl = self._effective_ttl()
+        now = time.monotonic()
+        if not force_refresh and ttl > 0:
+            with self._lock:
+                if self._schemas is not None and now < self._schemas[1]:
+                    return list(self._schemas[0]), True
+
+        schemas = load_schemas(conn, db_config, blocked)
+        if ttl > 0:
+            expires_at = time.monotonic() + ttl
+            with self._lock:
+                self._schemas = (list(schemas), expires_at)
+        return schemas, False
+
+    def get_tables(
+        self,
+        conn: Any,
+        schema: str,
+        blocked: BlockedFactory,
+        *,
+        force_refresh: bool = False,
+    ) -> tuple[list[str], bool]:
+        ttl = self._effective_ttl()
+        now = time.monotonic()
+        if not force_refresh and ttl > 0:
+            with self._lock:
+                entry = self._tables_by_schema.get(schema)
+                if entry is not None and now < entry[1]:
+                    return list(entry[0]), True
+
+        try:
+            tables = [str(table) for table in conn.list_tables(database=schema)]
+        except Exception as error:
+            raise blocked(f"tables could not be listed for schema {schema}: {error}") from error
+
+        if ttl > 0:
+            expires_at = time.monotonic() + ttl
+            with self._lock:
+                self._tables_by_schema[schema] = (list(tables), expires_at)
+        return tables, False
+
+    def clear(self) -> None:
+        with self._lock:
+            self._schemas = None
+            self._tables_by_schema.clear()
 
 
 def parse_query(sql: str, dialect: str, blocked: BlockedFactory) -> exp.Query:
@@ -138,6 +221,9 @@ def resolve_table(
     db_config: DatabaseConfigLike,
     dialect: str,
     blocked: BlockedFactory,
+    *,
+    schema_cache: LiveSchemaMetadataCache | None = None,
+    schemas_from_cache: bool = False,
 ) -> tuple[str, str]:
     case_insensitive = db_config.type == "starrocks"
     requested_table = table_expression.args.get("this")
@@ -153,43 +239,34 @@ def resolve_table(
             _catalog_matches_connection(requested_catalog, name, schemas, dialect, case_insensitive=case_insensitive)
             for name in catalog_names
         ):
-            raise blocked(
-                f"catalog '{requested_catalog.name}' does not match the connected database '{', '.join(catalog_names)}'"
-            )
+            if schema_cache is not None and schemas_from_cache:
+                refreshed_schemas, _ = schema_cache.get_schemas(conn, db_config, blocked, force_refresh=True)
+                schemas[:] = refreshed_schemas
+                schemas_from_cache = False
+            if not any(
+                _catalog_matches_connection(
+                    requested_catalog, name, schemas, dialect, case_insensitive=case_insensitive
+                )
+                for name in catalog_names
+            ):
+                raise blocked(
+                    f"catalog '{requested_catalog.name}' does not match the connected database '{', '.join(catalog_names)}'"
+                )
 
     requested_schema = table_expression.args.get("db")
     if requested_schema is not None and not isinstance(requested_schema, exp.Identifier):
         raise blocked("a dynamic schema reference could not be resolved")
     if requested_schema:
-        if requested_catalog and _catalog_matches_connection(
-            requested_catalog,
-            db_config.get_database_name(),
-            schemas,
-            dialect,
-            case_insensitive=case_insensitive,
-        ):
-            combined_schema = _join_identifiers(requested_catalog, requested_schema, dialect)
-            schema = match_sql_identifier(
-                combined_schema,
-                schemas,
-                dialect,
-                case_insensitive=case_insensitive,
+        schema, matched_in_schemas = _resolve_requested_schema(
+            requested_catalog, requested_schema, schemas, db_config, dialect, case_insensitive=case_insensitive
+        )
+        if not matched_in_schemas and schema_cache is not None and schemas_from_cache:
+            refreshed_schemas, _ = schema_cache.get_schemas(conn, db_config, blocked, force_refresh=True)
+            schemas[:] = refreshed_schemas
+            schemas_from_cache = False
+            schema, _ = _resolve_requested_schema(
+                requested_catalog, requested_schema, schemas, db_config, dialect, case_insensitive=case_insensitive
             )
-            if schema is None and not any("." in available for available in schemas):
-                schema = match_sql_identifier(
-                    requested_schema,
-                    schemas,
-                    dialect,
-                    case_insensitive=case_insensitive,
-                )
-            schema = schema or _normalized_identifier(combined_schema, dialect)
-        else:
-            schema = match_schema_identifier(
-                requested_schema,
-                schemas,
-                dialect,
-                case_insensitive=case_insensitive,
-            ) or _normalized_identifier(requested_schema, dialect)
         table = _find_table(
             conn,
             schema,
@@ -198,11 +275,103 @@ def resolve_table(
             dialect,
             blocked,
             case_insensitive=case_insensitive,
+            schema_cache=schema_cache,
         )
         if table is None:
             raise blocked(f"table {schema}.{requested_table.name} was not found in the live schema")
         return schema, table
 
+    matches = _find_unqualified_matches(
+        conn,
+        requested_table,
+        schemas,
+        tables_by_schema,
+        db_config,
+        dialect,
+        blocked,
+        case_insensitive=case_insensitive,
+        schema_cache=schema_cache,
+    )
+    if not matches and schema_cache is not None and schemas_from_cache:
+        refreshed_schemas, _ = schema_cache.get_schemas(conn, db_config, blocked, force_refresh=True)
+        schemas[:] = refreshed_schemas
+        matches = _find_unqualified_matches(
+            conn,
+            requested_table,
+            schemas,
+            tables_by_schema,
+            db_config,
+            dialect,
+            blocked,
+            case_insensitive=case_insensitive,
+            schema_cache=schema_cache,
+        )
+
+    if len(matches) == 1:
+        return matches[0]
+    if not matches:
+        raise blocked(f"unqualified table {requested_table.name} was not found in the live schema")
+    matched_names = ", ".join(f"{schema}.{table}" for schema, table in matches)
+    raise blocked(f"unqualified table {requested_table.name} is ambiguous across: {matched_names}")
+
+
+def _resolve_requested_schema(
+    requested_catalog: exp.Identifier | None,
+    requested_schema: exp.Identifier,
+    schemas: list[str],
+    db_config: DatabaseConfigLike,
+    dialect: str,
+    *,
+    case_insensitive: bool,
+) -> tuple[str, bool]:
+    if requested_catalog and _catalog_matches_connection(
+        requested_catalog,
+        db_config.get_database_name(),
+        schemas,
+        dialect,
+        case_insensitive=case_insensitive,
+    ):
+        combined_schema = _join_identifiers(requested_catalog, requested_schema, dialect)
+        schema = match_sql_identifier(
+            combined_schema,
+            schemas,
+            dialect,
+            case_insensitive=case_insensitive,
+        )
+        if schema is None and not any("." in available for available in schemas):
+            schema = match_sql_identifier(
+                requested_schema,
+                schemas,
+                dialect,
+                case_insensitive=case_insensitive,
+            )
+        if schema is not None:
+            return schema, True
+        return _normalized_identifier(combined_schema, dialect), False
+
+    matched = match_schema_identifier(
+        requested_schema,
+        schemas,
+        dialect,
+        case_insensitive=case_insensitive,
+    )
+    if matched is not None:
+        return matched, True
+    return _normalized_identifier(requested_schema, dialect), False
+
+
+def _find_unqualified_matches(
+    conn: Any,
+    requested_table: exp.Identifier,
+    schemas: list[str],
+    tables_by_schema: dict[str, list[str]],
+    db_config: DatabaseConfigLike,
+    dialect: str,
+    blocked: BlockedFactory,
+    *,
+    case_insensitive: bool,
+    schema_cache: LiveSchemaMetadataCache | None,
+) -> list[tuple[str, str]]:
     matches: list[tuple[str, str]] = []
     for schema in _unqualified_lookup_schemas(db_config, schemas):
         table = _find_table(
@@ -213,16 +382,11 @@ def resolve_table(
             dialect,
             blocked,
             case_insensitive=case_insensitive,
+            schema_cache=schema_cache,
         )
         if table is not None:
             matches.append((schema, table))
-
-    if len(matches) == 1:
-        return matches[0]
-    if not matches:
-        raise blocked(f"unqualified table {requested_table.name} was not found in the live schema")
-    matched_names = ", ".join(f"{schema}.{table}" for schema, table in matches)
-    raise blocked(f"unqualified table {requested_table.name} is ambiguous across: {matched_names}")
+    return matches
 
 
 def _unqualified_lookup_schemas(db_config: DatabaseConfigLike, schemas: list[str]) -> list[str]:
@@ -299,18 +463,32 @@ def _find_table(
     blocked: BlockedFactory,
     *,
     case_insensitive: bool = False,
+    schema_cache: LiveSchemaMetadataCache | None = None,
 ) -> str | None:
+    from_cache = False
     if schema not in tables_by_schema:
-        try:
-            tables_by_schema[schema] = [str(table) for table in conn.list_tables(database=schema)]
-        except Exception as error:
-            raise blocked(f"tables could not be listed for schema {schema}: {error}") from error
-    return match_sql_identifier(
+        if schema_cache is not None:
+            tables_by_schema[schema], from_cache = schema_cache.get_tables(conn, schema, blocked)
+        else:
+            try:
+                tables_by_schema[schema] = [str(table) for table in conn.list_tables(database=schema)]
+            except Exception as error:
+                raise blocked(f"tables could not be listed for schema {schema}: {error}") from error
+    matched = match_sql_identifier(
         requested_table,
         tables_by_schema[schema],
         dialect,
         case_insensitive=case_insensitive,
     )
+    if matched is None and from_cache and schema_cache is not None:
+        tables_by_schema[schema], _ = schema_cache.get_tables(conn, schema, blocked, force_refresh=True)
+        matched = match_sql_identifier(
+            requested_table,
+            tables_by_schema[schema],
+            dialect,
+            case_insensitive=case_insensitive,
+        )
+    return matched
 
 
 def _catalog_matches_connection(

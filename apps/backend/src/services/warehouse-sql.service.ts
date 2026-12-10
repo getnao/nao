@@ -98,7 +98,7 @@ export function buildWarehouseSqlOptions(
 
 /** Posts `payload` to a FastAPI route that runs SQL, together with the access that SQL runs under. */
 export async function requestWarehouseSql<T>(
-	path: '/execute_sql' | '/validate_sql' | '/dbt_charts/render',
+	path: '/execute_sql' | '/validate_sql' | '/dbt_charts/render' | '/semantic_layer/execute',
 	payload: Record<string, unknown>,
 	options: WarehouseSqlOptions,
 ): Promise<T> {

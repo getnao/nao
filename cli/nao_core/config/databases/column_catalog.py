@@ -1,16 +1,35 @@
 from __future__ import annotations
 
 import json
+import os
+import threading
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Collection
 
-from nao_core.text_files import read_text
+import orjson
 
 COLUMN_CATALOG_VERSION = 1
+_MAX_CATALOG_CACHE_ENTRIES = 128
+_CATALOG_CACHE_LOCK = threading.Lock()
+_CATALOG_CACHE: OrderedDict[str, tuple[tuple[int, int, int, int], Schemas]] = OrderedDict()
 
 Column = dict[str, str]
 Tables = dict[str, list[Column]]
 Schemas = dict[str, Tables]
+
+
+def clear_column_catalog_cache() -> None:
+    with _CATALOG_CACHE_LOCK:
+        _CATALOG_CACHE.clear()
+
+
+def _file_signature(path: Path) -> tuple[int, int, int, int] | None:
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return (st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size)
 
 
 def column_catalog_path(project_path: Path, database_type: str, database_folder: str) -> Path:
@@ -18,15 +37,34 @@ def column_catalog_path(project_path: Path, database_type: str, database_folder:
 
 
 def load_column_catalog(path: Path) -> Schemas:
+    signature = _file_signature(path)
+    if signature is None:
+        return {}
+    cache_key = str(path)
+    with _CATALOG_CACHE_LOCK:
+        cached = _CATALOG_CACHE.get(cache_key)
+        if cached is not None and cached[0] == signature:
+            _CATALOG_CACHE.move_to_end(cache_key)
+            return cached[1]
+
     try:
-        document = json.loads(read_text(path))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        raw = path.read_bytes()
+        if raw.startswith(b"\xef\xbb\xbf"):
+            raw = raw[3:]
+        document = orjson.loads(raw)
+    except (OSError, UnicodeDecodeError, orjson.JSONDecodeError):
         return {}
     if not isinstance(document, dict):
         return {}
     if document.get("version") != COLUMN_CATALOG_VERSION:
         return {}
-    return _parse_schemas(document.get("schemas"))
+    parsed = _parse_schemas(document.get("schemas"))
+    with _CATALOG_CACHE_LOCK:
+        _CATALOG_CACHE[cache_key] = (signature, parsed)
+        _CATALOG_CACHE.move_to_end(cache_key)
+        while len(_CATALOG_CACHE) > _MAX_CATALOG_CACHE_ENTRIES:
+            _CATALOG_CACHE.popitem(last=False)
+    return parsed
 
 
 def write_column_catalog(path: Path, schemas: Schemas) -> None:
@@ -38,6 +76,8 @@ def write_column_catalog(path: Path, schemas: Schemas) -> None:
     }
     temporary_path.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
     temporary_path.replace(path)
+    with _CATALOG_CACHE_LOCK:
+        _CATALOG_CACHE.pop(str(path), None)
 
 
 def merge_column_catalog(

@@ -1834,3 +1834,150 @@ def test_dbt_charts_skill_is_read_from_the_installed_package(name: str, status_c
     response = TestClient(app, headers=INTERNAL_HEADERS).get(f"/dbt_charts/skills/{name}")
 
     assert response.status_code == status_code
+
+
+def test_execute_sql_pools_remote_connections_and_reconnects_once_on_error(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    from typing import Literal
+
+    from nao_core.config.databases.base import DatabaseConfig, TabularResult
+
+    connect_calls = 0
+    disconnect_calls = 0
+    fail_first_reused = True
+
+    class FakeRemoteDb(DatabaseConfig):
+        type: Literal["postgres"] = "postgres"
+        host: str = "db.internal"
+
+        @classmethod
+        def promptConfig(cls):
+            raise NotImplementedError
+
+        def get_database_name(self) -> str:
+            return "analytics"
+
+        def connect(self):
+            nonlocal connect_calls
+            connect_calls += 1
+
+            def _disconnect():
+                nonlocal disconnect_calls
+                disconnect_calls += 1
+
+            return SimpleNamespace(id=connect_calls, disconnect=_disconnect)
+
+        def execute_sql_tabular(self, sql: str, conn=None):
+            nonlocal fail_first_reused
+            if conn is not None and conn.id == 1 and fail_first_reused and "retry_me" in sql:
+                fail_first_reused = False
+                raise ConnectionError("server closed the connection unexpectedly")
+            return TabularResult(columns=["conn_id"], rows=[(conn.id if conn else 0,)])
+
+    config = SimpleNamespace(databases=[FakeRemoteDb(name="remote_pg")])
+    (tmp_path / "nao_config.yaml").write_text("project_name: pool-test\n")
+    monkeypatch.setattr(main.NaoConfig, "try_load", staticmethod(lambda *args, **kwargs: config))
+    main.clear_runtime_caches()
+
+    try:
+        with TestClient(app, headers=INTERNAL_HEADERS) as client:
+            r1 = client.post(
+                "/execute_sql",
+                json={
+                    "sql": "SELECT 1",
+                    "nao_project_folder": str(tmp_path),
+                    "table_access": UNENFORCED_TABLE_ACCESS,
+                },
+            )
+            r2 = client.post(
+                "/execute_sql",
+                json={
+                    "sql": "SELECT 2",
+                    "nao_project_folder": str(tmp_path),
+                    "table_access": UNENFORCED_TABLE_ACCESS,
+                },
+            )
+            r3 = client.post(
+                "/execute_sql",
+                json={
+                    "sql": "SELECT 3 -- retry_me",
+                    "nao_project_folder": str(tmp_path),
+                    "table_access": UNENFORCED_TABLE_ACCESS,
+                },
+            )
+
+        assert r1.status_code == 200 and r1.json()["data"] == [{"conn_id": 1}]
+        assert r2.status_code == 200 and r2.json()["data"] == [{"conn_id": 1}]
+        assert r3.status_code == 200 and r3.json()["data"] == [{"conn_id": 2}]
+        assert connect_calls == 2
+        assert disconnect_calls == 2
+    finally:
+        main.clear_runtime_caches()
+
+
+def test_project_config_cache_reuses_and_invalidates_on_file_edit(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    cfg = tmp_path / "nao_config.yaml"
+    cfg.write_text("project_name: v1\n")
+    load_calls = 0
+    original_try_load = main.NaoConfig.try_load
+
+    def counting_try_load(*args, **kwargs):
+        nonlocal load_calls
+        load_calls += 1
+        return original_try_load(*args, **kwargs)
+
+    monkeypatch.setattr(main.NaoConfig, "try_load", staticmethod(counting_try_load))
+    main.clear_runtime_caches()
+
+    first = main._load_project_config(tmp_path, None)
+    second = main._load_project_config(tmp_path, None)
+    assert first is second
+    assert first.project_name == "v1"
+    assert load_calls == 1
+
+    cfg.write_text("project_name: v2-updated\n")
+    third = main._load_project_config(tmp_path, None)
+    assert third is not first
+    assert third.project_name == "v2-updated"
+    assert load_calls == 2
+
+
+def test_semantic_layer_execute_compiles_and_runs_in_one_hop(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    import duckdb
+
+    db_file = tmp_path / "metrics.duckdb"
+    with duckdb.connect(str(db_file)) as conn:
+        conn.execute("CREATE TABLE orders (amount DOUBLE)")
+        conn.execute("INSERT INTO orders VALUES (10.0), (25.0)")
+
+    (tmp_path / "nao_config.yaml").write_text(
+        f"project_name: sem\ndatabases:\n  - name: wh\n    type: duckdb\n    path: {db_file.name}\n"
+    )
+    main.clear_runtime_caches()
+    loaded_config = main._load_project_config(tmp_path, None)
+    compiled_sql = "SELECT SUM(amount) AS revenue FROM orders"
+    fake_engine = SimpleNamespace(compile=lambda query: compiled_sql)
+    monkeypatch.setattr(
+        main,
+        "_load_semantic_layer",
+        lambda folder, env_vars=None: (fake_engine, loaded_config.databases[0], loaded_config),
+    )
+
+    response = TestClient(app, headers=INTERNAL_HEADERS).post(
+        "/semantic_layer/execute",
+        json={
+            "metrics": ["revenue"],
+            "nao_project_folder": str(tmp_path),
+            "table_access": UNENFORCED_TABLE_ACCESS,
+            "column_security": {"enforced": False},
+            "row_security": {"enforced": False},
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["compiled_sql"] == compiled_sql
+    assert body["database_id"] == "wh"
+    assert body["data"] == [{"revenue": 35.0}]
+
