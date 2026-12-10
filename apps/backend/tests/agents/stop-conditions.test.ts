@@ -3,8 +3,6 @@ import { MockLanguageModelV3 } from 'ai/test';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
-import clarification from '../../src/agents/tools/clarification';
-
 import {
 	hasFollowUpsWithText,
 	hasRepeatedIdenticalToolCalls,
@@ -17,6 +15,7 @@ import {
 	MAX_IDENTICAL_TOOL_CALLS_PER_TURN,
 	MAX_TOOL_ERRORS_PER_TURN,
 } from '../../src/agents/stop-conditions';
+import clarification from '../../src/agents/tools/clarification';
 import type { AgentTools } from '../../src/types/chat';
 
 const createStep = (text: string, toolNames: string[]): StepResult<AgentTools> =>
