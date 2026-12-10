@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
-import { isMac, matchesShortcut } from '@/lib/platform';
+import { formatShortcut, isMac, matchesShortcut } from '@/lib/platform';
+
+describe('formatShortcut', () => {
+	it('names the space key', () => {
+		expect(formatShortcut({ key: ' ' })).toEqual(['Space']);
+	});
+});
 
 describe('matchesShortcut', () => {
 	it.each([
@@ -14,6 +20,13 @@ describe('matchesShortcut', () => {
 
 	it('rejects shift for mod+k', () => {
 		expect(matchesShortcut(createModEvent('k', true), { mod: true, key: 'k' })).toBe(false);
+	});
+
+	it('rejects shift for a plain space', () => {
+		const shortcut = { key: ' ' };
+
+		expect(matchesShortcut(createKeyboardEvent(' '), shortcut)).toBe(true);
+		expect(matchesShortcut(createKeyboardEvent(' ', { shiftKey: true }), shortcut)).toBe(false);
 	});
 
 	it('requires shift for mod+shift+o', () => {

@@ -11,6 +11,7 @@ export type ShortcutId =
 	| 'toggle-story-chat'
 	| 'keyboard-help'
 	| 'stop-generation'
+	| 'focus-chat-input'
 	| 'cycle-model'
 	| 'swap-steer-queue'
 	| 'go-to-file'
@@ -83,6 +84,12 @@ export const SHORTCUTS: readonly ShortcutDefinition[] = [
 		label: 'Cancel messages',
 		group: 'Chat',
 		shortcut: { ctrl: true, key: 'c' },
+	},
+	{
+		id: 'focus-chat-input',
+		label: 'Focus the chat input',
+		group: 'Chat',
+		shortcut: { key: ' ' },
 	},
 	// Handled by the chat input alone, so that Shift+Tab keeps moving focus everywhere else.
 	{
