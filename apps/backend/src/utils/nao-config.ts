@@ -532,6 +532,16 @@ function getStatSignature(filePath: string): string {
 	}
 }
 
+/** Signature of the entry itself, so a referenced symlink is watched without reading its target. */
+function getEntrySignature(filePath: string): string {
+	try {
+		const stats = fs.lstatSync(filePath);
+		return `${stats.ino}:${stats.mtimeMs}:${stats.ctimeMs}:${stats.size}`;
+	} catch {
+		return 'missing';
+	}
+}
+
 function configuredReposFrom(config: unknown, envVars?: Record<string, string>): LinkedContextRepo[] {
 	if (!isRecord(config) || !Array.isArray(config.repos)) {
 		return [];
@@ -1582,7 +1592,7 @@ function loadConfig(configPath: string): unknown {
 	if (
 		cached &&
 		cached.configSignature === configSignature &&
-		cached.referencedFiles.every((ref) => getStatSignature(ref.path) === ref.signature)
+		cached.referencedFiles.every((ref) => getEntrySignature(ref.path) === ref.signature)
 	) {
 		parsedConfigCache.delete(configPath);
 		parsedConfigCache.set(configPath, cached);
@@ -1602,7 +1612,7 @@ function loadConfig(configPath: string): unknown {
 			configSignature,
 			referencedFiles: referencedFiles.map((refPath) => ({
 				path: refPath,
-				signature: getStatSignature(refPath),
+				signature: getEntrySignature(refPath),
 			})),
 			value: resolved,
 		});

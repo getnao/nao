@@ -116,18 +116,24 @@ describe('resolveFileReferences', () => {
 
 describe('resolveFileReferencesWithPaths', () => {
 	it.each([
-		{ file: 'tables.yml', tracked: true },
-		{ file: 'missing.yml', tracked: true },
-		{ file: '../outside.yml', tracked: false },
-		{ file: '/etc/hosts', tracked: false },
-		{ file: '.hidden.yml', tracked: false },
-	])('tracks $file for cache invalidation: $tracked', ({ file, tracked }) => {
+		{ file: 'tables.yml', tracked: ['tables.yml'], resolved: true },
+		{ file: 'missing.yml', tracked: ['missing.yml'], resolved: false },
+		{ file: 'missing/tables.yml', tracked: ['missing'], resolved: false },
+		{ file: '.hidden.yml', tracked: ['.hidden.yml'], resolved: false },
+		{ file: 'outside-link.yml', tracked: ['outside-link.yml'], resolved: false },
+		{ file: '../outside.yml', tracked: [], resolved: false },
+		{ file: '/etc/hosts', tracked: [], resolved: false },
+	])('watches only in-project entries for $file', ({ file, tracked, resolved }) => {
 		const project = createProject({ 'tables.yml': '- analytics.orders\n', '.hidden.yml': '- x\n' });
-		fs.writeFileSync(path.join(project, '..', 'outside.yml'), '- secret\n');
+		const outside = path.join(project, '..', 'outside.yml');
+		fs.writeFileSync(outside, '- secret\n');
+		fs.symlinkSync(outside, path.join(project, 'outside-link.yml'));
 
 		const { referencedFiles } = resolveFileReferencesWithPaths({ include: { from_file: file } }, project);
 
-		expect(referencedFiles).toEqual(tracked ? [path.resolve(project, file)] : []);
+		const expected = tracked.map((entry) => path.join(project, entry));
+		const resolvedFile = resolved ? [fs.realpathSync(path.join(project, file))] : [];
+		expect(new Set(referencedFiles)).toEqual(new Set([...expected, ...resolvedFile]));
 	});
 });
 

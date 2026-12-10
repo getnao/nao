@@ -144,21 +144,37 @@ function readReferencedFile(file: string, resolution: Resolution): unknown {
 }
 
 /**
- * Records the path as written once it passed the project checks, or when it is only missing, so the config cache
- * notices the file being edited, retargeted or created. A refused path is never recorded, so no file outside the
- * project is watched.
+ * Records what the config cache watches for a reference, never reading outside the project: the entries of the
+ * written path up to the first symlink or missing one (by their own metadata, not a target), so retargeting or
+ * creating them is noticed even while the reference is refused, then the resolved file once it is accepted.
  */
 function resolveTrackedProjectFile(file: string, resolution: Resolution): string {
-	const trackedPath = path.resolve(resolution.projectFolder, file.trim());
-	try {
-		const filePath = resolveProjectFile(file, resolution.projectFolder);
-		resolution.referencedFiles.add(trackedPath);
-		return filePath;
-	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
-			resolution.referencedFiles.add(trackedPath);
+	trackWrittenPath(file, resolution);
+	const filePath = resolveProjectFile(file, resolution.projectFolder);
+	resolution.referencedFiles.add(filePath);
+	return filePath;
+}
+
+function trackWrittenPath(file: string, resolution: Resolution): void {
+	const relativeFile = file.trim();
+	if (relativeFile === '' || relativeFile.includes('\\') || escapesProject(relativeFile)) {
+		return;
+	}
+	let entryPath = resolution.projectFolder;
+	for (const segment of relativeFile.split('/')) {
+		entryPath = path.join(entryPath, segment);
+		if (!isPlainEntry(entryPath)) {
+			break;
 		}
-		throw err;
+	}
+	resolution.referencedFiles.add(entryPath);
+}
+
+function isPlainEntry(entryPath: string): boolean {
+	try {
+		return !fs.lstatSync(entryPath).isSymbolicLink();
+	} catch {
+		return false;
 	}
 }
 
