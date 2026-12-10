@@ -3,7 +3,7 @@ import type { FolderVisibility } from '@nao/shared/types';
 import { and, asc, count, desc, eq, inArray, isNotNull, isNull, not, or, type SQL, sql } from 'drizzle-orm';
 
 import s, { type DBSharedStory, type DBStoryDelivery, type DBStoryFolder } from '../db/abstractSchema';
-import { db, type DBExecutor, type DBTransaction } from '../db/db';
+import { db, type DBExecutor } from '../db/db';
 import { call, rows, runSteps, runStepsInTransaction, type Steps, write } from '../db/query-steps';
 import { withKeyedLock } from '../utils/keyed-lock';
 import { listLockedUserGroupIds } from './locked-user-groups';
@@ -388,11 +388,7 @@ export async function getFolderById(id: string, executor: DBExecutor = db): Prom
 	return row ?? null;
 }
 
-export function getFolderByIdSqlite(id: string, transaction: DBTransaction): DBStoryFolder | null {
-	return selectFolder(id, transaction).get() ?? null;
-}
-
-function* getFolderByIdSteps(id: string): Steps<DBStoryFolder | null> {
+export function* getFolderByIdSteps(id: string): Steps<DBStoryFolder | null> {
 	const [folder] = yield* rows((executor) => selectFolder(id, executor));
 	return folder ?? null;
 }
@@ -405,11 +401,7 @@ export async function ensurePrivateRoot(userId: string, projectId: string, execu
 	return runSteps(ensurePrivateRootSteps(userId, projectId), executor);
 }
 
-export function ensurePrivateRootSqlite(userId: string, projectId: string, transaction: DBTransaction): string {
-	return upsertPrivateRoot(userId, projectId, transaction).get()!.id;
-}
-
-function* ensurePrivateRootSteps(userId: string, projectId: string): Steps<string> {
+export function* ensurePrivateRootSteps(userId: string, projectId: string): Steps<string> {
 	const [folder] = yield* rows((executor) => upsertPrivateRoot(userId, projectId, executor));
 	return folder!.id;
 }
@@ -803,11 +795,7 @@ export async function moveStoryToFolder(
 	storyId: string,
 	folderId: string | null,
 	options: { storyOwnerId: string; projectId: string; assertAllowed?: FolderChangeCheck },
-	transaction?: DBTransaction,
 ): Promise<void> {
-	if (transaction) {
-		return runSteps(placeStoryInFolder(storyId, folderId, options), transaction);
-	}
 	await inProjectFolderTransaction(
 		options.projectId,
 		() => placeStoryInFolder(storyId, folderId, options),
@@ -816,7 +804,7 @@ export async function moveStoryToFolder(
 }
 
 /** Folder placement and share visibility must change together, otherwise a story can sit in a public folder unshared. */
-function* placeStoryInFolder(
+export function* placeStoryInFolder(
 	storyId: string,
 	folderId: string | null,
 	options: { storyOwnerId: string; projectId: string },
@@ -830,25 +818,6 @@ function* placeStoryInFolder(
 		from: previousAudience,
 		to: audience,
 	});
-}
-
-/**
- * Same as `moveStoryToFolder` between two private folders, inside the caller's SQLite transaction: the story stays
- * private, so it only loses a project-wide share and its delivery keeps to whom the share still reaches.
- */
-export function moveStoryBetweenPrivateFoldersSqlite(
-	storyId: string,
-	folderId: string,
-	projectId: string,
-	transaction: DBTransaction,
-): void {
-	setStoryFolderSqlite(storyId, folderId, transaction);
-	const unshared = deleteProjectWideShares([storyId], transaction).all();
-	storyDeliveryQueries.disableAndResetRecipientsSqlite(
-		unshared.map((share) => share.storyId),
-		transaction,
-	);
-	keepDeliveryRecipientsWithinShareSqlite([storyId], projectId, transaction);
 }
 
 /** Files the story without touching who it is shared with, for callers that already set that access. */
@@ -865,11 +834,6 @@ function* setStoryFolderSteps(storyId: string, folderId: string | null): Steps<v
 	if (folderId) {
 		yield* write((executor) => insertStoryFolderItem(storyId, folderId, executor));
 	}
-}
-
-function setStoryFolderSqlite(storyId: string, folderId: string, transaction: DBTransaction): void {
-	deleteStoryFolderItem(storyId, transaction).run();
-	insertStoryFolderItem(storyId, folderId, transaction).run();
 }
 
 function deleteStoryFolderItem(storyId: string, executor: DBExecutor) {
@@ -1014,38 +978,6 @@ function adminsSeeingSharedStory(sharedStoryId: string, userIds: string[]): Step
 	});
 }
 
-function keepDeliveryRecipientsWithinShareSqlite(
-	storyIds: string[],
-	projectId: string,
-	transaction: DBTransaction,
-): void {
-	for (const storyId of storyIds) {
-		const delivery = storyDeliveryQueries.getByStoryIdSqlite(storyId, transaction);
-		if (delivery?.recipientMode !== 'specific') {
-			continue;
-		}
-		const share = getSharedStoryInfoSqlite(storyId, projectId, transaction);
-		const allowedUserIds = share ? getSharedStoryAllowedUserIdsSqlite(share.id, transaction) : [];
-		const allowedGroupIds = share ? getSharedStoryAllowedGroupIdsSqlite(share.id, transaction) : [];
-		const reachedUserIds = new Set([
-			...allowedUserIds,
-			...listUserIdsInGroupsSqlite(allowedGroupIds, transaction),
-			getStoryOwnerIdSqlite(storyId, transaction),
-		]);
-		const unreachedUserIds = delivery.recipientUserIds.filter((userId) => !reachedUserIds.has(userId));
-		const adminIds = share ? listAdminsSeeingSharedStorySqlite(share.id, unreachedUserIds, transaction) : [];
-		const recipients = deliveryRecipientsWithinShare(delivery, { reachedUserIds, adminIds, allowedGroupIds });
-		if (!recipients) {
-			continue;
-		}
-		if (recipients.userIds.length === 0 && recipients.groupIds.length === 0) {
-			storyDeliveryQueries.disableAndResetRecipientsSqlite([storyId], transaction);
-		} else {
-			storyDeliveryQueries.setRecipientsSqlite(storyId, recipients, transaction);
-		}
-	}
-}
-
 /** The delivery's recipients the share still reaches, or `null` when it reaches them all. */
 function deliveryRecipientsWithinShare(
 	delivery: Pick<DBStoryDelivery, 'recipientUserIds' | 'recipientGroupIds'>,
@@ -1178,11 +1110,7 @@ export async function getStoryFolderItem(
 	return row ?? null;
 }
 
-export function getStoryFolderItemSqlite(storyId: string, transaction: DBTransaction): { folderId: string } | null {
-	return selectStoryFolderItem(storyId, transaction).get() ?? null;
-}
-
-function* getStoryFolderItemSteps(storyId: string): Steps<{ folderId: string } | null> {
+export function* getStoryFolderItemSteps(storyId: string): Steps<{ folderId: string } | null> {
 	const [item] = yield* rows((executor) => selectStoryFolderItem(storyId, executor));
 	return item ?? null;
 }
