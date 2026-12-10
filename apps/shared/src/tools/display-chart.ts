@@ -17,6 +17,13 @@ export const XAxisTypeEnum = z.enum(['date', 'number', 'category']);
 export const MIN_CHART_HEIGHT = 200;
 export const MAX_CHART_HEIGHT = 2000;
 
+export function clampChartHeight(height: number): number {
+	if (!Number.isFinite(height)) {
+		return MIN_CHART_HEIGHT;
+	}
+	return Math.round(Math.min(MAX_CHART_HEIGHT, Math.max(MIN_CHART_HEIGHT, height)));
+}
+
 export const ValueFormatSchema = z.object({
 	d3_format: z
 		.string()

@@ -84,7 +84,10 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 	const [viewMode, setViewMode] = useState<ViewMode>('chart');
 	const storyIds = useStoryIds();
 	const normalSize = useMemo(() => (document.querySelector('[data-selection-container]') ? true : false), []);
-	const chartHeight = chartConfig?.chart_type === 'kpi_card' ? undefined : chartConfig?.height;
+	const chartHeight =
+		chartConfig?.chart_type === 'kpi_card' || chartConfig?.height === undefined
+			? undefined
+			: displayChart.clampChartHeight(chartConfig.height);
 	const { mutate: logDownload } = useMutation(trpc.analyticsEvent.logChatDownload.mutationOptions());
 
 	const { mutate: addToStory } = useMutation(
@@ -294,7 +297,6 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 
 	const isKpiChartView = viewMode === 'chart' && chartConfig.chart_type === 'kpi_card';
 	const hasFixedAspect = chartConfig.chart_type !== 'kpi_card' && !normalSize && chartHeight === undefined;
-	const hasFixedHeight = hasFixedAspect || chartHeight !== undefined;
 
 	return (
 		<div
@@ -446,11 +448,23 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 			)}
 
 			{viewMode === 'data' ? (
-				<div className='min-h-0 flex-1 overflow-auto'>
+				<div
+					className={cn('min-h-0 overflow-auto', hasFixedAspect && 'flex-1')}
+					style={chartHeight !== undefined ? { height: chartHeight } : undefined}
+				>
 					<SqlResultDisplay output={sourceData} />
 				</div>
 			) : viewMode === 'query' && sqlQuery ? (
-				<SqlQueryDisplay query={sqlQuery} className={cn('min-h-0 flex-1', hasFixedHeight && 'max-h-none')} />
+				chartHeight !== undefined ? (
+					<div className='flex min-h-0 flex-col' style={{ height: chartHeight }}>
+						<SqlQueryDisplay query={sqlQuery} className='min-h-0 flex-1 max-h-none' />
+					</div>
+				) : (
+					<SqlQueryDisplay
+						query={sqlQuery}
+						className={cn('min-h-0 flex-1', hasFixedAspect && 'max-h-none')}
+					/>
+				)
 			) : !isBuiltinChartType(chartConfig.chart_type) ? (
 				<CustomChart config={customChartConfig} data={filteredData} />
 			) : (
@@ -558,7 +572,7 @@ export const ChartDisplay = memo(function ChartDisplay({
 	const height =
 		chartType === 'kpi_card' || requestedHeight === undefined
 			? undefined
-			: Math.max(displayChart.MIN_CHART_HEIGHT, requestedHeight);
+			: displayChart.clampChartHeight(requestedHeight);
 	const fillsAvailableHeight = normalSize || height !== undefined;
 	const containerRef = useRef<HTMLDivElement>(null);
 	const [width, setWidth] = useState(0);

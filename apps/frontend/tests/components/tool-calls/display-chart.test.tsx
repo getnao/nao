@@ -3,6 +3,7 @@
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { stubResizeObserver } from '../../helpers/browser-stubs';
 import { ChartDisplay, DisplayChartToolCall } from '@/components/tool-calls/display-chart';
 
 vi.mock('@/hooks/use-date-format', () => ({
@@ -81,14 +82,7 @@ describe('ChartDisplay', () => {
 	});
 
 	it('marks the left-aligned chart title as a citable title part', () => {
-		vi.stubGlobal(
-			'ResizeObserver',
-			class {
-				observe() {}
-				unobserve() {}
-				disconnect() {}
-			},
-		);
+		stubResizeObserver();
 		vi.spyOn(console, 'warn').mockImplementation(() => {});
 		render(
 			<ChartDisplay
@@ -106,6 +100,27 @@ describe('ChartDisplay', () => {
 		);
 
 		expect(screen.getByText('Revenue by month').getAttribute('data-nao-part')).toBe('title');
+	});
+
+	it.each([
+		[120, '200px'],
+		[600, '600px'],
+		[50000, '2000px'],
+	])('clamps rendered ChartDisplay height %s to %s', (height, expected) => {
+		stubResizeObserver();
+		vi.spyOn(console, 'warn').mockImplementation(() => {});
+		const { container } = render(
+			<ChartDisplay
+				data={[{ month: '2018-01', revenue: 10 }]}
+				chartType='bar'
+				xAxisKey='month'
+				xAxisType='category'
+				series={[{ data_key: 'revenue' }]}
+				height={height}
+			/>,
+		);
+
+		expect((container.firstElementChild as HTMLElement).style.height).toBe(expected);
 	});
 
 	describe('DisplayChartToolCall with invalid persisted parts', () => {

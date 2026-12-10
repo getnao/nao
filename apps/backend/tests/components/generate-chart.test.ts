@@ -101,8 +101,12 @@ describe('renderChartToSvg legend visibility', () => {
 });
 
 describe('renderChartToSvg height', () => {
-	it('uses the height stored in the chart config', () => {
-		expect(render({ height: 720 }, { includeLegend: false })).toContain('viewBox="0 0 800 720"');
+	it.each([
+		[720, 720],
+		[100, 200],
+		[9999, 2000],
+	])('renders config height %s clamped to %s', (height, expected) => {
+		expect(render({ height }, { includeLegend: false })).toContain(`viewBox="0 0 800 ${expected}"`);
 	});
 });
 

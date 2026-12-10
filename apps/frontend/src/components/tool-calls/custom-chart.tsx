@@ -136,11 +136,7 @@ export const CustomChart = React.memo(function CustomChart({
 		<div
 			ref={containerRef}
 			className={config.height === undefined ? 'h-full min-h-64 w-full' : 'w-full'}
-			style={
-				config.height === undefined
-					? undefined
-					: { height: Math.max(displayChart.MIN_CHART_HEIGHT, config.height) }
-			}
+			style={config.height === undefined ? undefined : { height: displayChart.clampChartHeight(config.height) }}
 		/>
 	);
 });

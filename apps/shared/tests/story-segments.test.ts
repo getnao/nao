@@ -629,6 +629,7 @@ describe('splitCodeIntoSegments chart height', () => {
 
 		expect(chartOf(code)?.height).toBe(500);
 		expect(chartOf(code.replace('height="500"', 'height="120"'))?.height).toBe(200);
+		expect(chartOf(code.replace('height="500"', 'height="300.5"'))?.height).toBe(301);
 		expect(chartOf(code.replace('height="500"', 'height="999999"'))?.height).toBe(2000);
 	});
 });

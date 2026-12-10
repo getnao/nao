@@ -147,7 +147,7 @@ function PluginChartBody({ chartType, height, rows, config }: PluginChartBodyPro
 			<div
 				ref={containerRef}
 				className='nao-chart'
-				style={{ height: Math.max(displayChart.MIN_CHART_HEIGHT, height) }}
+				style={{ height: displayChart.clampChartHeight(height) }}
 				hidden={renderError !== null}
 			/>
 		</>

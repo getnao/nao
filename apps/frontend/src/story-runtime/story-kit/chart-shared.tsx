@@ -194,7 +194,7 @@ function ChartBody({ chartType, xAxisKey, height, showLegend, showGrid, options,
 
 	return (
 		<ChartConfigProvider config={pie?.config ?? buildSeriesChartConfig(series, labelize)}>
-			<div className='nao-chart' style={{ height: Math.max(displayChart.MIN_CHART_HEIGHT, height) }}>
+			<div className='nao-chart' style={{ height: displayChart.clampChartHeight(height) }}>
 				<ResponsiveContainer width='100%' height='100%'>
 					{chart}
 				</ResponsiveContainer>
