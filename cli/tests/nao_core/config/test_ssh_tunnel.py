@@ -1,5 +1,6 @@
 import socket
 import threading
+from contextlib import ExitStack
 from io import StringIO
 from types import ModuleType
 from unittest.mock import MagicMock, patch
@@ -223,6 +224,32 @@ def test_bastion_negotiates_hybrid_kex(caplog: pytest.LogCaptureFixture):
     finally:
         client.close()
         server.close()
+
+
+@pytest.mark.parametrize(
+    ("hide_kex_module", "message"),
+    [
+        (True, "Paramiko 5.1 or newer"),
+        (False, "cryptography build with ML-KEM"),
+    ],
+)
+def test_refuses_tunnel_when_hybrid_kex_is_unavailable(hide_kex_module: bool, message: str):
+    forwarder_class = MagicMock()
+    sshtunnel_module = ModuleType("sshtunnel")
+    setattr(sshtunnel_module, "SSHTunnelForwarder", forwarder_class)
+    modules: dict[str, object] = {"sshtunnel": sshtunnel_module}
+    if hide_kex_module:
+        modules["paramiko.kex_mlkem"] = None
+
+    with ExitStack() as stack:
+        stack.enter_context(patch.object(ssh_tunnel, "require_dependency"))
+        stack.enter_context(patch.dict("sys.modules", modules))
+        if not hide_kex_module:
+            stack.enter_context(patch("paramiko.kex_mlkem.KexMLKEM768X25519.is_available", return_value=False))
+        with pytest.raises(RuntimeError, match=message):
+            ssh_tunnel._create_ssh_tunnel(_tunnel_config(), "redshift.internal", 5439, "redshift")
+
+    forwarder_class.assert_not_called()
 
 
 def test_rejects_pasted_private_key_without_bastion_host_key():
