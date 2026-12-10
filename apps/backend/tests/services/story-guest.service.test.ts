@@ -91,6 +91,7 @@ import {
 	assertCanInviteStoryGuests,
 	assertProjectAllowsStoryGuests,
 	canInviteStoryGuests,
+	getGuestCustomStoryMapBoundary,
 	getGuestCustomStoryQueryData,
 	getGuestCustomVersion,
 	getStoryGuestView,
@@ -374,5 +375,22 @@ describe('story guests', () => {
 			'owner-1',
 			rerun,
 		);
+	});
+
+	it.each([
+		['a set the story names', 'sales_areas', true],
+		['another set of the project', 'customer_sites', false],
+	])('loads %s for a guest', async (_label, key, loads) => {
+		mocks.getStoryById.mockResolvedValue({ id: 'story-1', format: 'custom', chatId: 'chat-1', slug: 'app' });
+		mocks.getStoryOwnerId.mockResolvedValue('owner-1');
+		mocks.getCustomStoryVersion.mockResolvedValue({ mapBoundaryKeys: ['sales_areas'] });
+		mocks.readStoryMapBoundary.mockResolvedValue({ geojson: {}, joinProperties: [] });
+		const token = generateStoryGuestToken(GUEST_ID);
+		const guest = await requireVerifiedStoryGuest(GUEST_ID, { [storyGuestCookieName(GUEST_ID)]: token });
+
+		const boundary = await getGuestCustomStoryMapBoundary(guest, key);
+
+		expect(boundary).toEqual(loads ? { geojson: {}, joinProperties: [] } : null);
+		expect(mocks.readStoryMapBoundary).toHaveBeenCalledTimes(loads ? 1 : 0);
 	});
 });
