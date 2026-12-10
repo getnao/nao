@@ -17,7 +17,7 @@ import {
 import { ALLOWED_IMAGE_MEDIA_TYPES, ATTACHMENT_ACCEPT } from '@nao/shared/attachments';
 import { toStoryReferenceMentionId } from '@nao/shared';
 import { story } from '@nao/shared/tools';
-import { hasModifier, isModifierPressed } from '@nao/shared/keyboard-shortcut';
+import { isModifierPressed } from '@nao/shared/keyboard-shortcut';
 import { Button, ChatButton, MicButton } from './ui/button';
 import { SlidingWaveform } from './chat-input-sliding-waveform';
 import {
@@ -50,7 +50,6 @@ import type { AgentHelpers, SubmittedMessage } from '@/hooks/use-agent';
 import type { ChatAllowanceExhaustedScope } from '@/lib/ai';
 import type { StoryReferences } from '@/lib/story-reference';
 import type { QueuedMessage } from '@/types/chat-message-queue';
-import type { FollowUpStep } from '@/stores/follow-up-suggestions';
 import { ContextWindowRing } from '@/components/ui/chat-input-context-window-ring';
 import { SimpleTooltip } from '@/components/ui/tooltip';
 
@@ -75,6 +74,7 @@ import { useChatDraft } from '@/hooks/use-chat-draft';
 import { useCanManagePersonalSkills } from '@/hooks/use-can-manage-personal-skills';
 import { useModelSelection } from '@/hooks/use-model-selection';
 import { useKeyboardShortcuts } from '@/hooks/use-keyboard-shortcuts';
+import { useFollowUpNavigation } from '@/hooks/use-follow-up-navigation';
 import { usePermissions } from '@/hooks/use-permissions';
 import { getShortcut } from '@/lib/keyboard-shortcuts';
 import { matchesShortcut } from '@/lib/platform';
@@ -91,7 +91,6 @@ import { messageQueueStore } from '@/stores/chat-message-queue';
 import { chatInputRestoreStore, useChatInputRestore } from '@/stores/chat-input-restore';
 import { useChatInputFocusRequest } from '@/stores/chat-input-focus';
 import { EMPTY_CHAT_DRAFT } from '@/stores/chat-drafts';
-import { followUpSuggestionsStore, useSyncFollowUpPrompt } from '@/stores/follow-up-suggestions';
 import { ChatPendingCitationStore, chatPendingCitationStore, toMessageCitations } from '@/stores/chat-pending-citation';
 import { useChatPendingCitations } from '@/hooks/use-chat-pending-citation';
 import {
@@ -111,7 +110,6 @@ import { useIsCloud } from '@/hooks/use-nao-mode';
 
 const cycleModelShortcut = getShortcut('cycle-model').shortcut;
 const swapSteerQueueShortcut = getShortcut('swap-steer-queue').shortcut;
-const FOLLOW_UP_STEPS: Partial<Record<string, FollowUpStep>> = { ArrowUp: -1, ArrowDown: 1 };
 const TRIAL_ATTACHMENT_ACCEPT = ALLOWED_IMAGE_MEDIA_TYPES.join(',');
 const TRIAL_DOCUMENTS_DISABLED_REASON = 'Documents can be attached once your project is set up. Images work now.';
 
@@ -686,7 +684,6 @@ function ChatInputBase({
 	);
 	const openCitation = useOpenCitation();
 	const isInputEmpty = !inputText.trim() && !attachmentUpload.hasAttachments;
-	useSyncFollowUpPrompt(chatId, removeCitationTokens(inputText), fillsFromFollowUps);
 
 	const skills = useQuery({ ...trpc.skill.list.queryOptions(), enabled: hasProject });
 	const canManagePersonalSkills = useCanManagePersonalSkills();
@@ -742,18 +739,12 @@ function ChatInputBase({
 		isSwapShortcutRef.current = matchesShortcut(event.nativeEvent, swapSteerQueueShortcut);
 	};
 
-	const selectFollowUp = useCallback(
-		(event: React.KeyboardEvent) => {
-			const step = getFollowUpStep(event);
-			const followUp = step && chatId ? followUpSuggestionsStore.getNext(chatId, step) : undefined;
-			if (followUp === undefined) {
-				return;
-			}
-			event.preventDefault();
-			fillFromFollowUp(followUp);
-		},
-		[chatId, fillFromFollowUp],
-	);
+	const selectFollowUp = useFollowUpNavigation({
+		chatId,
+		prompt: inputText,
+		enabled: fillsFromFollowUps,
+		onSelect: fillFromFollowUp,
+	});
 
 	const handleKeyDown = useCallback(
 		(event: React.KeyboardEvent) => {
@@ -766,11 +757,9 @@ function ChatInputBase({
 				cycleModel();
 				return;
 			}
-			if (fillsFromFollowUps && !event.defaultPrevented) {
-				selectFollowUp(event);
-			}
+			selectFollowUp(event);
 		},
-		[canCycleModels, cycleModel, fillsFromFollowUps, selectFollowUp],
+		[canCycleModels, cycleModel, selectFollowUp],
 	);
 
 	return (
@@ -936,13 +925,6 @@ function ChatInputBase({
 			</form>
 		</div>
 	);
-}
-
-function getFollowUpStep({ nativeEvent }: React.KeyboardEvent): FollowUpStep | undefined {
-	if (nativeEvent.isComposing || nativeEvent.shiftKey || hasModifier(nativeEvent)) {
-		return undefined;
-	}
-	return FOLLOW_UP_STEPS[nativeEvent.key];
 }
 
 function ManagedCreditsLockedComposer({ isExample, onOpen }: { isExample: boolean; onOpen: () => void }) {

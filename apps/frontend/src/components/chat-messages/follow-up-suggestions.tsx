@@ -19,23 +19,33 @@ function FollowUpSuggestionList({ suggestions }: { suggestions: string[] }) {
 	const setPromptCallback = useSetChatInputCallback();
 	const chatId = useChatId();
 	const highlightedIndex = useHighlightedFollowUpIndex(chatId);
+	const listRef = useRef<HTMLDivElement>(null);
 	const buttonRefs = useRef<(HTMLButtonElement | null)[]>([]);
 	const highlightRef = useRef<HTMLDivElement>(null);
 	useShowFollowUpSuggestions(chatId, suggestions);
 
 	useLayoutEffect(() => {
+		const list = listRef.current;
 		const button = buttonRefs.current[highlightedIndex];
 		const highlight = highlightRef.current;
-		if (button && highlight) {
+		if (!list || !button || !highlight) {
+			return;
+		}
+		const moveHighlight = () => {
 			highlight.style.top = `${button.offsetTop}px`;
 			highlight.style.height = `${button.offsetHeight}px`;
-		}
+		};
+		moveHighlight();
+		const resizeObserver = new ResizeObserver(moveHighlight);
+		resizeObserver.observe(list);
+		return () => resizeObserver.disconnect();
 	}, [highlightedIndex]);
 
 	return (
 		<div className='relative isolate'>
 			<div
 				ref={highlightRef}
+				data-slot='follow-up-highlight'
 				aria-hidden
 				className={cn(
 					'pointer-events-none absolute inset-x-0 -z-10 rounded-lg bg-accent dark:bg-accent/50',
@@ -43,7 +53,7 @@ function FollowUpSuggestionList({ suggestions }: { suggestions: string[] }) {
 					highlightedIndex === -1 && 'opacity-0',
 				)}
 			/>
-			<div className='flex flex-col gap-1 stagger-children'>
+			<div ref={listRef} className='flex flex-col gap-1 stagger-children'>
 				<p className='px-3 pb-1 text-sm text-muted-foreground'>
 					Pick a suggestion below to keep going, or ask me anything else.
 				</p>
