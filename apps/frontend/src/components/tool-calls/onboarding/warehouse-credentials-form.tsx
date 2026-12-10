@@ -1,11 +1,16 @@
 import { useForm } from '@tanstack/react-form';
 import { useEffect } from 'react';
+import {
+	isSnowflakeAuthenticationFieldRequired,
+	SNOWFLAKE_AUTH_MODES,
+	WAREHOUSE_SSH_TUNNEL_FIELDS,
+	WAREHOUSE_SSH_TUNNEL_PROVIDERS,
+} from '@nao/shared/warehouse-credentials';
 
 import {
 	getClickHouseDefaultPort,
 	getTrinoDefaultPort,
 	getWarehouseCredentialsDefaults,
-	SNOWFLAKE_AUTH_MODES,
 } from './warehouse-credentials';
 import { providerHasField, SQL_PROVIDER_SETTINGS } from './warehouse-provider-config';
 import type { WarehouseCredentialsFormValues } from './warehouse-credentials';
@@ -246,7 +251,7 @@ export function WarehouseCredentialsForm({
 												name='password'
 												label='Password'
 												placeholder='Enter your password'
-												required={true}
+												required={isSnowflakeAuthenticationFieldRequired(authMode, 'password')}
 											/>
 										)}
 										{authMode === 'private_key' && (
@@ -266,7 +271,10 @@ export function WarehouseCredentialsForm({
 														placeholder={
 															'-----BEGIN PRIVATE KEY-----\n…\n-----END PRIVATE KEY-----'
 														}
-														required={true}
+														required={isSnowflakeAuthenticationFieldRequired(
+															authMode,
+															'private_key',
+														)}
 														rows={6}
 													/>
 												</div>
@@ -278,7 +286,7 @@ export function WarehouseCredentialsForm({
 												name='accessToken'
 												label='Programmatic Access Token'
 												placeholder='Enter your access token'
-												required={true}
+												required={isSnowflakeAuthenticationFieldRequired(authMode, 'token')}
 											/>
 										)}
 									</>
@@ -305,10 +313,7 @@ export function WarehouseCredentialsForm({
 							placeholder='public'
 						/>
 					)}
-					{(provider === 'redshift' ||
-						provider === 'postgres' ||
-						provider === 'mysql' ||
-						provider === 'mssql') && (
+					{WAREHOUSE_SSH_TUNNEL_PROVIDERS.has(provider) && (
 						<>
 							<form.Field name='useSshTunnel'>
 								{(field) => (
@@ -328,57 +333,53 @@ export function WarehouseCredentialsForm({
 								{(enabled) =>
 									enabled && (
 										<>
-											<TextField
-												form={form}
-												name='sshHost'
-												label='Bastion Host'
-												placeholder='bastion.example.com'
-												required={true}
-											/>
-											<TextField
-												form={form}
-												name='sshPort'
-												label='Bastion Port'
-												type='number'
-												placeholder='22'
-												required={true}
-											/>
-											<TextField
-												form={form}
-												name='sshUsername'
-												label='SSH Username'
-												placeholder='nao'
-												required={true}
-											/>
-											<PasswordField
-												form={form}
-												name='sshPrivateKeyPassphrase'
-												label='Private Key Passphrase'
-												hint='(optional)'
-												placeholder='Enter your key passphrase'
-											/>
-											<div className='sm:col-span-2 [&_textarea]:max-h-40 [&_textarea]:field-sizing-fixed [&_textarea]:overflow-y-auto'>
-												<TextareaField
-													form={form}
-													name='sshPrivateKey'
-													label='SSH Private Key'
-													placeholder={
-														'-----BEGIN OPENSSH PRIVATE KEY-----\n…\n-----END OPENSSH PRIVATE KEY-----'
-													}
-													required={true}
-													rows={6}
-												/>
-											</div>
-											<div className='sm:col-span-2'>
-												<TextField
-													form={form}
-													name='sshHostKey'
-													label='Bastion Host Key'
-													hint="The bastion's public SSH host key"
-													placeholder='bastion.example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA…'
-													required={true}
-												/>
-											</div>
+											{WAREHOUSE_SSH_TUNNEL_FIELDS.map((field) => {
+												if (field.input === 'textarea') {
+													return (
+														<div
+															key={field.formKey}
+															className='sm:col-span-2 [&_textarea]:max-h-40 [&_textarea]:field-sizing-fixed [&_textarea]:overflow-y-auto'
+														>
+															<TextareaField
+																form={form}
+																name={field.formKey}
+																label={field.label}
+																placeholder={field.placeholder}
+																required={field.required}
+																rows={field.rows}
+															/>
+														</div>
+													);
+												}
+												const input =
+													field.input === 'password' ? (
+														<PasswordField
+															form={form}
+															name={field.formKey}
+															label={field.label}
+															hint={field.required ? undefined : '(optional)'}
+															placeholder={field.placeholder}
+															required={field.required}
+														/>
+													) : (
+														<TextField
+															form={form}
+															name={field.formKey}
+															label={field.label}
+															hint={field.hint}
+															type={field.input === 'number' ? 'number' : undefined}
+															placeholder={field.placeholder}
+															required={field.required}
+														/>
+													);
+												return field.fullWidth ? (
+													<div key={field.formKey} className='sm:col-span-2'>
+														{input}
+													</div>
+												) : (
+													<div key={field.formKey}>{input}</div>
+												);
+											})}
 										</>
 									)
 								}

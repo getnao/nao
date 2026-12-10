@@ -42,6 +42,7 @@ import * as projectWhatsappLinkQueries from '../queries/project-whatsapp-link.qu
 import * as storyQueries from '../queries/story.queries';
 import * as userQueries from '../queries/user.queries';
 import { resolveSeatedProjectRole } from '../services/cloud-billing-access.service';
+import { createSafeFileAccess, createStrictFileAccess } from '../services/context-explorer-access.service';
 import { getDecisionKeysByLlmProvider } from '../services/decision.service';
 import {
 	type DefaultModelsOverview,
@@ -63,6 +64,7 @@ import { posthog, PostHogEvent } from '../services/posthog';
 import { getMissingProjectEnvVars, reconcileProjectReadiness, updateProjectEnvVars } from '../services/project.service';
 import { isProjectSetupComplete } from '../services/project-readiness.service';
 import { listShareableMembers } from '../services/project-sharing.service';
+import { assertNoProjectSyncWritingFiles } from '../services/project-sync.service';
 import { slackService } from '../services/slack';
 import { isSourceAllowedByOperator, readableSourcesFromSettings } from '../services/source-reader';
 import { resolveDefaultDatabaseId } from '../services/sql-query-tag.service';
@@ -80,7 +82,11 @@ import {
 	seedAllUsersLlmAccess,
 } from '../services/user-group-llm-access.service';
 import {
-	getProjectWarehouseCredentialsSummary,
+	getWarehouseConfigSummary,
+	saveWarehouseConnectionCredentials,
+} from '../services/warehouse-connection-credentials';
+import {
+	getProjectWarehouseCredentialsSummaries,
 	updateProjectGithubContextToken,
 	updateProjectWarehouseCredentials,
 } from '../services/warehouse-credentials';
@@ -96,6 +102,7 @@ import {
 	type ProviderSettings,
 } from '../types/llm';
 import { githubFineGrainedAccessTokenSchema } from '../types/onboarding/warehouse-provisioning';
+import { warehouseConnectionCredentialsUpdateSchema } from '../types/warehouse';
 import { getChatContextUsage } from '../utils/chat-context-usage';
 import { isValidIsoDateString } from '../utils/date';
 import {
@@ -339,6 +346,15 @@ async function validateBoundarySource(url: string): Promise<number> {
 			code: 'BAD_REQUEST',
 			message: `Could not load boundaries from URL: ${error instanceof Error ? error.message : String(error)}`,
 			cause: error,
+		});
+	}
+}
+
+function assertCloudWarehouseCredentialEditing(): void {
+	if (!isCloud) {
+		throw new TRPCError({
+			code: 'FORBIDDEN',
+			message: 'Warehouse credential editing is only available on nao Cloud.',
 		});
 	}
 }
@@ -1700,9 +1716,11 @@ export const projectRoutes = {
 	getEnvVars: adminProtectedProcedure.query(async ({ ctx }) => {
 		const [storedVars, warehouseCredentials] = await Promise.all([
 			projectQueries.getEnvVars(ctx.project.id),
-			getProjectWarehouseCredentialsSummary(ctx.project.id),
+			getProjectWarehouseCredentialsSummaries(ctx.project.id),
 		]);
-		const warehouseCredentialNames = new Set(warehouseCredentials?.fields.map((field) => field.name));
+		const warehouseCredentialNames = new Set(
+			warehouseCredentials.flatMap((credentials) => credentials.fields.map((field) => field.name)),
+		);
 		const requiredVars = (ctx.project.path ? extractRequiredEnvVars(ctx.project.path) : []).filter(
 			(name) => !warehouseCredentialNames.has(name),
 		);
@@ -1714,20 +1732,80 @@ export const projectRoutes = {
 		};
 	}),
 
+	getWarehouseConfigSummaries: adminProtectedProcedure.query(async ({ ctx }) => {
+		assertCloudWarehouseCredentialEditing();
+		if (!ctx.project.path) {
+			return [];
+		}
+
+		const access = await createSafeFileAccess(ctx.project.id, ctx.project.path, ctx.user);
+		if (!access.managedRepository) {
+			return [];
+		}
+		const summary = await getWarehouseConfigSummary(ctx.project.id, access);
+		if (!summary) {
+			return [];
+		}
+
+		return summary.connections.map((connection) => ({
+			...connection,
+			configHash: summary.configHash,
+		}));
+	}),
+
 	updateWarehouseCredentials: adminProtectedProcedure
-		.input(z.object({ values: z.record(z.string(), z.string().min(1)) }))
+		.input(
+			z.object({
+				connectionName: z.string().trim().min(1).max(200),
+				values: z.record(z.string(), z.string().min(1)),
+			}),
+		)
 		.mutation(async ({ ctx, input }) => {
-			await updateProjectWarehouseCredentials(ctx.project.id, input.values);
+			await updateProjectWarehouseCredentials(ctx.project.id, input.connectionName, input.values);
 			await reconcileProjectReadiness(ctx.project.id);
 			void mcpService.refreshProjectConfig(ctx.project.id);
 		}),
 
 	updateGithubContextToken: adminProtectedProcedure
-		.input(z.object({ accessToken: githubFineGrainedAccessTokenSchema.nullable() }))
+		.input(
+			z.object({
+				connectionName: z.string().trim().min(1).max(200),
+				accessToken: githubFineGrainedAccessTokenSchema.nullable(),
+			}),
+		)
 		.mutation(async ({ ctx, input }) => {
-			await updateProjectGithubContextToken(ctx.project.id, input.accessToken);
+			await updateProjectGithubContextToken(ctx.project.id, input.connectionName, input.accessToken);
 			await reconcileProjectReadiness(ctx.project.id);
 			void mcpService.refreshProjectConfig(ctx.project.id);
+		}),
+
+	updateWarehouseConnectionCredentials: adminProtectedProcedure
+		.input(warehouseConnectionCredentialsUpdateSchema)
+		.mutation(async ({ ctx, input }) => {
+			assertCloudWarehouseCredentialEditing();
+			if (!ctx.project.path) {
+				throw new TRPCError({ code: 'BAD_REQUEST', message: 'Project has no configured folder.' });
+			}
+
+			const access = await createStrictFileAccess(ctx.project.id, ctx.project.path, ctx.user);
+			if (!access.managedRepository) {
+				throw new TRPCError({
+					code: 'FORBIDDEN',
+					message: 'Warehouse credentials can only be edited for projects connected through nao.',
+				});
+			}
+			await assertNoProjectSyncWritingFiles(ctx.project.id, ctx.user.id, true);
+			await saveWarehouseConnectionCredentials({
+				projectId: ctx.project.id,
+				access,
+				userId: ctx.user.id,
+				...input,
+			});
+
+			if (access.git.status === 'unavailable') {
+				await reconcileProjectReadiness(ctx.project.id);
+				void mcpService.refreshProjectConfig(ctx.project.id);
+			}
 		}),
 
 	updateEnvVars: adminProtectedProcedure

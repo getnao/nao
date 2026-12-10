@@ -3,6 +3,7 @@ import path from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { commitAll, initRepository } from '../helpers/context-git-fixture';
 import { restoreProcessEnvAfterEach } from '../helpers/process-env-snapshot';
 import { useTemporaryFolders } from '../helpers/temporary-folders';
 import { createTestCaller } from '../helpers/trpc-caller';
@@ -20,6 +21,8 @@ const mocks = vi.hoisted(() => ({
 	renameProject: vi.fn(),
 	canUserAccessStory: vi.fn(),
 	listShareableMembers: vi.fn(),
+	createFileAccess: vi.fn(),
+	assertNoProjectSyncWritingFiles: vi.fn(),
 }));
 
 vi.mock('../../src/env', async (importOriginal) => ({
@@ -29,6 +32,7 @@ vi.mock('../../src/env', async (importOriginal) => ({
 	},
 }));
 vi.mock('../../src/queries/project.queries', () => ({
+	getEnvVars: vi.fn(async () => ({})),
 	getProjectById: vi.fn(async () => project()),
 	getProjectByUserId: vi.fn(async () => project()),
 	getUserRoleInProject: mocks.getUserRoleInProject,
@@ -52,6 +56,17 @@ vi.mock('../../src/queries/story.queries', () => ({
 	canUserAccessStory: mocks.canUserAccessStory,
 }));
 vi.mock('../../src/services/project-sharing.service', () => ({ listShareableMembers: mocks.listShareableMembers }));
+vi.mock('../../src/services/context-explorer-access.service', () => ({
+	createSafeFileAccess: mocks.createFileAccess,
+	createStrictFileAccess: mocks.createFileAccess,
+}));
+vi.mock('../../src/services/project-sync.service', () => ({
+	assertNoProjectSyncWritingFiles: mocks.assertNoProjectSyncWritingFiles,
+}));
+vi.mock('../../src/services/project-runtime-env', () => ({
+	getProjectRuntimeEnvVars: vi.fn(async () => ({})),
+	getProjectEnvVarsBySource: vi.fn(async () => ({ projectEnvVars: {}, warehouseEnvVars: {} })),
+}));
 vi.mock('../../src/queries/project-saved-prompt.queries', () => ({}));
 vi.mock('../../src/queries/project-slack-config.queries', () => ({}));
 vi.mock('../../src/queries/project-teams-config.queries', () => ({}));
@@ -77,6 +92,18 @@ const createTemporaryFolder = useTemporaryFolders();
 
 beforeEach(() => {
 	mocks.getUserRoleInProject.mockResolvedValue('admin');
+	mocks.createFileAccess.mockImplementation(
+		async (projectId: string, projectFolder: string, user: { id: string }) => ({
+			projectFolder,
+			git: {
+				status: 'unavailable',
+				reason: 'no-repo',
+				message: 'No context repository is connected.',
+				repo: null,
+			},
+			draftOwner: { projectId, userId: user.id },
+		}),
+	);
 });
 
 describe('project.regenerateMessagingProviderCode', () => {
@@ -392,6 +419,128 @@ describe('project.getProjectMembersByStoryId', () => {
 			code: 'FORBIDDEN',
 		});
 		expect(mocks.listShareableMembers).not.toHaveBeenCalled();
+	});
+});
+
+describe('project.getWarehouseConfigSummaries', () => {
+	beforeEach(() => {
+		mocks.isCloud = true;
+		mocks.createFileAccess.mockImplementation(
+			async (projectId: string, projectFolder: string, user: { id: string; name: string; email: string }) => ({
+				projectFolder,
+				git: {
+					status: 'unavailable',
+					reason: 'no-repo',
+					message: 'No context repository is connected.',
+					repo: null,
+				},
+				draftOwner: { projectId, userId: user.id },
+				managedRepository: {
+					repoFullName: 'nao-projects/example',
+					author: { name: user.name, email: user.email },
+				},
+			}),
+		);
+	});
+
+	it('returns non-secret warehouse values without exposing credentials', async () => {
+		writeConfig([
+			'project_name: demo',
+			'databases:',
+			'  - name: analytics',
+			'    type: snowflake',
+			'    database: ANALYTICS',
+			'    token: literal-private-token',
+			`    password: "\${{ env('SNOWFLAKE_PASSWORD') }}"`,
+			'    templates: [columns, preview]',
+		]);
+		initRepository(mocks.projectPath);
+		commitAll(mocks.projectPath, 'Initial config');
+
+		const summaries = await caller.getWarehouseConfigSummaries();
+
+		expect(summaries).toEqual([
+			{
+				name: 'analytics',
+				provider: 'snowflake',
+				database: 'ANALYTICS',
+				authenticationMethod: 'programmatic_access_token',
+				sshTunnel: undefined,
+				configHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+				fields: [
+					{
+						name: 'database',
+						label: 'Database Name',
+						configured: true,
+						source: 'literal',
+						value: 'ANALYTICS',
+					},
+					{ name: 'username', label: 'Username', configured: false, source: null, value: null },
+					{ name: 'schema_name', label: 'Default Schema', configured: false, source: null, value: null },
+					{ name: 'warehouse', label: 'Warehouse', configured: false, source: null, value: null },
+					{ name: 'account_id', label: 'Account Identifier', configured: false, source: null, value: null },
+					{ name: 'role', label: 'Role', configured: false, source: null, value: null },
+					{ name: 'password', label: 'Password', configured: true, source: 'env', value: null },
+					{ name: 'private_key', label: 'Private Key', configured: false, source: null, value: null },
+					{
+						name: 'passphrase',
+						label: 'Private Key Passphrase',
+						configured: false,
+						source: null,
+						value: null,
+					},
+					{
+						name: 'token',
+						label: 'Programmatic Access Token',
+						configured: true,
+						source: 'literal',
+						value: null,
+					},
+				],
+			},
+		]);
+		expect(JSON.stringify(summaries)).toContain('ANALYTICS');
+		expect(JSON.stringify(summaries)).not.toContain('literal-private-token');
+		expect(JSON.stringify(summaries)).not.toContain('SNOWFLAKE_PASSWORD');
+	});
+
+	it('hides credential editing for projects without a nao-managed repository', async () => {
+		writeConfig([]);
+		const access = {
+			projectFolder: mocks.projectPath,
+			git: {
+				status: 'unavailable',
+				reason: 'no-repo',
+				message: 'No context repository is connected.',
+				repo: null,
+			},
+			draftOwner: { projectId: 'project-id', userId: CALLER_ID },
+		};
+		mocks.createFileAccess.mockResolvedValueOnce(access);
+
+		await expect(caller.getWarehouseConfigSummaries()).resolves.toEqual([]);
+
+		mocks.createFileAccess.mockResolvedValueOnce(access);
+		await expect(
+			caller.updateWarehouseConnectionCredentials({
+				connectionName: 'analytics',
+				configHash: 'a'.repeat(64),
+				values: { password: 'secret' },
+			}),
+		).rejects.toMatchObject({ code: 'FORBIDDEN' });
+	});
+
+	it('rejects warehouse credential access on self-hosted deployments', async () => {
+		mocks.isCloud = false;
+
+		await expect(caller.getWarehouseConfigSummaries()).rejects.toMatchObject({ code: 'FORBIDDEN' });
+		await expect(
+			caller.updateWarehouseConnectionCredentials({
+				connectionName: 'analytics',
+				configHash: 'a'.repeat(64),
+				values: { password: 'secret' },
+			}),
+		).rejects.toMatchObject({ code: 'FORBIDDEN' });
 	});
 });
 
