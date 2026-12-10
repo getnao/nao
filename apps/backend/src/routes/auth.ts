@@ -35,8 +35,8 @@ export const authRoutes = async (app: App) => {
 				reply.status(response.status);
 				response.headers.forEach((value, key) => reply.header(key, value));
 				reply.send(response.body ? await response.text() : null);
-			} catch (error) {
-				app.log.error(error, 'Authentication Error');
+			} catch {
+				request.log.error('Authentication Error');
 				reply.status(500).send({
 					error: 'Internal authentication error',
 					code: 'AUTH_FAILURE',
