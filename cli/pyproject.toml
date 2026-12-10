@@ -31,6 +31,9 @@ dependencies = [
     # (mssql, postgres, mysql, ...) don't declare it.
     "packaging>=21.3",
     "fastapi>=0.128.0",
+    # fastapi>=0.165 traces every request through opentelemetry-api, and 1.46.0 broke the
+    # get_logger call it makes: every request answers 500. Fixed upstream in 1.46.1.
+    "opentelemetry-api!=1.46.0",
     "uvicorn>=0.40.0",
     "cryptography>=44.0.1",
     "dotenv>=0.9.9",

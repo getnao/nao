@@ -19,6 +19,7 @@ import { Route as DiscordLinkRouteImport } from './routes/discord-link'
 import { Route as ConsentRouteImport } from './routes/consent'
 import { Route as CliLoginRouteImport } from './routes/cli-login'
 import { Route as SidebarLayoutRouteImport } from './routes/_sidebar-layout'
+import { Route as SidebarLayoutSqlEditorRouteImport } from './routes/_sidebar-layout.sql-editor'
 import { Route as SidebarLayoutSettingsRouteImport } from './routes/_sidebar-layout.settings'
 import { Route as SidebarLayoutOnboardingRouteImport } from './routes/_sidebar-layout.onboarding'
 import { Route as SidebarLayoutContextHubRouteImport } from './routes/_sidebar-layout.context-hub'
@@ -136,6 +137,11 @@ const CliLoginRoute = CliLoginRouteImport.update({
 const SidebarLayoutRoute = SidebarLayoutRouteImport.update({
   id: '/_sidebar-layout',
   getParentRoute: () => rootRouteImport,
+} as any)
+const SidebarLayoutSqlEditorRoute = SidebarLayoutSqlEditorRouteImport.update({
+  id: '/sql-editor',
+  path: '/sql-editor',
+  getParentRoute: () => SidebarLayoutRoute,
 } as any)
 const SidebarLayoutSettingsRoute = SidebarLayoutSettingsRouteImport.update({
   id: '/settings',
@@ -550,6 +556,7 @@ export interface FileRoutesByFullPath {
   '/context-hub': typeof SidebarLayoutContextHubRoute
   '/onboarding': typeof SidebarLayoutOnboardingRoute
   '/settings': typeof SidebarLayoutSettingsRouteWithChildren
+  '/sql-editor': typeof SidebarLayoutSqlEditorRoute
   '/$chatId': typeof SidebarLayoutChatLayoutChatIdRoute
   '/automations/$automationId': typeof SidebarLayoutAutomationsAutomationIdRoute
   '/automations/new': typeof SidebarLayoutAutomationsNewRoute
@@ -627,6 +634,7 @@ export interface FileRoutesByTo {
   '/signup': typeof SignupRoute
   '/context-hub': typeof SidebarLayoutContextHubRoute
   '/onboarding': typeof SidebarLayoutOnboardingRoute
+  '/sql-editor': typeof SidebarLayoutSqlEditorRoute
   '/$chatId': typeof SidebarLayoutChatLayoutChatIdRoute
   '/automations/$automationId': typeof SidebarLayoutAutomationsAutomationIdRoute
   '/automations/new': typeof SidebarLayoutAutomationsNewRoute
@@ -702,6 +710,7 @@ export interface FileRoutesById {
   '/_sidebar-layout/context-hub': typeof SidebarLayoutContextHubRoute
   '/_sidebar-layout/onboarding': typeof SidebarLayoutOnboardingRoute
   '/_sidebar-layout/settings': typeof SidebarLayoutSettingsRouteWithChildren
+  '/_sidebar-layout/sql-editor': typeof SidebarLayoutSqlEditorRoute
   '/_sidebar-layout/_chat-layout/$chatId': typeof SidebarLayoutChatLayoutChatIdRoute
   '/_sidebar-layout/automations/$automationId': typeof SidebarLayoutAutomationsAutomationIdRoute
   '/_sidebar-layout/automations/new': typeof SidebarLayoutAutomationsNewRoute
@@ -783,6 +792,7 @@ export interface FileRouteTypes {
     | '/context-hub'
     | '/onboarding'
     | '/settings'
+    | '/sql-editor'
     | '/$chatId'
     | '/automations/$automationId'
     | '/automations/new'
@@ -860,6 +870,7 @@ export interface FileRouteTypes {
     | '/signup'
     | '/context-hub'
     | '/onboarding'
+    | '/sql-editor'
     | '/$chatId'
     | '/automations/$automationId'
     | '/automations/new'
@@ -934,6 +945,7 @@ export interface FileRouteTypes {
     | '/_sidebar-layout/context-hub'
     | '/_sidebar-layout/onboarding'
     | '/_sidebar-layout/settings'
+    | '/_sidebar-layout/sql-editor'
     | '/_sidebar-layout/_chat-layout/$chatId'
     | '/_sidebar-layout/automations/$automationId'
     | '/_sidebar-layout/automations/new'
@@ -1084,6 +1096,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/'
       preLoaderRoute: typeof SidebarLayoutRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    '/_sidebar-layout/sql-editor': {
+      id: '/_sidebar-layout/sql-editor'
+      path: '/sql-editor'
+      fullPath: '/sql-editor'
+      preLoaderRoute: typeof SidebarLayoutSqlEditorRouteImport
+      parentRoute: typeof SidebarLayoutRoute
     }
     '/_sidebar-layout/settings': {
       id: '/_sidebar-layout/settings'
@@ -1797,6 +1816,7 @@ interface SidebarLayoutRouteChildren {
   SidebarLayoutContextHubRoute: typeof SidebarLayoutContextHubRoute
   SidebarLayoutOnboardingRoute: typeof SidebarLayoutOnboardingRoute
   SidebarLayoutSettingsRoute: typeof SidebarLayoutSettingsRouteWithChildren
+  SidebarLayoutSqlEditorRoute: typeof SidebarLayoutSqlEditorRoute
   SidebarLayoutAutomationsAutomationIdRoute: typeof SidebarLayoutAutomationsAutomationIdRoute
   SidebarLayoutAutomationsNewRoute: typeof SidebarLayoutAutomationsNewRoute
   SidebarLayoutSharedChatShareIdRoute: typeof SidebarLayoutSharedChatShareIdRoute
@@ -1816,6 +1836,7 @@ const SidebarLayoutRouteChildren: SidebarLayoutRouteChildren = {
   SidebarLayoutContextHubRoute: SidebarLayoutContextHubRoute,
   SidebarLayoutOnboardingRoute: SidebarLayoutOnboardingRoute,
   SidebarLayoutSettingsRoute: SidebarLayoutSettingsRouteWithChildren,
+  SidebarLayoutSqlEditorRoute: SidebarLayoutSqlEditorRoute,
   SidebarLayoutAutomationsAutomationIdRoute:
     SidebarLayoutAutomationsAutomationIdRoute,
   SidebarLayoutAutomationsNewRoute: SidebarLayoutAutomationsNewRoute,

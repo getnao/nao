@@ -144,6 +144,40 @@ describe('group shared budget enforcement', () => {
 		await expect(checkBudgetStatus('project-id', 'openai', 'user-id')).resolves.toEqual({
 			level: 'warning',
 			message: expect.stringContaining('Your Analysts group has used 85% of its shared budget'),
+			tightest: expect.objectContaining({ label: 'Analysts shared budget', spendUsd: 850, limitUsd: 1000 }),
+		});
+	});
+
+	it('reports the budget the member is closest to exhausting, even under the warning threshold', async () => {
+		mocks.resolveGroupSharedBudgetUsages.mockResolvedValue([groupUsage(300)]);
+
+		await expect(checkBudgetStatus('project-id', 'openai', 'user-id')).resolves.toEqual({
+			level: 'ok',
+			message: null,
+			tightest: {
+				label: 'Analysts shared budget',
+				spendUsd: 300,
+				limitUsd: 1000,
+				resetLabel: 'on Sunday, November 1',
+			},
+		});
+	});
+
+	it('reports no budget when the only one is unlimited', async () => {
+		mocks.resolveMemberBudgetUsage.mockResolvedValue({
+			limitUsd: 0,
+			source: 'default',
+			spendUsd: 40,
+			ratio: 0,
+			period: 'month',
+			resetsAt: new Date('2026-11-01T00:00:00.000Z'),
+		});
+		mocks.resolveGroupSharedBudgetUsages.mockResolvedValue([]);
+
+		await expect(checkBudgetStatus('project-id', 'openai', 'user-id')).resolves.toEqual({
+			level: 'ok',
+			message: null,
+			tightest: null,
 		});
 	});
 });

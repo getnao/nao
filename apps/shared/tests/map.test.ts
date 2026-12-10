@@ -13,7 +13,6 @@ import {
 	choroplethOpacity,
 	choroplethOpacityExpression,
 	choroplethTooltipKeys,
-	choroplethValueDomain,
 	computeMapBounds,
 	describeBoundarySource,
 	indexBoundaries,
@@ -343,29 +342,6 @@ describe('choroplethOpacityExpression', () => {
 		const mid = (CHOROPLETH_MIN_OPACITY + CHOROPLETH_MAX_OPACITY) / 2;
 		expect(choroplethOpacityExpression({ min: 5, max: 5 })).toBe(mid);
 		expect(choroplethOpacityExpression(null)).toBe(mid);
-	});
-});
-
-describe('choroplethValueDomain', () => {
-	const entry = (value: number | null, region: string | null, geometry: Record<string, unknown> | null = null) => ({
-		region,
-		value,
-		geometry,
-		row: {},
-	});
-
-	it('spans the values of entries that can be shaded', () => {
-		const entries = [entry(10, 'fr'), entry(30, 'de'), entry(20, null, { type: 'Point', coordinates: [1, 2] })];
-		expect(choroplethValueDomain(entries)).toEqual({ min: 10, max: 30 });
-	});
-
-	it('excludes entries with neither a region nor a geometry so live and export scales match', () => {
-		const entries = [entry(10, 'fr'), entry(999, null)];
-		expect(choroplethValueDomain(entries)).toEqual({ min: 10, max: 10 });
-	});
-
-	it('returns null when nothing can be shaded', () => {
-		expect(choroplethValueDomain([entry(5, null), entry(null, 'fr')])).toBeNull();
 	});
 });
 

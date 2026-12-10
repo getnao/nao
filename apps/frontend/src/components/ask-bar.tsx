@@ -48,6 +48,7 @@ export interface AskMessage {
 
 const NO_SESSION: AskSession = { chatId: null, citations: [], isPanelOpen: false };
 const ASK_ERROR_MESSAGE = "Couldn't ask this question. Try again.";
+const ASK_BAR_INSET_PROPERTY = '--ask-bar-inset';
 
 /**
  * A floating input at the bottom of the page: asking opens the conversation in a panel beside the content;
@@ -202,17 +203,45 @@ export function AskBar({
 }
 
 function FloatingBar({ isHidden, children }: { isHidden: boolean; children: ReactNode }) {
+	const barRef = useAskBarInset();
 	return (
 		<div
+			ref={barRef}
 			data-selection-ignore
 			className={cn(
-				'pointer-events-none absolute inset-x-0 bottom-0 z-20 flex justify-center px-4 pb-4',
+				'pointer-events-none absolute inset-x-0 bottom-0 z-20 flex justify-center p-4',
 				isHidden && 'hidden',
 			)}
 		>
 			<div className='pointer-events-auto flex w-full max-w-2xl flex-col items-center gap-2'>{children}</div>
 		</div>
 	);
+}
+
+/**
+ * Publishes the height of the bar as `--ask-bar-inset` on its container, so the content beside it can scroll
+ * out from under the bar however tall its citations, input or status make it.
+ */
+function useAskBarInset() {
+	const barRef = useRef<HTMLDivElement>(null);
+
+	useEffect(() => {
+		const bar = barRef.current;
+		const container = bar?.parentElement;
+		if (!bar || !container) {
+			return;
+		}
+		const observer = new ResizeObserver(() => {
+			container.style.setProperty(ASK_BAR_INSET_PROPERTY, `${bar.offsetHeight}px`);
+		});
+		observer.observe(bar);
+		return () => {
+			observer.disconnect();
+			container.style.removeProperty(ASK_BAR_INSET_PROPERTY);
+		};
+	}, []);
+
+	return barRef;
 }
 
 /** Sends the first message once the new conversation is mounted. */

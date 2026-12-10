@@ -3,11 +3,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import {
+	columnSecurityTableKey,
 	type DatabaseContextAccess,
 	DEFAULT_USER_GROUP_NAME,
 	type DocsContextAccess,
 	type FilesContextAccess,
 	type FileTreeGrant,
+	isDatabaseContextTableGranted,
 	isMicrosoftEntraGroupId,
 	MAX_PRELOADED_SKILLS,
 	type McpAccess,
@@ -15,11 +17,15 @@ import {
 	normalizeFileTreeAccess,
 	normalizeFileTreePath,
 	normalizeMcpAccess,
+	normalizeProjectColumnSecurity,
+	normalizeProjectRowSecurity,
 	normalizeSkillsAccess,
 	normalizeUserGroupColumnPolicies,
 	normalizeUserGroupRowPolicies,
 	normalizeUserGroupSsoMappings,
 	PROJECT_SHARING_PERMISSIONS,
+	type ProjectColumnSecurity,
+	type ProjectRowSecurity,
 	type ProjectSharingPermission,
 	ROW_SECURITY_COMBINATORS,
 	ROW_SECURITY_MAX_CONDITIONS,
@@ -42,7 +48,7 @@ import matter from 'gray-matter';
 import { parse } from 'yaml';
 import { z } from 'zod';
 
-import { getDatabaseContextCatalog } from '../agents/user-rules';
+import { type DatabaseContextCatalog, getDatabaseContextCatalog } from '../agents/user-rules';
 import { getDocsContextCatalog, getFilesContextCatalog } from './file-tree-catalog.service';
 
 export const GROUPS_CONFIG_FILENAME = 'groups.yaml';
@@ -235,14 +241,26 @@ const rowPolicySchema = z.discriminatedUnion('access', [
 	]),
 ]);
 
-const columnPolicySchema = z
+const columnNamesSchema = z
+	.array(contextNameSchema)
+	.min(1)
+	.max(256)
+	.refine((columns) => new Set(columns).size === columns.length, 'Columns must be unique.');
+
+const columnPolicySchema = z.object({ ...tableIdentityShape, granted_columns: columnNamesSchema }).strict();
+
+const protectedTablesSchema = z
 	.object({
-		...tableIdentityShape,
-		granted_columns: z
-			.array(contextNameSchema)
-			.min(1)
-			.max(256)
-			.refine((columns) => new Set(columns).size === columns.length, 'Granted columns must be unique.'),
+		rows: z
+			.array(z.object({ ...tableIdentityShape, filter_columns: columnNamesSchema }).strict())
+			.max(MAX_GRANTS)
+			.refine(hasUniqueTables, 'Each table can only be listed once in protected_tables.rows.')
+			.default([]),
+		columns: z
+			.array(z.object({ ...tableIdentityShape, hidden_columns: columnNamesSchema }).strict())
+			.max(MAX_GRANTS)
+			.refine(hasUniqueTables, 'Each table can only be listed once in protected_tables.columns.')
+			.default([]),
 	})
 	.strict();
 
@@ -292,13 +310,7 @@ const groupEntrySchema = z
 const fileSchema = z
 	.object({
 		groups: z.array(groupEntrySchema).max(MAX_GROUPS),
-		protected_tables: z
-			.unknown()
-			.refine(
-				(value) => value === null || value === undefined,
-				'Protected tables are not managed by groups.yaml. Configure them in the security settings.',
-			)
-			.optional(),
+		protected_tables: protectedTablesSchema.nullish(),
 		budget: z
 			.unknown()
 			.refine(
@@ -361,9 +373,16 @@ export interface NormalizedConfiguredUserGroup extends NormalizedUserGroupSettin
 	ssoMappings: UserGroupSsoMappings;
 }
 
+export interface ProtectedTables {
+	columnSecurity: ProjectColumnSecurity;
+	rowSecurity: ProjectRowSecurity;
+}
+
 export interface NormalizedUserGroupsConfig {
 	allUsers: NormalizedUserGroupSettings;
 	groups: NormalizedConfiguredUserGroup[];
+	/** Null when groups.yaml has no protected_tables section, so the last applied tables stay in place. */
+	protectedTables: ProtectedTables | null;
 	hash: string;
 }
 
@@ -391,11 +410,19 @@ export function lintGroupsConfig(projectPath: string, config: NormalizedUserGrou
 		{ id: ALL_USERS_GROUP_ID, settings: config.allUsers },
 		...config.groups.map((group) => ({ id: group.configId, settings: group })),
 	];
+	const catalog = getDatabaseContextCatalog(realProjectPath, { fresh: true });
 	const issues = [
-		...findUnknownDatabaseGrants(realProjectPath, settings),
+		...findUnknownDatabaseGrants(catalog, settings),
 		...findUnknownFileGrants(realProjectPath, settings),
 		...findUnknownMcpGrants(realProjectPath, settings),
 		...findUnknownSkills(realProjectPath, settings),
+		...findColumnPoliciesWithoutAccess(settings),
+		...(config.protectedTables
+			? [
+					...findUnknownProtectedTables(catalog, config.protectedTables),
+					...findPoliciesOutsideProtectedTables(config.protectedTables, settings),
+				]
+			: []),
 	];
 	if (issues.length > 0) {
 		throw new GroupsConfigError(issues.join('\n'));
@@ -419,7 +446,7 @@ export function parseGroupsConfig(source: string, filename = GROUPS_CONFIG_FILEN
 	if (!result.success) {
 		throw new GroupsConfigError(formatSchemaIssues(result.error, document));
 	}
-	return normalizeGroupsConfig(result.data.groups);
+	return normalizeGroupsConfig(result.data.groups, toProtectedTables(result.data.protected_tables));
 }
 
 export function deriveConfigId(name: string): string {
@@ -467,7 +494,10 @@ export function toSnakeCase(value: string): string {
 	return value.replaceAll('-', '_').replaceAll(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
 }
 
-function normalizeGroupsConfig(entries: GroupEntry[]): NormalizedUserGroupsConfig {
+function normalizeGroupsConfig(
+	entries: GroupEntry[],
+	protectedTables: ProtectedTables | null,
+): NormalizedUserGroupsConfig {
 	const issues: string[] = [];
 	const seen = new Set<string>();
 	for (const entry of entries) {
@@ -510,8 +540,40 @@ function normalizeGroupsConfig(entries: GroupEntry[]): NormalizedUserGroupsConfi
 	if (issues.length > 0) {
 		throw new GroupsConfigError(issues.join('\n'));
 	}
-	const normalized = { allUsers: toNormalizedSettings(allUsersSettings), groups };
-	return { ...normalized, hash: createHash('sha256').update(JSON.stringify(normalized)).digest('hex') };
+	const normalized = {
+		allUsers: toNormalizedSettings(allUsersSettings),
+		groups,
+		...(protectedTables && { protectedTables }),
+	};
+	return {
+		...normalized,
+		protectedTables,
+		hash: createHash('sha256').update(JSON.stringify(normalized)).digest('hex'),
+	};
+}
+
+function toProtectedTables(section: z.infer<typeof protectedTablesSchema> | null | undefined): ProtectedTables | null {
+	if (!section) {
+		return null;
+	}
+	return {
+		columnSecurity: normalizeProjectColumnSecurity({
+			version: 1,
+			tables: section.columns.map(({ database_type: databaseType, hidden_columns, ...table }) => ({
+				...table,
+				databaseType,
+				restrictedColumns: hidden_columns,
+			})),
+		}),
+		rowSecurity: normalizeProjectRowSecurity({
+			version: 1,
+			tables: section.rows.map(({ database_type: databaseType, filter_columns, ...table }) => ({
+				...table,
+				databaseType,
+				constraintColumns: filter_columns,
+			})),
+		}),
+	};
 }
 
 function formatSchemaIssues(error: z.ZodError, document: unknown): string {
@@ -698,6 +760,10 @@ function tableKey(table: { database_type: string; database: string; schema: stri
 	return [table.database_type.toLowerCase(), table.database, table.schema, table.table].join('\0');
 }
 
+function hasUniqueTables(tables: Parameters<typeof tableKey>[0][]): boolean {
+	return new Set(tables.map(tableKey)).size === tables.length;
+}
+
 function snakeCaseAll<T extends string>(values: readonly T[]): [string, ...string[]] {
 	return values.map(toSnakeCase) as [string, ...string[]];
 }
@@ -708,8 +774,7 @@ function uniqueSorted<T extends string>(values: readonly T[]): T[] {
 
 type NamedSettings = { id: string; settings: NormalizedUserGroupSettings };
 
-function findUnknownDatabaseGrants(projectPath: string, groups: NamedSettings[]): string[] {
-	const catalog = getDatabaseContextCatalog(projectPath, { fresh: true });
+function findUnknownDatabaseGrants(catalog: DatabaseContextCatalog, groups: NamedSettings[]): string[] {
 	return groups.flatMap(({ id, settings }) =>
 		settings.databaseAccess.mode === 'all'
 			? []
@@ -736,6 +801,83 @@ function findUnknownDatabaseGrants(projectPath: string, groups: NamedSettings[])
 								.join('.')} in access.databases. Run nao sync first.`,
 					),
 	);
+}
+
+function findColumnPoliciesWithoutAccess(groups: NamedSettings[]): string[] {
+	return groups.flatMap(({ id, settings }) =>
+		settings.columnPolicies.policies
+			.filter((policy) => !isDatabaseContextTableGranted(settings.databaseAccess, policy))
+			.map(
+				(policy) => `"${id}": policies.columns on ${formatTable(policy)} needs that table in access.databases.`,
+			),
+	);
+}
+
+function findUnknownProtectedTables(catalog: DatabaseContextCatalog, protectedTables: ProtectedTables): string[] {
+	return [
+		...protectedTables.rowSecurity.tables.map((table) => ({
+			section: 'protected_tables.rows',
+			table,
+			columns: table.constraintColumns,
+		})),
+		...protectedTables.columnSecurity.tables.map((table) => ({
+			section: 'protected_tables.columns',
+			table,
+			columns: table.restrictedColumns,
+		})),
+	].flatMap(({ section, table, columns }) => {
+		const object = catalog.objects.find(
+			(candidate) => columnSecurityTableKey(candidate) === columnSecurityTableKey(table),
+		);
+		if (!object) {
+			return [`${section}: unknown table ${formatTable(table)}. Run nao sync first.`];
+		}
+		const known = new Set(object.columns);
+		return columns
+			.filter((column) => !known.has(column))
+			.map((column) => `${section}: unknown column ${column} on ${formatTable(table)}.`);
+	});
+}
+
+function findPoliciesOutsideProtectedTables(protectedTables: ProtectedTables, groups: NamedSettings[]): string[] {
+	const hiddenColumns = new Map(
+		protectedTables.columnSecurity.tables.map((table) => [columnSecurityTableKey(table), table.restrictedColumns]),
+	);
+	const constraintColumns = new Map(
+		protectedTables.rowSecurity.tables.map((table) => [columnSecurityTableKey(table), table.constraintColumns]),
+	);
+	return groups.flatMap(({ id, settings }) => [
+		...settings.columnPolicies.policies.flatMap((policy) => {
+			const hidden = hiddenColumns.get(columnSecurityTableKey(policy));
+			if (!hidden) {
+				return [
+					`"${id}": policies.columns on ${formatTable(policy)} needs that table in protected_tables.columns.`,
+				];
+			}
+			return policy.grantedColumns
+				.filter((column) => !hidden.includes(column))
+				.map(
+					(column) => `"${id}": granted column ${column} on ${formatTable(policy)} is not in hidden_columns.`,
+				);
+		}),
+		...settings.rowPolicies.policies.flatMap((policy) => {
+			const allowed = constraintColumns.get(columnSecurityTableKey(policy));
+			if (!allowed) {
+				return [`"${id}": policies.rows on ${formatTable(policy)} needs that table in protected_tables.rows.`];
+			}
+			const conditions = policy.access === 'predicate' && policy.mode === 'guided' ? policy.conditions : [];
+			return conditions
+				.filter((condition) => !allowed.includes(condition.column))
+				.map(
+					(condition) =>
+						`"${id}": row condition on ${condition.column} in ${formatTable(policy)} is not in filter_columns.`,
+				);
+		}),
+	]);
+}
+
+function formatTable(table: { databaseType: string; database: string; schema: string; table: string }): string {
+	return [table.databaseType, table.database, table.schema, table.table].join('.');
 }
 
 function findUnknownFileGrants(projectPath: string, groups: NamedSettings[]): string[] {

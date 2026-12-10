@@ -6,6 +6,8 @@ import {
 import { readFileSync, statSync } from 'fs';
 import { join } from 'path';
 
+import { readProjectFile } from '../utils/project-file';
+
 type ColumnCatalogDocument = {
 	version?: unknown;
 	schemas?: Record<string, Record<string, Array<{ name?: unknown; type?: unknown }>>>;
@@ -45,11 +47,28 @@ export function renderColumnSecurityTableFile(
 	return renderSafeTableColumns(projectFolder, table, policy.deniedColumns);
 }
 
+/** The synced columns.md without the denied columns, or a minimal file rebuilt from the column catalog when it cannot be filtered safely. */
 export function renderSafeTableColumns(
 	projectFolder: string,
 	table: DatabaseContextTableIdentity,
 	deniedColumns: readonly string[],
 ): string | null {
+	const catalogColumns = readCatalogColumns(projectFolder, table);
+	if (!catalogColumns) {
+		return null;
+	}
+	const columnNames = catalogColumns.map((column) => column.name);
+	return (
+		filterColumnsFile(readColumnsFile(projectFolder, table), columnNames, deniedColumns) ??
+		renderCatalogColumns(table, catalogColumns, deniedColumns)
+	);
+}
+
+/** Columns recorded by `nao sync` in `.meta/databases/.../columns.json`, or null for projects synced before it existed. */
+export function readCatalogColumns(
+	projectFolder: string,
+	table: DatabaseContextTableIdentity,
+): Array<{ name: string; type: string }> | null {
 	const catalogPath = join(
 		projectFolder,
 		'.meta',
@@ -66,11 +85,143 @@ export function renderSafeTableColumns(
 	if (!Array.isArray(columns)) {
 		return null;
 	}
-	const denied = new Set(deniedColumns);
-	const allowed = columns.filter(
+	return columns.filter(
 		(column): column is { name: string; type: string } =>
-			typeof column.name === 'string' && typeof column.type === 'string' && !denied.has(column.name),
+			typeof column.name === 'string' && typeof column.type === 'string',
 	);
+}
+
+export function resetColumnCatalogCacheForTesting(): void {
+	columnCatalogCache.clear();
+}
+
+function readColumnsFile(projectFolder: string, table: DatabaseContextTableIdentity): string | null {
+	try {
+		return readProjectFile(
+			projectFolder,
+			join(
+				'databases',
+				`type=${table.databaseType}`,
+				`database=${table.database}`,
+				`schema=${table.schema}`,
+				`table=${table.table}`,
+				'columns.md',
+			),
+		);
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * Drops the denied column bullets, with their wrapped lines and nested fields, and every other section naming
+ * a denied column. Returns null when the columns do not line up with the catalog or the result would still name
+ * a denied column, so callers fall back to the catalog.
+ */
+function filterColumnsFile(
+	source: string | null,
+	catalogColumns: readonly string[],
+	deniedColumns: readonly string[],
+): string | null {
+	if (source === null) {
+		return null;
+	}
+	const sections = splitSections(source);
+	const columnsIndex = sections.findIndex(([heading]) => isColumnsHeading(heading));
+	const columnLines =
+		columnsIndex === -1 ? null : removeColumnBullets(sections[columnsIndex], catalogColumns, deniedColumns);
+	if (!columnLines) {
+		return null;
+	}
+	const content = sections
+		.flatMap((lines, index) => {
+			if (index === 0) {
+				return lines;
+			}
+			if (index === columnsIndex) {
+				return columnLines;
+			}
+			return lines.some((line) => mentionsAnyColumn(line, deniedColumns)) ? [] : lines;
+		})
+		.join('\n');
+	return mentionsAnyColumn(content, deniedColumns) ? null : content;
+}
+
+function splitSections(source: string): string[][] {
+	const sections: string[][] = [[]];
+	for (const line of source.split('\n')) {
+		if (line.startsWith('## ')) {
+			sections.push([]);
+		}
+		sections[sections.length - 1].push(line);
+	}
+	return sections;
+}
+
+function isColumnsHeading(line: string | undefined): boolean {
+	return line !== undefined && /^## Columns \(\d+\)\s*$/.test(line);
+}
+
+/**
+ * A column only ends at the bullet of the next catalog column, so wrapped descriptions can't end it early.
+ * Any other column bullet makes the boundary ambiguous and returns null.
+ */
+function removeColumnBullets(
+	lines: string[],
+	catalogColumns: readonly string[],
+	deniedColumns: readonly string[],
+): string[] | null {
+	const kept: string[] = [];
+	let nextColumn = 0;
+	let isDenied = false;
+	for (const line of lines.slice(1)) {
+		if (nextColumn < catalogColumns.length && isColumnBullet(line, catalogColumns[nextColumn])) {
+			isDenied = deniedColumns.includes(catalogColumns[nextColumn]);
+			nextColumn++;
+		} else if (catalogColumns.some((column) => isColumnBullet(line, column))) {
+			return null;
+		}
+		if (!isDenied) {
+			kept.push(line);
+		}
+	}
+	if (nextColumn !== catalogColumns.length) {
+		return null;
+	}
+	const columnCount = catalogColumns.filter((column) => !deniedColumns.includes(column)).length;
+	return [`## Columns (${columnCount})`, ...kept];
+}
+
+function isColumnBullet(line: string, column: string): boolean {
+	return [column, `\`${column.replaceAll('`', '``')}\``, `"${column.replaceAll('"', '""')}"`].some((name) =>
+		line.startsWith(`- ${name} (`),
+	);
+}
+
+function mentionsAnyColumn(text: string, columns: readonly string[]): boolean {
+	return columns.some((column) => mentionsWord(text, column));
+}
+
+function mentionsWord(text: string, word: string): boolean {
+	for (let index = text.indexOf(word); index !== -1; index = text.indexOf(word, index + 1)) {
+		if (!isWordCharacter(text[index - 1]) && !isWordCharacter(text[index + word.length])) {
+			return true;
+		}
+	}
+	return false;
+}
+
+function isWordCharacter(character: string | undefined): boolean {
+	return character !== undefined && /\w/.test(character);
+}
+
+function renderCatalogColumns(
+	table: DatabaseContextTableIdentity,
+	columns: ReadonlyArray<{ name: string; type: string }>,
+	deniedColumns: readonly string[],
+): string {
+	const denied = new Set(deniedColumns);
+	const allowed = columns.filter((column) => !denied.has(column.name));
 	return [
 		`# ${table.table}`,
 		'',
@@ -80,10 +231,6 @@ export function renderSafeTableColumns(
 		'',
 		...allowed.map((column) => `- ${column.name} (${column.type})`),
 	].join('\n');
-}
-
-export function resetColumnCatalogCacheForTesting(): void {
-	columnCatalogCache.clear();
 }
 
 function getColumnCatalogDocument(catalogPath: string): ColumnCatalogDocument | null {

@@ -230,10 +230,11 @@ describe('StoryHeader editing subheader', () => {
 		expect(screen.getByRole('button', { name: /save/i })).toBeDefined();
 	});
 
-	it('hides save controls in Preview mode', () => {
+	it('hides save controls in Preview mode when the story is clean', () => {
 		renderHeader({ viewMode: 'preview' });
 
 		expect(screen.queryByText('Editing')).toBeNull();
+		expect(screen.queryByText('Unsaved changes')).toBeNull();
 		expect(screen.queryByRole('button', { name: /save/i })).toBeNull();
 	});
 
@@ -242,6 +243,58 @@ describe('StoryHeader editing subheader', () => {
 
 		expect(screen.getByText('Editing code')).toBeDefined();
 		expect(screen.getByRole('button', { name: /save/i })).toBeDefined();
+	});
+
+	it('keeps save controls in Preview when the code draft is dirty', () => {
+		renderHeader({ viewMode: 'preview', isCodeDirty: true });
+
+		expect(screen.getByText('Unsaved changes')).toBeDefined();
+		expect(screen.getByRole('button', { name: /save/i })).toBeDefined();
+		expect(screen.getByRole('button', { name: /cancel/i })).toBeDefined();
+	});
+
+	it('keeps save controls on App when custom files are unsaved', () => {
+		const onSave = vi.fn();
+		const onDiscard = vi.fn();
+		render(
+			<TooltipProvider>
+				<StoryHeader
+					title='Revenue'
+					chatId='chat-1'
+					storySlug='revenue'
+					allStories={[]}
+					onSwitchStory={vi.fn()}
+					viewMode='app'
+					onViewModeChange={vi.fn()}
+					unsavedFiles={{ count: 1, onSave, onDiscard }}
+					currentVersion={1}
+					versions={[]}
+					onSelectVersion={vi.fn()}
+					isViewingLatest
+					onRestore={vi.fn()}
+					onShare={vi.fn()}
+					onOpenAnalytics={vi.fn()}
+					onEnlarge={vi.fn()}
+					isShared={false}
+					isAgentRunning={false}
+					isStoryUpdating={false}
+					isReadonlyMode={false}
+					isLive={false}
+					isRefreshing={false}
+					isLiveUpdating={false}
+					onRefreshData={vi.fn()}
+					onOpenLiveSettings={vi.fn()}
+					onClose={vi.fn()}
+				/>
+			</TooltipProvider>,
+		);
+
+		expect(screen.getByText('1 unsaved file')).toBeDefined();
+		fireEvent.click(screen.getByRole('button', { name: /save & publish/i }));
+		fireEvent.click(screen.getByRole('button', { name: /discard/i }));
+
+		expect(onSave).toHaveBeenCalledOnce();
+		expect(onDiscard).toHaveBeenCalledOnce();
 	});
 });
 

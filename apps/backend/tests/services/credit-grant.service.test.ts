@@ -28,7 +28,6 @@ import * as userQueries from '../../src/queries/user.queries';
 import {
 	activateUserJoinCandidates,
 	reconcileCreditGrants,
-	reconcileOrganizationSetupGrant,
 	reconcileOrganizationSetupGrants,
 	recordOrganizationJoinCandidate,
 	recordOrganizationSetupCandidate,
@@ -70,8 +69,8 @@ describe('automatic credit grants', () => {
 			.update(s.project)
 			.set({ envVars: { DATABASE_URL: 'sqlite:///warehouse.db' } })
 			.where(eq(s.project.id, 'setup-project'));
-		await reconcileOrganizationSetupGrant('setup-project');
-		await reconcileOrganizationSetupGrant('setup-project');
+		await reconcileOrganizationSetupGrants();
+		await reconcileOrganizationSetupGrants();
 
 		expect(await getCreditSummary('setup-org')).toEqual({
 			balanceMicroUsd: 20_000_000,
@@ -238,7 +237,7 @@ describe('automatic credit grants', () => {
 			.update(s.project)
 			.set({ envVars: { DATABASE_URL: 'sqlite:///warehouse.db' } })
 			.where(eq(s.project.id, 'pending-project'));
-		await reconcileOrganizationSetupGrant('pending-project');
+		await reconcileCreditGrants({}, 100);
 
 		expect(await getCreditGrant('user_join', 'pending-project-user')).toEqual({ orgId: 'multi-project-org' });
 		expect((await getCreditSummary('multi-project-org')).balanceMicroUsd).toBe(25_000_000);

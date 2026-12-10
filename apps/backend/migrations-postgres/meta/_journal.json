@@ -894,8 +894,22 @@
     {
       "idx": 127,
       "version": "7",
-      "when": 1796229006443,
-      "tag": "0127_added_connection_name_to_project_credentials",
+      "when": 1796309929298,
+      "tag": "0127_chat_task_state",
+      "breakpoints": true
+    },
+    {
+      "idx": 128,
+      "version": "7",
+      "when": 1796321266683,
+      "tag": "0128_automation_paused",
+      "breakpoints": true
+    },
+    {
+      "idx": 129,
+      "version": "7",
+      "when": 1796900904916,
+      "tag": "0129_added_connection_name_to_project_credentials",
       "breakpoints": true
     }
   ]

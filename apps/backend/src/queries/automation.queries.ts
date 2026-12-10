@@ -1,7 +1,7 @@
 import { isQueryResultPartType } from '@nao/shared/execute-sql-parts';
 import { displayChart, executeSql } from '@nao/shared/tools';
 import type { NaoEventType } from '@nao/shared/types';
-import { and, asc, count, desc, eq, inArray, isNotNull, isNull, lte, max, ne, type SQL } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, lte, max, ne, type SQL } from 'drizzle-orm';
 
 import s, {
 	type DBAutomation,
@@ -88,7 +88,7 @@ type LatestRunSummary = Pick<AutomationListItem, 'lastRunStatus' | 'lastRunStart
 
 export type ProjectAutomationSummary = Pick<
 	DBAutomation,
-	'id' | 'title' | 'scheduleDescription' | 'webhookEnabled' | 'eventTriggers'
+	'id' | 'userId' | 'title' | 'scheduleDescription' | 'webhookEnabled' | 'eventTriggers'
 > &
 	Pick<AutomationWithSchedule, 'cron' | 'enabled'> &
 	LatestRunSummary & {
@@ -100,12 +100,13 @@ export const listProjectAutomations = async (projectId: string): Promise<Project
 	const rows = await db
 		.select({
 			id: s.automation.id,
+			userId: s.automation.userId,
 			title: s.automation.title,
 			scheduleDescription: s.automation.scheduleDescription,
 			webhookEnabled: s.automation.webhookEnabled,
 			eventTriggers: s.automation.eventTriggers,
+			paused: s.automation.paused,
 			cron: s.scheduledJob.cron,
-			scheduledJobStatus: s.scheduledJob.status,
 			owner: { id: s.user.id, name: s.user.name, email: s.user.email },
 		})
 		.from(s.automation)
@@ -116,10 +117,10 @@ export const listProjectAutomations = async (projectId: string): Promise<Project
 		.execute();
 
 	const latestRuns = await getLatestRunSummaries(rows.map((row) => row.id));
-	return rows.map(({ cron, scheduledJobStatus, ...row }) => ({
+	return rows.map(({ cron, paused, ...row }) => ({
 		...row,
 		cron: cron ?? '',
-		enabled: scheduledJobStatus !== null && scheduledJobStatus !== 'paused',
+		enabled: !paused,
 		...(latestRuns.get(row.id) ?? { lastRunStatus: null, lastRunStartedAt: null }),
 	}));
 };
@@ -260,6 +261,7 @@ export const updateAutomation = async (
 			| 'integrations'
 			| 'webhookEnabled'
 			| 'eventTriggers'
+			| 'paused'
 		>
 	>,
 ): Promise<DBAutomation | null> => {
@@ -277,6 +279,10 @@ export const setAutomationEventTriggers = async (
 	triggers: Pick<NewAutomation, 'webhookEnabled' | 'eventTriggers'>,
 ): Promise<void> => {
 	await db.update(s.automation).set(triggers).where(eq(s.automation.id, id)).execute();
+};
+
+export const setAutomationPaused = async (id: string, paused: boolean): Promise<void> => {
+	await db.update(s.automation).set({ paused }).where(eq(s.automation.id, id)).execute();
 };
 
 /** Also hands over the chats of past runs so the new owner can open the run history. */
@@ -331,15 +337,20 @@ async function deleteAutomationMatching(condition: SQL | undefined): Promise<voi
 	});
 }
 
-export const listAutomationRuns = async (projectId: string, automationId: string): Promise<DBAutomationRun[]> => {
+export const listAutomationRuns = async (
+	projectId: string,
+	automationId: string,
+	limit?: number,
+): Promise<DBAutomationRun[]> => {
 	await failStaleAutomationRuns();
-	const rows = await db
+	const query = db
 		.select({ run: s.automationRun })
 		.from(s.automationRun)
 		.innerJoin(s.automation, eq(s.automation.id, s.automationRun.automationId))
 		.where(and(eq(s.automation.id, automationId), eq(s.automation.projectId, projectId)))
 		.orderBy(desc(s.automationRun.startedAt))
-		.execute();
+		.$dynamic();
+	const rows = await (limit ? query.limit(limit) : query).execute();
 	return rows.map((row) => row.run);
 };
 
@@ -469,6 +480,28 @@ export const countUnreadAutomationRuns = async (projectId: string, userId: strin
 	return row?.value ?? 0;
 };
 
+/** The runs that carry a live chat, across every project of the automations the user owns. */
+export const listRecentAutomationRunsOfUser = async (userId: string, since: Date, limit: number) => {
+	await failStaleAutomationRuns();
+	return db
+		.select({
+			chatId: s.automationRun.chatId,
+			status: s.automationRun.status,
+			errorMessage: s.automationRun.errorMessage,
+			integrationResults: s.automationRun.integrationResults,
+			startedAt: s.automationRun.startedAt,
+			completedAt: s.automationRun.completedAt,
+			automationTitle: s.automation.title,
+		})
+		.from(s.automationRun)
+		.innerJoin(s.automation, eq(s.automation.id, s.automationRun.automationId))
+		.innerJoin(s.chat, eq(s.chat.id, s.automationRun.chatId))
+		.where(and(eq(s.automation.userId, userId), isNull(s.chat.deletedAt), gte(s.automationRun.startedAt, since)))
+		.orderBy(desc(s.automationRun.startedAt))
+		.limit(limit)
+		.execute();
+};
+
 export const markAllAutomationRunsRead = async (projectId: string, userId: string): Promise<void> => {
 	const automationIds = db
 		.select({ id: s.automation.id })
@@ -540,7 +573,7 @@ function mapAutomationWithSchedule(
 	return {
 		...automation,
 		cron: scheduledJob?.cron ?? '',
-		enabled: scheduledJob ? scheduledJob.status !== 'paused' : false,
+		enabled: !automation.paused,
 		scheduledJob,
 	};
 }

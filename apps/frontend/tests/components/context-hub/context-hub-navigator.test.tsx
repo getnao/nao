@@ -38,6 +38,7 @@ function renderNavigator(onOpenWarehouseCredentials?: () => void) {
 				onNewSkill={vi.fn()}
 				skillPage={null}
 				onOpenSkillPage={vi.fn()}
+				isGraphOpen={false}
 				onOpenWarehouseCredentials={onOpenWarehouseCredentials}
 			/>
 		</QueryClientProvider>,

@@ -595,6 +595,26 @@ export const chat = pgTable(
 	],
 );
 
+/** Per-user triage of a chat in the tasks sidebar: own chats, chats shared with the user and automation runs. */
+export const chatTaskState = pgTable(
+	'chat_task_state',
+	{
+		userId: text('user_id')
+			.notNull()
+			.references(() => user.id, { onDelete: 'cascade' }),
+		chatId: text('chat_id')
+			.notNull()
+			.references(() => chat.id, { onDelete: 'cascade' }),
+		settledAt: timestamp('settled_at'),
+		snoozedUntil: timestamp('snoozed_until'),
+		updatedAt: timestamp('updated_at')
+			.defaultNow()
+			.$onUpdate(() => /* @__PURE__ */ new Date())
+			.notNull(),
+	},
+	(t) => [primaryKey({ columns: [t.userId, t.chatId] }), index('chat_task_state_chatId_idx').on(t.chatId)],
+);
+
 export const chatMessage = pgTable(
 	'chat_message',
 	{
@@ -1201,6 +1221,7 @@ export const automation = pgTable(
 		integrations: jsonb('integrations').$type<AutomationIntegrationConfig>().notNull().default({}),
 		webhookEnabled: boolean('webhook_enabled').default(false).notNull(),
 		eventTriggers: jsonb('event_triggers').$type<AutomationEventTriggers>().notNull().default({}),
+		paused: boolean('paused').default(false).notNull(),
 		createdAt: timestamp('created_at').defaultNow().notNull(),
 		updatedAt: timestamp('updated_at')
 			.defaultNow()

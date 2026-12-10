@@ -49,15 +49,6 @@ class TestDatabaseSyncProvider:
 
         assert items == []
 
-    @patch(f"{PROVIDER_MODULE}.UI._console")
-    def test_sync_returns_zero_when_no_items(self, mock_console, tmp_path: Path):
-        provider = DatabaseSyncProvider()
-
-        result = provider.sync([], tmp_path)
-
-        assert result.provider_name == "Databases"
-        assert result.items_synced == 0
-
     def test_should_sync_returns_true_when_databases_exist(self):
         provider = DatabaseSyncProvider()
         mock_config = MagicMock(spec=NaoConfig)

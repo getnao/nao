@@ -366,11 +366,6 @@ export async function getSharedStoryRecipientUserIds(sharedStoryId: string): Pro
 	return [...new Set([...directUserIds, ...groupMembers.map((member) => member.userId)])];
 }
 
-export async function updateSharedStoryRecipients(sharedStoryId: string, recipients: ShareRecipients): Promise<void> {
-	await deleteSharedStoryRecipients(sharedStoryId);
-	await insertSharedStoryRecipients(sharedStoryId, recipients);
-}
-
 export async function addSharedStoryAllowedUsers(sharedStoryId: string, userIds: string[]): Promise<void> {
 	if (userIds.length === 0) {
 		return;

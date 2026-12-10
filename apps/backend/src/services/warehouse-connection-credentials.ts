@@ -25,7 +25,7 @@ import {
 	rewriteWarehouseConfigYaml,
 } from '../utils/nao-config';
 import { type ContextExplorerFileAccess, readFileContent, writeFileContent } from './context-explorer.service';
-import { getProjectRuntimeEnvVars } from './project-runtime-env';
+import { getProjectEnvVarsBySource, getProjectRuntimeEnvVars } from './project-runtime-env';
 import { prepareWarehouseConnection, validateWarehouseConnection } from './warehouse-connection-preparation';
 import {
 	deleteProjectWarehouseCredentials,
@@ -52,8 +52,11 @@ type CreateWarehouseConnectionInput = {
 const CONFIG_PATH = '/nao_config.yaml';
 
 export async function getWarehouseConfigSummary(projectId: string, access: ContextExplorerFileAccess) {
-	const [content, envVars] = await Promise.all([readWarehouseConfig(access), getProjectRuntimeEnvVars(projectId)]);
-	return content ? extractWarehouseConfigSummaryFromYaml(content, undefined, envVars) : null;
+	const [content, { projectEnvVars, warehouseEnvVars }] = await Promise.all([
+		readWarehouseConfig(access),
+		getProjectEnvVarsBySource(projectId),
+	]);
+	return content ? extractWarehouseConfigSummaryFromYaml(content, undefined, projectEnvVars, warehouseEnvVars) : null;
 }
 
 export async function saveWarehouseConnectionCredentials({

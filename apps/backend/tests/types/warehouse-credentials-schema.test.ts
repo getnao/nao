@@ -2,6 +2,7 @@ import { requestWarehouseCredentials } from '@nao/shared/tools';
 import { describe, expect, it } from 'vitest';
 
 import {
+	confluenceContextSourceSchema,
 	warehouseContextSourcesInputSchema,
 	warehouseProvisioningInputSchema,
 } from '../../src/types/onboarding/warehouse-provisioning';
@@ -224,4 +225,32 @@ describe('warehouse credentials schema', () => {
 			}).success,
 		).toBe(false);
 	});
+
+	it('keeps the Confluence site URL as it was parsed, without a trailing slash', () => {
+		expect(parseConfluenceSite('https://acme.atlassian.net/wiki/')).toMatchObject({
+			success: true,
+			data: { baseUrl: 'https://acme.atlassian.net/wiki' },
+		});
+	});
+
+	it.each([
+		['a backslash that hides another host', 'https://acme.atlassian.net\\@10.0.0.5:8443/wiki'],
+		['credentials before the host', 'https://user:secret@acme.atlassian.net/wiki'],
+		['a port', 'https://acme.atlassian.net:8443/wiki'],
+		['a query string', 'https://acme.atlassian.net/wiki?next=1'],
+		['a fragment', 'https://acme.atlassian.net/wiki#page'],
+		['plain http', 'http://acme.atlassian.net/wiki'],
+		['another host', 'https://atlassian.net.example.com/wiki'],
+	])('refuses a Confluence site URL with %s', (_reason, baseUrl) => {
+		expect(parseConfluenceSite(baseUrl).success).toBe(false);
+	});
 });
+
+function parseConfluenceSite(baseUrl: string) {
+	return confluenceContextSourceSchema.safeParse({
+		baseUrl,
+		email: 'person@acme.com',
+		apiToken: 'secret',
+		pages: ['123'],
+	});
+}

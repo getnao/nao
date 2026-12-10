@@ -21,6 +21,8 @@ export interface ContextExplorerSearch extends TestDrawerSearch {
 	recommendation?: string;
 	/** Opens the doc view on every skill, the project's and the personal ones. */
 	skills?: 'open';
+	/** Opens the doc view on the graph of how the context's files and tables name each other. */
+	graph?: 'open';
 	/** Opens the doc view on one of the user's personal skills, by its name. */
 	skill?: string;
 }
@@ -40,6 +42,7 @@ export function validateContextExplorerSearch(search: Record<string, unknown>): 
 		...(search.tests === 'open' && { tests: 'open' as const }),
 		...(search.skills === 'open' && { skills: 'open' as const }),
 		...validateConnectionSearch(search),
+		...(search.graph === 'open' && { graph: 'open' as const }),
 		...validateSkillSearch(search),
 		...validateRecommendationSearch(search),
 	};

@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { canManagePersonalSkills, createPersonalSkill, listPersonalSkills } from '../../services/user-skill.service';
 import { USER_SKILL_SHARE_STATUSES } from '../../types/user-skill';
 import type { McpContext } from '../logging';
-import { jsonToolResult, registerMcpTool, type RegisterMcpToolOptions } from './register-mcp-tool';
+import { jsonToolResult, READ_ONLY_TOOL, registerMcpTool, type RegisterMcpToolOptions } from './register-mcp-tool';
 
 type SkillAuthor = Pick<McpContext, 'projectId' | 'userId'>;
 
@@ -44,6 +44,7 @@ export function personalSkillMcpTools(author: SkillAuthor): RegisterMcpToolOptio
 function listPersonalSkillsTool(ctx: SkillAuthor): RegisterMcpToolOptions {
 	return {
 		name: 'list_personal_skills',
+		annotations: READ_ONLY_TOOL,
 		title: 'List Personal Skills',
 		description: LIST_PERSONAL_SKILLS_DESCRIPTION,
 		inputSchema: {},

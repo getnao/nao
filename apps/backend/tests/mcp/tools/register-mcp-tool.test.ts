@@ -8,7 +8,7 @@ vi.mock('../../../src/queries/mcp-endpoint.queries', () => ({
 	insertMcpCallLog: vi.fn().mockResolvedValue(undefined),
 }));
 
-import { jsonToolResult, registerMcpTool } from '../../../src/mcp/tools/register-mcp-tool';
+import { jsonToolResult, READ_ONLY_TOOL, registerMcpTool } from '../../../src/mcp/tools/register-mcp-tool';
 import { createMcpContext } from '../../helpers/fake-mcp-server';
 
 const DRAFT_2020_12 = 'https://json-schema.org/draft/2020-12/schema';
@@ -58,6 +58,24 @@ describe('registerMcpTool', () => {
 		await client!.callTool({ name: 'ping', arguments: {} });
 
 		expect(handler).toHaveBeenCalledWith({}, expect.anything(), expect.any(String));
+	});
+
+	it.each([
+		{ label: 'its annotations', annotations: READ_ONLY_TOOL, expected: { readOnlyHint: true } },
+		{ label: 'no annotations', annotations: undefined, expected: undefined },
+	])('lists a tool with $label', async ({ annotations, expected }) => {
+		const server = new McpServer({ name: 'test', version: '0.0.0' });
+		registerMcpTool(server, createMcpContext(), {
+			name: 'ping',
+			description: 'Pings.',
+			annotations,
+			handler: async () => jsonToolResult({}),
+		});
+		await connect(server);
+
+		const [tool] = (await client!.listTools()).tools;
+
+		expect(tool.annotations).toEqual(expected);
 	});
 });
 

@@ -201,27 +201,18 @@ export const getChat = async (
 		includeFeedback: false,
 	},
 ): Promise<[UIChat, userId: string] | []> => {
-	const rows = await db
-		.select({
-			chat: s.chat,
-			chat_message: s.chatMessage,
-			message_part: selectMessagePartColumns(opts),
-			message_feedback: s.messageFeedback,
-		})
-		.from(s.chat)
-		.innerJoin(s.chatMessage, eq(s.chatMessage.chatId, s.chat.id))
-		.where(and(eq(s.chatMessage.chatId, chatId), isNull(s.chatMessage.supersededAt), isNull(s.chat.deletedAt)))
-		.innerJoin(s.messagePart, eq(s.messagePart.messageId, s.chatMessage.id))
-		.leftJoin(s.messageFeedback, eq(s.messageFeedback.messageId, s.chatMessage.id))
-		.orderBy(asc(s.chatMessage.createdAt), asc(s.messagePart.order))
-		.execute();
-
-	const chat = rows.at(0)?.chat;
-	if (!chat) {
+	const [[chat], result] = await Promise.all([
+		db
+			.select()
+			.from(s.chat)
+			.where(and(eq(s.chat.id, chatId), isNull(s.chat.deletedAt)))
+			.execute(),
+		selectActiveMessageRows(chatId, opts),
+	]);
+	if (!chat || result.length === 0) {
 		return [];
 	}
 
-	const result = opts.includeFeedback ? rows : rows.map(({ message_feedback: _, ...row }) => row);
 	const messages = await withStoryIds(chatId, aggregateChatMessagParts(result));
 	const versionInfoMap = await buildVersionInfoMap(chatId);
 	const messagesWithVersions = messages.map((message) =>
@@ -288,6 +279,89 @@ const buildVersionInfoMap = async (chatId: string): Promise<Map<string, MessageV
 };
 
 /**
+ * The parts are read by message id rather than joined: on a long chat, Postgres would otherwise
+ * scan the whole `message_part` table instead of its message id index.
+ */
+const selectActiveMessageRows = async (
+	chatId: string,
+	opts: { includeFeedback?: boolean; queryResultPreviews?: boolean },
+): Promise<MessageRow[]> => {
+	const messageRows = await db
+		.select({ chat_message: s.chatMessage, message_feedback: s.messageFeedback })
+		.from(s.chatMessage)
+		.leftJoin(s.messageFeedback, eq(s.messageFeedback.messageId, s.chatMessage.id))
+		.where(and(eq(s.chatMessage.chatId, chatId), isNull(s.chatMessage.supersededAt)))
+		.orderBy(asc(s.chatMessage.createdAt))
+		.execute();
+	if (messageRows.length === 0) {
+		return [];
+	}
+
+	const parts = await db
+		.select(selectMessagePartColumns(opts))
+		.from(s.messagePart)
+		.where(
+			inArray(
+				s.messagePart.messageId,
+				messageRows.map((row) => row.chat_message.id),
+			),
+		)
+		.orderBy(asc(s.messagePart.order))
+		.execute();
+	const partsByMessageId = groupPartsByMessageId(parts);
+	const failedRequestErrors = findFailedRequestErrors(
+		messageRows.map((row) => row.chat_message),
+		partsByMessageId,
+	);
+
+	return messageRows.flatMap(({ chat_message, message_feedback }) =>
+		(partsByMessageId.get(chat_message.id) ?? []).map((message_part) => ({
+			chat_message,
+			message_part,
+			failedRequestError: failedRequestErrors.get(chat_message.id),
+			...(opts.includeFeedback && { message_feedback }),
+		})),
+	);
+};
+
+type MessageRow = {
+	chat_message: DBChatMessage;
+	message_part: DBMessagePart;
+	message_feedback?: MessageFeedback | null;
+	failedRequestError?: string;
+};
+
+/** Maps each user message to the error of its answer, when that answer failed before writing any text or calling a tool. */
+const findFailedRequestErrors = (
+	messages: DBChatMessage[],
+	partsByMessageId: Map<string, DBMessagePart[]>,
+): Map<string, string> => {
+	const errors = new Map<string, string>();
+	let userMessageId: string | undefined;
+	for (const message of messages) {
+		if (message.role === 'user') {
+			userMessageId = message.id;
+		} else if (userMessageId && message.errorMessage && !hasAnswer(partsByMessageId.get(message.id))) {
+			errors.set(userMessageId, message.errorMessage);
+		}
+	}
+	return errors;
+};
+
+const hasAnswer = (parts: DBMessagePart[] = []): boolean =>
+	parts.some((part) => (part.type === 'text' && part.text) || part.toolCallId);
+
+const groupPartsByMessageId = (parts: DBMessagePart[]): Map<string, DBMessagePart[]> => {
+	const partsByMessageId = new Map<string, DBMessagePart[]>();
+	for (const part of parts) {
+		const messageParts = partsByMessageId.get(part.messageId) ?? [];
+		messageParts.push(part);
+		partsByMessageId.set(part.messageId, messageParts);
+	}
+	return partsByMessageId;
+};
+
+/**
  * With `queryResultPreviews`, a large query result is read as its stored preview, so the database
  * never reads nor sends its full rows. Callers that need the rows load them by query id.
  */
@@ -305,13 +379,7 @@ const selectMessagePartColumns = (opts: { queryResultPreviews?: boolean }) => {
 };
 
 /** Aggregate the message parts into a list of UI messages. */
-const aggregateChatMessagParts = (
-	result: {
-		chat_message: DBChatMessage;
-		message_part: DBMessagePart;
-		message_feedback?: MessageFeedback | null;
-	}[],
-): UIMessage[] => {
+const aggregateChatMessagParts = (result: MessageRow[]): UIMessage[] => {
 	const messagesMap = result.reduce(
 		(acc, row) => {
 			const uiPart = convertDBPartToUIPart(row.message_part);
@@ -333,6 +401,7 @@ const aggregateChatMessagParts = (
 					stopReason: row.chat_message.stopReason ?? undefined,
 					llmProvider: row.chat_message.llmProvider ?? undefined,
 					createdAt: row.chat_message.createdAt?.getTime(),
+					...(row.failedRequestError && { failedRequestError: row.failedRequestError }),
 				};
 			}
 			return acc;
@@ -347,14 +416,7 @@ export const getChatMessages = async (
 	chatId: string,
 	opts: { queryResultPreviews?: boolean } = {},
 ): Promise<UIMessage[]> => {
-	const result = await db
-		.select({ chat_message: s.chatMessage, message_part: selectMessagePartColumns(opts) })
-		.from(s.chatMessage)
-		.where(and(eq(s.chatMessage.chatId, chatId), isNull(s.chatMessage.supersededAt)))
-		.innerJoin(s.messagePart, eq(s.messagePart.messageId, s.chatMessage.id))
-		.orderBy(asc(s.chatMessage.createdAt), asc(s.messagePart.order))
-		.execute();
-
+	const result = await selectActiveMessageRows(chatId, opts);
 	return withStoryIds(chatId, aggregateChatMessagParts(result));
 };
 
@@ -660,10 +722,27 @@ export const createForkedChat = async (newChat: NewChat, messages: Array<Omit<UI
 			role: message.role,
 			isForked: true,
 			citations: message.citations ?? null,
-			createdAt: new Date(baseTime + i),
+			createdAt: new Date(baseTime + 2 * i),
 		}));
+		const failedReplyRows = messages.flatMap((message, i) =>
+			message.failedRequestError
+				? [
+						{
+							id: crypto.randomUUID(),
+							chatId: savedChat.id,
+							role: 'assistant' as const,
+							isForked: true,
+							errorMessage: message.failedRequestError,
+							createdAt: new Date(baseTime + 2 * i + 1),
+						},
+					]
+				: [],
+		);
 
-		await t.insert(s.chatMessage).values(messageRows).execute();
+		await t
+			.insert(s.chatMessage)
+			.values([...messageRows, ...failedReplyRows])
+			.execute();
 
 		const allParts = messages.flatMap((message, i) =>
 			remapToolCallIds(mapUIPartsToDBParts(message.parts, messageRows[i].id)),

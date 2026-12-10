@@ -23,7 +23,11 @@ export function useContextHubView(search: ContextExplorerSearch) {
 	const canUseFileTree = useCanUseAdvancedContextExplorer();
 	const [pickedView, setPickedView] = useLocalStorage(pickedViewStorage);
 	const isFileTreeRequired = canUseFileTree && requiresFileTree(search);
-	const isDocViewRequired = search.connection !== undefined || search.skills === 'open' || search.skill !== undefined;
+	const isDocViewRequired =
+		search.connection !== undefined ||
+		search.skills === 'open' ||
+		search.skill !== undefined ||
+		search.graph === 'open';
 
 	useEffect(() => {
 		if (isFileTreeRequired) {

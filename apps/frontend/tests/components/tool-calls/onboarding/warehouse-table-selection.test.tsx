@@ -132,7 +132,7 @@ describe('WarehouseTableSelection', () => {
 		expect(screen.getByText('orders')).toBeTruthy();
 	});
 
-	it('compacts fully selected schemas while keeping partial selections explicit', () => {
+	it('keeps the schema name on every selected table', () => {
 		const selectedTableKeys = new Set([
 			getWarehouseTableKey('public', 'customers'),
 			getWarehouseTableKey('public', 'orders'),
@@ -140,14 +140,21 @@ describe('WarehouseTableSelection', () => {
 		]);
 
 		expect(getCompactWarehouseTableSelection(schemas, selectedTableKeys)).toEqual({
-			schemas: ['public', 'warehouse'],
-			tables: [],
+			schemas: [],
+			tables: [
+				{ schema: 'public', table: 'customers' },
+				{ schema: 'public', table: 'orders' },
+				{ schema: 'warehouse', table: 'events' },
+			],
 		});
 
 		selectedTableKeys.delete(getWarehouseTableKey('public', 'orders'));
 		expect(getCompactWarehouseTableSelection(schemas, selectedTableKeys)).toEqual({
-			schemas: ['warehouse'],
-			tables: [{ schema: 'public', table: 'customers' }],
+			schemas: [],
+			tables: [
+				{ schema: 'public', table: 'customers' },
+				{ schema: 'warehouse', table: 'events' },
+			],
 		});
 	});
 });
