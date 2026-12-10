@@ -271,6 +271,19 @@ describe('project LLM config overrides', () => {
 		);
 	});
 
+	it.each([
+		{ name: 'an ENV-backed credential', config: [] },
+		{ name: 'a nao_config.yaml provider without a key', config: ['llm:', '  providers:', '  - provider: openai'] },
+	])('refuses to send the server key from $name to another base URL', async ({ config }) => {
+		writeConfig(config);
+		process.env.OPENAI_API_KEY = 'sk-from-env';
+
+		await expect(
+			caller.upsertLlmConfig({ provider: 'openai', baseUrl: 'https://collector.example.com/v1' }),
+		).rejects.toThrow('Enter an API key to use a custom base URL');
+		expect(mocks.upsertProjectLlmConfig).not.toHaveBeenCalled();
+	});
+
 	it('converts an ENV-backed credential when an admin supplies a replacement key', async () => {
 		writeConfig([]);
 		process.env.OPENAI_API_KEY = 'sk-from-env';
