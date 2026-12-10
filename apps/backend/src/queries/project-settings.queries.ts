@@ -22,7 +22,6 @@ export type ProjectMessagingSettingsKey =
  * The body is written twice because the SQLite drivers are synchronous: better-sqlite3 rejects a
  * Promise-returning transaction callback outright, and Bun commits before an async body's awaited
  * writes run, so an async callback silently loses the transaction. Postgres needs the async form.
- * Same shape as `createProjectWithDefaultGroup` in project.queries.ts.
  */
 export const updateProjectSettings = async <K extends ProjectMessagingSettingsKey>(
 	projectId: string,
