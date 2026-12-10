@@ -1,7 +1,7 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useMatches } from '@tanstack/react-router';
 import { domToJpeg } from 'modern-screenshot';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -66,16 +66,23 @@ function useReportAppIssue() {
 /** Captures the app root only, so the dialog, rendered in a portal outside it, never shows up in the picture. */
 function usePageScreenshot() {
 	const [dataUrl, setDataUrl] = useState<Screenshot>(null);
+	const latestCapture = useRef(0);
 
 	const capture = () => {
 		const appRoot = document.getElementById('app');
 		if (!appRoot) {
 			return;
 		}
+		const captureId = ++latestCapture.current;
+		const settle = (result: Screenshot) => {
+			if (captureId === latestCapture.current) {
+				setDataUrl(result);
+			}
+		};
 		setDataUrl(undefined);
 		domToJpeg(appRoot, { quality: 0.85, backgroundColor: getComputedStyle(document.body).backgroundColor })
-			.then(setDataUrl)
-			.catch(() => setDataUrl(null));
+			.then(settle)
+			.catch(() => settle(null));
 	};
 
 	return { dataUrl, capture };

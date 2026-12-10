@@ -4,6 +4,7 @@ import { TRPCError } from '@trpc/server';
 
 import { env } from '../env';
 import * as userQueries from '../queries/user.queries';
+import { logger } from '../utils/logger';
 import { githubApiUrl, isGithubIntegrationAvailable } from './github';
 
 export interface AppIssueReport {
@@ -26,6 +27,8 @@ const FROM_APP_LABEL = 'from-app';
 const FIX_AUTO_LABEL = 'fix-auto';
 const SCREENSHOT_BRANCH = 'app-issue-screenshots';
 const JPEG_BASE64_PREFIX = '/9j/';
+/** Another report created the branch between our lookup and our creation. */
+const REF_ALREADY_EXISTS_STATUS = 422;
 
 export function isAppIssueReporterEnabled(): boolean {
 	const enabled = env.NAO_APP_ISSUES_ENABLED ?? env.APP_VERSION === 'dev';
@@ -42,7 +45,7 @@ export async function createAppIssue(userId: string, report: AppIssueReport): Pr
 		throw new TRPCError({ code: 'PRECONDITION_FAILED', message: 'Connect your GitHub account first.' });
 	}
 
-	const screenshotUrl = report.screenshot ? await uploadScreenshot(token, report.screenshot) : undefined;
+	const screenshotUrl = report.screenshot ? await tryUploadScreenshot(token, report.screenshot) : undefined;
 	const issue = await githubJson<{ number: number; html_url: string }>(token, '/issues', 'create the issue', {
 		method: 'POST',
 		body: JSON.stringify({
@@ -54,11 +57,23 @@ export async function createAppIssue(userId: string, report: AppIssueReport): Pr
 	return { number: issue.number, url: issue.html_url };
 }
 
-/** GitHub's API cannot attach images to issues, so screenshots are committed to an orphan branch of the issues repo. */
-async function uploadScreenshot(token: string, screenshot: string): Promise<string> {
+/** A screenshot that fails to upload is dropped, so it never costs the user their report. */
+async function tryUploadScreenshot(token: string, screenshot: string): Promise<string | undefined> {
 	if (!screenshot.startsWith(JPEG_BASE64_PREFIX)) {
 		throw new TRPCError({ code: 'BAD_REQUEST', message: 'The screenshot must be a JPEG image.' });
 	}
+	try {
+		return await uploadScreenshot(token, screenshot);
+	} catch (error) {
+		logger.warn(`App issue screenshot upload failed: ${error instanceof Error ? error.message : String(error)}`, {
+			source: 'system',
+		});
+		return undefined;
+	}
+}
+
+/** GitHub's API cannot attach images to issues, so screenshots are committed to an orphan branch of the issues repo. */
+async function uploadScreenshot(token: string, screenshot: string): Promise<string> {
 	await ensureScreenshotBranch(token);
 	const path = `screenshots/${new Date().toISOString().slice(0, 10)}-${randomUUID()}.jpg`;
 	const file = await githubJson<{ content: { download_url: string } }>(
@@ -102,10 +117,13 @@ async function ensureScreenshotBranch(token: string): Promise<void> {
 		method: 'POST',
 		body: JSON.stringify({ message: 'Start app issue screenshots', tree: tree.sha, parents: [] }),
 	});
-	await githubJson(token, '/git/refs', 'create the screenshot branch', {
+	const ref = await githubRequest(token, '/git/refs', {
 		method: 'POST',
 		body: JSON.stringify({ ref: `refs/heads/${SCREENSHOT_BRANCH}`, sha: commit.sha }),
 	});
+	if (!ref.ok && ref.status !== REF_ALREADY_EXISTS_STATUS) {
+		throw githubError(ref.status, 'create the screenshot branch');
+	}
 }
 
 async function githubJson<T>(token: string, path: string, action: string, init: RequestInit): Promise<T> {

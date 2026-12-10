@@ -159,6 +159,39 @@ describe('app issue service', () => {
 			expect(JSON.parse(commit[1].body).parents).toEqual([]);
 		});
 
+		it.each([
+			{
+				name: 'the upload is refused',
+				branchStatus: 200,
+				failingPath: '/contents/',
+				status: 403,
+				embedded: false,
+			},
+			{
+				name: 'another report creates the branch first',
+				branchStatus: 404,
+				failingPath: '/git/refs',
+				status: 422,
+				embedded: true,
+			},
+		])(
+			'files the issue when $name (screenshot embedded=$embedded)',
+			async ({ branchStatus, failingPath, status, embedded }) => {
+				routeGithub(branchStatus);
+				const routed = fetchMock.getMockImplementation()!;
+				fetchMock.mockImplementation((url: string, init: RequestInit) =>
+					url.includes(failingPath) ? new Response('', { status }) : routed(url, init),
+				);
+
+				await expect(createAppIssue('user-id', { ...report, screenshot })).resolves.toMatchObject({
+					number: 42,
+				});
+
+				const issue = JSON.parse(fetchMock.mock.calls.at(-1)[1].body);
+				expect(issue.body.includes(`![Screenshot](${downloadUrl})`)).toBe(embedded);
+			},
+		);
+
 		it('refuses a screenshot that is not a JPEG', async () => {
 			await expect(createAppIssue('user-id', { ...report, screenshot: 'iVBORw0KGgo=' })).rejects.toThrow('JPEG');
 			expect(fetchMock).not.toHaveBeenCalled();
