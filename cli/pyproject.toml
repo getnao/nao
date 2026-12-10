@@ -35,7 +35,9 @@ dependencies = [
     # get_logger call it makes: every request answers 500. Fixed upstream in 1.46.1.
     "opentelemetry-api!=1.46.0",
     "uvicorn>=0.40.0",
-    "cryptography>=44.0.1",
+    # 48 is the first cryptography whose wheels expose ML-KEM. 49 dropped x86_64 macOS
+    # wheels, which the publish workflow still builds.
+    "cryptography>=48,<49",
     "dotenv>=0.9.9",
     "python-dotenv>=1.2.1",
     "jinja2>=3.1.0",
@@ -56,7 +58,9 @@ dependencies = [
 
 [project.optional-dependencies]
 # Database backends
-postgres = ["ibis-framework[postgres]>=9.0.0", "sshtunnel>=0.4.0", "paramiko>=3.5,<4"]
+# Paramiko 5.1 is the first release with mlkem768x25519-sha256. sshtunnel 0.4.0 still
+# references DSSKey, which Paramiko 4 removed.
+postgres = ["ibis-framework[postgres]>=9.0.0", "sshtunnel>=0.5.1", "paramiko>=5.1,<6"]
 bigquery = ["ibis-framework[bigquery]>=9.0.0", "google-cloud>=0.34.0"]
 # 3.17 is the first connector to accept the lowercase programmatic_access_token authenticator.
 snowflake = ["ibis-framework[snowflake]>=9.0.0", "snowflake-connector-python[secure-local-storage]>=3.17.0"]
@@ -67,11 +71,11 @@ snowflake = ["ibis-framework[snowflake]>=9.0.0", "snowflake-connector-python[sec
 duckdb = ["ibis-framework[duckdb]>=9.0.0", "duckdb>=1.5.2,<2"]
 clickhouse = ["ibis-framework[clickhouse]>=9.0.0", "clickhouse-driver>=0.2.9"]
 databricks = ["ibis-framework[databricks]>=9.0.0", "certifi>=2024.0.0"]
-mysql = ["ibis-framework[mysql]>=9.0.0", "sshtunnel>=0.4.0", "paramiko>=3.5,<4"]
-mssql = ["ibis-framework[mssql]>=9.0.0", "azure-identity>=1.19.0", "sshtunnel>=0.4.0", "paramiko>=3.5,<4"]
+mysql = ["ibis-framework[mysql]>=9.0.0", "sshtunnel>=0.5.1", "paramiko>=5.1,<6"]
+mssql = ["ibis-framework[mssql]>=9.0.0", "azure-identity>=1.19.0", "sshtunnel>=0.5.1", "paramiko>=5.1,<6"]
 athena = ["ibis-framework[athena]>=9.0.0"]
 trino = ["ibis-framework[trino]>=9.0.0"]
-redshift = ["ibis-framework[postgres]>=9.0.0", "sshtunnel>=0.4.0", "paramiko>=3.5,<4", "redshift-connector>=2.1.13"]
+redshift = ["ibis-framework[postgres]>=9.0.0", "sshtunnel>=0.5.1", "paramiko>=5.1,<6", "redshift-connector>=2.1.13"]
 fabric = ["ibis-framework[mssql]>=9.0.0", "azure-identity>=1.19.0"]
 starrocks = ["mysql-connector-python==9.5.0"]
 

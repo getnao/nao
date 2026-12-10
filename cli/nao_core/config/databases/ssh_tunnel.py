@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 import ipaddress
 import logging
 import socket
@@ -19,6 +20,19 @@ if TYPE_CHECKING:
     from sshtunnel import SSHTunnelForwarder
 
 logger = logging.getLogger(__name__)
+
+_SSH_KEX_DISABLED_ALGORITHMS: dict[str, list[str]] = {
+    "kex": [
+        "curve25519-sha256",
+        "curve25519-sha256@libssh.org",
+        "ecdh-sha2-nistp256",
+        "ecdh-sha2-nistp521",
+        "diffie-hellman-group14-sha256",
+        "diffie-hellman-group16-sha512",
+        "diffie-hellman-group18-sha512",
+        "diffie-hellman-group-exchange-sha256",
+    ],
+}
 
 
 class SSHTunnelConfig(BaseModel):
@@ -97,17 +111,50 @@ def _create_ssh_tunnel(
     )
     from sshtunnel import SSHTunnelForwarder
 
+    _require_hybrid_kex()
     host_key = _parse_ssh_host_key(config.ssh_host_key, dependency_extra) if config.ssh_host_key else None
+    forwarder_cls = _kex_restricted_forwarder(SSHTunnelForwarder)
 
-    return SSHTunnelForwarder(
-        (bastion_address, config.ssh_port),
-        ssh_username=config.ssh_username,
-        ssh_pkey=_load_private_key(config, dependency_extra),
-        ssh_private_key_password=(config.ssh_private_key_passphrase if config.ssh_private_key_path else None),
-        ssh_host_key=host_key,
-        remote_bind_address=(remote_host, remote_port),
-        local_bind_address=("127.0.0.1", 0),
+    return cast(
+        "SSHTunnelForwarder",
+        forwarder_cls(
+            (bastion_address, config.ssh_port),
+            ssh_username=config.ssh_username,
+            ssh_pkey=_load_private_key(config, dependency_extra),
+            ssh_private_key_password=(config.ssh_private_key_passphrase if config.ssh_private_key_path else None),
+            ssh_host_key=host_key,
+            remote_bind_address=(remote_host, remote_port),
+            local_bind_address=("127.0.0.1", 0),
+            disabled_algorithms=_SSH_KEX_DISABLED_ALGORITHMS,
+        ),
     )
+
+
+def _require_hybrid_kex() -> None:
+    try:
+        from paramiko.kex_mlkem import KexMLKEM768X25519
+    except ImportError as error:
+        raise RuntimeError("Database SSH tunnels need Paramiko 5.1 or newer for mlkem768x25519-sha256") from error
+    if not KexMLKEM768X25519.is_available():
+        raise RuntimeError("Database SSH tunnels need mlkem768x25519-sha256 from a cryptography build with ML-KEM")
+
+
+def _kex_restricted_forwarder(forwarder_cls: Any) -> Any:
+    if not inspect.isclass(forwarder_cls):
+        return forwarder_cls
+
+    class KexRestrictedForwarder(forwarder_cls):
+        def __init__(self, *args: Any, disabled_algorithms: dict[str, list[str]] | None = None, **kwargs: Any):
+            self._disabled_algorithms = disabled_algorithms
+            super().__init__(*args, **kwargs)
+
+        def _get_transport(self) -> Any:
+            transport = super()._get_transport()
+            if self._disabled_algorithms is not None:
+                transport.disabled_algorithms = self._disabled_algorithms
+            return transport
+
+    return KexRestrictedForwarder
 
 
 def _check_cloud_key_source(config: SSHTunnelConfig) -> None:
