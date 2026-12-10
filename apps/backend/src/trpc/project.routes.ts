@@ -399,7 +399,13 @@ export const projectRoutes = {
 		}
 		const storedRole = await projectQueries.getUserRoleInProject(project.id, ctx.user.id);
 		const userRole = await resolveSeatedProjectRole(project, ctx.user.id, storedRole);
-		return { id: project.id, name: project.name, path: project.path, userRole };
+		return {
+			id: project.id,
+			name: project.name,
+			path: project.path,
+			userRole,
+			pinsResetAt: project.defaultModels?.pinsResetAt ?? null,
+		};
 	}),
 
 	rename: adminProtectedProcedure
@@ -1607,6 +1613,10 @@ export const projectRoutes = {
 	updateDefaultModels: adminProtectedProcedure
 		.input(defaultModelSettingsSchema)
 		.mutation(({ ctx, input }) => projectQueries.updateDefaultModelSettings(ctx.project.id, input)),
+
+	resetPinnedChatModels: adminProtectedProcedure.mutation(({ ctx }) =>
+		projectQueries.resetPinnedChatModels(ctx.project.id),
+	),
 
 	updateIntegrationModel: adminProtectedProcedure
 		.input(

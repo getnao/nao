@@ -593,6 +593,8 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 			'default model',
 			'chat model',
 			'new chats',
+			'reset everyone to auto',
+			'pinned model',
 			'slack model',
 			'teams model',
 			'telegram model',
