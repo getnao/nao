@@ -11,7 +11,7 @@ import { ChatStoryShortcut } from '@/components/chat-story-shortcut';
 import { StoryViewer } from '@/components/side-panel/story-viewer';
 import { DEFAULT_USAGE_SEARCH } from '@/components/settings/usage-route-search';
 import { ChatAccessError } from '@/components/chat-access-error';
-import { ChatArtifactsMenu } from '@/components/chat-artifacts-menu';
+import { ChatArtifactsMenu, useIsChatOverviewDocked } from '@/components/chat-artifacts-menu';
 import { ChatHeaderFeedback } from '@/components/chat-header-feedback';
 import { ExampleProjectInfoCard } from '@/components/example-project-info-card';
 import { ChatInput } from '@/components/chat-input';
@@ -115,7 +115,9 @@ function ChatPage() {
 	const containerRef = useRef<HTMLDivElement>(null);
 	const chatColumnRef = useRef<HTMLDivElement>(null);
 	const [panelSections] = useChatPanelSections();
+	const isOverviewDocked = useIsChatOverviewDocked(chatColumnRef);
 	const showsContextInInput = !panelSections.includes('contextWindow');
+	const showsCostWarningInInput = !isOverviewDocked;
 	const sidePanelRef = useRef<HTMLDivElement>(null);
 	const inputAreaRef = useRef<HTMLDivElement>(null);
 	const inputAreaHeight = useHeight(inputAreaRef);
@@ -327,10 +329,17 @@ function ChatPage() {
 											</p>
 										</div>
 									) : (
-										<ChatInput variant='onboarding' showsContextWindow={showsContextInInput} />
+										<ChatInput
+											variant='onboarding'
+											showsContextWindow={showsContextInInput}
+											showsConversationCostWarning={showsCostWarningInInput}
+										/>
 									)
 								) : (
-									<ChatInput showsContextWindow={showsContextInInput} />
+									<ChatInput
+										showsContextWindow={showsContextInInput}
+										showsConversationCostWarning={showsCostWarningInInput}
+									/>
 								)}
 							</div>
 						</div>

@@ -4,7 +4,11 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConversationCostTier } from '@nao/shared/types';
 
-import { ConversationCostWarning } from '@/components/chat-input-conversation-cost-warning';
+import {
+	ConversationCostPanelWarning,
+	ConversationCostWarning,
+} from '@/components/chat-input-conversation-cost-warning';
+import { TooltipProvider } from '@/components/ui/tooltip';
 
 const mocks = vi.hoisted(() => ({
 	navigate: vi.fn(),
@@ -94,6 +98,21 @@ describe('ConversationCostWarning', () => {
 
 		expect(onNewConversation).toHaveBeenCalledTimes(hasCallback ? 1 : 0);
 		expect(mocks.navigate).toHaveBeenCalledTimes(hasCallback ? 0 : 1);
+	});
+
+	it('renders the compact overview row with cost tooltip label and new chat button', () => {
+		setUsage({ tier: 1, costUsd: 6.4 });
+		render(
+			<TooltipProvider>
+				<ConversationCostPanelWarning />
+			</TooltipProvider>,
+		);
+
+		expect(screen.getByText('$6.40').getAttribute('aria-label')).toContain('Each message re-sends the whole chat.');
+		expect(screen.queryByRole('button', { name: 'Dismiss' })).toBeNull();
+
+		fireEvent.click(screen.getByRole('button', { name: 'New chat' }));
+		expect(mocks.navigate).toHaveBeenCalledWith({ to: '/' });
 	});
 });
 

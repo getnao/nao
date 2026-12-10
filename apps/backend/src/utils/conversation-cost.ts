@@ -7,7 +7,7 @@ import { logger } from './logger';
 const HIDDEN_CONVERSATION_COST: ConversationCost = { costUsd: null, tier: 0 };
 
 /**
- * Users see the cost only once an admin sets a warning threshold; admins replaying a chat always do.
+ * Users see the cost only once the chat reaches the warning threshold; admins replaying a chat always do.
  * Hidden when it cannot be computed, so the rest of the context usage still loads.
  */
 export async function safeGetConversationCost(opts: {
@@ -22,7 +22,11 @@ export async function safeGetConversationCost(opts: {
 	}
 	try {
 		const costUsd = await usageQueries.getChatCost(opts.projectId, opts.chatId);
-		return { costUsd, tier: resolveConversationCostTier(costUsd, warningUsd) };
+		const tier = resolveConversationCostTier(costUsd, warningUsd);
+		if (tier === 0 && !opts.showWithoutWarning) {
+			return HIDDEN_CONVERSATION_COST;
+		}
+		return { costUsd, tier };
 	} catch (error) {
 		logger.error(`Failed to compute conversation cost: ${String(error)}`, {
 			source: 'agent',

@@ -3,17 +3,28 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { UIMessage, UIMessagePart } from '@nao/backend/chat';
-import type { ChatPanelSection } from '@nao/shared/types';
+import type { ChatPanelSection, ConversationCostTier } from '@nao/shared/types';
 import { ChatArtifactsMenu } from '@/components/chat-artifacts-menu';
+import { TooltipProvider } from '@/components/ui/tooltip';
 
 const mocks = vi.hoisted(() => ({
 	sections: [] as ChatPanelSection[],
 	density: 'detailed' as 'detailed' | 'hidden',
-	contextUsage: null as { tokensUsed: number; contextWindow: number } | null,
+	contextUsage: undefined as
+		| {
+				tokensUsed: number;
+				contextWindow: number | null;
+				cost: { costUsd: number | null; tier: ConversationCostTier };
+		  }
+		| undefined,
 	budget: null as { label: string; spendUsd: number; limitUsd: number; resetLabel: string } | null,
 	messages: [] as UIMessage[],
 	openSidePanel: vi.fn(),
 	revealToolCall: vi.fn(),
+}));
+
+vi.mock('@tanstack/react-router', () => ({
+	useNavigate: () => vi.fn(),
 }));
 
 vi.mock('@/lib/tool-call-reveal', () => ({
@@ -41,9 +52,12 @@ vi.mock('@/hooks/use-tightest-budget', () => ({
 	useTightestBudget: () => mocks.budget,
 }));
 
+vi.mock('@/hooks/use-chat-context-usage', () => ({
+	useChatContextUsage: () => ({ chatId: 'chat-1', hasAssistantMessage: true, contextUsage: mocks.contextUsage }),
+}));
+
 vi.mock('@/components/ui/chat-input-context-window-ring', () => ({
 	ContextWindowBar: () => <div>Context bar</div>,
-	useContextUsage: () => mocks.contextUsage,
 }));
 
 vi.mock('@/contexts/agent.provider', () => ({
@@ -113,21 +127,32 @@ function renderMenu(columnWidth: number) {
 	const column = document.createElement('div');
 	Object.defineProperty(column, 'clientWidth', { value: columnWidth });
 	document.body.appendChild(column);
-	return render(<ChatArtifactsMenu chatId='chat-1' chatColumnRef={{ current: column }} />, { container: column });
+	return render(
+		<TooltipProvider>
+			<ChatArtifactsMenu chatId='chat-1' chatColumnRef={{ current: column }} />
+		</TooltipProvider>,
+		{ container: column },
+	);
 }
 
 describe('ChatArtifactsMenu', () => {
 	beforeEach(() => {
+		localStorage.clear();
 		vi.stubGlobal('ResizeObserver', ResizeObserverMock);
 		mocks.sections = ['stories', 'queries', 'files', 'contextWindow'];
 		mocks.density = 'detailed';
-		mocks.contextUsage = { tokensUsed: 1000, contextWindow: 200000 };
+		mocks.contextUsage = {
+			tokensUsed: 1000,
+			contextWindow: 200000,
+			cost: { costUsd: null, tier: 0 },
+		};
 		mocks.budget = null;
 		mocks.messages = [user('u1', filePart), assistant('a1', storyPart, queryPart)];
 		mocks.openSidePanel.mockReset();
 	});
 	afterEach(() => {
 		cleanup();
+		localStorage.clear();
 		vi.unstubAllGlobals();
 	});
 
@@ -231,10 +256,52 @@ describe('ChatArtifactsMenu', () => {
 		expect(screen.getByRole('progressbar', { name: 'Budget used' }).getAttribute('aria-valuenow')).toBe('25');
 	});
 
+	it('shows the chat cost row inside the docked overview panel once reached, with a new chat button', () => {
+		mocks.sections = ['contextWindow'];
+		mocks.messages = [];
+		mocks.contextUsage = {
+			tokensUsed: 1000,
+			contextWindow: 200000,
+			cost: { costUsd: 6.4, tier: 1 },
+		};
+		renderMenu(WIDE_COLUMN);
+
+		expect(screen.getByText('Chat cost')).toBeDefined();
+		expect(screen.getByText('$6.40')).toBeDefined();
+		expect(screen.getByRole('button', { name: 'New chat' })).toBeDefined();
+		expect(screen.queryByRole('button', { name: 'Dismiss' })).toBeNull();
+	});
+
+	it('leaves the chat cost warning out of the narrow overview popover so it only appears above the chat input', () => {
+		mocks.sections = ['stories', 'contextWindow'];
+		mocks.contextUsage = {
+			tokensUsed: 1000,
+			contextWindow: 200000,
+			cost: { costUsd: 6.4, tier: 1 },
+		};
+		renderMenu(NARROW_COLUMN);
+
+		fireEvent.click(screen.getByRole('button', { name: 'Overview (1)' }));
+		expect(screen.getByText('Stories')).toBeDefined();
+		expect(screen.queryByText('Chat cost')).toBeNull();
+	});
+
+	it.each([
+		['below the warning threshold', ['contextWindow'] as ChatPanelSection[], { costUsd: 1.4, tier: 0 as const }],
+		['when the overview panel is hidden', [] as ChatPanelSection[], { costUsd: 6.4, tier: 1 as const }],
+	])('hides the chat cost warning %s', (_label, sections, cost) => {
+		mocks.sections = sections;
+		mocks.messages = [];
+		mocks.contextUsage = { tokensUsed: 1000, contextWindow: 200000, cost };
+		renderMenu(WIDE_COLUMN);
+
+		expect(screen.queryByText('Chat cost')).toBeNull();
+	});
+
 	it('renders nothing when the picked sections have nothing to show', () => {
 		mocks.sections = ['stories', 'contextWindow'];
 		mocks.messages = [user('u1', filePart)];
-		mocks.contextUsage = null;
+		mocks.contextUsage = undefined;
 		const { container } = renderMenu(WIDE_COLUMN);
 
 		expect(container.innerHTML).toBe('');

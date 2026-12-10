@@ -149,6 +149,7 @@ export function ChatInput({
 	acceptsPendingStoryReferences = false,
 	adminModeAvailable = true,
 	showsContextWindow = true,
+	showsConversationCostWarning = true,
 	onSubmitMessage,
 	onNewConversation,
 }: {
@@ -159,6 +160,8 @@ export function ChatInput({
 	adminModeAvailable?: boolean;
 	/** False when the chat overview already shows the context window usage. */
 	showsContextWindow?: boolean;
+	/** False when the docked chat overview already shows the conversation cost warning. */
+	showsConversationCostWarning?: boolean;
 	/** Takes the message in place of the agent, for a conversation that has to be created first. */
 	onSubmitMessage?: SubmitChatMessage;
 	/** Starts over a conversation that lives outside the chat routes, such as an editor panel. */
@@ -178,7 +181,9 @@ export function ChatInput({
 			fillsFromFollowUps
 			acceptsPendingStoryReferences={acceptsPendingStoryReferences}
 			adminModeAvailable={adminModeAvailable}
-			conversationCostWarning={<ConversationCostWarning onNewConversation={onNewConversation} />}
+			conversationCostWarning={
+				showsConversationCostWarning ? <ConversationCostWarning onNewConversation={onNewConversation} /> : null
+			}
 			showsContextWindow={showsContextWindow}
 		/>
 	);

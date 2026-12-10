@@ -34,6 +34,8 @@ describe('safeGetConversationCost', () => {
 	it.each([
 		[2, false, { costUsd: 5, tier: 2 }],
 		[2, true, { costUsd: 5, tier: 2 }],
+		[10, false, { costUsd: null, tier: 0 }],
+		[10, true, { costUsd: 5, tier: 0 }],
 		[null, true, { costUsd: 5, tier: 0 }],
 		[undefined, true, { costUsd: 5, tier: 0 }],
 	])(

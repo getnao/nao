@@ -39,7 +39,7 @@ export function ConversationCostSettings() {
 	return (
 		<SettingsCard
 			title='Conversation cost warning'
-			description='Warn users in the chat when a conversation becomes expensive, and suggest starting a new one. Setting it also shows users what their conversation has cost so far.'
+			description='Warn users in the chat once a conversation reaches this cost, and suggest starting a new one.'
 		>
 			<SettingsControlRow
 				id={INPUT_ID}
