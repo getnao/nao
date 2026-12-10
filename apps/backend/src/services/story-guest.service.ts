@@ -269,8 +269,10 @@ export async function getGuestCustomStoryImages(guest: VerifiedStoryGuest, sourc
 	);
 }
 
-export function getGuestCustomStoryMapBoundary(guest: VerifiedStoryGuest, key: string) {
-	return readStoryMapBoundary(guest.storyId, key);
+/** Only the boundary sets the story names, never another file uploaded to the project. */
+export async function getGuestCustomStoryMapBoundary(guest: VerifiedStoryGuest, key: string) {
+	const version = await getGuestCustomVersion(guest);
+	return version.mapBoundaryKeys.includes(key) ? readStoryMapBoundary(guest.storyId, key) : null;
 }
 
 export async function getGuestCustomStoryState(guest: VerifiedStoryGuest) {
