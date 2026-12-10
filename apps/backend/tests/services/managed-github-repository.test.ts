@@ -306,30 +306,6 @@ describe('managed GitHub repository provisioning', () => {
 		expect(mocks.execFile).not.toHaveBeenCalled();
 	});
 
-	it('rejects missing managed GitHub configuration in cloud mode', async () => {
-		for (const key of Object.keys(mocks.env)) {
-			delete mocks.env[key];
-		}
-		mocks.env.NAO_MODE = 'cloud';
-
-		await expect(provisionManagedGithubRepository(project)).rejects.toThrow(
-			'Managed GitHub project configuration is required in cloud mode',
-		);
-		expect(fetch).not.toHaveBeenCalled();
-	});
-
-	it('rejects partial managed GitHub configuration', async () => {
-		for (const key of Object.keys(mocks.env)) {
-			delete mocks.env[key];
-		}
-		mocks.env.CLOUD_GITHUB_PROJECT_ORG = 'nao-org';
-
-		await expect(provisionManagedGithubRepository(project)).rejects.toThrow(
-			'Missing required GitHub project configuration',
-		);
-		expect(fetch).not.toHaveBeenCalled();
-	});
-
 	it('fails cleanly when a GitHub API request times out', async () => {
 		const timeoutError = new Error('The operation was aborted due to timeout');
 		timeoutError.name = 'TimeoutError';

@@ -36,13 +36,9 @@ WORKDIR /app/apps/frontend
 RUN npx vite build
 
 # =============================================================================
-# STAGE 4: Python/FastAPI builder
+# STAGE 4: Python/FastAPI dependencies, then the nao-core package on top
 # =============================================================================
-FROM python:3.12-slim AS python-builder
-
-# Optional CLI version override. When set, both pyproject.toml and __init__.py
-# are rewritten so the installed nao-core package reports this version.
-ARG NAO_CLI_VERSION=
+FROM python:3.12-slim AS python-deps
 
 WORKDIR /app
 
@@ -56,9 +52,25 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
 
-COPY cli ./cli
-
 WORKDIR /app/cli
+
+# Optional fixed cut-off of the package index (RFC 3339), in place of the moving cooldown of
+# cli/pyproject.toml. CI passes the one its sidecar check ran on, so that the image installs the
+# versions that were checked.
+ARG PYTHON_INDEX_CUTOFF=
+
+# The dependencies get their own layer, so that a change to the CLI code does not reinstall them.
+COPY cli/pyproject.toml ./
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv pip install --system -r pyproject.toml --extra all ${PYTHON_INDEX_CUTOFF:+--exclude-newer "$PYTHON_INDEX_CUTOFF"}
+
+FROM python-deps AS python-builder
+
+COPY cli ./
+
+# Optional CLI version override. When set, both pyproject.toml and __init__.py
+# are rewritten so the installed nao-core package reports this version.
+ARG NAO_CLI_VERSION=
 
 RUN if [ -n "$NAO_CLI_VERSION" ]; then \
         sed -i "s/^version = \".*\"/version = \"$NAO_CLI_VERSION\"/" pyproject.toml && \
@@ -66,17 +78,16 @@ RUN if [ -n "$NAO_CLI_VERSION" ]; then \
         echo "Set nao-core version to $NAO_CLI_VERSION"; \
     fi
 
+# The package alone is also kept apart, so that the runtime copies it as a small layer of its own.
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv pip install --system '.[all]'
+    uv pip install --system --no-deps . ${PYTHON_INDEX_CUTOFF:+--exclude-newer "$PYTHON_INDEX_CUTOFF"} \
+    && mkdir /opt/nao-core \
+    && cp -r /usr/local/lib/python3.12/site-packages/nao_core /usr/local/lib/python3.12/site-packages/nao_core-*.dist-info /opt/nao-core/
 
 # =============================================================================
 # STAGE 5: Runtime image
 # =============================================================================
 FROM python:3.12-slim AS runtime
-
-ARG APP_VERSION=dev
-ARG APP_COMMIT=unknown
-ARG APP_BUILD_DATE=
 
 # Install only runtime system packages — Node.js and Bun are copied from the
 # base stage below, avoiding the slow nodesource.com setup + npm install.
@@ -110,9 +121,9 @@ RUN useradd -m -s /bin/bash nao \
 
 WORKDIR /app
 
-# Copy all artifacts with --chown to avoid expensive recursive `chown -R`
-COPY --from=python-builder --chown=nao:nao /usr/local/lib/python3.12/site-packages /usr/local/lib/python3.12/site-packages
-COPY --from=python-builder --chown=nao:nao /usr/local/bin/nao /usr/local/bin/nao
+# Copy all artifacts with --chown to avoid expensive recursive `chown -R`.
+# The large dependency layers come first: any layer that changes rebuilds every layer after it.
+COPY --from=python-deps --chown=nao:nao /usr/local/lib/python3.12/site-packages /usr/local/lib/python3.12/site-packages
 COPY --from=deps --chown=nao:nao /app/package.json ./
 COPY --from=deps --chown=nao:nao /app/node_modules ./node_modules
 
@@ -122,6 +133,10 @@ COPY --from=deps --chown=nao:nao /app/node_modules ./node_modules
 RUN --mount=type=bind,source=docker/install-duckdb-extensions.mjs,target=/app/install-duckdb-extensions.mjs \
     DUCKDB_EXTENSION_DIR=/app/.duckdb-extensions node /app/install-duckdb-extensions.mjs \
     && chown -R nao:nao /app/.duckdb-extensions
+
+# The nao-core version changes on every commit.
+COPY --from=python-builder --chown=nao:nao /opt/nao-core /usr/local/lib/python3.12/site-packages
+COPY --from=python-builder --chown=nao:nao /usr/local/bin/nao /usr/local/bin/nao
 
 # Copy backend and shared source (no build needed — Bun runs TS directly)
 COPY --chown=nao:nao apps/backend ./apps/backend
@@ -150,6 +165,11 @@ COPY docker/supervisord.conf /etc/supervisor/conf.d/nao.conf
 # Copy entrypoint script
 COPY docker/entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
+
+# These change on every commit: declared any earlier, they would invalidate the cache of every RUN below them.
+ARG APP_VERSION=dev
+ARG APP_COMMIT=unknown
+ARG APP_BUILD_DATE=
 
 # Environment variables
 ENV MODE=prod

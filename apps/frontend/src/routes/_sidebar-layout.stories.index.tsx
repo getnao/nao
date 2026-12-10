@@ -45,6 +45,7 @@ import { useStartChatWithStories } from '@/hooks/use-start-chat-with-stories';
 import { useSession } from '@/lib/auth-client';
 import { hasAnyStoryReference, isOverNewChatDropTarget, NO_STORY_REFERENCES } from '@/lib/story-reference';
 import {
+	buildBoardFileItems,
 	buildCurrentLevelEntries,
 	buildStoryItems,
 	countActiveFilters,
@@ -184,6 +185,7 @@ function StoriesPage({ view }: { view: StoriesView | null }) {
 		staleTime: 0,
 	});
 	const favorites = useQuery({ ...trpc.favorite.list.queryOptions(), enabled: !!activeProjectId });
+	const boardFiles = useQuery({ ...trpc.dbtCharts.listBoardFiles.queryOptions(), enabled: !!activeProjectId });
 	const storyViewCounts = useQuery({
 		...trpc.analyticsEvent.storyViewCounts.queryOptions(),
 		enabled: !!activeProjectId && (sort.field === 'views' || displayMode === 'lines'),
@@ -239,7 +241,7 @@ function StoriesPage({ view }: { view: StoriesView | null }) {
 				folders: folderTree.data ?? [],
 			});
 		}
-		return buildStoryItems({
+		const stories = buildStoryItems({
 			userStories: userStories.data ?? [],
 			standaloneStories: standaloneStories.data,
 			sharedStories: sharedStories.data ?? [],
@@ -249,7 +251,9 @@ function StoriesPage({ view }: { view: StoriesView | null }) {
 			folderItemMap,
 			folders: folderTree.data ?? [],
 		});
+		return [...stories, ...buildBoardFileItems(boardFiles.data ?? [])];
 	}, [
+		boardFiles.data,
 		storyViewCounts.data,
 		showArchived,
 		userStories.data,
@@ -756,6 +760,7 @@ function StoriesPage({ view }: { view: StoriesView | null }) {
 							onFiltersChange={setFilters}
 							showArchived={showArchived}
 							onShowArchivedChange={handleShowArchivedChange}
+							hasBoardFiles={!!boardFiles.data?.length}
 							sort={sort}
 							onSortChange={handleSortChange}
 							displayMode={displayMode}

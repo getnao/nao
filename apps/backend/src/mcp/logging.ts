@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import type { RequestHandlerExtra } from '@modelcontextprotocol/sdk/shared/protocol.js';
-import type { ServerNotification, ServerRequest } from '@modelcontextprotocol/sdk/types.js';
+import type { ServerContext } from '@modelcontextprotocol/server';
 
 import { insertMcpCallLog } from '../queries/mcp-endpoint.queries';
 import { posthog, PostHogEvent } from '../services/posthog';
@@ -28,7 +27,7 @@ export type ToolResult = {
 	_meta?: Record<string, unknown>;
 };
 
-export type ToolExtra = RequestHandlerExtra<ServerRequest, ServerNotification>;
+export type ToolExtra = ServerContext;
 export type ToolHandler<T> = (args: T, extra: ToolExtra) => Promise<ToolResult>;
 export type LoggedToolHandler<T> = (args: T, extra: ToolExtra, callLogId: string) => Promise<ToolResult>;
 
@@ -40,6 +39,8 @@ export const TOOL_MODE_MAP: Record<string, (keyof McpEndpointSettings)[]> = {
 	grep_nao_context: ['contextLayerModeEnabled'],
 	ls_nao_context: ['contextLayerModeEnabled'],
 	read_nao_context: ['contextLayerModeEnabled'],
+	list_nao_skills: ['contextLayerModeEnabled'],
+	get_nao_skill: ['contextLayerModeEnabled'],
 	create_story: ['contextLayerModeEnabled'],
 	update_story: ['contextLayerModeEnabled'],
 	display_chart: ['subAgentModeEnabled', 'contextLayerModeEnabled'],

@@ -1,4 +1,6 @@
 import { resolveDataKey } from '@nao/shared';
+import { countPlottedRows } from '@nao/shared/chart-series';
+import { usesDefaultChartAspect } from '@nao/shared/chart-types';
 import { extractParameterIds } from '@nao/shared/story-parameter-template';
 import { partAttributes } from '@nao/shared/story-parts';
 import { Code, Pencil } from 'lucide-react';
@@ -29,6 +31,7 @@ import { sortByDateKey } from '@/lib/charts.utils';
 import { cn } from '@/lib/utils';
 
 const STORY_CHART_HEIGHT_CLASS = 'h-72';
+export const STORY_CHART_DEFAULT_HEIGHT = 288;
 const EMPTY_ROWS: Record<string, unknown>[] = [];
 
 type ChartBlock = ParsedChartBlock;
@@ -109,6 +112,8 @@ export const StoryChartEmbed = memo(function StoryChartEmbed({
 				hideTotal={chart.hideTotal}
 				breakdownKey={chart.breakdownKey}
 				breakdownLimit={chart.breakdownLimit}
+				height={chart.height}
+				defaultHeight={STORY_CHART_DEFAULT_HEIGHT}
 				kpiLeadingSlot={kpiLeadingHandle}
 				disableTooltip={isSelected || storyBlockDrag?.isDragging === true}
 				className={cn(isKpi && storyBlockDrag != null && 'select-none')}
@@ -189,11 +194,21 @@ export function StoryChartEmbedShell({
 			hide_total: chart.hideTotal,
 			breakdown_key: chart.breakdownKey,
 			breakdown_limit: chart.breakdownLimit,
+			height: chart.height,
 		}),
 		[chart],
 	);
 
 	const isKpi = chart.chartType === 'kpi_card';
+	const plottedRowCount = countPlottedRows(data ?? EMPTY_ROWS, chart.xAxisKey, chart.breakdownKey);
+	const usesFixedStoryHeight =
+		!showQuery &&
+		usesDefaultChartAspect({
+			chartType: chart.chartType,
+			rowCount: plottedRowCount,
+			requestedHeight: chart.height,
+			defaultHeight: STORY_CHART_DEFAULT_HEIGHT,
+		});
 	const openEditor = (view: ChartEditorView) => {
 		setEditorView(view);
 		setPalette(resolveChartPaletteHexes(paletteScopeRef.current));
@@ -257,7 +272,7 @@ export function StoryChartEmbedShell({
 			<div
 				className={cn(
 					'relative',
-					!isKpi && !showQuery && STORY_CHART_HEIGHT_CLASS,
+					usesFixedStoryHeight && STORY_CHART_HEIGHT_CLASS,
 					isKpi && showQuery && 'pt-8',
 				)}
 			>

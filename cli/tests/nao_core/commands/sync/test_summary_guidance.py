@@ -82,24 +82,31 @@ class TestLoadProjectRules:
     def test_returns_none_without_rules_file(self, tmp_path: Path):
         warnings: list[str] = []
 
-        assert load_project_rules(tmp_path, warnings.append) is None
+        assert load_project_rules(tmp_path, None, warnings.append) is None
         assert warnings == []
 
     def test_returns_none_for_blank_rules(self, tmp_path: Path):
         (tmp_path / "RULES.md").write_text("\n  \n")
 
-        assert load_project_rules(tmp_path, [].append) is None
+        assert load_project_rules(tmp_path, None, [].append) is None
 
     def test_returns_shared_rules(self, tmp_path: Path, backend_renderer):
         (tmp_path / "RULES.md").write_text(GROUP_RULES)
 
-        assert load_project_rules(tmp_path, [].append) == "- Shared."
+        assert load_project_rules(tmp_path, None, [].append) == "- Shared."
+
+    def test_reads_the_configured_rules_file(self, tmp_path: Path):
+        (tmp_path / "RULES.md").write_text("- Default file.")
+        (tmp_path / "context").mkdir()
+        (tmp_path / "context" / "AGENT_RULES.md").write_text("- Configured file.")
+
+        assert load_project_rules(tmp_path, "context/AGENT_RULES.md", [].append) == "- Configured file."
 
     def test_truncates_long_rules_with_a_warning(self, tmp_path: Path):
         (tmp_path / "RULES.md").write_text("r" * (MAX_PROJECT_RULES_CHARS + 50))
         warnings: list[str] = []
 
-        rules = load_project_rules(tmp_path, warnings.append)
+        rules = load_project_rules(tmp_path, None, warnings.append)
 
         assert rules == "r" * MAX_PROJECT_RULES_CHARS + TRUNCATION_NOTICE
         assert len(warnings) == 1
@@ -110,7 +117,7 @@ class TestLoadProjectRules:
         (tmp_path / "RULES.md").write_text(GROUP_RULES)
         warnings: list[str] = []
 
-        assert load_project_rules(tmp_path, warnings.append) is None
+        assert load_project_rules(tmp_path, None, warnings.append) is None
         assert warnings == ["RULES.md not used in ai_summary prompts: no matching endif"]
 
 

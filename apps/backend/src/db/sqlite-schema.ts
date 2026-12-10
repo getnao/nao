@@ -129,10 +129,12 @@ import {
 	type WarehouseProvisioningBusinessContext,
 	type WarehouseProvisioningModelSelection,
 	type WarehouseProvisioningStep,
+	type WarehouseProvisioningWarning,
 } from '../types/onboarding/warehouse-provisioning';
 import { ORG_ROLES } from '../types/organization';
 import type { StoryQuerySources } from '../types/story-cache';
 import {
+	StoredTestRunPlan,
 	TEST_CONTEXT_VARIANTS,
 	TEST_RUN_STATUSES,
 	TEST_RUN_TRIGGERS,
@@ -426,6 +428,7 @@ export const project = sqliteTable(
 		columnSecurity: text('column_security', { mode: 'json' }).$type<StoredProjectColumnSecurity>(),
 		rowSecurity: text('row_security', { mode: 'json' }).$type<StoredProjectRowSecurity>(),
 		viewerCacheRevision: integer('viewer_cache_revision').notNull().default(0),
+		userGroupsConfigAppliedAt: integer('user_groups_config_applied_at', { mode: 'timestamp_ms' }),
 		/** Set from the cloud backoffice: the project is hidden and every background run stops. */
 		deactivatedAt: integer('deactivated_at', { mode: 'timestamp_ms' }),
 
@@ -492,21 +495,25 @@ export const projectDiscordLink = sqliteTable(
 	],
 );
 
-export const projectWarehouseCredentials = sqliteTable('project_warehouse_credentials', {
-	projectId: text('project_id')
-		.notNull()
-		.primaryKey()
-		.references(() => project.id, { onDelete: 'cascade' }),
-	provider: text('provider').$type<WarehouseProvider>().notNull(),
-	encryptedCredentials: text('encrypted_credentials').notNull(),
-	createdAt: integer('created_at', { mode: 'timestamp_ms' })
-		.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
-		.notNull(),
-	updatedAt: integer('updated_at', { mode: 'timestamp_ms' })
-		.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
-		.$onUpdate(() => new Date())
-		.notNull(),
-});
+export const projectWarehouseCredentials = sqliteTable(
+	'project_warehouse_credentials',
+	{
+		projectId: text('project_id')
+			.notNull()
+			.references(() => project.id, { onDelete: 'cascade' }),
+		connectionName: text('connection_name').notNull(),
+		provider: text('provider').$type<WarehouseProvider>().notNull(),
+		encryptedCredentials: text('encrypted_credentials').notNull(),
+		createdAt: integer('created_at', { mode: 'timestamp_ms' })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+		updatedAt: integer('updated_at', { mode: 'timestamp_ms' })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.$onUpdate(() => new Date())
+			.notNull(),
+	},
+	(t) => [primaryKey({ columns: [t.projectId, t.connectionName] })],
+);
 
 export const warehouseProvisioningJob = sqliteTable(
 	'warehouse_provisioning_job',
@@ -527,6 +534,7 @@ export const warehouseProvisioningJob = sqliteTable(
 		encryptedCredentials: text('encrypted_credentials'),
 		businessContext: text('business_context', { mode: 'json' }).$type<WarehouseProvisioningBusinessContext>(),
 		modelSelection: text('model_selection', { mode: 'json' }).$type<WarehouseProvisioningModelSelection>(),
+		warnings: text('warnings', { mode: 'json' }).$type<WarehouseProvisioningWarning[]>(),
 		modelProjectId: text('model_project_id'),
 		status: text('status', { enum: WAREHOUSE_PROVISIONING_STATUSES }).notNull().default('queued'),
 		failedStatus: text('failed_status', { enum: WAREHOUSE_PROVISIONING_STATUSES }),
@@ -615,6 +623,26 @@ export const chat = sqliteTable(
 		index('chat_discord_thread_idx').on(table.discordThreadId),
 		index('chat_whatsapp_thread_idx').on(table.whatsappThreadId),
 	],
+);
+
+/** Per-user triage of a chat in the tasks sidebar: own chats, chats shared with the user and automation runs. */
+export const chatTaskState = sqliteTable(
+	'chat_task_state',
+	{
+		userId: text('user_id')
+			.notNull()
+			.references(() => user.id, { onDelete: 'cascade' }),
+		chatId: text('chat_id')
+			.notNull()
+			.references(() => chat.id, { onDelete: 'cascade' }),
+		settledAt: integer('settled_at', { mode: 'timestamp_ms' }),
+		snoozedUntil: integer('snoozed_until', { mode: 'timestamp_ms' }),
+		updatedAt: integer('updated_at', { mode: 'timestamp_ms' })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.$onUpdate(() => new Date())
+			.notNull(),
+	},
+	(t) => [primaryKey({ columns: [t.userId, t.chatId] }), index('chat_task_state_chatId_idx').on(t.chatId)],
 );
 
 export const chatMessage = sqliteTable(
@@ -771,6 +799,9 @@ export const userGroup = sqliteTable(
 			.references(() => project.id, { onDelete: 'cascade' }),
 		name: text('name').notNull(),
 		isDefault: integer('is_default', { mode: 'boolean' }).default(false).notNull(),
+		configId: text('config_id'),
+		archivedAt: integer('archived_at', { mode: 'timestamp_ms' }),
+		memberEmails: text('member_emails', { mode: 'json' }).$type<string[]>(),
 		featureGrants: text('feature_grants', { mode: 'json' })
 			.$type<StoredUserGroupConfig>()
 			.notNull()
@@ -800,6 +831,7 @@ export const userGroup = sqliteTable(
 	(t) => [
 		index('user_group_projectId_idx').on(t.projectId),
 		unique('user_group_project_name_unique').on(t.projectId, t.name),
+		unique('user_group_project_config_id_unique').on(t.projectId, t.configId),
 		uniqueIndex('user_group_project_default_unique')
 			.on(t.projectId)
 			.where(sql`${t.isDefault} = 1`),
@@ -1259,6 +1291,7 @@ export const automation = sqliteTable(
 		integrations: text('integrations', { mode: 'json' }).$type<AutomationIntegrationConfig>().notNull().default({}),
 		webhookEnabled: integer('webhook_enabled', { mode: 'boolean' }).default(false).notNull(),
 		eventTriggers: text('event_triggers', { mode: 'json' }).$type<AutomationEventTriggers>().notNull().default({}),
+		paused: integer('paused', { mode: 'boolean' }).default(false).notNull(),
 		createdAt: integer('created_at', { mode: 'timestamp_ms' })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),
@@ -1501,6 +1534,10 @@ export const testRun = sqliteTable(
 		contextChanges: text('context_changes', { mode: 'json' }).$type<TestContextChange[]>(),
 		models: text('models', { mode: 'json' }).$type<TestRunModels>().notNull(),
 		attempts: integer('attempts').notNull().default(1),
+		threads: integer('threads').notNull().default(1),
+		plan: text('plan', { mode: 'json' }).$type<StoredTestRunPlan>(),
+		/** How many times the run was queued again after the process executing it stopped. */
+		resumeCount: integer('resume_count').notNull().default(0),
 		selection: text('selection', { mode: 'json' }).$type<string[]>(),
 		totalAttempts: integer('total_attempts').notNull().default(0),
 		completedAttempts: integer('completed_attempts').notNull().default(0),
@@ -1518,13 +1555,7 @@ export const testRun = sqliteTable(
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),
 	},
-	(t) => [
-		index('test_run_projectId_idx').on(t.projectId),
-		index('test_run_status_idx').on(t.status),
-		uniqueIndex('test_run_active_project_idx')
-			.on(t.projectId)
-			.where(sql`${t.status} IN ('queued', 'running')`),
-	],
+	(t) => [index('test_run_projectId_idx').on(t.projectId), index('test_run_status_idx').on(t.status)],
 );
 
 export const testRunResult = sqliteTable(
@@ -1931,6 +1962,8 @@ export const ACTIVITY_TYPES = [
 	'story.pinned',
 	'chat.shared',
 	'chat.pinned',
+	'user_group.config_applied',
+	'user_group.config_failed',
 	'project.synced',
 	'user_group.impersonation_started',
 	'user_group.impersonation_stopped',

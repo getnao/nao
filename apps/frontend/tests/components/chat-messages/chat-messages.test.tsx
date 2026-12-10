@@ -2,7 +2,9 @@
 
 import { QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { StickToBottom } from 'use-stick-to-bottom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { stubResizeObserver } from '../../helpers/browser-stubs';
 import { createTestQueryClient } from '../../helpers/query-client';
 
 import { ChatMessagesContent } from '@/components/chat-messages/chat-messages';
@@ -56,6 +58,7 @@ vi.mock('@/main', () => ({
 }));
 vi.mock('@/queries/use-chat-query', () => ({ useChatQuery: () => ({ data: false }) }));
 vi.mock('@/hooks/use-chat-id', () => ({ useChatId: () => 'chat-1' }));
+vi.mock('@/hooks/use-branding', () => ({ useAppName: () => 'nao' }));
 vi.mock('@/hooks/use-tool-call-density', () => ({ useToolCallDensity: () => [mocks.density] }));
 vi.mock('@/hooks/use-scroll-to-bottom-on-new-user-message', () => ({ useScrollToBottomOnNewUserMessage: () => {} }));
 vi.mock('@/components/chat-messages/user-message', () => ({ UserMessage: () => <p>Question</p> }));
@@ -65,6 +68,10 @@ vi.mock('@/components/chat-messages/citation-text', () => ({
 	AssistantTextWithCitation: ({ text }: { text: string }) => <p>{text}</p>,
 }));
 vi.mock('@/components/ui/conversation', () => ({ ConversationEmptyState: () => null }));
+
+beforeEach(() => {
+	stubResizeObserver();
+});
 
 afterEach(() => {
 	cleanup();
@@ -158,7 +165,9 @@ describe('ChatMessagesContent', () => {
 function renderMessages() {
 	return render(
 		<QueryClientProvider client={createTestQueryClient()}>
-			<ChatMessagesContent />
+			<StickToBottom>
+				<ChatMessagesContent />
+			</StickToBottom>
 		</QueryClientProvider>,
 	);
 }

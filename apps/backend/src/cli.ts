@@ -14,6 +14,8 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 
+import type { NormalizedUserGroupsConfig } from './services/groups-config.service';
+
 const SECRET_FILE_NAME = '.nao-secret';
 
 interface BuildInfo {
@@ -108,6 +110,7 @@ COMMANDS:
     serve           Run migrations and start the chat server (default)
     migrate         Run database migrations only
     reset-password  Reset a user's password directly in the local database
+    groups          Lint or format groups.yaml
     render-rules    Print the RULES.md read from stdin as a user in no group sees it
 
 OPTIONS:
@@ -119,6 +122,10 @@ SERVE OPTIONS:
 
 RESET-PASSWORD OPTIONS:
     --email <email>   Email of the user whose password should be reset
+
+GROUPS COMMANDS:
+    groups lint
+    groups format
 
 ENVIRONMENT VARIABLES:
     DB_URI              Database connection URI
@@ -273,8 +280,45 @@ function renderSharedRules(): void {
 	}
 }
 
+async function runGroupsCommand(args: string[]): Promise<void> {
+	const [subcommand] = args;
+	const { GROUPS_CONFIG_FILENAME, lintGroupsFile } = await import('./services/groups-config.service');
+	const { formatGroupsConfig } = await import('./services/groups-config-cli.service');
+	const filename = path.join(process.cwd(), GROUPS_CONFIG_FILENAME);
+	switch (subcommand) {
+		case 'lint': {
+			const config = lintGroupsFile(process.cwd());
+			console.log(`${GROUPS_CONFIG_FILENAME} is valid.`);
+			if (!config.protectedTables && hasSecurityPolicies(config)) {
+				console.log(
+					'Row and column policies are checked against the protected tables saved on the server when you deploy. Declare protected_tables to check them here.',
+				);
+			}
+			return;
+		}
+		case 'format': {
+			const formatted = formatGroupsConfig(fs.readFileSync(filename, 'utf8'));
+			fs.writeFileSync(filename, formatted);
+			console.log(`Formatted ${GROUPS_CONFIG_FILENAME}.`);
+			return;
+		}
+		default:
+			throw new Error('Usage: nao-chat-server groups lint|format');
+	}
+}
+
+function hasSecurityPolicies(config: NormalizedUserGroupsConfig): boolean {
+	return [config.allUsers, ...config.groups].some(
+		(settings) => settings.rowPolicies.policies.length > 0 || settings.columnPolicies.policies.length > 0,
+	);
+}
+
 async function main(): Promise<void> {
 	const args = process.argv.slice(2);
+	if (args[0] === 'groups' || args[0] === 'group') {
+		await runGroupsCommand(args.slice(1));
+		return;
+	}
 	const { command, options } = parseArgs(args);
 
 	if (options['help']) {

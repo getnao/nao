@@ -21,6 +21,7 @@ pip install 'nao-core[duckdb]'
 pip install 'nao-core[clickhouse]'
 pip install 'nao-core[databricks]'
 pip install 'nao-core[mysql]'
+pip install 'nao-core[oracle]'
 pip install 'nao-core[mssql]'
 pip install 'nao-core[athena]'
 pip install 'nao-core[trino]'
@@ -89,7 +90,7 @@ nao init
 
 This will create a new nao project in the current directory. It will prompt you for a project name and ask you to configure:
 
-- **Database connections** (BigQuery, DuckDB, MotherDuck, DuckLake, Databricks, Snowflake, PostgreSQL, Redshift, MSSQL, Trino, StarRocks)
+- **Database connections** (BigQuery, DuckDB, MotherDuck, DuckLake, Databricks, Snowflake, PostgreSQL, Oracle, Redshift, MSSQL, Trino, StarRocks)
 - **Git repositories** to sync
 - **LLM provider** (OpenAI, Anthropic, Mistral, Gemini, OpenRouter, Requesty, Ollama)
 - **`ai_summary` template + model** (prompted only when you enable `ai_summary` for databases)
@@ -268,7 +269,7 @@ assertions:
 
 Options:
 
-- `--model` / `-m`: Models to test against (default: `openai:gpt-4.1`). Can be specified multiple times.
+- `--model` / `-m`: Models to test against (default: `test.models`, else the default chat model of the app). Can be specified multiple times.
 - `--threads` / `-t`: Number of parallel threads (default: `1`)
 - `--k` / `-k`: Number of times to run each test case, used to compute pass@k and pass^k (default: `1`)
 - `--select` / `-s`: Run only selected tests by name, yaml stem, or subfolder. Comma-separated.
@@ -343,6 +344,26 @@ Snowflake supports three authentication methods during `nao init`:
 - **SSO**: Browser-based authentication (recommended for organizations with SSO policies)
 - **Password**: Traditional username/password
 - **Key-pair**: Private key file with optional passphrase
+
+### Oracle connection
+
+Connect with `host`, `port` and `service_name`, or replace all three with a `dsn` (a TNS alias or connection descriptor):
+
+```yaml
+databases:
+  - type: oracle
+    name: reporting
+    host: oracle.example.com
+    port: 1521
+    service_name: reporting_service
+    user: ${{ env('ORACLE_USER') }}
+    password: ${{ env('ORACLE_PASSWORD') }}
+    schema_name: REPORTING
+```
+
+- `schema_name` defaults to the upper-case username. Set `all_schemas: true` instead to sync every schema the account can read.
+- The connector uses python-oracledb in Thin mode. Older servers that need Thick mode are not supported.
+- Use a read-only account: nao's SQL guards do not replace Oracle privileges.
 
 ## Development
 

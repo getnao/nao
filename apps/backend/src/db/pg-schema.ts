@@ -133,10 +133,12 @@ import {
 	type WarehouseProvisioningBusinessContext,
 	type WarehouseProvisioningModelSelection,
 	type WarehouseProvisioningStep,
+	type WarehouseProvisioningWarning,
 } from '../types/onboarding/warehouse-provisioning';
 import { ORG_ROLES } from '../types/organization';
 import type { StoryQuerySources } from '../types/story-cache';
 import {
+	StoredTestRunPlan,
 	TEST_CONTEXT_VARIANTS,
 	TEST_RUN_STATUSES,
 	TEST_RUN_TRIGGERS,
@@ -410,6 +412,7 @@ export const project = pgTable(
 		columnSecurity: jsonb('column_security').$type<StoredProjectColumnSecurity>(),
 		rowSecurity: jsonb('row_security').$type<StoredProjectRowSecurity>(),
 		viewerCacheRevision: integer('viewer_cache_revision').notNull().default(0),
+		userGroupsConfigAppliedAt: timestamp('user_groups_config_applied_at'),
 		/** Set from the cloud backoffice: the project is hidden and every background run stops. */
 		deactivatedAt: timestamp('deactivated_at'),
 
@@ -470,19 +473,23 @@ export const projectDiscordLink = pgTable(
 	],
 );
 
-export const projectWarehouseCredentials = pgTable('project_warehouse_credentials', {
-	projectId: text('project_id')
-		.notNull()
-		.primaryKey()
-		.references(() => project.id, { onDelete: 'cascade' }),
-	provider: text('provider').$type<WarehouseProvider>().notNull(),
-	encryptedCredentials: text('encrypted_credentials').notNull(),
-	createdAt: timestamp('created_at').defaultNow().notNull(),
-	updatedAt: timestamp('updated_at')
-		.defaultNow()
-		.$onUpdate(() => new Date())
-		.notNull(),
-});
+export const projectWarehouseCredentials = pgTable(
+	'project_warehouse_credentials',
+	{
+		projectId: text('project_id')
+			.notNull()
+			.references(() => project.id, { onDelete: 'cascade' }),
+		connectionName: text('connection_name').notNull(),
+		provider: text('provider').$type<WarehouseProvider>().notNull(),
+		encryptedCredentials: text('encrypted_credentials').notNull(),
+		createdAt: timestamp('created_at').defaultNow().notNull(),
+		updatedAt: timestamp('updated_at')
+			.defaultNow()
+			.$onUpdate(() => new Date())
+			.notNull(),
+	},
+	(t) => [primaryKey({ columns: [t.projectId, t.connectionName] })],
+);
 
 export const warehouseProvisioningJob = pgTable(
 	'warehouse_provisioning_job',
@@ -503,6 +510,7 @@ export const warehouseProvisioningJob = pgTable(
 		encryptedCredentials: text('encrypted_credentials'),
 		businessContext: jsonb('business_context').$type<WarehouseProvisioningBusinessContext>(),
 		modelSelection: jsonb('model_selection').$type<WarehouseProvisioningModelSelection>(),
+		warnings: jsonb('warnings').$type<WarehouseProvisioningWarning[]>(),
 		modelProjectId: text('model_project_id'),
 		status: text('status', { enum: WAREHOUSE_PROVISIONING_STATUSES }).notNull().default('queued'),
 		failedStatus: text('failed_status', { enum: WAREHOUSE_PROVISIONING_STATUSES }),
@@ -585,6 +593,26 @@ export const chat = pgTable(
 		index('chat_discord_thread_idx').on(table.discordThreadId),
 		index('chat_whatsapp_thread_idx').on(table.whatsappThreadId),
 	],
+);
+
+/** Per-user triage of a chat in the tasks sidebar: own chats, chats shared with the user and automation runs. */
+export const chatTaskState = pgTable(
+	'chat_task_state',
+	{
+		userId: text('user_id')
+			.notNull()
+			.references(() => user.id, { onDelete: 'cascade' }),
+		chatId: text('chat_id')
+			.notNull()
+			.references(() => chat.id, { onDelete: 'cascade' }),
+		settledAt: timestamp('settled_at'),
+		snoozedUntil: timestamp('snoozed_until'),
+		updatedAt: timestamp('updated_at')
+			.defaultNow()
+			.$onUpdate(() => /* @__PURE__ */ new Date())
+			.notNull(),
+	},
+	(t) => [primaryKey({ columns: [t.userId, t.chatId] }), index('chat_task_state_chatId_idx').on(t.chatId)],
 );
 
 export const chatMessage = pgTable(
@@ -738,6 +766,9 @@ export const userGroup = pgTable(
 			.references(() => project.id, { onDelete: 'cascade' }),
 		name: text('name').notNull(),
 		isDefault: boolean('is_default').default(false).notNull(),
+		configId: text('config_id'),
+		archivedAt: timestamp('archived_at'),
+		memberEmails: jsonb('member_emails').$type<string[]>(),
 		featureGrants: jsonb('feature_grants')
 			.$type<StoredUserGroupConfig>()
 			.notNull()
@@ -762,6 +793,7 @@ export const userGroup = pgTable(
 	(t) => [
 		index('user_group_projectId_idx').on(t.projectId),
 		unique('user_group_project_name_unique').on(t.projectId, t.name),
+		unique('user_group_project_config_id_unique').on(t.projectId, t.configId),
 		uniqueIndex('user_group_project_default_unique')
 			.on(t.projectId)
 			.where(sql`${t.isDefault} = true`),
@@ -1189,6 +1221,7 @@ export const automation = pgTable(
 		integrations: jsonb('integrations').$type<AutomationIntegrationConfig>().notNull().default({}),
 		webhookEnabled: boolean('webhook_enabled').default(false).notNull(),
 		eventTriggers: jsonb('event_triggers').$type<AutomationEventTriggers>().notNull().default({}),
+		paused: boolean('paused').default(false).notNull(),
 		createdAt: timestamp('created_at').defaultNow().notNull(),
 		updatedAt: timestamp('updated_at')
 			.defaultNow()
@@ -1410,6 +1443,10 @@ export const testRun = pgTable(
 		contextChanges: jsonb('context_changes').$type<TestContextChange[]>(),
 		models: jsonb('models').$type<TestRunModels>().notNull(),
 		attempts: integer('attempts').notNull().default(1),
+		threads: integer('threads').notNull().default(1),
+		plan: jsonb('plan').$type<StoredTestRunPlan>(),
+		/** How many times the run was queued again after the process executing it stopped. */
+		resumeCount: integer('resume_count').notNull().default(0),
 		selection: jsonb('selection').$type<string[]>(),
 		totalAttempts: integer('total_attempts').notNull().default(0),
 		completedAttempts: integer('completed_attempts').notNull().default(0),
@@ -1423,13 +1460,7 @@ export const testRun = pgTable(
 		/** Refreshed by the process executing the run, so other processes can tell a run left behind by a restart. */
 		heartbeatAt: timestamp('heartbeat_at').defaultNow().notNull(),
 	},
-	(t) => [
-		index('test_run_projectId_idx').on(t.projectId),
-		index('test_run_status_idx').on(t.status),
-		uniqueIndex('test_run_active_project_idx')
-			.on(t.projectId)
-			.where(sql`${t.status} IN ('queued', 'running')`),
-	],
+	(t) => [index('test_run_projectId_idx').on(t.projectId), index('test_run_status_idx').on(t.status)],
 );
 
 export const testRunResult = pgTable(
@@ -1805,6 +1836,8 @@ export const ACTIVITY_TYPES = [
 	'story.pinned',
 	'chat.shared',
 	'chat.pinned',
+	'user_group.config_applied',
+	'user_group.config_failed',
 	'project.synced',
 	'user_group.impersonation_started',
 	'user_group.impersonation_stopped',

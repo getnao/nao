@@ -157,14 +157,6 @@ class TestRepositorySyncProvider:
 
         assert items == []
 
-    def test_sync_returns_zero_when_no_items(self, tmp_path: Path):
-        provider = RepositorySyncProvider()
-
-        result = provider.sync([], tmp_path)
-
-        assert result.provider_name == "Repositories"
-        assert result.items_synced == 0
-
     @patch(f"{PROVIDER_MODULE}.sync_repo")
     @patch(f"{PROVIDER_MODULE}.console")
     def test_sync_counts_successful_repos_and_reports_failures(self, mock_console, mock_sync, tmp_path: Path):

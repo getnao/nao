@@ -4,6 +4,9 @@ export const MENTION_ID = '__story__';
 export const CUSTOM_MENTION_ID = '__custom_story__';
 export const MENTION_TRIGGER = '#';
 
+/** The language of a fenced code block that holds a dbt Charts board, in a story or a chat message. */
+export const BOARD_LANGUAGE = 'dbt-charts';
+
 export const FileSchema = z.object({
 	path: z.string().describe('Path relative to the story root, e.g. "app.jsx" or "components/kpi.jsx".'),
 	content: z.string(),
@@ -63,6 +66,10 @@ export const OutputSchema = z.object({
 	files: z.array(z.string()).optional().describe('Paths of the draft files of a custom story.'),
 	error: z.string().optional(),
 	template_warnings: z.array(z.string()).optional(),
+	board_reports: z
+		.array(z.string())
+		.optional()
+		.describe('What each dbt Charts board of the story draws, or why it cannot be drawn.'),
 	build_errors: z.array(z.string()).optional().describe('Why a custom story failed to build; nothing was published.'),
 	message: z.string().optional().describe('What the action did to a custom story draft, and what to do next.'),
 	story_chat_id: z

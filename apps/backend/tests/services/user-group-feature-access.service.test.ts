@@ -21,8 +21,10 @@ import {
 
 describe('user group feature access service', () => {
 	const initialCustomStories = env.BETA_CUSTOM_STORIES_ENABLED;
+	const initialSqlEditor = env.BETA_SQL_EDITOR_ENABLED;
 	afterEach(() => {
 		env.BETA_CUSTOM_STORIES_ENABLED = initialCustomStories;
+		env.BETA_SQL_EDITOR_ENABLED = initialSqlEditor;
 	});
 
 	beforeEach(() => {
@@ -38,6 +40,7 @@ describe('user group feature access service', () => {
 				customStoryCreation: false,
 				automationCreation: false,
 				personalSkills: false,
+				sqlEditor: false,
 			},
 			toolCallDensityPolicy: {
 				defaultDensity: 'compact',
@@ -57,6 +60,7 @@ describe('user group feature access service', () => {
 			customStoryCreation: false,
 			automationCreation: false,
 			personalSkills: false,
+			sqlEditor: false,
 		});
 		await expect(getEffectiveUserGroupAccess('project-id', 'user-id', 'user')).resolves.toMatchObject({
 			databaseAccess: { mode: 'restricted', strict: false, grants: [], patterns: [] },
@@ -126,6 +130,7 @@ describe('user group feature access service', () => {
 				customStoryCreation: false,
 				automationCreation: false,
 				personalSkills: false,
+				sqlEditor: false,
 			},
 			restrictedFeatures: ['storyCreation', 'automationCreation'],
 		});
@@ -135,6 +140,7 @@ describe('user group feature access service', () => {
 				customStoryCreation: false,
 				automationCreation: false,
 				personalSkills: false,
+				sqlEditor: false,
 			},
 			restrictedFeatures: ['automationCreation'],
 		});
@@ -162,6 +168,16 @@ describe('user group feature access service', () => {
 			resolveAgentUserGroupAccess(['storyCreation', 'automationCreation'], { story: {} }).restrictedFeatures,
 		).toEqual(['customStoryCreation']);
 	});
+
+	it.each([true, false])(
+		'grants the SQL editor of a group only while the instance offers it: %s',
+		async (offered) => {
+			env.BETA_SQL_EDITOR_ENABLED = offered;
+			mocks.resolveUserGroupAccess.mockResolvedValue({ ...resolvedGroupAccess, features: ['sqlEditor'] });
+
+			await expect(hasUserGroupFeature('project-id', 'user-id', 'sqlEditor')).resolves.toBe(offered);
+		},
+	);
 
 	it('omits allowed and tool-irrelevant agent restrictions', () => {
 		const allowed = resolveAgentUserGroupAccess(['storyCreation', 'automationCreation'], { story: {} });

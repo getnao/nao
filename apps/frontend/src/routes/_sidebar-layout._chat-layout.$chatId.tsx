@@ -27,11 +27,12 @@ import { useAgentContext, useAgentMessagesSelector } from '@/contexts/agent.prov
 import { useCloudSetupState } from '@/hooks/use-cloud-setup-state';
 import { useOnboardingCompletion } from '@/hooks/onboarding/use-onboarding-completion';
 import { useSidePanel } from '@/hooks/use-side-panel';
+import { useChatPanelSections } from '@/hooks/use-user-preferences';
 import { SidePanelProvider } from '@/contexts/side-panel';
 import { EditableChatTitle } from '@/components/editable-chat-title';
 import { useChatQuery } from '@/queries/use-chat-query';
 import { useHeight } from '@/hooks/use-height';
-import { AssetAnalyticsDialog } from '@/components/asset-analytics-dialog';
+import { ChatMonitoringDialog } from '@/components/chat-monitoring-dialog';
 import { ShareDialog } from '@/components/share-dialog';
 import { usePermissions } from '@/hooks/use-permissions';
 import { trpc } from '@/main';
@@ -113,6 +114,8 @@ function ChatPage() {
 
 	const containerRef = useRef<HTMLDivElement>(null);
 	const chatColumnRef = useRef<HTMLDivElement>(null);
+	const [panelSections] = useChatPanelSections();
+	const showsContextInInput = !panelSections.includes('contextWindow');
 	const sidePanelRef = useRef<HTMLDivElement>(null);
 	const inputAreaRef = useRef<HTMLDivElement>(null);
 	const inputAreaHeight = useHeight(inputAreaRef);
@@ -324,10 +327,10 @@ function ChatPage() {
 											</p>
 										</div>
 									) : (
-										<ChatInput variant='onboarding' />
+										<ChatInput variant='onboarding' showsContextWindow={showsContextInInput} />
 									)
 								) : (
-									<ChatInput />
+									<ChatInput showsContextWindow={showsContextInInput} />
 								)}
 							</div>
 						</div>
@@ -350,12 +353,7 @@ function ChatPage() {
 				onOpenChange={setIsShareDialogOpen}
 				target={{ kind: 'chat', chatId }}
 			/>
-			<AssetAnalyticsDialog
-				open={isAnalyticsOpen}
-				onOpenChange={setIsAnalyticsOpen}
-				assetType='chat'
-				chatId={chatId}
-			/>
+			<ChatMonitoringDialog open={isAnalyticsOpen} onOpenChange={setIsAnalyticsOpen} chatId={chatId} />
 		</SidePanelProvider>
 	);
 }

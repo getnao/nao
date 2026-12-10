@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useParams, useRouterState } from '@tanstack/react-router';
 import { Spinner } from '../ui/spinner';
 import { TextShimmer } from '../ui/text-shimmer';
+import { AutomationRunError } from './automation-run-error';
 import { ChatError } from './chat-error';
 import { FollowUpSuggestions } from './follow-up-suggestions';
 import { AssistantMessage } from './assistant-message';
@@ -21,6 +22,7 @@ import { areArraysShallowEqual, cn, isLast } from '@/lib/utils';
 import { useAgentContext, useAgentMessages } from '@/contexts/agent.provider';
 import { useDebounceValue } from '@/hooks/use-debounce-value';
 import { useVisibleMessages } from '@/hooks/use-visible-messages';
+import { useRecentMessageGroups } from '@/hooks/use-recent-message-groups';
 import { useScrollToBottomOnNewUserMessage } from '@/hooks/use-scroll-to-bottom-on-new-user-message';
 import { useChatId } from '@/hooks/use-chat-id';
 import { getOriginalTimestamp } from '@/hooks/use-answer-duration';
@@ -68,6 +70,7 @@ export const ChatMessagesContent = memo(function ChatMessagesContent() {
 	);
 	const visibleMessages = useVisibleMessages(displayableMessages);
 	const messageGroups = useMemo(() => groupMessages(visibleMessages), [visibleMessages]);
+	const { shownGroups, hasOlderGroups, olderGroupsSentinelRef } = useRecentMessageGroups(messageGroups);
 	const lastMessageId = visibleMessages.at(-1)?.id;
 
 	const forkMetadata = useQuery({
@@ -82,10 +85,13 @@ export const ChatMessagesContent = memo(function ChatMessagesContent() {
 	return (
 		<div className='flex flex-col'>
 			<div className='chat-message-groups flex flex-col gap-8 max-md:gap-0'>
+				{hasOlderGroups && (
+					<div ref={olderGroupsSentinelRef} className='h-px shrink-0 [overflow-anchor:none]' aria-hidden />
+				)}
 				{messageGroups.length === 0 ? (
 					<ConversationEmptyState />
 				) : (
-					messageGroups.map((group) => (
+					shownGroups.map((group) => (
 						<MessageGroup
 							key={group.userMessage?.id ?? group.assistantMessages[0]?.id}
 							userMessage={group.userMessage}
@@ -101,9 +107,12 @@ export const ChatMessagesContent = memo(function ChatMessagesContent() {
 			</div>
 
 			<div className='flex flex-col gap-4 pt-4 pb-6' data-selection-ignore>
-				{followUpSuggestionsToolCall && <FollowUpSuggestions toolPart={followUpSuggestionsToolCall} />}
+				{followUpSuggestionsToolCall && !effectiveIsRunning && (
+					<FollowUpSuggestions toolPart={followUpSuggestionsToolCall} />
+				)}
 
 				<ChatError className='mt-4' />
+				<AutomationRunError chatId={chatId} />
 			</div>
 		</div>
 	);

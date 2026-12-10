@@ -8,6 +8,7 @@ import {
 	getTrinoDefaultPort,
 	getWarehouseCredentialsDefaults,
 } from '@/components/tool-calls/onboarding/warehouse-credentials';
+import { providerHasField } from '@/components/tool-calls/onboarding/warehouse-provider-config';
 
 const values: WarehouseCredentialsFormValues = {
 	host: 'warehouse.example.com',
@@ -42,6 +43,7 @@ const values: WarehouseCredentialsFormValues = {
 	awsAccessKeyId: 'access-key',
 	awsSecretAccessKey: 'secret-key',
 	awsSessionToken: 'session-token',
+	role: 'ANALYTICS_READER',
 	useSshTunnel: false,
 	sshHost: 'bastion.example.com',
 	sshPort: '22',
@@ -141,6 +143,17 @@ const providerCases: Array<{
 		},
 	},
 	{
+		provider: 'oracle',
+		expected: {
+			host: 'warehouse.example.com',
+			port: 9999,
+			user: 'nao',
+			serviceName: 'analytics',
+			password: 'secret',
+			schemaName: 'reporting',
+		},
+	},
+	{
 		provider: 'postgres',
 		expected: {
 			host: 'warehouse.example.com',
@@ -173,6 +186,7 @@ const providerCases: Array<{
 			warehouse: 'compute',
 			accountId: 'account',
 			username: 'nao',
+			role: 'ANALYTICS_READER',
 		},
 	},
 	{
@@ -309,5 +323,9 @@ describe('warehouse port defaults', () => {
 		['https', 8443],
 	] as const)('uses Trino %s port %s', (httpScheme, expected) => {
 		expect(getTrinoDefaultPort(httpScheme)).toBe(expected);
+	});
+
+	it('shows the Trino HTTP scheme selector during onboarding', () => {
+		expect(providerHasField('trino', 'httpScheme')).toBe(true);
 	});
 });

@@ -11,6 +11,7 @@ export type ShortcutId =
 	| 'toggle-story-chat'
 	| 'keyboard-help'
 	| 'stop-generation'
+	| 'focus-chat-input'
 	| 'cycle-model'
 	| 'swap-steer-queue'
 	| 'go-to-file'
@@ -18,7 +19,8 @@ export type ShortcutId =
 	| 'toggle-test-drawer'
 	| 'run-tests'
 	| 'add-selection-to-chat'
-	| 'add-block-to-chat';
+	| 'add-block-to-chat'
+	| 'report-issue';
 export type ShortcutGroup = 'General' | 'Navigation' | 'Chat' | 'File Explorer';
 
 export type ShortcutDefinition = {
@@ -30,6 +32,7 @@ export type ShortcutDefinition = {
 	allowInInput?: boolean;
 	isHandledInStory?: boolean;
 	isSettingsOnly?: boolean;
+	isInternal?: boolean;
 };
 
 export const SHORTCUTS: readonly ShortcutDefinition[] = [
@@ -81,6 +84,12 @@ export const SHORTCUTS: readonly ShortcutDefinition[] = [
 		label: 'Cancel messages',
 		group: 'Chat',
 		shortcut: { ctrl: true, key: 'c' },
+	},
+	{
+		id: 'focus-chat-input',
+		label: 'Focus the chat input',
+		group: 'Chat',
+		shortcut: { key: ' ' },
 	},
 	// Handled by the chat input alone, so that Shift+Tab keeps moving focus everywhere else.
 	{
@@ -136,6 +145,13 @@ export const SHORTCUTS: readonly ShortcutDefinition[] = [
 		shortcut: { mod: true, key: 'Click' },
 		isHandledInStory: true,
 	},
+	{
+		id: 'report-issue',
+		label: 'Report an issue on GitHub',
+		group: 'General',
+		shortcut: { mod: true, key: 'i' },
+		isInternal: true,
+	},
 ];
 
 export function getShortcut(id: ShortcutId): ShortcutDefinition {
@@ -151,9 +167,9 @@ export function getShortcutTokens(id: ShortcutId): string[] {
 }
 
 export function getAppWideShortcuts(): Shortcut[] {
-	return SHORTCUTS.filter((entry) => entry.shortcut.mod && !entry.isHandledInStory && !entry.isSettingsOnly).flatMap(
-		(entry) => [entry.shortcut, ...(entry.alternateShortcuts ?? [])],
-	);
+	return SHORTCUTS.filter(
+		(entry) => entry.shortcut.mod && !entry.isHandledInStory && !entry.isSettingsOnly && !entry.isInternal,
+	).flatMap((entry) => [entry.shortcut, ...(entry.alternateShortcuts ?? [])]);
 }
 
 export function getShortcutLabel(id: ShortcutId): string {

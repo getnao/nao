@@ -19,7 +19,7 @@ import { LiveStorySettingsDialog } from '@/components/side-panel/live-story-sett
 import { useStoryViewerLiveSettings } from '@/components/side-panel/hooks/use-story-viewer-live-settings';
 import { ShareDialog } from '@/components/share-dialog';
 import { StoryPageBody } from '@/components/story-page-body';
-import { STORY_ASK_BAR_INSET_STYLE, StoryAskBar } from '@/components/story-ask-bar';
+import { StoryAskBar } from '@/components/story-ask-bar';
 import { StoryEditPresenceBanner } from '@/components/story-edit-presence-banner';
 import { StoryPageHeader } from '@/components/story-page-header';
 import { useCloseWhenUneditable, useStoryEditSession } from '@/hooks/use-story-edit-session';
@@ -137,10 +137,7 @@ export function OwnedStoryPage({
 	});
 
 	return (
-		<div
-			className='relative flex flex-col flex-1 h-full overflow-hidden bg-background min-w-0'
-			style={showAskBar && !isAskInputHidden ? STORY_ASK_BAR_INSET_STYLE : undefined}
-		>
+		<div className='relative flex flex-col flex-1 h-full overflow-hidden bg-background min-w-0'>
 			<StoryPageHeader
 				title={story.title}
 				storyChat={{ storyId, isOwner, canEdit: true, canChat: !isArchived }}
@@ -232,7 +229,8 @@ export function OwnedStoryPage({
 										canEditCharts &&
 											editor.versionNav.isViewingLatest &&
 											!isChatRunning &&
-											presence.canEdit,
+											presence.canEdit &&
+											!editor.isCodeDirty,
 										{
 											chatId,
 											storySlug,
@@ -241,7 +239,7 @@ export function OwnedStoryPage({
 											storyVersion: editor.versionNav.storedVersionNumber || undefined,
 										},
 										<PreviewContent
-											code={editor.code}
+											code={editor.codeDraft}
 											queryData={queryData}
 											theme={storyTheme}
 											chatId={chatId}
@@ -290,13 +288,7 @@ export function OwnedStoryPage({
 						target={{ kind: 'story', chatId: chatId, storySlug: storySlug }}
 					/>
 
-					<StoryMonitoringDialog
-						open={isAnalyticsOpen}
-						onOpenChange={setIsAnalyticsOpen}
-						storyId={storyId}
-						chatId={chatId}
-						storySlug={storySlug}
-					/>
+					<StoryMonitoringDialog open={isAnalyticsOpen} onOpenChange={setIsAnalyticsOpen} storyId={storyId} />
 				</>
 			)}
 		</div>

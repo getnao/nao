@@ -31,6 +31,9 @@ dependencies = [
     # (mssql, postgres, mysql, ...) don't declare it.
     "packaging>=21.3",
     "fastapi>=0.128.0",
+    # fastapi>=0.165 traces every request through opentelemetry-api, and 1.46.0 broke the
+    # get_logger call it makes: every request answers 500. Fixed upstream in 1.46.1.
+    "opentelemetry-api!=1.46.0",
     "uvicorn>=0.40.0",
     "cryptography>=44.0.1",
     "dotenv>=0.9.9",
@@ -65,6 +68,7 @@ duckdb = ["ibis-framework[duckdb]>=9.0.0", "duckdb>=1.5.2,<2"]
 clickhouse = ["ibis-framework[clickhouse]>=9.0.0", "clickhouse-driver>=0.2.9"]
 databricks = ["ibis-framework[databricks]>=9.0.0", "certifi>=2024.0.0"]
 mysql = ["ibis-framework[mysql]>=9.0.0", "sshtunnel>=0.4.0", "paramiko>=3.5,<4"]
+oracle = ["ibis-framework[oracle]>=12.0.0"]
 mssql = ["ibis-framework[mssql]>=9.0.0", "azure-identity>=1.19.0", "sshtunnel>=0.4.0", "paramiko>=3.5,<4"]
 athena = ["ibis-framework[athena]>=9.0.0"]
 trino = ["ibis-framework[trino]>=9.0.0"]
@@ -93,16 +97,19 @@ confluence = ["markdownify>=0.13.0,<2"]
 # minor version is pinned and bumped deliberately after re-running the compile tests.
 semantic-layer = ["metricflow>=0.213.0,<0.214"]
 
+# dbt Charts boards rendered in stories and chats; their queries run through nao connections.
+dbt-charts = ["dbt-charts>=0.13.0,<0.14; python_version >= '3.11'"]
+
 # Secret resolution backends
 aws-secrets = ["boto3>=1.34.0", "glom>=23.0.0"]
 k8s-secrets = ["kubernetes>=29.0.0"]
 
 # Convenience groups
 all-databases = [
-    "nao-core[postgres,bigquery,snowflake,duckdb,clickhouse,databricks,mysql,mssql,athena,trino,redshift,fabric,starrocks]",
+    "nao-core[postgres,bigquery,snowflake,duckdb,clickhouse,databricks,mysql,oracle,mssql,athena,trino,redshift,fabric,starrocks]",
 ]
 all-llms = ["nao-core[openai,anthropic,mistral,gemini,ollama]"]
-all = ["nao-core[all-databases,all-llms,notion,confluence,semantic-layer,aws-secrets,k8s-secrets]"]
+all = ["nao-core[all-databases,all-llms,notion,confluence,semantic-layer,aws-secrets,k8s-secrets,dbt-charts]"]
 dev = ["pytest>=9.0.2", "pytest-cov", "pytest-timeout>=2.3.0"]
 
 [project.scripts]

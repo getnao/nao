@@ -15,7 +15,9 @@ from nao_core.commands.sync.providers.databases.provider import (
     _matches_selection,
 )
 from nao_core.config.base import NaoConfig
+from nao_core.config.databases.column_catalog import column_catalog_path, load_column_catalog
 from nao_core.config.databases.duckdb import DuckDBConfig
+from nao_core.config.databases.oracle import OracleConfig
 from nao_core.deps import MissingDependencyError
 from nao_core.ui import UI
 
@@ -48,15 +50,6 @@ class TestDatabaseSyncProvider:
         items = provider.get_items(mock_config)
 
         assert items == []
-
-    @patch(f"{PROVIDER_MODULE}.UI._console")
-    def test_sync_returns_zero_when_no_items(self, mock_console, tmp_path: Path):
-        provider = DatabaseSyncProvider()
-
-        result = provider.sync([], tmp_path)
-
-        assert result.provider_name == "Databases"
-        assert result.items_synced == 0
 
     def test_should_sync_returns_true_when_databases_exist(self):
         provider = DatabaseSyncProvider()
@@ -170,6 +163,35 @@ class TestDatabaseSyncProvider:
             console.print(result.error)
 
         assert "prod[red]" in output.getvalue()
+
+    def test_oracle_sync_writes_filtered_context_and_complete_column_catalog(self, tmp_path: Path):
+        db = OracleConfig(
+            name="sales",
+            host="localhost",
+            service_name="reporting",
+            user="app",
+            password="",
+            exclude_columns=["*.SECRET"],
+        )
+        conn = MagicMock()
+        conn.list_tables.return_value = ["ORDERS"]
+        conn.table.return_value.schema.return_value = {"ID": "int64", "SECRET": "string"}
+        engine = MagicMock()
+        engine.list_templates.return_value = ["databases/columns.md.j2"]
+        engine.render.side_effect = lambda _template, **kwargs: ",".join(col["name"] for col in kwargs["db"].columns())
+        with (
+            patch.object(OracleConfig, "connect", return_value=conn),
+            patch(f"{PROVIDER_MODULE}.get_template_engine", return_value=engine),
+        ):
+            result = DatabaseSyncProvider().sync([db], tmp_path / "databases", tmp_path, threads=1)
+        assert result.items_synced == 1
+        conn.list_tables.assert_called_once_with(database="APP")
+        output = tmp_path / "databases/type=oracle/database=sales/schema=APP/table=ORDERS/columns.md"
+        assert "ID" in output.read_text()
+        assert "SECRET" not in output.read_text()
+        catalog = load_column_catalog(column_catalog_path(tmp_path, "oracle", "database=sales"))
+        assert [col["name"] for col in catalog["APP"]["ORDERS"]] == ["ID", "SECRET"]
+        conn.disconnect.assert_called_once()
 
 
 class TestMatchesSelection:

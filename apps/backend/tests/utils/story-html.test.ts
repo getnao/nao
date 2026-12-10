@@ -1,7 +1,8 @@
 import { DEFAULT_COLORS } from '@nao/shared';
 import { DEFAULT_DARK_STORY_THEME, DEFAULT_STORY_THEME, type StoryThemePair } from '@nao/shared/story-theme';
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 
+import { closeBrowser, getBrowser } from '../../src/utils/headless-browser';
 import { generateStoryEmailHtml, generateStoryHtml, MAPLIBRE_CSS_URL } from '../../src/utils/story-html';
 
 const CHART_ONE =
@@ -104,6 +105,41 @@ describe('generateStoryHtml table formatting', () => {
 	});
 });
 
+describe('generateStoryHtml chart height', () => {
+	it('uses the height from the chart block', async () => {
+		const html = await generateStoryHtml(
+			{
+				title: 'Story',
+				code: `<chart query_id="q2" chart_type="bar" x_axis_key="month" series='[{"data_key":"orders"}]' title="Orders" show_legend="false" height="700" />`,
+			},
+			QUERY_DATA,
+		);
+
+		expect(html).toContain('viewBox="0 0 852 700"');
+	});
+
+	it('expands dense horizontal bar charts automatically without growing small ones', async () => {
+		const denseRows = Array.from({ length: 60 }, (_, index) => ({
+			customer: `Customer ${index + 1}`,
+			orders: index + 1,
+		}));
+		const smallRows = denseRows.slice(0, 6);
+		const code = `<chart query_id="q2" chart_type="horizontal_bar" x_axis_key="customer" series='[{"data_key":"orders"}]' title="Orders" show_legend="false" />`;
+
+		const denseHtml = await generateStoryHtml(
+			{ title: 'Story', code },
+			{ q2: { data: denseRows, columns: ['customer', 'orders'] } },
+		);
+		const smallHtml = await generateStoryHtml(
+			{ title: 'Story', code },
+			{ q2: { data: smallRows, columns: ['customer', 'orders'] } },
+		);
+
+		expect(denseHtml).toContain('viewBox="0 0 852 1160"');
+		expect(smallHtml).toContain('viewBox="0 0 852 479"');
+	});
+});
+
 describe('generateStoryHtml tabs', () => {
 	it('renders each tab as a titled section with its content', async () => {
 		const html = await generateStoryHtml(
@@ -139,7 +175,7 @@ Some details text
 	});
 });
 
-const LEGEND_MARKER = 'gap:16px;padding-top:12px';
+const LEGEND_MARKER = 'flex-wrap:wrap;align-items:center;justify-content:center;gap:6px 16px';
 
 describe('generateStoryHtml chart legend visibility', () => {
 	const chartStory = (chartType: string, attr = '') => ({
@@ -172,3 +208,60 @@ describe('generateStoryHtml chart legend visibility', () => {
 		expect(hidden.html).not.toContain(LEGEND_MARKER);
 	});
 });
+
+const isChromeAvailable = await getBrowser().then(
+	() => true,
+	() => false,
+);
+
+describe.skipIf(!isChromeAvailable)('generateStoryHtml chart legend layout', () => {
+	const PDF_PRINTABLE_WIDTH_PX = 714;
+
+	afterAll(async () => {
+		await closeBrowser();
+	});
+
+	it('keeps every legend entry inside the printed page', async () => {
+		const series = [
+			...Array.from({ length: 8 }, (_, index) => ({
+				data_key: `series_${index}`,
+				label: `Customers who purchased during reporting period ${index}`,
+			})),
+			{ data_key: 'oversized', label: 'unbroken_'.repeat(30) },
+		];
+		const row = Object.fromEntries([['bucket', '0-9'], ...series.map((item, index) => [item.data_key, index])]);
+		const html = await generateStoryHtml(
+			{
+				title: 'Story',
+				code: `<chart query_id="q3" chart_type="bar" x_axis_key="bucket" series='${JSON.stringify(series)}' />`,
+			},
+			{ q3: { columns: Object.keys(row), data: [row] } },
+		);
+
+		const entries = await measureLegendEntries(html, PDF_PRINTABLE_WIDTH_PX);
+
+		expect(entries).toHaveLength(series.length);
+		for (const entry of entries) {
+			expect(entry.left).toBeGreaterThanOrEqual(0);
+			expect(entry.right).toBeLessThanOrEqual(PDF_PRINTABLE_WIDTH_PX);
+			expect(entry.swatchLeft).toBeGreaterThanOrEqual(0);
+		}
+	});
+});
+
+async function measureLegendEntries(html: string, width: number) {
+	const page = await (await getBrowser()).newPage();
+	try {
+		await page.emulateMediaType('print');
+		await page.setViewport({ width, height: 1000 });
+		await page.setContent(html, { waitUntil: 'domcontentloaded' });
+		return await page.$$eval('div[style*="width:8px;height:8px"]', (swatches) =>
+			swatches.map((swatch) => {
+				const entry = swatch.parentElement!.getBoundingClientRect();
+				return { left: entry.left, right: entry.right, swatchLeft: swatch.getBoundingClientRect().left };
+			}),
+		);
+	} finally {
+		await page.close();
+	}
+}

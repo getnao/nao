@@ -1,4 +1,4 @@
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { McpServer } from '@modelcontextprotocol/server';
 import { normalizeCitationMarkers } from '@nao/shared';
 import { type LlmSelectedModel, STORY_FORMATS } from '@nao/shared/types';
 import { getToolName, type InferUIMessageChunk, isToolUIPart, readUIMessageStream } from 'ai';
@@ -22,7 +22,7 @@ import { CHART_DATA_MODE_ASK_NAO_ADDENDUM, CHART_DATA_MODE_RESULT_NUDGE } from '
 import type { McpContext, ToolResult } from '../logging';
 import { chatUrl, storyUrl } from '../urls';
 import { type AskNaoClarification, type AskNaoResult, askNaoRuns, type AskNaoStory } from './ask-nao-runs';
-import { registerMcpTool } from './register-mcp-tool';
+import { READ_ONLY_TOOL, registerMcpTool } from './register-mcp-tool';
 
 type Agent = Awaited<ReturnType<typeof agentService.create>>;
 
@@ -220,6 +220,7 @@ export async function registerSubAgentTools(server: McpServer, ctx: McpContext):
 
 	registerMcpTool(server, ctx, {
 		name: 'get_nao_answer',
+		annotations: READ_ONLY_TOOL,
 		title: 'Get Nao Answer',
 		description: GET_NAO_ANSWER_DESCRIPTION,
 		inputSchema: {

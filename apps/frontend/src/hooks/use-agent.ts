@@ -74,7 +74,7 @@ export interface AgentHelpers {
 	selectedModel: LlmSelectedModel | null;
 	usesDefaultModel: boolean;
 	/** Pass `null` to follow the admin default. */
-	setSelectedModel: React.Dispatch<React.SetStateAction<LlmSelectedModel | null>>;
+	setSelectedModel: (model: LlmSelectedModel | null) => void;
 	setMentions: (mentions: MentionOption[]) => void;
 	adminMode: boolean;
 	setAdminMode: (enabled: boolean) => void;
@@ -100,7 +100,10 @@ export interface SubmittedMessage extends SendMessageArgs {
 	mentions: SelectedMention[];
 }
 
-export const selectedModelStorage = createLocalStorage<LlmSelectedModel>('nao-selected-model');
+/** A model the user picked by hand, with the admin reset that was in effect when they picked it. */
+type ModelPin = LlmSelectedModel & { pinsResetAt?: string | null };
+
+export const selectedModelStorage = createLocalStorage<ModelPin>('nao-selected-model');
 
 export const getOnboardingChatIdStorage = (userId: string) =>
 	createLocalStorage<string>(`nao-onboarding-chat-id:${userId}`);
@@ -139,9 +142,15 @@ export const useAgent = ({
 	const { data: session } = useSession();
 
 	// A null pick means "nao default": no model is sent and the server resolves the admin default.
-	const [pinnedModel, setSelectedModel] = useLocalStorage(selectedModelStorage);
+	const [storedPin, setStoredPin] = useLocalStorage(selectedModelStorage);
 	const currentProject = useQuery(trpc.project.getCurrent.queryOptions());
 	const hasProject = currentProject.data != null;
+	const pinsResetAt = currentProject.data?.pinsResetAt;
+	const pinnedModel = useMemo(() => getActivePin(storedPin, pinsResetAt), [storedPin, pinsResetAt]);
+	const setSelectedModel = useCallback(
+		(model: LlmSelectedModel | null) => setStoredPin(model && { ...model, pinsResetAt: pinsResetAt ?? null }),
+		[setStoredPin, pinsResetAt],
+	);
 	const defaultChatModel = useQuery({
 		...trpc.project.getDefaultChatModel.queryOptions(),
 		enabled: hasProject,
@@ -208,6 +217,7 @@ export const useAgent = ({
 					}
 				}
 				queryClient.invalidateQueries({ queryKey: [['chat', 'listGrouped']] });
+				queryClient.invalidateQueries({ queryKey: [['chat', 'listTasks']] });
 				queryClient.invalidateQueries({ queryKey: [['user', 'getGithubStarPrompt']] });
 				return;
 			}
@@ -216,6 +226,7 @@ export const useAgent = ({
 				const { title } = dataPart.data;
 				setChat({ chatId: agentId }, (prev) => (prev ? { ...prev, title } : prev));
 				queryClient.invalidateQueries({ queryKey: [['chat', 'listGrouped']] });
+				queryClient.invalidateQueries({ queryKey: [['chat', 'listTasks']] });
 				return;
 			}
 
@@ -840,6 +851,18 @@ async function followRunningAnswer(
 			return;
 		}
 	}
+}
+
+/** A pin made before the admin last reset everyone to the default no longer applies. */
+function getActivePin(pin: ModelPin | null, pinsResetAt: string | null | undefined): LlmSelectedModel | null {
+	if (!pin) {
+		return null;
+	}
+	const { pinsResetAt: pinnedUnderReset, ...model } = pin;
+	if (pinsResetAt && pinnedUnderReset !== pinsResetAt) {
+		return null;
+	}
+	return model;
 }
 
 function isAwaitingAnswer(messages: UIMessage[]): boolean {

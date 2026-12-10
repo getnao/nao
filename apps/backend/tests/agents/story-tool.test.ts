@@ -4,9 +4,12 @@ import type { Tool } from 'ai';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import storyTool, { buildStoryToolDescription } from '../../src/agents/tools/story';
+import { type StoryModelOutput, StoryOutput } from '../../src/components/tool-outputs/story';
 import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
+import { renderToMarkdown } from '../../src/lib/markdown';
 import { getStoryByChatAndSlug } from '../../src/queries/story.queries';
+import * as dbtCharts from '../../src/services/dbt-charts.service';
 import { createToolContext, executeTool } from '../helpers/tool-context';
 
 vi.mock('../../src/db/db', async () => {
@@ -56,13 +59,39 @@ describe('story create', () => {
 
 		expect(output).toMatchObject({ success: false, error: expect.stringContaining(`id "${existing!.id}"`) });
 	});
+
+	it('reports what the dbt Charts boards of the story draw', async () => {
+		const reportStoryBoards = vi
+			.spyOn(dbtCharts, 'reportStoryBoards')
+			.mockResolvedValue(['3 rows | revenue: 10–20']);
+		const code = '```dbt-charts\ntitle: Revenue\n```';
+
+		const output = await createStory('Revenue board', code);
+
+		expect(reportStoryBoards).toHaveBeenCalledWith(expect.objectContaining({ userId: USER_ID }), code);
+		expect(output).toMatchObject({ success: true, board_reports: ['3 rows | revenue: 10–20'] });
+		expect(renderToMarkdown(StoryOutput({ output: output as StoryModelOutput }))).toContain(
+			'dbt Charts board 1 — fix any error it reports before considering this story complete:\n\n3 rows | revenue: 10–20',
+		);
+	});
+
+	it('tells the agent when the boards of a saved story could not be checked', async () => {
+		vi.spyOn(dbtCharts, 'reportStoryBoards').mockRejectedValue(new Error('fetch failed'));
+
+		const output = await createStory('Unchecked board', '```dbt-charts\ntitle: Revenue\n```');
+
+		expect(output).toMatchObject({
+			success: true,
+			board_reports: [expect.stringContaining('could not be checked: fetch failed')],
+		});
+	});
 });
 
-function createStory(title: string) {
+function createStory(title: string, code = `# ${title}\n`) {
 	const tool = storyTool as Tool<{ action: 'create'; title: string; code: string }, Record<string, unknown>>;
 	return executeTool(
 		tool,
-		{ action: 'create', title, code: `# ${title}\n` },
+		{ action: 'create', title, code },
 		createToolContext({
 			chatId: CHAT_ID,
 			userId: USER_ID,

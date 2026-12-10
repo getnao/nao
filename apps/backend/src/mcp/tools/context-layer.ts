@@ -1,4 +1,4 @@
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { McpServer } from '@modelcontextprotocol/server';
 import { extractQueryIds } from '@nao/shared/story-segments';
 import { executeSemanticQuery, executeSql, grep, list, LOCAL_DATABASE_ID, readFile } from '@nao/shared/tools';
 import type { SemanticLayerMode } from '@nao/shared/types';
@@ -45,7 +45,7 @@ import {
 	updateCustomStoryForMcp,
 } from './custom-story-mcp';
 import { buildStoryMcpResultWithSandbox, fetchLatestStoryVersion, resolveChartChatId, resolveStory } from './helpers';
-import { jsonToolResult, registerAgentToolAsMcp, registerMcpTool } from './register-mcp-tool';
+import { jsonToolResult, READ_ONLY_TOOL, registerAgentToolAsMcp, registerMcpTool } from './register-mcp-tool';
 import { toFolderContext, withFolderChoice } from './story-folders';
 import { NOT_LIVE_SETTINGS, saveMcpLiveSettings, STORY_LIVE_INPUT, type StoryLiveInput } from './story-live-settings';
 
@@ -156,6 +156,7 @@ export function registerContextLayerTools(
 function registerFileTools(server: McpServer, ctx: McpContext): void {
 	registerAgentToolAsMcp(server, ctx, {
 		name: 'ls_nao_context',
+		annotations: READ_ONLY_TOOL,
 		agentTool: listTool,
 		title: 'List Files',
 		description: LS_DESCRIPTION,
@@ -165,6 +166,7 @@ function registerFileTools(server: McpServer, ctx: McpContext): void {
 
 	registerAgentToolAsMcp(server, ctx, {
 		name: 'grep_nao_context',
+		annotations: READ_ONLY_TOOL,
 		agentTool: grepTool,
 		title: 'Search Files',
 		description: GREP_DESCRIPTION,
@@ -174,6 +176,7 @@ function registerFileTools(server: McpServer, ctx: McpContext): void {
 
 	registerAgentToolAsMcp(server, ctx, {
 		name: 'read_nao_context',
+		annotations: READ_ONLY_TOOL,
 		agentTool: readTool,
 		title: 'Read File',
 		description: READ_DESCRIPTION,

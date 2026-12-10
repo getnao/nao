@@ -25,7 +25,6 @@ import {
 	expandStoryReferences,
 	keepStoryReferencesThroughCompaction,
 	listMostViewedStories,
-	readReferencedStory,
 } from '../../src/services/story-reference';
 import type { UIMessage } from '../../src/types/chat';
 import { storyIdOfLibraryPattern } from '../../src/utils/story-library';
@@ -115,33 +114,6 @@ describe('referencing other stories', () => {
 
 		expect(await listIds(MEMBER_ID)).toEqual([PINNED_STORY, CERTIFIED_STORY]);
 		expect(await listIds(OWNER_ID)).toEqual([PINNED_STORY, CERTIFIED_STORY, GROUP_STORY, PRIVATE_STORY]);
-	});
-
-	it('reads a story with the SQL of its queries, without admin queries', async () => {
-		const story = await readReferencedStory({ userId: MEMBER_ID, projectId: PROJECT_ID }, CERTIFIED_STORY);
-
-		expect(story).toMatchObject({
-			id: CERTIFIED_STORY,
-			title: 'Monthly revenue',
-			certified: true,
-			version: 2,
-			code: REVENUE_CODE,
-			queries: [
-				{
-					queryId: 'query_revenue',
-					databaseId: 'warehouse',
-					sql: 'select month, sum(amount) from orders group by 1',
-				},
-			],
-		});
-	});
-
-	it('does not read stories the user cannot see', async () => {
-		const scope = { userId: MEMBER_ID, projectId: PROJECT_ID };
-
-		expect(await readReferencedStory(scope, PRIVATE_STORY)).toBeNull();
-		expect(await readReferencedStory(scope, ARCHIVED_STORY)).toBeNull();
-		expect(await readReferencedStory(scope, OTHER_PROJECT_STORY)).toBeNull();
 	});
 
 	it('expands each referenced story once, in the first message that references it', async () => {

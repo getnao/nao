@@ -45,6 +45,7 @@ export async function* runSubagent(
 		messages: buildMessages(definition.systemPrompt(context), prompt, model),
 		tools: definition.tools,
 		stopWhen: stepCountIs(definition.maxSteps),
+		prepareStep: ({ stepNumber }) => (isLastStep(stepNumber, definition) ? { toolChoice: 'none' } : {}),
 		maxOutputTokens,
 		temperature: callSettings.temperature,
 		topP: callSettings.topP,
@@ -122,6 +123,11 @@ class SubagentProgress {
 			report,
 		};
 	}
+}
+
+/** The last step cannot call tools, so the subagent always ends with a report built from what it read. */
+function isLastStep(stepNumber: number, definition: SubagentDefinition): boolean {
+	return stepNumber === definition.maxSteps - 1;
 }
 
 function buildMessages(systemPrompt: string, prompt: string, model: SubagentModel): ModelMessage[] {

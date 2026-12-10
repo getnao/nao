@@ -1,10 +1,13 @@
 import * as notificationQueries from '../queries/notification.queries';
 import * as storyQueries from '../queries/story.queries';
 import * as storyDeliveryQueries from '../queries/story-delivery.queries';
+import * as storyFolderQueries from '../queries/story-folder.queries';
 import * as monitoringQueries from '../queries/story-monitoring.queries';
 import * as userPreferenceQueries from '../queries/user-preference.queries';
 import type {
 	StoriesMonitoring,
+	StoryAdminAction,
+	StoryAdminActionResult,
 	StoryDeliveryActivityPayload,
 	StoryDeliveryRun,
 	StoryMonitoring,
@@ -15,9 +18,10 @@ import type {
 	StoryRefreshRun,
 } from '../types/story-monitoring';
 import { DEFAULT_STORY_DAILY_COST_LIMIT_USD } from '../types/story-monitoring';
-import { durationBetween, percentile, ratio } from '../utils/monitoring-stats';
+import { durationBetween, listUtcDays, percentile, ratio, startOfUtcDay } from '../utils/monitoring-stats';
 import { notifyStoryCostOverLimit } from './notification.service';
 import { nextCronTick } from './scheduler.service';
+import { syncStoryScheduledJobs, unscheduleStoryRefreshJob, updateStoryLiveSettings } from './story-refresh.service';
 
 const DAY_MS = 24 * 60 * 60_000;
 const PERIOD_DAYS = 14;
@@ -126,6 +130,30 @@ export async function setStoryDailyCostLimit(storyId: string, limitUsd: number |
 	await monitoringQueries.updateStoryDailyCostLimit(storyId, limitUsd);
 }
 
+/** One admin change on several stories of the project; a story that refuses it does not stop the others. */
+export async function applyStoryAdminAction(
+	projectId: string,
+	storyIds: string[],
+	action: StoryAdminAction,
+): Promise<StoryAdminActionResult> {
+	const stories = new Map((await monitoringQueries.listProjectStories(projectId)).map((story) => [story.id, story]));
+	const result: StoryAdminActionResult = { updated: [], failed: [] };
+	for (const storyId of new Set(storyIds)) {
+		const story = stories.get(storyId);
+		try {
+			if (!story) {
+				throw new Error('Story not found.');
+			}
+			await applyActionToStory(projectId, story, action);
+			result.updated.push(storyId);
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error);
+			result.failed.push({ storyId, title: story?.title ?? null, error: message });
+		}
+	}
+	return result;
+}
+
 /**
  * Tells each story's owner, once per UTC day, when the story's model cost that day went over its daily limit.
  * Yesterday is checked too, so spend after the last hourly check of a day still raises its alert.
@@ -176,7 +204,7 @@ export async function getStoriesMonitoring(projectId: string, now = new Date()):
 		monitoringQueries.countStoryViewsByDay(projectId, previousSince),
 		monitoringQueries.getLastStoryViews(projectId),
 	]);
-	const days = listDays(previousSince, now);
+	const days = listUtcDays(previousSince, now);
 	const currentDays = new Set(days.slice(PERIOD_DAYS));
 	const daily = days.map((day) => ({ day, views: 0, readers: 0, refreshes: 0, failedRefreshes: 0, costUsd: 0 }));
 	const dailyByDay = new Map(daily.map((entry) => [entry.day, entry]));
@@ -233,6 +261,49 @@ export async function getStoriesMonitoring(projectId: string, now = new Date()):
 	};
 }
 
+async function applyActionToStory(
+	projectId: string,
+	story: monitoringQueries.MonitoredStoryRow,
+	action: StoryAdminAction,
+): Promise<void> {
+	switch (action.type) {
+		case 'archive':
+			return archiveStory(story);
+		case 'restore':
+			return restoreStory(projectId, story);
+		case 'set_schedule':
+			if (action.settings.isLive && story.archivedAt) {
+				throw new Error('An archived story cannot go live. Restore it first.');
+			}
+			return updateStoryLiveSettings(story.id, action.settings);
+		case 'set_cost_limit':
+			return monitoringQueries.updateStoryDailyCostLimit(story.id, action.limitUsd);
+	}
+}
+
+/** Unscheduling runs on an archived story too, so a retry finishes an archive that failed halfway. */
+async function archiveStory(story: monitoringQueries.MonitoredStoryRow): Promise<void> {
+	if (!story.archivedAt) {
+		await storyQueries.archiveByStoryId(story.id);
+	}
+	await unscheduleStoryRefreshJob(story.id);
+}
+
+/**
+ * The story goes back to its owner's stories, and a live one gets its refresh schedule back.
+ * It stays archived until both are done, so a retry starts again from a restore that failed halfway.
+ */
+async function restoreStory(projectId: string, story: monitoringQueries.MonitoredStoryRow): Promise<void> {
+	if (!story.archivedAt) {
+		return;
+	}
+	if (story.ownerId) {
+		await storyFolderQueries.rehomeUnarchivedStory(story.ownerId, projectId, story.id);
+	}
+	await syncStoryScheduledJobs(story.id);
+	await storyQueries.unarchiveByStoryId(story.id);
+}
+
 function buildStoryRow(
 	story: monitoringQueries.MonitoredStoryRow,
 	usage: {
@@ -252,6 +323,7 @@ function buildStoryRow(
 	const status = story.archivedAt ? 'archived' : story.isLive ? 'live' : 'not_live';
 	return {
 		id: story.id,
+		slug: story.slug,
 		chatId: story.chatId,
 		title: story.title,
 		owner: story.ownerName ?? 'Unknown',
@@ -351,7 +423,7 @@ function buildDays(
 	costs: monitoringQueries.StoryCostRow[],
 ): StoryMonitoringDay[] {
 	const costByDay = new Map(costs.map((row) => [row.day, row]));
-	return listDays(since, now).map((day) => {
+	return listUtcDays(since, now).map((day) => {
 		const dayRuns = refreshes.filter((run) => run.startedAt.toISOString().startsWith(day));
 		const durations = dayRuns.flatMap((run) => durationBetween(run.startedAt, run.completedAt) ?? []);
 		return {
@@ -385,16 +457,4 @@ function runWindowDays(runsPerDay: number): number {
 		return 1;
 	}
 	return runsPerDay >= 2 || runsPerDay === 0 ? PERIOD_DAYS : 56;
-}
-
-function listDays(since: Date, until: Date): string[] {
-	const days: string[] = [];
-	for (let time = startOfUtcDay(since.getTime()).getTime(); time <= until.getTime(); time += DAY_MS) {
-		days.push(new Date(time).toISOString().slice(0, 10));
-	}
-	return days;
-}
-
-function startOfUtcDay(time: number): Date {
-	return new Date(Math.floor(time / DAY_MS) * DAY_MS);
 }

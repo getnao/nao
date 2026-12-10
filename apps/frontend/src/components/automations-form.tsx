@@ -45,12 +45,15 @@ import { ErrorMessage } from '@/components/ui/error-message';
 import { Input } from '@/components/ui/input';
 import { LlmProviderIcon } from '@/components/ui/llm-provider-icon';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { SimpleTooltip } from '@/components/ui/tooltip';
+import { convertCronToUtc } from '@/lib/automation-schedule';
 import { describeNaoEventTrigger, getEnabledNaoEvents, NAO_EVENT_LABELS } from '@/lib/automation-triggers';
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
 import { useEffectiveUserGroupFeatures } from '@/hooks/use-effective-user-group-features';
 import { usePermissions } from '@/hooks/use-permissions';
 import { useSession } from '@/lib/auth-client';
 import { llmModelValue } from '@/lib/llm-model';
+import { describeScheduleCron } from '@/lib/test-schedule-cron';
 import { cn } from '@/lib/utils';
 import { trpc } from '@/main';
 
@@ -152,6 +155,7 @@ type AutomationDetails = {
 	enabled: boolean;
 	scheduleDescription?: string | null;
 	cron?: string | null;
+	timezone?: string | null;
 	webhookEnabled?: boolean;
 	eventTriggers?: AutomationEventTriggers;
 	nextRunAt?: Date | string | null;
@@ -745,7 +749,8 @@ function TriggersSection({
 	hasError: boolean;
 	disabled: boolean;
 }) {
-	const canAddTrigger = !hasSchedule || !webhookEnabled || canAddNaoEventTrigger(eventTriggers);
+	const canAddTrigger =
+		!hasSchedule || !webhookEnabled || canAddNaoEventTrigger(eventTriggers, { canUseChatFeedback });
 
 	return (
 		<section className='grid gap-1.5'>
@@ -780,6 +785,7 @@ function TriggersSection({
 						scheduleAdded={hasSchedule}
 						webhookAdded={webhookEnabled}
 						eventTriggers={eventTriggers}
+						canUseChatFeedback={canUseChatFeedback}
 						onAddSchedule={onAddSchedule}
 						onAddWebhook={onAddWebhook}
 						onAddEventTrigger={onAddEventTrigger}
@@ -958,6 +964,7 @@ function AddTriggerMenu({
 	scheduleAdded,
 	webhookAdded,
 	eventTriggers,
+	canUseChatFeedback,
 	onAddSchedule,
 	onAddWebhook,
 	onAddEventTrigger,
@@ -966,6 +973,7 @@ function AddTriggerMenu({
 	scheduleAdded: boolean;
 	webhookAdded: boolean;
 	eventTriggers: AutomationEventTriggers;
+	canUseChatFeedback: boolean;
 	onAddSchedule: () => void;
 	onAddWebhook: () => void;
 	onAddEventTrigger: (eventType: NaoEventType) => void;
@@ -995,7 +1003,11 @@ function AddTriggerMenu({
 					{webhookAdded && <span className='ml-auto text-xs text-muted-foreground'>Added</span>}
 				</DropdownMenuItem>
 				<DropdownMenuSeparator />
-				<NaoEventsSubmenu eventTriggers={eventTriggers} onAdd={onAddEventTrigger} />
+				<NaoEventsSubmenu
+					eventTriggers={eventTriggers}
+					context={{ canUseChatFeedback }}
+					onAdd={onAddEventTrigger}
+				/>
 			</DropdownMenuContent>
 		</DropdownMenu>
 	);
@@ -1783,15 +1795,21 @@ function McpSubMenu({
 
 function AutomationDetailSummary({ details }: { details: AutomationDetails }) {
 	const hasSchedule = Boolean(details.cron);
-	const isPaused = hasSchedule && !details.enabled;
+	const isPaused = !details.enabled;
 
 	return (
 		<div className='grid gap-2 rounded-lg'>
-			{hasSchedule && <DetailRow label='Status' value={details.enabled ? 'Enabled' : 'Paused'} />}
-			<DetailRow
-				label='Schedule (server time)'
-				value={hasSchedule ? details.scheduleDescription || details.cron || 'Custom schedule' : 'No schedule'}
-			/>
+			<DetailRow label='Status' value={isPaused ? 'Paused' : 'Enabled'} />
+			{details.cron ? (
+				<ScheduleDetailRow
+					cron={details.cron}
+					description={details.scheduleDescription}
+					timezone={details.timezone}
+					nextRunAt={details.nextRunAt}
+				/>
+			) : (
+				<DetailRow label='Schedule' value='No schedule' />
+			)}
 			{hasSchedule && (
 				<DetailRow
 					label='Next run (your time)'
@@ -1816,6 +1834,55 @@ function webhookTriggerLabel(webhookEnabled: boolean | undefined, isPaused: bool
 		return 'Disabled';
 	}
 	return isPaused ? 'Paused' : 'Enabled';
+}
+
+/** Shown in UTC, and in the timezone of the server, which runs the cron, once clicked. */
+function ScheduleDetailRow({
+	cron,
+	description,
+	timezone,
+	nextRunAt,
+}: {
+	cron: string;
+	description?: string | null;
+	timezone?: string | null;
+	nextRunAt?: Date | string | null;
+}) {
+	const [isServerTime, setIsServerTime] = useState(false);
+	const serverTimeValue = description || cron;
+	const utcCron = timezone ? convertCronToUtc(cron, timezone, getUpcomingDate(nextRunAt)) : null;
+
+	if (!timezone || !utcCron) {
+		return <DetailRow label='Schedule (server time)' value={serverTimeValue} />;
+	}
+
+	return (
+		<div className='flex items-center justify-between gap-3 text-sm'>
+			<span className='text-muted-foreground'>{isServerTime ? 'Schedule (server time)' : 'Schedule (UTC)'}</span>
+			<SimpleTooltip
+				content={
+					isServerTime
+						? `Server time is ${timezone}. Click to show in UTC.`
+						: `Click to show in server time (${timezone}).`
+				}
+			>
+				<button
+					type='button'
+					className='cursor-pointer text-right font-medium underline decoration-muted-foreground/50 decoration-dotted underline-offset-4'
+					onClick={() => setIsServerTime(!isServerTime)}
+				>
+					{isServerTime ? serverTimeValue : describeScheduleCron(utcCron)}
+				</button>
+			</SimpleTooltip>
+		</div>
+	);
+}
+
+/** A paused automation keeps the next run it had when paused, which can be long past. */
+function getUpcomingDate(nextRunAt: Date | string | null | undefined): Date {
+	const now = new Date();
+	const nextRun = nextRunAt ? new Date(nextRunAt) : now;
+	return nextRun > now ? nextRun : now;
 }
 
 function DetailRow({ label, value }: { label: string; value: string }) {
@@ -2076,15 +2143,21 @@ function normalizeAutomationValue(value: AutomationFormValue): AutomationFormVal
 	};
 }
 
-function normalizeEventTriggers({ feedback }: AutomationEventTriggers): AutomationEventTriggers {
-	if (!feedback) {
-		return {};
-	}
+function normalizeEventTriggers({
+	feedback,
+	test_run,
+	recommendation_run,
+}: AutomationEventTriggers): AutomationEventTriggers {
 	return {
-		feedback: {
+		feedback: feedback && {
 			enabled: feedback.enabled,
 			votes: [...feedback.votes].sort(),
 			sources: [...feedback.sources].sort(),
+		},
+		test_run: test_run && { enabled: test_run.enabled, outcomes: [...test_run.outcomes].sort() },
+		recommendation_run: recommendation_run && {
+			enabled: recommendation_run.enabled,
+			outcomes: [...recommendation_run.outcomes].sort(),
 		},
 	};
 }

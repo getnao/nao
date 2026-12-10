@@ -278,6 +278,7 @@ def sync_database(
     nao_ctx: NaoContext | None = None,
     select: list[str] | None = None,
     pool: Executor | None = None,
+    rules_file: str | None = None,
 ) -> DatabaseSyncState:
     """Sync a single database by rendering all database templates for each table.
 
@@ -292,7 +293,7 @@ def sync_database(
 
     has_query_history = DatabaseTemplate.QUERY_HISTORY in db_config.templates
     context_project_path = project_path if project_path is not None else base_path.parent
-    project_rules = _load_project_rules_for_summary(db_config, context_project_path)
+    project_rules = _load_project_rules_for_summary(db_config, context_project_path, rules_file)
 
     t_connect = time.monotonic()
     conn = db_config.connect()
@@ -357,6 +358,12 @@ def sync_database(
                     f"(of {len(all_tables)} total, listed in {list_dur})[/dim]"
                 )
             schema_tables[schema] = tables
+
+        if schemas and len(failed_schemas) == len(schemas):
+            raise RuntimeError(
+                f"Unable to inspect any of the {len(schemas)} discovered schemas. "
+                "Check the configured role's permissions and database settings."
+            )
 
         if empty_schemas and len(empty_schemas) + len(failed_schemas) == len(schemas):
             UI.print(
@@ -582,11 +589,13 @@ def render_table(
     return RenderedTable(columns=ctx.all_columns(), errors=errors, messages=messages)
 
 
-def _load_project_rules_for_summary(db_config: AnyDatabaseConfig, project_path: Path) -> str | None:
+def _load_project_rules_for_summary(
+    db_config: AnyDatabaseConfig, project_path: Path, rules_file: str | None
+) -> str | None:
     if DatabaseTemplate.AI_SUMMARY not in db_config.templates:
         return None
     warnings: list[str] = []
-    project_rules = load_project_rules(project_path, warnings.append)
+    project_rules = load_project_rules(project_path, rules_file, warnings.append)
     for warning in warnings:
         UI.print(_format_summary_guidance_warning(warning))
     return project_rules
@@ -650,6 +659,7 @@ class DatabaseSyncProvider(SyncProvider):
 
         nao_ctx = create_nao_context(self._nao_config, project_path=project_path) if self._nao_config else None
         llm_config = self._nao_config.llm if self._nao_config else None
+        rules_file = self._nao_config.rules_file if self._nao_config else None
 
         UI.print(f"\n[bold cyan]{self.emoji}  Syncing {self.name}[/bold cyan]")
         UI.print(f"[dim]Location:[/dim] {output_path.absolute()}")
@@ -689,6 +699,7 @@ class DatabaseSyncProvider(SyncProvider):
                             db_folder=db_folder,
                             nao_ctx=nao_ctx,
                             select=select,
+                            rules_file=rules_file,
                         )
                         sync_states.append(state)
                         total_datasets += state.schemas_synced
@@ -714,6 +725,7 @@ class DatabaseSyncProvider(SyncProvider):
                             nao_ctx=nao_ctx,
                             select=select,
                             pool=_table_pool_for(db, pool),
+                            rules_file=rules_file,
                         )
                         for db, db_folder in zip(items, db_folders, strict=False)
                     ]

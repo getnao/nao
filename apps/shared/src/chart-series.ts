@@ -39,6 +39,14 @@ export function chartTypeSupportsBreakdown(chartType: string): boolean {
 	return !isPieChart(chartType) && chartType !== 'scatter';
 }
 
+export function countPlottedRows(rows: Row[], xAxisKey: string | undefined, breakdownKey: string | undefined): number {
+	if (!breakdownKey || rows.length === 0) {
+		return rows.length;
+	}
+	const key = resolveDataKey(rows, xAxisKey);
+	return new Set(rows.map((row) => String(row[key]))).size;
+}
+
 /**
  * Pivots long rows (one per x value and breakdown value) into one series per breakdown value,
  * so a value that appears in a later refresh becomes a new series without editing the chart.

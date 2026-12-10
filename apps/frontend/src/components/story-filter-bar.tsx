@@ -17,6 +17,7 @@ import { useStoryFilterHover } from '@/contexts/story-query-sql';
 import { Skeleton } from '@/components/ui/skeleton';
 import { SimpleTooltip } from '@/components/ui/tooltip';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
+import { cn } from '@/lib/utils';
 
 const PARENT_SELECTION_DEBOUNCE_MS = 300;
 const FILTER_HOVER_INTENT_MS = 250;
@@ -30,6 +31,7 @@ export function StoryFilterBar({
 	onSelectionChange,
 	onClear,
 	api,
+	className,
 }: {
 	filters: ParsedFilterBlock[];
 	parameters?: ParsedParameterBlock[];
@@ -39,6 +41,7 @@ export function StoryFilterBar({
 	onSelectionChange: (filterId: string, selection: StoryFilterSelection) => void;
 	onClear: () => void;
 	api?: StoryFilterApi | null;
+	className?: string;
 }) {
 	const [optionErrors, setOptionErrors] = useState<Record<string, string>>({});
 
@@ -74,7 +77,7 @@ export function StoryFilterBar({
 	const hasActiveFilters = hasActiveSelections(filters, parameters, selections);
 
 	return (
-		<div className='flex flex-col gap-2'>
+		<div className={cn('flex flex-col gap-2', className)}>
 			<div className='nao-filter-bar flex flex-wrap items-end gap-3 rounded-lg border bg-muted/20 p-3'>
 				{parameters.map((parameter) => (
 					<StoryParameterControl

@@ -15,3 +15,10 @@ export function validateRecommendationsSearch(search: Record<string, unknown>): 
 		openChats: typeof search.openChats === 'string' && search.openChats.length > 0 ? search.openChats : undefined,
 	};
 }
+
+export function recommendationTabForStatus(status: string): Exclude<RecommendationTab, 'config'> {
+	if (status === 'applied' || status === 'dismissed') {
+		return status;
+	}
+	return 'recommendations';
+}
