@@ -7,7 +7,7 @@ import { FilePlus, Pencil } from 'lucide-react';
 import { DataTableCard } from '../data-table-card';
 import { Button } from '../ui/button';
 import { ToolCallWrapper } from './tool-call-wrapper';
-import { LazyTableFormatEditDialog } from './lazy-table-format-edit-dialog';
+import { LazyTableFormatEditDialog } from './lazy-edit-dialogs';
 import type { ColumnConditionalFormats } from '@nao/shared/conditional-formatting';
 import type { displayChart } from '@nao/shared/tools';
 import type { UIMessage, UIToolPart } from '@nao/backend/chat';

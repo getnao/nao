@@ -9,7 +9,7 @@ import type { displayChart } from '@nao/shared/tools';
 import { useTheme } from '@/contexts/theme.provider';
 import { trpc } from '@/main';
 
-const PLUGIN_MANIFEST_STALE_TIME_MS = 5 * 60_000;
+const PLUGIN_REFRESH_INTERVAL_MS = 5_000;
 
 export const CustomChart = React.memo(function CustomChart({
 	config,
@@ -26,7 +26,7 @@ export const CustomChart = React.memo(function CustomChart({
 
 	const manifest = useQuery({
 		...trpc.chartPlugin.list.queryOptions(),
-		staleTime: PLUGIN_MANIFEST_STALE_TIME_MS,
+		refetchInterval: PLUGIN_REFRESH_INTERVAL_MS,
 	});
 	const plugin = manifest.data?.find((entry) => entry.type === config.chart_type);
 	const source = useQuery({

@@ -27,4 +27,15 @@ describe('TableDisplay', () => {
 		expect(markup).toContain('text-right');
 		expect(markup).toContain('150:15');
 	});
+
+	it('sizes columns from rows beyond the current page so widths stay stable across pages', () => {
+		const data = Array.from({ length: 30 }, (_, index) => ({ region: index === 15 ? 'Longest region name' : 'R' }));
+
+		const markup = renderToStaticMarkup(
+			<TableDisplay data={data} maxRowsBeforePagination={10} renderPagination={() => null} />,
+		);
+
+		expect(markup).not.toContain('Longest region name');
+		expect(markup).toContain('min-width:calc(19ch + 1.5rem)');
+	});
 });

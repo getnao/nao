@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 
-import { cleanup, render, waitFor } from '@testing-library/react';
+import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { SqlQueryDisplay } from '@/components/tool-calls/sql-query-display';
+import { MAX_CACHED_SQL_QUERIES, SqlQueryDisplay } from '@/components/tool-calls/sql-query-display';
 
 const mocks = vi.hoisted(() => ({
 	tokenizeSql: vi.fn(),
@@ -41,5 +41,22 @@ describe('SqlQueryDisplay', () => {
 		cleanup();
 		render(<SqlQueryDisplay query='SELECT 42' />);
 		expect(mocks.tokenizeSql).toHaveBeenCalledTimes(1);
+	});
+
+	it('evicts the oldest highlighted query once the cache is full', async () => {
+		mocks.tokenizeSql.mockImplementation(async (code: string) => [[{ content: code, style: {} }]]);
+		const queries = Array.from({ length: MAX_CACHED_SQL_QUERIES + 1 }, (_, index) => `SELECT ${index} AS evicted`);
+		for (const query of queries) {
+			render(<SqlQueryDisplay query={query} />);
+			await act(async () => {});
+			cleanup();
+		}
+		mocks.tokenizeSql.mockClear();
+
+		render(<SqlQueryDisplay query={queries.at(-1)!} />);
+		render(<SqlQueryDisplay query={queries[0]} />);
+
+		expect(mocks.tokenizeSql).toHaveBeenCalledTimes(1);
+		expect(mocks.tokenizeSql).toHaveBeenCalledWith(queries[0]);
 	});
 });

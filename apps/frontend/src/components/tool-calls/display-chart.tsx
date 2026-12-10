@@ -21,7 +21,7 @@ import {
 	Pencil,
 	Table as TableIcon,
 } from 'lucide-react';
-import { lazy, memo, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Customized } from 'recharts';
 import { useOptionalAgentActions, useAgentRunning } from '../../contexts/agent.provider';
 import { Button } from '../ui/button';
@@ -54,15 +54,12 @@ import { useStoryIds } from '@/hooks/use-story-ids';
 import { useSidePanelActions } from '@/contexts/side-panel';
 import { useToolCallContext } from '@/contexts/tool-call';
 import { LazyStoryViewer } from '@/components/side-panel/lazy-story-viewer';
+import { LazyDisplayChartEditDialog } from '@/components/tool-calls/lazy-edit-dialogs';
 import { cn } from '@/lib/utils';
 import { ExportDataMenu } from '@/components/export-data-menu';
 import { useSourceQuery } from '@/hooks/use-source-query';
 import { useAppendCustomStoryBlock } from '@/hooks/use-append-custom-story-block';
 import { kitBlockFromConfig } from '@/story-runtime/story-kit/block-config';
-
-const DisplayChartEditDialog = lazy(() =>
-	import('./display-chart-edit-dialog').then((module) => ({ default: module.DisplayChartEditDialog })),
-);
 
 const LEGEND_SCROLL_OFFSET = 120;
 
@@ -436,17 +433,15 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 			)}
 
 			{isEditable && isEditOpen && editableChartConfig && (
-				<Suspense fallback={null}>
-					<DisplayChartEditDialog
-						open={isEditOpen}
-						onOpenChange={setIsEditOpen}
-						toolCallId={toolCallId}
-						config={editableChartConfig}
-						availableColumns={sourceData.columns ?? []}
-						data={sourceData.data ?? []}
-						sourceQuery={sourceQuery ?? undefined}
-					/>
-				</Suspense>
+				<LazyDisplayChartEditDialog
+					open={isEditOpen}
+					onOpenChange={setIsEditOpen}
+					toolCallId={toolCallId}
+					config={editableChartConfig}
+					availableColumns={sourceData.columns ?? []}
+					data={sourceData.data ?? []}
+					sourceQuery={sourceQuery ?? undefined}
+				/>
 			)}
 
 			{viewMode === 'data' ? (

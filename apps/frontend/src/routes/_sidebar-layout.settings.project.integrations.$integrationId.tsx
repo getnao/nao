@@ -1,7 +1,7 @@
 import { createFileRoute, Link, redirect } from '@tanstack/react-router';
 import { ChevronLeft } from 'lucide-react';
 
-import type { IntegrationId } from '@/components/settings/integrations';
+import type { IntegrationId } from '@/lib/settings-search-params';
 
 import { IntegrationStatusBadge } from '@/components/settings/integration-card';
 import { integrations, useIntegrationStatuses } from '@/components/settings/integrations';
@@ -13,6 +13,7 @@ import { TeamsConfigSection } from '@/components/settings/teams-config-section';
 import { TelegramConfigSection } from '@/components/settings/telegram-config-section';
 import { WhatsappConfigSection } from '@/components/settings/whatsapp-config-section';
 import { usePermissions } from '@/hooks/use-permissions';
+import { isIntegrationId } from '@/lib/settings-search-params';
 
 export const Route = createFileRoute('/_sidebar-layout/settings/project/integrations/$integrationId')({
 	beforeLoad: ({ params }) => {
@@ -23,7 +24,7 @@ export const Route = createFileRoute('/_sidebar-layout/settings/project/integrat
 			});
 		}
 
-		if (!isValidIntegrationId(params.integrationId)) {
+		if (!isIntegrationId(params.integrationId)) {
 			throw redirect({
 				to: '/settings/project/integrations',
 				search: { tab: 'integrations' },
@@ -32,17 +33,6 @@ export const Route = createFileRoute('/_sidebar-layout/settings/project/integrat
 	},
 	component: IntegrationDetailPage,
 });
-
-function isValidIntegrationId(value: string): value is IntegrationId {
-	return (
-		value === 'slack' ||
-		value === 'teams' ||
-		value === 'telegram' ||
-		value === 'whatsapp' ||
-		value === 'mattermost' ||
-		value === 'discord'
-	);
-}
 
 function IntegrationDetailPage() {
 	const { integrationId } = Route.useParams();
@@ -57,7 +47,7 @@ function IntegrationDetailPage() {
 		});
 	};
 
-	if (!isValidIntegrationId(integrationId)) {
+	if (!isIntegrationId(integrationId)) {
 		return null;
 	}
 

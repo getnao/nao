@@ -225,6 +225,7 @@ function ChatInputBase({
 	const activateMentions = useCallback(() => {
 		setMentionsActivated(true);
 	}, []);
+	useEffect(() => runWhenIdle(activateMentions), [activateMentions]);
 	const {
 		isRunning,
 		cancelAgent,
@@ -445,18 +446,25 @@ function ChatInputBase({
 		enabled: hasProject && mentionsEnabled,
 	});
 
+	/** A drop can land before the folder tree has loaded, so the tree is awaited rather than read from the query. */
 	const findFolderReferenceOption = useCallback(
-		(folderId: string): MentionOption | null => {
-			const folder = storyFolders.data?.find((storyFolder) => storyFolder.id === folderId);
+		async (folderId: string): Promise<MentionOption | null> => {
+			const folders = await queryClient
+				.ensureQueryData(trpc.storyFolder.listTree.queryOptions({ archived: false }))
+				.catch(() => []);
+			const folder = folders.find((storyFolder) => storyFolder.id === folderId);
 			return folder ? toStoryFolderReferenceOption(folder) : null;
 		},
-		[storyFolders.data],
+		[queryClient],
 	);
 
 	const addStoryReferences = useCallback(
 		async ({ storyIds, folderIds }: StoryReferences) => {
-			const storyOptions = await Promise.all(storyIds.map(findStoryReferenceOption));
-			for (const option of [...storyOptions, ...folderIds.map(findFolderReferenceOption)]) {
+			const options = await Promise.all([
+				...storyIds.map(findStoryReferenceOption),
+				...folderIds.map(findFolderReferenceOption),
+			]);
+			for (const option of options) {
 				if (option) {
 					promptRef.current?.appendMention(option, STORY_REFERENCE_MENTION_TRIGGER);
 				}
@@ -1220,6 +1228,16 @@ function buildShortcutPlaceholder({
 	].filter(Boolean);
 	const base = 'Ask anything about your data';
 	return shortcuts.length > 0 ? `${base}, ${shortcuts.join(', ')}` : `${base}...`;
+}
+
+/** Loads the mention data once the composer has rendered, so its hints show without delaying the first paint. */
+function runWhenIdle(callback: () => void): () => void {
+	if (typeof window.requestIdleCallback === 'function') {
+		const handle = window.requestIdleCallback(callback, { timeout: 2_000 });
+		return () => window.cancelIdleCallback(handle);
+	}
+	const handle = window.setTimeout(callback, 500);
+	return () => window.clearTimeout(handle);
 }
 
 function RecordingTimer() {

@@ -17,7 +17,7 @@ import {
 	StoryQueryFilterError,
 } from '@/components/side-panel/story-chart-query';
 import { ChartDisplay } from '@/components/tool-calls/display-chart';
-import { ChartConfigEditDialog, resolveChartPaletteHexes } from '@/components/tool-calls/display-chart-edit-dialog';
+import { LazyChartConfigEditDialog } from '@/components/tool-calls/lazy-edit-dialogs';
 import { Button } from '@/components/ui/button';
 import { useStoryChartEdit } from '@/contexts/story-chart-edit';
 import { useStoryEmbedData } from '@/contexts/story-embed-data';
@@ -25,6 +25,7 @@ import { useIsDarkMode } from '@/contexts/theme.provider';
 import { useStoryFilterHover, useStoryQuerySql } from '@/contexts/story-query-sql';
 import { useSourceQuery } from '@/hooks/use-source-query';
 import { useStoryChartSourceQuery } from '@/hooks/use-story-chart-source-query';
+import { resolveChartPaletteHexes } from '@/lib/chart-palette';
 import { sortByDateKey } from '@/lib/charts.utils';
 import { cn } from '@/lib/utils';
 
@@ -282,7 +283,7 @@ export function StoryChartEmbedShell({
 				/>
 			)}
 			{canEdit && edit && chart.rawTag && (
-				<ChartConfigEditDialog
+				<LazyChartConfigEditDialog
 					open={isEditOpen}
 					onOpenChange={setIsEditOpen}
 					config={config}

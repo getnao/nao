@@ -107,8 +107,8 @@ export const TableDisplay = memo(function TableDisplay({
 	const { pageData, pageIndex, pageSize, sort: activeSort } = paging;
 
 	const columnMinWidths = useMemo(
-		() => computeColumnMinWidths(pageData, resolvedColumns, dateFormat),
-		[pageData, resolvedColumns, dateFormat],
+		() => computeColumnMinWidths(sampleRows, resolvedColumns, dateFormat),
+		[sampleRows, resolvedColumns, dateFormat],
 	);
 
 	function columnLabel(column: string) {
@@ -390,12 +390,11 @@ function computeColumnMinWidths(
 	columns: string[],
 	dateFormat?: DateFormatSettings | null,
 ): Record<string, string> {
-	const sampleLimit = Math.min(rows.length, MAX_COLUMN_SAMPLE_ROWS);
 	const widths: Record<string, string> = {};
 	for (const column of columns) {
 		let maxChars = 0;
-		for (let i = 0; i < sampleLimit; i++) {
-			const chars = formatCellValue(rows[i][column], dateFormat).length;
+		for (const row of rows) {
+			const chars = formatCellValue(row[column], dateFormat).length;
 			if (chars > maxChars) {
 				maxChars = chars;
 			}

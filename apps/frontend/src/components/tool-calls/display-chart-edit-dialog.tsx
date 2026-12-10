@@ -42,7 +42,7 @@ import { describeSemanticQueryFreshness, useSemanticQueryFreshness } from '@/hoo
 import { isSemanticSourceQuery } from '@/lib/execute-sql-messages';
 import { trpc } from '@/main';
 import { cn } from '@/lib/utils';
-import { resolveCssVariableColorHex } from '@/lib/css-color';
+import { resolveChartPaletteHexes } from '@/lib/chart-palette';
 import {
 	controlsForStyle,
 	convertCustomFormat,
@@ -1504,12 +1504,6 @@ function normalizeHexColor(color: string | undefined, fallback: string): string 
 		return color;
 	}
 	return HEX_RE.test(fallback) ? fallback : DEFAULT_COLORS[0];
-}
-
-export function resolveChartPaletteHexes(element?: HTMLElement | null): string[] {
-	return DEFAULT_COLORS.map((fallback, index) =>
-		resolveCssVariableColorHex(`--chart-${index + 1}`, fallback, element),
-	);
 }
 
 function applyChartConfigToMessages(

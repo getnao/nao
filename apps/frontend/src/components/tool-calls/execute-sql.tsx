@@ -4,7 +4,7 @@ import { useMutation } from '@tanstack/react-query';
 import { Code, Copy, Download, Palette, Pencil, Table as TableIcon } from 'lucide-react';
 import { ToolCallWrapper } from './tool-call-wrapper';
 import { ToolOutputFallback } from './tool-output-fallback';
-import { LazyTableFormatEditDialog } from './lazy-table-format-edit-dialog';
+import { LazyTableFormatEditDialog } from './lazy-edit-dialogs';
 import { SqlQueryDisplay } from './sql-query-display';
 import { SqlResultDisplay } from './sql-result-display';
 import type { ActionButton } from './tool-call-wrapper';

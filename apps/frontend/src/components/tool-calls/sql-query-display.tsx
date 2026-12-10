@@ -5,6 +5,8 @@ import type { SqlToken } from '@/lib/sql-highlighter';
 import { tokenizeSql } from '@/lib/sql-highlighter';
 import { cn } from '@/lib/utils';
 
+export const MAX_CACHED_SQL_QUERIES = 100;
+
 const tokenCache = new Map<string, SqlToken[][]>();
 
 interface SqlQueryDisplayProps {
@@ -25,7 +27,7 @@ export function SqlQueryDisplay({ query, className }: SqlQueryDisplayProps) {
 		setLines(null);
 		let active = true;
 		void tokenizeSql(trimmed).then((tokenized) => {
-			tokenCache.set(trimmed, tokenized);
+			cacheTokens(trimmed, tokenized);
 			if (active) {
 				setLines(tokenized);
 			}
@@ -58,6 +60,16 @@ export function SqlQueryDisplay({ query, className }: SqlQueryDisplayProps) {
 			</pre>
 		</div>
 	);
+}
+
+function cacheTokens(query: string, lines: SqlToken[][]) {
+	tokenCache.set(query, lines);
+	if (tokenCache.size > MAX_CACHED_SQL_QUERIES) {
+		const oldestQuery = tokenCache.keys().next().value;
+		if (oldestQuery !== undefined) {
+			tokenCache.delete(oldestQuery);
+		}
+	}
 }
 
 function toPlainLines(code: string): SqlToken[][] {

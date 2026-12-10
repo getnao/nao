@@ -5,7 +5,7 @@ import { StoryEmbedFallback } from './story-embed-fallback';
 import type { ParsedTableBlock } from '@nao/shared/story-segments';
 
 import { DataTableCard } from '@/components/data-table-card';
-import { LazyTableFormatEditDialog } from '@/components/tool-calls/lazy-table-format-edit-dialog';
+import { LazyTableFormatEditDialog } from '@/components/tool-calls/lazy-edit-dialogs';
 import { Button } from '@/components/ui/button';
 import { useStoryEmbedData } from '@/contexts/story-embed-data';
 import { useStoryTableEdit } from '@/contexts/story-table-edit';
