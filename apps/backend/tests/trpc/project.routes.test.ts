@@ -271,8 +271,11 @@ describe('project LLM config overrides', () => {
 		);
 	});
 
-	it('refuses to point an ENV-backed credential at another base URL', async () => {
-		writeConfig([]);
+	it.each([
+		{ name: 'an ENV-backed credential', config: [] },
+		{ name: 'a nao_config.yaml provider without a key', config: ['llm:', '  providers:', '  - provider: openai'] },
+	])('refuses to send the server key from $name to another base URL', async ({ config }) => {
+		writeConfig(config);
 		process.env.OPENAI_API_KEY = 'sk-from-env';
 
 		await expect(

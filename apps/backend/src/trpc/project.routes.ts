@@ -121,6 +121,7 @@ import {
 	getProjectConfigLlm,
 	getProjectModelNameResolver,
 	hasEnvApiKey,
+	isServerApiKey,
 	projectEndpointSettings,
 	resolveProviderSettings,
 } from '../utils/llm';
@@ -625,9 +626,6 @@ export const projectRoutes = {
 					(!existingConfig && !inheritedConfig && hasEnvApiKey(input.provider)))
 					? 'env'
 					: 'database';
-			if (credentialSource === 'env') {
-				assertEnvKeyKeepsEnvBaseUrl(input.provider, input.baseUrl);
-			}
 			const credentials = hasNewCredentials
 				? {
 						...(existingConfig?.credentials ?? inheritedConfig?.credentials),
@@ -657,6 +655,10 @@ export const projectRoutes = {
 				throw new Error(
 					`API key is required for ${input.provider}. Provide one or set it as an environment variable.`,
 				);
+			}
+
+			if (credentialSource === 'env' || isServerApiKey(input.provider, apiKey ?? existingConfig?.apiKey)) {
+				assertEnvKeyKeepsEnvBaseUrl(input.provider, input.baseUrl);
 			}
 
 			const enabledModels = input.enabledModels ?? [];

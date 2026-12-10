@@ -54,6 +54,25 @@ export function projectEndpointSettings(
 	return { baseURL: baseUrl, ...(isCloud && { fetch: fetchPublicUrl as typeof fetch }) };
 }
 
+/** Whether the key is the server's own one for this provider, e.g. OPENAI_API_KEY. */
+export function isServerApiKey(provider: LlmProvider, apiKey: string | null | undefined): boolean {
+	const envApiKey = getEnvApiKey(provider);
+	return Boolean(envApiKey) && apiKey === envApiKey;
+}
+
+/** The server's own key only goes to the server's endpoint; any other key goes where the project points it. */
+function endpointSettings(
+	provider: LlmProvider,
+	apiKey: string,
+	projectBaseUrl: string | null | undefined,
+): Pick<ProviderSettings, 'baseURL' | 'fetch'> {
+	if (!isServerApiKey(provider, apiKey)) {
+		return projectEndpointSettings(projectBaseUrl);
+	}
+	const envBaseURL = getEnvBaseUrl(provider);
+	return envBaseURL ? { baseURL: envBaseURL } : {};
+}
+
 /** Get the base URL from environment for a provider (e.g. OPENAI_BASE_URL) */
 export function getEnvBaseUrl(provider: LlmProvider): string | undefined {
 	const { baseUrlEnvVar } = getProviderMeta(provider);
@@ -238,19 +257,16 @@ export async function getProjectConfigLlm(projectId: string): Promise<ConfigLlm 
 	return readProjectConfigLlm(project.path, (project.envVars as Record<string, string>) ?? {});
 }
 
-/**
- * Credentials from nao_config.yaml, topped up from the environment for whatever it leaves out.
- * A key topped up from the environment only goes to the environment's endpoint.
- */
+/** Credentials from nao_config.yaml, topped up from the environment for whatever it leaves out. */
 function toProviderSettings(configured: ConfigLlmProvider): ProviderSettings {
 	const apiKey = configured.apiKey ?? getEnvApiKey(configured.provider) ?? '';
+
 	const envBaseURL = getEnvBaseUrl(configured.provider);
-	const usesEnvKey = !configured.apiKey && Boolean(getEnvApiKey(configured.provider));
 
 	return {
 		apiKey,
 		...(envBaseURL && { baseURL: envBaseURL }),
-		...(!usesEnvKey && projectEndpointSettings(configured.baseUrl)),
+		...endpointSettings(configured.provider, apiKey, configured.baseUrl),
 		...(configured.credentials && { credentials: configured.credentials }),
 	};
 }
@@ -732,7 +748,7 @@ const projectConfigSource = credentialSource({
 		}
 		const settings = {
 			apiKey: config.apiKey,
-			...projectEndpointSettings(config.baseUrl),
+			...endpointSettings(provider, config.apiKey, config.baseUrl),
 			...(config.credentials && { credentials: config.credentials }),
 		};
 		return { settings, modelSettings: config.modelSettings };

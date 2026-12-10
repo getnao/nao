@@ -393,7 +393,7 @@ describe('resolveProviderModel with a project base URL pointing at a private add
 		mocks.getProjectLlmConfigByProvider.mockResolvedValue({
 			provider: 'openaiCompatible',
 			apiKey: 'canary-key',
-			baseUrl: `http://127.0.0.1:${(captureServer.address() as AddressInfo).port}/v1`,
+			baseUrl: `${captureServerUrl()}/project/v1`,
 			enabledModels: ['internal-model'],
 			customModels: [{ id: 'internal-model' }],
 			modelSettings: {},
@@ -422,6 +422,14 @@ describe('resolveProviderModel with a project base URL pointing at a private add
 				}),
 		},
 		{
+			source: 'a saved credential holding a copy of the server key',
+			setup: async () =>
+				mocks.getProjectLlmConfigByProvider.mockResolvedValue({
+					...(await mocks.getProjectLlmConfigByProvider()),
+					apiKey: 'env-key',
+				}),
+		},
+		{
 			source: 'nao_config.yaml without an api_key',
 			setup: async () => {
 				const { baseUrl } = await mocks.getProjectLlmConfigByProvider();
@@ -437,20 +445,25 @@ describe('resolveProviderModel with a project base URL pointing at a private add
 				mocks.getProjectById.mockResolvedValue({ path: dir, envVars: {} });
 			},
 		},
-	])('never sends a key read from the environment to the base URL of $source', async ({ setup }) => {
+	])('sends the server key from $source to the server endpoint only', async ({ setup }) => {
 		vi.stubEnv('OPENAI_COMPATIBLE_API_KEY', 'env-key');
+		vi.stubEnv('OPENAI_COMPATIBLE_BASE_URL', `${captureServerUrl()}/env/v1`);
 		await setup();
 
-		await generateWithProjectModel().catch(() => undefined);
-		expect(captured).toEqual([]);
+		await generateWithProjectModel();
+		expect(captured).toEqual([{ url: '/env/v1/chat/completions', authorization: 'Bearer env-key' }]);
 		vi.unstubAllEnvs();
 	});
 
 	it('is reached on a self-hosted instance, where internal endpoints are the point', async () => {
 		await generateWithProjectModel();
 
-		expect(captured).toEqual([{ url: '/v1/chat/completions', authorization: 'Bearer canary-key' }]);
+		expect(captured).toEqual([{ url: '/project/v1/chat/completions', authorization: 'Bearer canary-key' }]);
 	});
+
+	function captureServerUrl() {
+		return `http://127.0.0.1:${(captureServer.address() as AddressInfo).port}`;
+	}
 
 	async function generateWithProjectModel() {
 		const resolved = await resolveProviderModel('project-1', 'openaiCompatible', 'internal-model');
