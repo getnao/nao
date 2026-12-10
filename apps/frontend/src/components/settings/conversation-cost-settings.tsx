@@ -27,7 +27,13 @@ export function ConversationCostSettings() {
 		setDraft(formatDraft(savedWarningUsd));
 	}, [savedWarningUsd]);
 
-	const saveDraft = () => {
+	const saveDraft = (input: HTMLInputElement) => {
+		if (input.validity.badInput) {
+			const restored = formatDraft(savedWarningUsd);
+			input.value = restored;
+			setDraft(restored);
+			return;
+		}
 		const warningUsd = parseDraft(draft);
 		if (warningUsd === undefined || warningUsd === savedWarningUsd) {
 			setDraft(formatDraft(savedWarningUsd));
@@ -57,8 +63,12 @@ export function ConversationCostSettings() {
 							placeholder='Off'
 							value={draft}
 							disabled={!isAdmin || agentSettings.isPending || updateAgentSettings.isPending}
-							onChange={(event) => setDraft(event.target.value)}
-							onBlur={saveDraft}
+							onChange={(event) => {
+								if (!event.currentTarget.validity.badInput) {
+									setDraft(event.target.value);
+								}
+							}}
+							onBlur={(event) => saveDraft(event.currentTarget)}
 							onKeyDown={(event) => {
 								if (event.key === 'Enter') {
 									event.currentTarget.blur();

@@ -40,7 +40,7 @@ const QUERY_SEARCH_THRESHOLD = 4;
 
 interface ChatArtifactsMenuProps {
 	chatId: string;
-	chatColumnRef?: RefObject<HTMLElement | null>;
+	chatColumn?: HTMLElement | null;
 	panelClassName?: string;
 	labelClassName?: string;
 }
@@ -51,7 +51,7 @@ interface ChatArtifactsMenuProps {
  * the column leaves room for it; otherwise it collapses to a header pill the user can expand on demand.
  * The panel is absolutely positioned, so the header rendering the menu must be positioned.
  */
-export function ChatArtifactsMenu({ chatId, chatColumnRef, panelClassName, labelClassName }: ChatArtifactsMenuProps) {
+export function ChatArtifactsMenu({ chatId, chatColumn, panelClassName, labelClassName }: ChatArtifactsMenuProps) {
 	const sections = useVisibleSections();
 	const { open: openSidePanel } = useSidePanelActions();
 	const artifacts = useAgentMessagesSelector(collectChatArtifacts, areChatArtifactsEqual);
@@ -65,7 +65,7 @@ export function ChatArtifactsMenu({ chatId, chatColumnRef, panelClassName, label
 			: null;
 	const shownBudget = useTightestBudget(sections.includes('budget'));
 	const count = countChatArtifacts(artifacts, sections) + (showsStories ? mentionedStories.length : 0);
-	const isDocked = useHasRoomBesideChat(chatColumnRef);
+	const isDocked = useHasRoomBesideChat(chatColumn);
 	const showsCostWarning =
 		isDocked &&
 		sections.length > 0 &&
@@ -160,9 +160,9 @@ export function ChatArtifactsMenu({ chatId, chatColumnRef, panelClassName, label
 }
 
 /** Whether the overview panel is docked beside the chat and taking over conversation warnings from the input. */
-export function useIsChatOverviewDocked(chatColumnRef: RefObject<HTMLElement | null> | undefined): boolean {
+export function useIsChatOverviewDocked(chatColumn: HTMLElement | null | undefined): boolean {
 	const sections = useVisibleSections();
-	return useHasRoomBesideChat(chatColumnRef) && sections.length > 0;
+	return useHasRoomBesideChat(chatColumn) && sections.length > 0;
 }
 
 /** The sections the user picked, without queries when tool calls are hidden since they cannot be revealed then. */
@@ -356,21 +356,21 @@ function MentionedStoryIcon() {
 }
 
 /** Whether the chat column is wide enough for the panel to sit beside the messages without covering them. */
-function useHasRoomBesideChat(chatColumnRef: RefObject<HTMLElement | null> | undefined) {
+function useHasRoomBesideChat(chatColumn: HTMLElement | null | undefined) {
 	const [hasRoom, setHasRoom] = useState(false);
 
 	useEffect(() => {
-		const column = chatColumnRef?.current;
-		if (!column) {
+		if (!chatColumn) {
+			setHasRoom(false);
 			return;
 		}
 
 		const observer = new ResizeObserver(() => {
-			setHasRoom(hasRoomBesideChat(column.clientWidth));
+			setHasRoom(hasRoomBesideChat(chatColumn.clientWidth));
 		});
-		observer.observe(column);
+		observer.observe(chatColumn);
 		return () => observer.disconnect();
-	}, [chatColumnRef]);
+	}, [chatColumn]);
 
 	return hasRoom;
 }

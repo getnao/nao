@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { UIMessage, UIMessagePart } from '@nao/backend/chat';
 import type { ChatPanelSection, ConversationCostTier } from '@nao/shared/types';
-import { ChatArtifactsMenu } from '@/components/chat-artifacts-menu';
+import { ChatArtifactsMenu, useIsChatOverviewDocked } from '@/components/chat-artifacts-menu';
 import { TooltipProvider } from '@/components/ui/tooltip';
 
 const mocks = vi.hoisted(() => ({
@@ -129,7 +129,7 @@ function renderMenu(columnWidth: number) {
 	document.body.appendChild(column);
 	return render(
 		<TooltipProvider>
-			<ChatArtifactsMenu chatId='chat-1' chatColumnRef={{ current: column }} />
+			<ChatArtifactsMenu chatId='chat-1' chatColumn={column} />
 		</TooltipProvider>,
 		{ container: column },
 	);
@@ -305,5 +305,19 @@ describe('ChatArtifactsMenu', () => {
 		const { container } = renderMenu(WIDE_COLUMN);
 
 		expect(container.innerHTML).toBe('');
+	});
+
+	it('updates the docked state when the chat column mounts after an initial null render', () => {
+		function Probe({ column }: { column: HTMLElement | null }) {
+			return <span>{useIsChatOverviewDocked(column) ? 'docked' : 'collapsed'}</span>;
+		}
+		const column = document.createElement('div');
+		Object.defineProperty(column, 'clientWidth', { value: WIDE_COLUMN });
+
+		const { rerender } = render(<Probe column={null} />);
+		expect(screen.getByText('collapsed')).toBeDefined();
+
+		rerender(<Probe column={column} />);
+		expect(screen.getByText('docked')).toBeDefined();
 	});
 });

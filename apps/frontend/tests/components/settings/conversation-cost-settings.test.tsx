@@ -62,6 +62,19 @@ describe('ConversationCostSettings', () => {
 		expect(mocks.updateAgentSettings).not.toHaveBeenCalled();
 	});
 
+	it('restores the saved warning instead of turning it off when the browser reports bad numeric input', async () => {
+		const input = await renderSettings();
+		Object.defineProperty(input, 'validity', {
+			configurable: true,
+			value: { badInput: true },
+		});
+
+		submit(input, '');
+
+		expect(input.value).toBe(String(SAVED_WARNING_USD));
+		expect(mocks.updateAgentSettings).not.toHaveBeenCalled();
+	});
+
 	it('restores the saved warning and shows the error when saving fails', async () => {
 		mocks.updateAgentSettings.mockRejectedValue(new Error('network error'));
 		const input = await renderSettings();

@@ -836,8 +836,8 @@ describe('usage query results', () => {
 	});
 
 	it.each([
-		['message', { llmModelId: 'gpt-4o' }, { llmModelId: 'unpriced-model' }],
-		['inference', { llmModelId: 'unpriced-model' }, { llmModelId: 'gpt-4o' }],
+		['message', { llmModelId: 'unpriced-model' }, { llmModelId: 'gpt-4o' }],
+		['inference', { llmModelId: 'gpt-4o' }, { llmModelId: 'unpriced-model' }],
 	])('has no chat cost when a %s ran on a model with no price', async (_kind, message, inference) => {
 		await db.insert(s.chatMessage).values({ ...pricedAssistantMessage('unpriced-assistant', CHAT_ID), ...message });
 		await db.insert(s.llmInference).values({ ...pricedInference('unpriced-inference', CHAT_ID), ...inference });

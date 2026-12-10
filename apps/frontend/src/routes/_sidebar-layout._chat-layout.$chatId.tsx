@@ -113,9 +113,9 @@ function ChatPage() {
 	const chatProject = isInMultipleProjects ? projects.data?.find((p) => p.id === chat.data?.projectId) : undefined;
 
 	const containerRef = useRef<HTMLDivElement>(null);
-	const chatColumnRef = useRef<HTMLDivElement>(null);
+	const [chatColumn, setChatColumn] = useState<HTMLDivElement | null>(null);
 	const [panelSections] = useChatPanelSections();
-	const isOverviewDocked = useIsChatOverviewDocked(chatColumnRef);
+	const isOverviewDocked = useIsChatOverviewDocked(chatColumn);
 	const showsContextInInput = !panelSections.includes('contextWindow');
 	const showsCostWarningInInput = !isOverviewDocked;
 	const sidePanelRef = useRef<HTMLDivElement>(null);
@@ -181,7 +181,7 @@ function ChatPage() {
 			<SelectionProvider resetKey={chatId}>
 				<div className='flex-1 flex min-w-0 bg-background' ref={containerRef}>
 					<div
-						ref={chatColumnRef}
+						ref={setChatColumn}
 						className='flex flex-col h-full flex-1 min-w-0 overflow-hidden justify-center relative'
 						style={{ '--chat-input-height': `${inputAreaHeight}px` } as React.CSSProperties}
 					>
@@ -281,7 +281,7 @@ function ChatPage() {
 								<ChatArtifactsMenu
 									key={chatId}
 									chatId={chatId}
-									chatColumnRef={chatColumnRef}
+									chatColumn={chatColumn}
 									panelClassName='right-0 mt-2'
 									labelClassName='@max-md/chat-header:hidden'
 								/>
