@@ -45,12 +45,15 @@ import { ErrorMessage } from '@/components/ui/error-message';
 import { Input } from '@/components/ui/input';
 import { LlmProviderIcon } from '@/components/ui/llm-provider-icon';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { SimpleTooltip } from '@/components/ui/tooltip';
+import { convertCronToUtc } from '@/lib/automation-schedule';
 import { describeNaoEventTrigger, getEnabledNaoEvents, NAO_EVENT_LABELS } from '@/lib/automation-triggers';
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
 import { useEffectiveUserGroupFeatures } from '@/hooks/use-effective-user-group-features';
 import { usePermissions } from '@/hooks/use-permissions';
 import { useSession } from '@/lib/auth-client';
 import { llmModelValue } from '@/lib/llm-model';
+import { describeScheduleCron } from '@/lib/test-schedule-cron';
 import { cn } from '@/lib/utils';
 import { trpc } from '@/main';
 
@@ -152,6 +155,7 @@ type AutomationDetails = {
 	enabled: boolean;
 	scheduleDescription?: string | null;
 	cron?: string | null;
+	timezone?: string | null;
 	webhookEnabled?: boolean;
 	eventTriggers?: AutomationEventTriggers;
 	nextRunAt?: Date | string | null;
@@ -1796,10 +1800,16 @@ function AutomationDetailSummary({ details }: { details: AutomationDetails }) {
 	return (
 		<div className='grid gap-2 rounded-lg'>
 			<DetailRow label='Status' value={isPaused ? 'Paused' : 'Enabled'} />
-			<DetailRow
-				label='Schedule (server time)'
-				value={hasSchedule ? details.scheduleDescription || details.cron || 'Custom schedule' : 'No schedule'}
-			/>
+			{details.cron ? (
+				<ScheduleDetailRow
+					cron={details.cron}
+					description={details.scheduleDescription}
+					timezone={details.timezone}
+					nextRunAt={details.nextRunAt}
+				/>
+			) : (
+				<DetailRow label='Schedule' value='No schedule' />
+			)}
 			{hasSchedule && (
 				<DetailRow
 					label='Next run (your time)'
@@ -1824,6 +1834,55 @@ function webhookTriggerLabel(webhookEnabled: boolean | undefined, isPaused: bool
 		return 'Disabled';
 	}
 	return isPaused ? 'Paused' : 'Enabled';
+}
+
+/** Shown in UTC, and in the timezone of the server, which runs the cron, once clicked. */
+function ScheduleDetailRow({
+	cron,
+	description,
+	timezone,
+	nextRunAt,
+}: {
+	cron: string;
+	description?: string | null;
+	timezone?: string | null;
+	nextRunAt?: Date | string | null;
+}) {
+	const [isServerTime, setIsServerTime] = useState(false);
+	const serverTimeValue = description || cron;
+	const utcCron = timezone ? convertCronToUtc(cron, timezone, getUpcomingDate(nextRunAt)) : null;
+
+	if (!timezone || !utcCron) {
+		return <DetailRow label='Schedule (server time)' value={serverTimeValue} />;
+	}
+
+	return (
+		<div className='flex items-center justify-between gap-3 text-sm'>
+			<span className='text-muted-foreground'>{isServerTime ? 'Schedule (server time)' : 'Schedule (UTC)'}</span>
+			<SimpleTooltip
+				content={
+					isServerTime
+						? `Server time is ${timezone}. Click to show in UTC.`
+						: `Click to show in server time (${timezone}).`
+				}
+			>
+				<button
+					type='button'
+					className='cursor-pointer text-right font-medium underline decoration-muted-foreground/50 decoration-dotted underline-offset-4'
+					onClick={() => setIsServerTime(!isServerTime)}
+				>
+					{isServerTime ? serverTimeValue : describeScheduleCron(utcCron)}
+				</button>
+			</SimpleTooltip>
+		</div>
+	);
+}
+
+/** A paused automation keeps the next run it had when paused, which can be long past. */
+function getUpcomingDate(nextRunAt: Date | string | null | undefined): Date {
+	const now = new Date();
+	const nextRun = nextRunAt ? new Date(nextRunAt) : now;
+	return nextRun > now ? nextRun : now;
 }
 
 function DetailRow({ label, value }: { label: string; value: string }) {
