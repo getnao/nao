@@ -24,6 +24,7 @@ import {
 	releaseStoryEditLock,
 	StoryEditLockedError,
 } from '../../services/story-edit-lock.service';
+import { checkCustomStoryRender } from '../../services/story-errors';
 import { fileNewStoryInFolder } from '../../services/story-folder-move.service';
 import { describeBlockedStoryImages, findBlockedStoryImageSources } from '../../services/story-image';
 import { copyMcpQueriesToStory } from '../../services/story-sql-queries';
@@ -288,7 +289,13 @@ async function publishResult(
 		return errorResult(live.error);
 	}
 	if (result.ok) {
-		return buildCustomStoryToolResult({ ...storyLinks(story), version: result.version, ...live });
+		const renderErrors = await checkCustomStoryRender(story.id, queryData);
+		return buildCustomStoryToolResult({
+			...storyLinks(story),
+			version: result.version,
+			...(renderErrors.length > 0 && { renderErrors }),
+			...live,
+		});
 	}
 	const latest = await storyQueries.getLatestVersionByStoryId(story.id);
 	return buildCustomStoryToolResult({

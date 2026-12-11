@@ -24,6 +24,12 @@ vi.mock('../../src/services/story-app-build', () => ({
 			: { ok: true, app: { kind: 'react', bundle: 'bundle' }, entry: 'app.jsx' },
 }));
 
+const checkCustomStoryRender = vi.hoisted(() => vi.fn<() => Promise<string[]>>());
+vi.mock('../../src/services/story-errors', async (importOriginal) => ({
+	...(await importOriginal<typeof import('../../src/services/story-errors')>()),
+	checkCustomStoryRender,
+}));
+
 const APP_FILES = [
 	{ path: 'nao.json', content: '{ "entry": "app.jsx" }' },
 	{ path: 'app.jsx', content: 'export default function App() { return null; }' },
@@ -49,7 +55,55 @@ describe('MCP custom stories through create_story and update_story', () => {
 
 	beforeEach(async () => {
 		buildErrors.current = [];
+		checkCustomStoryRender.mockResolvedValue([]);
 		await db.delete(s.story);
+	});
+
+	it('returns the errors readers will see in a published custom story', async () => {
+		checkCustomStoryRender.mockResolvedValue([
+			"Runtime error: Cannot read properties of undefined (reading 'map')",
+		]);
+
+		const result = await server.call('create_story', {
+			format: 'custom',
+			chat_id: 'chat-1',
+			title: 'Crashing App',
+			files: APP_FILES,
+		});
+
+		expect(result.structuredContent).toMatchObject({
+			version: 1,
+			renderErrors: ["Runtime error: Cannot read properties of undefined (reading 'map')"],
+		});
+	});
+
+	it('returns the columns a classic story chart uses that its query does not return', async () => {
+		const result = await server.call('create_story', {
+			chat_id: 'chat-1',
+			title: 'Classic Revenue',
+			content:
+				'<chart query_id="query_rev" chart_type="bar" x_axis_key="month" data_key="revnue" title="Revenue" />',
+			query_data: { query_rev: { columns: ['month', 'revenue'], data: [{ month: 'Jan', revenue: 10 }] } },
+		});
+
+		expect(result.structuredContent).toMatchObject({
+			renderErrors: [
+				'Chart "Revenue" uses "revnue", which query "query_rev" does not return. Its columns: month, revenue.',
+			],
+		});
+	});
+
+	it('returns the query ids of a standalone classic story that no query returned', async () => {
+		const result = await server.call('create_story', {
+			title: 'Standalone Revenue',
+			content: '<chart query_id="query_unknown" chart_type="bar" x_axis_key="month" data_key="revenue" />',
+		});
+
+		expect(result.structuredContent).toMatchObject({
+			templateWarnings: [
+				'Story references query_id "query_unknown", which is not the query_id of any execute_sql or ask_nao result. Use the exact query_id one of them returned; a chart/table/map block with an unknown query_id renders empty.',
+			],
+		});
 	});
 
 	it('creates and publishes a custom story, returning only its link', async () => {

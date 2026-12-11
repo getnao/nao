@@ -10,6 +10,7 @@ import { db } from '../../src/db/db';
 import { renderToMarkdown } from '../../src/lib/markdown';
 import { getStoryByChatAndSlug } from '../../src/queries/story.queries';
 import * as dbtCharts from '../../src/services/dbt-charts.service';
+import type { ToolContext } from '../../src/types/tools';
 import { failInsertsInto } from '../helpers/in-memory-db';
 import { createToolContext, executeTool } from '../helpers/tool-context';
 
@@ -94,13 +95,91 @@ describe('story create', () => {
 			board_reports: [expect.stringContaining('could not be checked: fetch failed')],
 		});
 	});
+
+	it('reports a chart that uses a column its query does not return', async () => {
+		const queryResults = new Map([
+			[
+				'query_rev',
+				{ columns: ['month', 'revenue'], data: [{ month: 'Jan', revenue: 10 }], sqlQuery: 'select 1' },
+			],
+		]);
+
+		const output = await createStory(
+			'Monthly revenue',
+			'<chart query_id="query_rev" chart_type="bar" x_axis_key="month" data_key="revnue" title="Revenue" />',
+			queryResults,
+		);
+
+		expect(output).toMatchObject({
+			success: true,
+			render_errors: [
+				'Chart "Revenue" uses "revnue", which query "query_rev" does not return. Its columns: month, revenue.',
+			],
+		});
+	});
+
+	it('reports the latest refresh failure with secrets redacted', async () => {
+		const created = await createStory('Broken refresh');
+		await db.insert(s.activity).values({
+			projectId: PROJECT_ID,
+			storyId: created.story_id as string,
+			type: 'story.refreshed',
+			status: 'failed',
+			errorMessage: 'password=hunter2',
+			payload: {
+				queriesRefreshed: 0,
+				steps: [{ id: 'query_orders', kind: 'query', status: 'failed', durationMs: 10, error: 'token=abc123' }],
+			},
+		});
+
+		const output = await checkStory(created.story_id as string);
+
+		expect(output).toMatchObject({
+			success: true,
+			refresh_errors: ['password=***', 'query "query_orders": token=***'],
+		});
+		expect(renderToMarkdown(StoryOutput({ output: output as StoryModelOutput }))).toContain(
+			'Latest story refresh errors — fix the referenced queries before considering the story complete',
+		);
+	});
+
+	it('checks a story against the rows saved with it, not the queries of the chat that checks it', async () => {
+		const created = await createStory(
+			'Asked revenue',
+			'<chart query_id="query_ask" chart_type="bar" x_axis_key="month" data_key="revenue" title="Revenue" />',
+		);
+		await db.insert(s.storyDataCache).values({
+			storyId: created.story_id as string,
+			queryData: { query_ask: { columns: ['month', 'revenue'], data: [{ month: 'Jan', revenue: 10 }] } },
+		});
+
+		const output = await checkStory(created.story_id as string);
+
+		expect(output).toMatchObject({ success: true });
+		expect(output).not.toHaveProperty('template_warnings');
+	});
 });
 
-function createStory(title: string, code = `# ${title}\n`) {
+function createStory(title: string, code = `# ${title}\n`, queryResults: ToolContext['queryResults'] = new Map()) {
 	const tool = storyTool as Tool<{ action: 'create'; title: string; code: string }, Record<string, unknown>>;
 	return executeTool(
 		tool,
 		{ action: 'create', title, code },
+		createToolContext({
+			chatId: CHAT_ID,
+			userId: USER_ID,
+			projectId: PROJECT_ID,
+			userGroupFeatures: ['storyCreation'],
+			queryResults,
+		}),
+	);
+}
+
+function checkStory(id: string) {
+	const tool = storyTool as Tool<{ action: 'check'; id: string }, Record<string, unknown>>;
+	return executeTool(
+		tool,
+		{ action: 'check', id },
 		createToolContext({
 			chatId: CHAT_ID,
 			userId: USER_ID,

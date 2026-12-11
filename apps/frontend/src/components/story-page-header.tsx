@@ -1,3 +1,4 @@
+import { redactSecrets } from '@nao/shared/secret-redaction';
 import {
 	Activity,
 	CircleAlert,
@@ -21,6 +22,7 @@ import type {
 } from '@/components/custom-story/custom-story-view-mode';
 import type { StoryChatControls } from '@/components/story-chat-button';
 import type { StoryVersionEntry } from '@/components/story-version-nav';
+import { FixInChatButton } from '@/components/fix-in-chat-button';
 import {
 	CustomStoryUnsavedFilesBar,
 	CustomStoryViewModeToggle,
@@ -592,7 +594,7 @@ export function StoryRefreshFailureBanner({
 			) : (
 				<CircleAlert className='mt-0.5 size-3.5 shrink-0' />
 			)}
-			<div className='min-w-0'>
+			<div className='min-w-0 flex-1'>
 				<span className='font-medium'>
 					{isRetrying ? 'Retrying story refresh… Last attempt failed:' : 'Story refresh failed.'}
 				</span>{' '}
@@ -601,6 +603,14 @@ export function StoryRefreshFailureBanner({
 					{timeAgo.humanReadable}
 				</span>
 			</div>
+			{!isRetrying && (
+				<FixInChatButton
+					message={redactSecrets(
+						`The story's latest data refresh failed:\n\n${failure.errorMessage}\n\nPlease check the story, fix the failing query, and refresh it again.`,
+					)}
+					className='h-7 shrink-0 gap-1.5 rounded-full'
+				/>
+			)}
 		</div>
 	);
 }

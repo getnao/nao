@@ -1,4 +1,5 @@
 import type { McpServer } from '@modelcontextprotocol/server';
+import { redactSecrets } from '@nao/shared/secret-redaction';
 import { extractQueryIds } from '@nao/shared/story-segments';
 import { executeSemanticQuery, executeSql, grep, list, LOCAL_DATABASE_ID, readFile } from '@nao/shared/tools';
 import type { SemanticLayerMode } from '@nao/shared/types';
@@ -11,6 +12,7 @@ import executeSqlTool, { localOnlyExecuteSql } from '../../agents/tools/execute-
 import grepTool from '../../agents/tools/grep';
 import listTool from '../../agents/tools/list';
 import readTool from '../../agents/tools/read';
+import type { DBStory } from '../../db/abstractSchema';
 import * as chatQueries from '../../queries/chat.queries';
 import { upsertMcpQueryData } from '../../queries/mcp-query-data.queries';
 import { getQueryDataFromCode } from '../../queries/shared-story.queries';
@@ -25,9 +27,12 @@ import {
 	isWarehouseSqlEnabled,
 	SemanticQueryCompileError,
 } from '../../services/semantic-layer.service';
+import { checkClassicStoryData } from '../../services/story-errors';
 import { assertCanFileStoryIn, fileNewStoryInFolder } from '../../services/story-folder-move.service';
 import { copyMcpQueriesToStory } from '../../services/story-sql-queries';
+import { getSavedStoryTemplateWarnings } from '../../services/story-template-validation';
 import { pinQueryDataToChat, pinStoryMessageToChat } from '../../utils/chat-message-story';
+import { describeError } from '../../utils/logger';
 import type { ConfiguredDatabase } from '../../utils/nao-config';
 import { generateStorySlug } from '../../utils/story-mount';
 import { backfillMissingQueryData, type StoryQueryDataMap } from '../../utils/story-query-data';
@@ -404,6 +409,7 @@ function registerContextStoryTools(server: McpServer, ctx: McpContext): void {
 					chatUrl: storyChatUrl(story),
 					chatId: story.chatId,
 					...savedLive,
+					...(await savedStoryChecks(story.id, code)),
 				};
 				const result = await buildStoryToolResult(output);
 				return offerFolders ? withFolderChoice(result, ctx) : result;
@@ -514,10 +520,37 @@ function registerContextStoryTools(server: McpServer, ctx: McpContext): void {
 				chatUrl: storyChatUrl(story),
 				chatId: effectiveChatId ?? null,
 				...savedLive,
+				...(await savedStoryChecks(story.id, newCode)),
 			};
 			return buildStoryToolResult(output);
 		},
 	});
+}
+
+/** Read back after the live settings are saved, so the check reads the rows the story's readers get. */
+async function savedStoryChecks(
+	storyId: string,
+	code: string,
+): Promise<{ renderErrors?: string[]; templateWarnings?: string[] }> {
+	const story = await storyQueries.getStoryById(storyId);
+	if (!story) {
+		return {};
+	}
+	const renderErrors = await checkClassicStoryData(story, code);
+	const templateWarnings = await savedStoryTemplateWarnings(story, code);
+	return {
+		...(renderErrors.length > 0 && { renderErrors }),
+		...(templateWarnings.length > 0 && { templateWarnings }),
+	};
+}
+
+async function savedStoryTemplateWarnings(story: DBStory, code: string): Promise<string[]> {
+	try {
+		const warnings = await getSavedStoryTemplateWarnings(story, code);
+		return warnings.map(redactSecrets);
+	} catch (error) {
+		return [`Story template check failed: ${describeError(error)}`];
+	}
 }
 
 function isLiveOnlyUpdate(input: Record<string, unknown>): boolean {

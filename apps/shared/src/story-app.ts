@@ -119,6 +119,8 @@ export const STORY_RUNTIME_MODULES: Record<StoryAppAllowedImport | typeof STORY_
 export type CustomStoryViewerAccess = { kind: 'sharedChat'; shareId: string } | { kind: 'replay'; chatId: string };
 
 export const STORY_QUERY_ACCESS_DENIED_MESSAGE = 'Query data is unavailable with your current access.';
+export const STORY_OFFLINE_QUERY_MESSAGE =
+	'This copy of the story only holds the rows it was saved with: open it in nao to filter or query them.';
 
 export interface StoryQueryResult {
 	columns: string[];
@@ -290,7 +292,7 @@ export type StoryFrameMessage =
 	| { type: 'nao-story:models'; requestId: string }
 	| { type: 'nao-story:model'; requestId: string; request: StoryModelRequest; fresh?: boolean }
 	| { type: 'nao-story:narratives'; requestId: string }
-	| { type: 'nao-story:error'; message: string; stack?: string }
+	| { type: 'nao-story:error'; message: string; stack?: string; source?: 'runtime' | 'console' }
 	| { type: 'nao-story:copy-table'; columns: string[]; rows: Record<string, unknown>[] }
 	| {
 			type: 'nao-story:export-table';
