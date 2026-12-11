@@ -8,8 +8,10 @@ import { type StoryModelOutput, StoryOutput } from '../../src/components/tool-ou
 import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
 import { renderToMarkdown } from '../../src/lib/markdown';
+import { upsertMessage } from '../../src/queries/chat.queries';
 import { getStoryByChatAndSlug } from '../../src/queries/story.queries';
 import * as dbtCharts from '../../src/services/dbt-charts.service';
+import type { UIMessagePart } from '../../src/types/chat';
 import { failInsertsInto } from '../helpers/in-memory-db';
 import { createToolContext, executeTool } from '../helpers/tool-context';
 
@@ -59,6 +61,64 @@ describe('story create', () => {
 		await expect(createStory('Unfiled trips')).rejects.toThrow('disk full');
 
 		expect(await getStoryByChatAndSlug(CHAT_ID, 'unfiled-trips')).toBeNull();
+	});
+
+	it('links a markdown table that copies a query of the chat to it, keeping its order, but not one in a code example', async () => {
+		await upsertMessage({
+			id: 'trips-query-turn',
+			chatId: CHAT_ID,
+			role: 'assistant',
+			parts: [
+				{
+					type: 'tool-execute_sql',
+					toolCallId: 'call_trips',
+					state: 'output-available',
+					input: { sql_query: 'select city, trips from trips' },
+					output: {
+						id: 'query_trips',
+						columns: ['city', 'trips'],
+						data: [
+							{ city: 'Paris', trips: 120 },
+							{ city: 'Lyon', trips: 80 },
+						],
+						row_count: 2,
+					},
+				} as UIMessagePart,
+			],
+		});
+		const markdown = ['| City | Trips |', '|---|---|', '| Lyon | 80 |', '| Paris | 120 |'].join('\n');
+		const example = ['```md', markdown, '```'].join('\n');
+
+		const output = await createStory('Trips by city', `# Trips\n\n${markdown}\n\n${example}\n`);
+
+		expect(output.code).toBe(`# Trips\n\n<table query_id="query_trips" sort="city:asc" />\n\n${example}\n`);
+	});
+
+	it('leaves a markdown table as written when the chat only kept the first rows of its query', async () => {
+		const rides = Array.from({ length: 101 }, (_, index) => ({ day: index + 1, rides: index * 10 }));
+		await upsertMessage({
+			id: 'rides-query-turn',
+			chatId: CHAT_ID,
+			role: 'assistant',
+			parts: [
+				{
+					type: 'tool-execute_sql',
+					toolCallId: 'call_rides',
+					state: 'output-available',
+					input: { sql_query: 'select day, rides from rides' },
+					output: { id: 'query_rides', columns: ['day', 'rides'], data: rides, row_count: rides.length },
+				} as UIMessagePart,
+			],
+		});
+		const markdown = [
+			'| Day | Rides |',
+			'|---|---|',
+			...rides.slice(0, 100).map((row) => `| ${row.day} | ${row.rides} |`),
+		].join('\n');
+
+		const output = await createStory('Rides by day', `# Rides\n\n${markdown}\n`);
+
+		expect(output.code).toBe(`# Rides\n\n${markdown}\n`);
 	});
 
 	it('points a second story with the same title to the existing one by its id', async () => {

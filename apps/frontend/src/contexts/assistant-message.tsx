@@ -2,6 +2,7 @@ import { createContext, useContext } from 'react';
 import { useMemoObject } from '@/hooks/useMemoObject';
 
 interface AssistantMessageContextValue {
+	messageId?: string;
 	isSettled: boolean;
 	startedAt?: number;
 	durationMs?: number;
@@ -17,19 +18,24 @@ export const useAssistantMessage = () => {
 	return context;
 };
 
+/** The id of the answer being rendered, or undefined outside one. */
+export const useAssistantMessageId = (): string | undefined => useContext(AssistantMessageContext)?.messageId;
+
 export const AssistantMessageProvider = ({
 	children,
+	messageId,
 	isSettled,
 	startedAt,
 	durationMs,
 }: {
 	children: React.ReactNode;
+	messageId?: string;
 	isSettled: boolean;
 	startedAt?: number;
 	durationMs?: number;
 }) => {
 	return (
-		<AssistantMessageContext.Provider value={useMemoObject({ isSettled, startedAt, durationMs })}>
+		<AssistantMessageContext.Provider value={useMemoObject({ messageId, isSettled, startedAt, durationMs })}>
 			{children}
 		</AssistantMessageContext.Provider>
 	);

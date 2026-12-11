@@ -21,6 +21,10 @@ vi.mock('../../src/queries/story.queries', () => ({
 vi.mock('../../src/queries/chart-image', () => ({
 	getDisplayChartTableFormatsForChat: vi.fn().mockResolvedValue([]),
 }));
+vi.mock('../../src/queries/execute-sql.queries', async (importOriginal) => ({
+	...(await importOriginal<typeof import('../../src/queries/execute-sql.queries')>()),
+	getQueryResultsInChat: vi.fn().mockResolvedValue(new Map()),
+}));
 vi.mock('../../src/queries/story-folder.queries', () => ({
 	saveStoryInPrivateRoot: vi.fn(),
 }));

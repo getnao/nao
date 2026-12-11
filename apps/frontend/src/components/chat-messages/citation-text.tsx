@@ -1,9 +1,12 @@
 import { memo } from 'react';
 import { Streamdown } from 'streamdown';
 import { CONTEXT_FILE_TAG, normalizeCitationMarkers, STORY_REFERENCE_TAG, stripAssistantTags } from '@nao/shared';
+import { parseQueryTableLine } from '@nao/shared/query-table';
+import type { QueryTable } from '@nao/shared/query-table';
 
 import { CitationPopover } from '@/components/citation-popover';
 import { MarkdownTable } from '@/components/chat-messages/markdown-table';
+import { QueryTableTag } from '@/components/chat-messages/query-table-tag';
 import { StoryReferenceCard, StoryReferenceLink } from '@/components/chat-messages/story-reference-card';
 import { StreamingMarkdown } from '@/components/chat-messages/streaming-markdown';
 import { ContactSupportButton } from '@/components/contact-support-dialog';
@@ -15,7 +18,8 @@ import { markdownLinkSafety } from '@/components/external-link-dialog';
 
 type AssistantTextSegment =
 	| { type: 'markdown'; text: string }
-	| { type: 'story-reference'; storyId: string; title: string };
+	| { type: 'story-reference'; storyId: string; title: string }
+	| { type: 'query-table'; tag: string; table: QueryTable };
 
 const CLOBBER_PREFIX = 'user-content-';
 const SETTLED_COMPONENTS = {
@@ -51,33 +55,43 @@ const RTL_CHAR_PATTERN = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/;
 const LTR_LETTER_PATTERN = /[A-Za-z\u00C0-\u024F\u0370-\u052F]/;
 
 export const AssistantTextWithCitation = memo(({ text, isStreaming }: { text: string; isStreaming: boolean }) => {
-	if (isStreaming) {
-		return (
-			<StreamingMarkdown
-				allowedTags={ALLOWED_TAGS}
-				components={STREAMING_COMPONENTS}
-				literalTagContent={LITERAL_TAG_CONTENT}
-				text={text}
-				transform={prepareStreamingMarkdown}
-			/>
-		);
-	}
-
-	const segments = splitStoryReferenceCards(
-		replaceSupportLinks(unwrapBacktickedSavedFiles(normalizeCitationMarkers(placeMessageActionsLast(text)))),
-	);
+	const segments = isStreaming
+		? splitAssistantBlocks(text, { withStoryCards: false })
+		: splitAssistantBlocks(
+				replaceSupportLinks(
+					unwrapBacktickedSavedFiles(normalizeCitationMarkers(placeMessageActionsLast(text))),
+				),
+				{ withStoryCards: true },
+			);
 	return (
 		<>
-			{segments.map((segment, index) =>
-				segment.type === 'story-reference' ? (
-					<StoryReferenceCard key={index} storyId={segment.storyId} title={segment.title} />
-				) : (
-					<SettledMarkdown key={index} markdown={segment.text} />
-				),
-			)}
+			{segments.map((segment, index) => (
+				<AssistantTextSegmentView key={index} segment={segment} isStreaming={isStreaming} />
+			))}
 		</>
 	);
 });
+
+function AssistantTextSegmentView({ segment, isStreaming }: { segment: AssistantTextSegment; isStreaming: boolean }) {
+	switch (segment.type) {
+		case 'story-reference':
+			return <StoryReferenceCard storyId={segment.storyId} title={segment.title} />;
+		case 'query-table':
+			return <QueryTableTag tag={segment.tag} table={segment.table} />;
+		case 'markdown':
+			return isStreaming ? (
+				<StreamingMarkdown
+					allowedTags={ALLOWED_TAGS}
+					components={STREAMING_COMPONENTS}
+					literalTagContent={LITERAL_TAG_CONTENT}
+					text={segment.text}
+					transform={prepareStreamingMarkdown}
+				/>
+			) : (
+				<SettledMarkdown markdown={segment.text} />
+			);
+	}
+}
 
 function SettledMarkdown({ markdown }: { markdown: string }) {
 	const mode = hasMixedBidiText(markdown) ? 'streaming' : 'static';
@@ -218,8 +232,14 @@ function transformMarkdownOutsideCodeBlocks(markdown: string, transformLine: (li
 		.join('\n');
 }
 
-/** Story references written on a line of their own become cards between the markdown around them. */
-function splitStoryReferenceCards(markdown: string): AssistantTextSegment[] {
+/**
+ * Query tables, and story references once the answer settles, written on a line of their own become
+ * blocks between the markdown around them.
+ */
+function splitAssistantBlocks(
+	markdown: string,
+	{ withStoryCards }: { withStoryCards: boolean },
+): AssistantTextSegment[] {
 	const segments: AssistantTextSegment[] = [];
 	let markdownLines: string[] = [];
 	const flushMarkdown = () => {
@@ -230,16 +250,27 @@ function splitStoryReferenceCards(markdown: string): AssistantTextSegment[] {
 	};
 
 	for (const { text, isCode } of splitMarkdownLines(markdown)) {
-		const match = isCode ? null : STORY_REFERENCE_LINE_PATTERN.exec(text);
-		if (!match) {
+		const block = isCode ? null : readBlockLine(text, withStoryCards);
+		if (!block) {
 			markdownLines.push(text);
 			continue;
 		}
 		flushMarkdown();
-		segments.push({ type: 'story-reference', storyId: match[1], title: match[2].trim() });
+		segments.push(block);
 	}
 	flushMarkdown();
 	return segments;
+}
+
+function readBlockLine(line: string, withStoryCards: boolean): AssistantTextSegment | null {
+	const queryTable = parseQueryTableLine(line);
+	if (queryTable) {
+		return { type: 'query-table', ...queryTable };
+	}
+	const storyReference = withStoryCards ? STORY_REFERENCE_LINE_PATTERN.exec(line) : null;
+	return storyReference
+		? { type: 'story-reference', storyId: storyReference[1], title: storyReference[2].trim() }
+		: null;
 }
 
 function splitMarkdownLines(markdown: string): { text: string; isCode: boolean }[] {

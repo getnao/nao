@@ -105,6 +105,7 @@ import { extractConfiguredDatabases, readProjectContext } from '../utils/nao-con
 import { getAssistantMessageTrackingProperties } from '../utils/posthog.utils';
 import { addPromptCache, cachedSystemInstructions } from '../utils/prompt-cache';
 import { type QueryResultSummary, summarizeQueryResults } from '../utils/query-results-summary';
+import { linkQueryTablesStream } from '../utils/query-table-stream';
 import { scheduleSaveLlmInferenceRecord } from '../utils/schedule-task';
 import { AnchoredSteer, insertSteerMessages, splitSteeredMessages } from '../utils/steering';
 import { STORY_LIBRARY_MOUNT } from '../utils/story-library';
@@ -795,7 +796,13 @@ export class AgentManager {
 				result = await this._agent.stream({
 					messages,
 					abortSignal: this._abortController.signal,
-					experimental_transform: [normalizeCitationMarkersStream(), collectToolErrors(toolErrors)],
+					experimental_transform: [
+						normalizeCitationMarkersStream(),
+						...(this._profile.rendersQueryTables
+							? [linkQueryTablesStream<AgentTools>(this._toolContext.queryResults)]
+							: []),
+						collectToolErrors(toolErrors),
+					],
 				});
 				this._streamResult = result;
 
@@ -999,6 +1006,7 @@ export class AgentManager {
 					canMakeStoriesLive:
 						mcpServers.includes(NAO_INTERNAL_MCP_SERVER) &&
 						this._toolContext.userGroupFeatures.includes('storyCreation'),
+					queryTablesEnabled: this._profile.rendersQueryTables === true,
 				},
 			}),
 		);

@@ -347,6 +347,15 @@ describe('SystemPrompt saved files rules', () => {
 		expect(markdown.includes('- **dbt-charts** — ')).toBe(row.listed);
 	});
 
+	it.each([
+		{ queryTablesEnabled: true, listed: true },
+		{ queryTablesEnabled: false, listed: false },
+	])('asks for query table tags only where the chat renders them ($queryTablesEnabled)', (row) => {
+		const markdown = renderToMarkdown(SystemPrompt({ options: { queryTablesEnabled: row.queryTablesEnabled } }));
+
+		expect(markdown.includes('never copy query rows into a markdown table')).toBe(row.listed);
+	});
+
 	it('keeps the no-guess column rule when the columns template is not synced', () => {
 		const markdown = renderToMarkdown(SystemPrompt({ templates: ['preview'], internalSkills: [] }));
 		expect(markdown).not.toContain('`columns.md` —');

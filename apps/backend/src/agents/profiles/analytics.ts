@@ -8,6 +8,7 @@ import type { AgentProfile } from './types';
 export const analyticsAgent: AgentProfile = {
 	source: 'web',
 	tools: analyticsToolsExcluding([]),
+	rendersQueryTables: true,
 };
 
 /** Analytics tool set minus the given built-ins, for surfaces that cannot render them, plus the surface's own tools. */

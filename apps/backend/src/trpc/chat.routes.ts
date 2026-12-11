@@ -1,3 +1,4 @@
+import { formatQueryTableTag, parseQueryTableLine, type QueryTable, QueryTableSchema } from '@nao/shared/query-table';
 import {
 	CHAT_FILTER_OPTIONS,
 	CHAT_GROUP_BY_OPTIONS,
@@ -247,6 +248,33 @@ export const chatRoutes = {
 		.input(z.object({ chatId: z.string(), isStarred: z.boolean() }))
 		.mutation(async ({ input }): Promise<void> => {
 			await chatQueries.toggleStarred(input.chatId, input.isStarred);
+		}),
+
+	updateQueryTable: chatOwnerProcedure
+		.input(
+			z.object({
+				chatId: z.string(),
+				messageId: z.string(),
+				previousTag: z
+					.string()
+					.refine((tag) => parseQueryTableLine(tag)?.tag === tag, { message: 'Invalid table tag' }),
+				table: z.custom<QueryTable>((value) => QueryTableSchema.safeParse(value).success, {
+					message: 'Invalid table',
+				}),
+			}),
+		)
+		.mutation(async ({ input }): Promise<{ tag: string }> => {
+			const tag = formatQueryTableTag(input.table);
+			const isReplaced = await chatQueries.replaceQueryTableTagInChat(
+				input.chatId,
+				input.messageId,
+				input.previousTag,
+				tag,
+			);
+			if (!isReplaced) {
+				throw new TRPCError({ code: 'NOT_FOUND', message: 'Table not found in this chat.' });
+			}
+			return { tag };
 		}),
 
 	switchMessageVersion: chatOwnerProcedure

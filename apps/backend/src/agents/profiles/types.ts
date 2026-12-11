@@ -36,6 +36,8 @@ export interface AgentProfile {
 	queriesAppDatabase?: boolean;
 	/** Project-defined charts only render in the web client. */
 	supportsCustomCharts?: boolean;
+	/** The answer is read in the web chat, which draws `<query-table>` tags, so query rows never go into markdown tables. */
+	rendersQueryTables?: boolean;
 	/**
 	 * Leaves the user's memories out of the prompt, skips memory extraction and keeps their past chats out of reach, so the
 	 * outcome does not depend on who runs it.

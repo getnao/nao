@@ -10,7 +10,7 @@ import GraphLoaderAnimated from '@/components/icons/graph-loader-animated';
 import { STORY_CHART_DEFAULT_HEIGHT, StoryChartEmbedShell } from '@/components/side-panel/story-chart-embed';
 import { StoryChartFilterFailure } from '@/components/side-panel/story-chart-query';
 import { StoryMapEmbedShell } from '@/components/side-panel/story-map-embed';
-import { StoryTableEditControls } from '@/components/side-panel/story-table-embed';
+import { StoryTableEditControls, StoryTableWithQuery } from '@/components/side-panel/story-table-embed';
 import { StoryMapRender } from '@/components/story-map-embed';
 import { ChartDisplay } from '@/components/tool-calls/display-chart';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -309,13 +309,23 @@ export const StoryTableEmbed = memo(function StoryTableEmbed({
 	const columns = resolvedResult.columns ?? [];
 	return (
 		<EmbedRefreshing isRefreshing={showRefreshing}>
-			<DataTableCard
-				data={resolvedResult.data}
-				columns={columns}
-				title={table.title}
-				conditionalFormats={table.conditionalFormats}
-				headerActions={<StoryTableEditControls table={table} data={resolvedResult.data} columns={columns} />}
-			/>
+			<StoryTableWithQuery table={table} columns={columns} rows={resolvedResult.data}>
+				{(shown) => (
+					<DataTableCard
+						data={shown.rows}
+						columns={shown.columns}
+						columnLabels={shown.columnLabels}
+						title={table.title}
+						conditionalFormats={table.conditionalFormats}
+						headerActions={
+							<>
+								{shown.queryButton}
+								<StoryTableEditControls table={table} data={shown.rows} columns={shown.columns} />
+							</>
+						}
+					/>
+				)}
+			</StoryTableWithQuery>
 		</EmbedRefreshing>
 	);
 });

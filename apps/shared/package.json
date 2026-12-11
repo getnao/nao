@@ -36,6 +36,7 @@
 		"./story-parameter-template": "./src/story-parameter-template.ts",
 		"./story-models": "./src/story-models.ts",
 		"./story-query-inputs": "./src/story-query-inputs.ts",
+		"./query-table": "./src/query-table.ts",
 		"./story-table-utils": "./src/story-table-utils.ts",
 		"./table-display": "./src/table-display.tsx",
 		"./story-tabs": "./src/story-tabs.ts",

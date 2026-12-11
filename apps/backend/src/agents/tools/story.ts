@@ -1,3 +1,4 @@
+import { buildStoryTableBlock } from '@nao/shared';
 import type { StoryQueryResult } from '@nao/shared/story-app';
 import { extractQueryIds, injectTableFormatting } from '@nao/shared/story-segments';
 import { story } from '@nao/shared/tools';
@@ -7,6 +8,7 @@ import type { DBStory } from '../../db/abstractSchema';
 import { runStepsInTransaction } from '../../db/query-steps';
 import { env } from '../../env';
 import { getDisplayChartTableFormatsForChat } from '../../queries/chart-image';
+import { getQueryResultsInChat } from '../../queries/execute-sql.queries';
 import * as storyQueries from '../../queries/story.queries';
 import type { StoryFileInput } from '../../queries/story-file.queries';
 import * as storyFileQueries from '../../queries/story-file.queries';
@@ -27,11 +29,14 @@ import { customStoryAuthoringError, isCustomStoriesEnabled } from '../../service
 import { copyQueriesToStoryChat } from '../../services/story-question';
 import { getStoryTemplateWarnings, sqlQueriesFromResults } from '../../services/story-template-validation';
 import type { QueryResult, ToolContext } from '../../types/tools';
+import { linkMarkdownTablesInText } from '../../utils/markdown-table-link';
 import { normalizeStoryFilePath } from '../../utils/story-file-path';
 import { injectDataTableFormats } from '../../utils/story-kit-jsx';
 import { generateStorySlug, isValidStorySlug, STORIES_MOUNT } from '../../utils/story-mount';
 import { extractCustomStoryQueryIds } from '../../utils/story-query-data';
 import { createTool } from '../../utils/tools';
+
+const MARKDOWN_TABLE_LINE_PATTERN = /^\s*\|.*\|/m;
 
 const STORY_FILTER_DESCRIPTION = [
 	'Story-level filters are declared via <filter id="..." label="..." type="select|multi_select|text|search|date_range" ... />.',
@@ -65,7 +70,7 @@ export function buildStoryToolDescription({
 		'For classic stories, change part of an existing story with "update" on just that part rather than "replace".',
 		'Charts are embedded via <chart query_id="..." chart_type="..." x_axis_key="..." series=\'[...]\' title="..." /> (add height="200..2000" in px only when the user explicitly asks for a custom height).',
 		'For kpi_card charts you may add comparison_mode="percentage|variation|absolute" to show a period-over-period change pill; this requires the query to return at least two time-ordered rows (one per period) for the metric, and kpi_card does not need x_axis_key.',
-		'SQL result tables are embedded via <table query_id="..." title="..." />. Story tables keep the conditional formatting of the display_chart table with the same query_id, so they can be colored like in the chat.',
+		'SQL result tables are embedded via <table query_id="..." title="..." columns="region:Region, revenue_eur:Revenue (€)" sort="revenue_eur:desc" limit="10" />: columns lists the columns to show in order, each as column or column:Header; sort is column:asc or column:desc; limit keeps the first rows. Never copy query rows into a markdown table: the reader could not see the query behind it. Markdown tables are only for content that does not come from a query. Story tables keep the conditional formatting of the display_chart table with the same query_id, so they can be colored like in the chat.',
 		...(mapsEnabled
 			? [
 					'Maps are embedded via <map query_id="..." map_type="..." title="..." /> with the same column attributes as display_map:',
@@ -212,7 +217,7 @@ async function createClassicStory(input: story.Input, slug: string, context: Too
 		return fail(slug, alreadyExistsError(existingStory));
 	}
 
-	const code = await carryOverTableFormatting(input.code, chatId);
+	const code = await prepareClassicStoryCode(input.code, context);
 	const version = await runStepsInTransaction(function* () {
 		const created = yield* storyQueries.createStoryVersionSteps({
 			chatId,
@@ -252,7 +257,7 @@ async function updateClassicStory(
 		searchIndex + input.search.length,
 	)}`;
 	return saveClassicVersion(existingStory, latest, context, {
-		code: await carryOverTableFormatting(splicedCode, context.chatId),
+		code: await prepareClassicStoryCode(splicedCode, context),
 		action: 'update',
 	});
 }
@@ -269,7 +274,7 @@ async function replaceClassicStory(
 	}
 
 	return saveClassicVersion(existingStory, latest, context, {
-		code: await carryOverTableFormatting(input.code, context.chatId),
+		code: await prepareClassicStoryCode(input.code, context),
 		action: 'replace',
 	});
 }
@@ -555,6 +560,21 @@ function customResult(id: string, story: { title: string; version: number }, fil
 		format: 'custom',
 		files,
 	};
+}
+
+/** Links markdown tables that show a query of the chat to it, and gives story tables their chat formatting. */
+async function prepareClassicStoryCode(code: string, context: ToolContext): Promise<string> {
+	return carryOverTableFormatting(await linkStoryMarkdownTables(code, context), context.chatId);
+}
+
+/** Query rows are only loaded when the story holds a markdown table to match. */
+async function linkStoryMarkdownTables(code: string, context: ToolContext): Promise<string> {
+	if (!MARKDOWN_TABLE_LINE_PATTERN.test(code)) {
+		return code;
+	}
+	const chatResults = await getQueryResultsInChat(context.chatId);
+	const queryResults = new Map([...chatResults, ...context.queryResults]);
+	return linkMarkdownTablesInText(code, queryResults, buildStoryTableBlock);
 }
 
 async function carryOverTableFormatting(code: string, chatId: string): Promise<string> {

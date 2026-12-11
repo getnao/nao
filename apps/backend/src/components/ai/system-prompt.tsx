@@ -6,6 +6,7 @@ import {
 	NAO_INTERNAL_MCP_SERVER,
 	STORY_REFERENCE_TAG,
 } from '@nao/shared';
+import { QUERY_TABLE_TAG } from '@nao/shared/query-table';
 import { LOCAL_DATABASE_ID } from '@nao/shared/tools';
 import type { SemanticLayerMode } from '@nao/shared/types';
 
@@ -86,6 +87,8 @@ type SystemPromptOptions = {
 	dbtChartsEnabled?: boolean;
 	/** True when the agent can turn the user's stories live through nao's internal MCP server. */
 	canMakeStoriesLive?: boolean;
+	/** True when the chat renders `<query-table>` tags, so query rows never need copying into markdown tables. */
+	queryTablesEnabled?: boolean;
 };
 
 export const MEMORY_TOKEN_LIMIT = 1000;
@@ -122,6 +125,7 @@ export function SystemPrompt({
 		customStoriesEnabled = false,
 		dbtChartsEnabled = false,
 		canMakeStoriesLive = false,
+		queryTablesEnabled = false,
 	} = options;
 	const hasTool = (name: string) => !toolNames || toolNames.includes(name);
 	const hasStoryLibrary = hasTool('list') && hasTool('read');
@@ -314,6 +318,19 @@ export function SystemPrompt({
 					Use "mixed" to show multiple metrics on different scales in one chart: give each series its own
 					"series_type" and "y_axis".
 				</ListItem>
+				{queryTablesEnabled && (
+					<ListItem>
+						To show rows of a query result as a table in your answer, write a{' '}
+						<Bold>{`<${QUERY_TABLE_TAG}>`}</Bold> tag on its own line instead of a markdown table, e.g.{' '}
+						{`<${QUERY_TABLE_TAG} query_id="query_ab12" title="Revenue by region" columns="region:Region, revenue_eur:Revenue (€)" sort="revenue_eur:desc" limit="10" />`}
+						. The table is drawn from the result and the user can edit it, so{' '}
+						<Bold>never copy query rows into a markdown table</Bold>. Optional attributes: columns lists the
+						columns to show in order, each as column or column:Header; sort is column:asc or column:desc;
+						limit keeps the first rows. When a table combines several results, write one query that returns
+						it. Markdown tables are only for content that does not come from a query. Inside a story, use
+						the story's own table block instead, with the same attributes.
+					</ListItem>
+				)}
 				<ListItem>
 					Use the <Bold>display_chart</Bold> tool with <Bold>{'chart_type: "table"'}</Bold> to present a table
 					from a previous execute_sql result with <Bold>conditional formatting</Bold> on specific columns.
