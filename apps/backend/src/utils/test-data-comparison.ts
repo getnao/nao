@@ -8,6 +8,7 @@ import {
 } from '../types/test-run';
 
 type Cell = TestDataCell;
+type PresentCell = Exclude<Cell, null>;
 type ColumnKind = 'integer' | 'float' | 'other';
 
 interface NormalizedTable {
@@ -267,9 +268,6 @@ function parseNumericString(value: string): number | null {
 	if (LEADING_ZERO.test(unsigned)) {
 		return null;
 	}
-	if (unsigned.replace(/\D/g, '').length > 15) {
-		return null;
-	}
 
 	let parsed: number | null = null;
 	if (US_NUMBER.test(unsigned)) {
@@ -282,7 +280,7 @@ function parseNumericString(value: string): number | null {
 		parsed = Number(unsigned.replaceAll('.', ''));
 	}
 
-	if (parsed === null || Number.isNaN(parsed)) {
+	if (parsed === null || Number.isNaN(parsed) || (Number.isInteger(parsed) && !Number.isSafeInteger(parsed))) {
 		return null;
 	}
 	return negative ? -parsed : parsed;
@@ -347,12 +345,7 @@ function roundFloatColumn({ kinds, rows }: NormalizedTable, index: number, decim
 	if (decimals === undefined || kinds[index] !== 'float') {
 		return;
 	}
-	for (const row of rows) {
-		const cell = row[index];
-		if (typeof cell === 'number') {
-			row[index] = roundHalfEven(cell, decimals);
-		}
-	}
+	convertPresentCells(rows, index, (cell) => (typeof cell === 'number' ? roundHalfEven(cell, decimals) : cell));
 }
 
 function normalizeStrictValue(value: unknown): Cell {
@@ -402,51 +395,36 @@ function normalizeColumnPair(
 }
 
 function normalizeTimezoneColumn(rows: Cell[][], index: number): void {
-	for (const row of rows) {
-		const cell = row[index];
-		if (typeof cell !== 'string' || !OFFSET_TIMESTAMP.test(cell.trim())) {
-			continue;
-		}
-		const text = cell
-			.trim()
-			.replace(/([+-]\d{2})$/, '$1:00')
-			.replace(' ', 'T');
-		const fraction = /\.\d+/.exec(text)?.[0] ?? '';
-		const timestamp = Date.parse(text.replace(fraction, ''));
-		if (!Number.isNaN(timestamp)) {
-			row[index] = normalizeTimestamp(new Date(timestamp).toISOString().replace('.000Z', `${fraction}Z`));
-		}
+	convertPresentCells(rows, index, toUtcTimestamp);
+}
+
+function toUtcTimestamp(cell: PresentCell): Cell {
+	if (typeof cell !== 'string' || !OFFSET_TIMESTAMP.test(cell.trim())) {
+		return cell;
 	}
+	const text = cell
+		.trim()
+		.replace(/([+-]\d{2})$/, '$1:00')
+		.replace(' ', 'T');
+	const fraction = /\.\d+/.exec(text)?.[0] ?? '';
+	const timestamp = Date.parse(text.replace(fraction, ''));
+	return Number.isNaN(timestamp)
+		? cell
+		: normalizeTimestamp(new Date(timestamp).toISOString().replace('.000Z', `${fraction}Z`));
 }
 
 function normalizePeriodColumnPair(actual: Cell[][], expected: Cell[][], index: number): void {
-	const actualPeriods = periodValues(actual, index);
-	const expectedPeriods = periodValues(expected, index);
-	if (!actualPeriods || !expectedPeriods) {
+	const isPeriodColumn = (rows: Cell[][]) => everyPresentCell(rows, index, (cell) => parsePeriod(cell) !== null);
+	if (!isPeriodColumn(actual) || !isPeriodColumn(expected)) {
 		return;
 	}
-	const hasCoarsePeriod = [...actualPeriods, ...expectedPeriods].some((value) => value.isCoarse);
+	const hasCoarsePeriod = [...actual, ...expected].some((row) => parsePeriod(row[index])?.isCoarse);
 	if (!hasCoarsePeriod) {
 		return;
 	}
-	actualPeriods.forEach(({ value }, rowIndex) => {
-		actual[rowIndex][index] = value;
-	});
-	expectedPeriods.forEach(({ value }, rowIndex) => {
-		expected[rowIndex][index] = value;
-	});
-}
-
-function periodValues(rows: Cell[][], index: number): { value: string; isCoarse: boolean }[] | null {
-	const values: { value: string; isCoarse: boolean }[] = [];
-	for (const row of rows) {
-		const parsed = parsePeriod(row[index]);
-		if (!parsed) {
-			return null;
-		}
-		values.push(parsed);
-	}
-	return values.length > 0 ? values : null;
+	const toPeriodStart = (cell: PresentCell) => parsePeriod(cell)?.value ?? cell;
+	convertPresentCells(actual, index, toPeriodStart);
+	convertPresentCells(expected, index, toPeriodStart);
 }
 
 function parsePeriod(value: Cell): { value: string; isCoarse: boolean } | null {
@@ -502,23 +480,18 @@ function normalizePercentageColumnPair(actual: Cell[][], expected: Cell[][], ind
 }
 
 function isPercentageColumn(rows: Cell[][], index: number): boolean {
-	const present = rows.map((row) => row[index]).filter((cell) => cell !== null);
-	return present.length > 0 && present.every((cell) => typeof cell === 'string' && PERCENTAGE.test(cell.trim()));
+	return everyPresentCell(rows, index, (cell) => typeof cell === 'string' && PERCENTAGE.test(cell.trim()));
 }
 
 function isNumericColumn(rows: Cell[][], index: number): boolean {
-	const present = rows.map((row) => row[index]).filter((cell) => cell !== null);
-	return present.length > 0 && present.every((cell) => typeof cell === 'number');
+	return everyPresentCell(rows, index, (cell) => typeof cell === 'number');
 }
 
 function convertPercentages(rows: Cell[][], index: number): void {
-	for (const row of rows) {
-		const cell = row[index];
+	convertPresentCells(rows, index, (cell) => {
 		const match = typeof cell === 'string' ? PERCENTAGE.exec(cell.trim()) : null;
-		if (match) {
-			row[index] = Number(match[1]) / 100;
-		}
-	}
+		return match ? Number(match[1]) / 100 : cell;
+	});
 }
 
 /**
@@ -532,20 +505,16 @@ function normalizeNumberColumnPair(actual: Cell[][], expected: Cell[][], index: 
 }
 
 function normalizeNumberColumn(rows: Cell[][], index: number, keepDigitText: boolean): void {
-	const strings = rows
-		.map((row) => row[index])
-		.filter((cell): cell is string => typeof cell === 'string' && cell.trim() !== '');
-	const decimalComma = strings.some((value) => /,\d{1,2}$/.test(value.trim()));
-	for (const row of rows) {
-		const cell = row[index];
-		if (typeof cell !== 'string') {
-			continue;
+	const decimalComma = presentCells(rows, index).some(
+		(cell) => typeof cell === 'string' && /,\d{1,2}$/.test(cell.trim()),
+	);
+	convertPresentCells(rows, index, (cell) => {
+		const normalized = typeof cell === 'string' ? normalizeLooseNumber(cell, decimalComma, keepDigitText) : null;
+		if (normalized === null) {
+			return cell;
 		}
-		const normalized = normalizeLooseNumber(cell, decimalComma, keepDigitText);
-		if (normalized !== null) {
-			row[index] = Number.isNaN(normalized) ? null : normalized;
-		}
-	}
+		return Number.isNaN(normalized) ? null : normalized;
+	});
 }
 
 function normalizeLooseNumber(value: string, decimalComma: boolean, keepDigitText: boolean): number | null {
@@ -577,20 +546,15 @@ function normalizeLooseNumber(value: string, decimalComma: boolean, keepDigitTex
 }
 
 function normalizeBooleanColumn(rows: Cell[][], index: number): void {
-	const present = rows.map((row) => row[index]).filter((cell) => cell !== null);
-	if (
-		present.length === 0 ||
-		!present.every(
-			(cell) => typeof cell === 'boolean' || (typeof cell === 'string' && BOOLEAN_TEXT.test(cell.trim())),
-		)
-	) {
-		return;
-	}
-	for (const row of rows) {
-		const cell = row[index];
-		if (typeof cell === 'string') {
-			row[index] = cell.trim().toLowerCase() === 'true';
-		}
+	const isBooleanColumn = everyPresentCell(
+		rows,
+		index,
+		(cell) => typeof cell === 'boolean' || (typeof cell === 'string' && BOOLEAN_TEXT.test(cell.trim())),
+	);
+	if (isBooleanColumn) {
+		convertPresentCells(rows, index, (cell) =>
+			typeof cell === 'string' ? cell.trim().toLowerCase() === 'true' : cell,
+		);
 	}
 }
 
@@ -603,9 +567,9 @@ function normalizeLabelColumnPair(actual: Cell[][], expected: Cell[][], index: n
 }
 
 function hasLabelCollision(rows: Cell[][], index: number): boolean {
-	const labels = rows
-		.map((row) => row[index])
-		.filter((cell): cell is string => typeof cell === 'string' && isPlainLabel(cell));
+	const labels = presentCells(rows, index).filter(
+		(cell): cell is string => typeof cell === 'string' && isPlainLabel(cell),
+	);
 	const normalized = new Map<string, string>();
 	for (const label of labels) {
 		const key = label.trim().toLowerCase();
@@ -619,16 +583,33 @@ function hasLabelCollision(rows: Cell[][], index: number): boolean {
 }
 
 function normalizeLabels(rows: Cell[][], index: number): void {
-	for (const row of rows) {
-		if (typeof row[index] === 'string' && isPlainLabel(row[index])) {
-			row[index] = row[index].trim().toLowerCase();
-		}
-	}
+	convertPresentCells(rows, index, (cell) =>
+		typeof cell === 'string' && isPlainLabel(cell) ? cell.trim().toLowerCase() : cell,
+	);
 }
 
 function isPlainLabel(value: string): boolean {
 	const text = value.trim();
 	return !text.startsWith('{') && !text.startsWith('[');
+}
+
+/** Nulls never decide whether a column fits: it fits when it holds at least one value and every value fits. */
+function everyPresentCell(rows: Cell[][], index: number, fits: (cell: PresentCell) => boolean): boolean {
+	const present = presentCells(rows, index);
+	return present.length > 0 && present.every(fits);
+}
+
+function convertPresentCells(rows: Cell[][], index: number, convert: (cell: PresentCell) => Cell): void {
+	for (const row of rows) {
+		const cell = row[index];
+		if (cell !== null) {
+			row[index] = convert(cell);
+		}
+	}
+}
+
+function presentCells(rows: Cell[][], index: number): PresentCell[] {
+	return rows.map((row) => row[index]).filter((cell): cell is PresentCell => cell !== null);
 }
 
 function toCell(value: unknown): Cell {
