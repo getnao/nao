@@ -34,6 +34,7 @@ import s, {
 } from '../db/abstractSchema';
 import { db } from '../db/db';
 import dbConfig, { Dialect } from '../db/dbConfig';
+import { lockForUpdate } from '../db/lock-for-update';
 import { rows, runStepsInTransaction, type Steps, write } from '../db/query-steps';
 import {
 	ForkMetadata,
@@ -803,7 +804,7 @@ type UpsertedMessage = Omit<UIMessage, 'id'> & {
 	versionGroupId?: string;
 };
 
-type UpsertMessageOptions = { updateMetadata?: boolean };
+type UpsertMessageOptions = { isSnapshot?: boolean };
 
 export const upsertMessage = async (
 	message: UpsertedMessage,
@@ -833,10 +834,13 @@ function* upsertMessageSteps(
 		versionGroupId: message.versionGroupId ?? (message.role === 'user' ? messageId : undefined),
 		...message.tokenUsage,
 	};
-	if (options.updateMetadata === false) {
+	if (options.isSnapshot) {
 		yield* write((executor) =>
 			executor.insert(s.chatMessage).values(messageValues).onConflictDoNothing({ target: s.chatMessage.id }),
 		);
+		if (yield* isMessageSettled(messageId)) {
+			return { messageId };
+		}
 	} else {
 		const { id, versionGroupId, ...updateValues } = messageValues;
 		void id;
@@ -864,6 +868,19 @@ function* upsertMessageSteps(
 	);
 
 	return { messageId };
+}
+
+/** Locks the message, so an in-flight snapshot waits for the final save and never overwrites it. */
+function* isMessageSettled(messageId: string): Steps<boolean> {
+	const [message] = yield* rows((executor) =>
+		lockForUpdate(
+			executor
+				.select({ stopReason: s.chatMessage.stopReason })
+				.from(s.chatMessage)
+				.where(eq(s.chatMessage.id, messageId)),
+		),
+	);
+	return Boolean(message?.stopReason);
 }
 
 /**

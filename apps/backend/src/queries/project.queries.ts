@@ -37,8 +37,9 @@ import {
 
 import type { AgentSettings, DBProject, DBProjectMember, NewProject, NewProjectMember } from '../db/abstractSchema';
 import s from '../db/abstractSchema';
-import { db, type DBExecutor, type DBTransaction, type Lockable } from '../db/db';
+import { db, type DBExecutor, type DBTransaction } from '../db/db';
 import dbConfig, { Dialect } from '../db/dbConfig';
+import { lockForUpdate } from '../db/lock-for-update';
 import { rows, runSteps, runStepsInTransaction, runStepsSync, type Steps, write } from '../db/query-steps';
 import { env, isCloud } from '../env';
 import { getActiveProjectPaths, isSelfHostedMultiProjectEnabled } from '../services/multi-project.service';
@@ -630,9 +631,6 @@ const mutateCustomBoundaries = async (
 			.execute();
 		return { before, after };
 	});
-
-const lockForUpdate = <Query extends { execute(): unknown }>(query: Query): Query =>
-	dbConfig.dialect === Dialect.Postgres ? (query as Query & Lockable<Query>).for('update') : query;
 
 const renameProjectIfNameAvailable = async (
 	executor: DBExecutor,
