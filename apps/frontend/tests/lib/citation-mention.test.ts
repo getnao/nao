@@ -10,7 +10,9 @@ import type { StoryBlockPart } from '@nao/shared/story-parts';
 import {
 	CITATION_MENTION_TRIGGER,
 	CITATION_PILL_SELECTOR,
+	describeCitationQuote,
 	describeCitationSource,
+	describeCitedBlock,
 	isSameCitation,
 	numberCitationTokens,
 	removeCitationPills,
@@ -40,7 +42,60 @@ describe('citation mentions', () => {
 					block: { kind: 'code', title: 'src/app.tsx', lines: { start: 3, end: 8 } },
 				},
 			].map(describeCitationSource),
-		).toEqual(['@chars 12–33', '@text', '@kpi block · Orders', '@code · src/app.tsx · L3–8']);
+		).toEqual(['@chars 12–33', '@text', '@kpi block', '@code · src/app.tsx · L3–8']);
+	});
+
+	it.each([
+		{
+			name: 'whole block',
+			text: 'Revenue',
+			block: { kind: 'bar-chart', title: 'Revenue' },
+			citedBlock: 'Revenue',
+			quote: '',
+		},
+		{
+			name: 'axis tick',
+			text: 'Feb 2018',
+			block: { kind: 'bar-chart', title: 'Revenue', part: { kind: 'axis-tick' as const, label: 'Feb 2018' } },
+			citedBlock: 'Revenue · Feb 2018',
+			quote: '',
+		},
+		{
+			name: 'story element',
+			text: 'Card · 7 of hearts',
+			block: { kind: 'element', part: { kind: 'element' as const, label: 'Card', value: '7 of hearts' } },
+			citedBlock: 'Card · 7 of hearts',
+			quote: '',
+		},
+		{
+			name: 'table cell',
+			text: '20',
+			block: {
+				kind: 'data-table',
+				title: 'Orders',
+				part: { kind: 'cell' as const, label: 'Amount', category: 'Alice', value: '20' },
+			},
+			citedBlock: 'Orders · Amount · Alice',
+			quote: '20',
+		},
+		{
+			name: 'passage',
+			text: 'Revenue dipped',
+			block: { kind: 'text' },
+			citedBlock: '',
+			quote: 'Revenue dipped',
+		},
+		{
+			name: 'code snippet',
+			text: 'run()',
+			block: { kind: 'code', title: 'src/app.tsx' },
+			citedBlock: '',
+			quote: 'run()',
+		},
+	])('names the cited $name once, quoting only what its name leaves out', ({ text, block, citedBlock, quote }) => {
+		const citation = { start: 0, end: 0, text, block };
+
+		expect([describeCitedBlock(citation), describeCitationQuote(citation)]).toEqual([citedBlock, quote]);
 	});
 
 	it('numbers pills by their place in the sent citations, leaving out a token that cites nothing', () => {
@@ -123,7 +178,6 @@ describe('citation mentions', () => {
 
 		expect(toCitationMentionOption(tick, 'c1').label).toBe('Monthly Revenue · Feb 2018');
 		expect(toCitationMentionOption(axis, 'c2').label).toBe('Monthly Revenue · x axis');
-		expect(describeCitationSource(tick)).toBe('@bar-chart block · Monthly Revenue · Feb 2018');
 	});
 
 	it('names KPI values and table cells by what they show', () => {
@@ -148,7 +202,6 @@ describe('citation mentions', () => {
 		const inBlock = { ...card, block: { kind: 'kpi', title: 'Orders', part } };
 
 		expect(toCitationMentionOption(card, 'c1').label).toBe('Card · 7 of hearts');
-		expect(describeCitationSource(card)).toBe('@element · Card · 7 of hearts');
 		expect(toCitationMentionOption(inBlock, 'c2').label).toBe('Orders · Card · 7 of hearts');
 	});
 
