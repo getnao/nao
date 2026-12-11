@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
 	setCustomStoryStateByStoryId: vi.fn(),
 	getStoryDataCacheByStoryId: vi.fn(),
 	getVersionByStoryIdAndNumber: vi.fn(),
+	hasAppDatabaseStoryQuery: vi.fn(),
 }));
 
 vi.mock('../../src/auth', () => ({ getAuth: vi.fn() }));
@@ -46,6 +47,7 @@ vi.mock('../../src/services/story-version-history', async (importOriginal) => ({
 	...(await importOriginal<typeof import('../../src/services/story-version-history')>()),
 	withCreationSources: async <T>(stories: T[]) => stories,
 }));
+vi.mock('../../src/queries/story-query.queries', () => ({ hasAppDatabaseStoryQuery: mocks.hasAppDatabaseStoryQuery }));
 vi.mock('../../src/services/activity', () => ({ logActivity: vi.fn() }));
 vi.mock('../../src/services/custom-story', () => ({
 	getCustomStoryVersion: mocks.getCustomStoryVersion,
@@ -119,6 +121,7 @@ describe('storyShare custom story readers', () => {
 		mocks.hasEffectiveWarehouseRestrictions.mockImplementation(
 			async () => (await mocks.getProjectRowSecurity()).tables.length > 0,
 		);
+		mocks.hasAppDatabaseStoryQuery.mockResolvedValue(false);
 	});
 
 	it('reads the version of a standalone story by its id', async () => {
@@ -288,6 +291,19 @@ describe('storyShare custom story readers', () => {
 		const stories = await createCaller().storyShare.list({ projectId: 'project-1' });
 
 		expect(stories.map((story) => [story.storyId, story.canShowThumbnail])).toEqual([['approved-story', true]]);
+	});
+
+	it('keeps an approved standalone story closed to a restricted viewer when it reads the app database', async () => {
+		mocks.hasEffectiveWarehouseRestrictions.mockResolvedValue(true);
+		mocks.hasAppDatabaseStoryQuery.mockResolvedValue(true);
+		mockShare({ chatId: null, rowSecurityBypass: 'approved' });
+		mocks.listUserSharedStories.mockResolvedValue([
+			sharedStoryListItem({ storyId: 'approved-story', chatId: null, rowSecurityBypass: 'approved' }),
+		]);
+
+		await expect(createCaller().storyShare.getCustomVersion(STORY_INPUT)).rejects.toThrow();
+		await expect(createCaller().storyShare.list({ projectId: 'project-1' })).resolves.toEqual([]);
+		expect(mocks.getStandaloneCustomStoryVersion).not.toHaveBeenCalled();
 	});
 });
 
