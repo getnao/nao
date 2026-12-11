@@ -1,4 +1,4 @@
-import { formatQueryTableTag, type QueryTable, QueryTableSchema } from '@nao/shared/query-table';
+import { formatQueryTableTag, parseQueryTableLine, type QueryTable, QueryTableSchema } from '@nao/shared/query-table';
 import {
 	CHAT_FILTER_OPTIONS,
 	CHAT_GROUP_BY_OPTIONS,
@@ -255,7 +255,9 @@ export const chatRoutes = {
 			z.object({
 				chatId: z.string(),
 				messageId: z.string(),
-				previousTag: z.string().min(1),
+				previousTag: z
+					.string()
+					.refine((tag) => parseQueryTableLine(tag)?.tag === tag, { message: 'Invalid table tag' }),
 				table: z.custom<QueryTable>((value) => QueryTableSchema.safeParse(value).success, {
 					message: 'Invalid table',
 				}),

@@ -28,6 +28,7 @@ export const TableSortSchema = z.object({
 });
 
 export const QueryTableSchema = displayChart.TableInputSchema.omit({ chart_type: true }).extend({
+	query_id: z.string().trim().min(1),
 	columns: z.array(TableColumnSchema).min(1).optional(),
 	sort: TableSortSchema.optional(),
 	limit: z.number().int().positive().optional(),

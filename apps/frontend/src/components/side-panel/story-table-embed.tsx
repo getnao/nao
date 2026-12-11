@@ -1,13 +1,16 @@
 import { sanitizeConditionalFormats } from '@nao/shared/conditional-formatting';
 import { Code, Pencil } from 'lucide-react';
-import { memo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { StoryChartQueryView } from './story-chart-query';
 import { StoryEmbedFallback } from './story-embed-fallback';
 import type { ParsedTableBlock } from '@nao/shared/story-segments';
+import type { ReactNode } from 'react';
+import type { StoryQuerySqlSource } from '@/contexts/story-query-sql';
 
 import { DataTableCard } from '@/components/data-table-card';
 import { TableFormatEditDialog } from '@/components/tool-calls/display-table-edit-dialog';
 import { Button } from '@/components/ui/button';
+import { useStoryChartEdit } from '@/contexts/story-chart-edit';
 import { useStoryEmbedData } from '@/contexts/story-embed-data';
 import { useStoryQuerySql } from '@/contexts/story-query-sql';
 import { useStoryTableEdit } from '@/contexts/story-table-edit';
@@ -24,8 +27,6 @@ export const StoryTableEmbed = memo(function StoryTableEmbed({
 	dragHandlePlacement?: 'leading' | 'trailing';
 }) {
 	const embedData = useStoryEmbedData();
-	const querySqlSource = useStoryQuerySql();
-	const [isShowingQuery, setIsShowingQuery] = useState(false);
 	const embedSourceData = embedData?.[table.queryId];
 	const { sourceData: agentSourceData } = useSourceQuery(embedSourceData ? undefined : table.queryId);
 	const sourceData = embedSourceData ?? agentSourceData;
@@ -42,40 +43,56 @@ export const StoryTableEmbed = memo(function StoryTableEmbed({
 	const columns = sourceData.columns ?? [];
 
 	return (
-		<div className='flex flex-col gap-2'>
-			<DataTableCard
-				data={rows}
-				columns={columns}
-				title={table.title}
-				conditionalFormats={table.conditionalFormats}
-				leadingHeader={dragHandlePlacement === 'leading' ? dragHandle : undefined}
-				headerActions={
-					<>
-						{dragHandlePlacement === 'leading' ? null : dragHandle}
-						{querySqlSource && (
-							<Button
-								variant='ghost-muted'
-								size='icon-xs'
-								className={cn(
-									'hover:rounded-full hover:bg-accent/70',
-									isShowingQuery && 'rounded-full bg-accent/70',
-								)}
-								onClick={() => setIsShowingQuery((isShowing) => !isShowing)}
-								title={isShowingQuery ? 'Hide SQL query' : 'View SQL query'}
-							>
-								<Code className='size-3 text-muted-foreground/70' />
-							</Button>
-						)}
-						<StoryTableEditControls table={table} data={rows} columns={columns} />
-					</>
-				}
-			/>
-			{isShowingQuery && querySqlSource && (
-				<StoryChartQueryView queryId={table.queryId} source={querySqlSource} />
+		<StoryTableWithQuery queryId={table.queryId}>
+			{(queryButton) => (
+				<DataTableCard
+					data={rows}
+					columns={columns}
+					title={table.title}
+					conditionalFormats={table.conditionalFormats}
+					leadingHeader={dragHandlePlacement === 'leading' ? dragHandle : undefined}
+					headerActions={
+						<>
+							{dragHandlePlacement === 'leading' ? null : dragHandle}
+							{queryButton}
+							<StoryTableEditControls table={table} data={rows} columns={columns} />
+						</>
+					}
+				/>
 			)}
-		</div>
+		</StoryTableWithQuery>
 	);
 });
+
+/** A story table with a button that shows the SQL behind it, when the story can serve its queries. */
+export function StoryTableWithQuery({
+	queryId,
+	children,
+}: {
+	queryId: string;
+	children: (queryButton: ReactNode) => ReactNode;
+}) {
+	const source = useStoryTableQuerySource();
+	const [isShowingQuery, setIsShowingQuery] = useState(false);
+	const queryButton = source ? (
+		<Button
+			variant='ghost-muted'
+			size='icon-xs'
+			className={cn('hover:rounded-full hover:bg-accent/70', isShowingQuery && 'rounded-full bg-accent/70')}
+			onClick={() => setIsShowingQuery((isShowing) => !isShowing)}
+			title={isShowingQuery ? 'Hide SQL query' : 'View SQL query'}
+		>
+			<Code className='size-3 text-muted-foreground/70' />
+		</Button>
+	) : null;
+
+	return (
+		<div className='flex flex-col gap-2'>
+			{children(queryButton)}
+			{isShowingQuery && source && <StoryChartQueryView queryId={queryId} source={source} />}
+		</div>
+	);
+}
 
 /**
  * Renders an Edit (pencil) button + formatting dialog for a story-embedded table
@@ -130,4 +147,18 @@ export function StoryTableEditControls({
 			/>
 		</>
 	);
+}
+
+/** The story's own query source when it has filters, else the saved story being edited. */
+function useStoryTableQuerySource(): StoryQuerySqlSource | null {
+	const querySqlSource = useStoryQuerySql();
+	const story = useStoryChartEdit()?.story;
+	const chatId = story?.chatId;
+	const storySlug = story?.storySlug;
+	return useMemo(() => {
+		if (querySqlSource) {
+			return querySqlSource;
+		}
+		return chatId && storySlug ? { api: { kind: 'owned', chatId, storySlug }, selections: {} } : null;
+	}, [querySqlSource, chatId, storySlug]);
 }
