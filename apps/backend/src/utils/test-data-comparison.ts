@@ -670,8 +670,7 @@ function inferColumnKind(values: Cell[]): ColumnKind {
 	if (present.length === 0 || !present.every((value) => typeof value === 'number')) {
 		return 'other';
 	}
-	const hasMissingValues = present.length !== values.length;
-	return !hasMissingValues && present.every((value) => Number.isInteger(value)) ? 'integer' : 'float';
+	return present.every((value) => Number.isInteger(value)) ? 'integer' : 'float';
 }
 
 /** Rounds half to even, like numpy, so results match what the Python CLI produced. */

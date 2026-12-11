@@ -373,6 +373,9 @@ describe('compareTestData fixed normalization and safety cases', () => {
 		singleCell('an id off by one', 100001, 100000, false),
 		singleCell('a date key a month off', 20180501, 20180401, false),
 		['a postal code off by one', false, [{ v: '110002' }, { v: null }], [{ v: '110001' }, { v: null }]],
+		['a nullable id as text', true, [{ v: '110001' }, { v: null }], [{ v: 110001 }, { v: null }]],
+		['a nullable id as text off by one', false, [{ v: '110002' }, { v: null }], [{ v: 110001 }, { v: null }]],
+		['a nullable id off by one', false, [{ v: 110002 }, { v: null }], [{ v: 110001 }, { v: null }]],
 		singleCell('an id beyond float precision', '9007199254740993', 9007199254740992, false),
 		singleCell('an ambiguous comma number', '1,234', 1234, false),
 		[
