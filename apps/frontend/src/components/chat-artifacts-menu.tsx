@@ -9,6 +9,7 @@ import type { ResolvedStory } from '@/hooks/use-mentioned-stories';
 
 import { AttachmentFileIcon } from '@/components/attachment-file-icon';
 import { ConversationCostPanelWarning } from '@/components/chat-input-conversation-cost-warning';
+import { ChatPanelSectionsMenu } from '@/components/chat-panel-sections-menu';
 import { LazyAttachmentViewer } from '@/components/side-panel/lazy-attachment-viewer';
 import { useOpenStoryInSidePanel } from '@/components/side-panel/open-story-in-side-panel';
 import { LazyStoryViewer } from '@/components/side-panel/lazy-story-viewer';
@@ -38,6 +39,11 @@ const PANEL_HORIZONTAL_MARGIN = 32;
 /** Past this many queries, the section starts collapsed and offers a search. */
 const QUERY_SEARCH_THRESHOLD = 4;
 
+interface ContextUsage {
+	tokensUsed: number;
+	contextWindow: number;
+}
+
 interface ChatArtifactsMenuProps {
 	chatId: string;
 	chatColumn?: HTMLElement | null;
@@ -47,8 +53,9 @@ interface ChatArtifactsMenuProps {
 
 /**
  * Overview of the conversation: its stories, queries and files, and how full its context window is.
- * The user picks the sections in their settings. The panel stays docked beside the chat whenever
- * the column leaves room for it; otherwise it collapses to a header pill the user can expand on demand.
+ * The user picks and orders the sections in their settings or by right-clicking the overview. The panel
+ * stays docked beside the chat whenever the column leaves room for it; otherwise it collapses to a header
+ * pill the user can expand on demand.
  * The panel is absolutely positioned, so the header rendering the menu must be positioned.
  */
 export function ChatArtifactsMenu({ chatId, chatColumn, panelClassName, labelClassName }: ChatArtifactsMenuProps) {
@@ -72,15 +79,17 @@ export function ChatArtifactsMenu({ chatId, chatColumn, panelClassName, labelCla
 		contextUsage != null &&
 		contextUsage.cost.tier > 0 &&
 		contextUsage.cost.costUsd !== null;
+	const hasContent = count > 0 || !!shownContextUsage || !!shownBudget || showsCostWarning;
 	const [isExpanded, setIsExpanded] = useState(false);
+	const [isSectionsMenuOpen, setIsSectionsMenuOpen] = useState(false);
 	const rootRef = useRef<HTMLDivElement>(null);
 	const isOpen = isDocked || isExpanded;
 
 	const collapse = useCallback(() => setIsExpanded(false), []);
 
-	useDismissOnOutsideInteraction(rootRef, isExpanded && !isDocked, collapse);
+	useDismissOnOutsideInteraction(rootRef, isExpanded && !isDocked && !isSectionsMenuOpen, collapse);
 
-	if (count === 0 && !shownContextUsage && !shownBudget && !showsCostWarning) {
+	if (!hasContent && !isSectionsMenuOpen) {
 		if (isExpanded) {
 			setIsExpanded(false);
 		}
@@ -108,54 +117,47 @@ export function ChatArtifactsMenu({ chatId, chatColumn, panelClassName, labelCla
 	};
 
 	return (
-		<div ref={rootRef} className='contents'>
-			{!isDocked && (
-				<Button
-					variant='outline'
-					size='icon-sm'
-					className='w-auto gap-1.5 rounded-full border px-2 hover:rounded-full'
-					onClick={toggle}
-					aria-expanded={isOpen}
-					aria-label={`Overview (${count})`}
-				>
-					<Layers className='size-3' strokeWidth={2.25} />
-					<span className={cn('text-xs', labelClassName)}>Overview</span>
-					{count > 0 && <ItemCount count={count} />}
-					<ChevronDown className={cn('size-3 transition-transform', isOpen && 'rotate-180')} />
-				</Button>
-			)}
-			{isOpen && (
-				<div
-					className={cn(
-						'absolute top-full z-20 flex w-72 flex-col gap-2 rounded-lg border bg-popover p-2 text-popover-foreground animate-fade-in',
-						panelClassName,
-					)}
-				>
-					{isDocked && <PanelHeading count={count} />}
-					<ChatArtifactsList
-						artifacts={artifacts}
-						mentionedStories={mentionedStories}
-						sections={sections}
-						onOpenStory={openStory}
-						onOpenMentionedStory={openMentioned}
-						onOpenFile={openFile}
-						onRevealQuery={revealQuery}
-					/>
-					{(shownContextUsage || shownBudget || showsCostWarning) && (
-						<div className='flex flex-col gap-2 border-t pt-2'>
-							{shownContextUsage && (
-								<ContextWindowBar
-									tokensUsed={shownContextUsage.tokensUsed}
-									contextWindow={shownContextUsage.contextWindow}
-								/>
-							)}
-							{shownBudget && <BudgetBar budget={shownBudget} />}
-							{showsCostWarning && <ConversationCostPanelWarning />}
-						</div>
-					)}
-				</div>
-			)}
-		</div>
+		<ChatPanelSectionsMenu onOpenChange={setIsSectionsMenuOpen}>
+			<div ref={rootRef} className='contents'>
+				{hasContent && !isDocked && (
+					<Button
+						variant='outline'
+						size='icon-sm'
+						className='w-auto gap-1.5 rounded-full border px-2 hover:rounded-full'
+						onClick={toggle}
+						aria-expanded={isOpen}
+						aria-label={`Overview (${count})`}
+					>
+						<Layers className='size-3' strokeWidth={2.25} />
+						<span className={cn('text-xs', labelClassName)}>Overview</span>
+						{count > 0 && <ItemCount count={count} />}
+						<ChevronDown className={cn('size-3 transition-transform', isOpen && 'rotate-180')} />
+					</Button>
+				)}
+				{hasContent && isOpen && (
+					<div
+						className={cn(
+							'absolute top-full z-20 flex w-72 flex-col gap-2 rounded-lg border bg-popover p-2 text-popover-foreground animate-fade-in',
+							panelClassName,
+						)}
+					>
+						{isDocked && <PanelHeading count={count} />}
+						<OverviewSections
+							sections={sections}
+							artifacts={artifacts}
+							mentionedStories={mentionedStories}
+							contextUsage={shownContextUsage}
+							budget={shownBudget}
+							onOpenStory={openStory}
+							onOpenMentionedStory={openMentioned}
+							onOpenFile={openFile}
+							onRevealQuery={revealQuery}
+						/>
+						{showsCostWarning && <ConversationCostPanelWarning />}
+					</div>
+				)}
+			</div>
+		</ChatPanelSectionsMenu>
 	);
 }
 
@@ -197,67 +199,127 @@ function ItemCount({ count }: { count: number }) {
 	return <span className='rounded-full bg-muted px-1.5 text-[10px] font-medium tabular-nums'>{count}</span>;
 }
 
-interface ChatArtifactsListProps {
+interface OverviewSectionsProps {
+	sections: readonly ChatPanelSection[];
 	artifacts: ChatArtifacts;
 	mentionedStories: ResolvedStory[];
-	sections: readonly ChatPanelSection[];
+	contextUsage: ContextUsage | null;
+	budget: TightestBudget | null;
 	onOpenStory: (story: StorySummary) => void;
 	onOpenMentionedStory: (story: ResolvedStory) => void;
 	onOpenFile: (file: FileArtifact) => void;
 	onRevealQuery: (query: QueryArtifact) => void;
 }
 
-export function ChatArtifactsList({
+/** Renders the sections in the order the user picked. */
+function OverviewSections({ sections, ...sectionProps }: OverviewSectionsProps) {
+	return (
+		<div className='flex max-h-96 flex-col gap-3 overflow-y-auto empty:hidden'>
+			{sections.map((section) => (
+				<OverviewSection key={section} section={section} {...sectionProps} />
+			))}
+		</div>
+	);
+}
+
+type OverviewSectionProps = Omit<OverviewSectionsProps, 'sections'> & { section: ChatPanelSection };
+
+function OverviewSection({
+	section,
 	artifacts,
 	mentionedStories,
-	sections,
+	contextUsage,
+	budget,
 	onOpenStory,
 	onOpenMentionedStory,
 	onOpenFile,
 	onRevealQuery,
-}: ChatArtifactsListProps) {
-	const storyCount = artifacts.stories.length + mentionedStories.length;
+}: OverviewSectionProps) {
+	switch (section) {
+		case 'stories':
+			return (
+				<StoriesSection
+					stories={artifacts.stories}
+					mentionedStories={mentionedStories}
+					onOpenStory={onOpenStory}
+					onOpenMentionedStory={onOpenMentionedStory}
+				/>
+			);
+		case 'queries':
+			return (
+				artifacts.queries.length > 0 && (
+					<QueriesSection queries={artifacts.queries} onRevealQuery={onRevealQuery} />
+				)
+			);
+		case 'files':
+			return <FilesSection files={artifacts.files} onOpenFile={onOpenFile} />;
+		case 'contextWindow':
+			return (
+				contextUsage && (
+					<ContextWindowBar tokensUsed={contextUsage.tokensUsed} contextWindow={contextUsage.contextWindow} />
+				)
+			);
+		case 'budget':
+			return budget && <BudgetBar budget={budget} />;
+	}
+}
+
+function StoriesSection({
+	stories,
+	mentionedStories,
+	onOpenStory,
+	onOpenMentionedStory,
+}: {
+	stories: StorySummary[];
+	mentionedStories: ResolvedStory[];
+	onOpenStory: (story: StorySummary) => void;
+	onOpenMentionedStory: (story: ResolvedStory) => void;
+}) {
+	const storyCount = stories.length + mentionedStories.length;
+	if (storyCount === 0) {
+		return null;
+	}
 
 	return (
-		<div className='flex max-h-96 flex-col gap-3 overflow-y-auto empty:hidden'>
-			{sections.includes('stories') && storyCount > 0 && (
-				<ArtifactSection title='Stories' count={storyCount}>
-					{artifacts.stories.map((story) => (
-						<ArtifactItem
-							key={story.id}
-							icon={<StoryIcon className='size-3.5 text-foreground' strokeWidth={2.25} />}
-							label={story.title || story.id}
-							onClick={() => onOpenStory(story)}
-						/>
-					))}
-					{mentionedStories.map((story) => (
-						<ArtifactItem
-							key={story.storyId}
-							icon={<MentionedStoryIcon />}
-							label={story.title}
-							title='Mentioned in this chat'
-							onClick={() => onOpenMentionedStory(story)}
-						/>
-					))}
-				</ArtifactSection>
-			)}
-			{sections.includes('queries') && artifacts.queries.length > 0 && (
-				<QueriesSection queries={artifacts.queries} onRevealQuery={onRevealQuery} />
-			)}
-			{sections.includes('files') && artifacts.files.length > 0 && (
-				<ArtifactSection title='Files' count={artifacts.files.length}>
-					{artifacts.files.map((file) => (
-						<ArtifactItem
-							key={file.path}
-							icon={<AttachmentFileIcon fileName={file.path} className='size-3.5' />}
-							label={file.filename}
-							title={file.path}
-							onClick={() => onOpenFile(file)}
-						/>
-					))}
-				</ArtifactSection>
-			)}
-		</div>
+		<ArtifactSection title='Stories' count={storyCount}>
+			{stories.map((story) => (
+				<ArtifactItem
+					key={story.id}
+					icon={<StoryIcon className='size-3.5 text-foreground' strokeWidth={2.25} />}
+					label={story.title || story.id}
+					onClick={() => onOpenStory(story)}
+				/>
+			))}
+			{mentionedStories.map((story) => (
+				<ArtifactItem
+					key={story.storyId}
+					icon={<MentionedStoryIcon />}
+					label={story.title}
+					title='Mentioned in this chat'
+					onClick={() => onOpenMentionedStory(story)}
+				/>
+			))}
+		</ArtifactSection>
+	);
+}
+
+function FilesSection({ files, onOpenFile }: { files: FileArtifact[]; onOpenFile: (file: FileArtifact) => void }) {
+	if (files.length === 0) {
+		return null;
+	}
+
+	return (
+		<ArtifactSection title='Files' count={files.length}>
+			{files.map((file) => (
+				<ArtifactItem
+					key={file.path}
+					icon={<AttachmentFileIcon fileName={file.path} className='size-3.5' />}
+					label={file.filename}
+					title={file.path}
+					onClick={() => onOpenFile(file)}
+				/>
+			))}
+		</ArtifactSection>
 	);
 }
 

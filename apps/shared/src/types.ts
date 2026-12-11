@@ -748,12 +748,6 @@ export const MCP_EMBED_KINDS = ['story', 'chart', 'map'] as const satisfies read
 
 export type McpEmbedKind = (typeof MCP_EMBED_KINDS)[number];
 
-export const MCP_EMBED_SANDBOX_HTML_FIELD = {
-	story: 'sandboxStoryHtml',
-	chart: 'sandboxChartHtml',
-	map: 'sandboxMapHtml',
-} as const satisfies Record<McpEmbedKind, string>;
-
 export type EmbedTokenPayload = {
 	type: McpEmbedKind;
 	resourceId: string;
