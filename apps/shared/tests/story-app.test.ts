@@ -6,6 +6,7 @@ import {
 	isStoryLinkUrl,
 	MAX_STORY_EXPORT_BOUNDARY_BYTES,
 	type StoryMapBoundary,
+	storyNamesMapBoundary,
 } from '../src/story-app';
 
 describe('isStoryLinkUrl', () => {
@@ -40,6 +41,21 @@ describe('extractStoryMapBoundaryKeys', () => {
 
 	it('ignores keys that are not string literals', () => {
 		expect(extractStoryMapBoundaryKeys(['useMapBoundary(selectedKey)'])).toEqual([]);
+	});
+});
+
+describe('storyNamesMapBoundary', () => {
+	it.each([
+		['passed straight to the hook', ['useMapBoundary("sales_areas")'], true],
+		[
+			'picked from a list in another file',
+			['nao.mapBoundary(level)', 'export const levels = [`sales_areas`];'],
+			true,
+		],
+		['only part of a longer string', ["useMapBoundary('sales_areas_2024')"], false],
+		['named by a story that loads no boundary', ["const label = 'sales_areas';"], false],
+	])('a key %s → %s', (_label, sources, expected) => {
+		expect(storyNamesMapBoundary(sources, 'sales_areas')).toBe(expected);
 	});
 });
 
