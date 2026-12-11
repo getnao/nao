@@ -11,6 +11,7 @@ import type { ParsedFilterBlock } from '@nao/shared/story-segments';
 import {
 	createOwnerExecutionContext,
 	createStoryExecutionContext,
+	createViewerExecutionContext,
 	executeStoryQueries,
 	resolveStoryQueryScope,
 	type StoryExecutionContext,
@@ -24,6 +25,8 @@ import { loadStorySqlQueries, type StoryQueryOrigin } from './story-sql-queries'
 interface StoryQueryInputsExecutionOptions {
 	/** Who asked: the rerun runs with their own access, so a filter or a parameter never reaches past it. */
 	viewerId: string;
+	/** Set once an admin approves sharing with the owner's row-level rights: only the rows follow the owner. */
+	rowSecurityUserId?: string;
 	billingAccessVerifiedProjectId?: string;
 }
 
@@ -48,7 +51,7 @@ export async function executeStoryQueryWithInputs(
 
 	const [storyScope, executionContext] = await Promise.all([
 		resolveStoryQueryScope(story),
-		createStoryExecutionContext(chatId, options.viewerId),
+		createStoryExecutionContext(chatId, options.viewerId, options.rowSecurityUserId),
 	]);
 	const scope = { ...storyScope, ownerId: options.viewerId };
 	return executeQueryWithInputs(scope, executionContext, queryId, query, inputs, options);
@@ -67,7 +70,9 @@ export async function executeSavedStoryQueryWithInputs(
 	}
 
 	const scope = { ...(await resolveStoryQueryScope(story)), ownerId: options.viewerId };
-	const executionContext = await createOwnerExecutionContext(scope);
+	const executionContext = options.rowSecurityUserId
+		? await createViewerExecutionContext(scope, options.viewerId, options.rowSecurityUserId)
+		: await createOwnerExecutionContext(scope);
 	return executeQueryWithInputs(scope, executionContext, queryId, query, inputs, options);
 }
 

@@ -6,6 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, 
 import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
 import {
+	addSharedStoryAllowedUsers,
 	canUserAccessSharedStory,
 	createSharedStory,
 	getSharedStoryRecipientUserIds,
@@ -14,7 +15,7 @@ import {
 	replaceSharedStoryAccess,
 } from '../../src/queries/shared-story.queries';
 import { canUserAccessStory, getStorySharingInfo } from '../../src/queries/story.queries';
-import { failInsertsInto } from '../helpers/in-memory-db';
+import { failInsertsInto, failUpdatesOf } from '../helpers/in-memory-db';
 
 vi.mock('../../src/db/db', async () => {
 	const { createInMemoryDbWithInlineTransactions } = await import('../helpers/in-memory-db');
@@ -131,15 +132,34 @@ describe('sharing a story with user groups', () => {
 		onTestFinished(failInsertsInto(db, 'shared_story_access'));
 
 		await expect(
-			replaceSharedStoryAccess(shared.id, {
-				visibility: 'project',
-				projectRole: 'editor',
-				users: [{ id: OUTSIDER_ID, role: 'viewer' }],
-				groups: [],
-			}),
+			replaceSharedStoryAccess(
+				shared.id,
+				{
+					visibility: 'project',
+					projectRole: 'editor',
+					rowSecurityBypass: null,
+					users: [{ id: OUTSIDER_ID, role: 'viewer' }],
+					groups: [],
+				},
+				{ userId: OWNER_ID, rowSecurityBypass: null },
+			),
 		).rejects.toThrow('disk full');
 
 		expect(await getStoryShareAccess(STORY_ID, PROJECT_ID)).toEqual(before);
+	});
+
+	it('keeps new people off an approved share when sending it back for review fails', async () => {
+		const shared = await shareWithGroupAndDirectUser();
+		await db.update(s.sharedStory).set({ rowSecurityBypass: 'approved' }).where(eq(s.sharedStory.id, shared.id));
+		onTestFinished(failUpdatesOf(db, 'shared_story'));
+
+		await expect(
+			addSharedStoryAllowedUsers({ id: shared.id, storyId: STORY_ID, projectId: PROJECT_ID }, [OUTSIDER_ID], {
+				isAdmin: false,
+			}),
+		).rejects.toThrow('disk full');
+
+		expect(await canUserAccessSharedStory(shared.id, OUTSIDER_ID)).toBe(false);
 	});
 });
 

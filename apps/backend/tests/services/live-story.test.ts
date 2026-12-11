@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
 	getStoryProjectId: vi.fn(),
 	getLatestVersionByStoryId: vi.fn(),
 	getLatestSqlQueryDataByIds: vi.fn(),
+	hasAppDatabaseQueryInChat: vi.fn(),
 	listStoryQueries: vi.fn(),
 	getSqlQueriesByIds: vi.fn(),
 	getLatestSqlQueriesByIds: vi.fn(),
@@ -64,6 +65,7 @@ vi.mock('../../src/queries/chat.queries', () => ({
 vi.mock('../../src/queries/execute-sql.queries', () => ({
 	getLatestSqlQueriesByIds: mocks.getLatestSqlQueriesByIds,
 	getLatestSqlQueryDataByIds: mocks.getLatestSqlQueryDataByIds,
+	hasAppDatabaseQueryInChat: mocks.hasAppDatabaseQueryInChat,
 }));
 
 vi.mock('../../src/queries/project.queries', () => ({
@@ -72,6 +74,7 @@ vi.mock('../../src/queries/project.queries', () => ({
 
 vi.mock('../../src/queries/story-query.queries', () => ({
 	listStoryQueries: mocks.listStoryQueries,
+	hasAppDatabaseStoryQuery: async () => false,
 }));
 
 vi.mock('../../src/queries/story.queries', () => ({
@@ -124,9 +127,11 @@ vi.mock('../../src/services/user-group-availability.service', () => ({
 	getActiveGroupImpersonation: vi.fn(async () => null),
 }));
 
-vi.mock('../../src/services/user-group-context-access.service', () => ({
-	hasEffectiveWarehouseRestrictions: mocks.hasEffectiveWarehouseRestrictions,
-}));
+vi.mock('../../src/services/user-group-context-access.service', async () =>
+	(await import('../helpers/warehouse-restrictions')).warehouseRestrictionsMock(
+		mocks.hasEffectiveWarehouseRestrictions,
+	),
+);
 
 vi.mock('../../src/services/user-group-llm-access.service', () => ({
 	resolveUserBackgroundModelSelection: mocks.resolveUserBackgroundModelSelection,
@@ -171,6 +176,7 @@ import {
 	refreshStoryData,
 	refreshStoryForViewer,
 } from '../../src/services/live-story';
+import { resolveMemberRowSecurity } from '../../src/services/user-group-context-access.service';
 import { logger } from '../../src/utils/logger';
 
 const WAREHOUSE_STORY_CODE = '<table query_id="query_warehouse" />';
@@ -359,6 +365,23 @@ describe('live story SQL execution', () => {
 			{ projectId: 'project-1', chatId: 'chat-1' },
 			'viewer-1',
 		);
+		expect(permissionRevision).not.toBe(VIEWER_PERMISSION_REVISION);
+	});
+
+	it("lends a viewer only the owner's rows, keeping their own tables and columns", async () => {
+		const ownerRows = { enforced: true as const, tables: [] };
+		vi.mocked(resolveMemberRowSecurity).mockResolvedValueOnce(ownerRows);
+
+		const { toolContext, permissionRevision } = await createViewerExecutionContext(
+			{ projectId: 'project-1', chatId: 'chat-1' },
+			'viewer-1',
+			'owner-1',
+		);
+
+		expect(resolveMemberRowSecurity).toHaveBeenCalledWith('project-1', 'owner-1');
+		expect(mocks.buildToolContext).toHaveBeenCalledWith(expect.objectContaining({ userId: 'viewer-1' }));
+		expect(toolContext.warehouseTableAccess).toEqual({ enforced: true, strict: true, tables: [] });
+		expect(toolContext.warehouseRowSecurity).toBe(ownerRows);
 		expect(permissionRevision).not.toBe(VIEWER_PERMISSION_REVISION);
 	});
 
@@ -1030,6 +1053,32 @@ describe('live story SQL execution', () => {
 		expect(mocks.getStoryViewerDataCache).not.toHaveBeenCalled();
 		expect(mocks.getQueryDataFromCode).toHaveBeenCalledWith('chat-1', code);
 	});
+
+	it.each([
+		{ rowSecurityUserId: 'owner-1', region: 'owner-region' },
+		{ rowSecurityUserId: 'someone-else', region: 'viewer-region' },
+	])(
+		"returns the owner's data to a row-restricted viewer only with the owner's rows ($rowSecurityUserId)",
+		async ({ rowSecurityUserId, region }) => {
+			const code = '<table query_id="query_warehouse" />';
+			const rowsOf = (name: string) => ({ query_warehouse: { columns: ['region'], data: [{ region: name }] } });
+			mocks.getProjectRowSecurity.mockResolvedValue({ version: 1, tables: [{ table: 'orders' }] });
+			mocks.getQueryDataFromCode.mockResolvedValue(rowsOf('owner-region'));
+			mocks.getStoryViewerDataCache.mockResolvedValue({
+				queryData: rowsOf('viewer-region'),
+				cachedAt: new Date(0),
+				code,
+				analysisResults: null,
+			});
+
+			await expect(
+				getStoryQueryData('chat-1', 'orders', code, false, null, {
+					viewerUserId: 'viewer-1',
+					rowSecurityUserId,
+				}),
+			).resolves.toMatchObject({ queryData: rowsOf(region) });
+		},
+	);
 
 	it('renders a safe story shell when every viewer query is access denied', async () => {
 		const ownerCode = 'Owner-only customer narrative.\n<table query_id="query_customers" />';
@@ -2038,6 +2087,23 @@ describe('live story SQL execution', () => {
 		mocks.getLatestSqlQueryDataByIds.mockResolvedValue({ query_admin: savedRows });
 
 		await expect(executeLiveQuery('chat-1', 'query_admin')).resolves.toEqual(savedRows);
+		expect(mocks.queryAppDb).not.toHaveBeenCalled();
+	});
+
+	it("refuses an admin owner's app database rows to a viewer borrowing the owner's rows", async () => {
+		mocks.getUserRoleInProject.mockImplementation(async (_projectId: string, userId: string) =>
+			userId === 'owner-1' ? 'admin' : 'user',
+		);
+		mocks.hasEffectiveWarehouseRestrictions.mockResolvedValue(true);
+		mocks.hasAppDatabaseQueryInChat.mockResolvedValue(true);
+		mockChatQueries({ query_admin: { sqlQuery: 'SELECT chat_id FROM v_messages', adminMode: true } });
+		mocks.getLatestSqlQueryDataByIds.mockResolvedValue({
+			query_admin: { columns: ['chat_id'], data: [{ chat_id: 'saved' }] },
+		});
+
+		await expect(
+			executeLiveQuery('chat-1', 'query_admin', { viewerUserId: 'viewer-1', rowSecurityUserId: 'owner-1' }),
+		).rejects.toThrow(STORY_QUERY_ACCESS_DENIED_MESSAGE);
 		expect(mocks.queryAppDb).not.toHaveBeenCalled();
 	});
 

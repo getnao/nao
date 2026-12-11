@@ -24,16 +24,20 @@ import { renderToMarkdown } from '../lib/markdown';
 import * as analyticsEventQueries from '../queries/analytics-event.queries';
 import type { StoredSqlQuery } from '../queries/execute-sql.queries';
 import * as executeSqlQueries from '../queries/execute-sql.queries';
+import * as storyQueries from '../queries/story.queries';
 import * as storyFileQueries from '../queries/story-file.queries';
 import * as storyFolderQueries from '../queries/story-folder.queries';
 import * as storyReferenceQueries from '../queries/story-reference.queries';
 import type { ShownStoryFilters, UIMessage, UIMessagePart } from '../types/chat';
-import type { StoryDetails, StoryFile, StoryQuery, StorySummary } from '../types/story-reference';
+import type { StoryDetails, StoryFile, StoryQuery, StoryQueryOutput, StorySummary } from '../types/story-reference';
 import { logger } from '../utils/logger';
 import { isViewableStoryFile } from '../utils/story-file-path';
 import { toStoryLibraryVirtualPath } from '../utils/story-library';
 import { extractCustomStoryQueryIds } from '../utils/story-query-data';
 import { truncateMiddle } from '../utils/utils';
+import { getCustomStoryQueryData } from './custom-story';
+import { getStoryQueryData, type StoryQueryData, type StoryQueryResult, type StoryViewerOptions } from './live-story';
+import { borrowsOwnerRows } from './shared-story.service';
 import { getFolderViewer } from './story-folder-viewer.service';
 
 export type StoryReferenceScope = { userId: string; projectId: string };
@@ -59,6 +63,9 @@ const MAX_FILES_LENGTH = 30_000;
 const MAX_REFERENCED_CONTENT_LENGTH = 100_000;
 const MAX_TRUSTED_STORIES_IN_PROMPT = 20;
 const MAX_STORIES_PER_FOLDER_REFERENCE = 20;
+const MAX_OUTPUT_ROWS = 50;
+const MAX_OUTPUT_LENGTH = 5_000;
+const MAX_CONCURRENT_OUTPUT_LOADS = 4;
 const MOST_VIEWED_PERIOD_MS = 7 * 24 * 60 * 60 * 1_000;
 const MAX_MOST_VIEWED_PAGES = 3;
 
@@ -369,7 +376,124 @@ async function loadReferences(scope: StoryReferenceScope, storyIds: string[]): P
 		limit: storyIds.length,
 	});
 	const references = await loadStoriesDetails(stories);
-	return new Map(references.map((reference) => [reference.id, truncateStoryContent(reference)]));
+	const outputsByStoryId = await loadOwnerRowOutputs(scope, stories, references);
+	return new Map(
+		references.map((reference) => [
+			reference.id,
+			truncateStoryContent(withOutputs(reference, outputsByStoryId.get(reference.id))),
+		]),
+	);
+}
+
+type OwnerRowStory = storyReferenceQueries.ReferenceableStory & { chatId: string; ownerId: string };
+
+/**
+ * Once an admin approves sharing a story with its owner's row-level data rights, its viewers see the owner's rows,
+ * which its SQL run with their own rights would not return: the agent gets these rows as the viewer sees them.
+ * A stale copy reruns the story's queries, so only a few stories load at once.
+ */
+async function loadOwnerRowOutputs(
+	scope: StoryReferenceScope,
+	stories: storyReferenceQueries.ReferenceableStory[],
+	references: StoryDetails[],
+): Promise<Map<string, StoryQueryData>> {
+	const borrowsRows = await Promise.all(
+		stories.map(({ storyId, ownerId, rowSecurityBypass }) =>
+			borrowsOwnerRows(
+				{ storyId, projectId: scope.projectId, rowSecurityBypass, ownerUserId: ownerId },
+				scope.userId,
+			),
+		),
+	);
+	const approvedStories = stories.flatMap(({ chatId, ownerId, ...story }, index): OwnerRowStory[] =>
+		borrowsRows[index] && chatId && ownerId ? [{ ...story, chatId, ownerId }] : [],
+	);
+	const queryIdsByStoryId = new Map(
+		references.map((reference) => [reference.id, reference.queries.map((query) => query.queryId)]),
+	);
+	const outputs = new Map<string, StoryQueryData>();
+	for (let index = 0; index < approvedStories.length; index += MAX_CONCURRENT_OUTPUT_LOADS) {
+		const batch = approvedStories.slice(index, index + MAX_CONCURRENT_OUTPUT_LOADS);
+		const loaded = await Promise.all(
+			batch.map((story) => loadShownOutputs(scope, story, queryIdsByStoryId.get(story.storyId) ?? [])),
+		);
+		batch.forEach((story, batchIndex) => outputs.set(story.storyId, loaded[batchIndex]));
+	}
+	return outputs;
+}
+
+/** Read like the story page does, so the agent gets the copy the viewer sees, refreshed when the page would refresh it. */
+async function loadShownOutputs(
+	scope: StoryReferenceScope,
+	story: OwnerRowStory,
+	queryIds: string[],
+): Promise<StoryQueryData> {
+	const viewer = { storyVersionId: story.versionId, viewerUserId: scope.userId, rowSecurityUserId: story.ownerId };
+	try {
+		if (story.format === 'custom') {
+			return await loadCustomStoryOutputs(story, queryIds, viewer);
+		}
+		const storyRow = await storyQueries.getStoryById(story.storyId);
+		const { queryData } = await getStoryQueryData(
+			story.chatId,
+			story.slug,
+			story.code,
+			storyRow?.isLive ?? false,
+			storyRow?.cacheSchedule ?? null,
+			viewer,
+		);
+		return queryData ?? {};
+	} catch (error) {
+		logger.error(`Failed to load the outputs of a referenced story: ${String(error)}`, {
+			source: 'agent',
+			projectId: scope.projectId,
+			context: { storyId: story.storyId },
+		});
+		return {};
+	}
+}
+
+/** A query the viewer cannot read is left out, without holding back the others. */
+async function loadCustomStoryOutputs(
+	story: OwnerRowStory,
+	queryIds: string[],
+	viewer: StoryViewerOptions & { storyVersionId: string },
+): Promise<StoryQueryData> {
+	const results = await Promise.all(
+		queryIds.map((queryId) =>
+			getCustomStoryQueryData(story.chatId, story.slug, queryId, viewer).catch(() => undefined),
+		),
+	);
+	return Object.fromEntries(
+		queryIds.flatMap((queryId, index) => (results[index] ? [[queryId, results[index]]] : [])),
+	);
+}
+
+function withOutputs(details: StoryDetails, outputs: StoryQueryData | undefined): StoryDetails {
+	if (!outputs) {
+		return details;
+	}
+	return {
+		...details,
+		queries: details.queries.map((query) => {
+			const output = outputs[query.queryId];
+			return output && !output.error ? { ...query, output: toQueryOutput(output) } : query;
+		}),
+	};
+}
+
+/** Only the first rows are kept, so one wide table does not push the rest of the story out of the prompt. */
+function toQueryOutput(result: StoryQueryResult): StoryQueryOutput {
+	const rows: unknown[] = [];
+	let length = 0;
+	for (const row of result.data.slice(0, MAX_OUTPUT_ROWS)) {
+		length += JSON.stringify(row).length;
+		if (length > MAX_OUTPUT_LENGTH) {
+			break;
+		}
+		rows.push(row);
+	}
+	return { columns: result.columns, rows, rowCount: result.data.length };
 }
 
 function capReferencedIds(ids: string[], max: number): { kept: string[]; skipped: Set<string> } {
@@ -425,7 +549,10 @@ function fitReferencesInBudget(references: StoryDetails[], expansion: ExpansionS
 
 function contentLengthOf(reference: StoryDetails): number {
 	const filesLength = reference.files.reduce((total, file) => total + file.content.length, 0);
-	const queriesLength = reference.queries.reduce((total, query) => total + query.sql.length, 0);
+	const queriesLength = reference.queries.reduce(
+		(total, query) => total + query.sql.length + (query.output ? JSON.stringify(query.output.rows).length : 0),
+		0,
+	);
 	return reference.code.length + filesLength + queriesLength;
 }
 

@@ -1,6 +1,8 @@
 import { prepareRestrictedStoryCode } from '@nao/shared/story-viewer-restrictions';
+import type { RowSecurityBypassStatus } from '@nao/shared/types';
 
 import type { DBSharedStory } from '../db/abstractSchema';
+import * as projectQueries from '../queries/project.queries';
 import type { SharedStoryWithLatest } from '../queries/shared-story.queries';
 import * as sharedStoryQueries from '../queries/shared-story.queries';
 import * as storyQueries from '../queries/story.queries';
@@ -8,8 +10,15 @@ import * as storyFolderQueries from '../queries/story-folder.queries';
 import { withKpiPreviewData } from '../utils/story-query-data';
 import { buildViewerSafeStorySource } from '../utils/story-structure';
 import { extractStorySummary } from '../utils/story-summary';
+import { resolveSeatedProjectRole } from './cloud-billing-access.service';
 import { teardownStoryDelivery } from './story-delivery.service';
-import { hasEffectiveWarehouseRestrictions } from './user-group-context-access.service';
+import { readsAppDatabase } from './story-sql-queries';
+import {
+	getWarehouseRestrictions,
+	hasEffectiveWarehouseRestrictions,
+	hasProjectRowPolicies,
+	readsOwnerCopy,
+} from './user-group-context-access.service';
 
 type StoryShare = Pick<DBSharedStory, 'id' | 'storyId' | 'projectId' | 'userId'>;
 
@@ -19,9 +28,13 @@ type StoryShare = Pick<DBSharedStory, 'id' | 'storyId' | 'projectId' | 'userId'>
  * not see standalone stories, which cannot be rebuilt with their access.
  */
 export async function listSharedStoriesForViewer(stories: SharedStoryWithLatest[], projectId: string, userId: string) {
-	const isRestricted = await hasEffectiveWarehouseRestrictions(projectId, userId);
+	const restrictions = await getWarehouseRestrictions(projectId, userId);
+	const borrowsCopy = await Promise.all(stories.map((story) => borrowsOwnerCopy(story, userId)));
 	const items = stories
-		.map(({ ownerUserId, ...story }) => ({ ...story, canShowThumbnail: !isRestricted || ownerUserId === userId }))
+		.map(({ ownerUserId, ...story }, index) => ({
+			...story,
+			canShowThumbnail: ownerUserId === userId || readsOwnerCopy(restrictions, borrowsCopy[index]),
+		}))
 		.filter((story) => story.chatId || story.canShowThumbnail)
 		.map((story) => {
 			const code = story.canShowThumbnail ? story.code : withoutOwnerCopy(story.code);
@@ -48,7 +61,8 @@ export async function listSharedStoriesForViewer(stories: SharedStoryWithLatest[
 
 /**
  * Ids of other people's stories shared with `userId`, read as their owner wrote them. A viewer with restricted
- * warehouse access only sees copies rebuilt with their own access, so they get none.
+ * warehouse access only sees copies rebuilt with their own access, so they get none: an admin's approval to share
+ * the owner's rows covers the story in nao, never MCP clients.
  */
 export async function listStoryIdsSharedWithUser(
 	projectId: string,
@@ -80,26 +94,93 @@ export async function findReadableSharedStory(
 	return readsAsOwner ? share : null;
 }
 
+type ShareAccessCheck = {
+	id: string;
+	storyId: string;
+	visibility: string;
+	userId: string;
+	ownerUserId?: string | null;
+	chatId?: string | null;
+	projectId: string;
+	rowSecurityBypass?: RowSecurityBypassStatus | null;
+};
+
 /** Standalone stories cannot be rebuilt with restricted warehouse access, so only their owner opens them then. */
-export async function canUserAccessShare(
-	share: {
-		id: string;
-		visibility: string;
-		userId: string;
-		ownerUserId?: string | null;
-		chatId?: string | null;
-		projectId: string;
-	},
+export async function canUserAccessShare(share: ShareAccessCheck, userId: string): Promise<boolean> {
+	return canReadShare(share, userId, await isInShareAudience(share, userId));
+}
+
+/** The story page also opens to an admin asked to review a request, which other readers of the share leave out. */
+export async function canOpenSharedStoryPage(share: ShareAccessCheck, userId: string): Promise<boolean> {
+	const canOpen =
+		(await isInShareAudience(share, userId)) ||
+		(await isReviewingRowSecurityBypass(share, share.projectId, userId));
+	return canReadShare(share, userId, canOpen);
+}
+
+/** Admins review a request from the story itself, which they can already read by replaying its chat. */
+export async function isReviewingRowSecurityBypass(
+	share: { rowSecurityBypass?: RowSecurityBypassStatus | null } | null,
+	projectId: string,
 	userId: string,
 ): Promise<boolean> {
-	const canAccessShare =
+	if (share?.rowSecurityBypass !== 'pending') {
+		return false;
+	}
+	const role = await projectQueries.getUserRoleInProject(projectId, userId);
+	return (await resolveSeatedProjectRole(projectId, userId, role)) === 'admin';
+}
+
+async function isInShareAudience(share: ShareAccessCheck, userId: string): Promise<boolean> {
+	return (
 		share.visibility !== 'specific' ||
 		share.userId === userId ||
-		(await sharedStoryQueries.canUserAccessSharedStory(share.id, userId));
+		sharedStoryQueries.canUserAccessSharedStory(share.id, userId)
+	);
+}
+
+async function canReadShare(share: ShareAccessCheck, userId: string, canAccessShare: boolean): Promise<boolean> {
 	if (!canAccessShare || share.chatId || share.ownerUserId === userId) {
 		return canAccessShare;
 	}
-	return !(await hasEffectiveWarehouseRestrictions(share.projectId, userId));
+	const [restrictions, borrowsCopy] = await Promise.all([
+		getWarehouseRestrictions(share.projectId, userId),
+		borrowsOwnerCopy(share, userId),
+	]);
+	return readsOwnerCopy(restrictions, borrowsCopy);
+}
+
+interface BorrowableShare {
+	storyId: string;
+	projectId: string;
+	rowSecurityBypass?: RowSecurityBypassStatus | null;
+	ownerUserId?: string | null;
+}
+
+/**
+ * Editors can change a story's SQL, so once an admin approves, only its viewers borrow the owner's row-level rights.
+ * The approval lapses with the row-level security license or policies, which then block every row again.
+ */
+export async function borrowsOwnerRows(share: BorrowableShare, userId: string): Promise<boolean> {
+	if (share.rowSecurityBypass !== 'approved' || !share.ownerUserId || share.ownerUserId === userId) {
+		return false;
+	}
+	const [role, hasRowPolicies] = await Promise.all([
+		sharedStoryQueries.getStoryShareRole(share.storyId, userId, share.projectId),
+		hasProjectRowPolicies(share.projectId),
+	]);
+	return role !== 'editor' && hasRowPolicies;
+}
+
+/** The owner's copy also holds what an admin owner read from the app database, so it is only lent without any. */
+export async function borrowsOwnerCopy(
+	share: BorrowableShare & { chatId?: string | null },
+	userId: string,
+): Promise<boolean> {
+	return (
+		(await borrowsOwnerRows(share, userId)) &&
+		!(await readsAppDatabase({ id: share.storyId, chatId: share.chatId ?? null }))
+	);
 }
 
 function withoutOwnerCopy(code: string): string {

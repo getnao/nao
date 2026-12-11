@@ -42,6 +42,7 @@ import {
 	MEMBER_BUDGET_PERIODS,
 	NOTIFICATION_CATEGORIES,
 	RECIPIENT_MODES,
+	ROW_SECURITY_BYPASS_STATUSES,
 	SHARE_ROLES,
 	SHARE_VISIBILITY,
 	STORY_ACTIONS,
@@ -1201,6 +1202,7 @@ export const sharedStory = sqliteTable(
 			.references(() => user.id, { onDelete: 'cascade' }),
 		visibility: text('visibility', { enum: SHARE_VISIBILITY }).default('project').notNull(),
 		projectRole: text('project_role', { enum: SHARE_ROLES }).default('viewer').notNull(),
+		rowSecurityBypass: text('row_security_bypass', { enum: ROW_SECURITY_BYPASS_STATUSES }),
 		isPinned: integer('is_pinned', { mode: 'boolean' }).default(false).notNull(),
 		createdAt: integer('created_at', { mode: 'timestamp_ms' })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)

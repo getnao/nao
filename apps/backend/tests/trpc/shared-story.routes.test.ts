@@ -74,9 +74,9 @@ vi.mock('../../src/services/story-filters', () => ({
 	getStoryFilterOptions: vi.fn(),
 	getStoryQuerySql: vi.fn(),
 }));
-vi.mock('../../src/services/user-group-context-access.service', () => ({
-	hasEffectiveWarehouseRestrictions: vi.fn(async () => false),
-}));
+vi.mock('../../src/services/user-group-context-access.service', async () =>
+	(await import('../helpers/warehouse-restrictions')).warehouseRestrictionsMock(async () => false),
+);
 vi.mock('../../src/services/user-group-availability.service', () => ({
 	resolveAvailableUserGroupAccess: mocks.resolveUserGroupAccess,
 }));
@@ -198,11 +198,30 @@ describe('storyShare.getLiveQueryData', () => {
 		expect(mocks.executeLiveQuery).not.toHaveBeenCalled();
 	});
 
-	it('refuses a project member the story was not shared with', async () => {
+	it.each([
+		{ userId: 'member-1', role: 'user', rowSecurityBypass: null },
+		{ userId: 'member-1', role: 'user', rowSecurityBypass: 'pending' },
+		{ userId: 'admin-1', role: 'admin', rowSecurityBypass: 'approved' },
+	])(
+		'refuses $userId the story was not shared with ($rowSecurityBypass request)',
+		async ({ userId, role, rowSecurityBypass }) => {
+			mocks.getSharedStoryByStoryId.mockResolvedValue({ ...SHARED_CUSTOMERS_STORY, rowSecurityBypass });
+			mocks.getUserRoleInProject.mockResolvedValue(role);
+
+			await expect(
+				createCaller(userId).storyShare.getLiveQueryData({ storyId: 'story-1', queryId: 'q_customers' }),
+			).rejects.toMatchObject({ code: 'FORBIDDEN' });
+			expect(mocks.executeLiveQuery).not.toHaveBeenCalled();
+		},
+	);
+
+	it('opens the story to an admin it was not shared with while a request awaits their review', async () => {
+		mocks.getSharedStoryByStoryId.mockResolvedValue({ ...SHARED_CUSTOMERS_STORY, rowSecurityBypass: 'pending' });
+		mocks.getUserRoleInProject.mockResolvedValue('admin');
+
 		await expect(
-			createCaller('member-1').storyShare.getLiveQueryData({ storyId: 'story-1', queryId: 'q_customers' }),
-		).rejects.toMatchObject({ code: 'FORBIDDEN' });
-		expect(mocks.executeLiveQuery).not.toHaveBeenCalled();
+			createCaller('admin-1').storyShare.getLiveQueryData({ storyId: 'story-1', queryId: 'q_customers' }),
+		).resolves.toEqual({ data: [{ n: 100 }], columns: ['n'] });
 	});
 
 	it('refuses a query of the chat that the shared story does not use', async () => {

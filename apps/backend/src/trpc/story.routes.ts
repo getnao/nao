@@ -44,7 +44,7 @@ import {
 	requireStoryById,
 } from '../services/live-story';
 import { listShareableGroups } from '../services/project-sharing.service';
-import { listSharedStoriesForViewer } from '../services/shared-story.service';
+import { isReviewingRowSecurityBypass, listSharedStoriesForViewer } from '../services/shared-story.service';
 import {
 	appendCustomStoryBlock,
 	editCustomStoryBlock,
@@ -1484,10 +1484,18 @@ function toReferenceableStoryItem(story: storyReferenceQueries.ReferenceableStor
 
 async function assertCanOpenStory(storyId: string, projectId: string | null, userId: string): Promise<string> {
 	const hasProjectAccess = projectId ? await canAccessStoryProject(projectId, userId) : false;
-	if (!projectId || !hasProjectAccess || !(await storyQueries.canUserAccessStory(storyId, userId))) {
+	if (!projectId || !hasProjectAccess || !(await canOpenStory(storyId, projectId, userId))) {
 		throw new TRPCError({ code: 'NOT_FOUND', message: 'Story not found.' });
 	}
 	return projectId;
+}
+
+async function canOpenStory(storyId: string, projectId: string, userId: string): Promise<boolean> {
+	if (await storyQueries.canUserAccessStory(storyId, userId)) {
+		return true;
+	}
+	const share = await sharedStoryQueries.getSharedStoryInfo(storyId, projectId);
+	return isReviewingRowSecurityBypass(share, projectId, userId);
 }
 
 async function assertCanEditStory(storyId: string, userId: string): Promise<void> {

@@ -94,7 +94,7 @@ describe('custom story background refresh', () => {
 
 		await expect(getViewerOrdersQueryData()).resolves.toEqual(CACHED_ORDERS);
 
-		expect(mocks.resolveRestrictedViewerId).toHaveBeenCalledWith('chat-1', 'viewer-1');
+		expect(mocks.resolveRestrictedViewerId).toHaveBeenCalledWith('chat-1', { viewerUserId: 'viewer-1' });
 		expect(mocks.loadViewerStorySnapshot).toHaveBeenCalledWith(VIEWER_REQUEST, expect.any(Function));
 		expect(mocks.getLatestSqlQueryDataByIds).not.toHaveBeenCalled();
 		expect(mocks.refreshStoryData).not.toHaveBeenCalled();
@@ -178,6 +178,21 @@ describe('custom story background refresh', () => {
 			{
 				viewerUserId: 'viewer-1',
 			},
+		);
+	});
+
+	it("runs a never-cached story's query as the viewer who borrows the owner's rows", async () => {
+		mocks.getStoryByChatAndSlug.mockResolvedValue({ ...LIVE_STORY, cacheSchedule: NO_CACHE_SCHEDULE });
+		const viewer = { viewerUserId: 'viewer-1', rowSecurityUserId: 'owner-1' };
+
+		await expect(getCustomStoryQueryData('chat-1', 'orders', 'query_orders', viewer)).resolves.toEqual(
+			REFRESHED_ORDERS,
+		);
+
+		expect(mocks.executeStoryLiveQuery).toHaveBeenCalledWith(
+			expect.objectContaining({ id: 'story-1' }),
+			'query_orders',
+			viewer,
 		);
 	});
 
