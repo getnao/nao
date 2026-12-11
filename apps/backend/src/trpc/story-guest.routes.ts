@@ -18,7 +18,6 @@ import {
 import {
 	mapBoundaryKey,
 	requestedStoryImages,
-	storyQueryInputs,
 	toCustomStoryQueryTrpcError,
 	toCustomStoryTrpcError,
 } from '../utils/custom-story-trpc';
@@ -59,10 +58,10 @@ export const storyGuestRoutes = router({
 	}),
 
 	getCustomStoryQueryData: guestProcedure
-		.input(z.object({ queryId: z.string(), versionNumber, inputs: storyQueryInputs }))
+		.input(z.object({ queryId: z.string(), versionNumber }))
 		.query(async ({ ctx, input }) => {
 			try {
-				return await getGuestCustomStoryQueryData(ctx.guest, input.queryId, input.versionNumber, input.inputs);
+				return await getGuestCustomStoryQueryData(ctx.guest, input.queryId, input.versionNumber);
 			} catch (error) {
 				throw toCustomStoryQueryTrpcError(error);
 			}
