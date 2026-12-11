@@ -23,15 +23,11 @@ import {
 } from '../../services/custom-story-authoring';
 import { reportStoryBoards } from '../../services/dbt-charts.service';
 import { ensureStoryChat, findEditableStory } from '../../services/editable-story';
+import type { StoryDataSource } from '../../services/live-story';
 import { getQueryResult } from '../../services/query-result.service';
 import { describeSemanticLayerCached } from '../../services/semantic-layer.service';
 import { acquireStoryEditLock, StoryEditLockedError } from '../../services/story-edit-lock.service';
-import {
-	checkClassicStoryData,
-	checkCustomStoryRender,
-	type ClassicStoryDataSource,
-	getStoryRefreshErrors,
-} from '../../services/story-errors';
+import { checkClassicStoryData, checkCustomStoryRender, getStoryRefreshErrors } from '../../services/story-errors';
 import { describeBlockedStoryImages, findBlockedStoryImageSources } from '../../services/story-image';
 import { customStoryAuthoringError, isCustomStoriesEnabled } from '../../services/story-mount';
 import { copyQueriesToStoryChat } from '../../services/story-question';
@@ -356,7 +352,7 @@ async function saveClassicVersion(
 }
 
 async function classicResult(
-	savedStory: ClassicStoryDataSource & { chatId: string },
+	savedStory: StoryDataSource & { chatId: string },
 	version: { version: number; code: string; title: string },
 	context: ToolContext,
 ): Promise<story.Output> {

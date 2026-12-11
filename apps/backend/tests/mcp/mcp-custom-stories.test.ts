@@ -99,7 +99,7 @@ describe('MCP custom stories through create_story and update_story', () => {
 		});
 
 		expect(result.structuredContent).toMatchObject({
-			renderErrors: [
+			templateWarnings: [
 				'Story references query_id "query_unknown", which is not the query_id of any execute_sql or ask_nao result. Use the exact query_id one of them returned; a chart/table/map block with an unknown query_id renders empty.',
 			],
 		});

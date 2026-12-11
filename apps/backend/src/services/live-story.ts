@@ -18,7 +18,7 @@ import { z } from 'zod';
 import { llmTelemetry } from '../agents/telemetry';
 import { queryAppDb } from '../agents/tools/query-app-db';
 import { LiveCustomStoryNarrativesPrompt, LiveStoryRefreshPrompt } from '../components/ai/live-story-refresh-prompt';
-import type { DBStoryDataCache, DBStoryViewerDataCache } from '../db/abstractSchema';
+import type { DBStory, DBStoryDataCache, DBStoryViewerDataCache } from '../db/abstractSchema';
 import { renderToMarkdown } from '../lib/markdown';
 import * as activityQueries from '../queries/activity.queries';
 import * as chatQueries from '../queries/chat.queries';
@@ -376,6 +376,35 @@ interface StoryQueryDataOptions {
 	deferRefresh?: boolean;
 	/** Same, but only for a story that was never cached, so going live does not block on its first refresh. */
 	deferFirstRefresh?: boolean;
+}
+
+export type StoryDataSource = Pick<DBStory, 'id' | 'chatId' | 'slug' | 'isLive' | 'cacheSchedule'>;
+
+/** The rows a story's readers get: a chat story without live rows shows its saved rows, filled in from its chat. */
+export async function getStoryReaderQueryData(
+	story: StoryDataSource,
+	code: string,
+	options: StoryQueryDataOptions = {},
+): Promise<StoryQueryDataResult> {
+	if (!story.chatId) {
+		return getStandaloneStoryLiveQueryData(story.id, code, story.isLive, story.cacheSchedule, options);
+	}
+	const storyData = await getStoryQueryData(
+		story.chatId,
+		story.slug,
+		code,
+		story.isLive,
+		story.cacheSchedule,
+		options,
+	);
+	if (!storyData.allowsPersistedFallback) {
+		return storyData;
+	}
+	const cache = await storyQueries.getStoryDataCacheByStoryId(story.id);
+	return {
+		...storyData,
+		queryData: await backfillMissingQueryData(code, cache?.queryData ?? null, { chatId: story.chatId }),
+	};
 }
 
 export async function getStoryQueryData(

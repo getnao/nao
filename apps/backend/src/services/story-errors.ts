@@ -1,18 +1,14 @@
+import { redactSecrets } from '@nao/shared/secret-redaction';
 import { STORY_OFFLINE_QUERY_MESSAGE, type StoryQueryResult } from '@nao/shared/story-app';
 import { type Segment, splitCodeIntoSegments } from '@nao/shared/story-segments';
 
-import type { DBStory } from '../db/abstractSchema';
 import * as activityQueries from '../queries/activity.queries';
-import * as storyQueries from '../queries/story.queries';
 import { describeError } from '../utils/logger';
 import { themeFontStylesheets } from '../utils/story-headless-page';
-import { backfillMissingQueryData } from '../utils/story-query-data';
 import { renderStoryScreenshot } from '../utils/story-screenshot';
 import { getLatestCustomStoryVersionByStoryId } from './custom-story';
 import { buildCustomStoryDocumentByStoryId } from './custom-story-export';
-import { getStandaloneStoryLiveQueryData, getStoryQueryData, type StoryQueryData } from './live-story';
-
-export type ClassicStoryDataSource = Pick<DBStory, 'id' | 'chatId' | 'slug' | 'isLive' | 'cacheSchedule'>;
+import { getStoryReaderQueryData, type StoryDataSource, type StoryQueryData } from './live-story';
 
 type DataBlock = { label: string; queryId: string; columns: string[] };
 
@@ -35,7 +31,7 @@ export async function checkCustomStoryRender(
 			...(blank ? ['The story rendered a blank first screen.'] : []),
 			...runtimeErrors.filter(isStoryError).map((error) => `Runtime error: ${error}`),
 			...blockErrors.filter(isStoryError).map((error) => `Data block error: ${error}`),
-		].map(describeStoryError);
+		].map(redactSecrets);
 	} catch (error) {
 		const message = describeError(error);
 		return [
@@ -52,14 +48,14 @@ export async function checkCustomStoryRender(
  * are reported.
  */
 export async function checkClassicStoryData(
-	story: ClassicStoryDataSource,
+	story: StoryDataSource,
 	code: string,
 	sameTurnQueryData: StoryQueryData = {},
 ): Promise<string[]> {
 	try {
-		const stored = await loadStoredStoryQueryData(story, code);
-		return findStoryDataErrors(code, { ...stored, ...sameTurnQueryData })
-			.map(describeStoryError)
+		const { queryData } = await getStoryReaderQueryData(story, code, { deferRefresh: true });
+		return findStoryDataErrors(code, { ...queryData, ...sameTurnQueryData })
+			.map(redactSecrets)
 			.filter(unique);
 	} catch (error) {
 		return [`Story data check failed: ${describeError(error)}`];
@@ -75,27 +71,7 @@ export async function getStoryRefreshErrors(storyId: string): Promise<string[]> 
 		failure.payload?.steps?.flatMap((step) =>
 			step.status === 'failed' ? [`${step.kind} "${step.id}": ${step.error ?? 'failed'}`] : [],
 		) ?? [];
-	return [failure.errorMessage, ...failedSteps].map(describeStoryError).filter(unique);
-}
-
-async function loadStoredStoryQueryData(story: ClassicStoryDataSource, code: string): Promise<StoryQueryData> {
-	const options = { deferRefresh: true };
-	if (!story.chatId) {
-		const { queryData } = await getStandaloneStoryLiveQueryData(
-			story.id,
-			code,
-			story.isLive,
-			story.cacheSchedule,
-			options,
-		);
-		return queryData ?? {};
-	}
-	const result = await getStoryQueryData(story.chatId, story.slug, code, story.isLive, story.cacheSchedule, options);
-	if (!result.allowsPersistedFallback) {
-		return result.queryData ?? {};
-	}
-	const cache = await storyQueries.getStoryDataCacheByStoryId(story.id);
-	return (await backfillMissingQueryData(code, cache?.queryData ?? null, { chatId: story.chatId })) ?? {};
+	return [failure.errorMessage, ...failedSteps].map(redactSecrets).filter(unique);
 }
 
 function findStoryDataErrors(code: string, queryData: StoryQueryData): string[] {
@@ -167,10 +143,6 @@ function dataBlock(kind: string, title: string, queryId: string, columns: (strin
  */
 function isStoryError(error: string): boolean {
 	return !error.includes(STORY_OFFLINE_QUERY_MESSAGE);
-}
-
-function describeStoryError(error: string): string {
-	return describeError(new Error(error));
 }
 
 function isBrowserUnavailable(message: string): boolean {

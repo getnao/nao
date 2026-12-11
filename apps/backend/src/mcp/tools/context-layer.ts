@@ -407,7 +407,7 @@ function registerContextStoryTools(server: McpServer, ctx: McpContext): void {
 					url: storyUrl(story.id),
 					chatUrl: storyChatUrl(story),
 					...savedLive,
-					...(await savedStoryRenderErrors(story.id, code)),
+					...(await savedStoryChecks(story.id, code)),
 				};
 				const result = await buildStoryMcpResultWithSandbox(output, ctx, code, story.chatId);
 				return offerFolders ? withFolderChoice(result, ctx) : result;
@@ -517,7 +517,7 @@ function registerContextStoryTools(server: McpServer, ctx: McpContext): void {
 				url: storyUrl(story.id),
 				chatUrl: storyChatUrl(story),
 				...savedLive,
-				...(await savedStoryRenderErrors(story.id, newCode)),
+				...(await savedStoryChecks(story.id, newCode)),
 			};
 			return buildStoryMcpResultWithSandbox(output, ctx, newCode, effectiveChatId);
 		},
@@ -525,16 +525,20 @@ function registerContextStoryTools(server: McpServer, ctx: McpContext): void {
 }
 
 /** Read back after the live settings are saved, so the check reads the rows the story's readers get. */
-async function savedStoryRenderErrors(storyId: string, code: string): Promise<{ renderErrors?: string[] }> {
+async function savedStoryChecks(
+	storyId: string,
+	code: string,
+): Promise<{ renderErrors?: string[]; templateWarnings?: string[] }> {
 	const story = await storyQueries.getStoryById(storyId);
 	if (!story) {
 		return {};
 	}
-	const renderErrors = [
-		...(await checkClassicStoryData(story, code)),
-		...(await savedStoryTemplateWarnings(story, code)),
-	];
-	return renderErrors.length > 0 ? { renderErrors } : {};
+	const renderErrors = await checkClassicStoryData(story, code);
+	const templateWarnings = await savedStoryTemplateWarnings(story, code);
+	return {
+		...(renderErrors.length > 0 && { renderErrors }),
+		...(templateWarnings.length > 0 && { templateWarnings }),
+	};
 }
 
 async function savedStoryTemplateWarnings(story: DBStory, code: string): Promise<string[]> {
@@ -543,7 +547,7 @@ async function savedStoryTemplateWarnings(story: DBStory, code: string): Promise
 		const warnings = await getSavedStoryTemplateWarnings(story, code, Object.keys(cache?.queryData ?? {}));
 		return warnings.map(redactSecrets);
 	} catch (error) {
-		return [`Story template check failed: ${redactSecrets(describeError(error))}`];
+		return [`Story template check failed: ${describeError(error)}`];
 	}
 }
 

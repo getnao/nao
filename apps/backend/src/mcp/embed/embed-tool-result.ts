@@ -60,7 +60,13 @@ export const STORY_OUTPUT_SCHEMA = {
 		.array(z.string())
 		.optional()
 		.describe(
-			'Problems in the saved story: runtime and data-block errors of a custom story; for a classic story, charts and maps using columns their query does not return, unknown query ids and invalid filters. Fix them with `update_story`.',
+			'Errors in the saved story: runtime and data-block errors of a custom story, or charts and maps of a classic story using columns their query does not return. Fix them with `update_story`.',
+		),
+	templateWarnings: z
+		.array(z.string())
+		.optional()
+		.describe(
+			'Classic stories only: unknown query ids, incomplete maps and invalid filters. Fix them with `update_story`.',
 		),
 	code: z.string().nullable().optional().describe('`get_story` only: the markdown of the latest version.'),
 	embedUrl: z
@@ -97,6 +103,7 @@ export function buildStoryToolResult(
 	});
 
 	const renderErrors = Array.isArray(output.renderErrors) ? (output.renderErrors as string[]) : [];
+	const templateWarnings = Array.isArray(output.templateWarnings) ? (output.templateWarnings as string[]) : [];
 	const result = buildEmbedToolResult({
 		kind: 'story',
 		title,
@@ -107,11 +114,13 @@ export function buildStoryToolResult(
 			...slimPayload,
 			...(output.live !== undefined && { live: output.live }),
 			...(renderErrors.length > 0 && { renderErrors }),
+			...(templateWarnings.length > 0 && { templateWarnings }),
 		},
 		sandboxHtml: options?.sandboxStoryHtml,
 	});
-	if (renderErrors.length > 0) {
-		result.content.push({ type: 'text', text: describeRenderErrors(title, String(output.id), renderErrors) });
+	const problems = [...renderErrors, ...templateWarnings];
+	if (problems.length > 0) {
+		result.content.push({ type: 'text', text: describeStoryProblems(title, String(output.id), problems) });
 	}
 	return result;
 }
@@ -137,13 +146,13 @@ function describeCustomStoryResult(output: CustomStoryMcpToolPayload): string {
 		return `**${output.title}** is a draft and is not published yet. Edit its \`sourceFiles\`, then send them to \`update_story\` with story_id "${output.id}" to publish it.`;
 	}
 	if (output.renderErrors?.length) {
-		return describeRenderErrors(output.title, output.id, output.renderErrors);
+		return describeStoryProblems(output.title, output.id, output.renderErrors);
 	}
 	return `**${output.title}**\n\n[Open in nao](${output.url})`;
 }
 
-function describeRenderErrors(title: string, storyId: string, renderErrors: string[]): string {
-	const errors = renderErrors.map((error) => `- ${error}`).join('\n');
+function describeStoryProblems(title: string, storyId: string, problems: string[]): string {
+	const errors = problems.map((problem) => `- ${problem}`).join('\n');
 	return `**${title}** is saved, but has these problems:\n${errors}\n\nFix them and call \`update_story\` with story_id "${storyId}".`;
 }
 
