@@ -22,7 +22,7 @@ env:
     CLOUD_DOMAIN: app.getnao.io
     CLOUD_BLUE_PORT: 5050
     CLOUD_GREEN_PORT: 5051
-    DRONE_SSH_VERSION: "1.8.4"
+    DRONE_SSH_VERSION: '1.8.4'
 
 jobs:
     build:
