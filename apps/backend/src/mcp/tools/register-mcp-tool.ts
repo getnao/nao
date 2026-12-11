@@ -17,16 +17,24 @@ import { type LoggedToolHandler, type McpContext, type ToolHandler, type ToolRes
 import { runAgentTool } from './run-agent-tool';
 
 /** Lets MCP clients skip the approval prompt for tools that only read. */
-export const READ_ONLY_TOOL: ToolAnnotations = { readOnlyHint: true };
+export const READ_ONLY_CLOSED_WORLD_TOOL: RequiredToolAnnotations = {
+	readOnlyHint: true,
+	destructiveHint: false,
+	idempotentHint: true,
+	openWorldHint: false,
+};
+
+type RequiredToolAnnotations = ToolAnnotations &
+	Required<Pick<ToolAnnotations, 'readOnlyHint' | 'destructiveHint' | 'idempotentHint' | 'openWorldHint'>>;
 
 export interface RegisterMcpToolOptions {
 	name: string;
-	title?: string;
+	title: string;
 	description: string;
 	inputSchema?: unknown;
 	outputSchema?: unknown;
 	_meta?: Record<string, unknown>;
-	annotations?: ToolAnnotations;
+	annotations: RequiredToolAnnotations;
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
 	handler: LoggedToolHandler<any>;
 	errorMessage?: (error: unknown) => string;
@@ -35,12 +43,12 @@ export interface RegisterMcpToolOptions {
 export interface WrapAgentToolOptions<TAgentInput, TOutput, TMcpInput = TAgentInput> {
 	name: string;
 	agentTool: Tool<TAgentInput, TOutput>;
-	title?: string;
+	title: string;
 	description?: string;
 	inputSchema?: unknown;
 	outputSchema?: unknown;
 	_meta?: Record<string, unknown>;
-	annotations?: ToolAnnotations;
+	annotations: RequiredToolAnnotations;
 	mapInput?: (input: TMcpInput) => TAgentInput;
 	resolveChatId?: (input: TMcpInput) => string | null;
 	formatResult?: (args: { input: TMcpInput; output: TOutput; callLogId: string }) => Promise<ToolResult> | ToolResult;

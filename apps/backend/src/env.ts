@@ -389,6 +389,7 @@ const baseRawEnvSchema = z.object({
 		.transform((val) => val?.trim() || undefined)
 		.pipe(z.string().min(32).optional()),
 	NAO_MANAGED_OPENAI_API_KEY: optionalNonEmptyString,
+	OPENAI_APPS_CHALLENGE_TOKEN: optionalNonEmptyString,
 	/** Base URL of the optional private service that allows, blocks or holds nao cloud signups; needs the token, unreachable means allowed. */
 	SIGNUP_SCREENING_URL: optionalNonEmptyString.pipe(z.url().optional()),
 	SIGNUP_SCREENING_TOKEN: optionalNonEmptyString,

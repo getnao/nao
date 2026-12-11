@@ -26,7 +26,7 @@ import { APP_PREVIEW_TOOL_NAME } from '../embed/ui-resources';
 import type { McpContext, ToolResult } from '../logging';
 import { chatUrl, storyUrl } from '../urls';
 import { fetchLatestStoryVersion, resolveChartChatId, resolveReadableStory } from './helpers';
-import { READ_ONLY_TOOL, registerMcpTool } from './register-mcp-tool';
+import { READ_ONLY_CLOSED_WORLD_TOOL, registerMcpTool } from './register-mcp-tool';
 
 /** Past this, the preview is too heavy to pass through the host to the app view; nao shows it instead. */
 const MAX_APP_PREVIEW_BYTES = 5 * 1024 * 1024;
@@ -38,7 +38,7 @@ const MAX_APP_PREVIEW_BYTES = 5 * 1024 * 1024;
 export function registerAppPreviewTool(server: McpServer, ctx: McpContext, customBoundaries: CustomBoundarySet[]) {
 	registerMcpTool(server, ctx, {
 		name: APP_PREVIEW_TOOL_NAME,
-		annotations: READ_ONLY_TOOL,
+		annotations: READ_ONLY_CLOSED_WORLD_TOOL,
 		title: 'Get App Preview',
 		description:
 			'Internal to the nao app view, which calls it to render a story, chart or map. Never call it yourself.',

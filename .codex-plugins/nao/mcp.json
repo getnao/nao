@@ -1,0 +1,22 @@
+{
+	"$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+	"mcpServers": {
+		"nao": {
+			"type": "streamable-http",
+			"url": "https://app.getnao.io/mcp",
+			"extensions": {
+				"com.openai": {
+					"auth": {
+						"type": "oauth",
+						"authorizationUrl": "https://app.getnao.io/api/auth/oauth2/authorize",
+						"tokenUrl": "https://app.getnao.io/api/auth/oauth2/token",
+						"registrationUrl": "https://app.getnao.io/api/auth/oauth2/register",
+						"client": {
+							"mode": "dcr"
+						}
+					}
+				}
+			}
+		}
+	}
+}
