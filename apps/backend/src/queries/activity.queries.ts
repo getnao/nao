@@ -1,4 +1,4 @@
-import { aliasedTable, and, desc, eq, inArray, lte, ne, notExists, or, sql } from 'drizzle-orm';
+import { aliasedTable, and, desc, eq, gt, inArray, lte, ne, notExists, or, sql } from 'drizzle-orm';
 
 import s, {
 	type ActivityTrigger,
@@ -248,6 +248,24 @@ export const failActivity = async (
 		.set({ status: 'failed', completedAt: new Date(), errorMessage, ...(payload !== undefined && { payload }) })
 		.where(and(eq(s.activity.id, activityId), eq(s.activity.status, 'running')))
 		.execute();
+};
+
+/** Only a refresh that ran to completion counts: saving a story through MCP rewrites its cached rows without one. */
+export const hasStoryRefreshSucceededSince = async (storyId: string, since: Date): Promise<boolean> => {
+	const [refresh] = await db
+		.select({ id: s.activity.id })
+		.from(s.activity)
+		.where(
+			and(
+				eq(s.activity.storyId, storyId),
+				eq(s.activity.type, 'story.refreshed'),
+				eq(s.activity.status, 'completed'),
+				gt(s.activity.completedAt, since),
+			),
+		)
+		.limit(1)
+		.execute();
+	return Boolean(refresh);
 };
 
 export const getLatestStoryRefreshFailure = async (

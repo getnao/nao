@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
 	updateJobPayload: vi.fn(),
 	getRunningAgent: vi.fn(),
 	isRunningElsewhere: vi.fn(),
+	hasStoryRefreshSucceededSince: vi.fn(),
 }));
 
 vi.mock('../../src/queries/story.queries', () => ({
@@ -20,6 +21,9 @@ vi.mock('../../src/queries/story.queries', () => ({
 	getLatestVersionByStoryId: mocks.getLatestVersionByStoryId,
 	getStoryProjectId: vi.fn(),
 	getStoryOwnerId: vi.fn(),
+}));
+vi.mock('../../src/queries/activity.queries', () => ({
+	hasStoryRefreshSucceededSince: mocks.hasStoryRefreshSucceededSince,
 }));
 vi.mock('../../src/queries/chat.queries', () => ({
 	upsertMessage: mocks.upsertMessage,
@@ -65,6 +69,7 @@ const STORY = {
 	isLive: true,
 	archivedAt: null,
 	autoFixRefreshFailures: true,
+	autoFixAttemptedAt: new Date('2026-12-01T00:00:00Z'),
 	projectId: 'project-1',
 	userId: 'owner-1',
 };
@@ -81,6 +86,7 @@ describe('automatic story fix', () => {
 		mocks.refreshStoryManually.mockResolvedValue(undefined);
 		mocks.getRunningAgent.mockReturnValue(undefined);
 		mocks.isRunningElsewhere.mockResolvedValue(false);
+		mocks.hasStoryRefreshSucceededSince.mockResolvedValue(false);
 	});
 
 	it.each([
@@ -148,6 +154,17 @@ describe('automatic story fix', () => {
 		expect(mocks.notifyStoryAutoFix).toHaveBeenCalledWith(
 			expect.objectContaining({ outcome: 'fixed', summary: expect.stringContaining('interrupted') }),
 		);
+	});
+
+	it('does nothing once a refresh succeeded since the fix was queued', async () => {
+		mocks.getLatestVersionByStoryId.mockResolvedValue({ version: 1 });
+		mocks.hasStoryRefreshSucceededSince.mockResolvedValue(true);
+
+		await storyAutoFixHandler({ storyId: 'story-1', errorMessage: ERROR }, jobCreatedAgo(0));
+
+		expect(mocks.hasStoryRefreshSucceededSince).toHaveBeenCalledWith('story-1', STORY.autoFixAttemptedAt);
+		expect(mocks.createAgent).not.toHaveBeenCalled();
+		expect(mocks.notifyStoryAutoFix).not.toHaveBeenCalled();
 	});
 
 	it('defers the fix, before checking the budget, while the story chat answers the owner', async () => {

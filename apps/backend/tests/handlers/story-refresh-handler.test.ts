@@ -10,7 +10,7 @@ const mocks = vi.hoisted(() => ({
 	recordDeliverySkippedByRefresh: vi.fn(),
 	refreshStoryForActivity: vi.fn(),
 	warmStoryFilterOptionsByStoryId: vi.fn(),
-	getStoryDataCachedAt: vi.fn(),
+	hasStoryRefreshSucceededSince: vi.fn(),
 	recordStoryAutoFixAttempt: vi.fn(),
 	enqueueOnce: vi.fn(),
 }));
@@ -19,7 +19,6 @@ vi.mock('../../src/queries/story.queries', () => ({
 	getStoryById: mocks.getStoryById,
 	getStoryProjectId: mocks.getStoryProjectId,
 	getStoryOwnerId: mocks.getStoryOwnerId,
-	getStoryDataCachedAt: mocks.getStoryDataCachedAt,
 	recordStoryAutoFixAttempt: mocks.recordStoryAutoFixAttempt,
 }));
 vi.mock('../../src/queries/story-viewer-data-cache.queries', () => ({
@@ -27,6 +26,7 @@ vi.mock('../../src/queries/story-viewer-data-cache.queries', () => ({
 }));
 vi.mock('../../src/queries/activity.queries', () => ({
 	startStoryRefreshActivity: mocks.startStoryRefreshActivity,
+	hasStoryRefreshSucceededSince: mocks.hasStoryRefreshSucceededSince,
 }));
 vi.mock('../../src/services/live-story', () => ({
 	refreshStoryForActivity: mocks.refreshStoryForActivity,
@@ -137,31 +137,25 @@ describe('automatic fix of a failed scheduled refresh', () => {
 	});
 
 	it.each([
-		['tries a fix on the last retry', {}, lastAttempt, null, true],
+		['tries a fix on the last retry', {}, lastAttempt, false, true],
 		[
 			'tries again once a refresh succeeded since the last attempt',
 			{ autoFixAttemptedAt: attemptedAt },
 			lastAttempt,
-			new Date('2026-12-02T00:00:00Z'),
+			true,
 			true,
 		],
-		['waits for the last retry', {}, { attempts: 1, maxAttempts: 3 } as DBScheduledJob, null, false],
-		['stays off unless the owner turned it on', { autoFixRefreshFailures: false }, lastAttempt, null, false],
-		[
-			'tries only once per failure streak',
-			{ autoFixAttemptedAt: attemptedAt },
-			lastAttempt,
-			new Date('2026-11-30T00:00:00Z'),
-			false,
-		],
-	])('%s', async (_case, storyFields, job, refreshedAt, expected) => {
+		['waits for the last retry', {}, { attempts: 1, maxAttempts: 3 } as DBScheduledJob, false, false],
+		['stays off unless the owner turned it on', { autoFixRefreshFailures: false }, lastAttempt, false, false],
+		['tries only once per failure streak', { autoFixAttemptedAt: attemptedAt }, lastAttempt, false, false],
+	])('%s', async (_case, storyFields, job, refreshedSinceAttempt, expected) => {
 		mocks.getStoryById.mockResolvedValue({
 			...LIVE_STORY,
 			autoFixRefreshFailures: true,
 			autoFixAttemptedAt: null,
 			...storyFields,
 		});
-		mocks.getStoryDataCachedAt.mockResolvedValue(refreshedAt);
+		mocks.hasStoryRefreshSucceededSince.mockResolvedValue(refreshedSinceAttempt);
 
 		await expect(storyRefreshHandler({ storyId: 'story-1' }, job)).rejects.toThrow('revenue');
 
