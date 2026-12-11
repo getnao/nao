@@ -16,7 +16,12 @@ describe('compareTestData', () => {
 			expectedColumns: ['total'],
 		});
 
-		expect(verdict).toEqual({ passed: true, message: 'match', comparison: null });
+		expect(verdict).toEqual({
+			passed: true,
+			message: 'match (normalized)',
+			comparison: null,
+			decidedBy: 'normalized',
+		});
 	});
 
 	it('still detects a mismatch on formatted numbers', () => {
@@ -41,27 +46,27 @@ describe('compareTestData', () => {
 		expect(verdict.passed).toBe(false);
 	});
 
-	it('rounds floats to two decimals by default', () => {
+	it('does not round floats by default', () => {
 		const verdict = compareTestData({
 			actual: [{ value: 1.234, label: 'a' }],
 			expected: [{ value: 1.231, label: 'a' }],
 			expectedColumns: ['value', 'label'],
 		});
 
-		expect(verdict.passed).toBe(true);
+		expect(verdict.passed).toBe(false);
 	});
 
-	it('honours a custom number of decimals', () => {
+	it.each([1.234, '1.234'])('rounds floats only when decimals is set, for %j too', (actual) => {
 		const verdict = compareTestData(
 			{
-				actual: [{ value: 1.234 }],
+				actual: [{ value: actual }],
 				expected: [{ value: 1.231 }],
 				expectedColumns: ['value'],
 			},
-			{ rtol: 0, atol: 0, decimals: 3 },
+			{ rtol: 0, atol: 0, decimals: 2 },
 		);
 
-		expect(verdict.passed).toBe(false);
+		expect(verdict.passed).toBe(true);
 	});
 
 	it('reports the verification error when no data was produced', () => {
@@ -76,6 +81,7 @@ describe('compareTestData', () => {
 			passed: false,
 			message: 'Binder Error: column total does not exist',
 			comparison: null,
+			decidedBy: 'hard_failure',
 		});
 	});
 
@@ -92,17 +98,17 @@ describe('compareTestData', () => {
 			expectedColumns: ['country', 'revenue'],
 		});
 
-		expect(verdict).toEqual({ passed: true, message: 'match', comparison: null });
+		expect(verdict).toEqual({ passed: true, message: 'match', comparison: null, decidedBy: 'strict' });
 	});
 
-	it('matches numbers within tolerances', () => {
+	it('compares whole numbers exactly', () => {
 		const verdict = compareTestData({
 			actual: [{ count: 1000000 }],
 			expected: [{ count: 1000001 }],
 			expectedColumns: ['count'],
 		});
 
-		expect(verdict).toEqual({ passed: true, message: 'match (approximate)', comparison: null });
+		expect(verdict.passed).toBe(false);
 	});
 
 	it('fails on missing columns', () => {
@@ -135,14 +141,16 @@ describe('compareTestData', () => {
 		expect(verdict.message).toBe('row count: 1 vs 2');
 	});
 
-	it('handles empty results', () => {
-		expect(compareTestData({ actual: [], expected: [], expectedColumns: ['total'] }).message).toBe('both empty');
-		expect(compareTestData({ actual: [], expected: [{ total: 1 }], expectedColumns: ['total'] }).message).toBe(
-			'actual is empty',
-		);
-		expect(compareTestData({ actual: [{ total: 1 }], expected: [], expectedColumns: ['total'] }).message).toBe(
-			'expected is empty',
-		);
+	it.each([
+		{ actual: [], expected: [], passed: true, message: 'both empty' },
+		{ actual: [], expected: [{ total: 1 }], passed: false, message: 'actual is empty' },
+		{ actual: [{ total: 1 }], expected: [], passed: false, message: 'expected is empty' },
+		{ actual: [], expected: [{ id: 0, total: 0 }], passed: false, message: 'actual is empty' },
+		{ actual: [{ id: 0, total: 0 }], expected: [], passed: false, message: 'expected is empty' },
+	])('handles empty results: $message', ({ actual, expected, passed, message }) => {
+		const verdict = compareTestData({ actual, expected, expectedColumns: ['total'] });
+
+		expect(verdict).toMatchObject({ passed, message });
 	});
 
 	it('compares missing values as equal to each other only', () => {
@@ -179,7 +187,7 @@ describe('compareTestData', () => {
 			expectedColumns: ['order_month'],
 		});
 
-		expect(verdict).toEqual({ passed: true, message: 'match', comparison: null });
+		expect(verdict).toEqual({ passed: true, message: 'match', comparison: null, decidedBy: 'strict' });
 	});
 
 	it('writes timestamps one way but keeps their time of day', () => {
@@ -205,7 +213,12 @@ describe('compareTestData', () => {
 			expectedColumns: ['order_month', 'revenue'],
 		});
 
-		expect(verdict).toEqual({ passed: true, message: 'match', comparison: null });
+		expect(verdict).toEqual({
+			passed: true,
+			message: 'match (normalized)',
+			comparison: null,
+			decidedBy: 'normalized',
+		});
 	});
 
 	it('keeps comparing days when a date column is not only first days of months', () => {
@@ -216,6 +229,168 @@ describe('compareTestData', () => {
 		});
 
 		expect(verdict.passed).toBe(false);
+	});
+});
+
+type Rows = Record<string, unknown>[];
+type ComparisonCase = [name: string, passed: boolean, actual: Rows, expected: Rows];
+
+const singleCell = (name: string, actual: unknown, expected: unknown, passed: boolean): ComparisonCase => [
+	name,
+	passed,
+	[{ v: actual }],
+	[{ v: expected }],
+];
+
+function comparesAsPassed(actual: Rows, expected: Rows): boolean {
+	const expectedColumns = Object.keys(expected[0] ?? actual[0] ?? {});
+	return compareTestData({ actual, expected, expectedColumns }).passed;
+}
+
+describe('compareTestData tricky cases it already gets right', () => {
+	const cases: ComparisonCase[] = [
+		singleCell('a different label', 'One-time', 'Recurring', false),
+		singleCell('a percentage against its ratio', 12.5, 0.125, false),
+		singleCell('a wrong percentage string', '12.5%', 0.135, false),
+		singleCell('a k-suffixed amount', '1.2k', 1200, false),
+		singleCell('a different leading-zero code', '01234', '01235', false),
+		singleCell('a different year', 2019, 2018, false),
+		singleCell('a different month', '2018-05', '2018-04-01', false),
+		singleCell('a different time of day', '2018-04-01 12:30:00', '2018-04-01T12:31:00', false),
+		singleCell('a different boolean', false, true, false),
+		singleCell('a numeric NaN against null', Number.NaN, null, true),
+		['a different multiset of duplicates', false, [{ v: 1 }, { v: 1 }, { v: 2 }], [{ v: 1 }, { v: 2 }, { v: 2 }]],
+		[
+			'values swapped between rows when the label sorts first',
+			false,
+			[
+				{ country: 'DE', revenue: 20 },
+				{ country: 'FR', revenue: 10 },
+			],
+			[
+				{ country: 'DE', revenue: 10 },
+				{ country: 'FR', revenue: 20 },
+			],
+		],
+		[
+			'values swapped between rows when the amount sorts first',
+			false,
+			[
+				{ amount: 20, country: 'DE' },
+				{ amount: 10, country: 'FR' },
+			],
+			[
+				{ amount: 10, country: 'DE' },
+				{ amount: 20, country: 'FR' },
+			],
+		],
+		[
+			'an extra grand total row',
+			false,
+			[
+				{ c: 'DE', r: 10 },
+				{ c: 'FR', r: 20 },
+				{ c: 'Total', r: 30 },
+			],
+			[
+				{ c: 'DE', r: 10 },
+				{ c: 'FR', r: 20 },
+			],
+		],
+		[
+			'labels swapped between rows that differ only by case',
+			false,
+			[
+				{ k: 'a', v: 2 },
+				{ k: 'B', v: 1 },
+			],
+			[
+				{ k: 'A', v: 1 },
+				{ k: 'b', v: 2 },
+			],
+		],
+		singleCell('different decimal values', 16.89, 16.9, false),
+		singleCell('an ambiguous slash date', '01/04/2018', '2018-04-01', false),
+		singleCell('yes against a boolean', 'yes', true, false),
+		singleCell('object values with different casing', { label: 'Paris' }, { label: 'paris' }, false),
+		[
+			'labels that would merge when case is ignored',
+			false,
+			[{ v: 'Paris' }, { v: 'paris' }],
+			[{ v: 'paris' }, { v: 'paris' }],
+		],
+	];
+
+	it.each(cases)('%s: passed=%s', (_, passed, actual, expected) => {
+		expect(comparesAsPassed(actual, expected)).toBe(passed);
+	});
+});
+
+describe('compareTestData fixed normalization and safety cases', () => {
+	const cases: ComparisonCase[] = [
+		singleCell('label casing', 'One-time', 'one-time', true),
+		singleCell('trailing whitespace', 'FR ', 'FR', true),
+		singleCell('a percentage string against its ratio', '12.5%', 0.125, true),
+		singleCell('float noise on a former rounding boundary', 0.12500000000000003, 0.125, true),
+		singleCell('scientific notation', '1e5', 100000, true),
+		singleCell('an accounting negative', '(1,234)', -1234, true),
+		singleCell('DuckDB NaN text against null', 'NaN', null, true),
+		singleCell('a boolean against its text', true, 'true', true),
+		singleCell('the DuckDB +00 offset', '2018-04-01 00:00:00+00', '2018-04-01T00:00:00+00:00', true),
+		singleCell('the same instant at another offset', '2018-04-01T02:00:00+02:00', '2018-04-01T00:00:00Z', true),
+		singleCell(
+			'the same sub-millisecond instant at another offset',
+			'2018-04-01T01:00:00.1234+01:00',
+			'2018-04-01T00:00:00.1234Z',
+			true,
+		),
+		singleCell(
+			'instants a fraction of a millisecond apart',
+			'2018-04-01T01:00:00.1234+01:00',
+			'2018-04-01T02:00:00.1239+02:00',
+			false,
+		),
+		singleCell('a long whole number as text', '100000', 100000, true),
+		singleCell('a month name', 'April 2018', '2018-04-01', true),
+		singleCell('a quarter label', '2018-Q1', '2018-01-01', true),
+		singleCell('a year number', 2018, '2018-01-01', true),
+		singleCell('an ISO week', '2018-W14', '2018-04-02', true),
+		singleCell('object key order', { a: 1, b: 2 }, { b: 2, a: 1 }, true),
+		[
+			'rows paired by labels before the tolerance check',
+			true,
+			[
+				{ amount: 100.0000004, region: 'East' },
+				{ amount: 200.0000002, region: 'West' },
+			],
+			[
+				{ amount: 100, region: 'East' },
+				{ amount: 200, region: 'West' },
+			],
+		],
+		singleCell('a sign flip on a small rate', -0.003, 0.003, false),
+		singleCell('an integer zero against a small rate', 0, 0.004, false),
+		singleCell('an id off by one', 100001, 100000, false),
+		singleCell('a date key a month off', 20180501, 20180401, false),
+		['a postal code off by one', false, [{ v: '110002' }, { v: null }], [{ v: '110001' }, { v: null }]],
+		['a nullable id as text', true, [{ v: '110001' }, { v: null }], [{ v: 110001 }, { v: null }]],
+		['a nullable id as text off by one', false, [{ v: '110002' }, { v: null }], [{ v: 110001 }, { v: null }]],
+		['a nullable id off by one', false, [{ v: 110002 }, { v: null }], [{ v: 110001 }, { v: null }]],
+		singleCell('an id beyond float precision', '9007199254740993', 9007199254740992, false),
+		singleCell('a decimal with more than 15 digits as text', '0.30000000000000004', 0.30000000000000004, true),
+		['a month column with nulls', true, [{ v: '2018-04' }, { v: null }], [{ v: '2018-04-01' }, { v: null }]],
+		singleCell('an ambiguous comma number', '1,234', 1234, false),
+		[
+			'a European decimal column read consistently',
+			false,
+			[{ v: '1,234' }, { v: '2,5' }],
+			[{ v: 1234 }, { v: 2.5 }],
+		],
+		['rows without columns against no rows', false, [{}, {}], []],
+	];
+
+	it.each(cases)('%s: passed=%s', (_, passed, actual, expected) => {
+		expect(comparesAsPassed(actual, expected)).toBe(passed);
 	});
 });
 
@@ -255,7 +430,7 @@ describe('buildTestDataDiff', () => {
 			expectedColumns: ['order_month'],
 		});
 
-		expect(diff?.rows).toEqual([{ expected: ['2018-04'], actual: ['2018-04'], statuses: ['match'] }]);
+		expect(diff?.rows).toEqual([{ expected: ['2018-04-01'], actual: ['2018-04-01'], statuses: ['match'] }]);
 	});
 
 	it('pairs the rows in the order the verdict compares them, columns as the test declares them', () => {
@@ -280,7 +455,7 @@ describe('buildTestDataDiff', () => {
 			isTruncated: false,
 			rows: [
 				{ expected: [210, 'feb'], actual: [200, 'feb'], statuses: ['differ', 'match'] },
-				{ expected: [100, 'jan'], actual: [100, 'jan'], statuses: ['match', 'match'] },
+				{ expected: [100, 'jan'], actual: [100.004, 'jan'], statuses: ['differ', 'match'] },
 			],
 		});
 	});
@@ -331,6 +506,22 @@ describe('buildTestDataDiff', () => {
 			{ expected: ['jan', 100], actual: ['jan', 100], statuses: ['match', 'match'] },
 			{ expected: ['mar', 300], actual: ['mar', 300], statuses: ['match', 'match'] },
 			{ expected: null, actual: ['may', 500], statuses: null },
+		]);
+	});
+
+	it('lines up identical rows by their labels when a number column sorts first by name', () => {
+		const diff = buildTestDataDiff({
+			actual: [{ amount: 10, region: 'B' }],
+			expected: [
+				{ amount: 20, region: 'A' },
+				{ amount: 10, region: 'B' },
+			],
+			expectedColumns: [],
+		});
+
+		expect(diff?.rows).toEqual([
+			{ expected: [20, 'a'], actual: null, statuses: null },
+			{ expected: [10, 'b'], actual: [10, 'b'], statuses: ['match', 'match'] },
 		]);
 	});
 

@@ -2,9 +2,20 @@ import type { SemanticLayerMode } from '@nao/shared/types';
 
 import { executeQuery } from '../agents/tools/execute-sql';
 import { getAgentSettings, getUserRoleInProject, retrieveProjectById } from '../queries/project.queries';
-import type { TestAssertion, TestComparisonTolerances, TestModel, TestVerdict } from '../types/test-run';
+import type { ModelCosts } from '../types/llm';
+import type {
+	TestAssertion,
+	TestCheckResult,
+	TestComparisonTolerances,
+	TestJudgeCheck,
+	TestJudgeCheckResult,
+	TestModel,
+	TestVerdict,
+} from '../types/test-run';
+import { MAX_TEST_JUDGE_ROWS } from '../types/test-run';
 import type { ToolContext } from '../types/tools';
 import { evaluateTestVerdict, type TestVerification } from '../utils/test-verdict';
+import { getErrorMessage } from '../utils/utils';
 import type { AgentRunResult } from './agent';
 import { getProjectRuntimeEnvVars } from './project-runtime-env';
 import { resolveSemanticLayerMode } from './semantic-layer.service';
@@ -18,6 +29,8 @@ interface TestAttemptInput {
 	sql?: string | null;
 	databaseId?: string | null;
 	assertions: TestAssertion[];
+	dataCheckId?: string | null;
+	judges?: TestJudgeCheck[];
 	tolerances?: TestComparisonTolerances;
 }
 
@@ -35,8 +48,10 @@ export async function evaluateTestAttempt(input: {
 	result: AgentRunResult;
 	/** Writes the query that checks the answer, at its reasoning effort when it has one. */
 	verificationModel?: TestModel;
+	/** Prices the judges when the project does not know the verification model's prices. */
+	costs?: ModelCosts;
 }): Promise<TestAttemptEvaluation> {
-	const { projectId, userId, test, result, verificationModel } = input;
+	const { projectId, userId, test, result, verificationModel, costs } = input;
 	const toolCalls = TestAgentService.extractToolCalls(result);
 
 	let verification: TestAttemptEvaluation['verification'];
@@ -62,10 +77,146 @@ export async function evaluateTestAttempt(input: {
 		assertions: test.assertions,
 		toolCalls,
 		hasReferenceSql: Boolean(test.sql),
+		dataCheckId: test.dataCheckId,
 		verification: verification ?? null,
 		tolerances: test.tolerances,
 	});
-	return { toolCalls, verification, verdict };
+	const judgedVerdict = await evaluateJudges({
+		projectId,
+		userId,
+		test,
+		result,
+		verification,
+		verdict,
+		verificationModel,
+		costs,
+	});
+	return { toolCalls, verification, verdict: judgedVerdict };
+}
+
+async function evaluateJudges(input: {
+	projectId: string;
+	userId: string;
+	test: TestAttemptInput;
+	result: AgentRunResult;
+	verification: TestAttemptEvaluation['verification'];
+	verdict: TestVerdict;
+	verificationModel?: TestModel;
+	costs?: ModelCosts;
+}): Promise<TestVerdict> {
+	const judges = input.test.judges ?? [];
+	if (judges.length === 0) {
+		return input.verdict;
+	}
+
+	const baseChecks = input.verdict.checks ?? [];
+	const hardFailure = baseChecks.some(
+		(check) =>
+			(check.type === 'tool' && !check.passed) || (check.type === 'data' && check.decidedBy === 'hard_failure'),
+	);
+	const judgeResults: TestJudgeCheckResult[] = [];
+	const costs: (number | null)[] = [];
+
+	for (const judge of judges) {
+		const reviewed = judge.reviews
+			? baseChecks.find(
+					(check): check is Extract<TestCheckResult, { type: 'data' }> =>
+						check.type === 'data' && check.id === judge.reviews,
+				)
+			: undefined;
+		if (judge.when === 'failed' && reviewed?.passed) {
+			judgeResults.push(toJudgeResult(judge, 'skipped', 'The reviewed check passed.'));
+			continue;
+		}
+		if (hardFailure) {
+			judgeResults.push(toJudgeResult(judge, 'not_judged', 'A required check failed before judging.'));
+			continue;
+		}
+		if (
+			judge.reviews &&
+			(!input.verification ||
+				input.verification.data === null ||
+				input.verification.data.length > MAX_TEST_JUDGE_ROWS ||
+				input.verification.expectedData.length > MAX_TEST_JUDGE_ROWS)
+		) {
+			judgeResults.push(toJudgeResult(judge, 'not_judged', 'The reviewed answer is too large to judge.'));
+			continue;
+		}
+
+		try {
+			const judged = await testAgentService.runJudge(
+				input.projectId,
+				input.userId,
+				{
+					question: input.test.prompt,
+					rule: judge.rule,
+					responseText: input.result.text,
+					...(judge.reviews &&
+						input.verification && {
+							actualData: input.verification.data ?? [],
+							expectedData: input.verification.expectedData,
+							differences: input.verdict.comparison,
+						}),
+				},
+				input.verificationModel,
+				input.costs,
+			);
+			costs.push(judged.cost);
+			judgeResults.push(toJudgeResult(judge, judged.passed ? 'passed' : 'failed', judged.reason));
+		} catch (error) {
+			judgeResults.push(
+				toJudgeResult(
+					judge,
+					'not_judged',
+					`The judge could not run: ${getErrorMessage(error) ?? 'Unknown error'}`,
+				),
+			);
+		}
+	}
+
+	const checks: TestCheckResult[] = [...baseChecks, ...judgeResults];
+	const strictPassed = input.verdict.strictPassed ?? input.verdict.passed;
+	const failedData = baseChecks.find((check) => check.type === 'data' && !check.passed);
+	const reviewingResults = failedData?.id
+		? judgeResults.filter((check) => check.reviews === failedData.id && check.status !== 'skipped')
+		: [];
+	const dataWasRescued =
+		Boolean(failedData) &&
+		reviewingResults.length > 0 &&
+		reviewingResults.every((check) => check.status === 'passed');
+	const basePassedWithoutData = baseChecks.every(
+		(check) => check.type === 'data' || check.type === 'judge' || check.passed,
+	);
+	const judgesPassed = judgeResults.every((check) => check.status === 'passed' || check.status === 'skipped');
+	const passed = basePassedWithoutData && (!failedData || dataWasRescued) && judgesPassed;
+	const judgeReasons = judgeResults
+		.filter((check) => check.status !== 'skipped')
+		.map((check) => `judge ${check.status}: ${check.reason}`)
+		.join('; ');
+	const knownCosts = costs.filter((cost): cost is number => cost !== null);
+
+	return {
+		...input.verdict,
+		passed,
+		strictPassed,
+		message: [input.verdict.message, judgeReasons].filter(Boolean).join('; '),
+		checks,
+		judgeCost: knownCosts.length > 0 ? knownCosts.reduce((total, cost) => total + cost, 0) : null,
+	};
+}
+
+function toJudgeResult(
+	judge: TestJudgeCheck,
+	status: TestJudgeCheckResult['status'],
+	reason: string,
+): TestJudgeCheckResult {
+	return {
+		type: 'judge',
+		...(judge.id && { id: judge.id }),
+		...(judge.reviews && { reviews: judge.reviews }),
+		status,
+		reason,
+	};
 }
 
 /** Runs the reference SQL of a test as a run would, to show the data the agent's answer must match. */
