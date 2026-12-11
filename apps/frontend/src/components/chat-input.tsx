@@ -14,7 +14,7 @@ import {
 	LockKeyhole,
 	SquarePlus,
 } from 'lucide-react';
-import { ALLOWED_IMAGE_MEDIA_TYPES, ATTACHMENT_ACCEPT } from '@nao/shared/attachments';
+import { ATTACHMENT_ACCEPT, IMAGE_ATTACHMENT_ACCEPT } from '@nao/shared/attachments';
 import { toStoryReferenceMentionId } from '@nao/shared';
 import { story } from '@nao/shared/tools';
 import { isModifierPressed } from '@nao/shared/keyboard-shortcut';
@@ -111,7 +111,6 @@ import { useIsCloud } from '@/hooks/use-nao-mode';
 
 const cycleModelShortcut = getShortcut('cycle-model').shortcut;
 const swapSteerQueueShortcut = getShortcut('swap-steer-queue').shortcut;
-const TRIAL_ATTACHMENT_ACCEPT = ALLOWED_IMAGE_MEDIA_TYPES.join(',');
 const TRIAL_DOCUMENTS_DISABLED_REASON = 'Documents can be attached once your project is set up. Images work now.';
 
 type ChatInputVariant = 'default' | 'onboarding';
@@ -907,7 +906,7 @@ function ChatInputBase({
 					<input
 						ref={attachmentUpload.fileInputRef}
 						type='file'
-						accept={isTrial ? TRIAL_ATTACHMENT_ACCEPT : ATTACHMENT_ACCEPT}
+						accept={isTrial ? IMAGE_ATTACHMENT_ACCEPT : ATTACHMENT_ACCEPT}
 						multiple
 						className='hidden'
 						onChange={attachmentUpload.handleFileInputChange}
