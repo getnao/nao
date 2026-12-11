@@ -1,3 +1,4 @@
+import { QUERY_TABLE_TAG, replaceQueryTableTag } from '@nao/shared/query-table';
 import type {
 	ChatFilterType,
 	ChatGroupBy,
@@ -989,6 +990,38 @@ export const renameChat = async (chatId: string, title: string): Promise<{ proje
 		.returning({ projectId: s.chat.projectId })
 		.execute();
 	return result;
+};
+
+/** Rewrites the latest copy of a query table tag in a chat's answers, and returns whether one held it. */
+export const replaceQueryTableTagInChat = async (
+	chatId: string,
+	previousTag: string,
+	nextTag: string,
+): Promise<boolean> => {
+	const parts = await db
+		.select({ id: s.messagePart.id, text: s.messagePart.text })
+		.from(s.messagePart)
+		.innerJoin(s.chatMessage, eq(s.messagePart.messageId, s.chatMessage.id))
+		.where(
+			and(
+				eq(s.chatMessage.chatId, chatId),
+				eq(s.chatMessage.role, 'assistant'),
+				isNull(s.chatMessage.supersededAt),
+				eq(s.messagePart.type, 'text'),
+				like(s.messagePart.text, `%<${QUERY_TABLE_TAG}%`),
+			),
+		)
+		.orderBy(desc(s.chatMessage.createdAt), desc(s.messagePart.order))
+		.execute();
+
+	for (const part of parts) {
+		const text = part.text ? replaceQueryTableTag(part.text, previousTag, nextTag) : null;
+		if (text !== null) {
+			await db.update(s.messagePart).set({ text }).where(eq(s.messagePart.id, part.id)).execute();
+			return true;
+		}
+	}
+	return false;
 };
 
 export const getOwnerOfChatAndMessage = async (chatId: string, messageId: string): Promise<string | undefined> => {

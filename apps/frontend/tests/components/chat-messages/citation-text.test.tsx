@@ -34,6 +34,12 @@ vi.mock('@/components/chat-messages/story-reference-card', () => ({
 	),
 }));
 
+vi.mock('@/components/chat-messages/query-table-tag', () => ({
+	QueryTableTag: ({ tag, table }: { tag: string; table: { query_id: string; limit?: number } }) => (
+		<div data-testid='query-table' data-tag={tag}>{`${table.query_id}:${table.limit ?? 'all'}`}</div>
+	),
+}));
+
 vi.mock('@/hooks/use-attachment-download', () => ({
 	useAttachmentDownload: () => ({ mutate: vi.fn(), isPending: false, error: null }),
 }));
@@ -374,6 +380,24 @@ describe('AssistantTextWithCitation', () => {
 
 		expect(screen.queryByTestId('story-card')).toBeNull();
 		expect(container.querySelector('code')?.textContent).toContain('<story-reference id="story-1">');
+	});
+
+	it.each([false, true])(
+		'renders a query table on its own line as a table between the text around it while streaming is %s',
+		(isStreaming) => {
+			const tag = '<query-table query_id="query_a" limit="5" />';
+			const { container } = renderAnswer(`Top regions:\n\n${tag}\n\nEMEA leads.`, isStreaming);
+
+			expect(screen.getByTestId('query-table').dataset.tag).toBe(tag);
+			expect(container.textContent).toBe('Top regions:query_a:5EMEA leads.');
+		},
+	);
+
+	it('keeps a query table inside a code block as code', () => {
+		const { container } = renderAnswer('```\n<query-table query_id="query_a" />\n```');
+
+		expect(screen.queryByTestId('query-table')).toBeNull();
+		expect(container.querySelector('code')?.textContent).toContain('<query-table query_id="query_a" />');
 	});
 
 	it.each([false, true])('renders Hebrew and Arabic answers right-to-left while streaming is %s', (isStreaming) => {

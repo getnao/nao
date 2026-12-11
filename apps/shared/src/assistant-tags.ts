@@ -1,4 +1,5 @@
 import { CITATION_TAG_REGEX, normalizeCitationMarkers } from './citation';
+import { QUERY_TABLE_TAG_REGEX } from './query-table';
 
 export const SAVED_FILE_TAG_REGEX = /<\/?saved-file[^>]*>/g;
 
@@ -18,7 +19,8 @@ export const stripAssistantTags = (text: string): string => {
 		.replace(CITATION_TAG_REGEX, '')
 		.replace(SAVED_FILE_TAG_REGEX, '')
 		.replace(CONTEXT_FILE_TAG_REGEX, '')
-		.replace(STORY_REFERENCE_TAG_REGEX, '');
+		.replace(STORY_REFERENCE_TAG_REGEX, '')
+		.replace(QUERY_TABLE_TAG_REGEX, '');
 };
 
 /** The existing stories an answer hands over, with the title the agent gave them, in order. */

@@ -16,6 +16,7 @@ import {
 	getQueryResultByQueryId,
 	listGroupedChats,
 	type PastChatFilters,
+	replaceQueryTableTagInChat,
 	saveEditedMessage,
 	searchPastChats,
 	softDeleteChat,
@@ -156,6 +157,49 @@ describe('a chat of several turns', () => {
 		const [chat] = await getChat(chatId);
 
 		expect(chat?.messages[1].feedback).toBeUndefined();
+	});
+});
+
+describe('a query table the user edits', () => {
+	const chatId = 'query-table-chat';
+	const tag = '<query-table query_id="query_a" />';
+	const turns = [
+		{ id: 'question-with-tag', role: 'user', text: `Show ${tag}` },
+		{ id: 'first-answer', role: 'assistant', text: `First:\n${tag}` },
+		{ id: 'latest-answer', role: 'assistant', text: `Latest:\n${tag}\nDone.` },
+	] as const;
+
+	beforeAll(async () => {
+		await db.insert(s.user).values({ id: 'query-table-user', name: 'User', email: 'query-table@example.com' });
+		await db.insert(s.project).values({ id: 'query-table-project', name: 'Sales', type: 'local', path: '/tmp' });
+		await db
+			.insert(s.chat)
+			.values({ id: chatId, userId: 'query-table-user', projectId: 'query-table-project', title: 'Sales' });
+		for (const [index, turn] of turns.entries()) {
+			await upsertMessage({ id: turn.id, chatId, role: turn.role, parts: [{ type: 'text', text: turn.text }] });
+			await db
+				.update(s.chatMessage)
+				.set({ createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, index)) })
+				.where(eq(s.chatMessage.id, turn.id));
+		}
+	});
+
+	it('rewrites the tag of the latest answer only', async () => {
+		const nextTag = '<query-table query_id="query_a" limit="5" />';
+
+		await expect(replaceQueryTableTagInChat(chatId, tag, nextTag)).resolves.toBe(true);
+		const messages = await getChatMessages(chatId);
+		expect(messages.map((message) => message.parts.map(textOf))).toEqual([
+			[`Show ${tag}`],
+			[`First:\n${tag}`],
+			[`Latest:\n${nextTag}\nDone.`],
+		]);
+	});
+
+	it('reports a tag no answer holds', async () => {
+		await expect(replaceQueryTableTagInChat(chatId, '<query-table query_id="query_b" />', tag)).resolves.toBe(
+			false,
+		);
 	});
 });
 

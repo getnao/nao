@@ -1,6 +1,7 @@
 import { sanitizeConditionalFormats } from '@nao/shared/conditional-formatting';
-import { Pencil } from 'lucide-react';
+import { Code, Pencil } from 'lucide-react';
 import { memo, useState } from 'react';
+import { StoryChartQueryView } from './story-chart-query';
 import { StoryEmbedFallback } from './story-embed-fallback';
 import type { ParsedTableBlock } from '@nao/shared/story-segments';
 
@@ -8,8 +9,10 @@ import { DataTableCard } from '@/components/data-table-card';
 import { TableFormatEditDialog } from '@/components/tool-calls/display-table-edit-dialog';
 import { Button } from '@/components/ui/button';
 import { useStoryEmbedData } from '@/contexts/story-embed-data';
+import { useStoryQuerySql } from '@/contexts/story-query-sql';
 import { useStoryTableEdit } from '@/contexts/story-table-edit';
 import { useSourceQuery } from '@/hooks/use-source-query';
+import { cn } from '@/lib/utils';
 
 export const StoryTableEmbed = memo(function StoryTableEmbed({
 	table,
@@ -21,6 +24,8 @@ export const StoryTableEmbed = memo(function StoryTableEmbed({
 	dragHandlePlacement?: 'leading' | 'trailing';
 }) {
 	const embedData = useStoryEmbedData();
+	const querySqlSource = useStoryQuerySql();
+	const [isShowingQuery, setIsShowingQuery] = useState(false);
 	const embedSourceData = embedData?.[table.queryId];
 	const { sourceData: agentSourceData } = useSourceQuery(embedSourceData ? undefined : table.queryId);
 	const sourceData = embedSourceData ?? agentSourceData;
@@ -37,19 +42,38 @@ export const StoryTableEmbed = memo(function StoryTableEmbed({
 	const columns = sourceData.columns ?? [];
 
 	return (
-		<DataTableCard
-			data={rows}
-			columns={columns}
-			title={table.title}
-			conditionalFormats={table.conditionalFormats}
-			leadingHeader={dragHandlePlacement === 'leading' ? dragHandle : undefined}
-			headerActions={
-				<>
-					{dragHandlePlacement === 'leading' ? null : dragHandle}
-					<StoryTableEditControls table={table} data={rows} columns={columns} />
-				</>
-			}
-		/>
+		<div className='flex flex-col gap-2'>
+			<DataTableCard
+				data={rows}
+				columns={columns}
+				title={table.title}
+				conditionalFormats={table.conditionalFormats}
+				leadingHeader={dragHandlePlacement === 'leading' ? dragHandle : undefined}
+				headerActions={
+					<>
+						{dragHandlePlacement === 'leading' ? null : dragHandle}
+						{querySqlSource && (
+							<Button
+								variant='ghost-muted'
+								size='icon-xs'
+								className={cn(
+									'hover:rounded-full hover:bg-accent/70',
+									isShowingQuery && 'rounded-full bg-accent/70',
+								)}
+								onClick={() => setIsShowingQuery((isShowing) => !isShowing)}
+								title={isShowingQuery ? 'Hide SQL query' : 'View SQL query'}
+							>
+								<Code className='size-3 text-muted-foreground/70' />
+							</Button>
+						)}
+						<StoryTableEditControls table={table} data={rows} columns={columns} />
+					</>
+				}
+			/>
+			{isShowingQuery && querySqlSource && (
+				<StoryChartQueryView queryId={table.queryId} source={querySqlSource} />
+			)}
+		</div>
 	);
 });
 

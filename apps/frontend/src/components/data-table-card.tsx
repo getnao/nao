@@ -17,6 +17,7 @@ import { trpc } from '@/main';
 interface DataTableCardProps {
 	columns: string[];
 	data: Record<string, unknown>[];
+	columnLabels?: Record<string, string>;
 	title?: string;
 	className?: string;
 	tableContainerClassName?: string;
@@ -32,6 +33,7 @@ export const DataTableCard = memo(
 	({
 		columns,
 		data,
+		columnLabels,
 		title,
 		className,
 		tableContainerClassName,
@@ -121,6 +123,7 @@ export const DataTableCard = memo(
 					maxRowsBeforePagination={maxRowsBeforePagination}
 					compactFooter={true}
 					conditionalFormats={conditionalFormats}
+					columnLabels={columnLabels}
 					humanizeColumnLabels={true}
 				/>
 
@@ -161,6 +164,7 @@ export const DataTableCard = memo(
 							maxRowsBeforePagination={maxRowsBeforePagination}
 							compactFooter={true}
 							conditionalFormats={conditionalFormats}
+							columnLabels={columnLabels}
 							humanizeColumnLabels={true}
 						/>
 					</DialogContent>
