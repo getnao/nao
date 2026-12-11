@@ -173,7 +173,7 @@ function updateAutomationTool(actor: AutomationActor): RegisterMcpToolOptions {
 		annotations: {
 			readOnlyHint: false,
 			destructiveHint: true,
-			idempotentHint: true,
+			idempotentHint: false,
 			openWorldHint: true,
 		},
 		description: UPDATE_AUTOMATION_DESCRIPTION,
@@ -201,7 +201,7 @@ function setAutomationEnabledTool(actor: AutomationActor): RegisterMcpToolOption
 		annotations: {
 			readOnlyHint: false,
 			destructiveHint: true,
-			idempotentHint: true,
+			idempotentHint: false,
 			openWorldHint: true,
 		},
 		description: SET_AUTOMATION_ENABLED_DESCRIPTION,
