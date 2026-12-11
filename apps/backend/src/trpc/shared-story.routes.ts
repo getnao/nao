@@ -53,6 +53,7 @@ import { listShareableGroups } from '../services/project-sharing.service';
 import { filterShareableUserGroupIds } from '../services/shareable-user-groups.service';
 import {
 	borrowsOwnerRows,
+	canOpenSharedStoryPage,
 	canUserAccessShare,
 	listSharedStoriesForViewer,
 	unshareStory,
@@ -121,7 +122,7 @@ const shareAccessProcedure = resourceProjectProcedure(
 	'storyId',
 	sharedStoryQueries.getSharedStoryByStoryId,
 	'Shared story',
-	canUserAccessShare,
+	canOpenSharedStoryPage,
 );
 const cloudBillingShareAccessProcedure = shareAccessProcedure.use(
 	cloudBillingMiddleware<{ resource: { projectId: string } }>(({ resource }) => ({
