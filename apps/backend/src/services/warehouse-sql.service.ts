@@ -33,6 +33,7 @@ export class WarehouseSqlError extends Error {
 	constructor(
 		readonly status: number,
 		message: string,
+		readonly detail?: unknown,
 	) {
 		super(message);
 		this.name = 'WarehouseSqlError';
@@ -127,6 +128,7 @@ export async function requestWarehouseSql<T>(
 		throw new WarehouseSqlError(
 			response.status,
 			`Warehouse SQL request denied: ${describeError(errorData.detail)}`,
+			errorData.detail,
 		);
 	}
 

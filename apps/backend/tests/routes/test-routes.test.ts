@@ -55,6 +55,7 @@ vi.mock('../../src/services/test-agent.service', () => ({
 }));
 
 import { testRoutes } from '../../src/routes/test';
+import { WarehouseSqlError } from '../../src/services/warehouse-sql.service';
 
 describe('test routes', () => {
 	beforeEach(() => {
@@ -398,6 +399,32 @@ describe('test routes', () => {
 		expect(reply.status).not.toHaveBeenCalled();
 		expect(reply.send).toHaveBeenCalledWith(expect.objectContaining({ text: 'answer', verification: undefined }));
 	});
+
+	it.each([
+		{
+			databaseId: undefined,
+			error: 'This test needs a database, because several are configured. Add `database: DB_A` next to its `sql`, using one of: DB_A, DB_B.',
+		},
+		{
+			databaseId: 'DB_C',
+			error: "The database 'DB_C' of this test is not configured. Set its `database` to one of: DB_A, DB_B.",
+		},
+	])(
+		'tells the test to name one of the databases when its database is $databaseId',
+		async ({ databaseId, error }) => {
+			mocks.executeQuery.mockRejectedValue(
+				new WarehouseSqlError(400, 'Warehouse SQL request denied', {
+					message: 'Multiple databases configured. Please specify database_id.',
+					available_databases: ['DB_A', 'DB_B'],
+				}),
+			);
+
+			const reply = await runExpectedQuery({ prompt: 'Question', sql: 'SELECT 1', databaseId });
+
+			expect(reply.status).toHaveBeenCalledWith(500);
+			expect(reply.send).toHaveBeenCalledWith({ error });
+		},
+	);
 
 	it('runs the model at the reasoning effort the CLI asks for', async () => {
 		await runExpectedQuery({
