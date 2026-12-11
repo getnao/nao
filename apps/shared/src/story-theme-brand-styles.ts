@@ -119,14 +119,14 @@ const BRAND_RULES: [string[], string][] = [
 	/** The same folder tabs markdown stories draw: the active one opens onto the page. */
 	[
 		['[role=tablist]'],
-		`display:flex;align-items:flex-end;gap:4px;padding-top:4px;overflow-x:auto;background:color-mix(in srgb,var(--muted) 30%,transparent);border-bottom:${FRAME_BORDER_WIDTH} solid var(--border)`,
+		`display:flex;align-items:flex-end;gap:4px;padding-top:4px;overflow-x:auto;border-bottom:${FRAME_BORDER_WIDTH} solid var(--border)`,
 	],
 	[
 		['[role=tab]'],
 		`display:inline-flex;align-items:center;height:36px;margin-bottom:calc(-1 * ${FRAME_BORDER_WIDTH});padding:0 12px;white-space:nowrap;color:var(--muted-foreground);background:transparent;border:${FRAME_BORDER_WIDTH} solid transparent;border-bottom:0;border-radius:var(--radius-md,6px) var(--radius-md,6px) 0 0;cursor:pointer;transition:background-color .15s,color .15s`,
 	],
 	/** The tab strip sits on the block surface, so the active tab opens onto the page beneath it. */
-	[['.nao-story-tabs'], 'background:var(--card)'],
+	[['.nao-story-tabs', '[role=tablist]'], 'background:var(--card)'],
 	[['.nao-story-tabs__rule'], `height:${FRAME_BORDER_WIDTH}`],
 	[['.nao-story-tabs__tab'], `border-width:${FRAME_BORDER_WIDTH};border-bottom-width:0`],
 	[['[role=tab]:hover'], 'color:var(--foreground);background:color-mix(in srgb,var(--background) 50%,transparent)'],
