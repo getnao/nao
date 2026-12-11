@@ -32,6 +32,8 @@ import {
 import { getReadableSources } from './source-reader';
 import { hasEffectiveWarehouseRestrictions } from './user-group-context-access.service';
 
+/** Bumped when the same story renders differently, so thumbnails given up on before are tried again. */
+const RENDERER_VERSION = 2;
 const THUMBNAIL_VIEWPORT = { width: 1280, height: 980 };
 const THUMBNAIL_WIDTH = 640;
 const THUMBNAIL_QUALITY = 80;
@@ -213,6 +215,7 @@ async function renderViewerThumbnail(
 	const html = await buildCustomStoryDocumentByStoryId(story.id, version, snapshot.queryData, mode, {
 		narratives: snapshot.narratives,
 		state: await getCustomStoryStateByStoryId(story.id, viewerUserId),
+		isPreview: true,
 	});
 	return queueViewerThumbnailScreenshot(async () => {
 		const { image, ...render } = await renderStoryScreenshot(
@@ -302,7 +305,7 @@ async function renderModeThumbnail(
 	queryData: Record<string, StoryQueryResult>,
 	mode: StoryThemeMode,
 ): Promise<string | null> {
-	const html = await buildCustomStoryDocumentByStoryId(storyId, version, queryData, mode);
+	const html = await buildCustomStoryDocumentByStoryId(storyId, version, queryData, mode, { isPreview: true });
 	const { image, ...render } = await renderStoryScreenshot(
 		html,
 		THUMBNAIL_VIEWPORT,
@@ -377,6 +380,7 @@ async function thumbnailRenderKey(
 		projectId ? readableSourcesFingerprint(projectId) : undefined,
 	]);
 	return [
+		`v${RENDERER_VERSION}`,
 		`${THUMBNAIL_VIEWPORT.width}x${THUMBNAIL_VIEWPORT.height}`,
 		storyThemeFingerprint(theme),
 		dataCachedAt?.getTime(),

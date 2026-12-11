@@ -19,6 +19,7 @@ import { configureStoryInspector } from './story-inspector';
 import { routeLinkClicks } from './story-links';
 import { initStoryState, readStoryState, writeStoryState } from './story-state';
 import type { StoryModel, StoryModelRequest, StoryModelResult } from '@nao/shared/story-models';
+import type { StoryQueryInputs } from '@nao/shared/story-query-inputs';
 import type { ErrorInfo, ReactNode } from 'react';
 import type { Shortcut } from '@nao/shared/keyboard-shortcut';
 import type { StoryTheme } from '@nao/shared/story-theme';
@@ -158,9 +159,7 @@ export function requestQueryData(
 ): Promise<StoryQueryResult> {
 	const inputs = { filters, params };
 	if (exportData) {
-		return hasStoryQueryInputs(inputs)
-			? readExportedRequest(exportData, storyQueryRequestKey(queryId, inputs))
-			: readExportedQuery(exportData, queryId);
+		return readExportedQueryData(exportData, queryId, inputs);
 	}
 	return awaitReply(pendingQueries, (requestId) => ({
 		type: 'nao-story:query',
@@ -542,6 +541,20 @@ function send(message: StoryFrameMessage): void {
 	} else {
 		window.parent.postMessage({ ...message, channel: frameChannel }, '*');
 	}
+}
+
+function readExportedQueryData(
+	data: StoryExportData,
+	queryId: string,
+	inputs: StoryQueryInputs,
+): Promise<StoryQueryResult> {
+	if (!hasStoryQueryInputs(inputs)) {
+		return readExportedQuery(data, queryId);
+	}
+	const requestKey = storyQueryRequestKey(queryId, inputs);
+	return data.isPreview && !data.requests?.[requestKey]
+		? readExportedQuery(data, queryId)
+		: readExportedRequest(data, requestKey);
 }
 
 function readExportedQuery(data: StoryExportData, queryId: string): Promise<StoryQueryResult> {

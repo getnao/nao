@@ -197,6 +197,7 @@ describe('custom story thumbnails', () => {
 		expect(thumbnail.versionId).toBe(versionIds.current);
 		expect((await sharp(thumbnail.image).metadata()).format).toBe('webp');
 		expect(documents.modes).toEqual(['light', 'dark']);
+		expect(documents.options).toEqual([{ isPreview: true }, { isPreview: true }]);
 	});
 
 	it('renders restricted thumbnails from the viewer snapshot of the story', async () => {
@@ -221,7 +222,9 @@ describe('custom story thumbnails', () => {
 			},
 		]);
 		expect(documents.queryData).toEqual([viewer.snapshot.queryData]);
-		expect(documents.options).toEqual([expect.objectContaining({ narratives: viewer.snapshot.narratives })]);
+		expect(documents.options).toEqual([
+			expect.objectContaining({ narratives: viewer.snapshot.narratives, isPreview: true }),
+		]);
 	});
 
 	it('renders only one viewer thumbnail at a time', async () => {
