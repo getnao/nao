@@ -18,12 +18,13 @@ import {
 
 import s, { type DBStory, type DBStoryDataCache, type DBStoryVersion } from '../db/abstractSchema';
 import { db, type DBExecutor, type DBTransaction } from '../db/db';
-import { rows, runSteps, runStepsInTransaction, type Steps, write } from '../db/query-steps';
+import { call, rows, runSteps, runStepsInTransaction, type Steps, write } from '../db/query-steps';
 import type { StoryQuerySources } from '../types/story-cache';
 import { getOpenProjectIds } from '../utils/open-projects';
 import { isQuickQuestionForkType } from './chat.queries';
 import * as executeSqlQueries from './execute-sql.queries';
 import { listLockedUserGroupIdsOfMember } from './locked-user-groups';
+import { type EnqueueOnceInput, enqueueOnceJob } from './scheduled-job.queries';
 import { sharedStoryGrantsUser } from './shared-story.queries';
 
 export type UserStoryRow = Pick<
@@ -786,9 +787,22 @@ export async function updateStoryLiveSettings(
 
 export async function updateStoryAutoFix(
 	storyId: string,
-	values: Partial<Pick<DBStory, 'autoFixRefreshFailures' | 'autoFixAttemptedAt'>>,
+	values: Pick<DBStory, 'autoFixRefreshFailures'>,
 ): Promise<void> {
 	await db.update(s.story).set(values).where(eq(s.story.id, storyId)).execute();
+}
+
+/** Saved with its fix job, so a failed enqueue cannot spend the only attempt of a failure streak. */
+export async function recordStoryAutoFixAttempt(storyId: string, fixJob: EnqueueOnceInput): Promise<void> {
+	await runStepsInTransaction(function* () {
+		yield* write((executor) =>
+			executor.update(s.story).set({ autoFixAttemptedAt: new Date() }).where(eq(s.story.id, storyId)),
+		);
+		yield* call({
+			sync: (transaction) => enqueueOnceJob(fixJob, transaction),
+			promise: async (executor) => enqueueOnceJob(fixJob, executor),
+		});
+	});
 }
 
 type StoryVersionWithStory = DBStoryVersion &

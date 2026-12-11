@@ -202,7 +202,6 @@ export async function notifyStoryAutoFix(params: {
 		storyId: params.storyId,
 		status: params.outcome === 'fixed' ? 'refreshed' : 'failed',
 		trigger: 'schedule',
-		storyTitle: params.storyTitle,
 	};
 	const titles: Record<typeof params.outcome, string> = {
 		fixed: `nao fixed ${params.storyTitle}`,

@@ -10,6 +10,8 @@ const mocks = vi.hoisted(() => ({
 	streamToCompletion: vi.fn(),
 	refreshStoryManually: vi.fn(),
 	notifyStoryAutoFix: vi.fn(),
+	updateJobPayload: vi.fn(),
+	getRunningAgent: vi.fn(),
 }));
 
 vi.mock('../../src/queries/story.queries', () => ({
@@ -22,8 +24,22 @@ vi.mock('../../src/queries/chat.queries', () => ({
 	upsertMessage: mocks.upsertMessage,
 	getChat: mocks.getChat,
 }));
+vi.mock('../../src/queries/scheduled-job.queries', () => ({
+	updateJobPayload: mocks.updateJobPayload,
+}));
 vi.mock('../../src/services/agent', () => ({
-	agentService: { assertRunAvailable: mocks.assertRunAvailable, create: mocks.createAgent },
+	agentService: {
+		assertRunAvailable: mocks.assertRunAvailable,
+		create: mocks.createAgent,
+		get: mocks.getRunningAgent,
+	},
+}));
+vi.mock('../../src/services/agent-stream', () => ({
+	agentStreamService: { waitUntilEndedElsewhere: vi.fn() },
+}));
+vi.mock('../../src/utils/logger', () => ({
+	describeError: (error: Error) => error.message,
+	logger: { warn: vi.fn() },
 }));
 vi.mock('../../src/services/editable-story', () => ({
 	ensureStoryChat: async () => 'chat-1',
@@ -37,6 +53,7 @@ vi.mock('../../src/services/notification.service', () => ({
 	notifyStoryAutoFix: mocks.notifyStoryAutoFix,
 }));
 
+import type { DBScheduledJob } from '../../src/db/abstractSchema';
 import { storyAutoFixHandler } from '../../src/handlers/story-auto-fix.handler';
 
 const STORY = {
@@ -67,9 +84,11 @@ describe('automatic story fix', () => {
 		['still_failing', 2, new Error('still broken')],
 		['not_fixed', 1, null],
 	])('reports %s to the owner', async (outcome, versionAfter, refreshError) => {
-		mocks.getLatestVersionByStoryId
-			.mockResolvedValueOnce({ version: 1 })
-			.mockResolvedValueOnce({ version: versionAfter });
+		mocks.getLatestVersionByStoryId.mockResolvedValue({ version: 1 });
+		mocks.streamToCompletion.mockImplementation(async () => {
+			mocks.getLatestVersionByStoryId.mockResolvedValue({ version: versionAfter });
+			return { text: 'Renamed revenue to total_revenue.' };
+		});
 		if (refreshError) {
 			mocks.refreshStoryManually.mockRejectedValue(refreshError);
 		}
@@ -107,5 +126,49 @@ describe('automatic story fix', () => {
 				summary: expect.stringContaining('Monthly budget reached'),
 			}),
 		);
+	});
+
+	it('reports what the agent changed, without running it again, when the job is reclaimed after a restart', async () => {
+		mocks.getLatestVersionByStoryId.mockResolvedValue({ version: 1 });
+		const payload = { storyId: 'story-1', errorMessage: ERROR };
+		const job = { id: 'job-1', attempts: 1, maxAttempts: 1, payload } as DBScheduledJob;
+
+		await storyAutoFixHandler(payload, job);
+		const [, savedPayload] = mocks.updateJobPayload.mock.calls[0];
+		mocks.getLatestVersionByStoryId.mockResolvedValue({ version: 2 });
+		mocks.notifyStoryAutoFix.mockClear();
+		await storyAutoFixHandler(savedPayload, { ...job, attempts: 2, payload: savedPayload });
+
+		expect(mocks.createAgent).toHaveBeenCalledTimes(1);
+		expect(mocks.upsertMessage).toHaveBeenCalledTimes(1);
+		expect(mocks.notifyStoryAutoFix).toHaveBeenCalledWith(
+			expect.objectContaining({ outcome: 'fixed', summary: expect.stringContaining('interrupted') }),
+		);
+	});
+
+	it("waits for the owner's answer in the story chat, and the version it saves, before starting the fix", async () => {
+		mocks.getLatestVersionByStoryId.mockResolvedValue({ version: 1 });
+		let finishOwnerAnswer = () => {};
+		const ownerAgent = {
+			waitUntilFinished: () =>
+				new Promise<void>((resolve) => {
+					finishOwnerAnswer = () => {
+						mocks.getRunningAgent.mockReturnValue(undefined);
+						mocks.getLatestVersionByStoryId.mockResolvedValue({ version: 2 });
+						resolve();
+					};
+				}),
+		};
+		mocks.getRunningAgent.mockReturnValue(ownerAgent);
+
+		const run = storyAutoFixHandler({ storyId: 'story-1', errorMessage: ERROR });
+		await vi.waitFor(() => expect(mocks.getRunningAgent).toHaveBeenCalledWith('chat-1'));
+		expect(mocks.upsertMessage).not.toHaveBeenCalled();
+		expect(mocks.createAgent).not.toHaveBeenCalled();
+
+		finishOwnerAnswer();
+		await run;
+		expect(mocks.createAgent).toHaveBeenCalledTimes(1);
+		expect(mocks.notifyStoryAutoFix).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'not_fixed' }));
 	});
 });

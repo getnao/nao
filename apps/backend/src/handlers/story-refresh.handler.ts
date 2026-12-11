@@ -58,8 +58,7 @@ async function enqueueStoryAutoFix(storyId: string, error: unknown): Promise<voi
 			return;
 		}
 	}
-	await storyQueries.updateStoryAutoFix(storyId, { autoFixAttemptedAt: new Date() });
-	await enqueueOnce({
+	await storyQueries.recordStoryAutoFixAttempt(storyId, {
 		name: STORY_AUTO_FIX_JOB_NAME,
 		payload: { storyId, errorMessage: error instanceof Error ? error.message : String(error) },
 		maxAttempts: 1,

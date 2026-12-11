@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({
 	refreshStoryForActivity: vi.fn(),
 	warmStoryFilterOptionsByStoryId: vi.fn(),
 	getStoryDataCachedAt: vi.fn(),
-	updateStoryAutoFix: vi.fn(),
+	recordStoryAutoFixAttempt: vi.fn(),
 	enqueueOnce: vi.fn(),
 }));
 
@@ -20,7 +20,7 @@ vi.mock('../../src/queries/story.queries', () => ({
 	getStoryProjectId: mocks.getStoryProjectId,
 	getStoryOwnerId: mocks.getStoryOwnerId,
 	getStoryDataCachedAt: mocks.getStoryDataCachedAt,
-	updateStoryAutoFix: mocks.updateStoryAutoFix,
+	recordStoryAutoFixAttempt: mocks.recordStoryAutoFixAttempt,
 }));
 vi.mock('../../src/queries/story-viewer-data-cache.queries', () => ({
 	deleteStoryViewerDataCache: mocks.deleteStoryViewerDataCache,
@@ -165,16 +165,13 @@ describe('automatic fix of a failed scheduled refresh', () => {
 
 		await expect(storyRefreshHandler({ storyId: 'story-1' }, job)).rejects.toThrow('revenue');
 
-		expect(mocks.enqueueOnce).toHaveBeenCalledTimes(expected ? 1 : 0);
+		expect(mocks.recordStoryAutoFixAttempt).toHaveBeenCalledTimes(expected ? 1 : 0);
 		if (expected) {
-			expect(mocks.enqueueOnce).toHaveBeenCalledWith(
-				expect.objectContaining({
-					name: STORY_AUTO_FIX_JOB_NAME,
-					payload: { storyId: 'story-1', errorMessage: 'column "revenue" does not exist' },
-					maxAttempts: 1,
-				}),
-			);
-			expect(mocks.updateStoryAutoFix).toHaveBeenCalledWith('story-1', { autoFixAttemptedAt: expect.any(Date) });
+			expect(mocks.recordStoryAutoFixAttempt).toHaveBeenCalledWith('story-1', {
+				name: STORY_AUTO_FIX_JOB_NAME,
+				payload: { storyId: 'story-1', errorMessage: 'column "revenue" does not exist' },
+				maxAttempts: 1,
+			});
 		}
 	});
 });
