@@ -10,7 +10,7 @@ import * as storyAppStateQueries from '../queries/story-app-state.queries';
 import * as storyFileQueries from '../queries/story-file.queries';
 import { logger } from '../utils/logger';
 import { themeFontStylesheets } from '../utils/story-headless-page';
-import { isBrokenRender, renderStoryScreenshot } from '../utils/story-screenshot';
+import { describeBrokenRender, isBrokenRender, renderStoryScreenshot } from '../utils/story-screenshot';
 import { storyThemeFingerprint } from '../utils/story-theme-fingerprint';
 import { listStoryChartPlugins } from './chart-plugin';
 import {
@@ -81,8 +81,9 @@ class BrokenRenderError extends Error {
 	constructor(
 		readonly modes: StoryThemeMode[],
 		readonly renderKey: string,
+		problems: string[],
 	) {
-		super(`Broken render in ${modes.join(', ')} mode.`);
+		super(`Broken render in ${modes.join(', ')} mode: ${problems.join(' | ')}`);
 	}
 }
 
@@ -283,19 +284,21 @@ async function renderThumbnails(storyId: string, versionId: string): Promise<voi
 
 	const images = await loadThumbnailsForKey(versionId, renderKey);
 	const brokenModes: StoryThemeMode[] = [];
+	const problems = new Set<string>();
 	for (const mode of STORY_THEME_MODES.filter((each) => images[each] === undefined)) {
-		const image = await renderModeThumbnail(storyId, version, queryData, mode);
-		if (image) {
-			images[mode] = image;
+		const render = await renderModeThumbnail(storyId, version, queryData, mode);
+		if ('image' in render) {
+			images[mode] = render.image;
 		} else {
 			brokenModes.push(mode);
+			render.problems.forEach((problem) => problems.add(problem));
 		}
 	}
 	if (Object.keys(images).length > 0) {
 		await saveThumbnails(versionId, images, renderKey);
 	}
 	if (brokenModes.length > 0) {
-		throw new BrokenRenderError(brokenModes, renderKey);
+		throw new BrokenRenderError(brokenModes, renderKey, [...problems]);
 	}
 }
 
@@ -304,17 +307,18 @@ async function renderModeThumbnail(
 	version: CustomStoryVersionView,
 	queryData: Record<string, StoryQueryResult>,
 	mode: StoryThemeMode,
-): Promise<string | null> {
+): Promise<{ image: string } | { problems: string[] }> {
 	const html = await buildCustomStoryDocumentByStoryId(storyId, version, queryData, mode, { isPreview: true });
 	const { image, ...render } = await renderStoryScreenshot(
 		html,
 		THUMBNAIL_VIEWPORT,
 		themeFontStylesheets(version.theme),
 	);
-	if (isBrokenRender(render)) {
-		return null;
+	const problems = describeBrokenRender(render);
+	if (problems.length > 0) {
+		return { problems };
 	}
-	return (await toThumbnailImage(image)).toString('base64');
+	return { image: (await toThumbnailImage(image)).toString('base64') };
 }
 
 /** Broken renders count per version and render key, so a theme edit or a data refresh gets a fresh retry budget. */
@@ -326,6 +330,7 @@ async function recordFailure(storyId: string, versionId: string, error: unknown)
 	if (error instanceof BrokenRenderError && brokenRenders >= MAX_BROKEN_RENDERS) {
 		failuresByStoryId.delete(storyId);
 		await giveUpOnModes(versionId, error);
+		logFailure(versionId, error);
 		return;
 	}
 	failuresByStoryId.set(storyId, {

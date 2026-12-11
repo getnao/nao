@@ -19,11 +19,13 @@ import {
 } from '../../src/services/custom-story-thumbnail';
 import type { ViewerStoryRequest, ViewerStorySnapshot } from '../../src/services/live-story';
 import type { StoryScreenshot } from '../../src/utils/story-screenshot';
+import { logger } from '../helpers/logger-mock';
 
 vi.mock('../../src/db/db', async () => {
 	const { createInMemoryDbWithInlineTransactions } = await import('../helpers/in-memory-db');
 	return { db: createInMemoryDbWithInlineTransactions() };
 });
+vi.mock('../../src/utils/logger', () => import('../helpers/logger-mock'));
 
 const screenshots = vi.hoisted(() => ({
 	render: null as unknown as StoryScreenshot,
@@ -178,6 +180,7 @@ describe('custom story thumbnails', () => {
 		viewer.gate = null;
 		viewer.gateSlug = null;
 		viewer.requests = [];
+		logger.warn.mockClear();
 		versionIds.current = await publishVersion();
 	});
 
@@ -439,6 +442,14 @@ describe('custom story thumbnails', () => {
 		expect(screenshots.calls).toBe(6);
 		expect(await getCustomStoryThumbnail(story!)).toBeNull();
 		expect(await getCustomStoryThumbnail(story!, 'dark')).toBeNull();
+		expect(logger.warn).toHaveBeenCalledTimes(3);
+		expect(logger.warn).toHaveBeenLastCalledWith('Custom story thumbnail failed', {
+			source: 'system',
+			context: {
+				versionId: versionIds.current,
+				error: 'Broken render in light, dark mode: Something went wrong.',
+			},
+		});
 	});
 
 	it('keeps the light thumbnail of a story that renders broken only in dark mode', async () => {
