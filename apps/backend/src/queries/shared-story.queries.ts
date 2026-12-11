@@ -20,6 +20,7 @@ import {
 
 import s, { type DBSharedStory } from '../db/abstractSchema';
 import { db, type DBExecutor, type DBTransaction } from '../db/db';
+import dbConfig, { Dialect } from '../db/dbConfig';
 import * as executeSqlQueries from './execute-sql.queries';
 import { listLockedUserGroupIds, listLockedUserGroupIdsOfMember } from './locked-user-groups';
 
@@ -469,25 +470,47 @@ export async function upsertSharedStoryRecipients(
 	const userIds = [...new Set(recipients.userIds)];
 	const groupIds = [...new Set(recipients.groupIds)];
 	if (userIds.length > 0) {
-		await executor
-			.insert(s.sharedStoryAccess)
-			.values(userIds.map((userId) => ({ sharedStoryId, userId, role })))
-			.onConflictDoUpdate({
-				target: [s.sharedStoryAccess.sharedStoryId, s.sharedStoryAccess.userId],
-				set: { role },
-			})
-			.execute();
+		await upsertUserRecipients(sharedStoryId, userIds, role, executor).execute();
 	}
 	if (groupIds.length > 0) {
-		await executor
-			.insert(s.sharedStoryGroupAccess)
-			.values(groupIds.map((groupId) => ({ sharedStoryId, groupId, role })))
-			.onConflictDoUpdate({
-				target: [s.sharedStoryGroupAccess.sharedStoryId, s.sharedStoryGroupAccess.groupId],
-				set: { role },
-			})
-			.execute();
+		await upsertGroupRecipients(sharedStoryId, groupIds, role, executor).execute();
 	}
+}
+
+function upsertSharedStoryRecipientsSqlite(
+	sharedStoryId: string,
+	recipients: ShareRecipients,
+	role: ShareRole,
+	transaction: DBTransaction,
+): void {
+	const userIds = [...new Set(recipients.userIds)];
+	const groupIds = [...new Set(recipients.groupIds)];
+	if (userIds.length > 0) {
+		upsertUserRecipients(sharedStoryId, userIds, role, transaction).run();
+	}
+	if (groupIds.length > 0) {
+		upsertGroupRecipients(sharedStoryId, groupIds, role, transaction).run();
+	}
+}
+
+function upsertUserRecipients(sharedStoryId: string, userIds: string[], role: ShareRole, executor: DBExecutor) {
+	return executor
+		.insert(s.sharedStoryAccess)
+		.values(userIds.map((userId) => ({ sharedStoryId, userId, role })))
+		.onConflictDoUpdate({
+			target: [s.sharedStoryAccess.sharedStoryId, s.sharedStoryAccess.userId],
+			set: { role },
+		});
+}
+
+function upsertGroupRecipients(sharedStoryId: string, groupIds: string[], role: ShareRole, executor: DBExecutor) {
+	return executor
+		.insert(s.sharedStoryGroupAccess)
+		.values(groupIds.map((groupId) => ({ sharedStoryId, groupId, role })))
+		.onConflictDoUpdate({
+			target: [s.sharedStoryGroupAccess.sharedStoryId, s.sharedStoryGroupAccess.groupId],
+			set: { role },
+		});
 }
 
 export async function removeSharedStoryRecipients(
@@ -535,45 +558,67 @@ function deleteGroupRecipients(sharedStoryId: string, groupIds: string[], execut
 
 export type SharedStoryRoleGrant = { id: string; role: ShareRole };
 
+type SharedStoryAccess = Pick<DBSharedStory, 'visibility' | 'projectRole'> & {
+	users: SharedStoryRoleGrant[];
+	groups: SharedStoryRoleGrant[];
+};
+
 /**
  * Replaces who the share names, with their roles, and its general access, all at once.
  * Updating the share row first locks it, so concurrent saves read the access they replace one after the other.
  */
-export async function replaceSharedStoryAccess(
-	sharedStoryId: string,
-	access: Pick<DBSharedStory, 'visibility' | 'projectRole'> & {
-		users: SharedStoryRoleGrant[];
-		groups: SharedStoryRoleGrant[];
-	},
-): Promise<void> {
+export async function replaceSharedStoryAccess(sharedStoryId: string, access: SharedStoryAccess): Promise<void> {
+	if (dbConfig.dialect === Dialect.Sqlite) {
+		db.transaction((transaction) => replaceSharedStoryAccessSqlite(sharedStoryId, access, transaction), {
+			behavior: 'immediate',
+		});
+		return;
+	}
 	await db.transaction(async (transaction) => {
-		await updateSharedStoryGeneralAccess(
-			sharedStoryId,
-			{ visibility: access.visibility, projectRole: access.projectRole },
-			transaction,
-		);
-		const currentUserIds = await getSharedStoryAllowedUserIds(sharedStoryId, transaction);
-		const currentGroupIds = await getSharedStoryAllowedGroupIds(sharedStoryId, transaction);
-		await removeSharedStoryRecipients(
-			sharedStoryId,
-			{
-				userIds: currentUserIds.filter((id) => !access.users.some((user) => user.id === id)),
-				groupIds: currentGroupIds.filter((id) => !access.groups.some((group) => group.id === id)),
-			},
-			transaction,
-		);
+		await updateSharedStoryGeneralAccess(sharedStoryId, generalAccessOf(access), transaction);
+		const revoked = revokedRecipients(access, {
+			userIds: await getSharedStoryAllowedUserIds(sharedStoryId, transaction),
+			groupIds: await getSharedStoryAllowedGroupIds(sharedStoryId, transaction),
+		});
+		await removeSharedStoryRecipients(sharedStoryId, revoked, transaction);
 		for (const role of SHARE_ROLES) {
-			await upsertSharedStoryRecipients(
-				sharedStoryId,
-				{
-					userIds: access.users.filter((user) => user.role === role).map((user) => user.id),
-					groupIds: access.groups.filter((group) => group.role === role).map((group) => group.id),
-				},
-				role,
-				transaction,
-			);
+			await upsertSharedStoryRecipients(sharedStoryId, recipientsWithRole(access, role), role, transaction);
 		}
 	});
+}
+
+function replaceSharedStoryAccessSqlite(
+	sharedStoryId: string,
+	access: SharedStoryAccess,
+	transaction: DBTransaction,
+): void {
+	updateGeneralAccess(sharedStoryId, generalAccessOf(access), transaction).run();
+	const revoked = revokedRecipients(access, {
+		userIds: getSharedStoryAllowedUserIdsSqlite(sharedStoryId, transaction),
+		groupIds: getSharedStoryAllowedGroupIdsSqlite(sharedStoryId, transaction),
+	});
+	removeSharedStoryRecipientsSqlite(sharedStoryId, revoked, transaction);
+	for (const role of SHARE_ROLES) {
+		upsertSharedStoryRecipientsSqlite(sharedStoryId, recipientsWithRole(access, role), role, transaction);
+	}
+}
+
+function generalAccessOf(access: SharedStoryAccess): Pick<DBSharedStory, 'visibility' | 'projectRole'> {
+	return { visibility: access.visibility, projectRole: access.projectRole };
+}
+
+function revokedRecipients(access: SharedStoryAccess, current: ShareRecipients): ShareRecipients {
+	return {
+		userIds: current.userIds.filter((id) => !access.users.some((user) => user.id === id)),
+		groupIds: current.groupIds.filter((id) => !access.groups.some((group) => group.id === id)),
+	};
+}
+
+function recipientsWithRole(access: SharedStoryAccess, role: ShareRole): ShareRecipients {
+	return {
+		userIds: access.users.filter((user) => user.role === role).map((user) => user.id),
+		groupIds: access.groups.filter((group) => group.role === role).map((group) => group.id),
+	};
 }
 
 export async function updateSharedStoryGeneralAccess(
@@ -581,7 +626,15 @@ export async function updateSharedStoryGeneralAccess(
 	access: Pick<DBSharedStory, 'visibility' | 'projectRole'>,
 	executor: DBExecutor = db,
 ): Promise<void> {
-	await executor.update(s.sharedStory).set(access).where(eq(s.sharedStory.id, sharedStoryId)).execute();
+	await updateGeneralAccess(sharedStoryId, access, executor).execute();
+}
+
+function updateGeneralAccess(
+	sharedStoryId: string,
+	access: Pick<DBSharedStory, 'visibility' | 'projectRole'>,
+	executor: DBExecutor,
+) {
+	return executor.update(s.sharedStory).set(access).where(eq(s.sharedStory.id, sharedStoryId));
 }
 
 export async function deleteSharedStoryRecipients(sharedStoryId: string): Promise<void> {
