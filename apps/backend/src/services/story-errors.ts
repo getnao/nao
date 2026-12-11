@@ -2,7 +2,12 @@ import { chartTypeSupportsComboSeries, isBuiltinChartType } from '@nao/shared/ch
 import { resolveColumnName } from '@nao/shared/map';
 import { redactSecrets } from '@nao/shared/secret-redaction';
 import { STORY_OFFLINE_QUERY_MESSAGE, type StoryQueryResult } from '@nao/shared/story-app';
-import { type ParsedChartBlock, type Segment, splitCodeIntoSegments } from '@nao/shared/story-segments';
+import {
+	type ParsedChartBlock,
+	type ParsedMapBlock,
+	type Segment,
+	splitCodeIntoSegments,
+} from '@nao/shared/story-segments';
 
 import * as activityQueries from '../queries/activity.queries';
 import { describeError } from '../utils/logger';
@@ -15,6 +20,7 @@ import { getStoryReaderQueryData, type StoryDataSource, type StoryQueryData } fr
 type DataBlock = { label: string; queryId: string; columns: string[]; configErrors: string[] };
 
 const STORY_CHECK_VIEWPORT = { width: 1280, height: 980 };
+const MAX_BLOCK_ERROR_LENGTH = 200;
 
 export async function checkCustomStoryRender(
 	storyId: string,
@@ -32,7 +38,9 @@ export async function checkCustomStoryRender(
 			...(!ready ? ['The story did not finish loading.'] : []),
 			...(blank ? ['The story rendered a blank first screen.'] : []),
 			...runtimeErrors.filter(isStoryError).map((error) => `Runtime error: ${error}`),
-			...blockErrors.filter(isStoryError).map((error) => `Data block error: ${error}`),
+			...blockErrors
+				.filter(isStoryError)
+				.map((error) => `Data block error: ${redactSecrets(error).slice(0, MAX_BLOCK_ERROR_LENGTH)}`),
 		].map(redactSecrets);
 	} catch (error) {
 		const message = describeError(error);
@@ -118,28 +126,38 @@ function collectDataBlocks(segments: Segment[]): DataBlock[] {
 			}
 			case 'map': {
 				const { map } = segment;
-				return [
-					dataBlock('Map', map.title, map.queryId, [
-						map.latitudeKey,
-						map.longitudeKey,
-						map.originLatitudeKey,
-						map.originLongitudeKey,
-						map.destinationLatitudeKey,
-						map.destinationLongitudeKey,
-						map.widthKey,
-						map.labelKey,
-						...(map.tooltipKeys ?? []),
-						map.sizeKey,
-						map.valueKey,
-						map.regionKey,
-						map.geometryKey,
-					]),
-				];
+				return [dataBlock('Map', map.title, map.queryId, mapColumns(map))];
 			}
 			default:
 				return [];
 		}
 	});
+}
+
+/** Only the columns the map type draws: a points map ignores line endpoints, inline geometry replaces regions and endpoints. */
+function mapColumns(map: ParsedMapBlock): (string | undefined)[] {
+	const shared = [map.labelKey, ...(map.tooltipKeys ?? [])];
+	switch (map.mapType) {
+		case 'lines':
+			return [
+				...shared,
+				map.widthKey,
+				...(map.geometryKey
+					? [map.geometryKey]
+					: [
+							map.originLatitudeKey,
+							map.originLongitudeKey,
+							map.destinationLatitudeKey,
+							map.destinationLongitudeKey,
+						]),
+			];
+		case 'choropleth':
+			return [...shared, map.valueKey, map.geometryKey ?? map.regionKey];
+		case 'scatter_bubble':
+			return [...shared, map.latitudeKey, map.longitudeKey, map.sizeKey];
+		default:
+			return [...shared, map.latitudeKey, map.longitudeKey];
+	}
 }
 
 function dataBlock(kind: string, title: string, queryId: string, columns: (string | undefined)[]): DataBlock {

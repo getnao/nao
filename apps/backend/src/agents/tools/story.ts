@@ -31,7 +31,11 @@ import { checkClassicStoryData, checkCustomStoryRender, getStoryRefreshErrors } 
 import { describeBlockedStoryImages, findBlockedStoryImageSources } from '../../services/story-image';
 import { customStoryAuthoringError, isCustomStoriesEnabled } from '../../services/story-mount';
 import { copyQueriesToStoryChat } from '../../services/story-question';
-import { getStoryTemplateWarnings, sqlQueriesFromResults } from '../../services/story-template-validation';
+import {
+	getSavedStoryTemplateWarnings,
+	getStoryTemplateWarnings,
+	sqlQueriesFromResults,
+} from '../../services/story-template-validation';
 import type { QueryResult, ToolContext } from '../../types/tools';
 import { normalizeStoryFilePath } from '../../utils/story-file-path';
 import { injectDataTableFormats } from '../../utils/story-kit-jsx';
@@ -199,7 +203,7 @@ async function checkStory(existingStory: DBStory, context: ToolContext): Promise
 			version: latest.version,
 			code: latest.code,
 			title: existingStory.title,
-			...(await storyTemplateWarnings(context, latest.code, existingStory.chatId ?? context.chatId)),
+			...(await savedStoryTemplateWarnings(context, existingStory, latest.code)),
 			...(renderErrors.length > 0 && { render_errors: renderErrors }),
 			...(refreshErrors.length > 0 && { refresh_errors: refreshErrors }),
 		};
@@ -647,19 +651,35 @@ async function carryOverDataTableFormatting(storyId: string, draft: StoryFileInp
 	}
 }
 
-/** The story version is already committed at this point, so a warning failure must not fail the tool. */
-async function storyTemplateWarnings(
+function storyTemplateWarnings(
 	context: ToolContext,
 	code: string,
 	storyChatId: string,
 ): Promise<{ template_warnings?: string[] }> {
+	return templateWarningsOutput(() =>
+		getStoryTemplateWarnings(storyChatId, code, sqlQueriesFromResults(context.queryResults), () =>
+			describeSemanticLayerCached(context).catch(() => null),
+		),
+	);
+}
+
+/** A saved story may have been made outside any chat, through MCP, so its own queries and rows are what count. */
+function savedStoryTemplateWarnings(
+	context: ToolContext,
+	savedStory: DBStory,
+	code: string,
+): Promise<{ template_warnings?: string[] }> {
+	return templateWarningsOutput(() =>
+		getSavedStoryTemplateWarnings(savedStory, code, () => describeSemanticLayerCached(context).catch(() => null)),
+	);
+}
+
+/** The story version is already committed at this point, so a warning failure must not fail the tool. */
+async function templateWarningsOutput(
+	loadWarnings: () => Promise<string[]>,
+): Promise<{ template_warnings?: string[] }> {
 	try {
-		const warnings = await getStoryTemplateWarnings(
-			storyChatId,
-			code,
-			sqlQueriesFromResults(context.queryResults),
-			() => describeSemanticLayerCached(context).catch(() => null),
-		);
+		const warnings = await loadWarnings();
 		return warnings.length > 0 ? { template_warnings: warnings.map(redactSecrets) } : {};
 	} catch (error) {
 		console.error('Failed to compute story template warnings', error);

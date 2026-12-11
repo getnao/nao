@@ -111,7 +111,7 @@ function inspectContent({
 				rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.top < innerHeight && rect.left < innerWidth
 			);
 		})
-		.map((state) => (state.innerText ?? '').replace(/\s+/g, ' ').trim().slice(0, 200));
+		.map((state) => (state.innerText ?? '').replace(/\s+/g, ' ').trim());
 	const hasGraphics = Array.from(document.body.querySelectorAll('canvas, svg, img, video')).some((element) => {
 		const rect = element.getBoundingClientRect();
 		return rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.top < innerHeight && rect.left < innerWidth;

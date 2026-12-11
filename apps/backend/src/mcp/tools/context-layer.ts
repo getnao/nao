@@ -546,8 +546,7 @@ async function savedStoryChecks(
 
 async function savedStoryTemplateWarnings(story: DBStory, code: string): Promise<string[]> {
 	try {
-		const cache = await storyQueries.getStoryDataCacheByStoryId(story.id);
-		const warnings = await getSavedStoryTemplateWarnings(story, code, Object.keys(cache?.queryData ?? {}));
+		const warnings = await getSavedStoryTemplateWarnings(story, code);
 		return warnings.map(redactSecrets);
 	} catch (error) {
 		return [`Story template check failed: ${describeError(error)}`];

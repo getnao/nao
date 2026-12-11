@@ -142,6 +142,22 @@ describe('story create', () => {
 			'Latest story refresh errors — fix the referenced queries before considering the story complete',
 		);
 	});
+
+	it('checks a story against the rows saved with it, not the queries of the chat that checks it', async () => {
+		const created = await createStory(
+			'Asked revenue',
+			'<chart query_id="query_ask" chart_type="bar" x_axis_key="month" data_key="revenue" title="Revenue" />',
+		);
+		await db.insert(s.storyDataCache).values({
+			storyId: created.story_id as string,
+			queryData: { query_ask: { columns: ['month', 'revenue'], data: [{ month: 'Jan', revenue: 10 }] } },
+		});
+
+		const output = await checkStory(created.story_id as string);
+
+		expect(output).toMatchObject({ success: true });
+		expect(output).not.toHaveProperty('template_warnings');
+	});
 });
 
 function createStory(title: string, code = `# ${title}\n`, queryResults: ToolContext['queryResults'] = new Map()) {
