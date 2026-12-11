@@ -8,11 +8,13 @@ import type { PromptHandle, SelectedMention } from 'prompt-mentions';
 import type { UIMessage } from '@nao/backend/chat';
 
 import type { CitationData } from '@nao/shared/types';
+import type { ImageUploadData } from '@nao/shared/attachments';
 import type { SelectionData } from '@/components/highlight-bubble';
 import type { AskQuestion, AskSelection } from '@/stores/ask-bar';
 import type { PendingCitation } from '@/stores/chat-pending-citation';
 import type { AgentRequestBodyGetter, SubmittedMessage } from '@/hooks/use-agent';
 import { ChatInputAnimatedBorder } from '@/components/chat-input-animated-border';
+import { ChatInputAttachmentPreview } from '@/components/chat-input-attachment-preview';
 import { ChatPrompt } from '@/components/chat-input-prompt';
 import { ChatMessagesContent } from '@/components/chat-messages/chat-messages';
 import { CitationPillPreview } from '@/components/citation-pill-preview';
@@ -23,6 +25,7 @@ import { TextShimmer } from '@/components/ui/text-shimmer';
 import { AgentProvider, useAgentContext, useAgentMessagesSelector } from '@/contexts/agent.provider';
 import { FollowUpFiller, SetChatInputCallbackProvider } from '@/contexts/set-chat-input-callback';
 import { SelectionProvider } from '@/contexts/text-selection';
+import { useAttachmentUpload } from '@/hooks/use-attachment-upload';
 import { ChatIdContext, useChatId } from '@/hooks/use-chat-id';
 import { useCitationPills } from '@/hooks/use-citation-pills';
 import { useFollowUpNavigation } from '@/hooks/use-follow-up-navigation';
@@ -45,10 +48,12 @@ export interface AskMessage {
 	text: string;
 	citations: CitationData[];
 	mentions: SelectedMention[];
+	images?: ImageUploadData[];
 }
 
 const NO_SESSION: AskSession = { chatId: null, citations: [], isPanelOpen: false };
 const ASK_ERROR_MESSAGE = "Couldn't ask this question. Try again.";
+const DOCUMENTS_DISABLED_REASON = 'Quick questions only take images.';
 const ASK_BAR_INSET_PROPERTY = '--ask-bar-inset';
 
 /**
@@ -333,9 +338,9 @@ function SessionInput({
 /** A follow-up quotes the citations added since the last message, then the input starts without any. */
 function useSendWithCitations(onCitationsSent: () => void) {
 	const { queueOrSendMessage, setMentions } = useAgentContext();
-	return ({ text, citations, mentions }: AskMessage) => {
+	return ({ text, citations, mentions, images }: AskMessage) => {
 		setMentions(mentions);
-		void queueOrSendMessage({ text, citations: nonEmpty(citations) });
+		void queueOrSendMessage({ text, images, citations: nonEmpty(citations) });
 		onCitationsSent();
 	};
 }
@@ -498,22 +503,30 @@ export function AskInput({
 		citations,
 		onRemove: onRemoveCitation,
 	});
+	const attachmentUpload = useAttachmentUpload({
+		documentsEnabled: false,
+		documentsDisabledReason: DOCUMENTS_DISABLED_REASON,
+		maxDocumentSizeMb: 0,
+	});
 	const hasText = value.trim().length > 0;
+	const canSend =
+		(hasText || attachmentUpload.hasAttachments) && !attachmentUpload.isPreparing && !attachmentUpload.hasErrors;
 	const isMultiline = useIsPromptMultiline(formRef);
 	const openCitation = useOpenCitation();
 	const findCitation = useCallback((id: string) => citations.find((citation) => citation.id === id), [citations]);
 
 	const submit = (event?: FormEvent) => {
 		event?.preventDefault();
-		const text = value.trim();
-		if (!text || isSending) {
+		if (!canSend || isSending) {
 			return;
 		}
 		const mentions = toContextMentions(promptRef.current?.getMentions() ?? []);
-		Promise.resolve(onSubmit({ ...toMessageCitations(citations, text), mentions }))
+		const { images } = attachmentUpload.getPayload();
+		Promise.resolve(onSubmit({ ...toMessageCitations(citations, value.trim()), mentions, images }))
 			.then(() => {
 				promptRef.current?.clear();
 				setValue('');
+				attachmentUpload.clearAttachments();
 			})
 			.catch(() => undefined);
 	};
@@ -542,14 +555,25 @@ export function AskInput({
 			ref={formRef}
 			onSubmit={submit}
 			onKeyDown={selectFollowUp}
+			onPaste={(event) => attachmentUpload.handlePaste(event.nativeEvent)}
 			className={cn(
-				'relative flex w-full items-end gap-2 bg-background p-2 pl-3 shadow-lg',
-				citations.length > 0 || isMultiline ? 'rounded-2xl' : 'rounded-full',
+				'relative flex w-full flex-col bg-background p-2 pl-3 shadow-lg',
+				citations.length > 0 ||
+					isMultiline ||
+					attachmentUpload.attachments.length > 0 ||
+					!!attachmentUpload.rejection
+					? 'rounded-2xl'
+					: 'rounded-full',
 			)}
 		>
 			<ChatInputAnimatedBorder key={highlightId} isStatic isDrawnIn={highlightId !== highlightIdAtMount} />
 			{fillsFromFollowUps && <FollowUpFiller onFill={fill} />}
 			<CitationPillPreview containerRef={formRef} findCitation={findCitation} onOpen={openCitation} />
+			<ChatInputAttachmentPreview
+				attachments={attachmentUpload.attachments}
+				rejection={attachmentUpload.rejection}
+				onRemove={attachmentUpload.removeAttachment}
+			/>
 			<div className='flex min-w-0 flex-1 items-end gap-2'>
 				<ChatPrompt
 					promptRef={promptRef}
@@ -575,8 +599,8 @@ export function AskInput({
 					<Button
 						type='submit'
 						size='icon-sm'
-						className={cn('mb-0.75 shrink-0 rounded-full', !hasText && 'opacity-50')}
-						disabled={!hasText || isSending}
+						className={cn('mb-0.75 shrink-0 rounded-full', !canSend && 'opacity-50')}
+						disabled={!canSend || isSending}
 						aria-label='Send'
 					>
 						{isSending ? <Loader2 className='animate-spin' /> : <ArrowUp />}
@@ -584,7 +608,7 @@ export function AskInput({
 				)}
 			</div>
 			{error && (
-				<p role='alert' className='px-2 text-xs text-destructive'>
+				<p role='alert' className='px-2 pt-1 text-xs text-destructive'>
 					{error}
 				</p>
 			)}

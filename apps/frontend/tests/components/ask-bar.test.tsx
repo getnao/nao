@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, render } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { AskBar } from '@/components/ask-bar';
+import { AskBar, AskInput } from '@/components/ask-bar';
 
 vi.mock('@/components/chat-input-prompt', () => ({ ChatPrompt: () => null }));
 vi.mock('@/components/chat-messages/chat-messages', () => ({ ChatMessagesContent: () => null }));
@@ -30,6 +30,40 @@ describe('AskBar', () => {
 
 		unmount();
 		expect(container.style.getPropertyValue('--ask-bar-inset')).toBe('');
+	});
+});
+
+describe('AskInput', () => {
+	afterEach(() => {
+		cleanup();
+		vi.unstubAllGlobals();
+	});
+
+	it('sends a pasted image with the question, even without text', async () => {
+		stubResizeObserver();
+		const onSubmit = vi.fn();
+		render(
+			<AskInput
+				promptRef={{ current: null }}
+				placeholder='Ask'
+				citations={[]}
+				isSending={false}
+				onRemoveCitation={vi.fn()}
+				onSubmit={onSubmit}
+			/>,
+		);
+		const sendButton = screen.getByRole<HTMLButtonElement>('button', { name: 'Send' });
+		const screenshot = new File(['png-bytes'], 'screenshot.png', { type: 'image/png' });
+
+		fireEvent.paste(sendButton.closest('form')!, {
+			clipboardData: { items: [{ kind: 'file', getAsFile: () => screenshot }] },
+		});
+		await waitFor(() => expect(sendButton.disabled).toBe(false));
+		fireEvent.click(sendButton);
+
+		expect(onSubmit).toHaveBeenCalledWith(
+			expect.objectContaining({ text: '', images: [{ mediaType: 'image/png', data: btoa('png-bytes') }] }),
+		);
 	});
 });
 
