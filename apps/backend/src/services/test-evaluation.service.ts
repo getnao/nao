@@ -1,4 +1,5 @@
 import type { SemanticLayerMode } from '@nao/shared/types';
+import { z } from 'zod/v4';
 
 import { executeQuery } from '../agents/tools/execute-sql';
 import { getAgentSettings, getUserRoleInProject, retrieveProjectById } from '../queries/project.queries';
@@ -23,6 +24,9 @@ import { buildRunSqlQueryTag } from './sql-query-tag.service';
 import { TestAgentService, testAgentService, type ToolCallResult, type VerificationResult } from './test-agent.service';
 import { resolveProjectContextAccess } from './user-group-context-access.service';
 import { getWarehouseAccessTokenForUser } from './warehouse-access-token.service';
+import { WarehouseSqlError } from './warehouse-sql.service';
+
+const availableDatabasesSchema = z.object({ available_databases: z.array(z.string()).min(1) });
 
 interface TestAttemptInput {
 	prompt: string;
@@ -227,7 +231,26 @@ export async function runReferenceQuery(
 	databaseId: string | undefined,
 ) {
 	const toolContext = await buildVerificationToolContext(projectId, userId);
-	return executeQuery({ sql_query: sql, database_id: databaseId }, toolContext);
+	try {
+		return await executeQuery({ sql_query: sql, database_id: databaseId }, toolContext);
+	} catch (error) {
+		throw describeTestDatabaseError(error, databaseId) ?? error;
+	}
+}
+
+/** The warehouse lists the configured databases when it cannot tell which one the reference SQL runs on. */
+function describeTestDatabaseError(error: unknown, databaseId: string | undefined): Error | null {
+	const parsed = availableDatabasesSchema.safeParse(error instanceof WarehouseSqlError ? error.detail : null);
+	if (!parsed.success) {
+		return null;
+	}
+	const databases = parsed.data.available_databases;
+	const choices = databases.join(', ');
+	return new Error(
+		databaseId
+			? `The database '${databaseId}' of this test is not configured. Set its \`database\` to one of: ${choices}.`
+			: `This test needs a database, because several are configured. Add \`database: ${databases[0]}\` next to its \`sql\`, using one of: ${choices}.`,
+	);
 }
 
 async function buildVerificationToolContext(projectId: string, userId: string): Promise<ToolContext> {
