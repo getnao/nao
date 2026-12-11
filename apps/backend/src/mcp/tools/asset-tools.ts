@@ -86,7 +86,7 @@ const DISPLAY_MAP_DESCRIPTION =
 	'Render an interactive map embed from a previously executed query.\n\n' +
 	'USE WHEN: you have a `query_id` from a geographic query result available to the current user in this project, ' +
 	'including results from `execute_sql`, `execute_semantic_query`, or `ask_nao`, and want a shareable map embed ' +
-	'URL or a `<map>` block to drop into a story. Supports point maps, scatter/bubble maps, and choropleth maps.\n' +
+	'URL or a `<map>` block to drop into a story. Supports point maps, scatter/bubble maps, choropleth maps, and lines maps.\n' +
 	'Story embeds already render their `<map>` blocks, so separately rendering the same map produces duplicate output.';
 
 export function registerAssetTools(server: McpServer, ctx: McpContext, customBoundaries?: CustomBoundarySet[]): void {
@@ -169,6 +169,7 @@ function registerDisplayChart(server: McpServer, ctx: McpContext): void {
 
 			if (!result) {
 				return buildMissingQueryDataResult({
+					toolName: 'display_chart',
 					queryId: artifact.query_id,
 					chatIdInput: chat_id,
 					validatedChatId,
@@ -196,18 +197,23 @@ function registerDisplayChart(server: McpServer, ctx: McpContext): void {
 }
 
 function buildMissingQueryDataResult(args: {
+	toolName: 'display_chart' | 'display_map';
 	queryId: string;
 	chatIdInput: string | undefined;
 	validatedChatId: string | undefined;
 }): ToolResult {
-	const { queryId, chatIdInput, validatedChatId } = args;
-	const hint =
-		chatIdInput && !validatedChatId
-			? `\`chat_id\` "${chatIdInput}" is not accessible to you (not found, wrong project, or owned by another user). Use an accessible chat ID or omit it, then try again.`
-			: 'Run `execute_sql`, `execute_semantic_query`, or `ask_nao` again to produce a fresh `query_id`, then retry.';
-	const text = `query_id "${queryId}" has no matching query result available to you in this project. ${hint}`;
+	const { toolName, queryId, chatIdInput, validatedChatId } = args;
+	const inaccessibleChat = chatIdInput !== undefined && validatedChatId === undefined;
+	const reason =
+		`query_id "${queryId}" has no matching query result available to you in this project.` +
+		(inaccessibleChat
+			? ` \`chat_id\` "${chatIdInput}" is not accessible to you (not found, wrong project, or owned by another user).`
+			: '');
+	const action = inaccessibleChat
+		? 'Use an accessible chat ID or omit it, then try again.'
+		: 'Run `execute_sql`, `execute_semantic_query`, or `ask_nao` again to produce a fresh `query_id`, then retry.';
 	return {
-		content: [{ type: 'text' as const, text }],
+		content: [{ type: 'text' as const, text: mcpErrorMessage(toolName, reason, action) }],
 		isError: true,
 	};
 }
@@ -273,6 +279,7 @@ function registerDisplayMap(server: McpServer, ctx: McpContext, customBoundaries
 
 			if (!result) {
 				return buildMissingQueryDataResult({
+					toolName: 'display_map',
 					queryId: (rawInput as { query_id: string }).query_id,
 					chatIdInput: chat_id,
 					validatedChatId,

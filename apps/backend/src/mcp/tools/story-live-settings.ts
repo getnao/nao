@@ -95,7 +95,12 @@ export function setStoryLiveMcpTool(owner: Pick<McpContext, 'projectId' | 'userI
 			const story = await resolveStory(story_id, owner);
 			const saved = await saveMcpLiveSettings(story, live);
 			if ('error' in saved) {
-				return { content: [{ type: 'text' as const, text: saved.error }], isError: true };
+				const text = mcpErrorMessage(
+					'set_story_live',
+					saved.error,
+					'Correct the live settings or story query references, then try again.',
+				);
+				return { content: [{ type: 'text' as const, text }], isError: true };
 			}
 			return jsonToolResult({ story_id: story.id, title: story.title, ...saved });
 		},
@@ -127,7 +132,7 @@ export async function saveMcpLiveSettings(
 			return {
 				error:
 					`The story "${story.title}" (story_id "${story.id}") is saved, but its live settings were not changed: ` +
-					`${error.message} Correct the live settings or story query references, then try again.`,
+					error.message,
 			};
 		}
 		throw error;

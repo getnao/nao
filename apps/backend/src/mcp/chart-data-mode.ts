@@ -8,7 +8,7 @@ const DISPLAY_CHART_RETURNS =
 	'yourself as an interactive visualization (e.g. a recharts component in a code frame)';
 
 const DISPLAY_CHART_DESCRIPTION_RETURNS =
-	'for supported charts within the inline-data limits, it returns the chart config and data rows with ' +
+	'for supported charts with non-empty results within the inline-data limits, it returns the chart config and data rows with ' +
 	'rendering instructions for an interactive visualization (e.g. a recharts component in a code frame)';
 
 export const CHART_DATA_MODE_SERVER_INSTRUCTIONS =
@@ -20,9 +20,9 @@ export const CHART_DATA_MODE_ASK_NAO_ADDENDUM =
 	`\`query_id\` — ${DISPLAY_CHART_DESCRIPTION_RETURNS}.`;
 
 export const CHART_DATA_MODE_DISPLAY_CHART_ADDENDUM =
-	'\n\nRENDERING: supported charts within the inline-data limits include the chart config, data rows, and recharts ' +
-	'mapping instructions for platforms that support code-based interactive visualizations such as React frames, ' +
-	'artifacts, or canvases. Other results contain the embed link without inline chart data.';
+	'\n\nRENDERING: supported charts with non-empty results within the inline-data limits include the chart config, ' +
+	'data rows, and recharts mapping instructions for platforms that support code-based interactive visualizations ' +
+	'such as React frames, artifacts, or canvases. Other results contain the embed link without inline chart data.';
 
 export const CHART_DATA_MODE_RESULT_NUDGE =
 	'If a visualization would help answer the question, call `display_chart` with a `query_id` from `queries` — ' +

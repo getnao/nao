@@ -29,8 +29,8 @@ const READ_PAST_CHAT_DESCRIPTION =
 	'Read an earlier chat found with search_past_chats: its latest questions, its answers, the queries it ran and the ' +
 	'charts it drew.\n\n' +
 	'Past query results are never included, and quoted numbers may be stale or inaccessible to the current user. ' +
-	'Raw SQL query definitions are accepted by `execute_sql`; semantic query definitions are accepted by ' +
-	'`execute_semantic_query` to obtain current results.';
+	'The displayed SQL may be truncated; verify or reconstruct it before rerunning with `execute_sql`. Semantic query definitions can be passed to ' +
+	'`execute_semantic_query` to obtain current results, subject to current metric and database access.';
 
 type PastChatsContext = Pick<ToolContext, 'projectId' | 'userId'> & Partial<Pick<ToolContext, 'chatId'>>;
 

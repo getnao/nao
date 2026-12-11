@@ -69,7 +69,7 @@ function registerGetNaoSkill(server: McpServer, ctx: McpContext): void {
 			mcpErrorMessage(
 				'get_nao_skill',
 				undefined,
-				'Check the exact skill name with `list_nao_skills`, then try again.',
+				'Try again; if the problem persists, verify that project skills are available and that you have access to them.',
 			),
 		handler: async ({ name }) => {
 			const context = await buildSkillAccessContext(ctx);
