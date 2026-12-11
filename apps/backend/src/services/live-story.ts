@@ -99,6 +99,8 @@ export interface StoryExecutionPrincipal {
 	projectId: string;
 	ownerId: string;
 	chatId: string | null;
+	/** A viewer reading the owner's rows, who is not lent the owner's app database access with them. */
+	ownerRowsBorrowerId?: string;
 }
 
 export interface StoryQueryScope extends StoryExecutionPrincipal {
@@ -954,12 +956,16 @@ function findRunnableQueryIds(queries: StorySqlQueries, rules: RunnableQueryRule
 	return new Set(Object.keys(queries).filter((queryId) => isRunnable(queryId, new Set())));
 }
 
-/** The owner's current role decides, so a story never reads the app database with access its owner lost. */
+/**
+ * The owner's current role decides, so a story never reads the app database with access its owner lost. A viewer
+ * borrowing the owner's rows needs that role themselves.
+ */
 async function canRunAdminQueriesAs(principal: StoryExecutionPrincipal, queries: StorySqlQueries): Promise<boolean> {
 	if (!Object.values(queries).some((query) => query.adminMode)) {
 		return false;
 	}
-	return (await projectQueries.getUserRoleInProject(principal.projectId, principal.ownerId)) === 'admin';
+	const userId = principal.ownerRowsBorrowerId ?? principal.ownerId;
+	return (await projectQueries.getUserRoleInProject(principal.projectId, userId)) === 'admin';
 }
 
 async function executeSingleStoryQuery(
@@ -969,7 +975,7 @@ async function executeSingleStoryQuery(
 	options: LiveQueryOptions,
 ): Promise<StoryQueryResult> {
 	const viewerUserId = scope.chatId ? await resolveRestrictedViewerId(scope.chatId, options) : undefined;
-	const runScope = viewerUserId ? runBy(scope, viewerUserId) : scope;
+	const runScope = viewerUserId ? runBy(scope, viewerUserId) : lendOwnerRows(scope, options);
 	const queryData = await executeStoryQueries(
 		runScope,
 		{ [queryId]: query },
@@ -995,6 +1001,14 @@ async function executeSingleStoryQuery(
 /** The same queries run by `userId` in place of the story owner, so warehouse and admin access follow that user. */
 export function runBy(scope: StoryQueryScope, userId: string): StoryQueryScope {
 	return { ...scope, ownerId: userId };
+}
+
+/** The owner's scope for a viewer reading the owner's rows once an admin approved it. */
+export function lendOwnerRows(
+	scope: StoryQueryScope,
+	{ viewerUserId, rowSecurityUserId }: StoryViewerOptions,
+): StoryQueryScope {
+	return viewerUserId && rowSecurityUserId ? { ...scope, ownerRowsBorrowerId: viewerUserId } : scope;
 }
 
 export async function resolveChatQueryScope(chatId: string): Promise<StoryQueryScope> {
