@@ -61,6 +61,13 @@ describe('display_html execute', () => {
 			error: 'uses 100vh',
 		},
 		{
+			name: 'a full-page kit layout',
+			context: webChatContext(),
+			code: 'import { Slides } from "@nao/story-kit"; export default () => <Slides />;',
+			format: 'react' as const,
+			error: 'Slides and Canvas fill a whole page',
+		},
+		{
 			name: 'a query the chat never ran',
 			context: webChatContext(),
 			code: '<script type="module">await nao.query("query_unknown");</script>',

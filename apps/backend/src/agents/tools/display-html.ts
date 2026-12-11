@@ -11,6 +11,7 @@ import { createTool } from '../../utils/tools';
 /** Every open chat may hold several assets, so each stays far below the 2 MB a story may weigh. */
 const MAX_ASSET_BYTES = 256 * 1024;
 const VIEWPORT_HEIGHT_PATTERN = /\b100d?vh\b/;
+const FULL_PAGE_LAYOUT_PATTERN = /<(Slides|Canvas)\b/;
 
 export default createTool<displayHtml.Input, displayHtml.Output>({
 	description: [
@@ -55,6 +56,9 @@ async function findAssetError(input: displayHtml.Input, context: ToolContext): P
 	}
 	if (VIEWPORT_HEIGHT_PATTERN.test(input.code)) {
 		return 'The asset uses 100vh, but an inline asset grows with its content: remove the viewport heights.';
+	}
+	if (FULL_PAGE_LAYOUT_PATTERN.test(input.code)) {
+		return 'Slides and Canvas fill a whole page: lay out an inline asset with flex or grid instead.';
 	}
 	const missingQueryIds = await findMissingQueryIds(input.code, context);
 	if (missingQueryIds.length > 0) {

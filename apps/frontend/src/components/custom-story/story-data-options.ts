@@ -208,7 +208,7 @@ export function fetchChartPluginSources(
 
 function chartPluginsOptions(dataSource: CustomStoryDataSource) {
 	if (dataSource.kind === 'chat') {
-		throw new Error(UNAVAILABLE_IN_CHAT_MESSAGE);
+		return trpc.chat.getChartPlugins.queryOptions({ chatId: dataSource.chatId });
 	}
 	if (dataSource.kind === 'viewer') {
 		const { access, storySlug } = dataSource;

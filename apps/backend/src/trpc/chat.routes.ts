@@ -17,6 +17,7 @@ import * as executeSqlQueries from '../queries/execute-sql.queries';
 import * as projectQueries from '../queries/project.queries';
 import { agentService } from '../services/agent';
 import { agentStreamService } from '../services/agent-stream';
+import { readProjectChartPluginSources } from '../services/chart-plugin';
 import * as chatTaskService from '../services/chat-task.service';
 import { posthog, PostHogEvent } from '../services/posthog';
 import { getQueryRowsPage, type QueryRowsPage } from '../services/query-rows.service';
@@ -94,6 +95,13 @@ export const chatRoutes = {
 			}
 			return result;
 		}),
+
+	/** The project's chart plugins, which an HTML asset of the chat draws with. */
+	getChartPlugins: protectedProcedure
+		.input(z.object({ chatId: z.string() }))
+		.query(async ({ input, ctx }) =>
+			readProjectChartPluginSources(await assertChatContentVisible(input.chatId, ctx.user.id)),
+		),
 
 	download: chatOwnerProcedure
 		.input(
@@ -304,9 +312,10 @@ const delay = (milliseconds: number): Promise<void> =>
 		setTimeout(resolve, milliseconds);
 	});
 
-async function assertChatContentVisible(chatId: string, userId: string): Promise<void> {
+async function assertChatContentVisible(chatId: string, userId: string): Promise<string> {
 	const projectId = await chatQueries.getActiveChatProjectId(chatId);
 	if (!projectId || !(await canUserViewChatContent(chatId, projectId, userId))) {
 		throw new TRPCError({ code: 'NOT_FOUND', message: `Chat with id ${chatId} not found.` });
 	}
+	return projectId;
 }
