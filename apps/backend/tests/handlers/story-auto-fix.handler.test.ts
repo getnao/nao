@@ -13,7 +13,6 @@ const mocks = vi.hoisted(() => ({
 	updateJobPayload: vi.fn(),
 	getRunningAgent: vi.fn(),
 	isRunningElsewhere: vi.fn(),
-	hasStoryRefreshSucceededSince: vi.fn(),
 }));
 
 vi.mock('../../src/queries/story.queries', () => ({
@@ -21,9 +20,6 @@ vi.mock('../../src/queries/story.queries', () => ({
 	getLatestVersionByStoryId: mocks.getLatestVersionByStoryId,
 	getStoryProjectId: vi.fn(),
 	getStoryOwnerId: vi.fn(),
-}));
-vi.mock('../../src/queries/activity.queries', () => ({
-	hasStoryRefreshSucceededSince: mocks.hasStoryRefreshSucceededSince,
 }));
 vi.mock('../../src/queries/chat.queries', () => ({
 	upsertMessage: mocks.upsertMessage,
@@ -86,7 +82,6 @@ describe('automatic story fix', () => {
 		mocks.refreshStoryManually.mockResolvedValue(undefined);
 		mocks.getRunningAgent.mockReturnValue(undefined);
 		mocks.isRunningElsewhere.mockResolvedValue(false);
-		mocks.hasStoryRefreshSucceededSince.mockResolvedValue(false);
 	});
 
 	it.each([
@@ -156,13 +151,12 @@ describe('automatic story fix', () => {
 		);
 	});
 
-	it('does nothing once a refresh succeeded since the fix was queued', async () => {
+	it('does nothing once a successful refresh ended the failure streak while the fix was queued', async () => {
 		mocks.getLatestVersionByStoryId.mockResolvedValue({ version: 1 });
-		mocks.hasStoryRefreshSucceededSince.mockResolvedValue(true);
+		mocks.getStoryById.mockResolvedValue({ ...STORY, autoFixAttemptedAt: null });
 
 		await storyAutoFixHandler({ storyId: 'story-1', errorMessage: ERROR }, jobCreatedAgo(0));
 
-		expect(mocks.hasStoryRefreshSucceededSince).toHaveBeenCalledWith('story-1', STORY.autoFixAttemptedAt);
 		expect(mocks.createAgent).not.toHaveBeenCalled();
 		expect(mocks.notifyStoryAutoFix).not.toHaveBeenCalled();
 	});

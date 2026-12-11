@@ -10,7 +10,6 @@ const mocks = vi.hoisted(() => ({
 	recordDeliverySkippedByRefresh: vi.fn(),
 	refreshStoryForActivity: vi.fn(),
 	warmStoryFilterOptionsByStoryId: vi.fn(),
-	hasStoryRefreshSucceededSince: vi.fn(),
 	recordStoryAutoFixAttempt: vi.fn(),
 	enqueueOnce: vi.fn(),
 }));
@@ -26,7 +25,6 @@ vi.mock('../../src/queries/story-viewer-data-cache.queries', () => ({
 }));
 vi.mock('../../src/queries/activity.queries', () => ({
 	startStoryRefreshActivity: mocks.startStoryRefreshActivity,
-	hasStoryRefreshSucceededSince: mocks.hasStoryRefreshSucceededSince,
 }));
 vi.mock('../../src/services/live-story', () => ({
 	refreshStoryForActivity: mocks.refreshStoryForActivity,
@@ -137,25 +135,22 @@ describe('automatic fix of a failed scheduled refresh', () => {
 	});
 
 	it.each([
-		['tries a fix on the last retry', {}, lastAttempt, false, true],
+		['tries a fix on the last retry', {}, lastAttempt, true],
+		['waits for the last retry', {}, { attempts: 1, maxAttempts: 3 } as DBScheduledJob, false],
+		['stays off unless the owner turned it on', { autoFixRefreshFailures: false }, lastAttempt, false],
 		[
-			'tries again once a refresh succeeded since the last attempt',
+			'tries only once until a successful refresh ends the failure streak',
 			{ autoFixAttemptedAt: attemptedAt },
 			lastAttempt,
-			true,
-			true,
+			false,
 		],
-		['waits for the last retry', {}, { attempts: 1, maxAttempts: 3 } as DBScheduledJob, false, false],
-		['stays off unless the owner turned it on', { autoFixRefreshFailures: false }, lastAttempt, false, false],
-		['tries only once per failure streak', { autoFixAttemptedAt: attemptedAt }, lastAttempt, false, false],
-	])('%s', async (_case, storyFields, job, refreshedSinceAttempt, expected) => {
+	])('%s', async (_case, storyFields, job, expected) => {
 		mocks.getStoryById.mockResolvedValue({
 			...LIVE_STORY,
 			autoFixRefreshFailures: true,
 			autoFixAttemptedAt: null,
 			...storyFields,
 		});
-		mocks.hasStoryRefreshSucceededSince.mockResolvedValue(refreshedSinceAttempt);
 
 		await expect(storyRefreshHandler({ storyId: 'story-1' }, job)).rejects.toThrow('revenue');
 

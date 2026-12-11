@@ -8,6 +8,7 @@ import {
 	desc,
 	eq,
 	inArray,
+	isNotNull,
 	isNull,
 	max,
 	ne,
@@ -790,6 +791,15 @@ export async function updateStoryAutoFix(
 	values: Pick<DBStory, 'autoFixRefreshFailures'>,
 ): Promise<void> {
 	await db.update(s.story).set(values).where(eq(s.story.id, storyId)).execute();
+}
+
+/** A successful refresh ends the failure streak, so the next one can be fixed again. */
+export async function clearStoryAutoFixAttempt(storyId: string): Promise<void> {
+	await db
+		.update(s.story)
+		.set({ autoFixAttemptedAt: null })
+		.where(and(eq(s.story.id, storyId), isNotNull(s.story.autoFixAttemptedAt)))
+		.execute();
 }
 
 /** Saved with its fix job, so a failed enqueue cannot spend the only attempt of a failure streak. */

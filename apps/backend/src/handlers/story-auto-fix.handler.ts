@@ -3,7 +3,6 @@ import type { LlmSelectedModel } from '@nao/shared/types';
 
 import { storyAutoFixAgent } from '../agents/profiles/story-auto-fix';
 import type { DBScheduledJob, DBStory } from '../db/abstractSchema';
-import * as activityQueries from '../queries/activity.queries';
 import * as chatQueries from '../queries/chat.queries';
 import * as scheduledJobQueries from '../queries/scheduled-job.queries';
 import * as storyQueries from '../queries/story.queries';
@@ -69,7 +68,7 @@ async function runStoryAutoFix(
 	saveAgentStart: (versionBefore: number) => Promise<void>,
 ): Promise<void> {
 	const story = await storyQueries.getStoryById(storyId);
-	if (!story?.autoFixRefreshFailures || !story.isLive || story.archivedAt || (await refreshedSinceQueued(story))) {
+	if (!story?.autoFixRefreshFailures || !story.isLive || story.archivedAt || !story.autoFixAttemptedAt) {
 		return;
 	}
 	const owner = await resolveStoryOwner(story);
@@ -89,14 +88,6 @@ async function runStoryAutoFix(
 		summary = `nao could not look into it: ${describeError(error)}`;
 	}
 	await reportFix(story, owner, { errorMessage, versionBefore, summary });
-}
-
-/** The fix is queued with `autoFixAttemptedAt`: a refresh that succeeded since, by the owner or the schedule, means the story works. */
-async function refreshedSinceQueued(story: DBStory): Promise<boolean> {
-	return (
-		story.autoFixAttemptedAt !== null &&
-		(await activityQueries.hasStoryRefreshSucceededSince(story.id, story.autoFixAttemptedAt))
-	);
 }
 
 /** The agent of a reclaimed job already ran, so the owner still learns what it changed instead of paying for another run. */

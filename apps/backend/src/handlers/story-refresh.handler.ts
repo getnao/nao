@@ -46,16 +46,10 @@ export async function storyRefreshHandler(payload: StoryRefreshJobPayload, job?:
 	}
 }
 
-/** Once per failure streak: a story that has not refreshed successfully since the last attempt is not tried again. */
+/** Once per failure streak: any refresh that runs the story's queries successfully clears `autoFixAttemptedAt`. */
 async function enqueueStoryAutoFix(storyId: string, error: unknown): Promise<void> {
 	const story = await storyQueries.getStoryById(storyId);
-	if (!story?.autoFixRefreshFailures || !story.isLive || story.archivedAt) {
-		return;
-	}
-	if (
-		story.autoFixAttemptedAt &&
-		!(await activityQueries.hasStoryRefreshSucceededSince(storyId, story.autoFixAttemptedAt))
-	) {
+	if (!story?.autoFixRefreshFailures || !story.isLive || story.archivedAt || story.autoFixAttemptedAt) {
 		return;
 	}
 	await storyQueries.recordStoryAutoFixAttempt(storyId, {

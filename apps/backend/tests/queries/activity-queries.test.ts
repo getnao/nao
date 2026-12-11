@@ -11,7 +11,6 @@ import {
 	getActivityStatus,
 	getLatestCompletedProjectSync,
 	getLatestUserProjectSync,
-	hasStoryRefreshSucceededSince,
 	listContextPullActivities,
 	PROJECT_SYNC_LEASE_KEY_PREFIX,
 	requestProjectSyncCancellation,
@@ -26,7 +25,6 @@ vi.mock('../../src/db/db', async () => {
 
 const PROJECT_ID = 'activity-project';
 const USER_ID = 'activity-user';
-const STORY_ID = 'activity-story';
 
 describe('context pull activity queries', () => {
 	beforeAll(async () => {
@@ -34,9 +32,6 @@ describe('context pull activity queries', () => {
 		await db
 			.insert(s.project)
 			.values({ id: PROJECT_ID, name: 'Activity Project', type: 'local', path: '/tmp/activity-project' });
-		await db
-			.insert(s.story)
-			.values({ id: STORY_ID, projectId: PROJECT_ID, userId: USER_ID, slug: 'revenue', title: 'Revenue' });
 	});
 
 	beforeEach(async () => {
@@ -242,22 +237,6 @@ describe('context pull activity queries', () => {
 		await expect(getActivityStatus('running-sync')).resolves.toBe('cancelled');
 		await expect(getActivityStatus('completed-sync')).resolves.toBe('completed');
 		await expect(getActivityStatus('missing-sync')).resolves.toBeNull();
-	});
-
-	it.each([
-		['a refresh completed after it', 'completed', '2026-12-02T00:00:00Z', true],
-		['only a refresh completed before it', 'completed', '2026-11-30T00:00:00Z', false],
-		['only a failed refresh after it', 'failed', '2026-12-02T00:00:00Z', false],
-	] as const)('counts a story as refreshed since a date when %s', async (_case, status, completedAt, expected) => {
-		await db.insert(s.activity).values({
-			projectId: PROJECT_ID,
-			storyId: STORY_ID,
-			type: 'story.refreshed',
-			status,
-			completedAt: new Date(completedAt),
-		});
-
-		await expect(hasStoryRefreshSucceededSince(STORY_ID, new Date('2026-12-01T00:00:00Z'))).resolves.toBe(expected);
 	});
 });
 
