@@ -141,14 +141,16 @@ describe('compareTestData', () => {
 		expect(verdict.message).toBe('row count: 1 vs 2');
 	});
 
-	it('handles empty results', () => {
-		expect(compareTestData({ actual: [], expected: [], expectedColumns: ['total'] }).message).toBe('both empty');
-		expect(compareTestData({ actual: [], expected: [{ total: 1 }], expectedColumns: ['total'] }).message).toBe(
-			'actual is empty',
-		);
-		expect(compareTestData({ actual: [{ total: 1 }], expected: [], expectedColumns: ['total'] }).message).toBe(
-			'expected is empty',
-		);
+	it.each([
+		{ actual: [], expected: [], passed: true, message: 'both empty' },
+		{ actual: [], expected: [{ total: 1 }], passed: false, message: 'actual is empty' },
+		{ actual: [{ total: 1 }], expected: [], passed: false, message: 'expected is empty' },
+		{ actual: [], expected: [{ id: 0, total: 0 }], passed: false, message: 'actual is empty' },
+		{ actual: [{ id: 0, total: 0 }], expected: [], passed: false, message: 'expected is empty' },
+	])('handles empty results: $message', ({ actual, expected, passed, message }) => {
+		const verdict = compareTestData({ actual, expected, expectedColumns: ['total'] });
+
+		expect(verdict).toMatchObject({ passed, message });
 	});
 
 	it('compares missing values as equal to each other only', () => {

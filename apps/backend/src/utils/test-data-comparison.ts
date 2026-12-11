@@ -68,14 +68,10 @@ export function compareTestData(
 		return passed('both empty', 'strict');
 	}
 	if (actualIsEmpty) {
-		return isSingleZeroRow(expected)
-			? passed('match (normalized)', 'normalized')
-			: failed('actual is empty', 'hard_failure');
+		return failed('actual is empty', 'hard_failure');
 	}
 	if (expectedIsEmpty) {
-		return isSingleZeroRow(actual)
-			? passed('match (normalized)', 'normalized')
-			: failed('expected is empty', 'hard_failure');
+		return failed('expected is empty', 'hard_failure');
 	}
 
 	const columns = comparedColumns(expected, expectedColumns);
@@ -770,14 +766,6 @@ function describeDifferences(actual: NormalizedTable, expected: NormalizedTable,
 
 function formatCell(cell: Cell): string {
 	return cell === null ? 'null' : JSON.stringify(cell);
-}
-
-function isSingleZeroRow(rows: Record<string, unknown>[]): boolean {
-	return (
-		rows.length === 1 &&
-		Object.keys(rows[0]).length > 0 &&
-		Object.values(rows[0]).every((value) => typeof value === 'number' && value === 0)
-	);
 }
 
 function passed(message: string, decidedBy: NonNullable<TestVerdict['decidedBy']>): TestVerdict {
