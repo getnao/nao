@@ -253,7 +253,7 @@ Connects the CLI to your nao account: it opens the app in your browser, asks you
 nao test
 ```
 
-Runs test cases defined as YAML files in `tests/`. Each test has a `name`, `prompt`, and optional `checks`. Results are saved to `tests/outputs/`.
+Runs test cases defined as YAML files in `tests/`. Each test has a `name`, `prompt`, and optional `checks`. Results are saved to `tests/outputs/`, or to the folder set by `--output-dir` or `test.output_dir`, such as when the project is mounted read-only.
 
 Data checks compare the answer with reference SQL. Tool checks inspect the run's tool-call trace. Judge checks apply a plain-English rule with the model under test:
 
@@ -282,6 +282,7 @@ Options:
 - `--threads` / `-t`: Number of parallel threads (default: `1`)
 - `--k` / `-k`: Number of times to run each test case, used to compute pass@k and pass^k (default: `1`)
 - `--select` / `-s`: Run only selected tests by name, yaml stem, or subfolder. Comma-separated.
+- `--output-dir` / `-o`: Folder to save the results to, relative to the project or absolute (default: `test.output_dir`, else `tests/outputs`). The run stops before any test when the folder cannot be written.
 - `--username` / `-u`, `--password`: Credentials for the nao backend, for non-interactive runs. Fall back to `NAO_USERNAME` / `NAO_PASSWORD`. When omitted, the CLI uses your stored login or opens the browser login flow.
 
 Examples:
@@ -336,6 +337,7 @@ Options:
 
 - `--port` / `-p`: Port to run the server on (default: `8765`)
 - `--no-open`: Don't automatically open the browser
+- `--output-dir` / `-o`: Folder the results were saved to (default: `test.output_dir`, else `tests/outputs`)
 
 ### BigQuery service account permissions
 

@@ -694,6 +694,7 @@ def run_test_command(
     saved_payload: list[dict] | None = None,
     outcomes: list[bool] | None = None,
     delays: dict[tuple[str, str], float] | None = None,
+    runs: list[dict] | None = None,
     **flags,
 ) -> list[dict]:
     """Run the `nao test` command against stubbed collaborators and report what it ran.
@@ -701,6 +702,7 @@ def run_test_command(
     Pass ``tables`` to also collect the (title, dataframe) pairs printed as summaries.
     Pass ``saved_results`` to capture the results list handed to ``save_results``.
     Pass ``delays`` to make each (model, case) run sleep before returning.
+    Pass ``runs`` to see what ran even when the command exits.
     """
     cases = [
         NaoTestCase(
@@ -716,7 +718,7 @@ def run_test_command(
             checks=[{"type": "data", "sql": "select 1"}],
         ),
     ]
-    runs: list[dict] = []
+    runs = runs if runs is not None else []
     real_save_results = test_runner_module.save_results
 
     def run(test_case, model, **kwargs):
@@ -777,6 +779,37 @@ def test_run_falls_back_to_defaults_without_a_test_block(tmp_path, monkeypatch):
     assert [str(run["model"]) for run in runs] == ["default"] * 2
     assert runs[0]["comparison"].decimals is None
     assert [r.attempt for r in saved] == [1, 1]
+
+
+@pytest.mark.parametrize(
+    ("flag", "configured", "expected"),
+    [
+        ("flag-out", "config-out", "flag-out"),
+        (None, "config-out", "config-out"),
+        (None, None, "tests/outputs"),
+    ],
+)
+def test_run_saves_results_to_the_output_dir_flag_then_the_test_block(
+    tmp_path, monkeypatch, flag, configured, expected
+):
+    config = NaoConfig(project_name="test-project", test=TestConfig(output_dir=configured))
+
+    run_test_command(monkeypatch, tmp_path, config, saved_payload=[], output_dir=flag)
+
+    assert list((tmp_path / expected).glob("results_*.json"))
+
+
+def test_run_stops_before_any_test_when_results_cannot_be_saved(tmp_path, monkeypatch):
+    not_a_folder = tmp_path / "results"
+    not_a_folder.write_text("")
+    runs: list[dict] = []
+
+    with pytest.raises(SystemExit):
+        run_test_command(
+            monkeypatch, tmp_path, NaoConfig(project_name="test-project"), runs=runs, output_dir=str(not_a_folder)
+        )
+
+    assert runs == []
 
 
 def test_model_flag_overrides_the_test_block(tmp_path, monkeypatch):

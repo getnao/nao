@@ -1,6 +1,7 @@
 import json
 import os
 import sys
+import tempfile
 from collections.abc import Callable, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed, wait
 from dataclasses import asdict, dataclass, replace
@@ -18,7 +19,7 @@ from nao_core.config.llm import ModelCosts
 from nao_core.config.test import ComparisonConfig, TestConfig, TestModelConfig, validate_model_name
 from nao_core.ui import UI
 
-from .case import TESTS_FOLDER, InvalidTestFileError, TestCase, discover_tests
+from .case import TESTS_FOLDER, InvalidTestFileError, TestCase, discover_tests, resolve_output_dir
 from .client import BACKEND_URL, AgentClient, AgentClientError, TestVerdict, get_client
 from .client import TestResult as AgentTestResult
 from .summary import (
@@ -328,6 +329,20 @@ def save_interrupted_results(completed: dict[int, TestRunResult], total_runs: in
     UI.warn(f"Run stopped after {len(completed)} of {total_runs} run(s). Their results are saved to: {output_file}")
 
 
+def ensure_writable_output_dir(output_dir: Path) -> None:
+    """Fails before any test runs, as an unwritable folder would only fail once every test has run."""
+    try:
+        output_dir.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryFile(dir=output_dir):
+            pass
+    except OSError as error:
+        UI.error(
+            f"Cannot save test results to {output_dir} ({error.strerror or error}). "
+            "Pass --output-dir or set test.output_dir in nao_config.yaml."
+        )
+        sys.exit(1)
+
+
 def save_results(results: list[TestRunResult], output_dir: Path) -> Path:
     """Save test results to JSON file."""
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -601,6 +616,13 @@ def test(
             help="Organization API key for authentication, replaces the login. Falls back to NAO_API_KEY env var.",
         ),
     ] = None,
+    output_dir: Annotated[
+        str | None,
+        Parameter(
+            name=["-o", "--output-dir"],
+            help="Folder to save the results to, such as for a read-only project. Overrides test.output_dir.",
+        ),
+    ] = None,
 ):
     """Run tests from the tests/ folder.
 
@@ -616,6 +638,7 @@ def test(
         nao test -s 12,13,14
         nao test -u user@example.com --password secret
         nao test --api-key nao_xxx
+        nao test --output-dir /tmp/nao-results
     """
     email = username or os.environ.get("NAO_USERNAME")
     pwd = password or os.environ.get("NAO_PASSWORD")
@@ -633,6 +656,9 @@ def test(
     if k_count < 1:
         UI.error(f"k must be >= 1, got {k_count}")
         sys.exit(1)
+
+    results_dir = resolve_output_dir(Path.cwd(), output_dir or test_config.output_dir)
+    ensure_writable_output_dir(results_dir)
 
     client = get_client(email=email, password=pwd, api_key=key, project_name=config.project_name)
     try:
@@ -698,18 +724,17 @@ def test(
             comparison=test_config.comparison,
         )
 
-    output_dir = project_path / TESTS_FOLDER / "outputs"
     completed: dict[int, TestRunResult] = {}
     try:
         execute_test_runs(test_runs, run_one, thread_count, completed)
     except BaseException as error:
-        save_interrupted_results(completed, total_runs, output_dir)
+        save_interrupted_results(completed, total_runs, results_dir)
         if isinstance(error, AbandonedTestRunsError):
             exit_now(INTERRUPTED_EXIT_CODE)
         raise
     results = ordered_results(completed)
 
-    output_file = save_results(results, output_dir)
+    output_file = save_results(results, results_dir)
     UI.print(f"[dim]Results saved to: {output_file}[/dim]\n")
 
     run_dicts = [asdict(r) for r in results]
