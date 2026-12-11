@@ -30,7 +30,11 @@ vi.mock('@tanstack/react-query', () => ({
 	useQueryClient: () => ({}),
 }));
 
-vi.mock('@/contexts/agent.provider', () => ({ useOptionalAgentContext: () => undefined }));
+vi.mock('@/contexts/agent.provider', () => ({
+	useOptionalAgentContext: () => undefined,
+	useOptionalAgentActions: () => undefined,
+	useAgentRunning: () => false,
+}));
 vi.mock('@/contexts/side-panel', () => ({ useSidePanelActions: () => ({ open: vi.fn(), getState: vi.fn() }) }));
 vi.mock('@/contexts/tool-call', () => ({ useToolCallContext: () => ({ isSettled: true }) }));
 vi.mock('@/hooks/use-chat-id', () => ({ useChatId: () => 'chat-1' }));

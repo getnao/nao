@@ -18,7 +18,7 @@ import {
 	invalidateRecommendationQueries,
 	invalidateSkillQueries,
 } from '@/lib/context-explorer-queries';
-import { createLocalStorage } from '@/lib/local-storage';
+import { contextHubChatPanelOpenStorage } from '@/lib/context-hub-chat-panel-storage';
 import { trpc } from '@/main';
 import { applyContextGraphViewChange } from '@/stores/context-graph-view';
 
@@ -45,7 +45,7 @@ const CONTEXT_HUB_CHAT_COPY_WITH_RECOMMENDATIONS: EditorChatCopy = {
 	]),
 };
 
-export const contextHubChatPanelOpenStorage = createLocalStorage('nao-context-hub-chat-panel-open', true);
+export { contextHubChatPanelOpenStorage };
 
 export function useContextHubChatPanelOpen() {
 	return useLocalStorage(contextHubChatPanelOpenStorage);

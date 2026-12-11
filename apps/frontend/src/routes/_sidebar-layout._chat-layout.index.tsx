@@ -1,19 +1,18 @@
 import { useQuery } from '@tanstack/react-query';
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
 import { ArrowRight, PlusIcon } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 
 import { SYSTEM_EXAMPLE_PROJECT_ID } from '@nao/shared';
 import type { UIMessage } from '@nao/backend/chat';
 import type { StoryItem } from '@/lib/stories-page';
 
 import { ChatInput } from '@/components/chat-input';
-import { ChatMessages } from '@/components/chat-messages/chat-messages';
 import { SavedPromptSuggestions } from '@/components/chat-saved-prompt-suggestions';
 import { MobileHeader } from '@/components/mobile-header';
 import { ProjectSwitcher } from '@/components/project-selector';
 import { StoryCard } from '@/components/stories-groups';
-import { ViewerHome } from '@/components/viewer-home';
+import { Spinner } from '@/components/ui/spinner';
 import { useAgentContext, useAgentMessagesSelector } from '@/contexts/agent.provider';
 import { useIsDarkMode } from '@/contexts/theme.provider';
 import { useCloudSetupState } from '@/hooks/use-cloud-setup-state';
@@ -28,6 +27,12 @@ import { buildStoryItems } from '@/lib/stories-page';
 import { capitalize, cn } from '@/lib/utils';
 import { trpc } from '@/main';
 
+const ChatMessages = lazy(() =>
+	import('@/components/chat-messages/chat-messages').then((module) => ({ default: module.ChatMessages })),
+);
+
+const ViewerHome = lazy(() => import('@/components/viewer-home').then((module) => ({ default: module.ViewerHome })));
+
 export const Route = createFileRoute('/_sidebar-layout/_chat-layout/')({
 	validateSearch: (search: Record<string, unknown>): { admin?: boolean; example?: boolean } => ({
 		admin: search.admin === true || search.admin === 'true' ? true : undefined,
@@ -39,7 +44,17 @@ export const Route = createFileRoute('/_sidebar-layout/_chat-layout/')({
 function RouteComponent() {
 	const { isViewer } = usePermissions();
 	if (isViewer) {
-		return <ViewerHome />;
+		return (
+			<Suspense
+				fallback={
+					<div className='flex flex-1 items-center justify-center'>
+						<Spinner />
+					</div>
+				}
+			>
+				<ViewerHome />
+			</Suspense>
+		);
 	}
 	return <HomePage />;
 }
@@ -206,7 +221,15 @@ function HomePage() {
 				)}
 			{!isEmptyState ? (
 				<>
-					<ChatMessages />
+					<Suspense
+						fallback={
+							<div className='flex flex-1 items-center justify-center'>
+								<Spinner />
+							</div>
+						}
+					>
+						<ChatMessages />
+					</Suspense>
 					<ChatInput />
 				</>
 			) : (

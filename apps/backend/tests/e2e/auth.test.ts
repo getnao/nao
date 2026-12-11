@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { submitAuthForm, useE2eBrowser, waitForPath } from '../helpers/e2e-browser';
-import { E2eClient, TrpcError, useE2eStack } from '../helpers/e2e-server';
+import { TrpcError, useE2eStack } from '../helpers/e2e-server';
 import { findLink } from '../helpers/fake-smtp-server';
 
 const stack = useE2eStack({ mail: true });
@@ -80,7 +80,7 @@ describe('access', () => {
 		const adminClient = stack.client();
 		await adminClient.signIn(admin);
 		const { chatId } = await adminClient.ask({ text: 'A private question' });
-		const member = await addMember(adminClient, 'member@e2e.test');
+		const { client: member } = await adminClient.addMember('member@e2e.test');
 
 		const chatError = await member.query('chat.get', { chatId }).catch((error: unknown) => error);
 		const resumeResponse = await member.request(`/api/agent/${chatId}/stream`);
@@ -112,13 +112,3 @@ describe('password reset', () => {
 		expect((await stack.client().signIn({ email: admin.email, password: newPassword })).ok).toBe(true);
 	});
 });
-
-async function addMember(adminClient: E2eClient, email: string): Promise<E2eClient> {
-	const [outcome] = await adminClient.mutate<{ status: string; password?: string }[]>('organization.addMember', {
-		members: [{ email, name: 'Member' }],
-	});
-	expect(outcome).toMatchObject({ status: 'added', password: expect.any(String) });
-	const member = stack.client();
-	expect((await member.signIn({ email, password: outcome.password! })).ok).toBe(true);
-	return member;
-}

@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
 	proceed: vi.fn(),
 	resetNavigation: vi.fn(),
 	submitFails: false,
+	lastEquals: undefined as ((a: unknown, b: unknown) => boolean) | undefined,
 	blockerOptions: undefined as
 		| {
 				disabled?: boolean;
@@ -77,7 +78,13 @@ vi.mock('@/components/chat-messages/assistant-message-actions', () => ({
 
 vi.mock('@/contexts/agent.provider', () => ({
 	useAgentContext: () => ({ isRunning: mocks.isRunning }),
-	useAgentMessagesSelector: (selector: (messages: UIMessage[]) => unknown) => selector(mocks.messages),
+	useAgentMessagesSelector: (
+		selector: (messages: UIMessage[]) => unknown,
+		isEqual?: (a: unknown, b: unknown) => boolean,
+	) => {
+		mocks.lastEquals = isEqual;
+		return selector(mocks.messages);
+	},
 }));
 
 vi.mock('@/hooks/use-message-feedback', () => ({
@@ -115,6 +122,7 @@ beforeEach(() => {
 	mocks.proceed.mockReset();
 	mocks.resetNavigation.mockReset();
 	mocks.submitFails = false;
+	mocks.lastEquals = undefined;
 	mocks.blockerOptions = undefined;
 });
 
@@ -156,6 +164,18 @@ describe('ChatHeaderFeedback', () => {
 
 		expect(screen.getByRole('dialog')).toBeTruthy();
 		expect(screen.getByRole('alert').textContent).toContain("Couldn't send your feedback");
+	});
+
+	it('provides an equality comparator that ignores unrelated streaming updates to the same answer', () => {
+		render(<ChatHeaderFeedback chatId='chat-1' />);
+
+		expect(mocks.lastEquals).toBeTypeOf('function');
+		const isEqual = mocks.lastEquals!;
+		expect(isEqual({ id: 'answer-1', hasFeedback: false }, { id: 'answer-1', hasFeedback: false })).toBe(true);
+		expect(isEqual({ id: 'answer-1', hasFeedback: false }, { id: 'answer-1', hasFeedback: true, vote: 'up' })).toBe(
+			false,
+		);
+		expect(isEqual({ id: 'answer-1', hasFeedback: false }, { id: 'answer-2', hasFeedback: false })).toBe(false);
 	});
 });
 

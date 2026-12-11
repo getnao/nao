@@ -10,7 +10,7 @@ import type { ReactNode } from 'react';
 import type { StoryQuerySqlSource } from '@/contexts/story-query-sql';
 
 import { DataTableCard } from '@/components/data-table-card';
-import { TableFormatEditDialog } from '@/components/tool-calls/display-table-edit-dialog';
+import { LazyTableFormatEditDialog } from '@/components/tool-calls/lazy-edit-dialogs';
 import { Button } from '@/components/ui/button';
 import { useStoryChartEdit } from '@/contexts/story-chart-edit';
 import { useStoryEmbedData } from '@/contexts/story-embed-data';
@@ -137,7 +137,7 @@ export function StoryTableEditControls({
 			>
 				<Pencil className='size-3 text-muted-foreground/70' />
 			</Button>
-			<TableFormatEditDialog
+			<LazyTableFormatEditDialog
 				open={isEditOpen}
 				onOpenChange={setIsEditOpen}
 				columns={columns}

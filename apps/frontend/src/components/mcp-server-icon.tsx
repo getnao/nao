@@ -10,10 +10,14 @@ import { isNaoInternalMcpServer } from '@/lib/mcp';
 import { cn } from '@/lib/utils';
 
 export const McpServerIcon = ({ server, className }: { server?: string | null; className?: string }) => {
-	const { servers } = useMcpContext();
 	if (isNaoInternalMcpServer(server)) {
 		return <AppIcon className={className} />;
 	}
+	return <ExternalMcpServerIcon server={server} className={className} />;
+};
+
+const ExternalMcpServerIcon = ({ server, className }: { server?: string | null; className?: string }) => {
+	const { servers } = useMcpContext();
 	const url = server ? servers?.find((entry) => entry.name === server)?.url : undefined;
 
 	return (

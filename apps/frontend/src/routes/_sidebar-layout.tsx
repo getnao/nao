@@ -29,20 +29,20 @@ export const Route = createFileRoute('/_sidebar-layout')({
 	component: RouteComponent,
 });
 
-/** Preloads the project's menu, icons and story theme so they don't pop in after the defaults. */
+/** Preloads the project's menu while kicking off non-critical theme and dynamic icon loads in the background. */
 async function preloadProjectCustomizations() {
+	void queryClient.prefetchQuery(trpc.storyTheme.getActive.queryOptions());
 	const [project, menu] = await Promise.all([
 		queryClient.ensureQueryData(trpc.project.getCurrent.queryOptions()).catch(() => null),
 		queryClient.ensureQueryData(trpc.sidebarMenu.get.queryOptions()).catch(() => null),
-		queryClient.ensureQueryData(trpc.storyTheme.getActive.queryOptions()).catch(() => null),
 	]);
 	if (!project) {
 		return;
 	}
 	const iconNames = menu?.entries.flatMap((entry) => (entry.icon ? [entry.icon] : [])) ?? [];
-	await Promise.all(
-		iconNames.map((name) => queryClient.ensureQueryData(lucideIconQueryOptions(name)).catch(() => null)),
-	);
+	for (const name of iconNames) {
+		void queryClient.prefetchQuery(lucideIconQueryOptions(name));
+	}
 }
 
 function RouteComponent() {

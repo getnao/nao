@@ -32,7 +32,7 @@ import { useToolCallDensity } from '@/hooks/use-tool-call-density';
 import { getOriginalTimestamp, useAnswerTiming, useWorkDurationMs } from '@/hooks/use-answer-duration';
 import { formatDuration } from '@/components/subagent/use-subagent-duration';
 import { AssistantMessageProvider, useAssistantMessage } from '@/contexts/assistant-message';
-import { useAgentContext } from '@/contexts/agent.provider';
+import { useAgentError } from '@/contexts/agent.provider';
 
 export const AssistantMessage = memo(
 	({
@@ -51,7 +51,6 @@ export const AssistantMessage = memo(
 		answerStartedAt: number | undefined;
 	}) => {
 		const chatId = useChatId();
-		const { error } = useAgentContext();
 		const [toolCallDensity] = useToolCallDensity();
 		const messageParts = useMemo(
 			() => groupToolCalls(message.parts, toolCallDensity),
@@ -83,9 +82,7 @@ export const AssistantMessage = memo(
 				<div className={cn('group px-3 flex flex-col gap-2 bg-transparent')}>
 					<MessageParts parts={messageParts} />
 
-					{isSettled && !hasContent && !(isLastMessage && error) && (
-						<div className='text-muted-foreground italic text-sm'>No response</div>
-					)}
+					{isSettled && !hasContent && <EmptyResponseNotice isLastMessage={isLastMessage} />}
 
 					{isCompacting ? <AssistantCompaction /> : !isSettled && !hasLogoRow && <TextShimmer showLogo />}
 
@@ -229,6 +226,14 @@ function hasRowLedByLogo(parts: GroupedMessagePart[]): boolean {
 	const lastPart = parts.at(-1);
 	const hasWorkingFold = parts.some((part) => isWorkFoldPart(part) && part.endsWithWork);
 	return hasWorkingFold || (lastPart !== undefined && isToolGroupPart(lastPart));
+}
+
+function EmptyResponseNotice({ isLastMessage }: { isLastMessage: boolean }) {
+	const error = useAgentError();
+	if (isLastMessage && error) {
+		return null;
+	}
+	return <div className='text-muted-foreground italic text-sm'>No response</div>;
 }
 
 function SteeredMessage({ text }: { text: string }) {

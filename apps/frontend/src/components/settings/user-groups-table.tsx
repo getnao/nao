@@ -8,6 +8,7 @@ import type { UserGroupCatalogState } from '@/components/settings/user-group-acc
 import type { DatabaseContextObject } from '@/components/settings/user-group-context-access';
 import type { FileTreeCatalogEntry } from '@/components/settings/user-group-file-tree-access';
 import type { UserGroupEditorGroup } from '@/components/settings/user-group-editor';
+import type { UserGroupsPageTab } from '@/lib/settings-search-params';
 import { getUserGroupAccessSummary } from '@/components/settings/user-group-access-summary';
 import { ImpersonateGroupsButton } from '@/components/group-impersonation';
 import { UpgradeToEnterprise } from '@/components/settings/upgrade-to-enterprise';
@@ -34,7 +35,6 @@ interface LockedUserGroup {
 
 type UserGroup = UserGroupEditorGroup | LockedUserGroup;
 type UserGroupsEntitlement = 'loading' | 'error' | 'free' | 'unlimited';
-export type UserGroupsPageTab = 'groups' | 'security' | 'users';
 
 const USER_GROUPS_PAGE_TABS: Array<{ id: UserGroupsPageTab; label: string }> = [
 	{ id: 'users', label: 'Users' },
@@ -58,10 +58,6 @@ export function UserGroupsTable({ tab, onTabChange }: UserGroupsTableProps) {
 				: 'free';
 
 	return <UserGroupsContent tab={tab} onTabChange={onTabChange} entitlement={entitlement} />;
-}
-
-export function resolveUserGroupsPageTab(value: unknown): UserGroupsPageTab {
-	return value === 'groups' || value === 'security' || value === 'users' ? value : 'users';
 }
 
 function UserGroupsContent({

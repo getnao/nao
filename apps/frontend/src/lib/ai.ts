@@ -297,27 +297,62 @@ const splitAtSteers = (parts: GroupedMessagePart[]): GroupedMessagePart[][] => {
 };
 
 const foldSegment = (segment: GroupedMessagePart[], isLatestSegment: boolean): GroupedMessagePart[] => {
-	const workParts = segment.filter((part, index) => isWorkPart(part, segment.slice(index + 1)));
-	if (workParts.length === 0) {
+	const count = segment.length;
+	if (count === 0) {
 		return segment;
 	}
 
-	const foldIndex = segment.indexOf(workParts[0]);
-	const visibleParts = segment.filter((part) => !workParts.includes(part));
+	const isWork = new Uint8Array(count);
+	let hasFoldableAfter = false;
+	let firstWorkIndex = -1;
+	let lastWorkIndex = -1;
+
+	for (let index = count - 1; index >= 0; index--) {
+		const part = segment[index];
+		const foldable = isFoldablePart(part);
+		const work =
+			part.type === 'text'
+				? hasFoldableAfter && !(index + 1 < count && isCaptionedPart(segment[index + 1]))
+				: foldable;
+		if (work) {
+			isWork[index] = 1;
+			firstWorkIndex = index;
+			if (lastWorkIndex === -1) {
+				lastWorkIndex = index;
+			}
+		}
+		if (foldable) {
+			hasFoldableAfter = true;
+		}
+	}
+
+	if (firstWorkIndex === -1) {
+		return segment;
+	}
+
+	const foldedParts: GroupablePart[] = [];
+	const visibleBefore: GroupedMessagePart[] = [];
+	const visibleAfter: GroupedMessagePart[] = [];
+
+	for (let index = 0; index < count; index++) {
+		const part = segment[index];
+		if (isWork[index]) {
+			for (const folded of toFoldedParts(part)) {
+				foldedParts.push(folded);
+			}
+		} else if (index < firstWorkIndex) {
+			visibleBefore.push(part);
+		} else {
+			visibleAfter.push(part);
+		}
+	}
+
 	const fold: WorkFoldPart = {
 		type: 'work-fold',
-		parts: workParts.flatMap(toFoldedParts),
-		endsWithWork: isLatestSegment && workParts.at(-1) === segment.at(-1),
+		parts: foldedParts,
+		endsWithWork: isLatestSegment && lastWorkIndex === count - 1,
 	};
-	return [...visibleParts.slice(0, foldIndex), fold, ...visibleParts.slice(foldIndex)];
-};
-
-/** Text is a note when more work follows it, unless it introduces the visual right after it. */
-const isWorkPart = (part: GroupedMessagePart, following: GroupedMessagePart[]): boolean => {
-	if (part.type === 'text') {
-		return following.some(isFoldablePart) && !(following[0] && isCaptionedPart(following[0]));
-	}
-	return isFoldablePart(part);
+	return [...visibleBefore, fold, ...visibleAfter];
 };
 
 const isFoldablePart = (part: GroupedMessagePart): boolean => {
