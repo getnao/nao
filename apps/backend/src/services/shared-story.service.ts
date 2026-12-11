@@ -1,10 +1,110 @@
+import { prepareRestrictedStoryCode } from '@nao/shared/story-viewer-restrictions';
+
 import type { DBSharedStory } from '../db/abstractSchema';
+import type { SharedStoryWithLatest } from '../queries/shared-story.queries';
 import * as sharedStoryQueries from '../queries/shared-story.queries';
 import * as storyQueries from '../queries/story.queries';
 import * as storyFolderQueries from '../queries/story-folder.queries';
+import { withKpiPreviewData } from '../utils/story-query-data';
+import { buildViewerSafeStorySource } from '../utils/story-structure';
+import { extractStorySummary } from '../utils/story-summary';
 import { teardownStoryDelivery } from './story-delivery.service';
+import { hasEffectiveWarehouseRestrictions } from './user-group-context-access.service';
 
 type StoryShare = Pick<DBSharedStory, 'id' | 'storyId' | 'projectId' | 'userId'>;
+
+/**
+ * Shared stories as `userId` gets them listed. Code, summary, KPI preview and stored thumbnail all come from the
+ * owner's rows, so a viewer with restricted warehouse access gets none of them for someone else's story, and does
+ * not see standalone stories, which cannot be rebuilt with their access.
+ */
+export async function listSharedStoriesForViewer(stories: SharedStoryWithLatest[], projectId: string, userId: string) {
+	const isRestricted = await hasEffectiveWarehouseRestrictions(projectId, userId);
+	const items = stories
+		.map(({ ownerUserId, ...story }) => ({ ...story, canShowThumbnail: !isRestricted || ownerUserId === userId }))
+		.filter((story) => story.chatId || story.canShowThumbnail)
+		.map((story) => {
+			const code = story.canShowThumbnail ? story.code : withoutOwnerCopy(story.code);
+			return {
+				...story,
+				code,
+				storySlug: story.slug,
+				summary: extractStorySummary(code),
+				sharing: {
+					visibility: story.visibility,
+					sharedWithCount: story.sharedWithCount,
+					sharedWithGroupCount: story.sharedWithGroupCount,
+					isPinned: story.isPinned,
+				},
+			};
+		});
+	const previewed = await withKpiPreviewData(
+		items.filter((story) => story.canShowThumbnail),
+		(story) => story.storyId,
+	);
+	const previewByStoryId = new Map(previewed.map((story) => [story.storyId, story.kpiPreviewData]));
+	return items.map((story) => ({ ...story, kpiPreviewData: previewByStoryId.get(story.storyId) ?? null }));
+}
+
+/**
+ * Ids of other people's stories shared with `userId`, read as their owner wrote them. A viewer with restricted
+ * warehouse access only sees copies rebuilt with their own access, so they get none.
+ */
+export async function listStoryIdsSharedWithUser(
+	projectId: string,
+	userId: string,
+	options: { archived?: boolean } = {},
+): Promise<string[]> {
+	if (await hasEffectiveWarehouseRestrictions(projectId, userId)) {
+		return [];
+	}
+	return sharedStoryQueries.listStoryIdsSharedWithUser(projectId, userId, options);
+}
+
+/**
+ * The share `userId` may read as its owner wrote it, found by the shared story's id or by the share's legacy id.
+ * A viewer with restricted warehouse access only sees copies rebuilt with their own access, so they get none.
+ */
+export async function findReadableSharedStory(
+	storyOrShareId: string,
+	projectId: string,
+	userId: string,
+): Promise<SharedStoryWithLatest | null> {
+	const share =
+		(await sharedStoryQueries.getSharedStoryByStoryId(storyOrShareId)) ??
+		(await sharedStoryQueries.getSharedStory(storyOrShareId));
+	if (!share || share.projectId !== projectId || !(await canUserAccessShare(share, userId))) {
+		return null;
+	}
+	const readsAsOwner = share.ownerUserId === userId || !(await hasEffectiveWarehouseRestrictions(projectId, userId));
+	return readsAsOwner ? share : null;
+}
+
+/** Standalone stories cannot be rebuilt with restricted warehouse access, so only their owner opens them then. */
+export async function canUserAccessShare(
+	share: {
+		id: string;
+		visibility: string;
+		userId: string;
+		ownerUserId?: string | null;
+		chatId?: string | null;
+		projectId: string;
+	},
+	userId: string,
+): Promise<boolean> {
+	const canAccessShare =
+		share.visibility !== 'specific' ||
+		share.userId === userId ||
+		(await sharedStoryQueries.canUserAccessSharedStory(share.id, userId));
+	if (!canAccessShare || share.chatId || share.ownerUserId === userId) {
+		return canAccessShare;
+	}
+	return !(await hasEffectiveWarehouseRestrictions(share.projectId, userId));
+}
+
+function withoutOwnerCopy(code: string): string {
+	return prepareRestrictedStoryCode(buildViewerSafeStorySource(code)).code;
+}
 
 /** Delivery is torn down first: an enabled delivery without a share would reach every project member. */
 export async function unshareStory(share: StoryShare): Promise<void> {

@@ -12,6 +12,10 @@ vi.mock('../../src/utils/project-file', async () => {
 	};
 });
 
+import { extractRulesFile } from '../../src/utils/nao-config';
+
+vi.mock('../../src/utils/nao-config', () => ({ extractRulesFile: vi.fn() }));
+
 import {
 	getDatabaseContextCatalog,
 	getDatabaseObjects,
@@ -24,12 +28,14 @@ const mockExistsSync = vi.mocked(existsSync);
 const mockReaddirSync = vi.mocked(readdirSync);
 const mockReadFileSync = vi.mocked(readFileSync);
 const mockStatSync = vi.mocked(statSync);
+const mockExtractRulesFile = vi.mocked(extractRulesFile);
 const unrestrictedAccess = { enforced: false } as const;
 
 beforeEach(() => {
 	vi.resetAllMocks();
 	resetDatabaseContextCachesForTesting();
 	mockStatSync.mockReturnValue({ ino: 1, mtimeMs: 1, ctimeMs: 1, size: 1 } as Stats);
+	mockExtractRulesFile.mockReturnValue('RULES.md');
 });
 
 afterEach(() => {
@@ -49,6 +55,10 @@ function setupDirStructure(root: string, structure: Record<string, string[]>) {
 		const filePath = path as string;
 		return filePath === join(root, 'databases') || Object.hasOwn(structure, filePath);
 	});
+}
+
+function countColumnsFileReads(): number {
+	return mockReadFileSync.mock.calls.filter(([path]) => String(path).endsWith('columns.md')).length;
 }
 
 function singleTableTree(
@@ -84,6 +94,15 @@ describe('getUserRules', () => {
 
 		expect(getUserRules('/project', { enforced: true, groupNames: ['Finance'] })).toBe('Public\nFinance\n');
 		expect(mockReadFileSync).toHaveBeenCalledWith(join('/project', 'RULES.md'), 'utf-8');
+	});
+
+	it('reads the rules file nao_config.yaml names instead of RULES.md', () => {
+		mockExtractRulesFile.mockReturnValue('repos/business_context/nao/RULES.md');
+		mockExistsSync.mockReturnValue(true);
+		mockReadFileSync.mockReturnValue('Analyst rules\n');
+
+		expect(getUserRules('/project')).toBe('Analyst rules\n');
+		expect(mockReadFileSync).toHaveBeenCalledWith(join('/project', 'repos/business_context/nao/RULES.md'), 'utf-8');
 	});
 
 	it('includes conditional blocks when group enforcement is unavailable', () => {
@@ -284,6 +303,28 @@ describe('getDatabaseContextCatalog', () => {
 		});
 	});
 
+	it('lists columns from the synced column catalog even when columns.md wraps their description', () => {
+		const root = '/project-catalog-wrapped';
+		setupDirStructure(root, singleTableTree(root, 'snowflake', 'analytics', 'finance', 'revenue'));
+		mockReadFileSync.mockImplementation((path) =>
+			(path as string).endsWith('columns.json')
+				? JSON.stringify({
+						version: 1,
+						schemas: {
+							finance: {
+								revenue: [
+									{ name: 'id', type: 'NUMBER' },
+									{ name: 'sensitive_column', type: 'NUMBER' },
+								],
+							},
+						},
+					})
+				: '- id (NUMBER)\n- sensitive_column (NUMBER, "Revenue recognised for the order,\nexcluding refunds.")\n',
+		);
+
+		expect(getDatabaseContextCatalog(root).objects[0].columns).toEqual(['id', 'sensitive_column']);
+	});
+
 	it('does not re-read the catalog within the cache TTL', () => {
 		const root = '/project-catalog-cached';
 		setupDirStructure(root, {
@@ -348,7 +389,7 @@ describe('getDatabaseContextCatalog', () => {
 				columns: ['new_name'],
 			},
 		]);
-		expect(mockReadFileSync).toHaveBeenCalledTimes(2);
+		expect(countColumnsFileReads()).toBe(2);
 	});
 
 	it('bypasses and updates the cache for a fresh read', () => {
@@ -362,7 +403,7 @@ describe('getDatabaseContextCatalog', () => {
 		expect(getDatabaseContextCatalog(root).objects[0].columns).toEqual(['new_column']);
 
 		expect(mockReaddirSync).toHaveBeenCalledTimes(14);
-		expect(mockReadFileSync).toHaveBeenCalledTimes(2);
+		expect(countColumnsFileReads()).toBe(2);
 	});
 
 	it('keys cached catalogs by project folder', () => {
@@ -379,7 +420,7 @@ describe('getDatabaseContextCatalog', () => {
 		expect(getDatabaseContextCatalog(firstRoot).objects[0].database).toBe('first');
 
 		expect(mockReaddirSync).toHaveBeenCalledTimes(14);
-		expect(mockReadFileSync).toHaveBeenCalledTimes(2);
+		expect(countColumnsFileReads()).toBe(2);
 	});
 
 	it('expires cached catalog entries', () => {
@@ -393,7 +434,7 @@ describe('getDatabaseContextCatalog', () => {
 		vi.setSystemTime(5 * 60 * 1000);
 
 		expect(getDatabaseContextCatalog(root)).not.toBe(first);
-		expect(mockReadFileSync).toHaveBeenCalledTimes(2);
+		expect(countColumnsFileReads()).toBe(2);
 	});
 
 	it('bounds cached catalog entries with deterministic FIFO eviction', () => {
@@ -414,19 +455,7 @@ describe('getDatabaseContextCatalog', () => {
 		getDatabaseContextCatalog('/project-catalog-bounded-100');
 
 		expect(getDatabaseContextCatalog('/project-catalog-bounded-0')).not.toBe(first);
-		expect(mockReadFileSync).toHaveBeenCalledTimes(102);
-	});
-
-	it('resets same-root cached content for test isolation', () => {
-		const root = '/project-catalog-isolated';
-		setupDirStructure(root, singleTableTree(root, 'postgres', 'app', 'public', 'users'));
-		mockReadFileSync.mockReturnValue('- first_name (TEXT)\n');
-		expect(getDatabaseContextCatalog(root).objects[0].columns).toEqual(['first_name']);
-
-		mockReadFileSync.mockReturnValue('- second_name (TEXT)\n');
-		resetDatabaseContextCachesForTesting();
-
-		expect(getDatabaseContextCatalog(root).objects[0].columns).toEqual(['second_name']);
+		expect(countColumnsFileReads()).toBe(102);
 	});
 
 	it('parses quoted column names and nested type parentheses', () => {
@@ -510,6 +539,50 @@ describe('getTableColumnsContent', () => {
 		);
 		expect(result).toBe('# id\n# name\n');
 		expect(mockReadFileSync).toHaveBeenCalledWith(expectedPath, 'utf-8');
+	});
+
+	it('synthesizes mention context without restricted column names or descriptions', () => {
+		const root = '/project-cols-restricted';
+		setupDirStructure(root, {
+			[join(root, 'databases')]: ['type=postgres'],
+			[join(root, 'databases', 'type=postgres')]: ['database=mydb'],
+			[join(root, 'databases', 'type=postgres', 'database=mydb')]: ['schema=public'],
+			[join(root, 'databases', 'type=postgres', 'database=mydb', 'schema=public')]: ['table=users'],
+		});
+		mockReadFileSync.mockImplementation((filePath) =>
+			String(filePath).includes('.meta')
+				? JSON.stringify({
+						version: 1,
+						schemas: {
+							public: {
+								users: [
+									{ name: 'Case Sensitive', type: 'INTEGER' },
+									{ name: 'secret', type: 'TEXT', description: 'sensitive description' },
+								],
+							},
+						},
+					})
+				: '# raw secret context',
+		);
+
+		const result = getTableColumnsContent(root, 'mydb.public.users', unrestrictedAccess, {
+			enforced: true,
+			tables: [
+				{
+					databaseType: 'postgres',
+					database: 'mydb',
+					schema: 'public',
+					table: 'users',
+					restrictedColumns: ['secret'],
+					access: 'restricted',
+					deniedColumns: ['secret'],
+				},
+			],
+		});
+
+		expect(result).toContain('- Case Sensitive (INTEGER)');
+		expect(result).not.toContain('secret');
+		expect(result).not.toContain('sensitive description');
 	});
 
 	it('selects an allowed warehouse object when multiple types share an fqdn', () => {

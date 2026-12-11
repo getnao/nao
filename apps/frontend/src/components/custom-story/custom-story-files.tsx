@@ -1,11 +1,12 @@
 import { isHtmlStoryEntry, STORY_APP_ENTRY_CANDIDATES } from '@nao/shared/story-app';
-import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, File, Lock, Save } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useQueries, useQuery } from '@tanstack/react-query';
+import { AlertTriangle, File, Lock } from 'lucide-react';
+import { useMemo, useState } from 'react';
 import { useDefaultLayout } from 'react-resizable-panels';
 
 import type { CustomStoryFileSummary } from '@/components/custom-story/custom-story-body';
 import type { CustomStoryFileSource } from '@/components/custom-story/story-data-options';
+import type { CustomStoryFileEdits } from '@/components/custom-story/use-custom-story-file-edits';
 import type { CodeSelection } from '@/stores/ask-bar';
 import { fileOptions } from '@/components/custom-story/story-data-options';
 import { buildStoryFileTree, findContentMatches } from '@/components/custom-story/story-file-tree';
@@ -18,20 +19,18 @@ import { FixInChatButton } from '@/components/fix-in-chat-button';
 import { FileExplorerIcon } from '@/components/settings/file-explorer-icon';
 import { FileSourceEditor } from '@/components/settings/file-source-editor';
 import { FileTree } from '@/components/settings/file-tree';
-import { Button } from '@/components/ui/button';
 import { ResizablePanel, ResizablePanelGroup, ResizableSeparator } from '@/components/ui/resizable';
 import { Spinner } from '@/components/ui/spinner';
 import { useCodeRevealFollower } from '@/hooks/use-code-reveal';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
-import { trpc } from '@/main';
 
 interface CustomStoryFilesProps {
 	source: CustomStoryFileSource;
 	versionNumber: number;
 	files: CustomStoryFileSummary[];
+	edits?: CustomStoryFileEdits;
 	editable?: boolean;
 	onAskAboutCode?: (filePath: string, selection: CodeSelection) => void;
-	onHasChangesChange?: (hasChanges: boolean) => void;
 }
 
 const MIN_CONTENT_SEARCH_LENGTH = 2;
@@ -41,16 +40,11 @@ export function CustomStoryFiles({
 	source,
 	versionNumber,
 	files,
+	edits,
 	editable = false,
 	onAskAboutCode,
-	onHasChangesChange,
 }: CustomStoryFilesProps) {
 	const [selectedPath, setSelectedPath] = useState<string | null>(() => defaultFilePath(files));
-	const edits = useStoryFileEdits(source, versionNumber);
-	useEffect(() => {
-		onHasChangesChange?.(edits.hasChanges);
-	}, [edits.hasChanges, onHasChangesChange]);
-	useEffect(() => () => onHasChangesChange?.(false), [onHasChangesChange]);
 	useCodeRevealFollower(source.storySlug, ({ filePath }) => {
 		if (filePath && (isStoryKitPath(filePath) || files.some((file) => file.path === filePath))) {
 			setSelectedPath(filePath);
@@ -99,9 +93,6 @@ export function CustomStoryFiles({
 
 	return (
 		<div className='flex h-full flex-col'>
-			{edits.hasChanges || edits.buildErrors.length > 0 ? (
-				<StoryFileEditBar edits={edits} canSave={editable && edits.isSavable} storySlug={source.storySlug} />
-			) : null}
 			<ResizablePanelGroup
 				orientation='horizontal'
 				className='min-h-0 flex-1'
@@ -135,9 +126,9 @@ export function CustomStoryFiles({
 							isLoading={selectedFile.isLoading}
 							error={selectedFile.error}
 							searchQuery={shouldSearchContent ? debouncedSearch : ''}
-							editable={editable && !isKitFileSelected && !edits.isSaving}
-							draft={selectedPath ? edits.drafts[selectedPath] : undefined}
-							onChange={edits.setDraft}
+							editable={editable && !isKitFileSelected && !edits?.isSaving}
+							draft={selectedPath ? edits?.drafts[selectedPath] : undefined}
+							onChange={edits?.setDraft ?? noopDraftChange}
 							onAskAboutCode={onAskAboutCode}
 						/>
 					</div>
@@ -257,129 +248,16 @@ function formatFileSize(bytes: number): string {
 	return bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1).replace(/\.0$/, '')} KB`;
 }
 
-type StoryFileEdits = ReturnType<typeof useStoryFileEdits>;
+function noopDraftChange(_path: string, _content: string, _original: string) {}
 
-function useStoryFileEdits(source: CustomStoryFileSource, versionNumber: number) {
-	const queryClient = useQueryClient();
-	const [drafts, setDrafts] = useState<Record<string, string>>({});
-	const [buildErrors, setBuildErrors] = useState<string[]>([]);
-	const saveMutation = useMutation(trpc.story.saveCustomStoryFiles.mutationOptions());
-	const chatId = ownerChatId(source);
-
-	const setDraft = (path: string, content: string, original: string) => {
-		setDrafts((current) => {
-			const next = { ...current };
-			if (content === original) {
-				delete next[path];
-			} else {
-				next[path] = content;
-			}
-			return next;
-		});
-	};
-
-	const save = async () => {
-		if (!chatId) {
-			return;
-		}
-		const { storySlug } = source;
-		const files = Object.entries(drafts).map(([path, content]) => ({ path, content }));
-		const result = await saveMutation.mutateAsync({ chatId, storySlug, versionNumber, files });
-		if (!result.success) {
-			setBuildErrors(result.buildErrors);
-			return;
-		}
-		setDrafts({});
-		setBuildErrors([]);
-		await Promise.all([
-			queryClient.invalidateQueries({ queryKey: trpc.story.listVersions.queryKey({ chatId, storySlug }) }),
-			queryClient.invalidateQueries({ queryKey: trpc.story.getCustomVersion.queryKey({ chatId, storySlug }) }),
-		]);
-	};
-
-	const discard = () => {
-		setDrafts({});
-		setBuildErrors([]);
-		saveMutation.reset();
-	};
-
-	return {
-		drafts,
-		setDraft,
-		save,
-		discard,
-		buildErrors,
-		saveError: saveMutation.error,
-		isSaving: saveMutation.isPending,
-		isSavable: chatId !== null,
-		hasChanges: Object.keys(drafts).length > 0,
-		changedCount: Object.keys(drafts).length,
-	};
-}
-
-/** Saving goes through the owner's chat, so owner sources resolved by story id alone are read-only here. */
-function ownerChatId(source: CustomStoryFileSource): string | null {
-	if (source.kind !== 'owner' || typeof source.chatId !== 'string') {
-		return null;
-	}
-	return source.chatId;
-}
-
-interface StoryFileEditBarProps {
-	edits: StoryFileEdits;
-	canSave: boolean;
-	storySlug: string;
-}
-
-/** Publishing builds the files first: a build error keeps the edits and shows where it failed, nothing is published. */
-function StoryFileEditBar({ edits, canSave, storySlug }: StoryFileEditBarProps) {
+export function StoryBuildErrors({ errors, fixMessage }: { errors: string[]; fixMessage: string }) {
 	return (
-		<div className='shrink-0 border-b bg-muted/30 px-4 py-2 text-xs'>
-			<div className='flex items-center gap-2'>
-				<span className='flex min-w-0 flex-1 items-center gap-1.5 text-amber-600 dark:text-amber-400'>
-					<span className='size-1.5 shrink-0 rounded-full bg-current' />
-					{edits.changedCount} unsaved {edits.changedCount === 1 ? 'file' : 'files'}
-				</span>
-				<Button
-					variant='ghost'
-					size='sm'
-					className='h-7 rounded-full'
-					onClick={edits.discard}
-					disabled={edits.isSaving}
-				>
-					Discard
-				</Button>
-				<Button
-					variant='primary-gradient'
-					size='sm'
-					className='h-7 gap-1.5 rounded-full'
-					onClick={() => void edits.save()}
-					disabled={!canSave || !edits.hasChanges || edits.isSaving}
-					isLoading={edits.isSaving}
-				>
-					<Save className='size-3.5' />
-					Save & publish
-				</Button>
-			</div>
-			{edits.saveError && <p className='mt-2 text-destructive'>{edits.saveError.message}</p>}
-			{edits.buildErrors.length > 0 && (
-				<StoryBuildErrors
-					errors={edits.buildErrors}
-					fixMessage={buildFixMessage(storySlug, edits.buildErrors, edits.drafts)}
-				/>
-			)}
-		</div>
-	);
-}
-
-function StoryBuildErrors({ errors, fixMessage }: { errors: string[]; fixMessage: string }) {
-	return (
-		<div className='mt-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200'>
+		<div className='rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200'>
 			<div className='flex items-center justify-between gap-3'>
 				<div className='flex min-w-0 items-center gap-1.5 font-medium'>
 					<AlertTriangle className='size-3.5 shrink-0' />
 					<span className='truncate'>
-						{errors.length} build {errors.length === 1 ? 'error' : 'errors'} — nothing was published
+						{errors.length} build {errors.length === 1 ? 'error' : 'errors'}
 					</span>
 				</div>
 				<FixInChatButton message={fixMessage} className='h-7 shrink-0 gap-1.5 rounded-full' />
@@ -415,7 +293,7 @@ function StoryBuildErrorItem({ error }: { error: string }) {
 	);
 }
 
-function buildFixMessage(storySlug: string, buildErrors: string[], drafts: Record<string, string>): string {
+export function buildFixMessage(storySlug: string, buildErrors: string[], drafts: Record<string, string>): string {
 	const editedFiles = Object.entries(drafts).flatMap(([path, content]) => [
 		'',
 		`/stories/${storySlug}/${path}:`,

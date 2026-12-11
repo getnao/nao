@@ -16,7 +16,7 @@ from cyclopts import Parameter
 from nao_core import native
 from nao_core.config import NaoConfig, resolve_project_path
 from nao_core.config.llm import ModelCosts
-from nao_core.config.test import ComparisonConfig, TestConfig, TestModelConfig
+from nao_core.config.test import ComparisonConfig, TestConfig, TestModelConfig, validate_model_name
 from nao_core.ui import UI
 
 from .assertions import combine_check_messages, evaluate_assertions
@@ -42,27 +42,32 @@ class AbandonedTestRunsError(KeyboardInterrupt):
 
 @dataclass
 class ModelConfig:
-    """Model configuration for testing."""
+    """Model configuration for testing, the default chat model of the app when it names no provider."""
 
-    provider: str
-    model_id: str
+    provider: str = ""
+    model_id: str = ""
+    llm_config_id: str | None = None
     reasoning_effort: str | None = None
 
     @classmethod
     def parse(cls, model_str: str) -> "ModelConfig":
         """Parse 'provider:model_id' string."""
-        if ":" not in model_str:
-            raise ValueError(f"Invalid model format: {model_str}. Use 'provider:model_id'")
-        provider, model_id = model_str.split(":", 1)
+        provider, _, model_id = validate_model_name(model_str).partition(":")
         return cls(provider=provider, model_id=model_id)
 
     def __str__(self) -> str:
+        if not self.provider:
+            return "default"
         name = f"{self.provider}:{self.model_id}"
+        if self.llm_config_id:
+            name = f"{name}@{self.llm_config_id}"
         return f"{name} · {self.reasoning_effort}" if self.reasoning_effort else name
 
 
 def resolve_model_configs(models: list[str | TestModelConfig], client: AgentClient) -> list[ModelConfig]:
     """Expand the configured models into one model per reasoning effort each runs at."""
+    if not models:
+        return [ModelConfig()]
     return [model for entry in models for model in expand_model_entry(entry, client)]
 
 
@@ -70,6 +75,7 @@ def expand_model_entry(entry: str | TestModelConfig, client: AgentClient) -> lis
     if isinstance(entry, str):
         return [ModelConfig.parse(entry)]
     model = ModelConfig.parse(entry.model)
+    model = replace(model, llm_config_id=entry.llm_config_id)
     if entry.reasoning_efforts is None:
         return [model]
     supported = client.get_reasoning_efforts(model.provider, model.model_id)
@@ -256,10 +262,14 @@ def run_test(
             test_case,
             provider=model.provider,
             model_id=model.model_id,
+            llm_config_id=model.llm_config_id,
             costs=costs,
             comparison=comparison,
             reasoning_effort=model.reasoning_effort,
         )
+
+        if not model.provider and result.model:
+            UI.print(f"[dim]  Model: {result.model}[/dim]")
 
         if result.text:
             UI.print(f"[dim]  Response: {result.text[:200]}...[/dim]")
@@ -424,7 +434,7 @@ def server_verdict_result(
 
 def resolve_model_costs(config: NaoConfig, model: ModelConfig) -> ModelCosts | None:
     """Look up the configured price of the model under test."""
-    if not config.llm:
+    if not config.llm or not model.provider:
         return None
 
     return config.llm.costs(model.provider, model.model_id)
@@ -529,7 +539,7 @@ def save_results(results: list[TestRunResult], output_dir: Path) -> Path:
         "pass_metrics": summarize_pass_metrics(runs),
     }
 
-    output_file.write_text(json.dumps(data, indent=2))
+    output_file.write_text(json.dumps(data, indent=2), encoding="utf-8")
     return output_file
 
 
@@ -727,7 +737,10 @@ def test(
         list[str] | None,
         Parameter(
             name=["-m", "--model"],
-            help="Models to test (format: provider:model_id). Can be specified multiple times. Overrides test.models.",
+            help=(
+                "Models to test (format: provider:model_id). Can be specified multiple times. Overrides test.models, "
+                "the default chat model of the app runs without either."
+            ),
         ),
     ] = None,
     threads: Annotated[

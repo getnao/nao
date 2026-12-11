@@ -16,7 +16,7 @@ export interface ContextHubTableFile {
 
 export type ContextHubDocSection = 'rules' | 'docs' | 'metrics' | 'skills';
 
-export type ContextHubSection = 'tables' | ContextHubDocSection;
+export type ContextHubSection = 'credentials' | 'tables' | ContextHubDocSection;
 
 export interface ContextHubDoc {
 	path: string;
@@ -34,6 +34,12 @@ export interface ContextHubTableFolder {
 export interface ContextHubContent {
 	tables: ContextHubTable[];
 	docs: ContextHubDoc[];
+}
+
+interface WarehouseConnectionLabelSource {
+	name: string;
+	provider: string | null;
+	database: string | null;
 }
 
 /** A file as the hub lists it: a doc, or the page of a table. */
@@ -86,6 +92,51 @@ export function buildContextHubContent(entries: readonly FileTreeEntry[]): Conte
 			return doc ? [doc] : [];
 		}),
 	};
+}
+
+export function getWarehouseConnectionLabels(
+	connections: readonly WarehouseConnectionLabelSource[],
+	tables: readonly ContextHubTable[],
+): ReadonlyMap<string, string> {
+	const providerConnectionCounts = new Map<string, number>();
+	const databases = new Map<string, Set<string>>();
+	for (const connection of connections) {
+		if (connection.provider) {
+			providerConnectionCounts.set(
+				connection.provider,
+				(providerConnectionCounts.get(connection.provider) ?? 0) + 1,
+			);
+		}
+	}
+	for (const table of tables) {
+		if (table.connection && table.database) {
+			const providerDatabases = databases.get(table.connection) ?? new Set<string>();
+			providerDatabases.add(table.database);
+			databases.set(table.connection, providerDatabases);
+		}
+	}
+
+	const preferredLabels = connections.map((connection) => {
+		const syncedDatabases = connection.provider ? databases.get(connection.provider) : undefined;
+		const syncedDatabase =
+			connection.provider &&
+			providerConnectionCounts.get(connection.provider) === 1 &&
+			syncedDatabases?.size === 1
+				? syncedDatabases.values().next().value
+				: undefined;
+		return { connectionName: connection.name, label: connection.database ?? syncedDatabase ?? connection.name };
+	});
+	const labelCounts = new Map<string, number>();
+	for (const { label } of preferredLabels) {
+		labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1);
+	}
+
+	return new Map(
+		preferredLabels.map(({ connectionName, label }) => [
+			connectionName,
+			labelCounts.get(label) === 1 ? label : connectionName,
+		]),
+	);
 }
 
 /** Whether the doc view lists the file, as a doc or as the page of a table. */

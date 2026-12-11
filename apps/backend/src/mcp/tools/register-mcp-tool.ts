@@ -1,10 +1,23 @@
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { randomUUID } from 'node:crypto';
+
+import type {
+	McpServer,
+	StandardSchemaV1,
+	StandardSchemaWithJSON,
+	ToolAnnotations,
+	ToolCallback,
+} from '@modelcontextprotocol/server';
 import type { Tool } from 'ai';
-import type { AnyZodObject, ZodTypeAny } from 'zod/v3';
+import { z } from 'zod';
+import zodV3, { type ZodTypeAny } from 'zod/v3';
+import { zodToJsonSchema } from 'zod-to-json-schema';
 
 import { logger } from '../../utils/logger';
-import { type LoggedToolHandler, type McpContext, type ToolResult, withLogging } from '../logging';
+import { type LoggedToolHandler, type McpContext, type ToolHandler, type ToolResult, withLogging } from '../logging';
 import { runAgentTool } from './run-agent-tool';
+
+/** Lets MCP clients skip the approval prompt for tools that only read. */
+export const READ_ONLY_TOOL: ToolAnnotations = { readOnlyHint: true };
 
 export interface RegisterMcpToolOptions {
 	name: string;
@@ -13,6 +26,7 @@ export interface RegisterMcpToolOptions {
 	inputSchema?: unknown;
 	outputSchema?: unknown;
 	_meta?: Record<string, unknown>;
+	annotations?: ToolAnnotations;
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
 	handler: LoggedToolHandler<any>;
 	errorMessage?: (error: unknown) => string;
@@ -26,6 +40,7 @@ export interface WrapAgentToolOptions<TAgentInput, TOutput, TMcpInput = TAgentIn
 	inputSchema?: unknown;
 	outputSchema?: unknown;
 	_meta?: Record<string, unknown>;
+	annotations?: ToolAnnotations;
 	mapInput?: (input: TMcpInput) => TAgentInput;
 	resolveChatId?: (input: TMcpInput) => string | null;
 	formatResult?: (args: { input: TMcpInput; output: TOutput; callLogId: string }) => Promise<ToolResult> | ToolResult;
@@ -35,17 +50,20 @@ export interface WrapAgentToolOptions<TAgentInput, TOutput, TMcpInput = TAgentIn
 export function registerMcpTool(server: McpServer, ctx: McpContext, opts: RegisterMcpToolOptions): void {
 	server.registerTool(
 		opts.name,
-		{
-			title: opts.title,
-			description: opts.description,
-			inputSchema: toMcpSchema(opts.inputSchema),
-			outputSchema: toMcpSchema(opts.outputSchema),
-			_meta: opts._meta,
-		},
-		buildMcpHandler(opts.name, ctx, opts.handler, {
-			errorMessage: opts.errorMessage,
-		}) as Parameters<McpServer['registerTool']>[2],
+		toToolConfig(opts),
+		withLogging(opts.name, ctx, buildMcpHandler(opts, ctx)) as ToolCallback<StandardSchemaWithJSON>,
 	);
+}
+
+/** Registers a tool on a server nao runs in process for its own agent: no endpoint call log, same error results. */
+export function registerInternalMcpTool(
+	server: McpServer,
+	ctx: Pick<McpContext, 'userId'>,
+	opts: RegisterMcpToolOptions,
+): void {
+	const handler = buildMcpHandler(opts, ctx);
+	const callHandler: ToolHandler<unknown> = (input, extra) => handler(input, extra, randomUUID());
+	server.registerTool(opts.name, toToolConfig(opts), callHandler as ToolCallback<StandardSchemaWithJSON>);
 }
 
 export function jsonToolResult<T extends Record<string, unknown>>(output: T): ToolResult {
@@ -53,6 +71,11 @@ export function jsonToolResult<T extends Record<string, unknown>>(output: T): To
 		content: [{ type: 'text' as const, text: JSON.stringify(output) }],
 		structuredContent: output,
 	};
+}
+
+/** For tools whose errors are written for the user, such as a selection matching nothing. */
+export function errorMessageOf(toolName: string): (error: unknown) => string {
+	return (error) => (error instanceof Error ? error.message : `${toolName} failed.`);
 }
 
 export function registerAgentToolAsMcp<TAgentInput, TOutput, TMcpInput = TAgentInput>(
@@ -67,6 +90,7 @@ export function registerAgentToolAsMcp<TAgentInput, TOutput, TMcpInput = TAgentI
 		inputSchema: options.inputSchema ?? options.agentTool.inputSchema,
 		outputSchema: options.outputSchema,
 		_meta: options._meta,
+		annotations: options.annotations,
 		errorMessage: options.errorMessage,
 		handler: async (input, _extra, callLogId) => {
 			const agentInput = options.mapInput ? options.mapInput(input) : (input as unknown as TAgentInput);
@@ -102,31 +126,72 @@ function isZodSchema(schema: unknown): schema is ZodTypeAny {
 	return typeof schema === 'object' && schema !== null && typeof (schema as ZodTypeAny).safeParse === 'function';
 }
 
-function buildMcpHandler(
-	name: string,
-	ctx: McpContext,
-	// eslint-disable-next-line @typescript-eslint/no-explicit-any
-	fn: LoggedToolHandler<any>,
-	opts?: { errorMessage?: (error: unknown) => string },
-	// eslint-disable-next-line @typescript-eslint/no-explicit-any
-): LoggedToolHandler<any> {
-	// eslint-disable-next-line @typescript-eslint/no-explicit-any
-	const handler: LoggedToolHandler<any> = async (input, extra, callLogId) => {
+function toToolConfig(opts: RegisterMcpToolOptions) {
+	return {
+		title: opts.title,
+		description: opts.description,
+		inputSchema: toMcpSchema(opts.inputSchema) ?? z.object({}),
+		outputSchema: toMcpSchema(opts.outputSchema),
+		_meta: opts._meta,
+		annotations: opts.annotations,
+	};
+}
+
+/** A failing tool answers with an error result rather than throwing, so the client sees why. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function buildMcpHandler(opts: RegisterMcpToolOptions, ctx: Pick<McpContext, 'userId'>): LoggedToolHandler<any> {
+	const name = opts.name;
+	return async (input, extra, callLogId) => {
 		try {
-			return await fn(input, extra, callLogId);
+			return await opts.handler(input, extra, callLogId);
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
 			logger.error(`MCP ${name} error: ${message}`, {
 				source: 'tool',
 				context: { userId: ctx.userId, hasInput: input !== undefined },
 			});
-			const text = opts?.errorMessage ? opts.errorMessage(error) : `${name} failed. Please try again.`;
+			const text = opts.errorMessage ? opts.errorMessage(error) : `${name} failed. Please try again.`;
 			return { content: [{ type: 'text' as const, text }], isError: true };
 		}
 	};
-	return withLogging(name, ctx, handler);
 }
 
-function toMcpSchema(schema: unknown): AnyZodObject | undefined {
-	return schema as AnyZodObject | undefined;
+/** The SDK takes schema objects: raw `{ field: z.string() }` shapes are wrapped. A tool always gets an input schema, otherwise its handler receives the context in place of the arguments. */
+function toMcpSchema(schema: unknown): StandardSchemaWithJSON | undefined {
+	if (schema === undefined) {
+		return undefined;
+	}
+	const schemaObject = isStandardSchema(schema) ? schema : wrapShape(schema as Record<string, unknown>);
+	return hasJsonSchemaConverter(schemaObject) ? schemaObject : withZod3JsonSchema(schemaObject);
+}
+
+function wrapShape(shape: Record<string, unknown>): StandardSchemaV1 {
+	return isZod3Shape(shape) ? zodV3.object(shape as zodV3.ZodRawShape) : z.object(shape as z.ZodRawShape);
+}
+
+function isZod3Shape(shape: Record<string, unknown>): boolean {
+	return Object.values(shape).some((field) => typeof field === 'object' && field !== null && !('_zod' in field));
+}
+
+/**
+ * The shared agent tools are written in zod 3, which validates as a Standard Schema but cannot describe itself in JSON
+ * Schema. It is converted as SDK v1 did, without the draft-07 `$schema` that clients reject.
+ */
+function withZod3JsonSchema(schema: StandardSchemaV1): StandardSchemaWithJSON {
+	const toJsonSchema = () => {
+		const { $schema: _dialect, ...jsonSchema } = zodToJsonSchema(schema as unknown as ZodTypeAny, {
+			strictUnions: true,
+			pipeStrategy: 'input',
+		});
+		return jsonSchema;
+	};
+	return { '~standard': { ...schema['~standard'], jsonSchema: { input: toJsonSchema, output: toJsonSchema } } };
+}
+
+function isStandardSchema(schema: unknown): schema is StandardSchemaV1 {
+	return typeof schema === 'object' && schema !== null && '~standard' in schema;
+}
+
+function hasJsonSchemaConverter(schema: StandardSchemaV1): schema is StandardSchemaWithJSON {
+	return 'jsonSchema' in schema['~standard'];
 }

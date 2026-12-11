@@ -8,14 +8,13 @@ import { useState } from 'react';
 import type { ActiveEffort, ReasoningEffort } from '@nao/backend/llm';
 import type { TestModelDefaultEffort, TestModelSelection } from '@nao/backend/test-run';
 import type { LlmSelectedModel } from '@nao/shared/types';
+
 import type { TestDefinition, TestModelStats } from '@/components/settings/test-run-types';
 import type { TestRunSettings } from '@/hooks/use-test-run-settings';
 import { formatUnitCost } from '@/components/settings/test-run-types';
 import { ActiveScheduleCount, TestSchedules } from '@/components/settings/test-schedules';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
-import { LlmProviderIcon } from '@/components/ui/llm-provider-icon';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import {
 	DropdownMenu,
 	DropdownMenuCheckboxItem,
@@ -24,10 +23,11 @@ import {
 	DropdownMenuSeparator,
 	DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { LlmProviderIcon } from '@/components/ui/llm-provider-icon';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { SimpleTooltip } from '@/components/ui/tooltip';
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
 import { formatTestSettingsYaml } from '@/lib/test-settings-yaml';
-import { cn } from '@/lib/utils';
 import {
 	countModelRuns,
 	countRunEfforts,
@@ -37,6 +37,8 @@ import {
 	MAX_TEST_RUN_MODELS,
 	MAX_TEST_RUN_THREADS,
 } from '@/hooks/use-test-run-settings';
+import { llmModelValue, toLlmSelectedModel } from '@/lib/llm-model';
+import { cn } from '@/lib/utils';
 import { trpc } from '@/main';
 
 interface TestModelPickerProps {
@@ -45,16 +47,9 @@ interface TestModelPickerProps {
 	/** Context variants the next run tries, 2 when it compares the user's changes with the main branch. */
 	variantCount: number;
 	schedulableTests?: TestDefinition[];
-	disabled?: boolean;
 }
 
-export function TestModelPicker({
-	settings,
-	testCount,
-	variantCount,
-	schedulableTests,
-	disabled,
-}: TestModelPickerProps) {
+export function TestModelPicker({ settings, testCount, variantCount, schedulableTests }: TestModelPickerProps) {
 	const availableModels = useQuery(trpc.project.listAvailableTranscribeModels.queryOptions());
 	const stats = useQuery(trpc.testRun.getModelStats.queryOptions());
 	const defaultEfforts = useQuery(trpc.testRun.getDefaultReasoningEfforts.queryOptions());
@@ -64,7 +59,7 @@ export function TestModelPicker({
 		const isSelected = models.some((selected) => isSameModel(selected, model));
 		const nextModels = isSelected
 			? models.filter((selected) => !isSameModel(selected, model))
-			: [...models, { provider: model.provider, modelId: model.modelId }];
+			: [...models, toLlmSelectedModel(model)];
 		if (nextModels.length > 0 && nextModels.length <= MAX_TEST_RUN_MODELS) {
 			settings.update({ models: nextModels });
 		}
@@ -81,7 +76,7 @@ export function TestModelPicker({
 	return (
 		<Popover>
 			<PopoverTrigger asChild>
-				<Button type='button' size='pill' variant='secondary' disabled={disabled} aria-label='Models to test'>
+				<Button type='button' size='pill' variant='secondary' aria-label='Models to test'>
 					<Cpu className='size-3.5' />
 					{describeModelSelection(models, attempts)}
 					{schedulableTests && <ActiveScheduleCount />}
@@ -113,7 +108,7 @@ export function TestModelPicker({
 						const isSelected = selected !== undefined;
 						return (
 							<li
-								key={`${model.provider}:${model.modelId}`}
+								key={llmModelValue(model)}
 								className='flex items-center gap-2 px-3 py-1.5 hover:bg-accent/50'
 							>
 								<label className='flex min-w-0 flex-1 cursor-pointer items-center gap-2'>
@@ -124,6 +119,9 @@ export function TestModelPicker({
 										className='size-3.5'
 									/>
 									<span className='min-w-0 flex-1 truncate'>{model.name}</span>
+									{model.llmConfigName && (
+										<span className='truncate text-muted-foreground'>{model.llmConfigName}</span>
+									)}
 								</label>
 								{selected && (
 									<ReasoningEffortBars

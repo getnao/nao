@@ -13,11 +13,12 @@ import * as userQueries from '../queries/user.queries';
 import type { AgentRequest } from '../types/chat';
 import { HandlerError } from '../utils/error';
 import { isOpenProject } from '../utils/open-projects';
-import { resolveEditedAutomationId } from './automation-editor.service';
+import { resolveEditedAutomation } from './automation-editor.service';
 import { canRoleReceiveChatFeedback } from './automation-feedback-trigger.service';
 import { assertProjectCloudBillingAccess } from './cloud-billing-access.service';
 import { assertCanEditContextFromChat } from './context-editor.service';
-import { authorizeExampleAgentRun, getExampleProjectForNewChat } from './example-agent-run';
+import { describeShownContextHubPage } from './context-hub-shown-page.service';
+import { authorizeExampleAgentRun, getExampleProjectForNewChat } from './onboarding/example-agent-run';
 
 export interface AgentRunRequest {
 	userId: string;
@@ -92,7 +93,7 @@ async function authorizeMemberAgentRun({ userId, body, projectId }: AuthorizedAg
 	if (!userRole || userRole === 'viewer') {
 		throw new HandlerError('FORBIDDEN', 'Viewers cannot send messages');
 	}
-	await assertProjectCloudBillingAccess(projectId);
+	await assertProjectCloudBillingAccess(projectId, userId);
 	return {
 		projectId,
 		profile: await resolveMemberAgentProfile({ userId, body, projectId }, userRole),
@@ -106,16 +107,21 @@ async function resolveMemberAgentProfile(
 	userRole: UserRole,
 ): Promise<AgentProfile> {
 	if (body.automationDraft) {
-		const automationId = await resolveEditedAutomationId({ userId, projectId, chatId: body.chatId });
+		const automation = await resolveEditedAutomation({ userId, projectId, chatId: body.chatId });
 		return automationEditorAgent({
 			draft: body.automationDraft,
-			automationId,
+			automation,
 			canUseChatFeedback: canRoleReceiveChatFeedback(userRole),
+			userRole,
 		});
 	}
 	if (body.contextHub) {
 		await assertCanEditContextFromChat(body.chatId, userRole);
-		return contextEditorAgent({ editor: await getContextEditor(userId), openPath: body.contextHub.openPath });
+		const [editor, shown] = await Promise.all([
+			getContextEditor(userId),
+			describeShownContextHubPage(body.contextHub.shown, { projectId, userId }),
+		]);
+		return contextEditorAgent({ editor, shown });
 	}
 	const canUseAdminAgent = userRole === 'admin' || userRole === 'context_admin';
 	return body.adminMode && canUseAdminAgent ? adminAgent : analyticsAgent;

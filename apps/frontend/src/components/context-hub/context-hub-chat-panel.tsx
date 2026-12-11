@@ -1,16 +1,26 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { SHOW_IN_GRAPH_TOOL_NAME } from '@nao/shared/context-editor';
 import type { QueryClient } from '@tanstack/react-query';
+import type { ShownContextHubPage } from '@nao/backend/chat';
+import type { ShowInGraphResult } from '@nao/shared/context-editor';
 
-import type { EditorChatCopy } from '@/components/editor-chat-panel';
+import type { EditorChatCopy, EditorChatSession } from '@/components/editor-chat-panel';
+import type { HandledToolCalls } from '@/hooks/use-new-tool-outputs';
 import type { ContextEditorChanges } from '@/hooks/use-context-editor-changes';
 import { EditorChatPanel, toPromptSuggestions, useEditorChatSession } from '@/components/editor-chat-panel';
 import { useContextEditorChanges } from '@/hooks/use-context-editor-changes';
 import { useContextRecommendationsEnabled } from '@/hooks/use-context-recommendations';
 import { useLocalStorage } from '@/hooks/use-local-storage';
-import { invalidateExplorerQueries, invalidateRecommendationQueries } from '@/lib/context-explorer-queries';
+import { useNewToolOutputs } from '@/hooks/use-new-tool-outputs';
+import {
+	invalidateExplorerQueries,
+	invalidateRecommendationQueries,
+	invalidateSkillQueries,
+} from '@/lib/context-explorer-queries';
 import { createLocalStorage } from '@/lib/local-storage';
 import { trpc } from '@/main';
+import { applyContextGraphViewChange } from '@/stores/context-graph-view';
 
 const CONTEXT_HUB_CHAT_COPY: EditorChatCopy = {
 	placeholder: 'Ask to improve the context...',
@@ -35,30 +45,33 @@ const CONTEXT_HUB_CHAT_COPY_WITH_RECOMMENDATIONS: EditorChatCopy = {
 	]),
 };
 
-const panelOpenStorage = createLocalStorage('nao-context-hub-chat-panel-open', true);
+export const contextHubChatPanelOpenStorage = createLocalStorage('nao-context-hub-chat-panel-open', true);
 
 export function useContextHubChatPanelOpen() {
-	return useLocalStorage(panelOpenStorage);
+	return useLocalStorage(contextHubChatPanelOpenStorage);
 }
 
-/** A chat beside the Context Hub whose agent edits context files in the user's changes, told which file is open. */
+/** A chat beside the Context Hub whose agent edits context files in the user's changes, told what the hub shows. */
 export function ContextHubChatPanel({
-	openPath,
+	shown,
 	isOpen,
 	onOpenChange,
+	onShowGraph,
 }: {
-	openPath: string | null;
+	shown: ShownContextHubPage;
 	isOpen: boolean;
 	onOpenChange: (isOpen: boolean) => void;
+	onShowGraph: () => void;
 }) {
 	const queryClient = useQueryClient();
+	const handledGraphCallsRef = useRef<HandledToolCalls>(new Map());
 	const session = useContextHubChatSession();
 	const hasRecommendations = useContextRecommendationsEnabled();
-	const openPathRef = useRef(openPath);
+	const shownRef = useRef(shown);
 	useEffect(() => {
-		openPathRef.current = openPath;
-	}, [openPath]);
-	const getRequestBody = useCallback(() => ({ contextHub: { openPath: openPathRef.current } }), []);
+		shownRef.current = shown;
+	}, [shown]);
+	const getRequestBody = useCallback(() => ({ contextHub: { shown: shownRef.current } }), []);
 
 	return (
 		<EditorChatPanel
@@ -67,8 +80,15 @@ export function ContextHubChatPanel({
 			isOpen={isOpen}
 			onOpenChange={onOpenChange}
 			getRequestBody={getRequestBody}
-			sessionEffects={() => (
-				<ContextHubRefresher onChange={(changes) => void refreshContextHub(queryClient, changes)} />
+			sessionEffects={(current: EditorChatSession) => (
+				<>
+					<ContextHubRefresher onChange={(changes) => void refreshContextHub(queryClient, changes)} />
+					<ContextGraphFollower
+						isResumed={current.isResumed}
+						handledToolCalls={handledGraphCallsRef.current}
+						onShowGraph={onShowGraph}
+					/>
+				</>
 			)}
 		/>
 	);
@@ -92,9 +112,32 @@ function ContextHubRefresher({ onChange }: { onChange: (changes: ContextEditorCh
 	return null;
 }
 
+/** Opens the graph and points at what the agent showed in it, like the user would by clicking. */
+function ContextGraphFollower({
+	isResumed,
+	handledToolCalls,
+	onShowGraph,
+}: {
+	isResumed: boolean;
+	handledToolCalls: HandledToolCalls;
+	onShowGraph: () => void;
+}) {
+	useNewToolOutputs<ShowInGraphResult>({
+		toolName: SHOW_IN_GRAPH_TOOL_NAME,
+		isResumed,
+		handledToolCalls,
+		onOutput: (output) => {
+			applyContextGraphViewChange(output.change);
+			onShowGraph();
+		},
+	});
+	return null;
+}
+
 async function refreshContextHub(queryClient: QueryClient, changes: ContextEditorChanges): Promise<void> {
 	await Promise.all([
 		changes.paths.length > 0 && invalidateExplorerQueries(queryClient),
 		changes.hasChangedRecommendations && invalidateRecommendationQueries(queryClient),
+		changes.hasChangedSkills && invalidateSkillQueries(queryClient),
 	]);
 }

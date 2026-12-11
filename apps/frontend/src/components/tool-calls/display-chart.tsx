@@ -1,11 +1,20 @@
 import { bucketPieData, buildChart, buildStoryChartBlock, labelize, resolveDataKey, useChartStyle } from '@nao/shared';
 import {
+	applyBreakdown,
 	buildSeriesChartConfig,
 	buildSeriesLegendPayload,
+	countPlottedRows,
 	seriesColorAt,
 	useSeriesVisibility,
 } from '@nao/shared/chart-series';
-import { isBuiltinChartType, isComboChart, isPercentStackedChartType, isPieChart } from '@nao/shared/chart-types';
+import {
+	DEFAULT_CHAT_CHART_HEIGHT,
+	isBuiltinChartType,
+	isComboChart,
+	isPercentStackedChartType,
+	isPieChart,
+	resolveHorizontalBarHeightLayout,
+} from '@nao/shared/chart-types';
 import { partAttributes } from '@nao/shared/story-parts';
 import { appendBlockToStoryCode } from '@nao/shared/story-tabs';
 import { displayChart } from '@nao/shared/tools';
@@ -42,6 +51,7 @@ import { trpc } from '@/main';
 import {
 	DATE_RANGE_OPTIONS,
 	filterByDateRange,
+	resolveCategoryAxisLayout,
 	resolvePieTooltipLabel,
 	sortByDateKey,
 	toKey,
@@ -50,7 +60,7 @@ import { useDateFormat } from '@/hooks/use-date-format';
 import { useChatId } from '@/hooks/use-chat-id';
 import { useResizeObserver } from '@/hooks/use-resize-observer';
 import { useStoryIds } from '@/hooks/use-story-ids';
-import { useSidePanel } from '@/contexts/side-panel';
+import { useSidePanelActions } from '@/contexts/side-panel';
 import { useToolCallContext } from '@/contexts/tool-call';
 import { StoryViewer } from '@/components/side-panel/story-viewer';
 import { cn } from '@/lib/utils';
@@ -60,14 +70,6 @@ import { useAppendCustomStoryBlock } from '@/hooks/use-append-custom-story-block
 import { kitBlockFromConfig } from '@/story-runtime/story-kit/block-config';
 
 const LEGEND_SCROLL_OFFSET = 120;
-const HORIZONTAL_LABEL_GAP = 12;
-const DIAGONAL_LABEL_GAP = 8;
-const CHAR_WIDTH_RATIO = 0.6;
-const ANGLE_COS = Math.cos((35 * Math.PI) / 180);
-const ANGLE_SIN = Math.sin((35 * Math.PI) / 180);
-const MIN_TICK_FONT = 9;
-const MAX_TICK_FONT = 12;
-const MAX_TICK_LABEL_HEIGHT = 44;
 
 type ViewMode = 'chart' | 'data' | 'query';
 
@@ -76,17 +78,24 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 	const agent = useOptionalAgentContext();
 	const chatId = useChatId();
 	const queryClient = useQueryClient();
-	const { open: openSidePanel, currentStorySlug, currentStoryTabIndex, isVisible } = useSidePanel();
+	const { open: openSidePanel, getState: getSidePanelState } = useSidePanelActions();
 	const { isSettled } = useToolCallContext();
 	const config = state !== 'input-streaming' ? input : undefined;
 	const chartConfig = config && displayChart.isChartInput(config) ? config : undefined;
 	const tableConfig = config && displayChart.isTableInput(config) ? config : undefined;
 	const isTableVariant = input?.chart_type === 'table';
+	const hasInvalidInput = Boolean(
+		config && (!displayChart.isValidDisplayType(config.chart_type) || (chartConfig && !chartConfig.series)),
+	);
 	const isBuiltinChart = chartConfig ? isBuiltinChartType(chartConfig.chart_type) : false;
 	const [dataRange, setDataRange] = useState<DateRange>('all');
 	const [viewMode, setViewMode] = useState<ViewMode>('chart');
 	const storyIds = useStoryIds();
 	const normalSize = useMemo(() => (document.querySelector('[data-selection-container]') ? true : false), []);
+	const chartHeight =
+		chartConfig?.chart_type === 'kpi_card' || chartConfig?.height === undefined
+			? undefined
+			: displayChart.clampChartHeight(chartConfig.height);
 	const { mutate: logDownload } = useMutation(trpc.analyticsEvent.logChatDownload.mutationOptions());
 
 	const { mutate: addToStory } = useMutation(
@@ -166,6 +175,23 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 				: undefined,
 		[chartConfig],
 	);
+	const editableChartConfig = useMemo(
+		() =>
+			chartConfig && isBuiltinChartType(chartConfig.chart_type)
+				? { ...chartConfig, chart_type: chartConfig.chart_type }
+				: undefined,
+		[chartConfig],
+	);
+
+	if (state === 'output-error' || hasInvalidInput) {
+		return (
+			<ToolCallWrapper defaultExpanded title='Chart unavailable'>
+				<div className='p-4 text-red-400 text-sm'>
+					{toolPart.errorText ?? 'The chart configuration is invalid.'}
+				</div>
+			</ToolCallWrapper>
+		);
+	}
 
 	if (isTableVariant) {
 		return <DisplayChartTable config={tableConfig} outputError={output?.error} toolCallId={toolCallId} />;
@@ -189,7 +215,7 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 		return <VisualizationSkeleton label='Loading chart' />;
 	}
 
-	if (chartConfig.series.length === 0) {
+	if (!chartConfig.series?.length) {
 		return (
 			<div className='my-2 text-foreground/50 text-sm'>
 				Could not display the chart because no series are configured.
@@ -218,6 +244,7 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 	}
 
 	const handleAddToStory = async () => {
+		const { isVisible, currentStorySlug, currentStoryTabIndex } = getSidePanelState();
 		const latestStoryId = storyIds[storyIds.length - 1];
 		const usingVisibleStory = Boolean(isVisible && currentStorySlug && storyIds.includes(currentStorySlug));
 		const targetId = usingVisibleStory ? currentStorySlug! : latestStoryId;
@@ -277,6 +304,15 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 	};
 
 	const isKpiChartView = viewMode === 'chart' && chartConfig.chart_type === 'kpi_card';
+	const plottedRowCount = countPlottedRows(filteredData, chartConfig.x_axis_key, chartConfig.breakdown_key);
+	const horizontalBarLayout = resolveHorizontalBarHeightLayout({
+		chartType: chartConfig.chart_type,
+		rowCount: plottedRowCount,
+		requestedHeight: chartHeight,
+		defaultHeight: DEFAULT_CHAT_CHART_HEIGHT,
+	});
+	const resolvedCardHeight = horizontalBarLayout?.viewportHeight ?? chartHeight;
+	const hasFixedAspect = chartConfig.chart_type !== 'kpi_card' && !normalSize && resolvedCardHeight === undefined;
 
 	return (
 		<div
@@ -286,7 +322,7 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 				viewMode === 'chart' ? 'border-transparent hover:border-border' : 'border-border',
 				viewMode === 'chart' ? 'gap-2 px-3' : 'gap-0',
 				isKpiChartView ? 'py-3' : '',
-				viewMode === 'chart' && chartConfig.chart_type !== 'kpi_card' && !normalSize ? 'aspect-3/2' : '',
+				hasFixedAspect ? 'aspect-3/2' : '',
 			)}
 		>
 			<div
@@ -415,12 +451,12 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 				</div>
 			)}
 
-			{isEditable && isBuiltinChartType(chartConfig.chart_type) && (
+			{isEditable && isEditOpen && editableChartConfig && (
 				<DisplayChartEditDialog
 					open={isEditOpen}
 					onOpenChange={setIsEditOpen}
 					toolCallId={toolCallId}
-					config={{ ...chartConfig, chart_type: chartConfig.chart_type }}
+					config={editableChartConfig}
 					availableColumns={sourceData.columns ?? []}
 					data={sourceData.data ?? []}
 					sourceQuery={sourceQuery ?? undefined}
@@ -428,9 +464,23 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 			)}
 
 			{viewMode === 'data' ? (
-				<SqlResultDisplay output={sourceData} />
+				<div
+					className={cn('min-h-0 overflow-auto', hasFixedAspect && 'flex-1')}
+					style={resolvedCardHeight !== undefined ? { height: resolvedCardHeight } : undefined}
+				>
+					<SqlResultDisplay output={sourceData} />
+				</div>
 			) : viewMode === 'query' && sqlQuery ? (
-				<SqlQueryDisplay query={sqlQuery} />
+				resolvedCardHeight !== undefined ? (
+					<div className='flex min-h-0 flex-col' style={{ height: resolvedCardHeight }}>
+						<SqlQueryDisplay query={sqlQuery} className='min-h-0 flex-1 max-h-none' />
+					</div>
+				) : (
+					<SqlQueryDisplay
+						query={sqlQuery}
+						className={cn('min-h-0 flex-1', hasFixedAspect && 'max-h-none')}
+					/>
+				)
 			) : !isBuiltinChartType(chartConfig.chart_type) ? (
 				<CustomChart config={customChartConfig} data={filteredData} />
 			) : (
@@ -452,8 +502,14 @@ export const DisplayChartToolCall = ({ toolPart }: ToolCallComponentProps<'displ
 					showLegend={chartConfig.show_legend}
 					comparisonMode={'comparison_mode' in chartConfig ? chartConfig.comparison_mode : undefined}
 					hideTotal={chartConfig.hide_total}
+					breakdownKey={chartConfig.breakdown_key}
+					breakdownLimit={chartConfig.breakdown_limit}
+					height={chartHeight}
+					defaultHeight={DEFAULT_CHAT_CHART_HEIGHT}
 					className={isPieChart(chartConfig.chart_type) ? 'flex-1 justify-center' : undefined}
-					chartContentClassName={isPieChart(chartConfig.chart_type) ? 'aspect-4/3' : undefined}
+					chartContentClassName={
+						isPieChart(chartConfig.chart_type) && chartHeight === undefined ? 'aspect-4/3' : undefined
+					}
 				/>
 			)}
 		</div>
@@ -488,12 +544,17 @@ export interface ChartDisplayProps {
 	chartContentClassName?: string;
 	normalSize?: boolean;
 	hideTotal?: boolean;
+	breakdownKey?: string;
+	breakdownLimit?: number;
+	height?: number;
+	defaultHeight?: number;
+	maxAutoViewportHeight?: number | null;
 	kpiLeadingSlot?: React.ReactNode;
 	disableTooltip?: boolean;
 }
 
 export const ChartDisplay = memo(function ChartDisplay({
-	data,
+	data: dataProp,
 	chartType,
 	xAxisKey: xAxisKeyProp,
 	xAxisType,
@@ -520,6 +581,11 @@ export const ChartDisplay = memo(function ChartDisplay({
 	chartContentClassName,
 	normalSize = false,
 	hideTotal,
+	breakdownKey,
+	breakdownLimit,
+	height: requestedHeight,
+	defaultHeight,
+	maxAutoViewportHeight,
 	kpiLeadingSlot,
 	disableTooltip = false,
 }: ChartDisplayProps) {
@@ -528,20 +594,48 @@ export const ChartDisplay = memo(function ChartDisplay({
 	const [width, setWidth] = useState(0);
 	const [plotWidth, setPlotWidth] = useState(0);
 	useResizeObserver(containerRef, (element) => {
-		setWidth(element.getBoundingClientRect().width);
+		setWidth(Math.round(element.getBoundingClientRect().width));
 	});
 	const gradientIdPrefix = `${useId().replace(/[^a-zA-Z0-9]/g, '')}-`;
 	const handlePlotWidthChange = useCallback((nextPlotWidth: number) => {
 		setPlotWidth((currentPlotWidth) => (currentPlotWidth === nextPlotWidth ? currentPlotWidth : nextPlotWidth));
 	}, []);
 
+	const brokenDown = useMemo(
+		() =>
+			applyBreakdown({
+				rows: dataProp,
+				chartType,
+				xAxisKey: xAxisKeyProp,
+				series: seriesProp,
+				breakdownKey,
+				breakdownLimit,
+			}),
+		[dataProp, chartType, xAxisKeyProp, seriesProp, breakdownKey, breakdownLimit],
+	);
+	const data = brokenDown.rows;
+	const horizontalBarLayout = resolveHorizontalBarHeightLayout({
+		chartType,
+		rowCount: data.length,
+		requestedHeight,
+		defaultHeight,
+		maxViewportHeight: maxAutoViewportHeight,
+	});
+	const scrollsVertically = Boolean(horizontalBarLayout?.scrolls);
+	const height =
+		horizontalBarLayout?.viewportHeight ??
+		(chartType === 'kpi_card' || requestedHeight === undefined
+			? undefined
+			: displayChart.clampChartHeight(requestedHeight));
+	const fillsAvailableHeight = normalSize || height !== undefined;
 	const xAxisKey = useMemo(() => resolveDataKey(data, xAxisKeyProp), [data, xAxisKeyProp]);
 	const series = useMemo(
-		() => seriesProp.map((s) => ({ ...s, data_key: resolveDataKey(data, s.data_key) })),
-		[data, seriesProp],
+		() => brokenDown.series.map((s) => ({ ...s, data_key: resolveDataKey(data, s.data_key) })),
+		[data, brokenDown.series],
 	);
 
-	const { visibleSeries, hiddenSeriesKeys, handleToggleSeriesVisibility } = useSeriesVisibility(series);
+	const { visibleSeries, hiddenSeriesKeys, handleToggleSeriesVisibility, handleIsolateSeries } =
+		useSeriesVisibility(series);
 	const isPercentStacked = isPercentStackedChartType(chartType);
 
 	const isPie = isPieChart(chartType);
@@ -608,37 +702,15 @@ export const ChartDisplay = memo(function ChartDisplay({
 		[xAxisLabelFormatter, dateFormat],
 	);
 	const xAxisWidth = plotWidth > 0 ? plotWidth : width;
-	const perCategoryPx = xAxisWidth > 0 ? xAxisWidth / Math.max(data.length, 1) : 0;
-	const longestLabelLen = Math.max(1, ...data.map((row) => labelFormatter(String(row[xAxisKey])).length));
-	// Keep labels horizontal while they fit side by side (label width plus a small gap);
-	// only once they would actually collide do we shrink + rotate, and then discard.
-	const horizontalLabelPx = longestLabelLen * MAX_TICK_FONT * CHAR_WIDTH_RATIO + HORIZONTAL_LABEL_GAP;
-	const compactXAxis = !isPie && xAxisType === 'category' && xAxisWidth > 0 && perCategoryPx < horizontalLabelPx;
-
-	let xAxisTickFontSize: number | undefined;
-	let xAxisMaxLabelChars: number | undefined;
-	let compactXAxisInterval: number | undefined;
-	if (compactXAxis) {
-		const neededFont = perCategoryPx / (longestLabelLen * CHAR_WIDTH_RATIO * ANGLE_COS);
-		xAxisTickFontSize = Math.round(Math.max(MIN_TICK_FONT, Math.min(MAX_TICK_FONT, neededFont)));
-
-		const charPx = xAxisTickFontSize * CHAR_WIDTH_RATIO;
-		// A rotated label can't be taller than the axis band, so cap its length first, then
-		// reserve slots from the length we actually draw (not the full label) — otherwise we
-		// discard more labels than the space truly needs.
-		const verticalCharCap = Math.floor(MAX_TICK_LABEL_HEIGHT / (charPx * ANGLE_SIN));
-		if (longestLabelLen > verticalCharCap) {
-			xAxisMaxLabelChars = verticalCharCap;
-		}
-		const drawnLabelLen = Math.min(longestLabelLen, verticalCharCap);
-		const labelSlotPx = drawnLabelLen * charPx * ANGLE_COS + DIAGONAL_LABEL_GAP;
-		if (perCategoryPx < labelSlotPx) {
-			// N labels need only N-1 gaps between them, so credit one gap back before dividing;
-			// otherwise a label is discarded a full slot early, before the labels actually touch.
-			const maxVisible = Math.max(1, Math.floor((xAxisWidth + DIAGONAL_LABEL_GAP) / labelSlotPx));
-			compactXAxisInterval = Math.max(0, Math.ceil(data.length / maxVisible) - 1);
-		}
-	}
+	const longestLabelLength = Math.max(1, ...data.map((row) => labelFormatter(String(row[xAxisKey])).length));
+	const categoryAxisLayout =
+		!isPie && xAxisType === 'category'
+			? resolveCategoryAxisLayout(xAxisWidth, data.length, longestLabelLength)
+			: { compact: false };
+	const compactXAxis = categoryAxisLayout.compact;
+	const xAxisTickFontSize = categoryAxisLayout.fontSize;
+	const xAxisMaxLabelChars = categoryAxisLayout.maxLabelChars;
+	const compactXAxisInterval = categoryAxisLayout.interval;
 
 	const tooltipLabelFormatter = useMemo(
 		() => (value: unknown, items: unknown) =>
@@ -660,6 +732,7 @@ export const ChartDisplay = memo(function ChartDisplay({
 				xAxisKey,
 				xAxisType,
 				xAxisLabel,
+				xAxisOrientation: scrollsVertically ? 'top' : undefined,
 				series: visibleSeries,
 				colorFor,
 				labelFormatter,
@@ -705,7 +778,7 @@ export const ChartDisplay = memo(function ChartDisplay({
 							component={<ChartPlotWidthObserver onWidthChange={handlePlotWidthChange} />}
 						/>
 					),
-					showLegend && chartType !== 'kpi_card' && !useInlineHeader && (
+					showLegend && chartType !== 'kpi_card' && !useInlineHeader && !scrollsVertically && (
 						<ChartLegend
 							key='legend'
 							payload={legendPayload}
@@ -714,8 +787,8 @@ export const ChartDisplay = memo(function ChartDisplay({
 							verticalAlign='bottom'
 							content={
 								<ChartLegendContent
-									className={isPie ? 'flex-wrap' : undefined}
 									onItemClick={isPie ? undefined : handleToggleSeriesVisibility}
+									onItemDoubleClick={isPie ? undefined : handleIsolateSeries}
 								/>
 							}
 						/>
@@ -736,6 +809,7 @@ export const ChartDisplay = memo(function ChartDisplay({
 			pieValueKey,
 			xAxisType,
 			xAxisLabel,
+			scrollsVertically,
 			visibleSeries,
 			colorFor,
 			labelFormatter,
@@ -758,6 +832,7 @@ export const ChartDisplay = memo(function ChartDisplay({
 			handlePlotWidthChange,
 			legendPayload,
 			handleToggleSeriesVisibility,
+			handleIsolateSeries,
 			title,
 			isPercentStacked,
 			showLegend,
@@ -798,6 +873,7 @@ export const ChartDisplay = memo(function ChartDisplay({
 						payload={legendPayload}
 						align='right'
 						onItemClick={handleToggleSeriesVisibility}
+						onItemDoubleClick={handleIsolateSeries}
 						className='w-max min-w-full gap-3 p-0 text-[10px] [&>*]:shrink-0'
 					/>
 				</div>
@@ -816,14 +892,26 @@ export const ChartDisplay = memo(function ChartDisplay({
 		</div>
 	) : undefined;
 
+	const pinnedLegend =
+		scrollsVertically && showLegend && chartType !== 'kpi_card' && !useInlineHeader ? (
+			<div className='shrink-0 text-xs'>
+				<ChartLegendContent
+					payload={legendPayload}
+					onItemClick={isPie ? undefined : handleToggleSeriesVisibility}
+					onItemDoubleClick={isPie ? undefined : handleIsolateSeries}
+				/>
+			</div>
+		) : undefined;
+
 	return (
 		<div
 			ref={containerRef}
 			className={cn(
 				'flex flex-col items-stretch gap-2 w-full',
-				chartType !== 'kpi_card' && normalSize ? 'h-full' : '',
+				chartType !== 'kpi_card' && fillsAvailableHeight ? 'h-full' : '',
 				className,
 			)}
+			style={height === undefined ? undefined : { height }}
 		>
 			{chartType === 'kpi_card' ? (
 				<>
@@ -833,9 +921,18 @@ export const ChartDisplay = memo(function ChartDisplay({
 			) : (
 				<ChartContainer
 					config={chartConfig}
-					className={cn(normalSize ? 'h-full w-full' : 'w-full', pieCenteringClass, chartContainerClassName)}
-					contentClassName={cn(normalSize ? 'aspect-auto flex-1 min-h-0' : undefined, chartContentClassName)}
+					className={cn(
+						fillsAvailableHeight ? 'h-full w-full' : 'w-full',
+						pieCenteringClass,
+						chartContainerClassName,
+					)}
+					contentClassName={cn(
+						chartContentClassName,
+						fillsAvailableHeight ? 'aspect-auto flex-1 min-h-0' : undefined,
+					)}
 					header={inlineHeader}
+					footer={pinnedLegend}
+					scrollContentHeight={scrollsVertically ? horizontalBarLayout?.contentHeight : undefined}
 				>
 					{chartElement}
 				</ChartContainer>

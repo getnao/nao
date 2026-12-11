@@ -1,11 +1,12 @@
 import '../../src/env';
 
+import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
 import { createForkedChat, deleteChat } from '../../src/queries/chat.queries';
-import { getSharedStoryInfo, getStoryShareRole } from '../../src/queries/shared-story.queries';
+import { getSharedStoryInfo, getStoryShareRole, setSharedStorySharer } from '../../src/queries/shared-story.queries';
 import {
 	canUserAccessStory,
 	findStoryTransferredOutOfChat,
@@ -15,11 +16,13 @@ import {
 	listOwnedStoryIdsInProject,
 	listStoriesInChat,
 } from '../../src/queries/story.queries';
+import { getStoryFolderItem, saveStoryInPrivateRoot } from '../../src/queries/story-folder.queries';
 import { listStoryQueries } from '../../src/queries/story-query.queries';
 import { notifyStoryTransfer } from '../../src/services/notification.service';
 import { acquireStoryEditLock, releaseStoryEditLock } from '../../src/services/story-edit-lock.service';
 import type { ShareActor } from '../../src/services/story-share-settings.service';
 import { StoryTransferError, transferAllStoriesOfUser, transferStory } from '../../src/services/story-transfer.service';
+import { hasTableAccessOf, MISSING_TABLE_ACCESS_MESSAGE } from '../../src/services/user-group-context-access.service';
 import { buildQueryDataMessages } from '../../src/utils/chat-message-story';
 
 vi.mock('../../src/db/db', async () => {
@@ -27,7 +30,8 @@ vi.mock('../../src/db/db', async () => {
 	return { db: createInMemoryDbWithInlineTransactions() };
 });
 vi.mock('../../src/services/activity', () => ({ logActivity: vi.fn() }));
-vi.mock('../../src/services/notification.service', () => ({
+vi.mock('../../src/services/notification.service', async (importOriginal) => ({
+	...(await importOriginal<typeof import('../../src/services/notification.service')>()),
 	notifySharedItem: vi.fn(async () => undefined),
 	notifyStoryTransfer: vi.fn(async () => undefined),
 }));
@@ -36,10 +40,14 @@ vi.mock('../../src/services/project-sharing.service', async () => {
 	return {
 		assertCanShareToProject: vi.fn(),
 		assertCanShareWith: vi.fn(),
-		listShareableMembers: projectQueries.listUsersWithProjectAccess,
+		listShareableMembers: (projectId: string) => projectQueries.listUsersWithProjectAccess(projectId),
 	};
 });
 vi.mock('../../src/services/shareable-user-groups.service', () => ({ assertShareableUserGroupIds: vi.fn() }));
+vi.mock('../../src/services/user-group-context-access.service', async (importOriginal) => ({
+	...(await importOriginal<typeof import('../../src/services/user-group-context-access.service')>()),
+	hasTableAccessOf: vi.fn(async () => true),
+}));
 
 const PROJECT_ID = 'transfer-project';
 const OWNER_ID = 'transfer-owner';
@@ -51,6 +59,7 @@ const OWNER_STORY_ID = 'transfer-owner-story';
 const LEAVER_CHAT_STORY_ID = 'transfer-leaver-chat-story';
 const LEAVER_STANDALONE_STORY_ID = 'transfer-leaver-standalone-story';
 const ADMIN_STORY_ID = 'transfer-admin-story';
+const ADMIN_FILED_STORY_ID = 'transfer-admin-filed-story';
 const RECIPIENT_STORY_ID = 'transfer-recipient-story';
 const QUERY_ID = 'query_revenue';
 const QUERY_SQL = 'select month, revenue from sales';
@@ -109,6 +118,33 @@ describe('transferring story ownership', () => {
 		expect(await getStoryOwnerId(ADMIN_STORY_ID)).toBe(ADMIN_ID);
 	});
 
+	it("refuses to hand a story to a member missing some of its owner's tables", async () => {
+		vi.mocked(hasTableAccessOf).mockResolvedValueOnce(false);
+
+		await expect(transferStory(ADMIN_STORY_ID, OWNER_ID, ADMIN)).rejects.toThrow(MISSING_TABLE_ACCESS_MESSAGE);
+		expect(hasTableAccessOf).toHaveBeenCalledWith(PROJECT_ID, ADMIN_ID, OWNER_ID);
+		expect(await getStoryOwnerId(ADMIN_STORY_ID)).toBe(ADMIN_ID);
+	});
+
+	it('leaves a story exactly as it was when the last step of its transfer fails', async () => {
+		const privateRootId = (await getStoryFolderItem(ADMIN_FILED_STORY_ID))?.folderId;
+		db.$client.exec(
+			`CREATE TRIGGER fail_filing BEFORE INSERT ON story_folder_item WHEN NEW.story_id = '${ADMIN_FILED_STORY_ID}'
+			BEGIN SELECT RAISE(ABORT, 'disk full'); END`,
+		);
+
+		await expect(transferStory(ADMIN_FILED_STORY_ID, OWNER_ID, ADMIN)).rejects.toThrow('disk full');
+		db.$client.exec('DROP TRIGGER fail_filing');
+
+		expect(await getStoryOwnerId(ADMIN_FILED_STORY_ID)).toBe(ADMIN_ID);
+		expect(await getStoryFolderItem(ADMIN_FILED_STORY_ID)).toEqual({ folderId: privateRootId });
+		const [share] = await db
+			.select({ sharerId: s.sharedStory.userId })
+			.from(s.sharedStory)
+			.where(eq(s.sharedStory.storyId, ADMIN_FILED_STORY_ID));
+		expect(share).toEqual({ sharerId: ADMIN_ID });
+	});
+
 	it("hands every story of a leaving member to the recipient, and nobody else's, without slug clashes", async () => {
 		const result = await transferAllStoriesOfUser(LEAVER_ID, RECIPIENT_ID, ADMIN);
 
@@ -154,6 +190,9 @@ async function seed() {
 	await seedStandaloneStory(LEAVER_ID, LEAVER_STANDALONE_STORY_ID);
 	await seedStandaloneStory(ADMIN_ID, ADMIN_STORY_ID);
 	await seedStandaloneStory(RECIPIENT_ID, RECIPIENT_STORY_ID);
+	await seedStandaloneStory(ADMIN_ID, ADMIN_FILED_STORY_ID, 'margin');
+	await saveStoryInPrivateRoot(ADMIN_ID, PROJECT_ID, ADMIN_FILED_STORY_ID);
+	await setSharedStorySharer(ADMIN_FILED_STORY_ID, PROJECT_ID, ADMIN_ID);
 }
 
 async function seedChatStory(userId: string, storyId: string): Promise<string> {
@@ -166,8 +205,8 @@ async function seedChatStory(userId: string, storyId: string): Promise<string> {
 	return chat.id;
 }
 
-async function seedStandaloneStory(userId: string, storyId: string): Promise<void> {
-	await db.insert(s.story).values({ id: storyId, projectId: PROJECT_ID, userId, slug: 'revenue', title: 'Revenue' });
+async function seedStandaloneStory(userId: string, storyId: string, slug = 'revenue'): Promise<void> {
+	await db.insert(s.story).values({ id: storyId, projectId: PROJECT_ID, userId, slug, title: 'Revenue' });
 	await seedVersion(storyId);
 	await db.insert(s.storyDataCache).values({ storyId, queryData: { [QUERY_ID]: ROWS } });
 }

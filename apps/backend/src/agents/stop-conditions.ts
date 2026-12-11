@@ -1,4 +1,4 @@
-import { hasToolCall, stepCountIs, type StepResult, type StopCondition } from 'ai';
+import { stepCountIs, type StepResult, type StopCondition } from 'ai';
 
 import type { AgentTools } from '../types/chat';
 
@@ -37,6 +37,16 @@ export const hasFollowUpsWithText: StopCondition<AgentTools> = ({ steps }) => {
 };
 
 /**
+ * Ends the turn once a clarifying question reaches the user. An invalid call shows nothing (Claude
+ * Sonnet 5 sometimes breaks the JSON of `options`), so the loop runs on and the model sees the
+ * validation error and asks again; `hasRepeatedInvalidToolCalls` stops it if it keeps failing.
+ */
+export const hasValidClarification: StopCondition<AgentTools> = ({ steps }) => {
+	const lastStep = steps.at(-1);
+	return lastStep?.toolCalls.some((toolCall) => toolCall?.toolName === 'clarification' && !toolCall.invalid) ?? false;
+};
+
+/**
  * Ends the turn when the model keeps emitting invalid tool calls (for instance tool calls with
  * empty arguments, which fail schema validation) without ever producing a valid one. The SDK
  * feeds each validation error back to the model and continues to the next step.
@@ -57,11 +67,15 @@ export const hasRepeatedToolErrors: StopCondition<AgentTools> = ({ steps }) => {
 	return maxOccurrences(toolNames) >= MAX_TOOL_ERRORS_PER_TURN;
 };
 
-/** Ends the turn when the model calls the same tool with the exact same input again and again. */
+/**
+ * Ends the turn when the model calls the same tool with the exact same input again and again.
+ * Calls the provider runs itself (OpenAI's `web_search`) are skipped: their input is always `{}`,
+ * so different searches would look identical.
+ */
 export const hasRepeatedIdenticalToolCalls: StopCondition<AgentTools> = ({ steps }) => {
 	const callKeys = steps.flatMap((step) =>
 		step.toolCalls.flatMap((toolCall) =>
-			toolCall && !REPEATABLE_TOOLS.has(toolCall.toolName)
+			toolCall && !toolCall.providerExecuted && !REPEATABLE_TOOLS.has(toolCall.toolName)
 				? [`${toolCall.toolName}:${JSON.stringify(toolCall.input)}`]
 				: [],
 		),
@@ -84,10 +98,7 @@ export const hasRepeatedSteps: StopCondition<AgentTools> = ({ steps }) => {
 
 export const interactiveStopConditions: StopCondition<AgentTools>[] = [
 	hasFollowUpsWithText,
-	hasToolCall('clarification'),
-	hasToolCall('request_warehouse_selection'),
-	hasToolCall('request_warehouse_credentials'),
-	hasToolCall('restart_onboarding'),
+	hasValidClarification,
 	hasRepeatedInvalidToolCalls,
 	hasRepeatedToolErrors,
 	hasRepeatedIdenticalToolCalls,

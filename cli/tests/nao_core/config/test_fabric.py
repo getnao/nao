@@ -5,7 +5,6 @@ import pytest
 from pydantic import ValidationError
 
 from nao_core.config.databases.fabric import (
-    FABRIC_SYSTEM_SCHEMAS,
     FabricAuthMode,
     FabricConfig,
     _encode_access_token,
@@ -166,7 +165,17 @@ def test_sql_auth_odbc_string_contains_required_parts():
     assert "UID=myuser" in odbc
     assert "PWD=mypassword" in odbc
     assert "Encrypt=yes" in odbc
-    assert "TrustServerCertificate=no" in odbc
+
+
+@pytest.mark.parametrize(
+    ("overrides", "fragment"),
+    [
+        pytest.param({}, "TrustServerCertificate=no", id="validated_by_default"),
+        pytest.param({"trust_server_certificate": True}, "TrustServerCertificate=yes", id="trusted_when_enabled"),
+    ],
+)
+def test_trust_server_certificate_in_odbc_string(overrides, fragment):
+    assert fragment in _sql_config(**overrides).build_odbc_string()
 
 
 def test_sql_auth_odbc_string_has_no_authentication_key():
@@ -242,12 +251,6 @@ def test_explicit_schema_name_bypasses_system_filter():
     config = _sql_config(schema_name="analytics")
     schemas = config.get_schemas(None)  # type: ignore
     assert schemas == ["analytics"]
-
-
-def test_fabric_system_schemas_constant_contains_expected_values():
-    assert "sys" in FABRIC_SYSTEM_SCHEMAS
-    assert "INFORMATION_SCHEMA" in FABRIC_SYSTEM_SCHEMAS
-    assert "guest" in FABRIC_SYSTEM_SCHEMAS
 
 
 # ---------------------------------------------------------------------------

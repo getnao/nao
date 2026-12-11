@@ -12,6 +12,7 @@ import { db, type DBExecutor } from '../db/db';
 import dbConfig, { Dialect } from '../db/dbConfig';
 import {
 	ContextFileReadCost,
+	ContextRecommendationRunStatus,
 	ContextRecommendationStatus,
 	RecommendationInsight,
 	WindowTotals,
@@ -108,6 +109,7 @@ export async function createRun(input: {
 	windowEnd?: Date;
 	llmProvider?: DBContextRecommendationRun['llmProvider'];
 	llmModelId?: string;
+	llmConfigId?: string;
 }): Promise<DBContextRecommendationRun> {
 	const [run] = await db.insert(s.contextRecommendationRun).values(input).returning().execute();
 	return run;
@@ -129,6 +131,7 @@ export async function completeRun(
 		totalTokens?: number;
 		llmProvider?: DBContextRecommendationRun['llmProvider'];
 		llmModelId?: string;
+		llmConfigId?: string;
 	} = {},
 	executor: DBExecutor = db,
 ): Promise<void> {
@@ -236,6 +239,15 @@ export async function listRecommendations(
 		.select()
 		.from(s.contextRecommendation)
 		.where(where)
+		.orderBy(desc(s.contextRecommendation.impactScore))
+		.execute();
+}
+
+export async function listRunRecommendations(runId: string): Promise<DBContextRecommendation[]> {
+	return db
+		.select()
+		.from(s.contextRecommendation)
+		.where(eq(s.contextRecommendation.runId, runId))
 		.orderBy(desc(s.contextRecommendation.impactScore))
 		.execute();
 }
@@ -792,3 +804,32 @@ export async function getRecommendationLinksForMessages(
 		.execute();
 	return rows;
 }
+
+/** The latest run status of each chat a context recommendation run wrote to, a stale running run counting as failed. */
+export const listRecommendationRunStatusesByChatId = async (
+	chatIds: string[],
+): Promise<Map<string, ContextRecommendationRunStatus>> => {
+	if (chatIds.length === 0) {
+		return new Map();
+	}
+	const rows = await db
+		.select({
+			chatId: s.contextRecommendationRun.chatId,
+			status: s.contextRecommendationRun.status,
+			startedAt: s.contextRecommendationRun.startedAt,
+		})
+		.from(s.contextRecommendationRun)
+		.where(inArray(s.contextRecommendationRun.chatId, chatIds))
+		.orderBy(asc(s.contextRecommendationRun.startedAt))
+		.execute();
+	const staleCutoff = Date.now() - CONTEXT_RECOMMENDATION_RUN_STALE_MS;
+	return new Map(
+		rows.flatMap((row) => {
+			if (!row.chatId) {
+				return [];
+			}
+			const isStale = row.status === 'running' && row.startedAt.getTime() <= staleCutoff;
+			return [[row.chatId, isStale ? 'failed' : row.status] as const];
+		}),
+	);
+};

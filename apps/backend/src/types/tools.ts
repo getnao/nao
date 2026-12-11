@@ -1,4 +1,4 @@
-import type { McpAccess, UserGroupFeature, WarehouseRowSecurity } from '@nao/shared';
+import type { McpAccess, UserGroupFeature, WarehouseColumnSecurity, WarehouseRowSecurity } from '@nao/shared';
 import type { UserRulesGroupAccess } from '@nao/shared/rules-template';
 import type { displayChart, displayMap, executeSemanticQuery } from '@nao/shared/tools';
 import type { LlmSelectedModel, SemanticLayerMode, StoryFormat } from '@nao/shared/types';
@@ -11,10 +11,12 @@ import type {
 	ResolvedSkillsAccess,
 } from '../services/user-group-context-access.service';
 import { AgentSettings } from './agent-settings';
+import type { PersonalSkill } from './user-skill';
 
 export interface QueryResult {
 	columns: string[];
 	data: Record<string, unknown>[];
+	accessDenied?: true;
 	/** Set when the semantic layer compiled the SQL from this metric query. */
 	semanticQuery?: executeSemanticQuery.SemanticQuery;
 	/** The SQL as the model wrote it (filter templates included), set for results produced in the current run. */
@@ -46,6 +48,7 @@ export interface ToolContext {
 	semanticLayerMode?: SemanticLayerMode | null;
 	envVars: Record<string, string>;
 	warehouseTableAccess: WarehouseTableAccess;
+	warehouseColumnSecurity: WarehouseColumnSecurity;
 	warehouseRowSecurity: WarehouseRowSecurity;
 	docsContextAccess: ResolvedDocsContextAccess;
 	filesContextAccess: ResolvedFilesContextAccess;
@@ -57,6 +60,12 @@ export interface ToolContext {
 	userRulesGroupAccess: UserRulesGroupAccess;
 	/** Project skills the user's groups load in full into the system prompt. */
 	preloadedSkillNames?: string[];
+	/** The user's own skills, stored in nao rather than in the context files and offered to nobody else. */
+	personalSkills?: PersonalSkill[];
+	/** Whether the user may write personal skills, which gives the run the tools of nao's own MCP server. */
+	canManagePersonalSkills?: boolean;
+	/** Whether nao's own MCP server lets the run search and read the user's past chats; off when the outcome must not depend on who runs it. */
+	readsPastChats?: boolean;
 	/**
 	 * The user's identity provider access token (Microsoft Entra ID or OIDC, EE only), forwarded to
 	 * warehouses that run queries as the signed-in user; always null in the open-source edition.

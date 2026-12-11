@@ -6,7 +6,11 @@ import sqlglot
 from sqlglot import Dialect, exp
 from sqlglot.dialects.dialect import NormalizationStrategy
 from sqlglot.errors import ParseError
-from sqlglot.optimizer.scope import traverse_scope
+from sqlglot.optimizer.qualify import qualify
+from sqlglot.optimizer.qualify_columns import validate_qualify_columns
+from sqlglot.optimizer.resolver import Resolver
+from sqlglot.optimizer.scope import Scope, traverse_scope
+from sqlglot.schema import Schema, ensure_schema
 
 
 class DatabaseConfigLike(Protocol):
@@ -33,11 +37,28 @@ SQLGLOT_DIALECTS = {
     "mssql": "tsql",
     "motherduck": "duckdb",
     "mysql": "mysql",
+    "oracle": "oracle",
     "postgres": "postgres",
     "redshift": "redshift",
+    "starburst": "trino",
     "starrocks": "mysql",
     "trino": "trino",
 }
+
+_XML_EXPORT_SOURCES = ("query", "table", "schema", "database")
+_XML_EXPORT_SUFFIXES = ("xml", "xmlschema", "xml_and_xmlschema")
+_UNVALIDATED_DATA_FUNCTIONS = frozenset(
+    {
+        *(f"{source}_to_{suffix}" for source in _XML_EXPORT_SOURCES for suffix in _XML_EXPORT_SUFFIXES),
+        "cursor_to_xml",
+        "dblink",
+        "result_scan",
+        "query_history",
+        "query_history_by_session",
+        "query_history_by_user",
+        "query_history_by_warehouse",
+    }
+)
 
 
 def parse_query(sql: str, dialect: str, blocked: BlockedFactory) -> exp.Query:
@@ -52,7 +73,15 @@ def parse_query(sql: str, dialect: str, blocked: BlockedFactory) -> exp.Query:
     expression = statements[0]
     if not isinstance(expression, exp.Query):
         raise blocked("only query statements can be validated")
+    assert_no_unvalidated_data_functions(expression, blocked)
     return expression
+
+
+def assert_no_unvalidated_data_functions(expression: exp.Query, blocked: BlockedFactory) -> None:
+    """These functions read a table, a query or an earlier result named by a string, which no guard can resolve."""
+    for function in expression.find_all(exp.Anonymous):
+        if function.name.casefold() in _UNVALIDATED_DATA_FUNCTIONS:
+            raise blocked(f"function {function.name} reads data that cannot be validated")
 
 
 def base_table_expressions(expression: exp.Query, blocked: BlockedFactory) -> list[exp.Table]:
@@ -68,6 +97,27 @@ def base_table_expressions(expression: exp.Query, blocked: BlockedFactory) -> li
     if not tables and any(expression.find_all(exp.Table)):
         raise blocked("the query's table references could not be resolved")
     return tables
+
+
+def qualify_columns(expression: exp.Query, dialect: str, schema: dict[str, Any], validate: bool) -> exp.Expr:
+    """Qualify every column with its source, leaving stars unexpanded.
+
+    A column sqlglot cannot find in the schema, such as one read from a `SELECT *` CTE, belongs to the
+    only source of its scope whose columns are unknown. sqlglot inferred this itself until 30.22.
+    """
+    qualified = qualify(
+        expression,
+        dialect=dialect,
+        schema=schema,
+        expand_stars=False,
+        quote_identifiers=False,
+        identify=False,
+        validate_qualify_columns=False,
+    )
+    known_columns = ensure_schema(schema, dialect=dialect)
+    for scope in traverse_scope(qualified):
+        _qualify_columns_of_the_unknown_source(scope, known_columns)
+    return validate_qualify_columns(qualified) if validate else qualified
 
 
 def load_schemas(
@@ -155,7 +205,7 @@ def resolve_table(
         return schema, table
 
     matches: list[tuple[str, str]] = []
-    for schema in schemas:
+    for schema in _unqualified_lookup_schemas(db_config, schemas):
         table = _find_table(
             conn,
             schema,
@@ -174,6 +224,12 @@ def resolve_table(
         raise blocked(f"unqualified table {requested_table.name} was not found in the live schema")
     matched_names = ", ".join(f"{schema}.{table}" for schema, table in matches)
     raise blocked(f"unqualified table {requested_table.name} is ambiguous across: {matched_names}")
+
+
+def _unqualified_lookup_schemas(db_config: DatabaseConfigLike, schemas: list[str]) -> list[str]:
+    get_default_schema = getattr(db_config, "get_default_schema", None)
+    default_schema = get_default_schema() if callable(get_default_schema) else None
+    return schemas if default_schema is None else [default_schema]
 
 
 def match_identifier(requested: str, available: list[str]) -> str | None:
@@ -219,6 +275,20 @@ def match_schema_identifier(
         )
     ]
     return matches[0] if len(matches) == 1 else None
+
+
+def _qualify_columns_of_the_unknown_source(scope: Scope, schema: Schema) -> None:
+    unqualified_columns = scope.unqualified_columns
+    if not unqualified_columns:
+        return
+    resolver = Resolver(scope, schema)
+    unknown_sources = [
+        name for name in scope.selected_sources if not (columns := resolver.get_source_columns(name)) or "*" in columns
+    ]
+    if len(unknown_sources) != 1:
+        return
+    for column in unqualified_columns:
+        column.set("table", exp.to_identifier(unknown_sources[0]))
 
 
 def _find_table(

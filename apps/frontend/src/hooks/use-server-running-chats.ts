@@ -43,6 +43,7 @@ export const useServerRunningChats = (enabled: boolean) => {
 		});
 		if (finishedElsewhere.length > 0) {
 			queryClient.invalidateQueries({ queryKey: [['chat', 'listGrouped']] });
+			queryClient.invalidateQueries({ queryKey: [['chat', 'listTasks']] });
 		}
 	}, [runningChatIds, queryClient]);
 };

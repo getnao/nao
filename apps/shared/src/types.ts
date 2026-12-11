@@ -21,10 +21,17 @@ export const USER_ROLE_LABELS: Record<UserRole, string> = {
 	context_admin: 'Context Admin',
 };
 
-export const TOOL_CALL_DENSITIES = ['compact', 'detailed'] as const;
+export const TOOL_CALL_DENSITIES = ['hidden', 'focused', 'compact', 'detailed'] as const;
 
 /** How much detail to show for tool calls in the chat. */
 export type ToolCallDensity = (typeof TOOL_CALL_DENSITIES)[number];
+
+export const TOOL_CALL_DENSITY_LABELS: Record<ToolCallDensity, string> = {
+	hidden: 'Show nothing',
+	focused: 'Focused',
+	compact: 'Compact',
+	detailed: 'Detailed',
+};
 
 export const NOTIFICATION_CHANNELS = ['in_app', 'email', 'slack'] as const;
 export type NotificationChannel = (typeof NOTIFICATION_CHANNELS)[number];
@@ -33,9 +40,11 @@ export const NOTIFICATION_CATEGORIES = [
 	'budget',
 	'feedback',
 	'story_refresh',
+	'seats',
 	'shared',
 	'subscription',
 	'test_run',
+	'story_health',
 ] as const;
 export type NotificationCategory = (typeof NOTIFICATION_CATEGORIES)[number];
 
@@ -43,18 +52,22 @@ export const NOTIFICATION_CATEGORY_LABELS: Record<NotificationCategory, string> 
 	budget: 'Budget alerts',
 	feedback: 'Feedback alerts',
 	story_refresh: 'Story refreshes',
+	seats: 'Seats',
 	shared: 'Shared with you',
 	subscription: 'Subscriptions',
 	test_run: 'Scheduled tests',
+	story_health: 'Story monitoring',
 };
 
 export const NOTIFICATION_CATEGORY_DESCRIPTIONS: Record<NotificationCategory, string> = {
 	budget: 'Alerts when a provider or member budget limit is reached.',
 	feedback: 'Alerts when users leave positive or negative feedback.',
 	story_refresh: 'Results of your story refreshes.',
+	seats: 'When your scheduled work is paused or organization members lose their seat.',
 	shared: 'When someone shares a story or chat with you.',
 	subscription: "When you're added to a story's scheduled delivery.",
 	test_run: 'When a scheduled run of the tests you scheduled fails.',
+	story_health: 'When a story you edit goes over its daily cost limit or fails to deliver.',
 };
 
 export const FEEDBACK_VOTES = ['up', 'down'] as const;
@@ -70,13 +83,44 @@ export type AutomationFeedbackTrigger = {
 	sources: FeedbackSource[];
 };
 
-export const NAO_EVENT_TYPES = ['feedback'] as const;
+export const RUN_OUTCOMES = ['succeeded', 'failed'] as const;
+export type RunOutcome = (typeof RUN_OUTCOMES)[number];
+
+/** Runs an automation whenever a background run of nao ends with one of these outcomes. */
+export type AutomationRunOutcomeTrigger = {
+	enabled: boolean;
+	outcomes: RunOutcome[];
+};
+
+export const NAO_EVENT_TYPES = ['feedback', 'test_run', 'recommendation_run'] as const;
 export type NaoEventType = (typeof NAO_EVENT_TYPES)[number];
+export type NaoRunEventType = Exclude<NaoEventType, 'feedback'>;
 
 /** nao events an automation listens to, keyed by event type. */
 export type AutomationEventTriggers = {
 	feedback?: AutomationFeedbackTrigger;
+	/** A scheduled test run ended. */
+	test_run?: AutomationRunOutcomeTrigger;
+	/** A context recommendations run ended. */
+	recommendation_run?: AutomationRunOutcomeTrigger;
 };
+
+/** `enabled` is false once paused. An automation without a schedule also needs a webhook or nao event to run. */
+export function isAutomationActive(automation: {
+	cron: string;
+	enabled: boolean;
+	webhookEnabled: boolean;
+	eventTriggers: AutomationEventTriggers;
+}): boolean {
+	if (!automation.enabled) {
+		return false;
+	}
+	return (
+		Boolean(automation.cron) ||
+		automation.webhookEnabled ||
+		NAO_EVENT_TYPES.some((eventType) => automation.eventTriggers[eventType]?.enabled)
+	);
+}
 
 export type SharedItemLabel = 'story' | 'chat';
 
@@ -116,6 +160,14 @@ export type StorySubscriptionNotificationPayload = {
 	storyId: string;
 	storyTitle: string;
 	ownerName: string;
+};
+
+export type StoryHealthNotificationPayload = {
+	kind: 'story_health';
+	storyId: string;
+	reason: 'cost' | 'delivery';
+	/** The UTC day (`YYYY-MM-DD`) whose spend went over the limit, for cost alerts. */
+	day?: string;
 };
 
 /** `storyId` and `storyTitle` are set when a single story was handed over. */
@@ -175,8 +227,18 @@ export type SemanticLayerMode = (typeof SEMANTIC_LAYER_MODES)[number];
 
 export const DEFAULT_SEMANTIC_LAYER_MODE: SemanticLayerMode = 'prioritized';
 
+export const SIDEBAR_MODES = ['classic', 'tasks'] as const;
+export type SidebarMode = (typeof SIDEBAR_MODES)[number];
+
+export const CHAT_PANEL_SECTIONS = ['stories', 'queries', 'files', 'contextWindow', 'budget'] as const;
+export type ChatPanelSection = (typeof CHAT_PANEL_SECTIONS)[number];
+
+export const DEFAULT_CHAT_PANEL_SECTIONS: ChatPanelSection[] = ['stories', 'queries', 'contextWindow', 'budget'];
+
 export interface UserPreferences {
 	toolCallDensity?: ToolCallDensity;
+	sidebarMode?: SidebarMode;
+	chatPanelSections?: ChatPanelSection[];
 }
 
 export type UpdatedAtFilter = { mode: 'single'; value: string } | { mode: 'range'; start: string; end: string };
@@ -201,6 +263,7 @@ export const LLM_PROVIDERS = [
 	'bedrock',
 	'vertex',
 	'azure',
+	'databricks',
 	'qwen',
 	'minimax',
 	'moonshot',
@@ -220,6 +283,7 @@ export const providerLabels: Record<LlmProviderKind, string> = {
 	bedrock: 'Amazon Bedrock',
 	vertex: 'Vertex AI',
 	azure: 'Azure Foundry',
+	databricks: 'Databricks',
 	qwen: 'Qwen',
 	minimax: 'MiniMax',
 	moonshot: 'Moonshot',
@@ -285,18 +349,35 @@ export function isLlmProvider(value: string): value is LlmProvider {
 	return kind === NAMED_PROVIDER_KIND && rest.length === 1 && PROVIDER_NAME_PATTERN.test(rest[0]);
 }
 
+export const LLM_ACCESS_MODES = ['project', 'user_group'] as const;
+export type LlmAccessMode = (typeof LLM_ACCESS_MODES)[number];
+export type LlmModelIdsByConfig = Record<string, string[]>;
+
 export type LlmSelectedModel = {
 	provider: LlmProvider;
 	modelId: string;
+	llmConfigId?: string;
 };
 
 export function isSameModel(model: LlmSelectedModel, other: LlmSelectedModel): boolean {
-	return model.provider === other.provider && model.modelId === other.modelId;
+	return (
+		model.provider === other.provider && model.modelId === other.modelId && model.llmConfigId === other.llmConfigId
+	);
 }
 
-/** The model a stored result names in its own columns, under the shape of a selected model. */
-export function resultModel(result: { llmProvider: LlmProvider; llmModelId: string }): LlmSelectedModel {
-	return { provider: result.llmProvider, modelId: result.llmModelId };
+/** A selection saved before credentials were named has no `llmConfigId` and only matches a model a single credential serves. */
+export function findSelectedModel<T extends LlmSelectedModel>(
+	available: readonly T[],
+	selection: LlmSelectedModel,
+): T | undefined {
+	const exact = available.find((model) => isSameModel(model, selection));
+	if (exact || selection.llmConfigId) {
+		return exact;
+	}
+	const sameModel = available.filter(
+		(model) => model.provider === selection.provider && model.modelId === selection.modelId,
+	);
+	return sameModel.length === 1 ? sameModel[0] : undefined;
 }
 
 export type SummarySegment =
@@ -447,6 +528,10 @@ export type ContextFileDiff = ContextChangedFile & {
 export const WARNING_BUDGET_THRESHOLD = 0.8;
 export const MAX_BUDGET_LIMIT_USD = 200_000;
 
+/** Multiples of the conversation cost warning at which a chat warns its user again. */
+export const CONVERSATION_COST_TIER_FACTORS = [1, 2, 4] as const;
+export type ConversationCostTier = 0 | 1 | 2 | 3;
+
 export const BUDGET_PERIODS = ['day', 'week', 'month'] as const;
 export type BudgetPeriod = (typeof BUDGET_PERIODS)[number];
 
@@ -492,6 +577,14 @@ export interface StoryVersionChange {
 	via: StoryVersionVia;
 	chat: { id: string; title: string } | null;
 }
+
+/** How a story was first made, told to the viewer without exposing someone else's chat. */
+export type StoryOrigin =
+	| { via: 'chat'; chatId: string; title: string; updatedAt: Date }
+	| { via: 'deleted_chat' }
+	| { via: 'member_chat'; ownerName: string }
+	| { via: 'mcp' }
+	| { via: 'copy' };
 
 export const STORY_FORMATS = ['classic', 'custom'] as const;
 export type StoryFormat = (typeof STORY_FORMATS)[number];
@@ -630,15 +723,30 @@ export interface GroupedChatListResponse {
 	groups: ChatGroup[];
 }
 
+export const CHAT_TASK_STATUSES = ['working', 'waiting', 'draft', 'snoozed', 'settled'] as const;
+export type ChatTaskStatus = (typeof CHAT_TASK_STATUSES)[number];
+
+export const CHAT_TASK_ACTIONS = ['settle', 'snooze', 'wake'] as const;
+export type ChatTaskAction = (typeof CHAT_TASK_ACTIONS)[number];
+
+/** A chat seen as a task: an own chat, a chat shared with the user or an automation run. */
+export interface ChatTask {
+	chatId: string;
+	title: string;
+	source: 'chat' | 'shared' | 'automation';
+	/** The server never knows about unsent drafts, the sidebar adds them. */
+	status: Exclude<ChatTaskStatus, 'draft'>;
+	/** Why the task needs attention or where it comes from, such as a failed run or who shared it. */
+	detail: string | null;
+	activityAt: number;
+	snoozedUntil: number | null;
+	shareId?: string;
+	isOnboarding: boolean;
+}
+
 export const MCP_EMBED_KINDS = ['story', 'chart', 'map'] as const satisfies readonly string[];
 
 export type McpEmbedKind = (typeof MCP_EMBED_KINDS)[number];
-
-export const MCP_EMBED_SANDBOX_HTML_FIELD = {
-	story: 'sandboxStoryHtml',
-	chart: 'sandboxChartHtml',
-	map: 'sandboxMapHtml',
-} as const satisfies Record<McpEmbedKind, string>;
 
 export type EmbedTokenPayload = {
 	type: McpEmbedKind;

@@ -10,7 +10,12 @@ import * as storyDeliveryQueries from '../queries/story-delivery.queries';
 import { logAnalyticsEvent } from '../utils/analytics-event';
 import { withKeyedLock } from '../utils/keyed-lock';
 import { logger } from '../utils/logger';
-import { hasOnlyFrozenQueries, listQueryIdsWithoutSql, refreshStoryById, type StoryQueryData } from './live-story';
+import {
+	hasOnlyFrozenQueries,
+	listQueryIdsWithoutSql,
+	refreshStoryForActivity,
+	type StoryQueryData,
+} from './live-story';
 import { notifyStoryRefreshed, notifyStoryRefreshFailed } from './notification.service';
 import { nextCronTick } from './scheduler.service';
 import { disableStoryDelivery, syncStoryDeliveryJob } from './story-delivery.service';
@@ -87,10 +92,9 @@ export async function refreshStoryManually(
 	});
 	try {
 		return await withKeyedLock(`story:${story.id}`, async () => {
-			const { queryData, queriesRefreshed } = await refreshStoryById(story.id, {
+			const { queryData, queriesRefreshed } = await refreshStoryForActivity(story.id, activity.id, {
 				billingAccessVerifiedProjectId: options.billingAccessVerifiedProjectId,
 			});
-			await activityQueries.completeActivity(activity.id, { queriesRefreshed });
 			if (queriesRefreshed > 0) {
 				await notifyStoryRefreshed({
 					projectId,
@@ -120,7 +124,6 @@ export async function refreshStoryManually(
 		});
 	} catch (err) {
 		const message = err instanceof Error ? err.message : String(err);
-		await activityQueries.failActivity(activity.id, message);
 		await notifyStoryRefreshFailed({
 			projectId,
 			ownerId,
@@ -141,11 +144,11 @@ export async function refreshStoryManually(
 
 async function assertStoryCanGoLive(storyId: string): Promise<void> {
 	const story = await storyQueries.getStoryById(storyId);
-	if (!story || story.chatId) {
+	if (!story) {
 		return;
 	}
 	await saveMissingMcpQueries(story);
-	if (await hasOnlyFrozenQueries(story)) {
+	if (!story.chatId && (await hasOnlyFrozenQueries(story))) {
 		throw new TRPCError({
 			code: 'BAD_REQUEST',
 			message: 'This story has no saved queries to rerun, so its data cannot be refreshed.',
@@ -156,11 +159,15 @@ async function assertStoryCanGoLive(storyId: string): Promise<void> {
 /** An MCP story saved before its SQL was kept with it can still find that SQL in its owner's MCP calls. */
 async function saveMissingMcpQueries(story: DBStory): Promise<void> {
 	const missingIds = await listQueryIdsWithoutSql(story);
-	const projectId = story.projectId ?? (await storyQueries.getStoryProjectId(story.id));
-	if (missingIds.size === 0 || !projectId || !story.userId) {
+	if (missingIds.size === 0) {
 		return;
 	}
-	await copyMcpQueriesToStory(story.id, missingIds, { projectId, userId: story.userId });
+	const projectId = story.projectId ?? (await storyQueries.getStoryProjectId(story.id));
+	const userId = story.userId ?? (await storyQueries.getStoryOwnerId(story.id));
+	if (!projectId || !userId) {
+		return;
+	}
+	await copyMcpQueriesToStory(story.id, missingIds, { projectId, userId });
 }
 
 /**

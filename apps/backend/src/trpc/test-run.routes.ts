@@ -18,13 +18,7 @@ import {
 	listRunsWithTestTotals,
 } from '../services/test-history.service';
 import { MissingDraftError, readUserDraft, startRunInMode } from '../services/test-run-start.service';
-import {
-	cancelTestRun,
-	failStaleTestRuns,
-	listDefaultReasoningEfforts,
-	TestRunConflictError,
-	TestRunInputError,
-} from '../services/test-runner.service';
+import { cancelTestRun, listDefaultReasoningEfforts, TestRunInputError } from '../services/test-runner.service';
 import {
 	createTestSchedule,
 	deleteTestSchedule,
@@ -239,10 +233,7 @@ export const testRunRoutes = {
 		}
 	}),
 
-	listRuns: contextAdminProtectedProcedure.query(async ({ ctx }) => {
-		await failStaleTestRuns(ctx.project.id);
-		return listRunsWithTestTotals(ctx.project.id);
-	}),
+	listRuns: contextAdminProtectedProcedure.query(({ ctx }) => listRunsWithTestTotals(ctx.project.id)),
 
 	getRun: contextAdminProtectedProcedure.input(z.object({ runId: z.string() })).query(async ({ ctx, input }) => {
 		const run = await getProjectRun(ctx.project.id, input.runId);
@@ -263,7 +254,7 @@ export const testRunRoutes = {
 	getModelStats: contextAdminProtectedProcedure.query(({ ctx }) => getModelStats(ctx.project.id)),
 
 	getDefaultReasoningEfforts: contextAdminProtectedProcedure.query(({ ctx }) =>
-		listDefaultReasoningEfforts(ctx.project.id),
+		listDefaultReasoningEfforts(ctx.project.id, ctx.user.id),
 	),
 
 	getTestHistory: contextAdminProtectedProcedure
@@ -396,9 +387,6 @@ async function discoverSuite(
 function toTestRunTrpcError(error: unknown, projectId: string): TRPCError {
 	if (error instanceof TRPCError) {
 		return error;
-	}
-	if (error instanceof TestRunConflictError) {
-		return new TRPCError({ code: 'CONFLICT', message: error.message });
 	}
 	if (
 		error instanceof TestRunInputError ||

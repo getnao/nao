@@ -1,7 +1,7 @@
 import '../../src/env';
 
 import { and, eq } from 'drizzle-orm';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
@@ -11,24 +11,26 @@ import {
 	getSharedStoryRecipientUserIds,
 	getStoryShareAccess,
 	listUserSharedStories,
-	updateSharedStoryRecipients,
+	replaceSharedStoryAccess,
 } from '../../src/queries/shared-story.queries';
 import { canUserAccessStory, getStorySharingInfo } from '../../src/queries/story.queries';
+import { failInsertsInto } from '../helpers/in-memory-db';
 
 vi.mock('../../src/db/db', async () => {
-	const { createInMemoryDb } = await import('../helpers/in-memory-db');
-	return { db: createInMemoryDb() };
+	const { createInMemoryDbWithInlineTransactions } = await import('../helpers/in-memory-db');
+	return { db: createInMemoryDbWithInlineTransactions() };
 });
 
 const PROJECT_ID = 'group-share-project';
 const STORY_ID = 'group-share-story';
 const OWNER_ID = 'group-share-owner';
+const SHARER_ID = 'group-share-sharer';
 const GROUP_MEMBER_ID = 'group-share-member';
 const DIRECT_USER_ID = 'group-share-direct';
 const OUTSIDER_ID = 'group-share-outsider';
 const GROUP_ID = 'group-share-analysts';
 
-const USER_IDS = [OWNER_ID, GROUP_MEMBER_ID, DIRECT_USER_ID, OUTSIDER_ID];
+const USER_IDS = [OWNER_ID, SHARER_ID, GROUP_MEMBER_ID, DIRECT_USER_ID, OUTSIDER_ID];
 
 describe('sharing a story with user groups', () => {
 	beforeAll(async () => {
@@ -104,16 +106,40 @@ describe('sharing a story with user groups', () => {
 		expect(sharingInfo.get(STORY_ID)).toMatchObject({ sharedWithCount: 1, sharedWithGroupCount: 1 });
 	});
 
-	it('replaces group grants when access is updated or the share becomes project-wide', async () => {
+	it('returns the story owner separately from the share initiator', async () => {
+		await createSharedStory(
+			{ storyId: STORY_ID, projectId: PROJECT_ID, userId: SHARER_ID, visibility: 'specific' },
+			{ groupIds: [GROUP_ID] },
+		);
+
+		const [story] = await listUserSharedStories(PROJECT_ID, GROUP_MEMBER_ID);
+
+		expect(story).toMatchObject({ userId: SHARER_ID, ownerUserId: OWNER_ID });
+	});
+
+	it('clears every grant when the share becomes project-wide', async () => {
 		const shared = await shareWithGroupAndDirectUser();
 
-		await updateSharedStoryRecipients(shared.id, { userIds: [DIRECT_USER_ID], groupIds: [] });
-		expect(await canUserAccessSharedStory(shared.id, GROUP_MEMBER_ID)).toBe(false);
-
-		await updateSharedStoryRecipients(shared.id, { userIds: [], groupIds: [GROUP_ID] });
 		await createSharedStory({ storyId: STORY_ID, projectId: PROJECT_ID, userId: OWNER_ID, visibility: 'project' });
 		expect(await getStoryShareAccess(STORY_ID, PROJECT_ID)).toMatchObject({ allowedGroupIds: [] });
 		expect(await getSharedStoryRecipientUserIds(shared.id)).toEqual([]);
+	});
+
+	it('keeps the previous access when saving the new one fails', async () => {
+		const shared = await shareWithGroupAndDirectUser();
+		const before = await getStoryShareAccess(STORY_ID, PROJECT_ID);
+		onTestFinished(failInsertsInto(db, 'shared_story_access'));
+
+		await expect(
+			replaceSharedStoryAccess(shared.id, {
+				visibility: 'project',
+				projectRole: 'editor',
+				users: [{ id: OUTSIDER_ID, role: 'viewer' }],
+				groups: [],
+			}),
+		).rejects.toThrow('disk full');
+
+		expect(await getStoryShareAccess(STORY_ID, PROJECT_ID)).toEqual(before);
 	});
 });
 

@@ -123,17 +123,24 @@ export interface TestModel extends LlmSelectedModel {
 
 export type TestRunModels = TestModel[];
 
+/** What a run needs to execute beyond its columns, stored with it so that any process can start or resume it. */
+export interface StoredTestRunPlan {
+	tests: TestDefinition[];
+	/** Writes the verification query of every attempt when several models run, null when each model verifies its own. */
+	verificationModel: LlmSelectedModel | null;
+	tolerances: TestComparisonTolerances;
+	variants: TestContextVariant[];
+	/** The snapshot of the context with the changes, null when the run only reads the production context. */
+	draftFolder: string | null;
+}
+
 /** A model picked for a run, tried once per reasoning effort picked, or at its configured effort when none is. */
 export interface TestModelSelection extends LlmSelectedModel {
 	reasoningEfforts?: ActiveEffort[];
 }
 
 export function isSameTestModel(model: TestModel, other: TestModel): boolean {
-	return (
-		model.provider === other.provider &&
-		model.modelId === other.modelId &&
-		(model.reasoningEffort ?? null) === (other.reasoningEffort ?? null)
-	);
+	return isSameModel(model, other) && (model.reasoningEffort ?? null) === (other.reasoningEffort ?? null);
 }
 
 /**
@@ -151,9 +158,15 @@ export function testModelColorIndex(runModels: TestModel[], model: LlmSelectedMo
 export function testResultModel(result: {
 	llmProvider: LlmSelectedModel['provider'];
 	llmModelId: string;
+	llmConfigId?: string | null;
 	reasoningEffort: ActiveEffort | null;
 }): TestModel {
-	return { provider: result.llmProvider, modelId: result.llmModelId, reasoningEffort: result.reasoningEffort };
+	return {
+		provider: result.llmProvider,
+		modelId: result.llmModelId,
+		...(result.llmConfigId && { llmConfigId: result.llmConfigId }),
+		reasoningEffort: result.reasoningEffort,
+	};
 }
 
 /** How the tests of a run did, where a test passes only when all its attempts pass. */
@@ -216,6 +229,8 @@ export interface ConfiguredTestSettings {
 	attempts: number;
 	/** Null when the project does not set the threads, so the run picks them from its models. */
 	threads: number | null;
+	/** The attempts in flight across all the runs of the project, null to run one at a time. */
+	maxConcurrentThreads: number | null;
 	tolerances: TestComparisonTolerances;
 	schedules: TestScheduleSettings[];
 	/** Invalid values of the `test` block, which `nao test` rejects too. */

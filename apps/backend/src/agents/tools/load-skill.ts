@@ -1,13 +1,13 @@
-import { isSkillGranted } from '@nao/shared';
 import { loadSkill } from '@nao/shared/tools';
 
-import { isProjectContextPathAllowed } from '../../services/project-context-path-access.service';
+import { canDrawBoards } from '../../services/dbt-charts.service';
+import { isProjectSkillAllowed } from '../../services/project-skill-access.service';
 import { isSandboxAvailable } from '../../services/sandbox-runtime';
-import { type Skill, skillService } from '../../services/skill';
+import { skillService } from '../../services/skill';
 import type { ToolContext } from '../../types/tools';
 import { createTool } from '../../utils/tools';
 import type { SkillCapabilities } from '../skills';
-import { findInternalSkill, internalSkillNames } from '../skills';
+import { dbtChartsSkill, findInternalSkill, internalSkillNames } from '../skills';
 
 export default createTool<loadSkill.Input, loadSkill.Output>({
 	description: loadSkill.description,
@@ -19,12 +19,17 @@ export default createTool<loadSkill.Input, loadSkill.Output>({
 			return projectSkill;
 		}
 
+		const personalSkill = context?.personalSkills?.find((skill) => skill.name === name.trim());
+		if (personalSkill) {
+			return { _version: '1' as const, name: personalSkill.name, body: personalSkill.body };
+		}
+
 		const internalSkill = findInternalSkill(name);
 		if (internalSkill) {
 			return {
 				_version: '1' as const,
 				name: internalSkill.name,
-				body: internalSkill.body(skillCapabilities(context)),
+				body: await internalSkill.body(skillCapabilities(context)),
 			};
 		}
 
@@ -36,7 +41,10 @@ export default createTool<loadSkill.Input, loadSkill.Output>({
 
 /** Mirrors how the tool set itself is assembled, so a skill only offers tools the run really has. */
 const skillCapabilities = (context: ToolContext | undefined): SkillCapabilities => {
-	return { canRunSandbox: isSandboxAvailable && context?.agentSettings?.experimental?.sandboxes === true };
+	return {
+		canRunSandbox: isSandboxAvailable && context?.agentSettings?.experimental?.sandboxes === true,
+		canDrawBoards: canDrawBoards(context),
+	};
 };
 
 /**
@@ -57,14 +65,6 @@ const loadProjectSkill = (name: string, context: ToolContext | undefined): loadS
 	return body ? { _version: '1' as const, name: skill.name, body } : null;
 };
 
-/** The same checks the read tool applies to the skill file, on top of the skill grant itself. */
-const isProjectSkillAllowed = (skill: Skill, context: ToolContext): boolean => {
-	return (
-		isSkillGranted(context.skillsAccess, skill.name) &&
-		isProjectContextPathAllowed(context, skill.location, skill.location, 'file')
-	);
-};
-
 const availableSkillNames = (context: ToolContext | undefined): string[] => {
 	const projectSkillNames = context?.projectId
 		? skillService
@@ -72,5 +72,9 @@ const availableSkillNames = (context: ToolContext | undefined): string[] => {
 				.filter((skill) => isProjectSkillAllowed(skill, context))
 				.map((skill) => skill.name)
 		: [];
-	return [...new Set([...internalSkillNames(), ...projectSkillNames])];
+	const personalSkillNames = context?.personalSkills?.map((skill) => skill.name) ?? [];
+	const builtInSkillNames = internalSkillNames().filter(
+		(name) => name !== dbtChartsSkill.name || canDrawBoards(context),
+	);
+	return [...new Set([...builtInSkillNames, ...projectSkillNames, ...personalSkillNames])];
 };

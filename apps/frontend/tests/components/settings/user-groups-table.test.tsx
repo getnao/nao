@@ -9,6 +9,7 @@ import {
 	EMPTY_DOCS_CONTEXT_ACCESS,
 	EMPTY_FILES_CONTEXT_ACCESS,
 	EMPTY_MCP_ACCESS,
+	EMPTY_PROJECT_COLUMN_SECURITY,
 	EMPTY_PROJECT_ROW_SECURITY,
 	EMPTY_SKILLS_ACCESS,
 	EMPTY_USER_GROUP_SSO_MAPPINGS,
@@ -28,6 +29,7 @@ import {
 	ConditionalRulesHelp,
 	hasUserGroupEditorChanges,
 	invalidateUserGroupQueries,
+	resolveUserGroupEditorTab,
 	UserGroupEditor,
 } from '@/components/settings/user-group-editor';
 import { UserGroupEffectiveContext } from '@/components/settings/user-group-effective-context';
@@ -50,10 +52,12 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/hooks/use-license', () => ({ useLicenseFeatures: mocks.useLicenseFeatures }));
 vi.mock('@/hooks/use-custom-stories-enabled', () => ({ useCustomStoriesEnabled: mocks.useCustomStoriesEnabled }));
 vi.mock('@tanstack/react-query', () => ({
-	useQuery: mocks.useQuery,
+	useQuery: (options?: { queryKey?: string[] }) =>
+		options?.queryKey?.[0] === 'transfer-recipients' ? { data: [] } : mocks.useQuery(options),
 	useQueryClient: () => ({ invalidateQueries: mocks.invalidateQueries, fetchQuery: mocks.fetchQuery }),
 	useMutation: mocks.useMutation,
 }));
+vi.mock('@/components/group-impersonation', () => ({ ImpersonateGroupsButton: () => null }));
 vi.mock('@tanstack/react-router', () => ({
 	useNavigate: () => mocks.navigate,
 	Link: ({
@@ -98,11 +102,22 @@ vi.mock('@/main', () => ({
 		},
 		project: {
 			getDatabaseObjects: { queryKey: vi.fn(() => ['database-objects']) },
+			getAgentSettings: { queryOptions: vi.fn(() => ({ queryKey: ['agent-settings'] })) },
+			getLlmAccessReadiness: {
+				queryKey: vi.fn(() => ['llm-access-readiness']),
+				queryOptions: vi.fn(() => ({ queryKey: ['llm-access-readiness'] })),
+			},
+			getLlmConfigs: { queryOptions: vi.fn(() => ({ queryKey: ['llm-configs'] })) },
 			listAllUsersWithRoles: { queryKey: vi.fn(() => ['project-members']) },
+			listTransferRecipients: {
+				queryOptions: vi.fn(() => ({ queryKey: ['transfer-recipients'] })),
+				queryKey: vi.fn(() => ['transfer-recipients']),
+			},
 			removeProjectMember: { mutationOptions: vi.fn() },
 		},
 		story: {
 			countOwnedStories: { queryOptions: vi.fn(() => ({ queryKey: ['owned-stories'] })) },
+			listTransferRecipients: { queryKey: vi.fn(() => ['story-transfer-recipients']) },
 			transferAllFromUser: { mutationOptions: vi.fn() },
 		},
 		system: {
@@ -124,15 +139,25 @@ vi.mock('@/main', () => ({
 			getForMember: { queryOptions: vi.fn(() => ({ queryKey: ['member-budget-for-member'] })) },
 			setPersonalBudget: { mutationOptions: vi.fn() },
 		},
+		storyFolder: {
+			listTree: { queryOptions: vi.fn(() => ({ queryKey: ['story-folder-tree'] })) },
+			access: { queryKey: vi.fn(() => ['story-folder-access']) },
+		},
 		userGroup: {
 			overview: { queryOptions: vi.fn(), queryKey: vi.fn(() => ['overview']) },
+			configStatus: { queryOptions: vi.fn(() => ({ queryKey: ['config-status'] })) },
 			contextCatalog: { queryOptions: vi.fn(() => ({ queryKey: ['context-catalog'] })) },
 			docsContextCatalog: { queryOptions: vi.fn(() => ({ queryKey: ['docs-context-catalog'] })) },
 			filesContextCatalog: { queryOptions: vi.fn(() => ({ queryKey: ['files-context-catalog'] })) },
+			columnSecurity: {
+				queryOptions: vi.fn(() => ({ queryKey: ['column-security'] })),
+				queryKey: vi.fn(() => ['column-security']),
+			},
 			rowSecurity: {
 				queryOptions: vi.fn(() => ({ queryKey: ['row-security'] })),
 				queryKey: vi.fn(() => ['row-security']),
 			},
+			updateColumnSecurity: { mutationOptions: vi.fn() },
 			updateRowSecurity: { mutationOptions: vi.fn() },
 			effectiveAccess: { queryKey: vi.fn(() => ['effective-access']) },
 			effectiveAccessForUser: { queryKey: vi.fn(() => ['effective-access-for-user']) },
@@ -151,9 +176,19 @@ vi.mock('@/main', () => ({
 			setMemberships: { mutationKey: () => ['set-memberships'] },
 			create: { mutationOptions: vi.fn() },
 			update: { mutationOptions: vi.fn() },
+			updateLlmAccess: { mutationOptions: vi.fn() },
+			updateLocalSettings: { mutationOptions: vi.fn() },
 			delete: { mutationOptions: vi.fn() },
 		},
 	},
+	trpcClient: {
+		userGroup: {
+			exportConfig: { query: vi.fn() },
+		},
+	},
+}));
+vi.mock('@/components/settings/llm-access-mode-control', () => ({
+	LlmAccessModeControl: () => null,
 }));
 vi.mock('@/components/settings/tool-call-density-slider', () => ({
 	ToolCallDensitySlider: ({
@@ -168,10 +203,17 @@ vi.mock('@/components/settings/tool-call-density-slider', () => ({
 		</button>
 	),
 }));
+vi.mock('@/components/settings/user-group-folders', () => ({
+	listGroupTeamFolderIds: () => [],
+	UserGroupFolders: () => null,
+}));
 vi.mock('@/components/settings/user-group-context-access', () => ({
-	UserGroupContextAccess: ({
+	UserGroupDataAccess: ({
 		databaseAccess,
 		onDatabaseAccessChange,
+		rowSecurity,
+		rowSecurityState,
+		onRetryRowSecurity,
 	}: {
 		databaseAccess:
 			| { mode: 'all'; strict: boolean }
@@ -182,6 +224,9 @@ vi.mock('@/components/settings/user-group-context-access', () => ({
 			grants?: unknown[];
 			patterns?: string[];
 		}) => void;
+		rowSecurity?: ProjectRowSecurity;
+		rowSecurityState?: 'loading' | 'error' | 'ready';
+		onRetryRowSecurity?: () => void;
 	}) => (
 		<div>
 			<button onClick={() => onDatabaseAccessChange({ mode: 'all', strict: databaseAccess.strict })}>
@@ -220,6 +265,17 @@ vi.mock('@/components/settings/user-group-context-access', () => ({
 					<span>{databaseAccess.patterns.join(', ')}</span>
 				</>
 			)}
+			{rowSecurityState === 'loading' && <span>Loading record access rules...</span>}
+			{rowSecurityState === 'error' && (
+				<>
+					<span>Failed to load record access rules</span>
+					<button onClick={onRetryRowSecurity}>Retry record access rules</button>
+				</>
+			)}
+			{rowSecurityState === 'ready' &&
+				rowSecurity?.tables.map((table) => (
+					<span key={table.table}>{table.table} record access available</span>
+				))}
 		</div>
 	),
 	groupDatabaseContextObjects: (
@@ -290,6 +346,9 @@ const allUsers = {
 	mcpAccess: ALL_MCP_ACCESS,
 	skillsAccess: ALL_SKILLS_ACCESS,
 	ssoMappings: EMPTY_USER_GROUP_SSO_MAPPINGS,
+	llmConfigIds: [] as string[],
+	llmModelIdsByConfig: {},
+	semanticLayerMode: null,
 };
 const analysts = {
 	...allUsers,
@@ -369,6 +428,7 @@ const overview = {
 			role: 'user',
 			status: 'active',
 			source: 'project',
+			hasPassword: true,
 		},
 		{
 			id: 'organization-user',
@@ -377,6 +437,7 @@ const overview = {
 			role: 'viewer',
 			status: 'active',
 			source: 'organization',
+			hasPassword: true,
 		},
 	],
 	memberships: [
@@ -402,6 +463,9 @@ beforeEach(() => {
 	});
 	mocks.useQuery.mockImplementation((options?: { queryKey?: string[] }) => {
 		const queryKey = options?.queryKey?.[0];
+		if (queryKey === 'llm-access-readiness') {
+			return { isLoading: false, isError: false, data: { mode: 'user_group' } };
+		}
 		if (queryKey === 'effective-oidc-env-mappings' || queryKey === 'effective-microsoft-env-mappings') {
 			return { isLoading: false, isError: false, isSuccess: true, data: [], refetch: vi.fn() };
 		}
@@ -413,17 +477,42 @@ beforeEach(() => {
 					? null
 					: queryKey === 'microsoft-config'
 						? false
-						: queryKey === 'row-security'
-							? { version: 1, tables: [] }
-							: queryKey === 'rules-file'
-								? { content: '', hash: 'rules-hash' }
-								: queryKey === 'member-budget-overview'
-									? { period: 'month', defaultLimitUsd: 0, groups: [], members: [] }
-									: queryKey === 'context-catalog'
-										? { syncState: 'ready', objects: [] }
-										: queryKey === 'docs-context-catalog'
-											? { syncState: 'ready', entries: [] }
-											: overview,
+						: queryKey === 'config-status'
+							? {
+									mode: 'ui',
+									appliedAt: null,
+									lastAttemptFailed: false,
+									errorMessage: null,
+									pendingEmails: [],
+								}
+							: queryKey === 'column-security' || queryKey === 'row-security'
+								? { version: 1, tables: [] }
+								: queryKey === 'rules-file'
+									? { content: '', hash: 'rules-hash' }
+									: queryKey === 'member-budget-overview'
+										? { period: 'month', defaultLimitUsd: 0, groups: [], members: [] }
+										: queryKey === 'llm-configs'
+											? {
+													projectConfigs: [
+														{
+															id: 'credential-a',
+															name: 'OpenAI production',
+															provider: 'openai',
+															baseUrl: null,
+														},
+														{
+															id: 'credential-b',
+															name: 'OpenAI backup',
+															provider: 'openai',
+															baseUrl: null,
+														},
+													],
+												}
+											: queryKey === 'context-catalog'
+												? { syncState: 'ready', objects: [] }
+												: queryKey === 'docs-context-catalog'
+													? { syncState: 'ready', entries: [] }
+													: overview,
 		};
 	});
 	mocks.useMutation.mockReturnValue({
@@ -512,17 +601,17 @@ describe('UserGroupsTable', () => {
 						}
 					: options?.queryKey?.[0] === 'docs-context-catalog'
 						? { syncState: 'ready', entries: [] }
-						: options?.queryKey?.[0] === 'row-security'
+						: options?.queryKey?.[0] === 'column-security' || options?.queryKey?.[0] === 'row-security'
 							? { version: 1, tables: [] }
 							: overview,
 		}));
 
 		render(<UserGroupsTable tab='security' onTabChange={vi.fn()} />);
-		fireEvent.click(screen.getAllByRole('button', { name: 'Add protected table' })[0]);
+		fireEvent.click(screen.getAllByRole('button', { name: 'Add table' })[0]);
 		fireEvent.click(screen.getByRole('button', { name: 'Expand sales database' }));
 		fireEvent.click(screen.getByRole('button', { name: 'Expand main schema' }));
 		fireEvent.click(screen.getByRole('button', { name: 'Expand orders table columns' }));
-		fireEvent.click(screen.getByRole('checkbox', { name: 'tenant_id constraint column for orders' }));
+		fireEvent.click(screen.getByRole('checkbox', { name: 'tenant_id rule field for orders' }));
 		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
 		expect(mocks.mutate).toHaveBeenCalledWith(
@@ -648,7 +737,7 @@ describe('UserGroupsTable', () => {
 		expect(
 			await screen.findByText('The free plan allows only 3 custom groups. Upgrade to Enterprise to have more.'),
 		).toBeTruthy();
-		expect(screen.getByRole('link', { name: 'Upgrade to Enterprise' })).toBeTruthy();
+		expect(screen.getAllByRole('link', { name: 'Upgrade to Enterprise' }).length).toBeGreaterThan(0);
 	});
 
 	it('creates on free below the custom-group limit and excludes All Users from the count', () => {
@@ -692,7 +781,7 @@ describe('UserGroupsTable', () => {
 		expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
 			'Users',
 			'Manage Groups',
-			'Security',
+			'Data protection',
 		]);
 		expect(screen.getByRole('tab', { name: 'Users' }).getAttribute('aria-selected')).toBe('true');
 		expect(screen.getByRole('columnheader', { name: 'User' })).toBeTruthy();
@@ -918,6 +1007,24 @@ describe('ConditionalRulesHelp', () => {
 });
 
 describe('UserGroupEditor', () => {
+	it('disables editing controls when groups.yaml owns the group', () => {
+		render(
+			<UserGroupEditor
+				group={analysts}
+				readOnly
+				activeTab='features'
+				onTabChange={vi.fn()}
+				onCancelNew={vi.fn()}
+				onCreated={vi.fn()}
+				onDeleted={vi.fn()}
+			/>,
+		);
+
+		expect(screen.getByRole('textbox', { name: 'Group name' }).hasAttribute('disabled')).toBe(true);
+		expect(screen.queryByRole('button', { name: 'Delete group' })).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+	});
+
 	it('invalidates effective user access and database objects with user-group queries', async () => {
 		const queryClient = {
 			invalidateQueries: mocks.invalidateQueries,
@@ -934,10 +1041,11 @@ describe('UserGroupEditor', () => {
 
 		expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
 			'Features',
-			'Context',
+			'LLM Access',
+			'Data access',
 			'MCP',
 			'Skills',
-			'Security',
+			'Folders',
 			'Budget',
 			'Advanced settings',
 		]);
@@ -945,6 +1053,78 @@ describe('UserGroupEditor', () => {
 		expect(screen.getByRole('heading', { name: 'Allowed features' })).toBeTruthy();
 		expect(screen.queryByText('Context permissions')).toBeNull();
 		expect(screen.queryByRole('navigation', { name: 'User group sections' })).toBeNull();
+	});
+
+	it('autosaves credential assignments for an existing group', async () => {
+		renderEditor('llm-access');
+
+		fireEvent.click(screen.getByRole('checkbox', { name: /OpenAI backup/ }));
+
+		await waitFor(() =>
+			expect(mocks.mutateAsync).toHaveBeenCalledWith({
+				groupId: 'analysts',
+				llmConfigIds: ['credential-b'],
+				llmModelIdsByConfig: {},
+			}),
+		);
+		await waitFor(() => expect(screen.getByRole('status').textContent).toBe('Saved'));
+		expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+	});
+
+	it('queues another access change while an autosave is in flight', async () => {
+		let finishFirstSave: (() => void) | undefined;
+		mocks.mutateAsync
+			.mockImplementationOnce(
+				() =>
+					new Promise<void>((resolve) => {
+						finishFirstSave = resolve;
+					}),
+			)
+			.mockResolvedValueOnce({});
+		renderEditor('llm-access');
+
+		const credential = screen.getByRole('checkbox', { name: /OpenAI backup/ });
+		fireEvent.click(credential);
+		await waitFor(() => expect(mocks.mutateAsync).toHaveBeenCalledTimes(1));
+
+		fireEvent.click(credential);
+		expect(credential.getAttribute('aria-checked')).toBe('false');
+		expect(mocks.mutateAsync).toHaveBeenCalledTimes(1);
+
+		finishFirstSave?.();
+		await waitFor(() =>
+			expect(mocks.mutateAsync).toHaveBeenLastCalledWith({
+				groupId: 'analysts',
+				llmConfigIds: [],
+				llmModelIdsByConfig: {},
+			}),
+		);
+	});
+
+	it('leaves LLM access out of full updates for existing groups', async () => {
+		mocks.mutateAsync.mockResolvedValue({});
+		renderEditor();
+
+		renameGroup('Updated analysts');
+		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+		await waitFor(() => expect(mocks.mutateAsync).toHaveBeenCalled());
+		const update = mocks.mutateAsync.mock.calls[0]?.[0];
+		expect(update).not.toHaveProperty('llmConfigIds');
+		expect(update).not.toHaveProperty('llmModelIdsByConfig');
+	});
+
+	it('keeps credential assignments in the draft for a new group', () => {
+		renderEditor('llm-access', vi.fn(), 'new');
+
+		fireEvent.click(screen.getByRole('checkbox', { name: /OpenAI backup/ }));
+
+		expect(mocks.mutateAsync).not.toHaveBeenCalled();
+		expect(screen.getByRole('button', { name: 'Save' })).toBeDefined();
+	});
+
+	it('opens legacy Security links in Data access', () => {
+		expect(resolveUserGroupEditorTab('security')).toBe('context');
 	});
 
 	it('offers the All Users default as the inherited project sharing permission', () => {
@@ -961,7 +1141,7 @@ describe('UserGroupEditor', () => {
 	});
 
 	it('confirms before unsharing project-wide content when project sharing is turned off', async () => {
-		mocks.fetchQuery.mockResolvedValue({ chatCount: 1, storyCount: 2 });
+		mocks.fetchQuery.mockResolvedValue({ chatCount: 1, storyCount: 2, automationCount: 0 });
 		mocks.mutateAsync.mockResolvedValue({});
 		renderEditor();
 
@@ -988,7 +1168,7 @@ describe('UserGroupEditor', () => {
 	});
 
 	it('saves the project sharing permission directly when nothing would be unshared', async () => {
-		mocks.fetchQuery.mockResolvedValue({ chatCount: 0, storyCount: 0 });
+		mocks.fetchQuery.mockResolvedValue({ chatCount: 0, storyCount: 0, automationCount: 0 });
 		mocks.mutateAsync.mockResolvedValue({});
 		renderEditor();
 
@@ -1041,7 +1221,7 @@ describe('UserGroupEditor', () => {
 	});
 
 	it('turns project sharing back on for All Users with a switch', async () => {
-		mocks.fetchQuery.mockResolvedValue({ chatCount: 0, storyCount: 0 });
+		mocks.fetchQuery.mockResolvedValue({ chatCount: 0, storyCount: 0, automationCount: 0 });
 		mocks.mutateAsync.mockResolvedValue({});
 		renderEditor('features', vi.fn(), { ...allUsers, projectSharing: 'blocked' });
 
@@ -1059,33 +1239,26 @@ describe('UserGroupEditor', () => {
 		const onTabChange = vi.fn();
 		renderEditor('features', onTabChange);
 
-		fireEvent.click(screen.getByRole('tab', { name: 'Context' }));
+		fireEvent.click(screen.getByRole('tab', { name: 'Data access' }));
 		expect(onTabChange).toHaveBeenCalledWith('context');
 	});
 
-	it('shows Conditional Rules in Context and locked RLS controls in Security', () => {
-		const { rerender } = renderEditor('context');
+	it('shows Conditional Rules in the unified Data access tab', () => {
+		renderEditor('context');
 		expect(screen.getByText('Context permissions')).toBeTruthy();
 		const heading = screen.getByRole('heading', { name: 'Conditional Rules' });
 		expect(heading).toBeTruthy();
 		expect(heading.closest('section')?.classList.contains('border-t')).toBe(true);
-
-		rerender(createEditor('security', vi.fn(), analysts));
-		expect(screen.queryByRole('heading', { name: 'Conditional Rules' })).toBeNull();
-		expect(screen.getByRole('heading', { name: 'Row-level security' })).toBeTruthy();
-		expect(screen.getByText('No sensitive tables are configured in the project Security tab.')).toBeTruthy();
-		expect(screen.getByRole('link', { name: 'Upgrade to Enterprise' })).toBeTruthy();
+		expect(screen.getByRole('tab', { name: 'Data access' }).getAttribute('aria-selected')).toBe('true');
+		expect(screen.queryByRole('tab', { name: 'Security' })).toBeNull();
 		expect(screen.queryByRole('heading', { name: /SSO group mapping/ })).toBeNull();
 	});
 
-	it('removes the Enterprise RLS marker when row-level security is licensed', () => {
+	it('loads record access metadata in Data access when licensed', () => {
 		enableRowLevelSecurity();
-		renderEditor('security', vi.fn(), { ...analysts, databaseAccess: orderDatabaseAccess });
+		renderEditor('context', vi.fn(), { ...analysts, databaseAccess: orderDatabaseAccess });
 
-		expect(screen.getByRole('heading', { name: 'Row-level security' })).toBeTruthy();
-		expect(screen.getByText('Constraint columns: tenant_id')).toBeTruthy();
-		expect(screen.getByRole('combobox', { name: 'Row access for orders' })).toBeTruthy();
-		expect(screen.queryByRole('link', { name: 'Upgrade to Enterprise' })).toBeNull();
+		expect(screen.getByText('orders record access available')).toBeTruthy();
 	});
 
 	it('preserves policies while row-security metadata loads, then saves when ready', () => {
@@ -1102,22 +1275,30 @@ describe('UserGroupEditor', () => {
 			refetch: vi.fn(),
 		};
 		enableRowLevelSecurity(rowSecurityQuery);
-		const { rerender } = renderEditor('security', vi.fn(), {
+		const { rerender } = renderEditor('context', vi.fn(), {
 			...analysts,
 			databaseAccess: orderDatabaseAccess,
 			rowPolicies,
 		});
 		renameGroup('Updated analysts');
 
-		expect(screen.getByText('Loading row-level security...')).toBeTruthy();
-		expect(screen.queryByText('No sensitive tables are configured in the project Security tab.')).toBeNull();
+		expect(screen.getByText('Loading record access rules...')).toBeTruthy();
 		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 		expect(mocks.mutateAsync).not.toHaveBeenCalled();
 
 		rowSecurityQuery.isLoading = false;
-		rowSecurityQuery.data = rowSecurityRegistry;
-		rerender(createEditor('security', vi.fn(), { ...analysts, databaseAccess: orderDatabaseAccess, rowPolicies }));
-		expect(screen.getByRole('combobox', { name: 'Row access for orders' })).toBeTruthy();
+		rowSecurityQuery.data = { version: 1, tables: [rowSecurityTable] };
+		rerender(
+			<UserGroupEditor
+				group={{ ...analysts, databaseAccess: orderDatabaseAccess, rowPolicies }}
+				activeTab='context'
+				onTabChange={vi.fn()}
+				onCancelNew={vi.fn()}
+				onCreated={vi.fn()}
+				onDeleted={vi.fn()}
+			/>,
+		);
+		expect(screen.getByText('orders record access available')).toBeTruthy();
 
 		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 		expect(mocks.mutateAsync).toHaveBeenCalledWith(expect.objectContaining({ rowPolicies }));
@@ -1131,15 +1312,15 @@ describe('UserGroupEditor', () => {
 			data: undefined,
 			refetch: retry,
 		});
-		renderEditor('security', vi.fn(), {
+		renderEditor('context', vi.fn(), {
 			...analysts,
 			databaseAccess: orderDatabaseAccess,
 			rowPolicies: guidedTenantPolicies,
 		});
 		renameGroup('Updated analysts');
 
-		expect(screen.getByText('Failed to load row-level security')).toBeTruthy();
-		fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+		expect(screen.getByText('Failed to load record access rules')).toBeTruthy();
+		fireEvent.click(screen.getByRole('button', { name: 'Retry record access rules' }));
 		expect(retry).toHaveBeenCalledOnce();
 		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 		expect(mocks.mutateAsync).not.toHaveBeenCalled();
@@ -1167,43 +1348,36 @@ describe('UserGroupEditor', () => {
 		);
 	});
 
-	it('blocks incomplete Guided policies, switches to Security, and clears errors on cancel', () => {
+	it('blocks incomplete record rules and switches to Data access', () => {
 		enableRowLevelSecurity();
 		const group = {
 			...analysts,
 			databaseAccess: orderDatabaseAccess,
+			rowPolicies: {
+				version: 1 as const,
+				policies: [
+					{
+						...rowSecurityIdentity,
+						access: 'predicate' as const,
+						mode: 'guided' as const,
+						combinator: 'and' as const,
+						conditions: [{ column: 'tenant_id', operator: 'equals' as const, value: '' }],
+					},
+				],
+			},
 		};
 		render(<StatefulEditorHarness group={group} initialTab='features' />);
-		fireEvent.click(screen.getByRole('tab', { name: 'Security' }));
-		selectFilteredRows();
-		fireEvent.click(screen.getByRole('tab', { name: 'Features' }));
-
+		renameGroup('Updated analysts');
 		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
 		expect(mocks.mutateAsync).not.toHaveBeenCalled();
-		expect(screen.getByRole('tab', { name: 'Security' }).getAttribute('aria-selected')).toBe('true');
-		expect(screen.getByText('Enter a value.')).toBeTruthy();
-		fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-		expect(screen.queryByText('Enter a value.')).toBeNull();
-	});
-
-	it('blocks incomplete SQL policies and reveals the field error', () => {
-		enableRowLevelSecurity();
-		renderEditor('security', vi.fn(), { ...analysts, databaseAccess: orderDatabaseAccess });
-		selectFilteredRows();
-		fireEvent.click(screen.getByRole('button', { name: 'SQL' }));
-
-		expect(screen.queryByText('Enter a WHERE clause.')).toBeNull();
-		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-
-		expect(mocks.mutateAsync).not.toHaveBeenCalled();
-		expect(screen.getByText('Enter a WHERE clause.')).toBeTruthy();
+		expect(screen.getByRole('tab', { name: 'Data access' }).getAttribute('aria-selected')).toBe('true');
 	});
 
 	it('saves valid row policies', () => {
 		enableRowLevelSecurity();
 		const rowPolicies = guidedTenantPolicies;
-		renderEditor('security', vi.fn(), { ...analysts, databaseAccess: orderDatabaseAccess, rowPolicies });
+		renderEditor('context', vi.fn(), { ...analysts, databaseAccess: orderDatabaseAccess, rowPolicies });
 		renameGroup('Updated analysts');
 
 		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -1261,10 +1435,10 @@ describe('UserGroupEditor', () => {
 
 	it('shows SSO for configured OIDC without stored mappings and saves edits', () => {
 		mockSsoProviders(oktaConfig, false);
-		const { rerender } = renderEditor('security');
+		const { rerender } = renderEditor('context');
 		expect(screen.getByRole('tab', { name: 'SSO' })).toBeTruthy();
 		expect(screen.queryByRole('heading', { name: 'SSO group mapping: Okta' })).toBeNull();
-		expect(screen.getByRole('heading', { name: 'Row-level security' })).toBeTruthy();
+		expect(screen.getByText('Context permissions')).toBeTruthy();
 		rerender(createEditor('sso', vi.fn(), analysts));
 
 		fireEvent.change(screen.getByRole('textbox', { name: 'Okta group name' }), {
@@ -1774,6 +1948,21 @@ describe('UserGroupEditor', () => {
 		expect(screen.getByRole('button', { name: 'Strict mode' }).getAttribute('aria-pressed')).toBe('false');
 	});
 
+	it('marks a semantic layer group override as an unsaved Context change', async () => {
+		mockQueries({
+			'agent-settings': {
+				semanticLayer: { mode: 'prioritized' },
+				capabilities: { semanticLayer: true },
+			},
+		});
+		renderEditor('context');
+
+		fireEvent.click(screen.getByRole('combobox', { name: 'Semantic layer' }));
+		fireEvent.click(await screen.findByRole('option', { name: 'Semantics only' }));
+
+		expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy();
+	});
+
 	it('hides actions after refreshed group data matches the draft', () => {
 		const { rerender } = renderEditor();
 		renameGroup('Analytics');
@@ -1885,6 +2074,15 @@ describe('UserGroupEditor', () => {
 				preloadedSkills: ['revenue'],
 			}),
 		).toBe(true);
+		expect(
+			hasUserGroupEditorChanges(group, {
+				name: group.name,
+				featureGrants: group.featureGrants,
+				toolCallDensityPolicy: group.toolCallDensityPolicy,
+				databaseAccess: group.databaseAccess,
+				semanticLayerMode: 'exclusive',
+			}),
+		).toBe(true);
 	});
 });
 
@@ -1895,10 +2093,10 @@ describe('UserGroupUserDetail', () => {
 
 		expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
 			'Features',
-			'Context',
+			'Data access',
 			'MCP',
 			'Skills',
-			'Security',
+			'Data protection',
 			'Budget',
 		]);
 		expect(screen.getByRole('heading', { name: 'Project User' })).toBeTruthy();
@@ -1928,6 +2126,15 @@ describe('UserGroupUserDetail', () => {
 		expect(screen.getByText('Yes')).toBeTruthy();
 		expect(screen.queryByRole('switch')).toBeNull();
 		expect(screen.queryByText('Density slider')).toBeNull();
+	});
+
+	it('shows effective semantic access from all applicable groups', () => {
+		renderUserDetail({ activeTab: 'context', semanticLayerMode: 'exclusive' });
+
+		expect(screen.getByRole('heading', { name: 'Effective semantic access' })).toBeTruthy();
+		expect(screen.getByText('Semantics only')).toBeTruthy();
+		expect(screen.getByText('Semantic queries allowed')).toBeTruthy();
+		expect(screen.getByText('Warehouse SQL blocked')).toBeTruthy();
 	});
 
 	it('shows only the MCP servers and tools granted to the user', () => {
@@ -2008,7 +2215,13 @@ describe('UserGroupUserDetail', () => {
 			contextObjects,
 			docsEntries,
 			effectiveAccess: {
-				features: { storyCreation: true, customStoryCreation: false, automationCreation: true },
+				features: {
+					storyCreation: true,
+					customStoryCreation: false,
+					automationCreation: true,
+					personalSkills: false,
+					sqlEditor: false,
+				},
 				toolCallDensityPolicy: { defaultDensity: 'detailed', canChange: false },
 				databaseAccess: { mode: 'all', strict: false },
 				docsAccess: { mode: 'all' },
@@ -2051,7 +2264,13 @@ describe('UserGroupUserDetail', () => {
 			contextObjects,
 			docsEntries,
 			effectiveAccess: {
-				features: { storyCreation: true, customStoryCreation: false, automationCreation: false },
+				features: {
+					storyCreation: true,
+					customStoryCreation: false,
+					automationCreation: false,
+					personalSkills: false,
+					sqlEditor: false,
+				},
 				toolCallDensityPolicy: { defaultDensity: 'compact', canChange: true },
 				databaseAccess: {
 					mode: 'restricted',
@@ -2105,7 +2324,13 @@ describe('UserGroupUserDetail', () => {
 			contextObjects,
 			docsEntries,
 			effectiveAccess: {
-				features: { storyCreation: false, customStoryCreation: false, automationCreation: false },
+				features: {
+					storyCreation: false,
+					customStoryCreation: false,
+					automationCreation: false,
+					personalSkills: false,
+					sqlEditor: false,
+				},
 				toolCallDensityPolicy: { defaultDensity: 'detailed', canChange: false },
 				databaseAccess: { mode: 'all', strict: false },
 				docsAccess: { mode: 'all' },
@@ -2164,7 +2389,7 @@ describe('UserGroupUserDetail', () => {
 		});
 
 		expect(screen.getByText('sales/main/orders')).toBeTruthy();
-		expect(screen.getByText('Filtered')).toBeTruthy();
+		expect(screen.getByText('Only matching records')).toBeTruthy();
 		const sql = screen.getByText(/"tenant_id" = 7/).textContent ?? '';
 		expect(sql).toContain('WHERE');
 		expect(sql).toContain(' OR ');
@@ -2179,7 +2404,7 @@ describe('UserGroupUserDetail', () => {
 			effectiveAccess: createEffectiveAccess([sqlTenantPolicies, fullAccessPolicies]),
 		});
 
-		expect(screen.getByText('Full access')).toBeTruthy();
+		expect(screen.getByText('All records')).toBeTruthy();
 		expect(screen.queryByText('No WHERE clause — full row access.')).toBeNull();
 		expect(screen.queryByText(/^WHERE/)).toBeNull();
 		expect(screen.queryByText(/tenant_id = 7/)).toBeNull();
@@ -2193,7 +2418,7 @@ describe('UserGroupUserDetail', () => {
 			effectiveAccess: createEffectiveAccess([]),
 		});
 
-		const noRowsBadge = screen.getByText('No rows');
+		const noRowsBadge = screen.getByText('No records');
 		expect(noRowsBadge.classList.contains('bg-accent')).toBe(true);
 		expect(noRowsBadge.classList.contains('text-accent-foreground')).toBe(true);
 		expect(noRowsBadge.classList.contains('bg-destructive')).toBe(false);
@@ -2204,7 +2429,7 @@ describe('UserGroupUserDetail', () => {
 		enableRowLevelSecurity();
 		renderUserDetail({ activeTab: 'security' });
 
-		expect(screen.getByText('No protected tables configured.')).toBeTruthy();
+		expect(screen.getByText('No record access rules configured.')).toBeTruthy();
 	});
 
 	it('omits protected tables unavailable through effective Context permissions', () => {
@@ -2218,11 +2443,36 @@ describe('UserGroupUserDetail', () => {
 			},
 		});
 
-		expect(
-			screen.getByText("No protected tables are available through this user's Context permissions."),
-		).toBeTruthy();
+		expect(screen.getByText('No tables with record rules are available to this user.')).toBeTruthy();
 		expect(screen.queryByText('sales/main/orders')).toBeNull();
-		expect(screen.queryByText('Full access')).toBeNull();
+		expect(screen.queryByText('All records')).toBeNull();
+	});
+
+	it('distinguishes configured sensitive fields from fields unavailable through Context permissions', () => {
+		enableRowLevelSecurity();
+		renderUserDetail({
+			activeTab: 'security',
+			projectColumnSecurity: {
+				version: 1,
+				tables: [
+					{
+						databaseType: 'duckdb',
+						database: 'sales',
+						schema: 'main',
+						table: 'orders',
+						restrictedColumns: ['cost'],
+					},
+				],
+			},
+			effectiveAccess: {
+				...createEffectiveAccess([]),
+				databaseAccess: EMPTY_DATABASE_CONTEXT_ACCESS,
+				columnPolicies: [],
+			},
+		});
+
+		expect(screen.getByText('No tables with sensitive fields are available to this user.')).toBeTruthy();
+		expect(screen.queryByText('No sensitive fields configured.')).toBeNull();
 	});
 
 	it('does not show filters as active when row-level security is unlicensed', () => {
@@ -2232,9 +2482,9 @@ describe('UserGroupUserDetail', () => {
 			effectiveAccess: createEffectiveAccess([sqlTenantPolicies]),
 		});
 
-		expect(screen.getByText('Enterprise feature inactive')).toBeTruthy();
-		expect(screen.getByText('No row filters are currently enforced.')).toBeTruthy();
-		expect(screen.queryByText('Filtered')).toBeNull();
+		expect(screen.getAllByText('Enterprise feature inactive').length).toBeGreaterThan(0);
+		expect(screen.getByText('Record access rules are not currently enforced.')).toBeTruthy();
+		expect(screen.queryByText('Only matching records')).toBeNull();
 		expect(screen.queryByText(/tenant_id = 7/)).toBeNull();
 	});
 
@@ -2246,7 +2496,7 @@ describe('UserGroupUserDetail', () => {
 			securityState: 'loading',
 			onRetrySecurity: retry,
 		});
-		expect(screen.getByText('Loading row-level security...')).toBeTruthy();
+		expect(screen.getByText('Loading record access rules...')).toBeTruthy();
 
 		rerender(
 			createUserDetail('security', {
@@ -2254,7 +2504,7 @@ describe('UserGroupUserDetail', () => {
 				onRetrySecurity: retry,
 			}),
 		);
-		expect(screen.getByText('Failed to load row-level security')).toBeTruthy();
+		expect(screen.getByText('Failed to load record access rules')).toBeTruthy();
 		fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
 		expect(retry).toHaveBeenCalledOnce();
 	});
@@ -2399,11 +2649,6 @@ function renameGroup(name: string) {
 	fireEvent.change(screen.getByRole('textbox', { name: 'Group name' }), { target: { value: name } });
 }
 
-function selectFilteredRows() {
-	fireEvent.keyDown(screen.getByRole('combobox', { name: 'Row access for orders' }), { key: 'Enter' });
-	fireEvent.click(screen.getByRole('option', { name: 'Filtered rows' }));
-}
-
 function renderUserDetail({
 	activeTab = 'features',
 	...props
@@ -2443,8 +2688,10 @@ function createUserDetail(
 			onRetryDocsCatalog={props.onRetryDocsCatalog}
 			onRetryFilesCatalog={props.onRetryFilesCatalog}
 			projectRowSecurity={props.projectRowSecurity ?? EMPTY_PROJECT_ROW_SECURITY}
+			projectColumnSecurity={props.projectColumnSecurity ?? EMPTY_PROJECT_COLUMN_SECURITY}
 			securityState={props.securityState ?? 'ready'}
 			onRetrySecurity={props.onRetrySecurity}
+			semanticLayerMode={props.semanticLayerMode}
 			activeTab={activeTab}
 			onTabChange={vi.fn()}
 		/>
@@ -2480,7 +2727,13 @@ function createEffectiveAccess(
 	rowPolicies: ComponentProps<typeof UserGroupUserDetail>['effectiveAccess']['rowPolicies'],
 ): ComponentProps<typeof UserGroupUserDetail>['effectiveAccess'] {
 	return {
-		features: { storyCreation: true, customStoryCreation: false, automationCreation: false },
+		features: {
+			storyCreation: true,
+			customStoryCreation: false,
+			automationCreation: false,
+			personalSkills: false,
+			sqlEditor: false,
+		},
 		toolCallDensityPolicy: { defaultDensity: 'compact', canChange: true },
 		databaseAccess: { mode: 'all', strict: true },
 		docsAccess: { mode: 'restricted', grants: [] },
@@ -2488,6 +2741,7 @@ function createEffectiveAccess(
 		mcpAccess: ALL_MCP_ACCESS,
 		skillsAccess: ALL_SKILLS_ACCESS,
 		preloadedSkills: [],
+		columnPolicies: [],
 		rowPolicies,
 	};
 }

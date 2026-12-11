@@ -8,6 +8,10 @@ export function chatUrl(chatId: string): string {
 	return appUrl(`/${chatId}`);
 }
 
+export function sharedChatUrl(shareId: string): string {
+	return appUrl(`/shared-chat/${shareId}`);
+}
+
 export function chatReplayUrl(chatId: string): string {
 	return appUrl(`/settings/usage/replay/${chatId}`);
 }
@@ -18,6 +22,10 @@ export function storyUrl(storyId: string): string {
 
 export function storyChatUrl(story: { chatId: string | null }): string | null {
 	return story.chatId ? chatUrl(story.chatId) : null;
+}
+
+export function automationUrl(automationId: string): string {
+	return appUrl(`/automations/${automationId}`);
 }
 
 export function storyEmbedUrl(storyId: string, projectId: string): string {

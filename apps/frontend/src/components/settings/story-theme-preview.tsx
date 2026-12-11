@@ -27,7 +27,7 @@ import { StoryThemeProvider } from '@/components/story-theme-provider';
 import { Button } from '@/components/ui/button';
 import { IconSegmentedToggle } from '@/components/ui/icon-segmented-toggle';
 import { Spinner } from '@/components/ui/spinner';
-import { useSidePanel } from '@/contexts/side-panel';
+import { useSidePanelActions } from '@/contexts/side-panel';
 import { usePermissions } from '@/hooks/use-permissions';
 import { trpc } from '@/main';
 
@@ -184,7 +184,6 @@ function PreviewBrandHeader({ brand }: { brand: StoryTheme['brand'] }) {
 				activeIndex={activeTab}
 				onSelect={setActiveTab}
 				showAddTab
-				containerClassName='bg-card'
 				contentClassName='mx-auto w-full max-w-5xl px-4 md:px-8'
 			/>
 		</header>
@@ -195,6 +194,7 @@ function PreviewFilterBar() {
 	const [selections, setSelections] = useState(PREVIEW_FILTER_SELECTIONS);
 	return (
 		<StoryFilterBar
+			className='story-filter-bar-sticky'
 			filters={PREVIEW_FILTERS}
 			selections={selections}
 			onSelectionChange={(filterId, selection) =>
@@ -216,7 +216,7 @@ export function StoryThemePreviewPanel() {
 		pendingGeneration,
 		setPendingGeneration,
 	} = useStoryThemeEditor();
-	const { close } = useSidePanel();
+	const { close } = useSidePanelActions();
 	const { isAdmin } = usePermissions();
 	const invalidateStoryTheme = useInvalidateStoryTheme();
 	const versionsQuery = useQuery(trpc.storyTheme.listVersions.queryOptions());

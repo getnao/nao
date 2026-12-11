@@ -1,33 +1,40 @@
+import { getWarehouseColumnSecurityTable, type WarehouseColumnSecurity } from '@nao/shared';
 import type { UserRulesGroupAccess } from '@nao/shared/rules-template';
 import { createHash } from 'crypto';
 import { existsSync, readdirSync, statSync } from 'fs';
 import { join } from 'path';
 
 import { renderRootRulesForAgent } from '../services/agent-visible-project-file.service';
+import {
+	readCatalogColumns,
+	renderSafeTableColumns,
+	resetColumnCatalogCacheForTesting,
+} from '../services/column-security-context.service';
 import { isDatabaseObjectAllowed, type WarehouseTableAccess } from '../services/context-access';
+import { extractRulesFile } from '../utils/nao-config';
 import { readProjectFile } from '../utils/project-file';
 
 /**
- * Reads user-defined rules from RULES.md in the project folder if it exists
+ * Reads user-defined rules from the project's rules file, RULES.md unless nao_config.yaml sets `rules_file`
  */
 export function getUserRules(
 	projectFolder: string,
 	groupAccess: UserRulesGroupAccess = { enforced: false },
 ): string | undefined {
-	const rulesPath = join(projectFolder, 'RULES.md');
+	const rulesFile = extractRulesFile(projectFolder);
 
-	if (!existsSync(rulesPath)) {
+	if (!existsSync(join(projectFolder, rulesFile))) {
 		return undefined;
 	}
 
 	try {
-		const renderedRules = renderRootRulesForAgent(readProjectFile(projectFolder, 'RULES.md'), groupAccess);
+		const renderedRules = renderRootRulesForAgent(readProjectFile(projectFolder, rulesFile), groupAccess);
 		if (!renderedRules) {
-			throw new Error('RULES.md could not be rendered safely');
+			throw new Error(`${rulesFile} could not be rendered safely`);
 		}
 		return renderedRules.content;
 	} catch (error) {
-		console.error('Error reading RULES.md:', error);
+		console.error(`Error reading ${rulesFile}:`, error);
 		return undefined;
 	}
 }
@@ -129,6 +136,7 @@ export function getDatabaseContextCatalog(
 export function resetDatabaseContextCachesForTesting(): void {
 	databaseObjectsCache.clear();
 	databaseContextCatalogCache.clear();
+	resetColumnCatalogCacheForTesting();
 }
 
 function readDatabaseContextCatalogFromDisk(projectFolder: string, scan: DatabaseObjectScan): DatabaseContextCatalog {
@@ -156,6 +164,15 @@ function readDatabaseObjectColumns(
 	projectFolder: string,
 	object: Pick<DatabaseObject, 'type' | 'database' | 'schema' | 'table'>,
 ): string[] {
+	const catalogColumns = readCatalogColumns(projectFolder, {
+		databaseType: object.type,
+		database: object.database,
+		schema: object.schema,
+		table: object.table,
+	});
+	if (catalogColumns) {
+		return catalogColumns.map((column) => column.name);
+	}
 	try {
 		return readProjectFile(projectFolder, columnsFilePath(object))
 			.split(/\r?\n/)
@@ -366,12 +383,37 @@ export function getTableColumnsContent(
 	projectFolder: string,
 	fqdn: string,
 	warehouseTableAccess: WarehouseTableAccess,
+	warehouseColumnSecurity: WarehouseColumnSecurity = { enforced: false },
 ): string | undefined {
 	const obj = getDatabaseObjects(projectFolder).find(
 		(object) => object.fqdn === fqdn && isDatabaseObjectAllowed(warehouseTableAccess, object),
 	);
 	if (!obj) {
 		return undefined;
+	}
+	const columnPolicy = getWarehouseColumnSecurityTable(warehouseColumnSecurity, {
+		databaseType: obj.type,
+		database: obj.database,
+		schema: obj.schema,
+		table: obj.table,
+	});
+	if (columnPolicy?.access === 'blocked') {
+		return undefined;
+	}
+
+	if (columnPolicy?.access === 'restricted') {
+		return (
+			renderSafeTableColumns(
+				projectFolder,
+				{
+					databaseType: obj.type,
+					database: obj.database,
+					schema: obj.schema,
+					table: obj.table,
+				},
+				columnPolicy.deniedColumns,
+			) ?? undefined
+		);
 	}
 
 	try {

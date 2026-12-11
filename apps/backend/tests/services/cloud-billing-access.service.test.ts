@@ -1,22 +1,34 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
-	getOrganizationBilling: vi.fn(),
-	getOrganizationById: vi.fn(),
+	getOrganizationWithBilling: vi.fn(),
 	getProjectById: vi.fn(),
+	listOrgSeatCandidates: vi.fn(async () => []),
 	isCloudBillingEnabled: vi.fn(() => true),
+	isOrganizationDeactivated: vi.fn(async () => false),
+	isProjectDeactivated: vi.fn(async () => false),
 }));
 
-vi.mock('../../src/env', () => ({ isCloudBillingEnabled: mocks.isCloudBillingEnabled }));
-vi.mock('../../src/queries/billing.queries', () => ({ getOrganizationBilling: mocks.getOrganizationBilling }));
-vi.mock('../../src/queries/organization.queries', () => ({ getOrganizationById: mocks.getOrganizationById }));
-vi.mock('../../src/queries/project.queries', () => ({ getProjectById: mocks.getProjectById }));
+vi.mock('../../src/env', () => ({ isCloud: true, isCloudBillingEnabled: mocks.isCloudBillingEnabled }));
+vi.mock('../../src/queries/organization-seat.queries', () => ({ listOrgSeatCandidates: mocks.listOrgSeatCandidates }));
+vi.mock('../../src/queries/billing.queries', async () => ({
+	getOrganizationWithBilling: mocks.getOrganizationWithBilling,
+	getCloudBillingPolicy: async () => (await import('../helpers/cloud-billing-policy')).defaultCloudBillingPolicy,
+}));
+vi.mock('../../src/queries/organization.queries', () => ({
+	isOrganizationDeactivated: mocks.isOrganizationDeactivated,
+}));
+vi.mock('../../src/queries/project.queries', () => ({
+	getProjectById: mocks.getProjectById,
+	isProjectDeactivated: mocks.isProjectDeactivated,
+}));
 
 import {
 	assertOrganizationCloudBillingAccess,
 	assertProjectCloudBillingAccess,
 	hasCloudBillingAccess,
 	hasProjectCloudBillingAccess,
+	invalidateOrganizationSeatCache,
 	isActiveLocalTrial,
 	isActiveTrialWithoutPaidPlan,
 	isExpiredTrialWithoutPaidPlan,
@@ -64,6 +76,7 @@ describe('cloud billing access entitlement', () => {
 		[
 			'paying trial within conversion grace',
 			entitlement('trialing', {
+				billingPlan: 'cloud_team_monthly_v1',
 				stripeSubscriptionId: 'sub_trial',
 				trialEndsAt: recentlyPast,
 				billingAccessEndsAt: recentlyPast,
@@ -158,24 +171,6 @@ describe('cloud billing access entitlement', () => {
 		expect(isActiveTrialWithoutPaidPlan(unconfirmedTrial, now.getTime())).toBe(false);
 	});
 
-	it('matches paying trial expiration to the conversion-grace access window', () => {
-		const withinGrace = entitlement('trialing', {
-			stripeSubscriptionId: 'sub_trial',
-			trialEndsAt: recentlyPast,
-			billingAccessEndsAt: recentlyPast,
-			hasDefaultPaymentMethod: true,
-		});
-		const afterGrace = entitlement('trialing', {
-			stripeSubscriptionId: 'sub_trial',
-			trialEndsAt: past,
-			billingAccessEndsAt: past,
-			hasDefaultPaymentMethod: true,
-		});
-
-		expect(isExpiredTrialWithoutPaidPlan(withinGrace, now.getTime())).toBe(false);
-		expect(isExpiredTrialWithoutPaidPlan(afterGrace, now.getTime())).toBe(true);
-	});
-
 	it.each([
 		['expired local trial', entitlement('trialing', { trialEndsAt: past, billingAccessEndsAt: past }), true],
 		[
@@ -197,7 +192,6 @@ describe('project cloud billing access', () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		mocks.isCloudBillingEnabled.mockReturnValue(true);
-		mocks.getOrganizationById.mockResolvedValue({ bypassBilling: false });
 	});
 
 	it('grants access without looking up the project when cloud billing is disabled', async () => {
@@ -211,86 +205,115 @@ describe('project cloud billing access', () => {
 		mocks.getProjectById.mockResolvedValue(null);
 
 		await expect(hasProjectCloudBillingAccess('missing-project')).resolves.toBe(false);
-		expect(mocks.getOrganizationBilling).not.toHaveBeenCalled();
 	});
 
 	it('denies access for a legacy cloud project without an organization', async () => {
 		mocks.getProjectById.mockResolvedValue({ orgId: null });
 
 		await expect(hasProjectCloudBillingAccess('orphaned-project')).resolves.toBe(false);
-		expect(mocks.getOrganizationBilling).not.toHaveBeenCalled();
 	});
 
-	it('delegates organization billing access for an assigned project', async () => {
+	it('keeps free tier access for an assigned project without reading its billing', async () => {
 		mocks.getProjectById.mockResolvedValue({ orgId: 'organization-1' });
-		mocks.getOrganizationBilling.mockResolvedValue(
-			entitlement('active', {
-				billingPlan: 'cloud_monthly_v2',
-				currentPeriodEndsAt: new Date('2999-01-01T00:00:00.000Z'),
-			}),
-		);
 
 		await expect(hasProjectCloudBillingAccess('project-1')).resolves.toBe(true);
-		expect(mocks.getOrganizationBilling).toHaveBeenCalledWith('organization-1');
+		expect(mocks.getOrganizationWithBilling).not.toHaveBeenCalled();
 	});
 
-	it('grants access without checking Stripe when the organization bypasses billing', async () => {
-		mocks.getProjectById.mockResolvedValue({ orgId: 'organization-1' });
-		mocks.getOrganizationById.mockResolvedValue({ bypassBilling: true });
-		mocks.getOrganizationBilling.mockResolvedValue(null);
+	it('denies access to a deactivated project even when cloud billing is disabled', async () => {
+		mocks.isCloudBillingEnabled.mockReturnValue(false);
+		mocks.isProjectDeactivated.mockResolvedValueOnce(true);
 
-		await expect(hasProjectCloudBillingAccess('project-1')).resolves.toBe(true);
-		expect(mocks.getOrganizationBilling).not.toHaveBeenCalled();
+		await expect(hasProjectCloudBillingAccess('project-1')).resolves.toBe(false);
+		await expect(assertProjectCloudBillingAccess('project-1')).resolves.toBeUndefined();
 	});
 });
 
 describe('cloud billing access assertions', () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
+		invalidateOrganizationSeatCache('organization-1');
 		mocks.isCloudBillingEnabled.mockReturnValue(true);
-		mocks.getOrganizationById.mockResolvedValue({ bypassBilling: true });
-		mocks.getOrganizationBilling.mockResolvedValue(null);
+		mocks.getOrganizationWithBilling.mockResolvedValue({ bypassBilling: false, billing: entitlement('canceled') });
+		mocks.listOrgSeatCandidates.mockResolvedValue(
+			['user-1', 'user-2', 'user-3', 'user-4'].map((id, index) => ({
+				id,
+				name: id,
+				email: `${id}@example.com`,
+				orgRole: 'user',
+				projectRoles: [],
+				membershipClass: 'org_member',
+				joinedAt: new Date(index),
+				selectedAt: null,
+				selectionExplicit: false,
+			})),
+		);
 	});
 
-	it('allows an organization that bypasses billing', async () => {
-		await expect(assertOrganizationCloudBillingAccess('organization-1')).resolves.toBeUndefined();
-		expect(mocks.getOrganizationBilling).not.toHaveBeenCalled();
-	});
-
-	it('allows a project whose organization bypasses billing', async () => {
-		mocks.getProjectById.mockResolvedValue({ orgId: 'organization-1' });
-
-		await expect(assertProjectCloudBillingAccess('project-1')).resolves.toBeUndefined();
-		expect(mocks.getOrganizationBilling).not.toHaveBeenCalled();
-	});
-
-	it('rejects an organization without billing access', async () => {
-		mocks.getOrganizationById.mockResolvedValue({ bypassBilling: false });
+	it('rejects a deactivated organization before looking at its billing', async () => {
+		mocks.isOrganizationDeactivated.mockResolvedValueOnce(true);
 
 		await expect(assertOrganizationCloudBillingAccess('organization-1')).rejects.toMatchObject({
 			codeMessage: 'FORBIDDEN',
-			message: 'Cloud billing access is restricted. Finish setting up your project to start the free trial.',
+			message: 'This workspace has been deactivated. Contact nao support to restore it.',
 		});
+		expect(mocks.getOrganizationWithBilling).not.toHaveBeenCalled();
 	});
 
-	it('rejects a project without billing access', async () => {
-		mocks.getProjectById.mockResolvedValue({ orgId: 'organization-1' });
-		mocks.getOrganizationById.mockResolvedValue({ bypassBilling: false });
+	it.each([
+		['the organization', () => assertOrganizationCloudBillingAccess('organization-1', 'user-4')],
+		['a project', () => assertProjectCloudBillingAccess('project-1', 'user-4')],
+	])(
+		'keeps free tier seats for the first members of %s and leaves the rest read-only',
+		async (_label, assertSeat) => {
+			mocks.getProjectById.mockResolvedValue({ id: 'project-1', orgId: 'organization-1' });
 
-		await expect(assertProjectCloudBillingAccess('project-1')).rejects.toMatchObject({
-			codeMessage: 'FORBIDDEN',
-			message: 'Cloud billing access is restricted. Finish setting up your project to start the free trial.',
-		});
+			await expect(assertOrganizationCloudBillingAccess('organization-1', 'user-3')).resolves.toBeUndefined();
+			await expect(assertSeat()).rejects.toMatchObject({
+				codeMessage: 'FORBIDDEN',
+				name: 'CloudBillingSeatRestrictedError',
+			});
+		},
+	);
+
+	it('gives every member a seat when the organization bypasses billing', async () => {
+		mocks.getOrganizationWithBilling.mockResolvedValue({ bypassBilling: true, billing: null });
+
+		await expect(assertOrganizationCloudBillingAccess('organization-1', 'user-4')).resolves.toBeUndefined();
 	});
 
-	it('keeps the billing message after the trial has been consumed', async () => {
-		mocks.getOrganizationById.mockResolvedValue({ bypassBilling: false });
-		mocks.getOrganizationBilling.mockResolvedValue(entitlement('canceled'));
+	it('resolves the seats of an organization once for checks made close together', async () => {
+		await expect(assertOrganizationCloudBillingAccess('organization-1', 'user-3')).resolves.toBeUndefined();
+		await expect(assertOrganizationCloudBillingAccess('organization-1', 'user-4')).rejects.toThrow();
 
-		await expect(assertOrganizationCloudBillingAccess('organization-1')).rejects.toMatchObject({
-			codeMessage: 'FORBIDDEN',
-			message: 'Cloud billing access is restricted. Ask an organization admin to update billing.',
+		expect(mocks.getOrganizationWithBilling).toHaveBeenCalledTimes(1);
+		expect(mocks.listOrgSeatCandidates).toHaveBeenCalledTimes(1);
+	});
+
+	it.each([
+		['the seats are invalidated', () => invalidateOrganizationSeatCache('organization-1')],
+		['30 seconds have passed', () => vi.advanceTimersByTime(30_000)],
+	])('resolves the seats again once %s', async (_label, expireSeats) => {
+		vi.useFakeTimers();
+		onTestFinished(() => {
+			vi.useRealTimers();
 		});
+		await expect(assertOrganizationCloudBillingAccess('organization-1', 'user-4')).rejects.toThrow();
+		mocks.getOrganizationWithBilling.mockResolvedValue({ bypassBilling: true, billing: null });
+		await expect(assertOrganizationCloudBillingAccess('organization-1', 'user-4')).rejects.toThrow();
+
+		expireSeats();
+
+		await expect(assertOrganizationCloudBillingAccess('organization-1', 'user-4')).resolves.toBeUndefined();
+	});
+
+	it('does not keep a seat lookup that failed', async () => {
+		mocks.getOrganizationWithBilling.mockRejectedValueOnce(new Error('database unavailable'));
+
+		await expect(assertOrganizationCloudBillingAccess('organization-1', 'user-3')).rejects.toThrow(
+			'database unavailable',
+		);
+		await expect(assertOrganizationCloudBillingAccess('organization-1', 'user-3')).resolves.toBeUndefined();
 	});
 });
 

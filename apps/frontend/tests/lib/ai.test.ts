@@ -5,6 +5,7 @@ import type { GroupedMessagePart } from '@/types/ai';
 import {
 	areGroupedMessagePartsEqual,
 	checkAssistantMessageHasContent,
+	getGroupedPartKeys,
 	groupToolCalls,
 	hasManagedCreditsForRequest,
 	isOnboardingContextRequestMessage,
@@ -380,6 +381,33 @@ describe('query runs', () => {
 	});
 });
 
+describe('getGroupedPartKeys', () => {
+	const text = { type: 'text', text: 'Here is what I found' } as UIMessagePart;
+	const keysOf = (parts: UIMessagePart[]) => getGroupedPartKeys(groupToolCalls(parts));
+
+	it('keeps the key of a query card when the next query folds it into a group', () => {
+		expect(keysOf([text, createQueryPart('query-1')])).toEqual(['text-0', 'query-1']);
+		expect(keysOf([text, createQueryPart('query-1'), createQueryPart('query-2')])).toEqual(['text-0', 'query-1']);
+	});
+
+	it('keeps the key of later parts when earlier ones are regrouped', () => {
+		const query = createQueryPart('query-1');
+		const created = createStoryPart('call-1');
+		const updated = createStoryPart('call-2', { input: { action: 'update', id: 'revenue' } });
+
+		expect(keysOf([query, created, text])).toEqual(['query-1', 'call-1', 'text-0']);
+		expect(keysOf([query, created, text, updated])).toEqual(['query-1', 'text-0', 'call-2']);
+	});
+
+	it('keeps the key of a reasoning group when its first tool arrives', () => {
+		const reasoning = { type: 'reasoning', text: 'Looking at orders', state: 'done' } as UIMessagePart;
+		const readPart = createToolPart({ type: 'tool-read', toolName: 'read' }) as UIMessagePart;
+
+		expect(keysOf([reasoning, PROGRESS_UPDATE])).toEqual(['reasoning-0']);
+		expect(keysOf([reasoning, PROGRESS_UPDATE, readPart])).toEqual(['reasoning-0']);
+	});
+});
+
 describe('onboarding command grouping', () => {
 	it.each(['compact', 'detailed'] as const)('keeps commands outside the explored group in %s mode', (density) => {
 		const readPart = createToolPart({ type: 'tool-read', toolName: 'read' }) as UIMessagePart;
@@ -424,6 +452,67 @@ describe('progress updates', () => {
 
 		expect(checkAssistantMessageHasContent(withUpdate)).toBe(true);
 		expect(checkAssistantMessageHasContent(withoutUpdate)).toBe(false);
+	});
+});
+
+describe('focused density', () => {
+	const readPart = createToolPart({ type: 'tool-read', toolName: 'read' }) as UIMessagePart;
+	const chartPart = createToolPart({ toolCallId: 'chart-1' }) as UIMessagePart;
+	const textPart = (text: string) => ({ type: 'text', text, state: 'done' }) as UIMessagePart;
+	const asNote = (text: string) => ({ type: 'reasoning', text, state: 'done' });
+
+	it('folds tools and notes written between them, and keeps the answer visible', () => {
+		const answer = textPart('Revenue grew 12%.');
+		const grouped = groupToolCalls([textPart('Checking orders.'), readPart, readPart, answer], 'focused');
+
+		expect(grouped).toEqual([
+			{ type: 'work-fold', parts: [asNote('Checking orders.'), readPart, readPart], endsWithWork: false },
+			answer,
+		]);
+	});
+
+	it.each([
+		['text', textPart('Here is revenue by month:')],
+		['progress update', PROGRESS_UPDATE],
+	])('keeps a chart with the %s introducing it', (_kind, caption) => {
+		const answer = textPart('Most of it came from EMEA.');
+		const grouped = groupToolCalls([readPart, caption, chartPart, readPart, answer], 'focused');
+		const captionText = textPart((caption as { text: string }).text);
+
+		expect(grouped).toEqual([
+			{ type: 'work-fold', parts: [readPart, readPart], endsWithWork: false },
+			captionText,
+			chartPart,
+			answer,
+		]);
+	});
+
+	it('marks the fold as still working when work follows the last visible chart', () => {
+		const runningQuery = createToolPart({
+			type: 'tool-execute_sql',
+			toolName: 'execute_sql',
+			toolCallId: 'query-2',
+			state: 'input-available',
+		}) as UIMessagePart;
+		const grouped = groupToolCalls([readPart, chartPart, runningQuery], 'focused');
+
+		expect(grouped).toEqual([
+			{ type: 'work-fold', parts: [readPart, runningQuery], endsWithWork: true },
+			chartPart,
+		]);
+	});
+
+	it('starts a new fold after a steer', () => {
+		const steer = { type: 'data-steer', data: { text: 'Only 2025' } } as UIMessagePart;
+		const grouped = groupToolCalls([readPart, steer, readPart, textPart('Done.')], 'focused');
+
+		expect(grouped.map((part) => part.type)).toEqual(['work-fold', 'data-steer', 'work-fold', 'text']);
+	});
+
+	it('folds the work the same way when the user shows nothing of it', () => {
+		const parts = [readPart, textPart('Here is revenue by month:'), chartPart, readPart, textPart('Done.')];
+
+		expect(groupToolCalls(parts, 'hidden')).toEqual(groupToolCalls(parts, 'focused'));
 	});
 });
 

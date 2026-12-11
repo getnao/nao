@@ -1,8 +1,28 @@
-import { MAX_PRELOADED_SKILLS, type ToolCallDensity, type UserRole } from './types';
+import {
+	MAX_PRELOADED_SKILLS,
+	SEMANTIC_LAYER_MODES,
+	type SemanticLayerMode,
+	TOOL_CALL_DENSITIES,
+	type ToolCallDensity,
+	type UserRole,
+} from './types';
 
-export const USER_GROUP_FEATURES = ['storyCreation', 'customStoryCreation', 'automationCreation'] as const;
+export const USER_GROUP_FEATURES = [
+	'storyCreation',
+	'customStoryCreation',
+	'automationCreation',
+	'personalSkills',
+	'sqlEditor',
+] as const;
 
 export type UserGroupFeature = (typeof USER_GROUP_FEATURES)[number];
+
+const OPT_IN_USER_GROUP_FEATURES: ReadonlySet<UserGroupFeature> = new Set(['personalSkills', 'sqlEditor']);
+
+/** What a new project's All Users group grants: everything but the opt-in features, which an admin turns on per group. */
+export const DEFAULT_USER_GROUP_FEATURES: readonly UserGroupFeature[] = USER_GROUP_FEATURES.filter(
+	(feature) => !OPT_IN_USER_GROUP_FEATURES.has(feature),
+);
 
 export const PROJECT_SHARING_PERMISSIONS = ['inherit', 'allowed', 'blocked'] as const;
 
@@ -29,6 +49,7 @@ export interface UserGroupConfig {
 	shareTargets: GroupShareTargets;
 	preloadedSkills: string[];
 	advancedContextExplorer: boolean;
+	semanticLayerMode: SemanticLayerMode | null;
 }
 
 export type StoredUserGroupConfig =
@@ -42,6 +63,7 @@ export type StoredUserGroupConfig =
 			shareTargets?: GroupShareTargets;
 			preloadedSkills?: string[];
 			advancedContextExplorer?: boolean;
+			semanticLayerMode?: SemanticLayerMode | null;
 	  };
 
 export const DEFAULT_TOOL_CALL_DENSITY_POLICY: ToolCallDensityPolicy = {
@@ -81,6 +103,16 @@ export const USER_GROUP_FEATURE_DEFINITIONS: ReadonlyArray<UserGroupFeatureDefin
 		key: 'automationCreation',
 		label: 'Automations',
 		description: 'Allow the user to create new automations',
+	},
+	{
+		key: 'personalSkills',
+		label: 'Personal skills',
+		description: 'Allow the user to write their own skills in the Context Hub',
+	},
+	{
+		key: 'sqlEditor',
+		label: 'SQL editor',
+		description: 'Allow the user to write and run SQL on the tables they can access',
 	},
 ];
 
@@ -149,6 +181,25 @@ export function canRoleUseAdvancedContextExplorer(
 	}
 }
 
+/**
+ * Admins and context admins manage their personal skills in the Context Hub they already have; the User role only when
+ * one of its groups grants personal skills, which then opens the Context Hub to them on its skills alone.
+ */
+export function canRoleManagePersonalSkills(
+	role: UserRole | null | undefined,
+	groupsGrantPersonalSkills: boolean,
+): boolean {
+	switch (role) {
+		case 'admin':
+		case 'context_admin':
+			return true;
+		case 'user':
+			return groupsGrantPersonalSkills;
+		default:
+			return false;
+	}
+}
+
 /** An explicit block on any of the user's groups wins over an explicit allow, which wins over the All Users default. */
 export function resolveProjectSharingPermission(
 	groups: ReadonlyArray<{ isDefault: boolean; projectSharing: ProjectSharingPermission }>,
@@ -203,6 +254,7 @@ export function parseStoredUserGroupConfig(value: unknown, isDefault = false): U
 			showAllSettings: isDefault,
 			preloadedSkills: [],
 			advancedContextExplorer: isDefault,
+			semanticLayerMode: null,
 		};
 	}
 
@@ -215,6 +267,7 @@ export function parseStoredUserGroupConfig(value: unknown, isDefault = false): U
 			showAllSettings: isDefault,
 			preloadedSkills: [],
 			advancedContextExplorer: isDefault,
+			semanticLayerMode: null,
 		};
 	}
 
@@ -226,7 +279,7 @@ export function parseStoredUserGroupConfig(value: unknown, isDefault = false): U
 	return {
 		features: normalizeUserGroupFeatures(features),
 		toolCallDensity: {
-			defaultDensity: policy.defaultDensity === 'compact' ? 'compact' : 'detailed',
+			defaultDensity: parseToolCallDensity(policy.defaultDensity),
 			canChange: policy.canChange === true,
 		},
 		projectSharing: parseProjectSharingPermission(value.projectSharing),
@@ -235,7 +288,12 @@ export function parseStoredUserGroupConfig(value: unknown, isDefault = false): U
 		preloadedSkills: Array.isArray(value.preloadedSkills) ? normalizePreloadedSkills(value.preloadedSkills) : [],
 		advancedContextExplorer:
 			typeof value.advancedContextExplorer === 'boolean' ? value.advancedContextExplorer : isDefault,
+		semanticLayerMode: parseSemanticLayerMode(value.semanticLayerMode),
 	};
+}
+
+function parseToolCallDensity(value: unknown): ToolCallDensity {
+	return TOOL_CALL_DENSITIES.find((density) => density === value) ?? 'detailed';
 }
 
 export function serializeUserGroupConfig(
@@ -246,6 +304,7 @@ export function serializeUserGroupConfig(
 	preloadedSkills: readonly string[] = [],
 	shareTargets: GroupShareTargets = DEFAULT_GROUP_SHARE_TARGETS,
 	advancedContextExplorer?: boolean,
+	semanticLayerMode: SemanticLayerMode | null = null,
 ): StoredUserGroupConfig {
 	return {
 		version: 2,
@@ -259,7 +318,24 @@ export function serializeUserGroupConfig(
 		showAllSettings,
 		preloadedSkills: normalizePreloadedSkills(preloadedSkills),
 		...(advancedContextExplorer === undefined ? {} : { advancedContextExplorer }),
+		...(semanticLayerMode === null ? {} : { semanticLayerMode }),
 	};
+}
+
+export function resolveSemanticLayerModeOverride(
+	modes: readonly (SemanticLayerMode | null)[],
+): SemanticLayerMode | null {
+	const explicitModes = modes.filter((mode): mode is SemanticLayerMode => mode !== null);
+	if (explicitModes.length === 0) {
+		return null;
+	}
+	if (explicitModes.every((mode) => mode === 'exclusive')) {
+		return 'exclusive';
+	}
+	if (explicitModes.every((mode) => mode === 'disabled')) {
+		return 'disabled';
+	}
+	return 'prioritized';
 }
 
 export function normalizeGroupShareTargets(value: unknown): GroupShareTargets {
@@ -287,6 +363,10 @@ function parseProjectSharingPermission(value: unknown): ProjectSharingPermission
 	return PROJECT_SHARING_PERMISSIONS.includes(value as ProjectSharingPermission)
 		? (value as ProjectSharingPermission)
 		: 'inherit';
+}
+
+function parseSemanticLayerMode(value: unknown): SemanticLayerMode | null {
+	return SEMANTIC_LAYER_MODES.includes(value as SemanticLayerMode) ? (value as SemanticLayerMode) : null;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

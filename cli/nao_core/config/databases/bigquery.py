@@ -555,11 +555,18 @@ class BigQueryConfig(DatabaseConfig):
         try:
             if self.max_query_size and self.max_query_size > 0:
                 self._check_max_query_size(sql, conn)
-            cursor = conn.raw_sql(sql)  # type: ignore[union-attr]
+            cursor = conn.raw_sql(sql, query_job_config=self._default_dataset_job_config())  # type: ignore[union-attr]
             return cursor.to_dataframe(create_bqstorage_client=False)
         finally:
             if owns_connection:
                 conn.disconnect()
+
+    def _default_dataset_job_config(self) -> Any:
+        if not self.dataset_id:
+            return None
+        from google.cloud import bigquery as bq
+
+        return bq.QueryJobConfig(default_dataset=f"{self.project_id}.{self.dataset_id}")
 
     def _check_max_query_size(self, sql: str, conn: BaseBackend) -> None:
         assert self.max_query_size is not None

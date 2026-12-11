@@ -1,0 +1,18 @@
+description: Counts orders per status with one query, charts it as bars, then answers.
+messages:
+    - user: How many orders per status?
+      turns:
+          - tool: execute_sql
+            input:
+                sql_query: SELECT status, count(*) AS orders FROM orders GROUP BY status ORDER BY status
+                database_id: duckdb-jaffle-shop
+          - tool: display_chart
+            input:
+                query_id: '{{ last_query_id }}'
+                chart_type: bar
+                x_axis_key: status
+                x_axis_type: category
+                series:
+                    - data_key: orders
+                title: Orders per status
+          - text: Most orders are completed.

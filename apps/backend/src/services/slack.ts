@@ -3,6 +3,7 @@ import { basename } from 'node:path';
 
 import { createSlackAdapter } from '@chat-adapter/slack';
 import { createMemoryState } from '@chat-adapter/state-memory';
+import { createRedisState } from '@chat-adapter/state-redis';
 import { stripAssistantTags } from '@nao/shared';
 import { isQueryResultPart, type QueryResultPartType } from '@nao/shared/execute-sql-parts';
 import { displayChart } from '@nao/shared/tools';
@@ -14,11 +15,21 @@ import {
 	WebClient,
 } from '@slack/web-api';
 import { InferUIMessageChunk, readUIMessageStream } from 'ai';
-import { Chat, deriveChannelId, Message, parseMarkdown, SlashCommandEvent, Thread, ThreadImpl } from 'chat';
+import {
+	Chat,
+	deriveChannelId,
+	Message,
+	type MessageContext,
+	parseMarkdown,
+	SlashCommandEvent,
+	Thread,
+	ThreadImpl,
+} from 'chat';
 
 import { messagingAgent } from '../agents/profiles/messaging';
 import { generateChartImage } from '../components/generate-chart';
 import type { User } from '../db/abstractSchema';
+import { env } from '../env';
 import * as chartImageQueries from '../queries/chart-image';
 import * as chatQueries from '../queries/chat.queries';
 import * as feedbackQueries from '../queries/feedback.queries';
@@ -71,7 +82,7 @@ import {
 import { shouldReplyToSlackThreadMessage } from '../utils/slack-reply-policy';
 import { isStoriesPath } from '../utils/story-mount';
 import { toStorageRelativePath } from '../utils/tools';
-import { isEmailDomainAllowed } from '../utils/utils';
+import { escapeRegExp, isEmailDomainAllowed } from '../utils/utils';
 import { agentService } from './agent';
 import { triggerChatFeedbackAutomations } from './automation-feedback-trigger.service';
 import { getAppName } from './branding.service';
@@ -84,7 +95,6 @@ const UPDATE_INTERVAL_MS = 200;
 /** Matches the Slack adapter's redelivery window: opt-in Delayed Events retry hourly for up to 24 hours. */
 const SLACK_MESSAGE_CLAIM_LEASE_MS = 24 * 60 * 60_000;
 
-const SLACK_MENTION_REGEX = /(?:<@|@)([A-Z0-9]+)(?:\|[^>]+)?>?\s*/g;
 const SLACK_USER_MENTION_REGEX = /(^|[^\w<])@([a-zA-Z0-9._-]+)/g;
 const CODE_SPAN_REGEX = /(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`)/;
 const RESERVED_SLACK_MENTIONS = new Set(['channel', 'everyone', 'here']);
@@ -141,6 +151,27 @@ type SlackUserAuthorization =
 	| { status: 'user-not-found'; email: string }
 	| { status: 'no-permission' };
 
+const SLACK_STATE_KEY_PREFIX = 'nao:slack:state';
+
+function createSlackState(projectId: string) {
+	if (!env.REDIS_URL) {
+		return createMemoryState();
+	}
+
+	return createRedisState({
+		url: env.REDIS_URL,
+		keyPrefix: `${SLACK_STATE_KEY_PREFIX}:${projectId}`,
+	});
+}
+
+function stripSlackBotMentions(text: string, botUserId: string, botUserName?: string): string {
+	const mentions = [`<@!?${escapeRegExp(botUserId)}(?:\\|[^<>]*)?>`];
+	if (botUserName) {
+		mentions.push(`(?<!\\w)@${escapeRegExp(botUserName)}(?![\\w./-])`);
+	}
+	return text.replace(new RegExp(`(?:${mentions.join('|')})\\s*`, 'gi'), '').trim();
+}
+
 export class ProjectSlackBot {
 	public readonly projectId: string;
 	private _bot: Chat;
@@ -157,6 +188,7 @@ export class ProjectSlackBot {
 	private _channelMembershipAttempts: Set<string> = new Set();
 	private _activeStreamsByThread = new Map<string, SlackActiveStream>();
 	private _slackStreamStates = new WeakMap<ConversationContext, SlackStreamState>();
+	private _botMentionName: Promise<string> | null = null;
 
 	constructor(config: SlackConfig) {
 		this.projectId = config.projectId;
@@ -181,7 +213,11 @@ export class ProjectSlackBot {
 					agentView: config.dmThreadsEnabled,
 				}),
 			},
-			state: createMemoryState(),
+			state: createSlackState(this.projectId),
+			concurrency: {
+				strategy: 'queue',
+				queueEntryTtlMs: 10 * 60_000, // 10 minutes
+			},
 		});
 
 		this._registerHandlers();
@@ -220,7 +256,11 @@ export class ProjectSlackBot {
 	}
 
 	public async dispose(): Promise<void> {
-		await this.stopSocketMode();
+		try {
+			await this.stopSocketMode();
+		} finally {
+			await this._bot.shutdown();
+		}
 	}
 
 	public async postMessage(channelId: string, text: string, threadTs?: string): Promise<SlackPostMessageResult> {
@@ -475,22 +515,21 @@ export class ProjectSlackBot {
 			});
 		});
 
-		this._bot.onNewMention(async (thread, message) => {
+		this._bot.onNewMention(async (thread, message, context) => {
 			const startsThread = await this._isThreadStarter(thread.id);
 			if (startsThread && this._config.replyMode === 'thread') {
 				await thread.subscribe();
 			}
-			await this._handleWorkFlow(thread, message, { fetchUnseenMessages: true });
+			await this._handleQueuedMessages(thread, message, context, { fetchUnseenMessages: true });
 		});
 
-		this._bot.onSubscribedMessage(async (thread, message) => {
-			if (!shouldReplyToSlackThreadMessage(this._config.replyMode, message)) {
-				return;
-			}
-			await this._handleWorkFlow(thread, message, { fetchUnseenMessages: false });
+		this._bot.onSubscribedMessage(async (thread, message, context) => {
+			await this._handleQueuedMessages(thread, message, context, {
+				fetchUnseenMessages: this._config.replyMode === 'mention',
+			});
 		});
 
-		this._bot.onNewMessage(/[\s\S]+/, async (thread, message) => {
+		this._bot.onNewMessage(/[\s\S]+/, async (thread, message, context) => {
 			if (message.isMention || !shouldReplyToSlackThreadMessage(this._config.replyMode, message)) {
 				return;
 			}
@@ -499,7 +538,7 @@ export class ProjectSlackBot {
 				return;
 			}
 			await thread.subscribe();
-			await this._handleWorkFlow(thread, message, { fetchUnseenMessages: true });
+			await this._handleQueuedMessages(thread, message, context, { fetchUnseenMessages: true });
 		});
 
 		this._bot.onAction('stop_generation', async (event) => {
@@ -576,6 +615,32 @@ export class ProjectSlackBot {
 		});
 	}
 
+	private async _handleQueuedMessages(
+		thread: Thread,
+		message: Message,
+		context: MessageContext | undefined,
+		options: { fetchUnseenMessages: boolean },
+	): Promise<void> {
+		const messages = [...(context?.skipped ?? []), message];
+
+		for (const queuedMessage of messages) {
+			if (!shouldReplyToSlackThreadMessage(this._config.replyMode, queuedMessage)) {
+				continue;
+			}
+
+			try {
+				await this._handleWorkFlow(thread, queuedMessage, options);
+			} catch (error) {
+				await thread.post(formatMessagingError(error)).catch((reportError) => {
+					logger.error(`Failed to report Slack message error: ${String(reportError)}`, {
+						source: 'system',
+						context: { projectId: this.projectId, messageId: queuedMessage.id },
+					});
+				});
+			}
+		}
+	}
+
 	private async _updateCompletionCardVote(threadId: string, vote: 'up' | 'down'): Promise<void> {
 		const completion = this._lastCompletionCard.get(threadId);
 		if (!completion) {
@@ -606,7 +671,7 @@ export class ProjectSlackBot {
 		if (!(await this._claimMessage(thread, userMessage))) {
 			return;
 		}
-		userMessage.text = userMessage.text.replace(SLACK_MENTION_REGEX, '').trim();
+		userMessage.text = await this._stripBotMention(userMessage);
 
 		const ctx: ConversationContext = {
 			thread,
@@ -658,6 +723,48 @@ export class ProjectSlackBot {
 			if (this._activeStreamsByThread.get(ctx.thread.id) === activeStream) {
 				this._activeStreamsByThread.delete(ctx.thread.id);
 			}
+		}
+	}
+
+	private async _stripBotMention(message: Message): Promise<string> {
+		const adapter = this._bot.getAdapter('slack');
+		const botUserId = adapter.botUserId;
+		const rawText = (message.raw as { text?: unknown } | null)?.text;
+		if (
+			!botUserId ||
+			typeof rawText !== 'string' ||
+			!new RegExp(`<@!?${escapeRegExp(botUserId)}(?:\\|[^<>]*)?>`, 'i').test(rawText)
+		) {
+			return message.text.trim();
+		}
+		return stripSlackBotMentions(message.text, botUserId, await this._getBotMentionName());
+	}
+
+	private _getBotMentionName(): Promise<string> {
+		this._botMentionName ??= this._loadBotMentionName();
+		return this._botMentionName;
+	}
+
+	private async _loadBotMentionName(): Promise<string> {
+		const adapter = this._bot.getAdapter('slack');
+		if (!adapter.botUserId) {
+			return adapter.userName;
+		}
+		try {
+			const user = await this._getSlackUser(adapter.botUserId);
+			return (
+				user?.profile?.display_name ||
+				user?.profile?.real_name ||
+				user?.real_name ||
+				user?.name ||
+				adapter.userName
+			);
+		} catch (error) {
+			logger.warn(`Failed to resolve Slack bot mention name: ${String(error)}`, {
+				source: 'system',
+				context: { projectId: this.projectId },
+			});
+			return adapter.userName;
 		}
 	}
 
@@ -1081,14 +1188,14 @@ export class ProjectSlackBot {
 
 	private async _saveOrUpdateUserMessage(ctx: ConversationContext, fetchUnseenMessages: boolean): Promise<void> {
 		const text = ctx.userMessage.text;
+		const existingChat = await chatQueries.getChatBySlackThread(ctx.thread.id);
 		const unseenMessages = fetchUnseenMessages
-			? await this._getUnseenSlackMessages(ctx.thread.id, ctx.userMessage.id)
+			? await this._getUnseenSlackMessages(ctx.thread.id, ctx.userMessage.id, Boolean(existingChat))
 			: null;
 		const messageText = unseenMessages
 			? `[Previous messages in this Slack thread]\n${unseenMessages}\n\n[Your message]\n${text}`
 			: text;
 
-		const existingChat = await chatQueries.getChatBySlackThread(ctx.thread.id);
 		if (existingChat) {
 			await chatQueries.upsertMessage({
 				role: 'user',
@@ -1111,7 +1218,11 @@ export class ProjectSlackBot {
 		ctx.isNewChat = true;
 	}
 
-	private async _getUnseenSlackMessages(threadId: string, currentMessageId: string): Promise<string | null> {
+	private async _getUnseenSlackMessages(
+		threadId: string,
+		currentMessageId: string,
+		isChatLinked: boolean,
+	): Promise<string | null> {
 		const { channelId, threadTs } = parseSlackThreadId(threadId);
 		if (!channelId || !threadTs) {
 			return null;
@@ -1122,7 +1233,7 @@ export class ProjectSlackBot {
 				channel: channelId,
 				ts: threadTs,
 			});
-			const messages = this._extractUnseenUserMessages(result?.messages ?? [], currentMessageId);
+			const messages = this._extractUnseenMessages(result?.messages ?? [], currentMessageId, isChatLinked);
 			if (messages.length === 0) {
 				return null;
 			}
@@ -1137,29 +1248,41 @@ export class ProjectSlackBot {
 		}
 	}
 
-	private _extractUnseenUserMessages(
+	/**
+	 * A chat already linked to the thread holds everything up to nao's last message there, so only what
+	 * came after is unseen. Otherwise the whole thread is, including what nao and other bots posted.
+	 */
+	private _extractUnseenMessages(
 		allMessages: SlackReplyMessage[],
 		currentMessageId: string,
+		isChatLinked: boolean,
 	): SlackReplyMessage[] {
 		const currentIndex = allMessages.findIndex((msg) => msg.ts === currentMessageId);
 		if (currentIndex === -1) {
 			return [];
 		}
-		const priorMessages = allMessages.slice(0, currentIndex);
-		const lastBotIndex = this._findLastBotMessageIndex(priorMessages);
-		return priorMessages.slice(lastBotIndex + 1).filter((msg) => !this._isBotMessage(msg));
+		const priorMessages = allMessages.slice(0, currentIndex).filter((msg) => msg.text?.trim());
+		if (!isChatLinked) {
+			return priorMessages;
+		}
+		const lastOwnIndex = this._findLastOwnMessageIndex(priorMessages);
+		return priorMessages.slice(lastOwnIndex + 1);
 	}
 
-	private _findLastBotMessageIndex(messages: SlackReplyMessage[]): number {
+	private _findLastOwnMessageIndex(messages: SlackReplyMessage[]): number {
 		for (let i = messages.length - 1; i >= 0; i--) {
-			if (this._isBotMessage(messages[i])) {
+			if (this._isOwnMessage(messages[i])) {
 				return i;
 			}
 		}
 		return -1;
 	}
 
-	private _isBotMessage(message: SlackReplyMessage): boolean {
+	private _isOwnMessage(message: SlackReplyMessage): boolean {
+		const botUserId = this._bot.getAdapter('slack').botUserId;
+		if (botUserId) {
+			return message.user === botUserId;
+		}
 		return !!message.bot_id || (message as { subtype?: string }).subtype === 'bot_message';
 	}
 
@@ -1175,10 +1298,11 @@ export class ProjectSlackBot {
 	}
 
 	private _formatThreadMessages(messages: SlackReplyMessage[], userNames: Map<string, string>): string {
+		const botUserId = this._bot.getAdapter('slack').botUserId;
 		return messages
 			.map((msg) => {
-				const name = msg.user ? userNames.get(msg.user) || msg.user : 'Unknown';
-				const text = (msg.text || '').replace(SLACK_MENTION_REGEX, '').trim();
+				const name = msg.user ? userNames.get(msg.user) || msg.user : msg.bot_profile?.name || 'Bot';
+				const text = botUserId ? stripSlackBotMentions(msg.text || '', botUserId) : (msg.text || '').trim();
 				return `${name}: ${text}`;
 			})
 			.join('\n');
@@ -1908,7 +2032,8 @@ class SlackService {
 			previous.autoCreateUsersEnabled !== next.autoCreateUsersEnabled ||
 			previous.autoCreateUsersDomains.join('\0') !== next.autoCreateUsersDomains.join('\0') ||
 			previous.modelSelection?.provider !== next.modelSelection?.provider ||
-			previous.modelSelection?.modelId !== next.modelSelection?.modelId
+			previous.modelSelection?.modelId !== next.modelSelection?.modelId ||
+			previous.modelSelection?.llmConfigId !== next.modelSelection?.llmConfigId
 		);
 	}
 }

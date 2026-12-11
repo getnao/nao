@@ -1,23 +1,42 @@
 import { getSlackChannelsSaveError, parseSlackChannels } from '@nao/shared/slack-channels';
-import { type AutomationEventTriggers, FEEDBACK_SOURCES, FEEDBACK_VOTES, type UserRole } from '@nao/shared/types';
+import {
+	FEEDBACK_SOURCES,
+	FEEDBACK_VOTES,
+	RUN_OUTCOMES,
+	SHARE_ROLES,
+	SHARE_VISIBILITY,
+	type UserRole,
+} from '@nao/shared/types';
 import { TRPCError } from '@trpc/server';
-import { CronExpressionParser } from 'cron-parser';
 import { z } from 'zod/v4';
 
-import { env } from '../env';
-import { AUTOMATION_JOB_NAME, startAutomationRun } from '../handlers/automation.handler';
-import type { AutomationWithSchedule, ProjectAutomationSummary } from '../queries/automation.queries';
+import { startAutomationRun } from '../handlers/automation.handler';
+import type {
+	AutomationWithAccess,
+	AutomationWithSchedule,
+	ProjectAutomationSummary,
+} from '../queries/automation.queries';
 import * as automationQueries from '../queries/automation.queries';
 import * as chatQueries from '../queries/chat.queries';
 import * as projectQueries from '../queries/project.queries';
 import * as scheduledJobQueries from '../queries/scheduled-job.queries';
 import { agentService } from '../services/agent';
+import {
+	assertAutomationsEnabled,
+	type AutomationActor,
+	createAutomation,
+	deleteAutomation,
+	getAutomationWithRuns,
+	listAutomations,
+	setAutomationActive,
+	setAutomationEnabled,
+	updateAutomation,
+} from '../services/automation.service';
 import { startAutomationEditChat } from '../services/automation-editor.service';
-import { canRoleReceiveChatFeedback } from '../services/automation-feedback-trigger.service';
-import { inferAutomationTitle } from '../services/automation-title';
+import { getAutomationShareSettings, saveAutomationShareSettings } from '../services/automation-share.service';
 import { naturalLanguageToCron } from '../services/cron-nlp';
 import { listShareableMembers } from '../services/project-sharing.service';
-import { nextCronTick } from '../services/scheduler.service';
+import { hasTableAccessOf, MISSING_TABLE_ACCESS_MESSAGE } from '../services/user-group-context-access.service';
 import { llmProviderSchema } from '../types/llm';
 import {
 	adminProtectedProcedure,
@@ -27,13 +46,6 @@ import {
 	cloudBillingProjectProcedure,
 	projectProtectedProcedure,
 } from './trpc';
-import { assertUserGroupFeatureForTrpc } from './user-group-feature-access';
-
-function assertAutomationsEnabled() {
-	if (!env.BETA_AUTOMATIONS_ENABLED) {
-		throw new TRPCError({ code: 'FORBIDDEN', message: 'Automations are disabled on this instance.' });
-	}
-}
 
 const automationProcedure = canSendProcedure.use(({ next }) => {
 	assertAutomationsEnabled();
@@ -67,10 +79,6 @@ const enablingAutomationBillingMiddleware = cloudBillingMiddleware<
 	{ project: { id: string; orgId: string | null } },
 	{ enabled?: boolean }
 >(({ project }, input) => ((input.enabled ?? true) ? { projectId: project.id, organizationId: project.orgId } : null));
-
-const automationToggleProcedure = automationProcedure
-	.input(setAutomationEnabledSchema)
-	.use(enablingAutomationBillingMiddleware);
 
 const integrationSchema = z
 	.object({
@@ -109,6 +117,11 @@ const integrationSchema = z
 	})
 	.default({});
 
+const runOutcomeTriggerSchema = z.object({
+	enabled: z.boolean().default(true),
+	outcomes: z.array(z.enum(RUN_OUTCOMES)).min(1, 'Pick at least one outcome.'),
+});
+
 const eventTriggersSchema = z
 	.object({
 		feedback: z
@@ -118,14 +131,10 @@ const eventTriggersSchema = z
 				sources: z.array(z.enum(FEEDBACK_SOURCES)).min(1, 'Pick at least one source.'),
 			})
 			.optional(),
+		test_run: runOutcomeTriggerSchema.optional(),
+		recommendation_run: runOutcomeTriggerSchema.optional(),
 	})
 	.default({});
-
-type AutomationTriggersInput = {
-	cron: string;
-	webhookEnabled: boolean;
-	eventTriggers: AutomationEventTriggers;
-};
 
 const writeAutomationSchema = z.object({
 	title: z.string().trim().min(1).max(255),
@@ -135,12 +144,23 @@ const writeAutomationSchema = z.object({
 	timezone: z.string().trim().max(100).optional(),
 	modelProvider: llmProviderSchema.optional(),
 	modelId: z.string().trim().min(1).optional(),
+	llmConfigId: z.string().trim().min(1).optional(),
 	enabled: z.boolean().default(true),
 	mcpEnabled: z.boolean().default(true),
 	mcpServers: z.array(z.string().trim().min(1)).optional(),
 	integrations: integrationSchema,
 	webhookEnabled: z.boolean().default(false),
 	eventTriggers: eventTriggersSchema,
+});
+
+const shareGrantSchema = z.object({ id: z.string(), role: z.enum(SHARE_ROLES) });
+
+const saveShareSettingsSchema = z.object({
+	id: z.string(),
+	visibility: z.enum(SHARE_VISIBILITY),
+	projectRole: z.enum(SHARE_ROLES).default('viewer'),
+	users: z.array(shareGrantSchema).default([]),
+	groups: z.array(shareGrantSchema).default([]),
 });
 
 const createAutomationSchema = writeAutomationSchema.extend({
@@ -150,8 +170,8 @@ const createAutomationSchema = writeAutomationSchema.extend({
 });
 
 export const automationRoutes = {
-	list: automationReadProcedure.query(async ({ ctx }) => {
-		return automationQueries.listAutomations(ctx.project.id, ctx.user.id);
+	list: projectProtectedProcedure.query(async ({ ctx }) => {
+		return listAutomations(toAutomationActor(ctx));
 	}),
 
 	feed: automationReadProcedure
@@ -160,40 +180,12 @@ export const automationRoutes = {
 			return automationQueries.listAutomationFeedRuns(ctx.project.id, ctx.user.id, input.limit);
 		}),
 
-	get: automationProcedure.input(z.object({ id: z.string() })).query(async ({ ctx, input }) => {
-		const automation = await automationQueries.getAutomation(ctx.project.id, ctx.user.id, input.id);
-		if (!automation) {
-			return null;
-		}
-		const runs = await automationQueries.listAutomationRuns(ctx.project.id, ctx.user.id, input.id);
-		return { automation, runs };
+	get: projectProtectedProcedure.input(z.object({ id: z.string() })).query(async ({ ctx, input }) => {
+		return getAutomationWithRuns(toAutomationActor(ctx), input.id);
 	}),
 
-	create: automationMutationProcedure.input(createAutomationSchema).mutation(async ({ ctx, input }) => {
-		await assertUserGroupFeatureForTrpc(ctx.project.id, ctx.user.id, 'automationCreation');
-		assertTriggers(input, ctx.userRole);
-		const { cron, enabled, title, editorChatId, ...promptInput } = input;
-		const modelSelection =
-			input.modelProvider && input.modelId
-				? { provider: input.modelProvider, modelId: input.modelId }
-				: undefined;
-		const resolvedTitle =
-			title?.trim() || (await inferAutomationTitle(ctx.project.id, ctx.user.id, input.prompt, modelSelection));
-		const automation = await automationQueries.createAutomation({
-			...promptInput,
-			title: resolvedTitle,
-			projectId: ctx.project.id,
-			userId: ctx.user.id,
-			scheduleDescription: input.scheduleDescription || null,
-			timezone: getServerTimezone(),
-			modelProvider: input.modelProvider || null,
-			modelId: input.modelId || null,
-			mcpServers: input.mcpServers,
-		});
-		if (editorChatId) {
-			await chatQueries.linkAutomationEditChat(editorChatId, ctx.user.id, automation);
-		}
-		return syncAutomationJob(automation, cron, enabled);
+	create: projectProtectedProcedure.input(createAutomationSchema).mutation(async ({ ctx, input }) => {
+		return createAutomation(toAutomationActor(ctx), input);
 	}),
 
 	startEditChat: automationProcedure
@@ -212,48 +204,24 @@ export const automationRoutes = {
 			return { chatId: await chatQueries.getLatestAutomationEditChatId(ctx.user.id, input.automationId) };
 		}),
 
-	update: automationProcedure
+	update: projectProtectedProcedure
 		.input(writeAutomationSchema.extend({ id: z.string() }))
-		.use(enablingAutomationBillingMiddleware)
 		.mutation(async ({ ctx, input }) => {
-			assertTriggers(input, ctx.userRole);
-			const { id, cron, enabled, ...data } = input;
-			const automation = await automationQueries.updateAutomation(ctx.project.id, ctx.user.id, id, {
-				...data,
-				scheduleDescription: data.scheduleDescription || null,
-				timezone: getServerTimezone(),
-				modelProvider: data.modelProvider || null,
-				modelId: data.modelId || null,
-				mcpServers: data.mcpServers,
-			});
-			if (!automation) {
-				return null;
-			}
-			return syncAutomationJob(automation, cron, enabled);
+			const { id, ...settings } = input;
+			return updateAutomation(toAutomationActor(ctx), id, settings);
 		}),
 
-	setEnabled: automationToggleProcedure.mutation(async ({ ctx, input }) => {
-		const automation = await automationQueries.getAutomation(ctx.project.id, ctx.user.id, input.id);
-		if (!automation) {
-			return null;
-		}
-		return syncAutomationJob(automation, automation.cron, input.enabled);
+	setEnabled: projectProtectedProcedure.input(setAutomationEnabledSchema).mutation(async ({ ctx, input }) => {
+		return setAutomationEnabled(toAutomationActor(ctx), input.id, input.enabled);
 	}),
 
-	delete: automationProcedure.input(z.object({ id: z.string() })).mutation(async ({ ctx, input }) => {
-		const automation = await automationQueries.getAutomation(ctx.project.id, ctx.user.id, input.id);
-		if (!automation) {
-			return { success: true };
-		}
-		if (automation.scheduledJobId) {
-			await scheduledJobQueries.deleteJob(automation.scheduledJobId);
-		}
-		await automationQueries.deleteAutomation(ctx.project.id, ctx.user.id, input.id);
+	delete: projectProtectedProcedure.input(z.object({ id: z.string() })).mutation(async ({ ctx, input }) => {
+		await deleteAutomation(toAutomationActor(ctx), input.id);
 		return { success: true };
 	}),
 
 	runNow: automationMutationProcedure.input(z.object({ id: z.string() })).mutation(async ({ ctx, input }) => {
-		const automation = await automationQueries.getAutomation(ctx.project.id, ctx.user.id, input.id);
+		const automation = await automationQueries.getAutomation(ctx.project.id, ctx.user.id, input.id, 'editor');
 		if (!automation) {
 			return null;
 		}
@@ -271,7 +239,7 @@ export const automationRoutes = {
 	 * (or any other status mismatch) can be unstuck from the UI.
 	 */
 	cancelRun: automationProcedure.input(z.object({ runId: z.string() })).mutation(async ({ ctx, input }) => {
-		const run = await automationQueries.getAutomationRunForUser(ctx.project.id, ctx.user.id, input.runId);
+		const run = await getEditableRun(ctx.project.id, ctx.user.id, input.runId);
 		if (!run) {
 			throw new TRPCError({ code: 'NOT_FOUND', message: `Automation run not found: ${input.runId}` });
 		}
@@ -283,7 +251,7 @@ export const automationRoutes = {
 			agentService.get(run.chatId)?.stop();
 		}
 		const updated = await automationQueries.cancelAutomationRun(input.runId);
-		const fresh = await automationQueries.getAutomationRunForUser(ctx.project.id, ctx.user.id, input.runId);
+		const fresh = await automationQueries.getProjectAutomationRun(ctx.project.id, input.runId);
 		if (!fresh) {
 			throw new TRPCError({ code: 'NOT_FOUND', message: `Automation run not found: ${input.runId}` });
 		}
@@ -294,13 +262,20 @@ export const automationRoutes = {
 		return automationQueries.countUnreadAutomationRuns(ctx.project.id, ctx.user.id);
 	}),
 
-	markRunRead: automationReadProcedure.input(z.object({ runId: z.string() })).mutation(async ({ ctx, input }) => {
-		const marked = await automationQueries.markAutomationRunRead(ctx.project.id, ctx.user.id, input.runId);
-		if (!marked) {
-			throw new TRPCError({ code: 'NOT_FOUND', message: `Automation run not found: ${input.runId}` });
-		}
-		return { success: true as const };
-	}),
+	markRunRead: automationReadProcedure
+		.input(z.object({ runId: z.string(), read: z.boolean().default(true) }))
+		.mutation(async ({ ctx, input }) => {
+			const marked = await automationQueries.markAutomationRunRead(
+				ctx.project.id,
+				ctx.user.id,
+				input.runId,
+				input.read,
+			);
+			if (!marked) {
+				throw new TRPCError({ code: 'NOT_FOUND', message: `Automation run not found: ${input.runId}` });
+			}
+			return { success: true as const };
+		}),
 
 	markAllRunsRead: automationReadProcedure.mutation(async ({ ctx }) => {
 		await automationQueries.markAllAutomationRunsRead(ctx.project.id, ctx.user.id);
@@ -313,6 +288,22 @@ export const automationRoutes = {
 			const cron = await naturalLanguageToCron(ctx.project.id, ctx.user.id, input.text);
 			return { cron };
 		}),
+
+	getShareSettings: automationReadProcedure.input(z.object({ id: z.string() })).query(async ({ ctx, input }) => {
+		const automation = await getAutomationToShare(ctx, input.id);
+		return getAutomationShareSettings(automation, toShareActor(ctx));
+	}),
+
+	saveShareSettings: automationProcedure.input(saveShareSettingsSchema).mutation(async ({ ctx, input }) => {
+		const { id, ...change } = input;
+		const automation = await getAutomationToShare(ctx, id);
+		await saveAutomationShareSettings(automation, toShareActor(ctx), change);
+		return { success: true as const };
+	}),
+
+	listShareCandidates: automationProcedure.query(async ({ ctx }) => {
+		return listShareableMembers(ctx.project.id, ctx.user.id);
+	}),
 
 	listEmailRecipients: automationProcedure.query(async ({ ctx }) => {
 		const members = await listShareableMembers(ctx.project.id, ctx.user.id);
@@ -328,7 +319,7 @@ export const automationRoutes = {
 		.use(enablingAutomationBillingMiddleware)
 		.mutation(async ({ ctx, input }) => {
 			const automation = await getProjectAutomationOrThrow(ctx.project.id, input.id);
-			return setAutomationActive(automation, input.enabled);
+			return setAutomationActive(automation, input.enabled, ctx.userRole);
 		}),
 
 	transferOwnership: automationAdminProcedure
@@ -338,7 +329,7 @@ export const automationRoutes = {
 			if (automation.userId === input.newOwnerId) {
 				return { success: true as const };
 			}
-			await assertCanOwnAutomation(ctx.project.id, input.newOwnerId);
+			await assertCanOwnAutomation(ctx.project.id, input.newOwnerId, automation.userId);
 			await automationQueries.transferAutomationOwnership(automation.id, input.newOwnerId);
 			return { success: true as const };
 		}),
@@ -354,7 +345,7 @@ export const automationRoutes = {
 			if (input.fromUserId === input.recipientId) {
 				return { transferredCount: 0 };
 			}
-			await assertCanOwnAutomation(ctx.project.id, input.recipientId);
+			await assertCanOwnAutomation(ctx.project.id, input.recipientId, input.fromUserId);
 			const transferredCount = await automationQueries.transferProjectAutomationsOfUser(
 				ctx.project.id,
 				input.fromUserId,
@@ -390,6 +381,41 @@ async function listProjectAutomationsWithOwnerAccess(
 	}));
 }
 
+type AutomationRequestContext = {
+	user: { id: string; name: string };
+	userRole: UserRole | null;
+	project: { id: string };
+};
+
+/** Admins manage the sharing of every automation of the project; others need to see it. */
+async function getAutomationToShare(ctx: AutomationRequestContext, id: string): Promise<AutomationWithAccess> {
+	const automation = await automationQueries.getAutomation(ctx.project.id, ctx.user.id, id, 'viewer');
+	if (automation) {
+		return automation;
+	}
+	const projectAutomation =
+		ctx.userRole === 'admin' && (await automationQueries.getProjectAutomation(ctx.project.id, id));
+	if (!projectAutomation) {
+		throw new TRPCError({ code: 'NOT_FOUND', message: `Automation not found: ${id}` });
+	}
+	return { ...projectAutomation, accessRole: 'viewer' };
+}
+
+function toAutomationActor(ctx: AutomationRequestContext): AutomationActor {
+	return { userId: ctx.user.id, projectId: ctx.project.id, role: ctx.userRole };
+}
+
+function toShareActor(ctx: AutomationRequestContext) {
+	return { id: ctx.user.id, name: ctx.user.name, role: ctx.userRole, projectId: ctx.project.id };
+}
+
+/** A run can be cancelled by whoever may edit its automation. */
+async function getEditableRun(projectId: string, userId: string, runId: string) {
+	const run = await automationQueries.getProjectAutomationRun(projectId, runId);
+	const automation = run && (await automationQueries.getAutomation(projectId, userId, run.automationId, 'editor'));
+	return automation ? run : null;
+}
+
 async function getProjectAutomationOrThrow(projectId: string, id: string): Promise<AutomationWithSchedule> {
 	const automation = await automationQueries.getProjectAutomation(projectId, id);
 	if (!automation) {
@@ -398,25 +424,7 @@ async function getProjectAutomationOrThrow(projectId: string, id: string): Promi
 	return automation;
 }
 
-/**
- * Scheduled automations are paused through their job, which also blocks the webhook and nao events.
- * Unscheduled automations have no job, so their webhook and nao events are the on/off switch. Resuming
- * re-enables the configured nao events, and the webhook only when no nao event is configured.
- */
-async function setAutomationActive(
-	automation: AutomationWithSchedule,
-	active: boolean,
-): Promise<AutomationWithSchedule> {
-	if (automation.cron) {
-		return syncAutomationJob(automation, automation.cron, active);
-	}
-	const eventTriggers = setEventTriggersEnabled(automation.eventTriggers, active);
-	const webhookEnabled = active && Object.keys(eventTriggers).length === 0;
-	await automationQueries.setAutomationEventTriggers(automation.id, { webhookEnabled, eventTriggers });
-	return { ...automation, webhookEnabled, eventTriggers };
-}
-
-async function assertCanOwnAutomation(projectId: string, userId: string): Promise<void> {
+async function assertCanOwnAutomation(projectId: string, userId: string, previousOwnerId: string): Promise<void> {
 	const role = await projectQueries.getUserRoleInProject(projectId, userId);
 	if (!role) {
 		throw new TRPCError({ code: 'BAD_REQUEST', message: 'The new owner must have access to this project.' });
@@ -424,93 +432,7 @@ async function assertCanOwnAutomation(projectId: string, userId: string): Promis
 	if (role === 'viewer') {
 		throw new TRPCError({ code: 'BAD_REQUEST', message: 'Viewers cannot own automations.' });
 	}
-}
-
-/**
- * Reconciles an automation's schedule trigger with its linked scheduled job.
- * An empty cron means the automation has no schedule trigger (e.g. it only
- * runs via webhook), so any existing job is removed and the link cleared.
- */
-async function syncAutomationJob(
-	automation: Pick<AutomationWithSchedule, 'id'>,
-	cron: string,
-	enabled: boolean,
-): Promise<AutomationWithSchedule> {
-	const trimmedCron = cron.trim();
-	if (!trimmedCron) {
-		return removeAutomationSchedule(automation.id);
+	if (!(await hasTableAccessOf(projectId, previousOwnerId, userId))) {
+		throw new TRPCError({ code: 'BAD_REQUEST', message: MISSING_TABLE_ACCESS_MESSAGE });
 	}
-
-	assertValidCron(trimmedCron);
-	const uniqueKey = automationQueries.automationJobUniqueKey(automation.id);
-	const runAt = nextCronTick(trimmedCron, new Date());
-	if (!runAt) {
-		throw new Error(`Invalid cron expression: ${trimmedCron}`);
-	}
-
-	const job = await scheduledJobQueries.upsertRecurringJob({
-		name: AUTOMATION_JOB_NAME,
-		cron: trimmedCron,
-		uniqueKey,
-		payload: { automationId: automation.id },
-		runAt,
-		status: enabled ? 'pending' : 'paused',
-		resetRunAtOnConflict: true,
-	});
-
-	await automationQueries.linkAutomationJob(automation.id, job.id);
-	const linked = await automationQueries.getAutomationById(automation.id);
-	if (!linked) {
-		throw new Error(`Automation not found after scheduling: ${automation.id}`);
-	}
-	return linked;
-}
-
-async function removeAutomationSchedule(automationId: string): Promise<AutomationWithSchedule> {
-	const current = await automationQueries.getAutomationById(automationId);
-	if (current?.scheduledJobId) {
-		await scheduledJobQueries.deleteJob(current.scheduledJobId);
-		await automationQueries.linkAutomationJob(automationId, null);
-	}
-	const cleared = await automationQueries.getAutomationById(automationId);
-	if (!cleared) {
-		throw new Error(`Automation not found after scheduling: ${automationId}`);
-	}
-	return cleared;
-}
-
-function assertTriggers(
-	{ cron, webhookEnabled, eventTriggers }: AutomationTriggersInput,
-	userRole: UserRole | null,
-): void {
-	if (!cron.trim() && !webhookEnabled && !hasEnabledEventTrigger(eventTriggers)) {
-		throw new TRPCError({ code: 'BAD_REQUEST', message: 'Add at least one trigger.' });
-	}
-	if (cron.trim()) {
-		assertValidCron(cron.trim());
-	}
-	if (eventTriggers.feedback?.sources.includes('chat') && !canRoleReceiveChatFeedback(userRole)) {
-		throw new TRPCError({
-			code: 'FORBIDDEN',
-			message: 'Only admins and context admins can trigger automations on chat feedback.',
-		});
-	}
-}
-
-function hasEnabledEventTrigger(eventTriggers: AutomationEventTriggers): boolean {
-	return Object.values(eventTriggers).some((trigger) => trigger?.enabled);
-}
-
-function setEventTriggersEnabled(eventTriggers: AutomationEventTriggers, enabled: boolean): AutomationEventTriggers {
-	return Object.fromEntries(
-		Object.entries(eventTriggers).map(([eventType, trigger]) => [eventType, { ...trigger, enabled }]),
-	);
-}
-
-function assertValidCron(cron: string): void {
-	CronExpressionParser.parse(cron);
-}
-
-function getServerTimezone(): string {
-	return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 }

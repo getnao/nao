@@ -45,6 +45,7 @@ export async function* runSubagent(
 		messages: buildMessages(definition.systemPrompt(context), prompt, model),
 		tools: definition.tools,
 		stopWhen: stepCountIs(definition.maxSteps),
+		prepareStep: ({ stepNumber }) => (isLastStep(stepNumber, definition) ? { toolChoice: 'none' } : {}),
 		maxOutputTokens,
 		temperature: callSettings.temperature,
 		topP: callSettings.topP,
@@ -124,6 +125,11 @@ class SubagentProgress {
 	}
 }
 
+/** The last step cannot call tools, so the subagent always ends with a report built from what it read. */
+function isLastStep(stepNumber: number, definition: SubagentDefinition): boolean {
+	return stepNumber === definition.maxSteps - 1;
+}
+
 function buildMessages(systemPrompt: string, prompt: string, model: SubagentModel): ModelMessage[] {
 	const instructions = cachedSystemInstructions(systemPrompt, model.selection);
 	const systemMessage: ModelMessage =
@@ -152,6 +158,7 @@ function trackInference(context: ToolContext, model: SubagentModel, usage: Token
 		chatId: context.chatId,
 		llmProvider: model.selection.provider,
 		llmModelId: model.selection.modelId,
+		llmConfigId: model.selection.llmConfigId,
 		...usage,
 	});
 }

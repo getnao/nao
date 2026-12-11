@@ -107,4 +107,17 @@ describe('automation owner project access', () => {
 			billingAccessVerifiedProjectId: 'project-1',
 		});
 	});
+
+	it('skips a paused automation without starting a run', async () => {
+		mocks.getAutomationById.mockResolvedValue({
+			id: 'automation-1',
+			projectId: 'project-1',
+			userId: 'removed-owner',
+			enabled: false,
+		});
+
+		await expect(automationHandler({ automationId: 'automation-1' })).resolves.toBeUndefined();
+
+		expect(mocks.createAutomationRun).not.toHaveBeenCalled();
+	});
 });

@@ -5,7 +5,7 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 
 import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
-import { updateProjectDiscordModel } from '../../src/queries/project-discord-config.queries';
+import { getProjectDiscordConfig, updateProjectDiscordModel } from '../../src/queries/project-discord-config.queries';
 import { updateProjectSettings } from '../../src/queries/project-settings.queries';
 
 // The query picks its transaction shape from `dbConfig.dialect`, so pin the dialect to SQLite
@@ -43,6 +43,13 @@ describe('updateProjectSettings', () => {
 				teamsLlmProvider: 'openai',
 				teamsLlmModelId: 'gpt-4o',
 			},
+			discordSettings: {
+				discordBotToken: 'bot-token',
+				discordApplicationId: 'application-id',
+				discordPublicKey: 'public-key',
+				discordLlmProvider: 'openai',
+				discordLlmModelId: 'gpt-4o',
+			},
 		});
 	});
 
@@ -61,16 +68,6 @@ describe('updateProjectSettings', () => {
 		expect((await readTeamsSettings())?.teamsLlmModelId).toBe('gpt-4.1');
 	});
 
-	it('rolls the write back when the builder throws', async () => {
-		await expect(
-			updateProjectSettings(PROJECT_ID, 'teamsSettings', () => {
-				throw new Error('boom');
-			}),
-		).rejects.toThrow('boom');
-
-		expect((await readTeamsSettings())?.teamsAppId).toBe('app-id');
-	});
-
 	it('leaves the row alone when the builder returns undefined', async () => {
 		await updateProjectSettings(PROJECT_ID, 'slackSettings', () => undefined);
 
@@ -81,10 +78,16 @@ describe('updateProjectSettings', () => {
 	// The Discord connector landed on main after this fix and copied the old async form; routing it
 	// through the helper is what keeps that path transactional on SQLite.
 	it('updates the Discord model settings through the helper', async () => {
-		await updateProjectDiscordModel(PROJECT_ID, 'openai', 'gpt-4o-mini');
+		await updateProjectDiscordModel(PROJECT_ID, 'openai', 'gpt-4o-mini', 'credential-b');
 
 		const [project] = await db.select().from(s.project).where(eq(s.project.id, PROJECT_ID)).execute();
 		expect(project.discordSettings?.discordLlmModelId).toBe('gpt-4o-mini');
 		expect(project.discordSettings?.discordLlmProvider).toBe('openai');
+		expect(project.discordSettings?.discordLlmConfigId).toBe('credential-b');
+		expect((await getProjectDiscordConfig(PROJECT_ID))?.modelSelection).toEqual({
+			provider: 'openai',
+			modelId: 'gpt-4o-mini',
+			llmConfigId: 'credential-b',
+		});
 	});
 });

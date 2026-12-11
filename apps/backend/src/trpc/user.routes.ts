@@ -1,8 +1,9 @@
-import { TOOL_CALL_DENSITIES } from '@nao/shared/types';
+import { CHAT_PANEL_SECTIONS, SIDEBAR_MODES, TOOL_CALL_DENSITIES } from '@nao/shared/types';
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod/v4';
 
 import { env } from '../env';
+import * as groupsConfigQueries from '../queries/groups-config.queries';
 import * as memoryQueries from '../queries/memory';
 import * as projectQueries from '../queries/project.queries';
 import * as discordConfigQueries from '../queries/project-discord-config.queries';
@@ -14,10 +15,13 @@ import { cleanupContextWorktree } from '../services/context-explorer-git.service
 import { discordService } from '../services/discord';
 import { canUseDiscordInProject } from '../services/discord-helpers';
 import { dismissGithubStarPrompt, shouldShowGithubStarPrompt } from '../services/github-star-prompt.service';
+import { CODE_MANAGED_GROUPS_MESSAGE } from '../services/groups-config-apply.service';
 import { addProjectMember } from '../services/membership.service';
+import { syncOrganizationSeats } from '../services/organization-seat.service';
 import { posthog, PostHogEvent } from '../services/posthog';
-import { addTeamMember } from '../services/team-member';
+import { addTeamMembers } from '../services/team-member';
 import { validateAssignableUserGroupIds } from '../services/user-group-availability.service';
+import { teamMembersInputSchema } from '../types/team-member';
 import type { StoredUserPreferences } from '../types/usage';
 import { type DiscordLinkTokenPayload, verifyDiscordLinkToken } from '../utils/discord-link-token';
 import { buildUserAddedEmail } from '../utils/email-builders';
@@ -79,6 +83,9 @@ export const userRoutes = {
 
 			if (input.newRole && input.newRole !== previousRole) {
 				await projectQueries.updateProjectMemberRole(ctx.project.id, input.userId, input.newRole);
+				if (ctx.project.orgId) {
+					await syncOrganizationSeats(ctx.project.orgId);
+				}
 				const nextRole = await projectQueries.getUserRoleInProject(ctx.project.id, input.userId);
 				if (
 					ctx.project.path &&
@@ -97,8 +104,7 @@ export const userRoutes = {
 	addUserToProject: adminProtectedProcedure
 		.input(
 			z.object({
-				email: z.string().min(1),
-				name: z.string().min(1).optional(),
+				members: teamMembersInputSchema,
 				groupIds: z.array(z.string().min(1)).max(100).default([]),
 			}),
 		)
@@ -106,12 +112,14 @@ export const userRoutes = {
 			const projectId = ctx.project.id;
 			const groupIds = unique(input.groupIds);
 			if (groupIds.length > 0) {
+				if (await groupsConfigQueries.isGroupsConfigManaged(projectId)) {
+					throw new TRPCError({ code: 'FORBIDDEN', message: CODE_MANAGED_GROUPS_MESSAGE });
+				}
 				await handleUserGroupQuery(() => validateAssignableUserGroupIds(projectId, groupIds));
 			}
 
-			return addTeamMember({
-				email: input.email,
-				name: input.name,
+			return addTeamMembers({
+				members: input.members,
 				checkExisting: async (userId) => !!(await projectQueries.getProjectMember(projectId, userId)),
 				addMember: async (userId) => {
 					await addProjectMember({ userId, projectId, role: env.DEFAULT_USER_ROLE }, groupIds);
@@ -129,6 +137,12 @@ export const userRoutes = {
 		.input(
 			z.object({
 				toolCallDensity: z.enum(TOOL_CALL_DENSITIES).optional(),
+				sidebarMode: z.enum(SIDEBAR_MODES).optional(),
+				chatPanelSections: z
+					.array(z.enum(CHAT_PANEL_SECTIONS))
+					.max(CHAT_PANEL_SECTIONS.length)
+					.refine((sections) => new Set(sections).size === sections.length, 'Sections must be unique')
+					.optional(),
 			}),
 		)
 		.mutation(async ({ input, ctx }) => {

@@ -15,25 +15,29 @@ const mocks = vi.hoisted(() => {
 		configurable: true,
 		value: vi.fn(() => 'blob:test'),
 	});
-	const trpcHandler: ProxyHandler<object> = {
-		get: (_target, property) => {
-			if (property === 'queryOptions') {
-				return () => ({ queryKey: [], queryFn: async () => null, enabled: false });
-			}
-			if (property === 'mutationOptions') {
-				return () => ({ mutationFn: async () => ({}) });
-			}
-			if (property === 'queryKey') {
-				return (input: unknown) => ['trpc-query', input];
-			}
-			return new Proxy({}, trpcHandler);
-		},
-	};
+	const trpcProxy = (path: string[]): object =>
+		new Proxy(
+			{},
+			{
+				get: (_target, property) => {
+					if (property === 'queryOptions') {
+						return () => ({ queryKey: path, queryFn: async () => null, enabled: false });
+					}
+					if (property === 'mutationOptions') {
+						return () => ({ mutationFn: async () => ({}) });
+					}
+					if (property === 'queryKey') {
+						return (input: unknown) => ['trpc-query', input];
+					}
+					return trpcProxy([...path, String(property)]);
+				},
+			},
+		);
 
 	return {
 		contextChatId: undefined as string | undefined,
 		setChat: vi.fn(),
-		trpc: new Proxy({}, trpcHandler),
+		trpc: trpcProxy([]),
 		useChatQuery: vi.fn((_query: { chatId?: string }): { data?: { messages: unknown[] }; isLoading?: boolean } => ({
 			data: undefined,
 		})),
@@ -45,7 +49,10 @@ vi.mock('@/hooks/use-chat-id', () => ({
 }));
 
 vi.mock('@/queries/use-chat-query', () => ({
-	useChatQuery: mocks.useChatQuery,
+	useChatQuery: ({ chatId, select }: { chatId?: string; select?: (chat: { messages: unknown[] }) => unknown }) => {
+		const result = mocks.useChatQuery({ chatId });
+		return select && result.data ? { ...result, data: select(result.data) } : result;
+	},
 	useSetChat: () => mocks.setChat,
 }));
 
@@ -69,9 +76,12 @@ describe('useSyncMessages', () => {
 			setMessages: vi.fn(),
 		} as unknown as AgentState;
 
-		renderHook(() => useSyncMessages({ agent }));
+		const { unmount } = renderHook(() => useSyncMessages({ agent }));
 
 		expect(mocks.useChatQuery).toHaveBeenCalledWith({ chatId: 'onboarding-chat' });
+		expect(mocks.setChat).not.toHaveBeenCalled();
+
+		unmount();
 		expect(mocks.setChat).toHaveBeenCalledWith({ chatId: 'onboarding-chat' }, expect.any(Function));
 	});
 
@@ -242,15 +252,123 @@ describe('useAgent chat activity', () => {
 		await waitFor(() => expect(result.current.isRunning).toBe(true));
 		expect(chatActivityStore.getActivity('idle-chat').running).toBe(false);
 	});
+
+	it('keeps the answer of a panel running when its chat opens in full', async () => {
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(() => new Promise<Response>(() => {})),
+		);
+		openChat('running-chat', answered);
+		const panel = renderAgent(new QueryClient(), { disableNavigation: true });
+		void panel.result.current.queueOrSendMessage({ text: 'And costs?' });
+		await waitFor(() => expect(panel.result.current.isRunning).toBe(true));
+		panel.unmount();
+
+		const { result } = renderAgent();
+
+		expect(result.current.isRunning).toBe(true);
+	});
+
+	it('sends the mentions of a message queued in a panel once its chat opens in full', async () => {
+		const firstAnswer = deferred<Response>();
+		const fetchMock = vi
+			.fn<typeof fetch>()
+			.mockReturnValueOnce(firstAnswer.promise)
+			.mockReturnValue(new Promise<Response>(() => {}));
+		vi.stubGlobal('fetch', fetchMock);
+		openChat('running-chat', answered);
+		const panel = renderAgent(new QueryClient(), { disableNavigation: true });
+		void panel.result.current.queueOrSendMessage({ text: 'And costs?' });
+		await waitFor(() => expect(panel.result.current.isRunning).toBe(true));
+		const mention = { id: 'orders', label: 'orders' };
+		panel.result.current.setMentions([mention]);
+		await panel.result.current.queueOrSendMessage({ text: 'And margins?' });
+		panel.unmount();
+		renderAgent();
+
+		firstAnswer.resolve(toEventStreamResponse([{ type: 'start', messageId: 'costs-answer' }, { type: 'finish' }]));
+
+		await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+		expect(JSON.parse(String(fetchMock.mock.calls[1][1]?.body)).mentions).toEqual([mention]);
+	});
+
+	it('releases the agent of a closed panel once its answer ends', async () => {
+		const answer = deferred<Response>();
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(() => answer.promise),
+		);
+		openChat('running-chat', answered);
+		const panel = renderAgent(new QueryClient(), { disableNavigation: true });
+		void panel.result.current.queueOrSendMessage({ text: 'And costs?' });
+		await waitFor(() => expect(panel.result.current.isRunning).toBe(true));
+		panel.unmount();
+		expect(agentService.getAgent('running-chat')).toBeDefined();
+
+		answer.resolve(toEventStreamResponse([{ type: 'start', messageId: 'costs-answer' }, { type: 'finish' }]));
+
+		await waitFor(() => expect(agentService.getAgent('running-chat')).toBeUndefined());
+	});
 });
+
+describe('useAgent model pin', () => {
+	const opus = { provider: 'anthropic' as const, modelId: 'claude-opus' };
+	const lastReset = '2026-12-10T09:00:00.000Z';
+
+	afterEach(() => {
+		localStorage.removeItem('nao-selected-model');
+	});
+
+	it.each([
+		{ case: 'no reset ever happened', pinsResetAt: null, pin: opus, kept: true },
+		{
+			case: 'the pin follows the last reset',
+			pinsResetAt: lastReset,
+			pin: { ...opus, pinsResetAt: lastReset },
+			kept: true,
+		},
+		{ case: 'the pin predates any reset', pinsResetAt: lastReset, pin: opus, kept: false },
+		{
+			case: 'the pin follows an older reset',
+			pinsResetAt: lastReset,
+			pin: { ...opus, pinsResetAt: '2026-11-01T09:00:00.000Z' },
+			kept: false,
+		},
+	])('keeps the picked model only when it was picked after the last reset: $case', ({ pinsResetAt, pin, kept }) => {
+		localStorage.setItem('nao-selected-model', JSON.stringify(pin));
+		const { result } = renderAgent(projectQueryClient(pinsResetAt));
+
+		expect(result.current.usesDefaultModel).toBe(!kept);
+		if (kept) {
+			expect(result.current.selectedModel).toEqual(opus);
+		}
+	});
+
+	it('lets the user pick a model again after a reset', async () => {
+		localStorage.setItem('nao-selected-model', JSON.stringify(opus));
+		const { result } = renderAgent(projectQueryClient(lastReset));
+		expect(result.current.usesDefaultModel).toBe(true);
+
+		result.current.setSelectedModel(opus);
+
+		await waitFor(() => expect(result.current.selectedModel).toEqual(opus));
+		expect(JSON.parse(localStorage.getItem('nao-selected-model')!)).toEqual({ ...opus, pinsResetAt: lastReset });
+	});
+});
+
+function projectQueryClient(pinsResetAt: string | null) {
+	const queryClient = new QueryClient();
+	queryClient.setQueryData(['project', 'getCurrent'], { id: 'project-1', pinsResetAt });
+	return queryClient;
+}
 
 function openChat(chatId: string, messages: unknown[]) {
 	mocks.contextChatId = chatId;
 	mocks.useChatQuery.mockReturnValue({ data: { messages }, isLoading: false });
 }
 
-function renderAgent(queryClient = new QueryClient()) {
-	return renderHook(() => useAgent(), {
+function renderAgent(queryClient = new QueryClient(), options?: Parameters<typeof useAgent>[0]) {
+	return renderHook(() => useAgent(options), {
 		wrapper: ({ children }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>,
 	});
 }

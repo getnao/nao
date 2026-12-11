@@ -25,7 +25,6 @@ vi.mock('@/components/highlight-bubble', () => ({
 	HighlightBubble: () => <div>Ask selection</div>,
 }));
 vi.mock('@/components/story-ask-bar', () => ({
-	STORY_ASK_BAR_INSET_STYLE: {},
 	StoryAskBar: () => <div>Ask bar</div>,
 }));
 vi.mock('@/components/side-panel/side-panel', () => ({ SidePanel: () => null }));
@@ -91,7 +90,7 @@ vi.mock('@/hooks/use-track-view-duration', () => ({ useTrackViewDuration: vi.fn(
 vi.mock('@/hooks/use-story-edit-session', () => ({
 	useStoryEditSession: () => ({
 		otherEditorName: null,
-		ownEditElsewhere: null,
+		ownEdit: null,
 		isLockedByOthers: false,
 		canEdit: true,
 		updatedByName: null,

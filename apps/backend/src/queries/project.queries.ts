@@ -6,17 +6,17 @@ import {
 	ALL_SKILLS_ACCESS,
 	type CustomBoundarySet,
 	DEFAULT_TOOL_CALL_DENSITY_POLICY,
+	DEFAULT_USER_GROUP_FEATURES,
 	DEFAULT_USER_GROUP_NAME,
 	type DefaultModelSettings,
 	type MapSettings,
 	serializeUserGroupConfig,
 	serializeUserGroupContextAccess,
 	SYSTEM_EXAMPLE_PROJECT_ID,
-	USER_GROUP_FEATURES,
 } from '@nao/shared';
 import { DEFAULT_DATE_FORMAT_SETTINGS, type DisplaySettings } from '@nao/shared/date';
 import type { SidebarMenu } from '@nao/shared/sidebar-menu';
-import type { UpdatedAtFilter, UserRole } from '@nao/shared/types';
+import type { LlmAccessMode, UpdatedAtFilter, UserRole } from '@nao/shared/types';
 import {
 	and,
 	asc,
@@ -39,14 +39,17 @@ import type { AgentSettings, DBProject, DBProjectMember, NewProject, NewProjectM
 import s from '../db/abstractSchema';
 import { db, type DBExecutor, type DBTransaction, type Lockable } from '../db/db';
 import dbConfig, { Dialect } from '../db/dbConfig';
-import { isCloud } from '../env';
+import { rows, runSteps, runStepsInTransaction, runStepsSync, type Steps, write } from '../db/query-steps';
+import { env, isCloud } from '../env';
 import { getActiveProjectPaths, isSelfHostedMultiProjectEnabled } from '../services/multi-project.service';
 import type { ListProjectChatsResponse, ProjectChatsFacetKey, UserWithRole } from '../types/project';
 import { HandlerError } from '../utils/error';
+import { toContainsLikePattern } from '../utils/like-pattern';
 import { isOpenProject } from '../utils/open-projects';
 import { getDefaultProjectPath } from '../utils/project-paths';
 import { createCostLookup, TOTAL_COST_EXPR } from './usage.queries';
-import { userMemberStatus } from './user.queries';
+import { userHasPassword, userMemberStatus } from './user.queries';
+import { getImpersonatedGroupIds } from './user-group-impersonation.queries';
 
 export interface UserProjectWithRole {
 	project: DBProject;
@@ -57,6 +60,7 @@ export type ProjectAccessSource = 'project' | 'organization' | 'both';
 
 export interface UserWithProjectAccessDetails extends UserWithRole {
 	source: ProjectAccessSource;
+	hasPassword: boolean;
 }
 
 export const getProjectByPath = async (path: string): Promise<DBProject | null> => {
@@ -67,6 +71,11 @@ export const getProjectByPath = async (path: string): Promise<DBProject | null> 
 export const getProjectById = async (id: string): Promise<DBProject | null> => {
 	const [project] = await db.select().from(s.project).where(eq(s.project.id, id)).execute();
 	return project ?? null;
+};
+
+export const listProjectIds = async (): Promise<string[]> => {
+	const projects = await db.select({ id: s.project.id }).from(s.project).execute();
+	return projects.map((project) => project.id);
 };
 
 export const getProjectByOrgAndName = async (orgId: string, name: string): Promise<DBProject | null> => {
@@ -119,17 +128,42 @@ export const setProjectMemoryEnabled = async (projectId: string, memoryEnabled: 
 	await updateAgentSettings(projectId, { memoryEnabled });
 };
 
-export const createProject = async (project: NewProject, transaction?: DBTransaction): Promise<DBProject> => {
+export const createProject = async (project: NewProject): Promise<DBProject> =>
+	runStepsInTransaction(() => createProjectSteps(project));
+
+export function* createProjectSteps(project: NewProject): Steps<DBProject> {
 	if (isCloud && !project.orgId) {
 		throw new Error('Cloud projects must belong to an organization.');
 	}
-	return transaction
-		? createProjectWithDefaultGroup(project, transaction)
-		: db.transaction((tx) => createProjectWithDefaultGroup(project, tx));
-};
+	return yield* createProjectWithDefaultGroupSteps(project);
+}
 
 export const deleteProject = async (projectId: string): Promise<void> => {
 	await db.delete(s.project).where(eq(s.project.id, projectId)).execute();
+};
+
+export const updateProjectDeactivatedAt = async (projectId: string, deactivatedAt: Date | null): Promise<void> => {
+	await db.update(s.project).set({ deactivatedAt }).where(eq(s.project.id, projectId)).execute();
+};
+
+/** A cloud project is deactivated from the backoffice, on its own or through its organization. */
+export const isProjectDeactivated = async (projectId: string): Promise<boolean> => {
+	if (env.NAO_MODE !== 'cloud') {
+		return false;
+	}
+	const [project] = await db
+		.select({ id: s.project.id })
+		.from(s.project)
+		.leftJoin(s.organization, eq(s.organization.id, s.project.orgId))
+		.where(
+			and(
+				eq(s.project.id, projectId),
+				or(isNotNull(s.project.deactivatedAt), isNotNull(s.organization.deactivatedAt)),
+			),
+		)
+		.limit(1)
+		.execute();
+	return Boolean(project);
 };
 
 export const getProjectMember = async (projectId: string, userId: string): Promise<DBProjectMember | null> => {
@@ -179,7 +213,7 @@ export const listProjectMembershipsForUser = async (
 		.execute();
 };
 
-/** `includeInactive` also returns self-hosted projects the instance no longer serves, for cleanups. */
+/** `includeInactive` also returns deactivated projects and self-hosted ones the instance no longer serves, for cleanups. */
 export type ListUserProjectsOptions = { includeInactive?: boolean };
 
 export const listUserProjectsWithRoles = async (
@@ -198,7 +232,7 @@ export const listUserProjectsWithRoles = async (
 			and(
 				ne(s.project.id, SYSTEM_EXAMPLE_PROJECT_ID),
 				or(eq(s.projectMember.userId, userId), eq(s.orgMember.userId, userId)),
-				includeInactive ? undefined : await selfHostedActiveProjectsFilter(),
+				includeInactive ? undefined : await activeProjectsFilter(),
 			),
 		)
 		.orderBy(asc(s.project.name))
@@ -206,11 +240,27 @@ export const listUserProjectsWithRoles = async (
 	return results;
 };
 
+async function activeProjectsFilter(): Promise<SQL | undefined> {
+	return and(notDeactivatedProjectsFilter(), await selfHostedServedProjectsFilter());
+}
+
+function notDeactivatedProjectsFilter(): SQL | undefined {
+	return and(
+		isNull(s.project.deactivatedAt),
+		notExists(
+			db
+				.select({ id: s.organization.id })
+				.from(s.organization)
+				.where(and(eq(s.organization.id, s.project.orgId), isNotNull(s.organization.deactivatedAt))),
+		),
+	);
+}
+
 /**
  * Self-hosted instances only list the projects they currently serve, so projects whose path was
  * removed, or that a lapsed multi-project license no longer covers, stay hidden.
  */
-async function selfHostedActiveProjectsFilter(): Promise<SQL | undefined> {
+async function selfHostedServedProjectsFilter(): Promise<SQL | undefined> {
 	if (isCloud) {
 		return undefined;
 	}
@@ -223,7 +273,19 @@ export const listUserProjects = async (userId: string, options?: ListUserProject
 	return results.map((r) => r.project);
 };
 
+/** An admin impersonating user groups acts as a regular member until they stop. */
 export const getUserRoleInProject = async (projectId: string, userId: string): Promise<UserRole | null> => {
+	const role = await getActualUserRoleInProject(projectId, userId);
+	if (role === 'admin' && (await getImpersonatedGroupIds(projectId, userId))) {
+		return 'user';
+	}
+	return role;
+};
+
+export const getActualUserRoleInProject = async (projectId: string, userId: string): Promise<UserRole | null> => {
+	if (await isProjectDeactivated(projectId)) {
+		return null;
+	}
 	const member = await getProjectMember(projectId, userId);
 	if (member) {
 		return member.role;
@@ -298,6 +360,7 @@ export const listUsersWithProjectAccessDetails = async (projectId: string): Prom
 				when ${s.projectMember.userId} is not null then 'project'
 				else 'organization'
 			end`,
+			hasPassword: userHasPassword,
 		})
 		.from(s.user)
 		.leftJoin(s.projectMember, and(eq(s.projectMember.userId, s.user.id), eq(s.projectMember.projectId, projectId)))
@@ -308,13 +371,24 @@ export const listUsersWithProjectAccessDetails = async (projectId: string): Prom
 	return results;
 };
 
-export const listProjectFolders = async (): Promise<{ id: string; path: string }[]> => {
+export const listProjectFolders = async ({ servedOnly = false } = {}): Promise<{ id: string; path: string }[]> => {
 	const projects = await db
 		.select({ id: s.project.id, path: s.project.path })
 		.from(s.project)
-		.where(isNotNull(s.project.path))
+		.where(
+			and(
+				isNotNull(s.project.path),
+				notDeactivatedProjectsFilter(),
+				servedOnly ? await selfHostedServedProjectsFilter() : undefined,
+			),
+		)
 		.execute();
 	return projects.flatMap(({ id, path }) => (path ? [{ id, path }] : []));
+};
+
+/** The folders of the projects still in service: background jobs leave deactivated projects untouched. */
+export const listActiveProjectFolders = async (): Promise<{ id: string; path: string }[]> => {
+	return listProjectFolders();
 };
 
 export const getDefaultProject = async (): Promise<DBProject | null> => {
@@ -327,16 +401,21 @@ export const getDefaultProject = async (): Promise<DBProject | null> => {
 	return project ?? null;
 };
 
+/**
+ * A selected project the user cannot access is swapped for their default one, so a stale selection still
+ * loads the app. A write must not follow that swap: `fallbackWhenInaccessible: false` answers null instead.
+ */
 export const getProjectByUserId = async (
 	userId: string,
 	selectedProjectId?: string | null,
+	{ fallbackWhenInaccessible = true }: { fallbackWhenInaccessible?: boolean } = {},
 ): Promise<DBProject | null> => {
 	if (isCloud || (await isSelfHostedMultiProjectEnabled())) {
 		const projects = await listUserProjects(userId);
 		if (selectedProjectId) {
 			const selectedProject = projects.find((project) => project.id === selectedProjectId);
-			if (selectedProject) {
-				return selectedProject;
+			if (selectedProject || !fallbackWhenInaccessible) {
+				return selectedProject ?? null;
 			}
 		}
 		return projects.find((project) => project.path === getDefaultProjectPath()) ?? projects[0] ?? null;
@@ -450,12 +529,27 @@ export const getDefaultModelSettings = async (projectId: string): Promise<Defaul
 	return project?.defaultModels ?? null;
 };
 
+/** Keeps the last reset of the users' picked models, which only `resetPinnedChatModels` changes. */
 export const updateDefaultModelSettings = async (
 	projectId: string,
 	settings: DefaultModelSettings,
 ): Promise<DefaultModelSettings> => {
-	await db.update(s.project).set({ defaultModels: settings }).where(eq(s.project.id, projectId)).execute();
-	return settings;
+	const current = await getDefaultModelSettings(projectId);
+	const next: DefaultModelSettings = { ...settings, pinsResetAt: current?.pinsResetAt };
+	await db.update(s.project).set({ defaultModels: next }).where(eq(s.project.id, projectId)).execute();
+	return next;
+};
+
+export const resetPinnedChatModels = async (projectId: string): Promise<DefaultModelSettings> => {
+	const current = await getDefaultModelSettings(projectId);
+	const next: DefaultModelSettings = { mode: 'single', ...current, pinsResetAt: new Date().toISOString() };
+	await db.update(s.project).set({ defaultModels: next }).where(eq(s.project.id, projectId)).execute();
+	return next;
+};
+
+export const updateLlmAccessMode = async (projectId: string, llmAccessMode: LlmAccessMode): Promise<LlmAccessMode> => {
+	await db.update(s.project).set({ llmAccessMode }).where(eq(s.project.id, projectId)).execute();
+	return llmAccessMode;
 };
 
 export const getMapSettings = async (projectId: string): Promise<MapSettings> => {
@@ -567,34 +661,32 @@ const renameProjectIfNameAvailable = async (
 	return renamed.length > 0;
 };
 
-const createProjectWithDefaultGroup = (
+export const createProjectWithDefaultGroup = (
 	project: NewProject,
 	transaction: DBTransaction,
+	defaultGroupId?: string,
 ): DBProject | Promise<DBProject> =>
 	dbConfig.dialect === Dialect.Postgres
-		? createPostgresProjectWithDefaultGroup(project, transaction)
-		: createSqliteProjectWithDefaultGroup(project, transaction);
+		? runSteps(createProjectWithDefaultGroupSteps(project, defaultGroupId), transaction)
+		: runStepsSync(createProjectWithDefaultGroupSteps(project, defaultGroupId), transaction);
 
-function createSqliteProjectWithDefaultGroup(project: NewProject, transaction: DBTransaction): DBProject {
-	const [created] = transaction.insert(s.project).values(project).returning().all();
-	transaction.insert(s.userGroup).values(defaultUserGroupValues(created.id)).run();
+function* createProjectWithDefaultGroupSteps(project: NewProject, defaultGroupId?: string): Steps<DBProject> {
+	const [created] = yield* rows((executor) => executor.insert(s.project).values(project).returning());
+	yield* write((executor) => executor.insert(s.userGroup).values(defaultUserGroupValues(created.id, defaultGroupId)));
 	return created;
 }
 
-const createPostgresProjectWithDefaultGroup = async (
-	project: NewProject,
-	transaction: DBTransaction,
-): Promise<DBProject> => {
-	const [created] = await transaction.insert(s.project).values(project).returning().execute();
-	await transaction.insert(s.userGroup).values(defaultUserGroupValues(created.id)).execute();
-	return created;
-};
-
-const defaultUserGroupValues = (projectId: string) => ({
+const defaultUserGroupValues = (projectId: string, id?: string) => ({
+	...(id ? { id } : {}),
 	projectId,
 	name: DEFAULT_USER_GROUP_NAME,
 	isDefault: true,
-	featureGrants: serializeUserGroupConfig(USER_GROUP_FEATURES, DEFAULT_TOOL_CALL_DENSITY_POLICY, 'inherit', true),
+	featureGrants: serializeUserGroupConfig(
+		DEFAULT_USER_GROUP_FEATURES,
+		DEFAULT_TOOL_CALL_DENSITY_POLICY,
+		'inherit',
+		true,
+	),
 	contextGrants: serializeUserGroupContextAccess({
 		databaseAccess: ALL_DATABASE_CONTEXT_ACCESS,
 		docsAccess: ALL_DOCS_CONTEXT_ACCESS,
@@ -607,6 +699,19 @@ const defaultUserGroupValues = (projectId: string) => ({
 export const getEnvVars = async (projectId: string): Promise<Record<string, string>> => {
 	const project = await getProjectById(projectId);
 	return (project?.envVars as Record<string, string>) ?? {};
+};
+
+export const getProjectEnvVarsByIdentity = async (
+	projectId: string,
+	orgId: string | null,
+): Promise<Record<string, string> | null> => {
+	const [project] = await db
+		.select({ envVars: s.project.envVars })
+		.from(s.project)
+		.where(and(eq(s.project.id, projectId), orgId === null ? isNull(s.project.orgId) : eq(s.project.orgId, orgId)))
+		.limit(1)
+		.execute();
+	return project?.envVars ?? null;
 };
 
 export const updateEnvVars = async (projectId: string, envVars: Record<string, string>): Promise<void> => {
@@ -948,11 +1053,6 @@ export const listProjectChats = async (
 		facets,
 	};
 };
-
-function toContainsLikePattern(term: string): string {
-	const escaped = term.toLowerCase().replace(/[%_\\]/g, '\\$&');
-	return `%${escaped}%`;
-}
 
 function buildTieredSort(
 	dir: typeof asc | typeof desc,

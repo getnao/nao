@@ -1,4 +1,5 @@
 import {
+	findUnreferencedStoryFilters,
 	renderSqlTemplate,
 	type StoryFilterSelections,
 	type StoryFilterSpecById,
@@ -14,22 +15,33 @@ import * as storyQueries from '../queries/story.queries';
 import {
 	createOwnerExecutionContext,
 	createStoryExecutionContext,
+	createViewerExecutionContext,
 	executeStoryQueries,
+	omitAccessDeniedQueries,
 	resolveChatQueryScope,
+	resolveRestrictedViewerId,
 	resolveStoryQueryScope,
+	runBy,
 	type StoryExecutionContext,
 	type StoryQueryData,
 	type StoryQueryScope,
 } from './live-story';
 import { compileSemanticQuery, describeSemanticLayerCached, type SemanticQuery } from './semantic-layer.service';
-import { bindSemanticQuery, semanticBindingsFromCode } from './semantic-story-bindings';
+import {
+	bindSemanticQuery,
+	type CatalogLoader,
+	listBindableFilterIds,
+	semanticBindingsFromCode,
+} from './semantic-story-bindings';
 import { loadStorySqlQueries } from './story-sql-queries';
 
 interface StoryFilterExecutionOptions {
 	billingAccessVerifiedProjectId?: string;
+	viewerUserId?: string;
 }
 
 interface FilterableStory {
+	chatId: string | null;
 	code: string;
 	sqlQueries: Record<string, StoredSqlQuery>;
 	resolveScope: () => Promise<StoryQueryScope>;
@@ -47,6 +59,9 @@ interface StoryQuerySqlDescription {
 	/** Read-only preview of the semantic query as it runs for these selections. */
 	effectiveSemanticQuery?: SemanticQuery;
 }
+
+/** Filter ids per query id; queries no filter can change are left out. */
+export type StoryFilterTargets = Record<string, string[]>;
 
 export function assertStoryFiltersEnabled() {
 	if (!env.BETA_STORY_FILTERS_ENABLED) {
@@ -71,6 +86,21 @@ export async function getFilteredStoryQueryDataByStoryId(
 	return executeFilteredQueries(await loadFilterableStoryById(storyId), selections, executionOptions);
 }
 
+export async function getStoryFilterTargets(
+	chatId: string,
+	storySlug: string,
+	selections: StoryFilterSelections = {},
+): Promise<StoryFilterTargets> {
+	return listStoryFilterTargets(await loadChatFilterableStory(chatId, storySlug), selections);
+}
+
+export async function getStoryFilterTargetsByStoryId(
+	storyId: string,
+	selections: StoryFilterSelections = {},
+): Promise<StoryFilterTargets> {
+	return listStoryFilterTargets(await loadFilterableStoryById(storyId), selections);
+}
+
 export async function getStoryQuerySql(
 	chatId: string,
 	storySlug: string,
@@ -93,15 +123,59 @@ async function executeFilteredQueries(
 	selections: StoryFilterSelections,
 	executionOptions: StoryFilterExecutionOptions,
 ): Promise<StoryQueryData> {
-	const [scope, executionContext] = await Promise.all([story.resolveScope(), story.createExecutionContext()]);
+	const viewerUserId = story.chatId
+		? await resolveRestrictedViewerId(story.chatId, executionOptions.viewerUserId)
+		: undefined;
+	const ownerScope = await story.resolveScope();
+	const scope = viewerUserId ? runBy(ownerScope, viewerUserId) : ownerScope;
+	const executionContext = viewerUserId
+		? await createViewerExecutionContext(scope, viewerUserId)
+		: await story.createExecutionContext();
 	const specs = filterSpecsFromCode(story.code);
 
-	return executeStoryQueries(scope, story.sqlQueries, {
-		executionContext,
-		renderSql: (sqlQuery) => renderStorySql(sqlQuery, selections, specs),
-		semanticBindings: semanticBindingsFromCode(story.code, selections),
-		billingAccessVerifiedProjectId: executionOptions.billingAccessVerifiedProjectId,
-	});
+	return omitAccessDeniedQueries(
+		await executeStoryQueries(scope, story.sqlQueries, {
+			executionContext,
+			renderSql: (sqlQuery) => renderStorySql(sqlQuery, selections, specs),
+			semanticBindings: semanticBindingsFromCode(story.code, selections),
+			billingAccessVerifiedProjectId: executionOptions.billingAccessVerifiedProjectId,
+			isolateQueryFailures: true,
+		}),
+	);
+}
+
+/**
+ * For each query of the story, the filters that can change it, whether or not they have a value yet.
+ * Parameter selections count: they can swap the metric a semantic query measures.
+ */
+async function listStoryFilterTargets(
+	story: FilterableStory,
+	selections: StoryFilterSelections,
+): Promise<StoryFilterTargets> {
+	const filterIds = getStoryFiltersFromCode(story.code).map((filter) => filter.id);
+	const bindings = semanticBindingsFromCode(story.code, selections);
+	let catalog: ReturnType<CatalogLoader> | undefined;
+	const loadCatalog: CatalogLoader = () => {
+		catalog ??= story
+			.createExecutionContext()
+			.then(({ toolContext }) => describeSemanticLayerCached(toolContext))
+			.catch(() => null);
+		return catalog;
+	};
+	const targets = await Promise.all(
+		Object.entries(story.sqlQueries).map(async ([queryId, query]) => {
+			const targetIds = query.semanticQuery
+				? await listBindableFilterIds(query.semanticQuery, bindings, loadCatalog)
+				: listReferencedFilterIds(query.sqlQuery, filterIds);
+			return [queryId, targetIds] as const;
+		}),
+	);
+	return Object.fromEntries(targets.filter(([, targetIds]) => targetIds.length > 0));
+}
+
+function listReferencedFilterIds(sqlQuery: string, filterIds: string[]): string[] {
+	const unreferenced = new Set(findUnreferencedStoryFilters(filterIds, [sqlQuery]));
+	return filterIds.filter((id) => !unreferenced.has(id));
 }
 
 async function describeStoryQuerySql(
@@ -164,6 +238,7 @@ async function loadChatFilterableStory(chatId: string, storySlug: string): Promi
 	}
 
 	return {
+		chatId,
 		code: version.code,
 		sqlQueries: await storyQueries.getSqlQueriesFromCode(chatId, version.code),
 		resolveScope: () => resolveChatQueryScope(chatId),
@@ -186,6 +261,7 @@ async function loadFilterableStoryById(storyId: string): Promise<FilterableStory
 		return scope;
 	};
 	return {
+		chatId: story.chatId,
 		code: version.code,
 		sqlQueries: await loadStorySqlQueries(story, extractQueryIds(version.code)),
 		resolveScope,

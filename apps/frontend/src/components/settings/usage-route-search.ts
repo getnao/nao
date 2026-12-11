@@ -14,7 +14,7 @@ export type UsageTab = 'usage';
 
 export type ReplayHighlight = 'tool-error' | 'feedback';
 
-export type ReplayOrigin = 'recommendations' | 'tests' | 'monitoring';
+export type ReplayOrigin = 'recommendations' | 'tests' | 'monitoring' | 'stories';
 
 export type UsageRouteSearch = {
 	tab: UsageTab | undefined;
@@ -22,6 +22,7 @@ export type UsageRouteSearch = {
 	periodMode: UsagePeriodPreset | undefined;
 	savedPeriodId: string | undefined;
 	users: string[] | undefined;
+	credentials: string[] | undefined;
 	feedback: ChatReplayFeedbackState[] | undefined;
 	tools: ChatReplayToolState[] | undefined;
 	sources: UsageSource[] | undefined;
@@ -31,6 +32,7 @@ export type UsageRouteSearch = {
 	expandReplay: boolean;
 	highlight: ReplayHighlight | undefined;
 	targetId: string | undefined;
+	storySlug: string | undefined;
 	origin: ReplayOrigin | undefined;
 	recoId: string | undefined;
 	recoTab: RecommendationTab | undefined;
@@ -44,6 +46,7 @@ export const DEFAULT_USAGE_SEARCH: UsageRouteSearch = {
 	periodMode: undefined,
 	savedPeriodId: undefined,
 	users: undefined,
+	credentials: undefined,
 	feedback: undefined,
 	tools: undefined,
 	sources: undefined,
@@ -53,6 +56,7 @@ export const DEFAULT_USAGE_SEARCH: UsageRouteSearch = {
 	expandReplay: false,
 	highlight: undefined,
 	targetId: undefined,
+	storySlug: undefined,
 	origin: undefined,
 	recoId: undefined,
 	recoTab: undefined,
@@ -62,7 +66,7 @@ export const DEFAULT_USAGE_SEARCH: UsageRouteSearch = {
 
 const tokenViews = ['tokens', 'dollars'] as const satisfies readonly TokenChartDisplayMode[];
 const usageTabs = ['usage'] as const satisfies readonly UsageTab[];
-const filterSearchKeys = ['provider', 'users', 'feedback', 'tools', 'sources', 'splitByUser'] as const;
+const filterSearchKeys = ['provider', 'users', 'credentials', 'feedback', 'tools', 'sources', 'splitByUser'] as const;
 const periodSearchKeys = [
 	'periodMode',
 	'periodValue',
@@ -128,7 +132,7 @@ export function clearStoredUsagePeriodSelection(projectId: string): void {
 }
 
 const replayHighlights = ['tool-error', 'feedback'] as const satisfies readonly ReplayHighlight[];
-const replayOrigins = ['recommendations', 'tests', 'monitoring'] as const satisfies readonly ReplayOrigin[];
+const replayOrigins = ['recommendations', 'tests', 'monitoring', 'stories'] as const satisfies readonly ReplayOrigin[];
 
 export function validateUsageSearch(search: Record<string, unknown>): UsageRouteSearch {
 	const period = parsePeriodSearch(search);
@@ -140,6 +144,7 @@ export function validateUsageSearch(search: Record<string, unknown>): UsageRoute
 		periodMode: period.mode,
 		savedPeriodId,
 		users: parseStringArray(search.users),
+		credentials: parseStringArray(search.credentials),
 		feedback: parseArrayOf(search.feedback, CHAT_REPLAY_FEEDBACK_STATES),
 		tools: parseArrayOf(search.tools, CHAT_REPLAY_TOOL_STATES),
 		sources: parseArrayOf(search.sources, USAGE_SOURCES),
@@ -149,6 +154,7 @@ export function validateUsageSearch(search: Record<string, unknown>): UsageRoute
 		expandReplay: parseBoolean(search.expandReplay),
 		highlight: parseOneOf(search.highlight, replayHighlights),
 		targetId: typeof search.targetId === 'string' && search.targetId.length > 0 ? search.targetId : undefined,
+		storySlug: typeof search.storySlug === 'string' && search.storySlug.length > 0 ? search.storySlug : undefined,
 		origin: parseOneOf(search.origin, replayOrigins),
 		recoId: typeof search.recoId === 'string' && search.recoId.length > 0 ? search.recoId : undefined,
 		recoTab: parseOneOf(search.recoTab, RECOMMENDATION_TABS),

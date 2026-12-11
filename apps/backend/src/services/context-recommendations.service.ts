@@ -17,6 +17,7 @@ import { resolveDefaultModelSelection } from '../utils/llm';
 import { logger } from '../utils/logger';
 import { readProjectContext } from '../utils/nao-config';
 import { agentService } from './agent';
+import { triggerRecommendationRunAutomations } from './automation-event-triggers.service';
 import { autoCreateRecommendationPullRequests, resolveRecommendationRepo } from './context-pr.service';
 import { ensureFeedbackCoverage, normalizeFeedbackLinks } from './context-recommendations.feedback-coverage';
 import { flagExpensiveContextFiles } from './context-recommendations.file-costs';
@@ -30,6 +31,7 @@ import {
 	ReconcileAction,
 	repairTriggerRefs,
 } from './context-recommendations.reconcile';
+import { resolveUserBackgroundModelSelection } from './user-group-llm-access.service';
 
 const DEFAULT_LOOKBACK_DAYS = 90;
 const IMPACT_FLOOR = 5;
@@ -51,7 +53,7 @@ export async function runContextRecommendations(
 	const userId = options?.triggeredByUserId ?? (await crQueries.getFirstProjectAdminUserId(projectId));
 	const config = await crQueries.getConfig(projectId);
 	const configuredModel = await resolveDefaultModelSelection(projectId, 'context_recommendation');
-	const model = await agentService.resolveModelSelection(projectId, configuredModel ?? undefined);
+	const model = await resolveUserBackgroundModelSelection(projectId, userId, configuredModel);
 
 	const run = await crQueries.createRun({
 		projectId,
@@ -60,6 +62,7 @@ export async function runContextRecommendations(
 		windowEnd: periodEnd,
 		llmProvider: model.provider,
 		llmModelId: model.modelId,
+		llmConfigId: model.llmConfigId,
 	});
 
 	try {
@@ -169,12 +172,19 @@ export async function runContextRecommendations(
 			);
 		}
 
-		await crQueries.completeRun(run.id, { ...tokens, llmProvider: model.provider, llmModelId: model.modelId });
+		await crQueries.completeRun(run.id, {
+			...tokens,
+			llmProvider: model.provider,
+			llmModelId: model.modelId,
+			llmConfigId: model.llmConfigId,
+		});
+		await triggerRecommendationRunAutomations(projectId, run.id, countResolved(actions));
 		return { runId: run.id };
 	} catch (err) {
 		const message = err instanceof Error ? err.message : String(err);
 		logger.error(`Context recommendations run failed: ${message}`, { source: 'agent' });
 		await crQueries.failRun(run.id, message);
+		await triggerRecommendationRunAutomations(projectId, run.id, 0);
 		throw err;
 	}
 }
@@ -253,6 +263,10 @@ function toExistingRec(r: DBContextRecommendation): ExistingRecommendation {
 		status: r.status,
 		occurrenceCount: r.occurrenceCount,
 	};
+}
+
+function countResolved(actions: ReconcileAction[]): number {
+	return actions.filter((action) => action.kind === 'resolve').length;
 }
 
 async function applyActions(

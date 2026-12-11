@@ -9,6 +9,7 @@ import {
 	desc,
 	eq,
 	inArray,
+	isNotNull,
 	isNull,
 	max,
 	notInArray,
@@ -18,7 +19,8 @@ import {
 } from 'drizzle-orm';
 
 import s, { type DBSharedStory } from '../db/abstractSchema';
-import { db, type DBExecutor } from '../db/db';
+import { db, type DBExecutor, type DBTransaction } from '../db/db';
+import dbConfig, { Dialect } from '../db/dbConfig';
 import * as executeSqlQueries from './execute-sql.queries';
 import { listLockedUserGroupIds, listLockedUserGroupIdsOfMember } from './locked-user-groups';
 
@@ -27,11 +29,13 @@ const storyCertifier = aliasedTable(s.user, 'story_certifier');
 export type SharedStoryWithLatest = DBSharedStory & {
 	updatedAt: Date;
 	authorName: string;
+	ownerUserId: string;
 	chatId: string | null;
 	slug: string;
 	title: string;
 	format: StoryFormat;
 	code: string;
+	storyVersionId: string;
 	version: number;
 	isLive: boolean;
 	certifiedAt: Date | null;
@@ -109,9 +113,9 @@ export async function canUserAccessSharedStory(sharedStoryId: string, userId: st
 	return !!row;
 }
 
-/** Matches `shared_story` rows granted to the user directly or through one of their active user groups. */
+/** Matches `shared_story` rows granted to the user directly, through one of their active user groups, or as admin. */
 export function sharedStoryGrantsUser(userId: string, lockedGroupIds: readonly string[]): SQL {
-	return sql`(${directlyGrantsUser(userId, SHARE_ROLES)} or ${groupGrantsUser(userId, SHARE_ROLES, lockedGroupIds)})`;
+	return sql`(${directlyGrantsUser(userId, SHARE_ROLES)} or ${groupGrantsUser(userId, SHARE_ROLES, lockedGroupIds)} or ${grantsTeamFolderStoryToAdmin(userId)})`;
 }
 
 /**
@@ -150,29 +154,52 @@ export async function getStoryShareRole(storyId: string, userId: string): Promis
 	return Number(row.isEditor) === 1 ? 'editor' : 'viewer';
 }
 
-export async function listUserSharedStories(projectId: string, userId: string): Promise<SharedStoryWithLatest[]> {
+export async function listUserSharedStories(
+	projectId: string,
+	userId: string,
+	options: { archived?: boolean } = {},
+): Promise<SharedStoryWithLatest[]> {
 	const lockedGroupIds = await listLockedUserGroupIds(projectId);
-	return querySharedStories(
-		and(
-			eq(s.sharedStory.projectId, projectId),
-			isNull(s.story.archivedAt),
-			or(
-				eq(s.sharedStory.visibility, 'project'),
-				eq(s.sharedStory.userId, userId),
-				sharedStoryGrantsUser(userId, lockedGroupIds),
-			),
-		)!,
-	);
+	return querySharedStories(userSharedStoriesCondition(projectId, userId, lockedGroupIds, options));
 }
 
-export function listProjectArchivedSharedStories(projectId: string): Promise<SharedStoryWithLatest[]> {
-	return querySharedStories(
-		and(
-			eq(s.sharedStory.projectId, projectId),
+/** Ids of the stories shared with `userId` that someone else owns, without reading their content. */
+export async function listStoryIdsSharedWithUser(
+	projectId: string,
+	userId: string,
+	options: { archived?: boolean } = {},
+): Promise<string[]> {
+	const lockedGroupIds = await listLockedUserGroupIds(projectId);
+	const rows = await db
+		.select({ storyId: s.sharedStory.storyId })
+		.from(s.sharedStory)
+		.innerJoin(s.story, eq(s.sharedStory.storyId, s.story.id))
+		.leftJoin(s.chat, eq(s.story.chatId, s.chat.id))
+		.where(
+			and(
+				userSharedStoriesCondition(projectId, userId, lockedGroupIds, options),
+				sql`coalesce(${s.chat.userId}, ${s.story.userId}) <> ${userId}`,
+			),
+		)
+		.execute();
+	return rows.map((row) => row.storyId);
+}
+
+function userSharedStoriesCondition(
+	projectId: string,
+	userId: string,
+	lockedGroupIds: readonly string[],
+	options: { archived?: boolean },
+): SQL {
+	return and(
+		eq(s.sharedStory.projectId, projectId),
+		options.archived ? isNotNull(s.story.archivedAt) : isNull(s.story.archivedAt),
+		or(
 			eq(s.sharedStory.visibility, 'project'),
-			sql`${s.story.archivedAt} IS NOT NULL`,
-		)!,
-	);
+			eq(s.sharedStory.userId, userId),
+			sharedStoryGrantsUser(userId, lockedGroupIds),
+		),
+	)!;
 }
 
 /** Makes `userId` the sharer of the story, giving it a private share if it had none. */
@@ -182,13 +209,25 @@ export async function setSharedStorySharer(
 	userId: string,
 	executor: DBExecutor = db,
 ): Promise<string> {
-	const [row] = await executor
+	const [row] = await upsertSharer(storyId, projectId, userId, executor).execute();
+	return row.id;
+}
+
+export function setSharedStorySharerSqlite(
+	storyId: string,
+	projectId: string,
+	userId: string,
+	transaction: DBTransaction,
+): string {
+	return upsertSharer(storyId, projectId, userId, transaction).get()!.id;
+}
+
+function upsertSharer(storyId: string, projectId: string, userId: string, executor: DBExecutor) {
+	return executor
 		.insert(s.sharedStory)
 		.values({ storyId, projectId, userId, visibility: 'specific' })
 		.onConflictDoUpdate({ target: [s.sharedStory.projectId, s.sharedStory.storyId], set: { userId } })
-		.returning({ id: s.sharedStory.id })
-		.execute();
-	return row.id;
+		.returning({ id: s.sharedStory.id });
 }
 
 export async function pinSharedStory(storyId: string): Promise<void> {
@@ -229,7 +268,21 @@ export async function getSharedStoryInfo(
 	projectId: string,
 	executor: DBExecutor = db,
 ): Promise<Pick<DBSharedStory, 'id' | 'visibility' | 'projectRole'> | null> {
-	const [row] = await executor
+	const [row] = await selectSharedStoryInfo(storyId, projectId, executor).execute();
+
+	return row ?? null;
+}
+
+export function getSharedStoryInfoSqlite(
+	storyId: string,
+	projectId: string,
+	transaction: DBTransaction,
+): Pick<DBSharedStory, 'id' | 'visibility' | 'projectRole'> | null {
+	return selectSharedStoryInfo(storyId, projectId, transaction).get() ?? null;
+}
+
+function selectSharedStoryInfo(storyId: string, projectId: string, executor: DBExecutor) {
+	return executor
 		.select({
 			id: s.sharedStory.id,
 			visibility: s.sharedStory.visibility,
@@ -237,10 +290,7 @@ export async function getSharedStoryInfo(
 		})
 		.from(s.sharedStory)
 		.where(and(eq(s.sharedStory.storyId, storyId), eq(s.sharedStory.projectId, projectId)))
-		.limit(1)
-		.execute();
-
-	return row ?? null;
+		.limit(1);
 }
 
 export type StoryShareAccess = {
@@ -277,26 +327,75 @@ export async function getSharedStoryAllowedUserIds(
 	sharedStoryId: string,
 	executor: DBExecutor = db,
 ): Promise<string[]> {
-	const rows = await executor
-		.select({ userId: s.sharedStoryAccess.userId })
-		.from(s.sharedStoryAccess)
-		.where(eq(s.sharedStoryAccess.sharedStoryId, sharedStoryId))
-		.execute();
+	const rows = await selectAllowedUserIds(sharedStoryId, executor).execute();
 
 	return rows.map((r) => r.userId);
+}
+
+export function getSharedStoryAllowedUserIdsSqlite(sharedStoryId: string, transaction: DBTransaction): string[] {
+	return selectAllowedUserIds(sharedStoryId, transaction)
+		.all()
+		.map((r) => r.userId);
+}
+
+function selectAllowedUserIds(sharedStoryId: string, executor: DBExecutor) {
+	return executor
+		.select({ userId: s.sharedStoryAccess.userId })
+		.from(s.sharedStoryAccess)
+		.where(eq(s.sharedStoryAccess.sharedStoryId, sharedStoryId));
 }
 
 export async function getSharedStoryAllowedGroupIds(
 	sharedStoryId: string,
 	executor: DBExecutor = db,
 ): Promise<string[]> {
-	const rows = await executor
-		.select({ groupId: s.sharedStoryGroupAccess.groupId })
-		.from(s.sharedStoryGroupAccess)
-		.where(eq(s.sharedStoryGroupAccess.sharedStoryId, sharedStoryId))
-		.execute();
+	const rows = await selectAllowedGroupIds(sharedStoryId, executor).execute();
 
 	return rows.map((r) => r.groupId);
+}
+
+export function getSharedStoryAllowedGroupIdsSqlite(sharedStoryId: string, transaction: DBTransaction): string[] {
+	return selectAllowedGroupIds(sharedStoryId, transaction)
+		.all()
+		.map((r) => r.groupId);
+}
+
+function selectAllowedGroupIds(sharedStoryId: string, executor: DBExecutor) {
+	return executor
+		.select({ groupId: s.sharedStoryGroupAccess.groupId })
+		.from(s.sharedStoryGroupAccess)
+		.where(eq(s.sharedStoryGroupAccess.sharedStoryId, sharedStoryId));
+}
+
+export async function listAdminsSeeingSharedStory(
+	sharedStoryId: string,
+	userIds: string[],
+	executor: DBExecutor = db,
+): Promise<string[]> {
+	const adminIds: string[] = [];
+	for (const userId of userIds) {
+		const [row] = await selectShareSeenByAdmin(sharedStoryId, userId, executor).execute();
+		if (row) {
+			adminIds.push(userId);
+		}
+	}
+	return adminIds;
+}
+
+export function listAdminsSeeingSharedStorySqlite(
+	sharedStoryId: string,
+	userIds: string[],
+	transaction: DBTransaction,
+): string[] {
+	return userIds.filter((userId) => selectShareSeenByAdmin(sharedStoryId, userId, transaction).get());
+}
+
+function selectShareSeenByAdmin(sharedStoryId: string, userId: string, executor: DBExecutor) {
+	return executor
+		.select({ id: s.sharedStory.id })
+		.from(s.sharedStory)
+		.where(and(eq(s.sharedStory.id, sharedStoryId), grantsTeamFolderStoryToAdmin(userId)))
+		.limit(1);
 }
 
 /** Users granted directly plus the current members of every granted user group the plan keeps active. */
@@ -318,11 +417,6 @@ export async function getSharedStoryRecipientUserIds(sharedStoryId: string): Pro
 	]);
 
 	return [...new Set([...directUserIds, ...groupMembers.map((member) => member.userId)])];
-}
-
-export async function updateSharedStoryRecipients(sharedStoryId: string, recipients: ShareRecipients): Promise<void> {
-	await deleteSharedStoryRecipients(sharedStoryId);
-	await insertSharedStoryRecipients(sharedStoryId, recipients);
 }
 
 export async function addSharedStoryAllowedUsers(sharedStoryId: string, userIds: string[]): Promise<void> {
@@ -376,25 +470,47 @@ export async function upsertSharedStoryRecipients(
 	const userIds = [...new Set(recipients.userIds)];
 	const groupIds = [...new Set(recipients.groupIds)];
 	if (userIds.length > 0) {
-		await executor
-			.insert(s.sharedStoryAccess)
-			.values(userIds.map((userId) => ({ sharedStoryId, userId, role })))
-			.onConflictDoUpdate({
-				target: [s.sharedStoryAccess.sharedStoryId, s.sharedStoryAccess.userId],
-				set: { role },
-			})
-			.execute();
+		await upsertUserRecipients(sharedStoryId, userIds, role, executor).execute();
 	}
 	if (groupIds.length > 0) {
-		await executor
-			.insert(s.sharedStoryGroupAccess)
-			.values(groupIds.map((groupId) => ({ sharedStoryId, groupId, role })))
-			.onConflictDoUpdate({
-				target: [s.sharedStoryGroupAccess.sharedStoryId, s.sharedStoryGroupAccess.groupId],
-				set: { role },
-			})
-			.execute();
+		await upsertGroupRecipients(sharedStoryId, groupIds, role, executor).execute();
 	}
+}
+
+function upsertSharedStoryRecipientsSqlite(
+	sharedStoryId: string,
+	recipients: ShareRecipients,
+	role: ShareRole,
+	transaction: DBTransaction,
+): void {
+	const userIds = [...new Set(recipients.userIds)];
+	const groupIds = [...new Set(recipients.groupIds)];
+	if (userIds.length > 0) {
+		upsertUserRecipients(sharedStoryId, userIds, role, transaction).run();
+	}
+	if (groupIds.length > 0) {
+		upsertGroupRecipients(sharedStoryId, groupIds, role, transaction).run();
+	}
+}
+
+function upsertUserRecipients(sharedStoryId: string, userIds: string[], role: ShareRole, executor: DBExecutor) {
+	return executor
+		.insert(s.sharedStoryAccess)
+		.values(userIds.map((userId) => ({ sharedStoryId, userId, role })))
+		.onConflictDoUpdate({
+			target: [s.sharedStoryAccess.sharedStoryId, s.sharedStoryAccess.userId],
+			set: { role },
+		});
+}
+
+function upsertGroupRecipients(sharedStoryId: string, groupIds: string[], role: ShareRole, executor: DBExecutor) {
+	return executor
+		.insert(s.sharedStoryGroupAccess)
+		.values(groupIds.map((groupId) => ({ sharedStoryId, groupId, role })))
+		.onConflictDoUpdate({
+			target: [s.sharedStoryGroupAccess.sharedStoryId, s.sharedStoryGroupAccess.groupId],
+			set: { role },
+		});
 }
 
 export async function removeSharedStoryRecipients(
@@ -403,70 +519,106 @@ export async function removeSharedStoryRecipients(
 	executor: DBExecutor = db,
 ): Promise<void> {
 	if (recipients.userIds.length > 0) {
-		await executor
-			.delete(s.sharedStoryAccess)
-			.where(
-				and(
-					eq(s.sharedStoryAccess.sharedStoryId, sharedStoryId),
-					inArray(s.sharedStoryAccess.userId, recipients.userIds),
-				),
-			)
-			.execute();
+		await deleteUserRecipients(sharedStoryId, recipients.userIds, executor).execute();
 	}
 	if (recipients.groupIds.length > 0) {
-		await executor
-			.delete(s.sharedStoryGroupAccess)
-			.where(
-				and(
-					eq(s.sharedStoryGroupAccess.sharedStoryId, sharedStoryId),
-					inArray(s.sharedStoryGroupAccess.groupId, recipients.groupIds),
-				),
-			)
-			.execute();
+		await deleteGroupRecipients(sharedStoryId, recipients.groupIds, executor).execute();
 	}
 }
 
+export function removeSharedStoryRecipientsSqlite(
+	sharedStoryId: string,
+	recipients: ShareRecipients,
+	transaction: DBTransaction,
+): void {
+	if (recipients.userIds.length > 0) {
+		deleteUserRecipients(sharedStoryId, recipients.userIds, transaction).run();
+	}
+	if (recipients.groupIds.length > 0) {
+		deleteGroupRecipients(sharedStoryId, recipients.groupIds, transaction).run();
+	}
+}
+
+function deleteUserRecipients(sharedStoryId: string, userIds: string[], executor: DBExecutor) {
+	return executor
+		.delete(s.sharedStoryAccess)
+		.where(and(eq(s.sharedStoryAccess.sharedStoryId, sharedStoryId), inArray(s.sharedStoryAccess.userId, userIds)));
+}
+
+function deleteGroupRecipients(sharedStoryId: string, groupIds: string[], executor: DBExecutor) {
+	return executor
+		.delete(s.sharedStoryGroupAccess)
+		.where(
+			and(
+				eq(s.sharedStoryGroupAccess.sharedStoryId, sharedStoryId),
+				inArray(s.sharedStoryGroupAccess.groupId, groupIds),
+			),
+		);
+}
+
 export type SharedStoryRoleGrant = { id: string; role: ShareRole };
+
+type SharedStoryAccess = Pick<DBSharedStory, 'visibility' | 'projectRole'> & {
+	users: SharedStoryRoleGrant[];
+	groups: SharedStoryRoleGrant[];
+};
 
 /**
  * Replaces who the share names, with their roles, and its general access, all at once.
  * Updating the share row first locks it, so concurrent saves read the access they replace one after the other.
  */
-export async function replaceSharedStoryAccess(
-	sharedStoryId: string,
-	access: Pick<DBSharedStory, 'visibility' | 'projectRole'> & {
-		users: SharedStoryRoleGrant[];
-		groups: SharedStoryRoleGrant[];
-	},
-): Promise<void> {
+export async function replaceSharedStoryAccess(sharedStoryId: string, access: SharedStoryAccess): Promise<void> {
+	if (dbConfig.dialect === Dialect.Sqlite) {
+		db.transaction((transaction) => replaceSharedStoryAccessSqlite(sharedStoryId, access, transaction), {
+			behavior: 'immediate',
+		});
+		return;
+	}
 	await db.transaction(async (transaction) => {
-		await updateSharedStoryGeneralAccess(
-			sharedStoryId,
-			{ visibility: access.visibility, projectRole: access.projectRole },
-			transaction,
-		);
-		const currentUserIds = await getSharedStoryAllowedUserIds(sharedStoryId, transaction);
-		const currentGroupIds = await getSharedStoryAllowedGroupIds(sharedStoryId, transaction);
-		await removeSharedStoryRecipients(
-			sharedStoryId,
-			{
-				userIds: currentUserIds.filter((id) => !access.users.some((user) => user.id === id)),
-				groupIds: currentGroupIds.filter((id) => !access.groups.some((group) => group.id === id)),
-			},
-			transaction,
-		);
+		await updateSharedStoryGeneralAccess(sharedStoryId, generalAccessOf(access), transaction);
+		const revoked = revokedRecipients(access, {
+			userIds: await getSharedStoryAllowedUserIds(sharedStoryId, transaction),
+			groupIds: await getSharedStoryAllowedGroupIds(sharedStoryId, transaction),
+		});
+		await removeSharedStoryRecipients(sharedStoryId, revoked, transaction);
 		for (const role of SHARE_ROLES) {
-			await upsertSharedStoryRecipients(
-				sharedStoryId,
-				{
-					userIds: access.users.filter((user) => user.role === role).map((user) => user.id),
-					groupIds: access.groups.filter((group) => group.role === role).map((group) => group.id),
-				},
-				role,
-				transaction,
-			);
+			await upsertSharedStoryRecipients(sharedStoryId, recipientsWithRole(access, role), role, transaction);
 		}
 	});
+}
+
+function replaceSharedStoryAccessSqlite(
+	sharedStoryId: string,
+	access: SharedStoryAccess,
+	transaction: DBTransaction,
+): void {
+	updateGeneralAccess(sharedStoryId, generalAccessOf(access), transaction).run();
+	const revoked = revokedRecipients(access, {
+		userIds: getSharedStoryAllowedUserIdsSqlite(sharedStoryId, transaction),
+		groupIds: getSharedStoryAllowedGroupIdsSqlite(sharedStoryId, transaction),
+	});
+	removeSharedStoryRecipientsSqlite(sharedStoryId, revoked, transaction);
+	for (const role of SHARE_ROLES) {
+		upsertSharedStoryRecipientsSqlite(sharedStoryId, recipientsWithRole(access, role), role, transaction);
+	}
+}
+
+function generalAccessOf(access: SharedStoryAccess): Pick<DBSharedStory, 'visibility' | 'projectRole'> {
+	return { visibility: access.visibility, projectRole: access.projectRole };
+}
+
+function revokedRecipients(access: SharedStoryAccess, current: ShareRecipients): ShareRecipients {
+	return {
+		userIds: current.userIds.filter((id) => !access.users.some((user) => user.id === id)),
+		groupIds: current.groupIds.filter((id) => !access.groups.some((group) => group.id === id)),
+	};
+}
+
+function recipientsWithRole(access: SharedStoryAccess, role: ShareRole): ShareRecipients {
+	return {
+		userIds: access.users.filter((user) => user.role === role).map((user) => user.id),
+		groupIds: access.groups.filter((group) => group.role === role).map((group) => group.id),
+	};
 }
 
 export async function updateSharedStoryGeneralAccess(
@@ -474,7 +626,15 @@ export async function updateSharedStoryGeneralAccess(
 	access: Pick<DBSharedStory, 'visibility' | 'projectRole'>,
 	executor: DBExecutor = db,
 ): Promise<void> {
-	await executor.update(s.sharedStory).set(access).where(eq(s.sharedStory.id, sharedStoryId)).execute();
+	await updateGeneralAccess(sharedStoryId, access, executor).execute();
+}
+
+function updateGeneralAccess(
+	sharedStoryId: string,
+	access: Pick<DBSharedStory, 'visibility' | 'projectRole'>,
+	executor: DBExecutor,
+) {
+	return executor.update(s.sharedStory).set(access).where(eq(s.sharedStory.id, sharedStoryId));
 }
 
 export async function deleteSharedStoryRecipients(sharedStoryId: string): Promise<void> {
@@ -553,27 +713,46 @@ function directlyGrantsUser(userId: string, roles: readonly ShareRole[]): SQL {
 	)`;
 }
 
-/** Mirrors `getUserRoleInProject`: a project role wins, otherwise the organization role applies. */
 function canWriteInStoryProject(userId: string): SQL {
+	return storyProjectRoleMatches(userId, (role) => sql`${role} <> 'viewer'`);
+}
+
+/** Admins see every team folder, so they also see the stories filed there. */
+function grantsTeamFolderStoryToAdmin(userId: string): SQL {
+	return sql`(${isFiledInTeamFolder()} and ${storyProjectRoleMatches(userId, (role) => sql`${role} = 'admin'`)})`;
+}
+
+/** Stories of an open folder are shared with the entire project, so a share with specific people there means a team folder. */
+function isFiledInTeamFolder(): SQL {
+	return sql`(${s.sharedStory.visibility} = 'specific' and exists (
+		select 1 from ${s.storyFolderItem}
+		inner join ${s.storyFolder} on ${s.storyFolder.id} = ${s.storyFolderItem.folderId}
+		where ${s.storyFolderItem.storyId} = ${s.sharedStory.storyId}
+		  and ${s.storyFolder.visibility} = 'public'
+	))`;
+}
+
+/** Mirrors `getUserRoleInProject`: a project role wins, otherwise the organization role applies. */
+function storyProjectRoleMatches(userId: string, matchesRole: (role: AnyColumn) => SQL): SQL {
 	const isProjectMember = sql`exists (
 		select 1 from ${s.projectMember}
 		where ${s.projectMember.projectId} = ${s.sharedStory.projectId}
 		  and ${s.projectMember.userId} = ${userId}
 	)`;
-	const isProjectWriter = sql`exists (
+	const hasProjectRole = sql`exists (
 		select 1 from ${s.projectMember}
 		where ${s.projectMember.projectId} = ${s.sharedStory.projectId}
 		  and ${s.projectMember.userId} = ${userId}
-		  and ${s.projectMember.role} <> 'viewer'
+		  and ${matchesRole(s.projectMember.role)}
 	)`;
-	const isOrganizationWriter = sql`exists (
+	const hasOrganizationRole = sql`exists (
 		select 1 from ${s.project}
 		inner join ${s.orgMember} on ${s.orgMember.orgId} = ${s.project.orgId}
 		where ${s.project.id} = ${s.sharedStory.projectId}
 		  and ${s.orgMember.userId} = ${userId}
-		  and ${s.orgMember.role} <> 'viewer'
+		  and ${matchesRole(s.orgMember.role)}
 	)`;
-	return sql`(${isProjectWriter} or (not ${isProjectMember} and ${isOrganizationWriter}))`;
+	return sql`(${hasProjectRole} or (not ${isProjectMember} and ${hasOrganizationRole}))`;
 }
 
 function groupGrantsUser(userId: string, roles: readonly ShareRole[], lockedGroupIds: readonly string[]): SQL {
@@ -618,11 +797,13 @@ function querySharedStories(whereCondition: SQL): Promise<SharedStoryWithLatest[
 			createdAt: s.sharedStory.createdAt,
 			updatedAt: s.story.updatedAt,
 			authorName: s.user.name,
+			ownerUserId: sql<string>`coalesce(${s.chat.userId}, ${s.story.userId})`,
 			chatId: s.story.chatId,
 			slug: s.story.slug,
 			title: s.story.title,
 			format: s.story.format,
 			code: s.storyVersion.code,
+			storyVersionId: s.storyVersion.id,
 			version: s.storyVersion.version,
 			isLive: s.story.isLive,
 			certifiedAt: s.story.certifiedAt,
@@ -632,7 +813,8 @@ function querySharedStories(whereCondition: SQL): Promise<SharedStoryWithLatest[
 		})
 		.from(s.sharedStory)
 		.innerJoin(s.story, eq(s.sharedStory.storyId, s.story.id))
-		.innerJoin(s.user, eq(s.sharedStory.userId, s.user.id))
+		.leftJoin(s.chat, eq(s.story.chatId, s.chat.id))
+		.innerJoin(s.user, eq(s.user.id, sql`coalesce(${s.chat.userId}, ${s.story.userId})`))
 		.leftJoin(storyCertifier, eq(s.story.certifiedBy, storyCertifier.id))
 		.innerJoin(latestVersions, eq(s.story.id, latestVersions.storyId))
 		.innerJoin(

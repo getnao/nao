@@ -15,6 +15,7 @@ import {
 	buildMapPoints,
 	buildStoryMapBlock,
 	describeBoundarySource,
+	isPointMapType,
 	MAX_MAP_POINTS,
 	resolveMapConfig,
 } from '@nao/shared';
@@ -50,7 +51,7 @@ import { MAP_STYLE_OPTIONS, useMapStyle } from '@/hooks/use-map-style';
 import { useSourceQuery } from '@/hooks/use-source-query';
 import { useStoryIds } from '@/hooks/use-story-ids';
 import { useAgentMessagesGetter, useOptionalAgentContext } from '@/contexts/agent.provider';
-import { useSidePanel } from '@/contexts/side-panel';
+import { useSidePanelActions } from '@/contexts/side-panel';
 import { StoryViewer } from '@/components/side-panel/story-viewer';
 
 const MapView = lazy(() => import('./display-map-view'));
@@ -64,7 +65,7 @@ export const DisplayMapToolCall = ({
 	const getMessages = useAgentMessagesGetter();
 	const chatId = useChatId();
 	const queryClient = useQueryClient();
-	const { open: openSidePanel, currentStorySlug, currentStoryTabIndex, isVisible } = useSidePanel();
+	const { open: openSidePanel, getState: getSidePanelState } = useSidePanelActions();
 	const config = state !== 'input-streaming' ? input : undefined;
 	const { sourceQuery, sourceData, isLoadingRows } = useSourceQuery(config?.query_id);
 	const [viewMode, setViewMode] = useState<MapViewMode>('map');
@@ -127,6 +128,7 @@ export const DisplayMapToolCall = ({
 	};
 
 	const handleAddToStory = async () => {
+		const { isVisible, currentStorySlug, currentStoryTabIndex } = getSidePanelState();
 		const latestStoryId = storyIds[storyIds.length - 1];
 		const usingVisibleStory = Boolean(isVisible && currentStorySlug && storyIds.includes(currentStorySlug));
 		const targetId = usingVisibleStory ? currentStorySlug! : latestStoryId;
@@ -235,10 +237,10 @@ export const DisplayMapToolCall = ({
 	}
 
 	const mapConfig = resolvedConfig ?? config;
-	const isChoropleth = mapConfig.map_type === 'choropleth';
+	const isPointMap = isPointMapType(mapConfig.map_type);
 	const boundarySource = describeBoundarySource(mapConfig, customBoundaries);
 
-	if (!isChoropleth && mapConfig.latitude_key === mapConfig.longitude_key) {
+	if (isPointMap && mapConfig.latitude_key === mapConfig.longitude_key) {
 		return (
 			<div className='my-2 text-foreground/50 text-sm'>
 				Could not display the map because the latitude and longitude keys resolve to the same column.
@@ -246,7 +248,7 @@ export const DisplayMapToolCall = ({
 		);
 	}
 
-	if (!isChoropleth && points.length === 0) {
+	if (isPointMap && points.length === 0) {
 		return (
 			<div className='my-2 text-foreground/50 text-sm'>
 				Could not display the map because no rows contain valid coordinates.
@@ -259,6 +261,7 @@ export const DisplayMapToolCall = ({
 			<div
 				className='group flex flex-col gap-2 transition-[margin,width] duration-200 ease-out'
 				style={breakoutStyle}
+				data-overflows-chat-group={breakoutStyle ? true : undefined}
 			>
 				<div
 					className={cn(
@@ -404,7 +407,7 @@ export const DisplayMapToolCall = ({
 					)}
 				</div>
 
-				{viewMode === 'map' && !isChoropleth && points.length > MAX_MAP_POINTS && (
+				{viewMode === 'map' && isPointMap && points.length > MAX_MAP_POINTS && (
 					<span className='px-3 text-xs text-foreground/50'>
 						Showing the first {MAX_MAP_POINTS.toLocaleString()} of {points.length.toLocaleString()} points.
 					</span>

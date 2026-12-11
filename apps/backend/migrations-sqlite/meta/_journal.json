@@ -778,6 +778,139 @@
       "when": 1795044832091,
       "tag": "0110_query_result_previews",
       "breakpoints": true
+    },
+    {
+      "idx": 111,
+      "version": "6",
+      "when": 1795047404732,
+      "tag": "0111_group_shared_budget",
+      "breakpoints": true
+    },
+    {
+      "idx": 112,
+      "version": "6",
+      "when": 1795179873002,
+      "tag": "0112_column_security",
+      "breakpoints": true
+    },
+    {
+      "idx": 113,
+      "version": "6",
+      "when": 1795182419083,
+      "tag": "0113_story_viewer_data_cache",
+      "breakpoints": true
+    },
+    {
+      "idx": 114,
+      "version": "6",
+      "when": 1795189524638,
+      "tag": "0114_automation_share",
+      "breakpoints": true
+    },
+    {
+      "idx": 115,
+      "version": "6",
+      "when": 1795281990614,
+      "tag": "0115_user_group_impersonation",
+      "breakpoints": true
+    },
+    {
+      "idx": 116,
+      "version": "6",
+      "when": 1795434124569,
+      "tag": "0116_user_skill",
+      "breakpoints": true
+    },
+    {
+      "idx": 117,
+      "version": "6",
+      "when": 1795513638181,
+      "tag": "0117_group_llm_credentials",
+      "breakpoints": true
+    },
+    {
+      "idx": 118,
+      "version": "6",
+      "when": 1795516961604,
+      "tag": "0118_project_org_deactivation",
+      "breakpoints": true
+    },
+    {
+      "idx": 119,
+      "version": "6",
+      "when": 1795519218063,
+      "tag": "0119_decision_models",
+      "breakpoints": true
+    },
+    {
+      "idx": 120,
+      "version": "6",
+      "when": 1795526638720,
+      "tag": "0120_story_folder_group",
+      "breakpoints": true
+    },
+    {
+      "idx": 121,
+      "version": "6",
+      "when": 1795862052930,
+      "tag": "0121_story_monitoring",
+      "breakpoints": true
+    },
+    {
+      "idx": 122,
+      "version": "6",
+      "when": 1796119414732,
+      "tag": "0122_add_cloud_billing_seats",
+      "breakpoints": true
+    },
+    {
+      "idx": 123,
+      "version": "6",
+      "when": 1796120334499,
+      "tag": "0123_cloud_billing_policy",
+      "breakpoints": true
+    },
+    {
+      "idx": 124,
+      "version": "6",
+      "when": 1796209928105,
+      "tag": "0124_test_run_queue",
+      "breakpoints": true
+    },
+    {
+      "idx": 125,
+      "version": "6",
+      "when": 1796219169159,
+      "tag": "0125_warehouse_context_warnings",
+      "breakpoints": true
+    },
+    {
+      "idx": 126,
+      "version": "6",
+      "when": 1796220286760,
+      "tag": "0126_groups_as_code_v2",
+      "breakpoints": true
+    },
+    {
+      "idx": 127,
+      "version": "6",
+      "when": 1796309927851,
+      "tag": "0127_chat_task_state",
+      "breakpoints": true
+    },
+    {
+      "idx": 128,
+      "version": "6",
+      "when": 1796321264865,
+      "tag": "0128_automation_paused",
+      "breakpoints": true
+    },
+    {
+      "idx": 129,
+      "version": "6",
+      "when": 1796900895006,
+      "tag": "0129_added_connection_name_to_project_credentials",
+      "breakpoints": true
     }
   ]
 }

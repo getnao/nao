@@ -1,10 +1,5 @@
 import { useCallback } from 'react';
 import type { StoryViewMode } from '@/components/side-panel/story-viewer.types';
-import type { StorySaveResult } from '@/lib/story-save';
-
-function didSaveSucceed(result: StorySaveResult) {
-	return result === 'saved' || result === 'unchanged';
-}
 
 export function useStoryEditTransitions({
 	viewMode,
@@ -12,7 +7,6 @@ export function useStoryEditTransitions({
 	isDirty,
 	isCodeValid,
 	isSaving,
-	save,
 	requestExit,
 }: {
 	viewMode: StoryViewMode;
@@ -20,39 +14,19 @@ export function useStoryEditTransitions({
 	isDirty: boolean;
 	isCodeValid: boolean;
 	isSaving: boolean;
-	save: () => Promise<StorySaveResult>;
 	requestExit: (action: () => void) => void;
 }) {
 	const requestViewMode = useCallback(
-		async (targetMode: StoryViewMode) => {
+		(targetMode: StoryViewMode) => {
 			if (targetMode === viewMode || isSaving) {
 				return;
 			}
-
-			const isSwitchingEditors =
-				(viewMode === 'edit' && targetMode === 'code') || (viewMode === 'code' && targetMode === 'edit');
-			if (isSwitchingEditors) {
-				if (viewMode === 'code' && !isCodeValid) {
-					return;
-				}
-				setViewMode(targetMode);
+			if (viewMode === 'code' && !isCodeValid) {
 				return;
 			}
-
-			if ((viewMode === 'edit' || viewMode === 'code') && targetMode === 'preview') {
-				if (viewMode === 'code' && !isCodeValid) {
-					return;
-				}
-				const result = await save();
-				if (didSaveSucceed(result)) {
-					setViewMode(targetMode);
-				}
-				return;
-			}
-
 			setViewMode(targetMode);
 		},
-		[isCodeValid, isSaving, save, setViewMode, viewMode],
+		[isCodeValid, isSaving, setViewMode, viewMode],
 	);
 
 	const requestCancel = useCallback(() => {

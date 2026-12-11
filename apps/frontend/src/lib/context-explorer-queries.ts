@@ -14,9 +14,18 @@ export async function invalidateExplorerQueries(queryClient: QueryClient): Promi
 		queryClient.invalidateQueries({ queryKey: trpc.contextExplorer.searchContent.queryKey() }),
 		queryClient.invalidateQueries({ queryKey: trpc.contextExplorer.getFileSummaries.queryKey() }),
 		queryClient.invalidateQueries({ queryKey: trpc.contextExplorer.getRecentChanges.queryKey() }),
+		queryClient.invalidateQueries({ queryKey: trpc.project.getWarehouseConfigSummaries.queryKey() }),
 	]);
 }
 
 export async function invalidateRecommendationQueries(queryClient: QueryClient): Promise<void> {
 	await queryClient.invalidateQueries({ queryKey: trpc.contextRecommendation.pathKey() });
+}
+
+/** Personal skills and share requests, with the context files an accepted request adds. */
+export async function invalidateSkillQueries(queryClient: QueryClient): Promise<void> {
+	await Promise.all([
+		queryClient.invalidateQueries({ queryKey: trpc.skill.pathKey() }),
+		invalidateExplorerQueries(queryClient),
+	]);
 }

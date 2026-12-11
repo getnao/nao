@@ -13,8 +13,13 @@ import { resolveExcludedColumnEnforcement } from '../../services/excluded-column
 import { runQueryOnLocalFiles } from '../../services/local-query.service';
 import { isWarehouseSqlEnabled, type SemanticQuery } from '../../services/semantic-layer.service';
 import { executeWarehouseSql } from '../../services/warehouse-sql.service';
-import { ToolContext } from '../../types/tools';
-import { containsBlockedPassthroughCall, detectQueryRowLimit, isReadOnlySqlQuery } from '../../utils/sql-filter';
+import type { ChatlessToolContext, ToolContext } from '../../types/tools';
+import {
+	containsBlockedPassthroughCall,
+	detectQueryRowLimit,
+	findAmbiguousSqlSyntax,
+	isReadOnlySqlQuery,
+} from '../../utils/sql-filter';
 import { createTool } from '../../utils/tools';
 import { queryAppDb } from './query-app-db';
 
@@ -31,7 +36,7 @@ type ExecuteQueryOptions = {
 
 export async function executeQuery(
 	{ sql_query, database_id, query_id, save_to }: executeSql.Input,
-	context: ToolContext,
+	context: ToolContext | ChatlessToolContext,
 	options: ExecuteQueryOptions = {},
 ): Promise<executeSql.Output> {
 	if (!options.semanticQuery) {
@@ -41,6 +46,10 @@ export async function executeQuery(
 	const effectiveSql = stripSqlFilterBlocks(sql_query);
 	if (templateWarnings.length > 0 && sqlIncludesFilterTemplate(effectiveSql)) {
 		throw new Error(`Invalid story filter SQL template: ${templateWarnings.join(' ')}`);
+	}
+	const ambiguity = findAmbiguousSqlSyntax(effectiveSql);
+	if (ambiguity) {
+		throw new Error(ambiguity);
 	}
 	if (containsBlockedPassthroughCall(effectiveSql)) {
 		throw new Error(
@@ -87,6 +96,7 @@ export async function executeQuery(
 		warehouseAccessToken: context.warehouseAccessToken,
 		enforceExcludedColumns,
 		tableAccess: context.warehouseTableAccess,
+		columnSecurity: context.warehouseColumnSecurity,
 		rowSecurity: context.warehouseRowSecurity ?? { enforced: false },
 		queryTag: context.sqlQueryTag,
 	});
@@ -116,7 +126,7 @@ export async function executeQuery(
 /** Files and earlier results, in nao's own DuckDB. No warehouse is involved. */
 async function executeLocalQuery(
 	effectiveSql: string,
-	context: ToolContext,
+	context: ToolContext | ChatlessToolContext,
 	{ queryId, sqlQuery, saveTo }: SameTurnQueryOptions & { saveTo?: executeSql.SaveTo },
 ): Promise<executeSql.Output> {
 	const {
@@ -141,7 +151,7 @@ async function executeLocalQuery(
 
 async function executeAppDbQuery(
 	effectiveSql: string,
-	context: ToolContext,
+	context: ToolContext | ChatlessToolContext,
 	{ queryId, sqlQuery }: SameTurnQueryOptions,
 ): Promise<executeSql.Output> {
 	const { columns, rows } = await queryAppDb(context.projectId, effectiveSql);
@@ -218,7 +228,7 @@ function semanticQueryNotEditableError(queryId: string): Error {
 }
 
 /** Semantics-only mode: the warehouse is reached through the layer, raw SQL stays for the local database. */
-function assertWarehouseSqlAllowed(databaseId: string | undefined, context: ToolContext): void {
+function assertWarehouseSqlAllowed(databaseId: string | undefined, context: ToolContext | ChatlessToolContext): void {
 	if (context.adminMode || isWarehouseSqlEnabled(context.semanticLayerMode) || databaseId === LOCAL_DATABASE_ID) {
 		return;
 	}
@@ -238,12 +248,8 @@ function buildExecuteSqlToolDescription() {
 		'Execute a SQL query against the connected database and return the results. If multiple databases are configured, specify the database_id.',
 		...(env.BETA_STORY_FILTERS_ENABLED
 			? [
-					'Story filters may be embedded as SQL template blocks that are stripped when this tool runs in chat.',
-					'Correct syntax: WHERE 1 = 1 {% filter country %} AND country IN ({{ filters.country.sql }}) {% endfilter %}.',
-					"For date_range filters, {{ filters.<id>.sql }} already expands to 'start' AND 'end', so write: {% filter period %} AND order_date BETWEEN {{ filters.period.sql }} {% endfilter %}.",
-					"text filters render the exact value (use =, e.g. AND user_id = {{ filters.user.sql }}); search filters render '%value%' (use LIKE/ILIKE, never =).",
-					'Never use filters.<id>.start, .end, .value, or placeholders outside {% filter %} blocks — placeholders outside blocks are rejected; other invalid templates return template_warnings.',
-					'Prefer query_id when adding story filter templates so existing <chart>/<table> tags keep working.',
+					'Story filters may be embedded as {% filter <id> %} ... {% endfilter %} SQL template blocks, which are stripped when this tool runs in chat; the story tool describes their syntax.',
+					'Placeholders outside a block are rejected; other invalid templates return template_warnings.',
 				]
 			: []),
 		'To edit a previous query in-place (keep the same query_id for charts/stories), pass query_id from an earlier execute_sql result.',

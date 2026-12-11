@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, inArray, isNull, lt, lte, max, or, type SQL, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, max, or, type SQL, sql } from 'drizzle-orm';
 
 import s, { DBTestRun, DBTestRunResult, NewTestRun, NewTestRunResult } from '../db/abstractSchema';
 import { db, type DBTransaction } from '../db/db';
@@ -8,17 +8,79 @@ import type { TestModel } from '../types/test-run';
 const ACTIVE_STATUSES: DBTestRun['status'][] = ['queued', 'running'];
 
 type TestRunWithAuthor = DBTestRun & { triggeredByName: string | null };
+/**
+ * The run as one process claimed it. Queuing a run again bumps its `resumeCount`, so the writes of a process that lost
+ * the run match no row once another process claimed it.
+ */
+type RunClaim = Pick<DBTestRun, 'id' | 'resumeCount'>;
 const DEFAULT_RUN_LIST_LIMIT = 50;
 
-/** Returns null when the project already has an active run, which a partial unique index enforces. */
-export async function createRunUnlessActive(input: NewTestRun): Promise<DBTestRun | null> {
+export async function createRun(input: NewTestRun): Promise<DBTestRun> {
 	const [run] = await db
 		.insert(s.testRun)
-		.values({ ...input, heartbeatAt: new Date() })
-		.onConflictDoNothing()
+		.values({ ...input, status: 'queued', heartbeatAt: new Date() })
+		.returning()
+		.execute();
+	return run;
+}
+
+/**
+ * Starts the oldest queued run of the project when its threads fit next to those of the running runs, or when nothing
+ * runs. Without `maxConcurrentThreads`, runs go one at a time. Returns null when the run must wait or none is queued.
+ */
+export async function claimNextQueuedRun(
+	projectId: string,
+	maxConcurrentThreads: number | null,
+): Promise<DBTestRun | null> {
+	const oldestQueuedRunId = db
+		.select({ id: s.testRun.id })
+		.from(s.testRun)
+		.where(and(eq(s.testRun.projectId, projectId), eq(s.testRun.status, 'queued')))
+		.orderBy(asc(s.testRun.createdAt), asc(s.testRun.id))
+		.limit(1);
+	const runningThreads = db
+		.select({ total: sql`coalesce(sum(${s.testRun.threads}), 0)` })
+		.from(s.testRun)
+		.where(and(eq(s.testRun.projectId, projectId), eq(s.testRun.status, 'running')));
+	const [run] = await db
+		.update(s.testRun)
+		.set({ status: 'running', startedAt: new Date(), heartbeatAt: new Date() })
+		.where(
+			and(
+				eq(s.testRun.id, sql`(${oldestQueuedRunId})`),
+				eq(s.testRun.status, 'queued'),
+				sql`((${runningThreads}) = 0 or (${runningThreads}) + ${s.testRun.threads} <= ${maxConcurrentThreads ?? 0})`,
+			),
+		)
 		.returning()
 		.execute();
 	return run ?? null;
+}
+
+export async function listProjectIdsWithQueuedRuns(): Promise<string[]> {
+	const rows = await db
+		.selectDistinct({ projectId: s.testRun.projectId })
+		.from(s.testRun)
+		.where(eq(s.testRun.status, 'queued'))
+		.execute();
+	return rows.map((row) => row.projectId);
+}
+
+/** The attempts a run already recorded, which a resumed run skips. */
+export async function listRecordedAttempts(runId: string) {
+	return db
+		.select({
+			testPath: s.testRunResult.testPath,
+			llmProvider: s.testRunResult.llmProvider,
+			llmModelId: s.testRunResult.llmModelId,
+			llmConfigId: s.testRunResult.llmConfigId,
+			reasoningEffort: s.testRunResult.reasoningEffort,
+			contextVariant: s.testRunResult.contextVariant,
+			attempt: s.testRunResult.attempt,
+		})
+		.from(s.testRunResult)
+		.where(eq(s.testRunResult.runId, runId))
+		.execute();
 }
 
 export async function getRun(projectId: string, runId: string): Promise<DBTestRun | null> {
@@ -41,8 +103,16 @@ export async function getRunStatus(runId: string): Promise<DBTestRun['status'] |
 	return run?.status ?? null;
 }
 
+/** The latest runs of the project, and every active run however old so the queue shows in full, newest first. */
 export async function listRuns(projectId: string, limit = DEFAULT_RUN_LIST_LIMIT): Promise<TestRunWithAuthor[]> {
-	return selectRunsWithAuthor(eq(s.testRun.projectId, projectId), limit);
+	const [latestRuns, activeRuns] = await Promise.all([
+		selectRunsWithAuthor(eq(s.testRun.projectId, projectId), limit),
+		selectRunsWithAuthor(and(eq(s.testRun.projectId, projectId), inArray(s.testRun.status, ACTIVE_STATUSES))),
+	]);
+	const latestRunIds = new Set(latestRuns.map((run) => run.id));
+	return [...activeRuns.filter((run) => !latestRunIds.has(run.id)), ...latestRuns].sort(
+		(left, right) => right.createdAt.getTime() - left.createdAt.getTime(),
+	);
 }
 
 /**
@@ -81,6 +151,7 @@ export async function listLatestCompletedOutcomes(projectId: string, testPaths: 
 			testHash: s.testRunResult.testHash,
 			llmProvider: s.testRunResult.llmProvider,
 			llmModelId: s.testRunResult.llmModelId,
+			llmConfigId: s.testRunResult.llmConfigId,
 			reasoningEffort: s.testRunResult.reasoningEffort,
 			totalAttempts: sql<number>`count(*)`.mapWith(Number),
 			passedAttempts: sql<number>`sum(case when ${s.testRunResult.passed} then 1 else 0 end)`.mapWith(Number),
@@ -103,6 +174,7 @@ export async function listLatestCompletedOutcomes(projectId: string, testPaths: 
 			s.testRunResult.testHash,
 			s.testRunResult.llmProvider,
 			s.testRunResult.llmModelId,
+			s.testRunResult.llmConfigId,
 			s.testRunResult.reasoningEffort,
 		)
 		.orderBy(asc(s.testRunResult.llmModelId))
@@ -120,6 +192,7 @@ export async function listTestAttemptTotals(runIds: string[]) {
 			contextVariant: s.testRunResult.contextVariant,
 			provider: s.testRunResult.llmProvider,
 			modelId: s.testRunResult.llmModelId,
+			llmConfigId: s.testRunResult.llmConfigId,
 			reasoningEffort: s.testRunResult.reasoningEffort,
 			totalAttempts: sql<number>`count(*)`.mapWith(Number),
 			passedAttempts: sql<number>`sum(case when ${s.testRunResult.passed} then 1 else 0 end)`.mapWith(Number),
@@ -132,6 +205,7 @@ export async function listTestAttemptTotals(runIds: string[]) {
 			s.testRunResult.contextVariant,
 			s.testRunResult.llmProvider,
 			s.testRunResult.llmModelId,
+			s.testRunResult.llmConfigId,
 			s.testRunResult.reasoningEffort,
 		)
 		.execute();
@@ -142,6 +216,7 @@ export async function listRecentModelStats(projectId: string, since: Date) {
 		.select({
 			provider: s.testRunResult.llmProvider,
 			modelId: s.testRunResult.llmModelId,
+			llmConfigId: s.testRunResult.llmConfigId,
 			attempts: sql<number>`count(*)`.mapWith(Number),
 			averageCost: sql<number | null>`avg(${s.testRunResult.totalCost})`.mapWith(Number),
 			averageDurationMs: sql<number | null>`avg(${s.testRunResult.durationMs})`.mapWith(Number),
@@ -149,7 +224,7 @@ export async function listRecentModelStats(projectId: string, since: Date) {
 		.from(s.testRunResult)
 		.innerJoin(s.testRun, eq(s.testRun.id, s.testRunResult.runId))
 		.where(and(eq(s.testRun.projectId, projectId), gte(s.testRunResult.createdAt, since)))
-		.groupBy(s.testRunResult.llmProvider, s.testRunResult.llmModelId)
+		.groupBy(s.testRunResult.llmProvider, s.testRunResult.llmModelId, s.testRunResult.llmConfigId)
 		.execute();
 }
 
@@ -163,6 +238,7 @@ export async function listResultOutcomes(runId: string) {
 			tags: s.testRunResult.tags,
 			llmProvider: s.testRunResult.llmProvider,
 			llmModelId: s.testRunResult.llmModelId,
+			llmConfigId: s.testRunResult.llmConfigId,
 			reasoningEffort: s.testRunResult.reasoningEffort,
 			contextVariant: s.testRunResult.contextVariant,
 			passed: s.testRunResult.passed,
@@ -235,6 +311,7 @@ export async function listEarlierModelAttempts(input: {
 			testPath: s.testRunResult.testPath,
 			llmProvider: s.testRunResult.llmProvider,
 			llmModelId: s.testRunResult.llmModelId,
+			llmConfigId: s.testRunResult.llmConfigId,
 			reasoningEffort: s.testRunResult.reasoningEffort,
 			contextVariant: s.testRunResult.contextVariant,
 			passed: s.testRunResult.passed,
@@ -255,6 +332,9 @@ export async function listEarlierModelAttempts(input: {
 						and(
 							eq(s.testRunResult.llmProvider, model.provider),
 							eq(s.testRunResult.llmModelId, model.modelId),
+							model.llmConfigId
+								? eq(s.testRunResult.llmConfigId, model.llmConfigId)
+								: isNull(s.testRunResult.llmConfigId),
 							model.reasoningEffort
 								? eq(s.testRunResult.reasoningEffort, model.reasoningEffort)
 								: isNull(s.testRunResult.reasoningEffort),
@@ -279,26 +359,16 @@ export async function listResultsOfTest(runIds: string[], testPath: string): Pro
 		.execute();
 }
 
-export async function markRunRunning(runId: string, totalAttempts: number): Promise<boolean> {
-	const rows = await db
-		.update(s.testRun)
-		.set({ status: 'running', startedAt: new Date(), heartbeatAt: new Date(), totalAttempts })
-		.where(and(eq(s.testRun.id, runId), eq(s.testRun.status, 'queued')))
-		.returning({ id: s.testRun.id })
-		.execute();
-	return rows.length > 0;
-}
-
 /**
  * Folds an attempt result into the run totals and stores it, unless the run stopped running meanwhile.
  *
  * The SQLite body is synchronous because Bun commits before an async body's awaited writes run, which would let the
  * totals count a result whose insert failed.
  */
-export async function recordResultWhileRunning(result: NewTestRunResult): Promise<boolean> {
+export async function recordResultWhileRunning(result: NewTestRunResult, claim: RunClaim): Promise<boolean> {
 	if (dbConfig.dialect === Dialect.Sqlite) {
 		return db.transaction((t) => {
-			const updated = foldResultIntoRun(t, result).all();
+			const updated = foldResultIntoRun(t, result, claim).all();
 			if (updated.length === 0) {
 				return false;
 			}
@@ -307,7 +377,7 @@ export async function recordResultWhileRunning(result: NewTestRunResult): Promis
 		});
 	}
 	return db.transaction(async (t) => {
-		const updated = await foldResultIntoRun(t, result).execute();
+		const updated = await foldResultIntoRun(t, result, claim).execute();
 		if (updated.length === 0) {
 			return false;
 		}
@@ -316,68 +386,79 @@ export async function recordResultWhileRunning(result: NewTestRunResult): Promis
 	});
 }
 
-export async function completeRun(runId: string): Promise<void> {
+export async function completeRun(claim: RunClaim): Promise<void> {
 	await db
 		.update(s.testRun)
 		.set({ status: 'completed', completedAt: new Date() })
-		.where(and(eq(s.testRun.id, runId), eq(s.testRun.status, 'running')))
+		.where(isClaimedRun(claim))
 		.execute();
 }
 
-export async function failRun(runId: string, errorMessage: string): Promise<void> {
+export async function failRun(claim: RunClaim, errorMessage: string): Promise<void> {
 	await db
 		.update(s.testRun)
 		.set({ status: 'failed', completedAt: new Date(), errorMessage })
-		.where(and(eq(s.testRun.id, runId), inArray(s.testRun.status, ACTIVE_STATUSES)))
+		.where(isClaimedRun(claim))
 		.execute();
 }
 
-export async function cancelRun(runId: string): Promise<boolean> {
+/** Cancels the run while it has one of `statuses`, any active one by default. */
+export async function cancelRun(runId: string, statuses = ACTIVE_STATUSES): Promise<boolean> {
 	const rows = await db
 		.update(s.testRun)
 		.set({ status: 'cancelled', completedAt: new Date() })
-		.where(and(eq(s.testRun.id, runId), inArray(s.testRun.status, ACTIVE_STATUSES)))
+		.where(and(eq(s.testRun.id, runId), inArray(s.testRun.status, statuses)))
 		.returning({ id: s.testRun.id })
 		.execute();
 	return rows.length > 0;
 }
 
-/** Returns whether the run is still active, as another replica may have cancelled it. */
-export async function recordHeartbeat(runId: string): Promise<boolean> {
+/** Returns whether this process still runs the run, as another replica may have cancelled or queued it again. */
+export async function recordHeartbeat(claim: RunClaim): Promise<boolean> {
 	const rows = await db
 		.update(s.testRun)
 		.set({ heartbeatAt: new Date() })
-		.where(and(eq(s.testRun.id, runId), inArray(s.testRun.status, ACTIVE_STATUSES)))
+		.where(isClaimedRun(claim))
 		.returning({ id: s.testRun.id })
 		.execute();
 	return rows.length > 0;
 }
 
 /**
- * Fails the active runs of a project whose process stopped refreshing their heartbeat, such as runs left behind by a
- * restart, which would otherwise block new runs.
+ * Queues again the running runs whose process stopped refreshing their heartbeat, such as runs left behind by a
+ * restart, so that another process resumes them. Runs resumed `maxResumes` times already, or stored before runs kept
+ * their plan, fail instead.
  */
-export async function failStaleRuns(input: {
-	projectId: string;
+export async function recoverStaleRuns(input: {
 	staleAfterMs: number;
+	maxResumes: number;
 	errorMessage: string;
-}): Promise<number> {
-	const rows = await db
+}): Promise<void> {
+	const isStale = and(
+		eq(s.testRun.status, 'running'),
+		lte(s.testRun.heartbeatAt, new Date(Date.now() - input.staleAfterMs)),
+	);
+	await db
+		.update(s.testRun)
+		.set({ status: 'queued', resumeCount: sql`${s.testRun.resumeCount} + 1`, heartbeatAt: new Date() })
+		.where(and(isStale, lt(s.testRun.resumeCount, input.maxResumes), isNotNull(s.testRun.plan)))
+		.execute();
+	await db
 		.update(s.testRun)
 		.set({ status: 'failed', completedAt: new Date(), errorMessage: input.errorMessage })
-		.where(
-			and(
-				eq(s.testRun.projectId, input.projectId),
-				inArray(s.testRun.status, ACTIVE_STATUSES),
-				lte(s.testRun.heartbeatAt, new Date(Date.now() - input.staleAfterMs)),
-			),
-		)
-		.returning({ id: s.testRun.id })
+		.where(isStale)
 		.execute();
-	return rows.length;
 }
 
-function foldResultIntoRun(t: DBTransaction, result: NewTestRunResult) {
+function isClaimedRun(claim: RunClaim): SQL | undefined {
+	return and(
+		eq(s.testRun.id, claim.id),
+		eq(s.testRun.status, 'running'),
+		eq(s.testRun.resumeCount, claim.resumeCount),
+	);
+}
+
+function foldResultIntoRun(t: DBTransaction, result: NewTestRunResult, claim: RunClaim) {
 	return t
 		.update(s.testRun)
 		.set({
@@ -386,7 +467,7 @@ function foldResultIntoRun(t: DBTransaction, result: NewTestRunResult) {
 			totalTokens: sql`${s.testRun.totalTokens} + ${result.totalTokens ?? 0}`,
 			totalCost: sql`coalesce(${s.testRun.totalCost}, 0) + ${result.totalCost ?? 0}`,
 		})
-		.where(and(eq(s.testRun.id, result.runId), eq(s.testRun.status, 'running')))
+		.where(isClaimedRun(claim))
 		.returning({ id: s.testRun.id });
 }
 
@@ -396,14 +477,15 @@ function selectionIncludes(testPath: string): SQL {
 		: sql`exists (select 1 from json_each(${s.testRun.selection}) where json_each.value = ${testPath})`;
 }
 
-async function selectRunsWithAuthor(where: SQL | undefined, limit: number): Promise<TestRunWithAuthor[]> {
-	const rows = await db
+/** All the matching runs without `limit`. */
+async function selectRunsWithAuthor(where: SQL | undefined, limit?: number): Promise<TestRunWithAuthor[]> {
+	const query = db
 		.select({ run: s.testRun, triggeredByName: s.user.name })
 		.from(s.testRun)
 		.leftJoin(s.user, eq(s.user.id, s.testRun.triggeredByUserId))
 		.where(where)
 		.orderBy(desc(s.testRun.createdAt))
-		.limit(limit)
-		.execute();
+		.$dynamic();
+	const rows = await (limit === undefined ? query : query.limit(limit)).execute();
 	return rows.map(({ run, triggeredByName }) => ({ ...run, triggeredByName }));
 }

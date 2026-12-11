@@ -5,27 +5,34 @@ import {
 	EMPTY_DOCS_CONTEXT_ACCESS,
 	EMPTY_FILES_CONTEXT_ACCESS,
 	EMPTY_MCP_ACCESS,
+	EMPTY_PROJECT_COLUMN_SECURITY,
 	EMPTY_PROJECT_ROW_SECURITY,
 	EMPTY_SKILLS_ACCESS,
+	EMPTY_USER_GROUP_COLUMN_POLICIES,
 	EMPTY_USER_GROUP_ROW_POLICIES,
 	EMPTY_USER_GROUP_SSO_MAPPINGS,
 	extractConditionalGroupContent,
 	filterProjectRowSecurityByDatabaseContext,
+	filterUserGroupColumnPoliciesByDatabaseContext,
 	filterUserGroupRowPoliciesByDatabaseContext,
 	normalizeDatabaseContextAccess,
 	normalizeFileTreeAccess,
 	normalizeMcpAccess,
 	normalizeSkillsAccess,
+	normalizeUserGroupColumnPolicies,
 	normalizeUserGroupRowPolicies,
 	normalizeUserGroupSsoMappings,
+	resolveSemanticLayerModeOverride,
 	USER_GROUP_FEATURE_DEFINITIONS,
 	withSatisfiedFeatureDependencies,
 } from '@nao/shared';
 import { DEFAULT_MEMBER_BUDGET_PERIOD } from '@nao/shared/member-budget';
-import { USER_ROLE_LABELS, USER_ROLES } from '@nao/shared/types';
+import { DEFAULT_SEMANTIC_LAYER_MODE, SEMANTIC_LAYER_MODES, USER_ROLE_LABELS, USER_ROLES } from '@nao/shared/types';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, Copy, Lock } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { QueryClient } from '@tanstack/react-query';
+import type { LlmModelIdsByConfig, SemanticLayerMode, ToolCallDensity, UserRole } from '@nao/shared/types';
 import type {
 	DatabaseContextAccess,
 	DocsContextAccess,
@@ -36,22 +43,24 @@ import type {
 	ProjectSharingPermission,
 	SkillsAccess,
 	UserGroupFeatureDefinition,
+	UserGroupColumnPolicies,
 	UserGroupRowPolicies,
 	UserGroupSsoMappings,
 } from '@nao/shared';
-import type { ToolCallDensity, UserRole } from '@nao/shared/types';
-import type { QueryClient } from '@tanstack/react-query';
 
+import type { UserGroupLlmAccessValue } from '@/components/settings/user-group-llm-access';
 import type { TabBarItem } from '@/components/ui/tab-bar';
 import type { ShareTargetGroupOption } from '@/components/settings/user-group-project-sharing';
 import { ToolCallDensitySlider } from '@/components/settings/tool-call-density-slider';
 import { UserGroupAdvancedSettings } from '@/components/settings/user-group-advanced-settings';
 import { UserGroupBudget } from '@/components/settings/user-group-budget';
-import { UserGroupContextAccess } from '@/components/settings/user-group-context-access';
+import { listGroupTeamFolderIds, UserGroupFolders } from '@/components/settings/user-group-folders';
+import { UserGroupDataAccess } from '@/components/settings/user-group-context-access';
 import { UserGroupFeatureCard } from '@/components/settings/user-group-feature-card';
+import { UserGroupLlmAccess } from '@/components/settings/user-group-llm-access';
 import { UserGroupMcpAccess } from '@/components/settings/user-group-mcp-access';
 import { UserGroupProjectSharing } from '@/components/settings/user-group-project-sharing';
-import { areUserGroupRowPolicyDraftsValid, UserGroupRowSecurity } from '@/components/settings/user-group-row-security';
+import { areUserGroupRowPolicyDraftsValid } from '@/components/settings/user-group-row-security';
 import { UserGroupSkills } from '@/components/settings/user-group-skills';
 import { UserGroupSsoMapping } from '@/components/settings/user-group-sso-mapping';
 import { UserGroupSwitchRow } from '@/components/settings/user-group-switch-row';
@@ -59,10 +68,17 @@ import { Button } from '@/components/ui/button';
 import { ConfirmationDialog } from '@/components/ui/confirmation-dialog';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { SettingsControlRow } from '@/components/ui/settings-toggle-row';
 import { TabBar, TabPanel } from '@/components/ui/tab-bar';
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
 import { useLicenseFeatures } from '@/hooks/use-license';
 import { useOfferedUserGroupFeatures } from '@/hooks/use-offered-user-group-features';
+import {
+	isSemanticLayerMode,
+	SEMANTIC_LAYER_MODE_CAPABILITIES,
+	SEMANTIC_LAYER_MODE_DETAILS,
+} from '@/lib/semantic-layer';
+import { invalidateStoriesCaches } from '@/lib/stories-cache';
 import { trpc } from '@/main';
 
 type UserGroupFeature = (typeof USER_GROUP_FEATURE_DEFINITIONS)[number]['key'];
@@ -75,6 +91,7 @@ interface ToolCallDensityPolicy {
 interface ProjectWideShareRevocation {
 	chatCount: number;
 	storyCount: number;
+	automationCount: number;
 }
 
 export interface UserGroupEditorGroup {
@@ -95,13 +112,46 @@ export interface UserGroupEditorGroup {
 	mcpAccess: McpAccess;
 	skillsAccess: SkillsAccess;
 	ssoMappings: UserGroupSsoMappings;
+	llmConfigIds: string[];
+	llmModelIdsByConfig: LlmModelIdsByConfig;
+	columnPolicies?: UserGroupColumnPolicies;
 	rowPolicies?: UserGroupRowPolicies;
+	semanticLayerMode: SemanticLayerMode | null;
 }
 
-export type UserGroupEditorTab = 'features' | 'context' | 'mcp' | 'skills' | 'security' | 'budget' | 'advanced' | 'sso';
+export type UserGroupEditorTab =
+	| 'features'
+	| 'llm-access'
+	| 'context'
+	| 'mcp'
+	| 'skills'
+	| 'folders'
+	| 'budget'
+	| 'advanced'
+	| 'sso';
+
+const LOCAL_SETTINGS_TABS: UserGroupEditorTab[] = ['llm-access', 'folders', 'budget'];
+
+export function resolveUserGroupEditorTab(value: unknown): UserGroupEditorTab {
+	if (value === 'security') {
+		return 'context';
+	}
+	return value === 'features' ||
+		value === 'llm-access' ||
+		value === 'context' ||
+		value === 'mcp' ||
+		value === 'skills' ||
+		value === 'folders' ||
+		value === 'budget' ||
+		value === 'advanced' ||
+		value === 'sso'
+		? value
+		: 'features';
+}
 
 interface UserGroupEditorProps {
 	group: UserGroupEditorGroup | 'new';
+	readOnly?: boolean;
 	activeTab: UserGroupEditorTab;
 	onTabChange: (tab: UserGroupEditorTab) => void;
 	onCancelNew: () => void;
@@ -111,10 +161,11 @@ interface UserGroupEditorProps {
 
 const defaultTabs: TabBarItem<UserGroupEditorTab>[] = [
 	{ id: 'features', label: 'Features' },
-	{ id: 'context', label: 'Context' },
+	{ id: 'llm-access', label: 'LLM Access' },
+	{ id: 'context', label: 'Data access' },
 	{ id: 'mcp', label: 'MCP' },
 	{ id: 'skills', label: 'Skills' },
-	{ id: 'security', label: 'Security' },
+	{ id: 'folders', label: 'Folders' },
 	{ id: 'budget', label: 'Budget' },
 	{ id: 'advanced', label: 'Advanced settings' },
 ];
@@ -123,6 +174,7 @@ const defaultProjectRoleOptions: readonly UserRole[] = [...USER_ROLES.filter((ro
 
 export function UserGroupEditor({
 	group,
+	readOnly = false,
 	activeTab,
 	onTabChange,
 	onCancelNew,
@@ -141,9 +193,22 @@ export function UserGroupEditor({
 				: EMPTY_USER_GROUP_ROW_POLICIES,
 		[existingGroup],
 	);
+	const existingColumnPolicies = useMemo(
+		() =>
+			existingGroup
+				? filterUserGroupColumnPoliciesByDatabaseContext(
+						existingGroup.columnPolicies ?? EMPTY_USER_GROUP_COLUMN_POLICIES,
+						existingGroup.databaseAccess,
+					)
+				: EMPTY_USER_GROUP_COLUMN_POLICIES,
+		[existingGroup],
+	);
 	const editorGroup = useMemo(
-		() => (existingGroup ? { ...existingGroup, rowPolicies: existingRowPolicies } : null),
-		[existingGroup, existingRowPolicies],
+		() =>
+			existingGroup
+				? { ...existingGroup, columnPolicies: existingColumnPolicies, rowPolicies: existingRowPolicies }
+				: null,
+		[existingColumnPolicies, existingGroup, existingRowPolicies],
 	);
 	const [name, setName] = useState(existingGroup?.name ?? '');
 	const [featureGrants, setFeatureGrants] = useState<UserGroupFeature[]>(existingGroup?.featureGrants ?? []);
@@ -167,7 +232,25 @@ export function UserGroupEditor({
 	const [ssoMappings, setSsoMappings] = useState<UserGroupSsoMappings>(
 		existingGroup?.ssoMappings ?? EMPTY_USER_GROUP_SSO_MAPPINGS,
 	);
+	const [llmConfigIds, setLlmConfigIds] = useState<string[]>(existingGroup?.llmConfigIds ?? []);
+	const [llmModelIdsByConfig, setLlmModelIdsByConfig] = useState<LlmModelIdsByConfig>(
+		existingGroup?.llmModelIdsByConfig ?? {},
+	);
+	const [llmAccessSaveStatus, setLlmAccessSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
+	const latestLlmAccessRef = useRef({
+		groupId: existingGroup?.id ?? null,
+		access: {
+			llmConfigIds: existingGroup?.llmConfigIds ?? [],
+			llmModelIdsByConfig: existingGroup?.llmModelIdsByConfig ?? {},
+		},
+	});
+	const lastSavedLlmAccessRef = useRef(latestLlmAccessRef.current);
+	const llmAccessSaveQueueRef = useRef(Promise.resolve());
+	const pendingLlmAccessSaveCountRef = useRef(0);
+	const latestLlmAccessSaveFailedRef = useRef(false);
+	const llmAccessSavedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const [rowPolicies, setRowPolicies] = useState<UserGroupRowPolicies>(existingRowPolicies);
+	const [columnPolicies, setColumnPolicies] = useState<UserGroupColumnPolicies>(existingColumnPolicies);
 	const [projectSharing, setProjectSharing] = useState<ProjectSharingPermission>(
 		existingGroup?.projectSharing ?? 'inherit',
 	);
@@ -176,6 +259,9 @@ export function UserGroupEditor({
 	);
 	const [preloadedSkills, setPreloadedSkills] = useState<string[]>(existingGroup?.preloadedSkills ?? []);
 	const [skillsAccess, setSkillsAccess] = useState<SkillsAccess>(existingGroup?.skillsAccess ?? EMPTY_SKILLS_ACCESS);
+	const [semanticLayerMode, setSemanticLayerMode] = useState<SemanticLayerMode | null>(
+		existingGroup?.semanticLayerMode ?? null,
+	);
 	const [shareRevocation, setShareRevocation] = useState<ProjectWideShareRevocation | null>(null);
 	const [isShareRevocationOpen, setIsShareRevocationOpen] = useState(false);
 	const [isRevokingShares, setIsRevokingShares] = useState(false);
@@ -185,17 +271,21 @@ export function UserGroupEditor({
 	const previousGroupRef = useRef(editorGroup);
 	const createGroup = useMutation(trpc.userGroup.create.mutationOptions());
 	const updateGroup = useMutation(trpc.userGroup.update.mutationOptions());
+	const updateLocalSettings = useMutation(trpc.userGroup.updateLocalSettings.mutationOptions());
+	const { mutateAsync: updateLlmAccess } = useMutation(trpc.userGroup.updateLlmAccess.mutationOptions());
 	const deleteGroup = useMutation(trpc.userGroup.delete.mutationOptions());
 	const licenseFeatures = useLicenseFeatures();
 	const hasSso = licenseFeatures.data?.sso === true;
 	const hasRowLevelSecurity = licenseFeatures.data?.['row-level-security'] === true;
 	const hasMemberBudget = licenseFeatures.data?.['user-budget'] === true;
+	const hasUserGroupsLicense = licenseFeatures.data?.['user-groups'] === true;
 	const memberBudgetTabUnavailable = !licenseFeatures.isLoading && !hasMemberBudget;
 	const memberBudgetOverview = useQuery({
 		...trpc.memberBudget.getOverview.queryOptions(),
 		enabled: hasMemberBudget,
 	});
 	const userGroupOverview = useQuery(trpc.userGroup.overview.queryOptions());
+	const agentSettings = useQuery(trpc.project.getAgentSettings.queryOptions());
 	const groupBudgetMembers = useMemo(
 		() => buildGroupBudgetMembers(memberBudgetOverview.data?.members ?? [], userGroupOverview.data),
 		[memberBudgetOverview.data?.members, userGroupOverview.data],
@@ -205,8 +295,28 @@ export function UserGroupEditor({
 		: null;
 	const [groupBudgetUsd, setGroupBudgetUsd] = useState<number | null>(savedGroupBudgetUsd);
 	const hasGroupBudgetChanges = hasMemberBudget && groupBudgetUsd !== savedGroupBudgetUsd;
+	const savedGroupSharedBudgetUsd = hasMemberBudget
+		? resolveSavedGroupSharedBudget(existingGroup, memberBudgetOverview.data)
+		: null;
+	const [groupSharedBudgetUsd, setGroupSharedBudgetUsd] = useState<number | null>(savedGroupSharedBudgetUsd);
+	const hasGroupSharedBudgetChanges = hasMemberBudget && groupSharedBudgetUsd !== savedGroupSharedBudgetUsd;
+	const storyFolderTree = useQuery(trpc.storyFolder.listTree.queryOptions());
+	const savedStoryFolderIds = useMemo(
+		() => (existingGroup ? listGroupTeamFolderIds(storyFolderTree.data ?? [], existingGroup.id) : []),
+		[existingGroup, storyFolderTree.data],
+	);
+	const [editedStoryFolderIds, setEditedStoryFolderIds] = useState<string[] | null>(null);
+	const storyFolderIds = editedStoryFolderIds ?? savedStoryFolderIds;
+	const hasStoryFolderChanges =
+		editedStoryFolderIds !== null && !haveSameItems(editedStoryFolderIds, savedStoryFolderIds);
 	const defaultGroup = userGroupOverview.data?.groups.find((candidate) => candidate.isDefault);
 	const allUsersGroup = defaultGroup && !defaultGroup.isLocked ? defaultGroup : null;
+	const columnSecurity = useQuery(trpc.userGroup.columnSecurity.queryOptions());
+	const columnSecurityState = columnSecurity.isLoading ? 'loading' : columnSecurity.isError ? 'error' : 'ready';
+	const columnSecurityRegistry =
+		columnSecurity.data && Array.isArray(columnSecurity.data.tables)
+			? columnSecurity.data
+			: EMPTY_PROJECT_COLUMN_SECURITY;
 	const allUsersFeatureGrantsState =
 		existingGroup?.isDefault || allUsersGroup ? 'ready' : userGroupOverview.isLoading ? 'loading' : 'error';
 	const rowSecurity = useQuery(trpc.userGroup.rowSecurity.queryOptions());
@@ -219,6 +329,7 @@ export function UserGroupEditor({
 	);
 	const needsRowSecurityMetadata =
 		hasRowLevelSecurity && rowPolicies.policies.some((policy) => policy.access === 'predicate');
+	const needsColumnSecurityMetadata = hasRowLevelSecurity && columnPolicies.policies.length > 0;
 	const oidcConfig = useQuery({
 		...trpc.authConfig.oidc.getConfig.queryOptions(),
 		enabled: hasSso,
@@ -272,18 +383,22 @@ export function UserGroupEditor({
 		oidcConfigurationState === 'loading' ||
 		microsoftConfigurationState === 'loading';
 	const hasSsoTab = hasConfiguredSsoProvider;
-	const mcpTabUnavailable = !licenseFeatures.isLoading && !hasRowLevelSecurity;
+	const groupAccessTabsUnavailable = !licenseFeatures.isLoading && !hasRowLevelSecurity;
 	const lockedTabs = new Set<UserGroupEditorTab>([
 		...(memberBudgetTabUnavailable ? (['budget'] as const) : []),
-		...(mcpTabUnavailable ? (['mcp'] as const) : []),
+		...(groupAccessTabsUnavailable ? (['mcp', 'folders'] as const) : []),
+		...(!licenseFeatures.isLoading && !hasUserGroupsLicense ? (['llm-access'] as const) : []),
 	]);
-	const tabs = (hasSsoTab ? [...defaultTabs, { id: 'sso' as const, label: 'SSO' }] : defaultTabs).map((tab) =>
+	const groupTabs = existingGroup?.isDefault ? defaultTabs.filter((tab) => tab.id !== 'folders') : defaultTabs;
+	const tabs = (hasSsoTab ? [...groupTabs, { id: 'sso' as const, label: 'SSO' }] : groupTabs).map((tab) =>
 		lockedTabs.has(tab.id) ? { ...tab, label: <LockedTabLabel label={tab.label} /> } : tab,
 	);
 	const hasProjectSharingChanges = existingGroup !== null && projectSharing !== existingGroup.projectSharing;
 	const hasUnsavedChanges =
 		editorGroup === null ||
 		hasGroupBudgetChanges ||
+		hasGroupSharedBudgetChanges ||
+		hasStoryFolderChanges ||
 		hasUserGroupEditorChanges(editorGroup, {
 			name,
 			featureGrants,
@@ -299,7 +414,11 @@ export function UserGroupEditor({
 			mcpAccess,
 			skillsAccess,
 			ssoMappings,
+			llmConfigIds: existingGroup?.llmConfigIds ?? llmConfigIds,
+			llmModelIdsByConfig: existingGroup?.llmModelIdsByConfig ?? llmModelIdsByConfig,
+			columnPolicies,
 			rowPolicies,
+			semanticLayerMode,
 		});
 
 	const resetForm = useCallback(() => {
@@ -317,11 +436,24 @@ export function UserGroupEditor({
 		setMcpAccess(existingGroup?.mcpAccess ?? EMPTY_MCP_ACCESS);
 		setSkillsAccess(existingGroup?.skillsAccess ?? EMPTY_SKILLS_ACCESS);
 		setSsoMappings(existingGroup?.ssoMappings ?? EMPTY_USER_GROUP_SSO_MAPPINGS);
+		setLlmConfigIds(existingGroup?.llmConfigIds ?? []);
+		setLlmModelIdsByConfig(existingGroup?.llmModelIdsByConfig ?? {});
+		const savedLlmAccess = {
+			groupId: existingGroup?.id ?? null,
+			access: {
+				llmConfigIds: existingGroup?.llmConfigIds ?? [],
+				llmModelIdsByConfig: existingGroup?.llmModelIdsByConfig ?? {},
+			},
+		};
+		latestLlmAccessRef.current = savedLlmAccess;
+		lastSavedLlmAccessRef.current = savedLlmAccess;
+		setColumnPolicies(existingColumnPolicies);
 		setRowPolicies(existingRowPolicies);
+		setSemanticLayerMode(existingGroup?.semanticLayerMode ?? null);
 		setFormError(null);
 		setShowRowPolicyValidationErrors(false);
 		setConfirmDelete(false);
-	}, [existingGroup, existingRowPolicies]);
+	}, [existingColumnPolicies, existingGroup, existingRowPolicies]);
 
 	useEffect(() => {
 		const previousGroup = previousGroupRef.current;
@@ -344,7 +476,11 @@ export function UserGroupEditor({
 				mcpAccess,
 				skillsAccess,
 				ssoMappings,
+				llmConfigIds,
+				llmModelIdsByConfig,
+				columnPolicies,
 				rowPolicies,
+				semanticLayerMode,
 			});
 
 		if (switchedGroups || previousGroupWasClean) {
@@ -353,16 +489,20 @@ export function UserGroupEditor({
 	}, [
 		advancedContextExplorer,
 		databaseAccess,
+		columnPolicies,
 		docsAccess,
 		editorGroup,
 		featureGrants,
 		filesAccess,
 		mcpAccess,
+		llmConfigIds,
+		llmModelIdsByConfig,
 		name,
 		preloadedSkills,
 		projectSharing,
 		resetForm,
 		rowPolicies,
+		semanticLayerMode,
 		shareTargets,
 		showAllSettings,
 		skillsAccess,
@@ -375,6 +515,31 @@ export function UserGroupEditor({
 	}, [existingGroup?.id, savedGroupBudgetUsd]);
 
 	useEffect(() => {
+		setGroupSharedBudgetUsd(savedGroupSharedBudgetUsd);
+	}, [existingGroup?.id, savedGroupSharedBudgetUsd]);
+
+	useEffect(() => {
+		if (llmAccessSavedTimerRef.current) {
+			clearTimeout(llmAccessSavedTimerRef.current);
+			llmAccessSavedTimerRef.current = null;
+		}
+		setLlmAccessSaveStatus('idle');
+	}, [existingGroup?.id]);
+
+	useEffect(
+		() => () => {
+			if (llmAccessSavedTimerRef.current) {
+				clearTimeout(llmAccessSavedTimerRef.current);
+			}
+		},
+		[],
+	);
+
+	useEffect(() => {
+		setEditedStoryFolderIds(null);
+	}, [existingGroup?.id]);
+
+	useEffect(() => {
 		if (activeTab === 'sso' && !isSsoConfigLoading && !hasSsoTab) {
 			onTabChange('features');
 		}
@@ -383,6 +548,7 @@ export function UserGroupEditor({
 	const handleDatabaseAccessChange = (nextAccess: DatabaseContextAccess) => {
 		const normalizedAccess = normalizeDatabaseContextAccess(nextAccess);
 		setDatabaseAccess(normalizedAccess);
+		setColumnPolicies((current) => filterUserGroupColumnPoliciesByDatabaseContext(current, normalizedAccess));
 		setRowPolicies((current) => filterUserGroupRowPoliciesByDatabaseContext(current, normalizedAccess));
 	};
 
@@ -391,15 +557,81 @@ export function UserGroupEditor({
 		setPreloadedSkills(change.preloadedSkills);
 	};
 
+	const handleLlmAccessChange = useCallback(
+		(nextAccess: UserGroupLlmAccessValue) => {
+			setLlmConfigIds(nextAccess.llmConfigIds);
+			setLlmModelIdsByConfig(nextAccess.llmModelIdsByConfig);
+			latestLlmAccessRef.current = { groupId: existingGroup?.id ?? null, access: nextAccess };
+			if (!existingGroup || !hasUserGroupsLicense) {
+				return;
+			}
+			setFormError(null);
+			if (llmAccessSavedTimerRef.current) {
+				clearTimeout(llmAccessSavedTimerRef.current);
+				llmAccessSavedTimerRef.current = null;
+			}
+			latestLlmAccessSaveFailedRef.current = false;
+			const groupId = existingGroup.id;
+			pendingLlmAccessSaveCountRef.current += 1;
+			setLlmAccessSaveStatus('saving');
+			llmAccessSaveQueueRef.current = llmAccessSaveQueueRef.current.then(async () => {
+				try {
+					await updateLlmAccess({ groupId, ...nextAccess });
+					if (latestLlmAccessRef.current.groupId === groupId) {
+						lastSavedLlmAccessRef.current = { groupId, access: nextAccess };
+						if (latestLlmAccessRef.current.access === nextAccess) {
+							latestLlmAccessSaveFailedRef.current = false;
+						}
+					}
+				} catch (error) {
+					const latestAccess = latestLlmAccessRef.current;
+					if (latestAccess.groupId === groupId && latestAccess.access === nextAccess) {
+						const lastSavedAccess = lastSavedLlmAccessRef.current;
+						if (lastSavedAccess.groupId === groupId) {
+							setLlmConfigIds(lastSavedAccess.access.llmConfigIds);
+							setLlmModelIdsByConfig(lastSavedAccess.access.llmModelIdsByConfig);
+							latestLlmAccessRef.current = lastSavedAccess;
+						}
+						latestLlmAccessSaveFailedRef.current = true;
+						setFormError(error instanceof Error ? error.message : 'Failed to save LLM access.');
+					}
+				} finally {
+					pendingLlmAccessSaveCountRef.current -= 1;
+					if (pendingLlmAccessSaveCountRef.current === 0) {
+						if (latestLlmAccessSaveFailedRef.current) {
+							setLlmAccessSaveStatus('idle');
+						} else {
+							setLlmAccessSaveStatus('saved');
+							llmAccessSavedTimerRef.current = setTimeout(() => {
+								setLlmAccessSaveStatus('idle');
+								llmAccessSavedTimerRef.current = null;
+							}, 2_000);
+						}
+						await invalidateUserGroupQueries(queryClient).catch(() => undefined);
+					}
+				}
+			});
+		},
+		[existingGroup, hasUserGroupsLicense, queryClient, updateLlmAccess],
+	);
+
 	const handleSave = async () => {
 		setFormError(null);
+		if (readOnly) {
+			await saveGroup();
+			return;
+		}
+		if (needsColumnSecurityMetadata && columnSecurityState !== 'ready') {
+			onTabChange('context');
+			return;
+		}
 		if (needsRowSecurityMetadata && rowSecurityState !== 'ready') {
-			onTabChange('security');
+			onTabChange('context');
 			return;
 		}
 		if (hasRowLevelSecurity && !areUserGroupRowPolicyDraftsValid(accessibleRowSecurityRegistry, rowPolicies)) {
 			setShowRowPolicyValidationErrors(true);
-			onTabChange('security');
+			onTabChange('context');
 			return;
 		}
 		if (existingGroup && hasProjectSharingChanges) {
@@ -411,7 +643,7 @@ export function UserGroupEditor({
 					}),
 					staleTime: 0,
 				});
-				if (revocation.chatCount + revocation.storyCount > 0) {
+				if (revocation.chatCount + revocation.storyCount + revocation.automationCount > 0) {
 					setShareRevocation(revocation);
 					setIsShareRevocationOpen(true);
 					return;
@@ -425,9 +657,20 @@ export function UserGroupEditor({
 	};
 
 	const saveGroup = async (): Promise<boolean> => {
-		const budgetInput = hasGroupBudgetChanges ? { budgetLimitUsd: groupBudgetUsd } : {};
+		const budgetInput = {
+			...(hasGroupBudgetChanges ? { budgetLimitUsd: groupBudgetUsd } : {}),
+			...(hasGroupSharedBudgetChanges ? { sharedBudgetLimitUsd: groupSharedBudgetUsd } : {}),
+		};
+		const storyFolderInput = hasStoryFolderChanges ? { storyFolderIds } : {};
 		try {
-			if (existingGroup) {
+			if (readOnly && existingGroup) {
+				await updateLocalSettings.mutateAsync({
+					groupId: existingGroup.id,
+					...budgetInput,
+					...storyFolderInput,
+				});
+				await invalidateUserGroupQueries(queryClient);
+			} else if (existingGroup) {
 				await updateGroup.mutateAsync({
 					groupId: existingGroup.id,
 					...(existingGroup.isDefault ? {} : { name }),
@@ -444,8 +687,11 @@ export function UserGroupEditor({
 					mcpAccess,
 					skillsAccess,
 					ssoMappings,
+					...(hasRowLevelSecurity ? { columnPolicies } : {}),
+					semanticLayerMode,
 					...(hasRowLevelSecurity ? { rowPolicies } : {}),
 					...budgetInput,
+					...storyFolderInput,
 				});
 				await invalidateUserGroupQueries(queryClient);
 			} else {
@@ -464,11 +710,20 @@ export function UserGroupEditor({
 					mcpAccess,
 					skillsAccess,
 					ssoMappings,
+					...(hasUserGroupsLicense ? { llmConfigIds, llmModelIdsByConfig } : {}),
+					...(hasRowLevelSecurity ? { columnPolicies } : {}),
+					semanticLayerMode,
 					...(hasRowLevelSecurity ? { rowPolicies } : {}),
 					...budgetInput,
+					...storyFolderInput,
 				});
 				await invalidateUserGroupQueries(queryClient);
 				onCreated(createdGroup);
+			}
+			if (hasStoryFolderChanges) {
+				await queryClient.invalidateQueries({ queryKey: trpc.storyFolder.listTree.queryKey() });
+				setEditedStoryFolderIds(null);
+				invalidateStoriesCaches(queryClient);
 			}
 			setShowRowPolicyValidationErrors(false);
 			return true;
@@ -511,6 +766,8 @@ export function UserGroupEditor({
 		}
 		resetForm();
 		setGroupBudgetUsd(savedGroupBudgetUsd);
+		setGroupSharedBudgetUsd(savedGroupSharedBudgetUsd);
+		setEditedStoryFolderIds(null);
 	};
 	const retrySsoConfiguration = (configuration: { refetch: () => unknown }) =>
 		void (ssoLicenseState === 'error' ? licenseFeatures.refetch() : configuration.refetch());
@@ -526,7 +783,7 @@ export function UserGroupEditor({
 						id='user-group-name'
 						value={name}
 						onChange={(event) => setName(event.target.value)}
-						disabled={existingGroup?.isDefault}
+						disabled={readOnly || existingGroup?.isDefault}
 						required
 						maxLength={80}
 					/>
@@ -537,231 +794,284 @@ export function UserGroupEditor({
 						activeTab={activeTab}
 						onTabChange={onTabChange}
 						idBase='user-group-editor'
-						className='border-b'
+						className='overflow-x-auto overflow-y-hidden border-b'
 					/>
-					<TabPanel idBase='user-group-editor' tabId={activeTab} className='pt-5'>
-						{activeTab === 'features' && (
-							<UserGroupFeatures
-								featureGrants={featureGrants}
-								onFeatureGrantsChange={setFeatureGrants}
-								isDefaultGroup={existingGroup?.isDefault === true}
-								allUsersFeatureGrants={allUsersGroup?.featureGrants ?? []}
-								allUsersFeatureGrantsState={allUsersFeatureGrantsState}
-								onRetryAllUsersFeatureGrants={() => void userGroupOverview.refetch()}
-								defaultAllowsProjectSharing={isProjectSharingAllowedByDefault(
-									userGroupOverview.data?.groups,
-								)}
-								projectSharing={projectSharing}
-								onProjectSharingChange={setProjectSharing}
-								groupName={name}
-								shareTargets={shareTargets}
-								shareTargetGroups={listShareTargetGroups(
-									userGroupOverview.data?.groups,
-									existingGroup?.id,
-								)}
-								onShareTargetsChange={setShareTargets}
-								toolCallDensityPolicy={toolCallDensityPolicy}
-								onToolCallDensityPolicyChange={setToolCallDensityPolicy}
-							/>
-						)}
-						{activeTab === 'context' && (
-							<div className='flex flex-col gap-5'>
-								<UserGroupContextAccess
-									databaseAccess={databaseAccess}
-									docsAccess={docsAccess}
-									filesAccess={filesAccess}
-									onDatabaseAccessChange={handleDatabaseAccessChange}
-									onDocsAccessChange={setDocsAccess}
-									onFilesAccessChange={setFilesAccess}
+					<fieldset disabled={readOnly && !LOCAL_SETTINGS_TABS.includes(activeTab)} className='contents'>
+						<TabPanel idBase='user-group-editor' tabId={activeTab} className='pt-5'>
+							{activeTab === 'features' && (
+								<UserGroupFeatures
+									featureGrants={featureGrants}
+									onFeatureGrantsChange={setFeatureGrants}
+									isDefaultGroup={existingGroup?.isDefault === true}
+									allUsersFeatureGrants={allUsersGroup?.featureGrants ?? []}
+									allUsersFeatureGrantsState={allUsersFeatureGrantsState}
+									onRetryAllUsersFeatureGrants={() => void userGroupOverview.refetch()}
+									defaultAllowsProjectSharing={isProjectSharingAllowedByDefault(
+										userGroupOverview.data?.groups,
+									)}
+									projectSharing={projectSharing}
+									onProjectSharingChange={setProjectSharing}
+									groupName={name}
+									shareTargets={shareTargets}
+									shareTargetGroups={listShareTargetGroups(
+										userGroupOverview.data?.groups,
+										existingGroup?.id,
+									)}
+									onShareTargetsChange={setShareTargets}
+									toolCallDensityPolicy={toolCallDensityPolicy}
+									onToolCallDensityPolicyChange={setToolCallDensityPolicy}
 								/>
-								<ConditionalRulesHelp groupName={name} />
-							</div>
-						)}
-						{activeTab === 'mcp' && (
-							<UserGroupMcpAccess
-								mcpAccess={mcpAccess}
-								savedMcpAccess={existingGroup?.mcpAccess ?? EMPTY_MCP_ACCESS}
-								isLicensed={hasRowLevelSecurity}
-								onMcpAccessChange={setMcpAccess}
-							/>
-						)}
-						{activeTab === 'skills' && (
-							<UserGroupSkills
-								isDefaultGroup={existingGroup?.isDefault === true}
-								isLicensed={hasRowLevelSecurity}
-								skillsAccess={skillsAccess}
-								savedSkillsAccess={existingGroup?.skillsAccess ?? EMPTY_SKILLS_ACCESS}
-								preloadedSkills={preloadedSkills}
-								allUsersSkillsAccess={allUsersGroup?.skillsAccess ?? EMPTY_SKILLS_ACCESS}
-								allUsersPreloadedSkills={allUsersGroup?.preloadedSkills ?? []}
-								onChange={handleSkillsChange}
-							/>
-						)}
-						{activeTab === 'security' && (
-							<div className='min-h-64'>
-								{hasRowLevelSecurity && rowSecurityState === 'loading' ? (
-									<RowSecurityStatus message='Loading row-level security...' />
-								) : hasRowLevelSecurity && rowSecurityState === 'error' ? (
-									<RowSecurityStatus
-										message='Failed to load row-level security'
-										onRetry={() => void rowSecurity.refetch()}
+							)}
+							{activeTab === 'llm-access' && (
+								<UserGroupLlmAccess
+									llmConfigIds={llmConfigIds}
+									llmModelIdsByConfig={llmModelIdsByConfig}
+									inheritedLlmConfigIds={
+										existingGroup?.isDefault
+											? []
+											: (userGroupOverview.data?.groups.flatMap((candidateGroup) =>
+													candidateGroup.isDefault && 'llmConfigIds' in candidateGroup
+														? candidateGroup.llmConfigIds
+														: [],
+												) ?? [])
+									}
+									inheritedLlmModelIdsByConfig={
+										existingGroup?.isDefault ||
+										!allUsersGroup ||
+										!('llmModelIdsByConfig' in allUsersGroup)
+											? {}
+											: allUsersGroup.llmModelIdsByConfig
+									}
+									allUsersGroupId={existingGroup?.isDefault ? undefined : allUsersGroup?.id}
+									isLicensed={hasUserGroupsLicense}
+									autoSave={existingGroup !== null}
+									saveStatus={llmAccessSaveStatus}
+									onChange={handleLlmAccessChange}
+								/>
+							)}
+							{activeTab === 'context' && (
+								<div className='flex flex-col gap-5'>
+									<UserGroupSemanticLayerMode
+										value={semanticLayerMode}
+										projectMode={
+											agentSettings.data?.semanticLayer?.mode ?? DEFAULT_SEMANTIC_LAYER_MODE
+										}
+										allUsersMode={allUsersGroup?.semanticLayerMode ?? null}
+										isDefaultGroup={existingGroup?.isDefault === true}
+										isConfigured={agentSettings.data?.capabilities?.semanticLayer === true}
+										disabled={
+											agentSettings.isLoading ||
+											agentSettings.isError ||
+											agentSettings.data?.capabilities?.semanticLayer !== true
+										}
+										onChange={setSemanticLayerMode}
 									/>
-								) : (
-									<UserGroupRowSecurity
-										registry={rowSecurityRegistry}
+									<UserGroupDataAccess
 										databaseAccess={databaseAccess}
-										policies={rowPolicies}
-										isLicensed={hasRowLevelSecurity}
-										showValidationErrors={showRowPolicyValidationErrors}
-										onChange={setRowPolicies}
+										docsAccess={docsAccess}
+										filesAccess={filesAccess}
+										columnSecurity={columnSecurityRegistry}
+										columnPolicies={columnPolicies}
+										rowSecurity={rowSecurityRegistry}
+										rowPolicies={rowPolicies}
+										isColumnSecurityLicensed={hasRowLevelSecurity}
+										columnSecurityState={columnSecurityState}
+										rowSecurityState={rowSecurityState}
+										showRowPolicyValidationErrors={showRowPolicyValidationErrors}
+										onDatabaseAccessChange={handleDatabaseAccessChange}
+										onDocsAccessChange={setDocsAccess}
+										onFilesAccessChange={setFilesAccess}
+										onColumnPoliciesChange={setColumnPolicies}
+										onRowPoliciesChange={setRowPolicies}
+										onRetryColumnSecurity={() => void columnSecurity.refetch()}
+										onRetryRowSecurity={() => void rowSecurity.refetch()}
 									/>
-								)}
-							</div>
-						)}
-						{activeTab === 'budget' && (
-							<UserGroupBudget
-								groupId={existingGroup?.id ?? null}
-								isLicensed={hasMemberBudget}
-								isDefaultGroup={existingGroup?.isDefault === true}
-								isLoading={memberBudgetOverview.isLoading || userGroupOverview.isLoading}
-								isError={memberBudgetOverview.isError || userGroupOverview.isError}
-								limitUsd={groupBudgetUsd}
-								defaultLimitUsd={memberBudgetOverview.data?.defaultLimitUsd ?? 0}
-								period={memberBudgetOverview.data?.period ?? DEFAULT_MEMBER_BUDGET_PERIOD}
-								members={groupBudgetMembers}
-								groups={memberBudgetOverview.data?.groups ?? []}
-								onLimitChange={setGroupBudgetUsd}
-							/>
-						)}
-						{activeTab === 'advanced' && (
-							<UserGroupAdvancedSettings
-								showAllSettings={showAllSettings}
-								onShowAllSettingsChange={setShowAllSettings}
-								advancedContextExplorer={advancedContextExplorer}
-								onAdvancedContextExplorerChange={setAdvancedContextExplorer}
-								isDefaultGroup={existingGroup?.isDefault === true}
-								allUsersGroup={allUsersGroup}
-							/>
-						)}
-						{activeTab === 'sso' && (hasSsoTab || isSsoConfigLoading) && (
-							<div className='flex min-h-64 flex-col gap-5'>
-								{existingGroup?.isDefault ? (
-									<DefaultGroupSsoStatus
-										licenseState={ssoLicenseState}
-										oidcState={oidcConfigurationState}
-										microsoftState={microsoftConfigurationState}
-										onRetryOidc={() => retrySsoConfiguration(oidcConfig)}
-										onRetryMicrosoft={() => retrySsoConfiguration(microsoftConfig)}
-									/>
-								) : (
-									<>
-										{ssoLicenseState !== 'ready' && (
-											<SsoAvailabilityStatus
-												state={ssoLicenseState}
-												onRetry={() => void licenseFeatures.refetch()}
-											/>
-										)}
-										{ssoLicenseState === 'ready' &&
-											!hasConfiguredSsoProvider &&
-											isSsoConfigLoading && (
-												<p className='text-sm text-muted-foreground'>
-													Loading SSO configuration...
-												</p>
-											)}
-										{hasConfiguredSsoProvider && (
-											<>
-												{(hasStoredOidcMappings ||
-													oidcConfigurationState !== 'unavailable') && (
-													<UserGroupSsoMapping
-														key={`${existingGroup?.id ?? 'new'}:oidc`}
-														identifiers={ssoMappings.providers.oidc}
-														provider='oidc'
-														providerName={oidcConfig.data?.providerName ?? 'OIDC'}
-														currentGroupId={existingGroup?.id}
-														effectiveEnvMappings={
-															effectiveOidcEnvMappings.isSuccess
-																? effectiveOidcEnvMappings.data
-																: []
-														}
-														envMappingsState={oidcEnvMappingsState}
-														onRetryEnvMappings={() =>
-															void effectiveOidcEnvMappings.refetch()
-														}
-														configurationState={oidcConfigurationState}
-														onRetryConfiguration={() => retrySsoConfiguration(oidcConfig)}
-														onChange={(oidc) =>
-															setSsoMappings(
-																normalizeUserGroupSsoMappings({
-																	...ssoMappings,
-																	providers: { ...ssoMappings.providers, oidc },
-																}),
-															)
-														}
-													/>
-												)}
-												{(hasStoredMicrosoftMappings ||
-													microsoftConfigurationState !== 'unavailable') && (
-													<UserGroupSsoMapping
-														key={`${existingGroup?.id ?? 'new'}:microsoft`}
-														identifiers={ssoMappings.providers.microsoft}
-														provider='microsoft'
-														providerName='Microsoft Entra'
-														currentGroupId={existingGroup?.id}
-														effectiveEnvMappings={
-															effectiveMicrosoftEnvMappings.isSuccess
-																? effectiveMicrosoftEnvMappings.data
-																: []
-														}
-														envMappingsState={microsoftEnvMappingsState}
-														onRetryEnvMappings={() =>
-															void effectiveMicrosoftEnvMappings.refetch()
-														}
-														configurationState={microsoftConfigurationState}
-														onRetryConfiguration={() =>
-															retrySsoConfiguration(microsoftConfig)
-														}
-														onChange={(microsoft) =>
-															setSsoMappings(
-																normalizeUserGroupSsoMappings({
-																	...ssoMappings,
-																	providers: {
-																		...ssoMappings.providers,
-																		microsoft,
-																	},
-																}),
-															)
-														}
-													/>
-												)}
-												<DefaultProjectRole
-													value={ssoMappings.defaultProjectRole ?? null}
-													onChange={(defaultProjectRole) =>
-														setSsoMappings(
-															normalizeUserGroupSsoMappings({
-																...ssoMappings,
-																defaultProjectRole,
-															}),
-														)
-													}
+									<ConditionalRulesHelp groupName={name} />
+								</div>
+							)}
+							{activeTab === 'mcp' && (
+								<UserGroupMcpAccess
+									mcpAccess={mcpAccess}
+									savedMcpAccess={existingGroup?.mcpAccess ?? EMPTY_MCP_ACCESS}
+									isLicensed={hasRowLevelSecurity}
+									onMcpAccessChange={setMcpAccess}
+								/>
+							)}
+							{activeTab === 'skills' && (
+								<UserGroupSkills
+									isDefaultGroup={existingGroup?.isDefault === true}
+									isLicensed={hasRowLevelSecurity}
+									skillsAccess={skillsAccess}
+									savedSkillsAccess={existingGroup?.skillsAccess ?? EMPTY_SKILLS_ACCESS}
+									preloadedSkills={preloadedSkills}
+									allUsersSkillsAccess={allUsersGroup?.skillsAccess ?? EMPTY_SKILLS_ACCESS}
+									allUsersPreloadedSkills={allUsersGroup?.preloadedSkills ?? []}
+									onChange={handleSkillsChange}
+								/>
+							)}
+							{activeTab === 'folders' && !existingGroup?.isDefault && (
+								<UserGroupFolders
+									groupId={existingGroup?.id ?? null}
+									folderIds={storyFolderIds}
+									savedFolderIds={savedStoryFolderIds}
+									isLicensed={hasRowLevelSecurity}
+									onFolderIdsChange={setEditedStoryFolderIds}
+									onFolderCreated={(folderId) =>
+										setEditedStoryFolderIds((current) => current && [...current, folderId])
+									}
+								/>
+							)}
+							{activeTab === 'budget' && (
+								<UserGroupBudget
+									groupId={existingGroup?.id ?? null}
+									isLicensed={hasMemberBudget}
+									isDefaultGroup={existingGroup?.isDefault === true}
+									isLoading={memberBudgetOverview.isLoading || userGroupOverview.isLoading}
+									isError={memberBudgetOverview.isError || userGroupOverview.isError}
+									limitUsd={groupBudgetUsd}
+									sharedLimitUsd={groupSharedBudgetUsd}
+									defaultLimitUsd={memberBudgetOverview.data?.defaultLimitUsd ?? 0}
+									period={memberBudgetOverview.data?.period ?? DEFAULT_MEMBER_BUDGET_PERIOD}
+									members={groupBudgetMembers}
+									groups={memberBudgetOverview.data?.groups ?? []}
+									onLimitChange={setGroupBudgetUsd}
+									onSharedLimitChange={setGroupSharedBudgetUsd}
+								/>
+							)}
+							{activeTab === 'advanced' && (
+								<UserGroupAdvancedSettings
+									showAllSettings={showAllSettings}
+									onShowAllSettingsChange={setShowAllSettings}
+									advancedContextExplorer={advancedContextExplorer}
+									onAdvancedContextExplorerChange={setAdvancedContextExplorer}
+									isDefaultGroup={existingGroup?.isDefault === true}
+									allUsersGroup={allUsersGroup}
+								/>
+							)}
+							{activeTab === 'sso' && (hasSsoTab || isSsoConfigLoading) && (
+								<div className='flex min-h-64 flex-col gap-5'>
+									{existingGroup?.isDefault ? (
+										<DefaultGroupSsoStatus
+											licenseState={ssoLicenseState}
+											oidcState={oidcConfigurationState}
+											microsoftState={microsoftConfigurationState}
+											onRetryOidc={() => retrySsoConfiguration(oidcConfig)}
+											onRetryMicrosoft={() => retrySsoConfiguration(microsoftConfig)}
+										/>
+									) : (
+										<>
+											{ssoLicenseState !== 'ready' && (
+												<SsoAvailabilityStatus
+													state={ssoLicenseState}
+													onRetry={() => void licenseFeatures.refetch()}
 												/>
-											</>
-										)}
-									</>
-								)}
-							</div>
-						)}
-					</TabPanel>
+											)}
+											{ssoLicenseState === 'ready' &&
+												!hasConfiguredSsoProvider &&
+												isSsoConfigLoading && (
+													<p className='text-sm text-muted-foreground'>
+														Loading SSO configuration...
+													</p>
+												)}
+											{hasConfiguredSsoProvider && (
+												<>
+													{(hasStoredOidcMappings ||
+														oidcConfigurationState !== 'unavailable') && (
+														<UserGroupSsoMapping
+															key={`${existingGroup?.id ?? 'new'}:oidc`}
+															identifiers={ssoMappings.providers.oidc}
+															provider='oidc'
+															providerName={oidcConfig.data?.providerName ?? 'OIDC'}
+															currentGroupId={existingGroup?.id}
+															effectiveEnvMappings={
+																effectiveOidcEnvMappings.isSuccess
+																	? effectiveOidcEnvMappings.data
+																	: []
+															}
+															envMappingsState={oidcEnvMappingsState}
+															onRetryEnvMappings={() =>
+																void effectiveOidcEnvMappings.refetch()
+															}
+															configurationState={oidcConfigurationState}
+															onRetryConfiguration={() =>
+																retrySsoConfiguration(oidcConfig)
+															}
+															onChange={(oidc) =>
+																setSsoMappings(
+																	normalizeUserGroupSsoMappings({
+																		...ssoMappings,
+																		providers: { ...ssoMappings.providers, oidc },
+																	}),
+																)
+															}
+														/>
+													)}
+													{(hasStoredMicrosoftMappings ||
+														microsoftConfigurationState !== 'unavailable') && (
+														<UserGroupSsoMapping
+															key={`${existingGroup?.id ?? 'new'}:microsoft`}
+															identifiers={ssoMappings.providers.microsoft}
+															provider='microsoft'
+															providerName='Microsoft Entra'
+															currentGroupId={existingGroup?.id}
+															effectiveEnvMappings={
+																effectiveMicrosoftEnvMappings.isSuccess
+																	? effectiveMicrosoftEnvMappings.data
+																	: []
+															}
+															envMappingsState={microsoftEnvMappingsState}
+															onRetryEnvMappings={() =>
+																void effectiveMicrosoftEnvMappings.refetch()
+															}
+															configurationState={microsoftConfigurationState}
+															onRetryConfiguration={() =>
+																retrySsoConfiguration(microsoftConfig)
+															}
+															onChange={(microsoft) =>
+																setSsoMappings(
+																	normalizeUserGroupSsoMappings({
+																		...ssoMappings,
+																		providers: {
+																			...ssoMappings.providers,
+																			microsoft,
+																		},
+																	}),
+																)
+															}
+														/>
+													)}
+													<DefaultProjectRole
+														value={ssoMappings.defaultProjectRole ?? null}
+														onChange={(defaultProjectRole) =>
+															setSsoMappings(
+																normalizeUserGroupSsoMappings({
+																	...ssoMappings,
+																	defaultProjectRole,
+																}),
+															)
+														}
+													/>
+												</>
+											)}
+										</>
+									)}
+								</div>
+							)}
+						</TabPanel>
+					</fieldset>
 				</div>
 				{formError && <p className='text-sm text-destructive'>{formError}</p>}
 				<div className='flex flex-wrap justify-between gap-2'>
-					{existingGroup && !existingGroup.isDefault ? (
+					{!readOnly && existingGroup && !existingGroup.isDefault ? (
 						<Button variant='destructive' className='rounded-full' onClick={() => setConfirmDelete(true)}>
 							Delete group
 						</Button>
 					) : (
 						<span />
 					)}
-					{hasUnsavedChanges && (
+					{(readOnly
+						? hasGroupBudgetChanges || hasGroupSharedBudgetChanges || hasStoryFolderChanges
+						: hasUnsavedChanges) && (
 						<div className='ml-auto flex gap-2'>
 							<Button variant='ghost' className='rounded-full border' onClick={handleCancel}>
 								Cancel
@@ -771,7 +1081,9 @@ export function UserGroupEditor({
 								className='rounded-full'
 								onClick={handleSave}
 								disabled={!existingGroup?.isDefault && name.trim().length === 0}
-								isLoading={createGroup.isPending || updateGroup.isPending}
+								isLoading={
+									createGroup.isPending || updateGroup.isPending || updateLocalSettings.isPending
+								}
 							>
 								Save
 							</Button>
@@ -819,10 +1131,15 @@ function LockedTabLabel({ label }: { label: TabBarItem<UserGroupEditorTab>['labe
 	);
 }
 
-function describeShareRevocation({ chatCount, storyCount }: ProjectWideShareRevocation): string {
-	const items = [pluralize(chatCount, 'chat'), pluralize(storyCount, 'story', 'stories')]
+function describeShareRevocation({ chatCount, storyCount, automationCount }: ProjectWideShareRevocation): string {
+	const items = [
+		pluralize(chatCount, 'chat'),
+		pluralize(storyCount, 'story', 'stories'),
+		pluralize(automationCount, 'automation'),
+	]
 		.filter((item): item is string => item !== null)
-		.join(' and ');
+		.join(', ')
+		.replace(/, ([^,]*)$/, ' and $1');
 	return `Turning off sharing to the entire project unshares ${items} currently shared with all project members. Their owners can share them again with their groups.`;
 }
 
@@ -847,19 +1164,6 @@ function isProjectSharingAllowedByDefault(
 ): boolean | undefined {
 	const defaultGroup = groups?.find((group) => group.isDefault);
 	return defaultGroup ? defaultGroup.projectSharing !== 'blocked' : undefined;
-}
-
-function RowSecurityStatus({ message, onRetry }: { message: string; onRetry?: () => void }) {
-	return (
-		<div className='flex min-h-11 items-center justify-between gap-3 rounded-lg border px-3 py-2'>
-			<p className='text-sm text-muted-foreground'>{message}</p>
-			{onRetry && (
-				<Button type='button' size='sm' variant='outline' className='rounded-full' onClick={onRetry}>
-					Retry
-				</Button>
-			)}
-		</div>
-	);
 }
 
 type SsoConfigurationState = 'ready' | 'loading' | 'error' | 'unavailable';
@@ -1044,6 +1348,92 @@ export function ConditionalRulesHelp({ groupName }: { groupName: string }) {
 	);
 }
 
+export function UserGroupSemanticLayerMode({
+	value,
+	projectMode,
+	allUsersMode = null,
+	isDefaultGroup = false,
+	isConfigured,
+	disabled,
+	onChange,
+}: {
+	value: SemanticLayerMode | null;
+	projectMode: SemanticLayerMode;
+	allUsersMode?: SemanticLayerMode | null;
+	isDefaultGroup?: boolean;
+	isConfigured: boolean;
+	disabled: boolean;
+	onChange: (mode: SemanticLayerMode | null) => void;
+}) {
+	const selectId = 'user-group-semantic-layer-mode';
+	const combinedMode = resolveSemanticLayerModeOverride([allUsersMode, value]) ?? projectMode;
+	const capabilities = SEMANTIC_LAYER_MODE_CAPABILITIES[combinedMode];
+	const description = !isConfigured
+		? 'No semantic layer is configured for this project.'
+		: value === null
+			? `Use the project setting: ${SEMANTIC_LAYER_MODE_DETAILS[projectMode].label}.`
+			: SEMANTIC_LAYER_MODE_DETAILS[value].description;
+
+	return (
+		<div className='flex flex-col gap-2'>
+			<SettingsControlRow
+				id={selectId}
+				label='Semantic layer'
+				description={description}
+				className='flex-col items-stretch gap-3 rounded-lg border p-4 sm:flex-row sm:items-center'
+				control={
+					<Select
+						value={value ?? 'project-default'}
+						onValueChange={(nextValue) => {
+							if (nextValue === 'project-default') {
+								onChange(null);
+							} else if (isSemanticLayerMode(nextValue)) {
+								onChange(nextValue);
+							}
+						}}
+						disabled={disabled}
+					>
+						<SelectTrigger id={selectId} className='w-full sm:w-56'>
+							<SelectValue />
+						</SelectTrigger>
+						<SelectContent>
+							<SelectItem value='project-default'>
+								Project default ({SEMANTIC_LAYER_MODE_DETAILS[projectMode].label})
+							</SelectItem>
+							{SEMANTIC_LAYER_MODES.map((mode) => (
+								<SelectItem key={mode} value={mode}>
+									{SEMANTIC_LAYER_MODE_DETAILS[mode].label}
+								</SelectItem>
+							))}
+						</SelectContent>
+					</Select>
+				}
+			/>
+			{isConfigured &&
+				(isDefaultGroup ? (
+					<p className='rounded-lg bg-muted/40 px-3 py-2 text-xs text-muted-foreground'>
+						Applies to everyone. Access explicitly enabled here cannot be removed by another group. Keep
+						Project default to let custom groups control semantic access.
+					</p>
+				) : (
+					<div className='rounded-lg bg-muted/40 px-3 py-2 text-xs text-muted-foreground' aria-live='polite'>
+						<p>
+							Baseline for members of this group:{' '}
+							<span className='font-medium text-foreground'>
+								{SEMANTIC_LAYER_MODE_DETAILS[combinedMode].label}
+							</span>
+							. Other group memberships can broaden this access.
+						</p>
+						<p className='mt-1'>
+							Semantic queries: {capabilities.semanticQueries ? 'Allowed' : 'Blocked'} · Warehouse SQL:{' '}
+							{capabilities.warehouseSql ? 'Allowed' : 'Blocked'}
+						</p>
+					</div>
+				))}
+		</div>
+	);
+}
+
 export function hasUserGroupEditorChanges(
 	group: UserGroupEditorGroup,
 	values: {
@@ -1061,7 +1451,11 @@ export function hasUserGroupEditorChanges(
 		mcpAccess?: McpAccess;
 		skillsAccess?: SkillsAccess;
 		ssoMappings?: UserGroupSsoMappings;
+		llmConfigIds?: string[];
+		llmModelIdsByConfig?: LlmModelIdsByConfig;
+		columnPolicies?: UserGroupColumnPolicies;
 		rowPolicies?: UserGroupRowPolicies;
+		semanticLayerMode?: SemanticLayerMode | null;
 	},
 ): boolean {
 	return (
@@ -1083,6 +1477,14 @@ export function hasUserGroupEditorChanges(
 		!haveSameMcpAccess(values.mcpAccess ?? group.mcpAccess, group.mcpAccess) ||
 		!haveSameSkillsAccess(values.skillsAccess ?? group.skillsAccess, group.skillsAccess) ||
 		!haveSameSsoMappings(values.ssoMappings ?? group.ssoMappings, group.ssoMappings) ||
+		!haveSameItems(values.llmConfigIds ?? group.llmConfigIds, group.llmConfigIds) ||
+		!haveSameModelIdsByConfig(values.llmModelIdsByConfig ?? group.llmModelIdsByConfig, group.llmModelIdsByConfig) ||
+		!haveSameColumnPolicies(
+			values.columnPolicies ?? group.columnPolicies ?? EMPTY_USER_GROUP_COLUMN_POLICIES,
+			group.columnPolicies ?? EMPTY_USER_GROUP_COLUMN_POLICIES,
+		) ||
+		(values.semanticLayerMode === undefined ? group.semanticLayerMode : values.semanticLayerMode) !==
+			group.semanticLayerMode ||
 		!haveSameRowPolicies(
 			values.rowPolicies ?? group.rowPolicies ?? EMPTY_USER_GROUP_ROW_POLICIES,
 			group.rowPolicies ?? EMPTY_USER_GROUP_ROW_POLICIES,
@@ -1098,7 +1500,11 @@ export function invalidateUserGroupQueries(queryClient: QueryClient) {
 		queryClient.invalidateQueries({ queryKey: trpc.userGroup.effectiveOidcEnvMappings.queryKey() }),
 		queryClient.invalidateQueries({ queryKey: trpc.userGroup.effectiveMicrosoftEnvMappings.queryKey() }),
 		queryClient.invalidateQueries({ queryKey: trpc.project.getDatabaseObjects.queryKey() }),
+		queryClient.invalidateQueries({ queryKey: trpc.project.getLlmAccessReadiness.queryKey() }),
+		queryClient.invalidateQueries({ queryKey: trpc.project.listTransferRecipients.queryKey() }),
+		queryClient.invalidateQueries({ queryKey: trpc.story.listTransferRecipients.queryKey() }),
 		queryClient.invalidateQueries({ queryKey: [['memberBudget']] }),
+		queryClient.invalidateQueries({ queryKey: trpc.storyFolder.access.queryKey() }),
 	]);
 }
 
@@ -1120,6 +1526,16 @@ function resolveSavedGroupBudget(
 		return overview.defaultLimitUsd;
 	}
 	return overview.groups.find((candidate) => candidate.id === group.id)?.limitUsd ?? null;
+}
+
+function resolveSavedGroupSharedBudget(
+	group: UserGroupEditorGroup | null,
+	overview: { groups: Array<{ id: string; sharedLimitUsd: number | null }> } | undefined,
+): number | null {
+	if (!group || !overview) {
+		return null;
+	}
+	return overview.groups.find((candidate) => candidate.id === group.id)?.sharedLimitUsd ?? null;
 }
 
 function buildGroupBudgetMembers(
@@ -1313,6 +1729,15 @@ function haveSameItems<T>(left: T[], right: T[]): boolean {
 	return leftItems.size === rightItems.size && [...leftItems].every((item) => rightItems.has(item));
 }
 
+function haveSameModelIdsByConfig(left: LlmModelIdsByConfig, right: LlmModelIdsByConfig): boolean {
+	const leftConfigIds = Object.keys(left);
+	const rightConfigIds = Object.keys(right);
+	return (
+		haveSameItems(leftConfigIds, rightConfigIds) &&
+		leftConfigIds.every((configId) => haveSameItems(left[configId], right[configId] ?? []))
+	);
+}
+
 function haveSameOrderedItems<T>(left: readonly T[], right: readonly T[]): boolean {
 	return left.length === right.length && left.every((item, index) => item === right[index]);
 }
@@ -1341,6 +1766,17 @@ function haveSameSkillsAccess(left: SkillsAccess, right: SkillsAccess): boolean 
 
 function haveSameSsoMappings(left: UserGroupSsoMappings, right: UserGroupSsoMappings): boolean {
 	return JSON.stringify(normalizeUserGroupSsoMappings(left)) === JSON.stringify(normalizeUserGroupSsoMappings(right));
+}
+
+function haveSameColumnPolicies(left: UserGroupColumnPolicies, right: UserGroupColumnPolicies): boolean {
+	try {
+		return (
+			JSON.stringify(normalizeUserGroupColumnPolicies(left)) ===
+			JSON.stringify(normalizeUserGroupColumnPolicies(right))
+		);
+	} catch {
+		return false;
+	}
 }
 
 function haveSameRowPolicies(left: UserGroupRowPolicies, right: UserGroupRowPolicies): boolean {

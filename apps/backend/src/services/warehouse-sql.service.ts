@@ -1,16 +1,18 @@
-import type { WarehouseRowSecurity } from '@nao/shared';
+import type { WarehouseColumnSecurity, WarehouseRowSecurity } from '@nao/shared';
 
 import { env } from '../env';
+import type { ChatlessToolContext, ToolContext } from '../types/tools';
 import { assertWarehouseTableAccess, type WarehouseTableAccess } from './context-access';
 import { type RunSqlQueryTag, serializeRunSqlQueryTag } from './sql-query-tag.service';
 
-interface WarehouseSqlOptions {
+export interface WarehouseSqlOptions {
 	projectFolder: string;
 	databaseId?: string;
 	envVars?: Record<string, string>;
 	warehouseAccessToken?: string | null;
 	enforceExcludedColumns: boolean;
 	tableAccess: WarehouseTableAccess;
+	columnSecurity: WarehouseColumnSecurity;
 	rowSecurity: WarehouseRowSecurity;
 	queryTag?: RunSqlQueryTag | null;
 }
@@ -38,11 +40,11 @@ export class WarehouseSqlError extends Error {
 }
 
 export async function executeWarehouseSql(sql: string, options: WarehouseSqlOptions): Promise<WarehouseSqlResult> {
-	return requestWarehouseSql<WarehouseSqlResult>('/execute_sql', sql, options);
+	return requestWarehouseSql<WarehouseSqlResult>('/execute_sql', { sql }, options);
 }
 
 export async function validateWarehouseSql(sql: string, options: WarehouseSqlOptions): Promise<WarehouseSqlValidation> {
-	return requestWarehouseSql<WarehouseSqlValidation>('/validate_sql', sql, options);
+	return requestWarehouseSql<WarehouseSqlValidation>('/validate_sql', { sql }, options);
 }
 
 export async function validateWarehouseRowPredicate(
@@ -73,9 +75,31 @@ export async function validateWarehouseRowPredicate(
 	return result.normalized_predicate;
 }
 
-async function requestWarehouseSql<T>(
-	path: '/execute_sql' | '/validate_sql',
-	sql: string,
+/** The options of SQL that runs with the access of the run `toolContext` describes. */
+export function buildWarehouseSqlOptions(
+	{
+		toolContext,
+		enforceExcludedColumns,
+	}: { toolContext: ToolContext | ChatlessToolContext; enforceExcludedColumns: boolean },
+	databaseId: string | undefined,
+): WarehouseSqlOptions {
+	return {
+		projectFolder: toolContext.projectFolder,
+		databaseId,
+		envVars: toolContext.envVars,
+		warehouseAccessToken: toolContext.warehouseAccessToken,
+		enforceExcludedColumns,
+		tableAccess: toolContext.warehouseTableAccess,
+		columnSecurity: toolContext.warehouseColumnSecurity,
+		rowSecurity: toolContext.warehouseRowSecurity ?? { enforced: false },
+		queryTag: toolContext.sqlQueryTag,
+	};
+}
+
+/** Posts `payload` to a FastAPI route that runs SQL, together with the access that SQL runs under. */
+export async function requestWarehouseSql<T>(
+	path: '/execute_sql' | '/validate_sql' | '/dbt_charts/render',
+	payload: Record<string, unknown>,
 	options: WarehouseSqlOptions,
 ): Promise<T> {
 	const response = await fetch(`http://localhost:${env.FASTAPI_PORT}${path}`, {
@@ -85,10 +109,11 @@ async function requestWarehouseSql<T>(
 			'X-Nao-Internal-Secret': env.BETTER_AUTH_SECRET,
 		},
 		body: JSON.stringify({
-			sql,
+			...payload,
 			nao_project_folder: options.projectFolder,
 			enforce_excluded_columns: options.enforceExcludedColumns,
 			table_access: serializeTableAccess(assertWarehouseTableAccess(options.tableAccess)),
+			column_security: serializeColumnSecurity(options.columnSecurity),
 			row_security: serializeRowSecurity(options.rowSecurity),
 			...(options.databaseId && { database_id: options.databaseId }),
 			...(options.envVars && Object.keys(options.envVars).length > 0 && { env_vars: options.envVars }),
@@ -106,6 +131,25 @@ async function requestWarehouseSql<T>(
 	}
 
 	return response.json() as Promise<T>;
+}
+
+function serializeColumnSecurity(columnSecurity: WarehouseColumnSecurity) {
+	if (columnSecurity.enforced === false) {
+		return { enforced: false as const };
+	}
+	return {
+		enforced: true as const,
+		tables: columnSecurity.tables.map((table) => ({
+			database_type: table.databaseType,
+			database: table.database,
+			schema: table.schema,
+			table: table.table,
+			restricted_columns: table.restrictedColumns,
+			access: table.access,
+			...(table.access === 'restricted' ? { denied_columns: table.deniedColumns } : {}),
+			...(table.access === 'blocked' ? { reason: table.reason } : {}),
+		})),
+	};
 }
 
 function serializeRowSecurity(rowSecurity: WarehouseRowSecurity) {

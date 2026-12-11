@@ -18,6 +18,10 @@ export interface AgentProfile {
 	/** Recorded on the run's messages and analytics events. */
 	source: MessageSource;
 	tools: AgentToolsResolver;
+	/** MCP servers the run is restricted to, so the prompt only offers those; absent for every server. */
+	mcpServers?: string[] | null;
+	/** Tools that end the turn as soon as they are called, on top of the interactive stop conditions. */
+	turnEndingTools?: string[];
 	/** Restricts the tools of the next step, for steps of the profile's flow that must end with a given tool call. */
 	stepTools?: (steps: StepResult<AgentTools>[]) => AgentStepTools | undefined;
 	/** Replaces the project system prompt (RULES.md, memories, connections) for runs with a dedicated purpose. */
@@ -32,7 +36,10 @@ export interface AgentProfile {
 	queriesAppDatabase?: boolean;
 	/** Project-defined charts only render in the web client. */
 	supportsCustomCharts?: boolean;
-	/** Leaves the user's memories out of the prompt and skips memory extraction, so the outcome does not depend on who runs it. */
+	/**
+	 * Leaves the user's memories out of the prompt, skips memory extraction and keeps their past chats out of reach, so the
+	 * outcome does not depend on who runs it.
+	 */
 	excludesMemories?: boolean;
 	/** Leaves the published RULES.md out of the prompt, for runs that edit the rules rather than follow them. */
 	excludesUserRules?: boolean;

@@ -5,7 +5,6 @@ import type { DBStory } from '../db/abstractSchema';
 import * as projectQueries from '../queries/project.queries';
 import * as sharedStoryQueries from '../queries/shared-story.queries';
 import * as storyQueries from '../queries/story.queries';
-import * as storyDeliveryQueries from '../queries/story-delivery.queries';
 import * as storyFolderQueries from '../queries/story-folder.queries';
 import * as userGroupQueries from '../queries/user-group.queries';
 import { logActivity } from './activity';
@@ -13,6 +12,8 @@ import { notifySharedItem } from './notification.service';
 import { assertCanShareToProject, assertCanShareWith } from './project-sharing.service';
 import { assertShareableUserGroupIds } from './shareable-user-groups.service';
 import { unshareStory } from './shared-story.service';
+import { assertStoryNotBeingEdited } from './story-folder-access.service';
+import { getFolderViewer } from './story-folder-viewer.service';
 
 export type ShareActor = { id: string; name: string; role: UserRole | null; projectId: string };
 
@@ -25,6 +26,8 @@ export type StoryShareSettings = {
 	owner: storyQueries.StoryOwner | null;
 	users: sharedStoryQueries.SharedStoryUserGrant[];
 	groups: sharedStoryQueries.SharedStoryGroupGrant[];
+	folderId: string | null;
+	lastUsedFolderId: string | null;
 };
 
 export type ShareGrantChange = sharedStoryQueries.SharedStoryRoleGrant;
@@ -35,13 +38,16 @@ export type StoryShareChange = {
 	users: ShareGrantChange[];
 	groups: ShareGrantChange[];
 	notify: boolean;
+	folderId?: string | null;
 };
 
 export async function getStoryShareSettings(story: DBStory, actor: ShareActor): Promise<StoryShareSettings> {
 	await assertCanSeeStoryShare(story, actor);
-	const [owner, share] = await Promise.all([
+	const [owner, share, folderItem, lastUsedFolderId] = await Promise.all([
 		storyQueries.getStoryOwner(story.id),
 		sharedStoryQueries.getSharedStoryInfo(story.id, actor.projectId),
+		storyFolderQueries.getStoryFolderItem(story.id),
+		storyFolderQueries.getLastUsedFolderId(actor.id, actor.projectId),
 	]);
 	const [users, groups] = share
 		? await Promise.all([
@@ -58,34 +64,52 @@ export async function getStoryShareSettings(story: DBStory, actor: ShareActor): 
 		owner,
 		users,
 		groups,
+		folderId: folderItem?.folderId ?? null,
+		lastUsedFolderId,
 	};
 }
 
-/** Replaces who can access the story with the given state, sharing or unsharing it as needed. */
+/**
+ * Replaces who can access the story with the given state, sharing or unsharing it as needed. Folder changes wait,
+ * so the folder checked against the share cannot change audience before the story is filed there.
+ */
 export async function saveStoryShareSettings(
 	story: DBStory,
 	actor: ShareActor,
 	change: StoryShareChange,
 ): Promise<void> {
+	await storyFolderQueries.withProjectFolderLock(actor.projectId, () => replaceStoryAccess(story, actor, change));
+}
+
+async function replaceStoryAccess(story: DBStory, actor: ShareActor, change: StoryShareChange): Promise<void> {
+	await assertFolderChangeAllowed(story.id, change.folderId);
 	const ownerId = await storyQueries.getStoryOwnerId(story.id);
 	const users = change.users.filter((user) => user.id !== ownerId);
 	const groups = change.visibility === 'project' ? [] : change.groups;
 	const recipients = { userIds: users.map((user) => user.id), groupIds: groups.map((group) => group.id) };
 
 	if (change.visibility === 'specific' && recipients.userIds.length === 0 && recipients.groupIds.length === 0) {
+		if (change.folderId !== undefined) {
+			await assertFolderFitsShare(change.folderId, { ...change, groups }, ownerId, actor);
+		}
 		await unshareIfShared(story, actor);
+		if (change.folderId !== undefined) {
+			await storyFolderQueries.setStoryFolder(story.id, change.folderId);
+		}
 		return;
 	}
 	if (change.visibility === 'project') {
 		await assertCanShareToProject(actor.projectId, actor.id);
 	}
+	if (change.folderId !== undefined) {
+		await assertFolderFitsShare(change.folderId, { ...change, groups }, ownerId, actor);
+	}
 	const existingShare = await sharedStoryQueries.getSharedStoryInfo(story.id, actor.projectId);
-	const previousRecipients = await listShareRecipients(existingShare?.id ?? null);
-	const newRecipients = listNewRecipients(recipients, previousRecipients);
+	const newRecipients = await listNewRecipients(existingShare?.id ?? null, recipients);
 	await assertShareableUserGroupIds(actor.projectId, newRecipients.groupIds);
 	await assertCanShareWith(actor.projectId, actor.id, newRecipients);
 
-	const share = existingShare ?? (await createStoryShare(story, actor));
+	const share = existingShare ?? (await createStoryShare(story, actor, ownerId));
 	const wasProjectWide = share.visibility === 'project';
 	const previousProjectRole = share.projectRole;
 	const affectedUserIds = await listAffectedUserIds(share.id, users, groups);
@@ -96,16 +120,13 @@ export async function saveStoryShareSettings(
 		users,
 		groups,
 	});
-	if (!existingShare || existingShare.visibility !== change.visibility) {
-		await placeStoryInFolder(story, actor, ownerId, change.visibility);
+	if (change.folderId !== undefined) {
+		await storyFolderQueries.setStoryFolder(story.id, change.folderId);
+	} else {
+		await refileIfFolderStopsFitting(story, actor, ownerId, { ...change, groups });
 	}
 	if (change.visibility === 'specific') {
-		await dropDeliveryRecipientsLosingAccess(
-			story.id,
-			ownerId,
-			wasProjectWide ? null : previousRecipients,
-			recipients,
-		);
+		await storyFolderQueries.keepDeliveryRecipientsWithinShare([story.id], actor.projectId);
 	}
 
 	const currentRoles = await effectiveRoles(story.id, affectedUserIds);
@@ -155,11 +176,15 @@ async function assertCanSeeStoryShare(story: DBStory, actor: ShareActor): Promis
 }
 
 /** A story is shared from its first recipient on: until then it stays private to its owner. */
-async function createStoryShare(story: DBStory, actor: ShareActor): Promise<StoryShareRow> {
+async function createStoryShare(
+	story: DBStory,
+	actor: ShareActor,
+	ownerId: string | undefined,
+): Promise<StoryShareRow> {
 	const created = await sharedStoryQueries.createSharedStory({
 		storyId: story.id,
 		projectId: actor.projectId,
-		userId: actor.id,
+		userId: ownerId ?? actor.id,
 		visibility: 'specific',
 	});
 	await logActivity({
@@ -179,67 +204,105 @@ async function unshareIfShared(story: DBStory, actor: ShareActor): Promise<void>
 	}
 }
 
-async function listShareRecipients(shareId: string | null): Promise<sharedStoryQueries.ShareRecipients> {
+/** Only the people and groups a save adds are checked: those already on the share keep their access. */
+async function listNewRecipients(
+	shareId: string | null,
+	recipients: sharedStoryQueries.ShareRecipients,
+): Promise<sharedStoryQueries.ShareRecipients> {
 	if (!shareId) {
-		return { userIds: [], groupIds: [] };
+		return recipients;
 	}
-	const [userIds, groupIds] = await Promise.all([
+	const [currentUserIds, currentGroupIds] = await Promise.all([
 		sharedStoryQueries.getSharedStoryAllowedUserIds(shareId),
 		sharedStoryQueries.getSharedStoryAllowedGroupIds(shareId),
 	]);
-	return { userIds, groupIds };
-}
-
-/** Only the people and groups a save adds are checked: those already on the share keep their access. */
-function listNewRecipients(
-	recipients: sharedStoryQueries.ShareRecipients,
-	previousRecipients: sharedStoryQueries.ShareRecipients,
-): sharedStoryQueries.ShareRecipients {
 	return {
-		userIds: recipients.userIds.filter((id) => !previousRecipients.userIds.includes(id)),
-		groupIds: recipients.groupIds.filter((id) => !previousRecipients.groupIds.includes(id)),
+		userIds: recipients.userIds.filter((id) => !currentUserIds.includes(id)),
+		groupIds: recipients.groupIds.filter((id) => !currentGroupIds.includes(id)),
 	};
 }
 
+/** The share dialog follows the same rule as every other move: a story stays put while the agent edits it. */
+async function assertFolderChangeAllowed(storyId: string, folderId: string | null | undefined): Promise<void> {
+	if (folderId === undefined) {
+		return;
+	}
+	const folderItem = await storyFolderQueries.getStoryFolderItem(storyId);
+	if ((folderItem?.folderId ?? null) !== folderId) {
+		await assertStoryNotBeingEdited(storyId);
+	}
+}
+
 /**
- * A delivery shares the story with its recipients before each run, so whoever a save takes off the share must leave
- * the delivery too, or its next run would hand them the story back. Narrowing a project-wide share, which named
- * nobody, keeps only the recipients it now names. Any other save drops those it removes and no one else, as a
- * delivery may name people it shared the story with itself.
+ * The folder decides who its stories are shared with, so it must match the share: an open folder for the entire
+ * project, a team folder whose groups all get the story, or one of the owner's private folders.
  */
-async function dropDeliveryRecipientsLosingAccess(
-	storyId: string,
+async function assertFolderFitsShare(
+	folderId: string | null,
+	change: Pick<StoryShareChange, 'visibility' | 'groups'>,
 	ownerId: string | undefined,
-	previousRecipients: sharedStoryQueries.ShareRecipients | null,
-	recipients: sharedStoryQueries.ShareRecipients,
+	actor: ShareActor,
 ): Promise<void> {
-	await storyDeliveryQueries.keepSpecificRecipients(storyId, (recipient) => {
-		if (recipient.id === ownerId || isNamed(recipients, recipient)) {
-			return true;
+	if (folderId !== null) {
+		const folder = await storyFolderQueries.getFolderById(folderId);
+		const viewer = await getFolderViewer(actor.projectId, actor.id, actor.role);
+		const isReachable =
+			folder !== null &&
+			folder.projectId === actor.projectId &&
+			folder.archivedAt === null &&
+			(await storyFolderQueries.canSeeFolder(folder, viewer));
+		if (!isReachable) {
+			throw new TRPCError({ code: 'NOT_FOUND', message: 'Folder not found.' });
 		}
-		return previousRecipients !== null && !isNamed(previousRecipients, recipient);
-	});
+		if (folder.visibility === 'private' && folder.ownerId !== ownerId) {
+			throw new TRPCError({
+				code: 'BAD_REQUEST',
+				message: "Only the owner's private folders can hold this story.",
+			});
+		}
+	}
+	const audience = await storyFolderQueries.resolveFolderAudience(folderId);
+	if (!folderFitsShare(audience, change)) {
+		throw new TRPCError({
+			code: 'BAD_REQUEST',
+			message: 'This folder does not match who the story is shared with.',
+		});
+	}
 }
 
-function isNamed(
-	recipients: sharedStoryQueries.ShareRecipients,
-	recipient: storyDeliveryQueries.DeliveryRecipient,
+function folderFitsShare(
+	audience: storyFolderQueries.FolderAudience,
+	change: Pick<StoryShareChange, 'visibility' | 'groups'>,
 ): boolean {
-	return (recipient.kind === 'user' ? recipients.userIds : recipients.groupIds).includes(recipient.id);
+	if (change.visibility === 'project') {
+		return audience.kind === 'project';
+	}
+	if (audience.kind === 'groups') {
+		return audience.groupIds.every((groupId) => change.groups.some((group) => group.id === groupId));
+	}
+	return audience.kind === 'private';
 }
 
-async function placeStoryInFolder(
+/**
+ * Without a chosen folder, the story stays where it is while that folder still matches the share. Otherwise it goes
+ * to the root or the owner's private folder, keeping the access the save just set.
+ */
+async function refileIfFolderStopsFitting(
 	story: DBStory,
 	actor: ShareActor,
 	ownerId: string | undefined,
-	visibility: Visibility,
+	change: Pick<StoryShareChange, 'visibility' | 'groups'>,
 ): Promise<void> {
-	const folderScope = { storyOwnerId: ownerId ?? actor.id, projectId: actor.projectId };
-	if (visibility === 'project') {
-		await storyFolderQueries.moveStoryToFolder(story.id, null, folderScope);
-	} else {
-		await storyFolderQueries.ensureStoryPrivate(story.id, folderScope);
+	const folderItem = await storyFolderQueries.getStoryFolderItem(story.id);
+	const audience = await storyFolderQueries.resolveFolderAudience(folderItem?.folderId ?? null);
+	if (folderFitsShare(audience, change)) {
+		return;
 	}
+	const folderId =
+		change.visibility === 'project'
+			? null
+			: await storyFolderQueries.ensurePrivateRoot(ownerId ?? actor.id, actor.projectId);
+	await storyFolderQueries.setStoryFolder(story.id, folderId);
 }
 
 /** Everyone the save can change the access of: who the share names now, and who it is about to name. */

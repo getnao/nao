@@ -11,7 +11,9 @@ export type SortField = 'name' | 'owner' | 'updated' | 'created' | 'views';
 export type SortDirection = 'asc' | 'desc';
 export type SortState = { field: SortField; direction: SortDirection };
 export type StoriesOwnerFilter = 'anyone' | 'me' | 'others';
-export type StoriesFormatFilter = 'any' | StoryFormat;
+/** Boards kept as files in the project are listed with the stories, as a type of their own. */
+export const BOARD_FILE_TYPE = 'dbt-charts';
+export type StoriesFormatFilter = 'any' | StoryFormat | typeof BOARD_FILE_TYPE;
 export type StoriesFilters = {
 	certifiedOnly: boolean;
 	liveOnly: boolean;
@@ -80,11 +82,12 @@ export type StoryItem = {
 	createdAt: Date;
 	updatedAt: Date;
 	author: string;
-	kind: 'own' | 'own-standalone' | 'shared-with-me' | 'shared-project';
+	kind: 'own' | 'own-standalone' | 'shared-with-me' | 'shared-project' | 'board-file';
 	chatId?: string;
 	storySlug?: string;
 	summary: StorySummary;
 	kpiPreviewData: QueryDataMap | null;
+	canShowThumbnail: boolean;
 	format: StoryFormat;
 	version: number;
 	isLive: boolean;
@@ -97,7 +100,7 @@ export type StoryItem = {
 	viewCount: number | null;
 	folderId: string | null;
 	isInPrivateContext: boolean;
-	link: { to: '/stories/$storyId'; params: { storyId: string } };
+	link: { to: '/stories/$storyId'; params: { storyId: string } } | { to: '/stories/board'; search: { path: string } };
 };
 
 export type FolderItem = RouterOutputs['storyFolder']['listTree'][number];
@@ -111,6 +114,7 @@ export type FavoriteEntry =
 export type OwnStoryListItem = RouterOutputs['story']['listAll'][number];
 export type StandaloneStoryListItem = RouterOutputs['story']['listStandalone'][number];
 export type SharedStoryListItem = RouterOutputs['storyShare']['list'][number];
+export type BoardFileListItem = RouterOutputs['dbtCharts']['listBoardFiles'][number];
 
 export function getStoredSetting<T extends string>(key: string, allowed: T[], fallback: T): T {
 	const value = localStorage.getItem(key);
@@ -134,6 +138,82 @@ export function getFolderSubtreeIds(rootFolderIds: string[], folders: FolderItem
 
 export function isSystemFolder(folder: FolderItem): boolean {
 	return folder.systemType != null;
+}
+
+export function isTeamFolder(folder: FolderItem): boolean {
+	return folder.teamGroupIds.length > 0;
+}
+
+/** Subfolders of a team folder inherit its groups: only the team folder itself owns them. */
+export function ownsTeamGroups(folder: FolderItem, folders: FolderItem[]): boolean {
+	const parent = folders.find((candidate) => candidate.id === folder.parentId);
+	return isTeamFolder(folder) && !(parent && isTeamFolder(parent));
+}
+
+const GROUP_NAMES_FORMAT = new Intl.ListFormat('en', { type: 'conjunction' });
+
+export function describeTeamGroups(groupNames: string[]): string {
+	return `the ${GROUP_NAMES_FORMAT.format(groupNames)} ${groupNames.length === 1 ? 'group' : 'groups'}`;
+}
+
+export interface FolderShareAudience {
+	visibility: 'project' | 'specific';
+	groupIds: string[];
+}
+
+interface FolderOption {
+	id: string | null;
+	label: string;
+}
+
+const ROOT_FOLDER_OPTION: FolderOption = { id: null, label: 'Home' };
+
+/**
+ * Folders whose audience matches the share: the root and open folders for the whole project,
+ * otherwise the private folders and the team folders of the selected groups.
+ */
+export function listFittingFolders(tree: FolderItem[], share: FolderShareAudience): FolderOption[] {
+	const fitting = tree.filter((folder) => folderFitsShare(folder, share));
+	const options = fitting
+		.map((folder) => ({ id: folder.id, label: getFolderPath(tree, folder) }))
+		.sort((a, b) => a.label.localeCompare(b.label));
+	return folderFitsShare(null, share) ? [ROOT_FOLDER_OPTION, ...options] : options;
+}
+
+/** Keeps the current folder when it still fits, then the last used one, then the root or the private folder. */
+export function pickDefaultFolderId(
+	options: FolderOption[],
+	tree: FolderItem[],
+	preferredIds: (string | null | undefined)[],
+): string | null | undefined {
+	const preferred = preferredIds.find((id) => options.some((option) => option.id === id));
+	if (preferred !== undefined) {
+		return preferred;
+	}
+	const privateFolderId = tree.find((folder) => folder.systemType === 'private_folder')?.id;
+	const fallbackIds = [null, privateFolderId, options[0]?.id];
+	return fallbackIds.find((id) => id !== undefined && options.some((option) => option.id === id));
+}
+
+export function folderFitsShare(folder: FolderItem | null, share: FolderShareAudience): boolean {
+	if (folder === null) {
+		return share.visibility === 'project';
+	}
+	if (folder.systemType === 'shared_with_me') {
+		return false;
+	}
+	if (folder.visibility === 'private') {
+		return share.visibility === 'specific';
+	}
+	if (!isTeamFolder(folder)) {
+		return share.visibility === 'project';
+	}
+	return share.visibility === 'specific' && folder.teamGroupIds.every((groupId) => share.groupIds.includes(groupId));
+}
+
+export function getFolderPath(tree: FolderItem[], folder: FolderItem): string {
+	const parent = folder.parentId ? tree.find((candidate) => candidate.id === folder.parentId) : undefined;
+	return parent ? `${getFolderPath(tree, parent)} / ${folder.name}` : folder.name;
 }
 
 function isPrivateContext(folderId: string | null, folders: FolderItem[]): boolean {
@@ -202,6 +282,7 @@ export function buildStoryItems({
 			storySlug: story.storySlug,
 			summary: story.summary,
 			kpiPreviewData: story.kpiPreviewData as QueryDataMap | null,
+			canShowThumbnail: true,
 			format: story.format,
 			version: story.version,
 			isLive: story.isLive,
@@ -231,6 +312,7 @@ export function buildStoryItems({
 			storySlug: story.storySlug,
 			summary: story.summary,
 			kpiPreviewData: story.kpiPreviewData as QueryDataMap | null,
+			canShowThumbnail: true,
 			format: story.format,
 			version: story.version,
 			isLive: story.isLive,
@@ -261,6 +343,7 @@ export function buildStoryItems({
 				kind: story.visibility === 'specific' ? 'shared-with-me' : ('shared-project' as const),
 				summary: story.summary,
 				kpiPreviewData: story.kpiPreviewData as QueryDataMap | null,
+				canShowThumbnail: story.canShowThumbnail,
 				format: story.format,
 				version: story.version,
 				isLive: story.isLive,
@@ -278,6 +361,44 @@ export function buildStoryItems({
 		});
 
 	return [...ownItems, ...standaloneItems, ...sharedItems];
+}
+
+const BOARD_CHART_SILHOUETTES = new Set(['line', 'bar', 'area', 'pie', 'scatter']);
+
+/** A board file is listed like a story nobody owns: it opens and is found, but is managed in its repository. */
+export function buildBoardFileItems(boardFiles: BoardFileListItem[]): StoryItem[] {
+	return boardFiles.map((board) => {
+		const updatedAt = new Date(board.updatedAt);
+		const charts: SummarySegment[] = board.chartTypes.map((type) => ({
+			type: 'chart',
+			chartType: BOARD_CHART_SILHOUETTES.has(type) ? type : 'bar',
+			title: '',
+		}));
+		return {
+			storyId: `board-file:${board.path}`,
+			title: board.title,
+			createdAt: updatedAt,
+			updatedAt,
+			author: board.path.split('/').slice(0, -1).join('/'),
+			kind: 'board-file',
+			summary: { segments: board.notes ? [{ type: 'text', content: board.notes }, ...charts] : charts },
+			kpiPreviewData: null,
+			canShowThumbnail: true,
+			format: 'classic',
+			version: 1,
+			isLive: false,
+			isCertified: false,
+			certifiedByName: null,
+			isPinned: false,
+			isFavorited: false,
+			sharing: null,
+			isShared: false,
+			viewCount: null,
+			folderId: null,
+			isInPrivateContext: false,
+			link: { to: '/stories/board', search: { path: board.path } },
+		};
+	});
 }
 
 export function filterStories(
@@ -401,7 +522,7 @@ function createFolderScopeMatcher(folders: FolderItem[], currentFolderId: string
 		return () => true;
 	}
 	if (currentFolderId === '__shared_with_me__') {
-		return (item) => item.kind === 'shared-with-me';
+		return isInSharedWithMe;
 	}
 	const scopeFolderIds = collectFolderSubtreeIds(folders, currentFolderId);
 	return (item) => item.folderId !== null && scopeFolderIds.has(item.folderId);
@@ -428,9 +549,13 @@ function matchesFilters(item: StoryItem, filters: StoriesFilters): boolean {
 		(!filters.liveOnly || item.isLive) &&
 		(!filters.favoritesOnly || item.isFavorited) &&
 		(!filters.sharedOnly || isSharedStory(item)) &&
-		(filters.format === 'any' || item.format === filters.format) &&
+		(filters.format === 'any' || storyType(item) === filters.format) &&
 		matchesOwnerFilter(item, filters.owner)
 	);
+}
+
+function storyType(item: StoryItem): StoriesFormatFilter {
+	return item.kind === 'board-file' ? BOARD_FILE_TYPE : item.format;
 }
 
 function isSharedStory(item: StoryItem): boolean {
@@ -440,6 +565,9 @@ function isSharedStory(item: StoryItem): boolean {
 function matchesOwnerFilter(item: StoryItem, owner: StoriesOwnerFilter): boolean {
 	if (owner === 'anyone') {
 		return true;
+	}
+	if (item.kind === 'board-file') {
+		return false;
 	}
 	const isOwnedByMe = item.kind === 'own' || item.kind === 'own-standalone';
 	return owner === 'me' ? isOwnedByMe : !isOwnedByMe;
@@ -463,9 +591,14 @@ function storyLink(storyId: string): StoryItem['link'] {
 
 function isAtCurrentLevel(item: StoryItem, currentFolderId: string | null): boolean {
 	if (currentFolderId === '__shared_with_me__') {
-		return item.kind === 'shared-with-me';
+		return isInSharedWithMe(item);
 	}
-	return item.folderId === currentFolderId && item.kind !== 'shared-with-me';
+	return item.folderId === currentFolderId && !isInSharedWithMe(item);
+}
+
+/** Stories shared with the user sit in "Shared with me", unless they are filed in a team folder the user sees. */
+function isInSharedWithMe(item: StoryItem): boolean {
+	return item.kind === 'shared-with-me' && item.folderId === null;
 }
 
 function systemFolderRank(folder: FolderItem): number {

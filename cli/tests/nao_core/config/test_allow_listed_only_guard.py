@@ -34,11 +34,13 @@ class FakeDatabaseConfig:
         schemas: dict[str, list[str]] | None = None,
         database_name: str = "local",
         database_type: str = "duckdb",
+        default_schema: str | None = None,
     ):
         self.type = database_type
         self.allow_listed_only = allow_listed_only
         self.schemas = schemas or {"main": ["orders", "users"]}
         self.database_name = database_name
+        self.default_schema = default_schema
         self.connection = FakeConnection(self.schemas)
         self.connect_count = 0
 
@@ -51,6 +53,9 @@ class FakeDatabaseConfig:
 
     def get_catalog_names(self) -> list[str]:
         return [self.get_database_name()]
+
+    def get_default_schema(self) -> str | None:
+        return self.default_schema
 
     def get_schemas(self, conn: FakeConnection) -> list[str]:
         return list(conn.schemas)
@@ -575,3 +580,38 @@ def assert_blocked(
 ) -> None:
     with pytest.raises(AllowListedOnlyGuardError, match=match):
         enforce_allow_listed_only(sql, config, project_folder, group_allowed_tables=group_allowed_tables)
+
+
+@pytest.mark.parametrize(
+    ("database_type", "sql"),
+    [
+        ("postgres", "SELECT query_to_xml('SELECT * FROM main.users', true, false, '')"),
+        ("postgres", "SELECT table_to_xml('main.users', true, false, '')"),
+        ("snowflake", "SELECT * FROM TABLE(RESULT_SCAN(LAST_QUERY_ID()))"),
+        ("snowflake", "SELECT * FROM TABLE(INFORMATION_SCHEMA.QUERY_HISTORY())"),
+    ],
+)
+def test_functions_reading_data_named_by_a_string_are_blocked(tmp_path: Path, database_type: str, sql: str):
+    config = FakeDatabaseConfig(False, database_type=database_type)
+
+    with pytest.raises(AllowListedOnlyGuardError, match="reads data that cannot be validated"):
+        enforce_allow_listed_only(sql, config, tmp_path, group_allowed_tables={("main", "orders")})
+
+
+def test_oracle_resolves_unquoted_names_to_upper_case(tmp_path: Path):
+    config = FakeDatabaseConfig(False, {"APP": ["ORDERS", "Orders"]}, database_type="oracle")
+    allowed = {("APP", "ORDERS")}
+
+    assert_allowed("SELECT id FROM app.orders FETCH FIRST 5 ROWS ONLY", config, tmp_path, allowed)
+    assert_blocked('SELECT id FROM app."Orders"', config, tmp_path, allowed)
+    assert_blocked("SELECT id FROM app.orders@remote", config, tmp_path, allowed)
+
+
+def test_unqualified_table_resolves_only_in_the_session_default_schema(tmp_path: Path):
+    config = FakeDatabaseConfig(
+        False, {"APP": ["CUSTOMERS"], "OTHER": ["ORDERS"]}, database_type="oracle", default_schema="APP"
+    )
+    allowed = {("OTHER", "ORDERS")}
+
+    assert_allowed("SELECT id FROM other.orders", config, tmp_path, allowed)
+    assert_blocked("SELECT id FROM orders", config, tmp_path, allowed, match="not found")

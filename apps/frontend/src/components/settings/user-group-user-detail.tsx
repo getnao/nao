@@ -1,21 +1,27 @@
 import {
+	EMPTY_PROJECT_COLUMN_SECURITY,
 	EMPTY_PROJECT_ROW_SECURITY,
+	filterProjectColumnSecurityByDatabaseContext,
 	filterProjectRowSecurityByDatabaseContext,
+	resolveWarehouseColumnSecurity,
 	resolveWarehouseRowSecurity,
 } from '@nao/shared';
 import { Lock } from 'lucide-react';
-import { USER_ROLE_LABELS } from '@nao/shared/types';
-import type { MemberStatus, UserRole } from '@nao/shared/types';
+import { TOOL_CALL_DENSITY_LABELS, USER_ROLE_LABELS } from '@nao/shared/types';
+import type { MemberStatus, SemanticLayerMode, UserRole } from '@nao/shared/types';
 import type {
 	DatabaseContextAccess,
 	DocsContextAccess,
 	FilesContextAccess,
 	McpAccess,
+	ProjectColumnSecurity,
 	ProjectRowSecurity,
 	SkillsAccess,
 	ToolCallDensityPolicy,
+	UserGroupColumnPolicies,
 	UserGroupFeature,
 	UserGroupRowPolicies,
+	WarehouseColumnSecurity,
 	WarehouseRowSecurity,
 } from '@nao/shared';
 
@@ -35,6 +41,7 @@ import { Button } from '@/components/ui/button';
 import { TabBar, TabPanel } from '@/components/ui/tab-bar';
 import { useLicenseFeatures } from '@/hooks/use-license';
 import { useOfferedUserGroupFeatures } from '@/hooks/use-offered-user-group-features';
+import { SEMANTIC_LAYER_MODE_CAPABILITIES, SEMANTIC_LAYER_MODE_DETAILS } from '@/lib/semantic-layer';
 
 interface UserGroupDetailUser {
 	id: string;
@@ -53,6 +60,7 @@ interface EffectiveUserGroupAccess {
 	mcpAccess: McpAccess;
 	skillsAccess: SkillsAccess;
 	preloadedSkills: string[];
+	columnPolicies?: UserGroupColumnPolicies[];
 	rowPolicies: UserGroupRowPolicies[];
 }
 
@@ -75,19 +83,23 @@ interface UserGroupUserDetailProps {
 	onRetryDatabaseCatalog?: () => void;
 	onRetryDocsCatalog?: () => void;
 	onRetryFilesCatalog?: () => void;
+	projectColumnSecurity?: ProjectColumnSecurity;
 	projectRowSecurity?: ProjectRowSecurity;
+	columnSecurityState?: 'loading' | 'error' | 'ready';
 	securityState?: 'loading' | 'error' | 'ready';
+	onRetryColumnSecurity?: () => void;
 	onRetrySecurity?: () => void;
+	semanticLayerMode?: SemanticLayerMode | null;
 	activeTab: UserGroupUserDetailTab;
 	onTabChange: (tab: UserGroupUserDetailTab) => void;
 }
 
 const tabs = [
 	{ id: 'features', label: 'Features' },
-	{ id: 'context', label: 'Context' },
+	{ id: 'context', label: 'Data access' },
 	{ id: 'mcp', label: 'MCP' },
 	{ id: 'skills', label: 'Skills' },
-	{ id: 'security', label: 'Security' },
+	{ id: 'security', label: 'Data protection' },
 	{ id: 'budget', label: 'Budget' },
 ] satisfies Array<{ id: UserGroupUserDetailTab; label: string }>;
 
@@ -108,9 +120,13 @@ export function UserGroupUserDetail({
 	onRetryDatabaseCatalog,
 	onRetryDocsCatalog,
 	onRetryFilesCatalog,
+	projectColumnSecurity = EMPTY_PROJECT_COLUMN_SECURITY,
 	projectRowSecurity = EMPTY_PROJECT_ROW_SECURITY,
+	columnSecurityState = 'ready',
 	securityState = 'ready',
+	onRetryColumnSecurity,
 	onRetrySecurity,
+	semanticLayerMode,
 	activeTab,
 	onTabChange,
 }: UserGroupUserDetailProps) {
@@ -191,23 +207,28 @@ export function UserGroupUserDetail({
 				<TabPanel idBase='user-group-user-detail' tabId={activeTab} className='pt-5'>
 					{activeTab === 'features' && <EffectiveFeatures access={effectiveAccess} />}
 					{activeTab === 'context' && (
-						<UserGroupEffectiveContext
-							databaseAccess={effectiveAccess.databaseAccess}
-							docsAccess={effectiveAccess.docsAccess}
-							filesAccess={effectiveAccess.filesAccess}
-							contextObjects={contextObjects}
-							docsEntries={docsEntries}
-							filesEntries={filesEntries}
-							databaseSyncState={databaseSyncState}
-							docsSyncState={docsSyncState}
-							filesSyncState={filesSyncState}
-							databaseCatalogState={databaseCatalogState}
-							docsCatalogState={docsCatalogState}
-							filesCatalogState={filesCatalogState}
-							onRetryDatabaseCatalog={onRetryDatabaseCatalog}
-							onRetryDocsCatalog={onRetryDocsCatalog}
-							onRetryFilesCatalog={onRetryFilesCatalog}
-						/>
+						<div className='flex flex-col gap-5'>
+							{semanticLayerMode !== undefined && (
+								<EffectiveSemanticLayerAccess mode={semanticLayerMode} />
+							)}
+							<UserGroupEffectiveContext
+								databaseAccess={effectiveAccess.databaseAccess}
+								docsAccess={effectiveAccess.docsAccess}
+								filesAccess={effectiveAccess.filesAccess}
+								contextObjects={contextObjects}
+								docsEntries={docsEntries}
+								filesEntries={filesEntries}
+								databaseSyncState={databaseSyncState}
+								docsSyncState={docsSyncState}
+								filesSyncState={filesSyncState}
+								databaseCatalogState={databaseCatalogState}
+								docsCatalogState={docsCatalogState}
+								filesCatalogState={filesCatalogState}
+								onRetryDatabaseCatalog={onRetryDatabaseCatalog}
+								onRetryDocsCatalog={onRetryDocsCatalog}
+								onRetryFilesCatalog={onRetryFilesCatalog}
+							/>
+						</div>
 					)}
 					{activeTab === 'mcp' && <UserGroupEffectiveMcp mcpAccess={effectiveAccess.mcpAccess} />}
 					{activeTab === 'skills' && (
@@ -217,17 +238,63 @@ export function UserGroupUserDetail({
 						/>
 					)}
 					{activeTab === 'security' && (
-						<EffectiveRowSecurity
-							projectRowSecurity={projectRowSecurity}
-							databaseAccess={effectiveAccess.databaseAccess}
-							groupPolicies={effectiveAccess.rowPolicies}
-							state={securityState}
-							onRetry={onRetrySecurity}
-						/>
+						<div className='flex flex-col gap-8'>
+							<EffectiveRowSecurity
+								projectRowSecurity={projectRowSecurity}
+								databaseAccess={effectiveAccess.databaseAccess}
+								groupPolicies={effectiveAccess.rowPolicies}
+								state={securityState}
+								onRetry={onRetrySecurity}
+							/>
+							<EffectiveColumnSecurity
+								projectColumnSecurity={projectColumnSecurity}
+								databaseAccess={effectiveAccess.databaseAccess}
+								groupPolicies={effectiveAccess.columnPolicies ?? []}
+								state={columnSecurityState}
+								onRetry={onRetryColumnSecurity}
+							/>
+						</div>
 					)}
 					{activeTab === 'budget' && <UserGroupUserBudget userId={user.id} isLicensed={hasMemberBudget} />}
 				</TabPanel>
 			</section>
+		</div>
+	);
+}
+
+function EffectiveSemanticLayerAccess({ mode }: { mode: SemanticLayerMode | null }) {
+	if (mode === null) {
+		return (
+			<div>
+				<h4 className='text-sm font-medium'>Effective semantic access</h4>
+				<p className='text-xs text-muted-foreground'>No semantic layer is configured for this project.</p>
+			</div>
+		);
+	}
+
+	const capabilities = SEMANTIC_LAYER_MODE_CAPABILITIES[mode];
+	return (
+		<div className='flex flex-col gap-3'>
+			<div>
+				<h4 className='text-sm font-medium'>Effective semantic access</h4>
+				<p className='text-xs text-muted-foreground'>
+					Combined from All Users and every other applicable group.
+				</p>
+			</div>
+			<div className='flex flex-col gap-3 rounded-lg border p-3 sm:flex-row sm:items-center sm:justify-between'>
+				<div className='min-w-0'>
+					<p className='text-sm font-medium'>{SEMANTIC_LAYER_MODE_DETAILS[mode].label}</p>
+					<p className='text-xs text-muted-foreground'>{SEMANTIC_LAYER_MODE_DETAILS[mode].description}</p>
+				</div>
+				<div className='flex shrink-0 flex-wrap gap-2'>
+					<Badge variant={capabilities.semanticQueries ? 'success' : 'error'}>
+						Semantic queries {capabilities.semanticQueries ? 'allowed' : 'blocked'}
+					</Badge>
+					<Badge variant={capabilities.warehouseSql ? 'success' : 'error'}>
+						Warehouse SQL {capabilities.warehouseSql ? 'allowed' : 'blocked'}
+					</Badge>
+				</div>
+			</div>
 		</div>
 	);
 }
@@ -264,7 +331,7 @@ function EffectiveFeatures({ access }: { access: EffectiveUserGroupAccess }) {
 						<dt className='text-sm text-muted-foreground'>Default density</dt>
 						<dd>
 							<Badge variant='secondary'>
-								{getDensityLabel(access.toolCallDensityPolicy.defaultDensity)}
+								{TOOL_CALL_DENSITY_LABELS[access.toolCallDensityPolicy.defaultDensity]}
 							</Badge>
 						</dd>
 					</div>
@@ -278,10 +345,6 @@ function EffectiveFeatures({ access }: { access: EffectiveUserGroupAccess }) {
 			</div>
 		</div>
 	);
-}
-
-function getDensityLabel(density: ToolCallDensityPolicy['defaultDensity']): string {
-	return density === 'compact' ? 'Compact' : 'Detailed';
 }
 
 function EffectiveRowSecurity({
@@ -304,34 +367,107 @@ function EffectiveRowSecurity({
 	return (
 		<div className='flex min-w-0 flex-col gap-4'>
 			<div>
-				<h4 className='text-sm font-medium'>Effective row-level security</h4>
+				<h4 className='text-sm font-medium'>Records this user can access</h4>
 				<p className='text-xs text-muted-foreground'>
-					Combined from all applicable groups. Group filters are joined with OR.
+					Combined from all applicable groups. Matching-record rules are joined with OR.
 				</p>
 			</div>
 			{license.isLoading ? (
-				<SecurityStatus message='Checking row-level security license...' />
+				<SecurityStatus message='Checking record access license...' />
 			) : license.isError || !license.data ? (
-				<SecurityStatus message='Unable to verify row-level security enforcement.' />
+				<SecurityStatus message='Unable to verify record access rules.' />
 			) : !isLicensed ? (
 				<div className='flex items-start justify-between gap-4 rounded-lg border px-3 py-3'>
 					<div className='min-w-0'>
 						<p className='text-sm font-medium'>Enterprise feature inactive</p>
-						<p className='text-xs text-muted-foreground'>No row filters are currently enforced.</p>
+						<p className='text-xs text-muted-foreground'>Record access rules are not currently enforced.</p>
 					</div>
 					<UpgradeToEnterprise />
 				</div>
 			) : state === 'loading' ? (
-				<SecurityStatus message='Loading row-level security...' />
+				<SecurityStatus message='Loading record access rules...' />
 			) : state === 'error' ? (
-				<SecurityStatus message='Failed to load row-level security' onRetry={onRetry} />
+				<SecurityStatus message='Failed to load record access rules' onRetry={onRetry} />
 			) : projectRowSecurity.tables.length > 0 && accessibleProjectRowSecurity.tables.length === 0 ? (
-				<RowSecurityEmptyState message="No protected tables are available through this user's Context permissions." />
+				<RowSecurityEmptyState message='No tables with record rules are available to this user.' />
 			) : (
 				<ResolvedRowSecurity
 					security={resolveWarehouseRowSecurity(accessibleProjectRowSecurity, groupPolicies)}
 				/>
 			)}
+		</div>
+	);
+}
+
+function EffectiveColumnSecurity({
+	projectColumnSecurity,
+	databaseAccess,
+	groupPolicies,
+	state,
+	onRetry,
+}: {
+	projectColumnSecurity: ProjectColumnSecurity;
+	databaseAccess: DatabaseContextAccess;
+	groupPolicies: UserGroupColumnPolicies[];
+	state: 'loading' | 'error' | 'ready';
+	onRetry?: () => void;
+}) {
+	const license = useLicenseFeatures();
+	const isLicensed = license.data?.['row-level-security'] === true;
+	const accessible = filterProjectColumnSecurityByDatabaseContext(projectColumnSecurity, databaseAccess);
+
+	return (
+		<div className='flex min-w-0 flex-col gap-4'>
+			<div>
+				<h4 className='text-sm font-medium'>Sensitive fields this user can access</h4>
+				<p className='text-xs text-muted-foreground'>Visible fields are combined from all applicable groups.</p>
+			</div>
+			{license.isLoading ? (
+				<SecurityStatus message='Checking sensitive-field access license...' />
+			) : license.isError || !license.data ? (
+				<SecurityStatus message='Unable to verify sensitive-field access.' />
+			) : !isLicensed ? (
+				<div className='flex items-start justify-between gap-4 rounded-lg border px-3 py-3'>
+					<p className='text-sm font-medium'>Enterprise feature inactive</p>
+					<UpgradeToEnterprise />
+				</div>
+			) : state === 'loading' ? (
+				<SecurityStatus message='Loading sensitive fields...' />
+			) : state === 'error' ? (
+				<SecurityStatus message='Failed to load sensitive fields' onRetry={onRetry} />
+			) : projectColumnSecurity.tables.length > 0 && accessible.tables.length === 0 ? (
+				<RowSecurityEmptyState message='No tables with sensitive fields are available to this user.' />
+			) : (
+				<ResolvedColumnSecurity security={resolveWarehouseColumnSecurity(accessible, groupPolicies)} />
+			)}
+		</div>
+	);
+}
+
+function ResolvedColumnSecurity({ security }: { security: WarehouseColumnSecurity }) {
+	if (!security.enforced) {
+		return <RowSecurityEmptyState message='No sensitive fields configured.' />;
+	}
+	return (
+		<div className='min-w-0 divide-y rounded-lg border'>
+			{security.tables.map((table) => (
+				<div
+					key={`${table.databaseType}/${table.database}/${table.schema}/${table.table}`}
+					className='flex min-w-0 flex-col gap-1 px-3 py-3'
+				>
+					<div className='flex min-w-0 items-center justify-between gap-3'>
+						<p className='min-w-0 truncate text-sm font-medium'>
+							{table.database}/{table.schema}/{table.table}
+						</p>
+						<Badge variant={table.access === 'full' ? 'success' : 'secondary'}>
+							{table.access === 'full' ? 'All sensitive fields visible' : 'Some fields hidden'}
+						</Badge>
+					</div>
+					{table.access === 'restricted' && (
+						<p className='text-xs text-muted-foreground'>Hidden: {table.deniedColumns.join(', ')}</p>
+					)}
+				</div>
+			))}
 		</div>
 	);
 }
@@ -351,7 +487,7 @@ function SecurityStatus({ message, onRetry }: { message: string; onRetry?: () =>
 
 function ResolvedRowSecurity({ security }: { security: WarehouseRowSecurity }) {
 	if (!security.enforced) {
-		return <RowSecurityEmptyState message='No protected tables configured.' />;
+		return <RowSecurityEmptyState message='No record access rules configured.' />;
 	}
 
 	return (
@@ -388,10 +524,10 @@ function RowSecurityStatusBadge({
 	access: Extract<WarehouseRowSecurity, { enforced: true }>['tables'][number]['access'];
 }) {
 	if (access === 'predicate') {
-		return <Badge variant='success'>Filtered</Badge>;
+		return <Badge variant='success'>Only matching records</Badge>;
 	}
 	if (access === 'full') {
-		return <Badge variant='secondary'>Full access</Badge>;
+		return <Badge variant='secondary'>All records</Badge>;
 	}
-	return <Badge className='bg-accent text-accent-foreground'>No rows</Badge>;
+	return <Badge className='bg-accent text-accent-foreground'>No records</Badge>;
 }

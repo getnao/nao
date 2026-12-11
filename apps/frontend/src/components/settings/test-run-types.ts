@@ -83,7 +83,7 @@ export function getTestModelColorAt(index: number): TestModelColor {
 }
 
 export function testModelKey(model: TestModel): string {
-	return [model.provider, model.modelId, model.reasoningEffort].filter(Boolean).join(':');
+	return [model.provider, model.modelId, model.llmConfigId, model.reasoningEffort].filter(Boolean).join(':');
 }
 
 /** The models of a run in a few words: the model when there is one, else how many, and whether they ran at every effort. */
@@ -95,7 +95,8 @@ export function describeTestModels(models: TestModel[]): string {
 }
 
 export function countDistinctModels(models: TestModel[]): number {
-	return new Set(models.map((model) => `${model.provider}:${model.modelId}`)).size;
+	return new Set(models.map((model) => JSON.stringify([model.provider, model.modelId, model.llmConfigId ?? null])))
+		.size;
 }
 
 /** The reasoning efforts a run set, as "high effort" or "3 efforts", or null when its models ran at their configured one. */
@@ -133,6 +134,52 @@ export function formatTestModel(model: TestModel): string {
 
 export function isActiveRun(run: Pick<TestRunSummary, 'status'>): boolean {
 	return run.status === 'queued' || run.status === 'running';
+}
+
+/** The active runs of the project, the running ones first then the queued ones in the order they start. */
+export interface RunQueue {
+	runs: TestRunSummary[];
+	/** The threads the runs share, null when they run one at a time. */
+	maxConcurrentThreads: number | null;
+}
+
+export function buildRunQueue(runs: TestRunSummary[], maxConcurrentThreads: number | null): RunQueue {
+	const running = runs.filter((run) => run.status === 'running');
+	return { runs: [...running, ...listQueuedRuns(runs)], maxConcurrentThreads };
+}
+
+/** The queued runs in the order the server starts them: oldest first, then by id. */
+export function listQueuedRuns<T extends Pick<TestRunSummary, 'id' | 'status' | 'createdAt'>>(runs: T[]): T[] {
+	return runs.filter((run) => run.status === 'queued').sort(compareQueueOrder);
+}
+
+export function countThreadsInUse({ runs }: RunQueue): number {
+	return runs.filter((run) => run.status === 'running').reduce((total, run) => total + run.threads, 0);
+}
+
+/**
+ * How many active runs a run of `threads` started now waits for, 0 when it starts right away. The server caps the
+ * threads of a run to `maxConcurrentThreads`.
+ */
+export function countRunsAhead(queue: RunQueue, threads: number): number {
+	const { runs, maxConcurrentThreads } = queue;
+	const running = runs.filter((run) => run.status === 'running');
+	const requestedThreads = Math.min(threads, maxConcurrentThreads ?? threads);
+	const fits =
+		running.length === 0 ||
+		(maxConcurrentThreads !== null && countThreadsInUse(queue) + requestedThreads <= maxConcurrentThreads);
+	return fits && running.length === runs.length ? 0 : runs.length;
+}
+
+function compareQueueOrder(
+	left: Pick<TestRunSummary, 'id' | 'createdAt'>,
+	right: Pick<TestRunSummary, 'id' | 'createdAt'>,
+) {
+	const createdAtGap = new Date(left.createdAt).getTime() - new Date(right.createdAt).getTime();
+	if (createdAtGap !== 0) {
+		return createdAtGap;
+	}
+	return left.id < right.id ? -1 : 1;
 }
 
 /** The context a run that is not a comparison ran its tests against. */

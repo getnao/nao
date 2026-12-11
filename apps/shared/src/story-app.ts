@@ -50,6 +50,7 @@ export interface StoryHtmlApi {
 	querySql(queryId: string): Promise<string>;
 	narratives(): Promise<StoryNarratives>;
 	mapBoundary(key: string): Promise<StoryMapBoundary>;
+	image(src: string): Promise<string>;
 	theme(): StoryTheme | null;
 	onTheme(listener: (theme: StoryTheme) => void): () => void;
 	isExport(): boolean;
@@ -117,9 +118,12 @@ export const STORY_RUNTIME_MODULES: Record<StoryAppAllowedImport | typeof STORY_
 
 export type CustomStoryViewerAccess = { kind: 'sharedChat'; shareId: string } | { kind: 'replay'; chatId: string };
 
+export const STORY_QUERY_ACCESS_DENIED_MESSAGE = 'Query data is unavailable with your current access.';
+
 export interface StoryQueryResult {
 	columns: string[];
 	data: unknown[];
+	accessDenied?: true;
 }
 
 /** Narrative id → text regenerated from the latest data */
@@ -163,6 +167,8 @@ export const fitMapBoundariesInExport = (
 	return Object.fromEntries(kept);
 };
 
+export const STORY_NARRATIVES_REDACT_MISSING_KEY = '__nao_redact_missing_narratives__';
+
 export interface StoryExportData {
 	queries: Record<string, StoryQueryResult>;
 	/** Rows of the filtered queries and story SQL the viewer saw, by request key, so a download shows the same. */
@@ -171,6 +177,7 @@ export interface StoryExportData {
 	state?: StoryStateSnapshot;
 	chartPlugins?: Record<string, string>;
 	mapBoundaries?: Record<string, StoryMapBoundary>;
+	images?: Record<string, string>;
 }
 
 /** `user` rows are each viewer's own state; `project` rows are the state every viewer reads and writes together. */
@@ -297,10 +304,12 @@ export type StoryFrameMessage =
 	| { type: 'nao-story:query-sql'; requestId: string; queryId: string }
 	| { type: 'nao-story:chart-plugin'; requestId: string; chartType: string }
 	| { type: 'nao-story:map-boundary'; requestId: string; key: string }
+	| { type: 'nao-story:image'; requestId: string; src: string }
 	| ({ type: 'nao-story:set-state' } & StoryStateChange)
 	| { type: 'nao-story:ask-block'; block: StoryBlockReference }
 	| ({ type: 'nao-story:ask' } & StoryElementAsk)
-	| ({ type: 'nao-story:keydown' } & KeydownSnapshot);
+	| ({ type: 'nao-story:keydown' } & KeydownSnapshot)
+	| { type: 'nao-story:open-url'; url: string };
 
 export interface StoryElementAsk {
 	block: StoryBlockReference;
@@ -328,6 +337,8 @@ export type StoryHostMessage =
 	| { type: 'nao-story:chart-plugin-error'; requestId: string; message: string }
 	| { type: 'nao-story:map-boundary-result'; requestId: string; boundary: StoryMapBoundary }
 	| { type: 'nao-story:map-boundary-error'; requestId: string; message: string }
+	| { type: 'nao-story:image-result'; requestId: string; dataUri: string }
+	| { type: 'nao-story:image-error'; requestId: string; message: string }
 	| { type: 'nao-story:narratives-result'; requestId: string; narratives: StoryNarratives }
 	| { type: 'nao-story:editing'; enabled: boolean }
 	| { type: 'nao-story:inspector'; enabled: boolean; selectsElements: boolean }
@@ -372,12 +383,27 @@ export const isStoryFrameMessage = (value: unknown): value is StoryFrameMessage 
 			'nao-story:query-sql',
 			'nao-story:chart-plugin',
 			'nao-story:map-boundary',
+			'nao-story:image',
 			'nao-story:set-state',
 			'nao-story:ask-block',
 			'nao-story:ask',
 			'nao-story:keydown',
+			'nao-story:open-url',
 		].includes(value.type)
 	);
+};
+
+/** The only links a story may have the host open in a new tab: web pages, never `javascript:`, `data:` or the like. */
+export const isStoryLinkUrl = (value: unknown): value is string => {
+	if (typeof value !== 'string') {
+		return false;
+	}
+	try {
+		const { protocol } = new URL(value);
+		return protocol === 'https:' || protocol === 'http:';
+	} catch {
+		return false;
+	}
 };
 
 export const isStoryHostMessage = (value: unknown): value is StoryHostMessage => {
@@ -396,6 +422,8 @@ export const isStoryHostMessage = (value: unknown): value is StoryHostMessage =>
 			'nao-story:chart-plugin-error',
 			'nao-story:map-boundary-result',
 			'nao-story:map-boundary-error',
+			'nao-story:image-result',
+			'nao-story:image-error',
 			'nao-story:narratives-result',
 			'nao-story:editing',
 			'nao-story:inspector',

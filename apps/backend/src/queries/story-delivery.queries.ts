@@ -1,17 +1,22 @@
-import { eq } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 
 import s, { type DBStoryDelivery, type NewStoryDelivery } from '../db/abstractSchema';
-import { db, type Lockable } from '../db/db';
+import { db, type DBExecutor, type DBTransaction, type Lockable } from '../db/db';
 import dbConfig, { Dialect } from '../db/dbConfig';
 
-export const getByStoryId = async (storyId: string): Promise<DBStoryDelivery | null> => {
-	const [row] = await db
-		.select()
-		.from(s.storyDelivery)
-		.where(eq(s.storyDelivery.storyId, storyId))
-		.limit(1)
-		.execute();
+export const getByStoryId = async (storyId: string, executor: DBExecutor = db): Promise<DBStoryDelivery | null> => {
+	const [row] = await selectByStoryId(storyId, executor).execute();
 	return row ?? null;
+};
+
+/** Locks the delivery row on PostgreSQL until the transaction ends, so a concurrent change cannot interleave. */
+export const getByStoryIdForUpdate = async (storyId: string, executor: DBExecutor): Promise<DBStoryDelivery | null> => {
+	const [row] = await lockForUpdate(selectByStoryId(storyId, executor)).execute();
+	return row ?? null;
+};
+
+export const getByStoryIdSqlite = (storyId: string, transaction: DBTransaction): DBStoryDelivery | null => {
+	return selectByStoryId(storyId, transaction).get() ?? null;
 };
 
 export const upsert = async (input: Omit<NewStoryDelivery, 'scheduledJobId'>): Promise<DBStoryDelivery> => {
@@ -45,8 +50,50 @@ export const setEnabled = async (storyId: string, enabled: boolean): Promise<voi
 		.execute();
 };
 
-export const disableAndResetRecipients = async (storyId: string): Promise<void> => {
-	await db
+export const disableAndResetRecipients = async (storyIds: string[], executor: DBExecutor = db): Promise<void> => {
+	if (storyIds.length === 0) {
+		return;
+	}
+	await updateToDisabledWithoutRecipients(storyIds, executor).execute();
+};
+
+export const disableAndResetRecipientsSqlite = (storyIds: string[], transaction: DBTransaction): void => {
+	if (storyIds.length === 0) {
+		return;
+	}
+	updateToDisabledWithoutRecipients(storyIds, transaction).run();
+};
+
+export const setRecipients = async (
+	storyId: string,
+	recipients: { userIds: string[]; groupIds: string[] },
+	executor: DBExecutor = db,
+): Promise<void> => {
+	await updateRecipients(storyId, recipients, executor).execute();
+};
+
+export const setRecipientsSqlite = (
+	storyId: string,
+	recipients: { userIds: string[]; groupIds: string[] },
+	transaction: DBTransaction,
+): void => {
+	updateRecipients(storyId, recipients, transaction).run();
+};
+
+export const setScheduledJobId = async (storyId: string, scheduledJobId: string | null): Promise<void> => {
+	await db.update(s.storyDelivery).set({ scheduledJobId }).where(eq(s.storyDelivery.storyId, storyId)).execute();
+};
+
+function selectByStoryId(storyId: string, executor: DBExecutor) {
+	return executor.select().from(s.storyDelivery).where(eq(s.storyDelivery.storyId, storyId)).limit(1);
+}
+
+function lockForUpdate<Query extends { execute(): unknown }>(query: Query): Query {
+	return dbConfig.dialect === Dialect.Postgres ? (query as Query & Lockable<Query>).for('update') : query;
+}
+
+function updateToDisabledWithoutRecipients(storyIds: string[], executor: DBExecutor) {
+	return executor
 		.update(s.storyDelivery)
 		.set({
 			enabled: false,
@@ -55,53 +102,16 @@ export const disableAndResetRecipients = async (storyId: string): Promise<void> 
 			recipientGroupIds: [],
 			updatedAt: new Date(),
 		})
-		.where(eq(s.storyDelivery.storyId, storyId))
-		.execute();
-};
+		.where(inArray(s.storyDelivery.storyId, storyIds));
+}
 
-export type DeliveryRecipient = { kind: 'user' | 'group'; id: string };
-
-/**
- * Narrows a delivery to specific recipients under a row lock, so a concurrent save of the delivery or of the share
- * cannot bring a dropped recipient back. A delivery left with nobody is turned off with its scheduled job, as the
- * settings refuse an enabled delivery without recipients.
- */
-export const keepSpecificRecipients = async (
+function updateRecipients(
 	storyId: string,
-	keeps: (recipient: DeliveryRecipient) => boolean,
-): Promise<void> => {
-	await db.transaction(async (tx) => {
-		const [delivery] = await lockForUpdate(
-			tx.select().from(s.storyDelivery).where(eq(s.storyDelivery.storyId, storyId)).limit(1),
-		).execute();
-		if (!delivery || delivery.recipientMode !== 'specific') {
-			return;
-		}
-		const recipientUserIds = delivery.recipientUserIds.filter((id) => keeps({ kind: 'user', id }));
-		const recipientGroupIds = delivery.recipientGroupIds.filter((id) => keeps({ kind: 'group', id }));
-		const keptCount = recipientUserIds.length + recipientGroupIds.length;
-		if (keptCount === delivery.recipientUserIds.length + delivery.recipientGroupIds.length) {
-			return;
-		}
-		await tx
-			.update(s.storyDelivery)
-			.set({
-				recipientUserIds,
-				recipientGroupIds,
-				enabled: delivery.enabled && keptCount > 0,
-				updatedAt: new Date(),
-			})
-			.where(eq(s.storyDelivery.storyId, storyId))
-			.execute();
-		if (keptCount === 0 && delivery.scheduledJobId) {
-			await tx.delete(s.scheduledJob).where(eq(s.scheduledJob.id, delivery.scheduledJobId)).execute();
-		}
-	});
-};
-
-const lockForUpdate = <Query extends { execute(): unknown }>(query: Query): Query =>
-	dbConfig.dialect === Dialect.Postgres ? (query as Query & Lockable<Query>).for('update') : query;
-
-export const setScheduledJobId = async (storyId: string, scheduledJobId: string | null): Promise<void> => {
-	await db.update(s.storyDelivery).set({ scheduledJobId }).where(eq(s.storyDelivery.storyId, storyId)).execute();
-};
+	recipients: { userIds: string[]; groupIds: string[] },
+	executor: DBExecutor,
+) {
+	return executor
+		.update(s.storyDelivery)
+		.set({ recipientUserIds: recipients.userIds, recipientGroupIds: recipients.groupIds, updatedAt: new Date() })
+		.where(eq(s.storyDelivery.storyId, storyId));
+}

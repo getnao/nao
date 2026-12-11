@@ -1,4 +1,9 @@
-import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
+
+import { createMcpHandler } from '@modelcontextprotocol/server';
+import { SKILLS_EXTENSION_ID } from '@modelcontextprotocol/server/ext/skills';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 
 import type { App } from '../app';
@@ -11,7 +16,6 @@ import { resolveUserId } from './auth';
 import { getMcpAppsBundle, MCP_APPS_SCRIPT_PATH } from './embed/mcp-apps-bundle';
 import { resolveMcpProjectId } from './project';
 import { createMcpServer } from './server';
-import { withoutJsonSchemaDialect } from './tool-schema-dialect';
 
 declare module 'fastify' {
 	interface FastifyRequest {
@@ -71,36 +75,70 @@ async function requireAuthenticatedMcpUser(request: FastifyRequest, reply: Fasti
 }
 
 async function handleMcpRequest(request: FastifyRequest, reply: FastifyReply): Promise<void> {
-	await assertProjectCloudBillingAccess(request.mcpProjectId);
+	await assertProjectCloudBillingAccess(request.mcpProjectId, request.mcpUserId);
 	const settings = await getMcpEndpointSettings(request.mcpProjectId);
 	if (!settings.enabled) {
 		reply.status(503).send({ error: 'MCP is disabled for this workspace.' });
 		return;
 	}
 
-	const server = await createMcpServer(
-		request.mcpUserId,
-		request.mcpProjectId,
-		request.mcpRole,
-		settings,
-		isChartDataModeRequest(request),
+	const handler = createMcpHandler(() =>
+		createMcpServer(request.mcpUserId, request.mcpProjectId, request.mcpRole, settings, {
+			chartDataMode: isChartDataModeRequest(request),
+			clientSupportsSkills: clientDeclaresSkills(request.body),
+			connectorUrl: connectorUrl(request),
+		}),
 	);
-	const transport = withoutJsonSchemaDialect(new StreamableHTTPServerTransport({ sessionIdGenerator: undefined }));
-
+	const aborted = new AbortController();
 	reply.raw.on('close', () => {
-		transport.close().catch(() => {});
-		server.close().catch(() => {});
+		aborted.abort();
+		handler.close().catch(() => {});
 	});
 
-	await server.connect(transport);
-	await transport.handleRequest(request.raw, reply.raw, request.body as Record<string, unknown>);
+	const response = await handler.fetch(toWebRequest(request, aborted.signal), { parsedBody: request.body });
 	reply.hijack();
+	await sendWebResponse(reply, response);
+}
+
+/** The SDK serves Web `Request`s; the body is already parsed by Fastify and passed alongside. */
+function toWebRequest(request: FastifyRequest, signal: AbortSignal): Request {
+	const headers = new Headers();
+	for (const [name, value] of Object.entries(request.headers)) {
+		if (BODY_FRAMING_HEADERS.has(name) || value === undefined) {
+			continue;
+		}
+		for (const item of Array.isArray(value) ? value : [value]) {
+			headers.append(name, item);
+		}
+	}
+	const url = new URL(request.url, `${request.protocol}://${request.host}`);
+	return new Request(url, { method: request.method, headers, signal });
+}
+
+const BODY_FRAMING_HEADERS = new Set(['content-length', 'transfer-encoding', 'connection']);
+
+async function sendWebResponse(reply: FastifyReply, response: Response): Promise<void> {
+	reply.raw.writeHead(response.status, Object.fromEntries(response.headers));
+	if (!response.body) {
+		reply.raw.end();
+		return;
+	}
+	await pipeline(Readable.fromWeb(response.body as unknown as NodeReadableStream), reply.raw).catch(() => {});
 }
 
 function isChartDataModeRequest(request: FastifyRequest): boolean {
 	const { chart_output } = request.query as { chart_output?: string };
 	return chart_output?.toLowerCase() === 'data';
 }
+
+/** 2026-07-28 clients send their capabilities with every request; 2025-era clients only at `initialize`. */
+function clientDeclaresSkills(body: unknown): boolean {
+	const meta = (body as { params?: { _meta?: Record<string, unknown> } } | null)?.params?._meta;
+	const capabilities = meta?.[CLIENT_CAPABILITIES_META_KEY] as { extensions?: Record<string, unknown> } | undefined;
+	return capabilities?.extensions?.[SKILLS_EXTENSION_ID] !== undefined;
+}
+
+const CLIENT_CAPABILITIES_META_KEY = 'io.modelcontextprotocol/clientCapabilities';
 
 function replyMethodNotAllowed(reply: FastifyReply) {
 	return reply
@@ -111,6 +149,11 @@ function replyMethodNotAllowed(reply: FastifyReply) {
 			error: { code: -32000, message: 'Method not allowed in stateless mode.' },
 			id: null,
 		});
+}
+
+/** The endpoint URL as the client called it: a known MCP origin, never the raw Host header, plus the requested path. */
+function connectorUrl(request: FastifyRequest): string {
+	return `${resolveMcpFacingOrigin(request.host)}${request.url}`;
 }
 
 function mcpBaseUrl(request: FastifyRequest): string {

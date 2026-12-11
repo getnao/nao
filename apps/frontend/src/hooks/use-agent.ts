@@ -12,9 +12,11 @@ import type { UIMessage } from '@nao/backend/chat';
 import type { ImageUploadData } from '@nao/shared/attachments';
 import type { CitationData, LlmSelectedModel } from '@nao/shared/types';
 import type { DocumentAttachment } from '@/lib/attachments';
+import type { QueuedMessage } from '@/types/chat-message-queue';
 import type { FileUIPart, InferUIMessageChunk } from 'ai';
 import type { MentionOption, SelectedMention } from 'prompt-mentions';
 
+import type { Chat } from '@/queries/use-chat-query';
 import { getProjectRequestHeaders } from '@/lib/active-project';
 import {
 	checkIsAgentRunning,
@@ -41,7 +43,7 @@ import { chatActivityStore } from '@/stores/chat-activity';
 import { cancellingMessageIdStore } from '@/stores/chat-cancelling-message';
 import { editedMessageIdStore } from '@/stores/chat-edited-message';
 import { chatInputRestoreStore } from '@/stores/chat-input-restore';
-import { messageQueueStore } from '@/stores/chat-message-queue';
+import { canSteer, messageQueueStore } from '@/stores/chat-message-queue';
 
 export type AgentMode = 'default' | 'onboarding' | 'example';
 
@@ -59,6 +61,7 @@ export interface AgentHelpers {
 	resendMessage: (args: { messageId: string }) => Promise<void | UIMessage>;
 	switchMessageVersion: (args: { messageId: string }) => Promise<void>;
 	submitQueuedMessageNow: (messageId: string) => Promise<void>;
+	steerQueuedMessage: (messageId: string) => Promise<void>;
 	status: UseChatHelpers<UIMessage>['status'];
 	isRunning: boolean;
 	/** The chat reconnects to an answer the server is still writing, and has not received any of it yet. */
@@ -71,7 +74,7 @@ export interface AgentHelpers {
 	selectedModel: LlmSelectedModel | null;
 	usesDefaultModel: boolean;
 	/** Pass `null` to follow the admin default. */
-	setSelectedModel: React.Dispatch<React.SetStateAction<LlmSelectedModel | null>>;
+	setSelectedModel: (model: LlmSelectedModel | null) => void;
 	setMentions: (mentions: MentionOption[]) => void;
 	adminMode: boolean;
 	setAdminMode: (enabled: boolean) => void;
@@ -88,6 +91,8 @@ export interface SendMessageArgs {
 	/** Files already uploaded to permanent storage, so the message only has to name them. */
 	documents?: DocumentAttachment[];
 	citations?: CitationData[];
+	/** While the agent runs, hands the message to it between two steps instead of queuing it. */
+	steer?: boolean;
 }
 
 /** A message as a chat input hands it over, with the context it mentions. */
@@ -95,7 +100,10 @@ export interface SubmittedMessage extends SendMessageArgs {
 	mentions: SelectedMention[];
 }
 
-export const selectedModelStorage = createLocalStorage<LlmSelectedModel>('nao-selected-model');
+/** A model the user picked by hand, with the admin reset that was in effect when they picked it. */
+type ModelPin = LlmSelectedModel & { pinsResetAt?: string | null };
+
+export const selectedModelStorage = createLocalStorage<ModelPin>('nao-selected-model');
 
 export const getOnboardingChatIdStorage = (userId: string) =>
 	createLocalStorage<string>(`nao-onboarding-chat-id:${userId}`);
@@ -130,13 +138,19 @@ export const useAgent = ({
 		setPreviousContextChatId(contextChatId);
 		setChatId(contextChatId);
 	}
-	const chat = useChatQuery({ chatId });
+	const chat = useChatQuery({ chatId, select: selectChatMessages });
 	const { data: session } = useSession();
 
 	// A null pick means "nao default": no model is sent and the server resolves the admin default.
-	const [pinnedModel, setSelectedModel] = useLocalStorage(selectedModelStorage);
+	const [storedPin, setStoredPin] = useLocalStorage(selectedModelStorage);
 	const currentProject = useQuery(trpc.project.getCurrent.queryOptions());
 	const hasProject = currentProject.data != null;
+	const pinsResetAt = currentProject.data?.pinsResetAt;
+	const pinnedModel = useMemo(() => getActivePin(storedPin, pinsResetAt), [storedPin, pinsResetAt]);
+	const setSelectedModel = useCallback(
+		(model: LlmSelectedModel | null) => setStoredPin(model && { ...model, pinsResetAt: pinsResetAt ?? null }),
+		[setStoredPin, pinsResetAt],
+	);
 	const defaultChatModel = useQuery({
 		...trpc.project.getDefaultChatModel.queryOptions(),
 		enabled: hasProject,
@@ -173,8 +187,9 @@ export const useAgent = ({
 
 	const agentInstance = useMemo(() => {
 		let agentId = contextChatId ?? NEW_CHAT_ID;
+		const isShared = !disableNavigation || agentId !== NEW_CHAT_ID;
 
-		if (!disableNavigation) {
+		if (isShared) {
 			const existingAgent = agentService.getAgent(agentId);
 			if (existingAgent) {
 				return existingAgent;
@@ -202,6 +217,7 @@ export const useAgent = ({
 					}
 				}
 				queryClient.invalidateQueries({ queryKey: [['chat', 'listGrouped']] });
+				queryClient.invalidateQueries({ queryKey: [['chat', 'listTasks']] });
 				queryClient.invalidateQueries({ queryKey: [['user', 'getGithubStarPrompt']] });
 				return;
 			}
@@ -210,6 +226,12 @@ export const useAgent = ({
 				const { title } = dataPart.data;
 				setChat({ chatId: agentId }, (prev) => (prev ? { ...prev, title } : prev));
 				queryClient.invalidateQueries({ queryKey: [['chat', 'listGrouped']] });
+				queryClient.invalidateQueries({ queryKey: [['chat', 'listTasks']] });
+				return;
+			}
+
+			if (dataPart.type === 'data-steer') {
+				messageQueueStore.remove(agentId, dataPart.data.id);
 				return;
 			}
 
@@ -303,10 +325,12 @@ export const useAgent = ({
 						queryKey: trpc.project.listAvailableTranscribeModels.queryKey(),
 					});
 				}
+				messageQueueStore.unsteer(agentId);
 				const canSendNextMessage = !isAbort && !isError && !isDisconnect;
 				const next = canSendNextMessage ? messageQueueStore.dequeue(agentId) : undefined;
 				if (next) {
-					mentionsRef.current = next.mentions;
+					const activeMentionsRef = agentSendRefsStore.get(newAgent)?.mentionsRef ?? mentionsRef;
+					activeMentionsRef.current = next.mentions;
 					agentCitationStore.set(newAgent, next.citations);
 					const files = attachmentsToFileUIParts(next);
 					newAgent.sendMessage({ text: next.text, files: files.length > 0 ? files : undefined });
@@ -319,6 +343,7 @@ export const useAgent = ({
 						chatActivityStore.setUnread(agentId, true);
 						agentService.disposeAgent(agentId);
 					}
+					releaseUnviewedAgent(agentId, newAgent);
 				}
 			},
 			onError: () => {
@@ -326,7 +351,7 @@ export const useAgent = ({
 			},
 		});
 
-		if (disableNavigation) {
+		if (!isShared) {
 			return newAgent;
 		}
 
@@ -334,18 +359,22 @@ export const useAgent = ({
 	}, [contextChatId, disableNavigation, navigate, setChat, queryClient]);
 
 	agentSendRefsStore.set(agentInstance, { adminModeRef, modeRef, selectedModelRef, mentionsRef, requestBodyRef });
+	useSharedAgent(agentInstance, contextChatId);
 
 	const { status, error, clearError, sendMessage, setMessages, messages } = useChat({
 		chat: agentInstance,
-		experimental_throttle: 8,
+		experimental_throttle: 50,
 	});
 	const messagesRef = useRef(messages);
 	messagesRef.current = messages;
 
 	const stopAgentMutation = useMutation(trpc.chat.stop.mutationOptions());
+	const steerAgentMutation = useMutation(trpc.chat.steer.mutationOptions());
 	const cancelAgentMutation = useMutation(trpc.chat.cancel.mutationOptions());
 	const switchMessageVersionMutation = useMutation(trpc.chat.switchMessageVersion.mutationOptions());
 	const isRunning = checkIsAgentRunning({ status });
+	const isRunningRef = useRef(isRunning);
+	isRunningRef.current = isRunning;
 
 	const refetchSavedMessages = useCallback(
 		async (chatIdToRefetch: string) => {
@@ -358,7 +387,7 @@ export const useAgent = ({
 	const isCatchingUp = useResumeRunningAnswer({
 		agent: agentInstance,
 		chatId,
-		loadedMessages: chat.data?.messages,
+		loadedMessages: chat.data,
 		status,
 		refetchSavedMessages,
 	});
@@ -491,14 +520,30 @@ export const useAgent = ({
 		[sendMessage, clearError, chatAllowanceExhausted],
 	);
 
+	/** A steer the server refuses (run ending, or running elsewhere) stays in the queue as a follow-up. */
+	const requestSteer = useCallback(
+		async ({ id, text }: QueuedMessage) => {
+			const targetChatId = chatIdRef.current;
+			const { accepted } = targetChatId
+				? await steerAgentMutation
+						.mutateAsync({ chatId: targetChatId, id, text })
+						.catch(() => ({ accepted: false }))
+				: { accepted: false };
+			if (!accepted) {
+				messageQueueStore.unsteer(targetChatId, id);
+			}
+		},
+		[steerAgentMutation.mutateAsync], // eslint-disable-line react-hooks/exhaustive-deps
+	);
+
 	const queueOrSendMessage = useCallback(
-		async ({ text, images, documents, citations }: SendMessageArgs) => {
+		async ({ text, images, documents, citations, steer }: SendMessageArgs) => {
 			const prompt = text.trim() || defaultAttachmentPrompt({ images, documents });
 			if (!prompt) {
 				return;
 			}
 
-			if (!isRunning) {
+			if (!isRunningRef.current) {
 				agentCitationStore.set(agentInstance, citations);
 				const files = attachmentsToFileUIParts({ images, documents });
 				return handleSendMessage({ text: prompt, files: files.length > 0 ? files : undefined });
@@ -507,15 +552,26 @@ export const useAgent = ({
 			const mentions = [...mentionsRef.current];
 			mentionsRef.current = [];
 
-			messageQueueStore.enqueue(chatIdRef.current, {
-				text: prompt,
-				mentions,
-				images,
-				documents,
-				citations,
+			const message = { text: prompt, mentions, images, documents, citations };
+			const queuedMessage = messageQueueStore.enqueue(chatIdRef.current, {
+				...message,
+				steer: steer && canSteer(message),
 			});
+			if (queuedMessage?.steer) {
+				await requestSteer(queuedMessage);
+			}
 		},
-		[isRunning, handleSendMessage, agentInstance],
+		[handleSendMessage, agentInstance, requestSteer],
+	);
+
+	const steerQueuedMessage = useCallback(
+		async (messageId: string) => {
+			const steeredMessage = messageQueueStore.steer(chatIdRef.current, messageId);
+			if (steeredMessage) {
+				await requestSteer(steeredMessage);
+			}
+		},
+		[requestSteer],
 	);
 
 	const submitQueuedMessageNow = useCallback(
@@ -541,7 +597,7 @@ export const useAgent = ({
 			documents: newDocuments,
 			citations,
 		}: { messageId: string; text: string } & Pick<SendMessageArgs, 'images' | 'documents' | 'citations'>) => {
-			if (isRunning || chatAllowanceExhausted) {
+			if (isRunningRef.current || chatAllowanceExhausted) {
 				return;
 			}
 
@@ -568,12 +624,12 @@ export const useAgent = ({
 				{ body: { messageToEditId: messageId } },
 			);
 		},
-		[setMessages, isRunning, chatAllowanceExhausted, handleSendMessage, agentInstance],
+		[setMessages, chatAllowanceExhausted, handleSendMessage, agentInstance],
 	);
 
 	const resendMessage = useCallback(
 		async ({ messageId }: { messageId: string }) => {
-			if (isRunning || chatAllowanceExhausted) {
+			if (isRunningRef.current || chatAllowanceExhausted) {
 				return;
 			}
 
@@ -599,20 +655,20 @@ export const useAgent = ({
 				{ body: { messageToEditId: messageId } },
 			);
 		},
-		[setMessages, isRunning, chatAllowanceExhausted, handleSendMessage, agentInstance],
+		[setMessages, chatAllowanceExhausted, handleSendMessage, agentInstance],
 	);
 
 	const switchMessageVersion = useCallback(
 		async ({ messageId }: { messageId: string }) => {
 			const targetChatId = chatIdRef.current;
-			if (!targetChatId || isRunning) {
+			if (!targetChatId || isRunningRef.current) {
 				return;
 			}
 
 			await switchMessageVersionMutation.mutateAsync({ chatId: targetChatId, messageId });
 			await queryClient.invalidateQueries({ queryKey: trpc.chat.get.queryKey({ chatId: targetChatId }) });
 		},
-		[isRunning, switchMessageVersionMutation.mutateAsync, queryClient], // eslint-disable-line
+		[switchMessageVersionMutation.mutateAsync, queryClient], // eslint-disable-line
 	);
 
 	return useMemoObject({
@@ -625,6 +681,7 @@ export const useAgent = ({
 		resendMessage,
 		switchMessageVersion,
 		submitQueuedMessageNow,
+		steerQueuedMessage,
 		status,
 		isRunning,
 		isCatchingUp,
@@ -659,17 +716,6 @@ export const useSyncMessages = ({ agent }: { agent: AgentState }) => {
 	const chatDataRef = useRef(chat.data);
 	chatDataRef.current = chat.data;
 
-	useEffect(() => {
-		if (!agent.isRunning) {
-			return;
-		}
-		const base = chatDataRef.current;
-		setChat({ chatId }, (prev) => {
-			const src = prev ?? base;
-			return src ? { ...src, messages: agent.messages } : prev;
-		});
-	}, [setChat, agent.messages, chatId, agent.isRunning]);
-
 	const wasRunningRef = useRef(false);
 	useEffect(() => {
 		if (wasRunningRef.current && !agent.isRunning) {
@@ -681,7 +727,51 @@ export const useSyncMessages = ({ agent }: { agent: AgentState }) => {
 		}
 		wasRunningRef.current = agent.isRunning;
 	}, [agent.isRunning, setChat, chatId]);
+
+	const committedRunRef = useRef({ chatId, messages: agent.messages, isRunning: agent.isRunning });
+	useEffect(() => {
+		committedRunRef.current = { chatId, messages: agent.messages, isRunning: agent.isRunning };
+	});
+
+	/** Saves a run's messages when its chat stops showing mid-run, so showing it again does not start from stale messages. */
+	useEffect(() => {
+		return () => {
+			const { chatId: runChatId, messages, isRunning } = committedRunRef.current;
+			if (runChatId && isRunning) {
+				setChat({ chatId: runChatId }, (prev) => (prev ? { ...prev, messages } : prev));
+			}
+		};
+	}, [chatId, setChat]);
 };
+
+/** How many mounted screens show each shared agent. */
+const agentViewerCounts = new WeakMap<Agent<UIMessage>, number>();
+
+/**
+ * Keeps the agent of a saved chat shared while a screen shows it, so another screen of the chat, like the full
+ * chat opened from a panel, takes over its running answer. Once no screen shows it, it is released when idle.
+ */
+function useSharedAgent(agent: Agent<UIMessage>, chatId: string | undefined) {
+	useEffect(() => {
+		if (!chatId) {
+			return;
+		}
+		agentViewerCounts.set(agent, (agentViewerCounts.get(agent) ?? 0) + 1);
+		agentService.registerAgent(chatId, agent);
+		return () => {
+			agentViewerCounts.set(agent, (agentViewerCounts.get(agent) ?? 1) - 1);
+			if (!checkIsAgentRunning(agent)) {
+				releaseUnviewedAgent(chatId, agent);
+			}
+		};
+	}, [agent, chatId]);
+}
+
+function releaseUnviewedAgent(chatId: string, agent: Agent<UIMessage>) {
+	if (agentViewerCounts.get(agent) === 0 && agentService.getAgent(chatId) === agent) {
+		agentService.disposeAgent(chatId);
+	}
+}
 
 /** Agents that already read their chat's stream, by sending a message or by resuming, so they never resume again. */
 const agentsReadingServerStream = new WeakSet<Agent<UIMessage>>();
@@ -763,6 +853,18 @@ async function followRunningAnswer(
 	}
 }
 
+/** A pin made before the admin last reset everyone to the default no longer applies. */
+function getActivePin(pin: ModelPin | null, pinsResetAt: string | null | undefined): LlmSelectedModel | null {
+	if (!pin) {
+		return null;
+	}
+	const { pinsResetAt: pinnedUnderReset, ...model } = pin;
+	if (pinsResetAt && pinnedUnderReset !== pinsResetAt) {
+		return null;
+	}
+	return model;
+}
+
 function isAwaitingAnswer(messages: UIMessage[]): boolean {
 	return messages.at(-1)?.role === 'user';
 }
@@ -834,3 +936,7 @@ export const useDisposeInactiveAgents = () => {
 		}
 	}, [chatId, prevChatIdRef]);
 };
+
+function selectChatMessages(chat: Chat): UIMessage[] {
+	return chat.messages;
+}

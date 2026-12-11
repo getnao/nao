@@ -8,17 +8,12 @@ import { insertMcpChartEmbed, insertMcpMapEmbed } from '../../queries/mcp-embed.
 import { getMcpQueryData, upsertMcpQueryData } from '../../queries/mcp-query-data.queries';
 import type { UserStoryRow } from '../../queries/story.queries';
 import * as storyQueries from '../../queries/story.queries';
+import { findReadableSharedStory } from '../../services/shared-story.service';
 import { validateMapConfig } from '../../utils/display-map-validate';
 import { logger } from '../../utils/logger';
-import {
-	buildStoryToolResult,
-	type ChartToolPayload,
-	type MapToolPayload,
-	type StoryMcpToolPayload,
-} from '../embed/embed-tool-result';
-import { buildChartSandboxHtml, buildMapSandboxHtml, buildStorySandboxHtml } from '../embed/sandbox-html';
-import { type McpContext, type ToolResult } from '../logging';
-import { chartEmbedUrl, chatUrl, mapEmbedUrl, storyChatUrl, storyEmbedUrl, storyUrl } from '../urls';
+import type { ChartToolPayload, MapToolPayload } from '../embed/embed-tool-result';
+import type { McpContext } from '../logging';
+import { chartEmbedUrl, mapEmbedUrl } from '../urls';
 
 export async function resolveChartChatId(chatId: string | undefined, ctx: McpContext): Promise<string | undefined> {
 	if (!chatId) {
@@ -37,7 +32,10 @@ export async function resolveChartChatId(chatId: string | undefined, ctx: McpCon
 	return chatId;
 }
 
-export async function resolveStory(storyId: string, ctx: McpContext): Promise<UserStoryRow> {
+export async function resolveStory(
+	storyId: string,
+	ctx: Pick<McpContext, 'projectId' | 'userId'>,
+): Promise<UserStoryRow> {
 	const story = await storyQueries.getStoryByIdForUser(storyId, ctx.userId);
 	if (!story) {
 		throw new Error(`Story not found: ${storyId}`);
@@ -49,39 +47,27 @@ export async function resolveStory(storyId: string, ctx: McpContext): Promise<Us
 	return story;
 }
 
+/** Resolves a story the user owns or that is shared with them; `storyId` may also be its legacy share id. */
+export async function resolveReadableStory(
+	storyId: string,
+	ctx: Pick<McpContext, 'projectId' | 'userId'>,
+): Promise<UserStoryRow> {
+	const ownStory = await storyQueries.getStoryByIdForUser(storyId, ctx.userId);
+	if (ownStory?.projectId === ctx.projectId) {
+		return ownStory;
+	}
+	const share = await findReadableSharedStory(storyId, ctx.projectId, ctx.userId);
+	const sharedStory = share ? await storyQueries.getStoryWithLatestVersion(share.storyId) : null;
+	if (!sharedStory) {
+		throw new Error(`Story not found: ${storyId}`);
+	}
+	return sharedStory;
+}
+
 export async function fetchLatestStoryVersion(story: Pick<UserStoryRow, 'chatId' | 'id' | 'slug'>) {
 	return story.chatId
 		? storyQueries.getLatestVersionByChatAndSlug(story.chatId, story.slug)
 		: storyQueries.getLatestVersionByStoryId(story.id);
-}
-
-export async function buildStoryMcpResultWithSandbox(
-	output: StoryMcpToolPayload,
-	ctx: McpContext,
-	code: string | null | undefined,
-	chatId?: string | null,
-): Promise<ToolResult> {
-	const storyId = String(output.id);
-	const title = typeof output.title === 'string' ? output.title : 'Story';
-	const openInNaoUrl = typeof output.url === 'string' ? output.url : storyUrl(storyId);
-
-	let sandboxStoryHtml: string | null = null;
-	if (code && code.trim().length > 0) {
-		try {
-			sandboxStoryHtml = await buildStorySandboxHtml({
-				title,
-				code,
-				storyId,
-				projectId: ctx.projectId,
-				openInNaoUrl,
-				chatId: chatId ?? (typeof output.chatId === 'string' ? output.chatId : null),
-				userId: ctx.userId,
-			});
-		} catch (err) {
-			logger.warn(`MCP story sandbox HTML failed: ${String(err)}`, { source: 'tool', context: { storyId } });
-		}
-	}
-	return buildStoryToolResult(output, { sandboxStoryHtml });
 }
 
 type ChartQueryData = { columns: string[]; data: Record<string, unknown>[]; sourceChatId: string | null };
@@ -133,11 +119,7 @@ export async function buildChartEmbedFromArtifact(
 	artifact: displayChart.ChartInput,
 	ctx: McpContext,
 	opts: { chatId: string | null; callLogId: string },
-): Promise<
-	| { payload: ChartToolPayload; sandboxChartHtml: string | null; queryData: ChartQueryData }
-	| { keyError: ChartKeyError }
-	| null
-> {
+): Promise<{ payload: ChartToolPayload; queryData: ChartQueryData } | { keyError: ChartKeyError } | null> {
 	const {
 		query_id,
 		chart_type,
@@ -153,6 +135,9 @@ export async function buildChartEmbedFromArtifact(
 		y_axis_right_label,
 		title,
 		show_legend,
+		breakdown_key,
+		breakdown_limit,
+		height,
 	} = artifact;
 	const block = buildStoryChartBlock({
 		query_id,
@@ -169,6 +154,9 @@ export async function buildChartEmbedFromArtifact(
 		y_axis_right_label,
 		title,
 		show_legend,
+		breakdown_key,
+		breakdown_limit,
+		height,
 	});
 
 	const queryData = await resolveChartQueryData({
@@ -182,7 +170,9 @@ export async function buildChartEmbedFromArtifact(
 		return null;
 	}
 
-	const expectedKeys = x_axis_key ? [x_axis_key, ...series.map((s) => s.data_key)] : series.map((s) => s.data_key);
+	const expectedKeys = [x_axis_key, breakdown_key, ...series.map((s) => s.data_key)].filter((key): key is string =>
+		Boolean(key),
+	);
 	const missingKeys = expectedKeys.filter((k) => !queryData.columns.includes(k));
 	if (missingKeys.length > 0) {
 		return { keyError: { invalidKeys: missingKeys, availableColumns: queryData.columns } };
@@ -212,6 +202,9 @@ export async function buildChartEmbedFromArtifact(
 				yAxisRightLabel: y_axis_right_label,
 				title,
 				showLegend: show_legend,
+				breakdownKey: breakdown_key,
+				breakdownLimit: breakdown_limit,
+				height,
 			},
 			sourceChatId: effectiveChatId,
 		});
@@ -223,23 +216,6 @@ export async function buildChartEmbedFromArtifact(
 		logger.warn(`MCP chart embed persistence failed: ${String(dbErr)}`, { source: 'tool' });
 	}
 
-	const naoChatUrl = effectiveChatId ? chatUrl(effectiveChatId) : null;
-	let sandboxChartHtml: string | null = null;
-	if (!ctx.chartDataMode) {
-		try {
-			sandboxChartHtml = await buildChartSandboxHtml({
-				title,
-				chartBlock: block,
-				queryId: query_id,
-				columns: queryData.columns,
-				data: queryData.data,
-				naoChatUrl,
-			});
-		} catch (sandboxErr) {
-			logger.warn(`MCP sandbox HTML failed: ${String(sandboxErr)}`, { source: 'tool' });
-		}
-	}
-
 	const payload: ChartToolPayload = {
 		embedUrl,
 		chartEmbedId,
@@ -248,7 +224,7 @@ export async function buildChartEmbedFromArtifact(
 		title,
 		chatId: effectiveChatId,
 	};
-	return { payload, sandboxChartHtml, queryData };
+	return { payload, queryData };
 }
 
 type MapKeyError = { invalidKeys: string[]; availableColumns: string[] };
@@ -257,12 +233,7 @@ export async function buildMapEmbedFromArtifact(
 	input: displayMap.Input,
 	ctx: McpContext,
 	opts: { chatId: string | null; callLogId: string; customBoundaries?: CustomBoundarySet[] },
-): Promise<
-	| { payload: MapToolPayload; sandboxMapHtml: string | null }
-	| { keyError: MapKeyError }
-	| { validationError: string }
-	| null
-> {
+): Promise<{ payload: MapToolPayload } | { keyError: MapKeyError } | { validationError: string } | null> {
 	const { query_id } = input;
 	const block = buildStoryMapBlock(input);
 
@@ -308,22 +279,6 @@ export async function buildMapEmbedFromArtifact(
 		logger.warn(`MCP map embed persistence failed: ${String(dbErr)}`, { source: 'tool' });
 	}
 
-	const naoChatUrl = effectiveChatId ? chatUrl(effectiveChatId) : null;
-	let sandboxMapHtml: string | null = null;
-	try {
-		sandboxMapHtml = await buildMapSandboxHtml({
-			title: input.title,
-			mapBlock: block,
-			queryId: query_id,
-			columns: queryData.columns,
-			data: queryData.data,
-			naoChatUrl,
-			customBoundaries: opts.customBoundaries,
-		});
-	} catch (sandboxErr) {
-		logger.warn(`MCP map sandbox HTML failed: ${String(sandboxErr)}`, { source: 'tool' });
-	}
-
 	const payload: MapToolPayload = {
 		embedUrl,
 		mapEmbedId,
@@ -332,61 +287,5 @@ export async function buildMapEmbedFromArtifact(
 		title: input.title,
 		chatId: effectiveChatId,
 	};
-	return { payload, sandboxMapHtml };
-}
-
-export async function buildStoryEmbedFromArtifact(
-	storyId: string,
-	ctx: McpContext,
-): Promise<{ payload: StoryMcpToolPayload; sandboxStoryHtml: string | null } | null> {
-	let story: UserStoryRow;
-	try {
-		story = await resolveStory(storyId, ctx);
-	} catch {
-		return null;
-	}
-
-	const version = await fetchLatestStoryVersion(story);
-	const embedUrl = storyEmbedUrl(story.id, ctx.projectId);
-	const url = storyUrl(story.id);
-
-	const payload: StoryMcpToolPayload = {
-		embedUrl,
-		id: story.id,
-		title: story.title,
-		slug: story.slug,
-		chatId: story.chatId,
-		projectId: story.projectId,
-		code: version?.code ?? null,
-		version: version?.version ?? null,
-		isLive: story.isLive,
-		archived: story.archivedAt !== null,
-		createdAt: story.createdAt,
-		updatedAt: story.updatedAt,
-		url,
-		chatUrl: storyChatUrl(story),
-	};
-
-	let sandboxStoryHtml: string | null = null;
-	const code = version?.code;
-	if (code && code.trim().length > 0) {
-		try {
-			sandboxStoryHtml = await buildStorySandboxHtml({
-				title: story.title,
-				code,
-				storyId: story.id,
-				projectId: ctx.projectId,
-				openInNaoUrl: url,
-				chatId: story.chatId,
-				userId: ctx.userId,
-			});
-		} catch (err) {
-			logger.warn(`MCP story sandbox HTML failed: ${String(err)}`, {
-				source: 'tool',
-				context: { storyId: story.id },
-			});
-		}
-	}
-
-	return { payload, sandboxStoryHtml };
+	return { payload };
 }

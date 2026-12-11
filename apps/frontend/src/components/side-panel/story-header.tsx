@@ -19,21 +19,29 @@ import type { StorySummary } from '@/lib/story.utils';
 import type { StoryViewMode } from './story-viewer.types';
 import type { StoryRefreshFailure } from '@/components/story-page-header';
 import type { StoryDownloadOptions } from '@/components/story-download';
-import type { CustomStoryViewModeControls } from '@/components/custom-story/custom-story-view-mode';
+import type {
+	CustomStoryElementSelection,
+	CustomStoryViewModeControls,
+} from '@/components/custom-story/custom-story-view-mode';
 import type { StoryVersionEntry } from '@/components/story-version-nav';
 import {
 	CustomStoryElementSelectionToggle,
+	CustomStoryUnsavedFilesBar,
 	CustomStoryViewModeToggle,
+	ElementSelectionToggle,
 	isCustomStoryViewMode,
 } from '@/components/custom-story/custom-story-view-mode';
 import { useMentionedStoriesContext } from '@/contexts/mentioned-stories';
 import { useEffectiveUserGroupFeatures } from '@/hooks/use-effective-user-group-features';
 import { useIsMobile } from '@/hooks/use-is-mobile';
+import { useLiveStoryHint } from '@/hooks/use-live-story-hint';
 import { useMovableStory } from '@/hooks/use-movable-story';
+import { StoryMonitoringMenuItem } from '@/components/story-monitoring-dialog';
 import { StoryFolderPickerDialog, StoryMoveToFolderMenuItem } from '@/components/story-move-to-folder';
 import { StoryDownloadMenu, canDownloadStory } from '@/components/story-download';
 import {
 	ShareButton,
+	StoryArchiveMenuItem,
 	StoryDuplicateMenuItem,
 	StoryFavoriteMenuItem,
 	StoryFavoritedButton,
@@ -42,6 +50,7 @@ import {
 import { describeViewedVersion, StoryVersionNav } from '@/components/story-version-nav';
 import { EditableStoryTitle } from '@/components/editable-story-title';
 import { Button } from '@/components/ui/button';
+import { Popover, PopoverAnchor, PopoverArrow, PopoverContent } from '@/components/ui/popover';
 import { trpc } from '@/main';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import {
@@ -59,6 +68,7 @@ import { cn } from '@/lib/utils';
 interface StoryViewModeControls {
 	viewMode: StoryViewMode;
 	onViewModeChange: (mode: StoryViewMode) => void;
+	elementSelection?: CustomStoryElementSelection;
 }
 
 interface StoryHeaderBaseProps {
@@ -169,8 +179,9 @@ export const StoryHeader = memo(function StoryHeader({
 		isReadonlyMode,
 	});
 	const hasMultiple = otherStories.length > 0 || mentionedStories.length > 0;
-	const isEditingCode = viewMode === 'code' && isCodeDirty && !isReadonlyMode;
-	const showSubHeader = viewMode === 'edit' || isEditingCode || !isViewingLatest;
+	const isEditing = !isReadonlyMode && (viewMode === 'edit' || isCodeDirty);
+	const customUnsaved = isCustomStoryViewModeControls(viewModeControls) ? viewModeControls.unsavedFiles : undefined;
+	const showSubHeader = isEditing || Boolean(customUnsaved) || !isViewingLatest;
 
 	const titleElement = hasMultiple ? (
 		<div className='flex min-w-20 flex-1 items-center gap-1'>
@@ -259,40 +270,46 @@ export const StoryHeader = memo(function StoryHeader({
 
 	const liveControls = (!isReadonlyMode || isReplay) && (
 		<>
-			<Tooltip>
-				<TooltipTrigger asChild>
-					<span className='inline-flex' tabIndex={isLiveUpdating ? 0 : undefined}>
-						<button
-							type='button'
-							onClick={onOpenLiveSettings}
-							disabled={isReadonlyMode || isAgentRunning || isLiveUpdating}
-							className={cn(
-								'flex items-center gap-2 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 border hover:bg-secondary rounded-full px-2 py-0.75',
-								isLiveUpdating && 'pointer-events-none',
-							)}
-						>
-							<Activity className='size-3.5 text-foreground' strokeWidth={2.25} />
-							<span className='text-xs font-medium'>Live story</span>
-							{isLiveUpdating ? (
-								<Loader2 className='size-3.5 animate-spin' strokeWidth={2.25} />
-							) : (
-								<SwitchIndicator checked={isLive} />
-							)}
-						</button>
-					</span>
-				</TooltipTrigger>
-				<TooltipContent>
-					{isLiveUpdating
-						? 'Updating...'
-						: isReadonlyMode
-							? isLive
-								? 'Live mode on'
-								: 'Live mode off'
-							: isLive
-								? 'Live story settings'
-								: 'Enable live mode'}
-				</TooltipContent>
-			</Tooltip>
+			<LiveStoryHint
+				storyId={storyId}
+				isEligible={!isLive && !isReadonlyMode && !isAgentRunning && !isLiveUpdating}
+				onSetUp={onOpenLiveSettings}
+			>
+				<Tooltip>
+					<TooltipTrigger asChild>
+						<span className='inline-flex' tabIndex={isLiveUpdating ? 0 : undefined}>
+							<button
+								type='button'
+								onClick={onOpenLiveSettings}
+								disabled={isReadonlyMode || isAgentRunning || isLiveUpdating}
+								className={cn(
+									'flex items-center gap-2 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 border hover:bg-secondary rounded-full px-2 py-0.75',
+									isLiveUpdating && 'pointer-events-none',
+								)}
+							>
+								<Activity className='size-3.5 text-foreground' strokeWidth={2.25} />
+								<span className='text-xs font-medium whitespace-nowrap'>Live story</span>
+								{isLiveUpdating ? (
+									<Loader2 className='size-3.5 animate-spin' strokeWidth={2.25} />
+								) : (
+									<SwitchIndicator checked={isLive} />
+								)}
+							</button>
+						</span>
+					</TooltipTrigger>
+					<TooltipContent>
+						{isLiveUpdating
+							? 'Updating...'
+							: isReadonlyMode
+								? isLive
+									? 'Live mode on'
+									: 'Live mode off'
+								: isLive
+									? 'Live story settings'
+									: 'Enable live mode'}
+					</TooltipContent>
+				</Tooltip>
+			</LiveStoryHint>
 			{isLive && (
 				<>
 					{cachedAt && <LiveStoryTimestamp cachedAt={cachedAt} />}
@@ -335,8 +352,10 @@ export const StoryHeader = memo(function StoryHeader({
 	const feedbackButtons = storyId ? <StoryFeedbackButtons storyId={storyId} /> : null;
 	const favoritedButton = canFavorite && <StoryFavoritedButton storyId={storyId} />;
 
-	const elementSelectionToggle = isCustomStoryViewModeControls(viewModeControls) && (
+	const elementSelectionToggle = isCustomStoryViewModeControls(viewModeControls) ? (
 		<CustomStoryElementSelectionToggle {...viewModeControls} />
+	) : (
+		viewModeControls.elementSelection && <ElementSelectionToggle {...viewModeControls.elementSelection} />
 	);
 
 	const actionButtons = showActionsMenu && (
@@ -352,10 +371,7 @@ export const StoryHeader = memo(function StoryHeader({
 				{movableStory && <StoryMoveToFolderMenuItem onSelect={() => setIsFolderPickerOpen(true)} />}
 				{!isReadonlyMode && (
 					<>
-						<DropdownMenuItem onSelect={onOpenAnalytics}>
-							<Info strokeWidth={2.25} />
-							<span>Analytics</span>
-						</DropdownMenuItem>
+						<StoryMonitoringMenuItem storyId={storyId} onSelect={onOpenAnalytics} />
 						<DropdownMenuItem onSelect={onEnlarge} disabled={!storyId}>
 							<Maximize2 strokeWidth={2.25} />
 							<span>Expand</span>
@@ -363,6 +379,7 @@ export const StoryHeader = memo(function StoryHeader({
 					</>
 				)}
 				{canDuplicate && storyId && <StoryDuplicateMenuItem storyId={storyId} versionNumber={versionNumber} />}
+				{!isReadonlyMode && storyId && <StoryArchiveMenuItem storyId={storyId} />}
 			</DropdownMenuContent>
 		</DropdownMenu>
 	);
@@ -423,70 +440,53 @@ export const StoryHeader = memo(function StoryHeader({
 			)}
 
 			{lastRefreshFailure && <StoryRefreshFailureBanner failure={lastRefreshFailure} isRetrying={isRefreshing} />}
-			{showSubHeader && (
-				<div className='flex items-center justify-between border-b bg-muted/40 px-4 py-2'>
-					{viewMode === 'edit' ? (
-						<>
-							<span className='text-xs text-muted-foreground'>Editing</span>
-							<div className='flex items-center gap-2'>
-								<Button variant='outline' size='sm' onClick={onCancel} disabled={isSaving}>
-									Cancel
-								</Button>
+			{customUnsaved ? (
+				<CustomStoryUnsavedFilesBar unsavedFiles={customUnsaved} />
+			) : (
+				showSubHeader && (
+					<div className='flex items-center justify-between border-b bg-muted/40 px-4 py-2'>
+						{isEditing ? (
+							<>
+								<span className='text-xs text-muted-foreground'>
+									{unsavedStoryBannerLabel(viewMode, isCodeValid)}
+								</span>
+								<div className='flex items-center gap-2'>
+									<Button variant='outline' size='sm' onClick={onCancel} disabled={isSaving}>
+										Cancel
+									</Button>
+									<Button
+										variant='primary-gradient'
+										size='sm'
+										onClick={onSave}
+										disabled={isSaving || (viewMode === 'code' && !isCodeValid)}
+										isLoading={isSaving}
+										className='gap-1.5'
+									>
+										<Save className='size-3' strokeWidth={2.25} />
+										<span>Save</span>
+										<kbd className='text-[10px] opacity-60 font-sans'>⌘S</kbd>
+									</Button>
+								</div>
+							</>
+						) : (
+							<>
+								<span className='text-xs text-muted-foreground'>
+									{describeViewedVersion(versionDate, currentVersion)}
+								</span>
 								<Button
-									variant='primary-gradient'
+									variant='outline'
 									size='sm'
-									onClick={onSave}
-									disabled={isSaving}
-									isLoading={isSaving}
-									className='gap-1.5'
+									onClick={onRestore}
+									disabled={isSaving || isEditLocked}
+									className='gap-1.5 rounded-full'
 								>
-									<Save className='size-3' strokeWidth={2.25} />
-									<span>Save</span>
-									<kbd className='text-[10px] opacity-60 font-sans'>⌘S</kbd>
+									<RotateCcw className='size-3' strokeWidth={2.25} />
+									<span>Restore</span>
 								</Button>
-							</div>
-						</>
-					) : isEditingCode ? (
-						<>
-							<span className='text-xs text-muted-foreground'>
-								{isCodeValid ? 'Editing code' : 'Fix validation errors to save'}
-							</span>
-							<div className='flex items-center gap-2'>
-								<Button variant='outline' size='sm' onClick={onCancel} disabled={isSaving}>
-									Cancel
-								</Button>
-								<Button
-									variant='primary-gradient'
-									size='sm'
-									onClick={onSave}
-									disabled={isSaving || !isCodeValid}
-									isLoading={isSaving}
-									className='gap-1.5'
-								>
-									<Save className='size-3' strokeWidth={2.25} />
-									<span>Save</span>
-									<kbd className='text-[10px] opacity-60 font-sans'>⌘S</kbd>
-								</Button>
-							</div>
-						</>
-					) : (
-						<>
-							<span className='text-xs text-muted-foreground'>
-								{describeViewedVersion(versionDate, currentVersion)}
-							</span>
-							<Button
-								variant='outline'
-								size='sm'
-								onClick={onRestore}
-								disabled={isSaving || isEditLocked}
-								className='gap-1.5 rounded-full'
-							>
-								<RotateCcw className='size-3' strokeWidth={2.25} />
-								<span>Restore</span>
-							</Button>
-						</>
-					)}
-				</div>
+							</>
+						)}
+					</div>
+				)
 			)}
 			{movableStory && isFolderPickerOpen && (
 				<StoryFolderPickerDialog story={movableStory} onClose={() => setIsFolderPickerOpen(false)} />
@@ -534,6 +534,16 @@ function useSwitchableStories({
 		mentionedStories,
 		openMentionedStory: mentioned.open,
 	};
+}
+
+function unsavedStoryBannerLabel(viewMode: string, isCodeValid: boolean) {
+	if (viewMode === 'edit') {
+		return 'Editing';
+	}
+	if (viewMode === 'code') {
+		return isCodeValid ? 'Editing code' : 'Fix validation errors to save';
+	}
+	return 'Unsaved changes';
 }
 
 interface ViewModeToggleProps {
@@ -595,4 +605,67 @@ function isCustomStoryViewModeControls(
 	controls: StoryViewModeControls | CustomStoryViewModeControls,
 ): controls is CustomStoryViewModeControls {
 	return isCustomStoryViewMode(controls.viewMode);
+}
+
+/** Points first-time users to the live toggle of a story they just got, a few times before the story card takes over. */
+function LiveStoryHint({
+	storyId,
+	isEligible,
+	onSetUp,
+	children,
+}: {
+	storyId?: string | null;
+	isEligible: boolean;
+	onSetUp: () => void;
+	children: React.ReactNode;
+}) {
+	const hint = useLiveStoryHint(storyId, isEligible);
+	const isOpen = hint.isOpen;
+
+	const handleSetUp = () => {
+		hint.dismiss();
+		onSetUp();
+	};
+
+	const handleOpenChange = (open: boolean) => {
+		if (!open) {
+			hint.dismiss();
+		}
+	};
+
+	return (
+		<Popover open={isOpen} onOpenChange={handleOpenChange}>
+			<PopoverAnchor asChild>
+				<span className={cn('inline-flex rounded-full', isOpen && 'ring-2 ring-primary')}>{children}</span>
+			</PopoverAnchor>
+			<PopoverContent
+				className='flex w-72 flex-col gap-2 rounded-xl p-3'
+				sideOffset={10}
+				collisionPadding={12}
+				onOpenAutoFocus={(event) => event.preventDefault()}
+			>
+				<PopoverArrow asChild width={16} height={8}>
+					<svg viewBox='0 0 16 8' className='overflow-visible' aria-hidden>
+						<polygon points='0,-1 16,-1 16,-0.5 8,7.5 0,-0.5' className='fill-popover' />
+						<polyline points='0,-0.5 8,7.5 16,-0.5' className='fill-none stroke-border' />
+					</svg>
+				</PopoverArrow>
+				<p className='text-sm font-medium'>Keep this story up to date</p>
+				<p className='text-xs text-muted-foreground'>Turn on live mode to re-run its queries on a schedule.</p>
+				<div className='flex justify-end gap-1'>
+					<Button
+						variant='ghost'
+						size='sm'
+						className='rounded-full text-muted-foreground'
+						onClick={hint.dismiss}
+					>
+						Got it
+					</Button>
+					<Button variant='primary-gradient' size='sm' className='rounded-full' onClick={handleSetUp}>
+						Set up
+					</Button>
+				</div>
+			</PopoverContent>
+		</Popover>
+	);
 }

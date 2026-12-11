@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import type { DBExecutor } from '../db/db';
+import type { DBExecutor, DBTransaction } from '../db/db';
 import type { StoryEditHolder } from '../queries/story-edit-lock.queries';
 import * as storyEditLockQueries from '../queries/story-edit-lock.queries';
 
@@ -15,6 +15,7 @@ export type StoryEditLockState = {
 	isMine: boolean;
 	isYou: boolean;
 	byAgent: boolean;
+	agentChatId: string | null;
 	byMcp: boolean;
 } | null;
 
@@ -51,14 +52,13 @@ export async function getStoryEditLockState(storyId: string, viewer: StoryEditHo
 	if (!lock) {
 		return null;
 	}
+	const isYou = lock.userId === viewer.userId;
 	return {
 		holderName: lock.userName,
-		isMine:
-			lock.userId === viewer.userId &&
-			lock.chatId === viewer.chatId &&
-			(lock.sessionId ?? null) === (viewer.sessionId ?? null),
-		isYou: lock.userId === viewer.userId,
+		isMine: isYou && lock.chatId === viewer.chatId && (lock.sessionId ?? null) === (viewer.sessionId ?? null),
+		isYou,
 		byAgent: lock.chatId !== null,
+		agentChatId: isYou ? lock.chatId : null,
 		byMcp: lock.sessionId?.startsWith(MCP_SESSION_PREFIX) ?? false,
 	};
 }
@@ -78,6 +78,14 @@ export async function renewStoryEditLock(
 	executor?: DBExecutor,
 ): Promise<boolean> {
 	return storyEditLockQueries.renewStoryEditLock(storyId, holder, STORY_EDIT_LOCK_TTL_MS, executor);
+}
+
+export function renewStoryEditLockSqlite(
+	storyId: string,
+	holder: StoryEditHolder,
+	transaction: DBTransaction,
+): boolean {
+	return storyEditLockQueries.renewStoryEditLockSqlite(storyId, holder, STORY_EDIT_LOCK_TTL_MS, transaction);
 }
 
 /** Keeps the stories an agent run is editing locked while it thinks between two writes. */

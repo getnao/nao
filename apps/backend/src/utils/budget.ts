@@ -18,10 +18,22 @@ import { buildBudgetLimitReachedEmail } from './email-builders';
 import { BudgetExceededError } from './error';
 import { getProjectAvailableModels, getProjectConfigLlm, getProjectDeclaredModels } from './llm';
 import { logger } from './logger';
-import { type MemberBudgetUsage, resolveMemberBudgetUsage } from './member-budget';
+import {
+	type GroupSharedBudgetUsage,
+	type MemberBudgetUsage,
+	resolveGroupSharedBudgetUsages,
+	resolveMemberBudgetUsage,
+} from './member-budget';
 import type { ConfigProviderBudget } from './nao-config-llm';
 
-export type BudgetStatus = { level: 'ok' | 'warning' | 'exceeded'; message: string | null };
+/** The budget the user is closest to exhausting, whichever scope it comes from. */
+export type TightestBudget = { label: string; spendUsd: number; limitUsd: number; resetLabel: string };
+
+export type BudgetStatus = {
+	level: 'ok' | 'warning' | 'exceeded';
+	message: string | null;
+	tightest: TightestBudget | null;
+};
 
 export type BudgetSource = 'project' | 'config';
 
@@ -71,11 +83,9 @@ export async function getProvidersCostSupport(projectId: string): Promise<Record
 		getProjectDeclaredModels(projectId),
 	]);
 	return Object.fromEntries(
-		declaredSources.map(({ provider }) => [
+		[...new Set(activeModels.map((model) => model.provider))].map((provider) => [
 			provider,
-			activeModels.some(
-				(model) => model.provider === provider && hasModelCost(provider, model.modelId, declaredSources),
-			),
+			activeModels.some((model) => model.provider === provider && hasModelCost(model, declaredSources)),
 		]),
 	) as Record<LlmProvider, boolean>;
 }
@@ -88,7 +98,7 @@ export async function getUnpricedModels(projectId: string): Promise<UnpricedMode
 		getProjectDeclaredModels(projectId),
 	]);
 	return activeModels
-		.filter(({ provider, modelId }) => !hasModelCost(provider, modelId, declaredSources))
+		.filter((model) => !hasModelCost(model, declaredSources))
 		.map(({ provider, modelId, name }) => ({ provider, modelId, name }));
 }
 
@@ -97,24 +107,53 @@ export async function checkBudgetStatus(
 	provider: LlmProvider,
 	userId?: string,
 ): Promise<BudgetStatus> {
-	const memberUsage = userId ? await resolveMemberBudgetUsage(projectId, userId) : null;
+	const [memberUsage, groupUsages] = userId
+		? await Promise.all([
+				resolveMemberBudgetUsage(projectId, userId),
+				resolveGroupSharedBudgetUsages(projectId, userId),
+			])
+		: [null, []];
 	const resolved = await resolveBudgetUsages(projectId, provider, userId, memberUsage);
 
-	const candidates = (resolved?.usages ?? []).map((usage) => ({
+	const label = providerLabel(provider);
+	const candidates: BudgetCandidate[] = (resolved?.usages ?? []).map((usage) => ({
 		ratio: usage.ratio,
-		message: buildBudgetMessage(usage.ratio, providerLabel(provider), usage.resetLabel, usage.scope),
+		message: buildBudgetMessage(usage.ratio, label, usage.resetLabel, usage.scope),
+		budget: {
+			label: usage.scope === 'user' ? `Your ${label} budget` : `${label} project budget`,
+			spendUsd: usage.currentSpend,
+			limitUsd: usage.limitUsd,
+			resetLabel: usage.resetLabel,
+		},
 	}));
 	if (memberUsage) {
-		candidates.push({ ratio: memberUsage.ratio, message: buildMemberBudgetMessage(memberUsage) });
+		candidates.push({
+			ratio: memberUsage.ratio,
+			message: buildMemberBudgetMessage(memberUsage),
+			budget: toTightestBudget(MEMBER_BUDGET_LABELS[memberUsage.source], memberUsage),
+		});
+	}
+	for (const groupUsage of groupUsages) {
+		candidates.push({
+			ratio: groupUsage.ratio,
+			message: buildGroupSharedBudgetMessage(groupUsage),
+			budget: toTightestBudget(`${groupUsage.groupName} shared budget`, groupUsage),
+		});
 	}
 
-	const alerting = candidates.filter((candidate) => candidate.ratio >= WARNING_BUDGET_THRESHOLD);
-	if (alerting.length === 0) {
-		return { level: 'ok', message: null };
+	const limited = candidates.filter((candidate) => candidate.budget.limitUsd > 0);
+	if (limited.length === 0) {
+		return { level: 'ok', message: null, tightest: null };
 	}
-
-	const worst = alerting.reduce((highest, candidate) => (candidate.ratio > highest.ratio ? candidate : highest));
-	return { level: worst.ratio >= 1 ? 'exceeded' : 'warning', message: worst.message };
+	const tightest = limited.reduce((highest, candidate) => (candidate.ratio > highest.ratio ? candidate : highest));
+	if (tightest.ratio < WARNING_BUDGET_THRESHOLD) {
+		return { level: 'ok', message: null, tightest: tightest.budget };
+	}
+	return {
+		level: tightest.ratio >= 1 ? 'exceeded' : 'warning',
+		message: tightest.message,
+		tightest: tightest.budget,
+	};
 }
 
 export async function assertBudgetNotExceeded(
@@ -122,14 +161,28 @@ export async function assertBudgetNotExceeded(
 	provider: LlmProvider,
 	userId?: string,
 ): Promise<void> {
-	const memberUsage = userId ? await resolveMemberBudgetUsage(projectId, userId) : null;
+	const [memberUsage, groupUsages] = userId
+		? await Promise.all([
+				resolveMemberBudgetUsage(projectId, userId),
+				resolveGroupSharedBudgetUsages(projectId, userId),
+			])
+		: [null, []];
 	const isMemberBudgetExceeded = !!userId && !!memberUsage && memberUsage.ratio >= 1;
 	if (isMemberBudgetExceeded) {
 		await notifyMemberOnBudgetLimitReached(projectId, userId, memberUsage);
 	}
+	const exceededGroupUsages = groupUsages.filter((usage) => usage.ratio >= 1);
+	if (userId) {
+		await Promise.all(
+			exceededGroupUsages.map((usage) => notifyMemberOnGroupSharedBudgetReached(projectId, userId, usage)),
+		);
+	}
 	await assertProviderBudgetNotExceeded(projectId, provider, userId, memberUsage);
 	if (isMemberBudgetExceeded) {
 		throw new BudgetExceededError(buildMemberBudgetMessage(memberUsage));
+	}
+	if (exceededGroupUsages.length > 0) {
+		throw new BudgetExceededError(buildGroupSharedBudgetMessage(exceededGroupUsages[0]));
 	}
 }
 
@@ -195,8 +248,11 @@ async function notifyOnExceededBudgets(
 	}
 }
 
+type BudgetCandidate = { ratio: number; message: string; budget: TightestBudget };
+
 type BudgetUsage = {
 	currentSpend: number;
+	limitUsd: number;
 	ratio: number;
 	resetLabel: string;
 	scope: 'project' | 'user';
@@ -210,15 +266,14 @@ type ResolvedBudget = {
 };
 
 function hasModelCost(
-	provider: LlmProvider,
-	modelId: string,
-	declaredSources: Array<{ provider: LlmProvider; models: CustomModelMetadata[] }>,
+	model: { provider: LlmProvider; modelId: string; llmConfigId?: string },
+	declaredSources: Array<{ provider: LlmProvider; llmConfigId?: string; models: CustomModelMetadata[] }>,
 ): boolean {
 	const declaredModel = declaredSources
-		.find((source) => source.provider === provider)
-		?.models.find((model) => model.id === modelId);
+		.find((source) => source.provider === model.provider && source.llmConfigId === model.llmConfigId)
+		?.models.find((candidate) => candidate.id === model.modelId);
 	return (
-		getBuiltInModelPrices(provider, modelId) !== undefined ||
+		getBuiltInModelPrices(model.provider, model.modelId) !== undefined ||
 		(declaredModel !== undefined && hasDeclaredCosts(declaredModel))
 	);
 }
@@ -239,11 +294,32 @@ const MEMBER_BUDGET_SCOPE_LABELS: Record<MemberBudgetSource, string> = {
 	default: 'the default member budget',
 };
 
+const MEMBER_BUDGET_LABELS: Record<MemberBudgetSource, string> = {
+	personal: 'Your budget',
+	group: 'Your group budget',
+	default: 'Member budget',
+};
+
+function toTightestBudget(label: string, usage: MemberBudgetUsage | GroupSharedBudgetUsage): TightestBudget {
+	return {
+		label,
+		spendUsd: usage.spendUsd,
+		limitUsd: usage.limitUsd,
+		resetLabel: formatResetDate(usage.resetsAt, usage.period),
+	};
+}
+
 function buildMemberBudgetMessage(usage: MemberBudgetUsage): string {
 	const percent = Math.min(Math.round(usage.ratio * 100), 100);
 	const scopeLabel = MEMBER_BUDGET_SCOPE_LABELS[usage.source];
 	const resetLabel = formatResetDate(usage.resetsAt, usage.period);
 	return `You've used ${percent}% of ${scopeLabel} for this ${usage.period}. It will reset ${resetLabel}.`;
+}
+
+function buildGroupSharedBudgetMessage(usage: GroupSharedBudgetUsage): string {
+	const percent = Math.min(Math.round(usage.ratio * 100), 100);
+	const resetLabel = formatResetDate(usage.resetsAt, usage.period);
+	return `Your ${usage.groupName} group has used ${percent}% of its shared budget for this ${usage.period}. It will reset ${resetLabel}.`;
 }
 
 async function resolveBudgetUsages(
@@ -287,6 +363,7 @@ async function resolveBudgetUsages(
 	if (hasProjectLimit) {
 		usages.push({
 			currentSpend: projectSpend,
+			limitUsd: budget.limitUsd,
 			ratio: projectSpend / budget.limitUsd,
 			resetLabel,
 			scope: 'project',
@@ -295,6 +372,7 @@ async function resolveBudgetUsages(
 	if (hasUserLimit && budget.perUserLimitUsd) {
 		usages.push({
 			currentSpend: userSpend,
+			limitUsd: budget.perUserLimitUsd,
 			ratio: userSpend / budget.perUserLimitUsd,
 			resetLabel,
 			scope: 'user',
@@ -435,6 +513,39 @@ async function notifyMemberOnBudgetLimitReached(
 	} catch (error) {
 		await memberBudgetQueries.releaseMemberBudgetNotification(projectId, userId, periodStart).catch(() => {});
 		logger.error(`Failed to send member budget limit notification: ${String(error)}`, { source: 'system' });
+	}
+}
+
+async function notifyMemberOnGroupSharedBudgetReached(
+	projectId: string,
+	userId: string,
+	usage: GroupSharedBudgetUsage,
+): Promise<void> {
+	const periodStart = getCurrentPeriodStart(usage.period);
+	if (!(await memberBudgetQueries.claimGroupBudgetNotification(projectId, usage.groupId, userId, periodStart))) {
+		return;
+	}
+
+	const resetLabel = formatResetDate(usage.resetsAt, usage.period);
+	try {
+		await notify({
+			userId,
+			projectId,
+			category: 'budget',
+			title: `${usage.groupName} shared budget reached`,
+			body: `Your ${usage.groupName} group has used all of its shared budget. Requests are blocked until it resets ${resetLabel}.`,
+			linkUrl: '/settings/project/budgets',
+			channels: ['in_app'],
+			payload: {
+				groupId: usage.groupId,
+				limitUsd: usage.limitUsd,
+				currentSpendUsd: usage.spendUsd,
+				scope: 'group',
+			},
+		});
+	} catch (error) {
+		await memberBudgetQueries.releaseGroupBudgetNotification(usage.groupId, userId, periodStart).catch(() => {});
+		logger.error(`Failed to send group shared budget notification: ${String(error)}`, { source: 'system' });
 	}
 }
 

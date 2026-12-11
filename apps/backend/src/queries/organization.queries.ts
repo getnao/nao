@@ -3,6 +3,7 @@ import { and, asc, count, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 
 import s, { DBOrganization, DBOrgMember, NewOrganization, NewOrgMember } from '../db/abstractSchema';
 import { db } from '../db/db';
+import { rows, runStepsInTransaction, write } from '../db/query-steps';
 import { env } from '../env';
 import { getActiveProjectPaths } from '../services/multi-project.service';
 import { OrgRole } from '../types/organization';
@@ -89,7 +90,7 @@ export const listUserOrgMemberships = async (userId: string) => {
 		})
 		.from(s.orgMember)
 		.innerJoin(s.organization, eq(s.orgMember.orgId, s.organization.id))
-		.where(eq(s.orgMember.userId, userId))
+		.where(and(eq(s.orgMember.userId, userId), isNull(s.organization.deactivatedAt)))
 		.orderBy(asc(s.organization.name), asc(s.organization.id))
 		.execute();
 };
@@ -106,9 +107,11 @@ const findUserOrgMembership = async (userId: string, organizationId?: string): P
 		.from(s.orgMember)
 		.innerJoin(s.organization, eq(s.orgMember.orgId, s.organization.id))
 		.where(
-			organizationId
-				? and(eq(s.orgMember.userId, userId), eq(s.orgMember.orgId, organizationId))
-				: eq(s.orgMember.userId, userId),
+			and(
+				eq(s.orgMember.userId, userId),
+				organizationId ? eq(s.orgMember.orgId, organizationId) : undefined,
+				isNull(s.organization.deactivatedAt),
+			),
 		)
 		.orderBy(asc(s.orgMember.createdAt))
 		.limit(1)
@@ -131,7 +134,7 @@ export const getUserOrgMembershipByProject = async (
 		.from(s.orgMember)
 		.innerJoin(s.organization, eq(s.orgMember.orgId, s.organization.id))
 		.innerJoin(s.project, eq(s.project.orgId, s.organization.id))
-		.where(and(eq(s.orgMember.userId, userId), eq(s.project.id, projectId)))
+		.where(and(eq(s.orgMember.userId, userId), eq(s.project.id, projectId), isNull(s.organization.deactivatedAt)))
 		.limit(1)
 		.execute();
 	return result ?? null;
@@ -196,6 +199,23 @@ export const updateOrganizationName = async (orgId: string, name: string): Promi
 
 export const updateOrganizationBypassBilling = async (orgId: string, bypassBilling: boolean): Promise<void> => {
 	await db.update(s.organization).set({ bypassBilling }).where(eq(s.organization.id, orgId)).execute();
+};
+
+export const updateOrganizationDeactivatedAt = async (orgId: string, deactivatedAt: Date | null): Promise<void> => {
+	await db.update(s.organization).set({ deactivatedAt }).where(eq(s.organization.id, orgId)).execute();
+};
+
+/** An organization deactivated from the cloud backoffice. */
+export const isOrganizationDeactivated = async (orgId: string): Promise<boolean> => {
+	if (env.NAO_MODE !== 'cloud') {
+		return false;
+	}
+	const organization = await getOrganizationById(orgId);
+	return Boolean(organization?.deactivatedAt);
+};
+
+export const deleteOrganization = async (orgId: string): Promise<void> => {
+	await db.delete(s.organization).where(eq(s.organization.id, orgId)).execute();
 };
 
 export const updateOrganizationLicense = async (orgId: string, license: string | null): Promise<void> => {
@@ -317,31 +337,29 @@ export const initializeDefaultOrganizationForFirstUser = async (userId: string):
 
 	const projectPaths = await getActiveProjectPaths();
 
-	await db.transaction(async (tx) => {
-		// Create organization
-		const [org] = await tx
-			.insert(s.organization)
-			.values({ name: 'Default Organization', slug: 'default' })
-			.returning()
-			.execute();
+	await runStepsInTransaction(function* () {
+		const [org] = yield* rows((executor) =>
+			executor.insert(s.organization).values({ name: 'Default Organization', slug: 'default' }).returning(),
+		);
 
-		// Add user as org admin
-		await tx.insert(s.orgMember).values({ orgId: org.id, userId, role: 'admin' }).execute();
+		yield* write((executor) => executor.insert(s.orgMember).values({ orgId: org.id, userId, role: 'admin' }));
 
 		for (const projectPath of projectPaths) {
-			const [existingProject] = await tx
-				.select()
-				.from(s.project)
-				.where(eq(s.project.path, projectPath))
-				.execute();
+			const [existingProject] = yield* rows((executor) =>
+				executor.select().from(s.project).where(eq(s.project.path, projectPath)),
+			);
 
 			if (!existingProject) {
-				const project = await projectQueries.createProject(
-					{ name: getProjectNameFromPath(projectPath), type: 'local', path: projectPath, orgId: org.id },
-					tx,
-				);
+				const project = yield* projectQueries.createProjectSteps({
+					name: getProjectNameFromPath(projectPath),
+					type: 'local',
+					path: projectPath,
+					orgId: org.id,
+				});
 
-				await tx.insert(s.projectMember).values({ projectId: project.id, userId, role: 'admin' }).execute();
+				yield* write((executor) =>
+					executor.insert(s.projectMember).values({ projectId: project.id, userId, role: 'admin' }),
+				);
 			}
 		}
 	});
@@ -383,19 +401,29 @@ export const addUserToDefaultProjectIfExists = async (userId: string): Promise<v
 
 	const role = env.DEFAULT_USER_ROLE;
 
-	await db.transaction(async (tx) => {
-		const existingOrgMember = await tx.query.orgMember.findFirst({
-			where: and(eq(s.orgMember.orgId, org.id), eq(s.orgMember.userId, userId)),
-		});
+	await runStepsInTransaction(function* () {
+		const [existingOrgMember] = yield* rows((executor) =>
+			executor
+				.select({ userId: s.orgMember.userId })
+				.from(s.orgMember)
+				.where(and(eq(s.orgMember.orgId, org.id), eq(s.orgMember.userId, userId)))
+				.limit(1),
+		);
 		if (!existingOrgMember) {
-			await tx.insert(s.orgMember).values({ orgId: org.id, userId, role }).execute();
+			yield* write((executor) => executor.insert(s.orgMember).values({ orgId: org.id, userId, role }));
 		}
 
-		const existingProjectMember = await tx.query.projectMember.findFirst({
-			where: and(eq(s.projectMember.projectId, project.id), eq(s.projectMember.userId, userId)),
-		});
+		const [existingProjectMember] = yield* rows((executor) =>
+			executor
+				.select({ userId: s.projectMember.userId })
+				.from(s.projectMember)
+				.where(and(eq(s.projectMember.projectId, project.id), eq(s.projectMember.userId, userId)))
+				.limit(1),
+		);
 		if (!existingProjectMember) {
-			await tx.insert(s.projectMember).values({ projectId: project.id, userId, role }).execute();
+			yield* write((executor) =>
+				executor.insert(s.projectMember).values({ projectId: project.id, userId, role }),
+			);
 		}
 	});
 };
@@ -414,10 +442,12 @@ export const initializePersonalOrganization = async (userId: string): Promise<vo
 	const orgName = user ? `${user.name}'s Organization` : 'Personal Organization';
 	const orgSlug = `org-${userId.replace(/-/g, '').slice(0, 16)}`;
 
-	await db.transaction(async (tx) => {
-		const [org] = await tx.insert(s.organization).values({ name: orgName, slug: orgSlug }).returning().execute();
+	await runStepsInTransaction(function* () {
+		const [org] = yield* rows((executor) =>
+			executor.insert(s.organization).values({ name: orgName, slug: orgSlug }).returning(),
+		);
 
-		await tx.insert(s.orgMember).values({ orgId: org.id, userId, role: 'admin' }).execute();
+		yield* write((executor) => executor.insert(s.orgMember).values({ orgId: org.id, userId, role: 'admin' }));
 	});
 };
 
@@ -473,6 +503,7 @@ export interface OrgMemberWithUser {
 	role: OrgRole;
 	status: MemberStatus;
 	twoFactorEnabled: boolean;
+	hasPassword: boolean;
 }
 
 export interface OrgProjectWithAccess {
@@ -520,6 +551,7 @@ export const listOrgMembersWithUsers = async (orgId: string): Promise<OrgMemberW
 			role: s.orgMember.role,
 			status: userQueries.userMemberStatus,
 			twoFactorEnabled: s.user.twoFactorEnabled,
+			hasPassword: userQueries.userHasPassword,
 		})
 		.from(s.orgMember)
 		.innerJoin(s.user, eq(s.orgMember.userId, s.user.id))
@@ -541,7 +573,7 @@ export const listOrgProjectsWithAccess = async (orgId: string, userId: string): 
 		.from(s.project)
 		.leftJoin(s.projectMember, and(eq(s.projectMember.projectId, s.project.id), eq(s.projectMember.userId, userId)))
 		.leftJoin(s.orgMember, and(eq(s.orgMember.orgId, s.project.orgId), eq(s.orgMember.userId, userId)))
-		.where(eq(s.project.orgId, orgId))
+		.where(and(eq(s.project.orgId, orgId), isNull(s.project.deactivatedAt)))
 		.orderBy(asc(s.project.name))
 		.execute();
 

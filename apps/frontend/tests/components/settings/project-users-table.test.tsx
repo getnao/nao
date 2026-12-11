@@ -36,7 +36,8 @@ vi.mock('@tanstack/react-query', () => ({
 		const mutate = options.mutationKey[0] === 'set-memberships' ? mocks.setMemberships : mocks.setMembership;
 		return { mutateAsync, mutate, reset: vi.fn(), isPending: false };
 	},
-	useQuery: mocks.useQuery,
+	useQuery: (options: { queryKey?: string[] }) =>
+		options.queryKey?.[0] === 'transfer-recipients' ? { data: [] } : mocks.useQuery(options),
 	useQueryClient: () => ({ invalidateQueries: mocks.invalidateQueries }),
 }));
 vi.mock('@tanstack/react-router', () => ({
@@ -82,6 +83,7 @@ vi.mock('@/main', () => ({
 		project: {
 			listAllUsersWithRoles: { queryKey: () => ['project-members'] },
 			listUsersWithAccess: { queryOptions: () => ({ queryKey: ['users-with-access'] }) },
+			listTransferRecipients: { queryOptions: () => ({ queryKey: ['transfer-recipients'] }) },
 			removeProjectMember: { mutationOptions: () => ({ mutationKey: ['remove-user'] }) },
 		},
 		automation: {
@@ -123,6 +125,7 @@ const admin = {
 	role: 'admin' as const,
 	status: 'active' as const,
 	source: 'project' as const,
+	hasPassword: true,
 };
 const projectUser = {
 	id: 'project-user',
@@ -131,6 +134,7 @@ const projectUser = {
 	role: 'user' as const,
 	status: 'active' as const,
 	source: 'project' as const,
+	hasPassword: true,
 };
 const organizationUser = {
 	id: 'organization-user',
@@ -139,11 +143,12 @@ const organizationUser = {
 	role: 'viewer' as const,
 	status: 'active' as const,
 	source: 'organization' as const,
+	hasPassword: true,
 };
 
 beforeEach(() => {
 	vi.clearAllMocks();
-	mocks.addUser.mockResolvedValue({ newUser: { id: 'new-user' } });
+	mocks.addUser.mockResolvedValue([{ email: 'person@example.com', status: 'added', name: 'Person' }]);
 	mocks.removeUser.mockResolvedValue(undefined);
 	mocks.resetPassword.mockResolvedValue({ password: 'generated-password' });
 	mocks.invalidateQueries.mockResolvedValue(undefined);
@@ -165,13 +170,12 @@ describe('ProjectUsersTable member management', () => {
 		openDropdownMenu(/Select user groups/);
 		fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Analysts' }));
 		fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
-		fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'person@example.com' } });
+		fireEvent.change(screen.getByLabelText('Emails'), { target: { value: 'person@example.com' } });
 		fireEvent.click(screen.getByRole('button', { name: 'Add member' }));
 
 		await waitFor(() =>
 			expect(mocks.addUser).toHaveBeenCalledWith({
-				email: 'person@example.com',
-				name: undefined,
+				members: [{ email: 'person@example.com' }],
 				groupIds: ['analysts'],
 			}),
 		);
@@ -180,14 +184,16 @@ describe('ProjectUsersTable member management', () => {
 	});
 
 	it('shows the generated credentials when a new user is created', async () => {
-		mocks.addUser.mockResolvedValue({ newUser: { id: 'new-user' }, password: 'generated-password' });
+		mocks.addUser.mockResolvedValue([
+			{ email: 'person@example.com', status: 'added', name: 'Person', password: 'generated-password' },
+		]);
 		renderTable();
 
 		fireEvent.click(screen.getByRole('button', { name: 'Add member' }));
-		fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'person@example.com' } });
+		fireEvent.change(screen.getByLabelText('Emails'), { target: { value: 'person@example.com' } });
 		fireEvent.click(screen.getByRole('button', { name: 'Add member' }));
 
-		expect(await screen.findByText('Password: generated-password')).toBeTruthy();
+		expect(await screen.findByText('generated-password')).toBeTruthy();
 	});
 
 	it('offers member actions for other members only', () => {
@@ -261,6 +267,35 @@ describe('ProjectUsersTable member management', () => {
 
 		expect(await screen.findByText('Account does not use password authentication')).toBeTruthy();
 		expect(screen.queryByText(/^Password:/)).toBeNull();
+	});
+
+	it('hides the reset password action for users without a password', () => {
+		renderTable(vi.fn(), new Set(), [admin, { ...projectUser, hasPassword: false }]);
+
+		openProjectUserActions();
+
+		expect(screen.getByRole('menuitem', { name: 'Edit user' })).toBeTruthy();
+		expect(screen.queryByRole('menuitem', { name: 'Reset password' })).toBeNull();
+	});
+
+	it('keeps member management but locks group assignment when groups.yaml owns the groups', async () => {
+		stubScrollIntoView();
+		renderTable(vi.fn(), new Set(), [admin, projectUser], true);
+
+		expect(screen.queryByRole('checkbox', { name: 'Select all users' })).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Remove group Analysts' })).toBeNull();
+		openDropdownMenu(/Manage groups for Project User/);
+		expect(screen.getByRole('menuitemcheckbox', { name: 'Finance' }).getAttribute('aria-disabled')).toBe('true');
+		fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+
+		fireEvent.click(screen.getByRole('button', { name: 'Add member' }));
+		expect(screen.queryByRole('button', { name: /Select user groups/ })).toBeNull();
+		fireEvent.change(screen.getByLabelText('Emails'), { target: { value: 'person@example.com' } });
+		fireEvent.click(screen.getByRole('button', { name: 'Add member' }));
+
+		await waitFor(() =>
+			expect(mocks.addUser).toHaveBeenCalledWith({ members: [{ email: 'person@example.com' }], groupIds: [] }),
+		);
 	});
 
 	it('hides the reset password action in cloud mode', () => {
@@ -519,11 +554,17 @@ function selectGroupFilter(optionName: string) {
 	fireEvent.click(screen.getByRole('option', { name: optionName }));
 }
 
-function renderTable(onOpenUser = vi.fn(), ssoMembershipKeys = new Set<string>()) {
+function renderTable(
+	onOpenUser = vi.fn(),
+	ssoMembershipKeys = new Set<string>(),
+	projectUsers = [admin, projectUser],
+	groupsReadOnly = false,
+) {
 	return render(
 		<ProjectUsersTable
 			canManage
-			projectUsers={[admin, projectUser]}
+			groupsReadOnly={groupsReadOnly}
+			projectUsers={projectUsers}
 			organizationUsers={[organizationUser]}
 			groups={groups}
 			membershipKeys={

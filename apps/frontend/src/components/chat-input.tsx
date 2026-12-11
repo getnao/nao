@@ -12,10 +12,12 @@ import {
 	Check,
 	MessageCircleOff,
 	LockKeyhole,
+	SquarePlus,
 } from 'lucide-react';
 import { ALLOWED_IMAGE_MEDIA_TYPES, ATTACHMENT_ACCEPT } from '@nao/shared/attachments';
 import { toStoryReferenceMentionId } from '@nao/shared';
 import { story } from '@nao/shared/tools';
+import { isModifierPressed } from '@nao/shared/keyboard-shortcut';
 import { Button, ChatButton, MicButton } from './ui/button';
 import { SlidingWaveform } from './chat-input-sliding-waveform';
 import {
@@ -29,8 +31,9 @@ import {
 	useStoryReferenceOptions,
 } from './chat-input-prompt';
 import { ChatInputAnimatedBorder } from './chat-input-animated-border';
+import { ConversationCostWarning } from './chat-input-conversation-cost-warning';
 import { ChatInputModelSelect } from './chat-input-model-select';
-import { ChatInputMessageQueue } from './chat-input-message-queue';
+import { ChatInputMessageQueue, SteerOrQueueButton, steerOnEnterStorage } from './chat-input-message-queue';
 import { ChatInputAttachmentPreview } from './chat-input-attachment-preview';
 import { ManagedCreditsExhausted } from './managed-credits-exhausted';
 import { ContactSupportButton } from './contact-support-dialog';
@@ -68,10 +71,15 @@ import {
 } from '@/lib/ai';
 import { cn } from '@/lib/utils';
 import { useChatId } from '@/hooks/use-chat-id';
+import { useChatDraft } from '@/hooks/use-chat-draft';
+import { useCanManagePersonalSkills } from '@/hooks/use-can-manage-personal-skills';
 import { useModelSelection } from '@/hooks/use-model-selection';
+import { useKeyboardShortcuts } from '@/hooks/use-keyboard-shortcuts';
+import { useFollowUpNavigation } from '@/hooks/use-follow-up-navigation';
 import { usePermissions } from '@/hooks/use-permissions';
 import { getShortcut } from '@/lib/keyboard-shortcuts';
 import { matchesShortcut } from '@/lib/platform';
+import { useLocalStorage } from '@/hooks/use-local-storage';
 import {
 	STORIES_ROOT_ID,
 	TABLES_ROOT_ID,
@@ -82,6 +90,8 @@ import { hasAnyStoryReference, mayCarryStories, readDroppedReferences } from '@/
 import { takePendingStoryReferences, usePendingStoryReferences } from '@/stores/story-references';
 import { messageQueueStore } from '@/stores/chat-message-queue';
 import { chatInputRestoreStore, useChatInputRestore } from '@/stores/chat-input-restore';
+import { useChatInputFocusRequest } from '@/stores/chat-input-focus';
+import { EMPTY_CHAT_DRAFT } from '@/stores/chat-drafts';
 import { ChatPendingCitationStore, chatPendingCitationStore, toMessageCitations } from '@/stores/chat-pending-citation';
 import { useChatPendingCitations } from '@/hooks/use-chat-pending-citation';
 import {
@@ -100,6 +110,7 @@ import { runWithStoryBeforeAgentSend, useStoryBeforeAgentSend } from '@/contexts
 import { useIsCloud } from '@/hooks/use-nao-mode';
 
 const cycleModelShortcut = getShortcut('cycle-model').shortcut;
+const swapSteerQueueShortcut = getShortcut('swap-steer-queue').shortcut;
 const TRIAL_ATTACHMENT_ACCEPT = ALLOWED_IMAGE_MEDIA_TYPES.join(',');
 const TRIAL_DOCUMENTS_DISABLED_REASON = 'Documents can be attached once your project is set up. Images work now.';
 
@@ -120,6 +131,9 @@ type ChatInputBaseProps = {
 	fillsFromFollowUps?: boolean;
 	acceptsPendingStoryReferences?: boolean;
 	adminModeAvailable?: boolean;
+	/** Shown in place of the budget banner when no budget limit is near. */
+	conversationCostWarning?: React.ReactNode;
+	showsContextWindow?: boolean;
 };
 
 type ChatInputInlineProps = {
@@ -135,18 +149,28 @@ export function ChatInput({
 	placeholder,
 	acceptsPendingStoryReferences = false,
 	adminModeAvailable = true,
+	showsContextWindow = true,
+	showsConversationCostWarning = true,
 	onSubmitMessage,
+	onNewConversation,
 }: {
 	variant?: ChatInputVariant;
 	placeholder?: string;
 	acceptsPendingStoryReferences?: boolean;
 	/** False for conversations with a dedicated agent, which admin mode would replace. */
 	adminModeAvailable?: boolean;
+	/** False when the chat overview already shows the context window usage. */
+	showsContextWindow?: boolean;
+	/** False when the docked chat overview already shows the conversation cost warning. */
+	showsConversationCostWarning?: boolean;
 	/** Takes the message in place of the agent, for a conversation that has to be created first. */
 	onSubmitMessage?: SubmitChatMessage;
+	/** Starts over a conversation that lives outside the chat routes, such as an editor panel. */
+	onNewConversation?: () => void;
 }) {
 	const promptRef = useRef<PromptHandle>(null);
 	const { queueOrSendMessage } = useAgentContext();
+	useKeyboardShortcuts({ 'focus-chat-input': () => promptRef.current?.focus() });
 
 	return (
 		<ChatInputBase
@@ -158,6 +182,10 @@ export function ChatInput({
 			fillsFromFollowUps
 			acceptsPendingStoryReferences={acceptsPendingStoryReferences}
 			adminModeAvailable={adminModeAvailable}
+			conversationCostWarning={
+				showsConversationCostWarning ? <ConversationCostWarning onNewConversation={onNewConversation} /> : null
+			}
+			showsContextWindow={showsContextWindow}
 		/>
 	);
 }
@@ -196,6 +224,8 @@ function ChatInputBase({
 	fillsFromFollowUps = false,
 	acceptsPendingStoryReferences = false,
 	adminModeAvailable = true,
+	conversationCostWarning,
+	showsContextWindow = true,
 }: ChatInputBaseProps) {
 	const [inputText, setInputText] = useState('');
 	const [managedCreditDialogOpen, setManagedCreditDialogOpen] = useState(false);
@@ -210,11 +240,14 @@ function ChatInputBase({
 		setAdminMode,
 		setMentions,
 		submitQueuedMessageNow,
+		steerQueuedMessage,
 		error,
 		clearError,
 		selectedModel,
 		mode,
 	} = useAgentContext();
+	const isSwapShortcutRef = useRef(false);
+	const [steerOnEnter] = useLocalStorage(steerOnEnterStorage);
 	const navigate = useNavigate();
 	const { canChatWithNaoData, isAdmin, isOrgAdmin } = usePermissions();
 	const { storyCreationEnabled } = useEffectiveUserGroupFeatures();
@@ -341,7 +374,8 @@ function ChatInputBase({
 	const dropZoneRef = useRef<HTMLDivElement>(null);
 	const [isDragging, setIsDragging] = useState(false);
 
-	useEffect(() => promptRef.current?.focus(), [chatId, promptRef]);
+	const focusRequest = useChatInputFocusRequest();
+	useEffect(() => promptRef.current?.focus(), [chatId, promptRef, focusRequest]);
 
 	/** Writes a sent message back into the prompt, its `❝[1]` and `@[id]` tokens turned back into pills. */
 	const fillPrompt = useCallback(
@@ -355,6 +389,24 @@ function ChatInputBase({
 		},
 		[citationScope, citationStore, promptRef],
 	);
+
+	const saveDraft = useChatDraft({
+		chatId,
+		enabled: !!allowQueueing && variant === 'default',
+		onRestore: (draft) => {
+			if (draft) {
+				setInputText(fillPrompt(draft.text, draft.citations, draft.mentions));
+				return;
+			}
+			promptRef.current?.clear();
+			setInputText('');
+		},
+	});
+	const saveDraftOf = (text: string) => {
+		const snapshot = citationStore.getSnapshot();
+		const pendingCitations = snapshot?.chatId === citationScope ? snapshot.citations : [];
+		saveDraft({ ...toMessageCitations(pendingCitations, text), mentions: promptRef.current?.getMentions() ?? [] });
+	};
 
 	const queryClient = useQueryClient();
 	const currentProjectId = project.data?.id;
@@ -564,11 +616,14 @@ function ChatInputBase({
 				setMentions(mentions);
 				promptRef.current?.clear();
 				setInputText('');
+				saveDraft(EMPTY_CHAT_DRAFT);
 
 				const { images, documents } = attachmentUpload.getPayload();
 				attachmentUpload.clearAttachments();
 
-				return onSubmitMessage({ text: message.text, images, documents, citations, mentions });
+				const steer = steerOnEnter !== isSwapShortcutRef.current;
+				isSwapShortcutRef.current = false;
+				return onSubmitMessage({ text: message.text, images, documents, citations, mentions, steer });
 			});
 		},
 		[
@@ -584,6 +639,8 @@ function ChatInputBase({
 			citationScope,
 			runGuardedAgentSend,
 			submitQueuedMessageWithGuard,
+			steerOnEnter,
+			saveDraft,
 		],
 	);
 
@@ -642,8 +699,11 @@ function ChatInputBase({
 	const isInputEmpty = !inputText.trim() && !attachmentUpload.hasAttachments;
 
 	const skills = useQuery({ ...trpc.skill.list.queryOptions(), enabled: hasProject });
+	const canManagePersonalSkills = useCanManagePersonalSkills();
 	const databaseObjects = useQuery({ ...trpc.project.getDatabaseObjects.queryOptions(), enabled: hasProject });
 	const hasSkills = hasProject && Boolean(skills.data?.length);
+	const canCreateSkill = hasProject && canManagePersonalSkills;
+	const [isNewSkillOpen, setIsNewSkillOpen] = useState(false);
 	const hasDatabases = hasProject && Boolean(databaseObjects.data?.length);
 	const shortcutPlaceholder = buildShortcutPlaceholder({
 		hasContext: hasDatabases || storyReferenceOptions.length > 0,
@@ -652,7 +712,7 @@ function ChatInputBase({
 	});
 	const effectivePlaceholder =
 		isRunning && allowQueueing
-			? 'Add a follow-up...'
+			? 'Queue a follow-up, or steer the answer...'
 			: variant === 'onboarding'
 				? 'Tell me where you are starting from...'
 				: (placeholder ?? shortcutPlaceholder);
@@ -683,16 +743,36 @@ function ChatInputBase({
 		[promptRef],
 	);
 
+	const sendWithClickModifier = (event: React.MouseEvent<HTMLButtonElement>) => {
+		isSwapShortcutRef.current = isModifierPressed(event);
+		void handleSubmitMessage(event);
+	};
+
+	const rememberSwapShortcut = (event: React.KeyboardEvent) => {
+		isSwapShortcutRef.current = matchesShortcut(event.nativeEvent, swapSteerQueueShortcut);
+	};
+
+	const selectFollowUp = useFollowUpNavigation({
+		chatId,
+		prompt: inputText,
+		enabled: fillsFromFollowUps,
+		onSelect: fillFromFollowUp,
+	});
+
 	const handleKeyDown = useCallback(
 		(event: React.KeyboardEvent) => {
 			const isTypingInPrompt = event.target instanceof HTMLElement && event.target.isContentEditable;
-			if (!isTypingInPrompt || !canCycleModels || !matchesShortcut(event.nativeEvent, cycleModelShortcut)) {
+			if (!isTypingInPrompt) {
 				return;
 			}
-			event.preventDefault();
-			cycleModel();
+			if (canCycleModels && matchesShortcut(event.nativeEvent, cycleModelShortcut)) {
+				event.preventDefault();
+				cycleModel();
+				return;
+			}
+			selectFollowUp(event);
 		},
-		[canCycleModels, cycleModel],
+		[canCycleModels, cycleModel, selectFollowUp],
 	);
 
 	return (
@@ -704,8 +784,9 @@ function ChatInputBase({
 					<ChatInputMessageQueue
 						onEditMessage={handleEditQueuedMessage}
 						onSubmitNow={submitQueuedMessageWithGuard}
+						onSteer={steerQueuedMessage}
 					/>
-					<BudgetBanner />
+					<BudgetBanner fallback={conversationCostWarning} />
 					{allowQueueing && !isAdminMode && (
 						<ChatInputSuggestions
 							storyCreationEnabled={storyCreationEnabled}
@@ -732,6 +813,7 @@ function ChatInputBase({
 			)}
 			<form
 				onSubmit={handleSubmitMessage}
+				onKeyDownCapture={rememberSwapShortcut}
 				onKeyDown={handleKeyDown}
 				className={cn('@container mx-auto relative', isManagedCreditsBlocked && 'hidden')}
 			>
@@ -760,9 +842,13 @@ function ChatInputBase({
 						placeholder={effectivePlaceholder}
 						storyCreationEnabled={storyCreationEnabled}
 						citationOptions={citationPills.options}
-						onChange={(value) => setInputText(value)}
+						onChange={(value) => {
+							setInputText(value);
+							saveDraftOf(value);
+						}}
 						onEnter={(value, mentions) => submitMessage(value, mentions)}
 						onMentionDeleted={citationPills.handleMentionDeleted}
+						newSkillDialog={{ isOpen: isNewSkillOpen, onOpenChange: setIsNewSkillOpen }}
 					/>
 
 					<input
@@ -789,6 +875,7 @@ function ChatInputBase({
 									hasDatabases={hasDatabases}
 									hasStoryReferences={storyReferenceOptions.length > 0}
 									hasSkills={hasSkills}
+									canCreateSkill={canCreateSkill}
 									storyMentions={storyMentionOptions}
 									canChatWithNaoData={canChatWithNaoData && adminModeAvailable}
 									isAdminMode={isAdminMode}
@@ -796,6 +883,7 @@ function ChatInputBase({
 									isTrial={isTrial}
 									onSelectAdminMode={handleSelectAdminMode}
 									onAddAttachment={attachmentUpload.openFilePicker}
+									onCreateSkill={() => setIsNewSkillOpen(true)}
 									onAddStory={(mention) => {
 										promptRef.current?.appendMention({ id: mention.id, label: mention.label }, '#');
 									}}
@@ -811,7 +899,7 @@ function ChatInputBase({
 								</Button>
 							)}
 
-							<ContextWindowRing className='@max-xs:hidden' />
+							{showsContextWindow && <ContextWindowRing className='@max-xs:hidden' />}
 
 							{isTranscribeReady && isRecording && <RecordingTimer />}
 							{hasTranscribeProvider && (
@@ -824,13 +912,18 @@ function ChatInputBase({
 							)}
 							{micWarning && <MicWarningBanner onDismiss={() => setMicWarning(false)} />}
 
-							{allowQueueing && isRunning ? (
-								<ChatButton
-									showStop={isInputEmpty}
-									disabled={!isInputEmpty && isSendBlocked}
-									onClick={isInputEmpty ? cancelAgent : handleSubmitMessage}
-									type='button'
+							{allowQueueing && isRunning && !isInputEmpty ? (
+								<SteerOrQueueButton
+									disabled={isSendBlocked}
+									isDraftSteerable={
+										!attachmentUpload.hasAttachments &&
+										pendingCitations.length === 0 &&
+										!promptRef.current?.getMentions().length
+									}
+									onSend={sendWithClickModifier}
 								/>
+							) : allowQueueing && isRunning ? (
+								<ChatButton showStop onClick={cancelAgent} type='button' />
 							) : (
 								<ChatButton
 									showStop={isRunning}
@@ -923,7 +1016,7 @@ function ChatInputAdminBadge() {
 	);
 }
 
-function BudgetBanner() {
+export function BudgetBanner({ fallback }: { fallback?: React.ReactNode }) {
 	const { error, clearError, selectedModel } = useAgentContext();
 	const project = useQuery(trpc.project.getCurrent.queryOptions());
 	const hasProject = project.data != null;
@@ -950,7 +1043,7 @@ function BudgetBanner() {
 	const budgetMessage = budgetError ?? (budgetLevel !== 'ok' ? budgetStatus.data?.message : null);
 
 	if (!budgetMessage) {
-		return null;
+		return fallback ?? null;
 	}
 
 	const isExceeded = budgetLevel === 'exceeded';
@@ -967,12 +1060,14 @@ function ChatInputPlusMenu({
 	hasDatabases,
 	hasStoryReferences,
 	hasSkills,
+	canCreateSkill,
 	storyMentions,
 	canChatWithNaoData,
 	isAdminMode,
 	adminModeLocked,
 	onSelectAdminMode,
 	onAddAttachment,
+	onCreateSkill,
 	onAddStory,
 	onOpenMentionMenu,
 	onOpenReferenceMenu,
@@ -981,6 +1076,7 @@ function ChatInputPlusMenu({
 	hasDatabases: boolean;
 	hasStoryReferences: boolean;
 	hasSkills: boolean;
+	canCreateSkill: boolean;
 	storyMentions: MentionOption[];
 	canChatWithNaoData: boolean;
 	isAdminMode: boolean;
@@ -988,23 +1084,24 @@ function ChatInputPlusMenu({
 	isTrial: boolean;
 	onSelectAdminMode: () => void;
 	onAddAttachment: () => void;
+	onCreateSkill: () => void;
 	onAddStory: (mention: MentionOption) => void;
 	onOpenMentionMenu: (trigger: string) => void;
 	onOpenReferenceMenu: (rootId: string) => void;
 	onFocusPrompt: () => void;
 }) {
-	const pendingMentionMenuRef = useRef<(() => void) | null>(null);
+	const pendingActionRef = useRef<(() => void) | null>(null);
 
-	/** The menu takes focus back while closing, so the mention menu is opened once the prompt has it again. */
-	const deferMentionMenu = (openMentionMenu: () => void) => {
-		pendingMentionMenuRef.current = openMentionMenu;
+	/** The menu takes focus back while closing, so what an item opens is opened once the menu has closed. */
+	const deferUntilClosed = (open: () => void) => {
+		pendingActionRef.current = open;
 	};
 
 	const restorePromptFocus = () => {
-		const openPendingMentionMenu = pendingMentionMenuRef.current;
-		pendingMentionMenuRef.current = null;
-		if (openPendingMentionMenu) {
-			openPendingMentionMenu();
+		const runPendingAction = pendingActionRef.current;
+		pendingActionRef.current = null;
+		if (runPendingAction) {
+			runPendingAction();
 		} else {
 			onFocusPrompt();
 		}
@@ -1036,13 +1133,13 @@ function ChatInputPlusMenu({
 					<span>Attach file</span>
 				</DropdownMenuItem>
 				{hasDatabases && (
-					<DropdownMenuItem onSelect={() => deferMentionMenu(() => onOpenReferenceMenu(TABLES_ROOT_ID))}>
+					<DropdownMenuItem onSelect={() => deferUntilClosed(() => onOpenReferenceMenu(TABLES_ROOT_ID))}>
 						<Database className='size-4' />
 						<span>Database tables</span>
 					</DropdownMenuItem>
 				)}
 				{hasStoryReferences && (
-					<DropdownMenuItem onSelect={() => deferMentionMenu(() => onOpenReferenceMenu(STORIES_ROOT_ID))}>
+					<DropdownMenuItem onSelect={() => deferUntilClosed(() => onOpenReferenceMenu(STORIES_ROOT_ID))}>
 						<Library className='size-4' />
 						<span>Reference stories</span>
 					</DropdownMenuItem>
@@ -1054,9 +1151,15 @@ function ChatInputPlusMenu({
 					</DropdownMenuItem>
 				))}
 				{hasSkills && (
-					<DropdownMenuItem onSelect={() => deferMentionMenu(() => onOpenMentionMenu(SKILL_MENTION_TRIGGER))}>
+					<DropdownMenuItem onSelect={() => deferUntilClosed(() => onOpenMentionMenu(SKILL_MENTION_TRIGGER))}>
 						<PencilRuler className='size-4' />
 						<span>Skills</span>
+					</DropdownMenuItem>
+				)}
+				{canCreateSkill && (
+					<DropdownMenuItem onSelect={() => deferUntilClosed(onCreateSkill)}>
+						<SquarePlus className='size-4' />
+						<span>Create a skill</span>
 					</DropdownMenuItem>
 				)}
 				{canChatWithNaoData && (

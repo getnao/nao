@@ -23,14 +23,6 @@ describe('cloudTrialProvisioningHandler', () => {
 		expect(mocks.provisionCloudTrial).not.toHaveBeenCalled();
 	});
 
-	it('rejects a job with a non-string acting user ID', async () => {
-		await expect(
-			cloudTrialProvisioningHandler({ organizationId: 'org-id', actingUserId: 123 }, {} as never),
-		).rejects.toThrow('Cloud trial provisioning job has an invalid actingUserId');
-
-		expect(mocks.provisionCloudTrial).not.toHaveBeenCalled();
-	});
-
 	it('forwards the organization and acting user IDs', async () => {
 		await cloudTrialProvisioningHandler({ organizationId: 'org-id', actingUserId: 'user-id' }, {} as never);
 

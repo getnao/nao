@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Radio, Split, ThumbsUp, Users, Wrench } from 'lucide-react';
+import { KeyRound, Radio, Split, ThumbsUp, Users, Wrench } from 'lucide-react';
 import { CHAT_REPLAY_FEEDBACK_STATES, CHAT_REPLAY_TOOL_STATES, providerLabel } from '@nao/shared/types';
 import { USAGE_SOURCES } from '@nao/backend/usage';
 import type { SavedUsagePeriod, SavedUsagePeriodInput, UsagePeriodSelection, UsageSource } from '@nao/backend/usage';
@@ -11,7 +11,6 @@ import type {
 } from '@nao/shared/types';
 import type { LucideIcon } from 'lucide-react';
 import { UsagePeriodFilter } from '@/components/settings/usage-period-filter';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Command, CommandEmpty, CommandInput, CommandList } from '@/components/ui/command';
 import { MultiSelectActions, MultiSelectOption } from '@/components/ui/multi-select-option';
@@ -34,6 +33,9 @@ interface UsageFiltersProps {
 	onUpdateSavedPeriod: (value: SavedUsagePeriod) => void | Promise<void>;
 	onDeleteSavedPeriod: (id: string) => void | Promise<void>;
 	availableProviders: LlmProvider[] | undefined;
+	availableCredentials?: Array<{ id: string; name: string }>;
+	selectedCredentialIds?: string[];
+	onSelectedCredentialIdsChange?: (value: string[] | undefined) => void;
 	chatFacets: ProjectChatReplayFacets | undefined;
 	selectedUserNames: string[] | undefined;
 	onSelectedUserNamesChange: (value: string[] | undefined) => void;
@@ -58,6 +60,9 @@ export function UsageFilters({
 	onUpdateSavedPeriod,
 	onDeleteSavedPeriod,
 	availableProviders,
+	availableCredentials,
+	selectedCredentialIds,
+	onSelectedCredentialIdsChange,
 	chatFacets,
 	selectedUserNames,
 	onSelectedUserNamesChange,
@@ -71,7 +76,7 @@ export function UsageFilters({
 			{showUsageControls && (
 				<>
 					<Select value={provider} onValueChange={(v) => onProviderChange(v as LlmProvider | 'all')}>
-						<SelectTrigger className='w-36'>
+						<SelectTrigger className='w-36 text-xs'>
 							<SelectValue />
 						</SelectTrigger>
 						<SelectContent>
@@ -94,6 +99,18 @@ export function UsageFilters({
 						onUpdateSavedPeriod={onUpdateSavedPeriod}
 						onDeleteSavedPeriod={onDeleteSavedPeriod}
 					/>
+					{onSelectedCredentialIdsChange && (
+						<MultiSelectFilter
+							label='Credentials'
+							icon={KeyRound}
+							options={(availableCredentials ?? []).map((credential) => ({
+								value: credential.id,
+								label: credential.name,
+							}))}
+							selectedValues={selectedCredentialIds}
+							onChange={onSelectedCredentialIdsChange}
+						/>
+					)}
 				</>
 			)}
 
@@ -174,15 +191,23 @@ type ToggleFilterProps = {
 function ToggleFilter({ label, icon: Icon, pressed, onPressedChange }: ToggleFilterProps) {
 	return (
 		<Button
-			variant='ghost'
+			variant='ghost-no-hover'
 			size='sm'
 			aria-pressed={pressed}
-			className={cn(pressed && 'text-primary')}
+			className={filterButtonClassName(pressed)}
 			onClick={() => onPressedChange(!pressed)}
 		>
-			<Icon className='size-4' />
+			<Icon className='size-3.5' />
 			{label}
 		</Button>
+	);
+}
+
+/** Bordered filter button of the monitoring toolbars, highlighted while its filter is on. */
+export function filterButtonClassName(isActive = false): string {
+	return cn(
+		'h-8 gap-1.5 border px-2.5 text-xs font-normal',
+		isActive && 'bg-accent font-medium text-foreground hover:bg-accent dark:hover:bg-accent',
 	);
 }
 
@@ -315,18 +340,14 @@ function MultiSelectFilter<T extends string>({
 		<Popover open={open} onOpenChange={handleOpenChange}>
 			<PopoverTrigger asChild>
 				<Button
-					variant='ghost'
+					variant='ghost-no-hover'
 					size='sm'
 					disabled={options.length === 0}
-					className={cn(hasPartialSelection && 'text-primary')}
+					className={filterButtonClassName(hasPartialSelection)}
 				>
-					<Icon className='size-4' />
+					<Icon className='size-3.5' />
 					{label}
-					{hasPartialSelection && (
-						<Badge variant='secondary' className='h-4 px-1 text-xs'>
-							{committedValues.length}
-						</Badge>
-					)}
+					{hasPartialSelection && <span className='text-muted-foreground'>{committedValues.length}</span>}
 				</Button>
 			</PopoverTrigger>
 			<PopoverContent align='start' className='w-64 p-0'>

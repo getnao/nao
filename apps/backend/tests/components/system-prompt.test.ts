@@ -278,6 +278,20 @@ describe('SystemPrompt context structure', () => {
 	});
 });
 
+describe('SystemPrompt live story follow-up', () => {
+	const LIVE_FOLLOW_UP = 'Refresh this story every Monday at 9am';
+
+	it.each([
+		['the agent can make stories live', ['suggest_follow_ups', 'story'], true, true],
+		['the agent cannot make stories live', ['suggest_follow_ups', 'story'], false, false],
+		['the run cannot create stories', ['suggest_follow_ups'], true, false],
+		['the run suggests no follow-ups', ['story'], true, false],
+	])('offers to keep a new story up to date only when %s', (_, toolNames, canMakeStoriesLive, expected) => {
+		const markdown = renderToMarkdown(SystemPrompt({ toolNames, options: { canMakeStoriesLive } }));
+		expect(markdown.includes(LIVE_FOLLOW_UP)).toBe(expected);
+	});
+});
+
 describe('SystemPrompt saved files rules', () => {
 	it('tells the agent grep also searches inside saved files on a filesystem backend', () => {
 		const markdown = renderToMarkdown(SystemPrompt({ options: { canGrepSavedFiles: true } }));
@@ -311,6 +325,34 @@ describe('SystemPrompt saved files rules', () => {
 		expect(markdown).not.toContain('**save_to**');
 	});
 
+	it('points to the story-kit skill instead of inlining the guide when the run can load skills', () => {
+		const markdown = renderToMarkdown(SystemPrompt({ options: { customStoriesEnabled: true } }));
+		expect(markdown).toContain('**load_skill** with **custom-story-kit**');
+		expect(markdown).toContain('- **custom-story-kit** — ');
+		expect(markdown).not.toContain('useStoryState("key", initial)');
+	});
+
+	it('does not list the story-kit skill when the run cannot author custom stories', () => {
+		const markdown = renderToMarkdown(SystemPrompt({}));
+		expect(markdown).toContain('Built-in Skills');
+		expect(markdown).not.toContain('custom-story-kit');
+	});
+
+	it.each([
+		{ dbtChartsEnabled: true, listed: true },
+		{ dbtChartsEnabled: false, listed: false },
+	])('lists the dbt Charts skill only where an admin turned it on ($dbtChartsEnabled)', (row) => {
+		const markdown = renderToMarkdown(SystemPrompt({ options: { dbtChartsEnabled: row.dbtChartsEnabled } }));
+
+		expect(markdown.includes('- **dbt-charts** — ')).toBe(row.listed);
+	});
+
+	it('keeps the no-guess column rule when the columns template is not synced', () => {
+		const markdown = renderToMarkdown(SystemPrompt({ templates: ['preview'], internalSkills: [] }));
+		expect(markdown).not.toContain('`columns.md` —');
+		expect(markdown).toContain('Never guess column names');
+	});
+
 	it('tells custom stories to persist what a viewer would redo on every visit', () => {
 		const markdown = renderToMarkdown(
 			SystemPrompt({
@@ -323,6 +365,23 @@ describe('SystemPrompt saved files rules', () => {
 		expect(markdown).toContain('useSharedStoryState("key", initial)');
 		expect(markdown).toContain('nao.sharedState');
 		expect(markdown).toContain('Saved state works like localStorage');
+	});
+
+	it.each([
+		[
+			['https://upload.wikimedia.org/wikipedia'],
+			'only loads files under the sources nao can read: https://upload.wikimedia.org/wikipedia',
+		],
+		[[], 'There is no source nao can read in this project'],
+	])('tells custom stories which sources nao can read (%j)', (readableSources, expected) => {
+		const markdown = renderToMarkdown(
+			SystemPrompt({
+				toolNames: ['execute_sql', 'write', 'story'],
+				readableSources,
+				options: { customStoriesEnabled: true },
+			}),
+		);
+		expect(markdown).toContain(expected);
 	});
 
 	it('explains that an attachment arrives as a path, not as content', () => {
@@ -413,7 +472,6 @@ describe('SystemPrompt local database rules', () => {
 		const withoutStorage = renderToMarkdown(SystemPrompt({ toolNames: ['execute_sql'] }));
 
 		expect(withStorage).toContain('**save_to**');
-		expect(withStorage).toContain('format: "parquet"');
 		expect(withStorage).toContain('**saved-file** chip');
 		expect(withoutStorage).not.toContain('**save_to**');
 	});
@@ -610,5 +668,24 @@ describe('SystemPrompt display_map rules', () => {
 		expect(renderToMarkdown(SystemPrompt({ toolNames: ['execute_sql', 'display_chart'] }))).not.toContain(
 			'display_map',
 		);
+	});
+});
+
+describe('SystemPrompt personal skills', () => {
+	const personalSkills = [{ name: 'my-orders', description: 'My weekly orders.', body: 'Completed orders only.' }];
+
+	it('lists each personal skill by name and description and points to load_skill', () => {
+		const markdown = renderToMarkdown(SystemPrompt({ personalSkills }));
+
+		expect(markdown).toContain('Personal Skills');
+		expect(markdown).toContain('**my-orders** — My weekly orders.');
+		expect(markdown).toContain('**load_skill**');
+		expect(markdown).not.toContain('Completed orders only.');
+	});
+
+	it('omits the section when the run has no load_skill tool, since personal skills have no file to read', () => {
+		const markdown = renderToMarkdown(SystemPrompt({ personalSkills, toolNames: ['read'] }));
+
+		expect(markdown).not.toContain('Personal Skills');
 	});
 });

@@ -9,9 +9,18 @@ describe('bucketPieData', () => {
 	it.each([
 		{ position: 'below', rowCount: 5 },
 		{ position: 'at exactly', rowCount: 10 },
-	])('returns rows unchanged $position the max slices', ({ rowCount }) => {
+	])('keeps every row $position the max slices', ({ rowCount }) => {
 		const rows = rowsOf(Array.from({ length: rowCount }, (_, i) => rowCount - i));
-		expect(bucketPieData(rows, 'category', 'total', 10)).toBe(rows);
+		expect(bucketPieData(rows, 'category', 'total', 10)).toEqual(rows);
+	});
+
+	it('turns numeric strings into numbers so every slice renders', () => {
+		const rows = [
+			{ category: 'warehouse', total: '67.4' },
+			{ category: 'semantic', total: '23.7' },
+			{ category: 'duckdb', total: null },
+		];
+		expect(bucketPieData(rows, 'category', 'total').map((row) => row.total)).toEqual([67.4, 23.7, 0]);
 	});
 
 	it('keeps the top slices and aggregates the rest into a single "Other" slice', () => {

@@ -29,6 +29,9 @@ export type StoryChartBlockInput = Pick<
 	| 'show_legend'
 	| 'comparison_mode'
 	| 'hide_total'
+	| 'breakdown_key'
+	| 'breakdown_limit'
+	| 'height'
 > & {
 	title?: displayChart.KpiCardInput['title'];
 	x_axis_key?: displayChart.KpiCardInput['x_axis_key'];
@@ -57,7 +60,12 @@ export function buildStoryChartBlock(input: StoryChartBlockInput): string {
 			? ` comparison_mode="${escapeDoubleQuotedStoryAttr(input.comparison_mode)}"`
 			: '';
 	const hideTotalAttr = input.hide_total ? ' hide_total="true"' : '';
-	return `<chart query_id="${escapeDoubleQuotedStoryAttr(input.query_id)}" chart_type="${escapeDoubleQuotedStoryAttr(input.chart_type)}"${xAxisKeyAttr}${xAxisTypeAttr}${xLabelAttr}${yMinAttr}${yMaxAttr}${yLabelAttr}${yRightMinAttr}${yRightMaxAttr}${yRightLabelAttr} series='${seriesJson}'${titleAttr}${dataLabelsAttr}${showLegendAttr}${comparisonModeAttr}${hideTotalAttr} />`;
+	const breakdownKeyAttr = input.breakdown_key
+		? ` breakdown_key="${escapeDoubleQuotedStoryAttr(input.breakdown_key)}"`
+		: '';
+	const breakdownLimitAttr = input.breakdown_limit !== undefined ? ` breakdown_limit="${input.breakdown_limit}"` : '';
+	const heightAttr = input.height !== undefined ? ` height="${input.height}"` : '';
+	return `<chart query_id="${escapeDoubleQuotedStoryAttr(input.query_id)}" chart_type="${escapeDoubleQuotedStoryAttr(input.chart_type)}"${xAxisKeyAttr}${xAxisTypeAttr}${xLabelAttr}${yMinAttr}${yMaxAttr}${yLabelAttr}${yRightMinAttr}${yRightMaxAttr}${yRightLabelAttr} series='${seriesJson}'${titleAttr}${dataLabelsAttr}${showLegendAttr}${comparisonModeAttr}${hideTotalAttr}${breakdownKeyAttr}${breakdownLimitAttr}${heightAttr} />`;
 }
 
 export type StoryTableBlockInput = Pick<displayChart.TableInput, 'query_id' | 'title' | 'conditional_formats'>;
@@ -78,6 +86,13 @@ export type StoryMapBlockInput = Pick<
 	| 'map_type'
 	| 'latitude_key'
 	| 'longitude_key'
+	| 'origin_latitude_key'
+	| 'origin_longitude_key'
+	| 'destination_latitude_key'
+	| 'destination_longitude_key'
+	| 'width_key'
+	| 'curved'
+	| 'arrows'
 	| 'label_key'
 	| 'tooltip_keys'
 	| 'color'
@@ -101,12 +116,21 @@ export function buildStoryMapBlock(input: StoryMapBlockInput): string {
 			? ` tooltip_keys='${escapeSingleQuotedStoryAttr(JSON.stringify(input.tooltip_keys))}'`
 			: '';
 	const radiusAttr = input.radius !== undefined ? ` radius="${input.radius}"` : '';
+	const curvedAttr = input.curved ? ' curved="true"' : '';
+	const arrowsAttr = input.arrows !== undefined ? ` arrows="${input.arrows}"` : '';
 	const titleAttr =
 		input.title != null && input.title !== '' ? ` title="${escapeDoubleQuotedStoryAttr(input.title)}"` : '';
 	return (
 		`<map query_id="${escapeDoubleQuotedStoryAttr(input.query_id)}" map_type="${escapeDoubleQuotedStoryAttr(input.map_type)}"` +
 		stringAttr('latitude_key', input.latitude_key) +
 		stringAttr('longitude_key', input.longitude_key) +
+		stringAttr('origin_latitude_key', input.origin_latitude_key) +
+		stringAttr('origin_longitude_key', input.origin_longitude_key) +
+		stringAttr('destination_latitude_key', input.destination_latitude_key) +
+		stringAttr('destination_longitude_key', input.destination_longitude_key) +
+		stringAttr('width_key', input.width_key) +
+		curvedAttr +
+		arrowsAttr +
 		stringAttr('label_key', input.label_key) +
 		tooltipAttr +
 		stringAttr('color', input.color) +
@@ -132,6 +156,7 @@ export interface StoryFilterBlockInput {
 	table?: string;
 	database_id?: string;
 	options?: string[];
+	options_query_id?: string;
 	value_type?: StoryFilterValueType;
 	depends_on?: string;
 	allow_custom?: boolean;
@@ -143,8 +168,11 @@ export function buildStoryFilterBlock(input: StoryFilterBlockInput): string {
 	const tableAttr = input.table ? ` table="${escapeDoubleQuotedStoryAttr(input.table)}"` : '';
 	const databaseIdAttr = input.database_id ? ` database_id="${escapeDoubleQuotedStoryAttr(input.database_id)}"` : '';
 	const optionsAttr = input.options ? ` options='${escapeSingleQuotedStoryAttr(JSON.stringify(input.options))}'` : '';
+	const optionsQueryIdAttr = input.options_query_id
+		? ` options_query_id="${escapeDoubleQuotedStoryAttr(input.options_query_id)}"`
+		: '';
 	const valueTypeAttr = input.value_type ? ` value_type="${input.value_type}"` : '';
 	const dependsOnAttr = input.depends_on ? ` depends_on="${escapeDoubleQuotedStoryAttr(input.depends_on)}"` : '';
 	const allowCustomAttr = input.allow_custom ? ' allow_custom="true"' : '';
-	return `<filter id="${escapeDoubleQuotedStoryAttr(input.id)}"${columnAttr}${labelAttr} type="${input.type}"${tableAttr}${databaseIdAttr}${optionsAttr}${valueTypeAttr}${dependsOnAttr}${allowCustomAttr} />`;
+	return `<filter id="${escapeDoubleQuotedStoryAttr(input.id)}"${columnAttr}${labelAttr} type="${input.type}"${tableAttr}${databaseIdAttr}${optionsQueryIdAttr}${optionsAttr}${valueTypeAttr}${dependsOnAttr}${allowCustomAttr} />`;
 }

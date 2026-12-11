@@ -2,25 +2,45 @@
 
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-
 import { openDropdownMenu } from '../helpers/dropdown-menu';
 import type { ComponentProps } from 'react';
+
 import { StoryPageHeader } from '@/components/story-page-header';
 import { TooltipProvider } from '@/components/ui/tooltip';
 
-const { favoritesQuery, movableStory, submitStoryFeedback } = vi.hoisted(() => ({
+const { favoritesQuery, resolvedStoryQuery, movableStory, submitStoryFeedback, archiveStory } = vi.hoisted(() => ({
 	favoritesQuery: { data: undefined as { storyIds: string[] } | undefined },
+	resolvedStoryQuery: {
+		data: undefined as { isOwner: boolean; isArchived: boolean; projectId: string } | undefined,
+	},
 	movableStory: { value: undefined as { storyId: string; isOwner: boolean } | undefined },
 	submitStoryFeedback: vi.fn(),
+	archiveStory: vi.fn(),
 }));
 
 vi.mock('@tanstack/react-query', () => ({
-	useQuery: () => favoritesQuery,
-	useMutation: () => ({ mutate: submitStoryFeedback, isPending: false }),
+	useQuery: ({ queryKey }: { queryKey?: string }) => {
+		if (queryKey === 'story.resolve') {
+			return resolvedStoryQuery;
+		}
+		if (queryKey === 'project.getCurrent') {
+			return { data: { id: 'project-1' } };
+		}
+		return favoritesQuery;
+	},
+	useMutation: ({ procedure }: { procedure?: string }) => ({
+		mutate: procedure ? (input: unknown) => archiveStory(procedure, input) : submitStoryFeedback,
+		isPending: false,
+	}),
+	useQueryClient: () => ({}),
 }));
 
 vi.mock('@/components/editable-story-title', () => ({
 	EditableStoryTitle: ({ title }: { title: string }) => <span>{title}</span>,
+}));
+
+vi.mock('@/components/story-origin-label', () => ({
+	StoryOriginLabel: ({ storyId }: { storyId: string }) => <span>origin of {storyId}</span>,
 }));
 
 vi.mock('@/components/story-download', () => ({
@@ -51,9 +71,23 @@ vi.mock('@/main', () => ({
 				queryOptions: () => ({}),
 			},
 		},
+		project: {
+			getCurrent: {
+				queryOptions: () => ({ queryKey: 'project.getCurrent' }),
+			},
+		},
 		story: {
 			getCertification: {
 				queryOptions: () => ({}),
+			},
+			resolve: {
+				queryOptions: () => ({ queryKey: 'story.resolve' }),
+			},
+			archiveShared: {
+				mutationOptions: () => ({ procedure: 'archiveShared' }),
+			},
+			unarchiveShared: {
+				mutationOptions: () => ({ procedure: 'unarchiveShared' }),
 			},
 		},
 		feedback: {
@@ -106,7 +140,44 @@ describe('StoryPageHeader refresh failure banner', () => {
 describe('StoryPageHeader actions', () => {
 	beforeEach(() => {
 		favoritesQuery.data = undefined;
+		resolvedStoryQuery.data = undefined;
 		movableStory.value = undefined;
+		archiveStory.mockClear();
+	});
+
+	it.each([
+		[
+			'archives an active story',
+			{ isOwner: true, isArchived: false, projectId: 'project-1' },
+			'Archive',
+			'archiveShared',
+		],
+		[
+			'unarchives an archived story',
+			{ isOwner: true, isArchived: true, projectId: 'project-1' },
+			'Unarchive',
+			'unarchiveShared',
+		],
+	])('%s from the actions menu', (_, story, label, procedure) => {
+		resolvedStoryQuery.data = story;
+		renderPageHeader({ title: 'Revenue', storyId: 'story-1' });
+
+		openDropdownMenu('More actions');
+		fireEvent.click(screen.getByRole('menuitem', { name: label }));
+
+		expect(archiveStory).toHaveBeenCalledWith(procedure, { storyId: 'story-1' });
+	});
+
+	it.each([
+		['the user does not own the story', { isOwner: false, isArchived: true, projectId: 'project-1' }],
+		['the story belongs to another project', { isOwner: true, isArchived: true, projectId: 'project-2' }],
+	])('hides archiving when %s', (_, story) => {
+		resolvedStoryQuery.data = story;
+		renderPageHeader({ title: 'Revenue', storyId: 'story-1' });
+
+		openDropdownMenu('More actions');
+
+		expect(screen.queryByRole('menuitem', { name: /archive/i })).toBeNull();
 	});
 
 	it.each([
@@ -134,13 +205,13 @@ describe('StoryPageHeader actions', () => {
 		favoritesQuery.data = { storyIds: ['story-1'] };
 		renderPageHeader({ title: 'Revenue', storyId: 'story-1' });
 
-		expect(screen.getByRole('button', { name: 'Unfavorite' })).toBeDefined();
+		expect(screen.getByRole('button', { name: 'Remove from favorites' })).toBeDefined();
 	});
 
 	it('hides the header star when the story is not favorited', () => {
 		renderPageHeader({ title: 'Revenue', storyId: 'story-1' });
 
-		expect(screen.queryByRole('button', { name: 'Unfavorite' })).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Remove from favorites' })).toBeNull();
 	});
 
 	it('submits story feedback with the chosen vote and optional message', () => {
@@ -169,6 +240,85 @@ describe('StoryPageHeader actions', () => {
 		);
 
 		expect(screen.queryByRole('button', { name: 'Good story' })).toBeNull();
+	});
+});
+
+describe('StoryPageHeader story origin', () => {
+	it.each([
+		['shows', true],
+		['hides', false],
+	])('%s where the story came from depending on whether its versions are shown', (_label, hasVersions) => {
+		renderPageHeader({
+			title: 'Revenue',
+			storyId: 'story-1',
+			versionControls: hasVersions
+				? { currentVersion: 1, versions: [], isViewingLatest: true, onSelectVersion: vi.fn() }
+				: undefined,
+		});
+
+		expect(Boolean(screen.queryByText('origin of story-1'))).toBe(hasVersions);
+	});
+});
+
+describe('StoryPageHeader editing subheader', () => {
+	it('hides save controls in Preview when the story is clean', () => {
+		renderPageHeader({
+			title: 'Revenue',
+			viewModeControls: { viewMode: 'preview', onViewModeChange: vi.fn() },
+		});
+
+		expect(screen.queryByText('Unsaved changes')).toBeNull();
+		expect(screen.queryByRole('button', { name: /save/i })).toBeNull();
+	});
+
+	it('keeps save controls in Preview when the code draft is dirty', () => {
+		renderPageHeader({
+			title: 'Revenue',
+			viewModeControls: {
+				viewMode: 'preview',
+				onViewModeChange: vi.fn(),
+				isCodeDirty: true,
+				onSave: vi.fn(),
+				onCancel: vi.fn(),
+			},
+		});
+
+		expect(screen.getByText('Unsaved changes')).toBeDefined();
+		expect(screen.getByRole('button', { name: /save/i })).toBeDefined();
+		expect(screen.getByRole('button', { name: /cancel/i })).toBeDefined();
+	});
+
+	it('keeps save controls on App when custom files are unsaved', () => {
+		const onSave = vi.fn();
+		const onDiscard = vi.fn();
+		renderPageHeader({
+			title: 'Revenue',
+			viewModeControls: {
+				viewMode: 'app',
+				onViewModeChange: vi.fn(),
+				unsavedFiles: { count: 1, onSave, onDiscard },
+			},
+		});
+
+		expect(screen.getByText('1 unsaved file')).toBeDefined();
+		fireEvent.click(screen.getByRole('button', { name: /save & publish/i }));
+		fireEvent.click(screen.getByRole('button', { name: /discard/i }));
+
+		expect(onSave).toHaveBeenCalledOnce();
+		expect(onDiscard).toHaveBeenCalledOnce();
+	});
+
+	it('disables save when no custom files remain', () => {
+		renderPageHeader({
+			title: 'Revenue',
+			viewModeControls: {
+				viewMode: 'app',
+				onViewModeChange: vi.fn(),
+				unsavedFiles: { count: 0, onSave: vi.fn(), onDiscard: vi.fn() },
+			},
+		});
+
+		expect(screen.getByRole('button', { name: /save & publish/i }).hasAttribute('disabled')).toBe(true);
 	});
 });
 

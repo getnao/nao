@@ -7,24 +7,28 @@ import * as statsQueries from '../queries/backoffice-stats.queries';
 import * as userQueries from '../queries/backoffice-user.queries';
 import * as billingQueries from '../queries/billing.queries';
 import * as orgQueries from '../queries/organization.queries';
+import * as projectQueries from '../queries/project.queries';
 import type { SearchPaginationInput } from '../types/backoffice';
 import type { OrgRole } from '../types/organization';
 import { HandlerError } from '../utils/error';
 import { extractConfiguredDatabases } from '../utils/nao-config';
-import { toBillingSummary } from './backoffice-billing.service';
+import { loadBillingSummaryContext, toBillingSummary } from './backoffice-billing.service';
+import { deleteOrganizationPermanently, deleteProjectPermanently } from './backoffice-deletion.service';
+import { reconcileGroupsMembershipsForUser } from './groups-config-apply.service';
 import { isLicenseExpired, verifyOrganizationLicense } from './license.service';
 import * as membershipService from './membership.service';
 import { assessProjectReadiness } from './project-readiness.service';
 
 export async function listOrganizations(input: SearchPaginationInput) {
 	const page = await backofficeQueries.listOrganizations(input);
+	const summaryContext = await loadBillingSummaryContext(page.items.map(({ id }) => id));
 	return {
 		...page,
 		items: await Promise.all(
 			page.items.map(async ({ billing, license, ...organization }) => ({
 				...organization,
 				license: await toOrganizationLicenseSummary(organization.id, license),
-				billing: toBillingSummary(organization.bypassBilling, billing),
+				billing: toBillingSummary({ ...organization, billing }, summaryContext),
 			})),
 		),
 	};
@@ -43,9 +47,12 @@ export async function getOrganizationDetail(orgId: string) {
 
 export async function updateOrganization(
 	orgId: string,
-	values: { name?: string; bypassBilling?: boolean; license?: string | null },
+	{
+		deactivated,
+		...values
+	}: { name?: string; bypassBilling?: boolean; license?: string | null; deactivated?: boolean },
 ) {
-	await requireOrganization(orgId);
+	const organization = await requireOrganization(orgId);
 	if (values.license) {
 		await assertActiveOrganizationLicense(orgId, values.license);
 	}
@@ -58,7 +65,15 @@ export async function updateOrganization(
 	if (values.license !== undefined) {
 		await orgQueries.updateOrganizationLicense(orgId, values.license);
 	}
+	const { deactivatedAt } = resolveDeactivationChange(organization.deactivatedAt, deactivated);
+	if (deactivatedAt !== undefined) {
+		await orgQueries.updateOrganizationDeactivatedAt(orgId, deactivatedAt);
+	}
 	return toOrganizationSummary(await requireOrganization(orgId));
+}
+
+export async function deleteOrganization(orgId: string): Promise<void> {
+	await deleteOrganizationPermanently(orgId);
 }
 
 export async function putOrganizationMember(orgId: string, userId: string, role: OrgRole) {
@@ -78,16 +93,7 @@ export async function getProjectDetail(projectId: string) {
 	]);
 	const inspection = inspectProject(project);
 	return {
-		project: {
-			id: project.id,
-			orgId: project.orgId ?? '',
-			orgName: project.orgName ?? '',
-			name: project.name,
-			type: project.type,
-			hasPath: inspection.context.hasPath,
-			createdAt: project.createdAt,
-			updatedAt: project.updatedAt,
-		},
+		project: toProjectSummary(project),
 		members,
 		context: inspection.context,
 		databases: inspection.databases,
@@ -115,6 +121,19 @@ export async function getProjectDetail(projectId: string) {
 		})),
 		stats,
 	};
+}
+
+export async function updateProject(projectId: string, { deactivated }: { deactivated: boolean }) {
+	const project = await requireProject(projectId);
+	const { deactivatedAt } = resolveDeactivationChange(project.deactivatedAt, deactivated);
+	if (deactivatedAt !== undefined) {
+		await projectQueries.updateProjectDeactivatedAt(projectId, deactivatedAt);
+	}
+	return toProjectSummary(await requireProject(projectId));
+}
+
+export async function deleteProject(projectId: string): Promise<void> {
+	await deleteProjectPermanently(projectId);
 }
 
 export async function putProjectMember(projectId: string, userId: string, role: UserRole) {
@@ -146,8 +165,11 @@ export async function updateUser(
 			throw new HandlerError('CONFLICT', 'Email is already in use');
 		}
 	}
-	const changes = { ...values, ...resolveDeactivationChange(user.deactivatedAt, deactivated) };
+	const changes = { ...values, ...resolveUserDeactivationChange(user, deactivated) };
 	const updated = Object.keys(changes).length ? await userQueries.updateUserForBackoffice(userId, changes) : user;
+	if (values.email !== undefined && values.email !== user.email) {
+		await reconcileGroupsMembershipsForUser(userId);
+	}
 	if (deactivated) {
 		await userQueries.revokeUserCredentials(userId);
 	}
@@ -239,10 +261,25 @@ async function toOrganizationSummary(organization: Awaited<ReturnType<typeof req
 			.filter(Boolean),
 		hasGoogleSso: isSet(organization.googleClientId) && isSet(organization.googleClientSecret),
 		bypassBilling: organization.bypassBilling,
+		deactivatedAt: organization.deactivatedAt,
 		license: await toOrganizationLicenseSummary(organization.id, organization.license),
-		billing: toBillingSummary(organization.bypassBilling, organization.billing),
+		billing: toBillingSummary(organization, await loadBillingSummaryContext([organization.id])),
 		createdAt: organization.createdAt,
 		updatedAt: organization.updatedAt,
+	};
+}
+
+function toProjectSummary(project: Awaited<ReturnType<typeof requireProject>>) {
+	return {
+		id: project.id,
+		orgId: project.orgId ?? '',
+		orgName: project.orgName ?? '',
+		name: project.name,
+		type: project.type,
+		hasPath: isSet(project.path),
+		deactivatedAt: project.deactivatedAt,
+		createdAt: project.createdAt,
+		updatedAt: project.updatedAt,
 	};
 }
 
@@ -263,7 +300,18 @@ function toUserSummary(user: NonNullable<Awaited<ReturnType<typeof userQueries.g
 	};
 }
 
-/** Keeps the original deactivation date when an already deactivated user is deactivated again. */
+/** Dates a held signup's deactivation after its creation, so approving the signup no longer reactivates it. */
+function resolveUserDeactivationChange(
+	user: { createdAt: Date; deactivatedAt: Date | null },
+	deactivated: boolean | undefined,
+): { deactivatedAt?: Date | null } {
+	if (deactivated && user.deactivatedAt?.getTime() === user.createdAt.getTime()) {
+		return { deactivatedAt: new Date() };
+	}
+	return resolveDeactivationChange(user.deactivatedAt, deactivated);
+}
+
+/** Keeps the original deactivation date when an already deactivated user, organization or project is deactivated again. */
 function resolveDeactivationChange(
 	currentDeactivatedAt: Date | null,
 	deactivated: boolean | undefined,

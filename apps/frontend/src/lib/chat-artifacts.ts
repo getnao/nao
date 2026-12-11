@@ -1,14 +1,14 @@
 import { extractStoryReferenceIds, extractStoryReferenceTags } from '@nao/shared';
 import { isQueryResultPart } from '@nao/shared/execute-sql-parts';
-import { getMessageDocuments } from './ai';
-import { findStories } from './story.utils';
+import { getMessageDocuments, isToolUIPart } from './ai';
+import { areStoriesEqual, findStories } from './story.utils';
 import type { UIMessage, UIMessagePart } from '@nao/backend/chat';
+import type { ChatPanelSection } from '@nao/shared/types';
 import type { StorySummary } from './story.utils';
 
 export interface FileArtifact {
 	path: string;
 	filename: string;
-	mediaType: string;
 }
 
 export interface QueryArtifact {
@@ -32,7 +32,13 @@ export interface ChatArtifacts {
 	queries: QueryArtifact[];
 }
 
+type MessageArtifacts = Omit<ChatArtifacts, 'stories'>;
+
+/** Where the agent saves the user's files; it also writes story files, which the stories section covers. */
+const STORAGE_PATH_PREFIX = '/home/';
+
 const artifactsByMessages = new WeakMap<UIMessage[], ChatArtifacts>();
+const artifactsByMessage = new WeakMap<UIMessage, MessageArtifacts>();
 
 /**
  * Everything a conversation produced or received that outlives a single message.
@@ -44,11 +50,18 @@ export function collectChatArtifacts(messages: UIMessage[]): ChatArtifacts {
 		return cached;
 	}
 	const visibleMessages = messages.filter((message) => !message.isForked);
+	const messageArtifacts = visibleMessages.map(getMessageArtifacts);
 	const artifacts: ChatArtifacts = {
 		stories: findStories(visibleMessages),
-		mentionedStories: collectMentionedStories(visibleMessages),
-		files: collectFileArtifacts(visibleMessages),
-		queries: collectQueryArtifacts(visibleMessages),
+		mentionedStories: mergeMentionedStories(messageArtifacts.flatMap((message) => message.mentionedStories)),
+		files: mergeLatestBy(
+			messageArtifacts.flatMap((message) => message.files),
+			(file) => file.path,
+		),
+		queries: mergeLatestBy(
+			messageArtifacts.flatMap((message) => message.queries),
+			(query) => query.id,
+		),
 	};
 	artifactsByMessages.set(messages, artifacts);
 	return artifacts;
@@ -59,72 +72,111 @@ export function findQueryToolCallId(messages: UIMessage[], queryId: string): str
 	return collectChatArtifacts(messages).queries.find((query) => query.id === queryId)?.toolCallId;
 }
 
-export function countChatArtifacts(artifacts: ChatArtifacts, includeQueries: boolean): number {
-	return artifacts.stories.length + artifacts.files.length + (includeQueries ? artifacts.queries.length : 0);
+/** The latest agent edit of a file, which changes whenever its contents do. */
+export function findLatestFileEditId(messages: UIMessage[], path: string): string | undefined {
+	let latestEditId: string | undefined;
+	for (const message of messages) {
+		for (const part of message.parts) {
+			if (isToolUIPart(part) && listSavedPaths(part).includes(path)) {
+				latestEditId = part.toolCallId;
+			}
+		}
+	}
+	return latestEditId;
+}
+
+export function countChatArtifacts(artifacts: ChatArtifacts, sections: readonly ChatPanelSection[]): number {
+	const counts: Record<ChatPanelSection, number> = {
+		stories: artifacts.stories.length,
+		queries: artifacts.queries.length,
+		files: artifacts.files.length,
+		contextWindow: 0,
+		budget: 0,
+	};
+	return sections.reduce((total, section) => total + counts[section], 0);
 }
 
 export function areChatArtifactsEqual(left: ChatArtifacts, right: ChatArtifacts): boolean {
 	return (
 		left === right ||
-		(areListsEqual(left.stories, right.stories, (a, b) => a.id === b.id && a.title === b.title) &&
-			areListsEqual(
-				left.mentionedStories,
-				right.mentionedStories,
-				(a, b) => a.storyId === b.storyId && a.title === b.title,
-			) &&
+		(areStoriesEqual(left.stories, right.stories) &&
+			areMentionedStoriesEqual(left.mentionedStories, right.mentionedStories) &&
 			areListsEqual(left.files, right.files, (a, b) => a.path === b.path && a.filename === b.filename) &&
 			areListsEqual(left.queries, right.queries, areQueryArtifactsEqual))
 	);
 }
 
-/** In order of first reference; the agent's title wins over a mention, which has none. */
-function collectMentionedStories(messages: UIMessage[]): MentionedStoryArtifact[] {
-	const byStoryId = new Map<string, MentionedStoryArtifact>();
-	for (const message of messages) {
-		for (const part of message.parts) {
-			if (part.type !== 'text') {
-				continue;
-			}
-			const references =
-				message.role === 'user'
-					? extractStoryReferenceIds(part.text).map((storyId) => ({ storyId, title: undefined }))
-					: extractStoryReferenceTags(part.text);
-			for (const reference of references) {
-				byStoryId.set(reference.storyId, {
-					...reference,
-					title: reference.title ?? byStoryId.get(reference.storyId)?.title,
-				});
-			}
+export function areMentionedStoriesEqual(left: MentionedStoryArtifact[], right: MentionedStoryArtifact[]): boolean {
+	return areListsEqual(left, right, (a, b) => a.storyId === b.storyId && a.title === b.title);
+}
+
+/** Only the streaming message is new on each chunk, so the others are read once. */
+function getMessageArtifacts(message: UIMessage): MessageArtifacts {
+	const cached = artifactsByMessage.get(message);
+	if (cached) {
+		return cached;
+	}
+	const artifacts: MessageArtifacts = {
+		mentionedStories: listMentionedStories(message),
+		files: message.role === 'user' ? listUploadedFiles(message) : listWrittenFiles(message),
+		queries: message.parts.map(toQueryArtifact).filter((query) => query !== undefined),
+	};
+	artifactsByMessage.set(message, artifacts);
+	return artifacts;
+}
+
+function listMentionedStories(message: UIMessage): MentionedStoryArtifact[] {
+	return message.parts.flatMap((part): MentionedStoryArtifact[] => {
+		if (part.type !== 'text') {
+			return [];
 		}
+		return message.role === 'user'
+			? extractStoryReferenceIds(part.text).map((storyId) => ({ storyId, title: undefined }))
+			: extractStoryReferenceTags(part.text);
+	});
+}
+
+function listUploadedFiles(message: UIMessage): FileArtifact[] {
+	return getMessageDocuments(message).map(({ path, filename }) => ({ path, filename }));
+}
+
+function listWrittenFiles(message: UIMessage): FileArtifact[] {
+	return message.parts
+		.flatMap(listSavedPaths)
+		.filter((path) => path.startsWith(STORAGE_PATH_PREFIX))
+		.map((path) => ({ path, filename: path.split('/').pop() ?? path }));
+}
+
+/** The files a finished tool call created or changed. */
+function listSavedPaths(part: UIMessagePart): string[] {
+	if (part.type === 'tool-write' || part.type === 'tool-str_replace') {
+		return part.state === 'output-available' && part.output ? [part.output.path] : [];
+	}
+	if (part.type === 'tool-execute_sandboxed_code') {
+		return part.state === 'output-available' ? (part.output?.saved_files ?? []) : [];
+	}
+	return [];
+}
+
+/** In order of first reference; the agent's title wins over a mention, which has none. */
+function mergeMentionedStories(references: MentionedStoryArtifact[]): MentionedStoryArtifact[] {
+	const byStoryId = new Map<string, MentionedStoryArtifact>();
+	for (const reference of references) {
+		byStoryId.set(reference.storyId, {
+			...reference,
+			title: reference.title ?? byStoryId.get(reference.storyId)?.title,
+		});
 	}
 	return [...byStoryId.values()];
 }
 
-function collectFileArtifacts(messages: UIMessage[]): FileArtifact[] {
-	const byPath = new Map<string, FileArtifact>();
-	for (const message of messages) {
-		if (message.role !== 'user') {
-			continue;
-		}
-		for (const document of getMessageDocuments(message)) {
-			byPath.set(document.path, document);
-		}
+/** An artifact seen again, such as a query re-run in place, keeps its position but takes the shape of its latest occurrence. */
+function mergeLatestBy<T>(items: T[], getKey: (item: T) => string): T[] {
+	const byKey = new Map<string, T>();
+	for (const item of items) {
+		byKey.set(getKey(item), item);
 	}
-	return [...byPath.values()];
-}
-
-/** A query id re-run in place keeps its position but takes the shape of its latest run. */
-function collectQueryArtifacts(messages: UIMessage[]): QueryArtifact[] {
-	const byId = new Map<string, QueryArtifact>();
-	for (const message of messages) {
-		for (const part of message.parts) {
-			const artifact = toQueryArtifact(part);
-			if (artifact) {
-				byId.set(artifact.id, artifact);
-			}
-		}
-	}
-	return [...byId.values()];
+	return [...byKey.values()];
 }
 
 function toQueryArtifact(part: UIMessagePart): QueryArtifact | undefined {

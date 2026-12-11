@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
 	claimDueJobs: vi.fn(),
@@ -6,15 +6,26 @@ const mocks = vi.hoisted(() => ({
 	enqueueOnceJob: vi.fn(),
 	getJobById: vi.fn(),
 	hasProjectCloudBillingAccess: vi.fn(),
+	isProjectUserReadOnly: vi.fn(),
 	markJobFailed: vi.fn(),
+	notifyScheduledWorkPaused: vi.fn(),
 	reclaimStaleJobs: vi.fn(),
+	renewJobLease: vi.fn(),
 	rescheduleJob: vi.fn(),
 	upsertRecurringJob: vi.fn(),
 }));
 
 vi.mock('../../src/queries/scheduled-job.queries', () => mocks);
+vi.mock('../../src/db/db', async () => {
+	const { createInMemoryDb } = await vi.importActual<typeof InMemoryDb>('../helpers/in-memory-db');
+	return { db: createInMemoryDb() };
+});
 vi.mock('../../src/services/cloud-billing-access.service', () => ({
 	hasProjectCloudBillingAccess: mocks.hasProjectCloudBillingAccess,
+	isProjectUserReadOnly: mocks.isProjectUserReadOnly,
+}));
+vi.mock('../../src/services/seat-notification.service', () => ({
+	notifyScheduledWorkPaused: mocks.notifyScheduledWorkPaused,
 }));
 
 vi.mock('../../src/utils/logger', () => ({
@@ -22,7 +33,10 @@ vi.mock('../../src/utils/logger', () => ({
 	serializeError: (error: unknown) => ({ error: String(error) }),
 }));
 
+import { db } from '../../src/db/db';
+import type * as ScheduledJobQueries from '../../src/queries/scheduled-job.queries';
 import { __resetSchedulerForTesting, registerJob, startScheduler } from '../../src/services/scheduler.service';
+import type * as InMemoryDb from '../helpers/in-memory-db';
 
 describe('scheduler', () => {
 	beforeEach(() => {
@@ -31,12 +45,18 @@ describe('scheduler', () => {
 		vi.clearAllMocks();
 		mocks.getJobById.mockResolvedValue(null);
 		mocks.hasProjectCloudBillingAccess.mockResolvedValue(true);
+		mocks.isProjectUserReadOnly.mockResolvedValue(false);
 		mocks.reclaimStaleJobs.mockResolvedValue(0);
 	});
 
 	afterEach(async () => {
 		await __resetSchedulerForTesting();
 		vi.useRealTimers();
+	});
+
+	afterAll(async () => {
+		await __resetSchedulerForTesting();
+		db.$client.close();
 	});
 
 	it.each([
@@ -61,6 +81,7 @@ describe('scheduler', () => {
 
 		expect(mocks.markJobFailed).toHaveBeenCalledWith(
 			'billing-job',
+			expect.any(String),
 			"No handler registered for 'stripe.webhook'",
 			nextRunAt,
 		);
@@ -77,15 +98,17 @@ describe('scheduler', () => {
 	});
 
 	it.each([
-		{ hasAccess: false, expectedCalls: 0 },
-		{ hasAccess: true, expectedCalls: 1 },
+		{ hasAccess: false, ownerReadOnly: false, expectedCalls: 0 },
+		{ hasAccess: true, ownerReadOnly: true, expectedCalls: 0 },
+		{ hasAccess: true, ownerReadOnly: false, expectedCalls: 1 },
 	])(
-		'checks project access once before running a registered handler ($hasAccess)',
-		async ({ hasAccess, expectedCalls }) => {
+		'checks project access and owner seat before running a registered handler ($hasAccess, $ownerReadOnly)',
+		async ({ hasAccess, ownerReadOnly, expectedCalls }) => {
 			const handler = vi.fn().mockResolvedValue(undefined);
-			const resolveProjectId = vi.fn().mockResolvedValue('project-1');
-			registerJob('story.refresh', handler, { resolveProjectId });
+			const resolveScope = vi.fn().mockResolvedValue({ projectId: 'project-1', ownerId: 'owner-1' });
+			registerJob('story.refresh', handler, { resolveScope });
 			mocks.hasProjectCloudBillingAccess.mockResolvedValue(hasAccess);
+			mocks.isProjectUserReadOnly.mockResolvedValue(ownerReadOnly);
 			mocks.claimDueJobs.mockResolvedValueOnce([
 				{
 					id: 'story-job',
@@ -102,14 +125,48 @@ describe('scheduler', () => {
 			startScheduler();
 			await vi.advanceTimersByTimeAsync(0);
 
-			expect(resolveProjectId).toHaveBeenCalledTimes(1);
+			expect(resolveScope).toHaveBeenCalledTimes(1);
 			expect(mocks.hasProjectCloudBillingAccess).toHaveBeenCalledOnce();
 			expect(mocks.hasProjectCloudBillingAccess).toHaveBeenCalledWith('project-1');
 			expect(handler).toHaveBeenCalledTimes(expectedCalls);
-			expect(mocks.rescheduleJob).toHaveBeenCalledWith('story-job', new Date('2026-09-28T11:00:00.000Z'));
+			expect(mocks.notifyScheduledWorkPaused).toHaveBeenCalledTimes(hasAccess && ownerReadOnly ? 1 : 0);
+			expect(mocks.rescheduleJob).toHaveBeenCalledWith(
+				'story-job',
+				expect.any(String),
+				new Date('2026-09-28T11:00:00.000Z'),
+			);
 			expect(mocks.markJobFailed).not.toHaveBeenCalled();
 		},
 	);
+
+	it('keeps a one-off job of a project without access for a later run', async () => {
+		const handler = vi.fn().mockResolvedValue(undefined);
+		registerJob('story.delivery', handler, { resolveScope: () => ({ projectId: 'project-1' }) });
+		mocks.hasProjectCloudBillingAccess.mockResolvedValue(false);
+		mocks.claimDueJobs.mockResolvedValueOnce([
+			{
+				id: 'delivery-retry',
+				name: 'story.delivery',
+				payload: { storyId: 'story-1' },
+				runAt: new Date(),
+				cron: null,
+				status: 'running',
+				attempts: 1,
+				maxAttempts: 10,
+			},
+		]);
+
+		startScheduler();
+		await vi.advanceTimersByTimeAsync(0);
+
+		expect(handler).not.toHaveBeenCalled();
+		expect(mocks.deleteJob).not.toHaveBeenCalled();
+		expect(mocks.rescheduleJob).toHaveBeenCalledWith(
+			'delivery-retry',
+			expect.any(String),
+			new Date('2026-09-28T11:00:00.000Z'),
+		);
+	});
 
 	it('waits for an active poll before resetting scheduler state', async () => {
 		let finishClaim: (jobs: []) => void = () => undefined;
@@ -142,5 +199,71 @@ describe('scheduler', () => {
 			10,
 			expect.any(String),
 		);
+	});
+
+	describe('with the real job queries', () => {
+		let queries: typeof ScheduledJobQueries;
+		let finishRun: () => void;
+		const handler = vi.fn(
+			() =>
+				new Promise<void>((resolve) => {
+					finishRun = resolve;
+				}),
+		);
+		const delegatedMocks = [
+			mocks.claimDueJobs,
+			mocks.deleteJob,
+			mocks.getJobById,
+			mocks.markJobFailed,
+			mocks.reclaimStaleJobs,
+			mocks.renewJobLease,
+			mocks.rescheduleJob,
+		];
+
+		beforeEach(async () => {
+			queries = await vi.importActual<typeof ScheduledJobQueries>('../../src/queries/scheduled-job.queries');
+			mocks.claimDueJobs.mockImplementation(queries.claimDueJobs);
+			mocks.deleteJob.mockImplementation(queries.deleteJob);
+			mocks.getJobById.mockImplementation(queries.getJobById);
+			mocks.markJobFailed.mockImplementation(queries.markJobFailed);
+			mocks.reclaimStaleJobs.mockImplementation(queries.reclaimStaleJobs);
+			mocks.renewJobLease.mockImplementation(queries.renewJobLease);
+			mocks.rescheduleJob.mockImplementation(queries.rescheduleJob);
+			registerJob('long.job', handler);
+		});
+
+		afterEach(async () => {
+			finishRun();
+			await __resetSchedulerForTesting();
+			for (const mock of delegatedMocks) {
+				mock.mockReset();
+			}
+		});
+
+		it('keeps the lease of a job that runs longer than the lease duration', async () => {
+			await queries.enqueueOnceJob({ name: 'long.job', uniqueKey: 'long-job-lease' });
+
+			startScheduler();
+			await vi.advanceTimersByTimeAsync(11 * 60_000);
+
+			expect(handler).toHaveBeenCalledOnce();
+			expect(await queries.claimDueJobs(new Date(), 10, 'worker-other')).toEqual([]);
+		});
+
+		it('leaves a job to the worker that took it over', async () => {
+			await queries.enqueueOnceJob({ name: 'long.job', uniqueKey: 'long-job-takeover' });
+			startScheduler();
+			await vi.advanceTimersByTimeAsync(0);
+			await queries.reclaimStaleJobs(new Date(), 0);
+			const [takenOver] = await queries.claimDueJobs(new Date(), 10, 'worker-other');
+
+			finishRun();
+			await vi.advanceTimersByTimeAsync(0);
+
+			expect(await queries.getJobById(takenOver.id)).toMatchObject({
+				status: 'running',
+				lockedBy: 'worker-other',
+			});
+		});
 	});
 });
