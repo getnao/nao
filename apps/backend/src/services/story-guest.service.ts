@@ -1,4 +1,5 @@
 import { type DateFormatSettings, DEFAULT_DATE_FORMAT_SETTINGS } from '@nao/shared/date';
+import { storyNamesMapBoundary } from '@nao/shared/story-app';
 import type { StoryThemePair } from '@nao/shared/story-theme';
 import type { StoryFormat } from '@nao/shared/types';
 import { TRPCError } from '@trpc/server';
@@ -7,6 +8,7 @@ import { env } from '../env';
 import * as projectQueries from '../queries/project.queries';
 import * as sharedStoryQueries from '../queries/shared-story.queries';
 import * as storyQueries from '../queries/story.queries';
+import * as storyFileQueries from '../queries/story-file.queries';
 import * as userGroupQueries from '../queries/user-group.queries';
 import { buildStoryGuestCodeEmail, buildStoryGuestInviteEmail } from '../utils/email-builders';
 import { consumeRateLimit } from '../utils/rate-limiter';
@@ -254,8 +256,9 @@ export async function getGuestCustomStoryImages(guest: VerifiedStoryGuest, sourc
 
 /** Only the boundary sets the story names, never another file uploaded to the project. */
 export async function getGuestCustomStoryMapBoundary(guest: VerifiedStoryGuest, key: string) {
-	const version = await getGuestCustomVersion(guest);
-	return version.mapBoundaryKeys.includes(key) ? readStoryMapBoundary(guest.storyId, key) : null;
+	await requireGuestCustomStory(guest.storyId);
+	const sources = await readLatestVersionSources(guest.storyId);
+	return storyNamesMapBoundary(sources, key) ? readStoryMapBoundary(guest.storyId, key) : null;
 }
 
 export async function getGuestCustomStoryState(guest: VerifiedStoryGuest) {
@@ -286,6 +289,14 @@ async function requireGuestCustomStory(storyId: string) {
 		throw new TRPCError({ code: 'NOT_FOUND', message: 'This link is no longer valid.' });
 	}
 	return { storyId: story.id, chatId: story.chatId, slug: story.slug, ownerId };
+}
+
+async function readLatestVersionSources(storyId: string): Promise<string[]> {
+	const version = await storyQueries.getLatestVersionByStoryId(storyId);
+	if (!version) {
+		throw new TRPCError({ code: 'NOT_FOUND', message: 'This link is no longer valid.' });
+	}
+	return (await storyFileQueries.listVersionFiles(version.id)).map((file) => file.content);
 }
 
 async function loadGuestStoryContent(storyId: string) {
