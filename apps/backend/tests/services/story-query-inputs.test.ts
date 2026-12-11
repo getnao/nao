@@ -47,7 +47,7 @@ describe('executeStoryQueryWithInputs', () => {
 				{ viewerId: 'viewer-1', rowSecurityUserId },
 			);
 
-		expect(mocks.loadStorySqlQueries).toHaveBeenCalledWith(STORY, ['query_1']);
+			expect(mocks.loadStorySqlQueries).toHaveBeenCalledWith(STORY, ['query_1']);
 			expect(mocks.createStoryExecutionContext).toHaveBeenCalledWith('chat-1', 'viewer-1', rowSecurityUserId);
 			expect(mocks.executeStoryQueries.mock.calls[0][2].executionContext).toBe(VIEWER_CONTEXT);
 			expect(mocks.executeStoryQueries.mock.calls[0][0]).toMatchObject({ ownerId: 'viewer-1' });
