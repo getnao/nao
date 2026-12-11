@@ -67,13 +67,18 @@ import {
 	type SemanticStoryBindings,
 } from './semantic-story-bindings';
 import {
+	chatReadsAppDatabase,
 	loadStorySqlQueries,
 	loadUpstreamSqlQueries,
 	type SqlQueryLoader,
 	type StoryQueryOrigin,
 } from './story-sql-queries';
 import { getActiveGroupImpersonation } from './user-group-availability.service';
-import { getWarehouseRestrictions, resolveMemberRowSecurity } from './user-group-context-access.service';
+import {
+	getWarehouseRestrictions,
+	readsOwnerCopy,
+	resolveMemberRowSecurity,
+} from './user-group-context-access.service';
 import {
 	buildWarehouseSqlOptions,
 	executeWarehouseSql,
@@ -99,8 +104,6 @@ export interface StoryExecutionPrincipal {
 	projectId: string;
 	ownerId: string;
 	chatId: string | null;
-	/** A viewer reading the owner's rows, who is not lent the owner's app database access with them. */
-	ownerRowsBorrowerId?: string;
 }
 
 export interface StoryQueryScope extends StoryExecutionPrincipal {
@@ -522,7 +525,7 @@ async function getLiveStoryQueryData(
 /**
  * The viewer a story has to be rebuilt for: someone other than its owner whose warehouse access is restricted.
  * Everyone else reads the copy built with the owner's access, as does a viewer restricted only in rows once they
- * read the owner's rows.
+ * read the owner's rows, unless the chat reads the app database.
  */
 export async function resolveRestrictedViewerId(
 	chatId: string,
@@ -536,8 +539,9 @@ export async function resolveRestrictedViewerId(
 		return undefined;
 	}
 	const restrictions = await getWarehouseRestrictions(projectId, viewerUserId);
-	const readsOwnerRows = rowSecurityUserId !== undefined && rowSecurityUserId === ownerId;
-	return restrictions.tablesOrColumns || (restrictions.rows && !readsOwnerRows) ? viewerUserId : undefined;
+	const borrowsOwnerCopy =
+		rowSecurityUserId !== undefined && rowSecurityUserId === ownerId && !(await chatReadsAppDatabase(chatId));
+	return readsOwnerCopy(restrictions, borrowsOwnerCopy) ? undefined : viewerUserId;
 }
 
 export interface ViewerStoryRequest {
@@ -956,16 +960,12 @@ function findRunnableQueryIds(queries: StorySqlQueries, rules: RunnableQueryRule
 	return new Set(Object.keys(queries).filter((queryId) => isRunnable(queryId, new Set())));
 }
 
-/**
- * The owner's current role decides, so a story never reads the app database with access its owner lost. A viewer
- * borrowing the owner's rows needs that role themselves.
- */
+/** The owner's current role decides, so a story never reads the app database with access its owner lost. */
 async function canRunAdminQueriesAs(principal: StoryExecutionPrincipal, queries: StorySqlQueries): Promise<boolean> {
 	if (!Object.values(queries).some((query) => query.adminMode)) {
 		return false;
 	}
-	const userId = principal.ownerRowsBorrowerId ?? principal.ownerId;
-	return (await projectQueries.getUserRoleInProject(principal.projectId, userId)) === 'admin';
+	return (await projectQueries.getUserRoleInProject(principal.projectId, principal.ownerId)) === 'admin';
 }
 
 async function executeSingleStoryQuery(
@@ -975,7 +975,7 @@ async function executeSingleStoryQuery(
 	options: LiveQueryOptions,
 ): Promise<StoryQueryResult> {
 	const viewerUserId = scope.chatId ? await resolveRestrictedViewerId(scope.chatId, options) : undefined;
-	const runScope = viewerUserId ? runBy(scope, viewerUserId) : lendOwnerRows(scope, options);
+	const runScope = viewerUserId ? runBy(scope, viewerUserId) : scope;
 	const queryData = await executeStoryQueries(
 		runScope,
 		{ [queryId]: query },
@@ -1001,14 +1001,6 @@ async function executeSingleStoryQuery(
 /** The same queries run by `userId` in place of the story owner, so warehouse and admin access follow that user. */
 export function runBy(scope: StoryQueryScope, userId: string): StoryQueryScope {
 	return { ...scope, ownerId: userId };
-}
-
-/** The owner's scope for a viewer reading the owner's rows once an admin approved it. */
-export function lendOwnerRows(
-	scope: StoryQueryScope,
-	{ viewerUserId, rowSecurityUserId }: StoryViewerOptions,
-): StoryQueryScope {
-	return viewerUserId && rowSecurityUserId ? { ...scope, ownerRowsBorrowerId: viewerUserId } : scope;
 }
 
 export async function resolveChatQueryScope(chatId: string): Promise<StoryQueryScope> {

@@ -53,10 +53,6 @@ vi.mock('../../src/services/live-story', () => ({
 			? viewerUserId
 			: undefined,
 	runBy: (scope: object, userId: string) => ({ ...scope, ownerId: userId }),
-	lendOwnerRows: (
-		scope: object,
-		{ viewerUserId, rowSecurityUserId }: { viewerUserId?: string; rowSecurityUserId?: string },
-	) => (viewerUserId && rowSecurityUserId ? { ...scope, ownerRowsBorrowerId: viewerUserId } : scope),
 	resolveRawSqlDatabaseType: mocks.resolveRawSqlDatabaseType,
 	isCacheExpired: () => false,
 }));

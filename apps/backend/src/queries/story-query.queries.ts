@@ -23,6 +23,23 @@ export async function listStoryQueries(
 	return Object.fromEntries(rows.map((row) => [row.queryId, toStoredSqlQuery(row)]));
 }
 
+/** Whether SQL saved with the story, or with any story of the chat, reads the app database. */
+export async function hasAppDatabaseStoryQuery(origin: { storyId: string } | { chatId: string }): Promise<boolean> {
+	const [query] = await db
+		.select({ storyId: s.storyQuery.storyId })
+		.from(s.storyQuery)
+		.innerJoin(s.story, eq(s.storyQuery.storyId, s.story.id))
+		.where(
+			and(
+				eq(s.storyQuery.adminMode, true),
+				'chatId' in origin ? eq(s.story.chatId, origin.chatId) : eq(s.story.id, origin.storyId),
+			),
+		)
+		.limit(1)
+		.execute();
+	return query !== undefined;
+}
+
 export async function upsertStoryQueries(
 	storyId: string,
 	queries: Record<string, StoredSqlQuery>,

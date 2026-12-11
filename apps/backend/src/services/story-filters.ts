@@ -17,7 +17,6 @@ import {
 	createStoryExecutionContext,
 	createViewerExecutionContext,
 	executeStoryQueries,
-	lendOwnerRows,
 	omitAccessDeniedQueries,
 	resolveChatQueryScope,
 	resolveRestrictedViewerId,
@@ -126,7 +125,7 @@ async function executeFilteredQueries(
 ): Promise<StoryQueryData> {
 	const viewerUserId = story.chatId ? await resolveRestrictedViewerId(story.chatId, executionOptions) : undefined;
 	const ownerScope = await story.resolveScope();
-	const scope = viewerUserId ? runBy(ownerScope, viewerUserId) : lendOwnerRows(ownerScope, executionOptions);
+	const scope = viewerUserId ? runBy(ownerScope, viewerUserId) : ownerScope;
 	const executionContext = viewerUserId
 		? await createViewerExecutionContext(scope, viewerUserId, executionOptions.rowSecurityUserId)
 		: await story.createExecutionContext();

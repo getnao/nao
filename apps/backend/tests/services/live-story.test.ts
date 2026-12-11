@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
 	getStoryProjectId: vi.fn(),
 	getLatestVersionByStoryId: vi.fn(),
 	getLatestSqlQueryDataByIds: vi.fn(),
+	hasAppDatabaseQueryInChat: vi.fn(),
 	listStoryQueries: vi.fn(),
 	getSqlQueriesByIds: vi.fn(),
 	getLatestSqlQueriesByIds: vi.fn(),
@@ -64,6 +65,7 @@ vi.mock('../../src/queries/chat.queries', () => ({
 vi.mock('../../src/queries/execute-sql.queries', () => ({
 	getLatestSqlQueriesByIds: mocks.getLatestSqlQueriesByIds,
 	getLatestSqlQueryDataByIds: mocks.getLatestSqlQueryDataByIds,
+	hasAppDatabaseQueryInChat: mocks.hasAppDatabaseQueryInChat,
 }));
 
 vi.mock('../../src/queries/project.queries', () => ({
@@ -72,6 +74,7 @@ vi.mock('../../src/queries/project.queries', () => ({
 
 vi.mock('../../src/queries/story-query.queries', () => ({
 	listStoryQueries: mocks.listStoryQueries,
+	hasAppDatabaseStoryQuery: async () => false,
 }));
 
 vi.mock('../../src/queries/story.queries', () => ({
@@ -2077,23 +2080,30 @@ describe('live story SQL execution', () => {
 		expect(mocks.queryAppDb).not.toHaveBeenCalled();
 	});
 
-	it.each([
-		{ case: 'the chat owner is not a project admin', ownerRole: 'user', viewer: {} },
-		{
-			case: "a viewer borrowing an admin owner's rows is not one",
-			ownerRole: 'admin',
-			viewer: { viewerUserId: 'viewer-1', rowSecurityUserId: 'owner-1' },
-		},
-	])('serves the saved rows of a single app database query when $case', async ({ ownerRole, viewer }) => {
-		mocks.getUserRoleInProject.mockImplementation(async (_projectId: string, userId: string) =>
-			userId === 'owner-1' ? ownerRole : 'user',
-		);
-		mocks.hasEffectiveWarehouseRestrictions.mockResolvedValue(true);
+	it('serves the saved rows of a single app database query when the chat owner is not a project admin', async () => {
+		mocks.getUserRoleInProject.mockResolvedValue('user');
 		mockChatQueries({ query_admin: { sqlQuery: 'SELECT chat_id FROM v_messages', adminMode: true } });
 		const savedRows = { columns: ['chat_id'], data: [{ chat_id: 'saved' }] };
 		mocks.getLatestSqlQueryDataByIds.mockResolvedValue({ query_admin: savedRows });
 
-		await expect(executeLiveQuery('chat-1', 'query_admin', viewer)).resolves.toEqual(savedRows);
+		await expect(executeLiveQuery('chat-1', 'query_admin')).resolves.toEqual(savedRows);
+		expect(mocks.queryAppDb).not.toHaveBeenCalled();
+	});
+
+	it("refuses an admin owner's app database rows to a viewer borrowing the owner's rows", async () => {
+		mocks.getUserRoleInProject.mockImplementation(async (_projectId: string, userId: string) =>
+			userId === 'owner-1' ? 'admin' : 'user',
+		);
+		mocks.hasEffectiveWarehouseRestrictions.mockResolvedValue(true);
+		mocks.hasAppDatabaseQueryInChat.mockResolvedValue(true);
+		mockChatQueries({ query_admin: { sqlQuery: 'SELECT chat_id FROM v_messages', adminMode: true } });
+		mocks.getLatestSqlQueryDataByIds.mockResolvedValue({
+			query_admin: { columns: ['chat_id'], data: [{ chat_id: 'saved' }] },
+		});
+
+		await expect(
+			executeLiveQuery('chat-1', 'query_admin', { viewerUserId: 'viewer-1', rowSecurityUserId: 'owner-1' }),
+		).rejects.toThrow(STORY_QUERY_ACCESS_DENIED_MESSAGE);
 		expect(mocks.queryAppDb).not.toHaveBeenCalled();
 	});
 

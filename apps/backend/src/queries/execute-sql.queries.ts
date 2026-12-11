@@ -290,6 +290,25 @@ async function loadLatestExecuteSqlParts(chatIds: string[], queryIds: Set<string
 		.execute();
 }
 
+/** Whether an admin ran a query against the app database anywhere in the chat. */
+export async function hasAppDatabaseQueryInChat(chatId: string): Promise<boolean> {
+	const [part] = await db
+		.select({ id: s.messagePart.id })
+		.from(s.messagePart)
+		.innerJoin(s.chatMessage, eq(s.messagePart.messageId, s.chatMessage.id))
+		.where(
+			and(
+				eq(s.chatMessage.chatId, chatId),
+				eq(s.chatMessage.source, 'admin'),
+				isNull(s.chatMessage.supersededAt),
+				isQueryToolPart(),
+			),
+		)
+		.limit(1)
+		.execute();
+	return part !== undefined;
+}
+
 export async function getLatestSqlQueriesByIds(
 	chatId: string,
 	queryIds: Set<string>,
