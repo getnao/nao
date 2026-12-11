@@ -3,7 +3,12 @@ import './instrumentation';
 import formbody from '@fastify/formbody';
 import multipart from '@fastify/multipart';
 import fastifyStatic from '@fastify/static';
-import { STORY_FRAME_CORS_HEADERS, STORY_FRAME_ORIGIN, STORY_RUNTIME_PATH } from '@nao/shared/story-app';
+import {
+	STORY_BRAND_FONT_PATH,
+	STORY_FRAME_CORS_HEADERS,
+	STORY_FRAME_ORIGIN,
+	STORY_RUNTIME_PATH,
+} from '@nao/shared/story-app';
 import { fastifyTRPCPlugin, FastifyTRPCPluginOptions } from '@trpc/server/adapters/fastify';
 import fastify, { FastifyReply, FastifyRequest } from 'fastify';
 import fastifyRawBody from 'fastify-raw-body';
@@ -483,9 +488,10 @@ const isReservedBackendPath = (url: string) => {
 
 console.log('Static root:', staticRoot || 'Not found (API-only mode)');
 
-/** Only the sandboxed custom-story frame (opaque origin) gets CORS access, and only to the story runtime modules. */
+/** Only the sandboxed custom-story frame (opaque origin) gets CORS access, and only to the story runtime and brand font. */
 const isStoryFrameRuntimeRequest = (request: FastifyRequest) =>
-	request.headers.origin === STORY_FRAME_ORIGIN && request.url.startsWith(`${STORY_RUNTIME_PATH}/`);
+	request.headers.origin === STORY_FRAME_ORIGIN &&
+	(request.url.startsWith(`${STORY_RUNTIME_PATH}/`) || request.url.startsWith(`${STORY_BRAND_FONT_PATH}/`));
 
 app.addHook('onRequest', async (request, reply) => {
 	if (isStoryFrameRuntimeRequest(request)) {

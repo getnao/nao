@@ -95,6 +95,16 @@ export const STORY_HOST_MODULE = '@nao/story-host';
 
 export const STORY_RUNTIME_PATH = '/story-runtime';
 
+/** nao's heading font, named by the default story theme: the frame loads it from the app, since viewers rarely have it. */
+export const STORY_BRAND_FONT_PATH = '/fonts/Borna';
+
+export const STORY_BRAND_FONT_FILES: Record<number, string> = {
+	400: 'Borna-Regular.otf',
+	500: 'Borna-Medium.otf',
+	600: 'Borna-SemiBold.otf',
+	700: 'Borna-Bold.otf',
+};
+
 export const STORY_FRAME_ORIGIN = 'null';
 
 export const STORY_FRAME_CORS_HEADERS = {
@@ -285,6 +295,7 @@ export const isStoryKitEditableBlock = (value: string): value is StoryKitEditabl
 /** Frame → host. */
 export type StoryFrameMessage =
 	| { type: 'nao-story:ready' }
+	| { type: 'nao-story:resize'; height: number }
 	| { type: 'nao-story:query'; requestId: string; queryId: string; fresh?: boolean; inputs?: StoryQueryInputs }
 	| ({ type: 'nao-story:sql'; requestId: string; fresh?: boolean } & StorySqlRequest)
 	| { type: 'nao-story:models'; requestId: string }
@@ -370,6 +381,7 @@ export const isStoryFrameMessage = (value: unknown): value is StoryFrameMessage 
 		isStoryMessage(value) &&
 		[
 			'nao-story:ready',
+			'nao-story:resize',
 			'nao-story:query',
 			'nao-story:sql',
 			'nao-story:models',

@@ -1,3 +1,4 @@
+import type { StoryQueryResult } from '@nao/shared/story-app';
 import {
 	CHAT_FILTER_OPTIONS,
 	CHAT_GROUP_BY_OPTIONS,
@@ -12,6 +13,7 @@ import { z } from 'zod/v4';
 import * as automationQueries from '../queries/automation.queries';
 import type { SearchChatResult } from '../queries/chat.queries';
 import * as chatQueries from '../queries/chat.queries';
+import * as executeSqlQueries from '../queries/execute-sql.queries';
 import * as projectQueries from '../queries/project.queries';
 import { agentService } from '../services/agent';
 import { agentStreamService } from '../services/agent-stream';
@@ -72,16 +74,25 @@ export const chatRoutes = {
 			}),
 		)
 		.query(async ({ input, ctx }): Promise<QueryRowsPage> => {
-			const projectId = await chatQueries.getActiveChatProjectId(input.chatId);
-			if (!projectId || !(await canUserViewChatContent(input.chatId, projectId, ctx.user.id))) {
-				throw new TRPCError({ code: 'NOT_FOUND', message: `Chat with id ${input.chatId} not found.` });
-			}
-
+			await assertChatContentVisible(input.chatId, ctx.user.id);
 			const page = await getQueryRowsPage(input);
 			if (!page) {
 				throw new TRPCError({ code: 'NOT_FOUND', message: `Query ${input.queryId} not found.` });
 			}
 			return page;
+		}),
+
+	/** The rows an HTML asset of the chat reads with `nao.query()`. */
+	getQueryData: protectedProcedure
+		.input(z.object({ chatId: z.string(), queryId: z.string() }))
+		.query(async ({ input, ctx }): Promise<StoryQueryResult> => {
+			await assertChatContentVisible(input.chatId, ctx.user.id);
+			const stored = await executeSqlQueries.getLatestSqlQueryDataByIds(input.chatId, new Set([input.queryId]));
+			const result = stored[input.queryId];
+			if (!result) {
+				throw new TRPCError({ code: 'NOT_FOUND', message: `Query ${input.queryId} not found in this chat.` });
+			}
+			return result;
 		}),
 
 	download: chatOwnerProcedure
@@ -292,3 +303,10 @@ const delay = (milliseconds: number): Promise<void> =>
 	new Promise((resolve) => {
 		setTimeout(resolve, milliseconds);
 	});
+
+async function assertChatContentVisible(chatId: string, userId: string): Promise<void> {
+	const projectId = await chatQueries.getActiveChatProjectId(chatId);
+	if (!projectId || !(await canUserViewChatContent(chatId, projectId, userId))) {
+		throw new TRPCError({ code: 'NOT_FOUND', message: `Chat with id ${chatId} not found.` });
+	}
+}
