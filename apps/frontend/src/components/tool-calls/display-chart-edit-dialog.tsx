@@ -7,9 +7,10 @@ import {
 	isStackedChartType,
 	resolveShowDataLabels,
 } from '@nao/shared/chart-types';
+import { chartTypeSupportsBreakdown } from '@nao/shared/chart-series';
 import { displayChart } from '@nao/shared/tools';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { ChartArea, ChartBar, ChartColumn, ChartColumnIncreasing, ChartLine, Plus, Trash2, X } from 'lucide-react';
+import { ChartArea, ChartBar, ChartColumn, ChartColumnIncreasing, ChartLine, Minus, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useId, useMemo, useState } from 'react';
 import { usePanelRef } from 'react-resizable-panels';
 
@@ -24,6 +25,7 @@ import { ChartEditorDataPanel, ChartEditorDataRail } from './chart-editor-data-p
 import { ChartEditorPreview } from './chart-editor-preview';
 import { ChartEditorQueryPane } from './chart-editor-query-pane';
 import { ChartTypePicker, chartTypeLabel } from './chart-type-picker';
+import { SeriesColorPicker } from './series-color-picker';
 import type { ChartEditorQuerySource } from './chart-editor-data-panel';
 import type { ColumnValueKind } from '@/lib/chart-selection-summary';
 import type { SourceQuery } from '@/lib/execute-sql-messages';
@@ -33,6 +35,7 @@ import type { executeSql } from '@nao/shared/tools';
 import type { ChartType } from '@nao/shared/chart-types';
 import type { StoryTheme } from '@nao/shared/story-theme';
 import type { UIMessage, UIToolPart } from '@nao/backend/chat';
+import type { NumberFormatControls, NumberStyle } from '@/lib/number-format-controls';
 import { StoryThemeProvider } from '@/components/story-theme-provider';
 import { acceptNumericKind, useColumnDropTarget, useDraggedColumnKind } from '@/hooks/use-column-drag';
 import { describeSemanticQueryFreshness, useSemanticQueryFreshness } from '@/hooks/use-semantic-query-freshness';
@@ -40,6 +43,15 @@ import { isSemanticSourceQuery } from '@/lib/execute-sql-messages';
 import { trpc } from '@/main';
 import { cn } from '@/lib/utils';
 import { resolveCssVariableColorHex } from '@/lib/css-color';
+import {
+	controlsForStyle,
+	convertCustomFormat,
+	isSameValueFormat,
+	MAX_FORMAT_DIGITS,
+	NUMBER_FORMAT_PRESETS,
+	parseNumberFormat,
+	toD3Format,
+} from '@/lib/number-format-controls';
 import { summarizeChartSelection } from '@/lib/chart-selection-summary';
 import { useAgentContext, useAgentMessagesGetter, useOptionalAgentContext } from '@/contexts/agent.provider';
 
@@ -70,8 +82,6 @@ const Y_AXIS_RANGE_UNSUPPORTED_CHART_TYPES = new Set<ChartType>([
 	'horizontal_bar',
 	'horizontal_bar_100',
 ]);
-
-type UnitPlacement = 'prefix' | 'suffix';
 
 type EditableChartInput = Omit<displayChart.KpiCardInput, 'chart_type'> & { chart_type: ChartType };
 
@@ -144,6 +154,8 @@ const FORM_PANEL_MAX_WIDTH = 720;
 const CHART_PANEL_MIN_WIDTH = 320;
 const PANEL_OVERFLOW_HIDDEN = { overflow: 'hidden' } as const;
 const PANEL_SCROLL_Y = { overflowY: 'auto' } as const;
+const COLUMN_SELECT_TRIGGER_CLASS =
+	'w-full min-w-0 bg-panel [&_svg]:text-foreground! [&_svg]:opacity-100! *:data-[slot=select-value]:block *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:truncate';
 
 /**
  * Chart editor dialog: the query result columns on the left, the configuration form in the
@@ -338,6 +350,7 @@ function ChartConfigEditForm({
 	const [yAxisMaxText, setYAxisMaxText] = useState(toRangeString(config.y_axis_max));
 	const [yAxisRightMinText, setYAxisRightMinText] = useState(toRangeString(config.y_axis_right_min));
 	const [yAxisRightMaxText, setYAxisRightMaxText] = useState(toRangeString(config.y_axis_right_max));
+	const [heightText, setHeightText] = useState(toRangeString(config.height));
 	const [error, setError] = useState<string | null>(null);
 	const [openValueFormatIndexes, setOpenValueFormatIndexes] = useState<Set<number>>(new Set());
 	// Chart palette resolved to hex so a series without an explicit color shows
@@ -370,6 +383,7 @@ function ChartConfigEditForm({
 		setYAxisMaxText(toRangeString(config.y_axis_max));
 		setYAxisRightMinText(toRangeString(config.y_axis_right_min));
 		setYAxisRightMaxText(toRangeString(config.y_axis_right_max));
+		setHeightText(toRangeString(config.height));
 		setError(null);
 		setOpenValueFormatIndexes(new Set());
 	}, [config]);
@@ -396,10 +410,28 @@ function ChartConfigEditForm({
 			return;
 		}
 
+		const trimmedHeight = heightText.trim();
+		if (draft.chart_type !== 'kpi_card' && trimmedHeight !== '') {
+			const parsedHeight = Number(trimmedHeight);
+			if (
+				!Number.isInteger(parsedHeight) ||
+				parsedHeight < displayChart.MIN_CHART_HEIGHT ||
+				parsedHeight > displayChart.MAX_CHART_HEIGHT
+			) {
+				setError(
+					`Height must be a whole number between ${displayChart.MIN_CHART_HEIGHT}px and ${displayChart.MAX_CHART_HEIGHT}px.`,
+				);
+				return;
+			}
+		}
+
 		const normalized: EditableChartInput =
 			draft.chart_type === 'kpi_card'
 				? { ...draft, x_axis_key: draft.x_axis_key || '', x_axis_type: draft.x_axis_type ?? null }
 				: draft;
+		if (normalized.chart_type === 'kpi_card') {
+			delete normalized.height;
+		}
 		const parsed = displayChart.InputSchema.safeParse(normalized);
 		if (!parsed.success) {
 			setError(parsed.error.issues[0]?.message ?? 'Invalid chart configuration.');
@@ -427,22 +459,6 @@ function ChartConfigEditForm({
 			...prev,
 			series: prev.series.map((s, i) => (i === index ? { ...s, ...patch } : s)),
 		}));
-	};
-
-	const updateSeriesValueFormatAt = (index: number, field: 'd3_format' | 'prefix' | 'suffix', value: string) => {
-		const series = draft.series[index];
-		const nextValueFormat = { ...series.value_format, [field]: value || undefined };
-		updateSeriesAt(index, { value_format: cleanValueFormat(nextValueFormat) });
-	};
-
-	const setSeriesUnit = (index: number, { unit, placement }: { unit: string; placement: UnitPlacement }) => {
-		const series = draft.series[index];
-		const nextValueFormat = {
-			...series.value_format,
-			prefix: placement === 'prefix' ? unit || undefined : undefined,
-			suffix: placement === 'suffix' ? unit || undefined : undefined,
-		};
-		updateSeriesAt(index, { value_format: cleanValueFormat(nextValueFormat) });
 	};
 
 	const toggleValueFormat = (index: number) => {
@@ -513,6 +529,12 @@ function ChartConfigEditForm({
 		setDraft((prev) => ({ ...prev, y_axis_right_max: parsed }));
 	};
 
+	const updateHeight = (value: string) => {
+		setHeightText(value);
+		const parsed = parseRangeInput(value);
+		setDraft((prev) => ({ ...prev, height: parsed }));
+	};
+
 	return (
 		<form id={id} onSubmit={handleSubmit} className={cn('flex flex-col gap-4', className)}>
 			<div className='grid gap-2'>
@@ -579,9 +601,7 @@ function ChartConfigEditForm({
 			{draft.chart_type !== 'kpi_card' && (
 				<div className='grid gap-3 py-2'>
 					<span className='text-sm font-semibold text-foreground'>X-axis</span>
-					<div
-						className={`grid gap-3 items-end ${supportsAxisLabels ? 'grid-cols-[1fr_1fr_1fr]' : 'grid-cols-[1fr_1fr]'}`}
-					>
+					<div className={`grid gap-3 items-end ${supportsAxisLabels ? 'grid-cols-3' : 'grid-cols-2'}`}>
 						<div className='grid gap-1'>
 							<span className='text-xs text-muted-foreground'>Column</span>
 							<ColumnSelect
@@ -634,6 +654,15 @@ function ChartConfigEditForm({
 				</div>
 			)}
 
+			{chartTypeSupportsBreakdown(draft.chart_type) && (
+				<BreakdownFields
+					columns={availableColumns}
+					breakdownKey={draft.breakdown_key}
+					breakdownLimit={draft.breakdown_limit}
+					onChange={(breakdown) => setDraft((prev) => ({ ...prev, ...breakdown }))}
+				/>
+			)}
+
 			<div className='grid gap-2'>
 				<div className='flex items-center justify-between py-2'>
 					<span className='text-sm font-semibold text-foreground'>Series</span>
@@ -649,30 +678,25 @@ function ChartConfigEditForm({
 						<Plus className='size-3.5' /> Add series
 					</Button>
 				</div>
-				<div className='flex flex-col gap-3'>
+				<div className='@container flex flex-col gap-3'>
 					{draft.series.map((series, index) => {
-						const placement: UnitPlacement = series.value_format?.prefix ? 'prefix' : 'suffix';
-						const unit =
-							placement === 'prefix'
-								? (series.value_format?.prefix ?? '')
-								: (series.value_format?.suffix ?? '');
+						const unit = series.value_format?.prefix || series.value_format?.suffix || '';
 						const isOpen = openValueFormatIndexes.has(index);
 						const row = (
-							<div
-								className={`grid ${isCombo ? 'grid-cols-[1fr_1fr_auto_auto_auto_auto]' : 'grid-cols-[1fr_1fr_auto_auto_auto]'} gap-2 items-center`}
-							>
+							<div className='flex flex-wrap items-center gap-2'>
 								<ColumnSelect
 									value={series.data_key}
 									columns={availableColumns.length > 0 ? availableColumns : [series.data_key]}
 									onChange={(value) => updateSeriesAt(index, { data_key: value })}
 									draggedColumnKind={draggedColumnKind}
 									acceptsKind={acceptNumericKind}
+									className='basis-full @lg:grow @lg:basis-32'
 								/>
 								<Input
 									value={series.label ?? ''}
 									onChange={(e) => updateSeriesAt(index, { label: e.target.value || undefined })}
 									placeholder='Label (optional)'
-									className='h-8 rounded-lg text-sm bg-panel'
+									className='h-8 grow basis-32 rounded-lg text-sm bg-panel'
 								/>
 								{isCombo && (
 									<YAxisSideToggle
@@ -681,12 +705,10 @@ function ChartConfigEditForm({
 									/>
 								)}
 								<ValueFormatToggle unit={unit} open={isOpen} onClick={() => toggleValueFormat(index)} />
-								<input
-									type='color'
-									aria-label='Series color'
+								<SeriesColorPicker
 									value={normalizeHexColor(series.color, paletteHexes[index % paletteHexes.length])}
-									onChange={(e) => updateSeriesAt(index, { color: e.target.value })}
-									className='h-8 w-8 cursor-pointer overflow-hidden rounded-lg border-none bg-transparent p-0 [&::-moz-color-swatch]:rounded-lg [&::-moz-color-swatch]:border-none [&::-webkit-color-swatch-wrapper]:p-0 [&::-webkit-color-swatch]:rounded-lg [&::-webkit-color-swatch]:border-none'
+									palette={paletteHexes}
+									onChange={(color) => updateSeriesAt(index, { color })}
 								/>
 								<Button
 									type='button'
@@ -708,17 +730,9 @@ function ChartConfigEditForm({
 									{row}
 									{isOpen && (
 										<SeriesValueFormatFields
-											d3Format={series.value_format?.d3_format ?? ''}
-											unit={unit}
-											placement={placement}
-											onD3FormatChange={(value) =>
-												updateSeriesValueFormatAt(index, 'd3_format', value)
-											}
-											onUnitChange={(nextUnit, nextPlacement) =>
-												setSeriesUnit(index, {
-													unit: nextUnit,
-													placement: nextPlacement,
-												})
+											valueFormat={series.value_format}
+											onChange={(valueFormat) =>
+												updateSeriesAt(index, { value_format: cleanValueFormat(valueFormat) })
 											}
 										/>
 									)}
@@ -738,17 +752,9 @@ function ChartConfigEditForm({
 									{row}
 									{isOpen && (
 										<SeriesValueFormatFields
-											d3Format={series.value_format?.d3_format ?? ''}
-											unit={unit}
-											placement={placement}
-											onD3FormatChange={(value) =>
-												updateSeriesValueFormatAt(index, 'd3_format', value)
-											}
-											onUnitChange={(nextUnit, nextPlacement) =>
-												setSeriesUnit(index, {
-													unit: nextUnit,
-													placement: nextPlacement,
-												})
+											valueFormat={series.value_format}
+											onChange={(valueFormat) =>
+												updateSeriesAt(index, { value_format: cleanValueFormat(valueFormat) })
 											}
 										/>
 									)}
@@ -839,6 +845,26 @@ function ChartConfigEditForm({
 
 			<div className='grid gap-2'>
 				<span className='text-sm font-semibold text-foreground'>Options</span>
+				{draft.chart_type !== 'kpi_card' && (
+					<div className='grid gap-1'>
+						<label htmlFor='chart-height' className='text-sm text-foreground'>
+							Height (px)
+						</label>
+						<Input
+							id='chart-height'
+							type='text'
+							inputMode='numeric'
+							className='h-8 bg-panel'
+							placeholder='Default'
+							value={heightText}
+							onChange={(event) => updateHeight(event.target.value)}
+						/>
+						<span className='text-xs text-muted-foreground'>
+							Between {displayChart.MIN_CHART_HEIGHT}px and {displayChart.MAX_CHART_HEIGHT}px. Leave blank
+							to use the default size.
+						</span>
+					</div>
+				)}
 				{canShowComparisonPill && (
 					<div className='grid gap-2'>
 						<span className='text-sm font-semibold text-foreground'>Comparison pill</span>
@@ -987,9 +1013,10 @@ interface ColumnSelectProps {
 	onChange: (value: string) => void;
 	draggedColumnKind: ColumnValueKind | null;
 	acceptsKind?: (kind: ColumnValueKind) => boolean;
+	className?: string;
 }
 
-function ColumnSelect({ value, columns, onChange, draggedColumnKind, acceptsKind }: ColumnSelectProps) {
+function ColumnSelect({ value, columns, onChange, draggedColumnKind, acceptsKind, className }: ColumnSelectProps) {
 	const { isOver, dropTargetProps } = useColumnDropTarget({ onDrop: onChange, acceptsKind });
 	const isDropCandidate = draggedColumnKind !== null && (acceptsKind?.(draggedColumnKind) ?? true);
 	const columnsWithValues = getSelectableColumns(columns);
@@ -998,13 +1025,14 @@ function ColumnSelect({ value, columns, onChange, draggedColumnKind, acceptsKind
 		<div
 			{...dropTargetProps}
 			className={cn(
-				'rounded-md',
+				'min-w-0 rounded-md',
 				isDropCandidate && 'outline-2 outline-offset-2 outline-primary/40 outline-dashed',
 				isOver && 'outline-primary outline-solid',
+				className,
 			)}
 		>
 			<Select value={value} onValueChange={onChange} disabled={items.length === 0}>
-				<SelectTrigger className='w-full text-sm bg-panel [&_svg]:text-foreground! [&_svg]:opacity-100!'>
+				<SelectTrigger className={COLUMN_SELECT_TRIGGER_CLASS}>
 					<SelectValue placeholder='Select column' />
 				</SelectTrigger>
 				<SelectContent className='bg-panel [&_svg]:text-foreground! [&_svg]:opacity-100!'>
@@ -1030,39 +1058,6 @@ function SeriesDropZone({ onDrop }: { onDrop: (column: string) => void }) {
 			)}
 		>
 			<Plus className='size-3.5' /> Drop to add a series
-		</div>
-	);
-}
-
-interface ClearableInputProps {
-	value: string;
-	onChange: (value: string) => void;
-	onClear: () => void;
-	placeholder: string;
-	ariaLabel: string;
-	className?: string;
-}
-
-function ClearableInput({ value, onChange, onClear, placeholder, ariaLabel, className }: ClearableInputProps) {
-	return (
-		<div className='relative'>
-			<Input
-				value={value}
-				onChange={(event) => onChange(event.target.value)}
-				placeholder={placeholder}
-				aria-label={ariaLabel}
-				className={cn(className, 'pr-7')}
-			/>
-			{value && (
-				<button
-					type='button'
-					aria-label={`Clear ${ariaLabel}`}
-					onClick={onClear}
-					className='absolute inset-y-0 right-1.5 flex items-center text-muted-foreground hover:text-foreground'
-				>
-					<X className='size-3.5' />
-				</button>
-			)}
 		</div>
 	);
 }
@@ -1118,6 +1113,71 @@ function AxisFields({
 			)}
 		</div>
 	);
+}
+
+const NO_BREAKDOWN = '__none__';
+
+interface BreakdownFieldsProps {
+	columns: string[];
+	breakdownKey?: string;
+	breakdownLimit?: number;
+	onChange: (breakdown: { breakdown_key?: string; breakdown_limit?: number }) => void;
+}
+
+function BreakdownFields({ columns, breakdownKey, breakdownLimit, onChange }: BreakdownFieldsProps) {
+	return (
+		<div className='grid gap-3 py-2'>
+			<span className='text-sm font-semibold text-foreground'>Break down by</span>
+			<div className='grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)] gap-3 items-end'>
+				<div className='grid gap-1'>
+					<span className='text-xs text-muted-foreground'>Column</span>
+					<Select
+						value={breakdownKey ?? NO_BREAKDOWN}
+						onValueChange={(value) =>
+							onChange({
+								breakdown_key: value === NO_BREAKDOWN ? undefined : value,
+								breakdown_limit: breakdownLimit,
+							})
+						}
+					>
+						<SelectTrigger className={COLUMN_SELECT_TRIGGER_CLASS}>
+							<SelectValue />
+						</SelectTrigger>
+						<SelectContent className='border-none bg-panel [&_svg]:text-foreground! [&_svg]:opacity-100!'>
+							<SelectItem value={NO_BREAKDOWN}>None</SelectItem>
+							{columns.map((column) => (
+								<SelectItem key={column} value={column}>
+									{column}
+								</SelectItem>
+							))}
+						</SelectContent>
+					</Select>
+				</div>
+				<div className='grid gap-1'>
+					<span className='text-xs text-muted-foreground'>Max values</span>
+					<Input
+						type='number'
+						min={1}
+						className='h-8 bg-panel'
+						placeholder='All'
+						disabled={!breakdownKey}
+						value={breakdownLimit ?? ''}
+						onChange={(e) =>
+							onChange({
+								breakdown_key: breakdownKey,
+								breakdown_limit: parsePositiveInteger(e.target.value),
+							})
+						}
+					/>
+				</div>
+			</div>
+		</div>
+	);
+}
+
+function parsePositiveInteger(value: string): number | undefined {
+	const parsed = Number.parseInt(value, 10);
+	return parsed > 0 ? parsed : undefined;
 }
 
 interface MinMaxFieldsProps {
@@ -1188,73 +1248,152 @@ function SeriesTypeSelect({ value, onChange }: SeriesTypeSelectProps) {
 }
 
 interface SeriesValueFormatFieldsProps {
-	d3Format: string;
-	unit: string;
-	placement: UnitPlacement;
-	onD3FormatChange: (value: string) => void;
-	onUnitChange: (unit: string, placement: UnitPlacement) => void;
+	valueFormat?: displayChart.ValueFormat;
+	onChange: (valueFormat: displayChart.ValueFormat) => void;
 }
 
-function SeriesValueFormatFields({
-	d3Format,
-	unit,
-	placement,
-	onD3FormatChange,
-	onUnitChange,
-}: SeriesValueFormatFieldsProps) {
+function SeriesValueFormatFields({ valueFormat, onChange }: SeriesValueFormatFieldsProps) {
+	const controls = parseNumberFormat(valueFormat?.d3_format);
+	const convertedFormat = controls ? null : convertCustomFormat(valueFormat ?? {});
+	const setControls = (next: NumberFormatControls) => {
+		onChange({ ...valueFormat, d3_format: toD3Format(next) });
+	};
+	const setAffix = (field: 'prefix' | 'suffix', value: string) => {
+		onChange({ ...valueFormat, [field]: value || undefined });
+	};
+
 	return (
-		<div className='grid grid-cols-[1fr_1fr_8rem] gap-2'>
-			<div className='grid gap-1'>
-				<div className='flex items-center gap-2'>
-					<span className='text-xs text-muted-foreground'>Number format</span>
-					<a
-						href='https://docs.getnao.io/nao-agent/chat/capabilities/visualizations#d3-format-number-cheat-sheet'
-						target='_blank'
-						rel='noreferrer'
-						className='text-xs text-blue-500 hover:text-blue-400 hover:underline'
+		<div className='grid gap-3 rounded-md border border-dashed border-border p-3'>
+			<div className='flex flex-wrap gap-1.5'>
+				{NUMBER_FORMAT_PRESETS.map((preset) => (
+					<button
+						key={preset.label}
+						type='button'
+						onClick={() => onChange(preset.valueFormat)}
+						className={cn(
+							'h-7 rounded-full border border-border bg-panel px-2.5 text-xs tabular-nums transition-colors hover:bg-accent',
+							isSameValueFormat(valueFormat, preset.valueFormat) && 'border-primary bg-accent',
+						)}
 					>
-						How to format
-					</a>
+						{preset.label}
+					</button>
+				))}
+			</div>
+			{controls ? (
+				<NumberFormatControlFields controls={controls} onChange={setControls} />
+			) : (
+				<CustomFormatNotice
+					d3Format={valueFormat?.d3_format ?? ''}
+					onConvert={convertedFormat ? () => onChange(convertedFormat) : undefined}
+				/>
+			)}
+			<div className='grid grid-cols-2 gap-2'>
+				<div className='grid gap-1'>
+					<span className='text-xs text-muted-foreground'>Before</span>
+					<Input
+						value={valueFormat?.prefix ?? ''}
+						onChange={(event) => setAffix('prefix', event.target.value)}
+						placeholder='e.g. $'
+						aria-label='Text before the number'
+						className='h-8 rounded-lg text-sm bg-panel'
+					/>
 				</div>
-				<ClearableInput
-					value={d3Format}
-					onChange={onD3FormatChange}
-					onClear={() => onD3FormatChange('')}
-					placeholder='e.g. ,.2f'
-					ariaLabel='d3-format specifier'
-					className='h-8 rounded-lg text-sm bg-panel'
-				/>
+				<div className='grid gap-1'>
+					<span className='text-xs text-muted-foreground'>After</span>
+					<Input
+						value={valueFormat?.suffix ?? ''}
+						onChange={(event) => setAffix('suffix', event.target.value)}
+						placeholder='e.g. % or  USD'
+						aria-label='Text after the number'
+						className='h-8 rounded-lg text-sm bg-panel'
+					/>
+				</div>
 			</div>
-			<div className='grid gap-1'>
-				<span className='text-xs text-muted-foreground'>Unit</span>
-				<ClearableInput
-					value={unit}
-					onChange={(value) => onUnitChange(value, placement)}
-					onClear={() => onUnitChange('', placement)}
-					placeholder='$ or %'
-					ariaLabel='Value unit'
-					className='h-8 rounded-lg text-sm bg-panel'
-				/>
-			</div>
-			<div className='grid gap-1'>
-				<span className='text-xs text-muted-foreground'>Placement</span>
-				<Select
-					value={placement}
-					disabled={!unit}
-					onValueChange={(value) => onUnitChange(unit, value as UnitPlacement)}
-				>
-					<SelectTrigger
-						aria-label='Unit placement'
-						className='h-8 w-full bg-panel text-sm disabled:cursor-not-allowed disabled:opacity-50 [&_svg]:text-foreground! [&_svg]:opacity-100!'
+		</div>
+	);
+}
+
+interface NumberFormatControlFieldsProps {
+	controls: NumberFormatControls;
+	onChange: (controls: NumberFormatControls) => void;
+}
+
+function NumberFormatControlFields({ controls, onChange }: NumberFormatControlFieldsProps) {
+	const isAutomatic = controls.style === 'automatic';
+	const minDigits = controls.style === 'compact' ? 1 : 0;
+	return (
+		<>
+			<div className='grid grid-cols-2 gap-2'>
+				<div className='grid gap-1'>
+					<span className='text-xs text-muted-foreground'>Style</span>
+					<Select
+						value={controls.style}
+						onValueChange={(style) => onChange(controlsForStyle(style as NumberStyle, controls))}
 					>
-						<SelectValue />
-					</SelectTrigger>
-					<SelectContent className='bg-panel'>
-						<SelectItem value='prefix'>Prefix</SelectItem>
-						<SelectItem value='suffix'>Suffix</SelectItem>
-					</SelectContent>
-				</Select>
+						<SelectTrigger aria-label='Number style' className='h-8 w-full bg-panel text-sm'>
+							<SelectValue />
+						</SelectTrigger>
+						<SelectContent className='bg-panel'>
+							<SelectItem value='automatic'>Automatic</SelectItem>
+							<SelectItem value='number'>Number · 1,234</SelectItem>
+							<SelectItem value='compact'>Compact · 1.2M</SelectItem>
+						</SelectContent>
+					</Select>
+				</div>
+				<div className={cn('grid gap-1', isAutomatic && 'opacity-50')}>
+					<span className='text-xs text-muted-foreground'>
+						{controls.style === 'compact' ? 'Significant digits' : 'Decimals'}
+					</span>
+					<div className='flex h-8 items-center justify-between rounded-lg border border-input bg-panel'>
+						<Button
+							type='button'
+							variant='ghost'
+							size='icon-sm'
+							aria-label='Fewer digits'
+							disabled={isAutomatic || controls.digits <= minDigits}
+							onClick={() => onChange({ ...controls, digits: controls.digits - 1 })}
+						>
+							<Minus className='size-3.5' />
+						</Button>
+						<span className='text-sm tabular-nums'>{isAutomatic ? 'Auto' : controls.digits}</span>
+						<Button
+							type='button'
+							variant='ghost'
+							size='icon-sm'
+							aria-label='More digits'
+							disabled={isAutomatic || controls.digits >= MAX_FORMAT_DIGITS}
+							onClick={() => onChange({ ...controls, digits: controls.digits + 1 })}
+						>
+							<Plus className='size-3.5' />
+						</Button>
+					</div>
+				</div>
 			</div>
+			{controls.style === 'number' && (
+				<label className='flex items-center justify-between gap-2 text-sm'>
+					Thousands separator
+					<Switch
+						checked={controls.thousandsSeparator}
+						onCheckedChange={(thousandsSeparator) => onChange({ ...controls, thousandsSeparator })}
+					/>
+				</label>
+			)}
+		</>
+	);
+}
+
+function CustomFormatNotice({ d3Format, onConvert }: { d3Format: string; onConvert?: () => void }) {
+	return (
+		<div className='flex items-center justify-between gap-3 rounded-md bg-muted px-3 py-2 text-xs'>
+			<span className='text-muted-foreground'>
+				Custom format <code className='font-mono text-foreground'>{d3Format}</code> can't be edited with the
+				controls.{!onConvert && ' Pick a preset to replace it.'}
+			</span>
+			{onConvert && (
+				<Button type='button' size='sm' variant='outline' onClick={onConvert}>
+					Convert
+				</Button>
+			)}
 		</div>
 	);
 }

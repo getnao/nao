@@ -4,8 +4,6 @@ from typing import Annotated, Literal, NamedTuple
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-DEFAULT_TEST_MODELS = ["openai:gpt-4.1"]
-
 ReasoningEffort = Literal["minimal", "low", "medium", "high", "max"]
 
 
@@ -89,13 +87,22 @@ class TestConfig(BaseModel):
     __test__ = False
 
     models: list[str | TestModelConfig] = Field(
-        default_factory=lambda: list(DEFAULT_TEST_MODELS),
+        default_factory=list,
         description=(
             "The models to run the tests against, in the format 'provider:model_id', "
-            "or as {model, llm_config_id, reasoning_efforts} to select a credential or run several reasoning efforts"
+            "or as {model, llm_config_id, reasoning_efforts} to select a credential or run several reasoning efforts; "
+            "the default chat model of the app when empty"
         ),
     )
     threads: int = Field(default=1, ge=1, description="Number of test runs to execute in parallel")
+    max_concurrent_threads: int | None = Field(
+        default=None,
+        ge=1,
+        description=(
+            "Threads the deployed app runs across all test runs of the project, queuing the runs that do not fit, "
+            "one run at a time when unset; ignored by `nao test`"
+        ),
+    )
     k: int = Field(
         default=1,
         ge=1,

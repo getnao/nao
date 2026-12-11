@@ -97,11 +97,47 @@ jobs:
         if: github.repository == 'getnao/nao'
         runs-on: ubuntu-latest
         timeout-minutes: 10
+        env:
+            DRONE_SSH_VERSION: '1.8.4'
 
         steps:
+            # Same client as docker.yml. The action has no key-exchange input, so this
+            # checks the drone-ssh binary for mlkem768x25519-sha256 and ecdh-sha2-nistp384.
+            # It does not connect and does not print the deploy key.
+            - name: Require hybrid key exchange in drone-ssh
+              run: |
+                  set -euo pipefail
+                  version="${DRONE_SSH_VERSION}"
+                  case "$(uname -m)" in
+                      x86_64 | amd64) arch=amd64 ;;
+                      aarch64 | arm64) arch=arm64 ;;
+                      *)
+                          echo "unsupported architecture: $(uname -m)" >&2
+                          exit 1
+                          ;;
+                  esac
+                  bin="drone-ssh-${version}-linux-${arch}"
+                  url="https://github.com/appleboy/drone-ssh/releases/download/v${version}"
+                  curl -fsSL --retry 5 -o "${bin}" "${url}/${bin}"
+                  curl -fsSL --retry 5 -o checksums.txt "${url}/checksums.txt"
+                  expected="$(awk -v bin="${bin}" '$2 == bin { print $1 }' checksums.txt)"
+                  if [[ -z "${expected}" ]]; then
+                      echo "no checksum for ${bin}" >&2
+                      exit 1
+                  fi
+                  echo "${expected}  ${bin}" | sha256sum -c -
+                  for algo in mlkem768x25519-sha256 ecdh-sha2-nistp384; do
+                      if ! grep -a -q -F "${algo}" "${bin}"; then
+                          echo "drone-ssh ${version} is missing ${algo}" >&2
+                          exit 1
+                      fi
+                      echo "drone-ssh ${version} contains ${algo}"
+                  done
+
             - name: Remove all Docker images on VM
-              uses: appleboy/ssh-action@master
+              uses: appleboy/ssh-action@c4f70287fc37c43b14b30b407224bbbc8e8c6327 # drone-ssh 1.8.4
               with:
+                  version: ${{ env.DRONE_SSH_VERSION }}
                   host: ${{ secrets.VM_HOST }}
                   username: github-actions-demo
                   key: ${{ secrets.PRIVATE_KEY }}

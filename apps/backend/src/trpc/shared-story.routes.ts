@@ -44,12 +44,12 @@ import {
 	executeStoryLiveQuery,
 	getStandaloneStoryLiveQueryData,
 	getStoryQueryData,
-	refreshStoryById,
+	refreshStoryForActivity,
 	resolveRestrictedViewerId,
 } from '../services/live-story';
 import { listShareableGroups } from '../services/project-sharing.service';
 import { filterShareableUserGroupIds } from '../services/shareable-user-groups.service';
-import { listSharedStoriesForViewer, unshareStory } from '../services/shared-story.service';
+import { canUserAccessShare, listSharedStoriesForViewer, unshareStory } from '../services/shared-story.service';
 import {
 	filterOptionsRequestSchema,
 	getStoryFilterOptions,
@@ -64,6 +64,7 @@ import {
 	getStoryQuerySql,
 	getStoryQuerySqlByStoryId,
 } from '../services/story-filters';
+import { readStoryImages } from '../services/story-image';
 import { readStoryMapBoundary } from '../services/story-map-boundary';
 import { assertStoryCanRefresh } from '../services/story-refresh.service';
 import {
@@ -72,11 +73,11 @@ import {
 	saveStoryShareSettings,
 	type ShareActor,
 } from '../services/story-share-settings.service';
-import { hasEffectiveWarehouseRestrictions } from '../services/user-group-context-access.service';
 import { hasUserGroupFeature } from '../services/user-group-feature-access.service';
 import { logAnalyticsEvent } from '../utils/analytics-event';
 import {
 	mapBoundaryKey,
+	requestedStoryImages,
 	STANDALONE_SQL_UNAVAILABLE,
 	storyModelRequest,
 	storyQueryInputs,
@@ -328,6 +329,10 @@ export const sharedStoryRoutes = {
 		.input(z.object({ storyId: z.string(), key: mapBoundaryKey }))
 		.query(({ ctx, input }) => readStoryMapBoundary(ctx.resource.storyId, input.key)),
 
+	getCustomStoryImages: shareAccessProcedure
+		.input(z.object({ storyId: z.string(), sources: requestedStoryImages }))
+		.query(({ ctx, input }) => readStoryImages(ctx.resource.projectId, input.sources)),
+
 	getCustomStoryState: shareAccessProcedure.input(z.object({ storyId: z.string() })).query(async ({ ctx }) => {
 		const shared = ctx.resource;
 		try {
@@ -508,29 +513,23 @@ export const sharedStoryRoutes = {
 			chatId: shared.chatId,
 			trigger: 'manual',
 		});
-		try {
-			return await withKeyedLock(`story:${shared.storyId}`, async () => {
-				const { queryData, queriesRefreshed } = await refreshStoryById(shared.storyId, {
-					billingAccessVerifiedProjectId: shared.projectId,
-				});
-				await storyViewerDataCacheQueries.deleteStoryViewerDataCache(story.id);
-				await activityQueries.completeActivity(activity.id, { queriesRefreshed });
-				logAnalyticsEvent({
-					projectId: shared.projectId,
-					type: 'refresh',
-					assetType: 'story',
-					actorUserId: ctx.user.id,
-					storyId: shared.storyId,
-					chatId: shared.chatId,
-					sharedStoryId: shared.id,
-					metadata: { type: 'refresh', trigger: 'manual', queriesRefreshed },
-				});
-				return { queryData, cachedAt: new Date() };
+		return withKeyedLock(`story:${shared.storyId}`, async () => {
+			const { queryData, queriesRefreshed } = await refreshStoryForActivity(shared.storyId, activity.id, {
+				billingAccessVerifiedProjectId: shared.projectId,
 			});
-		} catch (err) {
-			await activityQueries.failActivity(activity.id, err instanceof Error ? err.message : String(err));
-			throw err;
-		}
+			await storyViewerDataCacheQueries.deleteStoryViewerDataCache(story.id);
+			logAnalyticsEvent({
+				projectId: shared.projectId,
+				type: 'refresh',
+				assetType: 'story',
+				actorUserId: ctx.user.id,
+				storyId: shared.storyId,
+				chatId: shared.chatId,
+				sharedStoryId: shared.id,
+				metadata: { type: 'refresh', trigger: 'manual', queriesRefreshed },
+			});
+			return { queryData, cachedAt: new Date() };
+		});
 	}),
 
 	getSharedStoryInfo: projectProtectedProcedure.input(storyToShareInput).query(async ({ input, ctx }) => {
@@ -589,6 +588,7 @@ export const sharedStoryRoutes = {
 				users: z.array(shareGrantInput).default([]),
 				groups: z.array(shareGrantInput).default([]),
 				notify: z.boolean().default(false),
+				folderId: z.string().nullable().optional(),
 			}),
 		)
 		.mutation(async ({ input, ctx }) => {
@@ -694,27 +694,6 @@ function findStoryToShare(input: StoryToShare): Promise<DBStory | null> {
 	return 'storyId' in input
 		? storyQueries.getStoryById(input.storyId)
 		: storyQueries.getStoryByChatAndSlug(input.chatId, input.storySlug);
-}
-
-async function canUserAccessShare(
-	share: {
-		id: string;
-		visibility: string;
-		userId: string;
-		ownerUserId?: string | null;
-		chatId?: string | null;
-		projectId: string;
-	},
-	userId: string,
-): Promise<boolean> {
-	const canAccessShare =
-		share.visibility !== 'specific' ||
-		share.userId === userId ||
-		(await sharedStoryQueries.canUserAccessSharedStory(share.id, userId));
-	if (!canAccessShare || share.chatId || share.ownerUserId === userId) {
-		return canAccessShare;
-	}
-	return !(await hasEffectiveWarehouseRestrictions(share.projectId, userId));
 }
 
 async function getStoryRefreshAccess(

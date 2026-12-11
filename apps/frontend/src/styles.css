@@ -500,6 +500,51 @@ code.dollar:before {
 	}
 }
 
+/*
+ * Keeps a story's filters in reach while it scrolls; the top padding masks content sliding under the bar.
+ * Small screens wrap the filters onto many rows, so they keep the bar in the flow instead of covering the story.
+ */
+@media (min-width: 768px) and (min-height: 600px) {
+	.story-filter-bar-sticky {
+		position: sticky;
+		top: 0;
+		z-index: 20;
+		margin-top: -1rem;
+		padding-top: 1rem;
+		background: var(--background);
+	}
+}
+
+.story-filter-bar-reveal {
+	display: grid;
+	animation: story-filter-bar-reveal 300ms ease-out;
+}
+
+.story-filter-bar-reveal > * {
+	min-height: 0;
+	animation: story-filter-bar-clip 300ms;
+}
+
+@keyframes story-filter-bar-clip {
+	from,
+	to {
+		overflow: hidden;
+	}
+}
+
+@keyframes story-filter-bar-reveal {
+	from {
+		grid-template-rows: 0fr;
+		margin-bottom: -1rem;
+		opacity: 0;
+	}
+	to {
+		grid-template-rows: 1fr;
+		margin-bottom: 0;
+		opacity: 1;
+	}
+}
+
 .code-query-link {
 	text-decoration: underline;
 	cursor: pointer;
@@ -1204,6 +1249,16 @@ code.dollar:before {
 	direction: ltr;
 }
 
+.katex-display {
+	overflow-x: auto;
+	overflow-y: hidden;
+}
+
+/* dir='auto' wraps each block in a `display: contents` element, which drops Streamdown's space-y margin. */
+.assistant-markdown > [dir]:not(:last-child) > :last-child {
+	margin-block-end: calc(var(--spacing) * 4);
+}
+
 /*
  * Custom story theme. Most slots land through the existing tokens that
  * StoryThemeProvider overrides on its wrapper; these rules cover the slots
@@ -1305,4 +1360,9 @@ code.dollar:before {
 .chart-editor-table th[aria-sort='ascending'] .nao-table-display__sort,
 .chart-editor-table th[aria-sort='descending'] .nao-table-display__sort {
 	opacity: 1;
+}
+
+/* The statement the SQL editor's AI prompt is about to rewrite. */
+.monaco-editor .sql-assist-target {
+	background: color-mix(in oklab, var(--primary) 10%, transparent);
 }

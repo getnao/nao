@@ -8,9 +8,22 @@ import yaml from 'js-yaml';
 import type { App } from '../app';
 import { env } from '../env';
 import { ensureContextRecommendationsScheduleForNewProject } from '../handlers/context-recommendations.handler';
+import * as groupsConfigQueries from '../queries/groups-config.queries';
 import * as projectQueries from '../queries/project.queries';
 import { validateApiKey } from '../services/api-key.service';
+import { GroupsConfigError } from '../services/groups-config.service';
+import {
+	applyProjectGroupsFile,
+	createProjectWithGroupsConfig,
+	validateNewProjectGroupsFile,
+	validateProjectGroupsFile,
+} from '../services/groups-config-apply.service';
 import { createProject, recordProjectDeployment } from '../services/project.service';
+import { listEscapingFileReferences } from '../utils/nao-config-references';
+import { consumeRateLimit } from '../utils/rate-limiter';
+import { reportSecuritySignal } from '../utils/security-signal';
+
+const MAX_REPORTED_FILE_REFERENCES = 10;
 
 export const deployRoutes = async (app: App) => {
 	app.post('/deploy', async (request, reply) => {
@@ -25,6 +38,7 @@ export const deployRoutes = async (app: App) => {
 		}
 		request.actorUserId = apiKey.createdBy;
 		const org = apiKey.organization;
+		consumeRateLimit('deploy', org.id, apiKey.createdBy);
 
 		const file = await request.file();
 		if (!file) {
@@ -57,6 +71,7 @@ export const deployRoutes = async (app: App) => {
 
 			const configContent = fs.readFileSync(configPath, 'utf-8');
 			const config = yaml.load(configContent) as { project_name?: string };
+			reportEscapingFileReferences(config, apiKey.createdBy);
 			const projectName = config?.project_name;
 			if (!projectName) {
 				return reply.status(400).send({ error: 'project_name not found in nao_config.yaml' });
@@ -67,6 +82,8 @@ export const deployRoutes = async (app: App) => {
 			let status: 'created' | 'updated';
 
 			if (existing) {
+				const groupsManaged = await groupsConfigQueries.isGroupsConfigManaged(existing.id);
+				await validateProjectGroupsFile(existing.id, extractDir, groupsManaged);
 				projectId = existing.id;
 				status = 'updated';
 
@@ -76,19 +93,25 @@ export const deployRoutes = async (app: App) => {
 				fs.mkdirSync(existing.path!, { recursive: true });
 				copyDirectoryContents(extractDir, existing.path!);
 				await recordProjectDeployment(projectId);
+				await applyProjectGroupsFile(projectId, existing.path!, apiKey.createdBy);
 			} else {
+				const groupsConfig = await validateNewProjectGroupsFile(org.id, extractDir);
 				const projectId_ = crypto.randomUUID();
 				const projectDir = path.resolve(env.NAO_PROJECTS_DIR, projectId_);
 				fs.mkdirSync(projectDir, { recursive: true });
 				copyDirectoryContents(extractDir, projectDir);
 
-				const project = await createProject({
+				const projectValues = {
+					id: projectId_,
 					name: projectName,
 					type: 'local',
 					path: projectDir,
 					orgId: org.id,
 					deployedAt: new Date(),
-				});
+				} as const;
+				const project = groupsConfig
+					? await createProjectWithGroupsConfig(projectValues, groupsConfig, apiKey.createdBy)
+					: await createProject(projectValues);
 				projectId = project.id;
 				status = 'created';
 
@@ -96,11 +119,28 @@ export const deployRoutes = async (app: App) => {
 			}
 
 			return reply.send({ projectId, projectName, status });
+		} catch (error) {
+			if (error instanceof GroupsConfigError) {
+				return reply.status(400).send({ error: error.message });
+			}
+			throw error;
 		} finally {
 			fs.rmSync(tmpDir, { recursive: true, force: true });
 		}
 	});
 };
+
+/** Deployed as is, as such references are ignored when the config is read. Capped, so one config cannot flood the logs. */
+function reportEscapingFileReferences(config: unknown, userId: string): void {
+	const files = listEscapingFileReferences(config);
+	for (const file of files.slice(0, MAX_REPORTED_FILE_REFERENCES)) {
+		reportSecuritySignal('path-escape', `from_file ${file}`, { userId });
+	}
+	if (files.length > MAX_REPORTED_FILE_REFERENCES) {
+		const remaining = files.length - MAX_REPORTED_FILE_REFERENCES;
+		reportSecuritySignal('path-escape', `from_file: ${remaining} more references`, { userId });
+	}
+}
 
 /**
  * Why the archive cannot become a project folder, if it cannot. Git metadata is refused because the

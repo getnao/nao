@@ -1,42 +1,67 @@
-import { AlertTriangle, FilterX, Info, X } from 'lucide-react';
+import { AlertTriangle, ChartNoAxesColumn, FilterX, Info, ListFilter, X } from 'lucide-react';
 import { format } from 'date-fns';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { isFilterSelectionActive, isValidFilterTextValue } from '@nao/shared/sql-template';
+import type { ComponentProps, ReactNode } from 'react';
 import type { StoryFilterSelection } from '@nao/shared/sql-template';
 import type { DateRange } from 'react-day-picker';
 import type { ParsedFilterBlock, ParsedParameterBlock } from '@nao/shared/story-segments';
 
-import type { SkippedStoryFilter, StoryFilterApi } from '@/hooks/use-story-filters';
+import type { SkippedStoryFilter, StoryFilterApi, UnfilterableCharts } from '@/hooks/use-story-filters';
+import type { FilterSlot } from '@/lib/story-filter-overflow';
 import { DateRangePicker } from '@/components/date-range-picker';
 import { FixInChatButton } from '@/components/fix-in-chat-button';
 import { StoryFilterOptionsSelect } from '@/components/story-filter-options-select';
 import { StoryParameterControl } from '@/components/story-parameter-control';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { useStoryFilterHover } from '@/contexts/story-query-sql';
+import { Skeleton } from '@/components/ui/skeleton';
+import { SimpleTooltip } from '@/components/ui/tooltip';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
+import { useFilterRowOverflow } from '@/hooks/use-filter-row-overflow';
+import { useStoryFilterOptions } from '@/hooks/use-story-filter-options';
+import { cn } from '@/lib/utils';
 
 const PARENT_SELECTION_DEBOUNCE_MS = 300;
 const FILTER_HOVER_INTENT_MS = 250;
+const NO_PARAMETERS: ParsedParameterBlock[] = [];
 
 export function StoryFilterBar({
 	filters,
-	parameters = [],
+	parameters = NO_PARAMETERS,
 	skippedFilters = [],
+	unfilterableCharts,
 	selections,
 	onSelectionChange,
 	onClear,
 	api,
+	className,
 }: {
 	filters: ParsedFilterBlock[];
 	parameters?: ParsedParameterBlock[];
 	skippedFilters?: SkippedStoryFilter[];
+	unfilterableCharts?: UnfilterableCharts;
 	selections: Record<string, StoryFilterSelection>;
 	onSelectionChange: (filterId: string, selection: StoryFilterSelection) => void;
 	onClear: () => void;
 	api?: StoryFilterApi | null;
+	className?: string;
 }) {
 	const [optionErrors, setOptionErrors] = useState<Record<string, string>>({});
+	const [isFoldedMenuOpen, setIsFoldedMenuOpen] = useState(false);
+	const slots = useMemo(() => getFilterSlots(filters, parameters, selections), [filters, parameters, selections]);
+	const hasActiveFilters = slots.some((slot) => slot.isActive);
+	const overflow = useFilterRowOverflow({ slots, showClear: hasActiveFilters });
+	const hasFoldedControls = slots.some((slot) => !overflow.isVisible(slot.id));
+	const isMenuOpen = hasFoldedControls && isFoldedMenuOpen;
+
+	useEffect(() => {
+		if (!hasFoldedControls) {
+			setIsFoldedMenuOpen(false);
+		}
+	}, [hasFoldedControls]);
 
 	useEffect(() => {
 		const filterIds = new Set(filters.map((filter) => filter.id));
@@ -67,43 +92,175 @@ export function StoryFilterBar({
 		return null;
 	}
 
-	const hasActiveFilters = hasActiveSelections(filters, parameters, selections);
+	const controls = [
+		...parameters.map((parameter) => ({
+			id: parameter.id,
+			element: (
+				<StoryParameterControl
+					parameter={parameter}
+					value={
+						typeof selections[parameter.id] === 'string' ? (selections[parameter.id] as string) : undefined
+					}
+					onChange={(value) => onSelectionChange(parameter.id, value)}
+				/>
+			),
+		})),
+		...filters.map((filter) => ({
+			id: filter.id,
+			element: (
+				<StoryFilterControl
+					filter={filter}
+					unfilterableCharts={unfilterableCharts?.[filter.id]}
+					selection={selections[filter.id]}
+					parentSelection={getActiveParentSelection(filter, filters, selections)}
+					onChange={(selection) => onSelectionChange(filter.id, selection)}
+					onOptionError={reportOptionError}
+					api={api}
+				/>
+			),
+		})),
+	];
+	const rowControls = controls.filter((control) => overflow.isVisible(control.id));
+	const foldedControls = controls.filter((control) => !overflow.isVisible(control.id));
+	const foldedOptionFilters = isMenuOpen
+		? []
+		: filters.filter((filter) => !overflow.isVisible(filter.id) && hasOptionsList(filter));
 
 	return (
-		<div className='flex flex-col gap-2'>
-			<div className='nao-filter-bar flex flex-wrap items-end gap-3 rounded-lg border bg-muted/20 p-3'>
-				{parameters.map((parameter) => (
-					<StoryParameterControl
-						key={parameter.id}
-						parameter={parameter}
-						value={
-							typeof selections[parameter.id] === 'string'
-								? (selections[parameter.id] as string)
-								: undefined
-						}
-						onChange={(value) => onSelectionChange(parameter.id, value)}
-					/>
-				))}
-				{filters.map((filter) => (
-					<StoryFilterControl
+		<div className={cn('flex flex-col gap-2', className)}>
+			<div ref={overflow.containerRef} className='nao-filter-bar relative rounded-lg border bg-muted/20 p-3'>
+				<div data-filter-row className='flex flex-wrap items-end gap-3'>
+					{rowControls.map((control) => (
+						<div key={control.id} data-filter-slot={control.id}>
+							{control.element}
+						</div>
+					))}
+					{foldedControls.length > 0 && (
+						<FoldedFiltersMenu
+							count={foldedControls.length}
+							open={isMenuOpen}
+							onOpenChange={setIsFoldedMenuOpen}
+						>
+							{foldedControls.map((control) => (
+								<Fragment key={control.id}>{control.element}</Fragment>
+							))}
+						</FoldedFiltersMenu>
+					)}
+					{hasActiveFilters && <ClearFiltersButton onClick={onClear} />}
+				</div>
+				<RowButtonMeasurements controlCount={controls.length} />
+				{foldedOptionFilters.map((filter) => (
+					<FoldedFilterOptionsCheck
 						key={filter.id}
 						filter={filter}
-						selection={selections[filter.id]}
 						parentSelection={getActiveParentSelection(filter, filters, selections)}
-						onChange={(selection) => onSelectionChange(filter.id, selection)}
 						onOptionError={reportOptionError}
 						api={api}
 					/>
 				))}
-				{hasActiveFilters && (
-					<Button variant='ghost' size='sm' className='nao-filter__clear h-8 gap-1.5' onClick={onClear}>
-						<FilterX className='size-3.5' />
-						Clear
-					</Button>
-				)}
 			</div>
 			<SkippedFiltersNotice skippedFilters={skippedFilters} />
 			<FilterOptionsErrorBanner filters={filters} errors={optionErrors} />
+		</div>
+	);
+}
+
+export function StoryFilterBarPlaceholder({ labels }: { labels: string[] }) {
+	if (labels.length === 0) {
+		return null;
+	}
+	return (
+		<div className='nao-filter-bar flex items-end gap-3 overflow-hidden rounded-lg border bg-muted/20 p-3'>
+			{labels.map((label, index) => (
+				<div key={index} className='nao-filter flex min-w-36 shrink-0 flex-col gap-1'>
+					<span className='nao-label text-xs font-medium text-muted-foreground'>{label}</span>
+					<Skeleton className='h-8 w-full' />
+				</div>
+			))}
+		</div>
+	);
+}
+
+function FoldedFiltersMenu({
+	count,
+	open,
+	onOpenChange,
+	children,
+}: {
+	count: number;
+	open: boolean;
+	onOpenChange: (open: boolean) => void;
+	children: ReactNode;
+}) {
+	return (
+		<Popover open={open} onOpenChange={onOpenChange}>
+			<PopoverTrigger asChild>
+				<FoldedFiltersButton count={count} />
+			</PopoverTrigger>
+			<PopoverContent
+				align='start'
+				className='flex max-h-(--radix-popover-content-available-height) w-auto flex-col gap-3 overflow-y-auto p-3'
+			>
+				{children}
+			</PopoverContent>
+		</Popover>
+	);
+}
+
+/**
+ * A folded filter's control is not mounted while the menu is closed, so this loads its options the
+ * same way (sharing the cached query) to keep a broken filter in the options error banner.
+ */
+function FoldedFilterOptionsCheck({
+	filter,
+	parentSelection,
+	onOptionError,
+	api,
+}: {
+	filter: ParsedFilterBlock;
+	parentSelection?: StoryFilterSelection;
+	onOptionError: (filterId: string, error: string | null) => void;
+	api?: StoryFilterApi | null;
+}) {
+	const debouncedParentSelection = useDebouncedValue(parentSelection, PARENT_SELECTION_DEBOUNCE_MS);
+	const { error } = useStoryFilterOptions({ filter, api, search: '', parentSelection: debouncedParentSelection });
+
+	useEffect(() => {
+		onOptionError(filter.id, error);
+	}, [filter.id, error, onOptionError]);
+
+	return null;
+}
+
+function FoldedFiltersButton({ count, ...props }: { count: number } & ComponentProps<typeof Button>) {
+	return (
+		<Button
+			variant='outline'
+			size='sm'
+			className='nao-filter__control h-8 gap-1.5 bg-background font-normal'
+			{...props}
+		>
+			<ListFilter className='size-3.5' />
+			{`+${count} ${count === 1 ? 'filter' : 'filters'}`}
+		</Button>
+	);
+}
+
+function ClearFiltersButton(props: ComponentProps<typeof Button>) {
+	return (
+		<Button variant='ghost' size='sm' className='nao-filter__clear h-8 gap-1.5' {...props}>
+			<FilterX className='size-3.5' />
+			Clear
+		</Button>
+	);
+}
+
+/** Hidden copies of the row's buttons, so their width is known before deciding what to fold. */
+function RowButtonMeasurements({ controlCount }: { controlCount: number }) {
+	return (
+		<div aria-hidden className='pointer-events-none invisible absolute top-0 left-0 flex'>
+			<FoldedFiltersButton count={controlCount} tabIndex={-1} data-filter-measure='overflow' />
+			<ClearFiltersButton tabIndex={-1} data-filter-measure='clear' />
 		</div>
 	);
 }
@@ -127,24 +284,35 @@ function SkippedFiltersNotice({ skippedFilters }: { skippedFilters: SkippedStory
 	);
 }
 
-function hasActiveSelections(
+function getFilterSlots(
 	filters: ParsedFilterBlock[],
 	parameters: ParsedParameterBlock[],
 	selections: Record<string, StoryFilterSelection>,
-): boolean {
-	const hasFilterSelection = filters.some((filter) => {
-		const selection = selections[filter.id];
-		return typeof selection === 'string' ? Boolean(selection) : Boolean(selection?.some(Boolean));
-	});
-	const hasChangedParameter = parameters.some((parameter) => {
-		const selection = selections[parameter.id];
-		return typeof selection === 'string' && selection !== parameter.defaultValue;
-	});
-	return hasFilterSelection || hasChangedParameter;
+): FilterSlot[] {
+	return [
+		...parameters.map((parameter) => ({
+			id: parameter.id,
+			isActive: isChangedParameter(parameter, selections[parameter.id]),
+		})),
+		...filters.map((filter) => ({ id: filter.id, isActive: hasFilterValue(selections[filter.id]) })),
+	];
+}
+
+function hasOptionsList(filter: ParsedFilterBlock): boolean {
+	return filter.filterType === 'select' || filter.filterType === 'multi_select';
+}
+
+function hasFilterValue(selection: StoryFilterSelection | undefined): boolean {
+	return typeof selection === 'string' ? Boolean(selection) : Boolean(selection?.some(Boolean));
+}
+
+function isChangedParameter(parameter: ParsedParameterBlock, selection: StoryFilterSelection | undefined): boolean {
+	return typeof selection === 'string' && selection !== parameter.defaultValue;
 }
 
 function StoryFilterControl({
 	filter,
+	unfilterableCharts,
 	selection,
 	parentSelection,
 	onChange,
@@ -152,6 +320,7 @@ function StoryFilterControl({
 	api,
 }: {
 	filter: ParsedFilterBlock;
+	unfilterableCharts?: UnfilterableCharts[string];
 	selection: StoryFilterSelection | undefined;
 	parentSelection?: StoryFilterSelection;
 	onChange: (selection: StoryFilterSelection) => void;
@@ -167,7 +336,10 @@ function StoryFilterControl({
 	return (
 		<div className='nao-filter flex min-w-36 flex-col gap-1' data-active={isActive || undefined} {...hoverTarget}>
 			<div className='flex items-center justify-between gap-1'>
-				<span className='nao-label text-xs font-medium text-muted-foreground'>{filter.label}</span>
+				<span className='flex min-w-0 items-center gap-1'>
+					<span className='nao-label text-xs font-medium text-muted-foreground'>{filter.label}</span>
+					{unfilterableCharts && <UnfilterableChartsHint {...unfilterableCharts} />}
+				</span>
 				{isInvalidNumber && <span className='text-xs text-destructive'>Numbers only</span>}
 				{hasSelection && (
 					<button
@@ -180,7 +352,7 @@ function StoryFilterControl({
 					</button>
 				)}
 			</div>
-			{filter.filterType === 'select' || filter.filterType === 'multi_select' ? (
+			{hasOptionsList(filter) ? (
 				<StoryFilterOptionsSelect
 					filter={filter}
 					selection={selection}
@@ -207,6 +379,23 @@ function StoryFilterControl({
 				/>
 			)}
 		</div>
+	);
+}
+
+function UnfilterableChartsHint({ titles, chartCount }: UnfilterableCharts[string]) {
+	const appliedCount = chartCount - titles.length;
+	const description = `Doesn't apply to: ${titles.join(', ')}`;
+	return (
+		<SimpleTooltip content={description}>
+			<button
+				type='button'
+				aria-label={`Applies to ${appliedCount} of ${chartCount} charts. ${description}`}
+				className='inline-flex items-center gap-0.5 rounded-sm px-0.5 text-[10px] tabular-nums text-amber-500 transition-colors'
+			>
+				<ChartNoAxesColumn className='size-3' />
+				{appliedCount}/{chartCount}
+			</button>
+		</SimpleTooltip>
 	);
 }
 
@@ -335,7 +524,8 @@ function FilterOptionsErrorBanner({
 
 /**
  * Tracks the pointer against the control's DOM node: React counts portal content such as an open
- * dropdown as inside the control, so its leave events would keep the charts highlighted.
+ * dropdown as inside the control, so its leave events would keep the charts highlighted. A control
+ * that unmounts while hovered, such as one in a fold menu that closes, releases the highlight.
  */
 function useFilterHoverTarget(filterId: string) {
 	const ref = useRef<HTMLDivElement>(null);
@@ -359,8 +549,9 @@ function useFilterHoverTarget(filterId: string) {
 		return () => {
 			document.removeEventListener('pointermove', clearWhenOutside);
 			document.removeEventListener('pointerdown', clearWhenOutside);
+			setHoveredFilterId((current) => (current === filterId ? null : current));
 		};
-	}, [isHovered, setHoveredFilterId]);
+	}, [filterId, isHovered, setHoveredFilterId]);
 
 	useEffect(() => () => clearTimeout(intentTimer.current), []);
 

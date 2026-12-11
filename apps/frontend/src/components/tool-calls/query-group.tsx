@@ -9,6 +9,7 @@ import { useChatView } from '@/contexts/chat-view';
 import { isReasoningPart, isQueryToolPart } from '@/lib/ai';
 import { getLatestToolActivityLabel } from '@/lib/tool-activity';
 import { useThrottledValue } from '@/hooks/use-throttled-value';
+import { useAppName } from '@/hooks/use-branding';
 import { MIN_TITLE_DISPLAY_MS } from '@/hooks/use-tool-group-summary-title';
 import { getToolCallIds, useExpandOnToolCallReveal } from '@/hooks/use-tool-call-reveal';
 
@@ -69,9 +70,10 @@ const useQueryGroupTitle = (opts: {
 	isExpanded: boolean;
 }): string => {
 	const { parts, queryParts, isLoading, isExpanded } = opts;
+	const appName = useAppName();
 
 	const title = useMemo(() => {
-		const activeLabel = isLoading && !isExpanded ? getLatestToolActivityLabel(parts) : null;
+		const activeLabel = isLoading && !isExpanded ? getLatestToolActivityLabel(parts, appName) : null;
 		const count = queryParts.length;
 		const fullTitle = activeLabel ?? `${isLoading ? 'Running' : 'Ran'} ${count} ${pluralize('query', count)}`;
 		const errorCount = queryParts.filter(hasErrorText).length;
@@ -79,7 +81,7 @@ const useQueryGroupTitle = (opts: {
 			return fullTitle;
 		}
 		return `${fullTitle} (${errorCount} ${pluralize('error', errorCount)})`;
-	}, [parts, queryParts, isLoading, isExpanded]);
+	}, [parts, queryParts, isLoading, isExpanded, appName]);
 
 	return useThrottledValue(title, MIN_TITLE_DISPLAY_MS, isLoading);
 };

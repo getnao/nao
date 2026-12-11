@@ -4,7 +4,12 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
-import { transferProjectAutomationsOfUser } from '../../src/queries/automation.queries';
+import {
+	getAutomationById,
+	listProjectAutomations,
+	markAutomationRunRead,
+	transferProjectAutomationsOfUser,
+} from '../../src/queries/automation.queries';
 
 vi.mock('../../src/db/db', async () => {
 	const { createInMemoryDbWithInlineTransactions } = await import('../helpers/in-memory-db');
@@ -65,5 +70,77 @@ describe('transferProjectAutomationsOfUser', () => {
 			'leaver-run-chat': RECIPIENT_ID,
 			'leaver-own-chat': LEAVER_ID,
 		});
+	});
+});
+
+describe('markAutomationRunRead', () => {
+	const projectId = 'automation-read-project';
+	const userId = 'automation-read-user';
+	const runId = 'automation-read-run';
+
+	beforeAll(async () => {
+		await db.insert(s.user).values({ id: userId, name: 'Reader', email: 'reader@example.com' });
+		await db
+			.insert(s.project)
+			.values({ id: projectId, name: 'Project', type: 'local', path: '/tmp/automation-read' });
+		await db
+			.insert(s.automation)
+			.values({ id: 'read-automation', projectId, userId, title: 'Digest', prompt: 'Run' });
+		await db.insert(s.automationRun).values({ id: runId, automationId: 'read-automation' });
+	});
+
+	afterAll(async () => {
+		await db.delete(s.project).execute();
+		await db.delete(s.user).execute();
+	});
+
+	it.each([
+		{ read: true, isRead: true },
+		{ read: false, isRead: false },
+	])('sets the run read state to $isRead when read is $read', async ({ read, isRead }) => {
+		await expect(markAutomationRunRead(projectId, userId, runId, read)).resolves.toBe(true);
+
+		const [run] = await db.select({ readAt: s.automationRun.readAt }).from(s.automationRun);
+		expect(Boolean(run.readAt)).toBe(isRead);
+	});
+});
+
+describe('automation paused is whether it is on', () => {
+	const projectId = 'automation-paused-project';
+	const userId = 'automation-paused-user';
+
+	beforeAll(async () => {
+		await db.insert(s.user).values({ id: userId, name: 'Owner', email: 'owner@example.com' });
+		await db
+			.insert(s.project)
+			.values({ id: projectId, name: 'Project', type: 'local', path: '/tmp/automation-paused' });
+		await db.insert(s.scheduledJob).values({
+			id: 'paused-automation-job',
+			name: 'automation.run',
+			cron: '0 9 * * *',
+			uniqueKey: 'automation:paused-automation',
+			runAt: new Date('2026-09-28T09:00:00.000Z'),
+			status: 'pending',
+		});
+		await db.insert(s.automation).values({
+			id: 'paused-automation',
+			projectId,
+			userId,
+			title: 'Digest',
+			prompt: 'Run',
+			paused: true,
+			scheduledJobId: 'paused-automation-job',
+		});
+	});
+
+	afterAll(async () => {
+		await db.delete(s.project).execute();
+		await db.delete(s.user).execute();
+		await db.delete(s.scheduledJob).execute();
+	});
+
+	it('stays off when its schedule was put back to pending after a pause during a run', async () => {
+		await expect(getAutomationById('paused-automation')).resolves.toMatchObject({ enabled: false, paused: true });
+		await expect(listProjectAutomations(projectId)).resolves.toEqual([expect.objectContaining({ enabled: false })]);
 	});
 });

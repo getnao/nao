@@ -13,12 +13,9 @@ import {
 	FREE_CUSTOM_USER_GROUP_LIMIT,
 	type GroupShareTargets,
 	isDatabaseContextTableGranted,
-	isMicrosoftEntraGroupId,
-	MAX_PRELOADED_SKILLS,
 	type McpAccess,
 	normalizeDatabaseContextAccess,
 	normalizeFileTreeAccess,
-	normalizeFileTreePath,
 	normalizeMcpAccess,
 	normalizeProjectColumnSecurity,
 	normalizeProjectRowSecurity,
@@ -26,19 +23,12 @@ import {
 	normalizeUserGroupColumnPolicies,
 	normalizeUserGroupRowPolicies,
 	normalizeUserGroupSsoMappings,
-	PROJECT_SHARING_PERMISSIONS,
 	type ProjectColumnSecurity,
 	type ProjectRowSecurity,
-	ROW_SECURITY_COMBINATORS,
-	ROW_SECURITY_MAX_CONDITIONS,
-	ROW_SECURITY_MAX_VALUE_LENGTH,
-	ROW_SECURITY_OPERATORS,
 	rowSecurityTableKey,
+	SEMANTIC_LAYER_MODES,
 	type SkillsAccess,
 	stripRowSecurityWhereClause,
-	TOOL_CALL_DENSITIES,
-	USER_GROUP_FEATURES,
-	USER_ROLES,
 	type UserGroupColumnPolicies,
 	type UserGroupRowPolicies,
 } from '@nao/shared';
@@ -51,11 +41,18 @@ import type { ActivityType } from '../db/abstractSchema';
 import { env, isCloud } from '../env';
 import * as projectQueries from '../queries/project.queries';
 import * as llmConfigQueries from '../queries/project-llm-config.queries';
+import * as storyFolderQueries from '../queries/story-folder.queries';
 import * as storyViewerDataCacheQueries from '../queries/story-viewer-data-cache.queries';
 import * as userGroupQueries from '../queries/user-group.queries';
 import * as impersonationQueries from '../queries/user-group-impersonation.queries';
 import { logActivity } from '../services/activity';
 import { getDocsContextCatalog, getFilesContextCatalog } from '../services/file-tree-catalog.service';
+import {
+	assertGroupsUiManaged,
+	getGroupsConfigStatus,
+	withGroupsConfigLock,
+} from '../services/groups-config-apply.service';
+import { exportGroupsConfig } from '../services/groups-config-export.service';
 import { hasFeature, LICENSE_FEATURES } from '../services/license.service';
 import { setGroupBudget, setGroupSharedBudget } from '../services/member-budget.service';
 import {
@@ -63,6 +60,7 @@ import {
 	previewProjectWideShareRevocation,
 	revokeUnauthorizedProjectWideShares,
 } from '../services/project-sharing.service';
+import { assertShareableUserGroupIds } from '../services/shareable-user-groups.service';
 import {
 	listEffectiveEntraUserGroupMappings,
 	listEffectiveOidcUserGroupMappings,
@@ -80,212 +78,40 @@ import {
 } from '../services/user-group-feature-access.service';
 import { validateWarehouseRowPredicate } from '../services/warehouse-sql.service';
 import { budgetLimitUsdSchema } from '../types/member-budget';
+import {
+	databaseAccessSchema,
+	featureGrantsSchema,
+	fileTreeAccessSchema,
+	groupNameSchema,
+	mcpAccessSchema,
+	preloadedSkillsSchema,
+	projectRowSecuritySchema,
+	projectSharingSchema,
+	shareTargetsSchema,
+	skillsAccessSchema,
+	ssoMappingsSchema,
+	toolCallDensityPolicySchema,
+	updateProjectColumnSecuritySchema,
+	userGroupColumnPoliciesSchema,
+	userGroupRowPoliciesSchema,
+} from '../types/user-group-schemas';
+import { logger, serializeError } from '../utils/logger';
 import { assertMemberBudgetLicensed } from '../utils/member-budget';
 import { parseEntraGroupNaoGroupMapping, parseOidcGroupNaoGroupMapping } from '../utils/sso-group-mapping';
 import { adminProtectedProcedure, projectProtectedProcedure } from './trpc';
 
 const MAX_BULK_MEMBERSHIP_USERS = 1_000;
-const groupNameSchema = z.string().trim().min(1, 'Group name is required.').max(80, 'Group name is too long.');
-const featureGrantsSchema = z.array(z.enum(USER_GROUP_FEATURES)).max(USER_GROUP_FEATURES.length);
-const toolCallDensityPolicySchema = z.object({
-	defaultDensity: z.enum(TOOL_CALL_DENSITIES),
-	canChange: z.boolean(),
+const groupsLockedAdminProcedure = adminProtectedProcedure.use(({ ctx, next }) =>
+	withGroupsConfigLock(ctx.project.id, next),
+);
+const uiManagedGroupsAdminProcedure = groupsLockedAdminProcedure.use(async ({ ctx, next }) => {
+	await handleQuery(() => assertGroupsUiManaged(ctx.project.id));
+	return next();
 });
-const projectSharingSchema = z.enum(PROJECT_SHARING_PERMISSIONS);
-const shareTargetsSchema = z
-	.object({
-		includeOwnGroup: z.boolean(),
-		groupIds: z.array(z.string().min(1)).max(10_000),
-	})
-	.strict();
-const skillNameSchema = z.string().trim().min(1).max(200);
-const preloadedSkillsSchema = z.array(skillNameSchema).max(MAX_PRELOADED_SKILLS);
+const semanticLayerModeSchema = z.enum(SEMANTIC_LAYER_MODES).nullable();
+const storyFolderIdsSchema = z.array(z.string().min(1)).max(1_000);
 const llmConfigIdsSchema = z.array(z.string().min(1)).max(200);
 const llmModelIdsByConfigSchema = z.record(z.string().min(1), z.array(z.string().trim().min(1).max(500)).max(1_000));
-const skillsAccessSchema = z.discriminatedUnion('mode', [
-	z.object({ mode: z.literal('all') }).strict(),
-	z.object({ mode: z.literal('restricted'), skills: z.array(skillNameSchema).max(10_000) }).strict(),
-]);
-const contextNameSchema = z.string().trim().min(1).max(255);
-const databaseContextGrantSchema = z.discriminatedUnion('kind', [
-	z
-		.object({
-			kind: z.literal('schema'),
-			databaseType: contextNameSchema,
-			database: contextNameSchema,
-			schema: contextNameSchema,
-		})
-		.strict(),
-	z
-		.object({
-			kind: z.literal('table'),
-			databaseType: contextNameSchema,
-			database: contextNameSchema,
-			schema: contextNameSchema,
-			table: contextNameSchema,
-		})
-		.strict(),
-]);
-const databaseAccessSchema = z.discriminatedUnion('mode', [
-	z.object({ mode: z.literal('all'), strict: z.boolean().default(true) }).strict(),
-	z
-		.object({
-			mode: z.literal('restricted'),
-			strict: z.boolean().default(true),
-			grants: z.array(databaseContextGrantSchema).max(10_000),
-			patterns: z.array(z.string().max(255)).max(200).default([]),
-		})
-		.strict(),
-]);
-const fileTreePathSchema = z
-	.string()
-	.max(1_024)
-	.refine((value) => normalizeFileTreePath(value) !== null, 'Invalid path.')
-	.transform((value) => normalizeFileTreePath(value)!);
-const fileTreeGrantSchema = z.discriminatedUnion('kind', [
-	z.object({ kind: z.literal('folder'), path: fileTreePathSchema }).strict(),
-	z.object({ kind: z.literal('file'), path: fileTreePathSchema }).strict(),
-]);
-const fileTreeAccessSchema = z.discriminatedUnion('mode', [
-	z.object({ mode: z.literal('all') }).strict(),
-	z.object({ mode: z.literal('restricted'), grants: z.array(fileTreeGrantSchema).max(10_000) }).strict(),
-]);
-const mcpGrantSchema = z.discriminatedUnion('kind', [
-	z.object({ kind: z.literal('server'), server: contextNameSchema }).strict(),
-	z.object({ kind: z.literal('tool'), server: contextNameSchema, tool: contextNameSchema }).strict(),
-]);
-const mcpAccessSchema = z.discriminatedUnion('mode', [
-	z.object({ mode: z.literal('all') }).strict(),
-	z.object({ mode: z.literal('restricted'), grants: z.array(mcpGrantSchema).max(10_000) }).strict(),
-]);
-const ssoIdentifierSchema = z.string().trim().min(1).max(255);
-const ssoMappingsSchema = z
-	.object({
-		version: z.literal(1),
-		providers: z
-			.object({
-				oidc: z.array(ssoIdentifierSchema).max(200),
-				microsoft: z
-					.array(
-						ssoIdentifierSchema.refine(isMicrosoftEntraGroupId, 'Invalid Microsoft Entra group object ID.'),
-					)
-					.max(200),
-			})
-			.strict(),
-		defaultProjectRole: z.enum(USER_ROLES).nullable().optional(),
-	})
-	.strict();
-const rowTableIdentitySchema = z.object({
-	databaseType: contextNameSchema,
-	database: contextNameSchema,
-	schema: contextNameSchema,
-	table: contextNameSchema,
-});
-const projectRowSecuritySchema = z
-	.object({
-		version: z.literal(1),
-		tables: z
-			.array(
-				rowTableIdentitySchema
-					.extend({ constraintColumns: z.array(contextNameSchema).min(1).max(256) })
-					.strict(),
-			)
-			.max(10_000),
-	})
-	.strict();
-const projectColumnSecuritySchema = z
-	.object({
-		version: z.literal(1),
-		tables: z
-			.array(
-				rowTableIdentitySchema
-					.extend({ restrictedColumns: z.array(contextNameSchema).min(1).max(256) })
-					.strict(),
-			)
-			.max(10_000),
-	})
-	.strict();
-const updateProjectColumnSecuritySchema = projectColumnSecuritySchema.extend({
-	expectedCurrent: projectColumnSecuritySchema.optional(),
-});
-const userGroupColumnPoliciesSchema = z
-	.object({
-		version: z.literal(1),
-		policies: z
-			.array(
-				rowTableIdentitySchema.extend({ grantedColumns: z.array(contextNameSchema).min(1).max(256) }).strict(),
-			)
-			.max(10_000),
-	})
-	.strict();
-const rowSecurityConditionSchema = z
-	.object({
-		column: contextNameSchema,
-		operator: z.enum(ROW_SECURITY_OPERATORS),
-		value: z.string().max(ROW_SECURITY_MAX_VALUE_LENGTH).optional(),
-	})
-	.strict()
-	.superRefine((condition, context) => {
-		const needsValue = condition.operator !== 'is-null' && condition.operator !== 'is-not-null';
-		if (needsValue && !condition.value?.trim()) {
-			context.addIssue({ code: 'custom', path: ['value'], message: 'A condition value is required.' });
-		}
-		if (!needsValue && condition.value !== undefined) {
-			context.addIssue({ code: 'custom', path: ['value'], message: 'This operator does not accept a value.' });
-		}
-		if (
-			(condition.operator === 'is-one-of' || condition.operator === 'is-not-one-of') &&
-			condition.value?.split(',').some((item) => !item.trim())
-		) {
-			context.addIssue({
-				code: 'custom',
-				path: ['value'],
-				message: 'Condition lists cannot contain empty values.',
-			});
-		}
-	});
-const rowSecuritySqlPredicateSchema = z
-	.string()
-	.trim()
-	.min(1, 'Enter a WHERE clause.')
-	.max(ROW_SECURITY_MAX_VALUE_LENGTH)
-	.superRefine((value, context) => {
-		if (!value) {
-			return;
-		}
-		if (!/^where\b/i.test(value)) {
-			context.addIssue({ code: 'custom', message: 'Start with WHERE.' });
-		} else if (stripRowSecurityWhereClause(value) === null) {
-			context.addIssue({ code: 'custom', message: 'Enter an expression after WHERE.' });
-		}
-	});
-const userGroupRowPoliciesSchema = z
-	.object({
-		version: z.literal(1),
-		policies: z
-			.array(
-				z.union([
-					rowTableIdentitySchema.extend({ access: z.literal('full') }).strict(),
-					rowTableIdentitySchema
-						.extend({
-							access: z.literal('predicate'),
-							mode: z.literal('guided'),
-							combinator: z.enum(ROW_SECURITY_COMBINATORS),
-							conditions: z.array(rowSecurityConditionSchema).min(1).max(ROW_SECURITY_MAX_CONDITIONS),
-						})
-						.strict(),
-					rowTableIdentitySchema
-						.extend({
-							access: z.literal('predicate'),
-							mode: z.literal('sql'),
-							predicate: rowSecuritySqlPredicateSchema,
-						})
-						.strict(),
-				]),
-			)
-			.max(10_000),
-	})
-	.strict();
 
 async function validateLlmAccess(
 	projectId: string,
@@ -391,6 +217,17 @@ export const userGroupRoutes = {
 		return handleQuery(() => getAvailableUserGroupOverview(ctx.project.id));
 	}),
 
+	configStatus: adminProtectedProcedure.query(async ({ ctx }) => {
+		return getGroupsConfigStatus(ctx.project.id, ctx.project.path);
+	}),
+
+	exportConfig: adminProtectedProcedure.query(async ({ ctx }) => {
+		return {
+			filename: 'groups.yaml',
+			content: await exportGroupsConfig(ctx.project.id),
+		};
+	}),
+
 	effectiveOidcEnvMappings: adminProtectedProcedure.query(async ({ ctx }) => {
 		if (!(await hasFeature(LICENSE_FEATURES.sso))) {
 			throw new TRPCError({ code: 'FORBIDDEN', message: 'SSO requires an Enterprise license.' });
@@ -427,7 +264,7 @@ export const userGroupRoutes = {
 		return handleQuery(() => userGroupQueries.getProjectColumnSecurity(ctx.project.id));
 	}),
 
-	updateColumnSecurity: adminProtectedProcedure
+	updateColumnSecurity: uiManagedGroupsAdminProcedure
 		.input(updateProjectColumnSecuritySchema)
 		.mutation(async ({ ctx, input }) => {
 			const columnSecurity = normalizeProjectColumnSecurity({ version: input.version, tables: input.tables });
@@ -452,14 +289,18 @@ export const userGroupRoutes = {
 		return handleQuery(() => userGroupQueries.getProjectRowSecurity(ctx.project.id));
 	}),
 
-	updateRowSecurity: adminProtectedProcedure.input(projectRowSecuritySchema).mutation(async ({ ctx, input }) => {
-		const rowSecurity = normalizeProjectRowSecurity(input);
-		await assertRowSecurityChangeAllowed(ctx.project.id, rowSecurity);
-		await validateProjectRowSecurityCatalog(requireProjectPath(ctx.project.path), rowSecurity);
-		const updated = await handleQuery(() => userGroupQueries.updateProjectRowSecurity(ctx.project.id, rowSecurity));
-		await storyViewerDataCacheQueries.invalidateProjectViewerCaches(ctx.project.id);
-		return updated;
-	}),
+	updateRowSecurity: uiManagedGroupsAdminProcedure
+		.input(projectRowSecuritySchema)
+		.mutation(async ({ ctx, input }) => {
+			const rowSecurity = normalizeProjectRowSecurity(input);
+			await assertRowSecurityChangeAllowed(ctx.project.id, rowSecurity);
+			await validateProjectRowSecurityCatalog(requireProjectPath(ctx.project.path), rowSecurity);
+			const updated = await handleQuery(() =>
+				userGroupQueries.updateProjectRowSecurity(ctx.project.id, rowSecurity),
+			);
+			await storyViewerDataCacheQueries.invalidateProjectViewerCaches(ctx.project.id);
+			return updated;
+		}),
 
 	docsContextCatalog: adminProtectedProcedure.query(async ({ ctx }) => {
 		return getDocsContextCatalog(requireProjectPath(ctx.project.path));
@@ -469,7 +310,7 @@ export const userGroupRoutes = {
 		return getFilesContextCatalog(requireProjectPath(ctx.project.path));
 	}),
 
-	create: adminProtectedProcedure
+	create: uiManagedGroupsAdminProcedure
 		.input(
 			z.object({
 				name: groupNameSchema,
@@ -492,10 +333,13 @@ export const userGroupRoutes = {
 				llmModelIdsByConfig: llmModelIdsByConfigSchema.default({}),
 				budgetLimitUsd: budgetLimitUsdSchema.optional(),
 				sharedBudgetLimitUsd: budgetLimitUsdSchema.optional(),
+				semanticLayerMode: semanticLayerModeSchema.default(null),
+				storyFolderIds: storyFolderIdsSchema.optional(),
 			}),
 		)
 		.mutation(async ({ ctx, input }) => {
 			await assertGroupBudgetEditable(ctx.project.id, input);
+			await assertTeamFoldersChangeAllowed(ctx.project.id, null, input.storyFolderIds);
 			const llmAccess = await validateLlmAccess(ctx.project.id, input.llmConfigIds, input.llmModelIdsByConfig);
 			const databaseAccess = normalizeDatabaseContextAccess(input.databaseAccess);
 			const docsAccess = normalizeFileTreeAccess(input.docsAccess);
@@ -553,15 +397,24 @@ export const userGroupRoutes = {
 					llmAccess.llmConfigIds,
 					llmAccess.llmModelIdsByConfig,
 				] as const;
+				if (input.semanticLayerMode !== null) {
+					return createUserGroup(
+						...values,
+						rowPoliciesRegistry,
+						columnPoliciesRegistry,
+						input.semanticLayerMode,
+					);
+				}
 				return rowPoliciesRegistry === undefined && columnPoliciesRegistry === undefined
 					? createUserGroup(...values)
 					: createUserGroup(...values, rowPoliciesRegistry, columnPoliciesRegistry);
 			});
+			await saveNewGroupTeamFolders(ctx, group.id, input.storyFolderIds);
 			await saveGroupBudget(ctx.project.id, group.id, input);
 			return group;
 		}),
 
-	update: adminProtectedProcedure
+	update: uiManagedGroupsAdminProcedure
 		.input(
 			z.object({
 				groupId: z.string().min(1),
@@ -585,11 +438,14 @@ export const userGroupRoutes = {
 				llmModelIdsByConfig: llmModelIdsByConfigSchema.optional(),
 				budgetLimitUsd: budgetLimitUsdSchema.optional(),
 				sharedBudgetLimitUsd: budgetLimitUsdSchema.optional(),
+				semanticLayerMode: semanticLayerModeSchema.optional(),
+				storyFolderIds: storyFolderIdsSchema.optional(),
 			}),
 		)
 		.mutation(async ({ ctx, input }) => {
 			await handleQuery(() => assertUserGroupManageable(ctx.project.id, input.groupId));
 			await assertGroupBudgetEditable(ctx.project.id, input);
+			await assertTeamFoldersChangeAllowed(ctx.project.id, input.groupId, input.storyFolderIds);
 			const llmAccess =
 				input.llmConfigIds === undefined
 					? undefined
@@ -655,6 +511,7 @@ export const userGroupRoutes = {
 					showAllSettings: input.showAllSettings,
 					advancedContextExplorer: input.advancedContextExplorer,
 					preloadedSkills: input.preloadedSkills,
+					semanticLayerMode: input.semanticLayerMode,
 					...(databaseAccess === undefined ? {} : { databaseAccess }),
 					...(docsAccess === undefined ? {} : { docsAccess }),
 					...(filesAccess === undefined ? {} : { filesAccess }),
@@ -675,11 +532,30 @@ export const userGroupRoutes = {
 				await storyViewerDataCacheQueries.invalidateProjectViewerCaches(ctx.project.id);
 			}
 			await saveGroupBudget(ctx.project.id, input.groupId, input);
+			await saveGroupTeamFolders(ctx, input.groupId, input.storyFolderIds);
 			await revokeUnauthorizedProjectWideShares(ctx.project.id);
 			return group;
 		}),
 
-	updateLlmAccess: adminProtectedProcedure
+	/** Budgets and team folders are not in groups.yaml, so they stay editable once groups are code-managed. */
+	updateLocalSettings: groupsLockedAdminProcedure
+		.input(
+			z.object({
+				groupId: z.string().min(1),
+				budgetLimitUsd: budgetLimitUsdSchema.optional(),
+				sharedBudgetLimitUsd: budgetLimitUsdSchema.optional(),
+				storyFolderIds: storyFolderIdsSchema.optional(),
+			}),
+		)
+		.mutation(async ({ ctx, input }) => {
+			await handleQuery(() => assertUserGroupManageable(ctx.project.id, input.groupId));
+			await assertGroupBudgetEditable(ctx.project.id, input);
+			await assertTeamFoldersChangeAllowed(ctx.project.id, input.groupId, input.storyFolderIds);
+			await saveGroupBudget(ctx.project.id, input.groupId, input);
+			await saveGroupTeamFolders(ctx, input.groupId, input.storyFolderIds);
+		}),
+
+	updateLlmAccess: groupsLockedAdminProcedure
 		.input(
 			z.object({
 				groupId: z.string().min(1),
@@ -700,14 +576,19 @@ export const userGroupRoutes = {
 			);
 		}),
 
-	delete: adminProtectedProcedure.input(z.object({ groupId: z.string().min(1) })).mutation(async ({ ctx, input }) => {
-		await handleQuery(() => assertUserGroupManageable(ctx.project.id, input.groupId));
-		await handleQuery(() => userGroupQueries.deleteUserGroup(ctx.project.id, input.groupId));
-		await storyViewerDataCacheQueries.invalidateProjectViewerCaches(ctx.project.id);
-		await revokeUnauthorizedProjectWideShares(ctx.project.id);
-	}),
+	delete: uiManagedGroupsAdminProcedure
+		.input(z.object({ groupId: z.string().min(1) }))
+		.mutation(async ({ ctx, input }) => {
+			await handleQuery(() => assertUserGroupManageable(ctx.project.id, input.groupId));
+			await storyViewerDataCacheQueries.invalidateProjectViewerCaches(ctx.project.id);
+			await storyFolderQueries.withProjectFolderLock(ctx.project.id, async () => {
+				await assertNoFolderLeftWithoutGroup(input.groupId);
+				await handleQuery(() => userGroupQueries.deleteUserGroup(ctx.project.id, input.groupId));
+			});
+			await revokeUnauthorizedProjectWideShares(ctx.project.id);
+		}),
 
-	setMembership: adminProtectedProcedure
+	setMembership: uiManagedGroupsAdminProcedure
 		.input(
 			z.object({
 				groupId: z.string().min(1),
@@ -724,7 +605,7 @@ export const userGroupRoutes = {
 			await revokeUnauthorizedProjectWideShares(ctx.project.id);
 		}),
 
-	setMemberships: adminProtectedProcedure
+	setMemberships: uiManagedGroupsAdminProcedure
 		.input(
 			z.object({
 				groupId: z.string().min(1),
@@ -741,6 +622,77 @@ export const userGroupRoutes = {
 			await revokeUnauthorizedProjectWideShares(ctx.project.id);
 		}),
 };
+
+async function saveGroupTeamFolders(
+	ctx: { project: { id: string }; user: { id: string } },
+	groupId: string,
+	storyFolderIds: string[] | undefined,
+): Promise<void> {
+	if (storyFolderIds === undefined) {
+		return;
+	}
+	try {
+		await storyFolderQueries.setGroupTeamFolders(ctx.project.id, groupId, storyFolderIds, ctx.user.id);
+	} catch (error) {
+		if (error instanceof storyFolderQueries.TeamFolderError) {
+			throw new TRPCError({ code: 'BAD_REQUEST', message: error.message });
+		}
+		throw error;
+	}
+}
+
+/** A new group whose folders cannot be saved is removed again, so creating it again does not hit its own name. */
+async function saveNewGroupTeamFolders(
+	ctx: { project: { id: string }; user: { id: string } },
+	groupId: string,
+	storyFolderIds: string[] | undefined,
+): Promise<void> {
+	try {
+		await saveGroupTeamFolders(ctx, groupId, storyFolderIds);
+	} catch (error) {
+		try {
+			await userGroupQueries.deleteUserGroup(ctx.project.id, groupId);
+		} catch (deleteError) {
+			logger.error('Failed to remove a new user group whose team folders could not be saved.', {
+				source: 'system',
+				context: { projectId: ctx.project.id, groupId, error: serializeError(deleteError) },
+			});
+		}
+		throw error;
+	}
+}
+
+/** Like MCP restrictions, taking folders away from a group stays possible without the license. */
+async function assertTeamFoldersChangeAllowed(
+	projectId: string,
+	groupId: string | null,
+	storyFolderIds: string[] | undefined,
+): Promise<void> {
+	if (!storyFolderIds?.length) {
+		return;
+	}
+	const currentFolderIds = groupId ? await storyFolderQueries.listGroupFolderIds(groupId) : [];
+	if (storyFolderIds.every((folderId) => currentFolderIds.includes(folderId))) {
+		return;
+	}
+	if (!(await hasFeature(LICENSE_FEATURES.rowLevelSecurity, { projectId }))) {
+		throw new TRPCError({ code: 'FORBIDDEN', message: 'Team folders require an Enterprise license.' });
+	}
+	if (groupId) {
+		await assertShareableUserGroupIds(projectId, [groupId]);
+	}
+}
+
+/** A team folder without groups would open to the entire project, so its last group cannot just disappear. */
+async function assertNoFolderLeftWithoutGroup(groupId: string): Promise<void> {
+	const folderNames = await storyFolderQueries.listFolderNamesOnlyOwnedByGroup(groupId);
+	if (folderNames.length > 0) {
+		throw new TRPCError({
+			code: 'BAD_REQUEST',
+			message: `This group is the only one with access to ${folderNames.map((name) => `"${name}"`).join(', ')}. Remove these folders from the group in its Folders tab, or give them to another group, before deleting it. Archived folders must be restored first.`,
+		});
+	}
+}
 
 interface GroupBudgetsInput {
 	budgetLimitUsd?: number | null;

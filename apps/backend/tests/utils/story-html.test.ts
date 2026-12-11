@@ -1,7 +1,15 @@
-import { DEFAULT_COLORS } from '@nao/shared';
+import { DEFAULT_COLORS, LINE_MAX_WIDTH, LINE_MIN_WIDTH } from '@nao/shared';
 import { DEFAULT_DARK_STORY_THEME, DEFAULT_STORY_THEME, type StoryThemePair } from '@nao/shared/story-theme';
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 
+vi.mock('../../src/utils/safe-fetch', () => ({
+	safeFetch: vi.fn(async () => {
+		throw new Error('no network in tests');
+	}),
+	parseAndValidateGeoJson: vi.fn(),
+}));
+
+import { closeBrowser, getBrowser } from '../../src/utils/headless-browser';
 import { generateStoryEmailHtml, generateStoryHtml, MAPLIBRE_CSS_URL } from '../../src/utils/story-html';
 
 const CHART_ONE =
@@ -21,6 +29,17 @@ describe('generateStoryHtml incomplete maps', () => {
 		expect(html).not.toContain('Data unavailable');
 	});
 
+	it('names the missing line columns of a lines map', async () => {
+		const html = await generateStoryHtml(
+			{ title: 'Story', code: '<map query_id="q1" map_type="lines" origin_latitude_key="a" title="Flows" />' },
+			null,
+		);
+
+		expect(html).toContain(
+			'missing origin_longitude_key, destination_latitude_key, destination_longitude_key (query: q1)',
+		);
+	});
+
 	it('loads no map library when every map is a placeholder', async () => {
 		const html = await generateStoryHtml(
 			{ title: 'Story', code: '<map query_id="q1" map_type="points" title="Stores" />' },
@@ -30,6 +49,108 @@ describe('generateStoryHtml incomplete maps', () => {
 		expect(html).not.toContain(MAPLIBRE_CSS_URL);
 	});
 });
+
+describe('generateStoryHtml lines maps', () => {
+	const LINES_BLOCK =
+		'<map query_id="q1" map_type="lines" origin_latitude_key="from_lat" origin_longitude_key="from_lng" destination_latitude_key="to_lat" destination_longitude_key="to_lng" width_key="trips" label_key="route" title="Flows" />';
+	const flowData = {
+		q1: {
+			columns: ['route', 'from_lat', 'from_lng', 'to_lat', 'to_lng', 'trips'],
+			data: [
+				{ route: 'Lyon → Grenoble', from_lat: 45.76, from_lng: 4.84, to_lat: 45.19, to_lng: 5.72, trips: 8 },
+				{ route: 'Lyon → Annecy', from_lat: 45.76, from_lng: 4.84, to_lat: 45.9, to_lng: 6.13, trips: 4 },
+			],
+		},
+	};
+
+	it('hands the MapLibre script the lines, lightest first, with their widths, endpoints, legend title, and popups', async () => {
+		const html = await generateStoryHtml({ title: 'Story', code: LINES_BLOCK }, flowData);
+
+		const payload = JSON.parse(decodeAttribute(html.match(/data-map="([^"]*)"/)![1]));
+		expect(payload.type).toBe('lines');
+		expect(payload.legendTitle).toBe('Trips');
+		expect(payload.legend.map((item: { label: string }) => item.label)).toEqual(['4', '5', '8']);
+		expect(payload.endpoints).toHaveLength(3);
+		expect(payload.lines.map((line: { width: number; label: string }) => [line.label, line.width])).toEqual([
+			['Lyon → Annecy', LINE_MIN_WIDTH],
+			['Lyon → Grenoble', LINE_MAX_WIDTH],
+		]);
+	});
+
+	it('draws cased lines and deduplicated endpoint markers in the static SVG', async () => {
+		const html = await generateStoryHtml({ title: 'Story', code: LINES_BLOCK }, flowData, null, [], {
+			staticMaps: true,
+		});
+
+		const casingWidths = [
+			...html.matchAll(/<path d="[^"]+" fill="none" stroke="#ffffff" stroke-width="([\d.]+)"/g),
+		];
+		const strokeWidths = [
+			...html.matchAll(/<path d="[^"]+" fill="none" stroke="(?!#ffffff)[^"]+" stroke-width="([\d.]+)"/g),
+		];
+		const endpoints = [...html.matchAll(/<circle cx="[\d.]+" cy="[\d.]+" r="[\d.]+" fill="#ffffff"/g)];
+		expect(casingWidths).toHaveLength(2);
+		expect(strokeWidths.map((match) => Number(match[1]))).toEqual([LINE_MIN_WIDTH, LINE_MAX_WIDTH]);
+		expect(endpoints).toHaveLength(3);
+		expect(html).toContain('data-leaflet=');
+	});
+
+	it.each([
+		{ variant: 'straight lines', attributes: '', arrowCount: 0 },
+		{ variant: 'curved lines', attributes: ' curved="true"', arrowCount: 2 },
+		{ variant: 'straight lines with arrows', attributes: ' arrows="true"', arrowCount: 2 },
+	])(
+		'draws an arrow on each line of $variant in both the MapLibre payload and the static SVG',
+		async ({ attributes, arrowCount }) => {
+			const code = LINES_BLOCK.replace(' title="Flows"', `${attributes} title="Flows"`);
+
+			const live = await generateStoryHtml({ title: 'Story', code }, flowData);
+			const payload = JSON.parse(decodeAttribute(live.match(/data-map="([^"]*)"/)![1]));
+			const staticHtml = await generateStoryHtml({ title: 'Story', code }, flowData, null, [], {
+				staticMaps: true,
+			});
+
+			expect(payload.lines.flatMap((line: { arrows: unknown[] }) => line.arrows)).toHaveLength(arrowCount);
+			expect(staticHtml.match(/<path d="M[^"]+ Z" fill="(?!none)[^"]+"/g) ?? []).toHaveLength(arrowCount);
+		},
+	);
+});
+
+describe('generateStoryHtml lines spanning more than half the globe', () => {
+	it('keeps every line and arrow of a London hub inside the static SVG', async () => {
+		const code =
+			'<map query_id="q1" map_type="lines" origin_latitude_key="from_lat" origin_longitude_key="from_lng" destination_latitude_key="to_lat" destination_longitude_key="to_lng" arrows="true" title="Hub" />';
+		const london = { from_lat: 51.51, from_lng: -0.13 };
+		const data = {
+			q1: {
+				columns: ['from_lat', 'from_lng', 'to_lat', 'to_lng'],
+				data: [
+					{ ...london, to_lat: 35.68, to_lng: 139.69 },
+					{ ...london, to_lat: -33.87, to_lng: 151.21 },
+					{ ...london, to_lat: 34.05, to_lng: -118.24 },
+				],
+			},
+		};
+
+		const html = await generateStoryHtml({ title: 'Story', code }, data, null, [], { staticMaps: true });
+
+		const [, width] = html.match(/viewBox="0 0 ([\d.]+) [\d.]+"/)!.map(Number);
+		const shapes = [...html.matchAll(/<path d="(M[^"]+)" fill="(?:none|[^"]+)"/g)].map((match) => match[1]);
+		const xs = shapes.flatMap((d) => [...d.matchAll(/[ML]([-\d.]+),/g)].map((match) => Number(match[1])));
+		expect(shapes).toHaveLength(12);
+		expect(Math.min(...xs)).toBeGreaterThanOrEqual(0);
+		expect(Math.max(...xs)).toBeLessThanOrEqual(width);
+	});
+});
+
+function decodeAttribute(value: string): string {
+	return value
+		.replace(/&quot;/g, '"')
+		.replace(/&#x27;/g, "'")
+		.replace(/&lt;/g, '<')
+		.replace(/&gt;/g, '>')
+		.replace(/&amp;/g, '&');
+}
 
 describe('generateStoryHtml grid flattening', () => {
 	it.each([
@@ -94,6 +215,51 @@ describe('generateStoryHtml theme', () => {
 	});
 });
 
+describe('generateStoryHtml table formatting', () => {
+	it('colors the cells a table formatting rule matches', async () => {
+		const code = `<table query_id="q2" formatting='{"orders":{"type":"threshold","operator":">=","value":3,"color":"#123456"}}' />`;
+
+		const html = await generateStoryHtml({ title: 'Story', code }, QUERY_DATA);
+
+		expect(html).toContain('background:#123456');
+	});
+});
+
+describe('generateStoryHtml chart height', () => {
+	it('uses the height from the chart block', async () => {
+		const html = await generateStoryHtml(
+			{
+				title: 'Story',
+				code: `<chart query_id="q2" chart_type="bar" x_axis_key="month" series='[{"data_key":"orders"}]' title="Orders" show_legend="false" height="700" />`,
+			},
+			QUERY_DATA,
+		);
+
+		expect(html).toContain('viewBox="0 0 852 700"');
+	});
+
+	it('expands dense horizontal bar charts automatically without growing small ones', async () => {
+		const denseRows = Array.from({ length: 60 }, (_, index) => ({
+			customer: `Customer ${index + 1}`,
+			orders: index + 1,
+		}));
+		const smallRows = denseRows.slice(0, 6);
+		const code = `<chart query_id="q2" chart_type="horizontal_bar" x_axis_key="customer" series='[{"data_key":"orders"}]' title="Orders" show_legend="false" />`;
+
+		const denseHtml = await generateStoryHtml(
+			{ title: 'Story', code },
+			{ q2: { data: denseRows, columns: ['customer', 'orders'] } },
+		);
+		const smallHtml = await generateStoryHtml(
+			{ title: 'Story', code },
+			{ q2: { data: smallRows, columns: ['customer', 'orders'] } },
+		);
+
+		expect(denseHtml).toContain('viewBox="0 0 852 1160"');
+		expect(smallHtml).toContain('viewBox="0 0 852 479"');
+	});
+});
+
 describe('generateStoryHtml tabs', () => {
 	it('renders each tab as a titled section with its content', async () => {
 		const html = await generateStoryHtml(
@@ -129,7 +295,7 @@ Some details text
 	});
 });
 
-const LEGEND_MARKER = 'gap:16px;padding-top:12px';
+const LEGEND_MARKER = 'flex-wrap:wrap;align-items:center;justify-content:center;gap:6px 16px';
 
 describe('generateStoryHtml chart legend visibility', () => {
 	const chartStory = (chartType: string, attr = '') => ({
@@ -162,3 +328,60 @@ describe('generateStoryHtml chart legend visibility', () => {
 		expect(hidden.html).not.toContain(LEGEND_MARKER);
 	});
 });
+
+const isChromeAvailable = await getBrowser().then(
+	() => true,
+	() => false,
+);
+
+describe.skipIf(!isChromeAvailable)('generateStoryHtml chart legend layout', () => {
+	const PDF_PRINTABLE_WIDTH_PX = 714;
+
+	afterAll(async () => {
+		await closeBrowser();
+	});
+
+	it('keeps every legend entry inside the printed page', async () => {
+		const series = [
+			...Array.from({ length: 8 }, (_, index) => ({
+				data_key: `series_${index}`,
+				label: `Customers who purchased during reporting period ${index}`,
+			})),
+			{ data_key: 'oversized', label: 'unbroken_'.repeat(30) },
+		];
+		const row = Object.fromEntries([['bucket', '0-9'], ...series.map((item, index) => [item.data_key, index])]);
+		const html = await generateStoryHtml(
+			{
+				title: 'Story',
+				code: `<chart query_id="q3" chart_type="bar" x_axis_key="bucket" series='${JSON.stringify(series)}' />`,
+			},
+			{ q3: { columns: Object.keys(row), data: [row] } },
+		);
+
+		const entries = await measureLegendEntries(html, PDF_PRINTABLE_WIDTH_PX);
+
+		expect(entries).toHaveLength(series.length);
+		for (const entry of entries) {
+			expect(entry.left).toBeGreaterThanOrEqual(0);
+			expect(entry.right).toBeLessThanOrEqual(PDF_PRINTABLE_WIDTH_PX);
+			expect(entry.swatchLeft).toBeGreaterThanOrEqual(0);
+		}
+	});
+});
+
+async function measureLegendEntries(html: string, width: number) {
+	const page = await (await getBrowser()).newPage();
+	try {
+		await page.emulateMediaType('print');
+		await page.setViewport({ width, height: 1000 });
+		await page.setContent(html, { waitUntil: 'domcontentloaded' });
+		return await page.$$eval('div[style*="width:8px;height:8px"]', (swatches) =>
+			swatches.map((swatch) => {
+				const entry = swatch.parentElement!.getBoundingClientRect();
+				return { left: entry.left, right: entry.right, swatchLeft: swatch.getBoundingClientRect().left };
+			}),
+		);
+	} finally {
+		await page.close();
+	}
+}

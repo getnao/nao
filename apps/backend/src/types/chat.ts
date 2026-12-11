@@ -1,8 +1,14 @@
 import { ALLOWED_IMAGE_MEDIA_TYPES, MAX_ATTACHMENTS_PER_MESSAGE, MAX_IMAGE_SIZE_MB } from '@nao/shared/attachments';
 import { automationDraftSchema } from '@nao/shared/automation-draft';
+import {
+	CONTEXT_GRAPH_COLOR_MODES,
+	CONTEXT_GRAPH_LENSES,
+	CONTEXT_GRAPH_USAGE_SIGNALS,
+} from '@nao/shared/context-editor';
 import { STORY_BLOCK_PART_KINDS } from '@nao/shared/story-parts';
 import {
 	type CitationData,
+	type ConversationCostTier,
 	type LlmProvider,
 	MAX_CITATION_TEXT_LENGTH,
 	MAX_CITATIONS_PER_MESSAGE,
@@ -106,6 +112,8 @@ export type UIMessage = UIGenericMessage<unknown, MessageCustomDataParts, UITool
 	createdAt?: number;
 	/** Edit/resend version history for a user message turn. */
 	versionInfo?: MessageVersionInfo;
+	/** On a user message, the error of the model request it started when that request failed before any answer. */
+	failedRequestError?: string;
 };
 
 export interface MessageVersionInfo {
@@ -185,6 +193,12 @@ export type TokenCost = {
 export type ContextUsage = {
 	tokensUsed: number;
 	contextWindow: number | null;
+	cost: ConversationCost;
+};
+
+export type ConversationCost = {
+	costUsd: number | null;
+	tier: ConversationCostTier;
 };
 
 /** The onboarding profile passes its tools to `getTools` as extra tools. */
@@ -262,7 +276,7 @@ export type AgentRequest = z.infer<typeof AgentRequestSchema>;
 const contextPathSchema = z.string().max(2_000);
 const testRunIdSchema = z.string().max(100).nullable();
 
-/** What the Context Hub shows beside its chat: a context file, a change, the tests, or a skill with no file. */
+/** What the Context Hub shows beside its chat: a context file, a change, the tests, a skill with no file or the graph. */
 export const shownContextHubPageSchema = z.discriminatedUnion('type', [
 	z.object({ type: z.literal('overview') }),
 	z.object({ type: z.literal('file'), path: contextPathSchema }),
@@ -272,6 +286,13 @@ export const shownContextHubPageSchema = z.discriminatedUnion('type', [
 	z.object({ type: z.literal('skills') }),
 	z.object({ type: z.literal('personal-skill'), name: z.string().max(64) }),
 	z.object({ type: z.literal('share-request'), id: z.string().max(100) }),
+	z.object({
+		type: z.literal('graph'),
+		lens: z.enum(CONTEXT_GRAPH_LENSES),
+		colorMode: z.enum(CONTEXT_GRAPH_COLOR_MODES),
+		signal: z.enum(CONTEXT_GRAPH_USAGE_SIGNALS),
+		selectedId: z.string().max(2_000).nullable(),
+	}),
 ]);
 export type ShownContextHubPage = z.infer<typeof shownContextHubPageSchema>;
 

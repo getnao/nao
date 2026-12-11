@@ -102,6 +102,7 @@ vi.mock('@/main', () => ({
 		},
 		project: {
 			getDatabaseObjects: { queryKey: vi.fn(() => ['database-objects']) },
+			getAgentSettings: { queryOptions: vi.fn(() => ({ queryKey: ['agent-settings'] })) },
 			getLlmAccessReadiness: {
 				queryKey: vi.fn(() => ['llm-access-readiness']),
 				queryOptions: vi.fn(() => ({ queryKey: ['llm-access-readiness'] })),
@@ -138,8 +139,13 @@ vi.mock('@/main', () => ({
 			getForMember: { queryOptions: vi.fn(() => ({ queryKey: ['member-budget-for-member'] })) },
 			setPersonalBudget: { mutationOptions: vi.fn() },
 		},
+		storyFolder: {
+			listTree: { queryOptions: vi.fn(() => ({ queryKey: ['story-folder-tree'] })) },
+			access: { queryKey: vi.fn(() => ['story-folder-access']) },
+		},
 		userGroup: {
 			overview: { queryOptions: vi.fn(), queryKey: vi.fn(() => ['overview']) },
+			configStatus: { queryOptions: vi.fn(() => ({ queryKey: ['config-status'] })) },
 			contextCatalog: { queryOptions: vi.fn(() => ({ queryKey: ['context-catalog'] })) },
 			docsContextCatalog: { queryOptions: vi.fn(() => ({ queryKey: ['docs-context-catalog'] })) },
 			filesContextCatalog: { queryOptions: vi.fn(() => ({ queryKey: ['files-context-catalog'] })) },
@@ -171,7 +177,13 @@ vi.mock('@/main', () => ({
 			create: { mutationOptions: vi.fn() },
 			update: { mutationOptions: vi.fn() },
 			updateLlmAccess: { mutationOptions: vi.fn() },
+			updateLocalSettings: { mutationOptions: vi.fn() },
 			delete: { mutationOptions: vi.fn() },
+		},
+	},
+	trpcClient: {
+		userGroup: {
+			exportConfig: { query: vi.fn() },
 		},
 	},
 }));
@@ -190,6 +202,10 @@ vi.mock('@/components/settings/tool-call-density-slider', () => ({
 			Density slider
 		</button>
 	),
+}));
+vi.mock('@/components/settings/user-group-folders', () => ({
+	listGroupTeamFolderIds: () => [],
+	UserGroupFolders: () => null,
 }));
 vi.mock('@/components/settings/user-group-context-access', () => ({
 	UserGroupDataAccess: ({
@@ -332,6 +348,7 @@ const allUsers = {
 	ssoMappings: EMPTY_USER_GROUP_SSO_MAPPINGS,
 	llmConfigIds: [] as string[],
 	llmModelIdsByConfig: {},
+	semanticLayerMode: null,
 };
 const analysts = {
 	...allUsers,
@@ -460,34 +477,42 @@ beforeEach(() => {
 					? null
 					: queryKey === 'microsoft-config'
 						? false
-						: queryKey === 'column-security' || queryKey === 'row-security'
-							? { version: 1, tables: [] }
-							: queryKey === 'rules-file'
-								? { content: '', hash: 'rules-hash' }
-								: queryKey === 'member-budget-overview'
-									? { period: 'month', defaultLimitUsd: 0, groups: [], members: [] }
-									: queryKey === 'llm-configs'
-										? {
-												projectConfigs: [
-													{
-														id: 'credential-a',
-														name: 'OpenAI production',
-														provider: 'openai',
-														baseUrl: null,
-													},
-													{
-														id: 'credential-b',
-														name: 'OpenAI backup',
-														provider: 'openai',
-														baseUrl: null,
-													},
-												],
-											}
-										: queryKey === 'context-catalog'
-											? { syncState: 'ready', objects: [] }
-											: queryKey === 'docs-context-catalog'
-												? { syncState: 'ready', entries: [] }
-												: overview,
+						: queryKey === 'config-status'
+							? {
+									mode: 'ui',
+									appliedAt: null,
+									lastAttemptFailed: false,
+									errorMessage: null,
+									pendingEmails: [],
+								}
+							: queryKey === 'column-security' || queryKey === 'row-security'
+								? { version: 1, tables: [] }
+								: queryKey === 'rules-file'
+									? { content: '', hash: 'rules-hash' }
+									: queryKey === 'member-budget-overview'
+										? { period: 'month', defaultLimitUsd: 0, groups: [], members: [] }
+										: queryKey === 'llm-configs'
+											? {
+													projectConfigs: [
+														{
+															id: 'credential-a',
+															name: 'OpenAI production',
+															provider: 'openai',
+															baseUrl: null,
+														},
+														{
+															id: 'credential-b',
+															name: 'OpenAI backup',
+															provider: 'openai',
+															baseUrl: null,
+														},
+													],
+												}
+											: queryKey === 'context-catalog'
+												? { syncState: 'ready', objects: [] }
+												: queryKey === 'docs-context-catalog'
+													? { syncState: 'ready', entries: [] }
+													: overview,
 		};
 	});
 	mocks.useMutation.mockReturnValue({
@@ -982,6 +1007,24 @@ describe('ConditionalRulesHelp', () => {
 });
 
 describe('UserGroupEditor', () => {
+	it('disables editing controls when groups.yaml owns the group', () => {
+		render(
+			<UserGroupEditor
+				group={analysts}
+				readOnly
+				activeTab='features'
+				onTabChange={vi.fn()}
+				onCancelNew={vi.fn()}
+				onCreated={vi.fn()}
+				onDeleted={vi.fn()}
+			/>,
+		);
+
+		expect(screen.getByRole('textbox', { name: 'Group name' }).hasAttribute('disabled')).toBe(true);
+		expect(screen.queryByRole('button', { name: 'Delete group' })).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+	});
+
 	it('invalidates effective user access and database objects with user-group queries', async () => {
 		const queryClient = {
 			invalidateQueries: mocks.invalidateQueries,
@@ -1002,6 +1045,7 @@ describe('UserGroupEditor', () => {
 			'Data access',
 			'MCP',
 			'Skills',
+			'Folders',
 			'Budget',
 			'Advanced settings',
 		]);
@@ -1904,6 +1948,21 @@ describe('UserGroupEditor', () => {
 		expect(screen.getByRole('button', { name: 'Strict mode' }).getAttribute('aria-pressed')).toBe('false');
 	});
 
+	it('marks a semantic layer group override as an unsaved Context change', async () => {
+		mockQueries({
+			'agent-settings': {
+				semanticLayer: { mode: 'prioritized' },
+				capabilities: { semanticLayer: true },
+			},
+		});
+		renderEditor('context');
+
+		fireEvent.click(screen.getByRole('combobox', { name: 'Semantic layer' }));
+		fireEvent.click(await screen.findByRole('option', { name: 'Semantics only' }));
+
+		expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy();
+	});
+
 	it('hides actions after refreshed group data matches the draft', () => {
 		const { rerender } = renderEditor();
 		renameGroup('Analytics');
@@ -2015,6 +2074,15 @@ describe('UserGroupEditor', () => {
 				preloadedSkills: ['revenue'],
 			}),
 		).toBe(true);
+		expect(
+			hasUserGroupEditorChanges(group, {
+				name: group.name,
+				featureGrants: group.featureGrants,
+				toolCallDensityPolicy: group.toolCallDensityPolicy,
+				databaseAccess: group.databaseAccess,
+				semanticLayerMode: 'exclusive',
+			}),
+		).toBe(true);
 	});
 });
 
@@ -2058,6 +2126,15 @@ describe('UserGroupUserDetail', () => {
 		expect(screen.getByText('Yes')).toBeTruthy();
 		expect(screen.queryByRole('switch')).toBeNull();
 		expect(screen.queryByText('Density slider')).toBeNull();
+	});
+
+	it('shows effective semantic access from all applicable groups', () => {
+		renderUserDetail({ activeTab: 'context', semanticLayerMode: 'exclusive' });
+
+		expect(screen.getByRole('heading', { name: 'Effective semantic access' })).toBeTruthy();
+		expect(screen.getByText('Semantics only')).toBeTruthy();
+		expect(screen.getByText('Semantic queries allowed')).toBeTruthy();
+		expect(screen.getByText('Warehouse SQL blocked')).toBeTruthy();
 	});
 
 	it('shows only the MCP servers and tools granted to the user', () => {
@@ -2143,6 +2220,7 @@ describe('UserGroupUserDetail', () => {
 					customStoryCreation: false,
 					automationCreation: true,
 					personalSkills: false,
+					sqlEditor: false,
 				},
 				toolCallDensityPolicy: { defaultDensity: 'detailed', canChange: false },
 				databaseAccess: { mode: 'all', strict: false },
@@ -2191,6 +2269,7 @@ describe('UserGroupUserDetail', () => {
 					customStoryCreation: false,
 					automationCreation: false,
 					personalSkills: false,
+					sqlEditor: false,
 				},
 				toolCallDensityPolicy: { defaultDensity: 'compact', canChange: true },
 				databaseAccess: {
@@ -2250,6 +2329,7 @@ describe('UserGroupUserDetail', () => {
 					customStoryCreation: false,
 					automationCreation: false,
 					personalSkills: false,
+					sqlEditor: false,
 				},
 				toolCallDensityPolicy: { defaultDensity: 'detailed', canChange: false },
 				databaseAccess: { mode: 'all', strict: false },
@@ -2611,6 +2691,7 @@ function createUserDetail(
 			projectColumnSecurity={props.projectColumnSecurity ?? EMPTY_PROJECT_COLUMN_SECURITY}
 			securityState={props.securityState ?? 'ready'}
 			onRetrySecurity={props.onRetrySecurity}
+			semanticLayerMode={props.semanticLayerMode}
 			activeTab={activeTab}
 			onTabChange={vi.fn()}
 		/>
@@ -2646,7 +2727,13 @@ function createEffectiveAccess(
 	rowPolicies: ComponentProps<typeof UserGroupUserDetail>['effectiveAccess']['rowPolicies'],
 ): ComponentProps<typeof UserGroupUserDetail>['effectiveAccess'] {
 	return {
-		features: { storyCreation: true, customStoryCreation: false, automationCreation: false, personalSkills: false },
+		features: {
+			storyCreation: true,
+			customStoryCreation: false,
+			automationCreation: false,
+			personalSkills: false,
+			sqlEditor: false,
+		},
 		toolCallDensityPolicy: { defaultDensity: 'compact', canChange: true },
 		databaseAccess: { mode: 'all', strict: true },
 		docsAccess: { mode: 'restricted', grants: [] },

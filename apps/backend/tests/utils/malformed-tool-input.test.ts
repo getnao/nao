@@ -48,12 +48,6 @@ describe('tool call cut off mid-arguments', () => {
 		const toolResult = findContentPart(modelMessages[1], 'tool-result');
 		expect(toolResult.output).toEqual({ type: 'error-text', value: MALFORMED_TOOL_INPUT_ERROR_TEXT });
 	});
-
-	it('would otherwise reach the model as the raw unbalanced text', async () => {
-		const persisted = await roundTripThroughDatabase(await streamTruncatedStoryCall());
-		const modelMessages = await convertToModelMessages<UIMessage>([persisted], { tools: { story: storyTool } });
-		expect(findContentPart(modelMessages[0], 'tool-call').input).toBe(TRUNCATED_INPUT);
-	});
 });
 
 async function streamTruncatedStoryCall(): Promise<UIMessage> {

@@ -36,7 +36,10 @@ export interface AgentProfile {
 	queriesAppDatabase?: boolean;
 	/** Project-defined charts only render in the web client. */
 	supportsCustomCharts?: boolean;
-	/** Leaves the user's memories out of the prompt and skips memory extraction, so the outcome does not depend on who runs it. */
+	/**
+	 * Leaves the user's memories out of the prompt, skips memory extraction and keeps their past chats out of reach, so the
+	 * outcome does not depend on who runs it.
+	 */
 	excludesMemories?: boolean;
 	/** Leaves the published RULES.md out of the prompt, for runs that edit the rules rather than follow them. */
 	excludesUserRules?: boolean;

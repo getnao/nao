@@ -1,6 +1,6 @@
 import { LangfuseSpanProcessor } from '@langfuse/otel';
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http';
-import { resourceFromAttributes } from '@opentelemetry/resources';
+import { detectResources, envDetector, type Resource, resourceFromAttributes } from '@opentelemetry/resources';
 import { BatchSpanProcessor, NodeTracerProvider, type SpanProcessor } from '@opentelemetry/sdk-trace-node';
 
 import { env } from './env';
@@ -43,10 +43,7 @@ const spanProcessors: SpanProcessor[] = [
 
 if (spanProcessors.length > 0) {
 	const tracerProvider = new NodeTracerProvider({
-		resource: resourceFromAttributes({
-			'service.name': env.OTEL_SERVICE_NAME,
-			'service.version': env.APP_VERSION,
-		}),
+		resource: buildTelemetryResource(),
 		spanProcessors,
 	});
 	tracerProvider.register();
@@ -77,6 +74,18 @@ export async function flushTelemetry(): Promise<void> {
 	} catch {
 		// Flushing traces must never block or fail shutdown.
 	}
+}
+
+/**
+ * Reads OTEL_RESOURCE_ATTRIBUTES, so a deployment can tag its spans (e.g. deployment.environment.name, which
+ * backends such as Datadog use as the environment). The service name and version set by nao take precedence.
+ */
+export function buildTelemetryResource(): Resource {
+	const configuredResource = resourceFromAttributes({
+		'service.name': env.OTEL_SERVICE_NAME,
+		'service.version': env.APP_VERSION,
+	});
+	return detectResources({ detectors: [envDetector] }).merge(configuredResource);
 }
 
 export function onlyAppSpans(processor: SpanProcessor): SpanProcessor {

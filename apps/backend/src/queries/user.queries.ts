@@ -4,6 +4,7 @@ import { and, count, eq, gt, inArray, isNotNull, isNull, lt, ne, or, sql } from 
 
 import s, { NewAccount, NewUser, User } from '../db/abstractSchema';
 import { db } from '../db/db';
+import { rows, runStepsInTransaction, write } from '../db/query-steps';
 import { takeFirstOrThrow } from '../utils/queries';
 
 export const userMemberStatus = sql<MemberStatus>`case when ${s.user.requiresPasswordReset} then 'invited' else 'active' end`;
@@ -103,6 +104,33 @@ export const isUserConfinedToOrganization = async (userId: string, orgId: string
 	return !foreignProjectMembership;
 };
 
+/**
+ * Signup screening holds an account by deactivating it as of its creation; any other deactivation
+ * comes later, so it is never mistaken for a hold.
+ */
+const isHeldSignup = eq(s.user.deactivatedAt, s.user.createdAt);
+
+/** Held accounts by id; `afterId` is the last account of the previous page. */
+export const listHeldSignups = async (limit: number, afterId?: string) => {
+	return db
+		.select({ id: s.user.id, email: s.user.email })
+		.from(s.user)
+		.where(and(isHeldSignup, afterId ? gt(s.user.id, afterId) : undefined))
+		.orderBy(s.user.id)
+		.limit(limit)
+		.execute();
+};
+
+export const releaseHeldSignup = async (userId: string): Promise<boolean> => {
+	const released = await db
+		.update(s.user)
+		.set({ deactivatedAt: null })
+		.where(and(eq(s.user.id, userId), isHeldSignup))
+		.returning({ id: s.user.id })
+		.execute();
+	return released.length > 0;
+};
+
 export const isUserDeactivated = async (userId: string): Promise<boolean> => {
 	const [user] = await db
 		.select({ deactivatedAt: s.user.deactivatedAt })
@@ -190,10 +218,10 @@ export const updateGitlabToken = async (userId: string, token: string | null): P
 };
 
 export const createUser = async (user: NewUser, account: NewAccount): Promise<User> => {
-	return await db.transaction(async (tx) => {
-		user.messagingProviderCode = createMessagingProviderCode();
-		const [created] = await tx.insert(s.user).values(user).returning().execute();
-		await tx.insert(s.account).values(account).execute();
+	user.messagingProviderCode = createMessagingProviderCode();
+	return runStepsInTransaction(function* () {
+		const [created] = yield* rows((executor) => executor.insert(s.user).values(user).returning());
+		yield* write((executor) => executor.insert(s.account).values(account));
 		return created;
 	});
 };

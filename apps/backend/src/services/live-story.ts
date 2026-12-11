@@ -20,6 +20,7 @@ import { queryAppDb } from '../agents/tools/query-app-db';
 import { LiveCustomStoryNarrativesPrompt, LiveStoryRefreshPrompt } from '../components/ai/live-story-refresh-prompt';
 import type { DBStoryDataCache, DBStoryViewerDataCache } from '../db/abstractSchema';
 import { renderToMarkdown } from '../lib/markdown';
+import * as activityQueries from '../queries/activity.queries';
 import * as chatQueries from '../queries/chat.queries';
 import * as executeSqlQueries from '../queries/execute-sql.queries';
 import * as projectQueries from '../queries/project.queries';
@@ -28,6 +29,7 @@ import * as storyQueries from '../queries/story.queries';
 import * as storyFileQueries from '../queries/story-file.queries';
 import * as storyViewerDataCacheQueries from '../queries/story-viewer-data-cache.queries';
 import type { StoryQuerySources } from '../types/story-cache';
+import type { StoryRefreshStep } from '../types/story-monitoring';
 import type { ChatlessToolContext, QueryResult, ToolContext } from '../types/tools';
 import { convertToTokenUsage } from '../utils/ai';
 import { describeError, logger } from '../utils/logger';
@@ -44,8 +46,11 @@ import {
 } from '../utils/story-query-data';
 import {
 	buildViewerSafeStorySource,
+	extractProseBlocks,
+	extractStoryLayout,
 	extractStructureTokens,
 	markViewerRestricted,
+	type ProseBlock,
 	stripHardcodedFilterOptions,
 	stripViewerSensitiveTagCopy,
 } from '../utils/story-structure';
@@ -69,7 +74,12 @@ import {
 } from './story-sql-queries';
 import { getActiveGroupImpersonation } from './user-group-availability.service';
 import { hasEffectiveWarehouseRestrictions } from './user-group-context-access.service';
-import { executeWarehouseSql, validateWarehouseSql, WarehouseSqlError } from './warehouse-sql.service';
+import {
+	buildWarehouseSqlOptions,
+	executeWarehouseSql,
+	validateWarehouseSql,
+	WarehouseSqlError,
+} from './warehouse-sql.service';
 
 const MAX_RENDERED_ROWS = 60;
 
@@ -79,6 +89,9 @@ interface StoryRefreshTarget {
 	projectId: string;
 	userId: string;
 	chatId: string | null;
+	storyId?: string;
+	activityId?: string;
+	onStep?: (step: StoryRefreshStep) => void;
 }
 
 /** The user whose access a story's queries run with, in the story's project and chat, if any. */
@@ -119,7 +132,7 @@ export async function executeLiveQuery(
 	queryId: string,
 	options: LiveQueryOptions = {},
 ): Promise<StoryQueryResult> {
-	const query = await storyQueries.getSqlQueryById(chatId, queryId);
+	const { [queryId]: query } = await storyQueries.getSqlQueriesByIds(chatId, new Set([queryId]));
 	if (!query) {
 		throw new Error(`Query ${queryId} not found in chat ${chatId}`);
 	}
@@ -137,9 +150,17 @@ export async function executeStoryLiveQuery(
 		resolveStoryQueryScope(story),
 	]);
 	if (!query) {
+		await assertViewerMayReadSavedRows(scope, options.viewerUserId);
 		return resultOrStoredRows(scope, {}, queryId);
 	}
 	return executeSingleStoryQuery(scope, queryId, query, options);
+}
+
+/** Saved rows were read with the owner's access, so a viewer whose warehouse access is restricted never gets them. */
+async function assertViewerMayReadSavedRows(scope: StoryQueryScope, viewerUserId: string | undefined): Promise<void> {
+	if (scope.chatId && (await resolveRestrictedViewerId(scope.chatId, viewerUserId))) {
+		throw new Error(STORY_QUERY_ACCESS_DENIED_MESSAGE);
+	}
 }
 
 /** A query the scope could not run, e.g. one reading the app database without admin access, shows its saved rows. */
@@ -164,6 +185,9 @@ export interface RefreshResult {
 
 interface StoryRefreshOptions {
 	billingAccessVerifiedProjectId?: string;
+	/** The activity recording this refresh, which its model calls are billed to. */
+	activityId?: string;
+	onStep?: (step: StoryRefreshStep) => void;
 }
 
 interface ViewerStoryRefreshOptions extends StoryRefreshOptions {
@@ -195,6 +219,26 @@ export async function refreshStoryById(storyId: string, options: StoryRefreshOpt
 	return { queryData, narratives, queriesRefreshed };
 }
 
+/** Refreshes a story and closes its `story.refreshed` activity with the steps the monitoring panel shows. */
+export async function refreshStoryForActivity(
+	storyId: string,
+	activityId: string,
+	options: Pick<StoryRefreshOptions, 'billingAccessVerifiedProjectId'> = {},
+): Promise<RefreshResult> {
+	const steps: StoryRefreshStep[] = [];
+	try {
+		const result = await refreshStoryById(storyId, { ...options, activityId, onStep: (step) => steps.push(step) });
+		await activityQueries.completeActivity(activityId, { queriesRefreshed: result.queriesRefreshed, steps });
+		return result;
+	} catch (error) {
+		await activityQueries.failActivity(activityId, error instanceof Error ? error.message : String(error), {
+			queriesRefreshed: 0,
+			steps,
+		});
+		throw error;
+	}
+}
+
 async function refreshStory(
 	story: StoryQueryOrigin,
 	options: StoryRefreshOptions = {},
@@ -215,13 +259,21 @@ async function refreshStory(
 		renderSql: stripSqlFilterBlocks,
 		semanticBindings: semanticBindingsFromCode(version.code),
 		billingAccessVerifiedProjectId: options.billingAccessVerifiedProjectId,
+		onStep: options.onStep,
 	});
 	if (Object.keys(freshData).length === 0) {
 		return unrefreshedResult(story, queryIds, version.code);
 	}
 	const cachedData = await withKeptQueryData(story, queryIds, freshData);
 	const queryData = pickQueryData(cachedData, queryIds);
-	const target = { projectId: scope.projectId, userId: scope.ownerId, chatId: story.chatId };
+	const target = {
+		projectId: scope.projectId,
+		userId: scope.ownerId,
+		chatId: story.chatId,
+		storyId: story.id,
+		activityId: options.activityId,
+		onStep: options.onStep,
+	};
 	const code = await refreshDynamicCode(story.id, target, version, queryData);
 	const generatedNarratives =
 		version.isLiveTextDynamic && version.format === 'custom'
@@ -575,7 +627,7 @@ export async function refreshStoryForViewer(
 			: {};
 	const queryData = Object.fromEntries([...queryIds].map((id) => [id, freshData[id] ?? ACCESS_DENIED_RESULT]));
 	const readableData = omitAccessDeniedQueries(queryData);
-	const target = { projectId: scope.projectId, userId: viewerUserId, chatId: story.chatId };
+	const target = { projectId: scope.projectId, userId: viewerUserId, chatId: story.chatId, storyId: story.id };
 	const [code, narratives] = await Promise.all([
 		buildViewerStoryCode(target, version, queryIds, readableData),
 		buildViewerNarratives(target, version, readableData),
@@ -730,6 +782,7 @@ interface StoryQueryExecutionOptions {
 	billingAccessVerifiedProjectId?: string;
 	/** A failing query comes back with its `error` instead of failing every query of the story. */
 	isolateQueryFailures?: boolean;
+	onStep?: (step: StoryRefreshStep) => void;
 }
 
 /**
@@ -799,18 +852,43 @@ export async function executeStoryQueries(
 		return executeLocalSql(sql, executionContext.toolContext);
 	};
 
-	const entries = await Promise.all(
+	const settled = await Promise.allSettled(
 		Object.keys(sqlQueries)
 			.filter((queryId) => runnableIds.has(queryId))
 			.map(async (queryId) => {
-				const result = run(queryId, new Set());
+				const result = timeQueryStep(queryId, run(queryId, new Set()), options.onStep);
 				return [
 					queryId,
 					await (options.isolateQueryFailures ? result.catch(toFailedQueryResult) : result),
 				] as const;
 			}),
 	);
-	return Object.fromEntries(entries);
+	return Object.fromEntries(settled.map(unwrapSettled));
+}
+
+/** Every query settles before a failure surfaces, so each one reports its step. */
+function unwrapSettled<T>(result: PromiseSettledResult<T>): T {
+	if (result.status === 'rejected') {
+		throw result.reason;
+	}
+	return result.value;
+}
+
+async function timeQueryStep(
+	queryId: string,
+	result: Promise<ExecutedQueryResult>,
+	onStep: ((step: StoryRefreshStep) => void) | undefined,
+): Promise<ExecutedQueryResult> {
+	const startedAt = Date.now();
+	const step = { id: queryId, kind: 'query' as const };
+	try {
+		const settled = await result;
+		onStep?.({ ...step, status: 'completed', durationMs: Date.now() - startedAt, rows: settled.data.length });
+		return settled;
+	} catch (error) {
+		onStep?.({ ...step, status: 'failed', durationMs: Date.now() - startedAt, error: describeError(error) });
+		throw error;
+	}
 }
 
 interface RunnableQueryRules {
@@ -991,24 +1069,6 @@ export async function resolveRawSqlDatabaseType(
 	return dialect.toLowerCase();
 }
 
-function buildWarehouseSqlOptions(
-	executionContext: RawSqlExecutionOptions['executionContext'],
-	databaseId: string | undefined,
-) {
-	const context = executionContext.toolContext;
-	return {
-		projectFolder: context.projectFolder,
-		databaseId,
-		envVars: context.envVars,
-		warehouseAccessToken: context.warehouseAccessToken,
-		enforceExcludedColumns: executionContext.enforceExcludedColumns,
-		tableAccess: context.warehouseTableAccess,
-		columnSecurity: context.warehouseColumnSecurity,
-		rowSecurity: context.warehouseRowSecurity ?? { enforced: false },
-		queryTag: context.sqlQueryTag,
-	};
-}
-
 function memoizeCatalog(executionContext: StoryExecutionContext): CatalogLoader {
 	let catalog: ReturnType<CatalogLoader> | null = null;
 	return () => {
@@ -1174,9 +1234,14 @@ async function keepCurrentTextOnFailure<T>(
 	rewriteText: () => Promise<T>,
 	currentText: () => Promise<T>,
 ): Promise<T> {
+	const startedAt = Date.now();
+	const step = { id: 'narrative', kind: 'narrative' as const };
 	try {
-		return await rewriteText();
+		const text = await rewriteText();
+		target.onStep?.({ ...step, status: 'completed', durationMs: Date.now() - startedAt });
+		return text;
 	} catch (error) {
+		target.onStep?.({ ...step, status: 'failed', durationMs: Date.now() - startedAt, error: describeError(error) });
 		logger.warn(`Live story text refresh failed, keeping the current text: ${describeError(error)}`, {
 			source: 'system',
 			projectId: target.projectId,
@@ -1282,6 +1347,8 @@ async function generateLiveStoryOutput<T>(
 		projectId: target.projectId,
 		userId: target.userId,
 		chatId: target.chatId,
+		storyId: target.storyId,
+		activityId: target.activityId,
 		llmProvider: provider,
 		llmModelId: model.model.modelId,
 		llmConfigId,
@@ -1388,8 +1455,29 @@ function preservesStoryStructure(
 		: extractHeadingTokens(candidateCode);
 	return (
 		JSON.stringify(originalStructure) === JSON.stringify(candidateStructure) &&
-		JSON.stringify(originalHeadings) === JSON.stringify(candidateHeadings)
+		JSON.stringify(originalHeadings) === JSON.stringify(candidateHeadings) &&
+		(allowDisplayCopyChanges || keepsOwnerProse(originalCode, candidateCode))
 	);
+}
+
+/**
+ * The owner's text was written or approved by a person: a refresh may update its figures, but not add paragraphs,
+ * move them, or put figures into a paragraph that had none. Any other rewrite keeps the current text.
+ */
+function keepsOwnerProse(originalCode: string, candidateCode: string): boolean {
+	if (JSON.stringify(extractStoryLayout(originalCode)) !== JSON.stringify(extractStoryLayout(candidateCode))) {
+		return false;
+	}
+	const candidateBlocks = extractProseBlocks(candidateCode);
+	return extractProseBlocks(originalCode).every((block, index) => !addsFigures(block, candidateBlocks[index]));
+}
+
+function addsFigures(original: ProseBlock, candidate: ProseBlock): boolean {
+	return !containsDigit(original.text) && containsDigit(candidate.text);
+}
+
+function containsDigit(text: string): boolean {
+	return /\d/.test(text);
 }
 
 function extractHeadingTokens(code: string): string[] {

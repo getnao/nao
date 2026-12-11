@@ -38,10 +38,12 @@ export function ProjectRowSecurity({
 	objects,
 	catalogState = 'ready',
 	onRetryCatalog,
+	managedInCode = false,
 }: {
 	objects: DatabaseContextObject[];
 	catalogState?: 'loading' | 'error' | 'ready';
 	onRetryCatalog?: () => void;
+	managedInCode?: boolean;
 }) {
 	const rowSecurity = useQuery(trpc.userGroup.rowSecurity.queryOptions());
 	const license = useLicenseFeatures();
@@ -116,30 +118,38 @@ export function ProjectRowSecurity({
 		<>
 			<SettingsCard
 				title='Row-level security'
-				description='Limit which rows each group can access. Select fields for row filters, such as company_id or region; these fields stay visible, and allowed values are set per group in Data access.'
+				description={
+					managedInCode
+						? 'Tables whose rows are filtered per group, defined in protected_tables.rows of groups.yaml.'
+						: 'Limit which rows each group can access. Select fields for row filters, such as company_id or region; these fields stay visible, and allowed values are set per group in Data access.'
+				}
 				action={!isLicensed ? <UpgradeToEnterprise /> : undefined}
 				unstyled
 			>
 				{!isLicensed && registry.tables.length > 0 && (
 					<p className='text-xs text-muted-foreground'>
-						Queries on tables with record rules are blocked until the license is restored. Remove tables to
-						unblock them.
+						Queries on tables with record rules are blocked until the license is restored.{' '}
+						{managedInCode
+							? 'Remove them from protected_tables.rows to unblock them.'
+							: 'Remove tables to unblock them.'}
 					</p>
 				)}
-				<div className='flex items-center justify-between gap-3'>
-					<Badge variant='secondary' className='shrink-0'>
-						{registry.tables.length} {registry.tables.length === 1 ? 'table' : 'tables'} · {columnCount}{' '}
-						{columnCount === 1 ? 'rule field' : 'rule fields'}
-					</Badge>
-					<Button
-						type='button'
-						disabled={!isLicensed || rowSecurity.isLoading || rowSecurity.isError}
-						onClick={openAddDialog}
-					>
-						<Plus />
-						Add table
-					</Button>
-				</div>
+				{!managedInCode && (
+					<div className='flex items-center justify-between gap-3'>
+						<Badge variant='secondary' className='shrink-0'>
+							{registry.tables.length} {registry.tables.length === 1 ? 'table' : 'tables'} · {columnCount}{' '}
+							{columnCount === 1 ? 'rule field' : 'rule fields'}
+						</Badge>
+						<Button
+							type='button'
+							disabled={!isLicensed || rowSecurity.isLoading || rowSecurity.isError}
+							onClick={openAddDialog}
+						>
+							<Plus />
+							Add table
+						</Button>
+					</div>
+				)}
 				<div className='overflow-hidden rounded-lg border' role='region' aria-label='Tables with record rules'>
 					{rowSecurity.isLoading ? (
 						<StatusRow status='Loading security settings...' />
@@ -148,6 +158,8 @@ export function ProjectRowSecurity({
 							status='Failed to load security settings'
 							onRetry={() => void rowSecurity.refetch()}
 						/>
+					) : registry.tables.length === 0 && managedInCode ? (
+						<StatusRow status='No tables in protected_tables.rows.' />
 					) : registry.tables.length === 0 ? (
 						<div className='flex flex-col items-center gap-2 px-4 py-8 text-center'>
 							<p className='text-sm font-medium'>No record access rules</p>
@@ -176,6 +188,7 @@ export function ProjectRowSecurity({
 									)}
 									unavailable={unavailableByTable.get(rowSecurityTableKey(definition))}
 									editDisabled={!isLicensed}
+									readOnly={managedInCode}
 									onEdit={() => openEditDialog(definition)}
 									onRemove={() => setRemoveTarget(definition)}
 								/>
@@ -337,6 +350,7 @@ function ProtectedTableSummary({
 	object,
 	unavailable,
 	editDisabled,
+	readOnly,
 	onEdit,
 	onRemove,
 }: {
@@ -344,6 +358,7 @@ function ProtectedTableSummary({
 	object?: DatabaseContextObject;
 	unavailable?: SensitiveTableDefinition;
 	editDisabled: boolean;
+	readOnly: boolean;
 	onEdit: () => void;
 	onRemove: () => void;
 }) {
@@ -381,29 +396,31 @@ function ProtectedTableSummary({
 					</p>
 				)}
 			</div>
-			<div className='flex shrink-0 items-center gap-1'>
-				<Button
-					type='button'
-					size='icon-sm'
-					variant='ghost'
-					className='rounded-full'
-					aria-label={`Edit ${definition.table}`}
-					disabled={editDisabled}
-					onClick={onEdit}
-				>
-					<Pencil />
-				</Button>
-				<Button
-					type='button'
-					size='icon-sm'
-					variant='ghost'
-					className='rounded-full'
-					aria-label={`Remove ${definition.table}`}
-					onClick={onRemove}
-				>
-					<Trash2 />
-				</Button>
-			</div>
+			{!readOnly && (
+				<div className='flex shrink-0 items-center gap-1'>
+					<Button
+						type='button'
+						size='icon-sm'
+						variant='ghost'
+						className='rounded-full'
+						aria-label={`Edit ${definition.table}`}
+						disabled={editDisabled}
+						onClick={onEdit}
+					>
+						<Pencil />
+					</Button>
+					<Button
+						type='button'
+						size='icon-sm'
+						variant='ghost'
+						className='rounded-full'
+						aria-label={`Remove ${definition.table}`}
+						onClick={onRemove}
+					>
+						<Trash2 />
+					</Button>
+				</div>
+			)}
 		</div>
 	);
 }
@@ -841,7 +858,7 @@ function SensitiveTableRow({
 	);
 }
 
-function StatusRow({ status, onRetry }: { status: string; onRetry?: () => void }) {
+export function StatusRow({ status, onRetry }: { status: string; onRetry?: () => void }) {
 	return (
 		<div className='flex min-h-10 items-center gap-2 p-3 text-sm text-muted-foreground'>
 			<span className='min-w-0 flex-1'>{status}</span>

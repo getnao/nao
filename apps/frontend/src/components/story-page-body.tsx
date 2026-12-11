@@ -84,7 +84,7 @@ export function StoryPageBody({
 		const codeDraft = editor.codeDraft;
 		return (
 			<>
-				<div className='flex-1 min-h-0 pb-[var(--story-bottom-inset,0px)]'>
+				<div className='flex-1 min-h-0 pb-[var(--ask-bar-inset,0px)]'>
 					<StoryCodeView
 						code={codeDraft}
 						codeRef={editor.codeViewRef}

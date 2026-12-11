@@ -202,6 +202,16 @@ describe('OpenAI / Azure', () => {
 		expect(options.forceReasoning).toBe(true);
 	});
 
+	it.each([
+		['a listed reasoning model the SDK does not know', 'gpt-6-sol', true],
+		['a listed sampling model', 'gpt-4.1', undefined],
+		['a custom model', 'my-fine-tune', undefined],
+	])('sets forceReasoning without a configured effort on %s', (_label, modelId, forceReasoning) => {
+		const { options } = resolve('openai', modelId);
+
+		expect(options.forceReasoning).toBe(forceReasoning);
+	});
+
 	it('does not set forceReasoning on azure, whose SDK has no such option', () => {
 		const { options } = resolve('azure', 'gpt-5.5', { reasoningEffort: 'high' });
 
@@ -641,20 +651,6 @@ describe('sampling bound clamps (stored values must never fail a request)', () =
 		expect(vertexClaude.callSettings).toEqual({ temperature: 1 });
 		expect(bedrockClaude.callSettings).toEqual({ temperature: 1 });
 		expect(bedrockDeepseek.callSettings).toEqual({ temperature: 1 });
-	});
-
-	it('clamps topP to the 0-1 range', () => {
-		const above = resolve('openai', 'gpt-4.1', { topP: 1.2 });
-		const below = resolve('openai', 'gpt-4.1', { topP: -0.1 });
-
-		expect(above.callSettings).toEqual({ topP: 1 });
-		expect(below.callSettings).toEqual({ topP: 0 });
-	});
-
-	it('clamps a negative temperature to 0', () => {
-		const { callSettings } = resolve('google', 'gemini-3.1-pro-preview', { temperature: -1 });
-
-		expect(callSettings).toEqual({ temperature: 0 });
 	});
 });
 

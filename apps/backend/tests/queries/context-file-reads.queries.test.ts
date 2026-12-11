@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
-import { getContextFileReads } from '../../src/queries/context-file-reads.queries';
+import { getContextFileReads, getContextToolCalls } from '../../src/queries/context-file-reads.queries';
 
 vi.mock('../../src/db/db', async () => {
 	const { createInMemoryDb } = await import('../helpers/in-memory-db');
@@ -22,18 +22,19 @@ interface ReadPart {
 	filePath: string;
 	toolName?: string;
 	toolState?: string;
+	toolOutput?: unknown;
 	createdAt?: Date;
 	isForked?: boolean;
 	source?: 'test';
 }
 
+beforeAll(seedReads);
+
+afterAll(() => {
+	db.$client.close();
+});
+
 describe('getContextFileReads', () => {
-	beforeAll(seedReads);
-
-	afterAll(() => {
-		db.$client.close();
-	});
-
 	it('counts the reads and chats of each file in users’ chats since the date, most read first', async () => {
 		expect(await getContextFileReads(PROJECT_ID, SINCE, 10)).toEqual([
 			{ filePath: 'RULES.md', readCount: 3 },
@@ -43,6 +44,26 @@ describe('getContextFileReads', () => {
 
 	it('keeps the most read files up to the limit', async () => {
 		expect(await getContextFileReads(PROJECT_ID, SINCE, 1)).toEqual([{ filePath: 'RULES.md', readCount: 3 }]);
+	});
+});
+
+describe('getContextToolCalls', () => {
+	it('returns the context tool calls of users’ chats, with the output only of the tools listing files', async () => {
+		const calls = await getContextToolCalls(PROJECT_ID, SINCE);
+
+		expect(calls).toHaveLength(5);
+		expect(calls).toContainEqual({
+			chatId: 'chat-a',
+			toolName: 'read',
+			toolInput: { file_path: 'RULES.md' },
+			toolOutput: null,
+		});
+		expect(calls).toContainEqual({
+			chatId: 'chat-b',
+			toolName: 'grep',
+			toolInput: { file_path: '/docs/grepped.md' },
+			toolOutput: { matches: [{ path: '/docs/orders.md' }] },
+		});
 	});
 });
 
@@ -62,13 +83,18 @@ async function seedReads() {
 	await db.insert(s.contextRecommendationRun).values({ projectId: PROJECT_ID, chatId: 'chat-analysis' });
 
 	const parts: ReadPart[] = [
-		{ chatId: 'chat-a', filePath: 'RULES.md' },
+		{ chatId: 'chat-a', filePath: 'RULES.md', toolOutput: { content: 'the whole file' } },
 		{ chatId: 'chat-a', filePath: 'RULES.md' },
 		{ chatId: 'chat-b', filePath: 'RULES.md' },
 		{ chatId: 'chat-b', filePath: '/docs/orders.md' },
 		{ chatId: 'chat-b', filePath: '/docs/old.md', createdAt: new Date('2026-09-01T00:00:00Z') },
 		{ chatId: 'chat-b', filePath: '/docs/failed.md', toolState: 'output-error' },
-		{ chatId: 'chat-b', filePath: '/docs/grepped.md', toolName: 'grep' },
+		{
+			chatId: 'chat-b',
+			filePath: '/docs/grepped.md',
+			toolName: 'grep',
+			toolOutput: { matches: [{ path: '/docs/orders.md' }] },
+		},
 		{ chatId: 'chat-b', filePath: '/docs/forked.md', isForked: true },
 		{ chatId: 'chat-test', filePath: '/docs/test.md', source: 'test' },
 		{ chatId: 'chat-analysis', filePath: '/docs/analysis.md' },
@@ -96,6 +122,7 @@ async function insertReadPart(id: string, part: ReadPart) {
 		toolCallId: `${id}-call`,
 		toolState: part.toolState ?? 'output-available',
 		toolInput: { file_path: part.filePath },
+		toolOutput: part.toolOutput,
 		createdAt: part.createdAt ?? RECENT,
 	} as typeof s.messagePart.$inferInsert);
 }

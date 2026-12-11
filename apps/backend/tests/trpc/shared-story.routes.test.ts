@@ -14,13 +14,11 @@ const mocks = vi.hoisted(() => ({
 	getStoryOwnerId: vi.fn(),
 	deleteStoryViewerDataCache: vi.fn(),
 	startStoryRefreshActivity: vi.fn(),
-	completeActivity: vi.fn(),
-	failActivity: vi.fn(),
 	getLatestStoryRefreshFailure: vi.fn(),
 	executeLiveQuery: vi.fn(),
 	executeStoryLiveQuery: vi.fn(),
 	getStoryQueryData: vi.fn(),
-	refreshStoryById: vi.fn(),
+	refreshStoryForActivity: vi.fn(),
 	assertProjectCloudBillingAccess: vi.fn(),
 	logAnalyticsEvent: vi.fn(),
 	resolveUserGroupAccess: vi.fn(),
@@ -30,8 +28,6 @@ vi.mock('../../src/auth', () => ({ getAuth: vi.fn() }));
 vi.mock('../../src/db/db', () => ({ db: {} }));
 vi.mock('../../src/queries/activity.queries', () => ({
 	startStoryRefreshActivity: mocks.startStoryRefreshActivity,
-	completeActivity: mocks.completeActivity,
-	failActivity: mocks.failActivity,
 	getLatestStoryRefreshFailure: mocks.getLatestStoryRefreshFailure,
 }));
 vi.mock('../../src/queries/chat.queries', () => ({
@@ -59,6 +55,7 @@ vi.mock('../../src/queries/story-viewer-data-cache.queries', () => ({
 vi.mock('../../src/queries/story-folder.queries', () => ({}));
 vi.mock('../../src/services/activity', () => ({ logActivity: vi.fn() }));
 vi.mock('../../src/services/cloud-billing-access.service', () => ({
+	resolveSeatedProjectRole: async (_project: unknown, _userId: string, role: unknown) => role,
 	assertOrganizationCloudBillingAccess: vi.fn(),
 	assertProjectCloudBillingAccess: mocks.assertProjectCloudBillingAccess,
 }));
@@ -66,7 +63,7 @@ vi.mock('../../src/services/live-story', () => ({
 	executeLiveQuery: mocks.executeLiveQuery,
 	executeStoryLiveQuery: mocks.executeStoryLiveQuery,
 	getStoryQueryData: mocks.getStoryQueryData,
-	refreshStoryById: mocks.refreshStoryById,
+	refreshStoryForActivity: mocks.refreshStoryForActivity,
 }));
 vi.mock('../../src/services/shareable-user-groups.service', () => ({
 	filterShareableUserGroupIds: vi.fn(async (_projectId: string, groupIds: string[]) => groupIds),
@@ -179,7 +176,7 @@ describe('storyShare.getLiveQueryData', () => {
 		await expect(
 			createCaller('recipient-1').storyShare.getLiveQueryData({ storyId: 'story-1', queryId: 'q_customers' }),
 		).resolves.toEqual({ data: [{ n: 100 }], columns: ['n'] });
-		expect(mocks.assertProjectCloudBillingAccess).toHaveBeenCalledWith('project-1');
+		expect(mocks.assertProjectCloudBillingAccess).toHaveBeenCalledWith('project-1', 'recipient-1');
 		expect(mocks.executeLiveQuery).toHaveBeenCalledWith('chat-1', 'q_customers', {
 			billingAccessVerifiedProjectId: 'project-1',
 			storyCode: expect.any(String),
@@ -239,7 +236,7 @@ describe('shared Story manual refresh', () => {
 			queryData: { query_orders: { columns: ['id'], data: [{ id: 1 }] } },
 			cachedAt: new Date('2026-09-12T10:00:00.000Z'),
 		});
-		mocks.refreshStoryById.mockResolvedValue({
+		mocks.refreshStoryForActivity.mockResolvedValue({
 			queryData: { query_orders: { columns: ['id'], data: [{ id: 1 }] } },
 			queriesRefreshed: 1,
 		});
@@ -341,7 +338,7 @@ describe('shared Story manual refresh', () => {
 			code: 'FORBIDDEN',
 		});
 
-		expect(mocks.refreshStoryById).not.toHaveBeenCalled();
+		expect(mocks.refreshStoryForActivity).not.toHaveBeenCalled();
 		expect(mocks.startStoryRefreshActivity).not.toHaveBeenCalled();
 	});
 
@@ -352,16 +349,16 @@ describe('shared Story manual refresh', () => {
 			'Cloud billing access is restricted',
 		);
 
-		expect(mocks.assertProjectCloudBillingAccess).toHaveBeenCalledWith('project-1');
-		expect(mocks.refreshStoryById).not.toHaveBeenCalled();
+		expect(mocks.assertProjectCloudBillingAccess).toHaveBeenCalledWith('project-1', 'owner-1');
+		expect(mocks.refreshStoryForActivity).not.toHaveBeenCalled();
 		expect(mocks.startStoryRefreshActivity).not.toHaveBeenCalled();
 	});
 
 	it('lets the owner refresh using the owner execution principal', async () => {
 		await createCaller('owner-1').storyShare.refreshData({ storyId: 'story-1' });
 
-		expect(mocks.assertProjectCloudBillingAccess).toHaveBeenCalledWith('project-1');
-		expect(mocks.refreshStoryById).toHaveBeenCalledWith('story-1', {
+		expect(mocks.assertProjectCloudBillingAccess).toHaveBeenCalledWith('project-1', 'owner-1');
+		expect(mocks.refreshStoryForActivity).toHaveBeenCalledWith('story-1', 'activity-1', {
 			billingAccessVerifiedProjectId: 'project-1',
 		});
 		expect(mocks.startStoryRefreshActivity).toHaveBeenCalledWith({
@@ -371,7 +368,6 @@ describe('shared Story manual refresh', () => {
 			chatId: 'chat-1',
 			trigger: 'manual',
 		});
-		expect(mocks.completeActivity).toHaveBeenCalledWith('activity-1', { queriesRefreshed: 1 });
 		expect(mocks.deleteStoryViewerDataCache).toHaveBeenCalledWith('story-1');
 		expect(mocks.logAnalyticsEvent).toHaveBeenCalledWith(expect.objectContaining({ actorUserId: 'owner-1' }));
 	});
@@ -384,7 +380,7 @@ describe('shared Story manual refresh', () => {
 			queryData: { query_orders: { columns: ['id'], data: [{ id: 1 }] } },
 		});
 
-		expect(mocks.refreshStoryById).toHaveBeenCalledWith('story-1', {
+		expect(mocks.refreshStoryForActivity).toHaveBeenCalledWith('story-1', 'activity-1', {
 			billingAccessVerifiedProjectId: 'project-1',
 		});
 		expect(mocks.startStoryRefreshActivity).toHaveBeenCalledWith(
@@ -395,26 +391,23 @@ describe('shared Story manual refresh', () => {
 	it('lets an admin trigger an owner-scoped refresh while recording the admin actor', async () => {
 		await createCaller('admin-1').storyShare.refreshData({ storyId: 'story-1' });
 
-		expect(mocks.assertProjectCloudBillingAccess).toHaveBeenCalledWith('project-1');
-		expect(mocks.refreshStoryById).toHaveBeenCalledWith('story-1', {
+		expect(mocks.assertProjectCloudBillingAccess).toHaveBeenCalledWith('project-1', 'admin-1');
+		expect(mocks.refreshStoryForActivity).toHaveBeenCalledWith('story-1', 'activity-1', {
 			billingAccessVerifiedProjectId: 'project-1',
 		});
 		expect(mocks.startStoryRefreshActivity).toHaveBeenCalledWith(expect.objectContaining({ userId: 'owner-1' }));
-		expect(mocks.completeActivity).toHaveBeenCalledWith('activity-1', { queriesRefreshed: 1 });
 		expect(mocks.logAnalyticsEvent).toHaveBeenCalledWith(expect.objectContaining({ actorUserId: 'admin-1' }));
 	});
 
-	it('fails the activity and rethrows the original refresh error', async () => {
+	it('rethrows the original refresh error', async () => {
 		const refreshError = new Error('Warehouse unavailable');
-		mocks.refreshStoryById.mockRejectedValueOnce(refreshError);
+		mocks.refreshStoryForActivity.mockRejectedValueOnce(refreshError);
 
 		await expect(createCaller('owner-1').storyShare.refreshData({ storyId: 'story-1' })).rejects.toMatchObject({
 			message: 'Warehouse unavailable',
 			cause: refreshError,
 		});
 
-		expect(mocks.failActivity).toHaveBeenCalledWith('activity-1', 'Warehouse unavailable');
-		expect(mocks.completeActivity).not.toHaveBeenCalled();
 		expect(mocks.logAnalyticsEvent).not.toHaveBeenCalled();
 	});
 });

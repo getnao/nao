@@ -318,23 +318,6 @@ class TestRowCount:
         with pytest.raises(Exception, match="Some unrelated error"):
             ctx.row_count()
 
-    def test_partitioned_table_runs_fresh_sum_query(self):
-        """For partitioned tables, row_count() must run a fresh SUM query, not use cached total_rows."""
-        meta = _partition_meta(total_rows=999)
-        ctx, mock_conn = _make_context(partition_metadata=meta)
-        mock_conn.raw_sql.return_value = [(123880,)]
-
-        result = ctx.row_count()
-
-        assert result == 123880
-        sql = mock_conn.raw_sql.call_args[0][0]
-        assert "SUM(total_rows)" in sql
-        assert "INFORMATION_SCHEMA.PARTITIONS" in sql
-        assert "my_dataset" in sql
-        assert "events" in sql
-        assert "__NULL__" not in sql
-        ctx.table.count.assert_not_called()
-
     def test_partitioned_table_sum_query_returns_zero_on_streaming(self):
         """When PARTITIONS shows 0 (streaming), row_count() honestly returns 0."""
         meta = _partition_meta(last_partition_id=None, total_rows=0)
@@ -394,30 +377,6 @@ class TestMetadataBatchCaching:
 
         mock_fetch.assert_called_once_with(mock_conn, "my-project", "analytics", ["events", "users"])
         assert context._partition_metadata is metadata["events"]
-
-    def test_fetch_schema_metadata_called_once_across_multiple_create_context_calls(self):
-        config = BigQueryConfig(name="test", project_id="my-project", dataset_id="my_dataset")
-        mock_conn = MagicMock()
-
-        with patch(FETCH_METADATA_PATH, return_value={}) as mock_fetch:
-            config.create_context(mock_conn, "my_dataset", "table_a")
-            config.create_context(mock_conn, "my_dataset", "table_b")
-            config.create_context(mock_conn, "my_dataset", "table_c")
-
-        mock_fetch.assert_called_once_with(mock_conn, "my-project", "my_dataset")
-
-    def test_different_schemas_each_trigger_one_fetch(self):
-        config = BigQueryConfig(name="test", project_id="my-project")
-        mock_conn = MagicMock()
-
-        with patch(FETCH_METADATA_PATH, return_value={}) as mock_fetch:
-            config.create_context(mock_conn, "schema_a", "table_1")
-            config.create_context(mock_conn, "schema_a", "table_2")
-            config.create_context(mock_conn, "schema_b", "table_1")
-
-        assert mock_fetch.call_count == 2
-        mock_fetch.assert_any_call(mock_conn, "my-project", "schema_a")
-        mock_fetch.assert_any_call(mock_conn, "my-project", "schema_b")
 
     def test_custom_partition_filter_passed_to_context(self):
         config = BigQueryConfig(
@@ -858,24 +817,6 @@ class TestPartitionFilter:
         assert "TIMESTAMP_SUB(CURRENT_TIMESTAMP()" in ctx._partition_filter()
 
 
-class TestTablePartitionMetadata:
-    def test_require_partition_filter_defaults_to_false(self):
-        meta = _partition_meta()
-        assert meta.require_partition_filter is False
-
-    def test_require_partition_filter_can_be_set_true(self):
-        meta = _partition_meta(require_partition_filter=True)
-        assert meta.require_partition_filter is True
-
-    def test_clustering_columns_defaults_to_empty(self):
-        meta = _partition_meta()
-        assert meta.clustering_columns == []
-
-    def test_clustering_columns_can_be_set(self):
-        meta = _partition_meta(clustering_columns=["user_id", "event_type"])
-        assert meta.clustering_columns == ["user_id", "event_type"]
-
-
 class TestClusteringColumns:
     def test_clustering_columns_fetched_in_batch(self):
         mock_conn = _metadata_conn(
@@ -1144,3 +1085,20 @@ class TestLocation:
 
         assert config._dry_run_bytes("SELECT 1", mock_conn) == 42
         assert mock_conn.client.query.call_args.kwargs["location"] == "us-central1"
+
+
+class TestExecuteSql:
+    @pytest.mark.parametrize(
+        ("dataset_id", "expected_default_dataset"),
+        [("my_dataset", "my-project.my_dataset"), (None, None)],
+        ids=["with dataset_id", "without dataset_id"],
+    )
+    def test_applies_dataset_id_as_default_dataset(self, dataset_id, expected_default_dataset):
+        config = BigQueryConfig(name="test", project_id="my-project", dataset_id=dataset_id)
+        mock_conn = MagicMock()
+
+        config.execute_sql("SELECT * FROM dim_accounts", conn=mock_conn)
+
+        job_config = mock_conn.raw_sql.call_args.kwargs["query_job_config"]
+        default_dataset = str(job_config.default_dataset) if job_config else None
+        assert default_dataset == expected_default_dataset

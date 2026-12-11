@@ -1,21 +1,29 @@
 import '../../src/env';
 
 import { eq } from 'drizzle-orm';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
 import { queryAllProvidersCostsSince } from '../../src/queries/budget.queries';
 import {
+	createChat,
+	createForkedChat,
 	getChat,
 	getChatMessages,
 	getLatestContextEditChatId,
+	getPastChatSummary,
 	getQueryResultByQueryId,
 	listGroupedChats,
+	type PastChatFilters,
+	saveEditedMessage,
+	searchPastChats,
 	softDeleteChat,
 	upsertMessage,
 } from '../../src/queries/chat.queries';
+import type { UIMessagePart } from '../../src/types/chat';
 import { QUERY_RESULT_PREVIEW_ROWS } from '../../src/utils/query-result-preview';
+import { failInsertsInto } from '../helpers/in-memory-db';
 
 vi.mock('../../src/db/db', async () => {
 	const { createInMemoryDbWithInlineTransactions } = await import('../helpers/in-memory-db');
@@ -101,6 +109,148 @@ describe('large query results', () => {
 	});
 });
 
+describe('a chat of several turns', () => {
+	const chatId = 'several-turns-chat';
+
+	beforeAll(async () => {
+		await db.insert(s.user).values({ id: 'several-turns-user', name: 'User', email: 'several-turns@example.com' });
+		await db.insert(s.project).values({ id: 'several-turns-project', name: 'Sales', type: 'local', path: '/tmp' });
+		await db
+			.insert(s.chat)
+			.values({ id: chatId, userId: 'several-turns-user', projectId: 'several-turns-project', title: 'Sales' });
+		const turns = [
+			{ id: 'question', role: 'user', texts: ['How did sales do?'] },
+			{ id: 'replaced-answer', role: 'assistant', texts: ['Replaced'] },
+			{ id: 'answer', role: 'assistant', texts: ['Sales grew', 'by 4%'] },
+		] as const;
+		for (const [index, turn] of turns.entries()) {
+			await upsertMessage({
+				id: turn.id,
+				chatId,
+				role: turn.role,
+				parts: turn.texts.map((text) => ({ type: 'text', text })),
+			});
+			await db
+				.update(s.chatMessage)
+				.set({ createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, index)) })
+				.where(eq(s.chatMessage.id, turn.id));
+		}
+		await db.update(s.chatMessage).set({ supersededAt: new Date() }).where(eq(s.chatMessage.id, 'replaced-answer'));
+		await db.insert(s.messageFeedback).values({ messageId: 'answer', vote: 'up' });
+	});
+
+	it('loads the active messages in order with their parts in order', async () => {
+		const [chat] = await getChat(chatId, { includeFeedback: true });
+		const messages = await getChatMessages(chatId);
+
+		for (const loaded of [chat?.messages, messages]) {
+			expect(loaded?.map((message) => [message.id, message.parts.map(textOf)])).toEqual([
+				['question', ['How did sales do?']],
+				['answer', ['Sales grew', 'by 4%']],
+			]);
+		}
+		expect(chat?.messages[1].feedback).toMatchObject({ vote: 'up' });
+	});
+
+	it('leaves the feedback out unless asked for', async () => {
+		const [chat] = await getChat(chatId);
+
+		expect(chat?.messages[1].feedback).toBeUndefined();
+	});
+});
+
+describe('a request that failed before any answer', () => {
+	const chatId = 'failed-request-chat';
+
+	beforeAll(async () => {
+		await db
+			.insert(s.user)
+			.values({ id: 'failed-request-user', name: 'User', email: 'failed-request@example.com' });
+		await db.insert(s.project).values({ id: 'failed-request-project', name: 'Sales', type: 'local', path: '/tmp' });
+		await db
+			.insert(s.chat)
+			.values({ id: chatId, userId: 'failed-request-user', projectId: 'failed-request-project', title: 'Sales' });
+		const turns = [
+			{ id: 'image-question', role: 'user', parts: [{ type: 'text', text: 'whats this' }] },
+			{ id: 'rejected', role: 'assistant', parts: [{ type: 'step-start' }], error: 'No image input' },
+			{ id: 'tool-question', role: 'user', parts: [{ type: 'text', text: 'Sales?' }] },
+			{ id: 'partial', role: 'assistant', parts: [{ type: 'text', text: 'Looking' }], error: 'Timed out' },
+		] as const;
+		for (const [index, turn] of turns.entries()) {
+			await upsertMessage({
+				id: turn.id,
+				chatId,
+				role: turn.role,
+				parts: [...turn.parts],
+				error: 'error' in turn ? turn.error : undefined,
+			});
+			await db
+				.update(s.chatMessage)
+				.set({ createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, index)) })
+				.where(eq(s.chatMessage.id, turn.id));
+		}
+	});
+
+	it('flags the user message that started it, not one whose answer had begun', async () => {
+		const [chat] = await getChat(chatId);
+		const messages = await getChatMessages(chatId);
+
+		for (const loaded of [chat?.messages, messages]) {
+			expect(loaded?.filter((message) => message.failedRequestError).map((message) => message.id)).toEqual([
+				'image-question',
+			]);
+			expect(loaded?.[0].failedRequestError).toBe('No image input');
+		}
+	});
+
+	it('stays flagged in a fork of the chat', async () => {
+		const fork = await createForkedChat(
+			{ userId: 'failed-request-user', projectId: 'failed-request-project', title: 'Fork' },
+			await getChatMessages(chatId),
+		);
+
+		const forkedMessages = await getChatMessages(fork.id);
+
+		expect(forkedMessages.map((message) => message.failedRequestError)).toEqual([
+			'No image input',
+			undefined,
+			undefined,
+			undefined,
+		]);
+	});
+});
+
+describe('story calls saved without a story id', () => {
+	const chatId = 'pinned-story-chat';
+
+	beforeAll(async () => {
+		await db.insert(s.user).values({ id: 'pinned-story-user', name: 'User', email: 'pinned-story@example.com' });
+		await db.insert(s.project).values({ id: 'pinned-story-project', name: 'Sales', type: 'local', path: '/tmp' });
+		await db
+			.insert(s.chat)
+			.values({ id: chatId, userId: 'pinned-story-user', projectId: 'pinned-story-project', title: 'Sales' });
+		await db.insert(s.story).values({ id: 'pinned-story-id', chatId, slug: 'sales', title: 'Sales' });
+		await upsertMessage({
+			chatId,
+			role: 'assistant',
+			parts: [
+				storyPart('this-chat-call', { id: 'sales' }),
+				storyPart('other-chat-call', { id: 'sales', story_chat_id: 'another-chat' }),
+			],
+		});
+	});
+
+	it('gets the id of the story of its chat when it is loaded', async () => {
+		const [chat] = await getChat(chatId);
+		const messages = await getChatMessages(chatId);
+
+		for (const parts of [chat?.messages[0].parts, messages[0].parts]) {
+			expect(parts?.[0]).toMatchObject({ output: { story_id: 'pinned-story-id' } });
+			expect(parts?.[1]).not.toHaveProperty('output.story_id');
+		}
+	});
+});
+
 describe('a chat its owner deletes', () => {
 	const chatId = 'deleted-chat';
 	const projectId = 'deleted-chat-project';
@@ -163,6 +313,222 @@ describe('a chat its owner deletes', () => {
 	});
 });
 
+describe('a chat change that fails partway', () => {
+	const chatId = 'failing-change-chat';
+	const owner = { userId: 'failing-change-user', projectId: 'failing-change-project' };
+
+	beforeAll(async () => {
+		await db.insert(s.user).values({ id: owner.userId, name: 'User', email: 'failing-change@example.com' });
+		await db.insert(s.project).values({ id: owner.projectId, name: 'Sales', type: 'local', path: '/tmp/failing' });
+		await db.insert(s.chat).values({ id: chatId, ...owner, title: 'Sales' });
+		await upsertMessage({
+			id: 'failing-change-question',
+			chatId,
+			role: 'user',
+			parts: [{ type: 'text', text: 'Q' }],
+		});
+	});
+
+	it.each([
+		{
+			action: 'saving a message',
+			run: () =>
+				upsertMessage({
+					id: 'failing-change-question',
+					chatId,
+					role: 'user',
+					parts: [{ type: 'text', text: 'Q2' }],
+				}),
+		},
+		{
+			action: 'editing a message',
+			run: () =>
+				saveEditedMessage('failing-change-question', {
+					chatId,
+					role: 'user',
+					parts: [{ type: 'text', text: 'Q edited' }],
+				}),
+		},
+		{
+			action: 'starting a chat',
+			run: () => createChat({ ...owner, title: 'New' }, { text: 'Hello' }),
+		},
+		{
+			action: 'duplicating a chat',
+			run: async () => createForkedChat({ ...owner, title: 'Copy' }, await getChatMessages(chatId)),
+		},
+	])('leaves every chat as it was when $action fails', async ({ run }) => {
+		const before = await chatsOf(owner.userId);
+		onTestFinished(failInsertsInto(db, 'message_part'));
+
+		await expect(run()).rejects.toThrow('disk full');
+
+		expect(await chatsOf(owner.userId)).toEqual(before);
+	});
+});
+
+describe('past chats a user can reuse', () => {
+	const projectId = 'past-project';
+	const scope = { userId: 'past-me', projectId };
+	const everything: PastChatFilters = { keywords: [], excludeChatId: null };
+
+	beforeAll(seedPastChats);
+
+	it.each([
+		{ chatId: 'past-own', readable: true },
+		{ chatId: 'past-project-share', readable: true },
+		{ chatId: 'past-direct-share', readable: true },
+		{ chatId: 'past-group-share', readable: true },
+		{ chatId: 'past-fork', readable: true },
+		{ chatId: 'past-private', readable: false },
+		{ chatId: 'past-shared-with-bob', readable: false },
+		{ chatId: 'past-deleted', readable: false },
+		{ chatId: 'past-other-project', readable: false },
+		{ chatId: 'past-quick-question', readable: false },
+		{ chatId: 'past-test-run', readable: false },
+	])('finds and opens $chatId only when the user may read it ($readable)', async ({ chatId, readable }) => {
+		const found = await searchPastChats(scope, everything);
+
+		expect(found.some((chat) => chat.id === chatId)).toBe(readable);
+		expect((await getPastChatSummary(chatId, scope)) !== null).toBe(readable);
+	});
+
+	it.each([
+		{ keywords: ['revenue', 'region'], expected: ['past-own'] },
+		{ keywords: ['churn', 'pipeline'], expected: [] },
+		{ keywords: ['ENTERPRISE'], expected: ['past-direct-share', 'past-fork', 'past-project-share'] },
+		{ keywords: ['january'], expected: ['past-fork'] },
+		{ keywords: ['%'], expected: [] },
+	])('matches every one of $keywords in titles or messages', async ({ keywords, expected }) => {
+		const found = await searchPastChats(scope, { ...everything, keywords });
+
+		expect(found.map((chat) => chat.id).sort()).toEqual([...expected].sort());
+	});
+
+	it.each([
+		{ filters: { author: 'ALICE@' }, expected: ['past-group-share', 'past-direct-share', 'past-project-share'] },
+		{
+			filters: { author: 'alice', excludeChatId: 'past-group-share' },
+			expected: ['past-direct-share', 'past-project-share'],
+		},
+	])('narrows the newest-first list with $filters', async ({ filters, expected }) => {
+		const found = await searchPastChats(scope, { ...everything, ...filters });
+
+		expect(found.map((chat) => chat.id)).toEqual(expected);
+	});
+
+	it('names the author and the share that opens the chat', async () => {
+		expect(await getPastChatSummary('past-direct-share', scope)).toMatchObject({
+			authorId: 'past-alice',
+			authorName: 'Alice',
+			shareId: 'past-direct-share-share',
+		});
+	});
+
+	async function seedPastChats() {
+		await import('../../src/services/user-group-availability.service');
+		await db.insert(s.user).values([
+			{ id: 'past-me', name: 'Me', email: 'past-me@example.com' },
+			{ id: 'past-alice', name: 'Alice', email: 'past-alice@example.com' },
+			{ id: 'past-bob', name: 'Bob', email: 'past-bob@example.com' },
+		]);
+		await db.insert(s.project).values([
+			{ id: projectId, name: 'Past chats', type: 'local', path: '/tmp/past-chats' },
+			{ id: 'past-other', name: 'Other', type: 'local', path: '/tmp/past-chats-other' },
+		]);
+		await db.insert(s.projectMember).values([
+			{ projectId, userId: 'past-me', role: 'user' },
+			{ projectId, userId: 'past-alice', role: 'user' },
+			{ projectId, userId: 'past-bob', role: 'user' },
+			{ projectId: 'past-other', userId: 'past-me', role: 'user' },
+		]);
+		await db.insert(s.userGroup).values({ id: 'past-group', projectId, name: 'Analysts' });
+		await db.insert(s.userGroupMember).values({ groupId: 'past-group', userId: 'past-me' });
+
+		const quickQuestion = { type: 'story_question' as const, id: 'story', title: 'Story', authorName: 'Me' };
+		const forkOfPipeline = {
+			type: 'chat' as const,
+			id: 'past-direct-share-share',
+			title: 'Pipeline',
+			authorName: 'Alice',
+		};
+		await db
+			.insert(s.chat)
+			.values([
+				pastChat('past-own', 'past-me', 'Revenue by region', '2026-11-01'),
+				pastChat('past-project-share', 'past-alice', 'Churn', '2026-11-10'),
+				pastChat('past-direct-share', 'past-alice', 'Pipeline', '2026-11-20'),
+				pastChat('past-group-share', 'past-alice', 'Costs', '2026-11-25'),
+				{ ...pastChat('past-fork', 'past-me', 'Pipeline', '2026-11-07'), forkMetadata: forkOfPipeline },
+				pastChat('past-private', 'past-alice', 'Revenue by region, private', '2026-11-26'),
+				pastChat('past-shared-with-bob', 'past-alice', 'Revenue for Bob', '2026-11-26'),
+				{ ...pastChat('past-deleted', 'past-me', 'Deleted', '2026-11-26'), deletedAt: new Date('2026-11-27') },
+				{ ...pastChat('past-other-project', 'past-me', 'Elsewhere', '2026-11-26'), projectId: 'past-other' },
+				{ ...pastChat('past-quick-question', 'past-me', 'Quick', '2026-11-26'), forkMetadata: quickQuestion },
+				pastChat('past-test-run', 'past-me', 'Test', '2026-11-26'),
+			]);
+		await db.insert(s.sharedChat).values([
+			{ id: 'past-project-share-share', chatId: 'past-project-share', visibility: 'project' },
+			{ id: 'past-direct-share-share', chatId: 'past-direct-share', visibility: 'specific' },
+			{ id: 'past-group-share-share', chatId: 'past-group-share', visibility: 'specific' },
+			{ id: 'past-shared-with-bob-share', chatId: 'past-shared-with-bob', visibility: 'specific' },
+		]);
+		await db.insert(s.sharedChatAccess).values([
+			{ sharedChatId: 'past-direct-share-share', userId: 'past-me' },
+			{ sharedChatId: 'past-shared-with-bob-share', userId: 'past-bob' },
+		]);
+		await db
+			.insert(s.sharedChatGroupAccess)
+			.values({ sharedChatId: 'past-group-share-share', groupId: 'past-group' });
+
+		await insertTextMessage('past-own', 'user', 'What was revenue by region last quarter?', 1);
+		await insertTextMessage('past-own', 'assistant', 'EMEA led with 4M.', 2);
+		await insertTextMessage('past-project-share', 'user', 'Why did churn rise?', 1);
+		await insertTextMessage('past-project-share', 'assistant', 'Churn rose in the enterprise segment.', 2);
+		await insertTextMessage('past-direct-share', 'user', 'Show the pipeline', 1);
+		await insertTextMessage('past-direct-share', 'assistant', 'Most enterprise deals close in Q4.', 2);
+		await insertTextMessage('past-direct-share', 'user', 'And by stage?', 3);
+		await insertTextMessage('past-fork', 'user', 'Show the pipeline', 1, { isForked: true });
+		await insertTextMessage('past-fork', 'assistant', 'Most enterprise deals close in Q4.', 2, { isForked: true });
+		await insertTextMessage('past-fork', 'user', 'Which deals slip?', 3);
+		await insertTextMessage('past-fork', 'assistant', 'Two deals move to January.', 4);
+		await insertTextMessage('past-test-run', 'user', 'Revenue test', 1, { source: 'test' });
+	}
+});
+
+async function chatsOf(userId: string) {
+	const chats = await db.select({ id: s.chat.id }).from(s.chat).where(eq(s.chat.userId, userId));
+	return Promise.all(chats.map(async (chat) => ({ id: chat.id, messages: await getChatMessages(chat.id) })));
+}
+
+function pastChat(id: string, userId: string, title: string, updatedAt: string) {
+	return { id, userId, projectId: 'past-project', title, updatedAt: new Date(updatedAt) };
+}
+
+async function insertTextMessage(
+	chatId: string,
+	role: 'user' | 'assistant',
+	text: string,
+	minute: number,
+	{ source, isForked }: { source?: 'test'; isForked?: boolean } = {},
+) {
+	const id = `${chatId}-${minute}`;
+	await db
+		.insert(s.chatMessage)
+		.values({ id, chatId, role, source, isForked, createdAt: new Date(2026, 10, 1, 0, minute) });
+	await db.insert(s.messagePart).values({ messageId: id, order: 0, type: 'text', text });
+}
+
+function storyPart(toolCallId: string, output: { id: string; story_chat_id?: string }): UIMessagePart {
+	return {
+		type: 'tool-story',
+		toolCallId,
+		state: 'output-available',
+		input: { action: 'create', title: 'Sales', code: '# Sales' },
+		output: { _version: '1', success: true, version: 1, code: '# Sales', title: 'Sales', ...output },
+	};
+}
+
 function queryRows(part: unknown): unknown[] | undefined {
 	return (part as { output?: { data?: unknown[] } } | undefined)?.output?.data;
 }
@@ -208,4 +574,8 @@ async function seed() {
 		{ id: 'regular-chat-message', chatId: 'regular-chat', role: 'user', source: 'web' },
 		{ id: 'latest-context-chat-message', chatId: 'latest-context-chat', role: 'user', source: 'web' },
 	]);
+}
+
+function textOf(part: UIMessagePart): string | undefined {
+	return part.type === 'text' ? part.text : undefined;
 }

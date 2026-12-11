@@ -3,13 +3,29 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { UIMessage, UIMessagePart } from '@nao/backend/chat';
-import { ChatArtifactsMenu } from '@/components/chat-artifacts-menu';
+import type { ChatPanelSection, ConversationCostTier } from '@nao/shared/types';
+import { ChatArtifactsMenu, useIsChatOverviewDocked } from '@/components/chat-artifacts-menu';
+import { TooltipProvider } from '@/components/ui/tooltip';
 
 const mocks = vi.hoisted(() => ({
-	density: 'detailed' as 'detailed' | 'compact',
+	sections: [] as ChatPanelSection[],
+	setSections: vi.fn(),
+	density: 'detailed' as 'detailed' | 'hidden',
+	contextUsage: undefined as
+		| {
+				tokensUsed: number;
+				contextWindow: number | null;
+				cost: { costUsd: number | null; tier: ConversationCostTier };
+		  }
+		| undefined,
+	budget: null as { label: string; spendUsd: number; limitUsd: number; resetLabel: string } | null,
 	messages: [] as UIMessage[],
 	openSidePanel: vi.fn(),
 	revealToolCall: vi.fn(),
+}));
+
+vi.mock('@tanstack/react-router', () => ({
+	useNavigate: () => vi.fn(),
 }));
 
 vi.mock('@/lib/tool-call-reveal', () => ({
@@ -25,8 +41,24 @@ vi.mock('@/components/side-panel/open-story-in-side-panel', () => ({
 	useOpenStoryInSidePanel: () => vi.fn(),
 }));
 
+vi.mock('@/hooks/use-user-preferences', () => ({
+	useChatPanelSections: () => [mocks.sections, mocks.setSections],
+}));
+
 vi.mock('@/hooks/use-tool-call-density', () => ({
 	useToolCallDensity: () => [mocks.density, vi.fn(), { canChange: true, isLoading: false }],
+}));
+
+vi.mock('@/hooks/use-tightest-budget', () => ({
+	useTightestBudget: () => mocks.budget,
+}));
+
+vi.mock('@/hooks/use-chat-context-usage', () => ({
+	useChatContextUsage: () => ({ chatId: 'chat-1', hasAssistantMessage: true, contextUsage: mocks.contextUsage }),
+}));
+
+vi.mock('@/components/ui/chat-input-context-window-ring', () => ({
+	ContextWindowBar: () => <div>Context bar</div>,
 }));
 
 vi.mock('@/contexts/agent.provider', () => ({
@@ -61,13 +93,17 @@ const storyPart = {
 	output: { _version: '1', success: true, id: 'revenue', version: 1, code: '# story', title: 'Revenue' },
 } as unknown as UIMessagePart;
 
-const queryPart = {
-	type: 'tool-execute_sql',
-	toolCallId: 'call_query',
-	state: 'output-available',
-	input: { sql_query: 'SELECT 1', name: 'Monthly revenue' },
-	output: { _version: '1', id: 'query_a', columns: ['month', 'revenue'], row_count: 12, data: [] },
-} as unknown as UIMessagePart;
+function makeQueryPart(id: string, name: string): UIMessagePart {
+	return {
+		type: 'tool-execute_sql',
+		toolCallId: `call_${id}`,
+		state: 'output-available',
+		input: { sql_query: 'SELECT 1', name },
+		output: { _version: '1', id, columns: ['month', 'amount'], row_count: 12, data: [] },
+	} as unknown as UIMessagePart;
+}
+
+const queryPart = makeQueryPart('query_a', 'Monthly revenue');
 
 const filePart = {
 	type: 'file',
@@ -92,54 +128,61 @@ function renderMenu(columnWidth: number) {
 	const column = document.createElement('div');
 	Object.defineProperty(column, 'clientWidth', { value: columnWidth });
 	document.body.appendChild(column);
-	return render(<ChatArtifactsMenu chatId='chat-1' chatColumnRef={{ current: column }} />, { container: column });
+	const renderElement = () => (
+		<TooltipProvider>
+			<ChatArtifactsMenu chatId='chat-1' chatColumn={column} />
+		</TooltipProvider>
+	);
+	const result = render(renderElement(), { container: column });
+	return { ...result, rerender: () => result.rerender(renderElement()) };
 }
 
 describe('ChatArtifactsMenu', () => {
 	beforeEach(() => {
+		localStorage.clear();
 		vi.stubGlobal('ResizeObserver', ResizeObserverMock);
+		mocks.sections = ['stories', 'queries', 'files', 'contextWindow'];
 		mocks.density = 'detailed';
+		mocks.contextUsage = {
+			tokensUsed: 1000,
+			contextWindow: 200000,
+			cost: { costUsd: null, tier: 0 },
+		};
+		mocks.budget = null;
 		mocks.messages = [user('u1', filePart), assistant('a1', storyPart, queryPart)];
 		mocks.openSidePanel.mockReset();
+		mocks.setSections.mockReset();
 	});
 	afterEach(() => {
 		cleanup();
+		localStorage.clear();
 		vi.unstubAllGlobals();
 	});
 
-	it('docks the panel without a toggle beside a wide chat when the conversation has a story', () => {
+	it('docks the panel without a toggle beside a wide chat, even without a story', () => {
+		mocks.messages = [user('u1', filePart), assistant('a1', queryPart)];
 		renderMenu(WIDE_COLUMN);
 
-		expect(screen.queryByRole('button', { name: 'Library (3)' })).toBeNull();
-		expect(screen.getByText('Library')).toBeDefined();
-		expect(screen.getByText('Stories')).toBeDefined();
+		expect(screen.queryByRole('button', { name: 'Overview (2)' })).toBeNull();
+		expect(screen.getByText('Overview')).toBeDefined();
 		expect(screen.getByText('Files')).toBeDefined();
 		expect(screen.getByText('Queries')).toBeDefined();
+		expect(screen.getByText('Context bar')).toBeDefined();
 	});
 
 	it('stays collapsed when the panel would overlap the chat', () => {
 		renderMenu(NARROW_COLUMN);
 
-		expect(screen.getByRole('button', { name: 'Library (3)' }).getAttribute('aria-expanded')).toBe('false');
+		expect(screen.getByRole('button', { name: 'Overview (3)' }).getAttribute('aria-expanded')).toBe('false');
 		expect(screen.queryByText('Stories')).toBeNull();
 	});
 
-	it('keeps the collapsed toggle without a story even when there is room', () => {
-		mocks.messages = [user('u1', filePart), assistant('a1', queryPart)];
-		renderMenu(WIDE_COLUMN);
-
-		expect(screen.getByRole('button', { name: 'Library (2)' }).getAttribute('aria-expanded')).toBe('false');
-	});
-
-	it('lists artifacts on demand, keeps queries collapsed and opens a story in the side panel', () => {
+	it('lists artifacts on demand and opens a story in the side panel', () => {
 		renderMenu(NARROW_COLUMN);
 
-		fireEvent.click(screen.getByRole('button', { name: 'Library (3)' }));
+		fireEvent.click(screen.getByRole('button', { name: 'Overview (3)' }));
 		expect(screen.getByText('Stories')).toBeDefined();
 		expect(screen.getByText('Files')).toBeDefined();
-		expect(screen.queryByText('12 rows · 2 cols')).toBeNull();
-
-		fireEvent.click(screen.getByText('Queries'));
 		expect(screen.getByText('12 rows · 2 cols')).toBeDefined();
 
 		fireEvent.click(screen.getByText('Revenue'));
@@ -150,17 +193,30 @@ describe('ChatArtifactsMenu', () => {
 	it('reveals the tool call of the query it lists', () => {
 		renderMenu(NARROW_COLUMN);
 
-		fireEvent.click(screen.getByRole('button', { name: 'Library (3)' }));
-		fireEvent.click(screen.getByText('Queries'));
+		fireEvent.click(screen.getByRole('button', { name: 'Overview (3)' }));
 		fireEvent.click(screen.getByText('Monthly revenue'));
 
-		expect(mocks.revealToolCall).toHaveBeenCalledWith('call_query');
+		expect(mocks.revealToolCall).toHaveBeenCalledWith('call_query_a');
 		expect(screen.queryByText('Queries')).toBeNull();
+	});
+
+	it('folds a long query list and searches it', () => {
+		const names = ['Revenue by month', 'Churn', 'Signups', 'Revenue by region', 'Refunds'];
+		mocks.messages = [assistant('a1', ...names.map((name, index) => makeQueryPart(`query_${index}`, name)))];
+		renderMenu(WIDE_COLUMN);
+
+		expect(screen.queryByText('Churn')).toBeNull();
+		fireEvent.click(screen.getByText('Queries'));
+		fireEvent.change(screen.getByRole('textbox', { name: 'Search queries' }), { target: { value: 'revenue' } });
+
+		expect(screen.getByText('Revenue by month')).toBeDefined();
+		expect(screen.getByText('Revenue by region')).toBeDefined();
+		expect(screen.queryByText('Churn')).toBeNull();
 	});
 
 	it('closes the expanded panel on Escape and on a click outside', () => {
 		renderMenu(NARROW_COLUMN);
-		const toggle = screen.getByRole('button', { name: 'Library (3)' });
+		const toggle = screen.getByRole('button', { name: 'Overview (3)' });
 
 		fireEvent.click(toggle);
 		fireEvent.keyDown(document, { key: 'Escape' });
@@ -173,20 +229,170 @@ describe('ChatArtifactsMenu', () => {
 		expect(screen.queryByText('Stories')).toBeNull();
 	});
 
-	it('hides queries for a compact tool call density', () => {
-		mocks.density = 'compact';
-		renderMenu(NARROW_COLUMN);
+	it('shows only the sections the user picked', () => {
+		mocks.sections = ['files', 'contextWindow'];
+		renderMenu(WIDE_COLUMN);
 
-		fireEvent.click(screen.getByRole('button', { name: 'Library (2)' }));
-		expect(screen.queryByText('Queries')).toBeNull();
 		expect(screen.getByText('sales.csv')).toBeDefined();
+		expect(screen.getByText('Context bar')).toBeDefined();
+		expect(screen.queryByText('Stories')).toBeNull();
+		expect(screen.queryByText('Queries')).toBeNull();
 	});
 
-	it('renders nothing when the conversation has no artifacts to show', () => {
-		mocks.density = 'compact';
-		mocks.messages = [assistant('a1', queryPart)];
+	it('leaves queries out when tool calls are hidden, as they cannot be revealed', () => {
+		mocks.density = 'hidden';
+		renderMenu(NARROW_COLUMN);
+
+		fireEvent.click(screen.getByRole('button', { name: 'Overview (2)' }));
+		expect(screen.queryByText('Queries')).toBeNull();
+		expect(screen.getByText('Stories')).toBeDefined();
+	});
+
+	it('shows the budget the user is closest to exhausting', () => {
+		mocks.sections = ['budget'];
+		mocks.messages = [];
+		mocks.budget = { label: 'Analysts shared budget', spendUsd: 12.4, limitUsd: 50, resetLabel: 'on Monday' };
+		renderMenu(WIDE_COLUMN);
+
+		expect(screen.getByText('$12.40/$50')).toBeDefined();
+		expect(screen.getByText('Analysts shared budget · resets on Monday')).toBeDefined();
+		expect(screen.getByRole('progressbar', { name: 'Budget used' }).getAttribute('aria-valuenow')).toBe('25');
+	});
+
+	it('shows the chat cost row inside the docked overview panel once reached, with a new chat button', () => {
+		mocks.sections = ['contextWindow'];
+		mocks.messages = [];
+		mocks.contextUsage = {
+			tokensUsed: 1000,
+			contextWindow: 200000,
+			cost: { costUsd: 6.4, tier: 1 },
+		};
+		renderMenu(WIDE_COLUMN);
+
+		expect(screen.getByText('Chat cost')).toBeDefined();
+		expect(screen.getByText('$6.40')).toBeDefined();
+		expect(screen.getByRole('button', { name: 'New chat' })).toBeDefined();
+		expect(screen.queryByRole('button', { name: 'Dismiss' })).toBeNull();
+	});
+
+	it('leaves the chat cost warning out of the narrow overview popover so it only appears above the chat input', () => {
+		mocks.sections = ['stories', 'contextWindow'];
+		mocks.contextUsage = {
+			tokensUsed: 1000,
+			contextWindow: 200000,
+			cost: { costUsd: 6.4, tier: 1 },
+		};
+		renderMenu(NARROW_COLUMN);
+
+		fireEvent.click(screen.getByRole('button', { name: 'Overview (1)' }));
+		expect(screen.getByText('Stories')).toBeDefined();
+		expect(screen.queryByText('Chat cost')).toBeNull();
+	});
+
+	it.each([
+		['below the warning threshold', ['contextWindow'] as ChatPanelSection[], { costUsd: 1.4, tier: 0 as const }],
+		['when the overview panel is hidden', [] as ChatPanelSection[], { costUsd: 6.4, tier: 1 as const }],
+	])('hides the chat cost warning %s', (_label, sections, cost) => {
+		mocks.sections = sections;
+		mocks.messages = [];
+		mocks.contextUsage = { tokensUsed: 1000, contextWindow: 200000, cost };
+		renderMenu(WIDE_COLUMN);
+
+		expect(screen.queryByText('Chat cost')).toBeNull();
+	});
+
+	it('lays the sections out in the order the user picked', () => {
+		mocks.sections = ['contextWindow', 'files', 'stories'];
+		renderMenu(WIDE_COLUMN);
+
+		const contextBar = screen.getByText('Context bar');
+		const files = screen.getByText('Files');
+		const stories = screen.getByText('Stories');
+		expect(contextBar.compareDocumentPosition(files) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(files.compareDocumentPosition(stories) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	});
+
+	it('picks the sections from a right-click on the overview, keeping their order', () => {
+		mocks.sections = ['files', 'stories'];
+		renderMenu(WIDE_COLUMN);
+
+		fireEvent.contextMenu(screen.getByText('sales.csv'));
+		const items = screen.getAllByRole('menuitemcheckbox');
+		expect(items.map((item) => [item.textContent, item.getAttribute('aria-checked')])).toEqual([
+			['Files', 'true'],
+			['Stories', 'true'],
+			['Queries', 'false'],
+			['Context', 'false'],
+			['Budget', 'false'],
+		]);
+		expect(screen.getByRole('button', { name: 'Reorder Budget' })).toBeDefined();
+
+		fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Context' }));
+		expect(mocks.setSections).toHaveBeenCalledWith(['files', 'stories', 'contextWindow']);
+		expect(screen.getByRole('menu')).toBeDefined();
+	});
+
+	it('moves the focused section with Alt and the arrow keys', () => {
+		mocks.sections = ['files', 'stories'];
+		renderMenu(WIDE_COLUMN);
+
+		fireEvent.contextMenu(screen.getByText('sales.csv'));
+		fireEvent.keyDown(screen.getByRole('menuitemcheckbox', { name: 'Stories' }), { key: 'ArrowUp', altKey: true });
+
+		expect(mocks.setSections).toHaveBeenCalledWith(['stories', 'files']);
+		expect(screen.getAllByRole('menuitemcheckbox').map((item) => item.textContent)).toEqual([
+			'Stories',
+			'Files',
+			'Queries',
+			'Context',
+			'Budget',
+		]);
+	});
+
+	it('keeps the section menu open after hiding the last section with content', () => {
+		mocks.sections = ['files'];
+		const { container, rerender } = renderMenu(WIDE_COLUMN);
+
+		fireEvent.contextMenu(screen.getByText('sales.csv'));
+		mocks.sections = [];
+		rerender();
+		expect(screen.queryByText('sales.csv')).toBeNull();
+		expect(screen.getByRole('menuitemcheckbox', { name: 'Stories' })).toBeDefined();
+
+		fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+		expect(container.innerHTML).toBe('');
+	});
+
+	it('keeps the expanded panel open while its section menu is used', () => {
+		renderMenu(NARROW_COLUMN);
+
+		fireEvent.click(screen.getByRole('button', { name: 'Overview (3)' }));
+		fireEvent.contextMenu(screen.getByText('Stories'));
+		fireEvent.pointerDown(screen.getByRole('menuitemcheckbox', { name: 'Files' }));
+
+		expect(screen.getByText('Revenue')).toBeDefined();
+	});
+
+	it('renders nothing when the picked sections have nothing to show', () => {
+		mocks.sections = ['stories', 'contextWindow'];
+		mocks.messages = [user('u1', filePart)];
+		mocks.contextUsage = undefined;
 		const { container } = renderMenu(WIDE_COLUMN);
 
 		expect(container.innerHTML).toBe('');
+	});
+
+	it('updates the docked state when the chat column mounts after an initial null render', () => {
+		function Probe({ column }: { column: HTMLElement | null }) {
+			return <span>{useIsChatOverviewDocked(column) ? 'docked' : 'collapsed'}</span>;
+		}
+		const column = document.createElement('div');
+		Object.defineProperty(column, 'clientWidth', { value: WIDE_COLUMN });
+
+		const { rerender } = render(<Probe column={null} />);
+		expect(screen.getByText('collapsed')).toBeDefined();
+
+		rerender(<Probe column={column} />);
+		expect(screen.getByText('docked')).toBeDefined();
 	});
 });

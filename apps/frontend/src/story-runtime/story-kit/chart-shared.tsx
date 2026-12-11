@@ -1,15 +1,24 @@
 import { buildChart, labelize } from '@nao/shared/chart-builder';
 import {
+	applyBreakdown,
 	buildSeriesChartConfig,
 	buildSeriesLegendPayload,
 	seriesColorAt as seriesColor,
 	useSeriesVisibility,
 } from '@nao/shared/chart-series';
 import { ChartConfigProvider, ChartLegendContent, ChartTooltipContent } from '@nao/shared/chart-tooltip';
-import { isComboChart, isPercentStackedChartType, isPieChart } from '@nao/shared/chart-types';
+import {
+	isComboChart,
+	isPercentStackedChartType,
+	isPieChart,
+	resolveHorizontalBarHeightLayout,
+} from '@nao/shared/chart-types';
 import { toFiniteNumber } from '@nao/shared/chart-values';
+import { displayChart } from '@nao/shared/tools';
 import { useId } from 'react';
 import { Legend, ResponsiveContainer, Tooltip } from 'recharts';
+
+import { isPrintMode } from '../story-host';
 
 import { Block, BlockState } from './block';
 import { chartBlockConfig, resolveChart, resolveShowLegend, toSeriesConfigs } from './block-config';
@@ -20,14 +29,12 @@ import { useBlockData } from './use-block-data';
 import type { BlockDataSource, Row } from './use-block-data';
 import type { ChartOptions } from './block-config';
 import type { BlockProps } from './block';
-import type { displayChart } from '@nao/shared/tools';
 import type { ChartType } from '@nao/shared/chart-types';
 import type { StoryBlockEditRequest } from '@nao/shared/story-app';
 
 export { seriesColor };
 
 export interface ChartProps extends BlockProps, BlockDataSource, ChartOptions {
-	height?: number;
 	showGrid?: boolean;
 }
 
@@ -51,7 +58,7 @@ export function ChartBlock({
 	databaseId,
 	filters,
 	params,
-	height = DEFAULT_CHART_HEIGHT,
+	height: requestedHeight,
 	showGrid = true,
 	title,
 	description,
@@ -61,12 +68,16 @@ export function ChartBlock({
 }: ChartBlockProps) {
 	const source = useBlockData({ queryId, data, sql, databaseId, filters, params });
 	const resolved = source.status === 'ready' ? resolveChart(source.rows, source.columns, options, chartType) : null;
-	const showLegend = resolved ? resolveShowLegend(chartType, resolved, options.showLegend) : false;
+	const showLegend = resolved ? resolveShowLegend(chartType, resolved, options) : false;
 	const edit =
 		resolved && source.status === 'ready'
 			? {
 					block: blockRef,
-					config: chartBlockConfig(chartType, queryId, title, resolved, { ...options, showLegend }),
+					config: chartBlockConfig(chartType, queryId, title, resolved, {
+						...options,
+						height: requestedHeight,
+						showLegend,
+					}),
 					columns: source.columns,
 					rows: source.rows,
 				}
@@ -90,7 +101,7 @@ export function ChartBlock({
 							chartType={chartType}
 							xAxisKey={resolved.xAxisKey}
 							series={toSeriesConfigs(resolved.series, options)}
-							height={height}
+							height={requestedHeight}
 							showLegend={showLegend}
 							showGrid={showGrid}
 							options={options}
@@ -107,18 +118,36 @@ interface ChartBodyProps {
 	chartType: ChartType;
 	xAxisKey: string;
 	series: displayChart.SeriesConfig[];
-	height: number;
+	height?: number;
 	showLegend: boolean;
 	showGrid: boolean;
 	options: ChartOptions;
 }
 
-function ChartBody({ rows, chartType, xAxisKey, series, height, showLegend, showGrid, options }: ChartBodyProps) {
+function ChartBody({ chartType, xAxisKey, height, showLegend, showGrid, options, ...data }: ChartBodyProps) {
+	const { rows, series } = applyBreakdown({
+		...data,
+		chartType,
+		xAxisKey,
+		breakdownKey: options.breakdownKey,
+		breakdownLimit: options.breakdownLimit,
+	});
 	const theme = useStoryTheme();
 	const gradientIdPrefix = useId();
-	const { visibleSeries, hiddenSeriesKeys, handleToggleSeriesVisibility } = useSeriesVisibility(series);
+	const { visibleSeries, hiddenSeriesKeys, handleToggleSeriesVisibility, handleIsolateSeries } =
+		useSeriesVisibility(series);
 	const isDualAxis = isComboChart(chartType) && visibleSeries.some((item) => item.y_axis === 'right');
 	const pie = isPieChart(chartType) && series[0] ? piePresentation(rows, xAxisKey, series[0]) : null;
+	const horizontalBarHeight = resolveHorizontalBarHeightLayout({
+		chartType,
+		rowCount: rows.length,
+		requestedHeight: height,
+		defaultHeight: DEFAULT_CHART_HEIGHT,
+	});
+	const resolvedHeight =
+		horizontalBarHeight?.contentHeight ?? displayChart.clampChartHeight(height ?? DEFAULT_CHART_HEIGHT);
+	const scrollsVertically = !isPrintMode() && Boolean(horizontalBarHeight?.scrolls);
+	const legendPayload = pie?.legendPayload ?? buildSeriesLegendPayload(series, hiddenSeriesKeys, labelize);
 
 	if (isPieChart(chartType) && !pie) {
 		return <div className='nao-block__state'>No numeric column to chart.</div>;
@@ -130,6 +159,7 @@ function ChartBody({ rows, chartType, xAxisKey, series, height, showLegend, show
 		xAxisKey,
 		xAxisType: resolveXAxisType(chartType, options.xAxisType),
 		xAxisLabel: options.xAxisLabel,
+		xAxisOrientation: scrollsVertically ? 'top' : undefined,
 		yAxisMin: options.yAxisMin,
 		yAxisMax: options.yAxisMax,
 		yAxisLabel: options.yAxisLabel,
@@ -161,26 +191,56 @@ function ChartBody({ rows, chartType, xAxisKey, series, height, showLegend, show
 					/>
 				}
 			/>,
-			showLegend && (
+			showLegend && !scrollsVertically && (
 				<Legend
 					key='legend'
-					payload={pie?.legendPayload ?? buildSeriesLegendPayload(series, hiddenSeriesKeys, labelize)}
+					payload={legendPayload}
 					layout='horizontal'
 					align='center'
 					verticalAlign='bottom'
-					content={<ChartLegendContent onItemClick={pie ? undefined : handleToggleSeriesVisibility} />}
+					content={
+						<ChartLegendContent
+							onItemClick={pie ? undefined : handleToggleSeriesVisibility}
+							onItemDoubleClick={pie ? undefined : handleIsolateSeries}
+						/>
+					}
 				/>
 			),
 		].filter(Boolean),
 	});
 
+	const chartElement = (
+		<div className='nao-chart' style={{ height: resolvedHeight }}>
+			<ResponsiveContainer width='100%' height='100%'>
+				{chart}
+			</ResponsiveContainer>
+		</div>
+	);
+
 	return (
 		<ChartConfigProvider config={pie?.config ?? buildSeriesChartConfig(series, labelize)}>
-			<div className='nao-chart' style={{ height }}>
-				<ResponsiveContainer width='100%' height='100%'>
-					{chart}
-				</ResponsiveContainer>
-			</div>
+			{scrollsVertically && horizontalBarHeight ? (
+				<>
+					<div
+						className='nao-chart-scroll'
+						style={{ height: horizontalBarHeight.viewportHeight, overflowY: 'auto' }}
+						role='region'
+						aria-label='Scrollable chart'
+						tabIndex={0}
+					>
+						{chartElement}
+					</div>
+					{showLegend && (
+						<ChartLegendContent
+							payload={legendPayload}
+							onItemClick={pie ? undefined : handleToggleSeriesVisibility}
+							onItemDoubleClick={pie ? undefined : handleIsolateSeries}
+						/>
+					)}
+				</>
+			) : (
+				chartElement
+			)}
 		</ChartConfigProvider>
 	);
 }

@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { ArrowUp, ChevronDown, ChevronUp, Loader2, Maximize2, MessageCircle, Square, X } from 'lucide-react';
 import { MAX_CITATIONS_PER_MESSAGE } from '@nao/shared/types';
+import { randomUUID } from '@nao/shared/utils';
 import type { FormEvent, ReactNode, RefObject } from 'react';
 import type { PromptHandle, SelectedMention } from 'prompt-mentions';
 import type { UIMessage } from '@nao/backend/chat';
@@ -24,6 +25,7 @@ import { FollowUpFiller, SetChatInputCallbackProvider } from '@/contexts/set-cha
 import { SelectionProvider } from '@/contexts/text-selection';
 import { ChatIdContext, useChatId } from '@/hooks/use-chat-id';
 import { useCitationPills } from '@/hooks/use-citation-pills';
+import { useFollowUpNavigation } from '@/hooks/use-follow-up-navigation';
 import { useIsPromptMultiline } from '@/hooks/use-is-prompt-multiline';
 import { useOpenCitation } from '@/hooks/use-open-citation';
 import { capCitationText, isSameCitation, replacePromptText, toContextMentions } from '@/lib/citation-mention';
@@ -47,6 +49,7 @@ export interface AskMessage {
 
 const NO_SESSION: AskSession = { chatId: null, citations: [], isPanelOpen: false };
 const ASK_ERROR_MESSAGE = "Couldn't ask this question. Try again.";
+const ASK_BAR_INSET_PROPERTY = '--ask-bar-inset';
 
 /**
  * A floating input at the bottom of the page: asking opens the conversation in a panel beside the content;
@@ -201,17 +204,45 @@ export function AskBar({
 }
 
 function FloatingBar({ isHidden, children }: { isHidden: boolean; children: ReactNode }) {
+	const barRef = useAskBarInset();
 	return (
 		<div
+			ref={barRef}
 			data-selection-ignore
 			className={cn(
-				'pointer-events-none absolute inset-x-0 bottom-0 z-20 flex justify-center px-4 pb-4',
+				'pointer-events-none absolute inset-x-0 bottom-0 z-20 flex justify-center p-4',
 				isHidden && 'hidden',
 			)}
 		>
 			<div className='pointer-events-auto flex w-full max-w-2xl flex-col items-center gap-2'>{children}</div>
 		</div>
 	);
+}
+
+/**
+ * Publishes the height of the bar as `--ask-bar-inset` on its container, so the content beside it can scroll
+ * out from under the bar however tall its citations, input or status make it.
+ */
+function useAskBarInset() {
+	const barRef = useRef<HTMLDivElement>(null);
+
+	useEffect(() => {
+		const bar = barRef.current;
+		const container = bar?.parentElement;
+		if (!bar || !container) {
+			return;
+		}
+		const observer = new ResizeObserver(() => {
+			container.style.setProperty(ASK_BAR_INSET_PROPERTY, `${bar.offsetHeight}px`);
+		});
+		observer.observe(bar);
+		return () => {
+			observer.disconnect();
+			container.style.removeProperty(ASK_BAR_INSET_PROPERTY);
+		};
+	}, []);
+
+	return barRef;
 }
 
 /** Sends the first message once the new conversation is mounted. */
@@ -498,11 +529,19 @@ export function AskInput({
 		},
 		[promptRef, citationPills.options],
 	);
+	const chatId = useContext(ChatIdContext);
+	const selectFollowUp = useFollowUpNavigation({
+		chatId,
+		prompt: value,
+		enabled: fillsFromFollowUps,
+		onSelect: fill,
+	});
 
 	return (
 		<form
 			ref={formRef}
 			onSubmit={submit}
+			onKeyDown={selectFollowUp}
 			className={cn(
 				'relative flex w-full items-end gap-2 bg-background p-2 pl-3 shadow-lg',
 				citations.length > 0 || isMultiline ? 'rounded-2xl' : 'rounded-full',
@@ -564,7 +603,7 @@ function withCitation(session: AskSession, incoming: CitationData): AskSession {
 	if (isDuplicate || session.citations.length >= MAX_CITATIONS_PER_MESSAGE) {
 		return session;
 	}
-	return { ...session, citations: [...session.citations, { ...citation, id: crypto.randomUUID() }] };
+	return { ...session, citations: [...session.citations, { ...citation, id: randomUUID() }] };
 }
 
 function withoutCitations(citations: PendingCitation[], removed: PendingCitation[]): PendingCitation[] {

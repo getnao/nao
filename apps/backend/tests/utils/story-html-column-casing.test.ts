@@ -19,6 +19,12 @@ const storyCode = `
 <chart query_id="query_repro" chart_type="bar" title="New Accounts per Month" x_axis_key="MONTH" x_axis_type="date" series='[{"data_key":"NEW_ACCOUNTS","label":"New accounts"}]' />
 `;
 
+const kpiOnlyStoryCode = `
+# Repro
+
+<chart query_id="query_repro" chart_type="kpi_card" series='[{"data_key":"NEW_ACCOUNTS","label":"Accounts"}]' />
+`;
+
 const rows = [
 	{ month: '2025-09', new_accounts: 153 },
 	{ month: '2025-10', new_accounts: 201 },
@@ -36,7 +42,7 @@ describe('story export column-name casing', () => {
 	});
 
 	it('renders KPI values when series keys differ in case from the row keys', async () => {
-		const html = await generateStoryHtml({ title: 'Repro', code: storyCode }, queryData);
+		const html = await generateStoryHtml({ title: 'Repro', code: kpiOnlyStoryCode }, queryData);
 		expect(html).toContain('178');
 	});
 

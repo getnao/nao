@@ -12,7 +12,9 @@ import { compactionService } from '../services/compaction';
 import { memoryService } from '../services/memory';
 import { resolveSemanticLayerMode } from '../services/semantic-layer.service';
 import { tokenCounter } from '../services/token-counter';
+import { resolveAvailableUserGroupAccess } from '../services/user-group-availability.service';
 import type { ContextUsage, UIMessage } from '../types/chat';
+import { safeGetConversationCost } from './conversation-cost';
 import { resolveContextWindow } from './llm';
 
 export async function getChatContextUsage(opts: {
@@ -20,23 +22,36 @@ export async function getChatContextUsage(opts: {
 	userId: string;
 	model?: LlmSelectedModel;
 	projectId?: string;
+	showCostWithoutWarning?: boolean;
 }): Promise<ContextUsage | null> {
 	const projectId = opts.projectId ?? (await chatQueries.getChatProjectId(opts.chatId));
 	if (!projectId) {
 		return null;
 	}
-	const [project, agentSettings] = await Promise.all([
+	const [project, agentSettings, userGroupAccess] = await Promise.all([
 		projectQueries.getProjectById(projectId),
 		projectQueries.getAgentSettings(projectId),
+		resolveAvailableUserGroupAccess(projectId, opts.userId),
 	]);
-	const semanticLayerMode = project?.path ? resolveSemanticLayerMode(project.path, agentSettings) : null;
+	const semanticLayerMode = project?.path
+		? resolveSemanticLayerMode(project.path, agentSettings, userGroupAccess.semanticLayerModeOverride)
+		: null;
 	const tools = getTools(agentSettings, undefined, { semanticLayerMode });
-	const messages = await getChatAsModelMessages({ ...opts, projectId, tools });
-	const messageTokens = tokenCounter.estimateMessages(messages);
-	const toolTokens = await tokenCounter.estimateTools(tools);
+	const [messages, toolTokens, contextWindow, cost] = await Promise.all([
+		getChatAsModelMessages({ ...opts, projectId, tools }),
+		tokenCounter.estimateTools(tools),
+		opts.model ? resolveContextWindow(projectId, opts.model) : null,
+		safeGetConversationCost({
+			projectId,
+			chatId: opts.chatId,
+			warningUsd: agentSettings?.conversationCost?.warningUsd,
+			showWithoutWarning: opts.showCostWithoutWarning,
+		}),
+	]);
 	return {
-		tokensUsed: messageTokens + toolTokens,
-		contextWindow: opts.model ? await resolveContextWindow(projectId, opts.model) : null,
+		tokensUsed: tokenCounter.estimateMessages(messages) + toolTokens,
+		contextWindow,
+		cost,
 	};
 }
 
