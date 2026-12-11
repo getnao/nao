@@ -82,7 +82,7 @@ function AssetErrorBanner({ title, error }: { title: string; error: CustomStoryR
 			<span className='min-w-0 flex-1 truncate' title={error.message}>
 				{error.message}
 			</span>
-			{agent && (
+			{agent && !agent.isReadonly && (
 				<Button variant='secondary' size='sm' disabled={agent.isRunning} onClick={askToFix}>
 					Fix with nao
 				</Button>

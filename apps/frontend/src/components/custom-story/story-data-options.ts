@@ -1,3 +1,4 @@
+import { hasStoryQueryInputs } from '@nao/shared/story-query-inputs';
 import type { QueryClient } from '@tanstack/react-query';
 import type {
 	CustomStoryViewerAccess,
@@ -25,6 +26,8 @@ export type CustomStoryDataSource =
 
 const QUERY_RETRY_DELAY_MS = 1500;
 const MAX_QUERY_RETRIES_WHILE_CHAT_RUNNING = 10;
+/** An asset shows during the turn that ran its query, which is only saved once the whole turn ends. */
+const MAX_QUERY_RETRIES_WHILE_ASSET_TURN_RUNS = 400;
 const IMAGE_STALE_TIME_MS = 5 * 60 * 1000;
 
 const UNAVAILABLE_IN_CHAT_MESSAGE = 'Only stories can use this: an asset in a chat reads its query results.';
@@ -54,9 +57,14 @@ export function fileOptions(source: CustomStoryFileSource, path: string, version
 
 export function queryDataOptions(dataSource: CustomStoryDataSource, queryId: string, inputs?: StoryQueryInputs) {
 	if (dataSource.kind === 'chat') {
+		if (hasStoryQueryInputs(inputs)) {
+			throw new Error(
+				'Filters and parameters only apply in stories: an asset in a chat reads the query as it ran.',
+			);
+		}
 		return {
 			...trpc.chat.getQueryData.queryOptions({ chatId: dataSource.chatId, queryId }),
-			...retryWhileChatRuns(dataSource.chatId),
+			...retryWhileChatRuns(dataSource.chatId, MAX_QUERY_RETRIES_WHILE_ASSET_TURN_RUNS),
 		};
 	}
 	if (dataSource.kind === 'viewer') {
@@ -83,10 +91,9 @@ export function queryDataOptions(dataSource: CustomStoryDataSource, queryId: str
 }
 
 /** A query of the running turn is only saved with its message, so reading it may fail until then. */
-function retryWhileChatRuns(chatId: string) {
+function retryWhileChatRuns(chatId: string, maxRetries = MAX_QUERY_RETRIES_WHILE_CHAT_RUNNING) {
 	return {
-		retry: (failureCount: number) =>
-			failureCount < MAX_QUERY_RETRIES_WHILE_CHAT_RUNNING && chatActivityStore.getActivity(chatId).running,
+		retry: (failureCount: number) => failureCount < maxRetries && chatActivityStore.getActivity(chatId).running,
 		retryDelay: QUERY_RETRY_DELAY_MS,
 	};
 }
