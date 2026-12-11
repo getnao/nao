@@ -19,7 +19,7 @@ import {
 } from 'drizzle-orm';
 
 import s, { type DBSharedStory } from '../db/abstractSchema';
-import { db, type DBExecutor } from '../db/db';
+import { db, type DBExecutor, type DBTransaction } from '../db/db';
 import * as executeSqlQueries from './execute-sql.queries';
 import { listLockedUserGroupIds, listLockedUserGroupIdsOfMember } from './locked-user-groups';
 
@@ -208,13 +208,25 @@ export async function setSharedStorySharer(
 	userId: string,
 	executor: DBExecutor = db,
 ): Promise<string> {
-	const [row] = await executor
+	const [row] = await upsertSharer(storyId, projectId, userId, executor).execute();
+	return row.id;
+}
+
+export function setSharedStorySharerSqlite(
+	storyId: string,
+	projectId: string,
+	userId: string,
+	transaction: DBTransaction,
+): string {
+	return upsertSharer(storyId, projectId, userId, transaction).get()!.id;
+}
+
+function upsertSharer(storyId: string, projectId: string, userId: string, executor: DBExecutor) {
+	return executor
 		.insert(s.sharedStory)
 		.values({ storyId, projectId, userId, visibility: 'specific' })
 		.onConflictDoUpdate({ target: [s.sharedStory.projectId, s.sharedStory.storyId], set: { userId } })
-		.returning({ id: s.sharedStory.id })
-		.execute();
-	return row.id;
+		.returning({ id: s.sharedStory.id });
 }
 
 export async function pinSharedStory(storyId: string): Promise<void> {
@@ -255,7 +267,21 @@ export async function getSharedStoryInfo(
 	projectId: string,
 	executor: DBExecutor = db,
 ): Promise<Pick<DBSharedStory, 'id' | 'visibility' | 'projectRole'> | null> {
-	const [row] = await executor
+	const [row] = await selectSharedStoryInfo(storyId, projectId, executor).execute();
+
+	return row ?? null;
+}
+
+export function getSharedStoryInfoSqlite(
+	storyId: string,
+	projectId: string,
+	transaction: DBTransaction,
+): Pick<DBSharedStory, 'id' | 'visibility' | 'projectRole'> | null {
+	return selectSharedStoryInfo(storyId, projectId, transaction).get() ?? null;
+}
+
+function selectSharedStoryInfo(storyId: string, projectId: string, executor: DBExecutor) {
+	return executor
 		.select({
 			id: s.sharedStory.id,
 			visibility: s.sharedStory.visibility,
@@ -263,10 +289,7 @@ export async function getSharedStoryInfo(
 		})
 		.from(s.sharedStory)
 		.where(and(eq(s.sharedStory.storyId, storyId), eq(s.sharedStory.projectId, projectId)))
-		.limit(1)
-		.execute();
-
-	return row ?? null;
+		.limit(1);
 }
 
 export type StoryShareAccess = {
@@ -303,26 +326,44 @@ export async function getSharedStoryAllowedUserIds(
 	sharedStoryId: string,
 	executor: DBExecutor = db,
 ): Promise<string[]> {
-	const rows = await executor
-		.select({ userId: s.sharedStoryAccess.userId })
-		.from(s.sharedStoryAccess)
-		.where(eq(s.sharedStoryAccess.sharedStoryId, sharedStoryId))
-		.execute();
+	const rows = await selectAllowedUserIds(sharedStoryId, executor).execute();
 
 	return rows.map((r) => r.userId);
+}
+
+export function getSharedStoryAllowedUserIdsSqlite(sharedStoryId: string, transaction: DBTransaction): string[] {
+	return selectAllowedUserIds(sharedStoryId, transaction)
+		.all()
+		.map((r) => r.userId);
+}
+
+function selectAllowedUserIds(sharedStoryId: string, executor: DBExecutor) {
+	return executor
+		.select({ userId: s.sharedStoryAccess.userId })
+		.from(s.sharedStoryAccess)
+		.where(eq(s.sharedStoryAccess.sharedStoryId, sharedStoryId));
 }
 
 export async function getSharedStoryAllowedGroupIds(
 	sharedStoryId: string,
 	executor: DBExecutor = db,
 ): Promise<string[]> {
-	const rows = await executor
-		.select({ groupId: s.sharedStoryGroupAccess.groupId })
-		.from(s.sharedStoryGroupAccess)
-		.where(eq(s.sharedStoryGroupAccess.sharedStoryId, sharedStoryId))
-		.execute();
+	const rows = await selectAllowedGroupIds(sharedStoryId, executor).execute();
 
 	return rows.map((r) => r.groupId);
+}
+
+export function getSharedStoryAllowedGroupIdsSqlite(sharedStoryId: string, transaction: DBTransaction): string[] {
+	return selectAllowedGroupIds(sharedStoryId, transaction)
+		.all()
+		.map((r) => r.groupId);
+}
+
+function selectAllowedGroupIds(sharedStoryId: string, executor: DBExecutor) {
+	return executor
+		.select({ groupId: s.sharedStoryGroupAccess.groupId })
+		.from(s.sharedStoryGroupAccess)
+		.where(eq(s.sharedStoryGroupAccess.sharedStoryId, sharedStoryId));
 }
 
 export async function listAdminsSeeingSharedStory(
@@ -332,17 +373,28 @@ export async function listAdminsSeeingSharedStory(
 ): Promise<string[]> {
 	const adminIds: string[] = [];
 	for (const userId of userIds) {
-		const [row] = await executor
-			.select({ id: s.sharedStory.id })
-			.from(s.sharedStory)
-			.where(and(eq(s.sharedStory.id, sharedStoryId), grantsTeamFolderStoryToAdmin(userId)))
-			.limit(1)
-			.execute();
+		const [row] = await selectShareSeenByAdmin(sharedStoryId, userId, executor).execute();
 		if (row) {
 			adminIds.push(userId);
 		}
 	}
 	return adminIds;
+}
+
+export function listAdminsSeeingSharedStorySqlite(
+	sharedStoryId: string,
+	userIds: string[],
+	transaction: DBTransaction,
+): string[] {
+	return userIds.filter((userId) => selectShareSeenByAdmin(sharedStoryId, userId, transaction).get());
+}
+
+function selectShareSeenByAdmin(sharedStoryId: string, userId: string, executor: DBExecutor) {
+	return executor
+		.select({ id: s.sharedStory.id })
+		.from(s.sharedStory)
+		.where(and(eq(s.sharedStory.id, sharedStoryId), grantsTeamFolderStoryToAdmin(userId)))
+		.limit(1);
 }
 
 /** Users granted directly plus the current members of every granted user group the plan keeps active. */
@@ -444,27 +496,41 @@ export async function removeSharedStoryRecipients(
 	executor: DBExecutor = db,
 ): Promise<void> {
 	if (recipients.userIds.length > 0) {
-		await executor
-			.delete(s.sharedStoryAccess)
-			.where(
-				and(
-					eq(s.sharedStoryAccess.sharedStoryId, sharedStoryId),
-					inArray(s.sharedStoryAccess.userId, recipients.userIds),
-				),
-			)
-			.execute();
+		await deleteUserRecipients(sharedStoryId, recipients.userIds, executor).execute();
 	}
 	if (recipients.groupIds.length > 0) {
-		await executor
-			.delete(s.sharedStoryGroupAccess)
-			.where(
-				and(
-					eq(s.sharedStoryGroupAccess.sharedStoryId, sharedStoryId),
-					inArray(s.sharedStoryGroupAccess.groupId, recipients.groupIds),
-				),
-			)
-			.execute();
+		await deleteGroupRecipients(sharedStoryId, recipients.groupIds, executor).execute();
 	}
+}
+
+export function removeSharedStoryRecipientsSqlite(
+	sharedStoryId: string,
+	recipients: ShareRecipients,
+	transaction: DBTransaction,
+): void {
+	if (recipients.userIds.length > 0) {
+		deleteUserRecipients(sharedStoryId, recipients.userIds, transaction).run();
+	}
+	if (recipients.groupIds.length > 0) {
+		deleteGroupRecipients(sharedStoryId, recipients.groupIds, transaction).run();
+	}
+}
+
+function deleteUserRecipients(sharedStoryId: string, userIds: string[], executor: DBExecutor) {
+	return executor
+		.delete(s.sharedStoryAccess)
+		.where(and(eq(s.sharedStoryAccess.sharedStoryId, sharedStoryId), inArray(s.sharedStoryAccess.userId, userIds)));
+}
+
+function deleteGroupRecipients(sharedStoryId: string, groupIds: string[], executor: DBExecutor) {
+	return executor
+		.delete(s.sharedStoryGroupAccess)
+		.where(
+			and(
+				eq(s.sharedStoryGroupAccess.sharedStoryId, sharedStoryId),
+				inArray(s.sharedStoryGroupAccess.groupId, groupIds),
+			),
+		);
 }
 
 export type SharedStoryRoleGrant = { id: string; role: ShareRole };

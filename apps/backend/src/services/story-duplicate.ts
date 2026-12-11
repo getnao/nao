@@ -35,7 +35,7 @@ interface StoryCopy {
 	title: string;
 }
 
-interface StorySnapshot {
+export interface StorySnapshot {
 	queryData: StoryQueryDataMap | null;
 	narratives: Record<string, string> | null;
 }

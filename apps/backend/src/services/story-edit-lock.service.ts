@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import type { DBExecutor } from '../db/db';
+import type { DBExecutor, DBTransaction } from '../db/db';
 import type { StoryEditHolder } from '../queries/story-edit-lock.queries';
 import * as storyEditLockQueries from '../queries/story-edit-lock.queries';
 
@@ -78,6 +78,14 @@ export async function renewStoryEditLock(
 	executor?: DBExecutor,
 ): Promise<boolean> {
 	return storyEditLockQueries.renewStoryEditLock(storyId, holder, STORY_EDIT_LOCK_TTL_MS, executor);
+}
+
+export function renewStoryEditLockSqlite(
+	storyId: string,
+	holder: StoryEditHolder,
+	transaction: DBTransaction,
+): boolean {
+	return storyEditLockQueries.renewStoryEditLockSqlite(storyId, holder, STORY_EDIT_LOCK_TTL_MS, transaction);
 }
 
 /** Keeps the stories an agent run is editing locked while it thinks between two writes. */

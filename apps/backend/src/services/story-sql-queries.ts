@@ -64,7 +64,15 @@ export async function copyStoryQueries(
 	queryIds: Iterable<string>,
 	executor: DBExecutor = db,
 ): Promise<void> {
-	await copyQueriesToStory(targetStoryId, queryIds, (ids) => loadStorySqlQueries(source, ids), executor);
+	await storyQueryQueries.upsertStoryQueries(targetStoryId, await loadStoryQueriesToCopy(source, queryIds), executor);
+}
+
+/** The queries `copyStoryQueries` writes, for callers that write them inside their own transaction. */
+export async function loadStoryQueriesToCopy(
+	source: StoryQueryOrigin,
+	queryIds: Iterable<string>,
+): Promise<StorySqlQueries> {
+	return loadQueriesToCopy(queryIds, (ids) => loadStorySqlQueries(source, ids));
 }
 
 /** MCP results older than the call log, or whose call is not logged, stay frozen. */
@@ -73,18 +81,14 @@ export async function copyMcpQueriesToStory(
 	queryIds: Iterable<string>,
 	owner: { projectId: string; userId: string },
 ): Promise<void> {
-	await copyQueriesToStory(storyId, queryIds, (ids) => mcpQueryDataQueries.getMcpSqlQueriesByIds(ids, owner), db);
+	const queries = await loadQueriesToCopy(queryIds, (ids) => mcpQueryDataQueries.getMcpSqlQueriesByIds(ids, owner));
+	await storyQueryQueries.upsertStoryQueries(storyId, queries, db);
 }
 
-async function copyQueriesToStory(
-	storyId: string,
-	queryIds: Iterable<string>,
-	loadSqlQueries: SqlQueryLoader,
-	executor: DBExecutor,
-): Promise<void> {
+async function loadQueriesToCopy(queryIds: Iterable<string>, loadSqlQueries: SqlQueryLoader): Promise<StorySqlQueries> {
 	const queries = await loadSqlQueries(new Set(queryIds));
 	const upstream = await loadUpstreamSqlQueries(queries, loadSqlQueries);
-	await storyQueryQueries.upsertStoryQueries(storyId, withSql({ ...upstream, ...queries }), executor);
+	return withSql({ ...upstream, ...queries });
 }
 
 function withSql(queries: StorySqlQueries): StorySqlQueries {

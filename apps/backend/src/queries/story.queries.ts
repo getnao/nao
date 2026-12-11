@@ -17,7 +17,7 @@ import {
 } from 'drizzle-orm';
 
 import s, { type DBStory, type DBStoryDataCache, type DBStoryVersion } from '../db/abstractSchema';
-import { db, type DBExecutor } from '../db/db';
+import { db, type DBExecutor, type DBTransaction } from '../db/db';
 import type { StoryQuerySources } from '../types/story-cache';
 import { getOpenProjectIds } from '../utils/open-projects';
 import { isQuickQuestionForkType } from './chat.queries';
@@ -118,7 +118,18 @@ export async function getStoryProjectId(storyId: string): Promise<string | null>
 }
 
 export async function getStoryOwnerId(storyId: string, executor: DBExecutor = db): Promise<string | undefined> {
-	const [row] = await executor
+	const [row] = await selectStoryOwnerIds(storyId, executor).execute();
+
+	return row?.chatUserId ?? row?.storyUserId ?? undefined;
+}
+
+export function getStoryOwnerIdSqlite(storyId: string, transaction: DBTransaction): string | undefined {
+	const row = selectStoryOwnerIds(storyId, transaction).get();
+	return row?.chatUserId ?? row?.storyUserId ?? undefined;
+}
+
+function selectStoryOwnerIds(storyId: string, executor: DBExecutor) {
+	return executor
 		.select({
 			storyUserId: s.story.userId,
 			chatUserId: s.chat.userId,
@@ -126,10 +137,7 @@ export async function getStoryOwnerId(storyId: string, executor: DBExecutor = db
 		.from(s.story)
 		.leftJoin(s.chat, eq(s.story.chatId, s.chat.id))
 		.where(eq(s.story.id, storyId))
-		.limit(1)
-		.execute();
-
-	return row?.chatUserId ?? row?.storyUserId ?? undefined;
+		.limit(1);
 }
 
 export type StoryOwner = { id: string; name: string; email: string };
@@ -536,32 +544,56 @@ export async function detachStoryToOwner(
 	owner: { userId: string; projectId: string; slug: string },
 	executor: DBExecutor = db,
 ): Promise<boolean> {
-	const transferredFrom = story.chatId
-		? { transferredFromChatId: story.chatId, transferredFromSlug: story.slug }
-		: {};
-	const detached = await executor
-		.update(s.story)
-		.set({ ...owner, ...transferredFrom, chatId: null })
-		.where(and(eq(s.story.id, story.id), story.chatId ? eq(s.story.chatId, story.chatId) : isNull(s.story.chatId)))
-		.returning({ id: s.story.id })
-		.execute();
+	const detached = await updateStoryToOwner(story, owner, executor).execute();
 	if (detached.length === 0) {
 		return false;
 	}
 	if (story.chatId) {
-		await executor
-			.update(s.story)
-			.set({ transferredFromChatId: null, transferredFromSlug: null })
-			.where(
-				and(
-					eq(s.story.transferredFromChatId, story.chatId),
-					eq(s.story.transferredFromSlug, story.slug),
-					ne(s.story.id, story.id),
-				),
-			)
-			.execute();
+		await releaseTransferredFromSlug(story, story.chatId, executor).execute();
 	}
 	return true;
+}
+
+export function detachStoryToOwnerSqlite(
+	story: Pick<DBStory, 'id' | 'chatId' | 'slug'>,
+	owner: { userId: string; projectId: string; slug: string },
+	transaction: DBTransaction,
+): boolean {
+	if (updateStoryToOwner(story, owner, transaction).all().length === 0) {
+		return false;
+	}
+	if (story.chatId) {
+		releaseTransferredFromSlug(story, story.chatId, transaction).run();
+	}
+	return true;
+}
+
+function updateStoryToOwner(
+	story: Pick<DBStory, 'id' | 'chatId' | 'slug'>,
+	owner: { userId: string; projectId: string; slug: string },
+	executor: DBExecutor,
+) {
+	const transferredFrom = story.chatId
+		? { transferredFromChatId: story.chatId, transferredFromSlug: story.slug }
+		: {};
+	return executor
+		.update(s.story)
+		.set({ ...owner, ...transferredFrom, chatId: null })
+		.where(and(eq(s.story.id, story.id), story.chatId ? eq(s.story.chatId, story.chatId) : isNull(s.story.chatId)))
+		.returning({ id: s.story.id });
+}
+
+function releaseTransferredFromSlug(story: Pick<DBStory, 'id' | 'slug'>, chatId: string, executor: DBExecutor) {
+	return executor
+		.update(s.story)
+		.set({ transferredFromChatId: null, transferredFromSlug: null })
+		.where(
+			and(
+				eq(s.story.transferredFromChatId, chatId),
+				eq(s.story.transferredFromSlug, story.slug),
+				ne(s.story.id, story.id),
+			),
+		);
 }
 
 export interface TransferredStory {
@@ -956,15 +988,34 @@ export async function upsertStoryDataCacheByStoryId(
 	querySources: StoryQuerySources | null = null,
 	executor: DBExecutor = db,
 ): Promise<void> {
+	await upsertStoryDataCache(storyId, queryData, analysisResults, querySources, executor).execute();
+}
+
+export function upsertStoryDataCacheByStoryIdSqlite(
+	storyId: string,
+	queryData: Record<string, { data: unknown[]; columns: string[] }>,
+	analysisResults: Record<string, string> | null | undefined,
+	querySources: StoryQuerySources | null,
+	transaction: DBTransaction,
+): void {
+	upsertStoryDataCache(storyId, queryData, analysisResults, querySources, transaction).run();
+}
+
+function upsertStoryDataCache(
+	storyId: string,
+	queryData: Record<string, { data: unknown[]; columns: string[] }>,
+	analysisResults: Record<string, string> | null | undefined,
+	querySources: StoryQuerySources | null,
+	executor: DBExecutor,
+) {
 	const narratives = analysisResults === undefined ? {} : { analysisResults };
-	await executor
+	return executor
 		.insert(s.storyDataCache)
 		.values({ storyId, queryData, querySources, cachedAt: new Date(), ...narratives })
 		.onConflictDoUpdate({
 			target: s.storyDataCache.storyId,
 			set: { queryData, querySources, cachedAt: new Date(), ...narratives },
-		})
-		.execute();
+		});
 }
 
 /** Frozen narratives are saved with a snapshot (no query sources), unlike the ones a live refresh generates. */
