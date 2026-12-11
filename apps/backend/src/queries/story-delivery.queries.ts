@@ -1,16 +1,15 @@
 import { eq, inArray } from 'drizzle-orm';
 
 import s, { type DBStoryDelivery, type NewStoryDelivery } from '../db/abstractSchema';
-import { db, type DBExecutor } from '../db/db';
+import { db, type DBExecutor, type DBTransaction } from '../db/db';
 
 export const getByStoryId = async (storyId: string, executor: DBExecutor = db): Promise<DBStoryDelivery | null> => {
-	const [row] = await executor
-		.select()
-		.from(s.storyDelivery)
-		.where(eq(s.storyDelivery.storyId, storyId))
-		.limit(1)
-		.execute();
+	const [row] = await selectByStoryId(storyId, executor).execute();
 	return row ?? null;
+};
+
+export const getByStoryIdSqlite = (storyId: string, transaction: DBTransaction): DBStoryDelivery | null => {
+	return selectByStoryId(storyId, transaction).get() ?? null;
 };
 
 export const upsert = async (input: Omit<NewStoryDelivery, 'scheduledJobId'>): Promise<DBStoryDelivery> => {
@@ -48,7 +47,42 @@ export const disableAndResetRecipients = async (storyIds: string[], executor: DB
 	if (storyIds.length === 0) {
 		return;
 	}
-	await executor
+	await updateToDisabledWithoutRecipients(storyIds, executor).execute();
+};
+
+export const disableAndResetRecipientsSqlite = (storyIds: string[], transaction: DBTransaction): void => {
+	if (storyIds.length === 0) {
+		return;
+	}
+	updateToDisabledWithoutRecipients(storyIds, transaction).run();
+};
+
+export const setRecipients = async (
+	storyId: string,
+	recipients: { userIds: string[]; groupIds: string[] },
+	executor: DBExecutor = db,
+): Promise<void> => {
+	await updateRecipients(storyId, recipients, executor).execute();
+};
+
+export const setRecipientsSqlite = (
+	storyId: string,
+	recipients: { userIds: string[]; groupIds: string[] },
+	transaction: DBTransaction,
+): void => {
+	updateRecipients(storyId, recipients, transaction).run();
+};
+
+export const setScheduledJobId = async (storyId: string, scheduledJobId: string | null): Promise<void> => {
+	await db.update(s.storyDelivery).set({ scheduledJobId }).where(eq(s.storyDelivery.storyId, storyId)).execute();
+};
+
+function selectByStoryId(storyId: string, executor: DBExecutor) {
+	return executor.select().from(s.storyDelivery).where(eq(s.storyDelivery.storyId, storyId)).limit(1);
+}
+
+function updateToDisabledWithoutRecipients(storyIds: string[], executor: DBExecutor) {
+	return executor
 		.update(s.storyDelivery)
 		.set({
 			enabled: false,
@@ -57,22 +91,16 @@ export const disableAndResetRecipients = async (storyIds: string[], executor: DB
 			recipientGroupIds: [],
 			updatedAt: new Date(),
 		})
-		.where(inArray(s.storyDelivery.storyId, storyIds))
-		.execute();
-};
+		.where(inArray(s.storyDelivery.storyId, storyIds));
+}
 
-export const setRecipients = async (
+function updateRecipients(
 	storyId: string,
 	recipients: { userIds: string[]; groupIds: string[] },
-	executor: DBExecutor = db,
-): Promise<void> => {
-	await executor
+	executor: DBExecutor,
+) {
+	return executor
 		.update(s.storyDelivery)
 		.set({ recipientUserIds: recipients.userIds, recipientGroupIds: recipients.groupIds, updatedAt: new Date() })
-		.where(eq(s.storyDelivery.storyId, storyId))
-		.execute();
-};
-
-export const setScheduledJobId = async (storyId: string, scheduledJobId: string | null): Promise<void> => {
-	await db.update(s.storyDelivery).set({ scheduledJobId }).where(eq(s.storyDelivery.storyId, storyId)).execute();
-};
+		.where(eq(s.storyDelivery.storyId, storyId));
+}

@@ -7,7 +7,7 @@ import type { ChartType } from '@nao/shared/chart-types';
 
 import { DataTableCard } from '@/components/data-table-card';
 import GraphLoaderAnimated from '@/components/icons/graph-loader-animated';
-import { StoryChartEmbedShell } from '@/components/side-panel/story-chart-embed';
+import { STORY_CHART_DEFAULT_HEIGHT, StoryChartEmbedShell } from '@/components/side-panel/story-chart-embed';
 import { StoryChartFilterFailure } from '@/components/side-panel/story-chart-query';
 import { StoryMapEmbedShell } from '@/components/side-panel/story-map-embed';
 import { StoryTableEditControls } from '@/components/side-panel/story-table-embed';
@@ -191,6 +191,8 @@ export const StoryChartEmbed = memo(function StoryChartEmbed({
 					hideTotal={chart.hideTotal}
 					breakdownKey={chart.breakdownKey}
 					breakdownLimit={chart.breakdownLimit}
+					height={chart.height}
+					defaultHeight={STORY_CHART_DEFAULT_HEIGHT}
 				/>
 			</EmbedRefreshing>
 		</StoryChartEmbedShell>

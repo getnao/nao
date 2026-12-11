@@ -8,16 +8,18 @@ import type { StorySummary } from '@/lib/story.utils';
 import type { ResolvedStory } from '@/hooks/use-mentioned-stories';
 
 import { AttachmentFileIcon } from '@/components/attachment-file-icon';
+import { ConversationCostPanelWarning } from '@/components/chat-input-conversation-cost-warning';
 import { LazyAttachmentViewer } from '@/components/side-panel/lazy-attachment-viewer';
 import { useOpenStoryInSidePanel } from '@/components/side-panel/open-story-in-side-panel';
 import { LazyStoryViewer } from '@/components/side-panel/lazy-story-viewer';
 import { Button } from '@/components/ui/button';
-import { ContextWindowBar, useContextUsage } from '@/components/ui/chat-input-context-window-ring';
+import { ContextWindowBar } from '@/components/ui/chat-input-context-window-ring';
 import { SearchField } from '@/components/ui/search-field';
 import { UsageBar } from '@/components/ui/usage-bar';
 import StoryIcon from '@/components/ui/story-icon';
 import { useAgentMessagesSelector } from '@/contexts/agent.provider';
 import { useSidePanelActions } from '@/contexts/side-panel';
+import { useChatContextUsage } from '@/hooks/use-chat-context-usage';
 import { useOpenMentionedStory, useMentionedStories } from '@/hooks/use-mentioned-stories';
 import { useTightestBudget } from '@/hooks/use-tightest-budget';
 import { useToolCallDensity } from '@/hooks/use-tool-call-density';
@@ -38,7 +40,7 @@ const QUERY_SEARCH_THRESHOLD = 4;
 
 interface ChatArtifactsMenuProps {
 	chatId: string;
-	chatColumnRef?: RefObject<HTMLElement | null>;
+	chatColumn?: HTMLElement | null;
 	panelClassName?: string;
 	labelClassName?: string;
 }
@@ -49,18 +51,27 @@ interface ChatArtifactsMenuProps {
  * the column leaves room for it; otherwise it collapses to a header pill the user can expand on demand.
  * The panel is absolutely positioned, so the header rendering the menu must be positioned.
  */
-export function ChatArtifactsMenu({ chatId, chatColumnRef, panelClassName, labelClassName }: ChatArtifactsMenuProps) {
+export function ChatArtifactsMenu({ chatId, chatColumn, panelClassName, labelClassName }: ChatArtifactsMenuProps) {
 	const sections = useVisibleSections();
 	const { open: openSidePanel } = useSidePanelActions();
 	const artifacts = useAgentMessagesSelector(collectChatArtifacts, areChatArtifactsEqual);
-	const contextUsage = useContextUsage();
+	const { contextUsage } = useChatContextUsage();
 	const mentionedStories = useMentionedStories(chatId, artifacts.mentionedStories);
 	const openMentionedStory = useOpenMentionedStory(useOpenStoryInSidePanel());
 	const showsStories = sections.includes('stories');
-	const shownContextUsage = sections.includes('contextWindow') ? contextUsage : null;
+	const shownContextUsage =
+		sections.includes('contextWindow') && contextUsage?.contextWindow != null
+			? { tokensUsed: contextUsage.tokensUsed, contextWindow: contextUsage.contextWindow }
+			: null;
 	const shownBudget = useTightestBudget(sections.includes('budget'));
 	const count = countChatArtifacts(artifacts, sections) + (showsStories ? mentionedStories.length : 0);
-	const isDocked = useHasRoomBesideChat(chatColumnRef);
+	const isDocked = useHasRoomBesideChat(chatColumn);
+	const showsCostWarning =
+		isDocked &&
+		sections.length > 0 &&
+		contextUsage != null &&
+		contextUsage.cost.tier > 0 &&
+		contextUsage.cost.costUsd !== null;
 	const [isExpanded, setIsExpanded] = useState(false);
 	const rootRef = useRef<HTMLDivElement>(null);
 	const isOpen = isDocked || isExpanded;
@@ -69,7 +80,7 @@ export function ChatArtifactsMenu({ chatId, chatColumnRef, panelClassName, label
 
 	useDismissOnOutsideInteraction(rootRef, isExpanded && !isDocked, collapse);
 
-	if (count === 0 && !shownContextUsage && !shownBudget) {
+	if (count === 0 && !shownContextUsage && !shownBudget && !showsCostWarning) {
 		if (isExpanded) {
 			setIsExpanded(false);
 		}
@@ -130,7 +141,7 @@ export function ChatArtifactsMenu({ chatId, chatColumnRef, panelClassName, label
 						onOpenFile={openFile}
 						onRevealQuery={revealQuery}
 					/>
-					{(shownContextUsage || shownBudget) && (
+					{(shownContextUsage || shownBudget || showsCostWarning) && (
 						<div className='flex flex-col gap-2 border-t pt-2'>
 							{shownContextUsage && (
 								<ContextWindowBar
@@ -139,12 +150,19 @@ export function ChatArtifactsMenu({ chatId, chatColumnRef, panelClassName, label
 								/>
 							)}
 							{shownBudget && <BudgetBar budget={shownBudget} />}
+							{showsCostWarning && <ConversationCostPanelWarning />}
 						</div>
 					)}
 				</div>
 			)}
 		</div>
 	);
+}
+
+/** Whether the overview panel is docked beside the chat and taking over conversation warnings from the input. */
+export function useIsChatOverviewDocked(chatColumn: HTMLElement | null | undefined): boolean {
+	const sections = useVisibleSections();
+	return useHasRoomBesideChat(chatColumn) && sections.length > 0;
 }
 
 /** The sections the user picked, without queries when tool calls are hidden since they cannot be revealed then. */
@@ -338,21 +356,21 @@ function MentionedStoryIcon() {
 }
 
 /** Whether the chat column is wide enough for the panel to sit beside the messages without covering them. */
-function useHasRoomBesideChat(chatColumnRef: RefObject<HTMLElement | null> | undefined) {
+function useHasRoomBesideChat(chatColumn: HTMLElement | null | undefined) {
 	const [hasRoom, setHasRoom] = useState(false);
 
 	useEffect(() => {
-		const column = chatColumnRef?.current;
-		if (!column) {
+		if (!chatColumn) {
+			setHasRoom(false);
 			return;
 		}
 
 		const observer = new ResizeObserver(() => {
-			setHasRoom(hasRoomBesideChat(column.clientWidth));
+			setHasRoom(hasRoomBesideChat(chatColumn.clientWidth));
 		});
-		observer.observe(column);
+		observer.observe(chatColumn);
 		return () => observer.disconnect();
-	}, [chatColumnRef]);
+	}, [chatColumn]);
 
 	return hasRoom;
 }

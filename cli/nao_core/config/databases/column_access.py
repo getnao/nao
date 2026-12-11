@@ -47,6 +47,7 @@ _SQLGLOT_DIALECTS = {
     "oracle": "oracle",
     "postgres": "postgres",
     "redshift": "redshift",
+    "starburst": "trino",
     "starrocks": "mysql",
     "trino": "trino",
 }

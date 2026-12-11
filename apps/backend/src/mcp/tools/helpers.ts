@@ -176,6 +176,7 @@ export async function buildChartEmbedFromArtifact(
 		show_legend,
 		breakdown_key,
 		breakdown_limit,
+		height,
 	} = artifact;
 	const block = buildStoryChartBlock({
 		query_id,
@@ -194,6 +195,7 @@ export async function buildChartEmbedFromArtifact(
 		show_legend,
 		breakdown_key,
 		breakdown_limit,
+		height,
 	});
 
 	const queryData = await resolveChartQueryData({
@@ -241,6 +243,7 @@ export async function buildChartEmbedFromArtifact(
 				showLegend: show_legend,
 				breakdownKey: breakdown_key,
 				breakdownLimit: breakdown_limit,
+				height,
 			},
 			sourceChatId: effectiveChatId,
 		});

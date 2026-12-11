@@ -19,6 +19,7 @@ import { useKeyboardShortcuts } from '@/hooks/use-keyboard-shortcuts';
 import { usePermissions } from '@/hooks/use-permissions';
 import { queryClient, trpc } from '@/main';
 import { requestChatInputFocus } from '@/stores/chat-input-focus';
+import { useOpenChatSettle } from '@/stores/open-chat-settle';
 
 export const Route = createFileRoute('/_sidebar-layout')({
 	loader: preloadProjectCustomizations,
@@ -84,6 +85,7 @@ function GlobalShortcuts({ onOpenKeyboardShortcuts }: { onOpenKeyboardShortcuts:
 	const { theme, setTheme } = useTheme();
 	const { fire: openCommandMenu } = useCommandMenuCallback();
 	const { canStartNewChat } = usePermissions();
+	const settleOpenChat = useOpenChatSettle();
 
 	const startNewChat = useCallback(() => {
 		navigate({ to: '/' });
@@ -102,6 +104,7 @@ function GlobalShortcuts({ onOpenKeyboardShortcuts }: { onOpenKeyboardShortcuts:
 		'command-menu': openCommandMenu,
 		'toggle-theme': toggleTheme,
 		'new-chat': canStartNewChat ? startNewChat : undefined,
+		'settle-chat': settleOpenChat ?? undefined,
 		'go-to-stories': navigateStories,
 		'keyboard-help': onOpenKeyboardShortcuts,
 	});

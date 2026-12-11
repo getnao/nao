@@ -170,6 +170,17 @@ SCALAR_WAREHOUSE_CASES = [
         id="snowflake-programmatic-access-token",
     ),
     pytest.param(
+        "starburst",
+        {
+            "host": "nao.trino.galaxy.starburst.io",
+            "port": 443,
+            "catalog": "sample",
+            "user": "nao@example.com/accountadmin",
+            "password": "secret",
+        },
+        id="starburst",
+    ),
+    pytest.param(
         "starrocks",
         {
             "host": "starrocks.example.com",

@@ -250,6 +250,7 @@ function AutomationDetailPage() {
 						enabled: automation.enabled,
 						scheduleDescription: automation.scheduleDescription,
 						cron: automation.cron,
+						timezone: automation.timezone,
 						webhookEnabled: automation.webhookEnabled,
 						eventTriggers: automation.eventTriggers,
 						nextRunAt: automation.scheduledJob?.runAt,

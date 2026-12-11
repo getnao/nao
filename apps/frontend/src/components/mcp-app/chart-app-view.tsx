@@ -1,4 +1,5 @@
-import { isBuiltinChartType } from '@nao/shared/chart-types';
+import { countPlottedRows } from '@nao/shared/chart-series';
+import { DEFAULT_CHAT_CHART_HEIGHT, isBuiltinChartType, usesDefaultChartAspect } from '@nao/shared/chart-types';
 import { memo, useMemo } from 'react';
 
 import { McpAppHeader } from './mcp-app-header';
@@ -60,8 +61,15 @@ export const ChartAppView = memo(function ChartAppView({ config, data, theme, na
 			</div>
 		);
 	} else {
+		const rowCount = countPlottedRows(chartData, config.xAxisKey, config.breakdownKey);
+		const usesAspectRatio = usesDefaultChartAspect({
+			chartType: config.chartType,
+			rowCount,
+			requestedHeight: config.height,
+			defaultHeight: DEFAULT_CHAT_CHART_HEIGHT,
+		});
 		body = (
-			<div className={`min-h-[14rem] w-full ${config.chartType !== 'kpi_card' ? 'aspect-3/2' : ''}`}>
+			<div className={`min-h-[14rem] w-full ${usesAspectRatio ? 'aspect-3/2' : ''}`}>
 				<ChartDisplay
 					data={chartData}
 					chartType={config.chartType}
@@ -79,6 +87,8 @@ export const ChartAppView = memo(function ChartAppView({ config, data, theme, na
 					showLegend={config.showLegend}
 					breakdownKey={config.breakdownKey}
 					breakdownLimit={config.breakdownLimit}
+					height={config.height}
+					defaultHeight={DEFAULT_CHAT_CHART_HEIGHT}
 				/>
 			</div>
 		);

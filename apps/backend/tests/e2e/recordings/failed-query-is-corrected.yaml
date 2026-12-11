@@ -1,0 +1,13 @@
+description: The first query names a column that does not exist; the model reads the error and corrects it.
+messages:
+    - user: Orders per status, with a typo first?
+      turns:
+          - tool: execute_sql
+            input:
+                sql_query: SELECT statuz FROM orders
+                database_id: duckdb-jaffle-shop
+          - tool: execute_sql
+            input:
+                sql_query: SELECT status, count(*) AS orders FROM orders GROUP BY status ORDER BY status
+                database_id: duckdb-jaffle-shop
+          - text: Fixed the column name.

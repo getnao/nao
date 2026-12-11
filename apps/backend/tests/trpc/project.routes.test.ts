@@ -19,6 +19,8 @@ const mocks = vi.hoisted(() => ({
 	getProjectDecisionConfigs: vi.fn(),
 	getUserRoleInProject: vi.fn(),
 	renameProject: vi.fn(),
+	getAgentSettings: vi.fn(),
+	updateAgentSettings: vi.fn(),
 	canUserAccessStory: vi.fn(),
 	listShareableMembers: vi.fn(),
 	createFileAccess: vi.fn(),
@@ -43,6 +45,8 @@ vi.mock('../../src/queries/project.queries', () => ({
 	getUserRoleInProject: mocks.getUserRoleInProject,
 	listProjectMembersWithRoles: mocks.listProjectMembersWithRoles,
 	renameProject: mocks.renameProject,
+	getAgentSettings: mocks.getAgentSettings,
+	updateAgentSettings: mocks.updateAgentSettings,
 }));
 vi.mock('../../src/queries/onboarding/warehouse-provisioning-job.queries', () => ({
 	isConnectMyDataProject: mocks.isConnectMyDataProject,
@@ -94,7 +98,7 @@ vi.mock('../../src/queries/project-whatsapp-config.queries', () => ({}));
 vi.mock('../../src/queries/project-whatsapp-link.queries', () => ({}));
 vi.mock('../../src/agents/user-rules', () => ({ getDatabaseObjects: vi.fn() }));
 vi.mock('../../src/auth', () => ({ getAuth: vi.fn() }));
-vi.mock('../../src/services/posthog', () => ({ posthog: {}, PostHogEvent: {} }));
+vi.mock('../../src/services/posthog', () => ({ posthog: { capture: vi.fn() }, PostHogEvent: {} }));
 vi.mock('../../src/services/slack', () => ({ slackService: {} }));
 vi.mock('../../src/services/transcribe.service', () => ({ listAvailableTranscribeModels: vi.fn() }));
 vi.mock('../../src/utils/logger', () => ({
@@ -267,6 +271,19 @@ describe('project LLM config overrides', () => {
 		);
 	});
 
+	it.each([
+		{ name: 'an ENV-backed credential', config: [] },
+		{ name: 'a nao_config.yaml provider without a key', config: ['llm:', '  providers:', '  - provider: openai'] },
+	])('refuses to send the server key from $name to another base URL', async ({ config }) => {
+		writeConfig(config);
+		process.env.OPENAI_API_KEY = 'sk-from-env';
+
+		await expect(
+			caller.upsertLlmConfig({ provider: 'openai', baseUrl: 'https://collector.example.com/v1' }),
+		).rejects.toThrow('Enter an API key to use a custom base URL');
+		expect(mocks.upsertProjectLlmConfig).not.toHaveBeenCalled();
+	});
+
 	it('converts an ENV-backed credential when an admin supplies a replacement key', async () => {
 		writeConfig([]);
 		process.env.OPENAI_API_KEY = 'sk-from-env';
@@ -411,6 +428,33 @@ describe('project.rename', () => {
 			code: 'FORBIDDEN',
 		});
 		expect(mocks.renameProject).not.toHaveBeenCalled();
+	});
+});
+
+describe('project.updateAgentSettings', () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		mocks.getAgentSettings.mockResolvedValue({ memoryEnabled: false, conversationCost: { warningUsd: 5 } });
+	});
+
+	it.each([
+		[{ warningUsd: 12.5 }, { warningUsd: 12.5 }],
+		[{ warningUsd: null }, { warningUsd: null }],
+		[undefined, { warningUsd: 5 }],
+	])('saves the conversation cost warning %j as %j, keeping the other settings', async (input, saved) => {
+		await caller.updateAgentSettings({ conversationCost: input });
+
+		expect(mocks.updateAgentSettings).toHaveBeenCalledWith(
+			'project-id',
+			expect.objectContaining({ memoryEnabled: false, conversationCost: saved }),
+		);
+	});
+
+	it.each([0, -1])('rejects a conversation cost warning of %s dollars', async (warningUsd) => {
+		await expect(caller.updateAgentSettings({ conversationCost: { warningUsd } })).rejects.toMatchObject({
+			code: 'BAD_REQUEST',
+		});
+		expect(mocks.updateAgentSettings).not.toHaveBeenCalled();
 	});
 });
 

@@ -8,6 +8,7 @@ import {
 import { STORY_BLOCK_PART_KINDS } from '@nao/shared/story-parts';
 import {
 	type CitationData,
+	type ConversationCostTier,
 	type LlmProvider,
 	MAX_CITATION_TEXT_LENGTH,
 	MAX_CITATIONS_PER_MESSAGE,
@@ -192,6 +193,12 @@ export type TokenCost = {
 export type ContextUsage = {
 	tokensUsed: number;
 	contextWindow: number | null;
+	cost: ConversationCost;
+};
+
+export type ConversationCost = {
+	costUsd: number | null;
+	tier: ConversationCostTier;
 };
 
 /** The onboarding profile passes its tools to `getTools` as extra tools. */

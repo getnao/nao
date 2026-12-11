@@ -22,6 +22,7 @@ export type McpChartEmbedStoredConfig = {
 	showLegend?: displayChart.ChartInput['show_legend'];
 	breakdownKey?: displayChart.ChartInput['breakdown_key'];
 	breakdownLimit?: displayChart.ChartInput['breakdown_limit'];
+	height?: displayChart.ChartInput['height'];
 };
 
 export type McpChartAppPayload = {
