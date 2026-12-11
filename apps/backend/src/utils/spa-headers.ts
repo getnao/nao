@@ -1,0 +1,27 @@
+import type { FastifyReply } from 'fastify';
+
+/** Vite names every built asset after its content hash, so a cached copy never goes stale. */
+const BUILT_ASSET_CACHE_CONTROL = 'public, max-age=31536000, immutable';
+
+/** Stops other sites from loading the signed-in app in a hidden frame and tricking users into clicking it. */
+const FRAME_ANCESTORS_SELF = "frame-ancestors 'self'";
+
+/** Hashed build chunks must 404 when missing (e.g. after a deploy) rather than fall back to index.html. */
+export const isBuiltAssetPath = (url: string) => url.startsWith('/assets/');
+
+/** Sets the headers of every file the SPA serves, including the index.html fallback. */
+export function setSpaHeaders(reply: FastifyReply, filePath: string) {
+	const url = reply.request.url;
+	if (isBuiltAssetPath(url)) {
+		reply.header('cache-control', BUILT_ASSET_CACHE_CONTROL);
+	}
+	if (filePath.endsWith('.html') && !isEmbedPagePath(url)) {
+		reply.header('content-security-policy', FRAME_ANCESTORS_SELF);
+	}
+}
+
+/** Token-based read-only pages that MCP hosts (Claude, ChatGPT, VS Code…) load in their own iframes. */
+function isEmbedPagePath(url: string) {
+	const pathname = url.split('?', 1)[0];
+	return pathname === '/embed' || pathname.startsWith('/embed/');
+}
