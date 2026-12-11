@@ -28,7 +28,6 @@ import {
 	executeRawSql,
 	executeStoryQueries,
 	isCacheExpired,
-	lendOwnerRows,
 	resolveChatQueryScope,
 	resolveRawSqlDatabaseType,
 	resolveRestrictedViewerId,
@@ -180,7 +179,7 @@ async function getFilterOptions(
 	if (searchText) {
 		const executionContext = await context.createExecutionContext();
 		return queryFilterOptions(
-			{ ...context, resolveScope: async () => lendOwnerRows(await context.resolveScope(), requestOptions) },
+			context,
 			filter.id,
 			source,
 			executionContext,
