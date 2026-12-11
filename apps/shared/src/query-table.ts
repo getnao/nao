@@ -13,6 +13,7 @@ export const QUERY_TABLE_TAG_REGEX = new RegExp(
 const QUERY_TABLE_LINE_PATTERN = new RegExp(
 	`^\\s*(<${QUERY_TABLE_TAG}\\b[^>]*?/?>)(?:\\s*</${QUERY_TABLE_TAG}\\s*>)?\\s*$`,
 );
+const CODE_FENCE_PATTERN = /^\s*(```|~~~)/;
 const ATTRIBUTE_PATTERN = /([\w-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
 const LIST_SEPARATOR = ',';
 const LABEL_SEPARATOR = ':';
@@ -106,12 +107,16 @@ export function applyTableLayout(columns: string[], rows: TableRow[], layout: Ta
 	};
 }
 
-/** Replaces each query table written alone on a line, for outputs that cannot draw the tag. */
+/** Replaces each query table written alone on a line, outside code fences, for outputs that cannot draw the tag. */
 export function replaceQueryTableLines(text: string, render: (table: QueryTable) => string): string {
+	let isInFence = false;
 	return text
 		.split('\n')
 		.map((line) => {
-			const parsed = parseQueryTableLine(line);
+			if (CODE_FENCE_PATTERN.test(line)) {
+				isInFence = !isInFence;
+			}
+			const parsed = isInFence ? null : parseQueryTableLine(line);
 			return parsed ? render(parsed.table) : line;
 		})
 		.join('\n');

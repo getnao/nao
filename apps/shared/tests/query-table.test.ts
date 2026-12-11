@@ -142,11 +142,25 @@ describe('queryTableToMarkdown', () => {
 });
 
 describe('replaceQueryTableLines', () => {
-	it('replaces only the tags written alone on a line', () => {
-		const text = ['Intro', '<query-table query_id="q" />', 'See <query-table query_id="r" /> inline'].join('\n');
+	it('replaces only the tags written alone on a line, outside code fences', () => {
+		const text = [
+			'Intro',
+			'<query-table query_id="q" />',
+			'See <query-table query_id="r" /> inline',
+			'```',
+			'<query-table query_id="example" />',
+			'```',
+		].join('\n');
 
 		expect(replaceQueryTableLines(text, (table) => `[${table.query_id}]`)).toBe(
-			['Intro', '[q]', 'See <query-table query_id="r" /> inline'].join('\n'),
+			[
+				'Intro',
+				'[q]',
+				'See <query-table query_id="r" /> inline',
+				'```',
+				'<query-table query_id="example" />',
+				'```',
+			].join('\n'),
 		);
 	});
 });
