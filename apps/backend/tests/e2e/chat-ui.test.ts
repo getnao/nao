@@ -1,20 +1,36 @@
 import type { Page } from 'puppeteer-core';
-import { beforeAll, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 
-import { sendChatMessage, signInThroughLoginPage, useE2eBrowser } from '../helpers/e2e-browser';
-import { useE2eStack } from '../helpers/e2e-server';
+import {
+	sendChatMessage,
+	signInThroughLoginPage,
+	submitAuthForm,
+	useE2eBrowser,
+	waitForPath,
+} from '../helpers/e2e-browser';
+import { type E2eClient, type E2eMember, useE2eStack } from '../helpers/e2e-server';
 
 const stack = useE2eStack();
 const browser = useE2eBrowser();
-const user = { email: 'viewer@e2e.test', password: 'viewer-password-1234', name: 'Viewer' };
+const owner = { email: 'owner@e2e.test', password: 'owner-password-1234', name: 'Owner' };
+const GENERATED_TITLE = 'E2E background answer';
+
+let ownerClient: E2eClient;
+let member: E2eMember;
+let viewer: E2eMember;
+let outsider: E2eMember;
 
 beforeAll(async () => {
-	expect((await stack.client().signUp(user)).status).toBe(200);
+	ownerClient = stack.client();
+	expect((await ownerClient.signUp(owner)).status).toBe(200);
+	member = await ownerClient.addMember('member@e2e.test');
+	viewer = await ownerClient.addMember('viewer@e2e.test', 'viewer');
+	outsider = await ownerClient.addMember('outsider@e2e.test');
 });
 
 it('signs in, charts the answer to a question, and shows it again after a reload', async () => {
 	const { page } = browser;
-	await signInThroughLoginPage(page, stack.server.baseUrl, user);
+	await signInThroughLoginPage(page, stack.server.baseUrl, owner);
 
 	await sendChatMessage(page, 'How many orders per status?');
 	await page.waitForSelector('::-p-text(Most orders are completed.)');
@@ -26,6 +42,127 @@ it('signs in, charts the answer to a question, and shows it again after a reload
 	await page.waitForSelector('::-p-text(Most orders are completed.)');
 	expect(await readBarChart(page)).toEqual(ORDERS_BY_STATUS_CHART);
 });
+
+describe('renaming', () => {
+	it('renames a chat from its title, and keeps the name in the sidebar and after a reload', async () => {
+		const { page } = browser;
+		const chatId = await openNewChat(page);
+
+		await page.locator(`input[value="${GENERATED_TITLE}"]`).click();
+		await waitForSelectedTitle(page);
+		await page.keyboard.type('Orders review');
+		await page.keyboard.press('Enter');
+
+		await page.waitForSelector(`a[href="/${chatId}"] ::-p-text(Orders review)`);
+		expect(await ownerClient.query('chat.get', { chatId })).toMatchObject({ title: 'Orders review' });
+		await page.reload();
+		await page.waitForSelector('input[value="Orders review"]');
+	});
+
+	it('renames a chat from its menu in the sidebar', async () => {
+		const { page } = browser;
+		const chatId = await openNewChat(page);
+
+		await page.hover(`a[href="/${chatId}"]`);
+		await page.locator(`a[href="/${chatId}"] button`).click();
+		await page.locator('[role="menuitem"]::-p-text(Rename)').click();
+		await waitForSelectedTitle(page);
+		await page.keyboard.type('Status breakdown');
+		await page.keyboard.press('Enter');
+
+		await page.waitForSelector('input[value="Status breakdown"]');
+		await expect.poll(() => ownerClient.query('chat.get', { chatId })).toMatchObject({ title: 'Status breakdown' });
+	});
+});
+
+describe('sharing', () => {
+	it('shares a chat with the project: a member continues it, a viewer only reads it', async () => {
+		const { page } = browser;
+		const chatId = await openNewChat(page);
+
+		const link = await shareOpenChat(page);
+
+		const memberPage = await openAs(member, link);
+		await memberPage.waitForSelector(`h1::-p-text(${GENERATED_TITLE})`);
+		await memberPage.waitForSelector('::-p-text(by Owner)');
+		await memberPage.locator('button::-p-text(Continue chat)').click();
+		await memberPage.waitForFunction(
+			(sharedChatId) => /^\/[0-9a-f-]{36}$/.test(location.pathname) && !location.pathname.includes(sharedChatId),
+			{},
+			chatId,
+		);
+		await memberPage.waitForSelector('::-p-text(Private answer.)');
+
+		const viewerPage = await openAs(viewer, link);
+		await viewerPage.waitForSelector('::-p-text(Private answer.)');
+		expect(await viewerPage.$('::-p-text(Continue chat)')).toBeNull();
+		expect(await viewerPage.$('[placeholder="Ask a question about this chat"]')).toBeNull();
+	});
+
+	it('keeps a chat shared with specific people from the other members', async () => {
+		const { page } = browser;
+		await openNewChat(page);
+
+		const link = await shareOpenChat(page, member.email.split('@')[0]);
+
+		const memberPage = await openAs(member, link);
+		await memberPage.waitForSelector('::-p-text(Private answer.)');
+		const outsiderPage = await openAs(outsider, link);
+		await outsiderPage.waitForSelector('::-p-text(Chat not found.)');
+	});
+});
+
+/** Signs the owner in and opens a new chat with a short answer, once its title is generated. */
+async function openNewChat(page: Page): Promise<string> {
+	const { chatId } = await ownerClient.ask({ text: 'A private question' });
+	await signInThroughLoginPage(page, stack.server.baseUrl, owner);
+	await page.goto(`${stack.server.baseUrl}/${chatId}`);
+	await page.waitForSelector(`input[value="${GENERATED_TITLE}"]`);
+	return chatId;
+}
+
+/** Shares the open chat with the project, or with the named people only, and returns the copied link. */
+async function shareOpenChat(page: Page, ...peopleNames: string[]): Promise<string> {
+	await page
+		.browserContext()
+		.overridePermissions(stack.server.baseUrl, ['clipboard-read', 'clipboard-write', 'clipboard-sanitized-write']);
+	await page.locator('[aria-label="Share Chat"]').click();
+	if (peopleNames.length) {
+		await page.locator('button[aria-pressed]::-p-text(Specific people)').click();
+		for (const name of peopleNames) {
+			await page.locator(`[role="checkbox"][aria-label="${name}"]`).click();
+		}
+	}
+	await page.locator('button::-p-text(Share & copy link)').click();
+	await page.waitForSelector('::-p-text(Chat shared)');
+	return page.evaluate(() => navigator.clipboard.readText());
+}
+
+/** Waits until the focused title input has its whole text selected, so typing replaces it. */
+async function waitForSelectedTitle(page: Page): Promise<void> {
+	await page.waitForFunction(
+		(title) => {
+			const input = document.activeElement;
+			return (
+				input instanceof HTMLInputElement &&
+				input.value === title &&
+				input.selectionStart === 0 &&
+				input.selectionEnd === title.length
+			);
+		},
+		{},
+		GENERATED_TITLE,
+	);
+}
+
+async function openAs(user: E2eMember, link: string): Promise<Page> {
+	const page = await browser.newPage();
+	await page.goto(link);
+	await waitForPath(page, '/login');
+	await submitAuthForm(page, { email: user.email, password: user.password });
+	await waitForPath(page, new URL(link).pathname);
+	return page;
+}
 
 /** The x-axis labels, and each bar's height relative to the tallest, rounded to two decimals. */
 const ORDERS_BY_STATUS_CHART = {
