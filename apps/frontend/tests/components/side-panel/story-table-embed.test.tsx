@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ParsedTableBlock } from '@nao/shared/story-segments';
 import type { ReactNode } from 'react';
@@ -58,11 +58,6 @@ vi.mock('@/components/side-panel/story-chart-query', () => ({
 }));
 vi.mock('@/contexts/story-chart-edit', () => ({ useStoryChartEdit: () => mocks.editedStory }));
 vi.mock('@/contexts/story-table-edit', () => ({ useStoryTableEdit: () => mocks.tableEdit }));
-vi.mock('@/components/tool-calls/display-table-edit-dialog', () => ({
-	TableFormatEditDialog: ({ onSave }: { onSave: (formats: object) => void }) => (
-		<button onClick={() => onSave({ orders: { type: 'color-scale' } })}>Save formatting</button>
-	),
-}));
 vi.mock('@/main', () => ({ trpc: {} }));
 vi.mock('@/hooks/use-source-query', () => ({ useSourceQuery: () => ({ sourceData: undefined }) }));
 
@@ -119,7 +114,7 @@ describe('StoryTableEmbed', () => {
 		]);
 	});
 
-	it('saves formatting over the table as written, keeping story parameters in its columns', () => {
+	it('saves formatting over the table as written, keeping story parameters in its columns', async () => {
 		const saveTable = vi.fn(async () => undefined);
 		mocks.tableEdit = { saveTable, isSaving: false };
 		const rawTag =
@@ -131,15 +126,17 @@ describe('StoryTableEmbed', () => {
 			sort: { column: 'orders', direction: 'desc' },
 			rawTag,
 		});
-		fireEvent.click(screen.getByText('Save formatting'));
+		fireEvent.click(screen.getByTitle('Edit formatting'));
+		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
+		await waitFor(() => expect(saveTable).toHaveBeenCalled());
 		expect(saveTable).toHaveBeenCalledWith(rawTag, {
 			query_id: 'query_a',
 			title: undefined,
 			columns: [{ key: 'status' }, { key: '{{ params.metric }}' }],
 			sort: { column: '{{ params.metric }}', direction: 'desc' },
 			limit: undefined,
-			conditional_formats: { orders: { type: 'color-scale' } },
+			conditional_formats: {},
 		});
 	});
 
