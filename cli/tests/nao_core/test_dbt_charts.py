@@ -157,7 +157,11 @@ MANIFEST = {
 }
 
 
-@pytest.mark.parametrize("nao_type", sorted(SQLGLOT_DIALECTS))
+DBT_CHARTS_UNSUPPORTED_TYPES = {"oracle"}
+"""dbt Charts registers no SQL dialect for these nao database types, so their boards cannot render."""
+
+
+@pytest.mark.parametrize("nao_type", sorted(SQLGLOT_DIALECTS.keys() - DBT_CHARTS_UNSUPPORTED_TYPES))
 def test_a_board_runs_on_every_type_of_nao_database(warehouse: Warehouse, tmp_path: Path, nao_type: str):
     rendered = render(BOARD, warehouse, tmp_path, databases={"warehouse": nao_type}, format="text")
 

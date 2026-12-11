@@ -12,6 +12,7 @@ from .databases import (
     PostgresConfig,
     RedshiftConfig,
     SnowflakeConfig,
+    StarburstConfig,
     StarRocksConfig,
     TrinoConfig,
 )
@@ -45,6 +46,7 @@ __all__ = [
     "PostgresConfig",
     "MssqlConfig",
     "RedshiftConfig",
+    "StarburstConfig",
     "StarRocksConfig",
     "TrinoConfig",
     "DatabaseType",

@@ -33,6 +33,7 @@ export const systemRoutes = {
 				title: z.string().trim().min(1).max(200),
 				description: z.string().max(10_000),
 				fixAuto: z.boolean(),
+				needsPreview: z.boolean().optional(),
 				context: z.object({
 					route: z
 						.string()
@@ -42,6 +43,7 @@ export const systemRoutes = {
 					viewport: z.string().regex(/^\d{1,5}x\d{1,5}$/),
 					theme: z.enum(['light', 'dark']),
 				}),
+				screenshot: z.base64().max(10_000_000).optional(),
 			}),
 		)
 		.mutation(({ ctx, input }) => createAppIssue(ctx.user.id, input)),

@@ -86,7 +86,7 @@ describe('automatic credit grants', () => {
 	it('recognizes warehouse credentials when reconciling an organization grant', async () => {
 		const projectPath = createProjectDirectory('warehouse-setup', true);
 		await insertOrganizationAndProject('warehouse-setup-org', 'warehouse-setup-project', projectPath, {});
-		await saveProjectWarehouseEnvVars('warehouse-setup-project', 'postgres', {
+		await saveProjectWarehouseEnvVars('warehouse-setup-project', 'postgres', 'postgres', {
 			DATABASE_URL: 'postgres://warehouse',
 		});
 

@@ -241,32 +241,15 @@ describe('user group routes', () => {
 		expect(mocks.updateProjectRowSecurity).not.toHaveBeenCalled();
 	});
 
-	it('rejects constraint column removals that would prune a SQL row policy managed by groups.yaml', async () => {
+	it('rejects security registry edits once groups.yaml manages the project', async () => {
 		mocks.isGroupsConfigManaged.mockResolvedValue(true);
-		mocks.getProjectRowSecurity.mockResolvedValue({
-			version: 1,
-			tables: [{ ...ORDERS_TABLE, constraintColumns: ['tenant_id', 'region'] }],
-		});
-		mocks.getDatabaseContextCatalog.mockReturnValue({
-			syncState: 'ready',
-			objects: [{ ...ORDERS_TABLE, columns: ['tenant_id', 'region'] }],
-		});
-		mocks.listUserGroups.mockResolvedValue([
-			{
-				rowPolicies: {
-					version: 1,
-					policies: [
-						{ ...ORDERS_POLICY_TABLE, access: 'predicate', mode: 'sql', predicate: "WHERE region = 'eu'" },
-					],
-				},
-			},
-		]);
 
-		await expect(caller.updateRowSecurity({ version: 1, tables: [ORDERS_TABLE] })).rejects.toMatchObject({
-			code: 'BAD_REQUEST',
-			message: 'This change would invalidate a row policy managed by groups.yaml.',
+		await expect(caller.updateRowSecurity({ version: 1, tables: [] })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+		await expect(caller.updateColumnSecurity({ version: 1, tables: [] })).rejects.toMatchObject({
+			code: 'FORBIDDEN',
 		});
 		expect(mocks.updateProjectRowSecurity).not.toHaveBeenCalled();
+		expect(mocks.updateProjectColumnSecurity).not.toHaveBeenCalled();
 	});
 
 	it('limits project constraint columns to the FastAPI maximum', async () => {

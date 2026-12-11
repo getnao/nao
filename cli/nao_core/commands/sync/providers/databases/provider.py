@@ -33,6 +33,7 @@ from nao_core.commands.sync.cleanup import (
 )
 from nao_core.commands.sync.markers import ensure_annotations_file, with_generated_marker
 from nao_core.commands.sync.providers.databases.query_history import TableUsageStats, compute_table_usage
+from nao_core.commands.sync.providers.databases.summary_guidance import load_project_rules, load_table_annotations
 from nao_core.config import AnyDatabaseConfig, NaoConfig
 from nao_core.config.databases.base import (
     DatabaseConfig,
@@ -47,6 +48,7 @@ from nao_core.config.databases.column_catalog import (
     merge_column_catalog,
     write_column_catalog,
 )
+from nao_core.config.databases.query_guard import SQLGLOT_DIALECTS
 from nao_core.config.llm import LLMConfig
 from nao_core.templates.context import NaoContext, create_nao_context
 from nao_core.templates.engine import TemplateEngine, get_template_engine
@@ -153,6 +155,12 @@ def _is_failed_render_placeholder(output_file: Path) -> bool:
         return _failed_render_notice(output_file.stem) in read_text(output_file)
     except (OSError, UnicodeError):
         return False
+
+
+def _query_history_dialect(database_type: str) -> str | None:
+    if database_type == "duckdb":
+        return None
+    return SQLGLOT_DIALECTS.get(database_type, database_type)
 
 
 def _fetch_query_history(db_config: DatabaseConfig, conn: BaseBackend) -> list[str]:
@@ -277,6 +285,7 @@ def sync_database(
     nao_ctx: NaoContext | None = None,
     select: list[str] | None = None,
     pool: Executor | None = None,
+    rules_file: str | None = None,
 ) -> DatabaseSyncState:
     """Sync a single database by rendering all database templates for each table.
 
@@ -290,6 +299,8 @@ def sync_database(
     templates = _filter_templates_by_config(engine.list_templates(TEMPLATE_PREFIX), db_config)
 
     has_query_history = DatabaseTemplate.QUERY_HISTORY in db_config.templates
+    context_project_path = project_path if project_path is not None else base_path.parent
+    project_rules = _load_project_rules_for_summary(db_config, context_project_path, rules_file)
 
     t_connect = time.monotonic()
     conn = db_config.connect()
@@ -373,10 +384,11 @@ def sync_database(
 
         usage_stats: dict[str, TableUsageStats] = {}
         if has_query_history and raw_queries and selected_tables:
-            dialect = db_config.type if db_config.type != "duckdb" else None
-            usage_stats = compute_table_usage(raw_queries, selected_tables, dialect=dialect)
+            usage_stats = compute_table_usage(
+                raw_queries, selected_tables, dialect=_query_history_dialect(db_config.type)
+            )
 
-        render = partial(render_table, db_config, conn, engine, templates, nao_ctx, db_path, usage_stats)
+        render = partial(render_table, db_config, conn, engine, templates, nao_ctx, db_path, usage_stats, project_rules)
         if pool is not None:
             table_futures = {
                 schema: [pool.submit(render, schema, table) for table in tables]
@@ -460,12 +472,11 @@ def sync_database(
             state.render_errors = total_errors
             UI.print(f"  [yellow]⚠ {total_errors} total errors during sync[/yellow]")
 
-        catalog_project_path = project_path if project_path is not None else base_path.parent
         _save_column_catalog(
             state,
             db_config,
             db_folder,
-            catalog_project_path,
+            context_project_path,
             partial=bool(select),
             preserved_schemas=failed_schemas,
             preserved_tables=failed_tables,
@@ -495,6 +506,7 @@ def render_table(
     nao_ctx: NaoContext | None,
     db_path: Path,
     usage_stats: dict[str, TableUsageStats],
+    project_rules: str | None,
     schema: str,
     table: str,
 ) -> RenderedTable:
@@ -550,6 +562,8 @@ def render_table(
                 continue
             extra_ctx["profiling"] = profiling_data
             extra_ctx["computed_at"] = datetime.now(timezone.utc).isoformat()
+            extra_ctx["project_rules"] = project_rules
+            extra_ctx["table_annotations"] = _load_table_annotations_for_summary(table_path, messages)
 
         t_render = time.monotonic()
         try:
@@ -581,6 +595,29 @@ def render_table(
             output_file.write_text(with_generated_marker(content), encoding="utf-8")
 
     return RenderedTable(columns=ctx.all_columns(), errors=errors, messages=messages)
+
+
+def _load_project_rules_for_summary(
+    db_config: AnyDatabaseConfig, project_path: Path, rules_file: str | None
+) -> str | None:
+    if DatabaseTemplate.AI_SUMMARY not in db_config.templates:
+        return None
+    warnings: list[str] = []
+    project_rules = load_project_rules(project_path, rules_file, warnings.append)
+    for warning in warnings:
+        UI.print(_format_summary_guidance_warning(warning))
+    return project_rules
+
+
+def _load_table_annotations_for_summary(table_path: Path, messages: list[str]) -> str | None:
+    warnings: list[str] = []
+    table_annotations = load_table_annotations(table_path, warnings.append)
+    messages.extend(_format_summary_guidance_warning(warning) for warning in warnings)
+    return table_annotations
+
+
+def _format_summary_guidance_warning(warning: str) -> str:
+    return f"    [yellow]⚠[/yellow] [dim]{escape(warning)}[/dim]"
 
 
 class DatabaseSyncProvider(SyncProvider):
@@ -630,6 +667,7 @@ class DatabaseSyncProvider(SyncProvider):
 
         nao_ctx = create_nao_context(self._nao_config, project_path=project_path) if self._nao_config else None
         llm_config = self._nao_config.llm if self._nao_config else None
+        rules_file = self._nao_config.rules_file if self._nao_config else None
 
         UI.print(f"\n[bold cyan]{self.emoji}  Syncing {self.name}[/bold cyan]")
         UI.print(f"[dim]Location:[/dim] {output_path.absolute()}")
@@ -669,6 +707,7 @@ class DatabaseSyncProvider(SyncProvider):
                             db_folder=db_folder,
                             nao_ctx=nao_ctx,
                             select=select,
+                            rules_file=rules_file,
                         )
                         sync_states.append(state)
                         total_datasets += state.schemas_synced
@@ -694,6 +733,7 @@ class DatabaseSyncProvider(SyncProvider):
                             nao_ctx=nao_ctx,
                             select=select,
                             pool=_table_pool_for(db, pool),
+                            rules_file=rules_file,
                         )
                         for db, db_folder in zip(items, db_folders, strict=False)
                     ]

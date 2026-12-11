@@ -4,15 +4,23 @@ import { extractRequiredSyncEnvVars } from '../utils/nao-config';
 import { getProjectWarehouseEnvVars, getProjectWarehouseEnvVarsByIdentity } from './warehouse-credentials';
 
 export async function getProjectRuntimeEnvVars(projectId: string): Promise<Record<string, string>> {
-	const [projectEnvVars, warehouseEnvVars] = await Promise.all([
-		projectQueries.getEnvVars(projectId),
-		getProjectWarehouseEnvVars(projectId),
-	]);
+	const { projectEnvVars, warehouseEnvVars } = await getProjectEnvVarsBySource(projectId);
 
 	return {
 		...projectEnvVars,
 		...warehouseEnvVars,
 	};
+}
+
+export async function getProjectEnvVarsBySource(projectId: string): Promise<{
+	projectEnvVars: Record<string, string>;
+	warehouseEnvVars: Record<string, string>;
+}> {
+	const [projectEnvVars, warehouseEnvVars] = await Promise.all([
+		projectQueries.getEnvVars(projectId),
+		getProjectWarehouseEnvVars(projectId),
+	]);
+	return { projectEnvVars, warehouseEnvVars };
 }
 
 async function getOwnedProjectSyncEnvVars(

@@ -44,8 +44,10 @@ _SQLGLOT_DIALECTS = {
     "motherduck": "duckdb",
     "ducklake": "duckdb",
     "mysql": "mysql",
+    "oracle": "oracle",
     "postgres": "postgres",
     "redshift": "redshift",
+    "starburst": "trino",
     "starrocks": "mysql",
     "trino": "trino",
 }

@@ -1,0 +1,83 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import puppeteer, { type Browser, type BrowserContext, type Page } from 'puppeteer-core';
+import { afterAll, afterEach, beforeAll, beforeEach } from 'vitest';
+
+import { browserLaunchArgs, findChromePath } from '../../src/utils/headless-browser';
+import { APP_DIR } from './e2e-server';
+
+/** Where a failed browser test leaves a screenshot of its page. */
+export const E2E_ARTIFACTS_DIR = fileURLToPath(new URL('../../.e2e-artifacts', import.meta.url));
+
+export interface E2eBrowser {
+	page: Page;
+}
+
+/** A headless Chrome on the stack's server, with a fresh signed-out page per test. */
+export function useE2eBrowser(): E2eBrowser {
+	const browser = {} as E2eBrowser;
+	let chrome: Browser;
+	let context: BrowserContext;
+
+	beforeAll(async () => {
+		const frontend = path.join(APP_DIR, 'apps', 'frontend', 'dist', 'index.html');
+		if (!fs.existsSync(frontend)) {
+			throw new Error(`No built frontend at ${frontend}. Run \`npm run -w @nao/frontend build\` first.`);
+		}
+		chrome = await puppeteer.launch({
+			executablePath: findChromePath(),
+			headless: true,
+			args: browserLaunchArgs(),
+		});
+	});
+
+	beforeEach(async () => {
+		context = await chrome.createBrowserContext();
+		browser.page = await context.newPage();
+		await browser.page.setViewport({ width: 1280, height: 800 });
+	});
+
+	afterEach(async (test) => {
+		if (test.task.result?.state === 'fail') {
+			fs.mkdirSync(E2E_ARTIFACTS_DIR, { recursive: true });
+			const name = test.task.name.replaceAll(/[^a-z0-9]+/gi, '-').toLowerCase();
+			await browser.page.screenshot({ path: path.join(E2E_ARTIFACTS_DIR, `${name}.png`) });
+		}
+		await context?.close();
+	});
+
+	afterAll(async () => {
+		await chrome?.close();
+	});
+
+	return browser;
+}
+
+export async function signInThroughLoginPage(
+	page: Page,
+	baseUrl: string,
+	user: { email: string; password: string },
+): Promise<void> {
+	await page.goto(`${baseUrl}/login`);
+	await submitAuthForm(page, { email: user.email, password: user.password });
+	await page.waitForSelector('.prompt-input');
+}
+
+export async function submitAuthForm(page: Page, fields: Record<string, string>): Promise<void> {
+	for (const [name, value] of Object.entries(fields)) {
+		await page.locator(`input[name=${name}]`).fill(value);
+	}
+	await page.locator('button[type=submit]').click();
+}
+
+export async function waitForPath(page: Page, pathname: string): Promise<void> {
+	await page.waitForFunction((expected) => window.location.pathname === expected, {}, pathname);
+}
+
+export async function sendChatMessage(page: Page, text: string): Promise<void> {
+	await page.locator('.prompt-input').click();
+	await page.keyboard.type(text);
+	await page.keyboard.press('Enter');
+}
