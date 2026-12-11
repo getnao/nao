@@ -11,7 +11,7 @@ import { __reloadEnvForTesting } from '../../src/env';
 import { getLatestSqlQueriesByIds } from '../../src/queries/execute-sql.queries';
 import {
 	getLatestVersionByChatAndSlug,
-	getSqlQueryById,
+	getSqlQueriesByIds,
 	getStoryById,
 	upsertStoryDataCacheByStoryId,
 } from '../../src/queries/story.queries';
@@ -213,10 +213,8 @@ describe('editing a story from another chat', () => {
 
 		const { chatId } = await attachChatToStandaloneStory(story, { userId: OWNER_ID, projectId: PROJECT_ID });
 
-		expect(await getSqlQueryById(chatId, 'query_semantic')).toEqual({
-			sqlQuery: '',
-			adminMode: false,
-			semanticQuery,
+		expect(await getSqlQueriesByIds(chatId, new Set(['query_semantic']))).toEqual({
+			query_semantic: { sqlQuery: '', adminMode: false, semanticQuery },
 		});
 	});
 

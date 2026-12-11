@@ -1014,15 +1014,6 @@ export async function getSqlQueriesByIds(
 	return executeSqlQueries.getLatestSqlQueriesByIds(chatId, queryIds);
 }
 
-/** Read loosely: a semantic query a standalone story brought into its chat has no compiled SQL nor database yet. */
-export async function getSqlQueryById(
-	chatId: string,
-	queryId: string,
-): Promise<executeSqlQueries.StoredSqlQuery | null> {
-	const { [queryId]: query } = await getSqlQueriesByIds(chatId, new Set([queryId]));
-	return query ?? null;
-}
-
 async function queryStoriesWithLatestVersion(
 	whereCondition: SQL,
 	options?: { archived?: boolean; limit?: number },

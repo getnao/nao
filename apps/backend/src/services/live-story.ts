@@ -132,7 +132,7 @@ export async function executeLiveQuery(
 	queryId: string,
 	options: LiveQueryOptions = {},
 ): Promise<StoryQueryResult> {
-	const query = await storyQueries.getSqlQueryById(chatId, queryId);
+	const { [queryId]: query } = await storyQueries.getSqlQueriesByIds(chatId, new Set([queryId]));
 	if (!query) {
 		throw new Error(`Query ${queryId} not found in chat ${chatId}`);
 	}

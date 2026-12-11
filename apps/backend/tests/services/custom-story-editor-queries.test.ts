@@ -5,7 +5,7 @@ const mocks = vi.hoisted(() => ({
 	getStoryByChatAndSlug: vi.fn(),
 	getLatestVersionByChatAndSlug: vi.fn(),
 	getVersionByNumber: vi.fn(),
-	getSqlQueryById: vi.fn(),
+	getSqlQueriesByIds: vi.fn(),
 	listVersionFiles: vi.fn(),
 	listDraftFiles: vi.fn(),
 	getChatOwnerId: vi.fn(),
@@ -29,7 +29,7 @@ vi.mock('../../src/queries/story.queries', async (importOriginal) => ({
 	getStoryByChatAndSlug: mocks.getStoryByChatAndSlug,
 	getLatestVersionByChatAndSlug: mocks.getLatestVersionByChatAndSlug,
 	getVersionByNumber: mocks.getVersionByNumber,
-	getSqlQueryById: mocks.getSqlQueryById,
+	getSqlQueriesByIds: mocks.getSqlQueriesByIds,
 }));
 vi.mock('../../src/queries/story-file.queries', () => ({
 	listVersionFiles: mocks.listVersionFiles,
@@ -112,8 +112,8 @@ describe('sources written by someone other than the chat owner', () => {
 		mocks.getLatestVersionByChatAndSlug.mockResolvedValue({ id: 'version-1' });
 		mocks.listVersionFiles.mockResolvedValue([{ content: 'useQuery("query_published")' }]);
 		mocks.listDraftFiles.mockResolvedValue([]);
-		mocks.getSqlQueryById.mockImplementation(async (_chatId: string, queryId: string) =>
-			queryId === 'query_private' ? { sqlQuery: 'select secret' } : null,
+		mocks.getSqlQueriesByIds.mockImplementation(async (_chatId: string, queryIds: Set<string>) =>
+			queryIds.has('query_private') ? { query_private: { sqlQuery: 'select secret' } } : {},
 		);
 	});
 
@@ -135,7 +135,7 @@ describe('sources written by someone other than the chat owner', () => {
 		await expect(
 			assertWriterAddsNoChatQueries(STORY, 'owner', [{ content: 'useQuery("query_private")' }]),
 		).resolves.toBeUndefined();
-		expect(mocks.getSqlQueryById).not.toHaveBeenCalled();
+		expect(mocks.getSqlQueriesByIds).not.toHaveBeenCalled();
 	});
 });
 
