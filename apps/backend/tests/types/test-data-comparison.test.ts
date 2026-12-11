@@ -338,6 +338,19 @@ describe('compareTestData fixed normalization and safety cases', () => {
 		singleCell('a boolean against its text', true, 'true', true),
 		singleCell('the DuckDB +00 offset', '2018-04-01 00:00:00+00', '2018-04-01T00:00:00+00:00', true),
 		singleCell('the same instant at another offset', '2018-04-01T02:00:00+02:00', '2018-04-01T00:00:00Z', true),
+		singleCell(
+			'the same sub-millisecond instant at another offset',
+			'2018-04-01T01:00:00.1234+01:00',
+			'2018-04-01T00:00:00.1234Z',
+			true,
+		),
+		singleCell(
+			'instants a fraction of a millisecond apart',
+			'2018-04-01T01:00:00.1234+01:00',
+			'2018-04-01T02:00:00.1239+02:00',
+			false,
+		),
+		singleCell('a long whole number as text', '100000', 100000, true),
 		singleCell('a month name', 'April 2018', '2018-04-01', true),
 		singleCell('a quarter label', '2018-Q1', '2018-01-01', true),
 		singleCell('a year number', 2018, '2018-01-01', true),
@@ -359,7 +372,7 @@ describe('compareTestData fixed normalization and safety cases', () => {
 		singleCell('an integer zero against a small rate', 0, 0.004, false),
 		singleCell('an id off by one', 100001, 100000, false),
 		singleCell('a date key a month off', 20180501, 20180401, false),
-		singleCell('a postal code off by one', '110002', '110001', false),
+		['a postal code off by one', false, [{ v: '110002' }, { v: null }], [{ v: '110001' }, { v: null }]],
 		singleCell('an id beyond float precision', '9007199254740993', 9007199254740992, false),
 		singleCell('an ambiguous comma number', '1,234', 1234, false),
 		[

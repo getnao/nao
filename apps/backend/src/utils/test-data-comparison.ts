@@ -391,8 +391,7 @@ function normalizeColumnPair(
 	normalizeTimezoneColumn(expected.rows, index);
 	normalizePeriodColumnPair(actual.rows, expected.rows, index);
 	normalizePercentageColumnPair(actual.rows, expected.rows, index);
-	normalizeNumberColumn(actual.rows, index);
-	normalizeNumberColumn(expected.rows, index);
+	normalizeNumberColumnPair(actual.rows, expected.rows, index);
 	normalizeBooleanColumn(actual.rows, index);
 	normalizeBooleanColumn(expected.rows, index);
 	normalizeLabelColumnPair(actual.rows, expected.rows, index);
@@ -412,9 +411,10 @@ function normalizeTimezoneColumn(rows: Cell[][], index: number): void {
 			.trim()
 			.replace(/([+-]\d{2})$/, '$1:00')
 			.replace(' ', 'T');
-		const timestamp = Date.parse(text);
+		const fraction = /\.\d+/.exec(text)?.[0] ?? '';
+		const timestamp = Date.parse(text.replace(fraction, ''));
 		if (!Number.isNaN(timestamp)) {
-			row[index] = normalizeTimestamp(new Date(timestamp).toISOString());
+			row[index] = normalizeTimestamp(new Date(timestamp).toISOString().replace('.000Z', `${fraction}Z`));
 		}
 	}
 }
@@ -521,7 +521,17 @@ function convertPercentages(rows: Cell[][], index: number): void {
 	}
 }
 
-function normalizeNumberColumn(rows: Cell[][], index: number): void {
+/**
+ * Digit-only text (`110001`) stays text when neither side holds numbers, so identifiers compare exactly instead of
+ * within the float tolerance.
+ */
+function normalizeNumberColumnPair(actual: Cell[][], expected: Cell[][], index: number): void {
+	const keepDigitText = !isNumericColumn(actual, index) && !isNumericColumn(expected, index);
+	normalizeNumberColumn(actual, index, keepDigitText);
+	normalizeNumberColumn(expected, index, keepDigitText);
+}
+
+function normalizeNumberColumn(rows: Cell[][], index: number, keepDigitText: boolean): void {
 	const strings = rows
 		.map((row) => row[index])
 		.filter((cell): cell is string => typeof cell === 'string' && cell.trim() !== '');
@@ -531,16 +541,16 @@ function normalizeNumberColumn(rows: Cell[][], index: number): void {
 		if (typeof cell !== 'string') {
 			continue;
 		}
-		const normalized = normalizeLooseNumber(cell, decimalComma);
+		const normalized = normalizeLooseNumber(cell, decimalComma, keepDigitText);
 		if (normalized !== null) {
 			row[index] = Number.isNaN(normalized) ? null : normalized;
 		}
 	}
 }
 
-function normalizeLooseNumber(value: string, decimalComma: boolean): number | null {
+function normalizeLooseNumber(value: string, decimalComma: boolean, keepDigitText: boolean): number | null {
 	const text = value.trim();
-	if (text.startsWith('+') || /^\d{5,}$/.test(text)) {
+	if (text.startsWith('+') || (keepDigitText && /^\d{5,}$/.test(text))) {
 		return null;
 	}
 	if (/^nan$/i.test(text)) {
