@@ -190,7 +190,7 @@ export function registerStoryMonitoringTools(server: McpServer, ctx: McpContext)
 		annotations: {
 			readOnlyHint: false,
 			destructiveHint: true,
-			idempotentHint: true,
+			idempotentHint: false,
 			openWorldHint: true,
 		},
 		description: BULK_UPDATE_STORIES_DESCRIPTION,
