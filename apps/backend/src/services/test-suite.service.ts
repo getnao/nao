@@ -9,6 +9,7 @@ import { z } from 'zod/v4';
 import {
 	type InvalidTestFile,
 	type NewTestFile,
+	type TestAssertion,
 	testAssertionSchema,
 	type TestCheck,
 	testChecksSchema,
@@ -89,19 +90,16 @@ export function testDefinitionToChecks(test: TestDefinition): TestCheck[] {
 			...(test.databaseId && { database: test.databaseId }),
 		});
 	}
-	checks.push(
-		...test.assertions.map(
-			(assertion): TestToolCheck => ({
-				type: 'tool',
-				...(assertion.id && { id: assertion.id }),
-				tool: assertion.tool,
-				...(assertion.args && { args: assertion.args }),
-				min_count: assertion.min_count,
-			}),
-		),
-		...test.judges,
-	);
+	checks.push(...test.assertions.map(toToolCheck), ...test.judges);
 	return checks;
+}
+
+export function toToolCheck(assertion: TestAssertion): TestToolCheck {
+	return { ...assertion, type: 'tool' };
+}
+
+export function toToolAssertion(check: TestToolCheck): TestAssertion {
+	return { ...check, type: 'tool_call' };
 }
 
 /** Candidate explorer paths for a new test file, the first one free being used. */
@@ -194,15 +192,7 @@ export function parseTestContent(relativePath: string, content: string): TestDef
 		prompt: test.prompt,
 		sql: dataCheck?.sql ?? null,
 		databaseId: dataCheck?.database ?? test.database ?? null,
-		assertions: checks
-			.filter((check): check is TestToolCheck => check.type === 'tool')
-			.map(({ id, tool, args, min_count }) => ({
-				type: 'tool_call',
-				...(id && { id }),
-				tool,
-				args,
-				min_count,
-			})),
+		assertions: checks.filter((check): check is TestToolCheck => check.type === 'tool').map(toToolAssertion),
 		dataCheckId: dataCheck?.id ?? null,
 		judges: checks.filter((check) => check.type === 'judge'),
 		tags: [...new Set(test.tags ?? [])],
@@ -214,23 +204,13 @@ export function parseTestContent(relativePath: string, content: string): TestDef
 function legacyChecks(
 	sql: string | null | undefined,
 	database: string | null | undefined,
-	assertions: z.infer<typeof testAssertionSchema>[] | null | undefined,
+	assertions: TestAssertion[] | null | undefined,
 ): TestCheck[] {
 	const checks: TestCheck[] = [];
 	if (sql?.trim()) {
 		checks.push({ type: 'data', sql: sql.trim(), ...(database && { database }) });
 	}
-	checks.push(
-		...(assertions ?? []).map(
-			(assertion): TestToolCheck => ({
-				type: 'tool',
-				...(assertion.id && { id: assertion.id }),
-				tool: assertion.tool,
-				...(assertion.args && { args: assertion.args }),
-				min_count: assertion.min_count,
-			}),
-		),
-	);
+	checks.push(...(assertions ?? []).map(toToolCheck));
 	return checks;
 }
 

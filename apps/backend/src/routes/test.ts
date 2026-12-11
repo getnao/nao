@@ -8,7 +8,12 @@ import { sessionOrApiKeyAuthMiddleware } from '../middleware/auth';
 import { getUserRoleInProject } from '../queries/project.queries';
 import { testAgentService } from '../services/test-agent.service';
 import { evaluateTestAttempt, type TestAttemptEvaluation } from '../services/test-evaluation.service';
-import { isInvalidTestFile, parseTestContent, testDefinitionToChecks } from '../services/test-suite.service';
+import {
+	isInvalidTestFile,
+	parseTestContent,
+	testDefinitionToChecks,
+	toToolAssertion,
+} from '../services/test-suite.service';
 import { getDefaultChatModelForUser } from '../services/user-group-llm-access.service';
 import { activeEffortSchema, customModelCostSchema, llmSelectedModelSchema } from '../types/llm';
 import {
@@ -168,13 +173,10 @@ export const testRoutes = async (app: App) => {
 
 function testInputFromChecks(checks: TestCheck[]) {
 	const data = checks.find((check): check is TestDataCheck => check.type === 'data');
-	const assertions = checks
-		.filter((check): check is TestToolCheck => check.type === 'tool')
-		.map(({ id, tool, args, min_count }) => ({ type: 'tool_call' as const, id, tool, args, min_count }));
 	return {
 		sql: data?.sql,
 		databaseId: data?.database,
-		assertions,
+		assertions: checks.filter((check): check is TestToolCheck => check.type === 'tool').map(toToolAssertion),
 		dataCheckId: data?.id,
 		judges: checks.filter((check) => check.type === 'judge'),
 	};
