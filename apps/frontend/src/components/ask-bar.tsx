@@ -1,6 +1,7 @@
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
-import { ArrowUp, ChevronDown, ChevronUp, Loader2, Maximize2, MessageCircle, Square, X } from 'lucide-react';
+import { ArrowUp, ChevronDown, ChevronUp, Loader2, Maximize2, MessageCircle, Paperclip, Square, X } from 'lucide-react';
+import { IMAGE_ATTACHMENT_ACCEPT } from '@nao/shared/attachments';
 import { MAX_CITATIONS_PER_MESSAGE } from '@nao/shared/types';
 import { randomUUID } from '@nao/shared/utils';
 import type { FormEvent, ReactNode, RefObject } from 'react';
@@ -572,6 +573,7 @@ export function AskInput({
 			<ChatInputAttachmentPreview
 				attachments={attachmentUpload.attachments}
 				rejection={attachmentUpload.rejection}
+				compact
 				onRemove={attachmentUpload.removeAttachment}
 			/>
 			<div className='flex min-w-0 flex-1 items-end gap-2'>
@@ -585,6 +587,24 @@ export function AskInput({
 					onEnter={() => submit()}
 					onMentionDeleted={citationPills.handleMentionDeleted}
 				/>
+				<input
+					ref={attachmentUpload.fileInputRef}
+					type='file'
+					accept={IMAGE_ATTACHMENT_ACCEPT}
+					multiple
+					className='hidden'
+					onChange={attachmentUpload.handleFileInputChange}
+				/>
+				<Button
+					type='button'
+					variant='ghost'
+					size='icon-sm'
+					className='mb-0.75 shrink-0 rounded-full text-muted-foreground hover:text-foreground'
+					onClick={attachmentUpload.openFilePicker}
+					aria-label='Attach images'
+				>
+					<Paperclip />
+				</Button>
 				{isSending && onStop ? (
 					<Button
 						type='button'

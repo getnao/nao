@@ -39,7 +39,18 @@ describe('AskInput', () => {
 		vi.unstubAllGlobals();
 	});
 
-	it('sends a pasted image with the question, even without text', async () => {
+	it.each([
+		{
+			way: 'pasted',
+			add: (form: HTMLFormElement, image: File) =>
+				fireEvent.paste(form, { clipboardData: { items: [{ kind: 'file', getAsFile: () => image }] } }),
+		},
+		{
+			way: 'picked from the paperclip',
+			add: (form: HTMLFormElement, image: File) =>
+				fireEvent.change(form.querySelector('input[type="file"]')!, { target: { files: [image] } }),
+		},
+	])('sends an image $way with the question, even without text', async ({ add }) => {
 		stubResizeObserver();
 		const onSubmit = vi.fn();
 		render(
@@ -55,9 +66,7 @@ describe('AskInput', () => {
 		const sendButton = screen.getByRole<HTMLButtonElement>('button', { name: 'Send' });
 		const screenshot = new File(['png-bytes'], 'screenshot.png', { type: 'image/png' });
 
-		fireEvent.paste(sendButton.closest('form')!, {
-			clipboardData: { items: [{ kind: 'file', getAsFile: () => screenshot }] },
-		});
+		add(sendButton.closest('form')!, screenshot);
 		await waitFor(() => expect(sendButton.disabled).toBe(false));
 		fireEvent.click(sendButton);
 
