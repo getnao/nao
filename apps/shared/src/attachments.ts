@@ -61,6 +61,9 @@ export const MAX_BUSINESS_CONTEXT_FILE_SIZE_MB = 5;
 export const MAX_BUSINESS_CONTEXT_FILES = 10;
 export const MAX_BUSINESS_CONTEXT_TOTAL_SIZE_MB = 25;
 
+/** `accept` value for a file input taking images only. */
+export const IMAGE_ATTACHMENT_ACCEPT = ALLOWED_IMAGE_MEDIA_TYPES.join(',');
+
 /** `accept` value for a file input taking every kind of attachment. */
 export const ATTACHMENT_ACCEPT = [
 	...ALLOWED_IMAGE_MEDIA_TYPES,
