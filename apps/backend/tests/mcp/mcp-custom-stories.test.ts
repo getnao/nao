@@ -7,6 +7,7 @@ import { db } from '../../src/db/db';
 import { registerAssetTools } from '../../src/mcp/tools/asset-tools';
 import { registerContextLayerTools } from '../../src/mcp/tools/context-layer';
 import * as storyFileQueries from '../../src/queries/story-file.queries';
+import { listStoryQueries } from '../../src/queries/story-query.queries';
 import { acquireStoryEditLock } from '../../src/services/story-edit-lock.service';
 import { createMcpContext, FakeMcpServer } from '../helpers/fake-mcp-server';
 
@@ -281,6 +282,27 @@ describe('MCP custom stories through create_story and update_story', () => {
 		expect(await db.select({ title: s.story.title }).from(s.story)).toEqual([{ title: 'Classic' }]);
 	});
 
+	it('keeps the SQL of an MCP query read by a custom story attached to a chat', async () => {
+		await seedMcpQuery('query_mcp_attached', { sql_query: 'SELECT 1 AS value', database_id: 'warehouse' });
+		const created = await server.call('create_story', {
+			format: 'custom',
+			chat_id: 'chat-1',
+			title: 'Attached',
+			files: APP_FILES,
+		});
+		const storyId = (created.structuredContent as { id: string }).id;
+
+		const result = await server.call('update_story', {
+			story_id: storyId,
+			files: [{ path: 'data.js', content: 'export const id = "query_mcp_attached";' }],
+		});
+
+		expect(result.isError).toBeUndefined();
+		expect(await listStoryQueries(storyId)).toEqual({
+			query_mcp_attached: { sqlQuery: 'SELECT 1 AS value', databaseId: 'warehouse', adminMode: false },
+		});
+	});
+
 	it('refuses `query_data` for a custom story attached to a chat', async () => {
 		const result = await server.call('create_story', {
 			format: 'custom',
@@ -294,3 +316,23 @@ describe('MCP custom stories through create_story and update_story', () => {
 		expect(await db.select().from(s.story)).toHaveLength(0);
 	});
 });
+
+async function seedMcpQuery(queryId: string, toolInput: Record<string, unknown>) {
+	const callLogId = `${queryId}-call`;
+	await db.insert(s.mcpCallLog).values({
+		id: callLogId,
+		projectId: 'project-1',
+		userId: 'user-1',
+		toolName: 'execute_sql',
+		success: true,
+		toolInput,
+	});
+	await db.insert(s.mcpQueryData).values({
+		queryId,
+		callLogId,
+		projectId: 'project-1',
+		columns: ['value'],
+		data: [{ value: 1 }],
+		expiresAt: new Date(Date.now() + 60_000),
+	});
+}

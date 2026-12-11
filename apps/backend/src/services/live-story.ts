@@ -132,7 +132,7 @@ export async function executeLiveQuery(
 	queryId: string,
 	options: LiveQueryOptions = {},
 ): Promise<StoryQueryResult> {
-	const query = await storyQueries.getSqlQueryById(chatId, queryId);
+	const { [queryId]: query } = await storyQueries.getSqlQueriesByIds(chatId, new Set([queryId]));
 	if (!query) {
 		throw new Error(`Query ${queryId} not found in chat ${chatId}`);
 	}
@@ -150,9 +150,17 @@ export async function executeStoryLiveQuery(
 		resolveStoryQueryScope(story),
 	]);
 	if (!query) {
+		await assertViewerMayReadSavedRows(scope, options.viewerUserId);
 		return resultOrStoredRows(scope, {}, queryId);
 	}
 	return executeSingleStoryQuery(scope, queryId, query, options);
+}
+
+/** Saved rows were read with the owner's access, so a viewer whose warehouse access is restricted never gets them. */
+async function assertViewerMayReadSavedRows(scope: StoryQueryScope, viewerUserId: string | undefined): Promise<void> {
+	if (scope.chatId && (await resolveRestrictedViewerId(scope.chatId, viewerUserId))) {
+		throw new Error(STORY_QUERY_ACCESS_DENIED_MESSAGE);
+	}
 }
 
 /** A query the scope could not run, e.g. one reading the app database without admin access, shows its saved rows. */

@@ -1,7 +1,7 @@
 import '../../src/env';
 
 import type { Tool } from 'ai';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import storyTool, { buildStoryToolDescription } from '../../src/agents/tools/story';
 import { type StoryModelOutput, StoryOutput } from '../../src/components/tool-outputs/story';
@@ -11,6 +11,7 @@ import { renderToMarkdown } from '../../src/lib/markdown';
 import { getStoryByChatAndSlug } from '../../src/queries/story.queries';
 import * as dbtCharts from '../../src/services/dbt-charts.service';
 import type { ToolContext } from '../../src/types/tools';
+import { failInsertsInto } from '../helpers/in-memory-db';
 import { createToolContext, executeTool } from '../helpers/tool-context';
 
 vi.mock('../../src/db/db', async () => {
@@ -51,6 +52,14 @@ describe('story create', () => {
 		const created = await getStoryByChatAndSlug(CHAT_ID, 'weekly-trips');
 		expect(created).not.toBeNull();
 		expect(output).toMatchObject({ success: true, id: 'weekly-trips', story_id: created!.id });
+	});
+
+	it('creates no story when filing it in its private folder fails', async () => {
+		onTestFinished(failInsertsInto(db, 'story_folder_item'));
+
+		await expect(createStory('Unfiled trips')).rejects.toThrow('disk full');
+
+		expect(await getStoryByChatAndSlug(CHAT_ID, 'unfiled-trips')).toBeNull();
 	});
 
 	it('points a second story with the same title to the existing one by its id', async () => {

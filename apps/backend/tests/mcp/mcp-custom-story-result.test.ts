@@ -19,7 +19,6 @@ describe('buildCustomStoryToolResult', () => {
 			format: 'custom',
 		});
 		expect(result.structuredContent).not.toHaveProperty('embedUrl');
-		expect(result.structuredContent).not.toHaveProperty('sandboxStoryHtml');
 	});
 
 	it('gives the client a markdown link to share', () => {

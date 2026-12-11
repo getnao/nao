@@ -6,13 +6,11 @@ import {
 	type McpMapAppPayload,
 	storyAppPayloadFrom,
 } from '@nao/shared';
-import type { McpEmbedKind } from '@nao/shared/types';
 import { z } from 'zod';
 
 import type { ToolResult } from '../logging';
 import type { StoryLiveOutput } from '../tools/story-live-settings';
 import { chatUrl } from '../urls';
-import { attachSandboxToAppPayload } from './embed-payload';
 
 export type StoryMcpToolPayload = Record<string, unknown> & { embedUrl: string };
 
@@ -51,10 +49,17 @@ export const STORY_OUTPUT_SCHEMA = {
 	title: z.string().describe('Story title.'),
 	url: z.url().describe('URL to open the story in the nao UI.'),
 	chatUrl: z.url().nullable().describe('Source chat URL, or null for standalone stories.'),
+	chatId: z
+		.string()
+		.nullable()
+		.optional()
+		.describe('Chat whose query rows the app preview uses when the story is not attached to that chat.'),
 	format: z
 		.literal('custom')
 		.optional()
-		.describe('Set for a custom story: an interactive app that only renders in nao, so share `url` with the user.'),
+		.describe(
+			'Set for a custom story: an interactive app. Clients that show apps get a static preview, so share `url` too.',
+		),
 	...CUSTOM_STORY_FIELDS,
 	renderErrors: z
 		.array(z.string())
@@ -73,10 +78,6 @@ export const STORY_OUTPUT_SCHEMA = {
 		.url()
 		.optional()
 		.describe('Sandboxed embed URL — render this in an iframe to show the story. Absent for custom stories.'),
-	sandboxStoryHtml: z
-		.string()
-		.optional()
-		.describe('Self-contained HTML for inline rendering when small enough; omitted for large stories.'),
 	live: z
 		.object({
 			enabled: z.boolean(),
@@ -88,10 +89,7 @@ export const STORY_OUTPUT_SCHEMA = {
 		.describe('The live settings of the story.'),
 };
 
-export function buildStoryToolResult(
-	output: StoryMcpToolPayload,
-	options?: { sandboxStoryHtml?: string | null },
-): ToolResult {
+export function buildStoryToolResult(output: StoryMcpToolPayload): ToolResult {
 	const title = typeof output.title === 'string' ? output.title : 'Story';
 	const naoUrl = typeof output.url === 'string' ? output.url : null;
 	const slimPayload = storyAppPayloadFrom({
@@ -100,23 +98,22 @@ export function buildStoryToolResult(
 		title: output.title,
 		url: output.url,
 		chatUrl: output.chatUrl,
+		chatId: output.chatId,
 	});
 
 	const renderErrors = Array.isArray(output.renderErrors) ? (output.renderErrors as string[]) : [];
 	const templateWarnings = Array.isArray(output.templateWarnings) ? (output.templateWarnings as string[]) : [];
 	const result = buildEmbedToolResult({
-		kind: 'story',
 		title,
 		embedUrl: output.embedUrl,
 		naoUrl,
 		jsonPayload: output,
-		structuredBase: {
+		structuredContent: {
 			...slimPayload,
 			...(output.live !== undefined && { live: output.live }),
 			...(renderErrors.length > 0 && { renderErrors }),
 			...(templateWarnings.length > 0 && { templateWarnings }),
 		},
-		sandboxHtml: options?.sandboxStoryHtml,
 	});
 	const problems = [...renderErrors, ...templateWarnings];
 	if (problems.length > 0) {
@@ -125,7 +122,7 @@ export function buildStoryToolResult(
 	return result;
 }
 
-/** A custom story is a React app that only renders inside nao, so its result carries the link instead of an embed. */
+/** A custom story is a React app that only runs inside nao: the app view shows a static preview and the result carries the link. */
 export function buildCustomStoryToolResult(output: CustomStoryMcpToolPayload): ToolResult {
 	const structuredContent = { ...output, format: 'custom' as const };
 	return {
@@ -156,10 +153,7 @@ function describeStoryProblems(title: string, storyId: string, problems: string[
 	return `**${title}** is saved, but has these problems:\n${errors}\n\nFix them and call \`update_story\` with story_id "${storyId}".`;
 }
 
-export function buildChartToolResult(
-	output: ChartToolPayload,
-	options: { sandboxChartHtml?: string | null },
-): ToolResult {
+export function buildChartToolResult(output: ChartToolPayload): ToolResult {
 	const title = typeof output.title === 'string' ? output.title : 'Chart';
 	const embedUrl = typeof output.embedUrl === 'string' && output.embedUrl.length > 0 ? output.embedUrl : null;
 	const chatId = typeof output.chatId === 'string' ? output.chatId : null;
@@ -167,13 +161,11 @@ export function buildChartToolResult(
 	const slimPayload = chartAppPayloadFrom(output);
 
 	return buildEmbedToolResult({
-		kind: 'chart',
 		title,
 		embedUrl,
 		naoUrl,
 		jsonPayload: slimPayload,
-		structuredBase: slimPayload,
-		sandboxHtml: options.sandboxChartHtml,
+		structuredContent: slimPayload,
 		missingQueryMessage:
 			embedUrl === null
 				? `_Query data for \`${output.queryId}\` not found — re-run \`execute_sql\` then \`display_chart\`. The JSON payload includes the \`<chart>\` block._`
@@ -181,7 +173,7 @@ export function buildChartToolResult(
 	});
 }
 
-export function buildMapToolResult(output: MapToolPayload, options: { sandboxMapHtml?: string | null }): ToolResult {
+export function buildMapToolResult(output: MapToolPayload): ToolResult {
 	const title = typeof output.title === 'string' ? output.title : 'Map';
 	const embedUrl = typeof output.embedUrl === 'string' && output.embedUrl.length > 0 ? output.embedUrl : null;
 	const chatId = typeof output.chatId === 'string' ? output.chatId : null;
@@ -189,13 +181,11 @@ export function buildMapToolResult(output: MapToolPayload, options: { sandboxMap
 	const slimPayload = mapAppPayloadFrom(output);
 
 	return buildEmbedToolResult({
-		kind: 'map',
 		title,
 		embedUrl,
 		naoUrl,
 		jsonPayload: slimPayload,
-		structuredBase: slimPayload,
-		sandboxHtml: options.sandboxMapHtml,
+		structuredContent: slimPayload,
 		missingQueryMessage:
 			embedUrl === null
 				? `_Query data for \`${output.queryId}\` not found — re-run \`execute_sql\` then \`display_map\`. The JSON payload includes the \`<map>\` block._`
@@ -204,13 +194,11 @@ export function buildMapToolResult(output: MapToolPayload, options: { sandboxMap
 }
 
 function buildEmbedToolResult(options: {
-	kind: McpEmbedKind;
 	title: string;
 	embedUrl: string | null;
 	naoUrl: string | null;
 	jsonPayload: Record<string, unknown>;
-	structuredBase: Record<string, unknown>;
-	sandboxHtml?: string | null;
+	structuredContent: Record<string, unknown>;
 	missingQueryMessage?: string;
 }): ToolResult {
 	const fallbackText = buildMcpEmbedMarkdownLinks({
@@ -220,13 +208,11 @@ function buildEmbedToolResult(options: {
 		missingQueryMessage: options.missingQueryMessage,
 	});
 
-	const structuredContent = attachSandboxToAppPayload(options.structuredBase, options.sandboxHtml, options.kind);
-
 	return {
 		content: [
 			{ type: 'text', text: JSON.stringify(options.jsonPayload) },
 			{ type: 'text', text: fallbackText },
 		],
-		structuredContent,
+		structuredContent: options.structuredContent,
 	};
 }

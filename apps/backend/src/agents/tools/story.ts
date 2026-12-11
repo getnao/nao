@@ -5,7 +5,7 @@ import { story } from '@nao/shared/tools';
 
 import { renderToModelOutput, StoryOutput } from '../../components/tool-outputs';
 import type { DBStory } from '../../db/abstractSchema';
-import { db } from '../../db/db';
+import { runStepsInTransaction } from '../../db/query-steps';
 import { env } from '../../env';
 import { getDisplayChartTableFormatsForChat } from '../../queries/chart-image';
 import * as storyQueries from '../../queries/story.queries';
@@ -262,12 +262,17 @@ async function createClassicStory(input: story.Input, slug: string, context: Too
 	}
 
 	const code = await carryOverTableFormatting(input.code, chatId);
-	const version = await db.transaction(async (tx) => {
-		const created = await storyQueries.createStoryVersion(
-			{ chatId, slug, title, code, action: 'create', source: 'assistant', ...agentProvenance(context) },
-			tx,
-		);
-		await storyFolderQueries.saveStoryInPrivateRoot(userId, projectId, created.storyId, tx);
+	const version = await runStepsInTransaction(function* () {
+		const created = yield* storyQueries.createStoryVersionSteps({
+			chatId,
+			slug,
+			title,
+			code,
+			action: 'create',
+			source: 'assistant',
+			...agentProvenance(context),
+		});
+		yield* storyFolderQueries.saveStoryInPrivateRootSteps(userId, projectId, created.storyId);
 		return created;
 	});
 	const created = { id: version.storyId, chatId, slug, isLive: false, cacheSchedule: null };

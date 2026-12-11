@@ -1472,12 +1472,24 @@ export async function listUserIdsInGroups(groupIds: string[], executor: DBExecut
 	if (groupIds.length === 0) {
 		return [];
 	}
-	const rows = await executor
+	const rows = await selectUserIdsInGroups(groupIds, executor).execute();
+	return rows.map((row) => row.userId);
+}
+
+export function listUserIdsInGroupsSqlite(groupIds: string[], transaction: DBTransaction): string[] {
+	if (groupIds.length === 0) {
+		return [];
+	}
+	return selectUserIdsInGroups(groupIds, transaction)
+		.all()
+		.map((row) => row.userId);
+}
+
+function selectUserIdsInGroups(groupIds: string[], executor: DBExecutor) {
+	return executor
 		.selectDistinct({ userId: s.userGroupMember.userId })
 		.from(s.userGroupMember)
-		.where(inArray(s.userGroupMember.groupId, groupIds))
-		.execute();
-	return rows.map((row) => row.userId);
+		.where(inArray(s.userGroupMember.groupId, groupIds));
 }
 
 export type CustomUserGroupSummary = { id: string; projectId: string; createdAt: Date };
