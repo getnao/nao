@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
 	getUnattendedCustomStoryStateByStoryId: vi.fn(),
 	readStoryChartPluginSources: vi.fn(),
 	readStoryMapBoundary: vi.fn(),
+	listVersionFiles: vi.fn(),
 	getProjectRowSecurity: vi.fn(),
 	isProjectDeactivated: vi.fn(async () => false),
 	hasUserGroupFeature: vi.fn(async () => true),
@@ -46,6 +47,9 @@ vi.mock('../../src/queries/story.queries', () => ({
 	getLatestVersionByStoryId: mocks.getLatestVersionByStoryId,
 	getStoryOwnerId: mocks.getStoryOwnerId,
 	getStoryProjectId: mocks.getStoryProjectId,
+}));
+vi.mock('../../src/queries/story-file.queries', () => ({
+	listVersionFiles: mocks.listVersionFiles,
 }));
 vi.mock('../../src/services/email', () => ({
 	emailService: { isEnabled: mocks.emailEnabled, sendEmail: mocks.sendEmail },
@@ -353,12 +357,18 @@ describe('story guests', () => {
 	});
 
 	it.each([
-		['a set the story names', 'sales_areas', true],
-		['another set of the project', 'customer_sites', false],
-	])('loads %s for a guest', async (_label, key, loads) => {
+		[
+			'a set the story names',
+			'sales_areas',
+			["const [key] = useState('sales_areas');", 'useMapBoundary(key);'],
+			true,
+		],
+		['another set of the project', 'customer_sites', ["useMapBoundary('sales_areas');"], false],
+	])('loads %s for a guest', async (_label, key, sources, loads) => {
 		mocks.getStoryById.mockResolvedValue({ id: 'story-1', format: 'custom', chatId: 'chat-1', slug: 'app' });
 		mocks.getStoryOwnerId.mockResolvedValue('owner-1');
-		mocks.getCustomStoryVersion.mockResolvedValue({ mapBoundaryKeys: ['sales_areas'] });
+		mocks.getLatestVersionByStoryId.mockResolvedValue({ id: 'version-1' });
+		mocks.listVersionFiles.mockResolvedValue(sources.map((content, index) => ({ path: `${index}.jsx`, content })));
 		mocks.readStoryMapBoundary.mockResolvedValue({ geojson: {}, joinProperties: [] });
 		const token = generateStoryGuestToken(GUEST_ID);
 		const guest = await requireVerifiedStoryGuest(GUEST_ID, { [storyGuestCookieName(GUEST_ID)]: token });
@@ -367,5 +377,6 @@ describe('story guests', () => {
 
 		expect(boundary).toEqual(loads ? { geojson: {}, joinProperties: [] } : null);
 		expect(mocks.readStoryMapBoundary).toHaveBeenCalledTimes(loads ? 1 : 0);
+		expect(mocks.listVersionFiles).toHaveBeenCalledWith('version-1');
 	});
 });
