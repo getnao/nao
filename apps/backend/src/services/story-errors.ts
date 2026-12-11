@@ -1,6 +1,8 @@
+import { chartTypeSupportsComboSeries, isBuiltinChartType } from '@nao/shared/chart-types';
+import { resolveColumnName } from '@nao/shared/map';
 import { redactSecrets } from '@nao/shared/secret-redaction';
 import { STORY_OFFLINE_QUERY_MESSAGE, type StoryQueryResult } from '@nao/shared/story-app';
-import { type Segment, splitCodeIntoSegments } from '@nao/shared/story-segments';
+import { type ParsedChartBlock, type Segment, splitCodeIntoSegments } from '@nao/shared/story-segments';
 
 import * as activityQueries from '../queries/activity.queries';
 import { describeError } from '../utils/logger';
@@ -10,7 +12,7 @@ import { getLatestCustomStoryVersionByStoryId } from './custom-story';
 import { buildCustomStoryDocumentByStoryId } from './custom-story-export';
 import { getStoryReaderQueryData, type StoryDataSource, type StoryQueryData } from './live-story';
 
-type DataBlock = { label: string; queryId: string; columns: string[] };
+type DataBlock = { label: string; queryId: string; columns: string[]; configErrors: string[] };
 
 const STORY_CHECK_VIEWPORT = { width: 1280, height: 980 };
 
@@ -45,7 +47,7 @@ export async function checkCustomStoryRender(
 /**
  * Checks each chart and map of a classic story against the rows its readers get, without refreshing them.
  * A query without rows is left to the template warnings and the next refresh, so only errors that are sure to show
- * are reported.
+ * are reported. Chart settings that render nothing, like a right axis outside a mixed chart, need no rows.
  */
 export async function checkClassicStoryData(
 	story: StoryDataSource,
@@ -75,22 +77,29 @@ export async function getStoryRefreshErrors(storyId: string): Promise<string[]> 
 }
 
 function findStoryDataErrors(code: string, queryData: StoryQueryData): string[] {
-	return collectDataBlocks(splitCodeIntoSegments(code)).flatMap(({ label, queryId, columns }) => {
-		const result = queryData[queryId];
-		if (!result || result.accessDenied) {
-			return [];
-		}
-		if (result.error) {
-			return [`${label} query "${queryId}" failed: ${result.error}`];
-		}
-		const missing = columns.filter((column) => !result.columns.includes(column));
-		if (missing.length === 0) {
-			return [];
-		}
-		return [
-			`${label} uses ${missing.map((column) => `"${column}"`).join(', ')}, which query "${queryId}" does not return. Its columns: ${result.columns.join(', ')}.`,
-		];
-	});
+	return collectDataBlocks(splitCodeIntoSegments(code)).flatMap((block) => [
+		...block.configErrors,
+		...findColumnErrors(block, queryData[block.queryId]),
+	]);
+}
+
+function findColumnErrors(
+	{ label, queryId, columns }: DataBlock,
+	result: StoryQueryData[string] | undefined,
+): string[] {
+	if (!result || result.accessDenied) {
+		return [];
+	}
+	if (result.error) {
+		return [`${label} query "${queryId}" failed: ${result.error}`];
+	}
+	const missing = columns.filter((column) => !result.columns.includes(resolveColumnName(result.columns, column)));
+	if (missing.length === 0) {
+		return [];
+	}
+	return [
+		`${label} uses ${missing.map((column) => `"${column}"`).join(', ')}, which query "${queryId}" does not return. Its columns: ${result.columns.join(', ')}.`,
+	];
 }
 
 function collectDataBlocks(segments: Segment[]): DataBlock[] {
@@ -100,13 +109,12 @@ function collectDataBlocks(segments: Segment[]): DataBlock[] {
 				return collectDataBlocks(segment.children);
 			case 'chart': {
 				const { chart } = segment;
-				return [
-					dataBlock('Chart', chart.title, chart.queryId, [
-						chart.xAxisKey,
-						chart.breakdownKey,
-						...chart.series.map((series) => series.data_key),
-					]),
-				];
+				const block = dataBlock('Chart', chart.title, chart.queryId, [
+					chart.xAxisKey,
+					chart.breakdownKey,
+					...chart.series.map((series) => series.data_key),
+				]);
+				return [{ ...block, configErrors: findRightAxisErrors(block.label, chart) }];
 			}
 			case 'map': {
 				const { map } = segment;
@@ -114,6 +122,11 @@ function collectDataBlocks(segments: Segment[]): DataBlock[] {
 					dataBlock('Map', map.title, map.queryId, [
 						map.latitudeKey,
 						map.longitudeKey,
+						map.originLatitudeKey,
+						map.originLongitudeKey,
+						map.destinationLatitudeKey,
+						map.destinationLongitudeKey,
+						map.widthKey,
 						map.labelKey,
 						...(map.tooltipKeys ?? []),
 						map.sizeKey,
@@ -134,7 +147,27 @@ function dataBlock(kind: string, title: string, queryId: string, columns: (strin
 		label: title ? `${kind} "${title}"` : kind,
 		queryId,
 		columns: columns.filter((column): column is string => Boolean(column)),
+		configErrors: [],
 	};
+}
+
+/** Only a mixed chart draws a right Y-axis: elsewhere `y_axis: "right"` and the right axis settings are ignored. */
+function findRightAxisErrors(label: string, chart: ParsedChartBlock): string[] {
+	if (!isBuiltinChartType(chart.chartType)) {
+		return [];
+	}
+	const hasRightSeries = chart.series.some((series) => series.y_axis === 'right');
+	const hasRightAxisSettings =
+		chart.yAxisRightLabel !== undefined || chart.yAxisRightMin !== undefined || chart.yAxisRightMax !== undefined;
+	if ((hasRightSeries || hasRightAxisSettings) && !chartTypeSupportsComboSeries(chart.chartType)) {
+		return [
+			`${label} asks for a right Y-axis, which only chart_type="mixed" draws: set chart_type="mixed" with y_axis:"right" on the series that use it.`,
+		];
+	}
+	if (hasRightAxisSettings && !hasRightSeries) {
+		return [`${label} sets a right Y-axis, but no series uses it: set y_axis:"right" on the series that should.`];
+	}
+	return [];
 }
 
 /**
