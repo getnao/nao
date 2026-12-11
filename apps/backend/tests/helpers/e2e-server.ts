@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 import pg from 'pg';
 import superjson, { type SuperJSONResult } from 'superjson';
-import { afterAll, beforeAll } from 'vitest';
+import { afterAll, afterEach, beforeAll } from 'vitest';
 
 import { type FakeLlmServer, startFakeLlmServer } from './fake-llm-server';
 import { type FakeSmtpServer, startFakeSmtpServer } from './fake-smtp-server';
@@ -70,6 +70,10 @@ export function useE2eStack(
 			databaseUrl: postgres?.url,
 			env: { ...(stack.mail && smtpEnv(stack.mail.port)), ...options.env },
 		});
+	});
+
+	afterEach(() => {
+		stack.llm?.releaseHold();
 	});
 
 	afterAll(async () => {
@@ -180,7 +184,10 @@ export class E2eClient {
 		return this.request('/api/auth/sign-in/email', { method: 'POST', body: JSON.stringify(user) });
 	}
 
-	/** Adds a member to the organization as its admin, signs them in, and gives them `role` when set. */
+	/**
+	 * Adds a member to the organization as its admin and signs them in. The member replaces the temporary password
+	 * with `MEMBER_PASSWORD`, so the app skips its change-your-password screen, and gets `role` when set.
+	 */
 	async addMember(email: string, role?: OrgRole): Promise<E2eMember> {
 		const [outcome] = await this.mutate<{ status: string; password?: string }[]>('organization.addMember', {
 			members: [{ email, name: email.split('@')[0] }],
@@ -188,11 +195,15 @@ export class E2eClient {
 		if (outcome.status !== 'added' || !outcome.password) {
 			throw new Error(`Could not add ${email}: ${JSON.stringify(outcome)}`);
 		}
-		const member = { email, password: outcome.password, client: new E2eClient(this.baseUrl) };
-		const signIn = await member.client.signIn(member);
+		const member = { email, password: MEMBER_PASSWORD, client: new E2eClient(this.baseUrl) };
+		const signIn = await member.client.signIn({ email, password: outcome.password });
 		if (!signIn.ok) {
 			throw new Error(`${email} could not sign in: ${signIn.status}`);
 		}
+		await member.client.mutate('account.modifyPassword', {
+			newPassword: MEMBER_PASSWORD,
+			confirmPassword: MEMBER_PASSWORD,
+		});
 		if (role) {
 			await this.mutate('organization.modifyMember', { userId: await member.client.userId(), newRole: role });
 		}
@@ -251,6 +262,8 @@ export class E2eClient {
 }
 
 export type OrgRole = 'admin' | 'user' | 'viewer';
+
+export const MEMBER_PASSWORD = 'Member-password-1234!';
 
 export interface E2eMember {
 	email: string;

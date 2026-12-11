@@ -48,6 +48,8 @@ export interface FakeLlmServer {
 	agentRequests: ChatCompletionRequest[];
 	/** Holds the agent's next answers until `release`, so a test can act while the agent is still running. */
 	hold(): HeldAnswer;
+	/** Lets any held answer go, so a test that failed before its `release` does not stall the next ones. */
+	releaseHold(): void;
 	close(): Promise<void>;
 }
 
@@ -60,6 +62,7 @@ export interface HeldAnswer {
 interface Hold {
 	markReached(): void;
 	released: Promise<void>;
+	release(): void;
 }
 
 /**
@@ -73,16 +76,25 @@ export async function startFakeLlmServer(options: { port?: number } = {}): Promi
 	let activeHold: Hold | undefined;
 
 	function hold(): HeldAnswer {
+		releaseHold();
 		const reached = Promise.withResolvers<void>();
 		const released = Promise.withResolvers<void>();
-		activeHold = { markReached: reached.resolve, released: released.promise };
+		const newHold = { markReached: reached.resolve, released: released.promise, release: released.resolve };
+		activeHold = newHold;
 		return {
 			reached: reached.promise,
 			release: () => {
-				activeHold = undefined;
-				released.resolve();
+				if (activeHold === newHold) {
+					activeHold = undefined;
+				}
+				newHold.release();
 			},
 		};
+	}
+
+	function releaseHold(): void {
+		activeHold?.release();
+		activeHold = undefined;
 	}
 
 	const server = http.createServer(async (request, response) => {
@@ -115,6 +127,7 @@ export async function startFakeLlmServer(options: { port?: number } = {}): Promi
 		baseUrl: `http://127.0.0.1:${port}/v1`,
 		agentRequests,
 		hold,
+		releaseHold,
 		close: () => new Promise((resolve) => server.close(() => resolve())),
 	};
 }
