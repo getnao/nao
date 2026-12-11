@@ -14,4 +14,5 @@ export const testRunAgent: AgentProfile = {
 	source: 'test',
 	excludesMemories: true,
 	usageCategory: 'test',
+	rendersQueryTables: false,
 };

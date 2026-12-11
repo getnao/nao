@@ -16,6 +16,20 @@ const QUERY_TURN = {
 	],
 } as unknown as UIMessage;
 
+const PAGE_TURN = {
+	id: 'page-turn',
+	role: 'assistant',
+	parts: [
+		{
+			type: 'tool-page_query_result',
+			toolCallId: 'call_2',
+			state: 'output-available',
+			input: { query_id: 'query_a', offset: 1 },
+			output: { id: 'query_a', columns: ['status', 'orders'], data: [] },
+		},
+	],
+} as unknown as UIMessage;
+
 const answer = (text: string) => ({ id: 'answer', role: 'assistant', parts: [{ type: 'text', text }] }) as UIMessage;
 
 describe('getMessageMarkdown', () => {
@@ -33,6 +47,8 @@ describe('getMessageMarkdown', () => {
 	])('%s', (_, tag, expected) => {
 		const message = answer(`Orders by status:\n${tag}`);
 
-		expect(getMessageMarkdown(message, {}, [QUERY_TURN, message])).toBe(`Orders by status:\n${expected}`);
+		expect(getMessageMarkdown(message, {}, [QUERY_TURN, PAGE_TURN, message])).toBe(
+			`Orders by status:\n${expected}`,
+		);
 	});
 });

@@ -126,12 +126,17 @@ describe('queryTableToMarkdown', () => {
 			sort: { column: 'revenue', direction: 'desc' },
 			limit: 2,
 		};
-		const rows = [...ROWS, { region: 'A|B', revenue: 50, orders: null }];
+		const rows = [...ROWS, { region: 'A\\|B', revenue: 50, orders: null }];
 
 		expect(queryTableToMarkdown(table, COLUMNS, rows)).toBe(
-			['**Top regions**', '', '| Region | revenue |', '| --- | --- |', '| A\\|B | 50 |', '| APAC | 30 |'].join(
-				'\n',
-			),
+			[
+				'**Top regions**',
+				'',
+				'| Region | revenue |',
+				'| --- | --- |',
+				'| A\\\\\\|B | 50 |',
+				'| APAC | 30 |',
+			].join('\n'),
 		);
 		expect(
 			queryTableToMarkdown({ query_id: 'q', columns: [{ key: 'orders' }] }, COLUMNS, rows)

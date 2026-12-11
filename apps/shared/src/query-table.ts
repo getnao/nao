@@ -148,7 +148,10 @@ function formatMarkdownCell(value: unknown): string {
 }
 
 function escapeMarkdownCell(cell: string): string {
-	return cell.replaceAll('|', '\\|').replace(/[\r\n]+/g, ' ');
+	return cell
+		.replaceAll('\\', '\\\\')
+		.replaceAll('|', '\\|')
+		.replace(/[\r\n]+/g, ' ');
 }
 
 function readAttributes(tag: string): Record<string, string> {

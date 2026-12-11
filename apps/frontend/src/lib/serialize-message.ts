@@ -6,6 +6,7 @@ import type { UIMessage, UIMessagePart, UIToolPart } from '@nao/backend/chat';
 
 type QueryResults = Map<string, { columns: string[]; data: Record<string, unknown>[] }>;
 
+const QUERY_RESULT_PART_TYPES = new Set(['tool-execute_sql', 'tool-execute_semantic_query']);
 const BLOCK_SEPARATOR = '\n\n';
 const MESSAGE_SEPARATOR = '\n\n---\n\n';
 
@@ -113,11 +114,11 @@ function serializeQueryTable(table: QueryTable, queryResults: QueryResults): str
 		: `*Table: ${table.title ?? table.query_id}*`;
 }
 
-/** Rows of every query result the messages hold, by query id. */
+/** Rows of every query the messages ran, by query id; pages read later do not replace them. */
 function collectQueryResults(messages: UIMessage[]): QueryResults {
 	const results: QueryResults = new Map();
 	for (const part of messages.flatMap((message) => message.parts)) {
-		const output = 'output' in part ? part.output : undefined;
+		const output = QUERY_RESULT_PART_TYPES.has(part.type) && 'output' in part ? part.output : undefined;
 		if (isQueryOutput(output)) {
 			results.set(output.id, output);
 		}
