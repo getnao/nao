@@ -11,7 +11,9 @@ import { createTool } from '../../utils/tools';
 /** Every open chat may hold several assets, so each stays far below the 2 MB a story may weigh. */
 const MAX_ASSET_BYTES = 256 * 1024;
 const VIEWPORT_HEIGHT_PATTERN = /\b100d?vh\b/;
-const FULL_PAGE_LAYOUT_PATTERN = /<(Slides|Canvas)\b/;
+/** Kit layouts imported under any name, or used through a namespace import. */
+const FULL_PAGE_LAYOUT_PATTERN =
+	/import\s*\{[^}]*\b(Slides|Canvas)\b[^}]*\}\s*from\s*['"]@nao\/story-kit['"]|<(\w+\.)?(Slides|Canvas)\b/;
 
 export default createTool<displayHtml.Input, displayHtml.Output>({
 	description: [

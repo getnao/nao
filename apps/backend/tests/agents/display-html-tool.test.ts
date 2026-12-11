@@ -68,6 +68,13 @@ describe('display_html execute', () => {
 			error: 'Slides and Canvas fill a whole page',
 		},
 		{
+			name: 'an aliased full-page kit layout',
+			context: webChatContext(),
+			code: 'import { Canvas as Page } from "@nao/story-kit"; export default () => <Page />;',
+			format: 'react' as const,
+			error: 'Slides and Canvas fill a whole page',
+		},
+		{
 			name: 'a query the chat never ran',
 			context: webChatContext(),
 			code: '<script type="module">await nao.query("query_unknown");</script>',
