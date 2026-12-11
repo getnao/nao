@@ -1,5 +1,5 @@
 import { executeSemanticQuery, executeSql } from '@nao/shared/tools';
-import { and, asc, desc, eq, inArray, isNull } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 
 import s from '../db/abstractSchema';
 import { db } from '../db/db';
@@ -267,12 +267,19 @@ export async function getLatestSqlQueryDataByChats(
 	return dataByChat;
 }
 
-/** The rows of every query the chat ran, by query id, oldest first; a query run again keeps its latest rows. */
+/**
+ * The rows of every query the chat ran, by query id, oldest first; a query run again keeps its latest rows.
+ * Large results only bring their stored preview, the first rows the chat shows.
+ */
 export async function getQueryResultsInChat(
 	chatId: string,
 ): Promise<Map<string, { columns: string[]; data: Record<string, unknown>[] }>> {
 	const parts = await db
-		.select({ toolOutput: s.messagePart.toolOutput })
+		.select({
+			toolOutput: sql<unknown>`coalesce(${s.messagePart.toolOutputPreview}, ${s.messagePart.toolOutput})`.mapWith(
+				s.messagePart.toolOutput,
+			),
+		})
 		.from(s.messagePart)
 		.innerJoin(s.chatMessage, eq(s.messagePart.messageId, s.chatMessage.id))
 		.where(and(eq(s.chatMessage.chatId, chatId), isNull(s.chatMessage.supersededAt), isQueryToolPart()))
