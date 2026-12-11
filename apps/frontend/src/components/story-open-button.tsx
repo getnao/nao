@@ -3,7 +3,7 @@ import { Button } from './ui/button';
 import StoryIcon from './ui/story-icon';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from './ui/dropdown-menu';
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip';
-import { StoryViewer } from '@/components/side-panel/story-viewer';
+import { LazyStoryViewer } from '@/components/side-panel/lazy-story-viewer';
 import { useSidePanel } from '@/contexts/side-panel';
 import { useAgentMessagesSelector, useOptionalAgentContext } from '@/contexts/agent.provider';
 import { getShortcutLabel } from '@/lib/keyboard-shortcuts';
@@ -20,7 +20,7 @@ export function StoryOpenButton({ variant = 'outline' }: { variant?: 'outline' |
 	}
 
 	const openStory = (storySlug: string) => {
-		openSidePanel(<StoryViewer chatId={chatId} storySlug={storySlug} />, storySlug);
+		openSidePanel(<LazyStoryViewer chatId={chatId} storySlug={storySlug} />, storySlug);
 	};
 
 	if (stories.length === 1) {

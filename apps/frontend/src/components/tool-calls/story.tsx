@@ -11,7 +11,7 @@ import type { UIMessage, UIToolPart } from '@nao/backend/chat';
 import type { QueryDataMap } from '@/components/story-embeds';
 import { useStoryViewerLiveSettings } from '@/components/side-panel/hooks/use-story-viewer-live-settings';
 import { LiveStorySettingsDialog } from '@/components/side-panel/live-story-settings-dialog';
-import { StoryViewer } from '@/components/side-panel/story-viewer';
+import { LazyStoryViewer } from '@/components/side-panel/lazy-story-viewer';
 import { StoryMoveToFolderButton } from '@/components/story-move-to-folder';
 import { useStoryThemeForCurrentMode } from '@/components/story-theme-provider';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -89,7 +89,7 @@ export const StoryToolCall = ({ toolPart }: ToolCallComponentProps<'story'>) => 
 		}
 
 		openSidePanel(
-			<StoryViewer
+			<LazyStoryViewer
 				chatId={chatId}
 				storySlug={finalStorySlug}
 				isReadonlyMode={isInInteractiveContext ? false : undefined}
@@ -144,7 +144,7 @@ export const StoryToolCall = ({ toolPart }: ToolCallComponentProps<'story'>) => 
 			return;
 		}
 		openSidePanel(
-			<StoryViewer
+			<LazyStoryViewer
 				chatId={chatId}
 				storySlug={finalStorySlug}
 				isReadonlyMode={isInInteractiveContext ? false : undefined}

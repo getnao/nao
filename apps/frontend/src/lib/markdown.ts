@@ -1,3 +1,4 @@
+import 'katex/dist/katex.min.css';
 import { story } from '@nao/shared/tools';
 import { math } from '@streamdown/math';
 import { lazy } from 'react';
