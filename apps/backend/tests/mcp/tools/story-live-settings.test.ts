@@ -162,4 +162,27 @@ describe('MCP live story settings', () => {
 		expect(story).toMatchObject({ isLive: true, cacheSchedule: '0 9 * * 1' });
 		expect(await listNaoInternalMcpTools({ ...storyCreator, userGroupFeatures: [] })).toEqual([]);
 	});
+
+	it('formats rejected set_story_live results with the tool, reason, and corrective action', async () => {
+		const created = await server.call('create_story', {
+			title: 'Frozen',
+			content: '<table query_id="query_frozen" />',
+			query_data: { query_frozen: { columns: ['value'], data: [{ value: 1 }] } },
+		});
+		const result = await callNaoInternalMcpTool(
+			{
+				projectId: 'project-1',
+				userId: 'user-1',
+				userGroupFeatures: ['storyCreation'],
+			},
+			'set_story_live',
+			{ story_id: created.structuredContent?.id, live: WEEKLY_LIVE },
+		);
+
+		expect(result.isError).toBe(true);
+		expect(result.content[0].text).toMatch(/^Tool `set_story_live` failed\. Reason: /);
+		expect(result.content[0].text).toContain(
+			'Action: Correct the live settings or story query references, then try again.',
+		);
+	});
 });

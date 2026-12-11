@@ -129,7 +129,12 @@ describe('MCP run_tests', () => {
 		const result = await client.callTool({ name: 'run_tests', arguments: { paths: ['missing.yml'] } });
 
 		expect(result.isError).toBe(true);
-		expect(result.content).toEqual([{ type: 'text', text: 'No tests match the selection.' }]);
+		expect(result.content).toEqual([
+			{
+				type: 'text',
+				text: 'Tool `run_tests` failed. Reason: No tests match the selection. Action: Check the test paths, tags, run ID, and project test configuration, then try again.',
+			},
+		]);
 	});
 });
 

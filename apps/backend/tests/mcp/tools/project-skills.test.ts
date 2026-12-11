@@ -130,7 +130,12 @@ describe('MCP project skill tools with the context layer mode off', () => {
 		const result = await callTool(name, args, { contextLayerModeEnabled: false });
 
 		expect(result.isError).toBe(true);
-		expect(result.content).toEqual([{ type: 'text', text: 'This MCP mode is disabled by your admin.' }]);
+		expect(result.content).toEqual([
+			{
+				type: 'text',
+				text: `Tool \`${name}\` is unavailable. Reason: its MCP mode is disabled by your administrator. Action: ask an administrator to enable the required mode or use a tool from an enabled mode.`,
+			},
+		]);
 		expect(mocks.buildMcpToolContext).not.toHaveBeenCalled();
 	});
 });
