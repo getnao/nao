@@ -98,7 +98,7 @@ jobs:
         runs-on: ubuntu-latest
         timeout-minutes: 10
         env:
-            DRONE_SSH_VERSION: "1.8.4"
+            DRONE_SSH_VERSION: '1.8.4'
 
         steps:
             # Same client as docker.yml. The action has no key-exchange input, so this
