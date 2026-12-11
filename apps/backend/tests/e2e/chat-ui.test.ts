@@ -76,7 +76,7 @@ describe('renaming', () => {
 });
 
 describe('sharing', () => {
-	it('shares a chat with the project: a member continues it, a viewer only reads it', async () => {
+	it('shares a chat with the project: a member continues it as their own, a viewer only reads it', async () => {
 		const { page } = browser;
 		const chatId = await openNewChat(page);
 
@@ -91,7 +91,14 @@ describe('sharing', () => {
 			{},
 			chatId,
 		);
-		await memberPage.waitForSelector('::-p-text(Private answer.)');
+		await memberPage.waitForSelector('::-p-text(Chat thread from)');
+		const continuedChatId = new URL(memberPage.url()).pathname.slice(1);
+		expect(await member.client.query('chat.get', { chatId: continuedChatId })).toMatchObject({
+			messages: [
+				{ role: 'user', isForked: true },
+				{ role: 'assistant', isForked: true },
+			],
+		});
 
 		const viewerPage = await openAs(viewer, link);
 		await viewerPage.waitForSelector('::-p-text(Private answer.)');

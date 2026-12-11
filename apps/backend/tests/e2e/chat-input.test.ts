@@ -2,7 +2,7 @@ import type { ElementHandle, Page } from 'puppeteer-core';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { sendChatMessage, signInThroughLoginPage, useE2eBrowser } from '../helpers/e2e-browser';
-import { type E2eMember, useE2eStack } from '../helpers/e2e-server';
+import { type E2eClient, type E2eMember, useE2eStack } from '../helpers/e2e-server';
 import { readToolResults } from '../helpers/fake-llm-server';
 
 const SECOND_MODEL_ID = 'e2e-model-2';
@@ -10,11 +10,13 @@ const stack = useE2eStack({ extraModelIds: [SECOND_MODEL_ID] });
 const browser = useE2eBrowser();
 const admin = { email: 'admin@e2e.test', password: 'admin-password-1234', name: 'Admin' };
 const MODIFIER_KEY = process.platform === 'darwin' ? 'Meta' : 'Control';
+const MENTION_ATTEMPTS = 5;
 
+let adminClient: E2eClient;
 let member: E2eMember;
 
 beforeAll(async () => {
-	const adminClient = stack.client();
+	adminClient = stack.client();
 	expect((await adminClient.signUp(admin)).status).toBe(200);
 	member = await adminClient.addMember('member@e2e.test');
 });
@@ -81,6 +83,10 @@ describe('story mode', () => {
 });
 
 describe('mentions', () => {
+	beforeAll(async () => {
+		await adminClient.ask({ text: 'Make a story of the orders per status' });
+	});
+
 	it.each([
 		{
 			kind: 'a table',
@@ -172,16 +178,36 @@ async function openPlusMenu(page: Page): Promise<void> {
 	await page.locator('button[aria-label="Add context"]').click();
 }
 
+/**
+ * The menu lists the options loaded when the trigger is typed, so a trigger typed before the page loaded its tables,
+ * skills or stories is typed again.
+ */
 async function pickMention(page: Page, typed: string, label: string): Promise<void> {
 	await page.locator('.prompt-input').click();
-	await page.keyboard.type(typed);
-	const item = await page.waitForFunction(
-		(expected) =>
-			[...document.querySelectorAll('.mention-menu-item')].find(
-				(menuItem) => menuItem.querySelector('.mention-menu-item-label')?.textContent === expected,
-			),
-		{},
-		label,
-	);
-	await (item.asElement() as ElementHandle<Element>).click();
+	for (let attempt = 1; attempt <= MENTION_ATTEMPTS; attempt++) {
+		await page.keyboard.type(typed);
+		const item = await findMentionMenuItem(page, label);
+		if (item) {
+			await item.click();
+			return;
+		}
+		for (let typedCharacters = 0; typedCharacters < typed.length; typedCharacters++) {
+			await page.keyboard.press('Backspace');
+		}
+	}
+	throw new Error(`The mention menu never offered "${label}" for "${typed}"`);
+}
+
+async function findMentionMenuItem(page: Page, label: string): Promise<ElementHandle<Element> | null> {
+	const item = await page
+		.waitForFunction(
+			(expected) =>
+				[...document.querySelectorAll('.mention-menu-item')].find(
+					(menuItem) => menuItem.querySelector('.mention-menu-item-label')?.textContent === expected,
+				),
+			{ timeout: 3_000 },
+			label,
+		)
+		.catch(() => null);
+	return (item?.asElement() as ElementHandle<Element> | null | undefined) ?? null;
 }

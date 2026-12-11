@@ -26,30 +26,63 @@ const ORDERS_PER_MONTH = [
 	'2018-03|other|18',
 ];
 
+/** Each bar's length relative to the longest one, rounded to two decimals. */
+const ORDERS_PER_STATUS_LENGTHS = [1, 0.19, 0.03, 0.06, 0.19];
+/** The completed then other shares of each month, as 100% stacked bars draw them. */
+const SHARES_PER_MONTH_LENGTHS = [0.86, 1, 0.5, 0.18, 0.04, 0.53];
+
 /** What each `display_chart` type in `recordings/chart-types.yaml` must draw. */
 const CHARTS: { type: string; drawn: Partial<DrawnChart> }[] = [
 	{
 		type: 'bar',
-		drawn: { marks: { bars: 5, barValueLabels: 0 }, points: ORDERS_PER_STATUS, xTicks: STATUSES },
+		drawn: {
+			marks: { bars: 5, barValueLabels: 0 },
+			points: ORDERS_PER_STATUS,
+			xTicks: STATUSES,
+			barHeights: ORDERS_PER_STATUS_LENGTHS,
+		},
 	},
 	{
 		type: 'horizontal_bar',
-		drawn: { marks: { bars: 5, barValueLabels: 5 }, points: ORDERS_PER_STATUS, yTicks: STATUSES },
+		drawn: {
+			marks: { bars: 5, barValueLabels: 5 },
+			points: ORDERS_PER_STATUS,
+			yTicks: STATUSES,
+			barWidths: ORDERS_PER_STATUS_LENGTHS,
+		},
 	},
 	{ type: 'pie', drawn: { marks: { pieSectors: 5 }, points: ORDERS_PER_STATUS, arcsPerSector: 1 } },
 	{ type: 'donut', drawn: { marks: { pieSectors: 5 }, points: ORDERS_PER_STATUS, arcsPerSector: 2 } },
 	{ type: 'radar', drawn: { marks: { radarPolygons: 1 }, radarEdges: 5 } },
 	{
 		type: 'stacked_bar',
-		drawn: { marks: { bars: 6 }, points: ORDERS_PER_MONTH, xTicks: MONTHS, topValueTick: '36' },
+		drawn: {
+			marks: { bars: 6 },
+			points: ORDERS_PER_MONTH,
+			xTicks: MONTHS,
+			topValueTick: '36',
+			barHeights: [0.92, 1, 0.65, 0.19, 0.04, 0.69],
+		},
 	},
 	{
 		type: 'stacked_bar_100',
-		drawn: { marks: { bars: 6 }, points: ORDERS_PER_MONTH, xTicks: MONTHS, topValueTick: '100%' },
+		drawn: {
+			marks: { bars: 6 },
+			points: ORDERS_PER_MONTH,
+			xTicks: MONTHS,
+			topValueTick: '100%',
+			barHeights: SHARES_PER_MONTH_LENGTHS,
+		},
 	},
 	{
 		type: 'horizontal_bar_100',
-		drawn: { marks: { bars: 6 }, points: ORDERS_PER_MONTH, yTicks: MONTHS, topValueTick: '100%' },
+		drawn: {
+			marks: { bars: 6 },
+			points: ORDERS_PER_MONTH,
+			yTicks: MONTHS,
+			topValueTick: '100%',
+			barWidths: SHARES_PER_MONTH_LENGTHS,
+		},
 	},
 	{
 		type: 'line',
@@ -69,7 +102,12 @@ const CHARTS: { type: string; drawn: Partial<DrawnChart> }[] = [
 	},
 	{
 		type: 'mixed',
-		drawn: { marks: { bars: 3, lineCurves: 1 }, points: ORDERS_PER_MONTH, xTicks: MONTHS },
+		drawn: {
+			marks: { bars: 3, lineCurves: 1 },
+			points: ORDERS_PER_MONTH,
+			xTicks: MONTHS,
+			barHeights: [0.92, 1, 0.65],
+		},
 	},
 	{
 		type: 'scatter',
@@ -127,6 +165,9 @@ interface DrawnChart {
 	yTicks: string[];
 	topValueTick: string | undefined;
 	radarEdges: number;
+	/** Each bar's height, then width, relative to the largest one. */
+	barHeights: number[];
+	barWidths: number[];
 	/** Arcs in a pie sector's outline: one for a pie, two for a donut's ring. */
 	arcsPerSector: number;
 	kpi: { value: string | null; comparison: string | null };
@@ -150,6 +191,8 @@ async function readDrawnChart(page: Page): Promise<DrawnChart> {
 	return page.evaluate(async (markSelectors) => {
 		const texts = (selector: string) =>
 			[...document.querySelectorAll(selector)].map((element) => element.textContent?.trim() ?? '');
+		const relativeToLargest = (sizes: number[]) =>
+			sizes.map((size) => Math.round((size / Math.max(...sizes)) * 100) / 100);
 		const attributes = (selector: string, name: string) =>
 			[...document.querySelectorAll(selector)].map((element) => element.getAttribute(name) ?? '');
 		const read = (): DrawnChart => {
@@ -158,6 +201,9 @@ async function readDrawnChart(page: Page): Promise<DrawnChart> {
 			);
 			const firstSector = document.querySelector('.recharts-pie-sector path')?.getAttribute('d') ?? '';
 			const radarOutline = document.querySelector('.recharts-radar-polygon path')?.getAttribute('d') ?? '';
+			const bars = [
+				...document.querySelectorAll<SVGGraphicsElement>('.recharts-bar-rectangle .recharts-rectangle'),
+			].map((bar) => bar.getBBox());
 			return {
 				marks: Object.fromEntries(
 					Object.entries(markSelectors).map(([name, selector]) => [
@@ -174,6 +220,8 @@ async function readDrawnChart(page: Page): Promise<DrawnChart> {
 				yTicks: texts('.recharts-yAxis [data-nao-part="axis-tick"]'),
 				topValueTick: valueTicks.filter((tick) => /^\d+%?$/.test(tick)).at(-1),
 				radarEdges: (radarOutline.match(/L/g) ?? []).length,
+				barHeights: relativeToLargest(bars.map((bar) => bar.height)),
+				barWidths: relativeToLargest(bars.map((bar) => bar.width)),
 				arcsPerSector: (firstSector.match(/A/g) ?? []).length,
 				kpi: {
 					value:
