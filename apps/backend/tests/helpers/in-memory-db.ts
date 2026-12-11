@@ -35,11 +35,22 @@ export const createInMemoryDbWithInlineTransactions = () => {
 	});
 };
 
+type RawSqliteDatabase = { $client: { exec(sql: string): unknown } };
+
 /** Makes every insert into `table` fail as a full disk would, until the returned function is called. */
-export function failInsertsInto(database: { $client: { exec(sql: string): unknown } }, table: string): () => void {
-	const trigger = `fail_inserts_into_${table}`;
+export function failInsertsInto(database: RawSqliteDatabase, table: string): () => void {
+	return failWritesTo(database, table, 'INSERT');
+}
+
+/** Makes every update of `table` fail as a full disk would, until the returned function is called. */
+export function failUpdatesOf(database: RawSqliteDatabase, table: string): () => void {
+	return failWritesTo(database, table, 'UPDATE');
+}
+
+function failWritesTo(database: RawSqliteDatabase, table: string, write: 'INSERT' | 'UPDATE'): () => void {
+	const trigger = `fail_${write.toLowerCase()}s_of_${table}`;
 	database.$client.exec(
-		`CREATE TRIGGER ${trigger} BEFORE INSERT ON ${table} BEGIN SELECT RAISE(ABORT, 'disk full'); END`,
+		`CREATE TRIGGER ${trigger} BEFORE ${write} ON ${table} BEGIN SELECT RAISE(ABORT, 'disk full'); END`,
 	);
 	return () => database.$client.exec(`DROP TRIGGER ${trigger}`);
 }
