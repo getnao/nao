@@ -435,28 +435,50 @@ export async function getSharedStoryRecipientUserIds(sharedStoryId: string): Pro
 /** Who changes a share: an admin's own change keeps an approval of the owner's row-level data rights. */
 export type ShareChangeActor = { id: string; isAdmin: boolean };
 
+type ShareReference = Pick<DBSharedStory, 'id' | 'storyId' | 'projectId'>;
+
 /** New people on a share wait for an admin before they see the owner's rows, like in the share dialog. */
 export async function addSharedStoryAllowedUsers(
-	share: { id: string; storyId: string; projectId: string },
+	share: ShareReference,
 	userIds: string[],
 	actor: Pick<ShareChangeActor, 'isAdmin'>,
 ): Promise<boolean> {
 	if (userIds.length === 0) {
 		return false;
 	}
+	if (dbConfig.dialect === Dialect.Sqlite) {
+		return db.transaction((transaction) => addSharedStoryAllowedUsersSqlite(share, userIds, actor, transaction), {
+			behavior: 'immediate',
+		});
+	}
 	return db.transaction(async (transaction) => {
-		const added = await transaction
-			.insert(s.sharedStoryAccess)
-			.values(userIds.map((userId) => ({ sharedStoryId: share.id, userId })))
-			.onConflictDoNothing()
-			.returning({ userId: s.sharedStoryAccess.userId })
-			.execute();
+		const added = await insertSharedStoryAllowedUsers(share.id, userIds, transaction).execute();
 		if (added.length === 0) {
 			return false;
 		}
 		const reset = await resetApprovedRowSecurityBypass([share.storyId], share.projectId, actor, transaction);
 		return reset.length > 0;
 	});
+}
+
+function addSharedStoryAllowedUsersSqlite(
+	share: ShareReference,
+	userIds: string[],
+	actor: Pick<ShareChangeActor, 'isAdmin'>,
+	transaction: DBTransaction,
+): boolean {
+	if (insertSharedStoryAllowedUsers(share.id, userIds, transaction).all().length === 0) {
+		return false;
+	}
+	return resetApprovedRowSecurityBypassSqlite([share.storyId], share.projectId, actor, transaction).length > 0;
+}
+
+function insertSharedStoryAllowedUsers(sharedStoryId: string, userIds: string[], executor: DBExecutor) {
+	return executor
+		.insert(s.sharedStoryAccess)
+		.values(userIds.map((userId) => ({ sharedStoryId, userId })))
+		.onConflictDoNothing()
+		.returning({ userId: s.sharedStoryAccess.userId });
 }
 
 /**
