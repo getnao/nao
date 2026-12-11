@@ -58,7 +58,14 @@ export function withLogging<T>(toolName: string, ctx: McpContext, handler: Logge
 		const modeKeys = TOOL_MODE_MAP[toolName];
 		if (modeKeys && !modeKeys.some((key) => ctx.settings[key])) {
 			return {
-				content: [{ type: 'text' as const, text: 'This MCP mode is disabled by your admin.' }],
+				content: [
+					{
+						type: 'text' as const,
+						text:
+							`Tool \`${toolName}\` is unavailable. Reason: its MCP mode is disabled by your administrator. ` +
+							'Action: ask an administrator to enable the required mode or use a tool from an enabled mode.',
+					},
+				],
 				isError: true,
 			};
 		}

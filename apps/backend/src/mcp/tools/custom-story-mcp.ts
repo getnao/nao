@@ -38,6 +38,7 @@ import { buildCustomStoryToolResult } from '../embed/embed-tool-result';
 import type { McpContext, ToolResult } from '../logging';
 import { storyChatUrl, storyUrl } from '../urls';
 import { fetchLatestStoryVersion, resolveChartChatId } from './helpers';
+import { mcpErrorMessage } from './register-mcp-tool';
 import { toFolderContext, withFolderChoice } from './story-folders';
 import { saveMcpLiveSettings, type StoryLiveInput, toStoryLiveOutput } from './story-live-settings';
 
@@ -51,15 +52,15 @@ export const CREATE_CUSTOM_STORY_DESCRIPTION =
 	'instead (slides, simulator, what-if sliders, drill-downs, bespoke layouts). It only renders in nao, so the ' +
 	`result is the link to share, never an embed. ${CUSTOM_STORY_DATA_RULES} ` +
 	`Pass the whole app in \`files\` — \`${STORY_APP_MANIFEST_PATH}\` (\`{ "entry": "app.jsx" }\`), the entry and its ` +
-	'imports — instead of `content`: it is built then published. On `buildErrors` nothing is published; fix the ' +
-	'files with `update_story`. Omit `files` to get the story-kit starter app back in `sourceFiles` as an ' +
+	'imports — instead of `content`: it is built then published. On `buildErrors` nothing is published, and ' +
+	'`update_story` accepts corrected files. Omit `files` to get the story-kit starter app back in `sourceFiles` as an ' +
 	`unpublished draft.\n\nHOW TO WRITE A CUSTOM STORY:\n${renderStoryKitGuide()}`;
 
 export const UPDATE_CUSTOM_STORY_DESCRIPTION =
 	'\n\nCUSTOM STORIES: send `files` (whole files to add or overwrite) and `delete_paths` instead of `content`; ' +
-	'files you leave out are kept. Read the current ones from `get_story` (`sourceFiles`) first. The app is ' +
-	'built then published as a new version; on `buildErrors` nothing is published, so fix the files and call ' +
-	`\`update_story\` again. ${CUSTOM_STORY_DATA_RULES}`;
+	'files you leave out are kept. `get_story` returns the current files in `sourceFiles`. The app is ' +
+	'built then published as a new version; on `buildErrors` nothing is published and corrected files are accepted ' +
+	`by another update. ${CUSTOM_STORY_DATA_RULES}`;
 
 const CHAT_QUERY_DATA_REFUSAL =
 	'`query_data` only applies to a standalone custom story: one attached to a chat reads the queries run in it.';
@@ -102,20 +103,24 @@ export async function createCustomStoryForMcp(
 ): Promise<ToolResult> {
 	const chatId = input.chatId ? await resolveChartChatId(input.chatId, ctx) : undefined;
 	if (input.chatId && !chatId) {
-		return errorResult(`Chat not found: ${input.chatId}`);
+		return errorResult('create_story', `Chat not found: ${input.chatId}`);
 	}
 	if (chatId && input.queryData) {
-		return errorResult(CHAT_QUERY_DATA_REFUSAL);
+		return errorResult('create_story', CHAT_QUERY_DATA_REFUSAL);
 	}
 	const slug = generateStorySlug(input.title);
 	if (!isValidStorySlug(slug)) {
-		return errorResult(`"${input.title}" does not make a valid story id: ${STORY_SLUG_RULE}. Pick another title.`);
+		return errorResult(
+			'create_story',
+			`"${input.title}" does not make a valid story id: ${STORY_SLUG_RULE}. Pick another title.`,
+		);
 	}
 	const existing = chatId
 		? await storyQueries.getStoryByChatAndSlug(chatId, slug)
 		: await storyQueries.getStandaloneStoryByUserAndSlug(ctx.userId, ctx.projectId, slug);
 	if (existing) {
 		return errorResult(
+			'create_story',
 			`A story titled "${input.title}" already exists${chatId ? ' in this chat' : ''}. Pick another title.`,
 		);
 	}
@@ -133,7 +138,7 @@ export async function createCustomStoryForMcp(
 		await saveStandaloneQueryData(story, input.queryData, ctx);
 	}
 	const result = input.files?.length
-		? await publishResult(story, ctx, input.live)
+		? await publishResult(story, ctx, input.live, 'create_story')
 		: await draftResult(story, input.live);
 	return keptPrivate ? withFolderChoice(result, ctx) : result;
 }
@@ -150,12 +155,12 @@ export async function updateCustomStoryForMcp(
 	ctx: McpContext,
 ): Promise<ToolResult> {
 	if (story.chatId && input.queryData) {
-		return errorResult(CHAT_QUERY_DATA_REFUSAL);
+		return errorResult('update_story', CHAT_QUERY_DATA_REFUSAL);
 	}
 	return withMcpStoryEditLock(story.id, ctx.userId, async () => {
 		const queryRefusal = await chatQueryRefusal(story, ctx.userId, input.files);
 		if (queryRefusal) {
-			return errorResult(queryRefusal);
+			return errorResult('update_story', queryRefusal);
 		}
 		await applyCustomStoryDraftChanges(story.id, { files: input.files, deletePaths: input.deletePaths });
 		if (input.title !== undefined && input.title !== story.title) {
@@ -164,7 +169,7 @@ export async function updateCustomStoryForMcp(
 		if (!story.chatId) {
 			await saveStandaloneQueryData(story, input.queryData, ctx);
 		}
-		return publishResult({ ...story, title: input.title ?? story.title }, ctx, input.live);
+		return publishResult({ ...story, title: input.title ?? story.title }, ctx, input.live, 'update_story');
 	});
 }
 
@@ -176,11 +181,11 @@ export async function withMcpStoryEditLock(
 ): Promise<ToolResult> {
 	const lockError = await storyEditLockRefusal(storyId, userId);
 	if (lockError) {
-		return errorResult(lockError);
+		return errorResult('update_story', lockError);
 	}
 	const lock = await getStoryEditLockState(storyId, { userId, chatId: null });
 	if (lock?.byMcp) {
-		return errorResult(CONCURRENT_MCP_WRITE_REFUSAL);
+		return errorResult('update_story', CONCURRENT_MCP_WRITE_REFUSAL);
 	}
 	if (lock?.isYou) {
 		return write();
@@ -190,7 +195,7 @@ export async function withMcpStoryEditLock(
 		await acquireStoryEditLock(storyId, holder);
 	} catch (error) {
 		if (error instanceof StoryEditLockedError) {
-			return errorResult(error.message);
+			return errorResult('update_story', error.message);
 		}
 		throw error;
 	}
@@ -264,6 +269,7 @@ async function publishResult(
 	story: DBStory,
 	ctx: McpContext,
 	liveInput: StoryLiveInput | undefined,
+	toolName: 'create_story' | 'update_story',
 ): Promise<ToolResult> {
 	const draft = await storyFileQueries.listDraftFiles(story.id);
 	const queryData = await getStoredCustomStoryQueryDataByStoryId(story.id, [...extractCustomStoryQueryIds(draft)]);
@@ -273,7 +279,10 @@ async function publishResult(
 		queryData,
 	);
 	if (blockedImages.length > 0) {
-		return errorResult(`"${story.title}" was not published. ${describeBlockedStoryImages(blockedImages)}`);
+		return errorResult(
+			toolName,
+			`"${story.title}" was not published. ${describeBlockedStoryImages(blockedImages)}`,
+		);
 	}
 	const result = await publishCustomStoryDraft(story, ctx, {
 		source: 'user',
@@ -283,7 +292,7 @@ async function publishResult(
 	});
 	const live = await saveMcpLiveSettings(story, liveInput);
 	if ('error' in live) {
-		return errorResult(live.error);
+		return errorResult(toolName, live.error);
 	}
 	if (result.ok) {
 		return buildCustomStoryToolResult({ ...storyLinks(story), version: result.version, ...live });
@@ -300,7 +309,7 @@ async function publishResult(
 async function draftResult(story: DBStory, liveInput: StoryLiveInput | undefined): Promise<ToolResult> {
 	const live = await saveMcpLiveSettings(story, liveInput);
 	if ('error' in live) {
-		return errorResult(live.error);
+		return errorResult('create_story', live.error);
 	}
 	const draft = await storyFileQueries.listDraftFiles(story.id);
 	return buildCustomStoryToolResult({
@@ -346,6 +355,11 @@ function storyLinks(story: Pick<DBStory, 'id' | 'title' | 'chatId'>) {
 	return { id: story.id, title: story.title, url: storyUrl(story.id), chatUrl: storyChatUrl(story) };
 }
 
-function errorResult(message: string): ToolResult {
-	return { content: [{ type: 'text' as const, text: `Error: ${message}` }], isError: true };
+function errorResult(toolName: 'create_story' | 'update_story', message: string): ToolResult {
+	const text = mcpErrorMessage(
+		toolName,
+		message,
+		'Correct the story inputs or resolve the reported conflict, then try again.',
+	);
+	return { content: [{ type: 'text' as const, text }], isError: true };
 }

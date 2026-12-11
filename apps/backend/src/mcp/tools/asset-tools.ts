@@ -32,20 +32,22 @@ import {
 	resolveReadableStory,
 	resolveStory,
 } from './helpers';
-import { READ_ONLY_CLOSED_WORLD_TOOL, registerAgentToolAsMcp, registerMcpTool } from './register-mcp-tool';
+import {
+	mcpErrorMessage,
+	READ_ONLY_CLOSED_WORLD_TOOL,
+	registerAgentToolAsMcp,
+	registerMcpTool,
+} from './register-mcp-tool';
 import { registerStoryFolderTools } from './story-folders';
 import { STORY_LIST_ITEM_SCHEMA, type StoryAccess, type StoryListItem, toStoryListItem } from './story-list-item';
 import { toStoryLiveOutput } from './story-live-settings';
 
 const DISPLAY_CHART_DESCRIPTION =
 	'Render an interactive chart embed from a previously executed query.\n\n' +
-	'USE WHEN: you have a `query_id` — either fresh from `execute_sql` or returned by a prior ' +
-	'`ask_nao` in its `queries` array — and want a shareable embed URL or a `<chart>` block to drop ' +
-	'into a story.\n' +
-	"SKIP WHEN: you don't have data yet → run `execute_sql` first, or `ask_nao` to let nao handle " +
-	'both the SQL and the chart in one shot. Also skip when you just called `create_story` or ' +
-	'`update_story` — the story embed already renders all its `<chart>` blocks; calling ' +
-	'`display_chart` again would duplicate them.';
+	'USE WHEN: you have a `query_id` from a query result available to the current user in this project, including ' +
+	'results from `execute_sql`, `execute_semantic_query`, or `ask_nao`, and want a shareable embed URL or a ' +
+	'`<chart>` block to drop into a story. Story embeds already render their ' +
+	'`<chart>` blocks, so separately rendering the same chart produces duplicate output.';
 
 const DISPLAY_CHART_DATA_MODE_DESCRIPTION = DISPLAY_CHART_DESCRIPTION + CHART_DATA_MODE_DISPLAY_CHART_ADDENDUM;
 
@@ -66,14 +68,13 @@ const ARCHIVE_STORY_DESCRIPTION =
 	'Archive (soft-delete) a story: it stops appearing in `list_stories` and `ask_nao` results, but ' +
 	'the data and version history are preserved and the user can restore it from the nao UI.\n\n' +
 	'USE WHEN: the user wants to remove a story but keep recovery possible.\n' +
-	'SKIP WHEN: you need a permanent, irreversible delete → use `delete_story`.\n\n' +
+	'Permanent, irreversible deletion is a separate `delete_story` operation.\n\n' +
 	'`story_id` must be the UUID (from `list_stories` or `ask_nao.stories[].id`), not the slug.';
 
 const DELETE_STORY_DESCRIPTION =
 	'Permanently delete a story and all its versions. Cannot be undone.\n\n' +
-	'CONFIRM FIRST: ask the user to confirm the permanent deletion and suggest `archive_story` first. ' +
-	'Do not call this tool on ambiguous intent.\n' +
-	'USE WHEN: the user explicitly asks for a hard delete (compliance, mistaken story, sensitive data).\n';
+	'USE WHEN: the user has explicitly confirmed a permanent hard delete, such as for compliance, a mistaken ' +
+	'story, or sensitive data. Archiving is the recoverable alternative.\n';
 
 const STORY_ID_INPUT = z
 	.string()
@@ -83,11 +84,10 @@ type DisplayChartMcpInput = displayChart.ChartInput & { chat_id?: string };
 
 const DISPLAY_MAP_DESCRIPTION =
 	'Render an interactive map embed from a previously executed query.\n\n' +
-	'USE WHEN: you have a `query_id` from `execute_sql` and want a shareable map embed URL or a ' +
-	'`<map>` block to drop into a story. Supports point maps, scatter/bubble maps, and choropleth maps.\n' +
-	"SKIP WHEN: you don't have data yet → run `execute_sql` first to get geographic data. " +
-	'Also skip when you just called `create_story` or `update_story` — the story embed already ' +
-	'renders all its `<map>` blocks; calling `display_map` again would duplicate them.';
+	'USE WHEN: you have a `query_id` from a geographic query result available to the current user in this project, ' +
+	'including results from `execute_sql`, `execute_semantic_query`, or `ask_nao`, and want a shareable map embed ' +
+	'URL or a `<map>` block to drop into a story. Supports point maps, scatter/bubble maps, and choropleth maps.\n' +
+	'Story embeds already render their `<map>` blocks, so separately rendering the same map produces duplicate output.';
 
 export function registerAssetTools(server: McpServer, ctx: McpContext, customBoundaries?: CustomBoundarySet[]): void {
 	registerDisplayChart(server, ctx);
@@ -147,7 +147,16 @@ function registerDisplayChart(server: McpServer, ctx: McpContext): void {
 			const { chat_id, ...artifact } = input;
 			if (!output.success) {
 				return {
-					content: [{ type: 'text' as const, text: output.error ?? 'Chart config is invalid.' }],
+					content: [
+						{
+							type: 'text' as const,
+							text: mcpErrorMessage(
+								'display_chart',
+								output.error ?? 'The chart configuration is invalid.',
+								'Correct the chart configuration and column keys, then try again.',
+							),
+						},
+					],
 					isError: true,
 				};
 			}
@@ -194,9 +203,9 @@ function buildMissingQueryDataResult(args: {
 	const { queryId, chatIdInput, validatedChatId } = args;
 	const hint =
 		chatIdInput && !validatedChatId
-			? `\`chat_id\` "${chatIdInput}" is not accessible to you (not found, wrong project, or owned by another user). `
-			: 'Run `execute_sql` (or `ask_nao`) again to produce a fresh `query_id`. ';
-	const text = `query_id "${queryId}" has no matching execute_sql result available to you in this project. ${hint}`;
+			? `\`chat_id\` "${chatIdInput}" is not accessible to you (not found, wrong project, or owned by another user). Use an accessible chat ID or omit it, then try again.`
+			: 'Run `execute_sql`, `execute_semantic_query`, or `ask_nao` again to produce a fresh `query_id`, then retry.';
+	const text = `query_id "${queryId}" has no matching query result available to you in this project. ${hint}`;
 	return {
 		content: [{ type: 'text' as const, text }],
 		isError: true,
@@ -276,7 +285,16 @@ function registerDisplayMap(server: McpServer, ctx: McpContext, customBoundaries
 
 			if ('validationError' in result) {
 				return {
-					content: [{ type: 'text' as const, text: `display_map rejected: ${result.validationError}` }],
+					content: [
+						{
+							type: 'text' as const,
+							text: mcpErrorMessage(
+								'display_map',
+								result.validationError,
+								'Correct the map configuration and geographic column keys, then try again.',
+							),
+						},
+					],
 					isError: true,
 				};
 			}
@@ -291,7 +309,7 @@ function buildMapInvalidKeysResult(error: { invalidKeys: string[]; availableColu
 	const text =
 		error.invalidKeys.length > 0
 			? `display_map rejected: key(s) ${error.invalidKeys.map((k) => `\`${k}\``).join(', ')} not found in query result. Available columns: ${available}. Retry with one of those.`
-			: `display_map rejected: column not found in query result. Available columns: ${available}.`;
+			: `display_map rejected: column not found in query result. Available columns: ${available}. Retry with one of those.`;
 	return {
 		content: [{ type: 'text' as const, text }],
 		isError: true,
@@ -337,7 +355,12 @@ function registerStoryManagementTools(server: McpServer, ctx: McpContext): void 
 		inputSchema: { story_id: STORY_ID_INPUT },
 		outputSchema: STORY_OUTPUT_SCHEMA,
 		_meta: uiToolMeta(STORY_APP_URI),
-		errorMessage: (error) => (error instanceof Error ? error.message : 'get_story failed. Please try again.'),
+		errorMessage: (error) =>
+			mcpErrorMessage(
+				'get_story',
+				error instanceof Error ? error.message : undefined,
+				'Check the story ID and your access to the story, then try again.',
+			),
 		handler: async ({ story_id }) => {
 			const customStoryResult = await getCustomStoryForMcp(story_id, ctx);
 			if (customStoryResult) {

@@ -6,13 +6,14 @@ import { nextCronTick } from '../../services/scheduler.service';
 import { type StoryLiveSettings, updateStoryLiveSettings } from '../../services/story-refresh.service';
 import type { McpContext } from '../logging';
 import { resolveStory } from './helpers';
-import { jsonToolResult, type RegisterMcpToolOptions } from './register-mcp-tool';
+import { jsonToolResult, mcpErrorMessage, type RegisterMcpToolOptions } from './register-mcp-tool';
 
 const SET_STORY_LIVE_DESCRIPTION =
 	'Turn live on or off for one of the user’s stories, or change how often nao refreshes its data. ' +
 	'Live settings belong to the story, so this creates no new version.\n\n' +
 	'USE WHEN: the user asks for a story that stays up to date, e.g. "refresh it every Monday at 9am", ' +
-	'or to stop updating one. Create or edit the story content with the story tool first.';
+	'or to stop updating one. If the story references query data, enabling live updates requires queries that nao ' +
+	'can rerun; disabling live updates does not.';
 
 export const STORY_LIVE_INPUT = z
 	.object({
@@ -84,7 +85,12 @@ export function setStoryLiveMcpTool(owner: Pick<McpContext, 'projectId' | 'userI
 			story_id: z.string().describe('Story UUID, the `story_id` the story tool returns. Not the slug.'),
 			live: STORY_LIVE_INPUT.unwrap().describe('Omitted fields keep their current value.'),
 		},
-		errorMessage: (error) => (error instanceof Error ? error.message : 'set_story_live failed. Please try again.'),
+		errorMessage: (error) =>
+			mcpErrorMessage(
+				'set_story_live',
+				error instanceof Error ? error.message : undefined,
+				'Check the story ID, live schedule, and story access, then try again.',
+			),
 		handler: async ({ story_id, live }) => {
 			const story = await resolveStory(story_id, owner);
 			const saved = await saveMcpLiveSettings(story, live);
@@ -119,7 +125,9 @@ export async function saveMcpLiveSettings(
 	} catch (error) {
 		if (error instanceof TRPCError && error.code === 'BAD_REQUEST') {
 			return {
-				error: `The story "${story.title}" (story_id "${story.id}") is saved, but its live settings were not changed: ${error.message}`,
+				error:
+					`The story "${story.title}" (story_id "${story.id}") is saved, but its live settings were not changed: ` +
+					`${error.message} Correct the live settings or story query references, then try again.`,
 			};
 		}
 		throw error;

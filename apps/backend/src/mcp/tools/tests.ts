@@ -13,7 +13,7 @@ import { MAX_TEST_RUN_ATTEMPTS, TEST_RUN_STATUSES, TEST_RUN_TRIGGERS } from '../
 import { compareContextVariants, listOneSidedTests } from '../../utils/test-comparison';
 import { countAttemptsByTest, toAttemptCounts } from '../../utils/test-run-totals';
 import type { McpContext } from '../logging';
-import { jsonToolResult, READ_ONLY_CLOSED_WORLD_TOOL, registerMcpTool } from './register-mcp-tool';
+import { jsonToolResult, mcpErrorMessage, READ_ONLY_CLOSED_WORLD_TOOL, registerMcpTool } from './register-mcp-tool';
 
 const TEST_RUN_MODES = ['production', 'changes', 'compare'] as const satisfies readonly TestRunMode[];
 
@@ -30,7 +30,7 @@ const RUN_TESTS_DESCRIPTION =
 	'repository synced into the context, or else your File Explorer changes in nao. Tests the changes add only run ' +
 	'with the changes.\n' +
 	'The run waits in the project queue while other runs use the threads `test.max_concurrent_threads` allows, then ' +
-	'goes on in the background: poll `get_test_run` with the returned `runId`.';
+	'continues in the background. `get_test_run` accepts the returned `runId` and reports its status and progress.';
 
 const LIST_TEST_RUNS_DESCRIPTION =
 	'List the latest test runs of this nao project, newest first, with how many tests passed on each side ' +
@@ -354,5 +354,10 @@ async function requireUser(ctx: McpContext): Promise<{ id: string; name: string;
 
 /** The errors of the tests are written for the user, such as a selection matching no test. */
 function errorMessageOf(toolName: string): (error: unknown) => string {
-	return (error) => (error instanceof Error ? error.message : `${toolName} failed.`);
+	return (error) =>
+		mcpErrorMessage(
+			toolName,
+			error instanceof Error ? error.message : undefined,
+			'Check the test paths, tags, run ID, and project test configuration, then try again.',
+		);
 }

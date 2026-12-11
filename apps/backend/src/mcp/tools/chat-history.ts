@@ -14,15 +14,15 @@ import { toChatPreview } from '../../utils/query-result-preview';
 import { truncateMiddle } from '../../utils/utils';
 import type { McpContext } from '../logging';
 import { chatReplayUrl } from '../urls';
-import { jsonToolResult, READ_ONLY_CLOSED_WORLD_TOOL, registerMcpTool } from './register-mcp-tool';
+import { jsonToolResult, mcpErrorMessage, READ_ONLY_CLOSED_WORLD_TOOL, registerMcpTool } from './register-mcp-tool';
 
 const SEARCH_CHATS_DESCRIPTION =
 	'Search the chat history of every member of this nao project (admins and context admins only).\n\n' +
 	'USE WHEN: you need to audit how people use nao — find chats by author, source (web, slack, mcp…), ' +
 	'tool errors, feedback, number of messages, last activity date, or a search term matched against ' +
 	'titles, message text and author names.\n' +
-	'Returns one page of chat summaries, newest activity first by default. Pass a returned `id` to `get_chat` ' +
-	'to read the full conversation.';
+	'Returns one page of chat summaries, newest activity first by default. Each returned `id` is accepted by ' +
+	'`get_chat` for the full conversation.';
 
 const GET_CHAT_DESCRIPTION =
 	"Read a chat of this nao project as a transcript: every message's text, the agent's thoughts, the tools it called " +
@@ -193,7 +193,12 @@ function registerGetChat(server: McpServer, ctx: McpContext): void {
 			replayUrl: z.url(),
 			messages: z.array(CHAT_MESSAGE_SCHEMA),
 		},
-		errorMessage: (error) => (error instanceof Error ? error.message : 'get_chat failed. Please try again.'),
+		errorMessage: (error) =>
+			mcpErrorMessage(
+				'get_chat',
+				error instanceof Error ? error.message : undefined,
+				'Check the chat ID and your permission to view project chats, then try again.',
+			),
 		handler: async ({ chat_id, include_tool_outputs, full_tool_inputs }) => {
 			const chatProjectId = await chatQueries.getChatProjectId(chat_id);
 			const [chat, ownerId] =

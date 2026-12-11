@@ -8,8 +8,7 @@ import type { ToolContext } from '../../types/tools';
 import { joinAllTextParts } from '../../utils/ai';
 import { truncateMiddle } from '../../utils/utils';
 import { chatUrl, sharedChatUrl } from '../urls';
-import type { RegisterMcpToolOptions } from './register-mcp-tool';
-import { READ_ONLY_CLOSED_WORLD_TOOL } from './register-mcp-tool';
+import { mcpErrorMessage, READ_ONLY_CLOSED_WORLD_TOOL, type RegisterMcpToolOptions } from './register-mcp-tool';
 
 const MAX_KEYWORDS = 8;
 const MAX_MESSAGES = 20;
@@ -24,14 +23,14 @@ const SEARCH_PAST_CHATS_DESCRIPTION =
 	'redoing the analysis, or when the user refers to a past conversation.\n' +
 	'Matching is by plain keywords, not meaning: pass one or two short words likely to appear in the title or the ' +
 	'messages (e.g. "revenue region"), and retry with synonyms ("sales") when nothing comes back. Returns the newest ' +
-	'chats first. Call read_past_chat with a `chat_id` to read one.';
+	'chats first. Each returned `chat_id` is accepted by `read_past_chat`.';
 
 const READ_PAST_CHAT_DESCRIPTION =
 	'Read an earlier chat found with search_past_chats: its latest questions, its answers, the queries it ran and the ' +
 	'charts it drew.\n\n' +
-	'Past query results are never included. Re-run a query with execute_sql (or execute_semantic_query) before stating ' +
-	'any number from it, and trust your own result over a number quoted in the past chat: the data may have changed ' +
-	'and the user may see different rows than its author. When you reuse a past chat, say so and link it.';
+	'Past query results are never included, and quoted numbers may be stale or inaccessible to the current user. ' +
+	'Raw SQL query definitions are accepted by `execute_sql`; semantic query definitions are accepted by ' +
+	'`execute_semantic_query` to obtain current results.';
 
 type PastChatsContext = Pick<ToolContext, 'projectId' | 'userId'> & Partial<Pick<ToolContext, 'chatId'>>;
 
@@ -88,7 +87,12 @@ function searchPastChatsMcpTool(context: PastChatsContext): RegisterMcpToolOptio
 					"Part of the author's name or email, to find the chats of a teammate. Put names here, never in `query`.",
 				),
 		},
-		errorMessage: toErrorMessage,
+		errorMessage: (error) =>
+			toErrorMessage(
+				error,
+				'search_past_chats',
+				'Check the search keywords, author filter, and project access, then try again.',
+			),
 		handler: async ({ query, author }: { query?: string; author?: string }) => {
 			const chats = await chatQueries.searchPastChats(
 				{ userId: context.userId, projectId: context.projectId },
@@ -116,7 +120,12 @@ function readPastChatMcpTool(context: PastChatsContext): RegisterMcpToolOptions 
 		inputSchema: {
 			chat_id: z.string().describe('The `chat_id` of a chat returned by search_past_chats.'),
 		},
-		errorMessage: toErrorMessage,
+		errorMessage: (error) =>
+			toErrorMessage(
+				error,
+				'read_past_chat',
+				'Check that the chat ID came from `search_past_chats` and is accessible, then try again.',
+			),
 		handler: async ({ chat_id }: { chat_id: string }) => {
 			const summary = await chatQueries.getPastChatSummary(chat_id, {
 				userId: context.userId,
@@ -289,6 +298,6 @@ function textResult(text: string) {
 	return { content: [{ type: 'text' as const, text }] };
 }
 
-function toErrorMessage(error: unknown): string {
-	return error instanceof Error ? error.message : 'The past chat tool failed. Please try again.';
+function toErrorMessage(error: unknown, toolName: string, correctiveAction: string): string {
+	return mcpErrorMessage(toolName, error instanceof Error ? error.message : undefined, correctiveAction);
 }
