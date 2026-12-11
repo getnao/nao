@@ -241,12 +241,12 @@ export async function getCustomStoryQueryData(
 		});
 	}
 	if (!story.isLive) {
-		return (await getChatQueryData(chatId, queryId)) ?? runStoryQuery(story, queryId);
+		return (await getChatQueryData(chatId, queryId)) ?? runStoryQuery(story, queryId, options);
 	}
 	return getLiveCustomStoryQueryData(story, queryId, {
 		deferRefresh: options.deferRefresh,
 		readFallback: () => getChatQueryData(chatId, queryId),
-		runQuery: () => runStoryQuery(story, queryId),
+		runQuery: () => runStoryQuery(story, queryId, options),
 		refresh: () => refreshOnce(`${chatId}:${storySlug}`, () => refreshStoryData(chatId, storySlug)),
 	});
 }
