@@ -25,6 +25,7 @@ vi.mock('../../src/queries/organization-license.queries', () => ({
 import {
 	getFeatureAvailability,
 	hasFeature,
+	invalidateOrganizationLicenseCache,
 	LICENSE_FEATURES,
 	resetLicenseCache,
 	verifyOrganizationLicense,
@@ -115,6 +116,18 @@ describe('organization licenses', () => {
 		expect(Object.values(availability).every(Boolean)).toBe(true);
 		expect(Object.keys(availability)).toEqual(Object.values(LICENSE_FEATURES));
 		expect(mocks.getOrganizationLicenseToken).toHaveBeenCalledTimes(1);
+	});
+
+	it('caches organization license lookups across checks and reloads after invalidation', async () => {
+		storeLicense('org-1', await signLicense({ orgId: 'org-1', features: ['user-groups'] }));
+
+		await expect(hasFeature(LICENSE_FEATURES.userGroups, { orgId: 'org-1' })).resolves.toBe(true);
+		await expect(hasFeature(LICENSE_FEATURES.rowLevelSecurity, { orgId: 'org-1' })).resolves.toBe(false);
+		expect(mocks.getOrganizationLicenseToken).toHaveBeenCalledTimes(1);
+
+		invalidateOrganizationLicenseCache('org-1');
+		await expect(hasFeature(LICENSE_FEATURES.userGroups, { orgId: 'org-1' })).resolves.toBe(true);
+		expect(mocks.getOrganizationLicenseToken).toHaveBeenCalledTimes(2);
 	});
 });
 

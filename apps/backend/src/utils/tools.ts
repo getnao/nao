@@ -1,6 +1,6 @@
 import { asSchema, type JSONSchema7, Tool, tool, type ToolCallOptions } from 'ai';
 import fs from 'fs';
-import { minimatch } from 'minimatch';
+import { Minimatch } from 'minimatch';
 import path from 'path';
 
 import type { StorageScope } from '../services/storage';
@@ -94,21 +94,66 @@ const trimSlashes = (value: string): string => {
  */
 const EXCLUDED_DIRECTORY_NAMES = ['.meta', '.git'];
 const ENVIRONMENT_FILE_PATTERNS = ['.env', '.env.*'];
+const ENVIRONMENT_FILE_MATCHERS = ENVIRONMENT_FILE_PATTERNS.map(
+	(pattern) => new Minimatch(pattern, { dot: true, nocase: true }),
+);
 export const BUILT_IN_EXCLUSION_GLOBS = [...EXCLUDED_DIRECTORY_NAMES, ...ENVIRONMENT_FILE_PATTERNS].flatMap(
 	(pattern) => [`!${pattern}`, `!${pattern}/**`, `!**/${pattern}`, `!**/${pattern}/**`],
 );
 
+const NAOIGNORE_STAT_TTL_MS = 1_000;
+
+type CompiledNaoignorePattern =
+	| {
+			kind: 'dir';
+			dirPattern: string;
+			dirPrefix: string;
+			dirSuffix: string;
+			dirMiddle: string;
+			hasSlash: boolean;
+	  }
+	| {
+			kind: 'glob';
+			matchers: [Minimatch, Minimatch, Minimatch];
+	  };
+
 type NaoignoreCacheEntry = {
 	/** `mtimeMs:size` of the .naoignore file, or `null` if the file does not exist */
 	signature: string | null;
+	checkedAt: number;
 	patterns: string[];
+	compiled: CompiledNaoignorePattern[];
 };
 
 /**
- * Cache for .naoignore patterns per project folder.
+ * Cache for .naoignore patterns and pre-compiled Minimatch matchers per project folder.
  * Entries are invalidated automatically when the underlying file changes.
  */
 const naoignoreCache = new Map<string, NaoignoreCacheEntry>();
+
+function compileNaoignorePatterns(patterns: string[]): CompiledNaoignorePattern[] {
+	return patterns.map((pattern) => {
+		if (pattern.endsWith('/')) {
+			const dirPattern = pattern.slice(0, -1);
+			return {
+				kind: 'dir',
+				dirPattern,
+				dirPrefix: `${dirPattern}/`,
+				dirSuffix: `/${dirPattern}`,
+				dirMiddle: `/${dirPattern}/`,
+				hasSlash: dirPattern.includes('/'),
+			};
+		}
+		return {
+			kind: 'glob',
+			matchers: [
+				new Minimatch(pattern, { matchBase: true, dot: true }),
+				new Minimatch(`**/${pattern}`, { dot: true }),
+				new Minimatch(`**/${pattern}/**`, { dot: true }),
+			],
+		};
+	});
+}
 
 /**
  * Computes a cheap fingerprint of the .naoignore file used to detect changes.
@@ -123,18 +168,19 @@ const getNaoignoreSignature = (naoignorePath: string): string | null => {
 	}
 };
 
-/**
- * Loads and parses the .naoignore file from the project folder.
- * Returns an array of patterns. Results are cached per project folder and
- * invalidated when the file's mtime or size changes.
- */
-export const loadNaoignorePatterns = (projectFolder: string): string[] => {
+const getNaoignoreCacheEntry = (projectFolder: string, useStatTtl: boolean): NaoignoreCacheEntry => {
+	const cached = naoignoreCache.get(projectFolder);
+	const now = Date.now();
+	if (useStatTtl && cached && now - cached.checkedAt < NAOIGNORE_STAT_TTL_MS) {
+		return cached;
+	}
+
 	const naoignorePath = path.join(projectFolder, '.naoignore');
 	const signature = getNaoignoreSignature(naoignorePath);
 
-	const cached = naoignoreCache.get(projectFolder);
 	if (cached && cached.signature === signature) {
-		return cached.patterns;
+		cached.checkedAt = now;
+		return cached;
 	}
 
 	let patterns: string[] = [];
@@ -150,8 +196,23 @@ export const loadNaoignorePatterns = (projectFolder: string): string[] => {
 		}
 	}
 
-	naoignoreCache.set(projectFolder, { signature, patterns });
-	return patterns;
+	const entry: NaoignoreCacheEntry = {
+		signature,
+		checkedAt: now,
+		patterns,
+		compiled: compileNaoignorePatterns(patterns),
+	};
+	naoignoreCache.set(projectFolder, entry);
+	return entry;
+};
+
+/**
+ * Loads and parses the .naoignore file from the project folder.
+ * Returns an array of patterns. Results are cached per project folder and
+ * invalidated when the file's mtime or size changes.
+ */
+export const loadNaoignorePatterns = (projectFolder: string): string[] => {
+	return getNaoignoreCacheEntry(projectFolder, false).patterns;
 };
 
 /**
@@ -172,39 +233,40 @@ export const isIgnoredByNaoignore = (
 	projectFolder: string,
 	options: NaoignoreOptions = {},
 ): boolean => {
+	return matchesNaoignore(relativePath, projectFolder, options, !options.bypassNaoignoreCache);
+};
+
+/** Access checks pass `useStatTtl: false` so a rule added to `.naoignore` applies to the very next read or write. */
+const matchesNaoignore = (
+	relativePath: string,
+	projectFolder: string,
+	options: NaoignoreOptions,
+	useStatTtl: boolean,
+): boolean => {
 	// Normalize the path (remove leading slash if present)
 	const normalizedPath = relativePath.startsWith('/') ? relativePath.slice(1) : relativePath;
 	if (isInNaoignoreExemptFolder(normalizedPath, options)) {
 		return false;
 	}
 
-	const patterns = loadNaoignorePatterns(projectFolder);
+	const { compiled } = getNaoignoreCacheEntry(projectFolder, useStatTtl);
 
-	for (const pattern of patterns) {
-		// Handle directory patterns (ending with /)
-		if (pattern.endsWith('/')) {
-			const dirPattern = pattern.slice(0, -1);
-			// Check if path starts with or is exactly the directory
+	for (const entry of compiled) {
+		if (entry.kind === 'dir') {
 			if (
-				normalizedPath === dirPattern ||
-				normalizedPath.startsWith(dirPattern + '/') ||
-				normalizedPath.split('/').includes(dirPattern)
+				normalizedPath === entry.dirPattern ||
+				normalizedPath.startsWith(entry.dirPrefix) ||
+				(!entry.hasSlash &&
+					(normalizedPath.endsWith(entry.dirSuffix) || normalizedPath.includes(entry.dirMiddle)))
 			) {
 				return true;
 			}
-		} else {
-			// Use minimatch for glob pattern matching
-			// Match against the full path
-			if (minimatch(normalizedPath, pattern, { matchBase: true, dot: true })) {
-				return true;
-			}
-			// Also check if the pattern matches any directory in the path
-			if (minimatch(normalizedPath, `**/${pattern}`, { dot: true })) {
-				return true;
-			}
-			if (minimatch(normalizedPath, `**/${pattern}/**`, { dot: true })) {
-				return true;
-			}
+		} else if (
+			entry.matchers[0].match(normalizedPath) ||
+			entry.matchers[1].match(normalizedPath) ||
+			entry.matchers[2].match(normalizedPath)
+		) {
+			return true;
 		}
 	}
 
@@ -233,7 +295,7 @@ export const isIgnoredPath = (realPath: string, projectFolder: string, options: 
 		return false;
 	}
 
-	return isIgnoredByNaoignore(relativePath, normalizedFolder, options);
+	return matchesNaoignore(relativePath, normalizedFolder, options, false);
 };
 
 /**
@@ -256,7 +318,7 @@ const isExcludedDirectoryName = (name: string): boolean => {
 };
 
 const isEnvironmentFileName = (name: string): boolean => {
-	return ENVIRONMENT_FILE_PATTERNS.some((pattern) => minimatch(name, pattern, { dot: true, nocase: true }));
+	return ENVIRONMENT_FILE_MATCHERS.some((matcher) => matcher.match(name));
 };
 
 /**
@@ -318,6 +380,8 @@ export const isWithinProjectFolder = (
 export type NaoignoreOptions = {
 	/** Top-level folders admin tools show despite .naoignore. Agent tools never set it. */
 	naoignoreExemptFolders?: readonly string[];
+	/** Access gates set it so a rule added to `.naoignore` applies at once; listings reuse patterns checked within a second. */
+	bypassNaoignoreCache?: boolean;
 };
 
 type ToRealPathOptions = NaoignoreOptions & {

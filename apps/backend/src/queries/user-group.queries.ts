@@ -183,11 +183,19 @@ export const resolveUserGroupAccess = async (
 	userId: string,
 	activeGroupIds?: ReadonlySet<string>,
 	impersonatedGroupIds?: readonly string[] | null,
+	preloadedGroups?: readonly UserGroup[],
 ): Promise<EffectiveUserGroupAccess> => {
 	const [groups, memberships] = await Promise.all([
-		db.select().from(s.userGroup).where(eq(s.userGroup.projectId, projectId)).execute(),
+		preloadedGroups
+			? Promise.resolve(preloadedGroups)
+			: db
+					.select()
+					.from(s.userGroup)
+					.where(eq(s.userGroup.projectId, projectId))
+					.execute()
+					.then((rows) => rows.map(normalizeUserGroup)),
 		impersonatedGroupIds
-			? impersonatedGroupIds.map((groupId) => ({ groupId, createdAt: new Date(0) }))
+			? Promise.resolve(impersonatedGroupIds.map((groupId) => ({ groupId, createdAt: new Date(0) })))
 			: db
 					.select({ groupId: s.userGroupMember.groupId, createdAt: s.userGroupMember.createdAt })
 					.from(s.userGroupMember)
@@ -211,11 +219,8 @@ export const resolveUserGroupAccess = async (
 		.map((group) => ({
 			...group,
 			membershipCreatedAt: membershipDates.get(group.id) ?? null,
-			config: parseStoredUserGroupConfig(group.featureGrants, group.isDefault),
-			contextAccess: parseStoredUserGroupContextAccess(group.contextGrants, group.isDefault),
-			columnPolicies: parseStoredUserGroupColumnPolicies(group.columnPolicies),
 		}));
-	const grantedFeatures = new Set(applicableGroups.flatMap((group) => group.config.features));
+	const grantedFeatures = new Set(applicableGroups.flatMap((group) => group.featureGrants));
 	const defaultGroup = applicableGroups.find((group) => group.isDefault);
 	const newestExplicitGroup = applicableGroups
 		.filter(
@@ -231,7 +236,7 @@ export const resolveUserGroupAccess = async (
 				left.id.localeCompare(right.id),
 		)[0];
 	const densitySource = newestExplicitGroup ?? defaultGroup;
-	const skillsAccess = unionSkillsAccess(applicableGroups.map((group) => group.contextAccess.skillsAccess));
+	const skillsAccess = unionSkillsAccess(applicableGroups.map((group) => group.skillsAccess));
 	const llmAccess = mergeUserGroupLlmAccess(applicableGroups);
 
 	return {
@@ -242,34 +247,31 @@ export const resolveUserGroupAccess = async (
 		),
 		toolCallDensityPolicy: {
 			defaultDensity:
-				densitySource?.config.toolCallDensity.defaultDensity ?? DEFAULT_TOOL_CALL_DENSITY_POLICY.defaultDensity,
-			canChange: applicableGroups.some((group) => group.config.toolCallDensity.canChange),
+				densitySource?.toolCallDensityPolicy.defaultDensity ?? DEFAULT_TOOL_CALL_DENSITY_POLICY.defaultDensity,
+			canChange: applicableGroups.some((group) => group.toolCallDensityPolicy.canChange),
 		},
-		showAllSettings: applicableGroups.some((group) => group.config.showAllSettings),
-		advancedContextExplorer: applicableGroups.some((group) => group.config.advancedContextExplorer),
-		databaseAccess: unionDatabaseContextAccess(applicableGroups.map((group) => group.contextAccess.databaseAccess)),
-		docsAccess: unionFileTreeAccess(applicableGroups.map((group) => group.contextAccess.docsAccess)),
-		filesAccess: unionFileTreeAccess(applicableGroups.map((group) => group.contextAccess.filesAccess)),
-		mcpAccess: unionMcpAccess(applicableGroups.map((group) => group.contextAccess.mcpAccess)),
+		showAllSettings: applicableGroups.some((group) => group.showAllSettings),
+		advancedContextExplorer: applicableGroups.some((group) => group.advancedContextExplorer),
+		databaseAccess: unionDatabaseContextAccess(applicableGroups.map((group) => group.databaseAccess)),
+		docsAccess: unionFileTreeAccess(applicableGroups.map((group) => group.docsAccess)),
+		filesAccess: unionFileTreeAccess(applicableGroups.map((group) => group.filesAccess)),
+		mcpAccess: unionMcpAccess(applicableGroups.map((group) => group.mcpAccess)),
 		skillsAccess,
 		columnPolicies: applicableGroups.map((group) =>
-			filterUserGroupColumnPoliciesByDatabaseContext(group.columnPolicies, group.contextAccess.databaseAccess),
+			filterUserGroupColumnPoliciesByDatabaseContext(group.columnPolicies, group.databaseAccess),
 		),
 		rowPolicies: applicableGroups.map((group) =>
-			filterUserGroupRowPoliciesByDatabaseContext(
-				parseStoredUserGroupRowPolicies(group.rowPolicies),
-				group.contextAccess.databaseAccess,
-			),
+			filterUserGroupRowPoliciesByDatabaseContext(group.rowPolicies, group.databaseAccess),
 		),
 		preloadedSkills: resolvePreloadedSkills(
-			applicableGroups.map(({ isDefault, name, config }) => ({
+			applicableGroups.map(({ isDefault, name, preloadedSkills }) => ({
 				isDefault,
 				name,
-				preloadedSkills: config.preloadedSkills.filter((skill) => isSkillGranted(skillsAccess, skill)),
+				preloadedSkills: preloadedSkills.filter((skill) => isSkillGranted(skillsAccess, skill)),
 			})),
 		),
 		semanticLayerModeOverride: resolveSemanticLayerModeOverride(
-			applicableGroups.map((group) => group.config.semanticLayerMode),
+			applicableGroups.map((group) => group.semanticLayerMode),
 		),
 	};
 };

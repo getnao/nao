@@ -9,6 +9,13 @@ export const insertLog = async (record: NewLog): Promise<void> => {
 	await db.insert(s.log).values(record).execute();
 };
 
+export const insertLogs = async (records: NewLog[]): Promise<void> => {
+	if (records.length === 0) {
+		return;
+	}
+	await db.insert(s.log).values(records).execute();
+};
+
 export const listLogs = async (
 	projectId: string,
 	filter: LogFilter,

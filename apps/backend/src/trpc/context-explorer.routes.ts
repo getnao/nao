@@ -134,8 +134,9 @@ export const contextExplorerRoutes = {
 		try {
 			const gitContext = await createGitContext(ctx.project.id, ctx.project.path, ctx.user);
 			token = gitContext.token;
-			const result = await pullLiveContext(gitContext);
-			await tryApplyProjectGroupsFile(ctx.project.id, requireProjectPath(ctx.project.path), ctx.user.id);
+			const result = await pullLiveContext(gitContext, () =>
+				tryApplyProjectGroupsFile(ctx.project.id, requireProjectPath(ctx.project.path), ctx.user.id),
+			);
 			try {
 				await activityQueries.completeActivity(activity.id, {
 					configuredBranch: result.configuredBranch,

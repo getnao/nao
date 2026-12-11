@@ -319,8 +319,8 @@ export async function createReviewRequest(args: {
 		throw new Error('User not found.');
 	}
 
-	provider.cloneRepo(token, repoFullName, workdir, configuredBase ?? undefined);
-	const base = configuredBase ?? provider.getGitInfo(workdir).branch ?? 'main';
+	await provider.cloneRepo(token, repoFullName, workdir, configuredBase ?? undefined);
+	const base = configuredBase ?? (await provider.getGitInfo(workdir)).branch ?? 'main';
 	const effectiveSubPath = resolveEffectiveSubPath(workdir, args.subPath);
 
 	applyEdits(workdir, edits, effectiveSubPath);
@@ -329,7 +329,7 @@ export async function createReviewRequest(args: {
 		token,
 		user: { name: user.name, email: user.email },
 	});
-	const pushOutput = provider.commitAllAndPushBranch({
+	const pushOutput = await provider.commitAllAndPushBranch({
 		token,
 		repoFullName,
 		dir: workdir,
@@ -377,8 +377,8 @@ async function createBatchReviewRequest(args: {
 		throw new Error('User not found.');
 	}
 
-	provider.cloneRepo(token, repoFullName, workdir, configuredBase ?? undefined);
-	const base = configuredBase ?? provider.getGitInfo(workdir).branch ?? 'main';
+	await provider.cloneRepo(token, repoFullName, workdir, configuredBase ?? undefined);
+	const base = configuredBase ?? (await provider.getGitInfo(workdir)).branch ?? 'main';
 	const author = await provider.getUserGitIdentity({
 		token,
 		user: { name: user.name, email: user.email },
@@ -410,7 +410,7 @@ async function createBatchReviewRequest(args: {
 		);
 	}
 
-	const pushOutput = provider.pushBranch({ token, repoFullName, dir: workdir, branch });
+	const pushOutput = await provider.pushBranch({ token, repoFullName, dir: workdir, branch });
 
 	const committedRecs = recs.filter((rec) => committedRecIds.includes(rec.id));
 	const reviewRequest = await provider.openReviewRequest(token, repoFullName, {

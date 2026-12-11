@@ -135,6 +135,15 @@ describe('required two-factor setup', () => {
 
 		expect(twoFactorQueries.getUserTwoFactorPolicy).not.toHaveBeenCalled();
 	});
+
+	it('fetches the two-factor policy once and skips enrollment lookup for an SSO-only member', async () => {
+		state.policy.required = true;
+		state.hasPassword = false;
+
+		await expect(isTwoFactorSetupRequired({ id: 'user-1', twoFactorEnabled: false })).resolves.toBe(false);
+		expect(twoFactorQueries.getUserTwoFactorPolicy).toHaveBeenCalledTimes(1);
+		expect(twoFactorQueries.getTwoFactorEnrollment).not.toHaveBeenCalled();
+	});
 });
 
 function createAuth() {

@@ -1633,6 +1633,32 @@ async function assertBulkItemsOwnership(
 	const ownedIds = items.filter((i) => i.kind === 'own').map((i) => i.storyId);
 	const sharedIds = items.filter((i) => i.kind === 'shared-project').map((i) => i.storyId);
 
+	if (
+		Object.prototype.hasOwnProperty.call(storyQueries, 'getStoryOwnershipsByIds') &&
+		typeof storyQueries.getStoryOwnershipsByIds === 'function'
+	) {
+		const ownerships = await storyQueries.getStoryOwnershipsByIds([...ownedIds, ...sharedIds]);
+		for (const storyId of ownedIds) {
+			const ownership = ownerships.get(storyId);
+			if (!ownership || ownership.ownerId !== userId || ownership.projectId !== ctx.project.id) {
+				throw new TRPCError({ code: 'FORBIDDEN', message: `You can only ${action} your own stories.` });
+			}
+		}
+		for (const storyId of sharedIds) {
+			const ownership = ownerships.get(storyId);
+			if (!ownership?.ownerId || ownership.projectId !== ctx.project.id) {
+				throw new TRPCError({ code: 'NOT_FOUND', message: 'Story not found.' });
+			}
+			if (ownership.ownerId !== ctx.user.id && ctx.userRole !== 'admin') {
+				throw new TRPCError({
+					code: 'FORBIDDEN',
+					message: 'Only the owner or an admin can archive this story.',
+				});
+			}
+		}
+		return;
+	}
+
 	await Promise.all([
 		...ownedIds.map(async (storyId) => {
 			const story = await storyQueries.getStoryByIdForUser(storyId, userId);

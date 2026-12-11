@@ -79,7 +79,7 @@ export const gitlabRoutes = {
 			const cloneDir = createTempProjectDir('gitlab-import');
 			try {
 				try {
-					gitlabService.cloneRepo(token, input.projectPathWithNamespace, cloneDir);
+					await gitlabService.cloneRepo(token, input.projectPathWithNamespace, cloneDir);
 				} catch (err) {
 					logger.error(`Failed to clone GitLab repository: ${JSON.stringify(serializeError(err))}`, {
 						source: 'http',
@@ -131,14 +131,14 @@ export const gitlabRoutes = {
 			throw new TRPCError({ code: 'BAD_REQUEST', message: 'Project path not configured' });
 		}
 
-		const gitInfo = gitlabService.getGitInfo(ctx.project.path);
+		const gitInfo = await gitlabService.getGitInfo(ctx.project.path);
 		if (!gitInfo.isGitlab) {
 			throw new TRPCError({ code: 'BAD_REQUEST', message: 'This project is not linked to a GitLab repository' });
 		}
 
 		try {
-			gitlabService.removeOriginRemote(ctx.project.path);
-			return gitlabService.getGitInfo(ctx.project.path);
+			await gitlabService.removeOriginRemote(ctx.project.path);
+			return await gitlabService.getGitInfo(ctx.project.path);
 		} catch (err) {
 			logger.error(`Failed to unlink GitLab repository: ${JSON.stringify(serializeError(err))}`, {
 				source: 'http',

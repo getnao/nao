@@ -281,31 +281,34 @@ export const getUserRoleInProject = async (projectId: string, userId: string): P
 };
 
 export const getActualUserRoleInProject = async (projectId: string, userId: string): Promise<UserRole | null> => {
-	if (await isProjectDeactivated(projectId)) {
-		return null;
-	}
-	const member = await getProjectMember(projectId, userId);
-	if (member) {
-		return member.role;
-	}
-
-	if (isOpenProject(projectId)) {
-		return 'viewer';
-	}
-
-	const project = await getProjectById(projectId);
-	if (!project?.orgId) {
-		return null;
-	}
-
-	const [orgMember] = await db
-		.select({ userId: s.orgMember.userId, role: s.orgMember.role })
-		.from(s.orgMember)
-		.where(and(eq(s.orgMember.orgId, project.orgId), eq(s.orgMember.userId, userId)))
+	const [row] = await db
+		.select({
+			projectDeactivatedAt: s.project.deactivatedAt,
+			orgDeactivatedAt: s.organization.deactivatedAt,
+			projectRole: s.projectMember.role,
+			orgRole: s.orgMember.role,
+		})
+		.from(s.project)
+		.leftJoin(s.organization, eq(s.organization.id, s.project.orgId))
+		.leftJoin(s.projectMember, and(eq(s.projectMember.projectId, s.project.id), eq(s.projectMember.userId, userId)))
+		.leftJoin(s.orgMember, and(eq(s.orgMember.orgId, s.project.orgId), eq(s.orgMember.userId, userId)))
+		.where(eq(s.project.id, projectId))
 		.limit(1)
 		.execute();
 
-	return orgMember ? orgMember.role : null;
+	if (!row) {
+		return isOpenProject(projectId) ? 'viewer' : null;
+	}
+	if (env.NAO_MODE === 'cloud' && (row.projectDeactivatedAt || row.orgDeactivatedAt)) {
+		return null;
+	}
+	if (row.projectRole) {
+		return row.projectRole;
+	}
+	if (isOpenProject(projectId)) {
+		return 'viewer';
+	}
+	return row.orgRole ?? null;
 };
 
 export const listProjectMembersWithRoles = async (projectId: string): Promise<UserWithRole[]> => {
@@ -400,33 +403,135 @@ export const getDefaultProject = async (): Promise<DBProject | null> => {
 };
 
 /**
+ * Resolves the user's selected project and effective role (including deactivation checks and self-hosted admin
+ * group impersonation) in a single targeted query when `selectedProjectId` is supplied, falling back to listing
+ * accessible projects only when no project is selected or the selected one is inaccessible.
+ */
+export const getProjectWithRoleForUser = async (
+	userId: string,
+	selectedProjectId?: string | null,
+	{ fallbackWhenInaccessible = true }: { fallbackWhenInaccessible?: boolean } = {},
+): Promise<UserProjectWithRole | null> => {
+	if (isCloud || (await isSelfHostedMultiProjectEnabled())) {
+		if (selectedProjectId) {
+			if (selectedProjectId !== SYSTEM_EXAMPLE_PROJECT_ID) {
+				const selected = await getAccessibleProjectWithRoleById(userId, selectedProjectId);
+				if (selected || !fallbackWhenInaccessible) {
+					return selected;
+				}
+			} else if (!fallbackWhenInaccessible) {
+				return null;
+			}
+		}
+		const projects = await listUserProjectsWithRoles(userId);
+		const chosen = projects.find((entry) => entry.project.path === getDefaultProjectPath()) ?? projects[0] ?? null;
+		if (!chosen) {
+			return null;
+		}
+		if (!isCloud && chosen.userRole === 'admin' && (await getImpersonatedGroupIds(chosen.project.id, userId))) {
+			return { project: chosen.project, userRole: 'user' };
+		}
+		return chosen;
+	}
+
+	return getDefaultProjectWithRoleForUser(userId);
+};
+
+/**
  * A selected project the user cannot access is swapped for their default one, so a stale selection still
  * loads the app. A write must not follow that swap: `fallbackWhenInaccessible: false` answers null instead.
  */
 export const getProjectByUserId = async (
 	userId: string,
 	selectedProjectId?: string | null,
-	{ fallbackWhenInaccessible = true }: { fallbackWhenInaccessible?: boolean } = {},
+	options: { fallbackWhenInaccessible?: boolean } = {},
 ): Promise<DBProject | null> => {
-	if (isCloud || (await isSelfHostedMultiProjectEnabled())) {
-		const projects = await listUserProjects(userId);
-		if (selectedProjectId) {
-			const selectedProject = projects.find((project) => project.id === selectedProjectId);
-			if (selectedProject || !fallbackWhenInaccessible) {
-				return selectedProject ?? null;
-			}
-		}
-		return projects.find((project) => project.path === getDefaultProjectPath()) ?? projects[0] ?? null;
-	}
+	const result = await getProjectWithRoleForUser(userId, selectedProjectId, options);
+	return result?.project ?? null;
+};
 
-	const project = await getDefaultProject();
-	if (!project) {
+async function getAccessibleProjectWithRoleById(
+	userId: string,
+	projectId: string,
+): Promise<UserProjectWithRole | null> {
+	const servedFilter = await selfHostedServedProjectsFilter();
+	const base = db
+		.select({
+			project: s.project,
+			projectRole: s.projectMember.role,
+			orgRole: s.orgMember.role,
+			impersonatedGroupIds: isCloud ? sql<string[] | null>`null` : s.userGroupImpersonation.groupIds,
+		})
+		.from(s.project)
+		.leftJoin(s.organization, eq(s.organization.id, s.project.orgId))
+		.leftJoin(s.projectMember, and(eq(s.projectMember.projectId, s.project.id), eq(s.projectMember.userId, userId)))
+		.leftJoin(s.orgMember, and(eq(s.orgMember.orgId, s.project.orgId), eq(s.orgMember.userId, userId)));
+
+	const query = isCloud
+		? base
+		: base.leftJoin(
+				s.userGroupImpersonation,
+				and(eq(s.userGroupImpersonation.projectId, s.project.id), eq(s.userGroupImpersonation.userId, userId)),
+			);
+
+	const [row] = await query
+		.where(
+			and(
+				eq(s.project.id, projectId),
+				ne(s.project.id, SYSTEM_EXAMPLE_PROJECT_ID),
+				isNull(s.project.deactivatedAt),
+				isNull(s.organization.deactivatedAt),
+				or(isNotNull(s.projectMember.userId), isNotNull(s.orgMember.userId)),
+				servedFilter,
+			),
+		)
+		.limit(1)
+		.execute();
+
+	if (!row) {
 		return null;
 	}
+	const rawRole: UserRole = row.projectRole ?? row.orgRole ?? 'viewer';
+	const userRole: UserRole = !isCloud && rawRole === 'admin' && row.impersonatedGroupIds ? 'user' : rawRole;
+	return { project: row.project, userRole };
+}
 
-	const role = await getUserRoleInProject(project.id, userId);
-	return role ? project : null;
-};
+async function getDefaultProjectWithRoleForUser(userId: string): Promise<UserProjectWithRole | null> {
+	const projectPath = getDefaultProjectPath();
+	const [row] = await db
+		.select({
+			project: s.project,
+			projectRole: s.projectMember.role,
+			orgRole: s.orgMember.role,
+			orgDeactivatedAt: s.organization.deactivatedAt,
+			impersonatedGroupIds: s.userGroupImpersonation.groupIds,
+		})
+		.from(s.project)
+		.leftJoin(s.organization, eq(s.organization.id, s.project.orgId))
+		.leftJoin(s.projectMember, and(eq(s.projectMember.projectId, s.project.id), eq(s.projectMember.userId, userId)))
+		.leftJoin(s.orgMember, and(eq(s.orgMember.orgId, s.project.orgId), eq(s.orgMember.userId, userId)))
+		.leftJoin(
+			s.userGroupImpersonation,
+			and(eq(s.userGroupImpersonation.projectId, s.project.id), eq(s.userGroupImpersonation.userId, userId)),
+		)
+		.where(projectPath ? eq(s.project.path, projectPath) : undefined)
+		.limit(1)
+		.execute();
+
+	if (!row) {
+		return null;
+	}
+	if (env.NAO_MODE === 'cloud' && (row.project.deactivatedAt || row.orgDeactivatedAt)) {
+		return null;
+	}
+	const rawRole: UserRole | null =
+		row.projectRole ?? (isOpenProject(row.project.id) ? 'viewer' : (row.orgRole ?? null));
+	if (!rawRole) {
+		return null;
+	}
+	const userRole: UserRole = rawRole === 'admin' && row.impersonatedGroupIds ? 'user' : rawRole;
+	return { project: row.project, userRole };
+}
 
 export const checkProjectHasMoreThanOneAdmin = async (projectId: string): Promise<boolean> => {
 	const userWithRoles = await listProjectMembersWithRoles(projectId);
@@ -754,27 +859,13 @@ const toUtcDayEnd = (isoDate: string): Date => {
 const buildMemberJoin = (projectId: string) =>
 	and(eq(s.projectMember.userId, s.user.id), eq(s.projectMember.projectId, projectId));
 
-const feedbackExpr = <T extends number | string>(vote: 'up' | 'down', aggregate: SQL<T>) => sql<T>`
-	(
-	select ${aggregate}
-	from ${s.messageFeedback}
-	inner join ${s.chatMessage} on ${s.chatMessage.id} = ${s.messageFeedback.messageId}
-	where ${s.chatMessage.chatId} = ${s.chat.id}
-		and ${s.chatMessage.supersededAt} is null
-		and ${s.messageFeedback.vote} = ${vote}
-	)
-`;
+const feedbackTextAggregateExpr = () =>
+	dbConfig.dialect === Dialect.Postgres
+		? sql<string>`coalesce(string_agg(case when ${s.messageFeedback.vote} = 'down' then ${s.messageFeedback.explanation} end, ' '), '')`
+		: sql<string>`coalesce(group_concat(case when ${s.messageFeedback.vote} = 'down' then ${s.messageFeedback.explanation} end, ' '), '')`;
 
-const countToolState = (state: 'output-error' | 'output-available') => sql<number>`
-	(
-		select count(*)
-		from ${s.chatMessage}
-		inner join ${s.messagePart} on ${s.messagePart.messageId} = ${s.chatMessage.id}
-		where ${s.chatMessage.chatId} = ${s.chat.id}
-		and ${s.chatMessage.supersededAt} is null
-		and ${s.messagePart.toolState} = ${state}
-	)
-`;
+const METRIC_FILTER_KEYS = new Set<ProjectChatsFacetKey>(['source', 'toolState', 'feedback']);
+const METRIC_SORT_KEYS = new Set(['numberOfMessages', 'totalTokens', 'totalCost', 'feedback', 'toolState']);
 
 export const listProjectChats = async (
 	projectId: string,
@@ -798,87 +889,357 @@ export const listProjectChats = async (
 	const updatedAtFilter = opts?.updatedAtFilter;
 	const sorting = opts?.sorting ?? [];
 
-	const numberOfMessagesExpr = sql<number>`
-		(
-			select count(*)
-			from ${s.chatMessage}
-			where ${s.chatMessage.chatId} = ${s.chat.id}
-				and ${s.chatMessage.supersededAt} is null
-		)
-	`;
-
-	const totalTokensExpr = sql<number>`
-		(
-			select coalesce(sum(${s.chatMessage.totalTokens}), 0)
-			from ${s.chatMessage}
-			where ${s.chatMessage.chatId} = ${s.chat.id}
-				and ${s.chatMessage.supersededAt} is null
-		)
-	`;
-
-	const cacheReadTokensExpr = sql<number>`
-		(
-			select coalesce(sum(${s.chatMessage.inputCacheReadTokens}), 0)
-			from ${s.chatMessage}
-			where ${s.chatMessage.chatId} = ${s.chat.id}
-				and ${s.chatMessage.supersededAt} is null
-		)
-	`;
-
-	const costLookup = await createCostLookup(projectId);
-	const estimatedByokCostExpr = sql<number>`
-		(
-			select coalesce(sum(${TOTAL_COST_EXPR}), 0)
-			from ${s.chatMessage}
-			left join ${costLookup.table} on ${costLookup.joinCondition}
-			where ${s.chatMessage.chatId} = ${s.chat.id}
-				and ${s.chatMessage.supersededAt} is null
-				and ${s.chatMessage.llmProvider} <> ${'nao'}
-		)
-	`;
-	const managedCreditsCostExpr = sql<number>`
-		(
-			select coalesce(sum(${s.managedAiUsage.customerChargeMicroUsd}), 0) / 1000000.0
-			from ${s.managedAiUsage}
-			where ${s.managedAiUsage.chatId} = ${s.chat.id}
-				and ${eq(s.managedAiUsage.isManaged, true)}
-		)
-	`;
-	const totalCostExpr = sql<number>`${estimatedByokCostExpr} + ${managedCreditsCostExpr}`;
-
-	const downvotesExpr = feedbackExpr('down', sql<number>`count(*)`);
-	const upvotesExpr = feedbackExpr('up', sql<number>`count(*)`);
-	const feedbackTextExpr = feedbackExpr(
-		'down',
-		dbConfig.dialect === Dialect.Postgres
-			? sql<string>`coalesce(string_agg(${s.messageFeedback.explanation}, ' '), '')`
-			: sql<string>`coalesce(group_concat(${s.messageFeedback.explanation}, ' '), '')`,
-	);
-
-	const toolErrorCountExpr = countToolState('output-error');
-	const toolAvailableCountExpr = countToolState('output-available');
-	const sourceExpr = sql<string | null>`(
-		select source_message.source
-		from ${s.chatMessage} as source_message
-		where source_message.chat_id = ${s.chat.id}
-			and source_message.role = 'user'
-			and source_message.superseded_at is null
-		order by source_message.created_at asc
-		limit 1
-	)`;
-
-	const baseWhereClauses = [eq(s.chat.projectId, projectId), isNull(s.chat.deletedAt)];
-
+	const baseChatWhereClauses: SQL<unknown>[] = [eq(s.chat.projectId, projectId), isNull(s.chat.deletedAt)];
 	if (updatedAtFilter) {
 		if (updatedAtFilter.mode === 'single') {
-			baseWhereClauses.push(gte(s.chat.updatedAt, toUtcDayStart(updatedAtFilter.value)));
-			baseWhereClauses.push(lte(s.chat.updatedAt, toUtcDayEnd(updatedAtFilter.value)));
+			baseChatWhereClauses.push(gte(s.chat.updatedAt, toUtcDayStart(updatedAtFilter.value)));
+			baseChatWhereClauses.push(lte(s.chat.updatedAt, toUtcDayEnd(updatedAtFilter.value)));
 		} else {
-			baseWhereClauses.push(gte(s.chat.updatedAt, toUtcDayStart(updatedAtFilter.start)));
-			baseWhereClauses.push(lte(s.chat.updatedAt, toUtcDayEnd(updatedAtFilter.end)));
+			baseChatWhereClauses.push(gte(s.chat.updatedAt, toUtcDayStart(updatedAtFilter.start)));
+			baseChatWhereClauses.push(lte(s.chat.updatedAt, toUtcDayEnd(updatedAtFilter.end)));
 		}
 	}
 
+	const canUsePageFastPath =
+		!search &&
+		messageCount?.min === undefined &&
+		messageCount?.max === undefined &&
+		!filters.some((f) => METRIC_FILTER_KEYS.has(f.id)) &&
+		!sorting.some((srt) => METRIC_SORT_KEYS.has(srt.id));
+
+	if (canUsePageFastPath) {
+		return listProjectChatsFastPath({
+			projectId,
+			page,
+			pageSize,
+			author,
+			filters,
+			sorting,
+			baseChatWhereClauses,
+		});
+	}
+
+	return listProjectChatsWithCtes({
+		projectId,
+		page,
+		pageSize,
+		search,
+		author,
+		messageCount,
+		filters,
+		sorting,
+		baseChatWhereClauses,
+	});
+};
+
+async function listProjectChatsFastPath(args: {
+	projectId: string;
+	page: number;
+	pageSize: number;
+	author: string;
+	filters: { id: ProjectChatsFacetKey; values: string[] }[];
+	sorting: { id: string; desc?: boolean }[];
+	baseChatWhereClauses: SQL<unknown>[];
+}): Promise<ListProjectChatsResponse> {
+	const { projectId, page, pageSize, author, filters, sorting, baseChatWhereClauses } = args;
+	const filterWhereClauses = buildBaseProjectChatFilters(author, filters);
+	const baseWhere = and(...baseChatWhereClauses) as SQL<unknown>;
+	const where = and(...baseChatWhereClauses, ...filterWhereClauses) as SQL<unknown>;
+	const projectMemberJoin = buildMemberJoin(projectId);
+	const orderBy = buildBasicProjectChatsOrderBy(sorting);
+
+	const [costLookup, pageRows, [{ total }], facets] = await Promise.all([
+		createCostLookup(projectId),
+		db
+			.select({
+				chatId: s.chat.id,
+				updatedAt: s.chat.updatedAt,
+				userId: s.user.id,
+				userName: s.user.name,
+				userRole: sql<UserRole | null>`coalesce(${s.projectMember.role}, 'Former member')`.as('userRole'),
+				title: s.chat.title,
+			})
+			.from(s.chat)
+			.innerJoin(s.user, eq(s.chat.userId, s.user.id))
+			.leftJoin(s.projectMember, projectMemberJoin)
+			.where(where)
+			.orderBy(...orderBy)
+			.limit(pageSize)
+			.offset(page * pageSize)
+			.execute(),
+		db
+			.select({ total: sql<number>`count(*)`.as('total') })
+			.from(s.chat)
+			.innerJoin(s.user, eq(s.chat.userId, s.user.id))
+			.leftJoin(s.projectMember, projectMemberJoin)
+			.where(where)
+			.execute(),
+		loadProjectChatsFacetsFast(projectId, baseWhere, baseChatWhereClauses),
+	]);
+
+	if (pageRows.length === 0) {
+		return { chats: [], total: Number(total ?? 0), facets };
+	}
+
+	const pageChatIds = pageRows.map((row) => row.chatId);
+	const rankedPageSources = db.$with('ranked_page_sources').as(
+		db
+			.select({
+				chatId: s.chatMessage.chatId,
+				source: s.chatMessage.source,
+				rn: sql<number>`row_number() over (partition by ${s.chatMessage.chatId} order by ${s.chatMessage.createdAt} asc)`.as(
+					'rn',
+				),
+			})
+			.from(s.chatMessage)
+			.where(
+				and(
+					inArray(s.chatMessage.chatId, pageChatIds),
+					eq(s.chatMessage.role, 'user'),
+					isNull(s.chatMessage.supersededAt),
+				),
+			),
+	);
+
+	const [msgRows, managedRows, feedbackRows, toolRows, sourceRows] = await Promise.all([
+		db
+			.select({
+				chatId: s.chatMessage.chatId,
+				numberOfMessages: sql<number>`count(*)`.as('number_of_messages'),
+				totalTokens: sql<number>`coalesce(sum(${s.chatMessage.totalTokens}), 0)`.as('total_tokens'),
+				cacheReadTokens: sql<number>`coalesce(sum(${s.chatMessage.inputCacheReadTokens}), 0)`.as(
+					'cache_read_tokens',
+				),
+				byokCost:
+					sql<number>`coalesce(sum(case when ${s.chatMessage.llmProvider} <> ${'nao'} then ${TOTAL_COST_EXPR} else 0 end), 0)`.as(
+						'byok_cost',
+					),
+			})
+			.from(s.chatMessage)
+			.leftJoin(costLookup.table, costLookup.joinCondition)
+			.where(and(inArray(s.chatMessage.chatId, pageChatIds), isNull(s.chatMessage.supersededAt)))
+			.groupBy(s.chatMessage.chatId)
+			.execute(),
+		db
+			.select({
+				chatId: s.managedAiUsage.chatId,
+				managedCost: sql<number>`coalesce(sum(${s.managedAiUsage.customerChargeMicroUsd}), 0) / 1000000.0`.as(
+					'managed_cost',
+				),
+			})
+			.from(s.managedAiUsage)
+			.where(and(inArray(s.managedAiUsage.chatId, pageChatIds), eq(s.managedAiUsage.isManaged, true)))
+			.groupBy(s.managedAiUsage.chatId)
+			.execute(),
+		db
+			.select({
+				chatId: s.chatMessage.chatId,
+				upvotes: sql<number>`sum(case when ${s.messageFeedback.vote} = 'up' then 1 else 0 end)`.as('upvotes'),
+				downvotes: sql<number>`sum(case when ${s.messageFeedback.vote} = 'down' then 1 else 0 end)`.as(
+					'downvotes',
+				),
+				feedbackText: feedbackTextAggregateExpr().as('feedback_text'),
+			})
+			.from(s.messageFeedback)
+			.innerJoin(s.chatMessage, eq(s.chatMessage.id, s.messageFeedback.messageId))
+			.where(and(inArray(s.chatMessage.chatId, pageChatIds), isNull(s.chatMessage.supersededAt)))
+			.groupBy(s.chatMessage.chatId)
+			.execute(),
+		db
+			.select({
+				chatId: s.chatMessage.chatId,
+				toolErrorCount:
+					sql<number>`sum(case when ${s.messagePart.toolState} = 'output-error' then 1 else 0 end)`.as(
+						'tool_error_count',
+					),
+				toolAvailableCount:
+					sql<number>`sum(case when ${s.messagePart.toolState} = 'output-available' then 1 else 0 end)`.as(
+						'tool_available_count',
+					),
+			})
+			.from(s.messagePart)
+			.innerJoin(s.chatMessage, eq(s.messagePart.messageId, s.chatMessage.id))
+			.where(
+				and(
+					inArray(s.chatMessage.chatId, pageChatIds),
+					isNull(s.chatMessage.supersededAt),
+					inArray(s.messagePart.toolState, ['output-error', 'output-available']),
+				),
+			)
+			.groupBy(s.chatMessage.chatId)
+			.execute(),
+		db
+			.with(rankedPageSources)
+			.select({ chatId: rankedPageSources.chatId, source: rankedPageSources.source })
+			.from(rankedPageSources)
+			.where(eq(rankedPageSources.rn, 1))
+			.execute(),
+	]);
+
+	const msgByChat = new Map(msgRows.map((row) => [row.chatId, row]));
+	const managedByChat = new Map(managedRows.map((row) => [row.chatId, Number(row.managedCost ?? 0)]));
+	const feedbackByChat = new Map(feedbackRows.map((row) => [row.chatId, row]));
+	const toolByChat = new Map(toolRows.map((row) => [row.chatId, row]));
+	const sourceByChat = new Map(sourceRows.map((row) => [row.chatId, row.source]));
+
+	return {
+		chats: pageRows.map((row) => {
+			const msg = msgByChat.get(row.chatId);
+			const fb = feedbackByChat.get(row.chatId);
+			const tool = toolByChat.get(row.chatId);
+			const totalCost = Number(msg?.byokCost ?? 0) + (managedByChat.get(row.chatId) ?? 0);
+			return {
+				id: row.chatId,
+				updatedAt: row.updatedAt.getTime(),
+				userId: row.userId,
+				userName: row.userName,
+				userRole: row.userRole,
+				title: row.title,
+				source: sourceByChat.get(row.chatId) ?? null,
+				numberOfMessages: Number(msg?.numberOfMessages ?? 0),
+				totalTokens: Number(msg?.totalTokens ?? 0),
+				cacheReadTokens: Number(msg?.cacheReadTokens ?? 0),
+				totalCost,
+				feedbackText: fb?.feedbackText ?? '',
+				downvotes: Number(fb?.downvotes ?? 0),
+				upvotes: Number(fb?.upvotes ?? 0),
+				toolErrorCount: Number(tool?.toolErrorCount ?? 0),
+				toolAvailableCount: Number(tool?.toolAvailableCount ?? 0),
+			};
+		}),
+		total: Number(total ?? 0),
+		facets,
+	};
+}
+
+async function listProjectChatsWithCtes(args: {
+	projectId: string;
+	page: number;
+	pageSize: number;
+	search: string;
+	author: string;
+	messageCount?: { min?: number; max?: number };
+	filters: { id: ProjectChatsFacetKey; values: string[] }[];
+	sorting: { id: string; desc?: boolean }[];
+	baseChatWhereClauses: SQL<unknown>[];
+}): Promise<ListProjectChatsResponse> {
+	const { projectId, page, pageSize, search, author, messageCount, filters, sorting, baseChatWhereClauses } = args;
+	const costLookup = await createCostLookup(projectId);
+	const scopedChatWhere = and(...baseChatWhereClauses) as SQL<unknown>;
+
+	const msgAgg = db.$with('msg_agg').as(
+		db
+			.select({
+				chatId: s.chatMessage.chatId,
+				numberOfMessages: sql<number>`count(*)`.as('number_of_messages'),
+				totalTokens: sql<number>`coalesce(sum(${s.chatMessage.totalTokens}), 0)`.as('total_tokens'),
+				cacheReadTokens: sql<number>`coalesce(sum(${s.chatMessage.inputCacheReadTokens}), 0)`.as(
+					'cache_read_tokens',
+				),
+				byokCost:
+					sql<number>`coalesce(sum(case when ${s.chatMessage.llmProvider} <> ${'nao'} then ${TOTAL_COST_EXPR} else 0 end), 0)`.as(
+						'byok_cost',
+					),
+			})
+			.from(s.chatMessage)
+			.innerJoin(s.chat, eq(s.chatMessage.chatId, s.chat.id))
+			.leftJoin(costLookup.table, costLookup.joinCondition)
+			.where(and(scopedChatWhere, isNull(s.chatMessage.supersededAt)))
+			.groupBy(s.chatMessage.chatId),
+	);
+
+	const managedCostAgg = db.$with('managed_cost_agg').as(
+		db
+			.select({
+				chatId: s.managedAiUsage.chatId,
+				managedCost: sql<number>`coalesce(sum(${s.managedAiUsage.customerChargeMicroUsd}), 0) / 1000000.0`.as(
+					'managed_cost',
+				),
+			})
+			.from(s.managedAiUsage)
+			.innerJoin(s.chat, eq(s.managedAiUsage.chatId, s.chat.id))
+			.where(and(scopedChatWhere, eq(s.managedAiUsage.isManaged, true)))
+			.groupBy(s.managedAiUsage.chatId),
+	);
+
+	const feedbackAgg = db.$with('feedback_agg').as(
+		db
+			.select({
+				chatId: s.chatMessage.chatId,
+				upvotes: sql<number>`sum(case when ${s.messageFeedback.vote} = 'up' then 1 else 0 end)`.as('upvotes'),
+				downvotes: sql<number>`sum(case when ${s.messageFeedback.vote} = 'down' then 1 else 0 end)`.as(
+					'downvotes',
+				),
+				feedbackText: feedbackTextAggregateExpr().as('feedback_text'),
+			})
+			.from(s.messageFeedback)
+			.innerJoin(s.chatMessage, eq(s.chatMessage.id, s.messageFeedback.messageId))
+			.innerJoin(s.chat, eq(s.chatMessage.chatId, s.chat.id))
+			.where(and(scopedChatWhere, isNull(s.chatMessage.supersededAt)))
+			.groupBy(s.chatMessage.chatId),
+	);
+
+	const toolAgg = db.$with('tool_agg').as(
+		db
+			.select({
+				chatId: s.chatMessage.chatId,
+				toolErrorCount:
+					sql<number>`sum(case when ${s.messagePart.toolState} = 'output-error' then 1 else 0 end)`.as(
+						'tool_error_count',
+					),
+				toolAvailableCount:
+					sql<number>`sum(case when ${s.messagePart.toolState} = 'output-available' then 1 else 0 end)`.as(
+						'tool_available_count',
+					),
+			})
+			.from(s.messagePart)
+			.innerJoin(s.chatMessage, eq(s.messagePart.messageId, s.chatMessage.id))
+			.innerJoin(s.chat, eq(s.chatMessage.chatId, s.chat.id))
+			.where(
+				and(
+					scopedChatWhere,
+					isNull(s.chatMessage.supersededAt),
+					inArray(s.messagePart.toolState, ['output-error', 'output-available']),
+				),
+			)
+			.groupBy(s.chatMessage.chatId),
+	);
+
+	const rankedSources = db.$with('ranked_sources').as(
+		db
+			.select({
+				chatId: s.chatMessage.chatId,
+				source: s.chatMessage.source,
+				rn: sql<number>`row_number() over (partition by ${s.chatMessage.chatId} order by ${s.chatMessage.createdAt} asc)`.as(
+					'rn',
+				),
+			})
+			.from(s.chatMessage)
+			.innerJoin(s.chat, eq(s.chatMessage.chatId, s.chat.id))
+			.where(and(scopedChatWhere, eq(s.chatMessage.role, 'user'), isNull(s.chatMessage.supersededAt))),
+	);
+
+	const sourceAgg = db
+		.$with('source_agg')
+		.as(
+			db
+				.select({ chatId: rankedSources.chatId, source: rankedSources.source })
+				.from(rankedSources)
+				.where(eq(rankedSources.rn, 1)),
+		);
+
+	const numberOfMessagesExpr = sql<number>`coalesce(${msgAgg.numberOfMessages}, 0)`;
+	const totalTokensExpr = sql<number>`coalesce(${msgAgg.totalTokens}, 0)`;
+	const cacheReadTokensExpr = sql<number>`coalesce(${msgAgg.cacheReadTokens}, 0)`;
+	const totalCostExpr = sql<number>`coalesce(${msgAgg.byokCost}, 0) + coalesce(${managedCostAgg.managedCost}, 0)`;
+	const downvotesExpr = sql<number>`coalesce(${feedbackAgg.downvotes}, 0)`;
+	const upvotesExpr = sql<number>`coalesce(${feedbackAgg.upvotes}, 0)`;
+	const feedbackTextExpr = sql<string>`coalesce(${feedbackAgg.feedbackText}, '')`;
+	const toolErrorCountExpr = sql<number>`coalesce(${toolAgg.toolErrorCount}, 0)`;
+	const toolAvailableCountExpr = sql<number>`coalesce(${toolAgg.toolAvailableCount}, 0)`;
+	const sourceExpr = sql<string | null>`${sourceAgg.source}`;
+
+	const baseWhereClauses = [...baseChatWhereClauses];
 	if (search) {
 		const like = toContainsLikePattern(search);
 		baseWhereClauses.push(sql`
@@ -903,13 +1264,8 @@ export const listProjectChats = async (
 			)
 		`);
 	}
-	const filterWhereClauses: SQL<unknown>[] = [];
-	if (author) {
-		const like = toContainsLikePattern(author);
-		filterWhereClauses.push(
-			sql`(lower(${s.user.name}) like ${like} escape '\\' or lower(${s.user.email}) like ${like} escape '\\')`,
-		);
-	}
+
+	const filterWhereClauses = buildBaseProjectChatFilters(author, filters);
 	if (messageCount?.min !== undefined) {
 		filterWhereClauses.push(gte(numberOfMessagesExpr, messageCount.min));
 	}
@@ -920,24 +1276,7 @@ export const listProjectChats = async (
 		if (filter.values.length === 0) {
 			continue;
 		}
-
-		if (filter.id === 'userName') {
-			const expr = or(...filter.values.map((v) => eq(s.user.name, v)));
-			if (expr) {
-				filterWhereClauses.push(expr);
-			}
-		} else if (filter.id === 'userRole') {
-			const expr = or(
-				...filter.values.map((v) =>
-					v === 'Former member'
-						? sql`${s.projectMember.role} is null`
-						: eq(s.projectMember.role, v as UserRole),
-				),
-			);
-			if (expr) {
-				filterWhereClauses.push(expr);
-			}
-		} else if (filter.id === 'source') {
+		if (filter.id === 'source') {
 			const expr = or(...filter.values.map((source) => eq(sourceExpr, source)));
 			if (expr) {
 				filterWhereClauses.push(expr);
@@ -996,51 +1335,66 @@ export const listProjectChats = async (
 		toolErrorCountExpr,
 		toolAvailableCountExpr,
 	});
-
 	const projectMemberJoin = buildMemberJoin(projectId);
 
-	const chatRows = await db
-		.select({
-			chatId: s.chat.id,
-			updatedAt: s.chat.updatedAt,
-			userId: s.user.id,
-			userName: s.user.name,
-			userRole: sql<UserRole | null>`coalesce(${s.projectMember.role}, 'Former member')`.as('userRole'),
-			title: s.chat.title,
-			source: sourceExpr.as('source'),
-			numberOfMessages: numberOfMessagesExpr.as('numberOfMessages'),
-			totalTokens: totalTokensExpr.as('totalTokens'),
-			cacheReadTokens: cacheReadTokensExpr.as('cacheReadTokens'),
-			totalCost: totalCostExpr.as('totalCost'),
-			feedbackText: feedbackTextExpr.as('feedbackText'),
-			downvotes: downvotesExpr.as('downvotes'),
-			upvotes: upvotesExpr.as('upvotes'),
-			toolErrorCount: toolErrorCountExpr.as('toolErrorCount'),
-			toolAvailableCount: toolAvailableCountExpr.as('toolAvailableCount'),
-		})
-		.from(s.chat)
-		.innerJoin(s.user, eq(s.chat.userId, s.user.id))
-		.leftJoin(s.projectMember, projectMemberJoin)
-		.where(where)
-		.orderBy(...orderBy)
-		.limit(pageSize)
-		.offset(page * pageSize)
-		.execute();
-
-	const [{ total }] = await db
-		.select({ total: sql<number>`count(*)`.as('total') })
-		.from(s.chat)
-		.innerJoin(s.user, eq(s.chat.userId, s.user.id))
-		.leftJoin(s.projectMember, projectMemberJoin)
-		.where(where)
-		.execute();
-
-	const facets = await loadProjectChatsFacets({
-		projectId,
-		where: baseWhere,
-		toolErrorCountExpr,
-		toolAvailableCountExpr,
-	});
+	const [chatRows, [{ total }], facets] = await Promise.all([
+		db
+			.with(msgAgg, managedCostAgg, feedbackAgg, toolAgg, rankedSources, sourceAgg)
+			.select({
+				chatId: s.chat.id,
+				updatedAt: s.chat.updatedAt,
+				userId: s.user.id,
+				userName: s.user.name,
+				userRole: sql<UserRole | null>`coalesce(${s.projectMember.role}, 'Former member')`.as('userRole'),
+				title: s.chat.title,
+				source: sourceExpr.as('source'),
+				numberOfMessages: numberOfMessagesExpr.as('numberOfMessages'),
+				totalTokens: totalTokensExpr.as('totalTokens'),
+				cacheReadTokens: cacheReadTokensExpr.as('cacheReadTokens'),
+				totalCost: totalCostExpr.as('totalCost'),
+				feedbackText: feedbackTextExpr.as('feedbackText'),
+				downvotes: downvotesExpr.as('downvotes'),
+				upvotes: upvotesExpr.as('upvotes'),
+				toolErrorCount: toolErrorCountExpr.as('toolErrorCount'),
+				toolAvailableCount: toolAvailableCountExpr.as('toolAvailableCount'),
+			})
+			.from(s.chat)
+			.innerJoin(s.user, eq(s.chat.userId, s.user.id))
+			.leftJoin(s.projectMember, projectMemberJoin)
+			.leftJoin(msgAgg, eq(msgAgg.chatId, s.chat.id))
+			.leftJoin(managedCostAgg, eq(managedCostAgg.chatId, s.chat.id))
+			.leftJoin(feedbackAgg, eq(feedbackAgg.chatId, s.chat.id))
+			.leftJoin(toolAgg, eq(toolAgg.chatId, s.chat.id))
+			.leftJoin(sourceAgg, eq(sourceAgg.chatId, s.chat.id))
+			.where(where)
+			.orderBy(...orderBy)
+			.limit(pageSize)
+			.offset(page * pageSize)
+			.execute(),
+		db
+			.with(msgAgg, feedbackAgg, toolAgg, rankedSources, sourceAgg)
+			.select({ total: sql<number>`count(*)`.as('total') })
+			.from(s.chat)
+			.innerJoin(s.user, eq(s.chat.userId, s.user.id))
+			.leftJoin(s.projectMember, projectMemberJoin)
+			.leftJoin(msgAgg, eq(msgAgg.chatId, s.chat.id))
+			.leftJoin(feedbackAgg, eq(feedbackAgg.chatId, s.chat.id))
+			.leftJoin(toolAgg, eq(toolAgg.chatId, s.chat.id))
+			.leftJoin(sourceAgg, eq(sourceAgg.chatId, s.chat.id))
+			.where(where)
+			.execute(),
+		search
+			? loadProjectChatsFacetsWithSearch({
+					projectId,
+					where: baseWhere,
+					msgAgg,
+					feedbackAgg,
+					toolAgg,
+					toolErrorCountExpr,
+					toolAvailableCountExpr,
+				})
+			: loadProjectChatsFacetsFast(projectId, baseWhere, baseChatWhereClauses),
+	]);
 
 	return {
 		chats: chatRows.map((row) => ({
@@ -1064,7 +1418,65 @@ export const listProjectChats = async (
 		total: Number(total ?? 0),
 		facets,
 	};
-};
+}
+
+function buildBaseProjectChatFilters(
+	author: string,
+	filters: { id: ProjectChatsFacetKey; values: string[] }[],
+): SQL<unknown>[] {
+	const clauses: SQL<unknown>[] = [];
+	if (author) {
+		const like = toContainsLikePattern(author);
+		clauses.push(
+			sql`(lower(${s.user.name}) like ${like} escape '\\' or lower(${s.user.email}) like ${like} escape '\\')`,
+		);
+	}
+	for (const filter of filters) {
+		if (filter.values.length === 0) {
+			continue;
+		}
+		if (filter.id === 'userName') {
+			const expr = or(...filter.values.map((v) => eq(s.user.name, v)));
+			if (expr) {
+				clauses.push(expr);
+			}
+		} else if (filter.id === 'userRole') {
+			const expr = or(
+				...filter.values.map((v) =>
+					v === 'Former member'
+						? sql`${s.projectMember.role} is null`
+						: eq(s.projectMember.role, v as UserRole),
+				),
+			);
+			if (expr) {
+				clauses.push(expr);
+			}
+		}
+	}
+	return clauses;
+}
+
+function buildBasicProjectChatsOrderBy(sorting: { id: string; desc?: boolean }[]): SQL<unknown>[] {
+	const sorters: SQL<unknown>[] = [];
+	for (const srt of sorting) {
+		const dir = srt.desc ? desc : asc;
+		switch (srt.id) {
+			case 'updatedAt':
+				sorters.push(dir(s.chat.updatedAt));
+				break;
+			case 'userName':
+				sorters.push(dir(s.user.name));
+				break;
+			case 'userRole':
+				sorters.push(dir(sql`coalesce(${s.projectMember.role}, 'Former member')`));
+				break;
+			case 'title':
+				sorters.push(dir(s.chat.title));
+				break;
+		}
+	}
+	return sorters.length ? [...sorters, desc(s.chat.updatedAt)] : [desc(s.chat.updatedAt)];
+}
 
 function buildTieredSort(
 	dir: typeof asc | typeof desc,
@@ -1142,15 +1554,41 @@ function buildProjectChatsOrderBy(args: {
 	return sorters.length ? [...sorters, desc(s.chat.updatedAt)] : [desc(s.chat.updatedAt)];
 }
 
-async function loadProjectChatsFacets(args: {
-	projectId: string;
-	where: SQL<unknown>;
-	toolErrorCountExpr: ReturnType<typeof sql<number>>;
-	toolAvailableCountExpr: ReturnType<typeof sql<number>>;
-}): Promise<ListProjectChatsResponse['facets']> {
-	const { projectId, where, toolErrorCountExpr, toolAvailableCountExpr } = args;
-
+async function loadProjectChatsFacetsFast(
+	projectId: string,
+	where: SQL<unknown>,
+	baseChatWhereClauses: SQL<unknown>[],
+): Promise<ListProjectChatsResponse['facets']> {
 	const facetMemberJoin = buildMemberJoin(projectId);
+	const scopedChatWhere = and(...baseChatWhereClauses) as SQL<unknown>;
+	const toolAgg = db.$with('facet_tool_agg').as(
+		db
+			.select({
+				chatId: s.chatMessage.chatId,
+				toolErrorCount:
+					sql<number>`sum(case when ${s.messagePart.toolState} = 'output-error' then 1 else 0 end)`.as(
+						'tool_error_count',
+					),
+				toolAvailableCount:
+					sql<number>`sum(case when ${s.messagePart.toolState} = 'output-available' then 1 else 0 end)`.as(
+						'tool_available_count',
+					),
+			})
+			.from(s.messagePart)
+			.innerJoin(s.chatMessage, eq(s.messagePart.messageId, s.chatMessage.id))
+			.innerJoin(s.chat, eq(s.chatMessage.chatId, s.chat.id))
+			.where(
+				and(
+					scopedChatWhere,
+					isNull(s.chatMessage.supersededAt),
+					inArray(s.messagePart.toolState, ['output-error', 'output-available']),
+				),
+			)
+			.groupBy(s.chatMessage.chatId),
+	);
+	const toolErrorCountExpr = sql<number>`coalesce(${toolAgg.toolErrorCount}, 0)`;
+	const toolAvailableCountExpr = sql<number>`coalesce(${toolAgg.toolAvailableCount}, 0)`;
+
 	const [userNamesRows, userRolesRows, [toolStateRow]] = await Promise.all([
 		db
 			.select({
@@ -1177,6 +1615,79 @@ async function loadProjectChatsFacets(args: {
 			.execute(),
 
 		db
+			.with(toolAgg)
+			.select({
+				noToolsUsed:
+					sql<number>`sum(case when ${toolErrorCountExpr} = 0 and ${toolAvailableCountExpr} = 0 then 1 else 0 end)`.as(
+						'noToolsUsed',
+					),
+				toolsNoErrors:
+					sql<number>`sum(case when ${toolErrorCountExpr} = 0 and ${toolAvailableCountExpr} > 0 then 1 else 0 end)`.as(
+						'toolsNoErrors',
+					),
+				toolsWithErrors: sql<number>`sum(case when ${toolErrorCountExpr} > 0 then 1 else 0 end)`.as(
+					'toolsWithErrors',
+				),
+			})
+			.from(s.chat)
+			.leftJoin(toolAgg, eq(toolAgg.chatId, s.chat.id))
+			.where(where)
+			.execute(),
+	]);
+
+	return formatProjectChatsFacets(userNamesRows, userRolesRows, toolStateRow);
+}
+
+async function loadProjectChatsFacetsWithSearch(args: {
+	projectId: string;
+	where: SQL<unknown>;
+	// eslint-disable-next-line @typescript-eslint/no-explicit-any
+	msgAgg: any;
+	// eslint-disable-next-line @typescript-eslint/no-explicit-any
+	feedbackAgg: any;
+	// eslint-disable-next-line @typescript-eslint/no-explicit-any
+	toolAgg: any;
+	toolErrorCountExpr: SQL<number>;
+	toolAvailableCountExpr: SQL<number>;
+}): Promise<ListProjectChatsResponse['facets']> {
+	const { projectId, where, msgAgg, feedbackAgg, toolAgg, toolErrorCountExpr, toolAvailableCountExpr } = args;
+	const facetMemberJoin = buildMemberJoin(projectId);
+
+	const [userNamesRows, userRolesRows, [toolStateRow]] = await Promise.all([
+		db
+			.with(msgAgg, feedbackAgg, toolAgg)
+			.select({
+				userName: s.user.name,
+				count: sql<number>`count(*)`.as('count'),
+			})
+			.from(s.chat)
+			.innerJoin(s.user, eq(s.chat.userId, s.user.id))
+			.leftJoin(s.projectMember, facetMemberJoin)
+			.leftJoin(msgAgg, eq(msgAgg.chatId, s.chat.id))
+			.leftJoin(feedbackAgg, eq(feedbackAgg.chatId, s.chat.id))
+			.leftJoin(toolAgg, eq(toolAgg.chatId, s.chat.id))
+			.where(where)
+			.groupBy(s.user.name)
+			.execute(),
+
+		db
+			.with(msgAgg, feedbackAgg, toolAgg)
+			.select({
+				userRole: sql<UserRole | null>`coalesce(${s.projectMember.role}, 'Former member')`.as('userRole'),
+				count: sql<number>`count(*)`.as('count'),
+			})
+			.from(s.chat)
+			.innerJoin(s.user, eq(s.chat.userId, s.user.id))
+			.leftJoin(s.projectMember, facetMemberJoin)
+			.leftJoin(msgAgg, eq(msgAgg.chatId, s.chat.id))
+			.leftJoin(feedbackAgg, eq(feedbackAgg.chatId, s.chat.id))
+			.leftJoin(toolAgg, eq(toolAgg.chatId, s.chat.id))
+			.where(where)
+			.groupBy(sql`coalesce(${s.projectMember.role}, 'Former member')`)
+			.execute(),
+
+		db
+			.with(msgAgg, feedbackAgg, toolAgg)
 			.select({
 				noToolsUsed:
 					sql<number>`sum(case when ${toolErrorCountExpr} = 0 and ${toolAvailableCountExpr} = 0 then 1 else 0 end)`.as(
@@ -1193,10 +1704,21 @@ async function loadProjectChatsFacets(args: {
 			.from(s.chat)
 			.innerJoin(s.user, eq(s.chat.userId, s.user.id))
 			.leftJoin(s.projectMember, facetMemberJoin)
+			.leftJoin(msgAgg, eq(msgAgg.chatId, s.chat.id))
+			.leftJoin(feedbackAgg, eq(feedbackAgg.chatId, s.chat.id))
+			.leftJoin(toolAgg, eq(toolAgg.chatId, s.chat.id))
 			.where(where)
 			.execute(),
 	]);
 
+	return formatProjectChatsFacets(userNamesRows, userRolesRows, toolStateRow);
+}
+
+function formatProjectChatsFacets(
+	userNamesRows: { userName: string; count: number }[],
+	userRolesRows: { userRole: UserRole | null; count: number }[],
+	toolStateRow: { noToolsUsed: number; toolsNoErrors: number; toolsWithErrors: number } | undefined,
+): ListProjectChatsResponse['facets'] {
 	return {
 		userNames: userNamesRows
 			.map((r) => r.userName)

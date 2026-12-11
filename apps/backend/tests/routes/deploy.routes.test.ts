@@ -286,6 +286,20 @@ describe('deploy route deployment record', () => {
 		});
 	});
 
+	it('swaps the uploaded files in place of the previous ones without leaving staging folders', async () => {
+		const projectsDir = createTemporaryFolder('nao-deploy-projects-');
+		const projectDir = path.join(projectsDir, 'project');
+		fs.mkdirSync(projectDir);
+		fs.writeFileSync(path.join(projectDir, 'stale.txt'), 'old');
+		mocks.getProjectByOrgAndName.mockResolvedValue({ id: 'existing-project', path: projectDir });
+		const send = vi.fn();
+
+		await handler()(deployRequest('analytics'), { status: vi.fn(() => ({ send })), send });
+
+		expect(fs.readdirSync(projectsDir)).toEqual(['project']);
+		expect(fs.readdirSync(projectDir)).toEqual(['nao_config.yaml']);
+	});
+
 	it('does not create a project when groups.yaml validation fails', async () => {
 		mocks.validateNewProjectGroupsFile.mockRejectedValueOnce(new GroupsConfigError('invalid groups'));
 		const send = vi.fn();

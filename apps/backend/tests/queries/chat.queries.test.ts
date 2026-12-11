@@ -16,6 +16,7 @@ import {
 	listGroupedChats,
 	type PastChatFilters,
 	searchPastChats,
+	searchUserChats,
 	softDeleteChat,
 	upsertMessage,
 } from '../../src/queries/chat.queries';
@@ -436,6 +437,28 @@ describe('past chats a user can reuse', () => {
 		await insertTextMessage('past-fork', 'user', 'Which deals slip?', 3);
 		await insertTextMessage('past-fork', 'assistant', 'Two deals move to January.', 4);
 		await insertTextMessage('past-test-run', 'user', 'Revenue test', 1, { source: 'test' });
+	}
+});
+
+describe('chat search', () => {
+	it('finds a chat by its messages when a title match also has several matching messages', async () => {
+		await db.insert(s.user).values({ id: 'search-user', name: 'User', email: 'search-user@example.com' });
+		await db.insert(s.project).values({ id: 'search-project', name: 'Search', type: 'local', path: '/tmp' });
+		await db.insert(s.chat).values([
+			{ ...searchChat('search-title', 'Margin review'), updatedAt: new Date('2026-11-02') },
+			{ ...searchChat('search-body', 'Quarterly numbers'), updatedAt: new Date('2026-11-01') },
+		]);
+		await insertTextMessage('search-title', 'user', 'Margin by region', 1);
+		await insertTextMessage('search-title', 'assistant', 'The margin went up', 2);
+		await insertTextMessage('search-body', 'user', 'What is our margin?', 1);
+
+		const results = await searchUserChats('search-user', 'margin', 2);
+
+		expect(results.map((chat) => chat.id)).toEqual(['search-title', 'search-body']);
+	});
+
+	function searchChat(id: string, title: string) {
+		return { id, userId: 'search-user', projectId: 'search-project', title };
 	}
 });
 

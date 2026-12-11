@@ -99,7 +99,7 @@ export async function listContextRepositoryBranches(context: ContextExplorerGitC
 	const ownedBranches = await branchOwnershipQueries.getOwnedContextBranches(context.projectId, context.userId);
 	const providerBranches = await readProviderBranches(provider, availableContext.token, repo.repoFullName);
 	if (!providerBranches) {
-		fetchContextRepository(repo, context.projectFolder, provider, availableContext.token);
+		await fetchContextRepository(repo, context.projectFolder, provider, availableContext.token);
 	}
 	const remoteBranches = providerBranches ?? readBranchRefs(repo, 'refs/remotes/origin', context.user.email);
 	const remoteNames = new Set(remoteBranches.map((branch) => branch.name));
@@ -134,7 +134,7 @@ export async function switchContextBranch(
 				defaultRef,
 			]);
 		} else if (!(await isContextBranchOwnedByUser(context, branch))) {
-			fetchContextRepository(repo, context.projectFolder, provider, availableContext.token);
+			await fetchContextRepository(repo, context.projectFolder, provider, availableContext.token);
 			switchToBranchOfOthers(repo, context.projectFolder, branch);
 		} else if (hasRef(repo, `refs/heads/${branch}`)) {
 			runDestructiveWorktreeGit(repo.worktreeRoot, context.projectFolder, repo.worktreeRoot, ['switch', branch]);
@@ -182,7 +182,7 @@ export async function createContextBranch(
 	validateBranch(branch);
 	const { repo, context: availableContext } = await requireContextExplorerGit(context);
 	const provider = availableContext.providerOverride ?? REVIEW_REQUEST_PROVIDERS[repo.provider];
-	fetchContextRepository(repo, context.projectFolder, provider, availableContext.token);
+	await fetchContextRepository(repo, context.projectFolder, provider, availableContext.token);
 	assertBranchAvailable(repo, branch);
 	const { usedFallbackBase } = await createOwnedContextBranch(context, repo, branch);
 	invalidateContextProjectPrefix(repo.worktreeRoot);
@@ -196,7 +196,7 @@ export async function createContextBranchAndCommit(
 ): Promise<CreateBranchAndCommitResult> {
 	const { repo, context: availableContext } = await requireContextExplorerGit(context);
 	const provider = availableContext.providerOverride ?? REVIEW_REQUEST_PROVIDERS[repo.provider];
-	fetchContextRepository(repo, context.projectFolder, provider, availableContext.token);
+	await fetchContextRepository(repo, context.projectFolder, provider, availableContext.token);
 	const branch = input.branch ?? generateContextBranchName(repo);
 	validateBranch(branch);
 	assertBranchAvailable(repo, branch);
@@ -223,7 +223,7 @@ export async function commitContextChanges(
 export async function undoLastContextCommit(context: ContextExplorerGitContext): Promise<void> {
 	const { repo, context: availableContext } = await requireContextExplorerGit(context);
 	const provider = availableContext.providerOverride ?? REVIEW_REQUEST_PROVIDERS[repo.provider];
-	fetchContextRepository(repo, context.projectFolder, provider, availableContext.token);
+	await fetchContextRepository(repo, context.projectFolder, provider, availableContext.token);
 	const defaultBranch = readDefaultBranch(repo);
 	const currentBranch = readContextCurrentBranch(repo, defaultBranch);
 	if (readUnpushedCommitCount(repo, currentBranch, defaultBranch) === 0) {
@@ -233,12 +233,12 @@ export async function undoLastContextCommit(context: ContextExplorerGitContext):
 	runWorktreeGitMutation(repo.worktreeRoot, context.projectFolder, repo.worktreeRoot, ['reset', 'HEAD~1']);
 }
 
-export function pushContextBranch(
+export async function pushContextBranch(
 	repo: ResolvedContextRepo,
 	projectFolder: string,
 	provider: ContextRepositoryProvider,
 	token: string,
-): { branch: string; defaultBranch: string; pushOutput: string } {
+): Promise<{ branch: string; defaultBranch: string; pushOutput: string }> {
 	const branch = readCurrentBranch(repo);
 	const defaultBranch = readDefaultBranch(repo);
 	if (!branch || branch === defaultBranch) {
@@ -246,7 +246,7 @@ export function pushContextBranch(
 	}
 	assertSafeDestructiveWorktreeTarget(repo.worktreeRoot, projectFolder);
 	try {
-		const pushOutput = provider.pushBranch({
+		const pushOutput = await provider.pushBranch({
 			token,
 			repoFullName: repo.repoFullName,
 			dir: repo.worktreeRoot,
@@ -448,7 +448,7 @@ async function fastForwardOwnedBranch(context: ContextExplorerGitContext, branch
 	const { repo, context: availableContext } = await requireContextExplorerGit(context);
 	const provider = availableContext.providerOverride ?? REVIEW_REQUEST_PROVIDERS[repo.provider];
 	assertCleanWorktree(repo);
-	fetchContextRepository(repo, context.projectFolder, provider, availableContext.token);
+	await fetchContextRepository(repo, context.projectFolder, provider, availableContext.token);
 	const remoteRef = `origin/${branch}`;
 	const behindCount = hasRef(repo, `refs/remotes/${remoteRef}`)
 		? readVerifiedCommitCount(repo, `${branch}..${remoteRef}`)

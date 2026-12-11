@@ -1,7 +1,7 @@
 import { isQueryResultPartType } from '@nao/shared/execute-sql-parts';
 import { displayChart, executeSql } from '@nao/shared/tools';
 import type { NaoEventType } from '@nao/shared/types';
-import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, lte, max, ne, type SQL } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, lte, max, ne, or, type SQL } from 'drizzle-orm';
 
 import s, {
 	type DBAutomation,
@@ -19,6 +19,31 @@ export const automationJobUniqueKey = (automationId: string): string => `automat
 const AUTOMATION_RUN_STALE_MS = 30 * 60 * 1_000;
 const AUTOMATION_RUN_STALE_MESSAGE = 'Automation run did not finish before the timeout.';
 const AUTOMATION_RUN_CANCELLED_MESSAGE = 'Cancelled by user.';
+const STALE_AUTOMATION_SWEEP_THROTTLE_MS = 60_000;
+
+let lastStaleAutomationSweepAt = 0;
+let staleAutomationSweepInFlight: Promise<void> | null = null;
+
+async function failStaleAutomationRunsIfDue(): Promise<void> {
+	const now = Date.now();
+	if (now - lastStaleAutomationSweepAt < STALE_AUTOMATION_SWEEP_THROTTLE_MS) {
+		return;
+	}
+	if (staleAutomationSweepInFlight) {
+		return staleAutomationSweepInFlight;
+	}
+	lastStaleAutomationSweepAt = now;
+	staleAutomationSweepInFlight = failStaleAutomationRuns()
+		.then(() => undefined)
+		.catch((error) => {
+			lastStaleAutomationSweepAt = 0;
+			throw error;
+		})
+		.finally(() => {
+			staleAutomationSweepInFlight = null;
+		});
+	return staleAutomationSweepInFlight;
+}
 
 export type AutomationWithSchedule = DBAutomation & {
 	cron: string;
@@ -52,7 +77,7 @@ export const listProjectAutomationModelSelections = async (
 
 /** The automations the user owns or that are shared with them. */
 export const listAutomations = async (projectId: string, userId: string): Promise<AutomationListItem[]> => {
-	await failStaleAutomationRuns();
+	await failStaleAutomationRunsIfDue();
 	const rows = await db
 		.select({ automation: s.automation, scheduledJob: s.scheduledJob, ownerName: s.user.name })
 		.from(s.automation)
@@ -72,14 +97,13 @@ export const listAutomations = async (projectId: string, userId: string): Promis
 		return accessRole ? [{ ...row, accessRole }] : [];
 	});
 
-	return Promise.all(
-		visibleRows.map(async ({ automation, scheduledJob, ownerName, accessRole }) => ({
-			...mapAutomationWithSchedule(automation, scheduledJob),
-			accessRole,
-			ownerName,
-			...(await getLatestRunSummary(automation.id)),
-		})),
-	);
+	const latestRuns = await getLatestRunSummaries(visibleRows.map(({ automation }) => automation.id));
+	return visibleRows.map(({ automation, scheduledJob, ownerName, accessRole }) => ({
+		...mapAutomationWithSchedule(automation, scheduledJob),
+		accessRole,
+		ownerName,
+		...(latestRuns.get(automation.id) ?? { lastRunStatus: null, lastRunStartedAt: null }),
+	}));
 };
 
 export type AutomationOwner = { id: string; name: string; email: string };
@@ -96,7 +120,7 @@ export type ProjectAutomationSummary = Pick<
 	};
 
 export const listProjectAutomations = async (projectId: string): Promise<ProjectAutomationSummary[]> => {
-	await failStaleAutomationRuns();
+	await failStaleAutomationRunsIfDue();
 	const rows = await db
 		.select({
 			id: s.automation.id,
@@ -158,26 +182,6 @@ async function getLatestRunSummaries(automationIds: string[]): Promise<Map<strin
 	return new Map(
 		runs.map((run) => [run.automationId, { lastRunStatus: run.status, lastRunStartedAt: run.startedAt }]),
 	);
-}
-
-async function getLatestRunSummary(
-	automationId: string,
-): Promise<Pick<AutomationListItem, 'lastRunStatus' | 'lastRunStartedAt'>> {
-	const [run] = await db
-		.select({
-			status: s.automationRun.status,
-			startedAt: s.automationRun.startedAt,
-		})
-		.from(s.automationRun)
-		.where(eq(s.automationRun.automationId, automationId))
-		.orderBy(desc(s.automationRun.startedAt))
-		.limit(1)
-		.execute();
-
-	return {
-		lastRunStatus: run?.status ?? null,
-		lastRunStartedAt: run?.startedAt ?? null,
-	};
 }
 
 /** The automation, when the user has at least the given role on it. */
@@ -342,7 +346,7 @@ export const listAutomationRuns = async (
 	automationId: string,
 	limit?: number,
 ): Promise<DBAutomationRun[]> => {
-	await failStaleAutomationRuns();
+	await failStaleAutomationRunsIfDue();
 	const query = db
 		.select({ run: s.automationRun })
 		.from(s.automationRun)
@@ -380,7 +384,7 @@ export const getAutomationRunHistory = async (
 		.limit(options?.limit ?? 10)
 		.execute();
 
-	const outputs = await loadAutomationRunOutputs(runs);
+	const outputs = await loadAutomationRunOutputs(runs, { includeCharts: false });
 	return runs.map((run) => ({
 		id: run.id,
 		status: run.status,
@@ -398,7 +402,7 @@ export const getAutomationRunByChatId = async (
 	DBAutomationRun,
 	'id' | 'automationId' | 'status' | 'startedAt' | 'completedAt' | 'errorMessage'
 > | null> => {
-	await failStaleAutomationRuns();
+	await failStaleAutomationRunsIfDue();
 	const [run] = await db
 		.select({
 			id: s.automationRun.id,
@@ -482,7 +486,7 @@ export const countUnreadAutomationRuns = async (projectId: string, userId: strin
 
 /** The runs that carry a live chat, across every project of the automations the user owns. */
 export const listRecentAutomationRunsOfUser = async (userId: string, since: Date, limit: number) => {
-	await failStaleAutomationRuns();
+	await failStaleAutomationRunsIfDue();
 	return db
 		.select({
 			chatId: s.automationRun.chatId,
@@ -626,7 +630,7 @@ async function listAutomationRunFeedItems(
 	userId: string,
 	limit: number,
 ): Promise<AutomationFeedAutomationItem[]> {
-	await failStaleAutomationRuns();
+	await failStaleAutomationRunsIfDue();
 	const rows = await db
 		.select({
 			run: s.automationRun,
@@ -691,7 +695,31 @@ function buildAutomationFeedItem(
  * run, but users can later send follow-ups in that chat, so anchoring on the
  * first assistant message keeps historical runs showing their own reply.
  */
-async function loadAutomationRunOutputs(runs: DBAutomationRun[]): Promise<Map<string, AutomationFeedOutput>> {
+type AutomationOutputPart = {
+	messageId: string;
+	type: string;
+	text: string | null;
+	toolCallId: string | null;
+	toolState: string | null;
+	toolInput: unknown;
+};
+
+type AutomationQueryPart = {
+	messageId: string;
+	type: string;
+	toolState: string | null;
+	toolOutput: unknown;
+};
+
+type MessagePartType = DBMessagePart['type'];
+
+const QUERY_RESULT_PART_TYPES: MessagePartType[] = ['tool-execute_sql', 'tool-execute_semantic_query'];
+
+async function loadAutomationRunOutputs(
+	runs: DBAutomationRun[],
+	options: { includeCharts?: boolean } = {},
+): Promise<Map<string, AutomationFeedOutput>> {
+	const includeCharts = options.includeCharts ?? true;
 	const outputs = new Map<string, AutomationFeedOutput>();
 	const chatIds = [...new Set(runs.map((run) => run.chatId).filter((id): id is string => id !== null))];
 	if (chatIds.length === 0) {
@@ -723,18 +751,62 @@ async function loadAutomationRunOutputs(runs: DBAutomationRun[]): Promise<Map<st
 		return outputs;
 	}
 
-	const parts = await db
-		.select()
+	const wantedTypes: MessagePartType[] = includeCharts ? ['text', 'tool-display_chart'] : ['text'];
+	const parts: AutomationOutputPart[] = await db
+		.select({
+			messageId: s.messagePart.messageId,
+			type: s.messagePart.type,
+			text: s.messagePart.text,
+			toolCallId: s.messagePart.toolCallId,
+			toolState: s.messagePart.toolState,
+			toolInput: s.messagePart.toolInput,
+		})
 		.from(s.messagePart)
-		.where(inArray(s.messagePart.messageId, messageIds))
+		.where(and(inArray(s.messagePart.messageId, messageIds), inArray(s.messagePart.type, wantedTypes)))
 		.orderBy(asc(s.messagePart.order))
 		.execute();
 
-	const partsByMessageId = new Map<string, DBMessagePart[]>();
+	const partsByMessageId = new Map<string, AutomationOutputPart[]>();
+	const chartMessageIds = new Set<string>();
+	const referencedQueryIds = new Set<string>();
 	for (const part of parts) {
 		const list = partsByMessageId.get(part.messageId) ?? [];
 		list.push(part);
 		partsByMessageId.set(part.messageId, list);
+		if (includeCharts && part.type === 'tool-display_chart' && part.toolState === 'output-available') {
+			const parsed = displayChart.ChartInputSchema.safeParse(part.toolInput);
+			if (parsed.success) {
+				chartMessageIds.add(part.messageId);
+				referencedQueryIds.add(parsed.data.query_id);
+			}
+		}
+	}
+
+	const queryPartsByMessageId = new Map<string, AutomationQueryPart[]>();
+	if (includeCharts && chartMessageIds.size > 0 && referencedQueryIds.size > 0) {
+		const queryParts = await db
+			.select({
+				messageId: s.messagePart.messageId,
+				type: s.messagePart.type,
+				toolState: s.messagePart.toolState,
+				toolOutput: s.messagePart.toolOutput,
+			})
+			.from(s.messagePart)
+			.where(
+				and(
+					inArray(s.messagePart.messageId, [...chartMessageIds]),
+					inArray(s.messagePart.type, QUERY_RESULT_PART_TYPES),
+					eq(s.messagePart.toolState, 'output-available'),
+					or(inArray(s.messagePart.queryId, [...referencedQueryIds]), isNull(s.messagePart.queryId)),
+				),
+			)
+			.orderBy(asc(s.messagePart.order))
+			.execute();
+		for (const part of queryParts) {
+			const list = queryPartsByMessageId.get(part.messageId) ?? [];
+			list.push(part);
+			queryPartsByMessageId.set(part.messageId, list);
+		}
 	}
 
 	for (const run of runs) {
@@ -745,26 +817,41 @@ async function loadAutomationRunOutputs(runs: DBAutomationRun[]): Promise<Map<st
 		if (!messageId) {
 			continue;
 		}
-		outputs.set(run.id, extractAutomationFeedOutput(partsByMessageId.get(messageId) ?? []));
+		outputs.set(
+			run.id,
+			extractAutomationFeedOutput(
+				partsByMessageId.get(messageId) ?? [],
+				queryPartsByMessageId.get(messageId) ?? [],
+			),
+		);
 	}
 
 	return outputs;
 }
 
-function extractAutomationFeedOutput(parts: DBMessagePart[]): AutomationFeedOutput {
+function extractAutomationFeedOutput(
+	parts: AutomationOutputPart[],
+	queryParts: AutomationQueryPart[],
+): AutomationFeedOutput {
 	const text = parts
 		.filter((part) => part.type === 'text' && part.text)
 		.map((part) => part.text as string)
 		.join('\n\n')
 		.trim();
 
-	const charts = collectChartsFromParts(parts);
+	const charts = collectChartsFromParts(parts, queryParts);
 
 	return { text: text.length > 0 ? text : null, charts };
 }
 
-function collectChartsFromParts(parts: DBMessagePart[]): AutomationFeedChart[] {
-	const sqlOutputsByQueryId = indexSqlOutputsByQueryId(parts);
+function collectChartsFromParts(
+	parts: AutomationOutputPart[],
+	queryParts: AutomationQueryPart[],
+): AutomationFeedChart[] {
+	if (queryParts.length === 0) {
+		return [];
+	}
+	const sqlOutputsByQueryId = indexSqlOutputsByQueryId(queryParts);
 	const charts: AutomationFeedChart[] = [];
 
 	for (const part of parts) {
@@ -777,7 +864,7 @@ function collectChartsFromParts(parts: DBMessagePart[]): AutomationFeedChart[] {
 	return charts;
 }
 
-function indexSqlOutputsByQueryId(parts: DBMessagePart[]): Map<string, executeSql.Output> {
+function indexSqlOutputsByQueryId(parts: AutomationQueryPart[]): Map<string, executeSql.Output> {
 	const outputs = new Map<string, executeSql.Output>();
 	for (const part of parts) {
 		if (!isQueryResultPartType(part.type) || part.toolState !== 'output-available' || !part.toolOutput) {
@@ -792,7 +879,7 @@ function indexSqlOutputsByQueryId(parts: DBMessagePart[]): Map<string, executeSq
 }
 
 function parseChartPart(
-	part: DBMessagePart,
+	part: AutomationOutputPart,
 	sqlOutputsByQueryId: Map<string, executeSql.Output>,
 ): AutomationFeedChart | null {
 	if (part.type !== 'tool-display_chart' || part.toolState !== 'output-available' || !part.toolCallId) {

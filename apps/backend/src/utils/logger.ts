@@ -1,7 +1,19 @@
+import type { NewLog } from '../db/abstractSchema';
 import * as logQueries from '../queries/log.queries';
 import type { LogLevel, LogSource } from '../types/log';
 import { redactCredentialedUrls } from './credential-redaction';
 import { scheduleTask } from './schedule-task';
+
+const LOG_BATCH_SIZE = 50;
+const LOG_FLUSH_INTERVAL_MS = 500;
+const MAX_PENDING_LOGS = 2_000;
+const MAX_PENDING_PRIORITY_LOGS = 20_000;
+
+let pendingLogs: NewLog[] = [];
+let persistingLogCount = 0;
+let droppedLogCount = 0;
+let flushTimer: ReturnType<typeof setTimeout> | null = null;
+let flushChain: Promise<void> = Promise.resolve();
 
 interface LogOptions {
 	source: LogSource;
@@ -75,16 +87,136 @@ function writeLog(level: LogLevel, message: string, opts: LogOptions): void {
 
 	const context = opts.context ? redactContext(opts.context) : undefined;
 
-	scheduleTask(() =>
-		logQueries.insertLog({
-			level,
-			message,
-			source: opts.source,
-			projectId: opts.projectId,
-			userId: opts.userId,
-			context,
-		}),
-	);
+	enqueueLog({
+		level,
+		message,
+		source: opts.source,
+		projectId: opts.projectId,
+		userId: opts.userId,
+		context,
+		createdAt: new Date(),
+	});
+}
+
+/**
+ * While the database lags behind by `MAX_PENDING_LOGS`, routine records are dropped so a slow database cannot grow
+ * memory. Errors and security signals are kept up to a far higher ceiling, so flooding requests cannot hide them.
+ */
+function enqueueLog(record: NewLog): void {
+	const backlog = pendingLogs.length + persistingLogCount;
+	if (backlog >= (isPriorityLog(record) ? MAX_PENDING_PRIORITY_LOGS : MAX_PENDING_LOGS)) {
+		droppedLogCount += 1;
+		startFlushTimer();
+		return;
+	}
+	pendingLogs.push(record);
+
+	if (pendingLogs.length >= LOG_BATCH_SIZE) {
+		clearFlushTimer();
+		scheduleFlush();
+		return;
+	}
+
+	startFlushTimer();
+}
+
+/** Also armed by a dropped record, so the warning that counts the drops is written even if traffic stops. */
+function startFlushTimer(): void {
+	if (flushTimer) {
+		return;
+	}
+	flushTimer = setTimeout(() => {
+		flushTimer = null;
+		scheduleFlush();
+	}, LOG_FLUSH_INTERVAL_MS);
+	flushTimer.unref?.();
+}
+
+function clearFlushTimer(): void {
+	if (flushTimer) {
+		clearTimeout(flushTimer);
+		flushTimer = null;
+	}
+}
+
+function isPriorityLog(record: NewLog): boolean {
+	return record.level === 'error' || record.source === 'security';
+}
+
+function takePendingBatch(): NewLog[] {
+	if (!hasPendingLogs()) {
+		return [];
+	}
+	const batch = pendingLogs;
+	pendingLogs = [];
+	if (droppedLogCount > 0) {
+		batch.push(createDroppedLogsWarning(droppedLogCount));
+		droppedLogCount = 0;
+	}
+	persistingLogCount += batch.length;
+	return batch;
+}
+
+function hasPendingLogs(): boolean {
+	return pendingLogs.length > 0 || droppedLogCount > 0;
+}
+
+function createDroppedLogsWarning(count: number): NewLog {
+	const message = `Dropped ${count} log records while the database was behind.`;
+	console.warn(`[WARN] [system] ${message}`);
+	return { level: 'warn', message, source: 'system', createdAt: new Date() };
+}
+
+function scheduleFlush(): void {
+	const batch = takePendingBatch();
+	if (batch.length === 0) {
+		return;
+	}
+	scheduleTask(() => enqueuePersistBatch(batch));
+}
+
+/** `persistingLogCount` already counts the batch since it left `pendingLogs`. */
+function enqueuePersistBatch(batch: NewLog[]): Promise<void> {
+	const next = flushChain
+		.then(() => persistLogBatch(batch))
+		.finally(() => {
+			persistingLogCount -= batch.length;
+		});
+	flushChain = next.catch(() => {});
+	return next;
+}
+
+/** Falls back to one insert per record so a single rejected row does not drop the rest of its batch. */
+async function persistLogBatch(batch: NewLog[]): Promise<void> {
+	try {
+		await logQueries.insertLogs(batch);
+	} catch {
+		for (const record of batch) {
+			await insertLogSafely(record);
+		}
+	}
+}
+
+async function insertLogSafely(record: NewLog): Promise<void> {
+	try {
+		await logQueries.insertLog(record);
+	} catch (error) {
+		console.error('[logger] insert failed:', error);
+	}
+}
+
+/** Flushes all buffered database log records and waits for any in-flight batch write to settle. */
+export async function flushLogs(): Promise<void> {
+	clearFlushTimer();
+	while (hasPendingLogs()) {
+		const batch = takePendingBatch();
+		try {
+			await enqueuePersistBatch(batch);
+		} catch (err) {
+			console.error('[logger] flush failed:', err);
+		}
+	}
+	await flushChain;
 }
 
 export const logger = {

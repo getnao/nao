@@ -4,6 +4,7 @@ import { and, asc, count, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import s, { DBOrganization, DBOrgMember, NewOrganization, NewOrgMember } from '../db/abstractSchema';
 import { db } from '../db/db';
 import { env } from '../env';
+import { invalidateOrganizationLicenseCache } from '../services/license.service';
 import { getActiveProjectPaths } from '../services/multi-project.service';
 import { OrgRole } from '../types/organization';
 import { getConfiguredProjectPaths, getProjectNameFromPath } from '../utils/project-paths';
@@ -209,16 +210,23 @@ export const isOrganizationDeactivated = async (orgId: string): Promise<boolean>
 	if (env.NAO_MODE !== 'cloud') {
 		return false;
 	}
-	const organization = await getOrganizationById(orgId);
-	return Boolean(organization?.deactivatedAt);
+	const [org] = await db
+		.select({ deactivatedAt: s.organization.deactivatedAt })
+		.from(s.organization)
+		.where(eq(s.organization.id, orgId))
+		.limit(1)
+		.execute();
+	return Boolean(org?.deactivatedAt);
 };
 
 export const deleteOrganization = async (orgId: string): Promise<void> => {
 	await db.delete(s.organization).where(eq(s.organization.id, orgId)).execute();
+	invalidateOrganizationLicenseCache();
 };
 
 export const updateOrganizationLicense = async (orgId: string, license: string | null): Promise<void> => {
 	await db.update(s.organization).set({ license }).where(eq(s.organization.id, orgId)).execute();
+	invalidateOrganizationLicenseCache();
 };
 
 export const updateOrganizationEmailDomains = async (orgId: string, domains: string | null): Promise<void> => {

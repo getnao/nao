@@ -1,21 +1,110 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { insertLog } from '../../src/queries/log.queries';
-import { describeError, logger, serializeError } from '../../src/utils/logger';
+import { insertLog, insertLogs } from '../../src/queries/log.queries';
+import { describeError, flushLogs, logger, serializeError } from '../../src/utils/logger';
 
 vi.mock('../../src/db/db', () => ({ db: {} }));
-vi.mock('../../src/queries/log.queries', () => ({ insertLog: vi.fn() }));
+vi.mock('../../src/queries/log.queries', () => ({ insertLog: vi.fn(), insertLogs: vi.fn() }));
 
 describe('logger', () => {
+	beforeEach(() => {
+		vi.mocked(insertLog).mockClear();
+		vi.mocked(insertLogs).mockClear();
+	});
+
 	it('records who made the request next to the redacted context', async () => {
 		vi.spyOn(console, 'log').mockImplementation(() => {});
 
 		logger.info('POST /api/deploy 202', { source: 'http', userId: 'user-1', context: { token: 'nao_secret' } });
+		await flushLogs();
 
-		await vi.waitFor(() => expect(insertLog).toHaveBeenCalledOnce());
-		expect(insertLog).toHaveBeenCalledWith(
-			expect.objectContaining({ userId: 'user-1', context: { token: '[REDACTED]' } }),
+		expect(insertLogs).toHaveBeenCalledOnce();
+		expect(insertLogs).toHaveBeenCalledWith([
+			expect.objectContaining({
+				userId: 'user-1',
+				context: { token: '[REDACTED]' },
+				createdAt: expect.any(Date),
+			}),
+		]);
+	});
+
+	it('batches multiple log records into a single insertLogs call on flush', async () => {
+		vi.spyOn(console, 'log').mockImplementation(() => {});
+
+		logger.info('first', { source: 'http' });
+		logger.info('second', { source: 'http' });
+		logger.info('third', { source: 'http' });
+		await flushLogs();
+
+		expect(insertLogs).toHaveBeenCalledOnce();
+		expect(vi.mocked(insertLogs).mock.calls[0]?.[0]).toHaveLength(3);
+	});
+
+	it('keeps errors and security signals once routine records fill the backlog, and reports the drops', async () => {
+		vi.spyOn(console, 'warn').mockImplementation(() => {});
+		let releaseFirstBatch = () => {};
+		vi.mocked(insertLogs).mockImplementationOnce(
+			() =>
+				new Promise<void>((resolve) => {
+					releaseFirstBatch = resolve;
+				}),
 		);
+
+		for (let index = 0; index < 2_050; index += 1) {
+			logger.info('flood', { source: 'http', logToConsole: false });
+		}
+		logger.warn('probe', { source: 'security', logToConsole: false });
+		logger.error('boom', { source: 'system', logToConsole: false });
+		await vi.waitFor(() => expect(insertLogs).toHaveBeenCalled());
+		releaseFirstBatch();
+		await flushLogs();
+
+		const messages = vi.mocked(insertLogs).mock.calls.flatMap(([batch]) => batch.map((record) => record.message));
+		expect(messages.filter((message) => message === 'flood')).toHaveLength(2_000);
+		expect(messages).toEqual(
+			expect.arrayContaining(['probe', 'boom', 'Dropped 50 log records while the database was behind.']),
+		);
+	});
+
+	it('reports dropped records even when no other record follows them', async () => {
+		vi.spyOn(console, 'warn').mockImplementation(() => {});
+		let releaseFirstBatch = () => {};
+		vi.mocked(insertLogs).mockImplementationOnce(
+			() =>
+				new Promise<void>((resolve) => {
+					releaseFirstBatch = resolve;
+				}),
+		);
+
+		for (let index = 0; index < 2_050; index += 1) {
+			logger.info('flood', { source: 'http', logToConsole: false });
+		}
+		await vi.waitFor(() => expect(insertLogs).toHaveBeenCalled());
+		releaseFirstBatch();
+
+		await vi.waitFor(
+			() => {
+				const messages = vi
+					.mocked(insertLogs)
+					.mock.calls.flatMap(([batch]) => batch.map((record) => record.message));
+				expect(messages).toContain('Dropped 50 log records while the database was behind.');
+			},
+			{ timeout: 3_000 },
+		);
+	});
+
+	it('inserts records one by one when their batch is rejected, so one bad row does not drop the others', async () => {
+		vi.spyOn(console, 'log').mockImplementation(() => {});
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		vi.mocked(insertLogs).mockRejectedValueOnce(new Error('invalid byte sequence'));
+		vi.mocked(insertLog).mockRejectedValueOnce(new Error('invalid byte sequence'));
+
+		logger.info('bad', { source: 'http' });
+		logger.info('good', { source: 'http' });
+		await flushLogs();
+
+		expect(insertLog).toHaveBeenCalledTimes(2);
+		expect(insertLog).toHaveBeenLastCalledWith(expect.objectContaining({ message: 'good' }));
 	});
 });
 

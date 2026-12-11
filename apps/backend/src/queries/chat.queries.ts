@@ -147,6 +147,28 @@ async function listOwnChats(userId: string): Promise<EnrichedChat[]> {
 
 async function listSharedWithMeChats(userId: string): Promise<EnrichedChat[]> {
 	const lockedGroupIds = await listLockedUserGroupIdsOfMember(userId);
+	const lockedGroupFilter =
+		lockedGroupIds.length > 0
+			? sql` AND scga.group_id NOT IN (${sql.join(
+					lockedGroupIds.map((groupId) => sql`${groupId}`),
+					sql`, `,
+				)})`
+			: sql``;
+
+	const accessibleProject = sql`${s.chat.projectId} IN (
+		SELECT pm.project_id FROM ${s.projectMember} pm WHERE pm.user_id = ${userId}
+		UNION
+		SELECT p.id FROM ${s.project} p INNER JOIN ${s.orgMember} om ON om.org_id = p.org_id WHERE om.user_id = ${userId}
+	)`;
+	const directShared = sql`${s.sharedChat.id} IN (
+		SELECT sca.shared_chat_id FROM ${s.sharedChatAccess} sca WHERE sca.user_id = ${userId}
+	)`;
+	const groupShared = sql`${s.sharedChat.id} IN (
+		SELECT scga.shared_chat_id FROM ${s.sharedChatGroupAccess} scga
+		INNER JOIN ${s.userGroupMember} ugm ON ugm.group_id = scga.group_id
+		WHERE ugm.user_id = ${userId}${lockedGroupFilter}
+	)`;
+
 	const rows = await db
 		.select({
 			id: s.sharedChat.chatId,
@@ -175,14 +197,9 @@ async function listSharedWithMeChats(userId: string): Promise<EnrichedChat[]> {
 				isNotTestChat(),
 				ne(s.chat.userId, userId),
 				or(
-					and(
-						eq(s.sharedChat.visibility, 'project'),
-						or(
-							sql`exists(select 1 from ${s.projectMember} where ${s.projectMember.projectId} = ${s.chat.projectId} and ${s.projectMember.userId} = ${userId})`,
-							sql`exists(select 1 from ${s.orgMember} where ${s.orgMember.orgId} = ${s.project.orgId} and ${s.orgMember.userId} = ${userId})`,
-						),
-					),
-					and(eq(s.sharedChat.visibility, 'specific'), sharedChatGrantsUser(userId, lockedGroupIds)),
+					and(eq(s.sharedChat.visibility, 'project'), accessibleProject),
+					and(eq(s.sharedChat.visibility, 'specific'), directShared),
+					and(eq(s.sharedChat.visibility, 'specific'), groupShared, accessibleProject),
 				),
 			),
 		)
@@ -197,24 +214,26 @@ export const getChat = async (
 	opts: {
 		includeFeedback?: boolean;
 		queryResultPreviews?: boolean;
+		includeVersionInfo?: boolean;
 	} = {
 		includeFeedback: false,
 	},
 ): Promise<[UIChat, userId: string] | []> => {
-	const [[chat], result] = await Promise.all([
+	const includeVersionInfo = opts.includeVersionInfo ?? true;
+	const [[chat], result, versionInfoMap] = await Promise.all([
 		db
 			.select()
 			.from(s.chat)
 			.where(and(eq(s.chat.id, chatId), isNull(s.chat.deletedAt)))
 			.execute(),
 		selectActiveMessageRows(chatId, opts),
+		includeVersionInfo ? buildVersionInfoMap(chatId) : Promise.resolve(new Map<string, MessageVersionInfo>()),
 	]);
 	if (!chat || result.length === 0) {
 		return [];
 	}
 
 	const messages = await withStoryIds(chatId, aggregateChatMessagParts(result));
-	const versionInfoMap = await buildVersionInfoMap(chatId);
 	const messagesWithVersions = messages.map((message) =>
 		versionInfoMap.has(message.id) ? { ...message, versionInfo: versionInfoMap.get(message.id) } : message,
 	);
@@ -908,22 +927,48 @@ async function releaseStandaloneStories(chatId: string, t: DBTransaction): Promi
 		.where(and(eq(s.story.chatId, chatId), isNotNull(s.story.projectId), isNotNull(s.story.userId)))
 		.execute();
 
+	if (stories.length === 0) {
+		return;
+	}
+
+	const slugs = [...new Set(stories.map((story) => story.slug))];
+	const projectIds = [...new Set(stories.map((story) => story.projectId!))];
+	const userIds = [...new Set(stories.map((story) => story.userId!))];
+
+	const existingStandalone = await t
+		.select({ projectId: s.story.projectId, userId: s.story.userId, slug: s.story.slug })
+		.from(s.story)
+		.where(
+			and(
+				isNull(s.story.chatId),
+				inArray(s.story.projectId, projectIds),
+				inArray(s.story.userId, userIds),
+				inArray(s.story.slug, slugs),
+			),
+		)
+		.execute();
+
+	const takenKeys = new Set(existingStandalone.map((row) => `${row.projectId}\0${row.userId}\0${row.slug}`));
+	const nonConflictingIds: string[] = [];
+	const conflicting: typeof stories = [];
+
 	for (const story of stories) {
-		const [slugTaker] = await t
-			.select({ id: s.story.id })
-			.from(s.story)
-			.where(
-				and(
-					isNull(s.story.chatId),
-					eq(s.story.projectId, story.projectId!),
-					eq(s.story.userId, story.userId!),
-					eq(s.story.slug, story.slug),
-				),
-			)
-			.limit(1)
+		if (takenKeys.has(`${story.projectId}\0${story.userId}\0${story.slug}`)) {
+			conflicting.push(story);
+		} else {
+			nonConflictingIds.push(story.id);
+		}
+	}
+
+	if (nonConflictingIds.length > 0) {
+		await t.update(s.story).set({ chatId: null }).where(inArray(s.story.id, nonConflictingIds)).execute();
+	}
+	for (const story of conflicting) {
+		await t
+			.update(s.story)
+			.set({ chatId: null, slug: `${story.slug}-${story.id}` })
+			.where(eq(s.story.id, story.id))
 			.execute();
-		const slug = slugTaker ? `${story.slug}-${story.id}` : story.slug;
-		await t.update(s.story).set({ chatId: null, slug }).where(eq(s.story.id, story.id)).execute();
 	}
 }
 
@@ -1147,6 +1192,17 @@ export const searchUserChats = async (userId: string, query: string, limit = 10)
 		.limit(limit)
 		.execute();
 
+	const results: SearchChatResult[] = titleMatches.map((m) => ({
+		id: m.id,
+		title: m.title,
+		createdAt: m.createdAt.getTime(),
+		updatedAt: m.updatedAt.getTime(),
+	}));
+
+	if (results.length >= limit) {
+		return results.slice(0, limit);
+	}
+
 	const titleMatchIds = new Set(titleMatches.map((m) => m.id));
 
 	// Search in message content
@@ -1165,24 +1221,19 @@ export const searchUserChats = async (userId: string, query: string, limit = 10)
 			and(
 				eq(s.chat.userId, userId),
 				isNull(s.chat.deletedAt),
+				isNull(s.chatMessage.supersededAt),
+				isNotNull(s.messagePart.text),
 				isNotAutomationRunChat(),
 				isNotOnboardingChat(),
 				isNotPageScopedChat(),
 				isNotTestChat(),
+				titleMatchIds.size > 0 ? notInArray(s.chat.id, [...titleMatchIds]) : undefined,
 				caseInsensitiveLike(s.messagePart.text, searchPattern),
 			),
 		)
 		.orderBy(desc(s.chat.updatedAt))
 		.limit(limit * 2) // Fetch more to account for duplicates
 		.execute();
-
-	// Combine results: title matches first, then content matches (deduplicated)
-	const results: SearchChatResult[] = titleMatches.map((m) => ({
-		id: m.id,
-		title: m.title,
-		createdAt: m.createdAt.getTime(),
-		updatedAt: m.updatedAt.getTime(),
-	}));
 
 	const seenIds = new Set(titleMatchIds);
 	for (const m of contentMatches) {
@@ -1195,6 +1246,9 @@ export const searchUserChats = async (userId: string, query: string, limit = 10)
 				updatedAt: m.updatedAt.getTime(),
 				matchedText: m.matchedText ?? undefined,
 			});
+			if (results.length >= limit) {
+				break;
+			}
 		}
 	}
 

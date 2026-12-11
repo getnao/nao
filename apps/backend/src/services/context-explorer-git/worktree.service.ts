@@ -15,7 +15,7 @@ import {
 	toContextRepoState,
 } from '../../utils/context-repo';
 import { getGitOAuthCredential, runGitWithOAuth } from '../../utils/git-oauth';
-import { runGit, tryRunGit } from '../../utils/git-repo';
+import { runGit, runGitAsync, tryRunGit } from '../../utils/git-repo';
 import { getRepoProviderDisplayName, REVIEW_REQUEST_PROVIDERS } from '../review-request-provider';
 import {
 	assertEntireWorktreeClean,
@@ -51,6 +51,14 @@ import type {
 import { COMMIT_PATTERN, GIT_OPERATION_TIMEOUT_MS } from './types';
 
 const REPOSITORY_MISMATCH_MESSAGE = "The selected repository does not match the live project's Git repository.";
+const worktreeProvisioning = new Map<string, { inputs: WorktreeProvisioningInputs; done: Promise<void> }>();
+
+interface WorktreeProvisioningInputs {
+	repo: Pick<UnresolvedContextRepo, 'provider' | 'repoFullName'>;
+	provider: ContextRepositoryProvider;
+	token: string;
+	matchingClone: string | null;
+}
 
 export async function resolveContextExplorerGit(
 	context: ContextExplorerGitContext,
@@ -142,7 +150,7 @@ export async function connectContextRepository(
 		providerOverride: dependencies.provider ?? input.providerOverride ?? REVIEW_REQUEST_PROVIDERS[input.provider],
 	};
 	const repo = await ensureContextWorktree(context);
-	refreshDefaultBranch(repo, input.provider, input.token);
+	await refreshDefaultBranch(repo, input.provider, input.token);
 	const defaultBranch = readDefaultBranch(repo);
 	const updateConfig =
 		dependencies.updateConfig ?? (await import('../../queries/context-recommendation.queries')).updateConfig;
@@ -199,26 +207,11 @@ export async function ensureContextWorktree(
 		unresolved.provider === 'generic'
 			? null
 			: findMatchingLocalClone(context.projectFolder, unresolved.repoFullName, provider);
-	let provisioned = false;
-	if (!isHealthyWorktree(unresolved, provider)) {
-		removeBrokenWorktree(unresolved, context.projectFolder, matchingClone);
-		fs.mkdirSync(path.dirname(unresolved.worktreeRoot), { recursive: true });
-		try {
-			if (matchingClone) {
-				provisionFromLocalClone(unresolved, context.projectFolder, matchingClone);
-			} else {
-				provisionByClone(unresolved, context.projectFolder, provider, context.token);
-			}
-		} catch (error) {
-			removeWorktreeDirectory(unresolved.worktreeRoot, context.projectFolder);
-			throw sanitizeGitError(error, context.token);
-		}
-		invalidateContextProjectPrefix(unresolved.worktreeRoot);
-		provisioned = true;
-	}
-	if (provisioned) {
-		synchronizeDefaultContextWorktree(unresolved, context.projectFolder, matchingClone, provider, context.token);
-	}
+	await provisionWorktreeSerially(
+		unresolved.worktreeRoot,
+		{ repo: unresolved, provider, token: context.token, matchingClone },
+		() => provisionUnhealthyWorktree(unresolved, context, provider, matchingClone),
+	);
 	return resolveContextProject(unresolved, context.projectFolder, matchingClone);
 }
 
@@ -235,9 +228,9 @@ export async function updateContextWorktree(
 	);
 	const fetched = target.updateNeeded || requiredCommitMissing;
 	if (fetched) {
-		fetchContextRepository(repo, context.projectFolder, provider, availableContext.token);
+		await fetchContextRepository(repo, context.projectFolder, provider, availableContext.token);
 		if (isFirstPartyOAuthProvider(repo.provider, provider)) {
-			refreshDefaultBranch(repo, repo.provider, availableContext.token);
+			await refreshDefaultBranch(repo, repo.provider, availableContext.token);
 		}
 		target = readContextWorktreeTarget(repo, context.projectFolder, provider);
 	}
@@ -351,13 +344,13 @@ async function logGitFailure(message: string, error: unknown): Promise<void> {
 	}
 }
 
-export function synchronizeDefaultContextWorktree(
+export async function synchronizeDefaultContextWorktree(
 	repo: Pick<UnresolvedContextRepo, 'provider' | 'repoFullName' | 'source' | 'worktreeRoot'>,
 	projectFolder: string,
 	matchingClone: string | null,
 	provider: ContextRepositoryProvider,
 	token: string,
-): void {
+): Promise<void> {
 	const defaultBranch =
 		repo.provider === 'generic'
 			? env.NAO_CONTEXT_GIT_BRANCH || 'main'
@@ -373,7 +366,7 @@ export function synchronizeDefaultContextWorktree(
 		liveCommit &&
 		(!hasCommit(repo.worktreeRoot, liveCommit) || targetCommit !== liveCommit)
 	) {
-		fetchContextRepository(repo, projectFolder, provider, token);
+		await fetchContextRepository(repo, projectFolder, provider, token);
 		targetCommit = readOptionalGitValue(repo.worktreeRoot, ['rev-parse', `origin/${defaultBranch}`]);
 	}
 	if (
@@ -384,7 +377,7 @@ export function synchronizeDefaultContextWorktree(
 	}
 	if (liveCommit) {
 		if (!hasCommit(repo.worktreeRoot, liveCommit)) {
-			fetchContextRepository(repo, projectFolder, provider, token);
+			await fetchContextRepository(repo, projectFolder, provider, token);
 		}
 		targetCommit = hasCommit(repo.worktreeRoot, liveCommit) ? liveCommit : targetCommit;
 	}
@@ -424,22 +417,81 @@ function provisionFromLocalClone(repo: UnresolvedContextRepo, projectFolder: str
 	]);
 }
 
-function provisionByClone(
+/**
+ * Callers of one worktree never provision it at the same time, so none deletes a clone another request is still
+ * writing. A caller with the same inputs as the latest provisioning shares its outcome, failure included; a caller
+ * with other inputs waits for it, then runs its own health check.
+ */
+function provisionWorktreeSerially(
+	worktreeRoot: string,
+	inputs: WorktreeProvisioningInputs,
+	provision: () => Promise<void>,
+): Promise<void> {
+	const latest = worktreeProvisioning.get(worktreeRoot);
+	if (latest && haveSameProvisioningInputs(latest.inputs, inputs)) {
+		return latest.done;
+	}
+	const done = (latest?.done ?? Promise.resolve()).catch(() => undefined).then(provision);
+	const entry = { inputs, done };
+	worktreeProvisioning.set(worktreeRoot, entry);
+	return done.finally(() => {
+		if (worktreeProvisioning.get(worktreeRoot) === entry) {
+			worktreeProvisioning.delete(worktreeRoot);
+		}
+	});
+}
+
+function haveSameProvisioningInputs(left: WorktreeProvisioningInputs, right: WorktreeProvisioningInputs): boolean {
+	return (
+		left.repo.provider === right.repo.provider &&
+		left.repo.repoFullName === right.repo.repoFullName &&
+		left.provider === right.provider &&
+		left.token === right.token &&
+		left.matchingClone === right.matchingClone
+	);
+}
+
+async function provisionUnhealthyWorktree(
+	repo: UnresolvedContextRepo,
+	context: ContextExplorerGitContext & { token: string },
+	provider: ContextRepositoryProvider,
+	matchingClone: string | null,
+): Promise<void> {
+	if (isHealthyWorktree(repo, provider)) {
+		return;
+	}
+	removeBrokenWorktree(repo, context.projectFolder, matchingClone);
+	fs.mkdirSync(path.dirname(repo.worktreeRoot), { recursive: true });
+	try {
+		if (matchingClone) {
+			provisionFromLocalClone(repo, context.projectFolder, matchingClone);
+		} else {
+			await provisionByClone(repo, context.projectFolder, provider, context.token);
+		}
+	} catch (error) {
+		removeWorktreeDirectory(repo.worktreeRoot, context.projectFolder);
+		throw sanitizeGitError(error, context.token);
+	}
+	invalidateContextProjectPrefix(repo.worktreeRoot);
+	await synchronizeDefaultContextWorktree(repo, context.projectFolder, matchingClone, provider, context.token);
+}
+
+async function provisionByClone(
 	repo: UnresolvedContextRepo,
 	projectFolder: string,
 	provider: ContextRepositoryProvider,
 	token: string,
-): void {
+): Promise<void> {
 	assertSafeDestructiveWorktreeTarget(repo.worktreeRoot, projectFolder);
 	if (isFirstPartyOAuthProvider(repo.provider, provider)) {
-		runGitWithOAuth(
+		await runGitWithOAuth(
 			path.dirname(repo.worktreeRoot),
 			['clone', provider.publicRepoUrl(repo.repoFullName), repo.worktreeRoot],
 			getGitOAuthCredential(repo.provider, token),
 			GIT_OPERATION_TIMEOUT_MS,
 		);
 	} else {
-		runGit(
+		await runGitAsync(
 			path.dirname(repo.worktreeRoot),
 			['clone', provider.authenticatedRepoUrl(token, repo.repoFullName), repo.worktreeRoot],
 			GIT_OPERATION_TIMEOUT_MS,
@@ -473,27 +525,31 @@ function provisionByClone(
 	]);
 }
 
-export function fetchContextRepository(
+export async function fetchContextRepository(
 	repo: Pick<ResolvedContextRepo, 'worktreeRoot' | 'repoFullName' | 'provider'>,
 	projectFolder: string,
 	provider: ContextRepositoryProvider,
 	token: string,
-): void {
+): Promise<void> {
 	try {
+		assertSafeDestructiveWorktreeTarget(repo.worktreeRoot, projectFolder);
 		if (isFirstPartyOAuthProvider(repo.provider, provider)) {
-			assertSafeDestructiveWorktreeTarget(repo.worktreeRoot, projectFolder);
-			runGitWithOAuth(
+			await runGitWithOAuth(
 				repo.worktreeRoot,
 				['fetch', provider.publicRepoUrl(repo.repoFullName), '+refs/heads/*:refs/remotes/origin/*'],
 				getGitOAuthCredential(repo.provider, token),
 				GIT_OPERATION_TIMEOUT_MS,
 			);
 		} else {
-			runWorktreeGitMutation(repo.worktreeRoot, projectFolder, repo.worktreeRoot, [
-				'fetch',
-				provider.authenticatedRepoUrl(token, repo.repoFullName),
-				'+refs/heads/*:refs/remotes/origin/*',
-			]);
+			await runGitAsync(
+				repo.worktreeRoot,
+				[
+					'fetch',
+					provider.authenticatedRepoUrl(token, repo.repoFullName),
+					'+refs/heads/*:refs/remotes/origin/*',
+				],
+				GIT_OPERATION_TIMEOUT_MS,
+			);
 		}
 	} catch (error) {
 		throw sanitizeGitError(error, token);

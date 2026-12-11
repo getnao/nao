@@ -11,7 +11,6 @@ import {
 	inArray,
 	isNotNull,
 	isNull,
-	max,
 	notInArray,
 	or,
 	type SQL,
@@ -661,12 +660,8 @@ async function listLockedGroupIdsOfSharedStory(sharedStoryId: string): Promise<s
 	return share ? listLockedUserGroupIds(share.projectId) : [];
 }
 
-function querySharedStories(whereCondition: SQL): Promise<SharedStoryWithLatest[]> {
-	const latestVersions = latestVersionsSubquery();
-	const accessCounts = accessCountsSubquery();
-	const groupAccessCounts = groupAccessCountsSubquery();
-
-	return db
+async function querySharedStories(whereCondition: SQL): Promise<SharedStoryWithLatest[]> {
+	const rows: Omit<SharedStoryWithLatest, 'sharedWithCount' | 'sharedWithGroupCount'>[] = await db
 		.select({
 			id: s.sharedStory.id,
 			storyId: s.sharedStory.storyId,
@@ -689,55 +684,55 @@ function querySharedStories(whereCondition: SQL): Promise<SharedStoryWithLatest[
 			isLive: s.story.isLive,
 			certifiedAt: s.story.certifiedAt,
 			certifiedByName: storyCertifier.name,
-			sharedWithCount: sql<number>`coalesce(${accessCounts.cnt}, 0)`,
-			sharedWithGroupCount: sql<number>`coalesce(${groupAccessCounts.cnt}, 0)`,
 		})
 		.from(s.sharedStory)
 		.innerJoin(s.story, eq(s.sharedStory.storyId, s.story.id))
 		.leftJoin(s.chat, eq(s.story.chatId, s.chat.id))
 		.innerJoin(s.user, eq(s.user.id, sql`coalesce(${s.chat.userId}, ${s.story.userId})`))
 		.leftJoin(storyCertifier, eq(s.story.certifiedBy, storyCertifier.id))
-		.innerJoin(latestVersions, eq(s.story.id, latestVersions.storyId))
 		.innerJoin(
 			s.storyVersion,
-			and(eq(s.storyVersion.storyId, s.story.id), eq(s.storyVersion.version, latestVersions.maxVersion)),
+			and(
+				eq(s.storyVersion.storyId, s.story.id),
+				sql`${s.storyVersion.version} = (select max(sv.version) from ${s.storyVersion} sv where sv.story_id = ${s.story.id})`,
+			),
 		)
-		.leftJoin(accessCounts, eq(accessCounts.sharedStoryId, s.sharedStory.id))
-		.leftJoin(groupAccessCounts, eq(groupAccessCounts.sharedStoryId, s.sharedStory.id))
 		.where(whereCondition)
 		.orderBy(desc(s.sharedStory.createdAt))
 		.execute();
-}
 
-function latestVersionsSubquery() {
-	return db
-		.select({
-			storyId: s.storyVersion.storyId,
-			maxVersion: max(s.storyVersion.version).as('max_version'),
-		})
-		.from(s.storyVersion)
-		.groupBy(s.storyVersion.storyId)
-		.as('latest');
-}
+	if (rows.length === 0) {
+		return [];
+	}
 
-function accessCountsSubquery() {
-	return db
-		.select({
-			sharedStoryId: s.sharedStoryAccess.sharedStoryId,
-			cnt: count(s.sharedStoryAccess.userId).as('cnt'),
-		})
-		.from(s.sharedStoryAccess)
-		.groupBy(s.sharedStoryAccess.sharedStoryId)
-		.as('access_counts');
-}
+	const sharedStoryIds = rows.map((row) => row.id);
+	const [accessRows, groupAccessRows] = await Promise.all([
+		db
+			.select({
+				sharedStoryId: s.sharedStoryAccess.sharedStoryId,
+				cnt: count(s.sharedStoryAccess.userId),
+			})
+			.from(s.sharedStoryAccess)
+			.where(inArray(s.sharedStoryAccess.sharedStoryId, sharedStoryIds))
+			.groupBy(s.sharedStoryAccess.sharedStoryId)
+			.execute(),
+		db
+			.select({
+				sharedStoryId: s.sharedStoryGroupAccess.sharedStoryId,
+				cnt: count(s.sharedStoryGroupAccess.groupId),
+			})
+			.from(s.sharedStoryGroupAccess)
+			.where(inArray(s.sharedStoryGroupAccess.sharedStoryId, sharedStoryIds))
+			.groupBy(s.sharedStoryGroupAccess.sharedStoryId)
+			.execute(),
+	]);
 
-function groupAccessCountsSubquery() {
-	return db
-		.select({
-			sharedStoryId: s.sharedStoryGroupAccess.sharedStoryId,
-			cnt: count(s.sharedStoryGroupAccess.groupId).as('group_cnt'),
-		})
-		.from(s.sharedStoryGroupAccess)
-		.groupBy(s.sharedStoryGroupAccess.sharedStoryId)
-		.as('group_access_counts');
+	const accessCountMap = new Map(accessRows.map((row) => [row.sharedStoryId, Number(row.cnt)]));
+	const groupAccessCountMap = new Map(groupAccessRows.map((row) => [row.sharedStoryId, Number(row.cnt)]));
+
+	return rows.map((row) => ({
+		...row,
+		sharedWithCount: accessCountMap.get(row.id) ?? 0,
+		sharedWithGroupCount: groupAccessCountMap.get(row.id) ?? 0,
+	}));
 }

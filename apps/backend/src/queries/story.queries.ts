@@ -117,6 +117,38 @@ export async function getStoryProjectId(storyId: string): Promise<string | null>
 	return row.chatProjectId ?? row.storyProjectId ?? null;
 }
 
+export async function getStoryOwnershipsByIds(
+	storyIds: string[],
+	executor: DBExecutor = db,
+): Promise<Map<string, { ownerId: string | null; projectId: string | null }>> {
+	if (storyIds.length === 0) {
+		return new Map();
+	}
+	const uniqueIds = [...new Set(storyIds)];
+	const rows = await executor
+		.select({
+			id: s.story.id,
+			storyUserId: s.story.userId,
+			chatUserId: s.chat.userId,
+			storyProjectId: s.story.projectId,
+			chatProjectId: s.chat.projectId,
+		})
+		.from(s.story)
+		.leftJoin(s.chat, eq(s.story.chatId, s.chat.id))
+		.where(inArray(s.story.id, uniqueIds))
+		.execute();
+
+	return new Map(
+		rows.map((row) => [
+			row.id,
+			{
+				ownerId: row.chatUserId ?? row.storyUserId ?? null,
+				projectId: row.chatProjectId ?? row.storyProjectId ?? null,
+			},
+		]),
+	);
+}
+
 export async function getStoryOwnerId(storyId: string, executor: DBExecutor = db): Promise<string | undefined> {
 	const [row] = await executor
 		.select({
@@ -173,8 +205,6 @@ export function listStoriesWithLatestVersion(
 }
 
 async function getStoryRow(whereCondition: SQL): Promise<UserStoryRow | null> {
-	const latestVersions = latestVersionsSubquery();
-
 	const [row] = await db
 		.select({
 			id: s.story.id,
@@ -200,11 +230,7 @@ async function getStoryRow(whereCondition: SQL): Promise<UserStoryRow | null> {
 		.from(s.story)
 		.leftJoin(s.chat, eq(s.story.chatId, s.chat.id))
 		.leftJoin(storyCertifier, eq(s.story.certifiedBy, storyCertifier.id))
-		.innerJoin(latestVersions, eq(s.story.id, latestVersions.storyId))
-		.innerJoin(
-			s.storyVersion,
-			and(eq(s.storyVersion.storyId, s.story.id), eq(s.storyVersion.version, latestVersions.maxVersion)),
-		)
+		.innerJoin(s.storyVersion, latestStoryVersionJoinCondition())
 		.where(whereCondition)
 		.limit(1)
 		.execute();
@@ -1034,8 +1060,6 @@ async function queryStoriesWithLatestVersion(
 	whereCondition: SQL,
 	options?: { archived?: boolean; limit?: number },
 ): Promise<UserStoryRow[]> {
-	const latestVersions = latestVersionsSubquery();
-
 	const query = db
 		.select({
 			id: s.story.id,
@@ -1061,11 +1085,7 @@ async function queryStoriesWithLatestVersion(
 		.from(s.story)
 		.leftJoin(s.chat, eq(s.story.chatId, s.chat.id))
 		.leftJoin(storyCertifier, eq(s.story.certifiedBy, storyCertifier.id))
-		.innerJoin(latestVersions, eq(s.story.id, latestVersions.storyId))
-		.innerJoin(
-			s.storyVersion,
-			and(eq(s.storyVersion.storyId, s.story.id), eq(s.storyVersion.version, latestVersions.maxVersion)),
-		)
+		.innerJoin(s.storyVersion, latestStoryVersionJoinCondition())
 		.where(and(whereCondition, archivedStoryFilter(options?.archived)))
 		.orderBy(desc(s.story.createdAt));
 
@@ -1244,15 +1264,11 @@ export async function getStorySharingInfo(storyIds: string[]): Promise<Map<strin
 	return result;
 }
 
-function latestVersionsSubquery() {
-	return db
-		.select({
-			storyId: s.storyVersion.storyId,
-			maxVersion: max(s.storyVersion.version).as('max_version'),
-		})
-		.from(s.storyVersion)
-		.groupBy(s.storyVersion.storyId)
-		.as('latest');
+function latestStoryVersionJoinCondition() {
+	return and(
+		eq(s.storyVersion.storyId, s.story.id),
+		sql`${s.storyVersion.version} = (select max(sv.version) from ${s.storyVersion} sv where sv.story_id = ${s.story.id})`,
+	);
 }
 
 function archivedStoryFilter(archived: boolean | undefined): SQL {

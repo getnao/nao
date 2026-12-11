@@ -145,10 +145,12 @@ import {
 import { withSharedAccessToken } from '../../src/services/review-request-provider';
 import {
 	getContextWorktreePath,
+	resolveContextRepo,
 	resolveContextRepository,
 	validateDeploymentContextSubpath,
 } from '../../src/utils/context-repo';
 import { getGitOAuthCredential, runGitFetchWithCredentials, runGitWithOAuth } from '../../src/utils/git-oauth';
+import { projectFolderLockKey, withKeyedLock } from '../../src/utils/keyed-lock';
 import {
 	baseContext,
 	commitAll,
@@ -181,42 +183,65 @@ describe('OAuth Git credentials', () => {
 	it.each([
 		['github', 'x-access-token'],
 		['gitlab', 'oauth2'],
-	] as const)('uses an ephemeral askpass helper for %s without putting the token in argv', (provider, username) => {
-		const root = temporaryRoot();
-		const token = `${provider}-oauth-secret`;
-		installFakeGit(
-			root,
-			`#!/bin/sh
+	] as const)(
+		'uses an ephemeral askpass helper for %s without putting the token in argv',
+		async (provider, username) => {
+			const root = temporaryRoot();
+			const token = `${provider}-oauth-secret`;
+			installFakeGit(
+				root,
+				`#!/bin/sh
 user="$("$GIT_ASKPASS" "Username for repository")"
 password="$("$GIT_ASKPASS" "Password for repository")"
 [ "$password" = "$EXPECTED_OAUTH_TOKEN" ] || exit 2
 case "$*" in *"$EXPECTED_OAUTH_TOKEN"*) exit 3 ;; esac
 printf '%s|%s' "$user" "$GIT_ASKPASS"
 `,
-		);
-		process.env.EXPECTED_OAUTH_TOKEN = token;
+			);
+			process.env.EXPECTED_OAUTH_TOKEN = token;
 
-		const [actualUsername, helperPath] = runGitWithOAuth(
-			root,
-			['fetch', 'https://example.com/nao/context.git'],
-			getGitOAuthCredential(provider, token),
-		)
-			.toString()
-			.split('|');
+			const [actualUsername, helperPath] = (
+				await runGitWithOAuth(
+					root,
+					['fetch', 'https://example.com/nao/context.git'],
+					getGitOAuthCredential(provider, token),
+				)
+			)
+				.toString()
+				.split('|');
 
-		expect(actualUsername).toBe(username);
-		expect(fs.existsSync(helperPath)).toBe(false);
+			expect(actualUsername).toBe(username);
+			expect(fs.existsSync(helperPath)).toBe(false);
+		},
+	);
+
+	it('keeps the push URL token out of the error when git is killed by a signal', async () => {
+		const root = temporaryRoot();
+		installFakeGit(root, '#!/bin/sh\nkill -TERM $$\n');
+
+		const push = GENERIC_GIT_PROVIDER.pushBranch({
+			token: 'push-secret',
+			repoFullName: 'https://example.com/nao/context.git',
+			dir: root,
+			branch: 'nao/edit',
+		});
+
+		const error = await push.catch((rejection: Error) => rejection);
+		expect(error.message).toBe('Git did not respond before the operation timed out.');
+		expect(error.message).not.toContain('push-secret');
 	});
 
-	it('resets configured credential helpers so a stored token cannot replace the askpass token', () => {
+	it('resets configured credential helpers so a stored token cannot replace the askpass token', async () => {
 		const root = temporaryRoot();
 		runGit(root, ['init']);
 		runGit(root, ['config', 'credential.helper', 'osxkeychain']);
 
-		const effectiveHelper = runGitWithOAuth(
-			root,
-			['config', '--get', 'credential.helper'],
-			getGitOAuthCredential('github', 'oauth-secret'),
+		const effectiveHelper = (
+			await runGitWithOAuth(
+				root,
+				['config', '--get', 'credential.helper'],
+				getGitOAuthCredential('github', 'oauth-secret'),
+			)
 		).toString();
 
 		expect(runGit(root, ['config', '--get', 'credential.helper']).toString()).toBe('osxkeychain\n');
@@ -228,7 +253,7 @@ printf '%s|%s' "$user" "$GIT_ASKPASS"
 		['gitlab', 'oauth2'],
 		['bitbucket', 'x-token-auth'],
 		[null, 'git'],
-	] as const)('fetches with a scoped %s deployment token', (platform, expectedUsername) => {
+	] as const)('fetches with a scoped %s deployment token', async (platform, expectedUsername) => {
 		const root = temporaryRoot();
 		const token = 'deployment-secret';
 		installFakeGit(
@@ -240,11 +265,8 @@ printf '%s|%s|%s|%s' "$*" "$username" "$password" "$GIT_ASKPASS"
 `,
 		);
 
-		const [argv, username, password, helperPath] = runGitFetchWithCredentials(
-			root,
-			'https://example.com/nao/context.git',
-			'main',
-			{ platform, token },
+		const [argv, username, password, helperPath] = (
+			await runGitFetchWithCredentials(root, 'https://example.com/nao/context.git', 'main', { platform, token })
 		)
 			.toString()
 			.split('|');
@@ -256,7 +278,7 @@ printf '%s|%s|%s|%s' "$*" "$username" "$password" "$GIT_ASKPASS"
 		expect(fs.existsSync(helperPath)).toBe(false);
 	});
 
-	it('removes embedded HTTPS credentials from fetch argv and cleans up askpass', () => {
+	it('removes embedded HTTPS credentials from fetch argv and cleans up askpass', async () => {
 		const root = temporaryRoot();
 		installFakeGit(
 			root,
@@ -265,11 +287,13 @@ printf '%s|%s|%s|%s' "$*" "$("$GIT_ASKPASS" "Username")" "$("$GIT_ASKPASS" "Pass
 `,
 		);
 
-		const [argv, username, password, helperPath] = runGitFetchWithCredentials(
-			root,
-			'https://deploy-user:deploy-secret@example.com/nao/context.git',
-			'main',
-			{},
+		const [argv, username, password, helperPath] = (
+			await runGitFetchWithCredentials(
+				root,
+				'https://deploy-user:deploy-secret@example.com/nao/context.git',
+				'main',
+				{},
+			)
 		)
 			.toString()
 			.split('|');
@@ -282,7 +306,7 @@ printf '%s|%s|%s|%s' "$*" "$("$GIT_ASKPASS" "Username")" "$("$GIT_ASKPASS" "Pass
 		expect(fs.existsSync(helperPath)).toBe(false);
 	});
 
-	it('supports credential-free fetches and removes temporary SSH keys', () => {
+	it('supports credential-free fetches and removes temporary SSH keys', async () => {
 		const root = temporaryRoot();
 		installFakeGit(
 			root,
@@ -291,17 +315,16 @@ printf '%s|%s|%s' "$*" "$GIT_ASKPASS" "$GIT_SSH_COMMAND"
 `,
 		);
 
-		const [publicArgv, publicAskpass] = runGitFetchWithCredentials(
-			root,
-			'https://example.com/nao/context.git',
-			'main',
-			{},
+		const [publicArgv, publicAskpass] = (
+			await runGitFetchWithCredentials(root, 'https://example.com/nao/context.git', 'main', {})
 		)
 			.toString()
 			.split('|');
-		const [sshArgv, , sshCommand] = runGitFetchWithCredentials(root, 'git@example.com:nao/context.git', 'main', {
-			sshKey: 'private-key',
-		})
+		const [sshArgv, , sshCommand] = (
+			await runGitFetchWithCredentials(root, 'git@example.com:nao/context.git', 'main', {
+				sshKey: 'private-key',
+			})
+		)
 			.toString()
 			.split('|');
 		const keyPath = sshCommand.match(/-i '([^']+)'/)?.[1];
@@ -788,7 +811,7 @@ describe('live deployment context updates', { timeout: 15_000 }, () => {
 		const liveCommit = headCommit(fixture.live);
 		writeRemoteChange(fixture, 'project/context.md', 'must not be pulled\n');
 
-		expect(() => pullLiveContext(fixture.live)).toThrow(
+		await expect(pullLiveContext(fixture.live)).rejects.toThrow(
 			'The configured context subfolder "example" was not found in the repository.',
 		);
 		expect(headCommit(fixture.live)).toBe(liveCommit);
@@ -815,7 +838,7 @@ describe('live deployment context updates', { timeout: 15_000 }, () => {
 		expect(validateDeploymentContextSubpath(fixture.seed, configuredSubpath)).toBe(expectedPrefix);
 	});
 
-	it('fast-forwards the live checkout and reports context-only file stats', () => {
+	it('fast-forwards the live checkout and reports context-only file stats', async () => {
 		const fixture = createBareOriginCloneFixture();
 		setProjectDeploymentEnv(fixture);
 		const oldCommit = headCommit(fixture.live);
@@ -825,7 +848,7 @@ describe('live deployment context updates', { timeout: 15_000 }, () => {
 		commitAll(fixture.seed, 'update deployed context');
 		runGit(fixture.seed, ['push', fixture.bare, 'main']);
 
-		const result = pullLiveContext(fixture.live);
+		const result = await pullLiveContext(fixture.live);
 
 		expect(result).toMatchObject({
 			changed: true,
@@ -846,12 +869,12 @@ describe('live deployment context updates', { timeout: 15_000 }, () => {
 		});
 	});
 
-	it('returns already-up-to-date semantics when the live commit does not change', () => {
+	it('returns already-up-to-date semantics when the live commit does not change', async () => {
 		const fixture = createBareOriginCloneFixture();
 		setProjectDeploymentEnv(fixture);
 		const commit = headCommit(fixture.live);
 
-		expect(pullLiveContext(fixture.live)).toMatchObject({
+		await expect(pullLiveContext(fixture.live)).resolves.toMatchObject({
 			changed: false,
 			oldCommit: commit,
 			newCommit: commit,
@@ -859,23 +882,23 @@ describe('live deployment context updates', { timeout: 15_000 }, () => {
 		});
 	});
 
-	it('rejects updates outside Git deployment mode and from the wrong live branch', () => {
+	it('rejects updates outside Git deployment mode and from the wrong live branch', async () => {
 		const fixture = createBareOriginCloneFixture();
 		setContextSourceEnv({ source: null });
 
-		expect(() => pullLiveContext(fixture.live)).toThrow(
+		await expect(pullLiveContext(fixture.live)).rejects.toThrow(
 			'Live context updates are only available when NAO_CONTEXT_SOURCE is set to git.',
 		);
 
 		setProjectDeploymentEnv(fixture);
 		runGit(fixture.live, ['switch', '-c', 'other']);
 
-		expect(() => pullLiveContext(fixture.live)).toThrow(
+		await expect(pullLiveContext(fixture.live)).rejects.toThrow(
 			'The live checkout is on "other", not the configured "main" branch.',
 		);
 	});
 
-	it('rejects a mismatched deployment origin before fetching', () => {
+	it('rejects a mismatched deployment origin before fetching', async () => {
 		const fixture = createBareOriginCloneFixture();
 		setContextSourceEnv({
 			url: path.join(fixture.root, 'different.git'),
@@ -888,7 +911,7 @@ describe('live deployment context updates', { timeout: 15_000 }, () => {
 			available: false,
 			unavailableReason: "The configured repository does not match the live project's Git repository.",
 		});
-		expect(() => pullLiveContext(fixture.live)).toThrow(
+		await expect(pullLiveContext(fixture.live)).rejects.toThrow(
 			"The configured repository does not match the live project's Git repository.",
 		);
 		expect(headCommit(fixture.live)).toBe(commit);
@@ -909,7 +932,7 @@ describe('live deployment context updates', { timeout: 15_000 }, () => {
 		});
 	});
 
-	it('redacts deployment credentials from fetch errors and removes askpass', () => {
+	it('redacts deployment credentials from fetch errors and removes askpass', async () => {
 		const fixture = createLocalCloneFixture();
 		const repositoryUrl = 'https://deploy-user:deploy-secret@example.com/nao/context.git';
 		const publicUrl = 'https://example.com/nao/context.git';
@@ -933,7 +956,7 @@ exec '${realGit.replaceAll("'", "'\\''")}' "$@"
 
 		let error: Error | null = null;
 		try {
-			pullLiveContext(fixture.live);
+			await pullLiveContext(fixture.live);
 		} catch (caught) {
 			error = caught as Error;
 		}
@@ -959,7 +982,7 @@ exec '${realGit.replaceAll("'", "'\\''")}' "$@"
 		await ensureContextWorktree(fixture.context);
 		expect(headCommit(repo.worktreeRoot)).toBe(liveCommit);
 
-		const pull = pullLiveContext(fixture.live);
+		const pull = await pullLiveContext(fixture.live);
 		await ensureContextWorktree(fixture.context);
 
 		expect(pull.newCommit).toBe(remoteCommit);
@@ -985,7 +1008,7 @@ exec '${realGit.replaceAll("'", "'\\''")}' "$@"
 		setProjectDeploymentEnv(fixture);
 		writeRemoteChange(fixture, 'project/context.md', 'new deployed context\n');
 
-		const pull = pullLiveContext(fixture.live);
+		const pull = await pullLiveContext(fixture.live);
 		await ensureContextWorktree(cleanContext);
 		await ensureContextWorktree(dirtyContext);
 		await ensureContextWorktree(branchContext);
@@ -1019,7 +1042,7 @@ exec '${realGit.replaceAll("'", "'\\''")}' "$@"
 		const oldCommit = headCommit(repo.worktreeRoot);
 		writeRemoteChange(fixture, 'project/context.md', 'standalone update\n');
 
-		const pull = pullLiveContext(fixture.live);
+		const pull = await pullLiveContext(fixture.live);
 		await ensureContextWorktree(fixture.context);
 
 		expect(pull.newCommit).not.toBe(oldCommit);
@@ -1032,6 +1055,73 @@ exec '${realGit.replaceAll("'", "'\\''")}' "$@"
 
 		expect(headCommit(repo.worktreeRoot)).toBe(pull.newCommit);
 	});
+
+	it('shares one clone between concurrent requests for the same checkout', async () => {
+		const { fixture, configuredRepo } = await createStandaloneDeploymentWorktree();
+
+		const [first, second] = await Promise.all([
+			ensureContextWorktree(fixture.context, configuredRepo),
+			ensureContextWorktree(fixture.context, configuredRepo),
+		]);
+
+		expect(second.worktreeRoot).toBe(first.worktreeRoot);
+		expect(headCommit(first.worktreeRoot)).toBe(headCommit(fixture.live));
+	});
+
+	it('shares a failing clone with the requests waiting on it instead of retrying it', async () => {
+		const { fixture, configuredRepo } = await createStandaloneDeploymentWorktree();
+		const cloneLog = path.join(temporaryRoot(), 'clones.log');
+		const realGit = execFileSync('which', ['git']).toString().trim();
+		installFakeGit(
+			temporaryRoot(),
+			`#!/bin/sh
+if [ "$1" = clone ]; then echo clone >> "${cloneLog}"; echo "fatal: repository not found" >&2; exit 128; fi
+exec "${realGit}" "$@"
+`,
+		);
+
+		const results = await Promise.allSettled([
+			ensureContextWorktree(fixture.context, configuredRepo),
+			ensureContextWorktree(fixture.context, configuredRepo),
+		]);
+
+		expect(results.map((result) => result.status)).toEqual(['rejected', 'rejected']);
+		expect(fs.readFileSync(cloneLog, 'utf8')).toBe('clone\n');
+	});
+
+	it('runs the follow-up of a pull before a deploy can replace the project folder', async () => {
+		const fixture = createBareOriginCloneFixture();
+		setProjectDeploymentEnv(fixture);
+		const events: string[] = [];
+
+		await Promise.all([
+			pullLiveContext(fixture.live, async () => {
+				events.push('after pull');
+			}),
+			withKeyedLock(projectFolderLockKey(fixture.live), async () => {
+				events.push('deploy');
+			}),
+		]);
+
+		expect(events).toEqual(['after pull', 'deploy']);
+	});
+
+	async function createStandaloneDeploymentWorktree() {
+		const fixture = createBareOriginCloneFixture();
+		setProjectDeploymentEnv(fixture);
+		fixture.context = {
+			...baseContext(fixture.live),
+			configOverride: undefined,
+			token: '',
+			providerOverride: localProvider(fixture.bare, fixture.bare),
+		};
+		const { projectId, projectFolder, userId } = fixture.context;
+		const configuredRepo = await resolveContextRepo(projectId, projectFolder, userId);
+		if (!configuredRepo) {
+			throw new Error('Expected the deployment repository to resolve.');
+		}
+		return { fixture, configuredRepo };
+	}
 });
 
 describe('OAuth live context updates', { timeout: 15_000 }, () => {

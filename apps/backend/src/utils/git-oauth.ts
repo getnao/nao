@@ -1,11 +1,10 @@
-import { execFile, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
 import type { GitPlatform } from './context-repo';
 import { detectGitPlatform, sanitizeContextSourceRepositoryUrl } from './context-repo';
-import { toGitError } from './git-repo';
+import { execGitAsync, toGitError } from './git-repo';
 
 const ASKPASS_SCRIPT = `#!/bin/sh
 case "$1" in
@@ -32,12 +31,12 @@ export function getGitOAuthCredential(provider: 'github' | 'gitlab', token: stri
 	};
 }
 
-export function runGitWithOAuth(
+export async function runGitWithOAuth(
 	cwd: string,
 	args: string[],
 	credential: GitOAuthCredential,
 	timeout = 120_000,
-): Buffer {
+): Promise<Buffer> {
 	return runGitWithAskpass(cwd, args, credential, timeout);
 }
 
@@ -47,16 +46,16 @@ export async function runGitWithOAuthAsync(
 	credential: GitOAuthCredential,
 	timeout = 120_000,
 ): Promise<Buffer> {
-	return runGitWithAskpassAsync(cwd, args, credential, timeout);
+	return runGitWithAskpass(cwd, args, credential, timeout);
 }
 
-export function runGitFetchWithCredentials(
+export async function runGitFetchWithCredentials(
 	cwd: string,
 	repositoryUrl: string,
 	branch: string,
 	options: GitRemoteCredentialOptions,
 	timeout = 120_000,
-): Buffer {
+): Promise<Buffer> {
 	const sanitizedUrl = sanitizeContextSourceRepositoryUrl(repositoryUrl);
 	const args = ['fetch', '--no-tags', sanitizedUrl, branch];
 	if (options.sshKey) {
@@ -80,25 +79,7 @@ export function getGitRemoteCredentialSecrets(
 	);
 }
 
-function runGitWithAskpass(cwd: string, args: string[], credential: GitOAuthCredential, timeout: number): Buffer {
-	const helperDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'nao-git-auth-'));
-	const helperPath = path.join(helperDirectory, 'askpass');
-	try {
-		fs.writeFileSync(helperPath, ASKPASS_SCRIPT, { mode: 0o700 });
-		return execFileSync('git', args, {
-			cwd,
-			stdio: 'pipe',
-			timeout,
-			env: createAskpassEnvironment(helperPath, credential),
-		});
-	} catch (error) {
-		throw toGitError(error);
-	} finally {
-		fs.rmSync(helperDirectory, { recursive: true, force: true });
-	}
-}
-
-async function runGitWithAskpassAsync(
+async function runGitWithAskpass(
 	cwd: string,
 	args: string[],
 	credential: GitOAuthCredential,
@@ -108,7 +89,12 @@ async function runGitWithAskpassAsync(
 	const helperPath = path.join(helperDirectory, 'askpass');
 	try {
 		fs.writeFileSync(helperPath, ASKPASS_SCRIPT, { mode: 0o700 });
-		return await execGitAsync(cwd, args, timeout, createAskpassEnvironment(helperPath, credential));
+		const { stdout } = await execGitAsync(args, {
+			cwd,
+			timeout,
+			env: createAskpassEnvironment(helperPath, credential),
+		});
+		return stdout;
 	} catch (error) {
 		throw toGitError(error);
 	} finally {
@@ -134,15 +120,14 @@ function createAskpassEnvironment(helperPath: string, credential: GitOAuthCreden
 	};
 }
 
-function runGitWithSshKey(cwd: string, args: string[], sshKey: string, timeout: number): Buffer {
+async function runGitWithSshKey(cwd: string, args: string[], sshKey: string, timeout: number): Promise<Buffer> {
 	const helperDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'nao-git-ssh-'));
 	const keyPath = path.join(helperDirectory, 'key');
 	try {
 		fs.writeFileSync(keyPath, sshKey, { mode: 0o600 });
 		const sshCommand = `${process.env.GIT_SSH_COMMAND?.trim() || 'ssh'} -i ${quoteShellArgument(keyPath)} -o IdentitiesOnly=yes`;
-		return execFileSync('git', args, {
+		const { stdout } = await execGitAsync(args, {
 			cwd,
-			stdio: 'pipe',
 			timeout,
 			env: {
 				...process.env,
@@ -150,6 +135,7 @@ function runGitWithSshKey(cwd: string, args: string[], sshKey: string, timeout: 
 				GIT_TERMINAL_PROMPT: '0',
 			},
 		});
+		return stdout;
 	} catch (error) {
 		throw toGitError(error);
 	} finally {
@@ -157,30 +143,17 @@ function runGitWithSshKey(cwd: string, args: string[], sshKey: string, timeout: 
 	}
 }
 
-function runGit(cwd: string, args: string[], timeout: number): Buffer {
+async function runGit(cwd: string, args: string[], timeout: number): Promise<Buffer> {
 	try {
-		return execFileSync('git', args, {
+		const { stdout } = await execGitAsync(args, {
 			cwd,
-			stdio: 'pipe',
 			timeout,
 			env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
 		});
+		return stdout;
 	} catch (error) {
 		throw toGitError(error);
 	}
-}
-
-function execGitAsync(cwd: string, args: string[], timeout: number, env: NodeJS.ProcessEnv): Promise<Buffer> {
-	return new Promise((resolve, reject) => {
-		execFile('git', args, { cwd, timeout, env, encoding: 'buffer' }, (error, stdout, stderr) => {
-			if (error) {
-				Object.assign(error, { stdout, stderr });
-				reject(error);
-				return;
-			}
-			resolve(Buffer.isBuffer(stdout) ? stdout : Buffer.from(stdout));
-		});
-	});
 }
 
 function readEmbeddedCredential(repositoryUrl: string, platform?: GitPlatform | null): GitOAuthCredential | null {

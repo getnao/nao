@@ -468,7 +468,11 @@ describe('live context update access', () => {
 				userId: 'user-id',
 				token: 'github-token',
 			}),
+			expect.any(Function),
 		);
+		expect(mocks.tryApplyProjectGroupsFile).not.toHaveBeenCalled();
+		await mocks.pullLiveContext.mock.calls[0][1]();
+		expect(mocks.tryApplyProjectGroupsFile).toHaveBeenCalledWith('project-id', '/tmp/nao-project', 'user-id');
 		expect(mocks.completeActivity).toHaveBeenCalledWith('activity-id', {
 			configuredBranch: 'main',
 			changed: false,

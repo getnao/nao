@@ -614,8 +614,8 @@ export const chat = sqliteTable(
 			.notNull(),
 	},
 	(table) => [
-		index('chat_userId_idx').on(table.userId),
-		index('chat_projectId_idx').on(table.projectId),
+		index('chat_project_deleted_updated_idx').on(table.projectId, table.deletedAt, table.updatedAt),
+		index('chat_user_deleted_updated_idx').on(table.userId, table.deletedAt, table.updatedAt),
 		index('chat_slack_thread_idx').on(table.slackThreadId),
 		index('chat_teams_thread_idx').on(table.teamsThreadId),
 		index('chat_telegram_thread_idx').on(table.telegramThreadId),
@@ -684,6 +684,8 @@ export const chatMessage = sqliteTable(
 	(table) => [
 		index('chat_message_chatId_idx').on(table.chatId),
 		index('chat_message_chatId_createdAt_idx').on(table.chatId, table.createdAt),
+		index('chat_message_chatId_source_idx').on(table.chatId, table.source),
+		index('chat_message_chatId_supersededAt_createdAt_idx').on(table.chatId, table.supersededAt, table.createdAt),
 		index('chat_message_createdAt_idx').on(table.createdAt),
 		index('chat_message_versionGroupId_idx').on(table.versionGroupId),
 		index('chat_message_senderUserId_idx').on(table.senderUserId),
@@ -742,6 +744,8 @@ export const messagePart = sqliteTable(
 	(t) => [
 		index('parts_message_id_idx').on(t.messageId),
 		index('parts_message_id_order_idx').on(t.messageId, t.order),
+		index('parts_message_id_tool_state_idx').on(t.messageId, t.toolState),
+		index('parts_message_id_type_idx').on(t.messageId, t.type),
 		index('parts_query_id_idx').on(t.queryId),
 		check('text_required_if_type_is_text', sql`CASE WHEN type = 'text' THEN text IS NOT NULL ELSE TRUE END`),
 		check(
@@ -1165,7 +1169,7 @@ export const sharedChatAccess = sqliteTable(
 			.notNull()
 			.references(() => user.id, { onDelete: 'cascade' }),
 	},
-	(t) => [primaryKey({ columns: [t.sharedChatId, t.userId] })],
+	(t) => [primaryKey({ columns: [t.sharedChatId, t.userId] }), index('shared_chat_access_userId_idx').on(t.userId)],
 );
 
 export const sharedChatGroupAccess = sqliteTable(
@@ -1224,7 +1228,7 @@ export const sharedStoryAccess = sqliteTable(
 			.references(() => user.id, { onDelete: 'cascade' }),
 		role: text('role', { enum: SHARE_ROLES }).default('viewer').notNull(),
 	},
-	(t) => [primaryKey({ columns: [t.sharedStoryId, t.userId] })],
+	(t) => [primaryKey({ columns: [t.sharedStoryId, t.userId] }), index('shared_story_access_userId_idx').on(t.userId)],
 );
 
 export const sharedStoryGroupAccess = sqliteTable(
@@ -1741,6 +1745,7 @@ export const storyFile = sqliteTable(
 	},
 	(t) => [
 		index('story_file_storyVersionId_idx').on(t.storyVersionId),
+		index('story_file_contentHash_idx').on(t.contentHash),
 		unique('story_file_version_path_unique').on(t.storyVersionId, t.path),
 	],
 );
@@ -1998,7 +2003,8 @@ export const activity = sqliteTable(
 		completedAt: integer('completed_at', { mode: 'timestamp_ms' }),
 	},
 	(t) => [
-		index('activity_projectId_idx').on(t.projectId),
+		index('activity_projectId_startedAt_idx').on(t.projectId, t.startedAt),
+		index('activity_status_startedAt_idx').on(t.status, t.startedAt),
 		index('activity_userId_idx').on(t.userId),
 		index('activity_type_idx').on(t.type),
 		index('activity_storyId_idx').on(t.storyId),
@@ -2034,6 +2040,7 @@ export const notification = sqliteTable(
 	(t) => [
 		index('notification_user_read_idx').on(t.userId, t.readAt),
 		index('notification_user_project_read_idx').on(t.userId, t.projectId, t.readAt),
+		index('notification_user_project_createdAt_idx').on(t.userId, t.projectId, t.createdAt),
 		index('notification_createdAt_idx').on(t.createdAt),
 	],
 );
@@ -2180,7 +2187,8 @@ export const llmInference = sqliteTable(
 			.notNull(),
 	},
 	(t) => [
-		index('llm_inference_projectId_idx').on(t.projectId),
+		index('llm_inference_projectId_createdAt_idx').on(t.projectId, t.createdAt),
+		index('llm_inference_chatId_idx').on(t.chatId),
 		index('llm_inference_userId_idx').on(t.userId),
 		index('llm_inference_type_idx').on(t.type),
 		index('llm_inference_createdAt_idx').on(t.createdAt),
@@ -2421,7 +2429,7 @@ export const log = sqliteTable(
 	(t) => [
 		index('log_createdAt_idx').on(t.createdAt),
 		index('log_level_idx').on(t.level),
-		index('log_projectId_idx').on(t.projectId),
+		index('log_projectId_createdAt_idx').on(t.projectId, t.createdAt),
 	],
 );
 
@@ -2907,15 +2915,19 @@ export const sandboxSecret = sqliteTable(
 );
 
 /** The web agent run of a chat, so a reader on another instance can find the instance running it. */
-export const agentStreamRun = sqliteTable('agent_stream_run', {
-	chatId: text('chat_id')
-		.primaryKey()
-		.references(() => chat.id, { onDelete: 'cascade' }),
-	streamId: text('stream_id').notNull(),
-	heartbeatAt: integer('heartbeat_at', { mode: 'timestamp_ms' })
-		.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
-		.notNull(),
-});
+export const agentStreamRun = sqliteTable(
+	'agent_stream_run',
+	{
+		chatId: text('chat_id')
+			.primaryKey()
+			.references(() => chat.id, { onDelete: 'cascade' }),
+		streamId: text('stream_id').notNull(),
+		heartbeatAt: integer('heartbeat_at', { mode: 'timestamp_ms' })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+	},
+	(t) => [index('agent_stream_run_streamId_idx').on(t.streamId)],
+);
 
 /** Chunks of an agent run relayed for readers on other instances, kept only while they read them. */
 export const agentStreamChunk = sqliteTable(

@@ -11,6 +11,7 @@ vi.mock('../../src/queries/project.queries', () => ({
 }));
 
 import {
+	createContext,
 	projectProtectedProcedure,
 	protectedProcedure,
 	publicProcedure,
@@ -79,6 +80,29 @@ describe('procedures of a selected project', () => {
 			code: 'BAD_REQUEST',
 			message: expect.stringContaining('no longer have access'),
 		});
+	});
+
+	it('memoizes project resolution across batched procedures on the same HTTP request context', async () => {
+		const { getSession } = await import('../../src/auth');
+		vi.mocked(getSession).mockResolvedValueOnce({ user: { id: 'user-1' } } as never);
+		getProjectByUserId.mockClear();
+		getProjectByUserId.mockResolvedValue({ id: 'batched-project' });
+
+		const ctx = await createContext({
+			req: {
+				headers: { 'x-project-id': 'batched-project' },
+				ip: '127.0.0.1',
+				log: { info: vi.fn(), error: vi.fn(), warn: vi.fn() },
+			} as never,
+			res: {} as never,
+			info: {} as never,
+		});
+		const batchCaller = projectRouter.createCaller(ctx);
+
+		const results = await Promise.all([batchCaller.read(), batchCaller.read(), batchCaller.read()]);
+
+		expect(results).toEqual(['batched-project', 'batched-project', 'batched-project']);
+		expect(getProjectByUserId).toHaveBeenCalledTimes(1);
 	});
 });
 

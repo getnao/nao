@@ -52,6 +52,7 @@ const WATCH_AFTER_REQUEST_MS = 30 * 60_000;
 const USAGE_WINDOW_DAYS = 30;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_READ_BYTES = 1024 * 1024;
+const CONTEXT_IO_CONCURRENCY = 16;
 const TEXT_EXTENSIONS = new Set(['.md', '.yml', '.yaml', '.sql', '.json', '.py', '.txt']);
 /** The explorer lists the tests even though `.naoignore` hides them from the agent, so the graph does too. */
 const EXPLORER_NAOIGNORE_OPTIONS = { naoignoreExemptFolders: [TESTS_FOLDER] };
@@ -192,13 +193,12 @@ async function readTexts(
 	files: ContextFileStat[],
 	isWanted: (file: string) => boolean,
 ): Promise<Map<string, string>> {
-	const texts = new Map<string, string>();
-	for (const { file, size } of files) {
-		if (isWanted(file) && isReadForGraph(file, size)) {
-			texts.set(file, await fs.readFile(path.join(projectFolder, file), 'utf-8'));
-		}
-	}
-	return texts;
+	const wantedFiles = files.filter(({ file, size }) => isWanted(file) && isReadForGraph(file, size));
+	const entries = await mapWithConcurrency(wantedFiles, CONTEXT_IO_CONCURRENCY, async ({ file }) => {
+		const content = await fs.readFile(path.join(projectFolder, file), 'utf-8');
+		return [file, content] as const;
+	});
+	return new Map(entries);
 }
 
 function buildGraphFromTexts(
@@ -228,23 +228,69 @@ function isReadForGraph(file: string, size: number): boolean {
 	);
 }
 
-/** Lists the files the Context Explorer shows, with what the change hash needs. */
-async function listContextFiles(projectFolder: string, folder = ''): Promise<ContextFileStat[]> {
+/**
+ * Lists the files the Context Explorer shows, with what the change hash needs. The walk goes one depth at a time
+ * so a single `CONTEXT_IO_CONCURRENCY` bounds every `readdir` and `stat` of the tree.
+ */
+async function listContextFiles(projectFolder: string): Promise<ContextFileStat[]> {
+	const filePaths: string[] = [];
+	let folders = [''];
+	while (folders.length > 0) {
+		const listings = await mapWithConcurrency(folders, CONTEXT_IO_CONCURRENCY, (folder) =>
+			listFolder(projectFolder, folder),
+		);
+		filePaths.push(...listings.flatMap((listing) => listing.files));
+		folders = listings.flatMap((listing) => listing.subFolders);
+	}
+	return mapWithConcurrency(filePaths, CONTEXT_IO_CONCURRENCY, async (file) => {
+		const stats = await fs.stat(path.join(projectFolder, file));
+		return { file, size: stats.size, mtimeMs: stats.mtimeMs };
+	});
+}
+
+async function listFolder(projectFolder: string, folder: string): Promise<{ files: string[]; subFolders: string[] }> {
 	const entries = await fs.readdir(path.join(projectFolder, folder), { withFileTypes: true });
-	const files: ContextFileStat[] = [];
+	const files: string[] = [];
+	const subFolders: string[] = [];
 	for (const entry of entries) {
 		if (shouldExcludeEntry(entry.name, folder, projectFolder, EXPLORER_NAOIGNORE_OPTIONS)) {
 			continue;
 		}
 		const file = folder ? `${folder}/${entry.name}` : entry.name;
 		if (entry.isDirectory()) {
-			files.push(...(await listContextFiles(projectFolder, file)));
+			subFolders.push(file);
 		} else if (entry.isFile()) {
-			const stats = await fs.stat(path.join(projectFolder, file));
-			files.push({ file, size: stats.size, mtimeMs: stats.mtimeMs });
+			files.push(file);
 		}
 	}
-	return files;
+	return { files, subFolders };
+}
+
+/** Stops handing out items once one fails, since the caller has already rejected. */
+async function mapWithConcurrency<T, R>(
+	items: readonly T[],
+	concurrency: number,
+	worker: (item: T) => Promise<R>,
+): Promise<R[]> {
+	const results = new Array<R>(items.length);
+	let nextIndex = 0;
+	let failed = false;
+	const workerCount = Math.min(concurrency, items.length);
+	await Promise.all(
+		Array.from({ length: workerCount }, async () => {
+			while (!failed && nextIndex < items.length) {
+				const index = nextIndex;
+				nextIndex += 1;
+				try {
+					results[index] = await worker(items[index]);
+				} catch (error) {
+					failed = true;
+					throw error;
+				}
+			}
+		}),
+	);
+	return results;
 }
 
 function toState(watched: WatchedGraph): ContextGraphState {

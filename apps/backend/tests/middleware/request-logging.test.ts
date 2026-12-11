@@ -6,9 +6,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { App } from '../../src/app';
 import { registerRequestLogging, requestLoggingOptions } from '../../src/middleware/request-logging';
-import { insertLog } from '../../src/queries/log.queries';
+import { insertLog, insertLogs } from '../../src/queries/log.queries';
 import { authRoutes } from '../../src/routes/auth';
 import { HandlerError } from '../../src/utils/error';
+import { flushLogs } from '../../src/utils/logger';
 
 vi.mock('../../src/auth', () => ({
 	getAuth: async () => ({
@@ -17,7 +18,7 @@ vi.mock('../../src/auth', () => ({
 		},
 	}),
 }));
-vi.mock('../../src/queries/log.queries', () => ({ insertLog: vi.fn() }));
+vi.mock('../../src/queries/log.queries', () => ({ insertLog: vi.fn(), insertLogs: vi.fn() }));
 vi.mock('../../src/utils/schedule-task', () => ({
 	scheduleTask: (task: () => Promise<unknown>) => {
 		void task();
@@ -30,8 +31,10 @@ describe('request logging', () => {
 	let app: App;
 	let fastifyOutput: string;
 
-	beforeEach(() => {
+	beforeEach(async () => {
+		await flushLogs();
 		vi.mocked(insertLog).mockClear();
+		vi.mocked(insertLogs).mockClear();
 		vi.spyOn(console, 'log').mockImplementation(() => {});
 		vi.spyOn(console, 'error').mockImplementation(() => {});
 		fastifyOutput = '';
@@ -63,14 +66,25 @@ describe('request logging', () => {
 		app.get('/broken', async () => {
 			throw new Error(sampleValue);
 		});
-		for (const route of ['/api/health', '/api/backoffice/logs', '/api/trpc/:path']) {
+		for (const route of [
+			'/api/health',
+			'/api/backoffice/logs',
+			'/api/trpc/:path',
+			'/assets/:file',
+			'/favicon.ico',
+			'/i/:imageId',
+		]) {
 			app.get(route, async () => {
 				return { ok: true };
 			});
 		}
+		app.get('/assets/broken.js', async () => {
+			throw new Error(sampleValue);
+		});
 	});
 
 	afterEach(async () => {
+		await flushLogs();
 		await app.close();
 		vi.restoreAllMocks();
 	});
@@ -84,6 +98,7 @@ describe('request logging', () => {
 			url: `${path}?view=${sampleValue}`,
 			headers: { 'request-id': sampleValue },
 		});
+		await flushLogs();
 		const message = `GET ${route} ${statusCode}`;
 		const context = {
 			method: 'GET',
@@ -94,34 +109,39 @@ describe('request logging', () => {
 		};
 
 		expect(response.statusCode).toBe(statusCode);
-		expect(insertLog).toHaveBeenCalledExactlyOnceWith({
-			level,
-			source: 'http',
-			userId,
-			projectId: undefined,
-			message,
-			context,
-		});
+		expect(insertLogs).toHaveBeenCalledExactlyOnceWith([
+			{
+				level,
+				source: 'http',
+				userId,
+				projectId: undefined,
+				message,
+				context,
+				createdAt: expect.any(Date),
+			},
+		]);
 		expect(JSON.parse(fastifyOutput)).toMatchObject({ ...context, msg: message });
 		expect(console.log).not.toHaveBeenCalled();
 		expect(console.error).not.toHaveBeenCalled();
-		expect(JSON.stringify(vi.mocked(insertLog).mock.calls)).not.toContain(sampleValue);
+		expect(JSON.stringify(vi.mocked(insertLogs).mock.calls)).not.toContain(sampleValue);
 		expect(fastifyOutput).not.toContain(sampleValue);
 	});
 
 	it('uses a fixed label for an unmatched request', async () => {
 		const response = await app.inject({ url: `/${sampleValue}?view=${sampleValue}` });
+		await flushLogs();
 
 		expect(response.statusCode).toBe(404);
 		expect(fastifyOutput).toContain('GET unmatched 404');
 		expect(fastifyOutput).not.toContain(sampleValue);
-		expect(insertLog).not.toHaveBeenCalled();
+		expect(insertLogs).not.toHaveBeenCalled();
 	});
 
 	it('logs authentication failures without the exception text', async () => {
 		app.register(authRoutes, { prefix: '/api' });
 
 		const response = await app.inject({ url: `/api/auth/example?view=${sampleValue}` });
+		await flushLogs();
 
 		expect(response.statusCode).toBe(500);
 		expect(response.json()).toMatchObject({ code: 'AUTH_FAILURE' });
@@ -130,20 +150,40 @@ describe('request logging', () => {
 		expect(fastifyOutput).not.toContain(sampleValue);
 	});
 
-	it.each(['/api/health', '/api/backoffice/logs', '/api/trpc/chat.list,log.listLogs'])(
-		'keeps %s out of the database log',
-		async (path) => {
-			const response = await app.inject({ url: `${path}?view=${sampleValue}` });
+	it.each([
+		'/api/health',
+		'/api/backoffice/logs',
+		'/api/trpc/chat.list,log.listLogs',
+		'/assets/app.js',
+		'/favicon.ico',
+	])('keeps %s out of the database log', async (path) => {
+		const response = await app.inject({ url: `${path}?view=${sampleValue}` });
+		await flushLogs();
 
-			expect(response.statusCode).toBe(200);
-			expect(insertLog).not.toHaveBeenCalled();
-			expect(fastifyOutput).not.toContain(sampleValue);
-		},
-	);
+		expect(response.statusCode).toBe(200);
+		expect(insertLogs).not.toHaveBeenCalled();
+		expect(fastifyOutput).not.toContain(sampleValue);
+	});
+
+	it('still logs failing static asset requests to the database log', async () => {
+		const response = await app.inject({ url: '/assets/broken.js' });
+		await flushLogs();
+
+		expect(response.statusCode).toBe(500);
+		expect(insertLogs).toHaveBeenCalledOnce();
+	});
+
+	it('logs authenticated image requests, which are not static assets', async () => {
+		await app.inject({ url: '/i/image-1' });
+		await flushLogs();
+
+		expect(insertLogs).toHaveBeenCalledOnce();
+	});
 
 	it('does not skip a request containing the log poll name only in its query', async () => {
 		await app.inject({ url: '/api/trpc/chat.list?view=log.listLogs' });
+		await flushLogs();
 
-		expect(insertLog).toHaveBeenCalledOnce();
+		expect(insertLogs).toHaveBeenCalledOnce();
 	});
 });

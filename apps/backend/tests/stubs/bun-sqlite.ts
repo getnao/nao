@@ -1,6 +1,6 @@
 export class Database {
 	run(query: string): void {
-		if (query !== 'PRAGMA foreign_keys = ON;') {
+		if (!query.startsWith('PRAGMA ')) {
 			throwUnavailable();
 		}
 	}

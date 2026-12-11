@@ -1,6 +1,59 @@
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 
 const GIT_TIMEOUT_MS = 5_000;
+
+export interface AsyncGitOptions {
+	cwd?: string;
+	timeout?: number;
+	maxBuffer?: number;
+	env?: NodeJS.ProcessEnv;
+}
+
+export interface AsyncGitResult {
+	stdout: Buffer;
+	stderr: Buffer;
+}
+
+/** Runs `git` asynchronously without blocking the event loop and returns raw stdout/stderr buffers. */
+export function execGitAsync(args: string[], options: AsyncGitOptions = {}): Promise<AsyncGitResult> {
+	return new Promise((resolve, reject) => {
+		execFile(
+			'git',
+			args,
+			{
+				cwd: options.cwd,
+				timeout: options.timeout ?? GIT_TIMEOUT_MS,
+				maxBuffer: options.maxBuffer,
+				env: options.env,
+				encoding: 'buffer',
+			},
+			(error, stdout, stderr) => {
+				const stdoutBuf = Buffer.isBuffer(stdout) ? stdout : Buffer.from(stdout ?? '');
+				const stderrBuf = Buffer.isBuffer(stderr) ? stderr : Buffer.from(stderr ?? '');
+				if (error) {
+					Object.assign(error, { stdout: stdoutBuf, stderr: stderrBuf });
+					reject(error);
+					return;
+				}
+				resolve({ stdout: stdoutBuf, stderr: stderrBuf });
+			},
+		);
+	});
+}
+
+export async function runGitAsync(
+	cwd: string,
+	args: string[],
+	timeout = GIT_TIMEOUT_MS,
+	options: Omit<AsyncGitOptions, 'cwd' | 'timeout'> = {},
+): Promise<Buffer> {
+	try {
+		const { stdout } = await execGitAsync(args, { ...options, cwd, timeout });
+		return stdout;
+	} catch (error) {
+		throw toGitError(error);
+	}
+}
 
 export function runGit(cwd: string, args: string[], timeout = GIT_TIMEOUT_MS, maxBuffer?: number): Buffer {
 	try {

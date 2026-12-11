@@ -24,8 +24,8 @@ export interface ReviewRequestProvider {
 	isIntegrationAvailable: () => boolean;
 	authenticatedRepoUrl: (token: string, repoFullName: string) => string;
 	publicRepoUrl: (repoFullName: string) => string;
-	cloneRepo: (token: string, repoFullName: string, dir: string, branch?: string) => void;
-	getGitInfo: (dir: string) => { branch: string | null };
+	cloneRepo: (token: string, repoFullName: string, dir: string, branch?: string) => Promise<void> | void;
+	getGitInfo: (dir: string) => Promise<{ branch: string | null }> | { branch: string | null };
 	getUserGitIdentity: (args: { token: string | null; user: GitIdentity }) => Promise<GitIdentity>;
 	commitCoAuthors: (requester: GitIdentity) => GitIdentity[];
 	/** GitHub or GitLab itself, whose git credentials go through askpass rather than the remote URL. */
@@ -40,8 +40,13 @@ export interface ReviewRequestProvider {
 		message: string;
 		author: GitIdentity;
 		coAuthors?: GitIdentity[];
-	}) => string;
-	pushBranch: (args: { token: string; repoFullName: string; dir: string; branch: string }) => string;
+	}) => Promise<string> | string;
+	pushBranch: (args: {
+		token: string;
+		repoFullName: string;
+		dir: string;
+		branch: string;
+	}) => Promise<string> | string;
 	findOpenReviewRequest: (args: {
 		token: string;
 		repoFullName: string;

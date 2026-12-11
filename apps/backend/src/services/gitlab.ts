@@ -1,9 +1,8 @@
-import { execFileSync } from 'node:child_process';
-
 import type { RepoBranch } from '@nao/shared/types';
 
 import { env } from '../env';
 import { GitIdentity, NAO_CO_AUTHOR, withCoAuthors } from '../utils/git-identity';
+import { execGitAsync } from '../utils/git-repo';
 import { escapeRegExp } from '../utils/utils';
 import { configDir, getRepoSubPath, isContextConfigFile, shallowestSubPath } from './git-repo';
 
@@ -199,29 +198,26 @@ export async function listProjects(
 	return { projects, hasMore };
 }
 
-export function cloneRepo(token: string, fullName: string, targetDir: string, branch?: string): void {
+export async function cloneRepo(token: string, fullName: string, targetDir: string, branch?: string): Promise<void> {
 	const cloneUrl = authenticatedRepoUrl(token, fullName);
 	const cleanUrl = publicRepoUrl(fullName);
-	execFileSync('git', ['clone', '--depth', '1', ...(branch ? ['--branch', branch] : []), cloneUrl, targetDir], {
+	await execGitAsync(['clone', '--depth', '1', ...(branch ? ['--branch', branch] : []), cloneUrl, targetDir], {
 		timeout: 120_000,
-		stdio: 'pipe',
 	});
-	execFileSync('git', ['remote', 'set-url', 'origin', cleanUrl], {
+	await execGitAsync(['remote', 'set-url', 'origin', cleanUrl], {
 		cwd: targetDir,
 		timeout: 5_000,
-		stdio: 'pipe',
 	});
 }
 
-export function removeOriginRemote(projectDir: string): void {
-	execFileSync('git', ['remote', 'remove', 'origin'], {
+export async function removeOriginRemote(projectDir: string): Promise<void> {
+	await execGitAsync(['remote', 'remove', 'origin'], {
 		cwd: projectDir,
-		stdio: 'pipe',
 		timeout: 5_000,
 	});
 }
 
-export function getGitInfo(projectDir: string): GitInfo {
+export async function getGitInfo(projectDir: string): Promise<GitInfo> {
 	const empty: GitInfo = {
 		isGitRepo: false,
 		isGitlab: false,
@@ -232,14 +228,15 @@ export function getGitInfo(projectDir: string): GitInfo {
 	};
 
 	try {
-		const opts = { cwd: projectDir, stdio: 'pipe' as const, timeout: 5_000 };
-
-		const remoteUrl = execFileSync('git', ['remote', 'get-url', 'origin'], opts).toString().trim();
+		const { stdout } = await execGitAsync(['remote', 'get-url', 'origin'], { cwd: projectDir, timeout: 5_000 });
+		const remoteUrl = stdout.toString().trim();
 		const base = gitlabBaseUrl().replace(/^https?:\/\//, '');
 		const gitlabMatch = remoteUrl.match(new RegExp(`${escapeRegExp(base)}[/:](.+?)(?:\\.git)?$`, 'i'));
-		const branch = readCurrentBranch(projectDir);
-		const lastCommitMessage = readOptionalGitValue(projectDir, ['log', '-1', '--format=%s']);
-		const lastCommitDate = readOptionalGitValue(projectDir, ['log', '-1', '--format=%cI']);
+		const [branch, lastCommitMessage, lastCommitDate] = await Promise.all([
+			readCurrentBranch(projectDir),
+			readOptionalGitValue(projectDir, ['log', '-1', '--format=%s']),
+			readOptionalGitValue(projectDir, ['log', '-1', '--format=%cI']),
+		]);
 
 		return {
 			isGitRepo: true,
@@ -254,20 +251,15 @@ export function getGitInfo(projectDir: string): GitInfo {
 	}
 }
 
-function readCurrentBranch(projectDir: string): string | null {
-	const branch = readOptionalGitValue(projectDir, ['rev-parse', '--abbrev-ref', 'HEAD']);
+async function readCurrentBranch(projectDir: string): Promise<string | null> {
+	const branch = await readOptionalGitValue(projectDir, ['rev-parse', '--abbrev-ref', 'HEAD']);
 	return branch && branch !== 'HEAD' ? branch : null;
 }
 
-function readOptionalGitValue(projectDir: string, args: string[]): string | null {
+async function readOptionalGitValue(projectDir: string, args: string[]): Promise<string | null> {
 	try {
-		return execFileSync('git', args, {
-			cwd: projectDir,
-			stdio: 'pipe',
-			timeout: 5_000,
-		})
-			.toString()
-			.trim();
+		const { stdout } = await execGitAsync(args, { cwd: projectDir, timeout: 5_000 });
+		return stdout.toString().trim();
 	} catch {
 		return null;
 	}
@@ -279,7 +271,7 @@ export async function getUserGitIdentity(token: string): Promise<GitIdentity> {
 	return { name: user.name || user.username, email };
 }
 
-export function commitAllAndPushBranch(args: {
+export async function commitAllAndPushBranch(args: {
 	token: string;
 	repoFullName: string;
 	dir: string;
@@ -287,9 +279,9 @@ export function commitAllAndPushBranch(args: {
 	message: string;
 	author: GitIdentity;
 	coAuthors?: GitIdentity[];
-}): string {
+}): Promise<string> {
 	const { token, repoFullName, dir, branch, message, author, coAuthors = [] } = args;
-	const opts = { cwd: dir, stdio: 'pipe' as const, timeout: 120_000 };
+	const opts = { cwd: dir, timeout: 120_000 };
 
 	const identity = {
 		GIT_AUTHOR_NAME: author.name,
@@ -298,9 +290,9 @@ export function commitAllAndPushBranch(args: {
 		GIT_COMMITTER_EMAIL: author.email,
 	};
 
-	execFileSync('git', ['checkout', '-b', branch], opts);
-	execFileSync('git', ['add', '-A'], opts);
-	execFileSync('git', ['commit', '-m', withCoAuthors(message, coAuthors)], {
+	await execGitAsync(['checkout', '-b', branch], opts);
+	await execGitAsync(['add', '-A'], opts);
+	await execGitAsync(['commit', '-m', withCoAuthors(message, coAuthors)], {
 		...opts,
 		env: { ...process.env, ...identity },
 	});
@@ -308,16 +300,20 @@ export function commitAllAndPushBranch(args: {
 	return pushBranch({ token, repoFullName, dir, branch });
 }
 
-export function pushBranch(args: { token: string; repoFullName: string; dir: string; branch: string }): string {
-	return execFileSync(
-		'git',
+export async function pushBranch(args: {
+	token: string;
+	repoFullName: string;
+	dir: string;
+	branch: string;
+}): Promise<string> {
+	const { stdout } = await execGitAsync(
 		['push', authenticatedRepoUrl(args.token, args.repoFullName), `HEAD:refs/heads/${args.branch}`],
 		{
 			cwd: args.dir,
-			stdio: 'pipe',
 			timeout: 120_000,
 		},
-	).toString();
+	);
+	return stdout.toString();
 }
 
 export interface CreateMergeRequestInput {
