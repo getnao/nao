@@ -356,7 +356,7 @@ function createStreamPersistence(chatId: string) {
 			return;
 		}
 		lastPersistedAt = Date.now();
-		await chatQueries.upsertMessage({ ...message, chatId }, { updateMetadata: false });
+		await chatQueries.upsertMessage({ ...message, chatId }, { isSnapshot: true });
 	};
 
 	return {
