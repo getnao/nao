@@ -5,6 +5,7 @@ import tempfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated, cast
+from uuid import uuid4
 
 import httpx
 from cyclopts import Parameter
@@ -15,7 +16,13 @@ from nao_core.tracking import track_command
 from .client import TableauClient
 from .filters import parse_filters
 from .utils import normalize
-from .workbook import parse_workbook
+from .workbook import parse_workbook, unhide_worksheets
+
+HIDDEN_WORKSHEET_OPT_IN_ERROR = (
+    "Worksheet was discovered but is hidden. Tableau REST cannot export it directly. "
+    "Unhide and republish the worksheet, or rerun with --export-hidden-worksheets "
+    "to allow a temporary visible copy."
+)
 
 
 def export_workbook(
@@ -23,6 +30,7 @@ def export_workbook(
     project: str | None = None,
     dashboard: str | None = None,
     assets_dir: Path | None = None,
+    export_hidden_worksheets: bool = False,
 ) -> dict[str, object]:
     try:
         path = Path(workbook)
@@ -35,7 +43,13 @@ def export_workbook(
             )
         if path.suffix.lower() in {".twb", ".twbx"}:
             raise ValueError(f"Workbook {path} does not exist")
-        return tableau_export_workbook(str(workbook), project, dashboard, assets_dir)
+        return tableau_export_workbook(
+            str(workbook),
+            project,
+            dashboard,
+            assets_dir,
+            export_hidden_worksheets=export_hidden_worksheets,
+        )
     except (ValueError, httpx.HTTPError, OSError) as error:
         return {
             "version": "1",
@@ -49,6 +63,7 @@ def tableau_export_workbook(
     project_name: str | None,
     dashboard_name: str | None = None,
     assets_dir: Path | None = None,
+    export_hidden_worksheets: bool = False,
 ) -> dict[str, object]:
     assets_directory = create_assets_directory(assets_dir)
     try:
@@ -58,11 +73,14 @@ def tableau_export_workbook(
             parsed_workbook = parse_workbook(workbook_bytes, dashboard_name)
             interactions = parse_filters(workbook_bytes, dashboard_name)
             views = client.list_views(workbook["id"])
-            assets = export_worksheet_assets(
+            assets = export_selected_worksheet_assets(
                 client,
-                selected_worksheet_names(parsed_workbook, dashboard_name),
+                workbook,
+                parsed_workbook,
+                dashboard_name,
                 views,
                 assets_directory,
+                export_hidden_worksheets=export_hidden_worksheets,
             )
 
         return {
@@ -114,6 +132,91 @@ def selected_worksheet_names(
         for dashboard in cast(list[dict[str, object]], parsed_workbook["dashboards"])
         for worksheet in cast(list[str], dashboard["worksheets"])
     ]
+
+
+def export_selected_worksheet_assets(
+    client: TableauClient,
+    workbook: dict[str, str],
+    parsed_workbook: dict[str, object],
+    dashboard_name: str | None,
+    published_views: list[dict[str, str]],
+    directory: Path,
+    export_hidden_worksheets: bool = False,
+) -> list[dict[str, object]]:
+    selected = selected_worksheet_names(parsed_workbook, dashboard_name)
+    hidden_names = set(cast(list[str], parsed_workbook.get("hidden_worksheets", [])))
+    hidden = [worksheet for worksheet in selected if worksheet in hidden_names]
+    visible = [worksheet for worksheet in selected if worksheet not in hidden_names]
+    assets = export_worksheet_assets(client, visible, published_views, directory)
+
+    if hidden and not export_hidden_worksheets:
+        hidden_assets: list[dict[str, object]] = [
+            {
+                "worksheet": worksheet,
+                "success": False,
+                "errors": [HIDDEN_WORKSHEET_OPT_IN_ERROR],
+            }
+            for worksheet in hidden
+        ]
+        assets.extend(hidden_assets)
+    elif hidden:
+        content = unhide_worksheets(
+            client.download_workbook(workbook["id"], include_extract=True),
+            hidden,
+        )
+        temporary_name = f"nao-hidden-export-{uuid4().hex}"
+        temporary = client.publish_workbook_copy(
+            content,
+            temporary_name,
+            workbook["project_id"],
+            hidden,
+            personal_space_id=workbook.get("personal_space_id") or None,
+        )
+        temporary_id = str(temporary["id"])
+        export_error: Exception | None = None
+        try:
+            temporary_views = temporary.get("views")
+            views = (
+                cast(list[dict[str, str]], temporary_views)
+                if isinstance(temporary_views, list) and temporary_views
+                else client.list_views(temporary_id)
+            )
+            assets.extend(export_worksheet_assets(client, hidden, views, directory))
+        except Exception as error:
+            export_error = error
+            raise
+        finally:
+            try:
+                delete_temporary_workbook(
+                    client,
+                    temporary_name,
+                    temporary_id,
+                    workbook.get("project_name") or workbook["project_id"],
+                )
+            except RuntimeError as cleanup_error:
+                if export_error is None:
+                    raise
+                raise RuntimeError(
+                    f"{cleanup_error} Hidden worksheet export also failed: {export_error}"
+                ) from cleanup_error
+
+    positions = {worksheet: position for position, worksheet in enumerate(selected)}
+    return sorted(assets, key=lambda asset: positions[str(asset["worksheet"])])
+
+
+def delete_temporary_workbook(
+    client: TableauClient,
+    workbook_name: str,
+    workbook_id: str,
+    project_name: str,
+) -> None:
+    try:
+        client.delete_workbook(workbook_id)
+    except Exception as error:
+        raise RuntimeError(
+            f'Failed to delete temporary Tableau workbook "{workbook_name}" '
+            f'(ID: {workbook_id}) from project "{project_name}": {error}'
+        ) from error
 
 
 def export_worksheet_assets(
@@ -197,9 +300,22 @@ def tableau(
     dashboard: Annotated[str | None, Parameter(name="--dashboard")] = None,
     assets_dir: Annotated[Path | None, Parameter(name="--assets-dir")] = None,
     project: Annotated[str | None, Parameter(name="--project")] = None,
+    export_hidden_worksheets: Annotated[
+        bool,
+        Parameter(name="--export-hidden-worksheets"),
+    ] = False,
 ) -> None:
     assets_dir = assets_dir or default_assets_directory(workbook, output)
-    result = json.dumps(export_workbook(workbook, project, dashboard, assets_dir), indent=2)
+    result = json.dumps(
+        export_workbook(
+            workbook,
+            project,
+            dashboard,
+            assets_dir,
+            export_hidden_worksheets=export_hidden_worksheets,
+        ),
+        indent=2,
+    )
     if output is None:
         print(result)
         return

@@ -1,10 +1,12 @@
 import math
 import re
+import shutil
+from copy import copy
 from io import BytesIO
 from pathlib import Path, PurePosixPath
 from typing import cast
 from xml.etree import ElementTree
-from zipfile import ZipFile
+from zipfile import ZipFile, ZipInfo
 
 from .utils import normalize
 
@@ -54,6 +56,7 @@ def parse_workbook(workbook: Path | bytes, dashboard_name: str | None = None) ->
 
     return {
         "worksheets": worksheets,
+        "hidden_worksheets": hidden_worksheet_names(workbook_element, worksheets),
         "worksheet_visualizations": [parse_worksheet_visualization(worksheet) for worksheet in worksheet_elements],
         "dashboards": dashboards,
         "skipped_worksheets": [
@@ -61,6 +64,17 @@ def parse_workbook(workbook: Path | bytes, dashboard_name: str | None = None) ->
         ],
         "warnings": build_warnings(all_dashboards, worksheet_names),
     }
+
+
+def hidden_worksheet_names(workbook: ElementTree.Element, worksheets: list[str]) -> list[str]:
+    hidden = {
+        name
+        for window in section_children(workbook, "windows", "window")
+        if attribute(window, "class").lower() == "worksheet"
+        and boolean_attribute(window, "hidden") is True
+        and (name := attribute(window, "name"))
+    }
+    return [worksheet for worksheet in worksheets if worksheet in hidden]
 
 
 def select_dashboards(
@@ -112,17 +126,69 @@ def read_workbook_xml(data: bytes) -> bytes:
         return data
 
     with ZipFile(BytesIO(data)) as archive:
-        definitions = [
-            entry
-            for entry in archive.infolist()
-            if entry.filename.lower().endswith(".twb")
-            and "data" not in {part.lower() for part in PurePosixPath(entry.filename).parts}
-            and entry.file_size <= MAX_DEFINITION_BYTES
-        ]
-        definitions.sort(key=lambda entry: (len(PurePosixPath(entry.filename).parts), entry.filename))
-        if not definitions:
-            raise ValueError("No .twb definition was found inside this .twbx archive.")
-        return archive.read(definitions[0])
+        return archive.read(workbook_definition_entry(archive))
+
+
+def unhide_worksheets(data: bytes, worksheet_names: list[str]) -> bytes:
+    requested = set(worksheet_names)
+    if not requested:
+        return data
+
+    xml_bytes = read_workbook_xml(data)
+    try:
+        root = ElementTree.fromstring(xml_bytes)
+    except ElementTree.ParseError as error:
+        raise ValueError("The Tableau workbook contains invalid XML.") from error
+
+    workbook = next((element for element in root.iter() if local_name(element) == "workbook"), None)
+    if workbook is None:
+        raise ValueError("This file does not contain a Tableau <workbook> definition.")
+
+    unhidden: set[str] = set()
+    for window in section_children(workbook, "windows", "window"):
+        name = attribute(window, "name")
+        if attribute(window, "class").lower() == "worksheet" and name in requested:
+            window.attrib.pop("hidden", None)
+            unhidden.add(name)
+
+    missing = requested - unhidden
+    if missing:
+        names = ", ".join(sorted(missing))
+        raise ValueError(f"Could not unhide Tableau worksheet windows: {names}.")
+
+    updated_xml = ElementTree.tostring(
+        root,
+        encoding="utf-8",
+        xml_declaration=xml_bytes.lstrip().startswith(b"<?xml"),
+    )
+    if data[:4] != b"PK\x03\x04":
+        return updated_xml
+
+    output = BytesIO()
+    with ZipFile(BytesIO(data)) as source, ZipFile(output, "w") as destination:
+        definition = workbook_definition_entry(source)
+        for entry in source.infolist():
+            with destination.open(copy(entry), "w") as target:
+                if entry.filename == definition.filename:
+                    target.write(updated_xml)
+                else:
+                    with source.open(entry) as packaged_file:
+                        shutil.copyfileobj(packaged_file, target)
+    return output.getvalue()
+
+
+def workbook_definition_entry(archive: ZipFile) -> ZipInfo:
+    definitions = [
+        entry
+        for entry in archive.infolist()
+        if entry.filename.lower().endswith(".twb")
+        and "data" not in {part.lower() for part in PurePosixPath(entry.filename).parts}
+        and entry.file_size <= MAX_DEFINITION_BYTES
+    ]
+    definitions.sort(key=lambda entry: (len(PurePosixPath(entry.filename).parts), entry.filename))
+    if not definitions:
+        raise ValueError("No .twb definition was found inside this .twbx archive.")
+    return definitions[0]
 
 
 def parse_worksheet_visualization(

@@ -56,12 +56,23 @@ nao migrate tableau "<workbook-name>" --output "<temporary-migration-json-path>"
 ```
 
 The CLI writes assets to `<temporary-migration-json-stem>-assets` beside the JSON file by default. Pass `--assets-dir "<temporary-assets-path>"` to override that location.
+Do not pass `--export-hidden-worksheets` on the first run. If any selected worksheet asset reports that it was discovered but is hidden, stop and tell the user:
+
+> Hidden worksheets were found. Tableau cannot export them directly. You can either:
+>
+> 1. Unhide and republish them in Tableau, or
+> 2. Allow nao to temporarily publish a visible copy in the same Tableau project, export the hidden worksheets, and delete the copy afterward.
+
+Only after the user explicitly approves the temporary-copy option, rerun the same command with `--export-hidden-worksheets`:
+
+````sh
+nao migrate tableau "<workbook-name>" --export-hidden-worksheets --output "<temporary-migration-json-path>"
 
 2. If the CLI reports duplicate workbook names, rerun it with the exact Tableau project:
 
 ```sh
 nao migrate tableau "<workbook-name>" --project "<project-name>" --output "<temporary-migration-json-path>"
-```
+````
 
 3. If the user requested one dashboard, add `--dashboard "<dashboard-name>"`. The CLI then exports assets, controls, and mappings only for that dashboard.
 4. Read the generated JSON file. Require `version` to be `"1"` and `success` to be `true`; otherwise stop and report its `errors`. Use `workbook.dashboards` for dashboard composition, `workbook.worksheet_visualizations` for parsed visualization metadata including Tableau marks, shelves, encodings, colors, and formatting, `interactions.controls` for normalized visible controls, `interactions.worksheet_mappings` for each worksheet's explicit `effective_filter_ids` and control mappings, and `worksheet_assets` for exported CSV and image paths.
