@@ -2,6 +2,7 @@ import { prepareRestrictedStoryCode } from '@nao/shared/story-viewer-restriction
 import type { RowSecurityBypassStatus } from '@nao/shared/types';
 
 import type { DBSharedStory } from '../db/abstractSchema';
+import * as projectQueries from '../queries/project.queries';
 import type { SharedStoryWithLatest } from '../queries/shared-story.queries';
 import * as sharedStoryQueries from '../queries/shared-story.queries';
 import * as storyQueries from '../queries/story.queries';
@@ -9,6 +10,7 @@ import * as storyFolderQueries from '../queries/story-folder.queries';
 import { withKpiPreviewData } from '../utils/story-query-data';
 import { buildViewerSafeStorySource } from '../utils/story-structure';
 import { extractStorySummary } from '../utils/story-summary';
+import { resolveSeatedProjectRole } from './cloud-billing-access.service';
 import { teardownStoryDelivery } from './story-delivery.service';
 import {
 	getWarehouseRestrictions,
@@ -91,24 +93,52 @@ export async function findReadableSharedStory(
 	return readsAsOwner ? share : null;
 }
 
+type ShareAccessCheck = {
+	id: string;
+	storyId: string;
+	visibility: string;
+	userId: string;
+	ownerUserId?: string | null;
+	chatId?: string | null;
+	projectId: string;
+	rowSecurityBypass?: RowSecurityBypassStatus | null;
+};
+
 /** Standalone stories cannot be rebuilt with restricted warehouse access, so only their owner opens them then. */
-export async function canUserAccessShare(
-	share: {
-		id: string;
-		storyId: string;
-		visibility: string;
-		userId: string;
-		ownerUserId?: string | null;
-		chatId?: string | null;
-		projectId: string;
-		rowSecurityBypass?: RowSecurityBypassStatus | null;
-	},
+export async function canUserAccessShare(share: ShareAccessCheck, userId: string): Promise<boolean> {
+	return canReadShare(share, userId, await isInShareAudience(share, userId));
+}
+
+/** The story page also opens to an admin asked to review a request, which other readers of the share leave out. */
+export async function canOpenSharedStoryPage(share: ShareAccessCheck, userId: string): Promise<boolean> {
+	const canOpen =
+		(await isInShareAudience(share, userId)) ||
+		(await isReviewingRowSecurityBypass(share, share.projectId, userId));
+	return canReadShare(share, userId, canOpen);
+}
+
+/** Admins review a request from the story itself, which they can already read by replaying its chat. */
+export async function isReviewingRowSecurityBypass(
+	share: { rowSecurityBypass?: RowSecurityBypassStatus | null } | null,
+	projectId: string,
 	userId: string,
 ): Promise<boolean> {
-	const canAccessShare =
+	if (share?.rowSecurityBypass !== 'pending') {
+		return false;
+	}
+	const role = await projectQueries.getUserRoleInProject(projectId, userId);
+	return (await resolveSeatedProjectRole(projectId, userId, role)) === 'admin';
+}
+
+async function isInShareAudience(share: ShareAccessCheck, userId: string): Promise<boolean> {
+	return (
 		share.visibility !== 'specific' ||
 		share.userId === userId ||
-		(await sharedStoryQueries.canUserAccessSharedStory(share.id, userId));
+		sharedStoryQueries.canUserAccessSharedStory(share.id, userId)
+	);
+}
+
+async function canReadShare(share: ShareAccessCheck, userId: string, canAccessShare: boolean): Promise<boolean> {
 	if (!canAccessShare || share.chatId || share.ownerUserId === userId) {
 		return canAccessShare;
 	}
