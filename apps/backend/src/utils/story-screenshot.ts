@@ -68,7 +68,9 @@ export function describeBrokenRender(screenshot: Omit<StoryScreenshot, 'image'>)
 		...(screenshot.blank ? ['The first screen is blank.'] : []),
 		...screenshot.runtimeErrors,
 		...screenshot.blockErrors,
-	].map((problem) => problem.slice(0, MAX_REPORTED_ERROR_LENGTH));
+	]
+		.slice(0, MAX_REPORTED_ERRORS)
+		.map((problem) => problem.slice(0, MAX_REPORTED_ERROR_LENGTH));
 }
 
 function collectPageErrors(page: Page): string[] {
