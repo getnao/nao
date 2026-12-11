@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 
 import type { KpiComparison } from '@nao/shared';
 import type { DateFormatSettings } from '@nao/shared/date';
+import { applyTableLayout } from '@nao/shared/query-table';
 import {
 	type ParsedChartBlock,
 	type ParsedTableBlock,
@@ -67,11 +68,15 @@ function tableToMarkdown(table: ParsedTableBlock, { queryData, dateFormat }: Mar
 	if (!query?.columns.length) {
 		return joinBlocks(formatSectionTitle(table.title), '_Table data unavailable._');
 	}
-	const rows = query.data as Record<string, unknown>[];
+	const { columns, columnLabels, rows } = applyTableLayout(
+		query.columns,
+		query.data as Record<string, unknown>[],
+		table,
+	);
 	const lines = [
-		markdownTableRow(query.columns.map(formatColumnLabel)),
-		markdownTableRow(query.columns.map(() => '---')),
-		...rows.map((row) => markdownTableRow(query.columns.map((column) => formatCellValue(row[column], dateFormat)))),
+		markdownTableRow(columns.map((column) => columnLabels[column] ?? formatColumnLabel(column))),
+		markdownTableRow(columns.map(() => '---')),
+		...rows.map((row) => markdownTableRow(columns.map((column) => formatCellValue(row[column], dateFormat)))),
 	];
 	return joinBlocks(formatSectionTitle(table.title), lines.join('\n'));
 }

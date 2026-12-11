@@ -1,11 +1,10 @@
+import { CODE_FENCE_PATTERN } from '@nao/shared/query-table';
 import type { StreamTextTransform, TextStreamPart, ToolSet } from 'ai';
 
 import type { QueryResult } from '../types/tools';
 import { linkMarkdownTable } from './markdown-table-link';
 
 type TextDeltaPart = Extract<TextStreamPart<ToolSet>, { type: 'text-delta' }>;
-
-const FENCE_PATTERN = /^\s*(```|~~~)/;
 
 /**
  * Holds markdown tables back while they stream and swaps each one that shows a query result for a
@@ -74,7 +73,7 @@ function splitHeldBackTables(
 			ready += `${link(tableLines.join('\n'))}\n`;
 			tableLines = [];
 		}
-		if (FENCE_PATTERN.test(line)) {
+		if (CODE_FENCE_PATTERN.test(line)) {
 			isInFence = !isInFence;
 		}
 		ready += `${line}\n`;

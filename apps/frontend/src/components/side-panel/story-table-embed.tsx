@@ -1,8 +1,10 @@
 import { sanitizeConditionalFormats } from '@nao/shared/conditional-formatting';
 import { Code, Pencil } from 'lucide-react';
 import { memo, useMemo, useState } from 'react';
+import { applyTableLayout } from '@nao/shared/query-table';
 import { StoryChartQueryView } from './story-chart-query';
 import { StoryEmbedFallback } from './story-embed-fallback';
+import type { QueryTableRows } from '@nao/shared/query-table';
 import type { ParsedTableBlock } from '@nao/shared/story-segments';
 import type { ReactNode } from 'react';
 import type { StoryQuerySqlSource } from '@/contexts/story-query-sql';
@@ -39,15 +41,13 @@ export const StoryTableEmbed = memo(function StoryTableEmbed({
 		);
 	}
 
-	const rows = sourceData.data as Record<string, unknown>[];
-	const columns = sourceData.columns ?? [];
-
 	return (
-		<StoryTableWithQuery queryId={table.queryId}>
-			{(queryButton) => (
+		<StoryTableWithQuery table={table} columns={sourceData.columns ?? []} rows={sourceData.data}>
+			{({ queryButton, columns, columnLabels, rows }) => (
 				<DataTableCard
 					data={rows}
 					columns={columns}
+					columnLabels={columnLabels}
 					title={table.title}
 					conditionalFormats={table.conditionalFormats}
 					leadingHeader={dragHandlePlacement === 'leading' ? dragHandle : undefined}
@@ -64,15 +64,23 @@ export const StoryTableEmbed = memo(function StoryTableEmbed({
 	);
 });
 
-/** A story table with a button that shows the SQL behind it, when the story can serve its queries. */
+/**
+ * A story table with its columns, sort and limit applied, and a button that shows the SQL behind it when the
+ * story can serve its queries.
+ */
 export function StoryTableWithQuery({
-	queryId,
+	table,
+	columns,
+	rows,
 	children,
 }: {
-	queryId: string;
-	children: (queryButton: ReactNode) => ReactNode;
+	table: ParsedTableBlock;
+	columns: string[];
+	rows: Record<string, unknown>[];
+	children: (view: QueryTableRows & { queryButton: ReactNode }) => ReactNode;
 }) {
 	const source = useStoryTableQuerySource();
+	const shown = useMemo(() => applyTableLayout(columns, rows, table), [columns, rows, table]);
 	const [isShowingQuery, setIsShowingQuery] = useState(false);
 	const queryButton = source ? (
 		<Button
@@ -88,8 +96,8 @@ export function StoryTableWithQuery({
 
 	return (
 		<div className='flex flex-col gap-2'>
-			{children(queryButton)}
-			{isShowingQuery && source && <StoryChartQueryView queryId={queryId} source={source} />}
+			{children({ ...shown, queryButton })}
+			{isShowingQuery && source && <StoryChartQueryView queryId={table.queryId} source={source} />}
 		</div>
 	);
 }
@@ -139,6 +147,9 @@ export function StoryTableEditControls({
 					edit.saveTable(rawTag, {
 						query_id: table.queryId,
 						title: table.title || undefined,
+						columns: table.columns,
+						sort: table.sort,
+						limit: table.limit,
 						conditional_formats: next,
 					})
 				}

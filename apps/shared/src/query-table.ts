@@ -13,7 +13,7 @@ export const QUERY_TABLE_TAG_REGEX = new RegExp(
 const QUERY_TABLE_LINE_PATTERN = new RegExp(
 	`^\\s*(<${QUERY_TABLE_TAG}\\b[^>]*?/?>)(?:\\s*</${QUERY_TABLE_TAG}\\s*>)?\\s*$`,
 );
-const CODE_FENCE_PATTERN = /^\s*(```|~~~)/;
+export const CODE_FENCE_PATTERN = /^\s*(```|~~~)/;
 const ATTRIBUTE_PATTERN = /([\w-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
 const LIST_SEPARATOR = ',';
 const LABEL_SEPARATOR = ':';
@@ -64,23 +64,38 @@ export function parseQueryTableTag(tag: string): QueryTable | null {
 	if (!queryId) {
 		return null;
 	}
-	return compactQueryTable({
+	return compact({
 		query_id: queryId,
 		title: attributes.title?.trim() || undefined,
+		...parseTableLayoutAttributes(attributes),
+		conditional_formats: parseFormats(attributes.formatting),
+	});
+}
+
+/** The columns, sort and limit written as tag attributes, shared by the chat and story table tags. */
+export function parseTableLayoutAttributes(attributes: Record<string, string | undefined>): TableLayout {
+	return compact({
 		columns: parseColumns(attributes.columns),
 		sort: parseSort(attributes.sort),
 		limit: parseLimit(attributes.limit),
-		conditional_formats: parseFormats(attributes.formatting),
 	});
+}
+
+/** The attribute values of a table layout, unescaped, in the order tags write them. */
+export function formatTableLayoutAttributes(layout: TableLayout): [string, string][] {
+	const attributes: [string, string | undefined][] = [
+		['columns', layout.columns?.map(formatColumn).join(`${LIST_SEPARATOR} `)],
+		['sort', layout.sort && `${encodeListValue(layout.sort.column)}${LABEL_SEPARATOR}${layout.sort.direction}`],
+		['limit', layout.limit?.toString()],
+	];
+	return attributes.filter((attribute): attribute is [string, string] => Boolean(attribute[1]));
 }
 
 export function formatQueryTableTag(table: QueryTable): string {
 	const attributes: [string, string | undefined][] = [
 		['query_id', table.query_id],
 		['title', table.title],
-		['columns', table.columns?.map(formatColumn).join(`${LIST_SEPARATOR} `)],
-		['sort', table.sort && `${encodeListValue(table.sort.column)}${LABEL_SEPARATOR}${table.sort.direction}`],
-		['limit', table.limit?.toString()],
+		...formatTableLayoutAttributes(table),
 		['formatting', hasFormats(table.conditional_formats) ? JSON.stringify(table.conditional_formats) : undefined],
 	];
 	const written = attributes
@@ -199,8 +214,8 @@ function parseFormats(value: string | undefined): displayChart.ColumnConditional
 	}
 }
 
-function compactQueryTable(table: QueryTable): QueryTable {
-	return Object.fromEntries(Object.entries(table).filter(([, value]) => value !== undefined)) as QueryTable;
+function compact<T extends object>(value: T): T {
+	return Object.fromEntries(Object.entries(value).filter(([, entry]) => entry !== undefined)) as T;
 }
 
 function hasFormats(formats: displayChart.ColumnConditionalFormats | undefined): boolean {

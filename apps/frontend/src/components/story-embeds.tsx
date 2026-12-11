@@ -309,17 +309,18 @@ export const StoryTableEmbed = memo(function StoryTableEmbed({
 	const columns = resolvedResult.columns ?? [];
 	return (
 		<EmbedRefreshing isRefreshing={showRefreshing}>
-			<StoryTableWithQuery queryId={table.queryId}>
-				{(queryButton) => (
+			<StoryTableWithQuery table={table} columns={columns} rows={resolvedResult.data}>
+				{(shown) => (
 					<DataTableCard
-						data={resolvedResult.data}
-						columns={columns}
+						data={shown.rows}
+						columns={shown.columns}
+						columnLabels={shown.columnLabels}
 						title={table.title}
 						conditionalFormats={table.conditionalFormats}
 						headerActions={
 							<>
-								{queryButton}
-								<StoryTableEditControls table={table} data={resolvedResult.data} columns={columns} />
+								{shown.queryButton}
+								<StoryTableEditControls table={table} data={shown.rows} columns={shown.columns} />
 							</>
 						}
 					/>

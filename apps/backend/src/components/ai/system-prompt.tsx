@@ -320,14 +320,15 @@ export function SystemPrompt({
 				</ListItem>
 				{queryTablesEnabled && (
 					<ListItem>
-						To show rows of a query result as a table, write a <Bold>{`<${QUERY_TABLE_TAG}>`}</Bold> tag on
-						its own line instead of a markdown table, e.g.{' '}
+						To show rows of a query result as a table in your answer, write a{' '}
+						<Bold>{`<${QUERY_TABLE_TAG}>`}</Bold> tag on its own line instead of a markdown table, e.g.{' '}
 						{`<${QUERY_TABLE_TAG} query_id="query_ab12" title="Revenue by region" columns="region:Region, revenue_eur:Revenue (€)" sort="revenue_eur:desc" limit="10" />`}
 						. The table is drawn from the result and the user can edit it, so{' '}
 						<Bold>never copy query rows into a markdown table</Bold>. Optional attributes: columns lists the
 						columns to show in order, each as column or column:Header; sort is column:asc or column:desc;
 						limit keeps the first rows. When a table combines several results, write one query that returns
-						it. Markdown tables are only for content that does not come from a query.
+						it. Markdown tables are only for content that does not come from a query. Inside a story, use
+						the story's own table block instead, with the same attributes.
 					</ListItem>
 				)}
 				<ListItem>

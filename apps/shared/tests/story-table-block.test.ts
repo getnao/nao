@@ -44,6 +44,24 @@ describe('buildStoryTableBlock', () => {
 		expect(table?.type === 'table' && table.table.conditionalFormats).toEqual(conditionalFormats);
 	});
 
+	it('keeps the columns, headers with quotes and separators, sort and limit through build → split → parse', () => {
+		const block = buildStoryTableBlock({
+			query_id: 'query_l',
+			columns: [{ key: 'region', label: 'Region "zone", code: x' }, { key: 'revenue' }],
+			sort: { column: 'revenue', direction: 'desc' },
+			limit: 5,
+		});
+
+		const segments = splitCodeIntoSegments(`Intro\n\n${block}\n\nOutro`);
+		const table = segments.find((segment) => segment.type === 'table');
+		expect(table?.type === 'table' && table.table).toMatchObject({
+			queryId: 'query_l',
+			columns: [{ key: 'region', label: 'Region "zone", code: x' }, { key: 'revenue' }],
+			sort: { column: 'revenue', direction: 'desc' },
+			limit: 5,
+		});
+	});
+
 	it('omits the formatting attribute when there are no rules', () => {
 		const block = buildStoryTableBlock({ query_id: 'query_x', title: 'Plain' });
 		expect(block).not.toContain('formatting=');

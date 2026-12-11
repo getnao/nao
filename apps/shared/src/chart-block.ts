@@ -1,3 +1,4 @@
+import { formatTableLayoutAttributes, type TableLayout } from './query-table';
 import type { StoryFilterType, StoryFilterValueType } from './sql-template';
 import type * as displayChart from './tools/display-chart';
 import type * as displayMap from './tools/display-map';
@@ -68,16 +69,20 @@ export function buildStoryChartBlock(input: StoryChartBlockInput): string {
 	return `<chart query_id="${escapeDoubleQuotedStoryAttr(input.query_id)}" chart_type="${escapeDoubleQuotedStoryAttr(input.chart_type)}"${xAxisKeyAttr}${xAxisTypeAttr}${xLabelAttr}${yMinAttr}${yMaxAttr}${yLabelAttr}${yRightMinAttr}${yRightMaxAttr}${yRightLabelAttr} series='${seriesJson}'${titleAttr}${dataLabelsAttr}${showLegendAttr}${comparisonModeAttr}${hideTotalAttr}${breakdownKeyAttr}${breakdownLimitAttr}${heightAttr} />`;
 }
 
-export type StoryTableBlockInput = Pick<displayChart.TableInput, 'query_id' | 'title' | 'conditional_formats'>;
+export type StoryTableBlockInput = Pick<displayChart.TableInput, 'query_id' | 'title' | 'conditional_formats'> &
+	TableLayout;
 
 export function buildStoryTableBlock(input: StoryTableBlockInput): string {
 	const titleAttr =
 		input.title != null && input.title !== '' ? ` title="${escapeDoubleQuotedStoryAttr(input.title)}"` : '';
+	const layoutAttrs = formatTableLayoutAttributes(input)
+		.map(([name, value]) => ` ${name}="${escapeDoubleQuotedStoryAttr(value)}"`)
+		.join('');
 	const formattingAttr =
 		input.conditional_formats && Object.keys(input.conditional_formats).length > 0
 			? ` formatting='${escapeSingleQuotedStoryAttr(JSON.stringify(input.conditional_formats))}'`
 			: '';
-	return `<table query_id="${escapeDoubleQuotedStoryAttr(input.query_id)}"${titleAttr}${formattingAttr} />`;
+	return `<table query_id="${escapeDoubleQuotedStoryAttr(input.query_id)}"${titleAttr}${layoutAttrs}${formattingAttr} />`;
 }
 
 export type StoryMapBlockInput = Pick<

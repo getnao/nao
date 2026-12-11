@@ -267,6 +267,29 @@ export async function getLatestSqlQueryDataByChats(
 	return dataByChat;
 }
 
+/** The rows of every query the chat ran, by query id, oldest first; a query run again keeps its latest rows. */
+export async function getQueryResultsInChat(
+	chatId: string,
+): Promise<Map<string, { columns: string[]; data: Record<string, unknown>[] }>> {
+	const parts = await db
+		.select({ toolOutput: s.messagePart.toolOutput })
+		.from(s.messagePart)
+		.innerJoin(s.chatMessage, eq(s.messagePart.messageId, s.chatMessage.id))
+		.where(and(eq(s.chatMessage.chatId, chatId), isNull(s.chatMessage.supersededAt), isQueryToolPart()))
+		.orderBy(asc(s.chatMessage.createdAt), asc(s.messagePart.createdAt), asc(s.messagePart.order))
+		.execute();
+
+	const results = new Map<string, { columns: string[]; data: Record<string, unknown>[] }>();
+	for (const part of parts) {
+		const output = part.toolOutput as { id?: string; data?: Record<string, unknown>[]; columns?: string[] } | null;
+		if (output?.id && output.data && output.columns) {
+			results.delete(output.id);
+			results.set(output.id, { columns: output.columns, data: output.data });
+		}
+	}
+	return results;
+}
+
 async function loadLatestExecuteSqlParts(chatIds: string[], queryIds: Set<string>) {
 	return db
 		.select({

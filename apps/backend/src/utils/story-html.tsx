@@ -67,6 +67,7 @@ import {
 	formatDateValue,
 	resolveDateFormatPattern,
 } from '@nao/shared/date';
+import { applyTableLayout } from '@nao/shared/query-table';
 import { STORY_MAP_TILE_LAYERS } from '@nao/shared/story-map-tiles';
 import type { ParsedChartBlock, ParsedMapBlock, ParsedTableBlock, Segment } from '@nao/shared/story-segments';
 import {
@@ -861,8 +862,11 @@ function TableBlock({ table, queryData }: { table: ParsedTableBlock; queryData: 
 		return <Placeholder label={table.title || 'Table'} message='Data unavailable' />;
 	}
 
-	const { columns } = qd;
-	const allRows = qd.data as Record<string, unknown>[];
+	const {
+		columns,
+		columnLabels,
+		rows: allRows,
+	} = applyTableLayout(qd.columns, qd.data as Record<string, unknown>[], table);
 	const truncated = allRows.length > MAX_TABLE_ROWS;
 	const rows = truncated ? allRows.slice(0, MAX_TABLE_ROWS) : allRows;
 	const numericCols = new Set(columns.filter((c) => isNumericColumn(allRows, c)));
@@ -907,7 +911,7 @@ function TableBlock({ table, queryData }: { table: ParsedTableBlock; queryData: 
 						<tr>
 							{columns.map((col) => (
 								<th key={col} style={thStyle(col)}>
-									{col}
+									{columnLabels[col] ?? col}
 								</th>
 							))}
 						</tr>

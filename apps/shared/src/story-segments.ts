@@ -1,5 +1,6 @@
 import { buildStoryTableBlock, type StoryChartBlockInput } from './chart-block';
 import { type ColumnConditionalFormats, sanitizeConditionalFormats } from './conditional-formatting';
+import { parseTableLayoutAttributes, type TableLayout } from './query-table';
 import {
 	STORY_FILTER_ID_REGEX,
 	STORY_FILTER_TYPES,
@@ -48,7 +49,7 @@ export interface ParsedChartBlock {
 	rawTag?: string;
 }
 
-export interface ParsedTableBlock {
+export interface ParsedTableBlock extends TableLayout {
 	queryId: string;
 	title: string;
 	conditionalFormats?: ColumnConditionalFormats;
@@ -238,6 +239,7 @@ export function parseTableBlock(attrString: string): ParsedTableBlock | null {
 		queryId: attrs.query_id,
 		title: attrs.title || '',
 		conditionalFormats: parseConditionalFormats(attrs.formatting),
+		...parseTableLayoutAttributes(attrs),
 	};
 }
 
@@ -541,6 +543,7 @@ export function injectTableFormatting(
 		return buildStoryTableBlock({
 			query_id: attrs.query_id,
 			title: attrs.title || undefined,
+			...parseTableLayoutAttributes(attrs),
 			conditional_formats: conditionalFormats,
 		});
 	});

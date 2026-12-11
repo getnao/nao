@@ -1,4 +1,10 @@
-import { formatQueryTableTag, type QueryTable, type TableColumn, type TableSort } from '@nao/shared/query-table';
+import {
+	CODE_FENCE_PATTERN,
+	formatQueryTableTag,
+	type QueryTable,
+	type TableColumn,
+	type TableSort,
+} from '@nao/shared/query-table';
 import { formatColumnLabel, sortTableRows } from '@nao/shared/story-table-utils';
 
 import type { QueryResult } from '../types/tools';
@@ -37,6 +43,42 @@ const MIN_LINKED_CELLS = 2;
  * when no query result holds every cell. Rounded numbers match; a row or column the result lacks does not.
  */
 export function linkMarkdownTable(markdown: string, queryResults: Map<string, QueryResult>): string | null {
+	const table = matchMarkdownTable(markdown, queryResults);
+	return table && formatQueryTableTag(table);
+}
+
+/** Swaps every markdown table of a finished text that shows a query result, outside code fences. */
+export function linkMarkdownTablesInText(
+	text: string,
+	queryResults: Map<string, QueryResult>,
+	formatTable: (table: QueryTable) => string,
+): string {
+	const output: string[] = [];
+	let tableLines: string[] = [];
+	let isInFence = false;
+	const flushTable = () => {
+		const table = tableLines.length > 0 ? matchMarkdownTable(tableLines.join('\n'), queryResults) : null;
+		output.push(...(table ? [formatTable(table)] : tableLines));
+		tableLines = [];
+	};
+
+	for (const line of text.split('\n')) {
+		if (!isInFence && line.trimStart().startsWith('|')) {
+			tableLines.push(line);
+			continue;
+		}
+		flushTable();
+		if (CODE_FENCE_PATTERN.test(line)) {
+			isInFence = !isInFence;
+		}
+		output.push(line);
+	}
+	flushTable();
+	return output.join('\n');
+}
+
+/** The query result a markdown table shows, with the layout it shows it in, or null. */
+export function matchMarkdownTable(markdown: string, queryResults: Map<string, QueryResult>): QueryTable | null {
 	const table = parseMarkdownTable(markdown);
 	if (!table || table.rows.length * table.headers.length < MIN_LINKED_CELLS) {
 		return null;
@@ -45,7 +87,7 @@ export function linkMarkdownTable(markdown: string, queryResults: Map<string, Qu
 	for (const [queryId, result] of [...queryResults.entries()].reverse()) {
 		const layout = result.accessDenied ? null : matchQueryResult(table, result);
 		if (layout) {
-			return formatQueryTableTag({ query_id: queryId, ...layout });
+			return { query_id: queryId, ...layout };
 		}
 	}
 	return null;
