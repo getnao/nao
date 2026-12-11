@@ -4,7 +4,8 @@ import type { QueryTable } from '@nao/shared/query-table';
 
 import type { UIMessage, UIMessagePart, UIToolPart } from '@nao/backend/chat';
 
-type QueryResults = Map<string, { columns: string[]; data: Record<string, unknown>[] }>;
+type QueryResult = { columns: string[]; data: Record<string, unknown>[]; is_preview?: boolean };
+type QueryResults = Map<string, QueryResult>;
 
 const QUERY_RESULT_PART_TYPES = new Set(['tool-execute_sql', 'tool-execute_semantic_query']);
 const BLOCK_SEPARATOR = '\n\n';
@@ -109,9 +110,14 @@ function serializePart(part: UIMessagePart, options: SerializeOptions, queryResu
 
 function serializeQueryTable(table: QueryTable, queryResults: QueryResults): string {
 	const result = queryResults.get(table.query_id);
-	return result
+	return result && holdsTableRows(table, result)
 		? queryTableToMarkdown(table, result.columns, result.data)
 		: `*Table: ${table.title ?? table.query_id}*`;
+}
+
+/** A large result only holds its first rows, which give the table's rows when it keeps them in order. */
+function holdsTableRows(table: QueryTable, result: QueryResult): boolean {
+	return !result.is_preview || (!table.sort && table.limit !== undefined && table.limit <= result.data.length);
 }
 
 /** Rows of every query the messages ran, by query id; pages read later do not replace them. */
@@ -126,7 +132,7 @@ function collectQueryResults(messages: UIMessage[]): QueryResults {
 	return results;
 }
 
-function isQueryOutput(output: unknown): output is { id: string; columns: string[]; data: Record<string, unknown>[] } {
+function isQueryOutput(output: unknown): output is QueryResult & { id: string } {
 	if (!output || typeof output !== 'object') {
 		return false;
 	}
