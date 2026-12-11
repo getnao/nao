@@ -21,6 +21,8 @@ import {
 import s, { type DBSharedStory } from '../db/abstractSchema';
 import { db, type DBExecutor, type DBTransaction } from '../db/db';
 import dbConfig, { Dialect } from '../db/dbConfig';
+import { rows, runStepsInTransaction, type Steps, write } from '../db/query-steps';
+import { databaseNow, databaseTimeIn } from './database-time';
 import * as executeSqlQueries from './execute-sql.queries';
 import { listLockedUserGroupIds, listLockedUserGroupIdsOfMember } from './locked-user-groups';
 
@@ -432,6 +434,7 @@ export async function addSharedStoryAllowedUsers(sharedStoryId: string, userIds:
 
 export type SharedStoryUserGrant = { id: string; name: string; email: string; role: ShareRole };
 export type SharedStoryGroupGrant = { id: string; name: string; memberCount: number; role: ShareRole };
+export type SharedStoryGuestGrant = { id: string; email: string };
 
 export async function listSharedStoryUserGrants(sharedStoryId: string): Promise<SharedStoryUserGrant[]> {
 	return db
@@ -649,13 +652,206 @@ export async function deleteSharedStory(id: string): Promise<void> {
 	await db.delete(s.sharedStory).where(eq(s.sharedStory.id, id)).execute();
 }
 
-export async function deleteProjectWideSharedStory(id: string): Promise<boolean> {
+export async function listSharedStoryGuests(sharedStoryId: string): Promise<SharedStoryGuestGrant[]> {
+	return db
+		.select({ id: s.sharedStoryGuest.id, email: s.sharedStoryGuest.email })
+		.from(s.sharedStoryGuest)
+		.where(and(eq(s.sharedStoryGuest.sharedStoryId, sharedStoryId), isNull(s.sharedStoryGuest.revokedAt)))
+		.orderBy(s.sharedStoryGuest.email)
+		.execute();
+}
+
+/** Guests are invited one by one, so a share still holding an active guest invite is never deleted as empty. */
+export const sharedStoryHasActiveGuests = sql`exists (select 1 from ${s.sharedStoryGuest} where ${s.sharedStoryGuest.sharedStoryId} = ${s.sharedStory.id} and ${s.sharedStoryGuest.revokedAt} is null)`;
+
+/** The project-wide shares guests hold stop reaching the project instead of being deleted, with their invites kept. */
+export function* narrowProjectWideSharesWithGuests(where: SQL): Steps<string[]> {
+	const narrowed = yield* rows((executor) =>
+		executor
+			.update(s.sharedStory)
+			.set({ visibility: 'specific' })
+			.where(and(where, eq(s.sharedStory.visibility, 'project'), sharedStoryHasActiveGuests))
+			.returning({ id: s.sharedStory.id, storyId: s.sharedStory.storyId }),
+	);
+	const shareIds = narrowed.map((share) => share.id);
+	if (shareIds.length > 0) {
+		yield* write((executor) =>
+			executor.delete(s.sharedStoryAccess).where(inArray(s.sharedStoryAccess.sharedStoryId, shareIds)),
+		);
+		yield* write((executor) =>
+			executor.delete(s.sharedStoryGroupAccess).where(inArray(s.sharedStoryGroupAccess.sharedStoryId, shareIds)),
+		);
+	}
+	return narrowed.map((share) => share.storyId);
+}
+
+export async function listKnownGuestEmailsForUser(projectId: string, userId: string): Promise<string[]> {
+	const rows = await db
+		.selectDistinct({ email: s.sharedStoryGuest.email })
+		.from(s.sharedStoryGuest)
+		.innerJoin(s.sharedStory, eq(s.sharedStory.id, s.sharedStoryGuest.sharedStoryId))
+		.where(and(eq(s.sharedStory.projectId, projectId), eq(s.sharedStoryGuest.invitedByUserId, userId)))
+		.orderBy(s.sharedStoryGuest.email)
+		.execute();
+	return rows.map((row) => row.email);
+}
+
+export async function getSharedStoryGuest(guestId: string) {
+	const [row] = await db
+		.select({
+			id: s.sharedStoryGuest.id,
+			email: s.sharedStoryGuest.email,
+			sharedStoryId: s.sharedStoryGuest.sharedStoryId,
+			storyId: s.sharedStory.storyId,
+			projectId: s.sharedStory.projectId,
+		})
+		.from(s.sharedStoryGuest)
+		.innerJoin(s.sharedStory, eq(s.sharedStory.id, s.sharedStoryGuest.sharedStoryId))
+		.where(and(eq(s.sharedStoryGuest.id, guestId), isNull(s.sharedStoryGuest.revokedAt)))
+		.limit(1)
+		.execute();
+	return row ?? null;
+}
+
+/** Keeps guest rows so they can be invited again, and returns who was added or restored so they can be emailed. */
+export async function replaceSharedStoryGuests(
+	sharedStoryId: string,
+	emails: string[],
+	invitedByUserId?: string,
+): Promise<{ id: string; email: string }[]> {
+	const wanted = [...new Set(emails.map((email) => email.trim().toLowerCase()).filter(Boolean))];
+	return db.transaction(async (tx) => {
+		const current = await tx
+			.select({
+				id: s.sharedStoryGuest.id,
+				email: s.sharedStoryGuest.email,
+				revokedAt: s.sharedStoryGuest.revokedAt,
+				invitedByUserId: s.sharedStoryGuest.invitedByUserId,
+			})
+			.from(s.sharedStoryGuest)
+			.where(eq(s.sharedStoryGuest.sharedStoryId, sharedStoryId))
+			.execute();
+		const wantedSet = new Set(wanted);
+		const currentByEmail = new Map(current.map((guest) => [guest.email, guest]));
+		const revokedIds = current
+			.filter((guest) => !wantedSet.has(guest.email) && guest.revokedAt === null)
+			.map((guest) => guest.id);
+		await revokeGuests(tx, revokedIds);
+		const added: { id: string; email: string }[] = [];
+		for (const email of wanted) {
+			const existing = currentByEmail.get(email);
+			if (existing && existing.revokedAt === null) {
+				continue;
+			}
+			if (existing) {
+				await tx.delete(s.sharedStoryGuest).where(eq(s.sharedStoryGuest.id, existing.id)).execute();
+			}
+			const [created] = await tx
+				.insert(s.sharedStoryGuest)
+				.values({
+					sharedStoryId,
+					email,
+					invitedByUserId: invitedByUserId ?? existing?.invitedByUserId,
+				})
+				.returning()
+				.execute();
+			added.push({ id: created.id, email: created.email });
+		}
+		return added;
+	});
+}
+
+export async function revokeSharedStoryGuests(ids: string[]): Promise<void> {
+	await revokeGuests(db, ids);
+}
+
+async function revokeGuests(executor: DBExecutor, ids: string[]): Promise<void> {
+	if (ids.length === 0) {
+		return;
+	}
+	await executor
+		.delete(s.sharedStoryGuestChallenge)
+		.where(inArray(s.sharedStoryGuestChallenge.guestId, ids))
+		.execute();
+	await executor
+		.update(s.sharedStoryGuest)
+		.set({ revokedAt: new Date() })
+		.where(inArray(s.sharedStoryGuest.id, ids))
+		.execute();
+}
+
+/**
+ * Replaces the guest's code unless the current one is younger than `resendAfterMs`, judged on the database clock so
+ * every backend instance shares the wait. Tells whether a new code was stored.
+ */
+export async function replaceSharedStoryGuestChallenge(
+	guestId: string,
+	challenge: { codeHash: string; expiresAt: Date; resendAfterMs: number },
+): Promise<boolean> {
+	const stored = await db
+		.insert(s.sharedStoryGuestChallenge)
+		.values({
+			guestId,
+			codeHash: challenge.codeHash,
+			expiresAt: challenge.expiresAt,
+			attemptCount: 0,
+		})
+		.onConflictDoUpdate({
+			target: s.sharedStoryGuestChallenge.guestId,
+			set: {
+				codeHash: challenge.codeHash,
+				expiresAt: challenge.expiresAt,
+				attemptCount: 0,
+				createdAt: databaseNow,
+			},
+			setWhere: sql`${s.sharedStoryGuestChallenge.createdAt} <= ${databaseTimeIn(-challenge.resendAfterMs)}`,
+		})
+		.returning({ guestId: s.sharedStoryGuestChallenge.guestId })
+		.execute();
+	return stored.length > 0;
+}
+
+/** Counts the attempt and reads the code it is checked against in one write, so two attempts never see the same count. */
+export async function incrementSharedStoryGuestChallengeAttempts(guestId: string) {
+	const [row] = await db
+		.update(s.sharedStoryGuestChallenge)
+		.set({ attemptCount: sql`${s.sharedStoryGuestChallenge.attemptCount} + 1` })
+		.where(eq(s.sharedStoryGuestChallenge.guestId, guestId))
+		.returning({
+			codeHash: s.sharedStoryGuestChallenge.codeHash,
+			expiresAt: s.sharedStoryGuestChallenge.expiresAt,
+			attemptCount: s.sharedStoryGuestChallenge.attemptCount,
+		})
+		.execute();
+	return row ?? null;
+}
+
+/** Only deletes the code that was read, never a newer one, and tells whether this call is the one that consumed it. */
+export async function deleteSharedStoryGuestChallenge(guestId: string, codeHash: string): Promise<boolean> {
 	const deleted = await db
-		.delete(s.sharedStory)
-		.where(and(eq(s.sharedStory.id, id), eq(s.sharedStory.visibility, 'project')))
-		.returning({ id: s.sharedStory.id })
+		.delete(s.sharedStoryGuestChallenge)
+		.where(
+			and(eq(s.sharedStoryGuestChallenge.guestId, guestId), eq(s.sharedStoryGuestChallenge.codeHash, codeHash)),
+		)
+		.returning({ guestId: s.sharedStoryGuestChallenge.guestId })
 		.execute();
 	return deleted.length > 0;
+}
+
+/** Tells whether the share stopped reaching the whole project, deleted or narrowed to the guests it holds. */
+export async function revokeProjectWideSharedStory(id: string): Promise<boolean> {
+	return runStepsInTransaction(function* () {
+		if ((yield* narrowProjectWideSharesWithGuests(eq(s.sharedStory.id, id))).length > 0) {
+			return true;
+		}
+		const deleted = yield* rows((executor) =>
+			executor
+				.delete(s.sharedStory)
+				.where(and(eq(s.sharedStory.id, id), eq(s.sharedStory.visibility, 'project')))
+				.returning({ id: s.sharedStory.id }),
+		);
+		return deleted.length > 0;
+	});
 }
 
 export async function listProjectWideSharedStories(

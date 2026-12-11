@@ -113,10 +113,13 @@ export async function unshareStory(share: StoryShare): Promise<void> {
 	await makeStoryPrivate(share);
 }
 
-/** Keeps the share if it was limited to specific people after being listed for revocation. */
+/**
+ * Keeps the share if it was limited to specific people after being listed for revocation, and narrows it to its
+ * guests if it holds any.
+ */
 export async function unshareProjectWideStory(share: StoryShare): Promise<void> {
 	await teardownStoryDelivery(share.storyId);
-	if (await sharedStoryQueries.deleteProjectWideSharedStory(share.id)) {
+	if (await sharedStoryQueries.revokeProjectWideSharedStory(share.id)) {
 		await makeStoryPrivate(share);
 	}
 }

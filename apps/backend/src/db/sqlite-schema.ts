@@ -1244,6 +1244,37 @@ export const sharedStoryGroupAccess = sqliteTable(
 	],
 );
 
+export const sharedStoryGuest = sqliteTable(
+	'shared_story_guest',
+	{
+		id: text('id')
+			.$defaultFn(() => crypto.randomUUID())
+			.primaryKey(),
+		sharedStoryId: text('shared_story_id')
+			.notNull()
+			.references(() => sharedStory.id, { onDelete: 'cascade' }),
+		email: text('email').notNull(),
+		invitedByUserId: text('invited_by_user_id').references(() => user.id, { onDelete: 'set null' }),
+		revokedAt: integer('revoked_at', { mode: 'timestamp_ms' }),
+		createdAt: integer('created_at', { mode: 'timestamp_ms' })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+	},
+	(t) => [uniqueIndex('shared_story_guest_share_email_unique').on(t.sharedStoryId, t.email)],
+);
+
+export const sharedStoryGuestChallenge = sqliteTable('shared_story_guest_challenge', {
+	guestId: text('guest_id')
+		.primaryKey()
+		.references(() => sharedStoryGuest.id, { onDelete: 'cascade' }),
+	codeHash: text('code_hash').notNull(),
+	expiresAt: integer('expires_at', { mode: 'timestamp_ms' }).notNull(),
+	attemptCount: integer('attempt_count').default(0).notNull(),
+	createdAt: integer('created_at', { mode: 'timestamp_ms' })
+		.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+		.notNull(),
+});
+
 export const projectSavedPrompt = sqliteTable(
 	'project_saved_prompt',
 	{

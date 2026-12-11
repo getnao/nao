@@ -31,7 +31,7 @@ import {
 } from '@/hooks/use-share-dialog';
 import { useShareTarget } from '@/hooks/use-share-target';
 import { useSession } from '@/lib/auth-client';
-import { shareSubjectKey } from '@/lib/share-access';
+import { guestShareCandidate, shareSubjectKey } from '@/lib/share-access';
 import {
 	createShareDraft,
 	fitDraftToFolder,
@@ -148,6 +148,15 @@ function ShareDialogBody({
 		excludedKeys,
 		enabled: model.canManage,
 	});
+	const candidatesWithGuests = useMemo(() => {
+		const keys = new Set(candidates.map((candidate) => candidate.key));
+		return [
+			...candidates,
+			...model.knownGuestEmails
+				.filter((email) => !keys.has(shareSubjectKey('guest', email)))
+				.map((email) => guestShareCandidate(email)),
+		];
+	}, [candidates, model.knownGuestEmails]);
 	const folder = useShareFolder(model, draft, {
 		currentUserId: session?.user?.id,
 		candidates,
@@ -186,13 +195,14 @@ function ShareDialogBody({
 				currentUserId={session?.user?.id}
 				draft={draft}
 				onDraftChange={setEditedDraft}
-				candidates={candidates}
+				candidates={candidatesWithGuests}
 				isLoadingCandidates={isLoading}
 				emptyMessage={audience.emptyMessage}
 				withRoles={model.withRoles}
 				canManage={model.canManage}
 				canShareToProject={audience.canShareToProject}
 				canNotify={canNotify}
+				canInviteGuests={model.canInviteGuests}
 				notify={notify}
 				onNotifyChange={setNotify}
 				ownerCandidates={ownerCandidates}

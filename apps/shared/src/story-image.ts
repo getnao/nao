@@ -45,6 +45,7 @@ const IMAGE_CALL_PATTERN = /\bImage\b|\.image\(/;
 const TEMPLATE_EXPRESSION_PATTERN = /\$\{([^}]*)\}/;
 const ROW_FIELD_PATTERN = /^\s*[A-Za-z_$][\w$]*(?:\??\.[A-Za-z_$][\w$]*)*\s*$/;
 const ROW_FIELD_SEPARATOR = /\??\./;
+const PROPERTY_ACCESS_PATTERN = /\??\.\s*([A-Za-z_$][\w$]*)/g;
 
 type StoryRow = Record<string, unknown>;
 
@@ -96,6 +97,33 @@ export function findStoryImageTemplates(code: string[]): string[] {
 	const direct = code.flatMap((text) => [...text.matchAll(DIRECT_IMAGE_SOURCE_PATTERN)].map((match) => match[2]));
 	const named = code.flatMap(templatesInCode).filter((template) => storyImageMediaTypeFromPath(template) !== null);
 	return [...new Set([...direct, ...named])].filter((source) => source.includes('${'));
+}
+
+/**
+ * A template computing its link, like `${encodeURIComponent(row.key)}`, only resolves when the story runs, so a link
+ * counts when one row fills every expression from the columns that expression names, as written or URL-encoded.
+ */
+export function isStoryImageFilledFromRows(
+	src: string,
+	templates: string[],
+	queries: Record<string, StoryQueryResult>,
+): boolean {
+	const rows = collectRows(queries);
+	return templates.some((template) => {
+		const literals = templateLiterals(template);
+		const fields = templateExpressions(template).map(expressionFields);
+		if (!src.startsWith(literals[0]) || fields.some((named) => named.length === 0)) {
+			return false;
+		}
+		return rows.some((row) =>
+			matchesFilledTemplate(
+				src,
+				literals[0].length,
+				literals,
+				fields.map((named) => fieldValues(row, named)),
+			),
+		);
+	});
 }
 
 /** Blocked whatever its rows hold: no readable source sits inside or around the folder its fixed start names. */
@@ -175,7 +203,7 @@ function fillTemplateFromRows(template: string, rows: StoryRow[]): string[] {
 	if (parts.length === 1) {
 		return [template];
 	}
-	const literals = parts.filter((_part, index) => index % 2 === 0);
+	const literals = templateLiterals(template);
 	const fields = parts.filter((_part, index) => index % 2 === 1).map(rowField);
 	if (!fields.every((field): field is string => field !== null)) {
 		return [];
@@ -187,6 +215,44 @@ function fillTemplateFromRows(template: string, rows: StoryRow[]): string[] {
 		}
 		return [literals.reduce((source, literal, index) => `${source}${values[index - 1]}${literal}`)];
 	});
+}
+
+function templateLiterals(template: string): string[] {
+	return template.split(TEMPLATE_EXPRESSION_PATTERN).filter((_part, index) => index % 2 === 0);
+}
+
+function templateExpressions(template: string): string[] {
+	return template.split(TEMPLATE_EXPRESSION_PATTERN).filter((_part, index) => index % 2 === 1);
+}
+
+/** The columns an expression reads, like `key` in `encodeURIComponent(row.key)`; a bare variable names no column. */
+function expressionFields(expression: string): string[] {
+	return [...expression.matchAll(PROPERTY_ACCESS_PATTERN)].map((match) => match[1]);
+}
+
+function fieldValues(row: StoryRow, fields: string[]): string[] {
+	return fields.flatMap((field) => {
+		const value = Object.hasOwn(row, field) ? row[field] : undefined;
+		if (!isTemplateValue(value)) {
+			return [];
+		}
+		const text = String(value);
+		return [text, encodeURIComponent(text), encodeURI(text)];
+	});
+}
+
+/** Every value is tried for each expression in turn, so a value holding the next fixed part, like a `/`, still matches. */
+function matchesFilledTemplate(src: string, start: number, literals: string[], values: string[][], index = 0): boolean {
+	if (index === values.length) {
+		return start === src.length;
+	}
+	const next = literals[index + 1];
+	return values[index].some(
+		(value) =>
+			value !== '' &&
+			src.startsWith(`${value}${next}`, start) &&
+			matchesFilledTemplate(src, start + value.length + next.length, literals, values, index + 1),
+	);
 }
 
 function rowField(expression: string): string | null {

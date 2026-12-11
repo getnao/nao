@@ -147,6 +147,16 @@ export const extractStoryMapBoundaryKeys = (sources: string[]): string[] => {
 	return [...keys];
 };
 
+const STORY_MAP_BOUNDARY_LOAD_PATTERN = /\b(?:useMapBoundary|mapBoundary)\s*\(/;
+
+/** A story may pass a boundary key through a variable, so any quoted key in a story that loads boundaries counts. */
+export const storyNamesMapBoundary = (sources: string[], key: string): boolean => {
+	return (
+		sources.some((source) => STORY_MAP_BOUNDARY_LOAD_PATTERN.test(source)) &&
+		sources.some((source) => ["'", '"', '`'].some((quote) => source.includes(`${quote}${key}${quote}`)))
+	);
+};
+
 /** The boundary sets a downloaded story may carry in total, leaving room for the rest of a download capped at 24 MB. */
 export const MAX_STORY_EXPORT_BOUNDARY_BYTES = 12 * 1024 * 1024;
 

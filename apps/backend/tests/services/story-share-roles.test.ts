@@ -1,11 +1,13 @@
 import '../../src/env';
 
+import { TRPCError } from '@trpc/server';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
 import {
 	getSharedStoryByStoryId,
+	getSharedStoryGuest,
 	getSharedStoryInfo,
 	getStoryShareRole,
 	updateSharedStoryGeneralAccess,
@@ -17,6 +19,7 @@ import { getReferenceableStory } from '../../src/queries/story-reference.queries
 import { ensureStoryChat } from '../../src/services/editable-story';
 import { notifySharedItem } from '../../src/services/notification.service';
 import { assertCanShareWith } from '../../src/services/project-sharing.service';
+import { teardownStoryDelivery } from '../../src/services/story-delivery.service';
 import {
 	assertCanManageStoryShare,
 	getStoryShareSettings,
@@ -29,6 +32,10 @@ const mocks = vi.hoisted(() => ({
 	attachChatToStandaloneStory: vi.fn(),
 	storyFolderId: null as string | null,
 	assertStoryNotBeingEdited: vi.fn(),
+	assertCanInviteStoryGuests: vi.fn(),
+	assertProjectAllowsStoryGuests: vi.fn(),
+	canInviteStoryGuests: vi.fn(async () => true),
+	sendStoryGuestInvites: vi.fn(async () => []),
 }));
 
 vi.mock('../../src/db/db', async () => {
@@ -64,6 +71,12 @@ vi.mock('../../src/services/story-folder-access.service', () => ({
 	assertStoryNotBeingEdited: mocks.assertStoryNotBeingEdited,
 }));
 vi.mock('../../src/services/story-delivery.service', () => ({ teardownStoryDelivery: vi.fn() }));
+vi.mock('../../src/services/story-guest.service', () => ({
+	sendStoryGuestInvites: mocks.sendStoryGuestInvites,
+	assertCanInviteStoryGuests: mocks.assertCanInviteStoryGuests,
+	assertProjectAllowsStoryGuests: mocks.assertProjectAllowsStoryGuests,
+	canInviteStoryGuests: mocks.canInviteStoryGuests,
+}));
 vi.mock('../../src/services/standalone-story', () => ({
 	attachChatToStandaloneStory: mocks.attachChatToStandaloneStory,
 }));
@@ -77,6 +90,7 @@ const OUTSIDER_ID = 'roles-outsider';
 const PROJECT_VIEWER_ID = 'roles-project-viewer';
 const GROUP_ID = 'roles-group';
 const STORY_ID = 'roles-story';
+const OTHER_STORY_ID = 'roles-other-story';
 const PRIVATE_FOLDER_ID = 'roles-private-folder';
 const TEAM_FOLDER_ID = 'roles-team-folder';
 
@@ -90,6 +104,11 @@ describe('story edit rights shared through roles', () => {
 		await db.delete(s.storyDelivery);
 		vi.clearAllMocks();
 		mocks.assertStoryNotBeingEdited.mockReset();
+		mocks.assertCanInviteStoryGuests.mockReset();
+		mocks.assertProjectAllowsStoryGuests.mockReset();
+		mocks.sendStoryGuestInvites.mockReset();
+		mocks.sendStoryGuestInvites.mockResolvedValue([]);
+		mocks.canInviteStoryGuests.mockResolvedValue(true);
 		mocks.storyFolderId = PRIVATE_FOLDER_ID;
 	});
 
@@ -338,11 +357,131 @@ describe('story edit rights shared through roles', () => {
 		expect(await getByStoryId(STORY_ID)).toMatchObject({ enabled: true, recipientUserIds: [GROUP_MEMBER_ID] });
 	});
 
-	it('unshares the story when it is limited to nobody', async () => {
-		await save({ visibility: 'project' });
+	it.each([
+		['the whole project', { visibility: 'project' as const }],
+		['guests', { guests: ['client@example.com'] }],
+	])('unshares the story when it goes from %s to nobody', async (_label, shared) => {
+		await save(shared);
 
 		await save({});
 
+		expect(await getSharedStoryInfo(STORY_ID, PROJECT_ID)).toBeNull();
+		expect(teardownStoryDelivery).toHaveBeenCalledWith(STORY_ID);
+	});
+
+	it('keeps an invited email after they are removed so they can be invited again', async () => {
+		await save({ guests: ['client@example.com', 'partner@example.com'] });
+		const { guests } = await getStoryShareSettings(await story(), OWNER);
+		const removed = guests.find((guest) => guest.email === 'client@example.com');
+
+		await save({ guests: ['partner@example.com'] });
+
+		expect(await getStoryShareSettings(await story(), OWNER)).toMatchObject({
+			guests: [expect.objectContaining({ email: 'partner@example.com' })],
+			knownGuestEmails: ['client@example.com', 'partner@example.com'],
+		});
+		expect(await getSharedStoryGuest(removed!.id)).toBeNull();
+	});
+
+	it('keeps a guest off the share when the invite email fails, so saving again can retry', async () => {
+		mocks.sendStoryGuestInvites.mockImplementationOnce(
+			async (guests: Array<{ id: string; email: string }>) => guests,
+		);
+
+		await expect(save({ guests: ['client@example.com'] })).rejects.toMatchObject({
+			code: 'INTERNAL_SERVER_ERROR',
+		});
+		expect(await getStoryShareSettings(await story(), OWNER)).toMatchObject({
+			guests: [],
+			knownGuestEmails: ['client@example.com'],
+		});
+	});
+
+	it('does not persist a guest when the project restricts warehouse rows', async () => {
+		mocks.assertProjectAllowsStoryGuests.mockRejectedValueOnce(
+			new TRPCError({
+				code: 'PRECONDITION_FAILED',
+				message: 'This project restricts warehouse rows, so stories cannot be shared with people outside nao.',
+			}),
+		);
+
+		await expect(save({ guests: ['client@example.com'] })).rejects.toMatchObject({ code: 'PRECONDITION_FAILED' });
+		expect(await getSharedStoryInfo(STORY_ID, PROJECT_ID)).toBeNull();
+	});
+
+	it('suggests guests I invited on my other stories, not guests other people invited', async () => {
+		await save({ users: [editor(EDITOR_ID)], guests: ['client@example.com'] });
+
+		const other = await getStoryById(OTHER_STORY_ID);
+		if (!other) {
+			throw new Error('The other seeded story is missing.');
+		}
+		expect((await getStoryShareSettings(other, OWNER)).knownGuestEmails).toEqual(['client@example.com']);
+		expect(
+			(
+				await getStoryShareSettings(await story(), {
+					id: EDITOR_ID,
+					name: 'Editor',
+					role: 'user',
+					projectId: PROJECT_ID,
+				})
+			).knownGuestEmails,
+		).toEqual([]);
+	});
+
+	it('neither offers guest invites nor suggests past guests when the project cannot invite them', async () => {
+		await save({ guests: ['client@example.com'] });
+		mocks.canInviteStoryGuests.mockResolvedValue(false);
+
+		expect(await getStoryShareSettings(await story(), OWNER)).toMatchObject({
+			canInviteGuests: false,
+			knownGuestEmails: [],
+			guests: [expect.objectContaining({ email: 'client@example.com' })],
+		});
+	});
+
+	it('keeps the share when only an external email is invited', async () => {
+		await save({ guests: ['client@example.com'] });
+
+		const settings = await getStoryShareSettings(await story(), OWNER);
+		expect(settings.guests).toEqual([expect.objectContaining({ email: 'client@example.com' })]);
+		expect(await getSharedStoryInfo(STORY_ID, PROJECT_ID)).not.toBeNull();
+		expect(mocks.assertCanInviteStoryGuests).toHaveBeenCalledWith(
+			expect.objectContaining({ id: OWNER_ID, projectId: PROJECT_ID }),
+		);
+	});
+
+	it('lets the owner keep or remove invited guests after their group loses guest sharing', async () => {
+		await save({ guests: ['client@example.com', 'other@example.com'] });
+		mocks.assertCanInviteStoryGuests.mockRejectedValue(new TRPCError({ code: 'FORBIDDEN', message: 'Blocked.' }));
+
+		await save({ guests: ['client@example.com'] });
+
+		expect((await getStoryShareSettings(await story(), OWNER)).guests).toEqual([
+			expect.objectContaining({ email: 'client@example.com' }),
+		]);
+		await expect(save({ guests: ['client@example.com', 'new@example.com'] })).rejects.toMatchObject({
+			code: 'FORBIDDEN',
+		});
+	});
+
+	it('keeps external invites when the story is shared with the whole project', async () => {
+		await save({ visibility: 'project', guests: ['client@example.com'] });
+
+		const settings = await getStoryShareSettings(await story(), OWNER);
+		expect(settings.visibility).toBe('project');
+		expect(settings.guests).toEqual([expect.objectContaining({ email: 'client@example.com' })]);
+	});
+
+	it('does not persist a guest when email is not set up', async () => {
+		mocks.assertCanInviteStoryGuests.mockImplementation(() => {
+			throw new TRPCError({
+				code: 'PRECONDITION_FAILED',
+				message: 'Set up email before sharing a story with people outside nao.',
+			});
+		});
+
+		await expect(save({ guests: ['client@example.com'] })).rejects.toMatchObject({ code: 'PRECONDITION_FAILED' });
 		expect(await getSharedStoryInfo(STORY_ID, PROJECT_ID)).toBeNull();
 	});
 
@@ -426,4 +565,14 @@ async function seed() {
 	await db
 		.insert(s.storyVersion)
 		.values({ storyId: STORY_ID, version: 1, code: '# Revenue', action: 'create', source: 'assistant' });
+	await db.insert(s.story).values({
+		id: OTHER_STORY_ID,
+		slug: OTHER_STORY_ID,
+		projectId: PROJECT_ID,
+		userId: OWNER_ID,
+		title: 'Other board',
+	});
+	await db
+		.insert(s.storyVersion)
+		.values({ storyId: OTHER_STORY_ID, version: 1, code: '# Other', action: 'create', source: 'assistant' });
 }

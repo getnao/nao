@@ -16,7 +16,9 @@ import {
 	getSharedStoryInfoSqlite,
 	listAdminsSeeingSharedStory,
 	listAdminsSeeingSharedStorySqlite,
+	narrowProjectWideSharesWithGuests,
 	sharedStoryGrantsUser,
+	sharedStoryHasActiveGuests,
 } from './shared-story.queries';
 import { getStoryOwnerId, getStoryOwnerIdSqlite } from './story.queries';
 import * as storyDeliveryQueries from './story-delivery.queries';
@@ -897,9 +899,14 @@ function* propagateShareChange(
 			}
 		}
 	} else {
+		const narrowedToGuests = yield* narrowProjectWideSharesWithGuests(inArray(s.sharedStory.storyId, storyIds));
 		const unsharedProjectWide = yield* rows((executor) => deleteProjectWideShares(storyIds, executor));
 		const unsharedFromGroups = yield* revokeTeamGroups(storyIds, projectId, removedGroupIds);
-		const unsharedStoryIds = [...unsharedProjectWide.map((share) => share.storyId), ...unsharedFromGroups];
+		const unsharedStoryIds = [
+			...narrowedToGuests,
+			...unsharedProjectWide.map((share) => share.storyId),
+			...unsharedFromGroups,
+		];
 		yield* call({
 			sync: (transaction) => storyDeliveryQueries.disableAndResetRecipientsSqlite(unsharedStoryIds, transaction),
 			promise: (executor) => storyDeliveryQueries.disableAndResetRecipients(unsharedStoryIds, executor),
@@ -1065,7 +1072,7 @@ function* createSpecificShare(storyId: string, projectId: string, ownerId: strin
 	return share.id;
 }
 
-/** Leaving a team folder takes the story away from its groups, and unshares it when nobody else is left. */
+/** Leaving a team folder takes the story away from its groups, and unshares it when nobody else, guests included, is left. */
 function* revokeTeamGroups(storyIds: string[], projectId: string, removedGroupIds: string[]): Steps<string[]> {
 	if (removedGroupIds.length === 0) {
 		return [];
@@ -1099,6 +1106,7 @@ function* revokeTeamGroups(storyIds: string[], projectId: string, removedGroupId
 					eq(s.sharedStory.visibility, 'specific'),
 					sql`not exists (select 1 from ${s.sharedStoryAccess} where ${s.sharedStoryAccess.sharedStoryId} = ${s.sharedStory.id})`,
 					sql`not exists (select 1 from ${s.sharedStoryGroupAccess} where ${s.sharedStoryGroupAccess.sharedStoryId} = ${s.sharedStory.id})`,
+					not(sharedStoryHasActiveGuests),
 				),
 			)
 			.returning({ storyId: s.sharedStory.storyId }),

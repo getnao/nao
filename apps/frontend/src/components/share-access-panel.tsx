@@ -1,10 +1,10 @@
+import { ChevronDown, Globe, Loader2, Mail, SearchIcon, Users } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { ChevronDown, Globe, Loader2, SearchIcon, Users } from 'lucide-react';
 import type { ShareRole } from '@nao/shared/types';
 
+import type { TransferCandidate } from '@/components/transfer-ownership-dialog';
 import type { ShareCandidate, ShareOwner } from '@/lib/share-access';
 import type { ShareDraft } from '@/lib/share-draft';
-import type { TransferCandidate } from '@/components/transfer-ownership-dialog';
 import { SHARE_ROLE_LABELS, ShareRoleSelect } from '@/components/share-role-select';
 import { MISSING_TABLE_ACCESS_REASON, NO_ELIGIBLE_RECIPIENT_MESSAGE } from '@/components/transfer-ownership-dialog';
 import { Avatar } from '@/components/ui/avatar';
@@ -19,13 +19,17 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
+import { parseInviteEmail, pendingGuestInvite, rememberShareGuests, shareListSections } from '@/lib/share-access';
 import {
 	findGrant,
+	initialGuestGrantsByVisibility,
 	isProjectOverride,
 	projectMemberRole,
+	rememberGuestGrants,
 	setGrantRole,
 	setProjectMemberRole,
 	setRoleForWholeProject,
+	switchShareVisibility,
 	toggleGrant,
 } from '@/lib/share-draft';
 import { cn } from '@/lib/utils';
@@ -47,12 +51,25 @@ export interface ShareAccessPanelProps {
 	ownerCandidates?: TransferCandidate[];
 	onChangeOwner?: (owner: ShareOwner) => void;
 	roleDescriptions?: Record<ShareRole, string>;
+	canInviteGuests?: boolean;
 	children?: React.ReactNode;
 }
 
 export function ShareAccessPanel(props: ShareAccessPanelProps) {
 	const { draft, onDraftChange, canManage, withRoles, children } = props;
 	const hasNotifyToggle = canManage && props.canNotify;
+	const seenGuests = useSeenGuestCandidates(draft);
+	const [guestGrantsByVisibility, setGuestGrantsByVisibility] = useState(() => initialGuestGrantsByVisibility(draft));
+	const [rememberedDraft, setRememberedDraft] = useState(draft);
+	if (rememberedDraft !== draft) {
+		setRememberedDraft(draft);
+		setGuestGrantsByVisibility((snapshots) => rememberGuestGrants(snapshots, draft));
+	}
+	const candidates = useMemo(() => {
+		const keys = new Set(props.candidates.map((candidate) => candidate.key));
+		return [...props.candidates, ...seenGuests.filter((guest) => !keys.has(guest.key))];
+	}, [props.candidates, seenGuests]);
+	const panel = { ...props, candidates };
 
 	return (
 		<div className='flex flex-col gap-3'>
@@ -60,10 +77,14 @@ export function ShareAccessPanel(props: ShareAccessPanelProps) {
 				draft={draft}
 				canShareToProject={props.canShareToProject}
 				disabled={!canManage}
-				onChange={onDraftChange}
+				onChange={(visibility) => {
+					const next = switchShareVisibility(draft, visibility, guestGrantsByVisibility);
+					setGuestGrantsByVisibility(next.snapshots);
+					onDraftChange(next.draft);
+				}}
 			/>
-			{draft.visibility === 'specific' && <SpecificPeopleList {...props} />}
-			{draft.visibility === 'project' && withRoles && <ProjectMemberList {...props} />}
+			{draft.visibility === 'specific' && <SpecificPeopleList {...panel} />}
+			{draft.visibility === 'project' && withRoles && <ProjectMemberList {...panel} />}
 			{(hasNotifyToggle || children) && (
 				<div className='mt-1 flex flex-col gap-2'>
 					{hasNotifyToggle && (
@@ -88,7 +109,7 @@ function VisibilityCards({
 	draft: ShareDraft;
 	canShareToProject: boolean;
 	disabled: boolean;
-	onChange: (draft: ShareDraft) => void;
+	onChange: (visibility: ShareDraft['visibility']) => void;
 }) {
 	if (!canShareToProject && draft.visibility === 'specific') {
 		return null;
@@ -101,7 +122,7 @@ function VisibilityCards({
 				label='Entire project'
 				description='All project members'
 				disabled={disabled || !canShareToProject}
-				onClick={() => onChange({ ...draft, visibility: 'project' })}
+				onClick={() => onChange('project')}
 			/>
 			<VisibilityCard
 				active={draft.visibility === 'specific'}
@@ -109,7 +130,7 @@ function VisibilityCards({
 				label='Specific people'
 				description='Choose who has access'
 				disabled={disabled}
-				onClick={() => onChange({ ...draft, visibility: 'specific' })}
+				onClick={() => onChange('specific')}
 			/>
 		</div>
 	);
@@ -164,14 +185,20 @@ function SpecificPeopleList({
 	ownerCandidates,
 	onChangeOwner,
 	roleDescriptions,
+	canInviteGuests = false,
 }: ShareAccessPanelProps) {
 	const [defaultRole, setDefaultRole] = useState<ShareRole>('viewer');
+	const [search, setSearch] = useState('');
 	const rows = canManage ? mergeWithGrants(candidates, draft) : draft.grants;
 	const grantCount = draft.grants.length;
+	const invite = canManage && canInviteGuests ? pendingGuestInvite(search, rows) : null;
+	const listRows = invite ? [...rows, invite] : rows;
 
 	return (
 		<SearchableList
-			rows={rows}
+			rows={listRows}
+			search={search}
+			onSearchChange={setSearch}
 			isLoading={canManage && isLoadingCandidates}
 			emptyMessage={canManage ? (emptyMessage ?? 'No other members in this project') : 'Nobody else has access'}
 			header={
@@ -210,21 +237,36 @@ function SpecificPeopleList({
 							canManage
 								? {
 										checked: grant !== undefined,
-										onToggle: () => onDraftChange(toggleGrant(draft, row, defaultRole)),
+										onToggle: () => {
+											onDraftChange(
+												toggleGrant(draft, row, row.kind === 'guest' ? 'viewer' : defaultRole),
+											);
+											if (
+												row.kind === 'guest' &&
+												grant &&
+												parseInviteEmail(search) === row.name
+											) {
+												setSearch('');
+											}
+										},
 									}
 								: undefined
 						}
 					>
-						{withRoles && (
-							<RoleControl
-								role={grant?.role ?? defaultRole}
-								ariaLabel={`Role for ${row.name}`}
-								isMuted={grant === undefined}
-								isDisabled={grant === undefined}
-								canManage={canManage}
-								descriptions={roleDescriptions}
-								onChange={(role) => onDraftChange(setGrantRole(draft, row, role))}
-							/>
+						{row.kind === 'guest' ? (
+							<span className='px-2 text-xs text-muted-foreground'>{SHARE_ROLE_LABELS.viewer}</span>
+						) : (
+							withRoles && (
+								<RoleControl
+									role={grant?.role ?? defaultRole}
+									ariaLabel={`Role for ${row.name}`}
+									isMuted={grant === undefined}
+									isDisabled={grant === undefined}
+									canManage={canManage}
+									descriptions={roleDescriptions}
+									onChange={(role) => onDraftChange(setGrantRole(draft, row, role))}
+								/>
+							)
 						)}
 					</AccessRow>
 				);
@@ -245,64 +287,144 @@ function ProjectMemberList({
 	ownerCandidates,
 	onChangeOwner,
 	roleDescriptions,
+	canInviteGuests = false,
 }: ShareAccessPanelProps) {
 	const [isExpanded, setIsExpanded] = useState(false);
-	const people = (canManage ? mergeWithGrants(candidates, draft) : draft.grants).filter((row) => row.kind === 'user');
-	const header = (
-		<ListHeader
-			label='Everyone in the project'
-			isExpanded={isExpanded}
-			onToggle={() => setIsExpanded((open) => !open)}
-		>
-			<span className='text-xs text-muted-foreground'>Default</span>
-			<RoleControl
-				role={draft.projectRole}
-				ariaLabel='Role for everyone in the project'
-				canManage={canManage}
-				descriptions={roleDescriptions}
-				onChange={(role) => onDraftChange(setRoleForWholeProject(draft, role))}
-			/>
-		</ListHeader>
+	const [areInvitesExpanded, setAreInvitesExpanded] = useState(
+		draft.grants.some((grant) => grant.kind === 'guest') ||
+			candidates.some((candidate) => candidate.kind === 'guest'),
 	);
+	const [search, setSearch] = useState('');
+	const rows = canManage ? mergeWithGrants(candidates, draft) : draft.grants;
+	const people = rows.filter((row) => row.kind === 'user');
+	const guests = rows.filter((row) => row.kind === 'guest');
+	const invite = canManage && canInviteGuests ? pendingGuestInvite(search, [...people, ...guests]) : null;
+	const visibleGuests = shareListSections(guests, search).invites;
+	const inviteRows = invite ? [...visibleGuests, invite] : visibleGuests;
+	const visiblePeople = shareListSections(people, search).people;
+	const showInvites = canInviteGuests || guests.length > 0;
 
-	if (!isExpanded) {
-		return <div className='rounded-lg border'>{header}</div>;
-	}
+	const onSearchChange = (value: string) => {
+		setSearch(value);
+		const isEmail = parseInviteEmail(value) !== null;
+		if (isEmail) {
+			setAreInvitesExpanded(true);
+		}
+		if (value.trim() && (!isEmail || shareListSections(people, value).people.length > 0)) {
+			setIsExpanded(true);
+		}
+	};
 
 	return (
-		<SearchableList
-			rows={people}
-			isLoading={canManage && isLoadingCandidates}
-			emptyMessage='No other members in this project'
-			header={header}
-			owner={
-				owner && (
+		<div className='flex flex-col gap-2'>
+			<ShareSearchField
+				value={search}
+				onChange={onSearchChange}
+				placeholder={canInviteGuests ? 'Search people or email' : 'Search people'}
+			/>
+			<FoldableShareBox
+				header={
+					<ListHeader
+						label='Everyone in the project'
+						isExpanded={isExpanded}
+						onToggle={() => setIsExpanded((open) => !open)}
+					>
+						<span className='text-xs text-muted-foreground'>Default</span>
+						<RoleControl
+							role={draft.projectRole}
+							ariaLabel='Role for everyone in the project'
+							canManage={canManage}
+							descriptions={roleDescriptions}
+							onChange={(role) => onDraftChange(setRoleForWholeProject(draft, role))}
+						/>
+					</ListHeader>
+				}
+				isExpanded={isExpanded}
+			>
+				{!search && owner && (
 					<OwnerRow
 						owner={owner}
 						currentUserId={currentUserId}
 						candidates={canManage ? ownerCandidates : undefined}
 						onChange={onChangeOwner}
 					/>
-				)
-			}
-			renderRow={(row) => (
-				<AccessRow key={row.key} candidate={row} currentUserId={currentUserId}>
-					<RoleControl
-						role={projectMemberRole(draft, row.key)}
-						ariaLabel={`Role for ${row.name}`}
-						isMuted={!isProjectOverride(draft, row.key)}
-						canManage={canManage}
-						descriptions={roleDescriptions}
-						onChange={(role) => onDraftChange(setProjectMemberRole(draft, row, role))}
-					/>
-				</AccessRow>
+				)}
+				{canManage && isLoadingCandidates ? (
+					<div className='flex justify-center py-3'>
+						<Loader2 className='size-4 animate-spin text-muted-foreground' />
+					</div>
+				) : visiblePeople.length === 0 ? (
+					<div className='py-3 text-center text-sm text-muted-foreground'>
+						{search ? 'No one matches this search' : 'No other members in this project'}
+					</div>
+				) : (
+					visiblePeople.map((row) => (
+						<AccessRow key={row.key} candidate={row} currentUserId={currentUserId}>
+							<RoleControl
+								role={projectMemberRole(draft, row.key)}
+								ariaLabel={`Role for ${row.name}`}
+								isMuted={!isProjectOverride(draft, row.key)}
+								canManage={canManage}
+								descriptions={roleDescriptions}
+								onChange={(role) => onDraftChange(setProjectMemberRole(draft, row, role))}
+							/>
+						</AccessRow>
+					))
+				)}
+			</FoldableShareBox>
+			{showInvites && (
+				<FoldableShareBox
+					header={
+						<ListHeader
+							label='External invite'
+							isExpanded={areInvitesExpanded}
+							onToggle={() => setAreInvitesExpanded((open) => !open)}
+						/>
+					}
+					isExpanded={areInvitesExpanded}
+				>
+					{inviteRows.length === 0 ? (
+						<div className='py-3 text-center text-sm text-muted-foreground'>
+							Type an email above to invite someone outside the project
+						</div>
+					) : (
+						inviteRows.map((row) => {
+							const grant = findGrant(draft, row.key);
+							return (
+								<AccessRow
+									key={row.key}
+									candidate={row}
+									selection={
+										canManage
+											? {
+													checked: grant !== undefined,
+													onToggle: () => {
+														onDraftChange(toggleGrant(draft, row, 'viewer'));
+														if (grant && parseInviteEmail(search) === row.name) {
+															setSearch('');
+														}
+													},
+												}
+											: undefined
+									}
+								>
+									<span className='px-2 text-xs text-muted-foreground'>
+										{SHARE_ROLE_LABELS.viewer}
+									</span>
+								</AccessRow>
+							);
+						})
+					)}
+				</FoldableShareBox>
 			)}
-		/>
+		</div>
 	);
 }
 
 function SearchableList({
 	rows,
+	search: searchValue,
+	onSearchChange,
 	isLoading,
 	emptyMessage,
 	header,
@@ -310,51 +432,92 @@ function SearchableList({
 	renderRow,
 }: {
 	rows: ShareCandidate[];
+	search?: string;
+	onSearchChange?: (search: string) => void;
 	isLoading: boolean;
 	emptyMessage: string;
 	header: React.ReactNode;
 	owner: React.ReactNode;
 	renderRow: (row: ShareCandidate) => React.ReactNode;
 }) {
-	const [search, setSearch] = useState('');
-	const matches = useMemo(() => filterCandidates(rows, search), [rows, search]);
-	const groups = matches.filter((row) => row.kind === 'group');
-	const people = matches.filter((row) => row.kind === 'user');
+	const [internalSearch, setInternalSearch] = useState('');
+	const search = searchValue ?? internalSearch;
+	const setSearch = onSearchChange ?? setInternalSearch;
+	const { groups, people, invites } = useMemo(() => shareListSections(rows, search), [rows, search]);
+	const isEmpty = groups.length === 0 && people.length === 0 && invites.length === 0;
 
 	return (
 		<div className='flex flex-col gap-2'>
-			<div className='relative'>
-				<SearchIcon className='pointer-events-none absolute top-2 left-2.5 size-4 text-muted-foreground' />
-				<Input
-					type='search'
-					placeholder={rows.some((row) => row.kind === 'group') ? 'Search people or groups' : 'Search people'}
-					value={search}
-					onChange={(event) => setSearch(event.target.value)}
-					className='h-8 bg-panel pl-8 text-sm'
-				/>
-			</div>
-			<div className='rounded-lg border'>
-				{header}
-				<div className='max-h-56 overflow-y-auto p-1'>
-					{!search && owner}
-					{isLoading ? (
-						<div className='flex justify-center py-3'>
-							<Loader2 className='size-4 animate-spin text-muted-foreground' />
-						</div>
-					) : matches.length === 0 ? (
-						<div className='py-3 text-center text-sm text-muted-foreground'>
-							{search ? 'No one matches this search' : emptyMessage}
-						</div>
-					) : (
-						<>
-							{groups.length > 0 && <SectionLabel>Groups</SectionLabel>}
-							{groups.map(renderRow)}
-							{groups.length > 0 && people.length > 0 && <SectionLabel>People</SectionLabel>}
-							{people.map(renderRow)}
-						</>
-					)}
-				</div>
-			</div>
+			<ShareSearchField
+				value={search}
+				onChange={setSearch}
+				placeholder={
+					rows.some((row) => row.kind === 'group') ? 'Search people or groups' : 'Search people or email'
+				}
+			/>
+			<FoldableShareBox header={header} isExpanded>
+				{!search && owner}
+				{isLoading ? (
+					<div className='flex justify-center py-3'>
+						<Loader2 className='size-4 animate-spin text-muted-foreground' />
+					</div>
+				) : isEmpty ? (
+					<div className='py-3 text-center text-sm text-muted-foreground'>
+						{search ? 'No one matches this search' : emptyMessage}
+					</div>
+				) : (
+					<>
+						{groups.length > 0 && <SectionLabel>Groups</SectionLabel>}
+						{groups.map(renderRow)}
+						{people.length > 0 && (groups.length > 0 || invites.length > 0) && (
+							<SectionLabel>People</SectionLabel>
+						)}
+						{people.map(renderRow)}
+						{invites.length > 0 && <SectionLabel>External invite</SectionLabel>}
+						{invites.map(renderRow)}
+					</>
+				)}
+			</FoldableShareBox>
+		</div>
+	);
+}
+
+function ShareSearchField({
+	value,
+	onChange,
+	placeholder,
+}: {
+	value: string;
+	onChange: (value: string) => void;
+	placeholder: string;
+}) {
+	return (
+		<div className='relative'>
+			<SearchIcon className='pointer-events-none absolute top-2 left-2.5 size-4 text-muted-foreground' />
+			<Input
+				type='search'
+				placeholder={placeholder}
+				value={value}
+				onChange={(event) => onChange(event.target.value)}
+				className='h-8 bg-panel pl-8 text-sm'
+			/>
+		</div>
+	);
+}
+
+function FoldableShareBox({
+	header,
+	isExpanded,
+	children,
+}: {
+	header: React.ReactNode;
+	isExpanded: boolean;
+	children: React.ReactNode;
+}) {
+	return (
+		<div className='rounded-lg border'>
+			{header}
+			{isExpanded && <div className='max-h-56 overflow-y-auto p-1'>{children}</div>}
 		</div>
 	);
 }
@@ -376,7 +539,7 @@ function ListHeader({
 				<button
 					type='button'
 					aria-expanded={isExpanded}
-					aria-label={isExpanded ? 'Hide people in the project' : 'Show people in the project'}
+					aria-label={isExpanded ? `Hide ${label}` : `Show ${label}`}
 					onClick={onToggle}
 					className='flex min-w-0 flex-1 cursor-pointer items-center gap-1 text-left'
 				>
@@ -481,14 +644,21 @@ function AccessRow({
 	selection?: { checked: boolean; onToggle: () => void };
 	children?: React.ReactNode;
 }) {
+	const isGuest = candidate.kind === 'guest';
 	const name =
-		candidate.kind === 'user' && candidate.id === currentUserId ? `${candidate.name} (you)` : candidate.name;
+		candidate.kind === 'user' && candidate.id === currentUserId
+			? `${candidate.name} (you)`
+			: isGuest
+				? 'External invite'
+				: candidate.name;
 	const identity = (
 		<>
 			<CandidateAvatar candidate={candidate} />
 			<div className='min-w-0 flex-1'>
 				<div className='truncate text-sm font-medium'>{name}</div>
-				<div className='truncate text-xs text-muted-foreground'>{candidate.detail}</div>
+				<div className='truncate text-xs text-muted-foreground'>
+					{isGuest ? candidate.name : candidate.detail}
+				</div>
 			</div>
 		</>
 	);
@@ -496,7 +666,11 @@ function AccessRow({
 		<div className='flex min-h-11 items-center gap-1 rounded-md pr-1 hover:bg-muted/50'>
 			{selection ? (
 				<label className='flex min-w-0 flex-1 cursor-pointer items-center gap-3 px-2 py-1.5'>
-					<Checkbox aria-label={name} checked={selection.checked} onCheckedChange={selection.onToggle} />
+					<Checkbox
+						aria-label={isGuest ? `Invite ${candidate.name}` : name}
+						checked={selection.checked}
+						onCheckedChange={selection.onToggle}
+					/>
 					{identity}
 				</label>
 			) : (
@@ -564,6 +738,13 @@ export function CandidateAvatar({ candidate }: { candidate: Pick<ShareCandidate,
 			</div>
 		);
 	}
+	if (candidate.kind === 'guest') {
+		return (
+			<div className='flex size-6 shrink-0 items-center justify-center rounded-full bg-muted'>
+				<Mail className='size-3.5' />
+			</div>
+		);
+	}
 	return <Avatar username={candidate.name} size='sm' />;
 }
 
@@ -577,12 +758,11 @@ function mergeWithGrants(candidates: ShareCandidate[], draft: ShareDraft): Share
 	return [...candidates, ...draft.grants.filter((grant) => !candidateKeys.has(grant.key))];
 }
 
-function filterCandidates(candidates: ShareCandidate[], search: string): ShareCandidate[] {
-	const query = search.trim().toLowerCase();
-	if (!query) {
-		return candidates;
+function useSeenGuestCandidates(draft: ShareDraft): ShareCandidate[] {
+	const [seen, setSeen] = useState<ShareCandidate[]>(() => rememberShareGuests([], draft.grants));
+	const next = rememberShareGuests(seen, draft.grants);
+	if (next.length !== seen.length) {
+		setSeen(next);
 	}
-	return candidates.filter(
-		(candidate) => candidate.name.toLowerCase().includes(query) || candidate.detail.toLowerCase().includes(query),
-	);
+	return next;
 }

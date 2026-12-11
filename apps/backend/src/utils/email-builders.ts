@@ -16,9 +16,11 @@ import { env } from '../env';
 import type { CreatedEmail, EmailAttachment } from '../types/email';
 import type { NotificationTable } from '../types/notification';
 import { type EmailBranding, resolveEmailBranding } from './email-branding';
+import { STORY_GUEST_CODE_TTL_MS } from './story-guest-token';
 
 const DOCS_URL = 'https://docs.getnao.io';
 const SLACK_URL = 'https://join.slack.com/t/naolabs/shared_invite/zt-4080jlm79-nm52x5nZhG2N1ben8zwpiQ';
+const MS_PER_MINUTE = 60_000;
 const MS_PER_DAY = 86_400_000;
 
 export async function buildWelcomeEmail(user: { name: string }): Promise<CreatedEmail> {
@@ -60,6 +62,21 @@ export async function buildTrialStartedEmail(
 			branding,
 		}),
 		branding,
+	);
+}
+
+export async function buildStoryGuestInviteEmail(
+	guest: { email: string },
+	share: { sharerName: string; itemTitle: string; itemUrl: string },
+): Promise<CreatedEmail> {
+	return buildSharedItemEmail({ name: guestName(guest.email) }, { ...share, itemLabel: 'story' });
+}
+
+export async function buildStoryGuestCodeEmail(guest: { email: string }, code: string): Promise<CreatedEmail> {
+	return buildNotificationEmail(
+		{ name: guestName(guest.email) },
+		`Your verification code is ${code}`,
+		`It expires in ${STORY_GUEST_CODE_TTL_MS / MS_PER_MINUTE} minutes. If you did not ask for this, you can ignore this email.`,
 	);
 }
 
@@ -206,6 +223,10 @@ function createEmail(
 	const html = `<!DOCTYPE html>${renderToString(element)}`;
 	const attachments = [...(branding.logo ? [branding.logo] : []), ...extraAttachments];
 	return attachments.length > 0 ? { subject, html, attachments } : { subject, html };
+}
+
+function guestName(email: string): string {
+	return email.split('@')[0] || email;
 }
 
 function formatCreditAmount(amountMicroUsd: number): string {

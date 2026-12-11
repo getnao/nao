@@ -13,11 +13,16 @@ export const USER_GROUP_FEATURES = [
 	'automationCreation',
 	'personalSkills',
 	'sqlEditor',
+	'storyGuestSharing',
 ] as const;
 
 export type UserGroupFeature = (typeof USER_GROUP_FEATURES)[number];
 
-const OPT_IN_USER_GROUP_FEATURES: ReadonlySet<UserGroupFeature> = new Set(['personalSkills', 'sqlEditor']);
+const OPT_IN_USER_GROUP_FEATURES: ReadonlySet<UserGroupFeature> = new Set([
+	'personalSkills',
+	'sqlEditor',
+	'storyGuestSharing',
+]);
 
 /** What a new project's All Users group grants: everything but the opt-in features, which an admin turns on per group. */
 export const DEFAULT_USER_GROUP_FEATURES: readonly UserGroupFeature[] = USER_GROUP_FEATURES.filter(
@@ -113,6 +118,11 @@ export const USER_GROUP_FEATURE_DEFINITIONS: ReadonlyArray<UserGroupFeatureDefin
 		key: 'sqlEditor',
 		label: 'SQL editor',
 		description: 'Allow the user to write and run SQL on the tables they can access',
+	},
+	{
+		key: 'storyGuestSharing',
+		label: 'Guest sharing',
+		description: 'Allow the user to share stories by email with people who do not have a nao account',
 	},
 ];
 
