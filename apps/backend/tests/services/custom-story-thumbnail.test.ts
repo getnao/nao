@@ -375,7 +375,8 @@ describe('custom story thumbnails', () => {
 	});
 
 	it('hides stored thumbnails from restricted non-owners', async () => {
-		await expect(canShowStoredCustomStoryThumbnail(STORY_ID, 'user-2')).resolves.toBe(false);
+		const story = { id: STORY_ID, chatId: 'chat-1' };
+		await expect(canShowStoredCustomStoryThumbnail(story, 'user-2')).resolves.toBe(false);
 		await db
 			.update(s.project)
 			.set({
@@ -394,8 +395,8 @@ describe('custom story thumbnails', () => {
 			})
 			.where(eq(s.project.id, 'project-1'));
 
-		await expect(canShowStoredCustomStoryThumbnail(STORY_ID, 'user-1')).resolves.toBe(true);
-		await expect(canShowStoredCustomStoryThumbnail(STORY_ID, 'user-2')).resolves.toBe(false);
+		await expect(canShowStoredCustomStoryThumbnail(story, 'user-1')).resolves.toBe(true);
+		await expect(canShowStoredCustomStoryThumbnail(story, 'user-2')).resolves.toBe(false);
 	});
 
 	it('renders a queued version before anyone asks for it', async () => {

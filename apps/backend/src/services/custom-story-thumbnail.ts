@@ -30,8 +30,9 @@ import {
 	type ViewerStoryRequest,
 	type ViewerStorySnapshot,
 } from './live-story';
-import { borrowsOwnerRows } from './shared-story.service';
+import { borrowsOwnerCopy, borrowsOwnerRows } from './shared-story.service';
 import { getReadableSources } from './source-reader';
+import type { StoryQueryOrigin } from './story-sql-queries';
 import { getWarehouseRestrictions, readsOwnerCopy } from './user-group-context-access.service';
 
 const THUMBNAIL_VIEWPORT = { width: 1280, height: 980 };
@@ -94,21 +95,28 @@ export interface CustomStoryThumbnail {
 	image: Buffer;
 }
 
-export async function canShowStoredCustomStoryThumbnail(storyId: string, userId: string): Promise<boolean> {
-	const ownerUserId = await storyQueries.getStoryOwnerId(storyId);
+export async function canShowStoredCustomStoryThumbnail(story: StoryQueryOrigin, userId: string): Promise<boolean> {
+	const ownerUserId = await storyQueries.getStoryOwnerId(story.id);
 	if (ownerUserId === userId) {
 		return true;
 	}
-	const projectId = await storyQueries.getStoryProjectId(storyId);
+	const projectId = await storyQueries.getStoryProjectId(story.id);
 	if (projectId === null) {
 		return false;
 	}
-	const share = await sharedStoryQueries.getSharedStoryInfo(storyId, projectId);
-	const [restrictions, borrowsRows] = await Promise.all([
+	const share = await sharedStoryQueries.getSharedStoryInfo(story.id, projectId);
+	const access = {
+		storyId: story.id,
+		chatId: story.chatId,
+		projectId,
+		rowSecurityBypass: share?.rowSecurityBypass,
+		ownerUserId,
+	};
+	const [restrictions, borrowsCopy] = await Promise.all([
 		getWarehouseRestrictions(projectId, userId),
-		borrowsOwnerRows({ storyId, projectId, rowSecurityBypass: share?.rowSecurityBypass, ownerUserId }, userId),
+		borrowsOwnerCopy(access, userId),
 	]);
-	return readsOwnerCopy(restrictions, borrowsRows);
+	return readsOwnerCopy(restrictions, borrowsCopy);
 }
 
 /** Reads the latest version's WebP thumbnail without waiting on a render, queueing stale or missing images in the background. */

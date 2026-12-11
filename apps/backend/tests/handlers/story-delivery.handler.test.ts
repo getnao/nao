@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => ({
 	getStoryShareAccess: vi.fn(),
 	addSharedStoryAllowedUsers: vi.fn(),
 	getSharedStoryInfo: vi.fn(),
+	readsAppDatabase: vi.fn(),
 	askAdminsToReviewRowSecurity: vi.fn(),
 	hasProjectRowPolicies: vi.fn(),
 	getStoryShareRole: vi.fn(),
@@ -93,6 +94,7 @@ vi.mock('../../src/services/notification.service', () => ({
 vi.mock('../../src/services/story-recipients', () => ({
 	resolveDeliveryRecipientUserIds: mocks.resolveDeliveryRecipientUserIds,
 }));
+vi.mock('../../src/services/story-sql-queries', () => ({ readsAppDatabase: mocks.readsAppDatabase }));
 vi.mock('../../src/services/user-group-context-access.service', async (importOriginal) => ({
 	...(await importOriginal<typeof import('../../src/services/user-group-context-access.service')>()),
 	hasProjectRowPolicies: mocks.hasProjectRowPolicies,
@@ -135,6 +137,7 @@ const STORY = {
 beforeEach(() => {
 	vi.clearAllMocks();
 	mocks.getStoryById.mockResolvedValue(STORY);
+	mocks.readsAppDatabase.mockResolvedValue(false);
 	mocks.createActivity.mockResolvedValue({ id: 'activity-id' });
 	mocks.hasStoryHealthAlert.mockResolvedValue(false);
 	mocks.notifyStoryDeliveryFailed.mockResolvedValue(undefined);
@@ -219,6 +222,19 @@ it("sends the owner's rows once an admin approved them, rebuilt only for a recip
 		[STORY, 'fewer-tables', { billingAccessVerifiedProjectId: 'project-id', rowSecurityUserId: STORY.userId }],
 	]);
 	expect(mocks.notifyUsers.mock.calls.map(([recipients]) => recipients)).toEqual([['rows-only'], ['fewer-tables']]);
+});
+
+it("rebuilds the story with the owner's rows for a borrower when it reads the app database", async () => {
+	mockRestrictedRecipients(['rows-only']);
+	mocks.readsAppDatabase.mockResolvedValue(true);
+	mocks.getSharedStoryInfo.mockResolvedValue({ rowSecurityBypass: 'approved' });
+	mocks.resolveDeliveryRecipientUserIds.mockResolvedValue(['rows-only']);
+
+	await runScheduledStoryDelivery('story-id');
+
+	expect(mocks.refreshStoryForViewer.mock.calls).toEqual([
+		[STORY, 'rows-only', { billingAccessVerifiedProjectId: 'project-id', rowSecurityUserId: STORY.userId }],
+	]);
 });
 
 it("stops sending the owner's rows once the project loses its row-level security policies", async () => {

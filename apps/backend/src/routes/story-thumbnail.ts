@@ -39,7 +39,7 @@ export const storyThumbnailRoutes = async (app: App) => {
 				throw new HandlerError('NOT_FOUND', 'Story not found');
 			}
 
-			const canShowStoredThumbnail = await canShowStoredCustomStoryThumbnail(storyId, request.user.id);
+			const canShowStoredThumbnail = await canShowStoredCustomStoryThumbnail(story, request.user.id);
 			const image = canShowStoredThumbnail
 				? (await getCustomStoryThumbnail(story, mode))?.image
 				: await getViewerCustomStoryThumbnail(story, request.user.id, mode);
