@@ -274,7 +274,7 @@ checks:
       when: failed
 ```
 
-`tool` checks accept an optional `args` subset and `min_count`. A judge with `when: failed` runs only when the data check it names fails and can rescue that check. The CLI reports both the deterministic strict rate and the final judged rate. Old top-level `sql`, `database`, and `assertions` files remain supported.
+`tool` checks accept an optional `args` subset and `min_count`. Lists in `args` must match exactly, unless the check sets `match: subset`: the call then passes when its lists hold every expected item, in any order, plus any others. A judge with `when: failed` runs only when the data check it names fails and can rescue that check. The CLI reports both the deterministic strict rate and the final judged rate. Old top-level `sql`, `database`, and `assertions` files remain supported.
 
 Options:
 
