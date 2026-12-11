@@ -1,4 +1,4 @@
-import { buildStoryTableBlock, type StoryChartBlockInput } from './chart-block';
+import { escapeSingleQuotedStoryAttr, type StoryChartBlockInput } from './chart-block';
 import { type ColumnConditionalFormats, sanitizeConditionalFormats } from './conditional-formatting';
 import { parseTableLayoutAttributes, type TableLayout } from './query-table';
 import {
@@ -168,9 +168,11 @@ function unescapeAttributeValue(value: string): string {
 	return value.replace(/\\(["'\\])/g, '$1');
 }
 
+const TAG_ATTRIBUTE_PATTERN = /(\w+)=(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)')/g;
+
 export function parseChartAttributes(attrString: string): Record<string, string> {
 	const attrs: Record<string, string> = {};
-	const attrRegex = /(\w+)=(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)')/g;
+	const attrRegex = new RegExp(TAG_ATTRIBUTE_PATTERN);
 	let match;
 	while ((match = attrRegex.exec(attrString)) !== null) {
 		attrs[match[1]] = unescapeAttributeValue(match[2] ?? match[3] ?? '');
@@ -229,9 +231,14 @@ export function parseChartBlock(attrString: string): ParsedChartBlock | null {
 	};
 }
 
-/** A `<table ... />` tag as written, story parameter placeholders included. */
-export function parseTableTag(tag: string): ParsedTableBlock | null {
-	return parseTableBlock(tag.replace(/^<table\s+/, '').replace(/\s*\/?>\s*$/, ''));
+/** Sets the formatting of a `<table ... />` tag, keeping its other attributes as written, story parameters included. */
+export function setTableTagFormatting(tag: string, formats: ColumnConditionalFormats): string {
+	const kept = [...tag.matchAll(TAG_ATTRIBUTE_PATTERN)]
+		.filter(([, name]) => name !== 'formatting')
+		.map(([attribute]) => attribute);
+	const formatting =
+		Object.keys(formats).length > 0 ? [`formatting='${escapeSingleQuotedStoryAttr(JSON.stringify(formats))}'`] : [];
+	return `<table ${[...kept, ...formatting].join(' ')} />`;
 }
 
 export function parseTableBlock(attrString: string): ParsedTableBlock | null {
@@ -545,12 +552,7 @@ export function injectTableFormatting(
 			return fullTag;
 		}
 
-		return buildStoryTableBlock({
-			query_id: attrs.query_id,
-			title: attrs.title || undefined,
-			...parseTableLayoutAttributes(attrs),
-			conditional_formats: conditionalFormats,
-		});
+		return setTableTagFormatting(fullTag, conditionalFormats);
 	});
 }
 

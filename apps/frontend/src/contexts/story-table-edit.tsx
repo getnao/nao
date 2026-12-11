@@ -1,14 +1,14 @@
 import { createContext, useCallback, useContext, useMemo } from 'react';
-import { buildStoryTableBlock } from '@nao/shared';
+import { setTableTagFormatting } from '@nao/shared/story-segments';
 import { useStoryBlockEdit } from './use-story-block-edit';
-import type { StoryTableBlockInput } from '@nao/shared';
+import type { ColumnConditionalFormats } from '@nao/shared/conditional-formatting';
 
 export interface StoryTableEditHandlers {
 	/**
-	 * Persists new table formatting by replacing `rawTag` (the original `<table ... />`
-	 * tag) in the story's markdown and saving a new version. Rejects if the save fails.
+	 * Persists new table formatting by rewriting the formatting of `rawTag` (the original
+	 * `<table ... />` tag) in the story's markdown and saving a new version. Rejects if the save fails.
 	 */
-	saveTable: (rawTag: string, config: StoryTableBlockInput) => Promise<void>;
+	saveTable: (rawTag: string, formats: ColumnConditionalFormats) => Promise<void>;
 	/** Whether a save is currently in flight. */
 	isSaving: boolean;
 }
@@ -49,7 +49,8 @@ export function StoryTableEditProvider({
 	});
 
 	const saveTable = useCallback(
-		(rawTag: string, config: StoryTableBlockInput) => replaceBlock(rawTag, buildStoryTableBlock(config)),
+		(rawTag: string, formats: ColumnConditionalFormats) =>
+			replaceBlock(rawTag, setTableTagFormatting(rawTag, formats)),
 		[replaceBlock],
 	);
 

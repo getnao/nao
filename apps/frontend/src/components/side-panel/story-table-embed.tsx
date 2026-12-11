@@ -2,7 +2,6 @@ import { sanitizeConditionalFormats } from '@nao/shared/conditional-formatting';
 import { Code, Pencil } from 'lucide-react';
 import { memo, useMemo, useState } from 'react';
 import { applyTableLayout } from '@nao/shared/query-table';
-import { parseTableTag } from '@nao/shared/story-segments';
 import { StoryChartQueryView } from './story-chart-query';
 import { StoryEmbedFallback } from './story-embed-fallback';
 import type { QueryTableRows } from '@nao/shared/query-table';
@@ -126,7 +125,6 @@ export function StoryTableEditControls({
 	}
 
 	const formats = sanitizeConditionalFormats(table.conditionalFormats) ?? {};
-	const written = parseTableTag(rawTag) ?? table;
 
 	return (
 		<>
@@ -145,16 +143,7 @@ export function StoryTableEditControls({
 				columns={columns}
 				data={data}
 				formats={formats}
-				onSave={(next) =>
-					edit.saveTable(rawTag, {
-						query_id: written.queryId,
-						title: written.title || undefined,
-						columns: written.columns,
-						sort: written.sort,
-						limit: written.limit,
-						conditional_formats: next,
-					})
-				}
+				onSave={(next) => edit.saveTable(rawTag, next)}
 				isSaving={edit.isSaving}
 				description='Apply conditional formatting to columns. Changes are saved to the story as a new version.'
 			/>

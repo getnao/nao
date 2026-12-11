@@ -114,30 +114,17 @@ describe('StoryTableEmbed', () => {
 		]);
 	});
 
-	it('saves formatting over the table as written, keeping story parameters in its columns', async () => {
+	it('saves the edited formatting over the table tag as written', async () => {
 		const saveTable = vi.fn(async () => undefined);
 		mocks.tableEdit = { saveTable, isSaving: false };
-		const rawTag =
-			'<table query_id="query_a" columns="status, {{ params.metric }}" sort="{{ params.metric }}:desc" />';
+		const rawTag = '<table query_id="query_a" limit="{{ params.n }}" />';
+		const formats = { orders: { type: 'color-scale' as const } };
 
-		renderEmbed(null, {
-			...TABLE,
-			columns: [{ key: 'status' }, { key: 'orders' }],
-			sort: { column: 'orders', direction: 'desc' },
-			rawTag,
-		});
+		renderEmbed(null, { ...TABLE, conditionalFormats: formats, rawTag });
 		fireEvent.click(screen.getByTitle('Edit formatting'));
 		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
-		await waitFor(() => expect(saveTable).toHaveBeenCalled());
-		expect(saveTable).toHaveBeenCalledWith(rawTag, {
-			query_id: 'query_a',
-			title: undefined,
-			columns: [{ key: 'status' }, { key: '{{ params.metric }}' }],
-			sort: { column: '{{ params.metric }}', direction: 'desc' },
-			limit: undefined,
-			conditional_formats: {},
-		});
+		await waitFor(() => expect(saveTable).toHaveBeenCalledWith(rawTag, formats));
 	});
 
 	it('has no SQL button outside a story that can serve its queries', () => {

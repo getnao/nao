@@ -2,7 +2,12 @@ import { describe, expect, it } from 'vitest';
 
 import { buildStoryChartBlock, buildStoryTableBlock } from '../src/chart-block';
 import type { ColumnConditionalFormats } from '../src/conditional-formatting';
-import { injectTableFormatting, parseTableBlock, splitCodeIntoSegments } from '../src/story-segments';
+import {
+	injectTableFormatting,
+	parseTableBlock,
+	setTableTagFormatting,
+	splitCodeIntoSegments,
+} from '../src/story-segments';
 import { displayChart } from '../src/tools';
 
 describe('buildStoryTableBlock', () => {
@@ -114,6 +119,22 @@ describe('buildStoryTableBlock', () => {
 		const segments = splitCodeIntoSegments(`text\n${tag}\nmore`);
 		const table = segments.find((segment) => segment.type === 'table');
 		expect(table?.type === 'table' && table.table.rawTag).toBe(tag);
+	});
+});
+
+describe('setTableTagFormatting', () => {
+	const tag = `<table query_id="q1" title="Top \\"cities\\"" columns="city, {{ params.metric }}" sort="{{ params.metric }}:desc" limit="{{ params.n }}" formatting='{"trips":{"type":"color-scale"}}' />`;
+	const kept = `query_id="q1" title="Top \\"cities\\"" columns="city, {{ params.metric }}" sort="{{ params.metric }}:desc" limit="{{ params.n }}"`;
+
+	it.each([
+		[
+			'replaces',
+			{ trips: { type: 'color-scale', color: 'red' } },
+			`<table ${kept} formatting='{"trips":{"type":"color-scale","color":"red"}}' />`,
+		],
+		['removes', {}, `<table ${kept} />`],
+	] as const)('%s the formatting and keeps every other attribute as written', (_, formats, expected) => {
+		expect(setTableTagFormatting(tag, formats as ColumnConditionalFormats)).toBe(expected);
 	});
 });
 

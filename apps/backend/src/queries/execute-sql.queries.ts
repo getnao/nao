@@ -269,7 +269,7 @@ export async function getLatestSqlQueryDataByChats(
 
 /**
  * The rows of every query the chat ran, by query id, oldest first; a query run again keeps its latest rows.
- * Large results only bring their stored preview, the first rows the chat shows.
+ * Large results are left out: only their stored preview is read, and a table matched on it could show other rows.
  */
 export async function getQueryResultsInChat(
 	chatId: string,
@@ -288,9 +288,17 @@ export async function getQueryResultsInChat(
 
 	const results = new Map<string, { columns: string[]; data: Record<string, unknown>[] }>();
 	for (const part of parts) {
-		const output = part.toolOutput as { id?: string; data?: Record<string, unknown>[]; columns?: string[] } | null;
-		if (output?.id && output.data && output.columns) {
-			results.delete(output.id);
+		const output = part.toolOutput as {
+			id?: string;
+			data?: Record<string, unknown>[];
+			columns?: string[];
+			is_preview?: boolean;
+		} | null;
+		if (!output?.id) {
+			continue;
+		}
+		results.delete(output.id);
+		if (output.data && output.columns && !output.is_preview) {
 			results.set(output.id, { columns: output.columns, data: output.data });
 		}
 	}
