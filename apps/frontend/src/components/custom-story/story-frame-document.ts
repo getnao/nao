@@ -1,5 +1,10 @@
 import { sha256 } from '@noble/hashes/sha2.js';
-import { STORY_HOST_MODULE, STORY_RUNTIME_MODULES } from '@nao/shared/story-app';
+import {
+	STORY_BRAND_FONT_FILES,
+	STORY_BRAND_FONT_PATH,
+	STORY_HOST_MODULE,
+	STORY_RUNTIME_MODULES,
+} from '@nao/shared/story-app';
 import { composeStoryDocument, escapeScript, storyStylesheets } from '@nao/shared/story-document';
 import { storyMapTileCspSources } from '@nao/shared/story-map-tiles';
 import { FONT_STYLESHEET_HOSTS } from '@nao/shared/story-theme';
@@ -43,7 +48,7 @@ export function buildStoryFrameDocument(input: StoryFrameDocumentInput): string 
 		`default-src 'none'`,
 		`script-src ${importMapHash} ${bootHash} blob: ${runtimeOrigin}`,
 		`style-src 'unsafe-inline' ${fontHosts}`,
-		`font-src data: ${fontHosts}`,
+		`font-src data: ${runtimeOrigin} ${fontHosts}`,
 		`img-src data: blob: ${tileHosts}`,
 		`connect-src 'none'`,
 		`base-uri 'none'`,
@@ -56,10 +61,21 @@ export function buildStoryFrameDocument(input: StoryFrameDocumentInput): string 
 			`<meta http-equiv="Content-Security-Policy" content="${csp}">`,
 			`<meta name="viewport" content="width=device-width, initial-scale=1">`,
 			`<script type="importmap">${importMapScript}</script>`,
+			`<style>${brandFontFaces(runtimeOrigin)}</style>`,
 			storyStylesheets(input.theme, input.styles),
 		].join('\n'),
 		body: `<script type="module">${bootScript}</script>`,
 	});
+}
+
+/** Declared even where a machine has a font of that name, so every viewer sees the same face. */
+function brandFontFaces(origin: string): string {
+	return Object.entries(STORY_BRAND_FONT_FILES)
+		.map(
+			([weight, file]) =>
+				`@font-face{font-family:'Borna';src:url('${origin}${STORY_BRAND_FONT_PATH}/${file}') format('opentype');font-weight:${weight};font-style:normal;font-display:swap}`,
+		)
+		.join('');
 }
 
 function importMap(runtime: StoryRuntimeLocation): { imports: Record<string, string> } {

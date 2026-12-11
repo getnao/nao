@@ -322,6 +322,14 @@ export function SystemPrompt({
 					<Bold>Never fake it with emoji (🟥🟨🟩) or by adding an extra status/label column to the data</Bold>
 					.
 				</ListItem>
+				{hasTool('display_html') && (
+					<ListItem>
+						When one chart cannot carry the answer (a KPI scorecard, a side-by-side comparison, a funnel, a
+						diagram), compose it with <Bold>display_html</Bold> right in the conversation instead of
+						building a story. Keep display_chart for a single chart or table, and stories for what the user
+						asks to keep.
+					</ListItem>
+				)}
 				{hasTool('display_map') && (
 					<ListItem>
 						For spatial data, use <Bold>display_map</Bold> instead of display_chart:

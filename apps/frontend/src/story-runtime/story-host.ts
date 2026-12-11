@@ -104,6 +104,7 @@ export async function bootStory({
 		}
 		send({ type: 'nao-story:ready' });
 		document.documentElement.dataset.naoStoryReady = 'true';
+		reportContentHeight();
 	} catch (error) {
 		reportError(error);
 		showCrash(error);
@@ -119,12 +120,25 @@ async function mountReactStory(source: string): Promise<void> {
 	createRoot(container).render(createElement(StoryErrorBoundary, null, createElement(App)));
 }
 
-/** An HTML story's scripts were bundled into `source` at build time; they reach the host through the `nao` global. */
+/**
+ * An HTML story's scripts were bundled into `source` at build time; they reach the host through the `nao` global.
+ * Their top-level awaits wait on host answers, which only arrive once the frame says it is ready, so a hosted
+ * story reports ready without waiting for them. A downloaded copy answers from its own rows and can wait.
+ */
 async function runHtmlStory(source: string): Promise<void> {
 	exposeHtmlApi();
-	if (source.trim() !== '') {
-		await importStoryModule(source);
+	if (source.trim() === '') {
+		return;
 	}
+	const running = importStoryModule(source);
+	if (exportData) {
+		await running;
+		return;
+	}
+	running.catch((error: unknown) => {
+		reportError(error);
+		showCrash(error);
+	});
 }
 
 function exposeHtmlApi(): void {
@@ -534,6 +548,18 @@ function bootStoryState(state: StoryStateSnapshot | undefined): void {
 	initStoryState(state, ({ key, value, shared }) =>
 		send({ type: 'nao-story:set-state', key, value: toJsonSafe(value), shared }),
 	);
+}
+
+/** Lets a host that sizes the frame to its content, like an asset inline in a chat, follow the page as it grows. */
+function reportContentHeight(): void {
+	let lastHeight = 0;
+	new ResizeObserver(() => {
+		const height = Math.ceil(document.body.getBoundingClientRect().height);
+		if (height !== lastHeight) {
+			lastHeight = height;
+			send({ type: 'nao-story:resize', height });
+		}
+	}).observe(document.body);
 }
 
 function send(message: StoryFrameMessage): void {

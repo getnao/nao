@@ -17,6 +17,7 @@ import {
 } from './context-recommendations';
 import { DefaultToolCall } from './default';
 import { DisplayChartToolCall } from './display-chart';
+import { DisplayHtmlToolCall } from './display-html';
 import { DisplayMapToolCall } from './display-map';
 import { ExecuteSandboxedCodeToolCall } from './execute-sandboxed-code';
 import { ExecuteSemanticQueryToolCall } from './execute-semantic-query';
@@ -51,6 +52,7 @@ const toolComponents: Partial<{
 	clarification: ClarificationToolCall,
 	codemode: CodemodeToolCall,
 	display_chart: DisplayChartToolCall,
+	display_html: DisplayHtmlToolCall,
 	display_map: DisplayMapToolCall,
 	execute_sandboxed_code: ExecuteSandboxedCodeToolCall,
 	execute_sql: ExecuteSqlToolCall,
