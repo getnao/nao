@@ -229,6 +229,11 @@ export function parseChartBlock(attrString: string): ParsedChartBlock | null {
 	};
 }
 
+/** A `<table ... />` tag as written, story parameter placeholders included. */
+export function parseTableTag(tag: string): ParsedTableBlock | null {
+	return parseTableBlock(tag.replace(/^<table\s+/, '').replace(/\s*\/?>\s*$/, ''));
+}
+
 export function parseTableBlock(attrString: string): ParsedTableBlock | null {
 	const attrs = parseChartAttributes(attrString);
 	if (!attrs.query_id) {

@@ -36,6 +36,8 @@ import { generateStorySlug, isValidStorySlug, STORIES_MOUNT } from '../../utils/
 import { extractCustomStoryQueryIds } from '../../utils/story-query-data';
 import { createTool } from '../../utils/tools';
 
+const MARKDOWN_TABLE_LINE_PATTERN = /^\s*\|.*\|/m;
+
 const STORY_FILTER_DESCRIPTION = [
 	'Story-level filters are declared via <filter id="..." label="..." type="select|multi_select|text|search|date_range" ... />.',
 	'For select/multi_select, hardcode options=\'["a","b"]\' only for universal constants that do not come from database rows.',
@@ -562,10 +564,17 @@ function customResult(id: string, story: { title: string; version: number }, fil
 
 /** Links markdown tables that show a query of the chat to it, and gives story tables their chat formatting. */
 async function prepareClassicStoryCode(code: string, context: ToolContext): Promise<string> {
+	return carryOverTableFormatting(await linkStoryMarkdownTables(code, context), context.chatId);
+}
+
+/** Query rows are only loaded when the story holds a markdown table to match. */
+async function linkStoryMarkdownTables(code: string, context: ToolContext): Promise<string> {
+	if (!MARKDOWN_TABLE_LINE_PATTERN.test(code)) {
+		return code;
+	}
 	const chatResults = await getQueryResultsInChat(context.chatId);
 	const queryResults = new Map([...chatResults, ...context.queryResults]);
-	const linkedCode = linkMarkdownTablesInText(code, queryResults, buildStoryTableBlock);
-	return carryOverTableFormatting(linkedCode, context.chatId);
+	return linkMarkdownTablesInText(code, queryResults, buildStoryTableBlock);
 }
 
 async function carryOverTableFormatting(code: string, chatId: string): Promise<string> {

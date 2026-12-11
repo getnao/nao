@@ -9,7 +9,10 @@ import { StoryTableEmbed } from '@/components/side-panel/story-table-embed';
 import { StoryEmbedDataProvider } from '@/contexts/story-embed-data';
 import { StoryQuerySqlProvider } from '@/contexts/story-query-sql';
 
-const mocks = vi.hoisted(() => ({ editedStory: null as { story: { chatId: string; storySlug: string } } | null }));
+const mocks = vi.hoisted(() => ({
+	editedStory: null as { story: { chatId: string; storySlug: string } } | null,
+	tableEdit: null as { saveTable: (rawTag: string, config: unknown) => Promise<void>; isSaving: boolean } | null,
+}));
 
 vi.mock('@/components/data-table-card', () => ({
 	DataTableCard: ({
@@ -54,6 +57,12 @@ vi.mock('@/components/side-panel/story-chart-query', () => ({
 	),
 }));
 vi.mock('@/contexts/story-chart-edit', () => ({ useStoryChartEdit: () => mocks.editedStory }));
+vi.mock('@/contexts/story-table-edit', () => ({ useStoryTableEdit: () => mocks.tableEdit }));
+vi.mock('@/components/tool-calls/display-table-edit-dialog', () => ({
+	TableFormatEditDialog: ({ onSave }: { onSave: (formats: object) => void }) => (
+		<button onClick={() => onSave({ orders: { type: 'color-scale' } })}>Save formatting</button>
+	),
+}));
 vi.mock('@/main', () => ({ trpc: {} }));
 vi.mock('@/hooks/use-source-query', () => ({ useSourceQuery: () => ({ sourceData: undefined }) }));
 
@@ -75,6 +84,7 @@ describe('StoryTableEmbed', () => {
 	afterEach(() => {
 		cleanup();
 		mocks.editedStory = null;
+		mocks.tableEdit = null;
 	});
 
 	it.each([
@@ -107,6 +117,30 @@ describe('StoryTableEmbed', () => {
 			['9', 'shipped'],
 			['4', 'placed'],
 		]);
+	});
+
+	it('saves formatting over the table as written, keeping story parameters in its columns', () => {
+		const saveTable = vi.fn(async () => undefined);
+		mocks.tableEdit = { saveTable, isSaving: false };
+		const rawTag =
+			'<table query_id="query_a" columns="status, {{ params.metric }}" sort="{{ params.metric }}:desc" />';
+
+		renderEmbed(null, {
+			...TABLE,
+			columns: [{ key: 'status' }, { key: 'orders' }],
+			sort: { column: 'orders', direction: 'desc' },
+			rawTag,
+		});
+		fireEvent.click(screen.getByText('Save formatting'));
+
+		expect(saveTable).toHaveBeenCalledWith(rawTag, {
+			query_id: 'query_a',
+			title: undefined,
+			columns: [{ key: 'status' }, { key: '{{ params.metric }}' }],
+			sort: { column: '{{ params.metric }}', direction: 'desc' },
+			limit: undefined,
+			conditional_formats: { orders: { type: 'color-scale' } },
+		});
 	});
 
 	it('has no SQL button outside a story that can serve its queries', () => {
