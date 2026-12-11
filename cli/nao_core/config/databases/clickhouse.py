@@ -14,9 +14,16 @@ from nao_core.config.exceptions import InitError
 from nao_core.ui import ask_text
 
 if TYPE_CHECKING:
+    import pandas as pd
     from ibis import BaseBackend
 
-from .base import DatabaseAccessor, DatabaseConfig
+from .base import (
+    SQL_RESULT_FETCH_BATCH_ROWS,
+    DatabaseAccessor,
+    DatabaseConfig,
+    _build_limited_dataframe,
+    _collect_limited_dataframe_chunks,
+)
 from .context import DatabaseContext
 
 logger = logging.getLogger(__name__)
@@ -853,6 +860,34 @@ class ClickHouseConfig(DatabaseConfig):
             password=password,
             secure=secure,
         )
+
+    def execute_sql(
+        self,
+        sql: str,
+        conn: BaseBackend | None = None,
+        *,
+        max_result_size_bytes: int | None = None,
+    ) -> pd.DataFrame:
+        if max_result_size_bytes is None:
+            return super().execute_sql(sql, conn=conn)
+
+        owns_connection = conn is None
+        if conn is None:
+            conn = self.connect()
+        try:
+            if self.protocol == "native":
+                columns, batches = conn.stream_sql(sql, SQL_RESULT_FETCH_BATCH_ROWS)  # type: ignore[union-attr]
+                return _build_limited_dataframe(batches, columns, max_result_size_bytes)
+
+            stream = conn.con.query_df_stream(  # type: ignore[union-attr]
+                sql,
+                settings={"max_block_size": SQL_RESULT_FETCH_BATCH_ROWS},
+            )
+            with stream as chunks:
+                return _collect_limited_dataframe_chunks(chunks, max_result_size_bytes)
+        finally:
+            if owns_connection:
+                conn.disconnect()
 
     def connect(self) -> BaseBackend:
         """Create a ClickHouse connection.

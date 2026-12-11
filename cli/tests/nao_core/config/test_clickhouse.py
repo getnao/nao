@@ -9,6 +9,7 @@ from types import ModuleType
 from typing import Any
 from unittest.mock import MagicMock, patch
 
+import pandas as pd
 import pytest
 
 from nao_core.config.databases.clickhouse import (
@@ -122,6 +123,47 @@ class TestConnectDispatch:
         assert kwargs["send_receive_timeout"] == 60
         assert kwargs["secure"] is True
         assert kwargs["verify"] is False
+
+
+class TestExecuteSql:
+    def test_http_limit_uses_dataframe_stream(self) -> None:
+        config = _base_config(protocol="http")
+        connection = MagicMock()
+        stream = connection.con.query_df_stream.return_value
+        stream.__enter__.return_value = iter(
+            [
+                pd.DataFrame({"value": [1]}),
+                pd.DataFrame({"value": [2]}),
+            ]
+        )
+
+        result = config.execute_sql(
+            "SELECT value FROM events",
+            conn=connection,
+            max_result_size_bytes=1_024,
+        )
+
+        pd.testing.assert_frame_equal(result, pd.DataFrame({"value": [1, 2]}))
+        connection.con.query_df_stream.assert_called_once_with(
+            "SELECT value FROM events",
+            settings={"max_block_size": 1_000},
+        )
+        connection.raw_sql.assert_not_called()
+
+    def test_native_limit_uses_row_stream(self) -> None:
+        config = _base_config(protocol="native")
+        connection = MagicMock()
+        connection.stream_sql.return_value = (["value"], iter([[(1,)], [(2,)]]))
+
+        result = config.execute_sql(
+            "SELECT value FROM events",
+            conn=connection,
+            max_result_size_bytes=1_024,
+        )
+
+        pd.testing.assert_frame_equal(result, pd.DataFrame({"value": [1, 2]}))
+        connection.stream_sql.assert_called_once_with("SELECT value FROM events", 1_000)
+        connection.raw_sql.assert_not_called()
 
 
 # The query clickhouse-connect runs while constructing a client, unchanged from 0.14 to 1.6.

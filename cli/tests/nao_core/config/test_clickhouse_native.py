@@ -96,6 +96,22 @@ class TestNativeClickHouseBackend:
         assert result.result_rows == []
         assert result.column_names == []
 
+    def test_stream_sql_does_not_use_eager_execute(self) -> None:
+        backend, client = _backend_returning(None)
+        client.execute_iter.return_value = iter([[COLUMNS, ROWS[0]], [ROWS[1]]])
+
+        columns, batches = backend.stream_sql("SELECT id, name FROM users", 1_000)
+
+        assert columns == ["id", "name"]
+        assert list(batches) == [[ROWS[0]], [ROWS[1]]]
+        client.execute_iter.assert_called_once_with(
+            "SELECT id, name FROM users",
+            with_column_types=True,
+            settings={"max_block_size": 1_000},
+            chunk_size=1_000,
+        )
+        client.execute.assert_not_called()
+
     def test_table_schema_uses_describe(self) -> None:
         backend, client = _backend_returning(
             (
