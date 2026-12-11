@@ -1,13 +1,16 @@
 import { extractQueryIds } from '@nao/shared/story-segments';
 
-import type { DBStory } from '../db/abstractSchema';
+import type { DBStory, DBStoryFolder } from '../db/abstractSchema';
 import { db, type DBTransaction } from '../db/db';
+import dbConfig, { Dialect } from '../db/dbConfig';
+import { runSteps, runStepsSync, type Steps } from '../db/query-steps';
 import * as projectQueries from '../queries/project.queries';
 import * as sharedStoryQueries from '../queries/shared-story.queries';
 import * as storyQueries from '../queries/story.queries';
 import type { StoryEditHolder } from '../queries/story-edit-lock.queries';
 import * as storyFileQueries from '../queries/story-file.queries';
 import * as storyFolderQueries from '../queries/story-folder.queries';
+import * as storyQueryQueries from '../queries/story-query.queries';
 import type { UserWithRole } from '../types/project';
 import { fromPromise, runEffect, withHeartbeat } from '../utils/effect-runtime';
 import { withKeyedLock } from '../utils/keyed-lock';
@@ -16,17 +19,18 @@ import { extractCustomStoryQueryIds } from '../utils/story-query-data';
 import { agentService } from './agent';
 import { notifyStoryTransfer } from './notification.service';
 import { listShareableMembers } from './project-sharing.service';
-import { freeStandaloneSlug, loadSnapshot } from './story-duplicate';
+import { freeStandaloneSlug, loadSnapshot, type StorySnapshot } from './story-duplicate';
 import {
 	acquireStoryEditLock,
 	releaseStoryEditLock,
 	renewStoryEditLock,
+	renewStoryEditLockSqlite,
 	STORY_EDIT_LOCK_RENEW_MS,
 	StoryEditLockedError,
 } from './story-edit-lock.service';
 import { syncStoryScheduledJobs } from './story-refresh.service';
 import { assertCanManageStoryShare, type ShareActor } from './story-share-settings.service';
-import { copyStoryQueries } from './story-sql-queries';
+import { loadStoryQueriesToCopy, type StorySqlQueries } from './story-sql-queries';
 import {
 	flagRecipientsWithTableAccess,
 	hasTableAccessOf,
@@ -50,6 +54,17 @@ interface Handover {
 	recipientId: string;
 	projectId: string;
 }
+
+interface StoryMove {
+	story: DBStory;
+	handover: Handover;
+	lockHolder: StoryEditHolder;
+	owner: { userId: string; projectId: string; slug: string };
+	sqlQueries: StorySqlQueries;
+	snapshot: StorySnapshot | null;
+}
+
+const STORY_CHANGED_MESSAGE = 'The story changed while it was being transferred. Try again.';
 
 /**
  * Hands a story over to another member. It leaves the previous owner's chat and becomes a standalone story of its
@@ -153,34 +168,20 @@ async function handOverStory(
 	});
 }
 
+/** Everything is read beforehand, as SQLite only rolls back a transaction whose writes all run synchronously. */
 async function moveToRecipient(story: DBStory, handover: Handover, lockHolder: StoryEditHolder): Promise<void> {
 	const owner = { userId: handover.recipientId, projectId: handover.projectId };
 	const queryIds = story.chatId ? await listStoryQueryIds(story) : null;
 	const snapshot = queryIds ? await loadSnapshot(story, queryIds) : null;
+	const sqlQueries = queryIds ? await loadStoryQueriesToCopy(story, queryIds) : {};
 	await withKeyedLock(`standalone-slugs:${owner.projectId}:${owner.userId}`, async () => {
 		const slug = await freeStandaloneSlug(owner, story.slug);
-		await db.transaction(async (tx) => {
-			if (
-				!(await renewStoryEditLock(story.id, lockHolder, tx)) ||
-				!(await storyQueries.detachStoryToOwner(story, { ...owner, slug }, tx))
-			) {
-				throw new StoryTransferError('The story changed while it was being transferred. Try again.');
-			}
-			if (queryIds) {
-				await copyStoryQueries(story, story.id, queryIds, tx);
-			}
-			if (snapshot?.queryData || snapshot?.narratives) {
-				await storyQueries.upsertStoryDataCacheByStoryId(
-					story.id,
-					snapshot.queryData ?? {},
-					snapshot.narratives,
-					null,
-					tx,
-				);
-			}
-			await handOverShare(handover, tx);
-			await handOverPrivateFolder(handover, tx);
-		});
+		const move = { story, handover, lockHolder, owner: { ...owner, slug }, sqlQueries, snapshot };
+		if (dbConfig.dialect === Dialect.Sqlite) {
+			db.transaction((tx) => writeSqliteMove(move, tx), { behavior: 'immediate' });
+		} else {
+			await db.transaction((tx) => writePostgresMove(move, tx));
+		}
 	});
 	await syncStoryScheduledJobs(story.id);
 }
@@ -277,6 +278,50 @@ async function listStoryQueryIds(story: DBStory): Promise<Set<string>> {
 	return extractCustomStoryQueryIds([...versionFiles, ...draftFiles]);
 }
 
+function writeSqliteMove(move: StoryMove, tx: DBTransaction): void {
+	const { story, snapshot } = move;
+	if (
+		!renewStoryEditLockSqlite(story.id, move.lockHolder, tx) ||
+		!storyQueries.detachStoryToOwnerSqlite(story, move.owner, tx)
+	) {
+		throw new StoryTransferError(STORY_CHANGED_MESSAGE);
+	}
+	storyQueryQueries.upsertStoryQueriesSqlite(story.id, move.sqlQueries, tx);
+	if (snapshot?.queryData || snapshot?.narratives) {
+		storyQueries.upsertStoryDataCacheByStoryIdSqlite(
+			story.id,
+			snapshot.queryData ?? {},
+			snapshot.narratives,
+			null,
+			tx,
+		);
+	}
+	handOverShareSqlite(move.handover, tx);
+	runStepsSync(handOverPrivateFolder(move.handover), tx);
+}
+
+async function writePostgresMove(move: StoryMove, tx: DBTransaction): Promise<void> {
+	const { story, snapshot } = move;
+	if (
+		!(await renewStoryEditLock(story.id, move.lockHolder, tx)) ||
+		!(await storyQueries.detachStoryToOwner(story, move.owner, tx))
+	) {
+		throw new StoryTransferError(STORY_CHANGED_MESSAGE);
+	}
+	await storyQueryQueries.upsertStoryQueries(story.id, move.sqlQueries, tx);
+	if (snapshot?.queryData || snapshot?.narratives) {
+		await storyQueries.upsertStoryDataCacheByStoryId(
+			story.id,
+			snapshot.queryData ?? {},
+			snapshot.narratives,
+			null,
+			tx,
+		);
+	}
+	await handOverShare(move.handover, tx);
+	await runSteps(handOverPrivateFolder(move.handover), tx);
+}
+
 /** The new owner becomes the sharer, so the share no longer disappears with the previous owner's account. */
 async function handOverShare(handover: Handover, tx: DBTransaction): Promise<void> {
 	const { storyId, recipientId, projectId } = handover;
@@ -287,14 +332,27 @@ async function handOverShare(handover: Handover, tx: DBTransaction): Promise<voi
 	await sharedStoryQueries.removeSharedStoryRecipients(shareId, { userIds: [recipientId], groupIds: [] }, tx);
 }
 
-/** A story filed in the previous owner's private folders moves to the new owner's; one in a shared folder stays. */
-async function handOverPrivateFolder(handover: Handover, tx: DBTransaction): Promise<void> {
-	const { storyId, previousOwnerId, recipientId, projectId } = handover;
-	const item = await storyFolderQueries.getStoryFolderItem(storyId, tx);
-	const folder = item ? await storyFolderQueries.getFolderById(item.folderId, tx) : null;
-	if (folder?.ownerId !== previousOwnerId || folder.visibility !== 'private') {
+function handOverShareSqlite(handover: Handover, tx: DBTransaction): void {
+	const { storyId, recipientId, projectId } = handover;
+	if (!sharedStoryQueries.getSharedStoryInfoSqlite(storyId, projectId, tx)) {
 		return;
 	}
-	const privateRootId = await storyFolderQueries.ensurePrivateRoot(recipientId, projectId, tx);
-	await storyFolderQueries.moveStoryToFolder(storyId, privateRootId, { storyOwnerId: recipientId, projectId }, tx);
+	const shareId = sharedStoryQueries.setSharedStorySharerSqlite(storyId, projectId, recipientId, tx);
+	sharedStoryQueries.removeSharedStoryRecipientsSqlite(shareId, { userIds: [recipientId], groupIds: [] }, tx);
+}
+
+/** A story filed in the previous owner's private folders moves to the new owner's; one in a shared folder stays. */
+function* handOverPrivateFolder(handover: Handover): Steps<void> {
+	const { storyId, previousOwnerId, recipientId, projectId } = handover;
+	const item = yield* storyFolderQueries.getStoryFolderItemSteps(storyId);
+	const folder = item ? yield* storyFolderQueries.getFolderByIdSteps(item.folderId) : null;
+	if (!isPrivateFolderOf(folder, previousOwnerId)) {
+		return;
+	}
+	const privateRootId = yield* storyFolderQueries.ensurePrivateRootSteps(recipientId, projectId);
+	yield* storyFolderQueries.placeStoryInFolder(storyId, privateRootId, { storyOwnerId: recipientId, projectId });
+}
+
+function isPrivateFolderOf(folder: DBStoryFolder | null, userId: string): boolean {
+	return folder?.ownerId === userId && folder.visibility === 'private';
 }

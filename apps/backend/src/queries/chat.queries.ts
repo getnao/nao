@@ -32,8 +32,9 @@ import s, {
 	NewChat,
 	NewMessagePart,
 } from '../db/abstractSchema';
-import { db, DBTransaction } from '../db/db';
+import { db } from '../db/db';
 import dbConfig, { Dialect } from '../db/dbConfig';
+import { rows, runStepsInTransaction, type Steps, write } from '../db/query-steps';
 import {
 	ForkMetadata,
 	MessageVersionInfo,
@@ -454,20 +455,21 @@ const isStoryPartWithoutId = (part: UIMessagePart): part is StoryToolPart => {
 	);
 };
 
-export const deleteLastEmptyTurn = async (
-	chatId: string,
-): Promise<{ outcome: 'deleted' | 'kept'; chatDeleted: boolean }> => {
-	return db.transaction(async (t) => {
-		const activeMessages = await t
-			.select({
-				id: s.chatMessage.id,
-				role: s.chatMessage.role,
-				versionGroupId: s.chatMessage.versionGroupId,
-			})
-			.from(s.chatMessage)
-			.where(and(eq(s.chatMessage.chatId, chatId), isNull(s.chatMessage.supersededAt)))
-			.orderBy(desc(s.chatMessage.createdAt))
-			.execute();
+type EmptyTurnDeletion = { outcome: 'deleted' | 'kept'; chatDeleted: boolean };
+
+export const deleteLastEmptyTurn = async (chatId: string): Promise<EmptyTurnDeletion> => {
+	return runStepsInTransaction(function* (): Steps<EmptyTurnDeletion> {
+		const activeMessages = yield* rows((executor) =>
+			executor
+				.select({
+					id: s.chatMessage.id,
+					role: s.chatMessage.role,
+					versionGroupId: s.chatMessage.versionGroupId,
+				})
+				.from(s.chatMessage)
+				.where(and(eq(s.chatMessage.chatId, chatId), isNull(s.chatMessage.supersededAt)))
+				.orderBy(desc(s.chatMessage.createdAt)),
+		);
 		const latestMessage = activeMessages.at(0);
 		if (!latestMessage || latestMessage.role === 'system') {
 			return { outcome: 'kept', chatDeleted: false };
@@ -480,51 +482,54 @@ export const deleteLastEmptyTurn = async (
 		}
 
 		if (latestMessage.role === 'assistant') {
-			const [semanticContentPart] = await t
-				.select({ id: s.messagePart.id })
-				.from(s.messagePart)
-				.where(
-					and(
-						eq(s.messagePart.messageId, latestMessage.id),
-						notInArray(s.messagePart.type, ['step-start', 'reasoning', 'tool-suggest_follow_ups']),
-					),
-				)
-				.limit(1)
-				.execute();
+			const [semanticContentPart] = yield* rows((executor) =>
+				executor
+					.select({ id: s.messagePart.id })
+					.from(s.messagePart)
+					.where(
+						and(
+							eq(s.messagePart.messageId, latestMessage.id),
+							notInArray(s.messagePart.type, ['step-start', 'reasoning', 'tool-suggest_follow_ups']),
+						),
+					)
+					.limit(1),
+			);
 			if (semanticContentPart) {
 				return { outcome: 'kept', chatDeleted: false };
 			}
 		}
 
-		if (userMessage.versionGroupId) {
-			const [versionGroup] = await t
-				.select({ value: count() })
-				.from(s.chatMessage)
-				.where(
-					and(eq(s.chatMessage.chatId, chatId), eq(s.chatMessage.versionGroupId, userMessage.versionGroupId)),
-				)
-				.execute();
+		const versionGroupId = userMessage.versionGroupId;
+		if (versionGroupId) {
+			const [versionGroup] = yield* rows((executor) =>
+				executor
+					.select({ value: count() })
+					.from(s.chatMessage)
+					.where(and(eq(s.chatMessage.chatId, chatId), eq(s.chatMessage.versionGroupId, versionGroupId))),
+			);
 			if ((versionGroup?.value ?? 0) > 1) {
 				return { outcome: 'kept', chatDeleted: false };
 			}
 		}
 
 		const messageIds = [userMessage.id, ...(latestMessage.role === 'assistant' ? [latestMessage.id] : [])];
-		await t
-			.delete(s.chatMessage)
-			.where(and(eq(s.chatMessage.chatId, chatId), inArray(s.chatMessage.id, messageIds)))
-			.execute();
+		yield* write((executor) =>
+			executor
+				.delete(s.chatMessage)
+				.where(and(eq(s.chatMessage.chatId, chatId), inArray(s.chatMessage.id, messageIds))),
+		);
 
-		const [remaining] = await t
-			.select({ value: count() })
-			.from(s.chatMessage)
-			.where(and(eq(s.chatMessage.chatId, chatId), isNull(s.chatMessage.supersededAt)))
-			.execute();
+		const [remaining] = yield* rows((executor) =>
+			executor
+				.select({ value: count() })
+				.from(s.chatMessage)
+				.where(and(eq(s.chatMessage.chatId, chatId), isNull(s.chatMessage.supersededAt))),
+		);
 		if ((remaining?.value ?? 0) > 0) {
 			return { outcome: 'deleted', chatDeleted: false };
 		}
 
-		await t.delete(s.chat).where(eq(s.chat.id, chatId)).execute();
+		yield* write((executor) => executor.delete(s.chat).where(eq(s.chat.id, chatId)));
 		return { outcome: 'deleted', chatDeleted: true };
 	});
 };
@@ -562,30 +567,15 @@ export const getChatOwnerId = async (chatId: string): Promise<string | undefined
 	return result?.userId;
 };
 
-/** Marks all messages from a given message id onwards as superseeded (won't be used in the conversation anymore). */
-export const supersedeMessagesFrom = async (chatId: string, fromMessageId: string): Promise<void> => {
-	await db.transaction(async (t) => {
-		const [fromMessage] = await t
-			.select({ createdAt: s.chatMessage.createdAt })
-			.from(s.chatMessage)
-			.where(and(eq(s.chatMessage.id, fromMessageId), eq(s.chatMessage.chatId, chatId)))
-			.execute();
-
-		if (!fromMessage) {
-			return;
-		}
-
-		await t
-			.update(s.chatMessage)
-			.set({ supersededAt: new Date() })
-			.where(
-				and(
-					eq(s.chatMessage.chatId, chatId),
-					gte(s.chatMessage.createdAt, fromMessage.createdAt),
-					isNull(s.chatMessage.supersededAt),
-				),
-			)
-			.execute();
+/** Saves an edited or resent message as a new version of its turn, superseding that turn and everything after it. */
+export const saveEditedMessage = async (
+	messageToEditId: string,
+	message: UpsertedMessage,
+): Promise<{ messageId: string }> => {
+	return runStepsInTransaction(function* () {
+		const versionGroupId = yield* resolveVersionGroupIdForEdit(message.chatId, messageToEditId);
+		yield* supersedeMessagesFrom(message.chatId, messageToEditId);
+		return yield* upsertMessageSteps({ ...message, versionGroupId });
 	});
 };
 
@@ -594,15 +584,13 @@ export const supersedeMessagesFrom = async (chatId: string, fromMessageId: strin
  * new message is grouped with the message it supersedes. Backfills the group id
  * on the edited message when it predates version tracking.
  */
-export const resolveVersionGroupIdForEdit = async (
-	chatId: string,
-	messageToEditId: string,
-): Promise<string | undefined> => {
-	const [editedMessage] = await db
-		.select({ id: s.chatMessage.id, versionGroupId: s.chatMessage.versionGroupId })
-		.from(s.chatMessage)
-		.where(and(eq(s.chatMessage.id, messageToEditId), eq(s.chatMessage.chatId, chatId)))
-		.execute();
+function* resolveVersionGroupIdForEdit(chatId: string, messageToEditId: string): Steps<string | undefined> {
+	const [editedMessage] = yield* rows((executor) =>
+		executor
+			.select({ id: s.chatMessage.id, versionGroupId: s.chatMessage.versionGroupId })
+			.from(s.chatMessage)
+			.where(and(eq(s.chatMessage.id, messageToEditId), eq(s.chatMessage.chatId, chatId))),
+	);
 
 	if (!editedMessage) {
 		return undefined;
@@ -611,38 +599,70 @@ export const resolveVersionGroupIdForEdit = async (
 		return editedMessage.versionGroupId;
 	}
 
-	await db
-		.update(s.chatMessage)
-		.set({ versionGroupId: editedMessage.id })
-		.where(eq(s.chatMessage.id, editedMessage.id))
-		.execute();
+	yield* write((executor) =>
+		executor
+			.update(s.chatMessage)
+			.set({ versionGroupId: editedMessage.id })
+			.where(eq(s.chatMessage.id, editedMessage.id)),
+	);
 	return editedMessage.id;
-};
+}
+
+/** Marks all messages from a given message id onwards as superseeded (won't be used in the conversation anymore). */
+function* supersedeMessagesFrom(chatId: string, fromMessageId: string): Steps<void> {
+	const [fromMessage] = yield* rows((executor) =>
+		executor
+			.select({ createdAt: s.chatMessage.createdAt })
+			.from(s.chatMessage)
+			.where(and(eq(s.chatMessage.id, fromMessageId), eq(s.chatMessage.chatId, chatId))),
+	);
+
+	if (!fromMessage) {
+		return;
+	}
+
+	yield* write((executor) =>
+		executor
+			.update(s.chatMessage)
+			.set({ supersededAt: new Date() })
+			.where(
+				and(
+					eq(s.chatMessage.chatId, chatId),
+					gte(s.chatMessage.createdAt, fromMessage.createdAt),
+					isNull(s.chatMessage.supersededAt),
+				),
+			),
+	);
+}
 
 /**
  * Restores a previously superseded version of a message turn as the active
  * branch, superseding whatever conversation currently follows the turn.
  */
 export const switchMessageVersion = async (chatId: string, targetMessageId: string): Promise<void> => {
-	await db.transaction(async (t) => {
-		const [target] = await t
-			.select({
-				versionGroupId: s.chatMessage.versionGroupId,
-				supersededAt: s.chatMessage.supersededAt,
-			})
-			.from(s.chatMessage)
-			.where(and(eq(s.chatMessage.id, targetMessageId), eq(s.chatMessage.chatId, chatId)))
-			.execute();
+	await runStepsInTransaction(function* () {
+		const [target] = yield* rows((executor) =>
+			executor
+				.select({
+					versionGroupId: s.chatMessage.versionGroupId,
+					supersededAt: s.chatMessage.supersededAt,
+				})
+				.from(s.chatMessage)
+				.where(and(eq(s.chatMessage.id, targetMessageId), eq(s.chatMessage.chatId, chatId))),
+		);
 
-		if (!target?.versionGroupId || target.supersededAt === null) {
+		const versionGroupId = target?.versionGroupId;
+		const targetSupersededAt = target?.supersededAt;
+		if (!versionGroupId || !targetSupersededAt) {
 			return;
 		}
 
-		const groupRows = await t
-			.select({ createdAt: s.chatMessage.createdAt })
-			.from(s.chatMessage)
-			.where(and(eq(s.chatMessage.chatId, chatId), eq(s.chatMessage.versionGroupId, target.versionGroupId)))
-			.execute();
+		const groupRows = yield* rows((executor) =>
+			executor
+				.select({ createdAt: s.chatMessage.createdAt })
+				.from(s.chatMessage)
+				.where(and(eq(s.chatMessage.chatId, chatId), eq(s.chatMessage.versionGroupId, versionGroupId))),
+		);
 
 		if (groupRows.length === 0) {
 			return;
@@ -650,25 +670,27 @@ export const switchMessageVersion = async (chatId: string, targetMessageId: stri
 
 		const forkPoint = new Date(Math.min(...groupRows.map((row) => row.createdAt.getTime())));
 
-		await t
-			.update(s.chatMessage)
-			.set({ supersededAt: new Date() })
-			.where(
-				and(
-					eq(s.chatMessage.chatId, chatId),
-					isNull(s.chatMessage.supersededAt),
-					gte(s.chatMessage.createdAt, forkPoint),
+		yield* write((executor) =>
+			executor
+				.update(s.chatMessage)
+				.set({ supersededAt: new Date() })
+				.where(
+					and(
+						eq(s.chatMessage.chatId, chatId),
+						isNull(s.chatMessage.supersededAt),
+						gte(s.chatMessage.createdAt, forkPoint),
+					),
 				),
-			)
-			.execute();
+		);
 
-		await t
-			.update(s.chatMessage)
-			.set({ supersededAt: null })
-			.where(and(eq(s.chatMessage.chatId, chatId), eq(s.chatMessage.supersededAt, target.supersededAt)))
-			.execute();
+		yield* write((executor) =>
+			executor
+				.update(s.chatMessage)
+				.set({ supersededAt: null })
+				.where(and(eq(s.chatMessage.chatId, chatId), eq(s.chatMessage.supersededAt, targetSupersededAt))),
+		);
 
-		await t.update(s.chat).set({ updatedAt: new Date() }).where(eq(s.chat.id, chatId)).execute();
+		yield* write((executor) => executor.update(s.chat).set({ updatedAt: new Date() }).where(eq(s.chat.id, chatId)));
 	});
 };
 
@@ -681,35 +703,36 @@ export const createChat = async (
 	},
 	additionalParts: UIMessagePart[] = [],
 ): Promise<[DBChat, DBChatMessage]> => {
-	return db.transaction(async (t): Promise<[DBChat, DBChatMessage]> => {
-		const [savedChat] = await t.insert(s.chat).values(newChat).returning().execute();
+	return runStepsInTransaction(function* (): Steps<[DBChat, DBChatMessage]> {
+		const [savedChat] = yield* rows((executor) => executor.insert(s.chat).values(newChat).returning());
 
 		const messageId = crypto.randomUUID();
-		const [savedMessage] = await t
-			.insert(s.chatMessage)
-			.values({
-				id: messageId,
-				chatId: savedChat.id,
-				senderUserId: savedChat.userId,
-				role: 'user',
-				source: newUserMessage.source,
-				citations: newUserMessage.citations ?? null,
-				versionGroupId: messageId,
-			})
-			.returning()
-			.execute();
+		const [savedMessage] = yield* rows((executor) =>
+			executor
+				.insert(s.chatMessage)
+				.values({
+					id: messageId,
+					chatId: savedChat.id,
+					senderUserId: savedChat.userId,
+					role: 'user',
+					source: newUserMessage.source,
+					citations: newUserMessage.citations ?? null,
+					versionGroupId: messageId,
+				})
+				.returning(),
+		);
 
 		const parts: UIMessagePart[] = [{ type: 'text', text: newUserMessage.text }, ...additionalParts];
 		const dbParts = mapUIPartsToDBParts(parts, savedMessage.id);
-		await t.insert(s.messagePart).values(dbParts).execute();
+		yield* write((executor) => executor.insert(s.messagePart).values(dbParts));
 
 		return [savedChat, savedMessage];
 	});
 };
 
 export const createForkedChat = async (newChat: NewChat, messages: Array<Omit<UIMessage, 'id'>>): Promise<DBChat> => {
-	return db.transaction(async (t) => {
-		const [savedChat] = await t.insert(s.chat).values(newChat).returning().execute();
+	return runStepsInTransaction(function* () {
+		const [savedChat] = yield* rows((executor) => executor.insert(s.chat).values(newChat).returning());
 
 		if (messages.length === 0) {
 			return savedChat;
@@ -739,17 +762,14 @@ export const createForkedChat = async (newChat: NewChat, messages: Array<Omit<UI
 				: [],
 		);
 
-		await t
-			.insert(s.chatMessage)
-			.values([...messageRows, ...failedReplyRows])
-			.execute();
+		yield* write((executor) => executor.insert(s.chatMessage).values([...messageRows, ...failedReplyRows]));
 
 		const allParts = messages.flatMap((message, i) =>
 			remapToolCallIds(mapUIPartsToDBParts(message.parts, messageRows[i].id)),
 		);
 
 		if (allParts.length > 0) {
-			await t.insert(s.messagePart).values(allParts).execute();
+			yield* write((executor) => executor.insert(s.messagePart).values(allParts));
 		}
 
 		return savedChat;
@@ -770,66 +790,81 @@ const remapToolCallIds = (parts: NewMessagePart[]): NewMessagePart[] => {
 	});
 };
 
+type UpsertedMessage = Omit<UIMessage, 'id'> & {
+	id?: string;
+	chatId: string;
+	senderUserId?: string;
+	stopReason?: StopReason;
+	error?: unknown;
+	tokenUsage?: TokenUsage;
+	llmProvider?: LlmProvider;
+	llmModelId?: string;
+	llmConfigId?: string;
+	versionGroupId?: string;
+};
+
+type UpsertMessageOptions = { updateMetadata?: boolean };
+
 export const upsertMessage = async (
-	message: Omit<UIMessage, 'id'> & {
-		id?: string;
-		chatId: string;
-		senderUserId?: string;
-		stopReason?: StopReason;
-		error?: unknown;
-		tokenUsage?: TokenUsage;
-		llmProvider?: LlmProvider;
-		llmModelId?: string;
-		llmConfigId?: string;
-		versionGroupId?: string;
-	},
-	options: { updateMetadata?: boolean } = {},
+	message: UpsertedMessage,
+	options: UpsertMessageOptions = {},
 ): Promise<{ messageId: string }> => {
-	return db.transaction(async (t) => {
-		const messageId = message.id ?? crypto.randomUUID();
-		const messageValues = {
-			id: messageId,
-			chatId: message.chatId,
-			senderUserId: message.senderUserId,
-			role: message.role,
-			stopReason: message.stopReason,
-			errorMessage: getErrorMessage(message.error),
-			llmProvider: message.llmProvider,
-			llmModelId: message.llmModelId,
-			llmConfigId: message.llmConfigId,
-			source: message.source,
-			isForked: message.isForked,
-			citations: message.citations ?? null,
-			versionGroupId: message.versionGroupId ?? (message.role === 'user' ? messageId : undefined),
-			...message.tokenUsage,
-		};
-		const insert = t.insert(s.chatMessage).values(messageValues);
-		if (options.updateMetadata === false) {
-			await insert.onConflictDoNothing({ target: s.chatMessage.id }).execute();
-		} else {
-			const { id, versionGroupId, ...updateValues } = messageValues;
-			void id;
-			void versionGroupId;
-			await insert
+	return runStepsInTransaction(() => upsertMessageSteps(message, options));
+};
+
+function* upsertMessageSteps(
+	message: UpsertedMessage,
+	options: UpsertMessageOptions = {},
+): Steps<{ messageId: string }> {
+	const messageId = message.id ?? crypto.randomUUID();
+	const messageValues = {
+		id: messageId,
+		chatId: message.chatId,
+		senderUserId: message.senderUserId,
+		role: message.role,
+		stopReason: message.stopReason,
+		errorMessage: getErrorMessage(message.error),
+		llmProvider: message.llmProvider,
+		llmModelId: message.llmModelId,
+		llmConfigId: message.llmConfigId,
+		source: message.source,
+		isForked: message.isForked,
+		citations: message.citations ?? null,
+		versionGroupId: message.versionGroupId ?? (message.role === 'user' ? messageId : undefined),
+		...message.tokenUsage,
+	};
+	if (options.updateMetadata === false) {
+		yield* write((executor) =>
+			executor.insert(s.chatMessage).values(messageValues).onConflictDoNothing({ target: s.chatMessage.id }),
+		);
+	} else {
+		const { id, versionGroupId, ...updateValues } = messageValues;
+		void id;
+		void versionGroupId;
+		yield* write((executor) =>
+			executor
+				.insert(s.chatMessage)
+				.values(messageValues)
 				.onConflictDoUpdate({
 					target: s.chatMessage.id,
 					set: stripUndefined(updateValues),
-				})
-				.execute();
-		}
+				}),
+		);
+	}
 
-		await t.delete(s.messagePart).where(eq(s.messagePart.messageId, messageId)).execute();
-		const dbParts = mapUIPartsToDBParts(message.parts, messageId);
-		if (dbParts.length) {
-			const partsToInsert = await remapToolCallIdsCollidingWithOtherMessages(t, dbParts, messageId);
-			await t.insert(s.messagePart).values(partsToInsert).execute();
-		}
+	yield* write((executor) => executor.delete(s.messagePart).where(eq(s.messagePart.messageId, messageId)));
+	const dbParts = mapUIPartsToDBParts(message.parts, messageId);
+	if (dbParts.length) {
+		const partsToInsert = yield* remapToolCallIdsCollidingWithOtherMessages(dbParts, messageId);
+		yield* write((executor) => executor.insert(s.messagePart).values(partsToInsert));
+	}
 
-		await t.update(s.chat).set({ updatedAt: new Date() }).where(eq(s.chat.id, message.chatId)).execute();
+	yield* write((executor) =>
+		executor.update(s.chat).set({ updatedAt: new Date() }).where(eq(s.chat.id, message.chatId)),
+	);
 
-		return { messageId };
-	});
-};
+	return { messageId };
+}
 
 /**
  * Some providers return tool call ids that are only unique within a single request (e.g. `functions.execute_sql:0`),
@@ -837,21 +872,21 @@ export const upsertMessage = async (
  * `tool_call_id` only tolerates one such id, so any that already belong to another message are namespaced with
  * the message id to keep them globally unique while staying stable across re-persists of the same message.
  */
-const remapToolCallIdsCollidingWithOtherMessages = async (
-	t: DBTransaction,
+function* remapToolCallIdsCollidingWithOtherMessages(
 	parts: NewMessagePart[],
 	messageId: string,
-): Promise<NewMessagePart[]> => {
+): Steps<NewMessagePart[]> {
 	const toolCallIds = parts.map((part) => part.toolCallId).filter((id): id is string => Boolean(id));
 	if (toolCallIds.length === 0) {
 		return parts;
 	}
 
-	const existing = await t
-		.select({ toolCallId: s.messagePart.toolCallId })
-		.from(s.messagePart)
-		.where(and(inArray(s.messagePart.toolCallId, toolCallIds), ne(s.messagePart.messageId, messageId)))
-		.execute();
+	const existing = yield* rows((executor) =>
+		executor
+			.select({ toolCallId: s.messagePart.toolCallId })
+			.from(s.messagePart)
+			.where(and(inArray(s.messagePart.toolCallId, toolCallIds), ne(s.messagePart.messageId, messageId))),
+	);
 	if (existing.length === 0) {
 		return parts;
 	}
@@ -862,7 +897,7 @@ const remapToolCallIdsCollidingWithOtherMessages = async (
 			? { ...part, toolCallId: `${messageId}:${part.toolCallId}` }
 			: part,
 	);
-};
+}
 
 function stripUndefined<T extends Record<string, unknown>>(value: T): Partial<T> {
 	return Object.fromEntries(Object.entries(value).filter(([, entry]) => entry !== undefined)) as Partial<T>;
@@ -883,16 +918,17 @@ export const deleteChat = async (chatId: string): Promise<{ projectId: string }>
  * usage are summed from them, so erasing them would hand the money already spent back to the budget.
  */
 export const softDeleteChat = async (chatId: string): Promise<{ projectId: string }> => {
-	return db.transaction(async (t) => {
-		await releaseStandaloneStories(chatId, t);
-		await t.delete(s.story).where(eq(s.story.chatId, chatId)).execute();
-		await t.delete(s.sharedChat).where(eq(s.sharedChat.chatId, chatId)).execute();
-		const [result] = await t
-			.update(s.chat)
-			.set({ deletedAt: new Date() })
-			.where(eq(s.chat.id, chatId))
-			.returning({ projectId: s.chat.projectId })
-			.execute();
+	return runStepsInTransaction(function* () {
+		yield* releaseStandaloneStories(chatId);
+		yield* write((executor) => executor.delete(s.story).where(eq(s.story.chatId, chatId)));
+		yield* write((executor) => executor.delete(s.sharedChat).where(eq(s.sharedChat.chatId, chatId)));
+		const [result] = yield* rows((executor) =>
+			executor
+				.update(s.chat)
+				.set({ deletedAt: new Date() })
+				.where(eq(s.chat.id, chatId))
+				.returning({ projectId: s.chat.projectId }),
+		);
 		return result;
 	});
 };
@@ -901,29 +937,33 @@ export const softDeleteChat = async (chatId: string): Promise<{ projectId: strin
  * A story created outside any chat outlives the chat it was opened in. When another standalone story of its owner
  * took its slug meanwhile, its id makes the slug its own again.
  */
-async function releaseStandaloneStories(chatId: string, t: DBTransaction): Promise<void> {
-	const stories = await t
-		.select({ id: s.story.id, slug: s.story.slug, projectId: s.story.projectId, userId: s.story.userId })
-		.from(s.story)
-		.where(and(eq(s.story.chatId, chatId), isNotNull(s.story.projectId), isNotNull(s.story.userId)))
-		.execute();
+function* releaseStandaloneStories(chatId: string): Steps<void> {
+	const stories = yield* rows((executor) =>
+		executor
+			.select({ id: s.story.id, slug: s.story.slug, projectId: s.story.projectId, userId: s.story.userId })
+			.from(s.story)
+			.where(and(eq(s.story.chatId, chatId), isNotNull(s.story.projectId), isNotNull(s.story.userId))),
+	);
 
 	for (const story of stories) {
-		const [slugTaker] = await t
-			.select({ id: s.story.id })
-			.from(s.story)
-			.where(
-				and(
-					isNull(s.story.chatId),
-					eq(s.story.projectId, story.projectId!),
-					eq(s.story.userId, story.userId!),
-					eq(s.story.slug, story.slug),
-				),
-			)
-			.limit(1)
-			.execute();
+		const [slugTaker] = yield* rows((executor) =>
+			executor
+				.select({ id: s.story.id })
+				.from(s.story)
+				.where(
+					and(
+						isNull(s.story.chatId),
+						eq(s.story.projectId, story.projectId!),
+						eq(s.story.userId, story.userId!),
+						eq(s.story.slug, story.slug),
+					),
+				)
+				.limit(1),
+		);
 		const slug = slugTaker ? `${story.slug}-${story.id}` : story.slug;
-		await t.update(s.story).set({ chatId: null, slug }).where(eq(s.story.id, story.id)).execute();
+		yield* write((executor) =>
+			executor.update(s.story).set({ chatId: null, slug }).where(eq(s.story.id, story.id)),
+		);
 	}
 }
 

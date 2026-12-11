@@ -31,6 +31,7 @@ import {
 	useStoryReferenceOptions,
 } from './chat-input-prompt';
 import { ChatInputAnimatedBorder } from './chat-input-animated-border';
+import { ConversationCostWarning } from './chat-input-conversation-cost-warning';
 import { ChatInputModelSelect } from './chat-input-model-select';
 import { ChatInputMessageQueue, SteerOrQueueButton, steerOnEnterStorage } from './chat-input-message-queue';
 import { ChatInputAttachmentPreview } from './chat-input-attachment-preview';
@@ -73,6 +74,8 @@ import { useChatId } from '@/hooks/use-chat-id';
 import { useChatDraft } from '@/hooks/use-chat-draft';
 import { useCanManagePersonalSkills } from '@/hooks/use-can-manage-personal-skills';
 import { useModelSelection } from '@/hooks/use-model-selection';
+import { useKeyboardShortcuts } from '@/hooks/use-keyboard-shortcuts';
+import { useFollowUpNavigation } from '@/hooks/use-follow-up-navigation';
 import { usePermissions } from '@/hooks/use-permissions';
 import { getShortcut } from '@/lib/keyboard-shortcuts';
 import { matchesShortcut } from '@/lib/platform';
@@ -87,6 +90,7 @@ import { hasAnyStoryReference, mayCarryStories, readDroppedReferences } from '@/
 import { takePendingStoryReferences, usePendingStoryReferences } from '@/stores/story-references';
 import { messageQueueStore } from '@/stores/chat-message-queue';
 import { chatInputRestoreStore, useChatInputRestore } from '@/stores/chat-input-restore';
+import { useChatInputFocusRequest } from '@/stores/chat-input-focus';
 import { EMPTY_CHAT_DRAFT } from '@/stores/chat-drafts';
 import { ChatPendingCitationStore, chatPendingCitationStore, toMessageCitations } from '@/stores/chat-pending-citation';
 import { useChatPendingCitations } from '@/hooks/use-chat-pending-citation';
@@ -127,6 +131,8 @@ type ChatInputBaseProps = {
 	fillsFromFollowUps?: boolean;
 	acceptsPendingStoryReferences?: boolean;
 	adminModeAvailable?: boolean;
+	/** Shown in place of the budget banner when no budget limit is near. */
+	conversationCostWarning?: React.ReactNode;
 	showsContextWindow?: boolean;
 };
 
@@ -144,7 +150,9 @@ export function ChatInput({
 	acceptsPendingStoryReferences = false,
 	adminModeAvailable = true,
 	showsContextWindow = true,
+	showsConversationCostWarning = true,
 	onSubmitMessage,
+	onNewConversation,
 }: {
 	variant?: ChatInputVariant;
 	placeholder?: string;
@@ -153,11 +161,16 @@ export function ChatInput({
 	adminModeAvailable?: boolean;
 	/** False when the chat overview already shows the context window usage. */
 	showsContextWindow?: boolean;
+	/** False when the docked chat overview already shows the conversation cost warning. */
+	showsConversationCostWarning?: boolean;
 	/** Takes the message in place of the agent, for a conversation that has to be created first. */
 	onSubmitMessage?: SubmitChatMessage;
+	/** Starts over a conversation that lives outside the chat routes, such as an editor panel. */
+	onNewConversation?: () => void;
 }) {
 	const promptRef = useRef<PromptHandle>(null);
 	const { queueOrSendMessage } = useAgentContext();
+	useKeyboardShortcuts({ 'focus-chat-input': () => promptRef.current?.focus() });
 
 	return (
 		<ChatInputBase
@@ -169,6 +182,9 @@ export function ChatInput({
 			fillsFromFollowUps
 			acceptsPendingStoryReferences={acceptsPendingStoryReferences}
 			adminModeAvailable={adminModeAvailable}
+			conversationCostWarning={
+				showsConversationCostWarning ? <ConversationCostWarning onNewConversation={onNewConversation} /> : null
+			}
 			showsContextWindow={showsContextWindow}
 		/>
 	);
@@ -208,6 +224,7 @@ function ChatInputBase({
 	fillsFromFollowUps = false,
 	acceptsPendingStoryReferences = false,
 	adminModeAvailable = true,
+	conversationCostWarning,
 	showsContextWindow = true,
 }: ChatInputBaseProps) {
 	const [inputText, setInputText] = useState('');
@@ -357,7 +374,8 @@ function ChatInputBase({
 	const dropZoneRef = useRef<HTMLDivElement>(null);
 	const [isDragging, setIsDragging] = useState(false);
 
-	useEffect(() => promptRef.current?.focus(), [chatId, promptRef]);
+	const focusRequest = useChatInputFocusRequest();
+	useEffect(() => promptRef.current?.focus(), [chatId, promptRef, focusRequest]);
 
 	/** Writes a sent message back into the prompt, its `❝[1]` and `@[id]` tokens turned back into pills. */
 	const fillPrompt = useCallback(
@@ -734,16 +752,27 @@ function ChatInputBase({
 		isSwapShortcutRef.current = matchesShortcut(event.nativeEvent, swapSteerQueueShortcut);
 	};
 
+	const selectFollowUp = useFollowUpNavigation({
+		chatId,
+		prompt: inputText,
+		enabled: fillsFromFollowUps,
+		onSelect: fillFromFollowUp,
+	});
+
 	const handleKeyDown = useCallback(
 		(event: React.KeyboardEvent) => {
 			const isTypingInPrompt = event.target instanceof HTMLElement && event.target.isContentEditable;
-			if (!isTypingInPrompt || !canCycleModels || !matchesShortcut(event.nativeEvent, cycleModelShortcut)) {
+			if (!isTypingInPrompt) {
 				return;
 			}
-			event.preventDefault();
-			cycleModel();
+			if (canCycleModels && matchesShortcut(event.nativeEvent, cycleModelShortcut)) {
+				event.preventDefault();
+				cycleModel();
+				return;
+			}
+			selectFollowUp(event);
 		},
-		[canCycleModels, cycleModel],
+		[canCycleModels, cycleModel, selectFollowUp],
 	);
 
 	return (
@@ -757,7 +786,7 @@ function ChatInputBase({
 						onSubmitNow={submitQueuedMessageWithGuard}
 						onSteer={steerQueuedMessage}
 					/>
-					<BudgetBanner />
+					<BudgetBanner fallback={conversationCostWarning} />
 					{allowQueueing && !isAdminMode && (
 						<ChatInputSuggestions
 							storyCreationEnabled={storyCreationEnabled}
@@ -987,7 +1016,7 @@ function ChatInputAdminBadge() {
 	);
 }
 
-function BudgetBanner() {
+export function BudgetBanner({ fallback }: { fallback?: React.ReactNode }) {
 	const { error, clearError, selectedModel } = useAgentContext();
 	const project = useQuery(trpc.project.getCurrent.queryOptions());
 	const hasProject = project.data != null;
@@ -1014,7 +1043,7 @@ function BudgetBanner() {
 	const budgetMessage = budgetError ?? (budgetLevel !== 'ok' ? budgetStatus.data?.message : null);
 
 	if (!budgetMessage) {
-		return null;
+		return fallback ?? null;
 	}
 
 	const isExceeded = budgetLevel === 'exceeded';

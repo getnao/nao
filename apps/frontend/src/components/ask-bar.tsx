@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { ArrowUp, ChevronDown, ChevronUp, Loader2, Maximize2, MessageCircle, Square, X } from 'lucide-react';
 import { MAX_CITATIONS_PER_MESSAGE } from '@nao/shared/types';
@@ -25,6 +25,7 @@ import { FollowUpFiller, SetChatInputCallbackProvider } from '@/contexts/set-cha
 import { SelectionProvider } from '@/contexts/text-selection';
 import { ChatIdContext, useChatId } from '@/hooks/use-chat-id';
 import { useCitationPills } from '@/hooks/use-citation-pills';
+import { useFollowUpNavigation } from '@/hooks/use-follow-up-navigation';
 import { useIsPromptMultiline } from '@/hooks/use-is-prompt-multiline';
 import { useOpenCitation } from '@/hooks/use-open-citation';
 import { capCitationText, isSameCitation, replacePromptText, toContextMentions } from '@/lib/citation-mention';
@@ -528,11 +529,19 @@ export function AskInput({
 		},
 		[promptRef, citationPills.options],
 	);
+	const chatId = useContext(ChatIdContext);
+	const selectFollowUp = useFollowUpNavigation({
+		chatId,
+		prompt: value,
+		enabled: fillsFromFollowUps,
+		onSelect: fill,
+	});
 
 	return (
 		<form
 			ref={formRef}
 			onSubmit={submit}
+			onKeyDown={selectFollowUp}
 			className={cn(
 				'relative flex w-full items-end gap-2 bg-background p-2 pl-3 shadow-lg',
 				citations.length > 0 || isMultiline ? 'rounded-2xl' : 'rounded-full',

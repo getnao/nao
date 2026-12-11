@@ -84,7 +84,7 @@ export type RecommendationRunTriggerEvent = {
 	kind: 'recommendation_run';
 	outcome: RunOutcome;
 	errorMessage: string | null;
-	newRecommendations: { title: string; summary: string; impactScore: number }[];
+	newRecommendations: { title: string; summary: string; impactScore: number; url: string }[];
 	updatedCount: number;
 	resolvedCount: number;
 	url: string;

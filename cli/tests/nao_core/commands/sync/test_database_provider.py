@@ -6,6 +6,7 @@ from io import StringIO
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
 from rich.console import Console
 
 from nao_core.commands.sync.cleanup import DatabaseSyncState
@@ -13,9 +14,12 @@ from nao_core.commands.sync.providers.databases.provider import (
     DatabaseSyncProvider,
     _fetch_query_history,
     _matches_selection,
+    _query_history_dialect,
 )
 from nao_core.config.base import NaoConfig
+from nao_core.config.databases.column_catalog import column_catalog_path, load_column_catalog
 from nao_core.config.databases.duckdb import DuckDBConfig
+from nao_core.config.databases.oracle import OracleConfig
 from nao_core.deps import MissingDependencyError
 from nao_core.ui import UI
 
@@ -162,6 +166,35 @@ class TestDatabaseSyncProvider:
 
         assert "prod[red]" in output.getvalue()
 
+    def test_oracle_sync_writes_filtered_context_and_complete_column_catalog(self, tmp_path: Path):
+        db = OracleConfig(
+            name="sales",
+            host="localhost",
+            service_name="reporting",
+            user="app",
+            password="",
+            exclude_columns=["*.SECRET"],
+        )
+        conn = MagicMock()
+        conn.list_tables.return_value = ["ORDERS"]
+        conn.table.return_value.schema.return_value = {"ID": "int64", "SECRET": "string"}
+        engine = MagicMock()
+        engine.list_templates.return_value = ["databases/columns.md.j2"]
+        engine.render.side_effect = lambda _template, **kwargs: ",".join(col["name"] for col in kwargs["db"].columns())
+        with (
+            patch.object(OracleConfig, "connect", return_value=conn),
+            patch(f"{PROVIDER_MODULE}.get_template_engine", return_value=engine),
+        ):
+            result = DatabaseSyncProvider().sync([db], tmp_path / "databases", tmp_path, threads=1)
+        assert result.items_synced == 1
+        conn.list_tables.assert_called_once_with(database="APP")
+        output = tmp_path / "databases/type=oracle/database=sales/schema=APP/table=ORDERS/columns.md"
+        assert "ID" in output.read_text()
+        assert "SECRET" not in output.read_text()
+        catalog = load_column_catalog(column_catalog_path(tmp_path, "oracle", "database=sales"))
+        assert [col["name"] for col in catalog["APP"]["ORDERS"]] == ["ID", "SECRET"]
+        conn.disconnect.assert_called_once()
+
 
 class TestMatchesSelection:
     def test_schema_only_pattern_selects_whole_schema(self):
@@ -271,6 +304,14 @@ class TestFetchQueryHistoryFiltering:
 
         assert result == []
         conn.raw_sql.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("database_type", "expected"),
+    [("starburst", "trino"), ("motherduck", "duckdb"), ("mssql", "tsql"), ("trino", "trino"), ("duckdb", None)],
+)
+def test_query_history_is_parsed_with_the_sqlglot_dialect_of_the_database(database_type: str, expected: str | None):
+    assert _query_history_dialect(database_type) == expected
 
 
 def _database(name: str, database_name: str | None = None, **attributes) -> MagicMock:

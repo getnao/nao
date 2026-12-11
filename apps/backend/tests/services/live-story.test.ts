@@ -17,7 +17,6 @@ const mocks = vi.hoisted(() => ({
 	getLatestSqlQueryDataByIds: vi.fn(),
 	listStoryQueries: vi.fn(),
 	getSqlQueriesByIds: vi.fn(),
-	getSqlQueryById: vi.fn(),
 	getLatestSqlQueriesByIds: vi.fn(),
 	listVersionFiles: vi.fn(),
 	getStoryDataCacheByChatAndSlug: vi.fn(),
@@ -83,7 +82,6 @@ vi.mock('../../src/queries/story.queries', () => ({
 	getStoryProjectId: mocks.getStoryProjectId,
 	getLatestVersionByStoryId: mocks.getLatestVersionByStoryId,
 	getSqlQueriesByIds: mocks.getSqlQueriesByIds,
-	getSqlQueryById: mocks.getSqlQueryById,
 	getStoryDataCacheByChatAndSlug: mocks.getStoryDataCacheByChatAndSlug,
 	getStoryDataCacheByStoryId: mocks.getStoryDataCacheByStoryId,
 	upsertStoryDataCacheByStoryId: mocks.upsertStoryDataCacheByStoryId,
@@ -369,12 +367,8 @@ describe('live story SQL execution', () => {
 			version: 1,
 			tables: [{ databaseType: 'duckdb', database: 'analytics', schema: 'main', table: 'orders' }],
 		});
-		mocks.getSqlQueryById.mockResolvedValue({
-			sqlQuery: 'SELECT * FROM query_orders',
-			databaseId: 'duckdb_local',
-			adminMode: false,
-		});
-		mocks.getSqlQueriesByIds.mockResolvedValue({
+		mockChatQueries({
+			query_local: { sqlQuery: 'SELECT * FROM query_orders', databaseId: 'duckdb_local', adminMode: false },
 			query_orders: { sqlQuery: 'SELECT * FROM orders', databaseId: 'analytics', adminMode: false },
 		});
 		stubWarehouseFetch({ columns: ['id'], data: [{ id: 1 }] });
@@ -397,10 +391,12 @@ describe('live story SQL execution', () => {
 
 	it('denies a viewer a local live query reading a query that has no SQL to rerun', async () => {
 		mocks.getProjectRowSecurity.mockResolvedValue({ version: 1, tables: [{ table: 'orders' }] });
-		mocks.getSqlQueryById.mockResolvedValue({
-			sqlQuery: 'SELECT * FROM query_orders',
-			databaseId: 'duckdb_local',
-			adminMode: false,
+		mockChatQueries({
+			query_local: {
+				sqlQuery: 'SELECT * FROM query_orders',
+				databaseId: 'duckdb_local',
+				adminMode: false,
+			},
 		});
 
 		await expect(executeLiveQuery('chat-1', 'query_local', { viewerUserId: 'viewer-1' })).rejects.toThrow(
@@ -932,11 +928,13 @@ describe('live story SQL execution', () => {
 	});
 
 	it('compiles a semantic live query again before running it', async () => {
-		mocks.getSqlQueryById.mockResolvedValue({
-			sqlQuery: 'SELECT count(*) AS orders FROM orders',
-			databaseId: 'analytics',
-			adminMode: false,
-			semanticQuery: { metrics: ['orders'] },
+		mockChatQueries({
+			query_orders: {
+				sqlQuery: 'SELECT count(*) AS orders FROM orders',
+				databaseId: 'analytics',
+				adminMode: false,
+				semanticQuery: { metrics: ['orders'] },
+			},
 		});
 		const fetchMock = stubSemanticLayerFetch('SELECT count(DISTINCT order_id) AS orders FROM orders', {
 			columns: ['orders'],
@@ -953,11 +951,13 @@ describe('live story SQL execution', () => {
 	});
 
 	it('runs a no-cache live query with the story parameter default', async () => {
-		mocks.getSqlQueryById.mockResolvedValue({
-			sqlQuery: 'SELECT 1',
-			databaseId: 'analytics',
-			adminMode: false,
-			semanticQuery: { metrics: ['{{ params.metric }}'], params: { metric: 'revenue' } },
+		mockChatQueries({
+			query_metric: {
+				sqlQuery: 'SELECT 1',
+				databaseId: 'analytics',
+				adminMode: false,
+				semanticQuery: { metrics: ['{{ params.metric }}'], params: { metric: 'revenue' } },
+			},
 		});
 		const fetchMock = stubSemanticLayerFetch('SELECT 2', { columns: ['orders'], data: [{ orders: 3 }] });
 
@@ -969,10 +969,12 @@ describe('live story SQL execution', () => {
 	});
 
 	it('never sends a local live query to the warehouse', async () => {
-		mocks.getSqlQueryById.mockResolvedValue({
-			sqlQuery: 'SELECT * FROM query_upstream',
-			databaseId: 'duckdb_local',
-			adminMode: false,
+		mockChatQueries({
+			query_local: {
+				sqlQuery: 'SELECT * FROM query_upstream',
+				databaseId: 'duckdb_local',
+				adminMode: false,
+			},
 		});
 		const fetchMock = vi.fn();
 		vi.stubGlobal('fetch', fetchMock);
@@ -1816,9 +1818,11 @@ describe('live story SQL execution', () => {
 	});
 
 	it('uses the app database for a single admin-mode live query', async () => {
-		mocks.getSqlQueryById.mockResolvedValue({
-			sqlQuery: 'SELECT chat_id FROM v_messages',
-			adminMode: true,
+		mockChatQueries({
+			query_admin: {
+				sqlQuery: 'SELECT chat_id FROM v_messages',
+				adminMode: true,
+			},
 		});
 		mocks.queryAppDb.mockResolvedValue({
 			_version: '1',
@@ -2029,7 +2033,7 @@ describe('live story SQL execution', () => {
 
 	it('serves the saved rows of a single app database query when the chat owner is not a project admin', async () => {
 		mocks.getUserRoleInProject.mockResolvedValue('user');
-		mocks.getSqlQueryById.mockResolvedValue({ sqlQuery: 'SELECT chat_id FROM v_messages', adminMode: true });
+		mockChatQueries({ query_admin: { sqlQuery: 'SELECT chat_id FROM v_messages', adminMode: true } });
 		const savedRows = { columns: ['chat_id'], data: [{ chat_id: 'saved' }] };
 		mocks.getLatestSqlQueryDataByIds.mockResolvedValue({ query_admin: savedRows });
 
@@ -2061,6 +2065,23 @@ describe('live story SQL execution', () => {
 		mocks.getStoryDataCacheByStoryId.mockResolvedValue({ queryData: { query_frozen: savedRows } });
 
 		await expect(executeStoryLiveQuery(STANDALONE_STORY, 'query_frozen')).resolves.toEqual(savedRows);
+	});
+
+	it.each([
+		{ case: 'shows them to a viewer with full access', restricted: false },
+		{ case: 'refuses them to a viewer with restricted access', restricted: true },
+	])('$case when a chat story query has no SQL, only saved rows', async ({ restricted }) => {
+		const savedRows = { columns: ['order_id'], data: [{ order_id: 7 }] };
+		mocks.getStoryDataCacheByStoryId.mockResolvedValue({ queryData: { query_frozen: savedRows } });
+		mocks.hasEffectiveWarehouseRestrictions.mockResolvedValue(restricted);
+
+		const result = executeStoryLiveQuery({ id: 'story-chat', chatId: 'chat-1' }, 'query_frozen', {
+			viewerUserId: 'viewer-1',
+		});
+
+		await (restricted
+			? expect(result).rejects.toThrow(STORY_QUERY_ACCESS_DENIED_MESSAGE)
+			: expect(result).resolves.toEqual(savedRows));
 	});
 });
 
@@ -2095,4 +2116,11 @@ function stubWarehouseFetch(response: { columns: string[]; data: unknown[] }) {
 	const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: vi.fn().mockResolvedValue(response) });
 	vi.stubGlobal('fetch', fetchMock);
 	return fetchMock;
+}
+
+/** The chat holds these queries: each lookup returns the ones it asks for. */
+function mockChatQueries(queries: Record<string, unknown>) {
+	mocks.getSqlQueriesByIds.mockImplementation(async (_chatId: string, queryIds: Set<string>) =>
+		Object.fromEntries(Object.entries(queries).filter(([queryId]) => queryIds.has(queryId))),
+	);
 }

@@ -14,6 +14,8 @@ export const BOTTOM_TASK_SECTIONS: TaskSectionConfig[] = [
 	{ status: 'settled', label: 'Settled' },
 ];
 
+const NEXT_TASK_STATUSES: ChatTaskStatus[] = ['waiting', 'draft', 'working'];
+
 const HOUR_MS = 60 * 60 * 1000;
 const MORNING_HOUR = 9;
 
@@ -38,6 +40,34 @@ export function groupTasksByStatus(tasks: SidebarTask[]): Record<ChatTaskStatus,
 	};
 	tasks.forEach((task) => groups[task.status].push(task));
 	return groups;
+}
+
+export function canSettleTask(task: SidebarTask): boolean {
+	return task.status === 'waiting' || task.status === 'snoozed';
+}
+
+/** The chat to open once one is settled: the next one still open or running, in sidebar order. */
+export function findNextOpenTask(tasks: SidebarTask[], settledChatId: string): SidebarTask | undefined {
+	const groups = groupTasksByStatus(tasks);
+	const openTasks = NEXT_TASK_STATUSES.flatMap((status) => groups[status]);
+	const settledIndex = openTasks.findIndex((task) => task.chatId === settledChatId);
+	const remainingTasks = openTasks.filter((task) => task.chatId !== settledChatId);
+	return remainingTasks[settledIndex] ?? remainingTasks[0];
+}
+
+/** A collapsed or capped section still shows the open chat, so the user sees where they are. */
+export function getVisibleTasks(
+	tasks: SidebarTask[],
+	{ isOpen, limit, openChatId }: { isOpen: boolean; limit?: number; openChatId?: string },
+): SidebarTask[] {
+	if (!isOpen) {
+		return tasks.filter((task) => task.chatId === openChatId);
+	}
+	if (limit === undefined || tasks.length <= limit) {
+		return tasks;
+	}
+	const hiddenOpenTask = tasks.slice(limit).find((task) => task.chatId === openChatId);
+	return hiddenOpenTask ? [...tasks.slice(0, limit), hiddenOpenTask] : tasks.slice(0, limit);
 }
 
 export function getSnoozeOptions(now: Date): { label: string; until: number }[] {

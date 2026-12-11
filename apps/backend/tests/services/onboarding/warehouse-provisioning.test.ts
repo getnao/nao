@@ -1036,6 +1036,9 @@ describe('warehouse provisioning', () => {
 			projectName: 'analytics',
 			projectDir: registeredProjectDirectory,
 		});
+		expect(saveProjectWarehouseEnvVars).toHaveBeenCalledWith('project-2', 'postgres', 'postgres', {
+			POSTGRES_PASSWORD: 'secret',
+		});
 		expect(reconcileProjectReadiness).toHaveBeenCalledWith('project-2');
 		fs.rmSync(registeredProjectDirectory, { recursive: true, force: true });
 	});
@@ -1343,6 +1346,7 @@ describe('warehouse provisioning', () => {
 		]);
 		expect(saveProjectWarehouseEnvVars).toHaveBeenCalledWith(
 			'project-safe-config',
+			'postgres',
 			'postgres',
 			expect.objectContaining({
 				NAO_ONBOARDING_NOTION_API_KEY: '"notion-secret"',
@@ -1714,8 +1718,8 @@ describe('warehouse provisioning', () => {
 			expect(saveProjectWarehouseEnvVars).toHaveBeenCalledWith(
 				'project-retried',
 				'postgres',
+				'postgres',
 				expect.objectContaining({ NAO_ONBOARDING_NOTION_API_KEY: '"notion-secret"' }),
-				{},
 			);
 		});
 		expect(warehouseJobs.get(retriedJob.id)?.businessContext).toEqual({

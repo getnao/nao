@@ -26,6 +26,7 @@
 		"./test-paths": "./src/test-paths.ts",
 		"./types": "./src/types.ts",
 		"./utils": "./src/utils.ts",
+		"./warehouse-credentials": "./src/warehouse-credentials.ts",
 		"./member-budget": "./src/member-budget.ts",
 		"./posthog": "./src/posthog.ts",
 		"./tools": "./src/tools/index.ts",
@@ -70,6 +71,7 @@
 	"dependencies": {
 		"culori": "^4.0.2",
 		"d3-format": "^3.1.0",
+		"recharts": "2.15.4",
 		"yaml": "^2.8.3",
 		"zod": "^4.2.1"
 	},

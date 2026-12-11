@@ -4,6 +4,7 @@ import {
 	areChatArtifactsEqual,
 	collectChatArtifacts,
 	countChatArtifacts,
+	findLatestFileEditId,
 	findQueryToolCallId,
 } from '@/lib/chat-artifacts';
 
@@ -29,6 +30,26 @@ function storyPart(id: string, title: string): UIMessagePart {
 
 function filePart(path: string, filename: string, mediaType = 'text/csv'): UIMessagePart {
 	return { type: 'file', url: path, filename, mediaType } as UIMessagePart;
+}
+
+function writePart(path: string, type = 'tool-write', toolCallId = `call_write_${path}`): UIMessagePart {
+	return {
+		type,
+		toolCallId,
+		state: 'output-available',
+		input: { file_path: path, content: 'hello' },
+		output: { _version: '1', path, size: 5 },
+	} as unknown as UIMessagePart;
+}
+
+function sandboxPart(toolCallId: string, savedFiles: string[]): UIMessagePart {
+	return {
+		type: 'tool-execute_sandboxed_code',
+		toolCallId,
+		state: 'output-available',
+		input: { code: 'print(1)' },
+		output: { saved_files: savedFiles },
+	} as unknown as UIMessagePart;
 }
 
 function message(id: string, role: 'user' | 'assistant', ...parts: UIMessagePart[]): UIMessage {
@@ -73,9 +94,7 @@ describe('collectChatArtifacts', () => {
 		const artifacts = collectChatArtifacts(messages);
 
 		expect(artifacts.stories).toEqual([{ id: 'revenue', title: 'Revenue' }]);
-		expect(artifacts.files).toEqual([
-			{ path: '/home/uploads/sales.csv', filename: 'sales.csv', mediaType: 'text/csv' },
-		]);
+		expect(artifacts.files).toEqual([{ path: '/home/uploads/sales.csv', filename: 'sales.csv' }]);
 		expect(artifacts.queries.map((query) => [query.id, query.rowCount, query.toolCallId])).toEqual([
 			['query_a', 13, 'call_query_a_13'],
 			['query_b', 1, 'call_query_b_1'],
@@ -83,10 +102,29 @@ describe('collectChatArtifacts', () => {
 		expect(collectChatArtifacts(messages)).toBe(artifacts);
 	});
 
-	it('ignores files the assistant produced and queries still running', () => {
-		const pending = { ...queryPart('query_c', undefined, [], 0), state: 'input-available', output: undefined };
+	it('gathers the files the agent saved to storage, once per path', () => {
 		const messages = [
-			message('a1', 'assistant', filePart('/home/exports/out.csv', 'out.csv'), pending as UIMessagePart),
+			message('a1', 'assistant', writePart('/home/notes.txt'), writePart('/stories/revenue/app.jsx')),
+			message('a2', 'assistant', sandboxPart('run_1', ['/home/chart.png', '/home/notes.txt'])),
+		];
+
+		expect(collectChatArtifacts(messages).files).toEqual([
+			{ path: '/home/notes.txt', filename: 'notes.txt' },
+			{ path: '/home/chart.png', filename: 'chart.png' },
+		]);
+	});
+
+	it('ignores assistant file parts, writes and queries still running', () => {
+		const pendingQuery = { ...queryPart('query_c', undefined, [], 0), state: 'input-available', output: undefined };
+		const pendingWrite = { ...writePart('/home/draft.txt'), state: 'input-available', output: undefined };
+		const messages = [
+			message(
+				'a1',
+				'assistant',
+				filePart('/home/exports/out.csv', 'out.csv'),
+				pendingQuery as UIMessagePart,
+				pendingWrite as UIMessagePart,
+			),
 		];
 
 		expect(collectChatArtifacts(messages)).toEqual({ stories: [], mentionedStories: [], files: [], queries: [] });
@@ -154,5 +192,26 @@ describe('findQueryToolCallId', () => {
 
 		expect(findQueryToolCallId(messages, 'query_revenue')).toBe('call_query_revenue_5');
 		expect(findQueryToolCallId(messages, 'query_unknown')).toBeUndefined();
+	});
+});
+
+describe('findLatestFileEditId', () => {
+	it('points a path at its latest finished write, replacement or sandbox save', () => {
+		const pendingEdit = { ...writePart('/home/notes.txt', 'tool-str_replace', 'edit_3'), state: 'input-available' };
+		const messages = [
+			message('a1', 'assistant', writePart('/home/notes.txt', 'tool-write', 'write_1')),
+			message(
+				'a2',
+				'assistant',
+				writePart('/home/notes.txt', 'tool-str_replace', 'edit_2'),
+				writePart('/home/other.txt', 'tool-write', 'write_other'),
+				pendingEdit as UIMessagePart,
+			),
+			message('a3', 'assistant', sandboxPart('run_1', ['/home/chart.png'])),
+		];
+
+		expect(findLatestFileEditId(messages, '/home/notes.txt')).toBe('edit_2');
+		expect(findLatestFileEditId(messages, '/home/chart.png')).toBe('run_1');
+		expect(findLatestFileEditId(messages, '/home/uploads/sales.csv')).toBeUndefined();
 	});
 });

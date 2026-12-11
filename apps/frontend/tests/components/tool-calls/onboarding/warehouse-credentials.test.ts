@@ -8,6 +8,7 @@ import {
 	getTrinoDefaultPort,
 	getWarehouseCredentialsDefaults,
 } from '@/components/tool-calls/onboarding/warehouse-credentials';
+import { providerHasField } from '@/components/tool-calls/onboarding/warehouse-provider-config';
 
 const values: WarehouseCredentialsFormValues = {
 	host: 'warehouse.example.com',
@@ -142,6 +143,17 @@ const providerCases: Array<{
 		},
 	},
 	{
+		provider: 'oracle',
+		expected: {
+			host: 'warehouse.example.com',
+			port: 9999,
+			user: 'nao',
+			serviceName: 'analytics',
+			password: 'secret',
+			schemaName: 'reporting',
+		},
+	},
+	{
 		provider: 'postgres',
 		expected: {
 			host: 'warehouse.example.com',
@@ -175,6 +187,17 @@ const providerCases: Array<{
 			accountId: 'account',
 			username: 'nao',
 			role: 'ANALYTICS_READER',
+		},
+	},
+	{
+		provider: 'starburst',
+		expected: {
+			host: 'warehouse.example.com',
+			port: 9999,
+			user: 'nao',
+			catalog: 'main',
+			password: 'secret',
+			schemaName: 'reporting',
 		},
 	},
 	{
@@ -311,5 +334,9 @@ describe('warehouse port defaults', () => {
 		['https', 8443],
 	] as const)('uses Trino %s port %s', (httpScheme, expected) => {
 		expect(getTrinoDefaultPort(httpScheme)).toBe(expected);
+	});
+
+	it('shows the Trino HTTP scheme selector during onboarding', () => {
+		expect(providerHasField('trino', 'httpScheme')).toBe(true);
 	});
 });

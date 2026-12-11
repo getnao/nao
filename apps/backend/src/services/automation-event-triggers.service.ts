@@ -1,6 +1,6 @@
 import type { NaoEventType, NaoRunEventType, RunOutcome, UserRole } from '@nao/shared/types';
 
-import type { DBContextRecommendationRun, DBTestRun } from '../db/abstractSchema';
+import type { DBContextRecommendation, DBContextRecommendationRun, DBTestRun } from '../db/abstractSchema';
 import { env } from '../env';
 import { startAutomationRun } from '../handlers/automation.handler';
 import type { AutomationWithSchedule } from '../queries/automation.queries';
@@ -162,17 +162,28 @@ async function buildRecommendationRunEvent(
 		kind: 'recommendation_run',
 		outcome,
 		errorMessage: run.errorMessage ?? null,
-		newRecommendations: created.map(({ title, summary, impactScore }) => ({ title, summary, impactScore })),
+		newRecommendations: created.map((recommendation) => ({
+			title: recommendation.title,
+			summary: recommendation.summary,
+			impactScore: recommendation.impactScore,
+			url: buildRecommendationUrl(recommendation),
+		})),
 		updatedCount: recommendations.length - created.length,
 		resolvedCount,
 		url: toAbsoluteUrl('/settings/recommendations'),
 	};
 }
 
-/** A paused schedule stops every trigger of the automation, like it does for the webhook. */
+/** Opens the recommendation's card in the tab of its status: auto-created pull requests may have applied it already. */
+function buildRecommendationUrl({ id, status }: Pick<DBContextRecommendation, 'id' | 'status'>): string {
+	const tab = status === 'open' ? 'recommendations' : status;
+	const search = new URLSearchParams({ tab, openChats: id });
+	return toAbsoluteUrl(`/settings/recommendations?${search}`);
+}
+
+/** A paused automation stops every trigger, like it does for the webhook. */
 function isListening(automation: AutomationWithSchedule, eventType: NaoEventType): boolean {
-	const isSchedulePaused = Boolean(automation.scheduledJob) && !automation.enabled;
-	return Boolean(automation.eventTriggers[eventType]?.enabled) && !isSchedulePaused;
+	return Boolean(automation.eventTriggers[eventType]?.enabled) && automation.enabled;
 }
 
 function getTestRunOutcome(run: EndedTestRun): RunOutcome | null {

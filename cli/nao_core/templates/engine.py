@@ -93,8 +93,13 @@ class TemplateEngine:
             text = str(text)
             return text[:half] + "..." + text[-half:]
 
+        def one_line(text: str) -> str:
+            """Collapse line breaks and repeated whitespace into single spaces."""
+            return " ".join(str(text).split())
+
         self.env.filters["to_json"] = to_json
         self.env.filters["truncate_middle"] = truncate_middle
+        self.env.filters["one_line"] = one_line
 
         if self.project_path:
             from .context import FileProvider
