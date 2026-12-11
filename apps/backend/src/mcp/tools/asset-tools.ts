@@ -16,17 +16,18 @@ import {
 import {
 	buildChartToolResult,
 	buildMapToolResult,
+	buildStoryToolResult,
 	STORY_OUTPUT_SCHEMA,
 	type StoryMcpToolPayload,
 } from '../embed/embed-tool-result';
 import { CHART_APP_URI, MAP_APP_URI, STORY_APP_URI, uiToolMeta } from '../embed/ui-resources';
 import type { McpContext, ToolResult } from '../logging';
 import { storyChatUrl, storyEmbedUrl, storyUrl } from '../urls';
+import { registerAppPreviewTool } from './app-preview';
 import { getCustomStoryForMcp, getSharedCustomStoryForMcp } from './custom-story-mcp';
 import {
 	buildChartEmbedFromArtifact,
 	buildMapEmbedFromArtifact,
-	buildStoryMcpResultWithSandbox,
 	fetchLatestStoryVersion,
 	resolveChartChatId,
 	resolveReadableStory,
@@ -95,6 +96,7 @@ export function registerAssetTools(server: McpServer, ctx: McpContext, customBou
 	registerDisplayMap(server, ctx, customBoundaries ?? []);
 	registerStoryManagementTools(server, ctx);
 	registerStoryFolderTools(server, ctx);
+	registerAppPreviewTool(server, ctx, customBoundaries ?? []);
 }
 
 function registerDisplayChart(server: McpServer, ctx: McpContext): void {
@@ -136,10 +138,6 @@ function registerDisplayChart(server: McpServer, ctx: McpContext): void {
 				.nullable()
 				.describe('UUID of the persisted chart embed (null if persistence failed).'),
 			chatId: z.string().nullable().describe('Source chat UUID this chart is anchored to, if any.'),
-			sandboxChartHtml: z
-				.string()
-				.optional()
-				.describe('Self-contained HTML for inline rendering when small enough; omitted for large charts.'),
 		},
 		_meta: uiToolMeta(CHART_APP_URI),
 		mapInput: ({ chat_id: _chatId, ...input }) => input,
@@ -171,7 +169,7 @@ function registerDisplayChart(server: McpServer, ctx: McpContext): void {
 				return buildInvalidKeysResult(result.keyError);
 			}
 
-			const toolResult = buildChartToolResult(result.payload, { sandboxChartHtml: result.sandboxChartHtml });
+			const toolResult = buildChartToolResult(result.payload);
 
 			if (ctx.chartDataMode) {
 				const chartText = buildAgentRenderedChartText({
@@ -247,10 +245,6 @@ function registerDisplayMap(server: McpServer, ctx: McpContext, customBoundaries
 				.describe('Sandboxed embed URL for the map, or null if the map could not be persisted.'),
 			mapEmbedId: z.string().nullable().describe('UUID of the persisted map embed (null if persistence failed).'),
 			chatId: z.string().nullable().describe('Source chat UUID this map is anchored to, if any.'),
-			sandboxMapHtml: z
-				.string()
-				.optional()
-				.describe('Self-contained HTML for inline rendering when small enough; omitted for large maps.'),
 		},
 		_meta: uiToolMeta(MAP_APP_URI),
 		handler: async (rawInput, _extra, callLogId) => {
@@ -282,7 +276,7 @@ function registerDisplayMap(server: McpServer, ctx: McpContext, customBoundaries
 				};
 			}
 
-			return buildMapToolResult(result.payload, { sandboxMapHtml: result.sandboxMapHtml });
+			return buildMapToolResult(result.payload);
 		},
 	});
 }
@@ -367,7 +361,7 @@ function registerStoryManagementTools(server: McpServer, ctx: McpContext): void 
 				url: storyUrl(story.id),
 				chatUrl: storyChatUrl(story),
 			};
-			const result = await buildStoryMcpResultWithSandbox(output, ctx, version?.code ?? null, story.chatId);
+			const result = buildStoryToolResult(output);
 			return {
 				...result,
 				structuredContent: { ...result.structuredContent, code: output.code, version: output.version },

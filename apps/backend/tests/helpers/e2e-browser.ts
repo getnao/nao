@@ -11,15 +11,29 @@ import { APP_DIR } from './e2e-server';
 /** Where a failed browser test leaves a screenshot of its page. */
 export const E2E_ARTIFACTS_DIR = fileURLToPath(new URL('../../.e2e-artifacts', import.meta.url));
 
+/** `E2E_HEADED=1` shows the Chrome window and slows each action down enough to follow it. */
+const IS_HEADED = process.env.E2E_HEADED === '1';
+const HEADED_SLOW_MO_MS = 20;
+
 export interface E2eBrowser {
 	page: Page;
+	/** A page with its own cookies, for a second user in the same test. */
+	newPage(): Promise<Page>;
 }
 
 /** A headless Chrome on the stack's server, with a fresh signed-out page per test. */
 export function useE2eBrowser(): E2eBrowser {
-	const browser = {} as E2eBrowser;
 	let chrome: Browser;
-	let context: BrowserContext;
+	let contexts: BrowserContext[] = [];
+	const browser = { newPage: openPage } as E2eBrowser;
+
+	async function openPage(): Promise<Page> {
+		const context = await chrome.createBrowserContext();
+		contexts.push(context);
+		const page = await context.newPage();
+		await page.setViewport({ width: 1280, height: 800 });
+		return page;
+	}
 
 	beforeAll(async () => {
 		const frontend = path.join(APP_DIR, 'apps', 'frontend', 'dist', 'index.html');
@@ -28,15 +42,14 @@ export function useE2eBrowser(): E2eBrowser {
 		}
 		chrome = await puppeteer.launch({
 			executablePath: findChromePath(),
-			headless: true,
+			headless: !IS_HEADED,
+			slowMo: IS_HEADED ? HEADED_SLOW_MO_MS : 0,
 			args: browserLaunchArgs(),
 		});
 	});
 
 	beforeEach(async () => {
-		context = await chrome.createBrowserContext();
-		browser.page = await context.newPage();
-		await browser.page.setViewport({ width: 1280, height: 800 });
+		browser.page = await openPage();
 	});
 
 	afterEach(async (test) => {
@@ -45,7 +58,8 @@ export function useE2eBrowser(): E2eBrowser {
 			const name = test.task.name.replaceAll(/[^a-z0-9]+/gi, '-').toLowerCase();
 			await browser.page.screenshot({ path: path.join(E2E_ARTIFACTS_DIR, `${name}.png`) });
 		}
-		await context?.close();
+		await Promise.all(contexts.map((context) => context.close()));
+		contexts = [];
 	});
 
 	afterAll(async () => {

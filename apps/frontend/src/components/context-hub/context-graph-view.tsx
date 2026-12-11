@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { Eye, EyeOff, FileText, Folder, Hammer, Maximize2, Minus, Plus, Sparkles, Table2, X } from 'lucide-react';
-import { createContext, useContext, useMemo, useRef, useState } from 'react';
+import { createContext, memo, useCallback, useContext, useMemo, useRef, useState } from 'react';
 import { useDefaultLayout } from 'react-resizable-panels';
 import type { LucideIcon } from 'lucide-react';
 import type { MouseEvent, PointerEvent, ReactNode, WheelEvent } from 'react';
@@ -233,7 +233,10 @@ function ContextGraphExplorer({
 	const maxUsage = useMemo(() => Math.max(0, ...shown.nodes.map((node) => usageOf(node, signal))), [shown, signal]);
 	const nodesById = useMemo(() => new Map(graph.nodes.map((node) => [node.id, node])), [graph]);
 	const selected = selectedId ? (nodesById.get(selectedId) ?? null) : null;
-	const paint: NodePaint = { colorMode, signal, maxUsage, isDark };
+	const paint = useMemo<NodePaint>(
+		() => ({ colorMode, signal, maxUsage, isDark }),
+		[colorMode, signal, maxUsage, isDark],
+	);
 	const pointedIds = useMemo(() => pointAt(shown.nodes, highlightedIds, search), [shown, highlightedIds, search]);
 	const [spotlightId, setSpotlightId] = useState<string | null>(null);
 	const toggleGroup = (group: GraphNodeGroup) =>
@@ -242,10 +245,10 @@ function ContextGraphExplorer({
 		);
 	const isolateGroup = (group: GraphNodeGroup, sectionGroups: readonly GraphNodeGroup[]) =>
 		setHiddenGroups((hidden) => isolateLegendGroup(hidden, group, sectionGroups));
-	const select = (nodeId: string | null) => {
+	const select = useCallback((nodeId: string | null) => {
 		setSpotlightId(null);
 		updateContextGraphView({ selectedId: nodeId });
-	};
+	}, []);
 
 	return (
 		<div className='flex h-full min-w-0 flex-col'>
@@ -401,8 +404,8 @@ function GraphCanvas({
 	legend: ReactNode;
 }) {
 	const containerRef = useRef<HTMLDivElement>(null);
+	const setHoveredRef = useRef<(next: HoveredNode | null) => void>(() => undefined);
 	const [size, setSize] = useState({ width: 1, height: 1 });
-	const [hovered, setHovered] = useState<HoveredNode | null>(null);
 	const { panZoom, handlers, wasDragged, zoomBy, reset } = usePanZoom(layout);
 	useResizeObserver(containerRef, (element) => {
 		setSize({ width: element.clientWidth || 1, height: element.clientHeight || 1 });
@@ -411,6 +414,7 @@ function GraphCanvas({
 	/** SVG units per screen pixel, so marks and labels keep their size in pixels at every zoom. */
 	const unitsPerPixel =
 		Math.max(layout.bounds.width / size.width, layout.bounds.height / size.height) / panZoom.scale;
+	const showAllLabels = panZoom.scale >= LABELS_ALL_FROM_SCALE;
 	const highlighted = useMemo(
 		() =>
 			selectedId
@@ -421,51 +425,57 @@ function GraphCanvas({
 				: null,
 		[layout, selectedId],
 	);
-	const matchesSearch = (node: PlacedNode) => pointedIds?.has(node.id) ?? false;
-	/** With a selection, a search or a highlight, only the nodes one of them points at stay in full. */
-	const isDimmed = (node: PlacedNode) =>
-		spotlightId !== null
-			? node.id !== spotlightId
-			: (highlighted !== null || pointedIds !== null) && !highlighted?.has(node.id) && !pointedIds?.has(node.id);
-	const labelPriority = (node: PlacedNode) => {
-		const share = paint.colorMode === 'usage' ? usageShare(usageOf(node, paint.signal), paint.maxUsage) : 0;
-		const isNotable =
-			panZoom.scale >= LABELS_ALL_FROM_SCALE ||
-			node.degree >= LABEL_MIN_DEGREE ||
-			share > 0.5 ||
-			(highlighted?.has(node.id) ?? false) ||
-			matchesSearch(node) ||
-			node.id === spotlightId;
-		if (!isNotable) {
-			return -1;
-		}
-		return (
-			(node.id === spotlightId ? 2000 : 0) +
-			(node.id === selectedId ? 1000 : 0) +
-			(matchesSearch(node) ? 500 : 0) +
-			(highlighted?.has(node.id) ? 300 : 0) +
-			share * 100 +
-			node.degree
-		);
-	};
-	const labelledIds = pickLabels(
-		layout.nodes
-			.map((node) => ({
+
+	const labelledIds = useMemo(() => {
+		const isDimmed = (node: PlacedNode) =>
+			spotlightId !== null
+				? node.id !== spotlightId
+				: (highlighted !== null || pointedIds !== null) &&
+					!highlighted?.has(node.id) &&
+					!pointedIds?.has(node.id);
+		const candidates = [];
+		for (const node of layout.nodes) {
+			if (isDimmed(node)) {
+				continue;
+			}
+			const matchesSearch = pointedIds?.has(node.id) ?? false;
+			const share = paint.colorMode === 'usage' ? usageShare(usageOf(node, paint.signal), paint.maxUsage) : 0;
+			const isNotable =
+				showAllLabels ||
+				node.degree >= LABEL_MIN_DEGREE ||
+				share > 0.5 ||
+				(highlighted?.has(node.id) ?? false) ||
+				matchesSearch ||
+				node.id === spotlightId;
+			if (!isNotable) {
+				continue;
+			}
+			const priority =
+				(node.id === spotlightId ? 2000 : 0) +
+				(node.id === selectedId ? 1000 : 0) +
+				(matchesSearch ? 500 : 0) +
+				(highlighted?.has(node.id) ? 300 : 0) +
+				share * 100 +
+				node.degree;
+			candidates.push({
 				...node,
 				radius: paintNode(node, node.degree, paint).radius,
-				priority: labelPriority(node),
-			}))
-			.filter((candidate) => candidate.priority >= 0 && !isDimmed(candidate)),
-		unitsPerPixel,
-	);
-	const hasLabel = (node: PlacedNode) => labelledIds.has(node.id);
+				priority,
+			});
+		}
+		return pickLabels(candidates, unitsPerPixel);
+	}, [layout, paint, highlighted, pointedIds, spotlightId, selectedId, showAllLabels, unitsPerPixel]);
 
-	const showTooltip = (node: PlacedNode, event: PointerEvent<SVGGElement>) => {
+	const handleHoverNode = useCallback((node: PlacedNode, event: PointerEvent<SVGGElement>) => {
 		const bounds = containerRef.current?.getBoundingClientRect();
 		if (bounds) {
-			setHovered({ node, left: event.clientX - bounds.left, top: event.clientY - bounds.top });
+			setHoveredRef.current({ node, left: event.clientX - bounds.left, top: event.clientY - bounds.top });
 		}
-	};
+	}, []);
+
+	const handleLeaveNode = useCallback(() => {
+		setHoveredRef.current(null);
+	}, []);
 
 	return (
 		<div
@@ -487,111 +497,29 @@ function GraphCanvas({
 				{...handlers}
 			>
 				<g transform={`translate(${panZoom.x} ${panZoom.y}) scale(${panZoom.scale})`}>
-					{layout.edges.map(({ edge, source, target }) => {
-						const focusId = spotlightId ?? selectedId;
-						const isConnected = edge.source === focusId || edge.target === focusId;
-						const opacity =
-							spotlightId !== null
-								? isConnected
-									? 0.5
-									: 0.03
-								: highlighted !== null
-									? isConnected
-										? 0.7
-										: 0.04
-									: pointedIds
-										? 0.06
-										: edge.kind === 'ref'
-											? 0.3
-											: 0.18;
-						return (
-							<path
-								key={`${edge.source}-${edge.target}-${edge.kind}`}
-								d={edgePath(source, target)}
-								fill='none'
-								stroke='var(--foreground)'
-								strokeWidth={isConnected ? 1.4 : 1}
-								strokeDasharray={EDGE_DASHES[edge.kind]}
-								vectorEffect='non-scaling-stroke'
-								opacity={opacity}
-							/>
-						);
-					})}
-					{layout.nodes.map((node) => {
-						const { radius, fill, stroke, dash } = paintNode(node, node.degree, paint);
-						const isSelected = node.id === selectedId;
-						const isProminent =
-							isSelected ||
-							node.id === spotlightId ||
-							matchesSearch(node) ||
-							radius > NODE_RADIUS_PX.min + 4;
-						return (
-							<g
-								key={node.id}
-								transform={`translate(${node.x} ${node.y}) scale(${unitsPerPixel})`}
-								className='cursor-pointer'
-								style={{
-									opacity: isDimmed(node) ? 0.12 : node.ignored ? 0.45 : 1,
-									transition: 'opacity 150ms ease-out',
-								}}
-								onPointerEnter={(event) => showTooltip(node, event)}
-								onPointerLeave={() => setHovered(null)}
-								onClick={(event) => {
-									event.stopPropagation();
-									onSelect(node.id);
-								}}
-							>
-								<circle r={radius + 6} fill='transparent' />
-								{node.id === spotlightId && (
-									<>
-										<circle r={radius + 14} fill='var(--foreground)' opacity={0.08} />
-										<circle r={radius + 5} fill='none' stroke='var(--foreground)' strokeWidth={2} />
-									</>
-								)}
-								{isSelected && (
-									<circle r={radius + 4} fill='none' stroke='var(--foreground)' strokeWidth={1.5} />
-								)}
-								{node.type === 'folder' ? (
-									<rect
-										x={-radius}
-										y={-radius}
-										width={radius * 2}
-										height={radius * 2}
-										rx={2.5}
-										fill={fill}
-										stroke={stroke}
-										strokeWidth={1.5}
-									/>
-								) : (
-									<circle
-										r={radius}
-										fill={fill}
-										stroke={stroke}
-										strokeWidth={1.5}
-										strokeDasharray={dash}
-									/>
-								)}
-								{hasLabel(node) && (
-									<text
-										x={radius + 5}
-										y={LABEL_SIZE_PX * 0.35}
-										fontSize={LABEL_SIZE_PX}
-										fontWeight={isProminent ? 500 : 400}
-										fill={isProminent ? 'var(--foreground)' : 'var(--muted-foreground)'}
-										stroke='var(--background)'
-										strokeWidth={3}
-										paintOrder='stroke'
-										className='pointer-events-none'
-									>
-										{node.label}
-									</text>
-								)}
-							</g>
-						);
-					})}
+					<GraphEdgesLayer
+						edges={layout.edges}
+						highlighted={highlighted}
+						pointedIds={pointedIds}
+						spotlightId={spotlightId}
+						selectedId={selectedId}
+					/>
+					<GraphNodesLayer
+						nodes={layout.nodes}
+						paint={paint}
+						highlighted={highlighted}
+						pointedIds={pointedIds}
+						spotlightId={spotlightId}
+						selectedId={selectedId}
+						labelledIds={labelledIds}
+						unitsPerPixel={unitsPerPixel}
+						onHoverNode={handleHoverNode}
+						onLeaveNode={handleLeaveNode}
+						onSelect={onSelect}
+					/>
 				</g>
 			</svg>
-			{hovered && <NodeTooltip hovered={hovered} paint={paint} />}
+			<GraphHoverTooltip registerSetter={setHoveredRef} paint={paint} />
 			<div className='pointer-events-none absolute inset-x-3 bottom-3 flex items-end justify-between gap-3'>
 				<div className='pointer-events-auto'>{legend}</div>
 				<ZoomControls
@@ -602,6 +530,171 @@ function GraphCanvas({
 			</div>
 		</div>
 	);
+}
+
+const GraphEdgesLayer = memo(function GraphEdgesLayer({
+	edges,
+	highlighted,
+	pointedIds,
+	spotlightId,
+	selectedId,
+}: {
+	edges: GraphLayout['edges'];
+	highlighted: Set<string> | null;
+	pointedIds: Set<string> | null;
+	spotlightId: string | null;
+	selectedId: string | null;
+}) {
+	const focusId = spotlightId ?? selectedId;
+	return (
+		<>
+			{edges.map(({ edge, source, target }) => {
+				const isConnected = edge.source === focusId || edge.target === focusId;
+				const opacity =
+					spotlightId !== null
+						? isConnected
+							? 0.5
+							: 0.03
+						: highlighted !== null
+							? isConnected
+								? 0.7
+								: 0.04
+							: pointedIds
+								? 0.06
+								: edge.kind === 'ref'
+									? 0.3
+									: 0.18;
+				return (
+					<path
+						key={`${edge.source}-${edge.target}-${edge.kind}`}
+						d={edgePath(source, target)}
+						fill='none'
+						stroke='var(--foreground)'
+						strokeWidth={isConnected ? 1.4 : 1}
+						strokeDasharray={EDGE_DASHES[edge.kind]}
+						vectorEffect='non-scaling-stroke'
+						opacity={opacity}
+					/>
+				);
+			})}
+		</>
+	);
+});
+
+const GraphNodesLayer = memo(function GraphNodesLayer({
+	nodes,
+	paint,
+	highlighted,
+	pointedIds,
+	spotlightId,
+	selectedId,
+	labelledIds,
+	unitsPerPixel,
+	onHoverNode,
+	onLeaveNode,
+	onSelect,
+}: {
+	nodes: PlacedNode[];
+	paint: NodePaint;
+	highlighted: Set<string> | null;
+	pointedIds: Set<string> | null;
+	spotlightId: string | null;
+	selectedId: string | null;
+	labelledIds: Set<string>;
+	unitsPerPixel: number;
+	onHoverNode: (node: PlacedNode, event: PointerEvent<SVGGElement>) => void;
+	onLeaveNode: () => void;
+	onSelect: (nodeId: string | null) => void;
+}) {
+	return (
+		<>
+			{nodes.map((node) => {
+				const { radius, fill, stroke, dash } = paintNode(node, node.degree, paint);
+				const isSelected = node.id === selectedId;
+				const matchesSearch = pointedIds?.has(node.id) ?? false;
+				const isDimmed =
+					spotlightId !== null
+						? node.id !== spotlightId
+						: (highlighted !== null || pointedIds !== null) &&
+							!highlighted?.has(node.id) &&
+							!pointedIds?.has(node.id);
+				const isProminent =
+					isSelected || node.id === spotlightId || matchesSearch || radius > NODE_RADIUS_PX.min + 4;
+				return (
+					<g
+						key={node.id}
+						transform={`translate(${node.x} ${node.y}) scale(${unitsPerPixel})`}
+						className='cursor-pointer'
+						style={{
+							opacity: isDimmed ? 0.12 : node.ignored ? 0.45 : 1,
+							transition: 'opacity 150ms ease-out',
+						}}
+						onPointerEnter={(event) => onHoverNode(node, event)}
+						onPointerLeave={onLeaveNode}
+						onClick={(event) => {
+							event.stopPropagation();
+							onSelect(node.id);
+						}}
+					>
+						<circle r={radius + 6} fill='transparent' />
+						{node.id === spotlightId && (
+							<>
+								<circle r={radius + 14} fill='var(--foreground)' opacity={0.08} />
+								<circle r={radius + 5} fill='none' stroke='var(--foreground)' strokeWidth={2} />
+							</>
+						)}
+						{isSelected && (
+							<circle r={radius + 4} fill='none' stroke='var(--foreground)' strokeWidth={1.5} />
+						)}
+						{node.type === 'folder' ? (
+							<rect
+								x={-radius}
+								y={-radius}
+								width={radius * 2}
+								height={radius * 2}
+								rx={2.5}
+								fill={fill}
+								stroke={stroke}
+								strokeWidth={1.5}
+							/>
+						) : (
+							<circle r={radius} fill={fill} stroke={stroke} strokeWidth={1.5} strokeDasharray={dash} />
+						)}
+						{labelledIds.has(node.id) && (
+							<text
+								x={radius + 5}
+								y={LABEL_SIZE_PX * 0.35}
+								fontSize={LABEL_SIZE_PX}
+								fontWeight={isProminent ? 500 : 400}
+								fill={isProminent ? 'var(--foreground)' : 'var(--muted-foreground)'}
+								stroke='var(--background)'
+								strokeWidth={3}
+								paintOrder='stroke'
+								className='pointer-events-none'
+							>
+								{node.label}
+							</text>
+						)}
+					</g>
+				);
+			})}
+		</>
+	);
+});
+
+function GraphHoverTooltip({
+	registerSetter,
+	paint,
+}: {
+	registerSetter: React.MutableRefObject<(next: HoveredNode | null) => void>;
+	paint: NodePaint;
+}) {
+	const [hovered, setHovered] = useState<HoveredNode | null>(null);
+	registerSetter.current = setHovered;
+	if (!hovered) {
+		return null;
+	}
+	return <NodeTooltip hovered={hovered} paint={paint} />;
 }
 
 function NodeTooltip({ hovered, paint }: { hovered: HoveredNode; paint: NodePaint }) {

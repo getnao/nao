@@ -34,3 +34,6 @@ messages:
 
 Try a recording in the app with `npm run -w @nao/backend fake-llm`, which prints the `llm` block to put in a project's
 `nao_config.yaml`.
+
+A test can keep the agent's next answer waiting with `stack.llm.hold()`, act while the chat is still running (queue or
+steer a message), then call `release()` on the handle `hold()` returned. Set `E2E_HEADED=1` to watch the browser tests in a visible, slowed-down Chrome.
