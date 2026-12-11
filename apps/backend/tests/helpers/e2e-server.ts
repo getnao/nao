@@ -32,6 +32,8 @@ export interface E2eServer {
 
 export interface E2eServerOptions {
 	llmBaseUrl: string;
+	/** Models offered next to the default `e2e-model`, all answered by the fake LLM. */
+	extraModelIds?: string[];
 	/** A Postgres URL to boot on instead of a fresh SQLite file. */
 	databaseUrl?: string;
 	env?: Record<string, string>;
@@ -49,7 +51,9 @@ export interface E2eStack {
  * Starts a fake LLM and a server for the file, on a fresh SQLite file, or on a fresh database of the Postgres server
  * named by `E2E_POSTGRES_URL` when it is set. With `mail`, the server sends its emails to a fake SMTP server.
  */
-export function useE2eStack(options: { env?: Record<string, string>; mail?: boolean } = {}): E2eStack {
+export function useE2eStack(
+	options: { env?: Record<string, string>; mail?: boolean; extraModelIds?: string[] } = {},
+): E2eStack {
 	const stack = { client: () => new E2eClient(stack.server.baseUrl) } as E2eStack;
 	let postgres: Awaited<ReturnType<typeof createPostgresDatabase>> | undefined;
 
@@ -62,6 +66,7 @@ export function useE2eStack(options: { env?: Record<string, string>; mail?: bool
 		}
 		stack.server = await startE2eServer({
 			llmBaseUrl: stack.llm.baseUrl,
+			extraModelIds: options.extraModelIds,
 			databaseUrl: postgres?.url,
 			env: { ...(stack.mail && smtpEnv(stack.mail.port)), ...options.env },
 		});
@@ -83,7 +88,7 @@ export function useE2eStack(options: { env?: Record<string, string>; mail?: bool
  */
 export async function startE2eServer(options: E2eServerOptions): Promise<E2eServer> {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nao-e2e-'));
-	const projectPath = createProject(root, options.llmBaseUrl);
+	const projectPath = createProject(root, options.llmBaseUrl, options.extraModelIds ?? []);
 	const [port, fastapiPort] = await Promise.all([findFreePort(), findFreePort()]);
 	const baseUrl = `http://127.0.0.1:${port}`;
 	const databaseUrl = options.databaseUrl ?? `sqlite:${path.join(root, 'db.sqlite')}`;
@@ -175,6 +180,30 @@ export class E2eClient {
 		return this.request('/api/auth/sign-in/email', { method: 'POST', body: JSON.stringify(user) });
 	}
 
+	/** Adds a member to the organization as its admin, signs them in, and gives them `role` when set. */
+	async addMember(email: string, role?: OrgRole): Promise<E2eMember> {
+		const [outcome] = await this.mutate<{ status: string; password?: string }[]>('organization.addMember', {
+			members: [{ email, name: email.split('@')[0] }],
+		});
+		if (outcome.status !== 'added' || !outcome.password) {
+			throw new Error(`Could not add ${email}: ${JSON.stringify(outcome)}`);
+		}
+		const member = { email, password: outcome.password, client: new E2eClient(this.baseUrl) };
+		const signIn = await member.client.signIn(member);
+		if (!signIn.ok) {
+			throw new Error(`${email} could not sign in: ${signIn.status}`);
+		}
+		if (role) {
+			await this.mutate('organization.modifyMember', { userId: await member.client.userId(), newRole: role });
+		}
+		return member;
+	}
+
+	async userId(): Promise<string> {
+		const session = (await (await this.request('/api/auth/get-session')).json()) as { user: { id: string } };
+		return session.user.id;
+	}
+
 	async query<T>(procedure: string, input?: unknown): Promise<T> {
 		const search =
 			input === undefined ? '' : `?input=${encodeURIComponent(JSON.stringify(superjson.serialize(input)))}`;
@@ -219,6 +248,14 @@ export class E2eClient {
 		}
 		return response;
 	}
+}
+
+export type OrgRole = 'admin' | 'user' | 'viewer';
+
+export interface E2eMember {
+	email: string;
+	password: string;
+	client: E2eClient;
 }
 
 export interface AgentStreamPart {
@@ -274,7 +311,7 @@ export class TrpcError extends Error {
 	}
 }
 
-function createProject(root: string, llmBaseUrl: string): string {
+function createProject(root: string, llmBaseUrl: string, extraModelIds: string[]): string {
 	const projectPath = path.join(root, 'project');
 	fs.cpSync(EXAMPLE_DIR, projectPath, {
 		recursive: true,
@@ -295,6 +332,7 @@ function createProject(root: string, llmBaseUrl: string): string {
 			'    models:',
 			`    - id: ${E2E_MODEL_ID}`,
 			'      default: true',
+			...extraModelIds.map((modelId) => `    - id: ${modelId}`),
 			'',
 		].join('\n'),
 	);

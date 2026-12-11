@@ -46,7 +46,20 @@ export interface FakeLlmServer {
 	baseUrl: string;
 	/** The agent requests received so far: the ones whose tools include `execute_sql`. */
 	agentRequests: ChatCompletionRequest[];
+	/** Holds the agent's next answers until `release`, so a test can act while the agent is still running. */
+	hold(): HeldAnswer;
 	close(): Promise<void>;
+}
+
+export interface HeldAnswer {
+	/** Resolves once an agent request is waiting on the hold. */
+	reached: Promise<void>;
+	release(): void;
+}
+
+interface Hold {
+	markReached(): void;
+	released: Promise<void>;
 }
 
 /**
@@ -57,6 +70,20 @@ export interface FakeLlmServer {
 export async function startFakeLlmServer(options: { port?: number } = {}): Promise<FakeLlmServer> {
 	loadRecordings();
 	const agentRequests: ChatCompletionRequest[] = [];
+	let activeHold: Hold | undefined;
+
+	function hold(): HeldAnswer {
+		const reached = Promise.withResolvers<void>();
+		const released = Promise.withResolvers<void>();
+		activeHold = { markReached: reached.resolve, released: released.promise };
+		return {
+			reached: reached.promise,
+			release: () => {
+				activeHold = undefined;
+				released.resolve();
+			},
+		};
+	}
 
 	const server = http.createServer(async (request, response) => {
 		if (request.method !== 'POST' || !request.url?.endsWith('/chat/completions')) {
@@ -69,6 +96,11 @@ export async function startFakeLlmServer(options: { port?: number } = {}): Promi
 			return respond(response, body, { text: BACKGROUND_REPLY });
 		}
 		agentRequests.push(body);
+		const currentHold = activeHold;
+		if (currentHold) {
+			currentHold.markReached();
+			await currentHold.released;
+		}
 		try {
 			respond(response, body, nextTurn(loadRecordings(), body));
 		} catch (error) {
@@ -82,6 +114,7 @@ export async function startFakeLlmServer(options: { port?: number } = {}): Promi
 	return {
 		baseUrl: `http://127.0.0.1:${port}/v1`,
 		agentRequests,
+		hold,
 		close: () => new Promise((resolve) => server.close(() => resolve())),
 	};
 }
