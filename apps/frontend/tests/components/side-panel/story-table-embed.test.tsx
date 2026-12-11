@@ -122,7 +122,7 @@ describe('StoryTableEmbed', () => {
 
 		renderEmbed(null, { ...TABLE, conditionalFormats: formats, rawTag });
 		fireEvent.click(screen.getByTitle('Edit formatting'));
-		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
 
 		await waitFor(() => expect(saveTable).toHaveBeenCalledWith(rawTag, formats));
 	});
