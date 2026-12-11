@@ -114,7 +114,7 @@ function CitationCard({ citation, rect }: Preview) {
 				{describeCitationSource(citation)}
 			</p>
 			{citedBlock && (
-				<p className='mt-1.5 line-clamp-2 border-l-2 border-primary pl-3 text-xs font-medium leading-relaxed text-foreground/80'>
+				<p className='mt-1.5 border-l-2 border-primary pl-3 text-xs font-medium leading-relaxed text-foreground/80'>
 					{citedBlock}
 				</p>
 			)}
