@@ -229,6 +229,15 @@ export function buildWarehouseCredentials(
 				...buildSnowflakeAuthentication(values),
 				role: values.role || undefined,
 			};
+		case 'starburst':
+			return {
+				host: values.host,
+				port,
+				user: values.user,
+				catalog: values.catalog,
+				password: values.password || undefined,
+				schemaName,
+			};
 		case 'starrocks':
 			return {
 				host: values.host,

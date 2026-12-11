@@ -2484,6 +2484,190 @@
 			"title": "ObsidianConfig",
 			"type": "object"
 		},
+		"OracleConfig": {
+			"description": "Oracle connection using a service name or a DSN.",
+			"properties": {
+				"type": {
+					"const": "oracle",
+					"default": "oracle",
+					"title": "Type",
+					"type": "string"
+				},
+				"name": {
+					"description": "Stable connection name",
+					"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+					"title": "Name",
+					"type": "string"
+				},
+				"include": {
+					"description": "Glob patterns for schemas/tables to include (e.g., 'prod_*.*', 'analytics.dim_*'). Empty means include all.",
+					"items": {
+						"type": "string"
+					},
+					"title": "Include",
+					"type": "array"
+				},
+				"exclude": {
+					"description": "Glob patterns for schemas/tables to exclude (e.g., 'temp_*.*', '*.backup_*')",
+					"items": {
+						"type": "string"
+					},
+					"title": "Exclude",
+					"type": "array"
+				},
+				"allow_listed_only": {
+					"default": false,
+					"description": "When enabled, SQL may only query tables present in synced context for this database.",
+					"title": "Allow Listed Only",
+					"type": "boolean"
+				},
+				"exclude_columns": {
+					"description": "Glob patterns for columns to exclude. Patterns are matched against the fully-qualified 'schema.table.column' name (e.g., '*.version', '*._peerdb_*', 'analytics.events.*_id'). Empty means no columns are excluded.",
+					"items": {
+						"type": "string"
+					},
+					"title": "Exclude Columns",
+					"type": "array"
+				},
+				"preview_max_value_length": {
+					"default": 1000,
+					"description": "Maximum length of a single value in preview rows. Longer values are truncated in the middle so one large column (e.g. a GeoJSON polygon) cannot bloat the generated docs or the ai_summary prompt. 0 disables truncation, otherwise the minimum is 100.",
+					"minimum": 0,
+					"title": "Preview Max Value Length",
+					"type": "integer"
+				},
+				"templates": {
+					"description": "Which default templates to render per table (e.g., ['columns', 'preview', 'profiling', 'query_history', 'ai_summary']). Defaults to ['columns', 'preview']; an empty list uses this default.",
+					"items": {
+						"$ref": "#/$defs/DatabaseTemplate"
+					},
+					"title": "Templates",
+					"type": "array"
+				},
+				"query_history_days": {
+					"anyOf": [
+						{
+							"type": "integer"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"default": null,
+					"description": "Number of days to look back for query history (used by query_history template).",
+					"title": "Query History Days"
+				},
+				"query_history_sql": {
+					"anyOf": [
+						{
+							"type": "string"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"default": null,
+					"description": "Custom SQL to fetch query history, overriding the built-in query for this database type. The query must return a `query_text` column. The placeholder `{days}` (if present) is replaced with the configured `query_history_days` value.",
+					"title": "Query History Sql"
+				},
+				"query_history_exclude_patterns": {
+					"description": "Regex patterns (case-insensitive) used to drop noisy queries fetched from query history. Any query whose text matches at least one pattern is excluded from the query_history analysis. Useful to filter out warehouse system queries (e.g. 'SYSTEM\\$', 'CURRENT_SESSION\\(\\)').",
+					"items": {
+						"type": "string"
+					},
+					"title": "Query History Exclude Patterns",
+					"type": "array"
+				},
+				"profiling": {
+					"$ref": "#/$defs/ProfilingConfig",
+					"description": "Profiling refresh policy configuration"
+				},
+				"ai_summary": {
+					"$ref": "#/$defs/RefreshConfig",
+					"description": "AI summary refresh policy configuration"
+				},
+				"host": {
+					"anyOf": [
+						{
+							"type": "string"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"default": null,
+					"description": "Oracle host (required with service_name)",
+					"title": "Host"
+				},
+				"port": {
+					"default": 1521,
+					"description": "Oracle listener port",
+					"maximum": 65535,
+					"minimum": 1,
+					"title": "Port",
+					"type": "integer"
+				},
+				"service_name": {
+					"anyOf": [
+						{
+							"type": "string"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"default": null,
+					"description": "Oracle service name",
+					"title": "Service Name"
+				},
+				"dsn": {
+					"anyOf": [
+						{
+							"type": "string"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"default": null,
+					"description": "Oracle DSN; do not embed credentials",
+					"title": "Dsn"
+				},
+				"user": {
+					"description": "Username",
+					"minLength": 1,
+					"title": "User",
+					"type": "string"
+				},
+				"password": {
+					"description": "Password",
+					"title": "Password",
+					"type": "string"
+				},
+				"schema_name": {
+					"anyOf": [
+						{
+							"type": "string"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"default": null,
+					"description": "Schema to sync (defaults to the upper-case username)",
+					"title": "Schema Name"
+				},
+				"all_schemas": {
+					"default": false,
+					"description": "Discover all schemas containing tables or views accessible to the Oracle account.",
+					"title": "All Schemas",
+					"type": "boolean"
+				}
+			},
+			"required": ["name", "user", "password"],
+			"title": "OracleConfig",
+			"type": "object"
+		},
 		"PostgresConfig": {
 			"description": "PostgreSQL-specific configuration.",
 			"properties": {
@@ -3554,6 +3738,19 @@
 					"description": "Snowflake password",
 					"title": "Password"
 				},
+				"role": {
+					"anyOf": [
+						{
+							"type": "string"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"default": null,
+					"description": "Snowflake role to use (optional)",
+					"title": "Role"
+				},
 				"database": {
 					"description": "Snowflake database",
 					"title": "Database",
@@ -3834,6 +4031,205 @@
 			"title": "StarRocksConfig",
 			"type": "object"
 		},
+		"StarburstConfig": {
+			"description": "Starburst Galaxy or Starburst Enterprise configuration, served through the Trino driver.",
+			"properties": {
+				"type": {
+					"const": "starburst",
+					"default": "starburst",
+					"title": "Type",
+					"type": "string"
+				},
+				"name": {
+					"description": "A friendly name for this connection",
+					"title": "Name",
+					"type": "string"
+				},
+				"include": {
+					"description": "Glob patterns for schemas/tables to include (e.g., 'prod_*.*', 'analytics.dim_*'). Empty means include all.",
+					"items": {
+						"type": "string"
+					},
+					"title": "Include",
+					"type": "array"
+				},
+				"exclude": {
+					"description": "Glob patterns for schemas/tables to exclude (e.g., 'temp_*.*', '*.backup_*')",
+					"items": {
+						"type": "string"
+					},
+					"title": "Exclude",
+					"type": "array"
+				},
+				"allow_listed_only": {
+					"default": false,
+					"description": "When enabled, SQL may only query tables present in synced context for this database.",
+					"title": "Allow Listed Only",
+					"type": "boolean"
+				},
+				"exclude_columns": {
+					"description": "Glob patterns for columns to exclude. Patterns are matched against the fully-qualified 'schema.table.column' name (e.g., '*.version', '*._peerdb_*', 'analytics.events.*_id'). Empty means no columns are excluded.",
+					"items": {
+						"type": "string"
+					},
+					"title": "Exclude Columns",
+					"type": "array"
+				},
+				"preview_max_value_length": {
+					"default": 1000,
+					"description": "Maximum length of a single value in preview rows. Longer values are truncated in the middle so one large column (e.g. a GeoJSON polygon) cannot bloat the generated docs or the ai_summary prompt. 0 disables truncation, otherwise the minimum is 100.",
+					"minimum": 0,
+					"title": "Preview Max Value Length",
+					"type": "integer"
+				},
+				"templates": {
+					"description": "Which default templates to render per table (e.g., ['columns', 'preview', 'profiling', 'query_history', 'ai_summary']). Defaults to ['columns', 'preview']; an empty list uses this default.",
+					"items": {
+						"$ref": "#/$defs/DatabaseTemplate"
+					},
+					"title": "Templates",
+					"type": "array"
+				},
+				"query_history_days": {
+					"anyOf": [
+						{
+							"type": "integer"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"default": null,
+					"description": "Number of days to look back for query history (used by query_history template).",
+					"title": "Query History Days"
+				},
+				"query_history_sql": {
+					"anyOf": [
+						{
+							"type": "string"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"default": null,
+					"description": "Custom SQL to fetch query history, overriding the built-in query for this database type. The query must return a `query_text` column. The placeholder `{days}` (if present) is replaced with the configured `query_history_days` value.",
+					"title": "Query History Sql"
+				},
+				"query_history_exclude_patterns": {
+					"description": "Regex patterns (case-insensitive) used to drop noisy queries fetched from query history. Any query whose text matches at least one pattern is excluded from the query_history analysis. Useful to filter out warehouse system queries (e.g. 'SYSTEM\\$', 'CURRENT_SESSION\\(\\)').",
+					"items": {
+						"type": "string"
+					},
+					"title": "Query History Exclude Patterns",
+					"type": "array"
+				},
+				"profiling": {
+					"$ref": "#/$defs/ProfilingConfig",
+					"description": "Profiling refresh policy configuration"
+				},
+				"ai_summary": {
+					"$ref": "#/$defs/RefreshConfig",
+					"description": "AI summary refresh policy configuration"
+				},
+				"host": {
+					"description": "Starburst cluster host, e.g. `my-cluster.trino.galaxy.starburst.io`",
+					"title": "Host",
+					"type": "string"
+				},
+				"port": {
+					"default": 443,
+					"description": "Starburst cluster port",
+					"title": "Port",
+					"type": "integer"
+				},
+				"catalog": {
+					"description": "Catalog name",
+					"title": "Catalog",
+					"type": "string"
+				},
+				"user": {
+					"description": "Username. Starburst Galaxy expects `email/role`, e.g. `me@company.com/accountadmin`",
+					"title": "User",
+					"type": "string"
+				},
+				"schema_name": {
+					"anyOf": [
+						{
+							"type": "string"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"default": null,
+					"description": "Default schema (optional)",
+					"title": "Schema Name"
+				},
+				"password": {
+					"anyOf": [
+						{
+							"type": "string"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"default": null,
+					"description": "Password (optional)",
+					"title": "Password"
+				},
+				"http_scheme": {
+					"default": "https",
+					"description": "HTTP scheme used to reach the cluster. Starburst Galaxy only accepts 'https'.",
+					"enum": ["http", "https"],
+					"title": "Http Scheme",
+					"type": "string"
+				},
+				"verify": {
+					"anyOf": [
+						{
+							"type": "boolean"
+						},
+						{
+							"type": "string"
+						}
+					],
+					"default": true,
+					"description": "TLS verification when http_scheme='https'. True = verify with system CAs, False = disable verification, str = path to a CA bundle. Ignored for plain http.",
+					"title": "Verify"
+				},
+				"jwt_token": {
+					"anyOf": [
+						{
+							"type": "string"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"default": null,
+					"description": "Bearer JWT for Trino's OAuth2/JWT authenticator. When set, takes precedence over password and forces http_scheme='https'.",
+					"title": "Jwt Token"
+				},
+				"jwt_token_file": {
+					"anyOf": [
+						{
+							"type": "string"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"default": null,
+					"description": "Path to a file containing the Bearer JWT, re-read on every connect(). Lets an external refresher rotate short-lived tokens without rewriting the config. Takes precedence over jwt_token.",
+					"title": "Jwt Token File"
+				}
+			},
+			"required": ["name", "host", "catalog", "user"],
+			"title": "StarburstConfig",
+			"type": "object"
+		},
 		"TableauConfig": {
 			"properties": {
 				"server": {
@@ -3867,7 +4263,7 @@
 			"description": "Defaults for `nao test`, each one overridable by the matching command line flag.",
 			"properties": {
 				"models": {
-					"description": "The models to run the tests against, in the format 'provider:model_id', or as {model, llm_config_id, reasoning_efforts} to select a credential or run several reasoning efforts",
+					"description": "The models to run the tests against, in the format 'provider:model_id', or as {model, llm_config_id, reasoning_efforts} to select a credential or run several reasoning efforts; the default chat model of the app when empty",
 					"items": {
 						"anyOf": [
 							{
@@ -4270,9 +4666,11 @@
 						"motherduck": "#/$defs/MotherDuckConfig",
 						"mssql": "#/$defs/MssqlConfig",
 						"mysql": "#/$defs/MysqlConfig",
+						"oracle": "#/$defs/OracleConfig",
 						"postgres": "#/$defs/PostgresConfig",
 						"redshift": "#/$defs/RedshiftConfig",
 						"snowflake": "#/$defs/SnowflakeConfig",
+						"starburst": "#/$defs/StarburstConfig",
 						"starrocks": "#/$defs/StarRocksConfig",
 						"trino": "#/$defs/TrinoConfig"
 					},
@@ -4313,10 +4711,16 @@
 						"$ref": "#/$defs/MssqlConfig"
 					},
 					{
+						"$ref": "#/$defs/OracleConfig"
+					},
+					{
 						"$ref": "#/$defs/PostgresConfig"
 					},
 					{
 						"$ref": "#/$defs/RedshiftConfig"
+					},
+					{
+						"$ref": "#/$defs/StarburstConfig"
 					},
 					{
 						"$ref": "#/$defs/StarRocksConfig"

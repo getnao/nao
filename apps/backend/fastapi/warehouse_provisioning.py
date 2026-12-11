@@ -107,6 +107,7 @@ ALLOWED_FIELDS = {
         "username",
         "role",
     },
+    "starburst": {"host", "port", "user", "catalog", "password", "schema_name"},
     "starrocks": {
         "host",
         "port",
@@ -168,6 +169,7 @@ AUTH_FIELDS = {
     "postgres": ["user", "password"],
     "redshift": ["user", "password"],
     "snowflake": ["username", "password", "private_key", "passphrase", "token"],
+    "starburst": ["user", "password"],
     "starrocks": ["user", "password"],
     "trino": ["user", "password"],
 }
@@ -185,6 +187,7 @@ ENDPOINT_FIELDS = {
     "postgres": ["host", "port"],
     "redshift": ["host", "port"],
     "snowflake": ["account_id"],
+    "starburst": ["host", "port"],
     "starrocks": ["host", "port"],
     "trino": ["host", "port", "http_scheme"],
 }
