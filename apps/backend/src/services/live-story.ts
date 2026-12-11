@@ -152,15 +152,15 @@ export async function executeStoryLiveQuery(
 		resolveStoryQueryScope(story),
 	]);
 	if (!query) {
-		await assertViewerMayReadSavedRows(scope, options.viewerUserId);
+		await assertViewerMayReadSavedRows(scope, options);
 		return resultOrStoredRows(scope, {}, queryId);
 	}
 	return executeSingleStoryQuery(scope, queryId, query, options);
 }
 
 /** Saved rows were read with the owner's access, so a viewer whose warehouse access is restricted never gets them. */
-async function assertViewerMayReadSavedRows(scope: StoryQueryScope, viewerUserId: string | undefined): Promise<void> {
-	if (scope.chatId && (await resolveRestrictedViewerId(scope.chatId, viewerUserId))) {
+async function assertViewerMayReadSavedRows(scope: StoryQueryScope, viewer: StoryViewerOptions): Promise<void> {
+	if (scope.chatId && (await resolveRestrictedViewerId(scope.chatId, viewer))) {
 		throw new Error(STORY_QUERY_ACCESS_DENIED_MESSAGE);
 	}
 }
