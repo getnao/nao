@@ -35,7 +35,12 @@ vi.mock('../../src/utils/logger', () => ({
 
 import { db } from '../../src/db/db';
 import type * as ScheduledJobQueries from '../../src/queries/scheduled-job.queries';
-import { __resetSchedulerForTesting, registerJob, startScheduler } from '../../src/services/scheduler.service';
+import {
+	__resetSchedulerForTesting,
+	DeferJobError,
+	registerJob,
+	startScheduler,
+} from '../../src/services/scheduler.service';
 import type * as InMemoryDb from '../helpers/in-memory-db';
 
 describe('scheduler', () => {
@@ -166,6 +171,29 @@ describe('scheduler', () => {
 			expect.any(String),
 			new Date('2026-09-28T11:00:00.000Z'),
 		);
+	});
+
+	it('runs a deferred one-off job again later, without spending its only attempt', async () => {
+		const runAt = new Date('2026-09-28T10:01:00.000Z');
+		registerJob('story.auto_fix', vi.fn().mockRejectedValue(new DeferJobError(runAt)));
+		mocks.claimDueJobs.mockResolvedValueOnce([
+			{
+				id: 'fix-job',
+				name: 'story.auto_fix',
+				payload: {},
+				runAt: new Date(),
+				cron: null,
+				attempts: 1,
+				maxAttempts: 1,
+			},
+		]);
+
+		startScheduler();
+		await vi.advanceTimersByTimeAsync(0);
+
+		expect(mocks.rescheduleJob).toHaveBeenCalledWith('fix-job', expect.any(String), runAt);
+		expect(mocks.markJobFailed).not.toHaveBeenCalled();
+		expect(mocks.deleteJob).not.toHaveBeenCalled();
 	});
 
 	it('waits for an active poll before resetting scheduler state', async () => {

@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
 	notifyStoryAutoFix: vi.fn(),
 	updateJobPayload: vi.fn(),
 	getRunningAgent: vi.fn(),
+	isRunningElsewhere: vi.fn(),
 }));
 
 vi.mock('../../src/queries/story.queries', () => ({
@@ -35,7 +36,7 @@ vi.mock('../../src/services/agent', () => ({
 	},
 }));
 vi.mock('../../src/services/agent-stream', () => ({
-	agentStreamService: { waitUntilEndedElsewhere: vi.fn() },
+	agentStreamService: { isRunningElsewhere: mocks.isRunningElsewhere },
 }));
 vi.mock('../../src/utils/logger', () => ({
 	describeError: (error: Error) => error.message,
@@ -55,6 +56,7 @@ vi.mock('../../src/services/notification.service', () => ({
 
 import type { DBScheduledJob } from '../../src/db/abstractSchema';
 import { storyAutoFixHandler } from '../../src/handlers/story-auto-fix.handler';
+import { DeferJobError } from '../../src/services/scheduler.service';
 
 const STORY = {
 	id: 'story-1',
@@ -77,6 +79,8 @@ describe('automatic story fix', () => {
 		mocks.createAgent.mockResolvedValue({ streamToCompletion: mocks.streamToCompletion });
 		mocks.streamToCompletion.mockResolvedValue({ text: 'Renamed revenue to total_revenue.' });
 		mocks.refreshStoryManually.mockResolvedValue(undefined);
+		mocks.getRunningAgent.mockReturnValue(undefined);
+		mocks.isRunningElsewhere.mockResolvedValue(false);
 	});
 
 	it.each([
@@ -146,29 +150,32 @@ describe('automatic story fix', () => {
 		);
 	});
 
-	it("waits for the owner's answer in the story chat, and the version it saves, before starting the fix", async () => {
+	it('defers the fix, before checking the budget, while the story chat answers the owner', async () => {
 		mocks.getLatestVersionByStoryId.mockResolvedValue({ version: 1 });
-		let finishOwnerAnswer = () => {};
-		const ownerAgent = {
-			waitUntilFinished: () =>
-				new Promise<void>((resolve) => {
-					finishOwnerAnswer = () => {
-						mocks.getRunningAgent.mockReturnValue(undefined);
-						mocks.getLatestVersionByStoryId.mockResolvedValue({ version: 2 });
-						resolve();
-					};
-				}),
-		};
-		mocks.getRunningAgent.mockReturnValue(ownerAgent);
+		mocks.getRunningAgent.mockReturnValue({});
 
-		const run = storyAutoFixHandler({ storyId: 'story-1', errorMessage: ERROR });
-		await vi.waitFor(() => expect(mocks.getRunningAgent).toHaveBeenCalledWith('chat-1'));
-		expect(mocks.upsertMessage).not.toHaveBeenCalled();
+		await expect(
+			storyAutoFixHandler({ storyId: 'story-1', errorMessage: ERROR }, jobCreatedAgo(0)),
+		).rejects.toThrow(DeferJobError);
+
+		expect(mocks.assertRunAvailable).not.toHaveBeenCalled();
 		expect(mocks.createAgent).not.toHaveBeenCalled();
+		expect(mocks.notifyStoryAutoFix).not.toHaveBeenCalled();
+	});
 
-		finishOwnerAnswer();
-		await run;
-		expect(mocks.createAgent).toHaveBeenCalledTimes(1);
-		expect(mocks.notifyStoryAutoFix).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'not_fixed' }));
+	it('tells the owner when the story chat stays busy on another server for 30 minutes', async () => {
+		mocks.getLatestVersionByStoryId.mockResolvedValue({ version: 1 });
+		mocks.isRunningElsewhere.mockResolvedValue(true);
+
+		await storyAutoFixHandler({ storyId: 'story-1', errorMessage: ERROR }, jobCreatedAgo(31 * 60_000));
+
+		expect(mocks.createAgent).not.toHaveBeenCalled();
+		expect(mocks.notifyStoryAutoFix).toHaveBeenCalledWith(
+			expect.objectContaining({ outcome: 'not_fixed', summary: expect.stringContaining('stayed busy') }),
+		);
 	});
 });
+
+function jobCreatedAgo(ms: number): DBScheduledJob {
+	return { id: 'job-1', attempts: 1, maxAttempts: 1, createdAt: new Date(Date.now() - ms) } as DBScheduledJob;
+}

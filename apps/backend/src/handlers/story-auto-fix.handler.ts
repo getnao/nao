@@ -11,11 +11,13 @@ import { agentStreamService } from '../services/agent-stream';
 import { ensureStoryChat } from '../services/editable-story';
 import { mcpService } from '../services/mcp';
 import { notifyStoryAutoFix } from '../services/notification.service';
+import { DeferJobError } from '../services/scheduler.service';
 import { skillService } from '../services/skill';
 import { refreshStoryManually } from '../services/story-refresh.service';
 import { describeError } from '../utils/logger';
 
 const BUSY_CHAT_WAIT_MS = 30 * 60_000;
+const BUSY_CHAT_RETRY_MS = 60_000;
 const INTERRUPTED_SUMMARY =
 	'nao was interrupted by a server restart before it finished. Check the story versions for anything it saved.';
 
@@ -50,18 +52,19 @@ export async function storyAutoFixHandler(payload: StoryAutoFixJobPayload, job?:
 		});
 		return;
 	}
-	await runStoryAutoFix(payload.storyId, errorMessage, (versionBefore) =>
+	await runStoryAutoFix(payload.storyId, errorMessage, job, (versionBefore) =>
 		saveAgentStarted(job, payload, versionBefore),
 	);
 }
 
 /**
- * Asks the agent to fix the story in its own chat, refreshes once when it saved a new version,
- * then tells the owner. Never throws once the agent ran, so a retry cannot spend credits twice.
+ * Asks the agent to fix the story in its own chat, refreshes once when it saved a new version, then tells the owner.
+ * While the owner's chat is busy, the job is deferred rather than waited on, so it does not hold other scheduled work.
  */
 async function runStoryAutoFix(
 	storyId: string,
 	errorMessage: string,
+	job: DBScheduledJob | undefined,
 	saveAgentStart: (versionBefore: number) => Promise<void>,
 ): Promise<void> {
 	const story = await storyQueries.getStoryById(storyId);
@@ -73,12 +76,15 @@ async function runStoryAutoFix(
 
 	let summary: string;
 	try {
+		const chatId = await prepareStoryChat(story, owner, job);
 		const model = await agentService.assertRunAvailable(owner.projectId, undefined, owner.ownerId);
-		const chatId = await prepareStoryChat(story, owner);
 		versionBefore = await latestVersionNumber(story.id);
 		await saveAgentStart(versionBefore);
 		summary = await runFixAgent(story, owner, { chatId, model, errorMessage });
 	} catch (error) {
+		if (error instanceof DeferJobError) {
+			throw error;
+		}
 		summary = `nao could not look into it: ${describeError(error)}`;
 	}
 	await reportFix(story, owner, { errorMessage, versionBefore, summary });
@@ -129,15 +135,21 @@ async function latestVersionNumber(storyId: string): Promise<number> {
 }
 
 /** Creating an agent stops the one already running in the chat, which may be answering the owner. */
-async function prepareStoryChat(story: DBStory, owner: StoryOwner): Promise<string> {
+async function prepareStoryChat(story: DBStory, owner: StoryOwner, job: DBScheduledJob | undefined): Promise<string> {
 	const chatId = await ensureStoryChat(story, { chatId: '', userId: owner.ownerId, projectId: owner.projectId });
 	await mcpService.initializeMcpState(owner.projectId);
 	await skillService.initializeSkills(owner.projectId);
-	for (let agent = agentService.get(chatId); agent; agent = agentService.get(chatId)) {
-		await agent.waitUntilFinished();
+	if (agentService.get(chatId) || (await agentStreamService.isRunningElsewhere(chatId))) {
+		throw busyChatError(job);
 	}
-	await agentStreamService.waitUntilEndedElsewhere(chatId, BUSY_CHAT_WAIT_MS);
 	return chatId;
+}
+
+function busyChatError(job: DBScheduledJob | undefined): Error {
+	if (job && Date.now() - job.createdAt.getTime() < BUSY_CHAT_WAIT_MS) {
+		return new DeferJobError(new Date(Date.now() + BUSY_CHAT_RETRY_MS));
+	}
+	return new Error(`its chat stayed busy with another answer for ${BUSY_CHAT_WAIT_MS / 60_000} minutes.`);
 }
 
 async function runFixAgent(
@@ -177,6 +189,7 @@ async function verifyFix(storyId: string, owner: StoryOwner): Promise<'fixed' | 
 			actorUserId: owner.ownerId,
 			billingAccessVerifiedProjectId: owner.projectId,
 			notifyFailure: false,
+			trigger: 'system',
 		});
 		return 'fixed';
 	} catch {
