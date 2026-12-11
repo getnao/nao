@@ -13,6 +13,13 @@ const BY_GRAIN = { params: { grain: 'month' } };
 describe('exported story query data', () => {
 	it.each<{ name: string; isPreview: boolean; inputs: StoryQueryInputs; saved: boolean; expected: unknown }>([
 		{
+			name: 'a download without filters',
+			isPreview: false,
+			inputs: {},
+			saved: false,
+			expected: SAVED_ROWS,
+		},
+		{
 			name: 'a preview filter without saved rows',
 			isPreview: true,
 			inputs: BY_REGION,
