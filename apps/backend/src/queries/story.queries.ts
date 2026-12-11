@@ -1087,22 +1087,6 @@ export async function getSqlQueriesByIds(
 	return executeSqlQueries.getLatestSqlQueriesByIds(chatId, queryIds);
 }
 
-export async function getSqlQueryById(
-	chatId: string,
-	queryId: string,
-): Promise<executeSqlQueries.StoredSqlQuery | null> {
-	const part = await executeSqlQueries.getExecuteSqlPartByQueryIdInChat(chatId, queryId);
-	if (!part) {
-		return null;
-	}
-	return {
-		sqlQuery: part.toolInput.sql_query,
-		...(part.toolInput.database_id && { databaseId: part.toolInput.database_id }),
-		adminMode: part.adminMode,
-		...(part.semanticQuery && { semanticQuery: part.semanticQuery }),
-	};
-}
-
 async function queryStoriesWithLatestVersion(
 	whereCondition: SQL,
 	options?: { archived?: boolean; limit?: number },
