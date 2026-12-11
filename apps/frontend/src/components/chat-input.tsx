@@ -75,7 +75,7 @@ import { useChatDraft } from '@/hooks/use-chat-draft';
 import { useCanManagePersonalSkills } from '@/hooks/use-can-manage-personal-skills';
 import { useModelSelection } from '@/hooks/use-model-selection';
 import { useKeyboardShortcuts } from '@/hooks/use-keyboard-shortcuts';
-import { useFollowUpNavigation } from '@/hooks/use-follow-up-navigation';
+import { syncFollowUpPrompt, useFollowUpNavigation } from '@/hooks/use-follow-up-navigation';
 import { usePermissions } from '@/hooks/use-permissions';
 import { getShortcut } from '@/lib/keyboard-shortcuts';
 import { matchesShortcut } from '@/lib/platform';
@@ -234,10 +234,6 @@ function ChatInputBase({
 	const [verifiedManagedCreditError, setVerifiedManagedCreditError] = useState<Error>();
 	const [ownCitationStore] = useState(() => new ChatPendingCitationStore());
 	const citationStore = allowQueueing ? chatPendingCitationStore : ownCitationStore;
-	const updateInputText = useCallback((value: string) => {
-		inputTextRef.current = value;
-		setHasInputText(value.trim().length > 0);
-	}, []);
 	const activateMentions = useCallback(() => {
 		setMentionsActivated(true);
 	}, []);
@@ -270,6 +266,14 @@ function ChatInputBase({
 		enabled: mentionsEnabled,
 	});
 	const chatId = useChatId();
+	const updateInputText = useCallback(
+		(value: string) => {
+			inputTextRef.current = value;
+			setHasInputText(value.trim().length > 0);
+			syncFollowUpPrompt(chatId, value, fillsFromFollowUps);
+		},
+		[chatId, fillsFromFollowUps],
+	);
 	const citationScope = chatId ?? NEW_CHAT_ID;
 	const storyBeforeAgentSend = useStoryBeforeAgentSend();
 
@@ -808,7 +812,7 @@ function ChatInputBase({
 
 	const selectFollowUp = useFollowUpNavigation({
 		chatId,
-		prompt: inputText,
+		promptRef: inputTextRef,
 		enabled: fillsFromFollowUps,
 		onSelect: fillFromFollowUp,
 	});

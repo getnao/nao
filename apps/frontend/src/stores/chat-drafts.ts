@@ -20,11 +20,18 @@ class ChatDraftStore extends Store<Record<string, ChatDraft>> {
 	constructor() {
 		super();
 		window.addEventListener('storage', (event) => {
-			if (event.key === STORAGE_KEY || event.key === null) {
-				this.state = applyEdits(readDrafts(), this.unsavedEdits);
-				this.syncPresence();
-				this.notify();
+			if (event.key !== STORAGE_KEY && event.key !== null) {
+				return;
 			}
+			if (event.key === null || event.newValue === null) {
+				this.cancelPendingPersist();
+				this.unsavedEdits = {};
+				this.state = {};
+			} else {
+				this.state = applyEdits(readDrafts(), this.unsavedEdits);
+			}
+			this.syncPresence();
+			this.notify();
 		});
 		const flushPending = () => this.flush();
 		window.addEventListener('beforeunload', flushPending);
@@ -64,10 +71,7 @@ class ChatDraftStore extends Store<Record<string, ChatDraft>> {
 	};
 
 	flush = () => {
-		if (this.persistTimer !== null) {
-			clearTimeout(this.persistTimer);
-			this.persistTimer = null;
-		}
+		this.cancelPendingPersist();
 		if (Object.keys(this.unsavedEdits).length === 0) {
 			return;
 		}
@@ -79,16 +83,20 @@ class ChatDraftStore extends Store<Record<string, ChatDraft>> {
 	};
 
 	clear = () => {
+		this.cancelPendingPersist();
+		this.state = {};
+		this.unsavedEdits = {};
+		removeDrafts();
+		this.syncPresence();
+		this.notify();
+	};
+
+	private cancelPendingPersist() {
 		if (this.persistTimer !== null) {
 			clearTimeout(this.persistTimer);
 			this.persistTimer = null;
 		}
-		this.state = {};
-		this.unsavedEdits = {};
-		writeDrafts({});
-		this.syncPresence();
-		this.notify();
-	};
+	}
 
 	private schedulePersist() {
 		if (this.persistTimer !== null) {
@@ -157,5 +165,17 @@ function writeDrafts(drafts: Record<string, ChatDraft>): boolean {
 		return true;
 	} catch {
 		return false;
+	}
+}
+
+/** Ensures a `removeItem` storage event fires in sibling tabs even when no draft had been flushed yet. */
+function removeDrafts(): void {
+	try {
+		if (localStorage.getItem(STORAGE_KEY) === null) {
+			localStorage.setItem(STORAGE_KEY, '{}');
+		}
+		localStorage.removeItem(STORAGE_KEY);
+	} catch {
+		// Storage unavailable
 	}
 }

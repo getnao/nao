@@ -59,7 +59,7 @@ import {
 import { STRIPE_WEBHOOK_PROCESS_JOB_NAME, stripeWebhookProcessHandler } from './handlers/stripe-webhook.handler';
 import { flushTelemetry, requestTracingEnabled } from './instrumentation';
 import { mcpServerRoutes } from './mcp/routes';
-import { registerRequestLogging, requestLoggingOptions } from './middleware/request-logging';
+import { recordTrpcRequestError, registerRequestLogging, requestLoggingOptions } from './middleware/request-logging';
 import { registerRequestTracing } from './middleware/request-tracing';
 import { failInterruptedProjectSyncActivities } from './queries/activity.queries';
 import { ensureCloudBillingPolicy } from './queries/billing.queries';
@@ -223,7 +223,13 @@ app.register(fastifyTRPCPlugin, {
 	trpcOptions: {
 		router: trpcRouter,
 		createContext,
+		responseMeta() {
+			return {
+				headers: new Headers([['cache-control', 'private, no-store']]),
+			};
+		},
 		onError({ path, error, req }) {
+			recordTrpcRequestError(req, error);
 			logger.error(`tRPC error on ${path}: ${describeError(error)}`, {
 				source: 'http',
 				userId: req.actorUserId,

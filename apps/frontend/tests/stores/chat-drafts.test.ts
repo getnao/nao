@@ -66,4 +66,22 @@ describe('chatDraftStore', () => {
 
 		unsubscribe();
 	});
+
+	it.each([
+		['the draft key is removed', new StorageEvent('storage', { key: 'nao-chat-drafts', newValue: null })],
+		['all storage is cleared', new StorageEvent('storage', { key: null, newValue: null })],
+	])('drops pending edits and cancels the flush when %s in another tab', (_case, event) => {
+		const setItemSpy = vi.spyOn(Storage.prototype, 'setItem');
+
+		chatDraftStore.set('chat-1', { text: 'unsaved secret', mentions: [] });
+		window.dispatchEvent(event);
+
+		expect(chatDraftStore.get('chat-1')).toBeUndefined();
+		expect(chatDraftStore.getPresenceSnapshot().size).toBe(0);
+
+		vi.advanceTimersByTime(500);
+		window.dispatchEvent(new Event('beforeunload'));
+		expect(setItemSpy).not.toHaveBeenCalled();
+		expect(localStorage.getItem('nao-chat-drafts')).toBeNull();
+	});
 });
