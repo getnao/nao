@@ -35,6 +35,10 @@ const COST_COLS = [
 
 type UsageByUserRow = UserUsageBreakdown & { date: string };
 
+type ChatCostRow = { totalCost: number; unpricedCount: number };
+
+const EMPTY_CHAT_COST: ChatCostRow = { totalCost: 0, unpricedCount: 0 };
+
 type ProjectModel = { provider: PricedProvider; modelId: string; llmConfigId?: string };
 
 const USED_MODELS_CACHE_TTL_MS = 5 * 60 * 1000;
@@ -86,7 +90,15 @@ const INFERENCE_TOTAL_COST_EXPR = sql<number>`${INFERENCE_COST_EXPR.inputNoCache
 export const MESSAGE_SENDER_EXPR = sql<string>`coalesce(${s.chatMessage.senderUserId}, ${s.chat.userId})`;
 
 export async function createCostLookup(projectId: string) {
-	const table = await buildCostValuesTable(projectId);
+	return messageCostLookup(await buildCostValuesTable(projectId));
+}
+
+/** Prices each `llm_inference` row with the project's model costs; `totalCost` reads the joined `cost_lookup`. */
+export async function createInferenceCostLookup(projectId: string) {
+	return inferenceCostLookup(await buildCostValuesTable(projectId));
+}
+
+function messageCostLookup(table: SQL) {
 	const joinCondition = costLookupJoin(
 		s.chatMessage.llmProvider,
 		s.chatMessage.llmModelId,
@@ -95,9 +107,7 @@ export async function createCostLookup(projectId: string) {
 	return { table, joinCondition };
 }
 
-/** Prices each `llm_inference` row with the project's model costs; `totalCost` reads the joined `cost_lookup`. */
-export async function createInferenceCostLookup(projectId: string) {
-	const table = await buildCostValuesTable(projectId);
+function inferenceCostLookup(table: SQL) {
 	const joinCondition = costLookupJoin(
 		s.llmInference.llmProvider,
 		s.llmInference.llmModelId,
@@ -464,6 +474,54 @@ export const getUsedProviders = async (projectId: string, userId?: string): Prom
 		),
 	];
 };
+
+/**
+ * What a chat has cost so far: its messages and the inferences run for it (subagents, compaction, titles...).
+ * Null when one of them ran on a model with no price, since a partial total would understate it.
+ */
+export const getChatCost = async (projectId: string, chatId: string): Promise<number | null> => {
+	const costTable = await buildCostValuesTable(projectId);
+	const [messageCost, inferenceCost] = await Promise.all([
+		sumChatMessageCost(chatId, costTable),
+		sumChatInferenceCost(chatId, costTable),
+	]);
+	if (Number(messageCost.unpricedCount) + Number(inferenceCost.unpricedCount) > 0) {
+		return null;
+	}
+	return Number(messageCost.totalCost) + Number(inferenceCost.totalCost);
+};
+
+async function sumChatMessageCost(chatId: string, costTable: SQL): Promise<ChatCostRow> {
+	const costLookup = messageCostLookup(costTable);
+	const [row] = await db
+		.select({
+			totalCost: sql<number>`coalesce(sum(${TOTAL_COST_EXPR}), 0)`,
+			unpricedCount: countUnpricedRows(s.chatMessage.totalTokens),
+		})
+		.from(s.chatMessage)
+		.leftJoin(costLookup.table, costLookup.joinCondition)
+		.where(eq(s.chatMessage.chatId, chatId))
+		.execute();
+	return row ?? EMPTY_CHAT_COST;
+}
+
+async function sumChatInferenceCost(chatId: string, costTable: SQL): Promise<ChatCostRow> {
+	const costLookup = inferenceCostLookup(costTable);
+	const [row] = await db
+		.select({
+			totalCost: sql<number>`coalesce(sum(${costLookup.totalCost}), 0)`,
+			unpricedCount: countUnpricedRows(s.llmInference.totalTokens),
+		})
+		.from(s.llmInference)
+		.leftJoin(costLookup.table, costLookup.joinCondition)
+		.where(eq(s.llmInference.chatId, chatId))
+		.execute();
+	return row ?? EMPTY_CHAT_COST;
+}
+
+function countUnpricedRows(totalTokens: Column): SQL<number> {
+	return sql<number>`coalesce(sum(case when coalesce(${totalTokens}, 0) > 0 and cost_lookup.provider is null then 1 else 0 end), 0)`;
+}
 
 function normalizeMessageUsageRow(row: {
 	date: string;

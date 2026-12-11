@@ -13,7 +13,7 @@ import * as userQueries from '../queries/user.queries';
 import type { AgentRequest } from '../types/chat';
 import { HandlerError } from '../utils/error';
 import { isOpenProject } from '../utils/open-projects';
-import { resolveEditedAutomationId } from './automation-editor.service';
+import { resolveEditedAutomation } from './automation-editor.service';
 import { canRoleReceiveChatFeedback } from './automation-feedback-trigger.service';
 import { assertProjectCloudBillingAccess } from './cloud-billing-access.service';
 import { assertCanEditContextFromChat } from './context-editor.service';
@@ -107,11 +107,12 @@ async function resolveMemberAgentProfile(
 	userRole: UserRole,
 ): Promise<AgentProfile> {
 	if (body.automationDraft) {
-		const automationId = await resolveEditedAutomationId({ userId, projectId, chatId: body.chatId });
+		const automation = await resolveEditedAutomation({ userId, projectId, chatId: body.chatId });
 		return automationEditorAgent({
 			draft: body.automationDraft,
-			automationId,
+			automation,
 			canUseChatFeedback: canRoleReceiveChatFeedback(userRole),
+			userRole,
 		});
 	}
 	if (body.contextHub) {

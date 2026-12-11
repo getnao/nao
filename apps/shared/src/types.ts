@@ -105,6 +105,23 @@ export type AutomationEventTriggers = {
 	recommendation_run?: AutomationRunOutcomeTrigger;
 };
 
+/** `enabled` is false once paused. An automation without a schedule also needs a webhook or nao event to run. */
+export function isAutomationActive(automation: {
+	cron: string;
+	enabled: boolean;
+	webhookEnabled: boolean;
+	eventTriggers: AutomationEventTriggers;
+}): boolean {
+	if (!automation.enabled) {
+		return false;
+	}
+	return (
+		Boolean(automation.cron) ||
+		automation.webhookEnabled ||
+		NAO_EVENT_TYPES.some((eventType) => automation.eventTriggers[eventType]?.enabled)
+	);
+}
+
 export type SharedItemLabel = 'story' | 'chat';
 
 export type ShareSource = { type: 'chat'; shareId: string } | { type: 'story'; storyId: string };
@@ -510,6 +527,10 @@ export type ContextFileDiff = ContextChangedFile & {
 
 export const WARNING_BUDGET_THRESHOLD = 0.8;
 export const MAX_BUDGET_LIMIT_USD = 200_000;
+
+/** Multiples of the conversation cost warning at which a chat warns its user again. */
+export const CONVERSATION_COST_TIER_FACTORS = [1, 2, 4] as const;
+export type ConversationCostTier = 0 | 1 | 2 | 3;
 
 export const BUDGET_PERIODS = ['day', 'week', 'month'] as const;
 export type BudgetPeriod = (typeof BUDGET_PERIODS)[number];

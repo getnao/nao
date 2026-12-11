@@ -3,6 +3,7 @@ import { and, asc, count, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 
 import s, { DBOrganization, DBOrgMember, NewOrganization, NewOrgMember } from '../db/abstractSchema';
 import { db } from '../db/db';
+import { rows, runStepsInTransaction, write } from '../db/query-steps';
 import { env } from '../env';
 import { getActiveProjectPaths } from '../services/multi-project.service';
 import { OrgRole } from '../types/organization';
@@ -336,31 +337,29 @@ export const initializeDefaultOrganizationForFirstUser = async (userId: string):
 
 	const projectPaths = await getActiveProjectPaths();
 
-	await db.transaction(async (tx) => {
-		// Create organization
-		const [org] = await tx
-			.insert(s.organization)
-			.values({ name: 'Default Organization', slug: 'default' })
-			.returning()
-			.execute();
+	await runStepsInTransaction(function* () {
+		const [org] = yield* rows((executor) =>
+			executor.insert(s.organization).values({ name: 'Default Organization', slug: 'default' }).returning(),
+		);
 
-		// Add user as org admin
-		await tx.insert(s.orgMember).values({ orgId: org.id, userId, role: 'admin' }).execute();
+		yield* write((executor) => executor.insert(s.orgMember).values({ orgId: org.id, userId, role: 'admin' }));
 
 		for (const projectPath of projectPaths) {
-			const [existingProject] = await tx
-				.select()
-				.from(s.project)
-				.where(eq(s.project.path, projectPath))
-				.execute();
+			const [existingProject] = yield* rows((executor) =>
+				executor.select().from(s.project).where(eq(s.project.path, projectPath)),
+			);
 
 			if (!existingProject) {
-				const project = await projectQueries.createProject(
-					{ name: getProjectNameFromPath(projectPath), type: 'local', path: projectPath, orgId: org.id },
-					tx,
-				);
+				const project = yield* projectQueries.createProjectSteps({
+					name: getProjectNameFromPath(projectPath),
+					type: 'local',
+					path: projectPath,
+					orgId: org.id,
+				});
 
-				await tx.insert(s.projectMember).values({ projectId: project.id, userId, role: 'admin' }).execute();
+				yield* write((executor) =>
+					executor.insert(s.projectMember).values({ projectId: project.id, userId, role: 'admin' }),
+				);
 			}
 		}
 	});
@@ -402,19 +401,29 @@ export const addUserToDefaultProjectIfExists = async (userId: string): Promise<v
 
 	const role = env.DEFAULT_USER_ROLE;
 
-	await db.transaction(async (tx) => {
-		const existingOrgMember = await tx.query.orgMember.findFirst({
-			where: and(eq(s.orgMember.orgId, org.id), eq(s.orgMember.userId, userId)),
-		});
+	await runStepsInTransaction(function* () {
+		const [existingOrgMember] = yield* rows((executor) =>
+			executor
+				.select({ userId: s.orgMember.userId })
+				.from(s.orgMember)
+				.where(and(eq(s.orgMember.orgId, org.id), eq(s.orgMember.userId, userId)))
+				.limit(1),
+		);
 		if (!existingOrgMember) {
-			await tx.insert(s.orgMember).values({ orgId: org.id, userId, role }).execute();
+			yield* write((executor) => executor.insert(s.orgMember).values({ orgId: org.id, userId, role }));
 		}
 
-		const existingProjectMember = await tx.query.projectMember.findFirst({
-			where: and(eq(s.projectMember.projectId, project.id), eq(s.projectMember.userId, userId)),
-		});
+		const [existingProjectMember] = yield* rows((executor) =>
+			executor
+				.select({ userId: s.projectMember.userId })
+				.from(s.projectMember)
+				.where(and(eq(s.projectMember.projectId, project.id), eq(s.projectMember.userId, userId)))
+				.limit(1),
+		);
 		if (!existingProjectMember) {
-			await tx.insert(s.projectMember).values({ projectId: project.id, userId, role }).execute();
+			yield* write((executor) =>
+				executor.insert(s.projectMember).values({ projectId: project.id, userId, role }),
+			);
 		}
 	});
 };
@@ -433,10 +442,12 @@ export const initializePersonalOrganization = async (userId: string): Promise<vo
 	const orgName = user ? `${user.name}'s Organization` : 'Personal Organization';
 	const orgSlug = `org-${userId.replace(/-/g, '').slice(0, 16)}`;
 
-	await db.transaction(async (tx) => {
-		const [org] = await tx.insert(s.organization).values({ name: orgName, slug: orgSlug }).returning().execute();
+	await runStepsInTransaction(function* () {
+		const [org] = yield* rows((executor) =>
+			executor.insert(s.organization).values({ name: orgName, slug: orgSlug }).returning(),
+		);
 
-		await tx.insert(s.orgMember).values({ orgId: org.id, userId, role: 'admin' }).execute();
+		yield* write((executor) => executor.insert(s.orgMember).values({ orgId: org.id, userId, role: 'admin' }));
 	});
 };
 

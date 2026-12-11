@@ -897,6 +897,20 @@
       "when": 1796309927851,
       "tag": "0127_chat_task_state",
       "breakpoints": true
+    },
+    {
+      "idx": 128,
+      "version": "6",
+      "when": 1796321264865,
+      "tag": "0128_automation_paused",
+      "breakpoints": true
+    },
+    {
+      "idx": 129,
+      "version": "6",
+      "when": 1796900895006,
+      "tag": "0129_added_connection_name_to_project_credentials",
+      "breakpoints": true
     }
   ]
 }
