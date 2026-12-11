@@ -108,6 +108,7 @@ describe('linkMarkdownTable', () => {
 			table('| Status | Orders |', '|---|---|', '| shipped | 120 |', '| **Total** | **120** |'),
 		],
 		['a number too far from the value', table('| Status | Orders |', '|---|---|', '| shipped | 125 |')],
+		['a whole number one away from the value', table('| Status | Orders |', '|---|---|', '| shipped | 119 |')],
 		['a column the result lacks', table('| Status | Orders | Owner |', '|---|---|---|', '| shipped | 120 | Ana |')],
 		['a single cell', table('| Orders |', '|---|', '| 120 |')],
 		['no separator row', table('| Status | Orders |', '| shipped | 120 |')],

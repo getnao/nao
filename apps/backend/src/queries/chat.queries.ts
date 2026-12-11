@@ -993,11 +993,38 @@ export const renameChat = async (chatId: string, title: string): Promise<{ proje
 };
 
 /** Rewrites the latest copy of a query table tag in a chat's answers, and returns whether one held it. */
+const QUERY_TABLE_SAVE_ATTEMPTS = 3;
+
+/**
+ * Rewrites a query table tag in one answer of the chat. The write only lands on the text it was computed from,
+ * so two edits saved at once in the same answer both survive.
+ */
 export const replaceQueryTableTagInChat = async (
 	chatId: string,
+	messageId: string,
 	previousTag: string,
 	nextTag: string,
 ): Promise<boolean> => {
+	for (let attempt = 0; attempt < QUERY_TABLE_SAVE_ATTEMPTS; attempt += 1) {
+		const part = await findQueryTablePart(chatId, messageId, previousTag);
+		if (!part?.text) {
+			return false;
+		}
+		const text = replaceQueryTableTag(part.text, previousTag, nextTag) as string;
+		const updated = await db
+			.update(s.messagePart)
+			.set({ text })
+			.where(and(eq(s.messagePart.id, part.id), eq(s.messagePart.text, part.text)))
+			.returning({ id: s.messagePart.id })
+			.execute();
+		if (updated.length > 0) {
+			return true;
+		}
+	}
+	return false;
+};
+
+async function findQueryTablePart(chatId: string, messageId: string, tag: string) {
 	const parts = await db
 		.select({ id: s.messagePart.id, text: s.messagePart.text })
 		.from(s.messagePart)
@@ -1005,24 +1032,16 @@ export const replaceQueryTableTagInChat = async (
 		.where(
 			and(
 				eq(s.chatMessage.chatId, chatId),
+				eq(s.chatMessage.id, messageId),
 				eq(s.chatMessage.role, 'assistant'),
-				isNull(s.chatMessage.supersededAt),
 				eq(s.messagePart.type, 'text'),
 				like(s.messagePart.text, `%<${QUERY_TABLE_TAG}%`),
 			),
 		)
-		.orderBy(desc(s.chatMessage.createdAt), desc(s.messagePart.order))
+		.orderBy(s.messagePart.order)
 		.execute();
-
-	for (const part of parts) {
-		const text = part.text ? replaceQueryTableTag(part.text, previousTag, nextTag) : null;
-		if (text !== null) {
-			await db.update(s.messagePart).set({ text }).where(eq(s.messagePart.id, part.id)).execute();
-			return true;
-		}
-	}
-	return false;
-};
+	return parts.find((part) => part.text?.includes(tag));
+}
 
 export const getOwnerOfChatAndMessage = async (chatId: string, messageId: string): Promise<string | undefined> => {
 	const [result] = await db

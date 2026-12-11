@@ -140,7 +140,7 @@ export const AssistantMessageActions = memo(function AssistantMessageActions({
 				<Button
 					variant='ghost'
 					size='icon-sm'
-					onClick={() => copy(getMessageMarkdown(message, exportOptions))}
+					onClick={() => copy(getMessageMarkdown(message, exportOptions, [...getAgentMessages(), message]))}
 					className='relative opacity-50 hover:opacity-100 hover:rounded-full'
 					aria-label='Copy message'
 				>

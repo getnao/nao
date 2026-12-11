@@ -186,8 +186,13 @@ function numberMatches(text: string, value: number): boolean {
 	);
 }
 
+/** The shown number is the value rounded to its last digit, or the value with the next digits cut off. */
 function isWithinPrecision(shown: number, precision: number, value: number): boolean {
-	return Math.abs(shown - value) <= precision + Math.abs(value) * 1e-9;
+	const tolerance = Math.abs(value) * 1e-9;
+	const isRounded = Math.abs(shown - value) <= precision / 2 + tolerance;
+	const truncatedPart = Math.abs(value) - Math.abs(shown);
+	const isTruncated = shown * value >= 0 && truncatedPart >= -tolerance && truncatedPart < precision - tolerance;
+	return isRounded || isTruncated;
 }
 
 /** A displayed number can read two ways when it uses a single separator, such as 1,234 or 1.234. */

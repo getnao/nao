@@ -5,6 +5,8 @@ import { linkMarkdownTable } from './markdown-table-link';
 
 type TextDeltaPart = Extract<TextStreamPart<ToolSet>, { type: 'text-delta' }>;
 
+const FENCE_PATTERN = /^\s*(```|~~~)/;
+
 /**
  * Holds markdown tables back while they stream and swaps each one that shows a query result for a
  * `<query-table>` tag, so the UI, the saved message and the model's history all link the table to its query.
@@ -14,13 +16,19 @@ export const linkQueryTablesStream = <TOOLS extends ToolSet>(
 ): StreamTextTransform<TOOLS> => {
 	return () => {
 		const heldBackDeltas = new Map<string, TextDeltaPart>();
+		const openFences = new Set<string>();
 		const link = (markdown: string) => linkMarkdownTable(markdown, queryResults) ?? markdown;
 
 		return new TransformStream<TextStreamPart<TOOLS>, TextStreamPart<TOOLS>>({
 			transform(part, controller) {
 				if (part.type === 'text-delta') {
 					const text = (heldBackDeltas.get(part.id)?.text ?? '') + part.text;
-					const { ready, heldBack } = splitHeldBackTables(text, link);
+					const { ready, heldBack, isInFence } = splitHeldBackTables(text, link, openFences.has(part.id));
+					if (isInFence) {
+						openFences.add(part.id);
+					} else {
+						openFences.delete(part.id);
+					}
 					updateHeldBackDelta(heldBackDeltas, { ...part, text: heldBack });
 					enqueueText(controller, { ...part, text: ready });
 					return;
@@ -29,6 +37,7 @@ export const linkQueryTablesStream = <TOOLS extends ToolSet>(
 				if (part.type === 'text-end') {
 					flushHeldBackDelta(controller, heldBackDeltas.get(part.id), link);
 					heldBackDeltas.delete(part.id);
+					openFences.delete(part.id);
 				}
 				controller.enqueue(part);
 			},
@@ -41,15 +50,23 @@ export const linkQueryTablesStream = <TOOLS extends ToolSet>(
 	};
 };
 
-/** Splits the text that can stream now from the markdown table, or the line that may open one, still streaming. */
-function splitHeldBackTables(text: string, link: (markdown: string) => string): { ready: string; heldBack: string } {
+/**
+ * Splits the text that can stream now from the markdown table, or the line that may open one, still streaming.
+ * Tables inside code fences are examples, so they stream as written.
+ */
+function splitHeldBackTables(
+	text: string,
+	link: (markdown: string) => string,
+	startsInFence: boolean,
+): { ready: string; heldBack: string; isInFence: boolean } {
 	const lines = text.split('\n');
 	const unfinishedLine = lines.pop() ?? '';
 	let ready = '';
 	let tableLines: string[] = [];
+	let isInFence = startsInFence;
 
 	for (const line of lines) {
-		if (isTableLine(line)) {
+		if (!isInFence && isTableLine(line)) {
 			tableLines.push(line);
 			continue;
 		}
@@ -57,15 +74,18 @@ function splitHeldBackTables(text: string, link: (markdown: string) => string): 
 			ready += `${link(tableLines.join('\n'))}\n`;
 			tableLines = [];
 		}
+		if (FENCE_PATTERN.test(line)) {
+			isInFence = !isInFence;
+		}
 		ready += `${line}\n`;
 	}
 
 	if (tableLines.length > 0) {
-		return { ready, heldBack: [...tableLines, unfinishedLine].join('\n') };
+		return { ready, heldBack: [...tableLines, unfinishedLine].join('\n'), isInFence };
 	}
-	return couldOpenTableLine(unfinishedLine)
-		? { ready, heldBack: unfinishedLine }
-		: { ready: ready + unfinishedLine, heldBack: '' };
+	return couldOpenBlockLine(unfinishedLine, isInFence)
+		? { ready, heldBack: unfinishedLine, isInFence }
+		: { ready: ready + unfinishedLine, heldBack: '', isInFence };
 }
 
 function flushHeldBackDelta<TOOLS extends ToolSet>(
@@ -86,8 +106,15 @@ function isTableLine(line: string): boolean {
 	return line.trimStart().startsWith('|');
 }
 
-function couldOpenTableLine(line: string): boolean {
+/** A line still streaming that may turn out to open a table, or to open or close a code fence. */
+function couldOpenBlockLine(line: string, isInFence: boolean): boolean {
 	const trimmed = line.trimStart();
+	if (/^[`~]/.test(trimmed)) {
+		return true;
+	}
+	if (isInFence) {
+		return false;
+	}
 	return trimmed === '' ? line.length > 0 : trimmed.startsWith('|');
 }
 

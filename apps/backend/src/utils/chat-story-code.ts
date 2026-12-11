@@ -1,4 +1,5 @@
 import { buildStoryChartBlock, buildStoryTableBlock } from '@nao/shared';
+import { replaceQueryTableLines } from '@nao/shared/query-table';
 import { displayChart } from '@nao/shared/tools';
 
 import type { UIMessage, UIMessagePart, UIToolPart } from '../types/chat';
@@ -64,7 +65,7 @@ function renderTurn(message: UIMessage, options: ChatStoryCodeOptions): string |
 function renderPart(part: UIMessagePart, options: ChatStoryCodeOptions): string | null {
 	switch (part.type) {
 		case 'text':
-			return part.text.trim() ? part.text : null;
+			return part.text.trim() ? replaceQueryTableLines(part.text, buildStoryTableBlock) : null;
 		case 'tool-execute_sql':
 			return renderExecuteSql(part, options);
 		case 'tool-display_chart':

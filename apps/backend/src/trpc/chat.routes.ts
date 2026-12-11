@@ -254,6 +254,7 @@ export const chatRoutes = {
 		.input(
 			z.object({
 				chatId: z.string(),
+				messageId: z.string(),
 				previousTag: z.string().min(1),
 				table: z.custom<QueryTable>((value) => QueryTableSchema.safeParse(value).success, {
 					message: 'Invalid table',
@@ -262,7 +263,12 @@ export const chatRoutes = {
 		)
 		.mutation(async ({ input }): Promise<{ tag: string }> => {
 			const tag = formatQueryTableTag(input.table);
-			const isReplaced = await chatQueries.replaceQueryTableTagInChat(input.chatId, input.previousTag, tag);
+			const isReplaced = await chatQueries.replaceQueryTableTagInChat(
+				input.chatId,
+				input.messageId,
+				input.previousTag,
+				tag,
+			);
 			if (!isReplaced) {
 				throw new TRPCError({ code: 'NOT_FOUND', message: 'Table not found in this chat.' });
 			}

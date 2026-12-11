@@ -798,7 +798,7 @@ export class AgentManager {
 					abortSignal: this._abortController.signal,
 					experimental_transform: [
 						normalizeCitationMarkersStream(),
-						...(this._toolContext.supportsCustomCharts
+						...(this._profile.rendersQueryTables
 							? [linkQueryTablesStream<AgentTools>(this._toolContext.queryResults)]
 							: []),
 						collectToolErrors(toolErrors),
@@ -1006,7 +1006,7 @@ export class AgentManager {
 					canMakeStoriesLive:
 						mcpServers.includes(NAO_INTERNAL_MCP_SERVER) &&
 						this._toolContext.userGroupFeatures.includes('storyCreation'),
-					queryTablesEnabled: this._toolContext.supportsCustomCharts,
+					queryTablesEnabled: this._profile.rendersQueryTables === true,
 				},
 			}),
 		);

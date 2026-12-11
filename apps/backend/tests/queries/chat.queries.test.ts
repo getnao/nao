@@ -184,22 +184,56 @@ describe('a query table the user edits', () => {
 		}
 	});
 
-	it('rewrites the tag of the latest answer only', async () => {
+	it('rewrites the tag of the answer the user edits only', async () => {
 		const nextTag = '<query-table query_id="query_a" limit="5" />';
 
-		await expect(replaceQueryTableTagInChat(chatId, tag, nextTag)).resolves.toBe(true);
+		await expect(replaceQueryTableTagInChat(chatId, 'first-answer', tag, nextTag)).resolves.toBe(true);
 		const messages = await getChatMessages(chatId);
 		expect(messages.map((message) => message.parts.map(textOf))).toEqual([
 			[`Show ${tag}`],
-			[`First:\n${tag}`],
-			[`Latest:\n${nextTag}\nDone.`],
+			[`First:\n${nextTag}`],
+			[`Latest:\n${tag}\nDone.`],
 		]);
 	});
 
-	it('reports a tag no answer holds', async () => {
-		await expect(replaceQueryTableTagInChat(chatId, '<query-table query_id="query_b" />', tag)).resolves.toBe(
-			false,
-		);
+	it('keeps both edits of two tables saved at once in the same answer', async () => {
+		const sales = '<query-table query_id="query_s" />';
+		const costs = '<query-table query_id="query_c" />';
+		await upsertMessage({
+			id: 'two-tables-answer',
+			chatId,
+			role: 'assistant',
+			parts: [{ type: 'text', text: `${sales}\n${costs}` }],
+		});
+
+		await Promise.all([
+			replaceQueryTableTagInChat(
+				chatId,
+				'two-tables-answer',
+				sales,
+				'<query-table query_id="query_s" limit="1" />',
+			),
+			replaceQueryTableTagInChat(
+				chatId,
+				'two-tables-answer',
+				costs,
+				'<query-table query_id="query_c" limit="2" />',
+			),
+		]);
+
+		const messages = await getChatMessages(chatId);
+		expect(messages.at(-1)?.parts.map(textOf)).toEqual([
+			'<query-table query_id="query_s" limit="1" />\n<query-table query_id="query_c" limit="2" />',
+		]);
+	});
+
+	it.each([
+		['a tag the answer does not hold', 'latest-answer', '<query-table query_id="query_b" />'],
+		['a question, not an answer', 'question-with-tag', '<query-table query_id="query_a" />'],
+	])('reports %s', async (_, messageId, previousTag) => {
+		await expect(
+			replaceQueryTableTagInChat(chatId, messageId, previousTag, '<query-table query_id="x" />'),
+		).resolves.toBe(false);
 	});
 });
 

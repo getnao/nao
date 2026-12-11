@@ -41,6 +41,13 @@ describe('linkQueryTablesStream', () => {
 		expect(deltas).toEqual(['Plan:\n\n', '| step | owner |\n|---|---|\n| 1 | Ana |\n\nDone.']);
 	});
 
+	it('leaves a table inside a code fence as written, even split across deltas', async () => {
+		const example = '```md\n| region | revenue |\n|---|---|\n| EMEA | 10 |\n| APAC | 20 |\n```';
+		const text = textOf(await streamText(['Example:\n`', example.slice(1, 30), example.slice(30), '\nDone.']));
+
+		expect(text).toBe(`Example:\n${example}\nDone.`);
+	});
+
 	it('passes text without tables through as it streams', async () => {
 		const deltas = ['EMEA grew ', 'by 12%.\n', 'APAC was flat.'];
 		const parts = await streamText(deltas);

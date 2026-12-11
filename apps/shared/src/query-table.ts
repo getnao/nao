@@ -1,7 +1,7 @@
 import z from 'zod/v3';
 
 import { sanitizeConditionalFormats } from './conditional-formatting';
-import { sortTableRows } from './story-table-utils';
+import { formatCellValue, sortTableRows } from './story-table-utils';
 import { displayChart } from './tools';
 
 /** A table the answer shows from a query result, instead of copying its rows into a markdown table. */
@@ -105,6 +105,29 @@ export function applyTableLayout(columns: string[], rows: TableRow[], layout: Ta
 	};
 }
 
+/** Replaces each query table written alone on a line, for outputs that cannot draw the tag. */
+export function replaceQueryTableLines(text: string, render: (table: QueryTable) => string): string {
+	return text
+		.split('\n')
+		.map((line) => {
+			const parsed = parseQueryTableLine(line);
+			return parsed ? render(parsed.table) : line;
+		})
+		.join('\n');
+}
+
+/** The table as a markdown table, with its layout applied. */
+export function queryTableToMarkdown(table: QueryTable, columns: string[], rows: TableRow[]): string {
+	const shown = applyTableLayout(columns, rows, table);
+	const headers = shown.columns.map((column) => shown.columnLabels[column] ?? column);
+	const lines = [
+		headers,
+		headers.map(() => '---'),
+		...shown.rows.map((row) => shown.columns.map((column) => formatMarkdownCell(row[column]))),
+	].map((cells) => `| ${cells.map(escapeMarkdownCell).join(' | ')} |`);
+	return [table.title ? `**${table.title}**` : null, lines.join('\n')].filter(Boolean).join('\n\n');
+}
+
 /** Swaps the first copy of a query table tag in a text, or returns null when the text does not hold it. */
 export function replaceQueryTableTag(text: string, previousTag: string, nextTag: string): string | null {
 	const offset = text.indexOf(previousTag);
@@ -112,6 +135,14 @@ export function replaceQueryTableTag(text: string, previousTag: string, nextTag:
 		return null;
 	}
 	return text.slice(0, offset) + nextTag + text.slice(offset + previousTag.length);
+}
+
+function formatMarkdownCell(value: unknown): string {
+	return value === null || value === undefined ? '' : formatCellValue(value);
+}
+
+function escapeMarkdownCell(cell: string): string {
+	return cell.replaceAll('|', '\\|').replace(/[\r\n]+/g, ' ');
 }
 
 function readAttributes(tag: string): Record<string, string> {

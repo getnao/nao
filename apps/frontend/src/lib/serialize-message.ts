@@ -1,6 +1,10 @@
 import { normalizeCitationMarkers } from '@nao/shared';
+import { queryTableToMarkdown, replaceQueryTableLines } from '@nao/shared/query-table';
+import type { QueryTable } from '@nao/shared/query-table';
 
 import type { UIMessage, UIMessagePart, UIToolPart } from '@nao/backend/chat';
+
+type QueryResults = Map<string, { columns: string[]; data: Record<string, unknown>[] }>;
 
 const BLOCK_SEPARATOR = '\n\n';
 const MESSAGE_SEPARATOR = '\n\n---\n\n';
@@ -23,14 +27,14 @@ export interface ChatMetadata {
 /**
  * Serializes a message to markdown: text parts plus the key tool calls (SQL
  * query, chart settings, scripts and their output), kept in part order so the
- * result reads like the rendered conversation.
+ * result reads like the rendered conversation. Query tables are written out from
+ * the query results of `history`.
  */
-export const getMessageMarkdown = (message: UIMessage, options: SerializeOptions = {}): string => {
-	const blocks = message.parts
-		.map((part) => serializePart(part, options))
-		.filter((block): block is string => Boolean(block));
-	return blocks.join(BLOCK_SEPARATOR);
-};
+export const getMessageMarkdown = (
+	message: UIMessage,
+	options: SerializeOptions = {},
+	history: UIMessage[] = [message],
+): string => serializeMessageParts(message, options, collectQueryResults(history));
 
 /** Serializes a full chat to markdown, one section per message, with an optional metadata header. */
 export const getChatMarkdown = (
@@ -38,8 +42,9 @@ export const getChatMarkdown = (
 	options: SerializeOptions = {},
 	metadata?: ChatMetadata,
 ): string => {
+	const queryResults = collectQueryResults(messages);
 	const body = messages
-		.map((message) => serializeMessage(message, options))
+		.map((message) => serializeMessage(message, options, queryResults))
 		.filter((section): section is string => Boolean(section))
 		.join(MESSAGE_SEPARATOR);
 	const header = metadata ? serializeMetadata(metadata) : null;
@@ -66,8 +71,15 @@ function formatTimestamp(ms: number): string {
 	});
 }
 
-function serializeMessage(message: UIMessage, options: SerializeOptions): string | null {
-	const body = getMessageMarkdown(message, options);
+function serializeMessageParts(message: UIMessage, options: SerializeOptions, queryResults: QueryResults): string {
+	const blocks = message.parts
+		.map((part) => serializePart(part, options, queryResults))
+		.filter((block): block is string => Boolean(block));
+	return blocks.join(BLOCK_SEPARATOR);
+}
+
+function serializeMessage(message: UIMessage, options: SerializeOptions, queryResults: QueryResults): string | null {
+	const body = serializeMessageParts(message, options, queryResults);
 	if (!body) {
 		return null;
 	}
@@ -75,10 +87,14 @@ function serializeMessage(message: UIMessage, options: SerializeOptions): string
 	return `${heading}${BLOCK_SEPARATOR}${body}`;
 }
 
-function serializePart(part: UIMessagePart, options: SerializeOptions): string | null {
+function serializePart(part: UIMessagePart, options: SerializeOptions, queryResults: QueryResults): string | null {
 	switch (part.type) {
 		case 'text':
-			return part.text.trim() ? normalizeCitationMarkers(part.text) : null;
+			return part.text.trim()
+				? replaceQueryTableLines(normalizeCitationMarkers(part.text), (table) =>
+						serializeQueryTable(table, queryResults),
+					)
+				: null;
 		case 'tool-execute_sql':
 			return serializeExecuteSql(part, options);
 		case 'tool-display_chart':
@@ -88,6 +104,33 @@ function serializePart(part: UIMessagePart, options: SerializeOptions): string |
 		default:
 			return null;
 	}
+}
+
+function serializeQueryTable(table: QueryTable, queryResults: QueryResults): string {
+	const result = queryResults.get(table.query_id);
+	return result
+		? queryTableToMarkdown(table, result.columns, result.data)
+		: `*Table: ${table.title ?? table.query_id}*`;
+}
+
+/** Rows of every query result the messages hold, by query id. */
+function collectQueryResults(messages: UIMessage[]): QueryResults {
+	const results: QueryResults = new Map();
+	for (const part of messages.flatMap((message) => message.parts)) {
+		const output = 'output' in part ? part.output : undefined;
+		if (isQueryOutput(output)) {
+			results.set(output.id, output);
+		}
+	}
+	return results;
+}
+
+function isQueryOutput(output: unknown): output is { id: string; columns: string[]; data: Record<string, unknown>[] } {
+	if (!output || typeof output !== 'object') {
+		return false;
+	}
+	const candidate = output as Record<string, unknown>;
+	return typeof candidate.id === 'string' && Array.isArray(candidate.columns) && Array.isArray(candidate.data);
 }
 
 function serializeExecuteSql(part: UIToolPart<'execute_sql'>, options: SerializeOptions): string | null {

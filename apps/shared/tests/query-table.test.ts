@@ -6,6 +6,8 @@ import {
 	parseQueryTableLine,
 	parseQueryTableTag,
 	type QueryTable,
+	queryTableToMarkdown,
+	replaceQueryTableLines,
 	replaceQueryTableTag,
 } from '../src/query-table';
 
@@ -112,5 +114,39 @@ describe('replaceQueryTableTag', () => {
 
 		expect(replaceQueryTableTag(`a\n${tag}\nb\n${tag}`, tag, '<new />')).toBe(`a\n<new />\nb\n${tag}`);
 		expect(replaceQueryTableTag('no table', tag, '<new />')).toBeNull();
+	});
+});
+
+describe('queryTableToMarkdown', () => {
+	it('writes the shown rows under the table headers, keeping cells with pipes and blanks readable', () => {
+		const table: QueryTable = {
+			query_id: 'q',
+			title: 'Top regions',
+			columns: [{ key: 'region', label: 'Region' }, { key: 'revenue' }],
+			sort: { column: 'revenue', direction: 'desc' },
+			limit: 2,
+		};
+		const rows = [...ROWS, { region: 'A|B', revenue: 50, orders: null }];
+
+		expect(queryTableToMarkdown(table, COLUMNS, rows)).toBe(
+			['**Top regions**', '', '| Region | revenue |', '| --- | --- |', '| A\\|B | 50 |', '| APAC | 30 |'].join(
+				'\n',
+			),
+		);
+		expect(
+			queryTableToMarkdown({ query_id: 'q', columns: [{ key: 'orders' }] }, COLUMNS, rows)
+				.split('\n')
+				.at(-1),
+		).toBe('|  |');
+	});
+});
+
+describe('replaceQueryTableLines', () => {
+	it('replaces only the tags written alone on a line', () => {
+		const text = ['Intro', '<query-table query_id="q" />', 'See <query-table query_id="r" /> inline'].join('\n');
+
+		expect(replaceQueryTableLines(text, (table) => `[${table.query_id}]`)).toBe(
+			['Intro', '[q]', 'See <query-table query_id="r" /> inline'].join('\n'),
+		);
 	});
 });
