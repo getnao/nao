@@ -133,7 +133,7 @@ function registerRunTests(server: McpServer, ctx: McpContext): void {
 		title: 'Run Tests',
 		annotations: {
 			readOnlyHint: false,
-			destructiveHint: false,
+			destructiveHint: true,
 			idempotentHint: false,
 			openWorldHint: true,
 		},
