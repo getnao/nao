@@ -136,6 +136,7 @@ import { describeError, logger } from './utils/logger';
 import { RateLimitExceededError } from './utils/rate-limiter';
 import { drainInFlightRequests, isDraining, trackInFlightRequests } from './utils/request-drain';
 import { reportSecuritySignalOfError } from './utils/security-signal';
+import { isBuiltAssetPath, setSpaHeaders } from './utils/spa-headers';
 import { FRONTEND_DEV_ORIGIN, staticRoot } from './utils/static-root';
 
 const isDev = env.MODE !== 'prod';
@@ -482,11 +483,6 @@ const isReservedBackendPath = (url: string) => {
 	);
 };
 
-/** Hashed build chunks must 404 when missing (e.g. after a deploy) rather than fall back to index.html. */
-const isBuiltAssetPath = (url: string) => url.startsWith('/assets/');
-/** Vite names every built asset after its content hash, so a cached copy never goes stale. */
-const BUILT_ASSET_CACHE_CONTROL = 'public, max-age=31536000, immutable';
-
 console.log('Static root:', staticRoot || 'Not found (API-only mode)');
 
 /** Only the sandboxed custom-story frame (opaque origin) gets CORS access, and only to the story runtime modules. */
@@ -508,11 +504,7 @@ if (staticRoot) {
 		root: staticRoot,
 		prefix: '/',
 		wildcard: false,
-		setHeaders: (reply) => {
-			if (isBuiltAssetPath(reply.request.url)) {
-				reply.header('cache-control', BUILT_ASSET_CACHE_CONTROL);
-			}
-		},
+		setHeaders: setSpaHeaders,
 	});
 }
 

@@ -39,6 +39,7 @@ import type { AgentSettings, DBProject, DBProjectMember, NewProject, NewProjectM
 import s from '../db/abstractSchema';
 import { db, type DBExecutor, type DBTransaction, type Lockable } from '../db/db';
 import dbConfig, { Dialect } from '../db/dbConfig';
+import { rows, runSteps, runStepsInTransaction, runStepsSync, type Steps, write } from '../db/query-steps';
 import { env, isCloud } from '../env';
 import { getActiveProjectPaths, isSelfHostedMultiProjectEnabled } from '../services/multi-project.service';
 import type { ListProjectChatsResponse, ProjectChatsFacetKey, UserWithRole } from '../types/project';
@@ -127,14 +128,15 @@ export const setProjectMemoryEnabled = async (projectId: string, memoryEnabled: 
 	await updateAgentSettings(projectId, { memoryEnabled });
 };
 
-export const createProject = async (project: NewProject, transaction?: DBTransaction): Promise<DBProject> => {
+export const createProject = async (project: NewProject): Promise<DBProject> =>
+	runStepsInTransaction(() => createProjectSteps(project));
+
+export function* createProjectSteps(project: NewProject): Steps<DBProject> {
 	if (isCloud && !project.orgId) {
 		throw new Error('Cloud projects must belong to an organization.');
 	}
-	return transaction
-		? createProjectWithDefaultGroup(project, transaction)
-		: db.transaction((tx) => createProjectWithDefaultGroup(project, tx));
-};
+	return yield* createProjectWithDefaultGroupSteps(project);
+}
 
 export const deleteProject = async (projectId: string): Promise<void> => {
 	await db.delete(s.project).where(eq(s.project.id, projectId)).execute();
@@ -665,28 +667,14 @@ export const createProjectWithDefaultGroup = (
 	defaultGroupId?: string,
 ): DBProject | Promise<DBProject> =>
 	dbConfig.dialect === Dialect.Postgres
-		? createPostgresProjectWithDefaultGroup(project, transaction, defaultGroupId)
-		: createSqliteProjectWithDefaultGroup(project, transaction, defaultGroupId);
+		? runSteps(createProjectWithDefaultGroupSteps(project, defaultGroupId), transaction)
+		: runStepsSync(createProjectWithDefaultGroupSteps(project, defaultGroupId), transaction);
 
-function createSqliteProjectWithDefaultGroup(
-	project: NewProject,
-	transaction: DBTransaction,
-	defaultGroupId?: string,
-): DBProject {
-	const [created] = transaction.insert(s.project).values(project).returning().all();
-	transaction.insert(s.userGroup).values(defaultUserGroupValues(created.id, defaultGroupId)).run();
+function* createProjectWithDefaultGroupSteps(project: NewProject, defaultGroupId?: string): Steps<DBProject> {
+	const [created] = yield* rows((executor) => executor.insert(s.project).values(project).returning());
+	yield* write((executor) => executor.insert(s.userGroup).values(defaultUserGroupValues(created.id, defaultGroupId)));
 	return created;
 }
-
-const createPostgresProjectWithDefaultGroup = async (
-	project: NewProject,
-	transaction: DBTransaction,
-	defaultGroupId?: string,
-): Promise<DBProject> => {
-	const [created] = await transaction.insert(s.project).values(project).returning().execute();
-	await transaction.insert(s.userGroup).values(defaultUserGroupValues(created.id, defaultGroupId)).execute();
-	return created;
-};
 
 const defaultUserGroupValues = (projectId: string, id?: string) => ({
 	...(id ? { id } : {}),

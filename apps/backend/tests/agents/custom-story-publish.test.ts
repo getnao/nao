@@ -1,13 +1,14 @@
 import '../../src/env';
 
 import type { Tool } from 'ai';
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import storyTool from '../../src/agents/tools/story';
 import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
 import * as storyFileQueries from '../../src/queries/story-file.queries';
 import type { ToolContext } from '../../src/types/tools';
+import { failInsertsInto } from '../helpers/in-memory-db';
 import { createToolContext, executeTool } from '../helpers/tool-context';
 
 vi.mock('../../src/db/db', async () => {
@@ -83,6 +84,16 @@ describe('publishing a custom story', () => {
 			success: true,
 			render_errors: ["Runtime error: Cannot read properties of undefined (reading 'toFixed')"],
 		});
+	});
+
+	it('publishes no version when saving its bundle fails', async () => {
+		onTestFinished(failInsertsInto(db, 'story_bundle'));
+
+		const output = await publish();
+
+		expect(output).toMatchObject({ success: false, error: expect.stringContaining('disk full') });
+		expect(await db.select().from(s.storyVersion)).toEqual([]);
+		expect(await db.select().from(s.storyFile)).toEqual([]);
 	});
 
 	it('refuses to publish when the draft changes during the build', async () => {

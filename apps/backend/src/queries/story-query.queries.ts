@@ -1,7 +1,7 @@
 import { and, eq, inArray, sql } from 'drizzle-orm';
 
 import s from '../db/abstractSchema';
-import { db, type DBExecutor } from '../db/db';
+import { db, type DBExecutor, type DBTransaction } from '../db/db';
 import type { StoredSqlQuery } from './execute-sql.queries';
 
 export async function listStoryQueries(
@@ -28,6 +28,24 @@ export async function upsertStoryQueries(
 	queries: Record<string, StoredSqlQuery>,
 	executor: DBExecutor = db,
 ): Promise<void> {
+	if (Object.keys(queries).length === 0) {
+		return;
+	}
+	await upsertQueries(storyId, queries, executor).execute();
+}
+
+export function upsertStoryQueriesSqlite(
+	storyId: string,
+	queries: Record<string, StoredSqlQuery>,
+	transaction: DBTransaction,
+): void {
+	if (Object.keys(queries).length === 0) {
+		return;
+	}
+	upsertQueries(storyId, queries, transaction).run();
+}
+
+function upsertQueries(storyId: string, queries: Record<string, StoredSqlQuery>, executor: DBExecutor) {
 	const rows = Object.entries(queries).map(([queryId, query]) => ({
 		storyId,
 		queryId,
@@ -37,11 +55,7 @@ export async function upsertStoryQueries(
 		adminMode: query.adminMode,
 		semanticQuery: query.semanticQuery ?? null,
 	}));
-	if (rows.length === 0) {
-		return;
-	}
-
-	await executor
+	return executor
 		.insert(s.storyQuery)
 		.values(rows)
 		.onConflictDoUpdate({
@@ -54,8 +68,7 @@ export async function upsertStoryQueries(
 				semanticQuery: sql`excluded.semantic_query`,
 				updatedAt: new Date(),
 			},
-		})
-		.execute();
+		});
 }
 
 function toStoredSqlQuery(row: typeof s.storyQuery.$inferSelect): StoredSqlQuery {

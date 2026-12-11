@@ -162,7 +162,9 @@ export async function updateCustomStoryForMcp(
 		if (input.title !== undefined && input.title !== story.title) {
 			await storyQueries.renameStory(story.id, input.title);
 		}
-		if (!story.chatId) {
+		if (story.chatId) {
+			await saveChatStoryMcpQueries(story.id, ctx);
+		} else {
 			await saveStandaloneQueryData(story, input.queryData, ctx);
 		}
 		return publishResult({ ...story, title: input.title ?? story.title }, ctx, input.live);
@@ -342,6 +344,15 @@ async function saveStandaloneQueryData(
 		await storyQueries.upsertStoryDataCacheByStoryId(storyId, resolved, undefined, keptQuerySources(story, cache));
 	}
 	await copyMcpQueriesToStory(storyId, queryIds, ctx);
+}
+
+/**
+ * MCP queries are never written to a chat, so a story with a chat, such as a standalone story that got one, keeps
+ * the SQL of the ones its draft reads; its chat's queries still win.
+ */
+async function saveChatStoryMcpQueries(storyId: string, ctx: McpContext): Promise<void> {
+	const draft = await storyFileQueries.listDraftFiles(storyId);
+	await copyMcpQueriesToStory(storyId, extractCustomStoryQueryIds(draft), ctx);
 }
 
 /** A live story keeps the sources of its last refresh, so its generated narratives are never taken for frozen ones. */
