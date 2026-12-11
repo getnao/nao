@@ -1,7 +1,7 @@
 import '../../src/env';
 
 import { eq } from 'drizzle-orm';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
@@ -17,6 +17,7 @@ import {
 	ensurePrivateRoot,
 	getStoryFolderItem,
 	listFolderTree,
+	listGroupFolderIds,
 	moveFolder,
 	moveStoryToFolder,
 	resolveFolderAudience,
@@ -25,6 +26,7 @@ import {
 	unarchiveFolders,
 	withProjectFolderLock,
 } from '../../src/queries/story-folder.queries';
+import { failInsertsInto } from '../helpers/in-memory-db';
 
 vi.mock('../../src/db/db', async () => {
 	const { createInMemoryDbWithInlineTransactions } = await import('../helpers/in-memory-db');
@@ -40,6 +42,7 @@ const ADMIN_ID = 'team-folder-admin';
 const GROUP_ID = 'team-folder-sales';
 
 const USER_IDS = [OWNER_ID, MEMBER_ID, OUTSIDER_ID, ADMIN_ID];
+const OWNER_PLACEMENT = { storyOwnerId: OWNER_ID, projectId: PROJECT_ID };
 
 describe('team folders', () => {
 	beforeAll(async () => {
@@ -345,12 +348,52 @@ describe('team folders', () => {
 		);
 		expect(await visibleFolderNames(viewerOf(OUTSIDER_ID))).toEqual(['Parent']);
 	});
+
+	it.each([
+		{
+			action: 'filing a story in a team folder',
+			arrange: async () => {
+				const sales = await createFolder({
+					ownerId: OWNER_ID,
+					projectId: PROJECT_ID,
+					name: 'Sales',
+					groupIds: [GROUP_ID],
+				});
+				await moveStoryToFolder(STORY_ID, await ensurePrivateRoot(OWNER_ID, PROJECT_ID), OWNER_PLACEMENT);
+				return () => moveStoryToFolder(STORY_ID, sales.id, OWNER_PLACEMENT);
+			},
+		},
+		{
+			action: "making a story's folder a team folder",
+			arrange: async () => {
+				const pipeline = await createFolder({ ownerId: OWNER_ID, projectId: PROJECT_ID, name: 'Pipeline' });
+				await moveStoryToFolder(STORY_ID, pipeline.id, OWNER_PLACEMENT);
+				return () => setGroupTeamFolders(PROJECT_ID, GROUP_ID, [pipeline.id], ADMIN_ID);
+			},
+		},
+	])('leaves folders and shares as they were when $action fails partway', async ({ arrange }) => {
+		const act = await arrange();
+		const before = await folderAndShareState();
+		onTestFinished(failInsertsInto(db, 'shared_story_group_access'));
+
+		await expect(act()).rejects.toThrow('disk full');
+
+		expect(await folderAndShareState()).toEqual(before);
+	});
 });
 
 async function visibleFolderNames(viewer: FolderViewer): Promise<string[]> {
 	return (await listFolderTree(viewer, PROJECT_ID))
 		.filter((folder) => !folder.systemType)
 		.map((folder) => folder.name);
+}
+
+async function folderAndShareState() {
+	return {
+		folderItem: await getStoryFolderItem(STORY_ID),
+		share: await getStoryShareAccess(STORY_ID, PROJECT_ID),
+		teamFolderIds: await listGroupFolderIds(GROUP_ID),
+	};
 }
 
 async function archivedSharedStoryIds(userId: string): Promise<string[]> {

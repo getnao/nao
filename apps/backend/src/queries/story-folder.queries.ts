@@ -2,9 +2,9 @@ import { SHARED_WITH_ME_FOLDER_ID } from '@nao/shared';
 import type { FolderVisibility } from '@nao/shared/types';
 import { and, asc, count, desc, eq, inArray, isNotNull, isNull, not, or, type SQL, sql } from 'drizzle-orm';
 
-import s, { type DBStoryDelivery, type DBStoryFolder } from '../db/abstractSchema';
-import { db, type DBExecutor, type DBTransaction } from '../db/db';
-import dbConfig, { Dialect } from '../db/dbConfig';
+import s, { type DBSharedStory, type DBStoryDelivery, type DBStoryFolder } from '../db/abstractSchema';
+import { db, type DBExecutor } from '../db/db';
+import { call, rows, runSteps, runStepsInTransaction, type Steps, write } from '../db/query-steps';
 import { withKeyedLock } from '../utils/keyed-lock';
 import { listLockedUserGroupIds } from './locked-user-groups';
 import {
@@ -25,12 +25,8 @@ import { listUserIdsInGroups, listUserIdsInGroupsSqlite } from './user-group.que
 
 type FolderStoryFilters = Pick<ReferenceableStoryFilters, 'folderIds' | 'excludedFolderIds' | 'sharedWithMeOnly'>;
 
-type FolderMoveTx = DBTransaction;
-
 /** Checks that must still hold when the change is written, so they run under the project folder lock. */
 type FolderChangeCheck = () => Promise<void>;
-
-const writeTransactionConfig = dbConfig.dialect === Dialect.Sqlite ? { behavior: 'immediate' as const } : undefined;
 
 export class MoveFolderCycleError extends Error {
 	constructor() {
@@ -305,12 +301,16 @@ export async function findTeamFolderOf(
 	folderId: string,
 	executor: DBExecutor = db,
 ): Promise<{ id: string; groupIds: string[] } | null> {
+	return runSteps(findTeamFolderOfSteps(folderId), executor);
+}
+
+function* findTeamFolderOfSteps(folderId: string): Steps<{ id: string; groupIds: string[] } | null> {
 	const visited = new Set<string>();
 	let currentId: string | null = folderId;
 	while (currentId && !visited.has(currentId)) {
 		visited.add(currentId);
-		const groupIds = await listFolderGroupIds(currentId, executor);
-		const folder = await getFolderById(currentId, executor);
+		const groupIds = yield* listFolderGroupIds(currentId);
+		const folder: DBStoryFolder | null = yield* getFolderByIdSteps(currentId);
 		if (!folder) {
 			return null;
 		}
@@ -322,27 +322,32 @@ export async function findTeamFolderOf(
 	return null;
 }
 
-async function listFolderGroupIds(folderId: string, executor: DBExecutor = db): Promise<string[]> {
-	const rows = await executor
-		.select({ groupId: s.storyFolderGroup.groupId })
-		.from(s.storyFolderGroup)
-		.where(eq(s.storyFolderGroup.folderId, folderId))
-		.execute();
-	return rows.map((row) => row.groupId);
+function* listFolderGroupIds(folderId: string): Steps<string[]> {
+	const groups = yield* rows((executor) =>
+		executor
+			.select({ groupId: s.storyFolderGroup.groupId })
+			.from(s.storyFolderGroup)
+			.where(eq(s.storyFolderGroup.folderId, folderId)),
+	);
+	return groups.map((group) => group.groupId);
 }
 
 export async function resolveFolderAudience(
 	folderId: string | null,
 	executor: DBExecutor = db,
 ): Promise<FolderAudience> {
+	return runSteps(resolveFolderAudienceSteps(folderId), executor);
+}
+
+function* resolveFolderAudienceSteps(folderId: string | null): Steps<FolderAudience> {
 	if (folderId === null) {
 		return PROJECT_AUDIENCE;
 	}
-	const folder = await getFolderById(folderId, executor);
+	const folder = yield* getFolderByIdSteps(folderId);
 	if (folder?.visibility === 'private') {
 		return { kind: 'private' };
 	}
-	const teamFolder = folder ? await findTeamFolderOf(folderId, executor) : null;
+	const teamFolder = folder ? yield* findTeamFolderOfSteps(folderId) : null;
 	return teamFolder ? { kind: 'groups', groupIds: teamFolder.groupIds } : PROJECT_AUDIENCE;
 }
 
@@ -352,11 +357,15 @@ export async function resolveAudienceAfterMove(
 	newParentId: string | null,
 	executor: DBExecutor = db,
 ): Promise<FolderAudience> {
-	const parentAudience = await resolveFolderAudience(newParentId, executor);
+	return runSteps(resolveAudienceAfterMoveSteps(folderId, newParentId), executor);
+}
+
+function* resolveAudienceAfterMoveSteps(folderId: string, newParentId: string | null): Steps<FolderAudience> {
+	const parentAudience = yield* resolveFolderAudienceSteps(newParentId);
 	if (parentAudience.kind !== 'project') {
 		return parentAudience;
 	}
-	const groupIds = await listFolderGroupIds(folderId, executor);
+	const groupIds = yield* listFolderGroupIds(folderId);
 	return groupIds.length > 0 ? { kind: 'groups', groupIds } : PROJECT_AUDIENCE;
 }
 
@@ -379,8 +388,9 @@ export async function getFolderById(id: string, executor: DBExecutor = db): Prom
 	return row ?? null;
 }
 
-export function getFolderByIdSqlite(id: string, transaction: DBTransaction): DBStoryFolder | null {
-	return selectFolder(id, transaction).get() ?? null;
+export function* getFolderByIdSteps(id: string): Steps<DBStoryFolder | null> {
+	const [folder] = yield* rows((executor) => selectFolder(id, executor));
+	return folder ?? null;
 }
 
 function selectFolder(id: string, executor: DBExecutor) {
@@ -388,13 +398,12 @@ function selectFolder(id: string, executor: DBExecutor) {
 }
 
 export async function ensurePrivateRoot(userId: string, projectId: string, executor: DBExecutor = db): Promise<string> {
-	const [folder] = await upsertPrivateRoot(userId, projectId, executor).execute();
-
-	return folder!.id;
+	return runSteps(ensurePrivateRootSteps(userId, projectId), executor);
 }
 
-export function ensurePrivateRootSqlite(userId: string, projectId: string, transaction: DBTransaction): string {
-	return upsertPrivateRoot(userId, projectId, transaction).get()!.id;
+export function* ensurePrivateRootSteps(userId: string, projectId: string): Steps<string> {
+	const [folder] = yield* rows((executor) => upsertPrivateRoot(userId, projectId, executor));
+	return folder!.id;
 }
 
 function upsertPrivateRoot(userId: string, projectId: string, executor: DBExecutor) {
@@ -454,25 +463,26 @@ export async function createFolder(
 	const groupIds = [...new Set(data.groupIds ?? [])];
 	return inProjectFolderTransaction(
 		data.projectId,
-		async (tx) => {
-			await assertParentNotArchived(data.parentId ?? null, tx);
-			const parentAudience = await resolveFolderAudience(data.parentId ?? null, tx);
+		function* () {
+			yield* assertParentNotArchived(data.parentId ?? null);
+			const parentAudience = yield* resolveFolderAudienceSteps(data.parentId ?? null);
 			if (groupIds.length > 0 && parentAudience.kind !== 'project') {
 				throw new TeamFolderError('Only a folder open to the entire project can hold a team folder.');
 			}
-			const [folder] = await tx
-				.insert(s.storyFolder)
-				.values({
-					ownerId: data.ownerId,
-					projectId: data.projectId,
-					name: data.name,
-					parentId: data.parentId ?? null,
-					visibility: parentAudience.kind === 'private' ? 'private' : 'public',
-					systemType: null,
-				})
-				.returning()
-				.execute();
-			await insertFolderGroups(folder.id, groupIds, tx);
+			const [folder] = yield* rows((executor) =>
+				executor
+					.insert(s.storyFolder)
+					.values({
+						ownerId: data.ownerId,
+						projectId: data.projectId,
+						name: data.name,
+						parentId: data.parentId ?? null,
+						visibility: parentAudience.kind === 'private' ? 'private' : 'public',
+						systemType: null,
+					})
+					.returning(),
+			);
+			yield* insertFolderGroups(folder.id, groupIds);
 			return folder;
 		},
 		assertAllowed,
@@ -485,7 +495,7 @@ export async function updateFolder(
 	data: { name?: string },
 	assertAllowed?: FolderChangeCheck,
 ): Promise<void> {
-	await assertNotSystemFolder(id);
+	await runSteps(assertNotSystemFolder(id));
 	const update: { name?: string } = {};
 	if (data.name !== undefined) {
 		update.name = data.name;
@@ -495,8 +505,8 @@ export async function updateFolder(
 	}
 	await inProjectFolderTransaction(
 		projectId,
-		async (tx) => {
-			await tx.update(s.storyFolder).set(update).where(eq(s.storyFolder.id, id)).execute();
+		function* () {
+			yield* write((executor) => executor.update(s.storyFolder).set(update).where(eq(s.storyFolder.id, id)));
 		},
 		assertAllowed,
 	);
@@ -507,7 +517,7 @@ export async function deleteFolderMovingContentsToParent(
 	folderId: string,
 	assertAllowed?: FolderChangeCheck,
 ): Promise<void> {
-	await assertNotSystemFolder(folderId);
+	await runSteps(assertNotSystemFolder(folderId));
 	const projectFolder = await getFolderById(folderId);
 	if (!projectFolder) {
 		return;
@@ -515,56 +525,61 @@ export async function deleteFolderMovingContentsToParent(
 
 	await inProjectFolderTransaction(
 		projectFolder.projectId,
-		async (tx) => {
-			const folder = await getFolderById(folderId, tx);
+		function* () {
+			const folder = yield* getFolderByIdSteps(folderId);
 			if (!folder) {
 				return;
 			}
 			const newParentId = folder.parentId;
-			const groupIds = await listFolderGroupIds(folderId, tx);
+			const groupIds = yield* listFolderGroupIds(folderId);
 			if (groupIds.length > 0) {
-				await returnStoriesToOwners(folderId, folder.projectId, tx);
+				yield* returnStoriesToOwners(folderId, folder.projectId);
 			}
 
 			if (newParentId === null) {
-				await tx.delete(s.storyFolderItem).where(eq(s.storyFolderItem.folderId, folderId)).execute();
+				yield* write((executor) =>
+					executor.delete(s.storyFolderItem).where(eq(s.storyFolderItem.folderId, folderId)),
+				);
 			} else {
-				await tx
-					.update(s.storyFolderItem)
-					.set({ folderId: newParentId })
-					.where(eq(s.storyFolderItem.folderId, folderId))
-					.execute();
+				yield* write((executor) =>
+					executor
+						.update(s.storyFolderItem)
+						.set({ folderId: newParentId })
+						.where(eq(s.storyFolderItem.folderId, folderId)),
+				);
 			}
 
-			const childIds = await listChildFolderIds(folderId, tx);
-			await tx
-				.update(s.storyFolder)
-				.set({ parentId: newParentId })
-				.where(eq(s.storyFolder.parentId, folderId))
-				.execute();
+			const childIds = yield* listChildFolderIds(folderId);
+			yield* write((executor) =>
+				executor
+					.update(s.storyFolder)
+					.set({ parentId: newParentId })
+					.where(eq(s.storyFolder.parentId, folderId)),
+			);
 			for (const childId of childIds) {
-				await insertFolderGroups(childId, groupIds, tx);
+				yield* insertFolderGroups(childId, groupIds);
 			}
 
-			await tx.delete(s.storyFolder).where(eq(s.storyFolder.id, folderId)).execute();
+			yield* write((executor) => executor.delete(s.storyFolder).where(eq(s.storyFolder.id, folderId)));
 		},
 		assertAllowed,
 	);
 }
 
-async function returnStoriesToOwners(folderId: string, projectId: string, executor: DBExecutor): Promise<void> {
-	const stories = await executor
-		.select({ storyId: s.storyFolderItem.storyId, chatUserId: s.chat.userId, storyUserId: s.story.userId })
-		.from(s.storyFolderItem)
-		.innerJoin(s.story, eq(s.story.id, s.storyFolderItem.storyId))
-		.leftJoin(s.chat, eq(s.chat.id, s.story.chatId))
-		.where(eq(s.storyFolderItem.folderId, folderId))
-		.execute();
+function* returnStoriesToOwners(folderId: string, projectId: string): Steps<void> {
+	const stories = yield* rows((executor) =>
+		executor
+			.select({ storyId: s.storyFolderItem.storyId, chatUserId: s.chat.userId, storyUserId: s.story.userId })
+			.from(s.storyFolderItem)
+			.innerJoin(s.story, eq(s.story.id, s.storyFolderItem.storyId))
+			.leftJoin(s.chat, eq(s.chat.id, s.story.chatId))
+			.where(eq(s.storyFolderItem.folderId, folderId)),
+	);
 	for (const { storyId, chatUserId, storyUserId } of stories) {
 		const storyOwnerId = chatUserId ?? storyUserId;
 		if (storyOwnerId) {
-			const privateFolderId = await ensurePrivateRoot(storyOwnerId, projectId, executor);
-			await placeStoryInFolder(storyId, privateFolderId, { storyOwnerId, projectId }, executor);
+			const privateFolderId = yield* ensurePrivateRootSteps(storyOwnerId, projectId);
+			yield* placeStoryInFolder(storyId, privateFolderId, { storyOwnerId, projectId });
 		}
 	}
 }
@@ -577,9 +592,9 @@ export async function archiveFolders(
 ): Promise<void> {
 	await inProjectFolderTransaction(
 		projectId,
-		async (tx) => {
+		function* () {
 			for (const folderId of folderIds) {
-				await archiveFolder(folderId, tx);
+				yield* archiveFolder(folderId);
 			}
 		},
 		assertAllowed,
@@ -594,63 +609,62 @@ export async function unarchiveFolders(
 ): Promise<void> {
 	await inProjectFolderTransaction(
 		projectId,
-		async (tx) => {
+		function* () {
 			for (const folderId of folderIds) {
-				await unarchiveFolder(userId, projectId, folderId, tx);
+				yield* unarchiveFolder(userId, projectId, folderId);
 			}
 		},
 		assertAllowed,
 	);
 }
 
-async function archiveFolder(folderId: string, executor: DBExecutor): Promise<void> {
-	await assertNotSystemFolder(folderId, executor);
-	const folderIds = await listDescendantFolderIds(folderId, executor);
+function* archiveFolder(folderId: string): Steps<void> {
+	yield* assertNotSystemFolder(folderId);
+	const folderIds = yield* listDescendantFolderIdsSteps(folderId);
 	const now = new Date();
 
-	await executor.update(s.storyFolder).set({ archivedAt: now }).where(inArray(s.storyFolder.id, folderIds)).execute();
+	yield* write((executor) =>
+		executor.update(s.storyFolder).set({ archivedAt: now }).where(inArray(s.storyFolder.id, folderIds)),
+	);
 
-	await detachFolder(folderId, null, executor);
+	yield* detachFolder(folderId, null);
 
-	const storyIds = await getStoryIdsInFolders(folderIds, executor);
+	const storyIds = yield* getStoryIdsInFolders(folderIds);
 	if (storyIds.length > 0) {
-		await executor.update(s.story).set({ archivedAt: now }).where(inArray(s.story.id, storyIds)).execute();
+		yield* write((executor) =>
+			executor.update(s.story).set({ archivedAt: now }).where(inArray(s.story.id, storyIds)),
+		);
 	}
 }
 
-async function unarchiveFolder(
-	userId: string,
-	projectId: string,
-	folderId: string,
-	executor: DBExecutor,
-): Promise<void> {
-	const folderIds = await listDescendantFolderIds(folderId, executor);
+function* unarchiveFolder(userId: string, projectId: string, folderId: string): Steps<void> {
+	const folderIds = yield* listDescendantFolderIdsSteps(folderId);
 
-	await executor
-		.update(s.storyFolder)
-		.set({ archivedAt: null })
-		.where(inArray(s.storyFolder.id, folderIds))
-		.execute();
+	yield* write((executor) =>
+		executor.update(s.storyFolder).set({ archivedAt: null }).where(inArray(s.storyFolder.id, folderIds)),
+	);
 
-	const storyIds = await getStoryIdsInFolders(folderIds, executor);
+	const storyIds = yield* getStoryIdsInFolders(folderIds);
 	if (storyIds.length > 0) {
-		await executor.update(s.story).set({ archivedAt: null }).where(inArray(s.story.id, storyIds)).execute();
+		yield* write((executor) =>
+			executor.update(s.story).set({ archivedAt: null }).where(inArray(s.story.id, storyIds)),
+		);
 	}
 
-	const folder = await getFolderById(folderId, executor);
+	const folder = yield* getFolderByIdSteps(folderId);
 	if (!folder) {
 		return;
 	}
-	const parentId = folder.visibility === 'private' ? await ensurePrivateRoot(userId, projectId, executor) : null;
-	await detachFolder(folderId, parentId, executor);
+	const parentId = folder.visibility === 'private' ? yield* ensurePrivateRootSteps(userId, projectId) : null;
+	yield* detachFolder(folderId, parentId);
 }
 
 /** A subfolder leaving its team folder on archive or restore keeps the team folder's groups. */
-async function detachFolder(folderId: string, parentId: string | null, executor: DBExecutor): Promise<void> {
-	const teamFolder = await findTeamFolderOf(folderId, executor);
-	await executor.update(s.storyFolder).set({ parentId }).where(eq(s.storyFolder.id, folderId)).execute();
+function* detachFolder(folderId: string, parentId: string | null): Steps<void> {
+	const teamFolder = yield* findTeamFolderOfSteps(folderId);
+	yield* write((executor) => executor.update(s.storyFolder).set({ parentId }).where(eq(s.storyFolder.id, folderId)));
 	if (teamFolder && teamFolder.id !== folderId) {
-		await insertFolderGroups(folderId, teamFolder.groupIds, executor);
+		yield* insertFolderGroups(folderId, teamFolder.groupIds);
 	}
 }
 
@@ -663,9 +677,9 @@ export async function moveFolder(
 ): Promise<void> {
 	await inProjectFolderTransaction(
 		projectId,
-		async (tx) => {
-			await assertNotSystemFolder(id, tx);
-			await relocateFolder(userId, projectId, id, newParentId, tx);
+		function* () {
+			yield* assertNotSystemFolder(id);
+			yield* relocateFolder(userId, projectId, id, newParentId);
 		},
 		assertAllowed,
 	);
@@ -681,86 +695,83 @@ export async function moveItemsToFolder(
 ): Promise<void> {
 	await inProjectFolderTransaction(
 		projectId,
-		async (tx) => {
+		function* () {
 			for (const folderId of items.folderIds) {
-				await assertNotSystemFolder(folderId, tx);
+				yield* assertNotSystemFolder(folderId);
 			}
 			for (const folderId of items.folderIds) {
-				await relocateFolder(userId, projectId, folderId, targetFolderId, tx);
+				yield* relocateFolder(userId, projectId, folderId, targetFolderId);
 			}
 			for (const { storyId, storyOwnerId } of items.stories) {
-				await placeStoryInFolder(storyId, targetFolderId, { storyOwnerId, projectId }, tx);
+				yield* placeStoryInFolder(storyId, targetFolderId, { storyOwnerId, projectId });
 			}
 		},
 		assertAllowed,
 	);
 }
 
-async function relocateFolder(
-	userId: string,
-	projectId: string,
-	id: string,
-	newParentId: string | null,
-	tx: FolderMoveTx,
-): Promise<void> {
-	if (newParentId !== null && (await proposedParentChainContains(newParentId, id, tx))) {
+function* relocateFolder(userId: string, projectId: string, id: string, newParentId: string | null): Steps<void> {
+	if (newParentId !== null && (yield* proposedParentChainContainsSteps(newParentId, id))) {
 		throw new MoveFolderCycleError();
 	}
-	await assertParentNotArchived(newParentId, tx);
+	yield* assertParentNotArchived(newParentId);
 
-	const newVisibility = await resolveFolderVisibility(newParentId, tx);
-	const oldFolder = await getFolderById(id, tx);
+	const newVisibility = yield* resolveFolderVisibility(newParentId);
+	const oldFolder = yield* getFolderByIdSteps(id);
 	const oldVisibility = oldFolder?.visibility ?? 'public';
-	const parentAudience = await resolveFolderAudience(newParentId, tx);
-	const subtreeIds = await listDescendantFolderIds(id, tx);
+	const parentAudience = yield* resolveFolderAudienceSteps(newParentId);
+	const subtreeIds = yield* listDescendantFolderIdsSteps(id);
 	const descendantIds = subtreeIds.filter((folderId) => folderId !== id);
-	if (parentAudience.kind !== 'project' && (await holdsTeamFolder(descendantIds, tx))) {
+	if (parentAudience.kind !== 'project' && (yield* holdsTeamFolder(descendantIds))) {
 		throw new TeamFolderError(
 			`"${oldFolder?.name}" contains a team folder, so it can only move into a folder open to the entire project.`,
 		);
 	}
-	const oldAudiences = await resolveFolderAudiences(subtreeIds, tx);
+	const oldAudiences = yield* resolveFolderAudiences(subtreeIds);
 
-	await tx
-		.update(s.storyFolder)
-		.set({ parentId: newParentId, visibility: newVisibility })
-		.where(eq(s.storyFolder.id, id))
-		.execute();
+	yield* write((executor) =>
+		executor
+			.update(s.storyFolder)
+			.set({ parentId: newParentId, visibility: newVisibility })
+			.where(eq(s.storyFolder.id, id)),
+	);
 
 	if (oldVisibility !== newVisibility) {
-		await tx
-			.update(s.storyFolder)
-			.set({ visibility: newVisibility })
-			.where(inArray(s.storyFolder.id, subtreeIds))
-			.execute();
+		yield* write((executor) =>
+			executor
+				.update(s.storyFolder)
+				.set({ visibility: newVisibility })
+				.where(inArray(s.storyFolder.id, subtreeIds)),
+		);
 	}
 	if (parentAudience.kind !== 'project') {
-		await tx.delete(s.storyFolderGroup).where(inArray(s.storyFolderGroup.folderId, subtreeIds)).execute();
+		yield* write((executor) =>
+			executor.delete(s.storyFolderGroup).where(inArray(s.storyFolderGroup.folderId, subtreeIds)),
+		);
 	}
 
-	await propagateFolderAudienceChanges(oldAudiences, projectId, userId, tx);
+	yield* propagateFolderAudienceChanges(oldAudiences, projectId, userId);
 }
 
 /** Team folders cannot nest, so a folder's audience comes from at most one folder in its parent chain. */
-async function resolveFolderAudiences(folderIds: string[], executor: DBExecutor): Promise<Map<string, FolderAudience>> {
+function* resolveFolderAudiences(folderIds: string[]): Steps<Map<string, FolderAudience>> {
 	const audiences = new Map<string, FolderAudience>();
 	for (const folderId of folderIds) {
-		audiences.set(folderId, await resolveFolderAudience(folderId, executor));
+		audiences.set(folderId, yield* resolveFolderAudienceSteps(folderId));
 	}
 	return audiences;
 }
 
-async function propagateFolderAudienceChanges(
+function* propagateFolderAudienceChanges(
 	previousAudiences: Map<string, FolderAudience>,
 	projectId: string,
 	userId: string,
-	executor: DBExecutor,
-): Promise<void> {
+): Steps<void> {
 	for (const [folderId, previousAudience] of previousAudiences) {
-		const audience = await resolveFolderAudience(folderId, executor);
+		const audience = yield* resolveFolderAudienceSteps(folderId);
 		if (!isSameAudience(previousAudience, audience)) {
-			const storyIds = await getStoryIdsInFolders([folderId], executor);
-			await propagateShareChange(storyIds, projectId, userId, { from: previousAudience, to: audience }, executor);
+			const storyIds = yield* getStoryIdsInFolders([folderId]);
+			yield* propagateShareChange(storyIds, projectId, userId, { from: previousAudience, to: audience });
 		}
 	}
 }
@@ -769,71 +780,44 @@ export async function ensureStoryPrivate(
 	storyId: string,
 	options: { storyOwnerId: string; projectId: string },
 ): Promise<void> {
-	await db.transaction(async (tx) => {
-		const current = await getStoryFolderItem(storyId, tx);
-		const currentVisibility = await resolveFolderVisibility(current?.folderId ?? null, tx);
+	await runStepsInTransaction(function* () {
+		const current = yield* getStoryFolderItemSteps(storyId);
+		const currentVisibility = yield* resolveFolderVisibility(current?.folderId ?? null);
 		if (currentVisibility === 'private') {
 			return;
 		}
-		const privateFolderId = await ensurePrivateRoot(options.storyOwnerId, options.projectId, tx);
-		await placeStoryInFolder(storyId, privateFolderId, options, tx);
-	}, writeTransactionConfig);
+		const privateFolderId = yield* ensurePrivateRootSteps(options.storyOwnerId, options.projectId);
+		yield* placeStoryInFolder(storyId, privateFolderId, options);
+	});
 }
 
 export async function moveStoryToFolder(
 	storyId: string,
 	folderId: string | null,
 	options: { storyOwnerId: string; projectId: string; assertAllowed?: FolderChangeCheck },
-	transaction?: DBTransaction,
 ): Promise<void> {
-	if (transaction) {
-		return placeStoryInFolder(storyId, folderId, options, transaction);
-	}
 	await inProjectFolderTransaction(
 		options.projectId,
-		(tx) => placeStoryInFolder(storyId, folderId, options, tx),
+		() => placeStoryInFolder(storyId, folderId, options),
 		options.assertAllowed,
 	);
 }
 
 /** Folder placement and share visibility must change together, otherwise a story can sit in a public folder unshared. */
-async function placeStoryInFolder(
+export function* placeStoryInFolder(
 	storyId: string,
 	folderId: string | null,
 	options: { storyOwnerId: string; projectId: string },
-	executor: DBExecutor,
-): Promise<void> {
-	const previous = await getStoryFolderItem(storyId, executor);
-	const previousAudience = await resolveFolderAudience(previous?.folderId ?? null, executor);
-	await setStoryFolder(storyId, folderId, executor);
+): Steps<void> {
+	const previous = yield* getStoryFolderItemSteps(storyId);
+	const previousAudience = yield* resolveFolderAudienceSteps(previous?.folderId ?? null);
+	yield* setStoryFolderSteps(storyId, folderId);
 
-	const audience = await resolveFolderAudience(folderId, executor);
-	await propagateShareChange(
-		[storyId],
-		options.projectId,
-		options.storyOwnerId,
-		{ from: previousAudience, to: audience },
-		executor,
-	);
-}
-
-/**
- * Same as `moveStoryToFolder` between two private folders, inside the caller's SQLite transaction: the story stays
- * private, so it only loses a project-wide share and its delivery keeps to whom the share still reaches.
- */
-export function moveStoryBetweenPrivateFoldersSqlite(
-	storyId: string,
-	folderId: string,
-	projectId: string,
-	transaction: DBTransaction,
-): void {
-	setStoryFolderSqlite(storyId, folderId, transaction);
-	const unshared = deleteProjectWideShares([storyId], transaction).all();
-	storyDeliveryQueries.disableAndResetRecipientsSqlite(
-		unshared.map((share) => share.storyId),
-		transaction,
-	);
-	keepDeliveryRecipientsWithinShareSqlite([storyId], projectId, transaction);
+	const audience = yield* resolveFolderAudienceSteps(folderId);
+	yield* propagateShareChange([storyId], options.projectId, options.storyOwnerId, {
+		from: previousAudience,
+		to: audience,
+	});
 }
 
 /** Files the story without touching who it is shared with, for callers that already set that access. */
@@ -842,15 +826,14 @@ export async function setStoryFolder(
 	folderId: string | null,
 	executor: DBExecutor = db,
 ): Promise<void> {
-	await deleteStoryFolderItem(storyId, executor).execute();
-	if (folderId) {
-		await insertStoryFolderItem(storyId, folderId, executor).execute();
-	}
+	await runSteps(setStoryFolderSteps(storyId, folderId), executor);
 }
 
-function setStoryFolderSqlite(storyId: string, folderId: string, transaction: DBTransaction): void {
-	deleteStoryFolderItem(storyId, transaction).run();
-	insertStoryFolderItem(storyId, folderId, transaction).run();
+function* setStoryFolderSteps(storyId: string, folderId: string | null): Steps<void> {
+	yield* write((executor) => deleteStoryFolderItem(storyId, executor));
+	if (folderId) {
+		yield* write((executor) => insertStoryFolderItem(storyId, folderId, executor));
+	}
 }
 
 function deleteStoryFolderItem(storyId: string, executor: DBExecutor) {
@@ -865,13 +848,12 @@ function insertStoryFolderItem(storyId: string, folderId: string, executor: DBEx
  * A story losing its share also loses its delivery, which would otherwise reach every project member. A narrower
  * share keeps the delivery for the recipients it still reaches.
  */
-async function propagateShareChange(
+function* propagateShareChange(
 	storyIds: string[],
 	projectId: string,
 	ownerId: string,
 	change: { from: FolderAudience; to: FolderAudience },
-	executor: DBExecutor = db,
-): Promise<void> {
+): Steps<void> {
 	if (storyIds.length === 0) {
 		return;
 	}
@@ -879,56 +861,46 @@ async function propagateShareChange(
 	const groupIds = audienceGroupIds(change.to);
 	const removedGroupIds = audienceGroupIds(change.from).filter((groupId) => !groupIds.includes(groupId));
 	if (change.to.kind === 'groups') {
-		await shareWithTeamGroups(storyIds, projectId, ownerId, { groupIds, removedGroupIds }, executor);
+		yield* shareWithTeamGroups(storyIds, projectId, ownerId, { groupIds, removedGroupIds });
 		if (change.from.kind === 'project' || removedGroupIds.length > 0) {
-			await keepDeliveryRecipientsWithinShare(storyIds, projectId, executor);
+			yield* keepDeliveryRecipientsWithinShareSteps(storyIds, projectId);
 		}
 		return;
 	}
 
 	if (change.to.kind === 'project') {
-		const existing = await executor
-			.select({
-				storyId: s.sharedStory.storyId,
-				id: s.sharedStory.id,
-				visibility: s.sharedStory.visibility,
-			})
-			.from(s.sharedStory)
-			.where(and(inArray(s.sharedStory.storyId, storyIds), eq(s.sharedStory.projectId, projectId)))
-			.execute();
+		const existing = yield* selectStoryShares(storyIds, projectId);
 		const byStoryId = new Map(existing.map((row) => [row.storyId, row]));
 
 		for (const storyId of storyIds) {
 			const row = byStoryId.get(storyId);
 			if (!row) {
-				await executor
-					.insert(s.sharedStory)
-					.values({ storyId, projectId, userId: ownerId, visibility: 'project' })
-					.execute();
+				yield* write((executor) =>
+					executor
+						.insert(s.sharedStory)
+						.values({ storyId, projectId, userId: ownerId, visibility: 'project' }),
+				);
 			} else if (row.visibility === 'specific') {
-				await executor
-					.update(s.sharedStory)
-					.set({ visibility: 'project' })
-					.where(eq(s.sharedStory.id, row.id))
-					.execute();
-				await executor
-					.delete(s.sharedStoryAccess)
-					.where(eq(s.sharedStoryAccess.sharedStoryId, row.id))
-					.execute();
-				await executor
-					.delete(s.sharedStoryGroupAccess)
-					.where(eq(s.sharedStoryGroupAccess.sharedStoryId, row.id))
-					.execute();
+				yield* write((executor) =>
+					executor.update(s.sharedStory).set({ visibility: 'project' }).where(eq(s.sharedStory.id, row.id)),
+				);
+				yield* write((executor) =>
+					executor.delete(s.sharedStoryAccess).where(eq(s.sharedStoryAccess.sharedStoryId, row.id)),
+				);
+				yield* write((executor) =>
+					executor.delete(s.sharedStoryGroupAccess).where(eq(s.sharedStoryGroupAccess.sharedStoryId, row.id)),
+				);
 			}
 		}
 	} else {
-		const unsharedProjectWide = await deleteProjectWideShares(storyIds, executor).execute();
-		const unsharedFromGroups = await revokeTeamGroups(storyIds, projectId, removedGroupIds, executor);
-		await storyDeliveryQueries.disableAndResetRecipients(
-			[...unsharedProjectWide.map((share) => share.storyId), ...unsharedFromGroups],
-			executor,
-		);
-		await keepDeliveryRecipientsWithinShare(storyIds, projectId, executor);
+		const unsharedProjectWide = yield* rows((executor) => deleteProjectWideShares(storyIds, executor));
+		const unsharedFromGroups = yield* revokeTeamGroups(storyIds, projectId, removedGroupIds);
+		const unsharedStoryIds = [...unsharedProjectWide.map((share) => share.storyId), ...unsharedFromGroups];
+		yield* call({
+			sync: (transaction) => storyDeliveryQueries.disableAndResetRecipientsSqlite(unsharedStoryIds, transaction),
+			promise: (executor) => storyDeliveryQueries.disableAndResetRecipients(unsharedStoryIds, executor),
+		});
+		yield* keepDeliveryRecipientsWithinShareSteps(storyIds, projectId);
 	}
 }
 
@@ -938,63 +910,72 @@ export async function keepDeliveryRecipientsWithinShare(
 	projectId: string,
 	executor: DBExecutor = db,
 ): Promise<void> {
+	await runSteps(keepDeliveryRecipientsWithinShareSteps(storyIds, projectId), executor);
+}
+
+function* keepDeliveryRecipientsWithinShareSteps(storyIds: string[], projectId: string): Steps<void> {
 	for (const storyId of storyIds) {
-		const delivery = await storyDeliveryQueries.getByStoryId(storyId, executor);
+		const delivery = yield* call({
+			sync: (transaction) => storyDeliveryQueries.getByStoryIdSqlite(storyId, transaction),
+			promise: (executor) => storyDeliveryQueries.getByStoryId(storyId, executor),
+		});
 		if (delivery?.recipientMode !== 'specific') {
 			continue;
 		}
-		const share = await getSharedStoryInfo(storyId, projectId, executor);
-		const allowedUserIds = share ? await getSharedStoryAllowedUserIds(share.id, executor) : [];
-		const allowedGroupIds = share ? await getSharedStoryAllowedGroupIds(share.id, executor) : [];
-		const reachedUserIds = new Set([
-			...allowedUserIds,
-			...(await listUserIdsInGroups(allowedGroupIds, executor)),
-			await getStoryOwnerId(storyId, executor),
-		]);
+		const share = yield* call({
+			sync: (transaction) => getSharedStoryInfoSqlite(storyId, projectId, transaction),
+			promise: (executor) => getSharedStoryInfo(storyId, projectId, executor),
+		});
+		const allowedUserIds = share ? yield* sharedStoryAllowedUserIds(share.id) : [];
+		const allowedGroupIds = share ? yield* sharedStoryAllowedGroupIds(share.id) : [];
+		const groupMemberIds = yield* call({
+			sync: (transaction) => listUserIdsInGroupsSqlite(allowedGroupIds, transaction),
+			promise: (executor) => listUserIdsInGroups(allowedGroupIds, executor),
+		});
+		const ownerId = yield* call({
+			sync: (transaction) => getStoryOwnerIdSqlite(storyId, transaction),
+			promise: (executor) => getStoryOwnerId(storyId, executor),
+		});
+		const reachedUserIds = new Set([...allowedUserIds, ...groupMemberIds, ownerId]);
 		const unreachedUserIds = delivery.recipientUserIds.filter((userId) => !reachedUserIds.has(userId));
-		const adminIds = share ? await listAdminsSeeingSharedStory(share.id, unreachedUserIds, executor) : [];
+		const adminIds = share ? yield* adminsSeeingSharedStory(share.id, unreachedUserIds) : [];
 		const recipients = deliveryRecipientsWithinShare(delivery, { reachedUserIds, adminIds, allowedGroupIds });
 		if (!recipients) {
 			continue;
 		}
 		if (recipients.userIds.length === 0 && recipients.groupIds.length === 0) {
-			await storyDeliveryQueries.disableAndResetRecipients([storyId], executor);
+			yield* call({
+				sync: (transaction) => storyDeliveryQueries.disableAndResetRecipientsSqlite([storyId], transaction),
+				promise: (executor) => storyDeliveryQueries.disableAndResetRecipients([storyId], executor),
+			});
 		} else {
-			await storyDeliveryQueries.setRecipients(storyId, recipients, executor);
+			yield* call({
+				sync: (transaction) => storyDeliveryQueries.setRecipientsSqlite(storyId, recipients, transaction),
+				promise: (executor) => storyDeliveryQueries.setRecipients(storyId, recipients, executor),
+			});
 		}
 	}
 }
 
-function keepDeliveryRecipientsWithinShareSqlite(
-	storyIds: string[],
-	projectId: string,
-	transaction: DBTransaction,
-): void {
-	for (const storyId of storyIds) {
-		const delivery = storyDeliveryQueries.getByStoryIdSqlite(storyId, transaction);
-		if (delivery?.recipientMode !== 'specific') {
-			continue;
-		}
-		const share = getSharedStoryInfoSqlite(storyId, projectId, transaction);
-		const allowedUserIds = share ? getSharedStoryAllowedUserIdsSqlite(share.id, transaction) : [];
-		const allowedGroupIds = share ? getSharedStoryAllowedGroupIdsSqlite(share.id, transaction) : [];
-		const reachedUserIds = new Set([
-			...allowedUserIds,
-			...listUserIdsInGroupsSqlite(allowedGroupIds, transaction),
-			getStoryOwnerIdSqlite(storyId, transaction),
-		]);
-		const unreachedUserIds = delivery.recipientUserIds.filter((userId) => !reachedUserIds.has(userId));
-		const adminIds = share ? listAdminsSeeingSharedStorySqlite(share.id, unreachedUserIds, transaction) : [];
-		const recipients = deliveryRecipientsWithinShare(delivery, { reachedUserIds, adminIds, allowedGroupIds });
-		if (!recipients) {
-			continue;
-		}
-		if (recipients.userIds.length === 0 && recipients.groupIds.length === 0) {
-			storyDeliveryQueries.disableAndResetRecipientsSqlite([storyId], transaction);
-		} else {
-			storyDeliveryQueries.setRecipientsSqlite(storyId, recipients, transaction);
-		}
-	}
+function sharedStoryAllowedUserIds(sharedStoryId: string): Steps<string[]> {
+	return call({
+		sync: (transaction) => getSharedStoryAllowedUserIdsSqlite(sharedStoryId, transaction),
+		promise: (executor) => getSharedStoryAllowedUserIds(sharedStoryId, executor),
+	});
+}
+
+function sharedStoryAllowedGroupIds(sharedStoryId: string): Steps<string[]> {
+	return call({
+		sync: (transaction) => getSharedStoryAllowedGroupIdsSqlite(sharedStoryId, transaction),
+		promise: (executor) => getSharedStoryAllowedGroupIds(sharedStoryId, executor),
+	});
+}
+
+function adminsSeeingSharedStory(sharedStoryId: string, userIds: string[]): Steps<string[]> {
+	return call({
+		sync: (transaction) => listAdminsSeeingSharedStorySqlite(sharedStoryId, userIds, transaction),
+		promise: (executor) => listAdminsSeeingSharedStory(sharedStoryId, userIds, executor),
+	});
 }
 
 /** The delivery's recipients the share still reaches, or `null` when it reaches them all. */
@@ -1019,98 +1000,105 @@ function deleteProjectWideShares(storyIds: string[], executor: DBExecutor) {
 		.returning({ storyId: s.sharedStory.storyId });
 }
 
+function selectStoryShares(
+	storyIds: string[],
+	projectId: string,
+): Steps<Pick<DBSharedStory, 'storyId' | 'id' | 'visibility'>[]> {
+	return rows((executor) =>
+		executor
+			.select({ storyId: s.sharedStory.storyId, id: s.sharedStory.id, visibility: s.sharedStory.visibility })
+			.from(s.sharedStory)
+			.where(and(inArray(s.sharedStory.storyId, storyIds), eq(s.sharedStory.projectId, projectId))),
+	);
+}
+
 /** A team folder shares its stories with its groups only, keeping the people they were already shared with. */
-async function shareWithTeamGroups(
+function* shareWithTeamGroups(
 	storyIds: string[],
 	projectId: string,
 	ownerId: string,
 	groups: { groupIds: string[]; removedGroupIds: string[] },
-	executor: DBExecutor,
-): Promise<void> {
-	const existing = await executor
-		.select({ storyId: s.sharedStory.storyId, id: s.sharedStory.id, visibility: s.sharedStory.visibility })
-		.from(s.sharedStory)
-		.where(and(inArray(s.sharedStory.storyId, storyIds), eq(s.sharedStory.projectId, projectId)))
-		.execute();
+): Steps<void> {
+	const existing = yield* selectStoryShares(storyIds, projectId);
 	const byStoryId = new Map(existing.map((row) => [row.storyId, row]));
 
 	for (const storyId of storyIds) {
 		const row = byStoryId.get(storyId);
-		const shareId = row
-			? row.id
-			: (
-					await executor
-						.insert(s.sharedStory)
-						.values({ storyId, projectId, userId: ownerId, visibility: 'specific' })
-						.returning({ id: s.sharedStory.id })
-						.execute()
-				)[0].id;
+		const shareId = row ? row.id : yield* createSpecificShare(storyId, projectId, ownerId);
 		if (row?.visibility === 'project') {
-			await executor
-				.update(s.sharedStory)
-				.set({ visibility: 'specific' })
-				.where(eq(s.sharedStory.id, shareId))
-				.execute();
+			yield* write((executor) =>
+				executor.update(s.sharedStory).set({ visibility: 'specific' }).where(eq(s.sharedStory.id, shareId)),
+			);
 		}
 		if (groups.removedGroupIds.length > 0) {
-			await executor
-				.delete(s.sharedStoryGroupAccess)
-				.where(
-					and(
-						eq(s.sharedStoryGroupAccess.sharedStoryId, shareId),
-						inArray(s.sharedStoryGroupAccess.groupId, groups.removedGroupIds),
+			yield* write((executor) =>
+				executor
+					.delete(s.sharedStoryGroupAccess)
+					.where(
+						and(
+							eq(s.sharedStoryGroupAccess.sharedStoryId, shareId),
+							inArray(s.sharedStoryGroupAccess.groupId, groups.removedGroupIds),
+						),
 					),
-				)
-				.execute();
+			);
 		}
-		await executor
-			.insert(s.sharedStoryGroupAccess)
-			.values(groups.groupIds.map((groupId) => ({ sharedStoryId: shareId, groupId })))
-			.onConflictDoNothing()
-			.execute();
+		yield* write((executor) =>
+			executor
+				.insert(s.sharedStoryGroupAccess)
+				.values(groups.groupIds.map((groupId) => ({ sharedStoryId: shareId, groupId })))
+				.onConflictDoNothing(),
+		);
 	}
 }
 
+function* createSpecificShare(storyId: string, projectId: string, ownerId: string): Steps<string> {
+	const [share] = yield* rows((executor) =>
+		executor
+			.insert(s.sharedStory)
+			.values({ storyId, projectId, userId: ownerId, visibility: 'specific' })
+			.returning({ id: s.sharedStory.id }),
+	);
+	return share.id;
+}
+
 /** Leaving a team folder takes the story away from its groups, and unshares it when nobody else is left. */
-async function revokeTeamGroups(
-	storyIds: string[],
-	projectId: string,
-	removedGroupIds: string[],
-	executor: DBExecutor,
-): Promise<string[]> {
+function* revokeTeamGroups(storyIds: string[], projectId: string, removedGroupIds: string[]): Steps<string[]> {
 	if (removedGroupIds.length === 0) {
 		return [];
 	}
-	const shares = await executor
-		.select({ id: s.sharedStory.id })
-		.from(s.sharedStory)
-		.where(and(inArray(s.sharedStory.storyId, storyIds), eq(s.sharedStory.projectId, projectId)))
-		.execute();
+	const shares = yield* rows((executor) =>
+		executor
+			.select({ id: s.sharedStory.id })
+			.from(s.sharedStory)
+			.where(and(inArray(s.sharedStory.storyId, storyIds), eq(s.sharedStory.projectId, projectId))),
+	);
 	const shareIds = shares.map((share) => share.id);
 	if (shareIds.length === 0) {
 		return [];
 	}
-	await executor
-		.delete(s.sharedStoryGroupAccess)
-		.where(
-			and(
-				inArray(s.sharedStoryGroupAccess.sharedStoryId, shareIds),
-				inArray(s.sharedStoryGroupAccess.groupId, removedGroupIds),
+	yield* write((executor) =>
+		executor
+			.delete(s.sharedStoryGroupAccess)
+			.where(
+				and(
+					inArray(s.sharedStoryGroupAccess.sharedStoryId, shareIds),
+					inArray(s.sharedStoryGroupAccess.groupId, removedGroupIds),
+				),
 			),
-		)
-		.execute();
-	const unshared = await executor
-		.delete(s.sharedStory)
-		.where(
-			and(
-				inArray(s.sharedStory.id, shareIds),
-				eq(s.sharedStory.visibility, 'specific'),
-				sql`not exists (select 1 from ${s.sharedStoryAccess} where ${s.sharedStoryAccess.sharedStoryId} = ${s.sharedStory.id})`,
-				sql`not exists (select 1 from ${s.sharedStoryGroupAccess} where ${s.sharedStoryGroupAccess.sharedStoryId} = ${s.sharedStory.id})`,
-			),
-		)
-		.returning({ storyId: s.sharedStory.storyId })
-		.execute();
+	);
+	const unshared = yield* rows((executor) =>
+		executor
+			.delete(s.sharedStory)
+			.where(
+				and(
+					inArray(s.sharedStory.id, shareIds),
+					eq(s.sharedStory.visibility, 'specific'),
+					sql`not exists (select 1 from ${s.sharedStoryAccess} where ${s.sharedStoryAccess.sharedStoryId} = ${s.sharedStory.id})`,
+					sql`not exists (select 1 from ${s.sharedStoryGroupAccess} where ${s.sharedStoryGroupAccess.sharedStoryId} = ${s.sharedStory.id})`,
+				),
+			)
+			.returning({ storyId: s.sharedStory.storyId }),
+	);
 	return unshared.map((share) => share.storyId);
 }
 
@@ -1122,8 +1110,9 @@ export async function getStoryFolderItem(
 	return row ?? null;
 }
 
-export function getStoryFolderItemSqlite(storyId: string, transaction: DBTransaction): { folderId: string } | null {
-	return selectStoryFolderItem(storyId, transaction).get() ?? null;
+export function* getStoryFolderItemSteps(storyId: string): Steps<{ folderId: string } | null> {
+	const [item] = yield* rows((executor) => selectStoryFolderItem(storyId, executor));
+	return item ?? null;
 }
 
 function selectStoryFolderItem(storyId: string, executor: DBExecutor) {
@@ -1201,47 +1190,52 @@ export async function setGroupTeamFolders(
 	folderIds: string[],
 	actorId: string,
 ): Promise<void> {
-	await inProjectFolderTransaction(projectId, async (tx) => {
-		const currentFolderIds = await listGroupFolderIds(groupId, tx);
+	await inProjectFolderTransaction(projectId, function* () {
+		const currentFolderIds = yield* listGroupFolderIdsSteps(groupId);
 		const wantedFolderIds = [...new Set(folderIds)];
 		const addedFolderIds = wantedFolderIds.filter((folderId) => !currentFolderIds.includes(folderId));
 		const removedFolderIds = currentFolderIds.filter((folderId) => !wantedFolderIds.includes(folderId));
-		const affectedFolderIds = (
-			await Promise.all(
-				[...addedFolderIds, ...removedFolderIds].map((folderId) => listDescendantFolderIds(folderId, tx)),
-			)
-		).flat();
-		const previousAudiences = await resolveFolderAudiences(affectedFolderIds, tx);
+		const affectedFolderIds: string[] = [];
+		for (const folderId of [...addedFolderIds, ...removedFolderIds]) {
+			affectedFolderIds.push(...(yield* listDescendantFolderIdsSteps(folderId)));
+		}
+		const previousAudiences = yield* resolveFolderAudiences(affectedFolderIds);
 
 		if (removedFolderIds.length > 0) {
-			await tx
-				.delete(s.storyFolderGroup)
-				.where(
-					and(
-						eq(s.storyFolderGroup.groupId, groupId),
-						inArray(s.storyFolderGroup.folderId, removedFolderIds),
+			yield* write((executor) =>
+				executor
+					.delete(s.storyFolderGroup)
+					.where(
+						and(
+							eq(s.storyFolderGroup.groupId, groupId),
+							inArray(s.storyFolderGroup.folderId, removedFolderIds),
+						),
 					),
-				)
-				.execute();
+			);
 		}
 		for (const folderId of addedFolderIds) {
-			await assertCanBecomeTeamFolder(folderId, projectId, tx);
-			await insertFolderGroups(folderId, [groupId], tx);
+			yield* assertCanBecomeTeamFolder(folderId, projectId);
+			yield* insertFolderGroups(folderId, [groupId]);
 		}
 
-		await propagateFolderAudienceChanges(previousAudiences, projectId, actorId, tx);
+		yield* propagateFolderAudienceChanges(previousAudiences, projectId, actorId);
 	});
 }
 
 /** Archived team folders are left out: the group editor does not list them, so a save must not take them away. */
 export async function listGroupFolderIds(groupId: string, executor: DBExecutor = db): Promise<string[]> {
-	const rows = await executor
-		.select({ folderId: s.storyFolderGroup.folderId })
-		.from(s.storyFolderGroup)
-		.innerJoin(s.storyFolder, eq(s.storyFolder.id, s.storyFolderGroup.folderId))
-		.where(and(eq(s.storyFolderGroup.groupId, groupId), isNull(s.storyFolder.archivedAt)))
-		.execute();
-	return rows.map((row) => row.folderId);
+	return runSteps(listGroupFolderIdsSteps(groupId), executor);
+}
+
+function* listGroupFolderIdsSteps(groupId: string): Steps<string[]> {
+	const folders = yield* rows((executor) =>
+		executor
+			.select({ folderId: s.storyFolderGroup.folderId })
+			.from(s.storyFolderGroup)
+			.innerJoin(s.storyFolder, eq(s.storyFolder.id, s.storyFolderGroup.folderId))
+			.where(and(eq(s.storyFolderGroup.groupId, groupId), isNull(s.storyFolder.archivedAt))),
+	);
+	return folders.map((folder) => folder.folderId);
 }
 
 /** The team folders that would be left without any group if the group were deleted. */
@@ -1261,90 +1255,96 @@ export async function listFolderNamesOnlyOwnedByGroup(groupId: string): Promise<
 	return rows.map((row) => (row.archivedAt ? `${row.name} (archived)` : row.name));
 }
 
-async function assertCanBecomeTeamFolder(folderId: string, projectId: string, executor: DBExecutor): Promise<void> {
-	const folder = await getFolderById(folderId, executor);
+function* assertCanBecomeTeamFolder(folderId: string, projectId: string): Steps<void> {
+	const folder = yield* getFolderByIdSteps(folderId);
 	if (!folder || folder.projectId !== projectId) {
 		throw new TeamFolderError('Folder not found.');
 	}
 	if (folder.visibility !== 'public' || folder.systemType !== null || folder.archivedAt !== null) {
 		throw new TeamFolderError('Only active public folders can be team folders.');
 	}
-	const teamFolder = await findTeamFolderOf(folderId, executor);
+	const teamFolder = yield* findTeamFolderOfSteps(folderId);
 	if (teamFolder && teamFolder.id !== folderId) {
 		throw new TeamFolderError(`"${folder.name}" is already inside a team folder.`);
 	}
-	const descendantIds = (await listDescendantFolderIds(folderId, executor)).filter((id) => id !== folderId);
-	if (await holdsTeamFolder(descendantIds, executor)) {
+	const descendantIds = (yield* listDescendantFolderIdsSteps(folderId)).filter((id) => id !== folderId);
+	if (yield* holdsTeamFolder(descendantIds)) {
 		throw new TeamFolderError(`"${folder.name}" already contains a team folder.`);
 	}
 }
 
-async function holdsTeamFolder(folderIds: string[], executor: DBExecutor): Promise<boolean> {
+function* holdsTeamFolder(folderIds: string[]): Steps<boolean> {
 	if (folderIds.length === 0) {
 		return false;
 	}
-	const [teamFolder] = await executor
-		.select({ folderId: s.storyFolderGroup.folderId })
-		.from(s.storyFolderGroup)
-		.where(inArray(s.storyFolderGroup.folderId, folderIds))
-		.limit(1)
-		.execute();
+	const [teamFolder] = yield* rows((executor) =>
+		executor
+			.select({ folderId: s.storyFolderGroup.folderId })
+			.from(s.storyFolderGroup)
+			.where(inArray(s.storyFolderGroup.folderId, folderIds))
+			.limit(1),
+	);
 	return teamFolder !== undefined;
 }
 
-async function insertFolderGroups(folderId: string, groupIds: string[], executor: DBExecutor = db): Promise<void> {
+function* insertFolderGroups(folderId: string, groupIds: string[]): Steps<void> {
 	if (groupIds.length === 0) {
 		return;
 	}
-	await executor
-		.insert(s.storyFolderGroup)
-		.values(groupIds.map((groupId) => ({ folderId, groupId })))
-		.onConflictDoNothing()
-		.execute();
+	yield* write((executor) =>
+		executor
+			.insert(s.storyFolderGroup)
+			.values(groupIds.map((groupId) => ({ folderId, groupId })))
+			.onConflictDoNothing(),
+	);
 }
 
-async function listChildFolderIds(folderId: string, executor: DBExecutor = db): Promise<string[]> {
-	const rows = await executor
-		.select({ id: s.storyFolder.id })
-		.from(s.storyFolder)
-		.where(eq(s.storyFolder.parentId, folderId))
-		.execute();
-	return rows.map((row) => row.id);
+function* listChildFolderIds(folderId: string): Steps<string[]> {
+	const children = yield* rows((executor) =>
+		executor.select({ id: s.storyFolder.id }).from(s.storyFolder).where(eq(s.storyFolder.parentId, folderId)),
+	);
+	return children.map((child) => child.id);
 }
 
-async function resolveFolderVisibility(folderId: string | null, executor: DBExecutor = db): Promise<FolderVisibility> {
+function* resolveFolderVisibility(folderId: string | null): Steps<FolderVisibility> {
 	if (folderId === null) {
 		return 'public';
 	}
-	const folder = await getFolderById(folderId, executor);
+	const folder = yield* getFolderByIdSteps(folderId);
 	return folder?.visibility ?? 'public';
 }
 
 /** Folder listings resolve team groups through active ancestors only, so an active folder must not sit in an archived one. */
-async function assertParentNotArchived(parentId: string | null, executor: DBExecutor): Promise<void> {
-	const parent = parentId ? await getFolderById(parentId, executor) : null;
+function* assertParentNotArchived(parentId: string | null): Steps<void> {
+	const parent = parentId ? yield* getFolderByIdSteps(parentId) : null;
 	if (parent?.archivedAt != null) {
 		throw new ArchivedFolderError();
 	}
 }
 
-async function assertNotSystemFolder(folderId: string, executor: DBExecutor = db): Promise<void> {
-	const folder = await getFolderById(folderId, executor);
+function* assertNotSystemFolder(folderId: string): Steps<void> {
+	const folder = yield* getFolderByIdSteps(folderId);
 	if (folder?.systemType != null) {
 		throw new SystemFolderError();
 	}
 }
 
-async function listDescendantFolderIds(rootFolderId: string, executor: DBExecutor = db): Promise<string[]> {
+async function listDescendantFolderIds(rootFolderId: string): Promise<string[]> {
+	return runSteps(listDescendantFolderIdsSteps(rootFolderId));
+}
+
+function* listDescendantFolderIdsSteps(rootFolderId: string): Steps<string[]> {
 	const visited = new Set<string>([rootFolderId]);
 	let frontier: string[] = [rootFolderId];
 
 	while (frontier.length > 0) {
-		const children = await executor
-			.select({ id: s.storyFolder.id })
-			.from(s.storyFolder)
-			.where(inArray(s.storyFolder.parentId, frontier))
-			.execute();
+		const parentIds = frontier;
+		const children = yield* rows((executor) =>
+			executor
+				.select({ id: s.storyFolder.id })
+				.from(s.storyFolder)
+				.where(inArray(s.storyFolder.parentId, parentIds)),
+		);
 
 		const nextFrontier: string[] = [];
 		for (const { id } of children) {
@@ -1359,18 +1359,19 @@ async function listDescendantFolderIds(rootFolderId: string, executor: DBExecuto
 	return Array.from(visited);
 }
 
-async function getStoryIdsInFolders(folderIds: string[], executor: DBExecutor = db): Promise<string[]> {
+function* getStoryIdsInFolders(folderIds: string[]): Steps<string[]> {
 	if (folderIds.length === 0) {
 		return [];
 	}
 
-	const rows = await executor
-		.select({ storyId: s.storyFolderItem.storyId })
-		.from(s.storyFolderItem)
-		.where(inArray(s.storyFolderItem.folderId, folderIds))
-		.execute();
+	const items = yield* rows((executor) =>
+		executor
+			.select({ storyId: s.storyFolderItem.storyId })
+			.from(s.storyFolderItem)
+			.where(inArray(s.storyFolderItem.folderId, folderIds)),
+	);
 
-	return rows.map((r) => r.storyId);
+	return items.map((item) => item.storyId);
 }
 
 /**
@@ -1383,12 +1384,12 @@ export function withProjectFolderLock<T>(projectId: string, work: () => Promise<
 
 function inProjectFolderTransaction<T>(
 	projectId: string,
-	work: (tx: FolderMoveTx) => Promise<T>,
+	work: () => Steps<T>,
 	assertAllowed?: FolderChangeCheck,
 ): Promise<T> {
 	return withProjectFolderLock(projectId, async () => {
 		await assertAllowed?.();
-		return db.transaction(work, writeTransactionConfig);
+		return runStepsInTransaction(work);
 	});
 }
 
@@ -1397,6 +1398,10 @@ export async function proposedParentChainContains(
 	folderId: string,
 	executor: DBExecutor = db,
 ): Promise<boolean> {
+	return runSteps(proposedParentChainContainsSteps(startParentId, folderId), executor);
+}
+
+function* proposedParentChainContainsSteps(startParentId: string, folderId: string): Steps<boolean> {
 	let currentId: string | null = startParentId;
 	const visited = new Set<string>();
 
@@ -1406,12 +1411,14 @@ export async function proposedParentChainContains(
 		}
 		visited.add(currentId);
 
-		const [row] = await executor
-			.select({ parentId: s.storyFolder.parentId })
-			.from(s.storyFolder)
-			.where(eq(s.storyFolder.id, currentId))
-			.limit(1)
-			.execute();
+		const parentOf: string = currentId;
+		const [row] = yield* rows((executor) =>
+			executor
+				.select({ parentId: s.storyFolder.parentId })
+				.from(s.storyFolder)
+				.where(eq(s.storyFolder.id, parentOf))
+				.limit(1),
+		);
 
 		currentId = row?.parentId ?? null;
 	}

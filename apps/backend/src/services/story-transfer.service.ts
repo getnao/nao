@@ -3,6 +3,7 @@ import { extractQueryIds } from '@nao/shared/story-segments';
 import type { DBStory, DBStoryFolder } from '../db/abstractSchema';
 import { db, type DBTransaction } from '../db/db';
 import dbConfig, { Dialect } from '../db/dbConfig';
+import { runSteps, runStepsSync, type Steps } from '../db/query-steps';
 import * as projectQueries from '../queries/project.queries';
 import * as sharedStoryQueries from '../queries/shared-story.queries';
 import * as storyQueries from '../queries/story.queries';
@@ -296,7 +297,7 @@ function writeSqliteMove(move: StoryMove, tx: DBTransaction): void {
 		);
 	}
 	handOverShareSqlite(move.handover, tx);
-	handOverPrivateFolderSqlite(move.handover, tx);
+	runStepsSync(handOverPrivateFolder(move.handover), tx);
 }
 
 async function writePostgresMove(move: StoryMove, tx: DBTransaction): Promise<void> {
@@ -318,7 +319,7 @@ async function writePostgresMove(move: StoryMove, tx: DBTransaction): Promise<vo
 		);
 	}
 	await handOverShare(move.handover, tx);
-	await handOverPrivateFolder(move.handover, tx);
+	await runSteps(handOverPrivateFolder(move.handover), tx);
 }
 
 /** The new owner becomes the sharer, so the share no longer disappears with the previous owner's account. */
@@ -341,26 +342,15 @@ function handOverShareSqlite(handover: Handover, tx: DBTransaction): void {
 }
 
 /** A story filed in the previous owner's private folders moves to the new owner's; one in a shared folder stays. */
-async function handOverPrivateFolder(handover: Handover, tx: DBTransaction): Promise<void> {
+function* handOverPrivateFolder(handover: Handover): Steps<void> {
 	const { storyId, previousOwnerId, recipientId, projectId } = handover;
-	const item = await storyFolderQueries.getStoryFolderItem(storyId, tx);
-	const folder = item ? await storyFolderQueries.getFolderById(item.folderId, tx) : null;
+	const item = yield* storyFolderQueries.getStoryFolderItemSteps(storyId);
+	const folder = item ? yield* storyFolderQueries.getFolderByIdSteps(item.folderId) : null;
 	if (!isPrivateFolderOf(folder, previousOwnerId)) {
 		return;
 	}
-	const privateRootId = await storyFolderQueries.ensurePrivateRoot(recipientId, projectId, tx);
-	await storyFolderQueries.moveStoryToFolder(storyId, privateRootId, { storyOwnerId: recipientId, projectId }, tx);
-}
-
-function handOverPrivateFolderSqlite(handover: Handover, tx: DBTransaction): void {
-	const { storyId, previousOwnerId, recipientId, projectId } = handover;
-	const item = storyFolderQueries.getStoryFolderItemSqlite(storyId, tx);
-	const folder = item ? storyFolderQueries.getFolderByIdSqlite(item.folderId, tx) : null;
-	if (!isPrivateFolderOf(folder, previousOwnerId)) {
-		return;
-	}
-	const privateRootId = storyFolderQueries.ensurePrivateRootSqlite(recipientId, projectId, tx);
-	storyFolderQueries.moveStoryBetweenPrivateFoldersSqlite(storyId, privateRootId, projectId, tx);
+	const privateRootId = yield* storyFolderQueries.ensurePrivateRootSteps(recipientId, projectId);
+	yield* storyFolderQueries.placeStoryInFolder(storyId, privateRootId, { storyOwnerId: recipientId, projectId });
 }
 
 function isPrivateFolderOf(folder: DBStoryFolder | null, userId: string): boolean {
