@@ -173,6 +173,8 @@ export interface StoryExportData {
 	queries: Record<string, StoryQueryResult>;
 	/** Rows of the filtered queries and story SQL the viewer saw, by request key, so a download shows the same. */
 	requests?: Record<string, StoryQueryResult>;
+	/** A thumbnail: a filtered query without matching `requests` shows its saved rows instead of an error. */
+	isPreview?: boolean;
 	narratives: StoryNarratives;
 	state?: StoryStateSnapshot;
 	chartPlugins?: Record<string, string>;

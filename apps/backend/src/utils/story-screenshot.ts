@@ -5,6 +5,7 @@ import { delay, isolateStoryPage, STORY_DOCUMENT_URL, waitForStoryReady } from '
 
 const RENDER_SETTLE_MS = 1_800;
 const MAX_REPORTED_ERRORS = 5;
+const MAX_REPORTED_ERROR_LENGTH = 200;
 const BLOCK_ERROR_SELECTOR = '.nao-block__state--error';
 const STORY_FRAME_SELECTOR = '#root, .nao-canvas, .nao-canvas__viewport, .nao-canvas__surface, .nao-slide';
 const STORY_ERRORS_GLOBAL = '__naoStoryErrors';
@@ -58,12 +59,18 @@ export async function renderStoryScreenshot(
 
 /** A story that never mounted, threw at runtime, rendered nothing or shows block errors is not worth a thumbnail. */
 export function isBrokenRender(screenshot: Omit<StoryScreenshot, 'image'>): boolean {
-	return (
-		!screenshot.ready ||
-		screenshot.blank ||
-		screenshot.runtimeErrors.length > 0 ||
-		screenshot.blockErrors.length > 0
-	);
+	return describeBrokenRender(screenshot).length > 0;
+}
+
+export function describeBrokenRender(screenshot: Omit<StoryScreenshot, 'image'>): string[] {
+	return [
+		...(screenshot.ready ? [] : ['The story did not finish loading.']),
+		...(screenshot.blank ? ['The first screen is blank.'] : []),
+		...screenshot.runtimeErrors,
+		...screenshot.blockErrors,
+	]
+		.slice(0, MAX_REPORTED_ERRORS)
+		.map((problem) => problem.slice(0, MAX_REPORTED_ERROR_LENGTH));
 }
 
 function collectPageErrors(page: Page): string[] {
