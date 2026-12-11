@@ -10,9 +10,9 @@ import type { ResolvedStory } from '@/hooks/use-mentioned-stories';
 import { AttachmentFileIcon } from '@/components/attachment-file-icon';
 import { ConversationCostPanelWarning } from '@/components/chat-input-conversation-cost-warning';
 import { ChatPanelSectionsMenu } from '@/components/chat-panel-sections-menu';
-import { AttachmentViewer } from '@/components/side-panel/attachment-viewer';
+import { LazyAttachmentViewer } from '@/components/side-panel/lazy-attachment-viewer';
 import { useOpenStoryInSidePanel } from '@/components/side-panel/open-story-in-side-panel';
-import { StoryViewer } from '@/components/side-panel/story-viewer';
+import { LazyStoryViewer } from '@/components/side-panel/lazy-story-viewer';
 import { Button } from '@/components/ui/button';
 import { ContextWindowBar } from '@/components/ui/chat-input-context-window-ring';
 import { SearchField } from '@/components/ui/search-field';
@@ -100,7 +100,7 @@ export function ChatArtifactsMenu({ chatId, chatColumn, panelClassName, labelCla
 		setIsExpanded((value) => !value);
 	};
 	const openStory = (story: StorySummary) => {
-		openSidePanel(<StoryViewer chatId={chatId} storySlug={story.id} />, story.id);
+		openSidePanel(<LazyStoryViewer chatId={chatId} storySlug={story.id} />, story.id);
 		setIsExpanded(false);
 	};
 	const openMentioned = (story: ResolvedStory) => {
@@ -108,7 +108,7 @@ export function ChatArtifactsMenu({ chatId, chatColumn, panelClassName, labelCla
 		setIsExpanded(false);
 	};
 	const openFile = (file: FileArtifact) => {
-		openSidePanel(<AttachmentViewer path={file.path} fileName={file.filename} />);
+		openSidePanel(<LazyAttachmentViewer path={file.path} fileName={file.filename} />);
 		setIsExpanded(false);
 	};
 	const revealQuery = (query: QueryArtifact) => {
