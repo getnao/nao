@@ -14,14 +14,14 @@ export function ChatHeaderFeedback({ chatId }: { chatId: string }) {
 	const [isDialogOpen, setIsDialogOpen] = useState(false);
 	const [celebration, setCelebration] = useState<{ vote: FeedbackVote; key: number } | null>(null);
 	const { isRunning } = useAgentContext();
-	const message = useAgentMessagesSelector(findLastAssistantMessageWithContent);
+	const target = useAgentMessagesSelector(selectConversationFeedbackTarget, areFeedbackTargetsEqual);
 	const isFeedbackRequired = useIsConversationFeedbackRequired();
 	const submitFeedback = useSubmitMessageFeedback((vote) => {
 		setCelebration((previous) => ({ vote, key: (previous?.key ?? 0) + 1 }));
 		setIsDialogOpen(false);
 	});
 
-	if (!isFeedbackRequired || !message) {
+	if (!isFeedbackRequired || !target) {
 		return null;
 	}
 
@@ -32,7 +32,7 @@ export function ChatHeaderFeedback({ chatId }: { chatId: string }) {
 	};
 
 	const handleSubmit = (explanation: string | undefined, vote: FeedbackVote) => {
-		submitFeedback.mutate({ chatId, messageId: message.id, vote, explanation });
+		submitFeedback.mutate({ chatId, messageId: target.id, vote, explanation });
 	};
 
 	return (
@@ -43,7 +43,7 @@ export function ChatHeaderFeedback({ chatId }: { chatId: string }) {
 						key={vote}
 						vote={vote}
 						subject='conversation'
-						isSelected={message.feedback?.vote === vote}
+						isSelected={target.vote === vote}
 						celebrationKey={celebration?.vote === vote ? celebration.key : undefined}
 						disabled={isRunning || submitFeedback.isPending}
 						onClick={() => openDialog(vote)}
@@ -65,7 +65,7 @@ export function ChatHeaderFeedback({ chatId }: { chatId: string }) {
 
 export function ConversationFeedbackGuard({ chatId }: { chatId: string }) {
 	const { isRunning } = useAgentContext();
-	const message = useAgentMessagesSelector(findLastAssistantMessageWithContent);
+	const target = useAgentMessagesSelector(selectConversationFeedbackTarget, areFeedbackTargetsEqual);
 	const isFeedbackRequired = useIsConversationFeedbackRequired();
 	const navigationBlocker = useBlocker({
 		shouldBlockFn: ({ next }) => {
@@ -73,7 +73,7 @@ export function ConversationFeedbackGuard({ chatId }: { chatId: string }) {
 			if (staysInConversation || isConversationFeedbackNavigationAllowed(chatId)) {
 				return false;
 			}
-			return !isRunning && !!message && !message.feedback;
+			return !isRunning && !!target && !target.hasFeedback;
 		},
 		enableBeforeUnload: false,
 		disabled: !isFeedbackRequired,
@@ -96,8 +96,8 @@ export function ConversationFeedbackGuard({ chatId }: { chatId: string }) {
 	};
 
 	const handleSubmit = (explanation: string | undefined, vote: FeedbackVote) => {
-		if (message) {
-			submitFeedback.mutate({ chatId, messageId: message.id, vote, explanation });
+		if (target) {
+			submitFeedback.mutate({ chatId, messageId: target.id, vote, explanation });
 		}
 	};
 
@@ -114,12 +114,29 @@ export function ConversationFeedbackGuard({ chatId }: { chatId: string }) {
 	);
 }
 
-function findLastAssistantMessageWithContent(messages: UIMessage[]): UIMessage | undefined {
+interface ConversationFeedbackTarget {
+	id: string;
+	hasFeedback: boolean;
+	vote: FeedbackVote | undefined;
+}
+
+function selectConversationFeedbackTarget(messages: UIMessage[]): ConversationFeedbackTarget | undefined {
 	for (let index = messages.length - 1; index >= 0; index--) {
 		const message = messages[index];
 		if (message.role === 'assistant' && checkAssistantMessageHasContent(message)) {
-			return message;
+			return {
+				id: message.id,
+				hasFeedback: Boolean(message.feedback),
+				vote: message.feedback?.vote,
+			};
 		}
 	}
 	return undefined;
+}
+
+function areFeedbackTargetsEqual(
+	left: ConversationFeedbackTarget | undefined,
+	right: ConversationFeedbackTarget | undefined,
+): boolean {
+	return left?.id === right?.id && left?.hasFeedback === right?.hasFeedback && left?.vote === right?.vote;
 }

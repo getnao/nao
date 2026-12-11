@@ -1,7 +1,7 @@
 import { Link } from '@tanstack/react-router';
 import type { ComponentType } from 'react';
 
-import type { IntegrationId } from '@/components/settings/integrations';
+import type { IntegrationId } from '@/lib/settings-search-params';
 import { Badge } from '@/components/ui/badge';
 import { buttonVariants } from '@/components/ui/button';
 import { cn } from '@/lib/utils';

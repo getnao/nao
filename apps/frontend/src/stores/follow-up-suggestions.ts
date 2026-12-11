@@ -72,7 +72,7 @@ export function useShowFollowUpSuggestions(chatId: string | undefined, suggestio
 	}, [chatId, suggestions]);
 }
 
-export function useSyncFollowUpPrompt(chatId: string | undefined, prompt: string, enabled: boolean): void {
+export function useSyncFollowUpPrompt(chatId: string | undefined, prompt: string | undefined, enabled: boolean): void {
 	useEffect(() => {
 		if (!enabled || !chatId) {
 			return;
@@ -81,7 +81,7 @@ export function useSyncFollowUpPrompt(chatId: string | undefined, prompt: string
 	}, [enabled, chatId]);
 
 	useEffect(() => {
-		if (enabled && chatId) {
+		if (enabled && chatId && prompt !== undefined) {
 			followUpSuggestionsStore.setPrompt(chatId, prompt);
 		}
 	}, [enabled, chatId, prompt]);

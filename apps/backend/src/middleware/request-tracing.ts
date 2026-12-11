@@ -2,6 +2,7 @@ import { context, type Span, SpanKind, SpanStatusCode, trace } from '@openteleme
 import type { FastifyInstance } from 'fastify';
 
 import { REQUEST_TRACER_NAME } from '../utils/tracer-names';
+import { getTrpcErrorCodes, resolveRequestStatusCode } from './request-logging';
 
 const UNMATCHED_ROUTE = 'unmatched';
 const SERVER_FAILURE_CODE = 'INTERNAL_SERVER_ERROR';
@@ -36,15 +37,24 @@ export function registerRequestTracing(app: FastifyInstance, ignoredPaths: strin
 		if (!span) {
 			return;
 		}
+		const trpcErrors = request.trpcErrors;
+		const statusCode = resolveRequestStatusCode(reply.statusCode, trpcErrors);
+		const trpcErrorCodes = getTrpcErrorCodes(trpcErrors);
 		const route = request.routeOptions.url ?? UNMATCHED_ROUTE;
 		span.updateName(`${request.method} ${route}`);
 		span.setAttributes({
 			'http.request.method': request.method,
 			'http.route': route,
-			'http.response.status_code': reply.statusCode,
+			'http.response.status_code': statusCode,
 			'user.id': request.actorUserId,
+			...(trpcErrorCodes.length > 0 && { 'trpc.error_codes': trpcErrorCodes }),
 		});
-		if (reply.statusCode >= 500) {
+		for (const entry of trpcErrors ?? []) {
+			if (entry.httpStatus >= 500) {
+				span.recordException(entry.error);
+			}
+		}
+		if (statusCode >= 500) {
 			span.setStatus({ code: SpanStatusCode.ERROR });
 		}
 		span.end();

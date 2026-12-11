@@ -22,9 +22,26 @@ it('signs in, charts the answer to a question, and shows it again after a reload
 	expect(await readBarChart(page)).toEqual(ORDERS_BY_STATUS_CHART);
 	expect(page.url()).toMatch(/\/[0-9a-f-]{36}$/);
 
+	await page.locator('.prompt-input').click();
+	await page.keyboard.type('@orders');
+	await page.waitForFunction(() =>
+		document.querySelector('body > .prompt-container > .mention-menu')?.textContent?.includes('orders'),
+	);
+	await page.keyboard.press('Enter');
+	await page.waitForSelector('.prompt-input [data-mention="orders"]');
+	await page.keyboard.type('by payment method');
+
 	await page.reload();
 	await page.waitForSelector('::-p-text(Most orders are completed.)');
 	expect(await readBarChart(page)).toEqual(ORDERS_BY_STATUS_CHART);
+	await page.waitForSelector('.prompt-input [data-mention="orders"]');
+	await page.waitForFunction(() =>
+		document.querySelector('.prompt-input')?.textContent?.includes('by payment method'),
+	);
+
+	expect(await revealHighlightedSqlQuery(page)).toBe(
+		'SELECT status, count(*) AS orders FROM orders GROUP BY status ORDER BY status',
+	);
 });
 
 /** The x-axis labels, and each bar's height relative to the tallest, rounded to two decimals. */
@@ -54,4 +71,27 @@ async function readBarChart(page: Page) {
 		const tallest = Math.max(...heights);
 		return { labels, relativeHeights: heights.map((height) => Math.round((height / tallest) * 100) / 100) };
 	});
+}
+
+/** Expands the folded SQL tool call and reads its query once the lazy Shiki highlighter colors it. */
+async function revealHighlightedSqlQuery(page: Page): Promise<string> {
+	const workRow = await page.$('button[class*="group/work-row"]');
+	if (workRow) {
+		await workRow.click();
+	}
+	const sqlHandle = await page.waitForFunction(
+		() =>
+			[...document.querySelectorAll<HTMLElement>('[data-replay-target-id]')].find((element) =>
+				element.textContent?.includes('SQL'),
+			) ?? null,
+	);
+	const sqlElement = sqlHandle.asElement();
+	if (!sqlElement) {
+		throw new Error('SQL tool call did not render');
+	}
+	await sqlElement.evaluate((element) => element.scrollIntoView({ block: 'center' }));
+	await sqlElement.hover();
+	await page.locator('button[title="View query"]').click();
+	await page.waitForSelector('pre.sql-query-display span[style*="--shiki-light"]');
+	return page.evaluate(() => document.querySelector('pre.sql-query-display')?.textContent?.trim() ?? '');
 }

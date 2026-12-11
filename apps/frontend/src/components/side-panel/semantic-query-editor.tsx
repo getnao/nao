@@ -18,7 +18,7 @@ import {
 	useRecheckSemanticQueryFreshness,
 	useSemanticQueryFreshness,
 } from '@/hooks/use-semantic-query-freshness';
-import { getMutationErrorMessage } from '@/components/side-panel/sql-editor';
+import { getMutationErrorMessage } from '@/lib/mutation-error';
 import { SidePanelHeader } from '@/components/side-panel/side-panel-header';
 import { TableDisplay } from '@/components/tool-calls/display-table';
 import { SqlQueryDisplay } from '@/components/tool-calls/sql-query-display';

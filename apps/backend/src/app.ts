@@ -59,7 +59,7 @@ import {
 import { STRIPE_WEBHOOK_PROCESS_JOB_NAME, stripeWebhookProcessHandler } from './handlers/stripe-webhook.handler';
 import { flushTelemetry, requestTracingEnabled } from './instrumentation';
 import { mcpServerRoutes } from './mcp/routes';
-import { registerRequestLogging, requestLoggingOptions } from './middleware/request-logging';
+import { recordTrpcRequestError, registerRequestLogging, requestLoggingOptions } from './middleware/request-logging';
 import { registerRequestTracing } from './middleware/request-tracing';
 import { failInterruptedProjectSyncActivities } from './queries/activity.queries';
 import { ensureCloudBillingPolicy } from './queries/billing.queries';
@@ -134,6 +134,7 @@ import { describeError, logger } from './utils/logger';
 import { RateLimitExceededError } from './utils/rate-limiter';
 import { drainInFlightRequests, isDraining, trackInFlightRequests } from './utils/request-drain';
 import { reportSecuritySignalOfError } from './utils/security-signal';
+import { isBuiltAssetPath, setSpaHeaders } from './utils/spa-headers';
 import { FRONTEND_DEV_ORIGIN, staticRoot } from './utils/static-root';
 
 const isDev = env.MODE !== 'prod';
@@ -223,7 +224,13 @@ app.register(fastifyTRPCPlugin, {
 	trpcOptions: {
 		router: trpcRouter,
 		createContext,
+		responseMeta() {
+			return {
+				headers: new Headers([['cache-control', 'private, no-store']]),
+			};
+		},
 		onError({ path, error, req }) {
+			recordTrpcRequestError(req, error);
 			logger.error(`tRPC error on ${path}: ${describeError(error)}`, {
 				source: 'http',
 				userId: req.actorUserId,
@@ -491,11 +498,6 @@ const isReservedBackendPath = (url: string) => {
 	);
 };
 
-/** Hashed build chunks must 404 when missing (e.g. after a deploy) rather than fall back to index.html. */
-const isBuiltAssetPath = (url: string) => url.startsWith('/assets/');
-/** Vite names every built asset after its content hash, so a cached copy never goes stale. */
-const BUILT_ASSET_CACHE_CONTROL = 'public, max-age=31536000, immutable';
-
 console.log('Static root:', staticRoot || 'Not found (API-only mode)');
 
 /** Only the sandboxed custom-story frame (opaque origin) gets CORS access, and only to the story runtime modules. */
@@ -517,11 +519,7 @@ if (staticRoot) {
 		root: staticRoot,
 		prefix: '/',
 		wildcard: false,
-		setHeaders: (reply) => {
-			if (isBuiltAssetPath(reply.request.url)) {
-				reply.header('cache-control', BUILT_ASSET_CACHE_CONTROL);
-			}
-		},
+		setHeaders: setSpaHeaders,
 	});
 }
 

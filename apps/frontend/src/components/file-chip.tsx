@@ -1,7 +1,7 @@
 import { Download, Loader2 } from 'lucide-react';
 
 import { AttachmentFileIcon } from '@/components/attachment-file-icon';
-import { AttachmentViewer } from '@/components/side-panel/attachment-viewer';
+import { LazyAttachmentViewer } from '@/components/side-panel/lazy-attachment-viewer';
 import { Button } from '@/components/ui/button';
 import { SimpleTooltip } from '@/components/ui/tooltip';
 import { useSidePanel } from '@/contexts/side-panel';
@@ -46,7 +46,7 @@ export function FileChip({ path, label, className }: FileChipProps) {
 			<SimpleTooltip content={path}>
 				<button
 					type='button'
-					onClick={() => open(<AttachmentViewer path={path} fileName={fileName} />)}
+					onClick={() => open(<LazyAttachmentViewer path={path} fileName={fileName} />)}
 					className='flex min-w-0 cursor-pointer items-center gap-1.5 py-0.5'
 				>
 					{name}

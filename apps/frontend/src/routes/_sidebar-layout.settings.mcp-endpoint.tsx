@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router';
 import { useState } from 'react';
-import type { McpEndpointSection } from '@/components/settings/mcp-endpoint';
+import type { McpEndpointSection } from '@/lib/settings-search-params';
 import { McpEndpointSettings } from '@/components/settings/mcp-endpoint';
 import { SettingsPageWrapper } from '@/components/ui/settings-card';
 import { usePermissions } from '@/hooks/use-permissions';

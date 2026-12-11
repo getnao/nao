@@ -16,7 +16,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { ChatMessagesReadonly } from '@/components/chat-messages/chat-messages-readonly';
 import { ChatStoryShortcut } from '@/components/chat-story-shortcut';
 import { StoryOpenButton } from '@/components/story-open-button';
-import { StoryViewer } from '@/components/side-panel/story-viewer';
+import { LazyStoryViewer } from '@/components/side-panel/lazy-story-viewer';
 import { InlineStatusBar } from '@/components/settings/chats-replay-inline-status-bar';
 import { ReplayConversationModels } from '@/components/settings/replay-conversation-models';
 import { CopyReplayLinkButton, ReplayHeader, ReplayIconButton } from '@/components/settings/replay-header';
@@ -266,7 +266,7 @@ function useOpenStoryOnLoad({
 		const story = `${chatId}/${storySlug}`;
 		if (contentReady && storySlug && openedStory.current !== story) {
 			openedStory.current = story;
-			open(<StoryViewer chatId={chatId} storySlug={storySlug} />, storySlug);
+			open(<LazyStoryViewer chatId={chatId} storySlug={storySlug} />, storySlug);
 		}
 	}, [chatId, storySlug, contentReady, open]);
 }

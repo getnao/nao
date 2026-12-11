@@ -9,7 +9,7 @@ import type { ChartPluginCleanup, ChartPluginModule, ChartPluginRenderContext } 
 import { useTheme } from '@/contexts/theme.provider';
 import { trpc } from '@/main';
 
-const PLUGIN_REFRESH_INTERVAL_MS = 2_000;
+const PLUGIN_REFRESH_INTERVAL_MS = 5_000;
 
 export const CustomChart = React.memo(function CustomChart({
 	config,
@@ -27,7 +27,6 @@ export const CustomChart = React.memo(function CustomChart({
 	const manifest = useQuery({
 		...trpc.chartPlugin.list.queryOptions(),
 		refetchInterval: PLUGIN_REFRESH_INTERVAL_MS,
-		staleTime: 0,
 	});
 	const plugin = manifest.data?.find((entry) => entry.type === config.chart_type);
 	const source = useQuery({

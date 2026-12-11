@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { CheckIcon } from 'lucide-react';
 import { ContextMenu as ContextMenuPrimitive } from 'radix-ui';
 
 import { usePortalContainer } from '@/contexts/portal-container';
@@ -40,6 +41,40 @@ function ContextMenuItem({ className, ...props }: React.ComponentProps<typeof Co
 	);
 }
 
+function ContextMenuCheckboxItem({
+	className,
+	children,
+	...props
+}: React.ComponentProps<typeof ContextMenuPrimitive.CheckboxItem>) {
+	return (
+		<ContextMenuPrimitive.CheckboxItem
+			data-slot='context-menu-checkbox-item'
+			className={cn(
+				'focus:bg-accent focus:text-accent-foreground relative flex w-full items-center gap-2 rounded-sm py-2 pr-8 pl-2 text-xs font-medium leading-none outline-hidden cursor-pointer select-none data-disabled:pointer-events-none data-disabled:opacity-50',
+				className,
+			)}
+			{...props}
+		>
+			<span className='pointer-events-none absolute right-2 flex size-3.5 items-center justify-center'>
+				<ContextMenuPrimitive.ItemIndicator>
+					<CheckIcon className='size-3.5' />
+				</ContextMenuPrimitive.ItemIndicator>
+			</span>
+			{children}
+		</ContextMenuPrimitive.CheckboxItem>
+	);
+}
+
+function ContextMenuLabel({ className, ...props }: React.ComponentProps<typeof ContextMenuPrimitive.Label>) {
+	return (
+		<ContextMenuPrimitive.Label
+			data-slot='context-menu-label'
+			className={cn('px-2 py-1 text-xs text-muted-foreground/70 font-medium', className)}
+			{...props}
+		/>
+	);
+}
+
 function ContextMenuSeparator({ className, ...props }: React.ComponentProps<typeof ContextMenuPrimitive.Separator>) {
 	return (
 		<ContextMenuPrimitive.Separator
@@ -50,4 +85,12 @@ function ContextMenuSeparator({ className, ...props }: React.ComponentProps<type
 	);
 }
 
-export { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger };
+export {
+	ContextMenu,
+	ContextMenuCheckboxItem,
+	ContextMenuContent,
+	ContextMenuItem,
+	ContextMenuLabel,
+	ContextMenuSeparator,
+	ContextMenuTrigger,
+};
