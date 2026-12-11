@@ -10,6 +10,7 @@ interface QueryStep {
 /**
  * Logic written once as a generator that yields its queries, so the same code runs on both databases.
  * Bun's SQLite driver only rolls back a transaction whose queries all run synchronously, which an `await` breaks.
+ * A failing query throws inside the generator, so it can catch the error as it would an awaited query's.
  */
 export type Steps<Result> = Generator<QueryStep, Result, unknown>;
 
@@ -24,7 +25,15 @@ export async function runStepsInTransaction<Result>(steps: () => Steps<Result>):
 export function runStepsSync<Result>(steps: Steps<Result>, transaction: DBTransaction): Result {
 	let next = steps.next();
 	while (!next.done) {
-		next = steps.next(next.value.sync(transaction));
+		const step = next.value;
+		let result: unknown;
+		try {
+			result = step.sync(transaction);
+		} catch (error) {
+			next = steps.throw(error);
+			continue;
+		}
+		next = steps.next(result);
 	}
 	return next.value;
 }
@@ -32,7 +41,15 @@ export function runStepsSync<Result>(steps: Steps<Result>, transaction: DBTransa
 export async function runSteps<Result>(steps: Steps<Result>, executor: DBExecutor = db): Promise<Result> {
 	let next = steps.next();
 	while (!next.done) {
-		next = steps.next(await next.value.promise(executor));
+		const step = next.value;
+		let result: unknown;
+		try {
+			result = await step.promise(executor);
+		} catch (error) {
+			next = steps.throw(error);
+			continue;
+		}
+		next = steps.next(result);
 	}
 	return next.value;
 }
