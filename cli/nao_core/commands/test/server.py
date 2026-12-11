@@ -12,7 +12,7 @@ from nao_core.config import NaoConfig, resolve_project_path
 from nao_core.text_files import read_text
 from nao_core.ui import UI
 
-from .case import TESTS_FOLDER
+from .case import resolve_output_dir
 from .summary import with_model_summaries
 
 # Default port for the server
@@ -622,6 +622,13 @@ def server(
             help="Don't automatically open the browser.",
         ),
     ] = False,
+    output_dir: Annotated[
+        str | None,
+        Parameter(
+            name=["-o", "--output-dir"],
+            help="Folder the results were saved to. Overrides test.output_dir.",
+        ),
+    ] = None,
 ):
     """Start a web server to explore test results.
 
@@ -631,12 +638,12 @@ def server(
         nao test server
         nao test server --port 9000
         nao test server --no-open
+        nao test server --output-dir /tmp/nao-results
     """
     config = NaoConfig.try_load(resolve_project_path(), exit_on_error=True)
     assert config is not None
 
-    project_path = Path.cwd()
-    outputs_dir = project_path / TESTS_FOLDER / "outputs"
+    outputs_dir = resolve_output_dir(Path.cwd(), output_dir or (config.test.output_dir if config.test else None))
 
     if not outputs_dir.exists():
         UI.warn(f"No test outputs found at {outputs_dir}")
