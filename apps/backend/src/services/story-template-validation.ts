@@ -11,6 +11,7 @@ import { displayMap, QueryIdSchema } from '@nao/shared/tools';
 
 import { env } from '../env';
 import * as executeSqlQueries from '../queries/execute-sql.queries';
+import * as storyQueries from '../queries/story.queries';
 import type { QueryResult } from '../types/tools';
 import type { SemanticQuery } from './semantic-layer.service';
 import type { CatalogLoader } from './semantic-story-bindings';
@@ -37,16 +38,18 @@ export async function getStoryTemplateWarnings(
 }
 
 /**
- * For a story saved outside an agent run, which may have no chat: its SQL is read from its chat, then from the story.
- * Queries whose rows were passed without their SQL, like `ask_nao` results, still count as known.
+ * For a saved story, which may have no chat: its SQL is read from its chat, then from the story.
+ * Queries whose rows were saved without their SQL, like `ask_nao` results, still count as known.
  */
 export async function getSavedStoryTemplateWarnings(
 	story: StoryQueryOrigin,
 	code: string,
-	queryIdsWithRows: Iterable<string>,
+	loadCatalog?: CatalogLoader,
 ): Promise<string[]> {
+	const cache = await storyQueries.getStoryDataCacheByStoryId(story.id);
 	return collectStoryTemplateWarnings(code, (queryIds) => loadStorySqlQueries(story, queryIds), {
-		knownQueryIds: new Set(queryIdsWithRows),
+		loadCatalog,
+		knownQueryIds: new Set(Object.keys(cache?.queryData ?? {})),
 		missingQueryReason:
 			'is not the query_id of any execute_sql or ask_nao result. Use the exact query_id one of them returned',
 	});

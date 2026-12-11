@@ -23,16 +23,21 @@ vi.mock('../../src/utils/story-screenshot', () => ({
 		ready: true,
 		blank: false,
 		runtimeErrors: [STORY_OFFLINE_QUERY_MESSAGE, "Cannot read properties of undefined (reading 'toFixed')"],
-		blockErrors: [`${STORY_OFFLINE_QUERY_MESSAGE} Retry`, 'Query q1 is not part of this export. Retry'],
+		blockErrors: [
+			`${STORY_OFFLINE_QUERY_MESSAGE} Retry`,
+			'Query q1 is not part of this export. Retry',
+			`password="${'secret words '.repeat(20)}" ${'x'.repeat(300)}`,
+		],
 		image: Buffer.alloc(0),
 	}),
 }));
 
 describe('checkCustomStoryRender', () => {
-	it('reports story errors but not the requests an offline render cannot run', async () => {
+	it('reports story errors but not the requests an offline render cannot run, and shortens them once redacted', async () => {
 		await expect(checkCustomStoryRender('story-1', {})).resolves.toEqual([
 			"Runtime error: Cannot read properties of undefined (reading 'toFixed')",
 			'Data block error: Query q1 is not part of this export. Retry',
+			`Data block error: ${`password="***" ${'x'.repeat(300)}`.slice(0, 200)}`,
 		]);
 	});
 });
@@ -70,12 +75,20 @@ describe('checkClassicStoryData', () => {
 		await expect(checkClassicStoryData(STORY, code)).resolves.toEqual(expected);
 	});
 
-	it('checks the endpoints of a line map', async () => {
-		const code =
-			'<map query_id="q1" title="Routes" origin_latitude_key="lat" origin_longitude_key="lon" destination_latitude_key="dest_lat" destination_longitude_key="lon" />';
+	it.each([
+		[
+			'checks the endpoints of a line map',
+			'map_type="lines" origin_latitude_key="lat" origin_longitude_key="lon" destination_latitude_key="dest_lat" destination_longitude_key="lon"',
+			[expect.stringContaining('Map "Routes" uses "dest_lat"')],
+		],
+		[
+			'ignores the columns a map type does not draw',
+			'map_type="points" latitude_key="lat" longitude_key="lon" destination_latitude_key="dest_lat" region_key="state"',
+			[],
+		],
+	])('%s', async (_case, attributes, expected) => {
+		const code = `<map query_id="q1" title="Routes" ${attributes} />`;
 
-		await expect(checkClassicStoryData(STORY, code)).resolves.toEqual([
-			expect.stringContaining('Map "Routes" uses "dest_lat"'),
-		]);
+		await expect(checkClassicStoryData(STORY, code)).resolves.toEqual(expected);
 	});
 });
