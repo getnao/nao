@@ -290,6 +290,7 @@ async function refreshStory(
 		generatedNarratives,
 		buildQuerySources(refreshedQueries),
 	);
+	await storyQueries.clearStoryAutoFixAttempt(story.id);
 
 	return {
 		queryData,

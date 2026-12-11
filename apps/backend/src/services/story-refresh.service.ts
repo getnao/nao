@@ -32,6 +32,10 @@ interface ManualRefreshOptions {
 	/** Recorded as the one who refreshed; the queries still run as the story owner. */
 	actorUserId: string;
 	billingAccessVerifiedProjectId?: string;
+	/** Off when the caller reports the failure to the owner itself. */
+	notifyFailure?: boolean;
+	/** `system` when nao refreshes on its own, like checking an automatic fix: it is not shown as the actor's run. */
+	trigger?: 'manual' | 'system';
 }
 
 export async function updateStoryLiveSettings(storyId: string, settings: StoryLiveSettings): Promise<void> {
@@ -83,12 +87,14 @@ export async function refreshStoryManually(
 		throw new TRPCError({ code: 'INTERNAL_SERVER_ERROR', message: 'Story has no project.' });
 	}
 	const ownerId = story.userId ?? options.actorUserId;
+	const trigger = options.trigger ?? 'manual';
+	const notificationTrigger = trigger === 'manual' ? 'manual' : 'schedule';
 	const activity = await activityQueries.startStoryRefreshActivity({
 		projectId,
 		userId: options.actorUserId,
 		storyId: story.id,
 		chatId: story.chatId,
-		trigger: 'manual',
+		trigger,
 	});
 	try {
 		return await withKeyedLock(`story:${story.id}`, async () => {
@@ -102,7 +108,7 @@ export async function refreshStoryManually(
 					storyId: story.id,
 					storyTitle: story.title,
 					queriesRefreshed,
-					trigger: 'manual',
+					trigger: notificationTrigger,
 				}).catch((notifyError) => {
 					logger.error(`Failed to notify story refresh: ${String(notifyError)}`, {
 						source: 'system',
@@ -118,11 +124,18 @@ export async function refreshStoryManually(
 				actorUserId: options.actorUserId,
 				storyId: story.id,
 				chatId: story.chatId,
-				metadata: { type: 'refresh', trigger: 'manual', queriesRefreshed },
+				metadata: {
+					type: 'refresh',
+					trigger: trigger === 'manual' ? 'manual' : 'scheduled',
+					queriesRefreshed,
+				},
 			});
 			return { queryData, cachedAt: new Date() };
 		});
 	} catch (err) {
+		if (options.notifyFailure === false) {
+			throw err;
+		}
 		const message = err instanceof Error ? err.message : String(err);
 		await notifyStoryRefreshFailed({
 			projectId,
@@ -130,7 +143,7 @@ export async function refreshStoryManually(
 			storyId: story.id,
 			storyTitle: story.title,
 			errorMessage: message,
-			trigger: 'manual',
+			trigger: notificationTrigger,
 		}).catch((notifyError) => {
 			logger.error(`Failed to notify owner of manual refresh failure: ${String(notifyError)}`, {
 				source: 'system',

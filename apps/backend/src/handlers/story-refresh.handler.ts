@@ -21,17 +21,42 @@ import {
 } from './story-delivery.handler';
 
 export const STORY_REFRESH_JOB_NAME = 'story.refresh';
+export const STORY_AUTO_FIX_JOB_NAME = 'story.auto_fix';
 
 type StoryRefreshJobPayload = {
 	storyId?: string;
 };
 
-export async function storyRefreshHandler(payload: StoryRefreshJobPayload, _job?: DBScheduledJob): Promise<void> {
+export async function storyRefreshHandler(payload: StoryRefreshJobPayload, job?: DBScheduledJob): Promise<void> {
 	const storyId = payload.storyId;
 	if (!storyId) {
 		throw new Error('storyId is required.');
 	}
-	await runScheduledStoryRefresh(storyId);
+	try {
+		await runScheduledStoryRefresh(storyId);
+	} catch (error) {
+		if (!job || job.attempts >= job.maxAttempts) {
+			await enqueueStoryAutoFix(storyId, error).catch((enqueueError) =>
+				logger.error(`Failed to enqueue the automatic fix of story ${storyId}: ${String(enqueueError)}`, {
+					source: 'system',
+				}),
+			);
+		}
+		throw error;
+	}
+}
+
+/** Once per failure streak: any refresh that runs the story's queries successfully clears `autoFixAttemptedAt`. */
+async function enqueueStoryAutoFix(storyId: string, error: unknown): Promise<void> {
+	const story = await storyQueries.getStoryById(storyId);
+	if (!story?.autoFixRefreshFailures || !story.isLive || story.archivedAt || story.autoFixAttemptedAt) {
+		return;
+	}
+	await storyQueries.recordStoryAutoFixAttempt(storyId, {
+		name: STORY_AUTO_FIX_JOB_NAME,
+		payload: { storyId, errorMessage: error instanceof Error ? error.message : String(error) },
+		maxAttempts: 1,
+	});
 }
 
 export async function resolveStoryRefreshScope(payload: StoryRefreshJobPayload): Promise<JobScope> {

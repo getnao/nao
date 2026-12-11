@@ -1644,6 +1644,9 @@ export const story = sqliteTable(
 		cacheScheduleDescription: text('cache_schedule_description'),
 		/** Null keeps the default limit; going over it sends the owner a story_health alert once a day. */
 		dailyCostLimitUsd: real('daily_cost_limit_usd'),
+		autoFixRefreshFailures: integer('auto_fix_refresh_failures', { mode: 'boolean' }).default(false).notNull(),
+		/** One automatic fix per failure streak: none until a refresh succeeds after this. */
+		autoFixAttemptedAt: integer('auto_fix_attempted_at', { mode: 'timestamp_ms' }),
 		scheduledJobId: text('scheduled_job_id').references(() => scheduledJob.id, { onDelete: 'set null' }),
 		archivedAt: integer('archived_at', { mode: 'timestamp_ms' }),
 		certifiedAt: integer('certified_at', { mode: 'timestamp_ms' }),

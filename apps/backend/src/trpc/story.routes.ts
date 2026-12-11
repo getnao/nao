@@ -1074,6 +1074,17 @@ export const storyRoutes = {
 			await updateStoryLiveSettings(storyId, settings);
 		}),
 
+	getAutoFix: storyOwnerProjectProcedure.input(z.object({ storyId: z.string() })).query(async ({ input }) => {
+		const story = await requireStoryById(input.storyId);
+		return { enabled: story.autoFixRefreshFailures };
+	}),
+
+	updateAutoFix: storyOwnerProjectProcedure
+		.input(z.object({ storyId: z.string(), enabled: z.boolean() }))
+		.mutation(async ({ input }) => {
+			await storyQueries.updateStoryAutoFix(input.storyId, { autoFixRefreshFailures: input.enabled });
+		}),
+
 	getDelivery: chatOwnerProcedure.input(chatStoryInput).query(async ({ input }) => {
 		const story = await requireStoryByChatAndSlug(input.chatId, input.storySlug);
 		return getStoryDeliverySettings(story.id);

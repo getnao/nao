@@ -22,6 +22,13 @@ interface RegisterJobOptions<T> {
 	resolveScope?: JobScopeResolver<T>;
 }
 
+/** Thrown by a handler to run its job again at `runAt` without spending an attempt, instead of holding the poll. */
+export class DeferJobError extends Error {
+	constructor(readonly runAt: Date) {
+		super(`Job deferred until ${runAt.toISOString()}`);
+	}
+}
+
 const POLL_INTERVAL_MS = 30_000;
 const RECLAIM_INTERVAL_MS = 60_000;
 const LEASE_DURATION_MS = 10 * 60_000;
@@ -198,6 +205,10 @@ async function executeJob(job: DBScheduledJob): Promise<void> {
 		await registration.handler(payload, job);
 		await onJobSuccess(job);
 	} catch (err) {
+		if (err instanceof DeferJobError) {
+			await scheduledJobQueries.rescheduleJob(job.id, instanceId, err.runAt);
+			return;
+		}
 		await onJobFailure(job, err);
 	}
 }
