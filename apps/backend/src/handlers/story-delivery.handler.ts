@@ -27,6 +27,7 @@ import {
 import type { JobScope } from '../services/scheduler.service';
 import { borrowsOwnerRows } from '../services/shared-story.service';
 import { resolveDeliveryRecipientUserIds } from '../services/story-recipients';
+import { readsAppDatabase } from '../services/story-sql-queries';
 import { getWarehouseRestrictions, readsOwnerCopy } from '../services/user-group-context-access.service';
 import type { EmailAttachment } from '../types/email';
 import type { ChannelDeliveryAttempt } from '../types/notification';
@@ -304,7 +305,8 @@ async function deliverToRecipients(
 	};
 	const borrowsRows = await Promise.all(openingRecipientUserIds.map((userId) => borrowsOwnerRows(access, userId)));
 	const borrowingUserIds = openingRecipientUserIds.filter((_userId, index) => borrowsRows[index]);
-	const restrictedUserIds = await listRestrictedRecipientIds(openingContext, ownerId, borrowingUserIds);
+	const copyBorrowingUserIds = (await readsAppDatabase(context.story)) ? [] : borrowingUserIds;
+	const restrictedUserIds = await listRestrictedRecipientIds(openingContext, ownerId, copyBorrowingUserIds);
 	if (restrictedUserIds.length === 0) {
 		return deliver(openingContext, { queryData }, skipDeliveries);
 	}
