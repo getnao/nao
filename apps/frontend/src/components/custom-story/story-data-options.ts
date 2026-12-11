@@ -60,7 +60,6 @@ export function queryDataOptions(dataSource: CustomStoryDataSource, queryId: str
 			guestId: dataSource.guestId,
 			queryId,
 			versionNumber: dataSource.versionNumber,
-			inputs,
 		});
 	}
 	if (dataSource.kind === 'share') {
