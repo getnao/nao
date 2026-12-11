@@ -77,7 +77,7 @@ export function setStoryLiveMcpTool(owner: Pick<McpContext, 'projectId' | 'userI
 		annotations: {
 			readOnlyHint: false,
 			destructiveHint: true,
-			idempotentHint: true,
+			idempotentHint: false,
 			openWorldHint: true,
 		},
 		description: SET_STORY_LIVE_DESCRIPTION,
