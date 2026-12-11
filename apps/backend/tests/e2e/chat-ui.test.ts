@@ -27,14 +27,16 @@ it('signs in, charts the answer to a question, and shows it again after a reload
 	await page.waitForFunction(() =>
 		document.querySelector('body > .prompt-container > .mention-menu')?.textContent?.includes('orders'),
 	);
-	await page.keyboard.press('Escape');
-	await page.keyboard.type(' by payment method');
+	await page.keyboard.press('Enter');
+	await page.waitForSelector('.prompt-input [data-mention="orders"]');
+	await page.keyboard.type('by payment method');
 
 	await page.reload();
 	await page.waitForSelector('::-p-text(Most orders are completed.)');
 	expect(await readBarChart(page)).toEqual(ORDERS_BY_STATUS_CHART);
+	await page.waitForSelector('.prompt-input [data-mention="orders"]');
 	await page.waitForFunction(() =>
-		document.querySelector('.prompt-input')?.textContent?.includes('@orders by payment method'),
+		document.querySelector('.prompt-input')?.textContent?.includes('by payment method'),
 	);
 
 	expect(await revealHighlightedSqlQuery(page)).toBe(
@@ -77,17 +79,18 @@ async function revealHighlightedSqlQuery(page: Page): Promise<string> {
 	if (workRow) {
 		await workRow.click();
 	}
-	await page.waitForFunction(() =>
-		[...document.querySelectorAll('[data-replay-target-id]')].some((element) =>
-			element.textContent?.includes('SQL'),
-		),
+	const sqlHandle = await page.waitForFunction(
+		() =>
+			[...document.querySelectorAll<HTMLElement>('[data-replay-target-id]')].find((element) =>
+				element.textContent?.includes('SQL'),
+			) ?? null,
 	);
-	await page.evaluate(() => {
-		const sqlWrapper = [...document.querySelectorAll('[data-replay-target-id]')].find((element) =>
-			element.textContent?.includes('SQL'),
-		);
-		sqlWrapper?.querySelector<HTMLButtonElement>('button[data-state], button')?.click();
-	});
+	const sqlElement = sqlHandle.asElement();
+	if (!sqlElement) {
+		throw new Error('SQL tool call did not render');
+	}
+	await sqlElement.evaluate((element) => element.scrollIntoView({ block: 'center' }));
+	await sqlElement.hover();
 	await page.locator('button[title="View query"]').click();
 	await page.waitForSelector('pre.sql-query-display span[style*="--shiki-light"]');
 	return page.evaluate(() => document.querySelector('pre.sql-query-display')?.textContent?.trim() ?? '');
