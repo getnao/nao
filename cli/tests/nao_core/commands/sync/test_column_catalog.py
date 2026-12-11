@@ -182,6 +182,15 @@ def test_load_column_catalog_returns_empty_for_invalid_utf8(tmp_path: Path):
     assert load_column_catalog(catalog_path) == {}
 
 
+def test_load_column_catalog_reads_a_legacy_locale_encoded_catalog(tmp_path: Path):
+    catalog_path = tmp_path / "columns.json"
+    schemas = {"main": {"café": [{"name": "prix", "type": "DOUBLE"}]}}
+    catalog_path.write_bytes(json.dumps({"version": 1, "schemas": schemas}, ensure_ascii=False).encode("cp1252"))
+
+    with patch("nao_core.text_files.locale.getpreferredencoding", return_value="cp1252"):
+        assert load_column_catalog(catalog_path) == schemas
+
+
 def _database_config() -> MagicMock:
     config = MagicMock()
     config.name = "test-db"

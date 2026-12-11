@@ -7,6 +7,8 @@ import {
 	isDatabaseContextTableGranted,
 	isSkillGranted,
 	type McpAccess,
+	parseStoredProjectColumnSecurity,
+	parseStoredProjectRowSecurity,
 	type ProjectColumnSecurity,
 	type ProjectRowSecurity,
 	resolveWarehouseColumnSecurity,
@@ -22,7 +24,8 @@ import {
 } from '@nao/shared';
 import type { UserRulesGroupAccess } from '@nao/shared/rules-template';
 
-import { getDatabaseContextCatalog } from '../agents/user-rules';
+import { getDatabaseObjectCatalog } from '../agents/user-rules';
+import type { DBProject } from '../db/abstractSchema';
 import { getProjectById, getUserRoleInProject } from '../queries/project.queries';
 import { getProjectColumnSecurity, getProjectRowSecurity } from '../queries/user-group.queries';
 import { HandlerError } from '../utils/error';
@@ -51,6 +54,7 @@ export async function resolveProjectContextAccess(
 	projectId: string,
 	userId: string,
 	projectFolder: string,
+	options?: { userRole?: UserRole | null; project?: DBProject | null },
 ): Promise<{
 	warehouseTableAccess: WarehouseTableAccess;
 	warehouseColumnSecurity: WarehouseColumnSecurity;
@@ -64,9 +68,9 @@ export async function resolveProjectContextAccess(
 	preloadedSkillNames: string[];
 	semanticLayerModeOverride: SemanticLayerMode | null;
 }> {
-	const access = await resolveMemberWarehouseAccess(projectId, userId);
+	const access = await resolveMemberWarehouseAccess(projectId, userId, options);
 	const { effectiveAccess } = access;
-	const catalog = getDatabaseContextCatalog(projectFolder);
+	const catalog = getDatabaseObjectCatalog(projectFolder);
 	const skillsAccess = await resolveSkillsAccess(projectId, effectiveAccess.skillsAccess);
 	return {
 		warehouseTableAccess: expandDatabaseAccess(effectiveAccess.databaseAccess, catalog),
@@ -167,7 +171,7 @@ export async function flagRecipientsWithTableAccess<T extends { id: string }>(
 		getProjectById(projectId),
 		getAvailableUserGroupOverview(projectId),
 	]);
-	const tables = project?.path ? getDatabaseContextCatalog(project.path).objects : [];
+	const tables = project?.path ? getDatabaseObjectCatalog(project.path).objects : [];
 	const databaseAccessByMember = resolveDatabaseAccessByMember(overview);
 	const databaseAccessOf = (userId: string) => databaseAccessByMember.get(userId) ?? EMPTY_DATABASE_CONTEXT_ACCESS;
 	const previousOwnerTables = resolveQueryableTables(databaseAccessOf(previousOwnerId), tables, project?.path);
@@ -227,15 +231,25 @@ function canQueryEveryTable(
 	);
 }
 
-async function resolveMemberWarehouseAccess(projectId: string, userId: string) {
-	if (!(await getUserRoleInProject(projectId, userId))) {
+async function resolveMemberWarehouseAccess(
+	projectId: string,
+	userId: string,
+	options?: { userRole?: UserRole | null; project?: DBProject | null },
+) {
+	const role = options && 'userRole' in options ? options.userRole : await getUserRoleInProject(projectId, userId);
+	if (!role) {
 		throw new HandlerError('FORBIDDEN', 'You do not have access to this project.');
 	}
+	const knownProject = options?.project?.id === projectId ? options.project : null;
 	const [effectiveAccess, isLicensed, columnSecurity, rowSecurity] = await Promise.all([
 		resolveAvailableUserGroupAccess(projectId, userId),
 		hasFeature(LICENSE_FEATURES.rowLevelSecurity, { projectId }),
-		getProjectColumnSecurity(projectId),
-		getProjectRowSecurity(projectId),
+		knownProject
+			? Promise.resolve(parseStoredProjectColumnSecurity(knownProject.columnSecurity))
+			: getProjectColumnSecurity(projectId),
+		knownProject
+			? Promise.resolve(parseStoredProjectRowSecurity(knownProject.rowSecurity))
+			: getProjectRowSecurity(projectId),
 	]);
 	return {
 		effectiveAccess,

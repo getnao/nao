@@ -94,7 +94,7 @@ class DuckDBConfig(DatabaseConfig):
             conn = ibis.duckdb.connect(database=self.path, read_only=False)
             lock_down(conn)
             return conn
-        return connect_shared(self.path)
+        return connect_shared(self._resolve_project_relative_path(self.path))
 
     def get_database_name(self) -> str:
         """Get the database name for DuckDB."""

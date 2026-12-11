@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { builtHttpTransports, useMcpProject } from '../helpers/mcp-project';
+import { builtHttpTransports, mcpSdkClientMock, useMcpProject } from '../helpers/mcp-project';
 
 const mocks = vi.hoisted(() => ({ isCloud: false }));
 
@@ -78,6 +78,7 @@ const registeredStdioServers = (): string[] =>
 
 describe('MCP transports in cloud mode', () => {
 	beforeEach(async () => {
+		vi.restoreAllMocks();
 		await setUpProject({ isCloud: true });
 	});
 
@@ -145,6 +146,92 @@ describe('MCP transports in cloud mode', () => {
 		const allowed = statuses.filter((status) => HTTP_SERVERS.includes(status.name));
 		expect(allowed.every((status) => status.connectionOk && status.toolCount === 1)).toBe(true);
 	});
+
+	it('reuses pooled HTTP clients across consecutive tool calls of a user, never across users or projects', async () => {
+		const service = await createInitializedService();
+		await service.callTool({
+			projectId: 'project-1',
+			userId: 'user-1',
+			server: 'remote',
+			tool: 'http_tool',
+			args: {},
+		});
+		const countAfterFirstCall = builtHttpTransports.length;
+
+		await service.callTool({
+			projectId: 'project-1',
+			userId: 'user-1',
+			server: 'remote',
+			tool: 'http_tool',
+			args: {},
+		});
+
+		expect(builtHttpTransports.length).toBe(countAfterFirstCall);
+
+		await service.callTool({
+			projectId: 'project-1',
+			userId: 'user-2',
+			server: 'remote',
+			tool: 'http_tool',
+			args: {},
+		});
+
+		expect(builtHttpTransports.length).toBe(countAfterFirstCall + 1);
+
+		await createMcpProject({ remote: MCP_SERVERS.remote });
+		await service.initializeMcpState('project-2');
+		const countBeforeOtherProjectCall = builtHttpTransports.length;
+		await service.callTool({
+			projectId: 'project-2',
+			userId: 'user-1',
+			server: 'remote',
+			tool: 'http_tool',
+			args: {},
+		});
+
+		expect(builtHttpTransports.length).toBe(countBeforeOtherProjectCall + 1);
+		expect(service.getConfiguredServerNames('project-1').sort()).toEqual(HTTP_SERVERS.sort());
+		expect(service.getConfiguredServerNames('project-2')).toEqual(['remote']);
+	});
+
+	it('closes a client returned to the pool of an evicted project', async () => {
+		const service = await createInitializedService();
+		const internals = service as unknown as {
+			_projects: Map<string, { httpPool: Map<string, unknown[]>; httpPoolGeneration: number }>;
+			_evictProject: (projectId: string) => void;
+			_checkinHttpClient: (state: unknown, poolKey: string, entry: unknown) => void;
+		};
+		const state = internals._projects.get('project-1')!;
+		internals._evictProject('project-1');
+		const close = vi.fn(async () => undefined);
+		const now = Date.now();
+
+		internals._checkinHttpClient(state, 'remote', {
+			client: { close },
+			createdAt: now,
+			lastUsedAt: now,
+			poolGeneration: state.httpPoolGeneration,
+		});
+
+		expect(close).toHaveBeenCalledOnce();
+		expect(state.httpPool.size).toBe(0);
+	});
+
+	it.each([
+		{ failure: 'a refused connection', code: 'ECONNREFUSED', message: 'connect ECONNREFUSED', calls: 2 },
+		{ failure: 'a reset after sending', code: 'ECONNRESET', message: 'socket hang up', calls: 1 },
+	])('sends a tool call again on a fresh client only after $failure', async ({ code, message, calls }) => {
+		const service = await createInitializedService();
+		await callRemoteTool(service);
+		const callTool = vi
+			.spyOn(mcpSdkClientMock.Client.prototype, 'callTool')
+			.mockRejectedValueOnce(Object.assign(new Error(message), { code }));
+
+		const call = callRemoteTool(service);
+
+		await (calls === 2 ? expect(call).resolves.toEqual({ ok: true }) : expect(call).rejects.toThrow(message));
+		expect(callTool).toHaveBeenCalledTimes(calls);
+	});
 });
 
 describe('MCP transports in self-hosted mode', () => {
@@ -174,6 +261,16 @@ async function setUpProject({ isCloud }: { isCloud: boolean }): Promise<void> {
 	builtHttpTransports.length = 0;
 	mocks.isCloud = isCloud;
 	await createMcpProject(MCP_SERVERS);
+}
+
+function callRemoteTool(service: McpService): Promise<unknown> {
+	return service.callTool({
+		projectId: 'project-1',
+		userId: 'user-1',
+		server: 'remote',
+		tool: 'http_tool',
+		args: {},
+	});
 }
 
 async function createInitializedService(): Promise<McpService> {

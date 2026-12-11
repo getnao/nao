@@ -64,12 +64,26 @@ export async function getMemberBudgetConfig(projectId: string): Promise<MemberBu
 }
 
 /** Current-period usage of a member against their cross-provider budget. */
-export async function resolveMemberBudgetUsage(projectId: string, userId: string): Promise<MemberBudgetUsage | null> {
+export async function resolveMemberBudgetUsage(
+	projectId: string,
+	userId: string,
+	options?: { skipSpendWhenUnlimited?: boolean },
+): Promise<MemberBudgetUsage | null> {
 	if (!(await isMemberBudgetLicensed(projectId))) {
 		return null;
 	}
 
 	const { limitUsd, source, period } = await getMemberBudgetLimit(projectId, userId);
+	if (limitUsd <= 0 && options?.skipSpendWhenUnlimited) {
+		return {
+			limitUsd,
+			source,
+			spendUsd: 0,
+			ratio: 0,
+			period,
+			resetsAt: getNextPeriodStart(period),
+		};
+	}
 	const spendUsd = await memberBudgetQueries.getUserPeriodCost(projectId, userId, period);
 	return {
 		limitUsd,

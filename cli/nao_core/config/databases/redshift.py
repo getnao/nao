@@ -470,7 +470,7 @@ class RedshiftConfig(DatabaseConfig):
             return _RedshiftBackend(ibis.postgres.connect(**kwargs))  # type: ignore[return-value]
 
         return connect_through_ssh_tunnel(
-            self.ssh_tunnel,
+            self._project_ssh_tunnel(self.ssh_tunnel),
             self.host,
             self.port,
             connect_to_redshift,

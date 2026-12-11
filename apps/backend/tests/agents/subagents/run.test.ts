@@ -31,6 +31,31 @@ describe('runSubagent', () => {
 		expect(output.steps).toHaveLength(MAX_STEPS - 1);
 		expect(output.report).toBe('Report: fct_messages.is_tool_error');
 	});
+
+	it('adds Anthropic prompt cache breakpoints on every step of a multi-step subagent loop', async () => {
+		const model = searchingUntilToolsAreDisabledModel();
+
+		await lastOutput(
+			runSubagent(definition(), {
+				prompt: 'Find the error columns.',
+				context: createToolContext(),
+				model: {
+					selection: { provider: 'anthropic', modelId: 'claude-sonnet-4-6' },
+					config: { model, providerOptions: {}, contextWindow: 200_000 },
+				},
+			}),
+		);
+
+		expect(model.doStreamCalls).toHaveLength(MAX_STEPS);
+		for (const call of model.doStreamCalls) {
+			const lastMessage = call.prompt.at(-1);
+			const hasBreakpoint =
+				Boolean(lastMessage?.providerOptions?.anthropic?.cacheControl) ||
+				(Array.isArray(lastMessage?.content) &&
+					lastMessage.content.some((part) => Boolean(part.providerOptions?.anthropic?.cacheControl)));
+			expect(hasBreakpoint).toBe(true);
+		}
+	});
 });
 
 function definition(): SubagentDefinition {

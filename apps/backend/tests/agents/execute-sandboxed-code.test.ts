@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
 import type { executeSandboxedCode } from '@nao/shared/tools';
 import type { Tool } from 'ai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -57,6 +60,7 @@ vi.mock('../../src/services/query-result.service', () => ({ getQueryResult: vi.f
 vi.mock('../../src/services/storage/user-files', () => ({ readUserFileBytes: vi.fn(), writeUserFileBytes: vi.fn() }));
 
 import sandboxTool from '../../src/agents/tools/execute-sandboxed-code';
+import { getImagesByChatId } from '../../src/queries/image.queries';
 
 const SECRET_VALUE = 'sk-live-0123456789abcdef';
 
@@ -87,6 +91,7 @@ describe('execute sandboxed code pooling', () => {
 		box.exec.mockClear();
 		sandbox.housekeepingExec.mockClear();
 		sandbox.codeExec.mockClear();
+		fs.writeFileSync(path.join(projectFolder, 'updated.md'), 'changed');
 		onCodeRun(async (code) => {
 			if (code === 'first') {
 				firstStarted.resolve();
@@ -97,6 +102,7 @@ describe('execute sandboxed code pooling', () => {
 
 		const first = runSandbox({ sandbox_id: initial.sandbox_id, code: 'first' });
 		await firstStarted.promise;
+		fs.writeFileSync(path.join(projectFolder, 'updated-again.md'), 'changed again');
 		const second = runSandbox({ sandbox_id: initial.sandbox_id, code: 'second' });
 		await Promise.resolve();
 
@@ -109,6 +115,25 @@ describe('execute sandboxed code pooling', () => {
 			{ stdout: 'second', sandbox_id: initial.sandbox_id },
 		]);
 		expect(executedCode()).toEqual(['first', 'second']);
+		expect(sandbox.housekeepingExec).toHaveBeenCalledTimes(2);
+	});
+
+	it('skips wiping and recopying context on reused sandbox when context is unchanged', async () => {
+		fs.writeFileSync(path.join(projectFolder, 'notes.md'), 'hello');
+		const first = await runSandbox({ code: 'print(1)' });
+		const box = sandbox.boxes[0] as unknown as { copyIn: ReturnType<typeof vi.fn> };
+		sandbox.housekeepingExec.mockClear();
+		box.copyIn.mockClear();
+
+		const second = await runSandbox({ sandbox_id: first.sandbox_id, code: 'print(2)' });
+		expect(second.sandbox_id).toBe(first.sandbox_id);
+		expect(sandbox.housekeepingExec).not.toHaveBeenCalled();
+		expect(box.copyIn).not.toHaveBeenCalled();
+
+		fs.writeFileSync(path.join(projectFolder, 'notes.md'), 'updated content');
+		await runSandbox({ sandbox_id: first.sandbox_id, code: 'print(3)' });
+		expect(sandbox.housekeepingExec).toHaveBeenCalledTimes(1);
+		expect(box.copyIn).toHaveBeenCalledTimes(1);
 	});
 
 	it('keeps operations on different sandboxes concurrent', async () => {
@@ -193,6 +218,18 @@ describe('execute sandboxed code pooling', () => {
 
 		const afterExpiry = await runSandbox({ sandbox_id: first.sandbox_id, code: 'print(2)' });
 		expect(afterExpiry.sandbox_id).not.toBe(first.sandbox_id);
+		expect(afterExpiry.stderr).toContain('expired');
+	});
+
+	it('still expires a reused sandbox whose chat images failed to load', async () => {
+		const first = await runSandbox({ code: 'print(1)' });
+		vi.mocked(getImagesByChatId).mockRejectedValueOnce(new Error('database unavailable'));
+		await expect(runSandbox({ sandbox_id: first.sandbox_id, code: 'print(2)' })).rejects.toThrow(
+			'database unavailable',
+		);
+		vi.advanceTimersByTime(5 * 60 * 1000 + 1);
+
+		const afterExpiry = await runSandbox({ sandbox_id: first.sandbox_id, code: 'print(3)' });
 		expect(afterExpiry.stderr).toContain('expired');
 	});
 });

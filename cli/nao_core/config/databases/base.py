@@ -1,14 +1,18 @@
 from __future__ import annotations
 
 import fnmatch
+import importlib.util
 import re
 import warnings
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
+from dataclasses import dataclass
 from enum import Enum
-from typing import TYPE_CHECKING, cast
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, cast
 
 import questionary
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
 
 from nao_core.config.databases.context import DEFAULT_PREVIEW_MAX_VALUE_LENGTH, MIN_PREVIEW_MAX_VALUE_LENGTH
 
@@ -17,6 +21,8 @@ if TYPE_CHECKING:
 
     import pandas as pd
     from ibis import BaseBackend
+
+    from nao_core.config.databases.ssh_tunnel import SSHTunnelConfig
 
 
 class DatabaseType(str, Enum):
@@ -103,10 +109,20 @@ class ProfilingConfig(RefreshConfig):
     """Configuration for profiling refresh policy."""
 
 
+@dataclass(slots=True)
+class TabularResult:
+    """Raw column names and row sequences returned directly from DB-API / ClickHouse cursors."""
+
+    columns: list[str]
+    rows: Sequence[Sequence[Any]]
+
+
 class DatabaseConfig(BaseModel, ABC):
     """Base configuration for all database backends."""
 
     model_config = ConfigDict(populate_by_name=True)
+
+    _project_path: Path | None = PrivateAttr(default=None)
 
     type: str  # Narrowed to Literal in each subclass for discriminated union
     name: str = Field(description="A friendly name for this connection")
@@ -237,10 +253,33 @@ class DatabaseConfig(BaseModel, ABC):
         """Create an Ibis connection for this database."""
         ...
 
+    def _resolve_project_relative_path(self, raw_path: str) -> str:
+        """Resolve a relative file path against the project directory without relying on process cwd."""
+        path = Path(raw_path)
+        if path.is_absolute() or self._project_path is None:
+            return raw_path
+        return str((self._project_path / path).resolve())
+
+    def _project_ssh_tunnel(self, tunnel: SSHTunnelConfig | None) -> SSHTunnelConfig | None:
+        """The tunnel with its key file resolved against the project, as `ssh_private_key_path` may be relative."""
+        if tunnel is None or not tunnel.ssh_private_key_path:
+            return tunnel
+        key_path = self._resolve_project_relative_path(str(Path(tunnel.ssh_private_key_path).expanduser()))
+        if key_path == tunnel.ssh_private_key_path:
+            return tunnel
+        return tunnel.model_copy(update={"ssh_private_key_path": key_path})
+
     def execute_sql(self, sql: str, conn: BaseBackend | None = None) -> pd.DataFrame:
         """Execute arbitrary SQL and return results as a DataFrame."""
         import pandas as pd  # noqa: F811
 
+        result = DatabaseConfig.execute_sql_tabular(self, sql, conn=conn)
+        if isinstance(result, TabularResult):
+            return pd.DataFrame([tuple(row) for row in result.rows], columns=result.columns)  # type: ignore[arg-type]
+        return result
+
+    def execute_sql_tabular(self, sql: str, conn: BaseBackend | None = None) -> TabularResult | pd.DataFrame:
+        """Execute SQL, returning a direct TabularResult for DB-API/ClickHouse cursors to avoid DataFrame overhead."""
         owns_connection = conn is None
         if conn is None:
             conn = self.connect()
@@ -254,14 +293,16 @@ class DatabaseConfig(BaseModel, ABC):
             if hasattr(cursor, "to_pandas"):
                 return cursor.to_pandas()
 
-            # ClickHouse (clickhouse_connect) returns QueryResult with result_rows + column_names
             if hasattr(cursor, "result_rows") and hasattr(cursor, "column_names"):
-                columns = list(cursor.column_names)
-                return pd.DataFrame(cursor.result_rows, columns=columns)  # type: ignore[arg-type]
+                return TabularResult(columns=list(cursor.column_names), rows=cursor.result_rows)
+
+            native_frame = self._fetch_native_dataframe(cursor)
+            if native_frame is not None:
+                return native_frame
 
             if hasattr(cursor, "description") and cursor.description is not None and hasattr(cursor, "fetchall"):
                 columns = [desc[0] for desc in cursor.description]
-                return pd.DataFrame([tuple(row) for row in cursor.fetchall()], columns=columns)  # type: ignore[arg-type]
+                return TabularResult(columns=columns, rows=cursor.fetchall())
 
             raise TypeError(
                 f"Unsupported raw_sql result type: {type(cursor).__name__}. "
@@ -270,6 +311,27 @@ class DatabaseConfig(BaseModel, ABC):
         finally:
             if owns_connection:
                 conn.disconnect()
+
+    def _fetch_native_dataframe(self, cursor: Any) -> pd.DataFrame | None:
+        """Fetch through the driver's Arrow path when it can serve this result; fetch errors propagate.
+
+        Only capability errors the drivers raise before reading any row fall back to the DB-API path.
+        """
+        if self.type == "snowflake" and callable(getattr(cursor, "fetch_pandas_all", None)):
+            from snowflake.connector.errors import NotSupportedError, ProgrammingError
+
+            try:
+                return cursor.fetch_pandas_all()
+            except (NotSupportedError, ProgrammingError):
+                return None
+        if (
+            self.type == "databricks"
+            and getattr(cursor, "description", None) is not None
+            and callable(getattr(cursor, "fetchall_arrow", None))
+            and importlib.util.find_spec("pyarrow") is not None
+        ):
+            return cursor.fetchall_arrow().to_pandas()
+        return None
 
     def requires_user_access_token(self) -> bool:
         """Whether runtime queries must run as the signed-in user, with the access token of their identity provider.

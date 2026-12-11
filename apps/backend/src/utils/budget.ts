@@ -3,6 +3,7 @@ import type { MemberBudgetSource } from '@nao/shared/member-budget';
 import { type CalendarPeriod, type LlmProvider, providerLabel, WARNING_BUDGET_THRESHOLD } from '@nao/shared/types';
 
 import { getBuiltInModelPrices } from '../agents/model-prices';
+import type { DBProject } from '../db/abstractSchema';
 import type { BudgetNotificationKey } from '../queries/budget.queries';
 import * as budgetQueries from '../queries/budget.queries';
 import * as memberBudgetQueries from '../queries/member-budget.queries';
@@ -42,10 +43,13 @@ export type EffectiveProviderBudget = ConfigProviderBudget & {
 	source: BudgetSource;
 };
 
-export async function getEffectiveProviderBudgets(projectId: string): Promise<EffectiveProviderBudget[]> {
+export async function getEffectiveProviderBudgets(
+	projectId: string,
+	project?: DBProject | null,
+): Promise<EffectiveProviderBudget[]> {
 	const [dbBudgets, configLlm] = await Promise.all([
 		budgetQueries.getProjectProviderBudgets(projectId),
-		getProjectConfigLlm(projectId),
+		getProjectConfigLlm(projectId, project),
 	]);
 
 	const byProvider = new Map<LlmProvider, EffectiveProviderBudget>();
@@ -109,7 +113,7 @@ export async function checkBudgetStatus(
 ): Promise<BudgetStatus> {
 	const [memberUsage, groupUsages] = userId
 		? await Promise.all([
-				resolveMemberBudgetUsage(projectId, userId),
+				resolveMemberBudgetUsage(projectId, userId, { skipSpendWhenUnlimited: true }),
 				resolveGroupSharedBudgetUsages(projectId, userId),
 			])
 		: [null, []];
@@ -160,10 +164,11 @@ export async function assertBudgetNotExceeded(
 	projectId: string,
 	provider: LlmProvider,
 	userId?: string,
+	project?: DBProject | null,
 ): Promise<void> {
 	const [memberUsage, groupUsages] = userId
 		? await Promise.all([
-				resolveMemberBudgetUsage(projectId, userId),
+				resolveMemberBudgetUsage(projectId, userId, { skipSpendWhenUnlimited: true }),
 				resolveGroupSharedBudgetUsages(projectId, userId),
 			])
 		: [null, []];
@@ -177,7 +182,7 @@ export async function assertBudgetNotExceeded(
 			exceededGroupUsages.map((usage) => notifyMemberOnGroupSharedBudgetReached(projectId, userId, usage)),
 		);
 	}
-	await assertProviderBudgetNotExceeded(projectId, provider, userId, memberUsage);
+	await assertProviderBudgetNotExceeded(projectId, provider, userId, memberUsage, project);
 	if (isMemberBudgetExceeded) {
 		throw new BudgetExceededError(buildMemberBudgetMessage(memberUsage));
 	}
@@ -191,8 +196,9 @@ async function assertProviderBudgetNotExceeded(
 	provider: LlmProvider,
 	userId: string | undefined,
 	memberUsage: MemberBudgetUsage | null,
+	project?: DBProject | null,
 ): Promise<void> {
-	const resolved = await resolveBudgetUsages(projectId, provider, userId, memberUsage);
+	const resolved = await resolveBudgetUsages(projectId, provider, userId, memberUsage, project);
 	if (!resolved) {
 		return;
 	}
@@ -327,8 +333,9 @@ async function resolveBudgetUsages(
 	provider: LlmProvider,
 	userId: string | undefined,
 	memberUsage: MemberBudgetUsage | null,
+	project?: DBProject | null,
 ): Promise<ResolvedBudget | null> {
-	const budgets = await getEffectiveProviderBudgets(projectId);
+	const budgets = await getEffectiveProviderBudgets(projectId, project);
 	const budget = budgets.find((b) => b.provider === provider);
 	if (!budget) {
 		return null;

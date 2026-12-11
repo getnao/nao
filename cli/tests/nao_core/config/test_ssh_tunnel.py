@@ -7,6 +7,7 @@ from paramiko import RSAKey
 from pydantic import ValidationError
 
 from nao_core.config.databases import ssh_tunnel
+from nao_core.config.databases.duckdb import DuckDBConfig
 from nao_core.config.databases.ssh_tunnel import SSHTunnelConfig, connect_through_ssh_tunnel
 
 
@@ -318,6 +319,20 @@ def test_parses_one_known_hosts_line():
 def test_rejects_invalid_or_multiple_host_key_lines(host_key: str):
     with pytest.raises(ValueError, match="SSH bastion host key|required"):
         ssh_tunnel._parse_ssh_host_key(host_key, "redshift")
+
+
+@pytest.mark.parametrize(
+    ("key_path", "expected"),
+    [("keys/id_ed25519", "{project}/keys/id_ed25519"), ("/keys/id_ed25519", "/keys/id_ed25519")],
+)
+def test_database_resolves_a_relative_key_file_against_its_project(tmp_path, key_path: str, expected: str):
+    database = DuckDBConfig(name="local", path=":memory:")
+    database._project_path = tmp_path.resolve()
+
+    tunnel = database._project_ssh_tunnel(_tunnel_config(ssh_private_key_path=key_path))
+
+    assert tunnel is not None
+    assert tunnel.ssh_private_key_path == expected.format(project=tmp_path.resolve())
 
 
 def _tunnel_config(**overrides: object) -> SSHTunnelConfig:

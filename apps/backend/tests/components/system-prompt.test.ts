@@ -689,3 +689,44 @@ describe('SystemPrompt personal skills', () => {
 		expect(markdown).not.toContain('Personal Skills');
 	});
 });
+
+describe('SystemPrompt cacheable prefix ordering', () => {
+	it('places mutable per-user sections after shared static rules and preloaded skills', () => {
+		const markdown = renderToMarkdown(
+			SystemPrompt({
+				timezone: 'America/New_York',
+				userRules: 'UNIQUE_PROJECT_RULE',
+				preloadedSkills: [
+					{
+						name: 'finance',
+						description: 'Finance',
+						location: '/agent/skills/finance.md',
+						content: 'UNIQUE_PRELOADED',
+					},
+				],
+				trustedStories: [
+					{
+						id: 's1',
+						title: 'UNIQUE_STORY',
+						author: 'Alice',
+						format: 'classic',
+						pinned: true,
+						certified: true,
+						updatedAt: '2026-03-01',
+					},
+				],
+				personalSkills: [{ name: 'my-skill', description: 'UNIQUE_PERSONAL_SKILL', body: 'body' }],
+				sandboxSecrets: [{ name: 'UNIQUE_SECRET', description: 'Secret' }],
+				memories: [{ id: 'm1', content: 'UNIQUE_MEMORY', category: 'global_rule' } as never],
+			}),
+		);
+
+		const lastStaticIdx = Math.max(markdown.indexOf('UNIQUE_PROJECT_RULE'), markdown.indexOf('UNIQUE_PRELOADED'));
+		expect(lastStaticIdx).toBeGreaterThan(0);
+		expect(markdown.indexOf("Today's date is")).toBeGreaterThan(lastStaticIdx);
+		expect(markdown.indexOf('UNIQUE_STORY')).toBeGreaterThan(lastStaticIdx);
+		expect(markdown.indexOf('UNIQUE_PERSONAL_SKILL')).toBeGreaterThan(lastStaticIdx);
+		expect(markdown.indexOf('UNIQUE_SECRET')).toBeGreaterThan(lastStaticIdx);
+		expect(markdown.indexOf('UNIQUE_MEMORY')).toBeGreaterThan(lastStaticIdx);
+	});
+});
