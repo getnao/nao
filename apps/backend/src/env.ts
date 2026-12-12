@@ -22,6 +22,37 @@ const optionalNonEmptyString = z
 	.optional()
 	.transform((value) => value?.trim() || undefined);
 
+const mcpServiceAuth = optionalNonEmptyString
+	.transform((value, context): unknown => {
+		if (value === undefined) {
+			return undefined;
+		}
+		try {
+			return JSON.parse(value) as unknown;
+		} catch {
+			context.addIssue({ code: 'custom', message: 'must be valid JSON' });
+			return z.NEVER;
+		}
+	})
+	.pipe(
+		z
+			.strictObject({
+				issuer: z.url({ protocol: /^https$/ }),
+				audience: z.string().min(1),
+				jwksUrl: z.url({ protocol: /^https$/ }),
+				subjects: z
+					.record(
+						z.string().min(1),
+						z.strictObject({
+							userId: z.string().min(1),
+							projectId: z.string().min(1),
+						}),
+					)
+					.refine((subjects) => Object.keys(subjects).length > 0, 'must map at least one subject'),
+			})
+			.optional(),
+	);
+
 const projectHostApprovals = z
 	.string()
 	.optional()
@@ -512,6 +543,9 @@ const baseRawEnvSchema = z.object({
 		.optional()
 		.transform((val) => val?.trim() || undefined)
 		.pipe(z.url({ message: 'MCP_PUBLIC_URL must be a valid URL' }).optional()),
+
+	/** Trusted issuer and local project bindings for MCP service tokens. */
+	MCP_SERVICE_AUTH: mcpServiceAuth,
 
 	/**
 	 * Whether unauthenticated OAuth dynamic client registration (POST /api/auth/oauth2/register) is
