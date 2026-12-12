@@ -61,6 +61,7 @@ export const wrappedRoutes = {
 		.mutation(({ ctx, input }) => generateOrgWrapped(ctx.organization.id, input.timeZone)),
 
 	getMemberDeck: wrappedAdminProcedure.input(z.object({ userId: z.string() })).query(async ({ ctx, input }) => {
+		await assertWrappedEnabled(ctx.organization, ctx.user.id);
 		const deck = await getMemberWrappedDeck(ctx.organization.id, input.userId);
 		if (!deck) {
 			throw new TRPCError({ code: 'NOT_FOUND', message: 'This member has no Wrapped this year.' });

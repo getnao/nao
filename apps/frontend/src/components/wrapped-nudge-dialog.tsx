@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react';
 import { ConfettiBurst } from '@/components/confetti-burst';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { useBranding } from '@/hooks/use-branding';
+import { useAppName, useBranding } from '@/hooks/use-branding';
 import { useLocalStorage } from '@/hooks/use-local-storage';
 import { cn } from '@/lib/utils';
 import { WRAPPED_ASSETS, WRAPPED_YEAR, wrappedMediaFilter, wrappedNudgeSeenStorage } from '@/lib/wrapped';
@@ -46,7 +46,7 @@ function WrappedNudgeDialog({ open, onClose }: { open: boolean; onClose: () => v
 		enabled: open,
 	});
 	const branding = useBranding();
-	const appName = (branding.enabled && branding.appName) || 'nao';
+	const appName = useAppName();
 	const mediaFilter = wrappedMediaFilter(branding.enabled ? branding.brandColor : null);
 	const messages = deck.data?.messages ?? 0;
 	const firstName = deck.data?.firstName;

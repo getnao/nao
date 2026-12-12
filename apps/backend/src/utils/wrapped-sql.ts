@@ -1,7 +1,10 @@
 const STRINGS_AND_COMMENTS = /'(?:[^']|'')*'|--[^\n]*|\/\*[\s\S]*?\*\//g;
-const FUNCTIONS_WITH_FROM = /\b(?:extract|substring|trim|position|overlay)\s*\([^()]*\)/gi;
-const TABLE_REFERENCE = /\b(?:from|join)\s+((?:[`"[]?[\w$-]+[`"\]]?\.){0,2}[`"[]?[\w$-]+[`"\]]?)/gi;
-const CTE_NAME = /(?:\bwith|,)\s*(?:recursive\s+)?([`"[]?\w+[`"\]]?)\s+as\s*\(/gi;
+const FUNCTIONS_WITH_FROM =
+	/\b(?:extract|substring|trim|position|overlay)\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)/gi;
+/** A name after from or join, unless a call follows it: `from generate_series(...)` or `join lateral (...)`. */
+const TABLE_REFERENCE =
+	/\b(?:from|join)\s+((?:[`"[]?[\w$-]+[`"\]]?\.){0,2}[`"[]?[\w$-]+[`"\]]?)(?![\w$.`"\]-]|\s*\()/gi;
+const CTE_NAME = /(?:\bwith|,)\s*(?:recursive\s+)?([`"[]?\w+[`"\]]?)(?:\s+|\s*\([^()]*\)\s*)as\s*\(/gi;
 const SNAKE_CASE_IDENTIFIER = /(?<![\w.$'"])((?:\w+\.)?([a-z][a-z0-9]*(?:_[a-z0-9]+)+))\b(?!\s*\()/g;
 const ALIAS = /\bas\s+([a-z_]\w*)/g;
 const NOT_COLUMNS = new Set(['date_trunc', 'current_date', 'current_timestamp', 'row_number', 'information_schema']);

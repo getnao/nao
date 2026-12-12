@@ -40,7 +40,7 @@ export interface MemberWrappedInputs {
 /** The org inputs indexed once, so building hundreds of decks does not scan the whole org for each. */
 export interface OrgActivity extends OrgWrappedInputs {
 	promptsByUser: Map<string, ActivityPrompt[]>;
-	callsByChat: Map<string, ToolCall[]>;
+	callsByUser: Map<string, ToolCall[]>;
 	tablesByOwner: Map<string, string[]>;
 	tokensByUser: Map<string, number>;
 }
@@ -86,16 +86,10 @@ const MAX_TITLE_LENGTH = 34;
 
 export function indexOrgActivity(inputs: OrgWrappedInputs): OrgActivity {
 	const chatOwners = ownerOfEachChat(inputs.prompts);
-	const tablesByOwner = new Map<string, string[]>();
-	for (const call of inputs.toolCalls) {
-		const owner = chatOwners.get(call.chatId);
-		const sql = call.toolName === 'execute_sql' ? readString(call.toolInput, 'sql_query') : null;
-		if (owner && sql) {
-			const tables = tablesByOwner.get(owner) ?? [];
-			tables.push(...extractTables(sql));
-			tablesByOwner.set(owner, tables);
-		}
-	}
+	const callsByUser = groupBy(inputs.toolCalls, (call) => call.userId);
+	const tablesByOwner = new Map(
+		[...callsByUser].map(([userId, calls]) => [userId, sqlTexts(calls).flatMap(extractTables)]),
+	);
 	const tokensByUser = new Map<string, number>();
 	for (const chat of inputs.chatTokens) {
 		const owner = chatOwners.get(chat.chatId) ?? chat.userId;
@@ -104,7 +98,7 @@ export function indexOrgActivity(inputs: OrgWrappedInputs): OrgActivity {
 	return {
 		...inputs,
 		promptsByUser: groupBy(inputs.prompts, (prompt) => prompt.userId),
-		callsByChat: groupBy(inputs.toolCalls, (call) => call.chatId),
+		callsByUser,
 		tablesByOwner,
 		tokensByUser,
 	};
@@ -112,8 +106,7 @@ export function indexOrgActivity(inputs: OrgWrappedInputs): OrgActivity {
 
 export function assembleWrappedDeck(org: OrgActivity, member: MemberWrappedInputs): WrappedDeck {
 	const myPrompts = org.promptsByUser.get(member.userId) ?? [];
-	const myChatIds = new Set(myPrompts.map((prompt) => prompt.chatId));
-	const myCalls = [...myChatIds].flatMap((chatId) => org.callsByChat.get(chatId) ?? []);
+	const myCalls = org.callsByUser.get(member.userId) ?? [];
 	const mySql = sqlTexts(myCalls);
 	const tables = rankCounts(mySql.flatMap(extractTables));
 	const moments = myPrompts.map((prompt) => localMoment(prompt.createdAt, org.timeZone));
@@ -155,8 +148,7 @@ export function measureMember(
 	signals: MemberSignals,
 ): PersonalityMeasure {
 	const prompts = org.promptsByUser.get(userId) ?? [];
-	const chatIds = new Set(prompts.map((prompt) => prompt.chatId));
-	const calls = [...chatIds].flatMap((chatId) => org.callsByChat.get(chatId) ?? []);
+	const calls = org.callsByUser.get(userId) ?? [];
 	return measurePersonality(
 		{
 			userId,

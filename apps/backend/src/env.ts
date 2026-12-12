@@ -703,6 +703,10 @@ const envSchema = rawEnvSchema
 		message:
 			'MCP_REFRESH_TOKEN_TTL must be greater than MCP_ACCESS_TOKEN_TTL so refresh tokens outlive access tokens',
 		path: ['MCP_REFRESH_TOKEN_TTL'],
+	})
+	.refine((e) => !e.WRAPPED_SNAPSHOT_PATH || e.MODE === 'dev', {
+		message: 'WRAPPED_SNAPSHOT_PATH serves one deck to every member, so it only works with MODE=dev',
+		path: ['WRAPPED_SNAPSHOT_PATH'],
 	});
 
 const result = envSchema.safeParse(process.env);

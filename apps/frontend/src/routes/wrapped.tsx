@@ -51,9 +51,11 @@ function WrappedPage() {
 	}, [member]);
 
 	const summaryData = summary.data;
+	// The deck takes the first one it is sent: after an organization switch, wait for the refetch, not the cached deck.
+	const deckData = deck.isFetching ? undefined : deck.data;
 	const initialDeck = useMemo(
-		() => (deck.data && summaryData && !deck.data.summary ? { ...deck.data, summary: summaryData } : deck.data),
-		[deck.data, summaryData],
+		() => (deckData && summaryData && !deckData.summary ? { ...deckData, summary: summaryData } : deckData),
+		[deckData, summaryData],
 	);
 	const isSummaryPending = summary.isEnabled && !summary.isSettled;
 
@@ -93,7 +95,7 @@ function WrappedPage() {
 				</div>
 			) : (
 				<>
-					{!deck.data && (
+					{!deckData && (
 						<div className='absolute inset-0 flex items-center justify-center'>
 							<Spinner />
 						</div>
@@ -119,13 +121,15 @@ function useOwnDeck(enabled: boolean) {
 		...trpc.wrapped.getDeck.queryOptions({ timeZone }, { staleTime: Infinity }),
 		enabled: enabled && availability.data?.hasDeck === true,
 	});
-	const notice = !availability.data
-		? null
-		: !availability.data.enabled
-			? 'Wrapped is turned off for your organization.'
-			: !availability.data.hasDeck
-				? 'You have no Wrapped this year: it covers the members who used nao before this month.'
-				: null;
+	const notice = availability.isError
+		? `Wrapped could not be loaded: ${availability.error.message}`
+		: !availability.data
+			? null
+			: !availability.data.enabled
+				? 'Wrapped is turned off for your organization.'
+				: !availability.data.hasDeck
+					? 'You have no Wrapped this year: it covers the members who used nao before this month.'
+					: null;
 	return { deck, notice };
 }
 
@@ -141,7 +145,7 @@ function useOwnSummary(enabled: boolean) {
 	});
 	return {
 		isEnabled: enabled,
-		isSettled: summary.isSuccess || summary.isError,
+		isSettled: !summary.isFetching && (summary.isSuccess || summary.isError),
 		data: summary.data ?? null,
 	};
 }

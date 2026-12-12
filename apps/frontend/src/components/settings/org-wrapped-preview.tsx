@@ -14,7 +14,7 @@ export function OrgWrappedPreview() {
 	return (
 		<SettingsCard
 			title='Wrapped preview (dev)'
-			description='Headline numbers, top word and politeness meter of every member, from January 2026 to the end of last month. Frozen shows the months a member’s saved deck counts.'
+			description='Headline numbers, top word and politeness meter of every member who wrote a prompt, from January 2026 to the end of last month. Frozen shows the months a member’s saved deck counts.'
 			action={
 				<Button variant='secondary' size='sm' onClick={() => wrapped.refetch()} disabled={wrapped.isFetching}>
 					{wrapped.isFetching ? 'Computing...' : 'Compute'}

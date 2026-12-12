@@ -15,6 +15,7 @@ import {
 	listOrgPromptSenders,
 	listOrgStoryViews,
 	listOrgWrappedStats,
+	listToolCalls,
 	saveWrappedDecks,
 	saveWrappedSummary,
 } from '../../src/queries/wrapped.queries';
@@ -122,10 +123,12 @@ describe('org Wrapped stats', () => {
 			source: 'contextRecommendations',
 		});
 		await insertPrompt({ parts: ['look'], chatId: 'stats-glance', createdAt: at(0) });
+		await insertPrompt({ parts: ['join'], chatId: 'stats-deep-dive', senderUserId: VIEWER_ID, createdAt: at(30) });
 
 		await insertToolCall('stats-deep-dive', 'output-available', at(1));
 		await insertToolCall('stats-deep-dive', 'output-available', at(21));
 		await insertToolCall('stats-deep-dive', 'output-error', at(22));
+		await insertToolCall('stats-deep-dive', 'output-available', at(31));
 		await insertToolCall('stats-quick', 'output-available', new Date(WINDOW.end.getTime() + 1));
 		for (const minute of [1, 2, 3]) {
 			await insertToolCall('stats-glance', 'output-available', at(minute));
@@ -142,17 +145,23 @@ describe('org Wrapped stats', () => {
 				conversations: 2,
 				sqlQueries: 2,
 				hours: 1,
-				topPct: { messages: 50, sqlQueries: 100, hours: 50, conversations: 50 },
+				topPct: { messages: 50, sqlQueries: 100, hours: 100, conversations: 100 },
 			},
 			{
 				userId: VIEWER_ID,
-				messages: 1,
-				conversations: 1,
-				sqlQueries: 3,
-				hours: 0,
+				messages: 2,
+				conversations: 2,
+				sqlQueries: 4,
+				hours: 1,
 				topPct: { messages: 100, sqlQueries: 50, hours: 100, conversations: 100 },
 			},
 		]);
+	});
+
+	it('credits each tool call of a shared chat to the member whose prompt started the turn', async () => {
+		const calls = await listToolCalls(['stats-deep-dive'], ['execute_sql'], WINDOW);
+
+		expect(calls.map((call) => call.userId).sort()).toEqual([ANALYST_ID, ANALYST_ID, VIEWER_ID]);
 	});
 
 	it.each([

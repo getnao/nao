@@ -790,23 +790,23 @@ const TOP_BY = { messages: "messages sent", sqlQueries: "SQL queries run", hours
 /* rank chart: members sorted by activity, the ones you beat lit as a trail behind you, the top P% still ahead */
 const climbBars = (P, n) => { const at = Math.round((1 - P / 100) * (n - 1));
   return { at, h: Array.from({ length: n }, (_, i) => .08 + .92 * Math.pow((i + 1) / n, 1.5)) }; };
-const behindAxis = (P) => `<p class="t2-ax r" style="--d:11"><span>${100 - P}% of ${APP} users behind you</span><span>more ${TOP_BY[DATA.topBy] ?? TOP_BY.messages} →</span></p>`;
+const behindAxis = (P) => `<p class="t2-ax r" style="--d:11"><span>${100 - P}% of your team behind you</span><span>more ${TOP_BY[DATA.topBy] ?? TOP_BY.messages} →</span></p>`;
 const topHero = () => { const P = DATA.topPct, big = `<div class="t2-p num" style="--d:3">${odo(P)}<span class="pc r" style="--d:6">%</span></div>`;
-  if (TOPV === "dots") return `<p class="t2-k r" style="--d:2">You're in the top</p>${big}<p class="t2-s sub r" style="--d:7">of ${APP} users this year</p>
+  if (TOPV === "dots") return `<p class="t2-k r" style="--d:2">You're in the top</p>${big}<p class="t2-s sub r" style="--d:7">of your team this year</p>
     <div class="t2-dots" aria-hidden="true">${Array.from({ length: 100 }, (_, i) => `<i class="${i >= 100 - P ? "on" : ""}" style="--t:${i}"></i>`).join("")}</div>
-    <p class="t2-leg r" style="--d:11"><span>1 dot = 1% of ${APP} users</span><b>${P} of them are you</b></p>`;
+    <p class="t2-leg r" style="--d:11"><span>1 dot = 1% of your team</span><b>${P} of them are you</b></p>`;
   if (TOPV === "climb") { const { h, at } = climbBars(P, 30);
-    return `<p class="t2-k r" style="--d:2">You're in the top</p>${big}<p class="t2-s sub r" style="--d:7">of ${APP} users this year</p>
+    return `<p class="t2-k r" style="--d:2">You're in the top</p>${big}<p class="t2-s sub r" style="--d:7">of your team this year</p>
     <div class="t2-bars climb" style="--you:${h[at].toFixed(3)};--at:${at};--n:${h.length}" aria-hidden="true">${h.map((v, i) => `<i class="${i === at ? "you" : i > at ? "ahead" : ""}" style="--h:${v.toFixed(3)};--t:${i};--k:${(i / Math.max(1, at)).toFixed(3)}"></i>`).join("")}<span class="t2-you r" style="--d:13">You</span></div>
     ${behindAxis(P)}`; }
-  if (TOPV === "ruler") return `<p class="t2-k r" style="--d:2">You're in the top</p>${big}<p class="t2-s sub r" style="--d:7">of ${APP} users this year</p>
+  if (TOPV === "ruler") return `<p class="t2-k r" style="--d:2">You're in the top</p>${big}<p class="t2-s sub r" style="--d:7">of your team this year</p>
     <div class="ruler" style="--p:${100 - P}"><div class="tk" aria-hidden="true">${Array.from({ length: 41 }, (_, i) => `<i class="${i % 10 ? "" : "M"}"></i>`).join("")}</div>
       <div class="tr"><b></b></div><span class="th"></span><span class="you r" style="--d:14">You · ${100 - P}th percentile</span>
       <p class="lb r" style="--d:9"><span>0</span><span>50</span><span>100</span></p></div>`;
   return `<div class="top-ring"><svg viewBox="0 0 100 100" aria-hidden="true"><circle class="disk" cx="50" cy="50" r="50"/><circle class="arc" cx="50" cy="50" r="42" pathLength="1"/></svg></div>
       <p class="top-k r" style="--d:3">Top</p>
       <div class="top-p num" style="--d:3">${odo(P)}<span class="pc r" style="--d:6">%</span></div>
-      <p class="top-s sub r" style="--d:7">of ${APP} users this year</p>`; };
+      <p class="top-s sub r" style="--d:7">of your team this year</p>`; };
 /* heatmap cell colour: dim ink → brand violet, the peak cell is white */
 const heatColor = v => v >= 1 ? "#f1efff" : `rgb(${[40, 37, 72].map((c, i) => Math.round(c + (ACCENT[i] - c) * v)).join(",")})`;
 /* a polyline chart: values → svg (stretched) + a dot on the highlighted point (HTML, so it stays round) */

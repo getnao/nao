@@ -3,6 +3,7 @@ import { and, asc, count, eq, gte, inArray, isNotNull, isNull, lt, or, sql, type
 import s from '../db/abstractSchema';
 import { db } from '../db/db';
 import dbConfig, { Dialect } from '../db/dbConfig';
+import { runStepsInTransaction, write } from '../db/query-steps';
 import type { MessageSource } from '../types/chat';
 import {
 	EMPTY_MEMBER_SIGNALS,
@@ -29,6 +30,12 @@ const ACTIVITY_SOURCES: MessageSource[] = [...HUMAN_PROMPT_SOURCES, 'mcp'];
 
 const SESSION_GAP_MS = 30 * 60_000;
 const READING_MINUTES_PER_PROMPT = 5;
+/** Who asked for a message of a chat joined to its chat: the sender of the chat's last user message at that time. */
+const TURN_SENDER_EXPR = sql<string>`(
+	select coalesce(prompt.sender_user_id, ${s.chat.userId}) from chat_message as prompt
+	where prompt.chat_id = ${s.chatMessage.chatId} and prompt.role = 'user' and prompt.created_at <= ${s.chatMessage.createdAt}
+	order by prompt.created_at desc limit 1
+)`;
 
 export interface PromptWindow {
 	start: Date;
@@ -44,6 +51,8 @@ export interface ActivityPrompt {
 
 export interface ToolCall {
 	chatId: string;
+	/** The member whose prompt started the turn: in a shared chat, each member gets only their own turns' calls. */
+	userId: string;
 	toolName: string;
 	toolInput: unknown;
 }
@@ -107,14 +116,12 @@ export const listOrgWrappedStats = async (orgId: string, window: PromptWindow): 
 			.from(gaps)
 			.groupBy(sql`${gaps.userId}`),
 	);
-	const chatSqlQueries = db.$with('wrapped_chat_sql_queries').as(
+	const sqlCalls = db.$with('wrapped_sql_calls').as(
 		db
-			.select({
-				chatId: sql<string>`${s.chatMessage.chatId}`.as('sql_chat_id'),
-				queries: sql<number>`count(*)`.as('chat_queries'),
-			})
+			.select({ userId: sql<string>`${TURN_SENDER_EXPR}`.as('sql_user_id') })
 			.from(s.messagePart)
 			.innerJoin(s.chatMessage, eq(s.messagePart.messageId, s.chatMessage.id))
+			.innerJoin(s.chat, eq(s.chatMessage.chatId, s.chat.id))
 			.where(
 				and(
 					inArray(s.chatMessage.chatId, db.select({ chatId: prompts.chatId }).from(prompts)),
@@ -124,20 +131,16 @@ export const listOrgWrappedStats = async (orgId: string, window: PromptWindow): 
 					gte(s.chatMessage.createdAt, window.start),
 					lt(s.chatMessage.createdAt, window.end),
 				),
-			)
-			.groupBy(s.chatMessage.chatId),
+			),
 	);
 	const memberSqlQueries = db.$with('wrapped_member_sql_queries').as(
 		db
 			.select({
-				userId: sql<string>`member_chats.user_id`.as('sql_user_id'),
-				queries: sql<number>`sum(${chatSqlQueries.queries})`.as('member_queries'),
+				userId: sql<string>`${sqlCalls.userId}`.as('sql_member_id'),
+				queries: sql<number>`count(*)`.as('member_queries'),
 			})
-			.from(
-				sql`(select distinct ${prompts.userId} as user_id, ${prompts.chatId} as chat_id from ${prompts}) as member_chats`,
-			)
-			.innerJoin(chatSqlQueries, sql`${chatSqlQueries.chatId} = member_chats.chat_id`)
-			.groupBy(sql`member_chats.user_id`),
+			.from(sqlCalls)
+			.groupBy(sql`${sqlCalls.userId}`),
 	);
 	const members = db.$with('wrapped_members').as(
 		db
@@ -166,7 +169,7 @@ export const listOrgWrappedStats = async (orgId: string, window: PromptWindow): 
 	);
 
 	const rows = await db
-		.with(prompts, gaps, activeTime, chatSqlQueries, memberSqlQueries, members, memberStats)
+		.with(prompts, gaps, activeTime, sqlCalls, memberSqlQueries, members, memberStats)
 		.select({
 			userId: memberStats.userId,
 			messages: sql`${memberStats.messages}`.mapWith(Number),
@@ -301,14 +304,14 @@ export const deleteWrappedDecks = async (orgId: string, year: number): Promise<v
 	await db.delete(s.wrappedDeck).where(and(eq(s.wrappedDeck.orgId, orgId), eq(s.wrappedDeck.year, year)));
 };
 
-export const saveWrappedDecks = async (decks: StoredWrappedDeck[]): Promise<void> => {
-	for (let start = 0; start < decks.length; start += 200) {
-		await db
-			.insert(s.wrappedDeck)
-			.values(decks.slice(start, start + 200))
-			.onConflictDoNothing();
-	}
-};
+/** In one transaction: a freeze that fails halfway saves no deck, so the next request freezes the org again. */
+export const saveWrappedDecks = async (decks: StoredWrappedDeck[]): Promise<void> =>
+	runStepsInTransaction(function* () {
+		for (let start = 0; start < decks.length; start += 200) {
+			const batch = decks.slice(start, start + 200);
+			yield* write((executor) => executor.insert(s.wrappedDeck).values(batch).onConflictDoNothing());
+		}
+	});
 
 export const listOrgPromptSenders = async (orgId: string, window: PromptWindow): Promise<string[]> => {
 	const rows = await db
@@ -361,11 +364,13 @@ export const listToolCalls = async (
 		db
 			.select({
 				chatId: s.chatMessage.chatId,
+				userId: TURN_SENDER_EXPR,
 				toolName: s.messagePart.toolName,
 				toolInput: s.messagePart.toolInput,
 			})
 			.from(s.messagePart)
 			.innerJoin(s.chatMessage, eq(s.messagePart.messageId, s.chatMessage.id))
+			.innerJoin(s.chat, eq(s.chatMessage.chatId, s.chat.id))
 			.where(
 				and(
 					inArray(s.chatMessage.chatId, batch),

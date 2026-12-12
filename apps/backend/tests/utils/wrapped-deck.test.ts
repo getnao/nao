@@ -104,11 +104,16 @@ function orgInputs(): OrgWrappedInputs {
 			prompt(COLLEAGUE, 'sam-chat', '2026-02-01T10:00:00Z', 'web'),
 		],
 		toolCalls: [
-			sql('investigation', 'select * from analytics.fct_orders'),
-			sql('investigation', 'select * from fct_orders join dim_customers using (customer_id)'),
-			sql('quick', 'select count(*) from stg_payments'),
-			sql('sam-chat', 'select * from fct_orders'),
-			{ chatId: 'quick', toolName: 'display_chart', toolInput: { chart_type: 'bar', title: 'Orders' } },
+			sql(ME, 'investigation', 'select * from analytics.fct_orders'),
+			sql(ME, 'investigation', 'select * from fct_orders join dim_customers using (customer_id)'),
+			sql(ME, 'quick', 'select count(*) from stg_payments'),
+			sql(COLLEAGUE, 'sam-chat', 'select * from fct_orders'),
+			{
+				chatId: 'quick',
+				userId: ME,
+				toolName: 'display_chart',
+				toolInput: { chart_type: 'bar', title: 'Orders' },
+			},
 		],
 		chatTokens: [
 			{ chatId: 'investigation', userId: ME, tokens: 1_000 },
@@ -131,6 +136,6 @@ function prompt(userId: string, chatId: string, at: string, source: ActivityProm
 	return { userId, chatId, createdAt: new Date(at), source };
 }
 
-function sql(chatId: string, query: string): ToolCall {
-	return { chatId, toolName: 'execute_sql', toolInput: { sql_query: query } };
+function sql(userId: string, chatId: string, query: string): ToolCall {
+	return { chatId, userId, toolName: 'execute_sql', toolInput: { sql_query: query } };
 }
