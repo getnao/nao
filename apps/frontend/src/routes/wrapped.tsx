@@ -146,7 +146,7 @@ function useOwnSummary(enabled: boolean) {
 	return {
 		isEnabled: enabled,
 		isSettled: !summary.isFetching && (summary.isSuccess || summary.isError),
-		data: summary.data ?? null,
+		data: summary.isFetching ? null : (summary.data ?? null),
 	};
 }
 
