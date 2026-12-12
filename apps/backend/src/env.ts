@@ -182,6 +182,8 @@ const baseRawEnvSchema = z.object({
 	MODE: z.enum(['dev', 'prod', 'test']).default('dev'),
 
 	DB_URI: z.string().default('sqlite:./db.sqlite'),
+	/** Dev preview: serve the Wrapped deck from this JSON file instead of computing it from the database. */
+	WRAPPED_SNAPSHOT_PATH: z.string().optional(),
 	DB_SSL: z
 		.enum(['true', 'false'])
 		.optional()

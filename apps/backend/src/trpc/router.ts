@@ -55,6 +55,7 @@ import { router } from './trpc';
 import { usageRoutes } from './usage.routes';
 import { userRoutes } from './user.routes';
 import { userGroupRoutes } from './user-group.routes';
+import { wrappedRoutes } from './wrapped.routes';
 
 export const trpcRouter = router({
 	analyticsEvent: analyticsEventRoutes,
@@ -96,6 +97,7 @@ export const trpcRouter = router({
 	usage: usageRoutes,
 	user: userRoutes,
 	userGroup: userGroupRoutes,
+	wrapped: wrappedRoutes,
 	memory: memoryRoutes,
 	notification: notificationRoutes,
 	onboarding: onboardingRoutes,

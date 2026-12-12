@@ -149,6 +149,7 @@ import {
 import type { StoredUserPreferences } from '../types/usage';
 import { USER_SKILL_SHARE_STATUSES } from '../types/user-skill';
 import type { WarehouseProvider } from '../types/warehouse';
+import type { WrappedDeck, WrappedSummary } from '../types/wrapped';
 import { pgEncryptedText } from './encrypted-text';
 
 export const user = pgTable('user', {
@@ -274,6 +275,8 @@ export const organization = pgTable('organization', {
 	license: text('license'),
 	twoFactorRequired: boolean('two_factor_required').default(false).notNull(),
 	twoFactorEmailCodes: boolean('two_factor_email_codes').default(true).notNull(),
+	/** Admins of an Enterprise-licensed instance can turn the yearly Wrapped off; without a license it stays on. */
+	wrappedEnabled: boolean('wrapped_enabled').default(true).notNull(),
 	/** Set from the cloud backoffice: the organization is hidden and every background run stops. */
 	deactivatedAt: timestamp('deactivated_at'),
 
@@ -2742,4 +2745,25 @@ export const agentStreamChunk = pgTable(
 		createdAt: timestamp('created_at').defaultNow().notNull(),
 	},
 	(t) => [primaryKey({ columns: [t.streamId, t.seq] }), index('agent_stream_chunk_createdAt_idx').on(t.createdAt)],
+);
+
+/** Each member's Wrapped, frozen the first time they open it so their numbers never move afterwards. */
+export const wrappedDeck = pgTable(
+	'wrapped_deck',
+	{
+		orgId: text('org_id')
+			.notNull()
+			.references(() => organization.id, { onDelete: 'cascade' }),
+		userId: text('user_id')
+			.notNull()
+			.references(() => user.id, { onDelete: 'cascade' }),
+		year: integer('year').notNull(),
+		/** The deck counts activity up to this date, excluded: the end of the last full month when it was opened. */
+		windowEnd: timestamp('window_end').notNull(),
+		deck: jsonb('deck').$type<WrappedDeck>().notNull(),
+		/** Written once, when the member first opens their own Wrapped. */
+		summary: jsonb('summary').$type<WrappedSummary>(),
+		createdAt: timestamp('created_at').defaultNow().notNull(),
+	},
+	(t) => [primaryKey({ columns: [t.orgId, t.userId, t.year] })],
 );

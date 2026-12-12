@@ -12,6 +12,7 @@ import { lucideIconQueryOptions } from '@/components/lucide-icon-by-name';
 import { PageLoader } from '@/components/page-loader';
 import { Sidebar } from '@/components/sidebar';
 import { TrialStartedDialogController } from '@/components/trial-started-dialog';
+import { WrappedNudgeDialogController } from '@/components/wrapped-nudge-dialog';
 import { CommandMenuCallbackProvider, useCommandMenuCallback } from '@/contexts/command-menu-callback';
 import { SidebarProvider, useSidebar } from '@/contexts/sidebar';
 import { useTheme } from '@/contexts/theme.provider';
@@ -66,6 +67,7 @@ function SidebarLayoutContent() {
 			<CommandMenu onOpenKeyboardShortcuts={() => setKeyboardShortcutsOpen(true)} />
 			<KeyboardShortcutsDialog open={keyboardShortcutsOpen} onOpenChange={setKeyboardShortcutsOpen} />
 			<TrialStartedDialogController />
+			<WrappedNudgeDialogController />
 			<GithubStarPrompt />
 			<AppIssueReporter />
 			<div className='flex min-h-0 min-w-0 flex-1 flex-col'>

@@ -122,3 +122,10 @@ export async function requireAutomationsEnabled() {
 		throw redirect({ to: '/' });
 	}
 }
+
+export async function requireOrganizationAdmin() {
+	const organization = await queryClient.ensureQueryData(trpc.organization.get.queryOptions());
+	if (organization.role !== 'admin') {
+		throw redirect({ to: '/settings/account' });
+	}
+}

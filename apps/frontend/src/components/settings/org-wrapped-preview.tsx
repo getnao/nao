@@ -9,12 +9,12 @@ export function OrgWrappedPreview() {
 	const wrapped = useQuery({ ...trpc.organization.previewWrapped.queryOptions(), enabled: false });
 	const members = useQuery(trpc.organization.getMembers.queryOptions());
 	const memberNames = new Map(members.data?.map((member) => [member.id, member.name || member.email]));
-	const rows = [...(wrapped.data ?? [])].sort((a, b) => b.politeness.score - a.politeness.score);
+	const rows = [...(wrapped.data ?? [])].sort((a, b) => b.stats.messages - a.stats.messages);
 
 	return (
 		<SettingsCard
 			title='Wrapped preview (dev)'
-			description='Top word and politeness meter of every member, computed from their 2026 prompts.'
+			description='Headline numbers, top word and politeness meter of every member, from January 2026 to the end of last month. Frozen shows the months a member’s saved deck counts.'
 			action={
 				<Button variant='secondary' size='sm' onClick={() => wrapped.refetch()} disabled={wrapped.isFetching}>
 					{wrapped.isFetching ? 'Computing...' : 'Compute'}
@@ -32,6 +32,12 @@ export function OrgWrappedPreview() {
 						<TableHeader>
 							<TableRow>
 								<TableHead>Member</TableHead>
+								<TableHead>Messages</TableHead>
+								<TableHead>Chats</TableHead>
+								<TableHead>SQL queries</TableHead>
+								<TableHead>Hours</TableHead>
+								<TableHead>Top %</TableHead>
+								<TableHead>Frozen</TableHead>
 								<TableHead>Top word</TableHead>
 								<TableHead>Score</TableHead>
 								<TableHead>Nicer than</TableHead>
@@ -41,9 +47,17 @@ export function OrgWrappedPreview() {
 							</TableRow>
 						</TableHeader>
 						<TableBody>
-							{rows.map(({ userId, topWord, politeness }) => (
+							{rows.map(({ userId, topWord, politeness, stats, frozenWindowEnd }) => (
 								<TableRow key={userId}>
 									<TableCell>{memberNames.get(userId) ?? userId}</TableCell>
+									<TableCell>{stats.messages}</TableCell>
+									<TableCell>{stats.conversations}</TableCell>
+									<TableCell>{stats.sqlQueries}</TableCell>
+									<TableCell>{stats.hours}</TableCell>
+									<TableCell>{bestRank(stats.topPct)}</TableCell>
+									<TableCell>
+										{frozenWindowEnd ? `Jan–${lastCountedMonth(frozenWindowEnd)}` : '—'}
+									</TableCell>
 									<TableCell>{topWord ? `${topWord.word} (${topWord.count})` : '—'}</TableCell>
 									<TableCell>{politeness.score.toFixed(1)}</TableCell>
 									<TableCell>
@@ -63,4 +77,14 @@ export function OrgWrappedPreview() {
 			) : null}
 		</SettingsCard>
 	);
+}
+
+/** The deck shows the member's best rank: the lowest top % across the metrics, ties going to the first listed. */
+function bestRank(topPct: Record<string, number>): string {
+	const [metric, percent] = Object.entries(topPct).reduce((best, entry) => (entry[1] < best[1] ? entry : best));
+	return `${Math.max(1, percent)}% · ${metric}`;
+}
+
+function lastCountedMonth(windowEnd: Date): string {
+	return new Date(windowEnd.getTime() - 1).toLocaleString('en-US', { month: 'short', timeZone: 'UTC' });
 }

@@ -7,6 +7,8 @@ import tseslint from 'typescript-eslint';
 import rootConfig from '../../eslint.config.js';
 
 export default [
+	// The Wrapped deck is a standalone page with vendored three.js and GSAP builds.
+	{ ignores: ['public/wrapped-deck/**'] },
 	...rootConfig,
 	...tanstackConfig,
 	// @tanstack/eslint-config enables type-aware rules (parserOptions.project=true)
