@@ -147,12 +147,12 @@ describe('queue and steer', () => {
 
 		await page.locator('.prompt-input').click();
 		await page.keyboard.type('Only count the completed ones');
-		const steerAccepted = page.waitForResponse((response) => response.url().includes('chat.steer'));
+		await recordResponseText(page, 'chat.steer');
 		await page.keyboard.down(MODIFIER_KEY);
 		await page.keyboard.press('Enter');
 		await page.keyboard.up(MODIFIER_KEY);
 		await page.waitForSelector('::-p-text(1 steering)');
-		expect(await (await steerAccepted).text()).toContain('"accepted":true');
+		expect(await readRecordedResponseText(page)).toContain('"accepted":true');
 		held.release();
 
 		await page.waitForSelector('::-p-text(Steered mid-answer)');
@@ -160,6 +160,46 @@ describe('queue and steer', () => {
 		expect(await page.$('::-p-text(There are 99 orders.)')).toBeNull();
 	});
 });
+
+/**
+ * Records, in the page, the body of the next response whose URL contains `urlPart`. tRPC aborts its streamed batch
+ * once it parsed every result, so the body is read chunk by chunk and kept up to the abort: over CDP, or with
+ * `text()`, it is lost at random.
+ */
+async function recordResponseText(page: Page, urlPart: string): Promise<void> {
+	await page.evaluate((part) => {
+		const originalFetch = window.fetch;
+		const recorded = Promise.withResolvers<string>();
+		Object.assign(window, { recordedResponseText: recorded.promise });
+		window.fetch = async (...args) => {
+			const response = await originalFetch(...args);
+			const url = args[0] instanceof Request ? args[0].url : String(args[0]);
+			if (url.includes(part) && response.body) {
+				window.fetch = originalFetch;
+				void readUntilAborted(response.clone().body!).then(recorded.resolve);
+			}
+			return response;
+		};
+
+		async function readUntilAborted(body: ReadableStream<Uint8Array>): Promise<string> {
+			const reader = body.getReader();
+			const decoder = new TextDecoder();
+			let text = '';
+			try {
+				for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+					text += decoder.decode(chunk.value, { stream: true });
+				}
+			} catch {
+				return text;
+			}
+			return text;
+		}
+	}, urlPart);
+}
+
+async function readRecordedResponseText(page: Page): Promise<string> {
+	return page.evaluate(() => (window as unknown as { recordedResponseText: Promise<string> }).recordedResponseText);
+}
 
 function lastAgentRequest() {
 	const request = stack.llm.agentRequests.at(-1);

@@ -80,7 +80,7 @@ describe('renaming', () => {
 		const { page } = browser;
 		const chatId = await openNewChat(page);
 
-		await page.hover(`a[href="/${chatId}"]`);
+		await page.locator(`a[href="/${chatId}"]`).hover();
 		await page.locator(`a[href="/${chatId}"] button`).click();
 		await page.locator('[role="menuitem"]::-p-text(Rename)').click();
 		await waitForSelectedTitle(page);
@@ -136,12 +136,16 @@ describe('sharing', () => {
 	});
 });
 
-/** Signs the owner in and opens a new chat with a short answer, once its title is generated. */
+/**
+ * Signs the owner in and opens a new chat with a short answer, once its title is generated and its header settled: the
+ * overview pill appears with the context usage and pushes the header buttons aside.
+ */
 async function openNewChat(page: Page): Promise<string> {
 	const { chatId } = await ownerClient.ask({ text: 'A private question' });
 	await signInThroughLoginPage(page, stack.server.baseUrl, owner);
 	await page.goto(`${stack.server.baseUrl}/${chatId}`);
 	await page.waitForSelector(`input[value="${GENERATED_TITLE}"]`);
+	await page.waitForSelector('[aria-label^="Overview"]');
 	return chatId;
 }
 
