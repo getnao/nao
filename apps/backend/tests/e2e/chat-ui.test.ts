@@ -80,7 +80,7 @@ describe('renaming', () => {
 		const { page } = browser;
 		const chatId = await openNewChat(page);
 
-		await page.hover(`a[href="/${chatId}"]`);
+		await page.locator(`a[href="/${chatId}"]`).hover();
 		await page.locator(`a[href="/${chatId}"] button`).click();
 		await page.locator('[role="menuitem"]::-p-text(Rename)').click();
 		await waitForSelectedTitle(page);
@@ -136,16 +136,15 @@ describe('sharing', () => {
 	});
 });
 
-/** Signs the owner in and opens a new chat with a short answer, once its title is generated. */
 async function openNewChat(page: Page): Promise<string> {
 	const { chatId } = await ownerClient.ask({ text: 'A private question' });
 	await signInThroughLoginPage(page, stack.server.baseUrl, owner);
 	await page.goto(`${stack.server.baseUrl}/${chatId}`);
 	await page.waitForSelector(`input[value="${GENERATED_TITLE}"]`);
+	await page.waitForSelector('[aria-label^="Overview"]');
 	return chatId;
 }
 
-/** Shares the open chat with the project, or with the named people only, and returns the copied link. */
 async function shareOpenChat(page: Page, ...peopleNames: string[]): Promise<string> {
 	await page
 		.browserContext()
@@ -162,7 +161,6 @@ async function shareOpenChat(page: Page, ...peopleNames: string[]): Promise<stri
 	return page.evaluate(() => navigator.clipboard.readText());
 }
 
-/** Waits until the focused title input has its whole text selected, so typing replaces it. */
 async function waitForSelectedTitle(page: Page): Promise<void> {
 	await page.waitForFunction(
 		(title) => {
@@ -188,13 +186,11 @@ async function openAs(user: E2eMember, link: string): Promise<Page> {
 	return page;
 }
 
-/** The x-axis labels, and each bar's height relative to the tallest, rounded to two decimals. */
 const ORDERS_BY_STATUS_CHART = {
 	labels: ['Completed', 'Placed', 'Return Pending', 'Returned', 'Shipped'],
 	relativeHeights: [1, 0.19, 0.03, 0.06, 0.19],
 };
 
-/** Reads the chart once its bars stop moving, as they grow from zero when it renders. */
 async function readBarChart(page: Page) {
 	await page.waitForSelector('.recharts-rectangle');
 	return page.evaluate(async () => {
@@ -217,7 +213,6 @@ async function readBarChart(page: Page) {
 	});
 }
 
-/** Expands the folded SQL tool call and reads its query once the lazy Shiki highlighter colors it. */
 async function revealHighlightedSqlQuery(page: Page): Promise<string> {
 	const workRow = await page.$('button[class*="group/work-row"]');
 	if (workRow) {
