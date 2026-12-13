@@ -161,11 +161,6 @@ describe('queue and steer', () => {
 	});
 });
 
-/**
- * Records, in the page, the body of the next response whose URL contains `urlPart`. tRPC aborts its streamed batch
- * once it parsed every result, so the body is read chunk by chunk and kept up to the abort: over CDP, or with
- * `text()`, it is lost at random.
- */
 async function recordResponseText(page: Page, urlPart: string): Promise<void> {
 	await page.evaluate((part) => {
 		const originalFetch = window.fetch;
@@ -209,7 +204,6 @@ function lastAgentRequest() {
 	return request;
 }
 
-/** The latest user message the agent received, after the server expanded its mentions. */
 function lastUserText(): string {
 	return JSON.stringify(lastAgentRequest().messages.findLast((message) => message.role === 'user')?.content);
 }
@@ -218,10 +212,6 @@ async function openPlusMenu(page: Page): Promise<void> {
 	await page.locator('button[aria-label="Add context"]').click();
 }
 
-/**
- * The menu lists the options loaded when the trigger is typed, so a trigger typed before the page loaded its tables,
- * skills or stories is typed again.
- */
 async function pickMention(page: Page, typed: string, label: string): Promise<void> {
 	await page.locator('.prompt-input').click();
 	for (let attempt = 1; attempt <= MENTION_ATTEMPTS; attempt++) {

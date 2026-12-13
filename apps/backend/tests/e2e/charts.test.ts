@@ -26,12 +26,9 @@ const ORDERS_PER_MONTH = [
 	'2018-03|other|18',
 ];
 
-/** Each bar's length relative to the longest one, rounded to two decimals. */
 const ORDERS_PER_STATUS_LENGTHS = [1, 0.19, 0.03, 0.06, 0.19];
-/** The completed then other shares of each month, as 100% stacked bars draw them. */
 const SHARES_PER_MONTH_LENGTHS = [0.86, 1, 0.5, 0.18, 0.04, 0.53];
 
-/** What each `display_chart` type in `recordings/chart-types.yaml` must draw. */
 const CHARTS: { type: string; drawn: Partial<DrawnChart> }[] = [
 	{
 		type: 'bar',
@@ -159,16 +156,13 @@ it.each(CHARTS)('draws a $type chart', async ({ type, drawn }) => {
 
 interface DrawnChart {
 	marks: Record<keyof typeof MARK_SELECTORS, number>;
-	/** `category|series|value` of every data point. */
 	points: string[];
 	xTicks: string[];
 	yTicks: string[];
 	topValueTick: string | undefined;
 	radarEdges: number;
-	/** Each bar's height, then width, relative to the largest one. */
 	barHeights: number[];
 	barWidths: number[];
-	/** Arcs in a pie sector's outline: one for a pie, two for a donut's ring. */
 	arcsPerSector: number;
 	kpi: { value: string | null; comparison: string | null };
 	cells: string[];
@@ -186,7 +180,6 @@ const MARK_SELECTORS = {
 	scatterSymbols: '.recharts-scatter-symbol',
 };
 
-/** Reads the chart once it stops changing, as charts animate in when they render. */
 async function readDrawnChart(page: Page): Promise<DrawnChart> {
 	return page.evaluate(async (markSelectors) => {
 		const texts = (selector: string) =>
