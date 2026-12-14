@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+	cleanPrompt,
 	findTopWord,
 	MIN_PROMPTS_FOR_RANK,
 	politenessVerdict,
@@ -153,5 +154,12 @@ describe('politenessVerdict', () => {
 		[40, 'Blunt'],
 	])('calls a score of %i %s', (score, verdict) => {
 		expect(politenessVerdict(score)).toBe(verdict);
+	});
+});
+
+describe('cleanPrompt', () => {
+	it('drops a pasted code block whose closing fence is past the length cap', () => {
+		const prompt = `why is it empty \`\`\`select * from stupid_table ${'union all select 1 '.repeat(300)}\`\`\``;
+		expect(cleanPrompt(prompt)).toBe('why is it empty');
 	});
 });

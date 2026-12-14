@@ -26,7 +26,7 @@ const CATEGORY_WEIGHTS: Record<Category, number> = {
 };
 const HEBREW_PREFIXES = [...'והבלשמכ'];
 const ELISION = /^(?:l|d|j|m|n|s|t|c|qu|jusqu|lorsqu|puisqu|dell|dall|nell|sull|all|un|quest|quell)'/;
-const REMOVED_FROM_PROMPT = /```[\s\S]*?```|`[^`\n]{0,500}`|https?:\/\/\S+|[@#/❝]\[[^\]\n]{0,500}\]/g;
+const REMOVED_FROM_PROMPT = /```[\s\S]*?(?:```|$)|`[^`\n]{0,500}`|https?:\/\/\S+|[@#/❝]\[[^\]\n]{0,500}\]/g;
 /** Tone and words show in the first lines: a long paste is cut so cleaning it stays fast. */
 const MAX_PROMPT_CHARS = 4000;
 const PRAISE_OPENERS = 'top|super|nice|great|good|cool|tr[eè]s bien|trop fort|sympa|tr[eè]s clair|[cç]a marche|ya+y+';
