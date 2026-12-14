@@ -241,7 +241,7 @@ async function finishAutomationRun(
 		});
 
 		if (missingTools.length > 0 && streamError) {
-			throw new Error(`Model error: ${streamError}`);
+			throw new Error(`Model error: ${streamError}`, { cause: agent.streamError });
 		}
 		if (missingTools.length > 0) {
 			throw new Error(
