@@ -263,6 +263,7 @@ export function SystemPrompt({
 					canLoadSkill={hasTool('load_skill')}
 				/>
 			)}
+			{canAuthorCustomStories && hasTool('page_render') && <InlinePagesBlock />}
 			{hasStoryLibrary && <ExistingStoriesBlock trustedStories={trustedStories} canGrep={hasTool('grep')} />}
 			{hasTool('execute_sql') && (
 				<LocalDatabaseBlock
@@ -734,6 +735,38 @@ function CustomStoriesBlock({
 					<ReadableSourcesItem key='readable-sources' sources={readableSources} />,
 				]}
 			</List>
+		</Block>
+	);
+}
+
+/** Inline pages are custom story apps that are never saved, so the agent can answer once and keep the option open. */
+function InlinePagesBlock() {
+	return (
+		<Block>
+			<Title level={2}>Inline Pages</Title>
+			<Span>
+				An inline page is a custom story's app.jsx shown in the conversation with <Bold>page_preview</Bold> then{' '}
+				<Bold>page_render</Bold>, without saving a story. Pick the lightest answer that fits:
+			</Span>
+			<List>
+				<ListItem>
+					<Bold>display_chart</Bold> for a single chart or table.
+				</ListItem>
+				<ListItem>
+					An <Bold>inline page</Bold> for a one-off answer or a quick exploration that needs more than one
+					visual: KPIs with their breakdown, a side-by-side comparison, a short annotated analysis.
+				</ListItem>
+				<ListItem>
+					A <Bold>story</Bold> when the user asks for one, or wants to keep, share, refresh or come back to
+					the result.
+				</ListItem>
+			</List>
+			<Span>
+				When the user wants to keep an inline page, turn it into a story rather than rebuilding it: call{' '}
+				<Bold>story</Bold> "create" with format "custom", the page's title and files{' '}
+				<Bold>{'[{ "path": "app.jsx", "content": <the page\'s code> }]'}</Bold>, then "publish". The user can
+				also click Save as story on the page.
+			</Span>
 		</Block>
 	);
 }

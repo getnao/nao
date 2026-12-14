@@ -311,7 +311,8 @@ export type StoryFrameMessage =
 	| { type: 'nao-story:ask-block'; block: StoryBlockReference }
 	| ({ type: 'nao-story:ask' } & StoryElementAsk)
 	| ({ type: 'nao-story:keydown' } & KeydownSnapshot)
-	| { type: 'nao-story:open-url'; url: string };
+	| { type: 'nao-story:open-url'; url: string }
+	| { type: 'nao-story:size'; height: number };
 
 export interface StoryElementAsk {
 	block: StoryBlockReference;
@@ -391,6 +392,7 @@ export const isStoryFrameMessage = (value: unknown): value is StoryFrameMessage 
 			'nao-story:ask',
 			'nao-story:keydown',
 			'nao-story:open-url',
+			'nao-story:size',
 		].includes(value.type)
 	);
 };

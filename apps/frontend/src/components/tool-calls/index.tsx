@@ -27,7 +27,9 @@ import { McpToolCall } from './mcp';
 import { onboardingToolComponents } from './onboarding';
 import { QueryAppDbToolCall } from './query-app-db';
 import { ReadToolCall } from './read';
+import { PagePreviewToolCall } from './page-preview';
 import { PageQueryResultToolCall } from './page-query-result';
+import { PageRenderToolCall } from './page-render';
 import { RecordRecommendationToolCall } from './record-recommendation';
 import { SearchToolCall } from './search';
 import { StrReplaceToolCall } from './str-replace';
@@ -58,7 +60,9 @@ const toolComponents: Partial<{
 	grep: GrepToolCall,
 	list: ListToolCall,
 	read: ReadToolCall,
+	page_preview: PagePreviewToolCall,
 	page_query_result: PageQueryResultToolCall,
+	page_render: PageRenderToolCall,
 	search: SearchToolCall,
 	str_replace: StrReplaceToolCall,
 	task: TaskToolCall,

@@ -64,6 +64,7 @@ const COMPACT_NON_COLLAPSIBLE_TOOLS: (StaticToolName | DynamicToolName)[] = [
 	'story',
 	'display_chart',
 	'display_map',
+	'page_render',
 	'suggest_follow_ups',
 	'clarification',
 	...ONBOARDING_CARD_TOOLS,
@@ -82,6 +83,7 @@ const NON_COLLAPSIBLE_TOOLS_BY_DENSITY: Record<ToolCallDensity, (StaticToolName 
 		'record_recommendation',
 		'display_chart',
 		'display_map',
+		'page_render',
 		'suggest_follow_ups',
 		'clarification',
 		'codemode',
@@ -98,7 +100,7 @@ export const isReasoningPart = (part: GroupedMessagePart): part is ReasoningUIPa
 const QUERY_TOOL_NAMES: string[] = ['execute_sql', 'execute_semantic_query'];
 
 /** Visuals that keep the sentence introducing them in the focused density. */
-const CAPTIONED_TOOL_NAMES: string[] = ['display_chart', 'display_map'];
+const CAPTIONED_TOOL_NAMES: string[] = ['display_chart', 'display_map', 'page_render'];
 
 export const isQueryToolPart = (part: GroupedMessagePart): part is UIToolPart => {
 	return isMessagePart(part) && isToolUIPart(part) && QUERY_TOOL_NAMES.includes(getToolName(part));

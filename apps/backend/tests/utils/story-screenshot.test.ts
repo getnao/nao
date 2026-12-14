@@ -94,6 +94,28 @@ describe.skipIf(!isChromeAvailable)('rendering a story screenshot', () => {
 		expect(screenshot.blockErrors).toEqual([]);
 	});
 
+	it.each([
+		{ contentHeight: 1200, maxHeight: 4000, imageHeight: 1200 },
+		{ contentHeight: 1200, maxHeight: 900, imageHeight: 900 },
+	])(
+		'captures a $contentHeight px page past the viewport up to $maxHeight px',
+		async ({ contentHeight, maxHeight, imageHeight }) => {
+			const screenshot = await renderStoryScreenshot(
+				readyPage(`<div style="height: ${contentHeight}px">content</div>`),
+				{ width: 400, height: 200 },
+				[],
+				{ type: 'jpeg', maxHeight },
+			);
+
+			expect(screenshot.contentHeight).toBe(contentHeight);
+			expect(await sharp(screenshot.image).metadata()).toMatchObject({
+				format: 'jpeg',
+				width: 400,
+				height: imageHeight,
+			});
+		},
+	);
+
 	it('is broken when the app never finishes mounting', { timeout: 60_000 }, async () => {
 		const screenshot = await renderStoryScreenshot('<html><body><p>loading</p></body></html>', VIEWPORT, []);
 

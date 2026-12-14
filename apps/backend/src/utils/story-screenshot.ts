@@ -1,4 +1,4 @@
-import type { Page } from 'puppeteer-core';
+import type { Page, ScreenshotOptions } from 'puppeteer-core';
 
 import { getBrowser } from './headless-browser';
 import { delay, isolateStoryPage, STORY_DOCUMENT_URL, waitForStoryReady } from './story-headless-page';
@@ -15,13 +15,22 @@ export interface StoryScreenshot {
 	blank: boolean;
 	runtimeErrors: string[];
 	blockErrors: string[];
+	contentHeight: number;
 	image: Buffer;
+}
+
+/** `maxHeight` captures the whole page, past the viewport, up to that height. */
+export interface StoryScreenshotCapture {
+	type: 'png' | 'jpeg';
+	quality?: number;
+	maxHeight?: number;
 }
 
 interface PageContent {
 	blank: boolean;
 	blockErrors: string[];
 	storyErrors: string[];
+	contentHeight: number;
 }
 
 /** Renders a self-contained story document and captures its first screen, with what went wrong while it rendered. */
@@ -29,6 +38,7 @@ export async function renderStoryScreenshot(
 	html: string,
 	viewport: { width: number; height: number },
 	fontStylesheets: string[],
+	capture: StoryScreenshotCapture = { type: 'png' },
 ): Promise<StoryScreenshot> {
 	const browser = await getBrowser();
 	const page = await browser.newPage();
@@ -50,7 +60,10 @@ export async function renderStoryScreenshot(
 			blank: content.blank,
 			runtimeErrors: [...new Set([...pageErrors, ...content.storyErrors])].slice(0, MAX_REPORTED_ERRORS),
 			blockErrors: content.blockErrors,
-			image: Buffer.from(await page.screenshot({ type: 'png' })),
+			contentHeight: content.contentHeight,
+			image: Buffer.from(
+				await page.screenshot(screenshotOptions(capture, viewport.width, content.contentHeight)),
+			),
 		};
 	} finally {
 		await page.close();
@@ -71,6 +84,18 @@ export function describeBrokenRender(screenshot: Omit<StoryScreenshot, 'image'>)
 	]
 		.slice(0, MAX_REPORTED_ERRORS)
 		.map((problem) => problem.slice(0, MAX_REPORTED_ERROR_LENGTH));
+}
+
+function screenshotOptions(
+	{ maxHeight, ...format }: StoryScreenshotCapture,
+	width: number,
+	contentHeight: number,
+): ScreenshotOptions {
+	if (!maxHeight) {
+		return format;
+	}
+	const height = Math.max(1, Math.min(contentHeight, maxHeight));
+	return { ...format, captureBeyondViewport: true, clip: { x: 0, y: 0, width, height } };
 }
 
 function collectPageErrors(page: Page): string[] {
@@ -150,5 +175,6 @@ function inspectContent({
 		blank: !hasText && !hasGraphics && !hasPaintedShapes,
 		blockErrors: [...new Set(blockErrors)],
 		storyErrors: ((globalThis as Record<string, unknown>)[errorsGlobal] as string[] | undefined) ?? [],
+		contentHeight: Math.ceil(document.documentElement.getBoundingClientRect().height),
 	};
 }

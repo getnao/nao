@@ -35,6 +35,7 @@ import { listCustomStoryModels, runCustomStoryModel } from '../services/custom-s
 import { assertWriterAddsNoMarkdownChatQueries } from '../services/custom-story-query-access';
 import { runCustomStorySql } from '../services/custom-story-sql';
 import { getCustomStoryState, setCustomStoryState } from '../services/custom-story-state';
+import { saveInlinePageAsStory } from '../services/inline-page';
 import {
 	executeLiveQuery,
 	executeStoryLiveQuery,
@@ -82,6 +83,7 @@ import {
 } from '../services/story-filters';
 import { readStoryImages } from '../services/story-image';
 import { readCustomStoryMapBoundary } from '../services/story-map-boundary';
+import { isCustomStoriesEnabled } from '../services/story-mount';
 import { listMostViewedStories } from '../services/story-reference';
 import {
 	refreshStoryManually,
@@ -929,6 +931,21 @@ export const storyRoutes = {
 				}
 				throw toCustomStoryTrpcError(error);
 			}
+		}),
+
+	/** Keeps a page the agent showed in the chat as a custom story of that chat, from the page's own app.jsx. */
+	saveInlinePage: chatStoryProcedure
+		.input(z.object({ chatId: z.string(), title: z.string().min(1).max(200), code: z.string().min(1) }))
+		.mutation(async ({ input, ctx }) => {
+			if (!isCustomStoriesEnabled()) {
+				throw new TRPCError({ code: 'FORBIDDEN', message: 'Custom stories are disabled on this instance.' });
+			}
+			await assertUserGroupFeatureForTrpc(ctx.projectId, ctx.user.id, 'customStoryCreation');
+			const saved = await saveInlinePageAsStory({ ...input, userId: ctx.user.id, projectId: ctx.projectId });
+			if ('error' in saved) {
+				throw new TRPCError({ code: 'BAD_REQUEST', message: saved.error });
+			}
+			return saved;
 		}),
 
 	listStories: chatStoryProcedure.input(z.object({ chatId: z.string() })).query(async ({ input }) => {

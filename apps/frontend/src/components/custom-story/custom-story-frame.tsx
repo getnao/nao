@@ -6,7 +6,6 @@ import {
 	isStoryLinkUrl,
 	STORY_CONNECT_MESSAGE,
 	STORY_FORWARDED_KEYS,
-	STORY_RUNTIME_PATH,
 } from '@nao/shared/story-app';
 import { hasStoryQueryInputs, storyQueryRequestKey, storySqlRequestKey } from '@nao/shared/story-query-inputs';
 import { randomUUID } from '@nao/shared/utils';
@@ -25,7 +24,7 @@ import {
 	runStorySql,
 	stateOptions,
 } from './story-data-options';
-import { buildStoryFrameDocument } from './story-frame-document';
+import { buildStoryFrameDocument, storyRuntimeLocation } from './story-frame-document';
 import { rememberRequestAnswer } from './story-request-answers';
 import { useStoryStateRecorder } from './use-story-state-recorder';
 import type {
@@ -43,7 +42,6 @@ import type { StoryQueryInputs } from '@nao/shared/story-query-inputs';
 import type { StoryTheme } from '@nao/shared/story-theme';
 
 import type { CustomStoryDataSource } from './story-data-options';
-import type { StoryRuntimeLocation } from './story-frame-document';
 import { useDateFormat } from '@/hooks/use-date-format';
 import { useSession } from '@/lib/auth-client';
 import { getAppWideShortcuts, isTypingTarget } from '@/lib/keyboard-shortcuts';
@@ -611,13 +609,6 @@ function withoutVersion(dataSource: CustomStoryDataSource): Omit<CustomStoryData
 
 function storySlugOf(dataSource: CustomStoryDataSource): string | undefined {
 	return 'storySlug' in dataSource ? dataSource.storySlug : undefined;
-}
-
-function storyRuntimeLocation(): StoryRuntimeLocation {
-	const origin = window.location.origin;
-	return import.meta.env.DEV
-		? { baseUrl: `${origin}/src/story-runtime/`, extension: '.ts' }
-		: { baseUrl: `${origin}${STORY_RUNTIME_PATH}/`, extension: '.js' };
 }
 
 function isUserGesture(): boolean {

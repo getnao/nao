@@ -185,6 +185,9 @@ export function escapeAttribute(value: string): string {
 	return value.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;');
 }
 
+/** A page shown inline in the chat sits on the conversation and is as tall as its content. */
+export const INLINE_PAGE_STYLES = 'html,body,#root{min-height:0}html,body{background:transparent}';
+
 const BASE_STYLES = `
 *,*::before,*::after{box-sizing:border-box}
 html,body{margin:0;min-height:100%}

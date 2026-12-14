@@ -49,6 +49,8 @@ interface BootOptions {
 	exportData?: StoryExportData;
 	state?: StoryStateSnapshot;
 	channel?: string;
+	/** The host sizes the frame to the page, so the page reports its height from the start, crash included. */
+	fitsContent?: boolean;
 }
 
 interface PendingRequest<T> {
@@ -83,6 +85,7 @@ export async function bootStory({
 	exportData: embeddedData,
 	state,
 	channel,
+	fitsContent = false,
 }: BootOptions): Promise<void> {
 	activeTheme = theme;
 	frameChannel = channel;
@@ -91,6 +94,9 @@ export async function bootStory({
 	installGlobalErrorReporting();
 	if (!exportData) {
 		routeLinkClicks((url) => send({ type: 'nao-story:open-url', url }));
+	}
+	if (fitsContent) {
+		reportContentHeight();
 	}
 
 	try {
@@ -105,6 +111,14 @@ export async function bootStory({
 		reportError(error);
 		showCrash(error);
 	}
+}
+
+/** Lets a host that sizes the frame to its content, like an inline page in the chat, follow it as it changes. */
+function reportContentHeight(): void {
+	const root = document.documentElement;
+	new ResizeObserver(() => {
+		send({ type: 'nao-story:size', height: Math.ceil(root.getBoundingClientRect().height) });
+	}).observe(root);
 }
 
 async function mountReactStory(source: string): Promise<void> {

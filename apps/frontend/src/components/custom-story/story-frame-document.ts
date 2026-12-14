@@ -1,5 +1,5 @@
 import { sha256 } from '@noble/hashes/sha2.js';
-import { STORY_HOST_MODULE, STORY_RUNTIME_MODULES } from '@nao/shared/story-app';
+import { STORY_HOST_MODULE, STORY_RUNTIME_MODULES, STORY_RUNTIME_PATH } from '@nao/shared/story-app';
 import { composeStoryDocument, escapeScript, storyStylesheets } from '@nao/shared/story-document';
 import { storyMapTileCspSources } from '@nao/shared/story-map-tiles';
 import { FONT_STYLESHEET_HOSTS } from '@nao/shared/story-theme';
@@ -18,6 +18,7 @@ export interface StoryFrameDocumentInput {
 	state: StoryStateSnapshot;
 	runtime: StoryRuntimeLocation;
 	channel: string;
+	fitsContent?: boolean;
 }
 
 /** Assembles the HTML a custom story runs in. */
@@ -30,6 +31,7 @@ export function buildStoryFrameDocument(input: StoryFrameDocumentInput): string 
 		theme: input.theme,
 		state: input.state,
 		channel: input.channel,
+		fitsContent: input.fitsContent,
 	};
 	const bootScript = `\nimport { bootStory } from ${JSON.stringify(STORY_HOST_MODULE)};\nbootStory(${escapeScript(
 		JSON.stringify(boot),
@@ -60,6 +62,14 @@ export function buildStoryFrameDocument(input: StoryFrameDocumentInput): string 
 		].join('\n'),
 		body: `<script type="module">${bootScript}</script>`,
 	});
+}
+
+/** Where the frame loads the story runtime from: the dev server's sources, or the built files. */
+export function storyRuntimeLocation(): StoryRuntimeLocation {
+	const origin = window.location.origin;
+	return import.meta.env.DEV
+		? { baseUrl: `${origin}/src/story-runtime/`, extension: '.ts' }
+		: { baseUrl: `${origin}${STORY_RUNTIME_PATH}/`, extension: '.js' };
 }
 
 function importMap(runtime: StoryRuntimeLocation): { imports: Record<string, string> } {

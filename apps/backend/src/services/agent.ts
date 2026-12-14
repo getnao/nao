@@ -52,7 +52,7 @@ import { interactiveStopConditions } from '../agents/stop-conditions';
 import { getSystemPromptOverride, hasNaoPromptPlaceholder, injectNaoPrompt } from '../agents/system-prompts';
 import { llmTelemetry } from '../agents/telemetry';
 import { protectInternalToolResults } from '../agents/tool-result-clearing';
-import { getTools } from '../agents/tools';
+import { getTools, uiToolset } from '../agents/tools';
 import { createWebSearchTools } from '../agents/tools/web-search';
 import { getConnections, getTableColumnsContent, getUserRules, listSchemaTableFqdns } from '../agents/user-rules';
 import { ChatForkContextPrompt, MessagingProviderSystemPrompt, SystemPrompt } from '../components/ai';
@@ -918,7 +918,7 @@ export class AgentManager {
 		);
 
 		const modelMessages = await convertToModelMessages<UIMessage>(conversationMessages, {
-			tools: this._agentTools,
+			tools: withReplayedTools(this._agentTools),
 		});
 
 		return sanitizeToolCalls(modelMessages, this._modelSelection.provider);
@@ -1660,3 +1660,11 @@ function isTableMentionId(mentionId: string): boolean {
 
 // Singleton instance of the agent service
 export const agentService = new AgentService();
+
+/**
+ * A past call of a tool this run lacks, such as `page_render` once custom stories are off, must still replay through
+ * its `toModelOutput`: otherwise its whole output, built page included, reaches the model as JSON.
+ */
+function withReplayedTools(agentTools: AgentTools): AgentTools {
+	return { ...uiToolset, ...agentTools } as AgentTools;
+}

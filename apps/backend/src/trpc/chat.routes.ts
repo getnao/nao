@@ -1,3 +1,4 @@
+import type { StoryQueryResult } from '@nao/shared/story-app';
 import {
 	CHAT_FILTER_OPTIONS,
 	CHAT_GROUP_BY_OPTIONS,
@@ -17,7 +18,7 @@ import { agentService } from '../services/agent';
 import { agentStreamService } from '../services/agent-stream';
 import * as chatTaskService from '../services/chat-task.service';
 import { posthog, PostHogEvent } from '../services/posthog';
-import { getQueryRowsPage, type QueryRowsPage } from '../services/query-rows.service';
+import { getChatQueryResult, getQueryRowsPage, type QueryRowsPage } from '../services/query-rows.service';
 import type { ContextUsage, ForkMetadata, UIChat } from '../types/chat';
 import { llmSelectedModelSchema } from '../types/llm';
 import { logAnalyticsEvent } from '../utils/analytics-event';
@@ -82,6 +83,21 @@ export const chatRoutes = {
 				throw new TRPCError({ code: 'NOT_FOUND', message: `Query ${input.queryId} not found.` });
 			}
 			return page;
+		}),
+
+	/** The rows an inline page of the chat reads, like a custom story of that chat. */
+	getQueryData: protectedProcedure
+		.input(z.object({ chatId: z.string(), queryId: z.string() }))
+		.query(async ({ input, ctx }): Promise<StoryQueryResult> => {
+			const projectId = await chatQueries.getActiveChatProjectId(input.chatId);
+			if (!projectId || !(await canUserViewChatContent(input.chatId, projectId, ctx.user.id))) {
+				throw new TRPCError({ code: 'NOT_FOUND', message: `Chat with id ${input.chatId} not found.` });
+			}
+			const result = await getChatQueryResult(input.chatId, input.queryId);
+			if (!result) {
+				throw new TRPCError({ code: 'NOT_FOUND', message: `Query ${input.queryId} was not run in this chat.` });
+			}
+			return result;
 		}),
 
 	download: chatOwnerProcedure
