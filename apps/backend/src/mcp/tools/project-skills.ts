@@ -16,18 +16,15 @@ import { type Skill, skillService } from '../../services/skill';
 import type { McpToolContext } from '../../types/tools';
 import { logger } from '../../utils/logger';
 import type { McpContext } from '../logging';
-import { jsonToolResult, READ_ONLY_CLOSED_WORLD_TOOL, registerMcpTool } from './register-mcp-tool';
+import { jsonToolResult, mcpErrorMessage, READ_ONLY_CLOSED_WORLD_TOOL, registerMcpTool } from './register-mcp-tool';
 
 const LIST_NAO_SKILLS_DESCRIPTION =
-	'List the project skills you can use in nao: instructions the team wrote for recurring data questions, ' +
-	'with when each one applies.\n\n' +
-	'USE WHEN: before answering a data question, to check whether the team has a skill for it. ' +
-	'Then call `get_nao_skill` with its name and follow the instructions.';
+	'List the nao project skills the team defined for recurring data questions, with the name, description, ' +
+	'and applicability of each one.';
 
 const GET_NAO_SKILL_DESCRIPTION =
-	'Get the full instructions of one project skill in nao: definitions, steps and answer format.\n\n' +
-	'USE WHEN: `list_nao_skills` shows a skill whose description matches the question. ' +
-	'Call `list_nao_skills` first to find the name.';
+	'Return the full team-authored content of one nao project skill by exact name. ' +
+	'`list_nao_skills` returns the available names and the applicability of each skill.';
 
 const SKILL_SUMMARY_SCHEMA = z.object({
 	name: z.string(),
@@ -68,7 +65,12 @@ function registerGetNaoSkill(server: McpServer, ctx: McpContext): void {
 		description: GET_NAO_SKILL_DESCRIPTION,
 		inputSchema: { name: z.string().trim().min(1).max(200).describe('A skill name from `list_nao_skills`.') },
 		outputSchema: { ...SKILL_SUMMARY_SCHEMA.shape, instructions: z.string() },
-		errorMessage: () => 'get_nao_skill failed. Please try again.',
+		errorMessage: () =>
+			mcpErrorMessage(
+				'get_nao_skill',
+				undefined,
+				'Try again; if the problem persists, verify that project skills are available and that you have access to them.',
+			),
 		handler: async ({ name }) => {
 			const context = await buildSkillAccessContext(ctx);
 			const skill = skillService.getSkill(ctx.projectId, name);

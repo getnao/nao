@@ -15,7 +15,7 @@ import type {
 	StoryRefreshRun,
 } from '../../types/story-monitoring';
 import type { McpContext } from '../logging';
-import { jsonToolResult, READ_ONLY_CLOSED_WORLD_TOOL, registerMcpTool } from './register-mcp-tool';
+import { jsonToolResult, mcpErrorMessage, READ_ONLY_CLOSED_WORLD_TOOL, registerMcpTool } from './register-mcp-tool';
 import { mergeLiveSettings, NOT_LIVE_SETTINGS, STORY_LIVE_INPUT, type StoryLiveInput } from './story-live-settings';
 
 const DEFAULT_STORY_LIMIT = 100;
@@ -27,8 +27,8 @@ const GET_STORIES_MONITORING_DESCRIPTION =
 	'go and what it costs in LLM calls over the last 14 days (admins only). The same data as ' +
 	'Settings › Monitoring › Stories.\n\n' +
 	'USE WHEN: the user asks which stories are read, which live stories refresh for nobody, which ones fail or ' +
-	'cost too much, or wants to clean up stories. Follow up with `bulk_update_stories`.\n' +
-	'Returns the stories that cost the most first.';
+	'cost too much, or wants to clean up stories.\n' +
+	'Returns the stories that cost the most first. Their IDs are accepted by `bulk_update_stories`.';
 
 const GET_STORY_MONITORING_DESCRIPTION =
 	'Fetch the monitoring of one story of the project (admins only): its refresh schedule, its latest failed ' +
@@ -41,8 +41,8 @@ const BULK_UPDATE_STORIES_DESCRIPTION =
 	'Apply one change to several stories of the project at once, whoever owns them (admins only): `archive` them, ' +
 	'`restore` archived ones, `set_live` to change or stop their refresh schedule, or `set_cost_limit` to change ' +
 	'the daily cost that alerts their owner.\n\n' +
-	'CONFIRM FIRST: tell the user which stories will change and how, and wait for their go-ahead. Archiving also ' +
-	'stops the refreshes and the scheduled sends of a story.\n' +
+	'USE WHEN: the user has explicitly confirmed the exact stories and changes. Archiving also stops the refreshes ' +
+	'and the scheduled sends of a story.\n' +
 	'A story that refuses the change is listed in `failed` and does not stop the others.';
 
 const STORY_FILTERS = {
@@ -142,7 +142,12 @@ export function registerStoryMonitoringTools(server: McpServer, ctx: McpContext)
 		title: 'Get Story Monitoring',
 		description: GET_STORY_MONITORING_DESCRIPTION,
 		inputSchema: { story_id: STORY_ID_INPUT },
-		errorMessage: describeError,
+		errorMessage: (error) =>
+			describeError(
+				error,
+				'get_story_monitoring',
+				'Check the story ID and that it belongs to this project, then try again.',
+			),
 		handler: async ({ story_id }: { story_id: string }) => {
 			if ((await storyQueries.getStoryProjectId(story_id)) !== ctx.projectId) {
 				throw new Error(`Story not found: ${story_id}`);
@@ -215,7 +220,12 @@ export function registerStoryMonitoringTools(server: McpServer, ctx: McpContext)
 			updated: z.array(z.string()).describe('UUIDs of the stories that were changed.'),
 			failed: z.array(z.object({ storyId: z.string(), title: z.string().nullable(), error: z.string() })),
 		},
-		errorMessage: describeError,
+		errorMessage: (error) =>
+			describeError(
+				error,
+				'bulk_update_stories',
+				'Check the story IDs, action-specific settings, and project permissions, then try again.',
+			),
 		handler: async (input: BulkUpdateInput) => {
 			const result = await applyStoryAdminAction(ctx.projectId, input.story_ids, toAdminAction(input));
 			return jsonToolResult({ ...result });
@@ -285,6 +295,6 @@ function toIso(date: Date | null): string | null {
 	return date?.toISOString() ?? null;
 }
 
-function describeError(error: unknown): string {
-	return error instanceof Error ? error.message : 'The story monitoring tool failed. Please try again.';
+function describeError(error: unknown, toolName: string, correctiveAction: string): string {
+	return mcpErrorMessage(toolName, error instanceof Error ? error.message : undefined, correctiveAction);
 }

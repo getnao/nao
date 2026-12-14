@@ -68,6 +68,33 @@ describe('registerMcpTool', () => {
 		expect(handler).toHaveBeenCalledWith({}, expect.anything(), expect.any(String));
 	});
 
+	it('returns a safe actionable message for an unexpected tool error', async () => {
+		const server = new McpServer({ name: 'test', version: '0.0.0' });
+		registerMcpTool(server, createMcpContext(), {
+			name: 'count_rows',
+			title: 'Count Rows',
+			description: 'Counts rows.',
+			annotations: READ_ONLY_CLOSED_WORLD_TOOL,
+			handler: async () => {
+				throw new Error('private database details');
+			},
+		});
+		await connect(server);
+
+		const result = await client!.callTool({ name: 'count_rows', arguments: {} });
+
+		expect(result).toMatchObject({
+			isError: true,
+			content: [
+				{
+					type: 'text',
+					text: 'Tool `count_rows` failed. Reason: nao encountered an unexpected error. Action: Check the input values and your access, then try again.',
+				},
+			],
+		});
+		expect(JSON.stringify(result)).not.toContain('private database details');
+	});
+
 	it('lists a tool with its annotations', async () => {
 		const server = new McpServer({ name: 'test', version: '0.0.0' });
 		registerMcpTool(server, createMcpContext(), {

@@ -22,7 +22,7 @@ import { CHART_DATA_MODE_ASK_NAO_ADDENDUM, CHART_DATA_MODE_RESULT_NUDGE } from '
 import type { McpContext, ToolResult } from '../logging';
 import { chatUrl, storyUrl } from '../urls';
 import { type AskNaoClarification, type AskNaoResult, askNaoRuns, type AskNaoStory } from './ask-nao-runs';
-import { READ_ONLY_CLOSED_WORLD_TOOL, registerMcpTool } from './register-mcp-tool';
+import { mcpErrorMessage, READ_ONLY_CLOSED_WORLD_TOOL, registerMcpTool } from './register-mcp-tool';
 
 type Agent = Awaited<ReturnType<typeof agentService.create>>;
 
@@ -41,42 +41,36 @@ interface AskNaoRun {
 const ASK_NAO_SYNC_BUDGET_MS = 45_000;
 
 const ASK_NAO_DESCRIPTION =
-	'Default tool for any analytics question or story-creation request. ' +
+	'Run nao’s full analytics workflow for an analytics question or story-creation request. ' +
 	"Delegates the full reasoning loop to nao's sub-agent — it reads project rules/context, " +
 	'writes SQL, builds charts, drafts stories — and the whole conversation is persisted as a ' +
 	'chat visible in the nao UI (replayable, shareable, forkable by the end user).\n\n' +
-	'USE WHEN: the user asks an analytics question, wants a chart, or wants a story created. ' +
-	'Default to this tool; only fall back to `execute_sql` / `display_chart` / `create_story` ' +
-	'when you explicitly need step-by-step control or `ask_nao` cannot handle the request.\n' +
-	"SKIP WHEN: you'd rather drive the workflow yourself by chaining `ls_nao_context` / " +
-	'`grep_nao_context` / `read_nao_context` / `execute_sql` / `display_chart` / ' +
-	'`create_story` step by step — those run as plain tool calls, leave no chat in the UI, ' +
-	'and give you full control over each step.\n\n' +
+	'USE WHEN: the user asks an analytics question, wants a chart, or wants a story created.\n\n' +
 	'LONG RUNS: the agent runs in the background. If it does not finish quickly this returns ' +
-	"`status: 'running'` with a `chatId` instead of the answer. When that happens, call " +
-	'`get_nao_answer` with that `chatId` (polling every few seconds) until it returns ' +
-	"`status: 'complete'`.\n\n" +
+	"`status: 'running'` with a `chatId` instead of the answer. `get_nao_answer` accepts that " +
+	"`chatId` and returns the run's current status and eventual result.\n\n" +
 	"CLARIFICATIONS: if the question is ambiguous, this returns `status: 'needs_clarification'` " +
-	'with a `clarification.question` (and optional `clarification.options`). Relay the question to the user, ' +
-	'then call `ask_nao` again with the SAME `chatId` and their answer as `question`.';
+	'with a `clarification.question` (and optional `clarification.options`). The run can continue through ' +
+	'another `ask_nao` request with the same `chatId` and the answer as `question`.';
 
 const ASK_NAO_CUSTOM_STORY_ADDENDUM =
 	'\n\nCUSTOM STORIES: besides classic markdown stories, nao can build a custom story — an interactive app ' +
-	'(slides, simulator, what-if sliders, drill-down views). Ask for "a custom story" or describe the app in ' +
-	'`question` and nao picks the format. A custom story only renders in nao: share its `stories[].url` with the user.';
+	'(slides, simulator, what-if sliders, drill-down views). A request for "a custom story" or a description of ' +
+	'the app in `question` lets nao pick the format. A custom story only renders in nao; its `stories[].url` is ' +
+	'the shareable result.';
 
 const ASK_NAO_STORY_RESTRICTED_DESCRIPTION =
-	'Default tool for analytics questions, chart requests, and updates to existing Stories. ' +
+	'Run nao’s full analytics workflow for analytics questions, chart requests, and updates to existing Stories. ' +
 	"Delegates the full reasoning loop to nao's sub-agent — it reads project rules/context, writes SQL, and builds charts. " +
 	'The conversation is persisted as a chat visible in the nao UI. New Story creation is unavailable for this user, but existing Stories can still be updated.\n\n' +
-	'USE WHEN: the user asks an analytics question, wants a chart, or wants to update an existing Story. Default to this tool; use `execute_sql` / `display_chart` / `update_story` only when you need step-by-step control.\n\n' +
-	"LONG RUNS: if this returns `status: 'running'`, poll `get_nao_answer` with the returned `chatId` every few seconds until complete.\n\n" +
-	"CLARIFICATIONS: if this returns `status: 'needs_clarification'`, relay its question to the user, then call `ask_nao` again with the same `chatId` and their answer.";
+	'USE WHEN: the user asks an analytics question, wants a chart, or wants to update an existing Story.\n\n' +
+	"LONG RUNS: `status: 'running'` includes a `chatId` accepted by `get_nao_answer` for the run's current status and eventual result.\n\n" +
+	"CLARIFICATIONS: `status: 'needs_clarification'` includes a question. The run can continue through another `ask_nao` request with the same `chatId` and the answer.";
 
 const GET_NAO_ANSWER_DESCRIPTION =
 	'Fetch the result of an `ask_nao` run that is still in progress. ' +
-	"USE WHEN: a previous `ask_nao` (or `get_nao_answer`) call returned `status: 'running'`. " +
-	'Pass the `chatId` it returned. Poll every few seconds until `status` is `complete` ' +
+	"USE WHEN: a previous `ask_nao` or `get_nao_answer` result has `status: 'running'`. " +
+	'Requires the `chatId` from that result and returns the current status until it is `complete` ' +
 	'(the response then carries the final `text`, `queries`, `stories` — with the link to share for each — and `story_ids`) or `error`.';
 
 const ASK_NAO_QUERIES_SCHEMA = z
@@ -95,7 +89,8 @@ const ASK_NAO_QUERIES_SCHEMA = z
 	)
 	.describe(
 		'Every query the sub-agent executed, with schema metadata. Same shape as `execute_sql` output. ' +
-			'Forward `id` to `display_chart` as `query_id`; pick `x_axis_key` / `series[].data_key` from `columns`.',
+			'Each `id` is accepted by `display_chart` as `query_id`; `columns` contains the available ' +
+			'`x_axis_key` and `series[].data_key` values.',
 	);
 
 const ASK_NAO_STORIES_SCHEMA = z
@@ -161,9 +156,9 @@ export async function registerSubAgentTools(server: McpServer, ctx: McpContext):
 			status: z
 				.enum(['running', 'complete', 'needs_clarification'])
 				.describe(
-					'`complete` carries the answer; `running` means poll `get_nao_answer` with `chatId`; ' +
-						'`needs_clarification` means nao asked a clarifying question — relay it to the user, ' +
-						"then call `ask_nao` again with the same `chatId` and the user's answer.",
+					'`complete` carries the answer; `running` is available through `get_nao_answer` with `chatId`; ' +
+						'`needs_clarification` carries a question and can continue through `ask_nao` with the same ' +
+						'`chatId` and the answer.',
 				),
 			chatId: z
 				.string()
@@ -180,12 +175,17 @@ export async function registerSubAgentTools(server: McpServer, ctx: McpContext):
 			story_ids: z
 				.array(z.string())
 				.describe(
-					'UUIDs of stories the sub-agent created or updated. Forward each one to `get_story` / `update_story` / `move_story` / `archive_story` / `delete_story`.',
+					'UUIDs of stories the sub-agent created or updated, accepted by `get_story`, `update_story`, ' +
+						'`move_story`, `archive_story`, and `delete_story`.',
 				),
 			model: ASK_NAO_MODEL_SCHEMA,
 		},
 		errorMessage: (error) =>
-			error instanceof RequestedModelError ? error.message : 'Nao agent failed to process the request.',
+			mcpErrorMessage(
+				'ask_nao',
+				error instanceof RequestedModelError ? error.message : undefined,
+				'Check the question, selected model, and project access, then try again.',
+			),
 		handler: async ({ question, chatId, model }) => {
 			// Resolved before the chat is created so an unknown model leaves no empty chat behind.
 			const modelSelection = await agentService.resolveModelSelection(
@@ -244,7 +244,12 @@ export async function registerSubAgentTools(server: McpServer, ctx: McpContext):
 			model: ASK_NAO_MODEL_SCHEMA,
 			error: z.string().optional().describe('Failure reason when `status` is `error`.'),
 		},
-		errorMessage: () => 'Failed to fetch the nao answer.',
+		errorMessage: () =>
+			mcpErrorMessage(
+				'get_nao_answer',
+				undefined,
+				'Check that the chat ID came from a running `ask_nao` request and is accessible, then try again.',
+			),
 		handler: async ({ chatId }) => {
 			await assertChatAccess(ctx, chatId);
 			return resolveAnswerPayload(chatId, ctx);
@@ -506,7 +511,16 @@ function answerRunningPayload(chatId: string, model: string | undefined): ToolRe
 function answerErrorPayload(chatId: string, error: string): ToolResult {
 	const naoChatUrl = chatUrl(chatId);
 	return {
-		content: [{ type: 'text' as const, text: `Nao agent failed: ${error}` }],
+		content: [
+			{
+				type: 'text' as const,
+				text: mcpErrorMessage(
+					'ask_nao',
+					error,
+					'Check the question and model, then retry `ask_nao`; omit `chatId` to start a new chat if needed.',
+				),
+			},
+		],
 		isError: true,
 		structuredContent: {
 			status: 'error',

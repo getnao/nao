@@ -12,27 +12,28 @@ import { buildAgentPrompt } from '../../services/context-recommendation-prompt';
 import { repairRecommendationTriggerRefs } from '../../services/context-recommendations.service';
 import { CONTEXT_RECOMMENDATION_CATEGORIES, CONTEXT_RECOMMENDATION_STATUSES } from '../../types/context-recommendation';
 import type { McpContext } from '../logging';
-import { jsonToolResult, READ_ONLY_CLOSED_WORLD_TOOL, registerMcpTool } from './register-mcp-tool';
+import { jsonToolResult, mcpErrorMessage, READ_ONLY_CLOSED_WORLD_TOOL, registerMcpTool } from './register-mcp-tool';
 
 const LIST_RECOMMENDATIONS_DESCRIPTION =
 	'List the context recommendations nao derived from how people use this project (admins and context admins only).\n\n' +
 	'A recommendation is a suggested change to the agent context (RULES.md, docs, data model, semantic layer, skills) ' +
 	'backed by signals from real chats: tool errors, downvotes, repeated corrections, coverage gaps.\n' +
 	'USE WHEN: you want to review what to improve in the nao context, by category or status.\n' +
-	'Returns summaries ranked by impact, plus the count per category. Call `get_recommendation` for the full fix.';
+	'Returns summaries ranked by impact, plus the count per category. Full fix details are available from ' +
+	'`get_recommendation` by recommendation ID.';
 
 const GET_RECOMMENDATION_DESCRIPTION =
-	'Fetch one context recommendation with everything needed to apply it: root cause, the signals and chats ' +
-	'that triggered it, the proposed file edits or fix guidance, user feedback, and `agentPrompt`, a ready-to-run ' +
-	'prompt to apply the fix in the context repository (admins and context admins only).\n\n' +
-	'Pass a `chatId` from `insights[].triggerRefs` to `get_chat` to read a chat that triggered it.\n' +
-	'After applying the fix, call `set_recommendation_status` with `applied`.';
+	'Fetch one context recommendation with its root cause, supporting signals and chats, proposed file edits or ' +
+	'fix guidance, user feedback, and a generated implementation prompt in `agentPrompt` ' +
+	'(admins and context admins only).\n\n' +
+	'Each `chatId` in `insights[].triggerRefs` identifies a triggering chat accepted by `get_chat`. ' +
+	'`set_recommendation_status` records whether the recommendation was applied or dismissed.';
 
 const SET_RECOMMENDATION_STATUS_DESCRIPTION =
 	'Change the status of a context recommendation (admins and context admins only).\n\n' +
 	'`applied`: the fix is in the context. `dismissed`: it will not be applied; nao stops suggesting it. ' +
 	'`open`: back to the list of recommendations to handle.\n' +
-	'USE WHEN: you applied the fix (e.g. from `get_recommendation.agentPrompt`) or the user decided to dismiss it.';
+	'USE WHEN: the fix has been applied or the user decided to dismiss the recommendation.';
 
 const RECOMMENDATION_ID_INPUT = z
 	.string()
@@ -171,7 +172,12 @@ function registerGetRecommendation(server: McpServer, ctx: McpContext): void {
 		description: GET_RECOMMENDATION_DESCRIPTION,
 		inputSchema: { recommendation_id: RECOMMENDATION_ID_INPUT },
 		outputSchema: RECOMMENDATION_DETAIL_SCHEMA,
-		errorMessage: (error) => (error instanceof Error ? error.message : 'get_recommendation failed.'),
+		errorMessage: (error) =>
+			mcpErrorMessage(
+				'get_recommendation',
+				error instanceof Error ? error.message : undefined,
+				'Check the recommendation ID and your project permissions, then try again.',
+			),
 		handler: async ({ recommendation_id }) => {
 			const recommendation = await retrieveRecommendation(ctx, recommendation_id);
 			const [[repaired], feedbacks, repo] = await Promise.all([
@@ -214,7 +220,12 @@ function registerSetRecommendationStatus(server: McpServer, ctx: McpContext): vo
 			id: z.string(),
 			status: z.enum(CONTEXT_RECOMMENDATION_STATUSES),
 		},
-		errorMessage: (error) => (error instanceof Error ? error.message : 'set_recommendation_status failed.'),
+		errorMessage: (error) =>
+			mcpErrorMessage(
+				'set_recommendation_status',
+				error instanceof Error ? error.message : undefined,
+				'Check the recommendation ID, status, and your project permissions, then try again.',
+			),
 		handler: async ({ recommendation_id, status }) => {
 			const recommendation = await retrieveRecommendation(ctx, recommendation_id);
 			await crQueries.setRecommendationStatus({
