@@ -29,6 +29,19 @@ const APP_FILES = [
 	{ path: 'app.jsx', content: 'export default function App() { return null; }' },
 ];
 
+const UNTRACED_APP_FILES = [
+	{ path: 'nao.json', content: '{ "entry": "app.jsx" }' },
+	{
+		path: 'app.jsx',
+		content: [
+			'import { BarChart } from "@nao/story-kit";',
+			'export default function App() {',
+			'  return <BarChart title="Revenue" data={[]} />;',
+			'}',
+		].join('\n'),
+	},
+];
+
 const server = new FakeMcpServer();
 const context = createMcpContext({ storyCreationEnabled: true, customStoryCreationEnabled: true });
 registerContextLayerTools(server.asMcpServer(), context, []);
@@ -247,6 +260,87 @@ describe('MCP custom stories through create_story and update_story', () => {
 		expect(await listStoryQueries(storyId)).toEqual({
 			query_mcp_attached: { sqlQuery: 'SELECT 1 AS value', databaseId: 'warehouse', adminMode: false },
 		});
+	});
+
+	it('warns on publish about a chart no query is tied to', async () => {
+		const result = await server.call('create_story', {
+			format: 'custom',
+			chat_id: 'chat-1',
+			title: 'Untraced',
+			files: UNTRACED_APP_FILES,
+		});
+
+		expect(result.structuredContent).toMatchObject({ version: 1 });
+		expect(result.structuredContent?.queryIdWarnings).toEqual([expect.stringContaining('app.jsx:3: <BarChart>')]);
+	});
+
+	it('validates a new story without saving it', async () => {
+		buildErrors.current = ['app.jsx: Unexpected token'];
+
+		const result = await server.call('validate_story', { files: UNTRACED_APP_FILES });
+
+		expect(result.isError).toBeUndefined();
+		expect(result.structuredContent).toEqual({
+			buildErrors: ['app.jsx: Unexpected token'],
+			queryIdWarnings: [expect.stringContaining('<BarChart>')],
+		});
+		expect(await db.select().from(s.story)).toHaveLength(0);
+	});
+
+	it('validates changes to a draft without writing them', async () => {
+		const created = await server.call('create_story', {
+			format: 'custom',
+			chat_id: 'chat-1',
+			title: 'Checked',
+			files: [...UNTRACED_APP_FILES, { path: 'data.js', content: 'export const id = 1;' }],
+		});
+		const storyId = created.structuredContent?.id as string;
+		const draftBefore = await storyFileQueries.listDraftFiles(storyId);
+
+		const result = await server.call('validate_story', { story_id: storyId, delete_paths: ['data.js'] });
+
+		expect(result.structuredContent).toEqual({
+			buildErrors: [],
+			queryIdWarnings: [expect.stringContaining('app.jsx:3: <BarChart>')],
+		});
+		expect(await storyFileQueries.listDraftFiles(storyId)).toEqual(draftBefore);
+		expect(await db.select().from(s.storyVersion)).toHaveLength(1);
+	});
+
+	it('validates the images named by the rows a new standalone story would save', async () => {
+		const result = await server.call('validate_story', {
+			files: [
+				{ path: 'nao.json', content: '{ "entry": "app.jsx" }' },
+				{
+					path: 'app.jsx',
+					content: [
+						'import { Image, useQueryData } from "@nao/story-kit";',
+						'export default function App() {',
+						'  const { data } = useQueryData("query_logos");',
+						'  return data && <Image src={data[0].logo} />;',
+						'}',
+					].join('\n'),
+				},
+			],
+			query_data: { query_logos: { columns: ['logo'], data: [{ logo: 'https://elsewhere.example/logo.png' }] } },
+		});
+
+		expect(result.structuredContent?.buildErrors).toEqual([
+			expect.stringContaining('(https://elsewhere.example/logo.png)'),
+		]);
+	});
+
+	it.each([
+		{ name: 'story', input: { story_id: 'story-2', files: APP_FILES } },
+		{ name: 'chat', input: { chat_id: 'chat-2', files: APP_FILES } },
+	])("refuses to validate with another user's $name", async ({ input }) => {
+		await db
+			.insert(s.story)
+			.values({ id: 'story-2', chatId: 'chat-2', slug: 'theirs', title: 'Theirs', format: 'custom' });
+
+		const result = await server.call('validate_story', input);
+
+		expect(result.isError).toBe(true);
 	});
 
 	it('refuses `query_data` for a custom story attached to a chat', async () => {
