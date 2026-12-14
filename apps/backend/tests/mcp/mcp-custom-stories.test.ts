@@ -6,9 +6,13 @@ import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
 import { registerAssetTools } from '../../src/mcp/tools/asset-tools';
 import { registerContextLayerTools } from '../../src/mcp/tools/context-layer';
+import * as chatQueries from '../../src/queries/chat.queries';
 import * as storyFileQueries from '../../src/queries/story-file.queries';
 import { listStoryQueries } from '../../src/queries/story-query.queries';
+import { getCustomStoryQueryData, getStandaloneCustomStoryQueryData } from '../../src/services/custom-story';
+import { CustomStoryQueryNotAllowedError } from '../../src/services/custom-story-query-access';
 import { acquireStoryEditLock } from '../../src/services/story-edit-lock.service';
+import { buildQueryPart } from '../../src/utils/chat-message-story';
 import { createMcpContext, FakeMcpServer } from '../helpers/fake-mcp-server';
 
 vi.mock('../../src/db/db', async () => {
@@ -42,6 +46,9 @@ const UNTRACED_APP_FILES = [
 	},
 ];
 
+const LATER_ROWS = { columns: ['value'], data: [{ value: 2 }] };
+const LOGO_ROWS = { columns: ['logo'], data: [{ logo: 'https://elsewhere.example/logo.png' }] };
+
 const server = new FakeMcpServer();
 const context = createMcpContext({ storyCreationEnabled: true, customStoryCreationEnabled: true });
 registerContextLayerTools(server.asMcpServer(), context, []);
@@ -57,7 +64,16 @@ describe('MCP custom stories through create_story and update_story', () => {
 		await db.insert(s.chat).values([
 			{ id: 'chat-1', projectId: 'project-1', userId: 'user-1', title: 'Chat' },
 			{ id: 'chat-2', projectId: 'project-1', userId: 'user-2', title: 'Other chat' },
+			{ id: 'chat-3', projectId: 'project-1', userId: 'user-1', title: 'Later question' },
 		]);
+		await chatQueries.upsertMessage({
+			chatId: 'chat-3',
+			role: 'assistant',
+			parts: [
+				buildQueryPart('query_later', { sqlQuery: 'SELECT 2 AS value' }, LATER_ROWS),
+				buildQueryPart('query_logo', { sqlQuery: 'SELECT logo' }, LOGO_ROWS),
+			],
+		});
 	});
 
 	beforeEach(async () => {
@@ -163,6 +179,14 @@ describe('MCP custom stories through create_story and update_story', () => {
 			.values({ id: 'story-2', chatId: 'chat-2', slug: 'theirs', title: 'Theirs', format: 'custom' });
 		const updated = await server.call('update_story', { story_id: 'story-2', files: APP_FILES });
 		expect(updated.isError).toBe(true);
+
+		const own = await server.call('create_story', { format: 'custom', title: 'Mine', files: APP_FILES });
+		const fromTheirChat = await server.call('update_story', {
+			story_id: own.structuredContent?.id as string,
+			chat_id: 'chat-2',
+			files: [{ path: 'data.js', content: 'export const id = "query_later";' }],
+		});
+		expect(fromTheirChat.isError).toBe(true);
 	});
 
 	it('refuses a title already used in the chat', async () => {
@@ -331,6 +355,39 @@ describe('MCP custom stories through create_story and update_story', () => {
 	});
 
 	it.each([
+		{ kind: 'attached to a chat', chatId: 'chat-1' },
+		{ kind: 'standalone', chatId: undefined },
+	])('validates the images named by the rows another chat would add to a story $kind', async ({ chatId }) => {
+		const created = await server.call('create_story', {
+			format: 'custom',
+			chat_id: chatId,
+			title: 'Logos',
+			files: APP_FILES,
+		});
+
+		const result = await server.call('validate_story', {
+			story_id: created.structuredContent?.id,
+			chat_id: 'chat-3',
+			files: [
+				{
+					path: 'app.jsx',
+					content: [
+						'import { Image, useQueryData } from "@nao/story-kit";',
+						'export default function App() {',
+						'  const { data } = useQueryData("query_logo");',
+						'  return data && <Image src={data[0].logo} />;',
+						'}',
+					].join('\n'),
+				},
+			],
+		});
+
+		expect(result.structuredContent?.buildErrors).toEqual([
+			expect.stringContaining('(https://elsewhere.example/logo.png)'),
+		]);
+	});
+
+	it.each([
 		{ name: 'story', input: { story_id: 'story-2', files: APP_FILES } },
 		{ name: 'chat', input: { chat_id: 'chat-2', files: APP_FILES } },
 	])("refuses to validate with another user's $name", async ({ input }) => {
@@ -341,6 +398,50 @@ describe('MCP custom stories through create_story and update_story', () => {
 		const result = await server.call('validate_story', input);
 
 		expect(result.isError).toBe(true);
+	});
+
+	it('adds a query another chat ran to a custom story attached to a chat', async () => {
+		const created = await server.call('create_story', {
+			format: 'custom',
+			chat_id: 'chat-1',
+			title: 'Grows',
+			files: APP_FILES,
+		});
+		const storyId = created.structuredContent?.id as string;
+
+		const result = await server.call('update_story', {
+			story_id: storyId,
+			chat_id: 'chat-3',
+			files: [{ path: 'data.js', content: 'export const id = "query_later";' }],
+		});
+
+		expect(result.structuredContent).toMatchObject({ id: storyId, version: 2 });
+		expect(await getCustomStoryQueryData('chat-1', 'grows', 'query_later')).toEqual(LATER_ROWS);
+	});
+
+	it('adds a query another chat ran to a standalone custom story and drops the one it no longer reads', async () => {
+		const created = await server.call('create_story', {
+			format: 'custom',
+			title: 'Standalone grows',
+			files: [...APP_FILES, { path: 'data.js', content: 'export const id = "query_first";' }],
+			query_data: { query_first: { columns: ['value'], data: [{ value: 1 }] } },
+		});
+		const storyId = created.structuredContent?.id as string;
+
+		const result = await server.call('update_story', {
+			story_id: storyId,
+			chat_id: 'chat-3',
+			files: [{ path: 'data.js', content: 'export const id = "query_later";' }],
+		});
+
+		expect(result.structuredContent).toMatchObject({ id: storyId, version: 2 });
+		expect(await getStandaloneCustomStoryQueryData(storyId, 'query_later')).toEqual(LATER_ROWS);
+		expect(await listStoryQueries(storyId)).toEqual({
+			query_later: { sqlQuery: 'SELECT 2 AS value', adminMode: false },
+		});
+		await expect(getStandaloneCustomStoryQueryData(storyId, 'query_first')).rejects.toThrow(
+			CustomStoryQueryNotAllowedError,
+		);
 	});
 
 	it('refuses `query_data` for a custom story attached to a chat', async () => {

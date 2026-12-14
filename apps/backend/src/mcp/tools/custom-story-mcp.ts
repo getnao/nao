@@ -4,7 +4,7 @@ import { z } from 'zod';
 
 import { renderStoryKitGuide } from '../../components/ai/story-kit-guide';
 import type { DBStory, DBStoryDataCache } from '../../db/abstractSchema';
-import { getLatestSqlQueryDataByIds } from '../../queries/execute-sql.queries';
+import { getLatestSqlQueriesByIds, getLatestSqlQueryDataByIds } from '../../queries/execute-sql.queries';
 import * as storyQueries from '../../queries/story.queries';
 import { type StoryFileInput, StoryFileLimitError } from '../../queries/story-file.queries';
 import * as storyFileQueries from '../../queries/story-file.queries';
@@ -31,7 +31,8 @@ import {
 } from '../../services/story-edit-lock.service';
 import { fileNewStoryInFolder } from '../../services/story-folder-move.service';
 import { describeBlockedStoryImages, findBlockedStoryImageSources } from '../../services/story-image';
-import { copyMcpQueriesToStory } from '../../services/story-sql-queries';
+import { copyQueriesToStoryChat } from '../../services/story-question';
+import { copyChatQueriesToStory, copyMcpQueriesToStory, withoutAdminQueries } from '../../services/story-sql-queries';
 import type { StoryQuerySources } from '../../types/story-cache';
 import { InvalidStoryFilePathError } from '../../utils/story-file-path';
 import { findVisualsWithoutQuery } from '../../utils/story-kit-query-warnings';
@@ -64,8 +65,8 @@ const CUSTOM_STORY_QUERY_RULES =
 const VALIDATE_STORY_DESCRIPTION =
 	'Build a custom story (`format: "custom"`) without saving or publishing anything, to catch its build errors ' +
 	'before `create_story` or `update_story`. Pass the whole app in `files` with the `chat_id` or `query_data` you ' +
-	'would send to `create_story` for a new story, or `story_id` with the `files`, `delete_paths` and `query_data` ' +
-	'you would send to `update_story`. Returns `buildErrors` (empty when publishing ' +
+	'would send to `create_story` for a new story, or `story_id` with the `files`, `delete_paths`, `query_data` and ' +
+	'`chat_id` you would send to `update_story`. Returns `buildErrors` (empty when publishing ' +
 	'would succeed) and `queryIdWarnings` for charts, tables and KPIs whose SQL users could not view.';
 
 export const CREATE_CUSTOM_STORY_DESCRIPTION =
@@ -81,7 +82,8 @@ export const UPDATE_CUSTOM_STORY_DESCRIPTION =
 	'\n\nCUSTOM STORIES: send `files` (whole files to add or overwrite) and `delete_paths` instead of `content`; ' +
 	'files you leave out are kept. Read the current ones from `get_story` (`sourceFiles`) first. The app is ' +
 	'built then published as a new version; on `buildErrors` nothing is published, so fix the files and call ' +
-	`\`update_story\` again. ${CUSTOM_STORY_QUERY_RULES} ${CUSTOM_STORY_DATA_RULES}`;
+	`\`update_story\` again. ${CUSTOM_STORY_QUERY_RULES} ${CUSTOM_STORY_DATA_RULES} To add queries an \`ask_nao\` chat ran, pass its \`chat_id\`: ` +
+	'they are saved with the story, which keeps its link. To remove a query, remove its `queryId` from the files.';
 
 const CHAT_QUERY_DATA_REFUSAL =
 	'`query_data` only applies to a standalone custom story: one attached to a chat reads the queries run in it.';
@@ -127,7 +129,13 @@ export function registerValidateStoryTool(server: McpServer, ctx: McpContext): v
 				.string()
 				.optional()
 				.describe('Custom story UUID whose draft the files change. Omit to check a new story.'),
-			chat_id: z.string().optional().describe('Without `story_id`: the chat the new story would be attached to.'),
+			chat_id: z
+				.string()
+				.optional()
+				.describe(
+					'Without `story_id`: the chat the new story would be attached to. With it: the `ask_nao` chat whose ' +
+						'queries `update_story` would add.',
+				),
 			files: STORY_FILES_INPUT.describe(
 				'The whole app for a new story, or the files to add or overwrite in the draft.',
 			),
@@ -151,10 +159,12 @@ export function registerValidateStoryTool(server: McpServer, ctx: McpContext): v
 			if (!story && delete_paths?.length) {
 				return errorResult('`delete_paths` needs the `story_id` of the draft to remove them from.');
 			}
-			const chatId = story ? (story.chatId ?? undefined) : await resolveChartChatId(chat_id, ctx);
-			if (!story && chat_id && !chatId) {
+			const requestedChatId = await resolveChartChatId(chat_id, ctx);
+			if (chat_id && !requestedChatId) {
 				return errorResult(`Chat not found: ${chat_id}`);
 			}
+			const chatId = story ? (story.chatId ?? undefined) : requestedChatId;
+			const sourceChatId = story && requestedChatId !== story.chatId ? requestedChatId : undefined;
 			if (chatId && query_data) {
 				return errorResult(CHAT_QUERY_DATA_REFUSAL);
 			}
@@ -162,7 +172,10 @@ export function registerValidateStoryTool(server: McpServer, ctx: McpContext): v
 				files: files ?? [],
 				deletePaths: delete_paths ?? [],
 			});
-			const queryData = await previewQueryData({ story, chatId, files: preview, queryData: query_data }, ctx);
+			const queryData = await previewQueryData(
+				{ story, chatId, sourceChatId, files: preview, queryData: query_data },
+				ctx,
+			);
 			const [build, blockedImages] = await Promise.all([
 				buildStoryApp(preview),
 				findBlockedStoryImageSources(
@@ -238,12 +251,17 @@ export async function updateCustomStoryForMcp(
 		files: StoryFileInput[];
 		deletePaths: string[];
 		queryData: StoryQueryDataMap | undefined;
+		chatId: string | undefined;
 		live: StoryLiveInput | undefined;
 	},
 	ctx: McpContext,
 ): Promise<ToolResult> {
 	if (story.chatId && input.queryData) {
 		return errorResult(CHAT_QUERY_DATA_REFUSAL);
+	}
+	const sourceChatId = input.chatId ? await resolveChartChatId(input.chatId, ctx) : undefined;
+	if (input.chatId && !sourceChatId) {
+		return errorResult(`Chat not found: ${input.chatId}`);
 	}
 	return withMcpStoryEditLock(story.id, ctx.userId, async () => {
 		const queryRefusal = await chatQueryRefusal(story, ctx.userId, input.files);
@@ -255,9 +273,9 @@ export async function updateCustomStoryForMcp(
 			await storyQueries.renameStory(story.id, input.title);
 		}
 		if (story.chatId) {
-			await saveChatStoryMcpQueries(story.id, ctx);
+			await saveChatStoryQueries({ id: story.id, chatId: story.chatId }, sourceChatId, ctx);
 		} else {
-			await saveStandaloneQueryData(story, input.queryData, ctx);
+			await saveStandaloneQueryData(story, input.queryData, ctx, sourceChatId);
 		}
 		return publishResult({ ...story, title: input.title ?? story.title }, ctx, input.live);
 	});
@@ -400,20 +418,29 @@ async function previewQueryData(
 	input: {
 		story: DBStory | null;
 		chatId: string | undefined;
+		sourceChatId: string | undefined;
 		files: { content: string }[];
 		queryData: StoryQueryDataMap | undefined;
 	},
 	ctx: McpContext,
 ): Promise<StoryQueryDataMap> {
 	const queryIds = extractCustomStoryQueryIds(input.files);
+	const fromSourceChat = input.sourceChatId ? await getSourceChatQueryData(input.sourceChatId, queryIds) : {};
 	if (input.story?.chatId) {
-		return getStoredCustomStoryQueryDataByStoryId(input.story.id, [...queryIds]);
+		return { ...(await getStoredCustomStoryQueryDataByStoryId(input.story.id, [...queryIds])), ...fromSourceChat };
 	}
 	if (input.chatId) {
 		return getLatestSqlQueryDataByIds(input.chatId, queryIds);
 	}
 	const cache = input.story ? await storyQueries.getStoryDataCacheByStoryId(input.story.id) : null;
-	return pickQueryData((await resolveStandaloneQueryData(queryIds, cache, input.queryData, ctx)) ?? {}, queryIds);
+	const seeded = { ...fromSourceChat, ...(input.queryData ?? {}) };
+	return pickQueryData((await resolveStandaloneQueryData(queryIds, cache, seeded, ctx)) ?? {}, queryIds);
+}
+
+/** The rows `update_story` would bring from `chat_id`: never those of a query run in admin mode. */
+async function getSourceChatQueryData(sourceChatId: string, queryIds: Set<string>): Promise<StoryQueryDataMap> {
+	const queries = withoutAdminQueries(await getLatestSqlQueriesByIds(sourceChatId, queryIds));
+	return getLatestSqlQueryDataByIds(sourceChatId, new Set(Object.keys(queries)));
 }
 
 function validationErrorMessage(error: unknown): string {
@@ -440,12 +467,13 @@ async function draftResult(story: DBStory, liveInput: StoryLiveInput | undefined
 
 /**
  * A standalone story has no chat to run its queries in, so the rows and SQL its draft references are saved with it at
- * once: like any story data, they are shared by its draft and its published versions.
+ * once, from `chat_id` or the MCP queries: like any story data, they are shared by its draft and its published versions.
  */
 async function saveStandaloneQueryData(
 	story: Pick<DBStory, 'id' | 'isLive'>,
 	queryData: StoryQueryDataMap | undefined,
 	ctx: McpContext,
+	sourceChatId?: string,
 ): Promise<void> {
 	const storyId = story.id;
 	const [draft, cache] = await Promise.all([
@@ -453,7 +481,8 @@ async function saveStandaloneQueryData(
 		storyQueries.getStoryDataCacheByStoryId(storyId),
 	]);
 	const queryIds = extractCustomStoryQueryIds(draft);
-	const resolved = await resolveStandaloneQueryData(queryIds, cache, queryData, ctx);
+	const fromChat = sourceChatId ? await copySourceChatQueries(storyId, sourceChatId, queryIds) : {};
+	const resolved = await resolveStandaloneQueryData(queryIds, cache, { ...fromChat, ...(queryData ?? {}) }, ctx);
 	if (resolved) {
 		await storyQueries.upsertStoryDataCacheByStoryId(storyId, resolved, undefined, keptQuerySources(story, cache));
 	}
@@ -474,13 +503,30 @@ function resolveStandaloneQueryData(
 	});
 }
 
+async function copySourceChatQueries(
+	storyId: string,
+	sourceChatId: string,
+	queryIds: Set<string>,
+): Promise<StoryQueryDataMap> {
+	const copiedIds = await copyChatQueriesToStory(storyId, sourceChatId, queryIds);
+	return getLatestSqlQueryDataByIds(sourceChatId, copiedIds);
+}
+
 /**
  * MCP queries are never written to a chat, so a story with a chat, such as a standalone story that got one, keeps
- * the SQL of the ones its draft reads; its chat's queries still win.
+ * the SQL of the ones its draft reads; its chat's queries still win. Those of `chat_id` join its chat, like the
+ * queries of a chat the nao agent edits it from.
  */
-async function saveChatStoryMcpQueries(storyId: string, ctx: McpContext): Promise<void> {
-	const draft = await storyFileQueries.listDraftFiles(storyId);
-	await copyMcpQueriesToStory(storyId, extractCustomStoryQueryIds(draft), ctx);
+async function saveChatStoryQueries(
+	story: { id: string; chatId: string },
+	sourceChatId: string | undefined,
+	ctx: McpContext,
+): Promise<void> {
+	const queryIds = extractCustomStoryQueryIds(await storyFileQueries.listDraftFiles(story.id));
+	await copyMcpQueriesToStory(story.id, queryIds, ctx);
+	if (sourceChatId && sourceChatId !== story.chatId) {
+		await copyQueriesToStoryChat({ chatId: sourceChatId, queryResults: new Map() }, story.chatId, queryIds);
+	}
 }
 
 /** A live story keeps the sources of its last refresh, so its generated narratives are never taken for frozen ones. */
