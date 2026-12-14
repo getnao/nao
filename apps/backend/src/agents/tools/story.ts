@@ -65,7 +65,7 @@ export function buildStoryToolDescription({
 		'For classic stories, change part of an existing story with "update" on just that part rather than "replace".',
 		'Charts are embedded via <chart query_id="..." chart_type="..." x_axis_key="..." series=\'[...]\' title="..." /> (add height="200..2000" in px only when the user explicitly asks for a custom height).',
 		'For kpi_card charts you may add comparison_mode="percentage|variation|absolute" to show a period-over-period change pill; this requires the query to return at least two time-ordered rows (one per period) for the metric, and kpi_card does not need x_axis_key.',
-		'SQL result tables are embedded via <table query_id="..." title="..." />. Story tables keep the conditional formatting of the display_chart table with the same query_id, so they can be colored like in the chat.',
+		'SQL result tables are embedded via <table query_id="..." title="..." />, never as Markdown tables, so readers can see the SQL behind them. Add columns="a, b" to show some result columns in that order and limit="10" to show the first rows. Story tables keep the conditional formatting of the display_chart table with the same query_id, so they can be colored like in the chat.',
 		...(mapsEnabled
 			? [
 					'Maps are embedded via <map query_id="..." map_type="..." title="..." /> with the same column attributes as display_map:',
@@ -97,6 +97,8 @@ function customStoryDescription(canReplace: boolean): string {
 }
 
 type ExistingStory = { code: string; version: number; title: string };
+
+const MARKDOWN_TABLE_DIVIDER = /^(?=.*\|)(?=.*-{3})[\s|:-]+$/;
 
 export default createTool<story.Input, story.Output>({
 	description: buildStoryToolDescription(),
@@ -322,7 +324,27 @@ async function classicResult(
 		title: version.title,
 		...(await storyTemplateWarnings(context, version.code, storyChatId)),
 		...(await storyBoardReports(context, version.code)),
+		...unlinkedTables(version.code),
 	};
+}
+
+function unlinkedTables(code: string): Pick<story.Output, 'unlinked_tables'> {
+	const count = countMarkdownTables(code);
+	return count > 0 ? { unlinked_tables: count } : {};
+}
+
+/** Markdown tables are counted by their divider row (`| --- | --- |`), outside code fences. */
+function countMarkdownTables(code: string): number {
+	let isInFence = false;
+	let count = 0;
+	for (const line of code.split('\n')) {
+		if (/^\s*(```|~~~)/.test(line)) {
+			isInFence = !isInFence;
+		} else if (!isInFence && MARKDOWN_TABLE_DIVIDER.test(line)) {
+			count += 1;
+		}
+	}
+	return count;
 }
 
 /**
