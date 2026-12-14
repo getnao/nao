@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
 	wrappedEnabled: true,
 	updateOrganizationWrappedEnabled: vi.fn(),
 	getWrappedDeck: vi.fn(async (): Promise<{ year: number } | null> => ({ year: 2026 })),
+	getProjectByUserId: mocks.getProjectByUserId,
 }));
 
 vi.mock('../../src/auth', () => ({ getAuth: vi.fn() }));
@@ -101,6 +102,9 @@ describe('wrapped routes', () => {
 		mocks.isOrgMember = false;
 
 		await expect(caller.getDeck({ timeZone: 'UTC' })).resolves.toEqual({ year: 2026 });
+		expect(mocks.getProjectByUserId).toHaveBeenCalledWith('user-id', 'project-id', {
+			fallbackWhenInaccessible: false,
+		});
 		expect(mocks.getWrappedDeck).toHaveBeenCalledWith('project-org-id', 'user-id', 'UTC');
 		await expect(caller.getOverview()).rejects.toMatchObject({ code: 'NOT_FOUND' });
 	});
