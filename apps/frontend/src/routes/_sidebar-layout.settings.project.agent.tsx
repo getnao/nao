@@ -114,6 +114,7 @@ function ModelsSettings({
 			<SettingsCard
 				title='LLM Configuration'
 				description='Configure the LLM providers for the agent in this project.'
+				flush
 			>
 				<LlmProvidersSection
 					isAdmin={isAdmin}
