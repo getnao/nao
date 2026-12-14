@@ -50,6 +50,20 @@ describe('table tags', () => {
 		expect(getChatMarkdown([queryMessage, answerMessage])).toContain(TABLE_MARKDOWN);
 	});
 
+	it('says when a copied table holds only the rows the chat loaded', () => {
+		const previewMessage = structuredClone(queryMessage);
+		Object.assign((previewMessage.parts[0] as { output: object }).output, { is_preview: true, row_count: 500 });
+		const allRowsAnswer = structuredClone(answerMessage);
+		Object.assign(allRowsAnswer.parts[0], { text: '<table query_id="query_1" />' });
+
+		expect(getMessageMarkdown(allRowsAnswer, { messages: [previewMessage, allRowsAnswer] })).toContain(
+			'_First 2 of 500 rows._',
+		);
+		expect(getMessageMarkdown(answerMessage, { messages: [previewMessage, answerMessage] })).not.toContain(
+			'_First',
+		);
+	});
+
 	it('names the query of a table whose result the chat no longer holds', () => {
 		expect(getMessageMarkdown(answerMessage, { messages: [answerMessage] })).toBe(
 			'Top region:\n\n**Revenue**\n\n_Table from query_1_',

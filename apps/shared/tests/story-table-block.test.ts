@@ -2,7 +2,12 @@ import { describe, expect, it } from 'vitest';
 
 import { buildStoryChartBlock, buildStoryTableBlock } from '../src/chart-block';
 import type { ColumnConditionalFormats } from '../src/conditional-formatting';
-import { injectTableFormatting, parseTableBlock, splitCodeIntoSegments } from '../src/story-segments';
+import {
+	injectTableFormatting,
+	parseTableBlock,
+	replaceTableTagLines,
+	splitCodeIntoSegments,
+} from '../src/story-segments';
 import { selectTableData } from '../src/story-table-utils';
 import { displayChart } from '../src/tools';
 
@@ -160,6 +165,25 @@ describe('injectTableFormatting', () => {
 	it('is a no-op when the formats map is empty', () => {
 		const original = '<table query_id="q1" />';
 		expect(injectTableFormatting(original, {})).toBe(original);
+	});
+});
+
+describe('replaceTableTagLines', () => {
+	const describeTable = (table: { queryId: string }) => `[${table.queryId}]`;
+
+	it.each([
+		['a tag on its own line', '<table query_id="q1" />', '[q1]'],
+		['a tag in a list item', '- <table query_id="q1" />', '[q1]'],
+		['an indented code example', '    <table query_id="q1" />', '    <table query_id="q1" />'],
+		['a fenced code example', '```\n<table query_id="q1" />\n```', '```\n<table query_id="q1" />\n```'],
+		[
+			'a code example after a shorter fence inside a longer one',
+			'````\n```\n<table query_id="q1" />\n````\n<table query_id="q2" />',
+			'````\n```\n<table query_id="q1" />\n````\n[q2]',
+		],
+		['a tag inside a sentence', 'See <table query_id="q1" /> here', 'See <table query_id="q1" /> here'],
+	])('handles %s', (_, text, expected) => {
+		expect(replaceTableTagLines(text, describeTable)).toBe(expected);
 	});
 });
 

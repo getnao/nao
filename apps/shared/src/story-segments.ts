@@ -144,9 +144,9 @@ export type Segment =
 
 export const TAG_ATTRS = String.raw`(?:[^>"']|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')*?`;
 
-/** A table tag alone on a line, possibly as a list item, as chat answers write it. */
+/** A table tag alone on a line, possibly as a list item, as chat answers write it; four spaces of indent make it code. */
 export const TABLE_TAG_LINE_PATTERN = new RegExp(
-	String.raw`^\s*(?:[-*+]\s+)?<table\s+(${TAG_ATTRS})\/?>(?:\s*<\/table>)?\s*$`,
+	String.raw`^ {0,3}(?:[-*+]\s+)?<table\s+(${TAG_ATTRS})\/?>(?:\s*<\/table>)?\s*$`,
 );
 
 export function chartTagRegex(flags = ''): RegExp {
@@ -270,14 +270,18 @@ function parsePositiveIntegerAttribute(value: string | undefined): number | unde
  * (copied text, other chat apps). Returns the text unchanged when it holds none.
  */
 export function replaceTableTagLines(text: string, render: (table: ParsedTableBlock) => string): string {
-	let isInFence = false;
+	let openFence: string | null = null;
 	return text
 		.split('\n')
 		.map((line) => {
-			if (/^\s*(```|~~~)/.test(line)) {
-				isInFence = !isInFence;
+			const fence = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+			if (fence && !openFence) {
+				openFence = fence;
+			} else if (fence && openFence && fence[0] === openFence[0] && fence.length >= openFence.length) {
+				openFence = null;
+				return line;
 			}
-			const match = isInFence ? null : TABLE_TAG_LINE_PATTERN.exec(line);
+			const match = openFence ? null : TABLE_TAG_LINE_PATTERN.exec(line);
 			const table = match ? parseTableBlock(match[1]) : null;
 			return table ? render(table) : line;
 		})

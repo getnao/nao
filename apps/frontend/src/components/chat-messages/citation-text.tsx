@@ -45,7 +45,7 @@ const LITERAL_TAG_CONTENT = ['contact-support', 'citation-number', 'saved-file',
 const STORY_REFERENCE_LINE_PATTERN = new RegExp(
 	`^\\s*<${STORY_REFERENCE_TAG}\\s+id\\s*=\\s*["']([^"'\\s]+)["']\\s*>([^<\\r\\n]*)</${STORY_REFERENCE_TAG}\\s*>\\s*$`,
 );
-const PARTIAL_TABLE_TAG_PATTERN = /^\s*(?:[-*+]\s+)?(<(?:t(?:a(?:b(?:l(?:e(?:\s[^>]*)?)?)?)?)?)?)$/;
+const PARTIAL_TABLE_TAG_PATTERN = /^ {0,3}(?:[-*+]\s+)?(<(?:t(?:a(?:b(?:l(?:e(?:\s[^>]*)?)?)?)?)?)?)$/;
 const INLINE_CODE_PATTERN = /(?<![\\`])`([^`\r\n]+)`(?!`)/g;
 const SUPPORT_LINK_PATTERN =
 	/\[([^\]\r\n]+)\]\(\s*<?mailto:support@getnao\.io>?(?:\s+(?:"[^"\r\n]*"|'[^'\r\n]*'|\([^)\r\n]*\)))?\s*\)/gi;

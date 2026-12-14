@@ -109,7 +109,9 @@ function serializeQueryTable(table: ParsedTableBlock, messages: UIMessage[]): st
 		return [title, `_Table from ${table.queryId}_`].filter(Boolean).join(BLOCK_SEPARATOR);
 	}
 	const rows = output.data as Record<string, unknown>[];
-	return [title, selectedTableToMarkdown(table, output.columns, rows)].filter(Boolean).join(BLOCK_SEPARATOR);
+	const isCut = output.is_preview && (!table.limit || table.limit > rows.length);
+	const cutNote = isCut ? `_First ${rows.length} of ${output.row_count} rows._` : null;
+	return [title, selectedTableToMarkdown(table, output.columns, rows), cutNote].filter(Boolean).join(BLOCK_SEPARATOR);
 }
 
 function serializeExecuteSql(part: UIToolPart<'execute_sql'>, options: SerializeOptions): string | null {
