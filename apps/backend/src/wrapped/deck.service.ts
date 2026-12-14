@@ -48,14 +48,22 @@ export async function getWrappedDeck(orgId: string, userId: string, timeZone: st
 
 /** Freezes every active member's deck, unless the org's decks were frozen already. */
 export async function generateOrgWrapped(orgId: string, timeZone: string): Promise<void> {
-	await withKeyedLock(wrappedLockKey(orgId), () => freezeOrgDecks(orgId, validTimeZone(timeZone)));
+	await withKeyedLock(wrappedLockKey(orgId), async () => {
+		const { decks } = await wrappedQueries.countWrappedDecks(orgId, WRAPPED_YEAR);
+		if (decks === 0) {
+			await wrappedQueries.saveWrappedDecks(await computeOrgDecks(orgId, validTimeZone(timeZone)));
+		}
+	});
 }
 
-/** Drops the org's frozen decks, closing cards included, and freezes them again from today's data. */
+/**
+ * Freezes the org's decks again from today's data, closing cards dropped. The old decks are only replaced once the new
+ * ones are computed, so a recompute that fails keeps them.
+ */
 export async function regenerateOrgWrapped(orgId: string, timeZone: string): Promise<void> {
 	await withKeyedLock(wrappedLockKey(orgId), async () => {
-		await wrappedQueries.deleteWrappedDecks(orgId, WRAPPED_YEAR);
-		await freezeOrgDecks(orgId, validTimeZone(timeZone));
+		const decks = await computeOrgDecks(orgId, validTimeZone(timeZone));
+		await wrappedQueries.replaceWrappedDecks(orgId, WRAPPED_YEAR, decks);
 	});
 }
 
@@ -111,11 +119,7 @@ async function memberHasDeck(orgId: string, userId: string): Promise<boolean> {
  * Members' prompt texts are read one at a time and only what the deck needs is kept, so a large org never holds them
  * all in memory. Charts and awards are given once everyone is measured, because they compare members.
  */
-async function freezeOrgDecks(orgId: string, timeZone: string): Promise<void> {
-	const { decks } = await wrappedQueries.countWrappedDecks(orgId, WRAPPED_YEAR);
-	if (decks > 0) {
-		return;
-	}
+async function computeOrgDecks(orgId: string, timeZone: string): Promise<wrappedQueries.StoredWrappedDeck[]> {
 	const window = wrappedWindow(new Date());
 	const [org, memberStats, signals, storiesByUser] = await Promise.all([
 		loadOrgActivity(orgId, timeZone, window),
@@ -163,7 +167,7 @@ async function freezeOrgDecks(orgId: string, timeZone: string): Promise<void> {
 		})),
 		{ timeZone: org.timeZone, monthCount: org.monthCount, userNames: org.userNames },
 	);
-	const frozen = members.map((member): wrappedQueries.StoredWrappedDeck => {
+	return members.map((member): wrappedQueries.StoredWrappedDeck => {
 		const userId = member.stats.userId;
 		const deck = assembleWrappedDeck(org, {
 			...member,
@@ -175,7 +179,6 @@ async function freezeOrgDecks(orgId: string, timeZone: string): Promise<void> {
 		});
 		return { orgId, userId, year: WRAPPED_YEAR, windowEnd: window.end, deck };
 	});
-	await wrappedQueries.saveWrappedDecks(frozen);
 }
 
 async function loadOrgActivity(orgId: string, timeZone: string, window: PromptWindow): Promise<OrgActivity> {

@@ -59,6 +59,21 @@ describe('assembleWrappedDeck', () => {
 		]);
 	});
 
+	it('ranks the member on a metric they used, not on one the whole org left at zero', () => {
+		const deck = assembleWrappedDeck(indexOrgActivity(orgInputs()), {
+			...member(),
+			stats: {
+				...member().stats,
+				sqlQueries: 0,
+				hours: 0,
+				topPct: { messages: 50, sqlQueries: 100, hours: 100, conversations: 100 },
+				rank: { messages: 2, sqlQueries: 1, hours: 1, conversations: 3 },
+			},
+		});
+
+		expect(deck).toMatchObject({ topBy: 'messages', topRank: 2, topPct: 50 });
+	});
+
 	it('leaves out the slides a new user has no data for', () => {
 		const deck = assembleWrappedDeck(
 			indexOrgActivity({ ...orgInputs(), prompts: [], toolCalls: [], chatTokens: [], automationRuns: new Map() }),

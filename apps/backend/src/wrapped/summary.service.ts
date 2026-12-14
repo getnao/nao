@@ -45,15 +45,21 @@ export async function getWrappedSummary(
 	}
 	return withKeyedLock(`wrapped-summary:${orgId}:${userId}:${WRAPPED_YEAR}`, async () => {
 		const stored = await wrappedQueries.getStoredWrappedDeck(orgId, userId, WRAPPED_YEAR);
-		if (stored?.summary) {
-			return stored.summary;
+		if (!stored || stored.summary) {
+			return stored?.summary ?? null;
 		}
-		const summary = await writeSummary(orgId, userId, deck);
-		if (summary) {
+		const summary = await writeSummary(orgId, userId, stored);
+		if (summary && (await isStillStored(orgId, userId, stored))) {
 			await wrappedQueries.saveWrappedSummary(orgId, userId, WRAPPED_YEAR, summary);
 		}
 		return summary;
 	});
+}
+
+/** An admin may recompute the org's decks while the LLM writes: the card then describes a deck that is gone. */
+async function isStillStored(orgId: string, userId: string, deck: WrappedDeck): Promise<boolean> {
+	const current = await wrappedQueries.getStoredWrappedDeck(orgId, userId, WRAPPED_YEAR);
+	return JSON.stringify(current) === JSON.stringify(deck);
 }
 
 async function writeSummary(orgId: string, userId: string, deck: WrappedDeck): Promise<WrappedSummary | null> {

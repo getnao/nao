@@ -4,6 +4,7 @@ import type { WrappedDeck, WrappedSummary } from '../../src/wrapped/types';
 
 const mocks = vi.hoisted(() => ({
 	stored: null as WrappedSummary | null,
+	recomputed: {} as Partial<WrappedDeck>,
 	saveWrappedSummary: vi.fn(),
 	generateText: vi.fn(),
 }));
@@ -17,7 +18,7 @@ vi.mock('../../src/services/background-model.service', () => ({
 }));
 vi.mock('../../src/agents/providers', () => ({ disableModelReasoning: (_: unknown, model: unknown) => model }));
 vi.mock('../../src/wrapped/wrapped.queries', () => ({
-	getStoredWrappedDeck: vi.fn(async () => ({ ...deck(), summary: mocks.stored })),
+	getStoredWrappedDeck: vi.fn(async () => ({ ...deck(), ...mocks.recomputed, summary: mocks.stored })),
 	getMemberLastProjectId: vi.fn(async () => 'project-id'),
 	saveWrappedSummary: mocks.saveWrappedSummary,
 }));
@@ -28,6 +29,7 @@ describe('getWrappedSummary', () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		mocks.stored = null;
+		mocks.recomputed = {};
 	});
 
 	it('keeps only the short closing line on the first open', async () => {
@@ -36,6 +38,16 @@ describe('getWrappedSummary', () => {
 
 		expect(await getWrappedSummary('org-id', 'user-id', 'UTC')).toEqual({ blurb });
 		expect(mocks.saveWrappedSummary).toHaveBeenCalledWith('org-id', 'user-id', 2026, { blurb });
+	});
+
+	it('does not keep a card written for a deck an admin recomputed meanwhile', async () => {
+		mocks.generateText.mockImplementationOnce(async () => {
+			mocks.recomputed = { messages: 9_999 };
+			return { text: 'You kept asking why, even when the first answer sounded right.' };
+		});
+
+		expect(await getWrappedSummary('org-id', 'user-id', 'UTC')).not.toBeNull();
+		expect(mocks.saveWrappedSummary).not.toHaveBeenCalled();
 	});
 
 	it('returns a legacy summary without asking the LLM again', async () => {

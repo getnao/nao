@@ -3,7 +3,7 @@ import { and, asc, count, eq, gte, inArray, isNotNull, isNull, lt, or, sql, type
 import s from '../db/abstractSchema';
 import { db } from '../db/db';
 import dbConfig, { Dialect } from '../db/dbConfig';
-import { runStepsInTransaction, write } from '../db/query-steps';
+import { runStepsInTransaction, type Steps, write } from '../db/query-steps';
 import { MESSAGE_SENDER_EXPR } from '../queries/usage.queries';
 import type { MessageSource } from '../types/chat';
 import {
@@ -334,18 +334,25 @@ export const listWrappedDecks = async (orgId: string, year: number): Promise<Mem
 		.innerJoin(s.user, eq(s.wrappedDeck.userId, s.user.id))
 		.where(and(eq(s.wrappedDeck.orgId, orgId), eq(s.wrappedDeck.year, year)));
 
-export const deleteWrappedDecks = async (orgId: string, year: number): Promise<void> => {
-	await db.delete(s.wrappedDeck).where(and(eq(s.wrappedDeck.orgId, orgId), eq(s.wrappedDeck.year, year)));
-};
-
 /** In one transaction: a freeze that fails halfway saves no deck, so the next request freezes the org again. */
 export const saveWrappedDecks = async (decks: StoredWrappedDeck[]): Promise<void> =>
+	runStepsInTransaction(() => insertWrappedDecks(decks));
+
+/** Swaps the org's decks for the year in one transaction, so a failed save keeps the previous ones. */
+export const replaceWrappedDecks = async (orgId: string, year: number, decks: StoredWrappedDeck[]): Promise<void> =>
 	runStepsInTransaction(function* () {
-		for (let start = 0; start < decks.length; start += 200) {
-			const batch = decks.slice(start, start + 200);
-			yield* write((executor) => executor.insert(s.wrappedDeck).values(batch).onConflictDoNothing());
-		}
+		yield* write((executor) =>
+			executor.delete(s.wrappedDeck).where(and(eq(s.wrappedDeck.orgId, orgId), eq(s.wrappedDeck.year, year))),
+		);
+		yield* insertWrappedDecks(decks);
 	});
+
+function* insertWrappedDecks(decks: StoredWrappedDeck[]): Steps<void> {
+	for (let start = 0; start < decks.length; start += 200) {
+		const batch = decks.slice(start, start + 200);
+		yield* write((executor) => executor.insert(s.wrappedDeck).values(batch).onConflictDoNothing());
+	}
+}
 
 /** One text per prompt, its text parts joined in order. */
 export const getUserPromptTexts = async (orgId: string, userId: string, window: PromptWindow): Promise<string[]> => {

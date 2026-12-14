@@ -18,6 +18,7 @@ import {
 	listOrgStoryViews,
 	listOrgWrappedStats,
 	listToolCalls,
+	replaceWrappedDecks,
 	saveWrappedDecks,
 	saveWrappedSummary,
 } from '../../src/wrapped/wrapped.queries';
@@ -376,6 +377,14 @@ describe('org Wrapped stats', () => {
 		expect(await getStoredWrappedDeck(STATS_ORG_ID, ANALYST_ID, 2026)).toEqual({ messages: 3, summary });
 		expect(await countWrappedDecks(STATS_ORG_ID, 2026, VIEWER_ID)).toEqual({ decks: 1, mine: 0 });
 		expect(await getStoredWrappedDeck(STATS_ORG_ID, ANALYST_ID, 2027)).toBeNull();
+
+		await expect(
+			replaceWrappedDecks(STATS_ORG_ID, 2026, [{ ...stored, deck: null as unknown as WrappedDeck }]),
+		).rejects.toThrow();
+		expect(await getStoredWrappedDeck(STATS_ORG_ID, ANALYST_ID, 2026)).toEqual({ messages: 3, summary });
+
+		await replaceWrappedDecks(STATS_ORG_ID, 2026, [{ ...stored, deck: { messages: 9 } as WrappedDeck }]);
+		expect(await getStoredWrappedDeck(STATS_ORG_ID, ANALYST_ID, 2026)).toEqual({ messages: 9, summary: null });
 	});
 });
 

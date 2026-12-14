@@ -169,9 +169,13 @@ export function measureMember(
 	);
 }
 
-/** The metric the member ranks best on, so their standing is the most flattering one. */
+/**
+ * The metric the member ranks best on, so their standing is the most flattering one. Metrics they never used are
+ * skipped: in an org where nobody ran SQL, everyone would tie first on it.
+ */
 function bestRank(stats: WrappedMemberStats): { topPct: number; topRank: number; topBy: WrappedRankMetric } {
-	const topBy = WRAPPED_RANK_METRICS.reduce((best, metric) =>
+	const used = WRAPPED_RANK_METRICS.filter((metric) => stats[metric] > 0);
+	const topBy = (used.length > 0 ? used : WRAPPED_RANK_METRICS).reduce((best, metric) =>
 		stats.rank[metric] < stats.rank[best] ||
 		(stats.rank[metric] === stats.rank[best] && stats.topPct[metric] < stats.topPct[best])
 			? metric
