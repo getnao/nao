@@ -307,12 +307,38 @@ describe('MCP custom stories through create_story and update_story', () => {
 		expect(await db.select().from(s.storyVersion)).toHaveLength(1);
 	});
 
-	it("refuses to validate another user's story", async () => {
+	it('validates the images named by the rows a new standalone story would save', async () => {
+		const result = await server.call('validate_story', {
+			files: [
+				{ path: 'nao.json', content: '{ "entry": "app.jsx" }' },
+				{
+					path: 'app.jsx',
+					content: [
+						'import { Image, useQueryData } from "@nao/story-kit";',
+						'export default function App() {',
+						'  const { data } = useQueryData("query_logos");',
+						'  return data && <Image src={data[0].logo} />;',
+						'}',
+					].join('\n'),
+				},
+			],
+			query_data: { query_logos: { columns: ['logo'], data: [{ logo: 'https://elsewhere.example/logo.png' }] } },
+		});
+
+		expect(result.structuredContent?.buildErrors).toEqual([
+			expect.stringContaining('(https://elsewhere.example/logo.png)'),
+		]);
+	});
+
+	it.each([
+		{ name: 'story', input: { story_id: 'story-2', files: APP_FILES } },
+		{ name: 'chat', input: { chat_id: 'chat-2', files: APP_FILES } },
+	])("refuses to validate with another user's $name", async ({ input }) => {
 		await db
 			.insert(s.story)
 			.values({ id: 'story-2', chatId: 'chat-2', slug: 'theirs', title: 'Theirs', format: 'custom' });
 
-		const result = await server.call('validate_story', { story_id: 'story-2', files: APP_FILES });
+		const result = await server.call('validate_story', input);
 
 		expect(result.isError).toBe(true);
 	});

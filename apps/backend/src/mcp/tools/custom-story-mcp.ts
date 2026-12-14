@@ -4,6 +4,7 @@ import { z } from 'zod';
 
 import { renderStoryKitGuide } from '../../components/ai/story-kit-guide';
 import type { DBStory, DBStoryDataCache } from '../../db/abstractSchema';
+import { getLatestSqlQueryDataByIds } from '../../queries/execute-sql.queries';
 import * as storyQueries from '../../queries/story.queries';
 import { type StoryFileInput, StoryFileLimitError } from '../../queries/story-file.queries';
 import * as storyFileQueries from '../../queries/story-file.queries';
@@ -38,6 +39,7 @@ import { generateStorySlug, isValidStorySlug, STORY_SLUG_RULE } from '../../util
 import {
 	backfillMissingQueryDataByIds,
 	extractCustomStoryQueryIds,
+	pickQueryData,
 	type StoryQueryDataMap,
 } from '../../utils/story-query-data';
 import { buildCustomStoryToolResult } from '../embed/embed-tool-result';
@@ -61,8 +63,9 @@ const CUSTOM_STORY_QUERY_RULES =
 
 const VALIDATE_STORY_DESCRIPTION =
 	'Build a custom story (`format: "custom"`) without saving or publishing anything, to catch its build errors ' +
-	'before `create_story` or `update_story`. Pass the whole app in `files` for a new story, or `story_id` with ' +
-	'the `files` and `delete_paths` you would send to `update_story`. Returns `buildErrors` (empty when publishing ' +
+	'before `create_story` or `update_story`. Pass the whole app in `files` with the `chat_id` or `query_data` you ' +
+	'would send to `create_story` for a new story, or `story_id` with the `files`, `delete_paths` and `query_data` ' +
+	'you would send to `update_story`. Returns `buildErrors` (empty when publishing ' +
 	'would succeed) and `queryIdWarnings` for charts, tables and KPIs whose SQL users could not view.';
 
 export const CREATE_CUSTOM_STORY_DESCRIPTION =
@@ -95,6 +98,11 @@ const STORY_FILES_INPUT = z
 	)
 	.optional();
 
+export const STORY_QUERY_DATA_INPUT = z.record(
+	z.string(),
+	z.object({ columns: z.array(z.string()), data: z.array(z.record(z.string(), z.unknown())) }),
+);
+
 export const CREATE_CUSTOM_STORY_INPUT = {
 	format: z
 		.enum(['classic', 'custom'])
@@ -119,10 +127,14 @@ export function registerValidateStoryTool(server: McpServer, ctx: McpContext): v
 				.string()
 				.optional()
 				.describe('Custom story UUID whose draft the files change. Omit to check a new story.'),
+			chat_id: z.string().optional().describe('Without `story_id`: the chat the new story would be attached to.'),
 			files: STORY_FILES_INPUT.describe(
 				'The whole app for a new story, or the files to add or overwrite in the draft.',
 			),
 			delete_paths: z.array(z.string()).optional().describe('With `story_id`: paths of files to remove.'),
+			query_data: STORY_QUERY_DATA_INPUT.optional().describe(
+				'Standalone stories only: the rows keyed by `query_id` you would pass to save the story.',
+			),
 		},
 		outputSchema: {
 			buildErrors: z.array(z.string()).describe('Why publishing would fail. Empty when the app builds.'),
@@ -131,7 +143,7 @@ export function registerValidateStoryTool(server: McpServer, ctx: McpContext): v
 				.describe('Charts, tables and KPIs no query is tied to, so users could not view their SQL.'),
 		},
 		errorMessage: validationErrorMessage,
-		handler: async ({ story_id, files, delete_paths }) => {
+		handler: async ({ story_id, chat_id, files, delete_paths, query_data }) => {
 			const story = story_id ? await resolveCustomStory(story_id, ctx) : null;
 			if (story_id && !story) {
 				return errorResult(`Custom story not found: ${story_id}`);
@@ -139,13 +151,25 @@ export function registerValidateStoryTool(server: McpServer, ctx: McpContext): v
 			if (!story && delete_paths?.length) {
 				return errorResult('`delete_paths` needs the `story_id` of the draft to remove them from.');
 			}
+			const chatId = story ? (story.chatId ?? undefined) : await resolveChartChatId(chat_id, ctx);
+			if (!story && chat_id && !chatId) {
+				return errorResult(`Chat not found: ${chat_id}`);
+			}
+			if (chatId && query_data) {
+				return errorResult(CHAT_QUERY_DATA_REFUSAL);
+			}
 			const preview = await previewCustomStoryFiles(story?.id ?? null, {
 				files: files ?? [],
 				deletePaths: delete_paths ?? [],
 			});
+			const queryData = await previewQueryData({ story, chatId, files: preview, queryData: query_data }, ctx);
 			const [build, blockedImages] = await Promise.all([
 				buildStoryApp(preview),
-				findBlockedImages(story?.id ?? null, preview, ctx.projectId),
+				findBlockedStoryImageSources(
+					ctx.projectId,
+					preview.map((file) => file.content),
+					queryData,
+				),
 			]);
 			return jsonToolResult({
 				buildErrors: [
@@ -337,7 +361,12 @@ async function publishResult(
 	liveInput: StoryLiveInput | undefined,
 ): Promise<ToolResult> {
 	const draft = await storyFileQueries.listDraftFiles(story.id);
-	const blockedImages = await findBlockedImages(story.id, draft, ctx.projectId);
+	const queryData = await getStoredCustomStoryQueryDataByStoryId(story.id, [...extractCustomStoryQueryIds(draft)]);
+	const blockedImages = await findBlockedStoryImageSources(
+		ctx.projectId,
+		draft.map((file) => file.content),
+		queryData,
+	);
 	if (blockedImages.length > 0) {
 		return errorResult(`"${story.title}" was not published. ${describeBlockedStoryImages(blockedImages)}`);
 	}
@@ -366,20 +395,25 @@ async function publishResult(
 	});
 }
 
-/** A story's own saved rows can name images too; a new story has none yet, so only its code is read. */
-async function findBlockedImages(
-	storyId: string | null,
-	files: { content: string }[],
-	projectId: string,
-): Promise<string[]> {
-	const queryData = storyId
-		? await getStoredCustomStoryQueryDataByStoryId(storyId, [...extractCustomStoryQueryIds(files)])
-		: {};
-	return findBlockedStoryImageSources(
-		projectId,
-		files.map((file) => file.content),
-		queryData,
-	);
+/** The rows publishing these files would read, found without saving anything. */
+async function previewQueryData(
+	input: {
+		story: DBStory | null;
+		chatId: string | undefined;
+		files: { content: string }[];
+		queryData: StoryQueryDataMap | undefined;
+	},
+	ctx: McpContext,
+): Promise<StoryQueryDataMap> {
+	const queryIds = extractCustomStoryQueryIds(input.files);
+	if (input.story?.chatId) {
+		return getStoredCustomStoryQueryDataByStoryId(input.story.id, [...queryIds]);
+	}
+	if (input.chatId) {
+		return getLatestSqlQueryDataByIds(input.chatId, queryIds);
+	}
+	const cache = input.story ? await storyQueries.getStoryDataCacheByStoryId(input.story.id) : null;
+	return pickQueryData((await resolveStandaloneQueryData(queryIds, cache, input.queryData, ctx)) ?? {}, queryIds);
 }
 
 function validationErrorMessage(error: unknown): string {
@@ -419,15 +453,25 @@ async function saveStandaloneQueryData(
 		storyQueries.getStoryDataCacheByStoryId(storyId),
 	]);
 	const queryIds = extractCustomStoryQueryIds(draft);
-	const seeded = { ...((cache?.queryData as StoryQueryDataMap | undefined) ?? {}), ...(queryData ?? {}) };
-	const resolved = await backfillMissingQueryDataByIds(queryIds, Object.keys(seeded).length > 0 ? seeded : null, {
-		projectId: ctx.projectId,
-		userId: ctx.userId,
-	});
+	const resolved = await resolveStandaloneQueryData(queryIds, cache, queryData, ctx);
 	if (resolved) {
 		await storyQueries.upsertStoryDataCacheByStoryId(storyId, resolved, undefined, keptQuerySources(story, cache));
 	}
 	await copyMcpQueriesToStory(storyId, queryIds, ctx);
+}
+
+/** `query_data` wins over the rows saved with the story, and the user's MCP queries fill in the rest. */
+function resolveStandaloneQueryData(
+	queryIds: Set<string>,
+	cache: DBStoryDataCache | null,
+	queryData: StoryQueryDataMap | undefined,
+	ctx: McpContext,
+): Promise<StoryQueryDataMap | null> {
+	const seeded = { ...((cache?.queryData as StoryQueryDataMap | undefined) ?? {}), ...(queryData ?? {}) };
+	return backfillMissingQueryDataByIds(queryIds, Object.keys(seeded).length > 0 ? seeded : null, {
+		projectId: ctx.projectId,
+		userId: ctx.userId,
+	});
 }
 
 /**
