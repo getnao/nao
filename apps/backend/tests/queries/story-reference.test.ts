@@ -149,15 +149,20 @@ describe('referencing other stories', () => {
 	});
 
 	it.each([
-		{ hasRowPolicies: true, seesOwnerRows: true },
-		{ hasRowPolicies: false, seesOwnerRows: false },
+		{ hasRowPolicies: true, columns: ['month', 'amount'], seesOwnerRows: true },
+		{ hasRowPolicies: false, columns: ['month', 'amount'], seesOwnerRows: false },
+		{
+			hasRowPolicies: true,
+			columns: Array.from({ length: 300 }, (_, index) => `column_with_a_long_name_${index}`),
+			seesOwnerRows: false,
+		},
 	])(
-		"gives the agent the rows a viewer sees once an admin approved the owner's row-level data rights (policies: $hasRowPolicies)",
-		async ({ hasRowPolicies, seesOwnerRows }) => {
+		"gives the agent the rows a viewer sees once an admin approved the owner's row-level data rights (policies: $hasRowPolicies, columns: $columns.length)",
+		async ({ hasRowPolicies, columns, seesOwnerRows }) => {
 			const rows = [{ month: '2026-01', amount: 42 }];
 			mocks.hasProjectRowPolicies.mockResolvedValue(hasRowPolicies);
 			mocks.getStoryQueryData.mockClear().mockResolvedValue({
-				queryData: { query_revenue: { columns: ['month', 'amount'], data: rows } },
+				queryData: { query_revenue: { columns, data: rows } },
 			});
 			const messages = [userMessage(`Explain @[story:${CERTIFIED_STORY}]`)];
 			await db
@@ -173,7 +178,7 @@ describe('referencing other stories', () => {
 				});
 
 				expect(mocks.getStoryQueryData.mock.calls).toEqual(
-					seesOwnerRows
+					hasRowPolicies
 						? [
 								[
 									CHAT_ID,

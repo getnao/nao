@@ -477,15 +477,19 @@ function withOutputs(details: StoryDetails, outputs: StoryQueryData | undefined)
 		...details,
 		queries: details.queries.map((query) => {
 			const output = outputs[query.queryId];
-			return output && !output.error ? { ...query, output: toQueryOutput(output) } : query;
+			const queryOutput = output && !output.error ? toQueryOutput(output) : undefined;
+			return queryOutput ? { ...query, output: queryOutput } : query;
 		}),
 	};
 }
 
 /** Only the first rows are kept, so one wide table does not push the rest of the story out of the prompt. */
-function toQueryOutput(result: StoryQueryResult): StoryQueryOutput {
+function toQueryOutput(result: StoryQueryResult): StoryQueryOutput | undefined {
+	let length = result.columns.join(', ').length;
+	if (length > MAX_OUTPUT_LENGTH) {
+		return undefined;
+	}
 	const rows: unknown[] = [];
-	let length = 0;
 	for (const row of result.data.slice(0, MAX_OUTPUT_ROWS)) {
 		length += JSON.stringify(row).length;
 		if (length > MAX_OUTPUT_LENGTH) {
@@ -550,7 +554,7 @@ function fitReferencesInBudget(references: StoryDetails[], expansion: ExpansionS
 function contentLengthOf(reference: StoryDetails): number {
 	const filesLength = reference.files.reduce((total, file) => total + file.content.length, 0);
 	const queriesLength = reference.queries.reduce(
-		(total, query) => total + query.sql.length + (query.output ? JSON.stringify(query.output.rows).length : 0),
+		(total, query) => total + query.sql.length + (query.output ? JSON.stringify(query.output).length : 0),
 		0,
 	);
 	return reference.code.length + filesLength + queriesLength;
