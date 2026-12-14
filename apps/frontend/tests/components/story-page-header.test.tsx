@@ -4,28 +4,38 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openDropdownMenu } from '../helpers/dropdown-menu';
 import type { ComponentProps } from 'react';
-import type { StoryAutoFix } from '@/lib/story-auto-fix';
 
 import { StoryPageHeader } from '@/components/story-page-header';
 import { TooltipProvider } from '@/components/ui/tooltip';
 
-const { favoritesQuery, resolvedStoryQuery, movableStory, submitStoryFeedback, archiveStory, queryClient } = vi.hoisted(
-	() => ({
-		favoritesQuery: { data: undefined as { storyIds: string[] } | undefined },
-		resolvedStoryQuery: {
-			data: undefined as { isOwner: boolean; isArchived: boolean; projectId: string } | undefined,
-		},
-		movableStory: { value: undefined as { storyId: string; isOwner: boolean } | undefined },
-		submitStoryFeedback: vi.fn(),
-		archiveStory: vi.fn(),
-		queryClient: { invalidateQueries: vi.fn() },
-	}),
-);
+const {
+	favoritesQuery,
+	resolvedStoryQuery,
+	autoFixStatusQuery,
+	movableStory,
+	submitStoryFeedback,
+	archiveStory,
+	queryClient,
+} = vi.hoisted(() => ({
+	favoritesQuery: { data: undefined as { storyIds: string[] } | undefined },
+	resolvedStoryQuery: {
+		data: undefined as { isOwner: boolean; isArchived: boolean; projectId: string } | undefined,
+	},
+	autoFixStatusQuery: { data: null as 'waiting' | 'fixing' | null },
+	movableStory: { value: undefined as { storyId: string; isOwner: boolean } | undefined },
+	submitStoryFeedback: vi.fn(),
+	archiveStory: vi.fn(),
+	queryClient: { invalidateQueries: vi.fn() },
+}));
 
 vi.mock('@tanstack/react-query', () => ({
+	skipToken: Symbol('skipToken'),
 	useQuery: ({ queryKey }: { queryKey?: string }) => {
 		if (queryKey === 'story.resolve') {
 			return resolvedStoryQuery;
+		}
+		if (queryKey === 'story.getAutoFixStatus') {
+			return { data: autoFixStatusQuery.data };
 		}
 		if (queryKey === 'project.getCurrent') {
 			return { data: { id: 'project-1' } };
@@ -87,6 +97,9 @@ vi.mock('@/main', () => ({
 			resolve: {
 				queryOptions: () => ({ queryKey: 'story.resolve' }),
 			},
+			getAutoFixStatus: {
+				queryOptions: () => ({ queryKey: 'story.getAutoFixStatus' }),
+			},
 			archiveShared: {
 				mutationOptions: () => ({ procedure: 'archiveShared' }),
 			},
@@ -142,20 +155,28 @@ describe('StoryPageHeader refresh failure banner', () => {
 
 	it('waits for unsaved files to be saved or discarded before reloading the fixed story', () => {
 		queryClient.invalidateQueries.mockClear();
-		const renderFixedStory = (autoFix: StoryAutoFix, unsavedCount: number) => (
-			<TooltipProvider>
-				<StoryPageHeader
-					title='Revenue'
-					live={{ isLive: true, autoFix }}
-					viewModeControls={{
-						viewMode: 'app',
-						onViewModeChange: vi.fn(),
-						unsavedFiles: { count: unsavedCount, onSave: vi.fn(), onDiscard: vi.fn() },
-					}}
-				/>
-			</TooltipProvider>
-		);
+		const renderFixedStory = (autoFix: 'fixing' | null, unsavedCount: number) => {
+			autoFixStatusQuery.data = autoFix;
+			return (
+				<TooltipProvider>
+					<StoryPageHeader
+						title='Revenue'
+						storyId='story-1'
+						live={{
+							isLive: true,
+							lastRefreshFailure: { errorMessage: 'No output generated.', failedAt: new Date() },
+						}}
+						viewModeControls={{
+							viewMode: 'app',
+							onViewModeChange: vi.fn(),
+							unsavedFiles: { count: unsavedCount, onSave: vi.fn(), onDiscard: vi.fn() },
+						}}
+					/>
+				</TooltipProvider>
+			);
+		};
 		const { rerender } = render(renderFixedStory('fixing', 0));
+		expect(screen.getByRole('status').textContent).toContain('nao is fixing it');
 
 		rerender(renderFixedStory('fixing', 1));
 		rerender(renderFixedStory(null, 1));
@@ -163,6 +184,7 @@ describe('StoryPageHeader refresh failure banner', () => {
 
 		rerender(renderFixedStory(null, 0));
 		expect(queryClient.invalidateQueries).toHaveBeenCalledOnce();
+		autoFixStatusQuery.data = null;
 	});
 });
 

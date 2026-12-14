@@ -9,7 +9,6 @@ import * as storyDeliveryQueries from '../queries/story-delivery.queries';
 import { logAnalyticsEvent } from '../utils/analytics-event';
 import { withKeyedLock } from '../utils/keyed-lock';
 import { logger } from '../utils/logger';
-import type { CustomStoryVersionView } from './custom-story';
 import {
 	hasOnlyFrozenQueries,
 	listQueryIdsWithoutSql,
@@ -189,11 +188,6 @@ export async function getStoryAutoFixStatus(storyId: string): Promise<StoryAutoF
 	}
 	return status === 'pending' ? 'waiting' : null;
 }
-
-export async function withStoryAutoFixStatus(view: CustomStoryVersionView): Promise<CustomStoryVersionView> {
-	return { ...view, autoFix: view.isLive ? await getStoryAutoFixStatus(view.storyId) : null };
-}
-
 async function assertStoryCanGoLive(storyId: string): Promise<void> {
 	const story = await storyQueries.getStoryById(storyId);
 	if (!story) {

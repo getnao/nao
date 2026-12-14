@@ -38,7 +38,6 @@ import { useStoryVersionQueryData } from '@/hooks/use-story-version-query-data';
 import { useTrackViewDuration } from '@/hooks/use-track-view-duration';
 import { useElementSelectionMode } from '@/hooks/use-element-selection-mode';
 import { invalidateStoryArchiveCaches } from '@/lib/stories-cache';
-import { pollWhileAutoFixing } from '@/lib/story-auto-fix';
 
 export function OwnedStoryPage({
 	chatId,
@@ -49,10 +48,7 @@ export function OwnedStoryPage({
 	storySlug: string;
 	isOwner: boolean;
 }) {
-	const { data: story } = useSuspenseQuery({
-		...trpc.story.getLatest.queryOptions({ chatId, storySlug }),
-		refetchInterval: pollWhileAutoFixing,
-	});
+	const { data: story } = useSuspenseQuery(trpc.story.getLatest.queryOptions({ chatId, storySlug }));
 	const queryClient = useQueryClient();
 	const { running: isChatRunning } = useChatActivity(chatId);
 	const [isLiveSettingsOpen, setIsLiveSettingsOpen] = useState(false);
@@ -151,7 +147,6 @@ export function OwnedStoryPage({
 					isLive,
 					cachedAt: story.cachedAt,
 					lastRefreshFailure: story.lastRefreshFailure,
-					autoFix: story.autoFix,
 					isRefreshing,
 					isUpdating,
 					onRefresh: isOwner ? () => handleRefreshData() : undefined,

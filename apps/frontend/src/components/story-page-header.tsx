@@ -1,5 +1,5 @@
 import { redactSecrets } from '@nao/shared/secret-redaction';
-import { useQueryClient } from '@tanstack/react-query';
+import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
 	Activity,
 	CircleAlert,
@@ -16,7 +16,6 @@ import {
 import { useEffect, useRef, useState } from 'react';
 
 import type { StoryViewMode } from '@/components/side-panel/story-viewer.types';
-import type { StoryAutoFix } from '@/lib/story-auto-fix';
 import type { StoryDownloadOptions } from '@/components/story-download';
 import type {
 	CustomStoryElementSelection,
@@ -59,8 +58,10 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { useMovableStory } from '@/hooks/use-movable-story';
 import { useTimeAgo } from '@/hooks/use-time-ago';
 import { cn } from '@/lib/utils';
+import { trpc } from '@/main';
 import { requestAsk } from '@/stores/ask-bar';
 
+const AUTO_FIX_POLL_INTERVAL_MS = 5_000;
 const REFRESH_BANNER_CLASS_NAME =
 	'flex items-center gap-2 border-b border-amber-500/30 bg-amber-500/5 px-4 py-2 text-xs md:px-6';
 const REFRESH_BANNER_ICON_CLASS_NAME = 'size-3.5 shrink-0 text-amber-600 dark:text-amber-500';
@@ -69,7 +70,6 @@ interface LiveControls {
 	isLive: boolean;
 	cachedAt?: string | Date | null;
 	lastRefreshFailure?: StoryRefreshFailure | null;
-	autoFix?: StoryAutoFix;
 	isRefreshing?: boolean;
 	canRefresh?: boolean;
 	isUpdating?: boolean;
@@ -226,8 +226,8 @@ export function StoryPageHeader({
 
 			{live && (
 				<StoryRefreshStatusBanner
+					storyId={storyId}
 					failure={live.lastRefreshFailure}
-					autoFix={live.autoFix}
 					isRetrying={live.isRefreshing}
 					hasUnsavedEdits={hasUnsavedViewEdits(viewModeControls)}
 				/>
@@ -597,16 +597,17 @@ export function LiveStoryTimestamp({ cachedAt }: { cachedAt: string | Date }) {
 }
 
 export function StoryRefreshStatusBanner({
+	storyId,
 	failure,
-	autoFix,
 	isRetrying = false,
 	hasUnsavedEdits = false,
 }: {
+	storyId?: string | null;
 	failure?: StoryRefreshFailure | null;
-	autoFix?: StoryAutoFix;
 	isRetrying?: boolean;
 	hasUnsavedEdits?: boolean;
 }) {
+	const autoFix = useStoryAutoFixStatus(failure ? storyId : null);
 	useRefetchWhenAutoFixEnds(autoFix, hasUnsavedEdits);
 
 	if (autoFix && !isRetrying) {
@@ -655,11 +656,20 @@ function StoryRefreshFailureBanner({ failure, isRetrying }: { failure: StoryRefr
 	);
 }
 
+/** Only a failed refresh can start a fix, so a healthy story never asks; a running fix is polled until it ends. */
+function useStoryAutoFixStatus(storyId: string | null | undefined) {
+	const { data } = useQuery({
+		...trpc.story.getAutoFixStatus.queryOptions(storyId ? { storyId } : skipToken),
+		refetchInterval: (query) => (query.state.data ? AUTO_FIX_POLL_INTERVAL_MS : false),
+	});
+	return data ?? null;
+}
+
 /**
  * The fix saved a new version and refreshed the story outside this page, so every query it shows may be stale.
  * The reload waits for unsaved edits to be saved or discarded: it would move the page to the new version and drop them.
  */
-function useRefetchWhenAutoFixEnds(autoFix: StoryAutoFix | undefined, hasUnsavedEdits: boolean) {
+function useRefetchWhenAutoFixEnds(autoFix: string | null, hasUnsavedEdits: boolean) {
 	const queryClient = useQueryClient();
 	const isRunning = Boolean(autoFix);
 	const wasRunningRef = useRef(isRunning);

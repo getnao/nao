@@ -18,7 +18,6 @@ import type { ShareSource } from '@nao/shared/types';
 import type { StorySummary } from '@/lib/story.utils';
 import type { StoryViewMode } from './story-viewer.types';
 import type { StoryRefreshFailure } from '@/components/story-page-header';
-import type { StoryAutoFix } from '@/lib/story-auto-fix';
 import type { StoryDownloadOptions } from '@/components/story-download';
 import type {
 	CustomStoryElementSelection,
@@ -109,7 +108,6 @@ interface StoryHeaderBaseProps {
 	isCodeValid?: boolean;
 	cachedAt?: string | Date | null;
 	lastRefreshFailure?: StoryRefreshFailure | null;
-	autoFix?: StoryAutoFix;
 	onDownload?: StoryDownloadOptions['onDownload'];
 }
 
@@ -165,7 +163,6 @@ export const StoryHeader = memo(function StoryHeader({
 	isCodeValid = true,
 	cachedAt,
 	lastRefreshFailure,
-	autoFix,
 	onDownload,
 	...viewModeControls
 }: StoryHeaderProps) {
@@ -443,8 +440,8 @@ export const StoryHeader = memo(function StoryHeader({
 			)}
 
 			<StoryRefreshStatusBanner
+				storyId={storyId}
 				failure={lastRefreshFailure}
-				autoFix={autoFix}
 				isRetrying={isRefreshing}
 				hasUnsavedEdits={isCodeDirty || (customUnsaved?.count ?? 0) > 0}
 			/>

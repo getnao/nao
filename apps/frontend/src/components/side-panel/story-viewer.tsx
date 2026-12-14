@@ -265,7 +265,6 @@ function ClassicStoryViewer({ chatId, storySlug, isReadonlyMode: readonlyProp, i
 		queryData,
 		cachedAt,
 		lastRefreshFailure,
-		autoFix,
 		needsRefresh,
 		theme,
 		isLoading: isContentLoading,
@@ -547,7 +546,6 @@ function ClassicStoryViewer({ chatId, storySlug, isReadonlyMode: readonlyProp, i
 				isCodeValid={isCodeValid}
 				cachedAt={cachedAt}
 				lastRefreshFailure={lastRefreshFailure}
-				autoFix={autoFix}
 			/>
 
 			<StoryEditPresenceBanner presence={presence} />
