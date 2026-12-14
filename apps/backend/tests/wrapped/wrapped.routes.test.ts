@@ -8,7 +8,7 @@ const mocks = vi.hoisted(() => ({
 	wrappedEnabled: true,
 	updateOrganizationWrappedEnabled: vi.fn(),
 	getWrappedDeck: vi.fn(async (): Promise<{ year: number } | null> => ({ year: 2026 })),
-	getProjectByUserId: mocks.getProjectByUserId,
+	getProjectByUserId: vi.fn(async () => ({ id: 'project-id', orgId: 'project-org-id' })),
 }));
 
 vi.mock('../../src/auth', () => ({ getAuth: vi.fn() }));
@@ -28,7 +28,7 @@ vi.mock('../../src/queries/organization.queries', () => ({
 	})),
 }));
 vi.mock('../../src/queries/project.queries', () => ({
-	getProjectByUserId: vi.fn(async () => ({ id: 'project-id', orgId: 'project-org-id' })),
+	getProjectByUserId: mocks.getProjectByUserId,
 }));
 vi.mock('../../src/services/license.service', () => ({
 	hasEnterpriseLicense: vi.fn(async () => mocks.isLicensed),
