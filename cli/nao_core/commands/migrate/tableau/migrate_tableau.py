@@ -501,7 +501,7 @@ def tableau(
 ) -> None:
     if output is not None and output.exists():
         UI.error(f"Output file already exists: {output}. Choose another path or remove it before retrying.")
-        return
+        raise SystemExit(1)
 
     assets_dir = assets_dir or default_assets_directory(workbook, output)
     export_result = export_workbook(
@@ -537,6 +537,11 @@ def tableau(
     if not export_result.get("success"):
         for error in cast(list[object], export_result.get("errors", [])):
             UI.error(str(error))
+    for asset in cast(list[dict[str, object]], export_result.get("worksheet_assets", [])):
+        if not asset.get("success"):
+            worksheet = str(asset.get("worksheet", "unknown worksheet"))
+            for error in cast(list[object], asset.get("errors", [])):
+                UI.error(f'Worksheet "{worksheet}": {error}')
 
     output.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -544,6 +549,7 @@ def tableau(
             output_file.write(f"{result}\n")
     except FileExistsError:
         UI.error(f"Output file already exists: {output}. Choose another path or remove it before retrying.")
+        raise SystemExit(1) from None
 
 
 def is_interactive() -> bool:

@@ -350,6 +350,45 @@ def test_tableau_prints_errors_when_writing_output(tmp_path: Path) -> None:
     assert json.loads(output.read_text(encoding="utf-8")) == export_result
 
 
+def test_tableau_prints_worksheet_errors_when_writing_output(tmp_path: Path) -> None:
+    output = tmp_path / "migration.json"
+    export_result = {
+        "version": "1",
+        "success": True,
+        "errors": [],
+        "worksheet_assets": [
+            {
+                "worksheet": "Revenue",
+                "success": False,
+                "errors": ["Image download failed", "CSV download failed"],
+            },
+            {
+                "worksheet": "Orders",
+                "success": True,
+                "errors": [],
+            },
+        ],
+    }
+
+    with (
+        patch(
+            "nao_core.commands.migrate.tableau.migrate_tableau.export_workbook",
+            return_value=export_result,
+        ),
+        patch("nao_core.commands.migrate.tableau.migrate_tableau.UI.error") as print_error,
+    ):
+        tableau("Sales", output=output)
+
+    print_error.assert_has_calls(
+        [
+            call('Worksheet "Revenue": Image download failed'),
+            call('Worksheet "Revenue": CSV download failed'),
+        ]
+    )
+    assert print_error.call_count == 2
+    assert json.loads(output.read_text(encoding="utf-8")) == export_result
+
+
 def test_tableau_does_not_overwrite_existing_output(tmp_path: Path) -> None:
     output = tmp_path / "migration.json"
     output.write_text("original result\n", encoding="utf-8")
@@ -357,11 +396,35 @@ def test_tableau_does_not_overwrite_existing_output(tmp_path: Path) -> None:
     with (
         patch("nao_core.commands.migrate.tableau.migrate_tableau.export_workbook") as export_workbook,
         patch("nao_core.commands.migrate.tableau.migrate_tableau.UI.error") as print_error,
+        pytest.raises(SystemExit) as exit_error,
     ):
         tableau("Sales", output=output)
 
+    assert exit_error.value.code == 1
     export_workbook.assert_not_called()
     assert output.read_text(encoding="utf-8") == "original result\n"
+    print_error.assert_called_once_with(
+        f"Output file already exists: {output}. Choose another path or remove it before retrying."
+    )
+
+
+def test_tableau_exits_if_output_appears_during_export(tmp_path: Path) -> None:
+    output = tmp_path / "migration.json"
+    output.write_text("other process result\n", encoding="utf-8")
+
+    with (
+        patch.object(Path, "exists", return_value=False),
+        patch(
+            "nao_core.commands.migrate.tableau.migrate_tableau.export_workbook",
+            return_value={"version": "1", "success": True, "errors": []},
+        ),
+        patch("nao_core.commands.migrate.tableau.migrate_tableau.UI.error") as print_error,
+        pytest.raises(SystemExit) as exit_error,
+    ):
+        tableau("Sales", output=output)
+
+    assert exit_error.value.code == 1
+    assert output.read_text(encoding="utf-8") == "other process result\n"
     print_error.assert_called_once_with(
         f"Output file already exists: {output}. Choose another path or remove it before retrying."
     )

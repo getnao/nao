@@ -61,14 +61,20 @@ If the result has `error_code: "original_project_confirmation_required"`, stop a
 
 > Tableau Personal Space is unavailable. To export the hidden worksheets accurately, nao can publish a temporary visible copy in the workbook's original Tableau project. People who can access that project may briefly see or export the copy. The original workbook will not be changed or overwritten. nao will delete the copy after export and report its name and ID if cleanup fails. Do you want to continue?
 
-Only after the user explicitly agrees, rerun the same command with `--yes`. Never add `--yes` before receiving approval.
+Only after the user explicitly agrees, choose a new unique temporary JSON path and rerun with `--yes`:
+
+```sh
+nao migrate tableau "<workbook-name>" --yes --output "<new-temporary-migration-json-path>"
+```
+
+Never add `--yes` before receiving approval, and never reuse an existing output path.
 
 If the result has `error_code: "personal_space_unavailable"`, no standard original project is available. Stop, report the exact error, and ask the user to unhide and republish the worksheets.
 
-2. If the CLI reports duplicate workbook names, rerun it with the exact Tableau project:
+2. If the CLI reports duplicate workbook names, choose a new unique temporary JSON path and rerun it with the exact Tableau project:
 
 ```sh
-nao migrate tableau "<workbook-name>" --project "<project-name>" --output "<temporary-migration-json-path>"
+nao migrate tableau "<workbook-name>" --project "<project-name>" --output "<new-temporary-migration-json-path>"
 ```
 
 3. If the user requested one dashboard, add `--dashboard "<dashboard-name>"`. The CLI then exports assets, controls, and mappings only for that dashboard.
