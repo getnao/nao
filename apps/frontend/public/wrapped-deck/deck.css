@@ -354,6 +354,7 @@ button:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
 .feature-stats > div { min-width: 0; }
 .s-story .feature-stats .num { font-size: 21cqw; }
 .story-shot { align-self: flex-start; height: 22cqh; aspect-ratio: 1280 / 980; rotate: -3deg; }
+.story-shot.r { filter: none; will-change: opacity, transform; }
 .story-shot img {
   display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; background: white;
   border-radius: 1.4cqw; box-shadow: 0 2.4cqh 6cqh #0c052366, 0 0 0 1px #ffffff40;
@@ -388,14 +389,14 @@ button:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
 .spark i { position: absolute; translate: -50% -50%; width: 1.5cqh; aspect-ratio: 1; border-radius: 50%; background: white; box-shadow: 0 0 1.6cqh currentColor; }
 .timeline .axis { font-size: .65em; margin-bottom: 3.3cqh; }
 .chbar, .chleg { display: flex; gap: .6em; }
-.chbar i, .chleg span::before { background: var(--channel); border-radius: 99px; }
+.chbar i, .chleg > span::before { background: var(--channel); border-radius: 99px; }
 .chbar i { height: 1.15cqh; transform-origin: left; transform: scaleX(0); transition: transform 1s var(--out) .8s; }
 .slide.in .chbar i { transform: none; }
 :is(.chbar, .chleg) > :first-child { --channel: var(--pop); }
 :is(.chbar, .chleg) > :nth-child(2) { --channel: #b19dff; }
 :is(.chbar, .chleg) > :nth-child(3) { --channel: #ffb2df; }
 .chleg { justify-content: space-between; margin-top: 1.6cqh; font-size: .87em; }
-.chleg span::before { content: ""; display: inline-block; width: .6em; aspect-ratio: 1; margin-right: .4em; }
+.chleg > span::before { content: ""; display: inline-block; width: .6em; aspect-ratio: 1; margin-right: .4em; }
 .chleg b { color: white; }
 .land .charts { grid-template-columns: 1fr 1fr; gap: 6cqw; }
 .land .s-rhythm .content { gap: 7cqh; }

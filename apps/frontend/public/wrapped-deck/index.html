@@ -216,7 +216,7 @@ const monthBars = () => { const m = DATA.rhythm.months, mx = Math.max(1, ...m), 
 const ratioNote = (a, b, what) => b ? `<span class="note"><b>${(a / b).toFixed(1)}</b> ${what}</span>` : "";
 const hoursNote = () => DATA.hours >= 8 ? `<span class="note">≈ <b>${Math.round(DATA.hours / 8)}</b> workdays</span>` : "";
 /* what the top % ranks on: the metric the member ranks best on */
-const TOP_BY = { messages: "messages sent", sqlQueries: "SQL queries run", hours: "time spent", conversations: "conversations" };
+const TOP_BY = { messages: "messages sent", sqlQueries: "SQL queries run", hours: "time spent", conversations: "chats" };
 /* rank chart: members sorted by activity, the ones you beat lit as a trail behind you, the top P% still ahead */
 const climbBars = (P, n) => { const at = Math.round((1 - P / 100) * (n - 1));
   return { at, h: Array.from({ length: n }, (_, i) => .08 + .92 * Math.pow((i + 1) / n, 1.5)) }; };
@@ -337,17 +337,19 @@ function loadStoryShot(slide, { id, custom }) {
   const image = new Image(), delays = [5000, 10000, 20000];
   image.alt = "";
   image.draggable = false;
-  image.onload = () => {
+  const show = () => {
     const shot = document.createElement("figure");
     shot.className = "story-shot r";
     shot.style.setProperty("--d", "4");
     shot.append(image);
     $(".feature-stats", slide).before(shot);
   };
-  image.onerror = () => {
-    if (delays.length) setTimeout(load, delays.shift());
-  };
-  function load() { image.src = `/api/stories/${encodeURIComponent(id)}/thumbnail?mode=light`; }
+  const retry = () => { if (delays.length) setTimeout(load, delays.shift()); };
+  /* decoded before it joins the slide, so the main thread never stalls on it mid-animation */
+  function load() {
+    image.src = `/api/stories/${encodeURIComponent(id)}/thumbnail?mode=light`;
+    image.decode().then(show, retry);
+  }
   load();
 }
 

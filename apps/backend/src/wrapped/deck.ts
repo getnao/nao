@@ -331,26 +331,34 @@ function buildRhythm(prompts: ActivityPrompt[], moments: LocalMoment[], months: 
 	}
 	const busiestHeat = Math.max(1, ...heat.flat());
 	return {
-		peakDay:
-			WEEKDAYS[
-				indexOfMax(
-					tally(
-						moments.map((moment) => moment.weekday),
-						7,
-					),
-				)
-			],
-		peakHour: indexOfMax(
-			tally(
-				moments.map((moment) => moment.hour),
-				24,
-			),
-		),
+		...findPeak(moments, heat),
 		busiest: MONTHS[indexOfMax(months)],
 		heat: heat.map((row) => row.map((value) => Math.round((100 * value) / busiestHeat) / 100)),
 		months,
 		channels: channelShares(prompts),
 	};
+}
+
+/**
+ * The busiest hour inside the heatmap's busiest cell, so the headline names the cell the slide lights up. When nothing
+ * falls on the heatmap's hours, the busiest weekday and hour of the whole week.
+ */
+function findPeak(moments: LocalMoment[], heat: number[][]): { peakDay: string; peakHour: number } {
+	const cells = heat.flat();
+	if (Math.max(0, ...cells) === 0) {
+		const busiest = indexOfMax(
+			tally(
+				moments.map((moment) => moment.weekday * 24 + moment.hour),
+				7 * 24,
+			),
+		);
+		return { peakDay: WEEKDAYS[Math.floor(busiest / 24)], peakHour: busiest % 24 };
+	}
+	const cell = indexOfMax(cells);
+	const weekday = cell % 7;
+	const slotStart = HEAT_FIRST_HOUR + Math.floor(cell / 7) * HEAT_SLOT_HOURS;
+	const hoursInCell = moments.filter((moment) => moment.weekday === weekday).map((moment) => moment.hour - slotStart);
+	return { peakDay: WEEKDAYS[weekday], peakHour: slotStart + indexOfMax(tally(hoursInCell, HEAT_SLOT_HOURS)) };
 }
 
 function channelShares(prompts: ActivityPrompt[]): [string, number][] {

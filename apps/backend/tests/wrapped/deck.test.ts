@@ -74,6 +74,31 @@ describe('assembleWrappedDeck', () => {
 		expect(deck).toMatchObject({ topBy: 'messages', topRank: 2, topPct: 50 });
 	});
 
+	it.each([
+		[
+			'the busiest hour of the heatmap cell it lights up, not an hour off the heatmap',
+			[
+				'2026-03-02T07:00:00Z',
+				'2026-03-09T07:10:00Z',
+				'2026-03-16T07:20:00Z',
+				'2026-03-05T16:00:00Z',
+				'2026-03-12T17:00:00Z',
+				'2026-03-19T17:30:00Z',
+			],
+			{ peakDay: 'Thursday', peakHour: 17 },
+		],
+		[
+			'the busiest weekday and hour when nothing falls on the heatmap',
+			['2026-03-07T22:00:00Z', '2026-03-14T22:30:00Z', '2026-03-02T06:00:00Z'],
+			{ peakDay: 'Saturday', peakHour: 22 },
+		],
+	])('peaks on %s', (_, times, peak) => {
+		const prompts = times.map((at, index) => prompt(ME, `chat-${index}`, at, 'web'));
+		const deck = assembleWrappedDeck(indexOrgActivity({ ...orgInputs(), prompts }), member());
+
+		expect(deck.rhythm).toMatchObject(peak);
+	});
+
 	it('leaves out the slides a new user has no data for', () => {
 		const deck = assembleWrappedDeck(
 			indexOrgActivity({ ...orgInputs(), prompts: [], toolCalls: [], chatTokens: [], automationRuns: new Map() }),
