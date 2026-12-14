@@ -1,4 +1,4 @@
-import { Activity, Archive, ChevronDown, Globe, ListFilter, ShieldCheck, Star } from 'lucide-react';
+import { Activity, Archive, ChevronDown, Globe, ListFilter, BadgeCheck, Star } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { StoriesFilters, StoriesFormatFilter, StoriesOwnerFilter } from '@/lib/stories-page';
 import { BOARD_FILE_TYPE, countActiveFilters, DEFAULT_FILTERS } from '@/lib/stories-page';
@@ -22,7 +22,7 @@ export const TOOLBAR_BUTTON_CLASS = 'h-9 gap-1.5 rounded-full border px-3.5 font
 type ToggleFilterKey = 'certifiedOnly' | 'liveOnly' | 'favoritesOnly' | 'sharedOnly';
 
 const TOGGLE_FILTERS: { key: ToggleFilterKey; label: string; icon: LucideIcon }[] = [
-	{ key: 'certifiedOnly', label: 'Certified', icon: ShieldCheck },
+	{ key: 'certifiedOnly', label: 'Certified', icon: BadgeCheck },
 	{ key: 'liveOnly', label: 'Live', icon: Activity },
 	{ key: 'favoritesOnly', label: 'Favorites', icon: Star },
 	{ key: 'sharedOnly', label: 'Shared', icon: Globe },

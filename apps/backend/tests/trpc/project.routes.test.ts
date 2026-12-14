@@ -28,6 +28,8 @@ const mocks = vi.hoisted(() => ({
 	getProjectSlackConfig: vi.fn(),
 	stopSlackProject: vi.fn(),
 	syncSlackProjectSocketMode: vi.fn(),
+	upsertProjectSlackConfig: vi.fn(),
+	withSlackConnectionLock: vi.fn(async (_projectId: string, task: () => Promise<unknown>) => task()),
 	createFileAccess: vi.fn(),
 	createGitContext: vi.fn(),
 	assertNoProjectSyncWritingFiles: vi.fn(),
@@ -99,6 +101,7 @@ vi.mock('../../src/queries/project-saved-prompt.queries', () => ({}));
 vi.mock('../../src/queries/project-slack-config.queries', () => ({
 	deleteProjectSlackConfig: mocks.deleteProjectSlackConfig,
 	getProjectSlackConfig: mocks.getProjectSlackConfig,
+	upsertProjectSlackConfig: mocks.upsertProjectSlackConfig,
 }));
 vi.mock('../../src/queries/project-teams-config.queries', () => ({}));
 vi.mock('../../src/queries/project-telegram-config.queries', () => ({}));
@@ -116,6 +119,7 @@ vi.mock('../../src/services/slack', () => ({
 vi.mock('../../src/services/slack-oauth.service', () => ({
 	disconnectSlackWorkspace: mocks.disconnectSlackWorkspace,
 	isSlackOAuthConfigured: vi.fn(() => true),
+	withSlackConnectionLock: mocks.withSlackConnectionLock,
 }));
 vi.mock('../../src/services/transcribe.service', () => ({ listAvailableTranscribeModels: vi.fn() }));
 vi.mock('../../src/utils/logger', () => ({
@@ -174,6 +178,27 @@ describe('project.deleteSlackConfig', () => {
 		expect(mocks.stopSlackProject).toHaveBeenCalledWith('project-id');
 		expect(mocks.getProjectSlackConfig).toHaveBeenCalledWith('project-id');
 		expect(mocks.syncSlackProjectSocketMode).toHaveBeenCalledWith(manualConfig, 'project-id');
+	});
+});
+
+describe('project.upsertSlackConfig', () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		mocks.getProjectSlackConfig.mockResolvedValue({ isOAuth: true });
+	});
+
+	it('does not save manual credentials while OAuth is connected', async () => {
+		await expect(
+			caller.upsertSlackConfig({
+				botToken: 'xoxb-manual',
+				signingSecret: 'signing-secret',
+				appToken: '',
+				transportMode: 'webhook',
+			}),
+		).rejects.toMatchObject({ code: 'CONFLICT' });
+
+		expect(mocks.withSlackConnectionLock).toHaveBeenCalledWith('project-id', expect.any(Function));
+		expect(mocks.upsertProjectSlackConfig).not.toHaveBeenCalled();
 	});
 });
 

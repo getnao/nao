@@ -6,6 +6,7 @@ import {
 	buildSlackOAuthAuthorizationUrl,
 	exchangeSlackOAuthCode,
 	installSlackWorkspace,
+	SlackManualConnectionExistsError,
 	SlackProjectAlreadyConnectedError,
 	SlackWorkspaceAlreadyConnectedError,
 	verifySlackOAuthState,
@@ -88,6 +89,9 @@ export async function slackOAuthRoutes(app: App): Promise<void> {
 				`/settings/project/integrations/slack?slack=connected&projectId=${encodeURIComponent(verifiedState.projectId)}`,
 			);
 		} catch (error) {
+			if (error instanceof SlackManualConnectionExistsError) {
+				return reply.redirect('/settings/project/integrations/slack?slack=manual_connection_exists');
+			}
 			if (error instanceof SlackProjectAlreadyConnectedError) {
 				return reply.redirect('/settings/project/integrations/slack?slack=project_already_connected');
 			}

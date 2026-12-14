@@ -72,7 +72,11 @@ import { isProjectSetupComplete } from '../services/project-readiness.service';
 import { listShareableMembers } from '../services/project-sharing.service';
 import { assertNoProjectSyncWritingFiles, startProjectSync } from '../services/project-sync.service';
 import { slackService } from '../services/slack';
-import { disconnectSlackWorkspace, isSlackOAuthConfigured } from '../services/slack-oauth.service';
+import {
+	disconnectSlackWorkspace,
+	isSlackOAuthConfigured,
+	withSlackConnectionLock,
+} from '../services/slack-oauth.service';
 import { isSourceAllowedByOperator, readableSourcesFromSettings } from '../services/source-reader';
 import { resolveDefaultDatabaseId } from '../services/sql-query-tag.service';
 import { listAvailableTranscribeModels as getAvailableTranscribeModels } from '../services/transcribe.service';
@@ -800,15 +804,24 @@ export const projectRoutes = {
 				),
 		)
 		.mutation(async ({ ctx, input }) => {
-			const config = await slackConfigQueries.upsertProjectSlackConfig({
-				projectId: ctx.project.id,
-				botToken: input.botToken,
-				signingSecret: input.signingSecret,
-				appToken: input.appToken,
-				transportMode: input.transportMode,
-				modelProvider: input.modelProvider,
-				modelId: input.modelId,
-				llmConfigId: input.llmConfigId,
+			const config = await withSlackConnectionLock(ctx.project.id, async () => {
+				const existingConfig = await slackConfigQueries.getProjectSlackConfig(ctx.project.id);
+				if (existingConfig?.isOAuth) {
+					throw new TRPCError({
+						code: 'CONFLICT',
+						message: 'Disconnect the OAuth Slack connection before saving manual credentials.',
+					});
+				}
+				return slackConfigQueries.upsertProjectSlackConfig({
+					projectId: ctx.project.id,
+					botToken: input.botToken,
+					signingSecret: input.signingSecret,
+					appToken: input.appToken,
+					transportMode: input.transportMode,
+					modelProvider: input.modelProvider,
+					modelId: input.modelId,
+					llmConfigId: input.llmConfigId,
+				});
 			});
 
 			posthog.capture(ctx.user.id, PostHogEvent.SlackConfigured, {

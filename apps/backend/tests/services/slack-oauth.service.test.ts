@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
 	ensureProjectSlackSettings: vi.fn(),
 	getByProjectId: vi.fn(),
 	getByTeamId: vi.fn(),
+	getProjectSlackConfig: vi.fn(),
 	stopProject: vi.fn(),
 	upsert: vi.fn(),
 	withKeyedLock: vi.fn(async (_key: string, task: () => Promise<unknown>) => task()),
@@ -13,6 +14,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('../../src/queries/project-slack-config.queries', () => ({
 	ensureProjectSlackSettings: mocks.ensureProjectSlackSettings,
+	getProjectSlackConfig: mocks.getProjectSlackConfig,
 }));
 
 vi.mock('../../src/queries/project-slack-installation.queries', () => ({
@@ -38,6 +40,7 @@ import {
 	exchangeSlackOAuthCode,
 	installSlackWorkspace,
 	SLACK_OAUTH_SCOPES,
+	SlackManualConnectionExistsError,
 	SlackProjectAlreadyConnectedError,
 	SlackWorkspaceAlreadyConnectedError,
 	verifySlackOAuthState,
@@ -65,6 +68,7 @@ describe('Slack OAuth service', () => {
 		mocks.deleteIfCurrent.mockResolvedValue(true);
 		mocks.getByProjectId.mockResolvedValue(null);
 		mocks.getByTeamId.mockResolvedValue(null);
+		mocks.getProjectSlackConfig.mockResolvedValue(null);
 	});
 
 	afterEach(() => {
@@ -210,6 +214,13 @@ describe('Slack OAuth service', () => {
 		await expect(installSlackWorkspace(newInstallation())).rejects.toBeInstanceOf(
 			SlackProjectAlreadyConnectedError,
 		);
+		expect(mocks.upsert).not.toHaveBeenCalled();
+	});
+
+	it('prevents an issued OAuth flow from replacing a manual connection', async () => {
+		mocks.getProjectSlackConfig.mockResolvedValue({ isOAuth: false });
+
+		await expect(installSlackWorkspace(newInstallation())).rejects.toBeInstanceOf(SlackManualConnectionExistsError);
 		expect(mocks.upsert).not.toHaveBeenCalled();
 	});
 

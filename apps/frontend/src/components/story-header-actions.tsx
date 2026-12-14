@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Archive, ArchiveRestore, CopyPlus, ShieldCheck, Star, ThumbsDown, ThumbsUp, Upload } from 'lucide-react';
+import { Archive, ArchiveRestore, CopyPlus, BadgeCheck, Star, ThumbsDown, ThumbsUp, Upload } from 'lucide-react';
 import { useState } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import type { FeedbackVote } from '@/components/chat-messages/assistant-message-actions';
@@ -103,7 +103,7 @@ export function StoryCertifyMenuItem({ storyId }: { storyId: string }) {
 			disabled={isPending}
 			title={isCertified && certifiedByName ? `Certified by ${certifiedByName}` : undefined}
 		>
-			<ShieldCheck className={cn(isCertified && 'fill-foreground/20')} strokeWidth={2.25} />
+			<BadgeCheck className={cn(isCertified && 'fill-foreground/20')} strokeWidth={2.25} />
 			<span>{isCertified ? 'Remove certification' : 'Certify'}</span>
 		</DropdownMenuItem>
 	);

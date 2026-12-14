@@ -585,6 +585,7 @@ export class AgentManager {
 	private _pendingSteers: SteerPart[] = [];
 	private _steers: AnchoredSteer[] = [];
 	private _streamResult?: StreamTextResult<AgentTools, OutputInterface>;
+	private _streamError: unknown;
 
 	constructor(
 		readonly chat: AgentChat,
@@ -732,6 +733,11 @@ export class AgentManager {
 		return summarizeQueryResults(this._toolContext.queryResults);
 	}
 
+	/** The first error of the last stream as the provider raised it, before the stream turns it into text. */
+	get streamError(): unknown {
+		return this._streamError;
+	}
+
 	stream(
 		uiMessages: UIMessage[],
 		opts: {
@@ -748,8 +754,10 @@ export class AgentManager {
 		const assistantMessageId = crypto.randomUUID();
 		this._usageContext.messageId = assistantMessageId;
 		const toolErrors = new Set<unknown>();
+		this._streamError = undefined;
 		const handleError = (err: unknown): string => {
 			error = err;
+			this._streamError ??= err;
 			logger.error(`Agent stream error: ${String(err)}`, {
 				source: 'agent',
 				projectId: this.chat.projectId,
@@ -999,6 +1007,7 @@ export class AgentManager {
 					canMakeStoriesLive:
 						mcpServers.includes(NAO_INTERNAL_MCP_SERVER) &&
 						this._toolContext.userGroupFeatures.includes('storyCreation'),
+					queryTablesEnabled: this._profile.source === 'web',
 				},
 			}),
 		);

@@ -25,6 +25,13 @@ export function useSourceQuery(queryId: string | undefined): {
 	return useMemo(() => ({ sourceQuery, sourceData, isLoadingRows }), [sourceQuery, sourceData, isLoadingRows]);
 }
 
+/** The SQL of a query the chat ran, without loading its rows. */
+export function useSourceQuerySql(queryId: string | undefined): string | null {
+	return useAgentMessagesSelector<string | null>((messages) =>
+		queryId ? (findCachedSourceQuery(messages, queryId)?.input?.sql_query ?? null) : null,
+	);
+}
+
 function findCachedSourceQuery(messages: UIMessage[], queryId: string): SourceQuery | null {
 	let sourceQueries = sourceQueriesByMessages.get(messages);
 	if (!sourceQueries) {

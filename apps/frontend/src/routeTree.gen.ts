@@ -9,6 +9,7 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
+import { Route as WrappedRouteImport } from './routes/wrapped'
 import { Route as SignupRouteImport } from './routes/signup'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as LoginRouteImport } from './routes/login'
@@ -75,6 +76,7 @@ import { Route as SidebarLayoutSettingsProjectDiscordRouteImport } from './route
 import { Route as SidebarLayoutSettingsProjectBudgetsRouteImport } from './routes/_sidebar-layout.settings.project.budgets'
 import { Route as SidebarLayoutSettingsProjectAutomationsRouteImport } from './routes/_sidebar-layout.settings.project.automations'
 import { Route as SidebarLayoutSettingsProjectAgentRouteImport } from './routes/_sidebar-layout.settings.project.agent'
+import { Route as SidebarLayoutSettingsOrganizationWrappedRouteImport } from './routes/_sidebar-layout.settings.organization.wrapped'
 import { Route as SidebarLayoutSettingsOrganizationMembersRouteImport } from './routes/_sidebar-layout.settings.organization.members'
 import { Route as SidebarLayoutSettingsOrganizationBillingRouteImport } from './routes/_sidebar-layout.settings.organization.billing'
 import { Route as SidebarLayoutSettingsMonitoringStoriesRouteImport } from './routes/_sidebar-layout.settings.monitoring.stories'
@@ -90,6 +92,11 @@ import { Route as SidebarLayoutChatLayoutChatIdSubagentToolCallIdRouteImport } f
 import { Route as SidebarLayoutSettingsProjectUserGroupsUsersUserIdRouteImport } from './routes/_sidebar-layout.settings.project.user-groups.users.$userId'
 import { Route as SidebarLayoutSettingsUsageReplayChatIdSubagentToolCallIdRouteImport } from './routes/_sidebar-layout.settings.usage.replay.$chatId_.subagent.$toolCallId'
 
+const WrappedRoute = WrappedRouteImport.update({
+  id: '/wrapped',
+  path: '/wrapped',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SignupRoute = SignupRouteImport.update({
   id: '/signup',
   path: '/signup',
@@ -464,6 +471,12 @@ const SidebarLayoutSettingsProjectAgentRoute =
     path: '/agent',
     getParentRoute: () => SidebarLayoutSettingsProjectRoute,
   } as any)
+const SidebarLayoutSettingsOrganizationWrappedRoute =
+  SidebarLayoutSettingsOrganizationWrappedRouteImport.update({
+    id: '/wrapped',
+    path: '/wrapped',
+    getParentRoute: () => SidebarLayoutSettingsOrganizationRoute,
+  } as any)
 const SidebarLayoutSettingsOrganizationMembersRoute =
   SidebarLayoutSettingsOrganizationMembersRouteImport.update({
     id: '/members',
@@ -560,6 +573,7 @@ export interface FileRoutesByFullPath {
   '/login': typeof LoginRoute
   '/reset-password': typeof ResetPasswordRoute
   '/signup': typeof SignupRoute
+  '/wrapped': typeof WrappedRoute
   '/context-hub': typeof SidebarLayoutContextHubRoute
   '/onboarding': typeof SidebarLayoutOnboardingRoute
   '/settings': typeof SidebarLayoutSettingsRouteWithChildren
@@ -597,6 +611,7 @@ export interface FileRoutesByFullPath {
   '/settings/monitoring/stories': typeof SidebarLayoutSettingsMonitoringStoriesRoute
   '/settings/organization/billing': typeof SidebarLayoutSettingsOrganizationBillingRoute
   '/settings/organization/members': typeof SidebarLayoutSettingsOrganizationMembersRoute
+  '/settings/organization/wrapped': typeof SidebarLayoutSettingsOrganizationWrappedRoute
   '/settings/project/agent': typeof SidebarLayoutSettingsProjectAgentRoute
   '/settings/project/automations': typeof SidebarLayoutSettingsProjectAutomationsRoute
   '/settings/project/budgets': typeof SidebarLayoutSettingsProjectBudgetsRoute
@@ -640,6 +655,7 @@ export interface FileRoutesByTo {
   '/login': typeof LoginRoute
   '/reset-password': typeof ResetPasswordRoute
   '/signup': typeof SignupRoute
+  '/wrapped': typeof WrappedRoute
   '/context-hub': typeof SidebarLayoutContextHubRoute
   '/onboarding': typeof SidebarLayoutOnboardingRoute
   '/sql-editor': typeof SidebarLayoutSqlEditorRoute
@@ -673,6 +689,7 @@ export interface FileRoutesByTo {
   '/settings/monitoring/stories': typeof SidebarLayoutSettingsMonitoringStoriesRoute
   '/settings/organization/billing': typeof SidebarLayoutSettingsOrganizationBillingRoute
   '/settings/organization/members': typeof SidebarLayoutSettingsOrganizationMembersRoute
+  '/settings/organization/wrapped': typeof SidebarLayoutSettingsOrganizationWrappedRoute
   '/settings/project/agent': typeof SidebarLayoutSettingsProjectAgentRoute
   '/settings/project/automations': typeof SidebarLayoutSettingsProjectAutomationsRoute
   '/settings/project/budgets': typeof SidebarLayoutSettingsProjectBudgetsRoute
@@ -715,6 +732,7 @@ export interface FileRoutesById {
   '/login': typeof LoginRoute
   '/reset-password': typeof ResetPasswordRoute
   '/signup': typeof SignupRoute
+  '/wrapped': typeof WrappedRoute
   '/_sidebar-layout/_chat-layout': typeof SidebarLayoutChatLayoutRouteWithChildren
   '/_sidebar-layout/context-hub': typeof SidebarLayoutContextHubRoute
   '/_sidebar-layout/onboarding': typeof SidebarLayoutOnboardingRoute
@@ -754,6 +772,7 @@ export interface FileRoutesById {
   '/_sidebar-layout/settings/monitoring/stories': typeof SidebarLayoutSettingsMonitoringStoriesRoute
   '/_sidebar-layout/settings/organization/billing': typeof SidebarLayoutSettingsOrganizationBillingRoute
   '/_sidebar-layout/settings/organization/members': typeof SidebarLayoutSettingsOrganizationMembersRoute
+  '/_sidebar-layout/settings/organization/wrapped': typeof SidebarLayoutSettingsOrganizationWrappedRoute
   '/_sidebar-layout/settings/project/agent': typeof SidebarLayoutSettingsProjectAgentRoute
   '/_sidebar-layout/settings/project/automations': typeof SidebarLayoutSettingsProjectAutomationsRoute
   '/_sidebar-layout/settings/project/budgets': typeof SidebarLayoutSettingsProjectBudgetsRoute
@@ -799,6 +818,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/reset-password'
     | '/signup'
+    | '/wrapped'
     | '/context-hub'
     | '/onboarding'
     | '/settings'
@@ -836,6 +856,7 @@ export interface FileRouteTypes {
     | '/settings/monitoring/stories'
     | '/settings/organization/billing'
     | '/settings/organization/members'
+    | '/settings/organization/wrapped'
     | '/settings/project/agent'
     | '/settings/project/automations'
     | '/settings/project/budgets'
@@ -879,6 +900,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/reset-password'
     | '/signup'
+    | '/wrapped'
     | '/context-hub'
     | '/onboarding'
     | '/sql-editor'
@@ -912,6 +934,7 @@ export interface FileRouteTypes {
     | '/settings/monitoring/stories'
     | '/settings/organization/billing'
     | '/settings/organization/members'
+    | '/settings/organization/wrapped'
     | '/settings/project/agent'
     | '/settings/project/automations'
     | '/settings/project/budgets'
@@ -953,6 +976,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/reset-password'
     | '/signup'
+    | '/wrapped'
     | '/_sidebar-layout/_chat-layout'
     | '/_sidebar-layout/context-hub'
     | '/_sidebar-layout/onboarding'
@@ -992,6 +1016,7 @@ export interface FileRouteTypes {
     | '/_sidebar-layout/settings/monitoring/stories'
     | '/_sidebar-layout/settings/organization/billing'
     | '/_sidebar-layout/settings/organization/members'
+    | '/_sidebar-layout/settings/organization/wrapped'
     | '/_sidebar-layout/settings/project/agent'
     | '/_sidebar-layout/settings/project/automations'
     | '/_sidebar-layout/settings/project/budgets'
@@ -1036,10 +1061,18 @@ export interface RootRouteChildren {
   LoginRoute: typeof LoginRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
   SignupRoute: typeof SignupRoute
+  WrappedRoute: typeof WrappedRoute
 }
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
+    '/wrapped': {
+      id: '/wrapped'
+      path: '/wrapped'
+      fullPath: '/wrapped'
+      preLoaderRoute: typeof WrappedRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/signup': {
       id: '/signup'
       path: '/signup'
@@ -1502,6 +1535,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SidebarLayoutSettingsProjectAgentRouteImport
       parentRoute: typeof SidebarLayoutSettingsProjectRoute
     }
+    '/_sidebar-layout/settings/organization/wrapped': {
+      id: '/_sidebar-layout/settings/organization/wrapped'
+      path: '/wrapped'
+      fullPath: '/settings/organization/wrapped'
+      preLoaderRoute: typeof SidebarLayoutSettingsOrganizationWrappedRouteImport
+      parentRoute: typeof SidebarLayoutSettingsOrganizationRoute
+    }
     '/_sidebar-layout/settings/organization/members': {
       id: '/_sidebar-layout/settings/organization/members'
       path: '/members'
@@ -1646,6 +1686,7 @@ const SidebarLayoutSettingsMonitoringRouteWithChildren =
 interface SidebarLayoutSettingsOrganizationRouteChildren {
   SidebarLayoutSettingsOrganizationBillingRoute: typeof SidebarLayoutSettingsOrganizationBillingRoute
   SidebarLayoutSettingsOrganizationMembersRoute: typeof SidebarLayoutSettingsOrganizationMembersRoute
+  SidebarLayoutSettingsOrganizationWrappedRoute: typeof SidebarLayoutSettingsOrganizationWrappedRoute
   SidebarLayoutSettingsOrganizationIndexRoute: typeof SidebarLayoutSettingsOrganizationIndexRoute
 }
 
@@ -1655,6 +1696,8 @@ const SidebarLayoutSettingsOrganizationRouteChildren: SidebarLayoutSettingsOrgan
       SidebarLayoutSettingsOrganizationBillingRoute,
     SidebarLayoutSettingsOrganizationMembersRoute:
       SidebarLayoutSettingsOrganizationMembersRoute,
+    SidebarLayoutSettingsOrganizationWrappedRoute:
+      SidebarLayoutSettingsOrganizationWrappedRoute,
     SidebarLayoutSettingsOrganizationIndexRoute:
       SidebarLayoutSettingsOrganizationIndexRoute,
   }
@@ -1907,6 +1950,7 @@ const rootRouteChildren: RootRouteChildren = {
   LoginRoute: LoginRoute,
   ResetPasswordRoute: ResetPasswordRoute,
   SignupRoute: SignupRoute,
+  WrappedRoute: WrappedRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

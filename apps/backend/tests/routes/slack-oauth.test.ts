@@ -27,6 +27,7 @@ vi.mock('../../src/services/slack-oauth.service', () => ({
 	buildSlackOAuthAuthorizationUrl: mocks.buildAuthorizationUrl,
 	exchangeSlackOAuthCode: mocks.exchangeCode,
 	installSlackWorkspace: mocks.installWorkspace,
+	SlackManualConnectionExistsError: class SlackManualConnectionExistsError extends Error {},
 	SlackProjectAlreadyConnectedError: class SlackProjectAlreadyConnectedError extends Error {},
 	SlackWorkspaceAlreadyConnectedError: class SlackWorkspaceAlreadyConnectedError extends Error {},
 	verifySlackOAuthState: mocks.verifyState,
@@ -38,6 +39,7 @@ vi.mock('../../src/utils/utils', () => ({
 
 import { slackOAuthRoutes } from '../../src/routes/slack-oauth';
 import {
+	SlackManualConnectionExistsError,
 	SlackProjectAlreadyConnectedError,
 	SlackWorkspaceAlreadyConnectedError,
 } from '../../src/services/slack-oauth.service';
@@ -173,6 +175,30 @@ describe('Slack OAuth routes', () => {
 		const response = await callbackHandler()(request({ code: 'temporary-code', state: 'signed-state' }), reply());
 
 		expect(response.redirectUrl).toContain('slack=project_already_connected');
+	});
+
+	it('reports when a manual connection was created during OAuth', async () => {
+		mocks.getSession.mockResolvedValue(SESSION);
+		mocks.verifyState.mockResolvedValue({
+			projectId: 'project-1',
+			userId: SESSION.user.id,
+			nonce: 'nonce-1',
+			expiresAt: Date.now() + 60_000,
+		});
+		mocks.getUserRoleInProject.mockResolvedValue('admin');
+		mocks.exchangeCode.mockResolvedValue({
+			teamId: 'T123',
+			teamName: 'Test workspace',
+			enterpriseId: null,
+			botUserId: 'B123',
+			botToken: 'xoxb-token',
+			scopes: 'chat:write',
+		});
+		mocks.installWorkspace.mockRejectedValue(new SlackManualConnectionExistsError());
+
+		const response = await callbackHandler()(request({ code: 'temporary-code', state: 'signed-state' }), reply());
+
+		expect(response.redirectUrl).toContain('slack=manual_connection_exists');
 	});
 
 	it('does not exchange a code when callback state verification fails', async () => {

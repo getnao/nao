@@ -65,6 +65,12 @@ export class SlackProjectAlreadyConnectedError extends Error {
 	}
 }
 
+export class SlackManualConnectionExistsError extends Error {
+	constructor() {
+		super('Disconnect the existing manual Slack connection before connecting with OAuth.');
+	}
+}
+
 const slackOAuthStateSchema = z.object({
 	projectId: z.string().min(1),
 	userId: z.string().min(1),
@@ -105,14 +111,23 @@ const slackUninstallResponseSchema = z.object({
 
 const SLACK_ALREADY_DISCONNECTED_ERRORS = new Set(['invalid_auth', 'token_revoked']);
 
+export function withSlackConnectionLock<T>(projectId: string, task: () => Promise<T>): Promise<T> {
+	return withKeyedLock(slackInstallationLockKey(projectId), task);
+}
+
 export async function installSlackWorkspace(
 	installation: NewProjectSlackInstallation,
 ): Promise<DBProjectSlackInstallation> {
-	return withKeyedLock(slackInstallationLockKey(installation.projectId), async () => {
-		const [projectInstallation, workspaceInstallation] = await Promise.all([
+	return withSlackConnectionLock(installation.projectId, async () => {
+		const [projectInstallation, workspaceInstallation, existingConfig] = await Promise.all([
 			projectSlackInstallationQueries.getSlackInstallationByProjectId(installation.projectId),
 			projectSlackInstallationQueries.getSlackInstallationByTeamId(installation.teamId),
+			projectSlackConfigQueries.getProjectSlackConfig(installation.projectId),
 		]);
+
+		if (existingConfig && !existingConfig.isOAuth) {
+			throw new SlackManualConnectionExistsError();
+		}
 
 		if (projectInstallation && projectInstallation.teamId !== installation.teamId) {
 			throw new SlackProjectAlreadyConnectedError();
@@ -272,7 +287,7 @@ export async function exchangeSlackOAuthCode(code: string): Promise<SlackOAuthAc
 }
 
 export async function disconnectSlackWorkspace(projectId: string): Promise<boolean> {
-	return withKeyedLock(slackInstallationLockKey(projectId), async () => {
+	return withSlackConnectionLock(projectId, async () => {
 		const installation = await projectSlackInstallationQueries.getSlackInstallationByProjectId(projectId);
 		if (!installation) {
 			return false;
