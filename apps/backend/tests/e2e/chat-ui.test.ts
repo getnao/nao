@@ -123,6 +123,22 @@ describe('sharing', () => {
 		expect(await viewerPage.$('[placeholder="Ask a question about this chat"]')).toBeNull();
 	});
 
+	it('shares a chat while its first answer is still running', async () => {
+		const { page } = browser;
+		await signInThroughLoginPage(page, stack.server.baseUrl, owner);
+		const held = stack.llm.hold();
+		await sendChatMessage(page, 'A private question');
+		await held.reached;
+		await page.waitForFunction(() => /^\/[0-9a-f-]{36}$/.test(location.pathname));
+
+		const link = await shareOpenChat(page);
+		held.release();
+		await page.waitForSelector('::-p-text(Private answer.)');
+
+		const memberPage = await openAs(member, link);
+		await memberPage.waitForSelector('::-p-text(Private answer.)');
+	});
+
 	it('keeps a chat shared with specific people from the other members', async () => {
 		const { page } = browser;
 		await openNewChat(page);
