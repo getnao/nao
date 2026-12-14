@@ -47,6 +47,7 @@ const UNTRACED_APP_FILES = [
 ];
 
 const LATER_ROWS = { columns: ['value'], data: [{ value: 2 }] };
+const LOGO_ROWS = { columns: ['logo'], data: [{ logo: 'https://elsewhere.example/logo.png' }] };
 
 const server = new FakeMcpServer();
 const context = createMcpContext({ storyCreationEnabled: true, customStoryCreationEnabled: true });
@@ -68,7 +69,10 @@ describe('MCP custom stories through create_story and update_story', () => {
 		await chatQueries.upsertMessage({
 			chatId: 'chat-3',
 			role: 'assistant',
-			parts: [buildQueryPart('query_later', { sqlQuery: 'SELECT 2 AS value' }, LATER_ROWS)],
+			parts: [
+				buildQueryPart('query_later', { sqlQuery: 'SELECT 2 AS value' }, LATER_ROWS),
+				buildQueryPart('query_logo', { sqlQuery: 'SELECT logo' }, LOGO_ROWS),
+			],
 		});
 	});
 
@@ -343,6 +347,39 @@ describe('MCP custom stories through create_story and update_story', () => {
 				},
 			],
 			query_data: { query_logos: { columns: ['logo'], data: [{ logo: 'https://elsewhere.example/logo.png' }] } },
+		});
+
+		expect(result.structuredContent?.buildErrors).toEqual([
+			expect.stringContaining('(https://elsewhere.example/logo.png)'),
+		]);
+	});
+
+	it.each([
+		{ kind: 'attached to a chat', chatId: 'chat-1' },
+		{ kind: 'standalone', chatId: undefined },
+	])('validates the images named by the rows another chat would add to a story $kind', async ({ chatId }) => {
+		const created = await server.call('create_story', {
+			format: 'custom',
+			chat_id: chatId,
+			title: 'Logos',
+			files: APP_FILES,
+		});
+
+		const result = await server.call('validate_story', {
+			story_id: created.structuredContent?.id,
+			chat_id: 'chat-3',
+			files: [
+				{
+					path: 'app.jsx',
+					content: [
+						'import { Image, useQueryData } from "@nao/story-kit";',
+						'export default function App() {',
+						'  const { data } = useQueryData("query_logo");',
+						'  return data && <Image src={data[0].logo} />;',
+						'}',
+					].join('\n'),
+				},
+			],
 		});
 
 		expect(result.structuredContent?.buildErrors).toEqual([

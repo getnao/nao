@@ -4,7 +4,7 @@ import { z } from 'zod';
 
 import { renderStoryKitGuide } from '../../components/ai/story-kit-guide';
 import type { DBStory, DBStoryDataCache } from '../../db/abstractSchema';
-import { getLatestSqlQueryDataByIds } from '../../queries/execute-sql.queries';
+import { getLatestSqlQueriesByIds, getLatestSqlQueryDataByIds } from '../../queries/execute-sql.queries';
 import * as storyQueries from '../../queries/story.queries';
 import { type StoryFileInput, StoryFileLimitError } from '../../queries/story-file.queries';
 import * as storyFileQueries from '../../queries/story-file.queries';
@@ -32,7 +32,7 @@ import {
 import { fileNewStoryInFolder } from '../../services/story-folder-move.service';
 import { describeBlockedStoryImages, findBlockedStoryImageSources } from '../../services/story-image';
 import { copyQueriesToStoryChat } from '../../services/story-question';
-import { copyChatQueriesToStory, copyMcpQueriesToStory } from '../../services/story-sql-queries';
+import { copyChatQueriesToStory, copyMcpQueriesToStory, withoutAdminQueries } from '../../services/story-sql-queries';
 import type { StoryQuerySources } from '../../types/story-cache';
 import { InvalidStoryFilePathError } from '../../utils/story-file-path';
 import { findVisualsWithoutQuery } from '../../utils/story-kit-query-warnings';
@@ -65,8 +65,8 @@ const CUSTOM_STORY_QUERY_RULES =
 const VALIDATE_STORY_DESCRIPTION =
 	'Build a custom story (`format: "custom"`) without saving or publishing anything, to catch its build errors ' +
 	'before `create_story` or `update_story`. Pass the whole app in `files` with the `chat_id` or `query_data` you ' +
-	'would send to `create_story` for a new story, or `story_id` with the `files`, `delete_paths` and `query_data` ' +
-	'you would send to `update_story`. Returns `buildErrors` (empty when publishing ' +
+	'would send to `create_story` for a new story, or `story_id` with the `files`, `delete_paths`, `query_data` and ' +
+	'`chat_id` you would send to `update_story`. Returns `buildErrors` (empty when publishing ' +
 	'would succeed) and `queryIdWarnings` for charts, tables and KPIs whose SQL users could not view.';
 
 export const CREATE_CUSTOM_STORY_DESCRIPTION =
@@ -129,7 +129,13 @@ export function registerValidateStoryTool(server: McpServer, ctx: McpContext): v
 				.string()
 				.optional()
 				.describe('Custom story UUID whose draft the files change. Omit to check a new story.'),
-			chat_id: z.string().optional().describe('Without `story_id`: the chat the new story would be attached to.'),
+			chat_id: z
+				.string()
+				.optional()
+				.describe(
+					'Without `story_id`: the chat the new story would be attached to. With it: the `ask_nao` chat whose ' +
+						'queries `update_story` would add.',
+				),
 			files: STORY_FILES_INPUT.describe(
 				'The whole app for a new story, or the files to add or overwrite in the draft.',
 			),
@@ -153,10 +159,12 @@ export function registerValidateStoryTool(server: McpServer, ctx: McpContext): v
 			if (!story && delete_paths?.length) {
 				return errorResult('`delete_paths` needs the `story_id` of the draft to remove them from.');
 			}
-			const chatId = story ? (story.chatId ?? undefined) : await resolveChartChatId(chat_id, ctx);
-			if (!story && chat_id && !chatId) {
+			const requestedChatId = await resolveChartChatId(chat_id, ctx);
+			if (chat_id && !requestedChatId) {
 				return errorResult(`Chat not found: ${chat_id}`);
 			}
+			const chatId = story ? (story.chatId ?? undefined) : requestedChatId;
+			const sourceChatId = story && requestedChatId !== story.chatId ? requestedChatId : undefined;
 			if (chatId && query_data) {
 				return errorResult(CHAT_QUERY_DATA_REFUSAL);
 			}
@@ -164,7 +172,10 @@ export function registerValidateStoryTool(server: McpServer, ctx: McpContext): v
 				files: files ?? [],
 				deletePaths: delete_paths ?? [],
 			});
-			const queryData = await previewQueryData({ story, chatId, files: preview, queryData: query_data }, ctx);
+			const queryData = await previewQueryData(
+				{ story, chatId, sourceChatId, files: preview, queryData: query_data },
+				ctx,
+			);
 			const [build, blockedImages] = await Promise.all([
 				buildStoryApp(preview),
 				findBlockedStoryImageSources(
@@ -407,20 +418,29 @@ async function previewQueryData(
 	input: {
 		story: DBStory | null;
 		chatId: string | undefined;
+		sourceChatId: string | undefined;
 		files: { content: string }[];
 		queryData: StoryQueryDataMap | undefined;
 	},
 	ctx: McpContext,
 ): Promise<StoryQueryDataMap> {
 	const queryIds = extractCustomStoryQueryIds(input.files);
+	const fromSourceChat = input.sourceChatId ? await getSourceChatQueryData(input.sourceChatId, queryIds) : {};
 	if (input.story?.chatId) {
-		return getStoredCustomStoryQueryDataByStoryId(input.story.id, [...queryIds]);
+		return { ...(await getStoredCustomStoryQueryDataByStoryId(input.story.id, [...queryIds])), ...fromSourceChat };
 	}
 	if (input.chatId) {
 		return getLatestSqlQueryDataByIds(input.chatId, queryIds);
 	}
 	const cache = input.story ? await storyQueries.getStoryDataCacheByStoryId(input.story.id) : null;
-	return pickQueryData((await resolveStandaloneQueryData(queryIds, cache, input.queryData, ctx)) ?? {}, queryIds);
+	const seeded = { ...fromSourceChat, ...(input.queryData ?? {}) };
+	return pickQueryData((await resolveStandaloneQueryData(queryIds, cache, seeded, ctx)) ?? {}, queryIds);
+}
+
+/** The rows `update_story` would bring from `chat_id`: never those of a query run in admin mode. */
+async function getSourceChatQueryData(sourceChatId: string, queryIds: Set<string>): Promise<StoryQueryDataMap> {
+	const queries = withoutAdminQueries(await getLatestSqlQueriesByIds(sourceChatId, queryIds));
+	return getLatestSqlQueryDataByIds(sourceChatId, new Set(Object.keys(queries)));
 }
 
 function validationErrorMessage(error: unknown): string {
