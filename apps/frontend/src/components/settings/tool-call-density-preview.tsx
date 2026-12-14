@@ -2,7 +2,7 @@ import type { ToolCallDensity } from '@nao/shared/types';
 import { cn } from '@/lib/utils';
 
 const DENSITY_DESCRIPTIONS: Record<ToolCallDensity, string> = {
-	hidden: 'Only the answer and its charts. Tool calls stay out of sight.',
+	hidden: 'The work shrinks to one line that cannot be opened. Only the answer and its charts show.',
 	focused: 'All the work folds into a single line you can expand.',
 	compact: 'Tool calls group into collapsed lines between the notes.',
 	detailed: 'Queries and code open as full cards.',
@@ -26,7 +26,7 @@ export function ToolCallDensityPreview({ density }: { density: ToolCallDensity }
 function WorkPreview({ density }: { density: ToolCallDensity }) {
 	switch (density) {
 		case 'hidden':
-			return null;
+			return <SkeletonLine className='w-14' />;
 		case 'focused':
 			return <ToolCallLine className='w-20' />;
 		case 'compact':
