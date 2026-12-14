@@ -121,6 +121,7 @@ import { assertProjectCloudBillingAccess, assertProjectUserHasSeat } from './clo
 import { compactionService, RunCompaction } from './compaction';
 import { assertManagedAiCreditsAvailable } from './credit-wallet.service';
 import { canDrawBoards } from './dbt-charts.service';
+import { forgetPreviewScreenshots } from './inline-page';
 import { mcpService } from './mcp';
 import { memoryService } from './memory';
 import { hasNaoInternalMcpTools } from './nao-internal-mcp';
@@ -1282,6 +1283,7 @@ export class AgentManager {
 
 	private _finish(): void {
 		try {
+			forgetPreviewScreenshots(this.chat.id);
 			this._onDispose();
 		} finally {
 			this._markFinished();

@@ -38,8 +38,8 @@ interface KeptPage extends PreviewedPage {
 }
 
 /**
- * Pages built by `page_preview`, held for the run that shows them with `page_render`. The screenshot is handed to the
- * model once and never stored with the message.
+ * Pages built by `page_preview`, held for the run that shows them with `page_render`. The screenshot only reaches the
+ * model during the run that took it: it is never stored with the message, so later turns replay the preview as text.
  */
 const previewedPages = new Map<string, KeptPage>();
 
@@ -84,14 +84,18 @@ export function findPreviewedPage(chatId: string, previewId: string): PreviewedP
 	return page?.chatId === chatId ? { app: page.app, code: page.code } : null;
 }
 
-/** The screenshot of a preview, handed out once so a later turn replays the preview as text. */
-export function takePreviewScreenshot(previewId: string): string | undefined {
-	const page = previewedPages.get(previewId);
-	const screenshot = page?.screenshot;
-	if (page) {
-		page.screenshot = undefined;
+/** The screenshot of a preview, while the run that took it goes on. The SDK reads a tool's output more than once a step. */
+export function readPreviewScreenshot(previewId: string): string | undefined {
+	return previewedPages.get(previewId)?.screenshot;
+}
+
+/** Called when a run of the chat ends, so its next turns replay the previews as text. */
+export function forgetPreviewScreenshots(chatId: string): void {
+	for (const page of previewedPages.values()) {
+		if (page.chatId === chatId) {
+			page.screenshot = undefined;
+		}
 	}
-	return screenshot;
 }
 
 /**

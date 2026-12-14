@@ -5,9 +5,10 @@ import * as storyQueries from '../../src/queries/story.queries';
 import { createCustomStoryDraft, publishCustomStoryDraft } from '../../src/services/custom-story-authoring';
 import {
 	findPreviewedPage,
+	forgetPreviewScreenshots,
 	previewInlinePage,
+	readPreviewScreenshot,
 	saveInlinePageAsStory,
-	takePreviewScreenshot,
 } from '../../src/services/inline-page';
 import { renderStoryScreenshot } from '../../src/utils/story-screenshot';
 import { createToolContext } from '../helpers/tool-context';
@@ -88,12 +89,18 @@ describe('previewInlinePage', () => {
 		{ withScreenshot: true, screenshot: Buffer.from('jpeg').toString('base64') },
 		{ withScreenshot: false, screenshot: undefined },
 	])(
-		'hands the screenshot out once when withScreenshot is $withScreenshot',
+		'keeps the screenshot until the run of its chat ends when withScreenshot is $withScreenshot',
 		async ({ withScreenshot, screenshot }) => {
-			const { preview_id } = await previewInlinePage(PAGE, createToolContext(), { withScreenshot });
+			const { preview_id } = await previewInlinePage(PAGE, createToolContext({ chatId: 'chat-1' }), {
+				withScreenshot,
+			});
 
-			expect(takePreviewScreenshot(preview_id!)).toBe(screenshot);
-			expect(takePreviewScreenshot(preview_id!)).toBeUndefined();
+			expect(readPreviewScreenshot(preview_id!)).toBe(screenshot);
+			expect(readPreviewScreenshot(preview_id!)).toBe(screenshot);
+			forgetPreviewScreenshots('chat-2');
+			expect(readPreviewScreenshot(preview_id!)).toBe(screenshot);
+			forgetPreviewScreenshots('chat-1');
+			expect(readPreviewScreenshot(preview_id!)).toBeUndefined();
 		},
 	);
 

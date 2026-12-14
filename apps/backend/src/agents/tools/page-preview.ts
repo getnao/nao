@@ -2,7 +2,7 @@ import type { ToolResultOutput } from '@ai-sdk/provider-utils';
 import { pagePreview, pageRender } from '@nao/shared/tools';
 import { type LlmProviderKind, providerKind } from '@nao/shared/types';
 
-import { previewInlinePage, takePreviewScreenshot } from '../../services/inline-page';
+import { previewInlinePage, readPreviewScreenshot } from '../../services/inline-page';
 import type { ToolContext } from '../../types/tools';
 import { createTool } from '../../utils/tools';
 import { storyKitSkill } from '../skills/story-kit.skill';
@@ -46,7 +46,7 @@ function toModelOutput(output: pagePreview.Output): ToolResultOutput {
 		...(output.content_height ? [`Content height: ${output.content_height}px.`] : []),
 		...(output.preview_unavailable ? [output.preview_unavailable] : []),
 	].join('\n');
-	const screenshot = output.preview_id ? takePreviewScreenshot(output.preview_id) : undefined;
+	const screenshot = output.preview_id ? readPreviewScreenshot(output.preview_id) : undefined;
 	if (!screenshot) {
 		return { type: 'text', value: report };
 	}
