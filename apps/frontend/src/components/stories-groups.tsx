@@ -10,7 +10,7 @@ import {
 	FolderInput,
 	MoreHorizontal,
 	Pin,
-	ShieldCheck,
+	BadgeCheck,
 	Star,
 } from 'lucide-react';
 import { memo, useRef } from 'react';
@@ -69,7 +69,7 @@ export function CertifiedStoriesEmptyState() {
 	const { isAdmin } = usePermissions();
 	return (
 		<div className='flex flex-col items-center justify-center py-24 text-center'>
-			<ShieldCheck className='size-10 text-muted-foreground/40 mb-4' />
+			<BadgeCheck className='size-10 text-muted-foreground/40 mb-4' />
 			<p className='text-muted-foreground text-sm'>No certified stories yet.</p>
 			<p className='text-muted-foreground/60 text-sm mt-1'>
 				{isAdmin
@@ -443,7 +443,7 @@ function StoryActionsMenu({
 								: undefined
 						}
 					>
-						<ShieldCheck />
+						<BadgeCheck />
 						{item.isCertified ? 'Remove certification' : 'Certify'}
 					</DropdownMenuItem>
 				)}
@@ -503,7 +503,7 @@ function StoryActions({
 							: 'Certify story'
 					}
 				>
-					<ShieldCheck className='size-3' />
+					<BadgeCheck className='size-3' />
 				</QuickActionButton>
 			)}
 			<StoryPinButton item={item} pin={pin} />
