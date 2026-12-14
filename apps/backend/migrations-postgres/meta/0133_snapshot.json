@@ -1,5 +1,5 @@
 {
-  "id": "dbc8a362-1d29-4fa2-93e0-b6f01bafd267",
+  "id": "a7b96db1-36b6-4ad5-8795-990565ae5479",
   "prevId": "524da460-1d3b-4def-8ead-228fec1792a6",
   "version": "7",
   "dialect": "postgresql",
@@ -11954,6 +11954,98 @@
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.story_public_link": {
+      "name": "story_public_link",
+      "schema": "",
+      "columns": {
+        "story_id": {
+          "name": "story_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "project_id": {
+          "name": "project_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "token": {
+          "name": "token",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_by_user_id": {
+          "name": "created_by_user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "story_public_link_story_id_story_id_fk": {
+          "name": "story_public_link_story_id_story_id_fk",
+          "tableFrom": "story_public_link",
+          "tableTo": "story",
+          "columnsFrom": [
+            "story_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "story_public_link_project_id_project_id_fk": {
+          "name": "story_public_link_project_id_project_id_fk",
+          "tableFrom": "story_public_link",
+          "tableTo": "project",
+          "columnsFrom": [
+            "project_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "story_public_link_created_by_user_id_user_id_fk": {
+          "name": "story_public_link_created_by_user_id_user_id_fk",
+          "tableFrom": "story_public_link",
+          "tableTo": "user",
+          "columnsFrom": [
+            "created_by_user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "story_public_link_token_unique": {
+          "name": "story_public_link_token_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "token"
+          ]
+        }
+      },
       "policies": {},
       "checkConstraints": {},
       "isRLSEnabled": false
