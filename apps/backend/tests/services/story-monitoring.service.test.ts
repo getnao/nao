@@ -27,8 +27,10 @@ const mocks = vi.hoisted(() => ({
 	syncStoryScheduledJobs: vi.fn(),
 	listProjectPublicLinkStoryIds: vi.fn(async (): Promise<string[]> => []),
 	deleteStoryPublicLinks: vi.fn(),
+	setStoryPublicLink: vi.fn(),
 }));
 
+vi.mock('../../src/services/story-public-link.service', () => ({ setStoryPublicLink: mocks.setStoryPublicLink }));
 vi.mock('../../src/queries/story-public-link.queries', () => ({
 	listProjectPublicLinkStoryIds: mocks.listProjectPublicLinkStoryIds,
 	deleteStoryPublicLinks: mocks.deleteStoryPublicLinks,
@@ -307,6 +309,19 @@ describe('applyStoryAdminAction', () => {
 
 		expect(result.updated).toEqual(['live', 'archived']);
 		expect(mocks.deleteStoryPublicLinks.mock.calls).toEqual([[['live']], [['archived']]]);
+	});
+
+	it.each([
+		['the acting admin from Monitoring', { id: 'admin-id', role: 'admin' as const, projectId: 'project-id' }, 1],
+		['no actor, as an MCP client', undefined, 0],
+	])('turns on public links only for %s', async (_label, actor, calls) => {
+		const result = await applyStoryAdminAction('project-id', ['live'], { type: 'enable_public_link' }, actor);
+
+		expect(result.updated).toHaveLength(calls);
+		expect(mocks.setStoryPublicLink).toHaveBeenCalledTimes(calls);
+		if (actor) {
+			expect(mocks.setStoryPublicLink).toHaveBeenCalledWith(expect.objectContaining({ id: 'live' }), actor, true);
+		}
 	});
 
 	it('keeps a story archived when its restore fails halfway, so a retry starts again', async () => {

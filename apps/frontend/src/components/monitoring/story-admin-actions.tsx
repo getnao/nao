@@ -8,6 +8,7 @@ import {
 	CalendarOff,
 	CircleDollarSign,
 	ExternalLink,
+	Globe,
 	Link2Off,
 	Loader2,
 	X,
@@ -130,6 +131,7 @@ export function StoriesBulkActions({ stories, onClear }: { stories: StoryMonitor
 	const hasArchived = stories.some((story) => story.status === 'archived');
 	const hasUnarchived = stories.some((story) => story.status !== 'archived');
 	const hasPublicLink = stories.some((story) => story.hasPublicLink);
+	const canPublish = stories.some((story) => !story.hasPublicLink && story.status !== 'archived');
 	return (
 		<div
 			style={centeredStyle}
@@ -166,6 +168,11 @@ export function StoriesBulkActions({ stories, onClear }: { stories: StoryMonitor
 			{hasArchived && (
 				<BulkButton icon={ArchiveRestore} disabled={isDisabled} onClick={() => apply({ type: 'restore' })}>
 					Restore
+				</BulkButton>
+			)}
+			{canPublish && (
+				<BulkButton icon={Globe} disabled={isDisabled} onClick={() => apply({ type: 'enable_public_link' })}>
+					Turn on public link
 				</BulkButton>
 			)}
 			{hasPublicLink && (

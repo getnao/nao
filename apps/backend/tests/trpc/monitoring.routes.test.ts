@@ -82,7 +82,9 @@ describe('monitoring story live settings', () => {
 			code: 'FORBIDDEN',
 		});
 
-		expect(mocks.applyStoryAdminAction.mock.calls).toEqual([['project-id', input.storyIds, input.action]]);
+		expect(mocks.applyStoryAdminAction.mock.calls).toEqual([
+			['project-id', input.storyIds, input.action, { id: 'admin-id', role: 'admin', projectId: 'project-id' }],
+		]);
 	});
 
 	it.each([

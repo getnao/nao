@@ -34,7 +34,7 @@ export async function getStoryPublicLinkSettings(
  * that the actor manages the share.
  */
 export async function setStoryPublicLink(
-	story: DBStory,
+	story: Pick<DBStory, 'id' | 'archivedAt'>,
 	actor: PublicLinkActor,
 	enabled: boolean,
 ): Promise<string | null> {

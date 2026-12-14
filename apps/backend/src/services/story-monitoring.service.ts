@@ -22,6 +22,8 @@ import { DEFAULT_STORY_DAILY_COST_LIMIT_USD } from '../types/story-monitoring';
 import { durationBetween, listUtcDays, percentile, ratio, startOfUtcDay } from '../utils/monitoring-stats';
 import { notifyStoryCostOverLimit } from './notification.service';
 import { nextCronTick } from './scheduler.service';
+import type { PublicLinkActor } from './story-public-link.service';
+import { setStoryPublicLink } from './story-public-link.service';
 import { syncStoryScheduledJobs, unscheduleStoryRefreshJob, updateStoryLiveSettings } from './story-refresh.service';
 
 const DAY_MS = 24 * 60 * 60_000;
@@ -131,11 +133,15 @@ export async function setStoryDailyCostLimit(storyId: string, limitUsd: number |
 	await monitoringQueries.updateStoryDailyCostLimit(storyId, limitUsd);
 }
 
-/** One admin change on several stories of the project; a story that refuses it does not stop the others. */
+/**
+ * One admin change on several stories of the project; a story that refuses it does not stop the others. Only a caller
+ * passing the acting admin can turn public links on, which keeps MCP clients from making stories public.
+ */
 export async function applyStoryAdminAction(
 	projectId: string,
 	storyIds: string[],
 	action: StoryAdminAction,
+	actor?: PublicLinkActor,
 ): Promise<StoryAdminActionResult> {
 	const stories = new Map((await monitoringQueries.listProjectStories(projectId)).map((story) => [story.id, story]));
 	const result: StoryAdminActionResult = { updated: [], failed: [] };
@@ -145,7 +151,7 @@ export async function applyStoryAdminAction(
 			if (!story) {
 				throw new Error('Story not found.');
 			}
-			await applyActionToStory(projectId, story, action);
+			await applyActionToStory(projectId, story, action, actor);
 			result.updated.push(storyId);
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
@@ -270,6 +276,7 @@ async function applyActionToStory(
 	projectId: string,
 	story: monitoringQueries.MonitoredStoryRow,
 	action: StoryAdminAction,
+	actor: PublicLinkActor | undefined,
 ): Promise<void> {
 	switch (action.type) {
 		case 'archive':
@@ -283,9 +290,18 @@ async function applyActionToStory(
 			return updateStoryLiveSettings(story.id, action.settings);
 		case 'set_cost_limit':
 			return monitoringQueries.updateStoryDailyCostLimit(story.id, action.limitUsd);
+		case 'enable_public_link':
+			return enablePublicLink(story, actor);
 		case 'disable_public_link':
 			return storyPublicLinkQueries.deleteStoryPublicLinks([story.id]);
 	}
+}
+
+async function enablePublicLink(story: monitoringQueries.MonitoredStoryRow, actor: PublicLinkActor | undefined) {
+	if (!actor) {
+		throw new Error('Public links can only be turned on from nao.');
+	}
+	await setStoryPublicLink(story, actor, true);
 }
 
 /** Unscheduling runs on an archived story too, so a retry finishes an archive that failed halfway. */

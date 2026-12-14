@@ -1773,7 +1773,7 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 		section: 'Stories',
 		title: 'Stories usage and cost',
 		description:
-			'Every story of the project with its readers, refresh failures, LLM cost per day and public link, grouped by owner, status, schedule or public link. Select stories to archive them, change their schedule and cost limit, or turn off their public links at once.',
+			'Every story of the project with its readers, refresh failures, LLM cost per day and public link, grouped by owner, status, schedule or public link. Select stories to archive them, change their schedule and cost limit, or turn their public links on or off at once.',
 		keywords: [
 			'monitoring',
 			'stories',
