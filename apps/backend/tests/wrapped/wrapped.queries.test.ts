@@ -91,7 +91,24 @@ describe('wrapped prompt queries', () => {
 		);
 	});
 
-	it('finds the last project a member prompted in, including shared chats', async () => {
+	it('finds the last project a member prompted in, including shared chats, skipping deactivated ones', async () => {
+		await db.insert(s.project).values({
+			id: 'wrapped-deactivated-project',
+			orgId: ORG_ID,
+			name: 'Deactivated',
+			type: 'local',
+			path: '/tmp/c',
+			deactivatedAt: IN_WINDOW,
+		});
+		await db
+			.insert(s.chat)
+			.values({ id: 'deactivated-chat', userId: SENDER_ID, projectId: 'wrapped-deactivated-project' });
+		await insertPrompt({
+			parts: ['latest, in a deactivated project'],
+			chatId: 'deactivated-chat',
+			createdAt: new Date(),
+		});
+
 		expect(await getMemberLastProjectId(ORG_ID, SENDER_ID)).toBe('wrapped-project');
 	});
 });

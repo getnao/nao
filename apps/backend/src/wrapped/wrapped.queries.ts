@@ -266,7 +266,14 @@ export const getMemberLastProjectId = async (orgId: string, userId: string): Pro
 		.from(s.chatMessage)
 		.innerJoin(s.chat, eq(s.chatMessage.chatId, s.chat.id))
 		.innerJoin(s.project, eq(s.chat.projectId, s.project.id))
-		.where(and(eq(s.project.orgId, orgId), isNull(s.chat.deletedAt), eq(MESSAGE_SENDER_EXPR, userId)))
+		.where(
+			and(
+				eq(s.project.orgId, orgId),
+				isNull(s.project.deactivatedAt),
+				isNull(s.chat.deletedAt),
+				eq(MESSAGE_SENDER_EXPR, userId),
+			),
+		)
 		.orderBy(sql`${s.chatMessage.createdAt} desc`)
 		.limit(1);
 	return row?.projectId ?? null;
