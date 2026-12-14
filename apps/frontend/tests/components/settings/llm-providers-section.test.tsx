@@ -42,9 +42,15 @@ describe('LlmProvidersSection', () => {
 					provider: 'openai',
 					name: 'OpenAI (ENV)',
 					credentialSource: 'env',
+					apiKeyPreview: null,
+					credentialPreviews: null,
 					enabledModels: [],
 					customModels: [],
 					modelSettings: {},
+					baseUrl: null,
+					createdAt: new Date(0),
+					updatedAt: new Date(0),
+					availableModels: [],
 				},
 			],
 			envProviders: ['openai'],
@@ -82,7 +88,7 @@ describe('LlmProvidersSection', () => {
 	it('shows the default model of a provider without enabled models by its name', () => {
 		mockLlmProviders({
 			unconfiguredEnvProviders: ['anthropic'],
-			getModelDisplayName: (_provider: string, modelId: string) => `Display ${modelId}`,
+			getModelDisplayName: (_provider, modelId) => `Display ${modelId}`,
 		});
 
 		const defaultModelId = getDefaultModelId('anthropic')!;
@@ -93,9 +99,9 @@ describe('LlmProvidersSection', () => {
 	});
 });
 
-function mockLlmProviders(overrides: Record<string, unknown>) {
+function mockLlmProviders(overrides: Partial<LlmProvidersState>) {
 	vi.mocked(usePermissions).mockReturnValue({ isOrgAdmin: false } as ReturnType<typeof usePermissions>);
-	const providers = {
+	const providers: LlmProvidersState = {
 		projectConfigs: [],
 		configProviders: [],
 		envProviders: [],
@@ -120,7 +126,7 @@ function mockLlmProviders(overrides: Record<string, unknown>) {
 		handleEditProvider: vi.fn(),
 		getModelDisplayName: vi.fn(),
 		...overrides,
-	} as unknown as LlmProvidersState;
+	};
 	vi.mocked(useLlmProviders).mockReturnValue(providers);
 	return providers;
 }
