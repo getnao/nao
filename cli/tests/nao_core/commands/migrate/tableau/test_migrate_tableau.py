@@ -389,6 +389,30 @@ def test_tableau_prints_worksheet_errors_when_writing_output(tmp_path: Path) -> 
     assert json.loads(output.read_text(encoding="utf-8")) == export_result
 
 
+def test_tableau_escapes_rich_markup_in_errors(tmp_path: Path) -> None:
+    output = tmp_path / "migration.json"
+    export_result = {
+        "version": "1",
+        "success": False,
+        "errors": ["Top-level [/failure]"],
+        "worksheet_assets": [
+            {
+                "worksheet": "Sales [/forecast]",
+                "success": False,
+                "errors": ["Image [/failure]"],
+            }
+        ],
+    }
+
+    with patch(
+        "nao_core.commands.migrate.tableau.migrate_tableau.export_workbook",
+        return_value=export_result,
+    ):
+        tableau("Sales", output=output)
+
+    assert json.loads(output.read_text(encoding="utf-8")) == export_result
+
+
 def test_tableau_does_not_overwrite_existing_output(tmp_path: Path) -> None:
     output = tmp_path / "migration.json"
     output.write_text("original result\n", encoding="utf-8")

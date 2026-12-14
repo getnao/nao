@@ -12,6 +12,7 @@ from uuid import uuid4
 
 import httpx
 from cyclopts import Parameter
+from rich.markup import escape
 
 from nao_core.config import NaoConfig, TableauConfig, resolve_project_path
 from nao_core.tracking import track_command
@@ -500,7 +501,9 @@ def tableau(
     yes: Annotated[bool, Parameter(name=["-y", "--yes"])] = False,
 ) -> None:
     if output is not None and output.exists():
-        UI.error(f"Output file already exists: {output}. Choose another path or remove it before retrying.")
+        UI.error(
+            f"Output file already exists: {escape(str(output))}. Choose another path or remove it before retrying."
+        )
         raise SystemExit(1)
 
     assets_dir = assets_dir or default_assets_directory(workbook, output)
@@ -536,19 +539,21 @@ def tableau(
 
     if not export_result.get("success"):
         for error in cast(list[object], export_result.get("errors", [])):
-            UI.error(str(error))
+            UI.error(escape(str(error)))
     for asset in cast(list[dict[str, object]], export_result.get("worksheet_assets", [])):
         if not asset.get("success"):
-            worksheet = str(asset.get("worksheet", "unknown worksheet"))
+            worksheet = escape(str(asset.get("worksheet", "unknown worksheet")))
             for error in cast(list[object], asset.get("errors", [])):
-                UI.error(f'Worksheet "{worksheet}": {error}')
+                UI.error(f'Worksheet "{worksheet}": {escape(str(error))}')
 
     output.parent.mkdir(parents=True, exist_ok=True)
     try:
         with output.open("x", encoding="utf-8") as output_file:
             output_file.write(f"{result}\n")
     except FileExistsError:
-        UI.error(f"Output file already exists: {output}. Choose another path or remove it before retrying.")
+        UI.error(
+            f"Output file already exists: {escape(str(output))}. Choose another path or remove it before retrying."
+        )
         raise SystemExit(1) from None
 
 
