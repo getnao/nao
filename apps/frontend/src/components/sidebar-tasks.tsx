@@ -33,7 +33,7 @@ import {
 } from '@/lib/chat-tasks';
 import { cn, hideIf } from '@/lib/utils';
 import { trpc } from '@/main';
-import { chatDraftStore, EMPTY_CHAT_DRAFT, useChatDrafts } from '@/stores/chat-drafts';
+import { chatDraftStore, EMPTY_CHAT_DRAFT, useChatDraftPresence } from '@/stores/chat-drafts';
 import { setOpenChatSettle } from '@/stores/open-chat-settle';
 
 const TASKS_REFETCH_INTERVAL_MS = 30_000;
@@ -123,7 +123,7 @@ function useChatTasks(): SidebarTask[] {
 		refetchInterval: TASKS_REFETCH_INTERVAL_MS,
 		refetchOnWindowFocus: true,
 	});
-	const drafts = useChatDrafts();
+	const draftIds = useChatDraftPresence();
 	const chatIds = useMemo(() => tasks.data?.map((task) => task.chatId) ?? [], [tasks.data]);
 	const runningIds = useRunningChatIds(chatIds);
 	useRefetchOnRunChange(runningIds, tasks.refetch);
@@ -131,9 +131,9 @@ function useChatTasks(): SidebarTask[] {
 	return useMemo(
 		() =>
 			(tasks.data ?? []).map((task) =>
-				toSidebarTask(task, runningIds.has(task.chatId), Boolean(drafts[task.chatId])),
+				toSidebarTask(task, runningIds.has(task.chatId), draftIds.has(task.chatId)),
 			),
-		[tasks.data, runningIds, drafts],
+		[tasks.data, runningIds, draftIds],
 	);
 }
 

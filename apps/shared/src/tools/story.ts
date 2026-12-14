@@ -66,6 +66,10 @@ export const OutputSchema = z.object({
 	files: z.array(z.string()).optional().describe('Paths of the draft files of a custom story.'),
 	error: z.string().optional(),
 	template_warnings: z.array(z.string()).optional(),
+	unlinked_tables: z
+		.number()
+		.optional()
+		.describe('How many Markdown tables of a classic story are not linked to a query.'),
 	board_reports: z
 		.array(z.string())
 		.optional()

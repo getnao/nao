@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
 
-import { AskBar } from '@/components/ask-bar';
+import { AskBar, AskInput } from '@/components/ask-bar';
 import { FixInChatButton } from '@/components/fix-in-chat-button';
 import { registerEditableAskBar } from '@/stores/ask-bar';
 
@@ -76,6 +76,49 @@ describe('AskBar', () => {
 			}
 		},
 	);
+});
+
+describe('AskInput', () => {
+	afterEach(() => {
+		cleanup();
+		vi.unstubAllGlobals();
+	});
+
+	it.each([
+		{
+			way: 'pasted',
+			add: (form: HTMLFormElement, image: File) =>
+				fireEvent.paste(form, { clipboardData: { items: [{ kind: 'file', getAsFile: () => image }] } }),
+		},
+		{
+			way: 'picked from the paperclip',
+			add: (form: HTMLFormElement, image: File) =>
+				fireEvent.change(form.querySelector('input[type="file"]')!, { target: { files: [image] } }),
+		},
+	])('sends an image $way with the question, even without text', async ({ add }) => {
+		stubResizeObserver();
+		const onSubmit = vi.fn();
+		render(
+			<AskInput
+				promptRef={{ current: null }}
+				placeholder='Ask'
+				citations={[]}
+				isSending={false}
+				onRemoveCitation={vi.fn()}
+				onSubmit={onSubmit}
+			/>,
+		);
+		const sendButton = screen.getByRole<HTMLButtonElement>('button', { name: 'Send' });
+		const screenshot = new File(['png-bytes'], 'screenshot.png', { type: 'image/png' });
+
+		add(sendButton.closest('form')!, screenshot);
+		await waitFor(() => expect(sendButton.disabled).toBe(false));
+		fireEvent.click(sendButton);
+
+		expect(onSubmit).toHaveBeenCalledWith(
+			expect.objectContaining({ text: '', images: [{ mediaType: 'image/png', data: btoa('png-bytes') }] }),
+		);
+	});
 });
 
 /** Returns a resize that gives every observed element the height and tells its observer. */

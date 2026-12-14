@@ -1,13 +1,21 @@
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
 import type { Page } from 'puppeteer-core';
 
 import { getBrowser } from './headless-browser';
+import { staticRoot } from './static-root';
 import { delay, isolateStoryPage, STORY_DOCUMENT_URL, waitForStoryReady } from './story-headless-page';
 
 const RENDER_SETTLE_MS = 1_800;
 const MAX_REPORTED_ERRORS = 5;
+const MAX_REPORTED_ERROR_LENGTH = 200;
 const BLOCK_ERROR_SELECTOR = '.nao-block__state--error';
 const STORY_FRAME_SELECTOR = '#root, .nao-canvas, .nao-canvas__viewport, .nao-canvas__surface, .nao-slide';
 const STORY_ERRORS_GLOBAL = '__naoStoryErrors';
+const BORNA_WEIGHTS = { Regular: '400', Medium: '500', SemiBold: '600', Bold: '700' };
+let bornaFonts: ReturnType<typeof loadBornaFonts> | undefined;
 
 export interface StoryScreenshot {
 	ready: boolean;
@@ -34,6 +42,9 @@ export async function renderStoryScreenshot(
 	const pageErrors = collectPageErrors(page);
 	try {
 		await isolateStoryPage(page, html, { print: false, fontStylesheets });
+		if (/\bBorna\b/i.test(html)) {
+			await installBornaFonts(page);
+		}
 		await page.evaluateOnNewDocument(listenToStoryErrors, STORY_ERRORS_GLOBAL);
 		await page.setViewport({ ...viewport, deviceScaleFactor: 1 });
 		await page.goto(STORY_DOCUMENT_URL, { waitUntil: 'load', timeout: 30_000 }).catch(() => {});
@@ -58,17 +69,48 @@ export async function renderStoryScreenshot(
 
 /** A story that never mounted, threw at runtime, rendered nothing or shows block errors is not worth a thumbnail. */
 export function isBrokenRender(screenshot: Omit<StoryScreenshot, 'image'>): boolean {
-	return (
-		!screenshot.ready ||
-		screenshot.blank ||
-		screenshot.runtimeErrors.length > 0 ||
-		screenshot.blockErrors.length > 0
-	);
+	return describeBrokenRender(screenshot).length > 0;
+}
+
+export function describeBrokenRender(screenshot: Omit<StoryScreenshot, 'image'>): string[] {
+	return [
+		...(screenshot.ready ? [] : ['The story did not finish loading.']),
+		...(screenshot.blank ? ['The first screen is blank.'] : []),
+		...screenshot.runtimeErrors,
+		...screenshot.blockErrors,
+	]
+		.slice(0, MAX_REPORTED_ERRORS)
+		.map((problem) => problem.slice(0, MAX_REPORTED_ERROR_LENGTH));
 }
 
 function compactErrors(errors: string[]): string[] {
 	const unique = [...new Set(errors)];
 	return unique.filter((error) => !unique.some((other) => other !== error && other.startsWith(`${error}\n`)));
+}
+
+/** Headless Chrome on macOS can resolve the system copy of Borna to LastResort instead of using the CSS fallbacks. */
+async function installBornaFonts(page: Page): Promise<void> {
+	bornaFonts ??= loadBornaFonts();
+	await page.evaluateOnNewDocument(
+		(fonts) => {
+			for (const { weight, source } of fonts) {
+				document.fonts.add(new FontFace('Borna', source, { weight }));
+			}
+		},
+		await bornaFonts,
+	);
+}
+
+async function loadBornaFonts() {
+	const root = staticRoot ?? fileURLToPath(new URL('../../../frontend/public/', import.meta.url));
+	return Promise.all(
+		Object.entries(BORNA_WEIGHTS).map(async ([name, weight]) => {
+			const path = join(root, 'fonts', 'Borna', `Borna-${name}.otf`);
+			const data = await readFile(path, 'base64').catch(() => null);
+			const source = data ? `url(data:font/otf;base64,${data})` : 'local("Helvetica Neue"), local("Arial")';
+			return { weight, source };
+		}),
+	);
 }
 
 function collectPageErrors(page: Page): string[] {

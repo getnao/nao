@@ -150,8 +150,8 @@ body.is-loading{min-height:160px}
 #nao-status[hidden]{display:none}
 #nao-frame{display:block;width:100%;height:640px;border:0;background:transparent}
 #nao-frame[hidden]{display:none}
-body.is-fullscreen{height:100vh}
-body.is-fullscreen #nao-frame{flex:1 1 auto;min-height:0;height:auto !important}
+body.is-fullscreen{height:100vh;overflow-y:auto}
+body.is-fullscreen #nao-frame{flex:1 0 auto}
 </style>
 </head>
 <body>

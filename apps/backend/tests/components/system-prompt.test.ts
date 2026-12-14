@@ -292,6 +292,16 @@ describe('SystemPrompt live story follow-up', () => {
 	});
 });
 
+describe('SystemPrompt query tables', () => {
+	it.each([
+		[true, true],
+		[false, false],
+	])('asks for table tags instead of Markdown tables only in the web app (%s)', (queryTablesEnabled, expected) => {
+		const markdown = renderToMarkdown(SystemPrompt({ options: { queryTablesEnabled } }));
+		expect(markdown.includes('Never copy query results into a Markdown table.')).toBe(expected);
+	});
+});
+
 describe('SystemPrompt saved files rules', () => {
 	it('tells the agent grep also searches inside saved files on a filesystem backend', () => {
 		const markdown = renderToMarkdown(SystemPrompt({ options: { canGrepSavedFiles: true } }));

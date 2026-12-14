@@ -1,0 +1,157 @@
+{
+	"version": "2.0",
+	"generated_on": "2026-12-08",
+	"population": "379 active nao Cloud users (sent a message or viewed a page), all history up to 2026-12-08",
+	"how_to_score": "breakpoints = the 5th, 10th ... 95th percentile (19 values) of the chart's ranking metric among all cloud users. percentile = (breakpoints below value + 0.5 * breakpoints equal to value) / 19. score = percentile if higher_is_better, else 1 - percentile. 'Top X%' = max(1, round((1 - score) * 100)).",
+	"tie_break": "n_eligible = cloud users who pass the chart's threshold. Rare charts win ties: weight = 1 / sqrt(1 + n_eligible).",
+	"charts": [
+		{
+			"chart_id": "kpi_card",
+			"metric": "msgs_per_chat",
+			"higher_is_better": false,
+			"n_eligible": 92,
+			"breakpoints": [1, 1, 1, 1, 1, 1.333, 1.502, 1.667, 2, 2, 2.189, 2.5, 2.784, 3, 3.5, 3.906, 4.45, 5, 7],
+			"headline_stat": "one-question chats"
+		},
+		{
+			"chart_id": "line",
+			"metric": "days_per_active_week",
+			"higher_is_better": true,
+			"n_eligible": 80,
+			"breakpoints": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1.39, 1.6, 1.981, 2, 2.075, 2.333, 2.875],
+			"headline_stat": "longest streak (days in a row)"
+		},
+		{
+			"chart_id": "stacked_bar",
+			"metric": "stories_per_chat",
+			"higher_is_better": true,
+			"n_eligible": 52,
+			"breakpoints": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.026, 0.094, 0.167, 0.349, 0.514, 1],
+			"headline_stat": "stories created"
+		},
+		{
+			"chart_id": "scatter",
+			"metric": "n_tables",
+			"higher_is_better": true,
+			"n_eligible": 98,
+			"breakpoints": [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 2, 2, 3, 5, 7, 11, 17, 25],
+			"headline_stat": "different tables explored"
+		},
+		{
+			"chart_id": "mixed",
+			"metric": "n_channels + min(n_mcp_calls, 9999) / 10000",
+			"higher_is_better": true,
+			"n_eligible": 75,
+			"breakpoints": [0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2.0009, 2.0139, 3.0015],
+			"headline_stat": "MCP calls"
+		},
+		{
+			"chart_id": "donut",
+			"metric": "n_shared_stories",
+			"higher_is_better": true,
+			"n_eligible": 29,
+			"breakpoints": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+			"headline_stat": "people who viewed your stories"
+		},
+		{
+			"chart_id": "horizontal_bar",
+			"metric": "msgs_per_chat",
+			"higher_is_better": true,
+			"n_eligible": 70,
+			"breakpoints": [1, 1, 1, 1, 1, 1.333, 1.502, 1.667, 2, 2, 2.189, 2.5, 2.784, 3, 3.5, 3.906, 4.45, 5, 7],
+			"headline_stat": "messages per chat on average"
+		},
+		{
+			"chart_id": "area",
+			"metric": "growth_ratio",
+			"higher_is_better": true,
+			"n_eligible": 21,
+			"breakpoints": [
+				0.296, 0.333, 0.333, 0.333, 0.333, 0.527, 0.667, 0.667, 0.775, 1, 1, 1, 1, 1, 1, 1, 1, 1.168, 2
+			],
+			"headline_stat": "growth (last 30 days vs first 30 days)"
+		},
+		{
+			"chart_id": "box_plot",
+			"metric": "clarif_per_msg",
+			"higher_is_better": true,
+			"n_eligible": 61,
+			"breakpoints": [
+				0.012, 0.019, 0.034, 0.041, 0.057, 0.072, 0.087, 0.096, 0.115, 0.158, 0.227, 0.296, 0.333, 0.409, 0.5,
+				1, 1, 1.575, 3
+			],
+			"headline_stat": "clarifying questions nao asked you"
+		},
+		{
+			"chart_id": "word_cloud",
+			"metric": "avg_msg_len",
+			"higher_is_better": true,
+			"n_eligible": 87,
+			"breakpoints": [
+				18.2, 28.3, 32.7, 38.2, 44.7, 53, 59, 67, 76.1, 94, 99.2, 123.4, 143.4, 184.3, 239.2, 281.9, 363.1,
+				561.1, 1370.4
+			],
+			"headline_stat": "words in your longest message"
+		},
+		{
+			"chart_id": "heatmap",
+			"metric": "evening_share",
+			"higher_is_better": true,
+			"n_eligible": 27,
+			"breakpoints": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.015, 0.047, 0.118, 0.29, 0.688, 1],
+			"headline_stat": "latest question of the night"
+		},
+		{
+			"chart_id": "radar",
+			"metric": "weekend_share + n_automations",
+			"higher_is_better": true,
+			"n_eligible": 40,
+			"breakpoints": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.02, 0.25],
+			"headline_stat": "automation runs, or weekend days on nao"
+		},
+		{
+			"chart_id": "table",
+			"metric": "n_downloads",
+			"higher_is_better": true,
+			"n_eligible": 50,
+			"breakpoints": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 7.1],
+			"headline_stat": "downloads"
+		},
+		{
+			"chart_id": "pie",
+			"metric": "n_page_views",
+			"higher_is_better": true,
+			"n_eligible": 89,
+			"breakpoints": [0, 0, 1, 1, 1, 2, 2, 3, 4, 4, 6, 7, 11, 16, 31, 51.4, 84.9, 127.4, 330.1],
+			"headline_stat": "pages viewed"
+		},
+		{
+			"chart_id": "sankey",
+			"metric": "max_msgs_one_chat",
+			"higher_is_better": true,
+			"n_eligible": 22,
+			"breakpoints": [1, 1, 1, 1, 1, 2, 2, 2, 3, 3, 4, 4, 5.85, 7, 9, 10.2, 14, 18, 25.55],
+			"headline_stat": "messages in your longest chat"
+		},
+		{
+			"chart_id": "map",
+			"metric": "n_authors_viewed",
+			"higher_is_better": true,
+			"n_eligible": 18,
+			"breakpoints": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1],
+			"headline_stat": "teammates whose stories you explored"
+		},
+		{
+			"chart_id": "waterfall",
+			"metric": "versions_per_story",
+			"higher_is_better": true,
+			"n_eligible": 37,
+			"breakpoints": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1.333, 1.675, 2, 2.1, 3, 3.292, 4, 5.233, 6.95, 9.844],
+			"headline_stat": "versions of your most polished story"
+		}
+	],
+	"fallback": {
+		"chart_id": "bar",
+		"headline_stat": "first day on nao"
+	}
+}

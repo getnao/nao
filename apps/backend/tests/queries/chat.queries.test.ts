@@ -220,6 +220,40 @@ describe('a request that failed before any answer', () => {
 	});
 });
 
+describe('snapshots of an answer still streaming', () => {
+	const chatId = 'snapshot-chat';
+
+	beforeAll(async () => {
+		await db.insert(s.user).values({ id: 'snapshot-user', name: 'User', email: 'snapshot@example.com' });
+		await db.insert(s.project).values({ id: 'snapshot-project', name: 'Sales', type: 'local', path: '/tmp' });
+		await db
+			.insert(s.chat)
+			.values({ id: chatId, userId: 'snapshot-user', projectId: 'snapshot-project', title: 'Sales' });
+	});
+
+	it.each([
+		{ settled: false, expected: ['Snapshot'] },
+		{ settled: true, expected: ['Final answer'] },
+	])('saves a snapshot only while the answer is not settled ($settled)', async ({ settled, expected }) => {
+		const id = `snapshot-answer-${settled}`;
+		await upsertMessage({
+			id,
+			chatId,
+			role: 'assistant',
+			parts: [{ type: 'text', text: 'Final answer' }],
+			stopReason: settled ? 'stop' : undefined,
+		});
+
+		await upsertMessage(
+			{ id, chatId, role: 'assistant', parts: [{ type: 'text', text: 'Snapshot', state: 'streaming' }] },
+			{ isSnapshot: true },
+		);
+
+		const messages = await getChatMessages(chatId);
+		expect(messages.find((message) => message.id === id)?.parts.map(textOf)).toEqual(expected);
+	});
+});
+
 describe('story calls saved without a story id', () => {
 	const chatId = 'pinned-story-chat';
 

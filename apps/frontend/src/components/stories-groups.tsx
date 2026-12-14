@@ -10,10 +10,10 @@ import {
 	FolderInput,
 	MoreHorizontal,
 	Pin,
-	ShieldCheck,
+	BadgeCheck,
 	Star,
 } from 'lucide-react';
-import { useRef } from 'react';
+import { memo, useRef } from 'react';
 import type { DragEvent, MouseEvent, ReactNode } from 'react';
 import type { StoryPanelDisplayMode } from '@nao/shared/types';
 
@@ -69,7 +69,7 @@ export function CertifiedStoriesEmptyState() {
 	const { isAdmin } = usePermissions();
 	return (
 		<div className='flex flex-col items-center justify-center py-24 text-center'>
-			<ShieldCheck className='size-10 text-muted-foreground/40 mb-4' />
+			<BadgeCheck className='size-10 text-muted-foreground/40 mb-4' />
 			<p className='text-muted-foreground text-sm'>No certified stories yet.</p>
 			<p className='text-muted-foreground/60 text-sm mt-1'>
 				{isAdmin
@@ -106,14 +106,14 @@ interface StoryCardProps {
 	onToggleSelect?: (storyId: string) => void;
 }
 
-export function StoryCard(props: StoryCardProps) {
+export const StoryCard = memo(function StoryCard(props: StoryCardProps) {
 	if (props.item.kind === 'board-file') {
 		return <BoardFileCard item={props.item} displayMode={props.displayMode} />;
 	}
 	return <SavedStoryCard {...props} />;
-}
+});
 
-function SavedStoryCard({
+const SavedStoryCard = memo(function SavedStoryCard({
 	item,
 	displayMode,
 	showArchived,
@@ -189,12 +189,8 @@ function SavedStoryCard({
 	}
 
 	if (displayMode === 'grid') {
-		const certifiedBadge = item.isCertified && (
-			<div className='absolute top-1.5 right-2 flex h-5 items-center'>
-				<CertifiedBadge certifiedByName={item.certifiedByName} />
-			</div>
-		);
-		const hasPersistentTopIcons = item.isCertified || (!selectionActive && (item.isPinned || item.isFavorited));
+		const certifiedBadge = item.isCertified && <CertifiedBadge certifiedByName={item.certifiedByName} />;
+		const hasPersistentTopIcons = !selectionActive && (item.isPinned || item.isFavorited);
 
 		return (
 			<>
@@ -230,10 +226,10 @@ function SavedStoryCard({
 							onClick={handleLinkClick}
 							className='absolute inset-0 z-[2] flex flex-col justify-end p-2.5'
 						>
-							{certifiedBadge}
 							<div className='flex items-end gap-1.5'>
 								<GridCardFooter
 									title={item.title}
+									titleBadge={certifiedBadge}
 									subtitle={<AuthorDateLabel author={item.author} createdAt={item.createdAt} />}
 								/>
 								<div className='shrink-0'>
@@ -245,10 +241,10 @@ function SavedStoryCard({
 
 					{selectionActive && (
 						<div className='absolute inset-0 flex flex-col justify-end p-2.5 pointer-events-none'>
-							{certifiedBadge}
 							<div className='flex items-end gap-1.5'>
 								<GridCardFooter
 									title={item.title}
+									titleBadge={certifiedBadge}
 									subtitle={<AuthorDateLabel author={item.author} createdAt={item.createdAt} />}
 								/>
 								<div className='shrink-0'>
@@ -328,7 +324,7 @@ function SavedStoryCard({
 			</div>
 		</>
 	);
-}
+});
 
 function StoryCheckbox({
 	selected,
@@ -443,7 +439,7 @@ function StoryActionsMenu({
 								: undefined
 						}
 					>
-						<ShieldCheck />
+						<BadgeCheck />
 						{item.isCertified ? 'Remove certification' : 'Certify'}
 					</DropdownMenuItem>
 				)}
@@ -503,7 +499,7 @@ function StoryActions({
 							: 'Certify story'
 					}
 				>
-					<ShieldCheck className='size-3' />
+					<BadgeCheck className='size-3' />
 				</QuickActionButton>
 			)}
 			<StoryPinButton item={item} pin={pin} />

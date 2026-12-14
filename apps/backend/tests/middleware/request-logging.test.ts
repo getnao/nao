@@ -1,11 +1,17 @@
 import { Writable } from 'node:stream';
 
+import { initTRPC, TRPCError } from '@trpc/server';
+import { fastifyTRPCPlugin } from '@trpc/server/adapters/fastify';
 import fastify from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { App } from '../../src/app';
-import { registerRequestLogging, requestLoggingOptions } from '../../src/middleware/request-logging';
+import {
+	recordTrpcRequestError,
+	registerRequestLogging,
+	requestLoggingOptions,
+} from '../../src/middleware/request-logging';
 import { insertLog } from '../../src/queries/log.queries';
 import { authRoutes } from '../../src/routes/auth';
 import { HandlerError } from '../../src/utils/error';
@@ -145,5 +151,86 @@ describe('request logging', () => {
 		await app.inject({ url: '/api/trpc/chat.list?view=log.listLogs' });
 
 		expect(insertLog).toHaveBeenCalledOnce();
+	});
+
+	it.each<[string, TRPCError['code'][], number]>([
+		['an unauthorized streamed call', ['UNAUTHORIZED'], 401],
+		['a rate-limited streamed call', ['TOO_MANY_REQUESTS'], 429],
+		['a mixed batch with a server failure', ['FORBIDDEN', 'INTERNAL_SERVER_ERROR'], 500],
+	])('logs %s with its real status instead of 200', async (_case, codes, expectedStatus) => {
+		app.get('/api/trpc-stream/:path', async (request) => {
+			for (const code of codes) {
+				recordTrpcRequestError(request, new TRPCError({ code, message: sampleValue }));
+			}
+			return { ok: true };
+		});
+
+		const response = await app.inject({ url: `/api/trpc-stream/chat.get?view=${sampleValue}` });
+
+		expect(response.statusCode).toBe(200);
+		expect(insertLog).not.toHaveBeenCalled();
+		expect(JSON.parse(fastifyOutput)).toMatchObject({
+			level: 50,
+			route: '/api/trpc-stream/:path',
+			statusCode: expectedStatus,
+			trpcErrorCodes: codes,
+			msg: `GET /api/trpc-stream/:path ${expectedStatus}`,
+		});
+		expect(fastifyOutput).not.toContain(sampleValue);
+	});
+
+	it('captures streamed tRPC batch errors before onResponse and sets no-store cache headers', async () => {
+		const t = initTRPC.create();
+		const testRouter = t.router({
+			fast: t.procedure.query(() => ({ ok: true })),
+			fail: t.procedure.query(() => {
+				throw new TRPCError({ code: 'TOO_MANY_REQUESTS', message: sampleValue });
+			}),
+		});
+		const streamApp = fastify({
+			...requestLoggingOptions,
+			logger: {
+				stream: new Writable({
+					write(chunk, _encoding, done) {
+						fastifyOutput += String(chunk);
+						done();
+					},
+				}),
+			},
+		});
+		registerRequestLogging(streamApp, []);
+		streamApp.register(fastifyTRPCPlugin, {
+			prefix: '/api/trpc',
+			trpcOptions: {
+				router: testRouter,
+				responseMeta() {
+					return { headers: new Headers([['cache-control', 'private, no-store']]) };
+				},
+				onError({ error, req }) {
+					recordTrpcRequestError(req, error);
+				},
+			},
+		});
+
+		try {
+			const response = await streamApp.inject({
+				method: 'GET',
+				url: '/api/trpc/fast,fail?batch=1',
+				headers: { 'trpc-accept': 'application/jsonl' },
+			});
+
+			expect(response.statusCode).toBe(200);
+			expect(response.headers['cache-control']).toBe('private, no-store');
+			expect(insertLog).not.toHaveBeenCalled();
+			expect(JSON.parse(fastifyOutput)).toMatchObject({
+				level: 50,
+				statusCode: 429,
+				trpcErrorCodes: ['TOO_MANY_REQUESTS'],
+				msg: 'GET /api/trpc/:path 429',
+			});
+			expect(fastifyOutput).not.toContain(sampleValue);
+		} finally {
+			await streamApp.close();
+		}
 	});
 });

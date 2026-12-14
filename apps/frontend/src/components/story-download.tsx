@@ -1,5 +1,4 @@
 import { Copy, Download, FileCode, FileDown, FileText, Loader2 } from 'lucide-react';
-import { marked, Renderer } from 'marked';
 import { useState } from 'react';
 
 import type { DownloadFormat, ShareSource, StoryDownloadFormat } from '@nao/shared/types';
@@ -149,16 +148,16 @@ async function copyMarkdown(markdown: Promise<string>) {
 	await navigator.clipboard.write([
 		new ClipboardItem({
 			'text/plain': markdown.then((text) => new Blob([text], { type: 'text/plain' })),
-			'text/html': markdown.then((text) => new Blob([markdownToHtml(text)], { type: 'text/html' })),
+			'text/html': markdown.then(async (text) => new Blob([await markdownToHtml(text)], { type: 'text/html' })),
 		}),
 	]);
 }
 
-const htmlFreeRenderer = new Renderer();
-htmlFreeRenderer.html = () => '';
-
 /** Rich editors like Notion and Google Docs paste the HTML flavour, plain-text editors the Markdown one. */
-function markdownToHtml(markdown: string): string {
+async function markdownToHtml(markdown: string): Promise<string> {
+	const { marked, Renderer } = await import('marked');
+	const htmlFreeRenderer = new Renderer();
+	htmlFreeRenderer.html = () => '';
 	return marked.parse(markdown, { async: false, renderer: htmlFreeRenderer });
 }
 

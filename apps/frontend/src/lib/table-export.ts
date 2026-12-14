@@ -1,4 +1,3 @@
-import writeXlsxFile from 'write-excel-file/universal';
 import { formatCellValue } from '@nao/shared/story-table-utils';
 import type { DateFormatSettings } from '@nao/shared/date';
 import type { Cell, Row } from 'write-excel-file/universal';
@@ -48,7 +47,12 @@ function isNegativeNumber(value: unknown): boolean {
 	return typeof value === 'number' && Number.isFinite(value) && value < 0;
 }
 
-function tableToXlsxBlob(columns: string[], rows: TableRow[], dateFormat: DateFormatSettings | null): Promise<Blob> {
+async function tableToXlsxBlob(
+	columns: string[],
+	rows: TableRow[],
+	dateFormat: DateFormatSettings | null,
+): Promise<Blob> {
+	const { default: writeXlsxFile } = await import('write-excel-file/universal');
 	const header: Row = columns.map((column) => ({ value: column, fontWeight: 'bold' }));
 	const body: Row[] = rows.map((row) => columns.map((column) => toXlsxCell(row[column], dateFormat)));
 	return writeXlsxFile([header, ...body]).toBlob();

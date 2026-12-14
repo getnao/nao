@@ -9,6 +9,7 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
+import { Route as WrappedRouteImport } from './routes/wrapped'
 import { Route as SignupRouteImport } from './routes/signup'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as LoginRouteImport } from './routes/login'
@@ -75,6 +76,7 @@ import { Route as SidebarLayoutSettingsProjectDiscordRouteImport } from './route
 import { Route as SidebarLayoutSettingsProjectBudgetsRouteImport } from './routes/_sidebar-layout.settings.project.budgets'
 import { Route as SidebarLayoutSettingsProjectAutomationsRouteImport } from './routes/_sidebar-layout.settings.project.automations'
 import { Route as SidebarLayoutSettingsProjectAgentRouteImport } from './routes/_sidebar-layout.settings.project.agent'
+import { Route as SidebarLayoutSettingsOrganizationWrappedRouteImport } from './routes/_sidebar-layout.settings.organization.wrapped'
 import { Route as SidebarLayoutSettingsOrganizationMembersRouteImport } from './routes/_sidebar-layout.settings.organization.members'
 import { Route as SidebarLayoutSettingsOrganizationBillingRouteImport } from './routes/_sidebar-layout.settings.organization.billing'
 import { Route as SidebarLayoutSettingsMonitoringStoriesRouteImport } from './routes/_sidebar-layout.settings.monitoring.stories'
@@ -85,10 +87,16 @@ import { Route as SidebarLayoutStoriesPreviewChatIdStorySlugRouteImport } from '
 import { Route as SidebarLayoutSettingsUsageReplayChatIdRouteImport } from './routes/_sidebar-layout.settings.usage.replay.$chatId'
 import { Route as SidebarLayoutSettingsProjectUserGroupsGroupIdRouteImport } from './routes/_sidebar-layout.settings.project.user-groups.$groupId'
 import { Route as SidebarLayoutSettingsProjectIntegrationsIntegrationIdRouteImport } from './routes/_sidebar-layout.settings.project.integrations.$integrationId'
+import { Route as SidebarLayoutAutomationsAutomationIdRunsRunIdRouteImport } from './routes/_sidebar-layout.automations.$automationId_.runs.$runId'
 import { Route as SidebarLayoutChatLayoutChatIdSubagentToolCallIdRouteImport } from './routes/_sidebar-layout._chat-layout.$chatId_.subagent.$toolCallId'
 import { Route as SidebarLayoutSettingsProjectUserGroupsUsersUserIdRouteImport } from './routes/_sidebar-layout.settings.project.user-groups.users.$userId'
 import { Route as SidebarLayoutSettingsUsageReplayChatIdSubagentToolCallIdRouteImport } from './routes/_sidebar-layout.settings.usage.replay.$chatId_.subagent.$toolCallId'
 
+const WrappedRoute = WrappedRouteImport.update({
+  id: '/wrapped',
+  path: '/wrapped',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SignupRoute = SignupRouteImport.update({
   id: '/signup',
   path: '/signup',
@@ -463,6 +471,12 @@ const SidebarLayoutSettingsProjectAgentRoute =
     path: '/agent',
     getParentRoute: () => SidebarLayoutSettingsProjectRoute,
   } as any)
+const SidebarLayoutSettingsOrganizationWrappedRoute =
+  SidebarLayoutSettingsOrganizationWrappedRouteImport.update({
+    id: '/wrapped',
+    path: '/wrapped',
+    getParentRoute: () => SidebarLayoutSettingsOrganizationRoute,
+  } as any)
 const SidebarLayoutSettingsOrganizationMembersRoute =
   SidebarLayoutSettingsOrganizationMembersRouteImport.update({
     id: '/members',
@@ -523,6 +537,12 @@ const SidebarLayoutSettingsProjectIntegrationsIntegrationIdRoute =
     path: '/$integrationId',
     getParentRoute: () => SidebarLayoutSettingsProjectIntegrationsRoute,
   } as any)
+const SidebarLayoutAutomationsAutomationIdRunsRunIdRoute =
+  SidebarLayoutAutomationsAutomationIdRunsRunIdRouteImport.update({
+    id: '/automations/$automationId_/runs/$runId',
+    path: '/automations/$automationId/runs/$runId',
+    getParentRoute: () => SidebarLayoutRoute,
+  } as any)
 const SidebarLayoutChatLayoutChatIdSubagentToolCallIdRoute =
   SidebarLayoutChatLayoutChatIdSubagentToolCallIdRouteImport.update({
     id: '/$chatId_/subagent/$toolCallId',
@@ -553,6 +573,7 @@ export interface FileRoutesByFullPath {
   '/login': typeof LoginRoute
   '/reset-password': typeof ResetPasswordRoute
   '/signup': typeof SignupRoute
+  '/wrapped': typeof WrappedRoute
   '/context-hub': typeof SidebarLayoutContextHubRoute
   '/onboarding': typeof SidebarLayoutOnboardingRoute
   '/settings': typeof SidebarLayoutSettingsRouteWithChildren
@@ -590,6 +611,7 @@ export interface FileRoutesByFullPath {
   '/settings/monitoring/stories': typeof SidebarLayoutSettingsMonitoringStoriesRoute
   '/settings/organization/billing': typeof SidebarLayoutSettingsOrganizationBillingRoute
   '/settings/organization/members': typeof SidebarLayoutSettingsOrganizationMembersRoute
+  '/settings/organization/wrapped': typeof SidebarLayoutSettingsOrganizationWrappedRoute
   '/settings/project/agent': typeof SidebarLayoutSettingsProjectAgentRoute
   '/settings/project/automations': typeof SidebarLayoutSettingsProjectAutomationsRoute
   '/settings/project/budgets': typeof SidebarLayoutSettingsProjectBudgetsRoute
@@ -612,6 +634,7 @@ export interface FileRoutesByFullPath {
   '/settings/organization/': typeof SidebarLayoutSettingsOrganizationIndexRoute
   '/settings/project/': typeof SidebarLayoutSettingsProjectIndexRoute
   '/$chatId/subagent/$toolCallId': typeof SidebarLayoutChatLayoutChatIdSubagentToolCallIdRoute
+  '/automations/$automationId/runs/$runId': typeof SidebarLayoutAutomationsAutomationIdRunsRunIdRoute
   '/settings/project/integrations/$integrationId': typeof SidebarLayoutSettingsProjectIntegrationsIntegrationIdRoute
   '/settings/project/user-groups/$groupId': typeof SidebarLayoutSettingsProjectUserGroupsGroupIdRoute
   '/settings/usage/replay/$chatId': typeof SidebarLayoutSettingsUsageReplayChatIdRoute
@@ -632,6 +655,7 @@ export interface FileRoutesByTo {
   '/login': typeof LoginRoute
   '/reset-password': typeof ResetPasswordRoute
   '/signup': typeof SignupRoute
+  '/wrapped': typeof WrappedRoute
   '/context-hub': typeof SidebarLayoutContextHubRoute
   '/onboarding': typeof SidebarLayoutOnboardingRoute
   '/sql-editor': typeof SidebarLayoutSqlEditorRoute
@@ -665,6 +689,7 @@ export interface FileRoutesByTo {
   '/settings/monitoring/stories': typeof SidebarLayoutSettingsMonitoringStoriesRoute
   '/settings/organization/billing': typeof SidebarLayoutSettingsOrganizationBillingRoute
   '/settings/organization/members': typeof SidebarLayoutSettingsOrganizationMembersRoute
+  '/settings/organization/wrapped': typeof SidebarLayoutSettingsOrganizationWrappedRoute
   '/settings/project/agent': typeof SidebarLayoutSettingsProjectAgentRoute
   '/settings/project/automations': typeof SidebarLayoutSettingsProjectAutomationsRoute
   '/settings/project/budgets': typeof SidebarLayoutSettingsProjectBudgetsRoute
@@ -685,6 +710,7 @@ export interface FileRoutesByTo {
   '/settings/organization': typeof SidebarLayoutSettingsOrganizationIndexRoute
   '/settings/project': typeof SidebarLayoutSettingsProjectIndexRoute
   '/$chatId/subagent/$toolCallId': typeof SidebarLayoutChatLayoutChatIdSubagentToolCallIdRoute
+  '/automations/$automationId/runs/$runId': typeof SidebarLayoutAutomationsAutomationIdRunsRunIdRoute
   '/settings/project/integrations/$integrationId': typeof SidebarLayoutSettingsProjectIntegrationsIntegrationIdRoute
   '/settings/project/user-groups/$groupId': typeof SidebarLayoutSettingsProjectUserGroupsGroupIdRoute
   '/settings/usage/replay/$chatId': typeof SidebarLayoutSettingsUsageReplayChatIdRoute
@@ -706,6 +732,7 @@ export interface FileRoutesById {
   '/login': typeof LoginRoute
   '/reset-password': typeof ResetPasswordRoute
   '/signup': typeof SignupRoute
+  '/wrapped': typeof WrappedRoute
   '/_sidebar-layout/_chat-layout': typeof SidebarLayoutChatLayoutRouteWithChildren
   '/_sidebar-layout/context-hub': typeof SidebarLayoutContextHubRoute
   '/_sidebar-layout/onboarding': typeof SidebarLayoutOnboardingRoute
@@ -745,6 +772,7 @@ export interface FileRoutesById {
   '/_sidebar-layout/settings/monitoring/stories': typeof SidebarLayoutSettingsMonitoringStoriesRoute
   '/_sidebar-layout/settings/organization/billing': typeof SidebarLayoutSettingsOrganizationBillingRoute
   '/_sidebar-layout/settings/organization/members': typeof SidebarLayoutSettingsOrganizationMembersRoute
+  '/_sidebar-layout/settings/organization/wrapped': typeof SidebarLayoutSettingsOrganizationWrappedRoute
   '/_sidebar-layout/settings/project/agent': typeof SidebarLayoutSettingsProjectAgentRoute
   '/_sidebar-layout/settings/project/automations': typeof SidebarLayoutSettingsProjectAutomationsRoute
   '/_sidebar-layout/settings/project/budgets': typeof SidebarLayoutSettingsProjectBudgetsRoute
@@ -767,6 +795,7 @@ export interface FileRoutesById {
   '/_sidebar-layout/settings/organization/': typeof SidebarLayoutSettingsOrganizationIndexRoute
   '/_sidebar-layout/settings/project/': typeof SidebarLayoutSettingsProjectIndexRoute
   '/_sidebar-layout/_chat-layout/$chatId_/subagent/$toolCallId': typeof SidebarLayoutChatLayoutChatIdSubagentToolCallIdRoute
+  '/_sidebar-layout/automations/$automationId_/runs/$runId': typeof SidebarLayoutAutomationsAutomationIdRunsRunIdRoute
   '/_sidebar-layout/settings/project/integrations/$integrationId': typeof SidebarLayoutSettingsProjectIntegrationsIntegrationIdRoute
   '/_sidebar-layout/settings/project/user-groups/$groupId': typeof SidebarLayoutSettingsProjectUserGroupsGroupIdRoute
   '/_sidebar-layout/settings/usage/replay/$chatId': typeof SidebarLayoutSettingsUsageReplayChatIdRoute
@@ -789,6 +818,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/reset-password'
     | '/signup'
+    | '/wrapped'
     | '/context-hub'
     | '/onboarding'
     | '/settings'
@@ -826,6 +856,7 @@ export interface FileRouteTypes {
     | '/settings/monitoring/stories'
     | '/settings/organization/billing'
     | '/settings/organization/members'
+    | '/settings/organization/wrapped'
     | '/settings/project/agent'
     | '/settings/project/automations'
     | '/settings/project/budgets'
@@ -848,6 +879,7 @@ export interface FileRouteTypes {
     | '/settings/organization/'
     | '/settings/project/'
     | '/$chatId/subagent/$toolCallId'
+    | '/automations/$automationId/runs/$runId'
     | '/settings/project/integrations/$integrationId'
     | '/settings/project/user-groups/$groupId'
     | '/settings/usage/replay/$chatId'
@@ -868,6 +900,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/reset-password'
     | '/signup'
+    | '/wrapped'
     | '/context-hub'
     | '/onboarding'
     | '/sql-editor'
@@ -901,6 +934,7 @@ export interface FileRouteTypes {
     | '/settings/monitoring/stories'
     | '/settings/organization/billing'
     | '/settings/organization/members'
+    | '/settings/organization/wrapped'
     | '/settings/project/agent'
     | '/settings/project/automations'
     | '/settings/project/budgets'
@@ -921,6 +955,7 @@ export interface FileRouteTypes {
     | '/settings/organization'
     | '/settings/project'
     | '/$chatId/subagent/$toolCallId'
+    | '/automations/$automationId/runs/$runId'
     | '/settings/project/integrations/$integrationId'
     | '/settings/project/user-groups/$groupId'
     | '/settings/usage/replay/$chatId'
@@ -941,6 +976,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/reset-password'
     | '/signup'
+    | '/wrapped'
     | '/_sidebar-layout/_chat-layout'
     | '/_sidebar-layout/context-hub'
     | '/_sidebar-layout/onboarding'
@@ -980,6 +1016,7 @@ export interface FileRouteTypes {
     | '/_sidebar-layout/settings/monitoring/stories'
     | '/_sidebar-layout/settings/organization/billing'
     | '/_sidebar-layout/settings/organization/members'
+    | '/_sidebar-layout/settings/organization/wrapped'
     | '/_sidebar-layout/settings/project/agent'
     | '/_sidebar-layout/settings/project/automations'
     | '/_sidebar-layout/settings/project/budgets'
@@ -1002,6 +1039,7 @@ export interface FileRouteTypes {
     | '/_sidebar-layout/settings/organization/'
     | '/_sidebar-layout/settings/project/'
     | '/_sidebar-layout/_chat-layout/$chatId_/subagent/$toolCallId'
+    | '/_sidebar-layout/automations/$automationId_/runs/$runId'
     | '/_sidebar-layout/settings/project/integrations/$integrationId'
     | '/_sidebar-layout/settings/project/user-groups/$groupId'
     | '/_sidebar-layout/settings/usage/replay/$chatId'
@@ -1023,10 +1061,18 @@ export interface RootRouteChildren {
   LoginRoute: typeof LoginRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
   SignupRoute: typeof SignupRoute
+  WrappedRoute: typeof WrappedRoute
 }
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
+    '/wrapped': {
+      id: '/wrapped'
+      path: '/wrapped'
+      fullPath: '/wrapped'
+      preLoaderRoute: typeof WrappedRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/signup': {
       id: '/signup'
       path: '/signup'
@@ -1489,6 +1535,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SidebarLayoutSettingsProjectAgentRouteImport
       parentRoute: typeof SidebarLayoutSettingsProjectRoute
     }
+    '/_sidebar-layout/settings/organization/wrapped': {
+      id: '/_sidebar-layout/settings/organization/wrapped'
+      path: '/wrapped'
+      fullPath: '/settings/organization/wrapped'
+      preLoaderRoute: typeof SidebarLayoutSettingsOrganizationWrappedRouteImport
+      parentRoute: typeof SidebarLayoutSettingsOrganizationRoute
+    }
     '/_sidebar-layout/settings/organization/members': {
       id: '/_sidebar-layout/settings/organization/members'
       path: '/members'
@@ -1559,6 +1612,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SidebarLayoutSettingsProjectIntegrationsIntegrationIdRouteImport
       parentRoute: typeof SidebarLayoutSettingsProjectIntegrationsRoute
     }
+    '/_sidebar-layout/automations/$automationId_/runs/$runId': {
+      id: '/_sidebar-layout/automations/$automationId_/runs/$runId'
+      path: '/automations/$automationId/runs/$runId'
+      fullPath: '/automations/$automationId/runs/$runId'
+      preLoaderRoute: typeof SidebarLayoutAutomationsAutomationIdRunsRunIdRouteImport
+      parentRoute: typeof SidebarLayoutRoute
+    }
     '/_sidebar-layout/_chat-layout/$chatId_/subagent/$toolCallId': {
       id: '/_sidebar-layout/_chat-layout/$chatId_/subagent/$toolCallId'
       path: '/$chatId/subagent/$toolCallId'
@@ -1626,6 +1686,7 @@ const SidebarLayoutSettingsMonitoringRouteWithChildren =
 interface SidebarLayoutSettingsOrganizationRouteChildren {
   SidebarLayoutSettingsOrganizationBillingRoute: typeof SidebarLayoutSettingsOrganizationBillingRoute
   SidebarLayoutSettingsOrganizationMembersRoute: typeof SidebarLayoutSettingsOrganizationMembersRoute
+  SidebarLayoutSettingsOrganizationWrappedRoute: typeof SidebarLayoutSettingsOrganizationWrappedRoute
   SidebarLayoutSettingsOrganizationIndexRoute: typeof SidebarLayoutSettingsOrganizationIndexRoute
 }
 
@@ -1635,6 +1696,8 @@ const SidebarLayoutSettingsOrganizationRouteChildren: SidebarLayoutSettingsOrgan
       SidebarLayoutSettingsOrganizationBillingRoute,
     SidebarLayoutSettingsOrganizationMembersRoute:
       SidebarLayoutSettingsOrganizationMembersRoute,
+    SidebarLayoutSettingsOrganizationWrappedRoute:
+      SidebarLayoutSettingsOrganizationWrappedRoute,
     SidebarLayoutSettingsOrganizationIndexRoute:
       SidebarLayoutSettingsOrganizationIndexRoute,
   }
@@ -1828,6 +1891,7 @@ interface SidebarLayoutRouteChildren {
   SidebarLayoutStoriesIndexRoute: typeof SidebarLayoutStoriesIndexRoute
   SidebarLayoutStoriesSharedShareIdRoute: typeof SidebarLayoutStoriesSharedShareIdRoute
   SidebarLayoutStoriesStandaloneStoryIdRoute: typeof SidebarLayoutStoriesStandaloneStoryIdRoute
+  SidebarLayoutAutomationsAutomationIdRunsRunIdRoute: typeof SidebarLayoutAutomationsAutomationIdRunsRunIdRoute
   SidebarLayoutStoriesPreviewChatIdStorySlugRoute: typeof SidebarLayoutStoriesPreviewChatIdStorySlugRoute
 }
 
@@ -1851,6 +1915,8 @@ const SidebarLayoutRouteChildren: SidebarLayoutRouteChildren = {
     SidebarLayoutStoriesSharedShareIdRoute,
   SidebarLayoutStoriesStandaloneStoryIdRoute:
     SidebarLayoutStoriesStandaloneStoryIdRoute,
+  SidebarLayoutAutomationsAutomationIdRunsRunIdRoute:
+    SidebarLayoutAutomationsAutomationIdRunsRunIdRoute,
   SidebarLayoutStoriesPreviewChatIdStorySlugRoute:
     SidebarLayoutStoriesPreviewChatIdStorySlugRoute,
 }
@@ -1884,6 +1950,7 @@ const rootRouteChildren: RootRouteChildren = {
   LoginRoute: LoginRoute,
   ResetPasswordRoute: ResetPasswordRoute,
   SignupRoute: SignupRoute,
+  WrappedRoute: WrappedRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

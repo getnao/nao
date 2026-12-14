@@ -4,17 +4,34 @@ import { ChevronLeft } from 'lucide-react';
 import { useEffect } from 'react';
 
 import type { UserGroupEditorTab } from '@/components/settings/user-group-editor';
-import { resolveUserGroupEditorTab, UserGroupEditor } from '@/components/settings/user-group-editor';
+import { UserGroupEditor } from '@/components/settings/user-group-editor';
 import { requireAdmin } from '@/lib/route-guards';
 import { trpc } from '@/main';
 
 export const Route = createFileRoute('/_sidebar-layout/settings/project/user-groups/$groupId')({
 	beforeLoad: requireAdmin,
 	validateSearch: (search: Record<string, unknown>): { tab: UserGroupEditorTab } => ({
-		tab: resolveUserGroupEditorTab(search.tab),
+		tab: resolveEditorTab(search.tab),
 	}),
 	component: UserGroupDetailPage,
 });
+
+function resolveEditorTab(value: unknown): UserGroupEditorTab {
+	if (value === 'security') {
+		return 'context';
+	}
+	return value === 'features' ||
+		value === 'llm-access' ||
+		value === 'context' ||
+		value === 'mcp' ||
+		value === 'skills' ||
+		value === 'folders' ||
+		value === 'budget' ||
+		value === 'advanced' ||
+		value === 'sso'
+		? value
+		: 'features';
+}
 
 function UserGroupDetailPage() {
 	const { groupId } = Route.useParams();

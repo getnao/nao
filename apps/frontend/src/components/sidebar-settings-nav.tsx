@@ -162,6 +162,14 @@ const settingsNavGroups: NavGroup[] = [
 				exact: true,
 			},
 			{
+				label: 'Wrapped',
+				to: '/settings/organization/wrapped',
+				visible: ({ isOrgAdmin }) => isOrgAdmin,
+				exact: true,
+				badge: '🎁 New',
+				badgeVariant: 'new',
+			},
+			{
 				label: 'Billing & Credits',
 				to: '/settings/organization/billing',
 				visible: ({ isCloudBillingEnabled, isOrgAdmin }) => isCloudBillingEnabled && isOrgAdmin,

@@ -1,0 +1,3 @@
+map-paris.webp
+  Central Paris, rendered from OpenFreeMap vector tiles (https://openfreemap.org) with a custom white-on-transparent style.
+  Map data © OpenStreetMap contributors (ODbL 1.0, https://www.openstreetmap.org/copyright), tiles © OpenMapTiles.

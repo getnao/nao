@@ -68,6 +68,8 @@ interface TablePaging {
 	toggleSort: (column: string) => void;
 }
 
+const MAX_COLUMN_SAMPLE_ROWS = 100;
+
 /** `nao-table-display__*` classes let surfaces without Tailwind (sandboxed custom stories) style the same markup. */
 export const TableDisplay = memo(function TableDisplay({
 	data,
@@ -92,17 +94,21 @@ export const TableDisplay = memo(function TableDisplay({
 		() => (columns && columns.length > 0 ? columns : inferColumns(data)),
 		[columns, data],
 	);
+	const sampleRows = useMemo(
+		() => (data.length > MAX_COLUMN_SAMPLE_ROWS ? data.slice(0, MAX_COLUMN_SAMPLE_ROWS) : data),
+		[data],
+	);
 	const numericColumns = useMemo(
-		() => new Set(resolvedColumns.filter((column) => isNumericColumn(data, column))),
-		[data, resolvedColumns],
+		() => new Set(resolvedColumns.filter((column) => isNumericColumn(sampleRows, column))),
+		[sampleRows, resolvedColumns],
 	);
 	const hasRows = data.length > 0;
 	const paging = useTablePaging(data, resolvedColumns, maxRowsBeforePagination, serverPagination);
 	const { pageData, pageIndex, pageSize, sort: activeSort } = paging;
 
 	const columnMinWidths = useMemo(
-		() => computeColumnMinWidths(data, resolvedColumns, dateFormat),
-		[data, resolvedColumns, dateFormat],
+		() => computeColumnMinWidths(sampleRows, resolvedColumns, dateFormat),
+		[sampleRows, resolvedColumns, dateFormat],
 	);
 
 	function columnLabel(column: string) {
@@ -164,53 +170,56 @@ export const TableDisplay = memo(function TableDisplay({
 
 					<tbody>
 						{hasRows ? (
-							pageData.map((row, rowIndex) => (
-								<tr
-									key={rowIndex}
-									className='border-b last:border-b-0 border-border/50 bg-background  hover:bg-accent/30'
-								>
-									<td className='nao-table-display__index shadow-[inset_-1px_0_0_0_var(--border)] last:shadow-none px-3 py-1 align-top font-mono text-[11px] leading-5 whitespace-nowrap text-center w-4 bg-panel'>
-										<span className='px-1 py-2 font-[Geist] font-medium text-foreground'>
-											{pageIndex * pageSize + rowIndex + 1}
-										</span>
-									</td>
-									{resolvedColumns.map((column) => {
-										const value = row[column];
-										const isNull = value === null || value === undefined;
-										const background = cellBackground?.(column, value);
-										const cellText = isNull ? 'NULL' : formatCellValue(value, dateFormat);
-										return (
-											<td
-												key={`${rowIndex}-${column}`}
-												{...partAttributes({
-													kind: 'cell',
-													label: columnLabel(column),
-													series: column,
-													category: rowCategory(row, resolvedColumns, dateFormat),
-													value: cellText,
-												})}
-												style={{
-													minWidth: columnMinWidths[column],
-													...(background ? { backgroundColor: background } : {}),
-												}}
-												className={cn(
-													'nao-table-display__cell shadow-[inset_-1px_0_0_0_var(--border)] last:shadow-none px-3 py-1 align-top font-mono text-[11px] leading-5 whitespace-nowrap',
-													numericColumns.has(column) &&
-														'nao-table-display__numeric text-right tabular-nums',
-												)}
-											>
-												{isNull ? (
-													<span className='nao-table-display__null italic text-muted-foreground/60'>
-														NULL
-													</span>
-												) : (
-													cellText
-												)}
-											</td>
-										);
-									})}
-								</tr>
-							))
+							pageData.map((row, rowIndex) => {
+								const category = rowCategory(row, resolvedColumns, dateFormat);
+								return (
+									<tr
+										key={rowIndex}
+										className='border-b last:border-b-0 border-border/50 bg-background  hover:bg-accent/30'
+									>
+										<td className='nao-table-display__index shadow-[inset_-1px_0_0_0_var(--border)] last:shadow-none px-3 py-1 align-top font-mono text-[11px] leading-5 whitespace-nowrap text-center w-4 bg-panel'>
+											<span className='px-1 py-2 font-[Geist] font-medium text-foreground'>
+												{pageIndex * pageSize + rowIndex + 1}
+											</span>
+										</td>
+										{resolvedColumns.map((column) => {
+											const value = row[column];
+											const isNull = value === null || value === undefined;
+											const background = cellBackground?.(column, value);
+											const cellText = isNull ? 'NULL' : formatCellValue(value, dateFormat);
+											return (
+												<td
+													key={`${rowIndex}-${column}`}
+													{...partAttributes({
+														kind: 'cell',
+														label: columnLabel(column),
+														series: column,
+														category,
+														value: cellText,
+													})}
+													style={{
+														minWidth: columnMinWidths[column],
+														...(background ? { backgroundColor: background } : {}),
+													}}
+													className={cn(
+														'nao-table-display__cell shadow-[inset_-1px_0_0_0_var(--border)] last:shadow-none px-3 py-1 align-top font-mono text-[11px] leading-5 whitespace-nowrap',
+														numericColumns.has(column) &&
+															'nao-table-display__numeric text-right tabular-nums',
+													)}
+												>
+													{isNull ? (
+														<span className='nao-table-display__null italic text-muted-foreground/60'>
+															NULL
+														</span>
+													) : (
+														cellText
+													)}
+												</td>
+											);
+										})}
+									</tr>
+								);
+							})
 						) : (
 							<tr>
 								<td
@@ -377,14 +386,14 @@ function nextSort(current: TableSort | null, column: string): TableSort | null {
 }
 
 function computeColumnMinWidths(
-	data: TableRow[],
+	rows: TableRow[],
 	columns: string[],
 	dateFormat?: DateFormatSettings | null,
 ): Record<string, string> {
 	const widths: Record<string, string> = {};
 	for (const column of columns) {
 		let maxChars = 0;
-		for (const row of data) {
+		for (const row of rows) {
 			const chars = formatCellValue(row[column], dateFormat).length;
 			if (chars > maxChars) {
 				maxChars = chars;

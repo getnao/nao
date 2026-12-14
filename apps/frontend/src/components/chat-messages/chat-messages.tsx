@@ -1,5 +1,4 @@
 import { memo, useMemo } from 'react';
-import { useQuery } from '@tanstack/react-query';
 import { useParams, useRouterState } from '@tanstack/react-router';
 import { Spinner } from '../ui/spinner';
 import { TextShimmer } from '../ui/text-shimmer';
@@ -27,7 +26,6 @@ import { useScrollToBottomOnNewUserMessage } from '@/hooks/use-scroll-to-bottom-
 import { useChatId } from '@/hooks/use-chat-id';
 import { getOriginalTimestamp } from '@/hooks/use-answer-duration';
 import { useChatQuery } from '@/queries/use-chat-query';
-import { trpc } from '@/main';
 
 const DEBUG_MESSAGES = false;
 /** A reconnection this quick shows no loader, so it never flickers. */
@@ -61,7 +59,8 @@ export const ChatMessagesContent = memo(function ChatMessagesContent() {
 		delay: CATCH_UP_LOADER_DELAY_MS,
 		skipDebounce: (value) => !value,
 	});
-	const { data: isAutomationRunning = false } = useChatQuery({ chatId, select: selectIsAutomationRunning });
+	const { data: chatMeta } = useChatQuery({ chatId, select: selectChatMessagesMeta });
+	const isAutomationRunning = chatMeta?.isAutomationRunning ?? false;
 	const effectiveIsRunning = isRunning || isAutomationRunning;
 	const followUpSuggestionsToolCall = useMemo(() => getLastFollowUpSuggestionsToolCall(messages), [messages]);
 	const displayableMessages = useMemo(
@@ -73,12 +72,8 @@ export const ChatMessagesContent = memo(function ChatMessagesContent() {
 	const { shownGroups, hasOlderGroups, olderGroupsSentinelRef } = useRecentMessageGroups(messageGroups);
 	const lastMessageId = visibleMessages.at(-1)?.id;
 
-	const forkMetadata = useQuery({
-		...trpc.chat.getForkMetadata.queryOptions({ chatId: chatId ?? '' }),
-		enabled: !!chatId,
-	});
 	const storyIntroMessageId =
-		forkMetadata.data?.type === 'story' ? messageGroups[0]?.assistantMessages[0]?.id : undefined;
+		chatMeta?.forkMetadataType === 'story' ? messageGroups[0]?.assistantMessages[0]?.id : undefined;
 
 	useScrollToBottomOnNewUserMessage(messages);
 
@@ -118,8 +113,11 @@ export const ChatMessagesContent = memo(function ChatMessagesContent() {
 	);
 });
 
-function selectIsAutomationRunning(chat: Chat): boolean {
-	return chat.automationRun?.status === 'running';
+function selectChatMessagesMeta(chat: Chat) {
+	return {
+		isAutomationRunning: chat.automationRun?.status === 'running',
+		forkMetadataType: chat.forkMetadata?.type,
+	};
 }
 
 interface MessageGroupProps {
