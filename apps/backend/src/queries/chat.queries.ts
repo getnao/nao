@@ -1705,6 +1705,26 @@ export async function getChatListing(
 	return row ?? null;
 }
 
+export type ChatSourcePlatform = { sourcePlatform: SourcePlatform; isAutomationRun: boolean };
+
+/** The join also makes Drizzle qualify `chat.id` inside the source platform's subqueries. */
+export async function listChatSourcePlatforms(chatIds: string[]): Promise<Map<string, ChatSourcePlatform>> {
+	if (chatIds.length === 0) {
+		return new Map();
+	}
+	const rows = await db
+		.select({
+			chatId: s.chat.id,
+			sourcePlatform: sourcePlatformExpr,
+			isAutomationRun: sql<boolean>`${s.automationRun.id} is not null`.mapWith(Boolean),
+		})
+		.from(s.chat)
+		.leftJoin(s.automationRun, eq(s.automationRun.chatId, s.chat.id))
+		.where(inArray(s.chat.id, chatIds))
+		.execute();
+	return new Map(rows.map(({ chatId, ...platform }) => [chatId, platform]));
+}
+
 export async function canUserAccessChat(chatId: string, userId: string): Promise<boolean> {
 	const [owned] = await db
 		.select({ id: s.chat.id })

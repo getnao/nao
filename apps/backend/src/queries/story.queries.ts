@@ -10,6 +10,7 @@ import {
 	inArray,
 	isNull,
 	max,
+	min,
 	ne,
 	or,
 	type SQL,
@@ -871,6 +872,37 @@ export async function getFirstVersionProvenance(
 		.limit(1)
 		.execute();
 	return row ?? null;
+}
+
+export type FirstVersionProvenance = Pick<DBStoryVersion, 'origin' | 'source' | 'sourceChatId'>;
+
+export async function listFirstVersionProvenances(storyIds: string[]): Promise<Map<string, FirstVersionProvenance>> {
+	if (storyIds.length === 0) {
+		return new Map();
+	}
+	const firstVersions = db
+		.select({ storyId: s.storyVersion.storyId, minVersion: min(s.storyVersion.version).as('min_version') })
+		.from(s.storyVersion)
+		.where(inArray(s.storyVersion.storyId, storyIds))
+		.groupBy(s.storyVersion.storyId)
+		.as('first');
+	const rows = await db
+		.select({
+			storyId: s.storyVersion.storyId,
+			origin: s.storyVersion.origin,
+			source: s.storyVersion.source,
+			sourceChatId: s.storyVersion.sourceChatId,
+		})
+		.from(s.storyVersion)
+		.innerJoin(
+			firstVersions,
+			and(
+				eq(s.storyVersion.storyId, firstVersions.storyId),
+				eq(s.storyVersion.version, firstVersions.minVersion),
+			),
+		)
+		.execute();
+	return new Map(rows.map(({ storyId, ...provenance }) => [storyId, provenance]));
 }
 
 /** Each version with its author and the chat it was made from, oldest first. */

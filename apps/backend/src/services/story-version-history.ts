@@ -1,11 +1,31 @@
-import type { StoryOrigin, StoryVersionChange, StoryVersionOrigin, StoryVersionVia } from '@nao/shared/types';
+import type {
+	StoryCreationSource,
+	StoryOrigin,
+	StoryVersionChange,
+	StoryVersionOrigin,
+	StoryVersionVia,
+} from '@nao/shared/types';
 
 import * as chatQueries from '../queries/chat.queries';
 import * as storyQueries from '../queries/story.queries';
+import type { SourcePlatform } from '../utils/chat-list';
 
 type StoryChatLink = { id: string; chatId: string | null };
 
 type VersionProvenance = { origin: StoryVersionOrigin | null; sourceChatId: string | null };
+
+const CREATION_SOURCE_BY_PLATFORM: Record<SourcePlatform, StoryCreationSource> = {
+	Web: 'chat',
+	Admin: 'chat',
+	'Context recommendations': 'chat',
+	MCP: 'mcp',
+	Slack: 'slack',
+	Teams: 'teams',
+	WhatsApp: 'whatsapp',
+	Telegram: 'telegram',
+	Mattermost: 'mattermost',
+	Discord: 'discord',
+};
 
 export async function listStoryVersionChanges(
 	story: StoryChatLink,
@@ -24,6 +44,28 @@ export async function getStoryOrigin(story: StoryChatLink, viewerId: string): Pr
 	}
 	const creation = findCreatingChat(firstVersion, story.chatId);
 	return creation ? describeCreatingChat(creation.chatId, viewerId) : null;
+}
+
+/** A null source means the story was made in a chat that no longer exists, or before its origin was recorded. */
+export async function withCreationSources<T extends { chatId: string | null }>(
+	stories: T[],
+	storyIdOf: (story: T) => string,
+): Promise<(T & { creationSource: StoryCreationSource | null })[]> {
+	const firstVersions = await storyQueries.listFirstVersionProvenances(stories.map(storyIdOf));
+	const creatingChatIds = new Map(
+		stories.map((story) => {
+			const firstVersion = firstVersions.get(storyIdOf(story));
+			return [storyIdOf(story), findCreatingChat(firstVersion, story.chatId)?.chatId ?? null];
+		}),
+	);
+	const chatIds = [...new Set(creatingChatIds.values())].filter((chatId) => chatId !== null);
+	const platformByChatId = await chatQueries.listChatSourcePlatforms(chatIds);
+	return stories.map((story) => {
+		const storyId = storyIdOf(story);
+		const creatingChatId = creatingChatIds.get(storyId);
+		const creatingChat = creatingChatId ? platformByChatId.get(creatingChatId) : undefined;
+		return { ...story, creationSource: describeCreationSource(firstVersions.get(storyId), creatingChat) };
+	});
 }
 
 async function describeCreatingChat(chatId: string | null, viewerId: string): Promise<StoryOrigin> {
@@ -50,6 +92,19 @@ function findCreatingChat(
 		return storyChatId ? { chatId: storyChatId } : null;
 	}
 	return firstVersion.origin === 'agent' ? { chatId: firstVersion.sourceChatId } : null;
+}
+
+function describeCreationSource(
+	firstVersion: storyQueries.FirstVersionProvenance | undefined,
+	creatingChat: chatQueries.ChatSourcePlatform | undefined,
+): StoryCreationSource | null {
+	if (firstVersion?.origin === 'mcp' || firstVersion?.origin === 'copy') {
+		return firstVersion.origin;
+	}
+	if (!creatingChat) {
+		return null;
+	}
+	return creatingChat.isAutomationRun ? 'automation' : CREATION_SOURCE_BY_PLATFORM[creatingChat.sourcePlatform];
 }
 
 function describeChange(

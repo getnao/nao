@@ -1,6 +1,6 @@
 import '../../src/env';
 
-import type { StoryVersionOrigin } from '@nao/shared/types';
+import type { StoryCreationSource, StorySource, StoryVersionOrigin } from '@nao/shared/types';
 import type { Tool } from 'ai';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
@@ -17,7 +17,7 @@ import {
 	releaseAgentStoryEditLocks,
 	releaseStoryEditLock,
 } from '../../src/services/story-edit-lock.service';
-import { getStoryOrigin, listStoryVersionChanges } from '../../src/services/story-version-history';
+import { getStoryOrigin, listStoryVersionChanges, withCreationSources } from '../../src/services/story-version-history';
 import { createToolContext, executeTool } from '../helpers/tool-context';
 
 vi.mock('../../src/db/db', async () => {
@@ -32,6 +32,10 @@ const ORIGIN_CHAT_ID = 'history-origin-chat';
 const QUESTION_CHAT_ID = 'history-question-chat';
 const OTHER_CHAT_ID = 'history-other-chat';
 const DELETED_CHAT_ID = 'history-deleted-chat';
+const SLACK_CHAT_ID = 'history-slack-chat';
+const AUTOMATION_CHAT_ID = 'history-automation-chat';
+const MCP_CHAT_ID = 'history-mcp-chat';
+const AUTOMATION_ID = 'history-automation';
 const STORY_ID = 'history-story';
 const SLUG = 'revenue';
 const STORY = { id: STORY_ID, chatId: ORIGIN_CHAT_ID };
@@ -139,6 +143,22 @@ describe('story version history', () => {
 		expect(origin).toEqual(expected);
 	});
 
+	it.each<[string, Parameters<typeof insertStoryCreatedBy>[0], StoryCreationSource | null]>([
+		['a Slack chat', { chatId: null, origin: 'agent', sourceChatId: SLACK_CHAT_ID }, 'slack'],
+		['a nao chat', { chatId: OTHER_CHAT_ID, origin: 'agent', sourceChatId: ORIGIN_CHAT_ID }, 'chat'],
+		['an automation run', { chatId: AUTOMATION_CHAT_ID, origin: null, sourceChatId: null }, 'automation'],
+		['an MCP client', { chatId: SLACK_CHAT_ID, origin: 'mcp', sourceChatId: null }, 'mcp'],
+		['a chat asked from an MCP client', { chatId: null, origin: 'agent', sourceChatId: MCP_CHAT_ID }, 'mcp'],
+		['the editor', { chatId: SLACK_CHAT_ID, origin: null, sourceChatId: null, source: 'user' }, 'editor'],
+		['a chat that no longer exists', { chatId: null, origin: 'agent', sourceChatId: null }, null],
+	])('tells a story was first made in %s', async (_case, story, expected) => {
+		const storyId = await insertStoryCreatedBy(story);
+
+		const [listed] = await withCreationSources([{ id: storyId, chatId: story.chatId }], (item) => item.id);
+
+		expect(listed.creationSource).toBe(expected);
+	});
+
 	it('labels the versions of the chat that created a story it was later opened elsewhere', async () => {
 		const storyId = await insertStoryCreatedBy({
 			chatId: OTHER_CHAT_ID,
@@ -226,6 +246,7 @@ async function insertStoryCreatedBy(story: {
 	chatId: string | null;
 	origin: StoryVersionOrigin | null;
 	sourceChatId: string | null;
+	source?: StorySource;
 }): Promise<string> {
 	insertedStoryCount += 1;
 	const storyId = `history-created-story-${insertedStoryCount}`;
@@ -240,7 +261,7 @@ async function insertStoryCreatedBy(story: {
 		version: 1,
 		code: '# Created',
 		action: 'create',
-		source: 'assistant',
+		source: story.source ?? 'assistant',
 		origin: story.origin,
 		sourceChatId: story.sourceChatId,
 	});
@@ -265,7 +286,15 @@ async function seed() {
 		{ id: OTHER_CHAT_ID, userId: OWNER_ID, projectId: PROJECT_ID, title: 'Another analysis' },
 		{ id: 'history-unrelated-chat', userId: OWNER_ID, projectId: PROJECT_ID, title: 'Unrelated' },
 		{ id: DELETED_CHAT_ID, userId: OWNER_ID, projectId: PROJECT_ID, title: 'Gone', deletedAt: new Date() },
+		{ id: SLACK_CHAT_ID, userId: OWNER_ID, projectId: PROJECT_ID, title: 'Slack', slackThreadId: 'thread-1' },
+		{ id: AUTOMATION_CHAT_ID, userId: OWNER_ID, projectId: PROJECT_ID, title: 'Weekly revenue' },
+		{ id: MCP_CHAT_ID, userId: OWNER_ID, projectId: PROJECT_ID, title: 'Asked from Claude' },
 	]);
+	await db.insert(s.chatMessage).values({ chatId: MCP_CHAT_ID, role: 'user', source: 'mcp' });
+	await db
+		.insert(s.automation)
+		.values({ id: AUTOMATION_ID, projectId: PROJECT_ID, userId: OWNER_ID, title: 'Weekly', prompt: 'Revenue' });
+	await db.insert(s.automationRun).values({ automationId: AUTOMATION_ID, chatId: AUTOMATION_CHAT_ID });
 	await db.insert(s.story).values({ id: STORY_ID, chatId: ORIGIN_CHAT_ID, slug: SLUG, title: 'Revenue' });
 	await db
 		.insert(s.storyVersion)
