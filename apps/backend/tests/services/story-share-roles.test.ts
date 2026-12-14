@@ -43,6 +43,7 @@ const mocks = vi.hoisted(() => ({
 	assertCanInviteStoryGuests: vi.fn(),
 	assertProjectAllowsStoryGuests: vi.fn(),
 	canInviteStoryGuests: vi.fn(async () => true),
+	projectAllowsStoryGuests: vi.fn(async () => true),
 	sendStoryGuestInvites: vi.fn(async () => []),
 }));
 
@@ -95,6 +96,7 @@ vi.mock('../../src/services/story-guest.service', () => ({
 	assertCanInviteStoryGuests: mocks.assertCanInviteStoryGuests,
 	assertProjectAllowsStoryGuests: mocks.assertProjectAllowsStoryGuests,
 	canInviteStoryGuests: mocks.canInviteStoryGuests,
+	projectAllowsStoryGuests: mocks.projectAllowsStoryGuests,
 }));
 vi.mock('../../src/services/standalone-story', () => ({
 	attachChatToStandaloneStory: mocks.attachChatToStandaloneStory,

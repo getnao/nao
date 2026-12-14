@@ -34,6 +34,7 @@ import {
 	canInviteStoryGuests,
 	sendStoryGuestInvites,
 } from './story-guest.service';
+import { getStoryPublicLinkSettings, type StoryPublicLinkSettings } from './story-public-link.service';
 import { hasProjectRowPolicies } from './user-group-context-access.service';
 
 export type ShareActor = { id: string; name: string; role: UserRole | null; projectId: string };
@@ -57,7 +58,7 @@ export type StoryShareSettings = {
 		bypass: RowSecurityBypassStatus | null;
 		canApprove: boolean;
 	};
-};
+} & StoryPublicLinkSettings;
 
 export type ShareGrantChange = sharedStoryQueries.SharedStoryRoleGrant;
 
@@ -83,13 +84,14 @@ export async function getStoryShareSettings(story: DBStory, actor: ShareActor): 
 	]);
 	const canManage = canManageStoryShare(owner?.id, actor);
 	const canInviteGuests = canManage && (await canInviteStoryGuests(actor));
-	const [users, groups, guests, knownGuestEmails] = await Promise.all([
+	const [users, groups, guests, knownGuestEmails, publicLink] = await Promise.all([
 		share ? sharedStoryQueries.listSharedStoryUserGrants(share.id) : [],
 		share && share.visibility !== 'project' ? sharedStoryQueries.listSharedStoryGroupGrants(share.id) : [],
 		canManage && share ? sharedStoryQueries.listSharedStoryGuests(share.id) : [],
 		canInviteGuests
 			? sharedStoryQueries.listKnownGuestEmailsForUser(actor.projectId, actor.id)
 			: Promise.resolve([] as string[]),
+		getStoryPublicLinkSettings(story.id, actor, canManage),
 	]);
 	return {
 		storyId: story.id,
@@ -112,6 +114,7 @@ export async function getStoryShareSettings(story: DBStory, actor: ShareActor): 
 			bypass: share?.rowSecurityBypass ?? null,
 			canApprove: actor.role === 'admin',
 		},
+		...publicLink,
 	};
 }
 
