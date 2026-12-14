@@ -4,6 +4,7 @@ import { eq } from 'drizzle-orm';
 import s, { type DBProject } from '../db/abstractSchema';
 import { db } from '../db/db';
 import dbConfig, { Dialect } from '../db/dbConfig';
+import { lockForUpdate } from '../db/lock-for-update';
 import { llmProviderSchema } from '../types/llm';
 import { takeFirstOrThrow } from '../utils/queries';
 
@@ -62,11 +63,6 @@ export const updateProjectSettings = async <K extends ProjectMessagingSettingsKe
 		return tx.update(s.project).set(values).where(eq(s.project.id, projectId)).returning().get() ?? current;
 	});
 };
-
-type Lockable<Query> = { for(strength: 'update'): Query };
-
-const lockForUpdate = <Query extends { execute(): unknown }>(query: Query): Query =>
-	dbConfig.dialect === Dialect.Postgres ? (query as Query & Lockable<Query>).for('update') : query;
 
 /** A model selection stored as loose strings in project settings, dropped when the provider is unknown. */
 export function toLlmSelectedModel(

@@ -15,7 +15,7 @@ GALAXY_HOST_SUFFIX = ".galaxy.starburst.io"
 class StarburstConfig(TrinoConfig):
     """Starburst Galaxy or Starburst Enterprise configuration, served through the Trino driver."""
 
-    type: Literal["starburst"] = "starburst"  # type: ignore[assignment]
+    type: Literal["starburst"] = "starburst"
     host: str = Field(description="Starburst cluster host, e.g. `my-cluster.trino.galaxy.starburst.io`")
     port: int = Field(default=443, description="Starburst cluster port")
     user: str = Field(description="Username. Starburst Galaxy expects `email/role`, e.g. `me@company.com/accountadmin`")

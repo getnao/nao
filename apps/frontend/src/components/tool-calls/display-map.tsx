@@ -30,7 +30,6 @@ import {
 	DropdownMenuTrigger,
 } from '../ui/dropdown-menu';
 import { TableDisplay } from './display-table';
-import { MapConfigEditDialog } from './display-map-edit-dialog';
 import { SqlQueryDisplay } from './sql-query-display';
 import { ToolCallWrapper } from './tool-call-wrapper';
 import { VisualizationSkeleton } from './visualization-skeleton';
@@ -50,18 +49,22 @@ import { useChatId } from '@/hooks/use-chat-id';
 import { MAP_STYLE_OPTIONS, useMapStyle } from '@/hooks/use-map-style';
 import { useSourceQuery } from '@/hooks/use-source-query';
 import { useStoryIds } from '@/hooks/use-story-ids';
-import { useAgentMessagesGetter, useOptionalAgentContext } from '@/contexts/agent.provider';
+import { useAgentMessagesGetter, useAgentRunning, useOptionalAgentActions } from '@/contexts/agent.provider';
 import { useSidePanelActions } from '@/contexts/side-panel';
-import { StoryViewer } from '@/components/side-panel/story-viewer';
+import { LazyStoryViewer } from '@/components/side-panel/lazy-story-viewer';
 
 const MapView = lazy(() => import('./display-map-view'));
+const MapConfigEditDialog = lazy(() =>
+	import('./display-map-edit-dialog').then((module) => ({ default: module.MapConfigEditDialog })),
+);
 
 type MapViewMode = 'map' | 'table' | 'query';
 
 export const DisplayMapToolCall = ({
 	toolPart: { state, input, output, toolCallId },
 }: ToolCallComponentProps<'display_map'>) => {
-	const agent = useOptionalAgentContext();
+	const agent = useOptionalAgentActions();
+	const isAgentRunning = useAgentRunning();
 	const getMessages = useAgentMessagesGetter();
 	const chatId = useChatId();
 	const queryClient = useQueryClient();
@@ -83,7 +86,7 @@ export const DisplayMapToolCall = ({
 			mapViewRef.current?.resize();
 		}
 	}, [viewMode]);
-	const isEditable = Boolean(agent && !agent.isReadonly && !agent.isRunning);
+	const isEditable = Boolean(agent && !agent.isReadonly && !isAgentRunning);
 	const storyIds = useStoryIds();
 	const { mutate: logDownload } = useMutation(trpc.analyticsEvent.logChatDownload.mutationOptions());
 	const { data: customBoundaries = [] } = useQuery(trpc.project.getMapBoundaries.queryOptions());
@@ -167,7 +170,7 @@ export const DisplayMapToolCall = ({
 
 		if (!usingVisibleStory) {
 			openSidePanel(
-				<StoryViewer chatId={chatId} storySlug={targetId} initialTabIndex={openTabIndex} />,
+				<LazyStoryViewer chatId={chatId} storySlug={targetId} initialTabIndex={openTabIndex} />,
 				targetId,
 			);
 		}
@@ -364,16 +367,18 @@ export const DisplayMapToolCall = ({
 						</div>
 					)}
 
-					{isEditable && (
-						<MapConfigEditDialog
-							open={isEditOpen}
-							onOpenChange={setIsEditOpen}
-							config={config}
-							isSaving={isUpdatingMap}
-							onSave={handleSaveConfig}
-							description='Tweak the map parameters. Changes are saved to the chat.'
-							boundarySource={boundarySource}
-						/>
+					{isEditable && isEditOpen && (
+						<Suspense fallback={null}>
+							<MapConfigEditDialog
+								open={isEditOpen}
+								onOpenChange={setIsEditOpen}
+								config={config}
+								isSaving={isUpdatingMap}
+								onSave={handleSaveConfig}
+								description='Tweak the map parameters. Changes are saved to the chat.'
+								boundarySource={boundarySource}
+							/>
+						</Suspense>
 					)}
 
 					<div className={cn('px-3 pb-3', viewMode !== 'map' && 'hidden')}>

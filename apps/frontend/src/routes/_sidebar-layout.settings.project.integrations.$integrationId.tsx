@@ -1,10 +1,10 @@
 import { createFileRoute, Link, redirect } from '@tanstack/react-router';
 import { ChevronLeft } from 'lucide-react';
 
-import type { IntegrationId } from '@/components/settings/integrations';
+import type { IntegrationId } from '@/lib/settings-search-params';
 
 import { IntegrationStatusBadge } from '@/components/settings/integration-card';
-import { integrations, isIntegrationId, useIntegrationStatuses } from '@/components/settings/integrations';
+import { integrations, useIntegrationStatuses } from '@/components/settings/integrations';
 import { LinkingCodesCard } from '@/components/settings/linking-code-section';
 import { DiscordConfigSection } from '@/components/settings/discord-config-section';
 import { MattermostConfigSection } from '@/components/settings/mattermost-config-section';
@@ -13,6 +13,7 @@ import { TeamsConfigSection } from '@/components/settings/teams-config-section';
 import { TelegramConfigSection } from '@/components/settings/telegram-config-section';
 import { WhatsappConfigSection } from '@/components/settings/whatsapp-config-section';
 import { usePermissions } from '@/hooks/use-permissions';
+import { isIntegrationId } from '@/lib/settings-search-params';
 
 export const Route = createFileRoute('/_sidebar-layout/settings/project/integrations/$integrationId')({
 	beforeLoad: ({ params }) => {

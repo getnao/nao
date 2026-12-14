@@ -908,20 +908,20 @@ function* propagateShareChange(
 	}
 }
 
-/** A delivery grants its recipients access to the story, so it must not name anyone the share no longer reaches. */
-export async function keepDeliveryRecipientsWithinShare(
-	storyIds: string[],
-	projectId: string,
-	executor: DBExecutor = db,
-): Promise<void> {
-	await runSteps(keepDeliveryRecipientsWithinShareSteps(storyIds, projectId), executor);
+/**
+ * A delivery grants its recipients access to the story, so it must not name anyone the share no longer reaches.
+ * The delivery is read and pruned in one transaction, its row locked, so a concurrent change cannot bring a dropped
+ * recipient back.
+ */
+export async function keepDeliveryRecipientsWithinShare(storyIds: string[], projectId: string): Promise<void> {
+	await runStepsInTransaction(() => keepDeliveryRecipientsWithinShareSteps(storyIds, projectId));
 }
 
 function* keepDeliveryRecipientsWithinShareSteps(storyIds: string[], projectId: string): Steps<void> {
 	for (const storyId of storyIds) {
 		const delivery = yield* call({
 			sync: (transaction) => storyDeliveryQueries.getByStoryIdSqlite(storyId, transaction),
-			promise: (executor) => storyDeliveryQueries.getByStoryId(storyId, executor),
+			promise: (executor) => storyDeliveryQueries.getByStoryIdForUpdate(storyId, executor),
 		});
 		if (delivery?.recipientMode !== 'specific') {
 			continue;

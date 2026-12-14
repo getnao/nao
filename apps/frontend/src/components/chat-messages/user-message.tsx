@@ -9,7 +9,7 @@ import type { UIMessage } from '@nao/backend/chat';
 import type { CitationData } from '@nao/shared/types';
 import type { MessageMentionConfig, MentionOption, PromptTheme } from 'prompt-mentions';
 import { cn } from '@/lib/utils';
-import { useAgentContext } from '@/contexts/agent.provider';
+import { useAgentActions, useAgentRunning } from '@/contexts/agent.provider';
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
 import { useIsEditingMessage } from '@/hooks/use-is-editing-message-store';
 import { useClickOutside } from '@/hooks/use-click-outside';
@@ -72,32 +72,41 @@ function MessageSourceBadge({ source }: { source: UIMessage['source'] }) {
 	);
 }
 
+const EMPTY_MENTION_CONFIGS: MessageMentionConfig[] = [];
+const STORY_MENTION_OPTIONS: MentionOption[] = [storyMentionOption, customStoryMentionOption];
+
 function useMentionConfigs(text: string): MessageMentionConfig[] {
-	const project = useQuery(trpc.project.getCurrent.queryOptions());
-	const hasProject = project.data != null;
+	const hasAtMention = text.includes('@');
+	const hasSlashMention = text.includes('/');
+	const hasHashMention = text.includes('#');
+	const hasAnyMention = hasAtMention || hasSlashMention || hasHashMention;
+
+	const project = useQuery({ ...trpc.project.getCurrent.queryOptions(), enabled: hasSlashMention });
+	const hasProject = hasSlashMention && project.data != null;
 	const skillsQuery = useQuery({ ...trpc.skill.list.queryOptions(), enabled: hasProject });
 	const skills = hasProject ? skillsQuery.data : undefined;
-	const { searchOptions } = useReferenceMentionMenu();
-	const mentionedStoryOptions = useMentionedStoryOptions(text, searchOptions);
+	const { searchOptions } = useReferenceMentionMenu({ enabled: hasAtMention });
+	const mentionedStoryOptions = useMentionedStoryOptions(text, searchOptions, hasAtMention);
 	const referenceOptions = useMemo(
-		() => [...searchOptions, ...mentionedStoryOptions],
-		[searchOptions, mentionedStoryOptions],
+		() => (hasAtMention ? [...searchOptions, ...mentionedStoryOptions] : []),
+		[hasAtMention, searchOptions, mentionedStoryOptions],
 	);
 
 	return useMemo(() => {
+		if (!hasAnyMention) {
+			return EMPTY_MENTION_CONFIGS;
+		}
 		const skillOptions: MentionOption[] = (skills ?? []).map((skill) => ({
 			id: skill.name,
 			label: skill.name,
 		}));
 
-		const storyOptions: MentionOption[] = [storyMentionOption, customStoryMentionOption];
-
 		return [
 			{ trigger: '@', options: referenceOptions },
 			{ trigger: '/', options: skillOptions, showTrigger: true },
-			{ trigger: '#', options: storyOptions },
+			{ trigger: '#', options: STORY_MENTION_OPTIONS },
 		];
-	}, [referenceOptions, skills]);
+	}, [hasAnyMention, referenceOptions, skills]);
 }
 
 function useOpenMentionedStory() {
@@ -136,13 +145,18 @@ export const UserMessageBubble = memo(({ message }: { message: UIMessage }) => {
 		[message.citations, legacyCitation],
 	);
 	const displayText = placeCitationsInline(legacyCitation ? legacyCitation.question : rawText, citations.length);
-	const messageMentionConfigs = useMemo(
-		() => [
+	const messageMentionConfigs = useMemo(() => {
+		if (citations.length === 0 && mentionConfigs.length === 0) {
+			return EMPTY_MENTION_CONFIGS;
+		}
+		if (citations.length === 0) {
+			return mentionConfigs;
+		}
+		return [
 			...mentionConfigs,
 			{ trigger: CITATION_MENTION_TRIGGER, options: toSentCitationOptions(citations, displayText) },
-		],
-		[mentionConfigs, citations, displayText],
-	);
+		];
+	}, [mentionConfigs, citations, displayText]);
 	const handleMentionClick = useMentionClick(citations);
 	const messageRef = useRef<HTMLDivElement>(null);
 	const findSentCitation = useCallback((id: string) => citations[Number(id) - 1], [citations]);
@@ -190,7 +204,8 @@ export const UserMessageBubble = memo(({ message }: { message: UIMessage }) => {
 });
 
 export const UserMessage = memo(({ message }: { message: UIMessage }) => {
-	const { isRunning, editMessage, resendMessage, switchMessageVersion } = useAgentContext();
+	const { editMessage, resendMessage, switchMessageVersion } = useAgentActions();
+	const isRunning = useAgentRunning();
 	const { isCopied, copy } = useCopyToClipboard();
 	const isEditing = useIsEditingMessage(message.id);
 	const editContainerRef = useRef<HTMLDivElement>(null);

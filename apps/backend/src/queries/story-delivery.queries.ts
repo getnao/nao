@@ -1,10 +1,17 @@
 import { eq, inArray } from 'drizzle-orm';
 
 import s, { type DBStoryDelivery, type NewStoryDelivery } from '../db/abstractSchema';
-import { db, type DBExecutor, type DBTransaction } from '../db/db';
+import { db, type DBExecutor, type DBTransaction, type Lockable } from '../db/db';
+import dbConfig, { Dialect } from '../db/dbConfig';
 
 export const getByStoryId = async (storyId: string, executor: DBExecutor = db): Promise<DBStoryDelivery | null> => {
 	const [row] = await selectByStoryId(storyId, executor).execute();
+	return row ?? null;
+};
+
+/** Locks the delivery row on PostgreSQL until the transaction ends, so a concurrent change cannot interleave. */
+export const getByStoryIdForUpdate = async (storyId: string, executor: DBExecutor): Promise<DBStoryDelivery | null> => {
+	const [row] = await lockForUpdate(selectByStoryId(storyId, executor)).execute();
 	return row ?? null;
 };
 
@@ -79,6 +86,10 @@ export const setScheduledJobId = async (storyId: string, scheduledJobId: string 
 
 function selectByStoryId(storyId: string, executor: DBExecutor) {
 	return executor.select().from(s.storyDelivery).where(eq(s.storyDelivery.storyId, storyId)).limit(1);
+}
+
+function lockForUpdate<Query extends { execute(): unknown }>(query: Query): Query {
+	return dbConfig.dialect === Dialect.Postgres ? (query as Query & Lockable<Query>).for('update') : query;
 }
 
 function updateToDisabledWithoutRecipients(storyIds: string[], executor: DBExecutor) {

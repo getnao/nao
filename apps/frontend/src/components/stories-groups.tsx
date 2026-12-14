@@ -13,7 +13,7 @@ import {
 	ShieldCheck,
 	Star,
 } from 'lucide-react';
-import { useRef } from 'react';
+import { memo, useRef } from 'react';
 import type { DragEvent, MouseEvent, ReactNode } from 'react';
 import type { StoryPanelDisplayMode } from '@nao/shared/types';
 
@@ -106,14 +106,14 @@ interface StoryCardProps {
 	onToggleSelect?: (storyId: string) => void;
 }
 
-export function StoryCard(props: StoryCardProps) {
+export const StoryCard = memo(function StoryCard(props: StoryCardProps) {
 	if (props.item.kind === 'board-file') {
 		return <BoardFileCard item={props.item} displayMode={props.displayMode} />;
 	}
 	return <SavedStoryCard {...props} />;
-}
+});
 
-function SavedStoryCard({
+const SavedStoryCard = memo(function SavedStoryCard({
 	item,
 	displayMode,
 	showArchived,
@@ -328,7 +328,7 @@ function SavedStoryCard({
 			</div>
 		</>
 	);
-}
+});
 
 function StoryCheckbox({
 	selected,
