@@ -455,7 +455,14 @@ function registerContextStoryTools(server: McpServer, ctx: McpContext): void {
 				}
 				return updateCustomStoryForMcp(
 					customStory,
-					{ title, files: files ?? [], deletePaths: delete_paths ?? [], queryData: query_data, live },
+					{
+						title,
+						files: files ?? [],
+						deletePaths: delete_paths ?? [],
+						queryData: query_data,
+						chatId: chat_id,
+						live,
+					},
 					ctx,
 				);
 			}
