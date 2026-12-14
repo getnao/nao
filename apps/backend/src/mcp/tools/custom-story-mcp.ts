@@ -119,15 +119,9 @@ export function registerValidateStoryTool(server: McpServer, ctx: McpContext): v
 				.string()
 				.optional()
 				.describe('Custom story UUID whose draft the files change. Omit to check a new story.'),
-			files: z
-				.array(
-					z.object({
-						path: z.string().describe('Path relative to the story root, e.g. "app.jsx".'),
-						content: z.string().describe('Full file content.'),
-					}),
-				)
-				.min(1)
-				.describe('The whole app for a new story, or the files to add or overwrite in the draft.'),
+			files: STORY_FILES_INPUT.describe(
+				'The whole app for a new story, or the files to add or overwrite in the draft.',
+			),
 			delete_paths: z.array(z.string()).optional().describe('With `story_id`: paths of files to remove.'),
 		},
 		outputSchema: {
@@ -146,7 +140,7 @@ export function registerValidateStoryTool(server: McpServer, ctx: McpContext): v
 				return errorResult('`delete_paths` needs the `story_id` of the draft to remove them from.');
 			}
 			const preview = await previewCustomStoryFiles(story?.id ?? null, {
-				files,
+				files: files ?? [],
 				deletePaths: delete_paths ?? [],
 			});
 			const [build, blockedImages] = await Promise.all([

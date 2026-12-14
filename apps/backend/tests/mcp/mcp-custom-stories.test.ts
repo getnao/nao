@@ -292,15 +292,12 @@ describe('MCP custom stories through create_story and update_story', () => {
 			format: 'custom',
 			chat_id: 'chat-1',
 			title: 'Checked',
-			files: UNTRACED_APP_FILES,
+			files: [...UNTRACED_APP_FILES, { path: 'data.js', content: 'export const id = 1;' }],
 		});
 		const storyId = created.structuredContent?.id as string;
 		const draftBefore = await storyFileQueries.listDraftFiles(storyId);
 
-		const result = await server.call('validate_story', {
-			story_id: storyId,
-			files: [{ path: 'data.js', content: 'export const id = 1;' }],
-		});
+		const result = await server.call('validate_story', { story_id: storyId, delete_paths: ['data.js'] });
 
 		expect(result.structuredContent).toEqual({
 			buildErrors: [],
