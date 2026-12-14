@@ -749,6 +749,7 @@ export const projectRoutes = {
 
 		const projectConfig = config
 			? {
+					isOAuth: config.isOAuth,
 					botTokenPreview: config.botToken.slice(0, 4) + '...' + config.botToken.slice(-4),
 					signingSecretPreview: config.signingSecret
 						? config.signingSecret.slice(0, 4) + '...' + config.signingSecret.slice(-4)

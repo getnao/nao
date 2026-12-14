@@ -47,6 +47,7 @@ export const getProjectSlackConfig = async (projectId: string): Promise<SlackCon
 
 	return {
 		projectId,
+		isOAuth,
 		botToken,
 		signingSecret: signingSecret ?? '',
 		redirectUrl: env.BETTER_AUTH_URL,
@@ -221,6 +222,7 @@ export const deleteProjectSlackConfig = async (projectId: string): Promise<void>
 
 export interface SlackConfig {
 	projectId: string;
+	isOAuth: boolean;
 	botToken: string;
 	signingSecret: string;
 	redirectUrl: string;
@@ -245,6 +247,7 @@ export const listSocketModeSlackConfigs = async (): Promise<SlackConfig[]> => {
 		}
 		configs.push({
 			projectId: project.id,
+			isOAuth: false,
 			botToken: settings.slackBotToken,
 			signingSecret: settings.slackSigningSecret ?? '',
 			redirectUrl: env.BETTER_AUTH_URL || 'http://localhost:3000/',

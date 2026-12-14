@@ -2,12 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
 	claimOnce: vi.fn(),
-	deleteByProjectId: vi.fn(),
+	deleteIfCurrent: vi.fn(),
 	ensureProjectSlackSettings: vi.fn(),
 	getByProjectId: vi.fn(),
 	getByTeamId: vi.fn(),
 	stopProject: vi.fn(),
 	upsert: vi.fn(),
+	withKeyedLock: vi.fn(async (_key: string, task: () => Promise<unknown>) => task()),
 }));
 
 vi.mock('../../src/queries/project-slack-config.queries', () => ({
@@ -15,7 +16,7 @@ vi.mock('../../src/queries/project-slack-config.queries', () => ({
 }));
 
 vi.mock('../../src/queries/project-slack-installation.queries', () => ({
-	deleteSlackInstallationByProjectId: mocks.deleteByProjectId,
+	deleteSlackInstallationIfCurrent: mocks.deleteIfCurrent,
 	getSlackInstallationByProjectId: mocks.getByProjectId,
 	getSlackInstallationByTeamId: mocks.getByTeamId,
 	upsertSlackInstallation: mocks.upsert,
@@ -23,6 +24,7 @@ vi.mock('../../src/queries/project-slack-installation.queries', () => ({
 
 vi.mock('../../src/utils/keyed-lock', () => ({
 	claimOnce: mocks.claimOnce,
+	withKeyedLock: mocks.withKeyedLock,
 }));
 
 vi.mock('../../src/services/slack', () => ({
@@ -58,6 +60,7 @@ describe('Slack OAuth service', () => {
 
 		vi.clearAllMocks();
 		mocks.claimOnce.mockResolvedValue(true);
+		mocks.deleteIfCurrent.mockResolvedValue(true);
 	});
 
 	afterEach(() => {
@@ -204,6 +207,7 @@ describe('Slack OAuth service', () => {
 		mocks.upsert.mockResolvedValue(stored);
 
 		await expect(installSlackWorkspace(installation)).resolves.toEqual(stored);
+		expect(mocks.withKeyedLock).toHaveBeenCalledWith(`slack-installation:${PROJECT_ID}`, expect.any(Function));
 		expect(mocks.upsert).toHaveBeenCalledWith(installation);
 		expect(mocks.ensureProjectSlackSettings).toHaveBeenCalledWith(PROJECT_ID);
 	});
@@ -222,8 +226,9 @@ describe('Slack OAuth service', () => {
 
 		await disconnectSlackWorkspace(PROJECT_ID);
 
+		expect(mocks.withKeyedLock).toHaveBeenCalledWith(`slack-installation:${PROJECT_ID}`, expect.any(Function));
+		expect(mocks.deleteIfCurrent).toHaveBeenCalledWith(PROJECT_ID, TEAM_ID, 1);
 		expect(mocks.stopProject).toHaveBeenCalledWith(PROJECT_ID);
-		expect(mocks.deleteByProjectId).toHaveBeenCalledWith(PROJECT_ID);
 	});
 
 	it.each(['invalid_auth', 'token_revoked'])('clears the local installation when Slack reports %s', async (error) => {
@@ -240,8 +245,27 @@ describe('Slack OAuth service', () => {
 
 		await disconnectSlackWorkspace(PROJECT_ID);
 
+		expect(mocks.deleteIfCurrent).toHaveBeenCalledWith(PROJECT_ID, TEAM_ID, 1);
 		expect(mocks.stopProject).toHaveBeenCalledWith(PROJECT_ID);
-		expect(mocks.deleteByProjectId).toHaveBeenCalledWith(PROJECT_ID);
+	});
+
+	it('does not stop a newer installation after a concurrent reconnect', async () => {
+		mocks.getByProjectId.mockResolvedValue(newInstallation());
+		mocks.deleteIfCurrent.mockResolvedValue(false);
+		vi.stubGlobal(
+			'fetch',
+			vi.fn().mockResolvedValue(
+				new Response(JSON.stringify({ ok: true }), {
+					status: 200,
+					headers: { 'content-type': 'application/json' },
+				}),
+			),
+		);
+
+		await disconnectSlackWorkspace(PROJECT_ID);
+
+		expect(mocks.deleteIfCurrent).toHaveBeenCalledWith(PROJECT_ID, TEAM_ID, 1);
+		expect(mocks.stopProject).not.toHaveBeenCalled();
 	});
 });
 
@@ -255,5 +279,6 @@ function newInstallation() {
 		encryptedBotToken: 'xoxb-token',
 		scopes: 'chat:write,users:read',
 		installedByUserId: USER_ID,
+		installationVersion: 1,
 	};
 }

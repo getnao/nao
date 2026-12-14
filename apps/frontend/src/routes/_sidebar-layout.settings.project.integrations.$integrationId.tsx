@@ -70,7 +70,10 @@ function IntegrationDetailPage() {
 
 			if (result === 'connected' && projectId) {
 				setActiveProjectId(projectId);
-				localStorage.setItem(SLACK_OAUTH_CONNECTED_STORAGE_KEY, projectId);
+				localStorage.setItem(
+					SLACK_OAUTH_CONNECTED_STORAGE_KEY,
+					JSON.stringify({ projectId, connectedAt: Date.now() }),
+				);
 				window.close();
 			} else {
 				const messages: Record<string, string> = {

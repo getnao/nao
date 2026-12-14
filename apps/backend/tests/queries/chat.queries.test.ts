@@ -10,6 +10,7 @@ import {
 	createChat,
 	createForkedChat,
 	getChat,
+	getChatBySlackThread,
 	getChatMessages,
 	getLatestContextEditChatId,
 	getPastChatSummary,
@@ -55,6 +56,44 @@ describe('Context Hub chats', () => {
 
 		expect(historyIds).toContain('regular-chat');
 		expect(historyIds).not.toContain('latest-context-chat');
+	});
+});
+
+describe('Slack chats', () => {
+	const threadId = 'slack:C123:1234567890.123456';
+
+	beforeAll(async () => {
+		await db.insert(s.user).values({ id: 'slack-chat-user', name: 'User', email: 'slack-chat@example.com' });
+		await db.insert(s.project).values([
+			{ id: 'slack-project-a', name: 'Slack A', type: 'local', path: '/tmp/slack-a' },
+			{ id: 'slack-project-b', name: 'Slack B', type: 'local', path: '/tmp/slack-b' },
+		]);
+		await db.insert(s.chat).values([
+			{
+				id: 'slack-chat-a',
+				userId: 'slack-chat-user',
+				projectId: 'slack-project-a',
+				title: 'Project A chat',
+				slackThreadId: threadId,
+			},
+			{
+				id: 'slack-chat-b',
+				userId: 'slack-chat-user',
+				projectId: 'slack-project-b',
+				title: 'Project B chat',
+				slackThreadId: threadId,
+			},
+		]);
+	});
+
+	it.each([
+		{ projectId: 'slack-project-a', expectedChatId: 'slack-chat-a' },
+		{ projectId: 'slack-project-b', expectedChatId: 'slack-chat-b' },
+		{ projectId: 'missing-project', expectedChatId: undefined },
+	])('scopes a shared thread ID to $projectId', async ({ projectId, expectedChatId }) => {
+		const chat = await getChatBySlackThread(threadId, projectId);
+
+		expect(chat?.id).toBe(expectedChatId);
 	});
 });
 

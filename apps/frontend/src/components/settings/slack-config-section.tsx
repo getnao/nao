@@ -186,6 +186,7 @@ export function SlackConfigSection({ isAdmin, onCancelSetup }: SlackConfigSectio
 				webhookUrl={webhookUrl}
 				oauthInstallUrl={oauthInstallUrl}
 				hasProjectConfig={!!projectConfig}
+				isOAuth={projectConfig?.isOAuth ?? false}
 				onSubmit={handleSubmit}
 				onCancel={handleCancel}
 				isPending={upsertSlackConfig.isPending}

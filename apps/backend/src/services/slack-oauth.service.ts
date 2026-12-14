@@ -6,13 +6,14 @@ import type { DBProjectSlackInstallation, NewProjectSlackInstallation } from '..
 import { env } from '../env';
 import * as projectSlackConfigQueries from '../queries/project-slack-config.queries';
 import * as projectSlackInstallationQueries from '../queries/project-slack-installation.queries';
-import { claimOnce } from '../utils/keyed-lock';
+import { claimOnce, withKeyedLock } from '../utils/keyed-lock';
 import { logger, serializeError } from '../utils/logger';
 import { slackService } from './slack';
 
 const SLACK_OAUTH_STATE_TTL_MS = 10 * 60_000;
 const SLACK_OAUTH_ACCESS_URL = 'https://slack.com/api/oauth.v2.access';
 const SLACK_OAUTH_REQUEST_TIMEOUT_MS = 10_000;
+const slackInstallationLockKey = (projectId: string) => `slack-installation:${projectId}`;
 
 export const SLACK_OAUTH_SCOPES = [
 	'app_mentions:read',
@@ -101,19 +102,21 @@ const SLACK_ALREADY_DISCONNECTED_ERRORS = new Set(['invalid_auth', 'token_revoke
 export async function installSlackWorkspace(
 	installation: NewProjectSlackInstallation,
 ): Promise<DBProjectSlackInstallation> {
-	const existingInstallation = await projectSlackInstallationQueries.getSlackInstallationByTeamId(
-		installation.teamId,
-	);
+	return withKeyedLock(slackInstallationLockKey(installation.projectId), async () => {
+		const existingInstallation = await projectSlackInstallationQueries.getSlackInstallationByTeamId(
+			installation.teamId,
+		);
 
-	if (existingInstallation && existingInstallation.projectId !== installation.projectId) {
-		throw new SlackWorkspaceAlreadyConnectedError();
-	}
+		if (existingInstallation && existingInstallation.projectId !== installation.projectId) {
+			throw new SlackWorkspaceAlreadyConnectedError();
+		}
 
-	const savedInstallation = await projectSlackInstallationQueries.upsertSlackInstallation(installation);
+		const savedInstallation = await projectSlackInstallationQueries.upsertSlackInstallation(installation);
 
-	await projectSlackConfigQueries.ensureProjectSlackSettings(installation.projectId);
+		await projectSlackConfigQueries.ensureProjectSlackSettings(installation.projectId);
 
-	return savedInstallation;
+		return savedInstallation;
+	});
 }
 
 export function isSlackOAuthConfigured(): boolean {
@@ -250,54 +253,63 @@ export async function exchangeSlackOAuthCode(code: string): Promise<SlackOAuthAc
 }
 
 export async function disconnectSlackWorkspace(projectId: string): Promise<void> {
-	const installation = await projectSlackInstallationQueries.getSlackInstallationByProjectId(projectId);
-	if (!installation) {
-		return;
-	}
-	try {
-		const clientId = env.CLOUD_SLACK_OAUTH_CLIENT_ID;
-		const clientSecret = env.CLOUD_SLACK_OAUTH_CLIENT_SECRET;
-		if (!clientId || !clientSecret) {
-			throw new Error('Slack OAuth is not configured.');
+	return withKeyedLock(slackInstallationLockKey(projectId), async () => {
+		const installation = await projectSlackInstallationQueries.getSlackInstallationByProjectId(projectId);
+		if (!installation) {
+			return;
 		}
-		const response = await fetch('https://slack.com/api/apps.uninstall', {
-			method: 'POST',
-			headers: {
-				Authorization: `Bearer ${installation.encryptedBotToken}`,
-				'Content-Type': 'application/x-www-form-urlencoded',
-			},
-			body: new URLSearchParams({
-				client_id: clientId,
-				client_secret: clientSecret,
-			}),
-			signal: AbortSignal.timeout(SLACK_OAUTH_REQUEST_TIMEOUT_MS),
-		});
-		const body = await response.json().catch(() => null);
-		const parsedResponse = slackUninstallResponseSchema.safeParse(body);
-		const uninstallSucceeded = response.ok && parsedResponse.success && parsedResponse.data.ok;
-		const alreadyDisconnected =
-			parsedResponse.success &&
-			!parsedResponse.data.ok &&
-			parsedResponse.data.error !== undefined &&
-			SLACK_ALREADY_DISCONNECTED_ERRORS.has(parsedResponse.data.error);
+		try {
+			const clientId = env.CLOUD_SLACK_OAUTH_CLIENT_ID;
+			const clientSecret = env.CLOUD_SLACK_OAUTH_CLIENT_SECRET;
+			if (!clientId || !clientSecret) {
+				throw new Error('Slack OAuth is not configured.');
+			}
+			const response = await fetch('https://slack.com/api/apps.uninstall', {
+				method: 'POST',
+				headers: {
+					Authorization: `Bearer ${installation.encryptedBotToken}`,
+					'Content-Type': 'application/x-www-form-urlencoded',
+				},
+				body: new URLSearchParams({
+					client_id: clientId,
+					client_secret: clientSecret,
+				}),
+				signal: AbortSignal.timeout(SLACK_OAUTH_REQUEST_TIMEOUT_MS),
+			});
+			const body = await response.json().catch(() => null);
+			const parsedResponse = slackUninstallResponseSchema.safeParse(body);
+			const uninstallSucceeded = response.ok && parsedResponse.success && parsedResponse.data.ok;
+			const alreadyDisconnected =
+				parsedResponse.success &&
+				!parsedResponse.data.ok &&
+				parsedResponse.data.error !== undefined &&
+				SLACK_ALREADY_DISCONNECTED_ERRORS.has(parsedResponse.data.error);
 
-		if (!uninstallSucceeded && !alreadyDisconnected) {
-			throw new Error(
-				parsedResponse.success && !parsedResponse.data.ok
-					? `Slack app uninstall failed: ${parsedResponse.data.error ?? 'unknown error'}`
-					: `Slack app uninstall returned HTTP ${response.status}`,
-			);
+			if (!uninstallSucceeded && !alreadyDisconnected) {
+				throw new Error(
+					parsedResponse.success && !parsedResponse.data.ok
+						? `Slack app uninstall failed: ${parsedResponse.data.error ?? 'unknown error'}`
+						: `Slack app uninstall returned HTTP ${response.status}`,
+				);
+			}
+		} catch (error) {
+			logger.warn('Could not uninstall Slack app; removing the local installation anyway', {
+				source: 'system',
+				projectId,
+				context: { error: serializeError(error) },
+			});
 		}
-	} catch (error) {
-		logger.warn('Could not uninstall Slack app; removing the local installation anyway', {
-			source: 'system',
+
+		const deleted = await projectSlackInstallationQueries.deleteSlackInstallationIfCurrent(
 			projectId,
-			context: { error: serializeError(error) },
-		});
-	}
+			installation.teamId,
+			installation.installationVersion,
+		);
 
-	await slackService.stopProject(projectId);
-	await projectSlackInstallationQueries.deleteSlackInstallationByProjectId(projectId);
+		if (deleted) {
+			await slackService.stopProject(projectId);
+		}
+	});
 }
 
 function signSlackOAuthState(payload: string): string {
