@@ -2,7 +2,7 @@ import type { ToolCallDensity } from '@nao/shared/types';
 import { cn } from '@/lib/utils';
 
 const DENSITY_DESCRIPTIONS: Record<ToolCallDensity, string> = {
-	hidden: 'The work shrinks to one line that cannot be opened. Only the answer and its charts show.',
+	hidden: 'The work shrinks to one line that cannot be opened. Answers, visuals and follow-ups stay.',
 	focused: 'All the work folds into a single line you can expand.',
 	compact: 'Tool calls group into collapsed lines between the notes.',
 	detailed: 'Queries and code open as full cards.',
