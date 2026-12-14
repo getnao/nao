@@ -159,6 +159,12 @@ describe('saveInlinePageAsStory', () => {
 		expect(await saveInlinePageAsStory(page)).toEqual({ storySlug: 'monthly-sales-2' });
 	});
 
+	it('shortens the slug of a long title to a valid one', async () => {
+		const result = await saveInlinePageAsStory({ ...page, title: 'a'.repeat(150) });
+
+		expect(result).toEqual({ storySlug: 'a'.repeat(96) });
+	});
+
 	it('returns the build errors when publishing fails', async () => {
 		vi.mocked(publishCustomStoryDraft).mockResolvedValueOnce({ ok: false, buildErrors: ['bad'] } as never);
 

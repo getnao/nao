@@ -54,7 +54,7 @@ export async function renderStoryScreenshot(
 			errorsGlobal: STORY_ERRORS_GLOBAL,
 			blockErrorSelector: BLOCK_ERROR_SELECTOR,
 			frameSelector: STORY_FRAME_SELECTOR,
-			errorScanHeight: capture.maxHeight ?? 0,
+			scansWholePage: capture.maxHeight !== undefined,
 		});
 		return {
 			ready,
@@ -122,20 +122,20 @@ function listenToStoryErrors(errorsGlobal: string): void {
 /**
  * Runs inside the page, serialized by puppeteer: it must stay self-contained, without named inner functions.
  * Only what shows in the captured first screen counts; the story's frames and full-screen grounds are not content.
- * Block errors are looked for down to `errorScanHeight` when the capture goes past the first screen.
+ * Block errors are looked for in the whole page when the capture goes past the first screen.
  */
 function inspectContent({
 	errorsGlobal,
 	blockErrorSelector,
 	frameSelector,
-	errorScanHeight,
+	scansWholePage,
 }: {
 	errorsGlobal: string;
 	blockErrorSelector: string;
 	frameSelector: string;
-	errorScanHeight: number;
+	scansWholePage: boolean;
 }): PageContent {
-	const errorBottom = Math.max(innerHeight, errorScanHeight);
+	const errorBottom = scansWholePage ? Number.POSITIVE_INFINITY : innerHeight;
 	const blockErrors = Array.from(document.querySelectorAll<HTMLElement>(blockErrorSelector))
 		.filter((state) => {
 			const rect = state.getBoundingClientRect();

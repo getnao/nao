@@ -1,6 +1,7 @@
 import { BULK_ITEMS_LIMIT } from '@nao/shared';
 import { STORY_KIT_EDITABLE_BLOCKS } from '@nao/shared/story-app';
 import { extractQueryIds } from '@nao/shared/story-segments';
+import { pagePreview } from '@nao/shared/tools';
 import type { BulkStoryItem, StoryFormat, UserRole } from '@nao/shared/types';
 import { DOWNLOAD_FORMATS, NOTIFICATION_CHANNELS, RECIPIENT_MODES, STORY_DOWNLOAD_FORMATS } from '@nao/shared/types';
 import { TRPCError } from '@trpc/server';
@@ -935,7 +936,13 @@ export const storyRoutes = {
 
 	/** Keeps a page the agent showed in the chat as a custom story of that chat, from the page's own app.jsx. */
 	saveInlinePage: chatStoryProcedure
-		.input(z.object({ chatId: z.string(), title: z.string().min(1).max(200), code: z.string().min(1) }))
+		.input(
+			z.object({
+				chatId: z.string(),
+				title: z.string().min(1).max(200),
+				code: z.string().min(1).max(pagePreview.MAX_PAGE_CODE_LENGTH),
+			}),
+		)
 		.mutation(async ({ input, ctx }) => {
 			if (!isCustomStoriesEnabled()) {
 				throw new TRPCError({ code: 'FORBIDDEN', message: 'Custom stories are disabled on this instance.' });

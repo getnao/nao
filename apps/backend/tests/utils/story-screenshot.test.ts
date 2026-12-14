@@ -84,9 +84,9 @@ describe.skipIf(!isChromeAvailable)('rendering a story screenshot', () => {
 
 	it.each([
 		{ capture: undefined, blockErrors: [] },
-		{ capture: { type: 'jpeg' as const, maxHeight: VIEWPORT.height * 4 }, blockErrors: ['Lower error'] },
+		{ capture: { type: 'jpeg' as const, maxHeight: VIEWPORT.height }, blockErrors: ['Lower error'] },
 	])(
-		'reports block errors below the first screen only within the capture $capture',
+		'reports block errors below the first screen only when the capture goes past it: $capture',
 		async ({ capture, blockErrors }) => {
 			const screenshot = await renderStoryScreenshot(
 				readyPage(

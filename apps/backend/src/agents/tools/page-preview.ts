@@ -17,7 +17,7 @@ const IMAGE_TOOL_RESULT_PROVIDERS: LlmProviderKind[] = [
 	'vertex',
 	'bedrock',
 ];
-const IMAGE_READING_MODELS = /claude|gpt-[4-9]|gemini/i;
+const IMAGE_READING_MODELS = /claude|gpt-[4-9]|gemini|^o[13](-pro)?$|^o4-mini/i;
 
 export default createTool<pagePreview.Input, pagePreview.Output>({
 	description: [

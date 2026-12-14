@@ -22,6 +22,8 @@ const MAX_PREVIEW_HEIGHT = 2_000;
 const PREVIEW_JPEG_QUALITY = 70;
 const MAX_KEPT_PAGES = 200;
 const MAX_SLUG_ATTEMPTS = 20;
+/** A story slug holds 100 characters; the rest is kept for the `-20` of a taken title. */
+const MAX_BASE_SLUG_LENGTH = 96;
 
 type InlinePageApp = Extract<StoryApp, { kind: 'react' }>;
 
@@ -122,7 +124,7 @@ export async function saveInlinePageAsStory(page: {
 }
 
 async function freeStorySlug(chatId: string, title: string): Promise<string | null> {
-	const base = generateStorySlug(title);
+	const base = generateStorySlug(title).slice(0, MAX_BASE_SLUG_LENGTH).replace(/-+$/, '');
 	for (let attempt = 1; attempt <= MAX_SLUG_ATTEMPTS; attempt++) {
 		const slug = attempt === 1 ? base : `${base}-${attempt}`;
 		if (!isValidStorySlug(slug)) {
