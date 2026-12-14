@@ -3,7 +3,13 @@ import { createPortal } from 'react-dom';
 import type { CitationData } from '@nao/shared/types';
 import type { RefObject } from 'react';
 
-import { CITATION_PILL_SELECTOR, describeCitationSource, isCodeCitation } from '@/lib/citation-mention';
+import {
+	CITATION_PILL_SELECTOR,
+	describeCitationQuote,
+	describeCitationSource,
+	describeCitedBlock,
+	isCodeCitation,
+} from '@/lib/citation-mention';
 
 interface CitationPillPreviewProps {
 	containerRef: RefObject<HTMLElement | null>;
@@ -92,7 +98,8 @@ function useHideWhenPillRemoved(
 
 function CitationCard({ citation, rect }: Preview) {
 	const isAbove = rect.top > MIN_SPACE_ABOVE;
-	const quote = citation.text && citation.text !== citation.block?.title ? citation.text : '';
+	const citedBlock = describeCitedBlock(citation);
+	const quote = describeCitationQuote(citation);
 	return (
 		<div
 			role='tooltip'
@@ -106,6 +113,11 @@ function CitationCard({ citation, rect }: Preview) {
 			<p className='font-mono text-[11px] tracking-tight text-muted-foreground'>
 				{describeCitationSource(citation)}
 			</p>
+			{citedBlock && (
+				<p className='mt-1.5 border-l-2 border-primary pl-3 text-xs font-medium leading-relaxed text-foreground/80'>
+					{citedBlock}
+				</p>
+			)}
 			{quote &&
 				(isCodeCitation(citation) ? (
 					<pre className='mt-1.5 line-clamp-6 overflow-hidden whitespace-pre-wrap break-all rounded-md bg-muted px-2 py-1.5 font-mono text-[11px] leading-relaxed text-foreground/80'>

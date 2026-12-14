@@ -4,16 +4,16 @@ import {
 	isStoryHostMessage,
 	STORY_HTML_API_GLOBAL,
 	STORY_PRINT_FLAG,
-	STORY_QUERY_ACCESS_DENIED_MESSAGE,
 } from '@nao/shared/story-app';
 import { STORY_THEME_STYLE_ID, storyThemeStyles } from '@nao/shared/story-document';
-import { hasStoryQueryInputs, storyQueryRequestKey, storySqlRequestKey } from '@nao/shared/story-query-inputs';
+import { hasStoryQueryInputs, storySqlRequestKey } from '@nao/shared/story-query-inputs';
 import { isInlineStoryImage } from '@nao/shared/story-image';
 import { randomUUID } from '@nao/shared/utils';
 import { Component, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 
 import { resolveBlockColors } from './story-colors';
+import { readExportedQueryData, readExportedRequest } from './story-export-query';
 import { highlightStoryElement } from './story-highlight';
 import { configureStoryInspector } from './story-inspector';
 import { routeLinkClicks } from './story-links';
@@ -58,9 +58,6 @@ interface PendingRequest<T> {
 
 const HOST_REPLY_TIMEOUT_MS = 120_000;
 const OFFLINE_MODEL_MESSAGE = 'This copy of the story cannot call models: open it in nao to ask them.';
-const OFFLINE_QUERY_MESSAGE =
-	'This copy of the story only holds the rows it was saved with: open it in nao to filter or query them.';
-
 const pendingQueries = new Map<string, PendingRequest<StoryQueryResult>>();
 const pendingQuerySql = new Map<string, PendingRequest<string>>();
 const pendingChartPlugins = new Map<string, PendingRequest<string>>();
@@ -158,9 +155,7 @@ export function requestQueryData(
 ): Promise<StoryQueryResult> {
 	const inputs = { filters, params };
 	if (exportData) {
-		return hasStoryQueryInputs(inputs)
-			? readExportedRequest(exportData, storyQueryRequestKey(queryId, inputs))
-			: readExportedQuery(exportData, queryId);
+		return readExportedQueryData(exportData, queryId, inputs);
 	}
 	return awaitReply(pendingQueries, (requestId) => ({
 		type: 'nao-story:query',
@@ -542,19 +537,6 @@ function send(message: StoryFrameMessage): void {
 	} else {
 		window.parent.postMessage({ ...message, channel: frameChannel }, '*');
 	}
-}
-
-function readExportedQuery(data: StoryExportData, queryId: string): Promise<StoryQueryResult> {
-	const result = data.queries[queryId];
-	if (!result) {
-		return Promise.reject(new Error(`Query ${queryId} is not part of this export.`));
-	}
-	return result.accessDenied ? Promise.reject(new Error(STORY_QUERY_ACCESS_DENIED_MESSAGE)) : Promise.resolve(result);
-}
-
-function readExportedRequest(data: StoryExportData, requestKey: string): Promise<StoryQueryResult> {
-	const result = data.requests?.[requestKey];
-	return result ? Promise.resolve(result) : Promise.reject(new Error(OFFLINE_QUERY_MESSAGE));
 }
 
 function readExportedChartPlugin(data: StoryExportData, chartType: string): Promise<string> {
