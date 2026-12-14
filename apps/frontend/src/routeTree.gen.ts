@@ -34,6 +34,7 @@ import { Route as SidebarLayoutInboxIndexRouteImport } from './routes/_sidebar-l
 import { Route as SidebarLayoutFeedIndexRouteImport } from './routes/_sidebar-layout.feed.index'
 import { Route as SidebarLayoutAutomationsIndexRouteImport } from './routes/_sidebar-layout.automations.index'
 import { Route as SidebarLayoutChatLayoutIndexRouteImport } from './routes/_sidebar-layout._chat-layout.index'
+import { Route as SharedStoryPublicTokenRouteImport } from './routes/shared-story.public.$token'
 import { Route as EmbedStoryStoryIdRouteImport } from './routes/embed.story.$storyId'
 import { Route as EmbedMapMapEmbedIdRouteImport } from './routes/embed.map.$mapEmbedId'
 import { Route as EmbedChartChartEmbedIdRouteImport } from './routes/embed.chart.$chartEmbedId'
@@ -223,6 +224,11 @@ const SidebarLayoutChatLayoutIndexRoute =
     path: '/',
     getParentRoute: () => SidebarLayoutChatLayoutRoute,
   } as any)
+const SharedStoryPublicTokenRoute = SharedStoryPublicTokenRouteImport.update({
+  id: '/public/$token',
+  path: '/public/$token',
+  getParentRoute: () => SharedStoryRoute,
+} as any)
 const EmbedStoryStoryIdRoute = EmbedStoryStoryIdRouteImport.update({
   id: '/story/$storyId',
   path: '/story/$storyId',
@@ -630,6 +636,7 @@ export interface FileRoutesByFullPath {
   '/embed/chart/$chartEmbedId': typeof EmbedChartChartEmbedIdRoute
   '/embed/map/$mapEmbedId': typeof EmbedMapMapEmbedIdRoute
   '/embed/story/$storyId': typeof EmbedStoryStoryIdRoute
+  '/shared-story/public/$token': typeof SharedStoryPublicTokenRoute
   '/automations/': typeof SidebarLayoutAutomationsIndexRoute
   '/feed/': typeof SidebarLayoutFeedIndexRoute
   '/inbox/': typeof SidebarLayoutInboxIndexRoute
@@ -712,6 +719,7 @@ export interface FileRoutesByTo {
   '/embed/chart/$chartEmbedId': typeof EmbedChartChartEmbedIdRoute
   '/embed/map/$mapEmbedId': typeof EmbedMapMapEmbedIdRoute
   '/embed/story/$storyId': typeof EmbedStoryStoryIdRoute
+  '/shared-story/public/$token': typeof SharedStoryPublicTokenRoute
   '/automations': typeof SidebarLayoutAutomationsIndexRoute
   '/feed': typeof SidebarLayoutFeedIndexRoute
   '/inbox': typeof SidebarLayoutInboxIndexRoute
@@ -798,6 +806,7 @@ export interface FileRoutesById {
   '/embed/chart/$chartEmbedId': typeof EmbedChartChartEmbedIdRoute
   '/embed/map/$mapEmbedId': typeof EmbedMapMapEmbedIdRoute
   '/embed/story/$storyId': typeof EmbedStoryStoryIdRoute
+  '/shared-story/public/$token': typeof SharedStoryPublicTokenRoute
   '/_sidebar-layout/_chat-layout/': typeof SidebarLayoutChatLayoutIndexRoute
   '/_sidebar-layout/automations/': typeof SidebarLayoutAutomationsIndexRoute
   '/_sidebar-layout/feed/': typeof SidebarLayoutFeedIndexRoute
@@ -887,6 +896,7 @@ export interface FileRouteTypes {
     | '/embed/chart/$chartEmbedId'
     | '/embed/map/$mapEmbedId'
     | '/embed/story/$storyId'
+    | '/shared-story/public/$token'
     | '/automations/'
     | '/feed/'
     | '/inbox/'
@@ -969,6 +979,7 @@ export interface FileRouteTypes {
     | '/embed/chart/$chartEmbedId'
     | '/embed/map/$mapEmbedId'
     | '/embed/story/$storyId'
+    | '/shared-story/public/$token'
     | '/automations'
     | '/feed'
     | '/inbox'
@@ -1054,6 +1065,7 @@ export interface FileRouteTypes {
     | '/embed/chart/$chartEmbedId'
     | '/embed/map/$mapEmbedId'
     | '/embed/story/$storyId'
+    | '/shared-story/public/$token'
     | '/_sidebar-layout/_chat-layout/'
     | '/_sidebar-layout/automations/'
     | '/_sidebar-layout/feed/'
@@ -1291,6 +1303,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/'
       preLoaderRoute: typeof SidebarLayoutChatLayoutIndexRouteImport
       parentRoute: typeof SidebarLayoutChatLayoutRoute
+    }
+    '/shared-story/public/$token': {
+      id: '/shared-story/public/$token'
+      path: '/public/$token'
+      fullPath: '/shared-story/public/$token'
+      preLoaderRoute: typeof SharedStoryPublicTokenRouteImport
+      parentRoute: typeof SharedStoryRoute
     }
     '/embed/story/$storyId': {
       id: '/embed/story/$storyId'
@@ -2023,10 +2042,12 @@ const EmbedRouteWithChildren = EmbedRoute._addFileChildren(EmbedRouteChildren)
 
 interface SharedStoryRouteChildren {
   SharedStoryGuestIdRoute: typeof SharedStoryGuestIdRoute
+  SharedStoryPublicTokenRoute: typeof SharedStoryPublicTokenRoute
 }
 
 const SharedStoryRouteChildren: SharedStoryRouteChildren = {
   SharedStoryGuestIdRoute: SharedStoryGuestIdRoute,
+  SharedStoryPublicTokenRoute: SharedStoryPublicTokenRoute,
 }
 
 const SharedStoryRouteWithChildren = SharedStoryRoute._addFileChildren(

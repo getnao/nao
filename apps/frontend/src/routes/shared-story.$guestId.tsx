@@ -1,13 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createFileRoute } from '@tanstack/react-router';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import type { QueryDataMap } from '@/components/story-embeds';
-import { GuestCodeForm, GuestStoryView } from '@/components/guest-story-page';
-import { SharedStoryUnavailable } from '@/components/shared-story-unavailable';
-import { Spinner } from '@/components/ui/spinner';
-import { isNotFoundError } from '@/lib/trpc-error';
+import { GuestCodeForm, GuestStoryPlaceholder, GuestStoryView } from '@/components/guest-story-page';
 import { trpc } from '@/main';
 
 export const Route = createFileRoute('/shared-story/$guestId')({
@@ -16,9 +13,10 @@ export const Route = createFileRoute('/shared-story/$guestId')({
 
 function SharedStoryGuestRoute() {
 	const { guestId } = Route.useParams();
+	const access = useMemo(() => ({ guestId }), [guestId]);
 	const queryClient = useQueryClient();
 	const [codeSent, setCodeSent] = useState(false);
-	const storyQuery = useQuery(trpc.storyGuest.get.queryOptions({ guestId }));
+	const storyQuery = useQuery(trpc.storyGuest.get.queryOptions(access));
 	const requestCode = useMutation(
 		trpc.storyGuest.requestCode.mutationOptions({
 			onSuccess: () => setCodeSent(true),
@@ -26,7 +24,7 @@ function SharedStoryGuestRoute() {
 	);
 	const verifyCode = useMutation(
 		trpc.storyGuest.verifyCode.mutationOptions({
-			onSuccess: () => queryClient.invalidateQueries({ queryKey: trpc.storyGuest.get.queryKey({ guestId }) }),
+			onSuccess: () => queryClient.invalidateQueries({ queryKey: trpc.storyGuest.get.queryKey(access) }),
 		}),
 	);
 
@@ -35,26 +33,12 @@ function SharedStoryGuestRoute() {
 	}, [guestId]);
 
 	let inner: ReactNode;
-	if (storyQuery.isLoading) {
-		inner = (
-			<div className='flex min-h-[14rem] items-center justify-center py-10'>
-				<Spinner />
-			</div>
-		);
-	} else if (storyQuery.isError || !storyQuery.data) {
-		inner = (
-			<SharedStoryUnavailable
-				message={
-					storyQuery.isError && !isNotFoundError(storyQuery.error)
-						? "This story couldn't be loaded. Try again in a moment."
-						: 'This link is no longer valid.'
-				}
-			/>
-		);
+	if (storyQuery.isLoading || storyQuery.isError || !storyQuery.data) {
+		inner = <GuestStoryPlaceholder isLoading={storyQuery.isLoading} error={storyQuery.error} />;
 	} else if (storyQuery.data.verified) {
 		inner = (
 			<GuestStoryView
-				guestId={guestId}
+				access={access}
 				story={{
 					...storyQuery.data,
 					queryData: storyQuery.data.queryData as QueryDataMap | null,
