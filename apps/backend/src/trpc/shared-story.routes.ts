@@ -66,6 +66,7 @@ import {
 } from '../services/story-filters';
 import { readStoryImages } from '../services/story-image';
 import { readStoryMapBoundary } from '../services/story-map-boundary';
+import { setStoryPublicLink } from '../services/story-public-link.service';
 import { assertStoryCanRefresh } from '../services/story-refresh.service';
 import {
 	assertCanManageStoryShare,
@@ -595,6 +596,13 @@ export const sharedStoryRoutes = {
 		.mutation(async ({ input, ctx }) => {
 			const { story, actor } = await loadManagedStory(input.storyId, ctx);
 			await saveStoryShareSettings(story, actor, input);
+		}),
+
+	setPublicLink: projectProtectedProcedure
+		.input(z.object({ storyId: z.string(), enabled: z.boolean() }))
+		.mutation(async ({ input, ctx }) => {
+			const { story, actor } = await loadManagedStory(input.storyId, ctx);
+			return { publicLinkToken: await setStoryPublicLink(story, actor, input.enabled) };
 		}),
 
 	togglePin: adminProtectedProcedure.input(z.object({ storyId: z.string() })).mutation(async ({ input, ctx }) => {
