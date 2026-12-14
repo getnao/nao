@@ -300,7 +300,7 @@ describe('a chat its owner deletes', () => {
 			chatId,
 			role: 'assistant',
 			llmProvider: 'anthropic',
-			llmModelId: 'claude-sonnet-4-5',
+			llmModelId: 'claude-sonnet-5',
 			outputTotalTokens: 200_000,
 		});
 		await db
