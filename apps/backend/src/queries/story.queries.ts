@@ -805,9 +805,24 @@ export async function clearStoryAutoFixAttempt(storyId: string): Promise<void> {
 /** Saved with its fix job, so a failed enqueue cannot spend the only attempt of a failure streak. */
 export async function recordStoryAutoFixAttempt(storyId: string, fixJob: EnqueueOnceInput): Promise<void> {
 	await runStepsInTransaction(function* () {
-		yield* write((executor) =>
-			executor.update(s.story).set({ autoFixAttemptedAt: new Date() }).where(eq(s.story.id, storyId)),
+		const [claimed] = yield* rows((executor) =>
+			executor
+				.update(s.story)
+				.set({ autoFixAttemptedAt: new Date() })
+				.where(
+					and(
+						eq(s.story.id, storyId),
+						eq(s.story.autoFixRefreshFailures, true),
+						eq(s.story.isLive, true),
+						isNull(s.story.archivedAt),
+						isNull(s.story.autoFixAttemptedAt),
+					),
+				)
+				.returning({ id: s.story.id }),
 		);
+		if (!claimed) {
+			return;
+		}
 		yield* call({
 			sync: (transaction) => enqueueOnceJob(fixJob, transaction),
 			promise: async (executor) => enqueueOnceJob(fixJob, executor),

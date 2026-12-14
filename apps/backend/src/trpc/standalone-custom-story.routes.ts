@@ -17,6 +17,7 @@ import { listCustomStoryModels, runCustomStoryModel } from '../services/custom-s
 import { getCustomStoryStateByStoryId, setCustomStoryStateByStoryId } from '../services/custom-story-state';
 import { readStoryImages } from '../services/story-image';
 import { readStoryMapBoundary } from '../services/story-map-boundary';
+import { withStoryAutoFixStatus } from '../services/story-refresh.service';
 import { listStoryVersionChanges } from '../services/story-version-history';
 import { logAnalyticsEvent } from '../utils/analytics-event';
 import {
@@ -74,7 +75,9 @@ export const standaloneCustomStoryRoutes = {
 
 	getVersion: standaloneOwnerProcedure.input(z.object({ versionNumber })).query(async ({ ctx, input }) => {
 		try {
-			return await getStandaloneCustomStoryVersion(ctx.story.id, input.versionNumber);
+			return await withStoryAutoFixStatus(
+				await getStandaloneCustomStoryVersion(ctx.story.id, input.versionNumber),
+			);
 		} catch (error) {
 			throw toCustomStoryTrpcError(error);
 		}

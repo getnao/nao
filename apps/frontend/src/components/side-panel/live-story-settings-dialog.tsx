@@ -348,8 +348,8 @@ export function LiveStorySettingsDialog({
 										<div className='flex flex-col gap-1'>
 											<p className='text-sm font-semibold'>Fix failed refreshes</p>
 											<p className='text-xs text-muted-foreground'>
-												When a scheduled refresh fails, nao tries to fix the story, saves the
-												fix as a new version and emails you what happened
+												When a manual or scheduled refresh fails, nao tries to fix the story,
+												saves the fix as a new version and emails you what happened
 											</p>
 										</div>
 										<Switch

@@ -10,6 +10,7 @@ import {
 	failStaleActivities,
 	getActivityStatus,
 	getLatestCompletedProjectSync,
+	getLatestStoryRefreshFailure,
 	getLatestUserProjectSync,
 	listContextPullActivities,
 	PROJECT_SYNC_LEASE_KEY_PREFIX,
@@ -25,6 +26,7 @@ vi.mock('../../src/db/db', async () => {
 
 const PROJECT_ID = 'activity-project';
 const USER_ID = 'activity-user';
+const STORY_ID = 'activity-story';
 
 describe('context pull activity queries', () => {
 	beforeAll(async () => {
@@ -214,6 +216,28 @@ describe('context pull activity queries', () => {
 		});
 	});
 
+	it('stops reporting a failed refresh once a newer story version is saved', async () => {
+		await seedStory();
+		const failedAt = new Date(Date.now() - 60_000);
+		await db.insert(s.activity).values({
+			projectId: PROJECT_ID,
+			userId: USER_ID,
+			storyId: STORY_ID,
+			type: 'story.refreshed',
+			status: 'failed',
+			errorMessage: 'column "amount" not found',
+			startedAt: failedAt,
+			completedAt: failedAt,
+		});
+		await saveStoryVersion(1, new Date(failedAt.getTime() - 60_000));
+
+		await expect(getLatestStoryRefreshFailure(STORY_ID)).resolves.toMatchObject({
+			errorMessage: 'column "amount" not found',
+		});
+		await saveStoryVersion(2, new Date());
+		await expect(getLatestStoryRefreshFailure(STORY_ID)).resolves.toBeNull();
+	});
+
 	it('records cancellation only while a project sync is running', async () => {
 		await db.insert(s.activity).values([
 			{
@@ -239,6 +263,29 @@ describe('context pull activity queries', () => {
 		await expect(getActivityStatus('missing-sync')).resolves.toBeNull();
 	});
 });
+
+async function seedStory() {
+	await db.delete(s.storyVersion);
+	await db.delete(s.story);
+	await db.insert(s.story).values({
+		id: STORY_ID,
+		projectId: PROJECT_ID,
+		userId: USER_ID,
+		slug: 'revenue',
+		title: 'Revenue',
+	});
+}
+
+async function saveStoryVersion(version: number, createdAt: Date) {
+	await db.insert(s.storyVersion).values({
+		storyId: STORY_ID,
+		version,
+		code: '# Revenue',
+		action: 'create',
+		source: 'assistant',
+		createdAt,
+	});
+}
 
 async function getStatus(activityId: string) {
 	const [activity] = await db.select().from(s.activity).where(eq(s.activity.id, activityId));

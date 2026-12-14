@@ -33,12 +33,16 @@ import { useStoryPageEditor } from '@/hooks/use-story-page-editor';
 import { useStoryVersionQueryData } from '@/hooks/use-story-version-query-data';
 import { useTrackViewDuration } from '@/hooks/use-track-view-duration';
 import { useElementSelectionMode } from '@/hooks/use-element-selection-mode';
+import { pollWhileAutoFixing } from '@/lib/story-auto-fix';
 import { trpc } from '@/main';
 
 type StandaloneStory = inferRouterOutputs<TrpcRouter>['story']['getStandalone'];
 
 export function StandaloneStoryPage({ storyId }: { storyId: string }) {
-	const storyQuery = useQuery(trpc.story.getStandalone.queryOptions({ storyId }));
+	const storyQuery = useQuery({
+		...trpc.story.getStandalone.queryOptions({ storyId }),
+		refetchInterval: pollWhileAutoFixing,
+	});
 	const story = storyQuery.data;
 
 	if (storyQuery.isLoading) {
@@ -132,6 +136,7 @@ function StandaloneStoryView({ storyId, story }: { storyId: string; story: Stand
 					isLive: live.isLive,
 					cachedAt: story.cachedAt,
 					lastRefreshFailure: story.lastRefreshFailure,
+					autoFix: story.autoFix,
 					isRefreshing: live.isRefreshing,
 					isUpdating: live.isUpdating,
 					onRefresh: live.handleRefreshData,

@@ -1,4 +1,5 @@
 import { redactSecrets } from '@nao/shared/secret-redaction';
+import { useQueryClient } from '@tanstack/react-query';
 import {
 	Activity,
 	CircleAlert,
@@ -12,9 +13,10 @@ import {
 	RotateCcw,
 	Save,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import type { StoryViewMode } from '@/components/side-panel/story-viewer.types';
+import type { StoryAutoFix } from '@/lib/story-auto-fix';
 import type { StoryDownloadOptions } from '@/components/story-download';
 import type {
 	CustomStoryElementSelection,
@@ -59,10 +61,15 @@ import { useTimeAgo } from '@/hooks/use-time-ago';
 import { cn } from '@/lib/utils';
 import { requestAsk } from '@/stores/ask-bar';
 
+const REFRESH_BANNER_CLASS_NAME =
+	'flex items-center gap-2 border-b border-amber-500/30 bg-amber-500/5 px-4 py-2 text-xs md:px-6';
+const REFRESH_BANNER_ICON_CLASS_NAME = 'size-3.5 shrink-0 text-amber-600 dark:text-amber-500';
+
 interface LiveControls {
 	isLive: boolean;
 	cachedAt?: string | Date | null;
 	lastRefreshFailure?: StoryRefreshFailure | null;
+	autoFix?: StoryAutoFix;
 	isRefreshing?: boolean;
 	canRefresh?: boolean;
 	isUpdating?: boolean;
@@ -217,8 +224,12 @@ export function StoryPageHeader({
 				</div>
 			</header>
 
-			{live?.lastRefreshFailure && (
-				<StoryRefreshFailureBanner failure={live.lastRefreshFailure} isRetrying={live.isRefreshing} />
+			{live && (
+				<StoryRefreshStatusBanner
+					failure={live.lastRefreshFailure}
+					autoFix={live.autoFix}
+					isRetrying={live.isRefreshing}
+				/>
 			)}
 			<StorySubHeader viewModeControls={viewModeControls} versionControls={versionControls} />
 			{movableStory && isFolderPickerOpen && (
@@ -574,31 +585,47 @@ export function LiveStoryTimestamp({ cachedAt }: { cachedAt: string | Date }) {
 	);
 }
 
-export function StoryRefreshFailureBanner({
+export function StoryRefreshStatusBanner({
 	failure,
+	autoFix,
 	isRetrying = false,
 }: {
-	failure: StoryRefreshFailure;
+	failure?: StoryRefreshFailure | null;
+	autoFix?: StoryAutoFix;
 	isRetrying?: boolean;
 }) {
+	useRefetchWhenAutoFixEnds(autoFix);
+
+	if (autoFix && !isRetrying) {
+		return (
+			<div role='status' className={REFRESH_BANNER_CLASS_NAME}>
+				<Loader2 className={cn(REFRESH_BANNER_ICON_CLASS_NAME, 'animate-spin')} />
+				<span className='min-w-0 flex-1 font-medium'>
+					{autoFix === 'fixing'
+						? 'Story refresh failed. nao is fixing it…'
+						: 'Story refresh failed. nao will start fixing it shortly…'}
+				</span>
+			</div>
+		);
+	}
+	return failure ? <StoryRefreshFailureBanner failure={failure} isRetrying={isRetrying} /> : null;
+}
+
+function StoryRefreshFailureBanner({ failure, isRetrying }: { failure: StoryRefreshFailure; isRetrying: boolean }) {
 	const failedAt = new Date(failure.failedAt);
 	const timeAgo = useTimeAgo(failedAt.getTime());
 
 	return (
-		<div
-			role={isRetrying ? 'status' : 'alert'}
-			className='flex items-start gap-2 border-b bg-destructive/10 px-4 py-2 text-xs text-destructive md:px-6'
-		>
+		<div role={isRetrying ? 'status' : 'alert'} className={REFRESH_BANNER_CLASS_NAME}>
 			{isRetrying ? (
-				<Loader2 className='mt-0.5 size-3.5 shrink-0 animate-spin' />
+				<Loader2 className={cn(REFRESH_BANNER_ICON_CLASS_NAME, 'animate-spin')} />
 			) : (
-				<CircleAlert className='mt-0.5 size-3.5 shrink-0' />
+				<CircleAlert className={REFRESH_BANNER_ICON_CLASS_NAME} />
 			)}
 			<div className='min-w-0 flex-1'>
-				<span className='font-medium'>
-					{isRetrying ? 'Retrying story refresh… Last attempt failed:' : 'Story refresh failed.'}
-				</span>{' '}
-				<span className='break-words'>{failure.errorMessage}</span>
+				<span className='font-medium' title={failure.errorMessage}>
+					{isRetrying ? 'Retrying story refresh…' : 'Story refresh failed.'}
+				</span>
 				<span className='ml-1 opacity-70' title={failedAt.toLocaleString()}>
 					{timeAgo.humanReadable}
 				</span>
@@ -613,4 +640,17 @@ export function StoryRefreshFailureBanner({
 			)}
 		</div>
 	);
+}
+
+/** The fix saved a new version and refreshed the story outside this page, so every query it shows may be stale. */
+function useRefetchWhenAutoFixEnds(autoFix: StoryAutoFix | undefined) {
+	const queryClient = useQueryClient();
+	const isRunning = Boolean(autoFix);
+	const wasRunningRef = useRef(isRunning);
+	useEffect(() => {
+		if (wasRunningRef.current && !isRunning) {
+			void queryClient.invalidateQueries();
+		}
+		wasRunningRef.current = isRunning;
+	}, [isRunning, queryClient]);
 }

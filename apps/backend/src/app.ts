@@ -52,12 +52,7 @@ import {
 	STORY_DELIVERY_JOB_NAME,
 	storyDeliveryHandler,
 } from './handlers/story-delivery.handler';
-import {
-	resolveStoryRefreshScope,
-	STORY_AUTO_FIX_JOB_NAME,
-	STORY_REFRESH_JOB_NAME,
-	storyRefreshHandler,
-} from './handlers/story-refresh.handler';
+import { resolveStoryRefreshScope, storyRefreshHandler } from './handlers/story-refresh.handler';
 import { STRIPE_WEBHOOK_PROCESS_JOB_NAME, stripeWebhookProcessHandler } from './handlers/stripe-webhook.handler';
 import { flushTelemetry, requestTracingEnabled } from './instrumentation';
 import { mcpServerRoutes } from './mcp/routes';
@@ -113,6 +108,7 @@ import { posthog, PostHogEvent } from './services/posthog';
 import { ensureRecurring, registerJob, startScheduler, stopScheduler } from './services/scheduler.service';
 import { slackService } from './services/slack';
 import { seedSlackConfigFromEnv } from './services/slack-env-seed';
+import { STORY_AUTO_FIX_JOB_NAME, STORY_REFRESH_JOB_NAME } from './services/story-refresh.service';
 import { validateCloudBillingConfiguration } from './services/stripe.service';
 import { startTestRunQueue } from './services/test-runner.service';
 import {

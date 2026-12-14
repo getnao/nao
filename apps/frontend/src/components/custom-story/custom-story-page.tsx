@@ -46,6 +46,7 @@ import { useRetryStaleStoryRefresh } from '@/hooks/use-retry-stale-story-refresh
 import { useCloseWhenUneditable, useStoryEditSession } from '@/hooks/use-story-edit-session';
 import { useStoryExitGuard } from '@/hooks/use-story-exit-guard';
 import { useTrackViewDuration } from '@/hooks/use-track-view-duration';
+import { pollWhileAutoFixing } from '@/lib/story-auto-fix';
 import { trpc, trpcClient } from '@/main';
 import { requestAsk, requestAskAboutCode } from '@/stores/ask-bar';
 
@@ -141,6 +142,7 @@ export function CustomStoryPreviewPage({ chatId, storySlug, authorName, isOwner 
 					isLive: live.isLive,
 					cachedAt: content?.cachedAt,
 					lastRefreshFailure: content?.lastRefreshFailure,
+					autoFix: content?.autoFix,
 					isRefreshing: live.isRefreshing,
 					isUpdating: live.isUpdating,
 					onRefresh: isOwner ? live.handleRefreshData : undefined,
@@ -267,12 +269,13 @@ export function CustomStoryPreviewPage({ chatId, storySlug, authorName, isOwner 
 /** A custom story of the user outside any chat: it renders from the rows saved with it and is edited in a new chat. */
 export function StandaloneCustomStoryPage({ storyId }: { storyId: string }) {
 	const versionNav = useStandaloneCustomStoryVersions(storyId);
-	const contentQuery = useQuery(
-		trpc.standaloneCustomStory.getVersion.queryOptions({
+	const contentQuery = useQuery({
+		...trpc.standaloneCustomStory.getVersion.queryOptions({
 			storyId,
 			versionNumber: versionNav.selectedVersion ?? undefined,
 		}),
-	);
+		refetchInterval: pollWhileAutoFixing,
+	});
 	const story = versionNav.storyQuery.data;
 	const content = contentQuery.data;
 	const versionNumber = content?.version.number;
@@ -330,6 +333,7 @@ export function StandaloneCustomStoryPage({ storyId }: { storyId: string }) {
 					isLive: live.isLive,
 					cachedAt: content?.cachedAt,
 					lastRefreshFailure: content?.lastRefreshFailure,
+					autoFix: content?.autoFix,
 					isRefreshing: live.isRefreshing,
 					isUpdating: live.isUpdating,
 					onRefresh: live.handleRefreshData,

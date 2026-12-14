@@ -29,7 +29,15 @@ describe('story queries', () => {
 		await cleanup();
 		await db.insert(user).values({ id: userId, name: 'Story Owner', email: 'story-queries@example.com' });
 		await db.insert(project).values({ id: projectId, name: 'Story Queries', type: 'local', path: '/tmp/story' });
-		await db.insert(story).values({ id: storyId, projectId, userId, slug: 'revenue', title: 'Revenue' });
+		await db.insert(story).values({
+			id: storyId,
+			projectId,
+			userId,
+			slug: 'revenue',
+			title: 'Revenue',
+			isLive: true,
+			autoFixRefreshFailures: true,
+		});
 	});
 
 	afterEach(cleanup);
@@ -53,5 +61,20 @@ describe('story queries', () => {
 		const jobs = await db.select().from(scheduledJob).where(eq(scheduledJob.name, FIX_JOB_NAME));
 		expect(stored.autoFixAttemptedAt !== null).toBe(isSaved);
 		expect(jobs).toHaveLength(isSaved ? 1 : 0);
+	});
+
+	it.each([
+		['two failures in the same streak', { isLive: true }, 1],
+		['auto-fix is off', { autoFixRefreshFailures: false }, 0],
+		['the story is not live', { isLive: false }, 0],
+		['the story is archived', { archivedAt: new Date() }, 0],
+	] as const)('queues at most one repair: %s', async (_label, settings, expected) => {
+		await db.update(story).set(settings).where(eq(story.id, storyId)).execute();
+		const fixJob = { name: FIX_JOB_NAME, payload: { storyId }, maxAttempts: 1 };
+
+		await Promise.all([recordStoryAutoFixAttempt(storyId, fixJob), recordStoryAutoFixAttempt(storyId, fixJob)]);
+
+		const jobs = await db.select().from(scheduledJob).where(eq(scheduledJob.name, FIX_JOB_NAME));
+		expect(jobs).toHaveLength(expected);
 	});
 });

@@ -35,6 +35,7 @@ import {
 import { compileSemanticQuery, type SemanticQuery } from './semantic-layer.service';
 import { assertStoryFiltersEnabled } from './story-filters';
 import { executeSavedStoryQueryWithInputs, executeStoryQueryWithInputs } from './story-query-inputs';
+import type { StoryAutoFixStatus } from './story-refresh.service';
 import { loadStorySqlQueries, type StoryQueryOrigin } from './story-sql-queries';
 
 export interface CustomStoryVersionView {
@@ -52,6 +53,8 @@ export interface CustomStoryVersionView {
 	isLive: boolean;
 	cachedAt: Date | null;
 	lastRefreshFailure: { errorMessage: string; failedAt: Date } | null;
+	/** Only owner views say whether nao is fixing the story. */
+	autoFix?: StoryAutoFixStatus;
 	/** The live story was never cached or its last refresh failed: its viewer refreshes it in the background. */
 	needsRefresh: boolean;
 	usesState: boolean;

@@ -49,11 +49,7 @@ vi.mock('../../src/utils/logger', () => ({
 }));
 
 import type { DBScheduledJob } from '../../src/db/abstractSchema';
-import {
-	runScheduledStoryRefresh,
-	STORY_AUTO_FIX_JOB_NAME,
-	storyRefreshHandler,
-} from '../../src/handlers/story-refresh.handler';
+import { runScheduledStoryRefresh, storyRefreshHandler } from '../../src/handlers/story-refresh.handler';
 
 const LIVE_STORY = {
 	id: 'story-1',
@@ -126,39 +122,26 @@ describe('scheduled Story refresh principal', () => {
 
 describe('automatic fix of a failed scheduled refresh', () => {
 	const lastAttempt = { attempts: 3, maxAttempts: 3 } as DBScheduledJob;
-	const attemptedAt = new Date('2026-12-01T00:00:00Z');
 
 	beforeEach(() => {
 		vi.clearAllMocks();
+		mocks.getStoryById.mockResolvedValue(LIVE_STORY);
 		mocks.startStoryRefreshActivity.mockResolvedValue({ id: 'activity-1' });
 		mocks.refreshStoryForActivity.mockRejectedValue(new Error('column "revenue" does not exist'));
+		mocks.recordStoryAutoFixAttempt.mockResolvedValue(undefined);
 	});
 
 	it.each([
-		['tries a fix on the last retry', {}, lastAttempt, true],
-		['waits for the last retry', {}, { attempts: 1, maxAttempts: 3 } as DBScheduledJob, false],
-		['stays off unless the owner turned it on', { autoFixRefreshFailures: false }, lastAttempt, false],
-		[
-			'tries only once until a successful refresh ends the failure streak',
-			{ autoFixAttemptedAt: attemptedAt },
-			lastAttempt,
-			false,
-		],
-	])('%s', async (_case, storyFields, job, expected) => {
-		mocks.getStoryById.mockResolvedValue({
-			...LIVE_STORY,
-			autoFixRefreshFailures: true,
-			autoFixAttemptedAt: null,
-			...storyFields,
-		});
-
+		['tries a fix on the last retry', lastAttempt, true],
+		['waits for the last retry', { attempts: 1, maxAttempts: 3 } as DBScheduledJob, false],
+	])('%s', async (_case, job, expected) => {
 		await expect(storyRefreshHandler({ storyId: 'story-1' }, job)).rejects.toThrow('revenue');
 
 		expect(mocks.recordStoryAutoFixAttempt).toHaveBeenCalledTimes(expected ? 1 : 0);
 		if (expected) {
 			expect(mocks.recordStoryAutoFixAttempt).toHaveBeenCalledWith('story-1', {
-				name: STORY_AUTO_FIX_JOB_NAME,
-				payload: { storyId: 'story-1', errorMessage: 'column "revenue" does not exist' },
+				name: 'story.auto_fix',
+				payload: { storyId: 'story-1', errorMessage: 'column "revenue" does not exist', trigger: 'schedule' },
 				maxAttempts: 1,
 			});
 		}

@@ -11,6 +11,7 @@ import {
 } from '../services/notification.service';
 import { enqueueOnce, type JobScope } from '../services/scheduler.service';
 import { warmStoryFilterOptionsByStoryId } from '../services/story-filter-options';
+import { enqueueStoryAutoFix } from '../services/story-refresh.service';
 import { logAnalyticsEvent } from '../utils/analytics-event';
 import { withKeyedLock } from '../utils/keyed-lock';
 import { logger } from '../utils/logger';
@@ -19,9 +20,6 @@ import {
 	recordDeliverySkippedByRefresh,
 	STORY_DELIVERY_JOB_NAME,
 } from './story-delivery.handler';
-
-export const STORY_REFRESH_JOB_NAME = 'story.refresh';
-export const STORY_AUTO_FIX_JOB_NAME = 'story.auto_fix';
 
 type StoryRefreshJobPayload = {
 	storyId?: string;
@@ -36,27 +34,10 @@ export async function storyRefreshHandler(payload: StoryRefreshJobPayload, job?:
 		await runScheduledStoryRefresh(storyId);
 	} catch (error) {
 		if (!job || job.attempts >= job.maxAttempts) {
-			await enqueueStoryAutoFix(storyId, error).catch((enqueueError) =>
-				logger.error(`Failed to enqueue the automatic fix of story ${storyId}: ${String(enqueueError)}`, {
-					source: 'system',
-				}),
-			);
+			await enqueueStoryAutoFix(storyId, error, 'schedule');
 		}
 		throw error;
 	}
-}
-
-/** Once per failure streak: any refresh that runs the story's queries successfully clears `autoFixAttemptedAt`. */
-async function enqueueStoryAutoFix(storyId: string, error: unknown): Promise<void> {
-	const story = await storyQueries.getStoryById(storyId);
-	if (!story?.autoFixRefreshFailures || !story.isLive || story.archivedAt || story.autoFixAttemptedAt) {
-		return;
-	}
-	await storyQueries.recordStoryAutoFixAttempt(storyId, {
-		name: STORY_AUTO_FIX_JOB_NAME,
-		payload: { storyId, errorMessage: error instanceof Error ? error.message : String(error) },
-		maxAttempts: 1,
-	});
 }
 
 export async function resolveStoryRefreshScope(payload: StoryRefreshJobPayload): Promise<JobScope> {

@@ -4,6 +4,7 @@ import type { CustomStoryViewerAccess } from '@nao/shared/story-app';
 import type { QueryDataMap } from '@/components/story-embeds';
 import type { StoryDraft } from '@/lib/story.utils';
 import { useThrottledValue } from '@/hooks/use-throttled-value';
+import { pollWhileAutoFixing } from '@/lib/story-auto-fix';
 import { trpc } from '@/main';
 
 const STORY_STREAM_THROTTLE_INTERVAL_MS = 120;
@@ -105,10 +106,12 @@ export const useStoryViewerContent = ({
 	const latestStoryQuery = useQuery({
 		...trpc.story.getLatest.queryOptions({ chatId, storySlug: resolvedStorySlug }),
 		enabled: !isReadonlyMode,
+		refetchInterval: pollWhileAutoFixing,
 	});
 	const queryData = latestStoryQuery.data?.queryData as QueryDataMap | null | undefined;
 	const cachedAt = latestStoryQuery.data?.cachedAt as string | null | undefined;
 	const lastRefreshFailure = latestStoryQuery.data?.lastRefreshFailure;
+	const autoFix = latestStoryQuery.data?.autoFix;
 	const needsRefresh = !isReadonlyMode && (latestStoryQuery.data?.needsRefresh ?? false);
 	const readonlyThemeQuery = useQuery({
 		...trpc.customStoryViewer.getTheme.queryOptions({
@@ -132,6 +135,7 @@ export const useStoryViewerContent = ({
 		queryData,
 		cachedAt,
 		lastRefreshFailure,
+		autoFix,
 		needsRefresh,
 		theme,
 		isLoading: latestStoryQuery.isLoading && storyCode === undefined,

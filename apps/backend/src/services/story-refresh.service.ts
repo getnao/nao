@@ -2,7 +2,6 @@ import { NO_CACHE_SCHEDULE } from '@nao/shared';
 import { TRPCError } from '@trpc/server';
 
 import type { DBStory } from '../db/abstractSchema';
-import { STORY_REFRESH_JOB_NAME } from '../handlers/story-refresh.handler';
 import * as activityQueries from '../queries/activity.queries';
 import * as scheduledJobQueries from '../queries/scheduled-job.queries';
 import * as storyQueries from '../queries/story.queries';
@@ -10,6 +9,7 @@ import * as storyDeliveryQueries from '../queries/story-delivery.queries';
 import { logAnalyticsEvent } from '../utils/analytics-event';
 import { withKeyedLock } from '../utils/keyed-lock';
 import { logger } from '../utils/logger';
+import type { CustomStoryVersionView } from './custom-story';
 import {
 	hasOnlyFrozenQueries,
 	listQueryIdsWithoutSql,
@@ -20,6 +20,11 @@ import { notifyStoryRefreshed, notifyStoryRefreshFailed } from './notification.s
 import { nextCronTick } from './scheduler.service';
 import { disableStoryDelivery, syncStoryDeliveryJob } from './story-delivery.service';
 import { copyMcpQueriesToStory } from './story-sql-queries';
+
+export const STORY_REFRESH_JOB_NAME = 'story.refresh';
+export const STORY_AUTO_FIX_JOB_NAME = 'story.auto_fix';
+export type StoryAutoFixTrigger = 'manual' | 'schedule';
+export type StoryAutoFixStatus = 'waiting' | 'fixing' | null;
 
 export interface StoryLiveSettings {
 	isLive: boolean;
@@ -133,6 +138,9 @@ export async function refreshStoryManually(
 			return { queryData, cachedAt: new Date() };
 		});
 	} catch (err) {
+		if (trigger === 'manual') {
+			await enqueueStoryAutoFix(story.id, err, trigger);
+		}
 		if (options.notifyFailure === false) {
 			throw err;
 		}
@@ -153,6 +161,37 @@ export async function refreshStoryManually(
 		});
 		throw err;
 	}
+}
+
+export async function enqueueStoryAutoFix(
+	storyId: string,
+	error: unknown,
+	trigger: StoryAutoFixTrigger,
+): Promise<void> {
+	try {
+		await storyQueries.recordStoryAutoFixAttempt(storyId, {
+			name: STORY_AUTO_FIX_JOB_NAME,
+			payload: { storyId, errorMessage: error instanceof Error ? error.message : String(error), trigger },
+			maxAttempts: 1,
+		});
+	} catch (enqueueError) {
+		logger.error(`Failed to enqueue the automatic fix of story ${storyId}: ${String(enqueueError)}`, {
+			source: 'system',
+		});
+	}
+}
+
+/** Its fix job waits while queued or deferred for a busy story chat, and runs until its check refresh ends. */
+export async function getStoryAutoFixStatus(storyId: string): Promise<StoryAutoFixStatus> {
+	const status = await scheduledJobQueries.getActiveStoryJobStatus(STORY_AUTO_FIX_JOB_NAME, storyId);
+	if (status === 'running') {
+		return 'fixing';
+	}
+	return status === 'pending' ? 'waiting' : null;
+}
+
+export async function withStoryAutoFixStatus(view: CustomStoryVersionView): Promise<CustomStoryVersionView> {
+	return { ...view, autoFix: view.isLive ? await getStoryAutoFixStatus(view.storyId) : null };
 }
 
 async function assertStoryCanGoLive(storyId: string): Promise<void> {

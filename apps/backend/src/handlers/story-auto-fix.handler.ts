@@ -13,7 +13,7 @@ import { mcpService } from '../services/mcp';
 import { notifyStoryAutoFix } from '../services/notification.service';
 import { DeferJobError } from '../services/scheduler.service';
 import { skillService } from '../services/skill';
-import { refreshStoryManually } from '../services/story-refresh.service';
+import { refreshStoryManually, type StoryAutoFixTrigger } from '../services/story-refresh.service';
 import { describeError } from '../utils/logger';
 
 const BUSY_CHAT_WAIT_MS = 30 * 60_000;
@@ -24,6 +24,7 @@ const INTERRUPTED_SUMMARY =
 type StoryAutoFixJobPayload = {
 	storyId?: string;
 	errorMessage?: string;
+	trigger?: StoryAutoFixTrigger;
 	/** Saved when the agent starts: a job reclaimed after a restart runs again whatever its `maxAttempts`. */
 	versionBeforeAgent?: number;
 };
@@ -35,6 +36,7 @@ interface StoryOwner {
 
 interface FixReport {
 	errorMessage: string;
+	trigger: StoryAutoFixTrigger;
 	versionBefore: number;
 	summary: string;
 }
@@ -44,15 +46,16 @@ export async function storyAutoFixHandler(payload: StoryAutoFixJobPayload, job?:
 		throw new Error('storyId and errorMessage are required.');
 	}
 	const errorMessage = redactSecrets(payload.errorMessage);
+	const failure = { errorMessage, trigger: payload.trigger ?? 'schedule' };
 	if (payload.versionBeforeAgent !== undefined) {
 		await reportInterruptedFix(payload.storyId, {
-			errorMessage,
+			...failure,
 			versionBefore: payload.versionBeforeAgent,
 			summary: INTERRUPTED_SUMMARY,
 		});
 		return;
 	}
-	await runStoryAutoFix(payload.storyId, errorMessage, job, (versionBefore) =>
+	await runStoryAutoFix(payload.storyId, failure, job, (versionBefore) =>
 		saveAgentStarted(job, payload, versionBefore),
 	);
 }
@@ -63,7 +66,7 @@ export async function storyAutoFixHandler(payload: StoryAutoFixJobPayload, job?:
  */
 async function runStoryAutoFix(
 	storyId: string,
-	errorMessage: string,
+	failure: Pick<FixReport, 'errorMessage' | 'trigger'>,
 	job: DBScheduledJob | undefined,
 	saveAgentStart: (versionBefore: number) => Promise<void>,
 ): Promise<void> {
@@ -80,14 +83,14 @@ async function runStoryAutoFix(
 		const model = await agentService.assertRunAvailable(owner.projectId, undefined, owner.ownerId);
 		versionBefore = await latestVersionNumber(story.id);
 		await saveAgentStart(versionBefore);
-		summary = await runFixAgent(story, owner, { chatId, model, errorMessage });
+		summary = await runFixAgent(owner, { chatId, model, prompt: buildFixPrompt(story, failure) });
 	} catch (error) {
 		if (error instanceof DeferJobError) {
 			throw error;
 		}
 		summary = `nao could not look into it: ${describeError(error)}`;
 	}
-	await reportFix(story, owner, { errorMessage, versionBefore, summary });
+	await reportFix(story, owner, { ...failure, versionBefore, summary });
 }
 
 /** The agent of a reclaimed job already ran, so the owner still learns what it changed instead of paying for another run. */
@@ -106,6 +109,7 @@ async function reportFix(story: DBStory, owner: StoryOwner, report: FixReport): 
 		storyId: story.id,
 		storyTitle: story.title,
 		errorMessage: report.errorMessage,
+		trigger: report.trigger,
 		outcome: savedNewVersion ? await verifyFix(story.id, owner) : 'not_fixed',
 		summary: report.summary,
 	});
@@ -153,20 +157,19 @@ function busyChatError(job: DBScheduledJob | undefined): Error {
 }
 
 async function runFixAgent(
-	story: DBStory,
 	owner: StoryOwner,
-	{ chatId, model, errorMessage }: { chatId: string; model: LlmSelectedModel; errorMessage: string },
+	{ chatId, model, prompt }: { chatId: string; model: LlmSelectedModel; prompt: string },
 ): Promise<string> {
 	await chatQueries.upsertMessage({
 		role: 'user',
-		parts: [{ type: 'text', text: buildFixPrompt(story, errorMessage) }],
+		parts: [{ type: 'text', text: prompt }],
 		chatId,
 		senderUserId: owner.ownerId,
 		source: storyAutoFixAgent.source,
 	});
 	const [chat] = await chatQueries.getChat(chatId);
 	if (!chat) {
-		throw new Error(`Chat ${chatId} of story ${story.id} not found.`);
+		throw new Error(`Chat ${chatId} for the automatic story fix was not found.`);
 	}
 
 	const agent = await agentService.create(
@@ -197,9 +200,12 @@ async function verifyFix(storyId: string, owner: StoryOwner): Promise<'fixed' | 
 	}
 }
 
-function buildFixPrompt(story: DBStory, errorMessage: string): string {
+function buildFixPrompt(
+	story: DBStory,
+	{ errorMessage, trigger }: Pick<FixReport, 'errorMessage' | 'trigger'>,
+): string {
 	return [
-		`The scheduled refresh of the live story "${story.title}" (id "${story.id}") failed with this error:`,
+		`The ${trigger === 'manual' ? 'manual' : 'scheduled'} refresh of the live story "${story.title}" (id "${story.id}") failed with this error:`,
 		errorMessage,
 		'',
 		'Nobody is watching this run. Fix the story yourself:',

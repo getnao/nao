@@ -194,6 +194,7 @@ export async function notifyStoryAutoFix(params: {
 	storyId: string;
 	storyTitle: string;
 	errorMessage: string;
+	trigger: 'manual' | 'schedule';
 	outcome: 'fixed' | 'still_failing' | 'not_fixed';
 	summary: string;
 }): Promise<void> {
@@ -201,7 +202,7 @@ export async function notifyStoryAutoFix(params: {
 		kind: 'story_refresh',
 		storyId: params.storyId,
 		status: params.outcome === 'fixed' ? 'refreshed' : 'failed',
-		trigger: 'schedule',
+		trigger: params.trigger,
 	};
 	const titles: Record<typeof params.outcome, string> = {
 		fixed: `nao fixed ${params.storyTitle}`,
@@ -213,7 +214,7 @@ export async function notifyStoryAutoFix(params: {
 		projectId: params.projectId,
 		category: 'story_refresh',
 		title: titles[params.outcome],
-		body: `The scheduled refresh failed: ${params.errorMessage}\n\n${params.summary}`,
+		body: `The ${params.trigger === 'manual' ? 'manual' : 'scheduled'} refresh failed: ${params.errorMessage}\n\n${params.summary}`,
 		linkUrl: storyPath(params.storyId),
 		ctaLabel: 'Open story',
 		payload,

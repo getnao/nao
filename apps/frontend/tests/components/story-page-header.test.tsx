@@ -121,19 +121,19 @@ describe('StoryPageHeader shared-story refresh control', () => {
 });
 
 describe('StoryPageHeader refresh failure banner', () => {
-	it('shows the refresh failure', () => {
+	it('shows the refresh failure without its full error', () => {
 		renderFailedStory(false);
 
-		expect(screen.getByRole('alert').textContent).toContain('Story refresh failed. No output generated.');
+		const alert = screen.getByRole('alert').textContent;
+		expect(alert).toContain('Story refresh failed.');
+		expect(alert).not.toContain('No output generated.');
 	});
 
 	it('announces the retry while a refresh is running', () => {
 		renderFailedStory(true);
 
 		expect(screen.queryByRole('alert')).toBeNull();
-		expect(screen.getByRole('status').textContent).toContain(
-			'Retrying story refresh… Last attempt failed: No output generated.',
-		);
+		expect(screen.getByRole('status').textContent).toContain('Retrying story refresh…');
 	});
 });
 

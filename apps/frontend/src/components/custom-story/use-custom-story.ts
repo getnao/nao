@@ -5,6 +5,7 @@ import type { DownloadFormat } from '@nao/shared/types';
 import type { CustomStoryFileSource } from '@/components/custom-story/story-data-options';
 import { useCustomStoryDownload } from '@/components/custom-story/use-custom-story-download';
 import { useChatActivity } from '@/hooks/use-chat-activity';
+import { pollWhileAutoFixing } from '@/lib/story-auto-fix';
 import { trpc, trpcClient } from '@/main';
 
 export function useCustomStory(chatId: string, storySlug: string) {
@@ -30,6 +31,7 @@ export function useCustomStory(chatId: string, storySlug: string) {
 	const contentQuery = useQuery({
 		...trpc.story.getCustomVersion.queryOptions({ chatId, storySlug, versionNumber: viewedVersion ?? undefined }),
 		enabled: viewedVersion !== null,
+		refetchInterval: pollWhileAutoFixing,
 	});
 	const olderVersionNumber = isViewingLatest ? undefined : (viewedVersion ?? undefined);
 	const dataSource = useMemo<CustomStoryFileSource>(

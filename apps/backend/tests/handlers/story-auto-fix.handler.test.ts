@@ -85,10 +85,10 @@ describe('automatic story fix', () => {
 	});
 
 	it.each([
-		['fixed', 2, null],
-		['still_failing', 2, new Error('still broken')],
-		['not_fixed', 1, null],
-	])('reports %s to the owner', async (outcome, versionAfter, refreshError) => {
+		['fixed', 2, null, 'manual'],
+		['still_failing', 2, new Error('still broken'), 'schedule'],
+		['not_fixed', 1, null, undefined],
+	] as const)('reports %s to the owner', async (outcome, versionAfter, refreshError, trigger) => {
 		mocks.getLatestVersionByStoryId.mockResolvedValue({ version: 1 });
 		mocks.streamToCompletion.mockImplementation(async () => {
 			mocks.getLatestVersionByStoryId.mockResolvedValue({ version: versionAfter });
@@ -98,13 +98,20 @@ describe('automatic story fix', () => {
 			mocks.refreshStoryManually.mockRejectedValue(refreshError);
 		}
 
-		await storyAutoFixHandler({ storyId: 'story-1', errorMessage: ERROR });
+		await storyAutoFixHandler({ storyId: 'story-1', errorMessage: ERROR, trigger });
 
 		expect(mocks.upsertMessage).toHaveBeenCalledWith(
 			expect.objectContaining({
 				chatId: 'chat-1',
 				source: 'storyAutoFix',
-				parts: [{ type: 'text', text: expect.stringContaining(ERROR) }],
+				parts: [
+					{
+						type: 'text',
+						text: expect.stringContaining(
+							`The ${trigger === 'manual' ? 'manual' : 'scheduled'} refresh of the live story "Revenue" (id "story-1") failed with this error:\n${ERROR}`,
+						),
+					},
+				],
 			}),
 		);
 		expect(mocks.refreshStoryManually).toHaveBeenCalledTimes(versionAfter > 1 ? 1 : 0);
@@ -114,6 +121,7 @@ describe('automatic story fix', () => {
 			storyId: 'story-1',
 			storyTitle: 'Revenue',
 			errorMessage: ERROR,
+			trigger: trigger ?? 'schedule',
 			outcome,
 			summary: 'Renamed revenue to total_revenue.',
 		});

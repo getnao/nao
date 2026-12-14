@@ -210,6 +210,7 @@ export function CustomStoryViewer({ chatId, storySlug }: CustomStoryViewerProps)
 				onClose={close}
 				cachedAt={content?.cachedAt}
 				lastRefreshFailure={content?.lastRefreshFailure}
+				autoFix={content?.autoFix}
 				onDownload={story.download}
 			/>
 

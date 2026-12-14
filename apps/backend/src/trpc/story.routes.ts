@@ -84,9 +84,11 @@ import { readStoryImages } from '../services/story-image';
 import { readCustomStoryMapBoundary } from '../services/story-map-boundary';
 import { listMostViewedStories } from '../services/story-reference';
 import {
+	getStoryAutoFixStatus,
 	refreshStoryManually,
 	unscheduleStoryRefreshJob,
 	updateStoryLiveSettings,
+	withStoryAutoFixStatus,
 } from '../services/story-refresh.service';
 import { assertCanManageStoryShare, type ShareActor } from '../services/story-share-settings.service';
 import {
@@ -402,8 +404,9 @@ export const storyRoutes = {
 		if (!story) {
 			throw new TRPCError({ code: 'NOT_FOUND', message: 'Story not found.' });
 		}
-		const [lastRefreshFailure, theme] = await Promise.all([
+		const [lastRefreshFailure, autoFix, theme] = await Promise.all([
 			activityQueries.getLatestStoryRefreshFailure(input.storyId),
+			getStoryAutoFixStatus(input.storyId),
 			getActiveThemeForStory(input.storyId),
 		]);
 
@@ -430,6 +433,7 @@ export const storyRoutes = {
 			cachedAt: storyData.cachedAt,
 			needsRefresh: storyData.needsRefresh ?? false,
 			lastRefreshFailure,
+			autoFix,
 			theme,
 		};
 	}),
@@ -501,8 +505,9 @@ export const storyRoutes = {
 			if (!version) {
 				throw new TRPCError({ code: 'NOT_FOUND', message: 'Story not found.' });
 			}
-			const [lastRefreshFailure, theme] = await Promise.all([
+			const [lastRefreshFailure, autoFix, theme] = await Promise.all([
 				activityQueries.getLatestStoryRefreshFailure(version.storyId),
+				getStoryAutoFixStatus(version.storyId),
 				getActiveThemeForStory(version.storyId),
 			]);
 			const { queryData, cachedAt, code, needsRefresh } = await getStoryQueryData(
@@ -512,8 +517,7 @@ export const storyRoutes = {
 				version.isLive,
 				version.cacheSchedule,
 				{
-					deferRefresh: ctx.isChatOwner && lastRefreshFailure !== null,
-					deferFirstRefresh: ctx.isChatOwner,
+					deferRefresh: ctx.isChatOwner,
 					viewerUserId: ctx.isChatOwner ? ctx.user.id : undefined,
 				},
 			);
@@ -537,6 +541,7 @@ export const storyRoutes = {
 				queryData,
 				cachedAt,
 				lastRefreshFailure,
+				autoFix,
 				needsRefresh: needsRefresh ?? false,
 				theme,
 			};
@@ -607,7 +612,9 @@ export const storyRoutes = {
 		)
 		.query(async ({ input }) => {
 			try {
-				return await getCustomStoryVersion(input.chatId, input.storySlug, input.versionNumber);
+				return await withStoryAutoFixStatus(
+					await getCustomStoryVersion(input.chatId, input.storySlug, input.versionNumber),
+				);
 			} catch (error) {
 				throw toCustomStoryTrpcError(error);
 			}

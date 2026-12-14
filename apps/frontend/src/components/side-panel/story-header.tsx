@@ -18,6 +18,7 @@ import type { ShareSource } from '@nao/shared/types';
 import type { StorySummary } from '@/lib/story.utils';
 import type { StoryViewMode } from './story-viewer.types';
 import type { StoryRefreshFailure } from '@/components/story-page-header';
+import type { StoryAutoFix } from '@/lib/story-auto-fix';
 import type { StoryDownloadOptions } from '@/components/story-download';
 import type {
 	CustomStoryElementSelection,
@@ -62,7 +63,7 @@ import {
 	DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { SwitchIndicator } from '@/components/ui/switch';
-import { LiveStoryTimestamp, StoryRefreshButton, StoryRefreshFailureBanner } from '@/components/story-page-header';
+import { LiveStoryTimestamp, StoryRefreshButton, StoryRefreshStatusBanner } from '@/components/story-page-header';
 import { cn } from '@/lib/utils';
 
 interface StoryViewModeControls {
@@ -108,6 +109,7 @@ interface StoryHeaderBaseProps {
 	isCodeValid?: boolean;
 	cachedAt?: string | Date | null;
 	lastRefreshFailure?: StoryRefreshFailure | null;
+	autoFix?: StoryAutoFix;
 	onDownload?: StoryDownloadOptions['onDownload'];
 }
 
@@ -163,6 +165,7 @@ export const StoryHeader = memo(function StoryHeader({
 	isCodeValid = true,
 	cachedAt,
 	lastRefreshFailure,
+	autoFix,
 	onDownload,
 	...viewModeControls
 }: StoryHeaderProps) {
@@ -439,7 +442,7 @@ export const StoryHeader = memo(function StoryHeader({
 				</div>
 			)}
 
-			{lastRefreshFailure && <StoryRefreshFailureBanner failure={lastRefreshFailure} isRetrying={isRefreshing} />}
+			<StoryRefreshStatusBanner failure={lastRefreshFailure} autoFix={autoFix} isRetrying={isRefreshing} />
 			{customUnsaved ? (
 				<CustomStoryUnsavedFilesBar unsavedFiles={customUnsaved} />
 			) : (
