@@ -21,7 +21,7 @@ const {
 	resolvedStoryQuery: {
 		data: undefined as { isOwner: boolean; isArchived: boolean; projectId: string } | undefined,
 	},
-	autoFixStatusQuery: { data: null as 'waiting' | 'fixing' | null },
+	autoFixStatusQuery: { data: null as 'waiting' | 'fixing' | null, refetch: vi.fn() },
 	movableStory: { value: undefined as { storyId: string; isOwner: boolean } | undefined },
 	submitStoryFeedback: vi.fn(),
 	archiveStory: vi.fn(),
@@ -35,7 +35,7 @@ vi.mock('@tanstack/react-query', () => ({
 			return resolvedStoryQuery;
 		}
 		if (queryKey === 'story.getAutoFixStatus') {
-			return { data: autoFixStatusQuery.data };
+			return autoFixStatusQuery;
 		}
 		if (queryKey === 'project.getCurrent') {
 			return { data: { id: 'project-1' } };
@@ -98,7 +98,8 @@ vi.mock('@/main', () => ({
 				queryOptions: () => ({ queryKey: 'story.resolve' }),
 			},
 			getAutoFixStatus: {
-				queryOptions: () => ({ queryKey: 'story.getAutoFixStatus' }),
+				queryOptions: (input: unknown) =>
+					typeof input === 'symbol' ? { queryKey: 'skipped' } : { queryKey: 'story.getAutoFixStatus' },
 			},
 			archiveShared: {
 				mutationOptions: () => ({ procedure: 'archiveShared' }),
@@ -162,10 +163,7 @@ describe('StoryPageHeader refresh failure banner', () => {
 					<StoryPageHeader
 						title='Revenue'
 						storyId='story-1'
-						live={{
-							isLive: true,
-							lastRefreshFailure: { errorMessage: 'No output generated.', failedAt: new Date() },
-						}}
+						live={{ isLive: true, lastRefreshFailure: null }}
 						viewModeControls={{
 							viewMode: 'app',
 							onViewModeChange: vi.fn(),
@@ -185,6 +183,25 @@ describe('StoryPageHeader refresh failure banner', () => {
 		rerender(renderFixedStory(null, 0));
 		expect(queryClient.invalidateQueries).toHaveBeenCalledOnce();
 		autoFixStatusQuery.data = null;
+	});
+
+	it('checks for an automatic fix again when a new refresh failure arrives', () => {
+		autoFixStatusQuery.refetch.mockClear();
+		const renderFailure = (failedAt: string) => (
+			<TooltipProvider>
+				<StoryPageHeader
+					title='Revenue'
+					storyId='story-1'
+					live={{ isLive: true, lastRefreshFailure: { errorMessage: 'No output generated.', failedAt } }}
+				/>
+			</TooltipProvider>
+		);
+		const { rerender } = render(renderFailure('2026-12-14T10:00:00Z'));
+		rerender(renderFailure('2026-12-14T10:00:00Z'));
+		expect(autoFixStatusQuery.refetch).not.toHaveBeenCalled();
+
+		rerender(renderFailure('2026-12-14T10:05:00Z'));
+		expect(autoFixStatusQuery.refetch).toHaveBeenCalledOnce();
 	});
 });
 

@@ -62,6 +62,7 @@ import { trpc } from '@/main';
 import { requestAsk } from '@/stores/ask-bar';
 
 const AUTO_FIX_POLL_INTERVAL_MS = 5_000;
+const FAILED_STORY_POLL_INTERVAL_MS = 30_000;
 const REFRESH_BANNER_CLASS_NAME =
 	'flex items-center gap-2 border-b border-amber-500/30 bg-amber-500/5 px-4 py-2 text-xs md:px-6';
 const REFRESH_BANNER_ICON_CLASS_NAME = 'size-3.5 shrink-0 text-amber-600 dark:text-amber-500';
@@ -607,7 +608,7 @@ export function StoryRefreshStatusBanner({
 	isRetrying?: boolean;
 	hasUnsavedEdits?: boolean;
 }) {
-	const autoFix = useStoryAutoFixStatus(failure ? storyId : null);
+	const autoFix = useStoryAutoFixStatus(storyId, failure ? new Date(failure.failedAt).getTime() : null);
 	useRefetchWhenAutoFixEnds(autoFix, hasUnsavedEdits);
 
 	if (autoFix && !isRetrying) {
@@ -656,12 +657,26 @@ function StoryRefreshFailureBanner({ failure, isRetrying }: { failure: StoryRefr
 	);
 }
 
-/** Only a failed refresh can start a fix, so a healthy story never asks; a running fix is polled until it ends. */
-function useStoryAutoFixStatus(storyId: string | null | undefined) {
-	const { data } = useQuery({
+/**
+ * A fix keeps running after its new version hides the failure, so the status is read whatever the page shows.
+ * A shown failure can still queue a fix, after a later scheduled retry fails too, so it is checked again meanwhile.
+ */
+function useStoryAutoFixStatus(storyId: string | null | undefined, failedAt: number | null) {
+	const { data, refetch } = useQuery({
 		...trpc.story.getAutoFixStatus.queryOptions(storyId ? { storyId } : skipToken),
-		refetchInterval: (query) => (query.state.data ? AUTO_FIX_POLL_INTERVAL_MS : false),
+		refetchInterval: (query) =>
+			query.state.data ? AUTO_FIX_POLL_INTERVAL_MS : failedAt !== null ? FAILED_STORY_POLL_INTERVAL_MS : false,
 	});
+	const seenFailedAtRef = useRef(failedAt);
+	useEffect(() => {
+		if (failedAt === seenFailedAtRef.current) {
+			return;
+		}
+		seenFailedAtRef.current = failedAt;
+		if (failedAt !== null && storyId) {
+			void refetch();
+		}
+	}, [failedAt, storyId, refetch]);
 	return data ?? null;
 }
 
