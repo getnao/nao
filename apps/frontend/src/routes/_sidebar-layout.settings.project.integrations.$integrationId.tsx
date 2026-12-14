@@ -78,6 +78,7 @@ function IntegrationDetailPage() {
 			} else {
 				const messages: Record<string, string> = {
 					unauthorized: 'Please sign in to nao and try connecting Slack again.',
+					two_factor_required: 'Set up two-factor authentication before connecting Slack.',
 					missing_project: 'No project was selected for this Slack connection.',
 					forbidden: 'Only project administrators can connect Slack.',
 					manual_connection_exists:

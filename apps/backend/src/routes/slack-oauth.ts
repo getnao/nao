@@ -19,6 +19,9 @@ export async function slackOAuthRoutes(app: App): Promise<void> {
 		if (!session?.user) {
 			return reply.redirect('/settings/project/integrations/slack?slack=unauthorized');
 		}
+		if (session.twoFactorSetupRequired) {
+			return reply.redirect('/settings/project/integrations/slack?slack=two_factor_required');
+		}
 
 		request.actorUserId = session.user.id;
 		const { projectId } = request.query as { projectId?: string };
@@ -59,6 +62,9 @@ export async function slackOAuthRoutes(app: App): Promise<void> {
 		const session = await getSession(convertHeaders(request.headers));
 		if (!session?.user) {
 			return reply.redirect('/settings/project/integrations/slack?slack=unauthorized');
+		}
+		if (session.twoFactorSetupRequired) {
+			return reply.redirect('/settings/project/integrations/slack?slack=two_factor_required');
 		}
 
 		request.actorUserId = session.user.id;

@@ -62,6 +62,15 @@ describe('Slack OAuth routes', () => {
 		expect(mocks.getUserRoleInProject).not.toHaveBeenCalled();
 	});
 
+	it('requires two-factor setup before starting installation', async () => {
+		mocks.getSession.mockResolvedValue({ ...SESSION, twoFactorSetupRequired: true });
+
+		const response = await installHandler()(request({ projectId: 'project-1' }), reply());
+
+		expect(response.redirectUrl).toContain('slack=two_factor_required');
+		expect(mocks.getUserRoleInProject).not.toHaveBeenCalled();
+	});
+
 	it('only lets project admins start installation', async () => {
 		mocks.getSession.mockResolvedValue(SESSION);
 		mocks.getUserRoleInProject.mockResolvedValue('user');
@@ -210,6 +219,16 @@ describe('Slack OAuth routes', () => {
 		expect(response.redirectUrl).toContain('slack=error');
 		expect(mocks.exchangeCode).not.toHaveBeenCalled();
 		expect(mocks.installWorkspace).not.toHaveBeenCalled();
+	});
+
+	it('requires two-factor setup before completing a callback', async () => {
+		mocks.getSession.mockResolvedValue({ ...SESSION, twoFactorSetupRequired: true });
+
+		const response = await callbackHandler()(request({ code: 'temporary-code', state: 'signed-state' }), reply());
+
+		expect(response.redirectUrl).toContain('slack=two_factor_required');
+		expect(mocks.verifyState).not.toHaveBeenCalled();
+		expect(mocks.exchangeCode).not.toHaveBeenCalled();
 	});
 });
 
