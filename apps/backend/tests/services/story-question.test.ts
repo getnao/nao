@@ -1,6 +1,6 @@
 import '../../src/env';
 
-import type { story } from '@nao/shared/tools';
+import { LOCAL_DATABASE_ID, type story } from '@nao/shared/tools';
 import type { Tool } from 'ai';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -276,6 +276,38 @@ describe('quick questions on a story', () => {
 		expect(output).toMatchObject({ success: true });
 		expect(await getLatestSqlQueriesByIds(ORIGIN_CHAT_ID, new Set(['query_same_turn']))).toMatchObject({
 			query_same_turn: { sqlQuery: 'select city from customers' },
+		});
+	});
+
+	it('copies the queries a local query reads to the story chat, so it can refresh there', async () => {
+		const linkedStory = await resolveLinkedStory({
+			userId: OWNER_ID,
+			projectId: PROJECT_ID,
+			forkMetadata: questionMetadata(),
+		});
+		await insertQuery(QUESTION_CHAT_ID, 'query_upstream', 'select region from orders');
+		const queryResults: ToolContext['queryResults'] = new Map([
+			[
+				'query_local',
+				{
+					columns: ['region'],
+					data: [{ region: 'EU' }],
+					sqlQuery: 'select region from query_upstream',
+					databaseId: LOCAL_DATABASE_ID,
+				},
+			],
+		]);
+
+		await runStoryTool(
+			{ action: 'replace', id: STORY_ID, code: `${ORIGINAL_CODE}<table query_id="query_local" />\n` },
+			{ chatId: QUESTION_CHAT_ID, userId: OWNER_ID, linkedStory, queryResults },
+		);
+
+		expect(
+			await getLatestSqlQueriesByIds(ORIGIN_CHAT_ID, new Set(['query_local', 'query_upstream'])),
+		).toMatchObject({
+			query_local: { sqlQuery: 'select region from query_upstream', databaseId: LOCAL_DATABASE_ID },
+			query_upstream: { sqlQuery: 'select region from orders' },
 		});
 	});
 
