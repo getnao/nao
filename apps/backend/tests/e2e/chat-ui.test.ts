@@ -152,6 +152,24 @@ describe('sharing', () => {
 	});
 });
 
+describe('overview', () => {
+	it('moves its section menu to a right-click made while the menu is open', async () => {
+		const { page } = browser;
+		await openNewChat(page);
+		const overview = await page.$('[aria-label^="Overview"]');
+		const box = await overview?.boundingBox();
+		if (!box) {
+			throw new Error('Overview pill did not render');
+		}
+
+		const y = box.y + box.height / 2;
+		for (const x of [box.x + 8, box.x + box.width - 8]) {
+			await page.mouse.click(x, y, { button: 'right' });
+			await waitForMenuAt(page, x, y);
+		}
+	});
+});
+
 async function openNewChat(page: Page): Promise<string> {
 	const { chatId } = await ownerClient.ask({ text: 'A private question' });
 	await signInThroughLoginPage(page, stack.server.baseUrl, owner);
@@ -190,6 +208,23 @@ async function waitForSelectedTitle(page: Page): Promise<void> {
 		},
 		{},
 		GENERATED_TITLE,
+	);
+}
+
+async function waitForMenuAt(page: Page, x: number, y: number): Promise<void> {
+	await page.waitForFunction(
+		(pointerX, pointerY) => {
+			const menu = document.querySelector('[role="menu"][data-state="open"]');
+			if (!menu) {
+				return false;
+			}
+			const { left, right, top } = menu.getBoundingClientRect();
+			const sideGap = Math.min(Math.abs(left - pointerX), Math.abs(right - pointerX));
+			return sideGap <= 4 && Math.abs(top - pointerY) <= 4;
+		},
+		{ timeout: 5_000 },
+		x,
+		y,
 	);
 }
 
