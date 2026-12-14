@@ -8,7 +8,7 @@ import {
 	type Segment,
 	splitCodeIntoSegments,
 } from '@nao/shared/story-segments';
-import { formatCellValue, formatColumnLabel } from '@nao/shared/story-table-utils';
+import { selectedTableToMarkdown } from '@nao/shared/story-table-utils';
 import { flattenStoryTabs } from '@nao/shared/story-tabs';
 import type { StoryThemePair } from '@nao/shared/story-theme';
 
@@ -68,12 +68,7 @@ function tableToMarkdown(table: ParsedTableBlock, { queryData, dateFormat }: Mar
 		return joinBlocks(formatSectionTitle(table.title), '_Table data unavailable._');
 	}
 	const rows = query.data as Record<string, unknown>[];
-	const lines = [
-		markdownTableRow(query.columns.map(formatColumnLabel)),
-		markdownTableRow(query.columns.map(() => '---')),
-		...rows.map((row) => markdownTableRow(query.columns.map((column) => formatCellValue(row[column], dateFormat)))),
-	];
-	return joinBlocks(formatSectionTitle(table.title), lines.join('\n'));
+	return joinBlocks(formatSectionTitle(table.title), selectedTableToMarkdown(table, query.columns, rows, dateFormat));
 }
 
 function kpiToMarkdown(chart: ParsedChartBlock, context: MarkdownContext): string {
@@ -112,14 +107,6 @@ async function publishImage(png: Buffer): Promise<string> {
 	const hash = createHash('sha256').update(data).digest('hex');
 	const imageId = await saveChart(`${IMAGE_KEY_PREFIX}${hash}`, data);
 	return new URL(`/c/story/${imageId}.png`, env.BETTER_AUTH_URL).toString();
-}
-
-function markdownTableRow(values: string[]): string {
-	return `| ${values.map(escapeTableCell).join(' | ')} |`;
-}
-
-function escapeTableCell(value: string): string {
-	return escapeText(value).replace(/\|/g, '\\|');
 }
 
 /** Query values and labels are literal text: their asterisks, brackets or tags must not turn into formatting. */

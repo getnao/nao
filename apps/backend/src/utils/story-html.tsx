@@ -75,7 +75,7 @@ import {
 	mapBlockToInput,
 	splitCodeIntoSegments,
 } from '@nao/shared/story-segments';
-import { formatCellValue, isNumericColumn } from '@nao/shared/story-table-utils';
+import { formatCellValue, formatColumnLabel, isNumericColumn, selectTableData } from '@nao/shared/story-table-utils';
 import { flattenStoryTabs } from '@nao/shared/story-tabs';
 import type { StoryThemePair } from '@nao/shared/story-theme';
 import type { displayChart, displayMap } from '@nao/shared/tools';
@@ -861,8 +861,7 @@ function TableBlock({ table, queryData }: { table: ParsedTableBlock; queryData: 
 		return <Placeholder label={table.title || 'Table'} message='Data unavailable' />;
 	}
 
-	const { columns } = qd;
-	const allRows = qd.data as Record<string, unknown>[];
+	const { columns, rows: allRows } = selectTableData(table, qd.columns, qd.data as Record<string, unknown>[]);
 	const truncated = allRows.length > MAX_TABLE_ROWS;
 	const rows = truncated ? allRows.slice(0, MAX_TABLE_ROWS) : allRows;
 	const numericCols = new Set(columns.filter((c) => isNumericColumn(allRows, c)));
@@ -907,7 +906,7 @@ function TableBlock({ table, queryData }: { table: ParsedTableBlock; queryData: 
 						<tr>
 							{columns.map((col) => (
 								<th key={col} style={thStyle(col)}>
-									{col}
+									{formatColumnLabel(col)}
 								</th>
 							))}
 						</tr>

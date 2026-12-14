@@ -369,6 +369,24 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 		keywords: ['2fa', 'mfa', 'otp', 'totp', 'authenticator', 'email code', 'enforce', 'mandatory', 'security'],
 		orgAdminOnly: true,
 	},
+	{
+		page: '/settings/organization/wrapped',
+		pageLabel: 'Wrapped',
+		section: 'Availability',
+		title: 'Show Wrapped to members',
+		description: 'Turn the yearly Wrapped story on or off for every member (Enterprise).',
+		keywords: ['wrapped', 'year in review', 'recap', 'story', 'enterprise'],
+		orgAdminOnly: true,
+	},
+	{
+		page: '/settings/organization/wrapped',
+		pageLabel: 'Wrapped',
+		section: "Members' Wrapped",
+		title: "Members' Wrapped",
+		description: "Generate the yearly Wrapped and watch each member's.",
+		keywords: ['wrapped', 'year in review', 'recap', 'members', 'generate'],
+		orgAdminOnly: true,
+	},
 
 	// ── Project Settings ─────────────────────────────────────
 	{

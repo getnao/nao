@@ -1,4 +1,5 @@
 import { pluralize, stripAssistantTags } from '@nao/shared';
+import { type ParsedTableBlock, replaceTableTagLines } from '@nao/shared/story-segments';
 import { z } from 'zod';
 
 import { Block, CodeBlock, ListItem, renderToMarkdown, Span, TitledList, XML } from '../../lib/markdown';
@@ -224,7 +225,7 @@ function toPastMessage(message: UIMessage): PastMessage[] {
 	if (message.role !== 'user' && message.role !== 'assistant') {
 		return [];
 	}
-	const text = stripAssistantTags(joinAllTextParts(message, '\n\n'));
+	const text = stripAssistantTags(replaceTableTagLines(joinAllTextParts(message, '\n\n'), describeQueryTable));
 	const pastMessage: PastMessage = {
 		role: message.role,
 		text: text ? truncateMiddle(text, MAX_TEXT_CHARS, TRUNCATION_MARK) : null,
@@ -233,6 +234,10 @@ function toPastMessage(message: UIMessage): PastMessage[] {
 	};
 	const hasContent = pastMessage.text !== null || pastMessage.queries.length > 0 || pastMessage.charts.length > 0;
 	return hasContent ? [pastMessage] : [];
+}
+
+function describeQueryTable(table: ParsedTableBlock): string {
+	return `[Table${table.title ? ` "${table.title}"` : ''} of ${table.queryId}]`;
 }
 
 function toPastQuery(part: UIMessagePart): PastQuery[] {

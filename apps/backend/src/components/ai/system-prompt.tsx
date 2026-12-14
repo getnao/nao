@@ -86,6 +86,8 @@ type SystemPromptOptions = {
 	dbtChartsEnabled?: boolean;
 	/** True when the agent can turn the user's stories live through nao's internal MCP server. */
 	canMakeStoriesLive?: boolean;
+	/** True when the answer is read in the web app, which draws `<table query_id>` tags from query results. */
+	queryTablesEnabled?: boolean;
 };
 
 export const MEMORY_TOKEN_LIMIT = 1000;
@@ -122,6 +124,7 @@ export function SystemPrompt({
 		customStoriesEnabled = false,
 		dbtChartsEnabled = false,
 		canMakeStoriesLive = false,
+		queryTablesEnabled = false,
 	} = options;
 	const hasTool = (name: string) => !toolNames || toolNames.includes(name);
 	const hasStoryLibrary = hasTool('list') && hasTool('read');
@@ -315,6 +318,17 @@ export function SystemPrompt({
 					Use "mixed" to show multiple metrics on different scales in one chart: give each series its own
 					"series_type" and "y_axis".
 				</ListItem>
+				{queryTablesEnabled && (
+					<ListItem>
+						To show rows of a query result in your answer, write{' '}
+						<Bold>
+							{'<table query_id="query_ab12cd34" title="…" columns="region, revenue" limit="10" />'}
+						</Bold>{' '}
+						on its own line: the app draws it from the result and lets the user see its SQL.{' '}
+						<Bold>Never copy query results into a Markdown table.</Bold> columns (result column names, in
+						order) and limit (first rows) are optional; sort, filter and rename columns in SQL.
+					</ListItem>
+				)}
 				<ListItem>
 					Use the <Bold>display_chart</Bold> tool with <Bold>{'chart_type: "table"'}</Bold> to present a table
 					from a previous execute_sql result with <Bold>conditional formatting</Bold> on specific columns.

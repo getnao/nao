@@ -1,3 +1,4 @@
+import { wrappedRoutes } from '../wrapped/wrapped.routes';
 import { accountRoutes } from './account.routes';
 import { analyticsEventRoutes } from './analytics-event.routes';
 import { apiKeyRoutes } from './api-key.routes';
@@ -96,6 +97,7 @@ export const trpcRouter = router({
 	usage: usageRoutes,
 	user: userRoutes,
 	userGroup: userGroupRoutes,
+	wrapped: wrappedRoutes,
 	memory: memoryRoutes,
 	notification: notificationRoutes,
 	onboarding: onboardingRoutes,

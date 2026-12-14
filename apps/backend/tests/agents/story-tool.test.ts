@@ -84,6 +84,34 @@ describe('story create', () => {
 		);
 	});
 
+	it('tells the agent how many Markdown tables are not linked to a query, outside code', async () => {
+		const code = [
+			'| Region | Revenue |',
+			'| --- | ---: |',
+			'| EU | 3 |',
+			'',
+			'```',
+			'| a |',
+			'|---|',
+			'```',
+			'',
+			'<table query_id="query_1" />',
+		].join('\n');
+
+		const output = await createStory('Unlinked tables', code);
+
+		expect(output).toMatchObject({ success: true, unlinked_tables: 1 });
+		expect(renderToMarkdown(StoryOutput({ output: output as StoryModelOutput }))).toContain(
+			'holds 1 Markdown table(s) not linked to a query',
+		);
+	});
+
+	it('reports no unlinked table for a story drawn from queries', async () => {
+		const output = await createStory('Linked tables', '# Revenue\n\n---\n\n<table query_id="query_1" />');
+
+		expect(output).not.toHaveProperty('unlinked_tables');
+	});
+
 	it('tells the agent when the boards of a saved story could not be checked', async () => {
 		vi.spyOn(dbtCharts, 'reportStoryBoards').mockRejectedValue(new Error('fetch failed'));
 

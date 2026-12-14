@@ -67,6 +67,13 @@ export function StoryOutput({ output }: { output: StoryModelOutput }) {
 					</List>
 				</Block>
 			)}
+			{output.unlinked_tables && (
+				<Block>
+					<Span>
+						{`This story holds ${output.unlinked_tables} Markdown table(s) not linked to a query, so readers cannot see the SQL behind them. If they show query results, offer to replace them with <table query_id="..." /> blocks: reuse a query of this conversation only when its columns clearly match the table, otherwise run execute_sql again and say the numbers may have changed. Keep tables that are not query data.`}
+					</Span>
+				</Block>
+			)}
 			{output.board_reports?.map((report, index) => (
 				<Block key={index}>
 					<Span>
