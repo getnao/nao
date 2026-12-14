@@ -37,6 +37,7 @@ import {
 } from '@/lib/ai';
 import { useSession } from '@/lib/auth-client';
 import { createLocalStorage } from '@/lib/local-storage';
+import { fetchHeldOnPageUnload } from '@/lib/page-unload';
 import { trpc } from '@/main';
 import { useChatQuery, useSetChat } from '@/queries/use-chat-query';
 import { agentService } from '@/services/agents';
@@ -262,6 +263,7 @@ export const useAgent = ({
 		const newAgent = new Agent<UIMessage>({
 			transport: new DefaultChatTransport({
 				api: '/api/agent',
+				fetch: fetchHeldOnPageUnload as typeof fetch,
 				prepareReconnectToStreamRequest: () => ({
 					api: `/api/agent/${agentId}/stream`,
 					headers: getProjectRequestHeaders(),
