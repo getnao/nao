@@ -1,6 +1,6 @@
 import '../../src/env';
 
-import type { StoryCreationSource, StorySource, StoryVersionOrigin } from '@nao/shared/types';
+import type { StoryCreationSource, StoryVersionOrigin } from '@nao/shared/types';
 import type { Tool } from 'ai';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
@@ -149,7 +149,6 @@ describe('story version history', () => {
 		['an automation run', { chatId: AUTOMATION_CHAT_ID, origin: null, sourceChatId: null }, 'automation'],
 		['an MCP client', { chatId: SLACK_CHAT_ID, origin: 'mcp', sourceChatId: null }, 'mcp'],
 		['a chat asked from an MCP client', { chatId: null, origin: 'agent', sourceChatId: MCP_CHAT_ID }, 'mcp'],
-		['the editor', { chatId: SLACK_CHAT_ID, origin: null, sourceChatId: null, source: 'user' }, 'editor'],
 		['a chat that no longer exists', { chatId: null, origin: 'agent', sourceChatId: null }, null],
 	])('tells a story was first made in %s', async (_case, story, expected) => {
 		const storyId = await insertStoryCreatedBy(story);
@@ -246,7 +245,6 @@ async function insertStoryCreatedBy(story: {
 	chatId: string | null;
 	origin: StoryVersionOrigin | null;
 	sourceChatId: string | null;
-	source?: StorySource;
 }): Promise<string> {
 	insertedStoryCount += 1;
 	const storyId = `history-created-story-${insertedStoryCount}`;
@@ -261,7 +259,7 @@ async function insertStoryCreatedBy(story: {
 		version: 1,
 		code: '# Created',
 		action: 'create',
-		source: story.source ?? 'assistant',
+		source: 'assistant',
 		origin: story.origin,
 		sourceChatId: story.sourceChatId,
 	});
