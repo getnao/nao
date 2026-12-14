@@ -89,17 +89,17 @@ describe('previewInlinePage', () => {
 		{ withScreenshot: true, screenshot: Buffer.from('jpeg').toString('base64') },
 		{ withScreenshot: false, screenshot: undefined },
 	])(
-		'keeps the screenshot until the run of its chat ends when withScreenshot is $withScreenshot',
+		'keeps the screenshot until the run that took it ends when withScreenshot is $withScreenshot',
 		async ({ withScreenshot, screenshot }) => {
-			const { preview_id } = await previewInlinePage(PAGE, createToolContext({ chatId: 'chat-1' }), {
+			const { preview_id } = await previewInlinePage(PAGE, createToolContext({ usageRunId: 'run-2' }), {
 				withScreenshot,
 			});
 
 			expect(readPreviewScreenshot(preview_id!)).toBe(screenshot);
 			expect(readPreviewScreenshot(preview_id!)).toBe(screenshot);
-			forgetPreviewScreenshots('chat-2');
+			forgetPreviewScreenshots('run-1');
 			expect(readPreviewScreenshot(preview_id!)).toBe(screenshot);
-			forgetPreviewScreenshots('chat-1');
+			forgetPreviewScreenshots('run-2');
 			expect(readPreviewScreenshot(preview_id!)).toBeUndefined();
 		},
 	);

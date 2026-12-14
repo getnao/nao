@@ -34,6 +34,8 @@ export interface PreviewedPage {
 
 interface KeptPage extends PreviewedPage {
 	chatId: string;
+	/** The agent run that took the screenshot, or the chat outside of a run. */
+	runId: string;
 	screenshot?: string;
 }
 
@@ -57,7 +59,12 @@ export async function previewInlinePage(
 		return { _version: '1', errors: build.ok ? ['The page did not build as a React app.'] : build.errors };
 	}
 	const previewId = randomUUID();
-	const page: KeptPage = { chatId: context.chatId, app: build.app, code };
+	const page: KeptPage = {
+		chatId: context.chatId,
+		runId: context.usageRunId ?? context.chatId,
+		app: build.app,
+		code,
+	};
 	keepPreviewedPage(previewId, page);
 	try {
 		const { image, ...render } = await renderPage(build.app, code, context);
@@ -89,10 +96,10 @@ export function readPreviewScreenshot(previewId: string): string | undefined {
 	return previewedPages.get(previewId)?.screenshot;
 }
 
-/** Called when a run of the chat ends, so its next turns replay the previews as text. */
-export function forgetPreviewScreenshots(chatId: string): void {
+/** Called when an agent run ends, so the next turns of its chat replay its previews as text. */
+export function forgetPreviewScreenshots(runId: string): void {
 	for (const page of previewedPages.values()) {
-		if (page.chatId === chatId) {
+		if (page.runId === runId) {
 			page.screenshot = undefined;
 		}
 	}

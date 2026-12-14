@@ -1283,7 +1283,7 @@ export class AgentManager {
 
 	private _finish(): void {
 		try {
-			forgetPreviewScreenshots(this.chat.id);
+			forgetPreviewScreenshots(this._usageContext.runId);
 			this._onDispose();
 		} finally {
 			this._markFinished();
