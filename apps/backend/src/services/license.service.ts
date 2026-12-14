@@ -64,6 +64,11 @@ export async function hasFeature(feature: LicenseFeature, scope?: LicenseScope):
 	return isFeatureLicensed(feature, await findActiveOrganizationLicense(scope));
 }
 
+/** Whether an Enterprise license is active, whatever features it lists: for options only Enterprise customers can change. */
+export async function hasEnterpriseLicense(scope?: LicenseScope): Promise<boolean> {
+	return (await getActiveInstanceLicense()) !== null || (await findActiveOrganizationLicense(scope)) !== null;
+}
+
 export async function getFeatureAvailability(scope?: LicenseScope): Promise<Record<LicenseFeature, boolean>> {
 	const organizationLicense = await findActiveOrganizationLicense(scope);
 	const features = Object.values(LICENSE_FEATURES);
@@ -241,17 +246,16 @@ function pickLatestExpiry(current: Date, renewed: Date | undefined): Date {
 }
 
 async function hasInstanceFeature(feature: LicenseFeature): Promise<boolean> {
+	const license = await getActiveInstanceLicense();
+	return license?.features.includes(feature) ?? false;
+}
+
+async function getActiveInstanceLicense(): Promise<NaoLicense | null> {
 	const license = await getLicense();
-	if (!license) {
-		return false;
+	if (!license || isLicenseExpiredForFeatureChecks(license) || onlineVerdict === 'inactive') {
+		return null;
 	}
-	if (isLicenseExpiredForFeatureChecks(license)) {
-		return false;
-	}
-	if (onlineVerdict === 'inactive') {
-		return false;
-	}
-	return license.features.includes(feature);
+	return license;
 }
 
 async function isFeatureLicensed(feature: LicenseFeature, organizationLicense: NaoLicense | null): Promise<boolean> {
