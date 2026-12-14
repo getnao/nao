@@ -26,6 +26,8 @@ interface DataTableCardProps {
 	leadingHeader?: ReactNode;
 	/** Extra toolbar controls rendered before the copy/download/fullscreen actions. */
 	headerActions?: ReactNode;
+	/** Shown in place of the rows, such as the query behind them. */
+	replacementBody?: ReactNode;
 }
 
 export const DataTableCard = memo(
@@ -40,6 +42,7 @@ export const DataTableCard = memo(
 		conditionalFormats,
 		leadingHeader,
 		headerActions,
+		replacementBody,
 	}: DataTableCardProps) => {
 		const [isFullscreen, setIsFullscreen] = useState(false);
 		const logDownload = useMutation(trpc.analyticsEvent.logChatDownload.mutationOptions());
@@ -114,15 +117,17 @@ export const DataTableCard = memo(
 					</div>
 				</div>
 
-				<TableDisplay
-					data={data}
-					columns={resolvedColumns}
-					tableContainerClassName={tableContainerClassName}
-					maxRowsBeforePagination={maxRowsBeforePagination}
-					compactFooter={true}
-					conditionalFormats={conditionalFormats}
-					humanizeColumnLabels={true}
-				/>
+				{replacementBody ?? (
+					<TableDisplay
+						data={data}
+						columns={resolvedColumns}
+						tableContainerClassName={tableContainerClassName}
+						maxRowsBeforePagination={maxRowsBeforePagination}
+						compactFooter={true}
+						conditionalFormats={conditionalFormats}
+						humanizeColumnLabels={true}
+					/>
+				)}
 
 				<Dialog open={isFullscreen} onOpenChange={setIsFullscreen}>
 					<DialogContent className='flex max-h-[90vh] w-fit min-w-[32rem] max-w-[95vw] flex-col gap-2 sm:max-w-[95vw]'>
