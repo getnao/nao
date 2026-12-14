@@ -29,6 +29,19 @@ const APP_FILES = [
 	{ path: 'app.jsx', content: 'export default function App() { return null; }' },
 ];
 
+const UNTRACED_APP_FILES = [
+	{ path: 'nao.json', content: '{ "entry": "app.jsx" }' },
+	{
+		path: 'app.jsx',
+		content: [
+			'import { BarChart } from "@nao/story-kit";',
+			'export default function App() {',
+			'  return <BarChart title="Revenue" data={[]} />;',
+			'}',
+		].join('\n'),
+	},
+];
+
 const server = new FakeMcpServer();
 const context = createMcpContext({ storyCreationEnabled: true, customStoryCreationEnabled: true });
 registerContextLayerTools(server.asMcpServer(), context, []);
@@ -247,6 +260,18 @@ describe('MCP custom stories through create_story and update_story', () => {
 		expect(await listStoryQueries(storyId)).toEqual({
 			query_mcp_attached: { sqlQuery: 'SELECT 1 AS value', databaseId: 'warehouse', adminMode: false },
 		});
+	});
+
+	it('warns on publish about a chart no query is tied to', async () => {
+		const result = await server.call('create_story', {
+			format: 'custom',
+			chat_id: 'chat-1',
+			title: 'Untraced',
+			files: UNTRACED_APP_FILES,
+		});
+
+		expect(result.structuredContent).toMatchObject({ version: 1 });
+		expect(result.structuredContent?.queryIdWarnings).toEqual([expect.stringContaining('app.jsx:3: <BarChart>')]);
 	});
 
 	it('refuses `query_data` for a custom story attached to a chat', async () => {

@@ -28,6 +28,7 @@ import { fileNewStoryInFolder } from '../../services/story-folder-move.service';
 import { describeBlockedStoryImages, findBlockedStoryImageSources } from '../../services/story-image';
 import { copyMcpQueriesToStory } from '../../services/story-sql-queries';
 import type { StoryQuerySources } from '../../types/story-cache';
+import { findVisualsWithoutQuery } from '../../utils/story-kit-query-warnings';
 import { generateStorySlug, isValidStorySlug, STORY_SLUG_RULE } from '../../utils/story-mount';
 import {
 	backfillMissingQueryDataByIds,
@@ -287,14 +288,17 @@ async function publishResult(
 	if ('error' in live) {
 		return errorResult(live.error);
 	}
+	const queryIdWarnings = findVisualsWithoutQuery(draft);
+	const warnings = queryIdWarnings.length > 0 ? { queryIdWarnings } : {};
 	if (result.ok) {
-		return buildCustomStoryToolResult({ ...storyLinks(story), version: result.version, ...live });
+		return buildCustomStoryToolResult({ ...storyLinks(story), version: result.version, ...warnings, ...live });
 	}
 	const latest = await storyQueries.getLatestVersionByStoryId(story.id);
 	return buildCustomStoryToolResult({
 		...storyLinks(story),
 		version: latest?.version ?? 0,
 		buildErrors: result.buildErrors,
+		...warnings,
 		...live,
 	});
 }
