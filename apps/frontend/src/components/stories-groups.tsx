@@ -189,12 +189,8 @@ const SavedStoryCard = memo(function SavedStoryCard({
 	}
 
 	if (displayMode === 'grid') {
-		const certifiedBadge = item.isCertified && (
-			<div className='absolute top-1.5 right-2 flex h-5 items-center'>
-				<CertifiedBadge certifiedByName={item.certifiedByName} />
-			</div>
-		);
-		const hasPersistentTopIcons = item.isCertified || (!selectionActive && (item.isPinned || item.isFavorited));
+		const certifiedBadge = item.isCertified && <CertifiedBadge certifiedByName={item.certifiedByName} />;
+		const hasPersistentTopIcons = !selectionActive && (item.isPinned || item.isFavorited);
 
 		return (
 			<>
@@ -230,10 +226,10 @@ const SavedStoryCard = memo(function SavedStoryCard({
 							onClick={handleLinkClick}
 							className='absolute inset-0 z-[2] flex flex-col justify-end p-2.5'
 						>
-							{certifiedBadge}
 							<div className='flex items-end gap-1.5'>
 								<GridCardFooter
 									title={item.title}
+									titleBadge={certifiedBadge}
 									subtitle={<AuthorDateLabel author={item.author} createdAt={item.createdAt} />}
 								/>
 								<div className='shrink-0'>
@@ -245,10 +241,10 @@ const SavedStoryCard = memo(function SavedStoryCard({
 
 					{selectionActive && (
 						<div className='absolute inset-0 flex flex-col justify-end p-2.5 pointer-events-none'>
-							{certifiedBadge}
 							<div className='flex items-end gap-1.5'>
 								<GridCardFooter
 									title={item.title}
+									titleBadge={certifiedBadge}
 									subtitle={<AuthorDateLabel author={item.author} createdAt={item.createdAt} />}
 								/>
 								<div className='shrink-0'>

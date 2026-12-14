@@ -52,10 +52,21 @@ export function CardsGrid({ displayMode, children }: { displayMode: StoryPanelDi
 	);
 }
 
-export function GridCardFooter({ title, subtitle }: { title: string; subtitle: ReactNode }) {
+export function GridCardFooter({
+	title,
+	titleBadge,
+	subtitle,
+}: {
+	title: string;
+	titleBadge?: ReactNode;
+	subtitle: ReactNode;
+}) {
 	return (
 		<div className='flex-1 min-w-0 transition-transform duration-200 ease-out group-hover:-translate-y-0.5'>
-			<span className='block text-xs font-medium truncate mb-1'>{title}</span>
+			<div className='flex items-center gap-1 mb-1'>
+				<span className='text-xs font-medium truncate'>{title}</span>
+				{titleBadge}
+			</div>
 			<span className='flex items-center text-[10px] font-medium text-muted-foreground/60 truncate'>
 				{subtitle}
 			</span>
@@ -95,7 +106,7 @@ export function LiveBadge({ iconOnly = false }: { iconOnly?: boolean }) {
 export function CertifiedBadge({ certifiedByName }: { certifiedByName?: string | null }) {
 	return (
 		<SimpleTooltip content={certifiedByName ? `Certified by ${certifiedByName}` : 'Certified by an admin'}>
-			<span className='inline-flex items-center text-amber-600 dark:text-amber-400'>
+			<span className='inline-flex shrink-0 items-center text-amber-600 dark:text-amber-400'>
 				<BadgeCheck className='size-3.5 fill-amber-500/15' />
 				<span className='sr-only'>Certified</span>
 			</span>
