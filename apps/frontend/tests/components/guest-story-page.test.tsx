@@ -59,7 +59,7 @@ describe('GuestStoryView', () => {
 	it('shows a classic story', () => {
 		render(
 			<GuestStoryView
-				guestId='guest-1'
+				access={{ guestId: 'guest-1' }}
 				story={{ ...storyFields, title: 'Board', format: 'classic', code: '# Board' }}
 			/>,
 		);
@@ -68,7 +68,10 @@ describe('GuestStoryView', () => {
 
 	it('shows a custom story after the guest is verified', () => {
 		render(
-			<GuestStoryView guestId='guest-1' story={{ ...storyFields, title: 'App', format: 'custom', code: '' }} />,
+			<GuestStoryView
+				access={{ guestId: 'guest-1' }}
+				story={{ ...storyFields, title: 'App', format: 'custom', code: '' }}
+			/>,
 		);
 		expect(screen.getByText('App')).toBeTruthy();
 		expect(screen.getByText('Custom story app')).toBeTruthy();
