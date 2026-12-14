@@ -6,6 +6,8 @@ import pytest
 
 from nao_core.commands.migrate.tableau import client as tableau_client
 from nao_core.commands.migrate.tableau.client import (
+    AmbiguousWorkbookPublishError,
+    PersonalSpacePublishError,
     TableauClient,
     raise_for_tableau_status,
     workbook_publish_payload,
@@ -85,9 +87,30 @@ def test_list_workbooks_reads_json() -> None:
         ]
 
 
+def test_get_personal_space_id_uses_version_override() -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/api/3.29/sites/site-id/personalSpace"
+        return httpx.Response(
+            200,
+            json={
+                "personalSpace": {
+                    "luid": "personal-space-id",
+                    "readOnly": False,
+                }
+            },
+            request=request,
+        )
+
+    client = TableauClient(_tableau_config(api_version="3.21"), transport=_signed_in_transport(respond))
+
+    with client:
+        assert client.get_personal_space_id("3.29") == "personal-space-id"
+
+
 def test_publish_workbook_copy_uses_single_request_for_small_workbook() -> None:
     def respond(request: httpx.Request) -> httpx.Response:
         assert request.method == "POST"
+        assert "/api/3.21/" in request.url.path
         assert request.url.path.endswith("/workbooks")
         assert request.url.params["overwrite"] == "false"
         assert request.url.params["asJob"] == "false"
@@ -149,11 +172,67 @@ def test_workbook_publish_payload_uses_personal_space_location() -> None:
     assert b"<project" not in payload
 
 
+def test_personal_space_publish_rejection_is_actionable() -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            403,
+            json={
+                "error": {
+                    "summary": "Forbidden",
+                    "detail": "Personal Space publishing is disabled",
+                }
+            },
+            request=request,
+        )
+
+    client = TableauClient(_tableau_config(), transport=_signed_in_transport(respond))
+
+    with client, pytest.raises(PersonalSpacePublishError, match="Personal Space publishing is disabled"):
+        client.publish_workbook_copy(
+            b"<workbook />",
+            "Temporary",
+            "",
+            ["Hidden"],
+            personal_space_id="personal-space-id",
+        )
+
+
+def test_publish_workbook_copy_marks_lost_response_as_ambiguous() -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("Response timed out", request=request)
+
+    client = TableauClient(_tableau_config(), transport=_signed_in_transport(respond))
+
+    with client, pytest.raises(AmbiguousWorkbookPublishError, match="may have published"):
+        client.publish_workbook_copy(
+            b"<workbook />",
+            "Temporary",
+            "project-id",
+            ["Hidden"],
+        )
+
+
+def test_publish_workbook_copy_marks_incomplete_success_as_ambiguous() -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(201, json={"workbook": {}}, request=request)
+
+    client = TableauClient(_tableau_config(), transport=_signed_in_transport(respond))
+
+    with client, pytest.raises(AmbiguousWorkbookPublishError, match="incomplete publication metadata"):
+        client.publish_workbook_copy(
+            b"<workbook />",
+            "Temporary",
+            "project-id",
+            ["Hidden"],
+        )
+
+
 def test_publish_workbook_copy_uploads_large_workbook_in_chunks() -> None:
     content = b"PK\x03\x04abcdefgh"
     uploaded_chunks: list[bytes] = []
 
     def respond(request: httpx.Request) -> httpx.Response:
+        assert "/api/3.29/" in request.url.path
         if request.method == "POST" and request.url.path.endswith("/fileUploads"):
             return httpx.Response(
                 201,
@@ -202,7 +281,13 @@ def test_publish_workbook_copy_uploads_large_workbook_in_chunks() -> None:
         patch.object(tableau_client, "UPLOAD_CHUNK_BYTES", 3),
         client,
     ):
-        result = client.publish_workbook_copy(content, "Temporary", "project-id", ["Hidden"])
+        result = client.publish_workbook_copy(
+            content,
+            "Temporary",
+            "",
+            ["Hidden"],
+            personal_space_id="personal-space-id",
+        )
 
     assert result == {
         "id": "temporary-id",

@@ -1,9 +1,12 @@
 import json
 import re
 import shutil
+import sys
 import tempfile
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
+from time import sleep
 from typing import Annotated, cast
 from uuid import uuid4
 
@@ -12,17 +15,59 @@ from cyclopts import Parameter
 
 from nao_core.config import NaoConfig, TableauConfig, resolve_project_path
 from nao_core.tracking import track_command
+from nao_core.ui import UI, ask_confirm
 
-from .client import TableauClient
+from .client import (
+    PERSONAL_SPACE_PUBLISH_API_VERSION,
+    AmbiguousWorkbookPublishError,
+    PersonalSpacePublishError,
+    TableauClient,
+)
 from .filters import parse_filters
 from .utils import normalize
 from .workbook import parse_workbook, unhide_worksheets
 
-HIDDEN_WORKSHEET_OPT_IN_ERROR = (
-    "Worksheet was discovered but is hidden. Tableau REST cannot export it directly. "
-    "Unhide and republish the worksheet, or rerun with --export-hidden-worksheets "
-    "to allow a temporary visible copy."
-)
+TEMPORARY_RECOVERY_ATTEMPTS = 3
+TEMPORARY_RECOVERY_DELAY_SECONDS = 1.0
+
+
+@dataclass(frozen=True)
+class TemporaryDestination:
+    name: str
+    project_id: str
+    personal_space_id: str | None = None
+
+
+class OriginalProjectConfirmationRequired(ValueError):
+    def __init__(
+        self,
+        workbook_name: str,
+        project_name: str,
+        hidden_worksheet_count: int,
+        personal_space_error: str,
+        original_project_available: bool,
+    ):
+        self.workbook_name = workbook_name
+        self.project_name = project_name
+        self.hidden_worksheet_count = hidden_worksheet_count
+        self.personal_space_error = personal_space_error
+        self.original_project_available = original_project_available
+        worksheet_label = f"{hidden_worksheet_count} hidden worksheet"
+        if hidden_worksheet_count != 1:
+            worksheet_label += "s"
+        if original_project_available:
+            message = (
+                f"Tableau Personal Space is unavailable. To export {worksheet_label}, nao can temporarily publish "
+                f'a visible copy of "{workbook_name}" in its original project, "{project_name}". People who can '
+                "access that project may briefly see or export the copy. The original workbook will not be changed "
+                "or overwritten, and nao will delete the copy after export. User confirmation is required."
+            )
+        else:
+            message = (
+                f"Tableau Personal Space is unavailable and no standard original project exists for "
+                f'"{workbook_name}". Unhide and republish the {worksheet_label} before retrying.'
+            )
+        super().__init__(f"{message} Personal Space error: {personal_space_error}")
 
 
 def export_workbook(
@@ -30,7 +75,7 @@ def export_workbook(
     project: str | None = None,
     dashboard: str | None = None,
     assets_dir: Path | None = None,
-    export_hidden_worksheets: bool = False,
+    allow_original_project: bool = False,
 ) -> dict[str, object]:
     try:
         path = Path(workbook)
@@ -48,8 +93,10 @@ def export_workbook(
             project,
             dashboard,
             assets_dir,
-            export_hidden_worksheets=export_hidden_worksheets,
+            allow_original_project=allow_original_project,
         )
+    except OriginalProjectConfirmationRequired as error:
+        return confirmation_required_result(error)
     except (ValueError, httpx.HTTPError, OSError) as error:
         return {
             "version": "1",
@@ -63,7 +110,7 @@ def tableau_export_workbook(
     project_name: str | None,
     dashboard_name: str | None = None,
     assets_dir: Path | None = None,
-    export_hidden_worksheets: bool = False,
+    allow_original_project: bool = False,
 ) -> dict[str, object]:
     assets_directory = create_assets_directory(assets_dir)
     try:
@@ -80,7 +127,7 @@ def tableau_export_workbook(
                 dashboard_name,
                 views,
                 assets_directory,
-                export_hidden_worksheets=export_hidden_worksheets,
+                allow_original_project=allow_original_project,
             )
 
         return {
@@ -141,47 +188,72 @@ def export_selected_worksheet_assets(
     dashboard_name: str | None,
     published_views: list[dict[str, str]],
     directory: Path,
-    export_hidden_worksheets: bool = False,
+    allow_original_project: bool = False,
 ) -> list[dict[str, object]]:
     selected = selected_worksheet_names(parsed_workbook, dashboard_name)
     hidden_names = set(cast(list[str], parsed_workbook.get("hidden_worksheets", [])))
-    hidden = [worksheet for worksheet in selected if worksheet in hidden_names]
-    visible = [worksheet for worksheet in selected if worksheet not in hidden_names]
+    temporary_worksheets = [
+        worksheet
+        for worksheet in selected
+        if worksheet in hidden_names or len(matching_views(worksheet, published_views)) != 1
+    ]
+    visible = [worksheet for worksheet in selected if worksheet not in temporary_worksheets]
     assets = export_worksheet_assets(client, visible, published_views, directory)
 
-    if hidden and not export_hidden_worksheets:
-        hidden_assets: list[dict[str, object]] = [
-            {
-                "worksheet": worksheet,
-                "success": False,
-                "errors": [HIDDEN_WORKSHEET_OPT_IN_ERROR],
-            }
-            for worksheet in hidden
-        ]
-        assets.extend(hidden_assets)
-    elif hidden:
+    if temporary_worksheets:
+        destination = resolve_temporary_destination(
+            client,
+            workbook,
+            len(temporary_worksheets),
+            allow_original_project=allow_original_project,
+        )
         content = unhide_worksheets(
             client.download_workbook(workbook["id"], include_extract=True),
-            hidden,
+            temporary_worksheets,
         )
         temporary_name = f"nao-hidden-export-{uuid4().hex}"
-        temporary = client.publish_workbook_copy(
-            content,
-            temporary_name,
-            workbook["project_id"],
-            hidden,
-            personal_space_id=workbook.get("personal_space_id") or None,
-        )
-        temporary_id = str(temporary["id"])
+        try:
+            try:
+                temporary_workbook = client.publish_workbook_copy(
+                    content,
+                    temporary_name,
+                    destination.project_id,
+                    temporary_worksheets,
+                    personal_space_id=destination.personal_space_id,
+                )
+            except PersonalSpacePublishError as error:
+                destination = resolve_original_project_destination(
+                    workbook,
+                    len(temporary_worksheets),
+                    allow_original_project,
+                    str(error),
+                )
+                temporary_workbook = client.publish_workbook_copy(
+                    content,
+                    temporary_name,
+                    destination.project_id,
+                    temporary_worksheets,
+                )
+        except AmbiguousWorkbookPublishError as error:
+            recover_ambiguous_temporary_workbook(
+                client,
+                temporary_name,
+                destination.project_id,
+                destination.name,
+                destination.personal_space_id,
+                error,
+            )
+            raise
+        temporary_id = str(temporary_workbook["id"])
         export_error: Exception | None = None
         try:
-            temporary_views = temporary.get("views")
+            temporary_views = temporary_workbook.get("views")
             views = (
                 cast(list[dict[str, str]], temporary_views)
                 if isinstance(temporary_views, list) and temporary_views
                 else client.list_views(temporary_id)
             )
-            assets.extend(export_worksheet_assets(client, hidden, views, directory))
+            assets.extend(export_worksheet_assets(client, temporary_worksheets, views, directory))
         except Exception as error:
             export_error = error
             raise
@@ -191,7 +263,7 @@ def export_selected_worksheet_assets(
                     client,
                     temporary_name,
                     temporary_id,
-                    workbook.get("project_name") or workbook["project_id"],
+                    destination.name,
                 )
             except RuntimeError as cleanup_error:
                 if export_error is None:
@@ -202,6 +274,73 @@ def export_selected_worksheet_assets(
 
     positions = {worksheet: position for position, worksheet in enumerate(selected)}
     return sorted(assets, key=lambda asset: positions[str(asset["worksheet"])])
+
+
+def resolve_temporary_destination(
+    client: TableauClient,
+    workbook: dict[str, str],
+    hidden_worksheet_count: int,
+    allow_original_project: bool,
+) -> TemporaryDestination:
+    try:
+        personal_space_id = client.get_personal_space_id(PERSONAL_SPACE_PUBLISH_API_VERSION)
+        return TemporaryDestination(
+            name="Personal Space",
+            project_id="",
+            personal_space_id=personal_space_id,
+        )
+    except ValueError as error:
+        return resolve_original_project_destination(
+            workbook,
+            hidden_worksheet_count,
+            allow_original_project,
+            str(error),
+        )
+
+
+def resolve_original_project_destination(
+    workbook: dict[str, str],
+    hidden_worksheet_count: int,
+    allow_original_project: bool,
+    personal_space_error: str,
+) -> TemporaryDestination:
+    project_id = workbook.get("project_id", "")
+    project_name = workbook.get("project_name") or "unknown project"
+    if allow_original_project and project_id:
+        return TemporaryDestination(
+            name=project_name,
+            project_id=project_id,
+        )
+    raise OriginalProjectConfirmationRequired(
+        workbook_name=workbook.get("name") or workbook["id"],
+        project_name=project_name,
+        hidden_worksheet_count=hidden_worksheet_count,
+        personal_space_error=personal_space_error,
+        original_project_available=bool(project_id),
+    )
+
+
+def confirmation_required_result(
+    error: OriginalProjectConfirmationRequired,
+) -> dict[str, object]:
+    error_code = (
+        "original_project_confirmation_required" if error.original_project_available else "personal_space_unavailable"
+    )
+    return {
+        "version": "1",
+        "success": False,
+        "error_code": error_code,
+        "confirmation": {
+            "workbook_name": error.workbook_name,
+            "project_name": error.project_name,
+            "hidden_worksheet_count": error.hidden_worksheet_count,
+            "personal_space_error": error.personal_space_error,
+            "original_project_available": error.original_project_available,
+            "original_workbook_unchanged": True,
+            "temporary_copy_deleted_after_export": True,
+        },
+        "errors": [str(error)],
+    }
 
 
 def delete_temporary_workbook(
@@ -219,6 +358,57 @@ def delete_temporary_workbook(
         ) from error
 
 
+def recover_ambiguous_temporary_workbook(
+    client: TableauClient,
+    workbook_name: str,
+    project_id: str,
+    project_name: str,
+    personal_space_id: str | None,
+    publish_error: Exception,
+) -> None:
+    last_lookup_error: Exception | None = None
+    for attempt in range(TEMPORARY_RECOVERY_ATTEMPTS):
+        try:
+            matches = [
+                workbook
+                for workbook in client.list_workbooks()
+                if workbook.get("name") == workbook_name
+                and (not workbook.get("project_id") if personal_space_id else workbook.get("project_id") == project_id)
+            ]
+            last_lookup_error = None
+        except Exception as error:
+            matches = []
+            last_lookup_error = error
+
+        if len(matches) == 1:
+            try:
+                delete_temporary_workbook(
+                    client,
+                    workbook_name,
+                    matches[0]["id"],
+                    project_name,
+                )
+                return
+            except RuntimeError as cleanup_error:
+                raise RuntimeError(
+                    f"{cleanup_error} Publication outcome was ambiguous: {publish_error}"
+                ) from cleanup_error
+        if len(matches) > 1:
+            raise RuntimeError(
+                f'Found multiple temporary Tableau workbooks named "{workbook_name}" in project "{project_name}" '
+                f"after an ambiguous publication. Delete them manually. Publication error: {publish_error}"
+            )
+        if attempt + 1 < TEMPORARY_RECOVERY_ATTEMPTS:
+            sleep(TEMPORARY_RECOVERY_DELAY_SECONDS)
+
+    lookup_detail = f" Recovery lookup error: {last_lookup_error}" if last_lookup_error else ""
+    raise RuntimeError(
+        f'Could not confirm cleanup for temporary Tableau workbook "{workbook_name}" '
+        f'in project "{project_name}" after an ambiguous publication. Check Tableau and delete it manually. '
+        f"Publication error: {publish_error}.{lookup_detail}"
+    )
+
+
 def export_worksheet_assets(
     client: TableauClient,
     worksheet_names: list[str],
@@ -228,9 +418,7 @@ def export_worksheet_assets(
     assets: list[dict[str, object]] = []
 
     for worksheet_name in worksheet_names:
-        matches = [view for view in views if view["name"] == worksheet_name]
-        if not matches:
-            matches = [view for view in views if normalize(view["name"]) == normalize(worksheet_name)]
+        matches = matching_views(worksheet_name, views)
         if len(matches) != 1:
             reason = (
                 "No published Tableau view matched this worksheet."
@@ -272,6 +460,14 @@ def export_worksheet_assets(
     return assets
 
 
+def matching_views(
+    worksheet_name: str,
+    views: list[dict[str, str]],
+) -> list[dict[str, str]]:
+    exact_matches = [view for view in views if view["name"] == worksheet_name]
+    return exact_matches or [view for view in views if normalize(view["name"]) == normalize(worksheet_name)]
+
+
 def export_asset(
     asset: dict[str, object],
     path_key: str,
@@ -300,22 +496,35 @@ def tableau(
     dashboard: Annotated[str | None, Parameter(name="--dashboard")] = None,
     assets_dir: Annotated[Path | None, Parameter(name="--assets-dir")] = None,
     project: Annotated[str | None, Parameter(name="--project")] = None,
-    export_hidden_worksheets: Annotated[
-        bool,
-        Parameter(name="--export-hidden-worksheets"),
-    ] = False,
+    yes: Annotated[bool, Parameter(name=["-y", "--yes"])] = False,
 ) -> None:
     assets_dir = assets_dir or default_assets_directory(workbook, output)
-    result = json.dumps(
-        export_workbook(
-            workbook,
-            project,
-            dashboard,
-            assets_dir,
-            export_hidden_worksheets=export_hidden_worksheets,
-        ),
-        indent=2,
+    export_result = export_workbook(
+        workbook,
+        project,
+        dashboard,
+        assets_dir,
+        allow_original_project=yes,
     )
+    if export_result.get("error_code") == "original_project_confirmation_required" and not yes and is_interactive():
+        confirmation = cast(dict[str, object], export_result["confirmation"])
+        if confirm_original_project_publication(confirmation):
+            export_result = export_workbook(
+                workbook,
+                project,
+                dashboard,
+                assets_dir,
+                allow_original_project=True,
+            )
+        else:
+            export_result = {
+                "version": "1",
+                "success": False,
+                "error_code": "migration_cancelled",
+                "errors": ["Tableau migration cancelled by the user."],
+            }
+
+    result = json.dumps(export_result, indent=2)
     if output is None:
         print(result)
         return
@@ -324,7 +533,32 @@ def tableau(
     output.write_text(f"{result}\n", encoding="utf-8")
 
 
-def default_assets_directory(workbook: str, output: Path | None) -> Path:
+def is_interactive() -> bool:
+    return sys.stdin.isatty() and sys.stdout.isatty()
+
+
+def confirm_original_project_publication(confirmation: dict[str, object]) -> bool:
+    workbook_name = str(confirmation["workbook_name"])
+    project_name = str(confirmation["project_name"])
+    hidden_count = int(cast(int, confirmation["hidden_worksheet_count"]))
+    worksheet_label = f"{hidden_count} hidden worksheet"
+    if hidden_count != 1:
+        worksheet_label += "s"
+
+    UI.warn("Tableau Personal Space is unavailable.")
+    UI.print(
+        f'To export {worksheet_label} accurately, nao can publish a temporary visible copy of "{workbook_name}" '
+        f'in its original Tableau project, "{project_name}".'
+    )
+    UI.print(
+        "People who can access that project may briefly see or export the temporary copy. "
+        "The original workbook will not be changed or overwritten. nao will delete the copy after export "
+        "and report its name and ID if cleanup fails."
+    )
+    return ask_confirm("Continue with temporary publication in the original project?", default=False)
+
+
+def default_assets_directory(workbook: str, output: Path | None) -> Path | None:
     if output is not None:
         return output.parent / f"{output.stem}-assets"
-    return Path.cwd() / f"{safe_filename(workbook)}-assets"
+    return None

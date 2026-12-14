@@ -5,12 +5,20 @@ from xml.etree import ElementTree
 import httpx
 
 from nao_core.config import TableauConfig
-from nao_core.version import parse_version
 
 from .utils import normalize
 
 MAX_SINGLE_UPLOAD_BYTES = 64 * 1024 * 1024
 UPLOAD_CHUNK_BYTES = 32 * 1024 * 1024
+PERSONAL_SPACE_PUBLISH_API_VERSION = "3.29"
+
+
+class AmbiguousWorkbookPublishError(ValueError):
+    pass
+
+
+class PersonalSpacePublishError(ValueError):
+    pass
 
 
 class TableauClient:
@@ -135,9 +143,9 @@ class TableauClient:
                 return workbooks
             page_number += 1
 
-    def get_personal_space_id(self) -> str:
+    def get_personal_space_id(self, api_version: str | None = None) -> str:
         response = self._client.get(
-            self._site_path("personalSpace"),
+            self._site_path("personalSpace", api_version),
             headers={**self._headers(), "Accept": "application/json"},
         )
         raise_for_tableau_status(response)
@@ -210,23 +218,32 @@ class TableauClient:
             raise ValueError("Temporary Tableau workbook name cannot be empty.")
         if not project_id.strip() and not personal_space_id:
             raise ValueError("Temporary Tableau workbook project identifier cannot be empty.")
-        if personal_space_id and parse_version(self._config.api_version) < (3, 29):
-            raise ValueError(
-                "Publishing a temporary workbook to Tableau Personal Space requires REST API 3.29 or later."
-            )
 
         request_payload = workbook_publish_payload(name, project_id, visible_views, personal_space_id)
-        if len(content) <= MAX_SINGLE_UPLOAD_BYTES:
-            response = self._publish_workbook(request_payload, content, packaged=is_zip(content))
-        else:
-            upload_session_id = self._upload_workbook_chunks(content)
+        api_version = PERSONAL_SPACE_PUBLISH_API_VERSION if personal_space_id else None
+        upload_session_id = (
+            self._upload_workbook_chunks(content, api_version) if len(content) > MAX_SINGLE_UPLOAD_BYTES else None
+        )
+        try:
             response = self._publish_workbook(
                 request_payload,
+                content=None if upload_session_id else content,
                 upload_session_id=upload_session_id,
                 packaged=is_zip(content),
+                api_version=api_version,
+                personal_space=bool(personal_space_id),
             )
+        except httpx.RequestError as error:
+            raise AmbiguousWorkbookPublishError(
+                f'Tableau may have published temporary workbook "{name}", but the response was not received: {error}'
+            ) from error
 
-        return published_workbook(parse_json_response(response))
+        try:
+            return published_workbook(parse_json_response(response))
+        except ValueError as error:
+            raise AmbiguousWorkbookPublishError(
+                f'Tableau accepted temporary workbook "{name}", but returned incomplete publication metadata: {error}'
+            ) from error
 
     def delete_workbook(self, workbook_id: str) -> None:
         response = self._client.delete(
@@ -257,6 +274,8 @@ class TableauClient:
         content: bytes | None = None,
         upload_session_id: str | None = None,
         packaged: bool = False,
+        api_version: str | None = None,
+        personal_space: bool = False,
     ) -> httpx.Response:
         file_part = (
             ("tableau_workbook", "temporary.twbx" if packaged else "temporary.twb", content) if content else None
@@ -271,7 +290,7 @@ class TableauClient:
                 }
             )
         response = self._client.post(
-            self._site_path("workbooks"),
+            self._site_path("workbooks", api_version),
             params=params,
             content=body,
             headers={
@@ -280,12 +299,17 @@ class TableauClient:
                 "Content-Type": content_type,
             },
         )
-        raise_for_tableau_status(response)
+        try:
+            raise_for_tableau_status(response)
+        except ValueError as error:
+            if personal_space and (response.status_code in {403, 404, 405} or "personal space" in str(error).lower()):
+                raise PersonalSpacePublishError(str(error)) from error
+            raise
         return response
 
-    def _upload_workbook_chunks(self, content: bytes) -> str:
+    def _upload_workbook_chunks(self, content: bytes, api_version: str | None = None) -> str:
         response = self._client.post(
-            self._site_path("fileUploads"),
+            self._site_path("fileUploads", api_version),
             headers={**self._headers(), "Accept": "application/json"},
         )
         raise_for_tableau_status(response)
@@ -302,7 +326,7 @@ class TableauClient:
                 ("tableau_file", filename, chunk),
             )
             response = self._client.put(
-                self._site_path(f"fileUploads/{upload_session_id}"),
+                self._site_path(f"fileUploads/{upload_session_id}", api_version),
                 content=body,
                 headers={
                     **self._headers(),
@@ -314,11 +338,11 @@ class TableauClient:
 
         return upload_session_id
 
-    def _api_path(self, path: str) -> str:
-        return f"/api/{self._config.api_version}/{path}"
+    def _api_path(self, path: str, api_version: str | None = None) -> str:
+        return f"/api/{api_version or self._config.api_version}/{path}"
 
-    def _site_path(self, path: str) -> str:
-        return self._api_path(f"sites/{self._site_id}/{path}")
+    def _site_path(self, path: str, api_version: str | None = None) -> str:
+        return self._api_path(f"sites/{self._site_id}/{path}", api_version)
 
     def _headers(self) -> dict[str, str]:
         if not self._token:
