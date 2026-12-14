@@ -12,7 +12,7 @@ import { buildAgentPrompt } from '../../services/context-recommendation-prompt';
 import { repairRecommendationTriggerRefs } from '../../services/context-recommendations.service';
 import { CONTEXT_RECOMMENDATION_CATEGORIES, CONTEXT_RECOMMENDATION_STATUSES } from '../../types/context-recommendation';
 import type { McpContext } from '../logging';
-import { jsonToolResult, READ_ONLY_TOOL, registerMcpTool } from './register-mcp-tool';
+import { jsonToolResult, READ_ONLY_CLOSED_WORLD_TOOL, registerMcpTool } from './register-mcp-tool';
 
 const LIST_RECOMMENDATIONS_DESCRIPTION =
 	'List the context recommendations nao derived from how people use this project (admins and context admins only).\n\n' +
@@ -119,7 +119,7 @@ export function registerRecommendationTools(server: McpServer, ctx: McpContext):
 function registerListRecommendations(server: McpServer, ctx: McpContext): void {
 	registerMcpTool(server, ctx, {
 		name: 'list_recommendations',
-		annotations: READ_ONLY_TOOL,
+		annotations: READ_ONLY_CLOSED_WORLD_TOOL,
 		title: 'List Recommendations',
 		description: LIST_RECOMMENDATIONS_DESCRIPTION,
 		inputSchema: {
@@ -166,7 +166,7 @@ function registerListRecommendations(server: McpServer, ctx: McpContext): void {
 function registerGetRecommendation(server: McpServer, ctx: McpContext): void {
 	registerMcpTool(server, ctx, {
 		name: 'get_recommendation',
-		annotations: READ_ONLY_TOOL,
+		annotations: READ_ONLY_CLOSED_WORLD_TOOL,
 		title: 'Get Recommendation',
 		description: GET_RECOMMENDATION_DESCRIPTION,
 		inputSchema: { recommendation_id: RECOMMENDATION_ID_INPUT },
@@ -199,6 +199,12 @@ function registerSetRecommendationStatus(server: McpServer, ctx: McpContext): vo
 	registerMcpTool(server, ctx, {
 		name: 'set_recommendation_status',
 		title: 'Set Recommendation Status',
+		annotations: {
+			readOnlyHint: false,
+			destructiveHint: true,
+			idempotentHint: false,
+			openWorldHint: false,
+		},
 		description: SET_RECOMMENDATION_STATUS_DESCRIPTION,
 		inputSchema: {
 			recommendation_id: RECOMMENDATION_ID_INPUT,

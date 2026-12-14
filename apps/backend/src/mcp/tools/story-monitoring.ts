@@ -15,7 +15,7 @@ import type {
 	StoryRefreshRun,
 } from '../../types/story-monitoring';
 import type { McpContext } from '../logging';
-import { jsonToolResult, READ_ONLY_TOOL, registerMcpTool } from './register-mcp-tool';
+import { jsonToolResult, READ_ONLY_CLOSED_WORLD_TOOL, registerMcpTool } from './register-mcp-tool';
 import { mergeLiveSettings, NOT_LIVE_SETTINGS, STORY_LIVE_INPUT, type StoryLiveInput } from './story-live-settings';
 
 const DEFAULT_STORY_LIMIT = 100;
@@ -73,7 +73,7 @@ export function registerStoryMonitoringTools(server: McpServer, ctx: McpContext)
 
 	registerMcpTool(server, ctx, {
 		name: 'get_stories_monitoring',
-		annotations: READ_ONLY_TOOL,
+		annotations: READ_ONLY_CLOSED_WORLD_TOOL,
 		title: 'Get Stories Monitoring',
 		description: GET_STORIES_MONITORING_DESCRIPTION,
 		inputSchema: {
@@ -138,7 +138,7 @@ export function registerStoryMonitoringTools(server: McpServer, ctx: McpContext)
 
 	registerMcpTool(server, ctx, {
 		name: 'get_story_monitoring',
-		annotations: READ_ONLY_TOOL,
+		annotations: READ_ONLY_CLOSED_WORLD_TOOL,
 		title: 'Get Story Monitoring',
 		description: GET_STORY_MONITORING_DESCRIPTION,
 		inputSchema: { story_id: STORY_ID_INPUT },
@@ -187,6 +187,12 @@ export function registerStoryMonitoringTools(server: McpServer, ctx: McpContext)
 	registerMcpTool(server, ctx, {
 		name: 'bulk_update_stories',
 		title: 'Bulk Update Stories',
+		annotations: {
+			readOnlyHint: false,
+			destructiveHint: true,
+			idempotentHint: false,
+			openWorldHint: true,
+		},
 		description: BULK_UPDATE_STORIES_DESCRIPTION,
 		inputSchema: {
 			story_ids: z.array(STORY_ID_INPUT).min(1).max(BULK_ITEMS_LIMIT),
