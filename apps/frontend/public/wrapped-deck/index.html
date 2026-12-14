@@ -107,8 +107,7 @@ const SAMPLE = {
            zinger: "Nothing happens alone. You check every table until the clues line up.",
            why: "You explored lots of different tables across many topics.", stat: { value: "42", label: "different tables explored" } },
   topTable: "fct_orders",
-  summary: { headline: "The table whisperer of 2026", blurb: "You turned 3,417 SQL queries into answers and still found time to say thanks. Thursdays at noon were pure Detective hours.",
-             highlights: ["Top 3% for SQL queries run", "96 hours of data detective work", "Kind to nao, 82 out of 100"] },
+  summary: { blurb: "You kept asking why, even when the first answer sounded right." },
 };
 const { deck: RAW_DECK, brand: RAW_BRAND, summaryPending: SUMMARY_PENDING } = await loadDeck();
 const DATA = escapeDeep(RAW_DECK), BRAND = brandFrom(RAW_BRAND);
@@ -430,7 +429,7 @@ const teamLine = C => { const who = C.title.replace(/^The /, "");
   if (!C.teammates) return `You're the only ${who} on your team.`;
   return C.teammates === 1 ? `1 teammate is ${/^[aeio]/i.test(who) ? "an" : "a"} ${who} too.` : `${count(C.teammates)} teammates are ${who}s too.`; };
 
-const WASH_STOPS = [[0, .66], [.58, .38], [1, .6]];
+const WASH_STOPS = [[0, .42], [.58, .22], [1, .46]];
 const meter = score => Array.from({ length: 50 }, (_, i) =>
   `<i class="${i < Math.round(score / 2) ? "lit" : ""}" style="--t:${i}"></i>`).join("");
 
@@ -599,9 +598,8 @@ const SLIDES = [
 
   { id: "summary", label: "Recap", hold: true, html: () => `${bg("cover")}<div class="sum-wash" style="background: linear-gradient(160deg, ${WASH_STOPS.map(([at, alpha]) => `rgba(${ACCENT},${alpha}) ${at * 100}%`).join(", ")})"></div><div class="content">
       <canvas class="sum-canvas" width="${LAND ? 1920 : 1080}" height="${LAND ? 1080 : 1920}" role="img" aria-label="${DATA.firstName}’s Wrapped recap"></canvas>
-      <div class="nyan" aria-hidden="true"><img src="${asset("nyan.svg")}" alt=""></div>
       <div class="sum-tools">
-        <span class="sum-st" aria-live="polite">Writing your story…</span>
+        <span class="sum-st" aria-live="polite">Finishing up…</span>
         <button data-action="replay"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5v6h6m-6 0a9 9 0 1 1 2 7"/></svg>Replay</button>
         <button class="push" data-action="download"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Download PNG</button>
         <button data-action="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>Copy image</button>
@@ -865,97 +863,130 @@ addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setT
 
 function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), 1800); }
 /* ── closing recap: one canvas in the slide's format; Download and Copy export it with a header and a footer ── */
-const cardState = { summary: RAW_DECK.summary || null, pending: !RAW_DECK.summary && !!SUMMARY_PENDING };
+/* Older saved summaries were full paragraphs. Give them the same short ending as a deck without a model. */
+const SIGN_OFFS = {
+  donut: "Every story you shared gave someone else a place to start.",
+  scatter: "You kept asking why, even when the first answer sounded right.",
+  line: "You made a habit of showing up with a question.",
+  area: "The questions you kept coming back to took you further than you thought.",
+  stacked_bar: "Story by story, you built something worth coming back to.",
+  horizontal_bar: "Your best questions often came after the first answer.",
+  kpi_card: "You knew which question would get to the heart of it.",
+  mixed: "Wherever the question found you, you followed it.",
+  box_plot: "You left room for the answer to surprise you.",
+  word_cloud: "You gave the details that made a better answer possible.",
+  heatmap: "You made time for curiosity after the day quieted down.",
+  radar: "You found ways to keep the work going even when you stepped away.",
+  table: "You know how much a single row can change the picture.",
+  pie: "Sometimes the next good question starts with reading someone else’s work.",
+  sankey: "You stayed with a question long enough to see where it led.",
+  map: "You let other people’s discoveries open up new questions.",
+  waterfall: "You made the work better each time you took another look.",
+  bar: "What’s the question you’ve always wanted to ask?",
+};
+
+function signOff(summary) {
+  const line = typeof summary?.blurb === "string" ? summary.blurb.trim() : "";
+  if (!summary?.headline && line.length >= 15 && line.length <= 96 && /^[^.!?\r\n\d%]+[.?]?$/.test(line)) return line;
+  return SIGN_OFFS[RAW_DECK.chart.id] || SIGN_OFFS.bar;
+}
+
+const cardState = { line: signOff(RAW_DECK.summary), pending: !RAW_DECK.summary && !!SUMMARY_PENDING };
 addEventListener("message", e => {
   if (e.origin !== location.origin || e.data?.type !== "nao-wrapped:summary") return;
-  if (validSummary(e.data.summary)) cardState.summary = e.data.summary;
+  const previous = cardState.line;
+  if (e.data.summary) cardState.line = signOff(e.data.summary);
   cardState.pending = false;
-  renderCard(true);
+  renderCard(previous !== cardState.line);
 });
-function validSummary(x) {
-  return x && typeof x.headline === "string" && typeof x.blurb === "string" && Array.isArray(x.highlights) && x.highlights.every(h => typeof h === "string");
-}
-/* Until the LLM's text arrives, or when it cannot be written: the recap tells the year from the numbers. */
-function templateSummary() {
-  const R = RAW_DECK;
-  return { headline: R.chart.why, blurb: R.chart.zinger,
-           highlights: [`${fmt(R.messages)} messages sent`, `${fmt(R.sqlQueries)} SQL queries run`, `Busiest on ${R.rhythm.peakDay}s`] };
-}
 const cardCanvas = () => document.querySelector(".s-summary .sum-canvas");
-const recapText = () => cardState.summary || templateSummary();
+
+function recapText(exported = false) {
+  const R = RAW_DECK;
+  const chart = R.chart.topPct ? `${R.chart.name} · Top ${R.chart.topPct}% of ${APP_RAW} users` : R.chart.name;
+  return {
+    title: `${R.chart.title}.`, line: cardState.line, chart,
+    award: R.awards[0]?.title.join(" "), match: matchLine(R.partner, exported), stats: recapStats(),
+  };
+}
+
+function matchLine(partner, exported) {
+  if (!partner) return "";
+  const name = exported ? "a teammate" : partner.name;
+  if (Number.isFinite(partner.similarity)) return `${partner.similarity}% match with ${name}`;
+  if (!partner.tables) return "";
+  return `${fmt(partner.tables)} ${partner.tables === 1 ? "table" : "tables"} in common with ${name}`;
+}
+
+function recapStats() {
+  const R = RAW_DECK;
+  const stats = [[fmt(R.messages), R.messages === 1 ? "message" : "messages"]];
+  if (R.sqlQueries) stats.push([fmt(R.sqlQueries), R.sqlQueries === 1 ? "SQL query" : "SQL queries"]);
+  if (R.hours) stats.push([`${fmt(R.hours)}h`, `with ${APP_RAW}`]);
+  if (stats.length < 3) stats.push([fmt(R.conversations), R.conversations === 1 ? "chat" : "chats"]);
+  return stats;
+}
 
 async function renderCard(fresh = false) {
   const canvas = cardCanvas(); if (!canvas) return;
   document.querySelector(".s-summary .sum-st")?.classList.toggle("on", cardState.pending);
-  [canvas.width, canvas.height] = LAND ? [1920, 1080] : [1080, 1920];
-  const text = recapText();
-  canvas.setAttribute("aria-label", [RAW_DECK.chart.title, text.headline, text.blurb, ...text.highlights].join(". "));
+  if (canvas.width !== (LAND ? 1920 : 1080)) [canvas.width, canvas.height] = LAND ? [1920, 1080] : [1080, 1920];
   if (fresh) canvas.classList.add("redraw");
-  await drawRecap(canvas, text);
+  await drawRecap(canvas);
   canvas.classList.remove("redraw");
 }
 
 /* On screen the slide's video background and the deck's header and controls frame the text; the exported image paints them itself. */
-async function drawRecap(canvas, text, { exported = false } = {}) {
+async function drawRecap(canvas, { exported = false } = {}) {
   const g = canvas.getContext("2d"), W = canvas.width, H = canvas.height, land = W > H;
+  const text = recapText(exported);
+  if (!exported) {
+    const description = [text.title, text.line, text.award, text.match, text.chart, ...text.stats.map(pair => pair.join(" "))];
+    canvas.setAttribute("aria-label", description.filter(Boolean).join(" · "));
+  }
   await Promise.all(["700 96px Borna", "500 32px Borna", "400 32px Borna"].map(f => document.fonts.load(f).catch(() => null)));
-  const [logo, glyph, prism] = await Promise.all([
+  const [logo, glyph] = await Promise.all([
     exported && loadImage(BRAND.logoUrl || svgUrl(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 112 65">${MARK}</svg>`)),
     loadGlyph(RAW_DECK.chart.id),
-    loadImage(asset("prism.webp")),
   ]);
   if (canvas.width !== W || canvas.height !== H) return;
-  if (!exported && cardState.summary && text !== cardState.summary) return;
+  if (!exported && text.line !== cardState.line) return;
   g.clearRect(0, 0, W, H);
-  if (exported) await paintBackdrop(g, W, H);
-  if (prism) {
-    g.save();
-    g.filter = getComputedStyle(document.documentElement).getPropertyValue("--media-filter").trim() || "none";
-    g.globalAlpha = .84;
-    g.translate(land ? -46 : -42, H + (land ? 132 : 100));
-    g.rotate(-1.18);
-    const size = land ? 1110 : 820;
-    g.drawImage(prism, -size / 2, -size / 2, size, size);
-    g.restore();
+  if (exported) {
+    await paintBackdrop(g, W, H);
+    paintChrome(g, W, H, logo, land ? 112 : 74);
   }
-  if (exported) paintChrome(g, W, H, logo, land ? 112 : 74);
-  (land ? layoutLand : layoutPort)(g, W, H, text, glyph);
+  if (land) {
+    drawStory(g, text, 112, 296, 940);
+    drawPersona(g, glyph, text.chart, 1100, 228, 708, 368);
+    drawStats(g, text.stats, 112, 768, W - 224, false);
+  } else {
+    drawPersona(g, glyph, text.chart, 74, 270, 932, 362);
+    drawStory(g, text, 74, 927, 932);
+    drawStats(g, text.stats, 74, 1488, W - 148, true);
+  }
 }
 
-function layoutPort(g, W, H, text, glyph) {
-  const x = 74, width = W - x * 2;
-  drawPersona(g, glyph, x, 225, width, 421, 31);
-  drawStory(g, text, x, 758, width, true);
-  drawStats(g, x, 1580, width, 77, 32);
+function drawStory(g, text, x, y, width) {
+  if (!text.award) y -= 36;
+  if (!text.match) y += 40;
+  if (text.award) drawAside(g, "crown", text.award, x, y - 64, width);
+  const titleBottom = drawFitted(g, text.title, x, y, width,
+    { weight: "700", from: 136, to: 72, lines: 1, lineHeight: 1.04, color: "#fff" });
+  const bottom = drawFitted(g, text.line, x, titleBottom + 31, width - 48,
+    { weight: "400", from: 49, to: 38, lines: 3, lineHeight: 1.24, color: "#fffffff0" });
+  if (text.match) drawAside(g, "match", text.match, x, bottom + 72, width);
 }
 
-function layoutLand(g, W, H, text, glyph) {
-  const x = 112, right = 1020, width = W - right - x;
-  drawStory(g, text, x, 211, 825, false);
-  drawPersona(g, glyph, right, 200, width, 386, 27);
-  drawStats(g, right, 725, width, 67, 28);
-}
-
-function drawStory(g, text, x, y, width, portrait) {
-  let bottom = drawFitted(g, `${RAW_DECK.chart.title}.`, x, y, width,
-    { weight: "700", from: portrait ? 122 : 114, to: 64, lines: 1, lineHeight: 1.04, color: "#fff" });
-  bottom = drawFitted(g, text.headline, x, bottom + 20, width,
-    { weight: "500", from: portrait ? 47 : 43, to: 32, lines: 2, lineHeight: 1.15, color: popColor() });
-  bottom = drawFitted(g, text.blurb, x, bottom + 24, width,
-    { weight: "400", from: portrait ? 37 : 34, to: 27, lines: 4, lineHeight: 1.27, color: "#fff" });
-  drawHighlights(g, text.highlights, x, bottom + 24, width, portrait ? 52 : 51, portrait ? 34 : 30);
-}
-
-function drawPersona(g, glyph, x, y, w, h, size) {
-  const C = RAW_DECK.chart;
+function drawPersona(g, glyph, caption, x, y, w, h) {
   if (glyph) {
     const scale = Math.min(w / glyph.width, h / glyph.height), gw = glyph.width * scale, gh = glyph.height * scale;
     g.save(); g.shadowColor = "#19095366"; g.shadowBlur = 18;
     g.drawImage(glyph.image, x + (w - gw) / 2, y + (h - gh) / 2, gw, gh);
     g.restore();
   }
-  font(g, `500 ${size}px Borna, Arial`, "#fff"); g.textAlign = "center";
-  g.fillText(C.topPct ? `${C.name}  /  Top ${C.topPct}% of ${APP_RAW} users` : C.name, x + w / 2, y + h + size * 1.9, w);
+  font(g, "500 32px Borna, Arial", "#ffffffdb"); g.textAlign = "center";
+  g.fillText(caption, x + w / 2, y + h + 62, w);
   g.textAlign = "left";
 }
 
@@ -977,28 +1008,39 @@ function drawFitted(g, text, x, y, width, o) {
   g.letterSpacing = "0px";
   return y;
 }
-function drawHighlights(g, highlights, x, y, width, step, size) {
-  highlights.slice(0, 3).forEach((line, i) => {
-    y += step;
-    const baseline = y - step * .3;
-    font(g, `500 ${size * .84}px Borna, Arial`, popColor());
-    g.fillText(pad(i + 1), x, baseline);
-    font(g, `500 ${size}px Borna, Arial`, "#fff");
-    g.fillText(wrapLines(g, line, width - 55, 1)[0] ?? "", x + 55, baseline, width - 55);
-  });
+function drawAside(g, icon, text, x, y, width) {
+  const crown = icon === "crown";
+  const color = crown ? popColor() : "#ffffffcd";
+  g.save();
+  g.translate(x, y - 20);
+  g.strokeStyle = color; g.lineCap = "round"; g.lineJoin = "round"; g.lineWidth = 3;
+  if (crown) {
+    g.stroke(new Path2D("M6 29L2 10L13 18L20 5L27 18L38 10L34 29Z M8 35H32"));
+  } else {
+    for (const cx of [13, 28]) {
+      g.beginPath(); g.arc(cx, 20, 12, 0, 2 * Math.PI); g.stroke();
+    }
+  }
+  g.restore();
+  font(g, "500 34px Borna, Arial", color);
+  g.fillText(wrapLines(g, text, width - 56, 1)[0] ?? "", x + 56, y + 12, width - 56);
 }
 
-function drawStats(g, x, y, width, size, labelSize) {
-  const R = RAW_DECK;
-  const stats = [[fmt(R.messages), "messages"], [`${fmt(R.hours)}h`, `with ${APP_RAW}`], [`Top ${R.topPct}%`, "of my team"]];
-  g.fillStyle = "#ffffff66"; g.fillRect(x, y, width, 2);
+function drawStats(g, stats, x, y, width, portrait) {
+  const step = width / stats.length;
+  g.save();
+  g.fillStyle = "#ffffff40"; g.fillRect(x, y, width, 2);
+  g.textAlign = "center";
   stats.forEach(([value, label], i) => {
-    const left = x + i * (width / 3);
-    font(g, `700 ${size}px Borna, Arial`, popColor()); g.letterSpacing = "-1.5px";
-    g.fillText(value, left, y + 26 + size, width / 3 - 10); g.letterSpacing = "0px";
-    font(g, `500 ${labelSize}px Borna, Arial`, "#fff");
-    g.fillText(label, left, y + 26 + size + labelSize * 1.5, width / 3 - 12);
+    const center = x + (i + .5) * step;
+    font(g, "700 68px Borna, Arial", popColor());
+    g.letterSpacing = "-1.5px";
+    g.fillText(value, center, y + (portrait ? 103 : 89), step - 28);
+    g.letterSpacing = "0px";
+    font(g, "400 32px Borna, Arial", "#ffffffe0");
+    g.fillText(label, center, y + (portrait ? 155 : 135), step - 28);
   });
+  g.restore();
 }
 
 function paintChrome(g, W, H, logo, P) {
@@ -1042,7 +1084,19 @@ function wrapLines(g, text, width, max) {
     if (g.measureText(next).width <= width || !line) line = next; else { lines.push(line); line = word; }
   }
   if (line) lines.push(line);
-  if (lines.length > max) { lines.length = max; lines[max - 1] = lines[max - 1].replace(/\s*\S*$/, "") + "…"; }
+  const truncated = lines.length > max;
+  if (truncated) lines.length = max;
+  for (let i = 0; i < lines.length; i++) {
+    if (!(truncated && i === max - 1) && g.measureText(lines[i]).width <= width) continue;
+    const letters = Array.from(lines[i]);
+    let lo = 0, hi = letters.length;
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      if (g.measureText(letters.slice(0, mid).join("") + "…").width <= width) lo = mid;
+      else hi = mid - 1;
+    }
+    lines[i] = letters.slice(0, lo).join("").trimEnd() + "…";
+  }
   return lines;
 }
 function loadImage(src) { return new Promise(res => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = src; }); }
@@ -1086,7 +1140,7 @@ function glyphStyles() {
 async function recapBlob() {
   const canvas = document.createElement("canvas");
   [canvas.width, canvas.height] = LAND ? [1920, 1080] : [1080, 1920];
-  await drawRecap(canvas, recapText(), { exported: true });
+  await drawRecap(canvas, { exported: true });
   return new Promise(res => canvas.toBlob(res, "image/png"));
 }
 async function downloadCard() {

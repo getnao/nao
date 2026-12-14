@@ -1,4 +1,4 @@
-import { generateText, Output } from 'ai';
+import { generateText } from 'ai';
 import { z } from 'zod/v4';
 
 import { disableModelReasoning } from '../agents/providers';
@@ -11,29 +11,18 @@ import { getWrappedDeck, WRAPPED_YEAR } from './deck.service';
 import type { WrappedDeck, WrappedSummary } from './types';
 import * as wrappedQueries from './wrapped.queries';
 
-const MAX_OUTPUT_TOKENS = 600;
-/** Small numbers (days, hours, "top 3") and scales ("out of 100") read naturally without being in the deck; bigger ones must come from it. */
-const FREE_NUMBER_LIMIT = 24;
-const FREE_NUMBERS = new Set(['100']);
+const ClosingLine = z
+	.string()
+	.trim()
+	.min(15)
+	.max(96)
+	.regex(/^[^.!?\r\n\d%]+[.?]?$/u);
 
-const SummarySchema = z.object({
-	headline: z.string().min(3).max(48),
-	blurb: z.string().min(20).max(240),
-	highlights: z.array(z.string().min(3).max(48)).length(3),
-});
-
-const SYSTEM_PROMPT = `You write the closing card of a person's yearly "Wrapped" for nao, an AI data analyst they chat with.
-The card is shared on social networks, so it must be fun, warm and flattering: a toast, never a roast.
-
-You get the person's numbers for the year as JSON. Write:
-- headline: a punchy title of at most 6 words about who they were this year, no quotes, no trailing period.
-- blurb: 2 short sentences, in the second person ("you"), that tell the story of their year with nao.
-- highlights: exactly 3 one-liners of at most 6 words each, each built on one fact from the JSON.
-
-Rules:
-- Only use facts and numbers from the JSON. Never invent a number, a name, a topic or a company.
-- Write numbers exactly as they appear in the JSON.
-- No hashtags, no emojis, no exclamation marks in a row.`;
+const SYSTEM_PROMPT = `Write the closing sentence of someone's year in data. The card already shows their title, award and statistics.
+Choose one habit supported by the facts and show the reader why it's worth keeping. Address them as "you".
+Be warm, specific and understated. For someone who shares stories, for example: Every story you shared gave someone else a place to start.
+Do not invent results. No names, numbers, rankings, titles, slogans, metaphors about royalty or magic, or emojis.
+Return only one plain sentence, 8–16 words, at most 96 characters.`;
 
 /**
  * The member's closing card text. Written once by the project's default LLM when they open their own Wrapped, then
@@ -82,16 +71,15 @@ async function writeSummary(orgId: string, userId: string, deck: WrappedDeck): P
 		if (!model) {
 			return null;
 		}
-		const facts = summaryFacts(deck);
-		const { output } = await generateText({
+		const { text } = await generateText({
 			...disableModelReasoning(model.provider, model.model),
-			output: Output.object({ schema: SummarySchema }),
 			system: SYSTEM_PROMPT,
-			messages: [{ role: 'user', content: JSON.stringify(facts) }],
-			maxOutputTokens: MAX_OUTPUT_TOKENS,
+			messages: [{ role: 'user', content: JSON.stringify(summaryFacts(deck)) }],
+			maxOutputTokens: 120,
 			experimental_telemetry: llmTelemetry('nao-wrapped-summary', { projectId }),
 		});
-		return usesOnlyKnownNumbers(output, facts) ? output : null;
+		const line = ClosingLine.safeParse(text);
+		return line.success ? { blurb: line.data } : null;
 	} catch (error) {
 		logger.warn(`Wrapped summary failed for ${userId}: ${describeError(error)}`, { source: 'system' });
 		return null;
@@ -104,35 +92,13 @@ async function writeSummary(orgId: string, userId: string, deck: WrappedDeck): P
  */
 export function summaryFacts(deck: WrappedDeck) {
 	return {
-		firstName: deck.firstName,
-		year: deck.year,
 		messages: deck.messages,
 		conversations: deck.conversations,
 		sqlQueries: deck.sqlQueries,
-		hoursWithNao: deck.hours,
-		rankInTeam: { topPercent: deck.topPct, by: deck.topBy },
-		chartPersonality: {
-			persona: deck.chart.title,
-			chart: deck.chart.name,
-			why: deck.chart.why,
-			topPercentOfNaoUsers: deck.chart.topPct,
-			headlineStat: deck.chart.stat,
-		},
+		habit: deck.chart.why,
+		headlineStat: deck.chart.stat,
 		rhythm: { peakDay: deck.rhythm.peakDay, peakHour: deck.rhythm.peakHour, busiestMonth: deck.rhythm.busiest },
 		channels: deck.rhythm.channels.map(([channel, share]) => `${channel} ${share}%`),
-		politeness: deck.nice ? { score: deck.nice.score, verdict: deck.nice.verdict } : null,
-		awards: deck.awards.map((award) => ({ title: award.title.join(' '), value: award.value })),
+		politeness: deck.nice?.verdict ?? null,
 	};
-}
-
-/** Rejects a summary quoting a number the facts do not hold, the usual sign of an invented stat. */
-export function usesOnlyKnownNumbers(summary: WrappedSummary, facts: object): boolean {
-	const known = new Set(numbersIn(JSON.stringify(facts)));
-	return numbersIn([summary.headline, summary.blurb, ...summary.highlights].join(' ')).every(
-		(number) => known.has(number) || FREE_NUMBERS.has(number) || Number(number) <= FREE_NUMBER_LIMIT,
-	);
-}
-
-function numbersIn(text: string): string[] {
-	return [...text.matchAll(/\d[\d,]*(?:\.\d+)?/g)].map((match) => match[0].replace(/,/g, ''));
 }

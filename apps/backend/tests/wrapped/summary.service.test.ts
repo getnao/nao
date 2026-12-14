@@ -4,7 +4,6 @@ import type { WrappedDeck, WrappedSummary } from '../../src/wrapped/types';
 
 const mocks = vi.hoisted(() => ({
 	stored: null as WrappedSummary | null,
-	written: null as WrappedSummary | null,
 	saveWrappedSummary: vi.fn(),
 	generateText: vi.fn(),
 }));
@@ -23,52 +22,50 @@ vi.mock('../../src/wrapped/wrapped.queries', () => ({
 	saveWrappedSummary: mocks.saveWrappedSummary,
 }));
 
-import { getWrappedSummary, summaryFacts, usesOnlyKnownNumbers } from '../../src/wrapped/summary.service';
+import { getWrappedSummary, summaryFacts } from '../../src/wrapped/summary.service';
 
 describe('getWrappedSummary', () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		mocks.stored = null;
-		mocks.generateText.mockImplementation(async () => ({ output: mocks.written }));
 	});
 
-	it('writes the summary on the first open and keeps it', async () => {
-		mocks.written = summary('1,284 messages, all of them curious');
+	it('keeps only the short closing line on the first open', async () => {
+		const blurb = 'You kept asking why, even when the first answer sounded right.';
+		mocks.generateText.mockResolvedValueOnce({ text: `  ${blurb}\n` });
 
-		expect(await getWrappedSummary('org-id', 'user-id', 'UTC')).toEqual(mocks.written);
-		expect(mocks.saveWrappedSummary).toHaveBeenCalledWith('org-id', 'user-id', 2026, mocks.written);
+		expect(await getWrappedSummary('org-id', 'user-id', 'UTC')).toEqual({ blurb });
+		expect(mocks.saveWrappedSummary).toHaveBeenCalledWith('org-id', 'user-id', 2026, { blurb });
 	});
 
-	it('returns the stored summary without asking the LLM again', async () => {
-		mocks.stored = summary('Already written');
+	it('returns a legacy summary without asking the LLM again', async () => {
+		mocks.stored = { headline: 'Already written', blurb: 'Your year in data.', highlights: ['a', 'b', 'c'] };
 
 		expect(await getWrappedSummary('org-id', 'user-id', 'UTC')).toEqual(mocks.stored);
 		expect(mocks.generateText).not.toHaveBeenCalled();
 	});
 
-	it('drops a summary quoting a number the deck does not hold', async () => {
-		mocks.written = summary('5,000 queries and counting');
+	it.each([
+		'You ran 5,000 queries this year.',
+		'You sent 1,284 messages.',
+		'You came back. You asked again.',
+		'First highlight\nSecond highlight',
+		'Keep asking why '.repeat(7),
+		'Great job!',
+	])('falls back without storing cluttered copy: %s', async (text) => {
+		mocks.generateText.mockResolvedValueOnce({ text });
 
 		expect(await getWrappedSummary('org-id', 'user-id', 'UTC')).toBeNull();
 		expect(mocks.saveWrappedSummary).not.toHaveBeenCalled();
 	});
 });
 
-describe('usesOnlyKnownNumbers', () => {
-	it.each([
-		['1,284 messages', true],
-		['top 3% of the team', true],
-		['12 weekends in a row', true],
-		['3417 SQL queries', true],
-		['Kind to nao, 82 out of 100', true],
-		['2,000 charts', false],
-	])('%s → %s', (headline, expected) => {
-		expect(usesOnlyKnownNumbers(summary(headline), summaryFacts(deck()))).toBe(expected);
-	});
-
-	it('keeps table and colleague names away from the LLM', () => {
+describe('summaryFacts', () => {
+	it('shares the habit but keeps table and member names away from the LLM', () => {
 		const facts = JSON.stringify(summaryFacts(deck()));
 
+		expect(facts).toContain('You explored lots of tables.');
+		expect(facts).not.toContain('Alex');
 		expect(facts).not.toContain('fct_orders');
 		expect(facts).not.toContain('Sam Rivera');
 	});
@@ -77,10 +74,6 @@ describe('usesOnlyKnownNumbers', () => {
 		expect(summaryFacts({ ...deck(), nice: null }).politeness).toBeNull();
 	});
 });
-
-function summary(headline: string): WrappedSummary {
-	return { headline, blurb: 'You asked, nao answered, and the data told its story.', highlights: ['a', 'b', 'c'] };
-}
 
 function deck(): WrappedDeck {
 	return {

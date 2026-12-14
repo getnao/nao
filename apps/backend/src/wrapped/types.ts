@@ -44,9 +44,10 @@ export interface WrappedDeck {
 }
 
 export interface WrappedSummary {
-	headline: string;
 	blurb: string;
-	highlights: string[];
+	/** Older saved recaps included a second title and a list of highlights. */
+	headline?: string;
+	highlights?: string[];
 }
 
 /** "What chart are you": the chart a member is, picked against every nao Cloud user and varied inside the org. */

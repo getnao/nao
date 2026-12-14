@@ -11,8 +11,8 @@ import {
 	DialogHeader,
 	DialogTitle,
 } from '@/components/ui/dialog';
-import { WrappedArtwork } from '@/wrapped/artwork';
-import { useAppName } from '@/hooks/use-branding';
+import { WrappedDialogArtwork } from '@/wrapped/artwork';
+import { brandingAssetUrl, DEFAULT_BRAND_COLOR, useAppName, useBranding } from '@/hooks/use-branding';
 import { useLocalStorage } from '@/hooks/use-local-storage';
 import { WRAPPED_YEAR, wrappedNudgeSeenStorage } from '@/wrapped/utils';
 import { trpc } from '@/main';
@@ -51,13 +51,17 @@ function WrappedNudgeDialog({ open, onClose }: { open: boolean; onClose: () => v
 		enabled: open,
 	});
 	const appName = useAppName();
+	const branding = useBranding();
+	const brandColor = branding.enabled ? branding.brandColor : null;
+	const logoUrl = branding.enabled && branding.hasLogo ? brandingAssetUrl('logo', branding.updatedAt) : null;
 	const messages = deck.data?.messages ?? 0;
 	const firstName = deck.data?.firstName;
 
 	return (
 		<Dialog open={open} onOpenChange={(nextOpen) => !nextOpen && onClose()}>
 			<DialogContent
-				className='max-h-[95svh] gap-0 overflow-x-hidden overflow-y-auto border-white/15 bg-[#14112f] p-0 font-borna text-white shadow-2xl sm:max-w-[420px]'
+				className='max-h-[95svh] gap-0 overflow-x-hidden overflow-y-auto border-white/15 bg-[var(--wrapped-surface)] p-0 font-borna text-white shadow-2xl sm:max-w-[420px]'
+				style={dialogColors(brandColor)}
 				showCloseButton={false}
 				overlayClassName='bg-black/55 backdrop-blur-sm'
 				onOpenAutoFocus={(event) => {
@@ -67,14 +71,11 @@ function WrappedNudgeDialog({ open, onClose }: { open: boolean; onClose: () => v
 					}
 				}}
 			>
-				<div className='relative h-[clamp(120px,29svh,248px)]'>
-					<WrappedArtwork variant='dialog' />
-					<div className='absolute inset-0 bg-linear-to-b from-transparent from-85% to-[#14112f]' />
-				</div>
+				<WrappedDialogArtwork logoUrl={logoUrl} />
 				<div className='relative flex flex-col items-center px-7 pb-5 text-center'>
 					<DialogHeader className='w-full items-center gap-3 text-center sm:text-center'>
 						<DialogTitle className='text-[clamp(1.75rem,8vw,2.75rem)] leading-tight font-bold tracking-tight'>
-							Wrapped <em className='text-[#9cffe4]'>{WRAPPED_YEAR}</em>
+							Wrapped <em className='text-[color:var(--wrapped-accent)]'>{WRAPPED_YEAR}</em>
 						</DialogTitle>
 						<DialogDescription className='max-w-72 text-base leading-snug text-balance wrap-anywhere text-white/80'>
 							{messages > 0 && (
@@ -92,7 +93,7 @@ function WrappedNudgeDialog({ open, onClose }: { open: boolean; onClose: () => v
 					<Link
 						to='/wrapped'
 						onClick={onClose}
-						className='mt-7 flex h-12 w-full items-center justify-center gap-2 rounded-full bg-white font-medium text-[#14112f] transition-colors hover:bg-[#9cffe4]'
+						className='mt-7 flex h-12 w-full items-center justify-center gap-2 rounded-full bg-white font-medium text-[color:var(--wrapped-surface)] transition-colors hover:bg-[var(--wrapped-accent)]'
 					>
 						<Play className='size-4 fill-current' />
 						Open my Wrapped
@@ -114,6 +115,15 @@ function WrappedNudgeDialog({ open, onClose }: { open: boolean; onClose: () => v
 			</DialogContent>
 		</Dialog>
 	);
+}
+
+function dialogColors(color: string | null): Record<string, string> {
+	const brand = color && /^#[\da-f]{6}$/i.test(color) ? color : null;
+	return {
+		'--wrapped-brand': brand ?? DEFAULT_BRAND_COLOR,
+		'--wrapped-surface': brand ? `color-mix(in srgb, ${brand} 13%, #100f17)` : '#14112f',
+		'--wrapped-accent': brand ? `color-mix(in srgb, ${brand} 40%, white)` : '#9cffe4',
+	};
 }
 
 function CountUp({ to, durationMs }: { to: number; durationMs: number }) {

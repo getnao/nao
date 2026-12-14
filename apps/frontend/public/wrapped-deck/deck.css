@@ -133,12 +133,12 @@ button:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
 .land .head-r { gap: .7cqw; }
 .land .logo { height: 3.8cqh; }
 .land .year { padding-left: 1.15cqw; font-size: 2.6cqh; }
-.hbtn, .step, .sum-tools button {
+.hbtn, .step {
   display: grid; place-items: center; pointer-events: auto; border-radius: 99px;
   width: 8.8cqw; aspect-ratio: 1; background: #13102f55; border: 1px solid #ffffff40;
   -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); transition: background .2s, color .2s;
 }
-.hbtn:hover, .step:hover, .sum-tools button:hover { background: white; color: var(--ink); }
+.hbtn:hover, .step:hover { background: white; color: var(--ink); }
 .start:focus-visible { outline-color: white; }
 .land .hbtn { width: 5.9cqh; }
 .hbtn svg, .step svg, .sum-tools svg { width: 54%; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
@@ -472,26 +472,19 @@ figcaption { text-align: center; margin-top: 1.3cqh; }
 .sum-canvas.redraw { opacity: .4; }
 .sum-tools { position: absolute; left: 5cqw; right: 5cqw; bottom: 2.8cqh; display: flex; align-items: center; gap: 1.4cqw; z-index: 3; }
 .sum-tools .push { margin-left: auto; }
-.sum-tools button, .sum-st { width: auto; aspect-ratio: auto; display: inline-flex; align-items: center; gap: .5em; padding: .75em .9em; font-size: 2.95cqw; font-weight: 500; }
+.sum-tools button, .sum-st { display: inline-flex; align-items: center; gap: .5em; padding: .75em .9em; font-size: 2.95cqw; font-weight: 500; color: #ffffffd9; }
+.sum-tools button { border-radius: 99px; transition: background .2s, color .2s; }
+.sum-tools button:hover, .sum-tools button:focus-visible { background: #ffffff20; color: white; }
 .sum-tools svg { width: 1.12em; height: 1.12em; }
 .sum-st, .sum-st.on + button { display: none; }
 .sum-st.on { display: inline; padding-inline: 0; }
 .land .sum-tools { left: 5.8cqw; right: 5.8cqw; gap: .7cqw; bottom: 3.8cqh; }
 .land .sum-tools button, .land .sum-st { font-size: 2.3cqh; padding: .65em 1.15em; }
-/* ── sticker: nyan cat (closing slide) ── */
-.nyan { --nw: 21cqw; --wave: 1cqh; position: absolute; top: 74cqh; left: calc(-1 * var(--nw)); width: var(--nw); pointer-events: none; z-index: 2; }
-.nyan img { width: 100%; display: block; }
-.slide.in .nyan { animation: nyanfly 7s linear 1.6s infinite, nyanwave 1.75s ease-in-out 1.6s infinite alternate; }
-.slide.in .nyan img { animation: nyantilt 1.75s ease-in-out calc(1.6s - .875s) infinite alternate; }
-@keyframes nyanfly { from { left: calc(-1 * var(--nw)); } to { left: 100cqw; } }
-@keyframes nyanwave { from { translate: 0 calc(-1 * var(--wave)); } to { translate: 0 var(--wave); } }
-@keyframes nyantilt { from { rotate: -7deg; } to { rotate: 7deg; } }
 
 .toast { position: absolute; left: 50%; bottom: 14cqh; transform: translate(-50%, 2cqh); opacity: 0; z-index: 30; pointer-events: none;
          background: rgba(255,255,255,.95); color: #18171c; font: 500 3cqw/1 Borna, sans-serif; padding: 2.2cqw 3.6cqw; border-radius: 99px; transition: .35s var(--ease); }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 
-.land .nyan { --nw: 17cqh; --wave: 1cqh; top: 88cqh; }
 .land .toast { font-size: 2.7cqh; padding: .7em 1.3em; }
 
 @media (prefers-reduced-motion: reduce) {
@@ -499,5 +492,4 @@ figcaption { text-align: center; margin-top: 1.3cqh; }
   .outro .editorial { opacity: 1 !important; transform: none !important; }
   .outro .cover-art { scale: 1 !important; }
   .r { filter: none !important; }
-  .slide.in .nyan, .slide.in .nyan img { animation: none; left: 55cqw; }
 }
