@@ -1,6 +1,6 @@
 import '../../src/env';
 
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
@@ -14,6 +14,7 @@ import {
 	replaceSharedStoryGuestChallenge,
 	replaceSharedStoryGuests,
 } from '../../src/queries/shared-story.queries';
+import { failInsertsInto } from '../helpers/in-memory-db';
 
 vi.mock('../../src/db/db', async () => {
 	const { createInMemoryDbWithInlineTransactions } = await import('../helpers/in-memory-db');
@@ -114,6 +115,16 @@ describe('shared story guests', () => {
 		expect(restored.id).not.toBe(guest.id);
 		expect(await getSharedStoryGuest(guest.id)).toBeNull();
 		expect(await getSharedStoryGuest(restored.id)).toMatchObject({ email: 'ada@example.com', storyId: STORY_ID });
+	});
+
+	it('keeps the previous guests when saving new ones fails', async () => {
+		await replaceSharedStoryGuests(shareId, ['ada@example.com'], OWNER_ID);
+		const before = await listSharedStoryGuests(shareId);
+		onTestFinished(failInsertsInto(db, 'shared_story_guest'));
+
+		await expect(replaceSharedStoryGuests(shareId, ['bob@example.com'], OWNER_ID)).rejects.toThrow('disk full');
+
+		expect(await listSharedStoryGuests(shareId)).toEqual(before);
 	});
 
 	it('replaces the one-time code for a guest and starts its attempts over', async () => {

@@ -720,23 +720,24 @@ export async function replaceSharedStoryGuests(
 	invitedByUserId?: string,
 ): Promise<{ id: string; email: string }[]> {
 	const wanted = [...new Set(emails.map((email) => email.trim().toLowerCase()).filter(Boolean))];
-	return db.transaction(async (tx) => {
-		const current = await tx
-			.select({
-				id: s.sharedStoryGuest.id,
-				email: s.sharedStoryGuest.email,
-				revokedAt: s.sharedStoryGuest.revokedAt,
-				invitedByUserId: s.sharedStoryGuest.invitedByUserId,
-			})
-			.from(s.sharedStoryGuest)
-			.where(eq(s.sharedStoryGuest.sharedStoryId, sharedStoryId))
-			.execute();
+	return runStepsInTransaction(function* () {
+		const current = yield* rows((executor) =>
+			executor
+				.select({
+					id: s.sharedStoryGuest.id,
+					email: s.sharedStoryGuest.email,
+					revokedAt: s.sharedStoryGuest.revokedAt,
+					invitedByUserId: s.sharedStoryGuest.invitedByUserId,
+				})
+				.from(s.sharedStoryGuest)
+				.where(eq(s.sharedStoryGuest.sharedStoryId, sharedStoryId)),
+		);
 		const wantedSet = new Set(wanted);
 		const currentByEmail = new Map(current.map((guest) => [guest.email, guest]));
 		const revokedIds = current
 			.filter((guest) => !wantedSet.has(guest.email) && guest.revokedAt === null)
 			.map((guest) => guest.id);
-		await revokeGuests(tx, revokedIds);
+		yield* revokeGuests(revokedIds);
 		const added: { id: string; email: string }[] = [];
 		for (const email of wanted) {
 			const existing = currentByEmail.get(email);
@@ -744,40 +745,40 @@ export async function replaceSharedStoryGuests(
 				continue;
 			}
 			if (existing) {
-				await tx.delete(s.sharedStoryGuest).where(eq(s.sharedStoryGuest.id, existing.id)).execute();
+				yield* write((executor) =>
+					executor.delete(s.sharedStoryGuest).where(eq(s.sharedStoryGuest.id, existing.id)),
+				);
 			}
-			const [created] = await tx
-				.insert(s.sharedStoryGuest)
-				.values({
-					sharedStoryId,
-					email,
-					invitedByUserId: invitedByUserId ?? existing?.invitedByUserId,
-				})
-				.returning()
-				.execute();
-			added.push({ id: created.id, email: created.email });
+			const [created] = yield* rows((executor) =>
+				executor
+					.insert(s.sharedStoryGuest)
+					.values({
+						sharedStoryId,
+						email,
+						invitedByUserId: invitedByUserId ?? existing?.invitedByUserId,
+					})
+					.returning({ id: s.sharedStoryGuest.id, email: s.sharedStoryGuest.email }),
+			);
+			added.push(created);
 		}
 		return added;
 	});
 }
 
 export async function revokeSharedStoryGuests(ids: string[]): Promise<void> {
-	await revokeGuests(db, ids);
+	await runStepsInTransaction(() => revokeGuests(ids));
 }
 
-async function revokeGuests(executor: DBExecutor, ids: string[]): Promise<void> {
+function* revokeGuests(ids: string[]): Steps<void> {
 	if (ids.length === 0) {
 		return;
 	}
-	await executor
-		.delete(s.sharedStoryGuestChallenge)
-		.where(inArray(s.sharedStoryGuestChallenge.guestId, ids))
-		.execute();
-	await executor
-		.update(s.sharedStoryGuest)
-		.set({ revokedAt: new Date() })
-		.where(inArray(s.sharedStoryGuest.id, ids))
-		.execute();
+	yield* write((executor) =>
+		executor.delete(s.sharedStoryGuestChallenge).where(inArray(s.sharedStoryGuestChallenge.guestId, ids)),
+	);
+	yield* write((executor) =>
+		executor.update(s.sharedStoryGuest).set({ revokedAt: new Date() }).where(inArray(s.sharedStoryGuest.id, ids)),
+	);
 }
 
 /**
