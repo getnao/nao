@@ -10,8 +10,10 @@ import {
 	getGuestCustomStoryQueryData,
 	getGuestCustomStoryState,
 	getGuestCustomVersion,
+	getPublicStoryView,
 	getStoryGuestView,
 	requestStoryGuestCode,
+	requirePublicStoryViewer,
 	requireVerifiedStoryGuest,
 	verifyStoryGuestCode,
 } from '../services/story-guest.service';
@@ -24,16 +26,22 @@ import {
 import { publicProcedure, router } from './trpc';
 
 const guestIdInput = z.object({ guestId: z.string().uuid() });
+const storyLinkInput = z.union([guestIdInput, z.object({ publicToken: z.string().regex(/^[A-Za-z0-9_-]{43}$/) })]);
 const versionNumber = z.number().int().positive().optional();
 
-const guestProcedure = publicProcedure.input(guestIdInput).use(async ({ ctx, input, next }) => {
-	const guest = await requireVerifiedStoryGuest(input.guestId, ctx.cookies);
+const guestProcedure = publicProcedure.input(storyLinkInput).use(async ({ ctx, input, next }) => {
+	const guest =
+		'publicToken' in input
+			? await requirePublicStoryViewer(input.publicToken)
+			: await requireVerifiedStoryGuest(input.guestId, ctx.cookies);
 	return next({ ctx: { guest } });
 });
 
 export const storyGuestRoutes = router({
-	get: publicProcedure.input(guestIdInput).query(async ({ input, ctx }) => {
-		return getStoryGuestView(input.guestId, ctx.cookies);
+	get: publicProcedure.input(storyLinkInput).query(async ({ input, ctx }) => {
+		return 'publicToken' in input
+			? getPublicStoryView(input.publicToken)
+			: getStoryGuestView(input.guestId, ctx.cookies);
 	}),
 
 	requestCode: publicProcedure.input(guestIdInput).mutation(async ({ input, ctx }) => {

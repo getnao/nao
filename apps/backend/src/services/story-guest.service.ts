@@ -9,6 +9,7 @@ import * as projectQueries from '../queries/project.queries';
 import * as sharedStoryQueries from '../queries/shared-story.queries';
 import * as storyQueries from '../queries/story.queries';
 import * as storyFileQueries from '../queries/story-file.queries';
+import * as storyPublicLinkQueries from '../queries/story-public-link.queries';
 import * as userGroupQueries from '../queries/user-group.queries';
 import { buildStoryGuestCodeEmail, buildStoryGuestInviteEmail } from '../utils/email-builders';
 import { consumeRateLimit } from '../utils/rate-limiter';
@@ -58,6 +59,9 @@ export type GuestStoryView = {
 
 export type StoryGuestInviter = { id: string; projectId: string };
 
+/** Who a guest link or a public link lets see one story, without a nao account. */
+export type StoryGuestViewer = { storyId: string; projectId: string };
+
 /**
  * Inviting by email is an Enterprise group feature an admin turns on; email and no row restrictions are the
  * project-side requirements.
@@ -67,7 +71,7 @@ export async function canInviteStoryGuests(inviter: StoryGuestInviter): Promise<
 		emailService.isEnabled() &&
 		(await isGuestInviteLicensed(inviter.projectId)) &&
 		(await groupsGrantGuestSharing(inviter)) &&
-		!(await projectRestrictsWarehouseRows(inviter.projectId))
+		(await projectAllowsStoryGuests(inviter.projectId))
 	);
 }
 
@@ -87,8 +91,12 @@ export async function assertCanInviteStoryGuests(inviter: StoryGuestInviter): Pr
 	assertEmailSetUp();
 }
 
+export async function projectAllowsStoryGuests(projectId: string): Promise<boolean> {
+	return (await userGroupQueries.getProjectRowSecurity(projectId)).tables.length === 0;
+}
+
 export async function assertProjectAllowsStoryGuests(projectId: string): Promise<void> {
-	if (await projectRestrictsWarehouseRows(projectId)) {
+	if (!(await projectAllowsStoryGuests(projectId))) {
 		throw new TRPCError({
 			code: 'PRECONDITION_FAILED',
 			message: 'This project restricts warehouse rows, so stories cannot be shared with people outside nao.',
@@ -198,23 +206,18 @@ export async function getStoryGuestView(
 	if (!token || !verifyStoryGuestToken(token, guestId)) {
 		return { verified: false };
 	}
-	const [content, displaySettings] = await Promise.all([
-		loadGuestStoryContent(guest.storyId),
-		projectQueries.getDisplaySettings(guest.projectId),
-	]);
-	return {
-		verified: true,
-		...content,
-		dateFormat: displaySettings.dateFormat ?? { ...DEFAULT_DATE_FORMAT_SETTINGS },
-	};
+	return loadGuestStoryView(guest);
 }
 
-export type VerifiedStoryGuest = NonNullable<Awaited<ReturnType<typeof sharedStoryQueries.getSharedStoryGuest>>>;
+/** A public link needs no code: anyone holding it sees the story like a verified guest. */
+export async function getPublicStoryView(publicToken: string): Promise<GuestStoryView> {
+	return loadGuestStoryView(await requirePublicStoryViewer(publicToken));
+}
 
 export async function requireVerifiedStoryGuest(
 	guestId: string,
 	cookies: Record<string, string>,
-): Promise<VerifiedStoryGuest> {
+): Promise<StoryGuestViewer> {
 	const guest = await getAvailableGuest(guestId);
 	if (!guest) {
 		throw new TRPCError({ code: 'NOT_FOUND', message: 'This link is no longer valid.' });
@@ -226,7 +229,20 @@ export async function requireVerifiedStoryGuest(
 	return guest;
 }
 
-export async function getGuestCustomVersion(guest: VerifiedStoryGuest, versionNumber?: number) {
+/** A public link works while its story is unarchived, its project active and no warehouse row is restricted. */
+export async function requirePublicStoryViewer(publicToken: string): Promise<StoryGuestViewer> {
+	const target = await storyPublicLinkQueries.findStoryPublicLinkTarget(publicToken);
+	if (
+		!target ||
+		(await projectQueries.isProjectDeactivated(target.projectId)) ||
+		!(await projectAllowsStoryGuests(target.projectId))
+	) {
+		throw new TRPCError({ code: 'NOT_FOUND', message: 'This link is no longer valid.' });
+	}
+	return target;
+}
+
+export async function getGuestCustomVersion(guest: StoryGuestViewer, versionNumber?: number) {
 	const target = await requireGuestCustomStory(guest.storyId);
 	return target.chatId
 		? getCustomStoryVersion(target.chatId, target.slug, versionNumber)
@@ -237,26 +253,26 @@ export async function getGuestCustomVersion(guest: VerifiedStoryGuest, versionNu
  * A guest sees the rows the owner saved, whatever filters or parameters the story sends. A rerun would use the owner's
  * access, as a guest has none in nao, and even a narrowing filter can single out one customer.
  */
-export async function getGuestCustomStoryQueryData(guest: VerifiedStoryGuest, queryId: string, versionNumber?: number) {
+export async function getGuestCustomStoryQueryData(guest: StoryGuestViewer, queryId: string, versionNumber?: number) {
 	const target = await requireGuestCustomStory(guest.storyId);
 	return target.chatId
 		? getSharedCustomStoryQueryData(target.chatId, target.slug, queryId, versionNumber, target.ownerId)
 		: getStandaloneCustomStoryQueryData(target.storyId, queryId, versionNumber);
 }
 
-export async function getGuestCustomStoryNarratives(guest: VerifiedStoryGuest) {
+export async function getGuestCustomStoryNarratives(guest: StoryGuestViewer) {
 	const target = await requireGuestCustomStory(guest.storyId);
 	return target.chatId
 		? getSharedCustomStoryNarratives(target.chatId, target.slug, target.ownerId)
 		: getStandaloneCustomStoryNarratives(target.storyId);
 }
 
-export function getGuestCustomStoryChartPlugins(guest: VerifiedStoryGuest) {
+export function getGuestCustomStoryChartPlugins(guest: StoryGuestViewer) {
 	return readStoryChartPluginSources(guest.storyId);
 }
 
 /** Images are checked against the rows the guest is served, which a story that never caches runs fresh. */
-export async function getGuestCustomStoryImages(guest: VerifiedStoryGuest, sources: string[]) {
+export async function getGuestCustomStoryImages(guest: StoryGuestViewer, sources: string[]) {
 	const version = await getGuestCustomVersion(guest);
 	return readStoryImagesShownByStory(
 		guest.projectId,
@@ -266,13 +282,13 @@ export async function getGuestCustomStoryImages(guest: VerifiedStoryGuest, sourc
 }
 
 /** Only the boundary sets the story names, never another file uploaded to the project. */
-export async function getGuestCustomStoryMapBoundary(guest: VerifiedStoryGuest, key: string) {
+export async function getGuestCustomStoryMapBoundary(guest: StoryGuestViewer, key: string) {
 	await requireGuestCustomStory(guest.storyId);
 	const sources = await readLatestVersionSources(guest.storyId);
 	return storyNamesMapBoundary(sources, key) ? readStoryMapBoundary(guest.storyId, key) : null;
 }
 
-export async function getGuestCustomStoryState(guest: VerifiedStoryGuest) {
+export async function getGuestCustomStoryState(guest: StoryGuestViewer) {
 	await requireGuestCustomStory(guest.storyId);
 	return getUnattendedCustomStoryStateByStoryId(guest.storyId);
 }
@@ -281,7 +297,7 @@ function invalidCode(): TRPCError {
 	return new TRPCError({ code: 'UNAUTHORIZED', message: INVALID_CODE_MESSAGE });
 }
 
-async function loadGuestQueryData(guest: VerifiedStoryGuest, queryIds: string[]) {
+async function loadGuestQueryData(guest: StoryGuestViewer, queryIds: string[]) {
 	const results = await Promise.allSettled(queryIds.map((queryId) => getGuestCustomStoryQueryData(guest, queryId)));
 	return Object.fromEntries(
 		queryIds.flatMap((queryId, index) => {
@@ -348,19 +364,27 @@ async function getAvailableGuest(guestId: string) {
 		!guest ||
 		(await projectQueries.isProjectDeactivated(guest.projectId)) ||
 		!(await isGuestInviteLicensed(guest.projectId)) ||
-		(await projectRestrictsWarehouseRows(guest.projectId))
+		!(await projectAllowsStoryGuests(guest.projectId))
 	) {
 		return null;
 	}
 	return guest;
 }
 
-function groupsGrantGuestSharing(inviter: StoryGuestInviter): Promise<boolean> {
-	return hasUserGroupFeature(inviter.projectId, inviter.id, 'storyGuestSharing');
+async function loadGuestStoryView(viewer: StoryGuestViewer): Promise<GuestStoryView> {
+	const [content, displaySettings] = await Promise.all([
+		loadGuestStoryContent(viewer.storyId),
+		projectQueries.getDisplaySettings(viewer.projectId),
+	]);
+	return {
+		verified: true,
+		...content,
+		dateFormat: displaySettings.dateFormat ?? { ...DEFAULT_DATE_FORMAT_SETTINGS },
+	};
 }
 
-async function projectRestrictsWarehouseRows(projectId: string): Promise<boolean> {
-	return (await userGroupQueries.getProjectRowSecurity(projectId)).tables.length > 0;
+function groupsGrantGuestSharing(inviter: StoryGuestInviter): Promise<boolean> {
+	return hasUserGroupFeature(inviter.projectId, inviter.id, 'storyGuestSharing');
 }
 
 function isGuestInviteLicensed(projectId: string): Promise<boolean> {
