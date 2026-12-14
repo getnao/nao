@@ -1208,6 +1208,18 @@ export const sharedStoryGuestChallenge = pgTable('shared_story_guest_challenge',
 	createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
+export const storyPublicLink = pgTable('story_public_link', {
+	storyId: text('story_id')
+		.primaryKey()
+		.references(() => story.id, { onDelete: 'cascade' }),
+	projectId: text('project_id')
+		.notNull()
+		.references(() => project.id, { onDelete: 'cascade' }),
+	token: text('token').notNull().unique(),
+	createdByUserId: text('created_by_user_id').references(() => user.id, { onDelete: 'set null' }),
+	createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
 export const projectSavedPrompt = pgTable(
 	'project_saved_prompt',
 	{

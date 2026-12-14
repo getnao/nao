@@ -1280,6 +1280,20 @@ export const sharedStoryGuestChallenge = sqliteTable('shared_story_guest_challen
 		.notNull(),
 });
 
+export const storyPublicLink = sqliteTable('story_public_link', {
+	storyId: text('story_id')
+		.primaryKey()
+		.references(() => story.id, { onDelete: 'cascade' }),
+	projectId: text('project_id')
+		.notNull()
+		.references(() => project.id, { onDelete: 'cascade' }),
+	token: text('token').notNull().unique(),
+	createdByUserId: text('created_by_user_id').references(() => user.id, { onDelete: 'set null' }),
+	createdAt: integer('created_at', { mode: 'timestamp_ms' })
+		.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+		.notNull(),
+});
+
 export const projectSavedPrompt = sqliteTable(
 	'project_saved_prompt',
 	{
