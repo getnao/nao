@@ -4,6 +4,7 @@ import s from '../db/abstractSchema';
 import { db } from '../db/db';
 import dbConfig, { Dialect } from '../db/dbConfig';
 import { runStepsInTransaction, write } from '../db/query-steps';
+import { MESSAGE_SENDER_EXPR } from '../queries/usage.queries';
 import type { MessageSource } from '../types/chat';
 import {
 	EMPTY_MEMBER_SIGNALS,
@@ -11,8 +12,7 @@ import {
 	type WrappedDeck,
 	type WrappedMemberStats,
 	type WrappedSummary,
-} from '../types/wrapped';
-import { MESSAGE_SENDER_EXPR } from './usage.queries';
+} from './types';
 
 /** Sources where a human typed the prompt; the others are written by automations, other AIs or canned buttons. */
 const HUMAN_PROMPT_SOURCES: MessageSource[] = [
@@ -30,11 +30,14 @@ const ACTIVITY_SOURCES: MessageSource[] = [...HUMAN_PROMPT_SOURCES, 'mcp'];
 
 const SESSION_GAP_MS = 30 * 60_000;
 const READING_MINUTES_PER_PROMPT = 5;
-/** Who asked for a message of a chat joined to its chat: the sender of the chat's last user message at that time. */
-const TURN_SENDER_EXPR = sql<string>`(
-	select coalesce(prompt.sender_user_id, ${s.chat.userId}) from chat_message as prompt
-	where prompt.chat_id = ${s.chatMessage.chatId} and prompt.role = 'user' and prompt.created_at <= ${s.chatMessage.createdAt}
-	order by prompt.created_at desc limit 1
+/** In shared chats a tool call belongs to the prompt that started its turn, not every participant. */
+const TURN_SENDER = sql<string | null>`(
+	select case when prompt.source in ${ACTIVITY_SOURCES} and prompt.superseded_at is null
+		then coalesce(prompt.sender_user_id, ${s.chat.userId}) end
+	from chat_message as prompt
+	where prompt.chat_id = ${s.chatMessage.chatId} and prompt.role = 'user'
+		and prompt.created_at <= ${s.chatMessage.createdAt}
+	order by prompt.created_at desc, prompt.id desc limit 1
 )`;
 
 export interface PromptWindow {
@@ -51,8 +54,8 @@ export interface ActivityPrompt {
 
 export interface ToolCall {
 	chatId: string;
-	/** The member whose prompt started the turn: in a shared chat, each member gets only their own turns' calls. */
 	userId: string;
+	createdAt: Date;
 	toolName: string;
 	toolInput: unknown;
 }
@@ -118,7 +121,7 @@ export const listOrgWrappedStats = async (orgId: string, window: PromptWindow): 
 	);
 	const sqlCalls = db.$with('wrapped_sql_calls').as(
 		db
-			.select({ userId: sql<string>`${TURN_SENDER_EXPR}`.as('sql_user_id') })
+			.select({ userId: TURN_SENDER.as('sql_user_id') })
 			.from(s.messagePart)
 			.innerJoin(s.chatMessage, eq(s.messagePart.messageId, s.chatMessage.id))
 			.innerJoin(s.chat, eq(s.chatMessage.chatId, s.chat.id))
@@ -136,7 +139,7 @@ export const listOrgWrappedStats = async (orgId: string, window: PromptWindow): 
 	const memberSqlQueries = db.$with('wrapped_member_sql_queries').as(
 		db
 			.select({
-				userId: sql<string>`${sqlCalls.userId}`.as('sql_member_id'),
+				userId: sql`${sqlCalls.userId}`.as('sql_member_id'),
 				queries: sql<number>`count(*)`.as('member_queries'),
 			})
 			.from(sqlCalls)
@@ -269,15 +272,6 @@ export const getMemberLastProjectId = async (orgId: string, userId: string): Pro
 	return row?.projectId ?? null;
 };
 
-/** When each member's frozen deck stops counting, for the members who opened theirs. */
-export const listFrozenWrappedDecks = async (orgId: string, year: number): Promise<Map<string, Date>> => {
-	const rows = await db
-		.select({ userId: s.wrappedDeck.userId, windowEnd: s.wrappedDeck.windowEnd })
-		.from(s.wrappedDeck)
-		.where(and(eq(s.wrappedDeck.orgId, orgId), eq(s.wrappedDeck.year, year)));
-	return new Map(rows.map((row) => [row.userId, row.windowEnd]));
-};
-
 export interface MemberWrappedDeck extends StoredWrappedDeck {
 	name: string;
 	email: string;
@@ -312,16 +306,6 @@ export const saveWrappedDecks = async (decks: StoredWrappedDeck[]): Promise<void
 			yield* write((executor) => executor.insert(s.wrappedDeck).values(batch).onConflictDoNothing());
 		}
 	});
-
-export const listOrgPromptSenders = async (orgId: string, window: PromptWindow): Promise<string[]> => {
-	const rows = await db
-		.selectDistinct({ userId: MESSAGE_SENDER_EXPR })
-		.from(s.chatMessage)
-		.innerJoin(s.chat, eq(s.chatMessage.chatId, s.chat.id))
-		.innerJoin(s.project, eq(s.chat.projectId, s.project.id))
-		.where(humanPromptsOfOrg(orgId, window));
-	return rows.map((row) => row.userId);
-};
 
 /** One text per prompt, its text parts joined in order. */
 export const getUserPromptTexts = async (orgId: string, userId: string, window: PromptWindow): Promise<string[]> => {
@@ -364,7 +348,8 @@ export const listToolCalls = async (
 		db
 			.select({
 				chatId: s.chatMessage.chatId,
-				userId: TURN_SENDER_EXPR,
+				userId: TURN_SENDER,
+				createdAt: s.chatMessage.createdAt,
 				toolName: s.messagePart.toolName,
 				toolInput: s.messagePart.toolInput,
 			})
@@ -382,7 +367,9 @@ export const listToolCalls = async (
 				),
 			),
 	);
-	return rows.map((row) => ({ ...row, toolName: row.toolName ?? '' }));
+	return rows.flatMap((row) =>
+		row.userId && row.toolName ? [{ ...row, userId: row.userId, toolName: row.toolName }] : [],
+	);
 };
 
 export const listChatTokens = async (chatIds: string[], window: PromptWindow): Promise<ChatTokens[]> => {
@@ -654,4 +641,8 @@ function humanPromptsOfOrg(orgId: string, window: PromptWindow, sources: Message
 		gte(s.chatMessage.createdAt, window.start),
 		lt(s.chatMessage.createdAt, window.end),
 	);
+}
+
+export async function updateOrganizationWrappedEnabled(orgId: string, wrappedEnabled: boolean): Promise<void> {
+	await db.update(s.organization).set({ wrappedEnabled }).where(eq(s.organization.id, orgId)).execute();
 }

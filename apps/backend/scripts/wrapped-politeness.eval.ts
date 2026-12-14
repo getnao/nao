@@ -1,6 +1,6 @@
 import fs from 'fs';
 
-import { cleanPrompt, type PromptScore, scorePrompt } from '../src/utils/wrapped-scoring';
+import { cleanPrompt, type PromptScore, scorePrompt } from '../src/wrapped/scoring';
 
 const MAX_PREVIEW_LENGTH = 200;
 

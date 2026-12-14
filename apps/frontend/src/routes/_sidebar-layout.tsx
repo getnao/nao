@@ -12,7 +12,7 @@ import { lucideIconQueryOptions } from '@/components/lucide-icon-by-name';
 import { PageLoader } from '@/components/page-loader';
 import { Sidebar } from '@/components/sidebar';
 import { TrialStartedDialogController } from '@/components/trial-started-dialog';
-import { WrappedNudgeDialogController } from '@/components/wrapped-nudge-dialog';
+import { WrappedNudgeDialogController } from '@/wrapped/nudge-dialog';
 import { CommandMenuCallbackProvider, useCommandMenuCallback } from '@/contexts/command-menu-callback';
 import { SidebarProvider, useSidebar } from '@/contexts/sidebar';
 import { useTheme } from '@/contexts/theme.provider';

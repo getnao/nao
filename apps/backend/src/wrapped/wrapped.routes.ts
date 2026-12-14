@@ -2,7 +2,7 @@ import { TRPCError } from '@trpc/server';
 import { z } from 'zod/v4';
 
 import { env } from '../env';
-import * as orgQueries from '../queries/organization.queries';
+import { organizationProtectedProcedure } from '../trpc/trpc';
 import {
 	generateOrgWrapped,
 	getMemberWrappedDeck,
@@ -10,9 +10,9 @@ import {
 	getWrappedAvailability,
 	getWrappedDeck,
 	resetOrgWrapped,
-} from '../services/wrapped-deck.service';
-import { getWrappedSummary } from '../services/wrapped-summary.service';
-import { organizationProtectedProcedure } from './trpc';
+} from './deck.service';
+import { getWrappedSummary } from './summary.service';
+import { updateOrganizationWrappedEnabled } from './wrapped.queries';
 
 const wrappedAdminProcedure = organizationProtectedProcedure.use(({ ctx, next }) => {
 	if (ctx.orgRole !== 'admin') {
@@ -36,7 +36,7 @@ export const wrappedRoutes = {
 				message: 'Turning Wrapped off requires an Enterprise license.',
 			});
 		}
-		await orgQueries.updateOrganizationWrappedEnabled(ctx.organization.id, input.enabled);
+		await updateOrganizationWrappedEnabled(ctx.organization.id, input.enabled);
 	}),
 
 	getDeck: organizationProtectedProcedure.input(timeZoneInput).query(async ({ ctx, input }) => {

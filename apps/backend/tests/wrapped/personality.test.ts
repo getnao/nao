@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
-import type { ActivityPrompt } from '../../src/queries/wrapped.queries';
-import { EMPTY_MEMBER_SIGNALS, type MemberSignals } from '../../src/types/wrapped';
-import { assignPersonalities, measurePersonality, type PersonalityActivity } from '../../src/utils/wrapped-personality';
+import { assignPersonalities, measurePersonality, type PersonalityActivity } from '../../src/wrapped/personality';
+import { EMPTY_MEMBER_SIGNALS, type MemberSignals } from '../../src/wrapped/types';
+import type { ActivityPrompt } from '../../src/wrapped/wrapped.queries';
 
 const SEED = 'wrapped-2026';
 

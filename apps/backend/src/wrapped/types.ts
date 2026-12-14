@@ -10,12 +10,20 @@ export interface WrappedDeck {
 	topPct: number;
 	topBy: WrappedRankMetric;
 	data: [string, [string, number][]][];
+	/** Usage of the leading table. Absent on older frozen decks and decks without tables. */
+	tableUsage?: {
+		distinctTables: number;
+		chats: number;
+		months: number[];
+		pairedWith: [string, number] | null;
+	};
 	nice: {
 		score: number;
 		verdict: string;
-		word: [string, number];
+		nicerThanPercent: number | null;
+		word: [string, number] | null;
 		chips: [string, number][];
-	};
+	} | null;
 	story: { title: string; views: number; others: [string, number][] } | null;
 	inv: { title: string; queries: number; messages: number; others: [string, number][] } | null;
 	rhythm: {
@@ -28,7 +36,7 @@ export interface WrappedDeck {
 		channels: [string, number][];
 	};
 	awards: WrappedAward[];
-	partner: { name: string; tables: number; topTable: string } | null;
+	partner: WrappedPartner | null;
 	chart: WrappedPersonality;
 	topTable: string;
 	/** The closing card's text, written by an LLM the first time the member opens their Wrapped; a template until then. */
@@ -66,6 +74,24 @@ export interface WrappedAward {
 	/** Name, value, whether it is the member, rank: the member keeps their real rank even below the top three. */
 	board: [string, number | string, boolean, number][];
 	bg: 'trails' | 'neon';
+}
+
+export interface WrappedPartnerTrait {
+	label: string;
+	/** Similarity score 0..100 for this dimension. */
+	score: number;
+	detail: string;
+}
+
+/** The colleague closest to the member across all Wrapped metrics. */
+export interface WrappedPartner {
+	name: string;
+	/** Overall similarity 0..100 from multi-metric distance across active dimensions. */
+	similarity: number;
+	tables: number;
+	topTable: string | null;
+	/** Top dimensions where the pair is closest. */
+	traits: WrappedPartnerTrait[];
 }
 
 /** What admins see of each member's Wrapped in the settings. */

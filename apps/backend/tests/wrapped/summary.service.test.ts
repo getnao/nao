@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { WrappedDeck, WrappedSummary } from '../../src/types/wrapped';
+import type { WrappedDeck, WrappedSummary } from '../../src/wrapped/types';
 
 const mocks = vi.hoisted(() => ({
 	stored: null as WrappedSummary | null,
@@ -17,13 +17,13 @@ vi.mock('../../src/services/background-model.service', () => ({
 	resolveUserBackgroundModel: vi.fn(async () => ({ provider: 'openai', model: {} })),
 }));
 vi.mock('../../src/agents/providers', () => ({ disableModelReasoning: (_: unknown, model: unknown) => model }));
-vi.mock('../../src/queries/wrapped.queries', () => ({
+vi.mock('../../src/wrapped/wrapped.queries', () => ({
 	getStoredWrappedDeck: vi.fn(async () => ({ ...deck(), summary: mocks.stored })),
 	getMemberLastProjectId: vi.fn(async () => 'project-id'),
 	saveWrappedSummary: mocks.saveWrappedSummary,
 }));
 
-import { getWrappedSummary, summaryFacts, usesOnlyKnownNumbers } from '../../src/services/wrapped-summary.service';
+import { getWrappedSummary, summaryFacts, usesOnlyKnownNumbers } from '../../src/wrapped/summary.service';
 
 describe('getWrappedSummary', () => {
 	beforeEach(() => {
@@ -72,6 +72,10 @@ describe('usesOnlyKnownNumbers', () => {
 		expect(facts).not.toContain('fct_orders');
 		expect(facts).not.toContain('Sam Rivera');
 	});
+
+	it('does not give the summary a score for a member with no typed prompts', () => {
+		expect(summaryFacts({ ...deck(), nice: null }).politeness).toBeNull();
+	});
 });
 
 function summary(headline: string): WrappedSummary {
@@ -89,7 +93,7 @@ function deck(): WrappedDeck {
 		topPct: 3,
 		topBy: 'sqlQueries',
 		data: [['Tables', [['fct_orders', 412]]]],
-		nice: { score: 82, verdict: 'Kind', word: ['revenue', 214], chips: [] },
+		nice: { score: 82, verdict: 'Kind', nicerThanPercent: 75, word: ['revenue', 214], chips: [] },
 		story: null,
 		inv: null,
 		rhythm: {
@@ -101,7 +105,13 @@ function deck(): WrappedDeck {
 			channels: [['UI', 100]],
 		},
 		awards: [],
-		partner: { name: 'Sam Rivera', tables: 14, topTable: 'fct_orders' },
+		partner: {
+			name: 'Sam Rivera',
+			similarity: 91,
+			tables: 14,
+			topTable: 'fct_orders',
+			traits: [{ label: 'Shared data', score: 94, detail: '14 tables, led by fct_orders' }],
+		},
 		chart: {
 			id: 'scatter',
 			name: 'Scatter',

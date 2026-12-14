@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
-import type { ActivityPrompt } from '../../src/queries/wrapped.queries';
-import { EMPTY_MEMBER_SIGNALS } from '../../src/types/wrapped';
-import { type AwardMember, pickAwards } from '../../src/utils/wrapped-awards';
-import { measurePersonality } from '../../src/utils/wrapped-personality';
+import { type AwardMember, pickAwards } from '../../src/wrapped/awards';
+import { measurePersonality } from '../../src/wrapped/personality';
+import { EMPTY_MEMBER_SIGNALS } from '../../src/wrapped/types';
+import type { ActivityPrompt } from '../../src/wrapped/wrapped.queries';
 
 const NAMES = new Map([
 	['alice', 'Alice Martin'],
@@ -47,6 +47,21 @@ describe('pickAwards', () => {
 			['Bob', 2, false, 2],
 		]);
 	});
+
+	it('compares unrounded politeness scores only among ranked members', () => {
+		const results = pickAwards(
+			[
+				{ ...member('alice', { messages: 10 }), politeness: 81.4 },
+				{ ...member('bob', { messages: 10 }), politeness: 81.1 },
+				member('carol', { messages: 10 }),
+			],
+			NAMES,
+		);
+
+		expect(results.get('alice')?.[0].title).toEqual(['Most', 'polite']);
+		expect(results.get('bob')?.[0].title).toEqual(['Top 100%', 'in politeness']);
+		expect(results.get('bob')?.[0].board.map(([name]) => name)).toEqual(['Alice', 'You']);
+	});
 });
 
 function member(userId: string, activity: { messages: number; tokens?: number; automationRuns?: number }): AwardMember {
@@ -70,6 +85,6 @@ function member(userId: string, activity: { messages: number; tokens?: number; a
 		measure: measurePersonality({ userId, prompts, promptTexts: [], tables: 0, clarifications: 0, signals }, 'UTC'),
 		prompts,
 		tokens: activity.tokens ?? 0,
-		politeness: 0,
+		politeness: null,
 	};
 }

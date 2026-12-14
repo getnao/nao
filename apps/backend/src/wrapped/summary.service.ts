@@ -4,12 +4,12 @@ import { z } from 'zod/v4';
 import { disableModelReasoning } from '../agents/providers';
 import { llmTelemetry } from '../agents/telemetry';
 import { env } from '../env';
-import * as wrappedQueries from '../queries/wrapped.queries';
-import type { WrappedDeck, WrappedSummary } from '../types/wrapped';
+import { resolveUserBackgroundModel } from '../services/background-model.service';
 import { withKeyedLock } from '../utils/keyed-lock';
 import { describeError, logger } from '../utils/logger';
-import { resolveUserBackgroundModel } from './background-model.service';
-import { getWrappedDeck, WRAPPED_YEAR } from './wrapped-deck.service';
+import { getWrappedDeck, WRAPPED_YEAR } from './deck.service';
+import type { WrappedDeck, WrappedSummary } from './types';
+import * as wrappedQueries from './wrapped.queries';
 
 const MAX_OUTPUT_TOKENS = 600;
 /** Small numbers (days, hours, "top 3") and scales ("out of 100") read naturally without being in the deck; bigger ones must come from it. */
@@ -120,7 +120,7 @@ export function summaryFacts(deck: WrappedDeck) {
 		},
 		rhythm: { peakDay: deck.rhythm.peakDay, peakHour: deck.rhythm.peakHour, busiestMonth: deck.rhythm.busiest },
 		channels: deck.rhythm.channels.map(([channel, share]) => `${channel} ${share}%`),
-		politeness: { score: deck.nice.score, verdict: deck.nice.verdict },
+		politeness: deck.nice ? { score: deck.nice.score, verdict: deck.nice.verdict } : null,
 		awards: deck.awards.map((award) => ({ title: award.title.join(' '), value: award.value })),
 	};
 }

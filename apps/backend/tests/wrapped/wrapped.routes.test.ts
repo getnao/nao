@@ -14,22 +14,22 @@ vi.mock('../../src/queries/organization.queries', () => ({
 		organization: { id: 'org-id', wrappedEnabled: mocks.wrappedEnabled },
 		role: mocks.role,
 	})),
-	updateOrganizationWrappedEnabled: mocks.updateOrganizationWrappedEnabled,
 }));
 vi.mock('../../src/services/license.service', () => ({
 	hasEnterpriseLicense: vi.fn(async () => mocks.isLicensed),
 }));
-vi.mock('../../src/queries/wrapped.queries', () => ({
+vi.mock('../../src/wrapped/wrapped.queries', () => ({
 	countWrappedDecks: vi.fn(async () => ({ decks: 0, mine: 0 })),
 	hasActivityPrompt: vi.fn(async () => true),
+	updateOrganizationWrappedEnabled: mocks.updateOrganizationWrappedEnabled,
 }));
-vi.mock('../../src/services/wrapped-deck.service', async (importOriginal) => ({
-	...(await importOriginal<typeof import('../../src/services/wrapped-deck.service')>()),
+vi.mock('../../src/wrapped/deck.service', async (importOriginal) => ({
+	...(await importOriginal<typeof import('../../src/wrapped/deck.service')>()),
 	getWrappedDeck: mocks.getWrappedDeck,
 }));
 
 import { router } from '../../src/trpc/trpc';
-import { wrappedRoutes } from '../../src/trpc/wrapped.routes';
+import { wrappedRoutes } from '../../src/wrapped/wrapped.routes';
 import { createTestCaller } from '../helpers/trpc-caller';
 
 const caller = createTestCaller(router(wrappedRoutes));

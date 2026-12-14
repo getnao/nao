@@ -1,14 +1,14 @@
 import { createHash } from 'node:crypto';
 
-import catalogueJson from '../data/wrapped-personality-catalogue.json';
-import referenceJson from '../data/wrapped-personality-reference.json';
-import type { ActivityPrompt } from '../queries/wrapped.queries';
-import type { MemberSignals, WrappedPersonality } from '../types/wrapped';
+import catalogueJson from './data/personality-catalogue.json';
+import referenceJson from './data/personality-reference.json';
+import type { MemberSignals, WrappedPersonality } from './types';
+import type { ActivityPrompt } from './wrapped.queries';
 
 /**
  * "What chart are you": each member gets the chart whose ranking they place best on against every nao Cloud user,
- * from the fixed percentiles of `wrapped-personality-reference.json`, with charts varied inside the org.
- * Thresholds and texts come from `wrapped-personality-catalogue.json`, so both files can be swapped for a new release.
+ * from the fixed percentiles of `data/personality-reference.json`, with charts varied inside the org.
+ * Thresholds and texts come from `data/personality-catalogue.json`, so both files can be swapped for a new release.
  */
 
 export interface PersonalityActivity {

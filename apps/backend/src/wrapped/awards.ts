@@ -1,7 +1,7 @@
-import type { ActivityPrompt } from '../queries/wrapped.queries';
 import type { MessageSource } from '../types/chat';
-import type { WrappedAward, WrappedMemberStats } from '../types/wrapped';
-import type { PersonalityMeasure } from './wrapped-personality';
+import type { PersonalityMeasure } from './personality';
+import type { WrappedAward, WrappedMemberStats } from './types';
+import type { ActivityPrompt } from './wrapped.queries';
 
 /**
  * The crown slides: every member is ranked inside the org on each category below. A member gets the categories they
@@ -16,7 +16,7 @@ export interface AwardMember {
 	measure: PersonalityMeasure;
 	prompts: ActivityPrompt[];
 	tokens: number;
-	politeness: number;
+	politeness: number | null;
 }
 
 interface AwardCategory {
@@ -28,6 +28,7 @@ interface AwardCategory {
 	/** Zero keeps the member out of the running. */
 	value: (member: AwardMember) => number;
 	format?: (value: number) => number | string;
+	rankAmongParticipants?: boolean;
 }
 
 interface Placing {
@@ -136,7 +137,9 @@ const CATEGORIES: AwardCategory[] = [
 		title: ['Most', 'polite'],
 		podium: 'politeness',
 		sub: 'A politeness score of {n} out of 100.',
-		value: (member) => Math.round(member.politeness),
+		value: (member) => member.politeness ?? 0,
+		format: Math.round,
+		rankAmongParticipants: true,
 	},
 	{
 		title: ['Ruler of', 'SQL'],
@@ -191,8 +194,9 @@ function chooseAwards(
 		const { category, rank } = placing;
 		const ranked = standings[placing.order];
 		const format = category.format ?? ((value: number) => value);
+		const population = category.rankAmongParticipants ? ranked.length : orgSize;
 		return {
-			title: rank === 1 ? category.title : [`Top ${topPercent(rank, orgSize)}%`, `in ${category.podium}`],
+			title: rank === 1 ? category.title : [`Top ${topPercent(rank, population)}%`, `in ${category.podium}`],
 			sub: category.sub,
 			value: format(ranked.find(([member]) => member === userId)?.[1] ?? 0),
 			board: leaderboard(ranked, userNames, userId, rank, format),
@@ -201,9 +205,8 @@ function chooseAwards(
 	});
 }
 
-/** The share of the org at or above the rank, rounded up: members with nothing in a category rank below everyone. */
-function topPercent(rank: number, orgSize: number): number {
-	return Math.max(1, Math.ceil((100 * rank) / orgSize));
+function topPercent(rank: number, population: number): number {
+	return Math.max(1, Math.ceil((100 * rank) / population));
 }
 
 /** Members in the running, best first. */

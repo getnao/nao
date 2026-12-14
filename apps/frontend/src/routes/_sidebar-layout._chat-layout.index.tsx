@@ -13,7 +13,7 @@ import { MobileHeader } from '@/components/mobile-header';
 import { ProjectSwitcher } from '@/components/project-selector';
 import { StoryCard } from '@/components/stories-groups';
 import { Spinner } from '@/components/ui/spinner';
-import { WrappedHomeBanner } from '@/components/wrapped-home-banner';
+import { WrappedHomeBanner } from '@/wrapped/home-banner';
 import { useAgentContext, useAgentMessagesSelector } from '@/contexts/agent.provider';
 import { useIsDarkMode } from '@/contexts/theme.provider';
 import { useCloudSetupState } from '@/hooks/use-cloud-setup-state';

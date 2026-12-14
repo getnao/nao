@@ -4,6 +4,9 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 
 import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
+import type { ToolState } from '../../src/types/chat';
+import type { MessageSource } from '../../src/types/chat';
+import { EMPTY_MEMBER_SIGNALS, type WrappedDeck } from '../../src/wrapped/types';
 import {
 	countWrappedDecks,
 	getMemberLastProjectId,
@@ -12,16 +15,12 @@ import {
 	hasActivityPrompt,
 	listMemberSignals,
 	listOrgActivityPrompts,
-	listOrgPromptSenders,
 	listOrgStoryViews,
 	listOrgWrappedStats,
 	listToolCalls,
 	saveWrappedDecks,
 	saveWrappedSummary,
-} from '../../src/queries/wrapped.queries';
-import type { ToolState } from '../../src/types/chat';
-import type { MessageSource } from '../../src/types/chat';
-import { EMPTY_MEMBER_SIGNALS, type WrappedDeck } from '../../src/types/wrapped';
+} from '../../src/wrapped/wrapped.queries';
 
 vi.mock('../../src/db/db', async () => {
 	const { createInMemoryDb } = await import('../helpers/in-memory-db');
@@ -67,10 +66,6 @@ describe('wrapped prompt queries', () => {
 		await insertPrompt({ parts: ['in another org'], chatId: 'other-org-chat' });
 		await insertPrompt({ parts: ['sent last year'], createdAt: new Date(Date.UTC(2025, 11, 31)) });
 		await insertPrompt({ parts: ['answer of the agent'], role: 'assistant' });
-	});
-
-	it('lists the senders of human prompts in the org', async () => {
-		expect((await listOrgPromptSenders(ORG_ID, WINDOW)).sort()).toEqual([CHAT_OWNER_ID, SENDER_ID].sort());
 	});
 
 	it.each([
@@ -122,17 +117,29 @@ describe('org Wrapped stats', () => {
 			createdAt: at(121),
 			source: 'contextRecommendations',
 		});
-		await insertPrompt({ parts: ['look'], chatId: 'stats-glance', createdAt: at(0) });
-		await insertPrompt({ parts: ['join'], chatId: 'stats-deep-dive', senderUserId: VIEWER_ID, createdAt: at(30) });
+		await insertPrompt({ parts: ['look'], chatId: 'stats-deep-dive', senderUserId: VIEWER_ID, createdAt: at(60) });
 
 		await insertToolCall('stats-deep-dive', 'output-available', at(1));
 		await insertToolCall('stats-deep-dive', 'output-available', at(21));
 		await insertToolCall('stats-deep-dive', 'output-error', at(22));
-		await insertToolCall('stats-deep-dive', 'output-available', at(31));
+		await insertToolCall('stats-quick', 'output-available', at(122));
 		await insertToolCall('stats-quick', 'output-available', new Date(WINDOW.end.getTime() + 1));
-		for (const minute of [1, 2, 3]) {
-			await insertToolCall('stats-glance', 'output-available', at(minute));
+		for (const minute of [61, 62, 63]) {
+			await insertToolCall('stats-deep-dive', 'output-available', at(minute));
 		}
+	});
+
+	it('credits shared-chat tools to the sender of the turn and skips non-activity turns', async () => {
+		const calls = await listToolCalls(['stats-deep-dive', 'stats-quick'], ['execute_sql'], WINDOW);
+		expect(
+			calls.sort((a, b) => +a.createdAt - +b.createdAt).map(({ userId, createdAt }) => [userId, createdAt]),
+		).toEqual([
+			[ANALYST_ID, at(1)],
+			[ANALYST_ID, at(21)],
+			[VIEWER_ID, at(61)],
+			[VIEWER_ID, at(62)],
+			[VIEWER_ID, at(63)],
+		]);
 	});
 
 	it('counts every active member and ranks them on each metric', async () => {
@@ -145,23 +152,17 @@ describe('org Wrapped stats', () => {
 				conversations: 2,
 				sqlQueries: 2,
 				hours: 1,
-				topPct: { messages: 50, sqlQueries: 100, hours: 100, conversations: 100 },
+				topPct: { messages: 50, sqlQueries: 100, hours: 50, conversations: 50 },
 			},
 			{
 				userId: VIEWER_ID,
-				messages: 2,
-				conversations: 2,
-				sqlQueries: 4,
-				hours: 1,
+				messages: 1,
+				conversations: 1,
+				sqlQueries: 3,
+				hours: 0,
 				topPct: { messages: 100, sqlQueries: 50, hours: 100, conversations: 100 },
 			},
 		]);
-	});
-
-	it('credits each tool call of a shared chat to the member whose prompt started the turn', async () => {
-		const calls = await listToolCalls(['stats-deep-dive'], ['execute_sql'], WINDOW);
-
-		expect(calls.map((call) => call.userId).sort()).toEqual([ANALYST_ID, ANALYST_ID, VIEWER_ID]);
 	});
 
 	it.each([

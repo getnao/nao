@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { extractColumns, extractTables } from '../../src/utils/wrapped-sql';
+import { extractColumns, extractTables } from '../../src/wrapped/sql';
 
 describe('extractTables', () => {
 	it.each([
@@ -12,15 +12,22 @@ describe('extractTables', () => {
 		['with monthly (month, total) as (select 1, 2 from sales) select * from monthly', ['sales']],
 		['select extract(year from coalesce(paid_at, created_at)) from payments', ['payments']],
 		['select * from generate_series(1, 3) g join lateral (select 1 from items) i on true', ['items']],
+		['with recent(id) as (select id from orders) select * from recent', ['orders']],
+		["select * from read_csv('orders.csv') join query_ab12cd34 on true", []],
+		['select extract(year from coalesce(created_at, now())) from orders', ['orders']],
 	])('reads the tables of %s', (sql, tables) => {
 		expect(extractTables(sql)).toEqual(tables);
 	});
 });
 
 describe('extractColumns', () => {
-	it('keeps snake_case columns, without tables, aliases, CTEs or functions', () => {
-		const sql =
-			'with by_day as (select order_date, sum(amount_usd) as total_usd from fct_orders group by order_date) select date_trunc(order_date) from by_day';
-		expect(extractColumns(sql)).toEqual(['order_date', 'amount_usd']);
+	it.each([
+		[
+			'with by_day as (select order_date, sum(amount_usd) as total_usd from fct_orders group by order_date) select date_trunc(order_date) from by_day',
+			['order_date', 'amount_usd'],
+		],
+		['select o.order_date from my_project.prod_silver.orders o join query_ab12cd34 on true', ['order_date']],
+	])('keeps columns without schemas, tables, aliases, CTEs or functions: %s', (sql, columns) => {
+		expect(extractColumns(sql)).toEqual(columns);
 	});
 });

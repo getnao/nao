@@ -1,5 +1,5 @@
-import stopwordList from '../data/wrapped-stopwords.json';
-import { type LanguageLexicon, POLITENESS_LEXICON } from './wrapped-lexicon';
+import stopwordList from './data/stopwords.json';
+import { type LanguageLexicon, POLITENESS_LEXICON } from './lexicon';
 
 export const MIN_PROMPTS_FOR_RANK = 10;
 
@@ -184,6 +184,19 @@ export function rankByPoliteness(users: RankedUser[]): Map<string, number | null
 			return [user.userId, Math.round((100 * lower) / colleagues.length)];
 		}),
 	);
+}
+
+export function politenessVerdict(score: number): string {
+	if (score >= 80) {
+		return 'Kind';
+	}
+	if (score >= 65) {
+		return 'Polite';
+	}
+	if (score === 60) {
+		return 'Neutral';
+	}
+	return score >= 50 ? 'Direct' : 'Blunt';
 }
 
 /** Scores one prompt already passed through `cleanPrompt`, with the lexicon entries and signals it matched. */

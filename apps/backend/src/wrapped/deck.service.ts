@@ -1,24 +1,20 @@
 import { readFile } from 'node:fs/promises';
 
 import { env } from '../env';
-import type { PromptWindow } from '../queries/wrapped.queries';
-import * as wrappedQueries from '../queries/wrapped.queries';
-import {
-	EMPTY_MEMBER_SIGNALS,
-	type OrgWrappedOverview,
-	type WrappedAvailability,
-	type WrappedDeck,
-} from '../types/wrapped';
+import { hasEnterpriseLicense } from '../services/license.service';
 import { withKeyedLock } from '../utils/keyed-lock';
-import { pickAwards } from '../utils/wrapped-awards';
-import { assembleWrappedDeck, indexOrgActivity, measureMember, type OrgActivity } from '../utils/wrapped-deck';
-import { assignPersonalities } from '../utils/wrapped-personality';
-import { findTopWord, scorePoliteness } from '../utils/wrapped-scoring';
-import { hasEnterpriseLicense } from './license.service';
+import { pickAwards } from './awards';
+import { assembleWrappedDeck, indexOrgActivity, measureMember, type OrgActivity } from './deck';
+import { pickPartners } from './partner';
+import { assignPersonalities } from './personality';
+import { findTopWord, rankByPoliteness, scorePoliteness } from './scoring';
+import { EMPTY_MEMBER_SIGNALS, type OrgWrappedOverview, type WrappedAvailability, type WrappedDeck } from './types';
+import type { PromptWindow } from './wrapped.queries';
+import * as wrappedQueries from './wrapped.queries';
 
 export const WRAPPED_YEAR = 2026;
 
-const TRACKED_TOOLS = ['execute_sql', 'display_chart', 'clarification'];
+const TRACKED_TOOLS = ['execute_sql', 'execute_semantic_query', 'display_chart', 'clarification'];
 /** Fixed for the release: the same seed and data always give the same charts. */
 const PERSONALITY_SEED = `wrapped-${WRAPPED_YEAR}`;
 
@@ -134,6 +130,9 @@ async function freezeOrgDecks(orgId: string, timeZone: string): Promise<void> {
 		members.map((member) => member.measure),
 		PERSONALITY_SEED,
 	);
+	const politenessRanks = rankByPoliteness(
+		members.map(({ stats, politeness }) => ({ userId: stats.userId, ...politeness })),
+	);
 	const awards = pickAwards(
 		members.map(({ stats, measure, politeness }) => ({
 			userId: stats.userId,
@@ -141,17 +140,30 @@ async function freezeOrgDecks(orgId: string, timeZone: string): Promise<void> {
 			measure,
 			prompts: org.promptsByUser.get(stats.userId) ?? [],
 			tokens: org.tokensByUser.get(stats.userId) ?? 0,
-			politeness: politeness.score,
+			politeness: politenessRanks.get(stats.userId) == null ? null : politeness.score,
 		})),
 		org.userNames,
+	);
+	const partners = pickPartners(
+		members.map(({ stats, measure, politeness }) => ({
+			userId: stats.userId,
+			stats,
+			measure,
+			prompts: org.promptsByUser.get(stats.userId) ?? [],
+			tables: org.favouritesByUser.get(stats.userId)?.tables ?? [],
+			politeness,
+		})),
+		{ timeZone: org.timeZone, monthCount: org.monthCount, userNames: org.userNames },
 	);
 	const frozen = members.map((member): wrappedQueries.StoredWrappedDeck => {
 		const userId = member.stats.userId;
 		const deck = assembleWrappedDeck(org, {
 			...member,
 			userId,
+			nicerThanPercent: politenessRanks.get(userId) ?? null,
 			personality: personalities.get(userId)!,
 			awards: awards.get(userId) ?? [],
+			partner: partners.get(userId) ?? null,
 		});
 		return { orgId, userId, year: WRAPPED_YEAR, windowEnd: window.end, deck };
 	});

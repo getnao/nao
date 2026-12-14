@@ -6,7 +6,7 @@ import {
 	rankByPoliteness,
 	scorePoliteness,
 	scorePrompt,
-} from '../../src/utils/wrapped-scoring';
+} from '../../src/wrapped/scoring';
 
 describe('scorePoliteness', () => {
 	it.each([

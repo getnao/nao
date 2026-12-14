@@ -166,6 +166,8 @@ const settingsNavGroups: NavGroup[] = [
 				to: '/settings/organization/wrapped',
 				visible: ({ isOrgAdmin }) => isOrgAdmin,
 				exact: true,
+				badge: '🎁 New',
+				badgeVariant: 'new',
 			},
 			{
 				label: 'Billing & Credits',

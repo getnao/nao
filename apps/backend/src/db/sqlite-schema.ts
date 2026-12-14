@@ -145,7 +145,7 @@ import {
 import type { StoredUserPreferences } from '../types/usage';
 import { USER_SKILL_SHARE_STATUSES } from '../types/user-skill';
 import type { WarehouseProvider } from '../types/warehouse';
-import type { WrappedDeck, WrappedSummary } from '../types/wrapped';
+import type { WrappedDeck, WrappedSummary } from '../wrapped/types';
 import { sqliteEncryptedText } from './encrypted-text';
 
 export const user = sqliteTable('user', {

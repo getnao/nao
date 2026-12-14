@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
+import { Play } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { SettingsCard } from '@/components/ui/settings-card';
@@ -29,8 +30,8 @@ export function OrgWrappedMembers() {
 			title="Members' Wrapped"
 			description={
 				frozenAt && windowEnd
-					? `Frozen on ${formatDate(frozenAt)} for ${members.length} ${members.length === 1 ? 'member' : 'members'}, counting January to ${lastCountedMonth(windowEnd)}. It never changes afterwards, and members who join later get none.`
-					: 'Not generated yet. It is generated for every active member the first time someone opens Wrapped, or now.'
+					? `${members.length} ${members.length === 1 ? 'member' : 'members'} · January to ${lastCountedMonth(windowEnd)}. Finalized on ${formatDate(frozenAt)}. New members and later activity aren’t included.`
+					: 'Generate recaps for all active members now, or wait until the first member opens Wrapped.'
 			}
 			action={
 				frozenAt ? (
@@ -56,14 +57,14 @@ export function OrgWrappedMembers() {
 				<div className='p-4 text-sm text-destructive'>{error.message}</div>
 			) : members.length > 0 ? (
 				<div className='overflow-x-auto'>
-					<Table>
-						<TableHeader>
+					<Table className='tabular-nums'>
+						<TableHeader className='bg-muted/50'>
 							<TableRow>
 								<TableHead>Member</TableHead>
-								<TableHead>Messages</TableHead>
-								<TableHead>Chats</TableHead>
-								<TableHead>SQL queries</TableHead>
-								<TableHead>Hours</TableHead>
+								<TableHead className='text-right'>Messages</TableHead>
+								<TableHead className='text-right'>Chats</TableHead>
+								<TableHead className='text-right'>SQL queries</TableHead>
+								<TableHead className='text-right'>Hours</TableHead>
 								<TableHead>Top %</TableHead>
 								<TableHead>Chart</TableHead>
 								<TableHead />
@@ -76,26 +77,40 @@ export function OrgWrappedMembers() {
 										<div className='font-medium'>{member.name}</div>
 										<div className='text-xs text-muted-foreground'>{member.email}</div>
 									</TableCell>
-									<TableCell>{member.messages.toLocaleString('en-US')}</TableCell>
-									<TableCell>{member.conversations.toLocaleString('en-US')}</TableCell>
-									<TableCell>{member.sqlQueries.toLocaleString('en-US')}</TableCell>
-									<TableCell>{member.hours.toLocaleString('en-US')}</TableCell>
+									<TableCell className='text-right'>
+										{member.messages.toLocaleString('en-US')}
+									</TableCell>
+									<TableCell className='text-right'>
+										{member.conversations.toLocaleString('en-US')}
+									</TableCell>
+									<TableCell className='text-right'>
+										{member.sqlQueries.toLocaleString('en-US')}
+									</TableCell>
+									<TableCell className='text-right'>{member.hours.toLocaleString('en-US')}</TableCell>
 									<TableCell>
-										{member.topPct}% · {TOP_BY_LABELS[member.topBy] ?? member.topBy}
+										<span className='font-medium'>{member.topPct}%</span>
+										<div className='text-xs text-muted-foreground'>
+											{TOP_BY_LABELS[member.topBy] ?? member.topBy}
+										</div>
 									</TableCell>
 									<TableCell>
 										<Link
 											to='/wrapped'
 											search={{ member: member.userId, slide: 'chart' }}
-											className='hover:underline'
+											className='font-medium text-primary hover:underline'
 										>
 											{member.profile}
 										</Link>
 										<div className='text-xs text-muted-foreground'>{member.chart}</div>
 									</TableCell>
 									<TableCell className='text-right'>
-										<Button variant='ghost' size='sm' asChild>
-											<Link to='/wrapped' search={{ member: member.userId }}>
+										<Button variant='outline' size='pill' asChild>
+											<Link
+												to='/wrapped'
+												search={{ member: member.userId }}
+												aria-label={`View ${member.name}’s Wrapped`}
+											>
+												<Play className='size-3 fill-current' />
 												View
 											</Link>
 										</Button>

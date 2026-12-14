@@ -1,17 +1,18 @@
-import type { ActivityPrompt, ChatTokens, StoryViews, ToolCall } from '../queries/wrapped.queries';
 import type { MessageSource } from '../types/chat';
+import { measurePersonality, type PersonalityMeasure } from './personality';
+import { type PoliteKind, type PolitenessBreakdown, politenessVerdict, type TopWord } from './scoring';
+import { extractColumns, extractTables } from './sql';
 import {
 	type MemberSignals,
 	WRAPPED_RANK_METRICS,
 	type WrappedAward,
 	type WrappedDeck,
 	type WrappedMemberStats,
+	type WrappedPartner,
 	type WrappedPersonality,
 	type WrappedRankMetric,
-} from '../types/wrapped';
-import { measurePersonality, type PersonalityMeasure } from './wrapped-personality';
-import type { PoliteKind, PolitenessBreakdown, TopWord } from './wrapped-scoring';
-import { extractColumns, extractTables } from './wrapped-sql';
+} from './types';
+import type { ActivityPrompt, ChatTokens, StoryViews, ToolCall } from './wrapped.queries';
 
 /** The organization's activity in the window, shared by every member's deck. */
 export interface OrgWrappedInputs {
@@ -32,17 +33,25 @@ export interface MemberWrappedInputs {
 	stats: WrappedMemberStats;
 	stories: StoryViews[];
 	politeness: PolitenessBreakdown;
+	nicerThanPercent: number | null;
 	topWord: TopWord | null;
 	personality: WrappedPersonality;
 	awards: WrappedAward[];
+	partner: WrappedPartner | null;
 }
 
 /** The org inputs indexed once, so building hundreds of decks does not scan the whole org for each. */
 export interface OrgActivity extends OrgWrappedInputs {
 	promptsByUser: Map<string, ActivityPrompt[]>;
 	callsByUser: Map<string, ToolCall[]>;
-	tablesByOwner: Map<string, string[]>;
+	favouritesByUser: Map<string, DataFavourites>;
 	tokensByUser: Map<string, number>;
+}
+
+interface DataFavourites {
+	tables: [string, number][];
+	sections: WrappedDeck['data'];
+	tableUsage?: WrappedDeck['tableUsage'];
 }
 
 const HEAT_FIRST_HOUR = 8;
@@ -73,13 +82,13 @@ const CHANNEL_NAMES: Partial<Record<MessageSource, string>> = {
 	discord: 'Discord',
 	whatsapp: 'WhatsApp',
 };
-const POLITE_WORDS: Record<PoliteKind, string> = {
-	gratitude: 'thanks',
-	courtesy: 'please',
-	greeting: 'hello',
-	praise: 'bravo',
-	apology: 'sorry',
-	warmth: '❤',
+const POLITE_LABELS: Record<PoliteKind, string> = {
+	gratitude: 'Gratitude',
+	courtesy: 'Courtesy',
+	greeting: 'Greetings',
+	praise: 'Praise',
+	apology: 'Apologies',
+	warmth: 'Warmth',
 };
 /** Headline titles span at most two lines of the slide. */
 const MAX_TITLE_LENGTH = 34;
@@ -87,9 +96,10 @@ const MAX_TITLE_LENGTH = 34;
 export function indexOrgActivity(inputs: OrgWrappedInputs): OrgActivity {
 	const chatOwners = ownerOfEachChat(inputs.prompts);
 	const callsByUser = groupBy(inputs.toolCalls, (call) => call.userId);
-	const tablesByOwner = new Map(
-		[...callsByUser].map(([userId, calls]) => [userId, sqlTexts(calls).flatMap(extractTables)]),
-	);
+	const favouritesByUser = new Map<string, DataFavourites>();
+	for (const [userId, calls] of callsByUser) {
+		favouritesByUser.set(userId, dataFavourites(calls, inputs));
+	}
 	const tokensByUser = new Map<string, number>();
 	for (const chat of inputs.chatTokens) {
 		const owner = chatOwners.get(chat.chatId) ?? chat.userId;
@@ -99,7 +109,7 @@ export function indexOrgActivity(inputs: OrgWrappedInputs): OrgActivity {
 		...inputs,
 		promptsByUser: groupBy(inputs.prompts, (prompt) => prompt.userId),
 		callsByUser,
-		tablesByOwner,
+		favouritesByUser,
 		tokensByUser,
 	};
 }
@@ -107,8 +117,8 @@ export function indexOrgActivity(inputs: OrgWrappedInputs): OrgActivity {
 export function assembleWrappedDeck(org: OrgActivity, member: MemberWrappedInputs): WrappedDeck {
 	const myPrompts = org.promptsByUser.get(member.userId) ?? [];
 	const myCalls = org.callsByUser.get(member.userId) ?? [];
-	const mySql = sqlTexts(myCalls);
-	const tables = rankCounts(mySql.flatMap(extractTables));
+	const favourites = org.favouritesByUser.get(member.userId);
+	const tables = favourites?.tables ?? [];
 	const moments = myPrompts.map((prompt) => localMoment(prompt.createdAt, org.timeZone));
 	const months = tally(
 		moments.map((moment) => moment.month),
@@ -124,17 +134,14 @@ export function assembleWrappedDeck(org: OrgActivity, member: MemberWrappedInput
 		sqlQueries: stats.sqlQueries,
 		hours: stats.hours,
 		...bestRank(stats),
-		data: [
-			['Tables', tables.slice(0, 3)],
-			['Columns', rankCounts(mySql.flatMap(extractColumns)).slice(0, 2)],
-			['Charted metrics', rankCounts(chartTitles(myCalls)).slice(0, 2)],
-		],
-		nice: buildNice(member.politeness, member.topWord),
+		data: favourites?.sections ?? [],
+		tableUsage: favourites?.tableUsage,
+		nice: buildNice(member),
 		story: buildStory(member.stories),
 		inv: buildInvestigation(myPrompts, myCalls, org.chatTitles),
 		rhythm: buildRhythm(myPrompts, moments, months),
 		awards: member.awards,
-		partner: buildPartner(org, userId, tables),
+		partner: member.partner,
 		chart: member.personality,
 		topTable: tables[0]?.[0] ?? '—',
 	};
@@ -154,7 +161,7 @@ export function measureMember(
 			userId,
 			prompts,
 			promptTexts,
-			tables: new Set(sqlTexts(calls).flatMap(extractTables)).size,
+			tables: org.favouritesByUser.get(userId)?.tables.length ?? 0,
 			clarifications: calls.filter((call) => call.toolName === 'clarification').length,
 			signals: { ...signals, automationRuns: org.automationRuns.get(userId) ?? 0 },
 		},
@@ -174,38 +181,94 @@ function ownerOfEachChat(prompts: ActivityPrompt[]): Map<string, string> {
 	return new Map(prompts.map((prompt) => [prompt.chatId, prompt.userId]));
 }
 
-function sqlTexts(calls: ToolCall[]): string[] {
-	return calls
-		.filter((call) => call.toolName === 'execute_sql')
-		.map((call) => readString(call.toolInput, 'sql_query'))
-		.filter((sql): sql is string => !!sql);
+function dataFavourites(calls: ToolCall[], org: OrgWrappedInputs): DataFavourites {
+	const queries = [];
+	const semantic: unknown[] = [];
+	const charts: unknown[] = [];
+	for (const { toolName, toolInput, chatId, createdAt } of calls) {
+		if (toolName === 'execute_sql') {
+			const sql = readString(toolInput, 'sql_query');
+			if (sql) {
+				queries.push({ chatId, createdAt, tables: extractTables(sql), columns: extractColumns(sql) });
+			}
+		} else if (toolName === 'execute_semantic_query') {
+			semantic.push(toolInput);
+		} else if (toolName === 'display_chart' && readString(toolInput, 'chart_type') !== 'table') {
+			charts.push(toolInput);
+		}
+	}
+
+	const tables = rankCounts(queries.flatMap((query) => query.tables));
+	const sections: WrappedDeck['data'] = [
+		['Tables', tables.slice(0, 3)],
+		['Metrics', topFields(semantic, 'metrics')],
+		['Dimensions', topFields(semantic, 'group_by')],
+		['Measures', topFields(charts, 'series')],
+		['Breakdowns', topFields(charts, 'breakdown_key')],
+		['Chart types', topFields(charts, 'chart_type')],
+		['Charts', topFields(charts, 'title')],
+		['Columns', rankCounts(queries.flatMap((query) => query.columns)).slice(0, 2)],
+	];
+	const favourites: DataFavourites = { tables, sections: sections.filter(([, rows]) => rows.length > 0) };
+	if (!tables.length) {
+		return favourites;
+	}
+
+	const top = tables[0][0];
+	const uses = queries.filter((query) => query.tables.includes(top));
+	const paired = uses.flatMap((query) => query.tables.filter((table) => table !== top));
+	favourites.tableUsage = {
+		distinctTables: tables.length,
+		chats: new Set(uses.map((query) => query.chatId)).size,
+		months: tally(
+			uses.map((query) => localMoment(query.createdAt, org.timeZone).month),
+			12,
+		).slice(0, org.monthCount),
+		pairedWith: rankCounts(paired)[0] ?? null,
+	};
+	return favourites;
 }
 
-function chartTitles(calls: ToolCall[]): string[] {
-	return calls
-		.filter((call) => call.toolName === 'display_chart')
-		.map((call) => readString(call.toolInput, 'title'))
-		.filter((title): title is string => !!title);
+/** A repeated series or metric only counts once per chart or query. */
+function topFields(inputs: unknown[], key: string): [string, number][] {
+	const names = inputs.flatMap((input) => {
+		const fields = fieldNames(input, key)
+			.filter((value): value is string => typeof value === 'string')
+			.map((value) => value.trim())
+			.filter((value) => value && !value.includes('{{'));
+		return [...new Set(fields)];
+	});
+	return rankCounts(names).slice(0, 2);
 }
 
-function buildNice(politeness: PolitenessBreakdown, topWord: TopWord | null): WrappedDeck['nice'] {
+function fieldNames(input: unknown, key: string): unknown[] {
+	if (key === 'breakdown_key') {
+		return [readString(input, key) ?? readString(input, 'x_axis_key')];
+	}
+	const value = input && typeof input === 'object' ? (input as Record<string, unknown>)[key] : null;
+	if (!Array.isArray(value)) {
+		return [value];
+	}
+	return key === 'series' ? value.map((item) => readString(item, 'label') ?? readString(item, 'data_key')) : value;
+}
+
+function buildNice({ politeness, topWord, nicerThanPercent }: MemberWrappedInputs): WrappedDeck['nice'] {
+	if (politeness.prompts === 0) {
+		return null;
+	}
 	const score = Math.round(politeness.score);
 	const chips = (Object.entries(politeness.politeKinds) as [PoliteKind, number][])
 		.filter(([, prompts]) => prompts > 0)
 		.sort((a, b) => b[1] - a[1])
 		.slice(0, 3)
-		.map(([kind, prompts]): [string, number] => [POLITE_WORDS[kind], prompts]);
-	return { score, verdict: politenessVerdict(score), word: [topWord?.word ?? 'data', topWord?.count ?? 0], chips };
-}
-
-function politenessVerdict(score: number): string {
-	if (score >= 80) {
-		return 'Kind';
-	}
-	if (score >= 65) {
-		return 'Polite';
-	}
-	return score >= 50 ? 'Direct' : 'Blunt';
+		.map(([kind, prompts]): [string, number] => [POLITE_LABELS[kind], prompts]);
+	return {
+		score,
+		verdict: politenessVerdict(score),
+		nicerThanPercent,
+		word: topWord ? [topWord.word, topWord.count] : null,
+		chips,
+	};
 }
 
 function buildStory(stories: StoryViews[]): WrappedDeck['story'] {
@@ -281,32 +344,6 @@ function channelShares(prompts: ActivityPrompt[]): [string, number][] {
 		top[2] = ['Other', top[2][1] + rest];
 	}
 	return toPercentages(top);
-}
-
-/** The colleague who queried the most of the user's tables. */
-function buildPartner(org: OrgActivity, me: string, myTables: [string, number][]): WrappedDeck['partner'] {
-	const mine = new Map(myTables);
-	let best: { userId: string; shared: [string, number][] } | null = null;
-	for (const [userId, tables] of org.tablesByOwner) {
-		if (userId === me) {
-			continue;
-		}
-		const shared = rankCounts(tables).filter(([table]) => mine.has(table));
-		if (shared.length > (best?.shared.length ?? 0)) {
-			best = { userId, shared };
-		}
-	}
-	if (!best) {
-		return null;
-	}
-	const topTable = best.shared.reduce((a, b) =>
-		Math.min(b[1], mine.get(b[0]) ?? 0) > Math.min(a[1], mine.get(a[0]) ?? 0) ? b : a,
-	);
-	return {
-		name: org.userNames.get(best.userId) ?? 'A colleague',
-		tables: best.shared.length,
-		topTable: topTable[0],
-	};
 }
 
 interface LocalMoment {

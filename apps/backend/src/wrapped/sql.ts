@@ -5,7 +5,7 @@ const FUNCTIONS_WITH_FROM =
 const TABLE_REFERENCE =
 	/\b(?:from|join)\s+((?:[`"[]?[\w$-]+[`"\]]?\.){0,2}[`"[]?[\w$-]+[`"\]]?)(?![\w$.`"\]-]|\s*\()/gi;
 const CTE_NAME = /(?:\bwith|,)\s*(?:recursive\s+)?([`"[]?\w+[`"\]]?)(?:\s+|\s*\([^()]*\)\s*)as\s*\(/gi;
-const SNAKE_CASE_IDENTIFIER = /(?<![\w.$'"])((?:\w+\.)?([a-z][a-z0-9]*(?:_[a-z0-9]+)+))\b(?!\s*\()/g;
+const SNAKE_CASE_IDENTIFIER = /(?<![\w.$'"])((?:\w+\.)?([a-z][a-z0-9]*(?:_[a-z0-9]+)+))\b(?!\s*[.(])/g;
 const ALIAS = /\bas\s+([a-z_]\w*)/g;
 const NOT_COLUMNS = new Set(['date_trunc', 'current_date', 'current_timestamp', 'row_number', 'information_schema']);
 
@@ -15,15 +15,14 @@ export function extractTables(sql: string): string[] {
 	const cteNames = new Set([...code.matchAll(CTE_NAME)].map((match) => unquote(match[1]).toLowerCase()));
 	const tables = [...code.matchAll(TABLE_REFERENCE)]
 		.map((match) => lastNamePart(match[1]).toLowerCase())
-		.filter((table) => !cteNames.has(table) && !NOT_COLUMNS.has(table));
+		.filter((table) => !cteNames.has(table) && !NOT_COLUMNS.has(table) && !/^query_[a-f0-9]{8}$/.test(table));
 	return [...new Set(tables)];
 }
 
 /** snake_case identifiers that are not tables, CTEs, aliases or functions: a cheap stand-in for the columns a query uses. */
 export function extractColumns(sql: string): string[] {
-	const code = stripLiterals(sql).toLowerCase();
+	const code = stripLiterals(sql).toLowerCase().replace(TABLE_REFERENCE, ' ');
 	const notColumns = new Set([
-		...extractTables(sql),
 		...[...code.matchAll(CTE_NAME)].map((match) => unquote(match[1])),
 		...[...code.matchAll(ALIAS)].map((match) => match[1]),
 	]);
