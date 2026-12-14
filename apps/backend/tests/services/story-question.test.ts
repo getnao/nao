@@ -11,7 +11,7 @@ import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
 import { renderToMarkdown } from '../../src/lib/markdown';
 import { listGroupedChats, listQuickQuestionChats, searchUserChats } from '../../src/queries/chat.queries';
-import { getLatestSqlQueriesByIds } from '../../src/queries/execute-sql.queries';
+import { getLatestSqlQueriesByIds, getLatestSqlQueryDataByIds } from '../../src/queries/execute-sql.queries';
 import { getLatestVersionByChatAndSlug } from '../../src/queries/story.queries';
 import { resolveStoryOriginConversation } from '../../src/services/story-origin';
 import { addStoryQuestionReference, resolveLinkedStory } from '../../src/services/story-question';
@@ -285,14 +285,14 @@ describe('quick questions on a story', () => {
 			projectId: PROJECT_ID,
 			forkMetadata: questionMetadata(),
 		});
-		await insertQuery(QUESTION_CHAT_ID, 'query_upstream', 'select region from orders');
+		await insertQuery(QUESTION_CHAT_ID, 'query_upstream', 'select label, value from orders');
 		const queryResults: ToolContext['queryResults'] = new Map([
 			[
 				'query_local',
 				{
-					columns: ['region'],
-					data: [{ region: 'EU' }],
-					sqlQuery: 'select region from query_upstream',
+					columns: ['label'],
+					data: [{ label: 'a' }],
+					sqlQuery: 'select label from query_upstream',
 					databaseId: LOCAL_DATABASE_ID,
 				},
 			],
@@ -306,8 +306,11 @@ describe('quick questions on a story', () => {
 		expect(
 			await getLatestSqlQueriesByIds(ORIGIN_CHAT_ID, new Set(['query_local', 'query_upstream'])),
 		).toMatchObject({
-			query_local: { sqlQuery: 'select region from query_upstream', databaseId: LOCAL_DATABASE_ID },
-			query_upstream: { sqlQuery: 'select region from orders' },
+			query_local: { sqlQuery: 'select label from query_upstream', databaseId: LOCAL_DATABASE_ID },
+			query_upstream: { sqlQuery: 'select label, value from orders' },
+		});
+		expect(await getLatestSqlQueryDataByIds(ORIGIN_CHAT_ID, new Set(['query_upstream']))).toEqual({
+			query_upstream: { columns: ['label', 'value'], data: [{ label: 'a', value: 1 }] },
 		});
 	});
 
