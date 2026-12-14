@@ -56,6 +56,16 @@ describe('fetchHeldOnPageUnload', () => {
 		},
 	);
 
+	it('passes network errors on when a blocker asks to confirm leaving the page', async () => {
+		vi.stubGlobal('window', new EventTarget());
+		window.addEventListener('beforeunload', (event) => event.preventDefault(), { capture: true });
+		pageUnload.trackPageUnload();
+		vi.stubGlobal('fetch', () => Promise.reject(networkError));
+		window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+
+		expect(await settlement(pageUnload.fetchHeldOnPageUnload('/api/agent'))).toBe('rejected');
+	});
+
 	it('passes network errors on again once the page is shown back', async () => {
 		vi.stubGlobal('fetch', () => Promise.reject(networkError));
 		window.dispatchEvent(new Event('beforeunload'));
