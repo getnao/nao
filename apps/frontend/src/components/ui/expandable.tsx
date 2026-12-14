@@ -120,7 +120,7 @@ export const Expandable = ({
 							triggerClassName,
 						)}
 					>
-						<div className='size-3 flex items-center justify-center shrink-0'>{icon}</div>
+						<div className='h-3 min-w-3 flex items-center justify-center shrink-0'>{icon}</div>
 						<span
 							className={cn(
 								'flex-1 text-sm text-foreground font-normal truncate min-w-0',

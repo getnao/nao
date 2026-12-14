@@ -126,14 +126,6 @@ describe('ProjectSlackBot written file delivery', () => {
 		expect(uploadV2).not.toHaveBeenCalled();
 	});
 
-	it('skips the upload without a resolved user', async () => {
-		const bot = createBot();
-
-		await handleWritePart(bot, createWritePart(), createState(), createContext({ user: null }));
-
-		expect(uploadV2).not.toHaveBeenCalled();
-	});
-
 	it('logs and keeps streaming when the file cannot be read', async () => {
 		const bot = createBot();
 		readUserFileBytes.mockRejectedValueOnce(new Error('No such file in permanent storage: reports/accounts.csv'));

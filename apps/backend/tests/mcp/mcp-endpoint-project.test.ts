@@ -1,4 +1,6 @@
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { Client, type FetchLike, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+import { McpServer } from '@modelcontextprotocol/server';
+import { SKILLS_EXTENSION_ID } from '@modelcontextprotocol/server/ext/skills';
 import fastify from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -7,6 +9,7 @@ const testState = vi.hoisted(() => ({
 	projects: [] as Array<{ id: string; name: string }>,
 	roles: {} as Record<string, string | null>,
 	createdForProjects: [] as string[],
+	clientSupportsSkills: [] as Array<boolean | undefined>,
 	assertProjectCloudBillingAccess: vi.fn(),
 }));
 
@@ -39,8 +42,15 @@ vi.mock('../../src/services/cloud-billing-access.service', () => ({
 }));
 
 vi.mock('../../src/mcp/server', () => ({
-	createMcpServer: async (_userId: string, projectId: string) => {
+	createMcpServer: async (
+		_userId: string,
+		projectId: string,
+		_role: string,
+		_settings: unknown,
+		options: { clientSupportsSkills?: boolean },
+	) => {
 		testState.createdForProjects.push(projectId);
+		testState.clientSupportsSkills.push(options.clientSupportsSkills);
 		return new McpServer({ name: 'test', version: '0.0.0' });
 	},
 }));
@@ -55,6 +65,8 @@ import { resolveMcpProjectId } from '../../src/mcp/project';
 import { mcpServerRoutes } from '../../src/mcp/routes';
 
 const MCP_BASE_URL = MCP_SERVER_URL;
+
+const SKILLS_EXTENSIONS = { [SKILLS_EXTENSION_ID]: {} };
 
 const INITIALIZE_REQUEST = {
 	jsonrpc: '2.0',
@@ -85,6 +97,22 @@ async function postInitialize(app: Awaited<ReturnType<typeof createApp>>, url: s
 		headers: { accept: 'application/json, text/event-stream', 'content-type': 'application/json' },
 		payload: INITIALIZE_REQUEST,
 	});
+}
+
+/** Sends an SDK client's HTTP requests through Fastify's `inject()`. */
+function injectFetch(app: Awaited<ReturnType<typeof createApp>>): FetchLike {
+	return async (url, init) => {
+		const response = await app.inject({
+			method: (init?.method ?? 'GET') as 'POST',
+			url: new URL(url).pathname,
+			headers: Object.fromEntries(new Headers(init?.headers)),
+			payload: init?.body as string | undefined,
+		});
+		return new Response(response.rawPayload, {
+			status: response.statusCode,
+			headers: response.headers as Record<string, string>,
+		});
+	};
 }
 
 describe('resolveMcpProjectId', () => {
@@ -143,6 +171,7 @@ describe('MCP endpoint project scoping', () => {
 		];
 		testState.roles = { 'project-a': 'admin', 'project-b': 'user' };
 		testState.createdForProjects = [];
+		testState.clientSupportsSkills = [];
 		testState.assertProjectCloudBillingAccess.mockReset();
 		app = await createApp();
 	});
@@ -158,8 +187,35 @@ describe('MCP endpoint project scoping', () => {
 		expect(response.body).toContain('"serverInfo"');
 		expect(testState.createdForProjects).toEqual(['project-b']);
 		expect(testState.assertProjectCloudBillingAccess).toHaveBeenCalledOnce();
-		expect(testState.assertProjectCloudBillingAccess).toHaveBeenCalledWith('project-b');
+		expect(testState.assertProjectCloudBillingAccess).toHaveBeenCalledWith('project-b', 'user-1');
 	});
+
+	it.each([
+		{ era: 'legacy', mode: 'legacy' as const, extensions: undefined, supportsSkills: false },
+		{ era: 'legacy', mode: 'legacy' as const, extensions: SKILLS_EXTENSIONS, supportsSkills: false },
+		{ era: 'modern', mode: { pin: '2026-07-28' }, extensions: undefined, supportsSkills: false },
+		{ era: 'modern', mode: { pin: '2026-07-28' }, extensions: SKILLS_EXTENSIONS, supportsSkills: true },
+	])(
+		'connects $era protocol clients, seeing skills support: $supportsSkills',
+		async ({ era, mode, extensions, supportsSkills }) => {
+			const client = new Client(
+				{ name: 'test-client', version: '0.0.0' },
+				{ versionNegotiation: { mode }, capabilities: { extensions } },
+			);
+
+			await client.connect(
+				new StreamableHTTPClientTransport(new URL('http://localhost/mcp/project-b'), {
+					fetch: injectFetch(app),
+				}),
+			);
+			await client.listTools();
+
+			expect(client.getProtocolEra()).toBe(era);
+			expect(testState.createdForProjects).toContain('project-b');
+			expect(new Set(testState.clientSupportsSkills)).toEqual(new Set([supportsSkills]));
+			await client.close();
+		},
+	);
 
 	it('rejects a project with restricted cloud billing before creating the server', async () => {
 		testState.assertProjectCloudBillingAccess.mockRejectedValueOnce(

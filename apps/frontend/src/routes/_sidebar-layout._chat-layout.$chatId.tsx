@@ -8,10 +8,11 @@ import type { SelectionData } from '@/components/highlight-bubble';
 import type { Chat } from '@/queries/use-chat-query';
 import { NEW_CHAT_ID } from '@/lib/ai';
 import { ChatStoryShortcut } from '@/components/chat-story-shortcut';
-import { StoryViewer } from '@/components/side-panel/story-viewer';
+import { LazyStoryViewer } from '@/components/side-panel/lazy-story-viewer';
 import { DEFAULT_USAGE_SEARCH } from '@/components/settings/usage-route-search';
 import { ChatAccessError } from '@/components/chat-access-error';
-import { ChatArtifactsMenu } from '@/components/chat-artifacts-menu';
+import { ChatArtifactsMenu, useIsChatOverviewDocked } from '@/components/chat-artifacts-menu';
+import { ChatHeaderFeedback } from '@/components/chat-header-feedback';
 import { ExampleProjectInfoCard } from '@/components/example-project-info-card';
 import { ChatInput } from '@/components/chat-input';
 import { ChatMessages } from '@/components/chat-messages/chat-messages';
@@ -26,14 +27,15 @@ import { useAgentContext, useAgentMessagesSelector } from '@/contexts/agent.prov
 import { useCloudSetupState } from '@/hooks/use-cloud-setup-state';
 import { useOnboardingCompletion } from '@/hooks/onboarding/use-onboarding-completion';
 import { useSidePanel } from '@/hooks/use-side-panel';
+import { useChatPanelSections } from '@/hooks/use-user-preferences';
 import { SidePanelProvider } from '@/contexts/side-panel';
 import { EditableChatTitle } from '@/components/editable-chat-title';
 import { useChatQuery } from '@/queries/use-chat-query';
 import { useHeight } from '@/hooks/use-height';
-import { AssetAnalyticsDialog } from '@/components/asset-analytics-dialog';
+import { ChatMonitoringDialog } from '@/components/chat-monitoring-dialog';
 import { ShareDialog } from '@/components/share-dialog';
 import { usePermissions } from '@/hooks/use-permissions';
-import { trpc } from '@/main';
+import { queryClient, trpc } from '@/main';
 import { SelectionProvider } from '@/contexts/text-selection';
 import { chatPendingCitationStore } from '@/stores/chat-pending-citation';
 import { useTrackViewDuration } from '@/hooks/use-track-view-duration';
@@ -45,6 +47,13 @@ import { cn } from '@/lib/utils';
 const SELECTION_FORK_TYPES: ForkMetadata['type'][] = ['chat_selection', 'chat_question', 'story_selection'];
 
 export const Route = createFileRoute('/_sidebar-layout/_chat-layout/$chatId')({
+	loader: ({ params: { chatId } }) => {
+		if (!chatId || chatId === NEW_CHAT_ID) {
+			return;
+		}
+		void queryClient.prefetchQuery(trpc.chat.get.queryOptions({ chatId }));
+		void queryClient.prefetchQuery(trpc.sharedChat.getShareSettings.queryOptions({ chatId }));
+	},
 	component: RouteComponent,
 });
 
@@ -95,7 +104,7 @@ function ChatPage() {
 	const isOnboardingChat = chat.data?.isOnboarding === true;
 	const shareQuery = useQuery({
 		...trpc.sharedChat.getShareSettings.queryOptions({ chatId }),
-		enabled: !!chat.data && !shouldShowChatError && !isOnboardingChat,
+		enabled: Boolean(chatId) && chatId !== NEW_CHAT_ID && !shouldShowChatError && !isOnboardingChat,
 	});
 	const isChatShared = !isRunning && !!shareQuery.data?.shareId;
 	const currentProject = useQuery(trpc.project.getCurrent.queryOptions());
@@ -111,7 +120,11 @@ function ChatPage() {
 	const chatProject = isInMultipleProjects ? projects.data?.find((p) => p.id === chat.data?.projectId) : undefined;
 
 	const containerRef = useRef<HTMLDivElement>(null);
-	const chatColumnRef = useRef<HTMLDivElement>(null);
+	const [chatColumn, setChatColumn] = useState<HTMLDivElement | null>(null);
+	const [panelSections] = useChatPanelSections();
+	const isOverviewDocked = useIsChatOverviewDocked(chatColumn);
+	const showsContextInInput = !panelSections.includes('contextWindow');
+	const showsCostWarningInInput = !isOverviewDocked;
 	const sidePanelRef = useRef<HTMLDivElement>(null);
 	const inputAreaRef = useRef<HTMLDivElement>(null);
 	const inputAreaHeight = useHeight(inputAreaRef);
@@ -143,7 +156,7 @@ function ChatPage() {
 			return;
 		}
 
-		sidePanel.open(<StoryViewer chatId={chatId} storySlug={openStorySlug} />, openStorySlug);
+		sidePanel.open(<LazyStoryViewer chatId={chatId} storySlug={openStorySlug} />, openStorySlug);
 
 		const timer = setTimeout(() => {
 			router.history.replace(router.state.location.href, {
@@ -175,7 +188,7 @@ function ChatPage() {
 			<SelectionProvider resetKey={chatId}>
 				<div className='flex-1 flex min-w-0 bg-background' ref={containerRef}>
 					<div
-						ref={chatColumnRef}
+						ref={setChatColumn}
 						className='flex flex-col h-full flex-1 min-w-0 overflow-hidden justify-center relative'
 						style={{ '--chat-input-height': `${inputAreaHeight}px` } as React.CSSProperties}
 					>
@@ -245,6 +258,7 @@ function ChatPage() {
 							</div>
 							<div className='flex shrink-0 items-center justify-end gap-2'>
 								{isExampleChat && !chat.data?.isOnboarding && <ExampleProjectInfoCard compact />}
+								<ChatHeaderFeedback chatId={chatId} />
 								<Button
 									variant='ghost'
 									size='icon-sm'
@@ -274,7 +288,7 @@ function ChatPage() {
 								<ChatArtifactsMenu
 									key={chatId}
 									chatId={chatId}
-									chatColumnRef={chatColumnRef}
+									chatColumn={chatColumn}
 									panelClassName='right-0 mt-2'
 									labelClassName='@max-md/chat-header:hidden'
 								/>
@@ -322,10 +336,17 @@ function ChatPage() {
 											</p>
 										</div>
 									) : (
-										<ChatInput variant='onboarding' />
+										<ChatInput
+											variant='onboarding'
+											showsContextWindow={showsContextInInput}
+											showsConversationCostWarning={showsCostWarningInInput}
+										/>
 									)
 								) : (
-									<ChatInput />
+									<ChatInput
+										showsContextWindow={showsContextInInput}
+										showsConversationCostWarning={showsCostWarningInInput}
+									/>
 								)}
 							</div>
 						</div>
@@ -348,12 +369,7 @@ function ChatPage() {
 				onOpenChange={setIsShareDialogOpen}
 				target={{ kind: 'chat', chatId }}
 			/>
-			<AssetAnalyticsDialog
-				open={isAnalyticsOpen}
-				onOpenChange={setIsAnalyticsOpen}
-				assetType='chat'
-				chatId={chatId}
-			/>
+			<ChatMonitoringDialog open={isAnalyticsOpen} onOpenChange={setIsAnalyticsOpen} chatId={chatId} />
 		</SidePanelProvider>
 	);
 }

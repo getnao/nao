@@ -72,12 +72,28 @@ describe('renderChartToSvg (horizontal bar)', () => {
 		expect(readCategoryLabels(svg)).toEqual(COUNTRIES);
 	});
 
-	it('skips category labels once the rows are denser than a line of text', () => {
+	it('grows automatically so dense horizontal bars keep every category label', () => {
 		const rows = Array.from({ length: 60 }, (_, index) => ({ country: `Country ${index + 1}`, production: index }));
-		const labels = readCategoryLabels(renderHorizontalBar(rows));
+		const svg = renderHorizontalBar(rows, {}, { includeLegend: false });
+
+		expect(svg).toContain('viewBox="0 0 800 1160"');
+		expect(readCategoryLabels(svg)).toHaveLength(rows.length);
+	});
+
+	it('skips category labels when an explicit height or the max height cap leaves too little vertical room', () => {
+		const rows = Array.from({ length: 60 }, (_, index) => ({ country: `Country ${index + 1}`, production: index }));
+		const labels = readCategoryLabels(renderHorizontalBar(rows, { height: 300 }));
 
 		expect(labels.length).toBeGreaterThan(1);
 		expect(labels.length).toBeLessThan(rows.length);
+
+		const hugeRows = Array.from({ length: 200 }, (_, index) => ({
+			country: `Country ${index + 1}`,
+			production: index,
+		}));
+		const hugeSvg = renderHorizontalBar(hugeRows, {}, { includeLegend: false });
+		expect(hugeSvg).toContain('viewBox="0 0 800 2000"');
+		expect(readCategoryLabels(hugeSvg).length).toBeLessThan(hugeRows.length);
 	});
 });
 
@@ -97,6 +113,16 @@ describe('renderChartToSvg legend visibility', () => {
 
 	it('keeps the legend hidden when the caller excludes it, even if show_legend is true', () => {
 		expect(render({ show_legend: true }, { includeLegend: false })).not.toContain(SERIES_LABEL);
+	});
+});
+
+describe('renderChartToSvg height', () => {
+	it.each([
+		[720, 720],
+		[100, 200],
+		[9999, 2000],
+	])('renders config height %s clamped to %s', (height, expected) => {
+		expect(render({ height }, { includeLegend: false })).toContain(`viewBox="0 0 800 ${expected}"`);
 	});
 });
 
@@ -125,10 +151,14 @@ function renderCombo(
 	return render({ chart_type: 'mixed', title: 'Test', series, ...config }, options);
 }
 
-function renderHorizontalBar(data: Record<string, unknown>[]): string {
+function renderHorizontalBar(
+	data: Record<string, unknown>[],
+	config: Partial<ChartConfig> = {},
+	options: { includeLegend?: boolean } = {},
+): string {
 	return render(
-		{ chart_type: 'horizontal_bar', x_axis_key: 'country', series: [{ data_key: 'production' }] },
-		{ data },
+		{ chart_type: 'horizontal_bar', x_axis_key: 'country', series: [{ data_key: 'production' }], ...config },
+		{ data, ...options },
 	);
 }
 

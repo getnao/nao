@@ -486,16 +486,6 @@ export function topLevelBlockPositions(doc: PMNode): number[] {
 	return positions;
 }
 
-export function isDropInsideSelection(doc: PMNode, insertPos: number, selected: number[]): boolean {
-	const selectedSet = new Set(selected);
-	const $insert = doc.resolve(insertPos);
-	const nodeBefore = $insert.nodeBefore;
-	const nodeAfter = $insert.nodeAfter;
-	const beforeSelected = nodeBefore != null && selectedSet.has(insertPos - nodeBefore.nodeSize);
-	const afterSelected = nodeAfter != null && selectedSet.has(insertPos);
-	return beforeSelected && afterSelected;
-}
-
 export interface BlockMove {
 	transaction: Transaction;
 	insertPos: number;
@@ -576,33 +566,6 @@ export function buildSelectionMoveTransaction(
 
 	const transaction = state.tr;
 	applyDragUnitRemovals(transaction, operations);
-	const mappedInsert = transaction.mapping.map(insertPos);
-	transaction.insert(mappedInsert, Fragment.fromArray(nodes));
-	transaction.setMeta(blockSelectionPluginKey, emptySelection());
-	return { transaction, insertPos: mappedInsert };
-}
-
-export function buildBlockMoveTransaction(
-	state: EditorState,
-	positions: number[],
-	insertPos: number,
-): BlockMove | null {
-	const nodes = positions
-		.map((position) => state.doc.nodeAt(position))
-		.filter((node): node is PMNode => node != null);
-	if (nodes.length === 0 || isDropInsideSelection(state.doc, insertPos, positions)) {
-		return null;
-	}
-
-	const transaction = state.tr;
-	for (const position of [...positions].sort((first, second) => second - first)) {
-		const node = state.doc.nodeAt(position);
-		if (!node) {
-			continue;
-		}
-		transaction.delete(position, position + node.nodeSize);
-	}
-
 	const mappedInsert = transaction.mapping.map(insertPos);
 	transaction.insert(mappedInsert, Fragment.fromArray(nodes));
 	transaction.setMeta(blockSelectionPluginKey, emptySelection());

@@ -18,6 +18,8 @@ export const TRIGGER_LABELS: Record<AutomationRunTriggerKey, string> = {
 	manual: 'Run now',
 	webhook: 'Webhook',
 	feedback: 'Feedback',
+	test_run: 'Test run',
+	recommendation_run: 'Recommendation run',
 	unknown: 'Not recorded',
 };
 
@@ -93,6 +95,20 @@ export function formatBucketLabel(bucket: string, range: MonitoringRange): strin
 	}
 	const date = new Date(`${bucket}T00:00:00Z`);
 	return Number.isNaN(date.getTime()) ? bucket : dayFormatter.format(date);
+}
+
+export function formatUsd(value: number): string {
+	if (value > 0 && value < 0.01) {
+		return '<$0.01';
+	}
+	return `$${value.toFixed(value >= 100 ? 0 : 2)}`;
+}
+
+export function formatTokens(value: number): string {
+	if (value >= 1_000_000) {
+		return `${trimTrailingZero((value / 1_000_000).toFixed(1))}M`;
+	}
+	return value >= 1000 ? `${Math.round(value / 1000)}k` : `${value}`;
 }
 
 function trimTrailingZero(value: string): string {

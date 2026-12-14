@@ -25,7 +25,6 @@ import {
 	expandStoryReferences,
 	keepStoryReferencesThroughCompaction,
 	listMostViewedStories,
-	readReferencedStory,
 } from '../../src/services/story-reference';
 import type { UIMessage } from '../../src/types/chat';
 import { storyIdOfLibraryPattern } from '../../src/utils/story-library';
@@ -115,33 +114,6 @@ describe('referencing other stories', () => {
 
 		expect(await listIds(MEMBER_ID)).toEqual([PINNED_STORY, CERTIFIED_STORY]);
 		expect(await listIds(OWNER_ID)).toEqual([PINNED_STORY, CERTIFIED_STORY, GROUP_STORY, PRIVATE_STORY]);
-	});
-
-	it('reads a story with the SQL of its queries, without admin queries', async () => {
-		const story = await readReferencedStory({ userId: MEMBER_ID, projectId: PROJECT_ID }, CERTIFIED_STORY);
-
-		expect(story).toMatchObject({
-			id: CERTIFIED_STORY,
-			title: 'Monthly revenue',
-			certified: true,
-			version: 2,
-			code: REVENUE_CODE,
-			queries: [
-				{
-					queryId: 'query_revenue',
-					databaseId: 'warehouse',
-					sql: 'select month, sum(amount) from orders group by 1',
-				},
-			],
-		});
-	});
-
-	it('does not read stories the user cannot see', async () => {
-		const scope = { userId: MEMBER_ID, projectId: PROJECT_ID };
-
-		expect(await readReferencedStory(scope, PRIVATE_STORY)).toBeNull();
-		expect(await readReferencedStory(scope, ARCHIVED_STORY)).toBeNull();
-		expect(await readReferencedStory(scope, OTHER_PROJECT_STORY)).toBeNull();
 	});
 
 	it('expands each referenced story once, in the first message that references it', async () => {
@@ -499,7 +471,7 @@ describe('referencing other stories', () => {
 		await db.delete(s.story).where(inArray(s.story.id, storyIds));
 	});
 
-	it('lists the chats of the user that created or visibly reference a story, the origin first', async () => {
+	it('lists the chats of the user that visibly reference a story, apart from the one that created it', async () => {
 		await insertChat('chat-mention', OWNER_ID, new Date('2026-02-01'), {
 			role: 'user',
 			text: `Explain @[story:${CERTIFIED_STORY}]`,
@@ -530,15 +502,11 @@ describe('referencing other stories', () => {
 			OTHER_PROJECT_ID,
 		);
 
-		const chats = await listMentioningChats(OWNER_ID, PROJECT_ID, CERTIFIED_STORY, CHAT_ID);
+		const chats = await listMentioningChats(OWNER_ID, PROJECT_ID, CERTIFIED_STORY, 'chat-mention');
 
-		expect(chats.map((chat) => [chat.chatId, chat.isOrigin])).toEqual([
-			[CHAT_ID, true],
-			['chat-card', false],
-			['chat-mention', false],
-		]);
-		expect(await listMentioningChats(MEMBER_ID, PROJECT_ID, CERTIFIED_STORY, CHAT_ID)).toMatchObject([
-			{ chatId: 'chat-of-member', isOrigin: false },
+		expect(chats.map((chat) => chat.chatId)).toEqual(['chat-card']);
+		expect(await listMentioningChats(MEMBER_ID, PROJECT_ID, CERTIFIED_STORY, null)).toMatchObject([
+			{ chatId: 'chat-of-member' },
 		]);
 	});
 });

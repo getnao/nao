@@ -59,9 +59,12 @@ async function assertNoNewChatQueries(chatId: string, storySlug: string, files: 
 }
 
 async function assertNoneAreChatQueries(chatId: string, queryIds: string[]): Promise<void> {
-	const storedQueries = await Promise.all(queryIds.map((queryId) => storyQueries.getSqlQueryById(chatId, queryId)));
-	const chatQueryIndex = storedQueries.findIndex((query) => query !== null);
-	if (chatQueryIndex !== -1) {
-		throw new CustomStoryQueryNotAllowedError(queryIds[chatQueryIndex]);
+	if (queryIds.length === 0) {
+		return;
+	}
+	const storedQueries = await storyQueries.getSqlQueriesByIds(chatId, new Set(queryIds));
+	const chatQueryId = queryIds.find((queryId) => queryId in storedQueries);
+	if (chatQueryId) {
+		throw new CustomStoryQueryNotAllowedError(chatQueryId);
 	}
 }

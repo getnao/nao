@@ -47,16 +47,9 @@ interface TestModelPickerProps {
 	/** Context variants the next run tries, 2 when it compares the user's changes with the main branch. */
 	variantCount: number;
 	schedulableTests?: TestDefinition[];
-	disabled?: boolean;
 }
 
-export function TestModelPicker({
-	settings,
-	testCount,
-	variantCount,
-	schedulableTests,
-	disabled,
-}: TestModelPickerProps) {
+export function TestModelPicker({ settings, testCount, variantCount, schedulableTests }: TestModelPickerProps) {
 	const availableModels = useQuery(trpc.project.listAvailableTranscribeModels.queryOptions());
 	const stats = useQuery(trpc.testRun.getModelStats.queryOptions());
 	const defaultEfforts = useQuery(trpc.testRun.getDefaultReasoningEfforts.queryOptions());
@@ -83,7 +76,7 @@ export function TestModelPicker({
 	return (
 		<Popover>
 			<PopoverTrigger asChild>
-				<Button type='button' size='pill' variant='secondary' disabled={disabled} aria-label='Models to test'>
+				<Button type='button' size='pill' variant='secondary' aria-label='Models to test'>
 					<Cpu className='size-3.5' />
 					{describeModelSelection(models, attempts)}
 					{schedulableTests && <ActiveScheduleCount />}

@@ -10,13 +10,19 @@ import type { TestFilters } from '@/components/settings/test-suite-filter-menu';
 import type {
 	DraftContext,
 	LatestTestOutcome,
+	RunQueue,
 	TestDefinition,
 	TestModelOutcome,
 	TestRunSummary,
 	TestSuiteListing,
 } from '@/components/settings/test-run-types';
 import { DraftContextWarnings, hasDraftContextWarnings } from '@/components/settings/test-draft-comparison';
-import { PanelHeader, RecentRunsHeader, RunsColumn } from '@/components/settings/test-drawer-layout';
+import {
+	InProgressRunsHeader,
+	PanelHeader,
+	RecentRunsHeader,
+	RunsColumn,
+} from '@/components/settings/test-drawer-layout';
 import { ModelDot } from '@/components/settings/test-model-labels';
 import { TestRow } from '@/components/settings/test-row';
 import { ALL_RUNS, matchesRunFilters } from '@/components/settings/test-run-filter-menu';
@@ -28,7 +34,13 @@ import {
 	matchesTestFilters,
 	TestSuiteFilterMenu,
 } from '@/components/settings/test-suite-filter-menu';
-import { formatTestModel, getTestModelColorAt, testModelKey } from '@/components/settings/test-run-types';
+import {
+	formatTestModel,
+	getTestModelColorAt,
+	isActiveRun,
+	listQueuedRuns,
+	testModelKey,
+} from '@/components/settings/test-run-types';
 import { outcomeTone } from '@/components/settings/test-run-verdict';
 import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -55,6 +67,7 @@ interface SuiteSelection {
 interface TestSuitePanelProps {
 	draft: DraftContext | null;
 	runs: TestRunSummary[] | undefined;
+	runQueue: RunQueue;
 	/** The run opened next to the list of runs, or `null` to list the tests. */
 	selectedRunId: string | null;
 	selection: SuiteSelection;
@@ -65,6 +78,7 @@ interface TestSuitePanelProps {
 export function TestSuitePanel({
 	draft,
 	runs,
+	runQueue,
 	selectedRunId,
 	selection,
 	onSelectRun,
@@ -74,31 +88,38 @@ export function TestSuitePanel({
 	const runListContext = {
 		mainBranch: getMainBranch(draft),
 		suiteTestPaths: suite.data?.tests.map((test) => test.path),
+		queuedRunIds: listQueuedRuns(runQueue.runs).map((run) => run.id),
 	};
 	const [runFilters, setRunFilters] = useState<RunFilters>(ALL_RUNS);
-	const listedRuns = runs?.filter((run) => matchesRunFilters(run, runFilters)).slice(0, MAX_LISTED_RUNS);
+	const endedRuns = runs?.filter((run) => !isActiveRun(run));
+	const listedRuns = endedRuns?.filter((run) => matchesRunFilters(run, runFilters)).slice(0, MAX_LISTED_RUNS);
+	const renderRun = (run: TestRunSummary) => (
+		<RunListItem
+			key={run.id}
+			view={describeRunListItem(run, runListContext)}
+			isSelected={selectedRunId === run.id}
+			onSelect={() => onSelectRun(run.id)}
+		/>
+	);
 	return (
 		<div className='flex h-full min-h-0 flex-col'>
 			{draft && hasDraftContextWarnings(draft) && <DraftWarningsNotice draft={draft} />}
 
 			<div className='flex min-h-0 flex-1'>
 				<RunsColumn label='Test runs'>
+					{runQueue.runs.length > 0 && (
+						<>
+							<InProgressRunsHeader queue={runQueue} />
+							<div className='flex flex-col gap-0.5 p-1'>{runQueue.runs.map(renderRun)}</div>
+						</>
+					)}
 					<RecentRunsHeader filters={runFilters} onChange={setRunFilters} />
 					{runs?.length === 0 && <span className='px-3 py-2 text-muted-foreground'>No run yet.</span>}
-					{runs && runs.length > 0 && listedRuns?.length === 0 && (
+					{endedRuns && endedRuns.length > 0 && listedRuns?.length === 0 && (
 						<span className='px-3 py-2 text-muted-foreground'>No run matches the filter.</span>
 					)}
 					{listedRuns && listedRuns.length > 0 && (
-						<div className='flex flex-col gap-0.5 p-1'>
-							{listedRuns.map((run) => (
-								<RunListItem
-									key={run.id}
-									view={describeRunListItem(run, runListContext)}
-									isSelected={selectedRunId === run.id}
-									onSelect={() => onSelectRun(run.id)}
-								/>
-							))}
-						</div>
+						<div className='flex flex-col gap-0.5 p-1'>{listedRuns.map(renderRun)}</div>
 					)}
 				</RunsColumn>
 

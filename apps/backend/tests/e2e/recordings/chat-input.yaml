@@ -1,0 +1,46 @@
+description: Answers to the chat input's features (admin mode, mentions, story mode, steering), each told apart by its own text.
+messages:
+    - user: How many messages were sent in nao?
+      turns:
+          - tool: execute_sql
+            input:
+                sql_query: SELECT count(*) AS messages FROM v_messages
+          - text: Counted the messages sent in nao.
+    - user: Describe this table
+      turns:
+          - text: This table lists the orders.
+    - user: Use it on the first quarter
+      turns:
+          - text: Top customers of the first quarter.
+    - user: Summarize this story
+      turns:
+          - text: The story counts orders per status.
+    - user: Make a story of the orders per status
+      turns:
+          - tool: execute_sql
+            input:
+                sql_query: SELECT status, count(*) AS orders FROM orders GROUP BY status ORDER BY status
+                database_id: duckdb-jaffle-shop
+          - tool: story
+            input:
+                action: create
+                title: Orders per status
+                code: |-
+                    Most orders are completed.
+
+                    <chart query_id="{{ last_query_id }}" chart_type="bar" x_axis_key="status" series='[{"data_key":"orders"}]' title="Orders per status"/>
+          - text: The story is ready.
+    - user: Count the orders, I may steer
+      turns:
+          - tool: execute_sql
+            input:
+                sql_query: SELECT count(*) AS orders FROM orders
+                database_id: duckdb-jaffle-shop
+          - text: There are 99 orders.
+    - user: Only count the completed ones
+      turns:
+          - tool: execute_sql
+            input:
+                sql_query: SELECT count(*) AS orders FROM orders WHERE status = 'completed'
+                database_id: duckdb-jaffle-shop
+          - text: 67 orders are completed.

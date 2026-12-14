@@ -125,7 +125,6 @@ describe('validateAppDbQuery postgres syntax', () => {
 			"WITH query_to_xml(a) AS (SELECT 1) SELECT query_to_xml('select 1', true, true, '') FROM v_project",
 			'query_to_xml',
 		],
-		['SELECT pg_sleep/* outer /* inner */ tail */(1) FROM v_project', 'pg_sleep'],
 	])('rejects a function call outside the allowlist: %s', async (sql, functionName) => {
 		const res = await validateAppDbQuery(sql, Dialect.Postgres);
 		expect(res.ok).toBe(false);
@@ -136,7 +135,8 @@ describe('validateAppDbQuery postgres syntax', () => {
 		["SELECT E'\\'', query_to_xml('select 1', true, true, '') FROM v_project --'"],
 		['SELECT $$x$$ FROM v_project'],
 		["SELECT 'unterminated FROM v_project"],
-	])('rejects literals the function check cannot read exactly: %s', async (sql) => {
+		['SELECT pg_sleep/* outer /* inner */ tail */(1) FROM v_project'],
+	])('rejects SQL the function check cannot read exactly: %s', async (sql) => {
 		expect((await validateAppDbQuery(sql, Dialect.Postgres)).ok).toBe(false);
 	});
 

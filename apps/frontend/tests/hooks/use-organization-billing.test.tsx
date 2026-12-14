@@ -5,33 +5,44 @@ import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createTestQueryClient } from '../helpers/query-client';
 import type { ReactNode } from 'react';
-import { useOrganizationBilling } from '@/hooks/use-organization-billing';
+import { useConfirmCloudBillingChange, useOrganizationBilling } from '@/hooks/use-organization-billing';
 
 const mocks = vi.hoisted(() => ({
 	getStatus: vi.fn(),
-	getStatusInput: vi.fn(),
 	mutationInput: vi.fn(),
+	mutationResults: {} as Record<string, unknown>,
 }));
 
 vi.mock('@/main', () => {
 	const query = (name: string, queryFn: () => Promise<unknown>) => ({
 		queryKey: () => [['billing', name]],
-		queryOptions: (input?: unknown) => {
-			if (name === 'getStatus') {
-				mocks.getStatusInput(input);
-			}
-			return { queryKey: [['billing', name], input], queryFn };
-		},
+		queryOptions: (input?: unknown) => ({ queryKey: [['billing', name], input], queryFn }),
 	});
 	const mutation = (name: string) => ({
 		mutationOptions: (options: object) => ({
 			mutationFn: (input: unknown) => {
 				mocks.mutationInput(name, input);
-				return new Promise<never>(() => {});
+				return name in mocks.mutationResults
+					? Promise.resolve(mocks.mutationResults[name])
+					: new Promise<never>(() => {});
 			},
 			...options,
 		}),
 	});
+	const mutations = [
+		'createTrialCheckoutSession',
+		'createPortalSession',
+		'createPaymentMethodSession',
+		'createResubscribeSession',
+		'resumeSubscription',
+		'syncStripeBilling',
+		'previewChange',
+		'confirmChange',
+		'selectSeats',
+		'switchToFree',
+		'keepPlan',
+		'cancelPendingChange',
+	];
 	return {
 		trpc: {
 			billing: {
@@ -39,31 +50,27 @@ vi.mock('@/main', () => {
 				getInvoices: query('getInvoices', async () => []),
 				getUpcomingInvoice: query('getUpcomingInvoice', async () => null),
 				getAccess: query('getAccess', async () => null),
-				createTrialCheckoutSession: mutation('createTrialCheckoutSession'),
-				createPortalSession: mutation('createPortalSession'),
-				createPaymentMethodSession: mutation('createPaymentMethodSession'),
-				createResubscribeSession: mutation('createResubscribeSession'),
-				resumeSubscription: mutation('resumeSubscription'),
-				syncStripeBilling: mutation('syncStripeBilling'),
+				...Object.fromEntries(mutations.map((name) => [name, mutation(name)])),
+			},
+			organization: {
+				getMembers: query('getMembers', async () => []),
+				getUserCounts: query('getUserCounts', async () => null),
 			},
 		},
 	};
 });
 
-describe('useOrganizationBilling', () => {
-	afterEach(() => {
-		cleanup();
-		vi.clearAllMocks();
-		vi.restoreAllMocks();
-	});
+afterEach(() => {
+	cleanup();
+	vi.clearAllMocks();
+	vi.restoreAllMocks();
+	mocks.mutationResults = {};
+	window.location.hash = '';
+});
 
+describe('useOrganizationBilling', () => {
 	it('stops checkout polling once Stripe confirms the subscription', async () => {
-		mocks.getStatus.mockResolvedValue({
-			hasStripeSubscription: true,
-			paidPlanSelected: true,
-			status: 'trialing',
-			canManageBilling: false,
-		});
+		mocks.getStatus.mockResolvedValue({ hasStripeSubscription: true, paidPlanSelected: true, status: 'trialing' });
 
 		const { result } = renderHook(() => useOrganizationBilling({ checkout: 'success' }), { wrapper });
 
@@ -73,71 +80,42 @@ describe('useOrganizationBilling', () => {
 		expect(result.current.checkoutFeedback).toBeNull();
 	});
 
-	it('uses the selected available plan when no Stripe subscription exists', async () => {
-		const yearlyPlan = {
-			key: 'cloud_yearly',
-			name: 'nao Cloud',
-			amount: 2_000_000,
-			currency: 'usd',
-			interval: 'year',
-			intervalCount: 1,
-		};
-		mocks.getStatus.mockResolvedValue({
-			hasStripeSubscription: false,
-			plan: {
-				key: 'cloud_monthly',
-				name: 'nao Cloud',
-				amount: 150_000,
-				currency: 'usd',
-				interval: 'month',
-				intervalCount: 1,
-			},
-			availablePlans: {
-				monthly: {
-					key: 'cloud_monthly',
-					name: 'nao Cloud',
-					amount: 200_000,
-					currency: 'usd',
-					interval: 'month',
-					intervalCount: 1,
-				},
-				yearly: yearlyPlan,
-			},
-			status: null,
-			canManageBilling: true,
-		});
+	it.each([
+		[{ trialAvailable: true, currency: null }, 'createTrialCheckoutSession', 'eur'],
+		[{ trialAvailable: false, needsPaidPlanSelection: false, currency: 'usd' }, 'createResubscribeSession', 'usd'],
+	])(
+		'sends the chosen plan, seats and currency to Checkout unless a subscription locked it (%o)',
+		async (billing, mutation, currency) => {
+			mocks.getStatus.mockResolvedValue({ hasStripeSubscription: false, status: null, ...billing });
 
-		const { result } = renderHook(() => useOrganizationBilling({}), { wrapper });
+			const { result } = renderHook(() => useOrganizationBilling({}), { wrapper });
 
-		await waitFor(() => expect(result.current.billing.isSuccess).toBe(true));
-		act(() => {
-			result.current.setSelectedBillingInterval('yearly');
-		});
-		expect(result.current.plan).toEqual(yearlyPlan);
-	});
+			await waitFor(() => expect(result.current.billing.isSuccess).toBe(true));
+			act(() => result.current.setSelectedBillingCurrency('eur'));
+			act(() => {
+				void result.current.startCheckout('cloud_team_yearly_v1', 5);
+			});
+			await waitFor(() =>
+				expect(mocks.mutationInput).toHaveBeenCalledWith(mutation, {
+					planKey: 'cloud_team_yearly_v1',
+					seats: 5,
+					currency,
+				}),
+			);
+		},
+	);
+});
 
-	it('uses the first valid browser locale for plans and Checkout', async () => {
-		vi.spyOn(navigator, 'languages', 'get').mockReturnValue(['not a locale']);
-		vi.spyOn(navigator, 'language', 'get').mockReturnValue('en_FR');
-		mocks.getStatus.mockResolvedValue({
-			hasStripeSubscription: false,
-			status: null,
-			canManageBilling: true,
-		});
+describe('useConfirmCloudBillingChange', () => {
+	it('sends the admin to the Stripe invoice instead of refreshing when payment is pending', async () => {
+		mocks.mutationResults.confirmChange = { status: 'payment_pending', hostedInvoiceUrl: '#invoice' };
+		const onCompleted = vi.fn().mockResolvedValue(undefined);
 
-		const { result } = renderHook(() => useOrganizationBilling({}), { wrapper });
+		const { result } = renderHook(() => useConfirmCloudBillingChange(onCompleted), { wrapper });
+		await act(() => result.current.mutateAsync({ previewToken: 'token', requestId: 'request' }));
 
-		await waitFor(() => expect(result.current.billing.isSuccess).toBe(true));
-		expect(mocks.getStatusInput).toHaveBeenCalledWith({ currency: 'eur' });
-		act(() => {
-			result.current.openTrialCheckout();
-		});
-		await waitFor(() =>
-			expect(mocks.mutationInput).toHaveBeenCalledWith('createTrialCheckoutSession', {
-				billingInterval: 'monthly',
-				currency: 'eur',
-			}),
-		);
+		expect(window.location.hash).toBe('#invoice');
+		expect(onCompleted).not.toHaveBeenCalled();
 	});
 });
 

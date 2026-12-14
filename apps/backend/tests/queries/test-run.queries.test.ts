@@ -7,16 +7,18 @@ import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
 import {
 	cancelRun,
-	createRunUnlessActive,
-	failStaleRuns,
+	claimNextQueuedRun,
+	createRun,
 	findRunOfTest,
 	getRunStatus,
+	listRecordedAttempts,
 	listResultOutcomes,
+	listRuns,
 	listRunsOfTest,
 	listTestAttemptTotals,
-	markRunRunning,
 	recordHeartbeat,
 	recordResultWhileRunning,
+	recoverStaleRuns,
 } from '../../src/queries/test-run.queries';
 
 vi.mock('../../src/db/db', async () => {
@@ -31,7 +33,8 @@ const RUN_INPUT = {
 	models: [{ provider: 'openai' as const, modelId: 'gpt-4.1' }],
 	totalAttempts: 1,
 };
-const STALE_INPUT = { projectId: PROJECT_ID, staleAfterMs: STALE_AFTER_MS, errorMessage: 'interrupted' };
+const STALE_INPUT = { staleAfterMs: STALE_AFTER_MS, maxResumes: 1, errorMessage: 'interrupted' };
+const PLAN = { tests: [], verificationModel: null, tolerances: {}, variants: ['production'], draftFolder: null };
 
 describe('test run queries', () => {
 	beforeAll(async () => {
@@ -46,62 +49,95 @@ describe('test run queries', () => {
 		db.$client.close();
 	});
 
-	it('creates at most one active run per project', async () => {
-		const first = await createRunUnlessActive(RUN_INPUT);
+	it.each([
+		{ maxConcurrentThreads: null, threads: [1, 1], started: [true, false] },
+		{ maxConcurrentThreads: 6, threads: [4, 2, 1], started: [true, true, false] },
+		{ maxConcurrentThreads: 6, threads: [4, 3, 1], started: [true, false, false] },
+		{ maxConcurrentThreads: 2, threads: [4, 1], started: [true, false] },
+	])(
+		'starts queued runs oldest first while their threads fit in $maxConcurrentThreads',
+		async ({ maxConcurrentThreads, threads, started }) => {
+			const runs = [];
+			for (const [index, runThreads] of threads.entries()) {
+				const run = await createRun({
+					...RUN_INPUT,
+					threads: runThreads,
+					createdAt: new Date(Date.now() + index),
+				});
+				runs.push(run);
+			}
 
-		expect(first).not.toBeNull();
-		await expect(createRunUnlessActive(RUN_INPUT)).resolves.toBeNull();
+			while (await claimNextQueuedRun(PROJECT_ID, maxConcurrentThreads)) {
+				/* Claims until the next run has to wait. */
+			}
 
-		await cancelRun(first!.id);
-		await expect(createRunUnlessActive(RUN_INPUT)).resolves.not.toBeNull();
-	});
+			const statuses = await Promise.all(runs.map((run) => getRunStatus(run.id)));
+			expect(statuses).toEqual(started.map((isStarted) => (isStarted ? 'running' : 'queued')));
+		},
+	);
 
 	it('records results only while the run is running', async () => {
-		const run = (await createRunUnlessActive(RUN_INPUT))!;
-		await markRunRunning(run.id, 2);
+		const run = await createRunningRun();
 
-		await expect(recordResultWhileRunning(attemptResult(run.id, 1))).resolves.toBe(true);
+		await expect(recordResultWhileRunning(attemptResult(run.id, 1), run)).resolves.toBe(true);
 		await cancelRun(run.id);
-		await expect(recordResultWhileRunning(attemptResult(run.id, 2))).resolves.toBe(false);
+		await expect(recordResultWhileRunning(attemptResult(run.id, 2), run)).resolves.toBe(false);
 
 		const [stored] = await db.select().from(s.testRun).where(eq(s.testRun.id, run.id)).execute();
 		expect(stored).toMatchObject({ completedAttempts: 1, passedAttempts: 1, totalTokens: 10 });
-		expect(await listResultOutcomes(run.id)).toHaveLength(1);
+		expect(await listRecordedAttempts(run.id)).toEqual([expect.objectContaining({ attempt: 1 })]);
 	});
 
-	it('fails the active runs whose process stopped refreshing their heartbeat', async () => {
+	it('queues again the running runs whose process stopped refreshing their heartbeat, then fails them', async () => {
 		const longAgo = new Date(Date.now() - STALE_AFTER_MS - 60_000);
-		const queued = (await createRunUnlessActive(RUN_INPUT))!;
-		await db.update(s.testRun).set({ heartbeatAt: longAgo }).where(eq(s.testRun.id, queued.id)).execute();
+		const live = await createRunningRun();
+		const queued = await createRun({ ...RUN_INPUT, plan: PLAN, createdAt: new Date(Date.now() + 60_000) });
+		const withoutPlan = await createRun(RUN_INPUT);
+		await db.update(s.testRun).set({ status: 'running' }).where(eq(s.testRun.id, withoutPlan.id)).execute();
+		await db.update(s.testRun).set({ heartbeatAt: longAgo }).execute();
 
-		await expect(failStaleRuns(STALE_INPUT)).resolves.toBe(1);
-		await expect(getRunStatus(queued.id)).resolves.toBe('failed');
+		await expect(recordHeartbeat(live)).resolves.toBe(true);
+		await recoverStaleRuns(STALE_INPUT);
 
-		const live = (await createRunUnlessActive(RUN_INPUT))!;
-		await markRunRunning(live.id, 1);
+		await expect(getRunStatus(queued.id)).resolves.toBe('queued');
+		await expect(getRunStatus(live.id)).resolves.toBe('running');
+		await expect(getRunStatus(withoutPlan.id)).resolves.toBe('failed');
+
+		await db.update(s.testRun).set({ heartbeatAt: longAgo }).where(eq(s.testRun.id, live.id)).execute();
+		await recoverStaleRuns(STALE_INPUT);
+		await expect(getRunStatus(live.id)).resolves.toBe('queued');
+		await expect(claimNextQueuedRun(PROJECT_ID, null)).resolves.toMatchObject({ id: live.id, resumeCount: 1 });
+		await expect(recordHeartbeat(live)).resolves.toBe(false);
+		await expect(recordResultWhileRunning(attemptResult(live.id, 1), live)).resolves.toBe(false);
+		await expect(recordHeartbeat({ id: live.id, resumeCount: 1 })).resolves.toBe(true);
+
 		await db
 			.update(s.testRun)
-			.set({ createdAt: longAgo, startedAt: longAgo })
+			.set({ status: 'running', heartbeatAt: longAgo })
 			.where(eq(s.testRun.id, live.id))
 			.execute();
+		await recoverStaleRuns(STALE_INPUT);
+		await expect(getRunStatus(live.id)).resolves.toBe('failed');
+	});
 
-		await expect(failStaleRuns(STALE_INPUT)).resolves.toBe(0);
+	it('lists the latest runs with every active run, however old', async () => {
+		const oldQueued = await createRun({ ...RUN_INPUT, createdAt: new Date(Date.now() - 60_000) });
+		const oldCancelled = await createRun({ ...RUN_INPUT, createdAt: new Date(Date.now() - 60_000) });
+		await cancelRun(oldCancelled.id);
+		const latest = await createRun(RUN_INPUT);
+		await cancelRun(latest.id);
 
-		await db.update(s.testRun).set({ heartbeatAt: longAgo }).where(eq(s.testRun.id, live.id)).execute();
-		await expect(recordHeartbeat(live.id)).resolves.toBe(true);
-		await expect(failStaleRuns(STALE_INPUT)).resolves.toBe(0);
+		const runs = await listRuns(PROJECT_ID, 1);
 
-		await db.update(s.testRun).set({ heartbeatAt: longAgo }).where(eq(s.testRun.id, live.id)).execute();
-		await expect(failStaleRuns(STALE_INPUT)).resolves.toBe(1);
-		await expect(recordHeartbeat(live.id)).resolves.toBe(false);
+		expect(runs.map((run) => run.id)).toEqual([latest.id, oldQueued.id]);
 	});
 
 	it('lists the runs that selected a test, newest first, even before they recorded a result of it', async () => {
-		const older = (await createRunUnlessActive({ ...RUN_INPUT, selection: ['revenue.yml', 'orders.yml'] }))!;
+		const older = await createRun({ ...RUN_INPUT, selection: ['revenue.yml', 'orders.yml'] });
 		await cancelRun(older.id);
-		const other = (await createRunUnlessActive({ ...RUN_INPUT, selection: ['orders.yml'] }))!;
+		const other = await createRun({ ...RUN_INPUT, selection: ['orders.yml'] });
 		await cancelRun(other.id);
-		const newer = (await createRunUnlessActive({ ...RUN_INPUT, selection: ['revenue.yml'] }))!;
+		const newer = await createRun({ ...RUN_INPUT, selection: ['revenue.yml'] });
 		await db
 			.update(s.testRun)
 			.set({ createdAt: new Date(Date.now() - 60_000) })
@@ -115,7 +151,7 @@ describe('test run queries', () => {
 	});
 
 	it('finds a run of a test by its id, only when the run selected that test', async () => {
-		const run = (await createRunUnlessActive({ ...RUN_INPUT, selection: ['revenue.yml', 'orders.yml'] }))!;
+		const run = await createRun({ ...RUN_INPUT, selection: ['revenue.yml', 'orders.yml'] });
 
 		expect((await findRunOfTest(PROJECT_ID, 'revenue.yml', run.id))?.id).toBe(run.id);
 		expect(await findRunOfTest(PROJECT_ID, 'churn.yml', run.id)).toBeUndefined();
@@ -123,11 +159,10 @@ describe('test run queries', () => {
 	});
 
 	it('totals the attempts of each test of a comparison run per context variant', async () => {
-		const run = (await createRunUnlessActive({ ...RUN_INPUT, trigger: 'comparison', totalAttempts: 3 }))!;
-		await markRunRunning(run.id, 3);
-		await recordResultWhileRunning(attemptResult(run.id, 1));
-		await recordResultWhileRunning({ ...attemptResult(run.id, 1), contextVariant: 'draft' });
-		await recordResultWhileRunning({ ...attemptResult(run.id, 2), contextVariant: 'draft', passed: false });
+		const run = await createRunningRun({ trigger: 'comparison', totalAttempts: 3 });
+		await recordResultWhileRunning(attemptResult(run.id, 1), run);
+		await recordResultWhileRunning({ ...attemptResult(run.id, 1), contextVariant: 'draft' }, run);
+		await recordResultWhileRunning({ ...attemptResult(run.id, 2), contextVariant: 'draft', passed: false }, run);
 
 		const totals = await listTestAttemptTotals([run.id]);
 
@@ -154,6 +189,15 @@ describe('test run queries', () => {
 		]);
 	});
 });
+
+async function createRunningRun(overrides: Partial<typeof RUN_INPUT> & { trigger?: 'comparison' } = {}) {
+	await createRun({ ...RUN_INPUT, ...overrides, plan: PLAN });
+	const run = await claimNextQueuedRun(PROJECT_ID, null);
+	if (!run) {
+		throw new Error('The run did not start.');
+	}
+	return run;
+}
 
 function attemptResult(runId: string, attempt: number) {
 	return {

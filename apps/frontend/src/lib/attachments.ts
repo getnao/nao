@@ -39,6 +39,7 @@ export async function fetchAttachment(path: string): Promise<Blob> {
 	const projectId = getActiveProjectId();
 	const response = await fetch(`/api/attachments/file?path=${encodeURIComponent(path)}`, {
 		headers: projectId ? { 'x-nao-project-id': projectId } : undefined,
+		cache: 'no-cache',
 	});
 
 	if (!response.ok) {
@@ -54,6 +55,7 @@ export async function fetchAttachmentSize(path: string): Promise<number> {
 	const response = await fetch(`/api/attachments/file?path=${encodeURIComponent(path)}`, {
 		method: 'HEAD',
 		headers: projectId ? { 'x-nao-project-id': projectId } : undefined,
+		cache: 'no-cache',
 	});
 
 	if (!response.ok) {

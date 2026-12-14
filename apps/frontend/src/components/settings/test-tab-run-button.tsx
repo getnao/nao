@@ -1,11 +1,11 @@
 import { Play } from 'lucide-react';
 import type { ReactNode } from 'react';
 
-import type { DraftContext, TestRunSummary } from '@/components/settings/test-run-types';
+import type { DraftContext, RunQueue } from '@/components/settings/test-run-types';
 import type { TestRunSettings } from '@/hooks/use-test-run-settings';
 import { Spinner } from '@/components/ui/spinner';
 import { SimpleTooltip } from '@/components/ui/tooltip';
-import { useTestFileRun } from '@/hooks/use-test-run-start';
+import { describeQueueWait, useTestFileRun } from '@/hooks/use-test-run-start';
 import { cn } from '@/lib/utils';
 
 /**
@@ -19,7 +19,7 @@ export function TestTabRunButton({
 	isTestFileInvalid,
 	settings,
 	draft,
-	activeRun,
+	runQueue,
 	onStart,
 	onRunStarted,
 }: {
@@ -31,17 +31,17 @@ export function TestTabRunButton({
 	isTestFileInvalid: boolean;
 	settings: TestRunSettings;
 	draft: DraftContext | null;
-	activeRun: TestRunSummary | undefined;
+	runQueue: RunQueue;
 	onStart: () => void;
 	onRunStarted: (run: { id: string }) => void;
 }) {
-	const { label, disabledReason, error, isStarting, run } = useTestFileRun({
+	const { label, runsAhead, disabledReason, error, isStarting, run } = useTestFileRun({
 		testPath,
 		testFile,
 		isTestFileInvalid,
 		settings,
 		draft,
-		activeRun,
+		runQueue,
 		onRunStarted,
 	});
 
@@ -56,7 +56,12 @@ export function TestTabRunButton({
 	return (
 		<span className='flex size-full items-center justify-center'>
 			<span className={cn('flex', isStarting ? 'opacity-0' : 'group-hover:opacity-0')}>{icon}</span>
-			<SimpleTooltip content={error ?? disabledReason ?? label} side='top'>
+			<SimpleTooltip
+				content={
+					error ?? disabledReason ?? (runsAhead > 0 ? `${label}. ${describeQueueWait(runsAhead)}` : label)
+				}
+				side='top'
+			>
 				<button
 					type='button'
 					aria-label={label}

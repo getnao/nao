@@ -11,6 +11,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createTestCaller } from '../helpers/trpc-caller';
 
 const mocks = vi.hoisted(() => ({
+	assertShareableUserGroupIds: vi.fn(),
 	assertUserGroupManageable: vi.fn(),
 	createUserGroup: vi.fn(),
 	createUserGroupWithinLimit: vi.fn(),
@@ -28,8 +29,11 @@ const mocks = vi.hoisted(() => ({
 	getUserRoleInProject: vi.fn(),
 	hasFeature: vi.fn(),
 	invalidateProjectViewerCaches: vi.fn(),
+	isGroupsConfigManaged: vi.fn(),
 	listUserGroups: vi.fn(),
 	listActiveUserGroups: vi.fn(),
+	listFolderNamesOnlyOwnedByGroup: vi.fn(),
+	listGroupFolderIds: vi.fn(),
 	previewProjectWideShareRevocation: vi.fn(),
 	revokeUnauthorizedProjectWideShares: vi.fn(),
 	env: { BETTER_AUTH_URL: 'http://localhost:5005/' } as Record<string, string | undefined>,
@@ -37,6 +41,7 @@ const mocks = vi.hoisted(() => ({
 	role: 'admin' as 'admin' | 'user' | 'viewer',
 	setGroupBudget: vi.fn(),
 	setGroupSharedBudget: vi.fn(),
+	setGroupTeamFolders: vi.fn(),
 	setUserGroupMembership: vi.fn(),
 	setUserGroupMemberships: vi.fn(),
 	updateUserGroup: vi.fn(),
@@ -55,7 +60,8 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('../../src/auth', () => ({ getAuth: vi.fn() }));
-vi.mock('../../src/env', () => ({ env: mocks.env }));
+vi.mock('../../src/utils/logger', () => import('../helpers/logger-mock'));
+vi.mock('../../src/env', () => ({ env: mocks.env, isCloudBillingEnabled: () => false }));
 vi.mock('../../src/agents/user-rules', () => ({
 	getDatabaseContextCatalog: mocks.getDatabaseContextCatalog,
 }));
@@ -68,6 +74,9 @@ vi.mock('../../src/queries/project-llm-config.queries', () => ({
 }));
 vi.mock('../../src/queries/story-viewer-data-cache.queries', () => ({
 	invalidateProjectViewerCaches: mocks.invalidateProjectViewerCaches,
+}));
+vi.mock('../../src/queries/groups-config.queries', () => ({
+	isGroupsConfigManaged: mocks.isGroupsConfigManaged,
 }));
 vi.mock('../../src/queries/user-group.queries', () => ({
 	UserGroupQueryError: mocks.UserGroupQueryError,
@@ -86,6 +95,13 @@ vi.mock('../../src/queries/user-group.queries', () => ({
 	updateProjectColumnSecurity: mocks.updateProjectColumnSecurity,
 	updateProjectRowSecurity: mocks.updateProjectRowSecurity,
 }));
+vi.mock('../../src/queries/story-folder.queries', () => ({
+	TeamFolderError: class TeamFolderError extends Error {},
+	listFolderNamesOnlyOwnedByGroup: mocks.listFolderNamesOnlyOwnedByGroup,
+	listGroupFolderIds: mocks.listGroupFolderIds,
+	setGroupTeamFolders: mocks.setGroupTeamFolders,
+	withProjectFolderLock: (_projectId: string, work: () => Promise<unknown>) => work(),
+}));
 vi.mock('../../src/services/license.service', () => ({
 	hasFeature: mocks.hasFeature,
 	LICENSE_FEATURES: {
@@ -98,6 +114,9 @@ vi.mock('../../src/services/license.service', () => ({
 vi.mock('../../src/services/member-budget.service', () => ({
 	setGroupBudget: mocks.setGroupBudget,
 	setGroupSharedBudget: mocks.setGroupSharedBudget,
+}));
+vi.mock('../../src/services/shareable-user-groups.service', () => ({
+	assertShareableUserGroupIds: mocks.assertShareableUserGroupIds,
 }));
 vi.mock('../../src/services/project-sharing.service', () => ({
 	getShareAudience: mocks.getShareAudience,
@@ -125,8 +144,10 @@ vi.mock('../../src/services/warehouse-sql.service', () => ({
 	validateWarehouseRowPredicate: mocks.validateWarehouseRowPredicate,
 }));
 
+import { TeamFolderError } from '../../src/queries/story-folder.queries';
 import { router } from '../../src/trpc/trpc';
 import { userGroupRoutes } from '../../src/trpc/user-group.routes';
+import { logger } from '../../src/utils/logger';
 
 const testRouter = router(userGroupRoutes);
 const caller = createTestCaller(testRouter);
@@ -142,10 +163,12 @@ beforeEach(() => {
 	mocks.env.OIDC_GROUP_NAO_GROUP_MAPPING = undefined;
 	mocks.env.AZURE_AD_GROUP_NAO_GROUP_MAPPING = undefined;
 	mocks.role = 'admin';
+	mocks.listFolderNamesOnlyOwnedByGroup.mockResolvedValue([]);
 	mocks.getUserRoleInProject.mockImplementation(async (_projectId, userId) =>
 		userId === 'target-user-id' ? 'viewer' : mocks.role,
 	);
 	mocks.hasFeature.mockResolvedValue(true);
+	mocks.isGroupsConfigManaged.mockResolvedValue(false);
 	mocks.getUserGroupOverview.mockResolvedValue({ users: [], groups: [], memberships: [] });
 	mocks.getDatabaseContextCatalog.mockReturnValue({ syncState: 'ready', objects: [] });
 	mocks.getDocsContextCatalog.mockReturnValue({ syncState: 'ready', entries: [] });
@@ -216,6 +239,17 @@ describe('user group routes', () => {
 			}),
 		).rejects.toMatchObject({ code: 'FORBIDDEN' });
 		expect(mocks.updateProjectRowSecurity).not.toHaveBeenCalled();
+	});
+
+	it('rejects security registry edits once groups.yaml manages the project', async () => {
+		mocks.isGroupsConfigManaged.mockResolvedValue(true);
+
+		await expect(caller.updateRowSecurity({ version: 1, tables: [] })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+		await expect(caller.updateColumnSecurity({ version: 1, tables: [] })).rejects.toMatchObject({
+			code: 'FORBIDDEN',
+		});
+		expect(mocks.updateProjectRowSecurity).not.toHaveBeenCalled();
+		expect(mocks.updateProjectColumnSecurity).not.toHaveBeenCalled();
 	});
 
 	it('limits project constraint columns to the FastAPI maximum', async () => {
@@ -546,6 +580,92 @@ describe('user group routes', () => {
 			'group-id',
 			expect.objectContaining({ skillsAccess: { mode: 'all' } }),
 		);
+	});
+
+	it('passes semantic layer overrides through group updates and accepts project default', async () => {
+		const update = (semanticLayerMode: 'exclusive' | null) =>
+			caller.update({
+				groupId: 'group-id',
+				featureGrants: [],
+				toolCallDensityPolicy: DETAILED_DENSITY_POLICY,
+				semanticLayerMode,
+			});
+
+		await update('exclusive');
+		await update(null);
+
+		expect(mocks.updateUserGroup).toHaveBeenNthCalledWith(
+			1,
+			'project-id',
+			'group-id',
+			expect.objectContaining({ semanticLayerMode: 'exclusive' }),
+		);
+		expect(mocks.updateUserGroup).toHaveBeenNthCalledWith(
+			2,
+			'project-id',
+			'group-id',
+			expect.objectContaining({ semanticLayerMode: null }),
+		);
+	});
+
+	it('rejects unlicensed team folders but lets admins keep or remove them', async () => {
+		mocks.hasFeature.mockResolvedValue(false);
+		mocks.listGroupFolderIds.mockResolvedValue(['board', 'finance']);
+		const update = (storyFolderIds: string[]) =>
+			caller.update({
+				groupId: 'group-id',
+				featureGrants: [],
+				toolCallDensityPolicy: DETAILED_DENSITY_POLICY,
+				storyFolderIds,
+			});
+
+		await expect(caller.create({ name: 'Analysts', storyFolderIds: ['board'] })).rejects.toMatchObject({
+			code: 'FORBIDDEN',
+		});
+		await expect(update(['board', 'sales'])).rejects.toMatchObject({ code: 'FORBIDDEN' });
+		expect(mocks.createUserGroupWithinLimit).not.toHaveBeenCalled();
+		expect(mocks.updateUserGroup).not.toHaveBeenCalled();
+
+		await update(['board']);
+		expect(mocks.setGroupTeamFolders).toHaveBeenCalledWith('project-id', 'group-id', ['board'], expect.any(String));
+	});
+
+	it.each([
+		{ case: 'removes it again', removalFails: false },
+		{ case: 'still reports why its folders failed when it cannot be removed', removalFails: true },
+	])('a new group whose team folders cannot be saved $case', async ({ removalFails }) => {
+		mocks.setGroupTeamFolders.mockRejectedValueOnce(
+			new TeamFolderError('Only active public folders can be team folders.'),
+		);
+		if (removalFails) {
+			mocks.deleteUserGroup.mockRejectedValueOnce(new Error('Database unavailable.'));
+		}
+
+		await expect(
+			caller.create({ name: 'Analysts', storyFolderIds: ['archived'], budgetLimitUsd: 50 }),
+		).rejects.toMatchObject({ code: 'BAD_REQUEST', message: 'Only active public folders can be team folders.' });
+		expect(mocks.deleteUserGroup).toHaveBeenCalledWith('project-id', 'group-id');
+		expect(mocks.setGroupBudget).not.toHaveBeenCalled();
+		expect(logger.error).toHaveBeenCalledTimes(removalFails ? 1 : 0);
+	});
+
+	it('refuses team folders for a group stories cannot be shared with, like All users', async () => {
+		mocks.hasFeature.mockResolvedValue(true);
+		mocks.listGroupFolderIds.mockResolvedValue([]);
+		mocks.assertShareableUserGroupIds.mockRejectedValueOnce(
+			new Error('One or more user groups cannot be shared with.'),
+		);
+
+		await expect(
+			caller.update({
+				groupId: 'all-users-id',
+				featureGrants: [],
+				toolCallDensityPolicy: DETAILED_DENSITY_POLICY,
+				storyFolderIds: ['board'],
+			}),
+		).rejects.toThrow('cannot be shared with');
+		expect(mocks.assertShareableUserGroupIds).toHaveBeenCalledWith('project-id', ['all-users-id']);
+		expect(mocks.updateUserGroup).not.toHaveBeenCalled();
 	});
 
 	it('allows group edits after a registry update prunes removed-table policies', async () => {
@@ -1346,6 +1466,16 @@ describe('user group routes', () => {
 		expect(mocks.hasFeature).not.toHaveBeenCalled();
 	});
 
+	it('keeps a group that is the only one with access to a team folder', async () => {
+		mocks.listFolderNamesOnlyOwnedByGroup.mockResolvedValue(['Board']);
+
+		await expect(caller.delete({ groupId: 'group-id' })).rejects.toMatchObject({
+			code: 'BAD_REQUEST',
+			message: expect.stringContaining('"Board"'),
+		});
+		expect(mocks.deleteUserGroup).not.toHaveBeenCalled();
+	});
+
 	it.each([
 		[
 			'update',
@@ -1485,6 +1615,7 @@ describe('user group routes', () => {
 				customStoryCreation: false,
 				automationCreation: false,
 				personalSkills: false,
+				sqlEditor: false,
 			},
 			toolCallDensityPolicy: COMPACT_DENSITY_POLICY,
 			canSeeAdvancedSettings: false,
@@ -1531,6 +1662,7 @@ describe('user group routes', () => {
 				customStoryCreation: false,
 				automationCreation: false,
 				personalSkills: false,
+				sqlEditor: false,
 			},
 			toolCallDensityPolicy: COMPACT_DENSITY_POLICY,
 			canSeeAdvancedSettings: false,
@@ -1549,6 +1681,19 @@ describe('user group budget', () => {
 
 		expect(mocks.setGroupBudget).toHaveBeenCalledWith('project-id', 'group-id', 300);
 		expect(mocks.setGroupSharedBudget).toHaveBeenCalledWith('project-id', 'group-id', 2000);
+	});
+
+	it('keeps budgets, team folders and LLM access editable when groups.yaml manages the project', async () => {
+		mocks.isGroupsConfigManaged.mockResolvedValue(true);
+		mocks.getProjectLlmConfigs.mockResolvedValue([{ id: 'credential-a' }]);
+		mocks.listGroupFolderIds.mockResolvedValue(['board', 'finance']);
+
+		await caller.updateLocalSettings({ groupId: 'group-id', budgetLimitUsd: 300, storyFolderIds: ['board'] });
+		await caller.updateLlmAccess({ groupId: 'group-id', llmConfigIds: ['credential-a'] });
+
+		expect(mocks.setGroupBudget).toHaveBeenCalledWith('project-id', 'group-id', 300);
+		expect(mocks.setGroupTeamFolders).toHaveBeenCalledWith('project-id', 'group-id', ['board'], 'user-id');
+		expect(mocks.updateUserGroupLlmAccess).toHaveBeenCalledWith('project-id', 'group-id', ['credential-a'], {});
 	});
 
 	it('leaves the group budget untouched when no limit is sent', async () => {

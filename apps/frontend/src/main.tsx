@@ -1,7 +1,6 @@
 import './styles.css';
-import 'katex/dist/katex.min.css';
 import { StrictMode } from 'react';
-import { createTRPCClient, httpBatchLink, loggerLink } from '@trpc/client';
+import { createTRPCClient, httpBatchStreamLink, loggerLink } from '@trpc/client';
 import { createTRPCOptionsProxy } from '@trpc/tanstack-react-query';
 import { RouterProvider, createRouter } from '@tanstack/react-router';
 import ReactDOM from 'react-dom/client';
@@ -9,7 +8,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import superjson from 'superjson';
 import { PostHogProvider } from './contexts/posthog.provider';
 import { ThemeProvider } from './contexts/theme.provider';
-import { McpProvider } from './contexts/mcp';
+import { AppErrorBoundary } from './components/app-error-boundary';
+import { RouterErrorPage } from './components/route-error-page';
 import { TooltipProvider } from './components/ui/tooltip';
 import { getActiveOrganizationId, subscribeToExternalActiveOrganizationChanges } from './lib/active-organization';
 import { createActiveOrganizationRecovery } from './lib/active-organization-recovery';
@@ -44,6 +44,7 @@ const router = createRouter({
 	scrollRestoration: true,
 	defaultStructuralSharing: true,
 	defaultPreloadStaleTime: 0,
+	defaultErrorComponent: RouterErrorPage,
 });
 
 /** Query client for state management */
@@ -75,7 +76,7 @@ export const trpcClient = createTRPCClient<TrpcRouter>({
 			enabled: (opts) => import.meta.env.DEV || (opts.direction === 'down' && opts.result instanceof Error),
 		}),
 		activeOrganizationRecovery.link,
-		httpBatchLink({
+		httpBatchStreamLink({
 			url: '/api/trpc',
 			transformer: superjson,
 			maxURLLength: 4000,
@@ -107,17 +108,17 @@ if (!rootElement.innerHTML) {
 	const root = ReactDOM.createRoot(rootElement);
 	root.render(
 		<StrictMode>
-			<ThemeProvider>
-				<QueryClientProvider client={queryClient}>
-					<McpProvider>
+			<AppErrorBoundary>
+				<ThemeProvider>
+					<QueryClientProvider client={queryClient}>
 						<PostHogProvider>
 							<TooltipProvider>
 								<RouterProvider router={router} />
 							</TooltipProvider>
 						</PostHogProvider>
-					</McpProvider>
-				</QueryClientProvider>
-			</ThemeProvider>
+					</QueryClientProvider>
+				</ThemeProvider>
+			</AppErrorBoundary>
 		</StrictMode>,
 	);
 }

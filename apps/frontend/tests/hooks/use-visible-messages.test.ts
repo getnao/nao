@@ -54,6 +54,22 @@ describe('useVisibleMessages', () => {
 		expect(result.current[1].feedback).toEqual({ vote: 'up' });
 		expect(result.current[2]).toBe(firstVisibleMessages[2]);
 	});
+
+	it('reuses previous message and part references across structurally identical refetched clones', () => {
+		const { userMessage, editedQueryMessage, rerunQueryMessage } = buildConversation();
+		const initial = [userMessage, editedQueryMessage, rerunQueryMessage];
+		const { result, rerender } = renderHook(({ messages }) => useVisibleMessages(messages), {
+			initialProps: { messages: initial },
+		});
+		const beforeRefetch = result.current;
+
+		const cloned = JSON.parse(JSON.stringify(initial)) as UIMessage[];
+		rerender({ messages: cloned });
+
+		beforeRefetch.forEach((message, index) => {
+			expect(result.current[index]).toBe(message);
+		});
+	});
 });
 
 function buildConversation() {

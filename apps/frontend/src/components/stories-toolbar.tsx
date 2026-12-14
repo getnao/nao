@@ -18,6 +18,7 @@ export function StoriesToolbar({
 	onFiltersChange,
 	showArchived,
 	onShowArchivedChange,
+	hasBoardFiles,
 	sort,
 	onSortChange,
 	displayMode,
@@ -33,6 +34,7 @@ export function StoriesToolbar({
 	onFiltersChange: (filters: StoriesFilters) => void;
 	showArchived: boolean;
 	onShowArchivedChange: (value: boolean) => void;
+	hasBoardFiles?: boolean;
 	sort: SortState;
 	onSortChange: (next: SortState) => void;
 	displayMode: StoryPanelDisplayMode;
@@ -56,7 +58,7 @@ export function StoriesToolbar({
 					focusShortcutKey='/'
 					className='basis-full sm:basis-0 sm:flex-1'
 				/>
-				<StoriesFiltersMenu {...filterProps} />
+				<StoriesFiltersMenu {...filterProps} hasBoardFiles={hasBoardFiles} />
 				<StoriesSortMenu value={sort} onChange={onSortChange} />
 				{!isViewer && <SelectionToggle active={selectionActive} onToggle={onToggleSelection} />}
 				<DisplayModeToggle value={displayMode} onChange={onDisplayModeChange} />

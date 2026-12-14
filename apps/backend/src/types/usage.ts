@@ -3,6 +3,7 @@ import { z } from 'zod/v4';
 
 import { MESSAGE_SOURCES } from './chat';
 import { llmProviderSchema } from './llm';
+import type { StoryMonitoringTab } from './story-monitoring';
 
 export const granularitySchema = z.enum(['hour', 'day', 'month']);
 export type Granularity = z.infer<typeof granularitySchema>;
@@ -88,6 +89,8 @@ export interface StoredUserPreferences extends UserPreferences {
 	supportRequestSentAt?: number;
 	githubStarPromptDismissedAt?: number;
 	webConversationsStarted?: number;
+	/** When the user last opened each monitoring tab, per story. */
+	storyMonitoringSeenAt?: Record<string, Partial<Record<StoryMonitoringTab, number>>>;
 }
 
 export function resolveUsagePeriod(

@@ -52,6 +52,7 @@ const STRING_CAST_TYPE_BY_DATABASE_TYPE: Record<string, string> = {
 	databricks: 'STRING',
 	mysql: 'CHAR',
 	mssql: 'NVARCHAR(MAX)',
+	oracle: 'VARCHAR2(4000)',
 	fabric: 'VARCHAR(8000)',
 };
 
@@ -397,7 +398,7 @@ async function fetchWarehouseOptionValues(
 	executionOptions: FilterOptionsExecutionOptions,
 	search?: string,
 ): Promise<Array<string | null>> {
-	const databaseType = search ? await resolveRawSqlDatabaseType(executionContext, source.databaseId) : undefined;
+	const databaseType = await resolveRawSqlDatabaseType(executionContext, source.databaseId);
 	const result = await executeRawSql(buildOptionsSql(source, databaseType, search), {
 		executionContext,
 		databaseId: source.databaseId,
@@ -491,12 +492,18 @@ function buildQueryOptionsSql(sqlQuery: string, databaseType: string, search?: s
 	if (search) {
 		conditions.push(`LOWER(CAST(value AS ${castType})) LIKE ${quoteSqlString(`%${search}%`)}`);
 	}
-	const from = `FROM (${sourceSql}) AS nao_filter_options WHERE ${conditions.join(' AND ')} ORDER BY value`;
+	const isOracle = normalizedDatabaseType.includes('oracle');
+	const subqueryAlias = isOracle ? 'nao_filter_options' : 'AS nao_filter_options';
+	const from = `FROM (${sourceSql}) ${subqueryAlias} WHERE ${conditions.join(' AND ')} ORDER BY value`;
 	const isTSql = ['mssql', 'fabric', 'tsql'].some((type) => normalizedDatabaseType.includes(type));
 	if (isTSql) {
 		return offset === 0
 			? `SELECT DISTINCT TOP (${FILTER_OPTIONS_LIMIT + 1}) value ${from}`
 			: `SELECT DISTINCT value ${from} OFFSET ${offset} ROWS FETCH NEXT ${FILTER_OPTIONS_LIMIT + 1} ROWS ONLY`;
+	}
+	if (isOracle) {
+		const skippedRows = offset > 0 ? ` OFFSET ${offset} ROWS` : '';
+		return `SELECT DISTINCT value ${from}${skippedRows} FETCH NEXT ${FILTER_OPTIONS_LIMIT + 1} ROWS ONLY`;
 	}
 	return `SELECT DISTINCT value ${from} LIMIT ${FILTER_OPTIONS_LIMIT + 1}${offset > 0 ? ` OFFSET ${offset}` : ''}`;
 }
@@ -511,7 +518,11 @@ function buildOptionsSql(source: WarehouseOptionsSource, databaseType: string | 
 		conditions.push(`LOWER(CAST(${source.column} AS ${castType})) LIKE ${quoteSqlString(`%${search}%`)}`);
 	}
 
-	return `SELECT DISTINCT ${source.column} AS value FROM ${source.table} WHERE ${conditions.join(' AND ')} ORDER BY ${source.column} LIMIT ${FILTER_OPTIONS_LIMIT + 1}`;
+	const limit =
+		databaseType === 'oracle'
+			? `FETCH FIRST ${FILTER_OPTIONS_LIMIT + 1} ROWS ONLY`
+			: `LIMIT ${FILTER_OPTIONS_LIMIT + 1}`;
+	return `SELECT DISTINCT ${source.column} AS value FROM ${source.table} WHERE ${conditions.join(' AND ')} ORDER BY ${source.column} ${limit}`;
 }
 
 function buildOptionsSource(

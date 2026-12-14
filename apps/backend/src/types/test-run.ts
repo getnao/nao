@@ -123,6 +123,17 @@ export interface TestModel extends LlmSelectedModel {
 
 export type TestRunModels = TestModel[];
 
+/** What a run needs to execute beyond its columns, stored with it so that any process can start or resume it. */
+export interface StoredTestRunPlan {
+	tests: TestDefinition[];
+	/** Writes the verification query of every attempt when several models run, null when each model verifies its own. */
+	verificationModel: LlmSelectedModel | null;
+	tolerances: TestComparisonTolerances;
+	variants: TestContextVariant[];
+	/** The snapshot of the context with the changes, null when the run only reads the production context. */
+	draftFolder: string | null;
+}
+
 /** A model picked for a run, tried once per reasoning effort picked, or at its configured effort when none is. */
 export interface TestModelSelection extends LlmSelectedModel {
 	reasoningEfforts?: ActiveEffort[];
@@ -218,6 +229,8 @@ export interface ConfiguredTestSettings {
 	attempts: number;
 	/** Null when the project does not set the threads, so the run picks them from its models. */
 	threads: number | null;
+	/** The attempts in flight across all the runs of the project, null to run one at a time. */
+	maxConcurrentThreads: number | null;
 	tolerances: TestComparisonTolerances;
 	schedules: TestScheduleSettings[];
 	/** Invalid values of the `test` block, which `nao test` rejects too. */

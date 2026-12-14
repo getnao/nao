@@ -6,6 +6,7 @@ import type { DBStory, DBStoryDataCache } from '../../db/abstractSchema';
 import * as storyQueries from '../../queries/story.queries';
 import type { StoryFileInput } from '../../queries/story-file.queries';
 import * as storyFileQueries from '../../queries/story-file.queries';
+import { getStoredCustomStoryQueryDataByStoryId } from '../../services/custom-story';
 import {
 	applyCustomStoryDraftChanges,
 	createCustomStoryDraft,
@@ -23,6 +24,8 @@ import {
 	releaseStoryEditLock,
 	StoryEditLockedError,
 } from '../../services/story-edit-lock.service';
+import { fileNewStoryInFolder } from '../../services/story-folder-move.service';
+import { describeBlockedStoryImages, findBlockedStoryImageSources } from '../../services/story-image';
 import { copyMcpQueriesToStory } from '../../services/story-sql-queries';
 import type { StoryQuerySources } from '../../types/story-cache';
 import { generateStorySlug, isValidStorySlug, STORY_SLUG_RULE } from '../../utils/story-mount';
@@ -35,6 +38,8 @@ import { buildCustomStoryToolResult } from '../embed/embed-tool-result';
 import type { McpContext, ToolResult } from '../logging';
 import { storyChatUrl, storyUrl } from '../urls';
 import { fetchLatestStoryVersion, resolveChartChatId } from './helpers';
+import { toFolderContext, withFolderChoice } from './story-folders';
+import { saveMcpLiveSettings, type StoryLiveInput, toStoryLiveOutput } from './story-live-settings';
 
 const CUSTOM_STORY_DATA_RULES =
 	'Its blocks read rows by `queryId`. Attached to a chat (`chat_id` from `ask_nao`), it resolves the queries ' +
@@ -90,6 +95,8 @@ export async function createCustomStoryForMcp(
 		title: string;
 		files: StoryFileInput[] | undefined;
 		queryData: StoryQueryDataMap | undefined;
+		folderId?: string | null;
+		live: StoryLiveInput | undefined;
 	},
 	ctx: McpContext,
 ): Promise<ToolResult> {
@@ -120,13 +127,15 @@ export async function createCustomStoryForMcp(
 		title: input.title,
 		files: input.files ?? [],
 	});
+	const keptPrivate =
+		input.folderId !== undefined && !(await fileNewStoryInFolder(story.id, input.folderId, toFolderContext(ctx)));
 	if (!story.chatId) {
 		await saveStandaloneQueryData(story, input.queryData, ctx);
 	}
-	if (!input.files?.length) {
-		return draftResult(story);
-	}
-	return publishResult(story, ctx);
+	const result = input.files?.length
+		? await publishResult(story, ctx, input.live)
+		: await draftResult(story, input.live);
+	return keptPrivate ? withFolderChoice(result, ctx) : result;
 }
 
 export async function updateCustomStoryForMcp(
@@ -136,6 +145,7 @@ export async function updateCustomStoryForMcp(
 		files: StoryFileInput[];
 		deletePaths: string[];
 		queryData: StoryQueryDataMap | undefined;
+		live: StoryLiveInput | undefined;
 	},
 	ctx: McpContext,
 ): Promise<ToolResult> {
@@ -151,10 +161,12 @@ export async function updateCustomStoryForMcp(
 		if (input.title !== undefined && input.title !== story.title) {
 			await storyQueries.renameStory(story.id, input.title);
 		}
-		if (!story.chatId) {
+		if (story.chatId) {
+			await saveChatStoryMcpQueries(story.id, ctx);
+		} else {
 			await saveStandaloneQueryData(story, input.queryData, ctx);
 		}
-		return publishResult({ ...story, title: input.title ?? story.title }, ctx);
+		return publishResult({ ...story, title: input.title ?? story.title }, ctx, input.live);
 	});
 }
 
@@ -229,7 +241,13 @@ export async function getCustomStoryForMcp(storyId: string, ctx: McpContext): Pr
 		...storyLinks(story),
 		version: latest?.version ?? 0,
 		sourceFiles: draft.map((file) => ({ path: file.path, content: file.content })),
+		live: toStoryLiveOutput(story),
 	});
+}
+
+/** A viewer of a shared custom story gets its link only: the draft files are its editors' unpublished work. */
+export function getSharedCustomStoryForMcp(story: storyQueries.UserStoryRow): ToolResult {
+	return buildCustomStoryToolResult({ ...storyLinks(story), version: story.version, live: toStoryLiveOutput(story) });
 }
 
 export async function resolveCustomStory(storyId: string, ctx: McpContext): Promise<DBStory | null> {
@@ -244,30 +262,54 @@ export async function resolveCustomStory(storyId: string, ctx: McpContext): Prom
 	return storyProjectId === ctx.projectId && story.userId === ctx.userId ? story : null;
 }
 
-async function publishResult(story: DBStory, ctx: McpContext): Promise<ToolResult> {
+async function publishResult(
+	story: DBStory,
+	ctx: McpContext,
+	liveInput: StoryLiveInput | undefined,
+): Promise<ToolResult> {
+	const draft = await storyFileQueries.listDraftFiles(story.id);
+	const queryData = await getStoredCustomStoryQueryDataByStoryId(story.id, [...extractCustomStoryQueryIds(draft)]);
+	const blockedImages = await findBlockedStoryImageSources(
+		ctx.projectId,
+		draft.map((file) => file.content),
+		queryData,
+	);
+	if (blockedImages.length > 0) {
+		return errorResult(`"${story.title}" was not published. ${describeBlockedStoryImages(blockedImages)}`);
+	}
 	const result = await publishCustomStoryDraft(story, ctx, {
 		source: 'user',
 		origin: 'mcp',
 		authorId: ctx.userId,
 		sourceChatId: null,
 	});
+	const live = await saveMcpLiveSettings(story, liveInput);
+	if ('error' in live) {
+		return errorResult(live.error);
+	}
 	if (result.ok) {
-		return buildCustomStoryToolResult({ ...storyLinks(story), version: result.version });
+		return buildCustomStoryToolResult({ ...storyLinks(story), version: result.version, ...live });
 	}
 	const latest = await storyQueries.getLatestVersionByStoryId(story.id);
 	return buildCustomStoryToolResult({
 		...storyLinks(story),
 		version: latest?.version ?? 0,
 		buildErrors: result.buildErrors,
+		...live,
 	});
 }
 
-async function draftResult(story: DBStory): Promise<ToolResult> {
+async function draftResult(story: DBStory, liveInput: StoryLiveInput | undefined): Promise<ToolResult> {
+	const live = await saveMcpLiveSettings(story, liveInput);
+	if ('error' in live) {
+		return errorResult(live.error);
+	}
 	const draft = await storyFileQueries.listDraftFiles(story.id);
 	return buildCustomStoryToolResult({
 		...storyLinks(story),
 		version: 0,
 		sourceFiles: draft.map((file) => ({ path: file.path, content: file.content })),
+		...live,
 	});
 }
 
@@ -297,12 +339,21 @@ async function saveStandaloneQueryData(
 	await copyMcpQueriesToStory(storyId, queryIds, ctx);
 }
 
+/**
+ * MCP queries are never written to a chat, so a story with a chat, such as a standalone story that got one, keeps
+ * the SQL of the ones its draft reads; its chat's queries still win.
+ */
+async function saveChatStoryMcpQueries(storyId: string, ctx: McpContext): Promise<void> {
+	const draft = await storyFileQueries.listDraftFiles(storyId);
+	await copyMcpQueriesToStory(storyId, extractCustomStoryQueryIds(draft), ctx);
+}
+
 /** A live story keeps the sources of its last refresh, so its generated narratives are never taken for frozen ones. */
 function keptQuerySources(story: Pick<DBStory, 'isLive'>, cache: DBStoryDataCache | null): StoryQuerySources | null {
 	return story.isLive ? (cache?.querySources ?? null) : null;
 }
 
-function storyLinks(story: DBStory) {
+function storyLinks(story: Pick<DBStory, 'id' | 'title' | 'chatId'>) {
 	return { id: story.id, title: story.title, url: storyUrl(story.id), chatUrl: storyChatUrl(story) };
 }
 

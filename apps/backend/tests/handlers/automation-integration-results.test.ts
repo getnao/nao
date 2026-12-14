@@ -1,3 +1,4 @@
+import { DrizzleQueryError } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
@@ -132,6 +133,39 @@ describe('automation run integration results', () => {
 			},
 		]);
 	});
+
+	it.each([
+		['a plain error', 'Your credit balance is too low.'],
+		['a JSON error', JSON.stringify({ error: { message: 'Your credit balance is too low.' } })],
+	])('fails the run with the model error when the model streams %s', async (_label, errorText) => {
+		mocks.createAgent.mockResolvedValue({
+			stream: () => createErrorStream(errorText),
+			getModelSelection: () => ({ provider: 'anthropic', modelId: 'claude-opus-4-8' }),
+		});
+		mocks.getChatMessages.mockResolvedValue([]);
+
+		await expect(runAutomation('automation-1', { trigger: 'schedule' })).rejects.toThrow();
+
+		expect(mocks.failAutomationRun).toHaveBeenCalledWith('run-1', 'Model error: Your credit balance is too low.');
+	});
+
+	it('fails the run with the database reason instead of the failed query', async () => {
+		const driverError = new Error('invalid byte sequence for encoding "UTF8": 0x00');
+		mocks.getChatMessages.mockRejectedValue(
+			new DrizzleQueryError(
+				'insert into "message_part" ("id", "text") values ($1, $2)',
+				['part-1', 'secret'],
+				driverError,
+			),
+		);
+
+		await expect(runAutomation('automation-1', { trigger: 'schedule' })).rejects.toThrow();
+
+		expect(mocks.failAutomationRun).toHaveBeenCalledWith(
+			'run-1',
+			'Database error: invalid byte sequence for encoding "UTF8": 0x00',
+		);
+	});
 });
 
 describe('interrupting automation runs on shutdown', () => {
@@ -205,6 +239,16 @@ function createStoppableAgent() {
 function createEmptyStream() {
 	return new ReadableStream({
 		start(controller) {
+			controller.close();
+		},
+	});
+}
+
+function createErrorStream(errorText: string) {
+	return new ReadableStream({
+		start(controller) {
+			controller.enqueue({ type: 'start', messageId: 'message-1' });
+			controller.enqueue({ type: 'error', errorText });
 			controller.close();
 		},
 	});

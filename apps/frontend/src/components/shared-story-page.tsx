@@ -10,7 +10,7 @@ import { HighlightBubble } from '@/components/highlight-bubble';
 import { SharedStoryHeader } from '@/components/shared-story-header';
 import { SidePanel } from '@/components/side-panel/side-panel';
 import { StoryChartEmbed, StoryMapEmbed, StoryTableEmbed } from '@/components/story-embeds';
-import { STORY_ASK_BAR_INSET_STYLE, StoryAskBar } from '@/components/story-ask-bar';
+import { StoryAskBar } from '@/components/story-ask-bar';
 import { StoryElementPicker } from '@/components/story-element-picker';
 import { StoryPageBody } from '@/components/story-page-body';
 import { StoryTabbedContent } from '@/components/story-tabbed-content';
@@ -174,10 +174,7 @@ function SharedClassicStoryPage({ storyId }: { storyId: string }) {
 				<SelectionProvider key={storyId}>
 					{canAsk && <HighlightBubble onAsk={requestAskAboutSelection} />}
 					<div className='flex flex-1 min-h-0 min-w-0'>
-						<div
-							className='relative flex flex-col flex-1 min-w-0 min-h-0'
-							style={canAsk ? STORY_ASK_BAR_INSET_STYLE : undefined}
-						>
+						<div className='relative flex flex-col flex-1 min-w-0 min-h-0'>
 							<StoryPageBody
 								editor={editor}
 								queryData={queryData}

@@ -1,7 +1,7 @@
 import { Activity, Archive, ChevronDown, Globe, ListFilter, ShieldCheck, Star } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { StoriesFilters, StoriesFormatFilter, StoriesOwnerFilter } from '@/lib/stories-page';
-import { countActiveFilters, DEFAULT_FILTERS } from '@/lib/stories-page';
+import { BOARD_FILE_TYPE, countActiveFilters, DEFAULT_FILTERS } from '@/lib/stories-page';
 import { Button } from '@/components/ui/button';
 import {
 	DropdownMenu,
@@ -32,6 +32,7 @@ const FORMAT_OPTIONS: { value: StoriesFormatFilter; label: string }[] = [
 	{ value: 'any', label: 'Any type' },
 	{ value: 'custom', label: 'Custom' },
 	{ value: 'classic', label: 'Markdown' },
+	{ value: BOARD_FILE_TYPE, label: 'dbt Charts' },
 ];
 
 const OWNER_OPTIONS: { value: StoriesOwnerFilter; label: string; chipLabel: string }[] = [
@@ -45,10 +46,19 @@ type FiltersProps = {
 	onFiltersChange: (filters: StoriesFilters) => void;
 	showArchived: boolean;
 	onShowArchivedChange: (value: boolean) => void;
+	/** False when the project lists no board file, so their type is not offered. */
+	hasBoardFiles?: boolean;
 };
 
-export function StoriesFiltersMenu({ filters, onFiltersChange, showArchived, onShowArchivedChange }: FiltersProps) {
+export function StoriesFiltersMenu({
+	filters,
+	onFiltersChange,
+	showArchived,
+	onShowArchivedChange,
+	hasBoardFiles = false,
+}: FiltersProps) {
 	const activeCount = countActiveFilters(filters) + Number(showArchived);
+	const formatOptions = FORMAT_OPTIONS.filter((option) => option.value !== BOARD_FILE_TYPE || hasBoardFiles);
 
 	function clearAll() {
 		onFiltersChange(DEFAULT_FILTERS);
@@ -96,7 +106,7 @@ export function StoriesFiltersMenu({ filters, onFiltersChange, showArchived, onS
 					value={filters.format}
 					onValueChange={(format) => onFiltersChange({ ...filters, format: format as StoriesFormatFilter })}
 				>
-					{FORMAT_OPTIONS.map((option) => (
+					{formatOptions.map((option) => (
 						<DropdownMenuRadioItem
 							key={option.value}
 							value={option.value}

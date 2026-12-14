@@ -4,8 +4,7 @@ import type { ColumnConditionalFormats } from '@nao/shared/conditional-formattin
 import type { StoryBlockChartConfig, StoryBlockEditPayload, StoryTableFormatEditRequest } from '@nao/shared/story-app';
 import type { StoryTheme } from '@nao/shared/story-theme';
 
-import { ChartConfigEditDialog } from '@/components/tool-calls/display-chart-edit-dialog';
-import { TableFormatEditDialog } from '@/components/tool-calls/display-table-edit-dialog';
+import { LazyChartConfigEditDialog, LazyTableFormatEditDialog } from '@/components/tool-calls/lazy-edit-dialogs';
 import {
 	diffKitBlock,
 	fromDialogConfig,
@@ -44,7 +43,7 @@ export function CustomStoryBlockEditDialog({ target, theme, onClose }: CustomSto
 		return null;
 	}
 	return (
-		<ChartConfigEditDialog
+		<LazyChartConfigEditDialog
 			{...edit}
 			open
 			onOpenChange={closeOnDismiss(onClose)}
@@ -65,7 +64,7 @@ export function CustomStoryTableFormatDialog({ target, onClose }: CustomStoryTab
 		return null;
 	}
 	return (
-		<TableFormatEditDialog
+		<LazyTableFormatEditDialog
 			{...edit}
 			open
 			onOpenChange={closeOnDismiss(onClose)}

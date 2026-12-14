@@ -180,6 +180,7 @@ function SidebarMenuPreview({ entries }: { entries: SidebarMenuEntry[] }) {
 		canCreateChat: true,
 		canSeeAutomations: config.data?.betaAutomationsEnabled === true,
 		canSeeContextHub: true,
+		canSeeSqlEditor: config.data?.betaSqlEditorEnabled === true,
 		hasInboxActivity: false,
 	};
 

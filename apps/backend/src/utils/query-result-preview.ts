@@ -1,6 +1,6 @@
 import { isQueryResultPartType } from '@nao/shared/execute-sql-parts';
 import type { executeSql } from '@nao/shared/tools';
-import type { InferUIMessageChunk } from 'ai';
+import type { InferUIMessageChunk, ProviderMetadata } from 'ai';
 
 import type { UIChat, UIMessage, UIMessagePart } from '../types/chat';
 
@@ -38,12 +38,13 @@ export function withQueryResultPreviewsInStream(
 	);
 }
 
-export function withQueryResultPreviewsInChat<T extends Pick<UIChat, 'messages'>>(chat: T): T {
+/** The chat as the web app loads it: large query results cut to their first rows, and no provider metadata. */
+export function toChatPreview<T extends Pick<UIChat, 'messages'>>(chat: T): T {
 	return {
 		...chat,
 		messages: chat.messages.map((message) => ({
 			...message,
-			parts: message.parts.map(toQueryResultPreviewPart),
+			parts: message.parts.map((part) => toQueryResultPreviewPart(withoutProviderMetadata(part))),
 		})),
 	};
 }
@@ -75,6 +76,28 @@ function toQueryResultPreviewPart(part: UIMessagePart): UIMessagePart {
 		return part;
 	}
 	return { ...part, output: toQueryResultPreview(part.output) } as UIMessagePart;
+}
+
+/**
+ * Reasoning signatures and encrypted content are only replayed to the model and weigh hundreds of
+ * kilobytes in a long chat, so the web app keeps the progress-update flag alone.
+ */
+function withoutProviderMetadata(part: UIMessagePart): UIMessagePart {
+	if (!('providerMetadata' in part) && !('callProviderMetadata' in part)) {
+		return part;
+	}
+	const {
+		providerMetadata,
+		callProviderMetadata: _,
+		...rest
+	} = part as UIMessagePart & {
+		providerMetadata?: ProviderMetadata;
+		callProviderMetadata?: ProviderMetadata;
+	};
+	if (providerMetadata?.anthropic?.progressUpdate !== true) {
+		return rest as UIMessagePart;
+	}
+	return { ...rest, providerMetadata: { anthropic: { progressUpdate: true } } } as UIMessagePart;
 }
 
 function isQueryToolInputChunk(

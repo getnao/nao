@@ -2,6 +2,7 @@ import { isQueryResultPart } from '@nao/shared/execute-sql-parts';
 import { isToolUIPart } from 'ai';
 
 import { ChatArtifactsPrompt } from '../components/ai/chat-artifacts-prompt';
+import type { StoryModelOutput } from '../components/tool-outputs/story';
 import { renderToMarkdown } from '../lib/markdown';
 import * as storyQueries from '../queries/story.queries';
 import * as storyFileQueries from '../queries/story-file.queries';
@@ -59,10 +60,13 @@ export function collapseStoryToolOutputs<T extends MessageLike>(messages: T[], a
 			if (!isStoryToolPart(part)) {
 				return part;
 			}
-			return {
-				...part,
-				output: { ...part.output, _stale: true, _inArtifacts: liveStorySlugs.has(part.output.id), code: '' },
+			const output: StoryModelOutput = {
+				...part.output,
+				_stale: true,
+				_inArtifacts: liveStorySlugs.has(part.output.id),
+				code: '',
 			};
+			return { ...part, output };
 		}),
 	}));
 }

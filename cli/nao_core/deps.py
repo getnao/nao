@@ -27,6 +27,7 @@ _EXTRAS: dict[str, list[str]] = {
     "clickhouse": ["ibis.backends.clickhouse"],
     "databricks": ["ibis.backends.databricks"],
     "mysql": ["ibis.backends.mysql"],
+    "oracle": ["ibis.backends.oracle"],
     "mssql": ["ibis.backends.mssql"],
     "athena": ["ibis.backends.athena"],
     "trino": ["ibis.backends.trino"],
@@ -63,6 +64,13 @@ _PROVIDER_ALIASES: dict[str, str] = {
     "motherduck": "duckdb",
     # DuckLake runs on the DuckDB engine and uses the duckdb extra/backend.
     "ducklake": "duckdb",
+    # Starburst is a Trino distribution and uses the trino extra/backend.
+    "starburst": "trino",
+}
+
+# LLM providers named like a database backend, whose extra differs from that backend's.
+_LLM_PROVIDER_EXTRAS: dict[str, str] = {
+    "databricks": "openai",
 }
 
 
@@ -124,7 +132,8 @@ def get_required_extras(config: NaoConfig) -> list[str]:
 
     if config.llm:
         for provider_config in config.llm.providers:
-            extra = _resolve_extra(provider_config.provider.value)
+            provider = provider_config.provider.value
+            extra = _LLM_PROVIDER_EXTRAS.get(provider) or _resolve_extra(provider)
             if extra and extra not in seen:
                 extras.append(extra)
                 seen.add(extra)

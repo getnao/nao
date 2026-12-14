@@ -33,8 +33,10 @@ class DatabaseType(str, Enum):
     SNOWFLAKE = "snowflake"
     MSSQL = "mssql"
     MYSQL = "mysql"
+    ORACLE = "oracle"
     POSTGRES = "postgres"
     REDSHIFT = "redshift"
+    STARBURST = "starburst"
     STARROCKS = "starrocks"
     TRINO = "trino"
 
@@ -329,6 +331,10 @@ class DatabaseConfig(BaseModel, ABC):
 
     def get_catalog_names(self) -> list[str]:
         return [self.get_database_name()]
+
+    def get_default_schema(self) -> str | None:
+        """Schema the session resolves unqualified table names in, when the connector controls it."""
+        return None
 
     def get_schemas(self, conn: BaseBackend) -> list[str]:
         """Return the list of schemas to sync. Override in subclasses for custom behavior."""

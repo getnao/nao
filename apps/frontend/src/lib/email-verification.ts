@@ -24,8 +24,14 @@ export function getSignInErrorMessage(error: string | undefined): string | undef
 	return error;
 }
 
+export function getEmailVerificationErrorTitle(error: string | undefined): string {
+	return error?.toUpperCase() === 'ACCOUNT_DEACTIVATED' ? 'Account deactivated' : 'Email not verified';
+}
+
 export function getEmailVerificationErrorMessage(error: string | undefined): string | undefined {
 	switch (error?.toUpperCase()) {
+		case 'ACCOUNT_DEACTIVATED':
+			return 'This account has been deactivated, so it cannot sign in.';
 		case 'TOKEN_EXPIRED':
 			return 'This verification link has expired. Log in again to receive a new one.';
 		case 'INVALID_TOKEN':

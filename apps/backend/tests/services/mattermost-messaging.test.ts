@@ -6,13 +6,11 @@ import {
 	buildMattermostAnswerPatchBody,
 	cacheMattermostEmail,
 	createMattermostActionSecret,
-	createMattermostCallbackResponse,
 	createMattermostFeedbackMetadata,
 	createMattermostStopAttachment,
 	fetchMattermostPost,
 	getMattermostPostBaseProps,
 	hasExplicitMattermostMention,
-	MATTERMOST_CALLBACK_CONTENT_TYPE,
 	MATTERMOST_FEEDBACK_PROP,
 	type MattermostEmailCacheEntry,
 	patchMattermostAnswerPost,
@@ -840,13 +838,6 @@ describe('Mattermost callback URL', () => {
 		expect(getMessagingProviderWebhookUrl('https://nao.example/backend', 'matter/most', 'project one')).toBe(
 			'https://nao.example/backend/api/webhooks/matter%2Fmost/project%20one',
 		);
-	});
-});
-
-describe('Mattermost callback response', () => {
-	it('returns JSON that Mattermost can parse', () => {
-		expect(MATTERMOST_CALLBACK_CONTENT_TYPE).toBe('application/json');
-		expect(JSON.stringify(createMattermostCallbackResponse())).toBe('{}');
 	});
 });
 

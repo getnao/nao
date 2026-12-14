@@ -7,18 +7,3 @@ export function MonitoringTabContent({ children }: { children: ReactNode }) {
 		</div>
 	);
 }
-
-export function MonitoringGrid({
-	children,
-	layout,
-}: {
-	children: ReactNode;
-	layout: 'halves' | 'two-one' | 'one-two';
-}) {
-	const columns = {
-		halves: 'lg:grid-cols-2',
-		'two-one': 'lg:grid-cols-[2fr_1fr]',
-		'one-two': 'lg:grid-cols-[1fr_2fr]',
-	}[layout];
-	return <div className={`grid grid-cols-1 gap-3 ${columns}`}>{children}</div>;
-}

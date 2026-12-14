@@ -1,4 +1,6 @@
 import { resolveDataKey } from '@nao/shared';
+import { countPlottedRows } from '@nao/shared/chart-series';
+import { DEFAULT_CHAT_CHART_HEIGHT, usesDefaultChartAspect } from '@nao/shared/chart-types';
 import { ChartNoAxesColumn, Rows2, TableIcon, TriangleAlert } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
@@ -54,7 +56,7 @@ export function ChartEditorPreview({ draft, data, columns, summary, palette, cla
 					className='ml-auto shrink-0'
 				/>
 			</div>
-			{mode === 'chart' && chart}
+			{mode === 'chart' && <div className='min-h-0 flex-1 overflow-auto'>{chart}</div>}
 			{mode === 'table' && table}
 			{mode === 'split' && (
 				<ResizablePanelGroup orientation='vertical' className='min-h-0 flex-1'>
@@ -62,9 +64,9 @@ export function ChartEditorPreview({ draft, data, columns, summary, palette, cla
 						id='chart'
 						defaultSize='55%'
 						minSize={SPLIT_PANE_MIN_HEIGHT}
-						className='flex flex-col'
+						className='flex min-h-0 flex-col'
 					>
-						{chart}
+						<div className='min-h-0 flex-1 overflow-auto'>{chart}</div>
 					</ResizablePanel>
 					<ResizableSeparator withHandle />
 					<ResizablePanel id='table' minSize={SPLIT_PANE_MIN_HEIGHT} className='flex flex-col'>
@@ -125,9 +127,15 @@ function LiveChart({ draft, data, hasSeries }: LiveChartProps) {
 		);
 	}
 
-	const isKpi = draft.chart_type === 'kpi_card';
+	const rowCount = countPlottedRows(chartData, draft.x_axis_key, draft.breakdown_key);
+	const usesDefaultSize = usesDefaultChartAspect({
+		chartType: draft.chart_type,
+		rowCount,
+		requestedHeight: draft.height,
+		defaultHeight: DEFAULT_CHAT_CHART_HEIGHT,
+	});
 	return (
-		<div className={cn('min-h-0 px-4 pb-4', isKpi ? 'shrink-0' : 'h-full flex-1')}>
+		<div className={cn('min-h-0 px-4 pb-4', usesDefaultSize ? 'h-full flex-1' : 'shrink-0')}>
 			<ChartDisplay
 				data={chartData}
 				chartType={draft.chart_type}
@@ -146,6 +154,11 @@ function LiveChart({ draft, data, hasSeries }: LiveChartProps) {
 				showLegend={draft.show_legend}
 				comparisonMode={draft.comparison_mode}
 				hideTotal={draft.hide_total}
+				breakdownKey={draft.breakdown_key}
+				breakdownLimit={draft.breakdown_limit}
+				height={draft.height}
+				defaultHeight={DEFAULT_CHAT_CHART_HEIGHT}
+				maxAutoViewportHeight={null}
 				normalSize
 			/>
 		</div>

@@ -99,8 +99,8 @@ function buildManifestUrl(webhookUrl: string, mentionName: string, transportMode
 }
 
 export function SlackForm({ oauthInstallUrl, ...props }: SlackFormProps) {
-	const isCloud = useIsCloud();
-	return isCloud ? <CloudSlackOAuth oauthInstallUrl={oauthInstallUrl} /> : <ManualSlackForm {...props} />;
+	const canUseSlackOAuth = useIsCloud() && oauthInstallUrl;
+	return canUseSlackOAuth ? <CloudSlackOAuth oauthInstallUrl={oauthInstallUrl} /> : <ManualSlackForm {...props} />;
 }
 
 function ManualSlackForm({ webhookUrl, hasProjectConfig, onSubmit, onCancel, isPending }: SlackFormProps) {

@@ -30,6 +30,8 @@ interface LiveStorySettingsDialogProps {
 	cacheScheduleDescription: string | null;
 	isUpdating: boolean;
 	proposeLive?: boolean;
+	/** Deliveries stay with the owner: an admin editing from Monitoring only sees the refresh schedule. */
+	withDelivery?: boolean;
 	onSaveSettings: (settings: {
 		isLive: boolean;
 		isLiveTextDynamic: boolean;
@@ -69,6 +71,7 @@ export function LiveStorySettingsDialog({
 	cacheScheduleDescription,
 	isUpdating,
 	proposeLive = false,
+	withDelivery = true,
 	onSaveSettings,
 }: LiveStorySettingsDialogProps) {
 	const fallbackPreset = proposeLive ? PROPOSED_SCHEDULE_PRESET : 'manual';
@@ -328,7 +331,7 @@ export function LiveStorySettingsDialog({
 						)}
 					</section>
 
-					{localIsLive && (
+					{localIsLive && withDelivery && (
 						<>
 							<Separator />
 

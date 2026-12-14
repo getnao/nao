@@ -1,24 +1,38 @@
 import { ArrowRight, CalendarIcon, Check, ChevronDown } from 'lucide-react';
 import { useState } from 'react';
-import { isSameDay, startOfDay } from 'date-fns';
+import { isSameDay, startOfDay, startOfMonth } from 'date-fns';
 import type { DateRange } from 'react-day-picker';
 
-import type { DateRangeField, DateRangePreset, DateRangeSelection } from '@/lib/date-range';
+import type {
+	CalendarBounds,
+	DateRangeField,
+	DateRangePreset,
+	DateRangeSelection,
+	TypedDatePart,
+} from '@/lib/date-range';
 import { useIsMobile } from '@/hooks/use-is-mobile';
 import { Button } from '@/components/ui/button';
 import { Calendar } from '@/components/ui/calendar';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import {
 	DATE_RANGE_PRESETS,
+	applyTypedDate,
 	countRangeDays,
 	findMatchingPreset,
-	formatRangeDate,
 	formatShortRange,
+	formatTypedDate,
+	getCalendarBounds,
 	getInitialMonth,
 	getPreviewRange,
+	getTypedDateOrder,
+	getTypedDatePlaceholder,
+	isTypedDateComplete,
+	maskTypedDate,
 	selectDay,
 } from '@/lib/date-range';
 import { cn } from '@/lib/utils';
+
+type TypedDateErrors = Partial<Record<DateRangeField, string>>;
 
 const TODAY_CLASS_NAME =
 	'[&>button]:font-semibold [&>button]:text-primary [&>button]:underline [&>button]:underline-offset-4 [&>button[data-range-end=true]]:text-primary-foreground [&>button[data-range-start=true]]:text-primary-foreground';
@@ -40,20 +54,58 @@ export function DateRangePicker({
 	const [selection, setSelection] = useState<DateRangeSelection>(() => initialSelection(value));
 	const [month, setMonth] = useState<Date>(() => getInitialMonth(value, numberOfMonths));
 	const [hoveredDay, setHoveredDay] = useState<Date | undefined>();
+	const [typedDateErrors, setTypedDateErrors] = useState<TypedDateErrors>({});
+	const [typedDateResetCount, setTypedDateResetCount] = useState(0);
+	const [calendarBounds] = useState(() => getCalendarBounds());
+	const [typedDateOrder] = useState(() => getTypedDateOrder());
 
 	const handleOpenChange = (open: boolean) => {
 		if (open) {
 			setSelection(initialSelection(value));
 			setMonth(getInitialMonth(value, numberOfMonths));
 			setHoveredDay(undefined);
+			setTypedDateErrors({});
 		}
 		setIsOpen(open);
+	};
+
+	const discardTypedDates = () => {
+		setTypedDateErrors({});
+		setTypedDateResetCount((count) => count + 1);
 	};
 
 	const handlePresetSelect = (preset: DateRangePreset) => {
 		const range = preset.getRange(startOfDay(new Date()));
 		setSelection({ range, activeField: null, presetId: preset.id });
 		setMonth(getInitialMonth(range, numberOfMonths));
+		discardTypedDates();
+	};
+
+	const handleDaySelect = (day: Date) => {
+		setSelection((current) => selectDay(current, day));
+		discardTypedDates();
+	};
+
+	const setTypedDateError = (field: DateRangeField, error: string | undefined) => {
+		setTypedDateErrors((current) => ({ ...current, [field]: error }));
+	};
+
+	const handleDateEdited = (field: DateRangeField, text: string) => {
+		const result = isTypedDateComplete(text, typedDateOrder)
+			? applyTypedDate(selection, field, text, calendarBounds, typedDateOrder)
+			: undefined;
+		setTypedDateError(field, result && 'error' in result ? result.error : undefined);
+	};
+
+	const handleDateTyped = (field: DateRangeField, text: string) => {
+		const result = applyTypedDate(selection, field, text, calendarBounds, typedDateOrder);
+		if ('error' in result) {
+			setTypedDateError(field, result.error);
+			return;
+		}
+		setSelection(result.selection);
+		setMonth(getMonthShowingTypedDate(field, result.date, numberOfMonths));
+		setTypedDateError(field, undefined);
 	};
 
 	const handleFieldFocus = (field: DateRangeField) => {
@@ -76,7 +128,8 @@ export function DateRangePicker({
 	};
 
 	const draftRange = selection.range;
-	const isDraftComplete = Boolean(draftRange?.from && draftRange.to);
+	const typedDateError = typedDateErrors.start ?? typedDateErrors.end;
+	const canApply = Boolean(draftRange?.from && draftRange.to) && !typedDateError;
 	const previewRange = getPreviewRange(selection, hoveredDay);
 
 	return (
@@ -99,16 +152,25 @@ export function DateRangePicker({
 						<DateRangeFields
 							range={draftRange}
 							activeField={selection.activeField}
+							order={typedDateOrder}
+							bounds={calendarBounds}
+							errors={typedDateErrors}
+							resetCount={typedDateResetCount}
 							onFieldFocus={handleFieldFocus}
+							onDateEdited={handleDateEdited}
+							onDateTyped={handleDateTyped}
 						/>
 						<Calendar
 							mode='range'
 							selected={draftRange}
-							onSelect={(_range, day) => setSelection((current) => selectDay(current, day))}
+							onSelect={(_range, day) => handleDaySelect(day)}
 							onDayMouseEnter={handleDayHover}
 							onDayMouseLeave={() => setHoveredDay(undefined)}
 							month={month}
 							onMonthChange={setMonth}
+							captionLayout='dropdown'
+							startMonth={calendarBounds.startMonth}
+							endMonth={calendarBounds.endMonth}
 							numberOfMonths={numberOfMonths}
 							showOutsideDays={false}
 							classNames={{ today: TODAY_CLASS_NAME }}
@@ -118,12 +180,12 @@ export function DateRangePicker({
 					</div>
 				</div>
 				<div className='flex items-center justify-between gap-6 border-t px-4 py-3'>
-					<DateRangeHint selection={selection} />
+					<DateRangeHint selection={selection} typedDateError={typedDateError} />
 					<div className='flex items-center gap-2'>
 						<Button variant='ghost' size='sm' className='h-8' onClick={() => setIsOpen(false)}>
 							Cancel
 						</Button>
-						<Button size='sm' className='h-8 px-4' disabled={!isDraftComplete} onClick={handleApply}>
+						<Button size='sm' className='h-8 px-4' disabled={!canApply} onClick={handleApply}>
 							Apply
 						</Button>
 					</div>
@@ -189,77 +251,150 @@ function DateRangePresetList({
 function DateRangeFields({
 	range,
 	activeField,
+	order,
+	bounds,
+	errors,
+	resetCount,
 	onFieldFocus,
+	onDateEdited,
+	onDateTyped,
 }: {
 	range: DateRange | undefined;
 	activeField: DateRangeField | null;
+	order: TypedDatePart[];
+	bounds: CalendarBounds;
+	errors: TypedDateErrors;
+	resetCount: number;
 	onFieldFocus: (field: DateRangeField) => void;
+	onDateEdited: (field: DateRangeField, text: string) => void;
+	onDateTyped: (field: DateRangeField, text: string) => void;
 }) {
 	return (
 		<div className='flex items-end gap-2 border-b px-3 pt-3 pb-3'>
-			<DateRangeFieldButton
+			<DateRangeFieldInput
+				key={`start-${resetCount}-${range?.from?.getTime()}`}
 				label='Start date'
 				date={range?.from}
+				order={order}
+				bounds={bounds}
 				isActive={activeField === 'start'}
-				onClick={() => onFieldFocus('start')}
+				isInvalid={Boolean(errors.start)}
+				onFocus={() => onFieldFocus('start')}
+				onTextChange={(text) => onDateEdited('start', text)}
+				onDateTyped={(text) => onDateTyped('start', text)}
 			/>
 			<ArrowRight className='mb-2.5 size-4 shrink-0 text-muted-foreground' />
-			<DateRangeFieldButton
+			<DateRangeFieldInput
+				key={`end-${resetCount}-${range?.to?.getTime()}`}
 				label='End date'
 				date={range?.to}
+				order={order}
+				bounds={bounds}
 				isActive={activeField === 'end'}
+				isInvalid={Boolean(errors.end)}
 				isDisabled={!range?.from}
-				onClick={() => onFieldFocus('end')}
+				onFocus={() => onFieldFocus('end')}
+				onTextChange={(text) => onDateEdited('end', text)}
+				onDateTyped={(text) => onDateTyped('end', text)}
 			/>
 		</div>
 	);
 }
 
-function DateRangeFieldButton({
+function DateRangeFieldInput({
 	label,
 	date,
+	order,
+	bounds,
 	isActive,
+	isInvalid,
 	isDisabled = false,
-	onClick,
+	onFocus,
+	onTextChange,
+	onDateTyped,
 }: {
 	label: string;
 	date: Date | undefined;
+	order: TypedDatePart[];
+	bounds: CalendarBounds;
 	isActive: boolean;
+	isInvalid: boolean;
 	isDisabled?: boolean;
-	onClick: () => void;
+	onFocus: () => void;
+	onTextChange: (text: string) => void;
+	onDateTyped: (text: string) => void;
 }) {
-	const dateLabel = date ? formatRangeDate(date) : 'Select date';
+	const dateLabel = formatTypedDate(date, order);
+	const [text, setText] = useState(dateLabel);
+
+	const handleChange = (value: string) => {
+		const maskedText = maskTypedDate(value, order, bounds);
+		setText(maskedText);
+		onTextChange(maskedText);
+	};
+
+	const submitText = () => {
+		if (text === dateLabel) {
+			return;
+		}
+		if (!text) {
+			setText(dateLabel);
+			return;
+		}
+		onDateTyped(text);
+	};
 
 	return (
-		<div className='flex flex-1 flex-col gap-1'>
+		<label className='flex flex-1 flex-col gap-1'>
 			<span className='text-xs font-medium text-muted-foreground'>{label}</span>
-			<button
-				type='button'
+			<input
+				type='text'
+				inputMode='numeric'
+				value={text}
 				disabled={isDisabled}
-				onClick={onClick}
-				aria-label={`${label}: ${dateLabel}`}
-				aria-pressed={isActive}
+				placeholder={getTypedDatePlaceholder(order)}
+				aria-invalid={isInvalid}
+				onChange={(event) => handleChange(event.target.value)}
+				onFocus={onFocus}
+				onBlur={submitText}
+				onKeyDown={(event) => {
+					if (event.key === 'Enter') {
+						event.preventDefault();
+						submitText();
+					}
+				}}
 				className={cn(
-					'flex h-9 items-center rounded-md border bg-background px-3 text-left text-sm transition-colors hover:border-ring disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:border-border',
+					'h-9 w-full min-w-0 rounded-md border bg-transparent px-3 dark:bg-input/30 text-sm outline-none transition-colors placeholder:text-muted-foreground hover:border-ring disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:border-border',
 					isActive && 'border-primary ring-[3px] ring-primary/15 hover:border-primary',
-					!date && 'text-muted-foreground',
+					isInvalid && 'border-destructive ring-destructive/15 hover:border-destructive',
 				)}
-			>
-				{dateLabel}
-			</button>
-		</div>
+			/>
+		</label>
 	);
 }
 
-function DateRangeHint({ selection }: { selection: DateRangeSelection }) {
+function DateRangeHint({
+	selection,
+	typedDateError,
+}: {
+	selection: DateRangeSelection;
+	typedDateError: string | undefined;
+}) {
 	const { range, activeField } = selection;
 	const dayCount = countRangeDays(range);
 
+	if (typedDateError) {
+		return (
+			<span role='alert' className='text-xs text-destructive'>
+				{typedDateError}
+			</span>
+		);
+	}
 	if (activeField === 'start') {
-		return <DateRangeStep step={1} message='Click a day to set the start date' />;
+		return <DateRangeStep step={1} message='Type a date or click a day to set the start date' />;
 	}
 	if (activeField === 'end') {
-		return <DateRangeStep step={2} message='Now click a day to set the end date' />;
+		return <DateRangeStep step={2} message='Now type a date or click a day to set the end date' />;
 	}
 	return (
 		<span className='text-xs text-muted-foreground'>
@@ -280,6 +415,10 @@ function DateRangeStep({ step, message }: { step: 1 | 2; message: string }) {
 			{message}
 		</span>
 	);
+}
+
+function getMonthShowingTypedDate(field: DateRangeField, date: Date, numberOfMonths: number): Date {
+	return field === 'start' ? startOfMonth(date) : getInitialMonth({ from: undefined, to: date }, numberOfMonths);
 }
 
 function initialSelection(value: DateRange | undefined): DateRangeSelection {

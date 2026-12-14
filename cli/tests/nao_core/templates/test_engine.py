@@ -64,6 +64,25 @@ def _install_fake_anthropic(monkeypatch, *, text: str = "summary", stop_reason: 
     return fake_module
 
 
+def _render_ai_summary_instruction(**guidance) -> str:
+    engine = TemplateEngine(llm_config=_openai_llm(api_key="sk-test", annotation_model="gpt-4.1-mini"))
+    mock_db = MagicMock()
+    mock_db.columns.return_value = [{"name": "id", "type": "int64", "description": None}]
+    mock_db.description.return_value = None
+    mock_db.preview.return_value = []
+
+    with patch.object(engine, "_generate_openai_compatible", return_value="Generated summary") as mock_generate:
+        engine.render(
+            "databases/ai_summary.md.j2",
+            table_name="customers",
+            dataset="main",
+            db=mock_db,
+            profiling=None,
+            **guidance,
+        )
+    return mock_generate.call_args.args[1]
+
+
 class TestTemplateEngine:
     """Tests for the TemplateEngine class."""
 
@@ -108,12 +127,6 @@ class TestTemplateEngine:
         for template in expected_templates:
             assert engine.has_template(template), f"Missing template: {template}"
 
-    def test_has_template_returns_false_for_nonexistent(self):
-        """has_template returns False for non-existent templates."""
-        engine = TemplateEngine()
-
-        assert engine.has_template("nonexistent/template.j2") is False
-
     def test_render_basic_template(self, tmp_path: Path):
         """Engine renders a simple template correctly."""
         engine = _engine_with_template(tmp_path, "Hello, {{ name }}!")
@@ -128,7 +141,7 @@ class TestTemplateEngine:
         mock_db = MagicMock()
         mock_db.columns.return_value = [
             {"name": "id", "type": "int64", "nullable": False, "description": None},
-            {"name": "email", "type": "string", "nullable": True, "description": "User email"},
+            {"name": "email", "type": "string", "nullable": True, "description": "User email,\nlowercased"},
             {
                 "name": "items",
                 "type": "ARRAY<STRUCT<amount NUMERIC>>",
@@ -154,7 +167,7 @@ class TestTemplateEngine:
         assert "**Dataset:** `main`" in result
         assert "## Columns (3)" in result
         assert "- id (int64)\n" in result
-        assert "- email (string" in result
+        assert '- email (string, "User email, lowercased")\n' in result
         assert '- items (ARRAY<STRUCT<amount NUMERIC>>)\n  - items.amount (NUMERIC, "Original currency")\n' in result
 
     def test_render_preview_template(self):
@@ -306,6 +319,39 @@ class TestTemplateEngine:
         assert "# customers - AI Summary" in result
         mock_db.profiling.assert_not_called()
 
+    @pytest.mark.parametrize(
+        "guidance",
+        [{}, {"project_rules": None, "table_annotations": None}],
+        ids=["undefined", "none"],
+    )
+    def test_ai_summary_omits_rules_section_without_rules_or_annotations(self, guidance: dict):
+        instruction = _render_ai_summary_instruction(**guidance)
+
+        assert "Project rules and table annotations" not in instruction
+        assert "<project_rules>" not in instruction
+        assert "<table_annotations>" not in instruction
+
+    def test_ai_summary_treats_rules_and_annotations_as_authoritative(self):
+        instruction = _render_ai_summary_instruction(
+            project_rules="- Don't use legacy_flag, data is invalid.",
+            table_annotations="state is the current status.",
+        )
+
+        assert "they are authoritative" in instruction
+        assert "Never contradict them." in instruction
+        assert "Never recommend a column, join, filter or calculation that they forbid" in instruction
+        assert "Do not invent business definitions" in instruction
+        assert "<project_rules>\n- Don't use legacy_flag, data is invalid.\n</project_rules>" in instruction
+        assert "<table_annotations>\nstate is the current status.\n</table_annotations>" in instruction
+        assert instruction.index("<project_rules>") < instruction.index("Preview (a tiny")
+
+    def test_ai_summary_includes_annotations_without_project_rules(self):
+        instruction = _render_ai_summary_instruction(project_rules=None, table_annotations="Amounts are in cents.")
+
+        assert "they are authoritative" in instruction
+        assert "<project_rules>" not in instruction
+        assert "<table_annotations>\nAmounts are in cents.\n</table_annotations>" in instruction
+
     def test_user_override_takes_precedence(self, tmp_path: Path):
         """User templates override default templates."""
         templates_dir = tmp_path / "templates" / "databases"
@@ -325,23 +371,6 @@ class TestTemplateEngine:
         )
 
         assert result == "CUSTOM: my_table has 5 columns"
-
-    def test_is_user_override_returns_true_when_override_exists(self, tmp_path: Path):
-        """is_user_override returns True when user has custom template."""
-        templates_dir = tmp_path / "templates" / "databases"
-        templates_dir.mkdir(parents=True)
-        (templates_dir / "preview.md.j2").write_text("custom")
-
-        engine = TemplateEngine(project_path=tmp_path)
-
-        assert engine.is_user_override("databases/preview.md.j2") is True
-        assert engine.is_user_override("databases/columns.md.j2") is False
-
-    def test_is_user_override_returns_false_without_project_path(self):
-        """is_user_override returns False when no project path set."""
-        engine = TemplateEngine(project_path=None)
-
-        assert engine.is_user_override("databases/columns.md.j2") is False
 
     def test_prompt_helper_requires_llm_config(self, tmp_path: Path):
         """prompt helper should raise clear error when llm config is missing."""
@@ -391,7 +420,6 @@ class TestTemplateEngine:
         fake_client.converse.assert_called_once_with(
             modelId=BEDROCK_MODEL,
             messages=[{"role": "user", "content": [{"text": "summarize this"}]}],
-            inferenceConfig={"temperature": 0},
         )
 
     def test_generate_bedrock_rejects_partial_static_credentials(self, tmp_path: Path):
@@ -479,6 +507,28 @@ class TestTemplateEngine:
 
         assert result == "Partial"
         assert "truncated" in caplog.text
+
+    def test_databricks_summary_keeps_only_the_text_blocks_of_a_reasoning_model(self, tmp_path: Path):
+        llm_config = LLMConfig(
+            providers=[
+                ProviderConfig(
+                    provider=LLMProvider.DATABRICKS, base_url="https://dbc-123.cloud.databricks.com", api_key="k"
+                )
+            ],
+            annotation_model="qwen-endpoint",
+        )
+        engine = TemplateEngine(project_path=tmp_path, llm_config=llm_config)
+        blocks = [
+            {"type": "reasoning", "summary": [{"type": "summary_text", "text": "Adding 2 and 3."}]},
+            {"type": "text", "text": "5"},
+        ]
+        choice = MagicMock(finish_reason="stop", message=MagicMock(content=blocks))
+
+        with patch("nao_core.config.llm.databricks.openai_client") as fake_client:
+            fake_client.return_value.chat.completions.create.return_value = MagicMock(choices=[choice])
+            result = engine._prompt("summarize this")
+
+        assert result == "5"
 
     def test_generate_mistral_warns_on_length_finish_reason(self, tmp_path: Path, caplog):
         llm_config = LLMConfig(

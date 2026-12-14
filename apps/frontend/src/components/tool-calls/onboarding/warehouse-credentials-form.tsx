@@ -1,49 +1,73 @@
 import { useForm } from '@tanstack/react-form';
 import { useEffect } from 'react';
+import {
+	isSnowflakeAuthenticationFieldRequired,
+	SNOWFLAKE_AUTH_MODES,
+	WAREHOUSE_SSH_TUNNEL_FIELDS,
+	WAREHOUSE_SSH_TUNNEL_PROVIDERS,
+} from '@nao/shared/warehouse-credentials';
 
 import {
 	getClickHouseDefaultPort,
 	getTrinoDefaultPort,
 	getWarehouseCredentialsDefaults,
-	SNOWFLAKE_AUTH_MODES,
 } from './warehouse-credentials';
-import { providerHasField, SQL_PROVIDER_SETTINGS } from './warehouse-provider-config';
+import { getDatabaseFieldDefinition, providerHasField, SQL_PROVIDER_SETTINGS } from './warehouse-provider-config';
 import type { WarehouseCredentialsFormValues } from './warehouse-credentials';
 import type { SqlProvider, WarehouseCredentialField } from './warehouse-provider-config';
+import type { ComponentProps } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Callout } from '@/components/ui/callout';
 import { Checkbox } from '@/components/ui/checkbox';
-import { PasswordField, TextareaField, TextField } from '@/components/ui/form-fields';
+import {
+	PasswordField as BasePasswordField,
+	TextareaField as BaseTextareaField,
+	TextField as BaseTextField,
+} from '@/components/ui/form-fields';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Switch } from '@/components/ui/switch';
 
 interface WarehouseCredentialsFormProps {
 	provider: SqlProvider;
-	onSubmit: (values: WarehouseCredentialsFormValues) => Promise<void>;
+	onSubmit?: (values: WarehouseCredentialsFormValues) => Promise<void>;
+	onSubmitAction?: () => Promise<void>;
 	onCancel?: () => void;
 	isValidating: boolean;
 	isPending: boolean;
 	error: { message: string } | null;
 	initialValues?: WarehouseCredentialsFormValues;
 	onValuesChange?: (values: WarehouseCredentialsFormValues) => void;
+	submitHint?: string;
+	submitLabel?: string;
+	pendingLabel?: string;
+	isDisabled?: boolean;
+	submitDisabled?: boolean;
 }
 
 export function WarehouseCredentialsForm({
 	provider,
 	onSubmit,
+	onSubmitAction,
 	onCancel,
 	isValidating,
 	isPending,
 	error,
 	initialValues,
 	onValuesChange,
+	submitHint,
+	submitLabel = 'Connect',
+	pendingLabel = 'Starting setup…',
+	isDisabled = false,
+	submitDisabled,
 }: WarehouseCredentialsFormProps) {
 	const settings = SQL_PROVIDER_SETTINGS[provider];
 	const hasField = (field: WarehouseCredentialField) => providerHasField(provider, field);
+	const databaseField = getDatabaseFieldDefinition(provider);
 	const form = useForm({
 		defaultValues: initialValues ?? getWarehouseCredentialsDefaults(provider),
 		onSubmit: async ({ value }) => {
-			await onSubmit(value);
+			await onSubmit?.(value);
 		},
 	});
 	const replaceDefaultPort = (currentDefault: number, nextDefault: number) => {
@@ -56,14 +80,16 @@ export function WarehouseCredentialsForm({
 		<form
 			onSubmit={(event) => {
 				event.preventDefault();
-				form.handleSubmit();
+				if (onSubmit) {
+					form.handleSubmit();
+				}
 			}}
 			className='flex flex-col gap-4'
 		>
 			<form.Subscribe selector={(state) => state.values}>
 				{(values) => <FormValuesObserver values={values} onChange={onValuesChange} />}
 			</form.Subscribe>
-			<fieldset disabled={isValidating || isPending}>
+			<fieldset disabled={isDisabled || isValidating || isPending}>
 				<div className='grid gap-4 sm:grid-cols-2 [&>*]:min-w-0'>
 					{provider === 'bigquery' && (
 						<>
@@ -135,7 +161,7 @@ export function WarehouseCredentialsForm({
 							name='catalog'
 							label='Catalog'
 							placeholder='Enter your catalog'
-							required={provider === 'trino'}
+							required={provider === 'trino' || provider === 'starburst'}
 						/>
 					)}
 					{hasField('host') && (
@@ -185,8 +211,8 @@ export function WarehouseCredentialsForm({
 						<TextField
 							form={form}
 							name='database'
-							label={provider === 'athena' ? 'Athena Database / Glue Schema' : 'Database Name'}
-							placeholder='Enter your database name'
+							label={databaseField?.label ?? 'Database Name'}
+							placeholder={databaseField?.placeholder ?? 'Enter your database name'}
 							required={provider !== 'athena' && provider !== 'motherduck' && provider !== 'starrocks'}
 						/>
 					)}
@@ -205,7 +231,12 @@ export function WarehouseCredentialsForm({
 							name='password'
 							label='Password'
 							placeholder='Enter your password'
-							required={provider !== 'clickhouse' && provider !== 'starrocks' && provider !== 'trino'}
+							required={
+								provider !== 'clickhouse' &&
+								provider !== 'starrocks' &&
+								provider !== 'trino' &&
+								provider !== 'starburst'
+							}
 						/>
 					)}
 					{provider === 'snowflake' && (
@@ -240,7 +271,7 @@ export function WarehouseCredentialsForm({
 												name='password'
 												label='Password'
 												placeholder='Enter your password'
-												required={true}
+												required={isSnowflakeAuthenticationFieldRequired(authMode, 'password')}
 											/>
 										)}
 										{authMode === 'private_key' && (
@@ -260,7 +291,10 @@ export function WarehouseCredentialsForm({
 														placeholder={
 															'-----BEGIN PRIVATE KEY-----\n…\n-----END PRIVATE KEY-----'
 														}
-														required={true}
+														required={isSnowflakeAuthenticationFieldRequired(
+															authMode,
+															'private_key',
+														)}
 														rows={6}
 													/>
 												</div>
@@ -272,13 +306,23 @@ export function WarehouseCredentialsForm({
 												name='accessToken'
 												label='Programmatic Access Token'
 												placeholder='Enter your access token'
-												required={true}
+												required={isSnowflakeAuthenticationFieldRequired(authMode, 'token')}
 											/>
 										)}
 									</>
 								)}
 							</form.Subscribe>
 						</>
+					)}
+					{hasField('role') && (
+						<TextField
+							form={form}
+							name='role'
+							label='Role'
+							hint='(optional, uses default role)'
+							placeholder='Enter your Snowflake role'
+							required={false}
+						/>
 					)}
 					{hasField('schemaName') && (
 						<TextField
@@ -288,6 +332,79 @@ export function WarehouseCredentialsForm({
 							hint={settings.schemaHint}
 							placeholder='public'
 						/>
+					)}
+					{WAREHOUSE_SSH_TUNNEL_PROVIDERS.has(provider) && (
+						<>
+							<form.Field name='useSshTunnel'>
+								{(field) => (
+									<div className='flex items-center gap-2 sm:col-span-2'>
+										<Switch
+											id='warehouse-use-ssh-tunnel'
+											checked={field.state.value}
+											onCheckedChange={field.handleChange}
+										/>
+										<label htmlFor='warehouse-use-ssh-tunnel' className='text-sm font-medium'>
+											Connect through an SSH bastion
+										</label>
+									</div>
+								)}
+							</form.Field>
+							<form.Subscribe selector={(state) => state.values.useSshTunnel}>
+								{(enabled) =>
+									enabled && (
+										<>
+											{WAREHOUSE_SSH_TUNNEL_FIELDS.map((field) => {
+												if (field.input === 'textarea') {
+													return (
+														<div
+															key={field.formKey}
+															className='sm:col-span-2 [&_textarea]:max-h-40 [&_textarea]:field-sizing-fixed [&_textarea]:overflow-y-auto'
+														>
+															<TextareaField
+																form={form}
+																name={field.formKey}
+																label={field.label}
+																placeholder={field.placeholder}
+																required={field.required}
+																rows={field.rows}
+															/>
+														</div>
+													);
+												}
+												const input =
+													field.input === 'password' ? (
+														<PasswordField
+															form={form}
+															name={field.formKey}
+															label={field.label}
+															hint={field.required ? undefined : '(optional)'}
+															placeholder={field.placeholder}
+															required={field.required}
+														/>
+													) : (
+														<TextField
+															form={form}
+															name={field.formKey}
+															label={field.label}
+															hint={field.hint}
+															type={field.input === 'number' ? 'number' : undefined}
+															placeholder={field.placeholder}
+															required={field.required}
+														/>
+													);
+												return field.fullWidth ? (
+													<div key={field.formKey} className='sm:col-span-2'>
+														{input}
+													</div>
+												) : (
+													<div key={field.formKey}>{input}</div>
+												);
+											})}
+										</>
+									)
+								}
+							</form.Subscribe>
+						</>
 					)}
 					{provider === 'clickhouse' && (
 						<>
@@ -450,26 +567,40 @@ export function WarehouseCredentialsForm({
 					{error.message}
 				</Callout>
 			)}
-			<form.Subscribe selector={(state) => state.canSubmit}>
-				{(canSubmit) => (
-					<div className='flex justify-end gap-2'>
-						{onCancel && (
-							<Button variant='ghost' size='sm' type='button' className='rounded-full' onClick={onCancel}>
-								Cancel
-							</Button>
-						)}
-						<Button
-							size='sm'
-							type='submit'
-							className='rounded-full'
-							disabled={!canSubmit || isValidating || isPending}
-							isLoading={isValidating || isPending}
-						>
-							{isValidating ? 'Checking connection…' : isPending ? 'Starting setup…' : 'Connect'}
-						</Button>
-					</div>
-				)}
-			</form.Subscribe>
+			{(onSubmit || onSubmitAction) && (
+				<form.Subscribe selector={(state) => state.canSubmit}>
+					{(canSubmit) => (
+						<div className='flex items-center gap-3'>
+							{submitHint && <p className='text-xs text-muted-foreground'>{submitHint}</p>}
+							<div className='ml-auto flex gap-2'>
+								{onCancel && (
+									<Button
+										variant='ghost'
+										size='sm'
+										type='button'
+										className='rounded-full'
+										onClick={onCancel}
+									>
+										Cancel
+									</Button>
+								)}
+								<Button
+									size='sm'
+									type={onSubmitAction ? 'button' : 'submit'}
+									className='rounded-full'
+									disabled={(submitDisabled ?? !canSubmit) || isValidating || isPending}
+									isLoading={isValidating || isPending}
+									onClick={
+										onSubmitAction ? () => void onSubmitAction().catch(() => undefined) : undefined
+									}
+								>
+									{isValidating ? 'Checking connection…' : isPending ? pendingLabel : submitLabel}
+								</Button>
+							</div>
+						</div>
+					)}
+				</form.Subscribe>
+			)}
 		</form>
 	);
 }
@@ -485,4 +616,16 @@ function FormValuesObserver({
 		onChange?.(values);
 	}, [onChange, values]);
 	return null;
+}
+
+function TextField(props: ComponentProps<typeof BaseTextField>) {
+	return <BaseTextField {...props} errorPlacement='label' />;
+}
+
+function PasswordField(props: ComponentProps<typeof BasePasswordField>) {
+	return <BasePasswordField {...props} errorPlacement='label' />;
+}
+
+function TextareaField(props: ComponentProps<typeof BaseTextareaField>) {
+	return <BaseTextareaField {...props} errorPlacement='label' />;
 }

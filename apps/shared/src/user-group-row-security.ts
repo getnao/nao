@@ -347,6 +347,7 @@ function hasLeadingWhereKeyword(value: string): boolean {
 	return /^\s*where\b/i.test(value);
 }
 
+const DECIMAL_LITERAL_REGEX = /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/;
 const IDENTITY_KEYS = ['databaseType', 'database', 'schema', 'table'] as const;
 
 function hasIdentity(
@@ -444,11 +445,14 @@ function compileList(value: string, databaseType: string): string {
 		.join(', ');
 }
 
+/**
+ * Numbers render as typed: a round trip through Number() would turn an ID above 2^53 into a neighbouring tenant's ID.
+ * Leading zeros, exponents and hex stay quoted, so a zip code like 00501 keeps its zeros.
+ */
 function compileValue(value: string, databaseType: string): string {
 	const normalized = value.trim();
-	const number = Number(normalized);
-	if (Number.isFinite(number)) {
-		return String(number);
+	if (DECIMAL_LITERAL_REGEX.test(normalized)) {
+		return normalized;
 	}
 	if (normalized.toLowerCase() === 'true' || normalized.toLowerCase() === 'false') {
 		return normalized.toUpperCase();

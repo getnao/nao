@@ -1,5 +1,5 @@
 import { isLlmProvider, type LlmProvider } from '@nao/shared/types';
-import { and, eq, gte, inArray, isNotNull, notInArray, or, SQL, sql, SQLWrapper, sum } from 'drizzle-orm';
+import { and, type Column, eq, gte, inArray, isNotNull, notInArray, or, SQL, sql, SQLWrapper, sum } from 'drizzle-orm';
 
 import { DECISION_PROVIDER_META } from '../agents/decision.providers';
 import { type PricedProvider, resolveModelPrices } from '../agents/model-prices';
@@ -35,13 +35,17 @@ const COST_COLS = [
 
 type UsageByUserRow = UserUsageBreakdown & { date: string };
 
+type ChatCostRow = { totalCost: number; unpricedCount: number };
+
+const EMPTY_CHAT_COST: ChatCostRow = { totalCost: 0, unpricedCount: 0 };
+
 type ProjectModel = { provider: PricedProvider; modelId: string; llmConfigId?: string };
 
 const USED_MODELS_CACHE_TTL_MS = 5 * 60 * 1000;
 
 const usedModelsCache = new Map<string, { expiresAt: number; since: Date; models: Promise<ProjectModel[]> }>();
 
-type CostLookupTuple = readonly [
+export type CostLookupTuple = readonly [
 	provider: string,
 	modelId: string,
 	llmConfigId: string,
@@ -86,7 +90,15 @@ const INFERENCE_TOTAL_COST_EXPR = sql<number>`${INFERENCE_COST_EXPR.inputNoCache
 export const MESSAGE_SENDER_EXPR = sql<string>`coalesce(${s.chatMessage.senderUserId}, ${s.chat.userId})`;
 
 export async function createCostLookup(projectId: string) {
-	const table = await buildCostValuesTable(projectId);
+	return messageCostLookup(await buildCostValuesTable(projectId));
+}
+
+/** Prices each `llm_inference` row with the project's model costs; `totalCost` reads the joined `cost_lookup`. */
+export async function createInferenceCostLookup(projectId: string) {
+	return inferenceCostLookup(await buildCostValuesTable(projectId));
+}
+
+function messageCostLookup(table: SQL) {
 	const joinCondition = costLookupJoin(
 		s.chatMessage.llmProvider,
 		s.chatMessage.llmModelId,
@@ -95,27 +107,18 @@ export async function createCostLookup(projectId: string) {
 	return { table, joinCondition };
 }
 
-const MESSAGE_USAGE_PROVIDER_EXPR = sql<LlmProvider | null>`case
-	when ${s.chatMessage.role} = 'user' then (
-		select next_message.llm_provider
-		from chat_message as next_message
-		where next_message.chat_id = ${s.chatMessage.chatId}
-			and next_message.role = 'assistant'
-			and next_message.llm_provider is not null
-			and next_message.created_at > ${s.chatMessage.createdAt}
-			and not exists (
-				select 1
-				from chat_message as next_user_message
-				where next_user_message.chat_id = ${s.chatMessage.chatId}
-					and next_user_message.role = 'user'
-					and next_user_message.created_at > ${s.chatMessage.createdAt}
-					and next_user_message.created_at < next_message.created_at
-			)
-		order by next_message.created_at asc
-		limit 1
-	)
-	else ${s.chatMessage.llmProvider}
-end`;
+function inferenceCostLookup(table: SQL) {
+	const joinCondition = costLookupJoin(
+		s.llmInference.llmProvider,
+		s.llmInference.llmModelId,
+		s.llmInference.llmConfigId,
+	);
+	return { table, joinCondition, totalCost: INFERENCE_TOTAL_COST_EXPR };
+}
+
+const MESSAGE_USAGE_PROVIDER_EXPR = replyValueForUserMessage<LlmProvider | null>(s.chatMessage.llmProvider);
+
+const MESSAGE_USAGE_LLM_CONFIG_EXPR = replyValueForUserMessage<string | null>(s.chatMessage.llmConfigId);
 
 const MESSAGE_USAGE_SOURCE_EXPR = sql<UsageSource | null>`case
 	when ${s.chatMessage.role} = 'assistant' then (
@@ -394,6 +397,9 @@ export const getTotalUsage = async (
 	if (provider) {
 		whereConditions.push(sql`${MESSAGE_USAGE_PROVIDER_EXPR} = ${provider}`);
 	}
+	if (filter.llmConfigIds?.length) {
+		whereConditions.push(inArray(MESSAGE_USAGE_LLM_CONFIG_EXPR, filter.llmConfigIds));
+	}
 	if (userId) {
 		whereConditions.push(eq(MESSAGE_SENDER_EXPR, userId));
 	} else {
@@ -468,6 +474,54 @@ export const getUsedProviders = async (projectId: string, userId?: string): Prom
 		),
 	];
 };
+
+/**
+ * What a chat has cost so far: its messages and the inferences run for it (subagents, compaction, titles...).
+ * Null when one of them ran on a model with no price, since a partial total would understate it.
+ */
+export const getChatCost = async (projectId: string, chatId: string): Promise<number | null> => {
+	const costTable = await buildCostValuesTable(projectId);
+	const [messageCost, inferenceCost] = await Promise.all([
+		sumChatMessageCost(chatId, costTable),
+		sumChatInferenceCost(chatId, costTable),
+	]);
+	if (Number(messageCost.unpricedCount) + Number(inferenceCost.unpricedCount) > 0) {
+		return null;
+	}
+	return Number(messageCost.totalCost) + Number(inferenceCost.totalCost);
+};
+
+async function sumChatMessageCost(chatId: string, costTable: SQL): Promise<ChatCostRow> {
+	const costLookup = messageCostLookup(costTable);
+	const [row] = await db
+		.select({
+			totalCost: sql<number>`coalesce(sum(${TOTAL_COST_EXPR}), 0)`,
+			unpricedCount: countUnpricedRows(s.chatMessage.totalTokens),
+		})
+		.from(s.chatMessage)
+		.leftJoin(costLookup.table, costLookup.joinCondition)
+		.where(eq(s.chatMessage.chatId, chatId))
+		.execute();
+	return row ?? EMPTY_CHAT_COST;
+}
+
+async function sumChatInferenceCost(chatId: string, costTable: SQL): Promise<ChatCostRow> {
+	const costLookup = inferenceCostLookup(costTable);
+	const [row] = await db
+		.select({
+			totalCost: sql<number>`coalesce(sum(${costLookup.totalCost}), 0)`,
+			unpricedCount: countUnpricedRows(s.llmInference.totalTokens),
+		})
+		.from(s.llmInference)
+		.leftJoin(costLookup.table, costLookup.joinCondition)
+		.where(eq(s.llmInference.chatId, chatId))
+		.execute();
+	return row ?? EMPTY_CHAT_COST;
+}
+
+function countUnpricedRows(totalTokens: Column): SQL<number> {
+	return sql<number>`coalesce(sum(case when coalesce(${totalTokens}, 0) > 0 and cost_lookup.provider is null then 1 else 0 end), 0)`;
+}
 
 function normalizeMessageUsageRow(row: {
 	date: string;
@@ -581,7 +635,7 @@ function buildUsageWhereConditions(projectId: string, filter: UsageFilter, userI
 		inferenceWhereConditions.push(eq(s.llmInference.llmProvider, provider));
 	}
 	if (filter.llmConfigIds?.length) {
-		messageWhereConditions.push(inArray(s.chatMessage.llmConfigId, filter.llmConfigIds));
+		messageWhereConditions.push(inArray(MESSAGE_USAGE_LLM_CONFIG_EXPR, filter.llmConfigIds));
 		inferenceWhereConditions.push(inArray(s.llmInference.llmConfigId, filter.llmConfigIds));
 	}
 	if (userId) {
@@ -631,7 +685,33 @@ function addSourceCondition(
 	}
 }
 
-function getDateExpr(field: SQLWrapper, granularity: Granularity): SQL<string> {
+/** A user message has no model of its own, so it takes the value of the assistant reply that answered it. */
+function replyValueForUserMessage<T>(column: Column): SQL<T> {
+	const replyColumn = sql`next_message.${sql.identifier(column.name)}`;
+	return sql<T>`case
+	when ${s.chatMessage.role} = 'user' then (
+		select ${replyColumn}
+		from chat_message as next_message
+		where next_message.chat_id = ${s.chatMessage.chatId}
+			and next_message.role = 'assistant'
+			and ${replyColumn} is not null
+			and next_message.created_at > ${s.chatMessage.createdAt}
+			and not exists (
+				select 1
+				from chat_message as next_user_message
+				where next_user_message.chat_id = ${s.chatMessage.chatId}
+					and next_user_message.role = 'user'
+					and next_user_message.created_at > ${s.chatMessage.createdAt}
+					and next_user_message.created_at < next_message.created_at
+			)
+		order by next_message.created_at asc
+		limit 1
+	)
+	else ${column}
+end`;
+}
+
+export function getDateExpr(field: SQLWrapper, granularity: Granularity): SQL<string> {
 	if (dbConfig.dialect === Dialect.Postgres) {
 		const format = sql.raw(`'${pgFormats[granularity]}'`);
 		return sql<string>`to_char(${field}, ${format})`;
@@ -661,7 +741,7 @@ async function buildCostValuesTable(projectId: string): Promise<SQL> {
 	}
 }
 
-async function getCostLookupTuples(projectId: string): Promise<CostLookupTuple[]> {
+export async function getCostLookupTuples(projectId: string): Promise<CostLookupTuple[]> {
 	const [usedModels, availableModels, declaredSources, retainedConfigs] = await Promise.all([
 		getProjectUsedModels(projectId),
 		getProjectAvailableModels(projectId),

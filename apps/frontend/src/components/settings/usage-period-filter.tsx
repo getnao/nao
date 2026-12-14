@@ -98,7 +98,7 @@ export function UsagePeriodFilter({
 						type='button'
 						variant='outline'
 						size='sm'
-						className='h-8 min-w-40 justify-between px-2.5 font-normal'
+						className='h-8 min-w-40 justify-between px-2.5 text-xs font-normal'
 						disabled={isLoading}
 					>
 						<span>

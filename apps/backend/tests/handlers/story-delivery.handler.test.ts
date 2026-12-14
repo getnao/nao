@@ -19,16 +19,36 @@ const mocks = vi.hoisted(() => ({
 	renderCustomStoryPdf: vi.fn(),
 	logError: vi.fn(),
 	updateJobPayload: vi.fn(),
+	getStoryShareAccess: vi.fn(),
+	addSharedStoryAllowedUsers: vi.fn(),
+	getStoryShareRole: vi.fn(),
+	getStoryFolderItem: vi.fn(),
+	findTeamFolderOf: vi.fn(),
+	createActivity: vi.fn(),
+	completeActivity: vi.fn(),
+	failActivity: vi.fn(),
+	hasStoryHealthAlert: vi.fn(),
+	notifyStoryDeliveryFailed: vi.fn(),
 }));
 
+vi.mock('../../src/queries/activity.queries', () => ({
+	createActivity: mocks.createActivity,
+	completeActivity: mocks.completeActivity,
+	failActivity: mocks.failActivity,
+}));
+vi.mock('../../src/queries/notification.queries', () => ({
+	hasStoryHealthAlert: mocks.hasStoryHealthAlert,
+}));
 vi.mock('../../src/queries/scheduled-job.queries', () => ({ updateJobPayload: mocks.updateJobPayload }));
 vi.mock('../../src/queries/project.queries', () => ({ getUserRoleInProject: mocks.getUserRoleInProject }));
 vi.mock('../../src/queries/shared-story.queries', () => ({
-	getStoryShareAccess: vi.fn(async () => ({
-		allowedUserIds: [],
-		shareId: 'share-id',
-		visibility: 'organization',
-	})),
+	getStoryShareAccess: mocks.getStoryShareAccess,
+	addSharedStoryAllowedUsers: mocks.addSharedStoryAllowedUsers,
+	getStoryShareRole: mocks.getStoryShareRole,
+}));
+vi.mock('../../src/queries/story-folder.queries', () => ({
+	getStoryFolderItem: mocks.getStoryFolderItem,
+	findTeamFolderOf: mocks.findTeamFolderOf,
 }));
 vi.mock('../../src/queries/story.queries', () => ({
 	getStoryById: mocks.getStoryById,
@@ -62,6 +82,7 @@ vi.mock('../../src/services/notification.service', () => ({
 		}
 	},
 	notifyUsers: mocks.notifyUsers,
+	notifyStoryDeliveryFailed: mocks.notifyStoryDeliveryFailed,
 }));
 vi.mock('../../src/services/story-recipients', () => ({
 	resolveDeliveryRecipientUserIds: mocks.resolveDeliveryRecipientUserIds,
@@ -72,7 +93,10 @@ vi.mock('../../src/services/user-group-context-access.service', () => ({
 vi.mock('../../src/utils/keyed-lock', () => ({
 	withKeyedLock: vi.fn(async (_key: string, callback: () => Promise<void>) => callback()),
 }));
-vi.mock('../../src/utils/logger', () => ({ logger: { error: mocks.logError, info: vi.fn() } }));
+vi.mock('../../src/utils/logger', () => ({
+	logger: { error: mocks.logError, info: vi.fn() },
+	describeError: (error: unknown) => (error instanceof Error ? error.message : String(error)),
+}));
 vi.mock('../../src/utils/story-email', () => ({
 	buildStoryEmailHtml: mocks.buildStoryEmailHtml,
 	buildStoryPdfAttachment: mocks.buildStoryPdfAttachment,
@@ -82,7 +106,7 @@ vi.mock('../../src/utils/story-links', () => ({
 }));
 
 import {
-	resolveStoryDeliveryProjectId,
+	resolveStoryDeliveryScope,
 	runScheduledStoryDelivery,
 	storyDeliveryHandler,
 } from '../../src/handlers/story-delivery.handler';
@@ -100,6 +124,17 @@ const STORY = {
 beforeEach(() => {
 	vi.clearAllMocks();
 	mocks.getStoryById.mockResolvedValue(STORY);
+	mocks.createActivity.mockResolvedValue({ id: 'activity-id' });
+	mocks.hasStoryHealthAlert.mockResolvedValue(false);
+	mocks.notifyStoryDeliveryFailed.mockResolvedValue(undefined);
+	mocks.completeActivity.mockResolvedValue(undefined);
+	mocks.failActivity.mockResolvedValue(undefined);
+	mocks.notifyUsers.mockImplementation(async (userIds: string[], notification: { channels: string[] }) => ({
+		succeeded: userIds.flatMap((userId) => notification.channels.map((channel) => ({ userId, channel }))),
+		failed: [],
+	}));
+	mocks.getStoryShareAccess.mockResolvedValue({ shareId: 'share-id', visibility: 'organization' });
+	mocks.getStoryFolderItem.mockResolvedValue(null);
 	mocks.hasRowSecurity.mockResolvedValue(false);
 	mocks.getUserRoleInProject.mockResolvedValue('viewer');
 	mocks.resolveDeliveryRecipientUserIds.mockResolvedValue(['recipient-user-id']);
@@ -155,6 +190,35 @@ it('shares the owner refresh with unrestricted recipients and rebuilds the story
 		['restricted-1'],
 		['restricted-2'],
 	]);
+});
+
+it('grants direct access only to recipients the share does not already reach', async () => {
+	mocks.getStoryShareAccess.mockResolvedValue({
+		shareId: 'share-id',
+		visibility: 'specific',
+		allowedUserIds: ['direct-user'],
+		allowedGroupIds: ['team-group'],
+		recipientUserIds: ['direct-user', 'group-member'],
+	});
+	mocks.resolveDeliveryRecipientUserIds.mockResolvedValue(['direct-user', 'group-member', 'outside-user']);
+
+	await runScheduledStoryDelivery('story-id');
+
+	expect(mocks.addSharedStoryAllowedUsers).toHaveBeenCalledWith('share-id', ['outside-user']);
+});
+
+it('sends a team folder story only to recipients who can already open it, without granting access', async () => {
+	mocks.getStoryFolderItem.mockResolvedValue({ folderId: 'team-folder-id' });
+	mocks.findTeamFolderOf.mockResolvedValue({ id: 'team-folder-id', groupIds: ['team-group'] });
+	mocks.getStoryShareRole.mockImplementation(async (_storyId: string, userId: string) =>
+		userId === 'group-member' ? 'viewer' : null,
+	);
+	mocks.resolveDeliveryRecipientUserIds.mockResolvedValue(['group-member', 'outside-user']);
+
+	await runScheduledStoryDelivery('story-id');
+
+	expect(mocks.addSharedStoryAllowedUsers).not.toHaveBeenCalled();
+	expect(mocks.notifyUsers).toHaveBeenCalledWith(['group-member'], expect.anything(), expect.anything());
 });
 
 it('sends the owner their own copy, even when their warehouse access is restricted', async () => {
@@ -297,7 +361,7 @@ it.each([
 it('lets the handler no-op when the scheduled story no longer exists', async () => {
 	mocks.getStoryById.mockResolvedValueOnce(undefined);
 
-	await expect(resolveStoryDeliveryProjectId({ storyId: 'deleted-story-id' })).resolves.toBeNull();
+	await expect(resolveStoryDeliveryScope({ storyId: 'deleted-story-id' })).resolves.toBeNull();
 });
 
 it('preserves successful channels when the scheduler retries delivery', async () => {
@@ -325,6 +389,44 @@ it('preserves successful channels when the scheduler retries delivery', async ()
 		storyId: 'story-id',
 		skipDeliveries: [...previousSkips, ...newlySucceeded],
 	});
+});
+
+it('records each send with what every channel reached', async () => {
+	await runScheduledStoryDelivery('story-id');
+
+	expect(mocks.createActivity).toHaveBeenCalledWith(
+		expect.objectContaining({ type: 'story.delivered', status: 'running', storyId: 'story-id' }),
+	);
+	expect(mocks.completeActivity).toHaveBeenCalledWith('activity-id', {
+		recipients: 1,
+		channels: [{ channel: 'email', sent: 1, failed: 0, error: undefined }],
+	});
+});
+
+it('keeps a send successful when its history cannot be saved, so a retry does not send it again', async () => {
+	mocks.completeActivity.mockRejectedValueOnce(new Error('database is locked'));
+
+	await expect(runScheduledStoryDelivery('story-id')).resolves.toBeUndefined();
+	expect(mocks.notifyUsers).toHaveBeenCalledOnce();
+});
+
+it('fails the recorded send with the channel error and alerts the owner once a day', async () => {
+	mocks.notifyUsers.mockRejectedValueOnce(
+		new NotificationChannelDeliveryError(
+			[],
+			[{ userId: 'recipient-user-id', channel: 'email', error: 'mailbox does not exist' } as never],
+		),
+	);
+	mocks.hasStoryHealthAlert.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+
+	await runScheduledStoryDelivery('story-id').catch(() => undefined);
+	await runScheduledStoryDelivery('story-id').catch(() => undefined);
+
+	expect(mocks.failActivity).toHaveBeenCalledWith('activity-id', 'email: mailbox does not exist', {
+		recipients: 1,
+		channels: [{ channel: 'email', sent: 0, failed: 1, error: 'mailbox does not exist' }],
+	});
+	expect(mocks.notifyStoryDeliveryFailed).toHaveBeenCalledOnce();
 });
 
 function mockRestrictedRecipients(restrictedUserIds: string[]): void {

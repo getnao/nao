@@ -1,10 +1,9 @@
 import { pluralize } from '@nao/shared';
 import { TESTS_FOLDER } from '@nao/shared/test-paths';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { ChevronDown, FilePen, GitCompareArrows, Play, X } from 'lucide-react';
+import { ChevronDown, FilePen, GitCompareArrows, ListPlus, Play } from 'lucide-react';
 import type { ReactNode } from 'react';
 
-import type { DraftContext, TestDefinition, TestRunSummary } from '@/components/settings/test-run-types';
+import type { DraftContext, RunQueue, TestDefinition } from '@/components/settings/test-run-types';
 import type { TestFileValidationState } from '@/hooks/use-test-file-validation';
 import type { ContextRunMode } from '@/hooks/use-test-run-start';
 import type { TestRunSettings } from '@/hooks/use-test-run-settings';
@@ -22,9 +21,14 @@ import {
 import { Spinner } from '@/components/ui/spinner';
 import { SimpleTooltip } from '@/components/ui/tooltip';
 import { useKeyboardShortcuts } from '@/hooks/use-keyboard-shortcuts';
-import { describeChanges, useContextRunMode, useTestFileRun, useTestRunStart } from '@/hooks/use-test-run-start';
+import {
+	describeChanges,
+	describeQueueWait,
+	useContextRunMode,
+	useTestFileRun,
+	useTestRunStart,
+} from '@/hooks/use-test-run-start';
 import { getShortcutLabel } from '@/lib/keyboard-shortcuts';
-import { trpc } from '@/main';
 
 interface ContextRunAction {
 	label: ReactNode;
@@ -40,7 +44,7 @@ const CONTEXT_RUN_MODE_ICONS: Record<ContextRunMode, ReactNode> = {
 interface RunActionsBaseProps {
 	settings: TestRunSettings;
 	draft: DraftContext | null;
-	activeRun: TestRunSummary | undefined;
+	runQueue: RunQueue;
 	onRunStarted: (run: { id: string }) => void;
 }
 
@@ -55,7 +59,7 @@ export interface SuiteRunScope {
 export function SuiteRunActions({
 	settings,
 	draft,
-	activeRun,
+	runQueue,
 	scope,
 	tests,
 	onRunStarted,
@@ -68,7 +72,7 @@ export function SuiteRunActions({
 		blockedReason: scope.testCount === 0 ? `Add a test to the ${TESTS_FOLDER}/ folder first.` : null,
 		settings,
 		draft,
-		activeRun,
+		runQueue,
 		onRunStarted,
 	});
 	const verb = settings.models.length > 1 ? 'Benchmark' : 'Run';
@@ -80,17 +84,15 @@ export function SuiteRunActions({
 			error={testRun.error}
 			picker={
 				<>
-					<TestUpstreamPicker disabled={!!activeRun} />
+					<TestUpstreamPicker />
 					<TestModelPicker
 						settings={settings}
 						testCount={scope.testCount}
 						variantCount={testRun.mode === 'compare' ? 2 : 1}
 						schedulableTests={tests}
-						disabled={!!activeRun}
 					/>
 				</>
 			}
-			activeRun={activeRun}
 		>
 			{testRun.hasContextChanges ? (
 				<ContextRunButton
@@ -127,6 +129,7 @@ export function SuiteRunActions({
 							tooltip: <>Runs the tests on {mainBranch} only.</>,
 						},
 					}}
+					runsAhead={testRun.runsAhead}
 					disabledReason={testRun.disabledReason}
 					isStarting={testRun.isStarting}
 					onRun={testRun.run}
@@ -136,6 +139,7 @@ export function SuiteRunActions({
 					icon={<Play className='size-3.5' />}
 					label={`${verb} ${scope.label}`}
 					tooltip={<>Runs the tests on {mainBranch}.</>}
+					runsAhead={testRun.runsAhead}
 					disabledReason={testRun.disabledReason}
 					isStarting={testRun.isStarting}
 					onClick={testRun.run}
@@ -149,7 +153,7 @@ export function SuiteRunActions({
 export function TestFileRunActions({
 	settings,
 	draft,
-	activeRun,
+	runQueue,
 	testFile,
 	validation,
 	onRunStarted,
@@ -160,7 +164,7 @@ export function TestFileRunActions({
 		isTestFileInvalid: !validation.validation?.test,
 		settings,
 		draft,
-		activeRun,
+		runQueue,
 		onRunStarted,
 	});
 	const contextChangeCount = draft?.changes.length ?? 0;
@@ -176,16 +180,14 @@ export function TestFileRunActions({
 			error={testRun.error}
 			picker={
 				<>
-					<TestUpstreamPicker disabled={!!activeRun} />
+					<TestUpstreamPicker />
 					<TestModelPicker
 						settings={settings}
 						testCount={1}
 						variantCount={testRun.mode === 'compare' ? 2 : 1}
-						disabled={!!activeRun}
 					/>
 				</>
 			}
-			activeRun={activeRun}
 		>
 			{testRun.hasContextChanges ? (
 				<ContextRunButton
@@ -214,6 +216,7 @@ export function TestFileRunActions({
 							tooltip: <>Runs this test, as it is in the editor, on {mainBranch} only.</>,
 						},
 					}}
+					runsAhead={testRun.runsAhead}
 					disabledReason={testRun.disabledReason}
 					isStarting={testRun.isStarting}
 					onRun={testRun.run}
@@ -223,6 +226,7 @@ export function TestFileRunActions({
 					icon={<Play className='size-3.5' />}
 					label='Run test'
 					tooltip={<>Runs this test, as it is in the editor, on {mainBranch}.</>}
+					runsAhead={testRun.runsAhead}
 					disabledReason={testRun.disabledReason}
 					isStarting={testRun.isStarting}
 					onClick={testRun.run}
@@ -232,16 +236,13 @@ export function TestFileRunActions({
 	);
 }
 
-/** The model picker and start button, or the button that cancels the run in progress, which blocks any other. */
 function RunActionsRow({
 	error,
 	picker,
-	activeRun,
 	children,
 }: {
 	error: string | undefined;
 	picker: ReactNode;
-	activeRun: TestRunSummary | undefined;
 	children: ReactNode;
 }) {
 	return (
@@ -252,36 +253,17 @@ function RunActionsRow({
 				</span>
 			)}
 			{picker}
-			{activeRun ? <CancelRunButton run={activeRun} /> : children}
+			{children}
 		</div>
 	);
 }
 
-function CancelRunButton({ run }: { run: TestRunSummary }) {
-	const queryClient = useQueryClient();
-	const cancelRun = useMutation(
-		trpc.testRun.cancelRun.mutationOptions({
-			onSuccess: () => queryClient.invalidateQueries({ queryKey: trpc.testRun.listRuns.queryKey() }),
-		}),
-	);
-	return (
-		<Button
-			type='button'
-			size='pill'
-			variant='ghost-muted'
-			disabled={cancelRun.isPending}
-			onClick={() => cancelRun.mutate({ runId: run.id })}
-		>
-			{cancelRun.isPending ? <Spinner className='size-3.5' /> : <X className='size-3.5' />}
-			Cancel run
-		</Button>
-	);
-}
-
+/** Shows a queue icon, and says so, when the run it starts waits for the active ones. */
 function StartButton({
 	icon,
 	label,
 	tooltip,
+	runsAhead,
 	disabledReason,
 	isStarting,
 	onClick,
@@ -290,11 +272,13 @@ function StartButton({
 	icon: ReactNode;
 	label: ReactNode;
 	tooltip: ReactNode;
+	runsAhead: number;
 	disabledReason: string | null;
 	isStarting: boolean;
 	onClick: () => void;
 	className?: string;
 }) {
+	const shownIcon = runsAhead > 0 ? <ListPlus className='size-3.5' /> : icon;
 	useKeyboardShortcuts({
 		'run-tests': () => {
 			if (disabledReason === null) {
@@ -307,9 +291,12 @@ function StartButton({
 		<SimpleTooltip
 			content={
 				disabledReason ?? (
-					<>
-						{tooltip} ({getShortcutLabel('run-tests')})
-					</>
+					<span className='flex flex-col'>
+						<span>
+							{tooltip} ({getShortcutLabel('run-tests')})
+						</span>
+						{runsAhead > 0 && <span className='opacity-70'>{describeQueueWait(runsAhead)}</span>}
+					</span>
 				)
 			}
 			side='top'
@@ -322,7 +309,7 @@ function StartButton({
 					disabled={disabledReason !== null}
 					onClick={onClick}
 				>
-					{isStarting ? <Spinner className='size-3.5' /> : icon}
+					{isStarting ? <Spinner className='size-3.5' /> : shownIcon}
 					<span>{label}</span>
 				</Button>
 			</span>
@@ -338,6 +325,7 @@ function ContextRunButton({
 	mainBranch,
 	changes,
 	actions,
+	runsAhead,
 	disabledReason,
 	isStarting,
 	onRun,
@@ -345,6 +333,7 @@ function ContextRunButton({
 	mainBranch: ReactNode;
 	changes: ReactNode;
 	actions: Record<ContextRunMode, ContextRunAction>;
+	runsAhead: number;
 	disabledReason: string | null;
 	isStarting: boolean;
 	onRun: () => void;
@@ -361,6 +350,7 @@ function ContextRunButton({
 				icon={CONTEXT_RUN_MODE_ICONS[selectedMode]}
 				label={action.label}
 				tooltip={action.tooltip}
+				runsAhead={runsAhead}
 				disabledReason={disabledReason}
 				isStarting={isStarting}
 				onClick={onRun}

@@ -1,3 +1,4 @@
+import { NAO_INTERNAL_MCP_SERVER } from '@nao/shared';
 import type { GroupablePart, McpGroupedPart, McpSubGroupPart } from '@/types/ai';
 import { getToolName, isReasoningPart } from '@/lib/ai';
 
@@ -17,6 +18,22 @@ export const getMcpTarget = (path?: string): McpTarget | null => {
 		return null;
 	}
 	return { server: match[1] ?? null, tool: match[2] ?? null };
+};
+
+export const isNaoInternalMcpServer = (server?: string | null): boolean => {
+	return server === NAO_INTERNAL_MCP_SERVER;
+};
+
+/** nao's own server shows under the app name rather than its reserved id, and no server at all as every MCP server. */
+export const getMcpServerLabel = (server: string | null, appName: string): string => {
+	if (!server) {
+		return 'MCP servers';
+	}
+	return isNaoInternalMcpServer(server) ? appName : server;
+};
+
+export const getMcpToolsLabel = (server: string, appName: string): string => {
+	return isNaoInternalMcpServer(server) ? `${appName} tools` : `${server} MCP tools`;
 };
 
 export const getPartMcpServer = (part: GroupablePart): string | null => {

@@ -138,7 +138,7 @@ export function ChartTooltipContent({
 				{visiblePayload.map((item, index) => {
 					const key = `${nameKey || item.name || item.dataKey || 'value'}`;
 					const itemConfig = getPayloadConfigFromPayload(config, item, key);
-					const indicatorColor = color || item.payload.fill || item.color;
+					const indicatorColor = color || item.payload.fill || itemConfig?.color || item.color;
 
 					return (
 						<div
@@ -228,6 +228,7 @@ type LegendContentProps = React.ComponentProps<'div'> &
 		hideIcon?: boolean;
 		nameKey?: string;
 		onItemClick?: (dataKey: string) => void;
+		onItemDoubleClick?: (dataKey: string) => void;
 		payload?: (Payload & { isHidden?: boolean })[];
 		cn?: ClassNameMerger;
 	};
@@ -242,6 +243,7 @@ export function ChartLegendContent({
 	align = 'center',
 	nameKey,
 	onItemClick,
+	onItemDoubleClick,
 	cn = joinClassNames,
 }: LegendContentProps) {
 	const { config } = useChart();
@@ -259,7 +261,7 @@ export function ChartLegendContent({
 				isVertical
 					? 'flex-col items-start justify-center gap-2 pl-4'
 					: cn(
-							'w-full items-center',
+							'w-full flex-wrap items-center gap-y-1.5 px-4',
 							align === 'right' ? 'justify-end' : align === 'left' ? 'justify-start' : 'justify-center',
 							verticalAlign === 'top' ? 'pb-3' : 'pt-3',
 						),
@@ -282,6 +284,7 @@ export function ChartLegendContent({
 								item.isHidden && 'nao-chart-legend__item--hidden opacity-40',
 							)}
 							onClick={() => onItemClick?.(dataKey)}
+							onDoubleClick={() => onItemDoubleClick?.(dataKey)}
 							{...partAttributes({
 								kind: 'legend-item',
 								series: dataKey,

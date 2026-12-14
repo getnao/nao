@@ -5,11 +5,10 @@ const mocks = vi.hoisted(() => ({
 	getStoryProjectId: vi.fn(),
 	getStoryOwnerId: vi.fn(),
 	startStoryRefreshActivity: vi.fn(),
-	completeActivity: vi.fn(),
-	failActivity: vi.fn(),
 	deleteStoryViewerDataCache: vi.fn(),
 	deliverStoryOnRefresh: vi.fn(),
-	refreshStoryById: vi.fn(),
+	recordDeliverySkippedByRefresh: vi.fn(),
+	refreshStoryForActivity: vi.fn(),
 	warmStoryFilterOptionsByStoryId: vi.fn(),
 }));
 
@@ -23,17 +22,16 @@ vi.mock('../../src/queries/story-viewer-data-cache.queries', () => ({
 }));
 vi.mock('../../src/queries/activity.queries', () => ({
 	startStoryRefreshActivity: mocks.startStoryRefreshActivity,
-	completeActivity: mocks.completeActivity,
-	failActivity: mocks.failActivity,
 }));
 vi.mock('../../src/services/live-story', () => ({
-	refreshStoryById: mocks.refreshStoryById,
+	refreshStoryForActivity: mocks.refreshStoryForActivity,
 }));
 vi.mock('../../src/services/story-filter-options', () => ({
 	warmStoryFilterOptionsByStoryId: mocks.warmStoryFilterOptionsByStoryId,
 }));
 vi.mock('../../src/handlers/story-delivery.handler', () => ({
 	deliverStoryOnRefresh: mocks.deliverStoryOnRefresh,
+	recordDeliverySkippedByRefresh: mocks.recordDeliverySkippedByRefresh,
 	STORY_DELIVERY_JOB_NAME: 'story-delivery',
 	StoryRecipientDeliveryError: class extends Error {},
 }));
@@ -65,7 +63,8 @@ describe('scheduled Story refresh principal', () => {
 		mocks.getStoryById.mockResolvedValue(LIVE_STORY);
 		mocks.startStoryRefreshActivity.mockResolvedValue({ id: 'activity-1' });
 		mocks.deliverStoryOnRefresh.mockResolvedValue(undefined);
-		mocks.refreshStoryById.mockResolvedValue({ queryData: {}, queriesRefreshed: 0 });
+		mocks.recordDeliverySkippedByRefresh.mockResolvedValue(undefined);
+		mocks.refreshStoryForActivity.mockResolvedValue({ queryData: {}, queriesRefreshed: 0 });
 		mocks.warmStoryFilterOptionsByStoryId.mockResolvedValue(undefined);
 	});
 
@@ -77,18 +76,14 @@ describe('scheduled Story refresh principal', () => {
 
 		await runScheduledStoryRefresh('story-1');
 
-		expect(mocks.refreshStoryById).toHaveBeenCalledWith('story-1', {
+		expect(mocks.refreshStoryForActivity).toHaveBeenCalledWith('story-1', 'activity-1', {
 			billingAccessVerifiedProjectId: 'project-1',
 		});
-		expect(mocks.completeActivity).toHaveBeenCalledWith('activity-1', { queriesRefreshed: 0 });
 	});
 
 	it('invalidates viewer caches and delivers recipient snapshots after every refresh', async () => {
 		await runScheduledStoryRefresh('story-1');
 
-		expect(mocks.refreshStoryById).toHaveBeenCalledWith('story-1', {
-			billingAccessVerifiedProjectId: 'project-1',
-		});
 		expect(mocks.deleteStoryViewerDataCache).toHaveBeenCalledWith('story-1');
 		expect(mocks.deliverStoryOnRefresh).toHaveBeenCalledWith('story-1', undefined, {});
 	});
@@ -104,17 +99,19 @@ describe('scheduled Story refresh principal', () => {
 	it('keeps the refresh successful when warming filter options fails', async () => {
 		mocks.warmStoryFilterOptionsByStoryId.mockRejectedValue(new Error('warehouse timeout'));
 
-		await runScheduledStoryRefresh('story-1');
-
-		expect(mocks.completeActivity).toHaveBeenCalled();
-		expect(mocks.failActivity).not.toHaveBeenCalled();
+		await expect(runScheduledStoryRefresh('story-1')).resolves.toBeUndefined();
+		expect(mocks.deliverStoryOnRefresh).toHaveBeenCalled();
 	});
 
-	it('fails the scheduled refresh when the owner has lost project access', async () => {
-		mocks.refreshStoryById.mockRejectedValue(new Error('You do not have access to this project.'));
+	it('fails the scheduled refresh, and the delivery waiting for it, when the owner has lost project access', async () => {
+		mocks.refreshStoryForActivity.mockRejectedValue(new Error('You do not have access to this project.'));
 
 		await expect(runScheduledStoryRefresh('story-1')).rejects.toThrow('access to this project');
-		expect(mocks.failActivity).toHaveBeenCalledWith('activity-1', 'You do not have access to this project.');
-		expect(mocks.completeActivity).not.toHaveBeenCalled();
+		expect(mocks.recordDeliverySkippedByRefresh).toHaveBeenCalledWith(
+			'story-1',
+			undefined,
+			'You do not have access to this project.',
+		);
+		expect(mocks.deliverStoryOnRefresh).not.toHaveBeenCalled();
 	});
 });

@@ -34,6 +34,7 @@ import { isViewableStoryFile } from '../utils/story-file-path';
 import { toStoryLibraryVirtualPath } from '../utils/story-library';
 import { extractCustomStoryQueryIds } from '../utils/story-query-data';
 import { truncateMiddle } from '../utils/utils';
+import { getFolderViewer } from './story-folder-viewer.service';
 
 export type StoryReferenceScope = { userId: string; projectId: string };
 
@@ -97,15 +98,6 @@ export async function listMostViewedStories(
 		}
 	}
 	return stories.slice(0, limit);
-}
-
-/** Null when the story does not exist, is archived, or the user cannot see it. Long content is truncated. */
-export async function readReferencedStory(scope: StoryReferenceScope, storyId: string): Promise<StoryDetails | null> {
-	const story = await storyReferenceQueries.getReferenceableStory(scope.userId, scope.projectId, storyId);
-	if (!story) {
-		return null;
-	}
-	return truncateStoryContent(await loadStoryDetails(story));
 }
 
 export async function loadStoryDetails(story: storyReferenceQueries.ReferenceableStory): Promise<StoryDetails> {
@@ -352,7 +344,8 @@ async function loadFolderReferences(
 
 /** Only the most trusted stories of a large folder are referenced. */
 async function resolveFolderReference(scope: StoryReferenceScope, folderId: string): Promise<FolderReference | null> {
-	const folder = await storyFolderQueries.findReferencedFolder(scope.userId, scope.projectId, folderId);
+	const viewer = await getFolderViewer(scope.projectId, scope.userId);
+	const folder = await storyFolderQueries.findReferencedFolder(viewer, scope.projectId, folderId);
 	if (!folder) {
 		return null;
 	}

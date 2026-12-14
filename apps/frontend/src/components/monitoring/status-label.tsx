@@ -47,6 +47,25 @@ export function StatusIcon({ tone, className }: { tone: StatusTone; className?: 
 	return <Icon aria-hidden='true' className={cn('size-3.5 shrink-0', TONE_CLASSES[tone], className)} />;
 }
 
+export type PillTone = 'live' | 'failing' | 'idle';
+
+const PILL_CLASSES: Record<PillTone, { pill: string; dot?: string }> = {
+	live: { pill: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400', dot: 'bg-emerald-500' },
+	failing: { pill: 'bg-destructive/10 text-destructive', dot: 'bg-destructive' },
+	idle: { pill: 'bg-muted text-muted-foreground' },
+};
+
+/** The state of a monitored asset, drawn the same way on every monitoring tab. */
+export function StatusPill({ tone, label }: { tone: PillTone; label: string }) {
+	const classes = PILL_CLASSES[tone];
+	return (
+		<span className={cn('inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs', classes.pill)}>
+			{classes.dot && <span className={cn('size-1.5 rounded-full', classes.dot)} />}
+			{label}
+		</span>
+	);
+}
+
 export function RunStatusLabel({ status, className }: { status: AutomationRunStatus; className?: string }) {
 	const display = RUN_STATUS_DISPLAY[status];
 	return <StatusLabel tone={display.tone} label={display.label} className={className} />;

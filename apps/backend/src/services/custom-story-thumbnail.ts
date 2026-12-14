@@ -10,7 +10,7 @@ import * as storyAppStateQueries from '../queries/story-app-state.queries';
 import * as storyFileQueries from '../queries/story-file.queries';
 import { logger } from '../utils/logger';
 import { themeFontStylesheets } from '../utils/story-headless-page';
-import { isBrokenRender, renderStoryScreenshot } from '../utils/story-screenshot';
+import { describeBrokenRender, isBrokenRender, renderStoryScreenshot } from '../utils/story-screenshot';
 import { storyThemeFingerprint } from '../utils/story-theme-fingerprint';
 import { listStoryChartPlugins } from './chart-plugin';
 import {
@@ -29,8 +29,11 @@ import {
 	type ViewerStoryRequest,
 	type ViewerStorySnapshot,
 } from './live-story';
+import { getReadableSources } from './source-reader';
 import { hasEffectiveWarehouseRestrictions } from './user-group-context-access.service';
 
+/** Bumped when the same story renders differently, so thumbnails given up on before are tried again. */
+const RENDERER_VERSION = 2;
 const THUMBNAIL_VIEWPORT = { width: 1280, height: 980 };
 const THUMBNAIL_WIDTH = 640;
 const THUMBNAIL_QUALITY = 80;
@@ -78,8 +81,9 @@ class BrokenRenderError extends Error {
 	constructor(
 		readonly modes: StoryThemeMode[],
 		readonly renderKey: string,
+		problems: string[],
 	) {
-		super(`Broken render in ${modes.join(', ')} mode.`);
+		super(`Broken render in ${modes.join(', ')} mode: ${problems.join(' | ')}`);
 	}
 }
 
@@ -212,6 +216,7 @@ async function renderViewerThumbnail(
 	const html = await buildCustomStoryDocumentByStoryId(story.id, version, snapshot.queryData, mode, {
 		narratives: snapshot.narratives,
 		state: await getCustomStoryStateByStoryId(story.id, viewerUserId),
+		isPreview: true,
 	});
 	return queueViewerThumbnailScreenshot(async () => {
 		const { image, ...render } = await renderStoryScreenshot(
@@ -279,19 +284,21 @@ async function renderThumbnails(storyId: string, versionId: string): Promise<voi
 
 	const images = await loadThumbnailsForKey(versionId, renderKey);
 	const brokenModes: StoryThemeMode[] = [];
+	const problems = new Set<string>();
 	for (const mode of STORY_THEME_MODES.filter((each) => images[each] === undefined)) {
-		const image = await renderModeThumbnail(storyId, version, queryData, mode);
-		if (image) {
-			images[mode] = image;
+		const render = await renderModeThumbnail(storyId, version, queryData, mode);
+		if ('image' in render) {
+			images[mode] = render.image;
 		} else {
 			brokenModes.push(mode);
+			render.problems.forEach((problem) => problems.add(problem));
 		}
 	}
 	if (Object.keys(images).length > 0) {
 		await saveThumbnails(versionId, images, renderKey);
 	}
 	if (brokenModes.length > 0) {
-		throw new BrokenRenderError(brokenModes, renderKey);
+		throw new BrokenRenderError(brokenModes, renderKey, [...problems]);
 	}
 }
 
@@ -300,17 +307,18 @@ async function renderModeThumbnail(
 	version: CustomStoryVersionView,
 	queryData: Record<string, StoryQueryResult>,
 	mode: StoryThemeMode,
-): Promise<string | null> {
-	const html = await buildCustomStoryDocumentByStoryId(storyId, version, queryData, mode);
+): Promise<{ image: string } | { problems: string[] }> {
+	const html = await buildCustomStoryDocumentByStoryId(storyId, version, queryData, mode, { isPreview: true });
 	const { image, ...render } = await renderStoryScreenshot(
 		html,
 		THUMBNAIL_VIEWPORT,
 		themeFontStylesheets(version.theme),
 	);
-	if (isBrokenRender(render)) {
-		return null;
+	const problems = describeBrokenRender(render);
+	if (problems.length > 0) {
+		return { problems };
 	}
-	return (await toThumbnailImage(image)).toString('base64');
+	return { image: (await toThumbnailImage(image)).toString('base64') };
 }
 
 /** Broken renders count per version and render key, so a theme edit or a data refresh gets a fresh retry budget. */
@@ -322,6 +330,7 @@ async function recordFailure(storyId: string, versionId: string, error: unknown)
 	if (error instanceof BrokenRenderError && brokenRenders >= MAX_BROKEN_RENDERS) {
 		failuresByStoryId.delete(storyId);
 		await giveUpOnModes(versionId, error);
+		logFailure(versionId, error);
 		return;
 	}
 	failuresByStoryId.set(storyId, {
@@ -362,24 +371,28 @@ async function saveThumbnails(versionId: string, images: ModeThumbnails, renderK
 	return storyFileQueries.setVersionThumbnail(versionId, JSON.stringify(images), renderKey);
 }
 
-/** Live data, shared state, project chart plugins and boundary sets change in place, without a new version, so they are part of the key. */
+/** Live data, shared state, project chart plugins, boundary sets and readable sources change in place, without a new version, so they are part of the key. */
 async function thumbnailRenderKey(
 	story: Pick<DBStory, 'id' | 'isLive'>,
 	theme: StoryThemePair | null,
 ): Promise<string> {
-	const [dataCachedAt, sharedState, chartPlugins, mapBoundaries] = await Promise.all([
+	const projectId = await storyQueries.getStoryProjectId(story.id);
+	const [dataCachedAt, sharedState, chartPlugins, mapBoundaries, readableSources] = await Promise.all([
 		story.isLive ? storyQueries.getStoryDataCachedAt(story.id) : null,
 		storyAppStateQueries.listProjectStoryAppState(story.id),
 		cachedChartPluginsFingerprint(story.id),
-		mapBoundariesFingerprint(story.id),
+		projectId ? mapBoundariesFingerprint(projectId) : undefined,
+		projectId ? readableSourcesFingerprint(projectId) : undefined,
 	]);
 	return [
+		`v${RENDERER_VERSION}`,
 		`${THUMBNAIL_VIEWPORT.width}x${THUMBNAIL_VIEWPORT.height}`,
 		storyThemeFingerprint(theme),
 		dataCachedAt?.getTime(),
 		sharedState.length > 0 ? sharedStateFingerprint(sharedState) : undefined,
 		chartPlugins,
 		mapBoundaries,
+		readableSources,
 	]
 		.filter((part) => part !== undefined)
 		.join('.');
@@ -409,14 +422,24 @@ function chartPluginsFingerprint(plugins: ChartPluginManifestEntry[]): string {
 	return createHash('sha256').update(versions.join('\n')).digest('hex').slice(0, 12);
 }
 
-async function mapBoundariesFingerprint(storyId: string): Promise<string | undefined> {
-	const projectId = await storyQueries.getStoryProjectId(storyId);
-	const sets = projectId ? await projectQueries.getCustomBoundaries(projectId) : [];
+async function mapBoundariesFingerprint(projectId: string): Promise<string | undefined> {
+	const sets = await projectQueries.getCustomBoundaries(projectId);
 	if (sets.length === 0) {
 		return undefined;
 	}
 	const sources = sets.map((set) => `${set.key}:${set.file?.storageKey ?? set.url}:${set.joinProperty}`).sort();
 	return createHash('sha256').update(sources.join('\n')).digest('hex').slice(0, 12);
+}
+
+async function readableSourcesFingerprint(projectId: string): Promise<string | undefined> {
+	const sources = await getReadableSources(projectId);
+	if (sources.length === 0) {
+		return undefined;
+	}
+	return createHash('sha256')
+		.update([...sources].sort().join('\n'))
+		.digest('hex')
+		.slice(0, 12);
 }
 
 function parseThumbnails(raw: string | undefined): ModeThumbnails {

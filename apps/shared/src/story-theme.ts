@@ -51,6 +51,7 @@ const MIN_HEADER_INK_CONTRAST = 4.5;
 
 export const MIN_CHART_SERIES_COLORS = 3;
 export const MAX_CHART_SERIES_COLORS = 11;
+export const CHART_SERIES_CSS_SLOTS = 12;
 export const MAX_FONT_STYLESHEETS = 4;
 
 const DEFAULT_SURFACES = { page: '#ffffff', sunken: '#f8f8f8' };
@@ -343,10 +344,19 @@ export function storyThemeToCssVars(theme: StoryTheme): Record<string, string> {
 		'--story-header-radius': theme.brand.header === 'band' ? `${theme.block.radius}px` : '0',
 
 		'color-scheme': mode,
+		...chartSeriesCssVars(theme.charts.series),
 	};
 
-	for (let index = 0; index < MAX_CHART_SERIES_COLORS; index++) {
-		vars[`--chart-${index + 1}`] = theme.charts.series[index % theme.charts.series.length];
+	return vars;
+}
+
+export function chartSeriesCssVars(series: string[]): Record<string, string> {
+	if (series.length === 0) {
+		return {};
+	}
+	const vars: Record<string, string> = {};
+	for (let index = 0; index < CHART_SERIES_CSS_SLOTS; index++) {
+		vars[`--chart-${index + 1}`] = series[index % series.length];
 	}
 	return vars;
 }

@@ -20,6 +20,9 @@ export type McpChartEmbedStoredConfig = {
 	yAxisRightLabel?: displayChart.ChartInput['y_axis_right_label'];
 	title: string;
 	showLegend?: displayChart.ChartInput['show_legend'];
+	breakdownKey?: displayChart.ChartInput['breakdown_key'];
+	breakdownLimit?: displayChart.ChartInput['breakdown_limit'];
+	height?: displayChart.ChartInput['height'];
 };
 
 export type McpChartAppPayload = {
@@ -37,6 +40,7 @@ export type McpStoryAppPayload = {
 	title: string;
 	url: string;
 	chatUrl: string | null;
+	chatId: string | null;
 };
 
 export function storyAppPayloadFrom(output: {
@@ -45,6 +49,7 @@ export function storyAppPayloadFrom(output: {
 	title: unknown;
 	url: unknown;
 	chatUrl?: unknown;
+	chatId?: unknown;
 }): McpStoryAppPayload {
 	return {
 		embedUrl: output.embedUrl,
@@ -52,6 +57,7 @@ export function storyAppPayloadFrom(output: {
 		title: typeof output.title === 'string' ? output.title : 'Story',
 		url: typeof output.url === 'string' ? output.url : '',
 		chatUrl: typeof output.chatUrl === 'string' ? output.chatUrl : null,
+		chatId: typeof output.chatId === 'string' ? output.chatId : null,
 	};
 }
 

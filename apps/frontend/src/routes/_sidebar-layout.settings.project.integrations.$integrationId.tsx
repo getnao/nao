@@ -2,23 +2,23 @@ import { createFileRoute, Link, redirect } from '@tanstack/react-router';
 import { ChevronLeft, CircleAlert } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
-import type { IntegrationId } from '@/components/settings/integrations';
-
+import type { IntegrationId } from '@/lib/settings-search-params';
+import { DiscordConfigSection } from '@/components/settings/discord-config-section';
 import { IntegrationStatusBadge } from '@/components/settings/integration-card';
 import {
 	integrations,
-	isIntegrationId,
 	SLACK_OAUTH_CONNECTED_STORAGE_KEY,
 	useIntegrationStatuses,
 } from '@/components/settings/integrations';
 import { LinkingCodesCard } from '@/components/settings/linking-code-section';
-import { DiscordConfigSection } from '@/components/settings/discord-config-section';
 import { MattermostConfigSection } from '@/components/settings/mattermost-config-section';
 import { SlackConfigSection } from '@/components/settings/slack-config-section';
 import { TeamsConfigSection } from '@/components/settings/teams-config-section';
 import { TelegramConfigSection } from '@/components/settings/telegram-config-section';
 import { WhatsappConfigSection } from '@/components/settings/whatsapp-config-section';
 import { usePermissions } from '@/hooks/use-permissions';
+import { setActiveProjectId } from '@/lib/active-project';
+import { isIntegrationId } from '@/lib/settings-search-params';
 
 export const Route = createFileRoute('/_sidebar-layout/settings/project/integrations/$integrationId')({
 	beforeLoad: ({ params }) => {
@@ -61,19 +61,23 @@ function IntegrationDetailPage() {
 
 		const callbackUrl = new URL(window.location.href);
 		const result = callbackUrl.searchParams.get('slack');
+		const projectId = callbackUrl.searchParams.get('projectId');
 
 		if (result) {
 			callbackUrl.searchParams.delete('slack');
+			callbackUrl.searchParams.delete('projectId');
 			window.history.replaceState(null, '', callbackUrl);
 
-			if (result === 'connected') {
-				localStorage.setItem(SLACK_OAUTH_CONNECTED_STORAGE_KEY, Date.now().toString());
+			if (result === 'connected' && projectId) {
+				setActiveProjectId(projectId);
+				localStorage.setItem(SLACK_OAUTH_CONNECTED_STORAGE_KEY, projectId);
 				window.close();
 			} else {
 				const messages: Record<string, string> = {
 					unauthorized: 'Please sign in to nao and try connecting Slack again.',
 					missing_project: 'No project was selected for this Slack connection.',
 					forbidden: 'Only project administrators can connect Slack.',
+					workspace_already_connected: 'This Slack workspace is already connected to another nao project.',
 					error: 'Slack could not be connected. Authorization may have expired, been denied, or the workspace may already be connected.',
 				};
 

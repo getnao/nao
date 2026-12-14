@@ -4,6 +4,7 @@ import os
 import secrets
 import sys
 from contextlib import asynccontextmanager
+from dataclasses import asdict
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -16,7 +17,7 @@ import uvicorn
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Header, HTTPException, Response
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 from pydantic_core import to_jsonable_python
 
 __all__ = ["BlockedRowAccessTable", "EnforcedRowSecurity", "PredicateRowAccessTable"]
@@ -35,8 +36,10 @@ from api_models import (  # noqa: E402
     ExecuteSQLRequest,
     ExecuteSQLResponse,
     HealthResponse,
+    ListBoardsRequest,
     PredicateRowAccessTable,
     QueryTag,
+    RenderBoardRequest,
     RowSecurity,
     TableAccess,
     ValidateRowPredicateRequest,
@@ -76,8 +79,12 @@ from nao_core.semantic_layer import (  # noqa: E402
     runtime_manifest_path,
 )
 from warehouse_provisioning import (  # noqa: E402
+    ConfluenceContextValidationError,
+    NotionContextValidationError,
     infer_warehouse_error_fields,
     prepare_warehouse_config,
+    validate_confluence_context,
+    validate_notion_context,
     validate_warehouse_credentials,
 )
 
@@ -197,8 +204,41 @@ class PrepareWarehouseResponse(BaseModel):
     env_vars: dict[str, str]
 
 
+class WarehouseSchemaInventory(BaseModel):
+    schema_name: str = Field(alias="schema", serialization_alias="schema")
+    tables: list[str]
+
+
 class ValidateWarehouseResponse(BaseModel):
     valid: bool
+    schemas: list[WarehouseSchemaInventory]
+
+
+class ValidateNotionRequest(BaseModel):
+    api_key: str
+    pages: list[str]
+
+
+class ValidatedNotionPage(BaseModel):
+    url: str
+    title: str
+
+
+class ValidateNotionResponse(BaseModel):
+    valid: bool
+    pages: list[ValidatedNotionPage]
+
+
+class ValidateConfluenceRequest(BaseModel):
+    base_url: str
+    email: str
+    api_token: str
+    pages: list[str]
+
+
+class ValidateConfluenceResponse(BaseModel):
+    valid: bool
+    pages: list[ValidatedNotionPage]
 
 
 def _validate_sql(
@@ -658,74 +698,136 @@ async def health_check():
 @app.post("/execute_sql", response_model=ExecuteSQLResponse, dependencies=internal_only)
 def execute_sql(request: ExecuteSQLRequest):
     try:
-        project_path, db_config, database_folder = _load_database(request)
-        group_allowed_tables = _active_group_allowed_tables(
-            request.table_access, db_config, database_folder
-        )
-        column_security_policies = _active_column_security_policies(
-            request.column_security, db_config, database_folder
-        )
-        row_security_policies = _active_row_security_policies(
-            request.row_security, db_config, database_folder
-        )
-        try:
-            if db_config.requires_user_access_token():
-                validated_sql = _validate_request(
-                    request,
-                    db_config,
-                    project_path,
-                    group_allowed_tables,
-                    column_security_policies,
-                    row_security_policies,
-                    database_folder,
-                )
-                df = db_config.execute_sql_with_token(
-                    _tag_sql(validated_sql, request.query_tag),
-                    request.user_access_token,
-                )
-            elif (
-                db_config.allow_listed_only
-                or group_allowed_tables is not None
-                or column_security_policies is not None
-                or row_security_policies is not None
-            ):
-                df = _execute_sql_with_guards(
-                    request.sql,
-                    db_config,
-                    project_path,
-                    request.enforce_excluded_columns,
-                    group_allowed_tables,
-                    column_security_policies,
-                    row_security_policies,
-                    database_folder,
-                    request.query_tag,
-                )
-            else:
-                validated_sql = _validate_request(
-                    request,
-                    db_config,
-                    project_path,
-                    group_allowed_tables,
-                    column_security_policies,
-                    row_security_policies,
-                    database_folder,
-                )
-                df = db_config.execute_sql(_tag_sql(validated_sql, request.query_tag))
-        except (
-            AllowListedOnlyGuardError,
-            ColumnAccessError,
-            RowSecurityGuardError,
-        ) as error:
-            raise HTTPException(status_code=403, detail=str(error)) from error
-        return _query_result_response(df, db_config.type)
+        df, dialect = _run_sql(request)
+        return _query_result_response(df, dialect)
     except HTTPException:
         raise
+    except (
+        AllowListedOnlyGuardError,
+        ColumnAccessError,
+        RowSecurityGuardError,
+    ) as error:
+        raise HTTPException(status_code=403, detail=str(error)) from error
     except NaoConfigError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except BigQueryServiceAccountRequired as e:
         raise HTTPException(status_code=403, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+def _run_sql(request: ExecuteSQLRequest) -> tuple[pd.DataFrame, str]:
+    """Runs the request's SQL on its database under every guard the request enforces."""
+    project_path, db_config, database_folder = _load_database(request)
+    group_allowed_tables = _active_group_allowed_tables(
+        request.table_access, db_config, database_folder
+    )
+    column_security_policies = _active_column_security_policies(
+        request.column_security, db_config, database_folder
+    )
+    row_security_policies = _active_row_security_policies(
+        request.row_security, db_config, database_folder
+    )
+    if db_config.requires_user_access_token():
+        validated_sql = _validate_request(
+            request,
+            db_config,
+            project_path,
+            group_allowed_tables,
+            column_security_policies,
+            row_security_policies,
+            database_folder,
+        )
+        df = db_config.execute_sql_with_token(
+            _tag_sql(validated_sql, request.query_tag),
+            request.user_access_token,
+        )
+    elif (
+        db_config.allow_listed_only
+        or group_allowed_tables is not None
+        or column_security_policies is not None
+        or row_security_policies is not None
+    ):
+        df = _execute_sql_with_guards(
+            request.sql,
+            db_config,
+            project_path,
+            request.enforce_excluded_columns,
+            group_allowed_tables,
+            column_security_policies,
+            row_security_policies,
+            database_folder,
+            request.query_tag,
+        )
+    else:
+        validated_sql = _validate_request(
+            request,
+            db_config,
+            project_path,
+            group_allowed_tables,
+            column_security_policies,
+            row_security_policies,
+            database_folder,
+        )
+        df = db_config.execute_sql(_tag_sql(validated_sql, request.query_tag))
+    return df, db_config.type
+
+
+@app.post("/dbt_charts/render", dependencies=internal_only)
+def render_dbt_charts_board(request: RenderBoardRequest):
+    """Each query of the board runs as its own guarded `/execute_sql` request on the database it names."""
+    dbt_charts = _load_dbt_charts()
+    try:
+        project_path = Path(request.nao_project_folder)
+        config = _load_project_config(project_path, request.env_vars)
+
+        def run_sql(database: str, sql: str) -> pd.DataFrame:
+            query_tag = request.query_tags.get(database, request.query_tag)
+            query = request.model_copy(
+                update={"sql": sql, "database_id": database, "query_tag": query_tag}
+            )
+            return _run_sql(query)[0]
+
+        return asdict(
+            dbt_charts.render_board(
+                request.board,
+                path=request.path,
+                project_path=project_path,
+                databases={db.name: db.type for db in config.databases},
+                run_sql=run_sql,
+                variables=request.variables,
+                format=request.format,
+            )
+        )
+    except NaoConfigError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/dbt_charts/boards", dependencies=internal_only)
+def list_dbt_charts_boards(request: ListBoardsRequest):
+    """The board files of the project, wherever its folders and synced repositories keep them."""
+    boards = _load_dbt_charts().list_boards(Path(request.nao_project_folder))
+    return {"boards": [asdict(board) for board in boards]}
+
+
+@app.get("/dbt_charts/skills/{name}", dependencies=internal_only)
+def read_dbt_charts_skill(name: str):
+    body = _load_dbt_charts().read_skill(name)
+    if body is None:
+        raise HTTPException(status_code=404, detail=f"dbt Charts has no skill '{name}'")
+    return {"body": body}
+
+
+def _load_dbt_charts():
+    """dbt Charts is an optional dependency, and a heavy one: it loads with the first board."""
+    try:
+        from nao_core import dbt_charts
+    except ImportError as error:
+        raise HTTPException(
+            status_code=501,
+            detail='dbt Charts is not installed: pip install "nao-core[dbt-charts]"',
+        ) from error
+    return dbt_charts
 
 
 @app.post(
@@ -914,10 +1016,10 @@ def _resolve_semantic_layer_database(config: NaoConfig, database_name: str | Non
 )
 async def validate_warehouse(request: PrepareWarehouseRequest):
     try:
-        await asyncio.to_thread(
+        schemas = await asyncio.to_thread(
             validate_warehouse_credentials, request.provider, request.credentials
         )
-        return ValidateWarehouseResponse(valid=True)
+        return ValidateWarehouseResponse(valid=True, schemas=schemas)
     except ValidationError as error:
         fields = sorted(
             {
@@ -980,6 +1082,52 @@ async def prepare_warehouse(request: PrepareWarehouseRequest):
         ) from error
 
 
+@app.post(
+    "/context/notion/validate",
+    response_model=ValidateNotionResponse,
+    dependencies=internal_only,
+)
+async def validate_notion(request: ValidateNotionRequest):
+    try:
+        pages = await asyncio.to_thread(
+            validate_notion_context,
+            request.api_key,
+            request.pages,
+        )
+        return ValidateNotionResponse(valid=True, pages=pages)
+    except NotionContextValidationError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except Exception as error:
+        raise HTTPException(
+            status_code=422,
+            detail="Could not access the selected Notion pages",
+        ) from error
+
+
+@app.post(
+    "/context/confluence/validate",
+    response_model=ValidateConfluenceResponse,
+    dependencies=internal_only,
+)
+async def validate_confluence(request: ValidateConfluenceRequest):
+    try:
+        pages = await asyncio.to_thread(
+            validate_confluence_context,
+            request.base_url,
+            request.email,
+            request.api_token,
+            request.pages,
+        )
+        return ValidateConfluenceResponse(valid=True, pages=pages)
+    except ConfluenceContextValidationError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except Exception as error:
+        raise HTTPException(
+            status_code=422,
+            detail="Could not access the selected Confluence pages",
+        ) from error
+
+
 if __name__ == "__main__":
     should_reload = "--reload" in sys.argv[1:]
     uvicorn.run(
@@ -987,5 +1135,7 @@ if __name__ == "__main__":
         host="127.0.0.1",
         port=port,
         reload=should_reload,
-        reload_dirs=[str(fastapi_path), str(cli_path / "nao_core")] if should_reload else None,
+        reload_dirs=[str(fastapi_path), str(cli_path / "nao_core")]
+        if should_reload
+        else None,
     )

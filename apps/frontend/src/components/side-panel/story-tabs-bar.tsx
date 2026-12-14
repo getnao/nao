@@ -163,7 +163,7 @@ export function StoryTabsBar({
 
 	return (
 		<div
-			className={cn('relative w-full', containerClassName ?? 'bg-muted/30')}
+			className={cn('nao-story-tabs relative w-full', containerClassName ?? 'bg-muted/30')}
 			onDrop={handleDrop}
 			onDragLeave={(event) => {
 				if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {

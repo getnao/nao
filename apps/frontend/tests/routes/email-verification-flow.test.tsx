@@ -200,6 +200,15 @@ describe('email verification auth routes', () => {
 		expect(mocks.push).toHaveBeenCalledWith('/settings');
 	});
 
+	it('tells a deactivated account following its verification link that it is deactivated', () => {
+		mocks.searchByPath['/email-verified'] = { error: 'ACCOUNT_DEACTIVATED' };
+
+		render(<EmailVerified />);
+
+		expect(screen.getByRole('heading', { name: 'Account deactivated' })).toBeTruthy();
+		expect(screen.getByRole('alert').textContent).toBe('This account has been deactivated, so it cannot sign in.');
+	});
+
 	it('uses a document navigation to continue OAuth authorization after verification', () => {
 		const oauthAuthorizeUrl = '/api/auth/oauth2/authorize?client_id=client&state=state';
 		mocks.searchByPath['/email-verified'] = { redirect: oauthAuthorizeUrl };

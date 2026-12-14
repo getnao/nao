@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import type { GroupablePart } from '@/types/ai';
 import { getLatestToolActivityLabel } from '@/lib/tool-activity';
 
+const activityLabel = (parts: GroupablePart[], appName = 'nao') => getLatestToolActivityLabel(parts, appName);
+
 const toolPart = (
 	toolName: string,
 	input: Record<string, unknown> | undefined,
@@ -31,22 +33,35 @@ const reasoning = (state: 'streaming' | 'done'): GroupablePart =>
 describe('getLatestToolActivityLabel', () => {
 	it('names the file being read and where it comes from, like the read row does', () => {
 		expect(
-			getLatestToolActivityLabel([
+			activityLabel([
 				toolPart('read', {
 					file_path: '/databases/type=duckdb/schema=prod_silver/table=fct_sales_opportunities/columns.md',
 				}),
 			]),
 		).toBe('Exploring columns.md from prod_silver.fct_sales_opportunities');
-		expect(getLatestToolActivityLabel([toolPart('read', { file_path: 'RULES.md' })])).toBe('Exploring RULES.md');
+		expect(activityLabel([toolPart('read', { file_path: 'RULES.md' })])).toBe('Exploring RULES.md');
 	});
 
 	it('names the MCP tool in use', () => {
-		expect(getLatestToolActivityLabel([dynamicToolPart('mcp_call', { server: 'metabase', tool: 'query' })])).toBe(
+		expect(activityLabel([dynamicToolPart('mcp_call', { server: 'metabase', tool: 'query' })])).toBe(
 			'Using query from metabase',
 		);
-		expect(getLatestToolActivityLabel([toolPart('read', { file_path: '/agent/mcps/metabase/query.json' })])).toBe(
+		expect(activityLabel([toolPart('read', { file_path: '/agent/mcps/metabase/query.json' })])).toBe(
 			'Loading query from metabase',
 		);
+	});
+
+	it.each([
+		[
+			dynamicToolPart('mcp_call', { server: 'nao__internal', tool: 'search_chats' }),
+			'nao',
+			'Using search_chats from nao',
+		],
+		[toolPart('list', { path: '/agent/mcps/nao__internal' }), 'nao', 'Listing nao tools'],
+		[toolPart('list', { path: '/agent/mcps/nao__internal' }), 'Acme AI', 'Listing Acme AI tools'],
+		[toolPart('list', { path: '/agent/mcps/metabase' }), 'Acme AI', 'Listing metabase MCP tools'],
+	])('names nao own MCP server after the app (%#)', (part, appName, label) => {
+		expect(activityLabel([part], appName)).toBe(label);
 	});
 
 	it('follows the last tool call, ignoring reasoning', () => {
@@ -56,10 +71,8 @@ describe('getLatestToolActivityLabel', () => {
 			reasoning('streaming'),
 		];
 
-		expect(getLatestToolActivityLabel(parts)).toBe('Exploring b.sql');
-		expect(getLatestToolActivityLabel([toolPart('read', { file_path: 'a.sql' }, 'output-available')])).toBe(
-			'Exploring a.sql',
-		);
+		expect(activityLabel(parts)).toBe('Exploring b.sql');
+		expect(activityLabel([toolPart('read', { file_path: 'a.sql' }, 'output-available')])).toBe('Exploring a.sql');
 	});
 
 	it('prefers the newest call still running when parallel calls settle out of order', () => {
@@ -68,17 +81,17 @@ describe('getLatestToolActivityLabel', () => {
 			toolPart('read', { file_path: 'fast.sql' }, 'output-available'),
 		];
 
-		expect(getLatestToolActivityLabel(parts)).toBe('Exploring slow.sql');
+		expect(activityLabel(parts)).toBe('Exploring slow.sql');
 	});
 
 	it('falls back to the tool name for tools without a dedicated label', () => {
-		expect(getLatestToolActivityLabel([toolPart('execute_sandboxed_code', { code: 'print(1)' })])).toBe(
+		expect(activityLabel([toolPart('execute_sandboxed_code', { code: 'print(1)' })])).toBe(
 			'Running execute sandboxed code',
 		);
 	});
 
 	it('returns null when no tool has run or the latest input is not yet known', () => {
-		expect(getLatestToolActivityLabel([toolPart('read', undefined, 'input-streaming')])).toBeNull();
-		expect(getLatestToolActivityLabel([reasoning('streaming')])).toBeNull();
+		expect(activityLabel([toolPart('read', undefined, 'input-streaming')])).toBeNull();
+		expect(activityLabel([reasoning('streaming')])).toBeNull();
 	});
 });

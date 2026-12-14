@@ -7,6 +7,7 @@ const dialectMap: Record<string, string> = {
 	databricks: 'spark',
 	mssql: 'tsql',
 	postgres: 'postgresql',
+	starburst: 'trino',
 };
 
 const FORMAT_OPTIONS = {

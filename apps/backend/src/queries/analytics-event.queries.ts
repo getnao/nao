@@ -1,5 +1,5 @@
 import type { AnalyticsAssetType, AnalyticsEventType } from '@nao/shared/types';
-import { and, count, countDistinct, desc, eq, isNotNull, max, or, sql } from 'drizzle-orm';
+import { and, count, countDistinct, desc, eq, isNotNull, max, sql } from 'drizzle-orm';
 
 import type { DBAnalyticsEvent, NewAnalyticsEvent } from '../db/abstractSchema';
 import s from '../db/abstractSchema';
@@ -46,42 +46,6 @@ export const getLastEvent = async (input: {
 		.execute();
 
 	return row ?? null;
-};
-
-export interface AssetEventRow {
-	event: DBAnalyticsEvent;
-	actorName: string | null;
-}
-
-export const listEventsForAsset = async (input: {
-	assetType: AnalyticsAssetType;
-	chatId?: string | null;
-	storyId?: string | null;
-	limit: number;
-}): Promise<AssetEventRow[]> => {
-	const filters = [];
-
-	if (input.assetType === 'story' && input.storyId) {
-		filters.push(eq(s.analyticsEvent.assetType, 'story'), eq(s.analyticsEvent.storyId, input.storyId));
-	} else if (input.assetType === 'chat' && input.chatId) {
-		filters.push(
-			eq(s.analyticsEvent.chatId, input.chatId),
-			or(eq(s.analyticsEvent.assetType, 'chat'), eq(s.analyticsEvent.type, 'download'))!,
-		);
-	} else {
-		return [];
-	}
-
-	const rows = await db
-		.select({ event: s.analyticsEvent, actorName: s.user.name })
-		.from(s.analyticsEvent)
-		.leftJoin(s.user, eq(s.user.id, s.analyticsEvent.actorUserId))
-		.where(and(...filters))
-		.orderBy(desc(s.analyticsEvent.createdAt))
-		.limit(input.limit)
-		.execute();
-
-	return rows.map((r) => ({ event: r.event, actorName: r.actorName }));
 };
 
 export const countStoryViewsForUser = async (projectId: string, userId: string): Promise<Record<string, number>> => {

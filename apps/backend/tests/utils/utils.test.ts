@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { UIMessage, UIMessagePart } from '../../src/types/chat';
 import {
+	excludeFailedRequests,
 	MALFORMED_TOOL_INPUT_ERROR_TEXT,
 	recoverMalformedToolInputs,
 	settleInterruptedToolParts,
@@ -375,5 +376,34 @@ describe('recoverMalformedToolInputs', () => {
 		const result = await recoverMalformedToolInputs([successful, user]);
 		expect(result[0]).toBe(successful);
 		expect(result[1]).toBe(user);
+	});
+});
+
+describe('excludeFailedRequests', () => {
+	const imageMessage: UIMessage = {
+		id: 'image',
+		role: 'user',
+		parts: [
+			{ type: 'text', text: 'whats this' },
+			{ type: 'file', mediaType: 'image/png', url: 'data:image/png;base64,AAAA' },
+		],
+		failedRequestError: 'No endpoints found that support image input',
+	};
+	const nextMessage: UIMessage = { id: 'next', role: 'user', parts: [{ type: 'text', text: 'hey' }] };
+
+	it('replaces an earlier failed message with a note naming the error', () => {
+		const [excluded, next] = excludeFailedRequests([imageMessage, nextMessage]);
+
+		expect(excluded.parts).toEqual([
+			{
+				type: 'text',
+				text: expect.stringContaining('failed with: "No endpoints found that support image input"'),
+			},
+		]);
+		expect(next).toBe(nextMessage);
+	});
+
+	it('keeps the message being answered', () => {
+		expect(excludeFailedRequests([nextMessage, imageMessage])[1]).toBe(imageMessage);
 	});
 });

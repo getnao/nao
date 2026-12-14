@@ -1,6 +1,6 @@
 import '../../src/env';
 
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
@@ -14,6 +14,7 @@ import {
 	listUserSharedChats,
 	replaceSharedChatAccess,
 } from '../../src/queries/shared-chat.queries';
+import { failInsertsInto } from '../helpers/in-memory-db';
 
 vi.mock('../../src/db/db', async () => {
 	const { createInMemoryDbWithInlineTransactions } = await import('../helpers/in-memory-db');
@@ -30,7 +31,7 @@ const GROUP_ID = 'group-share-group';
 const SHARE_ID = 'group-share-share';
 
 beforeAll(seed);
-beforeAll(loadLockedGroupAvailability);
+beforeAll(loadLockedGroupAvailability, 30_000);
 
 afterAll(() => {
 	db.$client.close();
@@ -69,6 +70,17 @@ describe('replaceSharedChatAccess', () => {
 		expect(await getShareAllowedGroupIds(SHARE_ID)).toEqual([]);
 		const [share] = await db.select({ visibility: s.sharedChat.visibility }).from(s.sharedChat);
 		expect(share.visibility).toBe('project');
+	});
+
+	it('keeps the previous access when saving the new one fails', async () => {
+		const before = await chatShareAccess();
+		onTestFinished(failInsertsInto(db, 'shared_chat_access'));
+
+		await expect(
+			replaceSharedChatAccess(SHARE_ID, { visibility: 'specific', userIds: [OUTSIDER_ID], groupIds: [GROUP_ID] }),
+		).rejects.toThrow('disk full');
+
+		expect(await chatShareAccess()).toEqual(before);
 	});
 });
 
@@ -117,4 +129,13 @@ async function seed() {
  */
 async function loadLockedGroupAvailability() {
 	await import('../../src/services/user-group-availability.service');
+}
+
+async function chatShareAccess() {
+	const [share] = await db.select({ visibility: s.sharedChat.visibility }).from(s.sharedChat);
+	return {
+		visibility: share.visibility,
+		userIds: await getShareAllowedUserIds(SHARE_ID),
+		groupIds: await getShareAllowedGroupIds(SHARE_ID),
+	};
 }

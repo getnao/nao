@@ -88,6 +88,15 @@ describe('StoryVersionNav', () => {
 		expect(onOpenQuickQuestion).toHaveBeenCalledTimes(1);
 	});
 
+	it('keeps focus on the row while Open chat is pressed, so the button stays under the click', async () => {
+		renderNav();
+
+		openDropdownMenu('Version history');
+		const [questionButton] = await findOpenChatButtons();
+
+		expect(fireEvent.mouseDown(questionButton)).toBe(false);
+	});
+
 	it('keeps the original chat reachable when the story has a single version', async () => {
 		renderNav(vi.fn(), undefined, VERSIONS.slice(0, 1));
 

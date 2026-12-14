@@ -17,6 +17,7 @@ import { resolveDefaultModelSelection } from '../utils/llm';
 import { logger } from '../utils/logger';
 import { readProjectContext } from '../utils/nao-config';
 import { agentService } from './agent';
+import { triggerRecommendationRunAutomations } from './automation-event-triggers.service';
 import { autoCreateRecommendationPullRequests, resolveRecommendationRepo } from './context-pr.service';
 import { ensureFeedbackCoverage, normalizeFeedbackLinks } from './context-recommendations.feedback-coverage';
 import { flagExpensiveContextFiles } from './context-recommendations.file-costs';
@@ -177,11 +178,13 @@ export async function runContextRecommendations(
 			llmModelId: model.modelId,
 			llmConfigId: model.llmConfigId,
 		});
+		await triggerRecommendationRunAutomations(projectId, run.id, countResolved(actions));
 		return { runId: run.id };
 	} catch (err) {
 		const message = err instanceof Error ? err.message : String(err);
 		logger.error(`Context recommendations run failed: ${message}`, { source: 'agent' });
 		await crQueries.failRun(run.id, message);
+		await triggerRecommendationRunAutomations(projectId, run.id, 0);
 		throw err;
 	}
 }
@@ -260,6 +263,10 @@ function toExistingRec(r: DBContextRecommendation): ExistingRecommendation {
 		status: r.status,
 		occurrenceCount: r.occurrenceCount,
 	};
+}
+
+function countResolved(actions: ReconcileAction[]): number {
+	return actions.filter((action) => action.kind === 'resolve').length;
 }
 
 async function applyActions(

@@ -1,10 +1,12 @@
 import type Stripe from 'stripe';
 
 import { env } from '../env';
-import { calculateCreditTopUp, CREDIT_TOP_UP_CURRENCY } from '../types/billing';
+import { getCloudBillingPolicy } from '../queries/billing.queries';
+import { calculateCreditTopUp, type CloudBillingPolicy, CREDIT_TOP_UP_CURRENCY } from '../types/billing';
+import { HandlerError } from '../utils/error';
 import { withKeyedLock } from '../utils/keyed-lock';
 import { stripeId } from '../utils/stripe';
-import { getStripeClient } from './stripe.service';
+import { getStripeClient, getStripeConfig } from './stripe.service';
 
 const ORGANIZATION_METADATA_KEY = 'nao_org_id';
 const CHECKOUT_KIND_METADATA_KEY = 'nao_checkout_kind';
@@ -67,7 +69,7 @@ export async function getCreditTopUpPurchase(stripeCheckoutSessionId: string): P
 	}
 	const creditAmountCents = metadataInteger(session, CREDIT_AMOUNT_METADATA_KEY);
 	const walletAmountMicroUsd = metadataInteger(session, WALLET_AMOUNT_METADATA_KEY);
-	const platformFeeCents = metadataInteger(session, PLATFORM_FEE_METADATA_KEY);
+	const platformFeeCents = metadataInteger(session, PLATFORM_FEE_METADATA_KEY, 0);
 	const subtotalAmountCents = creditAmountCents + platformFeeCents;
 	if (
 		walletAmountMicroUsd !== creditAmountCents * MICRO_USD_PER_CENT ||
@@ -97,8 +99,7 @@ export async function getCreditTopUpPurchase(stripeCheckoutSessionId: string): P
 }
 
 export async function validateCreditTopUpConfiguration(): Promise<void> {
-	const creditProductId = configuredCreditProductId();
-	const platformFeeProductId = configuredCreditPlatformFeeProductId();
+	const { credit: creditProductId, platformFee: platformFeeProductId } = getStripeConfig().products;
 	if (creditProductId === platformFeeProductId) {
 		throw new Error('Stripe credit and platform-fee Products must be different');
 	}
@@ -118,7 +119,8 @@ async function createLockedCreditTopUpCheckoutSession(input: {
 	initiatingUserId: string;
 	requestId: string;
 }): Promise<string> {
-	const topUp = calculateCreditTopUp(input.creditAmountCents);
+	const policy = await getCloudBillingPolicy();
+	const topUp = calculateAllowedCreditTopUp(input.creditAmountCents, policy);
 	const metadata = {
 		[ORGANIZATION_METADATA_KEY]: input.organizationId,
 		[CHECKOUT_KIND_METADATA_KEY]: CREDIT_TOP_UP_CHECKOUT_KIND,
@@ -150,7 +152,7 @@ async function createLockedCreditTopUpCheckoutSession(input: {
 				{
 					price_data: {
 						currency: CREDIT_TOP_UP_CURRENCY,
-						product: configuredCreditProductId(),
+						product: getStripeConfig().products.credit,
 						unit_amount: topUp.creditAmountCents,
 					},
 					quantity: 1,
@@ -158,7 +160,7 @@ async function createLockedCreditTopUpCheckoutSession(input: {
 				{
 					price_data: {
 						currency: CREDIT_TOP_UP_CURRENCY,
-						product: configuredCreditPlatformFeeProductId(),
+						product: getStripeConfig().products.platformFee,
 						unit_amount: topUp.platformFeeCents,
 					},
 					quantity: 1,
@@ -171,7 +173,7 @@ async function createLockedCreditTopUpCheckoutSession(input: {
 			payment_intent_data: { metadata },
 			custom_text: {
 				submit: {
-					message: 'Your organization receives the credit amount shown. The separate nao platform fee is 5%.',
+					message: `Your organization receives the credit amount shown. The separate nao platform fee is ${policy.platformFeeBasisPoints / 100}%.`,
 				},
 			},
 			success_url: `${creditsUrl.toString()}?creditCheckout={CHECKOUT_SESSION_ID}`,
@@ -184,6 +186,17 @@ async function createLockedCreditTopUpCheckoutSession(input: {
 		throw new Error('Stripe did not return a Checkout URL');
 	}
 	return session.url;
+}
+
+function calculateAllowedCreditTopUp(creditAmountCents: number, policy: CloudBillingPolicy) {
+	try {
+		return calculateCreditTopUp(creditAmountCents, policy);
+	} catch (error) {
+		if (error instanceof RangeError) {
+			throw new HandlerError('BAD_REQUEST', error.message);
+		}
+		throw error;
+	}
 }
 
 async function reuseOrExpireOpenCreditTopUpSessions(
@@ -245,33 +258,19 @@ function validateCreditTopUpLineItems(
 		).length === 1;
 	if (
 		items.length !== 2 ||
-		!matches(configuredCreditProductId(), creditAmountCents) ||
-		!matches(configuredCreditPlatformFeeProductId(), platformFeeCents)
+		!matches(getStripeConfig().products.credit, creditAmountCents) ||
+		!matches(getStripeConfig().products.platformFee, platformFeeCents)
 	) {
 		throw new Error(`Stripe Checkout Session "${session.id}" has invalid credit top-up line items`);
 	}
 }
 
-function metadataInteger(session: Stripe.Checkout.Session, key: string): number {
+function metadataInteger(session: Stripe.Checkout.Session, key: string, minimum = 1): number {
 	const value = Number(session.metadata?.[key]);
-	if (!Number.isSafeInteger(value) || value <= 0) {
+	if (!Number.isSafeInteger(value) || value < minimum) {
 		throw new Error(`Stripe Checkout Session "${session.id}" has invalid ${key} metadata`);
 	}
 	return value;
-}
-
-function configuredCreditProductId(): string {
-	if (!env.STRIPE_CREDIT_PRODUCT_ID) {
-		throw new Error('STRIPE_CREDIT_PRODUCT_ID is required when cloud billing is enabled');
-	}
-	return env.STRIPE_CREDIT_PRODUCT_ID;
-}
-
-function configuredCreditPlatformFeeProductId(): string {
-	if (!env.STRIPE_CREDIT_PLATFORM_FEE_PRODUCT_ID) {
-		throw new Error('STRIPE_CREDIT_PLATFORM_FEE_PRODUCT_ID is required when cloud billing is enabled');
-	}
-	return env.STRIPE_CREDIT_PLATFORM_FEE_PRODUCT_ID;
 }
 
 function stripeProductId(product: string | Stripe.Product | Stripe.DeletedProduct): string {

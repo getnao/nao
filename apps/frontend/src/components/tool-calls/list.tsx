@@ -3,9 +3,10 @@ import { ToolCallWrapper } from './tool-call-wrapper';
 import { McpTitle } from './mcp-title';
 import type { ToolCallComponentProps } from '.';
 import type { McpTarget } from '@/lib/mcp';
-import { getMcpTarget } from '@/lib/mcp';
+import { getMcpTarget, getMcpToolsLabel } from '@/lib/mcp';
 import { formatBytes } from '@/lib/utils';
 import { useToolCallContext } from '@/contexts/tool-call';
+import { useAppName } from '@/hooks/use-branding';
 
 const getIcon = (type?: string) => {
 	switch (type) {
@@ -18,11 +19,15 @@ const getIcon = (type?: string) => {
 	}
 };
 
-const McpListTitle = ({ target, isSettled }: { target: McpTarget; isSettled: boolean }) => (
-	<McpTitle server={target.server}>
-		{isSettled ? 'Listed' : 'Listing...'} {target.server ? `${target.server} MCP tools` : 'MCP servers'}
-	</McpTitle>
-);
+const McpListTitle = ({ target, isSettled }: { target: McpTarget; isSettled: boolean }) => {
+	const appName = useAppName();
+	return (
+		<McpTitle server={target.server}>
+			{isSettled ? 'Listed' : 'Listing...'}{' '}
+			{target.server ? getMcpToolsLabel(target.server, appName) : 'MCP servers'}
+		</McpTitle>
+	);
+};
 
 export const ListToolCall = ({ toolPart }: ToolCallComponentProps<'list'>) => {
 	const { isSettled } = useToolCallContext();

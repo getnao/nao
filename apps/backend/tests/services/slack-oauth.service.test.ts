@@ -164,6 +164,30 @@ describe('Slack OAuth service', () => {
 		await expect(exchangeSlackOAuthCode('bad-code')).rejects.toThrow('invalid_code');
 	});
 
+	it('rejects Enterprise Grid org-wide installations', async () => {
+		vi.stubGlobal(
+			'fetch',
+			vi.fn().mockResolvedValue(
+				new Response(
+					JSON.stringify({
+						ok: true,
+						access_token: 'xoxb-token',
+						scope: 'chat:write,users:read',
+						bot_user_id: 'B123',
+						team: null,
+						enterprise: { id: 'E123' },
+						is_enterprise_install: true,
+					}),
+					{ status: 200, headers: { 'content-type': 'application/json' } },
+				),
+			),
+		);
+
+		await expect(exchangeSlackOAuthCode('temporary-code')).rejects.toThrow(
+			'Slack Enterprise Grid org-wide installations are not supported.',
+		);
+	});
+
 	it('prevents a workspace from being installed on a second project', async () => {
 		mocks.getByTeamId.mockResolvedValue({ projectId: 'project-2', teamId: TEAM_ID });
 

@@ -1,8 +1,8 @@
-import { ChartStyleContext, DEFAULT_CHART_STYLE } from '@nao/shared';
+import { ChartStyleContext, DEFAULT_CHART_STYLE } from '@nao/shared/chart-style';
 import { storyThemeToCssVars } from '@nao/shared/story-theme';
 import { storyBrandStyles } from '@nao/shared/story-theme-brand-styles';
 import { useEffect, useMemo, useState } from 'react';
-import type { ChartStyle } from '@nao/shared';
+import type { ChartStyle } from '@nao/shared/chart-style';
 import type { StoryTheme, StoryThemePair } from '@nao/shared/story-theme';
 import type { CSSProperties, ReactNode } from 'react';
 

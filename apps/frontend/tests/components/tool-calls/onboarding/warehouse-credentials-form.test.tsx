@@ -4,10 +4,12 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { stubResizeObserver } from '../../../helpers/browser-stubs';
 import type { WarehouseCredentialsFormValues } from '@/components/tool-calls/onboarding/warehouse-credentials';
 import { getWarehouseCredentialsDefaults } from '@/components/tool-calls/onboarding/warehouse-credentials';
 import { WarehouseCredentialsForm } from '@/components/tool-calls/onboarding/warehouse-credentials-form';
 
+stubResizeObserver();
 afterEach(cleanup);
 
 describe('WarehouseCredentialsForm', () => {
@@ -46,6 +48,32 @@ describe('WarehouseCredentialsForm', () => {
 		expect(screen.getByRole('button', { name: /Checking connection/ })).toBeTruthy();
 	});
 
+	it.each(['mssql', 'mysql', 'postgres', 'redshift'] as const)(
+		'shows SSH bastion fields only when enabled for %s',
+		(provider) => {
+			render(
+				<WarehouseCredentialsForm
+					provider={provider}
+					onSubmit={vi.fn()}
+					isValidating={false}
+					isPending={false}
+					error={null}
+				/>,
+			);
+
+			expect(screen.queryByLabelText('Bastion Host')).toBeNull();
+
+			fireEvent.click(screen.getByRole('switch', { name: 'Connect through an SSH bastion' }));
+
+			expect(screen.getByLabelText('Bastion Host')).toBeTruthy();
+			expect((screen.getByLabelText('Bastion Port') as HTMLInputElement).value).toBe('22');
+			expect(screen.getByLabelText('SSH Username')).toBeTruthy();
+			expect(screen.getByLabelText('SSH Private Key')).toBeTruthy();
+			expect((screen.getByLabelText(/Bastion Host Key/) as HTMLInputElement).required).toBe(true);
+			expect(screen.getByText("The bastion's public SSH host key")).toBeTruthy();
+		},
+	);
+
 	it('submits a Snowflake private key after switching authentication', async () => {
 		const onSubmit = vi.fn().mockResolvedValue(undefined);
 		const { container } = render(
@@ -60,7 +88,9 @@ describe('WarehouseCredentialsForm', () => {
 
 		fireEvent.change(screen.getByLabelText(/^Password/), { target: { value: 'secret' } });
 		fireEvent.change(screen.getByLabelText(/^Password/), { target: { value: '' } });
-		await screen.findByText('Required');
+		const passwordError = await screen.findByText('Required');
+		expect(passwordError.parentElement?.querySelector('label')?.textContent).toBe('Password');
+		expect(screen.getByLabelText(/^Password/).getAttribute('aria-invalid')).toBe('true');
 		fireEvent.change(container.querySelector('select') as HTMLSelectElement, {
 			target: { value: 'private_key' },
 		});
@@ -95,6 +125,7 @@ describe('WarehouseCredentialsForm', () => {
 		);
 
 		expect(screen.getByLabelText(/Programmatic Access Token/)).toBeTruthy();
+		expect(screen.getByLabelText(/^Role/)).toBeTruthy();
 		expect(screen.queryByLabelText(/^Private Key$/)).toBeNull();
 		expect(screen.queryByLabelText(/^Password/)).toBeNull();
 	});

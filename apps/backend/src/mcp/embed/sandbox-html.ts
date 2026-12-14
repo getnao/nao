@@ -5,7 +5,6 @@ import type { QueryDataMap } from '../../utils/story-download';
 import { generateStoryHtml } from '../../utils/story-html';
 import { backfillMissingQueryDataForSandbox } from '../../utils/story-query-data';
 import { storyEmbedUrls } from '../urls';
-import { MAX_SANDBOX_HTML_CHARS, MAX_SANDBOX_MCP_BYTES } from './embed-payload';
 import { SANDBOX_EMBED_ROOT_STYLES, SANDBOX_ICON_DOWNLOAD, SANDBOX_ICON_EXTERNAL_LINK } from './header';
 
 type StorySandboxHeaderConfig = {
@@ -30,7 +29,7 @@ export async function buildStorySandboxHtml(params: {
 	projectId: string;
 	chatId?: string | null;
 	userId?: string;
-}): Promise<string | null> {
+}): Promise<string> {
 	const [queryData, theme] = await Promise.all([
 		backfillMissingQueryDataForSandbox(params.code, {
 			storyId: params.storyId,
@@ -70,7 +69,7 @@ export async function buildChartSandboxHtml(params: {
 	columns: string[];
 	data: Record<string, unknown>[];
 	naoChatUrl: string | null;
-}): Promise<string | null> {
+}): Promise<string> {
 	const code = `# ${params.title}\n\n${params.chartBlock}`;
 	const queryData: QueryDataMap = {
 		[params.queryId]: { columns: params.columns, data: params.data },
@@ -95,7 +94,7 @@ export async function buildMapSandboxHtml(params: {
 	data: Record<string, unknown>[];
 	naoChatUrl: string | null;
 	customBoundaries?: CustomBoundarySet[];
-}): Promise<string | null> {
+}): Promise<string> {
 	const code = `# ${params.title}\n\n${params.mapBlock}`;
 	const queryData: QueryDataMap = {
 		[params.queryId]: { columns: params.columns, data: params.data },
@@ -292,13 +291,111 @@ function buildChartHeaderActionsJs(config: ChartSandboxHeaderConfig): string {
 	}`;
 }
 
-function finalizeSandboxHtml(html: string, footerScript: string): string | null {
-	const doc = html.replace(/<\/body>\s*<\/html>\s*$/i, `${footerScript}</body></html>`);
-	if (doc.length <= MAX_SANDBOX_HTML_CHARS && Buffer.byteLength(doc, 'utf8') <= MAX_SANDBOX_MCP_BYTES) {
-		return doc;
-	}
-	return null;
+function finalizeSandboxHtml(html: string, footerScript: string): string {
+	return html.replace(/<\/body>\s*<\/html>\s*$/i, `${footerScript}</body></html>`);
 }
+
+/** Lets a self-contained preview tell the nao app shell its height, including custom stories that mount after load. */
+export function withMcpPreviewHeightReporting(html: string): string {
+	const withFooter = finalizeSandboxHtml(html, MCP_PREVIEW_HEIGHT_SCRIPT);
+	return withFooter === html ? `${html}${MCP_PREVIEW_HEIGHT_SCRIPT}` : withFooter;
+}
+
+const MCP_PREVIEW_HEIGHT_SCRIPT = `
+<script>
+(function () {
+	var lastSent = 0;
+	try {
+		var st = document.createElement('style');
+		st.setAttribute('data-nao-mcp-preview-height', '1');
+		st.textContent = '#root{min-height:0 !important}';
+		(document.head || document.documentElement).appendChild(st);
+	} catch (e0) {}
+	function nodeBottom(el, vh) {
+		if (!el || el.nodeType !== 1) return 0;
+		var tag = el.tagName;
+		if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'LINK') return 0;
+		var h = Math.max(el.scrollHeight || 0, el.offsetHeight || 0);
+		if (vh > 80 && Math.abs(h - vh) <= 1) {
+			var nested = 0;
+			var nestedKids = el.children;
+			for (var n = 0; n < nestedKids.length; n++) {
+				nested = Math.max(nested, nodeBottom(nestedKids[n], vh));
+			}
+			return nested;
+		}
+		if (h === 0) return 0;
+		return el.getBoundingClientRect().top + (window.scrollY || 0) + h;
+	}
+	function measureHeight() {
+		var source = document.getElementById('root') || document.body;
+		if (!source) return 0;
+		var vh = window.innerHeight || 0;
+		var max = 0;
+		var kids = source.children;
+		for (var i = 0; i < kids.length; i++) {
+			max = Math.max(max, nodeBottom(kids[i], vh));
+		}
+		if (max === 0) return 0;
+		return Math.ceil(max + 6);
+	}
+	function reportSize() {
+		var h = measureHeight();
+		if (h < 80) return;
+		h = Math.min(h, 8000);
+		if (h === lastSent) return;
+		lastSent = h;
+		if (typeof parent !== 'undefined' && parent !== window) {
+			parent.postMessage({ type: 'nao-embed-size', height: h }, '*');
+		}
+	}
+	function scheduleReports() {
+		reportSize();
+		requestAnimationFrame(function () {
+			reportSize();
+			requestAnimationFrame(reportSize);
+		});
+		[50, 150, 400, 900, 2000, 3500].forEach(function (ms) {
+			setTimeout(reportSize, ms);
+		});
+	}
+	function watchContent() {
+		var source = document.getElementById('root') || document.body;
+		if (!source) return;
+		if (typeof ResizeObserver !== 'undefined') {
+			try {
+				var ro = new ResizeObserver(reportSize);
+				function observeKids() {
+					var kids = source.children;
+					for (var i = 0; i < kids.length; i++) {
+						var el = kids[i];
+						if (el.tagName === 'SCRIPT' || el.tagName === 'STYLE') continue;
+						ro.observe(el);
+					}
+				}
+				observeKids();
+				if (typeof MutationObserver !== 'undefined') {
+					new MutationObserver(function () {
+						observeKids();
+						reportSize();
+					}).observe(source, { childList: true, subtree: true });
+				}
+			} catch (err) {}
+		} else if (typeof MutationObserver !== 'undefined') {
+			try {
+				new MutationObserver(reportSize).observe(source, { childList: true, subtree: true });
+			} catch (err2) {}
+		}
+	}
+	window.addEventListener('load', scheduleReports);
+	watchContent();
+	if (document.fonts && document.fonts.ready) {
+		document.fonts.ready.then(reportSize).catch(function () {});
+	}
+	reportSize();
+})();
+</script>
+`;
 
 function injectMcpEmbedRootStyles(html: string): string {
 	return html.includes('</title>')

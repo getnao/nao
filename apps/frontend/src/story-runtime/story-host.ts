@@ -4,16 +4,19 @@ import {
 	isStoryHostMessage,
 	STORY_HTML_API_GLOBAL,
 	STORY_PRINT_FLAG,
-	STORY_QUERY_ACCESS_DENIED_MESSAGE,
 } from '@nao/shared/story-app';
 import { STORY_THEME_STYLE_ID, storyThemeStyles } from '@nao/shared/story-document';
-import { hasStoryQueryInputs, storyQueryRequestKey, storySqlRequestKey } from '@nao/shared/story-query-inputs';
+import { hasStoryQueryInputs, storySqlRequestKey } from '@nao/shared/story-query-inputs';
+import { isInlineStoryImage } from '@nao/shared/story-image';
+import { randomUUID } from '@nao/shared/utils';
 import { Component, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 
 import { resolveBlockColors } from './story-colors';
+import { readExportedQueryData, readExportedRequest } from './story-export-query';
 import { highlightStoryElement } from './story-highlight';
 import { configureStoryInspector } from './story-inspector';
+import { routeLinkClicks } from './story-links';
 import { initStoryState, readStoryState, writeStoryState } from './story-state';
 import type { StoryModel, StoryModelRequest, StoryModelResult } from '@nao/shared/story-models';
 import type { ErrorInfo, ReactNode } from 'react';
@@ -55,15 +58,13 @@ interface PendingRequest<T> {
 
 const HOST_REPLY_TIMEOUT_MS = 120_000;
 const OFFLINE_MODEL_MESSAGE = 'This copy of the story cannot call models: open it in nao to ask them.';
-const OFFLINE_QUERY_MESSAGE =
-	'This copy of the story only holds the rows it was saved with: open it in nao to filter or query them.';
-
 const pendingQueries = new Map<string, PendingRequest<StoryQueryResult>>();
 const pendingQuerySql = new Map<string, PendingRequest<string>>();
 const pendingChartPlugins = new Map<string, PendingRequest<string>>();
 const pendingMapBoundaries = new Map<string, PendingRequest<StoryMapBoundary>>();
 const pendingModels = new Map<string, PendingRequest<StoryModel[]>>();
 const pendingModelCalls = new Map<string, PendingRequest<StoryModelResult>>();
+const pendingImages = new Map<string, PendingRequest<string>>();
 const pendingNarratives = new Map<string, PendingRequest<StoryNarratives>>();
 const editingListeners = new Set<() => void>();
 const themeListeners = new Set<() => void>();
@@ -88,6 +89,9 @@ export async function bootStory({
 	exportData = embeddedData ?? null;
 	bootStoryState(state);
 	installGlobalErrorReporting();
+	if (!exportData) {
+		routeLinkClicks((url) => send({ type: 'nao-story:open-url', url }));
+	}
 
 	try {
 		if (kind === 'html') {
@@ -129,6 +133,7 @@ function exposeHtmlApi(): void {
 		querySql: requestQuerySql,
 		narratives: requestNarratives,
 		mapBoundary: requestMapBoundary,
+		image: requestImage,
 		theme: getStoryTheme,
 		onTheme: (listener) =>
 			subscribeToTheme(() => {
@@ -150,9 +155,7 @@ export function requestQueryData(
 ): Promise<StoryQueryResult> {
 	const inputs = { filters, params };
 	if (exportData) {
-		return hasStoryQueryInputs(inputs)
-			? readExportedRequest(exportData, storyQueryRequestKey(queryId, inputs))
-			: readExportedQuery(exportData, queryId);
+		return readExportedQueryData(exportData, queryId, inputs);
 	}
 	return awaitReply(pendingQueries, (requestId) => ({
 		type: 'nao-story:query',
@@ -299,6 +302,17 @@ export function requestMapBoundary(key: string): Promise<StoryMapBoundary> {
 	return awaitReply(pendingMapBoundaries, (requestId) => ({ type: 'nao-story:map-boundary', requestId, key }));
 }
 
+/** The frame cannot reach any image host, so the host reads the image and answers with a `data:` URL. */
+export function requestImage(src: string): Promise<string> {
+	if (isInlineStoryImage(src)) {
+		return Promise.resolve(src);
+	}
+	if (exportData) {
+		return readExportedImage(exportData, src);
+	}
+	return awaitReply(pendingImages, (requestId) => ({ type: 'nao-story:image', requestId, src }));
+}
+
 window.addEventListener('message', (event: MessageEvent<unknown>) => {
 	const isConnect =
 		event.source === window.parent &&
@@ -384,6 +398,14 @@ function handleHostMessage(message: unknown): void {
 	}
 	if (message.type === 'nao-story:map-boundary-result' || message.type === 'nao-story:map-boundary-error') {
 		settleMapBoundary(message);
+		return;
+	}
+	if (message.type === 'nao-story:image-result') {
+		resolvePending(pendingImages, message.requestId, message.dataUri);
+		return;
+	}
+	if (message.type === 'nao-story:image-error') {
+		rejectPending(pendingImages, message.requestId, message.message);
 		return;
 	}
 	const pending = pendingQueries.get(message.requestId);
@@ -472,7 +494,7 @@ function awaitReply<T>(
 	pending: Map<string, PendingRequest<T>>,
 	buildMessage: (requestId: string) => StoryFrameMessage,
 ): Promise<T> {
-	const requestId = crypto.randomUUID();
+	const requestId = randomUUID();
 	return new Promise<T>((resolve, reject) => {
 		const timeout = window.setTimeout(() => {
 			pending.delete(requestId);
@@ -517,19 +539,6 @@ function send(message: StoryFrameMessage): void {
 	}
 }
 
-function readExportedQuery(data: StoryExportData, queryId: string): Promise<StoryQueryResult> {
-	const result = data.queries[queryId];
-	if (!result) {
-		return Promise.reject(new Error(`Query ${queryId} is not part of this export.`));
-	}
-	return result.accessDenied ? Promise.reject(new Error(STORY_QUERY_ACCESS_DENIED_MESSAGE)) : Promise.resolve(result);
-}
-
-function readExportedRequest(data: StoryExportData, requestKey: string): Promise<StoryQueryResult> {
-	const result = data.requests?.[requestKey];
-	return result ? Promise.resolve(result) : Promise.reject(new Error(OFFLINE_QUERY_MESSAGE));
-}
-
 function readExportedChartPlugin(data: StoryExportData, chartType: string): Promise<string> {
 	const source = data.chartPlugins?.[chartType];
 	return source !== undefined
@@ -544,6 +553,13 @@ function readExportedMapBoundary(data: StoryExportData, key: string): Promise<St
 		: Promise.reject(
 				new Error(`Map boundary "${key}" is not part of this download. It may be too large to include.`),
 			);
+}
+
+function readExportedImage(data: StoryExportData, src: string): Promise<string> {
+	const dataUri = data.images?.[src];
+	return dataUri !== undefined
+		? Promise.resolve(dataUri)
+		: Promise.reject(new Error('This image is not part of this export.'));
 }
 
 function toJsonSafe<T>(value: T): T {

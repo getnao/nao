@@ -7,13 +7,15 @@ import { Expandable } from '@/components/ui/expandable';
 import { AssistantReasoning } from '@/components/chat-messages/assistant-reasoning';
 import { useChatView } from '@/contexts/chat-view';
 import { isToolSettled, isReasoningPart } from '@/lib/ai';
-import { isMcpCallPart } from '@/lib/mcp';
+import { getMcpToolsLabel, isMcpCallPart } from '@/lib/mcp';
 import { getToolCallIds, useExpandOnToolCallReveal } from '@/hooks/use-tool-call-reveal';
+import { useAppName } from '@/hooks/use-branding';
 
 export const McpToolCallsSubGroup = ({ group, isSettled }: { group: McpSubGroupPart; isSettled: boolean }) => {
 	const isLoading = !isSettled && group.parts.some((part) => !isReasoningPart(part) && !isToolSettled(part));
 	const hasError = group.parts.some((part) => !isReasoningPart(part) && part.state === 'output-error');
 	const { expandOnError } = useChatView();
+	const appName = useAppName();
 	const [isExpanded, setIsExpanded] = useState(isLoading || (expandOnError && hasError));
 
 	useEffect(() => {
@@ -27,6 +29,7 @@ export const McpToolCallsSubGroup = ({ group, isSettled }: { group: McpSubGroupP
 	const hasMcpCall = group.parts.some(isMcpCallPart);
 	const titleText = getTitleText({
 		server: group.server,
+		appName,
 		isLoading,
 		hasMcpCall,
 		errorCount: getErrorCount(group.parts),
@@ -58,18 +61,19 @@ export const McpToolCallsSubGroup = ({ group, isSettled }: { group: McpSubGroupP
 
 const getTitleText = ({
 	server,
+	appName,
 	isLoading,
 	hasMcpCall,
 	errorCount,
 }: {
 	server: string;
+	appName: string;
 	isLoading: boolean;
 	hasMcpCall: boolean;
 	errorCount: number;
 }) => {
-	const title = hasMcpCall
-		? `${isLoading ? 'Using' : 'Used'} ${server} MCP`
-		: `${isLoading ? 'Exploring' : 'Explored'} ${server} MCP tools`;
+	const verb = hasMcpCall ? (isLoading ? 'Using' : 'Used') : isLoading ? 'Exploring' : 'Explored';
+	const title = `${verb} ${getMcpToolsLabel(server, appName)}`;
 
 	if (!errorCount) {
 		return title;

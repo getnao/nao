@@ -37,4 +37,34 @@ describe('display chart custom types', () => {
 		expect(resolveShowDataLabels('horizontal_bar_100', true)).toBe(true);
 		expect(resolveShowDataLabels('bar', true)).toBe(true);
 	});
+
+	it.each([
+		['', false],
+		['>table</table', false],
+		['bar', true],
+		['table', true],
+		['bubble', true],
+	])('validates display type %j as %s', (type, expected) => {
+		expect(displayChart.isValidDisplayType(type)).toBe(expected);
+	});
+});
+
+describe('display chart height', () => {
+	it('preserves an explicitly requested chart height', () => {
+		expect(displayChart.InputSchema.parse({ ...chartInput, height: 500 })).toMatchObject({ height: 500 });
+	});
+
+	it.each([199, 200.5, 2001])('rejects an invalid chart height of %s', (height) => {
+		expect(displayChart.InputSchema.safeParse({ ...chartInput, height }).success).toBe(false);
+	});
+
+	it.each([
+		[120, 200],
+		[300.5, 301],
+		[999999, 2000],
+		[Number.NaN, 200],
+		[Number.POSITIVE_INFINITY, 200],
+	])('clamps chart height %s to %s', (input, expected) => {
+		expect(displayChart.clampChartHeight(input)).toBe(expected);
+	});
 });

@@ -1,14 +1,14 @@
 import { extractStoryReferenceIds, extractStoryReferenceTags } from '@nao/shared';
 import { isQueryResultPart } from '@nao/shared/execute-sql-parts';
-import { getMessageDocuments } from './ai';
+import { getMessageDocuments, isToolUIPart } from './ai';
 import { areStoriesEqual, findStories } from './story.utils';
 import type { UIMessage, UIMessagePart } from '@nao/backend/chat';
+import type { ChatPanelSection } from '@nao/shared/types';
 import type { StorySummary } from './story.utils';
 
 export interface FileArtifact {
 	path: string;
 	filename: string;
-	mediaType: string;
 }
 
 export interface QueryArtifact {
@@ -33,6 +33,9 @@ export interface ChatArtifacts {
 }
 
 type MessageArtifacts = Omit<ChatArtifacts, 'stories'>;
+
+/** Where the agent saves the user's files; it also writes story files, which the stories section covers. */
+const STORAGE_PATH_PREFIX = '/home/';
 
 const artifactsByMessages = new WeakMap<UIMessage[], ChatArtifacts>();
 const artifactsByMessage = new WeakMap<UIMessage, MessageArtifacts>();
@@ -69,8 +72,28 @@ export function findQueryToolCallId(messages: UIMessage[], queryId: string): str
 	return collectChatArtifacts(messages).queries.find((query) => query.id === queryId)?.toolCallId;
 }
 
-export function countChatArtifacts(artifacts: ChatArtifacts, includeQueries: boolean): number {
-	return artifacts.stories.length + artifacts.files.length + (includeQueries ? artifacts.queries.length : 0);
+/** The latest agent edit of a file, which changes whenever its contents do. */
+export function findLatestFileEditId(messages: UIMessage[], path: string): string | undefined {
+	let latestEditId: string | undefined;
+	for (const message of messages) {
+		for (const part of message.parts) {
+			if (isToolUIPart(part) && listSavedPaths(part).includes(path)) {
+				latestEditId = part.toolCallId;
+			}
+		}
+	}
+	return latestEditId;
+}
+
+export function countChatArtifacts(artifacts: ChatArtifacts, sections: readonly ChatPanelSection[]): number {
+	const counts: Record<ChatPanelSection, number> = {
+		stories: artifacts.stories.length,
+		queries: artifacts.queries.length,
+		files: artifacts.files.length,
+		contextWindow: 0,
+		budget: 0,
+	};
+	return sections.reduce((total, section) => total + counts[section], 0);
 }
 
 export function areChatArtifactsEqual(left: ChatArtifacts, right: ChatArtifacts): boolean {
@@ -95,7 +118,7 @@ function getMessageArtifacts(message: UIMessage): MessageArtifacts {
 	}
 	const artifacts: MessageArtifacts = {
 		mentionedStories: listMentionedStories(message),
-		files: message.role === 'user' ? getMessageDocuments(message) : [],
+		files: message.role === 'user' ? listUploadedFiles(message) : listWrittenFiles(message),
 		queries: message.parts.map(toQueryArtifact).filter((query) => query !== undefined),
 	};
 	artifactsByMessage.set(message, artifacts);
@@ -111,6 +134,28 @@ function listMentionedStories(message: UIMessage): MentionedStoryArtifact[] {
 			? extractStoryReferenceIds(part.text).map((storyId) => ({ storyId, title: undefined }))
 			: extractStoryReferenceTags(part.text);
 	});
+}
+
+function listUploadedFiles(message: UIMessage): FileArtifact[] {
+	return getMessageDocuments(message).map(({ path, filename }) => ({ path, filename }));
+}
+
+function listWrittenFiles(message: UIMessage): FileArtifact[] {
+	return message.parts
+		.flatMap(listSavedPaths)
+		.filter((path) => path.startsWith(STORAGE_PATH_PREFIX))
+		.map((path) => ({ path, filename: path.split('/').pop() ?? path }));
+}
+
+/** The files a finished tool call created or changed. */
+function listSavedPaths(part: UIMessagePart): string[] {
+	if (part.type === 'tool-write' || part.type === 'tool-str_replace') {
+		return part.state === 'output-available' && part.output ? [part.output.path] : [];
+	}
+	if (part.type === 'tool-execute_sandboxed_code') {
+		return part.state === 'output-available' ? (part.output?.saved_files ?? []) : [];
+	}
+	return [];
 }
 
 /** In order of first reference; the agent's title wins over a mention, which has none. */

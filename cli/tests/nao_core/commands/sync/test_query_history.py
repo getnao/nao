@@ -3,7 +3,6 @@
 from unittest.mock import patch
 
 from nao_core.commands.sync.providers.databases.query_history import (
-    TableUsageStats,
     compute_table_usage,
     extract_join_pairs,
     extract_table_references,
@@ -216,21 +215,3 @@ class TestComputeTableUsage:
         assert len(stats["schema1.users"].top_queries) > 0
         top_sql, top_count = stats["schema1.users"].top_queries[0]
         assert top_count == 5
-
-    def test_returns_empty_stats_for_all_selected_tables(self):
-        stats = compute_table_usage(
-            [],
-            [("s1", "t1"), ("s2", "t2")],
-        )
-        assert "s1.t1" in stats
-        assert "s2.t2" in stats
-        assert stats["s1.t1"].usage_count == 0
-        assert stats["s2.t2"].usage_count == 0
-
-
-class TestTableUsageStats:
-    def test_default_values(self):
-        stats = TableUsageStats()
-        assert stats.usage_count == 0
-        assert stats.common_joins == []
-        assert stats.top_queries == []

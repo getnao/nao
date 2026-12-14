@@ -29,7 +29,7 @@ import { trpc } from '@/main';
  * Picks which changes runs test against production: the user's File Explorer changes, on whichever branch of the
  * context repository the File Explorer shows, or a branch of a repository that `nao sync` copies into the context.
  */
-export function TestUpstreamPicker({ disabled }: { disabled?: boolean }) {
+export function TestUpstreamPicker() {
 	const repos = useQuery(trpc.testRun.listUpstreamRepos.queryOptions());
 	const [source, setSource] = useUpstreamTestSource();
 	const [isOpen, setIsOpen] = useState(false);
@@ -55,7 +55,6 @@ export function TestUpstreamPicker({ disabled }: { disabled?: boolean }) {
 					size='pill'
 					variant='secondary'
 					className='max-w-56'
-					disabled={disabled}
 					aria-label='Changes to test against production'
 				>
 					{source ? <GitBranch className='size-3.5' /> : <FilePen className='size-3.5' />}

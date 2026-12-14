@@ -387,9 +387,3 @@ def test_sync_places_a_blogpost_under_blog(tmp_path: Path):
         provider.sync([cloud_config(pages=["100"])], tmp_path)
 
     assert (tmp_path / "space=ENG" / "blog" / "release-100.md").exists()
-
-
-def test_sync_reports_nothing_to_sync_without_config(tmp_path: Path):
-    result = ConfluenceSyncProvider().sync([], tmp_path)
-
-    assert result.items_synced == 0

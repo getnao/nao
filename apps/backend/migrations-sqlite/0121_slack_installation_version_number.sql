@@ -1,1 +1,0 @@
-ALTER TABLE `project_slack_installation` ADD `installation_version` integer DEFAULT 1 NOT NULL;

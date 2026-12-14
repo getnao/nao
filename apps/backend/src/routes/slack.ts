@@ -53,8 +53,14 @@ export const slackRoutes = async (app: App) => {
 		}
 
 		const event = asRecord(slackBody.event);
+		const revokedTokens = asRecord(event?.tokens);
+		const revokedBotUserIds = revokedTokens?.bot;
+		const botTokenRevoked =
+			event?.type === 'tokens_revoked' &&
+			Array.isArray(revokedBotUserIds) &&
+			revokedBotUserIds.includes(installation.botUserId);
 
-		if (event?.type === 'app_uninstalled') {
+		if (event?.type === 'app_uninstalled' || botTokenRevoked) {
 			const eventTime = slackBody.event_time;
 
 			if (typeof eventTime !== 'number' || eventTime * 1000 <= installation.updatedAt.getTime()) {

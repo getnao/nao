@@ -4,6 +4,7 @@ import type { inferRouterOutputs } from '@trpc/server';
 import type { ComponentType } from 'react';
 
 import type { TrpcRouter } from '@nao/backend/trpc';
+import type { IntegrationId } from '@/lib/settings-search-params';
 import DiscordIcon from '@/components/icons/discord.svg';
 import MattermostIcon from '@/components/icons/mattermost.svg';
 import TeamsIcon from '@/components/icons/microsoft-teams.svg';
@@ -15,8 +16,6 @@ import { trpc } from '@/main';
 
 export const integrationIds = ['slack', 'teams', 'telegram', 'whatsapp', 'mattermost', 'discord'] as const;
 export const SLACK_OAUTH_CONNECTED_STORAGE_KEY = 'nao:slack-oauth-connected';
-
-export type IntegrationId = (typeof integrationIds)[number];
 
 interface IntegrationMetadata {
 	id: IntegrationId;
@@ -134,10 +133,6 @@ export function useIntegrationStatuses(): Record<IntegrationId, IntegrationStatu
 						: 'Chat with nao from Discord',
 		},
 	};
-}
-
-export function isIntegrationId(value: unknown): value is IntegrationId {
-	return typeof value === 'string' && integrationIds.some((integrationId) => integrationId === value);
 }
 
 function getSlackSummary(

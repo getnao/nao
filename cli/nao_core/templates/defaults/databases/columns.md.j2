@@ -34,9 +34,9 @@ _No description available._
 ## Columns ({{ columns | length }})
 
 {% for col in columns %}
-- {{ col.name }} ({{ col.type }}{% if col.default_kind and col.default_expression %}, {{ col.default_kind }} {{ col.default_expression | truncate_middle(256) }}{% endif %}{% if col.description %}, "{{ col.description | truncate_middle(256) }}"{% endif %})
+- {{ col.name }} ({{ col.type }}{% if col.default_kind and col.default_expression %}, {{ col.default_kind }} {{ col.default_expression | one_line | truncate_middle(256) }}{% endif %}{% if col.description %}, "{{ col.description | one_line | truncate_middle(256) }}"{% endif %})
 {% for field in col.fields or [] %}
-  - {{ field.path }} ({{ field.type }}, "{{ field.description | truncate_middle(256) }}")
+  - {{ field.path }} ({{ field.type }}, "{{ field.description | one_line | truncate_middle(256) }}")
 {% endfor %}
 {% endfor %}
 

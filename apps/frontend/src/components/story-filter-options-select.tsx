@@ -91,7 +91,7 @@ export function StoryFilterOptionsSelect({
 				</Button>
 			</PopoverTrigger>
 			<PopoverContent className='w-64 p-0' align='start'>
-				<Command shouldFilter={false}>
+				<Command shouldFilter={false} className='bg-transparent'>
 					<CommandInput value={search} onValueChange={setSearch} placeholder={`Search ${filter.label}…`} />
 					{isMulti && (
 						<MultiSelectActions

@@ -7,6 +7,7 @@ import { env } from '../env';
 import * as projectSlackConfigQueries from '../queries/project-slack-config.queries';
 import * as projectSlackInstallationQueries from '../queries/project-slack-installation.queries';
 import { claimOnce } from '../utils/keyed-lock';
+import { logger, serializeError } from '../utils/logger';
 import { slackService } from './slack';
 
 const SLACK_OAUTH_STATE_TTL_MS = 10 * 60_000;
@@ -70,16 +71,19 @@ const slackOAuthAccessResponseSchema = z.discriminatedUnion('ok', [
 		access_token: z.string().min(1),
 		scope: z.string(),
 		bot_user_id: z.string().min(1),
-		team: z.object({
-			id: z.string().min(1),
-			name: z.string().min(1),
-		}),
+		team: z
+			.object({
+				id: z.string().min(1),
+				name: z.string().min(1),
+			})
+			.nullable(),
 		enterprise: z
 			.object({
 				id: z.string().min(1),
 			})
 			.nullable()
 			.optional(),
+		is_enterprise_install: z.boolean().optional(),
 	}),
 	z.object({
 		ok: z.literal(false),
@@ -231,6 +235,10 @@ export async function exchangeSlackOAuthCode(code: string): Promise<SlackOAuthAc
 		throw new Error(`Slack OAuth failed: ${parsedResponse.data.error}`);
 	}
 
+	if (parsedResponse.data.is_enterprise_install || !parsedResponse.data.team) {
+		throw new Error('Slack Enterprise Grid org-wide installations are not supported.');
+	}
+
 	return {
 		teamId: parsedResponse.data.team.id,
 		teamName: parsedResponse.data.team.name,
@@ -246,34 +254,46 @@ export async function disconnectSlackWorkspace(projectId: string): Promise<void>
 	if (!installation) {
 		return;
 	}
-	const clientId = env.CLOUD_SLACK_OAUTH_CLIENT_ID;
-	const clientSecret = env.CLOUD_SLACK_OAUTH_CLIENT_SECRET;
-	if (!clientId || !clientSecret) {
-		throw new Error('Slack OAuth is not configured.');
-	}
-	const response = await fetch('https://slack.com/api/apps.uninstall', {
-		method: 'POST',
-		headers: {
-			Authorization: `Bearer ${installation.encryptedBotToken}`,
-			'Content-Type': 'application/x-www-form-urlencoded',
-		},
-		body: new URLSearchParams({
-			client_id: clientId,
-			client_secret: clientSecret,
-		}),
-		signal: AbortSignal.timeout(SLACK_OAUTH_REQUEST_TIMEOUT_MS),
-	});
-	const body = await response.json().catch(() => null);
-	const parsedResponse = slackUninstallResponseSchema.safeParse(body);
-	const uninstallSucceeded = response.ok && parsedResponse.success && parsedResponse.data.ok;
-	const alreadyDisconnected =
-		parsedResponse.success &&
-		!parsedResponse.data.ok &&
-		parsedResponse.data.error !== undefined &&
-		SLACK_ALREADY_DISCONNECTED_ERRORS.has(parsedResponse.data.error);
+	try {
+		const clientId = env.CLOUD_SLACK_OAUTH_CLIENT_ID;
+		const clientSecret = env.CLOUD_SLACK_OAUTH_CLIENT_SECRET;
+		if (!clientId || !clientSecret) {
+			throw new Error('Slack OAuth is not configured.');
+		}
+		const response = await fetch('https://slack.com/api/apps.uninstall', {
+			method: 'POST',
+			headers: {
+				Authorization: `Bearer ${installation.encryptedBotToken}`,
+				'Content-Type': 'application/x-www-form-urlencoded',
+			},
+			body: new URLSearchParams({
+				client_id: clientId,
+				client_secret: clientSecret,
+			}),
+			signal: AbortSignal.timeout(SLACK_OAUTH_REQUEST_TIMEOUT_MS),
+		});
+		const body = await response.json().catch(() => null);
+		const parsedResponse = slackUninstallResponseSchema.safeParse(body);
+		const uninstallSucceeded = response.ok && parsedResponse.success && parsedResponse.data.ok;
+		const alreadyDisconnected =
+			parsedResponse.success &&
+			!parsedResponse.data.ok &&
+			parsedResponse.data.error !== undefined &&
+			SLACK_ALREADY_DISCONNECTED_ERRORS.has(parsedResponse.data.error);
 
-	if (!uninstallSucceeded && !alreadyDisconnected) {
-		throw new Error('Slack app could not be uninstalled.');
+		if (!uninstallSucceeded && !alreadyDisconnected) {
+			throw new Error(
+				parsedResponse.success && !parsedResponse.data.ok
+					? `Slack app uninstall failed: ${parsedResponse.data.error ?? 'unknown error'}`
+					: `Slack app uninstall returned HTTP ${response.status}`,
+			);
+		}
+	} catch (error) {
+		logger.warn('Could not uninstall Slack app; removing the local installation anyway', {
+			source: 'system',
+			projectId,
+			context: { error: serializeError(error) },
+		});
 	}
 
 	await slackService.stopProject(projectId);

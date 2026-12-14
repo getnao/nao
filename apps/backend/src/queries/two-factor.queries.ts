@@ -2,6 +2,7 @@ import { and, eq, like } from 'drizzle-orm';
 
 import s from '../db/abstractSchema';
 import { db } from '../db/db';
+import { runStepsInTransaction, write } from '../db/query-steps';
 
 const TRUSTED_DEVICE_IDENTIFIER_PREFIX = 'trust-device-';
 
@@ -53,17 +54,20 @@ export const updateOrganizationPolicy = async (orgId: string, policy: Organizati
 
 /** Removes the user's second factor and every device they trusted to skip it. */
 export const resetUserTwoFactor = async (userId: string): Promise<void> => {
-	await db.transaction(async (tx) => {
-		await tx.delete(s.twoFactor).where(eq(s.twoFactor.userId, userId)).execute();
-		await tx.update(s.user).set({ twoFactorEnabled: false }).where(eq(s.user.id, userId)).execute();
-		await tx
-			.delete(s.verification)
-			.where(
-				and(
-					eq(s.verification.value, userId),
-					like(s.verification.identifier, `${TRUSTED_DEVICE_IDENTIFIER_PREFIX}%`),
+	await runStepsInTransaction(function* () {
+		yield* write((executor) => executor.delete(s.twoFactor).where(eq(s.twoFactor.userId, userId)));
+		yield* write((executor) =>
+			executor.update(s.user).set({ twoFactorEnabled: false }).where(eq(s.user.id, userId)),
+		);
+		yield* write((executor) =>
+			executor
+				.delete(s.verification)
+				.where(
+					and(
+						eq(s.verification.value, userId),
+						like(s.verification.identifier, `${TRUSTED_DEVICE_IDENTIFIER_PREFIX}%`),
+					),
 				),
-			)
-			.execute();
+		);
 	});
 };

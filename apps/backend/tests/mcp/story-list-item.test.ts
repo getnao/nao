@@ -32,6 +32,7 @@ describe('list_stories output mapping', () => {
 		const item = toStoryListItem(buildStoryRow(), {
 			url: 'http://localhost:5005/stories/story-1',
 			chatUrl: null,
+			access: 'own',
 		});
 
 		expect(item.createdAt).toBe('2024-01-01T00:00:00.000Z');
@@ -43,6 +44,7 @@ describe('list_stories output mapping', () => {
 		const item = toStoryListItem(buildStoryRow({ archivedAt: new Date('2024-02-01T00:00:00.000Z') }), {
 			url: 'http://localhost:5005/stories/story-1',
 			chatUrl: 'http://localhost:5005/chats/chat-1',
+			access: 'shared',
 		});
 
 		expect(item.archived).toBe(true);
@@ -54,6 +56,7 @@ describe('list_stories output mapping', () => {
 		const item = toStoryListItem(buildStoryRow({ format: 'custom' }), {
 			url: 'http://localhost:5005/stories/story-1',
 			chatUrl: null,
+			access: 'own',
 		});
 
 		expect(item.format).toBe('custom');

@@ -50,7 +50,7 @@ export function SubagentReplayPanel({ chatId, toolCallId, origin, onBackToChat }
 					This subagent run is not part of the conversation.
 				</div>
 			) : (
-				<ChatViewProvider expandOnError={true}>
+				<ChatViewProvider expandOnError={true} toolCallDensity='compact'>
 					<ChatIdContext.Provider value={chatId}>
 						<ReadonlyAgentMessagesProvider messages={messages} chatId={chatId}>
 							<SubagentConversationBody part={part} isSettled={true} />

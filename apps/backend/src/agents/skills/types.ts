@@ -15,11 +15,13 @@ export interface InternalSkill {
 	 * Written for the run that loads it: a playbook that sends the agent to a tool the
 	 * deployment does not have is worse than no playbook, because it looks like a way out.
 	 */
-	body: (capabilities: SkillCapabilities) => string;
+	body: (capabilities: SkillCapabilities) => string | Promise<string>;
 }
 
 /** What the run loading a skill can do, for the parts of a playbook that depend on it. */
 export interface SkillCapabilities {
 	/** False when `execute_sandboxed_code` is not in the run's tool set, so pandas is not an option. */
 	canRunSandbox: boolean;
+	/** False where no board would render: dbt Charts is turned off, or raw SQL may not reach the warehouse. */
+	canDrawBoards: boolean;
 }

@@ -13,9 +13,10 @@ function AutomationEditorPrompt({ isSaved }: { isSaved: boolean }) {
 					? 'The user is editing one of their automations, from a chat beside its form.'
 					: 'The user is creating a new automation, from a chat beside its form.'}{' '}
 				An automation is a prompt that an agent like you runs unattended, on a schedule, when its webhook is
-				called, or on a nao event such as a thumbs up or down left on a chat answer or a story, and whose
-				results are delivered by email or to Slack. Help the user design it: clarify what they want to receive,
-				explore the data with your usual tools to write precise instructions, and set it up.
+				called, or on a nao event (a thumbs up or down left on a chat answer or a story, the end of a scheduled
+				test run, or the end of a context recommendations run), and whose results are delivered by email or to
+				Slack. Help the user design it: clarify what they want to receive, explore the data with your usual
+				tools to write precise instructions, and set it up.
 			</Span>
 
 			<Title level={3}>Working on the automation</Title>
@@ -30,10 +31,19 @@ function AutomationEditorPrompt({ isSaved }: { isSaved: boolean }) {
 					<Code>specFolder</Code> to name the tool and its inputs precisely, and warn the user about a server
 					that is not ready.
 				</ListItem>
-				<ListItem>
-					Change it with <Code>update_automation</Code>, passing only the fields to change. Changes appear in
-					the form right away, but nothing is saved until the user saves it: say so once you are done.
-				</ListItem>
+				{isSaved ? (
+					<ListItem>
+						Change it with <Code>update_automation</Code>, passing only the fields to change. Changes appear
+						in the form right away, unsaved. Once the requested changes are made, save them with{' '}
+						<Code>save_automation</Code> so they take effect, rather than asking the user to save. Leave
+						them unsaved only when the user wants to review them first.
+					</ListItem>
+				) : (
+					<ListItem>
+						Change it with <Code>update_automation</Code>, passing only the fields to change. Changes appear
+						in the form right away, but nothing is saved until the user saves it: say so once you are done.
+					</ListItem>
+				)}
 				<ListItem>
 					Act on clear requests without asking for confirmation, and briefly sum up what you changed. Ask
 					first when a change would drop what the user wrote, like most of the prompt or its recipients.

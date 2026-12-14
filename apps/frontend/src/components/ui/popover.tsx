@@ -16,6 +16,10 @@ function PopoverAnchor({ ...props }: React.ComponentProps<typeof PopoverPrimitiv
 	return <PopoverPrimitive.Anchor data-slot='popover-anchor' {...props} />;
 }
 
+function PopoverArrow({ ...props }: React.ComponentProps<typeof PopoverPrimitive.Arrow>) {
+	return <PopoverPrimitive.Arrow data-slot='popover-arrow' {...props} />;
+}
+
 function PopoverContent({
 	className,
 	align = 'center',
@@ -38,4 +42,4 @@ function PopoverContent({
 	);
 }
 
-export { Popover, PopoverTrigger, PopoverContent, PopoverAnchor };
+export { Popover, PopoverTrigger, PopoverContent, PopoverAnchor, PopoverArrow };

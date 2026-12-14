@@ -5,16 +5,28 @@ import {
 	type AutomationDraftUpdate,
 	type AutomationDraftUpdateResult,
 	listAutomationDraftUpdateFields,
+	SAVE_AUTOMATION_TOOL_NAME,
 	UPDATE_AUTOMATION_TOOL_NAME,
 } from '@nao/shared/automation-draft';
 import { formatSlackChannels, getSlackChannelsSaveError, parseSlackChannels } from '@nao/shared/slack-channels';
-import { type AutomationFeedbackTrigger, FEEDBACK_SOURCES, FEEDBACK_VOTES } from '@nao/shared/types';
+import {
+	type AutomationEventTriggers,
+	type AutomationFeedbackTrigger,
+	type AutomationRunOutcomeTrigger,
+	FEEDBACK_SOURCES,
+	FEEDBACK_VOTES,
+	RUN_OUTCOMES,
+	type RunOutcome,
+	type UserRole,
+} from '@nao/shared/types';
 import { CronExpressionParser } from 'cron-parser';
 import { z } from 'zod/v4';
 
 import * as automationQueries from '../queries/automation.queries';
 import type { ToolContext } from '../types/tools';
 import { createTool } from '../utils/tools';
+import { toAutomationSettings } from './automation.service';
+import { type EditedAutomation, saveAutomationDraft } from './automation-editor.service';
 import { mcpService } from './mcp';
 
 const UPCOMING_RUN_COUNT = 3;
@@ -24,21 +36,32 @@ export interface UpdateAutomationOutput extends AutomationDraftUpdateResult {
 	automation: AutomationSummary;
 }
 
-interface AutomationSummary {
+interface SaveAutomationOutput {
+	automation: AutomationDescription;
+}
+
+interface AutomationSummary extends AutomationDescription {
 	isSaved: boolean;
+	mcp: AutomationMcpDefinition;
+	missingBeforeSave: string[];
+}
+
+export interface AutomationDescription {
 	title: string;
 	prompt: string;
 	schedule: ScheduleSummary | null;
 	webhookEnabled: boolean;
-	naoEvents: { feedback: Pick<AutomationFeedbackTrigger, 'votes' | 'sources'> | null };
+	naoEvents: {
+		feedback: Pick<AutomationFeedbackTrigger, 'votes' | 'sources'> | null;
+		test_run: { outcomes: RunOutcome[] } | null;
+		recommendation_run: { outcomes: RunOutcome[] } | null;
+	};
 	delivery: {
 		email: { enabled: boolean; recipients: string[]; subject: string | null } | null;
 		slack: { enabled: boolean; channels: string[] } | null;
 		github: { enabled: boolean; repositories: string[] } | null;
 	};
 	model: string;
-	mcp: AutomationMcpDefinition;
-	missingBeforeSave: string[];
 }
 
 interface AutomationMcpDefinition {
@@ -82,7 +105,16 @@ const scheduleSchema = z.object({
 		.describe('Short human label shown in the app, e.g. "Every Monday at 9am".'),
 });
 
-const updateAutomationInputSchema = z.object({
+const runOutcomeTriggerSchema = z.object({
+	enabled: z.boolean().describe('False removes the trigger.'),
+	outcomes: z
+		.array(z.enum(RUN_OUTCOMES))
+		.min(1)
+		.optional()
+		.describe('Which run outcomes start the automation. Omit to keep the current ones.'),
+});
+
+export const updateAutomationInputSchema = z.object({
 	title: z.string().trim().min(1).max(255).optional().describe('New title of the automation.'),
 	prompt: z
 		.string()
@@ -114,6 +146,16 @@ const updateAutomationInputSchema = z.object({
 		.describe(
 			'Runs the automation each time a user gives a thumbs up or down; the run receives the vote, comment and rated chat answer or story.',
 		),
+	test_run_trigger: runOutcomeTriggerSchema
+		.optional()
+		.describe(
+			'Runs the automation each time a scheduled test run ends; the run receives the outcome, the failed tests and a link to the run.',
+		),
+	recommendation_run_trigger: runOutcomeTriggerSchema
+		.optional()
+		.describe(
+			'Runs the automation each time a context recommendations run ends; the run receives the outcome and the new recommendations.',
+		),
 	email: z
 		.object({
 			enabled: z.boolean(),
@@ -143,20 +185,23 @@ type UpdateAutomationInput = z.infer<typeof updateAutomationInputSchema>;
 
 /**
  * Tools of a chat editing one automation. They work on the draft the editor sent with the message:
- * changes are applied to the editor's form, and only saved when the user saves it.
+ * changes are applied to the editor's form, and saved when the user saves it or, once the automation exists,
+ * when the agent saves it.
  */
 export function createAutomationEditorTools({
 	draft: initialDraft,
-	automationId,
+	automation,
 	canUseChatFeedback,
+	userRole,
 }: {
 	draft: AutomationDraft;
-	automationId: string | null;
+	automation: EditedAutomation | null;
 	canUseChatFeedback: boolean;
+	userRole: UserRole;
 }): Record<string, unknown> {
 	let draft = initialDraft;
 	const summarize = async (context: ToolContext) => ({
-		...summarizeAutomation(draft, automationId !== null),
+		...summarizeAutomation(draft, automation !== null),
 		mcp: await describeAutomationMcp(draft, context),
 	});
 
@@ -169,7 +214,7 @@ export function createAutomationEditorTools({
 		}),
 		[UPDATE_AUTOMATION_TOOL_NAME]: createTool<UpdateAutomationInput, UpdateAutomationOutput>({
 			description:
-				'Change the automation being edited. Only pass the fields to change. The changes show up in the editor right away; the user reviews and saves them.',
+				'Change the automation being edited. Only pass the fields to change. The changes show up in the editor right away, unsaved.',
 			inputSchema: updateAutomationInputSchema,
 			execute: async (input, context) => {
 				const update = buildAutomationDraftUpdate(draft, input, { canUseChatFeedback });
@@ -181,7 +226,10 @@ export function createAutomationEditorTools({
 				};
 			},
 		}),
-		...(automationId && { get_automation_run_history: createRunHistoryTool(automationId) }),
+		...(automation && {
+			get_automation_run_history: createRunHistoryTool(automation.id),
+			[SAVE_AUTOMATION_TOOL_NAME]: createSaveTool(automation, userRole, () => draft),
+		}),
 	};
 }
 
@@ -200,8 +248,8 @@ export function buildAutomationDraftUpdate(
 		...(input.schedule && buildScheduleUpdate(input.schedule)),
 		...(input.remove_schedule && { cron: '', scheduleDescription: '' }),
 		...(input.webhook_enabled !== undefined && { webhookEnabled: input.webhook_enabled }),
-		...(input.feedback_trigger && {
-			eventTriggers: buildEventTriggersUpdate(draft, input.feedback_trigger, canUseChatFeedback),
+		...(hasEventTriggerInput(input) && {
+			eventTriggers: buildEventTriggersUpdate(draft, input, canUseChatFeedback),
 		}),
 		...buildIntegrationsUpdate(draft, input),
 	};
@@ -231,28 +279,82 @@ function createRunHistoryTool(automationId: string) {
 	});
 }
 
+function createSaveTool(automation: EditedAutomation, userRole: UserRole, getDraft: () => AutomationDraft) {
+	let lastSaved = automation;
+	return createTool<Record<string, never>, SaveAutomationOutput>({
+		description:
+			'Save the automation as it stands in the editor, with the changes made in this chat and those the user has not saved yet, so they take effect on the next runs.',
+		inputSchema: z.object({}),
+		execute: async (_input, context) => {
+			const draft = getDraft();
+			assertCanBeSaved(draft);
+			const actor = { userId: context.userId, projectId: context.projectId, role: userRole };
+			const { saved, savedDraft } = await saveAutomationDraft(actor, lastSaved, draft);
+			lastSaved = savedDraft;
+			return { automation: describeAutomation(toAutomationSettings(saved)) };
+		},
+	});
+}
+
 function buildScheduleUpdate(schedule: z.infer<typeof scheduleSchema>): AutomationDraftUpdate {
 	assertValidCron(schedule.cron);
 	return { cron: schedule.cron, scheduleDescription: schedule.description };
 }
 
+function hasEventTriggerInput(input: UpdateAutomationInput): boolean {
+	return Boolean(input.feedback_trigger || input.test_run_trigger || input.recommendation_run_trigger);
+}
+
+/** Chat feedback, tests and recommendations are only open to the roles that manage the context. */
 function buildEventTriggersUpdate(
 	draft: AutomationDraft,
-	feedbackTrigger: NonNullable<UpdateAutomationInput['feedback_trigger']>,
+	input: UpdateAutomationInput,
+	canUseContextEvents: boolean,
+): AutomationEventTriggers {
+	const { feedback, test_run, recommendation_run } = draft.eventTriggers;
+	return {
+		feedback: input.feedback_trigger
+			? buildFeedbackTrigger(input.feedback_trigger, feedback, canUseContextEvents)
+			: feedback,
+		test_run: input.test_run_trigger
+			? buildRunOutcomeTrigger(input.test_run_trigger, test_run, canUseContextEvents)
+			: test_run,
+		recommendation_run: input.recommendation_run_trigger
+			? buildRunOutcomeTrigger(input.recommendation_run_trigger, recommendation_run, canUseContextEvents)
+			: recommendation_run,
+	};
+}
+
+function buildFeedbackTrigger(
+	input: NonNullable<UpdateAutomationInput['feedback_trigger']>,
+	current: AutomationFeedbackTrigger | undefined,
 	canUseChatFeedback: boolean,
-): AutomationDraft['eventTriggers'] {
-	const { feedback: current, ...otherEvents } = draft.eventTriggers;
-	if (!feedbackTrigger.enabled) {
-		return otherEvents;
+): AutomationFeedbackTrigger | undefined {
+	if (!input.enabled) {
+		return undefined;
 	}
-	const votes = feedbackTrigger.votes ?? current?.votes ?? ['down'];
-	const sources = feedbackTrigger.sources ?? current?.sources ?? (canUseChatFeedback ? ['chat', 'story'] : ['story']);
+	const votes = input.votes ?? current?.votes ?? ['down'];
+	const sources = input.sources ?? current?.sources ?? (canUseChatFeedback ? ['chat', 'story'] : ['story']);
 	if (sources.includes('chat') && !canUseChatFeedback) {
 		throw new Error(
 			'Only admins and context admins can run automations on chat feedback: use sources ["story"] instead.',
 		);
 	}
-	return { ...otherEvents, feedback: { enabled: true, votes, sources } };
+	return { enabled: true, votes, sources };
+}
+
+function buildRunOutcomeTrigger(
+	input: z.infer<typeof runOutcomeTriggerSchema>,
+	current: AutomationRunOutcomeTrigger | undefined,
+	canUseContextEvents: boolean,
+): AutomationRunOutcomeTrigger | undefined {
+	if (!input.enabled) {
+		return undefined;
+	}
+	if (!canUseContextEvents) {
+		throw new Error('Only admins and context admins can run automations on test and recommendation runs.');
+	}
+	return { enabled: true, outcomes: input.outcomes ?? current?.outcomes ?? ['failed'] };
 }
 
 function buildIntegrationsUpdate(draft: AutomationDraft, input: UpdateAutomationInput): AutomationDraftUpdate {
@@ -313,15 +415,38 @@ function assertValidEmailRecipients(recipients: string[]): void {
 	}
 }
 
+/** The checks of the editor's save button, so the agent saves no automation the user could not save. */
+function assertCanBeSaved(draft: AutomationDraft): void {
+	const missing = listMissingBeforeSave(draft);
+	if (missing.length > 0) {
+		throw new Error(`Add ${missing.join(' and ')} before saving.`);
+	}
+	const { email, slack } = draft.integrations;
+	if (email?.enabled) {
+		assertValidEmailRecipients(email.recipients);
+	}
+	const slackError = slack?.enabled ? getSlackChannelsSaveError(parseSlackChannels(slack.channelId)) : null;
+	if (slackError) {
+		throw new Error(slackError);
+	}
+}
+
 function summarizeAutomation(draft: AutomationDraft, isSaved: boolean): Omit<AutomationSummary, 'mcp'> {
+	return { isSaved, ...describeAutomation(draft), missingBeforeSave: listMissingBeforeSave(draft) };
+}
+
+export function describeAutomation(draft: AutomationDraft): AutomationDescription {
 	const { email, slack, github } = draft.integrations;
 	return {
-		isSaved,
 		title: draft.title,
 		prompt: draft.prompt,
 		schedule: draft.cron ? summarizeSchedule(draft.cron, draft.scheduleDescription) : null,
 		webhookEnabled: draft.webhookEnabled,
-		naoEvents: { feedback: summarizeFeedbackTrigger(draft.eventTriggers.feedback) },
+		naoEvents: {
+			feedback: summarizeFeedbackTrigger(draft.eventTriggers.feedback),
+			test_run: summarizeRunOutcomeTrigger(draft.eventTriggers.test_run),
+			recommendation_run: summarizeRunOutcomeTrigger(draft.eventTriggers.recommendation_run),
+		},
 		delivery: {
 			email: email
 				? { enabled: email.enabled, recipients: email.recipients, subject: email.subject || null }
@@ -330,7 +455,6 @@ function summarizeAutomation(draft: AutomationDraft, isSaved: boolean): Omit<Aut
 			github: github ? { enabled: github.enabled, repositories: github.repositories } : null,
 		},
 		model: draft.modelProvider && draft.modelId ? `${draft.modelProvider}:${draft.modelId}` : 'project default',
-		missingBeforeSave: listMissingBeforeSave(draft),
 	};
 }
 
@@ -399,13 +523,20 @@ function summarizeFeedbackTrigger(
 	return trigger?.enabled ? { votes: trigger.votes, sources: trigger.sources } : null;
 }
 
+function summarizeRunOutcomeTrigger(
+	trigger: AutomationRunOutcomeTrigger | undefined,
+): { outcomes: RunOutcome[] } | null {
+	return trigger?.enabled ? { outcomes: trigger.outcomes } : null;
+}
+
 function listMissingBeforeSave(draft: AutomationDraft): string[] {
 	const missing: string[] = [];
 	if (!draft.prompt.trim()) {
 		missing.push('agent instructions (prompt)');
 	}
-	if (!draft.cron.trim() && !draft.webhookEnabled && !draft.eventTriggers.feedback?.enabled) {
-		missing.push('a trigger: a schedule, the webhook or the feedback trigger');
+	const hasEventTrigger = Object.values(draft.eventTriggers).some((trigger) => trigger?.enabled);
+	if (!draft.cron.trim() && !draft.webhookEnabled && !hasEventTrigger) {
+		missing.push('a trigger: a schedule, the webhook or a nao event (feedback, test run, recommendation run)');
 	}
 	return missing;
 }

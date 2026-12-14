@@ -67,6 +67,14 @@ export function StoryOutput({ output }: { output: StoryModelOutput }) {
 					</List>
 				</Block>
 			)}
+			{output.board_reports?.map((report, index) => (
+				<Block key={index}>
+					<Span>
+						{`dbt Charts board ${index + 1} — fix any error it reports before considering this story complete:`}
+					</Span>
+					<Block>{report}</Block>
+				</Block>
+			))}
 			<Block>{output.code}</Block>
 		</Block>
 	);

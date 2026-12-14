@@ -5,21 +5,16 @@
  * Usage:
  *   nao-chat-server migrate
  *   nao-chat-server serve [--port <port>] [--host <host>]
+ *   nao-chat-server render-rules < RULES.md
  *   nao-chat-server (defaults to serve)
  */
 
-import './env';
-
-import { hashPassword } from 'better-auth/crypto';
+import { renderConditionalGroupBlocks } from '@nao/shared/rules-template';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 
-import { startServer } from './app';
-import dbConfig, { Dialect } from './db/dbConfig';
-import { runMigrations } from './db/migrate';
-import * as accountQueries from './queries/account.queries';
-import * as userQueries from './queries/user.queries';
+import type { NormalizedUserGroupsConfig } from './services/groups-config.service';
 
 const SECRET_FILE_NAME = '.nao-secret';
 
@@ -57,12 +52,6 @@ function getBuildInfo(): BuildInfo | null {
 		// Ignore errors reading build info
 	}
 	return null;
-}
-
-function getMigrationsPath(dbType: Dialect): string {
-	const execDir = getExecutableDir();
-	const migrationsFolder = dbType === Dialect.Postgres ? 'migrations-postgres' : 'migrations-sqlite';
-	return path.join(execDir, migrationsFolder);
 }
 
 function getSecretFilePath(): string {
@@ -121,6 +110,8 @@ COMMANDS:
     serve           Run migrations and start the chat server (default)
     migrate         Run database migrations only
     reset-password  Reset a user's password directly in the local database
+    groups          Lint or format groups.yaml
+    render-rules    Print the RULES.md read from stdin as a user in no group sees it
 
 OPTIONS:
     -h, --help  Show this help message
@@ -131,6 +122,10 @@ SERVE OPTIONS:
 
 RESET-PASSWORD OPTIONS:
     --email <email>   Email of the user whose password should be reset
+
+GROUPS COMMANDS:
+    groups lint
+    groups format
 
 ENVIRONMENT VARIABLES:
     DB_URI              Database connection URI
@@ -173,7 +168,7 @@ function parseArgs(args: string[]): { command: string; options: Record<string, s
 			}
 		} else if (!arg.startsWith('-')) {
 			// First non-flag argument is the command
-			if (command === 'serve' && (arg === 'migrate' || arg === 'serve' || arg === 'reset-password')) {
+			if (command === 'serve' && ['migrate', 'serve', 'reset-password', 'render-rules'].includes(arg)) {
 				command = arg;
 			}
 			i++;
@@ -188,6 +183,8 @@ function parseArgs(args: string[]): { command: string; options: Record<string, s
 async function runServe(options: Record<string, string>): Promise<void> {
 	const port = parseInt(options['port'] || '5005', 10);
 	const host = options['host'] || '0.0.0.0';
+	const { startServer } = await import('./app');
+	const { default: dbConfig, Dialect } = await import('./db/dbConfig');
 	const { dialect, dbUrl } = dbConfig;
 	const buildInfo = getBuildInfo();
 
@@ -231,6 +228,9 @@ async function runResetPassword(options: Record<string, string>): Promise<void> 
 		process.exit(1);
 	}
 
+	const { hashPassword } = await import('better-auth/crypto');
+	const accountQueries = await import('./queries/account.queries');
+	const userQueries = await import('./queries/user.queries');
 	const user = (await userQueries.getUser({ email })) ?? (await userQueries.getUser({ email: email.toLowerCase() }));
 	if (!user) {
 		console.error(`❌ No user found with email "${email}"`);
@@ -254,21 +254,71 @@ async function runResetPassword(options: Record<string, string>): Promise<void> 
 }
 
 async function runMigrateCommand(): Promise<void> {
-	const migrationsPath = getMigrationsPath(dbConfig.dialect);
+	const { default: dbConfig, Dialect } = await import('./db/dbConfig');
+	const { runMigrations } = await import('./db/migrate');
+	const migrationsFolder = dbConfig.dialect === Dialect.Postgres ? 'migrations-postgres' : 'migrations-sqlite';
 
 	try {
 		await runMigrations({
 			dbType: dbConfig.dialect,
 			connectionString: dbConfig.dbUrl,
-			migrationsPath,
+			migrationsPath: path.join(getExecutableDir(), migrationsFolder),
 		});
 	} catch {
 		process.exit(1);
 	}
 }
 
+/** Used by `nao sync`, so it must not load the env, the database or the auth secret. */
+function renderSharedRules(): void {
+	try {
+		const source = fs.readFileSync(0, 'utf-8');
+		process.stdout.write(renderConditionalGroupBlocks(source, { enforced: true, groupNames: [] }));
+	} catch (error) {
+		console.error(error instanceof Error ? error.message : String(error));
+		process.exit(1);
+	}
+}
+
+async function runGroupsCommand(args: string[]): Promise<void> {
+	const [subcommand] = args;
+	const { GROUPS_CONFIG_FILENAME, lintGroupsFile } = await import('./services/groups-config.service');
+	const { formatGroupsConfig } = await import('./services/groups-config-cli.service');
+	const filename = path.join(process.cwd(), GROUPS_CONFIG_FILENAME);
+	switch (subcommand) {
+		case 'lint': {
+			const config = lintGroupsFile(process.cwd());
+			console.log(`${GROUPS_CONFIG_FILENAME} is valid.`);
+			if (!config.protectedTables && hasSecurityPolicies(config)) {
+				console.log(
+					'Row and column policies are checked against the protected tables saved on the server when you deploy. Declare protected_tables to check them here.',
+				);
+			}
+			return;
+		}
+		case 'format': {
+			const formatted = formatGroupsConfig(fs.readFileSync(filename, 'utf8'));
+			fs.writeFileSync(filename, formatted);
+			console.log(`Formatted ${GROUPS_CONFIG_FILENAME}.`);
+			return;
+		}
+		default:
+			throw new Error('Usage: nao-chat-server groups lint|format');
+	}
+}
+
+function hasSecurityPolicies(config: NormalizedUserGroupsConfig): boolean {
+	return [config.allUsers, ...config.groups].some(
+		(settings) => settings.rowPolicies.policies.length > 0 || settings.columnPolicies.policies.length > 0,
+	);
+}
+
 async function main(): Promise<void> {
 	const args = process.argv.slice(2);
+	if (args[0] === 'groups' || args[0] === 'group') {
+		await runGroupsCommand(args.slice(1));
+		return;
+	}
 	const { command, options } = parseArgs(args);
 
 	if (options['help']) {
@@ -276,6 +326,12 @@ async function main(): Promise<void> {
 		process.exit(0);
 	}
 
+	if (command === 'render-rules') {
+		renderSharedRules();
+		return;
+	}
+
+	await import('./env');
 	// Ensure auth secret is available before any command that needs the database
 	ensureAuthSecret();
 

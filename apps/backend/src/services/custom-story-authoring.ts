@@ -1,5 +1,6 @@
 import type { DBStory, DBStoryVersion } from '../db/abstractSchema';
-import { db } from '../db/db';
+import { call, runStepsInTransaction, type Steps } from '../db/query-steps';
+import * as sharedStoryQueries from '../queries/shared-story.queries';
 import type { VersionProvenance } from '../queries/story.queries';
 import * as storyQueries from '../queries/story.queries';
 import type { StoryFileInput } from '../queries/story-file.queries';
@@ -30,9 +31,9 @@ export async function createCustomStoryDraft({
 	files: StoryFileInput[];
 }): Promise<{ story: DBStory; files: string[] }> {
 	const initialFiles = scaffoldCustomStoryFiles(storyData.title, await formatStoryFiles(requestedFiles));
-	return db.transaction(async (tx) => {
-		const story = await storyQueries.createCustomStory(storyData, tx);
-		const files = await storyFileQueries.seedDraftFiles(story.id, initialFiles, tx);
+	return runStepsInTransaction(function* () {
+		const story = yield* storyQueries.createCustomStorySteps(storyData);
+		const files = yield* storyFileQueries.seedDraftFilesSteps(story.id, initialFiles);
 		return { story, files: files.map((file) => file.path) };
 	});
 }
@@ -49,12 +50,12 @@ export async function applyCustomStoryDraftChanges(
 		throw new Error(`Not in the draft: ${missing.join(', ')}. Nothing was changed.`);
 	}
 
-	await db.transaction(async (tx) => {
+	await runStepsInTransaction(function* () {
 		for (const path of deletePaths) {
-			await storyFileQueries.deleteDraftFile(storyId, path, tx);
+			yield* storyFileQueries.deleteDraftFileSteps(storyId, path);
 		}
 		for (const file of files) {
-			await storyFileQueries.writeDraftFile(storyId, file, tx);
+			yield* storyFileQueries.writeDraftFileSteps(storyId, file);
 		}
 	});
 	return (await storyFileQueries.listDraftFiles(storyId)).map((file) => file.path);
@@ -72,17 +73,18 @@ export async function publishCustomStoryDraft(
 	}
 	const previousVersion = await storyQueries.getLatestVersionByStoryId(story.id);
 
-	const published = await db.transaction(async (tx) => {
-		if (!storyFileQueries.hasSameFiles(await storyFileQueries.listDraftFiles(story.id, tx), draft)) {
+	const published = await runStepsInTransaction(function* () {
+		if (!storyFileQueries.hasSameFiles(yield* storyFileQueries.listDraftFilesSteps(story.id), draft)) {
 			throw new Error('The draft changed while it was being built. Publish again.');
 		}
-		const cut = await storyFileQueries.cutVersionFromDraft(
-			{ storyId: story.id, action: 'publish', ...version },
-			tx,
-		);
-		await storyFileQueries.setVersionBundle(cut.version.id, build.app, tx);
-		if (cut.version.version === 1) {
-			await storyFolderQueries.saveStoryInPrivateRoot(owner.userId, owner.projectId, story.id, tx);
+		const cut = yield* storyFileQueries.cutVersionFromDraftSteps({
+			storyId: story.id,
+			action: 'publish',
+			...version,
+		});
+		yield* storyFileQueries.setVersionBundleSteps(cut.version.id, build.app);
+		if (cut.version.version === 1 && !(yield* isSharedWithProject(story.id, owner.projectId))) {
+			yield* storyFolderQueries.saveStoryInPrivateRootSteps(owner.userId, owner.projectId, story.id);
 		}
 		return cut;
 	});
@@ -103,4 +105,13 @@ async function dropFrozenNarrativesOfEditedSources(
 	const publishedTexts = new Map(extractStoryNarratives(publishedFiles).map(({ id, text }) => [id, text]));
 	const unchangedIds = previousSources.filter(({ id, text }) => publishedTexts.get(id) === text).map(({ id }) => id);
 	await storyQueries.keepOnlyFrozenStoryNarratives(storyId, unchangedIds);
+}
+
+/** A draft filed in Home before its first publish has no folder, only a share with the whole project. */
+function* isSharedWithProject(storyId: string, projectId: string): Steps<boolean> {
+	const share = yield* call({
+		sync: (transaction) => sharedStoryQueries.getSharedStoryInfoSqlite(storyId, projectId, transaction),
+		promise: (executor) => sharedStoryQueries.getSharedStoryInfo(storyId, projectId, executor),
+	});
+	return share?.visibility === 'project';
 }

@@ -1,8 +1,8 @@
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { McpServer } from '@modelcontextprotocol/server';
 
 import type { McpContext, ToolResult } from '../../src/mcp/logging';
 
-type ToolConfig = { description?: string; inputSchema?: Record<string, unknown> };
+type ToolConfig = { description?: string; inputSchema?: { shape: Record<string, unknown> } };
 type ToolHandler = (args: Record<string, unknown>, extra: unknown) => Promise<ToolResult>;
 
 /** Records what the nao MCP tools register, without the protocol layer of a real `McpServer`. */

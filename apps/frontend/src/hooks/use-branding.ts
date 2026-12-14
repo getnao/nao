@@ -34,6 +34,12 @@ export function useBranding(): BrandingState {
 	);
 }
 
+/** The name the app goes by: the white-label name when one is set, nao otherwise. */
+export function useAppName(): string {
+	const branding = useBranding();
+	return (branding.enabled && branding.appName) || 'nao';
+}
+
 export function brandingAssetUrl(kind: 'logo' | 'favicon', version: number | null): string {
 	const v = version ?? 0;
 	return `/branding/${kind}?v=${v}`;

@@ -30,6 +30,9 @@ env:
 # PR head and builds its Dockerfile, so previews only run for branches pushed to
 # this repository (see PR #849). Fork PRs are skipped: actions/checkout refuses
 # to check out fork code from pull_request_target anyway.
+#
+# The load balancer only lets getnao.io Google accounts through to previews. Inside, sign-in is
+# GitHub only, limited to the allowlist, and previews get no shared LLM key.
 jobs:
     deploy:
         name: Deploy Preview
@@ -112,10 +115,10 @@ jobs:
                   GITHUB_CLIENT_ID: "${{ secrets.PREVIEW_GITHUB_CLIENT_ID }}"
                   GITHUB_CLIENT_SECRET: "${{ secrets.PREVIEW_GITHUB_CLIENT_SECRET }}"
                   GITHUB_SSO: "true"
+                  ENABLE_USER_LOGIN: "false"
                   GITHUB_ALLOWED_USERS: "${{ secrets.PREVIEW_GITHUB_ALLOWED_USERS }},${{ github.event.pull_request.user.login }}"
                   DEFAULT_USER_ROLE: "admin"
                   NOTION_API_KEY: "something-random"
-                  OPENAI_API_KEY: "${{ secrets.PREVIEW_OPENAI_API_KEY }}"
                   POSTHOG_DISABLED: "true"
                   BETA_CUSTOM_STORIES_ENABLED: "true"
                   EOF
@@ -160,6 +163,7 @@ jobs:
                       | **URL** | ${previewUrl} |
                       | **Commit** | \`${sha}\` |
 
+                      > 🔒 Sign in with your getnao.io Google account, then with GitHub.
                       > ⚠️ No LLM API keys configured - you'll see the API key setup flow when trying to chat.
 
                       ---

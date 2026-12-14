@@ -2,7 +2,7 @@ import { MONITORING_RANGES } from '@nao/backend/monitoring';
 import type { MonitoringRange } from '@nao/backend/monitoring';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 
-const RANGE_LABELS: Record<MonitoringRange, string> = {
+export const RANGE_LABELS: Record<MonitoringRange, string> = {
 	'24h': 'Last 24 hours',
 	'7d': 'Last 7 days',
 	'30d': 'Last 30 days',

@@ -9,6 +9,7 @@ export const MANAGED_AI_USAGE_CATEGORIES = [
 	'cron',
 	'recommendation',
 	'test',
+	'sql_editor',
 ] as const;
 export type ManagedAiUsageCategory = (typeof MANAGED_AI_USAGE_CATEGORIES)[number];
 

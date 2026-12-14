@@ -8,6 +8,7 @@ interface LogOptions {
 	projectId?: string;
 	userId?: string;
 	context?: Record<string, unknown>;
+	logToConsole?: boolean;
 }
 
 /** Extracts structured error info (name, message, stack) from unknown caught values. */
@@ -66,9 +67,11 @@ export function redactContext(ctx: Record<string, unknown>): Record<string, unkn
 }
 
 function writeLog(level: LogLevel, message: string, opts: LogOptions): void {
-	const prefix = `[${level.toUpperCase()}] [${opts.source}]`;
-	const consoleFn = level === 'error' ? console.error : level === 'warn' ? console.warn : console.log;
-	consoleFn(`${prefix} ${message}`);
+	if (opts.logToConsole !== false) {
+		const prefix = `[${level.toUpperCase()}] [${opts.source}]`;
+		const consoleFn = level === 'error' ? console.error : level === 'warn' ? console.warn : console.log;
+		consoleFn(`${prefix} ${message}`);
+	}
 
 	const context = opts.context ? redactContext(opts.context) : undefined;
 

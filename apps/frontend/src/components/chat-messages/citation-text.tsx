@@ -47,6 +47,8 @@ const SUPPORT_LINK_PATTERN =
 const SAVED_FILE_ELEMENT_PATTERN =
 	/^<saved-file\s+path\s*=\s*(?:"[^"\r\n]+"|'[^'\r\n]+')\s*>[^`\r\n]*?<\/saved-file\s*>$/;
 const SAVED_FILE_TAG_START = '<saved-file';
+const RTL_CHAR_PATTERN = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/;
+const LTR_LETTER_PATTERN = /[A-Za-z\u00C0-\u024F\u0370-\u052F]/;
 
 export const AssistantTextWithCitation = memo(({ text, isStreaming }: { text: string; isStreaming: boolean }) => {
 	if (isStreaming) {
@@ -78,8 +80,11 @@ export const AssistantTextWithCitation = memo(({ text, isStreaming }: { text: st
 });
 
 function SettledMarkdown({ markdown }: { markdown: string }) {
+	const mode = hasMixedBidiText(markdown) ? 'streaming' : 'static';
 	return (
 		<Streamdown
+			mode={mode}
+			parseIncompleteMarkdown={false}
 			linkSafety={markdownLinkSafety}
 			className='assistant-markdown'
 			dir='auto'
@@ -91,6 +96,10 @@ function SettledMarkdown({ markdown }: { markdown: string }) {
 			{markdown}
 		</Streamdown>
 	);
+}
+
+function hasMixedBidiText(markdown: string): boolean {
+	return RTL_CHAR_PATTERN.test(markdown) && LTR_LETTER_PATTERN.test(markdown);
 }
 
 function placeMessageActionsLast(markdown: string): string {

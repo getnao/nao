@@ -7,7 +7,7 @@ const POLL_INTERVAL_MS = 50;
 const MAX_POLL_ATTEMPTS = 40;
 
 /** Expands the tool call and the collapsed groups holding it, then scrolls to it and outlines it. */
-export function revealToolCall(toolCallId: string) {
+export function revealToolCall(toolCallId: string, onMissing?: () => void) {
 	const wasShown = findToolCall(toolCallId) !== null;
 	const requestId = requestToolCallReveal(toolCallId);
 	const showTarget = (target: HTMLElement) => {
@@ -18,7 +18,10 @@ export function revealToolCall(toolCallId: string) {
 
 	waitForToolCall(toolCallId, {
 		onFound: (target) => window.setTimeout(() => showTarget(target), wasShown ? 0 : EXPAND_ANIMATION_MS),
-		onMissing: () => completeToolCallReveal(requestId),
+		onMissing: () => {
+			completeToolCallReveal(requestId);
+			onMissing?.();
+		},
 	});
 }
 

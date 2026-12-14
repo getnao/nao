@@ -15,7 +15,7 @@ vi.mock('../../src/services/branding.service', () => ({
 	resolveAppName: (branding: { appName: string | null } | null) => branding?.appName?.trim() || 'nao',
 }));
 
-import { resolveEmailBranding } from '../../src/utils/email-branding';
+import { defaultEmailBranding, resolveEmailBranding } from '../../src/utils/email-branding';
 import { buildNotificationEmail, buildTrialStartedEmail, buildUserAddedEmail } from '../../src/utils/email-builders';
 
 const whiteLabel = {
@@ -81,13 +81,15 @@ describe('resolveEmailBranding', () => {
 		expect(branding.logo).toBeUndefined();
 	});
 
-	it('falls back to defaults for missing name and color', async () => {
+	it('falls back to defaults for missing name, color and logo', async () => {
 		mocks.getActiveBranding.mockResolvedValue({ ...whiteLabel, appName: '  ', brandColor: null, logo: null });
 		mocks.getActiveBrandingAsset.mockResolvedValue(null);
 
 		const branding = await resolveEmailBranding();
 
-		expect(branding).toMatchObject({ appName: 'nao', brandColor: '#522bff', isWhiteLabel: true, logo: undefined });
+		expect(branding).toMatchObject({ appName: 'nao', brandColor: '#522bff', isWhiteLabel: true });
+		expect(branding.logo).toBeDefined();
+		expect(branding.logo).toBe(defaultEmailBranding.logo);
 	});
 });
 
@@ -118,14 +120,15 @@ describe('white-labeled emails', () => {
 		expect(stripReactComments(email.html)).not.toContain('on nao');
 	});
 
-	it('shows the configured user join reward in the trial email', async () => {
+	it('shows the saved trial length and user join reward in the trial email', async () => {
 		const email = await buildTrialStartedEmail(
 			{ name: 'Ana' },
 			20_000_000,
-			new Date('2026-10-31T00:00:00.000Z'),
+			{ startedAt: new Date('2026-10-01T09:30:00.000Z'), endsAt: new Date('2026-10-31T09:30:00.000Z') },
 			5_500_000,
 		);
 
+		expect(stripReactComments(email.html)).toContain('Your 30-day Fibi Cloud trial');
 		expect(stripReactComments(email.html)).toContain('earn an extra <strong>$5.50</strong> in shared credits');
 		expect(stripReactComments(email.html)).toContain(
 			'Subject to the current grant policy and organization limits.',

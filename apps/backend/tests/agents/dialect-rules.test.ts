@@ -18,6 +18,10 @@ function sqlQueryRulesSection(markdown: string): string {
 }
 
 describe('dialect-aware system prompt', () => {
+	it('injects Oracle row limit guidance', () => {
+		const section = sqlQueryRulesSection(renderWith([{ type: 'oracle', database: 'db' }]));
+		expect(section).toContain('**Oracle dialect:** Use `FETCH FIRST N ROWS ONLY` instead of `LIMIT N`');
+	});
 	it('omits dialect rules when no matching connection is present', () => {
 		const markdown = renderWith([{ type: 'duckdb', database: 'analytics' }]);
 		expect(markdown).not.toContain('dialect:');
@@ -99,10 +103,45 @@ describe('dialect-aware system prompt', () => {
 		expect(tsql).not.toContain('`ILIKE`');
 	});
 
+	it('injects Snowflake rules for the functions and grouping it rejects', () => {
+		const section = sqlQueryRulesSection(renderWith([{ type: 'snowflake', database: 'db' }]));
+
+		expect(section).toContain('**Snowflake dialect:** Use `DATEDIFF(day, start, end)`');
+		expect(section).toContain('`BOOLOR_AGG(col)`');
+		expect(section).toContain('Prefer `GROUP BY ALL`');
+		expect(section).toContain('`QUALIFY` only filters on a window function');
+		expect(section).not.toContain('**BigQuery dialect:**');
+	});
+
+	it('does not send an exclusive semantic layer project to the warehouse', () => {
+		const markdown = renderToMarkdown(
+			SystemPrompt({ connections: [{ type: 'bigquery', database: 'db' }], semanticLayerMode: 'exclusive' }),
+		);
+		const localDatabase = markdown.slice(markdown.indexOf('## The local database'));
+
+		expect(localDatabase).toContain('Warehouse data only reaches this database as an earlier result');
+		expect(localDatabase).not.toContain('database_id, then');
+	});
+
+	it('gives the local DuckDB its own rules, whatever the warehouse', () => {
+		const markdown = renderWith([{ type: 'bigquery', database: 'db' }]);
+		const localDatabase = markdown.slice(markdown.indexOf('## The local database'));
+
+		expect(localDatabase).toContain('instead of `SAFE_DIVIDE`');
+		expect(localDatabase).toContain('`regexp_matches(col, pattern)` instead of `REGEXP_CONTAINS`');
+		expect(localDatabase).toContain('Those `query_…` tables exist only here, never in the warehouse');
+	});
+
 	it('injects the ClickHouse tool-call rule under Tool Calls', () => {
 		const markdown = renderWith([{ type: 'clickhouse', database: 'events' }]);
 		const toolCalls = markdown.slice(markdown.indexOf('## Tool Calls'), markdown.indexOf('## SQL Query Rules'));
 		expect(toolCalls).toContain('use `indexes.md` to see how the table is ordered and indexed');
+	});
+
+	it('injects the BigQuery parameter-limit recovery under Tool Calls', () => {
+		const markdown = renderWith([{ type: 'bigquery', database: 'analytics' }]);
+		const toolCalls = markdown.slice(markdown.indexOf('## Tool Calls'), markdown.indexOf('## SQL Query Rules'));
+		expect(toolCalls).toContain('use `execute_sql` with `database_id: duckdb_local`');
 	});
 });
 

@@ -203,6 +203,7 @@ function VersionDescription({ change, viewerId }: { change: StoryVersionChange |
 	);
 }
 
+/** Pressing a button takes focus away from the row in Chrome, which would hide this button before the click lands. */
 function OpenChatButton({ onOpen }: { onOpen: () => void }) {
 	const keepFromRow = (event: SyntheticEvent) => {
 		event.stopPropagation();
@@ -211,6 +212,7 @@ function OpenChatButton({ onOpen }: { onOpen: () => void }) {
 		<button
 			type='button'
 			className='-my-0.5 -mr-6.5 hidden items-center gap-1 whitespace-nowrap rounded-md px-1 py-0.5 text-muted-foreground hover:bg-background hover:text-foreground hover:shadow-xs group-data-[highlighted]:flex'
+			onMouseDown={(event) => event.preventDefault()}
 			onPointerDown={keepFromRow}
 			onPointerUp={keepFromRow}
 			onKeyDown={keepFromRow}

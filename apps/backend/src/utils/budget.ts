@@ -26,7 +26,14 @@ import {
 } from './member-budget';
 import type { ConfigProviderBudget } from './nao-config-llm';
 
-export type BudgetStatus = { level: 'ok' | 'warning' | 'exceeded'; message: string | null };
+/** The budget the user is closest to exhausting, whichever scope it comes from. */
+export type TightestBudget = { label: string; spendUsd: number; limitUsd: number; resetLabel: string };
+
+export type BudgetStatus = {
+	level: 'ok' | 'warning' | 'exceeded';
+	message: string | null;
+	tightest: TightestBudget | null;
+};
 
 export type BudgetSource = 'project' | 'config';
 
@@ -108,24 +115,45 @@ export async function checkBudgetStatus(
 		: [null, []];
 	const resolved = await resolveBudgetUsages(projectId, provider, userId, memberUsage);
 
-	const candidates = (resolved?.usages ?? []).map((usage) => ({
+	const label = providerLabel(provider);
+	const candidates: BudgetCandidate[] = (resolved?.usages ?? []).map((usage) => ({
 		ratio: usage.ratio,
-		message: buildBudgetMessage(usage.ratio, providerLabel(provider), usage.resetLabel, usage.scope),
+		message: buildBudgetMessage(usage.ratio, label, usage.resetLabel, usage.scope),
+		budget: {
+			label: usage.scope === 'user' ? `Your ${label} budget` : `${label} project budget`,
+			spendUsd: usage.currentSpend,
+			limitUsd: usage.limitUsd,
+			resetLabel: usage.resetLabel,
+		},
 	}));
 	if (memberUsage) {
-		candidates.push({ ratio: memberUsage.ratio, message: buildMemberBudgetMessage(memberUsage) });
+		candidates.push({
+			ratio: memberUsage.ratio,
+			message: buildMemberBudgetMessage(memberUsage),
+			budget: toTightestBudget(MEMBER_BUDGET_LABELS[memberUsage.source], memberUsage),
+		});
 	}
 	for (const groupUsage of groupUsages) {
-		candidates.push({ ratio: groupUsage.ratio, message: buildGroupSharedBudgetMessage(groupUsage) });
+		candidates.push({
+			ratio: groupUsage.ratio,
+			message: buildGroupSharedBudgetMessage(groupUsage),
+			budget: toTightestBudget(`${groupUsage.groupName} shared budget`, groupUsage),
+		});
 	}
 
-	const alerting = candidates.filter((candidate) => candidate.ratio >= WARNING_BUDGET_THRESHOLD);
-	if (alerting.length === 0) {
-		return { level: 'ok', message: null };
+	const limited = candidates.filter((candidate) => candidate.budget.limitUsd > 0);
+	if (limited.length === 0) {
+		return { level: 'ok', message: null, tightest: null };
 	}
-
-	const worst = alerting.reduce((highest, candidate) => (candidate.ratio > highest.ratio ? candidate : highest));
-	return { level: worst.ratio >= 1 ? 'exceeded' : 'warning', message: worst.message };
+	const tightest = limited.reduce((highest, candidate) => (candidate.ratio > highest.ratio ? candidate : highest));
+	if (tightest.ratio < WARNING_BUDGET_THRESHOLD) {
+		return { level: 'ok', message: null, tightest: tightest.budget };
+	}
+	return {
+		level: tightest.ratio >= 1 ? 'exceeded' : 'warning',
+		message: tightest.message,
+		tightest: tightest.budget,
+	};
 }
 
 export async function assertBudgetNotExceeded(
@@ -220,8 +248,11 @@ async function notifyOnExceededBudgets(
 	}
 }
 
+type BudgetCandidate = { ratio: number; message: string; budget: TightestBudget };
+
 type BudgetUsage = {
 	currentSpend: number;
+	limitUsd: number;
 	ratio: number;
 	resetLabel: string;
 	scope: 'project' | 'user';
@@ -262,6 +293,21 @@ const MEMBER_BUDGET_SCOPE_LABELS: Record<MemberBudgetSource, string> = {
 	group: 'your user group budget',
 	default: 'the default member budget',
 };
+
+const MEMBER_BUDGET_LABELS: Record<MemberBudgetSource, string> = {
+	personal: 'Your budget',
+	group: 'Your group budget',
+	default: 'Member budget',
+};
+
+function toTightestBudget(label: string, usage: MemberBudgetUsage | GroupSharedBudgetUsage): TightestBudget {
+	return {
+		label,
+		spendUsd: usage.spendUsd,
+		limitUsd: usage.limitUsd,
+		resetLabel: formatResetDate(usage.resetsAt, usage.period),
+	};
+}
 
 function buildMemberBudgetMessage(usage: MemberBudgetUsage): string {
 	const percent = Math.min(Math.round(usage.ratio * 100), 100);
@@ -317,6 +363,7 @@ async function resolveBudgetUsages(
 	if (hasProjectLimit) {
 		usages.push({
 			currentSpend: projectSpend,
+			limitUsd: budget.limitUsd,
 			ratio: projectSpend / budget.limitUsd,
 			resetLabel,
 			scope: 'project',
@@ -325,6 +372,7 @@ async function resolveBudgetUsages(
 	if (hasUserLimit && budget.perUserLimitUsd) {
 		usages.push({
 			currentSpend: userSpend,
+			limitUsd: budget.perUserLimitUsd,
 			ratio: userSpend / budget.perUserLimitUsd,
 			resetLabel,
 			scope: 'user',

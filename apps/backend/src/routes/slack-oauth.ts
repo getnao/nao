@@ -5,6 +5,7 @@ import {
 	buildSlackOAuthAuthorizationUrl,
 	exchangeSlackOAuthCode,
 	installSlackWorkspace,
+	SlackWorkspaceAlreadyConnectedError,
 	verifySlackOAuthState,
 } from '../services/slack-oauth.service';
 import { convertHeaders } from '../utils/utils';
@@ -76,8 +77,13 @@ export async function slackOAuthRoutes(app: App): Promise<void> {
 				installedByUserId: session.user.id,
 			});
 
-			return reply.redirect('/settings/project/integrations/slack?slack=connected');
-		} catch {
+			return reply.redirect(
+				`/settings/project/integrations/slack?slack=connected&projectId=${encodeURIComponent(verifiedState.projectId)}`,
+			);
+		} catch (error) {
+			if (error instanceof SlackWorkspaceAlreadyConnectedError) {
+				return reply.redirect('/settings/project/integrations/slack?slack=workspace_already_connected');
+			}
 			return reply.redirect('/settings/project/integrations/slack?slack=error');
 		}
 	});

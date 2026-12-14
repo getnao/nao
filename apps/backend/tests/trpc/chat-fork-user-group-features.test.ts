@@ -16,7 +16,6 @@ const mocks = vi.hoisted(() => ({
 	getLatestSqlQueriesByIds: vi.fn(),
 	getLatestVersionByStoryId: vi.fn(),
 	getReferenceableStory: vi.fn(),
-	getStoryByIdForUser: vi.fn(),
 	getStoryDataCacheByStoryId: vi.fn(),
 	getStoryProjectId: vi.fn(),
 	getQueryDataFromCode: vi.fn(),
@@ -56,7 +55,6 @@ vi.mock('../../src/queries/story.queries', () => ({
 	createCustomStory: mocks.createCustomStory,
 	createStoryVersion: mocks.createStoryVersion,
 	getLatestVersionByStoryId: mocks.getLatestVersionByStoryId,
-	getStoryByIdForUser: mocks.getStoryByIdForUser,
 	getStoryDataCacheByStoryId: mocks.getStoryDataCacheByStoryId,
 	getStoryProjectId: mocks.getStoryProjectId,
 }));
@@ -89,6 +87,7 @@ vi.mock('../../src/services/compaction', () => ({
 	compactionService: { useLastCompaction: (messages: unknown[]) => messages },
 }));
 vi.mock('../../src/services/cloud-billing-access.service', () => ({
+	resolveSeatedProjectRole: async (_project: unknown, _userId: string, role: unknown) => role,
 	assertProjectCloudBillingAccess: mocks.assertProjectCloudBillingAccess,
 }));
 vi.mock('../../src/services/user-group-availability.service', () => ({
@@ -137,11 +136,6 @@ describe('chat fork Story creation permission', () => {
 		mocks.getQueryDataFromCode.mockResolvedValue({});
 		mocks.createForkedChat.mockResolvedValue({ id: 'fork-chat-id' });
 		mocks.createStoryVersion.mockResolvedValue({ storyId: 'fork-story-id', version: 1 });
-		mocks.getStoryByIdForUser.mockResolvedValue({
-			id: 'story-id',
-			projectId: 'project-id',
-			chatId: 'existing-chat-id',
-		});
 	});
 
 	it.each([
@@ -302,13 +296,6 @@ describe('chat fork Story creation permission', () => {
 			selectionText: 'Revenue dipped',
 		});
 		expect(JSON.stringify(seededMessages)).toContain('Revenue dipped');
-	});
-
-	it('opens an existing standalone Story without the creation grant', async () => {
-		await expect(caller.chatFork.openStandalone({ storyId: 'story-id' })).resolves.toEqual({
-			chatId: 'existing-chat-id',
-		});
-		expect(mocks.resolveUserGroupAccess).not.toHaveBeenCalled();
 	});
 });
 

@@ -8,14 +8,32 @@ jobs:
     approve:
         if: ${{ !github.event.issue.pull_request }}
         runs-on: ubuntu-latest
+        concurrency:
+            group: ${{ contains(github.event.comment.body, 'lgtm') && format('approve-contributor-{0}', github.event.issue.user.login) || github.run_id }}
+            cancel-in-progress: false
         permissions:
             contents: write
             issues: write
+            pull-requests: write
         steps:
             - name: Checkout
               uses: actions/checkout@v4
               with:
                   ref: ${{ github.event.repository.default_branch }}
+
+            - name: Check out pending approval
+              id: pending
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  CONTRIBUTOR: ${{ github.event.issue.user.login }}
+              run: |
+                  branch="approve-contributor/${CONTRIBUTOR}"
+                  url=$(gh pr list --head "$branch" --state open --json url --jq '.[0].url // empty')
+                  if [ -n "$url" ]; then
+                      git fetch --depth 1 origin "$branch"
+                      git checkout -B "$branch" FETCH_HEAD
+                  fi
+                  echo "url=$url" >> "$GITHUB_OUTPUT"
 
             - name: Update contributor approval
               id: update
@@ -135,14 +153,33 @@ jobs:
                       core.setOutput('capability', targetCapability);
                       console.log(`Set ${issueAuthor} capability to ${targetCapability}`);
 
-            - name: Commit and push
+            - name: Open approval pull request
+              id: pull_request
               if: steps.update.outputs.status == 'added' || steps.update.outputs.status == 'updated'
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  CONTRIBUTOR: ${{ github.event.issue.user.login }}
+                  CAPABILITY: ${{ steps.update.outputs.capability }}
+                  ISSUE_URL: ${{ github.event.issue.html_url }}
+                  BASE_BRANCH: ${{ github.event.repository.default_branch }}
+                  PENDING_URL: ${{ steps.pending.outputs.url }}
               run: |
+                  branch="approve-contributor/${CONTRIBUTOR}"
+                  body="Approves ${CONTRIBUTOR} for ${CAPABILITY}, requested in ${ISSUE_URL}."
                   git config user.name "github-actions[bot]"
                   git config user.email "github-actions[bot]@users.noreply.github.com"
+                  git checkout -B "$branch"
                   git add .github/APPROVED_CONTRIBUTORS
-                  git diff --staged --quiet || git commit -m "chore: approve contributor ${{ github.event.issue.user.login }}"
-                  git push
+                  git commit -m "chore: approve contributor ${CONTRIBUTOR}"
+                  git push --force origin "$branch"
+                  url="$PENDING_URL"
+                  if [ -n "$url" ]; then
+                      gh pr edit "$url" --body "$body"
+                  else
+                      url=$(gh pr create --base "$BASE_BRANCH" --head "$branch" \
+                          --title "chore: approve contributor ${CONTRIBUTOR}" --body "$body")
+                  fi
+                  echo "url=$url" >> "$GITHUB_OUTPUT"
 
             - name: Comment on issue
               if: steps.update.outputs.status == 'added' || steps.update.outputs.status == 'updated' || steps.update.outputs.status == 'already'
@@ -151,20 +188,23 @@ jobs:
                   script: |
                       const issueAuthor = context.payload.issue.user.login;
                       const capability = '${{ steps.update.outputs.capability }}';
+                      const pullRequestUrl = '${{ steps.pull_request.outputs.url || steps.pending.outputs.url }}';
                       const defaultBranch = context.payload.repository.default_branch;
                       let body;
 
-                      if ('${{ steps.update.outputs.status }}' === 'already') {
+                      if ('${{ steps.update.outputs.status }}' === 'already' && pullRequestUrl) {
+                        body = `@${issueAuthor}'s approval is waiting for ${pullRequestUrl} to be merged.`;
+                      } else if ('${{ steps.update.outputs.status }}' === 'already') {
                         body = `@${issueAuthor} is already approved.`;
                       } else if (capability === 'issue') {
                         body = [
-                          `@${issueAuthor} approved for issues. Your future issues will not be auto-closed. PRs still require \`lgtm\`.`,
+                          `@${issueAuthor} will be approved for issues once ${pullRequestUrl} is merged. Your future issues will then not be auto-closed. PRs still require \`lgtm\`.`,
                           '',
                           `See [CONTRIBUTING.md](https://github.com/${context.repo.owner}/${context.repo.repo}/blob/${defaultBranch}/CONTRIBUTING.md).`,
                         ].join('\n');
                       } else {
                         body = [
-                          `@${issueAuthor} approved for issues and PRs. Your future issues and PRs will not be auto-closed.`,
+                          `@${issueAuthor} will be approved for issues and PRs once ${pullRequestUrl} is merged. Your future issues and PRs will then not be auto-closed.`,
                           '',
                           `See [CONTRIBUTING.md](https://github.com/${context.repo.owner}/${context.repo.repo}/blob/${defaultBranch}/CONTRIBUTING.md).`,
                         ].join('\n');

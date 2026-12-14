@@ -127,6 +127,16 @@ describe('buildChart', () => {
 					stroke: 'var(--background, #ffffff)',
 				});
 			}
+
+			const activeDots = collectActiveDots(chart).map((renderActiveDot) =>
+				renderToStaticMarkup(
+					<svg>
+						{renderActiveDot({ cx: 1, cy: 1, r: 4, fill: 'var(--background, #ffffff)', payload: {} })}
+					</svg>,
+				),
+			);
+			expect(activeDots[0]).toContain('fill="#ddd6fe"');
+			expect(activeDots[1]).toContain('fill="#5b21b6"');
 		},
 	);
 
@@ -352,13 +362,10 @@ describe('chart parts', () => {
 		expect(markup).not.toContain('fill="transparent"');
 	});
 
-	it('keeps the horizontal bar track out of the data points', () => {
-		const tracks = render(monthlyConfig({ chartType: 'horizontal_bar' })).match(
-			/<path[^>]*recharts-bar-background-rectangle[^>]*>/g,
+	it('does not render horizontal bar tracks', () => {
+		expect(render(monthlyConfig({ chartType: 'horizontal_bar' }))).not.toContain(
+			'recharts-bar-background-rectangle',
 		);
-
-		expect(tracks).toHaveLength(2);
-		expect(tracks?.join('')).not.toContain('data-nao-part');
 	});
 
 	it('marks the diverging horizontal bar baseline', () => {

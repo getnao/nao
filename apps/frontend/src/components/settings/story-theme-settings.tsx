@@ -512,7 +512,11 @@ function StoryThemeEditor({ isAdmin }: { isAdmin: boolean }) {
 					/>
 				</SettingsCard>
 
-				<SettingsCard title='Charts' description='Series colours are assigned in order.' divide>
+				<SettingsCard
+					title='Charts'
+					description='Series colours are assigned in order, including in chats and settings.'
+					divide
+				>
 					<SettingsControlRow
 						label='Series palette'
 						description={`Between ${MIN_CHART_SERIES_COLORS} and ${MAX_CHART_SERIES_COLORS} colours.`}

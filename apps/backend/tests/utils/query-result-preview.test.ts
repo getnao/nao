@@ -4,9 +4,9 @@ import { describe, expect, it } from 'vitest';
 import type { UIMessage } from '../../src/types/chat';
 import {
 	QUERY_RESULT_PREVIEW_ROWS,
+	toChatPreview,
 	toQueryPartColumns,
 	toQueryResultPreview,
-	withQueryResultPreviewsInChat,
 	withQueryResultPreviewsInStream,
 } from '../../src/utils/query-result-preview';
 
@@ -46,7 +46,7 @@ describe('withQueryResultPreviewsInStream', () => {
 	});
 });
 
-describe('withQueryResultPreviewsInChat', () => {
+describe('toChatPreview', () => {
 	it('keeps only the first rows of large query results in the messages', () => {
 		const output = queryOutput(QUERY_RESULT_PREVIEW_ROWS + 1);
 		const chat = {
@@ -68,7 +68,7 @@ describe('withQueryResultPreviewsInChat', () => {
 			],
 		} as unknown as { messages: UIMessage[] };
 
-		const [textPart, queryPart] = withQueryResultPreviewsInChat(chat).messages[0].parts;
+		const [textPart, queryPart] = toChatPreview(chat).messages[0].parts;
 
 		expect(textPart).toEqual({ type: 'text', text: 'Here are the orders' });
 		expect(queryPart).toMatchObject({ output: { row_count: QUERY_RESULT_PREVIEW_ROWS + 1, is_preview: true } });
@@ -76,6 +76,44 @@ describe('withQueryResultPreviewsInChat', () => {
 		expect(chat.messages[0].parts[1]).toMatchObject({
 			output: { data: queryOutput(QUERY_RESULT_PREVIEW_ROWS + 1).data },
 		});
+	});
+
+	it('drops provider metadata except the progress-update flag', () => {
+		const signature = { anthropic: { signature: 'encrypted-reasoning' } };
+		const chat = {
+			messages: [
+				{
+					id: 'message-1',
+					role: 'assistant',
+					parts: [
+						{ type: 'reasoning', text: 'Thinking', providerMetadata: signature },
+						{
+							type: 'reasoning',
+							text: 'Looking at orders',
+							providerMetadata: { anthropic: { ...signature.anthropic, progressUpdate: true } },
+						},
+						{
+							type: 'tool-read',
+							toolCallId: 'call-1',
+							state: 'output-available',
+							input: { file_path: 'a.md' },
+							output: {},
+							callProviderMetadata: signature,
+						},
+					],
+				},
+			],
+		} as unknown as { messages: UIMessage[] };
+
+		const [reasoning, progressUpdate, toolCall] = toChatPreview(chat).messages[0].parts;
+
+		expect(reasoning).toEqual({ type: 'reasoning', text: 'Thinking' });
+		expect(progressUpdate).toEqual({
+			type: 'reasoning',
+			text: 'Looking at orders',
+			providerMetadata: { anthropic: { progressUpdate: true } },
+		});
+		expect(toolCall).not.toHaveProperty('callProviderMetadata');
 	});
 });
 

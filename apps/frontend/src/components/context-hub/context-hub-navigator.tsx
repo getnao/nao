@@ -1,6 +1,6 @@
 import { TESTS_FOLDER, toExplorerTestPath } from '@nao/shared/test-paths';
 import { useQuery } from '@tanstack/react-query';
-import { ChevronRight, Folder, Hammer, Inbox, Plus, Search, User, X } from 'lucide-react';
+import { ChevronRight, Folder, Hammer, Inbox, Plus, Settings, User, Waypoints } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 
@@ -13,6 +13,7 @@ import { CONTEXT_HUB_SECTION_STYLES, TESTS_SECTION_STYLE } from '@/components/co
 import { isSameSkillPage } from '@/components/context-hub/context-hub-skill-page';
 import { PERSONAL_ICON_CLASS_NAME } from '@/components/personal-skills';
 import { Button } from '@/components/ui/button';
+import { SearchField } from '@/components/ui/search-field';
 import { CONTEXT_HUB_DOC_SECTIONS, formatTableLocation } from '@/lib/context-hub';
 import { getTreeNodePadding } from '@/lib/tree-expansion';
 import { cn } from '@/lib/utils';
@@ -41,9 +42,21 @@ interface ContextHubNavigatorProps {
 	onNewSkill: () => void;
 	skillPage: SkillPage | null;
 	onOpenSkillPage: (page: SkillPage) => void;
+	onOpenWarehouseCredentials?: () => void;
+	isGraphOpen: boolean;
+	/** Absent when the context graph beta is off, which hides its row. */
+	onOpenGraph?: () => void;
 }
 
+const GRAPH_SECTION_STYLE: ContextHubSectionStyle = {
+	icon: Waypoints,
+	iconClassName: 'text-rose-600 dark:text-rose-400',
+	tileClassName: 'bg-rose-500/12 dark:bg-rose-400/15',
+};
+
 const ALL_TESTS_PATH = `/${TESTS_FOLDER}`;
+/** The width of a section's chevron and its gap, so the graph's icon lines up with the sections' icons. */
+const GRAPH_ROW_CHEVRON_ROOM = 18;
 
 /** Indents an item under its section's label: past the section's chevron, icon tile and their gaps. */
 const ITEM_PADDING_LEFT = getTreeNodePadding(0) + 44;
@@ -67,6 +80,9 @@ export function ContextHubNavigator({
 	onNewSkill,
 	skillPage,
 	onOpenSkillPage,
+	onOpenWarehouseCredentials,
+	isGraphOpen,
+	onOpenGraph,
 }: ContextHubNavigatorProps) {
 	const isSearching = search.trim().length > 0;
 	const virtualSkills = useVirtualSkills(search, true);
@@ -75,9 +91,15 @@ export function ContextHubNavigator({
 	return (
 		<div className='flex h-full flex-col'>
 			<div className='flex h-10 shrink-0 items-center border-b px-2'>
-				<NavigatorSearch search={search} onSearchChange={onSearchChange} />
+				<SearchField
+					value={search}
+					onChange={onSearchChange}
+					placeholder='Search tables, docs and tests'
+					className='flex-1'
+				/>
 			</div>
 			<nav aria-label='Context' className='flex-1 overflow-auto p-2'>
+				{onOpenGraph && (!isSearching || isGraphOpen) && <GraphRow isOpen={isGraphOpen} onOpen={onOpenGraph} />}
 				<NavigatorSection
 					label='Tables'
 					sectionStyle={CONTEXT_HUB_SECTION_STYLES.tables}
@@ -85,6 +107,18 @@ export function ContextHubNavigator({
 					hasSelectedItem={tableFolders.some((folder) => hasSelectedTable(folder.tables, selectedPath))}
 					isSearching={isSearching}
 					emptyMessage='Tables appear once your databases are synced.'
+					action={
+						onOpenWarehouseCredentials && (
+							<Button
+								variant='ghost'
+								size='icon-xs'
+								aria-label='Manage warehouse credentials'
+								onClick={onOpenWarehouseCredentials}
+							>
+								<Settings />
+							</Button>
+						)
+					}
 				>
 					{tableFolders.map((folder) =>
 						folder.label === null ? (
@@ -215,6 +249,29 @@ export function ContextHubSkillsNavigator({
 	);
 }
 
+/** A page of its own, above the sections, so it lines up with their headers without a chevron to open. */
+function GraphRow({ isOpen, onOpen }: { isOpen: boolean; onOpen: () => void }) {
+	return (
+		<button
+			type='button'
+			aria-current={isOpen ? 'page' : undefined}
+			title='How the files and tables of the context name each other, and how often the agent uses them'
+			className={cn(
+				'mb-1.5 flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-md pr-2 text-left text-[13px] font-medium transition-colors',
+				isOpen ? 'bg-muted text-foreground' : 'text-foreground/85 hover:bg-muted/60 hover:text-foreground',
+			)}
+			style={{ paddingLeft: getTreeNodePadding(0) + GRAPH_ROW_CHEVRON_ROOM }}
+			onClick={onOpen}
+		>
+			<SectionIcon sectionStyle={GRAPH_SECTION_STYLE} />
+			<span className='truncate'>Graph</span>
+			<span className='ml-auto rounded-full bg-muted px-1.5 py-px text-[10px] font-medium text-muted-foreground'>
+				Beta
+			</span>
+		</button>
+	);
+}
+
 /** All the tests first, as the drawer of the file tree shows them, then one item per test. Opening it shows them all. */
 function TestsSection({
 	tests,
@@ -257,38 +314,6 @@ function TestsSection({
 				/>
 			)}
 		</NavigatorSection>
-	);
-}
-
-function NavigatorSearch({ search, onSearchChange }: { search: string; onSearchChange: (search: string) => void }) {
-	return (
-		<div className='flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-full bg-muted/60 pr-1 pl-2.5 text-muted-foreground transition-colors focus-within:bg-background focus-within:ring-1 focus-within:ring-ring'>
-			<Search className='size-3.5 shrink-0' />
-			<input
-				type='text'
-				value={search}
-				onChange={(event) => onSearchChange(event.target.value)}
-				onKeyDown={(event) => {
-					if (event.key === 'Escape' && search) {
-						event.preventDefault();
-						onSearchChange('');
-					}
-				}}
-				placeholder='Search tables, docs and tests'
-				aria-label='Search tables, docs and tests'
-				className='h-full min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground'
-			/>
-			{search && (
-				<button
-					type='button'
-					aria-label='Clear search'
-					onClick={() => onSearchChange('')}
-					className='flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-full hover:bg-muted hover:text-foreground'
-				>
-					<X className='size-3' />
-				</button>
-			)}
-		</div>
 	);
 }
 

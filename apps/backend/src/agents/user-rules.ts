@@ -5,7 +5,11 @@ import { existsSync, readdirSync, statSync } from 'fs';
 import { join } from 'path';
 
 import { renderRootRulesForAgent } from '../services/agent-visible-project-file.service';
-import { renderSafeTableColumns } from '../services/column-security-context.service';
+import {
+	readCatalogColumns,
+	renderSafeTableColumns,
+	resetColumnCatalogCacheForTesting,
+} from '../services/column-security-context.service';
 import { isDatabaseObjectAllowed, type WarehouseTableAccess } from '../services/context-access';
 import { extractRulesFile } from '../utils/nao-config';
 import { readProjectFile } from '../utils/project-file';
@@ -132,6 +136,7 @@ export function getDatabaseContextCatalog(
 export function resetDatabaseContextCachesForTesting(): void {
 	databaseObjectsCache.clear();
 	databaseContextCatalogCache.clear();
+	resetColumnCatalogCacheForTesting();
 }
 
 function readDatabaseContextCatalogFromDisk(projectFolder: string, scan: DatabaseObjectScan): DatabaseContextCatalog {
@@ -159,6 +164,15 @@ function readDatabaseObjectColumns(
 	projectFolder: string,
 	object: Pick<DatabaseObject, 'type' | 'database' | 'schema' | 'table'>,
 ): string[] {
+	const catalogColumns = readCatalogColumns(projectFolder, {
+		databaseType: object.type,
+		database: object.database,
+		schema: object.schema,
+		table: object.table,
+	});
+	if (catalogColumns) {
+		return catalogColumns.map((column) => column.name);
+	}
 	try {
 		return readProjectFile(projectFolder, columnsFilePath(object))
 			.split(/\r?\n/)

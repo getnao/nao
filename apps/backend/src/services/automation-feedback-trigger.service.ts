@@ -1,19 +1,18 @@
 import type { FeedbackVote, UserRole } from '@nao/shared/types';
 
-import { env } from '../env';
-import { startAutomationRun } from '../handlers/automation.handler';
 import type { AutomationWithSchedule } from '../queries/automation.queries';
-import * as automationQueries from '../queries/automation.queries';
 import * as feedbackQueries from '../queries/feedback.queries';
 import * as projectQueries from '../queries/project.queries';
 import * as storyQueries from '../queries/story.queries';
 import * as userQueries from '../queries/user.queries';
 import type { FeedbackTriggerEvent } from '../types/automation';
-import { logger } from '../utils/logger';
 import { storyPath } from '../utils/story-links';
-import { assertProjectCloudBillingAccess } from './cloud-billing-access.service';
-
-const CHAT_FEEDBACK_OWNER_ROLES: readonly UserRole[] = ['admin', 'context_admin'];
+import {
+	canRoleReceiveContextEvents,
+	runWhenAutomationsEnabled,
+	startEventTriggeredAutomations,
+	toAbsoluteUrl,
+} from './automation-event-triggers.service';
 
 type ChatFeedbackInput = {
 	messageId: string;
@@ -33,7 +32,7 @@ type StoryFeedbackInput = {
 
 /** Starts every automation of the chat's project whose feedback trigger matches this vote on a chat answer. */
 export async function triggerChatFeedbackAutomations(input: ChatFeedbackInput): Promise<void> {
-	await runWhenAutomationsEnabled(async () => {
+	await runWhenAutomationsEnabled('feedback', async () => {
 		const context = await feedbackQueries.getRatedMessageContext(input.messageId);
 		if (!context) {
 			return;
@@ -58,7 +57,7 @@ export async function triggerChatFeedbackAutomations(input: ChatFeedbackInput): 
 
 /** Starts every automation of the story's project whose feedback trigger matches this vote on a story. */
 export async function triggerStoryFeedbackAutomations(input: StoryFeedbackInput): Promise<void> {
-	await runWhenAutomationsEnabled(async () => {
+	await runWhenAutomationsEnabled('feedback', async () => {
 		await triggerMatchingAutomations(
 			input.projectId,
 			{
@@ -77,7 +76,7 @@ export async function triggerStoryFeedbackAutomations(input: StoryFeedbackInput)
 
 /** Chat feedback exposes other users' conversations, so only roles that can open chat replays receive it. */
 export function canRoleReceiveChatFeedback(role: UserRole | null): boolean {
-	return role !== null && CHAT_FEEDBACK_OWNER_ROLES.includes(role);
+	return canRoleReceiveContextEvents(role);
 }
 
 async function triggerMatchingAutomations(
@@ -85,39 +84,18 @@ async function triggerMatchingAutomations(
 	event: FeedbackTriggerEvent,
 	canOwnerReceive: (automation: AutomationWithSchedule) => Promise<boolean>,
 ): Promise<void> {
-	const automations = await automationQueries.listEventTriggeredAutomations(projectId, 'feedback');
-	const candidates = automations.filter((automation) => matchesFeedbackTrigger(automation, event));
-	if (candidates.length === 0) {
-		return;
-	}
-
-	await assertProjectCloudBillingAccess(projectId);
-	for (const automation of candidates) {
-		if (!(await canOwnerReceive(automation))) {
-			continue;
-		}
-		const run = await startAutomationRun(automation.id, {
-			billingAccessVerifiedProjectId: projectId,
-			requireEnabled: false,
-			trigger: 'feedback',
-			triggerEvent: event,
-		});
-		logger.info('Feedback triggered automation run', {
-			source: 'system',
-			projectId,
-			context: { automationId: automation.id, runId: run.id, source: event.source, vote: event.vote },
-		});
-	}
+	await startEventTriggeredAutomations({
+		projectId,
+		eventType: 'feedback',
+		event,
+		matches: (automation) => matchesFeedbackTrigger(automation, event),
+		canOwnerReceive,
+	});
 }
 
-/** A paused schedule stops every trigger of the automation, like it does for the webhook. */
 function matchesFeedbackTrigger(automation: AutomationWithSchedule, event: FeedbackTriggerEvent): boolean {
 	const trigger = automation.eventTriggers.feedback;
-	const isPaused = Boolean(automation.scheduledJob) && !automation.enabled;
-	if (!trigger?.enabled || isPaused) {
-		return false;
-	}
-	return trigger.sources.includes(event.source) && trigger.votes.includes(event.vote);
+	return Boolean(trigger?.sources.includes(event.source) && trigger.votes.includes(event.vote));
 }
 
 async function canOwnerReceiveChatFeedback(projectId: string, ownerId: string): Promise<boolean> {
@@ -138,22 +116,6 @@ async function getSubmitter(userId: string): Promise<FeedbackTriggerEvent['submi
 	return user ? { name: user.name, email: user.email } : null;
 }
 
-/** Feedback is saved whatever happens here: a failing trigger is logged, never thrown at the voter. */
-async function runWhenAutomationsEnabled(trigger: () => Promise<void>): Promise<void> {
-	if (!env.BETA_AUTOMATIONS_ENABLED) {
-		return;
-	}
-	try {
-		await trigger();
-	} catch (error) {
-		logger.error(`Failed to trigger feedback automations: ${String(error)}`, { source: 'system' });
-	}
-}
-
 function normalizeExplanation(explanation: string | null | undefined): string | null {
 	return explanation?.trim() || null;
-}
-
-function toAbsoluteUrl(path: string): string {
-	return `${env.BETTER_AUTH_URL.replace(/\/$/, '')}${path}`;
 }

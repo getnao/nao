@@ -1,5 +1,6 @@
 import '../../src/env';
 
+import type { StoryVersionOrigin } from '@nao/shared/types';
 import type { Tool } from 'ai';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
@@ -16,7 +17,7 @@ import {
 	releaseAgentStoryEditLocks,
 	releaseStoryEditLock,
 } from '../../src/services/story-edit-lock.service';
-import { listStoryVersionChanges } from '../../src/services/story-version-history';
+import { getStoryOrigin, listStoryVersionChanges } from '../../src/services/story-version-history';
 import { createToolContext, executeTool } from '../helpers/tool-context';
 
 vi.mock('../../src/db/db', async () => {
@@ -30,6 +31,7 @@ const VIEWER_ID = 'history-viewer';
 const ORIGIN_CHAT_ID = 'history-origin-chat';
 const QUESTION_CHAT_ID = 'history-question-chat';
 const OTHER_CHAT_ID = 'history-other-chat';
+const DELETED_CHAT_ID = 'history-deleted-chat';
 const STORY_ID = 'history-story';
 const SLUG = 'revenue';
 const STORY = { id: STORY_ID, chatId: ORIGIN_CHAT_ID };
@@ -71,6 +73,91 @@ describe('story version history', () => {
 		const changes = await listStoryVersionChanges(STORY, OWNER_ID);
 
 		expect(changes.get(1)).toEqual({ author: null, via: 'agent', chat: null });
+	});
+
+	it.each<
+		[
+			string,
+			{ chatId: string | null; origin: StoryVersionOrigin | null; sourceChatId: string | null },
+			string,
+			unknown,
+		]
+	>([
+		[
+			'the chat that created it, not one it was opened in later',
+			{ chatId: OTHER_CHAT_ID, origin: 'agent', sourceChatId: ORIGIN_CHAT_ID },
+			OWNER_ID,
+			{ via: 'chat', chatId: ORIGIN_CHAT_ID, title: 'Revenue analysis', updatedAt: expect.any(Date) },
+		],
+		[
+			'the chat of a story made before its origin was recorded',
+			{ chatId: ORIGIN_CHAT_ID, origin: null, sourceChatId: null },
+			OWNER_ID,
+			{ via: 'chat', chatId: ORIGIN_CHAT_ID, title: 'Revenue analysis', updatedAt: expect.any(Date) },
+		],
+		[
+			'MCP for a story it made, even once opened in a chat',
+			{ chatId: OTHER_CHAT_ID, origin: 'mcp', sourceChatId: null },
+			OWNER_ID,
+			{ via: 'mcp' },
+		],
+		[
+			'a copy for a duplicated story',
+			{ chatId: null, origin: 'copy', sourceChatId: null },
+			OWNER_ID,
+			{ via: 'copy' },
+		],
+		[
+			'nothing for a story whose first version was saved by hand',
+			{ chatId: OTHER_CHAT_ID, origin: 'editor', sourceChatId: null },
+			OWNER_ID,
+			null,
+		],
+		[
+			'a deleted chat',
+			{ chatId: null, origin: 'agent', sourceChatId: DELETED_CHAT_ID },
+			OWNER_ID,
+			{ via: 'deleted_chat' },
+		],
+		[
+			'a chat that no longer exists',
+			{ chatId: null, origin: 'agent', sourceChatId: null },
+			OWNER_ID,
+			{ via: 'deleted_chat' },
+		],
+		[
+			"someone else's chat without its title",
+			{ chatId: null, origin: 'agent', sourceChatId: ORIGIN_CHAT_ID },
+			VIEWER_ID,
+			{ via: 'member_chat', ownerName: 'Owner' },
+		],
+	])('tells the origin of a story as %s', async (_case, story, viewerId, expected) => {
+		const storyId = await insertStoryCreatedBy(story);
+
+		const origin = await getStoryOrigin({ id: storyId, chatId: story.chatId }, viewerId);
+
+		expect(origin).toEqual(expected);
+	});
+
+	it('labels the versions of the chat that created a story it was later opened elsewhere', async () => {
+		const storyId = await insertStoryCreatedBy({
+			chatId: OTHER_CHAT_ID,
+			origin: 'agent',
+			sourceChatId: ORIGIN_CHAT_ID,
+		});
+		await db.insert(s.storyVersion).values({
+			storyId,
+			version: 2,
+			code: '# v2',
+			action: 'replace',
+			source: 'assistant',
+			origin: 'agent',
+			sourceChatId: OTHER_CHAT_ID,
+		});
+
+		const changes = await listStoryVersionChanges({ id: storyId, chatId: OTHER_CHAT_ID }, OWNER_ID);
+
+		expect([...changes.values()].map((change) => change.via)).toEqual(['original_chat', 'chat']);
 	});
 
 	it('keeps the agent from editing while someone else edits the story, and names them', async () => {
@@ -133,6 +220,33 @@ function runAgentEdit(chatId: string, code: string) {
 	);
 }
 
+let insertedStoryCount = 0;
+
+async function insertStoryCreatedBy(story: {
+	chatId: string | null;
+	origin: StoryVersionOrigin | null;
+	sourceChatId: string | null;
+}): Promise<string> {
+	insertedStoryCount += 1;
+	const storyId = `history-created-story-${insertedStoryCount}`;
+	await db.insert(s.story).values({
+		id: storyId,
+		slug: storyId,
+		title: 'Created',
+		...(story.chatId ? { chatId: story.chatId } : { projectId: PROJECT_ID, userId: VIEWER_ID }),
+	});
+	await db.insert(s.storyVersion).values({
+		storyId,
+		version: 1,
+		code: '# Created',
+		action: 'create',
+		source: 'assistant',
+		origin: story.origin,
+		sourceChatId: story.sourceChatId,
+	});
+	return storyId;
+}
+
 async function seed() {
 	await db.insert(s.user).values([
 		{ id: OWNER_ID, name: 'Owner', email: 'history-owner@example.com' },
@@ -150,6 +264,7 @@ async function seed() {
 		},
 		{ id: OTHER_CHAT_ID, userId: OWNER_ID, projectId: PROJECT_ID, title: 'Another analysis' },
 		{ id: 'history-unrelated-chat', userId: OWNER_ID, projectId: PROJECT_ID, title: 'Unrelated' },
+		{ id: DELETED_CHAT_ID, userId: OWNER_ID, projectId: PROJECT_ID, title: 'Gone', deletedAt: new Date() },
 	]);
 	await db.insert(s.story).values({ id: STORY_ID, chatId: ORIGIN_CHAT_ID, slug: SLUG, title: 'Revenue' });
 	await db

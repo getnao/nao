@@ -1,8 +1,8 @@
 import { memo, useMemo } from 'react';
-import { useQuery } from '@tanstack/react-query';
 import { useParams, useRouterState } from '@tanstack/react-router';
 import { Spinner } from '../ui/spinner';
 import { TextShimmer } from '../ui/text-shimmer';
+import { AutomationRunError } from './automation-run-error';
 import { ChatError } from './chat-error';
 import { FollowUpSuggestions } from './follow-up-suggestions';
 import { AssistantMessage } from './assistant-message';
@@ -21,10 +21,11 @@ import { areArraysShallowEqual, cn, isLast } from '@/lib/utils';
 import { useAgentContext, useAgentMessages } from '@/contexts/agent.provider';
 import { useDebounceValue } from '@/hooks/use-debounce-value';
 import { useVisibleMessages } from '@/hooks/use-visible-messages';
+import { useRecentMessageGroups } from '@/hooks/use-recent-message-groups';
 import { useScrollToBottomOnNewUserMessage } from '@/hooks/use-scroll-to-bottom-on-new-user-message';
 import { useChatId } from '@/hooks/use-chat-id';
+import { getOriginalTimestamp } from '@/hooks/use-answer-duration';
 import { useChatQuery } from '@/queries/use-chat-query';
-import { trpc } from '@/main';
 
 const DEBUG_MESSAGES = false;
 /** A reconnection this quick shows no loader, so it never flickers. */
@@ -58,7 +59,8 @@ export const ChatMessagesContent = memo(function ChatMessagesContent() {
 		delay: CATCH_UP_LOADER_DELAY_MS,
 		skipDebounce: (value) => !value,
 	});
-	const { data: isAutomationRunning = false } = useChatQuery({ chatId, select: selectIsAutomationRunning });
+	const { data: chatMeta } = useChatQuery({ chatId, select: selectChatMessagesMeta });
+	const isAutomationRunning = chatMeta?.isAutomationRunning ?? false;
 	const effectiveIsRunning = isRunning || isAutomationRunning;
 	const followUpSuggestionsToolCall = useMemo(() => getLastFollowUpSuggestionsToolCall(messages), [messages]);
 	const displayableMessages = useMemo(
@@ -67,24 +69,24 @@ export const ChatMessagesContent = memo(function ChatMessagesContent() {
 	);
 	const visibleMessages = useVisibleMessages(displayableMessages);
 	const messageGroups = useMemo(() => groupMessages(visibleMessages), [visibleMessages]);
+	const { shownGroups, hasOlderGroups, olderGroupsSentinelRef } = useRecentMessageGroups(messageGroups);
 	const lastMessageId = visibleMessages.at(-1)?.id;
 
-	const forkMetadata = useQuery({
-		...trpc.chat.getForkMetadata.queryOptions({ chatId: chatId ?? '' }),
-		enabled: !!chatId,
-	});
 	const storyIntroMessageId =
-		forkMetadata.data?.type === 'story' ? messageGroups[0]?.assistantMessages[0]?.id : undefined;
+		chatMeta?.forkMetadataType === 'story' ? messageGroups[0]?.assistantMessages[0]?.id : undefined;
 
 	useScrollToBottomOnNewUserMessage(messages);
 
 	return (
 		<div className='flex flex-col'>
 			<div className='chat-message-groups flex flex-col gap-8 max-md:gap-0'>
+				{hasOlderGroups && (
+					<div ref={olderGroupsSentinelRef} className='h-px shrink-0 [overflow-anchor:none]' aria-hidden />
+				)}
 				{messageGroups.length === 0 ? (
 					<ConversationEmptyState />
 				) : (
-					messageGroups.map((group) => (
+					shownGroups.map((group) => (
 						<MessageGroup
 							key={group.userMessage?.id ?? group.assistantMessages[0]?.id}
 							userMessage={group.userMessage}
@@ -100,16 +102,22 @@ export const ChatMessagesContent = memo(function ChatMessagesContent() {
 			</div>
 
 			<div className='flex flex-col gap-4 pt-4 pb-6' data-selection-ignore>
-				{followUpSuggestionsToolCall && <FollowUpSuggestions toolPart={followUpSuggestionsToolCall} />}
+				{followUpSuggestionsToolCall && !effectiveIsRunning && (
+					<FollowUpSuggestions toolPart={followUpSuggestionsToolCall} />
+				)}
 
 				<ChatError className='mt-4' />
+				<AutomationRunError chatId={chatId} />
 			</div>
 		</div>
 	);
 });
 
-function selectIsAutomationRunning(chat: Chat): boolean {
-	return chat.automationRun?.status === 'running';
+function selectChatMessagesMeta(chat: Chat) {
+	return {
+		isAutomationRunning: chat.automationRun?.status === 'running',
+		forkMetadataType: chat.forkMetadata?.type,
+	};
 }
 
 interface MessageGroupProps {
@@ -147,10 +155,11 @@ const MessageGroup = memo(
 		const messages = userMessage ? [userMessage, ...assistantMessages] : assistantMessages;
 		return (
 			<div className='flex flex-col gap-4 group/message'>
-				{messages.map((message) => (
+				{messages.map((message, index) => (
 					<MessageBlock
 						key={message.id}
 						message={message}
+						answerStartedAt={messages[index - 1] && getOriginalTimestamp(messages[index - 1])}
 						isLastMessage={message.id === lastMessageId}
 						isRunning={isRunning && message.id === lastMessageId}
 						storyIntroMessageId={storyIntroMessageId}
@@ -171,11 +180,13 @@ const MessageBlock = memo(
 		isLastMessage,
 		isRunning,
 		storyIntroMessageId,
+		answerStartedAt,
 	}: {
 		message: UIMessage;
 		isLastMessage: boolean;
 		isRunning: boolean;
 		storyIntroMessageId: string | undefined;
+		answerStartedAt: number | undefined;
 	}) => {
 		const isUser = message.role === 'user';
 
@@ -203,6 +214,7 @@ const MessageBlock = memo(
 				isRunning={isRunning}
 				isLastMessage={isLastMessage}
 				storyIntroMessageId={storyIntroMessageId}
+				answerStartedAt={answerStartedAt}
 			/>
 		);
 	},

@@ -184,7 +184,6 @@ function PreviewBrandHeader({ brand }: { brand: StoryTheme['brand'] }) {
 				activeIndex={activeTab}
 				onSelect={setActiveTab}
 				showAddTab
-				containerClassName='bg-card'
 				contentClassName='mx-auto w-full max-w-5xl px-4 md:px-8'
 			/>
 		</header>
@@ -195,6 +194,7 @@ function PreviewFilterBar() {
 	const [selections, setSelections] = useState(PREVIEW_FILTER_SELECTIONS);
 	return (
 		<StoryFilterBar
+			className='story-filter-bar-sticky'
 			filters={PREVIEW_FILTERS}
 			selections={selections}
 			onSelectionChange={(filterId, selection) =>

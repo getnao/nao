@@ -8,13 +8,11 @@ import { splitGridColumnsRaw } from '@nao/shared/story-segments';
 import {
 	BlockSelection,
 	blockSelectionPluginKey,
-	buildBlockMoveTransaction,
 	buildDragUnitTransfer,
 	buildSelectionMoveTransaction,
 	emptySelection,
 	getSelectedBlockPositions,
 	getSelectedGridColumns,
-	isDropInsideSelection,
 	rangeBetween,
 	resolveActionSelection,
 	resolveDragSelection,
@@ -579,56 +577,6 @@ describe('story block selection', () => {
 				gridPos: secondGridPos,
 				index: 0,
 			});
-		});
-	});
-
-	describe('isDropInsideSelection', () => {
-		it('is true when dropping between two adjacent selected blocks', () => {
-			const [first, second] = topLevelBlockPositions(editor.state.doc);
-			expect(isDropInsideSelection(editor.state.doc, second, [first, second])).toBe(true);
-		});
-
-		it('is false when dropping into the gap around an unselected middle block', () => {
-			const [first, second, third] = topLevelBlockPositions(editor.state.doc);
-			expect(isDropInsideSelection(editor.state.doc, second, [first, third])).toBe(false);
-			expect(isDropInsideSelection(editor.state.doc, third, [first, third])).toBe(false);
-		});
-
-		it('is false when dropping outside the selection', () => {
-			const [first, , third] = topLevelBlockPositions(editor.state.doc);
-			expect(isDropInsideSelection(editor.state.doc, first, [first, third])).toBe(false);
-			expect(isDropInsideSelection(editor.state.doc, editor.state.doc.content.size, [first, third])).toBe(false);
-		});
-	});
-
-	describe('buildBlockMoveTransaction', () => {
-		it('moves a non-contiguous selection around an unselected middle block', () => {
-			const [a, , c] = topLevelBlockPositions(editor.state.doc);
-			const move = buildBlockMoveTransaction(editor.state, [a, c], c);
-			expect(move).not.toBeNull();
-			if (!move) {
-				return;
-			}
-			editor.view.dispatch(move.transaction);
-			expect(editor.state.doc.childCount).toBe(3);
-			expect(editor.state.doc.textContent).toBe('BBAACC');
-		});
-
-		it('moves a contiguous selection past a later block without dropping blocks', () => {
-			const [a, b, c] = topLevelBlockPositions(editor.state.doc);
-			const move = buildBlockMoveTransaction(editor.state, [a, b], c);
-			expect(move).not.toBeNull();
-			if (!move) {
-				return;
-			}
-			editor.view.dispatch(move.transaction);
-			expect(editor.state.doc.childCount).toBe(3);
-			expect(editor.state.doc.textContent).toBe('AABBCC');
-		});
-
-		it('returns null when dropping between two adjacent selected blocks', () => {
-			const [a, b] = topLevelBlockPositions(editor.state.doc);
-			expect(buildBlockMoveTransaction(editor.state, [a, b], b)).toBeNull();
 		});
 	});
 

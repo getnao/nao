@@ -36,6 +36,7 @@ export function useEffectiveUserGroupFeatures() {
 		customStoryCreationEnabled: features.customStoryCreation,
 		automationCreationEnabled: features.automationCreation,
 		personalSkillsEnabled: features.personalSkills,
+		sqlEditorEnabled: features.sqlEditor,
 		toolCallDensityPolicy,
 		isFeatureEnabled,
 		isLoading,

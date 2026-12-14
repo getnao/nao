@@ -191,8 +191,25 @@ def test_client_sends_the_credential_id_with_the_model(monkeypatch):
     }
 
 
-def test_client_omits_the_reasoning_effort_without_one(monkeypatch):
-    assert _client_payload(monkeypatch, _case("orders"))["model"] == {"provider": "openai", "modelId": "gpt-4.1"}
+@pytest.mark.parametrize(
+    ("run_options", "expected_model"),
+    [
+        pytest.param(
+            {"provider": "openai", "model_id": "gpt-4.1"},
+            {"provider": "openai", "modelId": "gpt-4.1"},
+            id="without-reasoning-effort",
+        ),
+        pytest.param({}, "omitted", id="default-chat-model"),
+    ],
+)
+def test_client_sends_only_the_model_fields_it_has(monkeypatch, run_options, expected_model):
+    assert _client_payload(monkeypatch, _case("orders"), **run_options).get("model", "omitted") == expected_model
+
+
+def test_client_reads_the_model_the_server_ran(monkeypatch):
+    client, _ = _client_answering(monkeypatch, model={"provider": "openai", "modelId": "openai/gpt-5.2"})
+
+    assert client.run_test(_case("orders")).model == "openai:openai/gpt-5.2"
 
 
 def test_client_lists_the_reasoning_efforts_of_a_model(monkeypatch):
@@ -253,6 +270,12 @@ def test_resolve_model_configs_preserves_the_credential_id():
 
     assert models == [ModelConfig(provider="openai", model_id="gpt-5", llm_config_id="credential-b")]
     assert str(models[0]) == "openai:gpt-5@credential-b"
+
+
+@pytest.mark.parametrize("model", ["openai:", ":gpt-5", "gpt-5"])
+def test_resolve_model_configs_rejects_a_partial_model(model):
+    with pytest.raises(ValueError, match="expected the format 'provider:model_id'"):
+        resolve_model_configs([model], Mock())
 
 
 def test_resolve_model_configs_rejects_efforts_the_model_does_not_support():
@@ -810,7 +833,7 @@ def test_run_falls_back_to_defaults_without_a_test_block(tmp_path, monkeypatch):
     saved: list[NaoTestRunResult] = []
     runs = run_test_command(monkeypatch, tmp_path, NaoConfig(project_name="test-project"), saved_results=saved)
 
-    assert [str(run["model"]) for run in runs] == ["openai:gpt-4.1"] * 2
+    assert [str(run["model"]) for run in runs] == ["default"] * 2
     assert runs[0]["comparison"].decimals == 2
     assert [r.attempt for r in saved] == [1, 1]
 
