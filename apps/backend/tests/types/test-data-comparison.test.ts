@@ -377,6 +377,8 @@ describe('compareTestData fixed normalization and safety cases', () => {
 		['a nullable id as text off by one', false, [{ v: '110002' }, { v: null }], [{ v: 110001 }, { v: null }]],
 		['a nullable id off by one', false, [{ v: 110002 }, { v: null }], [{ v: 110001 }, { v: null }]],
 		singleCell('an id beyond float precision', '9007199254740993', 9007199254740992, false),
+		singleCell('a decimal with more than 15 digits as text', '0.30000000000000004', 0.30000000000000004, true),
+		['a month column with nulls', true, [{ v: '2018-04' }, { v: null }], [{ v: '2018-04-01' }, { v: null }]],
 		singleCell('an ambiguous comma number', '1,234', 1234, false),
 		[
 			'a European decimal column read consistently',

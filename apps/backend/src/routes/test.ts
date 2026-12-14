@@ -9,21 +9,18 @@ import { getUserRoleInProject } from '../queries/project.queries';
 import { testAgentService } from '../services/test-agent.service';
 import { evaluateTestAttempt, type TestAttemptEvaluation } from '../services/test-evaluation.service';
 import {
+	checksToTestFields,
 	isInvalidTestFile,
 	parseTestContent,
 	testDefinitionToChecks,
-	toToolAssertion,
 } from '../services/test-suite.service';
 import { getDefaultChatModelForUser } from '../services/user-group-llm-access.service';
 import { activeEffortSchema, customModelCostSchema, llmSelectedModelSchema } from '../types/llm';
 import {
 	testAssertionSchema,
-	type TestCheck,
 	testChecksSchema,
 	testComparisonTolerancesSchema,
-	type TestDataCheck,
 	type TestModel,
-	type TestToolCheck,
 } from '../types/test-run';
 import { truncateMiddle } from '../utils/utils';
 
@@ -136,7 +133,7 @@ export const testRoutes = async (app: App) => {
 			}
 
 			try {
-				const parsedChecks = checks ? testInputFromChecks(checks) : { sql, databaseId, assertions };
+				const parsedChecks = checks ? checksToTestFields(checks) : { sql, databaseId, assertions };
 				const result = await testAgentService.runTest(projectId, userId, prompt, model, costs);
 				const { toolCalls, verification, verdict } = await evaluateTestAttempt({
 					projectId,
@@ -170,17 +167,6 @@ export const testRoutes = async (app: App) => {
 		return reply.send({ reasoningEfforts: getModelReasoningEfforts(provider, modelId) });
 	});
 };
-
-function testInputFromChecks(checks: TestCheck[]) {
-	const data = checks.find((check): check is TestDataCheck => check.type === 'data');
-	return {
-		sql: data?.sql,
-		databaseId: data?.database,
-		assertions: checks.filter((check): check is TestToolCheck => check.type === 'tool').map(toToolAssertion),
-		dataCheckId: data?.id,
-		judges: checks.filter((check) => check.type === 'judge'),
-	};
-}
 
 function describeUnsupportedEffort({ provider, modelId, reasoningEffort }: TestModel): string | null {
 	const supported = getModelReasoningEfforts(provider, modelId);

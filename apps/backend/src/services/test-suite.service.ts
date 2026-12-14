@@ -19,6 +19,8 @@ import {
 	type TestToolCheck,
 } from '../types/test-run';
 
+type TestCheckFields = Pick<TestDefinition, 'sql' | 'databaseId' | 'dataCheckId' | 'assertions' | 'judges'>;
+
 const testFileSchema = z
 	.object({
 		name: z.string().trim().min(1).nullish(),
@@ -80,7 +82,7 @@ export function serializeTestFile(test: NewTestFile): string {
 	return yaml.dump(document, { lineWidth: -1 });
 }
 
-export function testDefinitionToChecks(test: TestDefinition): TestCheck[] {
+export function testDefinitionToChecks(test: TestCheckFields): TestCheck[] {
 	const checks: TestCheck[] = [];
 	if (test.sql) {
 		checks.push({
@@ -94,11 +96,22 @@ export function testDefinitionToChecks(test: TestDefinition): TestCheck[] {
 	return checks;
 }
 
-export function toToolCheck(assertion: TestAssertion): TestToolCheck {
+export function checksToTestFields(checks: TestCheck[]): TestCheckFields {
+	const dataCheck = checks.find((check): check is TestDataCheck => check.type === 'data');
+	return {
+		sql: dataCheck?.sql ?? null,
+		databaseId: dataCheck?.database ?? null,
+		dataCheckId: dataCheck?.id ?? null,
+		assertions: checks.filter((check): check is TestToolCheck => check.type === 'tool').map(toToolAssertion),
+		judges: checks.filter((check) => check.type === 'judge'),
+	};
+}
+
+function toToolCheck(assertion: TestAssertion): TestToolCheck {
 	return { ...assertion, type: 'tool' };
 }
 
-export function toToolAssertion(check: TestToolCheck): TestAssertion {
+function toToolAssertion(check: TestToolCheck): TestAssertion {
 	return { ...check, type: 'tool_call' };
 }
 
@@ -184,34 +197,26 @@ export function parseTestContent(relativePath: string, content: string): TestDef
 	}
 
 	const test = parsed.data;
-	const checks = test.checks ?? legacyChecks(test.sql, test.database, test.assertions);
-	const dataCheck = checks.find((check): check is TestDataCheck => check.type === 'data');
+	const fields = checksToTestFields(
+		test.checks ??
+			testDefinitionToChecks({
+				sql: test.sql?.trim() || null,
+				databaseId: test.database ?? null,
+				dataCheckId: null,
+				assertions: test.assertions ?? [],
+				judges: [],
+			}),
+	);
 	return {
 		path: relativePath,
 		name: test.name ?? path.basename(relativePath, path.extname(relativePath)),
 		prompt: test.prompt,
-		sql: dataCheck?.sql ?? null,
-		databaseId: dataCheck?.database ?? test.database ?? null,
-		assertions: checks.filter((check): check is TestToolCheck => check.type === 'tool').map(toToolAssertion),
-		dataCheckId: dataCheck?.id ?? null,
-		judges: checks.filter((check) => check.type === 'judge'),
+		...fields,
+		databaseId: fields.databaseId ?? test.database ?? null,
 		tags: [...new Set(test.tags ?? [])],
 		owner: test.owner ?? null,
 		hash: createHash('sha256').update(content).digest('hex'),
 	};
-}
-
-function legacyChecks(
-	sql: string | null | undefined,
-	database: string | null | undefined,
-	assertions: TestAssertion[] | null | undefined,
-): TestCheck[] {
-	const checks: TestCheck[] = [];
-	if (sql?.trim()) {
-		checks.push({ type: 'data', sql: sql.trim(), ...(database && { database }) });
-	}
-	checks.push(...(assertions ?? []).map(toToolCheck));
-	return checks;
 }
 
 function describeError(error: unknown): string {
