@@ -69,6 +69,20 @@ describe('checkClassicStoryData', () => {
 			[expect.stringContaining('no series uses it')],
 		],
 		['accepts a mixed chart with a right series', 'mixed', '{"data_key":"rate","y_axis":"right"}', '', []],
+		[
+			'ignores the breakdown a pie chart does not draw',
+			'pie',
+			'{"data_key":"revenue"}',
+			'breakdown_key="region"',
+			[],
+		],
+		[
+			'reports a breakdown column the query does not return',
+			'bar',
+			'{"data_key":"revenue"}',
+			'breakdown_key="region"',
+			[expect.stringContaining('uses "region"')],
+		],
 	])('%s', async (_case, chartType, series, extra, expected) => {
 		const code = `<chart query_id="q1" chart_type="${chartType}" title="Sales" x_axis_key="month" ${extra} series='[${series}]' />`;
 

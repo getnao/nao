@@ -1,3 +1,4 @@
+import { chartTypeSupportsBreakdown } from '@nao/shared/chart-series';
 import { chartTypeSupportsComboSeries, isBuiltinChartType } from '@nao/shared/chart-types';
 import { resolveColumnName } from '@nao/shared/map';
 import { redactSecrets } from '@nao/shared/secret-redaction';
@@ -119,7 +120,7 @@ function collectDataBlocks(segments: Segment[]): DataBlock[] {
 				const { chart } = segment;
 				const block = dataBlock('Chart', chart.title, chart.queryId, [
 					chart.xAxisKey,
-					chart.breakdownKey,
+					chartTypeSupportsBreakdown(chart.chartType) ? chart.breakdownKey : undefined,
 					...chart.series.map((series) => series.data_key),
 				]);
 				return [{ ...block, configErrors: findRightAxisErrors(block.label, chart) }];
