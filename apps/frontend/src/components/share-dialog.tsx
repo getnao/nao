@@ -1,9 +1,21 @@
 import { useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, ChevronDown, CircleAlert, Folder, Link as LinkIcon, Loader2, SearchIcon, Users, X } from 'lucide-react';
+import {
+	Check,
+	ChevronDown,
+	CircleAlert,
+	Folder,
+	Globe,
+	Link as LinkIcon,
+	Loader2,
+	SearchIcon,
+	Users,
+	X,
+} from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 import type { ShareRole } from '@nao/shared/types';
 
-import type { ShareModel, ShareTarget, ShareTargetState } from '@/hooks/use-share-target';
+import type { ShareModel, SharePublicLink, ShareTarget, ShareTargetState } from '@/hooks/use-share-target';
 import type { ShareCandidate, ShareOwner } from '@/lib/share-access';
 import type { ShareDraft, ShareSavedState } from '@/lib/share-draft';
 import type { TransferCandidate } from '@/components/transfer-ownership-dialog';
@@ -26,6 +38,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Switch } from '@/components/ui/switch';
 import {
 	useCopyWithFeedback,
 	useShareActionRunner,
@@ -49,7 +62,7 @@ import { trpc } from '@/main';
 
 export type { ShareTarget } from '@/hooks/use-share-target';
 
-type ShareAttempt = 'save' | 'stopSharing';
+type ShareAttempt = 'save' | 'stopSharing' | 'enablePublicLink' | 'disablePublicLink';
 
 const UNSAVED_SHARING_ERROR = 'Save or cancel your sharing changes first, so the new owner gets the sharing you see.';
 
@@ -78,14 +91,14 @@ export function ShareDialog({ open, onOpenChange, target, onStoryTransferred }: 
 	const title = SHARE_DIALOG_TITLES[target.kind];
 
 	if (share.isLoading || audience.isLoading) {
-		return <ShareLoadingDialog open={open} onOpenChange={onOpenChange} title={title} className='sm:max-w-lg' />;
+		return <ShareLoadingDialog open={open} onOpenChange={onOpenChange} title={title} className='sm:max-w-xl' />;
 	}
 	if (!share.model) {
 		return <ShareErrorDialog open={open} onOpenChange={onOpenChange} title={title} onRetry={share.refetch} />;
 	}
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
-			<DialogContent className='sm:max-w-lg'>
+			<DialogContent className='sm:max-w-xl'>
 				<ShareDialogBody
 					target={target}
 					title={title}
@@ -171,6 +184,10 @@ function ShareDialogBody({
 
 	const attempt = async (next: ShareAttempt) => {
 		lastAttemptRef.current = next;
+		if (next === 'enablePublicLink' || next === 'disablePublicLink') {
+			await actions.run(() => commands.setPublicLink?.(next === 'enablePublicLink') ?? Promise.resolve());
+			return;
+		}
 		const savedDraft = next === 'stopSharing' ? STOP_SHARING_DRAFT : draft;
 		const folderId = next === 'save' ? folder.savedId : undefined;
 		const saving = commands.save(savedDraft, { notify: canNotify && notify, folderId });
@@ -222,6 +239,13 @@ function ShareDialogBody({
 						onChange={folder.select}
 					/>
 				)}
+				{model.publicLink && commands.setPublicLink && (
+					<PublicLinkToggle
+						publicLink={model.publicLink}
+						isPending={actions.isPending}
+						onToggle={(enabled) => void attempt(enabled ? 'enablePublicLink' : 'disablePublicLink')}
+					/>
+				)}
 			</ShareAccessPanel>
 			{storyId && model.rowSecurity && !sharesWithNobody && (
 				<RowSecurityBypassOption
@@ -250,11 +274,14 @@ function ShareDialogBody({
 			{actions.error && (
 				<ShareActionError message={actions.error} onRetry={retry} onDismiss={actions.dismissError} />
 			)}
-			<DialogFooter className='flex-row items-center sm:justify-between'>
+			<DialogFooter className='flex-row flex-wrap items-center sm:justify-between'>
 				<div className='flex items-center gap-2'>
-					{model.isShared && model.shareUrl && <CopyShareLinkButton url={model.shareUrl} />}
+					<CopyLinkButtons
+						shareUrl={model.isShared ? model.shareUrl : null}
+						publicUrl={model.publicLink?.url ?? null}
+					/>
 				</div>
-				<div className='flex items-center gap-2'>
+				<div className='ml-auto flex items-center gap-2'>
 					{model.isShared && model.canManage && !hasChanges && (
 						<Button
 							variant='ghost-muted'
@@ -527,13 +554,78 @@ export function ShareErrorDialog({
 	);
 }
 
-export function CopyShareLinkButton({ url }: { url: string }) {
+/** Joins both copy buttons into one split button when the story has a public link besides its member link. */
+function CopyLinkButtons({ shareUrl, publicUrl }: { shareUrl: string | null; publicUrl: string | null }) {
+	if (shareUrl && publicUrl) {
+		return (
+			<div className='flex h-9 shrink-0 items-center overflow-hidden rounded-full border bg-background dark:border-input'>
+				<CopyShareLinkButton url={shareUrl} variant='ghost' className='h-full rounded-none pr-3' />
+				<CopyShareLinkButton
+					url={publicUrl}
+					label='Copy public link'
+					icon={Globe}
+					variant='ghost'
+					className='h-full rounded-none border-l pl-3 dark:border-input'
+				/>
+			</div>
+		);
+	}
+	if (publicUrl) {
+		return <CopyShareLinkButton url={publicUrl} label='Copy public link' icon={Globe} />;
+	}
+	if (shareUrl) {
+		return <CopyShareLinkButton url={shareUrl} />;
+	}
+	return null;
+}
+
+export function CopyShareLinkButton({
+	url,
+	label = 'Copy link',
+	icon: Icon = LinkIcon,
+	variant = 'outline',
+	className,
+}: {
+	url: string;
+	label?: string;
+	icon?: LucideIcon;
+	variant?: 'outline' | 'ghost';
+	className?: string;
+}) {
 	const { isCopied, copy } = useCopyWithFeedback();
 	return (
-		<Button variant='outline' className='gap-1.5 rounded-full' onClick={() => copy(url)}>
-			{isCopied ? <Check className='size-3.5' /> : <LinkIcon className='size-3.5' />}
-			<span>{isCopied ? 'Copied' : 'Copy link'}</span>
+		<Button variant={variant} className={cn('shrink-0 gap-1.5 rounded-full', className)} onClick={() => copy(url)}>
+			{isCopied ? <Check className='size-3.5' /> : <Icon className='size-3.5' />}
+			<span>{isCopied ? 'Copied' : label}</span>
 		</Button>
+	);
+}
+
+/** Only an admin turns a public link on; whoever manages the share can turn it off. */
+function PublicLinkToggle({
+	publicLink,
+	isPending,
+	onToggle,
+}: {
+	publicLink: SharePublicLink;
+	isPending: boolean;
+	onToggle: (enabled: boolean) => void;
+}) {
+	const isOn = publicLink.url !== null;
+	const canToggle = isOn || publicLink.canEnable;
+	return (
+		<div className='flex min-h-8 items-center justify-between gap-3'>
+			<label htmlFor='public-link' className={cn('text-sm font-medium', !canToggle && 'text-muted-foreground')}>
+				{canToggle ? 'Public link: anyone can view, no sign-in' : 'Public link: only an admin can turn it on'}
+			</label>
+			<Switch
+				id='public-link'
+				aria-label='Public link'
+				checked={isOn}
+				disabled={!canToggle || isPending}
+				onCheckedChange={onToggle}
+			/>
+		</div>
 	);
 }
 

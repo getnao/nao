@@ -1,5 +1,5 @@
 import { ChevronDown, Globe, Loader2, Mail, SearchIcon, Users } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { Children, useMemo, useState } from 'react';
 import type { ShareRole } from '@nao/shared/types';
 
 import type { TransferCandidate } from '@/components/transfer-ownership-dialog';
@@ -85,7 +85,7 @@ export function ShareAccessPanel(props: ShareAccessPanelProps) {
 			/>
 			{draft.visibility === 'specific' && <SpecificPeopleList {...panel} />}
 			{draft.visibility === 'project' && withRoles && <ProjectMemberList {...panel} />}
-			{(hasNotifyToggle || children) && (
+			{(hasNotifyToggle || Children.toArray(children).length > 0) && (
 				<div className='mt-1 flex flex-col gap-2'>
 					{hasNotifyToggle && (
 						<NotifyPeopleToggle checked={props.notify} onCheckedChange={props.onNotifyChange} />
