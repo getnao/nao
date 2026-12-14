@@ -95,7 +95,7 @@ export function LiveBadge({ iconOnly = false }: { iconOnly?: boolean }) {
 export function CertifiedBadge({ certifiedByName }: { certifiedByName?: string | null }) {
 	return (
 		<SimpleTooltip content={certifiedByName ? `Certified by ${certifiedByName}` : 'Certified by an admin'}>
-			<span className='inline-flex items-center text-amber-500 dark:text-amber-400'>
+			<span className='inline-flex items-center text-amber-600 dark:text-amber-400'>
 				<BadgeCheck className='size-3.5 fill-amber-500/15' />
 				<span className='sr-only'>Certified</span>
 			</span>
