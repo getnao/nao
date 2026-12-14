@@ -239,7 +239,7 @@ export function pickPartners(members: PartnerMember[], options: PartnerOptions):
 		const partner = profiles[best.partnerIndex];
 		const traits = buildTraits(profiles[i], partner, best.comparison, calibration, options.monthCount);
 		results.set(profiles[i].userId, {
-			name: options.userNames.get(partner.userId) ?? 'A colleague',
+			name: firstName(options.userNames.get(partner.userId)),
 			similarity: best.comparison.similarity,
 			tables: best.comparison.sharedTables,
 			topTable: best.comparison.topTable,
@@ -392,11 +392,12 @@ function comparePair(a: MemberProfile, b: MemberProfile, cal: OrgCalibration, mo
 		informative: true,
 	});
 
-	if (a.scalars.politenessScore !== null && b.scalars.politenessScore !== null) {
+	const hasToneSignal = a.hasToneSignal || b.hasToneSignal;
+	if (hasToneSignal && a.scalars.politenessScore !== null && b.scalars.politenessScore !== null) {
 		dimensions.push({
 			id: 'tone',
 			distance: scalarDistance(a, b, 'politenessScore', cal) ?? 0,
-			informative: a.hasToneSignal || b.hasToneSignal,
+			informative: true,
 		});
 	}
 
@@ -596,9 +597,9 @@ function traitDetail(
 			const partnerScore = Math.round(partner.scalars.politenessScore ?? 60);
 			const myVerdict = politenessVerdict(myScore);
 			if (myVerdict === politenessVerdict(partnerScore)) {
-				return `Both ${myVerdict.toLowerCase()} (${myScore} vs ${partnerScore}/100)`;
+				return `Both ${myVerdict.toLowerCase()}`;
 			}
-			return `Politeness ${myScore} vs ${partnerScore}/100`;
+			return `You: ${myVerdict.toLowerCase()} (${myScore}/100)`;
 		}
 		case 'workflow':
 			if (
@@ -817,4 +818,9 @@ function pad(value: number): string {
 
 function clamp01(value: number): number {
 	return Math.max(0, Math.min(1, value));
+}
+
+/** Colleagues appear by first name only, as on the award boards. */
+function firstName(name: string | undefined): string {
+	return name?.trim().split(/\s+/)[0] || 'A colleague';
 }

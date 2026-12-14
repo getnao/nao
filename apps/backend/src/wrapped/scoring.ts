@@ -193,7 +193,7 @@ export function politenessVerdict(score: number): string {
 	if (score >= 65) {
 		return 'Polite';
 	}
-	if (score === 60) {
+	if (score >= 60) {
 		return 'Neutral';
 	}
 	return score >= 50 ? 'Direct' : 'Blunt';

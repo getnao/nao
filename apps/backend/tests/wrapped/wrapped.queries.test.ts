@@ -31,6 +31,7 @@ const ORG_ID = 'wrapped-org';
 const OTHER_ORG_ID = 'wrapped-other-org';
 const CHAT_OWNER_ID = 'wrapped-owner';
 const SENDER_ID = 'wrapped-sender';
+const FORMER_MEMBER_ID = 'wrapped-former-member';
 const WINDOW = { start: new Date(Date.UTC(2026, 0, 1)), end: new Date(Date.UTC(2027, 0, 1)) };
 const IN_WINDOW = new Date(Date.UTC(2026, 5, 1));
 
@@ -49,6 +50,12 @@ describe('wrapped prompt queries', () => {
 		await db.insert(s.user).values([
 			{ id: CHAT_OWNER_ID, name: 'Owner', email: 'owner@example.com' },
 			{ id: SENDER_ID, name: 'Sender', email: 'sender@example.com' },
+			{ id: FORMER_MEMBER_ID, name: 'Former', email: 'former@example.com' },
+		]);
+		await db.insert(s.orgMember).values([
+			{ orgId: ORG_ID, userId: CHAT_OWNER_ID, role: 'admin' },
+			{ orgId: ORG_ID, userId: SENDER_ID, role: 'user' },
+			{ orgId: OTHER_ORG_ID, userId: CHAT_OWNER_ID, role: 'admin' },
 		]);
 		await db.insert(s.chat).values([
 			{ id: 'chat', userId: CHAT_OWNER_ID, projectId: 'wrapped-project' },
@@ -59,6 +66,7 @@ describe('wrapped prompt queries', () => {
 		await insertPrompt({ parts: ['first part', 'second part'] });
 		await insertPrompt({ parts: ['typed in slack'], source: 'slack' });
 		await insertPrompt({ parts: ['sent in a shared chat'], senderUserId: SENDER_ID });
+		await insertPrompt({ parts: ['sent before leaving the org'], senderUserId: FORMER_MEMBER_ID });
 		await insertPrompt({ parts: ['written by an automation'], source: 'automation' });
 		await insertPrompt({ parts: ['asked from Claude through MCP'], source: 'mcp' });
 		await insertPrompt({ parts: ['edited away'], supersededAt: IN_WINDOW });
@@ -71,6 +79,7 @@ describe('wrapped prompt queries', () => {
 	it.each([
 		[CHAT_OWNER_ID, ['first part\nsecond part', 'typed in slack']],
 		[SENDER_ID, ['sent in a shared chat']],
+		[FORMER_MEMBER_ID, []],
 	])('returns only the human prompts of %s in the org and year', async (userId, expected) => {
 		expect(await getUserPromptTexts(ORG_ID, userId, WINDOW)).toEqual(expected);
 	});
@@ -101,6 +110,10 @@ describe('org Wrapped stats', () => {
 		await db.insert(s.user).values([
 			{ id: ANALYST_ID, name: 'Analyst', email: 'analyst@example.com' },
 			{ id: VIEWER_ID, name: 'Viewer', email: 'viewer@example.com' },
+		]);
+		await db.insert(s.orgMember).values([
+			{ orgId: STATS_ORG_ID, userId: ANALYST_ID, role: 'admin' },
+			{ orgId: STATS_ORG_ID, userId: VIEWER_ID, role: 'viewer' },
 		]);
 		await db.insert(s.chat).values([
 			{ id: 'stats-deep-dive', userId: ANALYST_ID, projectId: 'stats-project' },

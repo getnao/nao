@@ -54,11 +54,15 @@ export const wrappedRoutes = {
 		return getWrappedSummary(ctx.organization.id, ctx.user.id, input.timeZone);
 	}),
 
-	getOverview: wrappedAdminProcedure.query(({ ctx }) => getOrgWrappedOverview(ctx.organization.id)),
+	getOverview: wrappedAdminProcedure.query(async ({ ctx }) => {
+		await assertWrappedEnabled(ctx.organization, ctx.user.id);
+		return getOrgWrappedOverview(ctx.organization.id);
+	}),
 
-	generate: wrappedAdminProcedure
-		.input(timeZoneInput)
-		.mutation(({ ctx, input }) => generateOrgWrapped(ctx.organization.id, input.timeZone)),
+	generate: wrappedAdminProcedure.input(timeZoneInput).mutation(async ({ ctx, input }) => {
+		await assertWrappedEnabled(ctx.organization, ctx.user.id);
+		await generateOrgWrapped(ctx.organization.id, input.timeZone);
+	}),
 
 	getMemberDeck: wrappedAdminProcedure.input(z.object({ userId: z.string() })).query(async ({ ctx, input }) => {
 		await assertWrappedEnabled(ctx.organization, ctx.user.id);

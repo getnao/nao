@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
 	findTopWord,
 	MIN_PROMPTS_FOR_RANK,
+	politenessVerdict,
 	rankByPoliteness,
 	scorePoliteness,
 	scorePrompt,
@@ -139,5 +140,18 @@ describe('rankByPoliteness', () => {
 			{ userId: 'too-few-prompts', score: 0, prompts: MIN_PROMPTS_FOR_RANK - 1 },
 		]);
 		expect(Object.fromEntries(ranks)).toEqual({ nicest: 100, tied: 0, 'also-tied': 0, 'too-few-prompts': null });
+	});
+});
+
+describe('politenessVerdict', () => {
+	it.each([
+		[85, 'Kind'],
+		[70, 'Polite'],
+		[64, 'Neutral'],
+		[60, 'Neutral'],
+		[55, 'Direct'],
+		[40, 'Blunt'],
+	])('calls a score of %i %s', (score, verdict) => {
+		expect(politenessVerdict(score)).toBe(verdict);
 	});
 });

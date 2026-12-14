@@ -68,7 +68,7 @@ describe('pickPartners', () => {
 		const alexPartner = partners.get('alex');
 
 		expect(alexPartner).not.toBeNull();
-		expect(alexPartner?.name).toBe('Sam Rivera');
+		expect(alexPartner?.name).toBe('Sam');
 		expect(alexPartner?.similarity).toBeGreaterThan(80);
 		expect(alexPartner?.tables).toBe(2);
 		expect(alexPartner?.topTable).toBe('fct_orders');
@@ -105,7 +105,7 @@ describe('pickPartners', () => {
 		const partners = pickPartners([alex, priya, jordan], { timeZone: 'UTC', monthCount: 11, userNames: NAMES });
 		const match = partners.get('alex');
 
-		expect(match).toMatchObject({ name: 'Priya Patel', tables: 0, topTable: null });
+		expect(match).toMatchObject({ name: 'Priya', tables: 0, topTable: null });
 		expect(match?.similarity).toBeGreaterThan(75);
 		expect(match?.traits.map((trait) => trait.label)).not.toContain('Shared data');
 	});
@@ -149,7 +149,7 @@ describe('pickPartners', () => {
 		});
 		const match = threeWay.get('alex');
 
-		expect(match?.name).toBe('Sam Rivera');
+		expect(match?.name).toBe('Sam');
 		expect(match?.traits.some((trait) => trait.label === 'Rhythm' && trait.detail.includes('around'))).toBe(true);
 
 		const twoPerson = pickPartners([lateNightA, { ...lateNightA, userId: 'sam', tables: [['orders', 5]] }], {
@@ -186,7 +186,7 @@ describe('pickPartners', () => {
 		const partners = pickPartners([alex, sam, jordan], { timeZone: 'UTC', monthCount: 11, userNames: NAMES });
 		const alexMatch = partners.get('alex');
 
-		expect(alexMatch).toMatchObject({ name: 'Jordan Lee', similarity: 100, tables: 1, topTable: 'orders' });
+		expect(alexMatch).toMatchObject({ name: 'Jordan', similarity: 100, tables: 1, topTable: 'orders' });
 		expect(alexMatch?.traits.map((trait) => trait.label)).not.toContain('Workflow');
 	});
 });

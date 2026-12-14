@@ -1,10 +1,14 @@
+import { useQuery } from '@tanstack/react-query';
+
 import { SettingsPageWrapper } from '@/components/ui/settings-card';
+import { trpc } from '@/main';
 import { WrappedArtwork } from '@/wrapped/artwork';
 import { OrgWrappedMembers } from '@/wrapped/org-members';
 import { OrgWrappedSettings } from '@/wrapped/org-settings';
 import { WRAPPED_YEAR } from '@/wrapped/utils';
 
 export function WrappedSettingsPage() {
+	const availability = useQuery(trpc.wrapped.getAvailability.queryOptions());
 	return (
 		<SettingsPageWrapper wide>
 			<div className='flex flex-col gap-8'>
@@ -18,7 +22,7 @@ export function WrappedSettingsPage() {
 					</p>
 				</header>
 				<OrgWrappedSettings />
-				<OrgWrappedMembers />
+				{availability.data?.enabled && <OrgWrappedMembers />}
 			</div>
 		</SettingsPageWrapper>
 	);

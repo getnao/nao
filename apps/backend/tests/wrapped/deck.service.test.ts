@@ -38,6 +38,13 @@ describe('getWrappedDeck', () => {
 		await db
 			.insert(s.user)
 			.values([ANALYST_ID, VIEWER_ID, NEWCOMER_ID].map((id) => ({ id, name: id, email: `${id}@example.com` })));
+		await db.insert(s.orgMember).values(
+			[ANALYST_ID, VIEWER_ID, NEWCOMER_ID].map((userId) => ({
+				orgId: ORG_ID,
+				userId,
+				role: 'user' as const,
+			})),
+		);
 		await db.insert(s.chat).values(
 			[ANALYST_ID, VIEWER_ID, NEWCOMER_ID].map((userId) => ({
 				id: `chat-${userId}`,

@@ -631,9 +631,14 @@ function epochMs(column: SQLWrapper) {
 		: sql<number>`${column}`;
 }
 
+/** Prompts of people still in the org: members who left get no deck and never appear on a colleague's. */
 function humanPromptsOfOrg(orgId: string, window: PromptWindow, sources: MessageSource[] = HUMAN_PROMPT_SOURCES) {
 	return and(
 		eq(s.project.orgId, orgId),
+		inArray(
+			MESSAGE_SENDER_EXPR,
+			db.select({ userId: s.orgMember.userId }).from(s.orgMember).where(eq(s.orgMember.orgId, orgId)),
+		),
 		eq(s.chatMessage.role, 'user'),
 		inArray(s.chatMessage.source, sources),
 		isNull(s.chatMessage.supersededAt),
