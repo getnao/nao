@@ -27,6 +27,7 @@ const mocks = vi.hoisted(() => ({
 	isProjectDeactivated: vi.fn(async () => false),
 	hasUserGroupFeature: vi.fn(async () => true),
 	hasFeature: vi.fn(async () => true),
+	findStoryPublicLinkTarget: vi.fn(),
 	americanDateFormat: { preset: 'american' },
 }));
 
@@ -95,6 +96,9 @@ vi.mock('../../src/services/license.service', () => ({
 	hasFeature: mocks.hasFeature,
 	LICENSE_FEATURES: { rowLevelSecurity: 'row-level-security' },
 }));
+vi.mock('../../src/queries/story-public-link.queries', () => ({
+	findStoryPublicLinkTarget: mocks.findStoryPublicLinkTarget,
+}));
 
 import {
 	assertCanInviteStoryGuests,
@@ -103,8 +107,10 @@ import {
 	getGuestCustomStoryMapBoundary,
 	getGuestCustomStoryQueryData,
 	getGuestCustomVersion,
+	getPublicStoryView,
 	getStoryGuestView,
 	requestStoryGuestCode,
+	requirePublicStoryViewer,
 	requireVerifiedStoryGuest,
 	sendStoryGuestInvites,
 	verifyStoryGuestCode,
@@ -133,6 +139,7 @@ describe('story guests', () => {
 		mocks.getProjectRowSecurity.mockResolvedValue({ version: 1, tables: [] });
 		mocks.isProjectDeactivated.mockResolvedValue(false);
 		mocks.hasFeature.mockResolvedValue(true);
+		mocks.findStoryPublicLinkTarget.mockResolvedValue({ storyId: 'story-1', projectId: 'project-1' });
 	});
 
 	it('does not say whether an unknown guest exists when a code is requested', async () => {
@@ -308,6 +315,46 @@ describe('story guests', () => {
 			code: 'FORBIDDEN',
 			message: 'Inviting people outside nao by email requires an Enterprise license.',
 		});
+	});
+
+	it('opens a public link without a code or a license', async () => {
+		mocks.hasFeature.mockResolvedValue(false);
+		mocks.getStoryById.mockResolvedValue({ id: 'story-1', format: 'custom', projectId: 'project-1' });
+		mocks.getLatestVersionByStoryId.mockResolvedValue({ storyId: 'story-1', title: 'App' });
+		mocks.getStoryOwnerId.mockResolvedValue('owner-1');
+		mocks.getActiveThemeForStory.mockResolvedValue(null);
+
+		await expect(getPublicStoryView('public-token')).resolves.toMatchObject({ verified: true, title: 'App' });
+		expect(mocks.findStoryPublicLinkTarget).toHaveBeenCalledWith('public-token');
+	});
+
+	it.each([
+		[
+			'the link was turned off or its story archived',
+			() => mocks.findStoryPublicLinkTarget.mockResolvedValue(null),
+		],
+		[
+			'the project restricts warehouse rows',
+			() => mocks.getProjectRowSecurity.mockResolvedValue({ version: 1, tables: [{ table: 'orders' }] }),
+		],
+		['the project is deactivated', () => mocks.isProjectDeactivated.mockResolvedValue(true)],
+	])('hides a public link when %s', async (_label, arrange) => {
+		arrange();
+
+		await expect(requirePublicStoryViewer('public-token')).rejects.toMatchObject({ code: 'NOT_FOUND' });
+		await expect(getPublicStoryView('public-token')).rejects.toMatchObject({ code: 'NOT_FOUND' });
+	});
+
+	it('refuses new invites from a user whose groups do not grant guest sharing, before looking at email', async () => {
+		mocks.hasUserGroupFeature.mockResolvedValue(false);
+		mocks.emailEnabled.mockReturnValue(false);
+
+		await expect(assertCanInviteStoryGuests(INVITER)).rejects.toMatchObject({
+			code: 'FORBIDDEN',
+			message: 'Guest sharing is not enabled for your user group.',
+		});
+		mocks.hasUserGroupFeature.mockResolvedValue(true);
+		await expect(assertCanInviteStoryGuests(INVITER)).rejects.toMatchObject({ code: 'PRECONDITION_FAILED' });
 	});
 
 	it('refuses custom story data when the cookie is missing', async () => {

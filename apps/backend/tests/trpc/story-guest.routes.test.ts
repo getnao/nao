@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
 	getStoryGuestView: vi.fn(),
+	getPublicStoryView: vi.fn(),
+	requirePublicStoryViewer: vi.fn(),
 	requestStoryGuestCode: vi.fn(),
 	verifyStoryGuestCode: vi.fn(),
 	requireVerifiedStoryGuest: vi.fn(),
@@ -17,6 +19,8 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('../../src/services/story-guest.service', () => ({
 	getStoryGuestView: mocks.getStoryGuestView,
+	getPublicStoryView: mocks.getPublicStoryView,
+	requirePublicStoryViewer: mocks.requirePublicStoryViewer,
 	requestStoryGuestCode: mocks.requestStoryGuestCode,
 	verifyStoryGuestCode: mocks.verifyStoryGuestCode,
 	requireVerifiedStoryGuest: mocks.requireVerifiedStoryGuest,
@@ -33,6 +37,7 @@ import { storyGuestRoutes } from '../../src/trpc/story-guest.routes';
 import type { Context } from '../../src/trpc/trpc';
 
 const GUEST_ID = '11111111-1111-4111-8111-111111111111';
+const PUBLIC_TOKEN = 'a'.repeat(43);
 
 function caller(cookies: Record<string, string> = {}) {
 	const ctx: Context = {
@@ -79,5 +84,20 @@ describe('story guest routes', () => {
 		});
 		expect(mocks.requireVerifiedStoryGuest).toHaveBeenCalledWith(GUEST_ID, { nao_story_guest: 'token' });
 		expect(mocks.getGuestCustomVersion).toHaveBeenCalledWith(guest, undefined);
+	});
+
+	it('opens a custom story from a public link without a cookie', async () => {
+		const viewer = { storyId: 'story-1', projectId: 'project-1' };
+		mocks.requirePublicStoryViewer.mockResolvedValue(viewer);
+		mocks.getGuestCustomVersion.mockResolvedValue({ title: 'App' });
+
+		await expect(caller().getCustomVersion({ publicToken: PUBLIC_TOKEN })).resolves.toEqual({ title: 'App' });
+		expect(mocks.getGuestCustomVersion).toHaveBeenCalledWith(viewer, undefined);
+		expect(mocks.requireVerifiedStoryGuest).not.toHaveBeenCalled();
+	});
+
+	it('refuses a public link that is not a full token before reading anything', async () => {
+		await expect(caller().get({ publicToken: 'short' })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+		expect(mocks.getPublicStoryView).not.toHaveBeenCalled();
 	});
 });
