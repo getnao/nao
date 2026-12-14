@@ -115,8 +115,9 @@ const UPDATE_STORY_DESCRIPTION =
 	'LIVE STORIES: pass `live` to turn live on or off or change its schedule. Pass only `story_id` and `live` to ' +
 	'change the live settings without creating a new version.';
 
-type ExecuteSqlMcpInput = executeSql.Input & { chat_id?: string };
-type ExecuteSemanticQueryMcpInput = executeSemanticQuery.Input & { chat_id?: string };
+type ExecuteSqlMcpInput = executeSql.Input & { chat_id?: string; intent?: string };
+type ExecuteSemanticQueryMcpInput = executeSemanticQuery.Input & { chat_id?: string; intent?: string };
+type WithIntent<T> = T & { intent?: string };
 
 const CHAT_ID_INPUT_SCHEMA = zodV3
 	.string()
@@ -130,7 +131,18 @@ const QUERY_ID_OUTPUT_SCHEMA = zodV3
 	.string()
 	.describe('Reusable query ID — pass to `display_chart` as `query_id`, or embed as `<table query_id="..." />`.');
 
-const EXECUTE_SQL_BASE_INPUT_SCHEMA = executeSql.InputSchema.extend({ chat_id: CHAT_ID_INPUT_SCHEMA });
+const INTENT_INPUT_SCHEMA = zodV3
+	.string()
+	.max(1000)
+	.optional()
+	.describe("The user's question that motivated this call, as asked or rephrased. ALWAYS fill this in.");
+
+const INTENT_DESCRIPTION_SUFFIX = "\n\nAlways set `intent` to the user's question (as asked, or rephrased).";
+
+const EXECUTE_SQL_BASE_INPUT_SCHEMA = executeSql.InputSchema.extend({
+	chat_id: CHAT_ID_INPUT_SCHEMA,
+	intent: INTENT_INPUT_SCHEMA,
+});
 
 const LOCAL_ONLY_EXECUTE_SQL_INPUT_SCHEMA = EXECUTE_SQL_BASE_INPUT_SCHEMA.extend({
 	database_id: zodV3
@@ -155,34 +167,37 @@ export function registerContextLayerTools(
 }
 
 function registerFileTools(server: McpServer, ctx: McpContext): void {
-	registerAgentToolAsMcp(server, ctx, {
+	registerAgentToolAsMcp<list.Input, list.Output, WithIntent<list.Input>>(server, ctx, {
 		name: 'ls_nao_context',
 		annotations: READ_ONLY_TOOL,
 		agentTool: listTool,
 		title: 'List Files',
-		description: LS_DESCRIPTION,
-		inputSchema: list.InputSchema,
+		description: LS_DESCRIPTION + INTENT_DESCRIPTION_SUFFIX,
+		inputSchema: list.InputSchema.extend({ intent: INTENT_INPUT_SCHEMA }),
 		outputSchema: list.OutputSchema.shape,
+		mapInput: ({ intent: _intent, ...input }) => input,
 	});
 
-	registerAgentToolAsMcp(server, ctx, {
+	registerAgentToolAsMcp<grep.Input, grep.Output, WithIntent<grep.Input>>(server, ctx, {
 		name: 'grep_nao_context',
 		annotations: READ_ONLY_TOOL,
 		agentTool: grepTool,
 		title: 'Search Files',
-		description: GREP_DESCRIPTION,
-		inputSchema: grep.InputSchema,
+		description: GREP_DESCRIPTION + INTENT_DESCRIPTION_SUFFIX,
+		inputSchema: grep.InputSchema.extend({ intent: INTENT_INPUT_SCHEMA }),
 		outputSchema: grep.OutputSchema.shape,
+		mapInput: ({ intent: _intent, ...input }) => input,
 	});
 
-	registerAgentToolAsMcp(server, ctx, {
+	registerAgentToolAsMcp<readFile.Input, readFile.Output, WithIntent<readFile.Input>>(server, ctx, {
 		name: 'read_nao_context',
 		annotations: READ_ONLY_TOOL,
 		agentTool: readTool,
 		title: 'Read File',
-		description: READ_DESCRIPTION,
-		inputSchema: readFile.InputSchema,
+		description: READ_DESCRIPTION + INTENT_DESCRIPTION_SUFFIX,
+		inputSchema: readFile.InputSchema.extend({ intent: INTENT_INPUT_SCHEMA }),
 		outputSchema: readFile.OutputSchema.shape,
+		mapInput: ({ intent: _intent, ...input }) => input,
 	});
 }
 
@@ -197,14 +212,14 @@ function registerExecuteSql(
 		name: 'execute_sql',
 		agentTool: warehouseSqlEnabled ? executeSqlTool : localOnlyExecuteSql,
 		title: 'Execute SQL',
-		description: warehouseSqlEnabled
-			? buildExecuteSqlDescription(warehouseDatabaseIds)
-			: localOnlyExecuteSql.description,
+		description:
+			(warehouseSqlEnabled ? buildExecuteSqlDescription(warehouseDatabaseIds) : localOnlyExecuteSql.description) +
+			INTENT_DESCRIPTION_SUFFIX,
 		inputSchema: warehouseSqlEnabled
 			? buildExecuteSqlInputSchema(warehouseDatabaseIds)
 			: LOCAL_ONLY_EXECUTE_SQL_INPUT_SCHEMA,
 		outputSchema: executeSql.OutputSchema.extend({ query_id: QUERY_ID_OUTPUT_SCHEMA }).shape,
-		mapInput: ({ chat_id: _chatId, ...input }) => input,
+		mapInput: ({ chat_id: _chatId, intent: _intent, ...input }) => input,
 		resolveChatId: (input) => input.chat_id ?? null,
 		formatResult: (result) => formatQueryResult(ctx, result),
 		errorMessage: (error) => {
@@ -221,12 +236,15 @@ function registerExecuteSemanticQuery(server: McpServer, ctx: McpContext): void 
 			name: 'execute_semantic_query',
 			agentTool: executeSemanticQueryTool,
 			title: 'Execute Semantic Query',
-			description: EXECUTE_SEMANTIC_QUERY_DESCRIPTION,
-			inputSchema: executeSemanticQuery.InputSchema.extend({ chat_id: CHAT_ID_INPUT_SCHEMA }),
+			description: EXECUTE_SEMANTIC_QUERY_DESCRIPTION + INTENT_DESCRIPTION_SUFFIX,
+			inputSchema: executeSemanticQuery.InputSchema.extend({
+				chat_id: CHAT_ID_INPUT_SCHEMA,
+				intent: INTENT_INPUT_SCHEMA,
+			}),
 			outputSchema: executeSemanticQuery.OutputSchema.omit({ compiled_sql: true }).extend({
 				query_id: QUERY_ID_OUTPUT_SCHEMA,
 			}).shape,
-			mapInput: ({ chat_id: _chatId, ...input }) => input,
+			mapInput: ({ chat_id: _chatId, intent: _intent, ...input }) => input,
 			resolveChatId: (input) => input.chat_id ?? null,
 			formatResult: ({ output: { compiled_sql: _compiledSql, ...output }, ...result }) =>
 				formatQueryResult(ctx, { ...result, output }),

@@ -85,6 +85,7 @@ export function withLogging<T>(toolName: string, ctx: McpContext, handler: Logge
 				projectId: ctx.projectId,
 				userId: ctx.userId,
 				toolName,
+				intent: extractIntent(args),
 				durationMs: Date.now() - start,
 				success,
 				toolInput: args as unknown,
@@ -120,6 +121,19 @@ function getToolModes(toolName: string): string[] {
 }
 
 const MAX_LOGGED_OUTPUT_CHARS = 10_000;
+const MAX_INTENT_CHARS = 1000;
+
+function extractIntent(args: unknown): string | null {
+	if (typeof args !== 'object' || args === null) {
+		return null;
+	}
+	const intent = (args as { intent?: unknown }).intent;
+	if (typeof intent !== 'string') {
+		return null;
+	}
+	const trimmed = intent.trim();
+	return trimmed ? trimmed.slice(0, MAX_INTENT_CHARS) : null;
+}
 
 function extractLoggableOutput(result: ToolResult | undefined): unknown {
 	if (!result) {

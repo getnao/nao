@@ -48,6 +48,7 @@ export async function getRecentMcpCallLogs(projectId: string, limit = 50) {
 			userId: s.mcpCallLog.userId,
 			userName: s.user.name,
 			toolName: s.mcpCallLog.toolName,
+			intent: s.mcpCallLog.intent,
 			durationMs: s.mcpCallLog.durationMs,
 			success: s.mcpCallLog.success,
 			toolInput: s.mcpCallLog.toolInput,
