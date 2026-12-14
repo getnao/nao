@@ -684,16 +684,31 @@ function epochMs(column: SQLWrapper) {
 function humanPromptsOfOrg(orgId: string, window: PromptWindow, sources: MessageSource[] = HUMAN_PROMPT_SOURCES) {
 	return and(
 		eq(s.project.orgId, orgId),
-		inArray(
-			MESSAGE_SENDER_EXPR,
-			db.select({ userId: s.orgMember.userId }).from(s.orgMember).where(eq(s.orgMember.orgId, orgId)),
-		),
+		isPersonOfOrg(MESSAGE_SENDER_EXPR, orgId),
 		eq(s.chatMessage.role, 'user'),
 		inArray(s.chatMessage.source, sources),
 		isNull(s.chatMessage.supersededAt),
 		isNull(s.chat.deletedAt),
 		gte(s.chatMessage.createdAt, window.start),
 		lt(s.chatMessage.createdAt, window.end),
+	);
+}
+
+/** People added to one of the org's projects only have no org membership, yet they are part of it. */
+function isPersonOfOrg(userId: SQLWrapper, orgId: string) {
+	return or(
+		inArray(
+			userId,
+			db.select({ userId: s.orgMember.userId }).from(s.orgMember).where(eq(s.orgMember.orgId, orgId)),
+		),
+		inArray(
+			userId,
+			db
+				.select({ userId: s.projectMember.userId })
+				.from(s.projectMember)
+				.innerJoin(s.project, eq(s.project.id, s.projectMember.projectId))
+				.where(and(eq(s.project.orgId, orgId), isNull(s.project.deactivatedAt))),
+		),
 	);
 }
 
