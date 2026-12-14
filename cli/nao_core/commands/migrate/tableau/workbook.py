@@ -1,6 +1,5 @@
 import math
 import re
-import shutil
 from copy import copy
 from io import BytesIO
 from pathlib import Path, PurePosixPath
@@ -168,12 +167,8 @@ def unhide_worksheets(data: bytes, worksheet_names: list[str]) -> bytes:
     with ZipFile(BytesIO(data)) as source, ZipFile(output, "w") as destination:
         definition = workbook_definition_entry(source)
         for entry in source.infolist():
-            with destination.open(copy(entry), "w") as target:
-                if entry.filename == definition.filename:
-                    target.write(updated_xml)
-                else:
-                    with source.open(entry) as packaged_file:
-                        shutil.copyfileobj(packaged_file, target)
+            content = updated_xml if entry.filename == definition.filename else source.read(entry)
+            destination.writestr(copy(entry), content)
     return output.getvalue()
 
 

@@ -39,7 +39,6 @@ MIXED_WORKBOOK = b"""
   </worksheets>
   <windows>
     <window class="worksheet" name="Hidden" hidden="true" />
-    <window class="worksheet" name="Unpublished" />
   </windows>
 </workbook>
 """
@@ -71,6 +70,23 @@ def test_local_workbook_returns_unsupported_failure(tmp_path: Path) -> None:
             )
         ],
     }
+
+
+def test_cleanup_failure_returns_structured_error() -> None:
+    message = (
+        'Failed to delete temporary Tableau workbook "nao-hidden-export-fixed" '
+        '(ID: temporary-id) from project "Analytics": Delete forbidden'
+    )
+
+    with patch(
+        "nao_core.commands.migrate.tableau.migrate_tableau.tableau_export_workbook",
+        side_effect=RuntimeError(message),
+    ):
+        assert export_workbook("Sales") == {
+            "version": "1",
+            "success": False,
+            "errors": [message],
+        }
 
 
 def test_load_tableau_config_from_nao_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -89,12 +89,9 @@ class TableauClient:
         project_name: str | None = None,
     ) -> dict[str, str]:
         matches = [workbook for workbook in self.list_workbooks() if normalize(workbook["name"]) == normalize(name)]
-        if any(not workbook.get("project_id") for workbook in matches):
-            personal_space_id = self.get_personal_space_id()
-            for workbook in matches:
-                if not workbook.get("project_id"):
-                    workbook["personal_space_id"] = personal_space_id
-                    workbook["project_name"] = "Personal Space"
+        for workbook in matches:
+            if not workbook.get("project_id"):
+                workbook["project_name"] = "Personal Space"
         matches = [
             workbook
             for workbook in matches
@@ -302,6 +299,10 @@ class TableauClient:
         try:
             raise_for_tableau_status(response)
         except ValueError as error:
+            if response.status_code >= 500:
+                raise AmbiguousWorkbookPublishError(
+                    f"Tableau may have published the temporary workbook before returning this error: {error}"
+                ) from error
             if personal_space and (response.status_code in {403, 404, 405} or "personal space" in str(error).lower()):
                 raise PersonalSpacePublishError(str(error)) from error
             raise

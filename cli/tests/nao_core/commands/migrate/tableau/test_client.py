@@ -212,6 +212,22 @@ def test_publish_workbook_copy_marks_lost_response_as_ambiguous() -> None:
         )
 
 
+@pytest.mark.parametrize("status_code", [502, 504])
+def test_publish_workbook_copy_marks_server_failure_as_ambiguous(status_code: int) -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(status_code, request=request)
+
+    client = TableauClient(_tableau_config(), transport=_signed_in_transport(respond))
+
+    with client, pytest.raises(AmbiguousWorkbookPublishError, match="may have published"):
+        client.publish_workbook_copy(
+            b"<workbook />",
+            "Temporary",
+            "project-id",
+            ["Hidden"],
+        )
+
+
 def test_publish_workbook_copy_marks_incomplete_success_as_ambiguous() -> None:
     def respond(request: httpx.Request) -> httpx.Response:
         return httpx.Response(201, json={"workbook": {}}, request=request)
@@ -369,7 +385,7 @@ def test_find_workbook_uses_consistent_name_normalization() -> None:
         client._client.close()
 
 
-def test_find_workbook_resolves_personal_space_location() -> None:
+def test_find_workbook_labels_personal_space_without_requiring_write_access() -> None:
     def respond(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/workbooks"):
             return httpx.Response(
@@ -388,20 +404,6 @@ def test_find_workbook_resolves_personal_space_location() -> None:
                 },
                 request=request,
             )
-        if request.url.path.endswith("/personalSpace"):
-            assert request.headers["X-Tableau-Auth"] == "token"
-            assert request.headers["Accept"] == "application/json"
-            return httpx.Response(
-                200,
-                json={
-                    "personalSpace": {
-                        "luid": "personal-space-id",
-                        "ownerLuid": "owner-id",
-                        "readOnly": False,
-                    }
-                },
-                request=request,
-            )
         raise AssertionError(f"Unexpected Tableau request: {request.url}")
 
     client = TableauClient(_tableau_config(), transport=_signed_in_transport(respond))
@@ -413,8 +415,35 @@ def test_find_workbook_resolves_personal_space_location() -> None:
             "content_url": "private-sales",
             "project_id": "",
             "project_name": "Personal Space",
-            "personal_space_id": "personal-space-id",
         }
+
+
+def test_find_workbook_filters_project_before_personal_space_write_check() -> None:
+    client = TableauClient(_tableau_config())
+    personal_workbook = {
+        "id": "personal-id",
+        "name": "Sales",
+        "content_url": "personal-sales",
+        "project_id": "",
+        "project_name": "",
+    }
+    project_workbook = {
+        "id": "project-id",
+        "name": "Sales",
+        "content_url": "project-sales",
+        "project_id": "finance-id",
+        "project_name": "Finance",
+    }
+
+    try:
+        with (
+            patch.object(client, "list_workbooks", return_value=[personal_workbook, project_workbook]),
+            patch.object(client, "get_personal_space_id") as get_personal_space_id,
+        ):
+            assert client.find_workbook("Sales", "Finance") == project_workbook
+            get_personal_space_id.assert_not_called()
+    finally:
+        client._client.close()
 
 
 def _tableau_config(**overrides: str) -> TableauConfig:

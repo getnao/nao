@@ -97,7 +97,7 @@ def export_workbook(
         )
     except OriginalProjectConfirmationRequired as error:
         return confirmation_required_result(error)
-    except (ValueError, httpx.HTTPError, OSError) as error:
+    except (ValueError, RuntimeError, httpx.HTTPError, OSError) as error:
         return {
             "version": "1",
             "success": False,
@@ -207,9 +207,10 @@ def export_selected_worksheet_assets(
             len(temporary_worksheets),
             allow_original_project=allow_original_project,
         )
+        hidden_worksheets = [worksheet for worksheet in temporary_worksheets if worksheet in hidden_names]
         content = unhide_worksheets(
             client.download_workbook(workbook["id"], include_extract=True),
-            temporary_worksheets,
+            hidden_worksheets,
         )
         temporary_name = f"nao-hidden-export-{uuid4().hex}"
         try:
