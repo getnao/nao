@@ -26,6 +26,7 @@ const mocks = vi.hoisted(() => ({
 	getProjectRowSecurity: vi.fn(),
 	isProjectDeactivated: vi.fn(async () => false),
 	hasUserGroupFeature: vi.fn(async () => true),
+	hasFeature: vi.fn(async () => true),
 	americanDateFormat: { preset: 'american' },
 }));
 
@@ -90,6 +91,10 @@ vi.mock('../../src/services/user-group-context-access.service', () => ({
 vi.mock('../../src/services/user-group-feature-access.service', () => ({
 	hasUserGroupFeature: mocks.hasUserGroupFeature,
 }));
+vi.mock('../../src/services/license.service', () => ({
+	hasFeature: mocks.hasFeature,
+	LICENSE_FEATURES: { rowLevelSecurity: 'row-level-security' },
+}));
 
 import {
 	assertCanInviteStoryGuests,
@@ -127,6 +132,7 @@ describe('story guests', () => {
 		mocks.sendEmail.mockResolvedValue(undefined);
 		mocks.getProjectRowSecurity.mockResolvedValue({ version: 1, tables: [] });
 		mocks.isProjectDeactivated.mockResolvedValue(false);
+		mocks.hasFeature.mockResolvedValue(true);
 	});
 
 	it('does not say whether an unknown guest exists when a code is requested', async () => {
@@ -265,6 +271,7 @@ describe('story guests', () => {
 			() => mocks.getProjectRowSecurity.mockResolvedValue({ version: 1, tables: [{ table: 'orders' }] }),
 		],
 		['the project is deactivated', () => mocks.isProjectDeactivated.mockResolvedValue(true)],
+		['the project lost its Enterprise license', () => mocks.hasFeature.mockResolvedValue(false)],
 	])('hides a guest link when %s', async (_label, arrange) => {
 		arrange();
 		const cookies = { [storyGuestCookieName(GUEST_ID)]: generateStoryGuestToken(GUEST_ID) };
@@ -276,11 +283,13 @@ describe('story guests', () => {
 	});
 
 	it.each([
-		['the group grants it, email is set up and no table is restricted', true, true, [], true],
-		['the group does not grant guest sharing', false, true, [], false],
-		['email is not set up', true, false, [], false],
-		['a warehouse table is restricted', true, true, [{ table: 'orders' }], false],
-	])('offers guest invites only when %s', async (_label, granted, emailEnabled, tables, expected) => {
+		['licensed, the group grants it, email is set up and no table is restricted', true, true, true, [], true],
+		['the project has no Enterprise license', false, true, true, [], false],
+		['the group does not grant guest sharing', true, false, true, [], false],
+		['email is not set up', true, true, false, [], false],
+		['a warehouse table is restricted', true, true, true, [{ table: 'orders' }], false],
+	])('offers guest invites only when %s', async (_label, licensed, granted, emailEnabled, tables, expected) => {
+		mocks.hasFeature.mockResolvedValue(licensed);
 		mocks.hasUserGroupFeature.mockResolvedValue(granted);
 		mocks.emailEnabled.mockReturnValue(emailEnabled);
 		mocks.getProjectRowSecurity.mockResolvedValue({ version: 1, tables });
@@ -288,19 +297,17 @@ describe('story guests', () => {
 		await expect(canInviteStoryGuests(INVITER)).resolves.toBe(expected);
 		if (expected) {
 			expect(mocks.hasUserGroupFeature).toHaveBeenCalledWith('project-1', 'owner-1', 'storyGuestSharing');
+			expect(mocks.hasFeature).toHaveBeenCalledWith('row-level-security', { projectId: 'project-1' });
 		}
 	});
 
-	it('refuses new invites from a user whose groups do not grant guest sharing, before looking at email', async () => {
-		mocks.hasUserGroupFeature.mockResolvedValue(false);
-		mocks.emailEnabled.mockReturnValue(false);
+	it('refuses new invites without an Enterprise license, even from a group that grants guest sharing', async () => {
+		mocks.hasFeature.mockResolvedValue(false);
 
 		await expect(assertCanInviteStoryGuests(INVITER)).rejects.toMatchObject({
 			code: 'FORBIDDEN',
-			message: 'Guest sharing is not enabled for your user group.',
+			message: 'Inviting people outside nao by email requires an Enterprise license.',
 		});
-		mocks.hasUserGroupFeature.mockResolvedValue(true);
-		await expect(assertCanInviteStoryGuests(INVITER)).rejects.toMatchObject({ code: 'PRECONDITION_FAILED' });
 	});
 
 	it('refuses custom story data when the cookie is missing', async () => {
