@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => ({
 	isLicensed: true,
 	role: 'admin' as 'admin' | 'user',
 	isOrgMember: true,
+	membershipError: null as Error | null,
 	wrappedEnabled: true,
 	updateOrganizationWrappedEnabled: vi.fn(),
 	getWrappedDeck: vi.fn(async (): Promise<{ year: number } | null> => ({ year: 2026 })),
@@ -11,11 +12,14 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('../../src/auth', () => ({ getAuth: vi.fn() }));
 vi.mock('../../src/queries/organization.queries', () => ({
-	getUserOrgMembershipByProject: vi.fn(async () =>
-		mocks.isOrgMember
+	getUserOrgMembershipByProject: vi.fn(async () => {
+		if (mocks.membershipError) {
+			throw mocks.membershipError;
+		}
+		return mocks.isOrgMember
 			? { organization: { id: 'org-id', wrappedEnabled: mocks.wrappedEnabled }, role: mocks.role }
-			: null,
-	),
+			: null;
+	}),
 	getOrganizationById: vi.fn(async (id: string) => ({
 		id,
 		wrappedEnabled: mocks.wrappedEnabled,
@@ -51,6 +55,7 @@ describe('wrapped routes', () => {
 		mocks.role = 'admin';
 		mocks.wrappedEnabled = true;
 		mocks.isOrgMember = true;
+		mocks.membershipError = null;
 	});
 
 	it('lets admins of a licensed organization turn Wrapped off', async () => {
@@ -98,5 +103,12 @@ describe('wrapped routes', () => {
 		await expect(caller.getDeck({ timeZone: 'UTC' })).resolves.toEqual({ year: 2026 });
 		expect(mocks.getWrappedDeck).toHaveBeenCalledWith('project-org-id', 'user-id', 'UTC');
 		await expect(caller.getOverview()).rejects.toMatchObject({ code: 'NOT_FOUND' });
+	});
+
+	it('does not fall back to the project when looking up the membership fails', async () => {
+		mocks.membershipError = new Error('database is down');
+
+		await expect(caller.getDeck({ timeZone: 'UTC' })).rejects.toThrow('database is down');
+		expect(mocks.getWrappedDeck).not.toHaveBeenCalled();
 	});
 });

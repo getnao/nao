@@ -34,6 +34,7 @@ const CHAT_OWNER_ID = 'wrapped-owner';
 const SENDER_ID = 'wrapped-sender';
 const FORMER_MEMBER_ID = 'wrapped-former-member';
 const PROJECT_MEMBER_ID = 'wrapped-project-member';
+const ARCHIVED_PROJECT_MEMBER_ID = 'wrapped-archived-project-member';
 const WINDOW = { start: new Date(Date.UTC(2026, 0, 1)), end: new Date(Date.UTC(2027, 0, 1)) };
 const IN_WINDOW = new Date(Date.UTC(2026, 5, 1));
 
@@ -48,21 +49,31 @@ describe('wrapped prompt queries', () => {
 		await db.insert(s.project).values([
 			{ id: 'wrapped-project', orgId: ORG_ID, name: 'Project', type: 'local', path: '/tmp/a' },
 			{ id: 'wrapped-other-project', orgId: OTHER_ORG_ID, name: 'Other', type: 'local', path: '/tmp/b' },
+			{
+				id: 'wrapped-archived-project',
+				orgId: ORG_ID,
+				name: 'Archived',
+				type: 'local',
+				path: '/tmp/archived',
+				deactivatedAt: IN_WINDOW,
+			},
 		]);
 		await db.insert(s.user).values([
 			{ id: CHAT_OWNER_ID, name: 'Owner', email: 'owner@example.com' },
 			{ id: SENDER_ID, name: 'Sender', email: 'sender@example.com' },
 			{ id: FORMER_MEMBER_ID, name: 'Former', email: 'former@example.com' },
 			{ id: PROJECT_MEMBER_ID, name: 'Project Member', email: 'project-member@example.com' },
+			{ id: ARCHIVED_PROJECT_MEMBER_ID, name: 'Archived Member', email: 'archived-member@example.com' },
 		]);
 		await db.insert(s.orgMember).values([
 			{ orgId: ORG_ID, userId: CHAT_OWNER_ID, role: 'admin' },
 			{ orgId: ORG_ID, userId: SENDER_ID, role: 'user' },
 			{ orgId: OTHER_ORG_ID, userId: CHAT_OWNER_ID, role: 'admin' },
 		]);
-		await db
-			.insert(s.projectMember)
-			.values({ projectId: 'wrapped-project', userId: PROJECT_MEMBER_ID, role: 'user' });
+		await db.insert(s.projectMember).values([
+			{ projectId: 'wrapped-project', userId: PROJECT_MEMBER_ID, role: 'user' },
+			{ projectId: 'wrapped-archived-project', userId: ARCHIVED_PROJECT_MEMBER_ID, role: 'user' },
+		]);
 		await db.insert(s.chat).values([
 			{ id: 'chat', userId: CHAT_OWNER_ID, projectId: 'wrapped-project' },
 			{ id: 'deleted-chat', userId: CHAT_OWNER_ID, projectId: 'wrapped-project', deletedAt: IN_WINDOW },
@@ -74,6 +85,10 @@ describe('wrapped prompt queries', () => {
 		await insertPrompt({ parts: ['sent in a shared chat'], senderUserId: SENDER_ID });
 		await insertPrompt({ parts: ['sent before leaving the org'], senderUserId: FORMER_MEMBER_ID });
 		await insertPrompt({ parts: ['sent by a project member'], senderUserId: PROJECT_MEMBER_ID });
+		await insertPrompt({
+			parts: ['sent by a member of an archived project'],
+			senderUserId: ARCHIVED_PROJECT_MEMBER_ID,
+		});
 		await insertPrompt({ parts: ['written by an automation'], source: 'automation' });
 		await insertPrompt({ parts: ['asked from Claude through MCP'], source: 'mcp' });
 		await insertPrompt({ parts: ['edited away'], supersededAt: IN_WINDOW });
@@ -88,6 +103,7 @@ describe('wrapped prompt queries', () => {
 		[SENDER_ID, ['sent in a shared chat']],
 		[FORMER_MEMBER_ID, []],
 		[PROJECT_MEMBER_ID, ['sent by a project member']],
+		[ARCHIVED_PROJECT_MEMBER_ID, []],
 	])('returns only the human prompts of %s in the org and year', async (userId, expected) => {
 		expect(await getUserPromptTexts(ORG_ID, userId, WINDOW)).toEqual(expected);
 	});

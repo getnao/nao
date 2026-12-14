@@ -103,7 +103,9 @@ async function resolveWrappedOrganization(
 	try {
 		return (await resolveOrganizationMembership(userId, selectedProjectId, selectedOrganizationId)).organization;
 	} catch (error) {
-		const organization = await findProjectOrganization(userId, selectedProjectId);
+		const organization = isMissingMembership(error)
+			? await findProjectOrganization(userId, selectedProjectId)
+			: null;
 		if (!organization) {
 			throw error;
 		}
@@ -117,4 +119,8 @@ async function findProjectOrganization(userId: string, selectedProjectId: string
 	});
 	const organization = project?.orgId ? await orgQueries.getOrganizationById(project.orgId) : null;
 	return organization && !organization.deactivatedAt ? organization : null;
+}
+
+function isMissingMembership(error: unknown): boolean {
+	return error instanceof TRPCError && error.code === 'NOT_FOUND';
 }

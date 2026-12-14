@@ -707,7 +707,7 @@ function isPersonOfOrg(userId: SQLWrapper, orgId: string) {
 				.select({ userId: s.projectMember.userId })
 				.from(s.projectMember)
 				.innerJoin(s.project, eq(s.project.id, s.projectMember.projectId))
-				.where(eq(s.project.orgId, orgId)),
+				.where(and(eq(s.project.orgId, orgId), isNull(s.project.deactivatedAt))),
 		),
 	);
 }
