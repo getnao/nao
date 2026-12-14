@@ -33,6 +33,12 @@ export interface ShareModel {
 	placement: SharePlacement | null;
 	canInviteGuests: boolean;
 	knownGuestEmails: string[];
+	publicLink: SharePublicLink | null;
+}
+
+export interface SharePublicLink {
+	url: string | null;
+	canEnable: boolean;
 }
 
 interface SharePlacement {
@@ -47,6 +53,7 @@ interface ShareSaveOptions {
 
 export interface ShareCommands {
 	save: (draft: ShareDraft, options: ShareSaveOptions) => Promise<string | null>;
+	setPublicLink?: (enabled: boolean) => Promise<void>;
 	invalidate: () => Promise<unknown>;
 }
 
@@ -118,6 +125,7 @@ function useStoryShareTarget(target: StoryShareLookup | null, enabled: boolean):
 	});
 	const storyId = query.data?.storyId ?? '';
 	const saveSettings = useMutation(trpc.storyShare.saveShareSettings.mutationOptions());
+	const setPublicLink = useMutation(trpc.storyShare.setPublicLink.mutationOptions());
 
 	const invalidate = useCallback(
 		() =>
@@ -125,6 +133,7 @@ function useStoryShareTarget(target: StoryShareLookup | null, enabled: boolean):
 				queryClient.invalidateQueries({ queryKey: trpc.storyShare.getShareSettings.queryKey(lookup) }),
 				queryClient.invalidateQueries({ queryKey: trpc.storyShare.getSharedStoryInfo.queryKey(lookup) }),
 				queryClient.invalidateQueries({ queryKey: trpc.storyShare.list.queryKey() }),
+				queryClient.invalidateQueries({ queryKey: trpc.monitoring.getStories.queryKey() }),
 				invalidateStoriesCaches(queryClient),
 			]),
 		[queryClient, lookup],
@@ -148,6 +157,10 @@ function useStoryShareTarget(target: StoryShareLookup | null, enabled: boolean):
 					notify,
 				});
 				return isShareDraftEmpty(draft) ? null : buildStoryUrl(storyId);
+			},
+			setPublicLink: async (isPublic) => {
+				await setPublicLink.mutateAsync({ storyId, enabled: isPublic });
+				await invalidate();
 			},
 			invalidate,
 		},
@@ -232,6 +245,7 @@ function toChatModel(settings: ChatShareSettings): ShareModel {
 		placement: null,
 		canInviteGuests: false,
 		knownGuestEmails: [],
+		publicLink: null,
 	};
 }
 
@@ -250,6 +264,12 @@ function toStoryModel(settings: StoryShareSettings): ShareModel {
 		placement: { folderId: settings.folderId, lastUsedFolderId: settings.lastUsedFolderId },
 		canInviteGuests: settings.canInviteGuests,
 		knownGuestEmails: settings.knownGuestEmails,
+		publicLink: settings.canManage
+			? {
+					url: settings.publicLinkToken && buildPublicStoryUrl(settings.publicLinkToken),
+					canEnable: settings.canEnablePublicLink,
+				}
+			: null,
 	};
 }
 
@@ -268,6 +288,7 @@ function toAutomationModel(settings: AutomationShareSettings): ShareModel {
 		placement: null,
 		canInviteGuests: false,
 		knownGuestEmails: [],
+		publicLink: null,
 	};
 }
 
@@ -313,6 +334,10 @@ function buildSharedChatUrl(shareId: string): string {
 
 function buildStoryUrl(storyId: string): string {
 	return `${window.location.origin}/stories/${storyId}`;
+}
+
+function buildPublicStoryUrl(publicToken: string): string {
+	return `${window.location.origin}/shared-story/public/${publicToken}`;
 }
 
 function buildAutomationUrl(automationId: string): string {
