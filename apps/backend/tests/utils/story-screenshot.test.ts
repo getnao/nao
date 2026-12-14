@@ -82,17 +82,24 @@ describe.skipIf(!isChromeAvailable)('rendering a story screenshot', () => {
 		expect(screenshot.blank).toBe(false);
 	});
 
-	it('ignores block errors outside the captured first screen', async () => {
-		const screenshot = await renderStoryScreenshot(
-			readyPage(
-				`<p>content</p><div class="nao-block__state--error" style="margin-top: ${VIEWPORT.height * 2}px">Hidden error</div>`,
-			),
-			VIEWPORT,
-			[],
-		);
+	it.each([
+		{ capture: undefined, blockErrors: [] },
+		{ capture: { type: 'jpeg' as const, maxHeight: VIEWPORT.height * 4 }, blockErrors: ['Lower error'] },
+	])(
+		'reports block errors below the first screen only within the capture $capture',
+		async ({ capture, blockErrors }) => {
+			const screenshot = await renderStoryScreenshot(
+				readyPage(
+					`<p>content</p><div class="nao-block__state--error" style="margin-top: ${VIEWPORT.height * 2}px">Lower error</div>`,
+				),
+				VIEWPORT,
+				[],
+				capture,
+			);
 
-		expect(screenshot.blockErrors).toEqual([]);
-	});
+			expect(screenshot.blockErrors).toEqual(blockErrors);
+		},
+	);
 
 	it.each([
 		{ contentHeight: 1200, maxHeight: 4000, imageHeight: 1200 },

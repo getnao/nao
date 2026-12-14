@@ -46,7 +46,7 @@ import { useDateFormat } from '@/hooks/use-date-format';
 import { useSession } from '@/lib/auth-client';
 import { getAppWideShortcuts, isTypingTarget } from '@/lib/keyboard-shortcuts';
 import { readBlockAsk, readStoryElementAsk } from '@/lib/story-element-ask';
-import { downloadCsv, downloadXlsx, tableToCsv, tableToTsv } from '@/lib/table-export';
+import { exportStoryTable, tableToTsv } from '@/lib/table-export';
 import { cn } from '@/lib/utils';
 import { isStoryRequestFresh, useStoryHighlightRequest } from '@/stores/story-highlight';
 
@@ -54,8 +54,6 @@ export interface CustomStoryRuntimeError {
 	message: string;
 	stack?: string;
 }
-
-const MAX_EXPORT_FILENAME_LENGTH = 100;
 
 interface CustomStoryFrameProps {
 	dataSource: CustomStoryDataSource;
@@ -349,7 +347,7 @@ export function CustomStoryFrame({
 					break;
 				case 'nao-story:export-table':
 					if (isUserGesture()) {
-						exportTable(message, dateFormat);
+						exportStoryTable(message, dateFormat);
 					}
 					break;
 				case 'nao-story:edit-block':
@@ -613,27 +611,6 @@ function storySlugOf(dataSource: CustomStoryDataSource): string | undefined {
 
 function isUserGesture(): boolean {
 	return navigator.userActivation?.isActive ?? false;
-}
-
-function exportTable(
-	{ format, filename, columns, rows }: Extract<StoryFrameMessage, { type: 'nao-story:export-table' }>,
-	dateFormat: ReturnType<typeof useDateFormat>,
-) {
-	const safeName = toSafeFilename(filename);
-	if (format === 'csv') {
-		downloadCsv(`${safeName}.csv`, tableToCsv(columns, rows, dateFormat));
-	} else {
-		void downloadXlsx(`${safeName}.xlsx`, columns, rows, dateFormat);
-	}
-}
-
-function toSafeFilename(name: string): string {
-	const safe = name
-		.replace(/[^\p{L}\p{N} ._-]+/gu, '_')
-		.replace(/^[.\s]+/, '')
-		.slice(0, MAX_EXPORT_FILENAME_LENGTH)
-		.trim();
-	return safe || 'table';
 }
 
 function describeError(error: unknown): string {

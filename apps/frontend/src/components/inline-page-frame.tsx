@@ -15,6 +15,8 @@ import type { StoryTheme } from '@nao/shared/story-theme';
 import { buildStoryFrameDocument, storyRuntimeLocation } from '@/components/custom-story/story-frame-document';
 import { useStoryThemeForCurrentMode } from '@/components/story-theme-provider';
 import { useActiveStoryTheme } from '@/hooks/use-active-story-theme';
+import { useDateFormat } from '@/hooks/use-date-format';
+import { exportStoryTable, tableToTsv } from '@/lib/table-export';
 import { cn } from '@/lib/utils';
 import { trpc } from '@/main';
 
@@ -56,7 +58,9 @@ export function InlinePageFrame({ app, chatId, title, fitContent = false }: Inli
 	const [bootTheme] = useState(theme);
 	const frameDocument = useMemo(() => buildFrameDocument(app, bootTheme, fitContent), [app, bootTheme, fitContent]);
 
+	const dateFormat = useDateFormat();
 	const readTheme = useEffectEvent(() => theme);
+	const readDateFormat = useEffectEvent(() => dateFormat);
 	const fetchQueryData = useEffectEvent((queryId: string, fresh: boolean): Promise<StoryQueryResult> => {
 		const options = trpc.chat.getQueryData.queryOptions({ chatId, queryId });
 		return queryClient.fetchQuery(fresh ? { ...options, staleTime: 0 } : options);
@@ -97,8 +101,18 @@ export function InlinePageFrame({ app, chatId, title, fitContent = false }: Inli
 					}
 					return;
 				case 'nao-story:open-url':
-					if (navigator.userActivation?.isActive && isStoryLinkUrl(message.url)) {
+					if (isUserGesture() && isStoryLinkUrl(message.url)) {
 						window.open(message.url, '_blank', 'noopener,noreferrer');
+					}
+					return;
+				case 'nao-story:copy-table':
+					if (isUserGesture()) {
+						void navigator.clipboard.writeText(tableToTsv(message.columns, message.rows, readDateFormat()));
+					}
+					return;
+				case 'nao-story:export-table':
+					if (isUserGesture()) {
+						exportStoryTable(message, readDateFormat());
 					}
 					return;
 			}
@@ -204,4 +218,8 @@ function buildFrameDocument(app: StoryApp, theme: StoryTheme, fitsContent: boole
 
 function describeError(error: unknown): string {
 	return error instanceof Error ? error.message : 'The query could not be loaded.';
+}
+
+function isUserGesture(): boolean {
+	return navigator.userActivation?.isActive ?? false;
 }
