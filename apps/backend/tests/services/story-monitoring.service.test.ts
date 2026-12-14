@@ -25,8 +25,14 @@ const mocks = vi.hoisted(() => ({
 	updateStoryLiveSettings: vi.fn(),
 	unscheduleStoryRefreshJob: vi.fn(),
 	syncStoryScheduledJobs: vi.fn(),
+	listProjectPublicLinkStoryIds: vi.fn(async (): Promise<string[]> => []),
+	deleteStoryPublicLinks: vi.fn(),
 }));
 
+vi.mock('../../src/queries/story-public-link.queries', () => ({
+	listProjectPublicLinkStoryIds: mocks.listProjectPublicLinkStoryIds,
+	deleteStoryPublicLinks: mocks.deleteStoryPublicLinks,
+}));
 vi.mock('../../src/queries/story.queries', () => ({
 	getStoryById: mocks.getStoryById,
 	archiveByStoryId: mocks.archiveByStoryId,
@@ -242,6 +248,7 @@ describe('getStoriesMonitoring', () => {
 		);
 		mocks.countStoryViewsByDay.mockResolvedValue([{ day: '2026-11-27', views: 5, readers: 1 }]);
 		mocks.getLastStoryViews.mockResolvedValue(new Map([['read', NOW]]));
+		mocks.listProjectPublicLinkStoryIds.mockResolvedValueOnce(['read']);
 
 		const monitoring = await getStoriesMonitoring('project-id');
 
@@ -256,8 +263,16 @@ describe('getStoriesMonitoring', () => {
 				readers: 1,
 				failureRate: 0.25,
 				costPerDay: expect.closeTo(0.2),
+				hasPublicLink: true,
 			}),
-			expect.objectContaining({ id: 'unread', status: 'archived', views: 0, lastReadAt: null, schedule: '—' }),
+			expect.objectContaining({
+				id: 'unread',
+				status: 'archived',
+				views: 0,
+				lastReadAt: null,
+				schedule: '—',
+				hasPublicLink: false,
+			}),
 		]);
 	});
 });
@@ -283,6 +298,15 @@ describe('applyStoryAdminAction', () => {
 		expect(result).toEqual({ updated: ['live', 'archived'], failed: [] });
 		expect(mocks.archiveByStoryId.mock.calls).toEqual([['live']]);
 		expect(mocks.unscheduleStoryRefreshJob.mock.calls).toEqual([['live'], ['archived']]);
+	});
+
+	it('turns off the public link of each story of the project, archived or not', async () => {
+		const result = await applyStoryAdminAction('project-id', ['live', 'archived', 'other-project'], {
+			type: 'disable_public_link',
+		});
+
+		expect(result.updated).toEqual(['live', 'archived']);
+		expect(mocks.deleteStoryPublicLinks.mock.calls).toEqual([[['live']], [['archived']]]);
 	});
 
 	it('keeps a story archived when its restore fails halfway, so a retry starts again', async () => {
