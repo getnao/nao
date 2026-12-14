@@ -706,6 +706,7 @@ function animateIn(el) {
     const t = at(r), side = r.matches(".board .r, .rank li.r"), card = !side && r.classList.contains("card");
     const from = side ? { x: W * (r.closest(".board") ? .14 : .1) }
       : card ? { rotationX: -62, y: H * .02, transformPerspective: W * .9, transformOrigin: "50% 0%" }
+      : r.classList.contains("story-shot") ? { y: H * .028 }   // a large image: blurring it stalls the slide
       : { y: H * .028, filter: "blur(8px)" };
     const to = Object.fromEntries(Object.keys(from).filter(k => !/Perspective|Origin/.test(k)).map(k => [k, k === "filter" ? "blur(0px)" : 0]));
     tl.fromTo(r, { opacity: 0 }, { opacity: 1, duration: .55, ease: "power2.out" }, t)
