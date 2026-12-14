@@ -329,6 +329,44 @@ def test_yes_preapproves_original_project_for_agent(
     is_interactive.assert_not_called()
 
 
+def test_tableau_prints_errors_when_writing_output(tmp_path: Path) -> None:
+    output = tmp_path / "migration.json"
+    export_result = {
+        "version": "1",
+        "success": False,
+        "errors": ["First failure", "Second failure"],
+    }
+
+    with (
+        patch(
+            "nao_core.commands.migrate.tableau.migrate_tableau.export_workbook",
+            return_value=export_result,
+        ),
+        patch("nao_core.commands.migrate.tableau.migrate_tableau.UI.error") as print_error,
+    ):
+        tableau("Sales", output=output)
+
+    print_error.assert_has_calls([call("First failure"), call("Second failure")])
+    assert json.loads(output.read_text(encoding="utf-8")) == export_result
+
+
+def test_tableau_does_not_overwrite_existing_output(tmp_path: Path) -> None:
+    output = tmp_path / "migration.json"
+    output.write_text("original result\n", encoding="utf-8")
+
+    with (
+        patch("nao_core.commands.migrate.tableau.migrate_tableau.export_workbook") as export_workbook,
+        patch("nao_core.commands.migrate.tableau.migrate_tableau.UI.error") as print_error,
+    ):
+        tableau("Sales", output=output)
+
+    export_workbook.assert_not_called()
+    assert output.read_text(encoding="utf-8") == "original result\n"
+    print_error.assert_called_once_with(
+        f"Output file already exists: {output}. Choose another path or remove it before retrying."
+    )
+
+
 def test_tableau_export_uses_temporary_copy_for_hidden_worksheets(tmp_path: Path) -> None:
     client = MagicMock()
     client.find_workbook.return_value = {

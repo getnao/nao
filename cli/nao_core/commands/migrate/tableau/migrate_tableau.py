@@ -499,6 +499,10 @@ def tableau(
     project: Annotated[str | None, Parameter(name="--project")] = None,
     yes: Annotated[bool, Parameter(name=["-y", "--yes"])] = False,
 ) -> None:
+    if output is not None and output.exists():
+        UI.error(f"Output file already exists: {output}. Choose another path or remove it before retrying.")
+        return
+
     assets_dir = assets_dir or default_assets_directory(workbook, output)
     export_result = export_workbook(
         workbook,
@@ -530,8 +534,16 @@ def tableau(
         print(result)
         return
 
+    if not export_result.get("success"):
+        for error in cast(list[object], export_result.get("errors", [])):
+            UI.error(str(error))
+
     output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(f"{result}\n", encoding="utf-8")
+    try:
+        with output.open("x", encoding="utf-8") as output_file:
+            output_file.write(f"{result}\n")
+    except FileExistsError:
+        UI.error(f"Output file already exists: {output}. Choose another path or remove it before retrying.")
 
 
 def is_interactive() -> bool:
