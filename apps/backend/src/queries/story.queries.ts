@@ -16,7 +16,12 @@ import {
 	sql,
 } from 'drizzle-orm';
 
-import s, { type DBStory, type DBStoryDataCache, type DBStoryVersion } from '../db/abstractSchema';
+import s, {
+	type DBStory,
+	type DBStoryDataCache,
+	type DBStoryVersion,
+	type NewStoryVersion,
+} from '../db/abstractSchema';
 import { db, type DBExecutor, type DBTransaction } from '../db/db';
 import { rows, runSteps, runStepsInTransaction, type Steps, write } from '../db/query-steps';
 import type { StoryQuerySources } from '../types/story-cache';
@@ -412,24 +417,15 @@ export function* createStoryVersionSteps(data: StoryVersionInput): Steps<DBStory
 		yield* assertBasedOnLatestVersion(story.id, data.basedOnVersion);
 	}
 	try {
-		const [created] = yield* rows((executor) => {
-			const nextVersion = executor
-				.select({ v: sql<number>`coalesce(max(${s.storyVersion.version}), 0) + 1` })
-				.from(s.storyVersion)
-				.where(eq(s.storyVersion.storyId, story.id));
-			return executor
-				.insert(s.storyVersion)
-				.values({
-					storyId: story.id,
-					code: data.code,
-					action: data.action,
-					source: data.source,
-					origin: data.origin,
-					authorId: data.authorId,
-					sourceChatId: data.sourceChatId,
-					version: data.basedOnVersion === undefined ? sql`(${nextVersion})` : data.basedOnVersion + 1,
-				})
-				.returning();
+		const created = yield* insertStoryVersionSteps({
+			storyId: story.id,
+			code: data.code,
+			action: data.action,
+			source: data.source,
+			origin: data.origin,
+			authorId: data.authorId,
+			sourceChatId: data.sourceChatId,
+			version: data.basedOnVersion === undefined ? undefined : data.basedOnVersion + 1,
 		});
 		return { ...created, title: story.title };
 	} catch (error) {
@@ -458,28 +454,21 @@ export async function createStandaloneVersion(data: {
 		title: data.title,
 	});
 
-	const nextVersion = db
-		.select({ v: sql<number>`coalesce(max(${s.storyVersion.version}), 0) + 1` })
-		.from(s.storyVersion)
-		.where(eq(s.storyVersion.storyId, story.id));
-
 	if (data.basedOnVersion !== undefined) {
 		await runSteps(assertBasedOnLatestVersion(story.id, data.basedOnVersion));
 	}
 	try {
-		const [created] = await db
-			.insert(s.storyVersion)
-			.values({
+		const created = await runSteps(
+			insertStoryVersionSteps({
 				storyId: story.id,
 				code: data.code,
 				action: data.action,
 				source: data.source,
 				origin: data.origin,
 				authorId: data.userId,
-				version: data.basedOnVersion === undefined ? sql`(${nextVersion})` : data.basedOnVersion + 1,
-			})
-			.returning()
-			.execute();
+				version: data.basedOnVersion === undefined ? undefined : data.basedOnVersion + 1,
+			}),
+		);
 		return { ...created, title: story.title };
 	} catch (error) {
 		if (data.basedOnVersion !== undefined && isStoryVersionUniqueViolation(error)) {
@@ -516,20 +505,15 @@ export async function createStandaloneStory(data: {
 			return null;
 		}
 
-		const [version] = yield* rows((executor) =>
-			executor
-				.insert(s.storyVersion)
-				.values({
-					storyId: story.id,
-					code: data.code,
-					action: 'create',
-					source: data.source,
-					origin: data.origin,
-					authorId: data.userId,
-					version: 1,
-				})
-				.returning(),
-		);
+		const version = yield* insertStoryVersionSteps({
+			storyId: story.id,
+			code: data.code,
+			action: 'create',
+			source: data.source,
+			origin: data.origin,
+			authorId: data.userId,
+			version: 1,
+		});
 
 		return {
 			id: story.id,
@@ -539,6 +523,27 @@ export async function createStandaloneStory(data: {
 			version: version.version,
 		};
 	});
+}
+
+/** A story's content lives in its versions, so saving one also marks the story itself as updated. */
+export function* insertStoryVersionSteps({
+	version,
+	...values
+}: Omit<NewStoryVersion, 'id' | 'version' | 'createdAt'> & { version?: number }): Steps<DBStoryVersion> {
+	const [created] = yield* rows((executor) => {
+		const nextVersion = executor
+			.select({ v: sql<number>`coalesce(max(${s.storyVersion.version}), 0) + 1` })
+			.from(s.storyVersion)
+			.where(eq(s.storyVersion.storyId, values.storyId));
+		return executor
+			.insert(s.storyVersion)
+			.values({ ...values, version: version ?? sql`(${nextVersion})` })
+			.returning();
+	});
+	yield* write((executor) =>
+		executor.update(s.story).set({ updatedAt: new Date() }).where(eq(s.story.id, values.storyId)),
+	);
+	return created;
 }
 
 export async function deleteStory(storyId: string): Promise<void> {
