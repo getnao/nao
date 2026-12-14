@@ -128,19 +128,19 @@ button:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
 @supports (text-box: trim-both cap alphabetic) {
   .year { text-box: trim-both cap alphabetic; padding-block: calc((1lh - 1cap) / 2); }
 }
-.head-r { margin-left: auto; gap: 1.4cqw; }
+.head-r { --button-size: 8.8cqw; flex: 1; min-width: 0; justify-content: flex-end; gap: 1.4cqw; }
 .land .head { gap: 1.15cqw; }
-.land .head-r { gap: .7cqw; }
+.land .head-r { --button-size: 5.9cqh; gap: .7cqw; }
 .land .logo { height: 3.8cqh; }
 .land .year { padding-left: 1.15cqw; font-size: 2.6cqh; }
 .hbtn, .step {
   display: grid; place-items: center; pointer-events: auto; border-radius: 99px;
-  width: 8.8cqw; aspect-ratio: 1; background: #13102f55; border: 1px solid #ffffff40;
+  aspect-ratio: 1; background: #13102f55; border: 1px solid #ffffff40;
   -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); transition: background .2s, color .2s;
 }
 .hbtn:hover, .step:hover { background: white; color: var(--ink); }
 .start:focus-visible { outline-color: white; }
-.land .hbtn { width: 5.9cqh; }
+.hbtn { width: var(--button-size); flex: none; }
 .hbtn svg, .step svg, .sum-tools svg { width: 54%; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .step { position: absolute; top: 50%; translate: 0 -50%; width: 42px; }
 .back { right: calc(100% + 15px); }
@@ -150,7 +150,28 @@ button:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
 .snd .cross, .snd.off .wave, .pz .play, .pz.on .bars { display: none; }
 .snd.off .cross, .pz.on .play { display: inline; }
 .pz .bars { stroke-width: 2.6; }
+.vol { display: flex; align-items: center; min-width: 0; }
+.vol-range {
+  --track: linear-gradient(to right, var(--pop) var(--level), #ffffff47 0);
+  appearance: none; background: none; color: inherit; cursor: pointer;
+  width: calc(3 * var(--button-size)); min-width: 0; height: var(--button-size); padding-right: calc(.3 * var(--button-size));
+  pointer-events: none; opacity: 0; transform-origin: right; scale: .8 1;
+  transition: opacity .16s, scale .22s var(--ease);
+}
+.vol:is(:hover, :has(:focus-visible, :active)) .vol-range { pointer-events: auto; opacity: 1; scale: 1; }
+.vol-range::-webkit-slider-runnable-track { height: 3px; border-radius: 99px; background: var(--track); }
+.vol-range::-moz-range-track { height: 3px; border-radius: 99px; background: var(--track); }
+.vol-range::-webkit-slider-thumb {
+  appearance: none; width: 11px; height: 11px; margin-top: -4px; border-radius: 50%;
+  background: currentColor; box-shadow: 0 1px 4px #100c2755;
+}
+.vol-range::-moz-range-thumb {
+  width: 11px; height: 11px; border: none; border-radius: 50%;
+  background: currentColor; box-shadow: 0 1px 4px #100c2755;
+}
+@media (hover: none) { .vol-range { display: none; } }
 .on-light .chrome { color: var(--ink); background: linear-gradient(#ece8fff2, #ece8ff55 60%, transparent); }
+.on-light .vol-range { --track: linear-gradient(to right, var(--violet) var(--level), #21134a38 0); }
 .on-light .bar i, .on-light .hbtn { background: #21134a1c; }
 .on-light .year { border-color: #21134a45; }
 .on-light .bar.active:not(.hold) i::after { background: var(--violet); }
@@ -222,6 +243,7 @@ button:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
 .s-top .content { gap: 4cqh; }
 .percent { font-size: 31cqw; margin: .8cqh 0 1cqh -.04em; display: flex; align-items: flex-end; }
 .percent > .r { color: var(--pop); font-size: .7em; padding: 0 0 .064em .05em; }
+.percent > .rank-sign { padding: 0 .05em .064em 0; }
 .standing .lead { font-size: 1em; }
 .climb, .meter, .mbars { display: flex; align-items: flex-end; gap: .62cqw; }
 .climb { height: 10cqh; margin-top: 2.4cqh; }
@@ -331,6 +353,12 @@ button:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
 .feature-stats .num { font-size: 15cqw; display: block; margin-bottom: 1cqh; color: var(--pop); }
 .feature-stats > div { min-width: 0; }
 .s-story .feature-stats .num { font-size: 21cqw; }
+.story-shot { align-self: flex-start; height: 22cqh; aspect-ratio: 1280 / 980; rotate: -3deg; }
+.story-shot img {
+  display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; background: white;
+  border-radius: 1.4cqw; box-shadow: 0 2.4cqh 6cqh #0c052366, 0 0 0 1px #ffffff40;
+}
+.s-story:has(.story-shot) .feature-stats .num { font-size: 15cqw; }
 .rank { list-style: none; }
 .rank li { display: grid; grid-template-columns: auto minmax(0,1fr) auto; gap: 1em; align-items: center; padding: 2.6cqh 0; border-top: 1px solid var(--hairline); }
 .rank .num { font-size: 1.3em; letter-spacing: -.04em; }
@@ -341,6 +369,8 @@ button:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
 .land .feature .headline { font-size: 8.65cqh; }
 .land .feature-stats .num { font-size: 11cqh; }
 .land .s-story .feature-stats .num { font-size: 14cqh; }
+.land .story-shot { position: absolute; left: calc(100% + 6cqw); top: 50%; translate: 0 -50%; width: 38cqw; height: auto; rotate: 3deg; }
+.land .story-shot img { border-radius: .9cqw; }
 .land .rank li { font-size: .91em; padding: 2cqh 0; }
 
 /* Rhythm */

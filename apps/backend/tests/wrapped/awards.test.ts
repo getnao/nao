@@ -81,6 +81,7 @@ function member(userId: string, activity: { messages: number; tokens?: number; a
 			sqlQueries: 0,
 			hours: 0,
 			topPct: { messages: 1, sqlQueries: 1, hours: 1, conversations: 1 },
+			rank: { messages: 1, sqlQueries: 1, hours: 1, conversations: 1 },
 		},
 		measure: measurePersonality({ userId, prompts, promptTexts: [], tables: 0, clarifications: 0, signals }, 'UTC'),
 		prompts,

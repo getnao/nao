@@ -1,7 +1,6 @@
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod/v4';
 
-import { env } from '../env';
 import { organizationProtectedProcedure } from '../trpc/trpc';
 import {
 	generateOrgWrapped,
@@ -9,7 +8,7 @@ import {
 	getOrgWrappedOverview,
 	getWrappedAvailability,
 	getWrappedDeck,
-	resetOrgWrapped,
+	regenerateOrgWrapped,
 } from './deck.service';
 import { getWrappedSummary } from './summary.service';
 import { updateOrganizationWrappedEnabled } from './wrapped.queries';
@@ -73,12 +72,9 @@ export const wrappedRoutes = {
 		return deck;
 	}),
 
-	/** Dev only: in production a frozen Wrapped never changes. */
-	reset: wrappedAdminProcedure.mutation(async ({ ctx }) => {
-		if (env.MODE !== 'dev') {
-			throw new TRPCError({ code: 'NOT_FOUND', message: 'Resetting Wrapped only works in dev mode.' });
-		}
-		await resetOrgWrapped(ctx.organization.id);
+	regenerate: wrappedAdminProcedure.input(timeZoneInput).mutation(async ({ ctx, input }) => {
+		await assertWrappedEnabled(ctx.organization, ctx.user.id);
+		await regenerateOrgWrapped(ctx.organization.id, input.timeZone);
 	}),
 };
 

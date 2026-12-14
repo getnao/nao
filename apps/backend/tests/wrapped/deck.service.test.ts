@@ -4,7 +4,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
-import { getWrappedDeck, wrappedWindow } from '../../src/wrapped/deck.service';
+import { getWrappedDeck, regenerateOrgWrapped, wrappedWindow } from '../../src/wrapped/deck.service';
 
 vi.mock('../../src/db/db', async () => {
 	const { createInMemoryDb } = await import('../helpers/in-memory-db');
@@ -76,7 +76,7 @@ describe('getWrappedDeck', () => {
 		vi.useRealTimers();
 	});
 
-	it('freezes every active member of the org on the first open, and none who becomes active after', async () => {
+	it('freezes every active member of the org on the first open, and the newly active ones once regenerated', async () => {
 		vi.useFakeTimers({ toFake: ['Date'] });
 		vi.setSystemTime(new Date('2026-12-10T09:00:00Z'));
 
@@ -98,6 +98,11 @@ describe('getWrappedDeck', () => {
 			nice: { score: 60, verdict: 'Neutral', nicerThanPercent: 0 },
 		});
 		await expect(getWrappedDeck(ORG_ID, NEWCOMER_ID, 'UTC')).resolves.toBeNull();
+
+		await regenerateOrgWrapped(ORG_ID, 'UTC');
+
+		await expect(getWrappedDeck(ORG_ID, NEWCOMER_ID, 'UTC')).resolves.toMatchObject({ messages: 1 });
+		await expect(getWrappedDeck(ORG_ID, VIEWER_ID, 'UTC')).resolves.toMatchObject({ messages: 12 });
 	});
 });
 

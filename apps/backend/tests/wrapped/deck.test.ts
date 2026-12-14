@@ -37,6 +37,7 @@ describe('assembleWrappedDeck', () => {
 		expect(deck).toMatchObject({
 			firstName: 'Alex',
 			topPct: 10,
+			topRank: 1,
 			topBy: 'sqlQueries',
 			nice: { score: 67, nicerThanPercent: null, word: ['orders', 2], chips: [['Gratitude', 1]] },
 			topTable: 'fct_orders',
@@ -58,12 +59,27 @@ describe('assembleWrappedDeck', () => {
 		]);
 	});
 
+	it('ranks the member on a metric they used, not on one the whole org left at zero', () => {
+		const deck = assembleWrappedDeck(indexOrgActivity(orgInputs()), {
+			...member(),
+			stats: {
+				...member().stats,
+				sqlQueries: 0,
+				hours: 0,
+				topPct: { messages: 50, sqlQueries: 100, hours: 100, conversations: 100 },
+				rank: { messages: 2, sqlQueries: 1, hours: 1, conversations: 3 },
+			},
+		});
+
+		expect(deck).toMatchObject({ topBy: 'messages', topRank: 2, topPct: 50 });
+	});
+
 	it('leaves out the slides a new user has no data for', () => {
 		const deck = assembleWrappedDeck(
 			indexOrgActivity({ ...orgInputs(), prompts: [], toolCalls: [], chatTokens: [], automationRuns: new Map() }),
 			{
 				...member(),
-				stories: [{ title: 'Unviewed', views: 0 }],
+				stories: [{ id: 'unviewed', custom: true, title: 'Unviewed', views: 0 }],
 				politeness: scorePoliteness(['[Automation run] thanks', '`select 1`']),
 				topWord: null,
 				partner: null,
@@ -75,7 +91,7 @@ describe('assembleWrappedDeck', () => {
 		expect(deck.tableUsage).toBeUndefined();
 	});
 
-	it('counts each measure once per chart and keeps chart titles, breakdowns and semantic metrics separate', () => {
+	it('counts each measure once per chart, skips pivoted series and keeps titles, breakdowns and metrics separate', () => {
 		const chart = {
 			chart_type: 'line',
 			title: 'Sales by country',
@@ -85,7 +101,8 @@ describe('assembleWrappedDeck', () => {
 		};
 		const toolCalls = [
 			tool('display_chart', chart),
-			tool('display_chart', { ...chart, breakdown_key: undefined }),
+			tool('display_chart', { ...chart, series: [{ label: 'Revenue' }], breakdown_key: undefined }),
+			tool('display_chart', { chart_type: 'line', series: [{ label: 'Christophe' }, { label: 'Claire' }] }),
 			tool('display_chart', { chart_type: 'table', title: 'Not a chart' }),
 			tool('execute_semantic_query', {
 				metrics: ['net_sales', 'net_sales', '{{ params.metric }}'],
@@ -100,13 +117,13 @@ describe('assembleWrappedDeck', () => {
 			Dimensions: [['customer__region', 1]],
 			Measures: [
 				['Revenue', 2],
-				['orders', 2],
+				['orders', 1],
 			],
 			Breakdowns: [
 				['country', 1],
 				['month', 1],
 			],
-			'Chart types': [['line', 2]],
+			'Chart types': [['line', 3]],
 			Charts: [['Sales by country', 2]],
 		});
 		expect(deck.tableUsage).toBeUndefined();
@@ -159,6 +176,7 @@ function member(): MemberWrappedInputs {
 			sqlQueries: 3,
 			hours: 1,
 			topPct: { messages: 40, sqlQueries: 10, hours: 10, conversations: 60 },
+			rank: { messages: 2, sqlQueries: 1, hours: 1, conversations: 3 },
 		},
 		stories: [],
 		politeness: scorePoliteness(['Tusen takk for orders', 'show orders again']),

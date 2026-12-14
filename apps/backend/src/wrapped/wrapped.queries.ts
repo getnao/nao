@@ -3,7 +3,7 @@ import { and, asc, count, eq, gte, inArray, isNotNull, isNull, lt, or, sql, type
 import s from '../db/abstractSchema';
 import { db } from '../db/db';
 import dbConfig, { Dialect } from '../db/dbConfig';
-import { runStepsInTransaction, write } from '../db/query-steps';
+import { runStepsInTransaction, type Steps, write } from '../db/query-steps';
 import { MESSAGE_SENDER_EXPR } from '../queries/usage.queries';
 import type { MessageSource } from '../types/chat';
 import {
@@ -67,6 +67,8 @@ export interface ChatTokens {
 }
 
 export interface StoryViews {
+	id: string;
+	custom: boolean;
 	title: string;
 	views: number;
 }
@@ -183,12 +185,39 @@ export const listOrgWrappedStats = async (orgId: string, window: PromptWindow): 
 			sqlQueriesTop: topPercentOf(memberStats.sqlQueries),
 			hoursTop: topPercentOf(memberStats.hours),
 			conversationsTop: topPercentOf(memberStats.conversations),
+			messagesRank: rankOf(memberStats.messages),
+			sqlQueriesRank: rankOf(memberStats.sqlQueries),
+			hoursRank: rankOf(memberStats.hours),
+			conversationsRank: rankOf(memberStats.conversations),
 		})
 		.from(memberStats);
-	return rows.map(({ messagesTop, sqlQueriesTop, hoursTop, conversationsTop, ...stats }) => ({
-		...stats,
-		topPct: { messages: messagesTop, sqlQueries: sqlQueriesTop, hours: hoursTop, conversations: conversationsTop },
-	}));
+	return rows.map(
+		({
+			messagesTop,
+			sqlQueriesTop,
+			hoursTop,
+			conversationsTop,
+			messagesRank,
+			sqlQueriesRank,
+			hoursRank,
+			conversationsRank,
+			...stats
+		}) => ({
+			...stats,
+			topPct: {
+				messages: messagesTop,
+				sqlQueries: sqlQueriesTop,
+				hours: hoursTop,
+				conversations: conversationsTop,
+			},
+			rank: {
+				messages: messagesRank,
+				sqlQueries: sqlQueriesRank,
+				hours: hoursRank,
+				conversations: conversationsRank,
+			},
+		}),
+	);
 };
 
 /** Members tied on the value share the rank, so the count runs up to the last of them. */
@@ -196,6 +225,10 @@ function topPercentOf(value: SQLWrapper) {
 	return sql`(100 * count(*) over (order by ${value} desc) + count(*) over () - 1) / count(*) over ()`.mapWith(
 		Number,
 	);
+}
+
+function rankOf(value: SQLWrapper) {
+	return sql`rank() over (order by ${value} desc)`.mapWith(Number);
 }
 
 /** How many decks the org froze for the year, and whether the member has one among them. */
@@ -301,18 +334,25 @@ export const listWrappedDecks = async (orgId: string, year: number): Promise<Mem
 		.innerJoin(s.user, eq(s.wrappedDeck.userId, s.user.id))
 		.where(and(eq(s.wrappedDeck.orgId, orgId), eq(s.wrappedDeck.year, year)));
 
-export const deleteWrappedDecks = async (orgId: string, year: number): Promise<void> => {
-	await db.delete(s.wrappedDeck).where(and(eq(s.wrappedDeck.orgId, orgId), eq(s.wrappedDeck.year, year)));
-};
-
 /** In one transaction: a freeze that fails halfway saves no deck, so the next request freezes the org again. */
 export const saveWrappedDecks = async (decks: StoredWrappedDeck[]): Promise<void> =>
+	runStepsInTransaction(() => insertWrappedDecks(decks));
+
+/** Swaps the org's decks for the year in one transaction, so a failed save keeps the previous ones. */
+export const replaceWrappedDecks = async (orgId: string, year: number, decks: StoredWrappedDeck[]): Promise<void> =>
 	runStepsInTransaction(function* () {
-		for (let start = 0; start < decks.length; start += 200) {
-			const batch = decks.slice(start, start + 200);
-			yield* write((executor) => executor.insert(s.wrappedDeck).values(batch).onConflictDoNothing());
-		}
+		yield* write((executor) =>
+			executor.delete(s.wrappedDeck).where(and(eq(s.wrappedDeck.orgId, orgId), eq(s.wrappedDeck.year, year))),
+		);
+		yield* insertWrappedDecks(decks);
 	});
+
+function* insertWrappedDecks(decks: StoredWrappedDeck[]): Steps<void> {
+	for (let start = 0; start < decks.length; start += 200) {
+		const batch = decks.slice(start, start + 200);
+		yield* write((executor) => executor.insert(s.wrappedDeck).values(batch).onConflictDoNothing());
+	}
+}
 
 /** One text per prompt, its text parts joined in order. */
 export const getUserPromptTexts = async (orgId: string, userId: string, window: PromptWindow): Promise<string[]> => {
@@ -573,6 +613,8 @@ export const listOrgStoryViews = async (orgId: string, window: PromptWindow): Pr
 	const rows = await db
 		.select({
 			userId: storyOwner,
+			id: s.story.id,
+			format: s.story.format,
 			title: s.story.title,
 			views: count(),
 		})
@@ -592,7 +634,7 @@ export const listOrgStoryViews = async (orgId: string, window: PromptWindow): Pr
 				or(isNull(s.analyticsEvent.actorUserId), sql`${s.analyticsEvent.actorUserId} <> ${storyOwner}`),
 			),
 		)
-		.groupBy(storyOwner, s.story.id, s.story.title)
+		.groupBy(storyOwner, s.story.id, s.story.format, s.story.title)
 		.orderBy(sql`count(*) desc`);
 
 	const byUser = new Map<string, StoryViews[]>();
@@ -601,7 +643,7 @@ export const listOrgStoryViews = async (orgId: string, window: PromptWindow): Pr
 			continue;
 		}
 		const list = byUser.get(row.userId) ?? [];
-		list.push({ title: row.title, views: Number(row.views) });
+		list.push({ id: row.id, custom: row.format === 'custom', title: row.title, views: Number(row.views) });
 		byUser.set(row.userId, list);
 	}
 	return byUser;

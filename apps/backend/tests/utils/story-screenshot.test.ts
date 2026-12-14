@@ -18,11 +18,23 @@ describe.skipIf(!isChromeAvailable)('rendering a story screenshot', () => {
 		await closeBrowser();
 	});
 
-	it('captures the first screen of a story that rendered cleanly', async () => {
-		const screenshot = await renderStoryScreenshot(readyPage('<p>content</p>'), VIEWPORT, []);
+	it('captures the first screen with the bundled heading font', async () => {
+		const screenshot = await renderStoryScreenshot(
+			readyPage(
+				'<h1 style="font: 600 90px Borna, sans-serif"></h1>',
+				`document.fonts.load('600 90px Borna').then(([face]) => {
+					if (face?.status === 'loaded' && face.weight === '600') {
+						document.querySelector('h1').textContent = 'Orders Performance Review';
+					}
+				});`,
+			),
+			VIEWPORT,
+			[],
+		);
 
 		const metadata = await sharp(screenshot.image).metadata();
 		expect(metadata).toMatchObject({ format: 'png', width: 1280, height: 800 });
+		expect(screenshot.blank).toBe(false);
 		expect(isBrokenRender(screenshot)).toBe(false);
 	});
 

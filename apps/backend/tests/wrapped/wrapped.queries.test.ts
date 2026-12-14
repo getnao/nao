@@ -18,6 +18,7 @@ import {
 	listOrgStoryViews,
 	listOrgWrappedStats,
 	listToolCalls,
+	replaceWrappedDecks,
 	saveWrappedDecks,
 	saveWrappedSummary,
 } from '../../src/wrapped/wrapped.queries';
@@ -183,6 +184,7 @@ describe('org Wrapped stats', () => {
 				sqlQueries: 2,
 				hours: 1,
 				topPct: { messages: 50, sqlQueries: 100, hours: 50, conversations: 50 },
+				rank: { messages: 1, sqlQueries: 2, hours: 1, conversations: 1 },
 			},
 			{
 				userId: VIEWER_ID,
@@ -191,6 +193,7 @@ describe('org Wrapped stats', () => {
 				sqlQueries: 3,
 				hours: 0,
 				topPct: { messages: 100, sqlQueries: 50, hours: 100, conversations: 100 },
+				rank: { messages: 2, sqlQueries: 1, hours: 2, conversations: 2 },
 			},
 		]);
 	});
@@ -206,7 +209,15 @@ describe('org Wrapped stats', () => {
 		const project = { projectId: 'stats-project' };
 		const after = new Date(WINDOW.end.getTime() + 1);
 		await db.insert(s.story).values([
-			{ id: 'stats-story', chatId: 'stats-deep-dive', slug: 'a', title: 'A', ...project, createdAt: at(30) },
+			{
+				id: 'stats-story',
+				chatId: 'stats-deep-dive',
+				slug: 'a',
+				title: 'A',
+				format: 'custom',
+				...project,
+				createdAt: at(30),
+			},
 			{ id: 'stats-story-2', chatId: 'stats-deep-dive', slug: 'b', title: 'B', ...project, createdAt: at(31) },
 			{
 				id: 'stats-standalone-1',
@@ -348,8 +359,8 @@ describe('org Wrapped stats', () => {
 
 		const storyViews = await listOrgStoryViews(STATS_ORG_ID, WINDOW);
 		expect(storyViews.get(ANALYST_ID)).toEqual([
-			{ title: 'A', views: 2 },
-			{ title: 'B', views: 1 },
+			{ id: 'stats-story', custom: true, title: 'A', views: 2 },
+			{ id: 'stats-story-2', custom: false, title: 'B', views: 1 },
 		]);
 	});
 
@@ -366,6 +377,14 @@ describe('org Wrapped stats', () => {
 		expect(await getStoredWrappedDeck(STATS_ORG_ID, ANALYST_ID, 2026)).toEqual({ messages: 3, summary });
 		expect(await countWrappedDecks(STATS_ORG_ID, 2026, VIEWER_ID)).toEqual({ decks: 1, mine: 0 });
 		expect(await getStoredWrappedDeck(STATS_ORG_ID, ANALYST_ID, 2027)).toBeNull();
+
+		await expect(
+			replaceWrappedDecks(STATS_ORG_ID, 2026, [{ ...stored, deck: null as unknown as WrappedDeck }]),
+		).rejects.toThrow();
+		expect(await getStoredWrappedDeck(STATS_ORG_ID, ANALYST_ID, 2026)).toEqual({ messages: 3, summary });
+
+		await replaceWrappedDecks(STATS_ORG_ID, 2026, [{ ...stored, deck: { messages: 9 } as WrappedDeck }]);
+		expect(await getStoredWrappedDeck(STATS_ORG_ID, ANALYST_ID, 2026)).toEqual({ messages: 9, summary: null });
 	});
 });
 
