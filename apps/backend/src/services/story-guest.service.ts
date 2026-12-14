@@ -38,6 +38,7 @@ import {
 } from './custom-story';
 import { getUnattendedCustomStoryStateByStoryId } from './custom-story-state';
 import { emailService } from './email';
+import { hasFeature, LICENSE_FEATURES } from './license.service';
 import { readStoryImagesShownByStory } from './story-image';
 import { readStoryMapBoundary } from './story-map-boundary';
 import { hasUserGroupFeature } from './user-group-feature-access.service';
@@ -57,16 +58,26 @@ export type GuestStoryView = {
 
 export type StoryGuestInviter = { id: string; projectId: string };
 
-/** Guest sharing is a group feature an admin turns on; email and no row restrictions are the project-side requirements. */
+/**
+ * Inviting by email is an Enterprise group feature an admin turns on; email and no row restrictions are the
+ * project-side requirements.
+ */
 export async function canInviteStoryGuests(inviter: StoryGuestInviter): Promise<boolean> {
 	return (
 		emailService.isEnabled() &&
+		(await isGuestInviteLicensed(inviter.projectId)) &&
 		(await groupsGrantGuestSharing(inviter)) &&
 		!(await projectRestrictsWarehouseRows(inviter.projectId))
 	);
 }
 
 export async function assertCanInviteStoryGuests(inviter: StoryGuestInviter): Promise<void> {
+	if (!(await isGuestInviteLicensed(inviter.projectId))) {
+		throw new TRPCError({
+			code: 'FORBIDDEN',
+			message: 'Inviting people outside nao by email requires an Enterprise license.',
+		});
+	}
 	if (!(await groupsGrantGuestSharing(inviter))) {
 		throw new TRPCError({
 			code: 'FORBIDDEN',
@@ -340,6 +351,7 @@ async function getAvailableGuest(guestId: string) {
 	if (
 		!guest ||
 		(await projectQueries.isProjectDeactivated(guest.projectId)) ||
+		!(await isGuestInviteLicensed(guest.projectId)) ||
 		(await projectRestrictsWarehouseRows(guest.projectId))
 	) {
 		return null;
@@ -353,4 +365,8 @@ function groupsGrantGuestSharing(inviter: StoryGuestInviter): Promise<boolean> {
 
 async function projectRestrictsWarehouseRows(projectId: string): Promise<boolean> {
 	return (await userGroupQueries.getProjectRowSecurity(projectId)).tables.length > 0;
+}
+
+function isGuestInviteLicensed(projectId: string): Promise<boolean> {
+	return hasFeature(LICENSE_FEATURES.rowLevelSecurity, { projectId });
 }
