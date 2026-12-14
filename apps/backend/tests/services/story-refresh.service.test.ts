@@ -51,9 +51,16 @@ describe('manual story refresh', () => {
 		);
 
 		if (queuesFix) {
-			expect(mocks.recordStoryAutoFixAttempt).toHaveBeenCalledWith(story.id, {
+			const [storyId, attemptedAt, fixJob] = mocks.recordStoryAutoFixAttempt.mock.calls[0];
+			expect(storyId).toBe(story.id);
+			expect(fixJob).toEqual({
 				name: 'story.auto_fix',
-				payload: { storyId: story.id, errorMessage: 'Missing column', trigger: 'manual' },
+				payload: {
+					storyId: story.id,
+					errorMessage: 'Missing column',
+					trigger: 'manual',
+					attemptedAt: attemptedAt.getTime(),
+				},
 				maxAttempts: 1,
 			});
 		} else {

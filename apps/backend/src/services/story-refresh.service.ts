@@ -167,10 +167,16 @@ export async function enqueueStoryAutoFix(
 	error: unknown,
 	trigger: StoryAutoFixTrigger,
 ): Promise<void> {
+	const attemptedAt = new Date();
 	try {
-		await storyQueries.recordStoryAutoFixAttempt(storyId, {
+		await storyQueries.recordStoryAutoFixAttempt(storyId, attemptedAt, {
 			name: STORY_AUTO_FIX_JOB_NAME,
-			payload: { storyId, errorMessage: error instanceof Error ? error.message : String(error), trigger },
+			payload: {
+				storyId,
+				errorMessage: error instanceof Error ? error.message : String(error),
+				trigger,
+				attemptedAt: attemptedAt.getTime(),
+			},
 			maxAttempts: 1,
 		});
 	} catch (enqueueError) {

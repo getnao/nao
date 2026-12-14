@@ -70,6 +70,7 @@ const STORY = {
 	userId: 'owner-1',
 };
 const ERROR = 'column "revenue" does not exist';
+const ATTEMPTED_AT = STORY.autoFixAttemptedAt.getTime();
 
 describe('automatic story fix', () => {
 	beforeEach(() => {
@@ -98,7 +99,7 @@ describe('automatic story fix', () => {
 			mocks.refreshStoryManually.mockRejectedValue(refreshError);
 		}
 
-		await storyAutoFixHandler({ storyId: 'story-1', errorMessage: ERROR, trigger });
+		await storyAutoFixHandler({ storyId: 'story-1', errorMessage: ERROR, attemptedAt: ATTEMPTED_AT, trigger });
 
 		expect(mocks.upsertMessage).toHaveBeenCalledWith(
 			expect.objectContaining({
@@ -131,7 +132,9 @@ describe('automatic story fix', () => {
 		mocks.getLatestVersionByStoryId.mockResolvedValue({ version: 1 });
 		mocks.assertRunAvailable.mockRejectedValue(new Error('Monthly budget reached'));
 
-		await expect(storyAutoFixHandler({ storyId: 'story-1', errorMessage: ERROR })).resolves.toBeUndefined();
+		await expect(
+			storyAutoFixHandler({ storyId: 'story-1', errorMessage: ERROR, attemptedAt: ATTEMPTED_AT }),
+		).resolves.toBeUndefined();
 
 		expect(mocks.notifyStoryAutoFix).toHaveBeenCalledWith(
 			expect.objectContaining({
@@ -143,7 +146,7 @@ describe('automatic story fix', () => {
 
 	it('reports what the agent changed, without running it again, when the job is reclaimed after a restart', async () => {
 		mocks.getLatestVersionByStoryId.mockResolvedValue({ version: 1 });
-		const payload = { storyId: 'story-1', errorMessage: ERROR };
+		const payload = { storyId: 'story-1', errorMessage: ERROR, attemptedAt: ATTEMPTED_AT };
 		const job = { id: 'job-1', attempts: 1, maxAttempts: 1, payload } as DBScheduledJob;
 
 		await storyAutoFixHandler(payload, job);
@@ -159,11 +162,17 @@ describe('automatic story fix', () => {
 		);
 	});
 
-	it('does nothing once a successful refresh ended the failure streak while the fix was queued', async () => {
+	it.each([
+		['a successful refresh ended its failure streak', null],
+		['a later failure streak queued its own fix', new Date('2026-12-02T00:00:00Z')],
+	])('does nothing once %s while the fix was queued', async (_case, autoFixAttemptedAt) => {
 		mocks.getLatestVersionByStoryId.mockResolvedValue({ version: 1 });
-		mocks.getStoryById.mockResolvedValue({ ...STORY, autoFixAttemptedAt: null });
+		mocks.getStoryById.mockResolvedValue({ ...STORY, autoFixAttemptedAt });
 
-		await storyAutoFixHandler({ storyId: 'story-1', errorMessage: ERROR }, jobCreatedAgo(0));
+		await storyAutoFixHandler(
+			{ storyId: 'story-1', errorMessage: ERROR, attemptedAt: ATTEMPTED_AT },
+			jobCreatedAgo(0),
+		);
 
 		expect(mocks.createAgent).not.toHaveBeenCalled();
 		expect(mocks.notifyStoryAutoFix).not.toHaveBeenCalled();
@@ -174,7 +183,10 @@ describe('automatic story fix', () => {
 		mocks.getRunningAgent.mockReturnValue({});
 
 		await expect(
-			storyAutoFixHandler({ storyId: 'story-1', errorMessage: ERROR }, jobCreatedAgo(0)),
+			storyAutoFixHandler(
+				{ storyId: 'story-1', errorMessage: ERROR, attemptedAt: ATTEMPTED_AT },
+				jobCreatedAgo(0),
+			),
 		).rejects.toThrow(DeferJobError);
 
 		expect(mocks.assertRunAvailable).not.toHaveBeenCalled();
@@ -186,7 +198,10 @@ describe('automatic story fix', () => {
 		mocks.getLatestVersionByStoryId.mockResolvedValue({ version: 1 });
 		mocks.isRunningElsewhere.mockResolvedValue(true);
 
-		await storyAutoFixHandler({ storyId: 'story-1', errorMessage: ERROR }, jobCreatedAgo(31 * 60_000));
+		await storyAutoFixHandler(
+			{ storyId: 'story-1', errorMessage: ERROR, attemptedAt: ATTEMPTED_AT },
+			jobCreatedAgo(31 * 60_000),
+		);
 
 		expect(mocks.createAgent).not.toHaveBeenCalled();
 		expect(mocks.notifyStoryAutoFix).toHaveBeenCalledWith(

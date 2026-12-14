@@ -25,6 +25,8 @@ type StoryAutoFixJobPayload = {
 	storyId?: string;
 	errorMessage?: string;
 	trigger?: StoryAutoFixTrigger;
+	/** The story's `autoFixAttemptedAt` when queued: a job of an ended failure streak must not run in the next one. */
+	attemptedAt?: number;
 	/** Saved when the agent starts: a job reclaimed after a restart runs again whatever its `maxAttempts`. */
 	versionBeforeAgent?: number;
 };
@@ -55,7 +57,7 @@ export async function storyAutoFixHandler(payload: StoryAutoFixJobPayload, job?:
 		});
 		return;
 	}
-	await runStoryAutoFix(payload.storyId, failure, job, (versionBefore) =>
+	await runStoryAutoFix(payload.storyId, payload.attemptedAt, failure, job, (versionBefore) =>
 		saveAgentStarted(job, payload, versionBefore),
 	);
 }
@@ -66,12 +68,19 @@ export async function storyAutoFixHandler(payload: StoryAutoFixJobPayload, job?:
  */
 async function runStoryAutoFix(
 	storyId: string,
+	attemptedAt: number | undefined,
 	failure: Pick<FixReport, 'errorMessage' | 'trigger'>,
 	job: DBScheduledJob | undefined,
 	saveAgentStart: (versionBefore: number) => Promise<void>,
 ): Promise<void> {
 	const story = await storyQueries.getStoryById(storyId);
-	if (!story?.autoFixRefreshFailures || !story.isLive || story.archivedAt || !story.autoFixAttemptedAt) {
+	if (
+		!story?.autoFixRefreshFailures ||
+		!story.isLive ||
+		story.archivedAt ||
+		attemptedAt === undefined ||
+		story.autoFixAttemptedAt?.getTime() !== attemptedAt
+	) {
 		return;
 	}
 	const owner = await resolveStoryOwner(story);

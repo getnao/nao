@@ -50,7 +50,8 @@ describe('story queries', () => {
 		['saves the auto-fix attempt with its job', FIX_JOB_NAME, true],
 		['keeps the attempt unspent when its job cannot be saved', null, false],
 	])('%s', async (_case, jobName, isSaved) => {
-		const attempt = recordStoryAutoFixAttempt(storyId, {
+		const attemptedAt = new Date('2026-12-14T10:00:00.123Z');
+		const attempt = recordStoryAutoFixAttempt(storyId, attemptedAt, {
 			name: jobName as string,
 			payload: { storyId },
 			maxAttempts: 1,
@@ -59,7 +60,7 @@ describe('story queries', () => {
 		await (isSaved ? expect(attempt).resolves.toBeUndefined() : expect(attempt).rejects.toThrow());
 		const [stored] = await db.select().from(story).where(eq(story.id, storyId));
 		const jobs = await db.select().from(scheduledJob).where(eq(scheduledJob.name, FIX_JOB_NAME));
-		expect(stored.autoFixAttemptedAt !== null).toBe(isSaved);
+		expect(stored.autoFixAttemptedAt?.getTime()).toBe(isSaved ? attemptedAt.getTime() : undefined);
 		expect(jobs).toHaveLength(isSaved ? 1 : 0);
 	});
 
@@ -72,7 +73,10 @@ describe('story queries', () => {
 		await db.update(story).set(settings).where(eq(story.id, storyId)).execute();
 		const fixJob = { name: FIX_JOB_NAME, payload: { storyId }, maxAttempts: 1 };
 
-		await Promise.all([recordStoryAutoFixAttempt(storyId, fixJob), recordStoryAutoFixAttempt(storyId, fixJob)]);
+		await Promise.all([
+			recordStoryAutoFixAttempt(storyId, new Date(), fixJob),
+			recordStoryAutoFixAttempt(storyId, new Date(), fixJob),
+		]);
 
 		const jobs = await db.select().from(scheduledJob).where(eq(scheduledJob.name, FIX_JOB_NAME));
 		expect(jobs).toHaveLength(expected);

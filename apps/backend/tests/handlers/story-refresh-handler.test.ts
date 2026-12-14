@@ -139,9 +139,14 @@ describe('automatic fix of a failed scheduled refresh', () => {
 
 		expect(mocks.recordStoryAutoFixAttempt).toHaveBeenCalledTimes(expected ? 1 : 0);
 		if (expected) {
-			expect(mocks.recordStoryAutoFixAttempt).toHaveBeenCalledWith('story-1', {
+			expect(mocks.recordStoryAutoFixAttempt).toHaveBeenCalledWith('story-1', expect.any(Date), {
 				name: 'story.auto_fix',
-				payload: { storyId: 'story-1', errorMessage: 'column "revenue" does not exist', trigger: 'schedule' },
+				payload: {
+					storyId: 'story-1',
+					errorMessage: 'column "revenue" does not exist',
+					trigger: 'schedule',
+					attemptedAt: expect.any(Number),
+				},
 				maxAttempts: 1,
 			});
 		}
