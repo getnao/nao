@@ -229,6 +229,7 @@ export function StoryPageHeader({
 					failure={live.lastRefreshFailure}
 					autoFix={live.autoFix}
 					isRetrying={live.isRefreshing}
+					hasUnsavedEdits={hasUnsavedViewEdits(viewModeControls)}
 				/>
 			)}
 			<StorySubHeader viewModeControls={viewModeControls} versionControls={versionControls} />
@@ -337,6 +338,16 @@ function ViewModeToggle({ controls }: { controls: ViewModeControls }) {
 			</Button>
 		</div>
 	);
+}
+
+function hasUnsavedViewEdits(viewModeControls: ViewModeControls | undefined): boolean {
+	if (!viewModeControls) {
+		return false;
+	}
+	if (isCustomStoryViewModeControls(viewModeControls)) {
+		return (viewModeControls.unsavedFiles?.count ?? 0) > 0;
+	}
+	return viewModeControls.isCodeDirty ?? false;
 }
 
 function StorySubHeader({
@@ -589,12 +600,14 @@ export function StoryRefreshStatusBanner({
 	failure,
 	autoFix,
 	isRetrying = false,
+	hasUnsavedEdits = false,
 }: {
 	failure?: StoryRefreshFailure | null;
 	autoFix?: StoryAutoFix;
 	isRetrying?: boolean;
+	hasUnsavedEdits?: boolean;
 }) {
-	useRefetchWhenAutoFixEnds(autoFix);
+	useRefetchWhenAutoFixEnds(autoFix, hasUnsavedEdits);
 
 	if (autoFix && !isRetrying) {
 		return (
@@ -642,15 +655,23 @@ function StoryRefreshFailureBanner({ failure, isRetrying }: { failure: StoryRefr
 	);
 }
 
-/** The fix saved a new version and refreshed the story outside this page, so every query it shows may be stale. */
-function useRefetchWhenAutoFixEnds(autoFix: StoryAutoFix | undefined) {
+/**
+ * The fix saved a new version and refreshed the story outside this page, so every query it shows may be stale.
+ * The reload waits for unsaved edits to be saved or discarded: it would move the page to the new version and drop them.
+ */
+function useRefetchWhenAutoFixEnds(autoFix: StoryAutoFix | undefined, hasUnsavedEdits: boolean) {
 	const queryClient = useQueryClient();
 	const isRunning = Boolean(autoFix);
 	const wasRunningRef = useRef(isRunning);
+	const isRefetchPendingRef = useRef(false);
 	useEffect(() => {
 		if (wasRunningRef.current && !isRunning) {
-			void queryClient.invalidateQueries();
+			isRefetchPendingRef.current = true;
 		}
 		wasRunningRef.current = isRunning;
-	}, [isRunning, queryClient]);
+		if (isRefetchPendingRef.current && !hasUnsavedEdits) {
+			isRefetchPendingRef.current = false;
+			void queryClient.invalidateQueries();
+		}
+	}, [hasUnsavedEdits, isRunning, queryClient]);
 }

@@ -442,7 +442,12 @@ export const StoryHeader = memo(function StoryHeader({
 				</div>
 			)}
 
-			<StoryRefreshStatusBanner failure={lastRefreshFailure} autoFix={autoFix} isRetrying={isRefreshing} />
+			<StoryRefreshStatusBanner
+				failure={lastRefreshFailure}
+				autoFix={autoFix}
+				isRetrying={isRefreshing}
+				hasUnsavedEdits={isCodeDirty || (customUnsaved?.count ?? 0) > 0}
+			/>
 			{customUnsaved ? (
 				<CustomStoryUnsavedFilesBar unsavedFiles={customUnsaved} />
 			) : (

@@ -4,19 +4,23 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openDropdownMenu } from '../helpers/dropdown-menu';
 import type { ComponentProps } from 'react';
+import type { StoryAutoFix } from '@/lib/story-auto-fix';
 
 import { StoryPageHeader } from '@/components/story-page-header';
 import { TooltipProvider } from '@/components/ui/tooltip';
 
-const { favoritesQuery, resolvedStoryQuery, movableStory, submitStoryFeedback, archiveStory } = vi.hoisted(() => ({
-	favoritesQuery: { data: undefined as { storyIds: string[] } | undefined },
-	resolvedStoryQuery: {
-		data: undefined as { isOwner: boolean; isArchived: boolean; projectId: string } | undefined,
-	},
-	movableStory: { value: undefined as { storyId: string; isOwner: boolean } | undefined },
-	submitStoryFeedback: vi.fn(),
-	archiveStory: vi.fn(),
-}));
+const { favoritesQuery, resolvedStoryQuery, movableStory, submitStoryFeedback, archiveStory, queryClient } = vi.hoisted(
+	() => ({
+		favoritesQuery: { data: undefined as { storyIds: string[] } | undefined },
+		resolvedStoryQuery: {
+			data: undefined as { isOwner: boolean; isArchived: boolean; projectId: string } | undefined,
+		},
+		movableStory: { value: undefined as { storyId: string; isOwner: boolean } | undefined },
+		submitStoryFeedback: vi.fn(),
+		archiveStory: vi.fn(),
+		queryClient: { invalidateQueries: vi.fn() },
+	}),
+);
 
 vi.mock('@tanstack/react-query', () => ({
 	useQuery: ({ queryKey }: { queryKey?: string }) => {
@@ -32,7 +36,7 @@ vi.mock('@tanstack/react-query', () => ({
 		mutate: procedure ? (input: unknown) => archiveStory(procedure, input) : submitStoryFeedback,
 		isPending: false,
 	}),
-	useQueryClient: () => ({}),
+	useQueryClient: () => queryClient,
 }));
 
 vi.mock('@/components/editable-story-title', () => ({
@@ -134,6 +138,31 @@ describe('StoryPageHeader refresh failure banner', () => {
 
 		expect(screen.queryByRole('alert')).toBeNull();
 		expect(screen.getByRole('status').textContent).toContain('Retrying story refresh…');
+	});
+
+	it('waits for unsaved files to be saved or discarded before reloading the fixed story', () => {
+		queryClient.invalidateQueries.mockClear();
+		const renderFixedStory = (autoFix: StoryAutoFix, unsavedCount: number) => (
+			<TooltipProvider>
+				<StoryPageHeader
+					title='Revenue'
+					live={{ isLive: true, autoFix }}
+					viewModeControls={{
+						viewMode: 'app',
+						onViewModeChange: vi.fn(),
+						unsavedFiles: { count: unsavedCount, onSave: vi.fn(), onDiscard: vi.fn() },
+					}}
+				/>
+			</TooltipProvider>
+		);
+		const { rerender } = render(renderFixedStory('fixing', 0));
+
+		rerender(renderFixedStory('fixing', 1));
+		rerender(renderFixedStory(null, 1));
+		expect(queryClient.invalidateQueries).not.toHaveBeenCalled();
+
+		rerender(renderFixedStory(null, 0));
+		expect(queryClient.invalidateQueries).toHaveBeenCalledOnce();
 	});
 });
 
