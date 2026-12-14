@@ -162,6 +162,9 @@ describe('project.deleteSlackConfig', () => {
 		await caller.deleteSlackConfig();
 
 		expect(mocks.disconnectSlackWorkspace).toHaveBeenCalledWith('project-id');
+		expect(mocks.disconnectSlackWorkspace.mock.invocationCallOrder[0]).toBeLessThan(
+			mocks.deleteProjectSlackConfig.mock.invocationCallOrder[0],
+		);
 		expect(mocks.deleteProjectSlackConfig).toHaveBeenCalledWith('project-id');
 		expect(mocks.stopSlackProject).toHaveBeenCalledWith('project-id');
 		expect(mocks.syncSlackProjectSocketMode).not.toHaveBeenCalled();
