@@ -3,6 +3,14 @@ import { describe, expect, it } from 'vitest';
 import { findVisualsWithoutQuery } from '../../src/utils/story-kit-query-warnings';
 
 const KIT_IMPORT = 'import { Block, KpiCard, DataTable } from "@nao/story-kit";';
+const TREND_FILE = {
+	path: 'components/trend.jsx',
+	content: 'import { LineChart } from "recharts";\nexport function Trend() { return <LineChart data={rows} />; }',
+};
+const SECTION_FILE = {
+	path: 'components/section.jsx',
+	content: 'import { Trend } from "./trend";\nexport function Section() { return <div><Trend /></div>; }',
+};
 
 describe('findVisualsWithoutQuery', () => {
 	it.each([
@@ -44,6 +52,45 @@ export default function App() { return <Block kind="chart" queryId="q"><Trend />
 			findVisualsWithoutQuery([wrapping, chart('components/trend.jsx'), chart('components/other.jsx')]),
 		).toEqual([
 			'components/other.jsx:2: the Recharts <LineChart> is not inside a <Block kind="chart" queryId="...">, so its SQL cannot be viewed.',
+		]);
+	});
+
+	it.each([
+		{
+			name: 'a nested component inside a Block',
+			component: 'Section',
+			body: '<Block kind="chart" queryId="q"><Section /></Block>',
+			components: [SECTION_FILE, TREND_FILE],
+			expected: [],
+		},
+		{
+			name: 'a component rendered both inside and outside a Block',
+			component: 'Trend',
+			body: '<><Block kind="chart" queryId="q"><Trend /></Block><Trend /></>',
+			components: [TREND_FILE],
+			expected: [
+				'components/trend.jsx:2: the Recharts <LineChart> is not inside a <Block kind="chart" queryId="...">, so its SQL cannot be viewed.',
+			],
+		},
+	])('follows coverage through $name', ({ component, body, components, expected }) => {
+		const app = `import { Block } from "@nao/story-kit";
+import { ${component} } from "./components/${component.toLowerCase()}";
+export default function App() { return ${body}; }`;
+
+		expect(findVisualsWithoutQuery([{ path: 'app.jsx', content: app }, ...components])).toEqual(expected);
+	});
+
+	it('flags a table of your own outside a Block', () => {
+		const app = `import { Block } from "@nao/story-kit";
+export default function App() {
+	return <div>
+		<Block kind="table" queryId="q1"><table /></Block>
+		<table />
+	</div>;
+}`;
+
+		expect(findVisualsWithoutQuery([{ path: 'app.jsx', content: app }])).toEqual([
+			'app.jsx:5: the <table> is not inside a <Block kind="table" queryId="...">, so its SQL cannot be viewed.',
 		]);
 	});
 

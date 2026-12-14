@@ -24,6 +24,8 @@ const RECHARTS_VISUALS = new Set([
 	'Treemap',
 ]);
 const QUERY_SOURCE_PROPS = new Set(['queryId', 'sql']);
+const HTML_MODULE = '';
+const HTML_TABLE = 'table';
 
 interface ImportedName {
 	module: string;
@@ -39,6 +41,12 @@ interface RenderedElement {
 	end: number;
 }
 
+interface ComponentUse {
+	module: string;
+	from: string;
+	inBlock: boolean;
+}
+
 interface ScriptFile {
 	path: string;
 	elements: RenderedElement[];
@@ -48,11 +56,11 @@ interface ScriptFile {
 /** Charts, tables and KPIs whose block cannot show their SQL, so users cannot view, edit or ask about their query. */
 export function findVisualsWithoutQuery(files: { path: string; content: string }[]): string[] {
 	const scripts = files.flatMap((file) => readScriptFile(file.path, file.content) ?? []);
-	const renderedInBlock = new Set(scripts.flatMap(modulesRenderedInBlock));
-	return scripts.flatMap((script) => warningsOf(script, renderedInBlock.has(moduleKey(script.path))));
+	const coveredModules = modulesCoveredByBlocks(scripts);
+	return scripts.flatMap((script) => warningsOf(script, coveredModules.has(moduleKey(script.path))));
 }
 
-function warningsOf(script: ScriptFile, renderedInBlock: boolean): string[] {
+function warningsOf(script: ScriptFile, isCovered: boolean): string[] {
 	const blocks = script.elements.filter(isBlockWithQuery);
 	return script.elements.flatMap((element) => {
 		const location = `${script.path}:${element.line}`;
@@ -61,26 +69,51 @@ function warningsOf(script: ScriptFile, renderedInBlock: boolean): string[] {
 				`${location}: <${element.component}> has no queryId, so its SQL cannot be viewed. Pass the queryId of the query it shows.`,
 			];
 		}
-		if (
-			element.module === RECHARTS_MODULE &&
-			RECHARTS_VISUALS.has(element.component) &&
-			!renderedInBlock &&
-			!isInsideAny(element, blocks)
-		) {
+		if (isCovered || isInsideAny(element, blocks)) {
+			return [];
+		}
+		if (element.module === RECHARTS_MODULE && RECHARTS_VISUALS.has(element.component)) {
 			return [
 				`${location}: the Recharts <${element.component}> is not inside a <Block kind="chart" queryId="...">, so its SQL cannot be viewed.`,
+			];
+		}
+		if (element.module === HTML_MODULE && element.component === HTML_TABLE) {
+			return [
+				`${location}: the <table> is not inside a <Block kind="table" queryId="...">, so its SQL cannot be viewed.`,
 			];
 		}
 		return [];
 	});
 }
 
-/** A component file is covered when another file renders one of its components inside a Block tied to a query. */
-function modulesRenderedInBlock(script: ScriptFile): string[] {
+/**
+ * A component file is covered when every file rendering it does so inside a Block tied to a query, or is covered
+ * itself. Files that only render each other in a loop stay uncovered.
+ */
+function modulesCoveredByBlocks(scripts: ScriptFile[]): Set<string> {
+	const uses = scripts.flatMap(componentUses);
+	const modules = new Set(uses.map((use) => use.module));
+	const covered = new Set<string>();
+	let grew = true;
+	while (grew) {
+		const newlyCovered = [...modules].filter(
+			(module) =>
+				!covered.has(module) &&
+				uses.filter((use) => use.module === module).every((use) => use.inBlock || covered.has(use.from)),
+		);
+		newlyCovered.forEach((module) => covered.add(module));
+		grew = newlyCovered.length > 0;
+	}
+	return covered;
+}
+
+function componentUses(script: ScriptFile): ComponentUse[] {
 	const blocks = script.elements.filter(isBlockWithQuery);
-	return script.elements
-		.filter((element) => isInsideAny(element, blocks))
-		.flatMap((element) => script.relativeImports.get(element.module) ?? []);
+	const from = moduleKey(script.path);
+	return script.elements.flatMap((element) => {
+		const module = script.relativeImports.get(element.module);
+		return module ? [{ module, from, inBlock: isInsideAny(element, blocks) }] : [];
+	});
 }
 
 function isBlockWithQuery(element: RenderedElement): boolean {
@@ -161,7 +194,7 @@ function resolveImportedName(
 	imports: Map<string, ImportedName>,
 ): ImportedName | null {
 	if (name.type === 'JSXIdentifier') {
-		return imports.get(name.name) ?? null;
+		return name.name === HTML_TABLE ? { module: HTML_MODULE, name: HTML_TABLE } : (imports.get(name.name) ?? null);
 	}
 	if (name.type !== 'JSXMemberExpression' || name.object.type !== 'JSXIdentifier') {
 		return null;
