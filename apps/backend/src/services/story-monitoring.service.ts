@@ -3,6 +3,7 @@ import * as storyQueries from '../queries/story.queries';
 import * as storyDeliveryQueries from '../queries/story-delivery.queries';
 import * as storyFolderQueries from '../queries/story-folder.queries';
 import * as monitoringQueries from '../queries/story-monitoring.queries';
+import * as storyPublicLinkQueries from '../queries/story-public-link.queries';
 import * as userPreferenceQueries from '../queries/user-preference.queries';
 import type {
 	StoriesMonitoring,
@@ -195,15 +196,18 @@ export async function alertStoriesOverCostLimit(now = new Date()): Promise<void>
 export async function getStoriesMonitoring(projectId: string, now = new Date()): Promise<StoriesMonitoring> {
 	const since = startOfUtcDay(now.getTime() - (PERIOD_DAYS - 1) * DAY_MS);
 	const previousSince = new Date(since.getTime() - PERIOD_DAYS * DAY_MS);
-	const [stories, refreshes, costs, readers, previousReaders, viewsByDay, lastViews] = await Promise.all([
-		monitoringQueries.listProjectStories(projectId),
-		monitoringQueries.countProjectRefreshes(projectId, previousSince),
-		monitoringQueries.listStoryCostByDay(projectId, previousSince),
-		monitoringQueries.countStoryViewsByReader(projectId, since),
-		monitoringQueries.countStoryViewsByReader(projectId, previousSince, since),
-		monitoringQueries.countStoryViewsByDay(projectId, previousSince),
-		monitoringQueries.getLastStoryViews(projectId),
-	]);
+	const [stories, refreshes, costs, readers, previousReaders, viewsByDay, lastViews, publicLinkStoryIds] =
+		await Promise.all([
+			monitoringQueries.listProjectStories(projectId),
+			monitoringQueries.countProjectRefreshes(projectId, previousSince),
+			monitoringQueries.listStoryCostByDay(projectId, previousSince),
+			monitoringQueries.countStoryViewsByReader(projectId, since),
+			monitoringQueries.countStoryViewsByReader(projectId, previousSince, since),
+			monitoringQueries.countStoryViewsByDay(projectId, previousSince),
+			monitoringQueries.getLastStoryViews(projectId),
+			storyPublicLinkQueries.listProjectPublicLinkStoryIds(projectId),
+		]);
+	const publicStoryIds = new Set(publicLinkStoryIds);
 	const days = listUtcDays(previousSince, now);
 	const currentDays = new Set(days.slice(PERIOD_DAYS));
 	const daily = days.map((day) => ({ day, views: 0, readers: 0, refreshes: 0, failedRefreshes: 0, costUsd: 0 }));
@@ -256,6 +260,7 @@ export async function getStoriesMonitoring(projectId: string, now = new Date()):
 				costs: costsByStory.get(story.id) ?? [],
 				readers: readersByStory.get(story.id) ?? [],
 				lastReadAt: lastViews.get(story.id) ?? null,
+				hasPublicLink: publicStoryIds.has(story.id),
 			}),
 		),
 	};
@@ -278,6 +283,8 @@ async function applyActionToStory(
 			return updateStoryLiveSettings(story.id, action.settings);
 		case 'set_cost_limit':
 			return monitoringQueries.updateStoryDailyCostLimit(story.id, action.limitUsd);
+		case 'disable_public_link':
+			return storyPublicLinkQueries.deleteStoryPublicLinks([story.id]);
 	}
 }
 
@@ -315,6 +322,7 @@ function buildStoryRow(
 		costs: monitoringQueries.StoryCostRow[];
 		readers: Awaited<ReturnType<typeof monitoringQueries.countStoryViewsByReader>>;
 		lastReadAt: Date | null;
+		hasPublicLink: boolean;
 	},
 ): StoryMonitoringRow {
 	const costByDay = new Map(usage.costs.map((row) => [row.day, row.costUsd]));
@@ -332,6 +340,7 @@ function buildStoryRow(
 		owner: story.ownerName ?? 'Unknown',
 		status,
 		schedule: status === 'live' ? (story.cacheScheduleDescription ?? story.cacheSchedule ?? 'Manual') : '—',
+		hasPublicLink: usage.hasPublicLink,
 		views: usage.readers.reduce((total, row) => total + Number(row.views), 0),
 		readers: usage.readers.filter((row) => row.readerId).length,
 		lastReadAt: usage.lastReadAt,
