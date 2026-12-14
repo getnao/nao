@@ -36,11 +36,14 @@
         </svg>
         <span class="year">2026</span>
         <div class="head-r">
+          <div class="vol">
+            <input class="vol-range" type="range" min="0" max="1" step="0.05" aria-label="Music volume">
+            <button class="hbtn snd" type="button" data-action="sound" aria-label="Turn music off" aria-pressed="true">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path class="wave" d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/><path class="cross" d="M16 9.5l5 5M21 9.5l-5 5"/></svg>
+            </button>
+          </div>
           <button class="hbtn pz" type="button" data-action="pause" aria-label="Pause" aria-pressed="false">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path class="bars" d="M8 5.5v13M16 5.5v13"/><path class="play" d="M8 5.5l11 6.5-11 6.5z"/></svg>
-          </button>
-          <button class="hbtn snd" type="button" data-action="sound" aria-label="Turn music off" aria-pressed="true">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path class="wave" d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/><path class="cross" d="M16 9.5l5 5M21 9.5l-5 5"/></svg>
           </button>
           <button class="hbtn close" type="button" data-action="close" aria-label="Close Wrapped" hidden>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M6 18 18 6"/></svg>
@@ -226,13 +229,18 @@ const stat = (value, label, aside, delay, unit = "") => `
     ${aside}
   </div>`;
 
+/* up to this place the slide shows "#1": being first of 7 reads oddly as "top 15%" */
+const RANK_SHOWN_UP_TO = 3;
 function standing() {
-  const { topPct, topBy } = DATA, { h, at } = climbBars(topPct, 36);
+  const { topPct, topRank, topBy } = DATA, byRank = topRank > 0 && topRank <= RANK_SHOWN_UP_TO;
+  const { h, at } = climbBars(topRank === 1 ? 0 : topPct, 36);
   const bars = h.map((v, i) => `<i class="${i === at ? "you" : i > at ? "ahead" : ""}" style="--h:${v};--t:${i}"></i>`);
   return `<div class="standing">
-    <h2 class="eyebrow r" style="--d:1">You’re in the top</h2>
-    <div class="percent num" style="--d:2">${odo(topPct)}<span class="r" style="--d:5">%</span></div>
-    <p class="lead r" style="--d:6">of your team for <strong>${TOP_BY[topBy] ?? TOP_BY.messages}</strong></p>
+    <h2 class="eyebrow r" style="--d:1">${byRank ? "On your team, you’re" : "You’re in the top"}</h2>
+    <div class="percent num" style="--d:2">${byRank
+      ? `<span class="r rank-sign" style="--d:5">#</span>${odo(topRank)}`
+      : `${odo(topPct)}<span class="r" style="--d:5">%</span>`}</div>
+    <p class="lead r" style="--d:6">${byRank ? "for" : "of your team for"} <strong>${TOP_BY[topBy] ?? TOP_BY.messages}</strong></p>
     <div class="climb" aria-hidden="true">${bars.join("")}</div>
     <div class="axis r" style="--d:9"><span>Top 100%</span><span>Top 1%</span></div>
   </div>`;
@@ -321,6 +329,26 @@ function tableHistory(months) {
     <figcaption>Queries by month <b>${MONTHS[months.indexOf(peak)]} · ${fmt(peak)} ${dataUnit(peak)}</b></figcaption>
     <div class="history-bars" role="img" aria-label="${months.map((n, i) => `${MONTHS[i]}: ${fmt(n)}`).join(", ")}">${bars.join("")}</div>
   </figure>`;
+}
+
+/* The first request can queue a fresh thumbnail. Keep the slide text-only until it arrives. */
+function loadStoryShot(slide, { id, custom }) {
+  if (!id || !custom) return;
+  const image = new Image(), delays = [5000, 10000, 20000];
+  image.alt = "";
+  image.draggable = false;
+  image.onload = () => {
+    const shot = document.createElement("figure");
+    shot.className = "story-shot r";
+    shot.style.setProperty("--d", "4");
+    shot.append(image);
+    $(".feature-stats", slide).before(shot);
+  };
+  image.onerror = () => {
+    if (delays.length) setTimeout(load, delays.shift());
+  };
+  function load() { image.src = `/api/stories/${encodeURIComponent(id)}/thumbnail?mode=light`; }
+  load();
 }
 
 function ranking(items, unit) {
@@ -638,6 +666,7 @@ SLIDES.forEach((s, i) => {
   el.className = `slide s-${s.id}` + (s.violet ? " violet" : ""); el.dataset.i = i; el.setAttribute("aria-label", `Slide ${i + 1} of ${SLIDES.length}`);
   el.innerHTML = s.html();
   if (s.id === "cover" && BRAND.logoUrl) $(".cover-logo", el).src = BRAND.logoUrl;
+  if (s.id === "story") loadStoryShot(el, DATA.story);
   const copy = editorialCopy(s.id, SLIDES[i + 1]?.id);
   if (copy) el.insertAdjacentHTML("beforeend", `<p class="editorial">${copy}</p>`);
   host.appendChild(el); s.el = el;
@@ -755,7 +784,7 @@ const setPinned = on => {
 /* Pausing holds the slide or editorial line; video and music keep playing. */
 const setPaused = on => phone.classList.toggle("paused", on);
 phone.addEventListener("pointerdown", e => {
-  if (e._grab || e.target.closest("button")) return;
+  if (e._grab || e.target.closest("button, input")) return;
   downAt = performance.now(); downX = e.clientX; held = false;
   holdTimer = setTimeout(() => { held = true; setPaused(true); }, 220);
 });
@@ -795,6 +824,7 @@ phone.addEventListener("pointermove", e => {
 });
 phone.addEventListener("pointerleave", () => { active3d?.ctl?.tgtTilt.set(0, 0); liveFor.get(SLIDES[cur].el)?.leave(); });
 addEventListener("keydown", e => {
+  if (e.target instanceof Element && e.target.closest("input")) return;
   if (e.key === " " && e.target instanceof Element && e.target.closest("button")) return;
   if (e.key === "ArrowRight" || e.key === " ") { e.preventDefault(); next(); }
   if (e.key === "ArrowLeft") prev();
@@ -813,13 +843,27 @@ document.addEventListener("visibilitychange", () => { phone.classList.toggle("pa
 
 /* ── music: a seamless CC0 loop (see assets/music-credits.txt), through Web Audio because <audio loop> leaves a gap with mp3 ── */
 const music = (() => {
-  const LOOP_SECONDS = 112.384, LAME_DELAY_SECONDS = 1105 / 44100, VOLUME = .9;
-  const button = document.querySelector(".snd");
-  let isOn = true; try { isOn = localStorage.getItem("wrapped-music") !== "off"; } catch {}
+  const LOOP_SECONDS = 112.384, LAME_DELAY_SECONDS = 1105 / 44100, DEFAULT_VOLUME = .35;
+  const button = document.querySelector(".snd"), slider = document.querySelector(".vol-range");
+  let isOn = true, volume = DEFAULT_VOLUME;
+  try {
+    isOn = localStorage.getItem("wrapped-music") !== "off";
+    const stored = parseFloat(localStorage.getItem("wrapped-music-volume"));
+    if (stored >= 0 && stored <= 1) volume = stored;
+  } catch {}
   let ctx = null, gain = null, starting = null;
-  const level = () => (isOn ? VOLUME : 0);
+  const level = () => (isOn ? volume : 0);
   const ramp = (seconds = .6) => { if (!gain) return; const t = ctx.currentTime; gain.gain.cancelScheduledValues(t); gain.gain.setValueAtTime(gain.gain.value, t); gain.gain.linearRampToValueAtTime(level(), t + seconds); };
-  const render = () => { button.classList.toggle("off", !isOn); button.setAttribute("aria-pressed", String(isOn)); button.setAttribute("aria-label", isOn ? "Turn music off" : "Turn music on"); };
+  function render() {
+    button.classList.toggle("off", !isOn);
+    button.setAttribute("aria-pressed", String(isOn));
+    button.setAttribute("aria-label", isOn ? "Turn music off" : "Turn music on");
+    slider.value = String(level());
+    const percent = `${Math.round(slider.valueAsNumber * 100)}%`;
+    slider.style.setProperty("--level", percent);
+    slider.setAttribute("aria-valuetext", percent);
+  }
+  const save = () => { try { localStorage.setItem("wrapped-music", isOn ? "on" : "off"); localStorage.setItem("wrapped-music-volume", String(volume)); } catch {} };
   async function start() {
     if (!isOn) return;
     if (ctx) { if (ctx.state === "suspended" && !document.hidden) await ctx.resume().catch(() => {}); return; }
@@ -839,7 +883,17 @@ const music = (() => {
     })().catch(() => {}).finally(() => { starting = null; });
     return starting;
   }
-  function toggle() { isOn = !isOn; try { localStorage.setItem("wrapped-music", isOn ? "on" : "off"); } catch {} render(); isOn ? start().then(() => ramp()) : ramp(.3); }
+  function toggle() {
+    isOn = !isOn;
+    if (isOn && volume === 0) volume = DEFAULT_VOLUME;
+    save(); render(); isOn ? start().then(() => ramp()) : ramp(.3);
+  }
+  /* dragging the slider to 0 turns the music off, and up from 0 turns it back on */
+  slider.addEventListener("input", () => {
+    const value = Number(slider.value), wasOn = isOn;
+    isOn = value > 0; if (isOn) volume = value;
+    save(); render(); isOn && !wasOn ? start().then(() => ramp()) : ramp(.1);
+  });
   render();
   start(); // plays right away when the browser allows it (the app grants autoplay to the deck)
   const unlock = () => start(); // otherwise on the first tap or key

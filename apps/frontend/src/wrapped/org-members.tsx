@@ -1,8 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { Play } from 'lucide-react';
+import { useState } from 'react';
 
 import { Button } from '@/components/ui/button';
+import { ConfirmationDialog } from '@/components/ui/confirmation-dialog';
 import { SettingsCard } from '@/components/ui/settings-card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { trpc } from '@/main';
@@ -14,16 +16,27 @@ const TOP_BY_LABELS: Record<string, string> = {
 	conversations: 'chats',
 };
 
+/** Up to this place the deck shows "#1" rather than a top %, which reads oddly in a small team. */
+const MAX_SHOWN_RANK = 3;
+
 /** Every member's frozen Wrapped, with a way to watch it as they do. */
 export function OrgWrappedMembers() {
 	const queryClient = useQueryClient();
 	const overview = useQuery(trpc.wrapped.getOverview.queryOptions());
 	const onChange = () => queryClient.invalidateQueries({ queryKey: trpc.wrapped.pathKey() });
 	const generate = useMutation(trpc.wrapped.generate.mutationOptions({ onSuccess: onChange }));
-	const reset = useMutation(trpc.wrapped.reset.mutationOptions({ onSuccess: onChange }));
+	const [isConfirmOpen, setIsConfirmOpen] = useState(false);
+	const regenerate = useMutation(
+		trpc.wrapped.regenerate.mutationOptions({
+			onSuccess: () => {
+				setIsConfirmOpen(false);
+				return onChange();
+			},
+		}),
+	);
 	const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 	const { frozenAt, windowEnd, members = [] } = overview.data ?? {};
-	const error = overview.error ?? generate.error ?? reset.error;
+	const error = overview.error ?? generate.error;
 
 	return (
 		<SettingsCard
@@ -35,11 +48,9 @@ export function OrgWrappedMembers() {
 			}
 			action={
 				frozenAt ? (
-					import.meta.env.DEV && (
-						<Button variant='secondary' size='sm' onClick={() => reset.mutate()} disabled={reset.isPending}>
-							{reset.isPending ? 'Resetting...' : 'Reset (dev)'}
-						</Button>
-					)
+					<Button variant='secondary' size='sm' onClick={() => setIsConfirmOpen(true)}>
+						Reset and recompute
+					</Button>
 				) : (
 					<Button
 						variant='secondary'
@@ -65,7 +76,7 @@ export function OrgWrappedMembers() {
 								<TableHead className='text-right'>Chats</TableHead>
 								<TableHead className='text-right'>SQL queries</TableHead>
 								<TableHead className='text-right'>Hours</TableHead>
-								<TableHead>Top %</TableHead>
+								<TableHead>Standing</TableHead>
 								<TableHead>Chart</TableHead>
 								<TableHead />
 							</TableRow>
@@ -88,7 +99,7 @@ export function OrgWrappedMembers() {
 									</TableCell>
 									<TableCell className='text-right'>{member.hours.toLocaleString('en-US')}</TableCell>
 									<TableCell>
-										<span className='font-medium'>{member.topPct}%</span>
+										<span className='font-medium'>{standingLabel(member)}</span>
 										<div className='text-xs text-muted-foreground'>
 											{TOP_BY_LABELS[member.topBy] ?? member.topBy}
 										</div>
@@ -121,8 +132,23 @@ export function OrgWrappedMembers() {
 					</Table>
 				</div>
 			) : null}
+			<ConfirmationDialog
+				open={isConfirmOpen}
+				onOpenChange={setIsConfirmOpen}
+				title='Reset and recompute Wrapped?'
+				description='Every member’s Wrapped is computed again from today’s data, new members included. Their numbers, chart and awards can change, and closing cards are written again on their next open.'
+				confirmLabel={regenerate.isPending ? 'Recomputing...' : 'Reset and recompute'}
+				onConfirm={() => regenerate.mutate({ timeZone })}
+				isPending={regenerate.isPending}
+				error={regenerate.error?.message}
+				preventCloseWhilePending
+			/>
 		</SettingsCard>
 	);
+}
+
+function standingLabel({ topRank, topPct }: { topRank?: number; topPct: number }): string {
+	return topRank && topRank <= MAX_SHOWN_RANK ? `#${topRank}` : `Top ${topPct}%`;
 }
 
 function formatDate(date: Date): string {

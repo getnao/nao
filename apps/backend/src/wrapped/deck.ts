@@ -169,12 +169,15 @@ export function measureMember(
 	);
 }
 
-/** The metric the member ranks best on, so their top % is the most flattering one. */
-function bestRank(stats: WrappedMemberStats): { topPct: number; topBy: WrappedRankMetric } {
+/** The metric the member ranks best on, so their standing is the most flattering one. */
+function bestRank(stats: WrappedMemberStats): { topPct: number; topRank: number; topBy: WrappedRankMetric } {
 	const topBy = WRAPPED_RANK_METRICS.reduce((best, metric) =>
-		stats.topPct[metric] < stats.topPct[best] ? metric : best,
+		stats.rank[metric] < stats.rank[best] ||
+		(stats.rank[metric] === stats.rank[best] && stats.topPct[metric] < stats.topPct[best])
+			? metric
+			: best,
 	);
-	return { topPct: Math.max(1, stats.topPct[topBy]), topBy };
+	return { topPct: Math.max(1, stats.topPct[topBy]), topRank: stats.rank[topBy], topBy };
 }
 
 function ownerOfEachChat(prompts: ActivityPrompt[]): Map<string, string> {
@@ -203,7 +206,7 @@ function dataFavourites(calls: ToolCall[], org: OrgWrappedInputs): DataFavourite
 		['Tables', tables.slice(0, 3)],
 		['Metrics', topFields(semantic, 'metrics')],
 		['Dimensions', topFields(semantic, 'group_by')],
-		['Measures', topFields(charts, 'series')],
+		['Measures', topFields(charts.filter(plotsMeasures), 'series')],
 		['Breakdowns', topFields(charts, 'breakdown_key')],
 		['Chart types', topFields(charts, 'chart_type')],
 		['Charts', topFields(charts, 'title')],
@@ -239,6 +242,14 @@ function topFields(inputs: unknown[], key: string): [string, number][] {
 		return [...new Set(fields)];
 	});
 	return rankCounts(names).slice(0, 2);
+}
+
+/**
+ * A chart's series are measures when it has a breakdown or a single series. Several series without a breakdown are
+ * often the values of a column pivoted in SQL, such as one series per person.
+ */
+function plotsMeasures(chart: unknown): boolean {
+	return !!readString(chart, 'breakdown_key') || fieldNames(chart, 'series').length === 1;
 }
 
 function fieldNames(input: unknown, key: string): unknown[] {
@@ -277,6 +288,8 @@ function buildStory(stories: StoryViews[]): WrappedDeck['story'] {
 		return null;
 	}
 	return {
+		id: top.id,
+		custom: top.custom,
 		title: shortTitle(top.title),
 		views: top.views,
 		others: others.slice(0, 2).map((story): [string, number] => [shortTitle(story.title), story.views]),

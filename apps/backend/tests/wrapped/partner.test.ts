@@ -212,6 +212,7 @@ function buildMember(userId: string, seed: MemberSeed): PartnerMember {
 		sqlQueries: seed.sqlQueries ?? tables.reduce((sum, [, count]) => sum + count, 0),
 		hours: seed.hours ?? Math.max(0, Math.round(prompts.length / 4)),
 		topPct: { messages: 50, sqlQueries: 50, hours: 50, conversations: 50 },
+		rank: { messages: 1, sqlQueries: 1, hours: 1, conversations: 1 },
 	};
 	const measure = measurePersonality(
 		{

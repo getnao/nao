@@ -8,6 +8,8 @@ export interface WrappedDeck {
 	hours: number;
 	/** The member's best rank among the org's active members, over the metric they rank best on. */
 	topPct: number;
+	/** The member's place on that metric, ties sharing it. Absent on older frozen decks. */
+	topRank?: number;
 	topBy: WrappedRankMetric;
 	data: [string, [string, number][]][];
 	/** Usage of the leading table. Absent on older frozen decks and decks without tables. */
@@ -24,7 +26,8 @@ export interface WrappedDeck {
 		word: [string, number] | null;
 		chips: [string, number][];
 	} | null;
-	story: { title: string; views: number; others: [string, number][] } | null;
+	/** `id` and `custom` are absent on older frozen decks; only custom stories have a screenshot. */
+	story: { id?: string; custom?: boolean; title: string; views: number; others: [string, number][] } | null;
 	inv: { title: string; queries: number; messages: number; others: [string, number][] } | null;
 	rhythm: {
 		peakDay: string;
@@ -98,7 +101,7 @@ export interface WrappedPartner {
 /** What admins see of each member's Wrapped in the settings. */
 export interface WrappedMemberSummary extends Pick<
 	WrappedDeck,
-	'messages' | 'conversations' | 'sqlQueries' | 'hours' | 'topPct' | 'topBy'
+	'messages' | 'conversations' | 'sqlQueries' | 'hours' | 'topPct' | 'topRank' | 'topBy'
 > {
 	userId: string;
 	name: string;
@@ -128,7 +131,7 @@ export interface WrappedAvailability {
 export const WRAPPED_RANK_METRICS = ['messages', 'sqlQueries', 'hours', 'conversations'] as const;
 export type WrappedRankMetric = (typeof WRAPPED_RANK_METRICS)[number];
 
-/** A member's headline numbers, counted in SQL, with their top % on each metric. */
+/** A member's headline numbers, counted in SQL, with their top % and rank on each metric. */
 export interface WrappedMemberStats {
 	userId: string;
 	messages: number;
@@ -136,6 +139,7 @@ export interface WrappedMemberStats {
 	sqlQueries: number;
 	hours: number;
 	topPct: Record<WrappedRankMetric, number>;
+	rank: Record<WrappedRankMetric, number>;
 }
 
 /** What the SQL counts for a member in the window, outside their own prompts: it feeds their chart and awards. */

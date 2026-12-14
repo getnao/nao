@@ -67,6 +67,8 @@ export interface ChatTokens {
 }
 
 export interface StoryViews {
+	id: string;
+	custom: boolean;
 	title: string;
 	views: number;
 }
@@ -183,12 +185,39 @@ export const listOrgWrappedStats = async (orgId: string, window: PromptWindow): 
 			sqlQueriesTop: topPercentOf(memberStats.sqlQueries),
 			hoursTop: topPercentOf(memberStats.hours),
 			conversationsTop: topPercentOf(memberStats.conversations),
+			messagesRank: rankOf(memberStats.messages),
+			sqlQueriesRank: rankOf(memberStats.sqlQueries),
+			hoursRank: rankOf(memberStats.hours),
+			conversationsRank: rankOf(memberStats.conversations),
 		})
 		.from(memberStats);
-	return rows.map(({ messagesTop, sqlQueriesTop, hoursTop, conversationsTop, ...stats }) => ({
-		...stats,
-		topPct: { messages: messagesTop, sqlQueries: sqlQueriesTop, hours: hoursTop, conversations: conversationsTop },
-	}));
+	return rows.map(
+		({
+			messagesTop,
+			sqlQueriesTop,
+			hoursTop,
+			conversationsTop,
+			messagesRank,
+			sqlQueriesRank,
+			hoursRank,
+			conversationsRank,
+			...stats
+		}) => ({
+			...stats,
+			topPct: {
+				messages: messagesTop,
+				sqlQueries: sqlQueriesTop,
+				hours: hoursTop,
+				conversations: conversationsTop,
+			},
+			rank: {
+				messages: messagesRank,
+				sqlQueries: sqlQueriesRank,
+				hours: hoursRank,
+				conversations: conversationsRank,
+			},
+		}),
+	);
 };
 
 /** Members tied on the value share the rank, so the count runs up to the last of them. */
@@ -196,6 +225,10 @@ function topPercentOf(value: SQLWrapper) {
 	return sql`(100 * count(*) over (order by ${value} desc) + count(*) over () - 1) / count(*) over ()`.mapWith(
 		Number,
 	);
+}
+
+function rankOf(value: SQLWrapper) {
+	return sql`rank() over (order by ${value} desc)`.mapWith(Number);
 }
 
 /** How many decks the org froze for the year, and whether the member has one among them. */
@@ -573,6 +606,8 @@ export const listOrgStoryViews = async (orgId: string, window: PromptWindow): Pr
 	const rows = await db
 		.select({
 			userId: storyOwner,
+			id: s.story.id,
+			format: s.story.format,
 			title: s.story.title,
 			views: count(),
 		})
@@ -592,7 +627,7 @@ export const listOrgStoryViews = async (orgId: string, window: PromptWindow): Pr
 				or(isNull(s.analyticsEvent.actorUserId), sql`${s.analyticsEvent.actorUserId} <> ${storyOwner}`),
 			),
 		)
-		.groupBy(storyOwner, s.story.id, s.story.title)
+		.groupBy(storyOwner, s.story.id, s.story.format, s.story.title)
 		.orderBy(sql`count(*) desc`);
 
 	const byUser = new Map<string, StoryViews[]>();
@@ -601,7 +636,7 @@ export const listOrgStoryViews = async (orgId: string, window: PromptWindow): Pr
 			continue;
 		}
 		const list = byUser.get(row.userId) ?? [];
-		list.push({ title: row.title, views: Number(row.views) });
+		list.push({ id: row.id, custom: row.format === 'custom', title: row.title, views: Number(row.views) });
 		byUser.set(row.userId, list);
 	}
 	return byUser;

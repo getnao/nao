@@ -77,6 +77,7 @@ describe('wrapped routes', () => {
 
 		await expect(caller.setEnabled({ enabled: false })).rejects.toMatchObject({ code: 'FORBIDDEN' });
 		await expect(caller.getMemberDeck({ userId: 'colleague' })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+		await expect(caller.regenerate({ timeZone: 'UTC' })).rejects.toMatchObject({ code: 'FORBIDDEN' });
 		expect(mocks.updateOrganizationWrappedEnabled).not.toHaveBeenCalled();
 	});
 });

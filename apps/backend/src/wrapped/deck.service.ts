@@ -48,7 +48,15 @@ export async function getWrappedDeck(orgId: string, userId: string, timeZone: st
 
 /** Freezes every active member's deck, unless the org's decks were frozen already. */
 export async function generateOrgWrapped(orgId: string, timeZone: string): Promise<void> {
-	await withKeyedLock(`wrapped:${orgId}:${WRAPPED_YEAR}`, () => freezeOrgDecks(orgId, validTimeZone(timeZone)));
+	await withKeyedLock(wrappedLockKey(orgId), () => freezeOrgDecks(orgId, validTimeZone(timeZone)));
+}
+
+/** Drops the org's frozen decks, closing cards included, and freezes them again from today's data. */
+export async function regenerateOrgWrapped(orgId: string, timeZone: string): Promise<void> {
+	await withKeyedLock(wrappedLockKey(orgId), async () => {
+		await wrappedQueries.deleteWrappedDecks(orgId, WRAPPED_YEAR);
+		await freezeOrgDecks(orgId, validTimeZone(timeZone));
+	});
 }
 
 export async function getOrgWrappedOverview(orgId: string): Promise<OrgWrappedOverview> {
@@ -63,6 +71,7 @@ export async function getOrgWrappedOverview(orgId: string): Promise<OrgWrappedOv
 			sqlQueries: deck.sqlQueries,
 			hours: deck.hours,
 			topPct: deck.topPct,
+			topRank: deck.topRank,
 			topBy: deck.topBy,
 			profile: deck.chart.title,
 			chart: deck.chart.name,
@@ -75,17 +84,16 @@ export async function getMemberWrappedDeck(orgId: string, userId: string): Promi
 	return wrappedQueries.getStoredWrappedDeck(orgId, userId, WRAPPED_YEAR);
 }
 
-/** Drops the org's frozen decks, so the next open or generation computes them again. */
-export async function resetOrgWrapped(orgId: string): Promise<void> {
-	await wrappedQueries.deleteWrappedDecks(orgId, WRAPPED_YEAR);
-}
-
 /** From January to the end of the last full month, or the whole year once it is over. */
 export function wrappedWindow(now: Date): PromptWindow {
 	const start = new Date(Date.UTC(WRAPPED_YEAR, 0, 1));
 	const yearEnd = new Date(Date.UTC(WRAPPED_YEAR + 1, 0, 1));
 	const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
 	return { start, end: monthStart < yearEnd ? monthStart : yearEnd };
+}
+
+function wrappedLockKey(orgId: string): string {
+	return `wrapped:${orgId}:${WRAPPED_YEAR}`;
 }
 
 async function memberHasDeck(orgId: string, userId: string): Promise<boolean> {
