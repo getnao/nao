@@ -47,7 +47,10 @@ export function IntegrationCard({ id, name, icon: Icon, connected, summary, conn
 					href={connectUrl}
 					target='_blank'
 					rel='noopener noreferrer'
-					className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'relative z-10')}
+					className={cn(
+						buttonVariants({ variant: 'outline', size: 'sm' }),
+						'relative z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+					)}
 				>
 					Connect
 				</a>
@@ -55,7 +58,10 @@ export function IntegrationCard({ id, name, icon: Icon, connected, summary, conn
 				<Link
 					to='/settings/project/integrations/$integrationId'
 					params={{ integrationId: id }}
-					className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'relative z-10')}
+					className={cn(
+						buttonVariants({ variant: 'outline', size: 'sm' }),
+						'relative z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+					)}
 				>
 					{connected ? 'Manage' : 'Connect'}
 				</Link>

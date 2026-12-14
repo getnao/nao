@@ -15,7 +15,7 @@ export interface SlackFormProps {
 	webhookUrl: string;
 	oauthInstallUrl?: string;
 	hasProjectConfig: boolean;
-	isOAuth: boolean;
+	hasManualConfig: boolean;
 	onSubmit: (values: {
 		botToken: string;
 		signingSecret: string;
@@ -99,12 +99,12 @@ function buildManifestUrl(webhookUrl: string, mentionName: string, transportMode
 	return `https://api.slack.com/apps?new_app=1&manifest_json=${encodeURIComponent(JSON.stringify(manifest))}`;
 }
 
-export function SlackForm({ oauthInstallUrl, hasProjectConfig, isOAuth, ...props }: SlackFormProps) {
-	const showOAuth = useIsCloud() && Boolean(oauthInstallUrl) && (!hasProjectConfig || isOAuth);
+export function SlackForm({ oauthInstallUrl, hasProjectConfig, hasManualConfig, ...props }: SlackFormProps) {
+	const showOAuth = useIsCloud() && Boolean(oauthInstallUrl) && !hasManualConfig;
 	return showOAuth ? (
 		<CloudSlackOAuth oauthInstallUrl={oauthInstallUrl} />
 	) : (
-		<ManualSlackForm {...props} hasProjectConfig={hasProjectConfig} isOAuth={isOAuth} />
+		<ManualSlackForm {...props} hasProjectConfig={hasProjectConfig} hasManualConfig={hasManualConfig} />
 	);
 }
 

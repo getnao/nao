@@ -4,6 +4,7 @@ export function createSlackConfig(overrides: Partial<SlackConfig> = {}): SlackCo
 	return {
 		projectId: 'project-1',
 		isOAuth: false,
+		hasManualConfig: true,
 		botToken: 'xoxb-test',
 		signingSecret: 'secret',
 		redirectUrl: 'https://nao.example.com/',

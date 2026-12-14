@@ -25,7 +25,9 @@ const mocks = vi.hoisted(() => ({
 	listShareableMembers: vi.fn(),
 	deleteProjectSlackConfig: vi.fn(),
 	disconnectSlackWorkspace: vi.fn(),
+	getProjectSlackConfig: vi.fn(),
 	stopSlackProject: vi.fn(),
+	syncSlackProjectSocketMode: vi.fn(),
 	createFileAccess: vi.fn(),
 	createGitContext: vi.fn(),
 	assertNoProjectSyncWritingFiles: vi.fn(),
@@ -96,6 +98,7 @@ vi.mock('../../src/services/project-runtime-env', () => ({
 vi.mock('../../src/queries/project-saved-prompt.queries', () => ({}));
 vi.mock('../../src/queries/project-slack-config.queries', () => ({
 	deleteProjectSlackConfig: mocks.deleteProjectSlackConfig,
+	getProjectSlackConfig: mocks.getProjectSlackConfig,
 }));
 vi.mock('../../src/queries/project-teams-config.queries', () => ({}));
 vi.mock('../../src/queries/project-telegram-config.queries', () => ({}));
@@ -104,7 +107,12 @@ vi.mock('../../src/queries/project-whatsapp-link.queries', () => ({}));
 vi.mock('../../src/agents/user-rules', () => ({ getDatabaseObjects: vi.fn() }));
 vi.mock('../../src/auth', () => ({ getAuth: vi.fn() }));
 vi.mock('../../src/services/posthog', () => ({ posthog: { capture: vi.fn() }, PostHogEvent: {} }));
-vi.mock('../../src/services/slack', () => ({ slackService: { stopProject: mocks.stopSlackProject } }));
+vi.mock('../../src/services/slack', () => ({
+	slackService: {
+		stopProject: mocks.stopSlackProject,
+		syncProjectSocketMode: mocks.syncSlackProjectSocketMode,
+	},
+}));
 vi.mock('../../src/services/slack-oauth.service', () => ({
 	disconnectSlackWorkspace: mocks.disconnectSlackWorkspace,
 	isSlackOAuthConfigured: vi.fn(() => true),
@@ -143,14 +151,29 @@ beforeEach(() => {
 describe('project.deleteSlackConfig', () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
+		mocks.disconnectSlackWorkspace.mockResolvedValue(false);
 	});
 
-	it('uninstalls an OAuth workspace before clearing its project configuration', async () => {
+	it('clears manual credentials when there is no OAuth installation', async () => {
 		await caller.deleteSlackConfig();
 
 		expect(mocks.disconnectSlackWorkspace).toHaveBeenCalledWith('project-id');
 		expect(mocks.deleteProjectSlackConfig).toHaveBeenCalledWith('project-id');
 		expect(mocks.stopSlackProject).toHaveBeenCalledWith('project-id');
+		expect(mocks.syncSlackProjectSocketMode).not.toHaveBeenCalled();
+	});
+
+	it('preserves and restores manual credentials after disconnecting OAuth', async () => {
+		const manualConfig = { projectId: 'project-id', transportMode: 'socket' };
+		mocks.disconnectSlackWorkspace.mockResolvedValue(true);
+		mocks.getProjectSlackConfig.mockResolvedValue(manualConfig);
+
+		await caller.deleteSlackConfig();
+
+		expect(mocks.deleteProjectSlackConfig).not.toHaveBeenCalled();
+		expect(mocks.stopSlackProject).toHaveBeenCalledWith('project-id');
+		expect(mocks.getProjectSlackConfig).toHaveBeenCalledWith('project-id');
+		expect(mocks.syncSlackProjectSocketMode).toHaveBeenCalledWith(manualConfig, 'project-id');
 	});
 });
 

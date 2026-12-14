@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => ({
 	buildAuthorizationUrl: vi.fn(),
 	exchangeCode: vi.fn(),
 	get: vi.fn(),
+	getProjectSlackConfig: vi.fn(),
 	getSession: vi.fn(),
 	getUserRoleInProject: vi.fn(),
 	installWorkspace: vi.fn(),
@@ -18,10 +19,15 @@ vi.mock('../../src/queries/project.queries', () => ({
 	getUserRoleInProject: mocks.getUserRoleInProject,
 }));
 
+vi.mock('../../src/queries/project-slack-config.queries', () => ({
+	getProjectSlackConfig: mocks.getProjectSlackConfig,
+}));
+
 vi.mock('../../src/services/slack-oauth.service', () => ({
 	buildSlackOAuthAuthorizationUrl: mocks.buildAuthorizationUrl,
 	exchangeSlackOAuthCode: mocks.exchangeCode,
 	installSlackWorkspace: mocks.installWorkspace,
+	SlackProjectAlreadyConnectedError: class SlackProjectAlreadyConnectedError extends Error {},
 	SlackWorkspaceAlreadyConnectedError: class SlackWorkspaceAlreadyConnectedError extends Error {},
 	verifySlackOAuthState: mocks.verifyState,
 }));
@@ -31,13 +37,17 @@ vi.mock('../../src/utils/utils', () => ({
 }));
 
 import { slackOAuthRoutes } from '../../src/routes/slack-oauth';
-import { SlackWorkspaceAlreadyConnectedError } from '../../src/services/slack-oauth.service';
+import {
+	SlackProjectAlreadyConnectedError,
+	SlackWorkspaceAlreadyConnectedError,
+} from '../../src/services/slack-oauth.service';
 
 const SESSION = { user: { id: 'user-1' } };
 
 describe('Slack OAuth routes', () => {
 	beforeEach(async () => {
 		vi.clearAllMocks();
+		mocks.getProjectSlackConfig.mockResolvedValue(null);
 		await slackOAuthRoutes({ get: mocks.get } as never);
 	});
 
@@ -69,6 +79,17 @@ describe('Slack OAuth routes', () => {
 
 		expect(mocks.buildAuthorizationUrl).toHaveBeenCalledWith('project-1', SESSION.user.id);
 		expect(response.redirectUrl).toBe('https://slack.com/oauth/v2/authorize?state=signed');
+	});
+
+	it('rejects OAuth while a manual Slack connection exists', async () => {
+		mocks.getSession.mockResolvedValue(SESSION);
+		mocks.getUserRoleInProject.mockResolvedValue('admin');
+		mocks.getProjectSlackConfig.mockResolvedValue({ isOAuth: false });
+
+		const response = await installHandler()(request({ projectId: 'project-1' }), reply());
+
+		expect(response.redirectUrl).toContain('slack=manual_connection_exists');
+		expect(mocks.buildAuthorizationUrl).not.toHaveBeenCalled();
 	});
 
 	it('verifies the callback session and persists Slack access for the signed project', async () => {
@@ -128,6 +149,30 @@ describe('Slack OAuth routes', () => {
 		const response = await callbackHandler()(request({ code: 'temporary-code', state: 'signed-state' }), reply());
 
 		expect(response.redirectUrl).toContain('slack=workspace_already_connected');
+	});
+
+	it('reports when the project is already connected to another workspace', async () => {
+		mocks.getSession.mockResolvedValue(SESSION);
+		mocks.verifyState.mockResolvedValue({
+			projectId: 'project-1',
+			userId: SESSION.user.id,
+			nonce: 'nonce-1',
+			expiresAt: Date.now() + 60_000,
+		});
+		mocks.getUserRoleInProject.mockResolvedValue('admin');
+		mocks.exchangeCode.mockResolvedValue({
+			teamId: 'T123',
+			teamName: 'Test workspace',
+			enterpriseId: null,
+			botUserId: 'B123',
+			botToken: 'xoxb-token',
+			scopes: 'chat:write',
+		});
+		mocks.installWorkspace.mockRejectedValue(new SlackProjectAlreadyConnectedError());
+
+		const response = await callbackHandler()(request({ code: 'temporary-code', state: 'signed-state' }), reply());
+
+		expect(response.redirectUrl).toContain('slack=project_already_connected');
 	});
 
 	it('does not exchange a code when callback state verification fails', async () => {

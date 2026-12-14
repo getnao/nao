@@ -488,7 +488,9 @@ export const projectSlackInstallation = pgTable(
 		installedByUserId: text('installed_by_user_id').references(() => user.id, {
 			onDelete: 'set null',
 		}),
-		installationVersion: integer('installation_version').default(1).notNull(),
+		installationId: text('installation_id')
+			.$defaultFn(() => crypto.randomUUID())
+			.notNull(),
 		createdAt: timestamp('created_at').defaultNow().notNull(),
 		updatedAt: timestamp('updated_at')
 			.defaultNow()
@@ -497,6 +499,7 @@ export const projectSlackInstallation = pgTable(
 	},
 	(t) => [
 		uniqueIndex('project_slack_installation_teamId_idx').on(t.teamId),
+		uniqueIndex('project_slack_installation_installationId_idx').on(t.installationId),
 		index('project_slack_installation_installedByUserId_idx').on(t.installedByUserId),
 	],
 );

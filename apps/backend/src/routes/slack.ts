@@ -8,6 +8,8 @@ import { slackService } from '../services/slack';
 import { logger } from '../utils/logger';
 import { convertHeaders } from '../utils/utils';
 
+const SLACK_EVENT_TIME_TOLERANCE_MS = 1_000;
+
 export const slackRoutes = async (app: App) => {
 	app.post('/', { config: { rawBody: true } }, async (request, reply) => {
 		const rawBody = String(request.rawBody ?? '');
@@ -52,6 +54,16 @@ export const slackRoutes = async (app: App) => {
 			return reply.status(200).send('ok');
 		}
 
+		if (slackBody.type === 'event_callback') {
+			const eventTime = slackBody.event_time;
+			if (
+				typeof eventTime !== 'number' ||
+				eventTime * 1000 + SLACK_EVENT_TIME_TOLERANCE_MS < installation.updatedAt.getTime()
+			) {
+				return reply.status(200).send('ok');
+			}
+		}
+
 		const event = asRecord(slackBody.event);
 		const revokedTokens = asRecord(event?.tokens);
 		const revokedBotUserIds = revokedTokens?.bot;
@@ -61,16 +73,10 @@ export const slackRoutes = async (app: App) => {
 			revokedBotUserIds.includes(installation.botUserId);
 
 		if (event?.type === 'app_uninstalled' || botTokenRevoked) {
-			const eventTime = slackBody.event_time;
-
-			if (typeof eventTime !== 'number' || eventTime * 1000 <= installation.updatedAt.getTime()) {
-				return reply.status(200).send('ok');
-			}
-
 			const deleted = await slackInstallationQueries.deleteSlackInstallationIfCurrent(
 				installation.projectId,
 				teamId,
-				installation.installationVersion,
+				installation.installationId,
 			);
 
 			if (deleted) {

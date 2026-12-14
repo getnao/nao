@@ -1,4 +1,6 @@
-import { and, eq, sql } from 'drizzle-orm';
+import { randomUUID } from 'node:crypto';
+
+import { and, eq } from 'drizzle-orm';
 
 import s, { type DBProjectSlackInstallation, type NewProjectSlackInstallation } from '../db/abstractSchema';
 import { db } from '../db/db';
@@ -27,10 +29,11 @@ export async function getSlackInstallationByTeamId(teamId: string): Promise<DBPr
 export async function upsertSlackInstallation(
 	installation: NewProjectSlackInstallation,
 ): Promise<DBProjectSlackInstallation> {
+	const installationId = randomUUID();
 	return takeFirstOrThrow(
 		db
 			.insert(s.projectSlackInstallation)
-			.values(installation)
+			.values({ ...installation, installationId })
 			.onConflictDoUpdate({
 				target: s.projectSlackInstallation.projectId,
 				set: {
@@ -41,7 +44,7 @@ export async function upsertSlackInstallation(
 					encryptedBotToken: installation.encryptedBotToken,
 					scopes: installation.scopes,
 					installedByUserId: installation.installedByUserId ?? null,
-					installationVersion: sql`${s.projectSlackInstallation.installationVersion} + 1`,
+					installationId,
 					updatedAt: new Date(),
 				},
 			})
@@ -58,7 +61,7 @@ export async function deleteSlackInstallationByProjectId(projectId: string): Pro
 export async function deleteSlackInstallationIfCurrent(
 	projectId: string,
 	teamId: string,
-	installationVersion: number,
+	installationId: string,
 ): Promise<boolean> {
 	const deleted = await db
 		.delete(s.projectSlackInstallation)
@@ -66,7 +69,7 @@ export async function deleteSlackInstallationIfCurrent(
 			and(
 				eq(s.projectSlackInstallation.projectId, projectId),
 				eq(s.projectSlackInstallation.teamId, teamId),
-				eq(s.projectSlackInstallation.installationVersion, installationVersion),
+				eq(s.projectSlackInstallation.installationId, installationId),
 			),
 		)
 		.returning({ projectId: s.projectSlackInstallation.projectId })

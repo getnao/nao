@@ -59,6 +59,12 @@ export class SlackWorkspaceAlreadyConnectedError extends Error {
 	}
 }
 
+export class SlackProjectAlreadyConnectedError extends Error {
+	constructor() {
+		super('This nao project is already connected to another Slack workspace.');
+	}
+}
+
 const slackOAuthStateSchema = z.object({
 	projectId: z.string().min(1),
 	userId: z.string().min(1),
@@ -103,15 +109,28 @@ export async function installSlackWorkspace(
 	installation: NewProjectSlackInstallation,
 ): Promise<DBProjectSlackInstallation> {
 	return withKeyedLock(slackInstallationLockKey(installation.projectId), async () => {
-		const existingInstallation = await projectSlackInstallationQueries.getSlackInstallationByTeamId(
-			installation.teamId,
-		);
+		const [projectInstallation, workspaceInstallation] = await Promise.all([
+			projectSlackInstallationQueries.getSlackInstallationByProjectId(installation.projectId),
+			projectSlackInstallationQueries.getSlackInstallationByTeamId(installation.teamId),
+		]);
 
-		if (existingInstallation && existingInstallation.projectId !== installation.projectId) {
+		if (projectInstallation && projectInstallation.teamId !== installation.teamId) {
+			throw new SlackProjectAlreadyConnectedError();
+		}
+
+		if (workspaceInstallation && workspaceInstallation.projectId !== installation.projectId) {
 			throw new SlackWorkspaceAlreadyConnectedError();
 		}
 
-		const savedInstallation = await projectSlackInstallationQueries.upsertSlackInstallation(installation);
+		let savedInstallation: DBProjectSlackInstallation;
+		try {
+			savedInstallation = await projectSlackInstallationQueries.upsertSlackInstallation(installation);
+		} catch (error) {
+			if (isSlackTeamUniqueViolation(error)) {
+				throw new SlackWorkspaceAlreadyConnectedError();
+			}
+			throw error;
+		}
 
 		await projectSlackConfigQueries.ensureProjectSlackSettings(installation.projectId);
 
@@ -252,11 +271,11 @@ export async function exchangeSlackOAuthCode(code: string): Promise<SlackOAuthAc
 	};
 }
 
-export async function disconnectSlackWorkspace(projectId: string): Promise<void> {
+export async function disconnectSlackWorkspace(projectId: string): Promise<boolean> {
 	return withKeyedLock(slackInstallationLockKey(projectId), async () => {
 		const installation = await projectSlackInstallationQueries.getSlackInstallationByProjectId(projectId);
 		if (!installation) {
-			return;
+			return false;
 		}
 		try {
 			const clientId = env.CLOUD_SLACK_OAUTH_CLIENT_ID;
@@ -293,25 +312,48 @@ export async function disconnectSlackWorkspace(projectId: string): Promise<void>
 				);
 			}
 		} catch (error) {
-			logger.warn('Could not uninstall Slack app; removing the local installation anyway', {
+			logger.warn('Could not uninstall Slack app; preserving the local installation for retry', {
 				source: 'system',
 				projectId,
 				context: { error: serializeError(error) },
 			});
+			throw error;
 		}
 
 		const deleted = await projectSlackInstallationQueries.deleteSlackInstallationIfCurrent(
 			projectId,
 			installation.teamId,
-			installation.installationVersion,
+			installation.installationId,
 		);
 
 		if (deleted) {
 			await slackService.stopProject(projectId);
 		}
+		return true;
 	});
 }
 
 function signSlackOAuthState(payload: string): string {
 	return createHmac('sha256', env.BETTER_AUTH_SECRET).update(payload).digest('base64url');
+}
+
+function isSlackTeamUniqueViolation(error: unknown): boolean {
+	const databaseError = error instanceof Error && error.cause ? error.cause : error;
+	if (!databaseError || typeof databaseError !== 'object') {
+		return false;
+	}
+	const {
+		code,
+		constraint,
+		constraint_name: constraintName,
+		errno,
+		message,
+	} = databaseError as Record<string, unknown>;
+	const expectedConstraint = 'project_slack_installation_teamId_idx';
+	return (
+		(code === '23505' && (constraint === expectedConstraint || constraintName === expectedConstraint)) ||
+		((code === 'SQLITE_CONSTRAINT_UNIQUE' || errno === 2067) &&
+			typeof message === 'string' &&
+			message.includes('UNIQUE constraint failed: project_slack_installation.team_id'))
+	);
 }

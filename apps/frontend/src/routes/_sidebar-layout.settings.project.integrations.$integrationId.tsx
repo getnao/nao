@@ -80,6 +80,10 @@ function IntegrationDetailPage() {
 					unauthorized: 'Please sign in to nao and try connecting Slack again.',
 					missing_project: 'No project was selected for this Slack connection.',
 					forbidden: 'Only project administrators can connect Slack.',
+					manual_connection_exists:
+						'Disconnect the existing manual Slack connection before connecting with OAuth.',
+					project_already_connected:
+						'This nao project is already connected to another Slack workspace. Disconnect it before connecting a different workspace.',
 					workspace_already_connected: 'This Slack workspace is already connected to another nao project.',
 					error: 'Slack could not be connected. Authorization may have expired, been denied, or the workspace may already be connected.',
 				};

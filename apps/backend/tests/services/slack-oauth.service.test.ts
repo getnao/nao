@@ -38,6 +38,7 @@ import {
 	exchangeSlackOAuthCode,
 	installSlackWorkspace,
 	SLACK_OAUTH_SCOPES,
+	SlackProjectAlreadyConnectedError,
 	SlackWorkspaceAlreadyConnectedError,
 	verifySlackOAuthState,
 } from '../../src/services/slack-oauth.service';
@@ -45,6 +46,7 @@ import {
 const PROJECT_ID = 'project-1';
 const USER_ID = 'user-1';
 const TEAM_ID = 'T123';
+const INSTALLATION_ID = 'installation-1';
 
 describe('Slack OAuth service', () => {
 	let originalEnv: NodeJS.ProcessEnv;
@@ -61,6 +63,8 @@ describe('Slack OAuth service', () => {
 		vi.clearAllMocks();
 		mocks.claimOnce.mockResolvedValue(true);
 		mocks.deleteIfCurrent.mockResolvedValue(true);
+		mocks.getByProjectId.mockResolvedValue(null);
+		mocks.getByTeamId.mockResolvedValue(null);
 	});
 
 	afterEach(() => {
@@ -200,9 +204,43 @@ describe('Slack OAuth service', () => {
 		expect(mocks.upsert).not.toHaveBeenCalled();
 	});
 
+	it('prevents a project from replacing its connected workspace', async () => {
+		mocks.getByProjectId.mockResolvedValue({ projectId: PROJECT_ID, teamId: 'T456' });
+
+		await expect(installSlackWorkspace(newInstallation())).rejects.toBeInstanceOf(
+			SlackProjectAlreadyConnectedError,
+		);
+		expect(mocks.upsert).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		[
+			'PostgreSQL',
+			Object.assign(new Error('duplicate key'), {
+				code: '23505',
+				constraint: 'project_slack_installation_teamId_idx',
+			}),
+		],
+		[
+			'SQLite',
+			Object.assign(new Error('UNIQUE constraint failed: project_slack_installation.team_id'), {
+				code: 'SQLITE_CONSTRAINT_UNIQUE',
+			}),
+		],
+	])('maps a concurrent %s workspace install to the expected error', async (_dialect, error) => {
+		mocks.getByTeamId.mockResolvedValue(null);
+		mocks.upsert.mockRejectedValue(error);
+
+		await expect(installSlackWorkspace(newInstallation())).rejects.toBeInstanceOf(
+			SlackWorkspaceAlreadyConnectedError,
+		);
+		expect(mocks.ensureProjectSlackSettings).not.toHaveBeenCalled();
+	});
+
 	it('reconnects a workspace already assigned to the same project', async () => {
 		const installation = newInstallation();
 		const stored = { ...installation, createdAt: new Date(), updatedAt: new Date() };
+		mocks.getByProjectId.mockResolvedValue({ projectId: PROJECT_ID, teamId: TEAM_ID });
 		mocks.getByTeamId.mockResolvedValue({ projectId: PROJECT_ID, teamId: TEAM_ID });
 		mocks.upsert.mockResolvedValue(stored);
 
@@ -224,11 +262,18 @@ describe('Slack OAuth service', () => {
 			),
 		);
 
-		await disconnectSlackWorkspace(PROJECT_ID);
+		await expect(disconnectSlackWorkspace(PROJECT_ID)).resolves.toBe(true);
 
 		expect(mocks.withKeyedLock).toHaveBeenCalledWith(`slack-installation:${PROJECT_ID}`, expect.any(Function));
-		expect(mocks.deleteIfCurrent).toHaveBeenCalledWith(PROJECT_ID, TEAM_ID, 1);
+		expect(mocks.deleteIfCurrent).toHaveBeenCalledWith(PROJECT_ID, TEAM_ID, INSTALLATION_ID);
 		expect(mocks.stopProject).toHaveBeenCalledWith(PROJECT_ID);
+	});
+
+	it('reports when there is no OAuth installation to disconnect', async () => {
+		await expect(disconnectSlackWorkspace(PROJECT_ID)).resolves.toBe(false);
+
+		expect(mocks.deleteIfCurrent).not.toHaveBeenCalled();
+		expect(mocks.stopProject).not.toHaveBeenCalled();
 	});
 
 	it.each(['invalid_auth', 'token_revoked'])('clears the local installation when Slack reports %s', async (error) => {
@@ -245,8 +290,25 @@ describe('Slack OAuth service', () => {
 
 		await disconnectSlackWorkspace(PROJECT_ID);
 
-		expect(mocks.deleteIfCurrent).toHaveBeenCalledWith(PROJECT_ID, TEAM_ID, 1);
+		expect(mocks.deleteIfCurrent).toHaveBeenCalledWith(PROJECT_ID, TEAM_ID, INSTALLATION_ID);
 		expect(mocks.stopProject).toHaveBeenCalledWith(PROJECT_ID);
+	});
+
+	it('preserves the local installation when Slack uninstall fails', async () => {
+		mocks.getByProjectId.mockResolvedValue(newInstallation());
+		vi.stubGlobal(
+			'fetch',
+			vi.fn().mockResolvedValue(
+				new Response(JSON.stringify({ ok: false, error: 'internal_error' }), {
+					status: 500,
+					headers: { 'content-type': 'application/json' },
+				}),
+			),
+		);
+
+		await expect(disconnectSlackWorkspace(PROJECT_ID)).rejects.toThrow('internal_error');
+		expect(mocks.deleteIfCurrent).not.toHaveBeenCalled();
+		expect(mocks.stopProject).not.toHaveBeenCalled();
 	});
 
 	it('does not stop a newer installation after a concurrent reconnect', async () => {
@@ -264,7 +326,7 @@ describe('Slack OAuth service', () => {
 
 		await disconnectSlackWorkspace(PROJECT_ID);
 
-		expect(mocks.deleteIfCurrent).toHaveBeenCalledWith(PROJECT_ID, TEAM_ID, 1);
+		expect(mocks.deleteIfCurrent).toHaveBeenCalledWith(PROJECT_ID, TEAM_ID, INSTALLATION_ID);
 		expect(mocks.stopProject).not.toHaveBeenCalled();
 	});
 });
@@ -279,6 +341,6 @@ function newInstallation() {
 		encryptedBotToken: 'xoxb-token',
 		scopes: 'chat:write,users:read',
 		installedByUserId: USER_ID,
-		installationVersion: 1,
+		installationId: INSTALLATION_ID,
 	};
 }

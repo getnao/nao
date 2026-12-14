@@ -15,11 +15,22 @@ afterEach(cleanup);
 
 describe('SlackForm', () => {
 	it.each([
-		{ name: 'new connections', hasProjectConfig: false, isOAuth: false, expected: 'oauth' },
-		{ name: 'existing OAuth connections', hasProjectConfig: true, isOAuth: true, expected: 'oauth' },
-		{ name: 'existing manual connections', hasProjectConfig: true, isOAuth: false, expected: 'manual' },
-	] as const)('shows the $expected form for $name', ({ hasProjectConfig, isOAuth, expected }) => {
-		render(<SlackForm {...props({ hasProjectConfig, isOAuth })} />);
+		{ name: 'new connections', hasProjectConfig: false, hasManualConfig: false, expected: 'oauth' },
+		{
+			name: 'OAuth connections without manual credentials',
+			hasProjectConfig: true,
+			hasManualConfig: false,
+			expected: 'oauth',
+		},
+		{
+			name: 'OAuth connections with manual credentials',
+			hasProjectConfig: true,
+			hasManualConfig: true,
+			expected: 'manual',
+		},
+		{ name: 'manual connections', hasProjectConfig: true, hasManualConfig: true, expected: 'manual' },
+	] as const)('shows the $expected form for $name', ({ hasProjectConfig, hasManualConfig, expected }) => {
+		render(<SlackForm {...props({ hasProjectConfig, hasManualConfig })} />);
 
 		if (expected === 'oauth') {
 			expect(screen.getByRole('link', { name: /connect to slack/i })).toBeTruthy();
@@ -36,7 +47,7 @@ function props(overrides: Partial<SlackFormProps>): SlackFormProps {
 		webhookUrl: 'https://nao.test/api/webhooks/slack/project-1',
 		oauthInstallUrl: 'https://nao.test/api/slack/oauth/install?projectId=project-1',
 		hasProjectConfig: false,
-		isOAuth: false,
+		hasManualConfig: false,
 		onSubmit: vi.fn(),
 		onCancel: vi.fn(),
 		isPending: false,

@@ -41,6 +41,7 @@ vi.mock('../../src/utils/utils', () => ({
 import { slackRoutes } from '../../src/routes/slack';
 
 const SIGNING_SECRET = 'test-signing-secret';
+const INSTALLATION_ID = 'installation-1';
 
 describe('shared Slack webhook route', () => {
 	beforeEach(async () => {
@@ -104,7 +105,13 @@ describe('shared Slack webhook route', () => {
 	});
 
 	it('routes a known workspace through its project Slack adapter', async () => {
-		const body = JSON.stringify({ type: 'event_callback', team_id: 'T123' });
+		const installedAt = new Date('2026-11-24T12:00:00.000Z');
+		const body = JSON.stringify({
+			type: 'event_callback',
+			team_id: 'T123',
+			event: { type: 'message' },
+			event_time: installedAt.getTime() / 1000 + 1,
+		});
 		const slackConfig = { projectId: 'project-1', botToken: 'xoxb-token' };
 		const adapter = vi.fn().mockResolvedValue(
 			new Response('handled', {
@@ -112,7 +119,12 @@ describe('shared Slack webhook route', () => {
 				headers: { 'x-slack-test': 'yes' },
 			}),
 		);
-		mocks.getSlackInstallationByTeamId.mockResolvedValue({ projectId: 'project-1', teamId: 'T123' });
+		mocks.getSlackInstallationByTeamId.mockResolvedValue({
+			projectId: 'project-1',
+			teamId: 'T123',
+			installationId: INSTALLATION_ID,
+			updatedAt: installedAt,
+		});
 		mocks.getProjectSlackConfig.mockResolvedValue(slackConfig);
 		mocks.getWebhooks.mockResolvedValue({ slack: adapter });
 
@@ -127,6 +139,55 @@ describe('shared Slack webhook route', () => {
 		expect(response.body).toBe('handled');
 	});
 
+	it('ignores a normal event that predates the current installation', async () => {
+		const installedAt = new Date('2026-11-24T12:00:02.000Z');
+		const body = JSON.stringify({
+			type: 'event_callback',
+			team_id: 'T123',
+			event: { type: 'message' },
+			event_time: installedAt.getTime() / 1000 - 2,
+		});
+		mocks.getSlackInstallationByTeamId.mockResolvedValue({
+			projectId: 'project-1',
+			teamId: 'T123',
+			installationId: INSTALLATION_ID,
+			updatedAt: installedAt,
+		});
+
+		const response = await sharedHandler()(signedRequest(body, 'application/json'), reply());
+
+		expect(mocks.getProjectSlackConfig).not.toHaveBeenCalled();
+		expect(mocks.getWebhooks).not.toHaveBeenCalled();
+		expect(response.statusCode).toBe(200);
+		expect(response.body).toBe('ok');
+	});
+
+	it('allows Slack event timestamps within one second of the current installation', async () => {
+		const installedAt = new Date('2026-11-24T12:00:00.500Z');
+		const body = JSON.stringify({
+			type: 'event_callback',
+			team_id: 'T123',
+			event: { type: 'message' },
+			event_time: Math.floor(installedAt.getTime() / 1000),
+		});
+		const slackConfig = { projectId: 'project-1', botToken: 'xoxb-token' };
+		const adapter = vi.fn().mockResolvedValue(new Response('handled', { status: 200 }));
+		mocks.getSlackInstallationByTeamId.mockResolvedValue({
+			projectId: 'project-1',
+			teamId: 'T123',
+			installationId: INSTALLATION_ID,
+			updatedAt: installedAt,
+		});
+		mocks.getProjectSlackConfig.mockResolvedValue(slackConfig);
+		mocks.getWebhooks.mockResolvedValue({ slack: adapter });
+
+		const response = await sharedHandler()(signedRequest(body, 'application/json'), reply());
+
+		expect(adapter).toHaveBeenCalledOnce();
+		expect(response.statusCode).toBe(200);
+		expect(response.body).toBe('handled');
+	});
+
 	it('clears the local connection when Slack reports that the app was uninstalled', async () => {
 		const installedAt = new Date('2026-11-24T12:00:00.000Z');
 		const body = JSON.stringify({
@@ -138,7 +199,7 @@ describe('shared Slack webhook route', () => {
 		mocks.getSlackInstallationByTeamId.mockResolvedValue({
 			projectId: 'project-1',
 			teamId: 'T123',
-			installationVersion: 2,
+			installationId: INSTALLATION_ID,
 			updatedAt: installedAt,
 		});
 		mocks.deleteSlackInstallationIfCurrent.mockResolvedValue(true);
@@ -146,7 +207,7 @@ describe('shared Slack webhook route', () => {
 		const response = await sharedHandler()(signedRequest(body, 'application/json'), reply());
 
 		expect(mocks.stopProject).toHaveBeenCalledWith('project-1');
-		expect(mocks.deleteSlackInstallationIfCurrent).toHaveBeenCalledWith('project-1', 'T123', 2);
+		expect(mocks.deleteSlackInstallationIfCurrent).toHaveBeenCalledWith('project-1', 'T123', INSTALLATION_ID);
 		expect(mocks.getProjectSlackConfig).not.toHaveBeenCalled();
 		expect(mocks.getWebhooks).not.toHaveBeenCalled();
 		expect(response.statusCode).toBe(200);
@@ -159,12 +220,12 @@ describe('shared Slack webhook route', () => {
 			type: 'event_callback',
 			team_id: 'T123',
 			event: { type: 'app_uninstalled' },
-			event_time: installedAt.getTime() / 1000 - 1,
+			event_time: installedAt.getTime() / 1000 - 2,
 		});
 		mocks.getSlackInstallationByTeamId.mockResolvedValue({
 			projectId: 'project-1',
 			teamId: 'T123',
-			installationVersion: 2,
+			installationId: INSTALLATION_ID,
 			updatedAt: installedAt,
 		});
 
@@ -187,14 +248,14 @@ describe('shared Slack webhook route', () => {
 		mocks.getSlackInstallationByTeamId.mockResolvedValue({
 			projectId: 'project-1',
 			teamId: 'T123',
-			installationVersion: 2,
+			installationId: INSTALLATION_ID,
 			updatedAt: installedAt,
 		});
 		mocks.deleteSlackInstallationIfCurrent.mockResolvedValue(false);
 
 		const response = await sharedHandler()(signedRequest(body, 'application/json'), reply());
 
-		expect(mocks.deleteSlackInstallationIfCurrent).toHaveBeenCalledWith('project-1', 'T123', 2);
+		expect(mocks.deleteSlackInstallationIfCurrent).toHaveBeenCalledWith('project-1', 'T123', INSTALLATION_ID);
 		expect(mocks.stopProject).not.toHaveBeenCalled();
 		expect(response.statusCode).toBe(200);
 		expect(response.body).toBe('ok');

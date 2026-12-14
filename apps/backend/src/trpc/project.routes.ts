@@ -750,6 +750,7 @@ export const projectRoutes = {
 		const projectConfig = config
 			? {
 					isOAuth: config.isOAuth,
+					hasManualConfig: config.hasManualConfig,
 					botTokenPreview: config.botToken.slice(0, 4) + '...' + config.botToken.slice(-4),
 					signingSecretPreview: config.signingSecret
 						? config.signingSecret.slice(0, 4) + '...' + config.signingSecret.slice(-4)
@@ -878,9 +879,15 @@ export const projectRoutes = {
 		}),
 
 	deleteSlackConfig: adminProtectedProcedure.mutation(async ({ ctx }) => {
-		await disconnectSlackWorkspace(ctx.project.id);
-		await slackConfigQueries.deleteProjectSlackConfig(ctx.project.id);
+		const disconnectedOAuth = await disconnectSlackWorkspace(ctx.project.id);
+		if (!disconnectedOAuth) {
+			await slackConfigQueries.deleteProjectSlackConfig(ctx.project.id);
+		}
 		await slackService.stopProject(ctx.project.id);
+		if (disconnectedOAuth) {
+			const manualConfig = await slackConfigQueries.getProjectSlackConfig(ctx.project.id);
+			await slackService.syncProjectSocketMode(manualConfig, ctx.project.id);
+		}
 		return { success: true };
 	}),
 

@@ -1,10 +1,12 @@
 import type { App } from '../app';
 import { getSession } from '../auth';
 import * as projectQueries from '../queries/project.queries';
+import { getProjectSlackConfig } from '../queries/project-slack-config.queries';
 import {
 	buildSlackOAuthAuthorizationUrl,
 	exchangeSlackOAuthCode,
 	installSlackWorkspace,
+	SlackProjectAlreadyConnectedError,
 	SlackWorkspaceAlreadyConnectedError,
 	verifySlackOAuthState,
 } from '../services/slack-oauth.service';
@@ -28,6 +30,11 @@ export async function slackOAuthRoutes(app: App): Promise<void> {
 
 			if (role !== 'admin') {
 				return reply.redirect('/settings/project/integrations/slack?slack=forbidden');
+			}
+
+			const existingConfig = await getProjectSlackConfig(projectId);
+			if (existingConfig && !existingConfig.isOAuth) {
+				return reply.redirect('/settings/project/integrations/slack?slack=manual_connection_exists');
 			}
 
 			const authorizationUrl = buildSlackOAuthAuthorizationUrl(projectId, session.user.id);
@@ -81,6 +88,9 @@ export async function slackOAuthRoutes(app: App): Promise<void> {
 				`/settings/project/integrations/slack?slack=connected&projectId=${encodeURIComponent(verifiedState.projectId)}`,
 			);
 		} catch (error) {
+			if (error instanceof SlackProjectAlreadyConnectedError) {
+				return reply.redirect('/settings/project/integrations/slack?slack=project_already_connected');
+			}
 			if (error instanceof SlackWorkspaceAlreadyConnectedError) {
 				return reply.redirect('/settings/project/integrations/slack?slack=workspace_already_connected');
 			}
