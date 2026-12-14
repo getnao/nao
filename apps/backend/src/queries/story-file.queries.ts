@@ -357,7 +357,7 @@ export function hashContent(content: string): string {
 	return createHash('sha256').update(content).digest('hex');
 }
 
-function normalizeFileSet(files: StoryFileInput[]): StoryFileInput[] {
+export function normalizeFileSet(files: StoryFileInput[]): StoryFileInput[] {
 	if (files.length > MAX_STORY_FILES) {
 		throw new StoryFileLimitError(`A story can hold at most ${MAX_STORY_FILES} files.`);
 	}

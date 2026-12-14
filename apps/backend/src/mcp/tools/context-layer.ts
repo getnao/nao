@@ -39,6 +39,7 @@ import {
 	CREATE_CUSTOM_STORY_DESCRIPTION,
 	CREATE_CUSTOM_STORY_INPUT,
 	createCustomStoryForMcp,
+	registerValidateStoryTool,
 	resolveCustomStory,
 	storyEditLockRefusal,
 	UPDATE_CUSTOM_STORY_DESCRIPTION,
@@ -518,6 +519,10 @@ function registerContextStoryTools(server: McpServer, ctx: McpContext): void {
 			return buildStoryToolResult(output);
 		},
 	});
+
+	if (ctx.customStoryCreationEnabled) {
+		registerValidateStoryTool(server, ctx);
+	}
 }
 
 function isLiveOnlyUpdate(input: Record<string, unknown>): boolean {

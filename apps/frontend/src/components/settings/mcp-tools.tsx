@@ -65,6 +65,11 @@ const MCP_TOOL_GROUPS: McpToolGroup[] = [
 				condition: 'Story creation',
 			},
 			{ name: 'update_story', description: 'Edits an existing story.' },
+			{
+				name: 'validate_story',
+				description: 'Checks that a custom story builds, without saving it.',
+				condition: 'Custom story creation',
+			},
 		],
 	},
 	{

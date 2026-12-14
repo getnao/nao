@@ -1,21 +1,25 @@
+import type { McpServer } from '@modelcontextprotocol/server';
 import { STORY_APP_MANIFEST_PATH } from '@nao/shared/story-app';
 import { z } from 'zod';
 
 import { renderStoryKitGuide } from '../../components/ai/story-kit-guide';
 import type { DBStory, DBStoryDataCache } from '../../db/abstractSchema';
 import * as storyQueries from '../../queries/story.queries';
-import type { StoryFileInput } from '../../queries/story-file.queries';
+import { type StoryFileInput, StoryFileLimitError } from '../../queries/story-file.queries';
 import * as storyFileQueries from '../../queries/story-file.queries';
 import { getStoredCustomStoryQueryDataByStoryId } from '../../services/custom-story';
 import {
 	applyCustomStoryDraftChanges,
 	createCustomStoryDraft,
+	CustomStoryDraftChangeError,
+	previewCustomStoryFiles,
 	publishCustomStoryDraft,
 } from '../../services/custom-story-authoring';
 import {
 	assertWriterAddsNoChatQueries,
 	CustomStoryQueryNotAllowedError,
 } from '../../services/custom-story-query-access';
+import { buildStoryApp } from '../../services/story-app-build';
 import {
 	acquireStoryEditLock,
 	assertStoryEditable,
@@ -28,6 +32,7 @@ import { fileNewStoryInFolder } from '../../services/story-folder-move.service';
 import { describeBlockedStoryImages, findBlockedStoryImageSources } from '../../services/story-image';
 import { copyMcpQueriesToStory } from '../../services/story-sql-queries';
 import type { StoryQuerySources } from '../../types/story-cache';
+import { InvalidStoryFilePathError } from '../../utils/story-file-path';
 import { findVisualsWithoutQuery } from '../../utils/story-kit-query-warnings';
 import { generateStorySlug, isValidStorySlug, STORY_SLUG_RULE } from '../../utils/story-mount';
 import {
@@ -39,6 +44,7 @@ import { buildCustomStoryToolResult } from '../embed/embed-tool-result';
 import type { McpContext, ToolResult } from '../logging';
 import { storyChatUrl, storyUrl } from '../urls';
 import { fetchLatestStoryVersion, resolveChartChatId } from './helpers';
+import { jsonToolResult, READ_ONLY_TOOL, registerMcpTool } from './register-mcp-tool';
 import { toFolderContext, withFolderChoice } from './story-folders';
 import { saveMcpLiveSettings, type StoryLiveInput, toStoryLiveOutput } from './story-live-settings';
 
@@ -46,6 +52,12 @@ const CUSTOM_STORY_DATA_RULES =
 	'Its blocks read rows by `queryId`. Attached to a chat (`chat_id` from `ask_nao`), it resolves the queries ' +
 	'run in that chat: use the ids from its `queries`. Without `chat_id` it is a standalone story that reads the ' +
 	'rows saved with it: use `query_id`s from `execute_sql`, or pass the rows of other queries in `query_data`.';
+
+const VALIDATE_STORY_DESCRIPTION =
+	'Build a custom story (`format: "custom"`) without saving or publishing anything, to catch its build errors ' +
+	'before `create_story` or `update_story`. Pass the whole app in `files` for a new story, or `story_id` with ' +
+	'the `files` and `delete_paths` you would send to `update_story`. Returns `buildErrors` (empty when publishing ' +
+	'would succeed) and `queryIdWarnings` for charts, tables and KPIs whose SQL users could not view.';
 
 export const CREATE_CUSTOM_STORY_DESCRIPTION =
 	'\n\nCUSTOM STORIES: pass `format: "custom"` to create an interactive React app built with @nao/story-kit ' +
@@ -89,6 +101,62 @@ export const UPDATE_CUSTOM_STORY_INPUT = {
 	files: STORY_FILES_INPUT.describe('Custom stories only: files to add or overwrite.'),
 	delete_paths: z.array(z.string()).optional().describe('Custom stories only: paths of files to remove.'),
 };
+
+export function registerValidateStoryTool(server: McpServer, ctx: McpContext): void {
+	registerMcpTool(server, ctx, {
+		name: 'validate_story',
+		annotations: READ_ONLY_TOOL,
+		title: 'Validate Story',
+		description: VALIDATE_STORY_DESCRIPTION,
+		inputSchema: {
+			story_id: z
+				.string()
+				.optional()
+				.describe('Custom story UUID whose draft the files change. Omit to check a new story.'),
+			files: z
+				.array(
+					z.object({
+						path: z.string().describe('Path relative to the story root, e.g. "app.jsx".'),
+						content: z.string().describe('Full file content.'),
+					}),
+				)
+				.min(1)
+				.describe('The whole app for a new story, or the files to add or overwrite in the draft.'),
+			delete_paths: z.array(z.string()).optional().describe('With `story_id`: paths of files to remove.'),
+		},
+		outputSchema: {
+			buildErrors: z.array(z.string()).describe('Why publishing would fail. Empty when the app builds.'),
+			queryIdWarnings: z
+				.array(z.string())
+				.describe('Charts, tables and KPIs no query is tied to, so users could not view their SQL.'),
+		},
+		errorMessage: validationErrorMessage,
+		handler: async ({ story_id, files, delete_paths }) => {
+			const story = story_id ? await resolveCustomStory(story_id, ctx) : null;
+			if (story_id && !story) {
+				return errorResult(`Custom story not found: ${story_id}`);
+			}
+			if (!story && delete_paths?.length) {
+				return errorResult('`delete_paths` needs the `story_id` of the draft to remove them from.');
+			}
+			const preview = await previewCustomStoryFiles(story?.id ?? null, {
+				files,
+				deletePaths: delete_paths ?? [],
+			});
+			const [build, blockedImages] = await Promise.all([
+				buildStoryApp(preview),
+				findBlockedImages(story?.id ?? null, preview, ctx.projectId),
+			]);
+			return jsonToolResult({
+				buildErrors: [
+					...(build.ok ? [] : build.errors),
+					...(blockedImages.length > 0 ? [describeBlockedStoryImages(blockedImages)] : []),
+				],
+				queryIdWarnings: findVisualsWithoutQuery(preview),
+			});
+		},
+	});
+}
 
 export async function createCustomStoryForMcp(
 	input: {
@@ -269,12 +337,7 @@ async function publishResult(
 	liveInput: StoryLiveInput | undefined,
 ): Promise<ToolResult> {
 	const draft = await storyFileQueries.listDraftFiles(story.id);
-	const queryData = await getStoredCustomStoryQueryDataByStoryId(story.id, [...extractCustomStoryQueryIds(draft)]);
-	const blockedImages = await findBlockedStoryImageSources(
-		ctx.projectId,
-		draft.map((file) => file.content),
-		queryData,
-	);
+	const blockedImages = await findBlockedImages(story.id, draft, ctx.projectId);
 	if (blockedImages.length > 0) {
 		return errorResult(`"${story.title}" was not published. ${describeBlockedStoryImages(blockedImages)}`);
 	}
@@ -301,6 +364,30 @@ async function publishResult(
 		...warnings,
 		...live,
 	});
+}
+
+/** A story's own saved rows can name images too; a new story has none yet, so only its code is read. */
+async function findBlockedImages(
+	storyId: string | null,
+	files: { content: string }[],
+	projectId: string,
+): Promise<string[]> {
+	const queryData = storyId
+		? await getStoredCustomStoryQueryDataByStoryId(storyId, [...extractCustomStoryQueryIds(files)])
+		: {};
+	return findBlockedStoryImageSources(
+		projectId,
+		files.map((file) => file.content),
+		queryData,
+	);
+}
+
+function validationErrorMessage(error: unknown): string {
+	const isWrittenForTheAgent =
+		error instanceof StoryFileLimitError ||
+		error instanceof InvalidStoryFilePathError ||
+		error instanceof CustomStoryDraftChangeError;
+	return isWrittenForTheAgent ? error.message : 'validate_story failed. Please try again.';
 }
 
 async function draftResult(story: DBStory, liveInput: StoryLiveInput | undefined): Promise<ToolResult> {

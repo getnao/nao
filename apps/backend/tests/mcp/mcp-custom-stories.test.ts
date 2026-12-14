@@ -274,6 +274,52 @@ describe('MCP custom stories through create_story and update_story', () => {
 		expect(result.structuredContent?.queryIdWarnings).toEqual([expect.stringContaining('app.jsx:3: <BarChart>')]);
 	});
 
+	it('validates a new story without saving it', async () => {
+		buildErrors.current = ['app.jsx: Unexpected token'];
+
+		const result = await server.call('validate_story', { files: UNTRACED_APP_FILES });
+
+		expect(result.isError).toBeUndefined();
+		expect(result.structuredContent).toEqual({
+			buildErrors: ['app.jsx: Unexpected token'],
+			queryIdWarnings: [expect.stringContaining('<BarChart>')],
+		});
+		expect(await db.select().from(s.story)).toHaveLength(0);
+	});
+
+	it('validates changes to a draft without writing them', async () => {
+		const created = await server.call('create_story', {
+			format: 'custom',
+			chat_id: 'chat-1',
+			title: 'Checked',
+			files: UNTRACED_APP_FILES,
+		});
+		const storyId = created.structuredContent?.id as string;
+		const draftBefore = await storyFileQueries.listDraftFiles(storyId);
+
+		const result = await server.call('validate_story', {
+			story_id: storyId,
+			files: [{ path: 'data.js', content: 'export const id = 1;' }],
+		});
+
+		expect(result.structuredContent).toEqual({
+			buildErrors: [],
+			queryIdWarnings: [expect.stringContaining('app.jsx:3: <BarChart>')],
+		});
+		expect(await storyFileQueries.listDraftFiles(storyId)).toEqual(draftBefore);
+		expect(await db.select().from(s.storyVersion)).toHaveLength(1);
+	});
+
+	it("refuses to validate another user's story", async () => {
+		await db
+			.insert(s.story)
+			.values({ id: 'story-2', chatId: 'chat-2', slug: 'theirs', title: 'Theirs', format: 'custom' });
+
+		const result = await server.call('validate_story', { story_id: 'story-2', files: APP_FILES });
+
+		expect(result.isError).toBe(true);
+	});
+
 	it('refuses `query_data` for a custom story attached to a chat', async () => {
 		const result = await server.call('create_story', {
 			format: 'custom',
