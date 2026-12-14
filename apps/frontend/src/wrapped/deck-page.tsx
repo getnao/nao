@@ -31,23 +31,16 @@ export function WrappedDeckPage({ member, slide }: WrappedSearch) {
 
 	useDeckMessage(frameRef, 'nao-wrapped:ready', () => setReadyVersion((version) => version + 1));
 	useDeckMessage(frameRef, 'nao-wrapped:close', close);
-	useEffect(() => {
-		// The deck sends Escape itself once it has focus; this covers the moments the page has it.
-		const onKeyDown = (event: KeyboardEvent) => event.key === 'Escape' && close();
-		window.addEventListener('keydown', onKeyDown);
-		return () => window.removeEventListener('keydown', onKeyDown);
-	}, [close]);
+	useCloseOnEscape(close);
 
 	useEffect(() => {
-		// Whoever opened their Wrapped needs no more invitation to.
 		if (!member) {
 			wrappedNudgeSeenStorage.set(true);
 		}
 	}, [member]);
 
 	const summaryData = summary.data;
-	// The deck takes the first one it is sent: after an organization switch, wait for the refetch, not the cached deck.
-	const deckData = deck.isFetching ? undefined : deck.data;
+	const deckData = settledData(deck);
 	const initialDeck = useMemo(
 		() => (deckData && summaryData && !deckData.summary ? { ...deckData, summary: summaryData } : deckData),
 		[deckData, summaryData],
@@ -205,4 +198,18 @@ function useDeckMessage(frameRef: React.RefObject<HTMLIFrameElement | null>, typ
 		window.addEventListener('message', listener);
 		return () => window.removeEventListener('message', listener);
 	}, [frameRef, type]);
+}
+
+/** The deck sends Escape itself once it has focus; this covers the moments the page has it. */
+function useCloseOnEscape(close: () => void) {
+	useEffect(() => {
+		const onKeyDown = (event: KeyboardEvent) => event.key === 'Escape' && close();
+		window.addEventListener('keydown', onKeyDown);
+		return () => window.removeEventListener('keydown', onKeyDown);
+	}, [close]);
+}
+
+/** The deck keeps the first deck it is sent, so after an organization switch it waits for the refetch, not the cached one. */
+function settledData<T>(query: { isFetching: boolean; data: T | undefined }): T | undefined {
+	return query.isFetching ? undefined : query.data;
 }
