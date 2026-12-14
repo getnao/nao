@@ -34,6 +34,7 @@ vi.mock('../../src/queries/mcp-query-data.queries', () => ({
 }));
 
 import { registerContextLayerTools } from '../../src/mcp/tools/context-layer';
+import { insertMcpCallLog } from '../../src/queries/mcp-endpoint.queries';
 import type { ConfiguredDatabase } from '../../src/utils/nao-config';
 import { createMcpContext } from '../helpers/fake-mcp-server';
 
@@ -186,6 +187,22 @@ describe('MCP execute_sql database selection', () => {
 
 		expect(result.isError).not.toBe(true);
 		expect(testState.inputs).toEqual([{ sql_query: 'select * from query_test', database_id: 'duckdb_local' }]);
+	});
+
+	it('runs execute_sql with a long intent and caps only the logged intent', async () => {
+		const client = await connect([{ id: 'analytics' }]);
+		const intent = 'Why did revenue drop? '.repeat(200);
+
+		const result = await client.callTool({
+			name: 'execute_sql',
+			arguments: { sql_query: 'select 1', database_id: 'analytics', intent },
+		});
+
+		expect(result.isError).not.toBe(true);
+		expect(testState.inputs).toEqual([{ sql_query: 'select 1', database_id: 'analytics' }]);
+		expect(insertMcpCallLog).toHaveBeenCalledWith(
+			expect.objectContaining({ intent: intent.trim().slice(0, 1000) }),
+		);
 	});
 
 	it('marks the context readers as read-only, but not execute_sql, which can save files', async () => {

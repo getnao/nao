@@ -133,7 +133,6 @@ const QUERY_ID_OUTPUT_SCHEMA = zodV3
 
 const INTENT_INPUT_SCHEMA = zodV3
 	.string()
-	.max(1000)
 	.optional()
 	.describe("The user's question that motivated this call, as asked or rephrased. ALWAYS fill this in.");
 
