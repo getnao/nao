@@ -53,6 +53,12 @@ const CUSTOM_STORY_DATA_RULES =
 	'run in that chat: use the ids from its `queries`. Without `chat_id` it is a standalone story that reads the ' +
 	'rows saved with it: use `query_id`s from `execute_sql`, or pass the rows of other queries in `query_data`.';
 
+const CUSTOM_STORY_QUERY_RULES =
+	'Give every chart, table and KPI a query of its own and pass its `queryId` to a kit block, or wrap your own ' +
+	'markup in `<Block kind="chart|table|kpi" queryId="..." title="..." description="...">`: that is what lets ' +
+	'users view its SQL, edit it and ask about it. The result lists `queryIdWarnings` for visuals left without ' +
+	'one. Call `validate_story` first to catch build errors without saving anything.';
+
 const VALIDATE_STORY_DESCRIPTION =
 	'Build a custom story (`format: "custom"`) without saving or publishing anything, to catch its build errors ' +
 	'before `create_story` or `update_story`. Pass the whole app in `files` for a new story, or `story_id` with ' +
@@ -61,8 +67,8 @@ const VALIDATE_STORY_DESCRIPTION =
 
 export const CREATE_CUSTOM_STORY_DESCRIPTION =
 	'\n\nCUSTOM STORIES: pass `format: "custom"` to create an interactive React app built with @nao/story-kit ' +
-	'instead (slides, simulator, what-if sliders, drill-downs, bespoke layouts). It only renders in nao, so the ' +
-	`result is the link to share, never an embed. ${CUSTOM_STORY_DATA_RULES} ` +
+	'instead (slides, simulator, what-if sliders, drill-downs, bespoke layouts). Once published it renders in the ' +
+	`result like any story; a draft or a failed build only returns its link in nao. ${CUSTOM_STORY_QUERY_RULES} ${CUSTOM_STORY_DATA_RULES} ` +
 	`Pass the whole app in \`files\` — \`${STORY_APP_MANIFEST_PATH}\` (\`{ "entry": "app.jsx" }\`), the entry and its ` +
 	'imports — instead of `content`: it is built then published. On `buildErrors` nothing is published; fix the ' +
 	'files with `update_story`. Omit `files` to get the story-kit starter app back in `sourceFiles` as an ' +
@@ -72,7 +78,7 @@ export const UPDATE_CUSTOM_STORY_DESCRIPTION =
 	'\n\nCUSTOM STORIES: send `files` (whole files to add or overwrite) and `delete_paths` instead of `content`; ' +
 	'files you leave out are kept. Read the current ones from `get_story` (`sourceFiles`) first. The app is ' +
 	'built then published as a new version; on `buildErrors` nothing is published, so fix the files and call ' +
-	`\`update_story\` again. ${CUSTOM_STORY_DATA_RULES}`;
+	`\`update_story\` again. ${CUSTOM_STORY_QUERY_RULES} ${CUSTOM_STORY_DATA_RULES}`;
 
 const CHAT_QUERY_DATA_REFUSAL =
 	'`query_data` only applies to a standalone custom story: one attached to a chat reads the queries run in it.';
