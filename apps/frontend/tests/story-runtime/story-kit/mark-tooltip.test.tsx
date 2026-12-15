@@ -149,13 +149,16 @@ describe('MarkTooltip', () => {
 		expect(isOpen()).toBe(false);
 	});
 
-	it('closes with a mark that leaves the page', () => {
+	it('closes with a mark that leaves the page, and stops following the pointer once none is left', () => {
 		const { unmount } = renderMarks({ first: { x: 100, y: 200 } });
 		hover({ x: 100, y: 200 });
+		const findElement = vi.spyOn(document, 'elementFromPoint');
 
 		unmount();
+		movePointer({ x: 100, y: 200 });
 
 		expect(isOpen()).toBe(false);
+		expect(findElement).not.toHaveBeenCalled();
 	});
 });
 

@@ -20,11 +20,12 @@ let shown: { mark: Element; showCard: ShowCard } | null = null;
 let isOpen = false;
 let side: Side = 'above';
 let timer: ReturnType<typeof setTimeout> | undefined;
+let stopListening: (() => void) | undefined;
 
 /** `showCard` gets the mark to draw the card for, then null once another mark took over or the card faded out. */
 export function registerMark(id: string, showCard: ShowCard): () => void {
 	if (marks.size === 0) {
-		listenToPointer();
+		stopListening = listenToPointer();
 	}
 	marks.set(id, showCard);
 	return () => {
@@ -32,6 +33,9 @@ export function registerMark(id: string, showCard: ShowCard): () => void {
 		if (shown?.showCard === showCard) {
 			fadeOut();
 			shown = null;
+		}
+		if (marks.size === 0) {
+			stopListening?.();
 		}
 	};
 }
@@ -76,13 +80,16 @@ function keepInside(position: number, end: number): number {
 	return Math.max(GAP_TO_EDGE, Math.min(position, end - GAP_TO_EDGE));
 }
 
-function listenToPointer() {
-	document.addEventListener('pointermove', followPointer);
-	document.addEventListener('pointerdown', followPointer);
-	document.addEventListener('focusin', followFocus);
-	document.addEventListener('focusout', closeSoon);
-	document.addEventListener('scroll', fadeOut, { capture: true, passive: true });
-	document.documentElement.addEventListener('mouseleave', closeSoon);
+function listenToPointer(): () => void {
+	const listening = new AbortController();
+	const { signal } = listening;
+	document.addEventListener('pointermove', followPointer, { signal });
+	document.addEventListener('pointerdown', followPointer, { signal });
+	document.addEventListener('focusin', followFocus, { signal });
+	document.addEventListener('focusout', closeSoon, { signal });
+	document.addEventListener('scroll', fadeOut, { signal, capture: true, passive: true });
+	document.documentElement.addEventListener('mouseleave', closeSoon, { signal });
+	return () => listening.abort();
 }
 
 function followPointer({ clientX, clientY }: PointerEvent) {

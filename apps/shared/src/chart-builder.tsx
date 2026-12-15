@@ -69,8 +69,6 @@ import { partAttributes, type StoryBlockPart } from './story-parts';
 import type * as displayChart from './tools/display-chart';
 import { capitalizeWords } from './utils';
 
-export { DEFAULT_COLORS };
-
 const CHART_LABEL_FONT_SIZE = 12;
 const AXIS_TICK = { fontSize: CHART_LABEL_FONT_SIZE, fontFamily: CHART_FONT_STACK };
 const AXIS_TICK_PART = partAttributes({ kind: 'axis-tick' });

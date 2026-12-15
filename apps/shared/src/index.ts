@@ -5,6 +5,7 @@ export * from './attachments';
 export * from './background-models';
 export * from './chart-block';
 export * from './chart-builder';
+export { DEFAULT_COLORS } from './chart-types';
 export * from './chart-data-labels';
 export * from './chart-domain';
 export * from './chart-fonts';
