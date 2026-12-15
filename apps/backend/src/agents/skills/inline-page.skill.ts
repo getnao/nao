@@ -37,7 +37,7 @@ const DESIGN_GUIDE = `An inline page is a figure inside your reply, not a small 
 - Findings, caveats and method go in your reply, never in the page.
 - Build the least that answers the question: one main visual, with up to four KpiCards above it when totals matter. Put KPIs in a row with \`display: flex; flexWrap: wrap; gap: "12px 40px"\`.
 - Keep 24px between sections and 8px inside one. Content sets the height: no 100vh, no height: 100%.
-- The page is 320 to ${INLINE_PAGE_WIDTH}px wide: use fluid widths and let rows wrap. Give charts a fixed height in px, 220 to 280 for the main one.
+- The page is 320 to ${INLINE_PAGE_WIDTH}px wide: use fluid widths and let rows wrap. Never make part of the page scroll and never set a min-width: when a visual does not fit 320px, show less of it (fewer columns, months instead of weeks, smaller cells). Give charts a fixed height in px, 220 to 280 for the main one.
 
 ## Text
 

@@ -151,6 +151,22 @@ describe.skipIf(!isChromeAvailable)('rendering a story screenshot', () => {
 		]);
 	});
 
+	it.each([
+		{ scroller: 'a scroll area of the page', className: 'calendar', overflows: true },
+		{ scroller: 'a story-kit table', className: 'nao-table-display__scroll', overflows: false },
+	])('tells whether $scroller scrolls sideways', async ({ className, overflows }) => {
+		const screenshot = await renderStoryScreenshot(
+			readyPage(
+				`<div class="${className}" style="overflow-x: auto"><div style="min-width: 560px">content</div></div>`,
+			),
+			{ width: 696, height: 200 },
+			[],
+			{ type: 'jpeg', maxHeight: 900, measuredWidths: [320, 696] },
+		);
+
+		expect(screenshot.measures.map((measure) => measure.overflows)).toEqual([overflows, false]);
+	});
+
 	it('is broken when the app never finishes mounting', { timeout: 60_000 }, async () => {
 		const screenshot = await renderStoryScreenshot('<html><body><p>loading</p></body></html>', VIEWPORT, []);
 

@@ -104,7 +104,14 @@ async function measureAtWidths(page: Page, widths: number[], height: number): Pr
 			await page.evaluate(() => ({
 				width: innerWidth,
 				height: Math.ceil(document.documentElement.getBoundingClientRect().height),
-				overflows: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+				overflows:
+					document.documentElement.scrollWidth > document.documentElement.clientWidth ||
+					[...document.body.querySelectorAll('*')].some(
+						(element) =>
+							element.scrollWidth > element.clientWidth &&
+							/auto|scroll/.test(getComputedStyle(element).overflowX) &&
+							![...element.classList].some((name) => name.startsWith('nao-')),
+					),
 			})),
 		);
 	}

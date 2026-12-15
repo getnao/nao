@@ -131,7 +131,7 @@ describe('previewInlinePage', () => {
 
 		const output = await previewInlinePage(PAGE, createToolContext(), { withScreenshot: false });
 
-		expect(output.errors).toEqual([expect.stringMatching(/wider than the conversation at 320px:/)]);
+		expect(output.errors).toEqual([expect.stringMatching(/scrolls sideways, at 320px:/)]);
 	});
 
 	it('lets a page that builds be shown when it cannot be rendered headless', async () => {
