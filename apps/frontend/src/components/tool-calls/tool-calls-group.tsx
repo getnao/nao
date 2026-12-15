@@ -10,7 +10,7 @@ import { AssistantReasoning } from '@/components/chat-messages/assistant-reasoni
 import { StoryStatus } from '@/components/tool-calls/story-status';
 import { useChatView } from '@/contexts/chat-view';
 import { ToolGroupProvider } from '@/contexts/tool-group';
-import { isReasoningPart, isStoryToolPart } from '@/lib/ai';
+import { isFailedToolPart, isReasoningPart, isStoryToolPart } from '@/lib/ai';
 import { groupMcpToolCalls } from '@/lib/mcp';
 import { cn } from '@/lib/utils';
 import { useToolGroupSummaryTitle } from '@/hooks/use-tool-group-summary-title';
@@ -29,7 +29,7 @@ interface Props {
 
 export const ToolCallsGroup = memo(({ parts, isSettled, settledTitle, workingLabel, isExpandable = true }: Props) => {
 	const isLoading = !isSettled;
-	const hasError = parts.some((p) => !isReasoningPart(p) && p.state === 'output-error');
+	const hasError = parts.some(isFailedToolPart);
 	const { expandOnError } = useChatView();
 	const [isExpanded, setIsExpanded] = useState(expandOnError && hasError);
 

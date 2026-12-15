@@ -109,6 +109,14 @@ export const isStoryToolPart = (part: GroupedMessagePart): part is UIToolPart<'s
 	return part.type === 'tool-story';
 };
 
+/** Story tools report an ordinary failure in their output rather than as a tool error. */
+export const isFailedToolPart = (part: GroupablePart): boolean => {
+	if (isReasoningPart(part)) {
+		return false;
+	}
+	return part.state === 'output-error' || (isStoryToolPart(part) && !!part.output?.error);
+};
+
 /** Claude returns the note it writes before a tool call as a reasoning part; the backend tags it so it counts as readable content. */
 export const isProgressUpdatePart = (part: UIMessagePart): part is ReasoningUIPart => {
 	return isReasoningPart(part) && part.providerMetadata?.anthropic?.progressUpdate === true;

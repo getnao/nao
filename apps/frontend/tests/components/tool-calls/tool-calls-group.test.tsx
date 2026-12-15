@@ -101,6 +101,26 @@ describe('ToolCallsGroup', () => {
 		expect(screen.getByText('tool call read-1')).toBeTruthy();
 	});
 
+	it('opens on a folded story action that failed and counts it as an error', () => {
+		const failedStory = {
+			type: 'tool-story',
+			toolCallId: 'story-1',
+			state: 'output-available',
+			input: { action: 'create', id: 'revenue' },
+			output: { success: false, id: 'revenue', version: 0, error: '"code" and "title" are required' },
+		} as unknown as GroupablePart;
+		render(
+			<ChatViewProvider expandOnError>
+				<AssistantMessageProvider isSettled>
+					<ToolCallsGroup parts={[failedStory]} isSettled settledTitle='Worked for 4s' />
+				</AssistantMessageProvider>
+			</ChatViewProvider>,
+		);
+
+		expect(screen.getByText('Worked for 4s (1 error)')).toBeTruthy();
+		expect(screen.getByText('Could not create story')).toBeTruthy();
+	});
+
 	it('shows only the title when it cannot be expanded', () => {
 		render(<ToolCallsGroup parts={[FAILED_READ]} isSettled settledTitle='Worked for 4s' isExpandable={false} />);
 
