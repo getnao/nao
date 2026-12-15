@@ -724,6 +724,7 @@ function go(i) {
   i = clamp(i, 0, SLIDES.length - 1);
   if (i === cur && !inEditorial()) return;
   const prev = SLIDES[cur], s = SLIDES[i];
+  if (i !== cur && window.parent !== window) window.parent.postMessage({ type: "nao-wrapped:slide", id: s.id, index: i, count: SLIDES.length }, location.origin);
   if (prev) { const pe = prev.el; pe.classList.remove("active"); setTimeout(() => pe.classList.contains("active") || pe.classList.remove("in", "outro"), 600);
               pe.querySelectorAll("video").forEach(v => v.pause()); }
   cur = i;

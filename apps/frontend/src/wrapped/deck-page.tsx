@@ -3,6 +3,7 @@ import { useCanGoBack, useNavigate, useRouter } from '@tanstack/react-router';
 import { ArrowLeft } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Spinner } from '@/components/ui/spinner';
+import { usePostHog } from '@/contexts/posthog.provider';
 import { brandingAssetUrl, useBranding } from '@/hooks/use-branding';
 import { wrappedNudgeSeenStorage } from '@/wrapped/utils';
 import { trpc } from '@/main';
@@ -32,6 +33,7 @@ export function WrappedDeckPage({ member, slide }: WrappedSearch) {
 	useDeckMessage(frameRef, 'nao-wrapped:ready', () => setReadyVersion((version) => version + 1));
 	useDeckMessage(frameRef, 'nao-wrapped:close', close);
 	useCloseOnEscape(close);
+	useDeckTracking(frameRef, !!member);
 
 	useEffect(() => {
 		if (!member) {
@@ -181,7 +183,35 @@ function useClose() {
 	}, [canGoBack, router, navigate]);
 }
 
-function useDeckMessage(frameRef: React.RefObject<HTMLIFrameElement | null>, type: string, onMessage: () => void) {
+/** Counts the opens and the slides seen in PostHog; `as_admin` marks an admin watching a member's Wrapped. */
+function useDeckTracking(frameRef: React.RefObject<HTMLIFrameElement | null>, isAdminView: boolean) {
+	const posthog = usePostHog();
+
+	useEffect(() => {
+		posthog?.capture('wrapped_opened', { as_admin: isAdminView });
+	}, [posthog, isAdminView]);
+
+	useDeckMessage(frameRef, 'nao-wrapped:slide', (slide: DeckSlideMessage) => {
+		posthog?.capture('wrapped_slide_viewed', {
+			slide_id: slide.id,
+			slide_index: slide.index,
+			slide_count: slide.count,
+			as_admin: isAdminView,
+		});
+	});
+}
+
+interface DeckSlideMessage {
+	id: string;
+	index: number;
+	count: number;
+}
+
+function useDeckMessage<T>(
+	frameRef: React.RefObject<HTMLIFrameElement | null>,
+	type: string,
+	onMessage: (data: T) => void,
+) {
 	const handlerRef = useRef(onMessage);
 	handlerRef.current = onMessage;
 
@@ -192,7 +222,7 @@ function useDeckMessage(frameRef: React.RefObject<HTMLIFrameElement | null>, typ
 				event.source === frameRef.current?.contentWindow &&
 				event.data?.type === type
 			) {
-				handlerRef.current();
+				handlerRef.current(event.data);
 			}
 		};
 		window.addEventListener('message', listener);
