@@ -90,7 +90,7 @@ describe('discoverTests', () => {
 		);
 		const legacy = parseTestContent(
 			'legacy.yml',
-			'prompt: Revenue\nsql: select 1\ndatabase: warehouse\nassertions:\n  - type: tool_call\n    tool: execute_sql',
+			'prompt: Revenue\nsql: select 1\ndatabase: warehouse\nassertions:\n  - type: tool_call\n    tool: execute_sql\n    match: subset',
 		);
 
 		expect(checked).toMatchObject({
@@ -104,7 +104,7 @@ describe('discoverTests', () => {
 			sql: 'select 1',
 			databaseId: 'warehouse',
 			dataCheckId: null,
-			assertions: [{ type: 'tool_call', tool: 'execute_sql', min_count: 1 }],
+			assertions: [{ type: 'tool_call', tool: 'execute_sql', match: 'subset', min_count: 1 }],
 			judges: [],
 		});
 	});
