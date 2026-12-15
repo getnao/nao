@@ -1,10 +1,7 @@
-import { STORY_QUERY_ACCESS_DENIED_MESSAGE } from '@nao/shared/story-app';
+import { STORY_OFFLINE_QUERY_MESSAGE, STORY_QUERY_ACCESS_DENIED_MESSAGE } from '@nao/shared/story-app';
 import { hasStoryQueryInputs, storyQueryRequestKey } from '@nao/shared/story-query-inputs';
 import type { StoryExportData, StoryQueryResult } from '@nao/shared/story-app';
 import type { StoryQueryInputs } from '@nao/shared/story-query-inputs';
-
-const OFFLINE_QUERY_MESSAGE =
-	'This copy of the story only holds the rows it was saved with: open it in nao to filter or query them.';
 
 export function readExportedQueryData(
 	data: StoryExportData,
@@ -22,7 +19,7 @@ export function readExportedQueryData(
 
 export function readExportedRequest(data: StoryExportData, requestKey: string): Promise<StoryQueryResult> {
 	const result = data.requests?.[requestKey];
-	return result ? Promise.resolve(result) : Promise.reject(new Error(OFFLINE_QUERY_MESSAGE));
+	return result ? Promise.resolve(result) : Promise.reject(new Error(STORY_OFFLINE_QUERY_MESSAGE));
 }
 
 function readExportedQuery(data: StoryExportData, queryId: string): Promise<StoryQueryResult> {

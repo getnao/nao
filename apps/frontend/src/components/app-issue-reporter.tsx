@@ -1,7 +1,7 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useMatches } from '@tanstack/react-router';
 import { domToJpeg } from 'modern-screenshot';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -20,6 +20,7 @@ import { useKeyboardShortcuts } from '@/hooks/use-keyboard-shortcuts';
 import { trpc } from '@/main';
 
 const FIX_AUTO_MENTION = /\bfix[\s-]?auto\b/i;
+const CLOSE_DELAY_AFTER_CREATED_MS = 2000;
 
 export function AppIssueReporter() {
 	const config = useQuery(trpc.system.getPublicConfig.queryOptions());
@@ -40,6 +41,7 @@ export function AppIssueReporter() {
 	};
 
 	useKeyboardShortcuts({ 'report-issue': enabled ? openReporter : undefined });
+	useCloseOnceCreated({ open, report, setOpen });
 
 	if (!enabled) {
 		return null;
@@ -60,6 +62,32 @@ type Screenshot = string | null | undefined;
 
 function useReportAppIssue() {
 	return useMutation(trpc.system.reportAppIssue.mutationOptions());
+}
+
+function useCloseOnceCreated({
+	open,
+	report,
+	setOpen,
+}: {
+	open: boolean;
+	report: ReportAppIssue;
+	setOpen: (open: boolean) => void;
+}) {
+	const { data: createdIssue, reset } = report;
+
+	useEffect(() => {
+		if (!createdIssue) {
+			return;
+		}
+		if (!open) {
+			reset();
+			return;
+		}
+		const timeout = setTimeout(() => {
+			setOpen(false);
+		}, CLOSE_DELAY_AFTER_CREATED_MS);
+		return () => clearTimeout(timeout);
+	}, [open, createdIssue, reset, setOpen]);
 }
 
 /**

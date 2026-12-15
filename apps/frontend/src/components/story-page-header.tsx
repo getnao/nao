@@ -1,3 +1,5 @@
+import { redactSecrets } from '@nao/shared/secret-redaction';
+import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
 	Activity,
 	CircleAlert,
@@ -11,7 +13,7 @@ import {
 	RotateCcw,
 	Save,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import type { StoryViewMode } from '@/components/side-panel/story-viewer.types';
 import type { StoryDownloadOptions } from '@/components/story-download';
@@ -21,6 +23,7 @@ import type {
 } from '@/components/custom-story/custom-story-view-mode';
 import type { StoryChatControls } from '@/components/story-chat-button';
 import type { StoryVersionEntry } from '@/components/story-version-nav';
+import { FixInChatButton } from '@/components/fix-in-chat-button';
 import {
 	CustomStoryUnsavedFilesBar,
 	CustomStoryViewModeToggle,
@@ -55,7 +58,14 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { useMovableStory } from '@/hooks/use-movable-story';
 import { useTimeAgo } from '@/hooks/use-time-ago';
 import { cn } from '@/lib/utils';
+import { trpc } from '@/main';
 import { requestAsk } from '@/stores/ask-bar';
+
+const AUTO_FIX_POLL_INTERVAL_MS = 5_000;
+const FAILED_STORY_POLL_INTERVAL_MS = 30_000;
+const REFRESH_BANNER_CLASS_NAME =
+	'flex items-center gap-2 border-b border-amber-500/30 bg-amber-500/5 px-4 py-2 text-xs md:px-6';
+const REFRESH_BANNER_ICON_CLASS_NAME = 'size-3.5 shrink-0 text-amber-600 dark:text-amber-500';
 
 interface LiveControls {
 	isLive: boolean;
@@ -215,8 +225,13 @@ export function StoryPageHeader({
 				</div>
 			</header>
 
-			{live?.lastRefreshFailure && (
-				<StoryRefreshFailureBanner failure={live.lastRefreshFailure} isRetrying={live.isRefreshing} />
+			{live && (
+				<StoryRefreshStatusBanner
+					storyId={storyId}
+					failure={live.lastRefreshFailure}
+					isRetrying={live.isRefreshing}
+					hasUnsavedEdits={hasUnsavedViewEdits(viewModeControls)}
+				/>
 			)}
 			<StorySubHeader viewModeControls={viewModeControls} versionControls={versionControls} />
 			{movableStory && isFolderPickerOpen && (
@@ -324,6 +339,16 @@ function ViewModeToggle({ controls }: { controls: ViewModeControls }) {
 			</Button>
 		</div>
 	);
+}
+
+function hasUnsavedViewEdits(viewModeControls: ViewModeControls | undefined): boolean {
+	if (!viewModeControls) {
+		return false;
+	}
+	if (isCustomStoryViewModeControls(viewModeControls)) {
+		return (viewModeControls.unsavedFiles?.count ?? 0) > 0;
+	}
+	return viewModeControls.isCodeDirty ?? false;
 }
 
 function StorySubHeader({
@@ -572,35 +597,106 @@ export function LiveStoryTimestamp({ cachedAt }: { cachedAt: string | Date }) {
 	);
 }
 
-export function StoryRefreshFailureBanner({
+export function StoryRefreshStatusBanner({
+	storyId,
 	failure,
 	isRetrying = false,
+	hasUnsavedEdits = false,
 }: {
-	failure: StoryRefreshFailure;
+	storyId?: string | null;
+	failure?: StoryRefreshFailure | null;
 	isRetrying?: boolean;
+	hasUnsavedEdits?: boolean;
 }) {
+	const autoFix = useStoryAutoFixStatus(storyId, failure ? new Date(failure.failedAt).getTime() : null);
+	useRefetchWhenAutoFixEnds(autoFix, hasUnsavedEdits);
+
+	if (autoFix && !isRetrying) {
+		return (
+			<div role='status' className={REFRESH_BANNER_CLASS_NAME}>
+				<Loader2 className={cn(REFRESH_BANNER_ICON_CLASS_NAME, 'animate-spin')} />
+				<span className='min-w-0 flex-1 font-medium'>
+					{autoFix === 'fixing'
+						? 'Story refresh failed. nao is fixing it…'
+						: 'Story refresh failed. nao will start fixing it shortly…'}
+				</span>
+			</div>
+		);
+	}
+	return failure ? <StoryRefreshFailureBanner failure={failure} isRetrying={isRetrying} /> : null;
+}
+
+function StoryRefreshFailureBanner({ failure, isRetrying }: { failure: StoryRefreshFailure; isRetrying: boolean }) {
 	const failedAt = new Date(failure.failedAt);
 	const timeAgo = useTimeAgo(failedAt.getTime());
 
 	return (
-		<div
-			role={isRetrying ? 'status' : 'alert'}
-			className='flex items-start gap-2 border-b bg-destructive/10 px-4 py-2 text-xs text-destructive md:px-6'
-		>
+		<div role={isRetrying ? 'status' : 'alert'} className={REFRESH_BANNER_CLASS_NAME}>
 			{isRetrying ? (
-				<Loader2 className='mt-0.5 size-3.5 shrink-0 animate-spin' />
+				<Loader2 className={cn(REFRESH_BANNER_ICON_CLASS_NAME, 'animate-spin')} />
 			) : (
-				<CircleAlert className='mt-0.5 size-3.5 shrink-0' />
+				<CircleAlert className={REFRESH_BANNER_ICON_CLASS_NAME} />
 			)}
-			<div className='min-w-0'>
-				<span className='font-medium'>
-					{isRetrying ? 'Retrying story refresh… Last attempt failed:' : 'Story refresh failed.'}
-				</span>{' '}
-				<span className='break-words'>{failure.errorMessage}</span>
+			<div className='min-w-0 flex-1'>
+				<span className='font-medium' title={failure.errorMessage}>
+					{isRetrying ? 'Retrying story refresh…' : 'Story refresh failed.'}
+				</span>
 				<span className='ml-1 opacity-70' title={failedAt.toLocaleString()}>
 					{timeAgo.humanReadable}
 				</span>
 			</div>
+			{!isRetrying && (
+				<FixInChatButton
+					message={redactSecrets(
+						`The story's latest data refresh failed:\n\n${failure.errorMessage}\n\nPlease check the story, fix the failing query, and refresh it again.`,
+					)}
+					className='h-7 shrink-0 gap-1.5 rounded-full'
+				/>
+			)}
 		</div>
 	);
+}
+
+/**
+ * A fix keeps running after its new version hides the failure, so the status is read whatever the page shows.
+ * A shown failure can still queue a fix, after a later scheduled retry fails too, so it is checked again meanwhile.
+ */
+function useStoryAutoFixStatus(storyId: string | null | undefined, failedAt: number | null) {
+	const { data, refetch } = useQuery({
+		...trpc.story.getAutoFixStatus.queryOptions(storyId ? { storyId } : skipToken),
+		refetchInterval: (query) =>
+			query.state.data ? AUTO_FIX_POLL_INTERVAL_MS : failedAt !== null ? FAILED_STORY_POLL_INTERVAL_MS : false,
+	});
+	const seenFailedAtRef = useRef(failedAt);
+	useEffect(() => {
+		if (failedAt === seenFailedAtRef.current) {
+			return;
+		}
+		seenFailedAtRef.current = failedAt;
+		if (failedAt !== null && storyId) {
+			void refetch();
+		}
+	}, [failedAt, storyId, refetch]);
+	return data ?? null;
+}
+
+/**
+ * The fix saved a new version and refreshed the story outside this page, so every query it shows may be stale.
+ * The reload waits for unsaved edits to be saved or discarded: it would move the page to the new version and drop them.
+ */
+function useRefetchWhenAutoFixEnds(autoFix: string | null, hasUnsavedEdits: boolean) {
+	const queryClient = useQueryClient();
+	const isRunning = Boolean(autoFix);
+	const wasRunningRef = useRef(isRunning);
+	const isRefetchPendingRef = useRef(false);
+	useEffect(() => {
+		if (wasRunningRef.current && !isRunning) {
+			isRefetchPendingRef.current = true;
+		}
+		wasRunningRef.current = isRunning;
+		if (isRefetchPendingRef.current && !hasUnsavedEdits) {
+			isRefetchPendingRef.current = false;
+			void queryClient.invalidateQueries();
+		}
+	}, [hasUnsavedEdits, isRunning, queryClient]);
 }

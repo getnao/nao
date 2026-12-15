@@ -8,6 +8,12 @@ import { AppIssueReporter } from '@/components/app-issue-reporter';
 
 const mocks = vi.hoisted(() => ({
 	domToJpeg: vi.fn(),
+	mutation: {
+		data: undefined as { number: number; url: string } | undefined,
+		isPending: false,
+		reset: vi.fn(),
+		mutate: vi.fn(),
+	},
 }));
 
 vi.mock('modern-screenshot', () => ({ domToJpeg: mocks.domToJpeg }));
@@ -17,7 +23,7 @@ vi.mock('@tanstack/react-query', () => ({
 		queryKey[0] === 'public-config'
 			? { data: { appIssueReporterEnabled: true }, isPending: false }
 			: { data: { connected: true }, isPending: false },
-	useMutation: () => ({ isPending: false, reset: vi.fn(), mutate: vi.fn() }),
+	useMutation: () => mocks.mutation,
 }));
 
 vi.mock('@tanstack/react-router', () => ({
@@ -45,6 +51,7 @@ let animationFrames: FrameRequestCallback[] = [];
 beforeEach(() => {
 	vi.useFakeTimers({ toFake: ['setTimeout'] });
 	animationFrames = [];
+	mocks.mutation.data = undefined;
 	stubResizeObserver();
 	vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => animationFrames.push(callback));
 	mocks.domToJpeg.mockResolvedValue('data:image/jpeg;base64,c2NyZWVu');
@@ -78,4 +85,33 @@ it('opens the dialog before capturing the page, which waits for the dialog to be
 	});
 	expect(mocks.domToJpeg).toHaveBeenCalledWith(document.getElementById('app'), expect.anything());
 	expect(screen.getByRole('img', { name: 'Page screenshot' })).toBeTruthy();
+});
+
+const createdIssue = { number: 3095, url: 'https://github.com/getnao/nao/issues/3095' };
+
+it('closes the dialog and resets the report 2 seconds after the issue is created', () => {
+	const { rerender } = render(<AppIssueReporter />);
+	fireEvent.keyDown(document.body, { key: 'i', ctrlKey: true });
+	expect(screen.getByText('Report an issue')).toBeTruthy();
+
+	mocks.mutation.data = createdIssue;
+	rerender(<AppIssueReporter />);
+	expect(screen.getByText('Issue #3095 created')).toBeTruthy();
+
+	act(() => vi.advanceTimersByTime(1999));
+	expect(screen.getByRole('dialog')).toBeTruthy();
+	expect(mocks.mutation.reset).not.toHaveBeenCalled();
+
+	act(() => vi.advanceTimersByTime(1));
+	expect(screen.queryByRole('dialog')).toBeNull();
+	expect(mocks.mutation.reset).toHaveBeenCalled();
+});
+
+it('resets an issue created after the dialog was closed, so the next shortcut opens a blank form', () => {
+	const { rerender } = render(<AppIssueReporter />);
+
+	mocks.mutation.data = createdIssue;
+	rerender(<AppIssueReporter />);
+
+	expect(mocks.mutation.reset).toHaveBeenCalled();
 });

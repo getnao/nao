@@ -256,7 +256,7 @@ The OIDC access token must be one Snowflake accepts, so sign-in and Snowflake ha
 
     Allow the **Refresh Token** grant type on the Okta app.
 
-    On nao Cloud, an organization admin does this in **Settings → Organization → Single sign-on (Okta)** instead: set **Issuer URL** to `https://acme.okta.com/oauth2/<authorization-server-id>` and **Additional scopes** to `offline_access session:role-any`. Members then sign in again so nao stores a token with those scopes.
+    On nao Cloud, an organization admin does this in **Settings → Organization → Single sign-on** instead: set **Issuer URL** to `https://acme.okta.com/oauth2/<authorization-server-id>` and **Additional scopes** to `offline_access session:role-any`. Members then sign in again so nao stores a token with those scopes.
 
 3. **Create the security integration in Snowflake**, as an `ACCOUNTADMIN`:
 
@@ -290,6 +290,39 @@ The OIDC access token must be one Snowflake accepts, so sign-in and Snowflake ha
     ```
 
     The configured account (`NAO_SYNC` here) is still used by `nao sync` to read metadata, and to validate queries when `allow_listed_only`, table access or row security rules are on. It never runs chat queries.
+
+### With Microsoft Entra ID
+
+Entra issues an access token for one application at a time, so nao asks for one made for Snowflake. The setup follows Snowflake's [External OAuth guide for Microsoft Entra ID](https://docs.snowflake.com/en/user-guide/oauth-azure):
+
+1. **Register Snowflake as a resource application** (**App registrations** → **New registration**, single tenant). Under **Expose an API**, keep the proposed **Application ID URI**, `api://<snowflake-application-id>`, and add the scope `session:role-any`, or `session:scope:<role>` to pin a single Snowflake role.
+2. **Register nao as a client application** (single tenant, platform **Web**) with a client secret. Under **API permissions**, add the delegated permission for the scope of step 1 and grant admin consent.
+3. **Connect the tenant to nao.**
+
+    On nao Cloud, an organization admin does this in **Settings → Organization → Single sign-on**: choose **Microsoft Entra ID**, enter the **Directory (tenant) ID** and the client application's ID and secret, and set **Additional scopes** to `offline_access api://<snowflake-application-id>/session:role-any`. The same page shows the redirect URI to add to the client application. Members then sign in again so nao stores a token with those scopes.
+
+    On a self-hosted instance, set `AZURE_AD_TOKEN_SCOPE=api://<snowflake-application-id>/session:role-any` next to the other `AZURE_AD_*` variables.
+
+4. **Create the security integration in Snowflake**, as an `ACCOUNTADMIN`:
+
+    ```sql
+    CREATE SECURITY INTEGRATION entra_nao
+      TYPE = EXTERNAL_OAUTH
+      ENABLED = TRUE
+      EXTERNAL_OAUTH_TYPE = AZURE
+      EXTERNAL_OAUTH_ISSUER = 'https://sts.windows.net/<tenant-id>/'
+      EXTERNAL_OAUTH_JWS_KEYS_URL = 'https://login.microsoftonline.com/<tenant-id>/discovery/v2.0/keys'
+      EXTERNAL_OAUTH_AUDIENCE_LIST = ('api://<snowflake-application-id>')
+      EXTERNAL_OAUTH_TOKEN_USER_MAPPING_CLAIM = 'upn'
+      EXTERNAL_OAUTH_SNOWFLAKE_USER_MAPPING_ATTRIBUTE = 'LOGIN_NAME'
+      EXTERNAL_OAUTH_ANY_ROLE_MODE = 'ENABLE';
+    ```
+
+    Every nao user needs a Snowflake user whose `LOGIN_NAME` matches their Entra user principal name.
+
+5. **Switch the connection to `external_oauth`**, as in step 4 of the Okta setup.
+
+On nao Cloud, nao reads who signed in from the Entra ID token, so every member needs an email address in Entra. Only a single tenant can be connected: `common` and `organizations` are refused. A Redshift connection with `auth_mode: azure_entra_id` gets the token the same way, with the scope of the application Redshift trusts.
 
 ### Behaviour
 

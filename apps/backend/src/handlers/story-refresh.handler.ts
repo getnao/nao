@@ -11,6 +11,7 @@ import {
 } from '../services/notification.service';
 import { enqueueOnce, type JobScope } from '../services/scheduler.service';
 import { warmStoryFilterOptionsByStoryId } from '../services/story-filter-options';
+import { enqueueStoryAutoFix } from '../services/story-refresh.service';
 import { logAnalyticsEvent } from '../utils/analytics-event';
 import { withKeyedLock } from '../utils/keyed-lock';
 import { logger } from '../utils/logger';
@@ -20,18 +21,23 @@ import {
 	STORY_DELIVERY_JOB_NAME,
 } from './story-delivery.handler';
 
-export const STORY_REFRESH_JOB_NAME = 'story.refresh';
-
 type StoryRefreshJobPayload = {
 	storyId?: string;
 };
 
-export async function storyRefreshHandler(payload: StoryRefreshJobPayload, _job?: DBScheduledJob): Promise<void> {
+export async function storyRefreshHandler(payload: StoryRefreshJobPayload, job?: DBScheduledJob): Promise<void> {
 	const storyId = payload.storyId;
 	if (!storyId) {
 		throw new Error('storyId is required.');
 	}
-	await runScheduledStoryRefresh(storyId);
+	try {
+		await runScheduledStoryRefresh(storyId);
+	} catch (error) {
+		if (!job || job.attempts >= job.maxAttempts) {
+			await enqueueStoryAutoFix(storyId, error, 'schedule');
+		}
+		throw error;
+	}
 }
 
 export async function resolveStoryRefreshScope(payload: StoryRefreshJobPayload): Promise<JobScope> {

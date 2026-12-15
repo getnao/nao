@@ -72,6 +72,8 @@ def validate_column_access(
     database_folder: str | None = None,
     column_security_policies: dict[tuple[str, str], dict[str, Any]] | None = None,
     enforce_static_exclusions: bool = True,
+    *,
+    parsed_expression: exp.Query | None = None,
 ) -> str:
     if (not enforce_static_exclusions or not db_config.exclude_columns) and not column_security_policies:
         return sql
@@ -80,7 +82,7 @@ def validate_column_access(
     if dialect is None:
         raise _blocked(f"the database dialect '{db_config.type}' is not supported")
 
-    expression = _parse_query(sql, dialect)
+    expression = parsed_expression if parsed_expression is not None else _parse_query(sql, dialect)
     if not any(expression.find_all(exp.Table)):
         return sql
 

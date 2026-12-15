@@ -131,10 +131,14 @@ export class AgentStreamRelay {
 		return true;
 	}
 
+	async isLive(chatId: string): Promise<boolean> {
+		return Boolean(await agentStreamQueries.getLiveStreamId(chatId, this._timings.heartbeatTtlMs));
+	}
+
 	async waitUntilEnded(chatId: string, timeoutMs: number): Promise<void> {
 		const deadline = Date.now() + timeoutMs;
 		while (Date.now() < deadline) {
-			if (!(await agentStreamQueries.getLiveStreamId(chatId, this._timings.heartbeatTtlMs))) {
+			if (!(await this.isLive(chatId))) {
 				return;
 			}
 			await delay(END_POLL_MS);

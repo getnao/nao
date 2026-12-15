@@ -39,6 +39,8 @@ _SERVER_SETTINGS_PROBE_PATTERN = re.compile(
     re.IGNORECASE | re.DOTALL,
 )
 _SERVER_SETTINGS_PROBE_LOCK = threading.Lock()
+_probe_optional_local = threading.local()
+_probe_patch_state: dict[type, list[Any]] = {}
 
 
 def _is_server_settings_probe(sql: Any) -> bool:
@@ -67,35 +69,52 @@ def _server_settings_probe_optional():
     degrades to that instead of failing the connection. Servers that do serve the table are
     unaffected: the fallback is reached only when the probe itself errors.
 
-    clickhouse-connect builds the client and runs the probe inside ``__init__``, so there is no
-    client to configure beforehand; the query method is wrapped for the length of the connection
-    instead. The lock keeps concurrent connections from restoring each other's wrapper.
+    A thread-local flag gates the fallback so concurrent non-opt-in connections never need
+    the lock and never inherit the fallback behavior while opt-in connections proceed without
+    holding the lock across network I/O.
     """
     from clickhouse_connect.driver.httpclient import HttpClient
 
     with _SERVER_SETTINGS_PROBE_LOCK:
-        original_query = HttpClient.query
+        state = _probe_patch_state.get(HttpClient)
+        if state is None:
+            original_query = HttpClient.query
 
-        @functools.wraps(original_query)
-        def query(self, *args, **kwargs):
-            try:
-                return original_query(self, *args, **kwargs)
-            except Exception as e:
-                sql = args[0] if args else kwargs.get("query")
-                if not _is_server_settings_probe(sql):
-                    raise
-                logger.warning(
-                    "system.settings is not readable, connecting without client-side setting validation: %s",
-                    _brief_reason(e),
-                )
-                logger.debug("Full error reading system.settings", exc_info=True)
-                return _NoServerSettings()
+            @functools.wraps(original_query)
+            def query(self, *args, **kwargs):
+                if not getattr(_probe_optional_local, "enabled", False):
+                    return original_query(self, *args, **kwargs)
+                try:
+                    return original_query(self, *args, **kwargs)
+                except Exception as e:
+                    sql = args[0] if args else kwargs.get("query")
+                    if not _is_server_settings_probe(sql):
+                        raise
+                    logger.warning(
+                        "system.settings is not readable, connecting without client-side setting validation: %s",
+                        _brief_reason(e),
+                    )
+                    logger.debug("Full error reading system.settings", exc_info=True)
+                    return _NoServerSettings()
 
-        setattr(HttpClient, "query", query)
-        try:
-            yield
-        finally:
-            setattr(HttpClient, "query", original_query)
+            setattr(HttpClient, "query", query)
+            _probe_patch_state[HttpClient] = [1, original_query]
+        else:
+            state[0] += 1
+
+    previous = getattr(_probe_optional_local, "enabled", False)
+    _probe_optional_local.enabled = True
+    try:
+        yield
+    finally:
+        _probe_optional_local.enabled = previous
+        with _SERVER_SETTINGS_PROBE_LOCK:
+            state = _probe_patch_state.get(HttpClient)
+            if state is not None:
+                state[0] -= 1
+                if state[0] <= 0:
+                    setattr(HttpClient, "query", state[1])
+                    _probe_patch_state.pop(HttpClient, None)
 
 
 class _RestrictedDiscoveryBackend:
@@ -888,10 +907,7 @@ class ClickHouseConfig(DatabaseConfig):
         if self.tolerate_unreadable_system_tables:
             with _server_settings_probe_optional():
                 return self._connect_http_client()
-        # Hold the same lock so a concurrent opt-in connection's process-wide patch cannot
-        # leak into a connection that did not ask for it.
-        with _SERVER_SETTINGS_PROBE_LOCK:
-            return self._connect_http_client()
+        return self._connect_http_client()
 
     def _connect_http_client(self) -> BaseBackend:
         import ibis

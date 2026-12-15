@@ -42,14 +42,14 @@ class SkillService {
 	private _projects = new Map<string, ProjectSkills>();
 	private _initPromises = new Map<string, Promise<void>>();
 
-	public async initializeSkills(projectId: string): Promise<void> {
+	public async initializeSkills(projectId: string, knownProjectPath?: string | null): Promise<void> {
 		if (this._projects.has(projectId)) {
 			return;
 		}
 
 		let initPromise = this._initPromises.get(projectId);
 		if (!initPromise) {
-			initPromise = this._initialize(projectId).catch((err) => {
+			initPromise = this._initialize(projectId, knownProjectPath).catch((err) => {
 				this._initPromises.delete(projectId);
 				throw err;
 			});
@@ -145,9 +145,8 @@ class SkillService {
 			.filter((skill): skill is Skill => skill !== undefined);
 	}
 
-	private async _initialize(projectId: string): Promise<void> {
-		const project = await projectQueries.retrieveProjectById(projectId);
-		const projectPath = project.path || '';
+	private async _initialize(projectId: string, knownProjectPath?: string | null): Promise<void> {
+		const projectPath = knownProjectPath ?? (await projectQueries.retrieveProjectById(projectId)).path ?? '';
 		const skillsFolderPath = join(projectPath, 'agent', 'skills');
 
 		this._projects.set(projectId, {

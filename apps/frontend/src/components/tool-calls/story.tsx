@@ -32,6 +32,7 @@ const STORY_ACTION_LABELS = {
 	publish: { pending: 'Publishing...', done: 'Published' },
 	delete_files: { pending: 'Deleting files...', done: 'Deleted draft files' },
 	revert: { pending: 'Reverting draft...', done: 'Reverted draft' },
+	check: { pending: 'Checking...', done: 'Checked' },
 } as const;
 
 export const StoryToolCall = ({ toolPart }: ToolCallComponentProps<'story'>) => {
@@ -117,7 +118,11 @@ export const StoryToolCall = ({ toolPart }: ToolCallComponentProps<'story'>) => 
 	if (!input) {
 		const partialAction = (toolPart as { input?: { action?: string } }).input?.action;
 		const loadingLabel =
-			partialAction === 'update' || partialAction === 'replace' ? 'Updating story' : 'Creating story';
+			partialAction === 'check'
+				? 'Checking story'
+				: partialAction === 'update' || partialAction === 'replace'
+					? 'Updating story'
+					: 'Creating story';
 
 		return (
 			<div className='my-2 -mx-3 flex items-center gap-3 rounded-xl border p-4'>

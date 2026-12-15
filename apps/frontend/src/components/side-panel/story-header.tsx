@@ -62,7 +62,7 @@ import {
 	DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { SwitchIndicator } from '@/components/ui/switch';
-import { LiveStoryTimestamp, StoryRefreshButton, StoryRefreshFailureBanner } from '@/components/story-page-header';
+import { LiveStoryTimestamp, StoryRefreshButton, StoryRefreshStatusBanner } from '@/components/story-page-header';
 import { cn } from '@/lib/utils';
 
 interface StoryViewModeControls {
@@ -439,7 +439,12 @@ export const StoryHeader = memo(function StoryHeader({
 				</div>
 			)}
 
-			{lastRefreshFailure && <StoryRefreshFailureBanner failure={lastRefreshFailure} isRetrying={isRefreshing} />}
+			<StoryRefreshStatusBanner
+				storyId={storyId}
+				failure={lastRefreshFailure}
+				isRetrying={isRefreshing}
+				hasUnsavedEdits={isCodeDirty || (customUnsaved?.count ?? 0) > 0}
+			/>
 			{customUnsaved ? (
 				<CustomStoryUnsavedFilesBar unsavedFiles={customUnsaved} />
 			) : (

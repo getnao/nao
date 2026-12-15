@@ -90,6 +90,20 @@ describe('member budget resolution', () => {
 		expect(mocks.getUserPeriodCost).toHaveBeenCalledWith('project-id', 'user-id', 'month');
 	});
 
+	it('skips querying spend when skipSpendWhenUnlimited is set and limit is 0', async () => {
+		mocks.getMemberBudgetSettings.mockResolvedValue({ period: 'month', defaultLimitUsd: 0 });
+		await expect(
+			resolveMemberBudgetUsage('project-id', 'user-id', { skipSpendWhenUnlimited: true }),
+		).resolves.toMatchObject({
+			limitUsd: 0,
+			source: 'default',
+			spendUsd: 0,
+			ratio: 0,
+			period: 'month',
+		});
+		expect(mocks.getUserPeriodCost).not.toHaveBeenCalled();
+	});
+
 	it('skips usage when the license is missing', async () => {
 		mocks.hasFeature.mockResolvedValue(false);
 		await expect(resolveMemberBudgetUsage('project-id', 'user-id')).resolves.toBeNull();
