@@ -15,6 +15,9 @@ export const MAP_APP_URI = 'ui://nao/app/map.html';
 /** The app-only tool the shell calls for the self-contained preview when the host will not frame the nao page. */
 export const APP_PREVIEW_TOOL_NAME = 'get_app_preview';
 
+/** The app-only tool the shell calls for a short signed-in link to the real nao story page. */
+export const OPEN_APP_TOOL_NAME = 'open_nao_app';
+
 const PREVIEW_ID_FIELD: Record<McpEmbedKind, string> = { story: 'id', chart: 'chartEmbedId', map: 'mapEmbedId' };
 
 export function registerNaoMcpApps(server: McpServer, connectorUrl: string): void {
@@ -169,6 +172,8 @@ body.is-fullscreen #nao-frame{flex:1 0 auto}
 	var canFrameEmbed = ${canFrameEmbed.toString()};
 	var APP_KIND = ${JSON.stringify(kind)};
 	var APP_PREVIEW_TOOL = ${JSON.stringify(APP_PREVIEW_TOOL_NAME)};
+	var OPEN_APP_TOOL = ${JSON.stringify(OPEN_APP_TOOL_NAME)};
+	var NAO_APP_ORIGIN = ${JSON.stringify(new URL(env.BETTER_AUTH_URL).origin)};
 	var PREVIEW_ID_FIELD = ${JSON.stringify(PREVIEW_ID_FIELD[kind])};
 	var hostRequestCount = 0;
 	var lastRenderedKey = null;
@@ -445,6 +450,35 @@ body.is-fullscreen #nao-frame{flex:1 0 auto}
 		if (renderKey === lastRenderedKey) return;
 		lastRenderedKey = renderKey;
 		previewGeneration++;
+		if (canOpenNaoApp(p)) {
+			openNaoApp(p);
+			return;
+		}
+		renderWithoutSignIn(p);
+	}
+
+	function canOpenNaoApp(p) {
+		return APP_KIND === 'story' && Boolean(p.previewId) && canFrameEmbed(NAO_APP_ORIGIN + '/', hostCapabilities);
+	}
+
+	function openNaoApp(p) {
+		var generation = previewGeneration;
+		setStatus('Opening nao…');
+		callServerTool(OPEN_APP_TOOL, { storyId: p.previewId }).then(function (result) {
+			if (generation !== previewGeneration) return;
+			var url = result && !result.isError && result.structuredContent && result.structuredContent.url;
+			if (typeof url === 'string' && canFrameEmbed(url, hostCapabilities)) {
+				setSrc(url);
+			} else {
+				renderWithoutSignIn(p);
+			}
+		}, function () {
+			if (generation !== previewGeneration) return;
+			renderWithoutSignIn(p);
+		});
+	}
+
+	function renderWithoutSignIn(p) {
 		if (p.linkOnly) {
 			collapse();
 			return;

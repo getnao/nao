@@ -33,6 +33,7 @@ import {
 	resolveReadableStory,
 	resolveStory,
 } from './helpers';
+import { registerOpenNaoAppTool } from './open-nao-app';
 import { mcpErrorMessage, NAO_DATA_READ_ONLY_TOOL, registerAgentToolAsMcp, registerMcpTool } from './register-mcp-tool';
 import { registerStoryFolderTools } from './story-folders';
 import { STORY_LIST_ITEM_SCHEMA, type StoryAccess, type StoryListItem, toStoryListItem } from './story-list-item';
@@ -91,6 +92,7 @@ export function registerAssetTools(server: McpServer, ctx: McpContext, customBou
 	registerStoryManagementTools(server, ctx);
 	registerStoryFolderTools(server, ctx);
 	registerAppPreviewTool(server, ctx, customBoundaries ?? []);
+	registerOpenNaoAppTool(server, ctx);
 }
 
 function registerDisplayChart(server: McpServer, ctx: McpContext): void {
