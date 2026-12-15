@@ -4,9 +4,11 @@ import type { StoryApp, StoryQueryResult } from '@nao/shared/story-app';
 import {
 	findDirectStoryImageSources,
 	findEmbeddableStoryImageSources,
+	findMarkdownImageSources,
 	findStoryAttachmentIds,
 	findStoryImageSources,
 	findStoryImageTemplates,
+	isHostReadStoryImage,
 	isStoryImageMediaType,
 	isStoryImageTemplateBlocked,
 	MAX_STORY_IMAGE_BYTES,
@@ -74,17 +76,28 @@ export async function findBlockedStoryImageSources(
 	return [...new Set([...shown, ...named, ...templates])];
 }
 
+export async function findBlockedMarkdownImageSources(projectId: string, code: string): Promise<string[]> {
+	const sourceImages = findMarkdownImageSources(code).filter(
+		(src) => isHostReadStoryImage(src) && storyAttachmentId(src) === null,
+	);
+	if (sourceImages.length === 0) {
+		return [];
+	}
+	const readableSources = await getReadableSources(projectId);
+	return sourceImages.filter((src) => !isReadableSource(src, readableSources));
+}
+
 /**
  * Only images attached in the chat that publishes can join the story, so nobody shows an image from a conversation
  * they cannot read. Returns the images publishing links to the story, and the attachments it cannot link.
  */
 export async function findStoryAttachmentsToLink(
-	storyId: string,
+	storyId: string | null,
 	chatId: string,
 	files: string[],
 ): Promise<{ imageIds: string[]; unknownSources: string[] }> {
 	const imageIds = findStoryAttachmentIds(files);
-	const linked = new Set(await storyImageQueries.listStoryImageIds(storyId, imageIds));
+	const linked = new Set(storyId ? await storyImageQueries.listStoryImageIds(storyId, imageIds) : []);
 	const unlinked = imageIds.filter((imageId) => !linked.has(imageId));
 	const fromChat = new Set(await imageQueries.listChatImageIds(chatId, unlinked));
 	return {

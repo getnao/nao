@@ -117,6 +117,7 @@ async function copyClassicStory(source: DBStory, version: DBStoryVersion, copy: 
 	try {
 		await saveSnapshot(created.id, snapshot);
 		await copyStoryQueries(source, created.id, queryIds);
+		await copyStoryAttachments(source.id, created.id, [version.code]);
 	} catch (error) {
 		await storyQueries.deleteStory(created.id);
 		throw error;

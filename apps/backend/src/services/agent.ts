@@ -960,7 +960,7 @@ export class AgentManager {
 			? appendChatArtifacts(uiMessagesWithStoryReferences, artifacts)
 			: uiMessagesWithStoryReferences;
 		const uiMessagesWithResolvedAttachments = await resolveAttachments(uiMessagesWithArtifacts, {
-			showsImageLinks: this._canAuthorCustomStories(),
+			showsImageLinks: 'story' in this._agentTools,
 		});
 
 		const selectedSystemPrompt =
@@ -978,15 +978,6 @@ export class AgentManager {
 		});
 
 		return sanitizeToolCalls(modelMessages, this._modelSelection.provider);
-	}
-
-	/** Mirrors when the system prompt explains custom stories, so the agent never sees a link nobody explained. */
-	private _canAuthorCustomStories(): boolean {
-		return (
-			customStoryAuthoringError(this._toolContext.userGroupFeatures) === null &&
-			'story' in this._agentTools &&
-			'write' in this._agentTools
-		);
 	}
 
 	private async _buildProjectSystemPrompt(timezone?: string, chatUrl?: string): Promise<string> {
@@ -1594,7 +1585,7 @@ async function loadImageData(messages: MessageLike[]): Promise<Map<string, strin
 	return imageData;
 }
 
-/** The link a custom story shows the image with, since the model only receives its pixels. */
+/** The link a story shows the image with, since the model only receives its pixels. */
 function describeAttachedImage(imageId: string): UIMessagePart {
 	return { type: 'text', text: `[The image above is ${storyAttachmentSource(imageId)}]` };
 }

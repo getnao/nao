@@ -5,6 +5,7 @@ import {
 	findMarkdownImageSources,
 	findStoryAttachmentIds,
 	findStoryImageSources,
+	isHostReadStoryImage,
 	isStoryImageTemplateBlocked,
 	MAX_STORY_EXPORT_IMAGE_BYTES,
 	readEmbeddableStoryImages,
@@ -53,6 +54,19 @@ describe('findMarkdownImageSources', () => {
 		['[Docs](https://docs.acme.com) and gs://acme-assets/marketing/hero.png', []],
 	])('%s', (code, expected) => {
 		expect(findMarkdownImageSources(code)).toEqual(expected);
+	});
+});
+
+describe('isHostReadStoryImage', () => {
+	it.each([
+		[`attachment://${IMAGE_ID}`, true],
+		['gs://acme-assets/marketing/hero.png', true],
+		['https://cdn.acme.com/brand/logo.png', true],
+		['HTTP://cdn.acme.com/brand/logo.png', true],
+		['data:image/png;base64,iVBORw0KGgo=', false],
+		['logo.png', false],
+	])('%s', (src, expected) => {
+		expect(isHostReadStoryImage(src)).toBe(expected);
 	});
 });
 
