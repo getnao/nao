@@ -7,6 +7,12 @@ from nao_core.text_files import read_text
 from nao_core.ui import UI
 
 TESTS_FOLDER = "tests/"
+DEFAULT_OUTPUT_FOLDER = Path(TESTS_FOLDER) / "outputs"
+
+
+def resolve_output_dir(project_path: Path, output_dir: str | None) -> Path:
+    """The folder results are saved to, relative to the project unless absolute."""
+    return project_path / Path(output_dir or DEFAULT_OUTPUT_FOLDER).expanduser()
 
 
 class InvalidTestFileError(Exception):

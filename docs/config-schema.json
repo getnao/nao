@@ -4312,6 +4312,19 @@
 					"title": "K",
 					"type": "integer"
 				},
+				"output_dir": {
+					"anyOf": [
+						{
+							"type": "string"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"default": null,
+					"description": "Folder `nao test` saves results to, relative to the project or absolute, `tests/outputs` by default",
+					"title": "Output Dir"
+				},
 				"comparison": {
 					"$ref": "#/$defs/ComparisonConfig",
 					"description": "Tolerances used when comparing results to the expected data"
