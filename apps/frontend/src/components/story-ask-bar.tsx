@@ -4,6 +4,7 @@ import type { UIMessage } from '@nao/backend/chat';
 
 import { AskBar } from '@/components/ask-bar';
 import { useAgentContext, useAgentMessagesGetter, useAgentMessagesSelector } from '@/contexts/agent.provider';
+import { useMcpAppViewer } from '@/lib/mcp-app-session';
 import { hasStoryEdit, isOutdatedByEdit, readStoryEdit } from '@/lib/story-edit-refresh';
 import { trpc } from '@/main';
 import {
@@ -16,17 +17,22 @@ import { getShownStoryFiltersRequestBody } from '@/stores/shown-story-filters';
 
 export const STORY_ASK_BAR_INSET = '6rem';
 
-export function StoryAskBar({
-	storyId,
-	canEdit,
-	isInputHidden = false,
-	onChatChange,
-}: {
+type StoryAskBarProps = {
 	storyId: string;
 	canEdit: boolean;
 	isInputHidden?: boolean;
 	onChatChange?: (chatId: string | null) => void;
-}) {
+};
+
+/** Hidden inside an MCP client's app view, where the client's own assistant asks and edits instead. */
+export function StoryAskBar(props: StoryAskBarProps) {
+	if (useMcpAppViewer()) {
+		return null;
+	}
+	return <StoryAskBarContent {...props} />;
+}
+
+function StoryAskBarContent({ storyId, canEdit, isInputHidden = false, onChatChange }: StoryAskBarProps) {
 	const [handedOverQuestion] = useState(() => getHandedOverQuestion(storyId));
 	const queryClient = useQueryClient();
 	const askMutation = useMutation(
