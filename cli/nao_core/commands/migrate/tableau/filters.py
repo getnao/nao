@@ -107,6 +107,14 @@ def extract_worksheet_filters(
 
         group_filters = elements_named(filter_element, "groupfilter")
         functions = [attribute(group_filter, "function").lower() for group_filter in group_filters]
+        has_all_rollup = any(
+            attribute(group_filter, "function").lower() == "level-members"
+            and any(
+                key.rsplit("}", 1)[-1].rsplit(":", 1)[-1] == "ui-enumeration" and value.lower() == "all"
+                for key, value in group_filter.attrib.items()
+            )
+            for group_filter in group_filters
+        )
         values = unique(
             [
                 value
@@ -127,6 +135,7 @@ def extract_worksheet_filters(
                             "exclude" if any(value in {"except", "exclude"} for value in functions) else "include"
                         ),
                         "values": values,
+                        "has_all_rollup": has_all_rollup or None,
                     }
                 ),
             }
@@ -310,6 +319,11 @@ def extract_controls(
                     f"{name} filter control {field or '(unknown field)'} has no matching categorical filter."
                 )
                 continue
+
+            if any(match.get("has_all_rollup") is True and bool(match.get("values")) for match in matches):
+                warnings.append(
+                    f"{name} filter control {field} includes an All rollup member alongside explicit values."
+                )
 
             modes = {str(match["mode"]) for match in matches}
             if len(modes) != 1:

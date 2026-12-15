@@ -134,6 +134,63 @@ def test_parse_filters_preserves_filters_without_visible_controls() -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    ("outer_function", "enumeration_attribute", "expected_all_rollup"),
+    [
+        ("union", 'user:ui-enumeration="all"', True),
+        ("except", "", False),
+    ],
+)
+def test_parse_filters_detects_all_rollup_members(
+    outer_function: str,
+    enumeration_attribute: str,
+    expected_all_rollup: bool,
+) -> None:
+    interactions = parse_filters(
+        f"""
+        <workbook xmlns:user="http://www.tableausoftware.com/xml/user">
+          <worksheets>
+            <worksheet name="Sales">
+              <filter class="categorical" column="[sales].[none:Region:nk]">
+                <groupfilter function="{outer_function}">
+                  <groupfilter
+                    function="level-members"
+                    level="[none:Region:nk]"
+                    {enumeration_attribute}
+                  />
+                  <groupfilter
+                    function="member"
+                    level="[none:Region:nk]"
+                    member="&quot;East&quot;"
+                  />
+                </groupfilter>
+              </filter>
+            </worksheet>
+          </worksheets>
+          <dashboards>
+            <dashboard name="Overview">
+              <zones>
+                <zone type-v2="worksheet" name="Sales" />
+                <zone type-v2="filter" name="Sales" param="[sales].[none:Region:nk]" />
+              </zones>
+            </dashboard>
+          </dashboards>
+        </workbook>
+        """.encode()
+    )
+
+    filters = cast(list[dict[str, object]], interactions["filters"])
+    controls = cast(list[dict[str, object]], interactions["controls"])
+    assert filters[0].get("has_all_rollup", False) is expected_all_rollup
+    assert controls[0]["values"] == ["East"]
+    expected_warnings = (
+        ["Overview filter control [sales].[none:Region:nk] includes an All rollup member alongside explicit values."]
+        if expected_all_rollup
+        else []
+    )
+    assert interactions["warnings"] == expected_warnings
+
+
 def test_parse_filters_rejects_an_unknown_dashboard() -> None:
     with pytest.raises(ValueError, match='No dashboard named "Missing"'):
         parse_filters(WORKBOOK, "Missing")

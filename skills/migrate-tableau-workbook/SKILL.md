@@ -166,7 +166,7 @@ GROUP BY product
 - Fixed or hidden worksheet filter → an ordinary always-on SQL predicate, never an interactive story control
 - Date, search, context, and parameter controls → migrate only when their exact database expression and Tableau behavior can be verified
 
-Use `type="multi_select"` for categorical controls because the parser does not distinguish single-value and multiple-value Tableau controls. Keep SQL valid without a selection because nao removes the whole filter block. Use unique lowercase snake-case filter IDs.
+Use `type="multi_select"` for categorical controls because the parser does not distinguish single-value and multiple-value Tableau controls. Keep SQL valid without a selection because nao removes the whole filter block. When a parser warning reports an All rollup alongside explicit members, never add `All` as a literal filter value; use the empty selection for all rows and record the source ambiguity in `Migration notes`. Use unique lowercase snake-case filter IDs.
 
 ```html
 <filter id="region" label="Region" type="multi_select" options='["East","West"]' />
