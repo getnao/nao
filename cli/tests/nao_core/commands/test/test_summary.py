@@ -160,6 +160,15 @@ def test_summarize_trends_orders_runs_oldest_first_overall_per_model_and_per_tes
     assert [p["timestamp"] for p in trends["by_test"]["revenue"]] == ["2026-12-01T10:00:00"]
 
 
+@pytest.mark.parametrize("unsupported", [None, [], {"results": {"orders": {}}}, {"results": ["orders"]}])
+def test_summarize_trends_skips_files_that_are_not_result_objects(unsupported):
+    healthy = {"timestamp": "2026-12-01T10:00:00", "results": [run("openai:gpt-4.1", True)]}
+
+    trends = summarize_trends([unsupported, healthy])
+
+    assert [p["timestamp"] for p in trends["overall"]] == ["2026-12-01T10:00:00"]
+
+
 def test_pass_metrics_partial_group():
     runs = [
         run("openai:gpt-4.1", True),

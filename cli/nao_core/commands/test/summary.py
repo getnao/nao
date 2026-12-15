@@ -162,18 +162,27 @@ def with_model_summaries(data: dict[str, Any]) -> dict[str, Any]:
     return {**data, "by_model": [asdict(summary) for summary in summarize_by_model(data.get("results") or [])]}
 
 
-def summarize_trends(result_files: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+def summarize_trends(result_files: Sequence[Any]) -> dict[str, Any]:
     """Accuracy and tokens of each saved run, oldest first, overall, per model and per test.
 
     A run that covered only some tests still counts; its `total` explains a jump in its rates.
+    A file that is not a result object with a list of result records is left out.
     """
-    ordered = sorted(result_files, key=lambda data: str(data.get("timestamp") or ""))
+    valid_files = [data for data in result_files if _is_result_file(data)]
+    ordered = sorted(valid_files, key=lambda data: str(data.get("timestamp") or ""))
     overall = [_trend_point(data, data.get("results") or []) for data in ordered]
     return {
         "overall": [point for point in overall if point["total"]],
         "by_model": _trend_series(ordered, lambda run: str(run.get("model") or UNKNOWN_MODEL)),
         "by_test": _trend_series(ordered, lambda run: str(run.get("name") or "")),
     }
+
+
+def _is_result_file(data: Any) -> bool:
+    if not isinstance(data, Mapping):
+        return False
+    results = data.get("results", [])
+    return isinstance(results, list) and all(isinstance(run, Mapping) for run in results)
 
 
 def _trend_series(
