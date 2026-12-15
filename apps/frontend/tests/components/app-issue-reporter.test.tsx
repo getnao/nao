@@ -87,11 +87,15 @@ it('opens the dialog before capturing the page, which waits for the dialog to be
 	expect(screen.getByRole('img', { name: 'Page screenshot' })).toBeTruthy();
 });
 
-it('closes the dialog and resets the report 2 seconds after the issue is created', () => {
-	mocks.mutation.data = { number: 3095, url: 'https://github.com/getnao/nao/issues/3095' };
-	render(<AppIssueReporter />);
+const createdIssue = { number: 3095, url: 'https://github.com/getnao/nao/issues/3095' };
 
+it('closes the dialog and resets the report 2 seconds after the issue is created', () => {
+	const { rerender } = render(<AppIssueReporter />);
 	fireEvent.keyDown(document.body, { key: 'i', ctrlKey: true });
+	expect(screen.getByText('Report an issue')).toBeTruthy();
+
+	mocks.mutation.data = createdIssue;
+	rerender(<AppIssueReporter />);
 	expect(screen.getByText('Issue #3095 created')).toBeTruthy();
 
 	act(() => vi.advanceTimersByTime(1999));
@@ -100,5 +104,14 @@ it('closes the dialog and resets the report 2 seconds after the issue is created
 
 	act(() => vi.advanceTimersByTime(1));
 	expect(screen.queryByRole('dialog')).toBeNull();
+	expect(mocks.mutation.reset).toHaveBeenCalled();
+});
+
+it('resets an issue created after the dialog was closed, so the next shortcut opens a blank form', () => {
+	const { rerender } = render(<AppIssueReporter />);
+
+	mocks.mutation.data = createdIssue;
+	rerender(<AppIssueReporter />);
+
 	expect(mocks.mutation.reset).toHaveBeenCalled();
 });

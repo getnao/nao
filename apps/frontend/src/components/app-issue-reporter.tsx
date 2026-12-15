@@ -76,13 +76,14 @@ function useCloseOnceCreated({
 	const { data: createdIssue, reset } = report;
 
 	useEffect(() => {
-		if (!open || !createdIssue) {
+		if (!createdIssue) {
 			return;
 		}
-		const timeout = setTimeout(() => {
+		if (!open) {
 			reset();
-			setOpen(false);
-		}, CLOSE_DELAY_AFTER_CREATED_MS);
+			return;
+		}
+		const timeout = setTimeout(() => setOpen(false), CLOSE_DELAY_AFTER_CREATED_MS);
 		return () => clearTimeout(timeout);
 	}, [open, createdIssue, reset, setOpen]);
 }
