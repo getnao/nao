@@ -119,6 +119,10 @@ vi.mock('../../src/queries/story.queries', async (importOriginal) => ({
 	listUserChatStories: mocks.listUserChatStories,
 	renameStory: mocks.renameStory,
 }));
+vi.mock('../../src/services/story-version-history', async (importOriginal) => ({
+	...(await importOriginal<typeof import('../../src/services/story-version-history')>()),
+	withCreationSources: async <T>(stories: T[]) => stories,
+}));
 vi.mock('../../src/queries/story-folder.queries', () => ({
 	keepDeliveryRecipientsWithinShare: vi.fn(),
 	ensurePrivateRoot: vi.fn(async () => 'private-root'),
