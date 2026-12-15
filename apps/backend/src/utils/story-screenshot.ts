@@ -58,7 +58,7 @@ export async function renderStoryScreenshot(
 		return {
 			ready,
 			blank: content.blank,
-			runtimeErrors: [...new Set([...pageErrors, ...content.storyErrors])].slice(0, MAX_REPORTED_ERRORS),
+			runtimeErrors: compactErrors([...pageErrors, ...content.storyErrors]).slice(0, MAX_REPORTED_ERRORS),
 			blockErrors: content.blockErrors,
 			image: Buffer.from(await page.screenshot({ type: 'png' })),
 		};
@@ -81,6 +81,11 @@ export function describeBrokenRender(screenshot: Omit<StoryScreenshot, 'image'>)
 	]
 		.slice(0, MAX_REPORTED_ERRORS)
 		.map((problem) => problem.slice(0, MAX_REPORTED_ERROR_LENGTH));
+}
+
+function compactErrors(errors: string[]): string[] {
+	const unique = [...new Set(errors)];
+	return unique.filter((error) => !unique.some((other) => other !== error && other.startsWith(`${error}\n`)));
 }
 
 /** Headless Chrome on macOS can resolve the system copy of Borna to LastResort instead of using the CSS fallbacks. */
@@ -148,7 +153,7 @@ function inspectContent({
 				rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.top < innerHeight && rect.left < innerWidth
 			);
 		})
-		.map((state) => (state.innerText ?? '').replace(/\s+/g, ' ').trim().slice(0, 200));
+		.map((state) => (state.innerText ?? '').replace(/\s+/g, ' ').trim());
 	const hasGraphics = Array.from(document.body.querySelectorAll('canvas, svg, img, video')).some((element) => {
 		const rect = element.getBoundingClientRect();
 		return rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.top < innerHeight && rect.left < innerWidth;

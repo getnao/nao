@@ -29,6 +29,7 @@ import {
 	releaseStoryEditLock,
 	StoryEditLockedError,
 } from '../../services/story-edit-lock.service';
+import { checkCustomStoryRender } from '../../services/story-errors';
 import { fileNewStoryInFolder } from '../../services/story-folder-move.service';
 import { describeBlockedStoryImages, findBlockedStoryImageSources } from '../../services/story-image';
 import { copyQueriesToStoryChat } from '../../services/story-question';
@@ -401,7 +402,14 @@ async function publishResult(
 	const queryIdWarnings = findVisualsWithoutQuery(draft);
 	const warnings = queryIdWarnings.length > 0 ? { queryIdWarnings } : {};
 	if (result.ok) {
-		return buildCustomStoryToolResult({ ...storyLinks(story), version: result.version, ...warnings, ...live });
+		const renderErrors = await checkCustomStoryRender(story.id, queryData);
+		return buildCustomStoryToolResult({
+			...storyLinks(story),
+			version: result.version,
+			...(renderErrors.length > 0 && { renderErrors }),
+			...warnings,
+			...live,
+		});
 	}
 	const latest = await storyQueries.getLatestVersionByStoryId(story.id);
 	return buildCustomStoryToolResult({

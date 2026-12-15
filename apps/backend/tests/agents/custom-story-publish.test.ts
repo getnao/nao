@@ -22,6 +22,12 @@ vi.mock('../../src/services/story-mount', async (importOriginal) => ({
 	customStoryAuthoringError: () => null,
 }));
 
+const storyErrors = vi.hoisted(() => ({
+	checkCustomStoryRender: vi.fn<() => Promise<string[]>>(),
+	getStoryRefreshErrors: vi.fn<() => Promise<string[]>>(),
+}));
+vi.mock('../../src/services/story-errors', () => storyErrors);
+
 const onBuild = vi.hoisted(() => ({ current: async () => {} }));
 vi.mock('../../src/services/story-app-build', () => ({
 	buildStoryApp: async () => {
@@ -50,6 +56,8 @@ describe('publishing a custom story', () => {
 
 	beforeEach(async () => {
 		onBuild.current = async () => {};
+		storyErrors.checkCustomStoryRender.mockResolvedValue([]);
+		storyErrors.getStoryRefreshErrors.mockResolvedValue([]);
 		await db.delete(s.storyVersion);
 		await db.delete(s.storyEditLock);
 		await db.delete(s.storyDataCache);
@@ -63,6 +71,19 @@ describe('publishing a custom story', () => {
 		expect(output).toMatchObject({ success: true, version: 1 });
 		expect(await db.select().from(s.storyBundle)).toHaveLength(1);
 		expect(await db.select().from(s.storyFolderItem)).toHaveLength(1);
+	});
+
+	it('returns runtime errors found after publishing', async () => {
+		storyErrors.checkCustomStoryRender.mockResolvedValue([
+			"Runtime error: Cannot read properties of undefined (reading 'toFixed')",
+		]);
+
+		const output = await publish();
+
+		expect(output).toMatchObject({
+			success: true,
+			render_errors: ["Runtime error: Cannot read properties of undefined (reading 'toFixed')"],
+		});
 	});
 
 	it('publishes no version when saving its bundle fails', async () => {

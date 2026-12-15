@@ -38,8 +38,8 @@ import { getCustomStoryState, setCustomStoryState } from '../services/custom-sto
 import {
 	executeLiveQuery,
 	executeStoryLiveQuery,
-	getStandaloneStoryLiveQueryData,
 	getStoryQueryData,
+	getStoryReaderQueryData,
 	requireStoryByChatAndSlug,
 	requireStoryById,
 } from '../services/live-story';
@@ -113,7 +113,7 @@ import {
 import { buildDownloadResponse } from '../utils/story-download';
 import { themeFontStylesheets } from '../utils/story-headless-page';
 import { StoryKitJsxEditError } from '../utils/story-kit-jsx';
-import { backfillMissingQueryData, getStandaloneStoryQueryData, withKpiPreviewData } from '../utils/story-query-data';
+import { getStandaloneStoryQueryData, withKpiPreviewData } from '../utils/story-query-data';
 import { buildStorySnapshotDownload } from '../utils/story-snapshot';
 import { extractStorySummary } from '../utils/story-summary';
 import {
@@ -402,8 +402,7 @@ export const storyRoutes = {
 		if (!story) {
 			throw new TRPCError({ code: 'NOT_FOUND', message: 'Story not found.' });
 		}
-		const [cache, lastRefreshFailure, theme] = await Promise.all([
-			storyQueries.getStoryDataCacheByStoryId(input.storyId),
+		const [lastRefreshFailure, theme] = await Promise.all([
 			activityQueries.getLatestStoryRefreshFailure(input.storyId),
 			getActiveThemeForStory(input.storyId),
 		]);
@@ -419,23 +418,15 @@ export const storyRoutes = {
 			});
 		}
 
-		const storyData = story.chatId
-			? await getStoryQueryData(story.chatId, story.slug, story.code, story.isLive, story.cacheSchedule, {
-					viewerUserId: ctx.user.id,
-				})
-			: await getStandaloneStoryLiveQueryData(story.id, story.code, story.isLive, story.cacheSchedule, {
-					deferRefresh: lastRefreshFailure !== null,
-					deferFirstRefresh: true,
-				});
-		const queryData =
-			storyData.allowsPersistedFallback && story.chatId
-				? await backfillMissingQueryData(story.code, cache?.queryData ?? null, { chatId: story.chatId })
-				: storyData.queryData;
+		const storyData = await getStoryReaderQueryData(story, story.code, {
+			viewerUserId: ctx.user.id,
+			...(!story.chatId && { deferRefresh: lastRefreshFailure !== null, deferFirstRefresh: true }),
+		});
 
 		return {
 			...story,
 			code: storyData.code,
-			queryData,
+			queryData: storyData.queryData,
 			cachedAt: storyData.cachedAt,
 			needsRefresh: storyData.needsRefresh ?? false,
 			lastRefreshFailure,
@@ -1541,17 +1532,8 @@ async function getStandaloneClassicStory(storyId: string) {
 }
 
 async function getStandaloneLatestDownloadContent(story: storyQueries.UserStoryRow) {
-	const cache = await storyQueries.getStoryDataCacheByStoryId(story.id);
-	const storyData = story.chatId
-		? await getStoryQueryData(story.chatId, story.slug, story.code, story.isLive, story.cacheSchedule, {
-				viewerUserId: story.userId ?? undefined,
-			})
-		: await getStandaloneStoryLiveQueryData(story.id, story.code, story.isLive, story.cacheSchedule);
-	const queryData =
-		storyData.allowsPersistedFallback && story.chatId
-			? await backfillMissingQueryData(story.code, cache?.queryData ?? null, { chatId: story.chatId })
-			: storyData.queryData;
-	return { title: story.title, code: storyData.code, queryData, versionNumber: story.version };
+	const storyData = await getStoryReaderQueryData(story, story.code, { viewerUserId: story.userId ?? undefined });
+	return { title: story.title, code: storyData.code, queryData: storyData.queryData, versionNumber: story.version };
 }
 
 async function getStandaloneHistoricalDownloadContent(storyId: string, versionNumber: number) {

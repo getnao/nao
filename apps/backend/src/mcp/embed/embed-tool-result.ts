@@ -27,6 +27,7 @@ export type CustomStoryMcpToolPayload = {
 	chatUrl: string | null;
 	version?: number;
 	buildErrors?: string[];
+	renderErrors?: string[];
 	queryIdWarnings?: string[];
 	sourceFiles?: CustomStorySourceFile[];
 	live?: StoryLiveOutput;
@@ -65,6 +66,18 @@ export const STORY_OUTPUT_SCHEMA = {
 			'Set for a custom story: an interactive app. Clients that show apps get a static preview, so share `url` too.',
 		),
 	...CUSTOM_STORY_FIELDS,
+	renderErrors: z
+		.array(z.string())
+		.optional()
+		.describe(
+			'Errors in the saved story: runtime and data-block errors of a custom story, or charts and maps of a classic story using columns their query does not return. Fix them with `update_story`.',
+		),
+	templateWarnings: z
+		.array(z.string())
+		.optional()
+		.describe(
+			'Classic stories only: unknown query ids, incomplete maps and invalid filters. Fix them with `update_story`.',
+		),
 	code: z.string().nullable().optional().describe('`get_story` only: the markdown of the latest version.'),
 	embedUrl: z
 		.url()
@@ -93,13 +106,25 @@ export function buildStoryToolResult(output: StoryMcpToolPayload): ToolResult {
 		chatId: output.chatId,
 	});
 
-	return buildEmbedToolResult({
+	const renderErrors = Array.isArray(output.renderErrors) ? (output.renderErrors as string[]) : [];
+	const templateWarnings = Array.isArray(output.templateWarnings) ? (output.templateWarnings as string[]) : [];
+	const result = buildEmbedToolResult({
 		title,
 		embedUrl: output.embedUrl,
 		naoUrl,
 		jsonPayload: output,
-		structuredContent: { ...slimPayload, ...(output.live !== undefined && { live: output.live }) },
+		structuredContent: {
+			...slimPayload,
+			...(output.live !== undefined && { live: output.live }),
+			...(renderErrors.length > 0 && { renderErrors }),
+			...(templateWarnings.length > 0 && { templateWarnings }),
+		},
 	});
+	const problems = [...renderErrors, ...templateWarnings];
+	if (problems.length > 0) {
+		result.content.push({ type: 'text', text: describeStoryProblems(title, String(output.id), problems) });
+	}
+	return result;
 }
 
 /** A custom story is a React app that only runs inside nao: the app view shows a static preview and the result carries the link. */
@@ -122,7 +147,11 @@ function describeCustomStoryResult(output: CustomStoryMcpToolPayload): string {
 	if (output.version === 0) {
 		return `**${output.title}** is a draft and is not published yet. Edit its \`sourceFiles\`, then send them to \`update_story\` with story_id "${output.id}" to publish it.`;
 	}
-	return `**${output.title}**\n\n[Open in nao](${output.url})${describeQueryIdWarnings(output.queryIdWarnings)}`;
+	const queryIdWarnings = describeQueryIdWarnings(output.queryIdWarnings);
+	if (output.renderErrors?.length) {
+		return `${describeStoryProblems(output.title, output.id, output.renderErrors)}${queryIdWarnings}`;
+	}
+	return `**${output.title}**\n\n[Open in nao](${output.url})${queryIdWarnings}`;
 }
 
 function describeQueryIdWarnings(warnings: string[] | undefined): string {
@@ -131,6 +160,11 @@ function describeQueryIdWarnings(warnings: string[] | undefined): string {
 	}
 	const list = warnings.map((warning) => `- ${warning}`).join('\n');
 	return `\n\nUsers cannot view the SQL of these visuals; tie each to its query with \`update_story\`:\n${list}`;
+}
+
+function describeStoryProblems(title: string, storyId: string, problems: string[]): string {
+	const errors = problems.map((problem) => `- ${problem}`).join('\n');
+	return `**${title}** is saved, but has these problems:\n${errors}\n\nFix them and call \`update_story\` with story_id "${storyId}".`;
 }
 
 export function buildChartToolResult(output: ChartToolPayload): ToolResult {

@@ -55,6 +55,7 @@ import { isStoryRequestFresh, useStoryHighlightRequest } from '@/stores/story-hi
 export interface CustomStoryRuntimeError {
 	message: string;
 	stack?: string;
+	source?: 'runtime' | 'console';
 }
 
 const MAX_EXPORT_FILENAME_LENGTH = 100;
@@ -342,7 +343,7 @@ export function CustomStoryFrame({
 					void answerNarratives(message.requestId);
 					break;
 				case 'nao-story:error':
-					onError?.({ message: message.message, stack: message.stack });
+					onError?.({ message: message.message, stack: message.stack, source: message.source });
 					break;
 				case 'nao-story:copy-table':
 					if (isUserGesture()) {
