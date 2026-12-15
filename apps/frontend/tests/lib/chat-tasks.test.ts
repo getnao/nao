@@ -5,10 +5,13 @@ import type { SidebarTask } from '@/lib/chat-tasks';
 import {
 	applyTaskAction,
 	canSettleTask,
+	EMPTY_TASK_SELECTION,
 	findNextOpenTask,
+	getSelectableChatIds,
 	getSnoozeOptions,
 	getVisibleTasks,
 	groupTasksByStatus,
+	toggleTaskSelection,
 	toSidebarTask,
 } from '@/lib/chat-tasks';
 
@@ -73,6 +76,61 @@ describe('canSettleTask', () => {
 		['settled', false],
 	] as const)('a %s task can be settled: %s', (status, expected) => {
 		expect(canSettleTask({ ...TASK, status })).toBe(expected);
+	});
+});
+
+describe('getSelectableChatIds', () => {
+	it('keeps the settleable chats in sidebar order', () => {
+		const groups = groupTasksByStatus([
+			{ ...TASK, chatId: 'snoozed', status: 'snoozed' },
+			{ ...TASK, chatId: 'settled', status: 'settled' },
+			{ ...TASK, chatId: 'working', status: 'working' },
+			{ ...TASK, chatId: 'draft', status: 'draft' },
+			{ ...TASK, chatId: 'waiting', status: 'waiting' },
+		]);
+
+		expect(getSelectableChatIds(groups)).toEqual(['waiting', 'snoozed']);
+	});
+});
+
+describe('toggleTaskSelection', () => {
+	const chatIds = ['a', 'b', 'c', 'd', 'e'];
+	const selectionOf = (selected: string[], anchorChatId: string | null) => ({
+		chatIds: new Set(selected),
+		anchorChatId,
+	});
+
+	it.each([
+		['a click selects one chat', selectionOf([], null), 'c', false, ['c']],
+		['a click unselects a selected chat', selectionOf(['b', 'c'], 'b'), 'c', false, ['b']],
+		['a range click selects down from the last clicked chat', selectionOf(['b'], 'b'), 'd', true, ['b', 'c', 'd']],
+		[
+			'a range click selects up from the last clicked chat',
+			selectionOf(['d'], 'd'),
+			'a',
+			true,
+			['a', 'b', 'c', 'd'],
+		],
+		[
+			'a range click on a selected chat unselects the range',
+			selectionOf(['a', 'b', 'c', 'd'], 'a'),
+			'c',
+			true,
+			['d'],
+		],
+		['a range click without a last clicked chat selects one chat', selectionOf([], null), 'c', true, ['c']],
+		['a range click from a chat no longer listed selects one chat', selectionOf([], 'gone'), 'c', true, ['c']],
+	])('%s', (_label, selection, chatId, extendRange, expected) => {
+		const next = toggleTaskSelection(selection, chatIds, chatId, extendRange);
+
+		expect([...next.chatIds].sort()).toEqual(expected);
+		expect(next.anchorChatId).toBe(chatId);
+	});
+
+	it('leaves the previous selection untouched', () => {
+		toggleTaskSelection(EMPTY_TASK_SELECTION, chatIds, 'a', false);
+
+		expect(EMPTY_TASK_SELECTION.chatIds.size).toBe(0);
 	});
 });
 

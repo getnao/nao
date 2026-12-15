@@ -1,7 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMatch, useNavigate, useParams } from '@tanstack/react-router';
-import { AlarmClock, BotIcon, Check, ChevronRight, EllipsisVertical, Trash2, Undo2, UsersIcon } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { AlarmClock, BotIcon, Check, ChevronRight, EllipsisVertical, Trash2, Undo2, UsersIcon, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from './ui/button';
 import {
 	DropdownMenu,
@@ -15,7 +15,7 @@ import {
 import { Link } from './ui/link';
 import { Spinner } from './ui/spinner';
 import type { ChatTaskAction, ChatTaskStatus } from '@nao/shared/types';
-import type { SidebarTask, TaskSectionConfig } from '@/lib/chat-tasks';
+import type { SidebarTask, TaskSectionConfig, TaskSelection } from '@/lib/chat-tasks';
 import { useChatActivity, useRunningChatIds } from '@/hooks/use-chat-activity';
 import { useSidebarSectionOpen } from '@/hooks/use-sidebar-section-open';
 import { useTimeAgo } from '@/hooks/use-time-ago';
@@ -24,10 +24,13 @@ import {
 	canSettleTask,
 	findNextOpenTask,
 	formatSnoozedUntil,
+	getSelectableChatIds,
 	getSnoozeOptions,
 	getVisibleTasks,
 	groupTasksByStatus,
+	toggleTaskSelection,
 	BOTTOM_TASK_SECTIONS,
+	EMPTY_TASK_SELECTION,
 	TOP_TASK_SECTIONS,
 	toSidebarTask,
 } from '@/lib/chat-tasks';
@@ -40,7 +43,9 @@ const TASKS_REFETCH_INTERVAL_MS = 30_000;
 const SETTLED_INITIAL_COUNT = 5;
 
 type TaskActionHandler = (chatId: string, action: ChatTaskAction, snoozeUntil?: number) => void;
-type TaskRowContext = { onAction: TaskActionHandler; resumeOnboardingChatId?: string; openChatId?: string };
+type TaskSelectHandler = (chatId: string, extendRange: boolean) => void;
+type TaskActionsContext = { onAction: TaskActionHandler; resumeOnboardingChatId?: string; openChatId?: string };
+type TaskRowContext = TaskActionsContext & { selectedChatIds: Set<string>; onSelect: TaskSelectHandler };
 
 export function SidebarTasks({
 	isCollapsed,
@@ -51,9 +56,20 @@ export function SidebarTasks({
 	isViewer: boolean;
 	resumeOnboarding: boolean;
 }) {
-	const { tasks, rowContext } = useSidebarTasks(resumeOnboarding);
+	const { tasks, actionsContext, settleTasks } = useSidebarTasks(resumeOnboarding);
 	const groups = groupTasksByStatus(tasks);
 	const hasTopTasks = TOP_TASK_SECTIONS.some(({ status }) => groups[status].length > 0);
+	const selection = useTaskSelection(getSelectableChatIds(groups));
+	const rowContext: TaskRowContext = {
+		...actionsContext,
+		selectedChatIds: selection.selectedChatIds,
+		onSelect: selection.toggle,
+	};
+
+	const handleSettleSelected = () => {
+		settleTasks([...selection.selectedChatIds]);
+		selection.clear();
+	};
 
 	return (
 		<div
@@ -62,6 +78,13 @@ export function SidebarTasks({
 				hideIf(isCollapsed),
 			)}
 		>
+			{selection.selectedChatIds.size > 0 && (
+				<TaskSelectionBar
+					count={selection.selectedChatIds.size}
+					onSettle={handleSettleSelected}
+					onClear={selection.clear}
+				/>
+			)}
 			<div className='flex-1 min-h-0 overflow-y-auto'>
 				<TaskSections sections={TOP_TASK_SECTIONS} groups={groups} rowContext={rowContext} />
 				{tasks.length === 0 && (
@@ -83,13 +106,50 @@ export function SidebarTasksShortcut({ resumeOnboarding }: { resumeOnboarding: b
 	return null;
 }
 
-function useSidebarTasks(resumeOnboarding: boolean): { tasks: SidebarTask[]; rowContext: TaskRowContext } {
+function useSidebarTasks(resumeOnboarding: boolean): {
+	tasks: SidebarTask[];
+	actionsContext: TaskActionsContext;
+	settleTasks: (chatIds: string[]) => void;
+} {
 	const tasks = useChatTasks();
 	const openTask = useOpenTask(tasks);
 	const resumeOnboardingChatId = resumeOnboarding ? findOnboardingChatId(tasks) : undefined;
-	const onAction = useTaskActionWithNextTask(tasks, openTask?.chatId, resumeOnboardingChatId);
+	const { onAction, settleTasks } = useTaskActionsWithNextTask(tasks, openTask?.chatId, resumeOnboardingChatId);
 	useRegisterOpenChatSettle(openTask, onAction);
-	return { tasks, rowContext: { onAction, resumeOnboardingChatId, openChatId: openTask?.chatId } };
+	return {
+		tasks,
+		actionsContext: { onAction, resumeOnboardingChatId, openChatId: openTask?.chatId },
+		settleTasks,
+	};
+}
+
+/** Selected chats that stop being settleable, such as one that starts running, drop out of the selection. */
+function useTaskSelection(selectableChatIds: string[]) {
+	const [selection, setSelection] = useState<TaskSelection>(EMPTY_TASK_SELECTION);
+	const selectedChatIds = new Set(selectableChatIds.filter((chatId) => selection.chatIds.has(chatId)));
+	const clear = useCallback(() => setSelection(EMPTY_TASK_SELECTION), []);
+	useClearSelectionOnEscape(selectedChatIds.size > 0, clear);
+
+	const toggle: TaskSelectHandler = (chatId, extendRange) => {
+		setSelection((previous) => toggleTaskSelection(previous, selectableChatIds, chatId, extendRange));
+	};
+
+	return { selectedChatIds, toggle, clear };
+}
+
+function useClearSelectionOnEscape(hasSelection: boolean, clear: () => void) {
+	useEffect(() => {
+		if (!hasSelection) {
+			return;
+		}
+		const handleKeyDown = (event: KeyboardEvent) => {
+			if (event.key === 'Escape') {
+				clear();
+			}
+		};
+		window.addEventListener('keydown', handleKeyDown);
+		return () => window.removeEventListener('keydown', handleKeyDown);
+	}, [hasSelection, clear]);
 }
 
 function TaskSections({
@@ -159,24 +219,40 @@ function useOpenTask(tasks: SidebarTask[]): SidebarTask | undefined {
 }
 
 /** Settling the open chat moves on to the next chat that is still open or running. */
-function useTaskActionWithNextTask(
+function useTaskActionsWithNextTask(
 	tasks: SidebarTask[],
 	openChatId: string | undefined,
 	resumeOnboardingChatId: string | undefined,
-): TaskActionHandler {
+): { onAction: TaskActionHandler; settleTasks: (chatIds: string[]) => void } {
 	const runTaskAction = useTaskAction();
 	const navigate = useNavigate();
 
-	return (chatId, action, snoozeUntil) => {
-		runTaskAction(chatId, action, snoozeUntil);
-		if (action !== 'settle' || chatId !== openChatId) {
+	const moveOnFromSettledOpenTask = (settledChatIds: string[]) => {
+		if (!openChatId || !settledChatIds.includes(openChatId)) {
 			return;
 		}
-		const nextTask = findNextOpenTask(tasks, chatId);
+		const remainingTasks = tasks.filter(
+			(task) => task.chatId === openChatId || !settledChatIds.includes(task.chatId),
+		);
+		const nextTask = findNextOpenTask(remainingTasks, openChatId);
 		if (nextTask) {
 			navigate(getTaskLink(nextTask, resumeOnboardingChatId));
 		}
 	};
+
+	const onAction: TaskActionHandler = (chatId, action, snoozeUntil) => {
+		runTaskAction(chatId, action, snoozeUntil);
+		if (action === 'settle') {
+			moveOnFromSettledOpenTask([chatId]);
+		}
+	};
+
+	const settleTasks = (chatIds: string[]) => {
+		chatIds.forEach((chatId) => runTaskAction(chatId, 'settle'));
+		moveOnFromSettledOpenTask(chatIds);
+	};
+
+	return { onAction, settleTasks };
 }
 
 function useRegisterOpenChatSettle(openTask: SidebarTask | undefined, onAction: TaskActionHandler) {
@@ -206,7 +282,11 @@ function useTaskAction(): TaskActionHandler {
 					),
 				);
 			},
-			onSettled: () => queryClient.invalidateQueries({ queryKey: tasksQueryKey }),
+			onSettled: () => {
+				if (queryClient.isMutating({ mutationKey: trpc.chat.updateTask.mutationKey() }) === 1) {
+					return queryClient.invalidateQueries({ queryKey: tasksQueryKey });
+				}
+			},
 		}),
 	);
 
@@ -294,18 +374,30 @@ function TaskSectionHeader({
 function TaskRow({ task, context }: { task: SidebarTask; context: TaskRowContext }) {
 	const activity = useChatActivity(task.chatId);
 	const isSettled = task.status === 'settled';
+	const isSelected = context.selectedChatIds.has(task.chatId);
+	const isSelectable = canSettleTask(task);
+
+	const handleClick = (event: React.MouseEvent<HTMLAnchorElement>) => {
+		if (isSelectable && isSelectionClick(event)) {
+			event.preventDefault();
+			context.onSelect(task.chatId, event.shiftKey);
+		}
+	};
 
 	return (
 		<Link
 			{...getTaskLink(task, context.resumeOnboardingChatId)}
-			className='group relative w-full rounded-md px-2 py-2 min-w-0 flex gap-2 items-center transition-[background-color,opacity]'
+			data-selected={isSelected || undefined}
+			className='group relative w-full rounded-md px-2 py-2 min-w-0 flex gap-2 items-center select-none transition-[background-color,opacity]'
 			inactiveProps={{
-				className: cn(
-					'text-sidebar-foreground hover:bg-sidebar-accent',
-					isSettled ? 'opacity-60' : 'opacity-90',
-				),
+				className: isSelected
+					? 'text-foreground bg-primary/10 hover:bg-primary/15'
+					: cn('text-sidebar-foreground hover:bg-sidebar-accent', isSettled ? 'opacity-60' : 'opacity-90'),
 			}}
-			activeProps={{ className: 'text-foreground bg-sidebar-accent font-medium' }}
+			activeProps={{
+				className: cn('text-foreground font-medium', isSelected ? 'bg-primary/10' : 'bg-sidebar-accent'),
+			}}
+			onClick={handleClick}
 		>
 			{task.status === 'working' && <Spinner className='size-3.5 shrink-0' />}
 			{(task.status === 'waiting' || activity.unread) && <TaskDot task={task} />}
@@ -316,6 +408,36 @@ function TaskRow({ task, context }: { task: SidebarTask; context: TaskRowContext
 			</div>
 			{task.status !== 'working' && <TaskActions task={task} onAction={context.onAction} />}
 		</Link>
+	);
+}
+
+/** Cmd or Ctrl click toggles a chat in the selection, Shift click selects up to it from the last clicked one. */
+function isSelectionClick(event: React.MouseEvent<HTMLAnchorElement>) {
+	return event.button === 0 && (event.metaKey || event.ctrlKey || event.shiftKey);
+}
+
+function TaskSelectionBar({ count, onSettle, onClear }: { count: number; onSettle: () => void; onClear: () => void }) {
+	return (
+		<div
+			role='toolbar'
+			aria-label='Selected chats'
+			className='mx-2 mb-1 flex items-center gap-1 rounded-md bg-sidebar-accent py-1 pl-3 pr-1'
+		>
+			<span className='mr-auto text-xs text-muted-foreground tabular-nums'>{count} selected</span>
+			<Button variant='ghost' size='sm' className='h-6 px-2 text-xs' onClick={onSettle}>
+				<Check />
+				Settle
+			</Button>
+			<Button
+				variant='ghost'
+				size='icon-xs'
+				aria-label='Clear selection'
+				title='Clear selection (Esc)'
+				onClick={onClear}
+			>
+				<X />
+			</Button>
+		</div>
 	);
 }
 

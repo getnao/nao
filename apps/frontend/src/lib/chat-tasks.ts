@@ -4,6 +4,10 @@ export type SidebarTask = Omit<ChatTask, 'status'> & { status: ChatTaskStatus };
 
 export type TaskSectionConfig = { status: ChatTaskStatus; label?: string };
 
+export type TaskSelection = { chatIds: Set<string>; anchorChatId: string | null };
+
+export const EMPTY_TASK_SELECTION: TaskSelection = { chatIds: new Set(), anchorChatId: null };
+
 /** What needs the user sits at the top of the sidebar, waiting chats first and without a header. */
 export const TOP_TASK_SECTIONS: TaskSectionConfig[] = [{ status: 'waiting' }, { status: 'draft', label: 'Drafts' }];
 
@@ -44,6 +48,28 @@ export function groupTasksByStatus(tasks: SidebarTask[]): Record<ChatTaskStatus,
 
 export function canSettleTask(task: SidebarTask): boolean {
 	return task.status === 'waiting' || task.status === 'snoozed';
+}
+
+/** The chats that can be selected to settle them together, in sidebar order. */
+export function getSelectableChatIds(groups: Record<ChatTaskStatus, SidebarTask[]>): string[] {
+	return [...TOP_TASK_SECTIONS, ...BOTTOM_TASK_SECTIONS]
+		.flatMap(({ status }) => groups[status])
+		.filter(canSettleTask)
+		.map((task) => task.chatId);
+}
+
+/** Toggles one chat, or with `extendRange` every chat between the last clicked one and this one, all taking the opposite of this chat's state. */
+export function toggleTaskSelection(
+	selection: TaskSelection,
+	orderedChatIds: string[],
+	chatId: string,
+	extendRange: boolean,
+): TaskSelection {
+	const shouldSelect = !selection.chatIds.has(chatId);
+	const chatIds = new Set(selection.chatIds);
+	const range = getSelectionRange(orderedChatIds, extendRange ? selection.anchorChatId : null, chatId);
+	range.forEach((id) => (shouldSelect ? chatIds.add(id) : chatIds.delete(id)));
+	return { chatIds, anchorChatId: chatId };
 }
 
 /** The chat to open once one is settled: the next one still open or running, in sidebar order. */
@@ -99,6 +125,15 @@ export function formatSnoozedUntil(until: number, now: Date): string {
 		return time;
 	}
 	return date.toLocaleDateString([], { weekday: 'short' });
+}
+
+function getSelectionRange(orderedChatIds: string[], anchorChatId: string | null, chatId: string): string[] {
+	const anchorIndex = anchorChatId ? orderedChatIds.indexOf(anchorChatId) : -1;
+	const index = orderedChatIds.indexOf(chatId);
+	if (anchorIndex === -1 || index === -1) {
+		return [chatId];
+	}
+	return orderedChatIds.slice(Math.min(anchorIndex, index), Math.max(anchorIndex, index) + 1);
 }
 
 function atMorning(now: Date, daysAhead: number): number {
