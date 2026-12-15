@@ -606,6 +606,9 @@ async function publishCustomStory(existingStory: DBStory, context: ToolContext):
 		const renderErrors = await checkCustomStoryRender(existingStory.id, queryData);
 		return {
 			...customResult(existingStory.slug, { title: existingStory.title, version: result.version }, result.files),
+			...(result.isUnchanged && {
+				message: `The draft has the same files as v${result.version}, so no new version was published.`,
+			}),
 			...(renderErrors.length > 0 && { render_errors: renderErrors }),
 		};
 	} catch (error) {

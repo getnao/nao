@@ -1,6 +1,7 @@
 import '../../src/env';
 
 import type { Tool } from 'ai';
+import { eq } from 'drizzle-orm';
 import { beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import storyTool from '../../src/agents/tools/story';
@@ -71,6 +72,45 @@ describe('publishing a custom story', () => {
 		expect(output).toMatchObject({ success: true, version: 1 });
 		expect(await db.select().from(s.storyBundle)).toHaveLength(1);
 		expect(await db.select().from(s.storyFolderItem)).toHaveLength(1);
+	});
+
+	it('cuts no new version when the draft has the files of the latest version', async () => {
+		await expectPublished();
+		const build = vi.fn(async () => {});
+		onBuild.current = build;
+
+		const output = await publish();
+
+		expect(output).toMatchObject({
+			success: true,
+			version: 1,
+			message: expect.stringContaining('no new version was published'),
+		});
+		expect(build).not.toHaveBeenCalled();
+		expect(await db.select().from(s.storyVersion)).toHaveLength(1);
+	});
+
+	it('saves the queries rerun in another chat into the story chat when its files are unchanged', async () => {
+		await storyFileQueries.writeDraftFile(STORY_ID, {
+			path: 'app.jsx',
+			content: 'export default () => useQueryData("query_revenue").data.length;',
+		});
+		await expectPublished();
+		await db.delete(s.storyEditLock);
+		await db.insert(s.chat).values({ id: 'chat-3', projectId: 'project-1', userId: 'user-1', title: 'Question' });
+		const queryResults = new Map([
+			['query_revenue', { columns: ['revenue'], data: [{ revenue: 42 }], sqlQuery: 'select 42 as revenue' }],
+		]);
+
+		const output = await publish(queryResults, 'chat-3');
+
+		expect(output).toMatchObject({ success: true, version: 1 });
+		const storyChatParts = await db
+			.select({ queryId: s.messagePart.queryId })
+			.from(s.messagePart)
+			.innerJoin(s.chatMessage, eq(s.chatMessage.id, s.messagePart.messageId))
+			.where(eq(s.chatMessage.chatId, 'chat-1'));
+		expect(storyChatParts).toContainEqual({ queryId: 'query_revenue' });
 	});
 
 	it('returns runtime errors found after publishing', async () => {
