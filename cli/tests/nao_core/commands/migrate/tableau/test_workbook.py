@@ -93,6 +93,42 @@ def test_parse_workbook_reads_dashboard_layout_and_visualizations() -> None:
     assert visualizations["Sales by Region"]["orientation"] == "vertical"
 
 
+@pytest.mark.parametrize(
+    ("zone_type", "display_mode", "selection_mode"),
+    [
+        ("filter", "list", "single"),
+        ("filter", "dropdown", "single"),
+        ("filter", "checklist", "multiple"),
+        ("filter", "checkdropdown", "multiple"),
+        ("filter", "typeinlist", None),
+        ("paramctrl", "compact", "single"),
+    ],
+)
+def test_parse_workbook_extracts_control_display_mode(
+    zone_type: str,
+    display_mode: str,
+    selection_mode: str | None,
+) -> None:
+    workbook = parse_workbook(
+        f"""
+        <workbook>
+          <dashboards>
+            <dashboard name="Overview">
+              <zones>
+                <zone type-v2="{zone_type}" mode="{display_mode}" param="[sales].[none:Region:nk]" />
+              </zones>
+            </dashboard>
+          </dashboards>
+        </workbook>
+        """.encode()
+    )
+
+    dashboard = cast(list[dict[str, object]], workbook["dashboards"])[0]
+    control = cast(list[dict[str, object]], dashboard["controls"])[0]
+    assert control["display_mode"] == display_mode
+    assert control.get("selection_mode") == selection_mode
+
+
 def test_parse_workbook_identifies_hidden_worksheet_windows() -> None:
     workbook = parse_workbook(
         b"""

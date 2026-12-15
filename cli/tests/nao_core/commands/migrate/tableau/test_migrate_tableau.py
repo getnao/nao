@@ -23,6 +23,7 @@ from nao_core.commands.migrate.tableau.migrate_tableau import (
     resolve_temporary_destination,
     tableau,
     tableau_export_workbook,
+    write_filter_state_sidecars,
 )
 
 HIDDEN_WORKBOOK = b"""
@@ -528,8 +529,28 @@ def test_tableau_export_uses_temporary_copy_for_hidden_worksheets(tmp_path: Path
         patch(
             "nao_core.commands.migrate.tableau.migrate_tableau.export_worksheet_assets",
             side_effect=[
-                [{"worksheet": "Visible"}],
-                [{"worksheet": "Hidden"}, {"worksheet": "Unpublished"}],
+                [
+                    {
+                        "worksheet": "Visible",
+                        "success": True,
+                        "errors": [],
+                        "data_path": str(tmp_path / "visible.csv"),
+                    }
+                ],
+                [
+                    {
+                        "worksheet": "Hidden",
+                        "success": True,
+                        "errors": [],
+                        "data_path": str(tmp_path / "hidden.csv"),
+                    },
+                    {
+                        "worksheet": "Unpublished",
+                        "success": True,
+                        "errors": [],
+                        "data_path": str(tmp_path / "unpublished.csv"),
+                    },
+                ],
             ],
         ) as export_worksheet_assets,
     ):
@@ -537,10 +558,30 @@ def test_tableau_export_uses_temporary_copy_for_hidden_worksheets(tmp_path: Path
         result = tableau_export_workbook("Sales", None)
 
     assert result["worksheet_assets"] == [
-        {"worksheet": "Hidden"},
-        {"worksheet": "Unpublished"},
-        {"worksheet": "Visible"},
+        {
+            "worksheet": "Hidden",
+            "success": True,
+            "errors": [],
+            "data_path": str(tmp_path / "hidden.csv"),
+            "filter_state_path": str(tmp_path / "hidden.filters.json"),
+        },
+        {
+            "worksheet": "Unpublished",
+            "success": True,
+            "errors": [],
+            "data_path": str(tmp_path / "unpublished.csv"),
+            "filter_state_path": str(tmp_path / "unpublished.filters.json"),
+        },
+        {
+            "worksheet": "Visible",
+            "success": True,
+            "errors": [],
+            "data_path": str(tmp_path / "visible.csv"),
+            "filter_state_path": str(tmp_path / "visible.filters.json"),
+        },
     ]
+    assert (tmp_path / "hidden.filters.json").is_file()
+    assert (tmp_path / "visible.filters.json").is_file()
     client.download_workbook.assert_has_calls(
         [
             call("workbook-id"),
@@ -910,6 +951,103 @@ def test_export_worksheet_assets_writes_data_and_image(tmp_path: Path) -> None:
     ]
     assert (tmp_path / "sales-by-region-view-id.csv").read_bytes() == b"region,sales\nEast,10\n"
     assert (tmp_path / "sales-by-region-view-id.png").read_bytes() == b"png"
+
+
+def test_write_filter_state_sidecars_records_each_worksheets_saved_state(tmp_path: Path) -> None:
+    orders_filter = {
+        "worksheet": "Orders",
+        "field": "[status]",
+        "mode": "include",
+        "values": ["shipped"],
+    }
+    revenue_filter = {
+        "worksheet": "Revenue",
+        "field": "[status]",
+        "mode": "include",
+        "values": ["completed"],
+    }
+    assets: list[dict[str, object]] = [
+        {
+            "worksheet": worksheet,
+            "success": True,
+            "errors": [],
+            "data_path": str(tmp_path / f"{worksheet.lower()}.csv"),
+        }
+        for worksheet in ["Orders", "Revenue", "Customers"]
+    ]
+
+    write_filter_state_sidecars(
+        assets,
+        {
+            "filters": [orders_filter, revenue_filter],
+            "parameters": [
+                {
+                    "field": "[Parameter 1]",
+                    "caption": "Revenue threshold",
+                    "current_value": "50",
+                    "default_value": "25",
+                    "target_worksheets": ["Revenue"],
+                }
+            ],
+        },
+    )
+
+    orders_state = json.loads((tmp_path / "orders.filters.json").read_text(encoding="utf-8"))
+    revenue_state = json.loads((tmp_path / "revenue.filters.json").read_text(encoding="utf-8"))
+    customers_state = json.loads((tmp_path / "customers.filters.json").read_text(encoding="utf-8"))
+
+    assert orders_state == {
+        "version": "1",
+        "worksheet": "Orders",
+        "source": "saved_workbook_state",
+        "filters": [orders_filter],
+        "parameters": [],
+    }
+    assert revenue_state == {
+        "version": "1",
+        "worksheet": "Revenue",
+        "source": "saved_workbook_state",
+        "filters": [revenue_filter],
+        "parameters": [
+            {
+                "field": "[Parameter 1]",
+                "caption": "Revenue threshold",
+                "current_value": "50",
+                "default_value": "25",
+            }
+        ],
+    }
+    assert customers_state == {
+        "version": "1",
+        "worksheet": "Customers",
+        "source": "saved_workbook_state",
+        "filters": [],
+        "parameters": [],
+    }
+    assert [asset["filter_state_path"] for asset in assets] == [
+        str(tmp_path / "orders.filters.json"),
+        str(tmp_path / "revenue.filters.json"),
+        str(tmp_path / "customers.filters.json"),
+    ]
+
+
+def test_write_filter_state_sidecars_marks_write_failure(tmp_path: Path) -> None:
+    asset: dict[str, object] = {
+        "worksheet": "Orders",
+        "success": True,
+        "errors": [],
+        "data_path": str(tmp_path / "orders.csv"),
+    }
+
+    with patch.object(Path, "write_text", side_effect=OSError("Disk full")):
+        write_filter_state_sidecars([asset], {})
+
+    assert asset == {
+        "worksheet": "Orders",
+        "success": False,
+        "errors": ["Disk full"],
+        "data_path": str(tmp_path / "orders.csv"),
+    }
 
 
 def test_export_worksheet_assets_reports_missing_and_duplicate_views(tmp_path: Path) -> None:

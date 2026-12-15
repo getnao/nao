@@ -130,6 +130,7 @@ def tableau_export_workbook(
                 assets_directory,
                 allow_original_project=allow_original_project,
             )
+            write_filter_state_sidecars(assets, interactions)
 
         return {
             "version": "1",
@@ -180,6 +181,69 @@ def selected_worksheet_names(
         for dashboard in cast(list[dict[str, object]], parsed_workbook["dashboards"])
         for worksheet in cast(list[str], dashboard["worksheets"])
     ]
+
+
+def worksheet_filter_state(
+    interactions: dict[str, object],
+    worksheet_name: str,
+) -> dict[str, object]:
+    filters = [
+        dict(filter_definition)
+        for filter_definition in cast(
+            list[dict[str, object]],
+            interactions.get("filters", []),
+        )
+        if filter_definition.get("worksheet") == worksheet_name
+    ]
+
+    parameters = [
+        {
+            "field": parameter.get("field"),
+            "caption": parameter.get("caption"),
+            "current_value": parameter.get("current_value"),
+            "default_value": parameter.get("default_value"),
+        }
+        for parameter in cast(
+            list[dict[str, object]],
+            interactions.get("parameters", []),
+        )
+        if worksheet_name
+        in cast(
+            list[str],
+            parameter.get("target_worksheets", []),
+        )
+    ]
+
+    return {
+        "version": "1",
+        "worksheet": worksheet_name,
+        "source": "saved_workbook_state",
+        "filters": filters,
+        "parameters": parameters,
+    }
+
+
+def write_filter_state_sidecars(
+    assets: list[dict[str, object]],
+    interactions: dict[str, object],
+) -> None:
+    for asset in assets:
+        data_path = asset.get("data_path")
+        if not data_path:
+            continue
+
+        path = Path(str(data_path)).with_suffix(".filters.json")
+        state = worksheet_filter_state(interactions, str(asset["worksheet"]))
+
+        try:
+            path.write_text(
+                f"{json.dumps(state, indent=2, ensure_ascii=False)}\n",
+                encoding="utf-8",
+            )
+            asset["filter_state_path"] = str(path)
+        except OSError as error:
+            cast(list[str], asset["errors"]).append(str(error))
+            asset["success"] = False
 
 
 def export_selected_worksheet_assets(
