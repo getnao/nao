@@ -73,6 +73,22 @@ describe('publishing a custom story', () => {
 		expect(await db.select().from(s.storyFolderItem)).toHaveLength(1);
 	});
 
+	it('cuts no new version when the draft has the files of the latest version', async () => {
+		await expectPublished();
+		const build = vi.fn(async () => {});
+		onBuild.current = build;
+
+		const output = await publish();
+
+		expect(output).toMatchObject({
+			success: true,
+			version: 1,
+			message: expect.stringContaining('nothing to publish'),
+		});
+		expect(build).not.toHaveBeenCalled();
+		expect(await db.select().from(s.storyVersion)).toHaveLength(1);
+	});
+
 	it('returns runtime errors found after publishing', async () => {
 		storyErrors.checkCustomStoryRender.mockResolvedValue([
 			"Runtime error: Cannot read properties of undefined (reading 'toFixed')",

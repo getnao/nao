@@ -596,6 +596,16 @@ async function publishCustomStory(existingStory: DBStory, context: ToolContext):
 				build_errors: result.buildErrors.map(redactSecrets),
 			};
 		}
+		if (result.isUnchanged) {
+			return {
+				...customResult(
+					existingStory.slug,
+					{ title: existingStory.title, version: result.version },
+					result.files,
+				),
+				message: `The draft has the same files as the published v${result.version}; there is nothing to publish. Edit the files first.`,
+			};
+		}
 		await rememberEditedStory(
 			context,
 			await ensureStoryChat(existingStory, context),
