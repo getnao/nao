@@ -44,6 +44,7 @@ const TOKEN_ENDPOINT = `${OKTA}/oauth2/v1/token`;
 const USERINFO_ENDPOINT = `${OKTA}/oauth2/v1/userinfo`;
 const ENTRA = 'https://login.microsoftonline.com/72f988bf-86f1-41af-91ab-2d7cd011db47';
 const ENTRA_ISSUER = `${ENTRA}/v2.0`;
+const OTHER_ENTRA_TENANT = 'https://login.microsoftonline.com/11111111-2222-3333-4444-555555555555';
 const SNOWFLAKE_SCOPE = 'api://snowflake-resource/session:role-any';
 
 const OIDC_CONFIG = {
@@ -180,13 +181,7 @@ describe('cloud organization SSO sign-in', () => {
 	});
 
 	it('signs a Microsoft Entra ID member in from the ID token and forwards the token issued for the warehouse', async () => {
-		vi.stubGlobal('fetch', await stubEntraFetch({ sub: 'entra-jane', email: 'jane@acme.com', name: 'Jane' }));
-		await configureOrganizationSso(ORG_ID, {
-			issuer: ENTRA_ISSUER,
-			clientId: 'entra-client',
-			clientSecret: 'entra-client-secret',
-			additionalScopes: ['offline_access', SNOWFLAKE_SCOPE],
-		});
+		await connectEntraTenant();
 		await db
 			.insert(s.project)
 			.values({ id: 'project-acme', name: 'Acme', type: 'local', path: '/tmp', orgId: ORG_ID });
@@ -200,6 +195,23 @@ describe('cloud organization SSO sign-in', () => {
 		expect(user).toMatchObject({ name: 'Jane', emailVerified: true });
 		expect(await listMembershipOrgIds(user!.id)).toEqual([ORG_ID]);
 		await expect(getWarehouseAccessTokenForUser(user!.id, 'project-acme')).resolves.toBe('entra-snowflake-token');
+	});
+
+	it.each([
+		{ name: 'issued by another tenant', idToken: { issuer: `${OTHER_ENTRA_TENANT}/v2.0` } },
+		{ name: 'issued for another application', idToken: { audience: 'other-client' } },
+		{ name: 'that expired', idToken: { expiresAt: new Date(Date.now() - 60_000) } },
+		{ name: 'signed with a key the tenant does not publish', idToken: { signedByTenant: false } },
+	])('refuses a Microsoft Entra ID token $name', async ({ idToken }) => {
+		await connectEntraTenant(idToken);
+
+		const location = await completeSignIn();
+
+		expect(new URL(location, BASE_URL).searchParams.get('error_description')).toBe('token_not_verified');
+		expect(await findUser('jane@acme.com')).toBeNull();
+		expect(await db.select().from(s.account)).toEqual([]);
+		expect(await db.select().from(s.session)).toEqual([]);
+		expect(await db.select().from(s.orgMember)).toEqual([]);
 	});
 
 	it.each(['/sso/register', '/sso/update-provider', '/sso/delete-provider', '/sso/verify-domain'])(
@@ -279,18 +291,41 @@ function stubOktaFetch(getProfile: () => Record<string, unknown>): typeof fetch 
 	};
 }
 
+interface EntraIdToken {
+	issuer?: string;
+	audience?: string;
+	expiresAt?: Date;
+	signedByTenant?: boolean;
+}
+
+async function connectEntraTenant(idToken: EntraIdToken = {}): Promise<void> {
+	vi.stubGlobal('fetch', await stubEntraFetch(idToken));
+	await configureOrganizationSso(ORG_ID, {
+		issuer: ENTRA_ISSUER,
+		clientId: 'entra-client',
+		clientSecret: 'entra-client-secret',
+		additionalScopes: ['offline_access', SNOWFLAKE_SCOPE],
+	});
+}
+
 /**
  * Answers like a Microsoft Entra ID tenant. Its UserInfo endpoint is left out on purpose: it belongs to
  * Microsoft Graph, which refuses the Snowflake token, so a sign-in that calls it fails on the unexpected fetch.
  */
-async function stubEntraFetch(claims: Record<string, unknown>): Promise<typeof fetch> {
+async function stubEntraFetch({
+	issuer = ENTRA_ISSUER,
+	audience = 'entra-client',
+	expiresAt = new Date(Date.now() + 60 * 60 * 1000),
+	signedByTenant = true,
+}: EntraIdToken): Promise<typeof fetch> {
 	const { publicKey, privateKey } = await generateKeyPair('RS256');
-	const idToken = await new SignJWT(claims)
+	const signingKey = signedByTenant ? privateKey : (await generateKeyPair('RS256')).privateKey;
+	const idToken = await new SignJWT({ sub: 'entra-jane', email: 'jane@acme.com', name: 'Jane' })
 		.setProtectedHeader({ alg: 'RS256', kid: 'entra-key' })
-		.setIssuer(ENTRA_ISSUER)
-		.setAudience('entra-client')
-		.setExpirationTime('1h')
-		.sign(privateKey);
+		.setIssuer(issuer)
+		.setAudience(audience)
+		.setExpirationTime(expiresAt)
+		.sign(signingKey);
 	const responses: Record<string, unknown> = {
 		[`${ENTRA_ISSUER}/.well-known/openid-configuration`]: {
 			issuer: ENTRA_ISSUER,
