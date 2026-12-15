@@ -9,6 +9,7 @@ import type { displayMap } from '@nao/shared/tools';
 import type { MapPoint } from '@nao/shared';
 
 import MapView from '@/components/tool-calls/display-map-view';
+import { InlinedMapBoundariesProvider } from '@/contexts/inlined-map-boundaries';
 
 const { FakeMap, FakePopup, createdMaps } = vi.hoisted(() => {
 	const maps: InstanceType<typeof FakeMapClass>[] = [];
@@ -215,6 +216,49 @@ describe('MapView camera across viewport releases', () => {
 		act(() => lastMap().emit('style.load'));
 
 		expect(lastMap().jumpTo).toHaveBeenCalledWith(firstMap.camera);
+	});
+});
+
+describe('MapView choropleth', () => {
+	it('draws the regions of shapes its page received, without fetching the signed-in boundary routes', () => {
+		const fetchBoundaries = vi.fn();
+		vi.stubGlobal('fetch', fetchBoundaries);
+		const north = {
+			type: 'Feature' as const,
+			properties: { code: 'north' },
+			geometry: {
+				type: 'Polygon' as const,
+				coordinates: [
+					[
+						[0, 0],
+						[1, 0],
+						[1, 1],
+						[0, 0],
+					],
+				],
+			},
+		};
+		const salesAreas = {
+			geojson: { type: 'FeatureCollection' as const, features: [north] },
+			joinProperties: ['code'],
+		};
+		renderWithQueryClient(
+			<InlinedMapBoundariesProvider value={{ sales_areas: salesAreas }}>
+				<MapView
+					points={[]}
+					rows={[{ area: 'north', sales: 3 }]}
+					config={{ ...CHOROPLETH_CONFIG, region_boundaries: 'sales_areas', region_key: 'area' }}
+				/>
+			</InlinedMapBoundariesProvider>,
+		);
+		setNearViewport(true);
+		act(() => lastMap().emit('style.load'));
+
+		expect(lastMap().addSource).toHaveBeenCalledWith(
+			'query-regions',
+			expect.objectContaining({ data: expect.objectContaining({ features: [expect.anything()] }) }),
+		);
+		expect(fetchBoundaries).not.toHaveBeenCalled();
 	});
 });
 

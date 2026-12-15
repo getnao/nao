@@ -1,5 +1,5 @@
 import { type DateFormatSettings, DEFAULT_DATE_FORMAT_SETTINGS } from '@nao/shared/date';
-import { storyNamesMapBoundary } from '@nao/shared/story-app';
+import { type StoryMapBoundary, storyNamesMapBoundary } from '@nao/shared/story-app';
 import type { StoryThemePair } from '@nao/shared/story-theme';
 import type { StoryFormat } from '@nao/shared/types';
 import { TRPCError } from '@trpc/server';
@@ -40,7 +40,7 @@ import { getUnattendedCustomStoryStateByStoryId } from './custom-story-state';
 import { emailService } from './email';
 import { hasFeature, LICENSE_FEATURES } from './license.service';
 import { readStoryImagesShownByStory } from './story-image';
-import { readStoryMapBoundary } from './story-map-boundary';
+import { readClassicStoryMapBoundaries, readStoryMapBoundary } from './story-map-boundary';
 import { hasUserGroupFeature } from './user-group-feature-access.service';
 
 const INVALID_CODE_MESSAGE = 'That code is not valid. Ask for a new one if it has expired.';
@@ -52,6 +52,7 @@ export type GuestStoryView = {
 	format: StoryFormat;
 	code: string;
 	queryData: StoryQueryDataMap | null;
+	mapBoundaries: Record<string, StoryMapBoundary>;
 	theme: StoryThemePair | null;
 	dateFormat: DateFormatSettings;
 };
@@ -328,14 +329,22 @@ async function loadGuestStoryContent(storyId: string) {
 	}
 	const format = story.format ?? 'classic';
 	if (format === 'custom') {
-		return { storyId, title: version.title, format, code: '', queryData: null, theme };
+		return { storyId, title: version.title, format, code: '', queryData: null, mapBoundaries: {}, theme };
 	}
 	const projectId = story.projectId ?? (await storyQueries.getStoryProjectId(storyId));
 	if (!projectId) {
 		throw new TRPCError({ code: 'NOT_FOUND', message: 'This link is no longer valid.' });
 	}
 	const storyData = await loadStoryVersionData(version, projectId, ownerId, { deferRefresh: true });
-	return { storyId, title: version.title, format, code: storyData.code, queryData: storyData.queryData, theme };
+	return {
+		storyId,
+		title: version.title,
+		format,
+		code: storyData.code,
+		queryData: storyData.queryData,
+		mapBoundaries: await readClassicStoryMapBoundaries(storyId, storyData.code),
+		theme,
+	};
 }
 
 function assertEmailSetUp(): void {

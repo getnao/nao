@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
 	getUnattendedCustomStoryStateByStoryId: vi.fn(),
 	readStoryChartPluginSources: vi.fn(),
 	readStoryMapBoundary: vi.fn(),
+	readClassicStoryMapBoundaries: vi.fn(),
 	listVersionFiles: vi.fn(),
 	getProjectRowSecurity: vi.fn(),
 	isProjectDeactivated: vi.fn(async () => false),
@@ -70,6 +71,7 @@ vi.mock('../../src/services/chart-plugin', () => ({
 }));
 vi.mock('../../src/services/story-map-boundary', () => ({
 	readStoryMapBoundary: mocks.readStoryMapBoundary,
+	readClassicStoryMapBoundaries: mocks.readClassicStoryMapBoundaries,
 }));
 vi.mock('../../src/services/live-story', () => ({
 	getStoryQueryData: mocks.getStoryQueryData,
@@ -234,11 +236,15 @@ describe('story guests', () => {
 			queryData: { q_kept: { data: [], columns: [] }, q_removed: { data: [{ secret: 1 }], columns: ['secret'] } },
 			allowsPersistedFallback: false,
 		});
+		const salesAreas = { geojson: { type: 'FeatureCollection', features: [] }, joinProperties: ['code'] };
+		mocks.readClassicStoryMapBoundaries.mockResolvedValue({ sales_areas: salesAreas });
 
 		const token = generateStoryGuestToken(GUEST_ID);
 		const view = await getStoryGuestView(GUEST_ID, { [storyGuestCookieName(GUEST_ID)]: token });
 		expect(view).toMatchObject({ verified: true, title: 'Board', dateFormat: { preset: 'american' } });
 		expect(view).toHaveProperty('queryData', { q_kept: { data: [], columns: [] } });
+		expect(view).toHaveProperty('mapBoundaries', { sales_areas: salesAreas });
+		expect(mocks.readClassicStoryMapBoundaries).toHaveBeenCalledWith('story-1', code);
 		expect(mocks.getStoryQueryData).toHaveBeenCalledWith(
 			'chat-1',
 			'board',

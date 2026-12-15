@@ -6,9 +6,15 @@ import { DEFAULT_DATE_FORMAT_SETTINGS } from '@nao/shared/date';
 
 import { GuestCodeForm, GuestStoryView } from '@/components/guest-story-page';
 
-vi.mock('@/components/mcp-app/story-app-view', () => ({
-	StoryAppView: ({ title }: { title: string }) => <div>{title}</div>,
-}));
+vi.mock('@/components/mcp-app/story-app-view', async () => {
+	const { useInlinedMapBoundaries } = await import('@/contexts/inlined-map-boundaries');
+	return {
+		StoryAppView: function StoryAppView({ title }: { title: string }) {
+			const regions = Object.keys(useInlinedMapBoundaries() ?? {}).join(', ');
+			return <div>{regions ? `${title} with ${regions}` : title}</div>;
+		},
+	};
+});
 vi.mock('@/components/mcp-app/mcp-app-header', () => ({
 	McpAppHeader: ({ title }: { title: string }) => <h1>{title}</h1>,
 }));
@@ -54,16 +60,28 @@ describe('GuestCodeForm', () => {
 describe('GuestStoryView', () => {
 	afterEach(cleanup);
 
-	const storyFields = { queryData: null, theme: null, dateFormat: { ...DEFAULT_DATE_FORMAT_SETTINGS } };
+	const storyFields = {
+		queryData: null,
+		mapBoundaries: {},
+		theme: null,
+		dateFormat: { ...DEFAULT_DATE_FORMAT_SETTINGS },
+	};
 
-	it('shows a classic story', () => {
+	it('shows a classic story with the region shapes loaded for its maps', () => {
+		const salesAreas = { geojson: { type: 'FeatureCollection' as const, features: [] }, joinProperties: ['code'] };
 		render(
 			<GuestStoryView
 				access={{ guestId: 'guest-1' }}
-				story={{ ...storyFields, title: 'Board', format: 'classic', code: '# Board' }}
+				story={{
+					...storyFields,
+					mapBoundaries: { sales_areas: salesAreas },
+					title: 'Board',
+					format: 'classic',
+					code: '# Board',
+				}}
 			/>,
 		);
-		expect(screen.getByText('Board')).toBeTruthy();
+		expect(screen.getByText('Board with sales_areas')).toBeTruthy();
 	});
 
 	it('shows a custom story after the guest is verified', () => {
