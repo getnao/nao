@@ -16,6 +16,7 @@ import type {
 	QueryGroupPart,
 	StoryStatusPart,
 	StoryQueryGroupPart,
+	StoryQueryGroupItem,
 	GroupedMessagePart,
 	MessageGroup,
 	WorkFoldPart,
@@ -104,8 +105,16 @@ export const isQueryToolPart = (part: GroupedMessagePart): part is UIToolPart =>
 	return isMessagePart(part) && isToolUIPart(part) && QUERY_TOOL_NAMES.includes(getToolName(part));
 };
 
-const isStoryToolPart = (part: GroupedMessagePart): part is UIToolPart<'story'> => {
+export const isStoryToolPart = (part: GroupedMessagePart): part is UIToolPart<'story'> => {
 	return part.type === 'tool-story';
+};
+
+/** Story tools report an ordinary failure in their output rather than as a tool error. */
+export const isFailedToolPart = (part: GroupablePart): boolean => {
+	if (isReasoningPart(part)) {
+		return false;
+	}
+	return part.state === 'output-error' || (isStoryToolPart(part) && !!part.output?.error);
 };
 
 /** Claude returns the note it writes before a tool call as a reasoning part; the backend tags it so it counts as readable content. */
@@ -277,7 +286,7 @@ const showCaptionAsText = (part: UIMessagePart, next: UIMessagePart | undefined)
 };
 
 /**
- * Folds each stretch of work (tools, reasoning, notes) into one part placed where the work started.
+ * Folds each stretch of work (tools, reasoning, notes, superseded story actions) into one part placed where the work started.
  * Answers, visuals and the sentence introducing each visual stay visible; a steer starts a new fold.
  */
 const foldWork = (parts: GroupedMessagePart[]): GroupedMessagePart[] => {
@@ -359,6 +368,8 @@ const isFoldablePart = (part: GroupedMessagePart): boolean => {
 	return (
 		isToolGroupPart(part) ||
 		isQueryGroupPart(part) ||
+		isStoryStatusPart(part) ||
+		isStoryQueryGroupPart(part) ||
 		isReasoningPart(part) ||
 		(isMessagePart(part) && isToolUIPart(part) && isPartGroupable(part, 'focused'))
 	);
@@ -368,15 +379,25 @@ const isCaptionedPart = (part: GroupedMessagePart): boolean => {
 	return isMessagePart(part) && isToolUIPart(part) && CAPTIONED_TOOL_NAMES.includes(getToolName(part));
 };
 
-/** Notes written between tool calls read as reasoning inside the fold. */
+/** Notes written between tool calls read as reasoning inside the fold, and superseded story actions as their story call. */
 const toFoldedParts = (part: GroupedMessagePart): GroupablePart[] => {
 	if (isToolGroupPart(part) || isQueryGroupPart(part)) {
 		return part.parts;
+	}
+	if (isStoryStatusPart(part)) {
+		return [part.part];
+	}
+	if (isStoryQueryGroupPart(part)) {
+		return part.parts.map(unwrapStoryStatus);
 	}
 	if (part.type === 'text') {
 		return [{ type: 'reasoning', text: part.text, state: 'done' }];
 	}
 	return isReasoningPart(part) || (isMessagePart(part) && isToolUIPart(part)) ? [part] : [];
+};
+
+const unwrapStoryStatus = (item: StoryQueryGroupItem): GroupablePart => {
+	return isStoryStatusPart(item) ? item.part : item;
 };
 
 /** Several queries in a row read as one step rather than a stack of cards. */
