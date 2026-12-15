@@ -29,8 +29,15 @@ export function storyRuntime(): Plugin {
 
 	return {
 		name: 'nao:story-runtime',
+		/**
+		 * The app never imports the runtime: only story frames load it. Scanning it with the pages keeps
+		 * its libraries out of on-demand discovery, whose reload breaks the app's pending lazy imports.
+		 */
 		config() {
-			return { server: { cors: { preflightContinue: true } } };
+			return {
+				server: { cors: { preflightContinue: true } },
+				optimizeDeps: { entries: ['**/*.html', `${ENTRY_DIR}/*.ts`] },
+			};
 		},
 		configResolved(resolved) {
 			config = resolved;
