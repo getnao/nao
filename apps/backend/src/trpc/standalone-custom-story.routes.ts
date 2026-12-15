@@ -146,7 +146,7 @@ export const standaloneCustomStoryRoutes = {
 
 	getImages: standaloneOwnerProcedure
 		.input(z.object({ sources: requestedStoryImages }))
-		.query(({ ctx, input }) => readStoryImages(ctx.story.projectId, input.sources)),
+		.query(({ ctx, input }) => readStoryImages(ctx.story, input.sources)),
 
 	getState: standaloneOwnerProcedure.query(({ ctx }) => getCustomStoryStateByStoryId(ctx.story.id, ctx.user.id)),
 

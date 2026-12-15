@@ -744,7 +744,14 @@ export const storyRoutes = {
 
 	getCustomStoryImages: storyEditorProcedure
 		.input(z.object({ chatId: z.string(), storySlug: z.string(), sources: requestedStoryImages }))
-		.query(({ ctx, input }) => readStoryImages(ctx.projectId, input.sources)),
+		.query(async ({ ctx, input }) => {
+			try {
+				const storyId = await getCustomStoryId(input.chatId, input.storySlug);
+				return await readStoryImages({ id: storyId, projectId: ctx.projectId }, input.sources);
+			} catch (error) {
+				throw toCustomStoryTrpcError(error);
+			}
+		}),
 
 	getCustomStoryState: storyEditorProcedure
 		.input(z.object({ chatId: z.string(), storySlug: z.string() }))
