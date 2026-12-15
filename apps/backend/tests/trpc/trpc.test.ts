@@ -1,6 +1,7 @@
 import { trace } from '@opentelemetry/api';
 import { InMemorySpanExporter, NodeTracerProvider, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-node';
 import { describe, expect, it, vi } from 'vitest';
+import { z } from 'zod/v4';
 
 const getProjectByUserId = vi.hoisted(() => vi.fn());
 
@@ -11,6 +12,8 @@ vi.mock('../../src/queries/project.queries', () => ({
 }));
 
 import {
+	assertInMcpAppProject,
+	projectMemberProcedure,
 	projectProtectedProcedure,
 	protectedProcedure,
 	publicProcedure,
@@ -80,6 +83,50 @@ describe('procedures of a selected project', () => {
 			message: expect.stringContaining('no longer have access'),
 		});
 	});
+});
+
+describe('procedures reached with an MCP app session', () => {
+	const appRouter = router({
+		protected: protectedProcedure.query(() => 'account data'),
+		session: sessionProcedure.query(() => 'two-factor status'),
+		project: projectProtectedProcedure.query(({ ctx }) => ctx.project.id),
+		storyOfProject: projectMemberProcedure.input(z.string()).query(({ ctx, input: storyProjectId }) => {
+			assertInMcpAppProject(ctx, storyProjectId, 'Story');
+			return 'story';
+		}),
+	});
+	const caller = appRouter.createCaller({
+		session: null,
+		mcpAppSession: { user: { id: 'user-1' }, projectId: 'app-project', twoFactorSetupRequired: false },
+		selectedProjectId: 'app-project',
+	} as never);
+
+	it('serves the project the session was opened for', async () => {
+		getProjectByUserId.mockResolvedValue({ id: 'app-project' });
+
+		expect(await caller.project()).toBe('app-project');
+	});
+
+	it('refuses another project the user can reach', async () => {
+		getProjectByUserId.mockResolvedValue({ id: 'other-project' });
+
+		await expect(caller.project()).rejects.toMatchObject({ code: 'FORBIDDEN' });
+	});
+
+	it('serves a resource of its project from a procedure that checks it', async () => {
+		expect(await caller.storyOfProject('app-project')).toBe('story');
+	});
+
+	it('answers not found for a resource of another project', async () => {
+		await expect(caller.storyOfProject('other-project')).rejects.toMatchObject({ code: 'NOT_FOUND' });
+	});
+
+	it.each(['protected', 'session'] as const)(
+		'refuses %s procedures, which are not tied to a project',
+		async (name) => {
+			await expect(caller[name]()).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+		},
+	);
 });
 
 describe('procedures of a traced request', () => {

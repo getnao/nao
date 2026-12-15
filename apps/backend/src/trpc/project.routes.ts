@@ -139,8 +139,10 @@ import {
 	adminProtectedProcedure,
 	advancedSettingsProtectedProcedure,
 	assertCanManageUserAccount,
+	assertInMcpAppProject,
 	cloudBillingAdminProcedure,
 	contextAdminProtectedProcedure,
+	projectMemberProcedure,
 	projectProtectedProcedure,
 	protectedProcedure,
 	publicProcedure,
@@ -404,11 +406,12 @@ export const projectRoutes = {
 		}));
 	}),
 
-	getCurrent: protectedProcedure.query(async ({ ctx }) => {
+	getCurrent: projectMemberProcedure.query(async ({ ctx }) => {
 		const project = await projectQueries.getProjectByUserId(ctx.user.id, ctx.selectedProjectId);
 		if (!project) {
 			return null;
 		}
+		assertInMcpAppProject(ctx, project.id, 'Project');
 		const storedRole = await projectQueries.getUserRoleInProject(project.id, ctx.user.id);
 		const userRole = await resolveSeatedProjectRole(project, ctx.user.id, storedRole);
 		return {

@@ -239,6 +239,8 @@ export type NewMessageImage = typeof sqliteSchema.messageImage.$inferInsert;
 export type DBApiKey = typeof sqliteSchema.apiKey.$inferSelect;
 export type NewApiKey = typeof sqliteSchema.apiKey.$inferInsert;
 
+export type DBMcpAppSession = typeof sqliteSchema.mcpAppSession.$inferSelect;
+
 export type DBScheduledJob = typeof sqliteSchema.scheduledJob.$inferSelect;
 export type NewScheduledJob = typeof sqliteSchema.scheduledJob.$inferInsert;
 export type ScheduledJobStatus = DBScheduledJob['status'];
