@@ -151,6 +151,7 @@ export function StoryTabbedContent({
 						/>
 						<SegmentList
 							segments={segments}
+							storyId={storyId}
 							renderChart={renderChartBlock}
 							renderTable={renderTableBlock}
 							renderMap={renderMapBlock}

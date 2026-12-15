@@ -779,6 +779,14 @@ export const storyRoutes = {
 			}
 		}),
 
+	getStoryImages: protectedProcedure
+		.input(z.object({ storyId: z.string(), sources: requestedStoryImages }))
+		.query(async ({ ctx, input }) => {
+			const projectId = await storyQueries.getStoryProjectId(input.storyId);
+			const readableProjectId = await assertCanOpenStory(input.storyId, projectId, ctx.user.id);
+			return readStoryImages({ id: input.storyId, projectId: readableProjectId }, input.sources);
+		}),
+
 	getCustomStoryState: storyEditorProcedure
 		.input(z.object({ chatId: z.string(), storySlug: z.string() }))
 		.query(async ({ input, ctx }) => {
