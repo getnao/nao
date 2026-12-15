@@ -27,7 +27,6 @@ import { publicProcedure, router } from './trpc';
 
 const guestIdInput = z.object({ guestId: z.string().uuid() });
 const storyLinkInput = z.union([guestIdInput, z.object({ publicToken: z.string().regex(/^[A-Za-z0-9_-]{43}$/) })]);
-const versionNumber = z.number().int().positive().optional();
 
 const guestProcedure = publicProcedure.input(storyLinkInput).use(async ({ ctx, input, next }) => {
 	const guest =
@@ -57,34 +56,30 @@ export const storyGuestRoutes = router({
 			return { ok: true as const };
 		}),
 
-	getCustomVersion: guestProcedure.input(z.object({ versionNumber })).query(async ({ ctx, input }) => {
+	getCustomVersion: guestProcedure.query(async ({ ctx }) => {
 		try {
-			return await getGuestCustomVersion(ctx.guest, input.versionNumber);
+			return await getGuestCustomVersion(ctx.guest);
 		} catch (error) {
 			throw toCustomStoryTrpcError(error);
 		}
 	}),
 
-	getCustomStoryQueryData: guestProcedure
-		.input(z.object({ queryId: z.string(), versionNumber }))
-		.query(async ({ ctx, input }) => {
-			try {
-				return await getGuestCustomStoryQueryData(ctx.guest, input.queryId, input.versionNumber);
-			} catch (error) {
-				throw toCustomStoryQueryTrpcError(error);
-			}
-		}),
+	getCustomStoryQueryData: guestProcedure.input(z.object({ queryId: z.string() })).query(async ({ ctx, input }) => {
+		try {
+			return await getGuestCustomStoryQueryData(ctx.guest, input.queryId);
+		} catch (error) {
+			throw toCustomStoryQueryTrpcError(error);
+		}
+	}),
 
 	listCustomStoryModels: guestProcedure.query((): StoryModel[] => []),
 
-	getCustomStoryQuerySql: guestProcedure
-		.input(z.object({ queryId: z.string(), versionNumber }))
-		.query((): { sqlQuery: string } => {
-			throw new TRPCError({
-				code: 'FORBIDDEN',
-				message: 'Query SQL is not available from this link.',
-			});
-		}),
+	getCustomStoryQuerySql: guestProcedure.input(z.object({ queryId: z.string() })).query((): { sqlQuery: string } => {
+		throw new TRPCError({
+			code: 'FORBIDDEN',
+			message: 'Query SQL is not available from this link.',
+		});
+	}),
 
 	getCustomStoryNarratives: guestProcedure.query(async ({ ctx }) => {
 		try {

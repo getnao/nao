@@ -24,7 +24,7 @@ export type CustomStoryDataSource =
 	| { kind: 'share'; storyId: string; versionNumber?: number }
 	| { kind: 'viewer'; access: CustomStoryViewerAccess; storySlug: string; versionNumber?: number }
 	| { kind: 'standalone'; storyId: string; storySlug: string; versionNumber?: number }
-	| { kind: 'guest'; access: StoryLinkAccess; versionNumber?: number };
+	| { kind: 'guest'; access: StoryLinkAccess };
 
 const QUERY_RETRY_DELAY_MS = 1500;
 const MAX_QUERY_RETRIES_WHILE_CHAT_RUNNING = 10;
@@ -59,11 +59,7 @@ export function queryDataOptions(dataSource: CustomStoryDataSource, queryId: str
 		return trpc.customStoryViewer.getQueryData.queryOptions({ access, storySlug, queryId, versionNumber, inputs });
 	}
 	if (dataSource.kind === 'guest') {
-		return trpc.storyGuest.getCustomStoryQueryData.queryOptions({
-			...dataSource.access,
-			queryId,
-			versionNumber: dataSource.versionNumber,
-		});
+		return trpc.storyGuest.getCustomStoryQueryData.queryOptions({ ...dataSource.access, queryId });
 	}
 	if (dataSource.kind === 'share') {
 		return trpc.storyShare.getCustomStoryQueryData.queryOptions({
@@ -148,11 +144,7 @@ export function runStorySql(dataSource: CustomStoryDataSource, request: StorySql
 
 export function querySqlOptions(dataSource: CustomStoryDataSource, queryId: string) {
 	if (dataSource.kind === 'guest') {
-		return trpc.storyGuest.getCustomStoryQuerySql.queryOptions({
-			...dataSource.access,
-			queryId,
-			versionNumber: dataSource.versionNumber,
-		});
+		return trpc.storyGuest.getCustomStoryQuerySql.queryOptions({ ...dataSource.access, queryId });
 	}
 	if (dataSource.kind === 'viewer') {
 		const { access, storySlug, versionNumber } = dataSource;

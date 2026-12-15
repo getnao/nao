@@ -242,22 +242,23 @@ export async function requirePublicStoryViewer(publicToken: string): Promise<Sto
 	return target;
 }
 
-export async function getGuestCustomVersion(guest: StoryGuestViewer, versionNumber?: number) {
+/** Only the latest version: an older one can still name a chart the owner removed before sharing. */
+export async function getGuestCustomVersion(guest: StoryGuestViewer) {
 	const target = await requireGuestCustomStory(guest.storyId);
 	return target.chatId
-		? getCustomStoryVersion(target.chatId, target.slug, versionNumber)
-		: getStandaloneCustomStoryVersion(target.storyId, versionNumber);
+		? getCustomStoryVersion(target.chatId, target.slug)
+		: getStandaloneCustomStoryVersion(target.storyId);
 }
 
 /**
  * A guest sees the rows the owner saved, whatever filters or parameters the story sends. A rerun would use the owner's
  * access, as a guest has none in nao, and even a narrowing filter can single out one customer.
  */
-export async function getGuestCustomStoryQueryData(guest: StoryGuestViewer, queryId: string, versionNumber?: number) {
+export async function getGuestCustomStoryQueryData(guest: StoryGuestViewer, queryId: string) {
 	const target = await requireGuestCustomStory(guest.storyId);
 	return target.chatId
-		? getSharedCustomStoryQueryData(target.chatId, target.slug, queryId, versionNumber, target.ownerId)
-		: getStandaloneCustomStoryQueryData(target.storyId, queryId, versionNumber);
+		? getSharedCustomStoryQueryData(target.chatId, target.slug, queryId, undefined, target.ownerId)
+		: getStandaloneCustomStoryQueryData(target.storyId, queryId);
 }
 
 export async function getGuestCustomStoryNarratives(guest: StoryGuestViewer) {
