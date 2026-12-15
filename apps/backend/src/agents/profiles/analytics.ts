@@ -26,6 +26,7 @@ export function analyticsToolsExcluding(
 				naoInternalMcp: hasNaoInternalMcpTools(toolContext),
 				semanticLayerMode: toolContext.semanticLayerMode,
 				customStoryAuthoring: customStoryAuthoringError(toolContext.userGroupFeatures) === null,
+				projectId: toolContext.projectId,
 			},
 		);
 }

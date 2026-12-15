@@ -175,7 +175,7 @@ class TrinoConfig(DatabaseConfig):
         """
         if self.jwt_token_file:
             try:
-                with open(self.jwt_token_file, encoding="utf-8") as fh:
+                with open(self._resolve_project_relative_path(self.jwt_token_file), encoding="utf-8") as fh:
                     token = fh.read().strip()
                 if token:
                     return token
@@ -246,7 +246,9 @@ class TrinoConfig(DatabaseConfig):
         }
 
         if http_scheme == "https":
-            kwargs["verify"] = self.verify
+            kwargs["verify"] = (
+                self._resolve_project_relative_path(self.verify) if isinstance(self.verify, str) else self.verify
+            )
 
         if self.schema_name:
             kwargs["schema"] = self.schema_name

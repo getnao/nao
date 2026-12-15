@@ -71,6 +71,35 @@ describe('docs execution context filtering', () => {
 		await refreshProjectContextInSandbox(sandbox, contextWithDocs([], ['finance']), tmpDir);
 		expect(sandbox.paths()).not.toContain('/root/context/RULES.md');
 	});
+
+	it.each([
+		{ swapped: 'the file', linkPath: 'docs/finance/kpis.md', target: 'secret.md' },
+		{ swapped: 'its folder', linkPath: 'docs/finance', target: '' },
+	])('skips a collected file when $swapped became a symlink before the copy', async ({ linkPath, target }) => {
+		const outside = createTemporaryFolder('nao-docs-outside-');
+		fs.writeFileSync(path.join(outside, 'secret.md'), 'secret');
+		fs.writeFileSync(path.join(outside, 'kpis.md'), 'secret');
+		const sandbox = new FakeContextSandbox();
+		const collected = [
+			{
+				fullPath: path.join(projectFolder, 'docs', 'finance', 'kpis.md'),
+				relativePath: 'docs/finance/kpis.md',
+				virtualPath: '/docs/finance/kpis.md',
+				isRules: false,
+			},
+		];
+		fs.rmSync(path.join(projectFolder, linkPath), { recursive: true });
+		fs.symlinkSync(path.join(outside, target), path.join(projectFolder, linkPath));
+
+		await refreshProjectContextInSandbox(
+			sandbox,
+			contextWithDocs([{ kind: 'folder', path: 'finance' }]),
+			createTemporaryFolder('nao-docs-execution-'),
+			collected,
+		);
+
+		expect(sandbox.content('/root/context/docs/finance/kpis.md')).toBeUndefined();
+	});
 });
 
 function contextWithDocs(grants: Array<{ kind: 'folder' | 'file'; path: string }>, groupNames: string[] | null = null) {
@@ -91,7 +120,16 @@ class FakeContextSandbox {
 	}
 
 	async copyIn(source: string, destination: string): Promise<void> {
-		this.files.set(destination, fs.readFileSync(source, 'utf-8'));
+		const copyEntry = (hostPath: string, guestPath: string): void => {
+			if (fs.statSync(hostPath).isDirectory()) {
+				for (const entry of fs.readdirSync(hostPath, { withFileTypes: true })) {
+					copyEntry(path.join(hostPath, entry.name), `${guestPath}/${entry.name}`);
+				}
+				return;
+			}
+			this.files.set(guestPath, fs.readFileSync(hostPath, 'utf-8'));
+		};
+		copyEntry(source, destination);
 	}
 
 	paths(): string[] {

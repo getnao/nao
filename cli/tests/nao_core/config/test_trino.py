@@ -216,6 +216,18 @@ def test_connect_jwt_token_file_is_read_fresh(base_config: TrinoConfig, tmp_path
     assert second_auth.token == "rotated-token-456"
 
 
+def test_connect_resolves_token_file_and_ca_bundle_against_the_project(base_config: TrinoConfig, tmp_path) -> None:
+    (tmp_path / "secrets").mkdir()
+    (tmp_path / "secrets" / "trino-token").write_text("project-token")
+    cfg = base_config.model_copy(update={"jwt_token_file": "secrets/trino-token", "verify": "certs/ca.pem"})
+    cfg._project_path = tmp_path
+
+    call_kw = _connect_kwargs(cfg)
+
+    assert call_kw["auth"].token == "project-token"
+    assert call_kw["verify"] == str((tmp_path / "certs" / "ca.pem").resolve())
+
+
 def _connect_kwargs(config: TrinoConfig) -> dict:
     mock_connect = MagicMock()
     with (

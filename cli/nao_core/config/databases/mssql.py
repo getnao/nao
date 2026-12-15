@@ -214,7 +214,7 @@ class MssqlConfig(DatabaseConfig):
             )
 
         return connect_through_ssh_tunnel(
-            self.ssh_tunnel,
+            self._project_ssh_tunnel(self.ssh_tunnel),
             self.host,
             self.port,
             connect_to_mssql,

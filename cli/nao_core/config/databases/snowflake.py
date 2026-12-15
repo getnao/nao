@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     import pandas as pd
     from ibis import BaseBackend
 
-from .base import DatabaseConfig
+from .base import DatabaseConfig, TabularResult
 from .context import DatabaseContext
 
 logger = logging.getLogger(__name__)
@@ -266,7 +266,10 @@ class SnowflakeConfig(DatabaseConfig):
         if self.token:
             kwargs["token"] = self.token
 
-        pem_data = _resolve_private_key(self.private_key_path, self.private_key)
+        resolved_key_path = (
+            self._resolve_project_relative_path(self.private_key_path) if self.private_key_path else None
+        )
+        pem_data = _resolve_private_key(resolved_key_path, self.private_key)
         if pem_data is not None:
             private_key = serialization.load_pem_private_key(
                 pem_data,
@@ -294,6 +297,14 @@ class SnowflakeConfig(DatabaseConfig):
                 "Use execute_sql_with_token() with the end user's access token instead."
             )
         return super().execute_sql(sql, conn=conn)
+
+    def execute_sql_tabular(self, sql: str, conn: BaseBackend | None = None) -> TabularResult | pd.DataFrame:
+        if self.requires_user_access_token():
+            raise RuntimeError(
+                "execute_sql is not allowed when auth_mode='external_oauth'. "
+                "Use execute_sql_with_token() with the end user's access token instead."
+            )
+        return super().execute_sql_tabular(sql, conn=conn)
 
     def execute_sql_with_token(self, sql: str, access_token: str) -> pd.DataFrame:
         """Execute SQL as the Snowflake user mapped from an External OAuth access token."""

@@ -380,7 +380,7 @@ async function resolveChatStories(chatId: string): Promise<AskNaoStory[]> {
 }
 
 async function extractAnswerFromChat(chatId: string): Promise<AskNaoAnswer> {
-	const messages = await chatQueries.getChatMessages(chatId);
+	const messages = await chatQueries.getChatMessages(chatId, { queryResultPreviews: true });
 	const lastAssistant = [...messages].reverse().find((message) => message.role === 'assistant') ?? null;
 	return extractAnswer(lastAssistant);
 }
@@ -563,7 +563,7 @@ async function buildChatContext(
 		const ownerId = await chatQueries.getChatOwnerId(chatId);
 		const chatProjectId = ownerId === userId ? await chatQueries.getChatProjectId(chatId) : undefined;
 		if (ownerId === userId && chatProjectId === projectId) {
-			const history = await chatQueries.getChatMessages(chatId);
+			const history = await chatQueries.getChatMessages(chatId, { queryResultPreviews: true });
 			await chatQueries.upsertMessage({ ...userMessage, chatId: chatId });
 			return {
 				chat: { id: chatId, projectId, userId },

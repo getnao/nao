@@ -1,9 +1,10 @@
 import json
 import sys
 import tempfile
+import time
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import duckdb
 import main
@@ -1834,3 +1835,356 @@ def test_dbt_charts_skill_is_read_from_the_installed_package(name: str, status_c
     response = TestClient(app, headers=INTERNAL_HEADERS).get(f"/dbt_charts/skills/{name}")
 
     assert response.status_code == status_code
+
+
+def test_execute_sql_pools_remote_connections_and_reconnects_once_on_error(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    from typing import Literal
+
+    from nao_core.config.databases.base import DatabaseConfig, TabularResult
+
+    connect_calls = 0
+    disconnect_calls = 0
+    fail_first_reused = True
+
+    class FakeRemoteDb(DatabaseConfig):
+        type: Literal["postgres"] = "postgres"
+        host: str = "db.internal"
+
+        @classmethod
+        def promptConfig(cls):
+            raise NotImplementedError
+
+        def get_database_name(self) -> str:
+            return "analytics"
+
+        def connect(self):
+            nonlocal connect_calls
+            connect_calls += 1
+
+            def _disconnect():
+                nonlocal disconnect_calls
+                disconnect_calls += 1
+
+            return SimpleNamespace(id=connect_calls, disconnect=_disconnect)
+
+        def execute_sql_tabular(self, sql: str, conn=None):
+            nonlocal fail_first_reused
+            if conn is not None and conn.id == 1 and fail_first_reused and "retry_me" in sql:
+                fail_first_reused = False
+                raise ConnectionError("server closed the connection unexpectedly")
+            return TabularResult(columns=["conn_id"], rows=[(conn.id if conn else 0,)])
+
+    config = SimpleNamespace(databases=[FakeRemoteDb(name="remote_pg")])
+    (tmp_path / "nao_config.yaml").write_text("project_name: pool-test\n")
+    monkeypatch.setattr(main.NaoConfig, "try_load", staticmethod(lambda *args, **kwargs: config))
+    main.clear_runtime_caches()
+
+    try:
+        with TestClient(app, headers=INTERNAL_HEADERS) as client:
+            r1 = client.post(
+                "/execute_sql",
+                json={
+                    "sql": "SELECT 1",
+                    "nao_project_folder": str(tmp_path),
+                    "table_access": UNENFORCED_TABLE_ACCESS,
+                },
+            )
+            r2 = client.post(
+                "/execute_sql",
+                json={
+                    "sql": "SELECT 2",
+                    "nao_project_folder": str(tmp_path),
+                    "table_access": UNENFORCED_TABLE_ACCESS,
+                },
+            )
+            r3 = client.post(
+                "/execute_sql",
+                json={
+                    "sql": "SELECT 3 -- retry_me",
+                    "nao_project_folder": str(tmp_path),
+                    "table_access": UNENFORCED_TABLE_ACCESS,
+                },
+            )
+
+        assert r1.status_code == 200 and r1.json()["data"] == [{"conn_id": 1}]
+        assert r2.status_code == 200 and r2.json()["data"] == [{"conn_id": 1}]
+        assert r3.status_code == 200 and r3.json()["data"] == [{"conn_id": 2}]
+        assert connect_calls == 2
+        assert disconnect_calls == 2
+    finally:
+        main.clear_runtime_caches()
+
+
+def test_project_config_cache_reuses_and_invalidates_on_file_edit(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    cfg = tmp_path / "nao_config.yaml"
+    cfg.write_text("project_name: v1\n")
+    load_calls = 0
+    original_try_load = main.NaoConfig.try_load
+
+    def counting_try_load(*args, **kwargs):
+        nonlocal load_calls
+        load_calls += 1
+        return original_try_load(*args, **kwargs)
+
+    monkeypatch.setattr(main.NaoConfig, "try_load", staticmethod(counting_try_load))
+    main.clear_runtime_caches()
+
+    first = main._load_project_config(tmp_path, None)
+    second = main._load_project_config(tmp_path, None)
+    assert first is second
+    assert first.project_name == "v1"
+    assert load_calls == 1
+
+    cfg.write_text("project_name: v2-updated\n")
+    third = main._load_project_config(tmp_path, None)
+    assert third is not first
+    assert third.project_name == "v2-updated"
+    assert load_calls == 2
+
+
+def _pooled_fake_db(executed: list[tuple[int, str]], failures: set[int]):
+    from typing import Literal
+
+    from nao_core.config.databases.base import DatabaseConfig, TabularResult
+
+    connections = iter(range(1, 100))
+
+    class PooledFakeDb(DatabaseConfig):
+        type: Literal["postgres"] = "postgres"
+        host: str = "db.internal"
+
+        @classmethod
+        def promptConfig(cls):
+            raise NotImplementedError
+
+        def get_database_name(self) -> str:
+            return "analytics"
+
+        def connect(self):
+            return SimpleNamespace(id=next(connections), disconnect=lambda: None)
+
+        def execute_sql_tabular(self, sql: str, conn=None):
+            executed.append((conn.id, sql))
+            if conn.id in failures:
+                failures.discard(conn.id)
+                raise ConnectionError("server closed the connection unexpectedly")
+            return TabularResult(columns=["conn_id"], rows=[(conn.id,)])
+
+    return PooledFakeDb(name="remote_pg")
+
+
+def _seed_pool(db_config) -> None:
+    conn, _, created_at, pool_key = main._CONNECTION_POOL.checkout(db_config)
+    main._CONNECTION_POOL.checkin(pool_key, conn, created_at=created_at, healthy=True)
+
+
+@pytest.mark.parametrize(
+    ("sql", "second_connection_id"),
+    [
+        ("SELECT 1", 1),
+        ("SELECT set_config('search_path', 'other', false)", 2),
+        ("SELECT nextval('event_ids')", 2),
+        ("SELECT event_ids.nextval", 2),
+        ("INSERT INTO events VALUES (1)", 2),
+    ],
+)
+def test_pool_reuses_only_connections_that_ran_a_stateless_read(sql: str, second_connection_id: int):
+    executed: list[tuple[int, str]] = []
+    db_config = _pooled_fake_db(executed, failures=set())
+    main.clear_runtime_caches()
+    try:
+        main._execute_sql_unguarded_pooled(db_config, sql, prefer_tabular=True)
+        main._execute_sql_unguarded_pooled(db_config, "SELECT 2", prefer_tabular=True)
+    finally:
+        main.clear_runtime_caches()
+
+    assert [connection_id for connection_id, _ in executed] == [1, second_connection_id]
+
+
+@pytest.mark.parametrize(
+    ("sql", "replayed"),
+    [("SELECT 2", True), ("SELECT nextval('event_ids')", False), ("INSERT INTO events VALUES (1)", False)],
+)
+def test_pool_replays_only_stateless_reads_after_a_dead_connection(sql: str, replayed: bool):
+    executed: list[tuple[int, str]] = []
+    db_config = _pooled_fake_db(executed, failures={1})
+    main.clear_runtime_caches()
+    try:
+        _seed_pool(db_config)
+        if replayed:
+            main._execute_sql_unguarded_pooled(db_config, sql, prefer_tabular=True)
+        else:
+            with pytest.raises(ConnectionError):
+                main._execute_sql_unguarded_pooled(db_config, sql, prefer_tabular=True)
+    finally:
+        main.clear_runtime_caches()
+
+    assert executed == ([(1, sql), (2, sql)] if replayed else [(1, sql)])
+
+
+def test_pool_reconnects_when_a_guard_fails_on_a_dead_connection():
+    from nao_core.config.databases.allow_listed_only_guard import AllowListedOnlyGuardError
+
+    executed: list[tuple[int, str]] = []
+    db_config = _pooled_fake_db(executed, failures=set())
+    main.clear_runtime_caches()
+
+    def validate_then_execute(conn):
+        if conn.id == 1:
+            raise AllowListedOnlyGuardError("live schemas could not be listed") from ConnectionError("closed")
+        return db_config.execute_sql_tabular("INSERT INTO events VALUES (1)", conn=conn)
+
+    try:
+        _seed_pool(db_config)
+        result = main._run_on_pooled_connection(db_config, "INSERT INTO events VALUES (1)", validate_then_execute)
+    finally:
+        main.clear_runtime_caches()
+
+    assert result.rows == [(2,)]
+
+
+@pytest.mark.parametrize(
+    ("database_type", "sql"),
+    [
+        ("mssql", "SELECT * FROM t WITH (TABLOCKX, HOLDLOCK)"),
+        ("postgres", "SELECT * FROM t FOR UPDATE"),
+        ("mysql", "SELECT @v := secret_col FROM t"),
+        ("mysql", "SELECT a FROM t /*! INTO @v */"),
+        ("mysql", "SELECT 1 /*!, GET_LOCK('x', 0) */"),
+        ("starrocks", "SELECT @v"),
+        ("mysql", "SELECT @@session.sql_mode"),
+    ],
+)
+def test_locks_and_session_variables_are_not_stateless_reads(database_type: str, sql: str):
+    assert main._is_stateless_read("SELECT a FROM t", SimpleNamespace(type=database_type))
+    assert not main._is_stateless_read(sql, SimpleNamespace(type=database_type))
+
+
+@pytest.mark.parametrize(("autocommit", "rolled_back"), [(False, True), (True, False)])
+def test_pool_rolls_back_the_open_transaction_of_a_returned_connection(autocommit: bool, rolled_back: bool):
+    executed: list[tuple[int, str]] = []
+    db_config = _pooled_fake_db(executed, failures=set())
+    driver_connection = SimpleNamespace(autocommit=autocommit, rollback=Mock())
+    main.clear_runtime_caches()
+    try:
+        _, _, created_at, pool_key = main._CONNECTION_POOL.checkout(db_config)
+        conn = SimpleNamespace(con=driver_connection, disconnect=lambda: None)
+        main._CONNECTION_POOL.checkin(pool_key, conn, created_at=created_at, healthy=True)
+        reused, was_reused, _, _ = main._CONNECTION_POOL.checkout(db_config)
+    finally:
+        main.clear_runtime_caches()
+
+    assert was_reused and reused is conn
+    assert driver_connection.rollback.called == rolled_back
+
+
+def test_pool_closes_a_connection_whose_transaction_cannot_be_rolled_back():
+    executed: list[tuple[int, str]] = []
+    db_config = _pooled_fake_db(executed, failures=set())
+    disconnect = Mock()
+    main.clear_runtime_caches()
+    try:
+        _, _, created_at, pool_key = main._CONNECTION_POOL.checkout(db_config)
+        driver_connection = SimpleNamespace(autocommit=False, rollback=Mock(side_effect=RuntimeError("closed")))
+        main._CONNECTION_POOL.checkin(
+            pool_key, SimpleNamespace(con=driver_connection, disconnect=disconnect), created_at=created_at, healthy=True
+        )
+        _, was_reused, _, _ = main._CONNECTION_POOL.checkout(db_config)
+    finally:
+        main.clear_runtime_caches()
+
+    assert not was_reused
+    disconnect.assert_called_once()
+
+
+def test_pool_sweep_closes_idle_connections(monkeypatch: pytest.MonkeyPatch):
+    pool = main._WarehouseConnectionPool(idle_ttl_seconds=10.0)
+    executed: list[tuple[int, str]] = []
+    db_config = _pooled_fake_db(executed, failures=set())
+    disconnect = Mock()
+    now = time.monotonic()
+    _, _, created_at, pool_key = pool.checkout(db_config)
+    pool.checkin(pool_key, SimpleNamespace(disconnect=disconnect), created_at=created_at, healthy=True)
+
+    pool.close_idle()
+    disconnect.assert_not_called()
+
+    monkeypatch.setattr(main.time, "monotonic", lambda: now + 11.0)
+    pool.close_idle()
+
+    disconnect.assert_called_once()
+
+
+def test_token_validation_reconnects_when_a_guard_fails_on_a_dead_connection(monkeypatch: pytest.MonkeyPatch):
+    from nao_core.config.databases.allow_listed_only_guard import AllowListedOnlyGuardError
+
+    executed: list[tuple[int, str]] = []
+    db_config = _pooled_fake_db(executed, failures=set())
+    validated_on: list[int] = []
+
+    def validate_sql(*_args, conn, **_kwargs):
+        validated_on.append(conn.id)
+        if conn.id == 1:
+            raise AllowListedOnlyGuardError("live schemas could not be listed") from ConnectionError("closed")
+        return "SELECT 1"
+
+    monkeypatch.setattr(main, "_validate_sql", validate_sql)
+    monkeypatch.setattr(main, "_assert_token_request_can_validate", lambda *_args: None)
+    monkeypatch.setattr(main, "query_references_base_tables", lambda *_args: True)
+    request = SimpleNamespace(sql="SELECT 1", enforce_excluded_columns=False)
+    main.clear_runtime_caches()
+    try:
+        _seed_pool(db_config)
+        main._validate_request(request, db_config, Path("."), {("public", "t")}, None, None, "db")
+        main._validate_request(request, db_config, Path("."), {("public", "t")}, None, None, "db")
+    finally:
+        main.clear_runtime_caches()
+
+    assert validated_on == [1, 2, 2]
+
+
+@pytest.mark.parametrize(
+    ("needs_allow_listed", "needs_row_security", "shares_one_lookup"),
+    [(True, False, False), (True, True, True), (False, True, False)],
+)
+def test_guards_never_resolve_tables_from_metadata_cached_by_an_earlier_request(
+    needs_allow_listed: bool, needs_row_security: bool, shares_one_lookup: bool
+):
+    first = main._request_schema_cache(needs_allow_listed, needs_row_security)
+    second = main._request_schema_cache(needs_allow_listed, needs_row_security)
+
+    assert (first is not None) == shares_one_lookup
+    assert first is None or first is not second
+
+
+def test_project_config_cache_skips_a_from_file_changed_during_the_load(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    (tmp_path / "nao_config.yaml").write_text("project_name: refs\n")
+    tables = tmp_path / "tables.yml"
+    tables.write_text("- orders\n")
+    load_calls = 0
+
+    def try_load(*_args, **_kwargs):
+        nonlocal load_calls
+        load_calls += 1
+        config = main.NaoConfig(project_name="refs")
+        config._file_references.files[("databases",)] = "tables.yml"
+        return config
+
+    monkeypatch.setattr(main.NaoConfig, "try_load", staticmethod(try_load))
+    main.clear_runtime_caches()
+    try:
+        main._load_project_config(tmp_path, None)
+        main._load_project_config(tmp_path, None)
+        assert load_calls == 2
+
+        monkeypatch.setattr(main, "_RACY_FILE_WINDOW_NS", 0)
+        main._load_project_config(tmp_path, None)
+        main._load_project_config(tmp_path, None)
+    finally:
+        main.clear_runtime_caches()
+
+    assert load_calls == 3
