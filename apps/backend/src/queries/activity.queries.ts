@@ -1,4 +1,4 @@
-import { aliasedTable, and, desc, eq, inArray, lte, ne, notExists, or, sql } from 'drizzle-orm';
+import { aliasedTable, and, desc, eq, gt, inArray, lte, ne, notExists, or, sql } from 'drizzle-orm';
 
 import s, {
 	type ActivityTrigger,
@@ -270,12 +270,27 @@ export const getLatestStoryRefreshFailure = async (
 	if (!latestRefresh || latestRefresh.status !== 'failed') {
 		return null;
 	}
+	const failedAt = latestRefresh.completedAt ?? latestRefresh.startedAt;
+	if (await hasStoryVersionSavedAfter(storyId, failedAt)) {
+		return null;
+	}
 
 	return {
 		errorMessage: latestRefresh.errorMessage ?? 'Story refresh failed.',
-		failedAt: latestRefresh.completedAt ?? latestRefresh.startedAt,
+		failedAt,
 		payload: latestRefresh.payload as StoryRefreshActivityPayload | null,
 	};
+};
+
+/** A version saved after a failed refresh, like a fix, is not described by that failure. */
+const hasStoryVersionSavedAfter = async (storyId: string, date: Date): Promise<boolean> => {
+	const [version] = await db
+		.select({ id: s.storyVersion.id })
+		.from(s.storyVersion)
+		.where(and(eq(s.storyVersion.storyId, storyId), gt(s.storyVersion.createdAt, date)))
+		.limit(1)
+		.execute();
+	return version !== undefined;
 };
 
 export const failStaleActivities = async (): Promise<number> => {

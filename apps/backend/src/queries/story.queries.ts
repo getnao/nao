@@ -8,6 +8,7 @@ import {
 	desc,
 	eq,
 	inArray,
+	isNotNull,
 	isNull,
 	max,
 	min,
@@ -24,12 +25,13 @@ import s, {
 	type NewStoryVersion,
 } from '../db/abstractSchema';
 import { db, type DBExecutor, type DBTransaction } from '../db/db';
-import { rows, runSteps, runStepsInTransaction, type Steps, write } from '../db/query-steps';
+import { call, rows, runSteps, runStepsInTransaction, type Steps, write } from '../db/query-steps';
 import type { StoryQuerySources } from '../types/story-cache';
 import { getOpenProjectIds } from '../utils/open-projects';
 import { isQuickQuestionForkType } from './chat.queries';
 import * as executeSqlQueries from './execute-sql.queries';
 import { listLockedUserGroupIdsOfMember } from './locked-user-groups';
+import { type EnqueueOnceInput, enqueueOnceJob } from './scheduled-job.queries';
 import { sharedStoryGrantsUser } from './shared-story.queries';
 
 export type UserStoryRow = Pick<
@@ -788,6 +790,54 @@ export async function updateStoryLiveSettings(
 	},
 ): Promise<void> {
 	await db.update(s.story).set(settings).where(eq(s.story.id, storyId)).execute();
+}
+
+export async function updateStoryAutoFix(
+	storyId: string,
+	values: Pick<DBStory, 'autoFixRefreshFailures'>,
+): Promise<void> {
+	await db.update(s.story).set(values).where(eq(s.story.id, storyId)).execute();
+}
+
+/** A successful refresh ends the failure streak, so the next one can be fixed again. */
+export async function clearStoryAutoFixAttempt(storyId: string): Promise<void> {
+	await db
+		.update(s.story)
+		.set({ autoFixAttemptedAt: null })
+		.where(and(eq(s.story.id, storyId), isNotNull(s.story.autoFixAttemptedAt)))
+		.execute();
+}
+
+/** Saved with its fix job, so a failed enqueue cannot spend the only attempt of a failure streak. */
+export async function recordStoryAutoFixAttempt(
+	storyId: string,
+	attemptedAt: Date,
+	fixJob: EnqueueOnceInput,
+): Promise<void> {
+	await runStepsInTransaction(function* () {
+		const [claimed] = yield* rows((executor) =>
+			executor
+				.update(s.story)
+				.set({ autoFixAttemptedAt: attemptedAt })
+				.where(
+					and(
+						eq(s.story.id, storyId),
+						eq(s.story.autoFixRefreshFailures, true),
+						eq(s.story.isLive, true),
+						isNull(s.story.archivedAt),
+						isNull(s.story.autoFixAttemptedAt),
+					),
+				)
+				.returning({ id: s.story.id }),
+		);
+		if (!claimed) {
+			return;
+		}
+		yield* call({
+			sync: (transaction) => enqueueOnceJob(fixJob, transaction),
+			promise: async (executor) => enqueueOnceJob(fixJob, executor),
+		});
+	});
 }
 
 type StoryVersionWithStory = DBStoryVersion &

@@ -8,8 +8,8 @@ interface UseRetryStaleStoryRefreshParams {
 }
 
 /**
- * The server serves the stored data of a live story that was never cached or whose last refresh failed,
- * instead of refreshing inline, so the viewer runs the refresh in the background. It fires once each time
+ * The server serves the stored data of a stale live story instead of refreshing inline, so the page answers
+ * at once and the viewer runs the refresh in the background. It fires once each time
  * the story starts needing a refresh, never while one is already running (even from another viewer of the
  * story) and never in a loop when that refresh fails again.
  */

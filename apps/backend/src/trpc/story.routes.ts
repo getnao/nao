@@ -84,6 +84,7 @@ import { readStoryImages } from '../services/story-image';
 import { readCustomStoryMapBoundary } from '../services/story-map-boundary';
 import { listMostViewedStories } from '../services/story-reference';
 import {
+	getStoryAutoFixStatus,
 	refreshStoryManually,
 	unscheduleStoryRefreshJob,
 	updateStoryLiveSettings,
@@ -356,6 +357,11 @@ export const storyRoutes = {
 		await releaseStoryEditLock(input.storyId, manualHolder(ctx.user.id, input.sessionId));
 	}),
 
+	getAutoFixStatus: protectedProcedure.input(z.object({ storyId: z.string() })).query(async ({ input, ctx }) => {
+		await assertCanOpenStory(input.storyId, await storyQueries.getStoryProjectId(input.storyId), ctx.user.id);
+		return getStoryAutoFixStatus(input.storyId);
+	}),
+
 	listQuickQuestions: protectedProcedure.input(z.object({ storyId: z.string() })).query(async ({ input, ctx }) => {
 		await assertCanOpenStory(input.storyId, await storyQueries.getStoryProjectId(input.storyId), ctx.user.id);
 		return chatQueries.listQuickQuestionChats(ctx.user.id, input.storyId);
@@ -512,8 +518,7 @@ export const storyRoutes = {
 				version.isLive,
 				version.cacheSchedule,
 				{
-					deferRefresh: ctx.isChatOwner && lastRefreshFailure !== null,
-					deferFirstRefresh: ctx.isChatOwner,
+					deferRefresh: ctx.isChatOwner,
 					viewerUserId: ctx.isChatOwner ? ctx.user.id : undefined,
 				},
 			);
@@ -1072,6 +1077,17 @@ export const storyRoutes = {
 		.mutation(async ({ input }) => {
 			const { storyId, ...settings } = input;
 			await updateStoryLiveSettings(storyId, settings);
+		}),
+
+	getAutoFix: storyOwnerProjectProcedure.input(z.object({ storyId: z.string() })).query(async ({ input }) => {
+		const story = await requireStoryById(input.storyId);
+		return { enabled: story.autoFixRefreshFailures };
+	}),
+
+	updateAutoFix: storyOwnerProjectProcedure
+		.input(z.object({ storyId: z.string(), enabled: z.boolean() }))
+		.mutation(async ({ input }) => {
+			await storyQueries.updateStoryAutoFix(input.storyId, { autoFixRefreshFailures: input.enabled });
 		}),
 
 	getDelivery: chatOwnerProcedure.input(chatStoryInput).query(async ({ input }) => {

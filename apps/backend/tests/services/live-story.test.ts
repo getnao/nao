@@ -34,6 +34,7 @@ const mocks = vi.hoisted(() => ({
 	resolveExcludedColumnEnforcement: vi.fn(),
 	upsertStoryViewerDataCache: vi.fn(),
 	upsertStoryDataCacheByStoryId: vi.fn(),
+	clearStoryAutoFixAttempt: vi.fn(),
 	updateVersionCodeIfLatest: vi.fn(),
 	findMissingQueryIds: vi.fn(),
 	backfillMissingQueryData: vi.fn(),
@@ -85,6 +86,7 @@ vi.mock('../../src/queries/story.queries', () => ({
 	getStoryDataCacheByChatAndSlug: mocks.getStoryDataCacheByChatAndSlug,
 	getStoryDataCacheByStoryId: mocks.getStoryDataCacheByStoryId,
 	upsertStoryDataCacheByStoryId: mocks.upsertStoryDataCacheByStoryId,
+	clearStoryAutoFixAttempt: mocks.clearStoryAutoFixAttempt,
 	updateVersionCodeIfLatest: mocks.updateVersionCodeIfLatest,
 }));
 
@@ -716,6 +718,7 @@ describe('live story SQL execution', () => {
 				query_warehouse: querySource('SELECT * FROM orders', 'analytics'),
 			},
 		);
+		expect(mocks.clearStoryAutoFixAttempt).toHaveBeenCalledWith('story-1');
 	});
 
 	it('fails an owner refresh when the warehouse denies table access', async () => {
@@ -747,6 +750,7 @@ describe('live story SQL execution', () => {
 			'Warehouse SQL request denied: Query blocked by Context table permissions.',
 		);
 		expect(mocks.upsertStoryDataCacheByStoryId).not.toHaveBeenCalled();
+		expect(mocks.clearStoryAutoFixAttempt).not.toHaveBeenCalled();
 	});
 
 	it('refreshes a local query in DuckDB after re-running the warehouse query it reads from', async () => {
