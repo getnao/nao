@@ -1,3 +1,4 @@
+import { hasStoryQueryInputs } from '@nao/shared/story-query-inputs';
 import type { QueryClient } from '@tanstack/react-query';
 import type {
 	CustomStoryViewerAccess,
@@ -14,9 +15,10 @@ import { chatActivityStore } from '@/stores/chat-activity';
 
 /**
  * Where a custom story's `useQueryData` calls are answered from: the owner's chat, a share link, a read-only viewer,
- * or the rows saved with a standalone story.
+ * the rows saved with a standalone story, or the chat an HTML asset is shown in.
  */
 export type CustomStoryDataSource =
+	| { kind: 'chat'; chatId: string }
 	| { kind: 'owner'; chatId: string; storySlug: string; versionNumber?: number }
 	| { kind: 'share'; storyId: string; versionNumber?: number }
 	| { kind: 'viewer'; access: CustomStoryViewerAccess; storySlug: string; versionNumber?: number }
@@ -24,7 +26,11 @@ export type CustomStoryDataSource =
 
 const QUERY_RETRY_DELAY_MS = 1500;
 const MAX_QUERY_RETRIES_WHILE_CHAT_RUNNING = 10;
+/** An asset shows during the turn that ran its query, which is only saved once the whole turn ends. */
+const MAX_QUERY_RETRIES_WHILE_ASSET_TURN_RUNS = 400;
 const IMAGE_STALE_TIME_MS = 5 * 60 * 1000;
+
+const UNAVAILABLE_IN_CHAT_MESSAGE = 'Only stories can use this: an asset in a chat reads its query results.';
 
 /** Files are readable by the owner and by read-only viewers of the chat, never through a story share link. */
 export type CustomStoryFileSource = Extract<CustomStoryDataSource, { kind: 'owner' | 'viewer' | 'standalone' }>;
@@ -50,6 +56,17 @@ export function fileOptions(source: CustomStoryFileSource, path: string, version
 }
 
 export function queryDataOptions(dataSource: CustomStoryDataSource, queryId: string, inputs?: StoryQueryInputs) {
+	if (dataSource.kind === 'chat') {
+		if (hasStoryQueryInputs(inputs)) {
+			throw new Error(
+				'Filters and parameters only apply in stories: an asset in a chat reads the query as it ran.',
+			);
+		}
+		return {
+			...trpc.chat.getQueryData.queryOptions({ chatId: dataSource.chatId, queryId }),
+			...retryWhileChatRuns(dataSource.chatId, MAX_QUERY_RETRIES_WHILE_ASSET_TURN_RUNS),
+		};
+	}
 	if (dataSource.kind === 'viewer') {
 		const { access, storySlug, versionNumber } = dataSource;
 		return trpc.customStoryViewer.getQueryData.queryOptions({ access, storySlug, queryId, versionNumber, inputs });
@@ -69,14 +86,23 @@ export function queryDataOptions(dataSource: CustomStoryDataSource, queryId: str
 	const { chatId, storySlug, versionNumber } = dataSource;
 	return {
 		...trpc.story.getCustomStoryQueryData.queryOptions({ chatId, storySlug, queryId, versionNumber, inputs }),
-		retry: (failureCount: number) =>
-			failureCount < MAX_QUERY_RETRIES_WHILE_CHAT_RUNNING && chatActivityStore.getActivity(chatId).running,
+		...retryWhileChatRuns(chatId),
+	};
+}
+
+/** A query of the running turn is only saved with its message, so reading it may fail until then. */
+function retryWhileChatRuns(chatId: string, maxRetries = MAX_QUERY_RETRIES_WHILE_CHAT_RUNNING) {
+	return {
+		retry: (failureCount: number) => failureCount < maxRetries && chatActivityStore.getActivity(chatId).running,
 		retryDelay: QUERY_RETRY_DELAY_MS,
 	};
 }
 
 /** The models the person viewing the story can call, from the story's project. */
 export function modelsOptions(dataSource: CustomStoryDataSource) {
+	if (dataSource.kind === 'chat') {
+		throw new Error(UNAVAILABLE_IN_CHAT_MESSAGE);
+	}
 	if (dataSource.kind === 'viewer') {
 		const { access, storySlug } = dataSource;
 		return trpc.customStoryViewer.listModels.queryOptions({ access, storySlug });
@@ -96,6 +122,9 @@ export function runStoryModel(
 	dataSource: CustomStoryDataSource,
 	request: StoryModelRequest,
 ): Promise<StoryModelResult> {
+	if (dataSource.kind === 'chat') {
+		return Promise.reject(new Error(UNAVAILABLE_IN_CHAT_MESSAGE));
+	}
 	if (dataSource.kind === 'viewer') {
 		const { access, storySlug } = dataSource;
 		return trpcClient.customStoryViewer.runModel.mutate({ access, storySlug, request });
@@ -112,6 +141,9 @@ export function runStoryModel(
 
 /** SQL the story writes itself runs as the person viewing it, wherever the story is opened from. */
 export function runStorySql(dataSource: CustomStoryDataSource, request: StorySqlRequest): Promise<StoryQueryResult> {
+	if (dataSource.kind === 'chat') {
+		return Promise.reject(new Error(UNAVAILABLE_IN_CHAT_MESSAGE));
+	}
 	if (dataSource.kind === 'viewer') {
 		const { access, storySlug } = dataSource;
 		return trpcClient.customStoryViewer.runSql.mutate({ access, storySlug, request });
@@ -127,6 +159,9 @@ export function runStorySql(dataSource: CustomStoryDataSource, request: StorySql
 }
 
 export function querySqlOptions(dataSource: CustomStoryDataSource, queryId: string) {
+	if (dataSource.kind === 'chat') {
+		throw new Error(UNAVAILABLE_IN_CHAT_MESSAGE);
+	}
 	if (dataSource.kind === 'viewer') {
 		const { access, storySlug, versionNumber } = dataSource;
 		return trpc.customStoryViewer.getQuerySql.queryOptions({ access, storySlug, queryId, versionNumber });
@@ -172,6 +207,9 @@ export function fetchChartPluginSources(
 }
 
 function chartPluginsOptions(dataSource: CustomStoryDataSource) {
+	if (dataSource.kind === 'chat') {
+		return trpc.chat.getChartPlugins.queryOptions({ chatId: dataSource.chatId });
+	}
 	if (dataSource.kind === 'viewer') {
 		const { access, storySlug } = dataSource;
 		return trpc.customStoryViewer.getChartPlugins.queryOptions({ access, storySlug });
@@ -200,6 +238,9 @@ export async function fetchMapBoundary(
 }
 
 function mapBoundaryOptions(dataSource: CustomStoryDataSource, key: string) {
+	if (dataSource.kind === 'chat') {
+		throw new Error(UNAVAILABLE_IN_CHAT_MESSAGE);
+	}
 	if (dataSource.kind === 'viewer') {
 		const { access, storySlug } = dataSource;
 		return trpc.customStoryViewer.getMapBoundary.queryOptions({ access, storySlug, key });
@@ -235,6 +276,9 @@ export function fetchStoryImageBatch(
 }
 
 function imagesOptions(dataSource: CustomStoryDataSource, sources: string[]) {
+	if (dataSource.kind === 'chat') {
+		throw new Error(UNAVAILABLE_IN_CHAT_MESSAGE);
+	}
 	if (dataSource.kind === 'viewer') {
 		const { access, storySlug } = dataSource;
 		return trpc.customStoryViewer.getImages.queryOptions({ access, storySlug, sources });
@@ -250,6 +294,9 @@ function imagesOptions(dataSource: CustomStoryDataSource, sources: string[]) {
 }
 
 export function narrativesOptions(dataSource: CustomStoryDataSource) {
+	if (dataSource.kind === 'chat') {
+		throw new Error(UNAVAILABLE_IN_CHAT_MESSAGE);
+	}
 	if (dataSource.kind === 'viewer') {
 		const { access, storySlug } = dataSource;
 		return trpc.customStoryViewer.getNarratives.queryOptions({ access, storySlug });
@@ -265,6 +312,9 @@ export function narrativesOptions(dataSource: CustomStoryDataSource) {
 }
 
 export function stateOptions(dataSource: CustomStoryDataSource) {
+	if (dataSource.kind === 'chat') {
+		throw new Error(UNAVAILABLE_IN_CHAT_MESSAGE);
+	}
 	if (dataSource.kind === 'viewer') {
 		const { access, storySlug } = dataSource;
 		return trpc.customStoryViewer.getState.queryOptions({ access, storySlug });
@@ -280,6 +330,9 @@ export function stateOptions(dataSource: CustomStoryDataSource) {
 }
 
 export async function saveStoryState(dataSource: CustomStoryDataSource, change: StoryStateChange): Promise<void> {
+	if (dataSource.kind === 'chat') {
+		return Promise.reject(new Error(UNAVAILABLE_IN_CHAT_MESSAGE));
+	}
 	if (dataSource.kind === 'viewer') {
 		const { access, storySlug } = dataSource;
 		await trpcClient.customStoryViewer.setState.mutate({ access, storySlug, change });

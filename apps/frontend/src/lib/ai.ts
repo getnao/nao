@@ -63,6 +63,7 @@ export const checkIsAgentRunning = (agent: Pick<UseChatHelpers<UIMessage>, 'stat
 const COMPACT_NON_COLLAPSIBLE_TOOLS: (StaticToolName | DynamicToolName)[] = [
 	'story',
 	'display_chart',
+	'display_html',
 	'display_map',
 	'suggest_follow_ups',
 	'clarification',
@@ -81,6 +82,7 @@ const NON_COLLAPSIBLE_TOOLS_BY_DENSITY: Record<ToolCallDensity, (StaticToolName 
 		'query_app_db',
 		'record_recommendation',
 		'display_chart',
+		'display_html',
 		'display_map',
 		'suggest_follow_ups',
 		'clarification',
@@ -98,7 +100,7 @@ export const isReasoningPart = (part: GroupedMessagePart): part is ReasoningUIPa
 const QUERY_TOOL_NAMES: string[] = ['execute_sql', 'execute_semantic_query'];
 
 /** Visuals that keep the sentence introducing them in the focused density. */
-const CAPTIONED_TOOL_NAMES: string[] = ['display_chart', 'display_map'];
+const CAPTIONED_TOOL_NAMES: string[] = ['display_chart', 'display_html', 'display_map'];
 
 export const isQueryToolPart = (part: GroupedMessagePart): part is UIToolPart => {
 	return isMessagePart(part) && isToolUIPart(part) && QUERY_TOOL_NAMES.includes(getToolName(part));

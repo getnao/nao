@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { renderToMarkdown } from '../../lib/markdown/render-to-markdown';
 
 export { DisplayChartOutput } from './display-chart';
+export { DisplayHtmlOutput } from './display-html';
 export { DisplayMapOutput } from './display-map';
 export { ExecuteSemanticQueryOutput } from './execute-semantic-query';
 export { ExecuteSqlOutput } from './execute-sql';

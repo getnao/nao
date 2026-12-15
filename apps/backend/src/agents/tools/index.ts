@@ -20,6 +20,7 @@ import { AgentSettings } from '../../types/agent-settings';
 import clarification from './clarification';
 import { createCodemodeTool } from './codemode';
 import displayChart from './display-chart';
+import displayHtml from './display-html';
 import { createDisplayMapTool } from './display-map';
 import executeSandboxedCode from './execute-sandboxed-code';
 import executeSemanticQuery from './execute-semantic-query';
@@ -50,6 +51,7 @@ export const tools = {
 	story,
 	clarification,
 	display_chart: displayChart,
+	display_html: displayHtml,
 	codemode: createCodemodeTool({ mcpServers: null }),
 	...(executeSandboxedCode && { execute_sandboxed_code: executeSandboxedCode }),
 	execute_sql: executeSql,
@@ -104,6 +106,8 @@ export const getTools = (
 		 * `/stories` when they can; omit to follow the instance flag alone.
 		 */
 		customStoryAuthoring?: boolean;
+		/** Whether the surface renders HTML assets inline: only the web chat does. */
+		htmlAssets?: boolean;
 	} = {},
 ) => {
 	const customStoryAuthoring = options.customStoryAuthoring ?? isCustomStoriesEnabled();
@@ -130,6 +134,7 @@ export const getTools = (
 		execute_sandboxed_code,
 		execute_semantic_query,
 		execute_sql,
+		display_html,
 		suggest_follow_ups,
 		task: taskTool,
 		write: writeTool,
@@ -141,6 +146,7 @@ export const getTools = (
 		...(env.BETA_SUBAGENTS_ENABLED && { task: taskTool }),
 		execute_sql: isWarehouseSqlEnabled(options.semanticLayerMode) ? execute_sql : localOnlyExecuteSql,
 		...(isSemanticQueryToolEnabled(options.semanticLayerMode) && { execute_semantic_query }),
+		...(options.htmlAssets && customStoryAuthoring && { display_html }),
 		...((isStorageEnabled() || customStoryAuthoring) && {
 			write: writeTool,
 			str_replace: {

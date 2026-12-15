@@ -71,6 +71,11 @@ interface CustomStoryFrameProps {
 	isSelectingElements?: boolean;
 	onReady?: () => void;
 	onError?: (error: CustomStoryRuntimeError) => void;
+	/** The page's content height, for a frame sized to its content rather than to its container. */
+	onResize?: (height: number) => void;
+	/** Arrow and page keys scroll a story that fills its panel, but must keep scrolling a chat holding the frame. */
+	forwardHostKeys?: boolean;
+	label?: string;
 	stateControls?: StoryStateControls;
 	/** Offered on a story that saves no state yet, to have the agent add it. */
 	onRememberState?: () => void;
@@ -105,6 +110,9 @@ export function CustomStoryFrame({
 	isSelectingElements = false,
 	onReady,
 	onError,
+	onResize,
+	forwardHostKeys = true,
+	label = 'Custom story',
 	stateControls,
 	onRememberState,
 	persistState = true,
@@ -114,6 +122,7 @@ export function CustomStoryFrame({
 	const loadCountRef = useRef(0);
 	const isFrameReadyRef = useRef(false);
 	const portRef = useRef<MessagePort | null>(null);
+	const unsentRepliesRef = useRef<StoryHostMessage[]>([]);
 	const hasReadViewerRowsRef = useRef(false);
 	const [navigatedAway, setNavigatedAway] = useState(false);
 	const queryClient = useQueryClient();
@@ -126,8 +135,13 @@ export function CustomStoryFrame({
 	const channel = frameDocument?.channel;
 	const bootTheme = frameDocument?.theme;
 
+	/** A story may ask before it is ready, when no port is open yet: its answers wait for the port. */
 	const reply = useCallback((message: StoryHostMessage) => {
-		portRef.current?.postMessage(message);
+		if (portRef.current) {
+			portRef.current.postMessage(message);
+		} else {
+			unsentRepliesRef.current.push(message);
+		}
 	}, []);
 
 	const reportStateError = useCallback((message: string) => onError?.({ message }), [onError]);
@@ -163,11 +177,15 @@ export function CustomStoryFrame({
 		port1.onmessage = onMessage;
 		portRef.current = port1;
 		iframeRef.current?.contentWindow?.postMessage({ type: STORY_CONNECT_MESSAGE }, '*', [port2]);
+		for (const message of unsentRepliesRef.current.splice(0)) {
+			port1.postMessage(message);
+		}
 	}, []);
 
 	const closePort = useCallback(() => {
 		portRef.current?.close();
 		portRef.current = null;
+		unsentRepliesRef.current = [];
 	}, []);
 
 	const answerQuery = useCallback(
@@ -287,7 +305,10 @@ export function CustomStoryFrame({
 
 	const answerNarratives = useCallback(
 		async (requestId: string) => {
-			const narratives = await queryClient.fetchQuery(narrativesOptions(dataSource)).catch(() => ({}));
+			const narratives =
+				dataSource.kind === 'chat'
+					? {}
+					: await queryClient.fetchQuery(narrativesOptions(dataSource)).catch(() => ({}));
 			reply({ type: 'nao-story:narratives-result', requestId, narratives });
 		},
 		[dataSource, queryClient, reply],
@@ -321,6 +342,9 @@ export function CustomStoryFrame({
 					syncThemeOnReady();
 					forwardHighlight();
 					onReady?.();
+					break;
+				case 'nao-story:resize':
+					onResize?.(message.height);
 					break;
 				case 'nao-story:query':
 					void answerQuery(message.requestId, message.queryId, message.fresh === true, message.inputs);
@@ -447,6 +471,7 @@ export function CustomStoryFrame({
 		onEditTableFormat,
 		onError,
 		onReady,
+		onResize,
 		persistState,
 		recordStateChange,
 		reply,
@@ -470,7 +495,7 @@ export function CustomStoryFrame({
 		}
 	}, [theme, reply]);
 
-	useForwardHostKeydown(reply);
+	useForwardHostKeydown(reply, forwardHostKeys);
 
 	const handleLoad = useCallback(() => {
 		loadCountRef.current += 1;
@@ -511,7 +536,7 @@ export function CustomStoryFrame({
 			)}
 			<iframe
 				ref={iframeRef}
-				aria-label='Custom story'
+				aria-label={label}
 				sandbox='allow-scripts'
 				allowFullScreen
 				referrerPolicy='no-referrer'
@@ -585,8 +610,11 @@ function useStoryFrameDocument(
 	return frameDocument;
 }
 
-function useForwardHostKeydown(reply: (message: StoryHostMessage) => void) {
+function useForwardHostKeydown(reply: (message: StoryHostMessage) => void, enabled: boolean) {
 	useEffect(() => {
+		if (!enabled) {
+			return;
+		}
 		const handleKeyDown = (event: KeyboardEvent) => {
 			if (!STORY_FORWARDED_KEYS.includes(event.key)) {
 				return;
@@ -598,7 +626,7 @@ function useForwardHostKeydown(reply: (message: StoryHostMessage) => void) {
 		};
 		document.addEventListener('keydown', handleKeyDown);
 		return () => document.removeEventListener('keydown', handleKeyDown);
-	}, [reply]);
+	}, [reply, enabled]);
 }
 
 /** A model's answer depends on the request, not on which version of the story asked. */

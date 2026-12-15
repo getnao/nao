@@ -34,8 +34,12 @@ export function hasChartPlugin(projectFolder: string, type: string): boolean {
 
 /** A story draws with its own project's plugins, whichever project its viewer has selected. */
 export async function readStoryChartPluginSources(storyId: string): Promise<Record<string, string>> {
-	const projectFolder = await findStoryProjectFolder(storyId);
-	const plugins = projectFolder ? discoverChartPlugins(projectFolder) : [];
+	return readProjectChartPluginSources(await storyQueries.getStoryProjectId(storyId));
+}
+
+export async function readProjectChartPluginSources(projectId: string | null): Promise<Record<string, string>> {
+	const project = projectId ? await projectQueries.getProjectById(projectId) : null;
+	const plugins = project?.path ? discoverChartPlugins(project.path) : [];
 	return Object.fromEntries(plugins.map((plugin) => [plugin.entry.type, plugin.source]));
 }
 
