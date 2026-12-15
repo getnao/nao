@@ -1,5 +1,6 @@
 import '../../src/env';
 
+import { eq } from 'drizzle-orm';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import s from '../../src/db/abstractSchema';
@@ -7,6 +8,7 @@ import { db } from '../../src/db/db';
 import * as storyFileQueries from '../../src/queries/story-file.queries';
 import {
 	appendCustomStoryBlock,
+	appendCustomStoryImage,
 	previewCustomStoryFiles,
 	saveCustomStoryFiles,
 	StoryBlockEditError,
@@ -33,6 +35,8 @@ vi.mock('../../src/services/story-app-build', async (importOriginal) => ({
 vi.mock('../../src/services/custom-story-thumbnail', () => ({ queueCustomStoryThumbnail: () => {} }));
 
 const STORY_ID = 'story-1';
+const CHAT_IMAGE_ID = '6f96ebbc-5a0f-46b3-9d46-a92816f40ea3';
+const OTHER_CHAT_IMAGE_ID = '24f83b4c-b9d2-4fe0-a4f9-aedc0bd65994';
 const APP_SOURCE = `import { KpiCard } from "@nao/story-kit";
 
 export default function App() {
@@ -96,6 +100,55 @@ describe('custom story file edits', () => {
 
 			await expect(appendChart()).rejects.toBeInstanceOf(StoryBlockEditError);
 			expect(await db.select().from(s.storyVersion)).toHaveLength(1);
+		});
+	});
+
+	describe('appending an image attached in a chat', () => {
+		beforeAll(async () => {
+			await db.insert(s.chat).values({ id: 'chat-2', projectId: 'project-1', userId: 'user-1', title: 'Other' });
+			await db.insert(s.messageImage).values([
+				{ id: CHAT_IMAGE_ID, data: 'iVBORw0KGgo=', mediaType: 'image/png' },
+				{ id: OTHER_CHAT_IMAGE_ID, data: 'iVBORw0KGgo=', mediaType: 'image/png' },
+			]);
+			await db.insert(s.chatMessage).values([
+				{ id: 'message-1', chatId: 'chat-1', role: 'user' },
+				{ id: 'message-2', chatId: 'chat-2', role: 'user' },
+			]);
+			await db.insert(s.messagePart).values([
+				{
+					id: 'part-1',
+					messageId: 'message-1',
+					order: 0,
+					type: 'file',
+					mediaType: 'image/png',
+					imageId: CHAT_IMAGE_ID,
+				},
+				{
+					id: 'part-2',
+					messageId: 'message-2',
+					order: 0,
+					type: 'file',
+					mediaType: 'image/png',
+					imageId: OTHER_CHAT_IMAGE_ID,
+				},
+			]);
+		});
+
+		it('publishes the image at the end of the layout and links it to the story', async () => {
+			await expect(appendImage(CHAT_IMAGE_ID)).resolves.toEqual({ version: 2 });
+
+			const [published] = await storyFileQueries.listVersionFiles(await latestVersionId());
+			expect(published.content).toMatch(
+				new RegExp(`<Image\\s+src="attachment://${CHAT_IMAGE_ID}"[^>]*/>\\s*</main>`),
+			);
+			expect(await linkedImageIds()).toEqual([CHAT_IMAGE_ID]);
+		});
+
+		it('refuses an image attached in another conversation', async () => {
+			await expect(appendImage(OTHER_CHAT_IMAGE_ID)).rejects.toBeInstanceOf(StoryBlockEditError);
+
+			expect(await db.select().from(s.storyVersion)).toHaveLength(1);
+			expect(await linkedImageIds()).not.toContain(OTHER_CHAT_IMAGE_ID);
 		});
 	});
 
@@ -172,6 +225,24 @@ function appendChart() {
 		versionNumber: 1,
 		block: PLUGIN_CHART,
 	});
+}
+
+function appendImage(imageId: string) {
+	return appendCustomStoryImage({
+		chatId: 'chat-1',
+		authorId: 'user-1',
+		storySlug: 'revenue',
+		sourceChatId: 'chat-1',
+		imageId,
+	});
+}
+
+async function linkedImageIds(): Promise<string[]> {
+	const rows = await db
+		.select({ imageId: s.storyImage.imageId })
+		.from(s.storyImage)
+		.where(eq(s.storyImage.storyId, STORY_ID));
+	return rows.map((row) => row.imageId);
 }
 
 async function latestVersionId(): Promise<string> {
