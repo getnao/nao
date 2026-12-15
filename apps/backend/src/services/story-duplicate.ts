@@ -17,6 +17,7 @@ import {
 } from '../utils/story-query-data';
 import { createCustomStoryDraft, publishCustomStoryDraft } from './custom-story-authoring';
 import { executeLiveQuery, executeStoryLiveQuery, hasOnlyFrozenQueries, type StoryQueryResult } from './live-story';
+import { copyStoryAttachments } from './story-image';
 import { updateStoryLiveSettings } from './story-refresh.service';
 import { copyStoryQueries } from './story-sql-queries';
 
@@ -131,6 +132,11 @@ async function copyCustomStory(source: DBStory, version: DBStoryVersion, copy: S
 	try {
 		await saveSnapshot(story.id, snapshot);
 		await copyStoryQueries(source, story.id, queryIds);
+		await copyStoryAttachments(
+			source.id,
+			story.id,
+			files.map((file) => file.content),
+		);
 		await copyAppState(source.id, story.id, copy.owner.userId);
 		const published = await publishCustomStoryDraft(story, copy.owner, {
 			source: 'user',
