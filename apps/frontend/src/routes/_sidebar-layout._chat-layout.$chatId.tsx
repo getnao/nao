@@ -102,11 +102,12 @@ function ChatPage() {
 	}, [shouldRedirectToReplay, chatId, router]);
 
 	const isOnboardingChat = chat.data?.isOnboarding === true;
+	const isSavedChat = Boolean(chatId) && chatId !== NEW_CHAT_ID;
 	const shareQuery = useQuery({
 		...trpc.sharedChat.getShareSettings.queryOptions({ chatId }),
-		enabled: Boolean(chatId) && chatId !== NEW_CHAT_ID && !shouldShowChatError && !isOnboardingChat,
+		enabled: isSavedChat && !shouldShowChatError && !isOnboardingChat,
 	});
-	const isChatShared = !isRunning && !!shareQuery.data?.shareId;
+	const isChatShared = !!shareQuery.data?.shareId;
 	const currentProject = useQuery(trpc.project.getCurrent.queryOptions());
 	const projects = useQuery(trpc.project.listForCurrentUser.queryOptions());
 	const { complete: onboardingComplete } = useOnboardingCompletion(chatId, isOnboardingChat);
@@ -274,7 +275,7 @@ function ChatPage() {
 									size='icon-sm'
 									className='rounded-full hover:rounded-full border w-auto px-2'
 									onClick={() => setIsShareDialogOpen(true)}
-									disabled={isRunning}
+									disabled={!isSavedChat}
 									aria-label='Share Chat'
 								>
 									<Upload
