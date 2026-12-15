@@ -83,16 +83,20 @@ describe('story guest routes', () => {
 			title: 'App',
 		});
 		expect(mocks.requireVerifiedStoryGuest).toHaveBeenCalledWith(GUEST_ID, { nao_story_guest: 'token' });
-		expect(mocks.getGuestCustomVersion).toHaveBeenCalledWith(guest, undefined);
+		expect(mocks.getGuestCustomVersion).toHaveBeenCalledWith(guest);
 	});
 
-	it('opens a custom story from a public link without a cookie', async () => {
+	it('opens the latest version of a custom story from a public link, whatever version it asks for', async () => {
 		const viewer = { storyId: 'story-1', projectId: 'project-1' };
+		const olderVersion = { publicToken: PUBLIC_TOKEN, versionNumber: 1 };
 		mocks.requirePublicStoryViewer.mockResolvedValue(viewer);
 		mocks.getGuestCustomVersion.mockResolvedValue({ title: 'App' });
 
-		await expect(caller().getCustomVersion({ publicToken: PUBLIC_TOKEN })).resolves.toEqual({ title: 'App' });
-		expect(mocks.getGuestCustomVersion).toHaveBeenCalledWith(viewer, undefined);
+		await expect(caller().getCustomVersion(olderVersion)).resolves.toEqual({ title: 'App' });
+		await caller().getCustomStoryQueryData({ ...olderVersion, queryId: 'q_revenue' });
+
+		expect(mocks.getGuestCustomVersion).toHaveBeenCalledWith(viewer);
+		expect(mocks.getGuestCustomStoryQueryData).toHaveBeenCalledWith(viewer, 'q_revenue');
 		expect(mocks.requireVerifiedStoryGuest).not.toHaveBeenCalled();
 	});
 

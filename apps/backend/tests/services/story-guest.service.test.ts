@@ -386,7 +386,7 @@ describe('story guests', () => {
 		await expect(getGuestCustomVersion(guest)).resolves.toEqual({ title: 'App', version: { number: 1 } });
 		await getGuestCustomStoryQueryData(guest, 'q_revenue');
 
-		expect(mocks.getCustomStoryVersion).toHaveBeenCalledWith('chat-1', 'app', undefined);
+		expect(mocks.getCustomStoryVersion).toHaveBeenCalledWith('chat-1', 'app');
 		expect(mocks.getSharedCustomStoryQueryData).toHaveBeenCalledWith(
 			'chat-1',
 			'app',
@@ -410,11 +410,11 @@ describe('story guests', () => {
 		const token = generateStoryGuestToken(GUEST_ID);
 		const guest = await requireVerifiedStoryGuest(GUEST_ID, { [storyGuestCookieName(GUEST_ID)]: token });
 
-		await expect(getGuestCustomVersion(guest, 2)).resolves.toEqual({ title: 'App', version: { number: 2 } });
-		await getGuestCustomStoryQueryData(guest, 'q_revenue', 2);
+		await expect(getGuestCustomVersion(guest)).resolves.toEqual({ title: 'App', version: { number: 2 } });
+		await getGuestCustomStoryQueryData(guest, 'q_revenue');
 
-		expect(mocks.getStandaloneCustomStoryVersion).toHaveBeenCalledWith('story-1', 2);
-		expect(mocks.getStandaloneCustomStoryQueryData).toHaveBeenCalledWith('story-1', 'q_revenue', 2);
+		expect(mocks.getStandaloneCustomStoryVersion).toHaveBeenCalledWith('story-1');
+		expect(mocks.getStandaloneCustomStoryQueryData).toHaveBeenCalledWith('story-1', 'q_revenue');
 	});
 
 	it.each([

@@ -128,11 +128,7 @@ export function GuestStoryView({ access, story }: { access: StoryLinkAccess; sto
 function GuestCustomStoryView({ access, title }: { access: StoryLinkAccess; title: string }) {
 	const contentQuery = useQuery(trpc.storyGuest.getCustomVersion.queryOptions(access));
 	const content = contentQuery.data;
-	const versionNumber = content?.version.number;
-	const dataSource = useMemo<CustomStoryDataSource>(
-		() => ({ kind: 'guest', access, versionNumber }),
-		[access, versionNumber],
-	);
+	const dataSource = useMemo<CustomStoryDataSource>(() => ({ kind: 'guest', access }), [access]);
 
 	return (
 		<div className='flex h-full min-h-0 min-w-0 w-full flex-1 flex-col overflow-hidden bg-background'>
