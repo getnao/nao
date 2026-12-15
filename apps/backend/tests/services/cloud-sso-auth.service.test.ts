@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => {
 	return { originalEnv, hasFeature: vi.fn() };
 });
 
+vi.mock('dns/promises', () => ({ default: { lookup: async () => [{ address: '93.184.216.34' }] } }));
 vi.mock('../../src/db/db', async () => {
 	const { createInMemoryDb } = await import('../helpers/in-memory-db');
 	return { db: createInMemoryDb() };
@@ -26,11 +27,13 @@ vi.mock('../../src/services/license.service', async (importOriginal) => ({
 vi.mock('../../src/utils/logger', () => import('../helpers/logger-mock'));
 
 import { eq } from 'drizzle-orm';
+import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 
 import { getAuth, updateAuth } from '../../src/auth';
 import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
 import * as ssoProviderQueries from '../../src/queries/sso-provider.queries';
+import { configureOrganizationSso } from '../../src/services/organization-sso.service';
 import { getWarehouseAccessTokenForUser } from '../../src/services/warehouse-access-token.service';
 
 const BASE_URL = 'http://localhost:5005';
@@ -39,6 +42,9 @@ const PROVIDER_ID = 'sso-acme';
 const OKTA = 'https://acme.okta.com';
 const TOKEN_ENDPOINT = `${OKTA}/oauth2/v1/token`;
 const USERINFO_ENDPOINT = `${OKTA}/oauth2/v1/userinfo`;
+const ENTRA = 'https://login.microsoftonline.com/72f988bf-86f1-41af-91ab-2d7cd011db47';
+const ENTRA_ISSUER = `${ENTRA}/v2.0`;
+const SNOWFLAKE_SCOPE = 'api://snowflake-resource/session:role-any';
 
 const OIDC_CONFIG = {
 	issuer: OKTA,
@@ -173,6 +179,29 @@ describe('cloud organization SSO sign-in', () => {
 		await expect(getWarehouseAccessTokenForUser(user!.id, 'project-acme')).resolves.toBe('okta-access-token');
 	});
 
+	it('signs a Microsoft Entra ID member in from the ID token and forwards the token issued for the warehouse', async () => {
+		vi.stubGlobal('fetch', await stubEntraFetch({ sub: 'entra-jane', email: 'jane@acme.com', name: 'Jane' }));
+		await configureOrganizationSso(ORG_ID, {
+			issuer: ENTRA_ISSUER,
+			clientId: 'entra-client',
+			clientSecret: 'entra-client-secret',
+			additionalScopes: ['offline_access', SNOWFLAKE_SCOPE],
+		});
+		await db
+			.insert(s.project)
+			.values({ id: 'project-acme', name: 'Acme', type: 'local', path: '/tmp', orgId: ORG_ID });
+
+		const { url } = await startSignIn({ email: 'jane@acme.com' });
+		const location = await completeSignIn();
+
+		expect(new URL(url).searchParams.get('scope')).toBe(`openid profile email offline_access ${SNOWFLAKE_SCOPE}`);
+		expect(new URL(location, BASE_URL).searchParams.get('error')).toBeNull();
+		const user = await findUser('jane@acme.com');
+		expect(user).toMatchObject({ name: 'Jane', emailVerified: true });
+		expect(await listMembershipOrgIds(user!.id)).toEqual([ORG_ID]);
+		await expect(getWarehouseAccessTokenForUser(user!.id, 'project-acme')).resolves.toBe('entra-snowflake-token');
+	});
+
 	it.each(['/sso/register', '/sso/update-provider', '/sso/delete-provider', '/sso/verify-domain'])(
 		'disables the plugin provider management endpoint %s',
 		async (path) => {
@@ -247,6 +276,47 @@ function stubOktaFetch(getProfile: () => Record<string, unknown>): typeof fetch 
 			return Response.json(getProfile());
 		}
 		throw new Error(`Unexpected fetch to ${url}`);
+	};
+}
+
+/**
+ * Answers like a Microsoft Entra ID tenant. Its UserInfo endpoint is left out on purpose: it belongs to
+ * Microsoft Graph, which refuses the Snowflake token, so a sign-in that calls it fails on the unexpected fetch.
+ */
+async function stubEntraFetch(claims: Record<string, unknown>): Promise<typeof fetch> {
+	const { publicKey, privateKey } = await generateKeyPair('RS256');
+	const idToken = await new SignJWT(claims)
+		.setProtectedHeader({ alg: 'RS256', kid: 'entra-key' })
+		.setIssuer(ENTRA_ISSUER)
+		.setAudience('entra-client')
+		.setExpirationTime('1h')
+		.sign(privateKey);
+	const responses: Record<string, unknown> = {
+		[`${ENTRA_ISSUER}/.well-known/openid-configuration`]: {
+			issuer: ENTRA_ISSUER,
+			authorization_endpoint: `${ENTRA}/oauth2/v2.0/authorize`,
+			token_endpoint: `${ENTRA}/oauth2/v2.0/token`,
+			jwks_uri: `${ENTRA}/discovery/v2.0/keys`,
+			userinfo_endpoint: 'https://graph.microsoft.com/oidc/userinfo',
+			token_endpoint_auth_methods_supported: ['client_secret_post', 'private_key_jwt', 'client_secret_basic'],
+		},
+		[`${ENTRA}/oauth2/v2.0/token`]: {
+			access_token: 'entra-snowflake-token',
+			refresh_token: 'entra-refresh-token',
+			id_token: idToken,
+			token_type: 'Bearer',
+			expires_in: 3600,
+		},
+		[`${ENTRA}/discovery/v2.0/keys`]: {
+			keys: [{ ...(await exportJWK(publicKey)), kid: 'entra-key', alg: 'RS256' }],
+		},
+	};
+	return async (input) => {
+		const url = input instanceof Request ? input.url : String(input);
+		if (!(url in responses)) {
+			throw new Error(`Unexpected fetch to ${url}`);
+		}
+		return Response.json(responses[url]);
 	};
 }
 
