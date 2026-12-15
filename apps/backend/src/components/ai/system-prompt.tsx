@@ -748,6 +748,7 @@ function CustomStoriesBlock({
 							]
 						: storyKitGuideItems()),
 					<ReadableSourcesItem key='readable-sources' sources={readableSources} />,
+					<AttachedImagesItem key='attached-images' />,
 				]}
 			</List>
 		</Block>
@@ -759,8 +760,8 @@ function ReadableSourcesItem({ sources }: { sources: string[] }) {
 	if (sources.length === 0) {
 		return (
 			<ListItem>
-				There is no source nao can read in this project, so <Bold>Image</Bold> cannot show anything yet. When
-				the user wants pictures, <BlockedImagesInstruction />
+				There is no source nao can read in this project, so <Bold>Image</Bold> can only show images the user
+				attached. When the user wants other pictures, <BlockedImagesInstruction />
 			</ListItem>
 		);
 	}
@@ -769,6 +770,17 @@ function ReadableSourcesItem({ sources }: { sources: string[] }) {
 			<Bold>Image</Bold> only loads files under the sources nao can read: {sources.join(', ')}. Use the direct
 			link to the file itself, never a page that shows it. When a picture the user wants is not under them,{' '}
 			<BlockedImagesInstruction />
+		</ListItem>
+	);
+}
+
+function AttachedImagesItem() {
+	return (
+		<ListItem>
+			Each image the user attached in this conversation is followed by its <Bold>attachment://</Bold> link. To put
+			one in a custom story, write that link literally as the <Bold>Image</Bold> src, where the user asked for it:
+			"publish" adds the image to the story, so every viewer, share and export shows it. Only images attached in
+			this conversation, or already in the story, can be shown this way.
 		</ListItem>
 	);
 }
