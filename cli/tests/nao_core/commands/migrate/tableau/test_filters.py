@@ -191,6 +191,50 @@ def test_parse_filters_detects_all_rollup_members(
     assert interactions["warnings"] == expected_warnings
 
 
+def test_parse_filters_warns_when_all_rollup_and_members_are_on_different_worksheets() -> None:
+    interactions = parse_filters(
+        b"""
+        <workbook xmlns:user="http://www.tableausoftware.com/xml/user">
+          <worksheets>
+            <worksheet name="Sales">
+              <filter class="categorical" column="[sales].[none:Region:nk]">
+                <groupfilter
+                  function="level-members"
+                  level="[none:Region:nk]"
+                  user:ui-enumeration="all"
+                />
+              </filter>
+            </worksheet>
+            <worksheet name="Returns">
+              <filter class="categorical" column="[sales].[none:Region:nk]">
+                <groupfilter
+                  function="member"
+                  level="[none:Region:nk]"
+                  member="&quot;West&quot;"
+                />
+              </filter>
+            </worksheet>
+          </worksheets>
+          <dashboards>
+            <dashboard name="Overview">
+              <zones>
+                <zone type-v2="worksheet" name="Sales" />
+                <zone type-v2="worksheet" name="Returns" />
+                <zone type-v2="filter" name="Sales" param="[sales].[none:Region:nk]" />
+              </zones>
+            </dashboard>
+          </dashboards>
+        </workbook>
+        """
+    )
+
+    controls = cast(list[dict[str, object]], interactions["controls"])
+    assert controls[0]["values"] == ["West"]
+    assert interactions["warnings"] == [
+        "Overview filter control [sales].[none:Region:nk] includes an All rollup member alongside explicit values."
+    ]
+
+
 def test_parse_filters_rejects_an_unknown_dashboard() -> None:
     with pytest.raises(ValueError, match='No dashboard named "Missing"'):
         parse_filters(WORKBOOK, "Missing")

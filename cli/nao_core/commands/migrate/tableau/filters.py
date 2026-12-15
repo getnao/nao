@@ -123,7 +123,7 @@ def extract_worksheet_filters(
                 if (value := clean_value(attribute(group_filter, "member")))
             ]
         )
-        if not values:
+        if not values and not has_all_rollup:
             warnings.append(f"{worksheet_name} categorical filter {field} has no explicit member values.")
 
         definitions.append(
@@ -320,7 +320,9 @@ def extract_controls(
                 )
                 continue
 
-            if any(match.get("has_all_rollup") is True and bool(match.get("values")) for match in matches):
+            if any(match.get("has_all_rollup") is True for match in matches) and any(
+                bool(match.get("values")) for match in matches
+            ):
                 warnings.append(
                     f"{name} filter control {field} includes an All rollup member alongside explicit values."
                 )

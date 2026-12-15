@@ -86,7 +86,7 @@ def extract_calculated_fields(
     parents = {child: parent for parent in workbook.iter() for child in parent}
     definitions: dict[
         tuple[str, str],
-        dict[str, tuple[int, dict[str, object]]],
+        dict[str, tuple[dict[str, object], dict[str, int]]],
     ] = {}
 
     for column in descendants_named(workbook, "column"):
@@ -103,11 +103,12 @@ def extract_calculated_fields(
         definition = compact(
             {
                 "field": field,
-                "caption": explicit_caption or field_display_name(field),
+                "caption": explicit_caption or None,
                 "formula": formula,
                 "data_type": attribute(column, "datatype") or None,
                 "role": attribute(column, "role") or None,
                 "data_source": data_source,
+                "definition_locations": [calculated_field_location(column, parents)],
             }
         )
         key = ((data_source or "").casefold(), field.casefold())
@@ -121,22 +122,60 @@ def extract_calculated_fields(
             )
         )
         formulas = definitions.setdefault(key, {})
-        if formula not in formulas or richness > formulas[formula][0]:
-            formulas[formula] = (richness, definition)
+        if formula not in formulas:
+            formulas[formula] = (
+                definition,
+                {name: richness for name in definition if name != "definition_locations"},
+            )
+            continue
+
+        existing, field_scores = formulas[formula]
+        existing_locations = cast(list[str], existing["definition_locations"])
+        existing["definition_locations"] = unique(
+            [
+                *existing_locations,
+                *cast(list[str], definition["definition_locations"]),
+            ]
+        )
+        for name, value in definition.items():
+            if name == "definition_locations":
+                continue
+            if richness > field_scores.get(name, -1):
+                existing[name] = value
+                field_scores[name] = richness
 
     warnings = [
         (
-            f"Calculated field {next(iter(formulas.values()))[1]['field']} "
-            f"in data source {next(iter(formulas.values()))[1].get('data_source', 'unknown')} "
+            f"Calculated field {next(iter(formulas.values()))[0]['field']} "
+            f"in data source {next(iter(formulas.values()))[0].get('data_source', 'unknown')} "
             f"has {len(formulas)} conflicting formulas; all definitions were preserved."
         )
         for formulas in definitions.values()
         if len(formulas) > 1
     ]
+    calculated_fields = [definition for formulas in definitions.values() for definition, _ in formulas.values()]
+    for definition in calculated_fields:
+        definition.setdefault("caption", field_display_name(str(definition["field"])))
+
     return (
-        [definition for formulas in definitions.values() for _, definition in formulas.values()],
+        calculated_fields,
         warnings,
     )
+
+
+def calculated_field_location(
+    column: ElementTree.Element,
+    parents: dict[ElementTree.Element, ElementTree.Element],
+) -> str:
+    worksheet = closest_ancestor(column, "worksheet", parents)
+    if worksheet is not None:
+        return f"worksheet: {attribute(worksheet, 'name') or '(unnamed)'}"
+
+    dashboard = closest_ancestor(column, "dashboard", parents)
+    if dashboard is not None:
+        return f"dashboard: {attribute(dashboard, 'name') or '(unnamed)'}"
+
+    return "datasource" if closest_ancestor(column, "datasource", parents) is not None else "workbook"
 
 
 def extract_custom_sql(workbook: ElementTree.Element) -> list[dict[str, object]]:

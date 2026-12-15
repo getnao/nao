@@ -143,7 +143,7 @@ Do this for every dashboard story migration:
 1. Treat `interactions.controls` as the complete allowlist of visible controls. Use each control's `dashboard`, `id`, and `mappings`; use `mode` for filters and `allowed_values` for parameters. Never infer additional controls from images, CSV columns, names, or common dashboard patterns.
 2. For each worksheet, compare its `interactions.filters` entries with the visible control mappings. Filters without a matching control are fixed constraints, not additional story controls.
 3. Resolve every mapping's `source_field` to an exact column in the configured source database. Verify its table and required joins through nao context. Apply the control only to the mapping's worksheet.
-4. Build and validate each worksheet's source query against the shared database. Compare its unfiltered result with the Tableau CSV before adding filters.
+4. Build and validate each worksheet's unfiltered source query separately to establish its tables, joins, calculations, and full result domain. Then apply every verified fixed and default filter before comparing the result with the Tableau CSV; never compare an unfiltered query directly with an export that includes Tableau's active filter state.
 5. Obtain categorical options with `SELECT DISTINCT` from the mapped database column. Parser values may represent only Tableau's current selection, not the complete domain.
 6. Add the control and its template predicate during initial story creation. If any mapping or result is ambiguous, skip that control and report why.
 
@@ -166,7 +166,7 @@ GROUP BY product
 - Fixed or hidden worksheet filter → an ordinary always-on SQL predicate, never an interactive story control
 - Date, search, context, and parameter controls → migrate only when their exact database expression and Tableau behavior can be verified
 
-Use `type="multi_select"` for categorical controls because the parser does not distinguish single-value and multiple-value Tableau controls. Keep SQL valid without a selection because nao removes the whole filter block. When a parser warning reports an All rollup alongside explicit members, never add `All` as a literal filter value; use the empty selection for all rows and record the source ambiguity in `Migration notes`. Use unique lowercase snake-case filter IDs.
+Use `type="multi_select"` for categorical controls because the parser does not distinguish single-value and multiple-value Tableau controls. Keep SQL valid without a selection because nao removes the whole filter block. When a parser warning reports an All rollup alongside explicit members, never add `All` as a literal filter value or assume that an empty selection should return all rows. Skip the control unless its intended selection is independently verified, and record the ambiguity in `Migration notes`. Use unique lowercase snake-case filter IDs.
 
 ```html
 <filter id="region" label="Region" type="multi_select" options='["East","West"]' />

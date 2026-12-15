@@ -128,8 +128,6 @@ WHERE amount < 100 AND status = 'A & B']]></relation>
               <column
                 name="[Calculation_1]"
                 caption="Profit Status"
-                datatype="string"
-                role="dimension"
               >
                 <calculation
                   class="tableau"
@@ -150,7 +148,7 @@ WHERE amount < 100 AND status = 'A & B']]></relation>
           <worksheets>
             <worksheet name="Sales">
               <datasource-dependencies datasource="sales">
-                <column name="[Calculation_1]">
+                <column name="[Calculation_1]" datatype="string" role="dimension">
                   <calculation
                     class="tableau"
                     formula="IF [Profit] &lt; 0 THEN &quot;Loss &amp; Risk&quot; END"
@@ -171,6 +169,7 @@ WHERE amount < 100 AND status = 'A & B']]></relation>
             "data_type": "string",
             "role": "dimension",
             "data_source": "sales",
+            "definition_locations": ["datasource", "worksheet: Sales"],
         }
     ]
     assert workbook["custom_sql"] == [
@@ -212,6 +211,10 @@ def test_parse_workbook_preserves_conflicting_calculated_field_formulas() -> Non
     assert [field["formula"] for field in calculated_fields] == [
         "[Sales] - [Cost]",
         "[Sales]",
+    ]
+    assert [field["definition_locations"] for field in calculated_fields] == [
+        ["datasource"],
+        ["worksheet: Sales"],
     ]
     warnings = cast(list[str], workbook["warnings"])
     assert warnings[-1] == (
