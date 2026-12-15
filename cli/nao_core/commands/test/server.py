@@ -13,7 +13,7 @@ from nao_core.text_files import read_text
 from nao_core.ui import UI
 
 from .case import resolve_output_dir
-from .summary import with_model_summaries
+from .summary import summarize_trends, with_model_summaries
 
 # Default port for the server
 DEFAULT_PORT = 8765
@@ -29,87 +29,125 @@ def get_html_template() -> str:
     <title>nao Test Results</title>
     <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
     <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+    <script src="https://unpkg.com/prop-types@15.8.1/prop-types.min.js" crossorigin></script>
+    <script src="https://unpkg.com/recharts@2.15.4/umd/Recharts.js" crossorigin></script>
     <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
     <style>
+        :root {
+            color-scheme: dark;
+            --background: oklch(0.145 0.005 270);
+            --card: oklch(0.21 0.008 270);
+            --muted: oklch(0.27 0.012 270);
+            --foreground: oklch(0.984 0.003 247.858);
+            --muted-foreground: oklch(0.6 0.015 270);
+            --border: oklch(1 0 0 / 10%);
+            --border-strong: oklch(1 0 0 / 18%);
+            --primary: oklch(0.721 0.157 290.2);
+            --success: oklch(0.72 0.18 145);
+            --warning: oklch(0.82 0.18 70.08);
+            --destructive: oklch(0.704 0.191 22.216);
+            --radius: 0.625rem;
+            --font-mono: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+        }
         * { box-sizing: border-box; margin: 0; padding: 0; }
-        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #0f0f0f; color: #e5e5e5; line-height: 1.5; }
-        .container { max-width: 1400px; margin: 0 auto; padding: 2rem; }
-        header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 2rem; padding-bottom: 1rem; border-bottom: 1px solid #333; }
-        h1 { font-size: 1.5rem; font-weight: 600; color: #fff; }
-        h1 span { color: #888; font-weight: 400; }
-        .file-select { display: flex; align-items: center; gap: 0.75rem; }
-        .file-select label { color: #888; font-size: 0.875rem; }
-        select { background: #1a1a1a; border: 1px solid #333; color: #e5e5e5; padding: 0.5rem 1rem; border-radius: 6px; font-size: 0.875rem; cursor: pointer; }
-        select:hover { border-color: #555; }
-        .summary-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem; margin-bottom: 2rem; }
-        .card { background: #1a1a1a; border: 1px solid #333; border-radius: 8px; padding: 1.25rem; }
-        .card-label { font-size: 0.75rem; color: #888; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 0.25rem; }
-        .card-value { font-size: 1.75rem; font-weight: 600; color: #fff; }
-        .card-value.success { color: #22c55e; }
-        .card-value.error { color: #ef4444; }
-        table { width: 100%; border-collapse: collapse; background: #1a1a1a; border: 1px solid #333; border-radius: 8px; overflow: hidden; }
-        th, td { padding: 0.875rem 1rem; text-align: left; border-bottom: 1px solid #333; }
-        th { background: #252525; font-weight: 500; font-size: 0.75rem; color: #888; text-transform: uppercase; letter-spacing: 0.05em; }
+        html { scrollbar-gutter: stable; }
+        body { font-family: 'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: var(--background); color: var(--foreground); line-height: 1.5; -webkit-font-smoothing: antialiased; }
+        button, select { font-family: inherit; }
+        .container { max-width: 1400px; margin: 0 auto; padding: 1.5rem; }
+        header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 1rem; margin-bottom: 1.5rem; padding-bottom: 1.25rem; border-bottom: 1px solid var(--border); }
+        h1 { display: flex; align-items: center; gap: 0.625rem; font-size: 1.25rem; font-weight: 600; letter-spacing: -0.01em; }
+        h1 .logo { width: 1.75rem; height: 1.75rem; border-radius: 0.5rem; background: var(--primary); color: var(--background); display: inline-flex; align-items: center; justify-content: center; font-size: 0.9375rem; }
+        h1 span.subtitle { color: var(--muted-foreground); font-weight: 400; }
+        .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; min-height: 2.25rem; margin-bottom: 1.5rem; }
+        .toolbar label { color: var(--muted-foreground); font-size: 0.875rem; }
+        select { background: var(--card); border: 1px solid var(--border); color: var(--foreground); padding: 0.4375rem 0.75rem; border-radius: calc(var(--radius) - 2px); font-size: 0.875rem; cursor: pointer; max-width: 100%; }
+        select:hover { border-color: var(--border-strong); }
+        select:focus-visible, button:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+        .summary-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 0.75rem; margin-bottom: 1.5rem; }
+        .card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 1rem 1.125rem; }
+        .card-label { font-size: 0.8125rem; color: var(--muted-foreground); margin-bottom: 0.25rem; }
+        .card-value { font-size: 1.625rem; font-weight: 600; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+        .card-value.success { color: var(--success); }
+        .card-value.error { color: var(--destructive); }
+        .card-hint { margin-top: 0.25rem; font-size: 0.8125rem; color: var(--muted-foreground); }
+        .delta { font-weight: 500; font-variant-numeric: tabular-nums; }
+        .delta.up { color: var(--success); }
+        .delta.down { color: var(--destructive); }
+        table { width: 100%; border-collapse: separate; border-spacing: 0; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+        th, td { padding: 0.75rem 1rem; text-align: left; border-bottom: 1px solid var(--border); }
+        th { font-weight: 500; font-size: 0.8125rem; color: var(--muted-foreground); }
         tr:last-child td { border-bottom: none; }
-        tr:hover td { background: #252525; }
+        tbody tr:hover td { background: var(--muted); }
         tr.clickable { cursor: pointer; }
-        .status { display: inline-flex; align-items: center; gap: 0.375rem; padding: 0.25rem 0.625rem; border-radius: 4px; font-size: 0.75rem; font-weight: 500; }
-        .status.pass { background: rgba(34, 197, 94, 0.15); color: #22c55e; }
-        .status.fail { background: rgba(239, 68, 68, 0.15); color: #ef4444; }
-        .model-badge { display: inline-block; padding: 0.125rem 0.5rem; background: #333; border-radius: 4px; font-size: 0.75rem; color: #aaa; font-family: monospace; }
-        .model-badge.active { background: #3f3f3f; color: #fff; }
+        .status { display: inline-flex; align-items: center; gap: 0.375rem; padding: 0.125rem 0.5rem; border-radius: 999px; font-size: 0.75rem; font-weight: 500; }
+        .status.pass { background: color-mix(in oklch, var(--success) 15%, transparent); color: var(--success); }
+        .status.fail { background: color-mix(in oklch, var(--destructive) 15%, transparent); color: var(--destructive); }
+        .model-badge { display: inline-block; padding: 0.125rem 0.5rem; background: var(--muted); border-radius: 0.375rem; font-size: 0.75rem; color: var(--muted-foreground); font-family: var(--font-mono); }
+        .model-badge.active { background: color-mix(in oklch, var(--primary) 20%, transparent); color: var(--primary); }
         .section { margin-bottom: 2rem; }
-        .section-title { font-size: 0.75rem; color: #888; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 0.75rem; }
+        .section-title { font-size: 0.875rem; font-weight: 500; margin-bottom: 0.75rem; }
         .rate { display: flex; align-items: center; gap: 0.625rem; }
-        .rate-value { font-family: monospace; font-size: 0.875rem; min-width: 3.25rem; }
-        .rate-bar { flex: 1; min-width: 60px; height: 6px; background: #333; border-radius: 3px; overflow: hidden; }
-        .rate-fill { height: 100%; background: #22c55e; }
-        .rate-fill.warn { background: #eab308; }
-        .rate-fill.error { background: #ef4444; }
+        .rate-value { font-family: var(--font-mono); font-size: 0.8125rem; min-width: 3.25rem; }
+        .rate-bar { flex: 1; min-width: 60px; height: 6px; background: var(--muted); border-radius: 3px; overflow: hidden; }
+        .rate-fill { height: 100%; background: var(--success); }
+        .rate-fill.warn { background: var(--warning); }
+        .rate-fill.error { background: var(--destructive); }
         .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-bottom: 1rem; }
-        .chip { padding: 0.375rem 0.75rem; background: #1a1a1a; border: 1px solid #333; border-radius: 999px; color: #aaa; font-family: monospace; font-size: 0.8125rem; cursor: pointer; }
-        .chip:hover { border-color: #555; }
-        .chip.active { background: #333; color: #fff; border-color: #666; }
+        .chip { padding: 0.3125rem 0.75rem; background: var(--card); border: 1px solid var(--border); border-radius: 999px; color: var(--muted-foreground); font-family: var(--font-mono); font-size: 0.8125rem; cursor: pointer; }
+        .chip:hover { border-color: var(--border-strong); color: var(--foreground); }
+        .chip.active { background: color-mix(in oklch, var(--primary) 18%, transparent); color: var(--primary); border-color: color-mix(in oklch, var(--primary) 45%, transparent); }
         .matrix th, .matrix td { text-align: center; }
         .matrix th:first-child, .matrix td:first-child { text-align: left; }
         .cell-status { cursor: pointer; }
-        .mono { font-family: monospace; font-size: 0.875rem; }
-        .text-muted { color: #888; }
-        .modal-overlay { position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0, 0, 0, 0.8); z-index: 1000; display: flex; align-items: center; justify-content: center; }
-        .modal { background: #1a1a1a; border: 1px solid #333; border-radius: 12px; width: 90%; max-width: 900px; max-height: 85vh; overflow: hidden; display: flex; flex-direction: column; }
-        .modal-header { display: flex; justify-content: space-between; align-items: center; padding: 1.25rem 1.5rem; border-bottom: 1px solid #333; }
-        .modal-header h2 { font-size: 1.125rem; font-weight: 600; }
-        .modal-close { background: none; border: none; color: #888; font-size: 1.5rem; cursor: pointer; padding: 0.25rem; line-height: 1; }
-        .modal-close:hover { color: #fff; }
+        .mono { font-family: var(--font-mono); font-size: 0.8125rem; }
+        .text-muted { color: var(--muted-foreground); }
+        .modal-overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.7); backdrop-filter: blur(2px); z-index: 1000; display: flex; align-items: center; justify-content: center; padding: 1rem; }
+        .modal { background: var(--card); border: 1px solid var(--border); border-radius: calc(var(--radius) + 4px); width: 100%; max-width: 900px; max-height: 85vh; overflow: hidden; display: flex; flex-direction: column; }
+        .modal-header { display: flex; justify-content: space-between; align-items: center; padding: 1rem 1.5rem; border-bottom: 1px solid var(--border); }
+        .modal-header h2 { font-size: 1.0625rem; font-weight: 600; }
+        .modal-close { background: none; border: none; color: var(--muted-foreground); font-size: 1.5rem; cursor: pointer; padding: 0.25rem; line-height: 1; }
+        .modal-close:hover { color: var(--foreground); }
         .modal-body { padding: 1.5rem; overflow-y: auto; }
         .detail-section { margin-bottom: 1.5rem; }
         .detail-section:last-child { margin-bottom: 0; }
-        .detail-section h3 { font-size: 0.75rem; color: #888; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 0.75rem; }
-        .detail-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 1rem; }
-        .detail-item { background: #252525; padding: 0.75rem; border-radius: 6px; }
-        .detail-item .label { font-size: 0.75rem; color: #888; margin-bottom: 0.25rem; }
+        .detail-section h3 { font-size: 0.8125rem; font-weight: 500; color: var(--muted-foreground); margin-bottom: 0.625rem; }
+        .detail-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0.75rem; }
+        .detail-item { background: var(--muted); padding: 0.75rem; border-radius: calc(var(--radius) - 2px); }
+        .detail-item .label { font-size: 0.75rem; color: var(--muted-foreground); margin-bottom: 0.25rem; }
         .detail-item .value { font-weight: 500; }
-        pre { background: #0f0f0f; border: 1px solid #333; border-radius: 6px; padding: 1rem; overflow-x: auto; font-family: monospace; font-size: 0.8125rem; line-height: 1.6; white-space: pre-wrap; word-break: break-word; }
-        .data-table { width: 100%; border-collapse: collapse; font-size: 0.8125rem; }
-        .data-table th, .data-table td { padding: 0.5rem 0.75rem; border: 1px solid #333; text-align: left; }
-        .data-table th { background: #252525; font-weight: 500; }
-        .tabs { display: flex; gap: 0.5rem; margin-bottom: 1rem; }
-        .tab { padding: 0.5rem 1rem; background: #252525; border: 1px solid #333; border-radius: 6px; color: #888; cursor: pointer; font-size: 0.875rem; }
-        .tab.active { background: #333; color: #fff; border-color: #555; }
-        .empty-state { text-align: center; padding: 4rem 2rem; color: #888; }
-        .empty-state h2 { font-size: 1.125rem; margin-bottom: 0.5rem; color: #aaa; }
+        pre { background: var(--background); border: 1px solid var(--border); border-radius: calc(var(--radius) - 2px); padding: 1rem; overflow-x: auto; font-family: var(--font-mono); font-size: 0.8125rem; line-height: 1.6; white-space: pre-wrap; word-break: break-word; }
+        .data-table { width: 100%; border-collapse: collapse; font-size: 0.8125rem; border-radius: 0; }
+        .data-table th, .data-table td { padding: 0.5rem 0.75rem; border: 1px solid var(--border); text-align: left; }
+        .data-table th { background: var(--muted); font-weight: 500; }
+        .tabs { display: inline-flex; gap: 0.125rem; padding: 0.1875rem; background: var(--muted); border-radius: var(--radius); margin-bottom: 1rem; }
+        .tab { padding: 0.3125rem 0.875rem; background: transparent; border: none; border-radius: calc(var(--radius) - 3px); color: var(--muted-foreground); cursor: pointer; font-size: 0.875rem; font-weight: 500; }
+        .tab:hover { color: var(--foreground); }
+        .tab.active { background: var(--card); color: var(--foreground); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3); }
+        .empty-state { text-align: center; padding: 4rem 2rem; color: var(--muted-foreground); background: var(--card); border: 1px dashed var(--border-strong); border-radius: var(--radius); }
+        .empty-state h2 { font-size: 1rem; font-weight: 500; margin-bottom: 0.375rem; color: var(--foreground); }
         .tool-calls-list { display: flex; flex-direction: column; gap: 0.5rem; }
-        .tool-call { background: #252525; border: 1px solid #333; border-radius: 6px; overflow: hidden; }
-        .tool-call-header { display: flex; align-items: center; gap: 0.75rem; padding: 0.75rem 1rem; cursor: pointer; }
-        .tool-call-header:hover { background: #2a2a2a; }
-        .tool-call-index { background: #333; color: #888; padding: 0.125rem 0.5rem; border-radius: 4px; font-size: 0.75rem; font-family: monospace; }
-        .tool-call-name { font-weight: 500; color: #4ade80; font-family: monospace; }
-        .tool-call-expand { margin-left: auto; color: #666; font-size: 0.75rem; }
-        .tool-call-details { border-top: 1px solid #333; padding: 1rem; }
+        .tool-call { background: var(--muted); border: 1px solid var(--border); border-radius: calc(var(--radius) - 2px); overflow: hidden; }
+        .tool-call-header { display: flex; align-items: center; gap: 0.75rem; padding: 0.625rem 1rem; cursor: pointer; }
+        .tool-call-header:hover { background: color-mix(in oklch, var(--muted) 80%, white 4%); }
+        .tool-call-index { background: var(--card); color: var(--muted-foreground); padding: 0.125rem 0.5rem; border-radius: 0.375rem; font-size: 0.75rem; font-family: var(--font-mono); }
+        .tool-call-name { font-weight: 500; color: var(--primary); font-family: var(--font-mono); }
+        .tool-call-expand { margin-left: auto; color: var(--muted-foreground); font-size: 0.75rem; }
+        .tool-call-details { border-top: 1px solid var(--border); padding: 1rem; }
         .tool-call-section { margin-bottom: 1rem; }
         .tool-call-section:last-child { margin-bottom: 0; }
-        .tool-call-label { font-size: 0.75rem; color: #888; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 0.5rem; }
+        .tool-call-label { font-size: 0.75rem; font-weight: 500; color: var(--muted-foreground); margin-bottom: 0.5rem; }
         .tool-call-details pre { margin: 0; max-height: 300px; overflow: auto; }
+        .chart-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr)); gap: 0.75rem; }
+        .chart-card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 1rem 1rem 0.5rem; min-width: 0; }
+        .chart-card-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0.5rem; margin-bottom: 0.75rem; }
+        .chart-card-header h2 { font-size: 0.875rem; font-weight: 500; }
+        .chart-legend { display: flex; gap: 0.875rem; font-size: 0.75rem; color: var(--muted-foreground); }
+        .chart-legend span::before { content: ''; display: inline-block; width: 0.5rem; height: 0.5rem; border-radius: 999px; margin-right: 0.375rem; background: var(--dot); }
+        .chart-tooltip { background: var(--card); border: 1px solid var(--border-strong); border-radius: calc(var(--radius) - 2px); padding: 0.5rem 0.75rem; font-size: 0.8125rem; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4); }
+        .chart-tooltip-row { display: flex; justify-content: space-between; gap: 1rem; font-variant-numeric: tabular-nums; }
+        #recharts_measurement_span { line-height: normal; }
     </style>
 </head>
 <body>
@@ -123,6 +161,7 @@ def get_html_template() -> str:
             const [data, setData] = useState(null);
             const [selectedResult, setSelectedResult] = useState(null);
             const [activeTab, setActiveTab] = useState('actual');
+            const [view, setView] = useState('results');
 
             useEffect(() => {
                 fetch('/api/files')
@@ -148,23 +187,33 @@ def get_html_template() -> str:
             return (
                 <div className="container">
                     <header>
-                        <h1>nao <span>Test Results</span></h1>
-                        <div className="file-select">
-                            <label>Result file:</label>
-                            <select value={selectedFile} onChange={e => setSelectedFile(e.target.value)}>
-                                <option value="">Select a file...</option>
-                                {files.map(f => <option key={f} value={f}>{f}</option>)}
-                            </select>
+                        <h1><span className="logo">n</span>nao <span className="subtitle">Tests</span></h1>
+                        <div className="tabs" role="tablist" style={{ marginBottom: 0 }}>
+                            <button role="tab" aria-selected={view === 'results'} className={'tab ' + (view === 'results' ? 'active' : '')} onClick={() => setView('results')}>Results</button>
+                            <button role="tab" aria-selected={view === 'trends'} className={'tab ' + (view === 'trends' ? 'active' : '')} onClick={() => setView('trends')}>Trends</button>
                         </div>
                     </header>
 
-                    {!data ? (
-                        <div className="empty-state">
-                            <h2>No results loaded</h2>
-                            <p>Select a result file from the dropdown above to view test results.</p>
-                        </div>
+                    {view === 'trends' ? (
+                        <Trends />
                     ) : (
-                        <Results data={data} onSelect={setSelectedResult} />
+                        <>
+                            <div className="toolbar">
+                                <label htmlFor="result-file">Result file</label>
+                                <select id="result-file" value={selectedFile} onChange={e => setSelectedFile(e.target.value)}>
+                                    <option value="">Select a file...</option>
+                                    {files.map(f => <option key={f} value={f}>{f}</option>)}
+                                </select>
+                            </div>
+                            {data ? (
+                                <Results data={data} onSelect={setSelectedResult} />
+                            ) : (
+                                <div className="empty-state">
+                                    <h2>No results loaded</h2>
+                                    <p>Select a result file above to view test results.</p>
+                                </div>
+                            )}
+                        </>
                     )}
 
                     {selectedResult && (
@@ -231,6 +280,168 @@ def get_html_template() -> str:
                         <RunTable results={visibleResults} onSelect={onSelect} />
                     </div>
                 </>
+            );
+        }
+
+        const TREND_SCOPES = [
+            { id: 'overall', label: 'Overall' },
+            { id: 'by_model', label: 'Per model' },
+            { id: 'by_test', label: 'Per test' },
+        ];
+        const TREND_PERIODS = [
+            { id: 'all', label: 'All time', days: null },
+            { id: '7d', label: 'Last 7 days', days: 7 },
+            { id: '30d', label: 'Last 30 days', days: 30 },
+            { id: '90d', label: 'Last 90 days', days: 90 },
+        ];
+        const ACCURACY_LINES = [
+            { key: 'pass_rate', name: 'Pass rate', color: 'oklch(0.721 0.157 290.2)' },
+            { key: 'strict_pass_rate', name: 'Strict match rate', color: 'oklch(0.7 0.14 184.704)' },
+        ];
+        const TOKEN_LINES = [{ key: 'avg_tokens', name: 'Avg tokens per run', color: 'oklch(0.82 0.18 70.08)' }];
+        const formatPercent = v => v + '%';
+        const formatCount = v => Math.round(v).toLocaleString();
+
+        function Trends() {
+            const [trends, setTrends] = useState(null);
+            const [scope, setScope] = useState('overall');
+            const [selectedKey, setSelectedKey] = useState('');
+            const [period, setPeriod] = useState('all');
+
+            useEffect(() => {
+                fetch('/api/trends')
+                    .then(r => r.json())
+                    .then(setTrends)
+                    .catch(console.error);
+            }, []);
+
+            if (!trends) return null;
+
+            const keys = scope === 'overall' ? [] : Object.keys(trends[scope]).sort();
+            const activeKey = keys.includes(selectedKey) ? selectedKey : keys[0];
+            const scopedPoints = scope === 'overall' ? trends.overall : trends[scope][activeKey] || [];
+            const periodDays = TREND_PERIODS.find(p => p.id === period).days;
+            const since = periodDays ? Date.now() - periodDays * 24 * 60 * 60 * 1000 : null;
+            const points = since ? scopedPoints.filter(p => new Date(p.timestamp).getTime() >= since) : scopedPoints;
+
+            const latest = points[points.length - 1];
+            const previous = points[points.length - 2];
+
+            return (
+                <>
+                    <div className="toolbar">
+                        <div className="tabs" role="tablist" aria-label="Trend scope" style={{ marginBottom: 0 }}>
+                            {TREND_SCOPES.map(s => (
+                                <button key={s.id} role="tab" aria-selected={scope === s.id} className={'tab' + (scope === s.id ? ' active' : '')} onClick={() => setScope(s.id)}>{s.label}</button>
+                            ))}
+                        </div>
+                        {keys.length > 0 && (
+                            <select aria-label={scope === 'by_model' ? 'Model' : 'Test'} value={activeKey} onChange={e => setSelectedKey(e.target.value)}>
+                                {keys.map(k => <option key={k} value={k}>{k}</option>)}
+                            </select>
+                        )}
+                        <select aria-label="Period" value={period} onChange={e => setPeriod(e.target.value)} style={{ marginLeft: 'auto' }}>
+                            {TREND_PERIODS.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
+                        </select>
+                    </div>
+
+                    {points.length < 2 ? (
+                        <div className="empty-state">
+                            <h2>Not enough runs yet</h2>
+                            <p>Trends show once at least two saved runs in this period include this selection.</p>
+                        </div>
+                    ) : (
+                        <>
+                            <div className="summary-cards">
+                                <TrendCard label="Pass rate" value={formatPercent(latest.pass_rate)} delta={latest.pass_rate - previous.pass_rate} unit=" pts" />
+                                <TrendCard label="Strict match rate" value={formatPercent(latest.strict_pass_rate)} delta={latest.strict_pass_rate - previous.strict_pass_rate} unit=" pts" />
+                                <TrendCard label="Avg tokens per run" value={formatCount(latest.avg_tokens)} delta={latest.avg_tokens - previous.avg_tokens} lowerIsBetter />
+                                <Card label="Saved runs" value={points.length} hint={'Latest covers ' + latest.total + ' run(s)'} />
+                            </div>
+                            <div className="chart-grid">
+                                <TrendChart title="Accuracy" points={points} lines={ACCURACY_LINES} domain={[0, 100]} format={formatPercent} />
+                                <TrendChart title="Tokens" points={points} lines={TOKEN_LINES} domain={[0, 'auto']} format={formatCount} />
+                            </div>
+                        </>
+                    )}
+                </>
+            );
+        }
+
+        function TrendCard({ label, value, delta, unit = '', lowerIsBetter = false }) {
+            const rounded = Math.round(delta * 10) / 10;
+            const improved = lowerIsBetter ? rounded < 0 : rounded > 0;
+            const tone = rounded === 0 ? '' : improved ? ' up' : ' down';
+            const sign = rounded > 0 ? '+' : '';
+            return (
+                <Card
+                    label={label}
+                    value={value}
+                    hint={<><span className={'delta' + tone}>{sign}{rounded.toLocaleString()}{unit}</span> vs previous run</>}
+                />
+            );
+        }
+
+        function TrendChart({ title, points, lines, domain, format }) {
+            const { ResponsiveContainer, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip } = Recharts;
+            const data = points.map(p => ({ ...p, label: new Date(p.timestamp).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) }));
+            const axisTick = { fontSize: 12, fill: 'oklch(0.6 0.015 270)' };
+
+            return (
+                <div className="chart-card">
+                    <div className="chart-card-header">
+                        <h2>{title}</h2>
+                        <div className="chart-legend">
+                            {lines.map(l => <span key={l.key} style={{ '--dot': l.color }}>{l.name}</span>)}
+                        </div>
+                    </div>
+                    <ResponsiveContainer width="100%" height={240}>
+                        <AreaChart data={data} margin={{ top: 4, right: 8, bottom: 0, left: -8 }}>
+                            <defs>
+                                {lines.map(l => (
+                                    <linearGradient key={l.key} id={'fill-' + l.key} x1="0" y1="0" x2="0" y2="1">
+                                        <stop offset="0%" stopColor={l.color} stopOpacity={0.3} />
+                                        <stop offset="100%" stopColor={l.color} stopOpacity={0} />
+                                    </linearGradient>
+                                ))}
+                            </defs>
+                            <CartesianGrid stroke="oklch(1 0 0 / 8%)" vertical={false} />
+                            <XAxis dataKey="label" tick={axisTick} tickLine={false} axisLine={false} minTickGap={32} tickMargin={8} />
+                            <YAxis tick={axisTick} tickLine={false} axisLine={false} domain={domain} tickFormatter={format} width={56} />
+                            <Tooltip content={<TrendTooltip format={format} />} cursor={{ stroke: 'oklch(1 0 0 / 18%)' }} />
+                            {lines.map(l => (
+                                <Area
+                                    key={l.key}
+                                    type="monotone"
+                                    dataKey={l.key}
+                                    name={l.name}
+                                    stroke={l.color}
+                                    strokeWidth={2}
+                                    fill={'url(#fill-' + l.key + ')'}
+                                    dot={{ r: 2.5, fill: l.color, strokeWidth: 0 }}
+                                    activeDot={{ r: 4, strokeWidth: 0 }}
+                                    isAnimationActive={false}
+                                />
+                            ))}
+                        </AreaChart>
+                    </ResponsiveContainer>
+                </div>
+            );
+        }
+
+        function TrendTooltip({ active, payload, label, format }) {
+            if (!active || !payload || payload.length === 0) return null;
+            return (
+                <div className="chart-tooltip">
+                    <div style={{ marginBottom: '0.25rem', fontWeight: 500 }}>{label}</div>
+                    {payload.map(item => (
+                        <div key={item.dataKey} className="chart-tooltip-row">
+                            <span style={{ color: item.color }}>{item.name}</span>
+                            <span>{format(item.value)}</span>
+                        </div>
+                    ))}
+                    <div className="text-muted" style={{ marginTop: '0.25rem' }}>Based on {payload[0].payload.total} run(s)</div>
+                </div>
             );
         }
 
@@ -360,11 +571,12 @@ def get_html_template() -> str:
             );
         }
 
-        function Card({ label, value, className = '' }) {
+        function Card({ label, value, className = '', hint }) {
             return (
                 <div className="card">
                     <div className="card-label">{label}</div>
                     <div className={'card-value ' + className}>{value}</div>
+                    {hint && <div className="card-hint">{hint}</div>}
                 </div>
             );
         }
@@ -402,7 +614,7 @@ def get_html_template() -> str:
                             {result.error && (
                                 <div className="detail-section">
                                     <h3>Error</h3>
-                                    <pre style={{ color: '#ef4444' }}>{result.error}</pre>
+                                    <pre style={{ color: 'var(--destructive)' }}>{result.error}</pre>
                                 </div>
                             )}
 
@@ -500,7 +712,7 @@ def get_html_template() -> str:
                                     {tc.error && (
                                         <div className="tool-call-section">
                                             <div className="tool-call-label">Error</div>
-                                            <pre style={{ color: '#ef4444' }}>{tc.error}</pre>
+                                            <pre style={{ color: 'var(--destructive)' }}>{tc.error}</pre>
                                         </div>
                                     )}
                                 </div>
@@ -566,6 +778,8 @@ class TestResultsHandler(http.server.BaseHTTPRequestHandler):
         elif self.path.startswith("/api/results/"):
             filename = self.path[len("/api/results/") :]
             self.serve_result_file(filename)
+        elif self.path == "/api/trends":
+            self.send_json_response(summarize_trends(self.read_result_files()))
         else:
             self.send_error(404, "Not Found")
 
@@ -575,6 +789,16 @@ class TestResultsHandler(http.server.BaseHTTPRequestHandler):
             return []
         files = sorted(self.outputs_dir.glob("results_*.json"), reverse=True)
         return [f.name for f in files]
+
+    def read_result_files(self) -> list[dict]:
+        """Every readable result file; one that is not valid JSON is left out of the trends."""
+        result_files = []
+        for filename in self.get_result_files():
+            try:
+                result_files.append(json.loads(read_text(self.outputs_dir / filename)))
+            except (OSError, ValueError):
+                continue
+        return result_files
 
     def serve_result_file(self, filename: str):
         """Serve a specific result file."""
