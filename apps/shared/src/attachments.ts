@@ -74,7 +74,9 @@ export const isImageMediaType = (mediaType: string): mediaType is ImageMediaType
 	return (ALLOWED_IMAGE_MEDIA_TYPES as readonly string[]).includes(mediaType);
 };
 
-const STORED_IMAGE_URL_PATTERN = /^\/i\/([0-9a-f-]{36})$/i;
+/** Stored image ids are lowercase UUIDs, so anything else cannot name a stored image. */
+export const IMAGE_ID_PATTERN = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+const STORED_IMAGE_URL_PATTERN = new RegExp(`^/i/(${IMAGE_ID_PATTERN})$`);
 
 /** Where the server hands out a stored image, which only messages already saved have. */
 export const buildImageUrl = (imageId: string): string => `/i/${imageId}`;

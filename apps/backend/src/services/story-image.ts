@@ -94,17 +94,18 @@ export async function findBlockedMarkdownImageSources(projectId: string, code: s
 
 /**
  * Only images attached in the chat that publishes can join the story, so nobody shows an image from a conversation
- * they cannot read. Returns the images publishing links to the story, and the attachments it cannot link.
+ * they cannot read. Without a chat, only the images the story already shows are kept. Returns the images publishing
+ * links to the story, and the attachments it cannot link.
  */
 export async function findStoryAttachmentsToLink(
 	storyId: string | null,
-	chatId: string,
+	chatId: string | null,
 	files: string[],
 ): Promise<{ imageIds: string[]; unknownSources: string[] }> {
 	const imageIds = findStoryAttachmentIds(files);
 	const linked = new Set(storyId ? await storyImageQueries.listStoryImageIds(storyId, imageIds) : []);
 	const unlinked = imageIds.filter((imageId) => !linked.has(imageId));
-	const fromChat = new Set(await imageQueries.listChatImageIds(chatId, unlinked));
+	const fromChat = new Set(chatId ? await imageQueries.listChatImageIds(chatId, unlinked) : []);
 	return {
 		imageIds: [...fromChat],
 		unknownSources: unlinked.filter((imageId) => !fromChat.has(imageId)).map(storyAttachmentSource),
@@ -127,6 +128,10 @@ export function describeBlockedStoryImagesToEditor(sources: string[]): string {
 
 export function describeUnknownStoryAttachments(sources: string[]): string {
 	return `It shows attached images that are neither in this conversation nor already in the story (${sources.join(', ')}). Use the attachment:// link written next to an image the user attached here, or ask them to attach the image again.`;
+}
+
+export function describeUnknownStoryAttachmentsToEditor(sources: string[]): string {
+	return `This story shows attached images that are not part of it (${sources.join(', ')}). Remove them, or add the image from the chat it was attached in.`;
 }
 
 async function getStoryReadableSources(storyId: string): Promise<string[]> {

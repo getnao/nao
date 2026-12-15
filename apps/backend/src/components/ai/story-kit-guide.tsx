@@ -233,7 +233,7 @@ export function storyKitGuideItems(): ReactElement[] {
 			<Bold>{'<Image src="attachment://<id>" alt="..." />'}</Bold> link, written literally. A plain{' '}
 			<Bold>{'<img>'}</Bold> or CSS background pointing at a remote URL is blocked. In an HTML story, set an
 			image's src to <Bold>{`await ${STORY_HTML_API_GLOBAL}.image("gs://...")`}</Bold>, or{' '}
-			<Bold>{'.image("attachment://<id>")'}</Bold> for an attached image.
+			<Bold>{`await ${STORY_HTML_API_GLOBAL}.image("attachment://<id>")`}</Bold> for an attached image.
 		</ListItem>,
 		<ListItem key='theme'>
 			<Bold>Never hardcode data, colours or fonts.</Bold> Read rows with <Bold>useQueryData</Bold>; style with{' '}

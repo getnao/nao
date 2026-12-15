@@ -30,7 +30,7 @@ export function AddImageToStoryMenu({ imageId, stories, onAdded, children }: Add
 
 	const handleOpenChange = (open: boolean) => {
 		setIsOpen(open);
-		if (!open) {
+		if (!open && !isPending) {
 			reset();
 		}
 	};

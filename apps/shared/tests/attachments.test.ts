@@ -59,6 +59,8 @@ describe('getImageIdFromUrl', () => {
 		['a stored image', buildImageUrl(imageId), imageId],
 		['an image still being sent', 'data:image/png;base64,iVBORw0KGgo=', undefined],
 		['another path that ends with an id', `/api/i/${imageId}`, undefined],
+		['an id in uppercase', buildImageUrl(imageId.toUpperCase()), undefined],
+		['36 characters that are not a UUID', `/i/${'-'.repeat(36)}`, undefined],
 	])('reads the id of %s', (_case, url, expected) => {
 		expect(getImageIdFromUrl(url)).toBe(expected);
 	});
