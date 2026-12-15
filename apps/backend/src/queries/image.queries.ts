@@ -1,4 +1,4 @@
-import { and, eq, isNotNull, isNull } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
 
 import s, { NewMessageImage } from '../db/abstractSchema';
 import { db } from '../db/db';
@@ -23,6 +23,25 @@ export const getImagesByChatId = async (chatId: string): Promise<ChatImage[]> =>
 			and(eq(s.chatMessage.chatId, chatId), isNotNull(s.messagePart.imageId), isNull(s.chatMessage.supersededAt)),
 		)
 		.execute();
+};
+
+export const listChatImageIds = async (chatId: string, imageIds: string[]): Promise<string[]> => {
+	if (imageIds.length === 0) {
+		return [];
+	}
+	const rows = await db
+		.selectDistinct({ id: s.messagePart.imageId })
+		.from(s.messagePart)
+		.innerJoin(s.chatMessage, eq(s.messagePart.messageId, s.chatMessage.id))
+		.where(
+			and(
+				eq(s.chatMessage.chatId, chatId),
+				inArray(s.messagePart.imageId, imageIds),
+				isNull(s.chatMessage.supersededAt),
+			),
+		)
+		.execute();
+	return rows.flatMap((row) => (row.id ? [row.id] : []));
 };
 
 export const saveImage = async (image: NewMessageImage): Promise<{ id: string }> => {
