@@ -596,16 +596,6 @@ async function publishCustomStory(existingStory: DBStory, context: ToolContext):
 				build_errors: result.buildErrors.map(redactSecrets),
 			};
 		}
-		if (result.isUnchanged) {
-			return {
-				...customResult(
-					existingStory.slug,
-					{ title: existingStory.title, version: result.version },
-					result.files,
-				),
-				message: `The draft has the same files as the published v${result.version}; there is nothing to publish. Edit the files first.`,
-			};
-		}
 		await rememberEditedStory(
 			context,
 			await ensureStoryChat(existingStory, context),
@@ -616,6 +606,9 @@ async function publishCustomStory(existingStory: DBStory, context: ToolContext):
 		const renderErrors = await checkCustomStoryRender(existingStory.id, queryData);
 		return {
 			...customResult(existingStory.slug, { title: existingStory.title, version: result.version }, result.files),
+			...(result.isUnchanged && {
+				message: `The draft has the same files as v${result.version}, so no new version was published.`,
+			}),
 			...(renderErrors.length > 0 && { render_errors: renderErrors }),
 		};
 	} catch (error) {
