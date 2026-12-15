@@ -187,7 +187,15 @@ def create_empty_structure(project_path: Path) -> tuple[list[str], list[CreatedF
         CreatedFile(path=Path(".naoignore"), content="templates/\n*.j2\ntests/\n"),
         CreatedFile(
             path=Path("tests/test_example.yml"),
-            content=("name: test_example\nprompt: What is the result of 1+1?\nsql: |\n  SELECT 2 AS answer_integer\n"),
+            content=(
+                "name: test_example\n"
+                "prompt: What is the result of 1+1?\n"
+                "checks:\n"
+                "  - type: data\n"
+                "    sql: |\n"
+                "      SELECT 2 AS answer_integer\n"
+                "    # database: my_db  # required when several databases are configured\n"
+            ),
         ),
     ]
 

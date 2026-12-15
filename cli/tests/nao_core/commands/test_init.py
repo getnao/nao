@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
+import yaml
 
 from nao_core.commands.init import (
     EmptyProjectNameError,
@@ -124,9 +125,12 @@ class TestCreateEmptyStructure:
         sample_test = tmp_path / "tests" / "test_example.yml"
         assert sample_test.exists()
         content = sample_test.read_text()
-        assert "name: test_example" in content
-        assert "prompt: What is the result of 1+1?" in content
-        assert "SELECT 2 AS answer_integer" in content
+        assert yaml.safe_load(content) == {
+            "name": "test_example",
+            "prompt": "What is the result of 1+1?",
+            "checks": [{"type": "data", "sql": "SELECT 2 AS answer_integer\n"}],
+        }
+        assert "# database:" in content
 
     def test_returns_created_files_list(self, tmp_path: Path):
         """Returns list of created files."""
