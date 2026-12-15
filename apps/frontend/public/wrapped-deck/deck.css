@@ -45,8 +45,8 @@ button:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
 .bg, .live, .sum-canvas, .sum-wash {
   position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block;
 }
-.bg { opacity: .8; mix-blend-mode: screen; transform: scale(1.05); transition: transform 8s linear; }
-.slide.active .bg { transform: scale(1); }
+/* No zoom on the videos: Safari blinks a blended video while its transform animates. */
+.bg { opacity: .8; mix-blend-mode: screen; }
 .bg, .live, .drag3d, .fallback3d, .prism { filter: var(--media-filter); }
 .slide.violet { background: linear-gradient(145deg, var(--violet), #120b3b); }
 .violet .bg { opacity: .68; mix-blend-mode: normal; }
