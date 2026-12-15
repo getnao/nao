@@ -19,6 +19,7 @@ import { Route as EmailVerifiedRouteImport } from './routes/email-verified'
 import { Route as DiscordLinkRouteImport } from './routes/discord-link'
 import { Route as ConsentRouteImport } from './routes/consent'
 import { Route as CliLoginRouteImport } from './routes/cli-login'
+import { Route as AppViewRouteImport } from './routes/app-view'
 import { Route as AnalysedRouteImport } from './routes/analysed'
 import { Route as SidebarLayoutRouteImport } from './routes/_sidebar-layout'
 import { Route as SidebarLayoutSqlEditorRouteImport } from './routes/_sidebar-layout.sql-editor'
@@ -35,6 +36,7 @@ import { Route as SidebarLayoutChatLayoutIndexRouteImport } from './routes/_side
 import { Route as EmbedStoryStoryIdRouteImport } from './routes/embed.story.$storyId'
 import { Route as EmbedMapMapEmbedIdRouteImport } from './routes/embed.map.$mapEmbedId'
 import { Route as EmbedChartChartEmbedIdRouteImport } from './routes/embed.chart.$chartEmbedId'
+import { Route as AppViewStoriesStoryIdRouteImport } from './routes/app-view.stories.$storyId'
 import { Route as SidebarLayoutStoriesBoardRouteImport } from './routes/_sidebar-layout.stories.board'
 import { Route as SidebarLayoutStoriesStoryIdRouteImport } from './routes/_sidebar-layout.stories.$storyId'
 import { Route as SidebarLayoutSharedChatShareIdRouteImport } from './routes/_sidebar-layout.shared-chat.$shareId'
@@ -144,6 +146,11 @@ const CliLoginRoute = CliLoginRouteImport.update({
   path: '/cli-login',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AppViewRoute = AppViewRouteImport.update({
+  id: '/app-view',
+  path: '/app-view',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AnalysedRoute = AnalysedRouteImport.update({
   id: '/analysed',
   path: '/analysed',
@@ -225,6 +232,11 @@ const EmbedChartChartEmbedIdRoute = EmbedChartChartEmbedIdRouteImport.update({
   id: '/chart/$chartEmbedId',
   path: '/chart/$chartEmbedId',
   getParentRoute: () => EmbedRoute,
+} as any)
+const AppViewStoriesStoryIdRoute = AppViewStoriesStoryIdRouteImport.update({
+  id: '/stories/$storyId',
+  path: '/stories/$storyId',
+  getParentRoute: () => AppViewRoute,
 } as any)
 const SidebarLayoutStoriesBoardRoute =
   SidebarLayoutStoriesBoardRouteImport.update({
@@ -578,6 +590,7 @@ const SidebarLayoutSettingsUsageReplayChatIdSubagentToolCallIdRoute =
 export interface FileRoutesByFullPath {
   '/': typeof SidebarLayoutChatLayoutIndexRoute
   '/analysed': typeof AnalysedRoute
+  '/app-view': typeof AppViewRouteWithChildren
   '/cli-login': typeof CliLoginRoute
   '/consent': typeof ConsentRoute
   '/discord-link': typeof DiscordLinkRoute
@@ -613,6 +626,7 @@ export interface FileRoutesByFullPath {
   '/shared-chat/$shareId': typeof SidebarLayoutSharedChatShareIdRoute
   '/stories/$storyId': typeof SidebarLayoutStoriesStoryIdRoute
   '/stories/board': typeof SidebarLayoutStoriesBoardRoute
+  '/app-view/stories/$storyId': typeof AppViewStoriesStoryIdRoute
   '/embed/chart/$chartEmbedId': typeof EmbedChartChartEmbedIdRoute
   '/embed/map/$mapEmbedId': typeof EmbedMapMapEmbedIdRoute
   '/embed/story/$storyId': typeof EmbedStoryStoryIdRoute
@@ -662,6 +676,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof SidebarLayoutChatLayoutIndexRoute
   '/analysed': typeof AnalysedRoute
+  '/app-view': typeof AppViewRouteWithChildren
   '/cli-login': typeof CliLoginRoute
   '/consent': typeof ConsentRoute
   '/discord-link': typeof DiscordLinkRoute
@@ -693,6 +708,7 @@ export interface FileRoutesByTo {
   '/shared-chat/$shareId': typeof SidebarLayoutSharedChatShareIdRoute
   '/stories/$storyId': typeof SidebarLayoutStoriesStoryIdRoute
   '/stories/board': typeof SidebarLayoutStoriesBoardRoute
+  '/app-view/stories/$storyId': typeof AppViewStoriesStoryIdRoute
   '/embed/chart/$chartEmbedId': typeof EmbedChartChartEmbedIdRoute
   '/embed/map/$mapEmbedId': typeof EmbedMapMapEmbedIdRoute
   '/embed/story/$storyId': typeof EmbedStoryStoryIdRoute
@@ -741,6 +757,7 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/_sidebar-layout': typeof SidebarLayoutRouteWithChildren
   '/analysed': typeof AnalysedRoute
+  '/app-view': typeof AppViewRouteWithChildren
   '/cli-login': typeof CliLoginRoute
   '/consent': typeof ConsentRoute
   '/discord-link': typeof DiscordLinkRoute
@@ -777,6 +794,7 @@ export interface FileRoutesById {
   '/_sidebar-layout/shared-chat/$shareId': typeof SidebarLayoutSharedChatShareIdRoute
   '/_sidebar-layout/stories/$storyId': typeof SidebarLayoutStoriesStoryIdRoute
   '/_sidebar-layout/stories/board': typeof SidebarLayoutStoriesBoardRoute
+  '/app-view/stories/$storyId': typeof AppViewStoriesStoryIdRoute
   '/embed/chart/$chartEmbedId': typeof EmbedChartChartEmbedIdRoute
   '/embed/map/$mapEmbedId': typeof EmbedMapMapEmbedIdRoute
   '/embed/story/$storyId': typeof EmbedStoryStoryIdRoute
@@ -829,6 +847,7 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/analysed'
+    | '/app-view'
     | '/cli-login'
     | '/consent'
     | '/discord-link'
@@ -864,6 +883,7 @@ export interface FileRouteTypes {
     | '/shared-chat/$shareId'
     | '/stories/$storyId'
     | '/stories/board'
+    | '/app-view/stories/$storyId'
     | '/embed/chart/$chartEmbedId'
     | '/embed/map/$mapEmbedId'
     | '/embed/story/$storyId'
@@ -913,6 +933,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/analysed'
+    | '/app-view'
     | '/cli-login'
     | '/consent'
     | '/discord-link'
@@ -944,6 +965,7 @@ export interface FileRouteTypes {
     | '/shared-chat/$shareId'
     | '/stories/$storyId'
     | '/stories/board'
+    | '/app-view/stories/$storyId'
     | '/embed/chart/$chartEmbedId'
     | '/embed/map/$mapEmbedId'
     | '/embed/story/$storyId'
@@ -991,6 +1013,7 @@ export interface FileRouteTypes {
     | '__root__'
     | '/_sidebar-layout'
     | '/analysed'
+    | '/app-view'
     | '/cli-login'
     | '/consent'
     | '/discord-link'
@@ -1027,6 +1050,7 @@ export interface FileRouteTypes {
     | '/_sidebar-layout/shared-chat/$shareId'
     | '/_sidebar-layout/stories/$storyId'
     | '/_sidebar-layout/stories/board'
+    | '/app-view/stories/$storyId'
     | '/embed/chart/$chartEmbedId'
     | '/embed/map/$mapEmbedId'
     | '/embed/story/$storyId'
@@ -1078,6 +1102,7 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   SidebarLayoutRoute: typeof SidebarLayoutRouteWithChildren
   AnalysedRoute: typeof AnalysedRoute
+  AppViewRoute: typeof AppViewRouteWithChildren
   CliLoginRoute: typeof CliLoginRoute
   ConsentRoute: typeof ConsentRoute
   DiscordLinkRoute: typeof DiscordLinkRoute
@@ -1160,6 +1185,13 @@ declare module '@tanstack/react-router' {
       path: '/cli-login'
       fullPath: '/cli-login'
       preLoaderRoute: typeof CliLoginRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/app-view': {
+      id: '/app-view'
+      path: '/app-view'
+      fullPath: '/app-view'
+      preLoaderRoute: typeof AppViewRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/analysed': {
@@ -1273,6 +1305,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/embed/chart/$chartEmbedId'
       preLoaderRoute: typeof EmbedChartChartEmbedIdRouteImport
       parentRoute: typeof EmbedRoute
+    }
+    '/app-view/stories/$storyId': {
+      id: '/app-view/stories/$storyId'
+      path: '/stories/$storyId'
+      fullPath: '/app-view/stories/$storyId'
+      preLoaderRoute: typeof AppViewStoriesStoryIdRouteImport
+      parentRoute: typeof AppViewRoute
     }
     '/_sidebar-layout/stories/board': {
       id: '/_sidebar-layout/stories/board'
@@ -1968,6 +2007,17 @@ const SidebarLayoutRouteWithChildren = SidebarLayoutRoute._addFileChildren(
   SidebarLayoutRouteChildren,
 )
 
+interface AppViewRouteChildren {
+  AppViewStoriesStoryIdRoute: typeof AppViewStoriesStoryIdRoute
+}
+
+const AppViewRouteChildren: AppViewRouteChildren = {
+  AppViewStoriesStoryIdRoute: AppViewStoriesStoryIdRoute,
+}
+
+const AppViewRouteWithChildren =
+  AppViewRoute._addFileChildren(AppViewRouteChildren)
+
 interface EmbedRouteChildren {
   EmbedChartChartEmbedIdRoute: typeof EmbedChartChartEmbedIdRoute
   EmbedMapMapEmbedIdRoute: typeof EmbedMapMapEmbedIdRoute
@@ -1985,6 +2035,7 @@ const EmbedRouteWithChildren = EmbedRoute._addFileChildren(EmbedRouteChildren)
 const rootRouteChildren: RootRouteChildren = {
   SidebarLayoutRoute: SidebarLayoutRouteWithChildren,
   AnalysedRoute: AnalysedRoute,
+  AppViewRoute: AppViewRouteWithChildren,
   CliLoginRoute: CliLoginRoute,
   ConsentRoute: ConsentRoute,
   DiscordLinkRoute: DiscordLinkRoute,
