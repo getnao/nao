@@ -718,7 +718,7 @@ function animateIn(el) {
 /* ── navigation ── */
 const stageFor = new Map();   // slide element → live 3D stage (filled once three.js is loaded)
 const liveFor = new Map();    // slide element → live 2D background (halftone)
-let cur = -1, active3d = null, reportedSlide = -1;   // reportedSlide: a layout switch replays the slide without reporting it again
+let cur = -1, active3d = null, reportedSlide = -1;
 const inEditorial = () => SLIDES[cur]?.el.classList.contains("outro");
 function go(i) {
   i = clamp(i, 0, SLIDES.length - 1);
