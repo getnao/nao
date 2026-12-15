@@ -15,13 +15,16 @@ export function setSpaHeaders(reply: FastifyReply, filePath: string) {
 	if (isBuiltAssetPath(url)) {
 		reply.header('cache-control', BUILT_ASSET_CACHE_CONTROL);
 	}
-	if (filePath.endsWith('.html') && !isEmbedPagePath(url)) {
+	if (filePath.endsWith('.html') && !isMcpHostPagePath(url)) {
 		reply.header('content-security-policy', FRAME_ANCESTORS_SELF);
 	}
 }
 
-/** Token-based read-only pages that MCP hosts (Claude, ChatGPT, VS Code…) load in their own iframes. */
-function isEmbedPagePath(url: string) {
+/**
+ * Pages MCP hosts (Claude, ChatGPT, VS Code…) load in their own iframes: the token-based read-only embeds, and
+ * the app pages, which sign in only from a one-time code an MCP tool hands to the host's app view.
+ */
+function isMcpHostPagePath(url: string) {
 	const pathname = url.split('?', 1)[0];
-	return pathname === '/embed' || pathname.startsWith('/embed/');
+	return ['/embed', '/app-view'].some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
 }
