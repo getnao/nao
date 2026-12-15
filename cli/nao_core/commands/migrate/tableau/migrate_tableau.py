@@ -500,13 +500,19 @@ def tableau(
     project: Annotated[str | None, Parameter(name="--project")] = None,
     yes: Annotated[bool, Parameter(name=["-y", "--yes"])] = False,
 ) -> None:
+    assets_dir = assets_dir or default_assets_directory(workbook, output)
+    existing_paths = []
     if output is not None and output.exists():
+        existing_paths.append(f"output file {escape(str(output))}")
+    if assets_dir is not None and assets_dir.exists():
+        existing_paths.append(f"assets directory {escape(str(assets_dir))}")
+    if existing_paths:
         UI.error(
-            f"Output file already exists: {escape(str(output))}. Choose another path or remove it before retrying."
+            f"Migration output already exists: {'; '.join(existing_paths)}. "
+            "Choose new paths or remove the existing paths before retrying."
         )
         raise SystemExit(1)
 
-    assets_dir = assets_dir or default_assets_directory(workbook, output)
     export_result = export_workbook(
         workbook,
         project,

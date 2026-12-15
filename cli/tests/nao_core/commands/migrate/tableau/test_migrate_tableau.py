@@ -415,7 +415,9 @@ def test_tableau_escapes_rich_markup_in_errors(tmp_path: Path) -> None:
 
 def test_tableau_does_not_overwrite_existing_output(tmp_path: Path) -> None:
     output = tmp_path / "migration.json"
+    assets_directory = tmp_path / "migration-assets"
     output.write_text("original result\n", encoding="utf-8")
+    assets_directory.mkdir()
 
     with (
         patch("nao_core.commands.migrate.tableau.migrate_tableau.export_workbook") as export_workbook,
@@ -428,7 +430,29 @@ def test_tableau_does_not_overwrite_existing_output(tmp_path: Path) -> None:
     export_workbook.assert_not_called()
     assert output.read_text(encoding="utf-8") == "original result\n"
     print_error.assert_called_once_with(
-        f"Output file already exists: {output}. Choose another path or remove it before retrying."
+        f"Migration output already exists: output file {output}; assets directory {assets_directory}. "
+        "Choose new paths or remove the existing paths before retrying."
+    )
+
+
+def test_tableau_does_not_export_into_existing_assets_directory(tmp_path: Path) -> None:
+    output = tmp_path / "migration.json"
+    assets_directory = tmp_path / "migration-assets"
+    assets_directory.mkdir()
+
+    with (
+        patch("nao_core.commands.migrate.tableau.migrate_tableau.export_workbook") as export_workbook,
+        patch("nao_core.commands.migrate.tableau.migrate_tableau.UI.error") as print_error,
+        pytest.raises(SystemExit) as exit_error,
+    ):
+        tableau("Sales", output=output)
+
+    assert exit_error.value.code == 1
+    export_workbook.assert_not_called()
+    assert not output.exists()
+    print_error.assert_called_once_with(
+        f"Migration output already exists: assets directory {assets_directory}. "
+        "Choose new paths or remove the existing paths before retrying."
     )
 
 
