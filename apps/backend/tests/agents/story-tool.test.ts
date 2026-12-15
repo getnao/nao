@@ -1,6 +1,7 @@
 import '../../src/env';
 
 import type { Tool } from 'ai';
+import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import storyTool, { buildStoryToolDescription } from '../../src/agents/tools/story';
@@ -22,6 +23,9 @@ vi.mock('../../src/db/db', async () => {
 const PROJECT_ID = 'story-tool-project';
 const USER_ID = 'story-tool-user';
 const CHAT_ID = 'story-tool-chat';
+const OTHER_CHAT_ID = 'story-tool-other-chat';
+const CHAT_IMAGE_ID = '6f96ebbc-5a0f-46b3-9d46-a92816f40ea3';
+const OTHER_CHAT_IMAGE_ID = '24f83b4c-b9d2-4fe0-a4f9-aedc0bd65994';
 
 describe('buildStoryToolDescription maps', () => {
 	it('lists the columns each map_type requires', () => {
@@ -171,6 +175,28 @@ describe('story create', () => {
 		);
 	});
 
+	it('links an image attached in the conversation to the story that shows it', async () => {
+		const output = await createStory('Attached logo', `![Logo](attachment://${CHAT_IMAGE_ID})`);
+
+		expect(output).toMatchObject({ success: true });
+		const links = await db
+			.select()
+			.from(s.storyImage)
+			.where(eq(s.storyImage.storyId, output.story_id as string));
+		expect(links.map((link) => link.imageId)).toEqual([CHAT_IMAGE_ID]);
+	});
+
+	it.each([
+		['an image attached in another conversation', `![Logo](attachment://${OTHER_CHAT_IMAGE_ID})`],
+		['a bucket nao cannot read', '![Logo](gs://private-bucket/logo.png)'],
+		['a website that is not a readable source', '![Logo](https://tracker.example.com/pixel.png)'],
+	])('creates no story that shows %s', async (_case, code) => {
+		const output = await createStory('Hidden logo', code);
+
+		expect(output).toMatchObject({ success: false });
+		expect(await getStoryByChatAndSlug(CHAT_ID, 'hidden-logo')).toBeNull();
+	});
+
 	it('checks a story against the rows saved with it, not the queries of the chat that checks it', async () => {
 		const created = await createStory(
 			'Asked revenue',
@@ -220,5 +246,23 @@ function checkStory(id: string) {
 async function seed() {
 	await db.insert(s.user).values({ id: USER_ID, name: 'Owner', email: 'story-tool@example.com' });
 	await db.insert(s.project).values({ id: PROJECT_ID, name: 'Stories', type: 'local', path: '/tmp/stories' });
-	await db.insert(s.chat).values({ id: CHAT_ID, userId: USER_ID, projectId: PROJECT_ID, title: 'Trips' });
+	await db.insert(s.chat).values([
+		{ id: CHAT_ID, userId: USER_ID, projectId: PROJECT_ID, title: 'Trips' },
+		{ id: OTHER_CHAT_ID, userId: USER_ID, projectId: PROJECT_ID, title: 'Other' },
+	]);
+	await attachImage(CHAT_ID, CHAT_IMAGE_ID);
+	await attachImage(OTHER_CHAT_ID, OTHER_CHAT_IMAGE_ID);
+}
+
+async function attachImage(chatId: string, imageId: string) {
+	await db.insert(s.messageImage).values({ id: imageId, data: 'iVBORw0KGgo=', mediaType: 'image/png' });
+	await db.insert(s.chatMessage).values({ id: `message-${imageId}`, chatId, role: 'user' });
+	await db.insert(s.messagePart).values({
+		id: `part-${imageId}`,
+		messageId: `message-${imageId}`,
+		order: 0,
+		type: 'file',
+		mediaType: 'image/png',
+		imageId,
+	});
 }

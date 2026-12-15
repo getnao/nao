@@ -12,6 +12,7 @@ import * as storyQueries from '../../queries/story.queries';
 import type { StoryFileInput } from '../../queries/story-file.queries';
 import * as storyFileQueries from '../../queries/story-file.queries';
 import * as storyFolderQueries from '../../queries/story-folder.queries';
+import * as storyImageQueries from '../../queries/story-image.queries';
 import {
 	getLatestCustomStoryVersionByStoryId,
 	getStoredCustomStoryQueryDataByStoryId,
@@ -31,6 +32,7 @@ import { checkClassicStoryData, checkCustomStoryRender, getStoryRefreshErrors } 
 import {
 	describeBlockedStoryImages,
 	describeUnknownStoryAttachments,
+	findBlockedMarkdownImageSources,
 	findBlockedStoryImageSources,
 	findStoryAttachmentsToLink,
 } from '../../services/story-image';
@@ -81,6 +83,7 @@ export function buildStoryToolDescription({
 		'Charts are embedded via <chart query_id="..." chart_type="..." x_axis_key="..." series=\'[...]\' title="..." /> (add height="200..2000" in px only when the user explicitly asks for a custom height).',
 		'For kpi_card charts you may add comparison_mode="percentage|variation|absolute" to show a period-over-period change pill; this requires the query to return at least two time-ordered rows (one per period) for the metric, and kpi_card does not need x_axis_key.',
 		'SQL result tables are embedded via <table query_id="..." title="..." />, never as Markdown tables, so readers can see the SQL behind them. Add columns="a, b" to show some result columns in that order and limit="10" to show the first rows. Story tables keep the conditional formatting of the display_chart table with the same query_id, so they can be colored like in the chat.',
+		'Images in classic stories are markdown: ![alt](attachment://<id>) shows an image the user attached in this conversation (each one is followed by its link), and ![alt](gs://bucket/path.png), s3:// or https:// shows a file from a readable source of the project, the only images a story can show. Wrap a link holding spaces in <...>.',
 		...(mapsEnabled
 			? [
 					'Maps are embedded via <map query_id="..." map_type="..." title="..." /> with the same column attributes as display_map:',
@@ -273,6 +276,10 @@ async function createClassicStory(input: story.Input, slug: string, context: Too
 	}
 
 	const code = await carryOverTableFormatting(input.code, chatId);
+	const images = await classicStoryImages(null, code, context);
+	if ('error' in images) {
+		return fail(slug, `Story "${title}" was not created. ${images.error}`);
+	}
 	const version = await runStepsInTransaction(function* () {
 		const created = yield* storyQueries.createStoryVersionSteps({
 			chatId,
@@ -284,6 +291,7 @@ async function createClassicStory(input: story.Input, slug: string, context: Too
 			...agentProvenance(context),
 		});
 		yield* storyFolderQueries.saveStoryInPrivateRootSteps(userId, projectId, created.storyId);
+		yield* storyImageQueries.linkStoryImagesSteps(created.storyId, images.imageIds);
 		return created;
 	});
 	const created = { id: version.storyId, chatId, slug, isLive: false, cacheSchedule: null };
@@ -343,16 +351,24 @@ async function saveClassicVersion(
 	change: { code: string; action: 'update' | 'replace' },
 ): Promise<story.Output> {
 	const { slug } = existingStory;
+	const images = await classicStoryImages(existingStory.id, change.code, context);
+	if ('error' in images) {
+		return fail(slug, `Story "${existingStory.title}" was not saved. ${images.error}`, latest);
+	}
 	const chatId = await ensureStoryChat(existingStory, context);
 	try {
-		const version = await storyQueries.createStoryVersion({
-			chatId,
-			slug,
-			title: latest.title,
-			...change,
-			source: 'assistant',
-			basedOnVersion: latest.version,
-			...agentProvenance(context),
+		const version = await runStepsInTransaction(function* () {
+			const saved = yield* storyQueries.createStoryVersionSteps({
+				chatId,
+				slug,
+				title: latest.title,
+				...change,
+				source: 'assistant',
+				basedOnVersion: latest.version,
+				...agentProvenance(context),
+			});
+			yield* storyImageQueries.linkStoryImagesSteps(saved.storyId, images.imageIds);
+			return saved;
 		});
 		return classicResult({ ...existingStory, chatId }, version, context);
 	} catch (error) {
@@ -365,6 +381,23 @@ async function saveClassicVersion(
 		}
 		throw error;
 	}
+}
+
+/** Like "publish" for a custom story, saving refuses the markdown images no viewer of the story could see. */
+async function classicStoryImages(
+	storyId: string | null,
+	code: string,
+	context: ToolContext,
+): Promise<{ imageIds: string[] } | { error: string }> {
+	const blockedImages = await findBlockedMarkdownImageSources(context.projectId, code);
+	if (blockedImages.length > 0) {
+		return { error: describeBlockedStoryImages(blockedImages) };
+	}
+	const attachments = await findStoryAttachmentsToLink(storyId, context.chatId, [code]);
+	if (attachments.unknownSources.length > 0) {
+		return { error: describeUnknownStoryAttachments(attachments.unknownSources) };
+	}
+	return { imageIds: attachments.imageIds };
 }
 
 async function classicResult(

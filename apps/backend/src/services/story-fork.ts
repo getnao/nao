@@ -111,6 +111,7 @@ async function copyClassicStory(story: ForkableStory, chatId: string, owner: For
 		authorId: owner.userId,
 		sourceChatId: null,
 	});
+	await copyStoryAttachments(story.storyId, version.storyId, [story.code]);
 	await pinStoryMessageToChat({
 		chatId,
 		storyId: version.storyId,

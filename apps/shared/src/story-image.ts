@@ -41,6 +41,7 @@ const STORY_ATTACHMENT_SOURCE_PATTERN = new RegExp(`^${STORY_ATTACHMENT_SCHEME}(
 const SOURCE_CANDIDATE_PATTERN = /\b(?:gs|s3|https):\/\/[^\s"'`<>()[\]{}\\^|]+/gi;
 const QUOTED_SOURCE_PATTERN = /(["'`])((?:gs|s3):\/\/[^"'`\n]+|https:\/\/[^"'`\s]+)\1/gi;
 const WHOLE_HTTPS_SOURCE_PATTERN = /^https:\/\/\S+$/i;
+const WEB_SOURCE_PATTERN = /^https?:\/\//i;
 const LINK_ATTRIBUTE_PATTERN = /\bhref\s*[=:]\s*\{?\s*(["'`])[^"'`\n]*\1/gi;
 const DIRECT_IMAGE_SOURCE_PATTERN =
 	/(?:<Image\b[^>]*?\bsrc=\{?\s*|\.image\(\s*)(["'`])((?:gs|s3|https):\/\/[^"'`\n]+)\1/g;
@@ -81,9 +82,9 @@ export function findMarkdownImageSources(code: string): string[] {
 	return [...new Set(sources)];
 }
 
-/** Attached images and bucket objects are out of a browser's reach, so nao reads them for whoever views the story. */
+/** nao reads these images for whoever views the story, so a web image shows only from a source an admin allowed. */
 export function isHostReadStoryImage(src: string): boolean {
-	return storyAttachmentId(src) !== null || BUCKET_SOURCE_PATTERN.test(src);
+	return storyAttachmentId(src) !== null || BUCKET_SOURCE_PATTERN.test(src) || WEB_SOURCE_PATTERN.test(src);
 }
 
 export function storyAppCode(app: StoryApp): string[] {
