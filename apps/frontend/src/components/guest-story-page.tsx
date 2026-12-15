@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import type { DateFormatSettings } from '@nao/shared/date';
+import type { StoryMapBoundary } from '@nao/shared/story-app';
 import type { StoryThemePair } from '@nao/shared/story-theme';
 
 import type { CustomStoryDataSource, StoryLinkAccess } from '@/components/custom-story/story-data-options';
@@ -12,6 +13,7 @@ import { SharedStoryUnavailable } from '@/components/shared-story-unavailable';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
+import { InlinedMapBoundariesProvider } from '@/contexts/inlined-map-boundaries';
 import { DateFormatProvider } from '@/hooks/use-date-format';
 import { isNotFoundError } from '@/lib/trpc-error';
 import { trpc } from '@/main';
@@ -21,6 +23,7 @@ type GuestStory = {
 	format: string;
 	code: string;
 	queryData: QueryDataMap | null;
+	mapBoundaries: Record<string, StoryMapBoundary>;
 	theme: StoryThemePair | null;
 	dateFormat: DateFormatSettings;
 };
@@ -119,7 +122,14 @@ export function GuestStoryView({ access, story }: { access: StoryLinkAccess; sto
 			{story.format === 'custom' ? (
 				<GuestCustomStoryView access={access} title={story.title} />
 			) : (
-				<StoryAppView title={story.title} code={story.code} queryData={story.queryData} theme={story.theme} />
+				<InlinedMapBoundariesProvider value={story.mapBoundaries}>
+					<StoryAppView
+						title={story.title}
+						code={story.code}
+						queryData={story.queryData}
+						theme={story.theme}
+					/>
+				</InlinedMapBoundariesProvider>
 			)}
 		</DateFormatProvider>
 	);
