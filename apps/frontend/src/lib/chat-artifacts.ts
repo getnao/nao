@@ -9,6 +9,7 @@ import type { StorySummary } from './story.utils';
 export interface FileArtifact {
 	path: string;
 	filename: string;
+	origin: 'uploaded' | 'created';
 }
 
 export interface QueryArtifact {
@@ -27,15 +28,23 @@ export interface MentionedStoryArtifact {
 
 export interface ChatArtifacts {
 	stories: StorySummary[];
+	/** The stories laid out as a slide deck. */
+	slideStoryIds: string[];
 	mentionedStories: MentionedStoryArtifact[];
 	files: FileArtifact[];
 	queries: QueryArtifact[];
 }
 
-type MessageArtifacts = Omit<ChatArtifacts, 'stories'>;
+type MessageArtifacts = Omit<ChatArtifacts, 'stories' | 'slideStoryIds'> & {
+	/** Slugs or ids of the stories whose source holds a slide deck. */
+	slideStoryKeys: string[];
+	storySlugsById: [id: string, slug: string][];
+};
 
 /** Where the agent saves the user's files; it also writes story files, which the stories section covers. */
 const STORAGE_PATH_PREFIX = '/home/';
+const STORY_FILE_PATH_REGEX = /^\/stories\/([^/]+)\//;
+const SLIDES_TAG = '<Slides';
 
 const artifactsByMessages = new WeakMap<UIMessage[], ChatArtifacts>();
 const artifactsByMessage = new WeakMap<UIMessage, MessageArtifacts>();
@@ -51,8 +60,10 @@ export function collectChatArtifacts(messages: UIMessage[]): ChatArtifacts {
 	}
 	const visibleMessages = messages.filter((message) => !message.isForked);
 	const messageArtifacts = visibleMessages.map(getMessageArtifacts);
+	const stories = findStories(visibleMessages);
 	const artifacts: ChatArtifacts = {
-		stories: findStories(visibleMessages),
+		stories,
+		slideStoryIds: findSlideStoryIds(stories, messageArtifacts),
 		mentionedStories: mergeMentionedStories(messageArtifacts.flatMap((message) => message.mentionedStories)),
 		files: mergeLatestBy(
 			messageArtifacts.flatMap((message) => message.files),
@@ -100,8 +111,9 @@ export function areChatArtifactsEqual(left: ChatArtifacts, right: ChatArtifacts)
 	return (
 		left === right ||
 		(areStoriesEqual(left.stories, right.stories) &&
+			areListsEqual(left.slideStoryIds, right.slideStoryIds, (a, b) => a === b) &&
 			areMentionedStoriesEqual(left.mentionedStories, right.mentionedStories) &&
-			areListsEqual(left.files, right.files, (a, b) => a.path === b.path && a.filename === b.filename) &&
+			areListsEqual(left.files, right.files, areFileArtifactsEqual) &&
 			areListsEqual(left.queries, right.queries, areQueryArtifactsEqual))
 	);
 }
@@ -120,6 +132,8 @@ function getMessageArtifacts(message: UIMessage): MessageArtifacts {
 		mentionedStories: listMentionedStories(message),
 		files: message.role === 'user' ? listUploadedFiles(message) : listWrittenFiles(message),
 		queries: message.parts.map(toQueryArtifact).filter((query) => query !== undefined),
+		slideStoryKeys: message.parts.flatMap(listSlideStoryKeys),
+		storySlugsById: message.parts.flatMap(listStorySlugsById),
 	};
 	artifactsByMessage.set(message, artifacts);
 	return artifacts;
@@ -137,14 +151,48 @@ function listMentionedStories(message: UIMessage): MentionedStoryArtifact[] {
 }
 
 function listUploadedFiles(message: UIMessage): FileArtifact[] {
-	return getMessageDocuments(message).map(({ path, filename }) => ({ path, filename }));
+	return getMessageDocuments(message).map(({ path, filename }) => ({ path, filename, origin: 'uploaded' }));
 }
 
 function listWrittenFiles(message: UIMessage): FileArtifact[] {
 	return message.parts
 		.flatMap(listSavedPaths)
 		.filter((path) => path.startsWith(STORAGE_PATH_PREFIX))
-		.map((path) => ({ path, filename: path.split('/').pop() ?? path }));
+		.map((path) => ({ path, filename: path.split('/').pop() ?? path, origin: 'created' }));
+}
+
+function findSlideStoryIds(stories: StorySummary[], messageArtifacts: MessageArtifacts[]): string[] {
+	const slugById = new Map(messageArtifacts.flatMap((message) => message.storySlugsById));
+	const slideSlugs = new Set(
+		messageArtifacts.flatMap((message) => message.slideStoryKeys).map((key) => slugById.get(key) ?? key),
+	);
+	return stories.filter((story) => slideSlugs.has(story.id)).map((story) => story.id);
+}
+
+/** A story is a deck once a successful story call or a write to one of its files holds a `<Slides>` element. */
+function listSlideStoryKeys(part: UIMessagePart): string[] {
+	if (part.type === 'tool-story') {
+		const { input, output } = part;
+		const sources = [input?.code, output?.code, ...(input?.files ?? []).map((file) => file?.content)];
+		return output?.success && sources.some(isSlidesSource) ? [output.id] : [];
+	}
+	if ((part.type !== 'tool-write' && part.type !== 'tool-str_replace') || part.state !== 'output-available') {
+		return [];
+	}
+	const storyKey = STORY_FILE_PATH_REGEX.exec(part.input.file_path)?.[1];
+	const source = part.type === 'tool-write' ? part.input.content : part.input.new_string;
+	return storyKey && isSlidesSource(source) ? [storyKey] : [];
+}
+
+function listStorySlugsById(part: UIMessagePart): [string, string][] {
+	if (part.type !== 'tool-story' || !part.output?.story_id) {
+		return [];
+	}
+	return [[part.output.story_id, part.output.id]];
+}
+
+function isSlidesSource(source: string | undefined): boolean {
+	return !!source?.includes(SLIDES_TAG);
 }
 
 /** The files a finished tool call created or changed. */
@@ -191,6 +239,10 @@ function toQueryArtifact(part: UIMessagePart): QueryArtifact | undefined {
 		rowCount: part.output.row_count,
 		toolCallId: part.toolCallId,
 	};
+}
+
+function areFileArtifactsEqual(left: FileArtifact, right: FileArtifact): boolean {
+	return left.path === right.path && left.filename === right.filename && left.origin === right.origin;
 }
 
 function areQueryArtifactsEqual(left: QueryArtifact, right: QueryArtifact): boolean {

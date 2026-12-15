@@ -11,6 +11,7 @@ describe('orderChatPanelSections', () => {
 			'files',
 			'contextWindow',
 		]);
+		expect(orderChatPanelSections([])).toEqual(['queries', 'files', 'stories', 'contextWindow', 'budget']);
 	});
 });
 

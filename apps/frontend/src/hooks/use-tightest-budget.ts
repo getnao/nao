@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import type { CalendarPeriod } from '@nao/shared/types';
 import { useAgentContext } from '@/contexts/agent.provider';
 import { trpc } from '@/main';
 
@@ -7,6 +8,7 @@ export interface TightestBudget {
 	spendUsd: number;
 	limitUsd: number;
 	resetLabel: string;
+	period: CalendarPeriod;
 }
 
 /** The budget the user is closest to exhausting for the selected provider, refreshed after each answer. */

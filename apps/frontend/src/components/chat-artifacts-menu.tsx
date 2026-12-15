@@ -1,9 +1,12 @@
-import { AtSign, ChevronDown, Layers, Table2 } from 'lucide-react';
+import { AtSign, ChevronDown, Layers, Paperclip, Plus, Presentation, Sparkles, Table2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { getPeriodElapsedRatio } from '@nao/shared/date';
 import type { ReactNode, RefObject } from 'react';
 import type { ChatPanelSection } from '@nao/shared/types';
+import type { UsageLevel } from '@/components/ui/usage-bar';
 import type { TightestBudget } from '@/hooks/use-tightest-budget';
 import type { ChatArtifacts, FileArtifact, QueryArtifact } from '@/lib/chat-artifacts';
+import type { LocalStorage } from '@/lib/local-storage';
 import type { StorySummary } from '@/lib/story.utils';
 import type { ResolvedStory } from '@/hooks/use-mentioned-stories';
 
@@ -15,17 +18,27 @@ import { useOpenStoryInSidePanel } from '@/components/side-panel/open-story-in-s
 import { LazyStoryViewer } from '@/components/side-panel/lazy-story-viewer';
 import { Button } from '@/components/ui/button';
 import { ContextWindowBar } from '@/components/ui/chat-input-context-window-ring';
+import {
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuItem,
+	DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { SearchField } from '@/components/ui/search-field';
 import { UsageBar } from '@/components/ui/usage-bar';
 import StoryIcon from '@/components/ui/story-icon';
 import { useAgentMessagesSelector } from '@/contexts/agent.provider';
+import { useSetChatInputCallback } from '@/contexts/set-chat-input-callback';
 import { useSidePanelActions } from '@/contexts/side-panel';
 import { useChatContextUsage } from '@/hooks/use-chat-context-usage';
+import { useEffectiveUserGroupFeatures } from '@/hooks/use-effective-user-group-features';
+import { useLocalStorage } from '@/hooks/use-local-storage';
 import { useOpenMentionedStory, useMentionedStories } from '@/hooks/use-mentioned-stories';
 import { useTightestBudget } from '@/hooks/use-tightest-budget';
 import { useToolCallDensity } from '@/hooks/use-tool-call-density';
 import { useChatPanelSections } from '@/hooks/use-user-preferences';
 import { areChatArtifactsEqual, collectChatArtifacts, countChatArtifacts } from '@/lib/chat-artifacts';
+import { createLocalStorage } from '@/lib/local-storage';
 import { formatUsd } from '@/lib/member-budget';
 import { revealToolCall } from '@/lib/tool-call-reveal';
 import { cn } from '@/lib/utils';
@@ -36,8 +49,31 @@ const CHAT_COLUMN_MAX_WIDTH = 768;
 const PANEL_WIDTH = 288;
 /** Right offset of the panel plus the breathing room kept from the chat column. */
 const PANEL_HORIZONTAL_MARGIN = 32;
-/** Past this many queries, the section starts collapsed and offers a search. */
+/** Past this many queries, the section starts collapsed. */
+const QUERY_COLLAPSE_THRESHOLD = 2;
+/** Past this many queries, the section offers a search. */
 const QUERY_SEARCH_THRESHOLD = 4;
+/** Names shorter than this always fit the panel, so they are never cut. */
+const MIDDLE_TRUNCATION_MIN_LENGTH = 24;
+/** Characters kept before the extension when a name is cut in the middle. */
+const MIDDLE_TRUNCATION_KEPT_CHARACTERS = 4;
+/** How far, in points of the budget, spend may run ahead of the period before the bar turns amber. */
+const BUDGET_PACE_TOLERANCE_PERCENT = 10;
+const BUDGET_CRITICAL_PERCENT = 90;
+
+type CollapsibleSection = Extract<ChatPanelSection, 'stories' | 'queries' | 'files'>;
+type StoryFormat = 'story' | 'slides';
+
+const COLLAPSED_SECTION_STORAGES: Record<CollapsibleSection, LocalStorage<boolean | null>> = {
+	stories: createLocalStorage<boolean>('nao-chat-details-collapsed-stories'),
+	queries: createLocalStorage<boolean>('nao-chat-details-collapsed-queries'),
+	files: createLocalStorage<boolean>('nao-chat-details-collapsed-files'),
+};
+
+const CREATE_STORY_PROMPTS: Record<StoryFormat, string> = {
+	story: 'Create a story from this analysis',
+	slides: 'Create a slide deck from this analysis',
+};
 
 interface ContextUsage {
 	tokensUsed: number;
@@ -52,8 +88,8 @@ interface ChatArtifactsMenuProps {
 }
 
 /**
- * Overview of the conversation: its stories, queries and files, and how full its context window is.
- * The user picks and orders the sections in their settings or by right-clicking the overview. The panel
+ * Details of the conversation: its queries, files and stories, and how full its context window is.
+ * The user picks and orders the sections in their settings or by right-clicking the panel. The panel
  * stays docked beside the chat whenever the column leaves room for it; otherwise it collapses to a header
  * pill the user can expand on demand.
  * The panel is absolutely positioned, so the header rendering the menu must be positioned.
@@ -66,6 +102,7 @@ export function ChatArtifactsMenu({ chatId, chatColumn, panelClassName, labelCla
 	const mentionedStories = useMentionedStories(chatId, artifacts.mentionedStories);
 	const openMentionedStory = useOpenMentionedStory(useOpenStoryInSidePanel());
 	const showsStories = sections.includes('stories');
+	const storyCreation = useStoryCreation(artifacts);
 	const shownContextUsage =
 		sections.includes('contextWindow') && contextUsage?.contextWindow != null
 			? { tokensUsed: contextUsage.tokensUsed, contextWindow: contextUsage.contextWindow }
@@ -79,15 +116,21 @@ export function ChatArtifactsMenu({ chatId, chatColumn, panelClassName, labelCla
 		contextUsage != null &&
 		contextUsage.cost.tier > 0 &&
 		contextUsage.cost.costUsd !== null;
-	const hasContent = count > 0 || !!shownContextUsage || !!shownBudget || showsCostWarning;
+	const showsStoryNudge = showsStories && storyCreation.formats.length > 0;
+	const hasContent = count > 0 || showsStoryNudge || !!shownContextUsage || !!shownBudget || showsCostWarning;
 	const [isExpanded, setIsExpanded] = useState(false);
 	const [isSectionsMenuOpen, setIsSectionsMenuOpen] = useState(false);
+	const [isCreateStoryMenuOpen, setIsCreateStoryMenuOpen] = useState(false);
 	const rootRef = useRef<HTMLDivElement>(null);
 	const isOpen = isDocked || isExpanded;
 
 	const collapse = useCallback(() => setIsExpanded(false), []);
 
-	useDismissOnOutsideInteraction(rootRef, isExpanded && !isDocked && !isSectionsMenuOpen, collapse);
+	useDismissOnOutsideInteraction(
+		rootRef,
+		isExpanded && !isDocked && !isSectionsMenuOpen && !isCreateStoryMenuOpen,
+		collapse,
+	);
 
 	if (!hasContent && !isSectionsMenuOpen) {
 		if (isExpanded) {
@@ -115,6 +158,10 @@ export function ChatArtifactsMenu({ chatId, chatColumn, panelClassName, labelCla
 		revealToolCall(query.toolCallId);
 		setIsExpanded(false);
 	};
+	const createStory = (format: StoryFormat) => {
+		storyCreation.create(format);
+		setIsExpanded(false);
+	};
 
 	return (
 		<ChatPanelSectionsMenu onOpenChange={setIsSectionsMenuOpen}>
@@ -126,10 +173,10 @@ export function ChatArtifactsMenu({ chatId, chatColumn, panelClassName, labelCla
 						className='w-auto gap-1.5 rounded-full border px-2 hover:rounded-full'
 						onClick={toggle}
 						aria-expanded={isOpen}
-						aria-label={`Overview (${count})`}
+						aria-label={`Chat details (${count})`}
 					>
 						<Layers className='size-3' strokeWidth={2.25} />
-						<span className={cn('text-xs', labelClassName)}>Overview</span>
+						<span className={cn('text-xs', labelClassName)}>Chat details</span>
 						{count > 0 && <ItemCount count={count} />}
 						<ChevronDown className={cn('size-3 transition-transform', isOpen && 'rotate-180')} />
 					</Button>
@@ -137,21 +184,23 @@ export function ChatArtifactsMenu({ chatId, chatColumn, panelClassName, labelCla
 				{hasContent && isOpen && (
 					<div
 						className={cn(
-							'absolute top-full z-20 flex w-72 flex-col gap-2 rounded-lg border bg-popover p-2 text-popover-foreground animate-fade-in',
+							'absolute top-full z-20 flex max-h-[calc(100dvh-7rem)] w-72 flex-col gap-2 overflow-y-auto rounded-lg border bg-popover p-2 text-popover-foreground animate-fade-in',
 							panelClassName,
 						)}
 					>
-						{isDocked && <PanelHeading count={count} />}
 						<OverviewSections
 							sections={sections}
 							artifacts={artifacts}
 							mentionedStories={mentionedStories}
 							contextUsage={shownContextUsage}
 							budget={shownBudget}
+							storyFormats={storyCreation.formats}
 							onOpenStory={openStory}
 							onOpenMentionedStory={openMentioned}
 							onOpenFile={openFile}
 							onRevealQuery={revealQuery}
+							onCreateStory={createStory}
+							onCreateStoryMenuOpenChange={setIsCreateStoryMenuOpen}
 						/>
 						{showsCostWarning && <ConversationCostPanelWarning />}
 					</div>
@@ -174,24 +223,33 @@ function useVisibleSections(): ChatPanelSection[] {
 	return density === 'hidden' ? sections.filter((section) => section !== 'queries') : sections;
 }
 
+/** The story formats the user may create once the conversation has queried data to build them from. */
+function useStoryCreation(artifacts: ChatArtifacts) {
+	const setChatInput = useSetChatInputCallback();
+	const { storyCreationEnabled, customStoryCreationEnabled } = useEffectiveUserGroupFeatures();
+	const canCreate = storyCreationEnabled && artifacts.queries.length > 0;
+	const formats: StoryFormat[] = !canCreate ? [] : customStoryCreationEnabled ? ['story', 'slides'] : ['story'];
+	const create = (format: StoryFormat) => setChatInput.fire(CREATE_STORY_PROMPTS[format]);
+	return { formats, create };
+}
+
+/** The tick marks where spend would be if it went evenly over the period, so the bar only warns when spend runs ahead of it. */
 function BudgetBar({ budget }: { budget: TightestBudget }) {
+	const usedPercent = (budget.spendUsd / budget.limitUsd) * 100;
+	const pacePercent = getPeriodElapsedRatio(budget.period) * 100;
 	return (
 		<UsageBar
 			label='Budget'
 			detail={`${formatUsd(budget.spendUsd, 2)}/${formatUsd(budget.limitUsd)}`}
-			percent={(budget.spendUsd / budget.limitUsd) * 100}
+			percent={usedPercent}
+			level={budgetUsageLevel(usedPercent, pacePercent)}
 			hint={`${budget.label} · resets ${budget.resetLabel}`}
+			marker={{
+				percent: pacePercent,
+				label: 'Budget pace',
+				tooltip: describeBudgetPace(budget, usedPercent, pacePercent),
+			}}
 		/>
-	);
-}
-
-function PanelHeading({ count }: { count: number }) {
-	return (
-		<div className='flex items-center gap-1.5 px-2 pt-1 text-xs font-medium'>
-			<Layers className='size-3.5' strokeWidth={2.25} />
-			<span>Overview</span>
-			{count > 0 && <ItemCount count={count} />}
-		</div>
 	);
 }
 
@@ -205,16 +263,19 @@ interface OverviewSectionsProps {
 	mentionedStories: ResolvedStory[];
 	contextUsage: ContextUsage | null;
 	budget: TightestBudget | null;
+	storyFormats: StoryFormat[];
 	onOpenStory: (story: StorySummary) => void;
 	onOpenMentionedStory: (story: ResolvedStory) => void;
 	onOpenFile: (file: FileArtifact) => void;
 	onRevealQuery: (query: QueryArtifact) => void;
+	onCreateStory: (format: StoryFormat) => void;
+	onCreateStoryMenuOpenChange: (isOpen: boolean) => void;
 }
 
 /** Renders the sections in the order the user picked. */
 function OverviewSections({ sections, ...sectionProps }: OverviewSectionsProps) {
 	return (
-		<div className='flex max-h-96 flex-col gap-3 overflow-y-auto empty:hidden'>
+		<div className='flex flex-col gap-3 empty:hidden'>
 			{sections.map((section) => (
 				<OverviewSection key={section} section={section} {...sectionProps} />
 			))}
@@ -230,19 +291,26 @@ function OverviewSection({
 	mentionedStories,
 	contextUsage,
 	budget,
+	storyFormats,
 	onOpenStory,
 	onOpenMentionedStory,
 	onOpenFile,
 	onRevealQuery,
+	onCreateStory,
+	onCreateStoryMenuOpenChange,
 }: OverviewSectionProps) {
 	switch (section) {
 		case 'stories':
 			return (
 				<StoriesSection
 					stories={artifacts.stories}
+					slideStoryIds={artifacts.slideStoryIds}
 					mentionedStories={mentionedStories}
+					storyFormats={storyFormats}
 					onOpenStory={onOpenStory}
 					onOpenMentionedStory={onOpenMentionedStory}
+					onCreateStory={onCreateStory}
+					onCreateStoryMenuOpenChange={onCreateStoryMenuOpenChange}
 				/>
 			);
 		case 'queries':
@@ -266,30 +334,56 @@ function OverviewSection({
 
 function StoriesSection({
 	stories,
+	slideStoryIds,
 	mentionedStories,
+	storyFormats,
 	onOpenStory,
 	onOpenMentionedStory,
+	onCreateStory,
+	onCreateStoryMenuOpenChange,
 }: {
 	stories: StorySummary[];
+	slideStoryIds: string[];
 	mentionedStories: ResolvedStory[];
+	storyFormats: StoryFormat[];
 	onOpenStory: (story: StorySummary) => void;
 	onOpenMentionedStory: (story: ResolvedStory) => void;
+	onCreateStory: (format: StoryFormat) => void;
+	onCreateStoryMenuOpenChange: (isOpen: boolean) => void;
 }) {
 	const storyCount = stories.length + mentionedStories.length;
-	if (storyCount === 0) {
+	if (storyCount === 0 && storyFormats.length === 0) {
 		return null;
 	}
 
 	return (
-		<ArtifactSection title='Stories' count={storyCount}>
-			{stories.map((story) => (
-				<ArtifactItem
-					key={story.id}
-					icon={<StoryIcon className='size-3.5 text-foreground' strokeWidth={2.25} />}
-					label={story.title || story.id}
-					onClick={() => onOpenStory(story)}
-				/>
-			))}
+		<ArtifactSection
+			section='stories'
+			title='Stories'
+			count={storyCount}
+			action={
+				storyFormats.length > 0 && (
+					<CreateStoryMenu
+						formats={storyFormats}
+						onCreate={onCreateStory}
+						onOpenChange={onCreateStoryMenuOpenChange}
+					/>
+				)
+			}
+		>
+			{stories.map((story) => {
+				const isSlides = slideStoryIds.includes(story.id);
+				const Icon = isSlides ? Presentation : StoryIcon;
+				return (
+					<ArtifactItem
+						key={story.id}
+						icon={<Icon className='size-3.5 text-foreground' strokeWidth={2.25} />}
+						label={story.title || story.id}
+						title={isSlides ? 'Slides' : undefined}
+						onClick={() => onOpenStory(story)}
+					/>
+				);
+			})}
 			{mentionedStories.map((story) => (
 				<ArtifactItem
 					key={story.storyId}
@@ -299,7 +393,48 @@ function StoriesSection({
 					onClick={() => onOpenMentionedStory(story)}
 				/>
 			))}
+			{storyCount === 0 && (
+				<p className='px-2 py-1 text-xs text-muted-foreground'>Turn this analysis into a story to share it.</p>
+			)}
 		</ArtifactSection>
+	);
+}
+
+function CreateStoryMenu({
+	formats,
+	onCreate,
+	onOpenChange,
+}: {
+	formats: StoryFormat[];
+	onCreate: (format: StoryFormat) => void;
+	onOpenChange: (isOpen: boolean) => void;
+}) {
+	return (
+		<DropdownMenu onOpenChange={onOpenChange}>
+			<DropdownMenuTrigger asChild>
+				<button
+					type='button'
+					aria-label='Create a story'
+					className='flex size-4 cursor-pointer items-center justify-center rounded-sm hover:bg-accent hover:text-foreground'
+				>
+					<Plus className='size-3' strokeWidth={2.5} />
+				</button>
+			</DropdownMenuTrigger>
+			<DropdownMenuContent align='start'>
+				{formats.includes('story') && (
+					<DropdownMenuItem onSelect={() => onCreate('story')}>
+						<StoryIcon className='size-3.5' strokeWidth={2.25} />
+						Story
+					</DropdownMenuItem>
+				)}
+				{formats.includes('slides') && (
+					<DropdownMenuItem onSelect={() => onCreate('slides')}>
+						<Presentation className='size-3.5' strokeWidth={2.25} />
+						Slides
+					</DropdownMenuItem>
+				)}
+			</DropdownMenuContent>
+		</DropdownMenu>
 	);
 }
 
@@ -309,17 +444,42 @@ function FilesSection({ files, onOpenFile }: { files: FileArtifact[]; onOpenFile
 	}
 
 	return (
-		<ArtifactSection title='Files' count={files.length}>
+		<ArtifactSection section='files' title='Files' count={files.length}>
 			{files.map((file) => (
 				<ArtifactItem
 					key={file.path}
 					icon={<AttachmentFileIcon fileName={file.path} className='size-3.5' />}
-					label={file.filename}
+					label={<MiddleTruncatedText text={file.filename} />}
+					trailing={<FileOriginIcon origin={file.origin} />}
 					title={file.path}
 					onClick={() => onOpenFile(file)}
 				/>
 			))}
 		</ArtifactSection>
+	);
+}
+
+function FileOriginIcon({ origin }: { origin: FileArtifact['origin'] }) {
+	const Icon = origin === 'uploaded' ? Paperclip : Sparkles;
+	const label = origin === 'uploaded' ? 'Uploaded' : 'Created in this chat';
+	return (
+		<span role='img' aria-label={label} title={label} className='shrink-0 text-muted-foreground/70'>
+			<Icon className='size-3' strokeWidth={2.25} />
+		</span>
+	);
+}
+
+/** Cuts a long name in the middle rather than at the end, so its extension stays visible. */
+function MiddleTruncatedText({ text }: { text: string }) {
+	const [head, tail] = splitForMiddleTruncation(text);
+	if (!head) {
+		return <>{text}</>;
+	}
+	return (
+		<span className='flex min-w-0'>
+			<span className='truncate'>{head}</span>
+			<span className='shrink-0 whitespace-pre'>{tail}</span>
+		</span>
 	);
 }
 
@@ -331,12 +491,17 @@ function QueriesSection({
 	onRevealQuery: (query: QueryArtifact) => void;
 }) {
 	const [search, setSearch] = useState('');
-	const isLong = queries.length > QUERY_SEARCH_THRESHOLD;
+	const isSearchable = queries.length > QUERY_SEARCH_THRESHOLD;
 	const matchingQueries = queries.filter((query) => matchesQuerySearch(query, search));
 
 	return (
-		<ArtifactSection title='Queries' count={queries.length} defaultCollapsed={isLong}>
-			{isLong && (
+		<ArtifactSection
+			section='queries'
+			title='Queries'
+			count={queries.length}
+			defaultCollapsed={queries.length > QUERY_COLLAPSE_THRESHOLD}
+		>
+			{isSearchable && (
 				<SearchField value={search} onChange={setSearch} placeholder='Search queries' className='mx-1 mb-1' />
 			)}
 			{matchingQueries.map((query) => (
@@ -344,7 +509,8 @@ function QueriesSection({
 					key={query.id}
 					icon={<Table2 className='size-3.5 text-muted-foreground' strokeWidth={2.25} />}
 					label={query.title || query.id}
-					detail={describeQuery(query)}
+					detail={describeQueryShape(query)}
+					detailTitle={describeQueryShapeInWords(query)}
 					title={query.id}
 					onClick={() => onRevealQuery(query)}
 				/>
@@ -355,29 +521,46 @@ function QueriesSection({
 }
 
 interface ArtifactSectionProps {
+	section: CollapsibleSection;
 	title: string;
 	count: number;
 	defaultCollapsed?: boolean;
+	action?: ReactNode;
 	children: ReactNode;
 }
 
-/** Follows `defaultCollapsed` until the user toggles the section, so a list that grows long while open still folds. */
-function ArtifactSection({ title, count, defaultCollapsed = false, children }: ArtifactSectionProps) {
-	const [collapsedByUser, setCollapsedByUser] = useState<boolean | null>(null);
+/**
+ * Follows `defaultCollapsed` until the user toggles the section, so a list that grows long while open still folds.
+ * The user's choice is remembered across chats.
+ */
+function ArtifactSection({ section, title, count, defaultCollapsed = false, action, children }: ArtifactSectionProps) {
+	const [collapsedByUser, setCollapsedByUser] = useLocalStorage(COLLAPSED_SECTION_STORAGES[section]);
 	const isCollapsed = collapsedByUser ?? defaultCollapsed;
+	const toggle = () => setCollapsedByUser(!isCollapsed);
 
 	return (
 		<section className='flex flex-col gap-0.5'>
-			<button
-				type='button'
-				onClick={() => setCollapsedByUser(!isCollapsed)}
-				aria-expanded={!isCollapsed}
-				className='flex w-full cursor-pointer items-center gap-1 rounded-md px-2 pb-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground hover:text-foreground'
-			>
-				<span className='flex-1 text-left'>{title}</span>
-				<span className='tabular-nums'>{count}</span>
-				<ChevronDown className={cn('size-3 transition-transform', isCollapsed && '-rotate-90')} />
-			</button>
+			<div className='group/section-header flex items-center gap-1 px-2 pb-0.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground'>
+				<button
+					type='button'
+					onClick={toggle}
+					aria-expanded={!isCollapsed}
+					className='cursor-pointer uppercase group-hover/section-header:text-foreground'
+				>
+					{title}
+				</button>
+				{action}
+				<button
+					type='button'
+					onClick={toggle}
+					tabIndex={-1}
+					aria-hidden
+					className='flex flex-1 cursor-pointer items-center justify-end gap-1 self-stretch group-hover/section-header:text-foreground'
+				>
+					<span className='tabular-nums'>{count}</span>
+					<ChevronDown className={cn('size-3 transition-transform', isCollapsed && '-rotate-90')} />
+				</button>
+			</div>
 			{!isCollapsed && children}
 		</section>
 	);
@@ -385,13 +568,15 @@ function ArtifactSection({ title, count, defaultCollapsed = false, children }: A
 
 interface ArtifactItemProps {
 	icon: ReactNode;
-	label: string;
+	label: ReactNode;
 	detail?: string;
+	detailTitle?: string;
+	trailing?: ReactNode;
 	title?: string;
 	onClick: () => void;
 }
 
-function ArtifactItem({ icon, label, detail, title, onClick }: ArtifactItemProps) {
+function ArtifactItem({ icon, label, detail, detailTitle, trailing, title, onClick }: ArtifactItemProps) {
 	return (
 		<button
 			type='button'
@@ -401,7 +586,12 @@ function ArtifactItem({ icon, label, detail, title, onClick }: ArtifactItemProps
 		>
 			<span className='shrink-0'>{icon}</span>
 			<span className='min-w-0 flex-1 truncate'>{label}</span>
-			{detail && <span className='shrink-0 text-xs text-muted-foreground'>{detail}</span>}
+			{detail && (
+				<span title={detailTitle} className='shrink-0 text-xs text-muted-foreground tabular-nums'>
+					{detail}
+				</span>
+			)}
+			{trailing}
 		</button>
 	);
 }
@@ -479,8 +669,34 @@ function matchesQuerySearch(query: QueryArtifact, search: string): boolean {
 	return [query.title ?? '', query.id, ...query.columns].some((text) => text.toLowerCase().includes(needle));
 }
 
-function describeQuery(query: QueryArtifact): string {
+function describeQueryShape(query: QueryArtifact): string {
+	return `${query.rowCount} × ${query.columns.length}`;
+}
+
+function describeQueryShapeInWords(query: QueryArtifact): string {
 	const rows = `${query.rowCount} ${query.rowCount === 1 ? 'row' : 'rows'}`;
-	const columns = `${query.columns.length} ${query.columns.length === 1 ? 'col' : 'cols'}`;
-	return `${rows} · ${columns}`;
+	const columns = `${query.columns.length} ${query.columns.length === 1 ? 'column' : 'columns'}`;
+	return `${rows}, ${columns}`;
+}
+
+function splitForMiddleTruncation(text: string): [head: string, tail: string] {
+	if (text.length < MIDDLE_TRUNCATION_MIN_LENGTH) {
+		return ['', text];
+	}
+	const extensionStart = text.lastIndexOf('.');
+	const extensionLength = extensionStart > 0 ? text.length - extensionStart : 0;
+	const tailStart = text.length - extensionLength - MIDDLE_TRUNCATION_KEPT_CHARACTERS;
+	return [text.slice(0, tailStart), text.slice(tailStart)];
+}
+
+function budgetUsageLevel(usedPercent: number, pacePercent: number): UsageLevel {
+	if (usedPercent >= BUDGET_CRITICAL_PERCENT) {
+		return 'critical';
+	}
+	return usedPercent > pacePercent + BUDGET_PACE_TOLERANCE_PERCENT ? 'high' : 'low';
+}
+
+function describeBudgetPace(budget: TightestBudget, usedPercent: number, pacePercent: number): string {
+	const pace = usedPercent > pacePercent ? 'over' : 'under';
+	return `You've used ${Math.round(usedPercent)}% of this budget and ${Math.round(pacePercent)}% of the ${budget.period} has passed, so you're ${pace} pace. It resets ${budget.resetLabel}.`;
 }
