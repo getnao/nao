@@ -279,10 +279,23 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 	{
 		page: '/settings/organization',
 		pageLabel: 'Organization Settings',
-		title: 'Single sign-on (Okta)',
+		title: 'Single sign-on',
 		description:
-			'Connect your Okta or other OIDC identity provider once nao has activated SSO for your organization.',
-		keywords: ['sso', 'okta', 'oidc', 'identity provider', 'idp', 'saml', 'issuer', 'client id'],
+			'Connect your Okta, Microsoft Entra ID or other OIDC identity provider once nao has activated SSO for your organization.',
+		keywords: [
+			'sso',
+			'okta',
+			'oidc',
+			'entra',
+			'microsoft',
+			'azure ad',
+			'identity provider',
+			'idp',
+			'saml',
+			'issuer',
+			'tenant id',
+			'client id',
+		],
 		orgAdminOnly: true,
 		cloudOnly: true,
 	},
@@ -1088,7 +1101,7 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 		section: 'nao MCP',
 		title: 'Context-layer mode',
 		description:
-			'Exposes ls_nao_context, grep_nao_context, read_nao_context, list_nao_skills, get_nao_skill, execute_sql, execute_semantic_query, create_story, update_story — the client MCP drives the workflow step by step.',
+			'Exposes ls_nao_context, grep_nao_context, read_nao_context, list_nao_skills, get_nao_skill, execute_sql, execute_semantic_query, create_story, update_story, validate_story — the client MCP drives the workflow step by step.',
 		keywords: [
 			'ls_nao_context',
 			'grep_nao_context',
@@ -1101,6 +1114,7 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 			'execute_semantic_query',
 			'create_story',
 			'update_story',
+			'validate_story',
 			'sql',
 			'query',
 			'story',

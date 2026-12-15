@@ -10,13 +10,19 @@ import {
 	inArray,
 	isNull,
 	max,
+	min,
 	ne,
 	or,
 	type SQL,
 	sql,
 } from 'drizzle-orm';
 
-import s, { type DBStory, type DBStoryDataCache, type DBStoryVersion } from '../db/abstractSchema';
+import s, {
+	type DBStory,
+	type DBStoryDataCache,
+	type DBStoryVersion,
+	type NewStoryVersion,
+} from '../db/abstractSchema';
 import { db, type DBExecutor, type DBTransaction } from '../db/db';
 import { rows, runSteps, runStepsInTransaction, type Steps, write } from '../db/query-steps';
 import type { StoryQuerySources } from '../types/story-cache';
@@ -412,24 +418,15 @@ export function* createStoryVersionSteps(data: StoryVersionInput): Steps<DBStory
 		yield* assertBasedOnLatestVersion(story.id, data.basedOnVersion);
 	}
 	try {
-		const [created] = yield* rows((executor) => {
-			const nextVersion = executor
-				.select({ v: sql<number>`coalesce(max(${s.storyVersion.version}), 0) + 1` })
-				.from(s.storyVersion)
-				.where(eq(s.storyVersion.storyId, story.id));
-			return executor
-				.insert(s.storyVersion)
-				.values({
-					storyId: story.id,
-					code: data.code,
-					action: data.action,
-					source: data.source,
-					origin: data.origin,
-					authorId: data.authorId,
-					sourceChatId: data.sourceChatId,
-					version: data.basedOnVersion === undefined ? sql`(${nextVersion})` : data.basedOnVersion + 1,
-				})
-				.returning();
+		const created = yield* insertStoryVersionSteps({
+			storyId: story.id,
+			code: data.code,
+			action: data.action,
+			source: data.source,
+			origin: data.origin,
+			authorId: data.authorId,
+			sourceChatId: data.sourceChatId,
+			version: data.basedOnVersion === undefined ? undefined : data.basedOnVersion + 1,
 		});
 		return { ...created, title: story.title };
 	} catch (error) {
@@ -458,28 +455,21 @@ export async function createStandaloneVersion(data: {
 		title: data.title,
 	});
 
-	const nextVersion = db
-		.select({ v: sql<number>`coalesce(max(${s.storyVersion.version}), 0) + 1` })
-		.from(s.storyVersion)
-		.where(eq(s.storyVersion.storyId, story.id));
-
 	if (data.basedOnVersion !== undefined) {
 		await runSteps(assertBasedOnLatestVersion(story.id, data.basedOnVersion));
 	}
 	try {
-		const [created] = await db
-			.insert(s.storyVersion)
-			.values({
+		const created = await runSteps(
+			insertStoryVersionSteps({
 				storyId: story.id,
 				code: data.code,
 				action: data.action,
 				source: data.source,
 				origin: data.origin,
 				authorId: data.userId,
-				version: data.basedOnVersion === undefined ? sql`(${nextVersion})` : data.basedOnVersion + 1,
-			})
-			.returning()
-			.execute();
+				version: data.basedOnVersion === undefined ? undefined : data.basedOnVersion + 1,
+			}),
+		);
 		return { ...created, title: story.title };
 	} catch (error) {
 		if (data.basedOnVersion !== undefined && isStoryVersionUniqueViolation(error)) {
@@ -516,20 +506,15 @@ export async function createStandaloneStory(data: {
 			return null;
 		}
 
-		const [version] = yield* rows((executor) =>
-			executor
-				.insert(s.storyVersion)
-				.values({
-					storyId: story.id,
-					code: data.code,
-					action: 'create',
-					source: data.source,
-					origin: data.origin,
-					authorId: data.userId,
-					version: 1,
-				})
-				.returning(),
-		);
+		const version = yield* insertStoryVersionSteps({
+			storyId: story.id,
+			code: data.code,
+			action: 'create',
+			source: data.source,
+			origin: data.origin,
+			authorId: data.userId,
+			version: 1,
+		});
 
 		return {
 			id: story.id,
@@ -539,6 +524,27 @@ export async function createStandaloneStory(data: {
 			version: version.version,
 		};
 	});
+}
+
+/** A story's content lives in its versions, so saving one also marks the story itself as updated. */
+export function* insertStoryVersionSteps({
+	version,
+	...values
+}: Omit<NewStoryVersion, 'id' | 'version' | 'createdAt'> & { version?: number }): Steps<DBStoryVersion> {
+	const [created] = yield* rows((executor) => {
+		const nextVersion = executor
+			.select({ v: sql<number>`coalesce(max(${s.storyVersion.version}), 0) + 1` })
+			.from(s.storyVersion)
+			.where(eq(s.storyVersion.storyId, values.storyId));
+		return executor
+			.insert(s.storyVersion)
+			.values({ ...values, version: version ?? sql`(${nextVersion})` })
+			.returning();
+	});
+	yield* write((executor) =>
+		executor.update(s.story).set({ updatedAt: new Date() }).where(eq(s.story.id, values.storyId)),
+	);
+	return created;
 }
 
 export async function deleteStory(storyId: string): Promise<void> {
@@ -871,6 +877,54 @@ export async function getFirstVersionProvenance(
 		.limit(1)
 		.execute();
 	return row ?? null;
+}
+
+export type FirstVersionProvenance = Pick<DBStoryVersion, 'origin' | 'source' | 'sourceChatId'> & {
+	isAskedThroughMcp: boolean;
+};
+
+/**
+ * Whether the user message that led to the version, the last one sent before it in the chat that created the story,
+ * came through MCP. Versions saved before their origin was recorded were made in the story's own chat.
+ */
+const isVersionAskedThroughMcp = sql<boolean>`(
+	select ${s.chatMessage.source} from ${s.chatMessage}
+	where ${s.chatMessage.chatId} = case when ${s.storyVersion.origin} is null then ${s.story.chatId} else ${s.storyVersion.sourceChatId} end
+	and ${s.chatMessage.role} = 'user'
+	and ${s.chatMessage.createdAt} <= ${s.storyVersion.createdAt}
+	order by ${s.chatMessage.createdAt} desc
+	limit 1
+) = 'mcp'`.mapWith(Boolean);
+
+export async function listFirstVersionProvenances(storyIds: string[]): Promise<Map<string, FirstVersionProvenance>> {
+	if (storyIds.length === 0) {
+		return new Map();
+	}
+	const firstVersions = db
+		.select({ storyId: s.storyVersion.storyId, minVersion: min(s.storyVersion.version).as('min_version') })
+		.from(s.storyVersion)
+		.where(inArray(s.storyVersion.storyId, storyIds))
+		.groupBy(s.storyVersion.storyId)
+		.as('first');
+	const rows = await db
+		.select({
+			storyId: s.storyVersion.storyId,
+			origin: s.storyVersion.origin,
+			source: s.storyVersion.source,
+			sourceChatId: s.storyVersion.sourceChatId,
+			isAskedThroughMcp: isVersionAskedThroughMcp,
+		})
+		.from(s.storyVersion)
+		.innerJoin(
+			firstVersions,
+			and(
+				eq(s.storyVersion.storyId, firstVersions.storyId),
+				eq(s.storyVersion.version, firstVersions.minVersion),
+			),
+		)
+		.innerJoin(s.story, eq(s.story.id, s.storyVersion.storyId))
+		.execute();
+	return new Map(rows.map(({ storyId, ...provenance }) => [storyId, provenance]));
 }
 
 /** Each version with its author and the chat it was made from, oldest first. */

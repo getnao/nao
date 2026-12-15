@@ -133,6 +133,24 @@ describe('organization SSO configured by an organization admin', () => {
 		]);
 	});
 
+	it.each([
+		{ name: 'Okta', issuer: OKTA.issuer, userInfoEndpoint: `${OKTA.issuer}/oauth2/v1/userinfo` },
+		{
+			name: 'Microsoft Entra ID, whose ID token is read instead',
+			issuer: 'https://login.microsoftonline.com/72f988bf-86f1-41af-91ab-2d7cd011db47/v2.0',
+			userInfoEndpoint: undefined,
+		},
+	])('stores the UserInfo endpoint of $name', async ({ issuer, userInfoEndpoint }) => {
+		await activateOrganizationSso(ORG_ID, ['acme.com']);
+
+		await configureOrganizationSso(ORG_ID, { ...OKTA, issuer });
+
+		const provider = await ssoProviderQueries.getSsoProviderByOrganizationId(ORG_ID);
+		const config = JSON.parse(provider?.oidcConfig ?? '{}');
+		expect(config.tokenEndpoint).toBe(`${issuer}/oauth2/v1/token`);
+		expect(config.userInfoEndpoint).toBe(userInfoEndpoint);
+	});
+
 	it('keeps what nao staff change while the IdP is being discovered', async () => {
 		await activateOrganizationSso(ORG_ID, ['acme.com', 'acme.io']);
 		holdDiscoveryWhile(() => activateOrganizationSso(ORG_ID, ['acme.io']));

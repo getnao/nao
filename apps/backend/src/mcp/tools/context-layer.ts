@@ -44,7 +44,9 @@ import {
 	CREATE_CUSTOM_STORY_DESCRIPTION,
 	CREATE_CUSTOM_STORY_INPUT,
 	createCustomStoryForMcp,
+	registerValidateStoryTool,
 	resolveCustomStory,
+	STORY_QUERY_DATA_INPUT,
 	storyEditLockRefusal,
 	UPDATE_CUSTOM_STORY_DESCRIPTION,
 	UPDATE_CUSTOM_STORY_INPUT,
@@ -333,16 +335,10 @@ function registerContextStoryTools(server: McpServer, ctx: McpContext): void {
 					.describe(
 						'Full nao story markdown (with `<chart>`, `<table>`, `<grid>`, `<tab>` blocks). Omit to start from a title-only stub.',
 					),
-				query_data: z
-					.record(
-						z.string(),
-						z.object({ columns: z.array(z.string()), data: z.array(z.record(z.string(), z.unknown())) }),
-					)
-					.optional()
-					.describe(
-						"Pre-fetched rows keyed by `query_id`, used to seed the story's embedded `<chart>` / `<table>` blocks. " +
-							'Provide entries for `query_id`s coming from `ask_nao`; `query_id`s from MCP `execute_sql` are already cached.',
-					),
+				query_data: STORY_QUERY_DATA_INPUT.optional().describe(
+					"Pre-fetched rows keyed by `query_id`, used to seed the story's embedded `<chart>` / `<table>` blocks. " +
+						'Provide entries for `query_id`s coming from `ask_nao`; `query_id`s from MCP `execute_sql` are already cached.',
+				),
 				chat_id: z
 					.string()
 					.optional()
@@ -437,16 +433,10 @@ function registerContextStoryTools(server: McpServer, ctx: McpContext): void {
 					'Full markdown replacement (with `<chart>`, `<table>`, `<grid>`, `<tab>` blocks). ' +
 						'Omit to keep the current content — partial diffs are not supported.',
 				),
-			query_data: z
-				.record(
-					z.string(),
-					z.object({ columns: z.array(z.string()), data: z.array(z.record(z.string(), z.unknown())) }),
-				)
-				.optional()
-				.describe(
-					'Pre-fetched rows keyed by `query_id`, used to seed any new `<chart>` / `<table>` blocks introduced by this revision. ' +
-						'Provide entries for `query_id`s coming from `ask_nao`; `query_id`s from MCP `execute_sql` are already cached.',
-				),
+			query_data: STORY_QUERY_DATA_INPUT.optional().describe(
+				'Pre-fetched rows keyed by `query_id`, used to seed any new `<chart>` / `<table>` blocks introduced by this revision. ' +
+					'Provide entries for `query_id`s coming from `ask_nao`; `query_id`s from MCP `execute_sql` are already cached.',
+			),
 			chat_id: z
 				.string()
 				.optional()
@@ -471,7 +461,14 @@ function registerContextStoryTools(server: McpServer, ctx: McpContext): void {
 				}
 				return updateCustomStoryForMcp(
 					customStory,
-					{ title, files: files ?? [], deletePaths: delete_paths ?? [], queryData: query_data, live },
+					{
+						title,
+						files: files ?? [],
+						deletePaths: delete_paths ?? [],
+						queryData: query_data,
+						chatId: chat_id,
+						live,
+					},
 					ctx,
 				);
 			}
@@ -525,6 +522,10 @@ function registerContextStoryTools(server: McpServer, ctx: McpContext): void {
 			return buildStoryToolResult(output);
 		},
 	});
+
+	if (ctx.customStoryCreationEnabled) {
+		registerValidateStoryTool(server, ctx);
+	}
 }
 
 /** Read back after the live settings are saved, so the check reads the rows the story's readers get. */

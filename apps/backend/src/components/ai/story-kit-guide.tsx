@@ -16,6 +16,15 @@ export function renderStoryKitGuide(): string {
 /** How to write a custom story with @nao/story-kit, shared by the agent prompt and the MCP authoring tools. */
 export function storyKitGuideItems(): ReactElement[] {
 	return [
+		<ListItem key='query-traceability'>
+			<Bold>Tie every visual to its query</Bold>, so users can view its SQL, edit it and ask about it: give each
+			chart, table and KPI a query of its own (not one query for the whole app) and pass its <Bold>queryId</Bold>{' '}
+			to a kit block or, for anything else, to a{' '}
+			<Bold>{'<Block kind="chart|table|kpi" queryId="..." title="..." description="...">'}</Bold> around your
+			markup, with the title and description on the Block. For rows computed in the browser (a filter, a pivot,
+			two queries joined), pass them as <Bold>data</Bold> and still set <Bold>queryId</Bold> to the query they
+			come from. Never leave a Recharts chart or a table of your own outside a Block.
+		</ListItem>,
 		<ListItem key='imports'>
 			Imports are limited to {STORY_APP_ALLOWED_IMPORTS.join(', ')} and relative paths.
 		</ListItem>,
@@ -128,8 +137,8 @@ export function storyKitGuideItems(): ReactElement[] {
 		</ListItem>,
 		<ListItem key='bespoke-visuals'>
 			For bespoke visuals the kit has no block for, wrap Recharts or your own markup in{' '}
-			<Bold>{'<Block kind="..." queryId="...">'}</Bold> (the queryId it reads, so users can view its SQL) with{' '}
-			<Bold>{'<div className="nao-chart">'}</Bold>, <Bold>seriesColor(i)</Bold> and a plain Recharts{' '}
+			<Bold>{'<Block kind="..." queryId="..." title="...">'}</Bold> (the queryId it reads, so users can view its
+			SQL) with <Bold>{'<div className="nao-chart">'}</Bold>, <Bold>seriesColor(i)</Bold> and a plain Recharts{' '}
 			<Bold>{'<Tooltip />'}</Bold> (already themed; format values with{' '}
 			<Bold>{'formatter={(value) => formatNumber(value, { format })}'}</Bold>). <Bold>useQueryData(queryId)</Bold>{' '}
 			returns <Bold>data: null</Bold> until <Bold>status</Bold> is "success", then the array of rows — guard

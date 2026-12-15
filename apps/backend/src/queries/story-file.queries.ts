@@ -12,7 +12,7 @@ import s, {
 import { db, type DBExecutor } from '../db/db';
 import { rows, runSteps, runStepsInTransaction, type Steps, write } from '../db/query-steps';
 import { normalizeStoryFilePath } from '../utils/story-file-path';
-import type { VersionProvenance } from './story.queries';
+import { insertStoryVersionSteps, type VersionProvenance } from './story.queries';
 
 export interface StoryFileInput {
 	path: string;
@@ -186,24 +186,15 @@ export function* cutVersionFromDraftSteps(
 
 	yield* upsertFileBlobs(draft.map((file) => file.content));
 
-	const [version] = yield* rows((executor) => {
-		const nextVersion = executor
-			.select({ v: sql<number>`coalesce(max(${s.storyVersion.version}), 0) + 1` })
-			.from(s.storyVersion)
-			.where(eq(s.storyVersion.storyId, data.storyId));
-		return executor
-			.insert(s.storyVersion)
-			.values({
-				storyId: data.storyId,
-				code: '',
-				action: data.action,
-				source: data.source,
-				origin: data.origin,
-				authorId: data.authorId,
-				sourceChatId: data.sourceChatId,
-				version: data.versionNumber ?? sql`(${nextVersion})`,
-			})
-			.returning();
+	const version = yield* insertStoryVersionSteps({
+		storyId: data.storyId,
+		code: '',
+		action: data.action,
+		source: data.source,
+		origin: data.origin,
+		authorId: data.authorId,
+		sourceChatId: data.sourceChatId,
+		version: data.versionNumber,
 	});
 
 	const files = yield* rows((executor) =>
@@ -357,7 +348,7 @@ export function hashContent(content: string): string {
 	return createHash('sha256').update(content).digest('hex');
 }
 
-function normalizeFileSet(files: StoryFileInput[]): StoryFileInput[] {
+export function normalizeFileSet(files: StoryFileInput[]): StoryFileInput[] {
 	if (files.length > MAX_STORY_FILES) {
 		throw new StoryFileLimitError(`A story can hold at most ${MAX_STORY_FILES} files.`);
 	}
