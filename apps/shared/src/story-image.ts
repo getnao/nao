@@ -44,6 +44,7 @@ const WHOLE_HTTPS_SOURCE_PATTERN = /^https:\/\/\S+$/i;
 const LINK_ATTRIBUTE_PATTERN = /\bhref\s*[=:]\s*\{?\s*(["'`])[^"'`\n]*\1/gi;
 const DIRECT_IMAGE_SOURCE_PATTERN =
 	/(?:<Image\b[^>]*?\bsrc=\{?\s*|\.image\(\s*)(["'`])((?:gs|s3|https):\/\/[^"'`\n]+)\1/g;
+const MARKDOWN_IMAGE_PATTERN = /!\[[^\]\n]*\]\(\s*(?:<([^<>\n]+)>|([^\s()<>]+))(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\s*\)/g;
 const TRAILING_PUNCTUATION = /[.,;:!?]+$/;
 const IMAGE_CALL_PATTERN = /\bImage\b|\.image\(/;
 const TEMPLATE_EXPRESSION_PATTERN = /\$\{([^}]*)\}/;
@@ -67,8 +68,22 @@ export function storyAttachmentId(src: string): string | null {
 }
 
 export function findStoryAttachmentIds(code: string[]): string[] {
-	const imageIds = code.flatMap((text) => [...text.matchAll(STORY_ATTACHMENT_PATTERN)].map((match) => match[2]));
+	const imageIds = code.flatMap((text) => [
+		...[...text.matchAll(STORY_ATTACHMENT_PATTERN)].map((match) => match[2]),
+		...findMarkdownImageSources(text).flatMap((src) => storyAttachmentId(src) ?? []),
+	]);
 	return [...new Set(imageIds)];
+}
+
+/** The images a classic story writes in markdown, like `![Revenue](gs://bucket/revenue.png)`, or `<…>` around a link with spaces. */
+export function findMarkdownImageSources(code: string): string[] {
+	const sources = [...code.matchAll(MARKDOWN_IMAGE_PATTERN)].map((match) => (match[1] ?? match[2]).trim());
+	return [...new Set(sources)];
+}
+
+/** Attached images and bucket objects are out of a browser's reach, so nao reads them for whoever views the story. */
+export function isHostReadStoryImage(src: string): boolean {
+	return storyAttachmentId(src) !== null || BUCKET_SOURCE_PATTERN.test(src);
 }
 
 export function storyAppCode(app: StoryApp): string[] {
