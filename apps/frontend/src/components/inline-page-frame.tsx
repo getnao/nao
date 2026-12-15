@@ -15,9 +15,10 @@ import type { StoryApp, StoryFrameMessage, StoryHostMessage, StoryQueryResult } 
 import type { StoryTheme } from '@nao/shared/story-theme';
 import { buildStoryFrameDocument, storyRuntimeLocation } from '@/components/custom-story/story-frame-document';
 import { useStoryThemeForCurrentMode } from '@/components/story-theme-provider';
-import { useAgentRunning } from '@/contexts/agent.provider';
+import { useAgentMessagesGetter, useAgentRunning } from '@/contexts/agent.provider';
 import { useActiveStoryTheme } from '@/hooks/use-active-story-theme';
 import { useDateFormat } from '@/hooks/use-date-format';
+import { findLatestExecuteSqlInMessages } from '@/lib/execute-sql-messages';
 import { exportStoryTable, tableToTsv } from '@/lib/table-export';
 import { cn } from '@/lib/utils';
 import { trpc } from '@/main';
@@ -34,7 +35,6 @@ const UNSUPPORTED_REQUESTS: Partial<Record<StoryFrameMessage['type'], StoryHostM
 	'nao-story:sql': 'nao-story:query-error',
 	'nao-story:models': 'nao-story:models-error',
 	'nao-story:model': 'nao-story:model-error',
-	'nao-story:query-sql': 'nao-story:query-sql-error',
 	'nao-story:chart-plugin': 'nao-story:chart-plugin-error',
 	'nao-story:map-boundary': 'nao-story:map-boundary-error',
 	'nao-story:image': 'nao-story:image-error',
@@ -64,6 +64,10 @@ export function InlinePageFrame({ app, chatId, title, fitContent = false }: Inli
 	const readDateFormat = useEffectEvent(() => dateFormat);
 	const fetchChatQuery = useChatQueryData(chatId);
 	const fetchQueryData = useEffectEvent(fetchChatQuery);
+	const getMessages = useAgentMessagesGetter();
+	const readQuerySql = useEffectEvent(
+		(queryId: string) => findLatestExecuteSqlInMessages(getMessages(), queryId)?.input?.sql_query,
+	);
 
 	useEffect(() => {
 		const reply = (message: StoryHostMessage) => portRef.current?.postMessage(message);
@@ -83,6 +87,19 @@ export function InlinePageFrame({ app, chatId, title, fitContent = false }: Inli
 			}
 		};
 
+		const answerQuerySql = (requestId: string, queryId: string) => {
+			const sqlQuery = readQuerySql(queryId);
+			reply(
+				sqlQuery === undefined
+					? {
+							type: 'nao-story:query-sql-error',
+							requestId,
+							message: `Query ${queryId} was not run in this chat.`,
+						}
+					: { type: 'nao-story:query-sql-result', requestId, sqlQuery },
+			);
+		};
+
 		const dispatch = (message: StoryFrameMessage) => {
 			switch (message.type) {
 				case 'nao-story:ready':
@@ -90,6 +107,9 @@ export function InlinePageFrame({ app, chatId, title, fitContent = false }: Inli
 					return;
 				case 'nao-story:query':
 					void answerQuery(message);
+					return;
+				case 'nao-story:query-sql':
+					answerQuerySql(message.requestId, message.queryId);
 					return;
 				case 'nao-story:narratives':
 					reply({ type: 'nao-story:narratives-result', requestId: message.requestId, narratives: {} });
