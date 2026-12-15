@@ -109,7 +109,8 @@ export function findChatStoryIds(messages: UIMessage[]): string[] {
 		return cached;
 	}
 	const { stories, mentionedStories } = collectChatArtifacts(messages);
-	const ownStoryIds = stories.flatMap((story) => findStoryIdBySlug(messages, story.id) ?? []);
+	const visibleMessages = messages.filter((message) => !message.isForked);
+	const ownStoryIds = stories.flatMap((story) => findStoryIdBySlug(visibleMessages, story.id) ?? []);
 	const storyIds = [...new Set([...ownStoryIds, ...mentionedStories.map((story) => story.storyId)])];
 	storyIdsByMessages.set(messages, storyIds);
 	return storyIds;

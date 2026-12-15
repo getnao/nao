@@ -1,3 +1,4 @@
+import { IMAGE_ID_PATTERN } from './attachments';
 import {
 	BUCKET_SOURCE_PATTERN,
 	isSourceWithin,
@@ -35,9 +36,8 @@ const STORY_IMAGE_MEDIA_TYPES: Record<string, string> = {
 };
 
 const STORY_ATTACHMENT_SCHEME = 'attachment://';
-const IMAGE_ID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
-const STORY_ATTACHMENT_PATTERN = new RegExp(`(["'\`])${STORY_ATTACHMENT_SCHEME}(${IMAGE_ID})\\1`, 'g');
-const STORY_ATTACHMENT_SOURCE_PATTERN = new RegExp(`^${STORY_ATTACHMENT_SCHEME}(${IMAGE_ID})$`);
+const STORY_ATTACHMENT_PATTERN = new RegExp(`(["'\`])${STORY_ATTACHMENT_SCHEME}(${IMAGE_ID_PATTERN})\\1`, 'g');
+const STORY_ATTACHMENT_SOURCE_PATTERN = new RegExp(`^${STORY_ATTACHMENT_SCHEME}(${IMAGE_ID_PATTERN})$`);
 const SOURCE_CANDIDATE_PATTERN = /\b(?:gs|s3|https):\/\/[^\s"'`<>()[\]{}\\^|]+/gi;
 const QUOTED_SOURCE_PATTERN = /(["'`])((?:gs|s3):\/\/[^"'`\n]+|https:\/\/[^"'`\s]+)\1/gi;
 const WHOLE_HTTPS_SOURCE_PATTERN = /^https:\/\/\S+$/i;

@@ -31,7 +31,12 @@ import {
 } from '../../services/story-edit-lock.service';
 import { checkCustomStoryRender } from '../../services/story-errors';
 import { fileNewStoryInFolder } from '../../services/story-folder-move.service';
-import { describeBlockedStoryImages, findBlockedStoryImageSources } from '../../services/story-image';
+import {
+	describeBlockedStoryImages,
+	describeUnknownStoryAttachmentsToEditor,
+	findBlockedStoryImageSources,
+	findStoryAttachmentsToLink,
+} from '../../services/story-image';
 import { copyQueriesToStoryChat } from '../../services/story-question';
 import { copyChatQueriesToStory, copyMcpQueriesToStory, withoutAdminQueries } from '../../services/story-sql-queries';
 import type { StoryQuerySources } from '../../types/story-cache';
@@ -398,6 +403,16 @@ async function publishResult(
 		return errorResult(
 			toolName,
 			`"${story.title}" was not published. ${describeBlockedStoryImages(blockedImages)}`,
+		);
+	}
+	const attachments = await findStoryAttachmentsToLink(
+		story.id,
+		null,
+		draft.map((file) => file.content),
+	);
+	if (attachments.unknownSources.length > 0) {
+		return errorResult(
+			`"${story.title}" was not published. ${describeUnknownStoryAttachmentsToEditor(attachments.unknownSources)}`,
 		);
 	}
 	const result = await publishCustomStoryDraft(story, ctx, {

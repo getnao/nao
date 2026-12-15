@@ -4,6 +4,7 @@ import {
 	areChatArtifactsEqual,
 	collectChatArtifacts,
 	countChatArtifacts,
+	findChatStoryIds,
 	findLatestFileEditId,
 	findQueryToolCallId,
 } from '@/lib/chat-artifacts';
@@ -18,13 +19,13 @@ function queryPart(id: string, name: string | undefined, columns: string[], rowC
 	} as unknown as UIMessagePart;
 }
 
-function storyPart(id: string, title: string): UIMessagePart {
+function storyPart(id: string, title: string, storyId?: string): UIMessagePart {
 	return {
 		type: 'tool-story',
 		toolCallId: `call_story_${id}`,
 		state: 'output-available',
 		input: { action: 'create', id, title, code: '# story' },
-		output: { _version: '1', success: true, id, version: 1, code: '# story', title },
+		output: { _version: '1', success: true, id, story_id: storyId, version: 1, code: '# story', title },
 	} as unknown as UIMessagePart;
 }
 
@@ -293,6 +294,16 @@ describe('collectChatArtifacts', () => {
 		expect(areChatArtifactsEqual(build(), build(2))).toBe(false);
 		expect(areChatArtifactsEqual(build(), build(1, 'Renamed'))).toBe(false);
 		expect(areChatArtifactsEqual(build(), build(1, 'S', 'renamed.csv'))).toBe(false);
+	});
+});
+
+describe('findChatStoryIds', () => {
+	it('resolves a slug reused after a fork to the story of this chat', () => {
+		const forked = { ...message('a0', 'assistant', storyPart('s', 'S', 'forked-story')), isForked: true };
+
+		expect(findChatStoryIds([forked, message('a1', 'assistant', storyPart('s', 'S', 'own-story'))])).toEqual([
+			'own-story',
+		]);
 	});
 });
 

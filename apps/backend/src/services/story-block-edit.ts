@@ -29,7 +29,12 @@ import { CustomStoryNotFoundError, getStoredCustomStoryQueryDataByStoryId } from
 import { assertWriterAddsNoChatQueries } from './custom-story-query-access';
 import { queueCustomStoryThumbnail } from './custom-story-thumbnail';
 import { buildStoryApp, resolveStoryEntry } from './story-app-build';
-import { describeBlockedStoryImagesToEditor, findBlockedStoryImageSources } from './story-image';
+import {
+	describeBlockedStoryImagesToEditor,
+	describeUnknownStoryAttachmentsToEditor,
+	findBlockedStoryImageSources,
+	findStoryAttachmentsToLink,
+} from './story-image';
 
 /** A custom story found in its chat by its slug, or outside any chat by its id. */
 type CustomStoryLocator = { chatId: string; storySlug: string } | { storyId: string };
@@ -382,6 +387,14 @@ async function assertStoryImagesAllowed(storyId: string, files: StoryFileInput[]
 	);
 	if (blockedImages.length > 0) {
 		throw new StoryBlockEditError(describeBlockedStoryImagesToEditor(blockedImages));
+	}
+	const attachments = await findStoryAttachmentsToLink(
+		storyId,
+		null,
+		files.map((file) => file.content),
+	);
+	if (attachments.unknownSources.length > 0) {
+		throw new StoryBlockEditError(describeUnknownStoryAttachmentsToEditor(attachments.unknownSources));
 	}
 }
 

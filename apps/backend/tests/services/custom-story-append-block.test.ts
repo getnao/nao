@@ -229,8 +229,11 @@ describe('custom story file edits', () => {
 		});
 	});
 
-	it('refuses to save files that show an image from a source the project does not allow', async () => {
-		const content = APP_SOURCE.replace('<main>', '<main>\n      <Image src="https://blocked.example/logo.png" />');
+	it.each([
+		['an image from a source the project does not allow', 'https://blocked.example/logo.png'],
+		['an attached image the story does not show yet', `attachment://${OTHER_CHAT_IMAGE_ID}`],
+	])('refuses to save files that show %s', async (_case, src) => {
+		const content = APP_SOURCE.replace('<main>', `<main>\n      <Image src="${src}" />`);
 
 		await expect(
 			saveCustomStoryFiles({
@@ -240,7 +243,7 @@ describe('custom story file edits', () => {
 				versionNumber: 1,
 				files: [{ path: 'app.jsx', content }],
 			}),
-		).rejects.toThrow('https://blocked.example/logo.png');
+		).rejects.toThrow(src);
 		expect(await db.select().from(s.storyVersion)).toHaveLength(1);
 	});
 });
