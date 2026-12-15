@@ -718,16 +718,16 @@ function animateIn(el) {
 /* ── navigation ── */
 const stageFor = new Map();   // slide element → live 3D stage (filled once three.js is loaded)
 const liveFor = new Map();    // slide element → live 2D background (halftone)
-let cur = -1, active3d = null;
+let cur = -1, active3d = null, reportedSlide = -1;   // reportedSlide: a layout switch replays the slide without reporting it again
 const inEditorial = () => SLIDES[cur]?.el.classList.contains("outro");
 function go(i) {
   i = clamp(i, 0, SLIDES.length - 1);
   if (i === cur && !inEditorial()) return;
   const prev = SLIDES[cur], s = SLIDES[i];
-  if (i !== cur && window.parent !== window) window.parent.postMessage({ type: "nao-wrapped:slide", id: s.id, index: i, count: SLIDES.length }, location.origin);
+  if (i !== reportedSlide && window.parent !== window) window.parent.postMessage({ type: "nao-wrapped:slide", id: s.id, index: i, count: SLIDES.length }, location.origin);
   if (prev) { const pe = prev.el; pe.classList.remove("active"); setTimeout(() => pe.classList.contains("active") || pe.classList.remove("in", "outro"), 600);
               pe.querySelectorAll("video").forEach(v => v.pause()); }
-  cur = i;
+  cur = reportedSlide = i;
   if (pinned) setPinned(false);
   SLIDES.forEach((x, k) => {
     x.bar.className = "bar" + (k < i ? " done" : k === i ? " active" + (x.hold ? " hold" : "") : "");

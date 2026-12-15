@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useCanGoBack, useNavigate, useRouter } from '@tanstack/react-router';
 import { ArrowLeft } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { PostHog } from 'posthog-js';
 import { Spinner } from '@/components/ui/spinner';
 import { usePostHog } from '@/contexts/posthog.provider';
 import { brandingAssetUrl, useBranding } from '@/hooks/use-branding';
@@ -183,21 +184,38 @@ function useClose() {
 	}, [canGoBack, router, navigate]);
 }
 
-/** Counts the opens and the slides seen in PostHog; `as_admin` marks an admin watching a member's Wrapped. */
+/**
+ * Counts the opens and the slides seen in PostHog; `as_admin` marks an admin watching a member's Wrapped.
+ * PostHog loads lazily, so slides shown before it is ready are queued and sent once it is.
+ */
 function useDeckTracking(frameRef: React.RefObject<HTMLIFrameElement | null>, isAdminView: boolean) {
 	const posthog = usePostHog();
+	const pendingSlides = useRef<DeckSlideMessage[]>([]);
 
 	useEffect(() => {
-		posthog?.capture('wrapped_opened', { as_admin: isAdminView });
+		if (!posthog) {
+			return;
+		}
+		posthog.capture('wrapped_opened', { as_admin: isAdminView });
+		pendingSlides.current.forEach((slide) => captureSlideView(posthog, slide, isAdminView));
+		pendingSlides.current = [];
 	}, [posthog, isAdminView]);
 
 	useDeckMessage(frameRef, 'nao-wrapped:slide', (slide: DeckSlideMessage) => {
-		posthog?.capture('wrapped_slide_viewed', {
-			slide_id: slide.id,
-			slide_index: slide.index,
-			slide_count: slide.count,
-			as_admin: isAdminView,
-		});
+		if (posthog) {
+			captureSlideView(posthog, slide, isAdminView);
+		} else {
+			pendingSlides.current.push(slide);
+		}
+	});
+}
+
+function captureSlideView(posthog: PostHog, slide: DeckSlideMessage, isAdminView: boolean) {
+	posthog.capture('wrapped_slide_viewed', {
+		slide_id: slide.id,
+		slide_index: slide.index,
+		slide_count: slide.count,
+		as_admin: isAdminView,
 	});
 }
 
