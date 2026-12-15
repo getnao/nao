@@ -61,10 +61,14 @@ If the result has `error_code: "original_project_confirmation_required"`, stop a
 
 > Tableau Personal Space is unavailable. To export the hidden worksheets accurately, nao can publish a temporary visible copy in the workbook's original Tableau project. People who can access that project may briefly see or export the copy. The original workbook will not be changed or overwritten. nao will delete the copy after export and report its name and ID if cleanup fails. Do you want to continue?
 
-Only after the user explicitly agrees, choose a new unique temporary JSON path and rerun with `--yes`:
+Only after the user explicitly agrees, rerun the exact same command. Preserve `--project`, `--dashboard`, `--assets-dir`, and every other existing flag; add `--yes` and replace only the `--output` value with a new unique temporary JSON path. For example, if the original command included project and dashboard selection, rerun:
 
 ```sh
-nao migrate tableau "<workbook-name>" --yes --output "<new-temporary-migration-json-path>"
+nao migrate tableau "<workbook-name>" \
+  --project "<same-project-name>" \
+  --dashboard "<same-dashboard-name>" \
+  --yes \
+  --output "<new-temporary-migration-json-path>"
 ```
 
 Never add `--yes` before receiving approval, and never reuse an existing output path.

@@ -404,12 +404,21 @@ def test_tableau_escapes_rich_markup_in_errors(tmp_path: Path) -> None:
         ],
     }
 
-    with patch(
-        "nao_core.commands.migrate.tableau.migrate_tableau.export_workbook",
-        return_value=export_result,
+    with (
+        patch(
+            "nao_core.commands.migrate.tableau.migrate_tableau.export_workbook",
+            return_value=export_result,
+        ),
+        patch("nao_core.commands.migrate.tableau.migrate_tableau.UI.error") as print_error,
     ):
         tableau("Sales", output=output)
 
+    print_error.assert_has_calls(
+        [
+            call(r"Top-level \[/failure]"),
+            call(r'Worksheet "Sales \[/forecast]": Image \[/failure]'),
+        ]
+    )
     assert json.loads(output.read_text(encoding="utf-8")) == export_result
 
 
