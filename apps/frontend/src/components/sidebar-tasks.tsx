@@ -28,6 +28,7 @@ import {
 	getSnoozeOptions,
 	getVisibleTasks,
 	groupTasksByStatus,
+	keepSelectableChats,
 	toggleTaskSelection,
 	BOTTOM_TASK_SECTIONS,
 	EMPTY_TASK_SELECTION,
@@ -46,6 +47,7 @@ type TaskActionHandler = (chatId: string, action: ChatTaskAction, snoozeUntil?: 
 type TaskSelectHandler = (chatId: string, extendRange: boolean) => void;
 type TaskActionsContext = { onAction: TaskActionHandler; resumeOnboardingChatId?: string; openChatId?: string };
 type TaskRowContext = TaskActionsContext & { selectedChatIds: Set<string>; onSelect: TaskSelectHandler };
+type SectionOpenState = ReturnType<typeof useSidebarSectionOpen>;
 
 export function SidebarTasks({
 	isCollapsed,
@@ -59,7 +61,13 @@ export function SidebarTasks({
 	const { tasks, actionsContext, settleTasks } = useSidebarTasks(resumeOnboarding);
 	const groups = groupTasksByStatus(tasks);
 	const hasTopTasks = TOP_TASK_SECTIONS.some(({ status }) => groups[status].length > 0);
-	const selection = useTaskSelection(getSelectableChatIds(groups));
+	const sectionsOpen = useTaskSectionsOpen();
+	const isSectionOpen = (status: ChatTaskStatus) => {
+		return sectionsOpen[status].isOpen;
+	};
+	const selection = useTaskSelection(
+		getSelectableChatIds(groups, { isSectionOpen, openChatId: actionsContext.openChatId }),
+	);
 	const rowContext: TaskRowContext = {
 		...actionsContext,
 		selectedChatIds: selection.selectedChatIds,
@@ -86,7 +94,12 @@ export function SidebarTasks({
 				/>
 			)}
 			<div className='flex-1 min-h-0 overflow-y-auto'>
-				<TaskSections sections={TOP_TASK_SECTIONS} groups={groups} rowContext={rowContext} />
+				<TaskSections
+					sections={TOP_TASK_SECTIONS}
+					groups={groups}
+					sectionsOpen={sectionsOpen}
+					rowContext={rowContext}
+				/>
 				{tasks.length === 0 && (
 					<div className='p-4 text-center text-sm text-muted-foreground'>
 						{isViewer ? 'No chats shared with you.' : 'Nothing to do yet. Start a new chat!'}
@@ -94,7 +107,12 @@ export function SidebarTasks({
 				)}
 			</div>
 			<div className={cn('min-h-0 overflow-y-auto mt-4 pb-2', hasTopTasks && 'max-h-[45%]')}>
-				<TaskSections sections={BOTTOM_TASK_SECTIONS} groups={groups} rowContext={rowContext} />
+				<TaskSections
+					sections={BOTTOM_TASK_SECTIONS}
+					groups={groups}
+					sectionsOpen={sectionsOpen}
+					rowContext={rowContext}
+				/>
 			</div>
 		</div>
 	);
@@ -123,18 +141,35 @@ function useSidebarTasks(resumeOnboarding: boolean): {
 	};
 }
 
-/** Selected chats that stop being settleable, such as one that starts running, drop out of the selection. */
+/** Selected chats that stop being shown or settleable, such as one that starts running, drop out of the selection. */
 function useTaskSelection(selectableChatIds: string[]) {
 	const [selection, setSelection] = useState<TaskSelection>(EMPTY_TASK_SELECTION);
-	const selectedChatIds = new Set(selectableChatIds.filter((chatId) => selection.chatIds.has(chatId)));
-	const clear = useCallback(() => setSelection(EMPTY_TASK_SELECTION), []);
-	useClearSelectionOnEscape(selectedChatIds.size > 0, clear);
+	const keptSelection = keepSelectableChats(selection, selectableChatIds);
+	if (keptSelection !== selection) {
+		setSelection(keptSelection);
+	}
+	const clear = useCallback(() => {
+		setSelection(EMPTY_TASK_SELECTION);
+	}, []);
+	useClearSelectionOnEscape(keptSelection.chatIds.size > 0, clear);
 
 	const toggle: TaskSelectHandler = (chatId, extendRange) => {
-		setSelection((previous) => toggleTaskSelection(previous, selectableChatIds, chatId, extendRange));
+		setSelection((previous) => {
+			return toggleTaskSelection(previous, selectableChatIds, chatId, extendRange);
+		});
 	};
 
-	return { selectedChatIds, toggle, clear };
+	return { selectedChatIds: keptSelection.chatIds, toggle, clear };
+}
+
+function useTaskSectionsOpen(): Record<ChatTaskStatus, SectionOpenState> {
+	return {
+		waiting: useSidebarSectionOpen('section:tasks:waiting'),
+		draft: useSidebarSectionOpen('section:tasks:draft'),
+		working: useSidebarSectionOpen('section:tasks:working'),
+		snoozed: useSidebarSectionOpen('section:tasks:snoozed'),
+		settled: useSidebarSectionOpen('section:tasks:settled'),
+	};
 }
 
 function useClearSelectionOnEscape(hasSelection: boolean, clear: () => void) {
@@ -155,10 +190,12 @@ function useClearSelectionOnEscape(hasSelection: boolean, clear: () => void) {
 function TaskSections({
 	sections,
 	groups,
+	sectionsOpen,
 	rowContext,
 }: {
 	sections: TaskSectionConfig[];
 	groups: Record<ChatTaskStatus, SidebarTask[]>;
+	sectionsOpen: Record<ChatTaskStatus, SectionOpenState>;
 	rowContext: TaskRowContext;
 }) {
 	return (
@@ -169,6 +206,7 @@ function TaskSections({
 					status={status}
 					label={label}
 					tasks={groups[status]}
+					sectionOpen={sectionsOpen[status]}
 					rowContext={rowContext}
 				/>
 			))}
@@ -248,7 +286,9 @@ function useTaskActionsWithNextTask(
 	};
 
 	const settleTasks = (chatIds: string[]) => {
-		chatIds.forEach((chatId) => runTaskAction(chatId, 'settle'));
+		chatIds.forEach((chatId) => {
+			runTaskAction(chatId, 'settle');
+		});
 		moveOnFromSettledOpenTask(chatIds);
 	};
 
@@ -302,14 +342,16 @@ function TaskSection({
 	status,
 	label,
 	tasks,
+	sectionOpen,
 	rowContext,
 }: {
 	status: ChatTaskStatus;
 	label?: string;
 	tasks: SidebarTask[];
+	sectionOpen: SectionOpenState;
 	rowContext: TaskRowContext;
 }) {
-	const { isOpen, toggle } = useSidebarSectionOpen(`section:tasks:${status}`);
+	const { isOpen, toggle } = sectionOpen;
 	const [expanded, setExpanded] = useState(false);
 
 	if (tasks.length === 0) {

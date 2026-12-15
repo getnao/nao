@@ -50,10 +50,15 @@ export function canSettleTask(task: SidebarTask): boolean {
 	return task.status === 'waiting' || task.status === 'snoozed';
 }
 
-/** The chats that can be selected to settle them together, in sidebar order. */
-export function getSelectableChatIds(groups: Record<ChatTaskStatus, SidebarTask[]>): string[] {
+/** The shown chats that can be selected to settle them together, in sidebar order. */
+export function getSelectableChatIds(
+	groups: Record<ChatTaskStatus, SidebarTask[]>,
+	{ isSectionOpen, openChatId }: { isSectionOpen: (status: ChatTaskStatus) => boolean; openChatId?: string },
+): string[] {
 	return [...TOP_TASK_SECTIONS, ...BOTTOM_TASK_SECTIONS]
-		.flatMap(({ status }) => groups[status])
+		.flatMap(({ status, label }) =>
+			getVisibleTasks(groups[status], { isOpen: !label || isSectionOpen(status), openChatId }),
+		)
 		.filter(canSettleTask)
 		.map((task) => task.chatId);
 }
@@ -68,8 +73,26 @@ export function toggleTaskSelection(
 	const shouldSelect = !selection.chatIds.has(chatId);
 	const chatIds = new Set(selection.chatIds);
 	const range = getSelectionRange(orderedChatIds, extendRange ? selection.anchorChatId : null, chatId);
-	range.forEach((id) => (shouldSelect ? chatIds.add(id) : chatIds.delete(id)));
+	range.forEach((id) => {
+		if (shouldSelect) {
+			chatIds.add(id);
+		} else {
+			chatIds.delete(id);
+		}
+	});
 	return { chatIds, anchorChatId: chatId };
+}
+
+/** Drops the chats that can no longer be selected, and returns the same selection when none dropped. */
+export function keepSelectableChats(selection: TaskSelection, selectableChatIds: string[]): TaskSelection {
+	const selectable = new Set(selectableChatIds);
+	const chatIds = [...selection.chatIds].filter((chatId) => selectable.has(chatId));
+	const anchorChatId =
+		selection.anchorChatId && selectable.has(selection.anchorChatId) ? selection.anchorChatId : null;
+	if (chatIds.length === selection.chatIds.size && anchorChatId === selection.anchorChatId) {
+		return selection;
+	}
+	return { chatIds: new Set(chatIds), anchorChatId };
 }
 
 /** The chat to open once one is settled: the next one still open or running, in sidebar order. */

@@ -14,11 +14,12 @@ const mocks = vi.hoisted(() => ({
 	tasks: [] as ChatTask[],
 	updateTask: vi.fn(),
 	navigate: vi.fn(),
+	params: {} as { chatId?: string },
 }));
 
 vi.mock('@tanstack/react-router', () => ({
 	useNavigate: () => mocks.navigate,
-	useParams: () => ({}),
+	useParams: () => mocks.params,
 	useMatch: () => undefined,
 	Link: forwardRef<
 		HTMLAnchorElement,
@@ -63,6 +64,7 @@ describe('SidebarTasks', () => {
 		localStorage.clear();
 		mocks.updateTask.mockReset().mockResolvedValue(undefined);
 		mocks.navigate.mockReset();
+		mocks.params = {};
 		mocks.tasks = [
 			{ ...TASK, chatId: 'a', title: 'Chat A' },
 			{ ...TASK, chatId: 'b', title: 'Chat B' },
@@ -82,7 +84,7 @@ describe('SidebarTasks', () => {
 
 		expect(selectedTitles()).toEqual(['Chat A', 'Chat C']);
 
-		const toolbar = screen.getByRole('toolbar', { name: 'Selected chats' });
+		const toolbar = selectionToolbar();
 		expect(within(toolbar).getByText('2 selected')).toBeTruthy();
 		fireEvent.click(within(toolbar).getByRole('button', { name: 'Settle' }));
 
@@ -103,6 +105,24 @@ describe('SidebarTasks', () => {
 
 		expect(selectedTitles()).toEqual(['Chat A']);
 		expect(screen.getByText('1 selected')).toBeTruthy();
+	});
+
+	it('leaves the chats of a collapsed section out of a range', async () => {
+		localStorage.setItem('sidebar-collapsed-sections', JSON.stringify(['section:tasks:snoozed']));
+		mocks.params = { chatId: 'snoozed-2' };
+		mocks.tasks = [
+			{ ...TASK, chatId: 'a', title: 'Chat A' },
+			{ ...TASK, chatId: 'snoozed-1', title: 'Snoozed 1', status: 'snoozed' },
+			{ ...TASK, chatId: 'snoozed-2', title: 'Snoozed 2', status: 'snoozed' },
+		];
+		await renderTasks();
+
+		fireEvent.click(rowOf('Chat A'), { metaKey: true });
+		fireEvent.click(rowOf('Snoozed 2'), { shiftKey: true });
+		fireEvent.click(within(selectionToolbar()).getByRole('button', { name: 'Settle' }));
+
+		await waitFor(() => expect(mocks.updateTask).toHaveBeenCalledTimes(2));
+		expect(mocks.updateTask.mock.calls.map(([input]) => input.chatId)).toEqual(['a', 'snoozed-2']);
 	});
 
 	it.each([
@@ -135,6 +155,10 @@ async function renderTasks() {
 	);
 	await screen.findByText('Chat A');
 	await act(async () => {});
+}
+
+function selectionToolbar() {
+	return screen.getByRole('toolbar', { name: 'Selected chats' });
 }
 
 function rowOf(title: string) {

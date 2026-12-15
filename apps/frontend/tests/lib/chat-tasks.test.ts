@@ -11,6 +11,7 @@ import {
 	getSnoozeOptions,
 	getVisibleTasks,
 	groupTasksByStatus,
+	keepSelectableChats,
 	toggleTaskSelection,
 	toSidebarTask,
 } from '@/lib/chat-tasks';
@@ -80,16 +81,50 @@ describe('canSettleTask', () => {
 });
 
 describe('getSelectableChatIds', () => {
-	it('keeps the settleable chats in sidebar order', () => {
-		const groups = groupTasksByStatus([
-			{ ...TASK, chatId: 'snoozed', status: 'snoozed' },
-			{ ...TASK, chatId: 'settled', status: 'settled' },
-			{ ...TASK, chatId: 'working', status: 'working' },
-			{ ...TASK, chatId: 'draft', status: 'draft' },
-			{ ...TASK, chatId: 'waiting', status: 'waiting' },
-		]);
+	const groups = groupTasksByStatus([
+		{ ...TASK, chatId: 'snoozed-1', status: 'snoozed' },
+		{ ...TASK, chatId: 'settled', status: 'settled' },
+		{ ...TASK, chatId: 'working', status: 'working' },
+		{ ...TASK, chatId: 'draft', status: 'draft' },
+		{ ...TASK, chatId: 'waiting', status: 'waiting' },
+		{ ...TASK, chatId: 'snoozed-2', status: 'snoozed' },
+	]);
 
-		expect(getSelectableChatIds(groups)).toEqual(['waiting', 'snoozed']);
+	it.each([
+		['keeps the shown settleable chats in sidebar order', [], undefined, ['waiting', 'snoozed-1', 'snoozed-2']],
+		['leaves out the chats of a collapsed section', ['snoozed'], undefined, ['waiting']],
+		['keeps the open chat of a collapsed section', ['snoozed'], 'snoozed-2', ['waiting', 'snoozed-2']],
+		[
+			'keeps the chats of a section without a header',
+			['waiting'],
+			undefined,
+			['waiting', 'snoozed-1', 'snoozed-2'],
+		],
+	])('%s', (_label, collapsedStatuses: string[], openChatId: string | undefined, expected) => {
+		const isSectionOpen = (status: string) => {
+			return !collapsedStatuses.includes(status);
+		};
+
+		expect(getSelectableChatIds(groups, { isSectionOpen, openChatId })).toEqual(expected);
+	});
+});
+
+describe('keepSelectableChats', () => {
+	it.each([
+		['drops a chat that can no longer be selected', ['a', 'b'], 'a', ['a', 'c'], ['a'], 'a'],
+		['drops an anchor that can no longer be selected', ['a'], 'b', ['a'], ['a'], null],
+		['drops every chat when none can be selected', ['a', 'b'], 'b', ['c'], [], null],
+	])('%s', (_label, selected, anchorChatId, selectable, expectedChatIds, expectedAnchor) => {
+		const kept = keepSelectableChats({ chatIds: new Set(selected), anchorChatId }, selectable);
+
+		expect([...kept.chatIds]).toEqual(expectedChatIds);
+		expect(kept.anchorChatId).toBe(expectedAnchor);
+	});
+
+	it('returns the same selection when every chat can still be selected', () => {
+		const selection = { chatIds: new Set(['a']), anchorChatId: 'a' };
+
+		expect(keepSelectableChats(selection, ['a', 'b'])).toBe(selection);
 	});
 });
 
