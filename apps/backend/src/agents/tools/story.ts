@@ -28,7 +28,12 @@ import { getQueryResult } from '../../services/query-result.service';
 import { describeSemanticLayerCached } from '../../services/semantic-layer.service';
 import { acquireStoryEditLock, StoryEditLockedError } from '../../services/story-edit-lock.service';
 import { checkClassicStoryData, checkCustomStoryRender, getStoryRefreshErrors } from '../../services/story-errors';
-import { describeBlockedStoryImages, findBlockedStoryImageSources } from '../../services/story-image';
+import {
+	describeBlockedStoryImages,
+	describeUnknownStoryAttachments,
+	findBlockedStoryImageSources,
+	findStoryAttachmentsToLink,
+} from '../../services/story-image';
 import { customStoryAuthoringError, isCustomStoriesEnabled } from '../../services/story-mount';
 import { copyQueriesToStoryChat } from '../../services/story-question';
 import {
@@ -585,21 +590,32 @@ async function publishCustomStory(existingStory: DBStory, context: ToolContext):
 			);
 		}
 
+		const contents = draft.map((file) => file.content);
 		const queryData = await draftQueryResults(existingStory.id, draft, context);
 		const blockedImages = await findBlockedStoryImageSources(
 			context.projectId,
-			draft.map((file) => file.content),
+			contents,
 			queryData,
 		);
 		if (blockedImages.length > 0) {
 			return fail(existingStory.slug, blockedImagesError(existingStory.slug, blockedImages), published);
 		}
+		const attachments = await findStoryAttachmentsToLink(existingStory.id, context.chatId, contents);
+		if (attachments.unknownSources.length > 0) {
+			return fail(
+				existingStory.slug,
+				`Story "${existingStory.slug}" was not published. ${describeUnknownStoryAttachments(attachments.unknownSources)}`,
+				published,
+			);
+		}
 
 		await carryOverDataTableFormatting(existingStory.id, draft, context.chatId);
-		const result = await publishCustomStoryDraft(existingStory, context, {
-			source: 'assistant',
-			...agentProvenance(context),
-		});
+		const result = await publishCustomStoryDraft(
+			existingStory,
+			context,
+			{ source: 'assistant', ...agentProvenance(context) },
+			attachments.imageIds,
+		);
 		if (!result.ok) {
 			return {
 				...fail(

@@ -6,6 +6,7 @@ import * as storyQueries from '../queries/story.queries';
 import type { StoryFileInput } from '../queries/story-file.queries';
 import * as storyFileQueries from '../queries/story-file.queries';
 import * as storyFolderQueries from '../queries/story-folder.queries';
+import * as storyImageQueries from '../queries/story-image.queries';
 import { formatStoryFiles } from '../utils/story-file-format';
 import { normalizeStoryFilePath } from '../utils/story-file-path';
 import { extractStoryNarratives } from '../utils/story-kit-narratives';
@@ -82,6 +83,7 @@ export async function publishCustomStoryDraft(
 	story: DBStory,
 	owner: StoryOwner,
 	version: { source: DBStoryVersion['source'] } & VersionProvenance,
+	imageIds: string[] = [],
 ): Promise<CustomStoryPublishResult> {
 	const draft = await storyFileQueries.listDraftFiles(story.id);
 	const previousVersion = await storyQueries.getLatestVersionByStoryId(story.id);
@@ -97,6 +99,7 @@ export async function publishCustomStoryDraft(
 		if (!storyFileQueries.hasSameFiles(yield* storyFileQueries.listDraftFilesSteps(story.id), draft)) {
 			throw new Error('The draft changed while it was being built. Publish again.');
 		}
+		yield* storyImageQueries.linkStoryImagesSteps(story.id, imageIds);
 		const cut = yield* storyFileQueries.cutVersionFromDraftSteps({
 			storyId: story.id,
 			action: 'publish',
