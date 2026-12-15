@@ -1076,11 +1076,14 @@ export const isAssistantMessageInProject = async (messageId: string, projectId: 
 	return Boolean(result);
 };
 
-export const getChatBySlackThread = async (threadId: string): Promise<{ id: string; title: string } | null> => {
+export const getChatBySlackThread = async (
+	threadId: string,
+	projectId: string,
+): Promise<{ id: string; title: string } | null> => {
 	const result = await db
 		.select({ id: s.chat.id, title: s.chat.title })
 		.from(s.chat)
-		.where(eq(s.chat.slackThreadId, threadId))
+		.where(and(eq(s.chat.slackThreadId, threadId), eq(s.chat.projectId, projectId)))
 		.limit(1)
 		.execute();
 	return result.at(0) || null;

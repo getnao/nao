@@ -72,6 +72,11 @@ import { isProjectSetupComplete } from '../services/project-readiness.service';
 import { listShareableMembers } from '../services/project-sharing.service';
 import { assertNoProjectSyncWritingFiles, startProjectSync } from '../services/project-sync.service';
 import { slackService } from '../services/slack';
+import {
+	disconnectSlackWorkspace,
+	isSlackOAuthConfigured,
+	withSlackConnectionLock,
+} from '../services/slack-oauth.service';
 import { isSourceAllowedByOperator, readableSourcesFromSettings } from '../services/source-reader';
 import { resolveDefaultDatabaseId } from '../services/sql-query-tag.service';
 import { listAvailableTranscribeModels as getAvailableTranscribeModels } from '../services/transcribe.service';
@@ -741,13 +746,15 @@ export const projectRoutes = {
 
 	getSlackConfig: projectProtectedProcedure.query(async ({ ctx }) => {
 		if (!ctx.project) {
-			return { projectConfig: null, webhookUrl: '' };
+			return { projectConfig: null, webhookUrl: '', oauthInstallUrl: '' };
 		}
 
 		const config = await slackConfigQueries.getProjectSlackConfig(ctx.project.id);
 
 		const projectConfig = config
 			? {
+					isOAuth: config.isOAuth,
+					hasManualConfig: config.hasManualConfig,
 					botTokenPreview: config.botToken.slice(0, 4) + '...' + config.botToken.slice(-4),
 					signingSecretPreview: config.signingSecret
 						? config.signingSecret.slice(0, 4) + '...' + config.signingSecret.slice(-4)
@@ -766,9 +773,12 @@ export const projectRoutes = {
 			: null;
 
 		const baseUrl = env.BETTER_AUTH_URL || 'http://localhost:3000';
+		const oauthInstallUrl = new URL('/api/slack/oauth/install', baseUrl);
+		oauthInstallUrl.searchParams.set('projectId', ctx.project.id);
 		return {
 			projectConfig,
 			webhookUrl: `${baseUrl}/api/webhooks/slack/${ctx.project.id}`,
+			oauthInstallUrl: isSlackOAuthConfigured() ? oauthInstallUrl.toString() : '',
 		};
 	}),
 
@@ -794,15 +804,24 @@ export const projectRoutes = {
 				),
 		)
 		.mutation(async ({ ctx, input }) => {
-			const config = await slackConfigQueries.upsertProjectSlackConfig({
-				projectId: ctx.project.id,
-				botToken: input.botToken,
-				signingSecret: input.signingSecret,
-				appToken: input.appToken,
-				transportMode: input.transportMode,
-				modelProvider: input.modelProvider,
-				modelId: input.modelId,
-				llmConfigId: input.llmConfigId,
+			const config = await withSlackConnectionLock(ctx.project.id, async () => {
+				const existingConfig = await slackConfigQueries.getProjectSlackConfig(ctx.project.id);
+				if (existingConfig?.isOAuth) {
+					throw new TRPCError({
+						code: 'CONFLICT',
+						message: 'Disconnect the OAuth Slack connection before saving manual credentials.',
+					});
+				}
+				return slackConfigQueries.upsertProjectSlackConfig({
+					projectId: ctx.project.id,
+					botToken: input.botToken,
+					signingSecret: input.signingSecret,
+					appToken: input.appToken,
+					transportMode: input.transportMode,
+					modelProvider: input.modelProvider,
+					modelId: input.modelId,
+					llmConfigId: input.llmConfigId,
+				});
 			});
 
 			posthog.capture(ctx.user.id, PostHogEvent.SlackConfigured, {
@@ -873,8 +892,15 @@ export const projectRoutes = {
 		}),
 
 	deleteSlackConfig: adminProtectedProcedure.mutation(async ({ ctx }) => {
-		await slackConfigQueries.deleteProjectSlackConfig(ctx.project.id);
+		const disconnectedOAuth = await disconnectSlackWorkspace(ctx.project.id);
+		if (!disconnectedOAuth) {
+			await slackConfigQueries.deleteProjectSlackConfig(ctx.project.id);
+		}
 		await slackService.stopProject(ctx.project.id);
+		if (disconnectedOAuth) {
+			const manualConfig = await slackConfigQueries.getProjectSlackConfig(ctx.project.id);
+			await slackService.syncProjectSocketMode(manualConfig, ctx.project.id);
+		}
 		return { success: true };
 	}),
 

@@ -31,6 +31,7 @@ export function SlackConfigSection({ isAdmin, onCancelSetup }: SlackConfigSectio
 
 	const projectConfig = slackConfig.data?.projectConfig;
 	const webhookUrl = slackConfig.data?.webhookUrl ?? '';
+	const oauthInstallUrl = slackConfig.data?.oauthInstallUrl;
 	const transportMode = projectConfig?.transportMode ?? 'webhook';
 	const replyMode = projectConfig?.replyMode ?? 'thread';
 	const dmThreadsEnabled = projectConfig?.dmThreadsEnabled ?? false;
@@ -73,9 +74,10 @@ export function SlackConfigSection({ isAdmin, onCancelSetup }: SlackConfigSectio
 		setIsEditing(false);
 	};
 
-	const handleDelete = async () => {
-		await deleteSlackConfig.mutateAsync();
-		queryClient.removeQueries(trpc.project.getSlackConfig.queryOptions());
+	const handleDelete = () => {
+		deleteSlackConfig.mutate(undefined, {
+			onSuccess: () => queryClient.removeQueries(trpc.project.getSlackConfig.queryOptions()),
+		});
 	};
 
 	const handleCancel = () => {
@@ -183,7 +185,9 @@ export function SlackConfigSection({ isAdmin, onCancelSetup }: SlackConfigSectio
 		return (
 			<SlackForm
 				webhookUrl={webhookUrl}
+				oauthInstallUrl={oauthInstallUrl}
 				hasProjectConfig={!!projectConfig}
+				hasManualConfig={projectConfig?.hasManualConfig ?? false}
 				onSubmit={handleSubmit}
 				onCancel={handleCancel}
 				isPending={upsertSlackConfig.isPending}
@@ -250,6 +254,13 @@ export function SlackConfigSection({ isAdmin, onCancelSetup }: SlackConfigSectio
 						</Button>
 					</div>
 				</div>
+				<FormError
+					error={
+						deleteSlackConfig.error
+							? `Could not disconnect Slack: ${deleteSlackConfig.error.message}`
+							: undefined
+					}
+				/>
 			</SettingsCard>
 
 			{transportMode === 'webhook' && webhookUrl && (

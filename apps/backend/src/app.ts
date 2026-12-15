@@ -88,6 +88,7 @@ import { mcpOAuthRoutes } from './routes/mcp-oauth';
 import { notificationUnsubscribeRoutes } from './routes/notification-unsubscribe';
 import { onboardingContextFileRoutes } from './routes/onboarding-context-files';
 import { slackRoutes } from './routes/slack';
+import { slackOAuthRoutes } from './routes/slack-oauth';
 import { ssoRoutes } from './routes/sso';
 import { storyThumbnailRoutes } from './routes/story-thumbnail';
 import { stripeWebhookRoutes } from './routes/stripe-webhook';
@@ -311,6 +312,10 @@ app.register(ssoRoutes, {
 
 app.register(slackRoutes, {
 	prefix: '/api/webhooks/slack',
+});
+
+app.register(slackOAuthRoutes, {
+	prefix: '/api/slack/oauth',
 });
 
 app.register(teamsRoutes, {

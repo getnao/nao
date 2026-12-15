@@ -533,7 +533,7 @@ export class ProjectSlackBot {
 			if (message.isMention || !shouldReplyToSlackThreadMessage(this._config.replyMode, message)) {
 				return;
 			}
-			const existingChat = await chatQueries.getChatBySlackThread(thread.id);
+			const existingChat = await chatQueries.getChatBySlackThread(thread.id, this.projectId);
 			if (!existingChat) {
 				return;
 			}
@@ -549,7 +549,7 @@ export class ProjectSlackBot {
 				activeStream.agent?.stop();
 				return;
 			}
-			const existingChat = await chatQueries.getChatBySlackThread(threadId);
+			const existingChat = await chatQueries.getChatBySlackThread(threadId, this.projectId);
 			if (existingChat && this._stopActiveAgent(existingChat.id)) {
 				return;
 			}
@@ -588,7 +588,7 @@ export class ProjectSlackBot {
 				return;
 			}
 
-			const chat = await chatQueries.getChatBySlackThread(threadId);
+			const chat = await chatQueries.getChatBySlackThread(threadId, this.projectId);
 			if (!chat) {
 				throw new Error(`Chat for thread ${threadId} not found.`);
 			}
@@ -1188,7 +1188,7 @@ export class ProjectSlackBot {
 
 	private async _saveOrUpdateUserMessage(ctx: ConversationContext, fetchUnseenMessages: boolean): Promise<void> {
 		const text = ctx.userMessage.text;
-		const existingChat = await chatQueries.getChatBySlackThread(ctx.thread.id);
+		const existingChat = await chatQueries.getChatBySlackThread(ctx.thread.id, this.projectId);
 		const unseenMessages = fetchUnseenMessages
 			? await this._getUnseenSlackMessages(ctx.thread.id, ctx.userMessage.id, Boolean(existingChat))
 			: null;
@@ -1856,7 +1856,7 @@ export class ProjectSlackBot {
 	}
 
 	private async _getLastAssistantMessageId(threadId: string): Promise<string | null> {
-		const chat = await chatQueries.getChatBySlackThread(threadId);
+		const chat = await chatQueries.getChatBySlackThread(threadId, this.projectId);
 		if (!chat) {
 			return null;
 		}
