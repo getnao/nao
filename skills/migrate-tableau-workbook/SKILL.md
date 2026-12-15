@@ -82,25 +82,25 @@ nao migrate tableau "<workbook-name>" --project "<project-name>" --output "<new-
 ```
 
 3. If the user requested one dashboard, add `--dashboard "<dashboard-name>"`. The CLI then exports assets, controls, and mappings only for that dashboard.
-4. Read the generated JSON file. Require `version` to be `"1"` and `success` to be `true`; otherwise stop and report its `errors`. Use `workbook.dashboards` for dashboard composition, `workbook.worksheet_visualizations` for parsed visualization metadata including Tableau marks, shelves, encodings, colors, and formatting, `interactions.controls` for normalized visible controls, `interactions.worksheet_mappings` for each worksheet's explicit `effective_filter_ids` and control mappings, and `worksheet_assets` for exported CSV and image paths.
+4. Read the generated JSON file. Require `version` to be `"1"` and `success` to be `true`; otherwise stop and report its `errors`. Use `workbook.dashboards` for dashboard composition, `workbook.worksheet_visualizations` for parsed visualization metadata including Tableau marks, shelves, encodings, colors, and formatting, `workbook.calculated_fields` for extracted calculated-field captions and raw Tableau formulas, `workbook.custom_sql` for extracted custom SQL text, `interactions.parameters` for parameter domains, defaults, allowed values or ranges, and target worksheets, `interactions.controls` for normalized visible controls, `interactions.worksheet_mappings` for each worksheet's explicit `effective_filter_ids` and control mappings, and `worksheet_assets` for exported CSV and image paths.
 5. Require each migrated worksheet asset to have `success: true`, `data_path`, and `image_path`. Skip a failed worksheet and report its exact `errors`; do not fall back to Tableau MCP or guessed metadata.
 6. Keep the migration JSON and `assets_directory` until validation is complete, then delete both. They are temporary derived artifacts, not user deliverables.
 
-| Tableau                           | nao                                                           |
-| --------------------------------- | ------------------------------------------------------------- |
-| Workbook                          | One story                                                     |
-| Dashboard                         | Story tab                                                     |
-| Worksheet not used by a dashboard | Story tab                                                     |
-| One requested worksheet or view   | Matching chart directly in chat                               |
-| Worksheet inside a story          | Matching chart; table only for a source text table/crosstab   |
-| Published or embedded data source | Query against the verified shared database                    |
-| Visible dashboard filter control  | Story filter when supported by the parser                     |
-| Hidden worksheet filter           | Query constraint only; never a story control                  |
-| Parameter with allowed values     | Single-select control when its query behavior is reproducible |
-| Free-form or range parameter      | Unsupported without a matching native story control           |
-| Calculated field                  | SQL expression or documented metric                           |
-| Marks card                        | Chart type and series encoding                                |
-| Set, group, or bin                | SQL expression or lookup                                      |
+| Tableau                           | nao                                                                        |
+| --------------------------------- | -------------------------------------------------------------------------- |
+| Workbook                          | One story                                                                  |
+| Dashboard                         | Story tab                                                                  |
+| Worksheet not used by a dashboard | Story tab                                                                  |
+| One requested worksheet or view   | Matching chart directly in chat                                            |
+| Worksheet inside a story          | Matching chart; table only for a source text table/crosstab                |
+| Published or embedded data source | Query against the verified shared database                                 |
+| Visible dashboard filter control  | Story filter when supported by the parser                                  |
+| Hidden worksheet filter           | Query constraint only; never a story control                               |
+| Parameter with allowed values     | Single-select control when its query behavior is reproducible              |
+| Free-form or range parameter      | Unsupported without a matching native story control                        |
+| Calculated field                  | Verified SQL expression or documented metric; raw formula is metadata only |
+| Marks card                        | Chart type and series encoding                                             |
+| Set, group, or bin                | SQL expression or lookup                                                   |
 
 Use only the `dashboards[].worksheets` lists the workbook parser returns for dashboard membership. During a whole-workbook migration, treat `skipped_worksheets` as standalone worksheet tabs; when there are no dashboards, this includes every worksheet. Do not put those worksheets inside a dashboard tab. If an unplaced worksheet has no successful `worksheet_assets` entry, skip it and report the exact asset error instead of guessing or substituting another view. For a request scoped to one dashboard, ignore `skipped_worksheets`. The parser extracts explicit categorical filters and parameter definitions, but a control is reproducible only when the available data can implement its Tableau behavior.
 
@@ -125,7 +125,7 @@ Prepare the requested worksheet for chart delivery, or each unique worksheet sel
 
 Before delivery, compare each database query with the corresponding Tableau CSV using the same fixed and default filter state. If tables, joins, columns, totals, or dimensions cannot be matched, skip the affected worksheet or control and report the mismatch instead of substituting unrelated project data.
 
-Until richer Tableau definition extractors exist, do not claim that calculated fields, context filters, LOD expressions, sets, groups, bins, marks, or formatting were reproduced from XML. Claim a parameter was reproduced only when its extracted definition, allowed values, target worksheets, and query behavior are all preserved. Preserve what can be verified from exported data and images, and list the rest as unsupported or approximated.
+Calculated-field formulas, custom SQL, and parameter definitions are extracted as source metadata only. Never execute extracted custom SQL or translate a Tableau formula into SQL automatically. Claim a calculated field was reproduced only when an equivalent database expression or documented metric is independently verified against the Tableau export. Claim a parameter was reproduced only when its extracted definition, allowed values or range, default, target worksheets, and query behavior are all preserved. Do not claim that context filters, LOD expressions, sets, groups, bins, marks, or formatting were reproduced from XML. Preserve what can be verified from exported data and images, and list the rest as unsupported or approximated.
 
 ### 5. Deliver one worksheet
 

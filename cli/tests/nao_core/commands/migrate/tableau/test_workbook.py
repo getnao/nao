@@ -114,6 +114,112 @@ def test_parse_workbook_identifies_hidden_worksheet_windows() -> None:
     assert workbook["hidden_worksheets"] == ["Hidden"]
 
 
+def test_parse_workbook_extracts_calculated_fields_and_custom_sql() -> None:
+    workbook = parse_workbook(
+        b"""
+        <workbook>
+          <datasources>
+            <datasource name="sales" caption="Sales Warehouse">
+              <connection server="secret.example.com" username="secret-user">
+                <relation name="Orders Query" type="text"><![CDATA[SELECT *
+FROM orders
+WHERE amount < 100 AND status = 'A & B']]></relation>
+              </connection>
+              <column
+                name="[Calculation_1]"
+                caption="Profit Status"
+                datatype="string"
+                role="dimension"
+              >
+                <calculation
+                  class="tableau"
+                  formula="IF [Profit] &lt; 0 THEN &quot;Loss &amp; Risk&quot; END"
+                />
+              </column>
+              <column
+                name="[Parameters].[Top N]"
+                caption="Top N"
+                datatype="integer"
+                param-domain-type="list"
+                value="10"
+              >
+                <calculation class="tableau" formula="10" />
+              </column>
+            </datasource>
+          </datasources>
+          <worksheets>
+            <worksheet name="Sales">
+              <datasource-dependencies datasource="sales">
+                <column name="[Calculation_1]">
+                  <calculation
+                    class="tableau"
+                    formula="IF [Profit] &lt; 0 THEN &quot;Loss &amp; Risk&quot; END"
+                  />
+                </column>
+              </datasource-dependencies>
+            </worksheet>
+          </worksheets>
+        </workbook>
+        """
+    )
+
+    assert workbook["calculated_fields"] == [
+        {
+            "field": "[Calculation_1]",
+            "caption": "Profit Status",
+            "formula": 'IF [Profit] < 0 THEN "Loss & Risk" END',
+            "data_type": "string",
+            "role": "dimension",
+            "data_source": "sales",
+        }
+    ]
+    assert workbook["custom_sql"] == [
+        {
+            "data_source": "sales",
+            "name": "Orders Query",
+            "sql": "SELECT *\nFROM orders\nWHERE amount < 100 AND status = 'A & B'",
+        }
+    ]
+    assert "secret.example.com" not in str(workbook["custom_sql"])
+    assert "secret-user" not in str(workbook["custom_sql"])
+
+
+def test_parse_workbook_preserves_conflicting_calculated_field_formulas() -> None:
+    workbook = parse_workbook(
+        b"""
+        <workbook>
+          <datasources>
+            <datasource name="sales">
+              <column name="[Calculation_1]" caption="Profit">
+                <calculation class="tableau" formula="[Sales] - [Cost]" />
+              </column>
+            </datasource>
+          </datasources>
+          <worksheets>
+            <worksheet name="Sales">
+              <datasource-dependencies datasource="sales">
+                <column name="[Calculation_1]">
+                  <calculation class="tableau" formula="[Sales]" />
+                </column>
+              </datasource-dependencies>
+            </worksheet>
+          </worksheets>
+        </workbook>
+        """
+    )
+
+    calculated_fields = cast(list[dict[str, object]], workbook["calculated_fields"])
+    assert [field["formula"] for field in calculated_fields] == [
+        "[Sales] - [Cost]",
+        "[Sales]",
+    ]
+    warnings = cast(list[str], workbook["warnings"])
+    assert warnings[-1] == (
+        "Calculated field [Calculation_1] in data source sales has 2 conflicting formulas; "
+        "all definitions were preserved."
+    )
+
+
 def test_unhide_worksheets_rewrites_packaged_definition_and_preserves_extract() -> None:
     package = BytesIO()
     with ZipFile(package, "w") as archive:

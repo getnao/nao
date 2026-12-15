@@ -135,15 +135,25 @@ def extract_parameters(
             continue
 
         calculation = next(iter(elements_named(column, "calculation")), None)
+        allowed_range_element = next(iter(elements_named(column, "range")), None)
         caption = attribute(column, "caption") or field_display_name(field)
         data_type = attribute(column, "datatype")
         current_value = clean_value(attribute(column, "value") or attribute(calculation, "formula"))
+        domain_type = attribute(column, "param-domain-type")
         allowed_values = [
             value
             for member in elements_named(column, "member")
             if "value" in member.attrib
             if (value := clean_value(attribute(member, "value")))
         ]
+        allowed_range = compact(
+            {
+                "minimum": clean_value(attribute(allowed_range_element, "min")) or None,
+                "maximum": clean_value(attribute(allowed_range_element, "max")) or None,
+                "step_size": clean_value(attribute(allowed_range_element, "granularity")) or None,
+                "period_type": attribute(allowed_range_element, "period-type") or None,
+            }
+        )
         target_worksheets = [
             attribute(worksheet, "name")
             for worksheet in worksheets
@@ -157,13 +167,16 @@ def extract_parameters(
                 "field": field,
                 "caption": caption or None,
                 "data_type": data_type or None,
+                "domain_type": domain_type or None,
                 "current_value": current_value or None,
+                "default_value": current_value or None,
                 "allowed_values": unique(
                     [
                         *cast(list[str], existing.get("allowed_values", [])),
                         *allowed_values,
                     ]
                 ),
+                "allowed_range": allowed_range or existing.get("allowed_range"),
                 "target_worksheets": unique(
                     [
                         *cast(list[str], existing.get("target_worksheets", [])),

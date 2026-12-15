@@ -168,6 +168,75 @@ def test_parse_filters_keeps_fields_with_distinct_separators() -> None:
     assert mappings[0]["effective_filter_ids"] == [control["id"] for control in parsed_controls]
 
 
+def test_parse_filters_extracts_parameter_defaults_and_domains() -> None:
+    workbook = b"""
+    <workbook>
+      <datasources>
+        <datasource name="Parameters">
+          <column
+            name="[Parameters].[Top N]"
+            caption="Top N"
+            datatype="integer"
+            param-domain-type="list"
+          >
+            <calculation class="tableau" formula="10" />
+            <members>
+              <member value="5" />
+              <member value="10" />
+              <member value="20" />
+            </members>
+          </column>
+          <column
+            name="[Parameters].[Threshold]"
+            caption="Threshold"
+            datatype="integer"
+            param-domain-type="range"
+            value="25"
+          >
+            <calculation class="tableau" formula="25" />
+            <range min="0" max="100" granularity="5" period-type="numbers" />
+          </column>
+        </datasource>
+      </datasources>
+      <worksheets>
+        <worksheet name="Overview">
+          <column-instance column="[Parameters].[Top N]" />
+          <column-instance column="[Parameters].[Threshold]" />
+        </worksheet>
+      </worksheets>
+    </workbook>
+    """
+
+    assert parse_filters(workbook)["parameters"] == [
+        {
+            "field": "[Parameters].[Top N]",
+            "caption": "Top N",
+            "data_type": "integer",
+            "domain_type": "list",
+            "current_value": "10",
+            "default_value": "10",
+            "allowed_values": ["5", "10", "20"],
+            "target_worksheets": ["Overview"],
+        },
+        {
+            "field": "[Parameters].[Threshold]",
+            "caption": "Threshold",
+            "data_type": "integer",
+            "domain_type": "range",
+            "current_value": "25",
+            "default_value": "25",
+            "allowed_values": [],
+            "allowed_range": {
+                "minimum": "0",
+                "maximum": "100",
+                "step_size": "5",
+                "period_type": "numbers",
+            },
+            "target_worksheets": ["Overview"],
+        },
+    ]
+
+
 def test_control_identifier_includes_control_type() -> None:
     filter_id = control_identifier("filter", "123 Overview", "[sales].[none:Region:nk]")
     parameter_id = control_identifier("parameter", "123 Overview", "[sales].[none:Region:nk]")
