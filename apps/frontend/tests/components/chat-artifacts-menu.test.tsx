@@ -22,6 +22,16 @@ const mocks = vi.hoisted(() => ({
 	messages: [] as UIMessage[],
 	openSidePanel: vi.fn(),
 	revealToolCall: vi.fn(),
+	isReadonly: false,
+	savedStories: [] as { storySlug: string; title: string }[],
+}));
+
+vi.mock('@tanstack/react-query', () => ({
+	useQuery: ({ enabled }: { enabled: boolean }) => ({ data: enabled ? mocks.savedStories : undefined }),
+}));
+
+vi.mock('@/main', () => ({
+	trpc: { story: { listStories: { queryOptions: () => ({ queryKey: ['stories'] }) } } },
 }));
 
 vi.mock('@tanstack/react-router', () => ({
@@ -63,6 +73,7 @@ vi.mock('@/components/ui/chat-input-context-window-ring', () => ({
 
 vi.mock('@/contexts/agent.provider', () => ({
 	useAgentMessagesSelector: (selector: (messages: UIMessage[]) => unknown) => selector(mocks.messages),
+	useAgentActions: () => ({ isReadonly: mocks.isReadonly }),
 }));
 
 vi.mock('@/contexts/side-panel', () => ({
@@ -152,6 +163,8 @@ describe('ChatArtifactsMenu', () => {
 		mocks.messages = [user('u1', filePart), assistant('a1', storyPart, queryPart)];
 		mocks.openSidePanel.mockReset();
 		mocks.setSections.mockReset();
+		mocks.isReadonly = false;
+		mocks.savedStories = [];
 	});
 	afterEach(() => {
 		cleanup();
@@ -188,6 +201,28 @@ describe('ChatArtifactsMenu', () => {
 		fireEvent.click(screen.getByText('Revenue'));
 		expect(mocks.openSidePanel).toHaveBeenCalledWith(expect.anything(), 'revenue');
 		expect(screen.queryByText('Stories')).toBeNull();
+	});
+
+	it.each([
+		[
+			'lists a story saved to the chat without a tool call, such as a kept inline page',
+			false,
+			['Revenue', 'Waterfall'],
+		],
+		['leaves the saved stories out of a chat it only reads', true, ['Revenue']],
+	])('%s', (_, isReadonly, titles) => {
+		mocks.isReadonly = isReadonly;
+		mocks.savedStories = [
+			{ storySlug: 'revenue', title: 'Revenue' },
+			{ storySlug: 'waterfall', title: 'Waterfall' },
+		];
+		mocks.sections = ['stories'];
+		renderMenu(NARROW_COLUMN);
+
+		fireEvent.click(screen.getByRole('button', { name: `Overview (${titles.length})` }));
+
+		expect(titles.every((title) => screen.queryByText(title))).toBe(true);
+		expect(screen.queryByText('Waterfall') !== null).toBe(!isReadonly);
 	});
 
 	it('reveals the tool call of the query it lists', () => {

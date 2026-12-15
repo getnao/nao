@@ -1,5 +1,5 @@
 import { AtSign, ChevronDown, Layers, Table2 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
 import type { ChatPanelSection } from '@nao/shared/types';
 import type { TightestBudget } from '@/hooks/use-tightest-budget';
@@ -18,9 +18,10 @@ import { ContextWindowBar } from '@/components/ui/chat-input-context-window-ring
 import { SearchField } from '@/components/ui/search-field';
 import { UsageBar } from '@/components/ui/usage-bar';
 import StoryIcon from '@/components/ui/story-icon';
-import { useAgentMessagesSelector } from '@/contexts/agent.provider';
+import { useAgentActions, useAgentMessagesSelector } from '@/contexts/agent.provider';
 import { useSidePanelActions } from '@/contexts/side-panel';
 import { useChatContextUsage } from '@/hooks/use-chat-context-usage';
+import { useChatStories } from '@/hooks/use-chat-stories';
 import { useOpenMentionedStory, useMentionedStories } from '@/hooks/use-mentioned-stories';
 import { useTightestBudget } from '@/hooks/use-tightest-budget';
 import { useToolCallDensity } from '@/hooks/use-tool-call-density';
@@ -61,7 +62,10 @@ interface ChatArtifactsMenuProps {
 export function ChatArtifactsMenu({ chatId, chatColumn, panelClassName, labelClassName }: ChatArtifactsMenuProps) {
 	const sections = useVisibleSections();
 	const { open: openSidePanel } = useSidePanelActions();
-	const artifacts = useAgentMessagesSelector(collectChatArtifacts, areChatArtifactsEqual);
+	const messageArtifacts = useAgentMessagesSelector(collectChatArtifacts, areChatArtifactsEqual);
+	const { isReadonly } = useAgentActions();
+	const stories = useChatStories(chatId, messageArtifacts.stories, !isReadonly);
+	const artifacts = useMemo(() => ({ ...messageArtifacts, stories }), [messageArtifacts, stories]);
 	const { contextUsage } = useChatContextUsage();
 	const mentionedStories = useMentionedStories(chatId, artifacts.mentionedStories);
 	const openMentionedStory = useOpenMentionedStory(useOpenStoryInSidePanel());
