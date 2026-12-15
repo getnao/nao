@@ -1766,6 +1766,21 @@ export const storyQuery = pgTable(
 	(t) => [primaryKey({ columns: [t.storyId, t.queryId] })],
 );
 
+/** Chat images a custom story shows: whoever can open the story reads these, and no other chat image. */
+export const storyImage = pgTable(
+	'story_image',
+	{
+		storyId: text('story_id')
+			.notNull()
+			.references(() => story.id, { onDelete: 'cascade' }),
+		imageId: text('image_id')
+			.notNull()
+			.references(() => messageImage.id, { onDelete: 'cascade' }),
+		createdAt: timestamp('created_at').defaultNow().notNull(),
+	},
+	(t) => [primaryKey({ columns: [t.storyId, t.imageId] })],
+);
+
 export const storyViewerDataCache = pgTable(
 	'story_viewer_data_cache',
 	{
