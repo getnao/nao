@@ -1,4 +1,4 @@
-import { documentMediaType, type ImageUploadData } from '@nao/shared/attachments';
+import { buildImageUrl, documentMediaType, type ImageUploadData } from '@nao/shared/attachments';
 import type { UserRole } from '@nao/shared/types';
 import { Effect } from 'effect';
 
@@ -17,7 +17,6 @@ import { AgentRequest, AgentRequestUserMessage, MessageSource, UIMessagePart } f
 import { createChatTitle } from '../utils/ai';
 import { fromPromise, runInBackground } from '../utils/effect-runtime';
 import { HandlerError } from '../utils/error';
-import { buildImageUrl } from '../utils/image';
 import { logger } from '../utils/logger';
 import { isStoragePath, toStorageRelativePath, toStorageVirtualPath } from '../utils/tools';
 
