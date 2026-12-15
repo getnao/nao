@@ -6,6 +6,7 @@ from nao_core.commands.test.summary import (
     summarize,
     summarize_by_model,
     summarize_pass_metrics,
+    summarize_trends,
     with_model_summaries,
 )
 
@@ -133,6 +134,30 @@ def test_with_model_summaries_keeps_existing_summaries():
     data = {"results": [run("openai:gpt-4.1", True)], "by_model": [{"model": "kept"}]}
 
     assert with_model_summaries(data)["by_model"] == [{"model": "kept"}]
+
+
+def test_summarize_trends_orders_runs_oldest_first_overall_per_model_and_per_test():
+    newest = {
+        "timestamp": "2026-12-02T10:00:00",
+        "results": [run("openai:gpt-4.1", True, name="orders", tokens=300)],
+    }
+    oldest = {
+        "timestamp": "2026-12-01T10:00:00",
+        "results": [
+            run("openai:gpt-4.1", True, name="orders", strict_passed=False, tokens=100),
+            run("anthropic:claude-sonnet-4-5", False, name="revenue", tokens=200),
+        ],
+    }
+    empty = {"timestamp": "2026-12-03T10:00:00", "results": []}
+
+    trends = summarize_trends([empty, newest, oldest])
+
+    assert [(p["total"], p["pass_rate"], p["strict_pass_rate"], p["avg_tokens"]) for p in trends["overall"]] == [
+        (2, 50.0, 0.0, 150),
+        (1, 100.0, 100.0, 300),
+    ]
+    assert [p["pass_rate"] for p in trends["by_model"]["openai:gpt-4.1"]] == [100.0, 100.0]
+    assert [p["timestamp"] for p in trends["by_test"]["revenue"]] == ["2026-12-01T10:00:00"]
 
 
 def test_pass_metrics_partial_group():

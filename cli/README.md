@@ -331,7 +331,7 @@ A schedule runs at most once an hour.
 nao test server
 ```
 
-Starts a local web server to explore test results in a browser UI showing pass/fail status, token usage, cost, and detailed data comparisons.
+Starts a local web server to explore test results in a browser UI showing pass/fail status, token usage, cost, and detailed data comparisons. Its Trends view charts the pass rate, strict match rate and average tokens of every saved run over time, overall, per model or per test.
 
 Options:
 

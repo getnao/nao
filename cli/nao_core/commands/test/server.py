@@ -13,7 +13,7 @@ from nao_core.text_files import read_text
 from nao_core.ui import UI
 
 from .case import resolve_output_dir
-from .summary import with_model_summaries
+from .summary import summarize_trends, with_model_summaries
 
 # Default port for the server
 DEFAULT_PORT = 8765
@@ -29,6 +29,8 @@ def get_html_template() -> str:
     <title>nao Test Results</title>
     <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
     <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+    <script src="https://unpkg.com/prop-types@15.8.1/prop-types.min.js" crossorigin></script>
+    <script src="https://unpkg.com/recharts@2.15.4/umd/Recharts.js" crossorigin></script>
     <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
     <style>
         * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -110,6 +112,9 @@ def get_html_template() -> str:
         .tool-call-section:last-child { margin-bottom: 0; }
         .tool-call-label { font-size: 0.75rem; color: #888; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 0.5rem; }
         .tool-call-details pre { margin: 0; max-height: 300px; overflow: auto; }
+        .header-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; }
+        .chart-card { background: #1a1a1a; border: 1px solid #333; border-radius: 8px; padding: 1rem 0.5rem 0.5rem; }
+        .chart-tooltip { background: #252525; border: 1px solid #444; border-radius: 6px; padding: 0.5rem 0.75rem; font-size: 0.8125rem; }
     </style>
 </head>
 <body>
@@ -123,6 +128,7 @@ def get_html_template() -> str:
             const [data, setData] = useState(null);
             const [selectedResult, setSelectedResult] = useState(null);
             const [activeTab, setActiveTab] = useState('actual');
+            const [view, setView] = useState('results');
 
             useEffect(() => {
                 fetch('/api/files')
@@ -149,16 +155,26 @@ def get_html_template() -> str:
                 <div className="container">
                     <header>
                         <h1>nao <span>Test Results</span></h1>
-                        <div className="file-select">
-                            <label>Result file:</label>
-                            <select value={selectedFile} onChange={e => setSelectedFile(e.target.value)}>
-                                <option value="">Select a file...</option>
-                                {files.map(f => <option key={f} value={f}>{f}</option>)}
-                            </select>
+                        <div className="header-controls">
+                            <div className="tabs" role="tablist" style={{ marginBottom: 0 }}>
+                                <button role="tab" aria-selected={view === 'results'} className={'tab ' + (view === 'results' ? 'active' : '')} onClick={() => setView('results')}>Results</button>
+                                <button role="tab" aria-selected={view === 'trends'} className={'tab ' + (view === 'trends' ? 'active' : '')} onClick={() => setView('trends')}>Trends</button>
+                            </div>
+                            {view === 'results' && (
+                                <div className="file-select">
+                                    <label>Result file:</label>
+                                    <select value={selectedFile} onChange={e => setSelectedFile(e.target.value)}>
+                                        <option value="">Select a file...</option>
+                                        {files.map(f => <option key={f} value={f}>{f}</option>)}
+                                    </select>
+                                </div>
+                            )}
                         </div>
                     </header>
 
-                    {!data ? (
+                    {view === 'trends' ? (
+                        <Trends />
+                    ) : !data ? (
                         <div className="empty-state">
                             <h2>No results loaded</h2>
                             <p>Select a result file from the dropdown above to view test results.</p>
@@ -231,6 +247,104 @@ def get_html_template() -> str:
                         <RunTable results={visibleResults} onSelect={onSelect} />
                     </div>
                 </>
+            );
+        }
+
+        const TREND_SCOPES = [
+            { id: 'overall', label: 'Overall' },
+            { id: 'by_model', label: 'Per model' },
+            { id: 'by_test', label: 'Per test' },
+        ];
+        const ACCURACY_LINES = [
+            { key: 'pass_rate', name: 'Pass rate', color: '#22c55e' },
+            { key: 'strict_pass_rate', name: 'Strict match rate', color: '#60a5fa' },
+        ];
+        const TOKEN_LINES = [{ key: 'avg_tokens', name: 'Avg tokens per run', color: '#eab308' }];
+
+        function Trends() {
+            const [trends, setTrends] = useState(null);
+            const [scope, setScope] = useState('overall');
+            const [selectedKey, setSelectedKey] = useState('');
+
+            useEffect(() => {
+                fetch('/api/trends')
+                    .then(r => r.json())
+                    .then(setTrends)
+                    .catch(console.error);
+            }, []);
+
+            if (!trends) return null;
+
+            const keys = scope === 'overall' ? [] : Object.keys(trends[scope]).sort();
+            const activeKey = keys.includes(selectedKey) ? selectedKey : keys[0];
+            const points = scope === 'overall' ? trends.overall : trends[scope][activeKey] || [];
+
+            return (
+                <>
+                    <div className="filters">
+                        {TREND_SCOPES.map(s => (
+                            <button key={s.id} className={'chip' + (scope === s.id ? ' active' : '')} onClick={() => setScope(s.id)}>{s.label}</button>
+                        ))}
+                        {keys.length > 0 && (
+                            <select aria-label={scope === 'by_model' ? 'Model' : 'Test'} value={activeKey} onChange={e => setSelectedKey(e.target.value)}>
+                                {keys.map(k => <option key={k} value={k}>{k}</option>)}
+                            </select>
+                        )}
+                    </div>
+
+                    {points.length < 2 ? (
+                        <div className="empty-state">
+                            <h2>Not enough runs yet</h2>
+                            <p>Trends show once at least two saved runs include this selection.</p>
+                        </div>
+                    ) : (
+                        <>
+                            <div className="section">
+                                <h2 className="section-title">Accuracy</h2>
+                                <TrendChart points={points} lines={ACCURACY_LINES} domain={[0, 100]} format={v => v + '%'} />
+                            </div>
+                            <div className="section">
+                                <h2 className="section-title">Tokens</h2>
+                                <TrendChart points={points} lines={TOKEN_LINES} domain={[0, 'auto']} format={v => v.toLocaleString()} />
+                            </div>
+                        </>
+                    )}
+                </>
+            );
+        }
+
+        function TrendChart({ points, lines, domain, format }) {
+            const { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend } = Recharts;
+            const data = points.map(p => ({ ...p, label: new Date(p.timestamp).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) }));
+
+            return (
+                <div className="chart-card">
+                    <ResponsiveContainer width="100%" height={260}>
+                        <LineChart data={data} margin={{ top: 8, right: 16, bottom: 0, left: 8 }}>
+                            <CartesianGrid stroke="#333" strokeDasharray="3 3" />
+                            <XAxis dataKey="label" stroke="#888" tick={{ fontSize: 12 }} minTickGap={24} />
+                            <YAxis stroke="#888" tick={{ fontSize: 12 }} domain={domain} tickFormatter={format} />
+                            <Tooltip content={<TrendTooltip format={format} />} />
+                            <Legend />
+                            {lines.map(l => (
+                                <Line key={l.key} type="monotone" dataKey={l.key} name={l.name} stroke={l.color} dot={{ r: 3 }} isAnimationActive={false} />
+                            ))}
+                        </LineChart>
+                    </ResponsiveContainer>
+                </div>
+            );
+        }
+
+        function TrendTooltip({ active, payload, label, format }) {
+            if (!active || !payload || payload.length === 0) return null;
+            return (
+                <div className="chart-tooltip">
+                    <div>{label}</div>
+                    {payload.map(item => (
+                        <div key={item.dataKey} style={{ color: item.color }}>{item.name}: {format(item.value)}</div>
+                    ))}
+                    <div className="text-muted">Based on {payload[0].payload.total} run(s)</div>
+                </div>
             );
         }
 
@@ -566,6 +680,8 @@ class TestResultsHandler(http.server.BaseHTTPRequestHandler):
         elif self.path.startswith("/api/results/"):
             filename = self.path[len("/api/results/") :]
             self.serve_result_file(filename)
+        elif self.path == "/api/trends":
+            self.send_json_response(summarize_trends(self.read_result_files()))
         else:
             self.send_error(404, "Not Found")
 
@@ -575,6 +691,16 @@ class TestResultsHandler(http.server.BaseHTTPRequestHandler):
             return []
         files = sorted(self.outputs_dir.glob("results_*.json"), reverse=True)
         return [f.name for f in files]
+
+    def read_result_files(self) -> list[dict]:
+        """Every readable result file; one that is not valid JSON is left out of the trends."""
+        result_files = []
+        for filename in self.get_result_files():
+            try:
+                result_files.append(json.loads(read_text(self.outputs_dir / filename)))
+            except (OSError, ValueError):
+                continue
+        return result_files
 
     def serve_result_file(self, filename: str):
         """Serve a specific result file."""
