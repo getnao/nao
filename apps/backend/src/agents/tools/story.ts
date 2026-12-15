@@ -592,11 +592,7 @@ async function publishCustomStory(existingStory: DBStory, context: ToolContext):
 
 		const contents = draft.map((file) => file.content);
 		const queryData = await draftQueryResults(existingStory.id, draft, context);
-		const blockedImages = await findBlockedStoryImageSources(
-			context.projectId,
-			contents,
-			queryData,
-		);
+		const blockedImages = await findBlockedStoryImageSources(context.projectId, contents, queryData);
 		if (blockedImages.length > 0) {
 			return fail(existingStory.slug, blockedImagesError(existingStory.slug, blockedImages), published);
 		}
