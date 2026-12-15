@@ -9,6 +9,7 @@ import { staticRoot } from './static-root';
 import { delay, isolateStoryPage, STORY_DOCUMENT_URL, waitForStoryReady } from './story-headless-page';
 
 const RENDER_SETTLE_MS = 1_800;
+const RESIZE_SETTLE_MS = 150;
 const MAX_REPORTED_ERRORS = 5;
 const MAX_REPORTED_ERROR_LENGTH = 200;
 const BLOCK_ERROR_SELECTOR = '.nao-block__state--error';
@@ -23,7 +24,17 @@ export interface StoryScreenshot {
 	runtimeErrors: string[];
 	blockErrors: string[];
 	contentHeight: number;
+	/** The page at each of the capture's `measuredWidths`. */
+	measures: PageMeasure[];
 	image: Buffer;
+}
+
+type StoryRenderHealth = Pick<StoryScreenshot, 'ready' | 'blank' | 'runtimeErrors' | 'blockErrors'>;
+
+export interface PageMeasure {
+	width: number;
+	height: number;
+	overflows: boolean;
 }
 
 /** `maxHeight` captures the whole page, past the viewport, up to that height. */
@@ -31,6 +42,7 @@ export interface StoryScreenshotCapture {
 	type: 'png' | 'jpeg';
 	quality?: number;
 	maxHeight?: number;
+	measuredWidths?: number[];
 }
 
 interface PageContent {
@@ -66,27 +78,45 @@ export async function renderStoryScreenshot(
 			frameSelector: STORY_FRAME_SELECTOR,
 			scansWholePage: capture.maxHeight !== undefined,
 		});
+		const image = Buffer.from(
+			await page.screenshot(screenshotOptions(capture, viewport.width, content.contentHeight)),
+		);
 		return {
 			ready,
 			blank: content.blank,
 			runtimeErrors: [...new Set([...pageErrors, ...content.storyErrors])].slice(0, MAX_REPORTED_ERRORS),
 			blockErrors: content.blockErrors,
 			contentHeight: content.contentHeight,
-			image: Buffer.from(
-				await page.screenshot(screenshotOptions(capture, viewport.width, content.contentHeight)),
-			),
+			measures: await measureAtWidths(page, capture.measuredWidths ?? [], viewport.height),
+			image,
 		};
 	} finally {
 		await page.close();
 	}
 }
 
+async function measureAtWidths(page: Page, widths: number[], height: number): Promise<PageMeasure[]> {
+	const measures: PageMeasure[] = [];
+	for (const width of widths) {
+		await page.setViewport({ width, height, deviceScaleFactor: 1 });
+		await delay(RESIZE_SETTLE_MS);
+		measures.push(
+			await page.evaluate(() => ({
+				width: innerWidth,
+				height: Math.ceil(document.documentElement.getBoundingClientRect().height),
+				overflows: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+			})),
+		);
+	}
+	return measures;
+}
+
 /** A story that never mounted, threw at runtime, rendered nothing or shows block errors is not worth a thumbnail. */
-export function isBrokenRender(screenshot: Omit<StoryScreenshot, 'image'>): boolean {
+export function isBrokenRender(screenshot: StoryRenderHealth): boolean {
 	return describeBrokenRender(screenshot).length > 0;
 }
 
-export function describeBrokenRender(screenshot: Omit<StoryScreenshot, 'image'>): string[] {
+export function describeBrokenRender(screenshot: StoryRenderHealth): string[] {
 	return [
 		...(screenshot.ready ? [] : ['The story did not finish loading.']),
 		...(screenshot.blank ? ['The first screen is blank.'] : []),

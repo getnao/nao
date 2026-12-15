@@ -135,6 +135,21 @@ describe.skipIf(!isChromeAvailable)('rendering a story screenshot', () => {
 		},
 	);
 
+	it('measures the page at each requested width', async () => {
+		const screenshot = await renderStoryScreenshot(
+			readyPage(`<style>div { height: 250px; min-width: 400px } @media (max-width: 500px) { div { height: 300px } }</style>
+				<div>content</div>`),
+			{ width: 696, height: 200 },
+			[],
+			{ type: 'jpeg', maxHeight: 900, measuredWidths: [320, 696] },
+		);
+
+		expect(screenshot.measures).toEqual([
+			{ width: 320, height: 300, overflows: true },
+			{ width: 696, height: 250, overflows: false },
+		]);
+	});
+
 	it('is broken when the app never finishes mounting', { timeout: 60_000 }, async () => {
 		const screenshot = await renderStoryScreenshot('<html><body><p>loading</p></body></html>', VIEWPORT, []);
 

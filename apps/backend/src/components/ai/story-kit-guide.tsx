@@ -9,8 +9,10 @@ import type { ReactElement } from 'react';
 
 import { Bold, List, ListItem, renderToMarkdown } from '../../lib/markdown';
 
-export function renderStoryKitGuide(): string {
-	return renderToMarkdown(<List>{storyKitGuideItems()}</List>);
+/** `topics` keeps only the items with these keys, for a page that is not a saved story. */
+export function renderStoryKitGuide(topics?: string[]): string {
+	const items = storyKitGuideItems().filter((item) => !topics || topics.includes(String(item.key)));
+	return renderToMarkdown(<List>{items}</List>);
 }
 
 /** How to write a custom story with @nao/story-kit, shared by the agent prompt and the MCP authoring tools. */
@@ -140,9 +142,13 @@ export function storyKitGuideItems(): ReactElement[] {
 			<Bold>{'<Block kind="..." queryId="..." title="...">'}</Bold> (the queryId it reads, so users can view its
 			SQL) with <Bold>{'<div className="nao-chart">'}</Bold>, <Bold>seriesColor(i)</Bold> and a plain Recharts{' '}
 			<Bold>{'<Tooltip />'}</Bold> (already themed; format values with{' '}
-			<Bold>{'formatter={(value) => formatNumber(value, { format })}'}</Bold>). <Bold>useQueryData(queryId)</Bold>{' '}
-			returns <Bold>data: null</Bold> until <Bold>status</Bold> is "success", then the array of rows — guard
-			before reading it.
+			<Bold>{'formatter={(value) => formatNumber(value, { format })}'}</Bold>, or pass your own{' '}
+			<Bold>{'<TooltipCard title rows={{ name: value }} />'}</Bold> as its <Bold>content</Bold>). For marks made
+			of plain elements, such as heatmap cells, wrap each one in{' '}
+			<Bold>{'<MarkTooltip title rows={{ name: value }}><div ... /></MarkTooltip>'}</Bold>: it places itself, so
+			never write or position a tooltip yourself. <Bold>useQueryData(queryId)</Bold> returns{' '}
+			<Bold>data: null</Bold> until <Bold>status</Bold> is "success", then the array of rows — guard before
+			reading it.
 		</ListItem>,
 		<ListItem key='filters'>
 			<Bold>Filters: pick where they apply.</Bold> Filter rows already loaded in the browser (useMemo over{' '}

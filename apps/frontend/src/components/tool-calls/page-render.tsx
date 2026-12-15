@@ -22,7 +22,7 @@ export const PageRenderToolCall = ({ toolPart }: ToolCallComponentProps<'page_re
 	const conversationChatId = useChatId();
 	const chatId = conversationChatId ?? sidePanel.chatId;
 	const title = toolPart.input?.title ?? 'Page';
-	const { app, code } = toolPart.output ?? {};
+	const { app, code, heights } = toolPart.output ?? {};
 	const errors = toolPart.output?.errors ?? (toolPart.errorText ? [toolPart.errorText] : []);
 
 	if (errors.length > 0) {
@@ -40,17 +40,16 @@ export const PageRenderToolCall = ({ toolPart }: ToolCallComponentProps<'page_re
 	const canSave = Boolean(code && conversationChatId && !sidePanel.isReadonlyMode);
 
 	return (
-		<div className='my-2'>
-			<div className='flex items-center gap-1'>
-				<span className='min-w-0 flex-1 truncate text-xs text-muted-foreground'>{title}</span>
+		<div className='group/page relative my-4'>
+			<div className='absolute right-0 bottom-full z-10 flex rounded-md bg-background opacity-0 transition-opacity duration-150 group-hover/page:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100'>
 				{canSave && <SaveAsStoryButton chatId={chatId} title={title} code={code!} />}
 				<SimpleTooltip content='Open in side panel'>
-					<Button variant='ghost-muted' size='icon-sm' aria-label='Open in side panel' onClick={expand}>
-						<Maximize2 className='size-3.5' />
+					<Button variant='ghost-muted' size='icon-xs' aria-label='Open in side panel' onClick={expand}>
+						<Maximize2 className='size-3' />
 					</Button>
 				</SimpleTooltip>
 			</div>
-			<InlinePageFrame app={app} chatId={chatId} title={title} fitContent />
+			<InlinePageFrame app={app} chatId={chatId} title={title} heights={heights} fitContent />
 		</div>
 	);
 };
@@ -73,13 +72,13 @@ function SaveAsStoryButton({ chatId, title, code }: { chatId: string; title: str
 		<SimpleTooltip content={save.error?.message ?? 'Save as story'}>
 			<Button
 				variant='ghost-muted'
-				size='icon-sm'
+				size='icon-xs'
 				aria-label='Save as story'
 				disabled={save.isPending}
 				className={save.isError ? 'text-destructive' : undefined}
 				onClick={() => save.mutate({ chatId, title, code })}
 			>
-				<BookmarkPlus className='size-3.5' />
+				<BookmarkPlus className='size-3' />
 			</Button>
 		</SimpleTooltip>
 	);

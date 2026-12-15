@@ -10,7 +10,7 @@ import { LOCAL_DATABASE_ID } from '@nao/shared/tools';
 import type { SemanticLayerMode } from '@nao/shared/types';
 
 import type { InternalSkill } from '../../agents/skills';
-import { dbtChartsSkill, listInternalSkills, storyKitSkill } from '../../agents/skills';
+import { dbtChartsSkill, inlinePageSkill, listInternalSkills, storyKitSkill } from '../../agents/skills';
 import { Block, Bold, Br, Link, List, ListItem, Location, Span, Title } from '../../lib/markdown';
 import { NAO_INTERNAL_MCP_DESCRIPTION } from '../../services/nao-internal-mcp';
 import type { SandboxSecretDefinition } from '../../services/sandbox-secret.service';
@@ -135,12 +135,14 @@ export function SystemPrompt({
 	const dialectSqlQueryRules = getDialectSqlQueryRules(warehouseConnections);
 	const listedSkills = excludePreloadedSkills(skills, preloadedSkills);
 	const canAuthorCustomStories = customStoriesEnabled && hasTool('story') && hasTool('write');
+	const canShowInlinePages = canAuthorCustomStories && hasTool('page_render');
 	const builtInSkills = excludeShadowedInternalSkills(internalSkills, [
 		...skills,
 		...preloadedSkills,
 		...personalSkills,
 	])
 		.filter((skill) => skill.name !== storyKitSkill.name || canAuthorCustomStories)
+		.filter((skill) => skill.name !== inlinePageSkill.name || canShowInlinePages)
 		.filter((skill) => skill.name !== dbtChartsSkill.name || dbtChartsEnabled);
 
 	return (
@@ -266,7 +268,7 @@ export function SystemPrompt({
 					canLoadSkill={hasTool('load_skill')}
 				/>
 			)}
-			{canAuthorCustomStories && hasTool('page_render') && <InlinePagesBlock />}
+			{canShowInlinePages && <InlinePagesBlock />}
 			{hasStoryLibrary && <ExistingStoriesBlock trustedStories={trustedStories} canGrep={hasTool('grep')} />}
 			{hasTool('execute_sql') && (
 				<LocalDatabaseBlock
@@ -760,15 +762,18 @@ function InlinePagesBlock() {
 			<Title level={2}>Inline Pages</Title>
 			<Span>
 				An inline page is a custom story's app.jsx shown in the conversation with <Bold>page_preview</Bold> then{' '}
-				<Bold>page_render</Bold>, without saving a story. Pick the lightest answer that fits:
+				<Bold>page_render</Bold>, without saving a story. Call <Bold>load_skill</Bold> with{' '}
+				<Bold>{inlinePageSkill.name}</Bold> before the first one: it replaces {storyKitSkill.name}, which is for
+				stories. Pick the lightest answer that fits:
 			</Span>
 			<List>
 				<ListItem>
-					<Bold>display_chart</Bold> for a single chart or table.
+					<Bold>display_chart</Bold> for a single chart or table of a type it has.
 				</ListItem>
 				<ListItem>
-					An <Bold>inline page</Bold> for a one-off answer or a quick exploration that needs more than one
-					visual: KPIs with their breakdown, a side-by-side comparison, a short annotated analysis.
+					An <Bold>inline page</Bold> for a one-off answer or a quick exploration that needs a chart
+					display_chart lacks (waterfall, funnel, heatmap) or more than one visual: KPIs with their breakdown,
+					a side-by-side comparison, a short annotated analysis.
 				</ListItem>
 				<ListItem>
 					A <Bold>story</Bold> when the user asks for one, or wants to keep, share, refresh or come back to

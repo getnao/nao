@@ -7,6 +7,7 @@ import {
 	STORY_CONNECT_MESSAGE,
 	STORY_FORWARDED_KEYS,
 } from '@nao/shared/story-app';
+import { storyThemeStyles } from '@nao/shared/story-document';
 import { hasStoryQueryInputs, storyQueryRequestKey, storySqlRequestKey } from '@nao/shared/story-query-inputs';
 import { randomUUID } from '@nao/shared/utils';
 import { useQueryClient } from '@tanstack/react-query';
@@ -149,7 +150,7 @@ export function CustomStoryFrame({
 
 	const syncThemeOnReady = useEffectEvent(() => {
 		if (theme !== bootTheme) {
-			reply({ type: 'nao-story:theme', theme });
+			reply({ type: 'nao-story:theme', theme, css: storyThemeStyles(theme) });
 		}
 	});
 
@@ -462,7 +463,7 @@ export function CustomStoryFrame({
 
 	useEffect(() => {
 		if (isFrameReadyRef.current) {
-			reply({ type: 'nao-story:theme', theme });
+			reply({ type: 'nao-story:theme', theme, css: storyThemeStyles(theme) });
 		}
 	}, [theme, reply]);
 

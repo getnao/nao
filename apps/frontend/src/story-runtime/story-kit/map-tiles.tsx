@@ -1,13 +1,12 @@
 import { MERCATOR_MAX_LATITUDE } from '@nao/shared/map';
-import { STORY_MAP_TILE_LAYERS } from '@nao/shared/story-map-tiles';
-import { storyThemeMode } from '@nao/shared/story-theme';
 import { useEffect } from 'react';
 import { TileLayer, useMap } from 'react-leaflet';
 import { latLngBounds } from '../leaflet';
-import { useStoryTheme } from './hooks';
+import { useMapTiles } from './hooks';
 import type { StoryMapTileLayer } from '@nao/shared/story-map-tiles';
 
 export type { StoryMapTileLayer as MapTileLayer };
+export { useMapTiles };
 
 const WORLD = latLngBounds([-MERCATOR_MAX_LATITUDE, -180], [MERCATOR_MAX_LATITUDE, 180]);
 const TILE_SIZE = 256;
@@ -17,11 +16,6 @@ export function MapTiles() {
 	const tiles = useMapTiles();
 	useSingleWorld();
 	return <TileLayer {...tiles} noWrap />;
-}
-
-export function useMapTiles(): StoryMapTileLayer {
-	const theme = useStoryTheme();
-	return STORY_MAP_TILE_LAYERS[theme ? storyThemeMode(theme) : 'light'];
 }
 
 function useSingleWorld(): void {

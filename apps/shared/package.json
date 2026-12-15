@@ -20,6 +20,7 @@
 		"./context-editor": "./src/context-editor.ts",
 		"./context-recommendation": "./src/context-recommendation.ts",
 		"./date": "./src/date.ts",
+		"./inline-page": "./src/inline-page.ts",
 		"./keyboard-shortcut": "./src/keyboard-shortcut.ts",
 		"./map": "./src/map.ts",
 		"./sidebar-menu": "./src/sidebar-menu.ts",

@@ -11,7 +11,7 @@ export const InputSchema = z.object({
 		.string()
 		.min(1)
 		.max(200)
-		.describe('Short name of the page, shown above it and kept if it is saved as a story.'),
+		.describe('Short name of the page, kept if it is saved as a story. It is not shown in the conversation.'),
 	preview_id: z.string().describe('The preview_id page_preview returned for the page.'),
 });
 
@@ -22,6 +22,10 @@ export const OutputSchema = z.object({
 		.object({ kind: z.literal('react'), bundle: z.string() })
 		.optional()
 		.describe('The built page; absent when it could not be shown.'),
+	heights: z
+		.array(z.tuple([z.number(), z.number()]))
+		.optional()
+		.describe('Height of the page at a few widths, so the chat reserves its space before it loads.'),
 	code: z.string().optional().describe('The source of the page, kept so it can be saved as a story.'),
 });
 

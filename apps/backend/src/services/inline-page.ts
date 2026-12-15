@@ -1,6 +1,11 @@
+import {
+	INLINE_PAGE_STYLES,
+	INLINE_PAGE_WIDTH,
+	type InlinePageHeights,
+	inlinePageTheme,
+} from '@nao/shared/inline-page';
 import type { StoryApp, StoryQueryResult } from '@nao/shared/story-app';
-import { buildStoryExportDocument, INLINE_PAGE_STYLES } from '@nao/shared/story-document';
-import { DEFAULT_STORY_THEME_PAIR } from '@nao/shared/story-theme';
+import { buildStoryExportDocument } from '@nao/shared/story-document';
 import { type pagePreview, pageRender } from '@nao/shared/tools';
 import { randomUUID } from 'crypto';
 
@@ -9,14 +14,15 @@ import type { ToolContext } from '../types/tools';
 import { themeFontStylesheets } from '../utils/story-headless-page';
 import { generateStorySlug, isValidStorySlug } from '../utils/story-mount';
 import { extractCustomStoryQueryIds } from '../utils/story-query-data';
-import { describeBrokenRender, renderStoryScreenshot } from '../utils/story-screenshot';
+import { describeBrokenRender, type PageMeasure, renderStoryScreenshot } from '../utils/story-screenshot';
 import { loadStandaloneStoryRuntime } from '../utils/story-standalone-runtime';
 import { getActiveThemeForProject } from './custom-story';
 import { createCustomStoryDraft, publishCustomStoryDraft } from './custom-story-authoring';
 import { getQueryResult } from './query-result.service';
 import { buildStoryApp } from './story-app-build';
 
-const PREVIEW_WIDTH = 728;
+/** From a phone to the full width of a reply. */
+const MEASURED_WIDTHS = [320, 440, 560, INLINE_PAGE_WIDTH];
 const PREVIEW_VIEWPORT_HEIGHT = 200;
 const MAX_PREVIEW_HEIGHT = 2_000;
 const PREVIEW_JPEG_QUALITY = 70;
@@ -30,6 +36,7 @@ type InlinePageApp = Extract<StoryApp, { kind: 'react' }>;
 export interface PreviewedPage {
 	app: InlinePageApp;
 	code: string;
+	heights?: InlinePageHeights;
 }
 
 interface KeptPage extends PreviewedPage {
@@ -69,10 +76,11 @@ export async function previewInlinePage(
 	try {
 		const { image, ...render } = await renderPage(build.app, code, context);
 		page.screenshot = withScreenshot ? image.toString('base64') : undefined;
+		page.heights = render.measures.map(({ width, height }) => [width, height]);
 		return {
 			_version: '1',
 			preview_id: previewId,
-			errors: describeBrokenRender(render),
+			errors: [...describeBrokenRender(render), ...describeOverflow(render.measures)],
 			content_height: render.contentHeight,
 		};
 	} catch (error) {
@@ -88,7 +96,7 @@ export async function previewInlinePage(
 /** A page previewed in this chat; another chat cannot show it, even with its id. */
 export function findPreviewedPage(chatId: string, previewId: string): PreviewedPage | null {
 	const page = previewedPages.get(previewId);
-	return page?.chatId === chatId ? { app: page.app, code: page.code } : null;
+	return page?.chatId === chatId ? { app: page.app, code: page.code, heights: page.heights } : null;
 }
 
 /** The screenshot of a preview, while the run that took it goes on. The SDK reads a tool's output more than once a step. */
@@ -155,21 +163,34 @@ function keepPreviewedPage(previewId: string, page: KeptPage): void {
 	previewedPages.set(previewId, page);
 }
 
+function describeOverflow(measures: PageMeasure[]): string[] {
+	const widths = measures.filter(({ overflows }) => overflows).map(({ width }) => `${width}px`);
+	return widths.length > 0
+		? [`The page is wider than the conversation at ${widths.join(', ')}: use fluid widths and let rows wrap.`]
+		: [];
+}
+
 async function renderPage(app: InlinePageApp, code: string, context: ToolContext) {
-	const themePair = (await getActiveThemeForProject(context.projectId)) ?? DEFAULT_STORY_THEME_PAIR;
+	const projectTheme = await getActiveThemeForProject(context.projectId);
+	const theme = inlinePageTheme(projectTheme?.light ?? null, 'light');
 	const document = buildStoryExportDocument({
 		title: 'Preview',
 		app,
 		styles: [INLINE_PAGE_STYLES],
-		theme: themePair.light,
+		theme,
 		runtime: await loadStandaloneStoryRuntime(),
 		data: { queries: await readQueryData(code, context), narratives: {} },
 	});
 	return renderStoryScreenshot(
 		document,
-		{ width: PREVIEW_WIDTH, height: PREVIEW_VIEWPORT_HEIGHT },
-		themeFontStylesheets(themePair),
-		{ type: 'jpeg', quality: PREVIEW_JPEG_QUALITY, maxHeight: MAX_PREVIEW_HEIGHT },
+		{ width: INLINE_PAGE_WIDTH, height: PREVIEW_VIEWPORT_HEIGHT },
+		themeFontStylesheets({ light: theme, dark: theme }),
+		{
+			type: 'jpeg',
+			quality: PREVIEW_JPEG_QUALITY,
+			maxHeight: MAX_PREVIEW_HEIGHT,
+			measuredWidths: MEASURED_WIDTHS,
+		},
 	);
 }
 

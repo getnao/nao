@@ -43,6 +43,10 @@ const CLEAN_RENDER = {
 	runtimeErrors: [],
 	blockErrors: [],
 	contentHeight: 320,
+	measures: [
+		{ width: 320, height: 410, overflows: false },
+		{ width: 696, height: 320, overflows: false },
+	],
 	image: Buffer.from('jpeg'),
 };
 
@@ -81,6 +85,10 @@ describe('previewInlinePage', () => {
 		expect(findPreviewedPage('chat-1', preview_id!)).toEqual({
 			app: { kind: 'react', bundle: expect.any(String) },
 			code: PAGE,
+			heights: [
+				[320, 410],
+				[696, 320],
+			],
 		});
 		expect(findPreviewedPage('chat-2', preview_id!)).toBeNull();
 	});
@@ -110,6 +118,20 @@ describe('previewInlinePage', () => {
 		const output = await previewInlinePage(PAGE, createToolContext(), { withScreenshot: false });
 
 		expect(output.errors).toEqual(['boom']);
+	});
+
+	it('reports the widths at which the page is wider than the conversation', async () => {
+		vi.mocked(renderStoryScreenshot).mockResolvedValue({
+			...CLEAN_RENDER,
+			measures: [
+				{ width: 320, height: 410, overflows: true },
+				{ width: 696, height: 320, overflows: false },
+			],
+		});
+
+		const output = await previewInlinePage(PAGE, createToolContext(), { withScreenshot: false });
+
+		expect(output.errors).toEqual([expect.stringMatching(/wider than the conversation at 320px:/)]);
 	});
 
 	it('lets a page that builds be shown when it cannot be rendered headless', async () => {

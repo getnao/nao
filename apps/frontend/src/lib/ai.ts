@@ -100,7 +100,7 @@ export const isReasoningPart = (part: GroupedMessagePart): part is ReasoningUIPa
 const QUERY_TOOL_NAMES: string[] = ['execute_sql', 'execute_semantic_query'];
 
 /** Visuals that keep the sentence introducing them in the focused density. */
-const CAPTIONED_TOOL_NAMES: string[] = ['display_chart', 'display_map', 'page_render'];
+const CAPTIONED_TOOL_NAMES: string[] = ['display_chart', 'display_map'];
 
 export const isQueryToolPart = (part: GroupedMessagePart): part is UIToolPart => {
 	return isMessagePart(part) && isToolUIPart(part) && QUERY_TOOL_NAMES.includes(getToolName(part));
@@ -246,7 +246,11 @@ export const groupToolCalls = (parts: UIMessagePart[], density: ToolCallDensity 
 		if (isSettledEmptyReasoning(rawPart) || isProgressUpdateShownAsText(rawPart, parts[index + 1])) {
 			continue;
 		}
-		const part = foldsWork(density) ? showCaptionAsText(rawPart, parts[index + 1]) : rawPart;
+		const next = parts[index + 1];
+		if (next && isCleanPagePreview(rawPart)) {
+			continue;
+		}
+		const part = hidePageNote(foldsWork(density) ? showCaptionAsText(rawPart, next) : rawPart, next);
 		if (isPartGroupable(part, density)) {
 			currentGroup.push(part);
 		} else if (
@@ -264,6 +268,23 @@ export const groupToolCalls = (parts: UIMessagePart[], density: ToolCallDensity 
 	flushGroup();
 	const grouped = groupAdjacentStoryQueries(collapseSupersededStoryActions(groupConsecutiveQueries(result)));
 	return foldsWork(density) ? foldWork(grouped) : grouped;
+};
+
+/** The agent's own check of a page: once it passed, the page it leads to is all there is to see. */
+const isCleanPagePreview = (part: UIMessagePart): boolean => {
+	return (
+		part.type === 'tool-page_preview' &&
+		part.state === 'output-available' &&
+		part.output.errors.length === 0 &&
+		!part.output.preview_unavailable
+	);
+};
+
+/** What the agent writes just before it shows a page is about its check ("This renders correctly"), so it reads as work. */
+const hidePageNote = (part: UIMessagePart, next: UIMessagePart | undefined): UIMessagePart => {
+	return part.type === 'text' && next?.type === 'tool-page_render'
+		? { type: 'reasoning', text: part.text, state: 'done' }
+		: part;
 };
 
 const foldsWork = (density: ToolCallDensity): boolean => {

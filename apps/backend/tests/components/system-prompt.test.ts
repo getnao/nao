@@ -342,6 +342,15 @@ describe('SystemPrompt saved files rules', () => {
 		expect(markdown).not.toContain('useStoryState("key", initial)');
 	});
 
+	it.each([
+		{ toolNames: ['story', 'write', 'load_skill', 'page_preview', 'page_render'], listed: true },
+		{ toolNames: ['story', 'write', 'load_skill'], listed: false },
+	])('lists the inline-page skill only with the tools that show a page: $listed', ({ toolNames, listed }) => {
+		const markdown = renderToMarkdown(SystemPrompt({ toolNames, options: { customStoriesEnabled: true } }));
+		expect(markdown.includes('- **inline-page** — ')).toBe(listed);
+		expect(markdown.includes('**load_skill** with **inline-page**')).toBe(listed);
+	});
+
 	it('does not list the story-kit skill when the run cannot author custom stories', () => {
 		const markdown = renderToMarkdown(SystemPrompt({}));
 		expect(markdown).toContain('Built-in Skills');
