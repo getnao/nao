@@ -278,6 +278,7 @@ function testDefinition(hash: string) {
 		path: 'revenue.yml',
 		name: 'revenue',
 		prompt: 'What is the revenue?',
+		hint: null,
 		sql: 'select 100 as total',
 		databaseId: null,
 		assertions: [],

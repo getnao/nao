@@ -21,6 +21,7 @@ class TestCase:
     prompt: str
     file_path: Path
     checks: list[dict[str, Any]]
+    hint: str | None = None
 
     @property
     def reference_sql(self) -> str | None:
@@ -76,6 +77,7 @@ def discover_tests(
             name=test["name"],
             prompt=test["prompt"],
             checks=test["checks"],
+            hint=test.get("hint"),
             file_path=files_by_path[test["path"]],
         )
         for test in validated["tests"]

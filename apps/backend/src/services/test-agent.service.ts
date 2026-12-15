@@ -1,8 +1,10 @@
 import { generateText, Output } from 'ai';
 import { z } from 'zod/v4';
 
-import { testRunAgent } from '../agents/profiles/test-run';
+import { hintedTestRunAgent, testRunAgent } from '../agents/profiles/test-run';
+import type { AgentProfile } from '../agents/profiles/types';
 import { llmTelemetry } from '../agents/telemetry';
+import * as chatQueries from '../queries/chat.queries';
 import type { UIMessage } from '../types/chat';
 import type { ModelCosts } from '../types/llm';
 import type { TestModel, TestSourceQuery } from '../types/test-run';
@@ -10,7 +12,7 @@ import type { QueryResult } from '../types/tools';
 import { convertToTokenUsage } from '../utils/ai';
 import { computeProjectModelCost } from '../utils/llm';
 import { getErrorMessage } from '../utils/utils';
-import { AgentChat, AgentRunResult, AgentService } from './agent';
+import { AgentChat, AgentRunResult, AgentService, combineAgentRuns } from './agent';
 import { runSqlOverQueryResults } from './duckdb.service';
 import { buildVerificationMessages } from './test-agent-verification';
 
@@ -32,8 +34,20 @@ export interface ToolCallResult {
 	error?: string;
 }
 
+interface ChatTestOptions {
+	billingAccessVerifiedProjectId?: string;
+	abortSignal?: AbortSignal;
+	contextFolder?: string;
+	hint?: string | null;
+}
+
 /** Attempts allowed for the verification query, so a broken one can be repaired once. */
 const MAX_VERIFICATION_ATTEMPTS = 2;
+
+/** Replies to clarifying questions per attempt, so an agent that keeps asking cannot loop forever. */
+const MAX_CLARIFICATION_REPLIES = 3;
+
+export const UNKNOWN_CLARIFICATION_REPLY = "I don't know";
 
 const verificationSchema = z.object({
 	sql: z
@@ -72,6 +86,7 @@ export class TestAgentService extends AgentService {
 		prompt: string,
 		model: TestModel,
 		costs?: ModelCosts,
+		hint?: string | null,
 	): Promise<AgentRunResult> {
 		const userMessage = TestAgentService._buildUserMessage(prompt);
 
@@ -86,25 +101,50 @@ export class TestAgentService extends AgentService {
 		};
 
 		const { reasoningEffort, ...modelSelection } = model;
-		const agent = await this.create(tempChat, modelSelection, testRunAgent, {
+		const agent = await this.create(tempChat, modelSelection, testRunProfile(hint), {
 			attributeUsageToChat: false,
 			...(reasoningEffort && { inferenceOverrides: { reasoningEffort } }),
 		});
-		return agent.generate([userMessage], { costs });
+		return agent.generate([userMessage], { costs, replyTo: clarificationReplier(hint) });
 	}
 
 	/**
 	 * Run a test prompt in a persisted chat, so the attempt can be replayed like any conversation.
-	 * The chat must already hold the user message.
+	 * The chat must already hold the user message. The replies to clarifying questions are saved to it too.
 	 */
 	async runTestInChat(
 		chat: AgentChat,
 		messages: UIMessage[],
 		model: TestModel,
-		options: { billingAccessVerifiedProjectId?: string; abortSignal?: AbortSignal; contextFolder?: string } = {},
+		options: ChatTestOptions = {},
+	): Promise<AgentRunResult> {
+		const replyTo = clarificationReplier(options.hint);
+		let turn = await this._runChatTurn(chat, messages, model, options);
+		const turns = [turn];
+		let reply = replyTo(turn);
+		while (reply && !options.abortSignal?.aborted) {
+			await chatQueries.upsertMessage({
+				role: 'user',
+				parts: [{ type: 'text', text: reply }],
+				chatId: chat.id,
+				senderUserId: chat.userId,
+				source: 'test',
+			});
+			turn = await this._runChatTurn(chat, await chatQueries.getChatMessages(chat.id), model, options);
+			turns.push({ ...turn, responseMessages: [{ role: 'user', content: reply }, ...turn.responseMessages] });
+			reply = replyTo(turn);
+		}
+		return combineAgentRuns(turns);
+	}
+
+	private async _runChatTurn(
+		chat: AgentChat,
+		messages: UIMessage[],
+		model: TestModel,
+		options: ChatTestOptions,
 	): Promise<AgentRunResult> {
 		const { reasoningEffort, ...modelSelection } = model;
-		const agent = await this.create(chat, modelSelection, testRunAgent, {
+		const agent = await this.create(chat, modelSelection, testRunProfile(options.hint), {
 			billingAccessVerifiedProjectId: options.billingAccessVerifiedProjectId,
 			contextFolder: options.contextFolder,
 			...(reasoningEffort && { inferenceOverrides: { reasoningEffort } }),
@@ -262,6 +302,37 @@ Return a corrected DuckDB query, or set sql to null if the tables cannot answer 
 
 // Singleton instance of the test agent service
 export const testAgentService = new TestAgentService();
+
+/** How many clarifying questions reached the user during an attempt. */
+export function countClarifications(result: Pick<AgentRunResult, 'steps'>): number {
+	return result.steps.filter(asksForClarification).length;
+}
+
+function testRunProfile(hint: string | null | undefined): AgentProfile {
+	return hint ? hintedTestRunAgent : testRunAgent;
+}
+
+/** Answers the first clarifying question with the hint, and the next ones with "I don't know". */
+function clarificationReplier(hint: string | null | undefined): (turn: AgentRunResult) => string | null {
+	let replies = 0;
+	return (turn) => {
+		const lastStep = turn.steps.at(-1);
+		if (!hint || !lastStep || !asksForClarification(lastStep) || replies >= MAX_CLARIFICATION_REPLIES) {
+			return null;
+		}
+		replies += 1;
+		return replies === 1 ? hint : UNKNOWN_CLARIFICATION_REPLY;
+	};
+}
+
+/** A call that failed validation has no result, and the user never saw it. */
+function asksForClarification(step: AgentRunResult['steps'][number]): boolean {
+	return step.toolCalls.some(
+		(toolCall) =>
+			toolCall.toolName === 'clarification' &&
+			step.toolResults.some((toolResult) => toolResult.toolCallId === toolCall.toolCallId),
+	);
+}
 
 /** The queries of the chat whose result tables the verification SQL names, in the order they ran. */
 export function findSourceQueries(sql: string, queryResults: ReadonlyMap<string, QueryResult>): TestSourceQuery[] {

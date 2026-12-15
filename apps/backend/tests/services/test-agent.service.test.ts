@@ -2,14 +2,33 @@ import { createAmazonBedrock } from '@ai-sdk/amazon-bedrock';
 import type { LlmSelectedModel } from '@nao/shared/types';
 import { generateText, type ModelMessage, Output, stepCountIs, tool } from 'ai';
 import { MockLanguageModelV3 } from 'ai/test';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
+import { hintedTestRunAgent, testRunAgent } from '../../src/agents/profiles/test-run';
+import type { AgentProfile } from '../../src/agents/profiles/types';
 import type { ProviderModelResult } from '../../src/agents/providers';
-import type { AgentRunResult } from '../../src/services/agent';
-import { findSourceQueries, TestAgentService } from '../../src/services/test-agent.service';
+import type { AgentManager, AgentRunResult } from '../../src/services/agent';
+import {
+	countClarifications,
+	findSourceQueries,
+	TestAgentService,
+	UNKNOWN_CLARIFICATION_REPLY,
+} from '../../src/services/test-agent.service';
 import { buildVerificationMessages } from '../../src/services/test-agent-verification';
+import type { UIMessage } from '../../src/types/chat';
 import type { QueryResult } from '../../src/types/tools';
+
+const savedChatMessages = vi.hoisted(() => [] as { parts: unknown[]; source?: string }[]);
+
+vi.mock('../../src/queries/chat.queries', async (importOriginal) => ({
+	...(await importOriginal<object>()),
+	upsertMessage: async (message: { parts: unknown[]; source?: string }) => {
+		savedChatMessages.push(message);
+		return { messageId: `message-${savedChatMessages.length}` };
+	},
+	getChatMessages: async () => savedChatMessages,
+}));
 
 const queryResults = new Map<string, QueryResult>([
 	[
@@ -119,6 +138,21 @@ describe('buildVerificationMessages', () => {
 		expect(longResult).toContain('...');
 	});
 
+	it('keeps the user replies to clarifying questions, as the answer depends on them', () => {
+		const messages = buildVerificationMessages(
+			'Active users per day?',
+			[
+				{ role: 'assistant', content: [{ type: 'text', text: 'Which product?' }] },
+				{ role: 'user', content: 'Users of the IDE.' },
+				{ role: 'assistant', content: [{ type: 'text', text: 'Here are the IDE users.' }] },
+			],
+			['users'],
+			queryResults,
+		);
+
+		expect(messages[1].content).toBe('Which product?\n\nUser reply: Users of the IDE.\n\nHere are the IDE users.');
+	});
+
 	it('keeps the assistant turn non-empty when the response holds only reasoning', () => {
 		const messages = buildVerificationMessages(
 			'Q',
@@ -220,6 +254,106 @@ describe('TestAgentService.extractToolCalls', () => {
 		]);
 	});
 });
+
+describe('TestAgentService.runTestInChat', () => {
+	beforeEach(() => {
+		savedChatMessages.length = 0;
+	});
+
+	it.each([
+		{
+			case: 'replies with the hint, then lets the agent answer',
+			hint: 'Users of the IDE.',
+			turns: ['asks', 'answers'] as const,
+			replies: ['Users of the IDE.'],
+		},
+		{
+			case: 'replies "I don\'t know" after the hint, three replies at most',
+			hint: 'Users of the IDE.',
+			turns: ['asks', 'asks', 'asks', 'asks'] as const,
+			replies: ['Users of the IDE.', UNKNOWN_CLARIFICATION_REPLY, UNKNOWN_CLARIFICATION_REPLY],
+		},
+		{
+			case: 'does not reply to a question the user never saw',
+			hint: 'Users of the IDE.',
+			turns: ['asks invalidly'] as const,
+			replies: [],
+		},
+		{ case: 'never replies without a hint', hint: null, turns: ['asks'] as const, replies: [] },
+	])('$case', async ({ hint, turns, replies }) => {
+		const service = new ConversingTestAgentService(turns.map(agentTurn));
+
+		const result = await service.runTestInChat(
+			{ id: 'chat-1', projectId: 'project-1', userId: 'user-1' },
+			[],
+			{ provider: 'openai', modelId: 'gpt-5-mini' },
+			{ hint },
+		);
+
+		expect(savedChatMessages).toEqual(
+			replies.map((text) => expect.objectContaining({ parts: [{ type: 'text', text }], source: 'test' })),
+		);
+		expect(service.profiles).toEqual(turns.map(() => (hint ? hintedTestRunAgent : testRunAgent)));
+		expect(result.text).toBe(turns.at(-1) === 'answers' ? 'Done.' : 'Which product?');
+		expect([...result.queryResults.keys()]).toEqual(turns.map((_, index) => `query_${index + 1}`));
+		expect(result.usage.totalTokens).toBe(10 * turns.length);
+		expect(result.responseMessages.filter((message) => message.role === 'user')).toEqual(
+			replies.map((content) => ({ role: 'user', content })),
+		);
+		expect(countClarifications(result)).toBe(turns.filter((turn) => turn === 'asks').length);
+	});
+});
+
+type AgentTurnKind = 'asks' | 'asks invalidly' | 'answers';
+
+class ConversingTestAgentService extends TestAgentService {
+	profiles: AgentProfile[] = [];
+
+	constructor(private readonly _turns: ((turnNumber: number) => AgentRunResult)[]) {
+		super();
+	}
+
+	override async create(...[, , profile]: Parameters<TestAgentService['create']>): Promise<AgentManager> {
+		this.profiles.push(profile);
+		const turn = this._turns[this.profiles.length - 1](this.profiles.length);
+		return {
+			stop: () => {},
+			streamToCompletion: async (_messages: UIMessage[]) => turn,
+		} as unknown as AgentManager;
+	}
+}
+
+function agentTurn(kind: AgentTurnKind): (turnNumber: number) => AgentRunResult {
+	return (turnNumber) => {
+		const toolCallId = `clarification-${turnNumber}`;
+		return {
+			text: kind === 'answers' ? 'Done.' : 'Which product?',
+			usage: {
+				inputTotalTokens: undefined,
+				inputNoCacheTokens: undefined,
+				inputCacheReadTokens: undefined,
+				inputCacheWriteTokens: undefined,
+				outputTotalTokens: undefined,
+				outputTextTokens: undefined,
+				outputReasoningTokens: undefined,
+				totalTokens: 10,
+			},
+			cost: { totalCost: 0.01 },
+			finishReason: 'stop',
+			durationMs: 5,
+			responseMessages: [{ role: 'assistant', content: 'turn' }],
+			steps: [
+				{
+					toolCalls: kind === 'answers' ? [] : [{ toolName: 'clarification', toolCallId, input: {} }],
+					toolResults: kind === 'asks' ? [{ toolCallId, output: { success: true } }] : [],
+					content: [],
+				},
+			],
+			responseParts: [],
+			queryResults: new Map([[`query_${turnNumber}`, { columns: [], data: [] }]]),
+		};
+	};
+}
 
 class CapturingTestAgentService extends TestAgentService {
 	resolvedModelRequest?: {

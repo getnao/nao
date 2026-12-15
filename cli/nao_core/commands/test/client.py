@@ -88,6 +88,7 @@ class TestResult:
     verification: VerificationResult | None = None
     verdict: TestVerdict | None = None
     model: str | None = None
+    clarifications: int = 0
 
 
 class AgentClientError(Exception):
@@ -174,6 +175,8 @@ class AgentClient:
         """Run a test prompt and return the result, on the default chat model of the app without a provider."""
         session, auth_generation = self._get_session()
         payload: dict[str, Any] = {"prompt": test_case.prompt}
+        if test_case.hint:
+            payload["hint"] = test_case.hint
 
         if provider and model_id:
             payload["model"] = {"provider": provider, "modelId": model_id}
@@ -227,6 +230,7 @@ class AgentClient:
             else None,
             verdict=from_known_fields(TestVerdict, data["verdict"]) if data.get("verdict") else None,
             model=f"{data['model']['provider']}:{data['model']['modelId']}" if data.get("model") else None,
+            clarifications=data.get("clarifications", 0),
         )
 
     def get_reasoning_efforts(self, provider: str, model_id: str, retry_auth: bool = True) -> list[str]:
