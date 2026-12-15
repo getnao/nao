@@ -212,7 +212,7 @@ class AgentClient:
             )
 
         if response.status_code != 200:
-            raise AgentClientError(f"Request failed: {response.status_code} {response.text}")
+            raise AgentClientError(describe_failed_response(response))
 
         data = read_json(response)
         return TestResult(
@@ -250,7 +250,7 @@ class AgentClient:
             raise AgentClientError("This nao server cannot run models at reasoning efforts, update it first.")
 
         if response.status_code != 200:
-            raise AgentClientError(f"Request failed: {response.status_code} {response.text}")
+            raise AgentClientError(describe_failed_response(response))
 
         return read_json(response)["reasoningEfforts"]
 
@@ -280,7 +280,7 @@ class AgentClient:
         if response.status_code == 404:
             raise AgentClientError("This nao server cannot validate test files, update it first.")
         if response.status_code != 200:
-            raise AgentClientError(f"Request failed: {response.status_code} {response.text}")
+            raise AgentClientError(describe_failed_response(response))
         return read_json(response)
 
 
@@ -328,6 +328,16 @@ def send_request(request: Callable[..., requests.Response], url: str, **kwargs: 
         return request(url, **kwargs)
     except requests.RequestException as error:
         raise AgentClientError(f"Request failed: {error}") from error
+
+
+def describe_failed_response(response: requests.Response) -> str:
+    """The nao server explains a failed request in its `error` field, so show that instead of the raw body."""
+    try:
+        body = response.json()
+    except ValueError:
+        body = None
+    error = body.get("error") if isinstance(body, dict) else None
+    return error if isinstance(error, str) else f"Request failed: {response.status_code} {response.text}"
 
 
 def read_json(response: requests.Response) -> Any:

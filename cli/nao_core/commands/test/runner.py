@@ -184,7 +184,7 @@ def run_test(
 
 def errored_result(test_case: TestCase, model: ModelConfig, error: str) -> TestRunResult:
     """One test that cannot finish fails on its own, so the run keeps the results of the others."""
-    UI.error(error)
+    UI.error(f"{os.path.relpath(test_case.file_path)}: {error}")
     return TestRunResult(
         name=test_case.name,
         model=str(model),

@@ -17,7 +17,7 @@ const mocks = vi.hoisted(() => ({
 	createChat: vi.fn(),
 	getChat: vi.fn(),
 	runTestInChat: vi.fn(),
-	evaluateTestAttempt: vi.fn(),
+	runTestAttempt: vi.fn(),
 	resolveDefaultChatModel: vi.fn(),
 	getProjectAvailableModels: vi.fn(),
 	resolveModelInferenceSettings: vi.fn(),
@@ -50,7 +50,7 @@ vi.mock('../../src/queries/chat.queries', () => ({ createChat: mocks.createChat,
 vi.mock('../../src/services/test-agent.service', () => ({
 	testAgentService: { runTestInChat: mocks.runTestInChat },
 }));
-vi.mock('../../src/services/test-evaluation.service', () => ({ evaluateTestAttempt: mocks.evaluateTestAttempt }));
+vi.mock('../../src/services/test-evaluation.service', () => ({ runTestAttempt: mocks.runTestAttempt }));
 vi.mock('../../src/services/mcp', () => ({ mcpService: { initializeMcpState: vi.fn() } }));
 vi.mock('../../src/services/skill', () => ({ skillService: { initializeSkills: vi.fn() } }));
 vi.mock('../../src/services/user-group-llm-access.service', () => ({
@@ -138,7 +138,8 @@ beforeEach(() => {
 		durationMs: 1200,
 		queryResults: new Map(),
 	});
-	mocks.evaluateTestAttempt.mockResolvedValue({
+	mocks.runTestAttempt.mockImplementation(async ({ runAgent }: { runAgent: () => Promise<unknown> }) => ({
+		result: await runAgent(),
 		toolCalls: [{ toolName: 'execute_sql' }],
 		verification: {
 			data: [{ total: 1 }],
@@ -148,7 +149,7 @@ beforeEach(() => {
 			sql: 'select 1',
 		},
 		verdict: { passed: true, message: 'match', comparison: null },
-	});
+	}));
 });
 
 afterEach(() => {
@@ -223,7 +224,7 @@ describe('startTestRun', () => {
 		await vi.waitFor(() => expect(mocks.completeRun).toHaveBeenCalled());
 
 		expect(mocks.runTestInChat.mock.calls.map((call) => call[2])).toEqual([...models]);
-		expect(mocks.evaluateTestAttempt.mock.calls.map((call) => call[0].verificationModel)).toEqual([
+		expect(mocks.runTestAttempt.mock.calls.map((call) => call[0].verificationModel)).toEqual([
 			DEFAULT_MODEL,
 			DEFAULT_MODEL,
 		]);
@@ -236,7 +237,7 @@ describe('startTestRun', () => {
 		await startTestRun({ projectId: 'project-1', userId: 'user-1', models: [model] });
 		await vi.waitFor(() => expect(mocks.completeRun).toHaveBeenCalled());
 
-		expect(mocks.evaluateTestAttempt).toHaveBeenCalledWith(expect.objectContaining({ verificationModel: model }));
+		expect(mocks.runTestAttempt).toHaveBeenCalledWith(expect.objectContaining({ verificationModel: model }));
 	});
 
 	it('lets a single model verify its own answers at the reasoning effort picked for it', async () => {
@@ -251,7 +252,7 @@ describe('startTestRun', () => {
 		});
 		await vi.waitFor(() => expect(mocks.completeRun).toHaveBeenCalled());
 
-		expect(mocks.evaluateTestAttempt).toHaveBeenCalledWith(
+		expect(mocks.runTestAttempt).toHaveBeenCalledWith(
 			expect.objectContaining({ verificationModel: { ...model, reasoningEffort: effort } }),
 		);
 	});
@@ -268,11 +269,12 @@ describe('startTestRun', () => {
 				['query_2', { columns: ['count'], data: [{ count: 3 }] }],
 			]),
 		});
-		mocks.evaluateTestAttempt.mockResolvedValueOnce({
+		mocks.runTestAttempt.mockImplementationOnce(async ({ runAgent }: { runAgent: () => Promise<unknown> }) => ({
+			result: await runAgent(),
 			toolCalls: [{ toolName: 'execute_sql' }],
 			verification: undefined,
 			verdict: { passed: true, message: 'assertions passed', comparison: null },
-		});
+		}));
 
 		await startTestRun({ projectId: 'project-1', userId: 'user-1' });
 		await vi.waitFor(() => expect(mocks.completeRun).toHaveBeenCalled());
@@ -305,7 +307,7 @@ describe('startTestRun', () => {
 		expect(run.models).toEqual(variants);
 		expect(mocks.runTestInChat.mock.calls.map((call) => call[2])).toEqual(variants);
 		expect(mocks.recordResultWhileRunning.mock.calls.map((call) => call[0].reasoningEffort)).toEqual(efforts);
-		expect(mocks.evaluateTestAttempt).toHaveBeenCalledWith(
+		expect(mocks.runTestAttempt).toHaveBeenCalledWith(
 			expect.objectContaining({ verificationModel: DEFAULT_MODEL }),
 		);
 	});
@@ -772,7 +774,10 @@ describe('cancelTestRun', () => {
 		expect(abortSignal?.aborted).toBe(true);
 		finishAttempt();
 		await vi.waitFor(() => expect(mocks.recordResultWhileRunning).toHaveBeenCalled());
-		expect(mocks.evaluateTestAttempt).not.toHaveBeenCalled();
+		expect(mocks.recordResultWhileRunning).toHaveBeenCalledWith(
+			expect.objectContaining({ passed: false, message: expect.stringMatching(/^error: /) }),
+			RUN_CLAIM,
+		);
 	});
 
 	it('aborts the attempts in flight once the heartbeat finds the run cancelled by another replica', async () => {

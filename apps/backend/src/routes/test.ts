@@ -7,7 +7,7 @@ import { noProjectMessage } from '../env';
 import { sessionOrApiKeyAuthMiddleware } from '../middleware/auth';
 import { getUserRoleInProject } from '../queries/project.queries';
 import { testAgentService } from '../services/test-agent.service';
-import { evaluateTestAttempt, type TestAttemptEvaluation } from '../services/test-evaluation.service';
+import { runTestAttempt, type TestAttemptEvaluation } from '../services/test-evaluation.service';
 import { isInvalidTestFile, parseTestContent, testDefinitionToChecks } from '../services/test-suite.service';
 import { getDefaultChatModelForUser } from '../services/user-group-llm-access.service';
 import { activeEffortSchema, customModelCostSchema, llmSelectedModelSchema } from '../types/llm';
@@ -132,12 +132,11 @@ export const testRoutes = async (app: App) => {
 
 			try {
 				const parsedChecks = checks ? testInputFromChecks(checks) : { sql, databaseId, assertions };
-				const result = await testAgentService.runTest(projectId, userId, prompt, model, costs);
-				const { toolCalls, verification, verdict } = await evaluateTestAttempt({
+				const { result, toolCalls, verification, verdict } = await runTestAttempt({
 					projectId,
 					userId,
 					test: { prompt, ...parsedChecks, tolerances: comparison },
-					result,
+					runAgent: () => testAgentService.runTest(projectId, userId, prompt, model, costs),
 					verificationModel: model,
 					costs,
 				});

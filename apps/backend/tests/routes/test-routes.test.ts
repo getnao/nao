@@ -423,6 +423,7 @@ describe('test routes', () => {
 
 			expect(reply.status).toHaveBeenCalledWith(500);
 			expect(reply.send).toHaveBeenCalledWith({ error });
+			expect(mocks.runTest).not.toHaveBeenCalled();
 		},
 	);
 

@@ -41,6 +41,7 @@ from nao_core.commands.test.runner import (
 from nao_core.config.base import NaoConfig
 from nao_core.config.llm import ModelCosts
 from nao_core.config.test import ComparisonConfig, TestConfig, TestModelConfig
+from nao_core.ui import UI
 
 test_runner_module = importlib.import_module("nao_core.commands.test.runner")
 
@@ -494,6 +495,8 @@ def test_run_test_records_reference_sql_without_verification(monkeypatch):
 def test_run_test_records_an_errored_result_instead_of_raising(monkeypatch, error, message):
     client = _stub_client(monkeypatch)
     client.run_test.side_effect = error
+    printed_errors: list[str] = []
+    monkeypatch.setattr(UI, "error", printed_errors.append)
 
     result = run_test(_case("orders"), MODEL)
 
@@ -501,6 +504,7 @@ def test_run_test_records_an_errored_result_instead_of_raising(monkeypatch, erro
     assert result.error == message
     assert result.details is not None
     assert result.details.reference_sql == "select 1"
+    assert printed_errors == [f"tests/orders.yml: {message}"]
 
 
 @pytest.mark.parametrize(
@@ -515,6 +519,27 @@ def test_client_fails_a_dropped_or_timed_out_request_like_an_error_status(monkey
     session.post.side_effect = error
 
     with pytest.raises(AgentClientError, match="Request failed"):
+        client.run_test(_case("orders"))
+
+
+@pytest.mark.parametrize(
+    ("body", "message"),
+    [
+        ({"error": "This test needs a database."}, "^This test needs a database.$"),
+        (requests.JSONDecodeError("Expecting value", "<html>", 0), "^Request failed: 500 <html>$"),
+    ],
+)
+def test_client_shows_the_error_the_server_explains(monkeypatch, body, message):
+    client, session = _client_answering(monkeypatch)
+    response = session.post.return_value
+    response.status_code = 500
+    response.text = "<html>"
+    if isinstance(body, Exception):
+        response.json.side_effect = body
+    else:
+        response.json.return_value = body
+
+    with pytest.raises(AgentClientError, match=message):
         client.run_test(_case("orders"))
 
 
