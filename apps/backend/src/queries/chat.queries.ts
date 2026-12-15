@@ -45,7 +45,13 @@ import {
 	UIMessage,
 	UIMessagePart,
 } from '../types/chat';
-import { applyChatFilters, buildChatGroups, type EnrichedChat, type SourcePlatform } from '../utils/chat-list';
+import {
+	applyChatFilters,
+	buildChatGroups,
+	deriveSourcePlatform,
+	type EnrichedChat,
+	type SourcePlatform,
+} from '../utils/chat-list';
 import { convertDBPartToUIPart, mapUIPartsToDBParts } from '../utils/chat-message-part-mappings';
 import { toContainsLikePattern } from '../utils/like-pattern';
 import { getErrorMessage } from '../utils/utils';
@@ -1707,7 +1713,7 @@ export async function getChatListing(
 
 export type ChatSourcePlatform = { sourcePlatform: SourcePlatform; isAutomationRun: boolean };
 
-/** The join also makes Drizzle qualify `chat.id` inside the source platform's subqueries. */
+/** Only the bot thread sets the platform, since any chat can later be continued through MCP. */
 export async function listChatSourcePlatforms(chatIds: string[]): Promise<Map<string, ChatSourcePlatform>> {
 	if (chatIds.length === 0) {
 		return new Map();
@@ -1715,14 +1721,24 @@ export async function listChatSourcePlatforms(chatIds: string[]): Promise<Map<st
 	const rows = await db
 		.select({
 			chatId: s.chat.id,
-			sourcePlatform: sourcePlatformExpr,
+			slackThreadId: s.chat.slackThreadId,
+			teamsThreadId: s.chat.teamsThreadId,
+			whatsappThreadId: s.chat.whatsappThreadId,
+			telegramThreadId: s.chat.telegramThreadId,
+			mattermostThreadId: s.chat.mattermostThreadId,
+			discordThreadId: s.chat.discordThreadId,
 			isAutomationRun: sql<boolean>`${s.automationRun.id} is not null`.mapWith(Boolean),
 		})
 		.from(s.chat)
 		.leftJoin(s.automationRun, eq(s.automationRun.chatId, s.chat.id))
 		.where(inArray(s.chat.id, chatIds))
 		.execute();
-	return new Map(rows.map(({ chatId, ...platform }) => [chatId, platform]));
+	return new Map(
+		rows.map(({ chatId, isAutomationRun, ...threadIds }) => [
+			chatId,
+			{ sourcePlatform: deriveSourcePlatform(threadIds), isAutomationRun },
+		]),
+	);
 }
 
 export async function canUserAccessChat(chatId: string, userId: string): Promise<boolean> {

@@ -874,7 +874,22 @@ export async function getFirstVersionProvenance(
 	return row ?? null;
 }
 
-export type FirstVersionProvenance = Pick<DBStoryVersion, 'origin' | 'source' | 'sourceChatId'>;
+export type FirstVersionProvenance = Pick<DBStoryVersion, 'origin' | 'source' | 'sourceChatId'> & {
+	isAskedThroughMcp: boolean;
+};
+
+/**
+ * Whether the user message that led to the version, the last one sent before it in the chat that created the story,
+ * came through MCP. Versions saved before their origin was recorded were made in the story's own chat.
+ */
+const isVersionAskedThroughMcp = sql<boolean>`(
+	select ${s.chatMessage.source} from ${s.chatMessage}
+	where ${s.chatMessage.chatId} = case when ${s.storyVersion.origin} is null then ${s.story.chatId} else ${s.storyVersion.sourceChatId} end
+	and ${s.chatMessage.role} = 'user'
+	and ${s.chatMessage.createdAt} <= ${s.storyVersion.createdAt}
+	order by ${s.chatMessage.createdAt} desc
+	limit 1
+) = 'mcp'`.mapWith(Boolean);
 
 export async function listFirstVersionProvenances(storyIds: string[]): Promise<Map<string, FirstVersionProvenance>> {
 	if (storyIds.length === 0) {
@@ -892,6 +907,7 @@ export async function listFirstVersionProvenances(storyIds: string[]): Promise<M
 			origin: s.storyVersion.origin,
 			source: s.storyVersion.source,
 			sourceChatId: s.storyVersion.sourceChatId,
+			isAskedThroughMcp: isVersionAskedThroughMcp,
 		})
 		.from(s.storyVersion)
 		.innerJoin(
@@ -901,6 +917,7 @@ export async function listFirstVersionProvenances(storyIds: string[]): Promise<M
 				eq(s.storyVersion.version, firstVersions.minVersion),
 			),
 		)
+		.innerJoin(s.story, eq(s.story.id, s.storyVersion.storyId))
 		.execute();
 	return new Map(rows.map(({ storyId, ...provenance }) => [storyId, provenance]));
 }

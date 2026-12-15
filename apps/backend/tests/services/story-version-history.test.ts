@@ -35,6 +35,7 @@ const DELETED_CHAT_ID = 'history-deleted-chat';
 const SLACK_CHAT_ID = 'history-slack-chat';
 const AUTOMATION_CHAT_ID = 'history-automation-chat';
 const MCP_CHAT_ID = 'history-mcp-chat';
+const CONTINUED_CHAT_ID = 'history-continued-chat';
 const AUTOMATION_ID = 'history-automation';
 const STORY_ID = 'history-story';
 const SLUG = 'revenue';
@@ -149,6 +150,11 @@ describe('story version history', () => {
 		['an automation run', { chatId: AUTOMATION_CHAT_ID, origin: null, sourceChatId: null }, 'automation'],
 		['an MCP client', { chatId: SLACK_CHAT_ID, origin: 'mcp', sourceChatId: null }, 'mcp'],
 		['a chat asked from an MCP client', { chatId: null, origin: 'agent', sourceChatId: MCP_CHAT_ID }, 'mcp'],
+		[
+			'a nao chat continued from an MCP client afterwards',
+			{ chatId: null, origin: 'agent', sourceChatId: CONTINUED_CHAT_ID },
+			'chat',
+		],
 		['a chat that no longer exists', { chatId: null, origin: 'agent', sourceChatId: null }, null],
 	])('tells a story was first made in %s', async (_case, story, expected) => {
 		const storyId = await insertStoryCreatedBy(story);
@@ -287,8 +293,13 @@ async function seed() {
 		{ id: SLACK_CHAT_ID, userId: OWNER_ID, projectId: PROJECT_ID, title: 'Slack', slackThreadId: 'thread-1' },
 		{ id: AUTOMATION_CHAT_ID, userId: OWNER_ID, projectId: PROJECT_ID, title: 'Weekly revenue' },
 		{ id: MCP_CHAT_ID, userId: OWNER_ID, projectId: PROJECT_ID, title: 'Asked from Claude' },
+		{ id: CONTINUED_CHAT_ID, userId: OWNER_ID, projectId: PROJECT_ID, title: 'Continued from Claude' },
 	]);
-	await db.insert(s.chatMessage).values({ chatId: MCP_CHAT_ID, role: 'user', source: 'mcp' });
+	await db.insert(s.chatMessage).values([
+		{ chatId: MCP_CHAT_ID, role: 'user', source: 'mcp' },
+		{ chatId: CONTINUED_CHAT_ID, role: 'user', source: 'web', createdAt: new Date(Date.now() - 60_000) },
+		{ chatId: CONTINUED_CHAT_ID, role: 'user', source: 'mcp', createdAt: new Date(Date.now() + 60_000) },
+	]);
 	await db
 		.insert(s.automation)
 		.values({ id: AUTOMATION_ID, projectId: PROJECT_ID, userId: OWNER_ID, title: 'Weekly', prompt: 'Revenue' });

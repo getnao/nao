@@ -104,7 +104,10 @@ function describeCreationSource(
 	if (!creatingChat) {
 		return null;
 	}
-	return creatingChat.isAutomationRun ? 'automation' : CREATION_SOURCE_BY_PLATFORM[creatingChat.sourcePlatform];
+	if (creatingChat.isAutomationRun) {
+		return 'automation';
+	}
+	return firstVersion?.isAskedThroughMcp ? 'mcp' : CREATION_SOURCE_BY_PLATFORM[creatingChat.sourcePlatform];
 }
 
 function describeChange(
