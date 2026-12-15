@@ -82,7 +82,8 @@ vi.mock('../../src/utils/email-builders', () => ({
 	buildStoryGuestInviteEmail: vi.fn(async () => ({ subject: 'invite' })),
 	buildStoryGuestCodeEmail: vi.fn(async () => ({ subject: 'code' })),
 }));
-vi.mock('../../src/utils/story-query-data', () => ({
+vi.mock('../../src/utils/story-query-data', async (importOriginal) => ({
+	...(await importOriginal<typeof import('../../src/utils/story-query-data')>()),
 	backfillMissingQueryDataForSandbox: vi.fn(async () => ({})),
 }));
 vi.mock('../../src/utils/rate-limiter', () => ({ consumeRateLimit: vi.fn() }));
@@ -216,24 +217,30 @@ describe('story guests', () => {
 		});
 	});
 
-	it('lets a verified guest open the story', async () => {
+	it('lets a verified guest open the story, without the rows of charts the story no longer shows', async () => {
+		const code = '# Board\n<chart query_id="q_kept" chart_type="bar" x_axis_key="x" />';
 		mocks.getStoryById.mockResolvedValue({ id: 'story-1', format: 'classic', projectId: 'project-1' });
 		mocks.getLatestVersionByStoryId.mockResolvedValue({
 			storyId: 'story-1',
 			title: 'Board',
-			code: '# Board',
+			code,
 			slug: 'board',
 			chatId: 'chat-1',
-			isLive: false,
-			cacheSchedule: null,
+			isLive: true,
+			cacheSchedule: '0 9 * * *',
 		});
 		mocks.getStoryOwnerId.mockResolvedValue('owner-1');
 		mocks.getActiveThemeForStory.mockResolvedValue(null);
-		mocks.getStoryQueryData.mockResolvedValue({ code: '# Board', queryData: {}, allowsPersistedFallback: false });
+		mocks.getStoryQueryData.mockResolvedValue({
+			code,
+			queryData: { q_kept: { data: [], columns: [] }, q_removed: { data: [{ secret: 1 }], columns: ['secret'] } },
+			allowsPersistedFallback: false,
+		});
 
 		const token = generateStoryGuestToken(GUEST_ID);
 		const view = await getStoryGuestView(GUEST_ID, { [storyGuestCookieName(GUEST_ID)]: token });
 		expect(view).toMatchObject({ verified: true, title: 'Board', dateFormat: { preset: 'american' } });
+		expect(view).toHaveProperty('queryData', { q_kept: { data: [], columns: [] } });
 	});
 
 	it('asks for a code when the cookie is missing', async () => {

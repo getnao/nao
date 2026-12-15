@@ -1,14 +1,26 @@
+import { extractQueryIds } from '@nao/shared/story-segments';
 import { prepareRestrictedStoryCode } from '@nao/shared/story-viewer-restrictions';
 
 import * as storyQueries from '../queries/story.queries';
 import { getStandaloneStoryLiveQueryData, getStoryQueryData } from '../services/live-story';
 import { hasEffectiveWarehouseRestrictions } from '../services/user-group-context-access.service';
 import { HandlerError } from './error';
-import { backfillMissingQueryDataForSandbox, type StoryQueryDataMap } from './story-query-data';
+import { backfillMissingQueryDataForSandbox, pickQueryData, type StoryQueryDataMap } from './story-query-data';
 
 type StoryVersion = NonNullable<Awaited<ReturnType<typeof storyQueries.getLatestVersionByStoryId>>>;
 
+/** The saved cache can still hold rows of charts removed from the story, so only the queries its code uses are sent. */
 export async function loadStoryVersionData(
+	version: StoryVersion,
+	projectId: string,
+	ownerId: string,
+	viewerId?: string,
+): Promise<{ code: string; queryData: StoryQueryDataMap | null }> {
+	const { code, queryData } = await readStoryVersionData(version, projectId, ownerId, viewerId);
+	return { code, queryData: queryData && pickQueryData(queryData, extractQueryIds(code)) };
+}
+
+async function readStoryVersionData(
 	version: StoryVersion,
 	projectId: string,
 	ownerId: string,
