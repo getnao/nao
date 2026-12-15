@@ -31,12 +31,12 @@ export function useMentionedStories(chatId: string | undefined, references: Ment
 	});
 }
 
-/** The custom stories the conversation made or mentions that the user can add a block to. */
-export function useEditableChatCustomStories(enabled: boolean): ResolvedStory[] {
+/** The stories the conversation made or mentions that the user can add to. */
+export function useEditableChatStories(enabled: boolean): ResolvedStory[] {
 	const storyIds = useAgentMessagesSelector(enabled ? findChatStoryIds : selectNoStoryIds, areStoryIdsEqual);
 	return useQueries({
 		queries: storyIds.map((storyId) => ({ ...trpc.story.resolve.queryOptions({ storyId }), retry: false })),
-		combine: keepEditableCustomStories,
+		combine: keepEditableStories,
 	});
 }
 
@@ -72,8 +72,6 @@ function selectNoStoryIds(): string[] {
 	return NO_STORY_IDS;
 }
 
-function keepEditableCustomStories(results: { data?: ResolvedStory }[]): ResolvedStory[] {
-	return results.flatMap(({ data }) =>
-		data && data.canEdit && !data.isArchived && data.format === 'custom' ? [data] : [],
-	);
+function keepEditableStories(results: { data?: ResolvedStory }[]): ResolvedStory[] {
+	return results.flatMap(({ data }) => (data && data.canEdit && !data.isArchived ? [data] : []));
 }

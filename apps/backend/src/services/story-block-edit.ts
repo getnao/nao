@@ -5,6 +5,7 @@ import {
 	type StoryKitBlockRef,
 } from '@nao/shared/story-app';
 import { storyAttachmentSource } from '@nao/shared/story-image';
+import { appendBlockToStoryCode } from '@nao/shared/story-tabs';
 
 import type { DBStoryVersion } from '../db/abstractSchema';
 import { runStepsInTransaction, type Steps } from '../db/query-steps';
@@ -122,12 +123,8 @@ export function appendCustomStoryBlock(input: StoryBlockAppendInput): Promise<{ 
 	return appendBlock(input);
 }
 
-/** Only an image of the chat it is added from can join the story, so nobody shows an image from a conversation they cannot read. */
 export async function appendCustomStoryImage(input: StoryImageAppendInput): Promise<{ version: number }> {
-	const [imageId] = await imageQueries.listChatImageIds(input.sourceChatId, [input.imageId]);
-	if (!imageId) {
-		throw new StoryBlockEditError(IMAGE_NOT_IN_CHAT_MESSAGE);
-	}
+	const imageId = await findSourceChatImage(input);
 	const latest = await storyQueries.getLatestVersionByChatAndSlug(input.chatId, input.storySlug);
 	if (!latest) {
 		throw new CustomStoryNotFoundError();
@@ -137,6 +134,44 @@ export async function appendCustomStoryImage(input: StoryImageAppendInput): Prom
 		props: { src: storyAttachmentSource(imageId), alt: ATTACHED_IMAGE_ALT },
 	};
 	return appendBlock({ ...input, versionNumber: latest.version, block }, [imageId]);
+}
+
+/** The image goes at the end of the story, in its last tab when it has tabs, as the markdown a classic story reads. */
+export async function appendClassicStoryImage(input: StoryImageAppendInput): Promise<{ version: number }> {
+	const imageId = await findSourceChatImage(input);
+	const latest = await storyQueries.getLatestVersionByChatAndSlug(input.chatId, input.storySlug);
+	if (!latest || latest.format === 'custom') {
+		throw new CustomStoryNotFoundError();
+	}
+	if (latest.archivedAt) {
+		throw new StoryBlockEditError(ARCHIVED_MESSAGE);
+	}
+	const image = `![${ATTACHED_IMAGE_ALT}](${storyAttachmentSource(imageId)})`;
+	const { code } = appendBlockToStoryCode(latest.code, image, { usingVisibleStory: false, activeTabIndex: 0 });
+	try {
+		const version = await runStepsInTransaction(function* () {
+			const saved = yield* storyQueries.createStoryVersionSteps({
+				chatId: input.chatId,
+				slug: input.storySlug,
+				title: latest.title,
+				code,
+				action: 'update',
+				source: 'user',
+				basedOnVersion: latest.version,
+				origin: 'editor',
+				authorId: input.authorId,
+				sourceChatId: null,
+			});
+			yield* storyImageQueries.linkStoryImagesSteps(saved.storyId, [imageId]);
+			return saved;
+		});
+		return { version: version.version };
+	} catch (error) {
+		if (error instanceof storyQueries.StoryVersionConflictError) {
+			throw new StoryBlockEditError(NEWER_VERSION_MESSAGE);
+		}
+		throw error;
+	}
 }
 
 export async function saveCustomStoryFiles(input: StoryFilesSaveInput): Promise<StoryFilesSaveResult> {
@@ -258,6 +293,15 @@ async function appendBlock(
 	const edit = { path: entry.path, content };
 	const version = await publishFileEdits(story.id, input, draft, [edit], build.app, imageIds);
 	return { version: version.version };
+}
+
+/** Only an image of the chat it is added from can join the story, so nobody shows an image from a conversation they cannot read. */
+async function findSourceChatImage({ sourceChatId, imageId }: StoryImageAppendInput): Promise<string> {
+	const [chatImageId] = await imageQueries.listChatImageIds(sourceChatId, [imageId]);
+	if (!chatImageId) {
+		throw new StoryBlockEditError(IMAGE_NOT_IN_CHAT_MESSAGE);
+	}
+	return chatImageId;
 }
 
 async function getEditableCustomStory(chatId: string, storySlug: string) {
