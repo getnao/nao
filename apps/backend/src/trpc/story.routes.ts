@@ -97,7 +97,7 @@ import {
 	transferAllStoriesOfUser,
 	transferStory,
 } from '../services/story-transfer.service';
-import { getStoryOrigin, listStoryVersionChanges } from '../services/story-version-history';
+import { getStoryOrigin, listStoryVersionChanges, withCreationSources } from '../services/story-version-history';
 import { storyLiveSettingsSchema } from '../types/story-monitoring';
 import { logAnalyticsEvent } from '../utils/analytics-event';
 import {
@@ -254,7 +254,7 @@ export const storyRoutes = {
 				summary: extractStorySummary(code),
 				sharing: sharingByStoryId.get(rest.id) ?? null,
 			}));
-			return withKpiPreviewData(items, (story) => story.id);
+			return withCreationSources(await withKpiPreviewData(items, (story) => story.id), (story) => story.id);
 		}),
 
 	listArchived: protectedProcedure
@@ -272,7 +272,7 @@ export const storyRoutes = {
 				summary: extractStorySummary(code),
 				sharing: sharingByStoryId.get(rest.id) ?? null,
 			}));
-			return withKpiPreviewData(items, (story) => story.id);
+			return withCreationSources(await withKpiPreviewData(items, (story) => story.id), (story) => story.id);
 		}),
 
 	listStandalone: projectProtectedProcedure.query(async ({ ctx }) => {
@@ -282,7 +282,7 @@ export const storyRoutes = {
 			storySlug: rest.slug,
 			summary: extractStorySummary(code),
 		}));
-		return withKpiPreviewData(items, (story) => story.id);
+		return withCreationSources(await withKpiPreviewData(items, (story) => story.id), (story) => story.id);
 	}),
 
 	listStandaloneArchived: projectProtectedProcedure.query(async ({ ctx }) => {
@@ -292,7 +292,7 @@ export const storyRoutes = {
 			storySlug: rest.slug,
 			summary: extractStorySummary(code),
 		}));
-		return withKpiPreviewData(items, (story) => story.id);
+		return withCreationSources(await withKpiPreviewData(items, (story) => story.id), (story) => story.id);
 	}),
 
 	listReferenceable: projectProtectedProcedure.query(async ({ ctx }) => {

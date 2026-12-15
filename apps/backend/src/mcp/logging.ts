@@ -43,6 +43,7 @@ export const TOOL_MODE_MAP: Record<string, (keyof McpEndpointSettings)[]> = {
 	get_nao_skill: ['contextLayerModeEnabled'],
 	create_story: ['contextLayerModeEnabled'],
 	update_story: ['contextLayerModeEnabled'],
+	validate_story: ['contextLayerModeEnabled'],
 	display_chart: ['subAgentModeEnabled', 'contextLayerModeEnabled'],
 	display_map: ['subAgentModeEnabled', 'contextLayerModeEnabled'],
 	list_stories: ['subAgentModeEnabled', 'contextLayerModeEnabled'],

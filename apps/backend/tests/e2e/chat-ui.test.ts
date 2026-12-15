@@ -123,6 +123,22 @@ describe('sharing', () => {
 		expect(await viewerPage.$('[placeholder="Ask a question about this chat"]')).toBeNull();
 	});
 
+	it('shares a chat while its first answer is still running', async () => {
+		const { page } = browser;
+		await signInThroughLoginPage(page, stack.server.baseUrl, owner);
+		const held = stack.llm.hold();
+		await sendChatMessage(page, 'A private question');
+		await held.reached;
+		await page.waitForFunction(() => /^\/[0-9a-f-]{36}$/.test(location.pathname));
+
+		const link = await shareOpenChat(page);
+		held.release();
+		await page.waitForSelector('::-p-text(Private answer.)');
+
+		const memberPage = await openAs(member, link);
+		await memberPage.waitForSelector('::-p-text(Private answer.)');
+	});
+
 	it('keeps a chat shared with specific people from the other members', async () => {
 		const { page } = browser;
 		await openNewChat(page);
@@ -133,6 +149,24 @@ describe('sharing', () => {
 		await memberPage.waitForSelector('::-p-text(Private answer.)');
 		const outsiderPage = await openAs(outsider, link);
 		await outsiderPage.waitForSelector('::-p-text(Chat not found.)');
+	});
+});
+
+describe('overview', () => {
+	it('moves its section menu to a right-click made while the menu is open', async () => {
+		const { page } = browser;
+		await openNewChat(page);
+		const overview = await page.$('[aria-label^="Overview"]');
+		const box = await overview?.boundingBox();
+		if (!box) {
+			throw new Error('Overview pill did not render');
+		}
+
+		const y = box.y + box.height / 2;
+		for (const x of [box.x + 8, box.x + box.width - 8]) {
+			await page.mouse.click(x, y, { button: 'right' });
+			await waitForMenuAt(page, x, y);
+		}
 	});
 });
 
@@ -174,6 +208,23 @@ async function waitForSelectedTitle(page: Page): Promise<void> {
 		},
 		{},
 		GENERATED_TITLE,
+	);
+}
+
+async function waitForMenuAt(page: Page, x: number, y: number): Promise<void> {
+	await page.waitForFunction(
+		(pointerX, pointerY) => {
+			const menu = document.querySelector('[role="menu"][data-state="open"]');
+			if (!menu) {
+				return false;
+			}
+			const { left, right, top } = menu.getBoundingClientRect();
+			const sideGap = Math.min(Math.abs(left - pointerX), Math.abs(right - pointerX));
+			return sideGap <= 4 && Math.abs(top - pointerY) <= 4;
+		},
+		{ timeout: 5_000 },
+		x,
+		y,
 	);
 }
 

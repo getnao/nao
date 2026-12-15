@@ -40,6 +40,10 @@ vi.mock('../../src/queries/story.queries', () => ({
 	getStoryQueryDataByStoryIds: vi.fn(async () => new Map()),
 }));
 vi.mock('../../src/queries/story-folder.queries', () => ({}));
+vi.mock('../../src/services/story-version-history', async (importOriginal) => ({
+	...(await importOriginal<typeof import('../../src/services/story-version-history')>()),
+	withCreationSources: async <T>(stories: T[]) => stories,
+}));
 vi.mock('../../src/services/activity', () => ({ logActivity: vi.fn() }));
 vi.mock('../../src/services/custom-story', () => ({
 	getCustomStoryVersion: mocks.getCustomStoryVersion,

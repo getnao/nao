@@ -28,6 +28,7 @@ export type CustomStoryMcpToolPayload = {
 	version?: number;
 	buildErrors?: string[];
 	renderErrors?: string[];
+	queryIdWarnings?: string[];
 	sourceFiles?: CustomStorySourceFile[];
 	live?: StoryLiveOutput;
 };
@@ -38,6 +39,10 @@ const CUSTOM_STORY_FIELDS = {
 		.array(z.string())
 		.optional()
 		.describe('Custom stories only: why the draft does not build. Nothing was published.'),
+	queryIdWarnings: z
+		.array(z.string())
+		.optional()
+		.describe('Custom stories only: charts, tables and KPIs no query is tied to, so users cannot view their SQL.'),
 	sourceFiles: z
 		.array(z.object({ path: z.string(), content: z.string() }))
 		.optional()
@@ -142,10 +147,19 @@ function describeCustomStoryResult(output: CustomStoryMcpToolPayload): string {
 	if (output.version === 0) {
 		return `**${output.title}** is a draft and is not published yet. Edit its \`sourceFiles\`, then send them to \`update_story\` with story_id "${output.id}" to publish it.`;
 	}
+	const queryIdWarnings = describeQueryIdWarnings(output.queryIdWarnings);
 	if (output.renderErrors?.length) {
-		return describeStoryProblems(output.title, output.id, output.renderErrors);
+		return `${describeStoryProblems(output.title, output.id, output.renderErrors)}${queryIdWarnings}`;
 	}
-	return `**${output.title}**\n\n[Open in nao](${output.url})`;
+	return `**${output.title}**\n\n[Open in nao](${output.url})${queryIdWarnings}`;
+}
+
+function describeQueryIdWarnings(warnings: string[] | undefined): string {
+	if (!warnings?.length) {
+		return '';
+	}
+	const list = warnings.map((warning) => `- ${warning}`).join('\n');
+	return `\n\nUsers cannot view the SQL of these visuals; tie each to its query with \`update_story\`:\n${list}`;
 }
 
 function describeStoryProblems(title: string, storyId: string, problems: string[]): string {
