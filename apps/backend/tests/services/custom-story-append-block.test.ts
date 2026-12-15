@@ -5,8 +5,10 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import s from '../../src/db/abstractSchema';
 import { db } from '../../src/db/db';
+import * as storyQueries from '../../src/queries/story.queries';
 import * as storyFileQueries from '../../src/queries/story-file.queries';
 import {
+	appendClassicStoryImage,
 	appendCustomStoryBlock,
 	appendCustomStoryImage,
 	previewCustomStoryFiles,
@@ -35,6 +37,7 @@ vi.mock('../../src/services/story-app-build', async (importOriginal) => ({
 vi.mock('../../src/services/custom-story-thumbnail', () => ({ queueCustomStoryThumbnail: () => {} }));
 
 const STORY_ID = 'story-1';
+const CLASSIC_STORY_ID = 'story-2';
 const CHAT_IMAGE_ID = '6f96ebbc-5a0f-46b3-9d46-a92816f40ea3';
 const OTHER_CHAT_IMAGE_ID = '24f83b4c-b9d2-4fe0-a4f9-aedc0bd65994';
 const APP_SOURCE = `import { KpiCard } from "@nao/story-kit";
@@ -144,6 +147,31 @@ describe('custom story file edits', () => {
 			expect(await linkedImageIds()).toEqual([CHAT_IMAGE_ID]);
 		});
 
+		it('appends the image to a classic story as markdown and links it to the story', async () => {
+			await db.insert(s.story).values({ id: CLASSIC_STORY_ID, chatId: 'chat-1', slug: 'notes', title: 'Notes' });
+			await db.insert(s.storyVersion).values({
+				storyId: CLASSIC_STORY_ID,
+				version: 1,
+				code: '# Notes',
+				action: 'create',
+				source: 'assistant',
+			});
+
+			await expect(
+				appendClassicStoryImage({
+					chatId: 'chat-1',
+					authorId: 'user-1',
+					storySlug: 'notes',
+					sourceChatId: 'chat-1',
+					imageId: CHAT_IMAGE_ID,
+				}),
+			).resolves.toEqual({ version: 2 });
+
+			const latest = await storyQueries.getLatestVersionByChatAndSlug('chat-1', 'notes');
+			expect(latest?.code).toMatch(new RegExp(`^# Notes\\s+!\\[[^\\]]+\\]\\(attachment://${CHAT_IMAGE_ID}\\)$`));
+			expect(await linkedImageIds(CLASSIC_STORY_ID)).toEqual([CHAT_IMAGE_ID]);
+		});
+
 		it('refuses an image attached in another conversation', async () => {
 			await expect(appendImage(OTHER_CHAT_IMAGE_ID)).rejects.toBeInstanceOf(StoryBlockEditError);
 
@@ -237,11 +265,11 @@ function appendImage(imageId: string) {
 	});
 }
 
-async function linkedImageIds(): Promise<string[]> {
+async function linkedImageIds(storyId = STORY_ID): Promise<string[]> {
 	const rows = await db
 		.select({ imageId: s.storyImage.imageId })
 		.from(s.storyImage)
-		.where(eq(s.storyImage.storyId, STORY_ID));
+		.where(eq(s.storyImage.storyId, storyId));
 	return rows.map((row) => row.imageId);
 }
 

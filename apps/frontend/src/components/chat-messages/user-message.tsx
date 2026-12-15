@@ -13,7 +13,7 @@ import type { ResolvedStory } from '@/hooks/use-mentioned-stories';
 import { cn } from '@/lib/utils';
 import { useAgentActions, useAgentRunning, useOptionalAgentActions } from '@/contexts/agent.provider';
 import { AddImageToStoryMenu } from '@/components/add-image-to-story-menu';
-import { useEditableChatCustomStories } from '@/hooks/use-mentioned-stories';
+import { useEditableChatStories } from '@/hooks/use-mentioned-stories';
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
 import { useIsEditingMessage } from '@/hooks/use-is-editing-message-store';
 import { useClickOutside } from '@/hooks/use-click-outside';
@@ -142,7 +142,7 @@ export const UserMessageBubble = memo(({ message }: { message: UIMessage }) => {
 	const documents = useMemo(() => getMessageDocuments(message), [message]);
 	const mentionConfigs = useMentionConfigs(rawText);
 	const agent = useOptionalAgentActions();
-	const targetStories = useEditableChatCustomStories(images.length > 0 && Boolean(agent && !agent.isReadonly));
+	const targetStories = useEditableChatStories(images.length > 0 && Boolean(agent && !agent.isReadonly));
 	const [lightboxImage, setLightboxImage] = useState<MessageImage | null>(null);
 	const closeLightbox = useCallback(() => setLightboxImage(null), []);
 	const lightboxImageId = lightboxImage && getImageIdFromUrl(lightboxImage.url);

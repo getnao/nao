@@ -48,6 +48,7 @@ import {
 import { listShareableGroups } from '../services/project-sharing.service';
 import { isReviewingRowSecurityBypass, listSharedStoriesForViewer } from '../services/shared-story.service';
 import {
+	appendClassicStoryImage,
 	appendCustomStoryBlock,
 	appendCustomStoryImage,
 	editCustomStoryBlock,
@@ -912,9 +913,6 @@ export const storyRoutes = {
 				throw new TRPCError({ code: 'FORBIDDEN', message: 'You can only add images to stories you can edit.' });
 			}
 			const { story } = editable;
-			if (story.format !== 'custom') {
-				throw new TRPCError({ code: 'BAD_REQUEST', message: 'Images can only be added to custom stories.' });
-			}
 			const storyChatId = await ensureStoryChat(story, scope);
 			await assertNoOneElseEditing(storyChatId, story.slug, ctx.user.id);
 			if (agentService.get(storyChatId)) {
@@ -923,8 +921,9 @@ export const storyRoutes = {
 					message: 'The agent is working on this story. Add to the story once it is done.',
 				});
 			}
+			const appendImage = story.format === 'custom' ? appendCustomStoryImage : appendClassicStoryImage;
 			try {
-				const { version } = await appendCustomStoryImage({
+				const { version } = await appendImage({
 					chatId: storyChatId,
 					storySlug: story.slug,
 					authorId: ctx.user.id,

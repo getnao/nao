@@ -17,8 +17,9 @@ export function useAddChatImageToStory() {
 	const queryClient = useQueryClient();
 	return useMutation(
 		trpc.story.addChatImage.mutationOptions({
-			onSuccess: (story) => {
-				invalidateCustomStory(queryClient, story);
+			onSuccess: ({ chatId, storySlug }) => {
+				invalidateCustomStory(queryClient, { chatId, storySlug });
+				queryClient.invalidateQueries({ queryKey: trpc.story.getLatest.queryKey({ chatId, storySlug }) });
 			},
 		}),
 	);
