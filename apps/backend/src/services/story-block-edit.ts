@@ -4,15 +4,24 @@ import {
 	type StoryKitBlockChange,
 	type StoryKitBlockRef,
 } from '@nao/shared/story-app';
+import { storyAttachmentSource } from '@nao/shared/story-image';
 
 import type { DBStoryVersion } from '../db/abstractSchema';
 import { runStepsInTransaction, type Steps } from '../db/query-steps';
+import * as imageQueries from '../queries/image.queries';
 import * as storyQueries from '../queries/story.queries';
 import type { StoryFileInput } from '../queries/story-file.queries';
 import * as storyFileQueries from '../queries/story-file.queries';
+import * as storyImageQueries from '../queries/story-image.queries';
 import { formatStoryFile } from '../utils/story-file-format';
 import { isViewableStoryFile, normalizeStoryFilePath } from '../utils/story-file-path';
-import { appendKitBlock, applyKitBlockChange, matchesKitBlock, parseKitSource } from '../utils/story-kit-jsx';
+import {
+	appendKitBlock,
+	applyKitBlockChange,
+	matchesKitBlock,
+	parseKitSource,
+	type StoryKitAppendedBlock,
+} from '../utils/story-kit-jsx';
 import { extractCustomStoryQueryIds } from '../utils/story-query-data';
 import { storyHasLocalState, storyUsesState } from '../utils/story-state-usage';
 import { CustomStoryNotFoundError, getStoredCustomStoryQueryDataByStoryId } from './custom-story';
@@ -38,6 +47,14 @@ interface StoryBlockAppendInput {
 	storySlug: string;
 	versionNumber: number;
 	block: StoryKitBlockRef;
+}
+
+interface StoryImageAppendInput {
+	chatId: string;
+	authorId: string;
+	storySlug: string;
+	sourceChatId: string;
+	imageId: string;
 }
 
 interface StoryVersionRestoreInput {
@@ -76,6 +93,8 @@ const SCRIPT_FILE = /\.(jsx?|tsx?)$/i;
 const NEWER_VERSION_MESSAGE = 'The story has a newer version. Reload it and edit again.';
 const AGENT_CHANGES_MESSAGE = 'The agent has unpublished changes to this story. Edit it once they are published.';
 const ARCHIVED_MESSAGE = 'This story is archived. Unarchive it to edit it.';
+const IMAGE_NOT_IN_CHAT_MESSAGE = 'This image is not part of this conversation.';
+const ATTACHED_IMAGE_ALT = 'Image attached in the conversation';
 
 export async function editCustomStoryBlock(input: StoryBlockEditInput): Promise<{ version: number }> {
 	const story = await getEditableCustomStory(input);
@@ -105,22 +124,25 @@ export async function changeBlock(
 	return { path: file.path, content: await formatStoryFile(file.path, content) };
 }
 
-export async function appendCustomStoryBlock(input: StoryBlockAppendInput): Promise<{ version: number }> {
-	const story = await getEditableCustomStory(input);
-	const draft = await loadDraftMatchingLatestVersion(story.id, input.versionNumber);
-	const entry = findEntryFile(draft);
-	const content = await formatStoryFile(entry.path, appendKitBlock(entry.path, entry.content, input.block));
-	const files = draft.map((file) => (file.path === entry.path ? { path: file.path, content } : file));
-	await assertWriterAddsNoChatQueries(story, input.authorId, files);
+export function appendCustomStoryBlock(input: StoryBlockAppendInput): Promise<{ version: number }> {
+	return appendBlock(input);
+}
 
-	const build = await buildStoryApp(files);
-	if (!build.ok) {
-		throw new StoryBlockEditError(`Adding this block would break the story: ${build.errors[0]}`);
+/** Only an image of the chat it is added from can join the story, so nobody shows an image from a conversation they cannot read. */
+export async function appendCustomStoryImage(input: StoryImageAppendInput): Promise<{ version: number }> {
+	const [imageId] = await imageQueries.listChatImageIds(input.sourceChatId, [input.imageId]);
+	if (!imageId) {
+		throw new StoryBlockEditError(IMAGE_NOT_IN_CHAT_MESSAGE);
 	}
-
-	const edit = { path: entry.path, content };
-	const version = await publishFileEdits(story.id, input, draft, [edit], build.app);
-	return { version: version.version };
+	const latest = await storyQueries.getLatestVersionByChatAndSlug(input.chatId, input.storySlug);
+	if (!latest) {
+		throw new CustomStoryNotFoundError();
+	}
+	const block = {
+		component: 'Image' as const,
+		props: { src: storyAttachmentSource(imageId), alt: ATTACHED_IMAGE_ALT },
+	};
+	return appendBlock({ ...input, versionNumber: latest.version, block }, [imageId]);
 }
 
 export async function saveCustomStoryFiles(input: StoryFilesSaveInput): Promise<StoryFilesSaveResult> {
@@ -223,6 +245,27 @@ export async function restoreCustomStoryVersion(input: StoryVersionRestoreInput)
 	return { version: version.version };
 }
 
+async function appendBlock(
+	input: Omit<StoryBlockAppendInput, 'block'> & { block: StoryKitAppendedBlock },
+	imageIds: string[] = [],
+): Promise<{ version: number }> {
+	const story = await getEditableCustomStory(input);
+	const draft = await loadDraftMatchingLatestVersion(story.id, input.versionNumber);
+	const entry = findEntryFile(draft);
+	const content = await formatStoryFile(entry.path, appendKitBlock(entry.path, entry.content, input.block));
+	const files = draft.map((file) => (file.path === entry.path ? { path: file.path, content } : file));
+	await assertWriterAddsNoChatQueries(story, input.authorId, files);
+
+	const build = await buildStoryApp(files);
+	if (!build.ok) {
+		throw new StoryBlockEditError(`Adding this block would break the story: ${build.errors[0]}`);
+	}
+
+	const edit = { path: entry.path, content };
+	const version = await publishFileEdits(story.id, input, draft, [edit], build.app, imageIds);
+	return { version: version.version };
+}
+
 async function getEditableCustomStory(locator: CustomStoryLocator) {
 	const story =
 		'storyId' in locator
@@ -244,6 +287,7 @@ function publishFileEdits(
 	draft: StoryFileInput[],
 	changedFiles: StoryFileInput[],
 	app: StoryApp,
+	imageIds: string[] = [],
 ): Promise<DBStoryVersion> {
 	return commitEdit(storyId, function* () {
 		if (!storyFileQueries.hasSameFiles(yield* storyFileQueries.listDraftFilesSteps(storyId), draft)) {
@@ -252,6 +296,7 @@ function publishFileEdits(
 		for (const file of changedFiles) {
 			yield* storyFileQueries.writeDraftFileSteps(storyId, file);
 		}
+		yield* storyImageQueries.linkStoryImagesSteps(storyId, imageIds);
 		const cut = yield* storyFileQueries.cutVersionFromDraftSteps({
 			storyId,
 			action: 'update',
