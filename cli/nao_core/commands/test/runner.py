@@ -122,6 +122,7 @@ class TestRunResult:
     cost: float | None = None
     duration_ms: int | None = None
     tool_call_count: int | None = None
+    clarification_count: int | None = None
     error: str | None = None
     details: TestRunDetails | None = None
     attempt: int | None = None
@@ -166,6 +167,8 @@ def run_test(
         if result.tool_calls:
             tools = [tc.get("toolName") for tc in result.tool_calls]
             UI.print(f"[dim]  Tool calls: {tool_call_count} {tools}[/dim]")
+        if result.clarifications:
+            UI.print(f"[dim]  Clarifying questions: {result.clarifications}[/dim]")
 
         UI.print(f"[dim]  Tokens: {result.usage.totalTokens}[/dim]")
         UI.print(f"[dim]  Cost: ${result.cost.totalCost}[/dim]")
@@ -221,6 +224,7 @@ def server_verdict_result(
         cost=result.cost.totalCost,
         duration_ms=result.duration_ms,
         tool_call_count=tool_call_count,
+        clarification_count=result.clarifications,
         judge_cost=verdict.judgeCost,
         check_results=verdict.checks,
         details=TestRunDetails(
@@ -372,6 +376,8 @@ def print_run_table(results: list[TestRunResult]) -> None:
                 "Tools": sum(run.get("tool_call_count") or 0 for run in group),
             }
         )
+        if asks_questions(results):
+            row["Questions"] = sum(run.get("clarification_count") or 0 for run in group)
         rows.append(row)
 
     UI.table(pd.DataFrame(rows), title="Test Results")
@@ -393,10 +399,20 @@ def print_legacy_run_table(results: list[TestRunResult]) -> None:
                 "Time (s)": round((result.duration_ms or 0) / 1000, 1),
                 "Tools": result.tool_call_count or 0,
             }
+            | ({"Questions": result.clarification_count or 0} if asks_questions(results) else {})
             for result in results
         ]
     )
-    UI.table(df, title="Test Results", sum_columns={"Tokens": "", "Cost": "$", "Time (s)": "", "Tools": ""})
+    UI.table(
+        df,
+        title="Test Results",
+        sum_columns={"Tokens": "", "Cost": "$", "Time (s)": "", "Tools": "", "Questions": ""},
+    )
+
+
+def asks_questions(results: list[TestRunResult]) -> bool:
+    """The question count only matters for suites whose agent asked, which needs a test with a hint."""
+    return any(result.clarification_count for result in results)
 
 
 def print_model_table(summaries: list[ModelSummary]) -> None:

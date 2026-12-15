@@ -260,6 +260,7 @@ Data checks compare the answer with reference SQL. Tool checks inspect the run's
 ```yaml
 name: ambiguous_revenue_period
 prompt: What was the revenue?
+hint: I want the revenue of all time.
 checks:
     - type: data
       id: revenue
@@ -275,6 +276,13 @@ checks:
 ```
 
 `tool` checks accept an optional `args` subset and `min_count`. A judge with `when: failed` runs only when the data check it names fails and can rescue that check. The CLI reports both the deterministic strict rate and the final judged rate. Old top-level `sql`, `database`, and `assertions` files remain supported.
+
+An optional `hint` lets a test measure how the agent handles an ambiguous question. Only tests with a `hint` let the agent ask a clarifying question: the first one gets the hint as the user's reply, the next ones get "I don't know", up to 3 replies per attempt. The hint is never sent upfront, and the grading is unchanged. When the agent asked, a `Questions` column counts its questions.
+
+```yaml
+prompt: Show me the number of active users per day over the last 10 days.
+hint: I want active users from the IDE.
+```
 
 Options:
 

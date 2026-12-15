@@ -368,6 +368,8 @@ export interface TestDefinition {
 	path: string;
 	name: string;
 	prompt: string;
+	/** What the user answers to the agent's first clarifying question. */
+	hint: string | null;
 	sql: string | null;
 	databaseId: string | null;
 	assertions: TestAssertion[];

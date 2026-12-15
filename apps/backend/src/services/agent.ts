@@ -1156,38 +1156,58 @@ export class AgentManager {
 		}
 	}
 
+	/**
+	 * Runs the agent without persisting anything. `replyTo` can answer the end of a turn with a user
+	 * message, and the run goes on with the same tools and query results until it returns nothing.
+	 */
 	async generate(
 		uiMessages: UIMessage[],
 		opts: {
 			timezone?: string;
 			chatUrl?: string;
 			costs?: ModelCosts;
+			replyTo?: (turn: AgentRunResult) => string | null;
 		} = {},
 	): Promise<AgentRunResult> {
 		const startTime = performance.now();
 		const messages = await this._buildModelMessages(uiMessages, undefined, opts.timezone, opts.chatUrl);
 		try {
-			const result = await this._agent.generate({
-				messages,
-				abortSignal: this._abortController.signal,
-			});
-			const durationMs = Math.round(performance.now() - startTime);
-			const usage = convertToTokenUsage(result.totalUsage);
-
-			return {
-				text: normalizeCitationMarkers(result.text),
-				usage,
-				cost: await this._computeCost(usage, opts.costs),
-				finishReason: result.finishReason ?? 'stop',
-				durationMs,
-				responseMessages: result.response.messages,
-				steps: result.steps as AgentRunResult['steps'],
-				responseParts: [],
-				queryResults: this._toolContext.queryResults,
-			};
+			let turn = await this._generateTurn(messages, opts.costs);
+			const turns = [turn];
+			let reply = opts.replyTo?.(turn);
+			while (reply) {
+				const replyMessage: ModelMessage = { role: 'user', content: reply };
+				messages.push(...turn.responseMessages, replyMessage);
+				turn = await this._generateTurn(messages, opts.costs);
+				turns.push({ ...turn, responseMessages: [replyMessage, ...turn.responseMessages] });
+				reply = opts.replyTo?.(turn);
+			}
+			return { ...combineAgentRuns(turns), durationMs: Math.round(performance.now() - startTime) };
 		} finally {
 			this._finish();
 		}
+	}
+
+	private async _generateTurn(messages: ModelMessage[], costs?: ModelCosts): Promise<AgentRunResult> {
+		const startTime = performance.now();
+		this._runCompaction = new RunCompaction(compactionService);
+		const result = await this._agent.generate({
+			messages,
+			abortSignal: this._abortController.signal,
+		});
+		const usage = convertToTokenUsage(result.totalUsage);
+
+		return {
+			text: normalizeCitationMarkers(result.text),
+			usage,
+			cost: await this._computeCost(usage, costs),
+			finishReason: result.finishReason ?? 'stop',
+			durationMs: Math.round(performance.now() - startTime),
+			responseMessages: result.response.messages,
+			steps: result.steps as AgentRunResult['steps'],
+			responseParts: [],
+			queryResults: this._toolContext.queryResults,
+		};
 	}
 
 	/**
@@ -1637,6 +1657,33 @@ async function safeInitializeSkills(projectId: string): Promise<void> {
 
 function isTableMentionId(mentionId: string): boolean {
 	return !isStoryReferenceMentionId(mentionId) && !isStoryFolderMentionId(mentionId) && !isSchemaMentionId(mentionId);
+}
+
+/** One result for a conversation of several turns: the last turn's answer, with the totals and traces of all of them. */
+export function combineAgentRuns([firstTurn, ...nextTurns]: AgentRunResult[]): AgentRunResult {
+	return nextTurns.reduce<AgentRunResult>(
+		(combined, turn) => ({
+			...turn,
+			usage: sumCounts(combined.usage, turn.usage),
+			cost: sumCounts(combined.cost, turn.cost),
+			durationMs: combined.durationMs + turn.durationMs,
+			responseMessages: [...combined.responseMessages, ...turn.responseMessages],
+			steps: [...combined.steps, ...turn.steps],
+			responseParts: [...combined.responseParts, ...turn.responseParts],
+			queryResults: new Map([...combined.queryResults, ...turn.queryResults]),
+		}),
+		firstTurn,
+	);
+}
+
+function sumCounts<T extends Partial<Record<keyof T, number>>>(first: T, second: T): T {
+	const keys = new Set([...Object.keys(first), ...Object.keys(second)] as (keyof T)[]);
+	return Object.fromEntries(
+		[...keys].map((key) => {
+			const [a, b] = [first[key], second[key]];
+			return [key, a === undefined && b === undefined ? undefined : (a ?? 0) + (b ?? 0)];
+		}),
+	) as T;
 }
 
 // Singleton instance of the agent service
