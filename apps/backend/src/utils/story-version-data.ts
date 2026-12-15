@@ -9,14 +9,20 @@ import { backfillMissingQueryDataForSandbox, pickQueryData, type StoryQueryDataM
 
 type StoryVersion = NonNullable<Awaited<ReturnType<typeof storyQueries.getLatestVersionByStoryId>>>;
 
+type StoryVersionDataOptions = {
+	viewerId?: string;
+	/** Serve the stored rows of a live story and never refresh it inline, for viewers outside nao. */
+	deferRefresh?: boolean;
+};
+
 /** The saved cache can still hold rows of charts removed from the story, so only the queries its code uses are sent. */
 export async function loadStoryVersionData(
 	version: StoryVersion,
 	projectId: string,
 	ownerId: string,
-	viewerId?: string,
+	options: StoryVersionDataOptions = {},
 ): Promise<{ code: string; queryData: StoryQueryDataMap | null }> {
-	const { code, queryData } = await readStoryVersionData(version, projectId, ownerId, viewerId);
+	const { code, queryData } = await readStoryVersionData(version, projectId, ownerId, options);
 	return { code, queryData: queryData && pickQueryData(queryData, extractQueryIds(code)) };
 }
 
@@ -24,7 +30,7 @@ async function readStoryVersionData(
 	version: StoryVersion,
 	projectId: string,
 	ownerId: string,
-	viewerId?: string,
+	{ viewerId, deferRefresh }: StoryVersionDataOptions,
 ): Promise<{ code: string; queryData: StoryQueryDataMap | null }> {
 	if (!version.chatId) {
 		if (viewerId && viewerId !== ownerId && (await hasEffectiveWarehouseRestrictions(projectId, viewerId))) {
@@ -36,6 +42,7 @@ async function readStoryVersionData(
 				version.code,
 				version.isLive,
 				version.cacheSchedule,
+				{ deferRefresh },
 			);
 			return { code: live.code, queryData: live.queryData };
 		}
@@ -55,7 +62,7 @@ async function readStoryVersionData(
 		version.code,
 		version.isLive,
 		version.cacheSchedule,
-		{ viewerUserId: viewerId },
+		{ viewerUserId: viewerId, deferRefresh },
 	);
 	const queryData = result.allowsPersistedFallback
 		? await backfillMissingQueryDataForSandbox(version.code, {

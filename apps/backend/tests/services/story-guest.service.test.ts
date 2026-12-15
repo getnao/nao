@@ -15,10 +15,8 @@ const mocks = vi.hoisted(() => ({
 	getStoryQueryData: vi.fn(),
 	getCustomStoryVersion: vi.fn(),
 	getStandaloneCustomStoryVersion: vi.fn(),
-	getSharedCustomStoryQueryData: vi.fn(),
-	getStandaloneCustomStoryQueryData: vi.fn(),
-	getSharedCustomStoryNarratives: vi.fn(),
-	getStandaloneCustomStoryNarratives: vi.fn(),
+	getStoredCustomStoryQueryData: vi.fn(),
+	getStoredCustomStoryNarrativesByStoryId: vi.fn(),
 	getUnattendedCustomStoryStateByStoryId: vi.fn(),
 	readStoryChartPluginSources: vi.fn(),
 	readStoryMapBoundary: vi.fn(),
@@ -60,10 +58,9 @@ vi.mock('../../src/services/custom-story', () => ({
 	getActiveThemeForStory: mocks.getActiveThemeForStory,
 	getCustomStoryVersion: mocks.getCustomStoryVersion,
 	getStandaloneCustomStoryVersion: mocks.getStandaloneCustomStoryVersion,
-	getSharedCustomStoryQueryData: mocks.getSharedCustomStoryQueryData,
-	getStandaloneCustomStoryQueryData: mocks.getStandaloneCustomStoryQueryData,
-	getSharedCustomStoryNarratives: mocks.getSharedCustomStoryNarratives,
-	getStandaloneCustomStoryNarratives: mocks.getStandaloneCustomStoryNarratives,
+	getStoredCustomStoryQueryData: mocks.getStoredCustomStoryQueryData,
+	getStoredCustomStoryNarrativesByStoryId: mocks.getStoredCustomStoryNarrativesByStoryId,
+	getStoredCustomStoryQueryDataByStoryId: vi.fn(),
 }));
 vi.mock('../../src/services/custom-story-state', () => ({
 	getUnattendedCustomStoryStateByStoryId: mocks.getUnattendedCustomStoryStateByStoryId,
@@ -106,6 +103,7 @@ import {
 	assertProjectAllowsStoryGuests,
 	canInviteStoryGuests,
 	getGuestCustomStoryMapBoundary,
+	getGuestCustomStoryNarratives,
 	getGuestCustomStoryQueryData,
 	getGuestCustomVersion,
 	getPublicStoryView,
@@ -241,6 +239,14 @@ describe('story guests', () => {
 		const view = await getStoryGuestView(GUEST_ID, { [storyGuestCookieName(GUEST_ID)]: token });
 		expect(view).toMatchObject({ verified: true, title: 'Board', dateFormat: { preset: 'american' } });
 		expect(view).toHaveProperty('queryData', { q_kept: { data: [], columns: [] } });
+		expect(mocks.getStoryQueryData).toHaveBeenCalledWith(
+			'chat-1',
+			'board',
+			code,
+			true,
+			'0 9 * * *',
+			expect.objectContaining({ deferRefresh: true }),
+		);
 	});
 
 	it('asks for a code when the cookie is missing', async () => {
@@ -368,7 +374,7 @@ describe('story guests', () => {
 		await expect(requireVerifiedStoryGuest(GUEST_ID, {})).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
 	});
 
-	it('opens a custom story for a verified guest as the owner saved it', async () => {
+	it('opens a custom story for a verified guest with the rows and narratives the owner saved', async () => {
 		mocks.getStoryById.mockResolvedValue({
 			id: 'story-1',
 			format: 'custom',
@@ -377,26 +383,26 @@ describe('story guests', () => {
 		});
 		mocks.getStoryOwnerId.mockResolvedValue('owner-1');
 		mocks.getCustomStoryVersion.mockResolvedValue({ title: 'App', version: { number: 1 } });
-		mocks.getSharedCustomStoryQueryData.mockResolvedValue({ data: [{ n: 1 }], columns: ['n'] });
+		mocks.getStoredCustomStoryQueryData.mockResolvedValue({ data: [{ n: 1 }], columns: ['n'] });
+		mocks.getStoredCustomStoryNarrativesByStoryId.mockResolvedValue({ intro: 'Saved' });
 
 		const token = generateStoryGuestToken(GUEST_ID);
 		const cookies = { [storyGuestCookieName(GUEST_ID)]: token };
 		const guest = await requireVerifiedStoryGuest(GUEST_ID, cookies);
 
 		await expect(getGuestCustomVersion(guest)).resolves.toEqual({ title: 'App', version: { number: 1 } });
-		await getGuestCustomStoryQueryData(guest, 'q_revenue');
+		await expect(getGuestCustomStoryQueryData(guest, 'q_revenue')).resolves.toEqual({
+			data: [{ n: 1 }],
+			columns: ['n'],
+		});
+		await expect(getGuestCustomStoryNarratives(guest)).resolves.toEqual({ intro: 'Saved' });
 
 		expect(mocks.getCustomStoryVersion).toHaveBeenCalledWith('chat-1', 'app');
-		expect(mocks.getSharedCustomStoryQueryData).toHaveBeenCalledWith(
-			'chat-1',
-			'app',
-			'q_revenue',
-			undefined,
-			'owner-1',
-		);
+		expect(mocks.getStoredCustomStoryQueryData).toHaveBeenCalledWith('story-1', 'q_revenue');
+		expect(mocks.getStoredCustomStoryNarrativesByStoryId).toHaveBeenCalledWith('story-1');
 	});
 
-	it('reads a standalone custom story by its id', async () => {
+	it('reads the latest version of a standalone custom story by its id', async () => {
 		mocks.getStoryById.mockResolvedValue({
 			id: 'story-1',
 			format: 'custom',
@@ -405,16 +411,12 @@ describe('story guests', () => {
 		});
 		mocks.getStoryOwnerId.mockResolvedValue('owner-1');
 		mocks.getStandaloneCustomStoryVersion.mockResolvedValue({ title: 'App', version: { number: 2 } });
-		mocks.getStandaloneCustomStoryQueryData.mockResolvedValue({ data: [], columns: [] });
 
 		const token = generateStoryGuestToken(GUEST_ID);
 		const guest = await requireVerifiedStoryGuest(GUEST_ID, { [storyGuestCookieName(GUEST_ID)]: token });
 
 		await expect(getGuestCustomVersion(guest)).resolves.toEqual({ title: 'App', version: { number: 2 } });
-		await getGuestCustomStoryQueryData(guest, 'q_revenue');
-
 		expect(mocks.getStandaloneCustomStoryVersion).toHaveBeenCalledWith('story-1');
-		expect(mocks.getStandaloneCustomStoryQueryData).toHaveBeenCalledWith('story-1', 'q_revenue');
 	});
 
 	it.each([

@@ -31,11 +31,10 @@ import { readStoryChartPluginSources } from './chart-plugin';
 import {
 	getActiveThemeForStory,
 	getCustomStoryVersion,
-	getSharedCustomStoryNarratives,
-	getSharedCustomStoryQueryData,
-	getStandaloneCustomStoryNarratives,
-	getStandaloneCustomStoryQueryData,
 	getStandaloneCustomStoryVersion,
+	getStoredCustomStoryNarrativesByStoryId,
+	getStoredCustomStoryQueryData,
+	getStoredCustomStoryQueryDataByStoryId,
 } from './custom-story';
 import { getUnattendedCustomStoryStateByStoryId } from './custom-story-state';
 import { emailService } from './email';
@@ -251,33 +250,33 @@ export async function getGuestCustomVersion(guest: StoryGuestViewer) {
 }
 
 /**
- * A guest sees the rows the owner saved, whatever filters or parameters the story sends. A rerun would use the owner's
- * access, as a guest has none in nao, and even a narrowing filter can single out one customer.
+ * A guest sees the rows the owner saved, whatever filters or parameters the story sends, and never starts a query or a
+ * refresh: it would run with the owner's access, as a guest has none in nao, and anyone holding a public link could
+ * spend warehouse time. A live story on a schedule stays fresh through its background refresh.
  */
 export async function getGuestCustomStoryQueryData(guest: StoryGuestViewer, queryId: string) {
-	const target = await requireGuestCustomStory(guest.storyId);
-	return target.chatId
-		? getSharedCustomStoryQueryData(target.chatId, target.slug, queryId, undefined, target.ownerId)
-		: getStandaloneCustomStoryQueryData(target.storyId, queryId);
+	await requireGuestCustomStory(guest.storyId);
+	return getStoredCustomStoryQueryData(guest.storyId, queryId);
 }
 
 export async function getGuestCustomStoryNarratives(guest: StoryGuestViewer) {
-	const target = await requireGuestCustomStory(guest.storyId);
-	return target.chatId
-		? getSharedCustomStoryNarratives(target.chatId, target.slug, target.ownerId)
-		: getStandaloneCustomStoryNarratives(target.storyId);
+	await requireGuestCustomStory(guest.storyId);
+	return getStoredCustomStoryNarrativesByStoryId(guest.storyId);
 }
 
 export function getGuestCustomStoryChartPlugins(guest: StoryGuestViewer) {
 	return readStoryChartPluginSources(guest.storyId);
 }
 
-/** Images are checked against the rows the guest is served, which a story that never caches runs fresh. */
+/** Images are checked against the saved rows the guest is served. */
 export async function getGuestCustomStoryImages(guest: StoryGuestViewer, sources: string[]) {
 	const version = await getGuestCustomVersion(guest);
 	return readStoryImagesShownByStory(
 		guest.projectId,
-		{ app: version.app, loadQueries: () => loadGuestQueryData(guest, version.queryIds) },
+		{
+			app: version.app,
+			loadQueries: () => getStoredCustomStoryQueryDataByStoryId(guest.storyId, version.queryIds),
+		},
 		sources,
 	);
 }
@@ -298,16 +297,6 @@ function invalidCode(): TRPCError {
 	return new TRPCError({ code: 'UNAUTHORIZED', message: INVALID_CODE_MESSAGE });
 }
 
-async function loadGuestQueryData(guest: StoryGuestViewer, queryIds: string[]) {
-	const results = await Promise.allSettled(queryIds.map((queryId) => getGuestCustomStoryQueryData(guest, queryId)));
-	return Object.fromEntries(
-		queryIds.flatMap((queryId, index) => {
-			const result = results[index];
-			return result.status === 'fulfilled' ? [[queryId, result.value]] : [];
-		}),
-	);
-}
-
 async function requireGuestCustomStory(storyId: string) {
 	const [story, ownerId] = await Promise.all([
 		storyQueries.getStoryById(storyId),
@@ -316,7 +305,7 @@ async function requireGuestCustomStory(storyId: string) {
 	if (!story || story.format !== 'custom' || !ownerId) {
 		throw new TRPCError({ code: 'NOT_FOUND', message: 'This link is no longer valid.' });
 	}
-	return { storyId: story.id, chatId: story.chatId, slug: story.slug, ownerId };
+	return { storyId: story.id, chatId: story.chatId, slug: story.slug };
 }
 
 async function readLatestVersionSources(storyId: string): Promise<string[]> {
@@ -345,7 +334,7 @@ async function loadGuestStoryContent(storyId: string) {
 	if (!projectId) {
 		throw new TRPCError({ code: 'NOT_FOUND', message: 'This link is no longer valid.' });
 	}
-	const storyData = await loadStoryVersionData(version, projectId, ownerId);
+	const storyData = await loadStoryVersionData(version, projectId, ownerId, { deferRefresh: true });
 	return { storyId, title: version.title, format, code: storyData.code, queryData: storyData.queryData, theme };
 }
 

@@ -9,7 +9,11 @@ import { registerContextLayerTools } from '../../src/mcp/tools/context-layer';
 import * as chatQueries from '../../src/queries/chat.queries';
 import * as storyFileQueries from '../../src/queries/story-file.queries';
 import { listStoryQueries } from '../../src/queries/story-query.queries';
-import { getCustomStoryQueryData, getStandaloneCustomStoryQueryData } from '../../src/services/custom-story';
+import {
+	getCustomStoryQueryData,
+	getStandaloneCustomStoryQueryData,
+	getStoredCustomStoryQueryData,
+} from '../../src/services/custom-story';
 import { CustomStoryQueryNotAllowedError } from '../../src/services/custom-story-query-access';
 import { acquireStoryEditLock } from '../../src/services/story-edit-lock.service';
 import { buildQueryPart } from '../../src/utils/chat-message-story';
@@ -494,6 +498,10 @@ describe('MCP custom stories through create_story and update_story', () => {
 			query_later: { sqlQuery: 'SELECT 2 AS value', adminMode: false },
 		});
 		await expect(getStandaloneCustomStoryQueryData(storyId, 'query_first')).rejects.toThrow(
+			CustomStoryQueryNotAllowedError,
+		);
+		expect(await getStoredCustomStoryQueryData(storyId, 'query_later')).toEqual(LATER_ROWS);
+		await expect(getStoredCustomStoryQueryData(storyId, 'query_first')).rejects.toThrow(
 			CustomStoryQueryNotAllowedError,
 		);
 	});

@@ -63,7 +63,7 @@ export async function loadEmbedStoryContent(
 	}
 
 	const [storyData, displaySettings, theme] = await Promise.all([
-		loadStoryVersionData(version, projectId, ownerId, scopedViewerId),
+		loadStoryVersionData(version, projectId, ownerId, { viewerId: scopedViewerId }),
 		projectQueries.getDisplaySettings(projectId),
 		getActiveThemeForProject(projectId),
 	]);
