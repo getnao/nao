@@ -15,9 +15,10 @@ import type { ManagedAiUsageContext } from '../agents/managed-ai';
 import type { ProviderModelResult } from '../agents/providers';
 import type { DBProject } from '../db/abstractSchema';
 
-export const llmProviderSchema = z.custom<LlmProvider>((value) => typeof value === 'string' && isLlmProvider(value), {
-	message: 'Unknown LLM provider',
-});
+export const llmProviderSchema = z.string().refine(isLlmProvider, { message: 'Unknown LLM provider' }) as z.ZodType<
+	LlmProvider,
+	LlmProvider
+>;
 
 export const llmSelectedModelSchema = z.object({
 	provider: llmProviderSchema,

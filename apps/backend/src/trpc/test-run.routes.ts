@@ -3,6 +3,7 @@ import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 
 import * as testRunQueries from '../queries/test-run.queries';
+import { runModelsSchema, runThreadsSchema } from '../schemas/test-run-input';
 import {
 	type ContextExplorerFileAccess,
 	createDraftFile,
@@ -41,12 +42,9 @@ import {
 	readUpstreamChanges,
 	UpstreamContextError,
 } from '../services/upstream-context.service';
-import { activeEffortSchema, llmSelectedModelSchema } from '../types/llm';
 import {
 	DEFAULT_TEST_COMPARISON_TOLERANCES,
 	MAX_TEST_RUN_ATTEMPTS,
-	MAX_TEST_RUN_MODELS,
-	MAX_TEST_RUN_THREADS,
 	type TestComparisonTolerances,
 	type TestSuite,
 } from '../types/test-run';
@@ -70,10 +68,6 @@ const draftTestFileSchema = z.object({
 	}),
 });
 
-const runModelsSchema = z
-	.array(llmSelectedModelSchema.extend({ reasoningEfforts: z.array(activeEffortSchema).optional() }))
-	.max(MAX_TEST_RUN_MODELS);
-
 const runAttemptsSchema = z
 	.number()
 	.int()
@@ -94,7 +88,7 @@ const startRunSchema = z.object({
 	]),
 	models: runModelsSchema.optional(),
 	attempts: runAttemptsSchema.optional(),
-	threads: z.number().int().min(1).max(MAX_TEST_RUN_THREADS).optional(),
+	threads: runThreadsSchema.optional(),
 	upstream: upstreamBranchSchema.optional(),
 });
 

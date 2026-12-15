@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { McpUserRole } from '../../src/types/mcp-endpoint';
+import { MAX_TEST_RUN_MODELS, MAX_TEST_RUN_THREADS } from '../../src/types/test-run';
 
 const mocks = vi.hoisted(() => ({
 	getProjectById: vi.fn(),
@@ -111,7 +112,11 @@ describe('MCP run_tests', () => {
 
 		expect(mocks.startRunInMode).toHaveBeenCalledWith({
 			mode: 'compare',
-			run: { projectId: 'project-1', userId: 'user-1', paths: ['revenue.yml'] },
+			run: {
+				projectId: 'project-1',
+				userId: 'user-1',
+				paths: ['revenue.yml'],
+			},
 			upstream,
 			reader: {
 				projectId: 'project-1',
@@ -120,6 +125,57 @@ describe('MCP run_tests', () => {
 			},
 		});
 		expect(result.structuredContent).toMatchObject({ runId: 'run-2', run: { trigger: 'comparison' } });
+	});
+
+	it('forwards selected models and thread count', async () => {
+		mocks.startRunInMode.mockResolvedValue(testRun({ id: 'run-2' }));
+		const client = await connect('admin');
+		const models = [{ provider: 'openai', modelId: 'gpt-4.1', reasoningEfforts: ['high'] }];
+
+		await client.callTool({ name: 'run_tests', arguments: { models, threads: 6 } });
+
+		expect(mocks.startRunInMode).toHaveBeenCalledWith(
+			expect.objectContaining({ run: expect.objectContaining({ models, threads: 6 }) }),
+		);
+	});
+
+	it.each([
+		{
+			name: 'unknown provider',
+			arguments: { models: [{ provider: 'not-a-provider', modelId: 'gpt-4.1' }] },
+			error: 'Unknown LLM provider',
+		},
+		{
+			name: 'too many models',
+			arguments: {
+				models: Array.from({ length: MAX_TEST_RUN_MODELS + 1 }, () => ({
+					provider: 'openai',
+					modelId: 'gpt-4.1',
+				})),
+			},
+			error: 'Too big',
+		},
+	])('rejects $name', async ({ arguments: arguments_, error }) => {
+		const client = await connect('admin');
+
+		const result = await client.callTool({ name: 'run_tests', arguments: arguments_ });
+
+		expect(result.isError).toBe(true);
+		expect(result.content).toEqual([expect.objectContaining({ text: expect.stringContaining(error) })]);
+		expect(mocks.startRunInMode).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		{ name: 'zero', threads: 0 },
+		{ name: 'above maximum', threads: MAX_TEST_RUN_THREADS + 1 },
+		{ name: 'non-integer', threads: 1.5 },
+	])('rejects threads when $name', async ({ threads }) => {
+		const client = await connect('admin');
+
+		const result = await client.callTool({ name: 'run_tests', arguments: { threads } });
+
+		expect(result.isError).toBe(true);
+		expect(mocks.startRunInMode).not.toHaveBeenCalled();
 	});
 
 	it('returns why the run cannot start', async () => {
