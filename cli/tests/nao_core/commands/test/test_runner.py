@@ -507,6 +507,15 @@ def test_run_test_records_an_errored_result_instead_of_raising(monkeypatch, erro
     assert printed_errors == [f"tests/orders.yml: {message}"]
 
 
+def test_run_test_records_an_errored_result_when_its_path_looks_like_markup(monkeypatch):
+    client = _stub_client(monkeypatch)
+    client.run_test.side_effect = AgentClientError("backend unreachable")
+
+    result = run_test(_case("orders", file_path=Path("tests/[/oops]/orders.yml")), MODEL)
+
+    assert result.error == "backend unreachable"
+
+
 @pytest.mark.parametrize(
     "error",
     [
@@ -526,6 +535,7 @@ def test_client_fails_a_dropped_or_timed_out_request_like_an_error_status(monkey
     ("body", "message"),
     [
         ({"error": "This test needs a database."}, "^This test needs a database.$"),
+        ({"error": "Bad Request", "message": "body/files must NOT have more than 1000 items"}, "^body/files must"),
         (requests.JSONDecodeError("Expecting value", "<html>", 0), "^Request failed: 500 <html>$"),
     ],
 )

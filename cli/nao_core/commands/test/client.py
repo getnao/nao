@@ -331,13 +331,14 @@ def send_request(request: Callable[..., requests.Response], url: str, **kwargs: 
 
 
 def describe_failed_response(response: requests.Response) -> str:
-    """The nao server explains a failed request in its `error` field, so show that instead of the raw body."""
+    """Show the reason the nao server gives: Fastify's `message`, then the routes' `error`, then the raw body."""
     try:
         body = response.json()
     except ValueError:
         body = None
-    error = body.get("error") if isinstance(body, dict) else None
-    return error if isinstance(error, str) else f"Request failed: {response.status_code} {response.text}"
+    fields = body if isinstance(body, dict) else {}
+    reason = next((fields[key] for key in ("message", "error") if isinstance(fields.get(key), str)), None)
+    return reason or f"Request failed: {response.status_code} {response.text}"
 
 
 def read_json(response: requests.Response) -> Any:

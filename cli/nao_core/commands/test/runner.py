@@ -11,6 +11,7 @@ from urllib.parse import urlparse
 
 import pandas as pd
 from cyclopts import Parameter
+from rich.markup import escape
 
 from nao_core import native
 from nao_core.config import NaoConfig, resolve_project_path
@@ -184,7 +185,7 @@ def run_test(
 
 def errored_result(test_case: TestCase, model: ModelConfig, error: str) -> TestRunResult:
     """One test that cannot finish fails on its own, so the run keeps the results of the others."""
-    UI.error(f"{os.path.relpath(test_case.file_path)}: {error}")
+    UI.error(escape(f"{os.path.relpath(test_case.file_path)}: {error}"))
     return TestRunResult(
         name=test_case.name,
         model=str(model),
