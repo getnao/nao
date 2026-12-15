@@ -400,6 +400,7 @@ describe('user group feature route enforcement', () => {
 			queryData,
 			'MM/dd/yyyy',
 			null,
+			'story-id',
 		);
 	});
 
@@ -442,6 +443,7 @@ describe('user group feature route enforcement', () => {
 			queryData,
 			'MM/dd/yyyy',
 			null,
+			'story-id',
 		);
 	});
 
