@@ -48,13 +48,18 @@ export async function readStoryImagesForExport(
 	app: StoryApp,
 	queries: Record<string, StoryQueryResult>,
 ): Promise<Record<string, string>> {
-	const projectId = await storyQueries.getStoryProjectId(storyId);
-	const readableSources = projectId ? await getReadableSources(projectId) : [];
+	const readableSources = await getStoryReadableSources(storyId);
 	const isReadable = (src: string) => isReadableSource(src, readableSources);
 	const sources = findEmbeddableStoryImageSources(storyAppCode(app), queries, { isWanted: isReadable });
-	return readEmbeddableStoryImages(sources, (batch) =>
-		readStoryImageBatch(batch, (src) => readStoryImage(storyId, src, readableSources)),
-	);
+	return readImagesForExport(storyId, sources, readableSources);
+}
+
+export async function readClassicStoryImagesForExport(storyId: string, code: string): Promise<Record<string, string>> {
+	const sources = findMarkdownImageSources(code).filter(isHostReadStoryImage);
+	if (sources.length === 0) {
+		return {};
+	}
+	return readImagesForExport(storyId, sources, await getStoryReadableSources(storyId));
 }
 
 /** Template links are judged by their fixed start only: filled from every query's rows, they would block on images nobody sees. */
@@ -122,6 +127,21 @@ export function describeBlockedStoryImagesToEditor(sources: string[]): string {
 
 export function describeUnknownStoryAttachments(sources: string[]): string {
 	return `It shows attached images that are neither in this conversation nor already in the story (${sources.join(', ')}). Use the attachment:// link written next to an image the user attached here, or ask them to attach the image again.`;
+}
+
+async function getStoryReadableSources(storyId: string): Promise<string[]> {
+	const projectId = await storyQueries.getStoryProjectId(storyId);
+	return projectId ? getReadableSources(projectId) : [];
+}
+
+function readImagesForExport(
+	storyId: string,
+	sources: string[],
+	readableSources: string[],
+): Promise<Record<string, string>> {
+	return readEmbeddableStoryImages(sources, (batch) =>
+		readStoryImageBatch(batch, (src) => readStoryImage(storyId, src, readableSources)),
+	);
 }
 
 /** A few images load at a time and the request stops once its budget is spent, so one call cannot fill the server's memory. */

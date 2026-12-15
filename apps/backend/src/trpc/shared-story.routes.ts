@@ -687,6 +687,7 @@ export const sharedStoryRoutes = {
 				queryData,
 				displaySettings?.dateFormat,
 				theme,
+				shared.storyId,
 			);
 		}),
 };

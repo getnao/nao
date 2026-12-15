@@ -181,9 +181,9 @@ it('shares the owner refresh with unrestricted recipients and rebuilds the story
 		[STORY, 'restricted-2', { billingAccessVerifiedProjectId: 'project-id' }],
 	]);
 	expect(mocks.buildStoryPdfAttachment.mock.calls).toEqual([
-		['Story title', 'export default {}', { query_users: rows('owner') }, 'project-id'],
-		['Story title', 'code-restricted-1', { query_users: rows('restricted-1') }, 'project-id'],
-		['Story title', 'code-restricted-2', { query_users: rows('restricted-2') }, 'project-id'],
+		['Story title', 'export default {}', { query_users: rows('owner') }, 'project-id', 'story-id'],
+		['Story title', 'code-restricted-1', { query_users: rows('restricted-1') }, 'project-id', 'story-id'],
+		['Story title', 'code-restricted-2', { query_users: rows('restricted-2') }, 'project-id', 'story-id'],
 	]);
 	expect(mocks.notifyUsers.mock.calls.map(([recipients]) => recipients)).toEqual([
 		['open-user'],
@@ -253,6 +253,7 @@ it('removes the restricted marker and the queries a restricted recipient cannot 
 		'<table query_id="query_users" />',
 		{ query_users: rows('recipient-user-id') },
 		'project-id',
+		'story-id',
 	);
 });
 

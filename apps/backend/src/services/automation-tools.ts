@@ -525,7 +525,15 @@ async function buildStoryPdfAttachments(
 			}
 
 			const queryData = await getStoryQueryData(context, latest.code);
-			const pdf = await buildDownloadResponse('pdf', latest.title, latest.code, queryData, dateFormat, theme);
+			const pdf = await buildDownloadResponse(
+				'pdf',
+				latest.title,
+				latest.code,
+				queryData,
+				dateFormat,
+				theme,
+				latest.storyId,
+			);
 			return {
 				kind: 'story',
 				title: latest.title,

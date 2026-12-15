@@ -2,6 +2,7 @@ import type { DateFormatSettings } from '@nao/shared/date';
 import type { StoryThemePair } from '@nao/shared/story-theme';
 import type { StoryDownloadFormat } from '@nao/shared/types';
 
+import { readClassicStoryImagesForExport } from '../services/story-image';
 import { generateStoryHtml } from './story-html';
 import { generateStoryMarkdown } from './story-markdown';
 import { generateStoryPdf } from './story-pdf';
@@ -11,6 +12,7 @@ export type QueryDataMap = Record<string, { data: unknown[]; columns: string[] }
 export interface StoryInput {
 	title: string;
 	code: string;
+	images?: Record<string, string>;
 }
 
 const MIME_TYPES: Record<StoryDownloadFormat, string> = {
@@ -32,8 +34,10 @@ export async function buildStoryDownloadFile(
 	queryData: QueryDataMap | null,
 	dateFormat?: DateFormatSettings | null,
 	theme?: StoryThemePair | null,
+	storyId?: string,
 ): Promise<{ buffer: Buffer; filename: string; mimeType: string }> {
-	const story = { title, code };
+	const images = storyId && format !== 'markdown' ? await readClassicStoryImagesForExport(storyId, code) : {};
+	const story = { title, code, images };
 	const buffer = await generateStoryBuffer(format, story, queryData, dateFormat, theme);
 	return {
 		buffer,
@@ -49,6 +53,7 @@ export async function buildDownloadResponse(
 	queryData: QueryDataMap | null,
 	dateFormat?: DateFormatSettings | null,
 	theme?: StoryThemePair | null,
+	storyId?: string,
 ): Promise<{ data: string; filename: string; mimeType: string }> {
 	const { buffer, filename, mimeType } = await buildStoryDownloadFile(
 		format,
@@ -57,6 +62,7 @@ export async function buildDownloadResponse(
 		queryData,
 		dateFormat,
 		theme,
+		storyId,
 	);
 	return {
 		data: buffer.toString('base64'),

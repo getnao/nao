@@ -1451,6 +1451,7 @@ export const storyRoutes = {
 				content.queryData,
 				displaySettings?.dateFormat,
 				theme,
+				story.id,
 			);
 		}),
 
@@ -1516,6 +1517,7 @@ export const storyRoutes = {
 				queryData,
 				displaySettings?.dateFormat,
 				theme,
+				version.storyId,
 			);
 		}),
 };
