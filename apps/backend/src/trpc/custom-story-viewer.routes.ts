@@ -181,9 +181,14 @@ export const customStoryViewerRoutes = {
 		.input(z.object({ key: mapBoundaryKey }))
 		.query(({ ctx, input }) => readCustomStoryMapBoundary(ctx.viewer.chatId, input.storySlug, input.key)),
 
-	getImages: viewerProcedure
-		.input(z.object({ sources: requestedStoryImages }))
-		.query(({ ctx, input }) => readStoryImages(ctx.viewer.projectId, input.sources)),
+	getImages: viewerProcedure.input(z.object({ sources: requestedStoryImages })).query(async ({ ctx, input }) => {
+		try {
+			const storyId = await getCustomStoryId(ctx.viewer.chatId, input.storySlug);
+			return await readStoryImages({ id: storyId, projectId: ctx.viewer.projectId }, input.sources);
+		} catch (error) {
+			throw toCustomStoryTrpcError(error);
+		}
+	}),
 
 	download: viewerProcedure
 		.input(z.object({ format: z.enum(DOWNLOAD_FORMATS), html: storySnapshotHtml, versionNumber }))
