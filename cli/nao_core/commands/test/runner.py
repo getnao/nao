@@ -333,8 +333,9 @@ def ensure_writable_output_dir(output_dir: Path) -> None:
     """Fails before any test runs, as an unwritable folder would only fail once every test has run."""
     try:
         output_dir.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryFile(dir=output_dir):
-            pass
+        with tempfile.TemporaryFile(dir=output_dir) as probe:
+            probe.write(b"0")
+            probe.flush()
     except OSError as error:
         UI.error(
             f"Cannot save test results to {output_dir} ({error.strerror or error}). "

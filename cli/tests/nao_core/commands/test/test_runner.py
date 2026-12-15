@@ -1,4 +1,6 @@
+import errno
 import importlib
+import io
 import json
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -799,14 +801,30 @@ def test_run_saves_results_to_the_output_dir_flag_then_the_test_block(
     assert list((tmp_path / expected).glob("results_*.json"))
 
 
-def test_run_stops_before_any_test_when_results_cannot_be_saved(tmp_path, monkeypatch):
+class FullDiskFile(io.BytesIO):
+    def write(self, data):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+
+def output_dir_is_a_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     not_a_folder = tmp_path / "results"
     not_a_folder.write_text("")
+    return not_a_folder
+
+
+def disk_is_full(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setattr(test_runner_module.tempfile, "TemporaryFile", lambda **_: FullDiskFile())
+    return tmp_path / "results"
+
+
+@pytest.mark.parametrize("break_output_dir", [output_dir_is_a_file, disk_is_full])
+def test_run_stops_before_any_test_when_results_cannot_be_saved(tmp_path, monkeypatch, break_output_dir):
+    output_dir = break_output_dir(tmp_path, monkeypatch)
     runs: list[dict] = []
 
     with pytest.raises(SystemExit):
         run_test_command(
-            monkeypatch, tmp_path, NaoConfig(project_name="test-project"), runs=runs, output_dir=str(not_a_folder)
+            monkeypatch, tmp_path, NaoConfig(project_name="test-project"), runs=runs, output_dir=str(output_dir)
         )
 
     assert runs == []
