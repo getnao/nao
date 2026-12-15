@@ -9,6 +9,7 @@ import { buildStoryExportDocument } from '@nao/shared/story-document';
 import { type pagePreview, pageRender } from '@nao/shared/tools';
 import { randomUUID } from 'crypto';
 
+import { listShownPages } from '../queries/chat.queries';
 import * as storyQueries from '../queries/story.queries';
 import type { ToolContext } from '../types/tools';
 import { themeFontStylesheets } from '../utils/story-headless-page';
@@ -99,6 +100,16 @@ export function findPreviewedPage(chatId: string, previewId: string): PreviewedP
 	return page?.chatId === chatId ? { app: page.app, code: page.code, heights: page.heights } : null;
 }
 
+/** The code of a page previewed in this chat: held in memory while the server runs, read back from its message after. */
+export async function findPageCode(chatId: string, previewId: string): Promise<string | null> {
+	const previewed = findPreviewedPage(chatId, previewId);
+	if (previewed) {
+		return previewed.code;
+	}
+	const shown = (await listShownPages(chatId)).map(readShownPage).reverse();
+	return shown.find((page) => page?.previewId === previewId)?.code ?? null;
+}
+
 /** The screenshot of a preview, while the run that took it goes on. The SDK reads a tool's output more than once a step. */
 export function readPreviewScreenshot(previewId: string): string | undefined {
 	return previewedPages.get(previewId)?.screenshot;
@@ -156,6 +167,15 @@ async function freeStorySlug(chatId: string, title: string): Promise<string | nu
 	return null;
 }
 
+function readShownPage(part: { toolInput: unknown; toolOutput: unknown }): { previewId: string; code: string } | null {
+	const input = pageRender.InputSchema.safeParse(part.toolInput);
+	const output = pageRender.OutputSchema.safeParse(part.toolOutput);
+	if (!input.success || !output.success || !output.data.code) {
+		return null;
+	}
+	return { previewId: input.data.preview_id, code: output.data.code };
+}
+
 function keepPreviewedPage(previewId: string, page: KeptPage): void {
 	if (previewedPages.size >= MAX_KEPT_PAGES) {
 		previewedPages.delete(previewedPages.keys().next().value!);
@@ -166,7 +186,9 @@ function keepPreviewedPage(previewId: string, page: KeptPage): void {
 function describeOverflow(measures: PageMeasure[]): string[] {
 	const widths = measures.filter(({ overflows }) => overflows).map(({ width }) => `${width}px`);
 	return widths.length > 0
-		? [`The page is wider than the conversation at ${widths.join(', ')}: use fluid widths and let rows wrap.`]
+		? [
+				`The page is wider than the conversation, or scrolls sideways, at ${widths.join(', ')}: use fluid widths and let rows wrap, never a scroll area or a min-width.`,
+			]
 		: [];
 }
 

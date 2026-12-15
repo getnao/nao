@@ -784,9 +784,8 @@ function InlinePagesBlock() {
 			</List>
 			<Span>
 				When the user wants to keep an inline page, turn it into a story rather than rebuilding it: call{' '}
-				<Bold>story</Bold> "create" with format "custom", the page's title and files{' '}
-				<Bold>{'[{ "path": "app.jsx", "content": <the page\'s code> }]'}</Bold>, then "publish". The user can
-				also click Save as story on the page.
+				<Bold>story</Bold> "create" with a title and <Bold>page</Bold> set to the page's preview_id, then
+				"publish". The user can also click Save as story on the page.
 			</Span>
 		</Block>
 	);
