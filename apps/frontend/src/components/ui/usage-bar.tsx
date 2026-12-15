@@ -76,8 +76,9 @@ function UsageBarTick({ marker }: { marker: UsageBarMarker }) {
 		<SimpleTooltip content={marker.tooltip}>
 			<span
 				role='img'
-				aria-label={marker.label}
-				className='absolute -top-1 -bottom-1 flex w-2.5 -translate-x-1/2 cursor-help justify-center'
+				tabIndex={0}
+				aria-label={`${marker.label}: ${marker.tooltip}`}
+				className='absolute -top-1 -bottom-1 flex w-2.5 -translate-x-1/2 cursor-help justify-center rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring'
 				style={{ left: `${clampPercent(marker.percent)}%` }}
 			>
 				<span className='w-0.5 rounded-full bg-foreground/70' />

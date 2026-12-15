@@ -2,7 +2,7 @@ import { extractStoryReferenceIds, extractStoryReferenceTags } from '@nao/shared
 import { isQueryResultPart } from '@nao/shared/execute-sql-parts';
 import { getMessageDocuments, isToolUIPart } from './ai';
 import { areStoriesEqual, findStories } from './story.utils';
-import type { UIMessage, UIMessagePart } from '@nao/backend/chat';
+import type { UIMessage, UIMessagePart, UIToolPart } from '@nao/backend/chat';
 import type { ChatPanelSection } from '@nao/shared/types';
 import type { StorySummary } from './story.utils';
 
@@ -36,14 +36,21 @@ export interface ChatArtifacts {
 }
 
 type MessageArtifacts = Omit<ChatArtifacts, 'stories' | 'slideStoryIds'> & {
-	/** Slugs or ids of the stories whose source holds a slide deck. */
-	slideStoryKeys: string[];
+	storyFileChanges: StoryFileChange[];
 	storySlugsById: [id: string, slug: string][];
 };
 
+/** What a finished call did to a custom story file: whether it now holds a slide deck, or `null` once deleted. */
+interface StoryFileChange {
+	/** The story slug, or its id when the call wrote through the `/stories/<id>/` path. */
+	storyKey: string;
+	path: string;
+	isSlides: boolean | null;
+}
+
 /** Where the agent saves the user's files; it also writes story files, which the stories section covers. */
 const STORAGE_PATH_PREFIX = '/home/';
-const STORY_FILE_PATH_REGEX = /^\/stories\/([^/]+)\//;
+const STORY_FILE_PATH_REGEX = /^\/stories\/([^/]+)\/(.+)$/;
 const SLIDES_TAG = '<Slides';
 
 const artifactsByMessages = new WeakMap<UIMessage[], ChatArtifacts>();
@@ -132,7 +139,7 @@ function getMessageArtifacts(message: UIMessage): MessageArtifacts {
 		mentionedStories: listMentionedStories(message),
 		files: message.role === 'user' ? listUploadedFiles(message) : listWrittenFiles(message),
 		queries: message.parts.map(toQueryArtifact).filter((query) => query !== undefined),
-		slideStoryKeys: message.parts.flatMap(listSlideStoryKeys),
+		storyFileChanges: message.parts.flatMap(listStoryFileChanges),
 		storySlugsById: message.parts.flatMap(listStorySlugsById),
 	};
 	artifactsByMessage.set(message, artifacts);
@@ -161,27 +168,66 @@ function listWrittenFiles(message: UIMessage): FileArtifact[] {
 		.map((path) => ({ path, filename: path.split('/').pop() ?? path, origin: 'created' }));
 }
 
+/** A story is a deck while one of its files, in its latest state, holds a `<Slides>` element. */
 function findSlideStoryIds(stories: StorySummary[], messageArtifacts: MessageArtifacts[]): string[] {
 	const slugById = new Map(messageArtifacts.flatMap((message) => message.storySlugsById));
-	const slideSlugs = new Set(
-		messageArtifacts.flatMap((message) => message.slideStoryKeys).map((key) => slugById.get(key) ?? key),
-	);
-	return stories.filter((story) => slideSlugs.has(story.id)).map((story) => story.id);
+	const slidesByStoryFile = new Map<string, Map<string, boolean>>();
+	for (const change of messageArtifacts.flatMap((message) => message.storyFileChanges)) {
+		const slug = slugById.get(change.storyKey) ?? change.storyKey;
+		const slidesByFile = slidesByStoryFile.get(slug) ?? new Map<string, boolean>();
+		if (change.isSlides === null) {
+			slidesByFile.delete(change.path);
+		} else {
+			slidesByFile.set(change.path, change.isSlides);
+		}
+		slidesByStoryFile.set(slug, slidesByFile);
+	}
+	return stories
+		.filter((story) => [...(slidesByStoryFile.get(story.id)?.values() ?? [])].some(Boolean))
+		.map((story) => story.id);
 }
 
-/** A story is a deck once a successful story call or a write to one of its files holds a `<Slides>` element. */
-function listSlideStoryKeys(part: UIMessagePart): string[] {
+function listStoryFileChanges(part: UIMessagePart): StoryFileChange[] {
 	if (part.type === 'tool-story') {
-		const { input, output } = part;
-		const sources = [input?.code, output?.code, ...(input?.files ?? []).map((file) => file?.content)];
-		return output?.success && sources.some(isSlidesSource) ? [output.id] : [];
+		return listStoryCallFileChanges(part);
 	}
 	if ((part.type !== 'tool-write' && part.type !== 'tool-str_replace') || part.state !== 'output-available') {
 		return [];
 	}
-	const storyKey = STORY_FILE_PATH_REGEX.exec(part.input.file_path)?.[1];
-	const source = part.type === 'tool-write' ? part.input.content : part.input.new_string;
-	return storyKey && isSlidesSource(source) ? [storyKey] : [];
+	const storyFile = parseStoryFilePath(part.input.file_path);
+	const isSlides = part.type === 'tool-write' ? isSlidesSource(part.input.content) : isSlidesAfterReplace(part.input);
+	return storyFile && isSlides !== undefined ? [{ ...storyFile, isSlides }] : [];
+}
+
+function listStoryCallFileChanges(part: UIToolPart<'story'>): StoryFileChange[] {
+	const { input, output } = part;
+	if (!output?.success) {
+		return [];
+	}
+	if (input?.action === 'create') {
+		return (input.files ?? []).flatMap((file) =>
+			file?.path ? [{ storyKey: output.id, path: file.path, isSlides: isSlidesSource(file.content) }] : [],
+		);
+	}
+	if (input?.action === 'delete_files') {
+		return (input.paths ?? []).flatMap((path) =>
+			path ? [{ storyKey: output.id, path: parseStoryFilePath(path)?.path ?? path, isSlides: null }] : [],
+		);
+	}
+	return [];
+}
+
+/** Undefined when the replacement neither adds nor removes a deck. */
+function isSlidesAfterReplace({ old_string, new_string }: { old_string: string; new_string: string }) {
+	if (isSlidesSource(new_string)) {
+		return true;
+	}
+	return isSlidesSource(old_string) ? false : undefined;
+}
+
+function parseStoryFilePath(filePath: string): Omit<StoryFileChange, 'isSlides'> | undefined {
+	const match = STORY_FILE_PATH_REGEX.exec(filePath);
+	return match ? { storyKey: match[1], path: match[2] } : undefined;
 }
 
 function listStorySlugsById(part: UIMessagePart): [string, string][] {

@@ -38,6 +38,13 @@ function customStoryPart(id: string, storyId: string, input: Record<string, unkn
 	} as unknown as UIMessagePart;
 }
 
+function replacePart(path: string, oldString: string, newString: string): UIMessagePart {
+	return {
+		...writePart(path, 'tool-str_replace', `call_replace_${path}_${newString}`),
+		input: { file_path: path, old_string: oldString, new_string: newString },
+	} as UIMessagePart;
+}
+
 function filePart(path: string, filename: string, mediaType = 'text/csv'): UIMessagePart {
 	return { type: 'file', url: path, filename, mediaType } as UIMessagePart;
 }
@@ -148,22 +155,33 @@ describe('collectChatArtifacts', () => {
 		});
 	});
 
-	it.each<[string, UIMessagePart[]]>([
-		[
-			'created with a deck',
-			[customStoryPart('deck', 'deck-id', { files: [{ path: 'app.jsx', content: '<Slides></Slides>' }] })],
+	const createdDeck = customStoryPart('deck', 'deck-id', {
+		files: [
+			{ path: 'app.jsx', content: '<Slides></Slides>' },
+			{ path: 'app.css', content: '' },
 		],
+	});
+
+	it.each<[string, UIMessagePart[], string[]]>([
+		['created with a deck', [createdDeck], ['deck']],
 		[
 			'whose file was edited into a deck',
-			[
-				customStoryPart('deck', 'deck-id'),
-				{
-					...writePart('/stories/deck-id/app.jsx', 'tool-str_replace'),
-					input: { file_path: '/stories/deck-id/app.jsx', old_string: '<main>', new_string: '<Slides>' },
-				} as UIMessagePart,
-			],
+			[customStoryPart('deck', 'deck-id'), replacePart('/stories/deck-id/app.jsx', '<main>', '<Slides>')],
+			['deck'],
 		],
-	])('marks a story %s as slides', (_label, parts) => {
+		['whose deck was overwritten by a page', [createdDeck, writePart('/stories/deck-id/app.jsx')], []],
+		[
+			'whose deck was edited into a page',
+			[createdDeck, replacePart('/stories/deck-id/app.jsx', '<Slides>', '<main>')],
+			[],
+		],
+		[
+			'whose deck file was deleted',
+			[createdDeck, customStoryPart('deck', 'deck-id', { action: 'delete_files', paths: ['app.jsx'] })],
+			[],
+		],
+		['whose unrelated file was edited', [createdDeck, replacePart('/stories/deck-id/app.css', 'a', 'b')], ['deck']],
+	])('tells a story %s apart as slides', (_label, parts, expected) => {
 		const artifacts = collectChatArtifacts([
 			message(
 				'a1',
@@ -174,7 +192,7 @@ describe('collectChatArtifacts', () => {
 			),
 		]);
 
-		expect(artifacts.slideStoryIds).toEqual(['deck']);
+		expect(artifacts.slideStoryIds).toEqual(expected);
 	});
 
 	it('counts only the sections the panel shows', () => {

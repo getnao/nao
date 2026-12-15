@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openDropdownMenu } from '../helpers/dropdown-menu';
 import type { UIMessage, UIMessagePart } from '@nao/backend/chat';
@@ -436,12 +436,14 @@ describe('ChatArtifactsMenu', () => {
 		renderMenu(WIDE_COLUMN);
 
 		const bar = screen.getByRole('progressbar', { name: 'Budget used' }).firstElementChild as HTMLElement;
-		const tick = screen.getByRole('img', { name: 'Budget pace' });
+		const explanation = `${tooltip} It resets on Monday.`;
+		const tick = screen.getByRole('img', { name: `Budget pace: ${explanation}` });
 		expect(bar.className).toContain(barColor);
 		expect(tick.style.left).toBe('50%');
 
-		fireEvent.focus(tick);
-		expect((await screen.findByRole('tooltip')).textContent).toBe(`${tooltip} It resets on Monday.`);
+		act(() => tick.focus());
+		expect(document.activeElement).toBe(tick);
+		expect((await screen.findByRole('tooltip')).textContent).toBe(explanation);
 	});
 
 	it('shows the chat cost row inside the docked overview panel once reached, with a new chat button', () => {
