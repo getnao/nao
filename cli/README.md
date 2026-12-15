@@ -260,6 +260,7 @@ Data checks compare the answer with reference SQL. Tool checks inspect the run's
 ```yaml
 name: ambiguous_revenue_period
 prompt: What was the revenue?
+hint: I want the revenue of all time.
 checks:
     - type: data
       id: revenue

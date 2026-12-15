@@ -1,0 +1,10 @@
+name: active_customers
+prompt: How many active customers do we have?
+hint: Customers who ordered in April 2018.
+tags: [customers]
+checks:
+  - type: data
+    sql: |
+      SELECT COUNT(*) AS active_customers
+      FROM customers
+      WHERE most_recent_order >= DATE '2018-04-01'

@@ -8,6 +8,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { testRunAgent } from '../../src/agents/profiles/test-run';
 import clarification from '../../src/agents/tools/clarification';
 import { AgentManager } from '../../src/services/agent';
+import { compactionService } from '../../src/services/compaction';
 import type { AgentTools } from '../../src/types/chat';
 import { createToolContext } from '../helpers/tool-context';
 
@@ -18,7 +19,7 @@ vi.mock('../../src/db/db', async () => {
 vi.mock('../../src/utils/logger', () => import('../helpers/logger-mock'));
 
 describe('AgentManager.generate', () => {
-	it('answers the end of a turn with the reply it is given, and goes on with the same agent', async () => {
+	it('answers the end of a turn with the reply it is given, and goes on with the same agent and history', async () => {
 		const prompts: LanguageModelV3CallOptions['prompt'][] = [];
 		const agent = agentManager(
 			mockModel(prompts, [
@@ -32,6 +33,12 @@ describe('AgentManager.generate', () => {
 			]),
 		);
 		const replyTo = vi.fn().mockReturnValueOnce('Users of the IDE.').mockReturnValue(null);
+		Object.assign(agent, {
+			_runCompaction: {
+				apply: async ({ messages }: { messages: ModelMessage[] }) =>
+					compactionService.applySummary(messages, 'A summary from before the reply.'),
+			},
+		});
 
 		const result = await agent.generate(
 			[{ id: 'message-1', role: 'user', parts: [{ type: 'text', text: 'Active users?' }] }],

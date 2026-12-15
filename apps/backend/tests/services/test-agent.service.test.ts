@@ -20,6 +20,11 @@ import type { UIMessage } from '../../src/types/chat';
 import type { QueryResult } from '../../src/types/tools';
 
 const savedChatMessages = vi.hoisted(() => [] as { parts: unknown[]; source?: string }[]);
+const promptMessage = vi.hoisted(() => ({
+	id: 'prompt',
+	role: 'user' as const,
+	parts: [{ type: 'text' as const, text: 'Active users?' }],
+}));
 
 vi.mock('../../src/queries/chat.queries', async (importOriginal) => ({
 	...(await importOriginal<object>()),
@@ -27,7 +32,7 @@ vi.mock('../../src/queries/chat.queries', async (importOriginal) => ({
 		savedChatMessages.push(message);
 		return { messageId: `message-${savedChatMessages.length}` };
 	},
-	getChatMessages: async () => savedChatMessages,
+	getChatMessages: async () => [promptMessage, ...savedChatMessages],
 }));
 
 const queryResults = new Map<string, QueryResult>([
@@ -274,6 +279,12 @@ describe('TestAgentService.runTestInChat', () => {
 			replies: ['Users of the IDE.', UNKNOWN_CLARIFICATION_REPLY, UNKNOWN_CLARIFICATION_REPLY],
 		},
 		{
+			case: 'counts every question asked in the same step',
+			hint: 'Users of the IDE.',
+			turns: ['asks twice', 'answers'] as const,
+			replies: ['Users of the IDE.'],
+		},
+		{
 			case: 'does not reply to a question the user never saw',
 			hint: 'Users of the IDE.',
 			turns: ['asks invalidly'] as const,
@@ -285,11 +296,14 @@ describe('TestAgentService.runTestInChat', () => {
 
 		const result = await service.runTestInChat(
 			{ id: 'chat-1', projectId: 'project-1', userId: 'user-1' },
-			[],
+			[promptMessage],
 			{ provider: 'openai', modelId: 'gpt-5-mini' },
 			{ hint },
 		);
 
+		expect(service.turnMessages).toEqual(
+			turns.map((_, index) => [promptMessage, ...savedChatMessages.slice(0, index)]),
+		);
 		expect(savedChatMessages).toEqual(
 			replies.map((text) => expect.objectContaining({ parts: [{ type: 'text', text }], source: 'test' })),
 		);
@@ -300,14 +314,24 @@ describe('TestAgentService.runTestInChat', () => {
 		expect(result.responseMessages.filter((message) => message.role === 'user')).toEqual(
 			replies.map((content) => ({ role: 'user', content })),
 		);
-		expect(countClarifications(result)).toBe(turns.filter((turn) => turn === 'asks').length);
+		expect(countClarifications(result)).toBe(
+			turns.reduce((count, turn) => count + VALID_QUESTIONS_PER_TURN[turn], 0),
+		);
 	});
 });
 
-type AgentTurnKind = 'asks' | 'asks invalidly' | 'answers';
+type AgentTurnKind = 'asks' | 'asks twice' | 'asks invalidly' | 'answers';
+
+const VALID_QUESTIONS_PER_TURN: Record<AgentTurnKind, number> = {
+	asks: 1,
+	'asks twice': 2,
+	'asks invalidly': 0,
+	answers: 0,
+};
 
 class ConversingTestAgentService extends TestAgentService {
 	profiles: AgentProfile[] = [];
+	turnMessages: UIMessage[][] = [];
 
 	constructor(private readonly _turns: ((turnNumber: number) => AgentRunResult)[]) {
 		super();
@@ -318,14 +342,18 @@ class ConversingTestAgentService extends TestAgentService {
 		const turn = this._turns[this.profiles.length - 1](this.profiles.length);
 		return {
 			stop: () => {},
-			streamToCompletion: async (_messages: UIMessage[]) => turn,
+			streamToCompletion: async (messages: UIMessage[]) => {
+				this.turnMessages.push(messages);
+				return turn;
+			},
 		} as unknown as AgentManager;
 	}
 }
 
 function agentTurn(kind: AgentTurnKind): (turnNumber: number) => AgentRunResult {
 	return (turnNumber) => {
-		const toolCallId = `clarification-${turnNumber}`;
+		const callCount = kind === 'asks invalidly' ? 1 : VALID_QUESTIONS_PER_TURN[kind];
+		const toolCallIds = Array.from({ length: callCount }, (_, index) => `clarification-${turnNumber}-${index}`);
 		return {
 			text: kind === 'answers' ? 'Done.' : 'Which product?',
 			usage: {
@@ -344,8 +372,11 @@ function agentTurn(kind: AgentTurnKind): (turnNumber: number) => AgentRunResult 
 			responseMessages: [{ role: 'assistant', content: 'turn' }],
 			steps: [
 				{
-					toolCalls: kind === 'answers' ? [] : [{ toolName: 'clarification', toolCallId, input: {} }],
-					toolResults: kind === 'asks' ? [{ toolCallId, output: { success: true } }] : [],
+					toolCalls: toolCallIds.map((toolCallId) => ({ toolName: 'clarification', toolCallId, input: {} })),
+					toolResults:
+						kind === 'asks invalidly'
+							? []
+							: toolCallIds.map((toolCallId) => ({ toolCallId, output: { success: true } })),
 					content: [],
 				},
 			],

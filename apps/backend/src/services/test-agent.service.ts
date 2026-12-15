@@ -305,7 +305,7 @@ export const testAgentService = new TestAgentService();
 
 /** How many clarifying questions reached the user during an attempt. */
 export function countClarifications(result: Pick<AgentRunResult, 'steps'>): number {
-	return result.steps.filter(asksForClarification).length;
+	return result.steps.flatMap(clarificationsShownToUser).length;
 }
 
 function testRunProfile(hint: string | null | undefined): AgentProfile {
@@ -325,9 +325,15 @@ function clarificationReplier(hint: string | null | undefined): (turn: AgentRunR
 	};
 }
 
-/** A call that failed validation has no result, and the user never saw it. */
 function asksForClarification(step: AgentRunResult['steps'][number]): boolean {
-	return step.toolCalls.some(
+	return clarificationsShownToUser(step).length > 0;
+}
+
+/** A call that failed validation has no result, and the user never saw it. */
+function clarificationsShownToUser(
+	step: AgentRunResult['steps'][number],
+): AgentRunResult['steps'][number]['toolCalls'] {
+	return step.toolCalls.filter(
 		(toolCall) =>
 			toolCall.toolName === 'clarification' &&
 			step.toolResults.some((toolResult) => toolResult.toolCallId === toolCall.toolCallId),

@@ -1190,6 +1190,7 @@ export class AgentManager {
 
 	private async _generateTurn(messages: ModelMessage[], costs?: ModelCosts): Promise<AgentRunResult> {
 		const startTime = performance.now();
+		this._runCompaction = new RunCompaction(compactionService);
 		const result = await this._agent.generate({
 			messages,
 			abortSignal: this._abortController.signal,

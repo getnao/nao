@@ -1,0 +1,9 @@
+name: favourite_payment_method_revenue
+prompt: How much did customers pay with my favourite payment method?
+hint: Gift cards.
+tags: [revenue, payments]
+checks:
+  - type: data
+    sql: |
+      SELECT SUM(gift_card_amount) AS amount
+      FROM orders

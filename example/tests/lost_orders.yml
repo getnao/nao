@@ -1,0 +1,10 @@
+name: lost_orders
+prompt: How many orders did we lose?
+hint: Returned orders, including the ones whose return is still pending.
+tags: [orders]
+checks:
+  - type: data
+    sql: |
+      SELECT COUNT(*) AS lost_orders
+      FROM orders
+      WHERE status IN ('returned', 'return_pending')
