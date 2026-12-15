@@ -50,7 +50,11 @@ def test_execute_sql_with_token_connects_as_the_token_user(monkeypatch: pytest.M
         warehouse="COMPUTE_WH",
     )
 
-    result = config.execute_sql_with_token("SELECT 1 AS value", "user-token")
+    result = config.execute_sql_with_token(
+        "SELECT 1 AS value",
+        "user-token",
+        max_result_size_bytes=1_024,
+    )
 
     assert result.to_dict(orient="records") == [{"value": 1}]
     connect.assert_called_once_with(
@@ -63,7 +67,20 @@ def test_execute_sql_with_token_connects_as_the_token_user(monkeypatch: pytest.M
         create_object_udfs=False,
     )
     connect.return_value.raw_sql.assert_called_once_with("SELECT 1 AS value")
+    connect.return_value.raw_sql.return_value.fetchall.assert_not_called()
+    connect.return_value.raw_sql.return_value.fetchdf.assert_not_called()
     connect.return_value.disconnect.assert_called_once()
+
+
+def test_execute_sql_uses_result_limit(monkeypatch: pytest.MonkeyPatch):
+    connect = _mock_snowflake_connect(monkeypatch, pd.DataFrame([{"value": 1}]))
+    config = _snowflake_config(private_key=None, password="secret")
+
+    result = config.execute_sql("SELECT 1 AS value", max_result_size_bytes=1_024)
+
+    assert result.to_dict(orient="records") == [{"value": 1}]
+    connect.return_value.raw_sql.return_value.fetchall.assert_not_called()
+    connect.return_value.raw_sql.return_value.fetchdf.assert_not_called()
 
 
 def _mock_snowflake_connect(monkeypatch: pytest.MonkeyPatch, result: pd.DataFrame) -> MagicMock:
@@ -71,7 +88,10 @@ def _mock_snowflake_connect(monkeypatch: pytest.MonkeyPatch, result: pd.DataFram
 
     monkeypatch.setattr("nao_core.deps.require_database_backend", lambda *args, **kwargs: None)
     connect = MagicMock()
-    connect.return_value.raw_sql.return_value.fetchdf.return_value = result
+    cursor = connect.return_value.raw_sql.return_value
+    cursor.fetchdf.return_value = result
+    cursor.description = [(column,) for column in result.columns]
+    cursor.fetchmany.side_effect = [list(result.itertuples(index=False, name=None)), []]
     monkeypatch.setattr(ibis.snowflake, "connect", connect, raising=False)
     return connect
 

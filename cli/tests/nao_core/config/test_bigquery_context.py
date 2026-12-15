@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, patch
 import pandas as pd
 import pytest
 
+from nao_core.config.databases.base import QueryResultTooLargeError
 from nao_core.config.databases.bigquery import (
     BigQueryConfig,
     BigQueryDatabaseContext,
@@ -1102,3 +1103,62 @@ class TestExecuteSql:
         job_config = mock_conn.raw_sql.call_args.kwargs["query_job_config"]
         default_dataset = str(job_config.default_dataset) if job_config else None
         assert default_dataset == expected_default_dataset
+
+    def test_rejects_result_above_size_limit(self):
+        config = BigQueryConfig(name="test", project_id="my-project")
+        mock_conn = MagicMock()
+        cursor = mock_conn.raw_sql.return_value
+        cursor.schema = [MagicMock(name="padding")]
+        cursor.schema[0].name = "padding"
+        consumed_rows = []
+
+        def rows():
+            for index in range(1_001):
+                consumed_rows.append(index)
+                yield ("x" * 1_000,)
+
+        cursor.__iter__.side_effect = rows
+
+        with pytest.raises(QueryResultTooLargeError):
+            config.execute_sql(
+                "SELECT padding FROM huge_results",
+                conn=mock_conn,
+                max_result_size_bytes=1,
+            )
+
+        assert len(consumed_rows) == 1
+        cursor.to_dataframe.assert_not_called()
+
+    def test_rejects_large_nested_result_above_size_limit(self):
+        config = BigQueryConfig(name="test", project_id="my-project")
+        mock_conn = MagicMock()
+        cursor = mock_conn.raw_sql.return_value
+        cursor.schema = [MagicMock(name="payload")]
+        cursor.schema[0].name = "payload"
+        cursor.__iter__.return_value = iter([({"value": "x" * 1_000_000},)])
+
+        with pytest.raises(QueryResultTooLargeError):
+            config.execute_sql(
+                "SELECT payload FROM huge_nested_results",
+                conn=mock_conn,
+                max_result_size_bytes=500_000,
+            )
+
+        cursor.to_dataframe.assert_not_called()
+
+    def test_builds_limited_result_from_iterator(self):
+        config = BigQueryConfig(name="test", project_id="my-project")
+        mock_conn = MagicMock()
+        cursor = mock_conn.raw_sql.return_value
+        cursor.schema = [MagicMock(name="value")]
+        cursor.schema[0].name = "value"
+        cursor.__iter__.return_value = iter([(1,), (2,)])
+
+        result = config.execute_sql(
+            "SELECT value FROM small_results",
+            conn=mock_conn,
+            max_result_size_bytes=1_024,
+        )
+
+        pd.testing.assert_frame_equal(result, pd.DataFrame({"value": [1, 2]}))
+        cursor.to_dataframe.assert_not_called()

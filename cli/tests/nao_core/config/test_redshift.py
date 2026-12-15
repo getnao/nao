@@ -28,6 +28,24 @@ def test_user_access_token_mode(overrides: dict[str, Any], requires_token: bool,
     assert cfg.has_sync_credentials() is has_sync_credentials
 
 
+def test_execute_sql_with_token_uses_result_limit():
+    config = _redshift_config(auth_mode=RedshiftAuthMode.AZURE_ENTRA_ID)
+    connection = MagicMock()
+    cursor = connection.cursor.return_value
+    cursor.description = [("value",)]
+    cursor.fetchmany.side_effect = [[(1,)], []]
+
+    result = config.execute_sql_with_token(
+        "SELECT 1",
+        "access-token",
+        conn=connection,
+        max_result_size_bytes=1_024,
+    )
+
+    assert result.to_dict(orient="records") == [{"value": 1}]
+    cursor.fetchall.assert_not_called()
+
+
 def test_prompt_config_includes_bastion_host_key(monkeypatch: pytest.MonkeyPatch):
     host_key = "bastion.example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA"
     answers = iter(

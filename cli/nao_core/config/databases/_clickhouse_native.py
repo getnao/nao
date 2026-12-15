@@ -208,6 +208,29 @@ class NativeClickHouseBackend:
             rows = rows or []
         return _NativeRawSQLResult(rows or [], columns)
 
+    def stream_sql(self, sql: str, batch_rows: int) -> tuple[list[str], Any]:
+        blocks = iter(
+            self._client.execute_iter(
+                sql,
+                with_column_types=True,
+                settings={"max_block_size": batch_rows},
+                chunk_size=batch_rows,
+            )
+        )
+        first_block = next(blocks, [])
+        if not first_block:
+            return [], iter(())
+
+        columns = [column[0] for column in first_block[0]]
+        first_rows = first_block[1:]
+
+        def row_blocks():
+            if first_rows:
+                yield first_rows
+            yield from (block for block in blocks if block)
+
+        return columns, row_blocks()
+
     def table(self, name: str, database: str | None = None) -> _NativeTable:
         return _NativeTable(self._client, database or self._database, name)
 
