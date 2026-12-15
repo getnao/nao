@@ -34,6 +34,10 @@ const STORY_IMAGE_MEDIA_TYPES: Record<string, string> = {
 	ico: 'image/x-icon',
 };
 
+const STORY_ATTACHMENT_SCHEME = 'attachment://';
+const IMAGE_ID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+const STORY_ATTACHMENT_PATTERN = new RegExp(`(["'\`])${STORY_ATTACHMENT_SCHEME}(${IMAGE_ID})\\1`, 'g');
+const STORY_ATTACHMENT_SOURCE_PATTERN = new RegExp(`^${STORY_ATTACHMENT_SCHEME}(${IMAGE_ID})$`);
 const SOURCE_CANDIDATE_PATTERN = /\b(?:gs|s3|https):\/\/[^\s"'`<>()[\]{}\\^|]+/gi;
 const QUOTED_SOURCE_PATTERN = /(["'`])((?:gs|s3):\/\/[^"'`\n]+|https:\/\/[^"'`\s]+)\1/gi;
 const WHOLE_HTTPS_SOURCE_PATTERN = /^https:\/\/\S+$/i;
@@ -51,6 +55,20 @@ type StoryRow = Record<string, unknown>;
 /** Data and blob URLs already live in the frame: the story shows them without asking the host. */
 export function isInlineStoryImage(src: string): boolean {
 	return /^(data|blob):/i.test(src);
+}
+
+/** An image the user attached in a chat, which a story shows once publishing has linked it to the story. */
+export function storyAttachmentSource(imageId: string): string {
+	return `${STORY_ATTACHMENT_SCHEME}${imageId}`;
+}
+
+export function storyAttachmentId(src: string): string | null {
+	return STORY_ATTACHMENT_SOURCE_PATTERN.exec(src)?.[1] ?? null;
+}
+
+export function findStoryAttachmentIds(code: string[]): string[] {
+	const imageIds = code.flatMap((text) => [...text.matchAll(STORY_ATTACHMENT_PATTERN)].map((match) => match[2]));
+	return [...new Set(imageIds)];
 }
 
 export function storyAppCode(app: StoryApp): string[] {
@@ -83,6 +101,18 @@ export function findStoryImageSources(
 		}
 	}
 	return [...sources];
+}
+
+/** The images a downloaded or printed story embeds: the attached images it shows, then the images its sources name. */
+export function findEmbeddableStoryImageSources(
+	code: string[],
+	queries: Record<string, StoryQueryResult>,
+	options?: { isWanted?: (src: string) => boolean },
+): string[] {
+	return [
+		...findStoryAttachmentIds(code).map(storyAttachmentSource),
+		...findStoryImageSources(code, queries, options),
+	];
 }
 
 /** Links written straight into `<Image src>` or `.image()`, which show an image whatever their file name. */

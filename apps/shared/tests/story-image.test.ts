@@ -2,14 +2,38 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { isReadableSource } from '../src/readable-source';
 import {
+	findStoryAttachmentIds,
 	findStoryImageSources,
 	isStoryImageTemplateBlocked,
 	MAX_STORY_EXPORT_IMAGE_BYTES,
 	readEmbeddableStoryImages,
+	storyAttachmentId,
 	type StoryImageResult,
 } from '../src/story-image';
 
 const READABLE = ['https://cdn.acme.com/brand', 'gs://acme-assets/marketing/', 's3://acme-products'];
+const IMAGE_ID = '2f1c9b3e-0000-4000-8000-000000000000';
+
+describe('story attachments', () => {
+	it('finds each attached image the code shows once, ignoring links the story cannot read', () => {
+		const code = [
+			`jsx(Image, { src: "attachment://${IMAGE_ID}" })`,
+			`await nao.image('attachment://${IMAGE_ID}')`,
+			'jsx(Image, { src: "attachment://logo.png" })',
+			'jsx(Image, { src: "attachment://2f1c9b3e-0000-4000-8000-000000000001.png" })',
+		];
+		expect(findStoryAttachmentIds(code)).toEqual([IMAGE_ID]);
+	});
+
+	it.each([
+		[`attachment://${IMAGE_ID}`, IMAGE_ID],
+		[`attachment://${IMAGE_ID}.png`, null],
+		[` attachment://${IMAGE_ID}`, null],
+		['https://cdn.acme.com/brand/logo.png', null],
+	])('reads the image id of %j', (src, expected) => {
+		expect(storyAttachmentId(src)).toBe(expected);
+	});
+});
 
 describe('findStoryImageSources', () => {
 	it('finds image links in the code and the query rows, keeping links with spaces or brackets whole', () => {
