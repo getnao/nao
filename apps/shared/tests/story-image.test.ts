@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { isReadableSource } from '../src/readable-source';
 import {
+	findMarkdownImageSources,
 	findStoryAttachmentIds,
 	findStoryImageSources,
 	isStoryImageTemplateBlocked,
@@ -13,6 +14,7 @@ import {
 
 const READABLE = ['https://cdn.acme.com/brand', 'gs://acme-assets/marketing/', 's3://acme-products'];
 const IMAGE_ID = '2f1c9b3e-0000-4000-8000-000000000000';
+const OTHER_IMAGE_ID = '2f1c9b3e-0000-4000-8000-000000000001';
 
 describe('story attachments', () => {
 	it('finds each attached image the code shows once, ignoring links the story cannot read', () => {
@@ -25,6 +27,11 @@ describe('story attachments', () => {
 		expect(findStoryAttachmentIds(code)).toEqual([IMAGE_ID]);
 	});
 
+	it('finds the attached images a classic story shows in markdown, not the ones it only links to', () => {
+		const code = `![Logo](attachment://${IMAGE_ID} "Our logo")\n\n[See it](attachment://${OTHER_IMAGE_ID})`;
+		expect(findStoryAttachmentIds([code])).toEqual([IMAGE_ID]);
+	});
+
 	it.each([
 		[`attachment://${IMAGE_ID}`, IMAGE_ID],
 		[`attachment://${IMAGE_ID}.png`, null],
@@ -32,6 +39,20 @@ describe('story attachments', () => {
 		['https://cdn.acme.com/brand/logo.png', null],
 	])('reads the image id of %j', (src, expected) => {
 		expect(storyAttachmentId(src)).toBe(expected);
+	});
+});
+
+describe('findMarkdownImageSources', () => {
+	it.each([
+		['![Hero](gs://acme-assets/marketing/hero.png)', ['gs://acme-assets/marketing/hero.png']],
+		[
+			'![Team](<gs://acme-assets/marketing/Team photo (2).jpg> "The team")',
+			['gs://acme-assets/marketing/Team photo (2).jpg'],
+		],
+		[`![](attachment://${IMAGE_ID})\n![](attachment://${IMAGE_ID})`, [`attachment://${IMAGE_ID}`]],
+		['[Docs](https://docs.acme.com) and gs://acme-assets/marketing/hero.png', []],
+	])('%s', (code, expected) => {
+		expect(findMarkdownImageSources(code)).toEqual(expected);
 	});
 });
 
