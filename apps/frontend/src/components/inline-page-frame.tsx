@@ -9,11 +9,13 @@ import { INLINE_PAGE_STYLES } from '@nao/shared/story-document';
 import { DEFAULT_STORY_THEME_PAIR } from '@nao/shared/story-theme';
 import { randomUUID } from '@nao/shared/utils';
 import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
+import { TRPCClientError } from '@trpc/client';
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import type { StoryApp, StoryFrameMessage, StoryHostMessage, StoryQueryResult } from '@nao/shared/story-app';
 import type { StoryTheme } from '@nao/shared/story-theme';
 import { buildStoryFrameDocument, storyRuntimeLocation } from '@/components/custom-story/story-frame-document';
 import { useStoryThemeForCurrentMode } from '@/components/story-theme-provider';
+import { useAgentRunning } from '@/contexts/agent.provider';
 import { useActiveStoryTheme } from '@/hooks/use-active-story-theme';
 import { useDateFormat } from '@/hooks/use-date-format';
 import { exportStoryTable, tableToTsv } from '@/lib/table-export';
@@ -53,7 +55,6 @@ export function InlinePageFrame({ app, chatId, title, fitContent = false }: Inli
 	const loadCountRef = useRef(0);
 	const [contentHeight, setContentHeight] = useState(MIN_INLINE_HEIGHT);
 	const [navigatedAway, setNavigatedAway] = useState(false);
-	const queryClient = useQueryClient();
 	const theme = usePageTheme();
 	const [bootTheme] = useState(theme);
 	const frameDocument = useMemo(() => buildFrameDocument(app, bootTheme, fitContent), [app, bootTheme, fitContent]);
@@ -61,10 +62,8 @@ export function InlinePageFrame({ app, chatId, title, fitContent = false }: Inli
 	const dateFormat = useDateFormat();
 	const readTheme = useEffectEvent(() => theme);
 	const readDateFormat = useEffectEvent(() => dateFormat);
-	const fetchQueryData = useEffectEvent((queryId: string, fresh: boolean): Promise<StoryQueryResult> => {
-		const options = trpc.chat.getQueryData.queryOptions({ chatId, queryId });
-		return queryClient.fetchQuery(fresh ? { ...options, staleTime: 0 } : options);
-	});
+	const fetchChatQuery = useChatQueryData(chatId);
+	const fetchQueryData = useEffectEvent(fetchChatQuery);
 
 	useEffect(() => {
 		const reply = (message: StoryHostMessage) => portRef.current?.postMessage(message);
@@ -196,6 +195,51 @@ export function InlinePageFrame({ app, chatId, title, fitContent = false }: Inli
 
 type QueryRequest = Extract<StoryFrameMessage, { type: 'nao-story:query' }>;
 
+/** Reads the rows of a chat query; one of the running answer may only be found once the answer is saved. */
+export function useChatQueryData(chatId: string) {
+	const queryClient = useQueryClient();
+	const answerEndRef = useAnswerEnd();
+	return useCallback(
+		async (queryId: string, fresh: boolean): Promise<StoryQueryResult> => {
+			const options = trpc.chat.getQueryData.queryOptions({ chatId, queryId });
+			const answerEnd = answerEndRef.current;
+			try {
+				return await queryClient.fetchQuery(fresh ? { ...options, staleTime: 0 } : options);
+			} catch (error) {
+				if (!answerEnd || !isNotFound(error)) {
+					throw error;
+				}
+				await answerEnd;
+				return queryClient.fetchQuery({ ...options, staleTime: 0 });
+			}
+		},
+		[chatId, queryClient, answerEndRef],
+	);
+}
+
+/**
+ * Settles when the chat's running answer ends, once its queries are saved.
+ * Another backend instance only finds a running answer's queries then.
+ */
+function useAnswerEnd() {
+	const isRunning = useAgentRunning();
+	const answerEndRef = useRef<Promise<void> | null>(null);
+	useEffect(() => {
+		if (!isRunning) {
+			return;
+		}
+		let settle = () => {};
+		answerEndRef.current = new Promise((resolve) => {
+			settle = resolve;
+		});
+		return () => {
+			answerEndRef.current = null;
+			settle();
+		};
+	}, [isRunning]);
+	return answerEndRef;
+}
+
 /** The project's story theme, so an inline page looks like the stories, in the chat's light or dark mode. */
 function usePageTheme(): StoryTheme {
 	const defaultTheme = useStoryThemeForCurrentMode(DEFAULT_STORY_THEME_PAIR)!;
@@ -214,6 +258,10 @@ function buildFrameDocument(app: StoryApp, theme: StoryTheme, fitsContent: boole
 		fitsContent,
 	});
 	return { html, channel };
+}
+
+function isNotFound(error: unknown): boolean {
+	return error instanceof TRPCClientError && error.data?.code === 'NOT_FOUND';
 }
 
 function describeError(error: unknown): string {
