@@ -84,6 +84,56 @@ def test_parse_filters_builds_effective_worksheet_mappings() -> None:
     ]
 
 
+def test_parse_filters_preserves_filters_without_visible_controls() -> None:
+    interactions = parse_filters(
+        b"""
+        <workbook>
+          <worksheets>
+            <worksheet name="Hidden filters">
+              <filter class="categorical" column="[sales].[none:Region:nk]" context="true">
+                <groupfilter function="member" member="&quot;East&quot;" />
+              </filter>
+              <filter class="quantitative" column="[sales].[sum:Revenue:qk]">
+                <groupfilter function="range" level="[sales].[sum:Revenue:qk]" />
+              </filter>
+            </worksheet>
+          </worksheets>
+        </workbook>
+        """
+    )
+
+    filters = cast(list[dict[str, object]], interactions["filters"])
+    assert "<filter" in str(filters[0]["raw_expression"])
+    assert filters[0] | {"raw_expression": None} == {
+        "worksheet": "Hidden filters",
+        "field": "[sales].[none:Region:nk]",
+        "caption": "Region",
+        "data_source": "sales",
+        "filter_type": "categorical",
+        "context": True,
+        "mode": "include",
+        "values": ["East"],
+        "target_worksheets": ["Hidden filters"],
+        "raw_expression": None,
+    }
+    assert "<filter" in str(filters[1]["raw_expression"])
+    assert filters[1] | {"raw_expression": None} == {
+        "worksheet": "Hidden filters",
+        "field": "[sales].[sum:Revenue:qk]",
+        "caption": "Revenue",
+        "data_source": "sales",
+        "filter_type": "quantitative",
+        "context": False,
+        "target_worksheets": ["Hidden filters"],
+        "raw_expression": None,
+    }
+    assert interactions["controls"] == []
+    assert interactions["warnings"] == [
+        'Hidden filters filter [sales].[sum:Revenue:qk] uses unsupported type "quantitative"; '
+        "it was preserved as raw metadata."
+    ]
+
+
 def test_parse_filters_rejects_an_unknown_dashboard() -> None:
     with pytest.raises(ValueError, match='No dashboard named "Missing"'):
         parse_filters(WORKBOOK, "Missing")

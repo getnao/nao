@@ -49,7 +49,7 @@ def parse_filters(
     filters = [
         filter_definition
         for worksheet in worksheet_elements
-        for filter_definition in extract_categorical_filters(worksheet, warnings)
+        for filter_definition in extract_worksheet_filters(worksheet, warnings)
     ]
     parameters = extract_parameters(root, worksheet_elements)
     controls = extract_controls(xml_bytes, filters, parameters, warnings, dashboard_name)
@@ -64,7 +64,7 @@ def parse_filters(
     }
 
 
-def extract_categorical_filters(
+def extract_worksheet_filters(
     worksheet: ElementTree.Element,
     warnings: list[str],
 ) -> list[dict[str, object]]:
@@ -73,13 +73,36 @@ def extract_categorical_filters(
 
     for filter_element in elements_named(worksheet, "filter"):
         field = attribute(filter_element, "column")
-        filter_type = (attribute(filter_element, "class") or attribute(filter_element, "type")).lower()
+        filter_type = (attribute(filter_element, "class") or attribute(filter_element, "type")).lower() or "unknown"
+        definition = compact(
+            {
+                "worksheet": worksheet_name,
+                "field": field or None,
+                "caption": field_display_name(field) if field else None,
+                "data_source": field_data_source(field) if field else None,
+                "filter_type": filter_type,
+                "context": any(
+                    attribute(filter_element, name).lower() in TRUE_VALUES
+                    for name in ("context", "is-context", "context-filter")
+                ),
+                "target_worksheets": [worksheet_name],
+                "raw_expression": ElementTree.tostring(
+                    filter_element,
+                    encoding="unicode",
+                ),
+            }
+        )
 
         if not field:
-            warnings.append(f"{worksheet_name} contains a filter without a field reference; it was skipped.")
-            continue
+            warnings.append(
+                f"{worksheet_name} contains a filter without a field reference; it was preserved as raw metadata."
+            )
         if filter_type != "categorical":
-            warnings.append(f'{worksheet_name} filter {field} uses unsupported type "{filter_type}".')
+            warnings.append(
+                f'{worksheet_name} filter {field or "(unknown field)"} uses unsupported type "{filter_type}"; '
+                "it was preserved as raw metadata."
+            )
+            definitions.append(definition)
             continue
 
         group_filters = elements_named(filter_element, "groupfilter")
@@ -96,25 +119,17 @@ def extract_categorical_filters(
             warnings.append(f"{worksheet_name} categorical filter {field} has no explicit member values.")
 
         definitions.append(
-            compact(
-                {
-                    "field": field,
-                    "caption": field_display_name(field),
-                    "data_source": field_data_source(field),
-                    "filter_type": filter_type,
-                    "context": any(
-                        attribute(filter_element, name).lower() in TRUE_VALUES
-                        for name in ("context", "is-context", "context-filter")
-                    ),
-                    "mode": ("exclude" if any(value in {"except", "exclude"} for value in functions) else "include"),
-                    "values": values,
-                    "target_worksheets": [worksheet_name],
-                    "raw_expression": ElementTree.tostring(
-                        filter_element,
-                        encoding="unicode",
-                    ),
-                }
-            )
+            {
+                **definition,
+                **compact(
+                    {
+                        "mode": (
+                            "exclude" if any(value in {"except", "exclude"} for value in functions) else "include"
+                        ),
+                        "values": values,
+                    }
+                ),
+            }
         )
 
     return definitions
@@ -279,7 +294,9 @@ def extract_controls(
             matches = [
                 filter_definition
                 for filter_definition in filters
-                if fields_match(field, str(filter_definition["field"]))
+                if filter_definition.get("filter_type") == "categorical"
+                and isinstance(filter_definition.get("field"), str)
+                and fields_match(field, str(filter_definition["field"]))
                 and any(
                     worksheet in dashboard_worksheets
                     for worksheet in cast(
