@@ -89,7 +89,6 @@ function buildContentUiMeta(server: McpServer, connectorUrl: string): Record<str
 	const meta: Record<string, unknown> = {
 		csp: buildCsp(naoOrigin),
 		permissions: { clipboardWrite: {} },
-		preferredDisplayMode: 'fullscreen',
 	};
 	const domain = resolveSandboxDomain(server, naoOrigin, connectorUrl);
 	if (domain) {
@@ -622,10 +621,9 @@ body.is-fullscreen #nao-frame{flex:1 0 auto}
 			var msg = event.data;
 			if (!msg || msg.jsonrpc !== '2.0') return;
 			if (msg.id === initId && msg.result) {
-				applyHostCapabilities(msg.result.hostCapabilities || null);
-				applyHostContext(msg.result.hostContext);
-				setResultStorageKeyFromContext(msg.result.hostContext);
+				onHostConnected(msg.result.hostCapabilities || null, msg.result.hostContext);
 				finish();
+				requestFullscreen(msg.result.hostContext);
 			}
 		}
 		window.addEventListener('message', onInitReply);
@@ -649,6 +647,33 @@ body.is-fullscreen #nao-frame{flex:1 0 auto}
 		}
 	}
 
+	function onHostConnected(capabilities, context) {
+		applyHostCapabilities(capabilities);
+		applyHostContext(context);
+		setResultStorageKeyFromContext(context);
+	}
+
+	function requestFullscreen(context) {
+		if (!context || context.displayMode === 'fullscreen') return;
+		var modes = context.availableDisplayModes;
+		if (!Array.isArray(modes) || modes.indexOf('fullscreen') === -1) return;
+		if (mcpApp && typeof mcpApp.requestDisplayMode === 'function') {
+			mcpApp
+				.requestDisplayMode({ mode: 'fullscreen' })
+				.then(function (result) {
+					applyHostContext({ displayMode: result && result.mode });
+				})
+				.catch(function () {});
+			return;
+		}
+		try {
+			window.parent.postMessage(
+				{ jsonrpc: '2.0', id: 2, method: 'ui/request-display-mode', params: { mode: 'fullscreen' } },
+				'*',
+			);
+		} catch (e) {}
+	}
+
 	function connectToHost() {
 		setStatus('Connecting…');
 		if (typeof globalThis.App === 'function' && typeof globalThis.PostMessageTransport === 'function') {
@@ -664,11 +689,10 @@ body.is-fullscreen #nao-frame{flex:1 0 auto}
 				.connect(new globalThis.PostMessageTransport(window.parent, window.parent))
 				.then(function () {
 					try {
-						applyHostCapabilities(mcpApp.getHostCapabilities() || null);
-						applyHostContext(mcpApp.getHostContext());
-						setResultStorageKeyFromContext(mcpApp.getHostContext());
+						onHostConnected(mcpApp.getHostCapabilities() || null, mcpApp.getHostContext());
 					} catch (e) {}
 					markHostReady();
+					requestFullscreen(mcpApp.getHostContext());
 				})
 				.catch(function (err) {
 					try {
