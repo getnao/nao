@@ -1,0 +1,1 @@
+ALTER TABLE `mcp_call_log` ADD `intent` text;

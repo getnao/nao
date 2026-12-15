@@ -2321,6 +2321,7 @@ export const mcpCallLog = pgTable(
 			.notNull()
 			.references(() => user.id, { onDelete: 'cascade' }),
 		toolName: text('tool_name').notNull(),
+		intent: text('intent'),
 		durationMs: integer('duration_ms'),
 		success: boolean('success').notNull(),
 		toolInput: jsonb('tool_input').$type<unknown>(),

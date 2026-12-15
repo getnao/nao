@@ -918,6 +918,13 @@
       "when": 1797110217052,
       "tag": "0130_wrapped",
       "breakpoints": true
+    },
+    {
+      "idx": 131,
+      "version": "7",
+      "when": 1797250347348,
+      "tag": "0131_add_mcp_call_log_intent",
+      "breakpoints": true
     }
   ]
 }

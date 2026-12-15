@@ -2477,6 +2477,7 @@ export const mcpCallLog = sqliteTable(
 			.notNull()
 			.references(() => user.id, { onDelete: 'cascade' }),
 		toolName: text('tool_name').notNull(),
+		intent: text('intent'),
 		durationMs: integer('duration_ms'),
 		success: integer('success', { mode: 'boolean' }).notNull(),
 		toolInput: text('tool_input', { mode: 'json' }).$type<unknown>(),

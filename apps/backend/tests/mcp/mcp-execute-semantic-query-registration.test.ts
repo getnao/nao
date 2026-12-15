@@ -59,6 +59,9 @@ describe('MCP execute_semantic_query registration', () => {
 		const client = await connect(mode);
 
 		expect(await toolNames(client)).toContain('execute_semantic_query');
+		const semanticQuery = (await client.listTools()).tools.find((tool) => tool.name === 'execute_semantic_query');
+		expect(semanticQuery?.inputSchema.properties).toHaveProperty('intent.type', 'string');
+		expect(semanticQuery?.inputSchema.required ?? []).not.toContain('intent');
 	});
 
 	it.each<[string, SemanticLayerMode | null]>([
@@ -81,6 +84,7 @@ describe('MCP execute_semantic_query registration', () => {
 				group_by: ['metric_time__month'],
 				start_time: '2024-01-01',
 				chat_id: 'chat-1',
+				intent: 'Show monthly revenue',
 			},
 		});
 

@@ -9,6 +9,7 @@ vi.mock('../../../src/queries/mcp-endpoint.queries', () => ({
 }));
 
 import { jsonToolResult, READ_ONLY_TOOL, registerMcpTool } from '../../../src/mcp/tools/register-mcp-tool';
+import { insertMcpCallLog } from '../../../src/queries/mcp-endpoint.queries';
 import { createMcpContext } from '../../helpers/fake-mcp-server';
 
 const DRAFT_2020_12 = 'https://json-schema.org/draft/2020-12/schema';
@@ -18,6 +19,7 @@ let client: Client | undefined;
 afterEach(async () => {
 	await client?.close();
 	client = undefined;
+	vi.clearAllMocks();
 });
 
 describe('registerMcpTool', () => {
@@ -58,6 +60,36 @@ describe('registerMcpTool', () => {
 		await client!.callTool({ name: 'ping', arguments: {} });
 
 		expect(handler).toHaveBeenCalledWith({}, expect.anything(), expect.any(String));
+	});
+
+	it('stores a trimmed intent capped at 1000 characters in the MCP call log', async () => {
+		const server = new McpServer({ name: 'test', version: '0.0.0' });
+		registerMcpTool(server, createMcpContext(), {
+			name: 'read_context',
+			inputSchema: zodV3.object({ intent: zodV3.string().optional() }),
+			handler: async () => jsonToolResult({ ok: true }),
+		});
+		await connect(server);
+
+		await client!.callTool({
+			name: 'read_context',
+			arguments: { intent: `  ${'q'.repeat(1005)}  ` },
+		});
+
+		expect(insertMcpCallLog).toHaveBeenCalledWith(expect.objectContaining({ intent: 'q'.repeat(1000) }));
+	});
+
+	it('stores null when the MCP call has no intent', async () => {
+		const server = new McpServer({ name: 'test', version: '0.0.0' });
+		registerMcpTool(server, createMcpContext(), {
+			name: 'read_context',
+			handler: async () => jsonToolResult({ ok: true }),
+		});
+		await connect(server);
+
+		await client!.callTool({ name: 'read_context', arguments: {} });
+
+		expect(insertMcpCallLog).toHaveBeenCalledWith(expect.objectContaining({ intent: null }));
 	});
 
 	it.each([
