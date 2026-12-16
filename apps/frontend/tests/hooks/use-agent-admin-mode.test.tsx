@@ -134,11 +134,31 @@ describe('useAgent admin mode', () => {
 
 		await waitFor(() => expect(result.current.adminMode).toBe(true));
 	});
+
+	it('does not restore mode from history when the parent controls it', async () => {
+		mocks.contextChatId = 'automation-editor-chat';
+		const { result } = renderAgent({ restoreAdminModeFromHistory: false });
+
+		act(() => result.current.setAdminMode(true));
+		act(() => {
+			result.current.setMessages([
+				{
+					id: 'automation-editor-prompt',
+					role: 'user',
+					parts: [{ type: 'text', text: 'Help me edit this automation' }],
+					source: 'automationEditor',
+				},
+			]);
+		});
+
+		await waitFor(() => expect(result.current.messages).toHaveLength(1));
+		expect(result.current.adminMode).toBe(true);
+	});
 });
 
-function renderAgent() {
+function renderAgent(options: Parameters<typeof useAgent>[0] = {}) {
 	const queryClient = new QueryClient();
-	return renderHook(() => useAgent(), {
+	return renderHook(() => useAgent(options), {
 		wrapper: ({ children }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>,
 	});
 }

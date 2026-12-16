@@ -1,4 +1,4 @@
-import { useCallback, useRef } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { RefObject } from 'react';
 
@@ -70,6 +70,18 @@ export function AutomationChatPanel({
 }) {
 	const queryClient = useQueryClient();
 	const session = useAutomationChatSession(automationId);
+	const [modeSnapshot, setModeSnapshot] = useState<{
+		chatId: string;
+		adminMode: boolean;
+	}>();
+	const chatId = session.current?.chatId;
+	const chatAdminMode = chatId && modeSnapshot?.chatId === chatId ? modeSnapshot.adminMode : adminMode;
+
+	useLayoutEffect(() => {
+		if (chatId && modeSnapshot?.chatId !== chatId) {
+			setModeSnapshot({ chatId, adminMode });
+		}
+	}, [chatId, adminMode, modeSnapshot?.chatId]);
 	const handledUpdatesRef = useRef<HandledDraftUpdates>({ updates: new Map(), saves: new Map() });
 	const refreshSavedAutomation = useCallback(async () => {
 		if (!automationId) {
@@ -80,7 +92,13 @@ export function AutomationChatPanel({
 			queryClient.invalidateQueries({ queryKey: trpc.automation.list.queryKey() }),
 		]);
 	}, [automationId, queryClient]);
-	const getRequestBody = useCallback(() => ({ automationDraft: formHandleRef.current?.getDraft() }), [formHandleRef]);
+	const getRequestBody = useCallback(() => {
+		const draft = formHandleRef.current?.getDraft();
+
+		return {
+			automationDraft: draft ? { ...draft, adminMode: chatAdminMode } : undefined,
+		};
+	}, [formHandleRef, chatAdminMode]);
 
 	return (
 		<EditorChatPanel
@@ -89,7 +107,7 @@ export function AutomationChatPanel({
 			isOpen={isOpen}
 			onOpenChange={onOpenChange}
 			getRequestBody={getRequestBody}
-			adminMode={adminMode}
+			adminMode={chatAdminMode}
 			sessionEffects={(current: EditorChatSession) => (
 				<FormUpdater
 					isResumed={current.isResumed}

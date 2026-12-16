@@ -1,5 +1,3 @@
-import type { UserRole } from '@nao/shared';
-
 import { renderAdminSystemPrompt } from '../../components/ai';
 import { getTools } from '../tools';
 import type { AgentProfile } from './types';
@@ -20,7 +18,3 @@ export const adminAgent: AgentProfile = {
 	systemPrompt: ({ timezone }) => renderAdminSystemPrompt({ timezone }),
 	queriesAppDatabase: true,
 };
-
-export function canUseAdminAgent(role: UserRole | null): boolean {
-	return role === 'admin' || role === 'context_admin';
-}

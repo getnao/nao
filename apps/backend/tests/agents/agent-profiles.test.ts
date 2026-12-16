@@ -164,9 +164,12 @@ describe('agent profiles', () => {
 			userRole: 'admin',
 		});
 		const tools = await profile.tools({ agentSettings: null } as AgentToolsContext);
+		const systemPrompt = await profile.systemPrompt?.({ timezone: 'UTC', chat: {} as never });
 
 		expect(profile).toMatchObject({ source: 'automationEditor', queriesAppDatabase: true });
-		expect(profile.systemPrompt).toBe(adminAgent.systemPrompt);
+		expect(systemPrompt).toContain('You are nao in **admin mode**');
+		expect(systemPrompt).toContain('Call `get_automation` before changing anything');
+		expect(profile.promptAppendix).toBeUndefined();
 		expect(tools).toHaveProperty('execute_sql');
 		expect(tools).toHaveProperty('update_automation');
 		expect(tools).not.toHaveProperty('read');

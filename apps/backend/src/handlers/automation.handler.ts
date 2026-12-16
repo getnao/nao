@@ -2,7 +2,7 @@ import type { InferUIMessageChunk } from 'ai';
 import { getToolName, isToolUIPart, readUIMessageStream } from 'ai';
 import { DrizzleQueryError } from 'drizzle-orm';
 
-import { canUseAdminAgent } from '../agents/profiles/admin';
+import { canUseAdminAgent } from '../agents/profiles/admin-access';
 import { automationAgent } from '../agents/profiles/automation';
 import { renderAutomationRunPrompt } from '../components/ai/automation-run-prompt';
 import type { DBAutomationRun, DBScheduledJob } from '../db/abstractSchema';

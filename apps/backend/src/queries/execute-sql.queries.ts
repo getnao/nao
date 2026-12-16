@@ -92,10 +92,12 @@ export async function getLatestExecuteSqlByQueryId(queryId: string): Promise<Lat
 			toolInput: s.messagePart.toolInput,
 			toolOutput: s.messagePart.toolOutput,
 			messageSource: s.chatMessage.source,
+			automationRunAdminMode: s.automationRun.adminMode,
 		})
 		.from(s.messagePart)
 		.innerJoin(s.chatMessage, eq(s.messagePart.messageId, s.chatMessage.id))
 		.innerJoin(s.chat, eq(s.chatMessage.chatId, s.chat.id))
+		.leftJoin(s.automationRun, eq(s.automationRun.chatId, s.chat.id))
 		.where(and(isQueryToolPart(), isNull(s.chatMessage.supersededAt), messagePartQueryIdEquals(queryId)))
 		.orderBy(desc(s.chatMessage.createdAt), desc(s.messagePart.createdAt), desc(s.messagePart.order))
 		.limit(1)
@@ -112,7 +114,7 @@ export async function getLatestExecuteSqlByQueryId(queryId: string): Promise<Lat
 		toolCallId: row.toolCallId,
 		toolName: toQueryToolName(row.toolName),
 		...readQueryPart(row.toolName, row.toolInput, row.toolOutput),
-		adminMode: row.messageSource === 'admin',
+		adminMode: isAdminQuery(row.messageSource, row.automationRunAdminMode),
 	};
 }
 
@@ -156,9 +158,11 @@ export async function getExecuteSqlPartByQueryIdInChat(
 			toolInput: s.messagePart.toolInput,
 			toolOutput: s.messagePart.toolOutput,
 			messageSource: s.chatMessage.source,
+			automationRunAdminMode: s.automationRun.adminMode,
 		})
 		.from(s.messagePart)
 		.innerJoin(s.chatMessage, eq(s.messagePart.messageId, s.chatMessage.id))
+		.leftJoin(s.automationRun, eq(s.automationRun.chatId, s.chatMessage.chatId))
 		.where(
 			and(
 				eq(s.chatMessage.chatId, chatId),
@@ -179,7 +183,7 @@ export async function getExecuteSqlPartByQueryIdInChat(
 		toolCallId: row.toolCallId,
 		toolName: toQueryToolName(row.toolName),
 		...readQueryPart(row.toolName, row.toolInput, row.toolOutput),
-		adminMode: row.messageSource === 'admin',
+		adminMode: isAdminQuery(row.messageSource, row.automationRunAdminMode),
 	};
 }
 
@@ -275,9 +279,11 @@ async function loadLatestExecuteSqlParts(chatIds: string[], queryIds: Set<string
 			toolInput: s.messagePart.toolInput,
 			toolOutput: s.messagePart.toolOutput,
 			messageSource: s.chatMessage.source,
+			automationRunAdminMode: s.automationRun.adminMode,
 		})
 		.from(s.messagePart)
 		.innerJoin(s.chatMessage, eq(s.messagePart.messageId, s.chatMessage.id))
+		.leftJoin(s.automationRun, eq(s.automationRun.chatId, s.chatMessage.chatId))
 		.where(
 			and(
 				inArray(s.chatMessage.chatId, chatIds),
@@ -323,13 +329,17 @@ export async function getLatestSqlQueriesByChats(
 				sqlQuery: sqlQuery ?? '',
 				...(databaseId && { databaseId }),
 				...(output.dialect && { dialect: output.dialect }),
-				adminMode: part.messageSource === 'admin',
+				adminMode: isAdminQuery(part.messageSource, part.automationRunAdminMode),
 				...(semanticQuery && { semanticQuery }),
 			};
 			queriesByChat.set(part.chatId, chatQueries);
 		}
 	}
 	return queriesByChat;
+}
+
+function isAdminQuery(messageSource: string | null, automationRunAdminMode: boolean | null): boolean {
+	return messageSource === 'admin' || automationRunAdminMode === true;
 }
 
 /** Loose read of the SQL a stored part ran, tolerant of parts written by older versions. */

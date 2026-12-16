@@ -126,10 +126,12 @@ export const useAgent = ({
 	disableNavigation = false,
 	mode = 'default',
 	getRequestBody,
+	restoreAdminModeFromHistory = true,
 }: {
 	disableNavigation?: boolean;
 	mode?: AgentMode;
 	getRequestBody?: AgentRequestBodyGetter;
+	restoreAdminModeFromHistory?: boolean;
 } = {}): AgentState => {
 	const navigate = useNavigate();
 	const contextChatId = useChatId();
@@ -425,6 +427,9 @@ export const useAgent = ({
 	// freshly created chat keeps its current mode so follow-ups stay in admin mode.
 	const syncedAdminChatRef = useRef<string | undefined>(undefined);
 	useEffect(() => {
+		if (!restoreAdminModeFromHistory) {
+			return;
+		}
 		if (!chatId) {
 			syncedAdminChatRef.current = undefined;
 			return;
@@ -449,7 +454,15 @@ export const useAgent = ({
 				settledUserMessages[0].source === 'automation' &&
 				chat.data?.automationRun?.adminMode === true);
 		setAdminMode(conversationIsAdmin);
-	}, [chatId, chat.data?.automationRun?.adminMode, chat.isLoading, messages, isRunning, setAdminMode]);
+	}, [
+		chatId,
+		chat.data?.automationRun?.adminMode,
+		chat.isLoading,
+		messages,
+		isRunning,
+		restoreAdminModeFromHistory,
+		setAdminMode,
+	]);
 
 	const stopCurrentGeneration = useCallback(async () => {
 		if (!chatId) {

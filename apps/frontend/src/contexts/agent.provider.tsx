@@ -81,7 +81,12 @@ export interface Props {
 }
 
 export const AgentProvider = ({ children, disableNavigation, mode = 'default', getRequestBody, adminMode }: Props) => {
-	const agent = useAgent({ disableNavigation, mode, getRequestBody });
+	const agent = useAgent({
+		disableNavigation,
+		mode,
+		getRequestBody,
+		restoreAdminModeFromHistory: adminMode === undefined,
+	});
 	const { setAdminMode } = agent;
 	const [messagesStore] = useState(() => createAgentMessagesStore(agent.messages));
 	const actions = useMemo<AgentActions>(

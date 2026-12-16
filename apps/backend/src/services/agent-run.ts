@@ -1,6 +1,7 @@
 import type { LlmSelectedModel, UserRole } from '@nao/shared/types';
 
-import { adminAgent, canUseAdminAgent } from '../agents/profiles/admin';
+import { adminAgent } from '../agents/profiles/admin';
+import { canUseAdminAgent } from '../agents/profiles/admin-access';
 import { analyticsAgent } from '../agents/profiles/analytics';
 import { automationEditorAgent } from '../agents/profiles/automation-editor';
 import { contextEditorAgent } from '../agents/profiles/context-editor';
@@ -111,15 +112,6 @@ async function resolveMemberAgentProfile(
 	{ userId, body, projectId }: Omit<AuthorizedAgentRunRequest, 'currentProject'>,
 	userRole: UserRole,
 ): Promise<AgentProfile> {
-	const automationRunAdminMode = body.chatId
-		? await automationQueries.getAutomationRunAdminModeByChatId(body.chatId)
-		: null;
-	if (automationRunAdminMode !== null) {
-		if (automationRunAdminMode && !canUseAdminAgent(userRole)) {
-			throw new HandlerError('FORBIDDEN', 'Only admins and context admins can continue this automation run.');
-		}
-		return automationRunAdminMode ? adminAgent : analyticsAgent;
-	}
 	if (body.automationDraft) {
 		if (body.automationDraft.adminMode && !canUseAdminAgent(userRole)) {
 			throw new HandlerError('FORBIDDEN', 'Only admins and context admins can use admin mode.');
@@ -139,6 +131,15 @@ async function resolveMemberAgentProfile(
 			describeShownContextHubPage(body.contextHub.shown, { projectId, userId }),
 		]);
 		return contextEditorAgent({ editor, shown });
+	}
+	const automationRunAdminMode = body.chatId
+		? await automationQueries.getAutomationRunAdminModeByChatId(body.chatId)
+		: null;
+	if (automationRunAdminMode !== null) {
+		if (automationRunAdminMode && !canUseAdminAgent(userRole)) {
+			throw new HandlerError('FORBIDDEN', 'Only admins and context admins can continue this automation run.');
+		}
+		return automationRunAdminMode ? adminAgent : analyticsAgent;
 	}
 	return body.adminMode && canUseAdminAgent(userRole) ? adminAgent : analyticsAgent;
 }

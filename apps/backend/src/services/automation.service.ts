@@ -1,7 +1,7 @@
 import type { AutomationEventTriggers, LlmProvider, UserRole } from '@nao/shared/types';
 import { CronExpressionParser } from 'cron-parser';
 
-import { canUseAdminAgent } from '../agents/profiles/admin';
+import { canUseAdminAgent } from '../agents/profiles/admin-access';
 import { env } from '../env';
 import { AUTOMATION_JOB_NAME } from '../handlers/automation.handler';
 import type { AutomationWithAccess, AutomationWithSchedule } from '../queries/automation.queries';
@@ -187,6 +187,9 @@ export async function setAutomationActive(
 	active: boolean,
 	actorRole: UserRole | null,
 ): Promise<AutomationWithSchedule> {
+	if (active && automation.adminMode && !canUseAdminAgent(actorRole)) {
+		throw new HandlerError('FORBIDDEN', 'Only admins and context admins can manage admin-mode automations.');
+	}
 	const restoresTurnedOffTriggers =
 		active && !automation.cron && !automation.webhookEnabled && !hasEnabledEventTrigger(automation.eventTriggers);
 	if (restoresTurnedOffTriggers) {

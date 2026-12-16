@@ -10,7 +10,7 @@ import {
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod/v4';
 
-import { canUseAdminAgent } from '../agents/profiles/admin';
+import { canUseAdminAgent } from '../agents/profiles/admin-access';
 import { startAutomationRun } from '../handlers/automation.handler';
 import type {
 	AutomationWithAccess,
@@ -248,6 +248,12 @@ export const automationRoutes = {
 		const automation = await automationQueries.getAutomation(ctx.project.id, ctx.user.id, input.id, 'editor');
 		if (!automation) {
 			return null;
+		}
+		if (automation.adminMode && !canUseAdminAgent(ctx.userRole)) {
+			throw new TRPCError({
+				code: 'FORBIDDEN',
+				message: 'Only admins and context admins can run admin-mode automations.',
+			});
 		}
 		return startAutomationRun(input.id, {
 			billingAccessVerifiedProjectId: ctx.project.id,
