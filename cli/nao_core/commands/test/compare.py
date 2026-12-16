@@ -50,7 +50,9 @@ def round_float(value: Any, decimals: int) -> Any:
     if value == 0 or decimals == 0 or not math.isfinite(value):
         return float(np.round(value, decimals))
     leading_digit_position = math.floor(math.log10(abs(value)))
-    significant_decimals = min(decimals - 1 - leading_digit_position, _MAX_ROUNDING_DECIMALS)
+    significant_decimals = decimals - 1 - leading_digit_position
+    if significant_decimals > _MAX_ROUNDING_DECIMALS:
+        return value
     return float(np.round(value, max(decimals, significant_decimals)))
 
 

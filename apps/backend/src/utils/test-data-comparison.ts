@@ -32,7 +32,7 @@ interface TestDataComparisonInput {
 }
 
 const MAX_REPORTED_DIFFERENCES = 20;
-/** Past this, `10 ** decimals` overflows. */
+/** Values needing more decimals, close to where `10 ** decimals` overflows, are compared unrounded. */
 const MAX_ROUNDING_DECIMALS = 300;
 
 const CURRENCY_PREFIX = /^([+-]?)\s*[$€£¥₹]/;
@@ -408,7 +408,10 @@ function roundForComparison(value: number, decimals: number): number {
 		return roundHalfEven(value, decimals);
 	}
 	const leadingDigitPosition = Math.floor(Math.log10(Math.abs(value)));
-	const significantDecimals = Math.min(decimals - 1 - leadingDigitPosition, MAX_ROUNDING_DECIMALS);
+	const significantDecimals = decimals - 1 - leadingDigitPosition;
+	if (significantDecimals > MAX_ROUNDING_DECIMALS) {
+		return value;
+	}
 	return roundHalfEven(value, Math.max(decimals, significantDecimals));
 }
 
