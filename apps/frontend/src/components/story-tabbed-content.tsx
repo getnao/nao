@@ -41,6 +41,7 @@ interface StoryTabbedContentProps {
 	filterApi?: StoryFilterApi | null;
 	theme?: StoryTheme | null;
 	storyId: string | null;
+	isSharedStory?: boolean;
 	storySlug?: string;
 }
 
@@ -54,6 +55,7 @@ export function StoryTabbedContent({
 	filterApi,
 	theme,
 	storyId,
+	isSharedStory = false,
 	storySlug,
 }: StoryTabbedContentProps) {
 	const tabs = useMemo(() => parseStoryTabs(code), [code]);
@@ -152,6 +154,7 @@ export function StoryTabbedContent({
 						<SegmentList
 							segments={segments}
 							storyId={storyId}
+							isSharedStory={isSharedStory}
 							renderChart={renderChartBlock}
 							renderTable={renderTableBlock}
 							renderMap={renderMapBlock}

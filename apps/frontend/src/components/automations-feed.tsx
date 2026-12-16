@@ -1098,6 +1098,8 @@ function StoryPreview({ storyId, onOpen }: { storyId: string; onOpen?: () => voi
 		<>
 			<SegmentList
 				segments={segments}
+				storyId={storyId}
+				isSharedStory
 				renderChart={renderChart}
 				renderTable={renderTable}
 				renderMap={renderMap}
