@@ -1,3 +1,5 @@
+import { marked } from 'marked';
+
 import { IMAGE_ID_PATTERN } from './attachments';
 import {
 	BUCKET_SOURCE_PATTERN,
@@ -45,7 +47,6 @@ const WEB_SOURCE_PATTERN = /^https?:\/\//i;
 const LINK_ATTRIBUTE_PATTERN = /\bhref\s*[=:]\s*\{?\s*(["'`])[^"'`\n]*\1/gi;
 const DIRECT_IMAGE_SOURCE_PATTERN =
 	/(?:<Image\b[^>]*?\bsrc=\{?\s*|\.image\(\s*)(["'`])((?:gs|s3|https):\/\/[^"'`\n]+)\1/g;
-const MARKDOWN_IMAGE_PATTERN = /!\[[^\]\n]*\]\(\s*(?:<([^<>\n]+)>|([^\s()<>]+))(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\s*\)/g;
 const TRAILING_PUNCTUATION = /[.,;:!?]+$/;
 const IMAGE_CALL_PATTERN = /\bImage\b|\.image\(/;
 const TEMPLATE_EXPRESSION_PATTERN = /\$\{([^}]*)\}/;
@@ -68,18 +69,29 @@ export function storyAttachmentId(src: string): string | null {
 	return STORY_ATTACHMENT_SOURCE_PATTERN.exec(src)?.[1] ?? null;
 }
 
+/** Bundles are scanned too, so markdown is only parsed in code that names an attachment. */
 export function findStoryAttachmentIds(code: string[]): string[] {
-	const imageIds = code.flatMap((text) => [
-		...[...text.matchAll(STORY_ATTACHMENT_PATTERN)].map((match) => match[2]),
-		...findMarkdownImageSources(text).flatMap((src) => storyAttachmentId(src) ?? []),
-	]);
+	const imageIds = code.flatMap((text) => {
+		if (!text.includes(STORY_ATTACHMENT_SCHEME)) {
+			return [];
+		}
+		return [
+			...[...text.matchAll(STORY_ATTACHMENT_PATTERN)].map((match) => match[2]),
+			...findMarkdownImageSources(text).flatMap((src) => storyAttachmentId(src) ?? []),
+		];
+	});
 	return [...new Set(imageIds)];
 }
 
-/** The images a classic story writes in markdown, like `![Revenue](gs://bucket/revenue.png)`, or `<…>` around a link with spaces. */
+/** The images a classic story shows in markdown, read as a markdown renderer does: references count, code does not. */
 export function findMarkdownImageSources(code: string): string[] {
-	const sources = [...code.matchAll(MARKDOWN_IMAGE_PATTERN)].map((match) => (match[1] ?? match[2]).trim());
-	return [...new Set(sources)];
+	const sources = new Set<string>();
+	marked.walkTokens(marked.lexer(code), (token) => {
+		if (token.type === 'image') {
+			sources.add(token.href.trim());
+		}
+	});
+	return [...sources];
 }
 
 /** nao reads these images for whoever views the story, so a web image shows only from a source an admin allowed. */
