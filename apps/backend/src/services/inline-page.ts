@@ -9,13 +9,18 @@ import { buildStoryExportDocument } from '@nao/shared/story-document';
 import { type pagePreview, pageRender } from '@nao/shared/tools';
 import { randomUUID } from 'crypto';
 
-import { listShownPages } from '../queries/chat.queries';
+import { getQueryResultByQueryId, listShownPages } from '../queries/chat.queries';
 import * as storyQueries from '../queries/story.queries';
 import type { ToolContext } from '../types/tools';
 import { themeFontStylesheets } from '../utils/story-headless-page';
 import { generateStorySlug, isValidStorySlug } from '../utils/story-mount';
 import { extractCustomStoryQueryIds } from '../utils/story-query-data';
-import { describeBrokenRender, type PageMeasure, renderStoryScreenshot } from '../utils/story-screenshot';
+import {
+	describeBrokenRender,
+	type PageMeasure,
+	renderStoryScreenshot,
+	type StoryScreenshotCapture,
+} from '../utils/story-screenshot';
 import { loadStandaloneStoryRuntime } from '../utils/story-standalone-runtime';
 import { getActiveThemeForProject } from './custom-story';
 import { createCustomStoryDraft, publishCustomStoryDraft } from './custom-story-authoring';
@@ -26,7 +31,13 @@ import { buildStoryApp } from './story-app-build';
 const MEASURED_WIDTHS = [320, 440, 560, INLINE_PAGE_WIDTH];
 const PREVIEW_VIEWPORT_HEIGHT = 200;
 const MAX_PREVIEW_HEIGHT = 2_000;
-const PREVIEW_JPEG_QUALITY = 70;
+const PREVIEW_CAPTURE: StoryScreenshotCapture = {
+	type: 'jpeg',
+	quality: 70,
+	maxHeight: MAX_PREVIEW_HEIGHT,
+	measuredWidths: MEASURED_WIDTHS,
+};
+const EXPORT_CAPTURE: StoryScreenshotCapture = { type: 'png', scale: 2, maxHeight: MAX_PREVIEW_HEIGHT };
 const MAX_KEPT_PAGES = 200;
 const MAX_SLUG_ATTEMPTS = 20;
 /** A story slug holds 100 characters; the rest is kept for the `-20` of a taken title. */
@@ -75,7 +86,12 @@ export async function previewInlinePage(
 	};
 	keepPreviewedPage(previewId, page);
 	try {
-		const { image, ...render } = await renderPage(build.app, code, context);
+		const { image, ...render } = await renderPage(
+			{ app: build.app, code },
+			context.projectId,
+			(queryId) => getQueryResult(context, queryId),
+			PREVIEW_CAPTURE,
+		);
 		page.screenshot = withScreenshot ? image.toString('base64') : undefined;
 		page.heights = render.measures.map(({ width, height }) => [width, height]);
 		return {
@@ -108,6 +124,20 @@ export async function findPageCode(chatId: string, previewId: string): Promise<s
 	}
 	const shown = (await listShownPages(chatId)).map(readShownPage).reverse();
 	return shown.find((page) => page?.previewId === previewId)?.code ?? null;
+}
+
+/** A page shown in a chat as a sharp PNG for an export, drawn with the rows saved in the chat; null when it breaks. */
+export async function renderPageImage(
+	chat: { id: string; projectId: string },
+	page: Pick<PreviewedPage, 'app' | 'code'>,
+): Promise<Buffer | null> {
+	const render = await renderPage(
+		page,
+		chat.projectId,
+		(queryId) => getQueryResultByQueryId(chat.id, queryId),
+		EXPORT_CAPTURE,
+	);
+	return describeBrokenRender(render).length > 0 ? null : render.image;
 }
 
 /** The screenshot of a preview, while the run that took it goes on. The SDK reads a tool's output more than once a step. */
@@ -192,8 +222,13 @@ function describeOverflow(measures: PageMeasure[]): string[] {
 		: [];
 }
 
-async function renderPage(app: InlinePageApp, code: string, context: ToolContext) {
-	const projectTheme = await getActiveThemeForProject(context.projectId);
+async function renderPage(
+	{ app, code }: Pick<PreviewedPage, 'app' | 'code'>,
+	projectId: string,
+	readQuery: (queryId: string) => Promise<StoryQueryResult | null>,
+	capture: StoryScreenshotCapture,
+) {
+	const projectTheme = await getActiveThemeForProject(projectId);
 	const theme = inlinePageTheme(projectTheme?.light ?? null, 'light');
 	const document = buildStoryExportDocument({
 		title: 'Preview',
@@ -201,24 +236,22 @@ async function renderPage(app: InlinePageApp, code: string, context: ToolContext
 		styles: [INLINE_PAGE_STYLES],
 		theme,
 		runtime: await loadStandaloneStoryRuntime(),
-		data: { queries: await readQueryData(code, context), narratives: {} },
+		data: { queries: await readQueryData(code, readQuery), narratives: {} },
 	});
 	return renderStoryScreenshot(
 		document,
 		{ width: INLINE_PAGE_WIDTH, height: PREVIEW_VIEWPORT_HEIGHT },
 		themeFontStylesheets({ light: theme, dark: theme }),
-		{
-			type: 'jpeg',
-			quality: PREVIEW_JPEG_QUALITY,
-			maxHeight: MAX_PREVIEW_HEIGHT,
-			measuredWidths: MEASURED_WIDTHS,
-		},
+		capture,
 	);
 }
 
-async function readQueryData(code: string, context: ToolContext): Promise<Record<string, StoryQueryResult>> {
+async function readQueryData(
+	code: string,
+	readQuery: (queryId: string) => Promise<StoryQueryResult | null>,
+): Promise<Record<string, StoryQueryResult>> {
 	const queryIds = [...extractCustomStoryQueryIds([{ content: code }])];
-	const results = await Promise.all(queryIds.map((queryId) => getQueryResult(context, queryId)));
+	const results = await Promise.all(queryIds.map(readQuery));
 	return Object.fromEntries(
 		queryIds.flatMap((queryId, index) => {
 			const result = results[index];

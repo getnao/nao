@@ -41,6 +41,8 @@ export interface PageMeasure {
 export interface StoryScreenshotCapture {
 	type: 'png' | 'jpeg';
 	quality?: number;
+	/** Device pixels per CSS pixel, 2 for an image that stays sharp in print. */
+	scale?: number;
 	maxHeight?: number;
 	measuredWidths?: number[];
 }
@@ -68,7 +70,7 @@ export async function renderStoryScreenshot(
 			await installBornaFonts(page);
 		}
 		await page.evaluateOnNewDocument(listenToStoryErrors, STORY_ERRORS_GLOBAL);
-		await page.setViewport({ ...viewport, deviceScaleFactor: 1 });
+		await page.setViewport({ ...viewport, deviceScaleFactor: capture.scale ?? 1 });
 		await page.goto(STORY_DOCUMENT_URL, { waitUntil: 'load', timeout: 30_000 }).catch(() => {});
 		const ready = await waitForStoryReady(page);
 		await delay(RENDER_SETTLE_MS);

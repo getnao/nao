@@ -120,6 +120,7 @@ export const chatRoutes = {
 
 			const response = await buildChatDownloadResponse({
 				chatId: chat.id,
+				projectId: chat.projectId,
 				title: chat.title,
 				createdAt: chat.createdAt,
 				updatedAt: chat.updatedAt,
