@@ -22,11 +22,11 @@ export function OrgWrappedSettings() {
 		<SettingsCard title='Availability' divide>
 			<SettingsToggleRow
 				id='wrapped-enabled'
-				label='Show Wrapped to members'
+				label='Show Analysed to members'
 				description={
 					availability.canToggle
-						? 'When off, the home banner and invitation disappear and the Wrapped page stays closed.'
-						: 'Wrapped is always on. Turning it off requires an Enterprise license.'
+						? 'When off, the home banner and invitation disappear and the Analysed page stays closed.'
+						: 'Analysed is always on. Turning it off requires an Enterprise license.'
 				}
 				checked={availability.enabled}
 				onCheckedChange={(enabled) => setEnabled.mutate({ enabled })}

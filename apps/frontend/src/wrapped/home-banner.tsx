@@ -25,7 +25,7 @@ export function WrappedHomeBanner({ className }: { className?: string }) {
 	return (
 		<div className={cn('group relative w-full max-w-3xl font-borna', className)}>
 			<Link
-				to='/wrapped'
+				to='/analysed'
 				className='relative flex min-h-28 items-center justify-between gap-3 overflow-hidden rounded-2xl px-5 py-5 pr-10 text-white shadow-md ring-1 ring-white/10 focus-visible:outline-2 focus-visible:outline-primary sm:pl-7 sm:pr-14'
 			>
 				<WrappedArtwork variant='banner' />
@@ -34,7 +34,7 @@ export function WrappedHomeBanner({ className }: { className?: string }) {
 						Your year with {appName} is ready
 					</span>
 					<span className='block text-2xl leading-none font-bold tracking-tight sm:text-4xl'>
-						Wrapped <em className='text-[#9cffe4]'>{WRAPPED_YEAR}</em>
+						Analysed <em className='text-[#9cffe4]'>{WRAPPED_YEAR}</em>
 					</span>
 				</div>
 				<span className='relative flex shrink-0 items-center gap-2 rounded-full bg-white p-3 text-sm font-medium text-[#14112f] shadow-lg transition-colors group-hover:bg-[#9cffe4] sm:px-5'>
@@ -44,7 +44,7 @@ export function WrappedHomeBanner({ className }: { className?: string }) {
 			</Link>
 			<button
 				type='button'
-				aria-label='Hide Wrapped banner'
+				aria-label='Hide Analysed banner'
 				onClick={() => setIsDismissed(true)}
 				className='absolute right-1.5 top-1.5 flex size-7 items-center justify-center rounded-full bg-black/25 text-white transition-colors hover:bg-black/50'
 			>

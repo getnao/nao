@@ -14,6 +14,7 @@ import type { CodeSelection } from '@/stores/ask-bar';
 import {
 	CustomStoryBlockEditDialog,
 	CustomStoryTableFormatDialog,
+	useSaveChartSettings,
 } from '@/components/custom-story/custom-story-block-edit';
 import { ActionErrorBanner, CustomStoryBody, useActiveStoryTheme } from '@/components/custom-story/custom-story-body';
 import { buildFixMessage, CustomStoryFiles, StoryBuildErrors } from '@/components/custom-story/custom-story-files';
@@ -115,6 +116,12 @@ export function CustomStoryPreviewPage({ chatId, storySlug, authorName, isOwner 
 		},
 		[chatId, content, storySlug],
 	);
+	const versionNumber = content?.version.number;
+	const chartSettingsTarget = useMemo(
+		() => (versionNumber ? { chatId, storySlug, versionNumber } : null),
+		[chatId, storySlug, versionNumber],
+	);
+	const handleSaveChartSettings = useSaveChartSettings(chartSettingsTarget);
 	const handleAsk = useCallback(
 		({ text, block, intent }: StoryElementCitation) => {
 			requestAsk({ chatId: null, selection: { text, block, intent, storySlug } });
@@ -199,6 +206,7 @@ export function CustomStoryPreviewPage({ chatId, storySlug, authorName, isOwner 
 							editable={canEditBlocks && viewMode === 'app' && !fileEdits.hasChanges}
 							onEditBlock={handleEditBlock}
 							onEditTableFormat={handleEditTableFormat}
+							onSaveChartSettings={handleSaveChartSettings}
 							onAsk={showAskBar ? handleAsk : undefined}
 							isSelectingElements={isSelectingElements && viewMode === 'app'}
 							draftPreview={fileEdits.preview}

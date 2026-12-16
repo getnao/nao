@@ -44,11 +44,11 @@ import {
 	type UserGroupRowPolicies,
 	type UserGroupSsoMappings,
 } from '@nao/shared';
-import matter from 'gray-matter';
 import { parse } from 'yaml';
 import { z } from 'zod';
 
 import { type DatabaseContextCatalog, getDatabaseContextCatalog } from '../agents/user-rules';
+import { parseFrontMatter } from '../utils/front-matter';
 import { getDocsContextCatalog, getFilesContextCatalog } from './file-tree-catalog.service';
 
 export const GROUPS_CONFIG_FILENAME = 'groups.yaml';
@@ -956,7 +956,7 @@ function listProjectSkillNames(projectPath: string): Set<string> {
 					) {
 						return [];
 					}
-					const { data } = matter(fs.readFileSync(skillPath, 'utf8'));
+					const { data } = parseFrontMatter(fs.readFileSync(skillPath, 'utf8'));
 					return [String(data.name || filenameWithoutExtension).trim()];
 				} catch {
 					return [];

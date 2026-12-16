@@ -17,7 +17,7 @@ import { updateOrganizationWrappedEnabled } from './wrapped.queries';
 
 const wrappedAdminProcedure = organizationProtectedProcedure.use(({ ctx, next }) => {
 	if (ctx.orgRole !== 'admin') {
-		throw new TRPCError({ code: 'FORBIDDEN', message: 'Only organization admins can manage Wrapped.' });
+		throw new TRPCError({ code: 'FORBIDDEN', message: 'Only organization admins can manage Analysed.' });
 	}
 	return next({ ctx });
 });
@@ -42,7 +42,7 @@ export const wrappedRoutes = {
 		if (!canToggle) {
 			throw new TRPCError({
 				code: 'FORBIDDEN',
-				message: 'Turning Wrapped off requires an Enterprise license.',
+				message: 'Turning Analysed off requires an Enterprise license.',
 			});
 		}
 		await updateOrganizationWrappedEnabled(ctx.organization.id, input.enabled);
@@ -52,7 +52,7 @@ export const wrappedRoutes = {
 		await assertWrappedEnabled(ctx.organization, ctx.user.id);
 		const deck = await getWrappedDeck(ctx.organization.id, ctx.user.id, input.timeZone);
 		if (!deck) {
-			throw new TRPCError({ code: 'NOT_FOUND', message: 'You have no Wrapped this year.' });
+			throw new TRPCError({ code: 'NOT_FOUND', message: 'You have no Analysed this year.' });
 		}
 		return deck;
 	}),
@@ -77,7 +77,7 @@ export const wrappedRoutes = {
 		await assertWrappedEnabled(ctx.organization, ctx.user.id);
 		const deck = await getMemberWrappedDeck(ctx.organization.id, input.userId);
 		if (!deck) {
-			throw new TRPCError({ code: 'NOT_FOUND', message: 'This member has no Wrapped this year.' });
+			throw new TRPCError({ code: 'NOT_FOUND', message: 'This member has no Analysed this year.' });
 		}
 		return deck;
 	}),
@@ -91,7 +91,7 @@ export const wrappedRoutes = {
 async function assertWrappedEnabled(organization: { id: string; wrappedEnabled: boolean }, userId: string) {
 	const { enabled } = await getWrappedAvailability(organization, userId);
 	if (!enabled) {
-		throw new TRPCError({ code: 'FORBIDDEN', message: 'Wrapped is turned off for your organization.' });
+		throw new TRPCError({ code: 'FORBIDDEN', message: 'Analysed is turned off for your organization.' });
 	}
 }
 

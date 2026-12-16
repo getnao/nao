@@ -1,12 +1,8 @@
-import { createFileRoute } from '@tanstack/react-router';
+import { createFileRoute, redirect } from '@tanstack/react-router';
 
-import { requireOrganizationAdmin } from '@/lib/route-guards';
-import { WrappedSettingsPage } from '@/wrapped/settings-page';
-
+/** Keeps the links shared before Wrapped was renamed Analysed working. */
 export const Route = createFileRoute('/_sidebar-layout/settings/organization/wrapped')({
-	beforeLoad: requireOrganizationAdmin,
-	staticData: {
-		title: 'Wrapped',
+	beforeLoad: () => {
+		throw redirect({ to: '/settings/organization/analysed', replace: true });
 	},
-	component: WrappedSettingsPage,
 });

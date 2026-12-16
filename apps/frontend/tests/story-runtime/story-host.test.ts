@@ -2,7 +2,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { installGlobalErrorReporting } from '@/story-runtime/story-host';
+import { installGlobalErrorReporting, requestChartSettingsSave } from '@/story-runtime/story-host';
 
 describe('story host error reporting', () => {
 	afterEach(() => {
@@ -58,5 +58,27 @@ describe('story host error reporting', () => {
 		} finally {
 			restore();
 		}
+	});
+});
+
+describe('requestChartSettingsSave', () => {
+	afterEach(() => {
+		vi.useRealTimers();
+		vi.restoreAllMocks();
+	});
+
+	it('sends undefined settings as null, which removes the prop', () => {
+		vi.useFakeTimers();
+		const postMessage = vi.spyOn(window.parent, 'postMessage').mockImplementation(() => {});
+
+		void requestChartSettingsSave({
+			block: { component: 'Chart', props: { type: 'waterfall' } },
+			settings: undefined,
+		}).catch(() => undefined);
+
+		expect(postMessage).toHaveBeenCalledWith(
+			expect.objectContaining({ type: 'nao-story:save-chart-settings', settings: null }),
+			'*',
+		);
 	});
 });
