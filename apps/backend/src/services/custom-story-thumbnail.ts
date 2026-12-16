@@ -10,6 +10,7 @@ import * as storyQueries from '../queries/story.queries';
 import * as storyAppStateQueries from '../queries/story-app-state.queries';
 import * as storyFileQueries from '../queries/story-file.queries';
 import { logger } from '../utils/logger';
+import { loadImage } from '../utils/sharp';
 import { themeFontStylesheets } from '../utils/story-headless-page';
 import { describeBrokenRender, isBrokenRender, renderStoryScreenshot } from '../utils/story-screenshot';
 import { storyThemeFingerprint } from '../utils/story-theme-fingerprint';
@@ -484,10 +485,9 @@ function logFailure(versionId: string, error: unknown): void {
 	});
 }
 
-/** sharp is a native addon shipped next to the standalone binary, so it is loaded on first use. */
 async function toThumbnailImage(screenshot: Buffer): Promise<Buffer> {
-	const { default: sharp } = await import('sharp');
-	return sharp(screenshot).resize({ width: THUMBNAIL_WIDTH }).webp({ quality: THUMBNAIL_QUALITY }).toBuffer();
+	const image = await loadImage(screenshot);
+	return image.resize({ width: THUMBNAIL_WIDTH }).webp({ quality: THUMBNAIL_QUALITY }).toBuffer();
 }
 
 function isCoolingDown(storyId: string, versionId: string): boolean {
