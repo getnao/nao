@@ -1,4 +1,5 @@
 import { eq } from 'drizzle-orm';
+import sharp from 'sharp';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../src/db/db', async () => {
@@ -22,6 +23,22 @@ const OTHER_IMAGE_ID = '2f1c9b3e-0000-4000-8000-000000000002';
 
 function allowSources(...readableSources: string[]): void {
 	vi.mocked(projectQueries.getAgentSettings).mockResolvedValue({ readableSources });
+}
+
+/** Smooth colors with a little grain and an opaque alpha channel, which PNG stores far larger than JPEG. */
+function photoLikePng(width: number, height: number): Promise<Buffer> {
+	const pixels = Buffer.alloc(width * height * 4);
+	let seed = 1;
+	for (let index = 0; index < width * height; index++) {
+		seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+		const grain = seed >> 27;
+		const x = index % width;
+		const y = Math.floor(index / width);
+		pixels.set([(x / 10 + grain) & 255, (y / 5 + grain) & 255, ((x + y) / 20 + grain) & 255, 255], index * 4);
+	}
+	return sharp(pixels, { raw: { width, height, channels: 4 } })
+		.png()
+		.toBuffer();
 }
 
 function servesImage(contentType: string | undefined, url?: string): void {
@@ -72,6 +89,25 @@ describe('readStoryImages', () => {
 		servesImage(contentType, redirectedUrl);
 		const result = (await readStoryImages(STORY, [src]))[src];
 		expect(result).toEqual({ error: expect.stringMatching(message) });
+	});
+
+	it('shrinks a large opaque photo to a JPEG no wider than a page shows', async () => {
+		const photo = await photoLikePng(2200, 800);
+		vi.mocked(safeFetchModule.safeFetchBytes).mockResolvedValue({
+			bytes: photo,
+			contentType: 'image/png',
+			url: 'https://cdn.acme.com/brand/photo.png',
+		});
+
+		const result = (await readStoryImages(STORY, ['https://cdn.acme.com/brand/photo.png']))[
+			'https://cdn.acme.com/brand/photo.png'
+		];
+
+		const [, mediaType, data] = /^data:([^;]+);base64,(.*)$/.exec('dataUri' in result ? result.dataUri : '')!;
+		const shrunk = Buffer.from(data, 'base64');
+		expect(mediaType).toBe('image/jpeg');
+		expect(shrunk.length).toBeLessThan(photo.length / 4);
+		expect((await sharp(shrunk).metadata()).width).toBe(2000);
 	});
 
 	it('stops reading once the request has loaded its budget of large images', async () => {
