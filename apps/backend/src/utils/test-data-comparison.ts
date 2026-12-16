@@ -24,6 +24,8 @@ interface TestDataComparisonInput {
 }
 
 const MAX_REPORTED_DIFFERENCES = 20;
+/** Past this, `10 ** decimals` overflows. */
+const MAX_ROUNDING_DECIMALS = 300;
 
 const CURRENCY_PREFIX = /^([+-]?)\s*[$€£¥₹]/;
 const WHITESPACE = /[\s\u00a0\u202f]/g;
@@ -283,7 +285,7 @@ function normalizeRows(records: Record<string, unknown>[], columns: string[], de
 	const kinds = columns.map((_, index) => inferColumnKind(rawRows.map((row) => row[index])));
 	const roundedRows = rawRows.map((row) =>
 		row.map((cell, index) =>
-			kinds[index] === 'float' && typeof cell === 'number' ? roundHalfEven(cell, decimals) : cell,
+			kinds[index] === 'float' && typeof cell === 'number' ? roundForComparison(cell, decimals) : cell,
 		),
 	);
 	return { kinds, rows: roundedRows };
@@ -368,6 +370,19 @@ function inferColumnKind(values: Cell[]): ColumnKind {
 	}
 	const hasMissingValues = present.length !== values.length;
 	return !hasMissingValues && present.every((value) => Number.isInteger(value)) ? 'integer' : 'float';
+}
+
+/**
+ * Rounds to `decimals` decimals, but keeps at least `decimals` significant digits so that small values such as
+ * ratios do not collapse to 0 (0.0036 stays 0.0036 with 2 decimals). Mirrors `round_float` of the Python CLI.
+ */
+function roundForComparison(value: number, decimals: number): number {
+	if (value === 0 || decimals === 0 || !Number.isFinite(value)) {
+		return roundHalfEven(value, decimals);
+	}
+	const leadingDigitPosition = Math.floor(Math.log10(Math.abs(value)));
+	const significantDecimals = Math.min(decimals - 1 - leadingDigitPosition, MAX_ROUNDING_DECIMALS);
+	return roundHalfEven(value, Math.max(decimals, significantDecimals));
 }
 
 /** Rounds half to even, like numpy, so results match what the Python CLI produced. */
