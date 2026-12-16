@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { createFileRoute } from '@tanstack/react-router';
-import { ChevronDown, ChevronRight, Copy, Loader2, RefreshCw, Terminal } from 'lucide-react';
+import { ChevronDown, ChevronRight, Copy, Download, Loader2, RefreshCw, Terminal } from 'lucide-react';
 import type { KeyboardEvent } from 'react';
 import type { LogLevel, LogSource } from '@nao/backend/log';
 
@@ -12,6 +12,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { SettingsCard, SettingsPageWrapper } from '@/components/ui/settings-card';
 import { TextShimmer } from '@/components/ui/text-shimmer';
 import { LogsDateRangeFilter } from '@/components/settings/logs-date-range-filter';
+import { downloadTextFile } from '@/lib/export-chat';
+import { buildLogsFilename, formatLogsAsText } from '@/lib/log-export';
 import { cn } from '@/lib/utils';
 import { trpc, trpcClient } from '@/main';
 
@@ -65,6 +67,8 @@ function LogsPage() {
 	const [autoScroll, setAutoScroll] = useState(true);
 	const [showRefresh, setShowRefresh] = useState(false);
 	const [copied, setCopied] = useState(false);
+	const [isDownloading, setIsDownloading] = useState(false);
+	const [downloadFailed, setDownloadFailed] = useState(false);
 	const terminalRef = useRef<HTMLDivElement>(null);
 	const loadingOlderRef = useRef(false);
 	const prevScrollHeightRef = useRef<number | null>(null);
@@ -230,6 +234,30 @@ function LogsPage() {
 		}
 	}, [sortedEntries]);
 
+	const handleDownload = useCallback(async () => {
+		setIsDownloading(true);
+		try {
+			const exportedAt = new Date();
+			const filters = {
+				level: filterParams.level,
+				source: filterParams.source,
+				from: filterParams.from,
+				to: filterParams.to ?? exportedAt,
+			};
+			const entries = (await trpcClient.log.exportLogs.query(filters)) as LogEntry[];
+			downloadTextFile(
+				buildLogsFilename(exportedAt),
+				formatLogsAsText(entries, filters, exportedAt),
+				'text/plain;charset=utf-8',
+			);
+		} catch {
+			setDownloadFailed(true);
+			setTimeout(() => setDownloadFailed(false), 2000);
+		} finally {
+			setIsDownloading(false);
+		}
+	}, [filterParams]);
+
 	const formatTimestamp = (ts: string | Date) => {
 		const d = new Date(ts);
 		return d.toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -290,6 +318,19 @@ function LogsPage() {
 										Copy
 									</>
 								)}
+							</Button>
+							<Button
+								variant='outline'
+								size='sm'
+								onClick={handleDownload}
+								disabled={!sortedEntries.length || isDownloading}
+							>
+								{isDownloading ? (
+									<Loader2 className='size-3.5 animate-spin' />
+								) : (
+									<Download className='size-3.5' />
+								)}
+								{downloadFailed ? 'Download failed' : 'Download'}
 							</Button>
 							<Button variant='outline' size='sm' onClick={handleRefresh} disabled={isRefreshing}>
 								{isRefreshing ? (

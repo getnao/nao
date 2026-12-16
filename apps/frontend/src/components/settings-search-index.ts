@@ -1838,7 +1838,7 @@ export const settingsSearchIndex: SettingsSearchEntry[] = [
 		pageLabel: 'Server logs',
 		title: 'Logs',
 		description: 'Real-time backend logs with auto-refresh.',
-		keywords: ['error', 'warn', 'debug', 'info', 'terminal', 'console'],
+		keywords: ['error', 'warn', 'debug', 'info', 'terminal', 'console', 'download', 'export'],
 		adminOnly: true,
 		cloudHidden: true,
 	},
