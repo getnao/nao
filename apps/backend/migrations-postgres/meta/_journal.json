@@ -946,6 +946,13 @@
       "when": 1797419211902,
       "tag": "0134_automation_run_admin_mode",
       "breakpoints": true
+    },
+    {
+      "idx": 135,
+      "version": "7",
+      "when": 1797432384163,
+      "tag": "0135_chat_message_admin_mode",
+      "breakpoints": true
     }
   ]
 }

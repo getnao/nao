@@ -13,11 +13,13 @@ import type { AgentProfile } from './types';
 /** The analytics agent of the chat beside an automation's form, which it can read, change and save. */
 export function automationEditorAgent({
 	draft,
+	adminMode,
 	automation,
 	canUseChatFeedback,
 	userRole,
 }: {
 	draft: AutomationDraft;
+	adminMode: boolean;
 	automation: EditedAutomation | null;
 	canUseChatFeedback: boolean;
 	userRole: UserRole;
@@ -27,10 +29,10 @@ export function automationEditorAgent({
 
 	return {
 		source: 'automationEditor',
-		tools: draft.adminMode
+		tools: adminMode
 			? ({ agentSettings }) => getTools(agentSettings, editorTools, { builtinToolAllowlist: ADMIN_TOOLS })
 			: analyticsToolsExcluding([], editorTools),
-		...(draft.adminMode
+		...(adminMode
 			? {
 					systemPrompt: ({ timezone }) => `${renderAdminSystemPrompt({ timezone })}\n\n${editorPrompt}`,
 					queriesAppDatabase: true,

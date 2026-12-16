@@ -73,6 +73,7 @@ const existingSqlQuery = {
 	toolOutput: { id: 'query-1', columns: [], data: [] },
 	adminMode: false,
 };
+const existingAdminSqlQuery = { ...existingSqlQuery, adminMode: true };
 const existingSemanticQuery = {
 	...existingSqlQuery,
 	toolName: 'execute_semantic_query' as const,
@@ -99,6 +100,37 @@ describe('SQL edit routes', () => {
 		expect(mocks.getLatestExecuteSqlByQueryId).toHaveBeenCalledTimes(1);
 		expect(mocks.getLatestExecuteSqlByQueryId).toHaveBeenCalledWith('query_1');
 		expect(mocks.assertProjectCloudBillingAccess).toHaveBeenCalledWith('project-id', 'user-id');
+	});
+
+	it.each(['previewQuery', 'updateQuery'] as const)(
+		'refuses %s for an admin-mode query after its owner loses admin access',
+		async (route) => {
+			mocks.getLatestExecuteSqlByQueryId.mockResolvedValue(existingAdminSqlQuery);
+			mocks.getUserRoleInProject.mockResolvedValue('user');
+
+			await expect(caller.sql[route]({ queryId: 'query_1', sql_query: 'select 2' })).rejects.toMatchObject({
+				code: 'FORBIDDEN',
+				message: 'Only admins and context admins can edit admin-mode queries.',
+			});
+
+			expect(mocks.buildToolContext).not.toHaveBeenCalled();
+			expect(mocks.executeQuery).not.toHaveBeenCalled();
+		},
+	);
+
+	it.each([
+		{ route: 'previewQuery' as const, role: 'admin' as const },
+		{ route: 'previewQuery' as const, role: 'context_admin' as const },
+		{ route: 'updateQuery' as const, role: 'admin' as const },
+		{ route: 'updateQuery' as const, role: 'context_admin' as const },
+	])('allows $route for an admin-mode query owned by a current $role', async ({ route, role }) => {
+		mocks.getLatestExecuteSqlByQueryId.mockResolvedValue(existingAdminSqlQuery);
+		mocks.getUserRoleInProject.mockResolvedValue(role);
+
+		await expect(caller.sql[route]({ queryId: 'query_1', sql_query: 'select 2' })).resolves.toBeDefined();
+
+		expect(mocks.buildToolContext).toHaveBeenCalledWith(expect.objectContaining({ adminMode: true }));
+		expect(mocks.executeQuery).toHaveBeenCalled();
 	});
 });
 

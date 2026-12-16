@@ -637,6 +637,7 @@ export const chatMessage = pgTable(
 		supersededAt: timestamp('superseded_at'),
 		versionGroupId: text('version_group_id'),
 		source: text('source', { enum: MESSAGE_SOURCES }),
+		adminMode: boolean('admin_mode').default(false).notNull(),
 		isForked: boolean('isForked'),
 		citations: jsonb('citations').$type<CitationData[]>(),
 		discordMessageId: text('discord_message_id'),

@@ -1,0 +1,1 @@
+ALTER TABLE `chat_message` ADD `admin_mode` integer DEFAULT false NOT NULL;

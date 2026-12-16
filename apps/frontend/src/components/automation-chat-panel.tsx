@@ -92,13 +92,7 @@ export function AutomationChatPanel({
 			queryClient.invalidateQueries({ queryKey: trpc.automation.list.queryKey() }),
 		]);
 	}, [automationId, queryClient]);
-	const getRequestBody = useCallback(() => {
-		const draft = formHandleRef.current?.getDraft();
-
-		return {
-			automationDraft: draft ? { ...draft, adminMode: chatAdminMode } : undefined,
-		};
-	}, [formHandleRef, chatAdminMode]);
+	const getRequestBody = useCallback(() => ({ automationDraft: formHandleRef.current?.getDraft() }), [formHandleRef]);
 
 	return (
 		<EditorChatPanel

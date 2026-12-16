@@ -159,6 +159,7 @@ describe('agent profiles', () => {
 				mcpEnabled: false,
 				integrations: {},
 			},
+			adminMode: true,
 			automation: null,
 			canUseChatFeedback: true,
 			userRole: 'admin',

@@ -807,6 +807,7 @@ type UpsertedMessage = Omit<UIMessage, 'id'> & {
 	llmProvider?: LlmProvider;
 	llmModelId?: string;
 	llmConfigId?: string;
+	adminMode?: boolean;
 	versionGroupId?: string;
 };
 
@@ -835,6 +836,7 @@ function* upsertMessageSteps(
 		llmModelId: message.llmModelId,
 		llmConfigId: message.llmConfigId,
 		source: message.source,
+		adminMode: message.adminMode,
 		isForked: message.isForked,
 		citations: message.citations ?? null,
 		versionGroupId: message.versionGroupId ?? (message.role === 'user' ? messageId : undefined),

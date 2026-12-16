@@ -65,6 +65,17 @@ describe('getLatestSqlQueriesByChats', () => {
 			[queryId]: { adminMode: true },
 		});
 	});
+
+	it('reads admin mode persisted on an automation editor message', async () => {
+		const chatId = 'batch-chat-a';
+		const queryId = 'query_admin_automation_editor';
+
+		await expect(getLatestExecuteSqlByQueryId(queryId)).resolves.toMatchObject({ adminMode: true });
+		await expect(getExecuteSqlPartByQueryIdInChat(chatId, queryId)).resolves.toMatchObject({ adminMode: true });
+		await expect(getLatestSqlQueriesByIds(chatId, new Set([queryId]))).resolves.toMatchObject({
+			[queryId]: { adminMode: true },
+		});
+	});
 });
 
 describe('updateExecuteSqlPart', () => {
@@ -104,7 +115,8 @@ async function seedQueries() {
 			id: messageId,
 			chatId,
 			role: 'assistant',
-			source: chatId === 'batch-chat-a' ? null : 'automation',
+			source: chatId === 'batch-chat-c' ? 'automation' : 'automationEditor',
+			adminMode: chatId === 'batch-chat-a',
 		});
 		await db.insert(s.messagePart).values(
 			queryIdsOf(chatId).map(
@@ -123,23 +135,42 @@ async function seedQueries() {
 			),
 		);
 	}
-	await db.insert(s.messagePart).values({
-		messageId: 'batch-chat-c-message',
-		order: QUERIES_PER_CHAT,
-		type: 'tool-execute_sql',
-		toolName: 'execute_sql',
-		toolCallId: 'admin-automation-call',
-		toolState: 'output-available',
-		toolInput: { sql_query: 'select count(*) from v_messages' },
-		toolOutput: {
-			_version: '1',
-			id: 'query_admin_automation',
-			columns: ['count'],
-			data: [{ count: 1 }],
-			row_count: 1,
+	await db.insert(s.messagePart).values([
+		{
+			messageId: 'batch-chat-c-message',
+			order: QUERIES_PER_CHAT,
+			type: 'tool-execute_sql',
+			toolName: 'execute_sql',
+			toolCallId: 'admin-automation-call',
+			toolState: 'output-available',
+			toolInput: { sql_query: 'select count(*) from v_messages' },
+			toolOutput: {
+				_version: '1',
+				id: 'query_admin_automation',
+				columns: ['count'],
+				data: [{ count: 1 }],
+				row_count: 1,
+			},
+			queryId: 'query_admin_automation',
 		},
-		queryId: 'query_admin_automation',
-	} as typeof s.messagePart.$inferInsert);
+		{
+			messageId: 'batch-chat-a-message',
+			order: QUERIES_PER_CHAT,
+			type: 'tool-execute_sql',
+			toolName: 'execute_sql',
+			toolCallId: 'admin-automation-editor-call',
+			toolState: 'output-available',
+			toolInput: { sql_query: 'select count(*) from v_messages' },
+			toolOutput: {
+				_version: '1',
+				id: 'query_admin_automation_editor',
+				columns: ['count'],
+				data: [{ count: 1 }],
+				row_count: 1,
+			},
+			queryId: 'query_admin_automation_editor',
+		},
+	] as (typeof s.messagePart.$inferInsert)[]);
 	await db.insert(s.automation).values([
 		{
 			id: 'batch-regular-automation',

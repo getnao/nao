@@ -4,8 +4,10 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createTestQueryClient } from '../helpers/query-client';
+import type { AutomationDraft } from '@nao/shared/automation-draft';
 import type { ReactNode } from 'react';
 
+import type { AutomationFormHandle } from '@/components/automations-form';
 import type { SubmittedMessage } from '@/hooks/use-agent';
 import { AutomationChatPanel } from '@/components/automation-chat-panel';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -62,7 +64,14 @@ vi.mock('@/components/ask-bar', () => ({
 	),
 }));
 vi.mock('@/contexts/agent.provider', () => ({
-	AgentProvider: ({ children, ...props }: { children: ReactNode; adminMode?: boolean }) => {
+	AgentProvider: ({
+		children,
+		...props
+	}: {
+		children: ReactNode;
+		adminMode?: boolean;
+		getRequestBody?: () => Record<string, unknown>;
+	}) => {
 		renderAgentProvider(props);
 		return children;
 	},
@@ -119,6 +128,34 @@ describe('AutomationChatPanel', () => {
 		);
 	});
 
+	it('keeps the selected form data source separate from the existing chat mode', async () => {
+		const draft: AutomationDraft = {
+			title: 'Usage report',
+			prompt: 'Summarize usage.',
+			cron: '',
+			adminMode: false,
+			webhookEnabled: true,
+			eventTriggers: {},
+			mcpEnabled: false,
+			integrations: {},
+		};
+		const formHandleRef = {
+			current: {
+				getDraft: () => draft,
+				applyDraftUpdate: vi.fn(),
+			},
+		};
+		renderPanel({ adminMode: false, formHandleRef });
+		fireEvent.click(await screen.findByRole('button', { name: 'Send' }));
+		await screen.findByText(`Sending: ${FIRST_MESSAGE}`);
+
+		draft.adminMode = true;
+		const providerProps = renderAgentProvider.mock.calls.at(-1)?.[0];
+
+		expect(providerProps.adminMode).toBe(false);
+		expect(providerProps.getRequestBody().automationDraft.adminMode).toBe(true);
+	});
+
 	it('gives the message back to the input when the conversation fails to start', async () => {
 		startEditChat.mockRejectedValueOnce(new Error('offline'));
 		renderPanel({ automationId: 'automation-1' });
@@ -164,7 +201,15 @@ function deferStart() {
 	};
 }
 
-function renderPanel(props: { automationId?: string; adminMode?: boolean; onChatStarted?: (chatId: string) => void }) {
+function renderPanel({
+	formHandleRef = { current: null },
+	...props
+}: {
+	automationId?: string;
+	adminMode?: boolean;
+	onChatStarted?: (chatId: string) => void;
+	formHandleRef?: { current: AutomationFormHandle | null };
+}) {
 	const queryClient = createTestQueryClient();
 	return render(
 		<QueryClientProvider client={queryClient}>
@@ -172,7 +217,7 @@ function renderPanel(props: { automationId?: string; adminMode?: boolean; onChat
 				<AutomationChatPanel
 					{...props}
 					adminMode={props.adminMode ?? false}
-					formHandleRef={{ current: null }}
+					formHandleRef={formHandleRef}
 					isOpen
 					onOpenChange={() => undefined}
 				/>

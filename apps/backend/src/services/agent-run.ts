@@ -113,12 +113,14 @@ async function resolveMemberAgentProfile(
 	userRole: UserRole,
 ): Promise<AgentProfile> {
 	if (body.automationDraft) {
-		if (body.automationDraft.adminMode && !canUseAdminAgent(userRole)) {
+		const adminMode = body.adminMode === true;
+		if ((adminMode || body.automationDraft.adminMode) && !canUseAdminAgent(userRole)) {
 			throw new HandlerError('FORBIDDEN', 'Only admins and context admins can use admin mode.');
 		}
 		const automation = await resolveEditedAutomation({ userId, projectId, chatId: body.chatId });
 		return automationEditorAgent({
 			draft: body.automationDraft,
+			adminMode,
 			automation,
 			canUseChatFeedback: canRoleReceiveChatFeedback(userRole),
 			userRole,

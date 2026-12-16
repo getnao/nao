@@ -187,8 +187,9 @@ export async function setAutomationActive(
 	active: boolean,
 	actorRole: UserRole | null,
 ): Promise<AutomationWithSchedule> {
-	if (active && automation.adminMode && !canUseAdminAgent(actorRole)) {
-		throw new HandlerError('FORBIDDEN', 'Only admins and context admins can manage admin-mode automations.');
+	if (active && automation.adminMode) {
+		const ownerRole = await projectQueries.getUserRoleInProject(automation.projectId, automation.userId);
+		assertCanManageAdminMode({ actorRole, ownerRole, enabled: true });
 	}
 	const restoresTurnedOffTriggers =
 		active && !automation.cron && !automation.webhookEnabled && !hasEnabledEventTrigger(automation.eventTriggers);

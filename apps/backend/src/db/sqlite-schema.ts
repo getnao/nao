@@ -667,6 +667,7 @@ export const chatMessage = sqliteTable(
 		supersededAt: integer('superseded_at', { mode: 'timestamp_ms' }),
 		versionGroupId: text('version_group_id'),
 		source: text('source', { enum: MESSAGE_SOURCES }),
+		adminMode: integer('admin_mode', { mode: 'boolean' }).default(false).notNull(),
 		isForked: integer('isForked', { mode: 'boolean' }),
 		citations: text('citations', { mode: 'json' }).$type<CitationData[]>(),
 		discordMessageId: text('discord_message_id'),
