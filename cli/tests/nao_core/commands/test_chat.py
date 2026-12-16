@@ -382,22 +382,18 @@ llm:
 
         assert _chat_server_env(chat_mocks).get("OPENAI_API_KEY") == "sk-test-key-12345"
 
-    def test_chat_fetches_duckdb_engine_without_sandbox(self, chat_mocks, create_config):
+    @pytest.mark.parametrize(
+        ("sandbox", "expected_groups"),
+        [(False, ["duckdb"]), (True, ["duckdb", "sandbox"])],
+    )
+    def test_chat_fetches_native_groups(self, chat_mocks, create_config, sandbox, expected_groups):
         """Verify the DuckDB engine is fetched on every start, the sandbox runtime only with --sandbox."""
         create_config("project_name: test-project\n")
 
         with patch("nao_core.commands.chat.native.ensure_group") as ensure_group:
-            chat()
+            chat(sandbox=sandbox)
 
-        assert [call.args[1] for call in ensure_group.call_args_list] == ["duckdb"]
-
-    def test_chat_fetches_sandbox_runtime_with_sandbox_flag(self, chat_mocks, create_config):
-        create_config("project_name: test-project\n")
-
-        with patch("nao_core.commands.chat.native.ensure_group") as ensure_group:
-            chat(sandbox=True)
-
-        assert [call.args[1] for call in ensure_group.call_args_list] == ["duckdb", "sandbox"]
+        assert [call.args[1] for call in ensure_group.call_args_list] == expected_groups
 
 
 class TestBuildLlmEnv:
