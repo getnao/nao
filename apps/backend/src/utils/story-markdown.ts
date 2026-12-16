@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 
 import type { KpiComparison } from '@nao/shared';
 import type { DateFormatSettings } from '@nao/shared/date';
+import { findMarkdownImageSources } from '@nao/shared/story-image';
 import {
 	type ParsedChartBlock,
 	type ParsedTableBlock,
@@ -14,8 +15,11 @@ import type { StoryThemePair } from '@nao/shared/story-theme';
 
 import { env } from '../env';
 import { saveChart } from '../queries/chart-image';
+import { parseImageDataUrl } from './image';
+import { loadImage } from './sharp';
 import type { QueryDataMap, StoryInput } from './story-download';
 import { kpiCardValues, renderStoryVisualImage } from './story-html';
+import { escapeRegExp } from './utils';
 
 type VisualSegment = Extract<Segment, { type: 'chart' | 'map' }>;
 
@@ -23,19 +27,23 @@ interface MarkdownContext {
 	queryData: QueryDataMap | null;
 	dateFormat?: DateFormatSettings | null;
 	theme?: StoryThemePair | null;
+	images: Record<string, string>;
 }
 
 const IMAGE_KEY_PREFIX = 'story-markdown:';
 const CHANGE_SIGNS: Record<KpiComparison['direction'], string> = { up: '+', down: '-', flat: '' };
 
-/** Charts and maps become PNGs served from public URLs, so the Markdown survives an import into tools like Notion. */
+/**
+ * Charts, maps and the images nao reads for the viewer become PNGs served from public URLs, so the Markdown
+ * survives an import into tools like Notion.
+ */
 export async function generateStoryMarkdown(
 	story: StoryInput,
 	queryData: QueryDataMap | null,
 	dateFormat?: DateFormatSettings | null,
 	theme?: StoryThemePair | null,
 ): Promise<string> {
-	const context = { queryData, dateFormat, theme };
+	const context = { queryData, dateFormat, theme, images: story.images ?? {} };
 	const segments = splitCodeIntoSegments(flattenStoryTabs(story.code));
 	const blocks = await Promise.all(segments.map((segment) => segmentToMarkdown(segment, context)));
 	return joinBlocks(formatHeading(story.title), ...blocks.flat());
@@ -44,7 +52,7 @@ export async function generateStoryMarkdown(
 async function segmentToMarkdown(segment: Segment, context: MarkdownContext): Promise<string[]> {
 	switch (segment.type) {
 		case 'markdown':
-			return [segment.content.trim()];
+			return [await withPublishedImages(segment.content.trim(), context.images)];
 		case 'table':
 			return [tableToMarkdown(segment.table, context)];
 		case 'chart':
@@ -99,6 +107,41 @@ async function renderVisualImage(segment: VisualSegment, context: MarkdownContex
 	} catch {
 		return null;
 	}
+}
+
+async function withPublishedImages(markdown: string, images: Record<string, string>): Promise<string> {
+	let published = markdown;
+	for (const src of findMarkdownImageSources(markdown)) {
+		const url = images[src] ? await publishDataUrl(images[src]) : null;
+		if (url) {
+			published = published.replace(imageDestinationPattern(src), (_match, prefix: string) => `${prefix}${url}`);
+		}
+	}
+	return published;
+}
+
+/** An image link written inline, `](src)`, or as a reference, `]: src`, with or without `<…>` around it. */
+function imageDestinationPattern(src: string): RegExp {
+	return new RegExp(`(\\]\\(\\s*<?|\\]:[ \\t]*<?)${escapeRegExp(src)}(?=[\\s>)]|$)`, 'g');
+}
+
+async function publishDataUrl(dataUrl: string): Promise<string | null> {
+	const image = parseImageDataUrl(dataUrl);
+	if (!image) {
+		return null;
+	}
+	try {
+		return await publishImage(await toPng(image.mediaType, image.data));
+	} catch {
+		return null;
+	}
+}
+
+async function toPng(mediaType: string, image: Buffer): Promise<Buffer> {
+	if (mediaType === 'image/png') {
+		return image;
+	}
+	return (await loadImage(image)).png().toBuffer();
 }
 
 /** Images are keyed by their content, so exporting the same story again reuses the stored ones. */
